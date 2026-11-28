@@ -1,0 +1,303 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>NNBuild WebTransport test</title>
+<pre id="out">WebTransport test page. run.sh drives it; see the functions in this file.</pre>
+
+<!-- run.sh puts these two next to the page: the transport's browser side
+     (platform/web/webnet-wt.js) and today's certificate hashes
+     (NNB_WT_HASHES, an array of hex strings, from "echo_host - -hashes"). -->
+<script src="webnet-wt.js"></script>
+<script src="hashes.js"></script>
+
+<script>
+'use strict';
+
+// The address of the test host: ?host=127.0.0.1&port=40123. With &auto=1 the
+// page connects as soon as it loads.
+const params = new URLSearchParams(location.search);
+const HOST = params.get('host') || '127.0.0.1';
+const PORT = Number(params.get('port'));
+
+const hashes = NNB_WT_HASHES.map(hex => Uint8Array.from(hex.match(/../g), byte => parseInt(byte, 16)));
+
+let conn = null;
+window.state = 'idle';          // idle, connecting, open, closed, failed
+window.closedReason = null;
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const round = x => Math.round(x * 10) / 10;
+const text = bytes => new TextDecoder().decode(bytes);
+const bytesOf = string => new TextEncoder().encode(string);
+
+function note(line) {
+    document.getElementById('out').textContent += '\n' + line;
+    console.log(line);
+}
+
+function randomBytes(size) {
+    const bytes = new Uint8Array(size);
+    for (let at = 0; at < size; at += 65536)    // getRandomValues takes at most 64 KB at a time
+        crypto.getRandomValues(bytes.subarray(at, Math.min(size, at + 65536)));
+    return bytes;
+}
+
+function sameBytes(a, b) {
+    if (a.length !== b.length)
+        return false;
+    for (let i = 0; i < a.length; i++)
+        if (a[i] !== b[i])
+            return false;
+    return true;
+}
+
+// Waits until the function returns something true, or the time is up.
+async function until(check, ms) {
+    const end = performance.now() + ms;
+    while (performance.now() < end) {
+        if (check())
+            return true;
+        await sleep(5);
+    }
+    return check();
+}
+
+async function connect() {
+    window.state = 'connecting';
+    const start = performance.now();
+    try {
+        conn = await nnbWebTransportConnect(HOST, PORT, hashes, 5000);
+    } catch (error) {
+        window.state = 'failed';
+        note('connect failed: ' + error.message);
+        return { failed: String(error.message) };
+    }
+    conn.onclose = reason => { window.closedReason = reason; window.state = 'closed'; note('closed: ' + reason); };
+    window.state = 'open';
+    const result = { connectMs: round(performance.now() - start), maxDatagramSize: conn.maxDatagramSize };
+    note('connected: ' + JSON.stringify(result));
+    return result;
+}
+
+// Sends datagrams of random sizes and content at a steady rate and checks
+// that each comes back exactly as sent. Sizes start at one byte, so a
+// datagram cannot carry a number of its own: echoes are matched by content.
+async function echoTest(count, perSecond, minSize, maxSize) {
+    const waiting = new Map();      // size and checksum -> the datagrams sent with them
+    let received = 0, intact = 0, unknown = 0, rttSum = 0, rttMax = 0;
+
+    const keyOf = bytes => {
+        let sum = 2166136261;
+        for (let i = 0; i < bytes.length; i++)
+            sum = Math.imul(sum ^ bytes[i], 16777619);
+        return bytes.length + ':' + (sum >>> 0);
+    };
+
+    conn.onmessage = bytes => {
+        received++;
+        const list = waiting.get(keyOf(bytes));
+        const at = list ? list.findIndex(entry => sameBytes(entry.bytes, bytes)) : -1;
+        if (at < 0) {
+            unknown++;
+            return;
+        }
+        const rtt = performance.now() - list[at].time;
+        rttSum += rtt;
+        rttMax = Math.max(rttMax, rtt);
+        list.splice(at, 1);
+        intact++;
+    };
+
+    const start = performance.now();
+    let sent = 0, refused = 0;
+    while (sent < count) {
+        // Timers are too coarse for one datagram each: send what is due by now.
+        const due = Math.min(count, Math.floor((performance.now() - start) * perSecond / 1000) + 1);
+        while (sent < due) {
+            const bytes = randomBytes(minSize + Math.floor(Math.random() * (maxSize - minSize + 1)));
+            const key = keyOf(bytes);
+            if (!waiting.has(key))
+                waiting.set(key, []);
+            waiting.get(key).push({ bytes, time: performance.now() });
+            if (!conn.send(bytes))
+                refused++;
+            sent++;
+        }
+        await sleep(4);
+    }
+    const sendSeconds = (performance.now() - start) / 1000;
+
+    await until(() => intact + unknown >= sent, 2000);
+    conn.onmessage = null;
+
+    return {
+        sent, refused, received, intact, unknown,
+        lostPercent: round(100 * (sent - intact) / sent),
+        perSecond: round(sent / sendSeconds),
+        rttAvgMs: intact ? round(rttSum / intact) : null, rttMaxMs: round(rttMax),
+        closed: conn.closed,
+    };
+}
+
+// Asks the host for a burst and counts what arrives. Each datagram of a
+// burst starts with "BRST" and its number; the rest follows a pattern.
+async function burstTest(count, size) {
+    const seen = new Set();
+    let received = 0, damaged = 0, first = 0, last = 0;
+
+    conn.onmessage = bytes => {
+        if (bytes.length < 8 || text(bytes.subarray(0, 4)) !== 'BRST')
+            return;
+        received++;
+        last = performance.now();
+        first = first || last;
+        const index = bytes[4] | bytes[5] << 8 | bytes[6] << 16 | bytes[7] << 24;
+        let ok = bytes.length === size && index >= 0 && index < count && !seen.has(index);
+        for (let k = 8; ok && k < bytes.length; k++)
+            ok = bytes[k] === ((index + k) & 255);
+        if (ok)
+            seen.add(index);
+        else
+            damaged++;
+    };
+
+    conn.send(bytesOf('NNB!BURST ' + count + ' ' + size));
+    await until(() => seen.size >= count, 3000);
+    conn.onmessage = null;
+
+    // The connection must still be usable afterwards.
+    const after = await echoTest(50, 100, 1, 1100);
+
+    return {
+        asked: count, size, received, intact: seen.size, damaged,
+        arrivedPercent: round(100 * seen.size / count),
+        spreadMs: round(last - first),
+        afterwards: { sent: after.sent, intact: after.intact, closed: after.closed },
+    };
+}
+
+// Keeps a connection open with next to no traffic: one small datagram every few seconds.
+async function idleTest(seconds, everySeconds) {
+    let sent = 0, echoed = 0;
+    const end = performance.now() + seconds * 1000;
+
+    while (performance.now() < end && !conn.closed) {
+        const bytes = randomBytes(16);
+        let back = false;
+        conn.onmessage = got => { back = back || sameBytes(got, bytes); };
+        conn.send(bytes);
+        sent++;
+        if (await until(() => back, 2000))
+            echoed++;
+        await sleep(everySeconds * 1000);
+    }
+    conn.onmessage = null;
+
+    return { seconds, sent, echoed, closed: conn.closed, closedReason: window.closedReason };
+}
+
+// For two pages at once: every datagram this page sends starts with a tag of
+// its own, and nothing with another tag may arrive.
+async function taggedTest(seconds, perSecond) {
+    const tag = randomBytes(8);
+    let sent = 0, own = 0, foreign = 0;
+
+    conn.onmessage = bytes => {
+        if (bytes.length >= 8 && sameBytes(bytes.subarray(0, 8), tag))
+            own++;
+        else
+            foreign++;
+    };
+
+    const start = performance.now();
+    while (performance.now() - start < seconds * 1000 && !conn.closed) {
+        const due = Math.floor((performance.now() - start) * perSecond / 1000) + 1;
+        while (sent < due) {
+            const bytes = randomBytes(32 + Math.floor(Math.random() * 400));
+            bytes.set(tag);
+            conn.send(bytes);
+            sent++;
+        }
+        await sleep(10);
+    }
+    await until(() => own >= sent, 1000);
+    conn.onmessage = null;
+
+    return { seconds, sent, own, foreign, lostPercent: round(100 * (sent - own) / sent), closed: conn.closed };
+}
+
+// Finds the largest datagram that gets through, in each direction.
+async function sizeTest() {
+    const claimed = conn.maxDatagramSize;
+
+    // Page to host: the host echoes a datagram, or says "NNB!TOOBIG <size>"
+    // when it received one that it cannot send back.
+    const reaches = async size => {
+        const bytes = randomBytes(size);
+        let got = false;
+        conn.onmessage = back => {
+            got = got || sameBytes(back, bytes) || text(back.subarray(0, 32)) === 'NNB!TOOBIG ' + size;
+        };
+        for (let attempt = 0; attempt < 3 && !got; attempt++) {
+            conn.send(bytes);
+            await until(() => got, 250);
+        }
+        return got;
+    };
+
+    // Host to page: "NNB!SIZE <size>" makes the host send one of that size
+    // (bytes k * 7 + size) and say whether its transport accepted it.
+    let hostAccepts = 0;
+    const arrives = async size => {
+        let got = false, answered = false;
+        conn.onmessage = back => {
+            const said = text(back.subarray(0, 32));
+            if (said === 'NNB!SIZE-SENT ' + size) {
+                hostAccepts = Math.max(hostAccepts, size);
+                answered = true;
+            } else if (said === 'NNB!SIZE-REFUSED ' + size) {
+                answered = true;
+            } else if (back.length === size) {
+                got = true;
+                for (let k = 0; k < size; k++)
+                    got = got && back[k] === ((k * 7 + size) & 255);
+            }
+        };
+        for (let attempt = 0; attempt < 3 && !got; attempt++) {
+            answered = false;
+            conn.send(bytesOf('NNB!SIZE ' + size));
+            await until(() => got || answered, 250);
+            if (!got)
+                await until(() => got, 50);
+        }
+        return got;
+    };
+
+    // Both are true at 1100 if anything works; look upward from there.
+    const largest = async works => {
+        if (!await works(1100))
+            return 0;
+        let low = 1100, high = 1500;
+        while (low < high) {
+            const middle = Math.ceil((low + high) / 2);
+            if (await works(middle))
+                low = middle;
+            else
+                high = middle - 1;
+        }
+        return low;
+    };
+
+    const pageToHost = await largest(reaches);
+    const hostToPage = await largest(arrives);
+    conn.onmessage = null;
+    return { maxDatagramSize: claimed, pageToHost, hostToPage, hostAccepts };
+}
+
+function closeNow() {
+    conn.close();
+    return 'closed at ' + Date.now();
+}
+
+if (params.get('auto'))
+    connect();
+</script>

@@ -1,0 +1,154 @@
+<!doctype html>
+<!-- The page side of the WebRTC transport tests. run.sh serves this next to
+     platform/web/webnet-rtc.js and drives it in headless Chrome:
+
+       test.html?port=<the echo host's UDP port>&fp=<certificate SHA-256, hex>[&host=127.0.0.1][&auto=1]
+
+     Each nnbTest function returns a promise of a small result object. -->
+<meta charset="utf-8">
+<title>NNBuild WebRTC transport test</title>
+<pre id="log"></pre>
+<script src="webnet-rtc.js"></script>
+<script>
+'use strict';
+
+var nnbTest = (function () {
+    var query = new URLSearchParams(location.search);
+    var host = query.get('host') || '127.0.0.1';
+    var port = parseInt(query.get('port'), 10);
+    var fingerprint = new Uint8Array((query.get('fp') || '').match(/../g).map(function (h) { return parseInt(h, 16); }));
+
+    var connection = null;
+    var handler = null;        // the running test's function(Uint8Array)
+    var test = { open: false, closes: 0, stray: 0, connectMs: null };
+
+    function say(text) {
+        console.log(text);
+        document.getElementById('log').textContent += text + '\n';
+    }
+    function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function text(bytes) { return String.fromCharCode.apply(null, bytes); }
+    function bytesOf(string) { return Uint8Array.from(string, function (c) { return c.charCodeAt(0); }); }
+
+    // Connects and reports how long it took.
+    test.connect = function (timeoutMs) {
+        var started = performance.now();
+        return nnbWebRtcConnect(host, port, fingerprint, timeoutMs || 10000).then(function (c) {
+            connection = c;
+            test.open = true;
+            test.connectMs = Math.round(performance.now() - started);
+            c.onmessage = function (bytes) { if (handler) handler(bytes); else ++test.stray; };
+            c.onclose = function () { test.open = false; ++test.closes; say('connection closed by the other side'); };
+            say('connected in ' + test.connectMs + ' ms');
+            return { connectMs: test.connectMs };
+        }, function (error) {
+            say('connect failed: ' + error.message);
+            return { error: error.message };
+        });
+    };
+
+    test.close = function () {
+        if (connection) connection.close();
+        test.open = false;
+        return true;
+    };
+
+    // Sends `count` datagrams of random size and content at `perSecond`, and
+    // checks that what the host echoes is exactly what was sent. Datagrams as
+    // short as one byte cannot carry a number, so the echoes are matched by
+    // content: each must equal a datagram that is still waiting for its echo.
+    test.echo = function (count, perSecond, minSize, maxSize) {
+        var waiting = new Map();   // content -> how many such datagrams await their echo
+        var result = { sent: 0, refused: 0, received: 0, wrong: 0, bytes: 0 };
+        handler = function (bytes) {
+            var key = text(bytes), n = waiting.get(key);
+            if (!n) { ++result.wrong; return; }
+            if (n === 1) waiting.delete(key); else waiting.set(key, n - 1);
+            ++result.received;
+        };
+
+        var started = performance.now();
+        function step() {
+            // Send as many as are due by now, so a late timer does not lower the rate.
+            var due = Math.min(count, Math.floor((performance.now() - started) * perSecond / 1000) + 1);
+            while (result.sent + result.refused < due) {
+                var bytes = new Uint8Array(minSize + Math.floor(Math.random() * (maxSize - minSize + 1)));
+                crypto.getRandomValues(bytes);
+                if (connection.send(bytes)) {
+                    var key = text(bytes);
+                    waiting.set(key, (waiting.get(key) || 0) + 1);
+                    ++result.sent;
+                    result.bytes += bytes.length;
+                } else {
+                    ++result.refused;
+                }
+            }
+            return result.sent + result.refused < count;
+        }
+
+        return (async function () {
+            while (step()) await sleep(4);
+            result.sendMs = Math.round(performance.now() - started);
+            // Give the last echoes a moment.
+            for (var i = 0; i < 40 && result.received < result.sent; ++i) await sleep(50);
+            handler = null;
+            result.percent = Math.round(1000 * result.received / count) / 10;
+            say('echo: ' + JSON.stringify(result));
+            return result;
+        })();
+    };
+
+    // Asks the host for `count` datagrams of `size` bytes in one go and counts
+    // what arrives. Each carries its number, so repeats and damage show.
+    test.burst = function (count, size) {
+        var seen = new Uint8Array(count);
+        var result = { asked: count, received: 0, repeated: 0, wrong: 0 };
+        var last = performance.now(), started = last;
+        handler = function (bytes) {
+            last = performance.now();
+            var index = (bytes[1] << 24 | bytes[2] << 16 | bytes[3] << 8 | bytes[4]) >>> 0;
+            var ok = bytes.length === size && bytes[0] === 66 && index < count;
+            for (var k = 9; ok && k < size; ++k) ok = bytes[k] === ((index * 31 + k * 7) & 255);
+            if (!ok) ++result.wrong;
+            else if (seen[index]) ++result.repeated;
+            else { seen[index] = 1; ++result.received; }
+        };
+        connection.send(bytesOf('NNB-BURST ' + count + ' ' + size));
+
+        return (async function () {
+            // Until all are here, or nothing has come for a second.
+            while (result.received < count && performance.now() - last < 1000) await sleep(20);
+            handler = null;
+            result.ms = Math.round(last - started);
+            result.percent = Math.round(1000 * result.received / count) / 10;
+            say('burst: ' + JSON.stringify(result));
+            return result;
+        })();
+    };
+
+    // Keeps the connection open for `seconds`, with one small datagram every `everySeconds`.
+    test.idle = function (seconds, everySeconds) {
+        var result = { sent: 0, received: 0, wrong: 0 };
+        var expected = '';
+        handler = function (bytes) { if (text(bytes) === expected) ++result.received; else ++result.wrong; };
+
+        return (async function () {
+            var started = performance.now();
+            while (performance.now() - started < seconds * 1000) {
+                expected = 'idle ' + result.sent;
+                if (connection.send(bytesOf(expected))) ++result.sent;
+                await sleep(everySeconds * 1000);
+            }
+            handler = null;
+            result.seconds = Math.round((performance.now() - started) / 100) / 10;
+            result.stillOpen = test.open;
+            say('idle: ' + JSON.stringify(result));
+            return result;
+        })();
+    };
+
+    if (query.get('auto'))
+        test.connect();
+    return test;
+})();
+</script>
