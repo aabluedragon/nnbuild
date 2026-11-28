@@ -252,7 +252,7 @@ extern short wait_active_check_offset;
 extern int ChopTics;
 extern char PlayerGravity;
 extern SWBOOL SpawnPositionUsed[MAX_SW_PLAYERS_REG+1];
-extern short alreadythrew;
+extern short alreadythrew, alreadythrew2;
 extern unsigned int MoveThingsCount;
 
 // Simulation variables that are not part of a saved game.  Every one of them
@@ -270,6 +270,7 @@ static void NetExtrasWrite(MFILE_WRITE fil)
     MWRITE(SpawnPositionUsed, sizeof(SpawnPositionUsed), 1, fil);
     MWRITE(&alreadythrew, sizeof(alreadythrew), 1, fil);
     MWRITE(&MoveThingsCount, sizeof(MoveThingsCount), 1, fil);
+    MWRITE(&alreadythrew2, sizeof(alreadythrew2), 1, fil);
 }
 
 static void NetExtrasRead(MFILE_READ fil)
@@ -285,6 +286,7 @@ static void NetExtrasRead(MFILE_READ fil)
     MREAD(SpawnPositionUsed, sizeof(SpawnPositionUsed), 1, fil);
     MREAD(&alreadythrew, sizeof(alreadythrew), 1, fil);
     MREAD(&MoveThingsCount, sizeof(MoveThingsCount), 1, fil);
+    MREAD(&alreadythrew2, sizeof(alreadythrew2), 1, fil);
 }
 
 int
@@ -1572,7 +1574,7 @@ uint32_t SW_NetSnapshotFormat(void)
         (uint32_t)sizeof(SPRITE), (uint32_t)sizeof(SECTOR), (uint32_t)sizeof(WALL),
         (uint32_t)sizeof(Track), (uint32_t)sizeof(gs), (uint32_t)sizeof(gNet),
         (uint32_t)MAXSPRITES, (uint32_t)MAXSECTORS, (uint32_t)MAXWALLS, (uint32_t)MAXTILES,
-        3u,   // raise when the layout of a snapshot changes
+        4u,   // raise when the layout of a snapshot changes
     };
     for (uint32_t const part : parts)
         for (int b = 0; b < 4; b++)

@@ -29,6 +29,9 @@
 #   LJ_REJOIN    same (default): ALPHA comes back from the port it had;
 #                other: from another port, as after a restart of its computer
 #   LJ_OPTS      more options for every copy of the game (for example -allsync)
+#   LJ_HOST_ENV  one NAME=value for the host's environment in "join"; for
+#                example SDL_AUDIODRIVER=none gives a host with no sound among
+#                players who have it
 #
 # Prints a summary and ends with PASS or FAIL (exit status 0 or 1). The folder
 # of the run holds one folder per copy; out.txt in it is that copy's log.
@@ -158,7 +161,7 @@ join|fault)
     PA=$((P + 1)); PB=$((P + 2)); PA2=$PA; [ "$REJOIN" = other ] && PA2=$((P + 3))
 
     # The host: alone at first, four places.
-    start host HOST 100 "$(keys 5 90)" - --startnow -autonet "$RULES" -net "/p$P" /n0:4
+    start host HOST 100 "$(keys 5 90)" "${LJ_HOST_ENV:--}" --startnow -autonet "$RULES" -net "/p$P" /n0:4
     wait_secs 12
     # ALPHA joins a match that has run for twelve seconds.
     start alpha ALPHA 80 "$(keys 5 70)" "$fault" -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"

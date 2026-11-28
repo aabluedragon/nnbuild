@@ -38,6 +38,16 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "sprite.h"
 
 
+// A note on the random numbers in this file.  Several of these actors chose
+// what to say with the game's own random numbers (RANDOM_RANGE, RANDOM_P2),
+// and only when their last line had finished playing.  Whether a sound is
+// still playing is not the same on every computer of a network game: one has
+// no sound card, one has the sound turned off, a host may have no sound at
+// all.  The random numbers then went apart, and the games with them.  The
+// number is now taken whether or not the line is spoken, and what an actor
+// does (the sailor girl coughs up an item) no longer depends on it either;
+// only the sound itself does.
+
 ANIMATOR NullToiletGirl;
 
 ATTRIBUTE ToiletGirlAttrib =
@@ -183,9 +193,10 @@ int DoToiletGirl(short SpriteNum)
     {
         static int madhandle;
 
+        int const pick = RANDOM_RANGE(1000<<8)>>8;
         if (!FX_SoundValidAndActive(madhandle))
         {
-            if (RANDOM_RANGE(1000<<8)>>8 > 500)
+            if (pick > 500)
                 madhandle = PlaySound(DIGI_ANIMEMAD1,&sp->x,&sp->y,&sp->z,v3df_dontpan);
             else
                 madhandle = PlaySound(DIGI_ANIMEMAD2,&sp->x,&sp->y,&sp->z,v3df_dontpan);
@@ -230,9 +241,10 @@ int NullToiletGirl(short SpriteNum)
     {
         static int madhandle;
 
+        int const pick = RANDOM_RANGE(1000<<8)>>8;
         if (!FX_SoundValidAndActive(madhandle))
         {
-            if (RANDOM_RANGE(1000<<8)>>8 > 500)
+            if (pick > 500)
                 madhandle = PlaySound(DIGI_ANIMEMAD1,&sp->x,&sp->y,&sp->z,v3df_dontpan);
             else
                 madhandle = PlaySound(DIGI_ANIMEMAD2,&sp->x,&sp->y,&sp->z,v3df_dontpan);
@@ -407,9 +419,10 @@ int DoWashGirl(short SpriteNum)
     {
         static int handle;
 
+        int const pick = RANDOM_P2(1024<<4)>>4;
         if (!FX_SoundValidAndActive(handle))
         {
-            if (RANDOM_P2(1024<<4)>>4 > 500)
+            if (pick > 500)
                 handle = PlaySound(DIGI_ANIMESING1,&sp->x,&sp->y,&sp->z,v3df_dontpan);
             else
                 handle = PlaySound(DIGI_ANIMESING2,&sp->x,&sp->y,&sp->z,v3df_dontpan);
@@ -437,9 +450,10 @@ int DoWashGirl(short SpriteNum)
     {
         static int madhandle;
 
+        int const pick = RANDOM_RANGE(1000<<8)>>8;
         if (!FX_SoundValidAndActive(madhandle))
         {
-            if (RANDOM_RANGE(1000<<8)>>8 > 500)
+            if (pick > 500)
                 madhandle = PlaySound(DIGI_ANIMEMAD1,&sp->x,&sp->y,&sp->z,v3df_dontpan);
             else
                 madhandle = PlaySound(DIGI_ANIMEMAD2,&sp->x,&sp->y,&sp->z,v3df_dontpan);
@@ -481,9 +495,10 @@ int NullWashGirl(short SpriteNum)
     {
         static int madhandle;
 
+        int const pick = RANDOM_RANGE(1000<<8)>>8;
         if (!FX_SoundValidAndActive(madhandle))
         {
-            if (RANDOM_RANGE(1000<<8)>>8 > 500)
+            if (pick > 500)
                 madhandle = PlaySound(DIGI_ANIMEMAD1,&sp->x,&sp->y,&sp->z,v3df_dontpan);
             else
                 madhandle = PlaySound(DIGI_ANIMEMAD2,&sp->x,&sp->y,&sp->z,v3df_dontpan);
@@ -1286,10 +1301,9 @@ int DoCarGirl(short SpriteNum)
         {
             static int madhandle;
 
+            short const choose = RANDOM_RANGE(1000);
             if (!FX_SoundValidAndActive(madhandle))
             {
-                short choose;
-                choose = RANDOM_RANGE(1000);
 
                 if (choose > 750)
                     madhandle = PlaySound(DIGI_LANI049,&sp->x,&sp->y,&sp->z,v3df_dontpan);
@@ -1341,10 +1355,9 @@ int NullCarGirl(short SpriteNum)
     {
         static int madhandle;
 
+        short const choose = RANDOM_RANGE(1000);
         if (!FX_SoundValidAndActive(madhandle))
         {
-            short choose;
-            choose = RANDOM_RANGE(1000);
 
             if (choose > 750)
                 madhandle = PlaySound(DIGI_LANI049,&sp->x,&sp->y,&sp->z,v3df_dontpan);
@@ -1509,10 +1522,9 @@ int DoMechanicGirl(short SpriteNum)
         {
             static int madhandle;
 
+            short const choose = RANDOM_RANGE(1000);
             if (!FX_SoundValidAndActive(madhandle))
             {
-                short choose;
-                choose = RANDOM_RANGE(1000);
 
                 if (choose > 750)
                     madhandle = PlaySound(DIGI_LANI073,&sp->x,&sp->y,&sp->z,v3df_dontpan);
@@ -1564,10 +1576,9 @@ int NullMechanicGirl(short SpriteNum)
     {
         static int madhandle;
 
+        short const choose = RANDOM_RANGE(1000);
         if (!FX_SoundValidAndActive(madhandle))
         {
-            short choose;
-            choose = RANDOM_RANGE(1000);
 
             if (choose > 750)
                 madhandle = PlaySound(DIGI_LANI073,&sp->x,&sp->y,&sp->z,v3df_dontpan);
@@ -1677,6 +1688,9 @@ STATE s_SailorGirlThrow[] =
 };
 
 short alreadythrew;
+// The items the standing sailor girl has thrown; kept outside the function so
+// that it can travel to a player who joins a running match (save.cpp).
+short alreadythrew2;
 
 int
 SetupSailorGirl(short SpriteNum)
@@ -1733,24 +1747,25 @@ int DoSailorGirl(short SpriteNum)
         {
             static int madhandle;
 
-            if (!FX_SoundValidAndActive(madhandle))
-            {
-                short choose;
-                choose = RANDOM_RANGE(1000);
+            short const choose = RANDOM_RANGE(1000);
+            SWBOOL const quiet = !FX_SoundValidAndActive(madhandle);
 
-                if (choose > 750 && alreadythrew < 3)
-                {
-                    ActorCoughItem(SpriteNum);
-                    alreadythrew++;
+            if (choose > 750 && alreadythrew < 3)
+            {
+                // (the item comes whether or not she can be heard)
+                ActorCoughItem(SpriteNum);
+                alreadythrew++;
+                if (quiet)
                     madhandle = PlaySound(DIGI_LANI060,&sp->x,&sp->y,&sp->z,v3df_dontpan);
-                }
-                else if (choose > 500)
-                    madhandle = PlaySound(DIGI_LANI063,&sp->x,&sp->y,&sp->z,v3df_dontpan);
-                else if (choose > 250)
-                    madhandle = PlaySound(DIGI_LANI065,&sp->x,&sp->y,&sp->z,v3df_dontpan);
-                else
-                    madhandle = PlaySound(DIGI_LANI066,&sp->x,&sp->y,&sp->z,v3df_dontpan);
             }
+            else if (!quiet)
+                ;
+            else if (choose > 500)
+                madhandle = PlaySound(DIGI_LANI063,&sp->x,&sp->y,&sp->z,v3df_dontpan);
+            else if (choose > 250)
+                madhandle = PlaySound(DIGI_LANI065,&sp->x,&sp->y,&sp->z,v3df_dontpan);
+            else
+                madhandle = PlaySound(DIGI_LANI066,&sp->x,&sp->y,&sp->z,v3df_dontpan);
             ChangeState(SpriteNum,s_SailorGirlThrow);
             u->WaitTics = SEC(1)+SEC(RANDOM_RANGE(3<<8)>>8);
             u->FlagOwner = 0;
@@ -1778,7 +1793,7 @@ int NullSailorGirl(short SpriteNum)
     USERp u = User[SpriteNum];
     SPRITEp sp = User[SpriteNum]->SpriteP;
     SWBOOL ICanSee = FALSE;
-    static short alreadythrew = 0;
+    short &alreadythrew = alreadythrew2;   // this function's own count (was a static in here)
 
     DoActorPickClosePlayer(SpriteNum);
     ICanSee = FAFcansee(sp->x,sp->y,SPRITEp_MID(sp),sp->sectnum,u->tgt_sp->x,u->tgt_sp->y,u->tgt_sp->z,u->tgt_sp->sectnum);
@@ -1793,24 +1808,25 @@ int NullSailorGirl(short SpriteNum)
     {
         static int madhandle;
 
-        if (!FX_SoundValidAndActive(madhandle))
-        {
-            short choose;
-            choose = RANDOM_RANGE(1000);
+        short const choose = RANDOM_RANGE(1000);
+        SWBOOL const quiet = !FX_SoundValidAndActive(madhandle);
 
-            if (choose > 750 && alreadythrew < 3)
-            {
-                ActorCoughItem(SpriteNum);
-                alreadythrew++;
+        if (choose > 750 && alreadythrew < 3)
+        {
+            // (the item comes whether or not she can be heard)
+            ActorCoughItem(SpriteNum);
+            alreadythrew++;
+            if (quiet)
                 madhandle = PlaySound(DIGI_LANI060,&sp->x,&sp->y,&sp->z,v3df_dontpan);
-            }
-            else if (choose > 500)
-                madhandle = PlaySound(DIGI_LANI063,&sp->x,&sp->y,&sp->z,v3df_dontpan);
-            else if (choose > 250)
-                madhandle = PlaySound(DIGI_LANI065,&sp->x,&sp->y,&sp->z,v3df_dontpan);
-            else
-                madhandle = PlaySound(DIGI_LANI066,&sp->x,&sp->y,&sp->z,v3df_dontpan);
         }
+        else if (!quiet)
+            ;
+        else if (choose > 500)
+            madhandle = PlaySound(DIGI_LANI063,&sp->x,&sp->y,&sp->z,v3df_dontpan);
+        else if (choose > 250)
+            madhandle = PlaySound(DIGI_LANI065,&sp->x,&sp->y,&sp->z,v3df_dontpan);
+        else
+            madhandle = PlaySound(DIGI_LANI066,&sp->x,&sp->y,&sp->z,v3df_dontpan);
         ChangeState(SpriteNum,s_SailorGirlThrow);
         u->WaitTics = SEC(1)+SEC(RANDOM_RANGE(3<<8)>>8);
         u->FlagOwner = 0;
@@ -2019,10 +2035,9 @@ int NullPruneGirl(short SpriteNum)
     {
         static int madhandle;
 
+        short const choose = RANDOM_RANGE(1000);
         if (!FX_SoundValidAndActive(madhandle))
         {
-            short choose;
-            choose = RANDOM_RANGE(1000);
 
             if (choose > 750)
                 madhandle = PlaySound(DIGI_LANI089,&sp->x,&sp->y,&sp->z,v3df_dontpan);

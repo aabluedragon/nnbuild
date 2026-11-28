@@ -20134,12 +20134,17 @@ void InitLevelGlobals(void)
 void InitLevelGlobals2(void)
 {
     extern short Bunny_Count;
+    extern short alreadythrew2;
     // GLOBAL RESETS NOT DONE for LOAD GAME
     // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
     InitTimingVars();
     TotalKillable = 0;
     Bunny_Count = 0;
     FinishAnim = 0;
+    // (Was a static inside a sailor girl's function and kept its count for as
+    // long as the program ran: not the same on computers that had played
+    // different things before the match.)
+    alreadythrew2 = 0;
 }
 
 void
