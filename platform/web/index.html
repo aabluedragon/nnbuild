@@ -20,11 +20,13 @@
      class "home", in place of the "site-nav" comment in the header. */
   header .home { display: inline-block; margin-top: 4px; color: #8a949e; font-size: 13px; text-decoration: none; }
   header .home:hover { color: #d8dde3; }
-  #stage { position: relative; width: min(96vw, calc((100vh - 190px) * 4 / 3)); aspect-ratio: 4 / 3; background: #000; }
-  /* The game draws 640x480; the browser scales it. "pixelated" keeps the pixels sharp. */
+  /* --w and --h are the shape of the picture: 4 by 3 unless the player picks a
+     video mode of another shape in the game's VIDEO SETUP (see fitPicture). */
+  #stage { position: relative; width: min(96vw, calc((100vh - 190px) * var(--w, 4) / var(--h, 3))); aspect-ratio: var(--w, 4) / var(--h, 3); background: #000; }
+  /* The game draws a small picture (640x480 unless changed); the browser scales it. "pixelated" keeps the pixels sharp. */
   #canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; outline: none; background: #000; }
   #stage:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; display: flex; align-items: center; justify-content: center; }
-  #stage:fullscreen #canvas { width: min(100vw, 100vh * 4 / 3); height: min(100vh, 100vw * 3 / 4); }
+  #stage:fullscreen #canvas { width: min(100vw, 100vh * var(--w, 4) / var(--h, 3)); height: min(100vh, 100vw * var(--h, 3) / var(--w, 4)); }
   #overlay {
     position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px;
     align-items: center; justify-content: center; text-align: center; padding: 24px;
@@ -130,11 +132,40 @@ $('showlog').onclick = ev => {
   logEl.textContent = logLines.join('\n');
   logEl.scrollTop = logEl.scrollHeight;
 };
-$('fullscreen').onclick = () => {
+// Full screen: the part of the page that holds the game fills the screen, and
+// the picture is scaled to fit. The button here does it, and so does
+// FULLSCREEN in the game's VIDEO SETUP, through Module.nnbFullscreen below. A
+// browser grants it only shortly after a key or a click; when it does not,
+// nothing happens.
+function setFullscreen(on) {
   const stage = $('stage');
-  if (document.fullscreenElement) document.exitFullscreen();
-  else if (stage.requestFullscreen) stage.requestFullscreen().then(() => $('canvas').focus()).catch(() => {});
-};
+  if (!on) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+  else if (!document.fullscreenElement && stage.requestFullscreen)
+    stage.requestFullscreen().then(() => $('canvas').focus())
+         .catch(err => addLog('The browser did not go full screen: ' + (err && err.message ? err.message : err)));
+}
+$('fullscreen').onclick = () => setFullscreen(!document.fullscreenElement);
+// Esc is the game's key for its menu and the browser's key for leaving full
+// screen. Where the browser can be asked to (Chrome and Edge), Esc is left to
+// the game while the page is full screen; holding Esc down still leaves it.
+document.addEventListener('fullscreenchange', () => {
+  const keys = navigator.keyboard;
+  if (!keys || !keys.lock) return;
+  if (document.fullscreenElement) keys.lock(['Escape']).catch(() => {});
+  else keys.unlock();
+});
+
+// The game sets the canvas to the size of the video mode it draws. The page
+// shows it in that shape. Two classic modes are the exception: 320x200 and
+// 640x400 were made for a 4 by 3 screen.
+function fitPicture() {
+  const c = $('canvas'), w = c.width, h = c.height;
+  if (!w || !h) return;
+  const classic = (w === 320 && h === 200) || (w === 640 && h === 400);
+  $('stage').style.setProperty('--w', classic ? 4 : w);
+  $('stage').style.setProperty('--h', classic ? 3 : h);
+}
+new MutationObserver(fitPicture).observe($('canvas'), { attributes: true, attributeFilter: ['width', 'height'] });
 
 let servedGrp;            // undefined: still looking; null: none; Uint8Array: downloaded
 let chosenGrp = null;     // Uint8Array the player picked just now
@@ -324,6 +355,8 @@ function restart(what, value) {
 var Module = {
   canvas: $('canvas'),
   nnbRestart: restart,
+  // The game's own full screen setting (VIDEO SETUP) asks the page for it.
+  nnbFullscreen: on => setFullscreen(!!on),
   // Whether this browser can run the 32-bit or the 64-bit build of the program.
   nnbCanRun: bits => bits === 32 || (bits === 64 && has64),
   // The 64-bit build is the same program under another name (see below).

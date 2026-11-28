@@ -7,6 +7,9 @@
 //   CDP_CHROME_FLAGS  more switches for it, separated by spaces
 //   CDP_HOST_RULES    host names the browser is to find at given addresses, for example
 //                     "MAP play.test 192.168.1.20" (the browser's --host-resolver-rules)
+//   CDP_REAL_SIZE=1   do not fix the page at 1000x800; with a windowed browser
+//                     (CDP_CHROME pointing at one that drops --headless) the
+//                     page then changes size when it goes full screen
 //   CDP_BROWSER=electron, CDP_ELECTRON=<program>
 //                     use a bare Electron window instead (game/electron-shell).
 //                     Useful where the installed Chrome is not allowed WebRTC:
@@ -108,7 +111,11 @@ try {
         }
     };
     await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
-    await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
+    // A fixed page size, so that click positions and screenshots are the same
+    // everywhere. CDP_REAL_SIZE=1 leaves the size to the browser's window: a
+    // page that goes full screen is then really resized, which a fixed size hides.
+    if (!process.env.CDP_REAL_SIZE)
+        await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
     // "init:js" steps run in the page before any of its own scripts.
     for (const step of steps)
         if (step.startsWith('init:')) await send('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });

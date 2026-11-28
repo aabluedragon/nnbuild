@@ -13,14 +13,19 @@ experimental. It is not part of the releases; you build and host it yourself.
 - **Sound and music.**
 - **Saved games and settings.** They are kept in the browser (IndexedDB) and
   are there again on the next visit.
-- **Keyboard and mouse**, and full screen.
+- **Keyboard and mouse**, and full screen: from the page's **Full screen**
+  button, or with **FULLSCREEN** in the game's VIDEO SETUP, which does the
+  same. In Chrome and Edge, <kbd>Esc</kbd> still opens the game's menu while
+  the page is full screen; hold it down to leave full screen.
+- **Other picture sizes.** The game draws 640×480 unless you pick another
+  **RESOLUTION** in VIDEO SETUP; the page scales whatever it draws to fit.
 
 ## What is left out
 
 | Left out | Why |
 | --- | --- |
 | Hosting a match, and the list of servers | A web page cannot listen for connections, and the lobby is asked over UDP. The web build joins by address. |
-| The OpenGL renderers (Polymost, Polymer) | They use desktop OpenGL calls that a browser's WebGL does not have. The picture is drawn by the software renderer at 640×480 and scaled up by the page. |
+| The OpenGL renderers (Polymost, Polymer) | They use desktop OpenGL calls that a browser's WebGL does not have. The picture is drawn by the software renderer and scaled by the page. |
 | The built-in map editor | It needs OpenGL. |
 | The other games (Shadow Warrior, Blood, Redneck Rampage, Exhumed) | Merging several games into one program needs linker steps that the WebAssembly tools do not offer. |
 | `fetch()` in script mods | The web build has no HTTP client of its own. The call reports an error to the script. |

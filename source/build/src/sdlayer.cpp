@@ -78,6 +78,23 @@ void engineBrowserWait(unsigned milliseconds)
     emscripten_sleep(milliseconds);
     sdlayer_lastBrowserTurn = emscripten_get_now();
 }
+
+// The web build's full screen is the page's: the page puts the game on the
+// whole screen and scales the picture, whatever size the game draws
+// (platform/web/index.html, Module.nnbFullscreen). SDL's own full screen is
+// not used: it resizes the canvas to the screen behind the game's back. A
+// browser may refuse (it allows full screen only shortly after a key or a
+// click) and the player can leave it with the browser's own key, so what the
+// page says is the case is read back as well (handleevents).
+static void sdlayer_webSetFullscreen(int on)
+{
+    EM_ASM({ if (Module['nnbFullscreen']) Module['nnbFullscreen']($0); }, on);
+}
+
+static int sdlayer_webIsFullscreen(void)
+{
+    return EM_ASM_INT({ return document.fullscreenElement ? 1 : 0; });
+}
 #endif
 
 #if SDL_MAJOR_VERSION >= 2
@@ -1527,7 +1544,13 @@ void videoGetModes(int display)
             continue;
 
         // 8-bit == Software, 32-bit == OpenGL
+#ifdef __EMSCRIPTEN__
+        // On a web page every size can be shown full screen: the page scales
+        // the picture (sdlayer_webSetFullscreen).
+        SDL_ADDMODE(mode.x, mode.y, 8, 1);
+#else
         SDL_ADDMODE(mode.x, mode.y, 8, 0);
+#endif
 
 #ifdef USE_OPENGL
         if (nogl)
@@ -1852,6 +1875,7 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
     int const matchedResolution = (desktopmode.w == x && desktopmode.h == y);
     int const borderless = (r_borderless == 1 || (r_borderless == 2 && matchedResolution)) ? SDL_WINDOW_BORDERLESS : 0;
 
+#ifndef __EMSCRIPTEN__   // the web build's full screen is the page's, see sdlayer_webSetFullscreen
     if (fs)
     {
         SDL_DisplayMode dispmode = { 0, x, y, maxrefreshfreq, nullptr }, newmode;
@@ -1872,6 +1896,7 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
                 refreshfreq = newmode.refresh_rate;
         }
     }
+#endif
 
     static double lastrefreshfreq;
 
@@ -1883,6 +1908,10 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
 
     SDL_SetWindowSize(sdl_window, x, y);
 
+#ifdef __EMSCRIPTEN__
+    sdlayer_webSetFullscreen(fs);
+    (void)borderless;
+#else
     if (fs)
     {
         // NNBuild: use desktop (borderless) fullscreen rather than exclusive mode-changing
@@ -1910,8 +1939,24 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
                                               g_windowPosValid ? g_windowPos.y : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(newdisplayindex));
         }
     }
+#endif
 
     SDL_FlushEvent(SDL_WINDOWEVENT);
+
+    // The software renderer copies its picture into the window's own surface
+    // (only that renderer has one in hand). A window that changed size has a
+    // new surface of the new size, and the one in hand is the old, smaller or
+    // larger one: the next frame, copied out at the new size, ran past the end
+    // of it. Nothing showed until memory that was overwritten was used, which
+    // in the web build was when a level started after a change of video mode.
+    if (sdl_surface)
+    {
+        SDL_Surface *const current = SDL_GetWindowSurface(sdl_window);
+        if (current)
+            sdl_surface = current;
+        else
+            LOG_F(ERROR, "Unable to get the window's surface: %s.", SDL_GetError());
+    }
 #endif
 
     videoFadePalette(palfadergb.r, palfadergb.g, palfadergb.b, palfadedelta);
@@ -2339,6 +2384,27 @@ void videoShowFrame(int32_t w)
         LOG_F(WARNING, "Frame was still locked at a depth of %d when videoShowFrame() was called!", lockcount);
         while (lockcount) videoEndDrawing();
     }
+
+#if SDL_MAJOR_VERSION >= 2
+    {
+        // The picture is copied out at the size the video mode asked for. If
+        // the surface in hand is not that size, the window has changed since:
+        // take its current surface, and leave the frame out rather than write
+        // past the end of a surface that is still too small.
+        vec2_t const need = softsurface_getDestinationBufferResolution();
+
+        if (sdl_surface->w != need.x || sdl_surface->h != need.y)
+        {
+            SDL_Surface *const current = SDL_GetWindowSurface(sdl_window);
+            if (current)
+                sdl_surface = current;
+        }
+
+        int64_t const bytesNeeded = (int64_t)need.x * need.y * sdl_surface->format->BytesPerPixel;
+        if (bytesNeeded > (int64_t)sdl_surface->pitch * sdl_surface->h)
+            return;
+    }
+#endif
 
     if (SDL_MUSTLOCK(sdl_surface)) SDL_LockSurface(sdl_surface);
     softsurface_blitBuffer((uint32_t*) sdl_surface->pixels, sdl_surface->format->BitsPerPixel);
@@ -3004,6 +3070,19 @@ int32_t handleevents(void)
 #ifdef __EMSCRIPTEN__
     if (emscripten_get_now() - sdlayer_lastBrowserTurn >= 4.0)
         sdlayer_giveBrowserATurn();
+
+    // Whether the page shows the game full screen is the page's to say: the
+    // player has the page's own button and the browser's key for it too.
+    {
+        static double lastLook;
+        double const  now = emscripten_get_now();
+
+        if (sdl_window && now - lastLook >= 250.0)
+        {
+            lastLook   = now;
+            fullscreen = sdlayer_webIsFullscreen();
+        }
+    }
 #endif
 
     int32_t rv;
