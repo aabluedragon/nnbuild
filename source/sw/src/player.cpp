@@ -8112,6 +8112,8 @@ domovethings(void)
     SWBOOL MyCommPlayerQuit(void);
     extern unsigned int MoveThingsCount;
     extern int FinishTimer;
+    void SyncTraceMove(void);
+    void SyncTestFault(void);
 
 
     // grab values stored in the fifo and put them in the players vars
@@ -8323,6 +8325,8 @@ domovethings(void)
         }
     }
 
+    SyncTraceMove();    // tests only (sync.cpp)
+    SyncTestFault();
 
     //if (DemoSyncRecord && !DemoPlaying)
     //    demosync_record();
