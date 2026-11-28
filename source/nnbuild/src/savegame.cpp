@@ -529,6 +529,11 @@ int32_t G_LoadPlayer(int32_t spot)
     if (kdfread(&ud.coop,sizeof(ud.coop),1,fil) != 1) goto corrupt;
     ud.m_coop = ud.coop;
 
+    // The match flags and the game type are both known now. A level start
+    // would have told the game type table whether weapons stay; a loaded game
+    // (and the state a late joiner loads is one) has to do the same.
+    G_UpdateWeaponStay();
+
     if (kdfread(&g_curViewscreen,sizeof(g_curViewscreen),1,fil) != 1) goto corrupt;
     if (kdfread(&connecthead,sizeof(connecthead),1,fil) != 1) goto corrupt;
     if (kdfread(connectpoint2,sizeof(connectpoint2),1,fil) != 1) goto corrupt;

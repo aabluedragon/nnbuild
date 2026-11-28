@@ -2045,6 +2045,21 @@ void G_SetupFilenameBasedMusic(char* nameBuf, const char* fileName)
     }
 }
 
+// The game type table says whether weapons stay where they are picked up, and
+// the scripts' pick-up test reads it there. The match flags are where it is
+// chosen. So whatever sets the match flags has to bring the table in line: a
+// level start, and also a loaded game and the state a late joiner is sent,
+// neither of which goes through a level start. A late joiner whose table
+// still said "weapons do not stay" took a weapon away that stayed for
+// everyone else, and lost sync the moment it picked one up.
+void G_UpdateWeaponStay(void)
+{
+    if (DMFLAGS_TEST(DMFLAG_WEAPONSTAY)) // [JM] Needed this hack for backwards compat.
+        Gametypes[ud.coop].flags |= GAMETYPE_WEAPSTAY;
+    else
+        Gametypes[ud.coop].flags &= ~(GAMETYPE_WEAPSTAY);
+}
+
 int G_EnterLevel(int g)
 {
     int i;
@@ -2085,10 +2100,7 @@ int G_EnterLevel(int g)
     if (!GTFLAGS(GAMETYPE_COOP))
         DMFLAGS_SET(DMFLAG_NODMWEAPONSPAWNS, false);
 
-    if (DMFLAGS_TEST(DMFLAG_WEAPONSTAY)) // [JM] Needed this hack for backwards compat.
-        Gametypes[ud.coop].flags |= GAMETYPE_WEAPSTAY;
-    else
-        Gametypes[ud.coop].flags &= ~(GAMETYPE_WEAPSTAY);
+    G_UpdateWeaponStay();
 
     Gv_RefreshPointers();
     // ---------------------------------

@@ -87,6 +87,7 @@ extern void Net_ClearScoreArchive(void);
 extern void G_ResetTimers(void);
 extern void clearfifo(void);
 extern int  G_EnterLevel(int g);
+extern void G_UpdateWeaponStay(void);
 extern void G_BackToMenu(void);
 extern int A_GetHitscanRange(int i);
 extern void ChangeToMenu(int cm);
