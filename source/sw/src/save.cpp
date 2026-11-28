@@ -332,6 +332,10 @@ PanelNdxToSprite(PLAYERp pp, int ndx)
     return NULL;
 }
 
+// What SaveGame was writing when a pointer had no name in the save tables
+// (saveable.cpp); set by the SaveSym...Info macros below.
+static const char *s_saveWhat = "";
+
 int SaveSymDataInfo(MFILE_WRITE fil, void *ptr)
 {
     saveddatasym sym;
@@ -339,6 +343,8 @@ int SaveSymDataInfo(MFILE_WRITE fil, void *ptr)
     if (Saveable_FindDataSym(ptr, &sym))
     {
         FILE *fp;
+
+        LOG_F(ERROR, "Saved game: the data %s points at (%p) is not in the save tables", s_saveWhat, ptr);
 
         fp = fopen("savegame symbols missing.txt", "a");
         if (fp)
@@ -361,6 +367,8 @@ static int SaveSymCodeInfo_raw(MFILE_WRITE fil, void *ptr)
     {
         FILE *fp;
 
+        LOG_F(ERROR, "Saved game: the function %s points at (%p) is not in the save tables", s_saveWhat, ptr);
+
         fp = fopen("savegame symbols missing.txt", "a");
         if (fp)
         {
@@ -379,6 +387,10 @@ static int SaveSymCodeInfo(MFILE_WRITE fil, T * ptr)
 {
     return SaveSymCodeInfo_raw(fil, (void *)ptr);
 }
+
+// From here on the two take note of what they are asked to write, for the log.
+#define SaveSymDataInfo(fil, ptr) (s_saveWhat = #ptr, SaveSymDataInfo((fil), (ptr)))
+#define SaveSymCodeInfo(fil, ptr) (s_saveWhat = #ptr, SaveSymCodeInfo((fil), (ptr)))
 
 int LoadSymDataInfo(MFILE_READ fil, void **ptr)
 {
@@ -419,6 +431,8 @@ int SaveGame(short save_num)
         CON_Message("There was a problem saving. See \"Save Help\" section of release notes.");
     else
         PutStringInfo(&Player[myconnectindex], "Game Saved");
+
+    LOG_F(INFO, "Saved game %s%s", game_name, saveisshot ? " could not be written in full" : " written");
 
     return saveisshot ? -1 : 0;
 }
@@ -958,7 +972,9 @@ int LoadGame(short save_num)
     if ((fil = MOPEN_READ(game_name)) == MOPEN_READ_ERR)
         return -1;
 
-    return LoadGameFrom(fil, save_num);
+    int const failed = LoadGameFrom(fil, save_num);
+    LOG_F(INFO, "Saved game %s %s", game_name, failed ? "could not be loaded" : "loaded");
+    return failed;
 }
 
 // Reads the game from <fil> and closes it.

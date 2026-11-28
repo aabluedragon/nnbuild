@@ -762,6 +762,10 @@ waitforeverybody(void)
                 netbroadcastpacket(tempbuf, size);
             return;
         }
+
+        // (A player whose host has gone: see SW_NetBarrierGiveUp.)
+        if (QuitFlag && SW_NetLateJoinEnabled() && myconnectindex != connecthead)
+            return;
     }
 }
 
@@ -1866,6 +1870,7 @@ getpackets(void)
             // The tick this packet is for.  Every other player's input comes
             // from these packets alone, so the host's count is the tick.
             unsigned int const tick = Player[connecthead].movefifoend;
+            SW_NetHeardInput(otherconnectindex);
 
             if ((tick & (TIMERUPDATESIZ - 1)) == 0)
             {

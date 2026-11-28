@@ -541,6 +541,7 @@ void SyncTraceMove(void)
 
     uint32_t players = 2166136261u, sprites = 2166136261u, users = 2166136261u, world = 2166136261u;
     int nsprites = 0, i;
+    char flags[MAX_SW_PLAYERS_REG * 12 + 1] = "";
 
     TRAVERSE_CONNECT(i)
     {
@@ -548,13 +549,17 @@ void SyncTraceMove(void)
         TRACE_ADD(players, i);
         TRACE_ADD(players, pp->posx); TRACE_ADD(players, pp->posy); TRACE_ADD(players, pp->posz);
         TRACE_ADD(players, pp->q16ang); TRACE_ADD(players, pp->q16horiz);
-        // (Mouse aiming is each player's own setting, known on its own computer only.)
-        TRACE_ADD(players, pp->cursectnum); TRACE_ADD(players, pp->Flags & ~PF_MOUSE_AIMING_ON);
+        // Three flags are kept by each player's own computer only, as it
+        // reads its keys and mouse (mouse aiming, and the two that go with
+        // looking up and down: the others just take the view from the input).
+        int const flagsHere = pp->Flags & ~(PF_MOUSE_AIMING_ON | PF_LOOKING | PF_LOCK_HORIZ);
+        TRACE_ADD(players, pp->cursectnum); TRACE_ADD(players, flagsHere);
         TRACE_ADD(players, pp->xvect); TRACE_ADD(players, pp->yvect);
         TRACE_ADD(players, pp->WpnFlags); TRACE_ADD(players, pp->Armor); TRACE_ADD(players, pp->Kills);
         players = TraceSum(players, pp->WpnAmmo, sizeof(pp->WpnAmmo));
         players = TraceSum(players, pp->InventoryAmount, sizeof(pp->InventoryAmount));
         TRACE_ADD(players, pp->PlayerSprite);
+        Bsnprintf(flags + Bstrlen(flags), sizeof(flags) - Bstrlen(flags), " %x", (unsigned)flagsHere);
         if (pp->PlayerSprite >= 0 && User[pp->PlayerSprite])
         {
             TRACE_ADD(players, User[pp->PlayerSprite]->Health);
@@ -605,9 +610,10 @@ void SyncTraceMove(void)
         TRACE_ADD(world, wall[i].cstat); TRACE_ADD(world, wall[i].lotag); TRACE_ADD(world, wall[i].hitag);
     }
 
-    LOG_F(INFO, "net trace: move %u seed %08x players %08x sprites %d:%08x users %08x world %08x anims %d list %x checks %u",
-          MoveThingsCount, (unsigned)randomseed, players, nsprites, sprites, users, world, (int)AnimCnt,
-          [] { int j; unsigned m = 0; TRAVERSE_CONNECT(j) m |= 1u << j; return m; } (), SyncChecksDone);
+    extern short Level;
+    LOG_F(INFO, "net trace: level %d move %u seed %08x players %08x sprites %d:%08x users %08x world %08x anims %d list %x flags%s checks %u",
+          (int)Level, MoveThingsCount, (unsigned)randomseed, players, nsprites, sprites, users, world, (int)AnimCnt,
+          [] { int j; unsigned m = 0; TRAVERSE_CONNECT(j) m |= 1u << j; return m; } (), flags, SyncChecksDone);
 }
 
 

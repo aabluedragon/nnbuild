@@ -11,6 +11,9 @@
 #         fault    the same, and ALPHA changes its own random numbers some
 #                  seconds after joining. The game's sync check has to notice:
 #                  this run passes when "out of sync" IS reported.
+#         levels   a deathmatch with a time limit of 90 s: one player joins on
+#                  the first level, one a few seconds before it ends, one while
+#                  the score is shown; the match goes on to the second level
 #         classic  host and two players, all there from the start, no --startnow
 #         single   one player, no network: starts a level, saves, loads
 #
@@ -54,10 +57,14 @@ trap cleanup EXIT
 wait_secs() { timeout "$1" tail -f /dev/null; }
 
 # Walk, turn and fire for about <seconds>, after a pause of <first> seconds.
-keys() { # first seconds
-    local out="s$1" t=0
+# Space opens doors and brings a dead player back.
+# With a third argument Space is left out (it also ends the score screen
+# between two levels, which the "levels" test wants to end by itself).
+keys() { # first seconds [nospace]
+    local out="s$1" t=0 space="hold:Space:0.4"
+    [ -n "$3" ] && space="s0.4"
     while [ "$t" -lt "$2" ]; do
-        out="$out hold:Up:2 hold:LCtrl:1 hold:Left:1 hold:Up:2 hold:LCtrl:1 hold:Right:1 s1"
+        out="$out hold:Up:2 hold:LCtrl:1 hold:Left:1 hold:Up:2 $space hold:LCtrl:1 hold:Right:1 s0.6"
         t=$((t + 9))
     done
     echo "$out s600"
@@ -110,7 +117,7 @@ bad()  { echo "   FAILED: $*"; fail=1; }
 report() { # folder  title
     local f="$T/$1/out.txt"
     echo "== $2 ($1)"
-    plain "$f" | grep -a -i -E 'can be joined|Match starts|Late join|joined the match|left the match|taking it out|out of sync|dropped|Test:|Loading level|error' \
+    plain "$f" | grep -a -i -E 'can be joined|Match starts|Late join|joined the match|left the match|taking it out|out of sync|dropped|Test:|Loading level|Saved game|error' \
         | grep -a -v -E 'OpenGL|RTS file' | cut -c1-150 | awk '!seen[$0]++' | head -24
     local desync crash checks
     desync=$(count 'out of sync' "$f")
@@ -127,7 +134,7 @@ report() { # folder  title
 compare_traces() {
     local n=0 diff=0
     for d in "$@"; do
-        plain "$T/$d/out.txt" | grep -a 'net trace: move' | sed 's/.*net trace: move //; s/ checks .*//' > "$T/$d/trace.txt"
+        plain "$T/$d/out.txt" | grep -a 'net trace: level' | sed 's/.*net trace: level \([0-9]*\) move /\1./; s/ checks .*//' > "$T/$d/trace.txt"
     done
     local all="$T/trace-all.txt"; : > "$all"
     for d in "$@"; do awk -v who="$d" '{ print $1, who, $0 }' "$T/$d/trace.txt" >> "$all"; done
@@ -189,6 +196,36 @@ join|fault)
     fi
     ;;
 
+levels)
+    # WangBang with monsters, 3 minutes; -short halves that.
+    RULES="${LJ_RULES:-0,0,2,1,0,0,0,1,0,1}"
+    PA=$((P + 1)); PB=$((P + 2)); PC=$((P + 3))
+    # Nobody presses Space or Enter: the score screen has to end by itself.
+    start host HOST 140 "$(keys 5 130 nospace)" - -short --startnow -autonet "$RULES" -net "/p$P" /n0:4
+    wait_secs 12
+    start alpha ALPHA 125 "$(keys 5 120 nospace)" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
+    wait_secs 72
+    # BRAVO: a few seconds before the level ends.
+    start bravo BRAVO 54 "$(keys 3 50 nospace)" - -autonet "$RULES" -net "/p$PB" /n0 "$(host_for $PB)"
+    wait_secs 9
+    # CHARLIE: while the level is over and the score is on the screen.
+    start charlie CHARLIE 45 "$(keys 12 30 nospace)" - -autonet "$RULES" -net "/p$PC" /n0 "$(host_for $PC)"
+    wait_secs 42
+    cleanup; wait 2>/dev/null
+
+    echo "run: $T   rules: $RULES (time limit halved by -short)   delay: $DELAY ms each way"
+    report host "the host"; report alpha "ALPHA"; report bravo "BRAVO"; report charlie "CHARLIE"
+    echo "== together"
+    compare_traces host alpha bravo charlie
+    has host 'Loading level \$dozer.map' "the host did not go on to the second level"
+    for d in alpha bravo charlie; do has $d 'in the match as player' "$d did not enter"; done
+    has alpha 'Loading level \$dozer.map' "ALPHA did not go on to the second level"
+    has bravo 'Loading level \$dozer.map' "BRAVO did not go on to the second level"
+    has charlie 'in the match as player [0-9], level 2' "CHARLIE did not enter on the second level"
+    total=$((desync_host + desync_alpha + desync_bravo + desync_charlie))
+    [ "$total" = 0 ] || bad "$total out of sync lines"
+    ;;
+
 classic)
     PA=$((P + 1)); PB=$((P + 2))
     start host HOST 45 "$(keys 8 30)" - -autonet "$RULES" -net "/p$P" /n0:3
@@ -209,15 +246,16 @@ classic)
     ;;
 
 single)
-    # A level on its own; F6 saves (the first time it asks for a place: Enter
-    # takes the first, Enter again accepts the name), F9 and Y load that save.
-    start solo SOLO 40 "s6 hold:Up:2 hold:LCtrl:1 key:F6 s1 hold:Enter:0.3 s1 hold:Enter:0.3 s2 hold:Up:3 hold:LCtrl:1 key:F9 s1 hold:Y:0.3 s3 hold:Up:2 s600" - -level1 -nodemo
+    # A level on its own. F2 opens the save menu: Enter takes the first place,
+    # a name, Enter again. F3 opens the load menu: Enter loads that place.
+    start solo SOLO 40 "s6 hold:Up:2 hold:LCtrl:1 key:F2 s1.5 hold:Enter:0.3 s1 type:test s0.5 hold:Enter:0.3 s2.5 hold:Up:3 hold:LCtrl:1 s1 key:F3 s1.5 hold:Enter:0.3 s3 hold:Up:2 s600" - -level1 -nodemo
     wait_secs 26
     cleanup; wait 2>/dev/null
     echo "run: $T"
     report solo "one player"
     has solo 'Loading level' "no level was loaded"
-    if ls "$T"/solo/game*.sav > /dev/null 2>&1; then note "saved game written: $(cd "$T/solo" && ls game*.sav | tr '\n' ' ')"; else bad "no saved game was written"; fi
+    has solo 'Saved game game[0-9].sav written' "no saved game was written"
+    has solo 'Saved game game[0-9].sav loaded' "the saved game was not loaded"
     ;;
 
 *)

@@ -37,6 +37,9 @@ void SW_NetLevelStarted(void);      // a level is about to run on this computer
 // --- the game loop ---------------------------------------------------------
 void SW_NetService(void);           // once every pass of the loop that runs a level
 int  SW_NetFrozen(void);            // the host has stopped the match: take no input
+// A screen between two levels that waits for a key, shown since <startMs>:
+// go on without the key?  (In a match that takes players as it runs.)
+int  SW_NetScreenTimeUp(uint32_t startMs);
 
 // --- a player entering a running match -------------------------------------
 int  SW_NetIsLateJoiner(void);      // the host said so, and this player is not in yet

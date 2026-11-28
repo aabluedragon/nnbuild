@@ -8683,6 +8683,11 @@ static saveable_code saveable_player_code[] =
     SAVE_CODE(DoPlayerDeathFall),
     SAVE_CODE(DoPlayerBeginDiveNoWarp),
     SAVE_CODE(DoPlayerCurrent),
+    // (Not in the list until now: a game could not be saved by a dead player,
+    // and a drowned one is only met when another player's game is written
+    // down.  New entries go at the end: the place in the list is what a saved
+    // game holds.)
+    SAVE_CODE(DoPlayerDeathDrown),
 };
 
 static saveable_data saveable_player_data[] =

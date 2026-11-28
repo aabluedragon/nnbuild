@@ -20496,6 +20496,17 @@ TerminateLevel(void)
     //memset(&User[0], 0, sizeof(User));
     memset(&SectUser[0], 0, sizeof(SectUser));
 
+    // (Players who left the match during the level are not in the list below;
+    // what they had on screen is freed here.)
+    if (SW_NetLateJoinEnabled() && CommEnabled)
+    {
+        for (pnum = 0; pnum < numplayers && pnum < MAX_SW_PLAYERS; pnum++)
+        {
+            pClearSpriteList(Player + pnum);
+            INITLIST(&Player[pnum].PanelSpriteList);
+        }
+    }
+
     TRAVERSE_CONNECT(pnum)
     {
         PLAYERp pp = Player + pnum;
@@ -20601,7 +20612,16 @@ NewLevel(void)
 
     InGame = FALSE;
 
-    if (SW_SHAREWARE)
+    if (SW_NetLateJoinEnabled() && CommEnabled)
+    {
+        // The last level is over: start again at the first, as a new game.
+        if (FinishAnim)
+        {
+            FinishAnim = 0;
+            NewGame = TRUE;
+        }
+    }
+    else if (SW_SHAREWARE)
     {
         if (FinishAnim)
         {
@@ -21421,10 +21441,16 @@ BonusScreen(void)
     }
 
     BonusDone = FALSE;
+    uint32_t const screenStart = timerGetTicks();
     while (!BonusDone)
     {
         handleevents();
         getpackets();
+
+        // A match that takes players as it runs goes on to the next level by
+        // itself: nobody may be at the host's keyboard.
+        if (SW_NetScreenTimeUp(screenStart))
+            break;
 
         // taken from top of faketimerhandler
         if (totalclock < ototalclock + limit)
@@ -21525,6 +21551,17 @@ BonusScreen(void)
 void EndGameSequence(void)
 {
     SWBOOL anim_ok = TRUE;
+
+    // A match that takes players as it runs has no end: after the last level
+    // comes the first again (see NewLevel), with no film and no menu between.
+    if (SW_NetLateJoinEnabled())
+    {
+        BonusScreen();
+        ExitLevel = FALSE;
+        Level = 1;
+        return;
+    }
+
     FadeOut(0, 5);
 
     if ((gs.ParentalLock || Global_PLock) && FinishAnim == ANIM_SUMO)
@@ -21713,9 +21750,11 @@ StatScreen(PLAYERp mpp)
 
     videoNextPage();
 
+    uint32_t const screenStart = timerGetTicks();
+
     if (KeyPressed())
     {
-        while (KeyPressed() && !quitevent) { handleevents(); getpackets(); }
+        while (KeyPressed() && !quitevent && !SW_NetScreenTimeUp(screenStart)) { handleevents(); getpackets(); }
     }
 
     KEY_PRESSED(KEYSC_SPACE) = 0;
@@ -21726,7 +21765,8 @@ StatScreen(PLAYERp mpp)
         PlaySong(voc[DIGI_ENDLEV].name, 3, TRUE, TRUE);
     }
 
-    while (!KEY_PRESSED(KEYSC_SPACE) && !KEY_PRESSED(KEYSC_ENTER))
+    // (A match that takes players as it runs goes on by itself after a while.)
+    while (!KEY_PRESSED(KEYSC_SPACE) && !KEY_PRESSED(KEYSC_ENTER) && !quitevent && !SW_NetScreenTimeUp(screenStart))
     {
         handleevents();
         getpackets();
@@ -21887,6 +21927,13 @@ void MoveLoop(void)
             break;
 
         domovethings();
+
+        // The level (or the game) ended in this tick.  Run no tick after it:
+        // how many more were ready differs from one computer to the next, and
+        // what a player carries into the next level (health, ammunition,
+        // flags) would then differ too.
+        if (CommEnabled && (ExitLevel || QuitFlag))
+            break;
 
 #if DEBUG
         //if (DemoSyncRecord)
@@ -22139,6 +22186,12 @@ RunLevel(void)
         while (ready2send && !SW_NetFrozen() && (totalclock >= ototalclock + synctics))
             UpdateInputs();
     }
+
+    // A host runs a tick as soon as everybody's input for it is here, and
+    // sends that input on at the end of the loop it has just left.  The others
+    // must get the input of the tick that ended the level, or they never see
+    // it end.
+    Net_MasterSendInputs();
 
     ready2send = 0;
 }

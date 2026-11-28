@@ -113,8 +113,15 @@ enum { LJ_NOBODY = 255 };
 #define LJ_ANNOUNCE_TIMEOUT   30000     // ... a newcomer that does not answer is forgotten
 #define LJ_PREPARE_TIMEOUT    120000    // ... the same for one that does not get its level loaded
 #define LJ_FREEZE_TIMEOUT     8000      // ... a player that does not answer FREEZE is taken out
+#define LJ_FREEZE_SILENT      2000      // ... the same when its input had stopped coming before
 #define LJ_STREAM_TIMEOUT     10000     // ... a newcomer that takes no more pieces is forgotten
-#define LJ_JOINER_TIMEOUT     180000    // ... a newcomer gives up on a host that says nothing
+#define LJ_JOINER_TIMEOUT     40000     // ... a newcomer gives up on a host that says nothing
+#define LJ_KEEPALIVE          2000      // ... the host tells a waiting newcomer that it is still wanted
+#define LJ_RETRY              3000      // ... the host tries again after it could not write the match down
+#define LJ_RETRIES            10        // (that many times)
+#define LJ_SCREEN_TIME        10000     // ... a screen between two levels goes on without a key
+#define LJ_HOST_SILENT        20000     // ... a player gives up on a host whose input packets have stopped
+#define LJ_HOST_BARRIER       60000     // ... the same for a host that does not come to a barrier
 
 extern SWBOOL NewGame, ExitLevel, QuitFlag, ready2send, CommEnabled, NetBroadcastMode, FinishedLevel;
 extern uint8_t CommPlayers;
@@ -157,6 +164,8 @@ static int      s_hHeard;           // it has said HELLO
 static int      s_hReadyLevel;      // the level count it has loaded, or -1
 static int      s_hSentLevel;       // the level count it was told, or -1
 static int      s_hAbort;           // it connected again, or gave up
+static int      s_hFailures;        // times the match could not be written down for it
+static uint32_t s_hRetryAt;         // not before this
 static int      s_hColor, s_hAutoRun;
 static char     s_hName[32];
 static uint8_t  s_levelCount;       // counts level starts on the host
@@ -187,6 +196,7 @@ static int      s_jRefused;
 static int      s_jLevelPending;    // LEVEL has arrived and has not been acted on
 static int      s_jLevelCount = -1, s_jLevel, s_jSkill;
 static gNET     s_jNet;
+static uint32_t s_jHeardMs;         // when the host last said anything about the join
 static uint8_t *s_jData;            // the pieces of the match
 static uint8_t *s_jSeen;
 static int      s_jPieces, s_jGot;
@@ -199,6 +209,11 @@ int  SW_NetStartNow(void)        { return s_startNow; }
 int  SW_NetFrozen(void)          { return s_frozen; }
 int  SW_NetIsLateJoiner(void)    { return s_joiner; }
 int  SW_NetSlotDead(int pnum)    { return (unsigned)pnum < MAX_SW_PLAYERS_REG && s_dead[pnum]; }
+
+int SW_NetScreenTimeUp(uint32_t startMs)
+{
+    return s_lateJoin && CommEnabled && timerGetTicks() - startMs > LJ_SCREEN_TIME;
+}
 
 int SW_NetEnteredLate(void)
 {
@@ -343,6 +358,15 @@ void SW_NetHeardInput(int pnum)
         s_inputMs[pnum] = timerGetTicks();
 }
 
+// A player: the host has gone, or has given this player up without this
+// player learning of it (the word is in a packet that then never comes).
+static void PlayerLostHost(const char *when)
+{
+    LOG_F(ERROR, "Nothing from the host for too long (%s); leaving the match", when);
+    QuitFlag = TRUE;
+    ready2send = 0;
+}
+
 // ---------------------------------------------------------------------------
 // Leaving.
 // ---------------------------------------------------------------------------
@@ -374,6 +398,13 @@ static void HostGiveUpOn(int pnum, const char *why)
 
 int SW_NetBarrierGiveUp(int pnum, uint32_t waitStart)
 {
+    if (s_lateJoin && !IsHost() && pnum == connecthead && !QuitFlag
+        && timerGetTicks() - waitStart > LJ_HOST_BARRIER)
+    {
+        PlayerLostHost("it did not get ready");
+        return 0;
+    }
+
     if (!s_lateJoin || !IsHost() || (unsigned)pnum >= MAX_SW_PLAYERS_REG)
         return 0;
     if (s_dead[pnum])
@@ -597,10 +628,18 @@ static void HostForgetNewcomer(const char *why, int refuse)
     LOG_F(WARNING, "Late join: giving up on the player in slot %d: %s", slot, why);
     if (refuse)
     {
+        // Let the word arrive before the place is cut off: wait, for a
+        // moment, until it has been acknowledged.
         uint8_t const reason = (uint8_t)refuse;
         HostSend(slot, LJ_REFUSE, &reason, 1);
-        int other;
-        mmulti_getpacket(&other, NULL);   // let it leave before the place is cut off
+        uint32_t const start = timerGetTicks();
+        do
+        {
+            int other;
+            mmulti_getpacket(&other, NULL);
+            handleevents();
+        }
+        while (mmulti_getoutputcirclesize() > 0 && timerGetTicks() - start < 400);
     }
     mmulti_setextraslot(-1);
     mmulti_dropslot(slot);
@@ -645,14 +684,16 @@ static void HostSendGo(const LjGo &go, int toNewcomer)
 }
 
 // Sends the match as it stands to the newcomer.  Fills in the sizes in <go>.
+// Returns 1 when it was sent, 0 when the newcomer stopped taking it, -1 when
+// the match could not be written down.
 static int HostSendMatch(LjGo &go)
 {
     size_t rawSize = 0;
     uint8_t *const raw = SW_SaveNetSnapshot(&rawSize);
     if (!raw)
     {
-        LOG_F(ERROR, "Late join: the match could not be written down (see \"savegame symbols missing.txt\")");
-        return 0;
+        LOG_F(ERROR, "Late join: the match could not be written down");
+        return -1;
     }
 
     int const bound = LZ4_compressBound((int)rawSize);
@@ -662,7 +703,7 @@ static int HostSendMatch(LjGo &go)
     if (packedSize <= 0)
     {
         Xfree(packed);
-        return 0;
+        return -1;
     }
 
     int const pieces = (packedSize + LJ_CHUNK_SIZE - 1) / LJ_CHUNK_SIZE;
@@ -760,12 +801,23 @@ static void HostFinishFreeze(void)
     go.autoRun = s_hAutoRun;
     Bstrncpyz(go.name, s_hName, sizeof(go.name));
 
-    if (!HostSendMatch(go))
+    int const sent = HostSendMatch(go);
+    if (sent <= 0)
     {
+        // Go on without the newcomer.
         go.slot = LJ_NOBODY;
         go.mask = PlayerListMask();
         HostSendGo(go, 0);
-        HostForgetNewcomer("the match did not reach it", LJ_REFUSE_FAILED);
+        if (sent < 0 && ++s_hFailures < LJ_RETRIES)
+        {
+            // The game could not be written down as it stands now (a state
+            // the save tables do not know).  It may be possible in a moment.
+            s_hState = LJH_PREPARE;
+            s_hSince = timerGetTicks();
+            s_hRetryAt = s_hSince + LJ_RETRY;
+        }
+        else
+            HostForgetNewcomer(sent < 0 ? "the match cannot be written down" : "the match did not reach it", LJ_REFUSE_FAILED);
         StartInputAgain();
         MeetAndGoOn();
         return;
@@ -804,6 +856,8 @@ static void HostJoinMachine(void)
             s_hHeard = 0;
             s_hReadyLevel = s_hSentLevel = -1;
             s_hAbort = 0;
+            s_hFailures = 0;
+            s_hRetryAt = 0;
             s_dead[i] = 0;
             mmulti_setextraslot(i);     // not in the list: have mmulti serve it all the same
             char addr[80];
@@ -847,10 +901,18 @@ static void HostJoinMachine(void)
     case LJH_PREPARE:
         if (s_hSentLevel != s_levelCount)
             HostSendLevel();            // the level has changed since it was told
-        else if (s_hReadyLevel == s_levelCount && ready2send && !ExitLevel)
+        else if (s_hReadyLevel == s_levelCount && ready2send && !ExitLevel && (int32_t)(now - s_hRetryAt) >= 0)
             HostBeginFreeze();
         else if (now - s_hSince > LJ_PREPARE_TIMEOUT)
             HostForgetNewcomer("it did not get the level loaded", LJ_REFUSE_FAILED);
+        else if (now - s_hLastSend > LJ_KEEPALIVE)
+        {
+            // Still wanted.  (Between two levels the host says nothing.)
+            uint8_t body[4];
+            NNB_put32((char *)body, SW_NetSnapshotFormat());
+            HostSend(s_hSlot, LJ_ANNOUNCE, body, sizeof(body));
+            s_hLastSend = now;
+        }
         break;
 
     case LJH_FREEZE:
@@ -862,7 +924,8 @@ static void HostJoinMachine(void)
                 continue;
             if (mmulti_slotgone(i))
                 HostGiveUpOn(i, "closed its connection");
-            else if (now - s_hSince > LJ_FREEZE_TIMEOUT)
+            else if (now - s_hSince > LJ_FREEZE_TIMEOUT
+                     || (now - s_hSince > LJ_FREEZE_SILENT && now - s_inputMs[i] > (uint32_t)s_inputTimeout))
                 HostGiveUpOn(i, "does not answer");
             else
                 waiting = 1;
@@ -906,6 +969,8 @@ void SW_NetService(void)
     {
         if (s_goPending)
             PlayerGo();
+        else if (s_lateJoin && ready2send && timerGetTicks() - s_inputMs[connecthead] > LJ_HOST_SILENT)
+            PlayerLostHost("no input packets");
         return;
     }
 
@@ -930,6 +995,9 @@ int SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len)
         return 0;
 
     int const host = IsHost();
+
+    if (!host && from == connecthead)
+        s_jHeardMs = timerGetTicks();
 
     switch (pkt[1])
     {
@@ -1152,12 +1220,11 @@ static int JoinerEnter(void)
 
 int SW_NetLateJoinClient(void)
 {
-    uint32_t const start = timerGetTicks();
-    uint32_t lastSay = 0, lastDraw = 0, lastHeard = start;
+    uint32_t lastSay = 0, lastDraw = 0;
     int levelLoaded = 0;
-    int lastGot = 0;
 
     ready2send = 0;
+    s_jHeardMs = timerGetTicks();
 
     while (1)
     {
@@ -1180,7 +1247,6 @@ int SW_NetLateJoinClient(void)
             // also leaves the engine as a level start leaves it, which a saved
             // game counts on.
             s_jLevelPending = 0;
-            lastHeard = now;
             s_jStatus = "Loading the level";
             JoinerDraw();
 
@@ -1197,16 +1263,11 @@ int SW_NetLateJoinClient(void)
             LOG_F(INFO, "Late join: level %d is loaded; asking the host for the match", (int)Level);
             s_jStatus = "Waiting for the host to stop the match";
             lastSay = 0;
+            s_jHeardMs = timerGetTicks();   // (loading took its time)
         }
 
         if (s_goPending)
             return JoinerEnter();
-
-        if (s_jGot != lastGot)
-        {
-            lastGot = s_jGot;
-            lastHeard = now;
-        }
 
         if (now - lastSay > 500)
         {
@@ -1218,7 +1279,7 @@ int SW_NetLateJoinClient(void)
             JoinerDraw();
             lastDraw = now;
         }
-        if (now - lastHeard > LJ_JOINER_TIMEOUT)
+        if (timerGetTicks() - s_jHeardMs > LJ_JOINER_TIMEOUT)
             return JoinerFail("the host does not answer");
     }
 }
