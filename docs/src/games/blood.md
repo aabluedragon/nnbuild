@@ -1,9 +1,10 @@
 # Blood
 
 Blood has its own runtime inside NNBuild. It plays the game and has
-multiplayer with lobby options on the command line. The map editor, script
-mods, the dedicated server and the host console commands belong to the Duke
-Nukem 3D runtime and are not available here.
+multiplayer with lobby options on the command line. A host can let players
+join a match that is already running. The map editor, script mods and the
+host console commands belong to the Duke Nukem 3D runtime and are not
+available here.
 
 | | |
 | --- | --- |
@@ -19,7 +20,8 @@ own copy of the game. The runtime opens these files from it:
 
 - `BLOOD.RFF`, `SOUNDS.RFF` and `GUI.RFF`
 - `BLOOD.INI`
-- the art files, starting with `TILES000.ART`
+- the art files, starting with `TILES000.ART`. The shareware game has one art
+  file, `SHARE000.ART`; it is used when there is no `TILES000.ART`.
 - `SURFACE.DAT`, `VOXEL.DAT` and `SHADE.DAT`
 
 If a file named `notblood.pk3` is in a search folder, it is loaded as well.
@@ -105,6 +107,9 @@ nnbuild --game blood --skip-menu -client 192.0.2.10
 | Option | Meaning |
 | --- | --- |
 | `-server <players>` | Start a server for that many players, 1 to 8. |
+| `--startnow` | Server: start the match at once, alone, without waiting in the menu. Players join while it runs. |
+| `--latejoin` | Server: wait for one other player only. More players join while the match runs. |
+| `--headless` | Server: open no window, draw nothing and play no sound. |
 | `-client <host>` | Connect to a server. |
 | `-port <n>` | The server's port. The default is 23513. |
 | `-clientport <n>` | The local port a client uses. |
@@ -122,6 +127,62 @@ nnbuild --game blood --skip-menu -client 192.0.2.10
 
 Further `-mp_` options are listed in
 [Launch options](../reference/command-line.md#blood).
+
+### Joining a running match
+
+A server normally waits until all its players are connected, and nobody can
+come in after that. With `--startnow` or `--latejoin` players can connect while
+the match runs, as long as fewer players are in it than `-server` allows. A
+player who left can come back the same way.
+
+```sh
+# A server for up to 8 players that starts alone and has no window.
+# Its own player takes no part: with -mp_spectating a player named
+# "spectator" is dead from the start.
+nnbuild --game blood --skip-menu --headless -server 8 --startnow \
+    -mp_spectating -pname spectator
+
+# A player, at any time
+nnbuild --game blood --skip-menu -client 192.0.2.10
+```
+
+What happens when a player joins:
+
+- The match stops for everybody while the host sends the newcomer the state of
+  the game, about 420 KB on the first shareware level. On a local network that
+  takes well under a second; with 100 ms of delay each way it took about one
+  and a half seconds.
+- Every computer in the match loads that state, as if a saved game had been
+  loaded. Monsters start thinking afresh and may lose their target, thrown
+  objects lose their speed, and messages on the screen are cleared.
+- The newcomer starts at a start position with the starting equipment and no
+  frags. A player who comes back is a new player and does not get the old
+  score back.
+
+What happens when a player leaves:
+
+- A player who quits from the menu leaves at once.
+- When a player's program or connection dies, the match stands still until
+  the host gives the connection up, which takes 5 seconds. Then the player is
+  removed and the match goes on. The host keeps running when the last player
+  has left.
+
+Rules and limits:
+
+- The host and the player must run the same build of NNBuild, built for the
+  same processor size (both 64-bit, or both 32-bit), and use an episode file
+  with the same name. The host turns away a player that differs, and one for
+  whom no slot is free; the reason is in the player's log.
+- It needs the default packet mode. With `-broadcast` or `-masterslave` the
+  two options are ignored.
+- A player who connects while the host shows the level statistics, or is
+  between two levels, waits until the next level runs.
+- On the statistics screen at the end of a level every player presses a key.
+  A host started with `--startnow` goes on by itself after 10 seconds, and it
+  starts a new match by itself when an episode has ended.
+- If the machines lose sync, the game shows `OUT OF SYNC` and writes
+  `Game out of sync` to its log. It does not repair this; the players have to
+  leave and join again.
 
 Lobby options:
 
@@ -156,6 +217,11 @@ are loaded at once. A file the player already has is not sent again.
   supported.
 - The video mode is not set from the command line.
 - No dedicated server console and no host commands such as kick or map
-  rotation.
+  rotation. A server without a window can be run with `--headless` and
+  `--startnow`, see [Joining a running match](#joining-a-running-match).
+- When the score or time limit of a Bloodbath round is reached, the game
+  names the winner and stays on the level. Somebody has to start a new game
+  from the host's menu, which a server without a window cannot do. Run such
+  a server without limits.
 - Blood does not take part in
   [playing one game's levels in another](overview.md#playing-one-games-levels-in-another).
