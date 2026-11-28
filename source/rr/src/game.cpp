@@ -8098,6 +8098,12 @@ static int G_EndOfLevel(void)
         // Clear potentially loaded per-map ART only after the bonus screens.
         artClearMapArt();
 
+        // The demo has one level, so the end of it is the end of the game: a
+        // single player sees the demo's closing screens and the title, a
+        // match starts the level again.
+        if (RRDEMO)
+            ud.eog = 1;
+
         if (ud.eog)
         {
             ud.eog = 0;

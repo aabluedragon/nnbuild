@@ -992,9 +992,10 @@ static gs_dataSignature_t const gs_dataSignatures[] =
     { GS_GAME_SW,     6235578, 0xACC8DCDEu },
     { GS_GAME_SW,     6236287, 0xB5B71277u },
 
-    // Redneck Rampage / Rides Again.
+    // Redneck Rampage / Rides Again / the 1997 demo (v0.7).
     { GS_GAME_RR,   141174222, 0x19D9BC79u },
     { GS_GAME_RR,   191798609, 0x958018C6u },
+    { GS_GAME_RR,    24753297, 0x278B783Eu },
 
     // PCExhumed / Powerslave full and demo data files.
     { GS_GAME_EXHUMED, 27020745, 0x303CBD89u },

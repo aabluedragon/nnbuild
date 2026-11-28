@@ -1043,7 +1043,10 @@ void G_DoGameStartup(const int32_t *params)
     g_player[0].ps->max_ammo_amount[9] = params[j++];
     g_player[0].ps->max_ammo_amount[11] = params[j++];
 
-    if (RR)
+    // The released game added a value here. The demo's scripts do not have
+    // it; read as if they did, every value after it would be taken from the
+    // wrong place.
+    if (RR && !RRDEMO)
         g_player[0].ps->max_ammo_amount[12] = params[j++];
 
     g_damageCameras     = params[j++];
@@ -2694,7 +2697,7 @@ ifvar:
 
         case CON_GAMESTARTUP:
             {
-                int32_t params[34];
+                int32_t params[34] = {};
 
                 g_scriptPtr--;
                 for (j = 0; j < 34; j++)

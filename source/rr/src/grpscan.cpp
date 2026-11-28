@@ -35,7 +35,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #define DUKE_GRP_ENABLE_DN64_SCAN 1
 #define DUKE_GRP_EXTRA_INTERNAL_ENTRIES \
     { "Redneck Rampage",                       RR_CRC,     141174222, GAMEFLAG_RR,                           0, NULL, NULL }, \
-    { "Redneck Rampage: Rides Again",          RRRA_CRC,   191798609, GAMEFLAG_RR|GAMEFLAG_RRRA,             0, NULL, NULL },
+    { "Redneck Rampage: Rides Again",          RRRA_CRC,   191798609, GAMEFLAG_RR|GAMEFLAG_RRRA,             0, NULL, NULL }, \
+    { "Redneck Rampage Demo (v0.7)",           RRDEMO_CRC, 24753297,  GAMEFLAG_RR|GAMEFLAG_SHAREWARE,        0, NULL, NULL },
 #define DUKE_GRP_EXTRA_SCRIPT_SYMBOLS \
     scriptfile_addsymbolvalue("GAMEFLAG_RR", GAMEFLAG_RR); \
     scriptfile_addsymbolvalue("GAMEFLAG_RRRA", GAMEFLAG_RR|GAMEFLAG_RRRA);

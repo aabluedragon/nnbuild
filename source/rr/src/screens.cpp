@@ -1949,11 +1949,21 @@ void G_DoOrderScreen(void)
 
     P_SetGamePalette(g_player[myconnectindex].ps, BASEPAL, 1);    // JBF 20040308
 
-    for (i=0; i<4; i++)
+    // The demo of Redneck Rampage has four of these screens, all the same
+    // empty board: its program wrote the text on them. One is enough here.
+    for (i=0; i<(RRDEMO ? 1 : 4); i++)
     {
         fadepal(0, 0, 0, 0, 252, 28);
         I_ClearAllInput();
         rotatesprite_fs(160<<16, 100<<16, 65536L, 0, ORDERING+i, 0, 0, 2+8+64+BGSTRETCH);
+        if (RRDEMO)
+        {
+            gametext_center(70, "That was the demo of");
+            gametext_center(84, "Redneck Rampage.");
+            gametext_center(108, "The complete game has");
+            gametext_center(122, "all the levels.");
+            gametext_center(160, "Press any key");
+        }
         fadepal(0, 0, 0, 252, 0, -28);
         while (!I_CheckAllInput())
             G_HandleAsync();

@@ -1,8 +1,8 @@
 # Redneck Rampage
 
-Redneck Rampage has its own runtime inside NNBuild. It plays Redneck Rampage
-and Redneck Rampage: Rides Again, and has multiplayer with lobby options on
-the command line. The map editor, script mods and the host console commands of
+Redneck Rampage has its own runtime inside NNBuild. It plays Redneck Rampage,
+Redneck Rampage: Rides Again and the free demo of 1997, and has multiplayer
+with lobby options on the command line. The map editor, script mods and the host console commands of
 the Duke Nukem 3D runtime are not available here.
 
 | | |
@@ -14,16 +14,31 @@ the Duke Nukem 3D runtime are not available here.
 
 ## Data files
 
-You need `REDNECK.GRP` from your own copy of the game. NNBuild recognises two
-releases by size and checksum:
+You need `REDNECK.GRP` from your own copy of the game, or from the free demo.
+NNBuild recognises these releases by size and checksum:
 
-| Release | Data file |
+| Release | Kind |
 | --- | --- |
-| Redneck Rampage | `REDNECK.GRP` |
-| Redneck Rampage: Rides Again | `REDNECK.GRP` of Rides Again |
+| Redneck Rampage | Full game |
+| Redneck Rampage: Rides Again | Full game |
+| Redneck Rampage demo of 1997 (version 0.7) | Demo |
 
-Both games name their data file `REDNECK.GRP`. Keep them in separate folders
+All of them name their data file `REDNECK.GRP`. Keep them in separate folders
 and point NNBuild at the one you want.
+
+### The demo
+
+The demo has one level, Taylor Town (episode 1, level 1), with the crowbar,
+the pistol, the shotgun and dynamite. Its scripts are older than the released
+game's, and NNBuild reads them as the demo wrote them.
+
+- When the level ends, a single player sees one closing screen and returns to
+  the title. A match starts the level again.
+- Map files (`-map`) are not loaded with the demo's data.
+- The demo has no music, and many sounds of the complete game are not in it.
+  The log lists them as not found at start; that is expected.
+- A player with the demo and a player with the complete game cannot be in the
+  same match.
 
 How the data is found:
 
