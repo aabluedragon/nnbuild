@@ -146,6 +146,17 @@ Deterministic spawn: `P_SpawnLateJoiner` runs on master, joiner and peers at the
 identical frozen RNG state, so its `P_RandomSpawnPoint` (`krand()`) lands on the
 same spot everywhere.
 
+**What the snapshot does not carry.** The snapshot is a savegame, and a
+savegame holds the saved settings, not what `G_EnterLevel` works out from them
+at the start of a level. A joiner never runs that level start, so anything
+worked out there has to be worked out again in `G_LoadPlayer`. The case that
+bit: the weapon-stay bit in `Gametypes[]` comes from `ud.dmflags`
+(`G_UpdateWeaponStay`). A joiner kept the table's built-in value, and the
+first weapon it picked up vanished on its machine and stayed on the others
+(`ifgotweaponce`): `Sync_Engine` and `Sync_Actors` at that tick. When a rule is
+read from a table or a global that is filled at level start, check that a
+loaded game fills it too.
+
 ---
 
 ## 3. Rejoin (leave + rejoin), reliability fixes
@@ -546,6 +557,15 @@ test WebRTC in a browser without it.
    let a big transfer outrun the ring (`Net_DrainReliableWindow`).
 4. After any change, run the two-instance test and confirm **0** desyncs across
    a join, sustained play, and a leave/rejoin cycle.
+5. Code that runs while predicting (`oldnet_predicting`) works on a copy of the
+   sprites that is thrown away after every pass, and on nothing else: it must
+   not change walls, sectors, other actors' data, queues or scores.
+   `A_InsertSprite` refuses to add a sprite while predicting and returns -1,
+   so a caller that gets there has to stop before it. The one exception is the
+   `--zeroping` bullet in `A_ShootHardcoded` (pistol, shotgun, chaingun), which
+   sets `oldnet_predictspawn` for the length of the call so that its spark
+   shows at once; everything that shot changes outside the copy is left to
+   the real shot (`P_PostFireHitscan` returns early).
 
 ---
 

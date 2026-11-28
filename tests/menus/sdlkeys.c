@@ -9,7 +9,9 @@
  *
  * Steps, separated by spaces:
  *   s<seconds>     wait (may be fractional)
- *   key:<Name>     Enter Escape Up Down Left Right Backspace Space F12
+ *   key:<Name>     press and release: Enter Escape Up Down Left Right Backspace
+ *                  Space F12 LCtrl RCtrl LShift, or a letter or digit
+ *   hold:<Name>:<seconds>   the same key held down for a while (to walk, to fire)
  *   type:<text>    letters, digits and . : [ ] -
  * The script is taken once: a program that starts itself again does not get
  * it a second time.
@@ -23,7 +25,8 @@
 
 static char *script;
 
-static void push_key(SDL_Scancode sc, SDL_Keycode sym, int shift, const char *text)
+/* One key, down for `seconds`, then up. */
+static void hold_key(SDL_Scancode sc, SDL_Keycode sym, int shift, const char *text, double seconds)
 {
     SDL_Event ev;
     memset(&ev, 0, sizeof(ev));
@@ -42,11 +45,39 @@ static void push_key(SDL_Scancode sc, SDL_Keycode sym, int shift, const char *te
         SDL_PushEvent(&t);
     }
 
-    usleep(120000);
+    usleep((useconds_t)(seconds * 1e6));
     ev.type = SDL_KEYUP;
     ev.key.state = SDL_RELEASED;
     SDL_PushEvent(&ev);
     usleep(130000);
+}
+
+static void push_key(SDL_Scancode sc, SDL_Keycode sym, int shift, const char *text)
+{
+    hold_key(sc, sym, shift, text, 0.12);
+}
+
+/* A key by its name in a script: one of the names below, or a letter or digit. */
+static int named_key(const char *name, SDL_Scancode *sc, SDL_Keycode *sym)
+{
+    static const struct { const char *name; SDL_Scancode sc; SDL_Keycode sym; } keys[] = {
+        { "Enter", SDL_SCANCODE_RETURN, SDLK_RETURN }, { "Escape", SDL_SCANCODE_ESCAPE, SDLK_ESCAPE },
+        { "Up", SDL_SCANCODE_UP, SDLK_UP }, { "Down", SDL_SCANCODE_DOWN, SDLK_DOWN },
+        { "Left", SDL_SCANCODE_LEFT, SDLK_LEFT }, { "Right", SDL_SCANCODE_RIGHT, SDLK_RIGHT },
+        { "Backspace", SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE }, { "Space", SDL_SCANCODE_SPACE, SDLK_SPACE },
+        { "F12", SDL_SCANCODE_F12, SDLK_F12 }, { "LCtrl", SDL_SCANCODE_LCTRL, SDLK_LCTRL },
+        { "RCtrl", SDL_SCANCODE_RCTRL, SDLK_RCTRL }, { "LShift", SDL_SCANCODE_LSHIFT, SDLK_LSHIFT },
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+        if (!strcmp(name, keys[i].name)) { *sc = keys[i].sc; *sym = keys[i].sym; return 1; }
+    if (name[0] && !name[1]) {
+        char c = name[0];
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        if (c >= 'a' && c <= 'z') { *sc = (SDL_Scancode)(SDL_SCANCODE_A + (c - 'a')); *sym = c; return 1; }
+        if (c >= '1' && c <= '9') { *sc = (SDL_Scancode)(SDL_SCANCODE_1 + (c - '1')); *sym = c; return 1; }
+        if (c == '0') { *sc = SDL_SCANCODE_0; *sym = c; return 1; }
+    }
+    return 0;
 }
 
 static void type_char(char c)
@@ -72,16 +103,20 @@ static void *run(void *unused)
         else if (!strncmp(step, "type:", 5))
             for (const char *p = step + 5; *p; p++) type_char(*p);
         else if (!strncmp(step, "key:", 4)) {
-            const char *name = step + 4;
-            if (!strcmp(name, "Enter")) push_key(SDL_SCANCODE_RETURN, SDLK_RETURN, 0, NULL);
-            else if (!strcmp(name, "Escape")) push_key(SDL_SCANCODE_ESCAPE, SDLK_ESCAPE, 0, NULL);
-            else if (!strcmp(name, "Up")) push_key(SDL_SCANCODE_UP, SDLK_UP, 0, NULL);
-            else if (!strcmp(name, "Down")) push_key(SDL_SCANCODE_DOWN, SDLK_DOWN, 0, NULL);
-            else if (!strcmp(name, "Left")) push_key(SDL_SCANCODE_LEFT, SDLK_LEFT, 0, NULL);
-            else if (!strcmp(name, "Right")) push_key(SDL_SCANCODE_RIGHT, SDLK_RIGHT, 0, NULL);
-            else if (!strcmp(name, "Backspace")) push_key(SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE, 0, NULL);
-            else if (!strcmp(name, "Space")) push_key(SDL_SCANCODE_SPACE, SDLK_SPACE, 0, " ");
-            else if (!strcmp(name, "F12")) push_key(SDL_SCANCODE_F12, SDLK_F12, 0, NULL);
+            SDL_Scancode sc; SDL_Keycode sym;
+            if (named_key(step + 4, &sc, &sym))
+                push_key(sc, sym, 0, !strcmp(step + 4, "Space") ? " " : NULL);
+        }
+        else if (!strncmp(step, "hold:", 5)) {
+            char name[16] = "";
+            double seconds = 1;
+            const char *colon = strchr(step + 5, ':');
+            size_t length = colon ? (size_t)(colon - (step + 5)) : strlen(step + 5);
+            if (length < sizeof(name)) memcpy(name, step + 5, length);
+            if (colon) seconds = atof(colon + 1);
+            SDL_Scancode sc; SDL_Keycode sym;
+            if (named_key(name, &sc, &sym))
+                hold_key(sc, sym, 0, NULL, seconds);
         }
     }
     return NULL;

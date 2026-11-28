@@ -77,6 +77,18 @@ per-game compatibility boundary.
   (CoreFoundation before Cocoa init corrupts startup). Resolve lazily.
 - **Late-join spawn**: must run on master + joiner + peers at the frozen tick;
   it uses `krand()`, so all three stay aligned.
+- **Late-join snapshot is a savegame**: it carries saved settings, not what
+  `G_EnterLevel` derives from them. A joiner never runs the level start, so
+  `G_LoadPlayer` must derive those again (`G_UpdateWeaponStay` sets the
+  weapon-stay bit in `Gametypes[]`; without it a joiner desyncs on its first
+  weapon pickup).
+- **No sprites while predicting**: `A_InsertSprite` returns -1 when
+  `oldnet_predicting` is set. Only the `--zeroping` bullet in
+  `A_ShootHardcoded` may add one (`oldnet_predictspawn`), into the discarded
+  copy; it must change nothing outside that copy.
+- **Shadow Warrior user map**: sending the map file is not enough; the host
+  also names the match's user map (`PACKET_TYPE_USER_MAP`), and joiners load
+  that, whatever their own `-map` says.
 - **Sixteen slots**: a match may use all `MAXPLAYERS` (16) slots, numbered
   0–15. The joining side must accept a slot count equal to `MAXPLAYERS` in the
   `0xab` answer; with `<` instead of `<=` there, nobody can join a `/n0:16`
