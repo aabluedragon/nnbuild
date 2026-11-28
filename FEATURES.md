@@ -59,6 +59,11 @@ This page lists what NNBuild adds on top of that, in plain language.
   (connecting, downloading "file 2 of 3", receiving the game) with a progress
   bar and a Cancel option. If the server isn't up yet, the game keeps trying
   and tells you so.
+- **Players in a web browser (experimental).** NNBuild can also be built as a
+  web page that runs Duke Nukem 3D in a browser, and that page can join a
+  match a desktop host is running. The host sets nothing up: browser players
+  come in on the same port as everyone else. See
+  [Players in a web browser](https://nnb.nukemnet.com/multiplayer/web-players.html).
 
 ### While you play
 
@@ -70,9 +75,9 @@ This page lists what NNBuild adds on top of that, in plain language.
 - **Automatic recovery.** If your game falls out of step with the host's, it
   tells you, reconnects by itself and gives you your score back. Before, the
   match simply broke.
-- **Instant-feeling shots (optional).** A "zero ping" option shows your own
-  gunfire the moment you press fire, instead of waiting for the server to
-  answer.
+- **Instant-feeling shots (optional).** A "zero ping" option shows where your
+  own bullets hit the moment you fire, instead of waiting for the server to
+  answer. It covers the pistol, the shotgun and the chaingun.
 - **No-wait mode (optional).** A host can choose a mode where the match never
   waits for a slow player. Only the slow player feels the delay.
 - **Mixed computers.** Windows, Linux and Mac players can share a match.

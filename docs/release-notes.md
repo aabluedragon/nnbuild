@@ -8,20 +8,45 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Two fixes for bugs that players reported.
+Players in a web browser, two additions to the multiplayer menus, and three
+fixes for bugs that players reported.
 
-- **USER MAP in the menu works again.** In Duke Nukem 3D, choosing USER MAP
-  after NEW GAME did nothing: the menu stayed on the episode list. It now
-  opens the list of map files. The same entry in a running match's game setup
-  (Escape, NEW GAME, USER MAP) sent the host to the single-player episode
-  list; that is fixed too, and the chosen map is sent to the other players as
+**New**
+
+- **A host takes players from a web browser.** NNBuild can be built as a web
+  page that runs Duke Nukem 3D in a browser
+  ([Web build](https://nnb.nukemnet.com/building/web.html), experimental, not
+  among the downloads below). That page can now join a match that a desktop
+  build hosts. The host sets nothing up: browser players come in on the game's
+  usual UDP port, next to everyone else. Start the host with `--noweb` to
+  refuse them. See
+  [Players in a web browser](https://nnb.nukemnet.com/multiplayer/web-players.html).
+- **JOIN BY ADDRESS takes any kind of address.** An IPv4 address, an IPv6
+  address or a host name, each with or without a port:
+  `203.0.113.10`, `[2001:db8::10]:1337`, `play.example.org:1337`.
+- **HOST GAME lets you choose the port.** The new HOST PORT entry sets it, and
+  has a button to go back to the standard port 23513.
+
+**Fixed**
+
+- **Picking up a weapon after joining a running match.** In a Duke Nukem 3D
+  match where weapons stay when picked up (`-wstay`), a player who joined
+  while the match was running fell out of step with the host on the first
+  weapon they picked up, was reconnected, and in the end had to start the game
+  again. The fault was on the joining side, so each player needs this release,
+  not only the host.
+- **`--zeroping` no longer stops with an error.** With that option the first
+  shot showed "Critical Error in A_InsertSprite" and nothing was shown early.
+  It now does what it says for bullets: the hits of the pistol, the shotgun
+  and the chaingun appear the moment you fire. Other weapons are shown as
   before.
-- **A match with 16 slots can be joined.** Nobody could join a host that was
-  started with 16 slots: the joining player only saw "Waiting for the server -
-  retrying". NukemNet starts a dedicated server room for 15 players this way
-  (15 players and the server). The fault was on the joining side, so each
-  player needs this release, not only the host.
-- A slot count above 16 is now treated as 16.
+- **Shadow Warrior: players load the host's map.** When the host started a
+  match on a map file (`-map`), the other players received the file but loaded
+  the first level, and the match was out of step from the start. The host now
+  says which map the match is on, and the players load it. They need neither
+  the file nor `-map`. Host and players both need this release. Shadow
+  Warrior's log now also names the level it loads and says when a match is out
+  of step.
 
 ## Downloads
 
