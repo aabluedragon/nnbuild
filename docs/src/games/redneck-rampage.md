@@ -26,6 +26,9 @@ NNBuild recognises these releases by size and checksum:
 All of them name their data file `REDNECK.GRP`. Keep them in separate folders
 and point NNBuild at the one you want.
 
+A `REDNECK.GRP` that is none of these is used as the complete Redneck Rampage,
+and the log says so.
+
 ### The demo
 
 The demo has one level, Taylor Town (episode 1, level 1), with the crowbar,
