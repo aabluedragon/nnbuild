@@ -2356,6 +2356,19 @@ PlayerSpriteLoadLevel(short SpriteNum)
     u->ActorActionSet = &PlayerNinjaActionSet;
 }
 
+// The body InitPlayerSprite() is to use in place of a new one, or -1.
+static short s_playerSpriteOver = -1;
+
+// InitPlayerSprite() for a player who takes the place of one who left during
+// this level: <old> is the body that one left in the level.
+void
+InitPlayerSpriteOver(PLAYERp pp, short old)
+{
+    s_playerSpriteOver = old;
+    InitPlayerSprite(pp);
+    s_playerSpriteOver = -1;
+}
+
 void
 InitPlayerSprite(PLAYERp pp)
 {
@@ -2367,6 +2380,13 @@ InitPlayerSprite(PLAYERp pp)
 
     COVER_SetReverb(0); // Turn off any echoing that may have been going before
     pp->Reverb = 0;
+    if (s_playerSpriteOver >= 0)
+    {
+        sp_num = pp->PlayerSprite = s_playerSpriteOver;
+        RespawnSprite(sp_num, STAT_PLAYER0 + pnum, NINJA_RUN_R0, NULL, pp->cursectnum, pp->posx,
+                      pp->posy, pp->posz, fix16_to_int(pp->q16ang), 0);
+    }
+    else
     sp_num = pp->PlayerSprite = SpawnSprite(STAT_PLAYER0 + pnum, NINJA_RUN_R0, NULL, pp->cursectnum, pp->posx,
                                             pp->posy, pp->posz, fix16_to_int(pp->q16ang), 0);
 

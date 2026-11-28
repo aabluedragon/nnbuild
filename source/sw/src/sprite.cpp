@@ -941,9 +941,7 @@ GetSectUser(short sectnum)
 int16_t
 SpawnSprite(short stat, short id, STATEp state, short sectnum, int x, int y, int z, int init_ang, int vel)
 {
-    SPRITEp sp;
     int16_t SpriteNum;
-    USERp u;
 
     ASSERT(!Prediction);
 
@@ -953,7 +951,17 @@ SpawnSprite(short stat, short id, STATEp state, short sectnum, int x, int y, int
 
     ASSERT(SpriteNum >= 0 && SpriteNum <= MAXSPRITES);
 
-    sp = &sprite[SpriteNum];
+    SpawnSpriteSetup(SpriteNum, id, state, x, y, z, init_ang, vel);
+
+    return SpriteNum;
+}
+
+// What SpawnSprite() does to the sprite it has just added to the level.
+void
+SpawnSpriteSetup(int16_t SpriteNum, short id, STATEp state, int x, int y, int z, int init_ang, int vel)
+{
+    SPRITEp sp = &sprite[SpriteNum];
+    USERp u;
 
     sp->pal = 0;
     sp->x = x;
@@ -984,8 +992,44 @@ SpawnSprite(short stat, short id, STATEp state, short sectnum, int x, int y, int
     sp->xoffset = 0;
     sp->yoffset = 0;
     sp->clipdist = 0;
+}
 
-    return SpriteNum;
+// Makes a sprite that is in the level into what SpawnSprite() would have made
+// of a new one, and keeps its number.  For a player who takes the place of one
+// who left during this level (latejoin.cpp): the body that one left behind is
+// still what monsters may be aiming at (USER::tgt_sp), so it is not removed,
+// it is given to the newcomer.
+void
+RespawnSprite(int16_t SpriteNum, short stat, short id, STATEp state, short sectnum, int x, int y, int z, int init_ang, int vel)
+{
+    SPRITEp sp = &sprite[SpriteNum];
+    USERp u = User[SpriteNum];
+
+    ASSERT(!Prediction);
+
+    DeleteNoSoundOwner(SpriteNum);
+    DeleteNoFollowSoundOwner(SpriteNum);
+
+    if (u)
+    {
+        if (u->WallShade)
+            FreeMem(u->WallShade);
+        AnimDelete(&u->sz);
+        FreeMem(u);
+        User[SpriteNum] = NULL;
+    }
+    AnimDelete(&sp->z);
+
+    if (sp->sectnum != sectnum)
+        changespritesect(SpriteNum, sectnum);
+    if (sp->statnum != stat)
+        changespritestat(SpriteNum, stat);
+
+    // as COVERinsertsprite() leaves a new sprite
+    sp->picnum = 0;
+    sp->yvel = 0;
+
+    SpawnSpriteSetup(SpriteNum, id, state, x, y, z, init_ang, vel);
 }
 
 void
