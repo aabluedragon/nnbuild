@@ -855,6 +855,24 @@ inline int dbRandomizerRNGThings(const int range)
     return mulscale15(((curRandomizerSeedThings >> 16) & 0x7FFF), range);
 }
 
+// NNBuild: the seeds are set when a map is loaded. A player who joins a running
+// match loads no map and gets them from the host (network.cpp).
+void dbRandomizerSeeds(unsigned int *pSeeds, bool bSet)
+{
+    if (bSet)
+    {
+        curRandomizerSeed = pSeeds[0];
+        curRandomizerSeedDudes = pSeeds[1];
+        curRandomizerSeedThings = pSeeds[2];
+    }
+    else
+    {
+        pSeeds[0] = curRandomizerSeed;
+        pSeeds[1] = curRandomizerSeedDudes;
+        pSeeds[2] = curRandomizerSeedThings;
+    }
+}
+
 void dbRandomizerModeInit(void)
 {
     // if adding a new seed cheat, ensure that you do the following:

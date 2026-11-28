@@ -60,6 +60,48 @@ unsigned int gSavedOffset = 0;
 LoadSave LoadSave::head(123);
 FILE *LoadSave::hSFile = NULL;
 int LoadSave::hLFile = -1;
+bool LoadSave::bNetSnapshot = false;
+char *LoadSave::pMemSave = NULL;
+int LoadSave::nMemSaveSize = 0;
+int LoadSave::nMemSaveCap = 0;
+const char *LoadSave::pMemLoad = NULL;
+int LoadSave::nMemLoadSize = 0;
+int LoadSave::nMemLoadPos = 0;
+
+// The bytes of a saved game come from a file, or from memory for the state of
+// a network match (LoadNetSnapshot).
+void LoadSave::RawRead(void *pData, int nSize)
+{
+    if (pMemLoad)
+    {
+        if (nSize < 0 || nSize > nMemLoadSize - nMemLoadPos)
+            ThrowError("Error reading the state of the network game.");
+        memcpy(pData, pMemLoad + nMemLoadPos, nSize);
+        nMemLoadPos += nSize;
+        return;
+    }
+    dassert(hLFile != -1);
+    if (kread(hLFile, pData, nSize) != nSize)
+        ThrowError("Error reading save file.");
+}
+
+void LoadSave::RawWrite(void const *pData, int nSize)
+{
+    if (bNetSnapshot && hSFile == NULL)
+    {
+        if (nMemSaveSize + nSize > nMemSaveCap)
+        {
+            nMemSaveCap = max(nMemSaveCap * 2, nMemSaveSize + nSize + 0x10000);
+            pMemSave = (char *)Xrealloc(pMemSave, nMemSaveCap);
+        }
+        memcpy(pMemSave + nMemSaveSize, pData, nSize);
+        nMemSaveSize += nSize;
+        return;
+    }
+    dassert(hSFile != NULL);
+    if (fwrite(pData, 1, nSize, hSFile) != (size_t)nSize)
+        ThrowError("File error #%d writing save file.", errno);
+}
 
 void LoadSave::Save(void)
 {
@@ -73,14 +115,12 @@ void LoadSave::Load(void)
 
 void LoadSave::Read(void *pData, int nSize)
 {
-    dassert(hLFile != -1);
     while (nSize >= LZ4_THRESHOLD_SIZE)
     {
         int nCompSize;
-        if (kread(hLFile, (void *)&nCompSize, sizeof(nCompSize)) != sizeof(nCompSize))
-            ThrowError("Error reading save file.");
+        RawRead((void *)&nCompSize, sizeof(nCompSize));
         nCompSize = B_LITTLE32(nCompSize);
-        if (nCompSize >= nSize)
+        if (nCompSize >= nSize || nCompSize < 0)
             ThrowError("Error reading size file compress offset.");
         if (nCompSize == 0) // uncompressed data
             break;
@@ -91,19 +131,16 @@ void LoadSave::Read(void *pData, int nSize)
             ThrowError("File error #%d could not allocate %d bytes.", errno, nCompSize);
             return;
         }
-        if (kread(hLFile, pIn, nCompSize) != nCompSize)
-            ThrowError("Error reading save file.");
+        RawRead(pIn, nCompSize);
         LZ4_decompress_safe((const char *)pIn, (char *)pData, nCompSize, nSize);
         Xaligned_free(pIn);
         return;
     }
-    if (kread(hLFile, pData, nSize) != nSize)
-        ThrowError("Error reading save file.");
+    RawRead(pData, nSize);
 }
 
 void LoadSave::Write(void const *pData, int nSize)
 {
-    dassert(hSFile != NULL);
     while (nSize >= LZ4_THRESHOLD_SIZE)
     {
         int nCompSize = LZ4_compressBound(nSize);
@@ -111,8 +148,7 @@ void LoadSave::Write(void const *pData, int nSize)
         if (!pOut)
         {
             nCompSize = 0;
-            if (fwrite((void *)&nCompSize, 1, sizeof(nCompSize), hSFile) != sizeof(nCompSize))
-                ThrowError("File error #%d writing save file.", errno);
+            RawWrite((void *)&nCompSize, sizeof(nCompSize));
             break;
         }
         nCompSize = LZ4_compress_fast((const char *)pData, (char *)pOut, nSize, nCompSize, lz4CompressionLevel);
@@ -120,22 +156,18 @@ void LoadSave::Write(void const *pData, int nSize)
         if (bBadRatio)
         {
             nCompSize = 0;
-            if (fwrite((void *)&nCompSize, 1, sizeof(nCompSize), hSFile) != sizeof(nCompSize))
-                ThrowError("File error #%d writing save file.", errno);
+            RawWrite((void *)&nCompSize, sizeof(nCompSize));
             Xaligned_free(pOut);
             break;
         }
 
         int nCompSizeBSwap = B_LITTLE32(nCompSize);
-        if (fwrite((void *)&nCompSizeBSwap, 1, sizeof(nCompSizeBSwap), hSFile) != sizeof(nCompSizeBSwap))
-            ThrowError("File error #%d writing save file.", errno);
-        if (fwrite(pOut, 1, nCompSize, hSFile) != (size_t)nCompSize)
-            ThrowError("File error #%d writing save file.", errno);
+        RawWrite((void *)&nCompSizeBSwap, sizeof(nCompSizeBSwap));
+        RawWrite(pOut, nCompSize);
         Xaligned_free(pOut);
         return;
     }
-    if (fwrite(pData, 1, nSize, hSFile) != (size_t)nSize)
-        ThrowError("File error #%d writing save file.", errno);
+    RawWrite(pData, nSize);
 }
 
 void LoadSave::LoadGame(char *pzFile)
@@ -162,18 +194,27 @@ void LoadSave::LoadGame(char *pzFile)
         memset(qsector_filler,0,sizeof(qsector_filler[0])*kMaxSectors);
         automapping = 1;
     }
-    hLFile = kopen4load(pzFile, 0);
-    if (hLFile == -1)
-        ThrowError("Error loading save file.");
+    if (!pMemLoad)
+    {
+        hLFile = kopen4load(pzFile, 0);
+        if (hLFile == -1)
+            ThrowError("Error loading save file.");
+    }
     LoadSave *rover = head.next;
     while (rover != &head)
     {
         rover->Load();
         rover = rover->next;
     }
-    kclose(hLFile);
-    hLFile = -1;
-    if (!gGameStarted)
+    if (!pMemLoad)
+    {
+        kclose(hLFile);
+        hLFile = -1;
+    }
+    // A saved game is always made in a running game, so gGameStarted is set by
+    // now. A player who joins a running match has not loaded a level before:
+    // load the palette lookups the level start would have loaded.
+    if (!gGameStarted || (bNetSnapshot && !bGameWasStarted))
         scrLoadPLUs();
     InitSectorFX();
     viewInitializePrediction();
@@ -201,7 +242,7 @@ void LoadSave::LoadGame(char *pzFile)
     gCheckTail = 0;
     gBufferJitter = 0;
     bOutOfSync = 0;
-    for (int i = 0; i < gNetPlayers; i++)
+    for (int i = connecthead; i >= 0; i = connectpoint2[i]) // NNBuild: the players in the game, whatever their numbers (they are not 0..n-1 after someone left)
         playerSetRace(&gPlayer[i], gPlayer[i].lifeMode);
     if (VanillaMode())
         viewSetMessage("");
@@ -262,7 +303,7 @@ void LoadSave::LoadGame(char *pzFile)
         }
     }
 
-    if (MusicRestartsOnLoadToggle
+    if ((MusicRestartsOnLoadToggle && !bNetSnapshot) // a player joining the match is no reason to start the song again
         || bDemoWasPlayed
         || !bGameWasStarted
         || (gMusicPrevLoadedEpisode != gGameOptions.nEpisode || gMusicPrevLoadedLevel != gGameOptions.nLevel))
@@ -272,7 +313,8 @@ void LoadSave::LoadGame(char *pzFile)
     gMusicPrevLoadedEpisode = gGameOptions.nEpisode;
     gMusicPrevLoadedLevel = gGameOptions.nLevel;
 
-    netBroadcastPlayerInfo(myconnectindex);
+    if (!bNetSnapshot) // the profiles are part of the state every machine loads; sending one now would change it on some machines only
+        netBroadcastPlayerInfo(myconnectindex);
     //sndPlaySong(gGameOptions.zLevelSong, 1);
 
     if ((gGameOptions.nGameType == kGameTypeSinglePlayer) && (numplayers == 1)) // if single-player, update the game options/player profile by loading the current set settings
@@ -309,6 +351,42 @@ static int file_exists(char const* path)
     struct Bstat st;
     return !Bstat(path, &st);
 #endif
+}
+
+// The state of a running network match, written to memory. Every machine in
+// the match calls this at the same tick and loads the result again
+// (LoadNetSnapshot): loading a saved game re-initialises part of the state
+// (actInit, aiInit), so only machines that all went through a load agree.
+char *LoadSave::SaveNetSnapshot(int *pnSize)
+{
+    dassert(hSFile == NULL);
+    bNetSnapshot = true;
+    pMemSave = NULL;
+    nMemSaveSize = nMemSaveCap = 0;
+    LoadSave *rover = head.next;
+    while (rover != &head)
+    {
+        rover->Save();
+        rover = rover->next;
+    }
+    bNetSnapshot = false;
+    char *pData = pMemSave;
+    *pnSize = nMemSaveSize;
+    pMemSave = NULL;
+    nMemSaveSize = nMemSaveCap = 0;
+    return pData;
+}
+
+void LoadSave::LoadNetSnapshot(const char *pData, int nSize)
+{
+    bNetSnapshot = true;
+    pMemLoad = pData;
+    nMemLoadSize = nSize;
+    nMemLoadPos = 0;
+    LoadGame(NULL);
+    pMemLoad = NULL;
+    nMemLoadSize = nMemLoadPos = 0;
+    bNetSnapshot = false;
 }
 
 void LoadSave::SaveGame(char *pzFile)
@@ -368,7 +446,8 @@ void MyLoadSave::Load(void)
         ThrowError("Incompatible version of saved game found!");
     uint32_t uINICRC;
     Read(&uINICRC, sizeof(uINICRC));
-    if (uINICRC != Bcrc32(pINISelected->zName, (unsigned int)BMAX_PATH, 0))
+    // (not for the state of a network match: there the name is the host's spelling of its own file)
+    if (!bNetSnapshot && uINICRC != Bcrc32(pINISelected->zName, (unsigned int)BMAX_PATH, 0))
         ThrowError("Not using the same INI as saved game!");
     short nSkill;
     Read(&nSkill, sizeof(nSkill));
@@ -423,7 +502,10 @@ void MyLoadSave::Load(void)
     Read(&gLevelTime, sizeof(gLevelTime));
     Read(&gPaused, sizeof(gPaused));
     Read(baseWall, sizeof(baseWall[0])*numwalls);
-    Read(baseSprite, sizeof(baseSprite[0])*nNumSprites);
+    // The state of a network match holds the whole table: sprites made later
+    // take numbers above nNumSprites, and what is left there from earlier
+    // levels differs from machine to machine.
+    Read(baseSprite, sizeof(baseSprite[0])*(bNetSnapshot ? kMaxSprites : nNumSprites));
     Read(baseFloor, sizeof(baseFloor[0])*numsectors);
     Read(baseCeil, sizeof(baseCeil[0])*numsectors);
     Read(velFloor, sizeof(velFloor[0])*numsectors);
@@ -540,7 +622,7 @@ void MyLoadSave::Save(void)
     Write(&gLevelTime, sizeof(gLevelTime));
     Write(&gPaused, sizeof(gPaused));
     Write(baseWall, sizeof(baseWall[0])*numwalls);
-    Write(baseSprite, sizeof(baseSprite[0])*nNumSprites);
+    Write(baseSprite, sizeof(baseSprite[0])*(bNetSnapshot ? kMaxSprites : nNumSprites));
     Write(baseFloor, sizeof(baseFloor[0])*numsectors);
     Write(baseCeil, sizeof(baseCeil[0])*numsectors);
     Write(velFloor, sizeof(velFloor[0])*numsectors);

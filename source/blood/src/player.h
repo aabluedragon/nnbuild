@@ -505,6 +505,10 @@ spritetype *playerFireThing(PLAYER *pPlayer, int a2, int a3, int thingType, int 
 void        playerFrag(PLAYER *pKiller, PLAYER *pVictim);
 void        FragPlayer(PLAYER *pPlayer, int nSprite);
 void        playerInitRoundCheck(void);
+void        playerLateJoin(int nPlayer);
+int         playerNetStateSize(void);
+void        playerNetStateWrite(char *pBuffer);
+void        playerNetStateRead(const char *pBuffer);
 void        playerProcessRoundCheck(PLAYER *pPlayer);
 int         playerDamageArmor(PLAYER *pPlayer, DAMAGE_TYPE nType, int nDamage);
 spritetype *playerDropFlag(PLAYER *pPlayer, int a2);

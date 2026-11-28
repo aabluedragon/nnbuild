@@ -378,6 +378,7 @@ void PropagateMarkerReferences(void);
 char dbIsBannedSpriteType(int nType);
 char dbIsBannedSprite(spritetype *pSprite, XSPRITE* pXSprite);
 void dbRandomizerMode(spritetype *pSprite);
+void dbRandomizerSeeds(unsigned int *pSeeds, bool bSet); // NNBuild: for a player who joins a running match
 void dbRandomizerModeScale(spritetype *pSprite, XSPRITE* pXSprite);
 void dbShuffleEnemy(void);
 unsigned int dbReadMapCRC(const char *pPath);

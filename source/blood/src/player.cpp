@@ -1470,6 +1470,69 @@ void playerInit(int nPlayer, unsigned int a2)
         playerReset(pPlayer);
 }
 
+// NNBuild: a player enters a match that is already running (network.cpp).
+// Every machine in the match runs this at the same tick, so the place it
+// picks (Random) is the same everywhere. playerInit() is not used here: it
+// clears the scores of every team.
+void playerLateJoin(int nPlayer)
+{
+    PLAYER *pPlayer = &gPlayer[nPlayer];
+    memset((void *)pPlayer, 0, sizeof(PLAYER));
+    pPlayer->nPlayer = nPlayer;
+    playerResetTeamId(nPlayer, 1);
+    for (int i = 0; i < kMaxPlayers; i++) // what belonged to whoever had this number before
+    {
+        gPlayer[i].fragInfo[nPlayer] = 0;
+        gDominationCount[i][nPlayer] = gDominationCount[nPlayer][i] = 0;
+    }
+    gPlayerCoopLives[nPlayer] = 0;
+    playerReset(pPlayer);
+    playerStart(nPlayer, 0);
+    playerBackupItems(pPlayer);
+}
+
+// NNBuild: what the simulation reads and a saved game does not hold. A player
+// who joins a running match gets it from the host next to the saved game.
+static const struct { void *pData; int nSize; } gPlayerNetState[] = {
+    { gPlayerCoopLives, sizeof(gPlayerCoopLives) },
+    { &gPlayerRoundScoreLimit, sizeof(gPlayerRoundScoreLimit) },
+    { &gPlayerRoundTimeLimit, sizeof(gPlayerRoundTimeLimit) },
+    { &gPlayerRoundEnding, sizeof(gPlayerRoundEnding) },
+    { &gPlayerRoundLimitAnnounce, sizeof(gPlayerRoundLimitAnnounce) },
+    { gMultiKillsFrags, sizeof(gMultiKillsFrags) },
+    { (void *)gMultiKillsTicks, sizeof(gMultiKillsTicks) },
+    { gDominationCount, sizeof(gDominationCount) },
+    { &gBlueFlagDropped, sizeof(gBlueFlagDropped) },
+    { &gRedFlagDropped, sizeof(gRedFlagDropped) },
+    { restoreInfo, sizeof(restoreInfo) },
+};
+
+int playerNetStateSize(void)
+{
+    int nSize = 0;
+    for (size_t i = 0; i < ARRAY_SIZE(gPlayerNetState); i++)
+        nSize += gPlayerNetState[i].nSize;
+    return nSize;
+}
+
+void playerNetStateWrite(char *pBuffer)
+{
+    for (size_t i = 0; i < ARRAY_SIZE(gPlayerNetState); i++)
+    {
+        memcpy(pBuffer, gPlayerNetState[i].pData, gPlayerNetState[i].nSize);
+        pBuffer += gPlayerNetState[i].nSize;
+    }
+}
+
+void playerNetStateRead(const char *pBuffer)
+{
+    for (size_t i = 0; i < ARRAY_SIZE(gPlayerNetState); i++)
+    {
+        memcpy(gPlayerNetState[i].pData, pBuffer, gPlayerNetState[i].nSize);
+        pBuffer += gPlayerNetState[i].nSize;
+    }
+}
+
 char findDroppedLeech(PLAYER *a1, spritetype *a2)
 {
     for (int nSprite = headspritestat[kStatThing]; nSprite >= 0; nSprite = nextspritestat[nSprite])
@@ -3386,10 +3449,26 @@ void PlayerLoadSave::Load(void)
     #ifdef NOONE_EXTENSIONS
         Read(&gPlayerCtrl, sizeof(gPlayerCtrl));
     #endif
-    for (int i = 0; i < gNetPlayers; i++) {
+    if (bNetSnapshot) // the state of a network match: leave no pointer of the machine that wrote it
+    {
+        for (int i = 0; i < kMaxPlayers; i++)
+        {
+            gPlayer[i].pSprite = NULL;
+            gPlayer[i].pXSprite = NULL;
+            gPlayer[i].pDudeInfo = NULL;
+        }
+    }
+    for (int i = connecthead; i >= 0; i = connectpoint2[i]) { // NNBuild: the players in the game, whatever their numbers (they are not 0..n-1 after someone left)
         gPlayer[i].pSprite = &sprite[gPlayer[i].nSprite];
         gPlayer[i].pXSprite = &xsprite[gPlayer[i].pSprite->extra];
         gPlayer[i].pDudeInfo = &dudeInfo[gPlayer[i].pSprite->type-kDudeBase];
+        // NNBuild: loading gives every dude an AI state, players too (actInit,
+        // aiInit). A player has none in a game that was not loaded, and the
+        // sync check adds the address of the state to its sum
+        // (XSPRITE::CalcChecksum): machines that are in sync would report a
+        // loss of sync, as the address differs from one process to the next.
+        if (bNetSnapshot)
+            gPlayer[i].pXSprite->aiState = NULL;
         
     #ifdef NOONE_EXTENSIONS
         // load qav scene

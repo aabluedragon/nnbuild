@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #pragma once
 #include "compat.h"
 #include "build.h"
+#include "mmulti.h"
 #include "controls.h"
 
 enum PACKETMODE {
@@ -71,6 +72,13 @@ extern NETWORKMODE gNetMode;
 extern char gNetAddress[48];
 extern int gNetPort;
 extern int gNetPortLocal;
+
+// NNBuild: joining a match that is already running (see the notes above
+// netLateJoinUpdate in network.cpp).
+extern bool gNetLateJoin;       // host: players may come into the running match (--latejoin, --startnow)
+extern bool gNetStartNow;       // host: do not wait for players, start the match alone (--startnow)
+extern int gNetMaxPlayers;      // host: the player slots given with -server; gNetPlayers counts who is in
+extern bool gNetJoining;        // player: the host's match is running, and we wait for its state
 
 
 struct PKT_STARTGAME {
@@ -157,6 +165,18 @@ inline void GetPacketBuffer(char *&p, void *pBuffer, int size)
     p += size;
 }
 
+// Is a player with this number in the game? The numbers of the players are not
+// 0..n-1 once somebody has left, so "nPlayer < gNetPlayers" is no test for it.
+inline bool netPlayerInGame(int nPlayer)
+{
+    for (int p = connecthead; p >= 0; p = connectpoint2[p])
+        if (p == nPlayer)
+            return true;
+    return false;
+}
+
+void netLateJoinUpdate(void);   // main loop: let a waiting player in (host), or stop for one (players)
+bool netLateJoinClient(void);   // a joining player: wait for the state of the match and load it
 void netResetState(void);
 void netResetToSinglePlayer(void);
 void netBroadcastUserMapPath(const char* pzMapFilename);

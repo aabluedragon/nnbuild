@@ -73,6 +73,19 @@ public:
     void Write(void const *, int);
     static void LoadGame(char *);
     static void SaveGame(char *);
+
+    // NNBuild: the state of a running network match, kept in memory instead of
+    // a file (joining a match that is already running, see network.cpp).
+    static bool bNetSnapshot;           // set while such a state is written or read
+    static char *SaveNetSnapshot(int *pnSize);  // the caller frees the result with Xfree()
+    static void LoadNetSnapshot(const char *pData, int nSize);
+private:
+    static char *pMemSave;              // output buffer while writing to memory
+    static int nMemSaveSize, nMemSaveCap;
+    static const char *pMemLoad;        // input buffer while reading from memory
+    static int nMemLoadSize, nMemLoadPos;
+    static void RawRead(void *, int);
+    static void RawWrite(void const *, int);
 };
 
 extern unsigned int gSavedOffset;
