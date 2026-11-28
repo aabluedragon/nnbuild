@@ -38,6 +38,14 @@ extern int32_t oldnet_predictcontext;  // Must set to player number on code bran
 NET_PREDICT_EXTERN int32_t oldnet_predicting;  // Check if oldnet_predicting is non-zero and return in code branches you want to avoid going into during prediction.
 NET_PREDICT_EXTERN int predictfifoplc; // Current tick we're predicting
 
+// Set while predicted code may add sprites. Predicting swaps in a copy of the
+// sprites that is thrown away afterwards, so a sprite added then harms
+// nothing as long as the code adding it changes nothing else. Only the
+// --zeroping bullet (A_ShootHardcoded: its spark and underwater tracer) has
+// been gone through for that; every other attempt to add a sprite while
+// predicting is refused by A_InsertSprite.
+NET_PREDICT_EXTERN int32_t oldnet_predictspawn;
+
 NET_PREDICT_EXTERN DukePlayer_t *originalPlayer;
 NET_PREDICT_EXTERN DukePlayer_t  predictedPlayer;
 

@@ -657,7 +657,13 @@ static int P_PostFireHitscan(int playerNum, int const spriteNum, hitdata_t* cons
     // predicted sprite copy, so running it during prediction would permanently
     // corrupt the real game and desync. Draw nothing here while predicting.
     if (oldnet_predicting)
+    {
+        // A bullet into the sky leaves no spark, and nor does a predicted one.
+        if (hitData->wall == -1 && hitData->sprite == -1 && zvel < 0 && (sector[hitData->sect].ceilingstat & 1))
+            sprite[spriteNum].xrepeat = sprite[spriteNum].yrepeat = 0;
+
         return 0;
+    }
 
     if (hitData->wall == -1 && hitData->sprite == -1)
     {
@@ -838,11 +844,12 @@ static int A_ShootCustom(int const spriteNum, int const projecTile, int shootAng
             A_PlaySound(pProj->sound, spriteNum);
     }
 
-    // Stop here if we're predicting - unless ZeroPing is on, in which case we
-    // let the shot spawn into the (discarded) predicted world so firing feels
-    // instant. Damage/state changes land on predicted copies and are thrown
-    // away each pass; the authoritative shot follows a few ticks later.
-    if (oldnet_predicting && !g_netZeroPing)
+    // Stop here if we're predicting. Projectiles that scripts define are not
+    // predicted, with or without ZeroPing: what they do when fired has not
+    // been gone through for changes to anything outside the predicted copy
+    // (see oldnet_predictspawn), and A_InsertSprite would refuse their
+    // sprites, which the code here does not expect.
+    if (oldnet_predicting)
         return -1;
 
 #ifdef POLYMER
@@ -1154,8 +1161,19 @@ static int32_t A_ShootHardcoded(int spriteNum, int projecTile, int shootAng, vec
         }
     }
 
-    // Stop here if we're predicting (unless ZeroPing predicts the shot).
-    if (oldnet_predicting && !g_netZeroPing)
+    // Stop here if we're predicting. With ZeroPing a bullet is the exception
+    // (pistol, shotgun, chaingun): its spark is added to the predicted copy of
+    // the sprites, which is drawn and then thrown away, so the hit shows at
+    // once, and the real shot follows a few ticks later. Everything a bullet
+    // changes outside that copy (damage, decals, switches) is left to the
+    // real shot: see P_PostFireHitscan. No other weapon is predicted. Before
+    // this was narrowed to bullets, ZeroPing let every weapon run on while
+    // predicting, and the first shot was refused by A_InsertSprite, whose
+    // "no sprite" answer the shooting code then used as a sprite.
+    int const mappedTile = tileGetMapping(projecTile);
+    bool const predictedBullet = oldnet_predicting && g_netZeroPing && playerNum >= 0
+                                 && (mappedTile == SHOTSPARK1__ || mappedTile == SHOTGUN__ || mappedTile == CHAINGUN__);
+    if (oldnet_predicting && !predictedBullet)
         return -1;
 
 #ifdef POLYMER
@@ -1258,8 +1276,23 @@ static int32_t A_ShootHardcoded(int spriteNum, int projecTile, int shootAng, vec
             else
                 A_PreFireHitscan(pSprite, &startPos, &Zvel, &shootAng, 1);
 
-            if (Proj_DoHitscan(spriteNum, 256 + 1, &startPos, Zvel, shootAng, &hitData))
+            int const hitNothing = Proj_DoHitscan(spriteNum, 256 + 1, &startPos, Zvel, shootAng, &hitData);
+
+            // Looking for the hit leaves the shooter's sprite solid. The
+            // predicted player's is kept not solid (Net_DoPrediction), so that
+            // the player's own predicted steps do not bump into it.
+            if (predictedBullet)
+                sprite[spriteNum].cstat &= ~257;
+
+            if (hitNothing)
                 return -1;
+
+            // From here to the end of this case the bullet's own sprites (the
+            // underwater tracer, the spark) may be added while predicting.
+            // Not earlier: aiming runs script events, and what a script adds
+            // is still refused.
+            oldnet_predictspawn = predictedBullet;
+            auto const endPredictedSpawn = finally([] { oldnet_predictspawn = 0; });
 
             if ((krand() & 15) == 0 && sector[hitData.sect].lotag == ST_2_UNDERWATER)
                 Proj_DoWaterTracers(hitData.xyz, &startPos, 8 - (ud.multimode >> 1), spriteNum);
@@ -1279,7 +1312,9 @@ static int32_t A_ShootHardcoded(int spriteNum, int projecTile, int shootAng, vec
                     SHOTSPARK1);
             }
 
-            if ((krand() & 255) < 4)
+            // (The number is drawn while predicting too, so that what follows
+            // it sees the same ones; the sound is the real shot's.)
+            if ((krand() & 255) < 4 && !oldnet_predicting)
                 S_PlaySound3D(PISTOL_RICOCHET, spawnedSprite, hitData.xyz);
 
             return -1;

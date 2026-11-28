@@ -449,9 +449,10 @@ nnbuild --skin "Assault Commander" --net /n0 203.0.113.10:23513
 
 ## Optional settings for your own game
 
-- `--zeroping` shows your own gunfire the moment you press fire, instead of
-  waiting for the shot to come back from the host. It changes only what you
-  see. Each player decides this for themselves.
+- `--zeroping` shows where your own bullets hit the moment you fire, instead
+  of waiting for the shot to come back from the host. This covers the pistol,
+  the shotgun and the chaingun; other weapons are shown as usual. It changes
+  only what you see. Each player decides this for themselves.
 
   ```sh
   nnbuild --zeroping --net /n0 203.0.113.10:23513

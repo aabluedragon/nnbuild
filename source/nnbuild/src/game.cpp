@@ -3840,20 +3840,23 @@ static int32_t G_InitActor(int32_t i, int32_t tilenum, int32_t set_movflag_uncon
 
 int A_InsertSprite(int whatsect,int s_x,int s_y,int s_z,int s_pn,int s_s,int s_xr,int s_yr,int s_a,int s_ve,int s_zv,int s_ow,int s_ss)
 {
-    int i = insertsprite(whatsect,s_ss);
-    int p;
-    spritetype *s = &sprite[i];
-
-    if (oldnet_predicting)
+    // Refused before anything is taken from the sprite lists: the check used
+    // to come after, and left the predicted lists one sprite short.
+    if (oldnet_predicting && !oldnet_predictspawn)
     {
         OSD_Printf("^08A_InsertSprite^12: ^02ATTEMPTING TO SPAWN ACTOR FROM PREDICTING STATE! FAIL.\n");
-        OSD_Printf("^12Owner SpriteNum:^07 %d, ^12Owner PicNum:^07 %d\n", s_ow, TrackerCast(sprite[s_ow].picnum));
-        OSD_Printf("^12Spawnee SpriteNum:^07 %d, ^12Spawnee PicNum:^07 %d\n", i, s_pn);
+        if ((unsigned)s_ow < MAXSPRITES)
+            OSD_Printf("^12Owner SpriteNum:^07 %d, ^12Owner PicNum:^07 %d\n", s_ow, TrackerCast(sprite[s_ow].picnum));
+        OSD_Printf("^12Spawnee PicNum:^07 %d\n", s_pn);
 
         sprintf(tempbuf, "^02Critical Error in A_InsertSprite! See logs.");
         G_AddUserQuote(tempbuf);
         return -1;
     }
+
+    int i = insertsprite(whatsect,s_ss);
+    int p;
+    spritetype *s = &sprite[i];
 
     if (i < 0)
     {
@@ -3907,8 +3910,11 @@ int A_InsertSprite(int whatsect,int s_x,int s_y,int s_z,int s_pn,int s_s,int s_x
     G_InitActor(i, s_pn, 1);
     A_ResetVars(i);
 
-    bitmap_test(show2dsector, SECT(i)) ? bitmap_set(show2dsprite, i)
-                                       : bitmap_clear(show2dsprite, i);
+    // (The map's own record of what has been seen is not part of the
+    // predicted copy; a predicted sprite leaves it alone.)
+    if (!oldnet_predicting)
+        bitmap_test(show2dsector, SECT(i)) ? bitmap_set(show2dsprite, i)
+                                           : bitmap_clear(show2dsprite, i);
 
     if (s_ss == STAT_PROJECTILE) // Moved from PROJECTILE_RPG to here, so we can maniuplate these in EVENT_EGS.
     {
@@ -3921,7 +3927,9 @@ int A_InsertSprite(int whatsect,int s_x,int s_y,int s_z,int s_pn,int s_s,int s_x
         actor[i].projectile = *pProj;
     }
 
-    if (VM_HaveEvent(EVENT_EGS))
+    // A predicted sprite is not a spawn the scripts should hear of: it is
+    // gone again in a moment, and the real one follows.
+    if (VM_HaveEvent(EVENT_EGS) && !oldnet_predicting)
     {
         extern int block_deletesprite;
         int pl=A_FindPlayer(&sprite[i],&p);
@@ -3984,6 +3992,11 @@ int A_Spawn(int spriteNum, int tileNum)
     if (hasParent) // Sprite has a parent.
     {
         newSprite = A_InsertSprite(pParent->sectnum, pParent->x, pParent->y, pParent->z, tileNum, 0, 0, 0, 0, 0, 0, spriteNum, 0);
+
+        // Refused (asked for while predicting): there is no sprite to set up.
+        if (newSprite < 0)
+            return -1;
+
         actor[newSprite].htpicnum = pParent->picnum;
     }
     else // No parent, and sprite already exists, likely spawned from map itself. <pn>
