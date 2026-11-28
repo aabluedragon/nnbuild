@@ -1,0 +1,140 @@
+# Web build
+
+NNBuild can be built as a web page: the program becomes WebAssembly and runs
+Duke Nukem 3D in a browser, with nothing to install. This build is
+experimental. It is not part of the releases; you build and host it yourself.
+
+## What works
+
+- **Duke Nukem 3D** with your own `DUKE3D.GRP`. The file of the shareware
+  episode works, and so do the full versions.
+- **Joining a multiplayer match** that a desktop build hosts, by the host's
+  address. See [Players in a web browser](../multiplayer/web-players.md).
+- **Sound and music.**
+- **Saved games and settings.** They are kept in the browser (IndexedDB) and
+  are there again on the next visit.
+- **Keyboard and mouse**, and full screen.
+
+## What is left out
+
+| Left out | Why |
+| --- | --- |
+| Hosting a match, and the list of servers | A web page cannot listen for connections, and the lobby is asked over UDP. The web build joins by address. |
+| The OpenGL renderers (Polymost, Polymer) | They use desktop OpenGL calls that a browser's WebGL does not have. The picture is drawn by the software renderer at 640×480 and scaled up by the page. |
+| The built-in map editor | It needs OpenGL. |
+| The other games (Shadow Warrior, Blood, Redneck Rampage, Exhumed) | Merging several games into one program needs linker steps that the WebAssembly tools do not offer. |
+| `fetch()` in script mods | The web build has no HTTP client of its own. The call reports an error to the script. |
+| FLAC sound, module music and VP8 video | Their libraries are not built for the web yet. The original games do not need them; Ogg Vorbis is included. |
+
+NAM and WWII GI use the same runtime as Duke Nukem 3D and may work with
+`?args=--game nam` or `?args=--game ww2gi`; they have not been tried.
+
+The build has been tried in Chrome on Linux. Other browsers, and phones, have
+not been tried; there are no touch controls. Joining a match has been tried
+over WebTransport in Chrome 158 and over WebRTC in Chromium 156 (in Electron).
+
+## Building
+
+Install the [Emscripten SDK](https://emscripten.org/docs/getting_started/downloads.html)
+and put `emcc` on your `PATH`, or set `EMSDK` to the SDK's folder. Then:
+
+```sh
+sh platform/build-web.sh
+```
+
+The result is in `dist/web/`:
+
+| File | Size | What it is |
+| --- | --- | --- |
+| `index.html` | 16 KB | The page |
+| `nnbuild.js` | 0.2 MB | The loader that Emscripten writes |
+| `nnbuild.wasm` | 6 MB (2 MB when the web server compresses it) | The program, 32-bit |
+| `nnbuild64.js`, `nnbuild64.wasm` | the same again | The program, 64-bit |
+
+The program is built twice. The 32-bit build runs in every browser and is the
+one used for playing alone. The 64-bit build is for joining a match that is
+already running on a 64-bit host, which nearly every host is: the state of a
+running match is sent as a saved game, and saved games differ between 32-bit
+and 64-bit programs. The page picks the build by itself.
+
+The script passes its arguments on to `make`. For readable error messages and
+stack traces while debugging, add
+`WEB_LDFLAGS="-sASSERTIONS=1 --profiling-funcs"`.
+
+## Trying it
+
+Any web server that serves files will do, and no special headers are needed.
+To try the build on your own computer:
+
+```sh
+python3 -m http.server --directory dist/web 8080
+```
+
+Then open <http://localhost:8080>. The page asks for your `DUKE3D.GRP`. It
+keeps the file in the browser, so it asks only once; **Use a different game
+file** under the game makes it ask again.
+
+Opening `index.html` straight from the disk does not work: a browser does not
+let such a page load the program.
+
+## Hosting it
+
+Copy the five files to a folder of a web site. Serve the page over `https`
+if players are to join matches from it: browsers only offer WebTransport to
+such pages (a plain `http` page can still join over WebRTC).
+
+- **With the game data on the server:** put a `DUKE3D.GRP` next to the page
+  and the game starts without asking. Only do this with data you are allowed
+  to give out. The shareware episode comes with its own terms (`LICENSE.DOC`
+  in its package); the full versions may not be given out at all.
+- **With the data somewhere else:** `?grp=<address>` names another address
+  for the data file. The browser's usual rules for loading from another site
+  apply.
+- **Extra launch options:** `?args=<options>` adds
+  [launch options](../reference/command-line.md), separated by spaces. For
+  example `?args=--skip-cinema` skips the logos.
+- **Straight into a match:** `?join=<address>` joins the host at that
+  address, for example `?join=203.0.113.10:23513`.
+  [Players in a web browser](../multiplayer/web-players.md) has the details.
+- **A link back to your site:** the page's header holds the comment
+  `<!--site-nav-->`. Replace it with a link of the class `home`, for example
+  `<br><a class="home" href="/">All games</a>`, when the page is one of
+  several on a site.
+
+## Playing
+
+Click the game to give it the keyboard and the mouse. <kbd>Esc</kbd> opens
+the game's menu and gives the mouse back to the browser; click the game again
+to go on. The keys are the game's usual ones, and can be changed in its
+Options menu.
+
+Some keys belong to the browser and never reach the game, for example
+<kbd>Ctrl</kbd>+<kbd>W</kbd> (close the tab) and <kbd>F11</kbd>. Full screen
+keeps more of them for the game.
+
+## How it differs inside
+
+- **Giving the browser its turn.** The engine runs ordinary loops that draw a
+  frame, wait and read the keys. A browser only updates the page, delivers
+  keys and plays sound between two turns of the page's code. The build uses
+  Emscripten's Asyncify to pause such a loop and let the browser run: after
+  every frame, while waiting for the next frame, and whenever a loop reads
+  the keys without having drawn for a few milliseconds
+  (`source/build/src/sdlayer.cpp`, `engineFPSLimit` in `baselayer.cpp`).
+- **No threads.** The page runs on one thread, so it needs no cross-origin
+  isolation headers from the server. Everything that would start a helper
+  thread (the lobby list, the script debugger) is out of reach in this build.
+- **The network.** The program has no socket. Its one connection, to the host
+  of the match, is made by the page as a WebTransport session or a WebRTC data
+  channel (`platform/web/webnet-*.js`), and the network layer sends and reads
+  its packets through it (`source/build/src/mmulti.cpp`). A host answers both
+  on its game port (`source/build/include/webnet.h`).
+- **Starting again.** A desktop build starts itself anew to join a host or to
+  return to its menu. The web build has the page load again with the new
+  options in its address (`nnbRestart` in `index.html`).
+- **Files.** The program works in the folder `/nnbuild` of Emscripten's file
+  system, which the page copies to and from the browser's storage. A data
+  file from the server is put outside that folder and is not kept.
+- **Esc.** While the game holds the mouse, the browser uses Esc to give the
+  mouse back and does not pass the key on. The page passes one on itself, so
+  the game's menu opens.

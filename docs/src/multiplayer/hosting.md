@@ -27,7 +27,9 @@ Some words used on this page:
 
 1. Choose **MULTIPLAYER** in the main menu.
 2. Choose **HOST GAME**.
-3. Choose one of:
+3. To host on another port than 23513, choose **PORT**, type the number and
+   press Enter. See [The port](#the-port) below.
+4. Choose one of:
    - **HOST INTERNET GAME** to host and put the match on the lobby server's
      list.
    - **HOST LAN GAME** to host without putting it on any list.
@@ -36,9 +38,26 @@ Both choices do the same thing apart from the list. NNBuild restarts itself as
 a host with these settings:
 
 - 4 slots,
-- UDP port 23513,
+- the UDP port shown on the **PORT** line, 23513 unless you changed it,
 - the match starts at once, without waiting for anyone,
 - players can join at any time.
+
+### The port
+
+The **PORT** line of **HOST GAME** shows the UDP port the match will use.
+
+- Choose **PORT** to open **HOST PORT**. Delete the number with Backspace,
+  type another from 1025 to 65534 and press Enter. Esc goes back without
+  changing anything.
+- An empty field means the standard port: delete the number, press Enter, and
+  the port is 23513 again.
+- **DEFAULT PORT** sets it back to 23513 in one step.
+
+The port is kept for next time, in the console setting
+[`sv_hostport`](../reference/console-commands.md#sv_hostport). Players who
+join by address add it to yours when it is not 23513, for example
+`203.0.113.10:1337`; players who pick the match from the lobby's list need
+not know it.
 
 The menu text names E1L1 as the starting level. To move to another level, open
 the console and use the `map` command, for example `map E1L3`. See
@@ -52,7 +71,8 @@ another lobby.
 
 Players on your local network join a **HOST LAN GAME** match by address: they
 choose **JOIN GAME**, then **Enter address manually...**, and type your
-computer's local address and the port, for example `192.168.1.20:23513`.
+computer's local address, for example `192.168.1.20`, or `192.168.1.20:1337`
+when you host on port 1337.
 
 Ion Fury's main menu has no **MULTIPLAYER** entry. Host from the command line
 instead.
@@ -307,6 +327,10 @@ that both can reach, here the lobby server. It applies when:
 It does not work with every router. If players cannot connect, forward the
 port. [The lobby server](lobby-server.md#hole-punching) explains the steps and
 the limits.
+
+**Players in a web browser** connect to the same UDP port and need it
+forwarded: hole punching does not work for them. Nothing else has to be set
+up. See [Players in a web browser](web-players.md).
 
 ## IPv4 and IPv6
 

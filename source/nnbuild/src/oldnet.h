@@ -168,6 +168,13 @@ const char *Net_LobbyGameName(void);
 // cl_preferipv6: joining a listed server uses IPv6 when it answers (see oldnet.cpp).
 extern int32_t g_netPreferIPv6;
 
+// The UDP port a match is hosted on unless another is given, and the port
+// HOST GAME in the menu uses (console setting sv_hostport).
+#define NET_DEFAULT_PORT 23513
+#define NET_PORT_MIN 1025
+#define NET_PORT_MAX 65534
+extern int32_t g_netHostPort;
+
 // The UDP port a player's game uses after joining from the menu: distinct from
 // the usual host port, so a host and a player can share one machine. The JOIN
 // GAME screen asks the server from this same port before the match starts.

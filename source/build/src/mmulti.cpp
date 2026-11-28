@@ -8,6 +8,10 @@
 #include "baselayer.h"
 #include "renderlayer.h"
 #include "mmulti.h"
+#include "webnet.h"
+#include "webnet_frag.h"
+
+#include <chrono>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -107,6 +111,166 @@ static char simlagfif[MAXPLAYERS][SIMLAG+1][MAXPAKSIZ+2];
 #pragma message("\n\nWARNING! INTENTIONAL PACKET LOSS SIMULATION IS ENABLED!\nREMEMBER TO CHANGE SIMMIS&SIMLAG to 0 before RELEASE!\n\n")
 #endif
 
+// A clock in milliseconds that only goes forward, for the browser transports.
+static uint64_t net_clock_ms(void)
+{
+    using namespace std::chrono;
+    return (uint64_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+}
+
+#ifdef __EMSCRIPTEN__
+// ---- The web build ----------------------------------------------------------
+// A web page cannot send UDP. The web build is only ever a player, and its one
+// connection, to the host, is made and held by the page (platform/web/
+// webnet-lib.js) as a WebTransport session or a WebRTC data channel. The host
+// speaks both on its UDP port (webnet.h). Everything this file would put on a
+// socket goes through these calls instead.
+extern "C"
+{
+// kind: 0 picks one, 1 WebRTC, 2 WebTransport, 3 a WebSocket bridge used for tests.
+void nnb_webnet_open(const char *host, int port, int kind, const unsigned char *rtcCertHash,
+                     const unsigned char *wtCertHashes, int wtCertHashCount);
+int nnb_webnet_send(const void *data, int size);
+int nnb_webnet_recv(void *data, int capacity);   // one datagram, or 0
+}
+
+#include <time.h>
+#include "webnet_certs_hashes.inc"
+
+#include <emscripten.h>
+
+static char webHostSpec[256];            // the host's address as the player gave it
+static int webKind;                      // which kind of connection was asked for (/w<n>)
+static uint16_t webNextNumber;
+static webnet_frag_receiver *webPieces;  // made when the first cut-up datagram arrives
+static int webHostKnown;                 // the host has said what kind of program it is, and it is ours
+static uint64_t webLastHello;
+
+// Nothing of the game is sent until the host has said that it is the same
+// kind of program as this one, 32-bit or 64-bit (webnet_frag.h). Until then
+// the question is repeated; the game's own layer keeps offering its first
+// packet, so nothing is lost by dropping it here.
+static int webclient_send(const char *buf, int len)
+{
+    if (!webHostKnown)
+    {
+        uint64_t const now = net_clock_ms();
+        if (now - webLastHello >= 150)
+        {
+            uint8_t const hello = WEBNET_FRAG_HELLO;
+            if (nnb_webnet_send(&hello, 1))
+                webLastHello = now;
+        }
+        return 0;
+    }
+
+    return webnet_frag_send(&webNextNumber, buf, (size_t)len,
+                            [](const uint8_t *out, size_t length) { nnb_webnet_send(out, (int)length); });
+}
+
+static int webclient_read(char *dabuf, int bufsiz)
+{
+    uint8_t raw[WEBNET_MAX_DATAGRAM + 64];
+
+    for (;;)
+    {
+        int const size = nnb_webnet_recv(raw, sizeof(raw));
+        if (size <= 0)
+            return 0;
+
+        int got = 0;
+        auto const take = [&](const uint8_t *game, size_t length) {
+            if ((int)length <= bufsiz)
+            {
+                memcpy(dabuf, game, length);
+                got = (int)length;
+            }
+        };
+
+        if (raw[0] == WEBNET_FRAG_HELLO)
+        {
+            if (size >= 2 && raw[1] != sizeof(void *))
+            {
+                if (EM_ASM_INT({ return Module['nnbCanRun']($0) ? 1 : 0; }, raw[1] * 8))
+                {
+                    // The host is the other kind of program. The page loads the
+                    // other web build and comes back (platform/web/index.html).
+                    printf("mmulti: the host is a %d-bit program; loading the %d-bit web build\n", raw[1] * 8, raw[1] * 8);
+                    EM_ASM({ Module['nnbRestart']('bits', $0 == 8 ? '64' : '32'); }, raw[1]);
+                    for (;;)
+                        emscripten_sleep(1000);
+                }
+                // This browser cannot run the other build. It can still join
+                // a match that has not started; a running one it cannot, and
+                // gives up here, before it has taken a player's place.
+                if (size >= 3 && raw[2])
+                {
+                    printf("mmulti: the match is running on a %d-bit host; this browser cannot join it\n", raw[1] * 8);
+                    EM_ASM({ Module['nnbRestart']('menu', 'This browser cannot join a running match.'); });
+                    for (;;)
+                        emscripten_sleep(1000);
+                }
+            }
+            if (size >= 2)
+                webHostKnown = 1;
+            continue;
+        }
+
+        if (raw[0] == WEBNET_FRAG_PIECE && !webPieces)
+            webPieces = new webnet_frag_receiver();
+
+        if (webPieces)
+            webPieces->receive(raw, (size_t)size, take);
+        else if (raw[0] == WEBNET_FRAG_WHOLE)
+            take(raw + 1, (size_t)size - 1);
+
+        if (got)
+            return got;
+    }
+}
+
+// Splits "a.b.c.d:port", "[v6]:port", "name:port", "name" or a bare IPv6
+// address into the host and the port, and asks the page to connect.
+static void webclient_open(const char *spec, int defaultPort)
+{
+    char host[256];
+    int port = defaultPort;
+    Bstrncpyz(host, spec, sizeof(host));
+
+    if (host[0] == '[')
+    {
+        char *end = strchr(host, ']');
+        if (end)
+        {
+            if (end[1] == ':')
+                port = atoi(end + 2);
+            *end = 0;
+            memmove(host, host + 1, strlen(host));
+        }
+    }
+    else
+    {
+        char *colon = strrchr(host, ':');
+        if (colon && strchr(host, ':') == colon)   // exactly one colon: a port follows
+        {
+            port = atoi(colon + 1);
+            *colon = 0;
+        }
+    }
+
+    // The host shows the certificate for the current 10-day window; clocks
+    // differ, so the page is given the windows on either side as well.
+    int64_t const window = ((int64_t)time(NULL) - WEBNET_WT_CERT_BASE) / WEBNET_WT_CERT_PERIOD;
+    int first = (int)window - 1, count = 3;
+    if (first < 0) { count += first; first = 0; }
+    if (first + count > WEBNET_WT_CERT_COUNT) count = WEBNET_WT_CERT_COUNT - first;
+    if (count < 0) count = 0;
+
+    nnb_webnet_open(host, port, webKind, webnet_rtc_cert_sha256,
+                    count ? webnet_wt_cert_sha256[first] : nullptr, count);
+}
+#endif
+
 int networkmode = -1;
 int myconnectindex, numplayers;
 int connecthead, connectpoint2[MAXPLAYERS];
@@ -198,7 +362,44 @@ static void addr_to_str(const struct sockaddr_in6 *a, char *out, int outsize)
 // Send a datagram to an IPv6/mapped endpoint. Handles the v4-only fallback
 // socket by unwrapping the mapped address into a sockaddr_in. Returns nonzero
 // on success.
+#if defined USE_WEBNET && !defined __EMSCRIPTEN__
+// Set while this program hosts a match that players can join from a web
+// browser (webnet.h).
+static int webnetOn;
+#endif
+
+// Players in web browsers whose connections have ended (mmulti_slotgone).
+static char slotgone[MAXPLAYERS];
+
+// Whether a host takes players from web browsers at all (mmulti_allowwebplayers).
+static int webplayersallowed = 1;
+
+void mmulti_allowwebplayers(int allow)
+{
+    webplayersallowed = allow;
+}
+
+static int netsendto_udp(const struct sockaddr_in6 *dst, const char *buf, int len);
+
+// Sends a game datagram to a player. A player in a web browser is reached
+// through its transport; everyone else by UDP.
 static int netsendto(const struct sockaddr_in6 *dst, const char *buf, int len)
+{
+#ifdef __EMSCRIPTEN__
+    // The web build's one connection is to its host. Anything addressed
+    // elsewhere (a lobby, a hole-punch) cannot be sent from a web page.
+    if (!addr_eq(dst, &otheraddr[connecthead]) || myconnectindex == connecthead) return 0;
+    return webclient_send(buf, len);
+#else
+# ifdef USE_WEBNET
+    if (webnetOn && webnet_is_peer(dst))
+        return webnet_send(dst, buf, (size_t)len, net_clock_ms());
+# endif
+    return netsendto_udp(dst, buf, len);
+#endif
+}
+
+static int netsendto_udp(const struct sockaddr_in6 *dst, const char *buf, int len)
 {
     if (mysock == (SOCKET)INVALID_SOCKET || !dst->sin6_family) return 0;
     if (mysock_v4only)
@@ -327,8 +528,29 @@ void nfIncCP()  //function to handle currentplayer increment
 }
 /*Addfaz NatFree End*/
 
+#if defined USE_WEBNET && !defined __EMSCRIPTEN__
+static void webnet_udp_out(const struct sockaddr_in6 *to, const void *data, size_t size)
+{
+    netsendto_udp(to, (const char *)data, (int)size);
+}
+
+static void webnet_log_out(int level, const char *text)
+{
+    if (level == WEBNET_LOG_ERROR) LOG_F(ERROR, "%s", text);
+    else if (level == WEBNET_LOG_WARNING) LOG_F(WARNING, "%s", text);
+    else LOG_F(INFO, "%s", text);
+}
+#endif
+
 void netuninit()
 {
+#if defined USE_WEBNET && !defined __EMSCRIPTEN__
+    if (webnetOn)
+    {
+        webnet_shutdown();
+        webnetOn = 0;
+    }
+#endif
     if (mysock != (SOCKET)INVALID_HANDLE_VALUE) closesocket(mysock);
 #ifdef _WIN32
     if (wsainitialized)
@@ -367,6 +589,11 @@ static int set_socket_blockmode(SOCKET socket, int onOrOff)
 
 int netinit(int portnum)
 {
+#ifdef __EMSCRIPTEN__
+    // No socket: the page holds the web build's connection.
+    myport = portnum;
+    return 1;
+#endif
 #ifdef _WIN32
     if (wsainitialized == 0)
     {
@@ -477,27 +704,75 @@ void mmulti_sendraw_str(const char *addr, const void *buf, int len)
 
 int netread(int *other, char *dabuf, int bufsiz)  //0:no packets in buffer
 {
-    struct sockaddr_storage from;
-    socklen_t fromlen = sizeof(from);
     int i;
+    int bytes;
 
-    int bytes = recvfrom(mysock, dabuf, bufsiz, 0, (struct sockaddr *)&from, &fromlen);
+#ifdef __EMSCRIPTEN__
+    bytes = webclient_read(dabuf, bufsiz);
     if (bytes <= 0)
         return 0;
+    snatchaddr = otheraddr[connecthead];   // everything comes from the host
+#else
+    for (;;)
+    {
+# ifdef USE_WEBNET
+        // Game datagrams that players in web browsers sent come out of their
+        // transports, already unwrapped.
+        if (webnetOn)
+        {
+            webnet_tick(net_clock_ms());
+            // Once the host has its players, whoever joins joins a running match.
+            webnet_set_running(netready != 0);
+
+            struct sockaddr_in6 ended;
+            while (webnet_next_closed(&ended))
+                for (i=0;i<MAXPLAYERS;i++)
+                    if (addr_eq(&otheraddr[i], &ended)) slotgone[i] = 1;
+
+            bytes = webnet_receive(&snatchaddr, dabuf, (size_t)bufsiz);
+            if (bytes > 0)
+                break;
+        }
+# endif
+
+        struct sockaddr_storage from;
+        socklen_t fromlen = sizeof(from);
+
+        bytes = recvfrom(mysock, dabuf, bufsiz, 0, (struct sockaddr *)&from, &fromlen);
+        if (bytes <= 0)
+            return 0;
 #if (SIMMIS > 0)
-    if ((wrand()&255) < SIMMIS) return(0);
+        if ((wrand()&255) < SIMMIS) return(0);
 #endif
 
-    // Normalize the sender into an IPv6/mapped endpoint (snatchaddr).
-    if (from.ss_family == AF_INET6)
-        memcpy(&snatchaddr, &from, sizeof(struct sockaddr_in6));
-    else if (from.ss_family == AF_INET)
-    {
-        struct sockaddr_in *s4 = (struct sockaddr_in *)&from;
-        addr_set4(&snatchaddr, s4->sin_addr.s_addr, s4->sin_port);
+        // Normalize the sender into an IPv6/mapped endpoint (snatchaddr).
+        if (from.ss_family == AF_INET6)
+            memcpy(&snatchaddr, &from, sizeof(struct sockaddr_in6));
+        else if (from.ss_family == AF_INET)
+        {
+            struct sockaddr_in *s4 = (struct sockaddr_in *)&from;
+            addr_set4(&snatchaddr, s4->sin_addr.s_addr, s4->sin_port);
+        }
+        else
+            return(0);
+
+# ifdef USE_WEBNET
+        // The same port also carries the browser transports' own traffic
+        // (STUN, DTLS, QUIC). It comes from a browser player's address, or from
+        // an address nobody has yet; never from a native player's.
+        if (webnetOn)
+        {
+            int native = 0;
+            if (!webnet_is_peer(&snatchaddr))
+                for (i=0;i<MAXPLAYERS;i++)
+                    if (addr_eq(&otheraddr[i], &snatchaddr)) { native = 1; break; }
+            if (!native && webnet_input(&snatchaddr, dabuf, (size_t)bytes, net_clock_ms()))
+                continue;
+        }
+# endif
+        break;
     }
-    else
-        return(0);
+#endif
 
     (*other) = myconnectindex;
     for (i=0;i<MAXPLAYERS;i++)
@@ -744,12 +1019,32 @@ int initmultiplayersparms(int argc, const char * const *argv)
                 continue;
             }
             else if ((argv[i][1] == 'P') || (argv[i][1] == 'p')) continue;
+            // /w<n>: which kind of connection the web build makes to its host
+            // (0 picks one, 1 WebRTC, 2 WebTransport). Other builds ignore it.
+            else if ((argv[i][1] == 'W') || (argv[i][1] == 'w'))
+            {
+#ifdef __EMSCRIPTEN__
+                webKind = atoi(argv[i]+2);
+#endif
+                continue;
+            }
         }
 
         st = strdup(argv[i]); if (!st) break;
         {
             struct sockaddr_in6 pa;
-            if (resolve_peer(st, htons((unsigned short)NETPORT), &pa))
+#ifdef __EMSCRIPTEN__
+            // The page connects by the text of the address (it may be a name
+            // that only the browser can look up). Here an address only has to
+            // stand for "the host".
+            int const resolved = 1;
+            addr_set4(&pa, htonl(0x7f000002), htons((unsigned short)NETPORT));
+            if (daindex == 0)
+                Bstrncpyz(webHostSpec, argv[i], sizeof(webHostSpec));
+#else
+            int const resolved = resolve_peer(st, htons((unsigned short)NETPORT), &pa);
+#endif
+            if (resolved)
             {
                 if (rosterCnt < MAXPLAYERS) roster[rosterCnt++] = pa;   // for order-independent P2P below
                 if ((networkmode == MMULTI_MODE_P2P) && (daindex == myconnectindex)) daindex++;
@@ -809,6 +1104,20 @@ int initmultiplayersparms(int argc, const char * const *argv)
     connecthead = 0;
     for (i=0;i<numplayers-1;i++) connectpoint2[i] = i+1;
     connectpoint2[numplayers-1] = -1;
+
+#ifdef __EMSCRIPTEN__
+    if (myconnectindex != connecthead && webHostSpec[0])
+        webclient_open(webHostSpec, NETPORT);
+#elif defined USE_WEBNET
+    // A host also takes players who join from a web browser, on the same port.
+    if (webplayersallowed && networkmode == MMULTI_MODE_MS && myconnectindex == connecthead && numplayers >= 2
+        && mysock != (SOCKET)INVALID_SOCKET)
+    {
+        webnet_init(webnet_udp_out, webnet_log_out);
+        webnetOn = 1;
+        printf("mmulti: players can also join from a web browser (WebRTC and WebTransport)\n");
+    }
+#endif
 
     return (numplayers >= 2);
 }
@@ -918,12 +1227,22 @@ int mmulti_getport(void)
 // that later reconnects into the slot starts from a clean sequence instead of
 // clashing with the previous occupant's stale ack/packet counters (which made
 // the master silently reject the reconnecting client's packets).
+int mmulti_slotgone(int slot)
+{
+    return (unsigned)slot < MAXPLAYERS && slotgone[slot];
+}
+
 void mmulti_dropslot(int slot)
 {
     if ((unsigned)slot >= MAXPLAYERS)
         return;
     if (slot == mmulti_extraslot)
         mmulti_extraslot = -1;
+#if defined USE_WEBNET && !defined __EMSCRIPTEN__
+    if (webnetOn && addr_valid(&otheraddr[slot]))
+        webnet_drop(&otheraddr[slot]);
+#endif
+    slotgone[slot] = 0;
     addr_clear(&otheraddr[slot]);
 
     icnt0[slot] = 0;
@@ -1041,6 +1360,24 @@ void mmulti_initmultiplayers(int argc, const char * const *argv, char damultiopt
     netready = 1;
 }
 
+// The most that is packed into one datagram for this player. A browser
+// connection carries a little less than a UDP packet (webnet_frag.h).
+static int net_max_datagram(int other)
+{
+#ifdef __EMSCRIPTEN__
+    UNREFERENCED_PARAMETER(other);
+    return WEBNET_GAME_DATAGRAM;
+#else
+# ifdef USE_WEBNET
+    if (webnetOn && webnet_is_peer(&otheraddr[other]))
+        return WEBNET_GAME_DATAGRAM;
+# else
+    UNREFERENCED_PARAMETER(other);
+# endif
+    return NET_MAX_DATAGRAM;
+#endif
+}
+
 void dosendpackets(int other)  //Host to send intially, client to send to others once heard from host.
 {
     int i, j, k;
@@ -1077,6 +1414,7 @@ void dosendpackets(int other)  //Host to send intially, client to send to others
         bulksentupto[other] = ocnt0[other];
     int const resendbulk = (tims < bulkresendtims[other]) || (tims >= bulkresendtims[other]+NET_BULK_RESEND_MS);
     enum { HEADERSIZ = 2+4+32 };
+    int const maxDatagram = net_max_datagram(other);
     do
     {
         k = 2;
@@ -1095,7 +1433,7 @@ void dosendpackets(int other)  //Host to send intially, client to send to others
             if (k+6+j+4 > (int)sizeof(pakbuf))
                 break;
             // Keep the datagram under the path MTU, unless this message alone is larger.
-            if (k > HEADERSIZ && k+6+j+4 > NET_MAX_DATAGRAM)
+            if (k > HEADERSIZ && k+6+j+4 > maxDatagram)
                 break;
 
             *(unsigned short *)&pakbuf[k] = (unsigned short)j; k += 2;
@@ -1230,6 +1568,7 @@ int mmulti_getpacket_sized(int *retother, unsigned char *bufptr, int capacity)
 
                         bool const wasNew = !addr_valid(&otheraddr[other]);
                         otheraddr[other] = snatchaddr;
+                        slotgone[other] = 0;
 
                         // A fresh handshake on a slot that is already a live
                         // in-game player means that client restarted. Let the

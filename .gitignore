@@ -1,5 +1,9 @@
 
 obj/
+/obj-*/
+/dist/
+/nnbuild.js
+/nnbuild.wasm
 
 /eduke32
 /mapster32

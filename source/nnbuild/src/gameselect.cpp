@@ -1725,6 +1725,12 @@ static void gs_choose(int argc, char const * const * argv)
 
     const char *const name = gs_gameName(sel);
     const char *dir = gs_inferredDataDir[0] ? gs_inferredDataDir : gameDirs[sel];
+#ifdef __EMSCRIPTEN__
+    // The web page starts the program in the folder it keeps between visits
+    // (settings, saved games). The data file may lie outside that folder and
+    // is named by its full path, so the program stays where it was started.
+    dir = "";
+#endif
     if (dir[0] && Bstrcmp(dir, "."))
     {
         if (gs_chdir(dir) == 0)

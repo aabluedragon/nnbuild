@@ -295,6 +295,15 @@ void CONFIG_SetDefaults(void)
     ud.config.ScreenHeight = 768;
     ud.config.ScreenMode = 0;
     ud.config.ScreenBPP = 32;
+#ifndef USE_OPENGL
+    // Without OpenGL there is only the software renderer, which draws 8-bit.
+    ud.config.ScreenBPP = 8;
+#endif
+#ifdef __EMSCRIPTEN__
+    // The web build draws a small picture and lets the page scale it up.
+    ud.config.ScreenWidth = 640;
+    ud.config.ScreenHeight = 480;
+#endif
     ud.config.useprecache = 1;
     ud.config.ForceSetup = 1;
     ud.config.AmbienceToggle = 1;

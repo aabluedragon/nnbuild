@@ -70,9 +70,9 @@ intptr_t NativeEditor_Launch(std::string const &folder, std::string const &map, 
 #endif
     error = "Could not start the native Build tools.";
 #else
-    UNREFERENCED_PARAMETER(folder);
-    UNREFERENCED_PARAMETER(map);
-    UNREFERENCED_PARAMETER(mcpPort);
+    (void)folder;
+    (void)map;
+    (void)mcpPort;
     error = "This build has no native Build tools.";
 #endif
     return -1;

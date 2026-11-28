@@ -51,6 +51,13 @@ per-game compatibility boundary.
 - `source/build/src/mmulti.cpp` — reliable UDP transport (`icnt0/ocnt0/ocnt1`,
   `ipak/opak[512]`, `0xaa/0xab` handshake, `MAXPAKSIZ=8192`, `mmulti_dropslot`,
   reconnect-notify callback).
+- `source/build/src/webnet*.cpp`, `platform/web/` — players in a web browser:
+  a host answers WebTransport and WebRTC on its game port and passes their
+  datagrams to mmulti (NETCODE.md §7d). The web build (`PLATFORM=EMSCRIPTEN`)
+  is a client only, has no threads and no socket; code that waits must call
+  `handleevents`/`gameHandleEvents` so the browser gets a turn. A change to
+  mmulti or to joining should also pass `tests/webnet/game/web_mp.sh` (see
+  `tests/webnet/README.md`).
 - `source/nnbuild/src/oldnet.cpp` — late-join, rejoin, ready barrier
   (`Net_WaitForPlayers`), file transfer (`Net_SendFile`/`Net_HaveFile`), admin.
 - `source/nnbuild/src/sync.cpp` — per-tick desync detection.

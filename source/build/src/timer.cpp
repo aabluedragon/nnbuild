@@ -29,7 +29,9 @@
 
 EDUKE32_STATIC_ASSERT(CLOCK_FREQ <= 1000000000ULL && CLOCK_FREQ >= 1000000ULL);
 
-#ifdef CLOCK_MONOTONIC_RAW
+// Emscripten's headers name CLOCK_MONOTONIC_RAW, but asking for it fails there
+// and leaves the time unset: the game clock would stand still.
+#if defined CLOCK_MONOTONIC_RAW && !defined __EMSCRIPTEN__
 # define CLOCK_TYPE CLOCK_MONOTONIC_RAW
 #else
 # define CLOCK_TYPE CLOCK_MONOTONIC

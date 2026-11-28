@@ -33,6 +33,7 @@
 #include "compat.h"
 
 #include "smmalloc.h"
+#include <cstdlib>
 #include <stdlib.h>
 
 #ifndef MIMALLOC_OVERRIDE_H

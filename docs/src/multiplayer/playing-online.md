@@ -104,19 +104,24 @@ match. The window closes and opens again. This is normal.
 
 Below the matches there are two more entries:
 
-- **Enter address manually...** opens **JOIN BY ADDRESS**. Type the address
-  and port, then press Enter. Press Esc to go back. Use this for a match on
-  your local network, or for one that is not on the list. A typed address
-  goes through the **CONNECTING** screen too. A typed host name is joined
-  directly, without that screen.
+- **Enter address manually...** opens **JOIN BY ADDRESS**. Type the server's
+  address, then press Enter. Press Esc to go back. Use this for a match on
+  your local network, or for one that is not on the list.
 
-  ```text
-  203.0.113.10:23513
-  [2001:db8::10]:23513
-  ```
+  | What you type | Example | With another port |
+  | --- | --- | --- |
+  | An IPv4 address | `203.0.113.10` | `203.0.113.10:1337` |
+  | An IPv6 address | `2001:db8::10` | `[2001:db8::10]:1337` |
+  | A host name | `play.example.org` | `play.example.org:1337` |
 
-  The first form is an IPv4 address and the second is an IPv6 address. If you
-  leave out the port, 23513 is used.
+  The port is optional: without one, 23513 is used. An IPv6 address needs
+  square brackets when a port follows, because the address itself is written
+  with colons.
+
+  A typed IPv4 or IPv6 address goes through the **CONNECTING** screen too. A
+  typed host name is joined directly, without that screen. Text that cannot
+  be an address, such as a port above 65535, is refused on the spot with
+  `That is not an address.`
 - **Refresh list** asks the lobby again.
 
 The screen can also show these messages:
@@ -129,6 +134,7 @@ The screen can also show these messages:
 | `No answer from <server>.` | You tried to join and the server did not answer within 25 seconds. It is offline, or it cannot be reached from your network. |
 | `<server> is full.` | The server answered, and every player slot is taken. |
 | `No answer from the server.` | The server answered at first, but the match could not be joined within about 30 seconds. A server that has banned your address behaves like this. NNBuild restarts for this and opens **JOIN GAME** again, without the intro. |
+| `Could not find that address.` | The host name you typed is not known to any name server. Check the spelling. |
 
 The host has to run the same NNBuild release as you. An older host does not
 answer the question the **CONNECTING** screen asks.

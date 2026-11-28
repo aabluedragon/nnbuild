@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NNBuild</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #0b0d10; color: #d8dde3;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  header { margin: 18px 0 10px; text-align: center; }
+  header h1 { margin: 0; font-size: 22px; letter-spacing: .04em; }
+  header h1 span { color: #2ec4ff; }
+  /* A site that puts this page among others can add a link home, with the
+     class "home", in place of the "site-nav" comment in the header. */
+  header .home { display: inline-block; margin-top: 4px; color: #8a949e; font-size: 13px; text-decoration: none; }
+  header .home:hover { color: #d8dde3; }
+  #stage { position: relative; width: min(96vw, calc((100vh - 190px) * 4 / 3)); aspect-ratio: 4 / 3; background: #000; }
+  /* The game draws 640x480; the browser scales it. "pixelated" keeps the pixels sharp. */
+  #canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; outline: none; background: #000; }
+  #stage:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; display: flex; align-items: center; justify-content: center; }
+  #stage:fullscreen #canvas { width: min(100vw, 100vh * 4 / 3); height: min(100vh, 100vw * 3 / 4); }
+  #overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column; gap: 14px;
+    align-items: center; justify-content: center; text-align: center; padding: 24px;
+    background: #0b0d10;
+  }
+  #overlay[hidden] { display: none; }
+  #status { min-height: 1.5em; max-width: 34em; }
+  #bar { width: min(420px, 80%); height: 8px; background: #1c2228; border-radius: 4px; overflow: hidden; }
+  #bar[hidden] { display: none; }
+  #bar i { display: block; height: 100%; width: 0; background: #2ec4ff; }
+  button, .pick {
+    font: inherit; color: #0b0d10; background: #2ec4ff; border: 0; border-radius: 6px;
+    padding: 9px 18px; cursor: pointer; font-weight: 600;
+  }
+  button.plain { background: #232a31; color: #d8dde3; font-weight: 500; padding: 5px 12px; }
+  #choices[hidden] { display: none; }
+  input[type=file] { display: none; }
+  footer { margin: 10px 16px 16px; max-width: 760px; text-align: center; color: #8a949e; font-size: 13px; }
+  footer > div { margin-top: 4px; }
+  footer kbd { background: #1c2228; border-radius: 3px; padding: 1px 5px; color: #d8dde3; }
+  a { color: #2ec4ff; }
+  #log { display: none; white-space: pre-wrap; text-align: left; max-width: 760px; width: 94vw; max-height: 220px; overflow: auto;
+         font: 12px/1.4 ui-monospace, monospace; color: #8a949e; background: #11151a; padding: 8px; border-radius: 6px; margin-bottom: 16px; }
+  #log.show { display: block; }
+</style>
+</head>
+<body>
+<header><h1><span>NN</span>Build</h1><!--site-nav--></header>
+
+<div id="stage">
+  <canvas id="canvas" width="640" height="480" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
+  <div id="overlay">
+    <div id="status">Loading NNBuild…</div>
+    <div id="bar" hidden><i></i></div>
+    <div id="choices" hidden>
+      <label class="pick">Choose your DUKE3D.GRP<input id="file" type="file" accept=".grp,.GRP"></label>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <div>Click the game to give it the keyboard and the mouse. <kbd>Esc</kbd> opens the game's menu and
+  gives the mouse back to the browser. <button class="plain" id="fullscreen">Full screen</button></div>
+  <div><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+  <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
+  <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.</div>
+  <div><span id="datanote">NNBuild plays your own game data file. The file, your settings and your saved games stay
+  in this browser on your computer.</span> <a href="#" id="forget" hidden>Use a different game file</a>
+  <a href="#" id="showlog">Show the game's log</a></div>
+</footer>
+<pre id="log"></pre>
+
+<script>
+'use strict';
+// This page gets the game program (nnbuild.js + nnbuild.wasm) and a game data
+// file, puts the data file where the program can read it, and starts the program.
+//
+// The data file comes from one of three places, tried in this order:
+//   1. a file named DUKE3D.GRP next to this page on the web server
+//      (another address can be given with ?grp=<address>);
+//   2. the file the player chose on an earlier visit, kept in this browser;
+//   3. a file the player chooses now from their own computer.
+//
+// Settings and saved games are kept in this browser too (IndexedDB), in the
+// folder the program works in.
+const params = new URLSearchParams(location.search);
+const $ = id => document.getElementById(id);
+const overlay = $('overlay'), statusEl = $('status'), bar = $('bar'), choices = $('choices');
+const logEl = $('log');
+const logLines = [];
+
+// Joining a host: ?join=<address>, set by the game's own menu (or by a link).
+const joinAddress = params.get('join');
+
+// The program comes as a 32-bit build (nnbuild) and a 64-bit one (nnbuild64).
+// Playing alone uses the 32-bit build, which every browser runs. A player can
+// only join a running match on a host of the same kind, and nearly every host
+// is a 64-bit program, so joining starts with the 64-bit build where the
+// browser can run it. If the host turns out to be the other kind, the game
+// asks for the other build (?bits=) and joins again.
+const has64 = (() => {
+  try {   // a tiny module whose memory is addressed with 64 bits
+    return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]));
+  } catch { return false; }
+})();
+const wantBits = params.get('bits') || (joinAddress && has64 ? '64' : '32');
+const program = wantBits === '64' && has64 ? 'nnbuild64' : 'nnbuild';
+
+const HOME = '/nnbuild';                          // kept in the browser between visits
+const KEPT_GRP = HOME + '/data/DUKE3D.GRP';       // a file the player chose
+const SERVED_GRP = '/served/DUKE3D.GRP';          // a file from the web server: not kept
+
+function setStatus(text) { statusEl.textContent = text; }
+function progress(part) { bar.hidden = part == null; if (part != null) bar.firstElementChild.style.width = Math.round(part * 100) + '%'; }
+function addLog(line) {
+  logLines.push(line);
+  if (logLines.length > 2000) logLines.shift();
+  if (logEl.classList.contains('show')) { logEl.textContent = logLines.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
+}
+$('showlog').onclick = ev => {
+  ev.preventDefault();
+  logEl.classList.toggle('show');
+  logEl.textContent = logLines.join('\n');
+  logEl.scrollTop = logEl.scrollHeight;
+};
+$('fullscreen').onclick = () => {
+  const stage = $('stage');
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (stage.requestFullscreen) stage.requestFullscreen().then(() => $('canvas').focus()).catch(() => {});
+};
+
+let servedGrp;            // undefined: still looking; null: none; Uint8Array: downloaded
+let chosenGrp = null;     // Uint8Array the player picked just now
+let storeReady = false;   // the program is loaded and the kept folder has been read
+let persistent = false;   // the kept folder really is kept (IndexedDB works here)
+let started = false;
+
+// Download with progress. Resolves to null when the file is not there.
+async function download(url, onProgress) {
+  let response;
+  try { response = await fetch(url); } catch { return null; }
+  if (!response.ok) return null;
+  const total = Number(response.headers.get('Content-Length')) || 0;
+  if (!response.body || !total) return new Uint8Array(await response.arrayBuffer());
+  const data = new Uint8Array(total);
+  const reader = response.body.getReader();
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (got + value.length > total) return new Uint8Array(await (await fetch(url)).arrayBuffer());
+    data.set(value, got); got += value.length;
+    onProgress(got / total);
+  }
+  return got === total ? data : data.subarray(0, got);
+}
+
+// A Build game data file starts with the words "KenSilverman".
+function looksLikeGrp(data) {
+  return !!data && data.length > 16 && new TextDecoder().decode(data.subarray(0, 12)) === 'KenSilverman';
+}
+
+function exists(path) { try { Module.FS.stat(path); return true; } catch { return false; } }
+
+// Write the kept folder to the browser's storage. Runs between two turns of
+// the game, so it never sees a file half written by one write call.
+let saving = false, saveAgain = false;
+function keep(done) {
+  if (!persistent) { if (done) done(); return; }
+  if (saving) { saveAgain = true; if (done) done(); return; }
+  saving = true;
+  Module.FS.syncfs(false, err => {
+    saving = false;
+    if (err) addLog('Could not save to the browser: ' + err);
+    if (saveAgain) { saveAgain = false; keep(); }
+    if (done) done();
+  });
+}
+
+$('file').onchange = async ev => {
+  const file = ev.target.files[0];
+  if (!file) return;
+  const data = new Uint8Array(await file.arrayBuffer());
+  if (!looksLikeGrp(data)) { ask('That file is not a game data file. Choose DUKE3D.GRP.'); return; }
+  chosenGrp = data;
+  choices.hidden = true;
+  maybeStart();
+};
+
+$('forget').onclick = ev => {
+  ev.preventDefault();
+  if (!storeReady) return;
+  try { Module.FS.unlink(KEPT_GRP); } catch { /* there was none */ }
+  keep(() => location.reload());
+};
+
+function ask(message) {
+  setStatus(message);
+  progress(null);
+  choices.hidden = false;
+}
+
+function maybeStart() {
+  if (started) return;
+  if (!storeReady) { if (chosenGrp || servedGrp) { setStatus('Loading NNBuild…'); progress(null); } return; }
+  if (servedGrp === undefined && !chosenGrp) return;     // still asking the web server
+
+  const FS = Module.FS;
+  let grp;
+  if (chosenGrp) {
+    FS.mkdirTree(HOME + '/data');
+    FS.writeFile(KEPT_GRP, chosenGrp);
+    chosenGrp = null;
+    grp = KEPT_GRP;
+    keep();
+  } else if (servedGrp) {
+    FS.mkdirTree('/served');
+    FS.writeFile(SERVED_GRP, servedGrp);
+    servedGrp = null;
+    $('datanote').textContent = 'The game data comes with this site. Your settings and saved games stay in this browser on your computer.';
+    grp = SERVED_GRP;
+  } else if (exists(KEPT_GRP)) {
+    grp = KEPT_GRP;
+  } else {
+    ask('Choose your DUKE3D.GRP to play. The file of the shareware episode works too.');
+    return;
+  }
+
+  started = true;
+  $('forget').hidden = grp !== KEPT_GRP;
+  FS.chdir(HOME);
+  overlay.hidden = true;
+  $('canvas').focus();
+  setInterval(keep, 4000);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
+  window.addEventListener('pagehide', () => keep());
+
+  // -usecwd: settings and saved games go into the kept folder.
+  // --game duke --skip-menu: no game picker; straight to the game's own title and menu.
+  const args = ['-usecwd', '--game', 'duke', '--skip-menu', '--gamegrp', grp];
+  const extra = params.get('args');
+  if (extra) args.push(...extra.split(' ').filter(Boolean));
+  // The game's own menu sends the player here to join a host (nnbRestart
+  // below), or back with the reason a join failed.
+  if (params.get('joinerror')) args.push('-joinerror', params.get('joinerror'));
+  if (joinAddress) {
+    // -punchtarget names the host for the game's "no answer" time-out; the
+    // options after -net are the network layer's: /w<n> picks the kind of
+    // connection (0: whichever works), then the host's address.
+    const kinds = { rtc: 1, webrtc: 1, wt: 2, webtransport: 2, bridge: 3 };
+    args.push('--skip-cinema', '-punchtarget', joinAddress,
+              '-net', '/w' + (kinds[(params.get('net') || '').toLowerCase()] || 0), '/n0', joinAddress);
+  }
+  try { Module.callMain(args); }
+  catch (err) { programEnded(err); }
+}
+
+function programEnded(err) {
+  if (document.fullscreenElement) document.exitFullscreen();
+  overlay.hidden = false;
+  choices.hidden = true;
+  progress(null);
+  const text = err && err.name === 'ExitStatus' ? 'The game has ended. Reload the page to play again.'
+             : 'The game stopped: ' + (err && err.message ? err.message : err);
+  setStatus(text);
+  addLog(text);
+  keep();
+}
+
+// While the game holds the mouse, Esc is the browser's key for giving the mouse
+// back, and the browser keeps that key press to itself. The game should get it
+// too (Esc opens its menu, which also pauses it), so the page passes one on
+// whenever the browser takes the mouse back. It does not when the game let go
+// of the mouse itself, or when this browser delivered the key after all.
+let hadMouse = false, releasedByGame = 0, realEscape = 0;
+if (document.exitPointerLock) {
+  const release = document.exitPointerLock.bind(document);
+  document.exitPointerLock = () => { releasedByGame = performance.now(); release(); };
+}
+window.addEventListener('keydown', ev => { if (ev.isTrusted && ev.code === 'Escape') realEscape = performance.now(); }, true);
+document.addEventListener('pointerlockchange', () => {
+  const has = !!document.pointerLockElement;
+  if (hadMouse && !has && started) setTimeout(() => {
+    const now = performance.now();
+    if (now - releasedByGame < 500 || now - realEscape < 500) return;
+    const key = type => window.dispatchEvent(new KeyboardEvent(type,
+      { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+    key('keydown');
+    setTimeout(() => key('keyup'), 120);     // long enough for the game to see the key held
+  }, 60);
+  hadMouse = has;
+});
+
+// A native build starts itself again with other launch options to join a host,
+// to return to its menu after a failed join, or to rejoin after losing step
+// with the host. The web build asks the page to do that: the page loads again
+// with the new options in its address.
+function restart(what, value) {
+  const next = new URLSearchParams(location.search);
+  if (what === 'join') { next.set('join', value); next.delete('joinerror'); }
+  else if (what === 'menu') {
+    // The page's network code may know better than the game why a join failed.
+    if (Module.nnbJoinFailure) value = Module.nnbJoinFailure;
+    next.delete('join');
+    if (value) next.set('joinerror', value); else next.delete('joinerror');
+  }
+  else if (what === 'bits') next.set('bits', value);
+  // 'again': the same options
+  overlay.hidden = false;
+  choices.hidden = true;
+  setStatus(what === 'menu' ? 'Returning to the menu…' : 'Joining…');
+  const go = () => { location.search = '?' + next.toString(); };
+  keep(go);
+  setTimeout(go, 1500);          // in case the browser's storage does not answer
+}
+
+var Module = {
+  canvas: $('canvas'),
+  nnbRestart: restart,
+  // Whether this browser can run the 32-bit or the 64-bit build of the program.
+  nnbCanRun: bits => bits === 32 || (bits === 64 && has64),
+  // The 64-bit build is the same program under another name (see below).
+  locateFile: path => path === 'nnbuild.wasm' ? program + '.wasm' : path,
+  noInitialRun: true,
+  print: line => { addLog(line); console.log(line); },
+  printErr: line => { addLog(line); console.warn(line); },
+  setStatus: text => { if (!started && !storeReady && text) setStatus('Loading NNBuild…'); },
+  onRuntimeInitialized: () => {
+    const FS = Module.FS;
+    FS.mkdirTree(HOME);
+    // Where the file system for the browser's storage is found differs between Emscripten versions.
+    const store = Module.IDBFS || (FS.filesystems && FS.filesystems.IDBFS) || (typeof IDBFS !== 'undefined' ? IDBFS : null);
+    const ready = () => { storeReady = true; maybeStart(); };
+    if (!store) { ready(); return; }
+    try {
+      FS.mount(store, {}, HOME);
+      FS.syncfs(true, err => {
+        persistent = !err;
+        if (err) addLog('This browser does not keep files for the page: ' + err);
+        ready();
+      });
+    } catch (err) {
+      addLog('This browser does not keep files for the page: ' + err);
+      ready();
+    }
+  },
+  onExit: status => programEnded({ name: 'ExitStatus', status }),
+  onAbort: what => programEnded({ message: String(what) }),
+};
+window.addEventListener('unhandledrejection', ev => {
+  const r = ev.reason;
+  if (r && r.name === 'ExitStatus') { ev.preventDefault(); programEnded(r); }
+});
+
+(async () => {
+  setStatus('Looking for the game data…');
+  progress(0);
+  const data = await download(params.get('grp') || 'DUKE3D.GRP', progress);
+  servedGrp = looksLikeGrp(data) ? data : null;
+  progress(null);
+  maybeStart();
+})();
+
+// Load the program: nnbuild.js or nnbuild64.js.
+{
+  const script = document.createElement('script');
+  script.src = program + '.js';
+  script.onerror = () => { setStatus('Could not load the game program (' + program + '.js).'); progress(null); };
+  document.body.appendChild(script);
+}
+</script>
+</body>
+</html>

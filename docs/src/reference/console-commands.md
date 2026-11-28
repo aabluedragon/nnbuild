@@ -57,6 +57,7 @@ Multiplayer menu uses.
 | [`serverlist`](#serverlist) | Anyone | Print the games listed on a lobby server. |
 | [`cl_masterserver`](#cl_masterserver) | Each player | Which lobby server the menus use. |
 | [`cl_preferipv6`](#cl_preferipv6) | Each player | Prefer IPv6 when joining from the game list. |
+| [`sv_hostport`](#sv_hostport) | Each player | The port **HOST GAME** in the menu uses. |
 | [`skin`](#skin) | Each player | Appear as an enemy in multiplayer. |
 | [`cl_mousesmooth`](#cl_mousesmooth) | Each player | Smooth the mouse. |
 | [`cl_joysmoothing`](#cl_joysmoothing) | Each player | Smooth the controller. |
@@ -456,6 +457,17 @@ A setting for joining from the game list. NNBuild asks a listed game over its
 IPv4 and its IPv6 address at the same time. With `1`, the default, IPv6 is
 used when it answers, and it gets 2.5 more seconds to do so after IPv4
 answered. With `0`, the address that answers first is used.
+
+### `sv_hostport`
+
+```text
+sv_hostport <1025-65534>
+```
+
+The UDP port that **HOST GAME** in the menu hosts on. The default is 23513.
+It is the number on the **PORT** line of that menu, which is the easier place
+to change it; see [Hosting a match](../multiplayer/hosting.md#the-port). A
+host started from the command line takes its port from `/p<port>` instead.
 
 ## Player appearance
 

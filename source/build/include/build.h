@@ -1699,6 +1699,12 @@ extern GrowArray<char *> g_clipMapFiles;
 EXTERN int32_t nextvoxid;
 EXTERN intptr_t voxoff[MAXVOXELS][MAXVOXMIPS]; // used in KenBuild
 
+// Duke Nukem 64 (Reality) mode hooks. duke64 is 0 for every other game.
+// rt_tileload_callback is defined (=nullptr) in tiles.cpp, so declare it plain extern.
+// The tile loader uses both in every build, with or without OpenGL.
+EXTERN int32_t duke64;
+extern bool (*rt_tileload_callback)(int16_t tileNum);
+
 #ifdef USE_OPENGL
 // TODO: dynamically allocate this
 
@@ -1720,11 +1726,6 @@ typedef struct
 
 EXTERN int32_t mdinited;
 EXTERN tile2model_t tile2model[MAXTILES+EXTRATILES];
-
-// Duke Nukem 64 (Reality) mode hooks. duke64 is 0 for every other game.
-// rt_tileload_callback is defined (=nullptr) in tiles.cpp, so declare it plain extern.
-EXTERN int32_t duke64;
-extern bool (*rt_tileload_callback)(int16_t tileNum);
 
 static FORCE_INLINE int32_t md_tilehasmodel(int32_t const tilenume, int32_t const pal)
 {

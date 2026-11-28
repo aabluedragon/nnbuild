@@ -80,6 +80,10 @@ ifeq ($(PLATFORM),WINDOWS)
     EXESUFFIX := .exe
     DLLSUFFIX := .dll
 endif
+# The web build (PLATFORM=EMSCRIPTEN) links to <name>.js with <name>.wasm beside it.
+ifeq ($(PLATFORM),EMSCRIPTEN)
+    EXESUFFIX := .js
+endif
 
 
 ##### Makefile meta-settings
@@ -186,6 +190,10 @@ ifeq ($(PLATFORM),DARWIN)
     CC := $(CROSS)clang$(CROSS_SUFFIX)
     CXX := $(CROSS)clang++$(CROSS_SUFFIX)
 endif
+ifeq ($(PLATFORM),EMSCRIPTEN)
+    CC := emcc
+    CXX := em++
+endif
 
 COBJC := $(CC) -x objective-c
 COBJCXX := $(CXX) -x objective-c++
@@ -196,6 +204,11 @@ AR := $(CROSS)ar$(CROSS_SUFFIX)
 RC := $(CROSS)windres$(CROSS_SUFFIX)
 RANLIB := $(CROSS)ranlib$(CROSS_SUFFIX)
 STRIP := $(CROSS)strip$(CROSS_SUFFIX)
+ifeq ($(PLATFORM),EMSCRIPTEN)
+    AR := emar
+    RANLIB := emranlib
+    STRIP :=
+endif
 
 AS := nasm
 
@@ -212,6 +225,11 @@ ifeq ($(AS),as)
 endif
 
 CLANG := 0
+ifeq ($(PLATFORM),EMSCRIPTEN)
+    override CLANG := 1
+    CLANG_MAJOR := 20
+    CLANG_MINOR := 0
+else
 ifeq ($(findstring clang,$(CC) $(MAKECMDGOALS)),clang)
     override CLANG := 1
     CLANGNAME := $(CC)
@@ -235,10 +253,16 @@ ifeq ($(findstring clang,$(CLANG_POTENTIAL_VERSION)),clang)
         CLANG_MINOR := $(word 2,$(CLANG_VER_SPLIT))
     endif
 endif
+endif
 
 LLD := 0
 
-ifneq (0,$(CLANG))
+ifeq ($(PLATFORM),EMSCRIPTEN)
+    override CC := emcc -x c
+    override CXX := em++ -x c++
+    override L_CC := emcc
+    override L_CXX := em++
+else ifneq (0,$(CLANG))
     ifneq ($(PLATFORM),DARWIN)
         override LLD := 1
     endif
@@ -290,6 +314,8 @@ else ifeq ($(PLATFORM),WII)
     IMPLICIT_ARCH := ppc
 else ifeq ($(PLATFORM),$(filter $(PLATFORM),DINGOO GCW))
     IMPLICIT_ARCH := mipsel
+else ifeq ($(PLATFORM),EMSCRIPTEN)
+    IMPLICIT_ARCH := wasm32
 else
     ifneq ($(ARCH),)
         override ARCH := $(subst i486,i386,$(subst i586,i386,$(subst i686,i386,$(strip $(ARCH)))))
@@ -390,6 +416,17 @@ else ifeq ($(PLATFORM),$(filter $(PLATFORM),DINGOO GCW))
     override NOASM := 1
 else ifeq ($(PLATFORM),$(filter $(PLATFORM),BEOS))
     override NOASM := 1
+else ifeq ($(PLATFORM),EMSCRIPTEN)
+    # The web build draws with the software renderer: the OpenGL renderers use
+    # desktop OpenGL calls that a browser's WebGL does not have. There is no
+    # startup window, and the optional codec libraries are left out.
+    override USE_OPENGL := 0
+    override HAVE_GTK2 := 0
+    override STARTUP_WINDOW := 0
+    override USE_LIBVPX := 0
+    override HAVE_FLAC := 0
+    override HAVE_XMP := 0
+    override USE_MIMALLOC := 0
 endif
 
 ifneq (i386,$(strip $(IMPLICIT_ARCH)))
@@ -455,6 +492,10 @@ ifneq (,$(filter nnbuild,$(MAKECMDGOALS)))
             NNBUILD_NO_GNU_UNIQUE := -fno-gnu-unique
         endif
     endif
+endif
+
+ifeq ($(PLATFORM),EMSCRIPTEN)
+    override LTO := 0
 endif
 
 ifeq (0,$(CLANG))
@@ -643,6 +684,9 @@ ifeq (1,$(LLD))
 endif
 
 ifeq ($(PLATFORM),DARWIN)
+    LF :=
+endif
+ifeq ($(PLATFORM),EMSCRIPTEN)
     LF :=
 endif
 
@@ -959,6 +1003,21 @@ ifeq ($(RENDERTYPE),SDL)
         SDLCONFIG :=
     endif
 
+    ifeq ($(PLATFORM),EMSCRIPTEN)
+        SDLCONFIG :=
+        COMPILERFLAGS += -sUSE_SDL=2
+        LINKERFLAGS += -sUSE_SDL=2
+        # WEB64=1 makes 64-bit WebAssembly ("Memory64"). A player can join a
+        # match in progress only on a host of its own kind, 32-bit or 64-bit
+        # (the match's state is sent as a saved game), and nearly every host is
+        # 64-bit. The page loads the build that fits the host.
+        WEB64 ?= 0
+        ifneq (0,$(WEB64))
+            COMMONFLAGS += -sMEMORY64=1
+            LINKERFLAGS += -sMEMORY64=1
+        endif
+    endif
+
     ifneq ($(strip $(SDLCONFIG)),)
         ifeq ($(strip $(shell $(SDLCONFIG) --version $(DONT_PRINT_STDERR))),)
             override SDLCONFIG :=
@@ -1033,7 +1092,9 @@ else ifeq ($(SUBPLATFORM),LINUX)
     LIBS += -lrt -latomic
 endif
 
-ifeq (,$(filter $(PLATFORM),WINDOWS WII))
+# The web build has neither: "-pthread" there would make the page need
+# cross-origin isolation headers from its web server.
+ifeq (,$(filter $(PLATFORM),WINDOWS WII EMSCRIPTEN))
     ifneq ($(PLATFORM),BSD)
         LIBS += -ldl
     endif

@@ -19,6 +19,11 @@
 #include <sys/stat.h>
 #include <deque>
 
+#ifdef __EMSCRIPTEN__
+# include <emscripten.h>
+static void Net_WebRestart(const char *what, const char *value);   // below, with the other restarts
+#endif
+
 // Masterserver the in-game lobby queries and HOST INTERNET GAME reports to;
 // overridable with the cl_masterserver cvar. Defaults to the public lobby.
 char g_masterServerAddr[128] = NNB_DEFAULT_MASTERSERVER;
@@ -53,6 +58,7 @@ char g_joinErrorMsg[128] = "";
 // little extra time to do so after IPv4 answered. When clear, the first answer
 // wins.
 int32_t g_netPreferIPv6 = 1;
+int32_t g_netHostPort = NET_DEFAULT_PORT;
 
 #ifndef _WIN32
 # include <poll.h>
@@ -780,6 +786,15 @@ void Net_MasterCheckTimeouts(void)
     {
         if (i == myconnectindex || !g_player[i].connected)
             continue;
+        // A player in a web browser whose connection has ended (the tab was
+        // closed, say) is let go at once, like a native player who quits.
+        if (mmulti_slotgone(i))
+        {
+            LOG_F(INFO, "Player %d (%s) closed the connection; dropping.", i, g_player[i].user_name);
+            g_slotLastPacketMs[i] = 0;
+            Net_ScheduleRemove(i, "left");
+            return;
+        }
         uint32_t const last = g_slotLastPacketMs[i];
         if (last == 0)
             continue;  // haven't heard from this slot yet this session
@@ -2748,6 +2763,15 @@ static void Net_CompleteLateJoin(int32_t slot)
         LOG_F(ERROR, "Late join: host is a %d-bit build, this is a %d-bit build",
               lateJoinHostPointerSize * 8, (int)sizeof(intptr_t) * 8);
         Net_ClearLateJoinSnapshot();
+#ifdef __EMSCRIPTEN__
+        // The web version comes as a 32-bit and a 64-bit build; the page loads
+        // the one that fits this host and joins again. (It normally has by
+        // now: the network layer asks the host's kind before it joins.) A
+        // browser that cannot run the other build goes back to the menu.
+        if (EM_ASM_INT({ return Module['nnbCanRun']($0) ? 1 : 0; }, lateJoinHostPointerSize * 8))
+            Net_WebRestart("bits", lateJoinHostPointerSize == 8 ? "64" : "32");
+        Net_WebRestart("menu", "This browser cannot join a running match.");
+#endif
         G_GameExit(sizeof(intptr_t) == 4
             ? "This match is hosted by a 64-bit build.\nJoining a match in progress needs the 64-bit build of the game."
             : "This match is hosted by a 32-bit build.\nJoining a match in progress needs the 32-bit build of the game.");
@@ -3352,6 +3376,24 @@ void Net_EnterMessage(void)
     }
 }
 
+#ifdef __EMSCRIPTEN__
+// The web build cannot start itself again the way a native build does. Where
+// those start the program anew with other launch options, the web build asks
+// its page to load again with them: nnbRestart in platform/web/index.html.
+//   "join" <address>   come back as a player joining that host
+//   "menu" <reason>    come back at the menu, saying why the join failed
+//   "again"            come back with the same options (rejoin after a desync)
+//   "bits" <32|64>     come back as the 32-bit or the 64-bit web build
+static void Net_WebRestart(const char *what, const char *value)
+{
+    EM_ASM({ Module['nnbRestart'](UTF8ToString($0), UTF8ToString($1)); }, what, value ? value : "");
+
+    // The page is on its way out. Nothing more of the game may run.
+    for (;;)
+        emscripten_sleep(1000);
+}
+#endif
+
 // The process's own argv, stashed at startup so a desynced client can relaunch
 // itself with the identical command line to reconnect (see Net_ClientReconnect).
 static int32_t g_procArgc;
@@ -3561,6 +3603,10 @@ void Net_ClientReconnect(void)
     // Release our UDP socket first so the fresh image can rebind the same port.
     mmulti_uninitmultiplayers();
 
+#ifdef __EMSCRIPTEN__
+    Net_WebRestart("again", "");
+#endif
+
     char const *exe = Net_ProcessExecutable();
     if (exe && g_procArgv)
     {
@@ -3586,6 +3632,11 @@ void Net_LaunchAddress(const char *hostport)
 {
     if (!hostport || !hostport[0])
         return;
+
+#ifdef __EMSCRIPTEN__
+    LOG_F(INFO, "Joining %s", hostport);
+    Net_WebRestart("join", hostport);
+#endif
 
     char const *exe = Net_ProcessExecutable();
     if (!exe || !g_procArgv)
@@ -3646,6 +3697,11 @@ void Net_LaunchAddress(const char *hostport)
 // it is forwarded via -joinerror so the JOIN GAME menu can show why.
 void Net_LaunchMenu(const char *errmsg)
 {
+#ifdef __EMSCRIPTEN__
+    LOG_F(INFO, "Returning to the menu%s%s", errmsg && errmsg[0] ? ": " : "", errmsg ? errmsg : "");
+    Net_WebRestart("menu", errmsg);
+#endif
+
     char const *exe = Net_ProcessExecutable();
     if (!exe || !g_procArgv)
     {
@@ -3718,12 +3774,19 @@ void Net_LaunchHost(int32_t advertise)
         nv[n++] = "-advertise";
         nv[n++] = g_masterServerAddr;
     }
+    // The port chosen in the HOST GAME menu; anything out of range is the default.
+    static char hostPortArg[16];
+    int32_t const port = (g_netHostPort >= NET_PORT_MIN && g_netHostPort <= NET_PORT_MAX) ? g_netHostPort : NET_DEFAULT_PORT;
+    Bsnprintf(hostPortArg, sizeof(hostPortArg), "/p%d", port);
     nv[n++] = "-net";
-    nv[n++] = "/p23513";
+    nv[n++] = hostPortArg;
     nv[n++] = "/n0:4";
     nv[n]   = NULL;
 
-    LOG_F(INFO, "Hosting a listen server (relaunching)%s", advertise ? " + advertising" : "");
+    LOG_F(INFO, "Hosting a listen server on port %d (relaunching)%s", port, advertise ? " + advertising" : "");
+    // Keep the settings (the port just chosen among them): the program that
+    // starts now reads them again, and so does the menu next time.
+    CONFIG_WriteSetup(0);
     mmulti_uninitmultiplayers();
     buildvfs_chdir(g_procLaunchDir);
 #ifdef _WIN32
@@ -3924,13 +3987,19 @@ void Net_WaitForPlayers()
         // ready within a grace period (e.g. a client that dropped or stalled
         // during a mid-game join), disconnect the stragglers and carry on so
         // the whole server can't be frozen by one bad peer. They can reconnect.
-        if (myconnectindex == connecthead && timerGetTicks() - waitStart > 10000)
+        //
+        // A player whose connection has ended is not waited for at all. That
+        // is only known for players in web browsers (mmulti_slotgone): a page
+        // that was closed, or one that found it cannot join after all.
+        if (myconnectindex == connecthead)
         {
+            bool const waitedLong = timerGetTicks() - waitStart > 10000;
             int32_t dropped = 0;
             TRAVERSE_CONNECT(i)
             {
                 if (i != myconnectindex
-                    && g_player[i].playerreadyflag < g_player[myconnectindex].playerreadyflag)
+                    && g_player[i].playerreadyflag < g_player[myconnectindex].playerreadyflag
+                    && (waitedLong || mmulti_slotgone(i)))
                 {
                     LOG_F(WARNING, "Player %d (%s) never became ready; disconnecting to keep the server alive.",
                           i, g_player[i].user_name);

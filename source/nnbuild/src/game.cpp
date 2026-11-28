@@ -9474,6 +9474,11 @@ struct NetKeepAliveWhileBlocked
     {
         if (numplayers < 2)
             return;
+#ifdef __EMSCRIPTEN__
+        // The web build has no threads to start, and needs none here: a web
+        // page's audio start-up does not block.
+        return;
+#endif
         worker = std::thread([this]
         {
             for (int waited = 0; !done.load(); waited += 50)
@@ -9503,6 +9508,10 @@ struct NetKeepAliveWhileBlocked
     }
 };
 
+#ifdef __EMSCRIPTEN__
+extern "C" int nnb_webnet_state(void);   // platform/web/webnet-lib.js: 2 connected, 3 failed or closed
+#endif
+
 static bool G_BeginMultiplayer()
 {
     for (int32_t i = 0; i < MAXPLAYERS; i++)
@@ -9518,7 +9527,20 @@ static bool G_BeginMultiplayer()
     // addresses are refused even on the initial connection.
     Net_AdminInit();
 
-    if (initmultiplayersparms(netparamcount, netparam))
+    bool const networkGame = initmultiplayersparms(netparamcount, netparam);
+
+    // Joining an address from the menu (-punchtarget names it) makes this a
+    // player in somebody's match. When it comes out as anything else, the
+    // address could not be made sense of: most often a host name that no name
+    // server knows. Without this the game would wait for players as if it
+    // were a host, or start alone, with no word about why.
+    if (g_punchTargetAddr[0] && (!networkGame || myconnectindex == connecthead))
+    {
+        LOG_F(INFO, "Could not find %s; returning to the menu", g_punchTargetAddr);
+        Net_LaunchMenu("Could not find that address.");   // restarts; does not return
+    }
+
+    if (networkGame)
     {
         LOG_F(INFO, "Waiting for players...");
         // The transport already re-sends the connection handshake several times a
@@ -9539,6 +9561,15 @@ static bool G_BeginMultiplayer()
                 G_Shutdown();
                 return false;
             }
+#ifdef __EMSCRIPTEN__
+            // The page makes the web build's connection. When it could not, or
+            // lost it, there is nothing to wait for.
+            if (amClient && nnb_webnet_state() == 3)
+            {
+                LOG_F(INFO, "The page could not connect to the host; returning to the menu");
+                Net_LaunchMenu("Could not connect to the server.");   // reloads; does not return
+            }
+#endif
             if ((int32_t)(timerGetTicks() - nextNote) >= 0)
             {
                 nextNote = timerGetTicks() + 3000;
@@ -9624,10 +9655,17 @@ bool G_InitMultiplayer()
         // If the session is already running, the host announces that within
         // moments of the transport handshake; ingest pending packets so
         // g_netLateJoiner is known before the version barrier below.
+        //
+        // The wait is measured in real time. The game clock is no use here:
+        // it has not been advanced while the game data was loading, so the
+        // first pass would add all of that time at once and end the wait
+        // after one look at the network. In the web build that one look finds
+        // nothing, because the browser only hands over what has arrived once
+        // the game gives it a turn.
         if (myconnectindex != connecthead)
         {
-            int32_t const waitStart = (int32_t)totalclock;
-            while ((int32_t)totalclock - waitStart < TICRATE/2 && !g_netLateJoiner)
+            uint32_t const waitStart = timerGetTicks();
+            while (timerGetTicks() - waitStart < 500 && !g_netLateJoiner)
                 gameHandleEvents();
         }
 
@@ -10170,7 +10208,11 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     {
         g_noLogo = g_noLogoAnim = 1;
         ud.gm = MODE_MENU;
+#ifdef __EMSCRIPTEN__
+        ChangeToMenu(20001);   // the web build has no server list; its network menu shows the reason
+#else
         ChangeToMenu(20020);
+#endif
     }
 
     if (ud.warp_on > 1 && ud.multimode < 2)

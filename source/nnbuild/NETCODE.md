@@ -420,13 +420,112 @@ Files: `source/nnbuild/src/masterserver.cpp` / `.h` (protocol + rendezvous),
 
 ---
 
+## 7d. Players in a web browser (WebTransport and WebRTC)
+
+The web build (`PLATFORM=EMSCRIPTEN`, `docs/src/building/web.md`) can join a
+match. A page cannot send UDP, so a host also answers **WebTransport** (QUIC
+datagrams) and **WebRTC** (a data channel) **on its game port**, and hands the
+game datagrams it gets that way to mmulti as if they had come by UDP. Nothing
+above `netsendto`/`netread` knows the difference: a browser player is a slot
+with an address like any other, and the reliable stream, late join, rejoin and
+desync checks are the same code.
+
+Build: `USE_WEBNET` (GNUmakefile; on for Linux, Windows, macOS and BSD hosts,
+never for the web build). Run time: a host takes browser players whenever it
+hosts in master/slave mode; `--noweb` (`mmulti_allowwebplayers(0)`) turns it off.
+
+**Host side** (`source/build/include/webnet.h`):
+
+- `webnet.cpp` sits between mmulti and the two transports. `netread` offers it
+  every datagram that is not from a native player's address:
+  - from a known browser peer's address: it goes to that peer's transport;
+  - from an unknown address: a STUN message (cookie `2112A442` at byte 4) is
+    offered to WebRTC, a QUIC long-header packet of 1200 bytes or more to
+    WebTransport; anything else is the game's (a native player's `0xaa`).
+- `webnet_rtc.cpp`: ICE lite (answers STUN checks; fixed ufrag and password,
+  `webnet_rtc_ids.h`), DTLS 1.2 through Mbed TLS (`source/mbedtls`), its own
+  small SCTP, one data channel (id 0, negotiated, unordered, no retransmits).
+- `webnet_wt.cpp`, `webnet_wt_h3.cpp`: QUIC through quicly with picotls
+  (`source/quicly`, `source/picotls`), the little of HTTP/3 that a WebTransport
+  session needs, and its datagrams.
+- Neither uses threads or sockets of its own: mmulti's socket sends for them
+  (`webnet_host_io::udp_send`) and `webnet_tick` runs their timers from `netread`.
+- Their own limits, apart from the game's: 32 connections each; a connection
+  that does not finish opening is dropped after 10 s (WebTransport) or 15 s
+  (WebRTC), a silent one after 30 s; WebTransport accepts at most 8 new
+  connections a second. The game's 5 s silence time-out acts long before the
+  30 s one for a player who is in a match.
+- Both were fed malformed and replayed traffic under the address and
+  undefined-behaviour sanitizers (`tests/webnet/*/fuzz.py`). They parse bytes
+  from anyone who can reach the port; `--noweb` removes that surface.
+- **Certificates** (`webnet_certs*`, `platform/gen-webnet-certs.py`). A host has
+  no certificate from an authority. Every host shows the same built-in ones and
+  the page names them by SHA-256: one long-lived certificate for WebRTC, and for
+  WebTransport (which refuses one valid for more than 14 days) one per 10-day
+  window for ten years ahead. The page offers the previous, current and next
+  window. The key is public; this gives encryption, not proof of who the host is.
+  Chrome refuses a WebTransport certificate that has no extensions block, so
+  those carry a subjectAltName.
+
+**Wrapping** (`webnet_frag.h`, used by both ends). A browser connection carries
+datagrams of at most `WEBNET_MAX_DATAGRAM` (1100) bytes, so each starts with one
+byte: `0` a whole game datagram, `1` one piece of a larger one (number, index,
+count), `2` the "hello" below. `dosendpackets` packs up to
+`WEBNET_GAME_DATAGRAM` (1099) for a browser peer instead of `NET_MAX_DATAGRAM`,
+so pieces are only needed for a single message larger than that.
+
+**Web build side** (`#ifdef __EMSCRIPTEN__` in mmulti.cpp, `platform/web/`).
+There is no socket. `netinit` does nothing, `/n0 <address>` is kept as text,
+and `webnet-lib.js` (an Emscripten JS library) opens the one connection to the
+host: WebTransport first, then WebRTC (`/w<n>`: 0 either, 1 WebRTC, 2
+WebTransport, 3 a WebSocket bridge for tests). WebRTC needs no signalling
+server: everything a host would say in its session description is fixed, so
+`webnet-rtc.js` writes the host's description itself.
+
+**32-bit and 64-bit.** A late joiner must match the host's pointer size (the
+snapshot is a savegame). The web build is built both ways (`WEB64=1` is
+`-sMEMORY64`). Before any game packet, the page sends "hello" and the host
+answers with its pointer size; if it differs and the browser can run the other
+build, the page loads that one and connects again, without ever having taken
+a slot. A browser without 64-bit WebAssembly carries on with the 32-bit build
+and can join only before the match starts.
+
+**Starting again.** `Net_LaunchAddress`, `Net_LaunchMenu` and
+`Net_ClientReconnect` re-exec the program on desktop. In the web build they call
+`Module.nnbRestart`, and the page reloads with `?join=`, `?joinerror=` or
+`?bits=` in its address.
+
+**Leaving.** A browser cannot send the game's goodbye when its tab closes. The
+page closes the connection on `pagehide`; the transport reports it
+(`webnet_next_closed`), mmulti marks the slot (`mmulti_slotgone`) and
+`Net_MasterCheckTimeouts` removes the player at once. A browser that vanishes
+without a word is dropped by the usual silence time-out.
+
+**No threads in the web build.** `NetKeepAliveWhileBlocked` does nothing there,
+and waits must give the browser a turn (`handleevents` does). The wait for the
+host's "match in progress" announcement in `G_InitMultiplayer` is measured in
+real time for that reason: the game clock jumps ahead after the long startup,
+and one look at the network is not enough when packets only arrive between
+turns.
+
+Test: `tests/webnet/` (its README lists what was run). `game/web_mp.sh` runs
+the web build in a headless browser against a native host: join, sustained
+play with a native player in the same match, reload, rejoin, on both
+transports, and the desync counts must be 0. Chrome with the policy
+`WebRtcIPHandling=disable_non_proxied_udp` gathers no ICE candidates at all;
+test WebRTC in a browser without it.
+
+---
+
 ## 8. Key files
 
 | File | Role |
 |------|------|
 | `source/nnbuild/src/oldnet.cpp` | netcode core: handshake glue, late-join, rejoin, ready barrier, file transfer, admin |
 | `source/nnbuild/src/masterserver.cpp` | masterserver protocol, lobby list, STUN/NAT hole-punch rendezvous |
-| `source/build/src/mmulti.cpp` | reliable UDP transport (dual-stack IPv4+IPv6) |
+| `source/build/src/mmulti.cpp` | reliable UDP transport (dual-stack IPv4+IPv6); the web build's side of a browser connection |
+| `source/build/src/webnet*.cpp`, `source/build/include/webnet*.h` | host side for players in web browsers: WebTransport and WebRTC on the game port (§7d) |
+| `platform/web/` | the web build's page and its connection code |
 | `source/nnbuild/src/sync.cpp` | per-tick desync detection |
 | `source/nnbuild/src/game.cpp` | sim loop `G_MoveLoop` / `G_DoMoveThings`, `movefifoplc` |
 | `source/nnbuild/src/premap.cpp` | `P_SpawnLateJoiner`, `P_RandomSpawnPoint` |

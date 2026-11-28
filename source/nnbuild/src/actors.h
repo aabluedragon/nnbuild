@@ -89,12 +89,21 @@ typedef struct
 #define LIGHTRAD3(s) (sprite[s].yrepeat * tilesiz[sprite[s].picnum].y)
 #define LIGHTRAD4(s) (((tilesiz[sprite[s].picnum].x * sprite[s].xrepeat) + (tilesiz[sprite[s].picnum].x * sprite[s].yrepeat)) << 1)
 #define LIGHTZOFF(s) ((sprite[s].yrepeat*tilesiz[sprite[s].picnum].y)<<1)
-#define RGB_TO_INT(r,g,b) (r + (g << 8) + (b << 16)) // Converts RGB values to integer.
 
 void G_DeleteAllLights(void);
 void G_InterpolateLights(int smoothratio);
 void G_AddGameLight(int spriteNum, int sectNum, vec3_t const& offset, int lightRange, int lightRadius, int lightHoriz, uint32_t lightColor, int lightPrio);
+#else
+// A build without Polymer (for example the web build, which has no OpenGL) has
+// no dynamic lights. The game code that asks for them stays as it is.
+#define LIGHTRAD4(s) 0
+#define LIGHTZOFF(s) 0
+static inline void G_InterpolateLights(int) {}
+static inline void G_AddGameLight(int, int, vec3_t const&, int, int, int, uint32_t, int) {}
+static inline void G_RefreshLights(void) {}
 #endif
+
+#define RGB_TO_INT(r,g,b) (r + (g << 8) + (b << 16)) // Converts RGB values to integer.
 
 void G_BackupInterpolations(void);
 void G_UpdateInterpolations(void);

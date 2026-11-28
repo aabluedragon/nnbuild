@@ -5004,6 +5004,7 @@ void MapEditor_Request(char const *) { requested = true; }
 bool MapEditor_Requested() { return requested; }
 bool MapEditor_Update(bool) { return false; }
 bool MapEditor_Playing() { return false; }
+const char *MapEditor_PlaytestName() { return nullptr; }
 const char *MapEditor_PlaytestSource() { return nullptr; }
 void MapEditor_StopPlaytest() {}
 void MapEditor_DrawPlaytestHint() {}

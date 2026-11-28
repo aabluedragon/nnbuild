@@ -447,6 +447,11 @@ defined __x86_64__ || defined __amd64__ || defined _M_X64 || defined _M_IA64 || 
 #elif defined(_WIN32) || defined(SKYOS) || defined(__SYLLABLE__)
 # define B_LITTLE_ENDIAN 1
 # define B_BIG_ENDIAN    0
+
+#elif defined(__EMSCRIPTEN__)
+// WebAssembly is little-endian whatever computer runs it.
+# define B_LITTLE_ENDIAN 1
+# define B_BIG_ENDIAN    0
 #endif
 
 #if !defined(B_LITTLE_ENDIAN) || !defined(B_BIG_ENDIAN)

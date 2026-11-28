@@ -914,7 +914,16 @@ static void modval(int min, int max,int *p,int dainc,int damodify)
 }
 
 // In-game lobby (masterserver) state.
-static char g_joinAddrBuf[64];
+// What is typed in JOIN BY ADDRESS. As long as a server's address may be
+// (struct msserver_t), which leaves room for a long host name and a port.
+static char g_joinAddrBuf[128];
+
+// Set when what was typed there cannot be an address; the screen then says so.
+static bool s_joinAddrBad;
+
+// What is typed in HOST PORT, and whether it is a number no port can have.
+static char s_hostPortBuf[8];
+static bool s_hostPortBad;
 
 // The server the CONNECTING screen is trying to reach, as shown to the player.
 static char s_joinName[48];
@@ -958,6 +967,67 @@ static void Menu_AddressForDisplay(const char *addr, char *out, int32_t outsize)
     }
     Bsnprintf(out, outsize, "%.*s%s%s", (int)(close - addr - 1), addr + 1,
               close[1] == ':' ? " port " : "", close[1] == ':' ? close + 2 : "");
+}
+
+// Whether text typed in JOIN BY ADDRESS has the shape of an address. These
+// are taken, each with or without a port:
+//   203.0.113.10          203.0.113.10:1337        IPv4
+//   2001:db8::10          [2001:db8::10]:1337      IPv6 (brackets when a port follows)
+//   play.example.org      play.example.org:1337    a host name
+// The text is split the way the network layer splits it (resolve_peer in
+// mmulti.cpp, and the page's side of the web build): brackets hold an IPv6
+// address; otherwise one colon comes before a port, and more than one make an
+// IPv6 address without a port. Whether the host exists is found out later.
+static bool Menu_TypedAddressOk(const char *typed)
+{
+    char const *port = NULL;
+
+    if (typed[0] == '[')
+    {
+        char const *close = Bstrchr(typed, ']');
+        if (!close || close == typed + 1)
+            return false;
+        if (close[1] == ':')
+            port = close + 2;
+        else if (close[1])
+            return false;
+    }
+    else
+    {
+        char const *colon = Bstrchr(typed, ':');
+        if (!typed[0] || Bstrchr(typed, '[') || Bstrchr(typed, ']'))
+            return false;
+        if (colon && !Bstrchr(colon + 1, ':'))
+        {
+            if (colon == typed)
+                return false;   // ":1337" names no host ("::1" is an address, and has two colons)
+            port = colon + 1;
+        }
+    }
+
+    if (port)
+    {
+        int32_t digits = 0;
+        for (char const *p = port; *p; p++, digits++)
+            if (*p < '0' || *p > '9')
+                return false;
+        if (digits < 1 || digits > 5 || Batoi(port) < 1 || Batoi(port) > 65535)
+            return false;
+    }
+    return true;
+}
+
+// Takes the spaces off both ends of typed text, in place.
+static void Menu_TrimTyped(char *text)
+{
+    int32_t length = Bstrlen(text);
+    while (length > 0 && text[length - 1] == ' ')
+        text[--length] = 0;
+    int32_t lead = 0;
+    while (text[lead] == ' ')
+        lead++;
+    if (lead)
+        memmove(text, text + lead, length - lead + 1);
 }
 
 // The same for an address typed in JOIN BY ADDRESS.
@@ -1600,6 +1670,25 @@ void M_DisplayMenus(void)
             rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
             menutext(160, 24, 0, 0, "NETWORK GAME");
 
+#ifdef __EMSCRIPTEN__
+            // The web build can join a match by the host's address (the host
+            // takes web players over WebTransport and WebRTC). It cannot host
+            // one, and it has no server list: the lobby is asked over UDP and
+            // on a helper thread, and a web page has neither.
+            x = M_Probe(160, 82, 18, 2);
+            if (x == -1) ChangeToMenu(0);
+            else if (x == 0) ChangeToMenu(20002);
+            else if (x == 1) { g_joinAddrBuf[0] = 0; s_joinAddrBad = false; inputloc = 0; KB_FlushKeyboardQueue(); ChangeToMenu(20021); }
+
+            menutext(160, 82, MENUHIGHLIGHT(0), 0, "PLAYER SETUP");
+            menutext(160, 100, MENUHIGHLIGHT(1), 0, "JOIN BY ADDRESS");
+            if (g_joinErrorMsg[0])
+                mgametext(160, 134, g_joinErrorMsg, 0, 2 + 8 + 16);
+            mgametext(160, 156, "A match is hosted with the desktop", 0, 2 + 8 + 16);
+            mgametext(160, 166, "version of NNBuild.", 0, 2 + 8 + 16);
+            break;
+#endif
+
             x = M_Probe(160, 100 - 18, 18, 3);
 
             if (x == -1) ChangeToMenu(0);
@@ -1618,16 +1707,95 @@ void M_DisplayMenus(void)
             rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
             menutext(160, 24, 0, 0, "HOST GAME");
 
-            x = M_Probe(160, 70, 18, 2);
+            // A setting from an older file or the console may be out of range.
+            if (g_netHostPort < NET_PORT_MIN || g_netHostPort > NET_PORT_MAX)
+                g_netHostPort = NET_DEFAULT_PORT;
+
+            x = M_Probe(160, 56, 18, 4);
             if (x == -1) ChangeToMenu(20001);
             else if (x == 0) Net_LaunchHost(1);   // advertise to the masterserver (internet)
             else if (x == 1) Net_LaunchHost(0);   // LAN only
+            else if (x == 2)
+            {
+                // Type another port. The key that chose this must not be
+                // read again by the screen that opens.
+                Bsnprintf(s_hostPortBuf, sizeof(s_hostPortBuf), "%d", g_netHostPort);
+                s_hostPortBad = false;
+                KB_ClearKeyDown(sc_Enter);
+                KB_ClearKeyDown(sc_kpad_Enter);
+                KB_ClearKeyDown(sc_Space);
+                KB_FlushKeyboardQueue();
+                ChangeToMenu(20011);
+            }
+            else if (x == 3) g_netHostPort = NET_DEFAULT_PORT;
 
-            menutext(160, 70, MENUHIGHLIGHT(0), 0, "HOST INTERNET GAME");
-            menutext(160, 88, MENUHIGHLIGHT(1), 0, "HOST LAN GAME");
+            char portLine[32];
+            Bsnprintf(portLine, sizeof(portLine), "PORT %d", g_netHostPort);
+
+            menutext(160, 56, MENUHIGHLIGHT(0), 0, "HOST INTERNET GAME");
+            menutext(160, 74, MENUHIGHLIGHT(1), 0, "HOST LAN GAME");
+            menutext(160, 92, MENUHIGHLIGHT(2), 0, portLine);
+            menutext(160, 110, MENUHIGHLIGHT(3), 0, "DEFAULT PORT");
             mgametext(160, 140, "Starts a 4-player listen server on E1L1.", 0, 2 + 8 + 16);
             mgametext(160, 150, "Others join from their lobby; you can", 0, 2 + 8 + 16);
             mgametext(160, 160, "change map from the console (map exly).", 0, 2 + 8 + 16);
+            break;
+        }
+
+        case 20011:   // HOST PORT - typing the port for HOST GAME
+        {
+            rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
+            menutext(160, 24, 0, 0, "HOST PORT");
+
+            mgametext(160, 64, "The UDP port players connect to:", 0, 2 + 8 + 16);
+
+            bool leave = false;
+            char const ch = KB_GetCh();
+            int32_t const L = Bstrlen(s_hostPortBuf);
+            if (ch == asc_BackSpace)
+            {
+                if (L > 0) s_hostPortBuf[L - 1] = 0;
+                s_hostPortBad = false;
+            }
+            else if (ch == asc_Enter)
+            {
+                // An emptied field means the standard port again.
+                int32_t const port = L ? Batoi(s_hostPortBuf) : NET_DEFAULT_PORT;
+                if (port >= NET_PORT_MIN && port <= NET_PORT_MAX)
+                {
+                    g_netHostPort = port;
+                    leave = true;
+                }
+                else s_hostPortBad = true;
+            }
+            else if (ch == asc_Escape) { KB_ClearKeyDown(sc_Escape); leave = true; }
+            else if (ch >= '0' && ch <= '9' && L < 5)
+            {
+                s_hostPortBuf[L] = ch;
+                s_hostPortBuf[L + 1] = 0;
+                s_hostPortBad = false;
+            }
+
+            char field[16];
+            Bsnprintf(field, sizeof(field), "%s%s", s_hostPortBuf, ((int32_t)totalclock & 32) ? "_" : "");
+            mgametext(160, 88, field[0] ? field : " ", 0, 2 + 8 + 16);
+
+            char line[64];
+            if (s_hostPortBad)
+                Bsnprintf(line, sizeof(line), "Use a port from %d to %d.", NET_PORT_MIN, NET_PORT_MAX);
+            else
+                Bsnprintf(line, sizeof(line), "Leave it empty for the default, %d.", NET_DEFAULT_PORT);
+            mgametext(160, 112, line, 0, 2 + 8 + 16);
+            mgametext(160, 150, "ENTER to accept      ESC to go back", 0, 2 + 8 + 16);
+
+            if (leave)
+            {
+                KB_ClearKeyDown(sc_Enter);
+                KB_ClearKeyDown(sc_kpad_Enter);
+                KB_FlushKeyboardQueue();
+                ChangeToMenu(20010);
+                probey = 2;   // back on the PORT line
+            }
             break;
         }
 
@@ -1636,6 +1804,11 @@ void M_DisplayMenus(void)
             rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
             menutext(160, 24, 0, 0, "JOIN GAME");
 
+#ifdef __EMSCRIPTEN__
+            // The server list is not for the web build (see the network menu).
+            ChangeToMenu(20001);
+            break;
+#endif
             static struct msserver_t s_list[12];
             // -2 = ask the lobby, -3 = waiting for its answer, -1 = no answer, >=0 = results
             static int32_t s_count = -2;
@@ -1695,7 +1868,7 @@ void M_DisplayMenus(void)
             if (x == -1) { s_count = -2; ChangeToMenu(20001); }
             else if (x >= 0 && x < nServers)
                 Menu_BeginJoin(&s_list[x]);   // tries the server's IPv4 and IPv6 address together
-            else if (x == nServers) { g_joinAddrBuf[0] = 0; inputloc = 0; KB_FlushKeyboardQueue(); ChangeToMenu(20021); }
+            else if (x == nServers) { g_joinAddrBuf[0] = 0; s_joinAddrBad = false; inputloc = 0; KB_FlushKeyboardQueue(); ChangeToMenu(20021); }
             else if (x == nServers + 1) { s_count = -2; g_joinErrorMsg[0] = 0; }   // refresh
             break;
         }
@@ -1769,22 +1942,51 @@ void M_DisplayMenus(void)
             rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
             menutext(160, 24, 0, 0, "JOIN BY ADDRESS");
 
-            mgametext(160, 64, "Enter the server address and port:", 0, 2 + 8 + 16);
-            mgametext(160, 78, "IPv4  1.2.3.4:23513", 0, 2 + 8 + 16);
-            mgametext(160, 88, "IPv6  [2001:db8::1]:23513", 0, 2 + 8 + 16);
+            // An IPv4 address, an IPv6 address or a host name, each with or
+            // without a port (Menu_TypedAddressOk).
+            mgametext(160, 46, "The server's address:", 0, 2 + 8 + 16);
+            mgametext(160, 60, "203.0.113.10", 0, 2 + 8 + 16);
+            mgametext(160, 70, "2001:db8::10", 0, 2 + 8 + 16);
+            mgametext(160, 80, "play.example.org", 0, 2 + 8 + 16);
+            mgametext(160, 94, "For a port other than 23513 add it:", 0, 2 + 8 + 16);
+            mgametext(160, 104, "203.0.113.10:1337", 0, 2 + 8 + 16);
+            mgametext(160, 114, "[2001:db8::10]:1337", 0, 2 + 8 + 16);
 
             char ch = KB_GetCh();
             int32_t L = Bstrlen(g_joinAddrBuf);
-            if (ch == asc_BackSpace) { if (L > 0) g_joinAddrBuf[L - 1] = 0; }
-            else if (ch == asc_Enter) { if (L > 0) Menu_BeginJoinTyped(g_joinAddrBuf); }
-            else if (ch == asc_Escape) { KB_ClearKeyDown(sc_Escape); ChangeToMenu(20020); }
-            else if (ch >= 32 && ch < 127 && L < (int32_t)sizeof(g_joinAddrBuf) - 2)
-            { g_joinAddrBuf[L] = ch; g_joinAddrBuf[L + 1] = 0; }
+            if (ch == asc_BackSpace) { if (L > 0) g_joinAddrBuf[L - 1] = 0; s_joinAddrBad = false; }
+            else if (ch == asc_Enter)
+            {
+                Menu_TrimTyped(g_joinAddrBuf);
+                if (!g_joinAddrBuf[0]) { /* nothing typed yet */ }
+                else if (!Menu_TypedAddressOk(g_joinAddrBuf)) s_joinAddrBad = true;
+#ifdef __EMSCRIPTEN__
+                // No "are you there?" first (that is asked over UDP): the page
+                // connects, and reports back here if it could not.
+                else Net_LaunchAddress(g_joinAddrBuf);
+#else
+                else Menu_BeginJoinTyped(g_joinAddrBuf);
+#endif
+            }
+#ifdef __EMSCRIPTEN__
+            else if (ch == asc_Escape) { KB_ClearKeyDown(sc_Escape); s_joinAddrBad = false; ChangeToMenu(20001); }
+#else
+            else if (ch == asc_Escape) { KB_ClearKeyDown(sc_Escape); s_joinAddrBad = false; ChangeToMenu(20020); }
+#endif
+            else if (ch > 32 && ch < 127 && L < (int32_t)sizeof(g_joinAddrBuf) - 2)
+            { g_joinAddrBuf[L] = ch; g_joinAddrBuf[L + 1] = 0; s_joinAddrBad = false; }
 
-            char field[80];
-            Bsnprintf(field, sizeof(field), "%s%s", g_joinAddrBuf, ((int32_t)totalclock & 32) ? "_" : "");
-            mgametext(160, 112, field[0] ? field : "_", 0, 2 + 8 + 16);
-            mgametext(160, 150, "ENTER to join      ESC to go back", 0, 2 + 8 + 16);
+            // A long name does not fit the line: its end is shown, which is
+            // where the typing happens.
+            enum { SHOWN = 34 };
+            L = Bstrlen(g_joinAddrBuf);
+            char field[SHOWN + 8];
+            Bsnprintf(field, sizeof(field), "%s%.*s%s", L > SHOWN ? "..." : "", (int)SHOWN,
+                      g_joinAddrBuf + (L > SHOWN ? L - SHOWN : 0), ((int32_t)totalclock & 32) ? "_" : "");
+            mgametext(160, 132, field[0] ? field : " ", 0, 2 + 8 + 16);
+            if (s_joinAddrBad)
+                mgametext(160, 146, "That is not an address.", 0, 2 + 8 + 16);
+            mgametext(160, 160, "ENTER to join      ESC to go back", 0, 2 + 8 + 16);
             break;
         }
 

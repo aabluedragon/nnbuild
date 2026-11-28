@@ -23,6 +23,9 @@ int initmultiplayerscycle(void);
 
 void mmulti_initmultiplayers(int argc, const char * const *argv, char damultioption, char dacomrateoption, char dapriority);
 void mmulti_allowlatejoin(int minplayers);
+// A host takes players who join from a web browser (webnet.h) unless this is
+// called with 0 before the match is set up. Builds without that support ignore it.
+void mmulti_allowwebplayers(int allow);
 int mmulti_slotconnected(int slot);
 void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), int (*reconnectnotify)(int slot));
 int mmulti_getslotip(int slot);
@@ -44,6 +47,9 @@ void mmulti_punchto_str(const char *addr);
 // masterserver NAT-punch requests from the real game endpoint.
 void mmulti_sendraw_str(const char *addr, const void *buf, int len);
 void mmulti_dropslot(int slot);
+// Nonzero when the connection this player came in on has ended. Only known for
+// players in a web browser (webnet.h); a native player's silence is the only sign.
+int mmulti_slotgone(int slot);
 // Also service (send acks/retransmits to, and deliver ordered packets from) a
 // slot that isn't in the active connect list yet - used so the host can talk
 // reliably with a late joiner during the state transfer, before it's folded

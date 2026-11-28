@@ -9,6 +9,10 @@
 #include "polymost.h"
 #include "renderlayer.h"
 
+#ifdef __EMSCRIPTEN__
+void engineBrowserWait(unsigned milliseconds);  // sdlayer.cpp
+#endif
+
 #define MINICORO_IMPL
 #define MCO_LOG initprintf
 #define MCO_ASSERT Bassert
@@ -906,6 +910,19 @@ int engineFPSLimit(bool const throttle)
 
         return true;
     }
+
+#ifdef __EMSCRIPTEN__
+    // The web build. It is not time for the next frame yet. The callers come
+    // back in a loop until it is, which on a web page keeps a processor core
+    // busy for nothing, so most of the wait is handed to the browser instead,
+    // a few milliseconds at a time: a browser's timers can run several
+    // milliseconds late, and one long wait that ran late would cost a frame.
+    // The last moments are waited out in the callers' loop as before.
+    uint64_t const ticksLeft = g_frameDelay - (frameTicks - lastFrameTicks);
+    double const   msLeft    = (double)ticksLeft * 1000.0 / (double)timerGetNanoTickRate();
+    if (msLeft > 5.0)
+        engineBrowserWait(1);
+#endif
 
     return false;
 }

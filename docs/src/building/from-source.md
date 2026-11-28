@@ -39,6 +39,7 @@ Useful options:
 | --- | --- |
 | `HAVE_FLAC=0` | Build without FLAC audio support; the FLAC library is then not needed. |
 | `USE_LIBVPX=0` | Build without VP8 video support; the VPX library is then not needed. |
+| `USE_WEBNET=0` | Build a host that cannot take [players in a web browser](../multiplayer/web-players.md). The bundled Mbed TLS, quicly and picotls are then not compiled. |
 | `FLAC_LIBS="-l:libFLAC.a -l:libogg.a"` | Link FLAC statically, so the program runs on distributions that ship a different FLAC version. |
 | `VPX_LIBS="-l:libvpx.a"` | The same for VPX. |
 | `RELEASE=0` | Debug build. |
@@ -99,6 +100,12 @@ make -j"$(sysctl -n hw.ncpu)" nnbuild
 ```
 
 The build also creates an application bundle next to the program file.
+
+## Web browsers
+
+NNBuild can also be built as a web page that runs Duke Nukem 3D in a browser
+and can join matches hosted by the desktop builds. That build is experimental
+and has its own page: [Web build](web.md).
 
 ## Packaging
 

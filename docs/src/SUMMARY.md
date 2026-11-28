@@ -23,6 +23,7 @@
 # Multiplayer
 
 - [Playing online](multiplayer/playing-online.md)
+- [Players in a web browser](multiplayer/web-players.md)
 - [Hosting a match](multiplayer/hosting.md)
 - [Dedicated server](multiplayer/dedicated-server.md)
 - [Server administration](multiplayer/server-admin.md)
@@ -63,3 +64,4 @@
 # Development
 
 - [Building from source](building/from-source.md)
+- [Web build](building/web.md)

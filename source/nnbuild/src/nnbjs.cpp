@@ -35,9 +35,11 @@
 # include <netinet/in.h>
 # include <netinet/tcp.h>
 # include <arpa/inet.h>
-# include <curl/curl.h>
-# ifndef __APPLE__
-#  include <dlfcn.h>
+# ifndef __EMSCRIPTEN__
+#  include <curl/curl.h>
+#  ifndef __APPLE__
+#   include <dlfcn.h>
+#  endif
 # endif
 #endif
 #include <pthread.h>
@@ -899,6 +901,13 @@ static void nnbjs_fetch_perform(nnbjs_fetch_request_t *request)
     if (handle) WinHttpCloseHandle(handle);
     if (connection) WinHttpCloseHandle(connection);
     if (session) WinHttpCloseHandle(session);
+}
+#elif defined __EMSCRIPTEN__
+// The web build has no HTTP client of its own yet, so fetch() reports an error
+// to the script. (A browser can only make such requests through the page.)
+static void nnbjs_fetch_perform(nnbjs_fetch_request_t *request)
+{
+    request->result->error = "fetch: not available in the web build";
 }
 #else
 static size_t nnbjs_fetch_write(char *data, size_t size, size_t count, void *opaque)

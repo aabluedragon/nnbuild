@@ -21,6 +21,15 @@ include Common.mak
 # include every linked game by default; callers can still override any one with
 # WITH_SW=0, WITH_BLOOD=0, WITH_RR=0, or WITH_EXHUMED=0.
 ifneq (,$(filter nnbuild,$(MAKECMDGOALS)))
+    # The web build holds the Duke Nukem 3D runtime only: merging the other
+    # games in needs a relocatable link and symbol localisation, which the
+    # WebAssembly tools do not offer.
+    ifeq ($(PLATFORM),EMSCRIPTEN)
+        WITH_SW ?= 0
+        WITH_BLOOD ?= 0
+        WITH_RR ?= 0
+        WITH_EXHUMED ?= 0
+    endif
     WITH_SW ?= 1
     WITH_BLOOD ?= 1
     WITH_RR ?= 1
@@ -165,6 +174,92 @@ quickjs_objs := $(call getfiltered,quickjs,*.c)
 # QuickJS is C-only, so force real C mode (-x c overrides the earlier -x c++),
 # pin C11, and silence its warnings (it is not our code).
 quickjs_cflags := -x c -std=gnu11 -w -DNDEBUG
+
+
+#### Mbed TLS, picotls and quicly: for players who join from a web browser
+# (source/build/include/webnet.h). Mbed TLS carries WebRTC's DTLS; quicly, with
+# picotls for its TLS, carries WebTransport. All three are other projects' C
+# code, built as QuickJS is above. Only USE_WEBNET builds use them.
+
+mbedtls := mbedtls
+
+mbedtls_root := $(source)/$(mbedtls)
+mbedtls_src := $(mbedtls_root)/library
+mbedtls_inc := $(mbedtls_root)/include
+mbedtls_obj := $(obj)/$(mbedtls)
+
+mbedtls_objs := $(call getfiltered,mbedtls,*.c)
+
+mbedtls_cflags := -x c -std=gnu11 -w -I$(mbedtls_inc)
+
+# On Windows quicly and picotls include a few POSIX network headers for their
+# types alone; source/quicly/win32-compat stands in for them and must come
+# first on the include path (source/quicly/README.nnbuild.md).
+webnet_compat_inc :=
+ifeq ($(PLATFORM),WINDOWS)
+    webnet_compat_inc := -I$(source)/quicly/win32-compat
+endif
+
+picotls := picotls
+
+picotls_root := $(source)/$(picotls)
+picotls_src := $(picotls_root)
+picotls_inc := $(picotls_root)/include
+picotls_obj := $(obj)/$(picotls)
+
+# Named one by one: the folders hold more than is built, and two of the files
+# share a name, which the object folders keep apart (source/picotls/README.nnbuild.md).
+picotls_objs := \
+    lib/picotls.c \
+    lib/hpke.c \
+    lib/cifra.c \
+    lib/uecc.c \
+    lib/cifra/aes128.c \
+    lib/cifra/aes256.c \
+    lib/cifra/chacha20.c \
+    lib/cifra/x25519.c \
+    deps/micro-ecc/uECC.c \
+    deps/cifra/src/aes.c \
+    deps/cifra/src/blockwise.c \
+    deps/cifra/src/chacha20.c \
+    deps/cifra/src/chash.c \
+    deps/cifra/src/curve25519.c \
+    deps/cifra/src/gcm.c \
+    deps/cifra/src/gf128.c \
+    deps/cifra/src/hmac.c \
+    deps/cifra/src/modes.c \
+    deps/cifra/src/poly1305.c \
+    deps/cifra/src/sha256.c \
+    deps/cifra/src/sha512.c \
+
+picotls_cflags := -x c -std=gnu11 -w -DPTLS_HAVE_LOG=0 $(webnet_compat_inc) -I$(picotls_inc) \
+    -I$(picotls_root)/deps/cifra/src -I$(picotls_root)/deps/cifra/src/ext -I$(picotls_root)/deps/micro-ecc
+ifeq ($(PLATFORM),WINDOWS)
+    # MinGW has no posix_memalign(); see the header.
+    picotls_cflags += -include $(source)/quicly/win32-compat/posix_memalign.h
+endif
+# On 32-bit ARM micro-ecc would use inline assembly, which has not been tried
+# with this build. Its plain C does the one signature a connection needs in
+# no time that matters.
+ifneq (,$(filter arm%,$(IMPLICIT_ARCH)))
+ifeq (,$(filter arm64%,$(IMPLICIT_ARCH)))
+    picotls_cflags += -DuECC_PLATFORM=0
+endif
+endif
+
+quicly := quicly
+
+quicly_root := $(source)/$(quicly)
+quicly_src := $(quicly_root)/lib
+quicly_inc := $(quicly_root)/include
+quicly_obj := $(obj)/$(quicly)
+
+quicly_objs := $(call getfiltered,quicly,*.c)
+
+# -UNDEBUG: quicly checks its own state with assert() and is meant to be built
+# with those checks, release build or not (source/quicly/README.nnbuild.md).
+quicly_cflags := -x c -std=gnu11 -w -UNDEBUG -DPTLS_HAVE_LOG=0 $(webnet_compat_inc) -I$(quicly_inc) \
+    -I$(quicly_root)/deps/klib -I$(picotls_inc)
 
 
 #### mimalloc
@@ -367,6 +462,23 @@ endif
 
 ifeq ($(USE_LIBVPX),0)
     engine_excl += animvpx.cpp
+endif
+
+# Players who join from a web browser (source/build/include/webnet.h). A host
+# speaks WebRTC and WebTransport on its UDP port, which takes the TLS and QUIC
+# libraries defined above. USE_WEBNET=0 leaves the host side out. It is only
+# built where a host runs: the web build is only ever a player, so it never
+# has it (its own side is in mmulti.cpp and platform/web).
+USE_WEBNET ?= 1
+ifeq (,$(filter $(PLATFORM),WINDOWS DARWIN LINUX BSD))
+    override USE_WEBNET := 0
+endif
+ifeq (0,$(USE_WEBNET))
+    engine_excl += $(notdir $(wildcard $(engine_src)/webnet*.cpp))
+else
+    COMPILERFLAGS += -DUSE_WEBNET
+    engine_deps += mbedtls picotls quicly
+    engine_cflags += -DPTLS_HAVE_LOG=0 $(webnet_compat_inc) -I$(mbedtls_inc) -I$(quicly_inc) -I$(picotls_inc)
 endif
 
 engine_objs := \
@@ -639,8 +751,11 @@ endif
 
 # Ogg Theora, for the PowerSlave remaster's movies (source/exhumed/src/
 # kexmovie.cpp). Optional: without it the intro falls back to book.mov.
+# (Not for the web build: pkg-config would answer for the build machine.)
+ifneq ($(PLATFORM),EMSCRIPTEN)
 THEORA_CFLAGS := $(shell $(PKG_CONFIG) --cflags theoradec ogg 2>/dev/null)
 THEORA_LIBS := $(shell $(PKG_CONFIG) --libs theoradec ogg 2>/dev/null)
+endif
 ifneq ($(THEORA_LIBS),)
     COMPILERFLAGS += -DHAVE_THEORA $(THEORA_CFLAGS)
     LIBS += $(THEORA_LIBS)
@@ -754,6 +869,30 @@ endif
 nnbuild := nnbuild
 
 nnbuild_game_ldflags :=
+
+# The web build (PLATFORM=EMSCRIPTEN). The engine runs ordinary blocking loops;
+# Asyncify lets them hand control back to the browser between frames (see
+# sdlayer.cpp). The page starts the program itself once the game data is in
+# place (platform/web/index.html), so the program does not run on load. The
+# page keeps settings and saved games in the browser (the IDBFS file system).
+# The program's connection to a host is made by the JavaScript in platform/web
+# (webnet-lib.js and the two transports), which is linked into the loader.
+# WEB_LDFLAGS adds options, for example "-sASSERTIONS=1 --profiling-funcs" to
+# get readable messages and stack traces while debugging.
+ifeq ($(PLATFORM),EMSCRIPTEN)
+    WEB_LDFLAGS ?=
+    nnbuild_game_ldflags += \
+        -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=1048576 \
+        -sSTACK_SIZE=8388608 \
+        -sINITIAL_MEMORY=268435456 -sALLOW_MEMORY_GROWTH=1 \
+        -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 \
+        -sENVIRONMENT=web \
+        -sFORCE_FILESYSTEM=1 -lidbfs.js \
+        -sEXPORTED_RUNTIME_METHODS=FS,callMain,IDBFS \
+        --js-library platform/web/webnet-lib.js \
+        $(foreach f,$(wildcard platform/web/webnet-rtc.js platform/web/webnet-wt.js),--pre-js $(f)) \
+        $(WEB_LDFLAGS)
+endif
 
 nnbuild_game_stripflags :=
 
@@ -917,6 +1056,10 @@ endif
 
 ifneq (0,$(USE_PHYSFS))
     libraries += physfs
+endif
+
+ifneq (0,$(USE_WEBNET))
+    libraries += mbedtls picotls quicly
 endif
 
 components := \

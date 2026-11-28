@@ -56,6 +56,30 @@
 #define MICROPROFILE_IMPL
 #include "microprofile.h"
 
+#ifdef __EMSCRIPTEN__
+# include <emscripten.h>
+
+// The web build. A browser delivers keys, mouse movement, timers and sound only
+// between two turns of the page's code, never during one. Showing a frame gives
+// it a turn (SDL does that). A loop that waits for a key or for time to pass
+// without drawing would not, and would hang the page, so reading the events
+// gives the browser a turn too whenever none was given for a few milliseconds.
+static double sdlayer_lastBrowserTurn;
+
+static void sdlayer_giveBrowserATurn(void)
+{
+    emscripten_sleep(0);
+    sdlayer_lastBrowserTurn = emscripten_get_now();
+}
+
+// Hands the browser the given time, for the frame limiter (engineFPSLimit).
+void engineBrowserWait(unsigned milliseconds)
+{
+    emscripten_sleep(milliseconds);
+    sdlayer_lastBrowserTurn = emscripten_get_now();
+}
+#endif
+
 #if SDL_MAJOR_VERSION >= 2
 static SDL_version linked;
 #else
@@ -346,7 +370,7 @@ void wm_setapptitle(const char *name)
 //
 
 /* XXX: libexecinfo could be used on systems without gnu libc. */
-#if !defined _WIN32 && defined __GNUC__ && !defined __OpenBSD__ && !(defined __APPLE__ && defined __BIG_ENDIAN__) && !defined GEKKO && !defined EDUKE32_TOUCH_DEVICES && !defined __OPENDINGUX__
+#if !defined _WIN32 && defined __GNUC__ && !defined __OpenBSD__ && !(defined __APPLE__ && defined __BIG_ENDIAN__) && !defined GEKKO && !defined EDUKE32_TOUCH_DEVICES && !defined __OPENDINGUX__ && !defined __EMSCRIPTEN__
 # define PRINTSTACKONSEGV 1
 # include <execinfo.h>
 #endif
@@ -2017,9 +2041,18 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
 #endif  // defined USE_OPENGL
     {
         // init
+#ifdef __EMSCRIPTEN__
+        // The web build's window is the page's canvas. The page shows it at
+        // whatever size fits (scaled by the browser), and that size must not
+        // become the game's resolution: a resizable window would make SDL
+        // report it as one, including odd and fractional sizes.
+        Uint32 const resizable = 0;
+#else
+        Uint32 const resizable = SDL_WINDOW_RESIZABLE;
+#endif
         sdl_window = SDL_CreateWindow("", g_windowPosValid ? g_windowPos.x : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(display),
                                           g_windowPosValid ? g_windowPos.y : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(display), x, y,
-                                      SDL_WINDOW_RESIZABLE | borderless);
+                                      resizable | borderless);
         if (!sdl_window)
             SDL2_VIDEO_ERR("SDL_CreateWindow");
 
@@ -2320,6 +2353,10 @@ void videoShowFrame(int32_t w)
     }
 #else
     SDL_Flip(sdl_surface);
+#endif
+#ifdef __EMSCRIPTEN__
+    // SDL has just given the browser its turn to put the frame on the page.
+    sdlayer_lastBrowserTurn = emscripten_get_now();
 #endif
     MicroProfileFlip();
 }
@@ -2962,6 +2999,11 @@ int32_t handleevents(void)
 {
 #ifdef __ANDROID__
     if (mobile_halted) return 0;
+#endif
+
+#ifdef __EMSCRIPTEN__
+    if (emscripten_get_now() - sdlayer_lastBrowserTurn >= 4.0)
+        sdlayer_giveBrowserATurn();
 #endif
 
     int32_t rv;

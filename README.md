@@ -47,6 +47,12 @@ Requirements for each platform, and the options used for the release builds,
 are in
 [Building from source](https://nnb.nukemnet.com/building/from-source.html).
 
+An experimental build runs Duke Nukem 3D in a web browser
+(`sh platform/build-web.sh`, with the Emscripten SDK); see
+[Web build](https://nnb.nukemnet.com/building/web.html). It can join a match
+that a desktop build hosts:
+[Players in a web browser](https://nnb.nukemnet.com/multiplayer/web-players.html).
+
 The documentation site is in [`docs/`](docs) and is built with
 [mdBook](https://rust-lang.github.io/mdBook/): `mdbook serve docs`.
 
@@ -56,8 +62,11 @@ NNBuild is a fork of [NetDuke32](https://voidpoint.io/StrikerTheHedgefox/eduke32
 which is part of the [EDuke32](https://www.eduke32.com) family. The other game
 runtimes come from VoidSW (Shadow Warrior), NBlood/NotBlood (Blood), Rednukem
 (Redneck Rampage) and PCExhumed (Exhumed/PowerSlave). The script engine is
-[QuickJS-NG](https://github.com/quickjs-ng/quickjs). Thank you to everyone who
-built those.
+[QuickJS-NG](https://github.com/quickjs-ng/quickjs). Players in web browsers
+are reached with [Mbed TLS](https://github.com/Mbed-TLS/mbedtls),
+[quicly](https://github.com/h2o/quicly) and
+[picotls](https://github.com/h2o/picotls). Thank you to everyone who built
+those.
 
 ## Licence
 

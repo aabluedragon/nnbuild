@@ -4897,7 +4897,7 @@ extern "C" {
         static uint64_t start_time_ns = 0;
 
         struct timespec ts;
-    #if defined(CLOCK_MONOTONIC_RAW)
+    #if defined(CLOCK_MONOTONIC_RAW) && !defined(__EMSCRIPTEN__) // fails on Emscripten, see timer.cpp
         enet_gettime(CLOCK_MONOTONIC_RAW, &ts);
     #else
         enet_gettime(CLOCK_MONOTONIC, &ts);

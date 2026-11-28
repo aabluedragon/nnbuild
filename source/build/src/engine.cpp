@@ -8815,7 +8815,9 @@ void polymer_setrorcallback(rorcallback) {}
 
 // Blood (NotBlood) voxel-from-buffer + GL-voxel callback + screen tint stubs.
 void (*PolymostProcessVoxels_Callback)(void) = NULL;
+#ifdef USE_OPENGL
 voxmodel_t *loadkvxfrombuf(const char * /*buffer*/, int32_t /*length*/) { return NULL; }
+#endif
 void videoTintBlood(int32_t /*r*/, int32_t /*g*/, int32_t /*b*/) {}
 
 // Blood (NotBlood) engine override hooks (rest) + bloodhack flag. Default NULL/0.

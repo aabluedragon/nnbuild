@@ -870,6 +870,15 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     i++;
                     continue;
                 }
+                if (!Bstrcasecmp(c + 1, "noweb") || !Bstrcasecmp(c + 1, "no-web"))
+                {
+                    // Host: do not take players who join from a web browser
+                    // (the WebRTC and WebTransport answering on the game port).
+                    mmulti_allowwebplayers(0);
+                    LOG_F(INFO, "Players from web browsers will not be taken.");
+                    i++;
+                    continue;
+                }
                 if (!Bstrcasecmp(c + 1, "async") || !Bstrcasecmp(c + 1, "as"))
                 {
                     // Host: server-authoritative netplay - the master never
