@@ -29,7 +29,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #define MAXPLAYERS 16
 #define MAXSPAWNPOINTS 64
 
-#define VERSION "v1.0.3"
+#include "../../glue/nnbdefaults.h"   // NNB_VERSION, the release number of the whole program
+#define VERSION "v" NNB_VERSION
 #define HEAD2 APPNAME " " VERSION
 
 #define MOVEFIFOSIZ 256

@@ -764,6 +764,12 @@ void ExNet_HostAdvertise(void)
     char const *name = hostPlayer >= 0 ? playerNames[hostPlayer] : "";
     int const advertisedPlayers = s_rosterReady ? s_activePlayers : 1;
     NNB_SetLobbyGame("exhumed");
+    // What the list shows about the match (masterserver.h has the keys): the
+    // game data, that the map is one of the game's levels, and whether players
+    // in a web browser are taken.
+    NNB_SetInfo("edition", g_selectedGrp && g_selectedGrp->type ? g_selectedGrp->type->name : "Exhumed");
+    NNB_SetInfo("maptype", levelnum < 0 ? "" : "level");
+    NNB_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
     NNB_HostAdvertisePulse(1, name && name[0] ? name : "NNBuild Powerslave server",
                           mmulti_getport(), advertisedPlayers, kMaxPlayers, map);
 }

@@ -178,6 +178,12 @@ static inline void NNB_HostAdvertisePulse(int isServer, const char *name, int po
 {
     if (!Masterserver_IsAdvertising || !Masterserver_IsAdvertising()) return;
     if (!isServer) return;  // only the listen host advertises
+    // What every game says the same way: which program hosts the match, and
+    // which kind of program it is. The game adds its own facts with
+    // NNB_SetInfo before calling this (edition, mode, monsters, map type, ...).
+    NNB_SetInfo("port", NNB_SOURCE_PORT);
+    NNB_SetInfo("portver", NNB_VERSION);
+    NNB_SetInfo("bits", sizeof(void *) == 8 ? "64" : "32");
     if (Masterserver_AdvertisePulse) Masterserver_AdvertisePulse(name, port, players, maxplayers, map);
 }
 

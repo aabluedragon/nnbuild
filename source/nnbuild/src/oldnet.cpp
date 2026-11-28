@@ -65,8 +65,8 @@ static void Net_SetLobbyInfo(void)
 {
     char listName[64];
 
-    Masterserver_SetInfo("port", "nnbuild");
-    Masterserver_SetInfo("portver", VERSION[0] == 'v' ? VERSION + 1 : VERSION);
+    Masterserver_SetInfo("port", NNB_SOURCE_PORT);
+    Masterserver_SetInfo("portver", NNB_VERSION);
     Masterserver_SetInfo("edition", g_gameNamePtr ? g_gameNamePtr : "Duke Nukem 3D");
 
     // The map: one of the game's own levels (with its title) or a map file.
