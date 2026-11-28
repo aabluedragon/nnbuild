@@ -1322,6 +1322,16 @@ void LocalKeys(void)
 
 bool gRestartGame = false;
 
+// NNBuild: a host without a window (--headless) draws nothing, but the main
+// loop does its work once per frame and would run round at full speed, which
+// takes a whole processor core. Such a host sleeps a little in every round and
+// counts every round as a frame.
+static bool headlessFrame(void)
+{
+    idle(2);
+    return true;
+}
+
 // NNBuild: two aids for testing the network game, both off unless asked for in
 // the environment. Blood's own check (netCheckSync) compares the players and the
 // random numbers only.
@@ -1330,15 +1340,23 @@ bool gRestartGame = false;
 //                          must have equal lines for equal level times.
 //   BLOOD_DESYNC_AT=<n>    at level time n spoil the random numbers on this
 //                          machine, to see that a loss of sync is noticed.
+//   BLOOD_ENDLEVEL_AT=<n>  end the level at level time n, as its exit does. Give
+//                          it to every machine of a match.
 static void netTestHooks(void)
 {
-    static int nDump = -1, nDesyncAt = -1;
+    static int nDump = -1, nDesyncAt = -1, nEndLevelAt = -1;
     static FILE *pDump = NULL;
     if (nDump < 0)
     {
-        const char *pzDump = getenv("BLOOD_SYNCDUMP"), *pzDesync = getenv("BLOOD_DESYNC_AT");
+        const char *pzDump = getenv("BLOOD_SYNCDUMP"), *pzDesync = getenv("BLOOD_DESYNC_AT"), *pzEndLevel = getenv("BLOOD_ENDLEVEL_AT");
         nDump = pzDump && atoi(pzDump) > 0;
         nDesyncAt = pzDesync ? atoi(pzDesync) : 0;
+        nEndLevelAt = pzEndLevel ? atoi(pzEndLevel) : 0;
+    }
+    if (nEndLevelAt > 0 && gLevelTime == nEndLevelAt && !(gGameOptions.uGameFlags&kGameFlagContinuing))
+    {
+        LOG_F(WARNING, "BLOOD_ENDLEVEL_AT: ending the level at level time %d", gLevelTime);
+        levelEndLevel(kLevelExitNormal);
     }
     if (nDesyncAt > 0 && gLevelTime == nDesyncAt)
     {
@@ -1402,8 +1420,8 @@ static void netTestHooks(void)
     }
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) // after the three addresses the structure starts with
         nPlayers = Bcrc32((char *)&gPlayer[i] + offsetof(PLAYER, input), sizeof(PLAYER) - offsetof(PLAYER, input), nPlayers) + i;
-    fprintf(pDump, "L=%d rng=%08x players=%d ply=%08x sprites=%d spr=%08x xspr=%08x vel=%08x sec=%08x xsec=%08x wall=%08x xwall=%08x",
-            gLevelTime, (unsigned int)wrandomseed, numplayers, nPlayers, nSpriteCount, nSprites, nXSprites, nVel, nSectors, nXSectors, nWalls, nXWalls);
+    fprintf(pDump, "L=%d level=%d.%d rng=%08x players=%d ply=%08x sprites=%d spr=%08x xspr=%08x vel=%08x sec=%08x xsec=%08x wall=%08x xwall=%08x",
+            gLevelTime, gGameOptions.nEpisode+1, gGameOptions.nLevel+1, (unsigned int)wrandomseed, numplayers, nPlayers, nSpriteCount, nSprites, nXSprites, nVel, nSectors, nXSectors, nWalls, nXWalls);
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) // where each player is, its health and its frags, for a test to see them play
         fprintf(pDump, " p%d=%d,%d,%d,%d", i, (int)gPlayer[i].pSprite->x, (int)gPlayer[i].pSprite->y, (int)(gPlayer[i].pXSprite->health>>4), gPlayer[i].fragCount);
     fputc('\n', pDump);
@@ -2497,6 +2515,8 @@ int Blood_app_main(int argc, char const * const * argv)
     viewResizeView(gViewSize);
     vsync = videoSetVsync(vsync);
     LOG_F(INFO, "Initializing sound system");
+    if (g_forceHeadless) // NNBuild: nobody listens to a host without a window
+        SoundToggle = MusicToggle = 0;
     sndInit();
     sfxInit();
     gChoke.Init(518, playerHandChoke);
@@ -2521,6 +2541,8 @@ int Blood_app_main(int argc, char const * const * argv)
         credLogosDos();
     scrSetDac();
 RESTART:
+    if (gNetStartNow && gNetMode == NETWORK_SERVER) // NNBuild: this host starts its matches by itself, also the next one after an episode has ended
+        bQuickNetStart = 1;
     netResetState();
     gViewIndex = myconnectindex;
     gMe = gView = &gPlayer[myconnectindex];
@@ -2619,13 +2641,13 @@ RESTART:
                     g_gameUpdateAvgTime = g_gameUpdateTime;
                 g_gameUpdateAvgTime = ((GAMEUPDATEAVGTIMENUMSAMPLES-1.f)*g_gameUpdateAvgTime+g_gameUpdateTime)/((float) GAMEUPDATEAVGTIMENUMSAMPLES);
             }
-            bDraw = engineFPSLimit() != 0;
+            bDraw = g_forceHeadless ? headlessFrame() : engineFPSLimit() != 0;
             if (gQuitRequest && gQuitGame)
                 videoClearScreen(0);
             else
             {
                 netCheckSync();
-                if (bDraw)
+                if (bDraw && !g_forceHeadless)
                 {
                     viewDrawScreen();
                     g_gameUpdateAndDrawTime = timerGetFractionalTicks() - gameUpdateStartTime;
@@ -2634,8 +2656,8 @@ RESTART:
         }
         else
         {
-            bDraw = engineFPSLimit() != 0;
-            if (bDraw)
+            bDraw = g_forceHeadless ? headlessFrame() : engineFPSLimit() != 0;
+            if (bDraw && !g_forceHeadless)
             {
                 videoClearScreen(gMenuColor);
                 if (gGameMenuMgr.m_bActive && (nGammaMenu < 40))
@@ -2742,7 +2764,8 @@ RESTART:
                 break;
             }
             frameJustDrawn = true;
-            videoNextPage();
+            if (!g_forceHeadless)
+                videoNextPage();
         }
         //scrNextPage();
         if (TestBitString(gotpic, 2342))

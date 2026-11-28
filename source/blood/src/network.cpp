@@ -994,6 +994,8 @@ void netWaitForEveryone(char a1)
             exit(0);
         gameHandleEvents();
         faketimerhandler();
+        if (g_forceHeadless) // NNBuild: a host without a window gives the processor to others while it waits
+            idle(1);
         for (p = connecthead; p >= 0; p = connectpoint2[p])
             if (!s_playerGone[p] && gPlayerReady[p] < gPlayerReady[myconnectindex]) // NNBuild: a lost player will never answer
                 break;

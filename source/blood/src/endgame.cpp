@@ -37,6 +37,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "view.h"
 #include "messages.h"
 
+static uint32_t nSetupTime; // NNBuild: when the screen came up (timerGetTicks)
+
 CEndGameMgr::CEndGameMgr()
 {
     at0 = 0;
@@ -98,6 +100,11 @@ void CEndGameMgr::ProcessKeys(void)
             JOYSTICK_ClearAllButtons();
             ch = joy == (1 << CONTROLLER_BUTTON_START);
         }
+        // NNBuild: a host that started its match by itself (--startnow) may have
+        // nobody at its keyboard. It goes on after ten seconds; the players
+        // still press a key each.
+        if (!ch && gNetStartNow && gNetMode == NETWORK_SERVER && timerGetTicks() - nSetupTime >= 10000)
+            ch = 1;
         if (!ch)
             return;
         if (gGameOptions.nGameType != kGameTypeSinglePlayer || numplayers > 1)
@@ -113,6 +120,7 @@ void CEndGameMgr::Setup(void)
     at1 = gInputMode;
     gInputMode = INPUT_MODE_3;
     at0 = 1;
+    nSetupTime = timerGetTicks();
     EndLevel();
     sndStartSample(268, 128, -1, 1);
     keyFlushScans();
