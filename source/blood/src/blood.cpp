@@ -713,6 +713,11 @@ int16_t startang, startsectnum;
 
 int gDoQuickSave = 0;
 
+// NNBuild: how many levels have been started. A player who joins a running
+// match takes the host's number. BLOOD_SYNCDUMP writes it, so that the lines
+// of a level that is played a second time are not taken for the first.
+int gLevelStartCount = 0;
+
 void StartLevel(GAMEOPTIONS *pOpt)
 {
     const char bTriggerAutosave = gAutosave && !gDemo.bRecording && !gDemo.bPlaying && (pOpt->nGameType == kGameTypeSinglePlayer) && (pOpt->uGameFlags&kGameFlagContinuing); // if demo isn't active and not in multiplayer session and we switched to new level
@@ -1043,6 +1048,7 @@ void StartLevel(GAMEOPTIONS *pOpt)
     gGameStarted = 1;
     ready2send = 1;
     gAutosaveInCurLevel = false;
+    gLevelStartCount++;
     if (pOpt->nGameType != kGameTypeSinglePlayer || numplayers > 1)
         LOG_F(INFO, "Blood net: level %s started (episode %d level %d, game type %d, %d player(s))", pOpt->zLevelName, pOpt->nEpisode+1, pOpt->nLevel+1, pOpt->nGameType, numplayers);
     if (bTriggerAutosave && !pOpt->bPermaDeath)
@@ -1420,8 +1426,8 @@ static void netTestHooks(void)
     }
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) // after the three addresses the structure starts with
         nPlayers = Bcrc32((char *)&gPlayer[i] + offsetof(PLAYER, input), sizeof(PLAYER) - offsetof(PLAYER, input), nPlayers) + i;
-    fprintf(pDump, "L=%d level=%d.%d rng=%08x players=%d ply=%08x sprites=%d spr=%08x xspr=%08x vel=%08x sec=%08x xsec=%08x wall=%08x xwall=%08x",
-            gLevelTime, gGameOptions.nEpisode+1, gGameOptions.nLevel+1, (unsigned int)wrandomseed, numplayers, nPlayers, nSpriteCount, nSprites, nXSprites, nVel, nSectors, nXSectors, nWalls, nXWalls);
+    fprintf(pDump, "L=%d level=%d.%d#%d rng=%08x players=%d ply=%08x sprites=%d spr=%08x xspr=%08x vel=%08x sec=%08x xsec=%08x wall=%08x xwall=%08x",
+            gLevelTime, gGameOptions.nEpisode+1, gGameOptions.nLevel+1, gLevelStartCount, (unsigned int)wrandomseed, numplayers, nPlayers, nSpriteCount, nSprites, nXSprites, nVel, nSectors, nXSectors, nWalls, nXWalls);
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) // where each player is, its health and its frags, for a test to see them play
         fprintf(pDump, " p%d=%d,%d,%d,%d", i, (int)gPlayer[i].pSprite->x, (int)gPlayer[i].pSprite->y, (int)(gPlayer[i].pXSprite->health>>4), gPlayer[i].fragCount);
     fputc('\n', pDump);

@@ -4,9 +4,11 @@
 Usage: syncdiff.py <syncdump.txt of one machine> <syncdump.txt of another>
 
 The game writes syncdump.txt when it runs with BLOOD_SYNCDUMP=1: one line per
-tick of the simulation, with the level time and checksums of the whole state
-(random numbers, players, sprites, sectors, walls). Lines with equal level
-times must be equal on every machine of a match. A machine that joined late
+tick of the simulation, with the level time, the level (and how many levels
+were started before it, so that a level played twice counts as two) and
+checksums of the whole state (random numbers, players, sprites, sectors,
+walls). Lines with equal level and level time must be equal on every machine
+of a match. A machine that joined late
 or left early has fewer lines; only the level times both have are compared.
 
 Prints one line. Exit status: 0 the same, 1 different, 2 nothing in common.
@@ -47,11 +49,11 @@ if not common:
 different = [tick for tick in common if one[tick] != other[tick]]
 levels = sorted(set(key[0] for key in common))
 text = "%d ticks in common (%s), %d different" % (len(common), ", ".join(
-    "%s time %d to %d" % (level.replace("=", " "), min(k[1] for k in common if k[0] == level), max(k[1] for k in common if k[0] == level))
+    "%s time %d to %d" % (level.replace("=", " ").split("#")[0], min(k[1] for k in common if k[0] == level), max(k[1] for k in common if k[0] == level))
     for level in levels), len(different))
 if different:
     first = different[0]
     parts = [a + " | " + b for a, b in zip(one[first], other[first]) if a != b]
-    text += "; first at %s time %d: %s" % (first[0].replace("=", " "), first[1], ", ".join(parts))
+    text += "; first at %s time %d: %s" % (first[0].replace("=", " ").split("#")[0], first[1], ", ".join(parts))
 print(text)
 sys.exit(1 if different else 0)

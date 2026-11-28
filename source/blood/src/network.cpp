@@ -174,10 +174,12 @@ struct PKT_JOINSTATE {
     short connectpoint2[kMaxPlayers];
     short numplayers;
     int nReadyCount;                    // the host's count of netWaitForEveryone() rounds
+    int nLevelStartCount;               // how many levels the host has started (for the test checksums)
     unsigned int wrandomseed;           // the game's random numbers: a saved game does not hold their seed
     unsigned int qrandSeed;
     unsigned int randomizerSeeds[3];    // db.cpp, set when a map is loaded
     int chokeCounter[kMaxPlayers];
+    char playerGone[kMaxPlayers];       // players in the list whose connection is lost: nobody waits for them
     PROFILE profileNet[kMaxPlayers];    // settings the players changed, to be used when they next enter the level
     PKT_STARTGAME startGame;
     int nPlayerStateSize;               // playerNetStateSize() bytes follow this header
@@ -187,6 +189,7 @@ struct PKT_JOINSTATE {
 
 extern unsigned int randSeed;           // misc.cpp
 extern int gChokeCounter[kMaxPlayers];  // blood.cpp
+extern int gLevelStartCount;            // blood.cpp
 
 #ifndef NETCODE_DISABLE
 ENetAddress gNetENetAddress;
@@ -1516,10 +1519,13 @@ static void netLateJoinHost(int nJoiner)
             state.connectpoint2[i] = connectpoint2[i];
         state.numplayers = numplayers;
         state.nReadyCount = gPlayerReady[myconnectindex];
+        state.nLevelStartCount = gLevelStartCount;
         state.wrandomseed = wrandomseed;
         state.qrandSeed = randSeed;
         dbRandomizerSeeds(state.randomizerSeeds, false);
         memcpy(state.chokeCounter, gChokeCounter, sizeof(state.chokeCounter));
+        for (int i = 0; i < kMaxPlayers; i++)
+            state.playerGone[i] = s_playerGone[i];
         memcpy(state.profileNet, gProfileNet, sizeof(state.profileNet));
         state.startGame = gPacketStartGame;
         state.nPlayerStateSize = playerNetStateSize();
@@ -1709,6 +1715,9 @@ bool netLateJoinClient(void)
     dbRandomizerSeeds(state.randomizerSeeds, true);
     memcpy(gChokeCounter, state.chokeCounter, sizeof(state.chokeCounter));
     memcpy(gProfileNet, state.profileNet, sizeof(state.profileNet));
+    for (int i = 0; i < kMaxPlayers; i++) // a player lost just before we came: its last input is on the way, but it will never answer a wait
+        if (state.playerGone[i])          // (the host may have told us of one lost since, with packet 249: keep that)
+            s_playerGone[i] = true;
     playerNetStateRead(pIn);
     enet_packet_destroy(pEPacket);
 
@@ -1723,6 +1732,7 @@ bool netLateJoinClient(void)
     // waited here is on top of the host's count.
     for (int i = 0; i < kMaxPlayers; i++)
         gPlayerReady[i] += state.nReadyCount;
+    gLevelStartCount = state.nLevelStartCount;
 
     gStartNewGame = 0;
     gGameMenuMgr.Deactivate();
