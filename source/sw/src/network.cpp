@@ -1565,15 +1565,104 @@ void Net_SendFile(int slot, const char *name, int fileIndex, int fileTotal)
                 PACKET_TYPE_FILE_HEADER, PACKET_TYPE_FILE_CHUNK, "SW");
 }
 
-// Host: push every file a joiner needs (extra GRPs + the current usermap).
+// Host: say which user map the match is played on, or that it is played on
+// none. Sending the map's file is not enough: a player started without -map
+// would receive the file and still load the level its own options name, and
+// the two games would differ from the first tick. The size and checksum let
+// the player pick the right file when it has more than one of that name.
+//   [type][size 4][checksum 4][name length 1][name]
+static void Net_SendUserMapName(int slot)
+{
+    char pkt[80];
+    int  len = 0, size = 0;
+    uint32_t crc = 0;
+
+    int const namelen = min((int)Bstrlen(UserMapName), 63);  // as much as the file's header carries
+    if (namelen > 0)
+    {
+        int const fil = kopen4loadfrommod(UserMapName, 0);
+        if (fil != -1)
+        {
+            size = kfilelength(fil);
+            char *data = (char *)Xmalloc(size + 1);
+            kread(fil, data, size);
+            kclose(fil);
+            crc = NNB_FileCrc(data, size);
+            Xfree(data);
+        }
+    }
+
+    pkt[len++] = (char)PACKET_TYPE_USER_MAP;
+    NNB_put32(&pkt[len], (uint32_t)size); len += 4;
+    NNB_put32(&pkt[len], crc); len += 4;
+    pkt[len++] = (char)namelen;
+    Bmemcpy(&pkt[len], UserMapName, namelen); len += namelen;
+    Net_SendCbSW((void *)(intptr_t)slot, pkt, len);
+}
+
+// Joiner: take the host's word for the user map. The packet follows the map's
+// file on the same ordered channel, so the file is in place by now, and both
+// arrive before the host's first "ready", so before any level is chosen.
+static void Net_ReceiveUserMapName(const uint8_t *pkt, int pktlen)
+{
+    if (pktlen < 10)
+        return;
+
+    int const      size    = (int)NNB_get32(&pkt[1]);
+    uint32_t const crc     = NNB_get32(&pkt[5]);
+    int const      namelen = min((int)pkt[9], min(pktlen - 10, 63));
+
+    if (namelen <= 0)
+    {
+        if (UserMapName[0])
+            LOG_F(INFO, "SW: the host plays no user map, so %s is not used", UserMapName);
+        UserMapName[0] = '\0';
+        return;
+    }
+
+    char name[64];
+    Bmemcpy(name, &pkt[10], namelen);
+    name[namelen] = '\0';
+
+    // The file was written under its bare name; a player who had it already
+    // may have it where the host does. Nothing outside the game's folders.
+    const char *fslash = Bstrrchr(name, '/'), *bslash = Bstrrchr(name, '\\');
+    const char *base = max(fslash, bslash);
+    base = base ? base + 1 : name;
+    if (base[0] == '\0' || Bstrstr(base, ".."))
+    {
+        LOG_F(ERROR, "SW: the host named an unusable user map '%s'", name);
+        return;
+    }
+
+    bool const plainPath = name[0] != '/' && name[0] != '\\' && !Bstrchr(name, ':') && !Bstrstr(name, "..");
+    const char *use = NULL;
+    if (size > 0)
+    {
+        if (NNB_HaveFile(base, size, crc)) use = base;
+        else if (plainPath && base != name && NNB_HaveFile(name, size, crc)) use = name;
+    }
+
+    if (!use)
+    {
+        LOG_F(ERROR, "SW: the host's user map %s is not here, or is a different file", base);
+        use = base;  // loading it fails and says so, instead of playing another level
+    }
+
+    Bstrncpyz(UserMapName, use, sizeof(UserMapName));
+    LOG_F(INFO, "SW: the host's match is on user map %s", UserMapName);
+}
+
+// Host: push every file a joiner needs (extra GRPs + the current usermap), then
+// name the user map.
 void Net_SendGameFiles(int slot)
 {
     if (myconnectindex != connecthead) return;
     int const total = s_swNetFileCount + (UserMapName[0] ? 1 : 0);
-    if (total == 0) return;
     int idx = 0;
     for (int i = 0; i < s_swNetFileCount; i++) Net_SendFile(slot, s_swNetFiles[i], ++idx, total);
     if (UserMapName[0]) Net_SendFile(slot, UserMapName, ++idx, total);
+    Net_SendUserMapName(slot);
 }
 
 static nnb_filerecv_t s_swRecv;   // incoming file reassembly (shared receiver, netshared.h)
@@ -1944,6 +2033,10 @@ getpackets(void)
             break;
         case PACKET_TYPE_FILE_CHUNK:
             NNB_RecvFileChunk(&s_swRecv, (const uint8_t *)packbuf, "SW");
+            break;
+        case PACKET_TYPE_USER_MAP:      // which user map the match is on; only the host says
+            if (otherconnectindex == connecthead && myconnectindex != connecthead)
+                Net_ReceiveUserMapName((const uint8_t *)packbuf, packbufleng);
             break;
 
         default:

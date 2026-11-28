@@ -43,6 +43,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define PACKET_TYPE_VERSION                         38
 #define PACKET_TYPE_FILE_HEADER                     40  // mid-game file transfer: begin (name/size/crc)
 #define PACKET_TYPE_FILE_CHUNK                      41  // mid-game file transfer: a chunk
+#define PACKET_TYPE_USER_MAP                        42  // host -> joiner: the user map the match is played on (or none)
 
 #define PACKET_TYPE_NULL_PACKET                     127
 #define PACKET_TYPE_PLAYER_READY                    250

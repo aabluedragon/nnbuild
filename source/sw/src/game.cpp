@@ -20178,7 +20178,10 @@ InitLevel(void)
 
         if (UserMapName[0])
         {
-            strcpy(LevelName, UserMapName);
+            // LevelName is shorter than a user map's name may be (and its
+            // size is part of the saved-game format): keep what fits, and
+            // load the map by its whole name below.
+            Bstrncpyz(LevelName, UserMapName, sizeof(LevelName));
 
             Level = 0;
             FindLevelInfo(UserMapName, &Level);
@@ -20209,7 +20212,13 @@ InitLevel(void)
         DemoPlaySetup();
 
     artCrossplayResetLevel();
-    LoadLevel(LevelName);
+    {
+        // UserMapName is emptied above when the map turned out to be one of
+        // the game's own levels.
+        const char *const levelFile = (!DemoMode && UserMapName[0]) ? UserMapName : LevelName;
+        LOG_F(INFO, "Loading level %s%s", levelFile, CommEnabled ? " (network game)" : "");
+        LoadLevel(levelFile);
+    }
     int const crossplayVisualMap = artCrossplayMapArtPrepared();
 
     if (crossplayVisualMap)

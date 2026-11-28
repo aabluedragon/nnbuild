@@ -119,7 +119,9 @@ The short forms `-ad` (for `--advertise`) and `-ll` (for `--lobbylist`) work
 too. Write `--joinlobby` in full: Shadow Warrior ignores its short form `-jl`.
 
 When the host has loaded a map file with `-map`, it is sent to the other
-players before the level starts.
+players before the level starts, and their games load it. The other players
+need neither the file nor the `-map` option: the host's choice counts, also
+when a player was started with a `-map` of their own.
 
 When Shadow Warrior runs as a network game, **New Game** opens the Network
 Game menu. Its **Browse Servers** entry shows the Shadow Warrior matches on a

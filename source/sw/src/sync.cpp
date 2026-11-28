@@ -364,6 +364,9 @@ SyncStatMessage(void)
                 // save off loop count
                 MoveCount = MoveThingsCount;
 
+                // On the screen only until now, so a player's log showed nothing.
+                LOG_F(ERROR, "Game out of sync with the other players (%s), at move %u", SyncNames[i], MoveCount);
+
                 for (j = 0; j < NumSyncBytes; j++)
                 {
                     if (syncstat[j] != 0 && sync_first[j][0] == '\0')
