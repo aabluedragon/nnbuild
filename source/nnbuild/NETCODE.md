@@ -363,6 +363,28 @@ The default lobby everywhere is `NNB_DEFAULT_MASTERSERVER`
   lobby ignores `MS_LIST_REQ2`; after 600 ms the client falls back to
   `MS_LIST_REQ`, which lists everything without names. An older host has no
   name and is left out of named lists.
+- **Info** (`Masterserver_SetInfo`): what a match says about itself, as
+  `key=value` lines (the keys are listed in `masterserver.h`: `port`,
+  `portver`, `edition`, `maptype`, `maptitle`, `mods`, `mode`, `monsters`,
+  `skill`, `skillname`, `web`, `bits`). They travel at the end of
+  `MS_ADVERTISE`, after the game's name, where an older lobby does not read.
+  The lobby stores them untouched (480 bytes at most) and returns them with
+  `MS_LIST_REQ3` / `MS_LIST_RESP3`: the list in pages (`[total][first][count]`
+  and the entries), at most `MS_LIST3_PACKETS` packets per request, the
+  client asking again from where it stopped. The client asks the three ways
+  newest first, 400 ms apart, and reads the first kind of answer that
+  arrives. `Masterserver_Info` reads one value, `Masterserver_DescribeMatch`
+  makes the lines the menu and `serverlist` show. Duke sets its facts in
+  `Net_SetLobbyInfo` (oldnet.cpp) before every report.
+- **For web pages** (`ms_http_*`): the lobby also listens on TCP on its port
+  number and answers `GET /list.json[?game=...]` with the same list as JSON
+  (`Access-Control-Allow-Origin: *`). Connections are handled in the same
+  `select` loop and never waited on. The web build's
+  `Masterserver_QueryListBegin` / `...Poll` are the page's `fetch` of that
+  (`platform/web/webnet-lib.js`, `nnb_lobby_list_*`): `https://<lobby>/list.json`
+  from a page on https (a web server in front of the lobby passes it on, see
+  `docs/deploy/nginx-nnb.ms.nukemnet.com.conf`), the lobby's own port from a
+  page on http.
 - **List** (`MS_LIST_REQ`/`_RESP`): the `serverlist` console command calls
   `Masterserver_QueryListAll` (blocking). The in-game **JOIN GAME** menu
   (menus.cpp case 20020) uses `Masterserver_QueryListBegin` / `...Poll`, which

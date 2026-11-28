@@ -35,16 +35,53 @@ int32_t Masterserver_IsAdvertising(void);
 void Masterserver_AdvertisePulse(const char *name, int32_t gameport, int32_t players, int32_t maxplayers, const char *map);
 void Masterserver_AdvertiseStop(void);   // send a one-shot "going away"
 
+// ----- What a match says about itself -----------------------------------------
+// Besides its name, map and player counts, a match is listed with "info": short
+// facts as key and value, which the lobby keeps as they are and hands to
+// whoever asks for the list. A game sets what it knows, at any time; the next
+// report carries it. An empty value removes a key. Keys in use:
+//
+//   port      the program hosting it ("nnbuild"; another port names itself)
+//   portver   that program's version
+//   edition   the game data in use ("Duke Nukem 3D Shareware 1.3D", ...)
+//   maptype   "level" for one of the game's own levels, "user" for a map file
+//   mods      the mods in use, separated by ';' (no key: none)
+//   mode      the kind of match ("Dukematch", "Cooperative", "Team Dukematch", ...)
+//   monsters  "1" with monsters, "0" without
+//   skill     the monsters' difficulty as the game numbers it (1 is the easiest)
+//   skillname the same in the game's words ("Come Get Some")
+//   web       "1" when players in a web browser can join, "0" when they cannot
+//   bits      "32" or "64": a running match can only be joined by a program of
+//             the same kind
+//
+// A lobby or a program that does not know a key passes it on or leaves it.
+// Keys are at most 15 characters, values 159; all of it together about 480.
+void Masterserver_SetInfo(const char *key, const char *value);
+
 // ----- Client side: query a masterserver for the lobby list ------------------
 struct msserver_t
 {
     char addr[128];     // IPv4 "a.b.c.d:port" - the mandatory address (may be "")
     char addr6[128];    // IPv6 "[ipv6]:port" - optional, "" if the server has none
     char name[32];
-    char map[24];
+    char map[48];
     int32_t players, maxplayers;
     char game[24];      // the game it runs ("" when the host or the lobby is too old to say)
+    char info[480];     // what the match says about itself: "key=value" lines (Masterserver_SetInfo)
 };
+
+// One value out of a listed match's info, "" when the match does not say.
+// Returns out.
+const char *Masterserver_Info(const struct msserver_t *server, const char *key, char *out, int32_t outsize);
+
+// A listed match in words, for a list on a screen or in a console. Each line
+// is "" when the match says nothing of the kind:
+//   0  the game and the program:  "Duke Nukem 3D Shareware 1.3D - nnbuild 1.0.3"
+//   1  the match:                 "Dukematch - monsters: Come Get Some"
+//   2  the map:                   "E1L2 Red Light District"  or  "MYMAP.MAP (user map)"
+//   3  the mods:                  "Mods: a.grp; b.zip"
+// Returns out.
+const char *Masterserver_DescribeMatch(const struct msserver_t *server, int32_t line, char *out, int32_t outsize);
 
 // Blocking query with a timeout (ms). Fills up to maxout entries; returns the
 // count, or -1 on error. Only matches of this program's game are returned (see

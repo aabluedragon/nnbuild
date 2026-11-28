@@ -45,6 +45,8 @@ extern "C" {
     void    Masterserver_JoinCancel(void) MS_WEAK;
     int32_t Masterserver_MakePunchReq(const char *masterAddr, const char *targetAddr,
                                       char *outMasterEp, int32_t outcap, void *buf, int32_t cap) MS_WEAK;
+    void    Masterserver_SetInfo(const char *key, const char *value) MS_WEAK;
+    const char *Masterserver_Info(const void *server, const char *key, char *out, int32_t outsize) MS_WEAK;
 }
 
 // One advertised server from Masterserver_QueryList. MUST match masterserver.h's
@@ -54,9 +56,10 @@ struct nnb_msserver_t
     char    addr[128];
     char    addr6[128];
     char    name[32];
-    char    map[24];
+    char    map[48];
     int32_t players, maxplayers;
     char    game[24];
+    char    info[480];   // "key=value" lines: what the match says about itself (masterserver.h)
 };
 
 // The progress of reaching a listed server (Masterserver_JoinPoll). MUST match
@@ -123,6 +126,27 @@ static inline void NNB_SetLobbyGame(const char *game)
     if (Masterserver_SetGame) Masterserver_SetGame(game);
 }
 static inline void NNB_AdvertiseStopAtExit(void) { if (Masterserver_AdvertiseStop) Masterserver_AdvertiseStop(); }
+
+// What this match says about itself in the lobby's list, one fact at a time:
+// the keys and their meaning are in masterserver.h (Masterserver_SetInfo). Every
+// game reports the same keys so that one list can show them all.
+static inline void NNB_SetInfo(const char *key, const char *value)
+{
+    if (Masterserver_SetInfo) Masterserver_SetInfo(key, value);
+}
+static inline void NNB_SetInfoInt(const char *key, int value)
+{
+    char text[16];
+    Bsnprintf(text, sizeof(text), "%d", value);
+    NNB_SetInfo(key, text);
+}
+// One fact out of a listed match's info, "" when it does not say. Returns out.
+static inline const char *NNB_Info(const nnb_msserver_t *server, const char *key, char *out, int32_t outsize)
+{
+    if (outsize > 0) out[0] = 0;
+    if (Masterserver_Info) Masterserver_Info(server, key, out, outsize);
+    return out;
+}
 
 // -advertise <masteraddr>: register this listen server with a masterserver, and
 // arrange to withdraw it at exit. No-op if Duke's masterserver isn't linked in.

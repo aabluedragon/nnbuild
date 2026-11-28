@@ -24,7 +24,7 @@ experimental. It is not part of the releases; you build and host it yourself.
 
 | Left out | Why |
 | --- | --- |
-| Hosting a match, and the list of servers | A web page cannot listen for connections, and the lobby is asked over UDP. The web build joins by address. |
+| Hosting a match | A web page cannot listen for connections. The web build joins a match from the lobby's list or by address. |
 | The OpenGL renderers (Polymost, Polymer) | They use desktop OpenGL calls that a browser's WebGL does not have. The picture is drawn by the software renderer and scaled by the page. |
 | The built-in map editor | It needs OpenGL. |
 | The other games (Shadow Warrior, Blood, Redneck Rampage, Exhumed) | Merging several games into one program needs linker steps that the WebAssembly tools do not offer. |

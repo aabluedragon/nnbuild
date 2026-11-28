@@ -42,6 +42,75 @@ const char *Net_LobbyGameName(void)
     return g_scriptVersion == 13 ? "duke13" : "duke";
 }
 
+// The game's own names are written for its menu font, all in capitals.
+// "RED LIGHT DISTRICT" becomes "Red Light District" for a list.
+static const char *Net_ListName(const char *name, char *out, size_t size)
+{
+    bool wordStart = true;
+    size_t i = 0;
+    for (; name && name[i] && i + 1 < size; i++)
+    {
+        char const c = name[i];
+        out[i] = wordStart ? c : (char)Btolower(c);
+        wordStart = !isalnum((unsigned char)c) && c != '\'';
+    }
+    out[i] = 0;
+    return out;
+}
+
+// What this match says about itself in the lobby's list, besides its name,
+// map and player counts (masterserver.h lists the keys). Set before every
+// report: what changed since the last one goes out with the next.
+static void Net_SetLobbyInfo(void)
+{
+    char listName[64];
+
+    Masterserver_SetInfo("port", "nnbuild");
+    Masterserver_SetInfo("portver", VERSION[0] == 'v' ? VERSION + 1 : VERSION);
+    Masterserver_SetInfo("edition", g_gameNamePtr ? g_gameNamePtr : "Duke Nukem 3D");
+
+    // The map: one of the game's own levels (with its title) or a map file.
+    bool const userMap = boardfilename[0] != 0;
+    Masterserver_SetInfo("maptype", userMap ? "user" : "level");
+    char const *title = NULL;
+    if (!userMap && (unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
+        title = g_mapInfo[ud.volume_number * MAXLEVELS + ud.level_number].name;
+    Masterserver_SetInfo("maptitle", title ? Net_ListName(title, listName, sizeof(listName)) : "");
+
+    // The mods: the extra group files and the mod folder the match was started with.
+    char mods[160];
+    G_CommandGroupNames(mods, sizeof(mods));
+    if (g_modDir[0] && Bstrcmp(g_modDir, "/"))
+    {
+        const char *slash = Bstrrchr(g_modDir, '/');
+        const char *dir = slash && slash[1] ? slash + 1 : g_modDir;
+        size_t const used = Bstrlen(mods);
+        if (used + Bstrlen(dir) + 2 < sizeof(mods))
+            Bsnprintf(mods + used, sizeof(mods) - used, "%s%s", used ? ";" : "", dir);
+    }
+    Masterserver_SetInfo("mods", mods);
+
+    Masterserver_SetInfo("mode", Net_ListName(Gametypes[ud.coop].name, listName, sizeof(listName)));
+
+    // Monsters, and how hard they are: the game counts its skills from 1.
+    bool const monsters = !DMFLAGS_TEST(DMFLAG_NOMONSTERS);
+    Masterserver_SetInfo("monsters", monsters ? "1" : "0");
+    char skill[8] = "";
+    char const *skillName = "";
+    if (monsters && ud.player_skill >= 1 && ud.player_skill <= (int)ARRAY_SIZE(g_skillNames))
+    {
+        Bsnprintf(skill, sizeof(skill), "%d", (int)ud.player_skill);
+        skillName = g_skillNames[ud.player_skill - 1];
+    }
+    Masterserver_SetInfo("skill", skill);
+    Masterserver_SetInfo("skillname", Net_ListName(skillName, listName, sizeof(listName)));
+
+    // Who can join: players in a web browser, and which kind of program can
+    // join while the match runs (the state that is sent differs by kind).
+    Masterserver_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
+    Masterserver_SetInfo("bits", sizeof(void *) == 8 ? "64" : "32");
+}
+
 // When a client is relaunched to join a specific server (from the lobby or a
 // manual address), this holds that server's "host:port" so the connection loop
 // can ask the masterserver to punch a NAT hole to it if the direct connect
@@ -767,6 +836,7 @@ void Net_HostAdvertise(void)
         present++;
 
     Masterserver_SetGame(Net_LobbyGameName());
+    Net_SetLobbyInfo();
     Masterserver_AdvertisePulse(name && name[0] ? name : "NNBuild server",
                                 mmulti_getport(), present - dedic,
                                 numplayers - dedic, map);

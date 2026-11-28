@@ -441,6 +441,14 @@ static int osdcmd_serverlist(const osdfuncparm_t *parm)
                    list[i].game[0] ? list[i].game : "?", list[i].name);
         if (list[i].addr[0] && list[i].addr6[0])
             OSD_Printf("    also IPv6: %s\n", list[i].addr6);
+        // What the match says about itself, where it does (an older host or
+        // lobby passes nothing on).
+        for (int32_t line = 0; line < 4 && list[i].info[0]; line++)
+        {
+            char text[200];
+            if (Masterserver_DescribeMatch(&list[i], line, text, sizeof(text))[0])
+                OSD_Printf("    %s\n", text);
+        }
     }
     return OSDCMD_OK;
 }

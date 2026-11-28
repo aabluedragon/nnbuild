@@ -1671,21 +1671,23 @@ void M_DisplayMenus(void)
             menutext(160, 24, 0, 0, "NETWORK GAME");
 
 #ifdef __EMSCRIPTEN__
-            // The web build can join a match by the host's address (the host
-            // takes web players over WebTransport and WebRTC). It cannot host
-            // one, and it has no server list: the lobby is asked over UDP and
-            // on a helper thread, and a web page has neither.
-            x = M_Probe(160, 82, 18, 2);
+            // The web build can join a match: one from the lobby's list (the
+            // page asks the lobby for it over HTTP) or one by its host's
+            // address. A host takes web players over WebTransport and WebRTC.
+            // The web build cannot host a match itself.
+            x = M_Probe(160, 74, 18, 3);
             if (x == -1) ChangeToMenu(0);
             else if (x == 0) ChangeToMenu(20002);
-            else if (x == 1) { g_joinAddrBuf[0] = 0; s_joinAddrBad = false; inputloc = 0; KB_FlushKeyboardQueue(); ChangeToMenu(20021); }
+            else if (x == 1) ChangeToMenu(20020);
+            else if (x == 2) { g_joinAddrBuf[0] = 0; s_joinAddrBad = false; inputloc = 0; KB_FlushKeyboardQueue(); ChangeToMenu(20021); }
 
-            menutext(160, 82, MENUHIGHLIGHT(0), 0, "PLAYER SETUP");
-            menutext(160, 100, MENUHIGHLIGHT(1), 0, "JOIN BY ADDRESS");
+            menutext(160, 74, MENUHIGHLIGHT(0), 0, "PLAYER SETUP");
+            menutext(160, 92, MENUHIGHLIGHT(1), 0, "JOIN GAME");
+            menutext(160, 110, MENUHIGHLIGHT(2), 0, "JOIN BY ADDRESS");
             if (g_joinErrorMsg[0])
-                mgametext(160, 134, g_joinErrorMsg, 0, 2 + 8 + 16);
-            mgametext(160, 156, "A match is hosted with the desktop", 0, 2 + 8 + 16);
-            mgametext(160, 166, "version of NNBuild.", 0, 2 + 8 + 16);
+                mgametext(160, 140, g_joinErrorMsg, 0, 2 + 8 + 16);
+            mgametext(160, 160, "A match is hosted with the desktop", 0, 2 + 8 + 16);
+            mgametext(160, 170, "version of NNBuild.", 0, 2 + 8 + 16);
             break;
 #endif
 
@@ -1804,19 +1806,16 @@ void M_DisplayMenus(void)
             rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
             menutext(160, 24, 0, 0, "JOIN GAME");
 
-#ifdef __EMSCRIPTEN__
-            // The server list is not for the web build (see the network menu).
-            ChangeToMenu(20001);
-            break;
-#endif
-            static struct msserver_t s_list[12];
+            // Up to this many matches fit above the two entries that follow them.
+            enum { LIST_MAX = 10, ROW = 8 };
+            static struct msserver_t s_list[LIST_MAX];
             // -2 = ask the lobby, -3 = waiting for its answer, -1 = no answer, >=0 = results
             static int32_t s_count = -2;
             if (s_count == -2)
             {
-                // The answer arrives on a worker thread, so the menu keeps
-                // running however long the lobby or the name lookup takes.
-                // Only matches of this game are asked for.
+                // The answer arrives without holding the menu up, however long
+                // the lobby or the name lookup takes (a worker thread; in the
+                // web build, the page). Only matches of this game are asked for.
                 Masterserver_SetGame(Net_LobbyGameName());
                 Masterserver_QueryListBegin(g_masterServerAddr);
                 s_count = -3;
@@ -1824,50 +1823,87 @@ void M_DisplayMenus(void)
             if (s_count == -3)
             {
                 int32_t answered;
-                if (Masterserver_QueryListPoll(s_list, 12, &answered))
+                if (Masterserver_QueryListPoll(s_list, LIST_MAX, &answered))
                     s_count = answered;
             }
 
-            int32_t const nServers = (s_count > 0) ? (s_count > 12 ? 12 : s_count) : 0;
+            int32_t const nServers = (s_count > 0) ? (s_count > LIST_MAX ? LIST_MAX : s_count) : 0;
             int32_t const nItems = nServers + 2;   // + "enter address" + "refresh"
 
-            int32_t const y0 = 46;
-            x = probesm(52, y0, 9, nItems);
+            int32_t const y0 = 40;
+            x = probesm(40, y0, ROW, nItems);
 
+            // One row a match: its name, players, map and kind of match.
             for (int32_t i = 0; i < nServers; i++)
             {
-                char line[96];
+                char line[96], mode[40];
+                Masterserver_Info(&s_list[i], "mode", mode, sizeof(mode));
+                Bsnprintf(line, sizeof(line), "%-18.18s %2d/%-2d  %-14.14s %.18s",
+                          s_list[i].name, s_list[i].players, s_list[i].maxplayers, s_list[i].map, mode);
+                minitextshade(40, y0 + i * ROW, line, (probey == i) ? 0 : 16, 0, 2 + 8 + 16);
+            }
+            minitextshade(40, y0 + nServers * ROW, "Enter address manually...", (probey == nServers) ? 0 : 16, 0, 2 + 8 + 16);
+            minitextshade(40, y0 + (nServers + 1) * ROW, "Refresh list", (probey == nServers + 1) ? 0 : 16, 0, 2 + 8 + 16);
+
+            // Under the list: everything the match under the cursor says about
+            // itself. Which game data and program, the kind of match and its
+            // monsters, the map, the mods, and where it is.
+            int32_t const yInfo = y0 + (LIST_MAX + 2) * ROW + 6;
+            if (probey >= 0 && probey < nServers)
+            {
+                const struct msserver_t *pick = &s_list[probey];
+                char text[200];
+                int32_t y = yInfo;
+                for (int32_t part = 0; part < 4; part++)
+                {
+                    if (!Masterserver_DescribeMatch(pick, part, text, sizeof(text))[0])
+                        continue;
+                    minitextshade(40, y, text, 8, 0, 2 + 8 + 16);
+                    y += ROW;
+                }
+
                 // Primary address is the mandatory IPv4; note when IPv6 is also
                 // available for the same server.
                 char shown[128];
-                Menu_AddressForDisplay(s_list[i].addr[0] ? s_list[i].addr : s_list[i].addr6, shown, sizeof(shown));
-                char const *v6tag = (s_list[i].addr[0] && s_list[i].addr6[0]) ? " +v6"
-                                  : (!s_list[i].addr[0] && s_list[i].addr6[0]) ? " v6" : "";
-                Bsnprintf(line, sizeof(line), "%-14.14s %2d/%-2d %-8.8s %s%s",
-                          s_list[i].name, s_list[i].players, s_list[i].maxplayers, s_list[i].map, shown, v6tag);
-                minitextshade(52, y0 + i * 9, line, (probey == i) ? 0 : 16, 0, 2 + 8 + 16);
+                Menu_AddressForDisplay(pick->addr[0] ? pick->addr : pick->addr6, shown, sizeof(shown));
+                char const *v6tag = (pick->addr[0] && pick->addr6[0]) ? " +v6"
+                                  : (!pick->addr[0] && pick->addr6[0]) ? " v6" : "";
+                Bsnprintf(text, sizeof(text), "%s%s", shown, v6tag);
+                minitextshade(40, y, text, 14, 0, 2 + 8 + 16);
             }
-            minitextshade(52, y0 + nServers * 9, "Enter address manually...", (probey == nServers) ? 0 : 16, 0, 2 + 8 + 16);
-            minitextshade(52, y0 + (nServers + 1) * 9, "Refresh list", (probey == nServers + 1) ? 0 : 16, 0, 2 + 8 + 16);
+            else if (s_count == -3)
+                mgametext(160, yInfo + 4, "Asking the masterserver...", 0, 2 + 8 + 16);
+            else if (s_count == -1)
+                mgametext(160, yInfo + 4, "Could not reach the masterserver.", 0, 2 + 8 + 16);
+            else if (nServers == 0)
+                mgametext(160, yInfo + 4, "No servers advertised.", 0, 2 + 8 + 16);
 
             // If we just relaunched here after a failed join, show why (in red).
             if (g_joinErrorMsg[0])
-                mgametext(160, 138, g_joinErrorMsg, 0, 2 + 8 + 16);
-
-            if (s_count == -3)
-                mgametext(160, 150, "Asking the masterserver...", 0, 2 + 8 + 16);
-            else if (s_count == -1)
-                mgametext(160, 150, "Could not reach the masterserver.", 0, 2 + 8 + 16);
-            else if (nServers == 0)
-                mgametext(160, 150, "No servers advertised.", 0, 2 + 8 + 16);
-
-            char hdr[96];
-            Bsnprintf(hdr, sizeof(hdr), "Masterserver: %s", g_masterServerAddr);
-            mgametext(160, 172, hdr, 0, 2 + 8 + 16);
+                mgametext(160, 182, g_joinErrorMsg, 0, 2 + 8 + 16);
+            else
+            {
+                char hdr[96];
+                Bsnprintf(hdr, sizeof(hdr), "Masterserver: %s", g_masterServerAddr);
+                mgametext(160, 182, hdr, 0, 2 + 8 + 16);
+            }
 
             if (x == -1) { s_count = -2; ChangeToMenu(20001); }
             else if (x >= 0 && x < nServers)
+            {
+#ifdef __EMSCRIPTEN__
+                // The page connects, and reports back here if it could not: no
+                // "are you there?" first, which is asked over UDP. A match
+                // whose host turned web players away is not tried at all.
+                char web[4];
+                if (Masterserver_Info(&s_list[x], "web", web, sizeof(web))[0] == '0')
+                    Bsnprintf(g_joinErrorMsg, sizeof(g_joinErrorMsg), "%.22s takes no web players.", s_list[x].name);
+                else
+                    Net_LaunchAddress(s_list[x].addr[0] ? s_list[x].addr : s_list[x].addr6);
+#else
                 Menu_BeginJoin(&s_list[x]);   // tries the server's IPv4 and IPv6 address together
+#endif
+            }
             else if (x == nServers) { g_joinAddrBuf[0] = 0; s_joinAddrBad = false; inputloc = 0; KB_FlushKeyboardQueue(); ChangeToMenu(20021); }
             else if (x == nServers + 1) { s_count = -2; g_joinErrorMsg[0] = 0; }   // refresh
             break;

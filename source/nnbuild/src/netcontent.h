@@ -6,6 +6,7 @@
 
 void G_ReplaceCommandGroups(std::vector<std::string> const &paths);
 bool G_HaveCommandGroups(void);
+void G_CommandGroupNames(char *out, size_t size);
 
 bool Net_BootstrapContent(void);
 bool Net_SendStartupContent(int slot);

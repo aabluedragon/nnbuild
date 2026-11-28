@@ -145,8 +145,86 @@ Unlike **JOIN GAME**, the command lists the matches of every game. The answer
 starts with the number of matches and the name of the game you are running.
 Then there is one line per match with its address, the player and slot
 numbers it reported, the map, its game and the server's name. If a match also
-has an IPv6 address, a second line starting with `also IPv6:` follows. The
-command prints up to 64 matches.
+has an IPv6 address, a second line starting with `also IPv6:` follows. Then
+come the lines that describe the match, as on the **JOIN GAME** screen: the
+game data and the hosting program, the kind of match and its monsters, the
+map, and the mods. The command prints up to 64 matches.
+
+## What a match says about itself
+
+Besides its name, its map and its player numbers, a host reports a few facts
+about its match. The lobby keeps them as they are and hands them to whoever
+asks for the list. A host or a lobby from before release 1.0.4 leaves them
+out, and such a match is then listed without them.
+
+| Key | Meaning | Example |
+| --- | --- | --- |
+| `port` | The program hosting the match | `nnbuild` |
+| `portver` | That program's version | `1.0.4` |
+| `edition` | The game data in use | `Duke Nukem 3D Shareware 1.3D` |
+| `maptype` | `level` for one of the game's own levels, `user` for a map file | `level` |
+| `maptitle` | The title of the level | `Red Light District` |
+| `mods` | The mods in use, separated by `;`. Absent when there are none | `mymod.grp;extra.zip` |
+| `mode` | The kind of match | `Dukematch`, `Cooperative`, `Team Dukematch`, `Survival` |
+| `monsters` | `1` with monsters, `0` without | `1` |
+| `skill` | The monsters' difficulty as the game numbers it; 1 is the easiest | `3` |
+| `skillname` | The same in the game's words | `Come Get Some` |
+| `web` | `1` when players in a web browser can join, `0` when the host turned them away | `1` |
+| `bits` | `32` or `64`: the kind of program that can join while the match runs | `64` |
+
+A program that hosts matches of its own on this lobby (another source port)
+names itself in `port`. Keys a lobby or a game does not know are passed on
+untouched, so more can be added later.
+
+## The list for web pages
+
+A web page cannot send the UDP packets the lobby is asked with. For web pages
+the lobby also answers plain HTTP, on the same port number over TCP:
+
+```text
+http://lobby.example.org:23519/list.json            every match
+http://lobby.example.org:23519/list.json?game=duke  the matches of one game
+```
+
+The answer is JSON, and any page may read it:
+
+```json
+{"count":1,"servers":[
+  {"name":"MY SERVER","game":"duke-shareware",
+   "address":"203.0.113.10:23513","address6":"",
+   "players":2,"maxplayers":7,"map":"E1L2",
+   "info":{"port":"nnbuild","portver":"1.0.4","edition":"Duke Nukem 3D Shareware 1.3D",
+           "maptype":"level","maptitle":"Red Light District","mode":"Dukematch",
+           "monsters":"1","skill":"3","skillname":"Come Get Some","web":"1","bits":"64"}}]}
+```
+
+The web build of NNBuild fills its **JOIN GAME** screen from this
+([Players in a web browser](web-players.md)), and a web site can show the
+matches the same way.
+
+A page served over `https` may only ask over `https`. A public lobby therefore
+needs a web server with a certificate in front, which passes `/list.json` on
+to the lobby on the same machine. The web build asks
+`https://<lobby>/list.json`, on the usual port for https. For nginx:
+
+```nginx
+limit_req_zone $binary_remote_addr zone=nnblobby:1m rate=4r/s;
+
+server {
+    server_name lobby.example.org;      # plus the listen and certificate lines
+    location = /list.json {
+        limit_req zone=nnblobby burst=20 nodelay;
+        proxy_pass http://127.0.0.1:23519;
+        proxy_http_version 1.0;
+    }
+}
+```
+
+The lobby does not limit how often its own machine asks, so the web server
+has to limit its visitors, as above. Asked directly, the lobby applies the
+same limit per address as for packets. A page served over plain `http` (a
+test on your own computer) asks the lobby's port itself, as in the first
+example.
 
 ## Games on one lobby
 
@@ -272,8 +350,10 @@ The menu adds both for you when you join from **JOIN GAME**.
   public lobby from being misused to flood somebody else.
 - Names are limited to plain printable characters; anything else is shown as
   `?`.
-- The list is sent to a player in one packet. A very long list is cut short.
-- **JOIN GAME** shows the first 12 matches of your game and `serverlist` the
+- The list is sent in pages of a few packets; a game asks for the next page
+  until it has the whole list. (A lobby before release 1.0.4 sends one packet
+  and cuts a long list short.)
+- **JOIN GAME** shows the first 10 matches of your game and `serverlist` the
   first 64 of all games.
 
 ## Other games

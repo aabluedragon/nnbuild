@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <mutex>
+#include <string>
 #include <thread>
 
 #include "masterserver.h"
@@ -47,11 +48,19 @@ enum
     // names one. MS_LIST_REQ / _RESP stay as they are for older programs.
     MS_LIST_REQ2      = 0xB8,   // client  -> master : send me the list [of this game]
     MS_LIST_RESP2     = 0xB9,   // master  -> client : the list, each entry with its game
+    // The list with what each match says about itself (its "info", see
+    // masterserver.h), in pages. One request is answered with at most
+    // MS_LIST3_PACKETS packets; a client that was told of more matches than it
+    // has received asks again from where it stopped.
+    MS_LIST_REQ3      = 0xBA,   // client  -> master : the list [of this game] from entry <first>
+    MS_LIST_RESP3     = 0xBB,   // master  -> client : entries <first>.. of <total>, each with its info
 };
 
 #define MS_ENTRY_TTL_MS   30000   // drop a server not heard from in this long
 #define MS_MAX_ENTRIES    256
 #define MS_PKT            1400    // stay under the common path MTU
+#define MS_INFO_MAX       480     // a match's info: "key=value" lines, this many bytes at most
+#define MS_LIST3_PACKETS  4       // packets in one answer to MS_LIST_REQ3 (keeps a forged request cheap)
 
 // A lobby on the open internet gets abused. Two limits keep it harmless:
 //  - Each source address may send MS_RATE_MAX packets per MS_RATE_WINDOW_MS; the
@@ -314,8 +323,9 @@ struct ms_entry_t
     uint16_t gameport;             // the port the game actually listens on
     uint8_t players, maxplayers;
     char name[32];
-    char map[24];
+    char map[48];
     char game[24];                 // "" when the server did not say
+    char info[MS_INFO_MAX];        // "key=value" lines, "" from a server that sends none
     uint32_t lastseen;
     int used;
 };
@@ -394,6 +404,32 @@ static int ms_putstr(uint8_t *buf, int *pos, int cap, const char *s)
     return 1;
 }
 
+// The same with a two-byte length, for a match's info.
+static int ms_getstr16(const uint8_t *buf, int len, int *pos, char *dst, int dstsz)
+{
+    if (*pos + 2 > len) return 0;
+    int n = buf[*pos] | (buf[*pos + 1] << 8);
+    *pos += 2;
+    if (*pos + n > len) return 0;
+    int c = n < dstsz - 1 ? n : dstsz - 1;
+    Bmemcpy(dst, buf + *pos, c);
+    dst[c] = 0;
+    *pos += n;
+    return 1;
+}
+
+static int ms_putstr16(uint8_t *buf, int *pos, int cap, const char *s)
+{
+    int n = (int)Bstrlen(s);
+    if (n > MS_INFO_MAX - 1) n = MS_INFO_MAX - 1;
+    if (*pos + 2 + n > cap) return 0;
+    buf[(*pos)++] = (uint8_t)(n & 0xff);
+    buf[(*pos)++] = (uint8_t)(n >> 8);
+    Bmemcpy(buf + *pos, s, n);
+    *pos += n;
+    return 1;
+}
+
 // Same machine, whatever the port? IPv6 compares the first 64 bits, the part a
 // single site is given.
 static int ms_sameip(const struct sockaddr_storage *a, const struct sockaddr_storage *b)
@@ -452,6 +488,14 @@ static void ms_clean(char *s)
         if ((unsigned char)*s < 32 || (unsigned char)*s > 126) *s = '?';
 }
 
+// A match's info is lines of "key=value". The line breaks stay; the rest is
+// held to printable ASCII like every other text from strangers.
+static void ms_clean_info(char *s)
+{
+    for (; *s; s++)
+        if (*s != '\n' && ((unsigned char)*s < 32 || (unsigned char)*s > 126)) *s = '?';
+}
+
 // Handle one validated (magic-checked) packet. Replies go out the socket the
 // request arrived on, so v4 stays v4 and v6 stays v6.
 static void ms_process(MS_SOCKET s, const uint8_t *buf, int n, const struct sockaddr_storage *from, socklen_t fromlen)
@@ -468,13 +512,15 @@ static void ms_process(MS_SOCKET s, const uint8_t *buf, int n, const struct sock
         uint8_t maxp = buf[pos++];
         uint32_t serverId = (uint32_t)(buf[pos] | (buf[pos+1] << 8) | (buf[pos+2] << 16) | ((uint32_t)buf[pos+3] << 24));
         pos += 4;
-        char name[32] = "", map[24] = "", game[24] = "";
+        char name[32] = "", map[48] = "", game[24] = "", info[MS_INFO_MAX] = "";
         ms_getstr(buf, n, &pos, name, sizeof(name));
         ms_getstr(buf, n, &pos, map, sizeof(map));
         ms_getstr(buf, n, &pos, game, sizeof(game));   // absent from older servers
+        ms_getstr16(buf, n, &pos, info, sizeof(info)); // absent from servers older still than that
         ms_clean(name);
         ms_clean(map);
         ms_clean(game);
+        ms_clean_info(info);
 
         // One logical server may advertise from both its IPv4 and IPv6 endpoint;
         // merge those by serverId into a single entry that carries both. Match an
@@ -519,6 +565,7 @@ static void ms_process(MS_SOCKET s, const uint8_t *buf, int n, const struct sock
             Bstrncpyz(g_ent[slot].name, name, sizeof(g_ent[slot].name));
             Bstrncpyz(g_ent[slot].map, map, sizeof(g_ent[slot].map));
             Bstrncpyz(g_ent[slot].game, game, sizeof(g_ent[slot].game));
+            Bstrncpyz(g_ent[slot].info, info, sizeof(g_ent[slot].info));
             g_ent[slot].lastseen = now;
             if (fresh || !hadFamily)
             {
@@ -586,6 +633,54 @@ static void ms_process(MS_SOCKET s, const uint8_t *buf, int n, const struct sock
         out[5] = (uint8_t)count;
         sendto(s, (char *)out, op, 0, (struct sockaddr *)from, fromlen);
     }
+    else if (type == MS_LIST_REQ3)
+    {
+        char wanted[24] = "";
+        ms_getstr(buf, n, &pos, wanted, sizeof(wanted));
+        ms_clean(wanted);
+        int first = 0;
+        if (pos + 2 <= n) first = buf[pos] | (buf[pos + 1] << 8);
+
+        // The matches asked for, in the order of the table.
+        int16_t match[MS_MAX_ENTRIES];
+        int total = 0;
+        for (int i = 0; i < MS_MAX_ENTRIES; i++)
+            if (g_ent[i].used && (!wanted[0] || !Bstrcasecmp(wanted, g_ent[i].game)))
+                match[total++] = (int16_t)i;
+        if (first > total) first = total;
+
+        // [total 2][first 2][count 1] and the entries. An empty list is one
+        // packet with no entries, so that the client knows it was heard.
+        int at = first;
+        for (int packet = 0; packet < MS_LIST3_PACKETS && (at < total || packet == 0); packet++)
+        {
+            uint8_t out[MS_PKT];
+            Bmemcpy(out, MS_MAGIC, 4);
+            out[4] = MS_LIST_RESP3;
+            out[5] = (uint8_t)(total & 0xff); out[6] = (uint8_t)(total >> 8);
+            out[7] = (uint8_t)(at & 0xff);    out[8] = (uint8_t)(at >> 8);
+            int op = 10, count = 0;   // out[9] = count (filled below)
+            for (; at < total && count < 255; at++)
+            {
+                const ms_entry_t *e = &g_ent[match[at]];
+                char a4[128] = "", a6[128] = "";
+                if (e->src4.ss_family) ms_addr_to_str(&e->src4, e->gameport, a4, sizeof(a4));
+                if (e->src6.ss_family) ms_addr_to_str(&e->src6, e->gameport, a6, sizeof(a6));
+                int save = op, ok = 1;
+                ok = ok && ms_putstr(out, &op, sizeof(out), a4);
+                ok = ok && ms_putstr(out, &op, sizeof(out), a6);
+                if (ok && op + 2 <= (int)sizeof(out)) { out[op++] = e->players; out[op++] = e->maxplayers; } else ok = 0;
+                ok = ok && ms_putstr(out, &op, sizeof(out), e->name);
+                ok = ok && ms_putstr(out, &op, sizeof(out), e->map);
+                ok = ok && ms_putstr(out, &op, sizeof(out), e->game);
+                ok = ok && ms_putstr16(out, &op, sizeof(out), e->info);
+                if (!ok) { op = save; break; }   // this one starts the next packet
+                count++;
+            }
+            out[9] = (uint8_t)count;
+            sendto(s, (char *)out, op, 0, (struct sockaddr *)from, fromlen);
+        }
+    }
     else if (type == MS_STUN_REQ)
     {
         uint8_t out[160];
@@ -636,6 +731,287 @@ static void ms_process(MS_SOCKET s, const uint8_t *buf, int n, const struct sock
     }
 }
 
+// ---------------------------------------------------------------------------
+// The list for web pages
+// ---------------------------------------------------------------------------
+// A web page cannot send the UDP packets above. For those the lobby also
+// answers plain HTTP on the same port number over TCP:
+//
+//     GET /list.json            every match
+//     GET /list.json?game=duke  the matches of one game
+//
+// The answer is JSON, and any page may read it (Access-Control-Allow-Origin).
+// A page served over https can only ask over https, so a public lobby puts a
+// web server with a certificate in front of this (docs: lobby server).
+// Nothing here may hold up the UDP side: a connection gets a few seconds to
+// send its request, the answer is handed to the system in one piece, and no
+// call waits.
+
+#define MS_HTTP_CONNS      32
+#define MS_HTTP_REQ_MAX    2048
+#define MS_HTTP_BODY_MAX   (160 * 1024)
+#define MS_HTTP_WAIT_MS    4000    // for the request to arrive
+#define MS_HTTP_LINGER_MS  2000    // for the other side to take the answer and close
+
+struct ms_http_t
+{
+    MS_SOCKET sock;
+    int       used, answered, len;
+    uint32_t  deadline;
+    char      req[MS_HTTP_REQ_MAX];
+};
+static ms_http_t g_http[MS_HTTP_CONNS];
+
+static MS_SOCKET ms_opentcp(int family, int32_t port)
+{
+    ms_netinit();
+    MS_SOCKET s = socket(family, SOCK_STREAM, 0);
+    if (s == (MS_SOCKET)INVALID_SOCKET)
+        return (MS_SOCKET)INVALID_SOCKET;
+
+    int on = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&on, sizeof(on));
+
+    int rc;
+    if (family == AF_INET6)
+    {
+        setsockopt(s, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&on, sizeof(on));
+        struct sockaddr_in6 sa;
+        Bmemset(&sa, 0, sizeof(sa));
+        sa.sin6_family = AF_INET6;
+        sa.sin6_addr = in6addr_any;
+        sa.sin6_port = htons((uint16_t)port);
+        rc = bind(s, (struct sockaddr *)&sa, sizeof(sa));
+    }
+    else
+    {
+        struct sockaddr_in sa;
+        Bmemset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_addr.s_addr = INADDR_ANY;
+        sa.sin_port = htons((uint16_t)port);
+        rc = bind(s, (struct sockaddr *)&sa, sizeof(sa));
+    }
+    if (rc != 0 || listen(s, 16) != 0)
+    {
+        ms_close(s);
+        return (MS_SOCKET)INVALID_SOCKET;
+    }
+    ms_setnonblock(s);
+    return s;
+}
+
+// Text into a JSON string. What is stored is printable ASCII already.
+static void ms_json_str(std::string &out, const char *s, size_t n)
+{
+    out += '"';
+    for (size_t i = 0; i < n; i++)
+    {
+        unsigned char const c = (unsigned char)s[i];
+        if (c == '"' || c == '\\') { out += '\\'; out += (char)c; }
+        else if (c < 32 || c > 126) out += '?';
+        else out += (char)c;
+    }
+    out += '"';
+}
+
+static void ms_json_str(std::string &out, const char *s) { ms_json_str(out, s, Bstrlen(s)); }
+
+// The list as JSON: {"count":N,"servers":[{...},...]}. Each match's info lines
+// become the members of its "info" object.
+static void ms_json_list(std::string &out, const char *wanted)
+{
+    int count = 0, truncated = 0;
+    std::string servers;
+
+    for (int i = 0; i < MS_MAX_ENTRIES; i++)
+    {
+        const ms_entry_t *e = &g_ent[i];
+        if (!e->used || (wanted[0] && Bstrcasecmp(wanted, e->game))) continue;
+        if (servers.size() > MS_HTTP_BODY_MAX - 2048) { truncated = 1; break; }
+
+        char a4[128] = "", a6[128] = "";
+        if (e->src4.ss_family) ms_addr_to_str(&e->src4, e->gameport, a4, sizeof(a4));
+        if (e->src6.ss_family) ms_addr_to_str(&e->src6, e->gameport, a6, sizeof(a6));
+
+        if (count++) servers += ',';
+        servers += "{\"name\":";      ms_json_str(servers, e->name);
+        servers += ",\"game\":";      ms_json_str(servers, e->game);
+        servers += ",\"address\":";   ms_json_str(servers, a4);
+        servers += ",\"address6\":";  ms_json_str(servers, a6);
+        servers += ",\"players\":" + std::to_string((int)e->players);
+        servers += ",\"maxplayers\":" + std::to_string((int)e->maxplayers);
+        servers += ",\"map\":";       ms_json_str(servers, e->map);
+        servers += ",\"info\":{";
+        int members = 0;
+        for (const char *line = e->info; *line; )
+        {
+            const char *end = Bstrchr(line, '\n');
+            size_t const len = end ? (size_t)(end - line) : Bstrlen(line);
+            const char *eq = (const char *)memchr(line, '=', len);
+            if (eq && eq != line)
+            {
+                if (members++) servers += ',';
+                ms_json_str(servers, line, (size_t)(eq - line));
+                servers += ':';
+                ms_json_str(servers, eq + 1, len - (size_t)(eq + 1 - line));
+            }
+            line += len + (end ? 1 : 0);
+        }
+        servers += "}}";
+    }
+
+    out = "{\"count\":" + std::to_string(count) + (truncated ? ",\"truncated\":true" : "") + ",\"servers\":[" + servers + "]}\n";
+}
+
+static void ms_http_close(ms_http_t *c)
+{
+    ms_close(c->sock);
+    c->used = 0;
+}
+
+// The whole request has arrived: answer it. The answer is handed to the
+// system in one call that does not wait; the send buffer is made large enough
+// for it first. Then the connection is only waited on to close.
+static void ms_http_answer(ms_http_t *c, uint32_t now)
+{
+    std::string body, status = "200 OK", type = "application/json";
+    char path[256] = "";
+    if (Bstrncmp(c->req, "GET ", 4) == 0)
+    {
+        const char *from = c->req + 4, *to = from;
+        while (*to && *to != ' ' && *to != '\r' && *to != '\n') to++;
+        size_t const n = min((size_t)(to - from), sizeof(path) - 1);
+        Bmemcpy(path, from, n);
+        path[n] = 0;
+    }
+
+    char *query = Bstrchr(path, '?');
+    if (query) *query++ = 0;
+
+    if (!Bstrcmp(path, "/list.json"))
+    {
+        char wanted[24] = "";
+        for (const char *q = query; q && *q; )
+        {
+            const char *amp = Bstrchr(q, '&');
+            size_t const len = amp ? (size_t)(amp - q) : Bstrlen(q);
+            if (len > 5 && !Bstrncmp(q, "game=", 5))
+            {
+                size_t const n = min(len - 5, sizeof(wanted) - 1);
+                Bmemcpy(wanted, q + 5, n);
+                wanted[n] = 0;
+            }
+            q += len + (amp ? 1 : 0);
+        }
+        ms_clean(wanted);
+        ms_json_list(body, wanted);
+    }
+    else if (!Bstrcmp(path, "/"))
+    {
+        type = "text/plain";
+        body = "NNBuild lobby. The list of matches: /list.json (one game: /list.json?game=duke)\n";
+    }
+    else
+    {
+        status = "404 Not Found";
+        type = "text/plain";
+        body = "Not found. The list of matches is at /list.json\n";
+    }
+
+    std::string const answer = "HTTP/1.1 " + status + "\r\nContent-Type: " + type +
+                               "\r\nContent-Length: " + std::to_string(body.size()) +
+                               "\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n" + body;
+
+    int const sndbuf = (int)answer.size() + 4096;
+    setsockopt(c->sock, SOL_SOCKET, SO_SNDBUF, (const char *)&sndbuf, sizeof(sndbuf));
+#ifdef MSG_NOSIGNAL
+    send(c->sock, answer.data(), (int)answer.size(), MSG_NOSIGNAL);
+#else
+    send(c->sock, answer.data(), (int)answer.size(), 0);
+#endif
+    shutdown(c->sock, 1);   // no more to send (SHUT_WR / SD_SEND)
+
+    c->answered = 1;
+    c->deadline = now + MS_HTTP_LINGER_MS;
+}
+
+// This machine itself? A web server in front of the lobby (the https side of a
+// public lobby) connects from here on behalf of everyone, and limits its
+// visitors itself; the lobby's own limit per address would lump them together.
+static int ms_is_loopback(const struct sockaddr_storage *ss)
+{
+    if (ss->ss_family == AF_INET)
+        return (ntohl(((const struct sockaddr_in *)ss)->sin_addr.s_addr) >> 24) == 127;
+    if (ss->ss_family == AF_INET6)
+    {
+        const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)ss;
+        if (IN6_IS_ADDR_LOOPBACK(&a->sin6_addr)) return 1;
+        return ms_is_v4mapped(a) && a->sin6_addr.s6_addr[12] == 127;
+    }
+    return 0;
+}
+
+static void ms_http_accept(MS_SOCKET listener, uint32_t now)
+{
+    struct sockaddr_storage from;
+    socklen_t fromlen = sizeof(from);
+    MS_SOCKET const s = accept(listener, (struct sockaddr *)&from, &fromlen);
+    if (s == (MS_SOCKET)INVALID_SOCKET)
+        return;
+
+    ms_http_t *slot = NULL;
+    for (int i = 0; i < MS_HTTP_CONNS && !slot; i++)
+        if (!g_http[i].used) slot = &g_http[i];
+
+    // The same limit per address as for packets, and no more at once than there are places.
+    if (!slot || (!ms_is_loopback(&from) && !ms_rate_ok(&from, now)))
+    {
+        ms_close(s);
+        return;
+    }
+
+    ms_setnonblock(s);
+    slot->sock = s;
+    slot->used = 1;
+    slot->answered = 0;
+    slot->len = 0;
+    slot->deadline = now + MS_HTTP_WAIT_MS;
+}
+
+static void ms_http_read(ms_http_t *c, uint32_t now)
+{
+    char buf[1024];
+    int const n = (int)recv(c->sock, buf, sizeof(buf), 0);
+    if (n == 0) { ms_http_close(c); return; }   // closed by the other side
+    if (n < 0)
+    {
+        // Nothing to read yet is not an error; anything else ends the connection.
+#ifdef _WIN32
+        bool const later = WSAGetLastError() == WSAEWOULDBLOCK;
+#else
+        int const err = errno;
+        bool later = err == EAGAIN || err == EINTR;
+# if EWOULDBLOCK != EAGAIN
+        later = later || err == EWOULDBLOCK;
+# endif
+#endif
+        if (!later) ms_http_close(c);
+        return;
+    }
+    if (c->answered)
+        return;   // whatever follows the request is not looked at
+
+    int const room = MS_HTTP_REQ_MAX - 1 - c->len;
+    Bmemcpy(c->req + c->len, buf, min(n, room));
+    c->len += min(n, room);
+    c->req[c->len] = 0;
+
+    // A request ends with an empty line. One that does not fit is answered anyway.
+    if (Bstrstr(c->req, "\r\n\r\n") || Bstrstr(c->req, "\n\n") || c->len >= MS_HTTP_REQ_MAX - 1)
+        ms_http_answer(c, now);
+}
+
 void Masterserver_Run(int32_t port)
 {
     if (port <= 0) port = MASTERSERVER_DEFAULT_PORT;
@@ -656,8 +1032,18 @@ void Masterserver_Run(int32_t port)
     LOG_F(INFO, "NNBuild masterserver listening on UDP %d (IPv4:%s IPv6:%s)", port,
           s4 != (MS_SOCKET)INVALID_SOCKET ? "on" : "off", s6 != (MS_SOCKET)INVALID_SOCKET ? "on" : "off");
 
+    // The list for web pages, over HTTP on the same port number (TCP). The
+    // lobby does its work without it, so a port that is taken is only noted.
+    MS_SOCKET const h4 = ms_opentcp(AF_INET, port), h6 = ms_opentcp(AF_INET6, port);
+    if (h4 != (MS_SOCKET)INVALID_SOCKET || h6 != (MS_SOCKET)INVALID_SOCKET)
+        LOG_F(INFO, "The list for web pages: http://<this host>:%d/list.json (IPv4:%s IPv6:%s)", port,
+              h4 != (MS_SOCKET)INVALID_SOCKET ? "on" : "off", h6 != (MS_SOCKET)INVALID_SOCKET ? "on" : "off");
+    else
+        LOG_F(WARNING, "masterserver: could not listen on TCP port %d; web pages cannot ask for the list", port);
+
     uint32_t lastExpire = ms_nowms();
     MS_SOCKET socks[2] = { s4, s6 };
+    MS_SOCKET listeners[2] = { h4, h6 };
 
     for (;;)
     {
@@ -665,10 +1051,23 @@ void Masterserver_Run(int32_t port)
         FD_ZERO(&rf);
         int maxfd = 0;
         for (int k = 0; k < 2; k++)
+        {
             if (socks[k] != (MS_SOCKET)INVALID_SOCKET)
             {
                 FD_SET(socks[k], &rf);
                 if ((int)socks[k] > maxfd) maxfd = (int)socks[k];
+            }
+            if (listeners[k] != (MS_SOCKET)INVALID_SOCKET)
+            {
+                FD_SET(listeners[k], &rf);
+                if ((int)listeners[k] > maxfd) maxfd = (int)listeners[k];
+            }
+        }
+        for (int i = 0; i < MS_HTTP_CONNS; i++)
+            if (g_http[i].used)
+            {
+                FD_SET(g_http[i].sock, &rf);
+                if ((int)g_http[i].sock > maxfd) maxfd = (int)g_http[i].sock;
             }
 
         struct timeval tv = { 1, 0 };
@@ -676,6 +1075,17 @@ void Masterserver_Run(int32_t port)
 
         uint32_t now = ms_nowms();
         if (now - lastExpire > 2000) { ms_expire(now); lastExpire = now; }
+
+        for (int i = 0; i < MS_HTTP_CONNS; i++)
+        {
+            ms_http_t *c = &g_http[i];
+            if (!c->used) continue;
+            if (FD_ISSET(c->sock, &rf)) ms_http_read(c, now);
+            if (c->used && (int32_t)(now - c->deadline) >= 0) ms_http_close(c);
+        }
+        for (int k = 0; k < 2; k++)
+            if (listeners[k] != (MS_SOCKET)INVALID_SOCKET && FD_ISSET(listeners[k], &rf))
+                ms_http_accept(listeners[k], now);
 
         for (int k = 0; k < 2; k++)
         {
@@ -709,6 +1119,135 @@ static uint32_t g_serverId = 0;
 
 // The game this program runs, as told to and asked of the lobby.
 static char g_msGame[24] = "";
+
+// What this match says about itself, as "key=value" lines (masterserver.h).
+static struct { char key[16]; char value[160]; } g_infoPair[16];
+static char g_advInfo[MS_INFO_MAX] = "";
+
+void Masterserver_SetInfo(const char *key, const char *value)
+{
+    if (!key || !key[0] || Bstrchr(key, '=') || Bstrchr(key, '\n'))
+        return;
+
+    int slot = -1, freeSlot = -1;
+    for (int i = 0; i < (int)ARRAY_SIZE(g_infoPair); i++)
+    {
+        if (!g_infoPair[i].key[0]) { if (freeSlot < 0) freeSlot = i; }
+        else if (!Bstrcmp(g_infoPair[i].key, key)) slot = i;
+    }
+
+    if (!value || !value[0])
+    {
+        if (slot < 0) return;
+        g_infoPair[slot].key[0] = 0;
+    }
+    else
+    {
+        if (slot < 0) slot = freeSlot;
+        if (slot < 0) return;
+        if (!Bstrcmp(g_infoPair[slot].key, key) && !Bstrcmp(g_infoPair[slot].value, value))
+            return;   // nothing new
+        Bstrncpyz(g_infoPair[slot].key, key, sizeof(g_infoPair[slot].key));
+        Bstrncpyz(g_infoPair[slot].value, value, sizeof(g_infoPair[slot].value));
+        for (char *c = g_infoPair[slot].value; *c; c++)
+            if ((unsigned char)*c < 32 || (unsigned char)*c > 126) *c = '?';
+    }
+
+    // The lines as they are sent. A pair that no longer fits is left out whole.
+    g_advInfo[0] = 0;
+    size_t used = 0;
+    for (int i = 0; i < (int)ARRAY_SIZE(g_infoPair); i++)
+    {
+        if (!g_infoPair[i].key[0]) continue;
+        size_t const need = Bstrlen(g_infoPair[i].key) + 1 + Bstrlen(g_infoPair[i].value) + 1;
+        if (used + need >= sizeof(g_advInfo)) continue;
+        used += Bsnprintf(g_advInfo + used, sizeof(g_advInfo) - used, "%s%s=%s", used ? "\n" : "",
+                          g_infoPair[i].key, g_infoPair[i].value);
+    }
+}
+
+const char *Masterserver_Info(const struct msserver_t *server, const char *key, char *out, int32_t outsize)
+{
+    if (outsize > 0) out[0] = 0;
+    if (!server || !key || outsize <= 0)
+        return out;
+
+    size_t const keylen = Bstrlen(key);
+    for (const char *line = server->info; *line; )
+    {
+        const char *end = Bstrchr(line, '\n');
+        size_t const len = end ? (size_t)(end - line) : Bstrlen(line);
+        if (len > keylen && line[keylen] == '=' && !Bstrncmp(line, key, keylen))
+        {
+            size_t const n = min(len - keylen - 1, (size_t)outsize - 1);
+            Bmemcpy(out, line + keylen + 1, n);
+            out[n] = 0;
+            return out;
+        }
+        line += len + (end ? 1 : 0);
+    }
+    return out;
+}
+
+const char *Masterserver_DescribeMatch(const struct msserver_t *server, int32_t line, char *out, int32_t outsize)
+{
+    if (outsize > 0) out[0] = 0;
+    if (!server || outsize <= 0)
+        return out;
+
+    char a[160], b[160];
+    if (line == 0)
+    {
+        Masterserver_Info(server, "edition", a, sizeof(a));
+        Masterserver_Info(server, "port", b, sizeof(b));
+        char ver[32];
+        Masterserver_Info(server, "portver", ver, sizeof(ver));
+        const char *game = a[0] ? a : server->game;
+        if (b[0]) Bsnprintf(out, outsize, "%s%s%s%s%s", game, game[0] ? " - " : "", b, ver[0] ? " " : "", ver);
+        else Bsnprintf(out, outsize, "%s", game);
+    }
+    else if (line == 1)
+    {
+        Masterserver_Info(server, "mode", a, sizeof(a));
+        char monsters[8];
+        Masterserver_Info(server, "monsters", monsters, sizeof(monsters));
+        if (monsters[0] == '0') Bstrcpy(b, "no monsters");
+        else if (monsters[0])
+        {
+            char name[64], number[8];
+            Masterserver_Info(server, "skillname", name, sizeof(name));
+            Masterserver_Info(server, "skill", number, sizeof(number));
+            if (name[0]) Bsnprintf(b, sizeof(b), "monsters: %s", name);
+            else if (number[0]) Bsnprintf(b, sizeof(b), "monsters: skill %s", number);
+            else Bstrcpy(b, "monsters");
+        }
+        else b[0] = 0;
+        Bsnprintf(out, outsize, "%s%s%s", a, a[0] && b[0] ? " - " : "", b);
+    }
+    else if (line == 2)
+    {
+        Masterserver_Info(server, "maptype", a, sizeof(a));
+        Masterserver_Info(server, "maptitle", b, sizeof(b));
+        if (!Bstrcmp(a, "user")) Bsnprintf(out, outsize, "%s (user map)", server->map);
+        else Bsnprintf(out, outsize, "%s%s%s", server->map, b[0] ? " " : "", b);
+    }
+    else if (line == 3)
+    {
+        Masterserver_Info(server, "mods", a, sizeof(a));
+        if (a[0])
+        {
+            // "a;b" reads better as "a; b".
+            size_t used = Bsnprintf(out, outsize, "Mods: ");
+            for (const char *c = a; *c && used + 3 < (size_t)outsize; c++)
+            {
+                out[used++] = *c;
+                if (*c == ';') out[used++] = ' ';
+            }
+            out[used] = 0;
+        }
+    }
+    return out;
+}
 
 void Masterserver_SetGame(const char *game)
 {
@@ -781,6 +1320,7 @@ static int ms_build_advertise(uint8_t *out, int cap, const char *name, int32_t g
     ms_putstr(out, &op, cap, name ? name : "server");
     ms_putstr(out, &op, cap, map ? map : "");
     ms_putstr(out, &op, cap, g_msGame);   // an older lobby does not read this far
+    ms_putstr16(out, &op, cap, g_advInfo);  // nor this far: what the match says about itself
     return op;
 }
 
@@ -922,30 +1462,66 @@ static int32_t ms_query_list(const char *masterAddr, const char *game, struct ms
         return -1;
     ms_setnonblock(s);
 
-    uint8_t req[40];
-    Bmemcpy(req, MS_MAGIC, 4);
-    req[4] = MS_LIST_REQ2;
-    int reqLen = 5;
-    ms_putstr(req, &reqLen, sizeof(req), game ? game : "");
-    sendto(s, (char *)req, reqLen, 0, (struct sockaddr *)&dst, ms_sslen(&dst));
+    // Three ways of asking, newest first. A lobby answers the ones it knows:
+    //   3  the list in pages, each match with its info
+    //   2  the list of one game, each match with its game
+    //   1  the list of every game, nothing said about which
+    // The older ways are asked after a short silence each, and the first kind
+    // of answer to arrive is the one that is read.
+    auto const ask = [&](int way, int first)
+    {
+        uint8_t req[48];
+        Bmemcpy(req, MS_MAGIC, 4);
+        int len = 5;
+        if (way == 3)
+        {
+            req[4] = MS_LIST_REQ3;
+            ms_putstr(req, &len, sizeof(req) - 2, game ? game : "");
+            req[len++] = (uint8_t)(first & 0xff);
+            req[len++] = (uint8_t)(first >> 8);
+        }
+        else if (way == 2)
+        {
+            req[4] = MS_LIST_REQ2;
+            ms_putstr(req, &len, sizeof(req), game ? game : "");
+        }
+        else req[4] = MS_LIST_REQ;
+        sendto(s, (char *)req, len, 0, (struct sockaddr *)&dst, ms_sslen(&dst));
+    };
 
-    int32_t got = 0, askedOldWay = 0;
-    int32_t const oldWayAfterMs = (timeoutMs / 2 < 600) ? timeoutMs / 2 : 600;
-    uint32_t start = ms_nowms();
+    int32_t const step = (timeoutMs / 4 < 400) ? timeoutMs / 4 : 400;
+    int32_t got = 0, asked = 3, pagesAsked = 0, total = -1, answered = 0;
+    uint32_t const start = ms_nowms();
+    uint32_t lastHeard = start;
+
+    ask(3, 0);
+
     while ((int32_t)(ms_nowms() - start) < timeoutMs && got < maxout)
     {
-        if (!askedOldWay && (int32_t)(ms_nowms() - start) >= oldWayAfterMs)
+        uint32_t const now = ms_nowms();
+
+        if (total < 0)
         {
-            req[4] = MS_LIST_REQ;
-            sendto(s, (char *)req, 5, 0, (struct sockaddr *)&dst, ms_sslen(&dst));
-            askedOldWay = 1;
+            // No answer yet: ask the older ways too.
+            if (asked == 3 && (int32_t)(now - start) >= step) { ask(2, 0); asked = 2; }
+            else if (asked == 2 && (int32_t)(now - start) >= 2 * step) { ask(1, 0); asked = 1; }
+        }
+        else if (got >= total)
+            break;
+        else if ((int32_t)(now - lastHeard) >= 250)
+        {
+            // Told of more matches than have arrived: the next page, or the same again.
+            if (++pagesAsked > 12) break;
+            ask(3, got);
+            lastHeard = now;
         }
 
         uint8_t buf[MS_PKT];
         struct sockaddr_storage from;
         socklen_t fl = sizeof(from);
         int n = (int)recvfrom(s, (char *)buf, sizeof(buf), 0, (struct sockaddr *)&from, &fl);
-        if (n < 6 || Bmemcmp(buf, MS_MAGIC, 4) || (buf[4] != MS_LIST_RESP && buf[4] != MS_LIST_RESP2))
+        if (n < 6 || Bmemcmp(buf, MS_MAGIC, 4) ||
+            (buf[4] != MS_LIST_RESP && buf[4] != MS_LIST_RESP2 && buf[4] != MS_LIST_RESP3))
         {
 #ifdef _WIN32
             Sleep(5);
@@ -955,6 +1531,39 @@ static int32_t ms_query_list(const char *masterAddr, const char *game, struct ms
 #endif
             continue;
         }
+
+        if (buf[4] == MS_LIST_RESP3)
+        {
+            if (n < 10) continue;
+            int const pktTotal = buf[5] | (buf[6] << 8), first = buf[7] | (buf[8] << 8), count = buf[9];
+            total = pktTotal;
+            answered = 1;
+            lastHeard = ms_nowms();
+            if (first != got)
+                continue;   // not the next ones in order; they are asked for again
+            int pos = 10;
+            for (int i = 0; i < count && got < maxout; i++)
+            {
+                struct msserver_t e;
+                Bmemset(&e, 0, sizeof(e));
+                if (!ms_getstr(buf, n, &pos, e.addr, sizeof(e.addr))) break;
+                if (!ms_getstr(buf, n, &pos, e.addr6, sizeof(e.addr6))) break;
+                if (pos + 2 > n) break;
+                e.players = buf[pos++];
+                e.maxplayers = buf[pos++];
+                if (!ms_getstr(buf, n, &pos, e.name, sizeof(e.name))) break;
+                if (!ms_getstr(buf, n, &pos, e.map, sizeof(e.map))) break;
+                if (!ms_getstr(buf, n, &pos, e.game, sizeof(e.game))) break;
+                if (!ms_getstr16(buf, n, &pos, e.info, sizeof(e.info))) break;
+                ms_clean(e.name); ms_clean(e.map); ms_clean(e.game); ms_clean_info(e.info);
+                out[got++] = e;
+            }
+            continue;
+        }
+
+        if (total >= 0)
+            continue;   // the newest way has answered; an older answer that follows is not needed
+
         int const withGame = (buf[4] == MS_LIST_RESP2);
         int count = buf[5];
         int pos = 6;
@@ -969,6 +1578,7 @@ static int32_t ms_query_list(const char *masterAddr, const char *game, struct ms
             if (!ms_getstr(buf, n, &pos, name, sizeof(name))) break;
             if (!ms_getstr(buf, n, &pos, map, sizeof(map))) break;
             if (withGame && !ms_getstr(buf, n, &pos, entryGame, sizeof(entryGame))) break;
+            Bmemset(&out[got], 0, sizeof(out[got]));
             Bstrncpyz(out[got].addr, a4, sizeof(out[got].addr));
             Bstrncpyz(out[got].addr6, a6, sizeof(out[got].addr6));
             Bstrncpyz(out[got].name, name, sizeof(out[got].name));
@@ -978,11 +1588,12 @@ static int32_t ms_query_list(const char *masterAddr, const char *game, struct ms
             out[got].maxplayers = maxp;
             got++;
         }
-        break;   // one response packet is enough for now
+        answered = 1;
+        break;   // the older answers are a single packet
     }
 
     ms_close(s);
-    return got;
+    return answered ? got : -1;
 }
 
 int32_t Masterserver_QueryList(const char *masterAddr, struct msserver_t *out, int32_t maxout, int32_t timeoutMs)
@@ -999,6 +1610,73 @@ int32_t Masterserver_QueryListAll(const char *masterAddr, struct msserver_t *out
 // client side: the list, without blocking the caller
 // ---------------------------------------------------------------------------
 
+#ifdef __EMSCRIPTEN__
+// The web build. A page has no UDP and no threads: the page's own code asks
+// the lobby over HTTP (platform/web/webnet-lib.js) and hands the list over as
+// text, one match per line.
+extern "C" void nnb_lobby_list_begin(const char *lobby, const char *game);
+extern "C" int  nnb_lobby_list_poll(char *out, int capacity);
+
+void Masterserver_QueryListBegin(const char *masterAddr)
+{
+    nnb_lobby_list_begin(masterAddr ? masterAddr : "", g_msGame);
+}
+
+int32_t Masterserver_QueryListPoll(struct msserver_t *out, int32_t maxout, int32_t *count)
+{
+    static char text[96 * 1024];
+    int const state = nnb_lobby_list_poll(text, sizeof(text));
+    if (state == 0)
+        return 0;
+    if (state < 0)
+    {
+        *count = -1;
+        return 1;
+    }
+
+    int32_t got = 0;
+    for (char *line = text; *line && got < maxout; )
+    {
+        char *end = Bstrchr(line, '\n');
+        if (end) *end = 0;
+
+        // address, IPv6 address, players, places, name, map, game, info
+        char *field[8] = {};
+        int fields = 0;
+        for (char *f = line; fields < 8; )
+        {
+            field[fields++] = f;
+            char *tab = Bstrchr(f, '\t');
+            if (!tab) break;
+            *tab = 0;
+            f = tab + 1;
+        }
+
+        if (fields == 8)
+        {
+            struct msserver_t *e = &out[got++];
+            Bmemset(e, 0, sizeof(*e));
+            Bstrncpyz(e->addr, field[0], sizeof(e->addr));
+            Bstrncpyz(e->addr6, field[1], sizeof(e->addr6));
+            e->players = Batoi(field[2]);
+            e->maxplayers = Batoi(field[3]);
+            Bstrncpyz(e->name, field[4], sizeof(e->name));
+            Bstrncpyz(e->map, field[5], sizeof(e->map));
+            Bstrncpyz(e->game, field[6], sizeof(e->game));
+            Bstrncpyz(e->info, field[7], sizeof(e->info));
+            for (char *c = e->info; *c; c++)
+                if (*c == '\x1f') *c = '\n';
+            ms_clean(e->name); ms_clean(e->map); ms_clean(e->game); ms_clean_info(e->info);
+        }
+
+        if (!end) break;
+        line = end + 1;
+    }
+
+    *count = got;
+    return 1;
+}
+#else
 static std::mutex s_queryMutex;
 static int32_t s_queryGen = 0;    // identifies the newest query
 static int32_t s_queryDone = 0;   // the newest query has its answer
@@ -1041,6 +1719,7 @@ int32_t Masterserver_QueryListPoll(struct msserver_t *out, int32_t maxout, int32
     *count = n;
     return 1;
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // client side: reach a listed server over IPv4 and IPv6 at once

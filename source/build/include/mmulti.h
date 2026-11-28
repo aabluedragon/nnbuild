@@ -26,6 +26,7 @@ void mmulti_allowlatejoin(int minplayers);
 // A host takes players who join from a web browser (webnet.h) unless this is
 // called with 0 before the match is set up. Builds without that support ignore it.
 void mmulti_allowwebplayers(int allow);
+int mmulti_webplayersallowed(void);   // whether this program, as a host, takes them
 int mmulti_slotconnected(int slot);
 void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), int (*reconnectnotify)(int slot));
 int mmulti_getslotip(int slot);

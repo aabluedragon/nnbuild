@@ -379,6 +379,15 @@ void mmulti_allowwebplayers(int allow)
     webplayersallowed = allow;
 }
 
+int mmulti_webplayersallowed(void)
+{
+#if defined USE_WEBNET && !defined __EMSCRIPTEN__
+    return webplayersallowed;
+#else
+    return 0;
+#endif
+}
+
 static int netsendto_udp(const struct sockaddr_in6 *dst, const char *buf, int len);
 
 // Sends a game datagram to a player. A player in a web browser is reached

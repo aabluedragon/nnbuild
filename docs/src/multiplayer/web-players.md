@@ -14,10 +14,15 @@ host has to provide, and the limits.
 ## Joining from the browser
 
 1. Open the page of the web build and let it load your game data.
-2. In the game's menu choose **MULTIPLAYER**, then **JOIN BY ADDRESS**.
-3. Type the host's address, for example `203.0.113.10`, and press
-   <kbd>Enter</kbd>. Add the port when the host does not use 23513:
-   `203.0.113.10:1337`.
+2. In the game's menu choose **MULTIPLAYER**.
+3. Choose **JOIN GAME** for the list of matches on the lobby server, move to
+   one and press <kbd>Enter</kbd>. The list works as in the desktop build
+   ([Join from the menu](playing-online.md#join-from-the-menu)); the page gets
+   it from the lobby over the web
+   ([The list for web pages](lobby-server.md#the-list-for-web-pages)).
+4. Or choose **JOIN BY ADDRESS** and type the host's address, for example
+   `203.0.113.10`, and press <kbd>Enter</kbd>. Add the port when the host does
+   not use 23513: `203.0.113.10:1337`.
 
 The page loads again and joins. If it cannot connect within about 16 seconds
 it returns to the menu and says so.
@@ -40,8 +45,10 @@ the desktop build takes ([Playing online](playing-online.md#join-from-the-menu))
 **PLAYER SETUP** in the same menu sets your name and colour, as in the desktop
 build.
 
-The web build can only join. It cannot host a match, and it has no list of
-servers: get the address from the host.
+The web build can only join; it cannot host a match. A match from the list
+can be joined when its host's game port can be reached directly (see below):
+the list also shows matches that a desktop build would reach by hole
+punching, and those do not connect from a browser.
 
 ## What the host needs
 
@@ -102,7 +109,7 @@ address.
 | Limit | Why |
 | --- | --- |
 | The web build cannot host | A browser cannot listen for connections. |
-| No server list in the web build | The lobby is asked over UDP. |
+| The list needs a lobby that answers web pages | The lobby is asked over HTTP ([The list for web pages](lobby-server.md#the-list-for-web-pages)). The public lobby does; a lobby before release 1.0.4, or one without a web server in front, gives a page on `https` no list. |
 | A host **name** works only over WebTransport | WebRTC is told where to connect by number, and a page cannot look a name up itself. On a page without WebTransport the game says "This page needs the server's IP address." |
 | WebTransport needs a page served over `https` (or from `localhost`) | Browsers only offer it there. From a plain `http` page the web build uses WebRTC. |
 | WebRTC cannot reach a host at `127.0.0.1` | The browser sends from its network address and the answers do not match. For a host on the same computer use WebTransport, or the computer's network address. |

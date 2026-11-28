@@ -64,13 +64,24 @@ The address is saved with your other settings. More about lobbies is on the
 1. Choose **MULTIPLAYER** in the main menu. The **NETWORK GAME** screen opens
    with **PLAYER SETUP**, **JOIN GAME** and **HOST GAME**.
 2. Choose **JOIN GAME**. NNBuild asks the lobby server for its list and shows
-   up to 12 matches. The bottom of the screen shows which lobby was asked, as
+   up to 10 matches. The bottom of the screen shows which lobby was asked, as
    `Masterserver:` followed by its address.
 3. Move to a match and press Enter.
 
 Each row shows the server's name, the player and slot numbers the server
-reported, the map and the address. A row that ends in `+v6` also has an IPv6
-address. A row that ends in `v6` has only an IPv6 address.
+reported, the map and the kind of match. Under the list, the match the cursor
+is on is described in full:
+
+| Line | Example |
+| --- | --- |
+| The game data and the program hosting it | `Duke Nukem 3D Shareware 1.3D - nnbuild 1.0.3` |
+| The kind of match and its monsters | `Dukematch - monsters: Come Get Some`, or `no monsters` |
+| The map: one of the game's levels, or a map file | `E1L2 Red Light District`, `MYMAP.MAP (user map)` |
+| The mods in use, if any | `Mods: mymod.grp; extra.zip` |
+| The address | `203.0.113.10:23513`; `+v6` after it means the match also has an IPv6 address, `v6` that it has only one |
+
+A match hosted by a release before 1.0.4, or listed by a lobby that old, shows
+only its name, players, map and address.
 
 The list is fetched in the background. While NNBuild waits for the lobby, the
 screen shows `Asking the masterserver...` and the menu keeps working.

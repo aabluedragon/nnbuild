@@ -603,6 +603,24 @@ bool G_HaveCommandGroups(void)
     return CommandGrps != nullptr;
 }
 
+// The names of those group files, without their folders, separated by ';':
+// the mods a match is started with, as the lobby's list shows them.
+void G_CommandGroupNames(char *out, size_t size)
+{
+    size_t used = 0;
+    if (size) out[0] = 0;
+
+    for (auto group = CommandGrps; group; group = group->next)
+    {
+        const char *slash = Bstrrchr(group->str, '/'), *back = Bstrrchr(group->str, '\\');
+        const char *base = max(slash, back);
+        base = base ? base + 1 : group->str;
+        if (!base[0] || used + Bstrlen(base) + 2 >= size)
+            continue;
+        used += Bsnprintf(out + used, size - used, "%s%s", used ? ";" : "", base);
+    }
+}
+
 //////////
 
 #ifdef FORMAT_UPGRADE_ELIGIBLE

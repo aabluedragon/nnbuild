@@ -166,4 +166,58 @@ addToLibrary({
   nnb_webnet_close__deps: ['$NNBNet'],
   nnb_webnet_close__sig: 'v',
   nnb_webnet_close: () => NNBNet.close(),
+
+  // The lobby's list of matches, for the game's JOIN GAME screen. A native
+  // build asks the lobby by UDP; a page asks it for the same list over HTTP
+  // (the lobby's /list.json, source/nnbuild/src/masterserver.cpp). A page
+  // served over https may only ask over https, where a public lobby sits
+  // behind a web server on the usual port; a page served over http (a test on
+  // one's own computer) asks the lobby's own port.
+  $NNBLobby: { asked: 0, done: 0, text: '' },
+
+  nnb_lobby_list_begin__deps: ['$NNBLobby', '$UTF8ToString'],
+  nnb_lobby_list_begin__sig: 'vpp',
+  nnb_lobby_list_begin: (lobbyPtr, gamePtr) => {
+    const lobby = UTF8ToString(lobbyPtr), game = UTF8ToString(gamePtr);
+    const asked = ++NNBLobby.asked;
+    NNBLobby.done = 0;
+    NNBLobby.text = '';
+
+    const parts = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(lobby) || [null, lobby, ''];
+    const url = (location.protocol === 'https:' ? 'https://' + parts[1] : 'http://' + parts[1] + ':' + (parts[2] || 23519))
+              + '/list.json' + (game ? '?game=' + encodeURIComponent(game) : '');
+
+    const fail = why => {
+      if (asked !== NNBLobby.asked || NNBLobby.done) return;
+      NNBLobby.done = -1;
+      console.warn('The lobby at ' + url + ' gave no list: ' + why);
+    };
+    const timer = setTimeout(() => fail('no answer'), 6000);
+
+    // One line per match, its fields separated by tabs; the last field is the
+    // match's info as key=value pairs separated by the character 31.
+    const clean = value => String(value == null ? '' : value).replace(/[^\x20-\x7e]/g, '?');
+    fetch(url, { cache: 'no-store' })
+      .then(answer => answer.ok ? answer.json() : Promise.reject(new Error('status ' + answer.status)))
+      .then(list => {
+        clearTimeout(timer);
+        if (asked !== NNBLobby.asked || NNBLobby.done) return;
+        NNBLobby.text = (list.servers || []).map(s => [
+          clean(s.address), clean(s.address6), s.players | 0, s.maxplayers | 0, clean(s.name), clean(s.map), clean(s.game),
+          Object.keys(s.info || {}).map(key => clean(key) + '=' + clean(s.info[key])).join('\x1f'),
+        ].join('\t')).join('\n');
+        NNBLobby.done = 1;
+      })
+      .catch(err => { clearTimeout(timer); fail(err && err.message ? err.message : err); });
+  },
+
+  // 0: no answer yet. 1: the list is in the buffer (possibly empty). -1: the lobby could not be asked.
+  nnb_lobby_list_poll__deps: ['$NNBLobby', '$stringToUTF8'],
+  nnb_lobby_list_poll__sig: 'ipi',
+  nnb_lobby_list_poll: (outPtr, capacity) => {
+    if (!NNBLobby.done) return 0;
+    if (NNBLobby.done < 0) return -1;
+    stringToUTF8(NNBLobby.text, outPtr, capacity);
+    return 1;
+  },
 });
