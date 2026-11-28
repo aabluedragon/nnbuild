@@ -36,6 +36,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "netshared.h"   // NNBuild: shared masterserver-client + file-transfer glue
 #include "pal.h"
 #include "demo.h"
+#include "latejoin.h"
 
 #include "weapon.h"
 #include "text.h"
@@ -71,7 +72,11 @@ SYNC BUG NOTES:
 
 //#undef MAXSYNCBYTES
 //#define MAXSYNCBYTES 16
-static uint8_t tempbuf[576], packbuf[576];
+// The largest packet is a piece of a file or of the match sent to a joining
+// player: 1024 bytes and a few of header (netshared.h, latejoin.cpp).  These
+// were 576 bytes, which a file piece ran over by 455.
+#define NET_PACKBUF_SIZE 2048
+static uint8_t tempbuf[NET_PACKBUF_SIZE], packbuf[NET_PACKBUF_SIZE];
 int PlayClock;
 extern SWBOOL PauseKeySet;
 
@@ -126,6 +131,7 @@ uint8_t syncstat[MAXSYNCBYTES];
 //int syncvalhead[MAX_SW_PLAYERS];
 int syncvaltail, syncvaltottail;
 void GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnectindex);
+void AddSyncInfoToPacket(int *j);
 
 // when you set totalclock to 0 also set this one
 int ototalclock;
@@ -232,7 +238,8 @@ int netgetpacket(int *ind, uint8_t* buf)
     int len;
     PACKET_PROXYp prx;
 
-    len = getpacket(ind, buf);
+    // (buf is packbuf: never take more than it holds.)
+    len = mmulti_getpacket_sized(ind, buf, NET_PACKBUF_SIZE);
     if ((unsigned)len < sizeof(PACKET_PROXY) || buf[0] != PACKET_TYPE_PROXY)
     {
 #ifdef NET_DEBUG_MSGS
@@ -648,7 +655,13 @@ waitforeverybody(void)
     if (!CommEnabled)
         return;
 
+    // A player entering a match that is already running takes no part in the
+    // others' barriers until the host has put it into the match.
+    if (SW_NetIsLateJoiner())
+        return;
+
     LOG_F(INFO, "waitforeverybody() #%d", Player[myconnectindex].playerreadyflag + 1);
+    uint32_t const waitStart = timerGetTicks();
 
     //tenDbLprintf(gTenLog, 3, "in w4e");
     //tenDbFlushLog(gTenLog);
@@ -691,6 +704,14 @@ waitforeverybody(void)
         handleevents();
         getpackets();
 
+        // The host said, while this player stood here, that its match is
+        // already running (see latejoin.cpp).
+        if (SW_NetIsLateJoiner())
+        {
+            Player[myconnectindex].playerreadyflag--;
+            return;
+        }
+
         if (quitevent || (wfe_ExitCallback && wfe_ExitCallback()))
         {
             // allow exit
@@ -722,6 +743,13 @@ waitforeverybody(void)
 
         for (i = connecthead; i >= 0; i = connectpoint2[i])
         {
+            // A match that takes players as it runs must not stand still for
+            // one who has gone: the host stops waiting for it here, and takes
+            // it out of the match at the next game tick.
+            if (i != myconnectindex && Player[i].playerreadyflag < Player[myconnectindex].playerreadyflag
+                && SW_NetBarrierGiveUp(i, waitStart))
+                Player[i].playerreadyflag = Player[myconnectindex].playerreadyflag;
+
             if (Player[i].playerreadyflag < Player[myconnectindex].playerreadyflag)
                 break;
             if ((!NetBroadcastMode) && (myconnectindex != connecthead)) { i = -1; break; } //slaves in M/S mode only wait for master
@@ -782,6 +810,13 @@ SWBOOL MyCommPlayerQuit(void)
             if (i == quit_player_index)
             {
                 PLAYERp qpp = Player + quit_player_index;
+                // Where the place may be taken again, do not leave a vehicle
+                // or a gun turret in the hands of someone who has gone.
+                if (SW_NetLateJoinEnabled() && qpp->sop_control && qpp->sop)
+                {
+                    void DoPlayerStopOperate(PLAYERp pp);
+                    DoPlayerStopOperate(qpp);
+                }
                 SET(qpp->SpriteP->cstat, CSTAT_SPRITE_INVISIBLE);
                 RESET(qpp->SpriteP->cstat, CSTAT_SPRITE_BLOCK|CSTAT_SPRITE_BLOCK_HITSCAN|CSTAT_SPRITE_BLOCK_MISSILE);
                 InitBloodSpray(qpp->PlayerSprite,TRUE,-2);
@@ -822,8 +857,13 @@ SWBOOL MyCommPlayerQuit(void)
             else
                 connectpoint2[prev_player] = connectpoint2[i];
 
-            numplayers--;
+            // In a match that takes players as it runs, numplayers is the
+            // number of places, taken or free: the place stays, for this
+            // player to come back to or for another.
+            if (!SW_NetLateJoinEnabled())
+                numplayers--;
             CommPlayers--;
+            SW_NetPlayerLeft(i);
         }
     }
 
@@ -871,8 +911,10 @@ SWBOOL MenuCommPlayerQuit(short quit_player)
         else
             connectpoint2[prev_player] = connectpoint2[i];
 
-        numplayers--;
+        if (!SW_NetLateJoinEnabled())
+            numplayers--;
         CommPlayers--;
+        SW_NetPlayerLeft(i);
     }
 
     return FALSE;
@@ -932,6 +974,142 @@ InitNetVars(void)
     }
 
     otherminlag = mymaxlag = 0;
+
+    memset(&AveragePacket, 0, sizeof(AveragePacket));
+    Net_StreamReset();
+    SW_NetInputEpochStarted();
+}
+
+// ---------------------------------------------------------------------------
+// Whose input a host's packet holds (master/slave mode).
+//
+// A host's packet for a tick holds the input of every player, one after the
+// other, with nothing to say whose is whose: both ends have to know the list.
+// That list was the list of players in the game, which changes when a tick
+// with a "quit" in it is run -- at a different moment on every computer.  A
+// player who got the packet for the tick after a quit before running the quit
+// tick itself read it with the old list, one input too many, and the rest of
+// the packet as nonsense.  It took three players and two packets arriving
+// together, so it was rare.
+//
+// The list is now kept apart from the game's: s_stream holds the players
+// whose input is in the next packet.  A player leaves it when the packet with
+// its "quit" is written (host) or read (the others), which is the same point
+// in the stream of packets for everybody, whatever tick each one is running.
+// ---------------------------------------------------------------------------
+static uint32_t s_stream;
+
+void Net_StreamReset(void)
+{
+    short pnum;
+    s_stream = 0;
+    TRAVERSE_CONNECT(pnum)
+        s_stream |= 1u << pnum;
+}
+
+int Net_InStream(int pnum)
+{
+    return (s_stream >> pnum) & 1;
+}
+
+#define TRAVERSE_STREAM(i) for (i = 0; i < MAX_SW_PLAYERS_REG; i++) if (Net_InStream(i))
+
+// Host: write and send the packet of every tick for which all the input is
+// here.  The first part of this was the end of UpdateInputs().
+void Net_MasterSendInputs(void)
+{
+    int i, j;
+    PLAYERp pp;
+
+    if (!CommEnabled || NetBroadcastMode || myconnectindex != connecthead)
+        return;
+
+    while (1)
+    {
+        TRAVERSE_STREAM(i)
+        {
+            // A player the host has given up on (latejoin.cpp) gets a "quit"
+            // written for it, in place of the input that does not come.
+            // (Never for a tick this computer has run already: it ran it
+            // with the input that was there.)
+            if (i != myconnectindex && SW_NetSlotDead(i) && movefifosendplc >= movefifoplc)
+            {
+                for (j = 0; j < MovesPerPacket; j++)
+                {
+                    SW_PACKET *const in = &Player[i].inputfifo[(movefifosendplc + j) & (MOVEFIFOSIZ - 1)];
+                    if (Player[i].movefifoend <= movefifosendplc + j)
+                        memset(in, 0, sizeof(*in));
+                    SET(in->bits, BIT(SK_QUIT_GAME));
+                }
+                if (Player[i].movefifoend < movefifosendplc + MovesPerPacket)
+                    Player[i].movefifoend = movefifosendplc + MovesPerPacket;
+            }
+
+            if (/* (!playerquitflag[i]) && */ (Player[i].movefifoend <= movefifosendplc))
+                return;
+        }
+
+        packbuf[0] = PACKET_TYPE_MASTER_TO_SLAVE;
+        j = 1;
+
+        // Fix timers and buffer/jitter value
+        if ((movefifosendplc & (TIMERUPDATESIZ - 1)) == 0)
+        {
+            TRAVERSE_STREAM(i)
+            {
+                if (i == connecthead) continue;
+                /* if (!playerquitflag[i]) */
+                packbuf[j++] = min(max(Player[i].myminlag, -128), 127);
+            }
+
+            for (i = connecthead; i >= 0; i = connectpoint2[i])
+                Player[i].myminlag = 0x7fffffff;
+        }
+
+        TRAVERSE_STREAM(i)
+        {
+            /* if (playerquitflag[i]) continue; */
+            pp = Player + i;
+
+#if !BIT_CODEC
+            memcpy(&packbuf[j], &pp->inputfifo[movefifosendplc & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
+            j += sizeof(SW_PACKET);
+#else
+            j += EncodeBits(&pp->inputfifo[(movefifosendplc) & (MOVEFIFOSIZ - 1)],
+                            &pp->inputfifo[(movefifosendplc - 1) & (MOVEFIFOSIZ - 1)],
+                            &packbuf[j]);
+#endif
+            //pp->movefifoend++;
+        }
+
+#if SYNC_TEST
+        AddSyncInfoToPacket(&j);
+#endif
+
+        TRAVERSE_STREAM(i)
+        /* if (!playerquitflag[i])*/
+        {
+            if (i == connecthead) continue;
+            netsendpacket(i, packbuf, j);
+            /*
+            pp = Player + i;
+            if (TEST(pp->inputfifo[movefifosendplc & (MOVEFIFOSIZ - 1)].bits,QUITBIT)
+               playerquitflag[i] = 1;
+            */
+        }
+        // Master player should quit only after notifying all peers
+        if (TEST(Player[myconnectindex].inputfifo[movefifosendplc & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)))
+            QuitFlag = TRUE;
+
+        // Whoever quits in this tick is not in the packets after it.
+        TRAVERSE_STREAM(i)
+        {
+            if (i != connecthead && TEST(Player[i].inputfifo[movefifosendplc & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)))
+                s_stream &= ~(1u << i);
+        }
+
+        movefifosendplc += MovesPerPacket;
+    }
 }
 
 void
@@ -991,6 +1169,11 @@ UpdateInputs(void)
 
     getpackets();
 
+    // The host has stopped the match to take a player in (latejoin.cpp): the
+    // input already sent is the last of this stretch.  This has to be asked
+    // here, after getpackets(), which is where the host's word arrives.
+    if (SW_NetFrozen())
+        return;
 
 // TENSW: this way we are guaranteed that the most advanced player is no more
 // than 200 frames ahead of the most laggy. We're more healthy if the queue
@@ -1218,81 +1401,8 @@ UpdateInputs(void)
         return;
     }
 
-    // This allows packet-resends
-    //for (i = connecthead; i >= 0; i = connectpoint2[i])
-    //    {
-    //    if ( /* (!playerquitflag[i]) && */ (Player[i].movefifoend <= movefifosendplc))
-    //        {
-    //        packbuf[0] = 127;
-    //        for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
-    //            {
-    //             /* if (!playerquitflag[i]) */ sendpacket(i, packbuf, 1);
-    //            }
-    //        return;
-    //        }
-    //    }
-
     // I am MASTER...
-    while (1)
-    {
-        for (i = connecthead; i >= 0; i = connectpoint2[i])
-        {
-            if (/* (!playerquitflag[i]) && */ (Player[i].movefifoend <= movefifosendplc))
-                return;
-        }
-
-        packbuf[0] = PACKET_TYPE_MASTER_TO_SLAVE;
-        j = 1;
-
-        // Fix timers and buffer/jitter value
-        if ((movefifosendplc & (TIMERUPDATESIZ - 1)) == 0)
-        {
-            for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
-            {
-                /* if (!playerquitflag[i]) */
-                packbuf[j++] = min(max(Player[i].myminlag, -128), 127);
-            }
-
-            for (i = connecthead; i >= 0; i = connectpoint2[i])
-                Player[i].myminlag = 0x7fffffff;
-        }
-
-        for (i = connecthead; i >= 0; i = connectpoint2[i])
-        {
-            /* if (playerquitflag[i]) continue; */
-            pp = Player + i;
-
-#if !BIT_CODEC
-            memcpy(&packbuf[j], &pp->inputfifo[movefifosendplc & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
-            j += sizeof(SW_PACKET);
-#else
-            j += EncodeBits(&pp->inputfifo[(movefifosendplc) & (MOVEFIFOSIZ - 1)],
-                            &pp->inputfifo[(movefifosendplc - 1) & (MOVEFIFOSIZ - 1)],
-                            &packbuf[j]);
-#endif
-            //pp->movefifoend++;
-        }
-
-#if SYNC_TEST
-        AddSyncInfoToPacket(&j);
-#endif
-
-        for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
-        /* if (!playerquitflag[i])*/
-        {
-            netsendpacket(i, packbuf, j);
-            /*
-            pp = Player + i;
-            if (TEST(pp->inputfifo[movefifosendplc & (MOVEFIFOSIZ - 1)].bits,QUITBIT)
-               playerquitflag[i] = 1;
-            */
-        }
-        // Master player should quit only after notifying all peers
-        if (TEST(Player[myconnectindex].inputfifo[movefifosendplc & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)))
-            QuitFlag = TRUE;
-
-        movefifosendplc += MovesPerPacket;
-    }
+    Net_MasterSendInputs();
 }
 
 void
@@ -1557,6 +1667,9 @@ static void Net_SendCbSW(void *ctx, const void *buf, int len)
     for (int i = 0; i < numplayers; i++)
         if (i != myconnectindex && (slot < 0 ? mmulti_slotconnected(i) : (i == slot && mmulti_slotconnected(i))))
             mmulti_sendpacket(i, (unsigned char *)buf, len);
+    // A file of more than half a megabyte is more pieces than the transport
+    // holds for one player; wait for some to arrive before adding more.
+    SW_NetDrainWindow();
 }
 void Net_SendFile(int slot, const char *name, int fileIndex, int fileTotal)
 {
@@ -1746,13 +1859,19 @@ getpackets(void)
             break;
 
         case PACKET_TYPE_MASTER_TO_SLAVE:
+        {
             // Here slave is receiving
             j = 1;
 
-            if ((Player[otherconnectindex].movefifoend & (TIMERUPDATESIZ - 1)) == 0)
+            // The tick this packet is for.  Every other player's input comes
+            // from these packets alone, so the host's count is the tick.
+            unsigned int const tick = Player[connecthead].movefifoend;
+
+            if ((tick & (TIMERUPDATESIZ - 1)) == 0)
             {
-                for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
+                TRAVERSE_STREAM(i)
                 {
+                    if (i == connecthead) continue;
                     // if (playerquitflag[i]) continue;
                     if (i == myconnectindex)
                         otherminlag = (int)((signed char) packbuf[j]);
@@ -1760,7 +1879,9 @@ getpackets(void)
                 }
             }
 
-            for (i = connecthead; i >= 0; i = connectpoint2[i])
+            uint32_t quitters = 0;
+
+            TRAVERSE_STREAM(i)
             {
                 /* if (playerquitflag[i]) continue;) */
                 pp = Player + i;
@@ -1772,21 +1893,30 @@ getpackets(void)
 #else
                 if (i == myconnectindex)
                 {
+                    // The host's copy of this player's own input for the tick.
+                    // It is the input this player sent, unless the host gave
+                    // up waiting and wrote a "quit" in its place.
                     j += DecodeBits(&tempinput,
-                                    &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
+                                    &pp->inputfifo[(tick - 1) & (MOVEFIFOSIZ - 1)],
                                     &packbuf[j]);
+                    if (TEST(tempinput.bits, BIT(SK_QUIT_GAME))
+                        && !TEST(pp->inputfifo[tick & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)))
+                        SW_NetDroppedByHost();
                 }
                 else
                 {
                     j += DecodeBits(&pp->inputfifo[(pp->movefifoend) & (MOVEFIFOSIZ - 1)],
                                     &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
                                     &packbuf[j]);
+                    if (TEST(pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)) && i != connecthead)
+                        quitters |= 1u << i;
                     pp->movefifoend++;
                 }
 #endif
             }
 
-            while (j != packbufleng)
+            // (This was "j != packbufleng": a packet read wrongly never ended it.)
+            while (j + NumSyncBytes <= packbufleng)
             {
                 for (i = connecthead; i >= 0; i = connectpoint2[i])
                 {
@@ -1808,7 +1938,7 @@ getpackets(void)
             GetSyncInfoFromPacket(packbuf, packbufleng, &j, otherconnectindex);
 #endif
 
-            for (i=connecthead; i>=0; i=connectpoint2[i])
+            TRAVERSE_STREAM(i)
                 if (i != myconnectindex)
                     for (j=1; j<MovesPerPacket; j++)
                     {
@@ -1822,7 +1952,11 @@ getpackets(void)
                         pp->movefifoend++;
                     }
 
+            // Whoever quits in this tick is not in the packets after it.
+            s_stream &= ~quitters;
+
             break;
+        }
 
         case PACKET_TYPE_SLAVE_TO_MASTER:
             // Here master is receiving
@@ -1839,6 +1973,7 @@ getpackets(void)
 #endif
 
             Player[otherconnectindex].movefifoend++;
+            SW_NetHeardInput(otherconnectindex);
 
 #if SYNC_TEST
             GetSyncInfoFromPacket(packbuf, packbufleng, &j, otherconnectindex);
@@ -2037,6 +2172,13 @@ getpackets(void)
         case PACKET_TYPE_USER_MAP:      // which user map the match is on; only the host says
             if (otherconnectindex == connecthead && myconnectindex != connecthead)
                 Net_ReceiveUserMapName((const uint8_t *)packbuf, packbufleng);
+            break;
+
+        case PACKET_TYPE_LATEJOIN:      // entering a running match (latejoin.cpp)
+            // Like a "ready", some of these end a stretch of the match: what
+            // comes after them must wait until the game has acted on them.
+            if (SW_NetLateJoinPacket(otherconnectindex, (const uint8_t *)packbuf, packbufleng))
+                return;
             break;
 
         default:

@@ -64,6 +64,7 @@ Things required to make savegames work:
 #include "lists.h"
 #include "network.h"
 #include "netargs.h"   // NNBuild: unified multiplayer command-line flags
+#include "latejoin.h"  // NNBuild: joining a match that is already running
 #include "nnbjs.h"
 #include "pal.h"
 #include "fx_man.h"
@@ -19298,9 +19299,13 @@ void MultiSharewareCheck(void)
 }
 
 
+// Set when -autonet gave the rules of the match.  --startnow starts a match
+// the same way without it, on the rules saved from the last network game.
+static SWBOOL AutoNetHasRules = FALSE;
+
 void InitAutoNet(void)
 {
-    if (!AutoNet)
+    if (!AutoNet || !AutoNetHasRules)
         return;
 
     gs.NetGameType      = Auto.Rules;
@@ -19416,6 +19421,9 @@ InitGame(int32_t argc, char const * const * argv)
     else if (initmultiplayersparms(argc - firstnet, &argv[firstnet]))
     {
         NetBroadcastMode = (networkmode == MMULTI_MODE_P2P);
+        // --latejoin / --startnow: a host does not wait for every place to be
+        // taken (latejoin.cpp).
+        SW_NetBeforeConnect();
         LOG_F(INFO, "Waiting for players...");
         while (initmultiplayerscycle())
         {
@@ -19430,12 +19438,39 @@ InitGame(int32_t argc, char const * const * argv)
         }
     }
 
+    // The game has room for this many players and no more; mmulti takes up to
+    // sixteen places.
+    if (numplayers > MAX_SW_PLAYERS_REG)
+    {
+        LOG_F(ERROR, "A Shadow Warrior match has at most %d places; %d were asked for", MAX_SW_PLAYERS_REG, numplayers);
+        wm_msgbox(apptitle, "A Shadow Warrior match has at most %d players.", MAX_SW_PLAYERS_REG);
+        uninitmultiplayers();
+        exit(0);
+    }
+
+    if (numplayers > 1)
+        CommPlayers = numplayers;
+
+    // A host whose match can be joined while it runs: the players are those
+    // who are here, not every place (latejoin.cpp).
+    SW_NetAfterConnect();
+
     // Host streams any joiner-needed files (extra GRPs from -netfile + the
     // usermap) now that everyone is connected but before the level loads, so a
     // client that lacks a mod downloads+mounts it first. mmulti is reliable, so
     // the bytes land before the shared level load reads them.
     if (numplayers > 1 && myconnectindex == connecthead)
-        Net_SendGameFiles(-1);
+    {
+        if (SW_NetLateJoinEnabled())
+        {
+            // (Somebody who has connected and is not one of the players yet
+            // gets them when it is taken in.)
+            for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
+                Net_SendGameFiles(i);
+        }
+        else
+            Net_SendGameFiles(-1);
+    }
 
     initsynccrc();
 
@@ -19449,8 +19484,8 @@ InitGame(int32_t argc, char const * const * argv)
 
     if (numplayers > 1)
     {
-        CommPlayers = numplayers;
-        OrigCommPlayers = CommPlayers;
+        // The table of kills at the end of a level has a row for every place.
+        OrigCommPlayers = numplayers;
         CommEnabled = TRUE;
         if (!BotMode)
             gNet.MultiGameType = MULTI_GAME_COMMBAT;
@@ -20531,6 +20566,18 @@ NewLevel(void)
 
         DSPRINTF(ds,"Calling InitLevel");
         MONO_PRINT(ds);
+        if (SW_NetIsLateJoiner())
+        {
+            // The host's match is already running.  Fetch it and step into it
+            // (latejoin.cpp); RunLevel() then goes straight to its loop.
+            if (!SW_NetLateJoinClient())
+            {
+                QuitFlag = TRUE;
+                InGame = FALSE;
+                return;
+            }
+        }
+        else
         InitLevel();
 
         DSPRINTF(ds,"Calling RunLevel");
@@ -20985,10 +21032,15 @@ MenuLevel(void)
         wfe_ExitCallback = &wfe_Esc;
         waitforeverybody();
         wfe_ExitCallback = 0;
+        // The host's match is already running: it has its rules, and the
+        // others are not waiting here (see NewLevel).
+        if (!SW_NetIsLateJoiner())
+        {
         FirstTimeIntoGame = TRUE;
         MNU_StartNetGame();
         FirstTimeIntoGame = FALSE;
         waitforeverybody();
+        }
         ExitLevel = FALSE;
         FinishedLevel = FALSE;
         BorderAdjust = TRUE;
@@ -21041,6 +21093,18 @@ MenuLevel(void)
     wfe_ExitCallback = &wfe_Esc;
     waitforeverybody();
     wfe_ExitCallback = 0;
+
+    // The host's match is already running: there is nothing to choose in the
+    // menus (see NewLevel).
+    if (SW_NetIsLateJoiner())
+    {
+        DemoPlaying = FALSE;
+        ExitLevel = FALSE;
+        FinishedLevel = FALSE;
+        UsingMenus = FALSE;
+        InMenuLevel = FALSE;
+        return;
+    }
 
     // don't allow BorderAdjusting in these menus
     BorderAdjust = FALSE;
@@ -21939,6 +22003,19 @@ void InitRunLevel(void)
     if (DemoEdit)
         return;
 
+    if (SW_NetEnteredLate())
+    {
+        // Entered a match that was already running: the level, the players and
+        // the clocks are the host's, and the others are in the game loop.
+        // What is left is this computer's own business.
+        LoadGameOutsideMoveLoop = FALSE;
+        SetCrosshair();
+        SetRedrawScreen(Player + myconnectindex);
+        DemoInitOnce = TRUE;
+        SW_NetLevelStarted();
+        return;
+    }
+
     if (LoadGameOutsideMoveLoop)
     {
         int SavePlayClock;
@@ -22007,6 +22084,8 @@ void InitRunLevel(void)
     FX_SetVolume(gs.SoundVolume); // Turn volume back up
     if (gs.Ambient)
         StartAmbientSound();
+
+    SW_NetLevelStarted();
 }
 
 void
@@ -22033,6 +22112,12 @@ RunLevel(void)
         //MONO_PRINT("Before MoveLoop");
         MoveLoop();
         //MONO_PRINT("After MoveLoop");
+
+        // Players who come while the match runs, and players who go
+        // (latejoin.cpp).
+        if (!QuitFlag && !ExitLevel)
+            SW_NetService();
+
         //MONO_PRINT("Before DrawScreen");
         drawscreen(Player + screenpeek);
         //MONO_PRINT("After DrawScreen");
@@ -22047,7 +22132,11 @@ RunLevel(void)
         }
 
         timerUpdateClock();
-        while (ready2send && (totalclock >= ototalclock + synctics))
+        // While the host has the match stopped for a newcomer, time passes
+        // and no input is taken for it.
+        if (SW_NetFrozen())
+            ototalclock = (int32_t) totalclock;
+        while (ready2send && !SW_NetFrozen() && (totalclock >= ototalclock + synctics))
             UpdateInputs();
     }
 
@@ -22241,10 +22330,11 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
     // NNBuild: shared multiplayer flags (advertise/lobbylist/netfile/headless/etc).
     // SW sets server mode via mmulti, so networkMode stays NULL here; -joinlobby (auto-join),
     // -punchto and -masteraddr are SW-specific and handled by their own branches below.
+    int netStartNow = 0;
     nnb_netarg_ctx const swNetArg = {
         NULL, 0, 0,
         &g_noSetup, &g_noLogo,
-        NULL, NULL, NULL, 0,
+        &netStartNow, NULL, NULL, 0,
         Net_SetAdvertise, Net_QueryLobby, NULL, Net_AddNetFile
     };
     for (i=1; i<argc; i++)
@@ -22299,6 +22389,14 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
         {
             Net_SetAutoJoin(argv[i+1]);     // SW-specific: query masterserver + auto-join (relaunch)
             i++;
+        }
+        else if (!Bstrcasecmp(o, "latejoin") || !Bstrcasecmp(o, "lj"))
+        {
+            SW_NetSetLateJoin(1);           // host: players may join while the match runs
+        }
+        else if (!Bstrcasecmp(o, "net"))
+        {
+            break;                          // what follows is mmulti's
         }
         else if (int const nc = NNB_NetArg(&swNetArg, o, (i+1 < argc) ? argv[i+1] : nullptr))
         {
@@ -22523,6 +22621,20 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
     }
 #endif
 
+    // --startnow: the host starts its match alone and at once, as -autonet
+    // does, and takes players as they come.
+    if (netStartNow)
+    {
+        SW_NetSetStartNow(1);
+        AutoNet = TRUE;
+    }
+
+    // The options shared by every game were acted on above.  Here they are
+    // only stepped over, value and all: this loop goes by the first letters of
+    // an option, so "--startnow" was read as "-s<skill>" and "--netfile" as
+    // "-net".
+    nnb_netarg_ctx const swNetArgSkip = { NULL, 0, 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL };
+
     for (cnt = 1; cnt < argc; cnt++)
     {
         char const *arg = argv[cnt];
@@ -22533,12 +22645,21 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
         CON_StoreArg(arg);
         while (*arg == '-') arg++;   // accept -foo and --foo
 
-        if (Bstrncasecmp(arg, "autonet",7) == 0)
+        if (Bstrcasecmp(arg, "latejoin") == 0 || Bstrcasecmp(arg, "lj") == 0)
+        {
+            // acted on above
+        }
+        else if (int const nc = NNB_NetArg(&swNetArgSkip, arg, (cnt+1 < argc) ? argv[cnt+1] : nullptr))
+        {
+            cnt += nc - 1;
+        }
+        else if (Bstrncasecmp(arg, "autonet",7) == 0)
         {
             if (cnt <= argc-2)
             {
                 cnt++;
                 AutoNet = TRUE;
+                AutoNetHasRules = TRUE;
                 sscanf(argv[cnt],"%d,%d,%d,%d,%d,%d,%d,%d,%d,%d",&Auto.Rules,&Auto.Level,&Auto.Enemy,&Auto.Markers,
                        &Auto.Team,&Auto.HurtTeam,&Auto.Kill,&Auto.Time,&Auto.Color,&Auto.Nuke);
             }
