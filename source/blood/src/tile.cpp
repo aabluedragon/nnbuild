@@ -100,7 +100,17 @@ int tileInit(char a1, const char *a2)
     artSetBaseSearchFirst(artCrossplayForeignDataCount() > 0 ? 1 : 0);
     if (artCrossplayForeignDataCount() > 0)
         LOG_F(INFO, "Crossplay: base runtime ART pinned to main game data.");
-    artLoadFiles(a2 ? a2 : pzBaseFileName, MAXCACHE1DSIZE);
+    // NNBuild: the shareware game calls its art file SHARE000.ART. Without this
+    // the game found no art at all there: the picture stayed black, and every
+    // sprite had no size, so that nothing could be hit and a player standing in
+    // deep water stopped the game with a division by zero (MoveDude).
+    const char *pzArtName = a2 ? a2 : pzBaseFileName;
+    if (!a2 && !testkopen(pzBaseFileName, 0) && testkopen("SHARE000.ART", 0))
+    {
+        pzArtName = "SHARE000.ART";
+        LOG_F(INFO, "No TILES000.ART: using the shareware game's SHARE000.ART");
+    }
+    artLoadFiles(pzArtName, MAXCACHE1DSIZE);
     for (int i = 0; i < kMaxTiles; i++)
         voxelIndex[i] = 0;
 

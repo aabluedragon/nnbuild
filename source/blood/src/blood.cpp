@@ -2389,7 +2389,7 @@ int Blood_app_main(int argc, char const * const * argv)
     if (pUserTiles)
     {
         strcpy(buffer,pUserTiles);
-        strcat(buffer,"%03i.ART");
+        strcat(buffer,"000.ART"); // NNBuild: the engine puts the file number over these digits; it does not expand "%03i" (see tile.cpp)
         if (!tileInit(0,buffer))
             ThrowError("User specified ART files not found");
     }
