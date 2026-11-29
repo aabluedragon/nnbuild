@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "osdfuncs.h"
 #include "osdcmds.h"
 #include "crc32.h"
+#include "nnbjs.h"
 #include "net.h"
 #include "menus.h"
 #include "savegame.h"
@@ -7531,6 +7532,7 @@ static void G_Cleanup(void)
 
 void G_Shutdown(void)
 {
+    NNBJS_Shutdown();   // NNBuild: fire "shutdown" and close the script runtime
     CONFIG_WriteSetup(0);
     S_SoundShutdown();
     S_MusicShutdown();
@@ -8679,6 +8681,7 @@ int RR_app_main(int argc, char const * const * argv)
     // NNBuild: start-up is complete. From here on packets are acted on, and
     // a -connect from the command line is made.
     Net_StartupDone();
+    RR_ScriptInit();    // NNBuild: --js, the script runtime with this game's services (scripting.cpp)
 
 MAIN_LOOP_RESTART:
     totalclock = 0;
@@ -8813,6 +8816,9 @@ MAIN_LOOP_RESTART:
         }
 
         OSD_DispatchQueued();
+        // NNBuild: scripts' timers, events and player commands; then the console commands they asked for
+        NNBJS_RunFrame((g_player[myconnectindex].ps->gm & MODE_GAME) && !(g_player[myconnectindex].ps->gm & MODE_MENU) && !ud.pause_on);
+        NNBJS_DispatchCommands();
 
         static bool frameJustDrawn;
         char gameUpdate = false;
