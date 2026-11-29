@@ -52,8 +52,9 @@ pause() { timeout "$1" tail -f /dev/null; }
 
 # The player's script: after <first> seconds, three rounds of walking,
 # strafing and turning with keys, a pause after each so the view comes to
-# rest, then a turn with the mouse each way, a jump and a crouch. The keys
-# are both games' defaults: W S A D, arrows to turn, Space, LCtrl, E.
+# rest, then a turn with the mouse each way, a jump, a crouch, and a walk
+# with fire and weapon keys (2, then 1) pressed on the way. The keys
+# are both games' defaults: W S A D, arrows to turn, Space, LCtrl, E, RCtrl.
 #
 # PR_SCRIPT=roam instead: a minute of walking about the level, turning and
 # opening doors, for snaps and corrections where
@@ -72,10 +73,11 @@ script() { # first game
         out="$out hold:$fw:1.6 s1 hold:$bk:1.6 s1 hold:$sl:1.4 s1 hold:$sr:1.4 s1"
         out="$out hold:Left:1.4 s1 hold:Right:1.4 s1 mouse:1500:1.2 s1 mouse:-1500:1.2 s1"
         out="$out hold:$ju:0.3 s1.5 hold:$cr:0.8 s1.5"
+        out="$out down:$fw s0.5 key:RCtrl s0.7 key:RCtrl s0.5 key:2 s0.9 key:1 s0.9 key:RCtrl s0.5 up:$fw s1"
     done
     echo "$out s60"
 }
-SECONDS_RUN=$((14 + 3 * 24 + 4))
+SECONDS_RUN=$((14 + 3 * 31 + 4))
 
 run() { # game delay
     local game="$1" delay="$2" who T="$WORK/$1-$ROLE-${PR_SCRIPT:-keys}-d$2-j$JITTER-l$LOSS-f$FPS"

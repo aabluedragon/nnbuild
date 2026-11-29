@@ -7503,7 +7503,7 @@ pDisplaySprites(PLAYERp pp)
         if (!traced && pp == Player + myconnectindex && psp->sin_amt > 0 && psp->bob_height_shift > 0 &&
             !DrawBeforeView && viewtrace_file())
         {
-            viewtrace_weapon(x - psp->xorig, y - psp->yorig);
+            viewtrace_weapon(x - psp->xorig, y - psp->yorig, psp->x - psp->xorig, psp->y - psp->yorig, (int)(((intptr_t)psp >> 4) & 0xffffff));
             traced = TRUE;
         }
 

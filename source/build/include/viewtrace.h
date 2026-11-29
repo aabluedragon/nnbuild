@@ -11,9 +11,11 @@
 // the local player's prediction ran to.  Other lines start with another
 // letter: "C <ms> <tic>" a prediction that was wrong and was done again;
 // "O <ms> <x> <y> <z>" where another player (the first one) is drawn in the
-// same frame, which the game moves, not the prediction; "W <ms> <dx> <dy>"
-// how far the weapon in the player's hand is drawn from its place of rest
-// (its sway and bob), in screen pixels of the 320x200 screen.
+// same frame, which the game moves, not the prediction;
+// "W <ms> <dx> <dy> <gdx> <gdy> <id>" how far the weapon in the player's hand
+// is drawn from its place of rest (sway, bob, raising, firing), in pixels of
+// the 320x200 screen, where the game itself has it (<gdx> <gdy>; the same
+// unless the drawing moves it), and which weapon sprite that is.
 //
 // Without the variable nothing is written and the cost is one test of a
 // pointer.  Nothing here changes the game.
@@ -88,9 +90,9 @@ static inline void viewtrace_other(int x, int y, int z)
         fprintf(fp, "O %.3f %d %d %d\n", viewtrace_ms(), x, y, z);
 }
 
-static inline void viewtrace_weapon(int dx, int dy)
+static inline void viewtrace_weapon(int dx, int dy, int gdx, int gdy, int id)
 {
     FILE *fp = viewtrace_file();
     if (fp)
-        fprintf(fp, "W %.3f %d %d\n", viewtrace_ms(), dx, dy);
+        fprintf(fp, "W %.3f %d %d %d %d %d\n", viewtrace_ms(), dx, dy, gdx, gdy, id);
 }

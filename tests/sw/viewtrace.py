@@ -39,6 +39,11 @@ turn; the mouse shows as a turn with no key):
             weapon in the hand starts to sway ("start"), and from its release
             to the last frame in which it still moves before it rests
             ("stop"), medians, in ms ("W" lines).
+  fire/switch  around each press of fire or a weapon key (800 ms after
+            it): the largest step of the drawn weapon from one frame to the
+            next (largest over all presses, and the median press), and the
+            largest step of what the drawing adds to the game's place for it
+            (the predicted sway and the hand-over between the two).
   corrections  (SW only) ticks at which the prediction turned out wrong and
             was made again from the game's state.
 
@@ -138,14 +143,116 @@ def load_keys(path):
 
 
 def load_weapon(path):
-    """the W lines: (time, dx, dy) of the weapon's sway"""
+    """the W lines: (time, dx, dy, game's dx, game's dy, sprite)"""
     out = []
     with open(path) as f:
         for line in f:
             p = line.split()
             if len(p) >= 4 and p[0] == "W":
                 try:
-                    out.append((float(p[1]), int(p[2]), int(p[3])))
+                    if len(p) >= 7:
+                        out.append((float(p[1]), int(p[2]), int(p[3]), int(p[4]), int(p[5]), int(p[6])))
+                    else:
+                        out.append((float(p[1]), int(p[2]), int(p[3]), int(p[2]), int(p[3]), 0))
+                except ValueError:
+                    pass
+    return out
+
+
+def load_key_codes(path):
+    """(time, scancode) of each key press in the key log"""
+    out = []
+    try:
+        with open(path) as f:
+            for line in f:
+                p = line.split()
+                if len(p) >= 4 and p[0] == "K" and p[2] == "down":
+                    out.append((float(p[1]), int(p[3])))
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+FIRE_KEYS = {228}                       # RCtrl
+WEAPON_KEYS = set(range(30, 40))        # 1 to 0
+
+
+def weapon_jumps(weapon, codes):
+    """For each press of fire or of a weapon key: the largest step of the
+    drawn weapon from one frame to the next in the 800 ms after it (the same
+    weapon sprite in both frames), and the largest step of the difference
+    between where it is drawn and where the game has it (what the drawing
+    adds: the predicted sway and the hand-over to the game's position).
+    Returns (steps, drawing steps), one of each per press."""
+    import bisect
+    ts = [w[0] for w in weapon]
+    steps, adds = [], []
+    for t, code in codes:
+        if code not in FIRE_KEYS and code not in WEAPON_KEYS:
+            continue
+        a = bisect.bisect_left(ts, t)
+        b = bisect.bisect_right(ts, t + 800)
+        m = d = 0
+        for q in range(max(a, 1), b):
+            u, v = weapon[q - 1], weapon[q]
+            if u[5] != v[5]:
+                continue
+            m = max(m, abs(v[1] - u[1]), abs(v[2] - u[2]))
+            d = max(d, abs((v[1] - v[3]) - (u[1] - u[3])), abs((v[2] - v[4]) - (u[2] - u[4])))
+        if b > a:
+            steps.append(m)
+            adds.append(d)
+    return steps, adds
+
+
+def load(path):
+    frames, corrections = [], 0
+    with open(path) as f:
+        for line in f:
+            p = line.split()
+            if not p:
+                continue
+            if p[0] == "F" and len(p) >= 10:
+                try:
+                    t = float(p[1])
+                    k, x, y, z, a, h, tic, ptic = (int(v) for v in p[2:10])
+                except ValueError:
+                    continue    # the last line, cut short
+                frames.append((t, k, x, y, z, a, h, tic, ptic))
+            elif p[0] == "C":
+                corrections += 1
+    return frames, corrections
+
+
+def load_keys(path):
+    downs, mouse, ups = [], [], []
+    try:
+        with open(path) as f:
+            for line in f:
+                p = line.split()
+                if len(p) >= 3 and p[0] == "K" and p[2] == "down":
+                    downs.append(float(p[1]))
+                elif len(p) >= 3 and p[0] == "K" and p[2] == "up":
+                    ups.append(float(p[1]))
+                elif len(p) >= 3 and p[0] == "M":
+                    mouse.append((float(p[1]), p[2]))
+    except OSError:
+        pass
+    return downs, mouse, ups
+
+
+def load_weapon(path):
+    """the W lines: (time, dx, dy, game's dx, game's dy, sprite)"""
+    out = []
+    with open(path) as f:
+        for line in f:
+            p = line.split()
+            if len(p) >= 4 and p[0] == "W":
+                try:
+                    if len(p) >= 7:
+                        out.append((float(p[1]), int(p[2]), int(p[3]), int(p[4]), int(p[5]), int(p[6])))
+                    else:
+                        out.append((float(p[1]), int(p[2]), int(p[3]), int(p[2]), int(p[3]), 0))
                 except ValueError:
                     pass
     return out
@@ -421,9 +528,13 @@ def main():
         unit = "deg" if kind in ("turn", "mouse") else "u"
         lat = med(x[0] for x in r)
         out.append(f"{kind} lat {lat:5.1f}ms jit {med(x[1] for x in r):5.2f}{unit} cv {med(x[2] for x in r):4.2f} stall {med(x[3] for x in r):4.1f}%")
-    ws, wt = weapon_response(load_weapon(path), frames, keys)
+    wl = load_weapon(path)
+    ws, wt = weapon_response(wl, frames, keys)
     if ws or wt:
         out.append(f"weapon start {med(ws):5.1f}ms stop {med(wt):5.1f}ms")
+    wj, wa = weapon_jumps(wl, load_key_codes(args[2]) if len(args) > 2 else [])
+    if wj:
+        out.append(f"fire/switch step max {max(wj)}px med {med(wj):.0f}px, drawing's part max {max(wa)}px")
     om = other_motion(load_other(path))
     if om:
         out.append(f"other back {om[0]:4.1f}% stall {om[1]:4.1f}%")

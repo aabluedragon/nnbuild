@@ -1138,13 +1138,15 @@ void P_DisplayWeapon(int snum)
         weaponX -= (sintable[((pPlayer->weapon_sway>>1)+512)&2047]/(1024+512));
         weaponYOffset -= (sprite[pPlayer->i].xrepeat < 32) ? klabs(sintable[(pPlayer->weapon_sway << 2) & 2047] >> 9)
                                                : klabs(sintable[(pPlayer->weapon_sway >> 1) & 2047] >> 10);
-        if (snum == myconnectindex && viewtrace_file())
-            viewtrace_weapon(weaponX - (160 - 90), (80 - (pPlayer->weapon_pos * pPlayer->weapon_pos)) - weaponYOffset);
     }
     else weaponYOffset -= 16;
 
     weaponX -= 58 + pPlayer->weapon_ang;
     weaponYOffset -= (pPlayer->hard_landing<<3);
+
+    if (snum == myconnectindex && viewtrace_file())   // the weapon's place (sway, raising, landing)
+        viewtrace_weapon(weaponX + 58 - (160 - 90), weaponY + 80 - weaponYOffset,
+                         weaponX + 58 - (160 - 90), weaponY + 80 - weaponYOffset, pPlayer->curr_weapon);
 
     int currentWeapon = PWEAPON(snum, (pPlayer->last_weapon >= 0) ? pPlayer->last_weapon : pPlayer->curr_weapon, WorksLike);
     g_gun_pos=weaponYOffset;
