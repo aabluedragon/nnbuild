@@ -5393,6 +5393,14 @@ int Menu_Change(MenuID_t cm)
 {
     Menu_t * beginMenu = m_currentMenu;
 
+#ifdef __EMSCRIPTEN__
+    // The settings are written when the game is quit, and a web page is not
+    // quit: its tab is closed. So the web build writes them whenever the
+    // player goes from one menu screen to another or closes the menu, and the
+    // page keeps the file between visits (platform/web/index.html).
+    CONFIG_WriteSetup(0);
+#endif
+
     if (cm == MENU_PREVIOUS)
     {
         m_currentMenu = m_previousMenu;

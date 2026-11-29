@@ -98,6 +98,35 @@ number of `putImageData` calls a second: wrap
 count, with `CDP_CHROME_FLAGS="--disable-frame-rate-limit --disable-gpu-vsync"`
 so that the headless browser does not hold the animation frames at 60.
 
+## Blood and Redneck Rampage
+
+Both play over enet; their web builds are `dist/web-blood` and `dist/web-rr`
+(`docs/src/building/web.md`). `web_run.sh` serves either (`WEB_GAME=blood`
+with `NNB_GRP` naming `BLOOD.RFF`: the Blood files beside it are served too;
+`WEB_GAME=rr` with `REDNECK.GRP`).
+
+```sh
+# Alone: menu, new game, a saved game, walking, firing, sound, the settings
+# and the saved game after a reload, full screen. Every line must say "ok".
+WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_solo.sh
+WEB_GAME=rr NNB_GRP=/path/to/REDNECK.GRP tests/webnet/game/web_solo.sh
+
+# A native host without a window starts the match alone (--headless
+# --startnow); a native player joins; the page joins while the match runs,
+# plays, reloads (leaves) and joins again. For Blood, "syncdump" compares the
+# page's whole-state checksums with the host's and the native player's.
+J="wait:logLines.some(l=>/You joined the game/.test(l)):120"
+MP_NATIVE=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh try wt -- \
+    "$J" hold:w:2 hold:ControlLeft:1 s20 syncdump reload "$J" hold:w:2 s12 syncdump
+```
+
+For Redneck Rampage wait for `Joined the match on` instead, and leave out
+`syncdump` (its own per-tick check compares players, actors, weapons, the map
+and the random numbers). `rtc` with `MP_ADDR=<network address>` and
+`CDP_BROWSER=electron` joins over WebRTC; `MP_QUERY=bits=32` starts the page
+as the 32-bit build; `MP_QUERY=env=BLOOD_DESYNC_AT=<level time>` makes the
+page spoil its random numbers, which the host and the page must report.
+
 ## What has been run
 
 On Linux x86-64, against a 64-bit native host:
@@ -136,3 +165,27 @@ against the 64-bit native `nnbuild` of the same tree:
 | Different settings on the page (`MP_WEB_AUTONET=0,1,0,1,0,0,2,3,0,1`) | `Game out of sync` logged on host and page, as it must |
 | Join a port where no host listens | the page loads again at the menu and says "Could not join the match: Could not connect to the server." |
 | Frame rate (`putImageData` a second), Chrome without its frame rate limit | 239 at the menu and in a level by default; 60 with `?cmd=r_maxfps 60`; 860 to 1,200 with `?cmd=r_maxfps 0`; the logo and the intro (loops without the frame limiter) one picture per animation frame. With the usual 60 Hz: 59 to 60. Duke's build: 238 to 240 |
+
+Blood (shareware 1.11) and Redneck Rampage (demo), headless Chrome 158 and
+Electron 45.2.1 (Chromium) for WebRTC, against the 64-bit native `nnbuild` of
+the same tree, Linux x86-64. Every match: a `--headless --startnow` host with
+enemies (Blood `-mp_dudes 1`, Redneck Rampage `--coop 1 --skill 2`), a native
+player, the page joining after the match had run for 12 s or more, about 45 s
+of play (walk, turn, look up and down, fire, "use"), a reload, a second join,
+about 25 s more.
+
+| Case | Result |
+| --- | --- |
+| Blood, WebTransport | 3 joins on the host (native, page, page again); 0 out of sync lines on host, native player and page; the page's whole-state checksums equal the host's and the native player's for all 1,487 and 766 ticks of its two visits |
+| Blood, WebRTC (Electron) | the same: 3 joins, 0 out of sync lines; 1,519 + 778 ticks equal (one earlier run lost its second visit when the test driver lost the page during the reload; `cdp.mjs` now carries on) |
+| Redneck Rampage, WebTransport | 3 joins; 0 out of sync lines on host, native player and page |
+| Redneck Rampage, WebRTC (Electron) | 3 joins; 0 out of sync lines everywhere |
+| Page started as the 32-bit build, host 64-bit (`MP_QUERY=bits=32`), both games | the page loaded the 64-bit build by itself and joined; 0 out of sync lines (Blood: 774 ticks equal) |
+| Blood, the page spoils its random numbers (`BLOOD_DESYNC_AT`) | `Game out of sync` on the host and on the page, once each; the checksums differ from level time 1700 on, the tick it was spoiled at |
+| `web_solo.sh`, both games | all 10 checks ok |
+| `tests/blood/latejoin.sh all`, `tests/rr/latejoin.sh all` (native only) | all pass |
+
+Every reload of a 64-bit page logs `Cannot mix BigInt and other types` from
+Emscripten's own page-closing handler (also for Duke Nukem 3D); it does no
+harm: the host sees the connection close at once.
+

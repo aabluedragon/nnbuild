@@ -269,6 +269,25 @@ static void webclient_open(const char *spec, int defaultPort)
     nnb_webnet_open(host, port, webKind, webnet_rtc_cert_sha256,
                     count ? webnet_wt_cert_sha256[first] : nullptr, count);
 }
+
+// The same connection for enet, which Blood and Redneck Rampage play over
+// (enet.cpp): it opens one connection to the host and sends and reads
+// whole game datagrams, as mmulti does above.
+void webclient_enet_open(const char *spec, int defaultPort, int kind)
+{
+    webKind = kind;
+    webclient_open(spec, defaultPort);
+}
+
+int webclient_enet_send(const void *data, int size)
+{
+    return webclient_send((const char *)data, size);
+}
+
+int webclient_enet_read(void *data, int capacity)
+{
+    return webclient_read((char *)data, capacity);
+}
 #endif
 
 int networkmode = -1;

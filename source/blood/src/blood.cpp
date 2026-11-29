@@ -91,6 +91,8 @@ const char* AppTechnicalName = APPBASENAME;
 
 char SetupFilename[BMAX_PATH] = SETUPFILENAME;
 int32_t gNoSetup = 0, gCommandSetup = 0;
+static char const *gStartupCommands[16];   // -cmd
+static int gNumStartupCommands;
 
 INPUT_MODE gInputMode;
 
@@ -1698,6 +1700,9 @@ SWITCH switches[] = {
     { "netretry", 63, 0 },
     { "clientport", 64, 1 },
     { "chatpipe", 65, 1 },
+    { "cmd", 93, 1 },        // NNBuild: -cmd <console command>, run once the settings are read
+    { "noweb", 94, 0 },      // NNBuild: host, take no players from web browsers
+    { "no-web", 94, 0 },
     { NULL, 0, 0 }
 };
 
@@ -2200,6 +2205,15 @@ void ParseOptions(void)
                 ThrowError("Missing argument");
             gNetPortLocal = strtoul(OptArgv[0], NULL, 0);
             break;
+        case 94: // NNBuild: --noweb
+            mmulti_allowwebplayers(0);
+            break;
+        case 93: // NNBuild: -cmd <console command>
+            if (OptArgc < 1)
+                ThrowError("Missing argument");
+            if (gNumStartupCommands < (int)ARRAY_SIZE(gStartupCommands))
+                gStartupCommands[gNumStartupCommands++] = OptArgv[0];
+            break;
         case 65: // chatpipe
 #if defined(_WIN32) // Windows only
             if (OptArgc < 1)
@@ -2544,6 +2558,10 @@ int Blood_app_main(int argc, char const * const * argv)
     videoSetViewableArea(0, 0, xdim - 1, ydim - 1);
 
     OSD_Exec("autoexec.cfg");
+    // -cmd <console command> on the command line: after the saved settings, so
+    // that it wins over them (the web page's ?cmd= uses it).
+    for (int i = 0; i < gNumStartupCommands; i++)
+        OSD_Dispatch(gStartupCommands[i]);
     bloodScriptInit();  // NNBuild: --js, the script runtime with this game's services (scripting.cpp)
 
     if (!bQuickStart && !gSetup.quickstart)

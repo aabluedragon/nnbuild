@@ -135,7 +135,13 @@ void CGameMenuMgr::Pop(void)
         if (nMenuPointer == 0)
             Deactivate();
         else
+        {
             pActiveMenu = pMenuStack[nMenuPointer-1];
+#ifdef __EMSCRIPTEN__
+            // See Deactivate: also when the player backs out of a menu screen.
+            CONFIG_WriteSetup(0);
+#endif
+        }
 
         m_menuchange_watchpoint = 1;
         if (pGameMenuItemZEdit) // deselect last actively edited item
@@ -336,6 +342,14 @@ void CGameMenuMgr::Process(void)
 
 void CGameMenuMgr::Deactivate(void)
 {
+#ifdef __EMSCRIPTEN__
+    // The settings are written when the game is quit, and a web page is not
+    // quit: its tab is closed. So the web build writes them whenever the
+    // player closes the menu, and the page keeps the file between visits
+    // (platform/web/index.html).
+    if (m_bActive)
+        CONFIG_WriteSetup(0);
+#endif
     Clear();
     keyFlushScans();
     keyFlushChars();

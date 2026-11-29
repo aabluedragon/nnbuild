@@ -126,6 +126,7 @@ Lobby and server options:
 | `--wait` | Server without a window: do not start the match automatically. |
 | `--startnow` | Server with a window: start the match automatically as well. |
 | `--latejoin` | Server: let players join the match while it runs. See [Joining a running match](#joining-a-running-match). |
+| `--noweb` | Server: take no players from web browsers. |
 
 Each of these options has a short form: `-ad`, `-ll`, `-jl`, `-nf`, `-hl` or
 `-dd`, `-np`, `-w`, `-sn` and `-lj`, in the order of the table.
@@ -188,6 +189,15 @@ A loss of sync is written to every machine's log, with the part of the game
 that differs, for example
 `Out of sync: the enemies differ between player 1 (ALICE) and the host at tick 304`.
 `tests/rr/latejoin.sh` in the source tree tests all of this on one computer.
+
+## In a web browser
+
+Redneck Rampage also runs in a web browser, with the demo or your own
+`REDNECK.GRP`, as a program of its own (`rednukem`). A player in the browser can join a
+match that a desktop build hosts, also one that is already running, over
+WebTransport or WebRTC on the host's usual port; the host needs nothing
+extra. See [Web build](../building/web.md) and
+[Players in a web browser](../multiplayer/web-players.md).
 
 ## Known limits
 

@@ -1000,6 +1000,26 @@ extern "C" {
 extern "C" {
 #endif
 
+// NNBuild: players in web browsers (source/build/src/enet.cpp, NETCODE.md §7d).
+//
+// ENET_SOCKET_HOOKS: a host also answers WebTransport and WebRTC on its game
+// port. The hooks see every datagram sent or received on a socket first; they
+// return ENET_SOCKET_HOOK_PASS for those that are plain UDP.
+//
+// The web build (__EMSCRIPTEN__) has no socket at all. Its one connection, to
+// the host, is made by the page; the socket calls below go to it instead.
+#define ENET_SOCKET_HOOK_PASS (-3)
+#ifdef ENET_SOCKET_HOOKS
+    int enet_socket_send_hook(ENetSocket socket, ENetAddress *address, ENetBuffer *buffers, size_t bufferCount);
+    int enet_socket_receive_hook(ENetSocket socket, ENetAddress *address, ENetBuffer *buffers, size_t bufferCount);
+#endif
+#ifdef __EMSCRIPTEN__
+    void enet_web_set_host(ENetAddress *address, const char *name);
+    int enet_web_send(ENetAddress *address, ENetBuffer *buffers, size_t bufferCount);
+    int enet_web_receive(ENetAddress *address, ENetBuffer *buffers, size_t bufferCount);
+    int enet_web_wait(enet_uint32 *condition, enet_uint64 timeout);
+#endif
+
 // =======================================================================//
 // !
 // ! Atomics
@@ -4405,6 +4425,12 @@ extern "C" {
         host->bandwidthThrottleEpoch        = 0;
         host->recalculateBandwidthLimits    = 0;
         host->mtu                           = ENET_HOST_DEFAULT_MTU;
+        #ifdef __EMSCRIPTEN__
+        // NNBuild: a browser connection carries datagrams of at most 1099 game
+        // bytes whole (webnet_frag.h). The host takes the smaller of the two
+        // when the connection opens, so it keeps to this as well.
+        host->mtu                           = 1099;
+        #endif
         host->peerCount                     = peerCount;
         host->commandCount                  = 0;
         host->bufferCount                   = 0;
@@ -4959,6 +4985,11 @@ extern "C" {
     }
 
     int enet_address_set_host(ENetAddress *address, char *name) {
+        #ifdef __EMSCRIPTEN__
+        // The page connects to the host by its name (enet.cpp).
+        enet_web_set_host(address, name);
+        return 0;
+        #endif
         struct addrinfo hints, *resultList = NULL, *result = NULL;
 
         memset(&hints, 0, sizeof(hints));
@@ -5035,6 +5066,37 @@ extern "C" {
 
         return enet_address_get_host_ip(address, name, nameLength);
     } /* enet_address_get_host */
+
+    #ifdef __EMSCRIPTEN__
+    // The web build: one pretend socket, whose datagrams all go to and come
+    // from the host through the page's connection (enet.cpp).
+    int enet_socket_bind(ENetSocket socket, ENetAddress *address) { (void)socket; (void)address; return 0; }
+    int enet_socket_get_address(ENetSocket socket, ENetAddress *address) { (void)socket; (void)address; return -1; }
+    int enet_socket_listen(ENetSocket socket, int backlog) { (void)socket; (void)backlog; return -1; }
+    ENetSocket enet_socket_create(ENetSocketType type) { return type == ENET_SOCKET_TYPE_DATAGRAM ? 1 : ENET_SOCKET_NULL; }
+    int enet_socket_set_option(ENetSocket socket, ENetSocketOption option, int value) { (void)socket; (void)option; (void)value; return 0; }
+    int enet_socket_get_option(ENetSocket socket, ENetSocketOption option, int *value) { (void)socket; (void)option; *value = 0; return 0; }
+    int enet_socket_connect(ENetSocket socket, ENetAddress *address) { (void)socket; (void)address; return -1; }
+    ENetSocket enet_socket_accept(ENetSocket socket, ENetAddress *address) { (void)socket; (void)address; return ENET_SOCKET_NULL; }
+    int enet_socket_shutdown(ENetSocket socket, ENetSocketShutdown how) { (void)socket; (void)how; return 0; }
+    void enet_socket_destroy(ENetSocket socket) { (void)socket; }
+    int enet_socket_send(ENetSocket socket, ENetAddress *address, ENetBuffer *buffers, size_t bufferCount) {
+        (void)socket;
+        return enet_web_send(address, buffers, bufferCount);
+    }
+    int enet_socket_receive(ENetSocket socket, ENetAddress *address, ENetBuffer *buffers, size_t bufferCount) {
+        (void)socket;
+        return enet_web_receive(address, buffers, bufferCount);
+    }
+    int enet_socketset_select(ENetSocket maxSocket, ENetSocketSet *readSet, ENetSocketSet *writeSet, enet_uint32 timeout) {
+        (void)maxSocket; (void)readSet; (void)writeSet; (void)timeout;
+        return 0;
+    }
+    int enet_socket_wait(ENetSocket socket, enet_uint32 *condition, enet_uint64 timeout) {
+        (void)socket;
+        return enet_web_wait(condition, timeout);
+    }
+    #else
 
     int enet_socket_bind(ENetSocket socket, ENetAddress *address) {
         struct sockaddr_in6 sin;
@@ -5200,6 +5262,12 @@ extern "C" {
         struct msghdr msgHdr;
         struct sockaddr_in6 sin;
         int sentLength;
+#ifdef ENET_SOCKET_HOOKS
+        {
+            int const hooked = enet_socket_send_hook(socket, address, buffers, bufferCount);
+            if (hooked != ENET_SOCKET_HOOK_PASS) return hooked;
+        }
+#endif
 
         memset(&msgHdr, 0, sizeof(struct msghdr));
 
@@ -5235,6 +5303,12 @@ extern "C" {
         struct msghdr msgHdr;
         struct sockaddr_in6 sin;
         int recvLength;
+#ifdef ENET_SOCKET_HOOKS
+        {
+            int const hooked = enet_socket_receive_hook(socket, address, buffers, bufferCount);
+            if (hooked != ENET_SOCKET_HOOK_PASS) return hooked;
+        }
+#endif
 
         memset(&msgHdr, 0, sizeof(struct msghdr));
 
@@ -5321,6 +5395,7 @@ extern "C" {
 
         return 0;
     } /* enet_socket_wait */
+    #endif // !__EMSCRIPTEN__
 
     #endif // !_WIN32
 
@@ -5638,6 +5713,12 @@ extern "C" {
     int enet_socket_send(ENetSocket socket, ENetAddress *address, ENetBuffer *buffers, size_t bufferCount) {
         struct sockaddr_in6 sin;
         DWORD sentLength;
+#ifdef ENET_SOCKET_HOOKS
+        {
+            int const hooked = enet_socket_send_hook(socket, address, buffers, bufferCount);
+            if (hooked != ENET_SOCKET_HOOK_PASS) return hooked;
+        }
+#endif
 
         if (address != NULL) {
             memset(&sin, 0, sizeof(struct sockaddr_in6));
@@ -5668,6 +5749,12 @@ extern "C" {
         INT sinLength = sizeof(struct sockaddr_in6);
         DWORD flags   = 0, recvLength;
         struct sockaddr_in6 sin;
+#ifdef ENET_SOCKET_HOOKS
+        {
+            int const hooked = enet_socket_receive_hook(socket, address, buffers, bufferCount);
+            if (hooked != ENET_SOCKET_HOOK_PASS) return hooked;
+        }
+#endif
 
         if (WSARecvFrom(socket,
             (LPWSABUF) buffers,

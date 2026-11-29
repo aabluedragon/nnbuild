@@ -1,7 +1,8 @@
 # Web build
 
 NNBuild can be built as a web page: the program becomes WebAssembly and runs
-Duke Nukem 3D or Shadow Warrior in a browser, with nothing to install. This build is
+Duke Nukem 3D, Shadow Warrior, Blood or Redneck Rampage in a browser, with
+nothing to install. This build is
 experimental. It is not part of the releases; you build and host it yourself.
 
 ## What works
@@ -13,13 +14,23 @@ experimental. It is not part of the releases; you build and host it yourself.
   shareware file (1.2) has been tried: menus, a new game, walking, fighting,
   sound, settings, saved games, full screen and joining a match all work.
   The full version has not been tried.
+- **Blood** with your own Blood files (`BLOOD.RFF` and the files beside it:
+  see [Hosting it](#hosting-it)), and **Redneck Rampage** with your own
+  `REDNECK.GRP`, each as a program of its own. The shareware version of Blood
+  (1.11) and the demo of Redneck Rampage have been tried: menus, a new game,
+  walking, fighting, sound, settings, saved games, full screen, and joining a
+  match, also one that is already running. The full versions have not been
+  tried.
 - **Joining a multiplayer match** that a desktop build hosts, by the host's
   address. See [Players in a web browser](../multiplayer/web-players.md).
   A Shadow Warrior match can only be joined before it starts: the host waits
   for its players (`-net /p<port> /n0:<players>`), and the web player is one of
   them. Shadow Warrior's own **Browse Servers** list does not work in the web
   build (it needs the desktop program's lobby code); join with
-  `?join=<address>`, which a site's list of matches can link to.
+  `?join=<address>`, which a site's list of matches can link to. Blood and
+  Redneck Rampage are joined the same way, with `?join=<address>`, and their
+  matches can be joined while they run when the host lets players in
+  (`--startnow` or `--latejoin`).
 - **Sound and music.**
 - **Saved games and settings.** They are kept in the browser (IndexedDB) and
   are there again on the next visit.
@@ -49,8 +60,9 @@ experimental. It is not part of the releases; you build and host it yourself.
 | Hosting a match | A web page cannot listen for connections. The web build joins a match from the lobby's list or by address. |
 | The OpenGL renderers (Polymost, Polymer) | They use desktop OpenGL calls that a browser's WebGL does not have. The picture is drawn by the software renderer and scaled by the page. |
 | The built-in map editor | It needs OpenGL. |
-| The other games (Blood, Redneck Rampage, Exhumed) | Merging several games into one program needs linker steps that the WebAssembly tools do not offer, so each game needs a web program of its own. Duke Nukem 3D and Shadow Warrior have one. |
+| Exhumed (PowerSlave) | Merging several games into one program needs linker steps that the WebAssembly tools do not offer, so each game needs a web program of its own. Duke Nukem 3D, Shadow Warrior, Blood and Redneck Rampage have one. |
 | Shadow Warrior: joining a match that has already started, Browse Servers, Duke Nukem 3D levels and script mods | Joining late is not in Shadow Warrior's netcode yet. The server list, the Duke Nukem 3D levels and the script mods come from the Duke Nukem 3D runtime, which the Shadow Warrior program does not hold. |
+| Blood and Redneck Rampage: their own multiplayer menus, the lobby's list | The web build only joins, by `?join=<address>`: a web page cannot host, and the list of matches comes from the Duke Nukem 3D runtime. |
 | `fetch()` in script mods | The web build has no HTTP client of its own. The call reports an error to the script. |
 | FLAC sound, module music and VP8 video | Their libraries are not built for the web yet. The original games do not need them; Ogg Vorbis is included. |
 
@@ -88,10 +100,22 @@ Shadow Warrior is in `dist/web-sw/`:
 | `voidsw.wasm` | 3.9 MB (1.3 MB when compressed) | The program, 32-bit |
 | `voidsw64.js`, `voidsw64.wasm` | 0.2 MB, 4 MB (1.4 MB) | The program, 64-bit |
 
-`WEB_GAMES=duke` or `WEB_GAMES=sw` builds one game only, `WEB_64=duke` leaves
-out Shadow Warrior's 64-bit build, `WEB_OBJ=<folder>` puts the object files
-elsewhere and `WEB_JOBS=<n>` sets how many compilers run at once. Shadow
-Warrior alone is also `make voidsw.js PLATFORM=EMSCRIPTEN`.
+Blood is in `dist/web-blood/` and Redneck Rampage in `dist/web-rr/`:
+
+| File | Size | What it is |
+| --- | --- | --- |
+| `index.html` | 31 KB | The same page |
+| `nblood.js`, `rednukem.js` | 0.2 MB | The loader |
+| `nblood.wasm`, `rednukem.wasm` | 3.7 MB, 3.8 MB (1.2 MB, 1.3 MB when compressed) | The program, 32-bit |
+| `nblood64.js` + `nblood64.wasm`, `rednukem64.js` + `rednukem64.wasm` | 0.2 MB and 3.7 MB, 3.8 MB (1.3 MB, 1.4 MB) | The program, 64-bit |
+
+`WEB_GAMES=duke` (or `sw`, `blood`, `rr`, or several: `WEB_GAMES="blood rr"`)
+builds only those games, `WEB_64=duke` leaves out the other games' 64-bit
+builds, `WEB_OBJ=<folder>` puts the object files elsewhere and
+`WEB_JOBS=<n>` sets how many compilers run at once. One game alone is also
+`make voidsw.js PLATFORM=EMSCRIPTEN` (Shadow Warrior), `make nblood.js
+PLATFORM=EMSCRIPTEN` (Blood) or `make rednukem.js PLATFORM=EMSCRIPTEN`
+(Redneck Rampage); add `WEB64=1` for the 64-bit build.
 
 The program is built twice. The 32-bit build runs in every browser and is the
 one used for playing alone. The 64-bit build is for joining a match that is
@@ -101,7 +125,9 @@ and 64-bit programs. The page picks the build by itself.
 
 Shadow Warrior's 64-bit build is there for the day its matches can be joined
 while they run; today a 32-bit page joins a 64-bit host's match as well, since
-the match starts after everyone has joined.
+the match starts after everyone has joined. Blood and Redneck Rampage use
+theirs: a player who joins one of their running matches gets the match's
+state as a saved game, as in Duke Nukem 3D.
 
 The script passes its arguments on to `make`. For readable error messages and
 stack traces while debugging, add
@@ -116,9 +142,11 @@ To try the build on your own computer:
 python3 -m http.server --directory dist/web 8080
 ```
 
-Then open <http://localhost:8080> (`dist/web-sw` for Shadow Warrior). The
-page asks for your `DUKE3D.GRP` or `SW.GRP`. It
-keeps the file in the browser, so it asks only once; **Use a different game
+Then open <http://localhost:8080> (`dist/web-sw` for Shadow Warrior,
+`dist/web-blood` for Blood, `dist/web-rr` for Redneck Rampage). The
+page asks for your `DUKE3D.GRP`, `SW.GRP` or `REDNECK.GRP`; for Blood, choose
+all of its files at once (see below). It
+keeps the files in the browser, so it asks only once; **Use a different game
 file** under the game makes it ask again.
 
 Opening `index.html` straight from the disk does not work: a browser does not
@@ -132,8 +160,9 @@ script (`games`): the game's name, its program, its data file, the folder it
 keeps its files in, and the launch options that start it, join a host and run
 a console command. The page serves the game that
 
-1. `?game=<name>` names (`duke`, `sw`), or else
-2. a folder in its address is named after (`/duke/`, `/sw/`), or else
+1. `?game=<name>` names (`duke`, `sw`, `blood`, `rr`), or else
+2. a folder in its address is named after (`/duke/`, `/sw/`, `/blood/`,
+   `/rr/`), or else
 3. the build script marked the copy with (`<html data-game="sw">`).
 
 So a site can serve Duke Nukem 3D at `/duke/` and Shadow Warrior at `/sw/`,
@@ -146,21 +175,32 @@ Copy a game folder's five files to a folder of a web site. Serve the page over `
 if players are to join matches from it: browsers only offer WebTransport to
 such pages (a plain `http` page can still join over WebRTC).
 
-- **With the game data on the server:** put a `DUKE3D.GRP` (or `SW.GRP`)
-  next to the page and the game starts without asking. Only do this with data you are allowed
+- **With the game data on the server:** put a `DUKE3D.GRP` (or `SW.GRP`,
+  `REDNECK.GRP`) next to the page and the game starts without asking. Blood
+  needs more than one file: put `BLOOD.RFF` there with `BLOOD.INI`,
+  `GUI.RFF`, `SOUNDS.RFF`, `SURFACE.DAT`, `TABLES.DAT`, `VOXEL.DAT` and the
+  art: `SHARE000.ART` for the shareware version, or `TILES000.ART` to
+  `TILES017.ART` for the full one (with `CPART07.AR_` and `CPART15.AR_` for
+  Cryptic Passage). The page fetches those that are there. The files are
+  named in the page's description of the game (`files`). Only do this with data you are allowed
   to give out. The shareware episode comes with its own terms (`LICENSE.DOC`
   in its package), and so does Shadow Warrior's; the full versions may not
   be given out at all.
 - **With the data somewhere else:** `?grp=<address>` names another address
-  for the data file. The browser's usual rules for loading from another site
+  for the data file (for Blood, the address of `BLOOD.RFF`; the other files
+  are fetched from the same folder). The browser's usual rules for loading from another site
   apply.
 - **Extra launch options:** `?args=<options>` adds
   [launch options](../reference/command-line.md), separated by spaces. For
   example `?args=--skip-cinema` skips the logos.
 - **Console commands:** `?cmd=<command>` runs a console command once the game
   is going; repeat it for more. A command can contain spaces, which an
-  `args` word cannot: `?cmd=r_maxfps 0`. (Shadow Warrior's launch option for
-  this is `-cmd`.)
+  `args` word cannot: `?cmd=r_maxfps 0`. (The launch option for this is
+  `-cmd` in Shadow Warrior, Blood and Redneck Rampage.)
+- **Environment variables:** `?env=<NAME>=<value>` sets one for the program,
+  for tests and debugging; repeat it for more. For example
+  `?env=BLOOD_SYNCDUMP=1` makes Blood write the checksums of its state
+  (`tests/blood/README.md`).
 - **Straight into a match:** `?join=<address>` joins the host at that
   address, for example `?join=203.0.113.10:23513`.
   [Players in a web browser](../multiplayer/web-players.md) has the details.
@@ -200,21 +240,30 @@ keeps more of them for the game.
   of the match, is made by the page as a WebTransport session or a WebRTC data
   channel (`platform/web/webnet-*.js`), and the network layer sends and reads
   its packets through it (`source/build/src/mmulti.cpp`). A host answers both
-  on its game port (`source/build/include/webnet.h`).
+  on its game port (`source/build/include/webnet.h`). Blood and Redneck
+  Rampage play over enet instead of mmulti; in the web build enet's socket is
+  that same connection, and on a desktop host enet's socket answers browsers
+  the way mmulti's does (`source/build/src/enet.cpp`).
 - **Starting again.** A desktop build starts itself anew to join a host or to
   return to its menu. The web build has the page load again with the new
   options in its address (`nnbRestart` in `index.html`).
 - **Files.** The program works in the folder `/nnbuild` (Shadow Warrior:
-  `/nnbuild-sw`) of Emscripten's file system, which the page copies to and from the browser's storage. A data
+  `/nnbuild-sw`, Blood: `/nnbuild-blood`, Redneck Rampage: `/nnbuild-rr`) of
+  Emscripten's file system, which the page copies to and from the browser's storage. A data
   file from the server is put outside that folder and is not kept.
 - **Settings.** A desktop game writes its settings when it is quit; a web
   page is closed instead. Duke Nukem 3D writes them as they change; Shadow
-  Warrior writes them each time the player leaves a menu screen.
-- **Shadow Warrior's program.** The desktop program holds every game, and a
-  game selector starts the one chosen. The web build of Shadow Warrior is
-  the makefile's stand-alone `voidsw` program instead:
+  Warrior and Blood write them each time the player leaves a menu screen,
+  Redneck Rampage each time the menu goes to another screen or closes.
+- **The programs of the other games.** The desktop program holds every game,
+  and a game selector starts the one chosen. The web build of Shadow Warrior
+  is the makefile's stand-alone `voidsw` program instead:
   `source/sw/src/standalone.cpp` takes the selector's place and answers for
   the parts of the Duke Nukem 3D runtime that Shadow Warrior calls into.
+  Blood's is `nblood` and Redneck Rampage's `rednukem`, each with a
+  `standalone.cpp` of its own (they need nothing from the Duke Nukem 3D
+  runtime). The same programs also link for the desktop (`make nblood`,
+  `make rednukem`); nothing ships them, and they have not been played.
 - **Esc.** While the game holds the mouse, the browser uses Esc to give the
   mouse back and does not pass the key on. The page passes one on itself, so
   the game's menu opens.

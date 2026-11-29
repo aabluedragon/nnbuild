@@ -570,6 +570,46 @@ build, the page loads that one and connects again, without ever having taken
 a slot. A browser without 64-bit WebAssembly carries on with the 32-bit build
 and can join only before the match starts.
 
+**Saved structures must not depend on build options.** The web build has no
+OpenGL renderer, the desktop build has Polymer. Anything a late join's saved
+game holds whole must have the same layout in both: Redneck Rampage's
+`actor_t` had Polymer's light fields only `#ifdef POLYMER`, so a 64-bit page
+could not load a 64-bit desktop host's state ("read -233, expected 16384").
+They are now in every build (`source/rr/src/actors.h`), as Duke keeps its in a
+separate `practor_t` and Blood in `gPolymerLight[]`.
+
+**The C library is not the same.** The web build has its own maths library
+(musl's), the desktop builds glibc, Windows' or Apple's. A float function in
+the simulation may give a different last bit: Blood's `tanf` in the aim
+(`playerLookToHoriz`, §11) did for 13% of its inputs. Keep `float`/`double`
+library calls out of anything every machine must compute alike; the IEEE
+operations themselves (`+ - * /`, `sqrt`) are the same everywhere.
+
+**Blood and Redneck Rampage (enet).** These two do not play over mmulti but
+over enet (`source/build/include/enet.h`, §11). The same transports serve them:
+
+- *Desktop host:* `enet_webnet_attach(host)` (`source/build/src/enet.cpp`,
+  `enet_webnet.h`), called when the game creates its server host, installs
+  socket hooks (`ENET_SOCKET_HOOKS` in `enet.h`). Receiving on that socket
+  first takes the game datagrams that browsers sent (`webnet_receive`), then
+  reads UDP and offers to `webnet_input` every datagram that is not from a
+  connected enet peer's address, exactly as `netread` does. Sending to the
+  address of a browser player goes through `webnet_send`. A browser
+  connection that ends (`webnet_next_closed`) makes that enet peer a zombie,
+  so the game gets the usual disconnect event at once. The game says whether
+  the match runs (`enet_webnet_set_running`) for the page's "hello". Native
+  peers' datagrams are untouched; `--noweb` (`mmulti_allowwebplayers(0)`, also
+  parsed by `netargs.h` and Blood) turns it off.
+- *Web build:* enet's socket functions are replaced (`#ifdef __EMSCRIPTEN__`
+  in `enet.h`): `enet_address_set_host` keeps the host's name, every
+  datagram goes to mmulti.cpp's web client (`webclient_enet_open/send/read`,
+  the same connection, hello and wrapping as above), and `enet_socket_wait`
+  sleeps (`emscripten_sleep`) so the browser gets its turn while enet waits.
+  The page passes the kind of connection as `Module.nnbNetKind`. A browser
+  enet host keeps its MTU at 1099 so that datagrams travel whole.
+- Late join, rejoin and the desync checks are each game's own, unchanged: to
+  them a browser player is an enet peer at an address.
+
 **Starting again.** `Net_LaunchAddress`, `Net_LaunchMenu` and
 `Net_ClientReconnect` re-exec the program on desktop. In the web build they call
 `Module.nnbRestart`, and the page reloads with `?join=`, `?joinerror=` or
@@ -588,7 +628,11 @@ real time for that reason: the game clock jumps ahead after the long startup,
 and one look at the network is not enough when packets only arrive between
 turns.
 
-Test: `tests/webnet/` (its README lists what was run). `game/web_mp.sh` runs
+Test: `tests/webnet/` (its README lists what was run). `game/web_mp_enet.sh`
+does it for Blood and Redneck Rampage: a native `--headless --startnow` host,
+the page joining while the match runs, a reload and a second join; for Blood
+it also compares the page's whole-state checksums with the host's
+(`BLOOD_SYNCDUMP`, the page's `?env=`). `game/web_mp.sh` runs
 the web build in a headless browser against a native host: join, sustained
 play with a native player in the same match, reload, rejoin, on both
 transports, and the desync counts must be 0. Chrome with the policy
@@ -784,6 +828,12 @@ Things to know before changing it:
 8. **Only the host really compared checksums.** A client stores the host's
    sums for every other player. It now compares its own with the host's, and
    both write `Game out of sync` to the log.
+9. **The aim is computed without the C library.** `ProcessInput` turned the
+   look angle into the horizon with `100*tanf(...)`. `tanf` differs in its last
+   bit between C libraries (glibc, Windows', the web build's musl: 13% of the
+   look angles), and with it the aim of shots. `playerLookToHoriz` computes it
+   from the game's own sine table instead (at most 1/65536 from the old value),
+   the same on every machine.
 
 Test: `tests/blood/latejoin.sh` (README there). `BLOOD_SYNCDUMP=1` writes
 checksums of the whole state per tick to `syncdump.txt`;

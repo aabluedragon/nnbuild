@@ -895,7 +895,7 @@ ifeq ($(PLATFORM),EMSCRIPTEN)
         -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 \
         -sENVIRONMENT=web \
         -sFORCE_FILESYSTEM=1 -lidbfs.js \
-        -sEXPORTED_RUNTIME_METHODS=FS,callMain,IDBFS \
+        -sEXPORTED_RUNTIME_METHODS=FS,callMain,IDBFS,ENV \
         --js-library platform/web/webnet-lib.js \
         $(foreach f,$(wildcard platform/web/webnet-rtc.js platform/web/webnet-wt.js),--pre-js $(f)) \
         $(WEB_LDFLAGS)
@@ -903,6 +903,9 @@ ifeq ($(PLATFORM),EMSCRIPTEN)
     # Shadow Warrior is a web program of its own ("make voidsw.js"), linked
     # the same way.
     sw_game_ldflags += $(web_game_ldflags)
+    # So are Blood ("make nblood.js") and Redneck Rampage ("make rednukem.js").
+    blood_game_ldflags += $(web_game_ldflags)
+    rr_game_ldflags += $(web_game_ldflags)
 endif
 
 nnbuild_game_stripflags :=
@@ -1212,16 +1215,13 @@ endif
 # Excludes: mapedit (editor), credits (smacker cutscenes), nnext* (modern-map
 # conditions), and Blood's startup window (Duke's serves all). Build with
 # WITH_SW=1 WITH_BLOOD=1. See source/blood/BLOOD_UNIFY.md. macOS (arm64) for now.
-ifeq ($(WITH_BLOOD),1)
-nnbuild_cflags += -DWITH_BLOOD
 blood := blood
 blood_root := $(source)/blood
 blood_src := $(blood_root)/src
-blood_rsrc := $(blood_root)/rsrc
 blood_obj := $(obj)/blood
 blood_cflags := -I$(source)/glue -I$(blood_src) -Wno-c++11-narrowing -Wno-narrowing
 blood_game_deps := audiolib mact
-blood_game_objs := \
+blood_merge_srcs := \
     blood.cpp actor.cpp ai.cpp aibat.cpp aibeast.cpp aiboneel.cpp aiburn.cpp \
     aicaleb.cpp aicerber.cpp aicult.cpp aigarg.cpp aighost.cpp aigilbst.cpp \
     aihand.cpp aihound.cpp aiinnoc.cpp aipod.cpp airat.cpp aispid.cpp \
@@ -1235,9 +1235,23 @@ blood_game_objs := \
     trig.cpp triggers.cpp view.cpp warp.cpp weapon.cpp weather.cpp \
     nnb_compat.cpp scripting.cpp \
 
+# The program that holds Blood alone ("make nblood", for the web build "make
+# nblood.js PLATFORM=EMSCRIPTEN") has standalone.cpp as its entry point; the
+# combined program has the game selector instead and leaves it out.
+blood_game := nblood
+blood_game_proper := NBlood
+blood_game_objs := $(blood_merge_srcs) standalone.cpp
+ifeq ($(RENDERTYPE),SDL)
+    # NNBuild's window icon
+    blood_rsrc := $(source)/nnbuild/rsrc
+    blood_game_rsrc_objs := game_icon.c
+endif
 components += blood
+
+ifeq ($(WITH_BLOOD),1)
+nnbuild_cflags += -DWITH_BLOOD
 dukemerge_objs := $(addprefix $(nnbuild_obj)/,$(addsuffix .$o,$(basename $(nnbuild_game_objs))))
-bloodmerge_objs := $(addprefix $(blood_obj)/,$(addsuffix .$o,$(basename $(blood_game_objs))))
+bloodmerge_objs := $(addprefix $(blood_obj)/,$(addsuffix .$o,$(basename $(blood_merge_srcs))))
 
 $(eval $(call MERGE_RULE,blood,$(dukemerge_objs) $(swmerge_objs)))
 
@@ -1251,15 +1265,13 @@ endif
 # the Mapster32 editor (astub/m32*/sounds_mapster32), platform-only files
 # (in_android/mdump/winbits) and the startup window (Duke's serves all). Build with
 # WITH_SW=1 WITH_BLOOD=1 WITH_RR=1. See source/rr/RR_UNIFY.md. macOS (arm64) for now.
-ifeq ($(WITH_RR),1)
-nnbuild_cflags += -DWITH_RR
 rr := rr
 rr_root := $(source)/rr
 rr_src := $(rr_root)/src
 rr_obj := $(obj)/rr
 rr_cflags := -I$(source)/glue -I$(rr_src) -Wno-c++11-narrowing -Wno-narrowing
 rr_game_deps := audiolib mact
-rr_game_objs := \
+rr_merge_srcs := \
     actors.cpp anim.cpp cheats.cpp cmdline.cpp common.cpp config.cpp demo.cpp \
     filestream.cpp game.cpp gamedef.cpp gameexec.cpp gamestructures.cpp gamevars.cpp \
     global.cpp grpscan.cpp input.cpp menus.cpp namesdyn.cpp net.cpp osdcmds.cpp \
@@ -1267,9 +1279,22 @@ rr_game_objs := \
     sbar.cpp screens.cpp screentext.cpp sector.cpp sounds.cpp soundsdyn.cpp \
     n64/reality_stubs.cpp scripting.cpp \
 
+# The program that holds Redneck Rampage alone ("make rednukem", for the web
+# build "make rednukem.js PLATFORM=EMSCRIPTEN"), as for Blood above.
+rr_game := rednukem
+rr_game_proper := Rednukem
+rr_game_objs := $(rr_merge_srcs) standalone.cpp
+ifeq ($(RENDERTYPE),SDL)
+    # NNBuild's window icon
+    rr_rsrc := $(source)/nnbuild/rsrc
+    rr_game_rsrc_objs := game_icon.c
+endif
 components += rr
+
+ifeq ($(WITH_RR),1)
+nnbuild_cflags += -DWITH_RR
 dukemerge_objs := $(addprefix $(nnbuild_obj)/,$(addsuffix .$o,$(basename $(nnbuild_game_objs))))
-rrmerge_objs := $(addprefix $(rr_obj)/,$(addsuffix .$o,$(basename $(rr_game_objs))))
+rrmerge_objs := $(addprefix $(rr_obj)/,$(addsuffix .$o,$(basename $(rr_merge_srcs))))
 
 $(eval $(call MERGE_RULE,rr,$(dukemerge_objs) $(swmerge_objs) $(bloodmerge_objs)))
 
@@ -1333,6 +1358,9 @@ endif
 endef
 
 $(foreach i,$(games),$(foreach j,$(roles),$(eval $(call BUILDRULE,$i,$j))))
+# Blood and Redneck Rampage alone (nblood, rednukem): a game program only.
+$(eval $(call BUILDRULE,blood,game))
+$(eval $(call BUILDRULE,rr,game))
 
 
 #### Rules

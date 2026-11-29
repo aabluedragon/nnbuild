@@ -25,6 +25,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "screens.h"
 #include "renderlayer.h"
 #include "cmdline.h"
+
+char const *g_startupCommands[16];   // -cmd
+int g_numStartupCommands;
 #ifndef NETCODE_DISABLE
 # include "netargs.h"   // NNBuild: unified multiplayer command-line flags
 #endif
@@ -533,6 +536,15 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                 {
                     g_noLogo = 1;
                     i++;
+                    continue;
+                }
+                if (!Bstrcasecmp(c+1, "cmd") && i + 1 < argc)
+                {
+                    // NNBuild: -cmd <console command>, run once the settings
+                    // are read (the web page's ?cmd= uses it)
+                    if (g_numStartupCommands < (int)ARRAY_SIZE(g_startupCommands))
+                        g_startupCommands[g_numStartupCommands++] = argv[i + 1];
+                    i += 2;
                     continue;
                 }
                 if (!Bstrcasecmp(c+1, "color") && i + 1 < argc)

@@ -58,6 +58,10 @@ per-game compatibility boundary.
   `handleevents`/`gameHandleEvents` so the browser gets a turn. A change to
   mmulti or to joining should also pass `tests/webnet/game/web_mp.sh` (see
   `tests/webnet/README.md`).
+- `source/build/src/enet.cpp` — the same browser players for Blood and
+  Redneck Rampage, which play over enet: socket hooks on a desktop host, and
+  the page's connection as enet's socket in the web build (NETCODE.md §7d).
+  Test with `tests/webnet/game/web_mp_enet.sh`.
 - `source/nnbuild/src/oldnet.cpp` — late-join, rejoin, ready barrier
   (`Net_WaitForPlayers`), file transfer (`Net_SendFile`/`Net_HaveFile`), admin.
 - `source/nnbuild/src/sync.cpp` — per-tick desync detection.
@@ -113,6 +117,12 @@ per-game compatibility boundary.
   the other unsaved state. A lost player leaves through an input the host
   makes for it, never by a host-only removal. Test with
   `tests/blood/latejoin.sh` and compare `syncdump.txt` files.
+
+- **Web build against desktop**: no `float`/`double` C-library calls (`tanf`,
+  `sinf`, ...) in the simulation: the web build's musl and glibc/Windows
+  differ in the last bit (Blood's aim did; `playerLookToHoriz`). And nothing
+  a late join's saved game holds whole may depend on build options such as
+  `POLYMER` (Redneck Rampage's `actor_t` did).
 
 ## Build
 

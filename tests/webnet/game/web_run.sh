@@ -4,11 +4,14 @@
 #
 #   NNB_GRP=/path/to/DUKE3D.GRP web_run.sh <tag> <steps...>
 #   WEB_GAME=sw NNB_GRP=/path/to/SW.GRP web_run.sh <tag> <steps...>
+#   WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF web_run.sh <tag> <steps...>
+#   WEB_GAME=rr NNB_GRP=/path/to/REDNECK.GRP web_run.sh <tag> <steps...>
 #
 # Environment:
-#   WEB_GAME   the game: duke (default) or sw. It decides the name the data file is served
-#              under and where the web build is looked for
-#   NNB_GRP    the data file to serve next to the page (the shareware one will do); "none" serves none
+#   WEB_GAME   the game: duke (default), sw, blood or rr. It decides the name the data file
+#              is served under and where the web build is looked for
+#   NNB_GRP    the data file to serve next to the page (the shareware one will do); "none" serves none.
+#              For Blood, the files of its folder that the game uses are served with it
 #   WEB_DIR    the folder holding the web build (default: dist/web of this source tree,
 #              dist/web-sw for Shadow Warrior)
 #   WEB_PORT   the port the page is served on (default: a random one from 8400 to 8799)
@@ -24,7 +27,9 @@ WORK="${WORK:-${TMPDIR:-/tmp}/nnb-webnet-game}"
 case "${WEB_GAME:-duke}" in
     duke) dist=web;    data=DUKE3D.GRP ;;
     sw)   dist=web-sw; data=SW.GRP ;;
-    *)    echo "WEB_GAME: duke or sw"; exit 1 ;;
+    blood) dist=web-blood; data=BLOOD.RFF ;;
+    rr)   dist=web-rr; data=REDNECK.GRP ;;
+    *)    echo "WEB_GAME: duke, sw, blood or rr"; exit 1 ;;
 esac
 WEB_DIR="${WEB_DIR:-$ROOT/dist/$dist}"
 GRP="${NNB_GRP:?set NNB_GRP to the game data file, $data (or to none)}"
@@ -34,6 +39,13 @@ mkdir -p "$T/site" "$T/out"
 # The page and the program: a 32-bit build, and a 64-bit one where the folder has it.
 cp "$WEB_DIR"/index.html "$WEB_DIR"/*.js "$WEB_DIR"/*.wasm "$T/site/" || { echo "web build not found in $WEB_DIR"; exit 1; }
 [ "$GRP" != none ] && ln -sf "$GRP" "$T/site/$data"
+if [ "$GRP" != none ] && [ "${WEB_GAME:-duke}" = blood ]; then
+    for f in "$(dirname "$GRP")"/*; do
+        case "$(basename "$f" | tr a-z A-Z)" in
+            *.RFF|*.ART|*.DAT|BLOOD.INI|*.AR_) ln -sf "$f" "$T/site/$(basename "$f" | tr a-z A-Z)" ;;
+        esac
+    done
+fi
 PORT=${WEB_PORT:-$((8400 + RANDOM % 400))}
 WEB_HOST="${WEB_HOST:-127.0.0.1}"
 ( cd "$T/site" && exec python3 -I -m http.server "$PORT" --bind "$WEB_HOST" > "$T/server.txt" 2>&1 ) &

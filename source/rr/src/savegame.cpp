@@ -1966,13 +1966,13 @@ void sv_postyaxload(void)
 
 static void sv_postactordata()
 {
-#ifdef POLYMER
+    // The saving machine's lights mean nothing here (and a program without
+    // Polymer must hold the same as one with it: see actor_t).
     for (auto & i : actor)
     {
         i.lightptr = NULL;
         i.lightId = -1;
     }
-#endif
 }
 
 static void sv_preanimateptrsave()
