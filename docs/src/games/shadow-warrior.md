@@ -84,8 +84,9 @@ Set the video mode in the game's own options menu.
 
 Shadow Warrior uses the same `-net` syntax as Duke Nukem 3D. The host names
 the number of players and everyone else names the host. The game starts when
-all players are connected. A match holds up to 8 players, or 4 with shareware
-data.
+all players are connected, unless the host asks for a match that can be joined
+later (see [Joining a running match](#joining-a-running-match)). A match holds
+up to 8 players, or 4 with shareware data.
 
 ```sh
 # Host a 2-player game on UDP port 23513
@@ -122,6 +123,86 @@ When the host has loaded a map file with `-map`, it is sent to the other
 players before the level starts, and their games load it. The other players
 need neither the file nor the `-map` option: the host's choice counts, also
 when a player was started with a `-map` of their own.
+
+### Joining a running match
+
+A host can start a match that players enter while it runs. This works in
+master/slave mode, the `/n0` form of `-net` shown above.
+
+| Option | Short | When the match starts | Joining later |
+| --- | --- | --- | --- |
+| none | | When every place is taken | Not possible |
+| `--latejoin` | `-lj` | When one other player has connected | Possible while places are free |
+| `--startnow` | `-sn` | At once, with the host alone | Possible while places are free |
+
+`--startnow` includes `--latejoin`. Write both before `-net`.
+
+`--startnow` starts the match without the Network Game menu, so give the rules
+with `-autonet`. Without `-autonet` the match uses the rules that were last set
+in that menu.
+
+```sh
+# A match that starts by itself and takes players as they come:
+# WangBang on the first level, no monsters, a 10 minute time limit, 4 places
+nnbuild --game sw --skip-menu -name Server --startnow \
+    -autonet 0,0,0,1,0,0,0,3,0,1 -net /p23513 /n0:4
+
+# Join it at any time. A player needs no option for this.
+nnbuild --game sw --skip-menu -name Guest -net /n0 192.0.2.10:23513
+```
+
+Add `--headless` (short `-hl`) to run the host without a window, graphics or
+sound, for example on a server that runs all day. The host is still player 1
+of the match. It does not move and nobody controls it; in a deathmatch other
+players can shoot it.
+
+```sh
+nnbuild --game sw --headless --startnow -name Server \
+    -autonet 0,0,0,1,0,0,0,3,0,1 -net /p23513 /n0:4
+```
+
+The ten numbers of `-autonet` are, in order:
+
+| Number | Meaning |
+| --- | --- |
+| Rules | 0 WangBang (deathmatch), 1 WangBang without respawn, 2 co-operative |
+| Level | 0 is the first level |
+| Enemies | 0 none, 1 to 4 the skill |
+| Markers | 1 shows the spawn markers |
+| Team play | 0 or 1 |
+| Hurt teammate | 0 or 1 |
+| Kill limit | 0 none, otherwise ten times the number |
+| Time limit | 0 none, 1 to 7 for 3, 5, 10, 20, 30, 45 or 60 minutes |
+| Colour | 0 to 7, your own colour |
+| Nuke | 0 or 1 |
+
+What happens when a player joins:
+
+1. The player's game loads the level while the match runs on.
+2. The match stops for everyone at the same moment. The host sends the
+   newcomer the state of the game, about 200 KB. Between computers on one
+   network this takes well under a second.
+3. The newcomer appears at a start position, and the match goes on.
+
+Leaving and coming back:
+
+- A player who quits leaves the match at once. The place is free again.
+- A player whose game stops without a word (a crash, a lost connection) holds
+  the match up until the host gives up on it. That takes 5 seconds, and less
+  when the same computer connects again meanwhile.
+- A player who comes back starts as a new player, with the starting weapons
+  and no score.
+- When the host leaves, the match ends for everyone.
+
+Between two levels the score screen goes on by itself after 10 seconds in such
+a match, so that nobody has to be at the host's keyboard. After the last level
+the first starts again.
+
+A newcomer must use the same kind of build as the host, 64-bit with 64-bit or
+32-bit with 32-bit, and the same game data. The reason is the same as for Duke
+Nukem 3D, see
+[32-bit and 64-bit builds](../multiplayer/hosting.md#32-bit-and-64-bit-builds).
+A newcomer with the wrong kind is told so in its log and its game closes.
 
 When Shadow Warrior runs as a network game, **New Game** opens the Network
 Game menu. Its **Browse Servers** entry shows the Shadow Warrior matches on a
@@ -194,8 +275,11 @@ they mean Shadow Warrior.
 ## Known limits
 
 - No dedicated server, no server console and no host commands such as kick or
-  map rotation.
-- Players cannot join a match after it has started.
+  map rotation. The host of a match is always one of its players, also with
+  `--headless`.
+- Joining a running match works in master/slave mode (`/n0`) only. In a
+  peer-to-peer match (`/n1`) everyone has to be there from the start.
+- A player who comes back to a running match does not get their score back.
 - Shareware data cannot load map files or extra data files.
 - The video mode is not set from the command line.
 - Joining from **Browse Servers** is not available on Windows.

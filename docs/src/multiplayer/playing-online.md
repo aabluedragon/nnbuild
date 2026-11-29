@@ -491,8 +491,8 @@ means the code of that runtime does not contain the feature.
 | Server list in the game | **JOIN GAME** | **Browse Servers** in the Network Game menu | No | No | No |
 | Join by address at launch | `--net /n0 <address>` | `--net /n0 <address>` | `--client <host>`, with `--port <port>` if needed | `--connect <address>` | `--net /n0 <address>` |
 | Join the first match on a lobby with `--joinlobby <lobby>` | No | Yes | Yes | Yes | Yes |
-| Join a running match | Yes | No | Yes, if the host allows it with `--latejoin` or `--startnow` and has a free slot | No | Yes, if the host allows it with `--latejoin` and has a free slot |
-| Come back with your score | Yes, except after a normal quit | No | No. You can come back, as a new player. | No | Yes, into the slot you left |
+| Join a running match | Yes | Yes, if the host allows it with `--latejoin` or `--startnow` and has a free slot | Yes, if the host allows it with `--latejoin` or `--startnow` and has a free slot | No | Yes, if the host allows it with `--latejoin` and has a free slot |
+| Come back with your score | Yes, except after a normal quit | No. You can come back, as a new player. | No. You can come back, as a new player. | No | Yes, into the slot you left |
 | Files sent to you | Mod packs and custom maps, checked against what you have | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile` | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile`, and the custom map |
 | Lag countdown and F9 vote | Yes | No | No | No | No. A silent player is removed after 12 seconds. |
 | Automatic reconnect after losing sync | Yes | No | No. The game shows `OUT OF SYNC`. | No | No. The game shows `OUT OF SYNC`. |
