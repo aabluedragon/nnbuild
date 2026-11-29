@@ -55,7 +55,7 @@ Environment, besides `NNB_SW_DATA`:
 | `LJ_RULES` | The `-autonet` rules. Default `2,0,2,1,0,0,0,0,0,1`: co-operative, first level, monsters. The second number picks the level (0 to 3 with shareware data), the first 0 makes it a deathmatch. |
 | `LJ_REJOIN` | `join`: `same` (default) brings ALPHA back from the port it had, `other` from another one. |
 | `LJ_OPTS` | More options for every copy, for example `-allsync` (the game then compares eight sums instead of one). |
-| `LJ_HOST_OPTS` | `join`: more options for the host, for example `--headless`. |
+| `LJ_HOST_OPTS` | More options for the host, for example `--headless`. |
 | `LJ_HOST_ENV` | `join`: one `NAME=value` for the host's environment. `SDL_AUDIODRIVER=none` gives a host with no sound among players that have it. |
 
 The game reads two more names itself, for tests only:

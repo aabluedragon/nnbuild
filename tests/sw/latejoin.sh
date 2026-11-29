@@ -36,7 +36,7 @@
 #   LJ_REJOIN    same (default): ALPHA comes back from the port it had;
 #                other: from another port, as after a restart of its computer
 #   LJ_OPTS      more options for every copy of the game (for example -allsync)
-#   LJ_HOST_OPTS more options for the host in "join", for example --headless
+#   LJ_HOST_OPTS more options for the host, for example --headless
 #   LJ_HOST_ENV  one NAME=value for the host's environment in "join"; for
 #                example SDL_AUDIODRIVER=none gives a host with no sound among
 #                players who have it
@@ -212,7 +212,7 @@ levels)
     RULES="${LJ_RULES:-0,0,2,1,0,0,0,1,0,1}"
     PA=$((P + 1)); PB=$((P + 2)); PC=$((P + 3))
     # Nobody presses Space or Enter: the score screen has to end by itself.
-    start host HOST 140 "$(keys 5 130 nospace)" - -short --startnow -autonet "$RULES" -net "/p$P" /n0:4
+    start host HOST 140 "$(keys 5 130 nospace)" - $LJ_HOST_OPTS -short --startnow -autonet "$RULES" -net "/p$P" /n0:4
     wait_secs 12
     start alpha ALPHA 125 "$(keys 5 120 nospace)" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
     wait_secs 72
@@ -239,7 +239,7 @@ levels)
 
 churn)
     PB=$((P + 2)); PC=$((P + 3)); PD=$((P + 4))
-    start host HOST 100 "$(keys 5 90)" - --startnow -autonet "$RULES" -net "/p$P" /n0:4
+    start host HOST 100 "$(keys 5 90)" - $LJ_HOST_OPTS --startnow -autonet "$RULES" -net "/p$P" /n0:4
     wait_secs 8
     start bravo BRAVO 90 "$(keys 5 80)" - -autonet "$RULES" -net "/p$PB" /n0 "$(host_for $PB)"
     wait_secs 5
@@ -282,7 +282,7 @@ churn)
 
 quit)
     PA=$((P + 1))
-    start host HOST 44 "$(keys 5 40)" - --startnow -autonet "$RULES" -net "/p$P" /n0:4
+    start host HOST 44 "$(keys 5 40)" - $LJ_HOST_OPTS --startnow -autonet "$RULES" -net "/p$P" /n0:4
     wait_secs 6
     # Esc opens the menu, Up goes to its last entry (QUIT), Y answers "yes".
     start alpha ALPHA 30 "s3 hold:Up:2 hold:LCtrl:1 s1 hold:Escape:0.2 s1 hold:Up:0.2 s0.5 hold:Enter:0.2 s1 hold:Y:0.3 s600" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
@@ -305,7 +305,7 @@ quit)
 
 pair)
     PA=$((P + 1)); PB=$((P + 2))
-    start host HOST 60 "$(keys 8 50)" - --latejoin -autonet "$RULES" -net "/p$P" /n0:4
+    start host HOST 60 "$(keys 8 50)" - $LJ_HOST_OPTS --latejoin -autonet "$RULES" -net "/p$P" /n0:4
     wait_secs 3
     start alpha ALPHA 56 "$(keys 6 50)" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
     wait_secs 20
@@ -327,7 +327,7 @@ pair)
 
 classic)
     PA=$((P + 1)); PB=$((P + 2))
-    start host HOST 45 "$(keys 8 30)" - -autonet "$RULES" -net "/p$P" /n0:3
+    start host HOST 45 "$(keys 8 30)" - $LJ_HOST_OPTS -autonet "$RULES" -net "/p$P" /n0:3
     wait_secs 2
     start alpha ALPHA 42 "$(keys 8 30)" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
     wait_secs 1
