@@ -9547,7 +9547,7 @@ static bool G_BeginMultiplayer()
     // server did not finish content negotiation. Check the connection and
     // game version." Without an answer at all it would wait for ever.)
     {
-        static const unsigned char olderPlayer[4] = { PACKET_TYPE_VERSION, 0, 0x7f, BYTEVERSION };
+        unsigned char const olderPlayer[4] = { PACKET_TYPE_VERSION, 0, 0x7f, (unsigned char)BYTEVERSION };
         mmulti_setlegacyreject(olderPlayer, sizeof(olderPlayer));
     }
 
