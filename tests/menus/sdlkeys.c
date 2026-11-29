@@ -12,7 +12,7 @@
  *   key:<Name>     press and release: Enter Escape Up Down Left Right Backspace
  *                  Space F12 LCtrl RCtrl LShift, or a letter or digit
  *   hold:<Name>:<seconds>   the same key held down for a while (to walk, to fire)
- *   type:<text>    letters, digits and . : [ ] -
+ *   type:<text>    letters, digits and . : [ ] - _ ! (a space: key:Space)
  * The script is taken once: a program that starts itself again does not get
  * it a second time.
  */
@@ -92,6 +92,8 @@ static void type_char(char c)
     else if (c == '[') push_key(SDL_SCANCODE_LEFTBRACKET, '[', 0, text);
     else if (c == ']') push_key(SDL_SCANCODE_RIGHTBRACKET, ']', 0, text);
     else if (c == '-') push_key(SDL_SCANCODE_MINUS, '-', 0, text);
+    else if (c == '_') push_key(SDL_SCANCODE_MINUS, '-', 1, text);
+    else if (c == '!') push_key(SDL_SCANCODE_1, '1', 1, text);
 }
 
 static void *run(void *unused)

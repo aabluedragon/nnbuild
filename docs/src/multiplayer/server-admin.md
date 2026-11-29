@@ -185,6 +185,9 @@ The older command for built-in levels. Both values are numbers.
 changelevel 1 3
 ```
 
+With shareware data, which has one episode, it takes the level number only:
+`changelevel 3`. Unlike `map`, it works with shareware data.
+
 When a player other than the host uses it, it starts a vote instead.
 
 ### nextmap
