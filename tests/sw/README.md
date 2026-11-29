@@ -98,6 +98,10 @@ computer:
 | `pair` with `LJ_LOSS=2 LJ_JITTER=20` | pass, sums equal at 17 moves |
 | `levels` with `LJ_HOST_OPTS=--headless LJ_UPTIME=30 LJ_DELAY=50 LJ_LOSS=2` | 0 out of sync lines; sums equal at 37 moves on two levels |
 
+| `join`; `join` with `LJ_DELAY=100`; `join` with `LJ_DELAY=40 LJ_LOSS=3 LJ_JITTER=30`; `classic`; `single` (after the changes to drawing between ticks, 2026-11-29) | pass: 0 out of sync lines, sums equal at 24, 24, 23 and 13 moves |
+| `prediction.sh` with `PR_BUSY=1`, both games, RTT 0, 60, 120, 200 ms, 120 ms with 30 ms jitter, 240 and 60 frames a second | 18 two-player matches, 0 out of sync lines |
+| The web build (`WEB_GAMES=sw sh platform/build-web.sh`) joining a desktop host over WebTransport (`tests/webnet/game/web_mp_sw.sh … wt`), walking and turning | joins, moves and turns; 0 out of sync lines on both sides |
+
 Not run: Windows, a 32-bit build, the web build, a user map (the shareware
 data cannot load one), a match with eight players.
 
@@ -130,6 +134,22 @@ line per run:
 | `snaps` | Frames that jump: a step three times the steps around it and over 24 units or 3 degrees. |
 | `corrections` | SW: ticks at which the prediction was wrong and was made again. |
 | `hitches` | Frames more than four times the usual time apart (the computer was busy). |
+
+Results on 2026-11-29 (`PR_BUSY=1`, one run each; "before" is the code
+before the changes to drawing between ticks, the own view was the same):
+
+| RTT | fps | walk lat SW / Duke | mouse lat SW / Duke | walk jit SW / Duke | other back, SW before / after / Duke |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 240 | 19 / 17 ms | 1.8 / 16.5 ms | 0.9 / 3.7 u | 1.0 / 0.5 / 3.7 % |
+| 60 | 240 | 14 / 13 ms | 1.9 / 28.0 ms | 0.9 / 3.7 u | 0.5 to 17 / 0.4 / 1.3 % |
+| 120 | 240 | 21 / 30 ms | 3.0 / 19.4 ms | 0.5 / 3.9 u | 3.7 to 9.5 / 0.7 / 1.9 % |
+| 200 | 240 | 19 / 30 ms | 3.3 / 10.0 ms | 0.5 / 3.8 u | 15 to 17 / 0.9 / 3.0 % |
+| 120, 30 ms jitter | 240 | 20 / 14 ms | 2.7 / 21.4 ms | 0.6 / 1.3 u | 2.4 to 9.6 / 0.9 / 2.8 % |
+| 120 | 60 | 13 / 41 ms | 6.3 / 27.2 ms | 2.3 / 1.5 u | 2.1 / 1.8 / 0.1 % |
+
+The SW "before" range for "other back" is over the runs made: how often the
+game's ticks fell halfway through the input clock's count depends on how the
+two computers' clocks happen to line up.
 
 Other settings: `PR_LOSS` (percent), `PR_ROLE=host` (the host plays and is
 measured), `PR_SCRIPT=roam` (a minute of walking about the level),
