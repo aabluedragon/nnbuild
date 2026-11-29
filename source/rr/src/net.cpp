@@ -1383,7 +1383,9 @@ void Net_CorrectPrediction(void)
         Net_DoPrediction();
 }
 
-int g_numSyncBytes = 1;
+// NNBuild: one byte for each part of the state (see SyncNames), not one for
+// all of it, so that a loss of sync names the part.
+int g_numSyncBytes = 6;
 char g_szfirstSyncMsg[MAXSYNCBYTES][60];
 int g_foundSyncError = 0;
 
@@ -1574,6 +1576,17 @@ const char *SyncNames[] =
     NULL
 };
 
+// NNBuild: the same parts in plain words, for the log.
+static const char *const SyncParts[] =
+{
+    "the random numbers",
+    "the players (position, angle)",
+    "the players (view, health, sprites)",
+    "the projectiles",
+    "the enemies",
+    "the level (effects, walls, floors)",
+};
+
 static char(*SyncFunc[MAXSYNCBYTES + 1])(void) =
 {
     Net_RandomSync,
@@ -1697,8 +1710,7 @@ void  Net_AddSyncInfoToPacket(int *j)
 
 void Net_GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnectindex)
 {
-    int sb, i;
-    extern int syncvaltail, syncvaltottail;
+    int sb;
     playerdata_t *ppo = &g_player[otherconnectindex];
     char found = 0;
 
@@ -1735,35 +1747,47 @@ void Net_GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int ot
 
     // update syncstat
     // if any of the syncstat vars is non-0 then there is a problem
-    for (int TRAVERSE_CONNECT(i))
-    {
-        if (g_player[i].syncvalhead == syncvaltottail)
-            return;
-    }
 
-    //for (sb = 0; sb < g_numSyncBytes; sb++)
-    //    syncstat[sb] = 0;
+    // NNBuild: the values of one tick are compared once this machine has them
+    // from everyone it hears from. The host hears from every player. A player
+    // hears from the host only, so it compares the host's values with its own.
+    // (This used to compare a player only when its "connected" flag was set,
+    // which nothing ever set, so a loss of sync was never noticed; and with
+    // three players or more, the players did not compare at all.)
+    int const host = connecthead;
 
     while (1)
     {
-        for (int i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
+        if (g_player[host].syncvalhead == syncvaltottail || g_player[myconnectindex].syncvalhead == syncvaltottail)
+            return;
+
+        if (myconnectindex == host)
+            for (int TRAVERSE_CONNECT(i))
+                if (g_player[i].playerquitflag && g_player[i].syncvalhead == syncvaltottail)
+                    return;
+
+        int const slot = syncvaltottail & (SYNCFIFOSIZ - 1);
+
+        for (int TRAVERSE_CONNECT(i))
         {
+            if (i == host || !g_player[i].playerquitflag || (myconnectindex != host && i != myconnectindex))
+                continue;
+
             for (sb = 0; sb < g_numSyncBytes; sb++)
             {
-                if (g_player[i].connected && (g_player[i].syncval[syncvaltottail & (SYNCFIFOSIZ - 1)][sb] != g_player[connecthead].syncval[syncvaltottail & (SYNCFIFOSIZ - 1)][sb]))
+                if (g_player[i].syncval[slot][sb] != g_player[host].syncval[slot][sb])
                 {
+                    // Written to the log the first time each part differs.
+                    if (!syncstat[sb])
+                        LOG_F(ERROR, "Out of sync: %s differ between player %d (%s) and the host at tick %d",
+                              (unsigned)sb < ARRAY_SIZE(SyncParts) ? SyncParts[sb] : "the state", i,
+                              g_player[i].user_name, syncvaltottail);
                     syncstat[sb] = 1;
                 }
             }
         }
 
         syncvaltottail++;
-
-        for (int TRAVERSE_CONNECT(i))
-        {
-            if (g_player[i].syncvalhead == syncvaltottail)
-                return;
-        }
     }
 }
 

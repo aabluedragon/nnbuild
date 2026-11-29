@@ -9033,6 +9033,44 @@ int G_DoMoveThings(void)
         }
     */
 
+    // NNBuild, for the tests: RR_DESYNC_AT=<n> in the environment spoils the
+    // random numbers on this machine at the n-th tick it runs, to show that a
+    // loss of sync is noticed and written to the log.
+    {
+        static int desyncAt = -1;
+
+        if (desyncAt == -1)
+        {
+            char const *const env = getenv("RR_DESYNC_AT");
+            desyncAt = env ? Batoi(env) : 0;
+        }
+
+        if (desyncAt > 0 && g_moveThingsCount == (uint32_t)desyncAt)
+        {
+            LOG_F(WARNING, "RR_DESYNC_AT: spoiling the random numbers at tick %d", desyncAt);
+            randomseed += 12345;
+        }
+
+        // RR_ENDLEVEL_AT=<n>: the level ends when the first player has been
+        // in it for n ticks, as if someone had reached the exit. That count is
+        // part of the state of the match, so every machine of a match that
+        // has this setting ends the level at the same tick.
+        static int endLevelAt = -1;
+
+        if (endLevelAt == -1)
+        {
+            char const *const env = getenv("RR_ENDLEVEL_AT");
+            endLevelAt = env ? Batoi(env) : 0;
+        }
+
+        if (endLevelAt > 0 && g_player[connecthead].ps->player_par == endLevelAt
+            && !(g_player[myconnectindex].ps->gm & MODE_EOL))
+        {
+            LOG_F(INFO, "RR_ENDLEVEL_AT: ending the level at tick %d of it", endLevelAt);
+            P_EndLevel();
+        }
+    }
+
     Net_GetSyncStat();
 
     g_moveThingsCount++;
