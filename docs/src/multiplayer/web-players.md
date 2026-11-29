@@ -53,6 +53,17 @@ same settings from the page too: `?join=203.0.113.10:23513&args=-autonet
 0,0,0,1,0,0,2,3,0,1`. A host that starts the match from its Network Game menu
 needs nothing more.
 
+**Blood** and **Redneck Rampage** in the browser also join with
+`?join=<address>` only; their own multiplayer menus are not for the web
+build. Unlike Shadow Warrior, their matches can be joined while they run, when
+the host lets players in (`--startnow` or `--latejoin`, see
+[Blood](../games/blood.md#multiplayer) and
+[Redneck Rampage](../games/redneck-rampage.md#multiplayer)): the browser
+player gets the state of the match and is in it within a second, as a desktop
+player is. Blood takes the port with the address as the other games do
+(`?join=203.0.113.10:23513`); the page passes it to the game as `-client` and
+`-port`.
+
 The web build can only join; it cannot host a match. A match from the list
 can be joined when its host's game port can be reached directly (see below):
 the list also shows matches that a desktop build would reach by hole
@@ -68,6 +79,12 @@ punching, and those do not connect from a browser.
   mmulti: players can also join from a web browser (WebRTC and WebTransport)
   ```
 
+  A Blood or Redneck Rampage host says instead:
+
+  ```text
+  Players in web browsers can join on this port (WebTransport and WebRTC).
+  ```
+
 - **A UDP port that the browser can reach directly.** This is the game port:
   23513, or the one given with `/p`. Behind a home router, forward that UDP
   port to the host's computer. [Hole punching](lobby-server.md#hole-punching)
@@ -80,7 +97,8 @@ Browser players and desktop players can be in the same match. To the game a
 browser player is a player like any other: the same slots, the same admin
 commands, the same rules for joining a match that is already running.
 
-To host without taking browser players, start the host with `--noweb`.
+To host without taking browser players, start the host with `--noweb` (any
+game).
 
 ## How the connection is made
 
@@ -125,7 +143,7 @@ address.
 | Some port numbers are refused by browsers | Chrome will not connect to ports it considers unsafe, such as 6000 and 6665 to 6669. The standard port 23513 is fine. |
 | A page from the internet joining a host on your own network | Chrome asks for permission to reach the local network first. |
 | Joining a running match on a 64-bit host needs a browser with 64-bit WebAssembly | Chrome 133 and Firefox 134 or later have it. A browser without it is told "This browser cannot join a running match." and can join before the match starts. |
-| Duke Nukem 3D only | The web build has no other game. |
+| Duke Nukem 3D, Shadow Warrior, Blood and Redneck Rampage only | Exhumed has no web build. |
 
 ## When it does not connect
 

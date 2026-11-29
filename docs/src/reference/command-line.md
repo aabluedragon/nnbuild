@@ -207,7 +207,7 @@ The Duke, SW and Exhumed runtimes start network games with `-net`.
 | `--latejoin` | `-lj` | | Duke, Exhumed | Host: let players join while the match is running. |
 | `--latejoin` | `-lj` | | SW | Host: start when one other player has connected; the other places stay open. |
 | `--async` | `-as` | | Duke | Host: never make everyone wait for one slow player. Only that player feels the delay. Without it, all players wait for each other. |
-| `--noweb` | `--no-web` | | Duke | Host: do not take players who join from a web browser. See [Players in a web browser](../multiplayer/web-players.md). |
+| `--noweb` | `--no-web` | | Duke, SW, Blood, RR, Exhumed | Host: do not take players who join from a web browser. See [Players in a web browser](../multiplayer/web-players.md). |
 | `--zeroping` | | | Duke | Shows where your own bullets hit (pistol, shotgun, chaingun) at once instead of waiting for the server. Each player sets this for themselves. |
 | `--nplayers` | `-np` | number | Exhumed, RR | Number of players to wait for before the match starts. The default is 2. |
 | `--netfile` | `-nf` | file | Exhumed, RR | Host: send this file to players who join. Blood accepts `--netfile` only. |
@@ -522,6 +522,7 @@ runtime uses it:
 | `-noaim` | | Turns auto-aim off. |
 | `-skill` | 0 to 4 | Player handicap. This is not the difficulty. |
 | `-setupfile` | file | The same as `-cfg`. |
+| `-cmd` | console command | Runs a console command once the settings are read. Can be given up to 16 times. |
 
 ### Redneck Rampage
 
@@ -530,6 +531,7 @@ runtime uses it:
 | `--players` | number | Fake multiplayer with that many players, for testing. |
 | `-rotatesprite-no-widescreen` | | Stretches screen drawing from scripts to the full screen. |
 | `-nocontroller` | | Turns controller support off. |
+| `-cmd` | console command | Runs a console command once the settings are read. Can be given up to 16 times. |
 
 ### Exhumed
 

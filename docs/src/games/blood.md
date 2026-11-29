@@ -114,6 +114,7 @@ nnbuild --game blood --skip-menu -client 192.0.2.10
 | `-port <n>` | The server's port. The default is 23513. |
 | `-clientport <n>` | The local port a client uses. |
 | `-netretry` | Client: keep trying to connect. Hold Escape to stop. |
+| `--noweb` | Server: take no players from web browsers. |
 | `-auto` | Start the network game without waiting in the menu. Also skips the intro. |
 | `-mp_mode <0-2>` | Game mode: 0 co-op, 1 Bloodbath, 2 teams. |
 | `-mp_level <episode> <level>` | Level for the match. |
@@ -208,6 +209,15 @@ as `-ad` or `-jl`, and stops when it is given one.
 A player who receives a file with `--netfile` gets it written into the folder
 the game runs from. Files of type `.grp`, `.zip`, `.pk3`, `.pk4` and `.rff`
 are loaded at once. A file the player already has is not sent again.
+
+## In a web browser
+
+Blood also runs in a web browser, with the shareware version (1.11) or your own
+`BLOOD.RFF` and the files beside it, as a program of its own (`nblood`). A player in the browser can join a
+match that a desktop build hosts, also one that is already running, over
+WebTransport or WebRTC on the host's usual port; the host needs nothing
+extra. See [Web build](../building/web.md) and
+[Players in a web browser](../multiplayer/web-players.md).
 
 ## Known limits
 
