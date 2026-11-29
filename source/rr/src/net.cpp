@@ -3267,9 +3267,9 @@ static void Net_SetLobbyInfo(void)
 
     NNB_SetInfo("skillname", Net_ListName(skillName, listName, sizeof(listName)));
 
-    // This game's network is its own (enet), not the engine's: players in a
-    // web browser cannot reach it.
-    NNB_SetInfo("web", "0");
+    // Players in web browsers join through the enet host's own socket
+    // (enet_webnet.h), unless --noweb.
+    NNB_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
 }
 
 void Net_HostAdvertise(void)  // pulse this server to the masterserver (host only)

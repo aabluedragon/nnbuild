@@ -191,6 +191,7 @@ Lobby options:
 | Option | Meaning |
 | --- | --- |
 | `--advertise <address>` | Server: list this game on the lobby server at `address`. |
+| `--servername <name>` | Server: the name the lobby shows, instead of the host's player name (useful for a `--headless` host named `spectator`). |
 | `--lobbylist <address>` | Write the games listed on that lobby server to the log. |
 | `--joinlobby <address>` | Connect to the first game listed on that lobby server. `-client` is not needed. |
 | `--netfile <file>` | Server: send this file to players who connect. Can be given up to eight times. |

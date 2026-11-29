@@ -2246,12 +2246,55 @@ static char s_blMasterAddr[128] = "";  // masterserver used for -joinlobby / NAT
 
 void Net_SetAdvertise(const char *addr) { NNB_SetAdvertise(addr); }  // -advertise <masteraddr> (shared)
 
+// --servername: the name the lobby shows. Empty: the host's player name. A
+// headless host is usually named "spectator" (that name makes it watch with
+// -mp_spectating), which says nothing about the server.
+char gNetServerName[48];
+
+// What this match says about itself in the lobby's list, besides its name, map
+// and player counts (the keys are listed in masterserver.h; the other games set
+// the same). Set before every report: what changed goes out with the next one.
+static void Net_SetLobbyInfo(void)
+{
+    // The shareware version names its art SHARE000.ART (tile.cpp); the full
+    // game has TILES000.ART. Looked up once.
+    static int shareware = -1;
+    if (shareware < 0)
+        shareware = !testkopen("TILES000.ART", 0) && testkopen("SHARE000.ART", 0);
+    NNB_SetInfo("edition", shareware ? "Blood Shareware" : "Blood");
+
+    // One of the game's own levels has a title in BLOOD.INI; a map file has none.
+    char const *title = levelGetTitle();
+    NNB_SetInfo("maptype", title ? "level" : "user");
+    NNB_SetInfo("maptitle", title ? title : "");
+
+    static char const *const modes[] = { "Single Player", "Cooperative", "BloodBath", "Teams" };
+    NNB_SetInfo("mode", (unsigned)gGameOptions.nGameType < ARRAY_SIZE(modes) ? modes[(unsigned)gGameOptions.nGameType] : "");
+
+    int const monsters = gGameOptions.nMonsterSettings != 0;
+    NNB_SetInfo("monsters", monsters ? "1" : "0");
+    if (monsters && (unsigned)gGameOptions.nDifficulty < 5)
+    {
+        NNB_SetInfoInt("skill", gGameOptions.nDifficulty + 1);
+        NNB_SetInfo("skillname", zDiffStrings[(unsigned)gGameOptions.nDifficulty]);
+    }
+    else
+    {
+        NNB_SetInfo("skill", "");
+        NNB_SetInfo("skillname", "");
+    }
+
+    NNB_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
+}
+
 void Net_HostAdvertise(void)  // pulse this server to the masterserver (host only)
 {
     NNB_SetLobbyGame("blood");
+    Net_SetLobbyInfo();
     char map[24];
     Bstrncpyz(map, gGameOptions.zLevelName[0] ? gGameOptions.zLevelName : "Blood", sizeof(map));
-    NNB_HostAdvertisePulse(gNetMode == NETWORK_SERVER, szPlayerName[0] ? szPlayerName : "NNBuild Blood server",
+    NNB_HostAdvertisePulse(gNetMode == NETWORK_SERVER,
+                          gNetServerName[0] ? gNetServerName : szPlayerName[0] ? szPlayerName : "NNBuild Blood server",
                           gNetPort, numplayers, max(gNetMaxPlayers, gNetPlayers), map);
 }
 

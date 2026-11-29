@@ -1702,6 +1702,7 @@ SWITCH switches[] = {
     { "chatpipe", 65, 1 },
     { "cmd", 93, 1 },        // NNBuild: -cmd <console command>, run once the settings are read
     { "noweb", 94, 0 },      // NNBuild: host, take no players from web browsers
+    { "servername", 95, 1 }, // NNBuild: the name this server shows in the lobby
     { "no-web", 94, 0 },
     { NULL, 0, 0 }
 };
@@ -2207,6 +2208,9 @@ void ParseOptions(void)
             break;
         case 94: // NNBuild: --noweb
             mmulti_allowwebplayers(0);
+            break;
+        case 95: // NNBuild: --servername <name>: the lobby shows this instead of the host's player name
+            if (OptArgc >= 1) Bstrncpyz(gNetServerName, OptArgv[0], sizeof(gNetServerName));
             break;
         case 93: // NNBuild: -cmd <console command>
             if (OptArgc < 1)
