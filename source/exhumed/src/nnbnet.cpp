@@ -166,6 +166,12 @@ static uint8_t     s_lateGoGone[kMaxPlayers];
 static int         s_lateGoSlot = -1;
 static int         s_lateGoRejoin;
 static int         s_lateGoReady;
+// A GO has been taken in and this machine has not acted on it yet. Every
+// packet behind the GO belongs to the rebased lockstep (ticks counted from 0
+// again), so none may be read before the rebase: an input for new tick 3
+// read while the old tick is 124 is thrown away as already run, and the
+// rebase would wipe it anyway, leaving every machine waiting for it.
+static int         s_lateGoHold;
 static char        s_lateName[11];
 static int         s_lateColor;
 static char       *s_lateSnapshot;
@@ -712,6 +718,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
                 Bmemcpy(s_lateGoSlots, &pkt[15], sizeof(s_lateGoSlots));
                 Bmemcpy(s_lateGoGone, &pkt[15 + kMaxPlayers], sizeof(s_lateGoGone));
                 s_lateGoReady = 1;
+                s_lateGoHold = 1;
             }
             break;
 
@@ -724,7 +731,8 @@ static void ExNet_Pump(void)
 {
     int from, len;
 
-    while ((len = ExNet_Recv(&from, s_packbuf)) > 0)
+    // Stop at a GO (see s_lateGoHold); the rest is read after the rebase.
+    while (!s_lateGoHold && (len = ExNet_Recv(&from, s_packbuf)) > 0)
         ExNet_HandlePacket(from, s_packbuf, len);
 }
 
@@ -1106,6 +1114,7 @@ static void ExNet_RebaseLateJoin(void)
     s_lateFreezeTick = UINT32_MAX;
     Bmemset(s_lateFrozen, 0, sizeof(s_lateFrozen));
     s_lateGoReady = 0;
+    s_lateGoHold = 0;
     s_lateGoSlot = -1;
     s_lateGoRejoin = 0;
     s_latePendingRejoin = 0;
@@ -1719,6 +1728,8 @@ static void ExNet_CheckLatePromotion(void)
     if (player < 0 || !ExNet_FinishLatePromotion(player))
     {
         LOG_F(ERROR, "Exhumed net: rejected invalid late-join promotion");
+        s_lateGoReady = 0;
+        s_lateGoHold = 0;
         if (ExNet_IsServer())
             ExNet_AbortLateJoin("one peer rejected roster promotion");
     }
@@ -1856,6 +1867,12 @@ void ExNet_LoadTickInputs(void)
             {
                 s_gone[p] = 2;          // apply the removal exactly once, on every machine
                 LogoffPlayer(player);
+                // Host: a player who quit is still connected for a moment, and
+                // its slot would be taken for a rejoin by that old connection,
+                // which then goes away. Free the slot for a new one. (A player
+                // dropped for its silence has been let go already.)
+                if (ExNet_IsServer() && mmulti_slotconnected(p))
+                    mmulti_dropslot(p);
             }
             Bmemset(&sPlayerInput[player], 0, sizeof(sPlayerInput[player]));
             continue;
@@ -2039,7 +2056,11 @@ void ExNet_SendQuit(void)
 
     uint8_t pkt[5];
     pkt[0] = EXNET_PT_QUIT;
-    NNB_put32((char *)&pkt[1], s_netTick + EXNET_INPUT_DELAY);
+    // Gone from the first tick this machine has not published input for.
+    // (s_netTick + EXNET_INPUT_DELAY is that tick only right after an
+    // ExNet_Update; a tick run since then left a hole the others waited on
+    // for ever.)
+    NNB_put32((char *)&pkt[1], s_sendTick);
     ExNet_Broadcast(pkt, sizeof(pkt));
 
     // The reliable channel needs a moment to hand the message over before we

@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "typedefs.h"
 #include "network.h"
+#include "nnbnet.h"
 #include "serial.h"
 #include "input.h"
 
@@ -60,5 +61,12 @@ void AbortNetworkPlay()
 
 void UnInitNet()
 {
-
+    // NNBuild: leaving by the console's "quit" (or any other way out through
+    // ShutDown) says so to the other players, as the menu's quit does, so they
+    // drop this player at an agreed tick instead of waiting for its input.
+    if (ExNet_Enabled())
+    {
+        ExNet_SendQuit();
+        ExNet_Shutdown();
+    }
 }
