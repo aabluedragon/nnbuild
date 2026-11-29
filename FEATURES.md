@@ -37,7 +37,8 @@ This page lists what NNBuild adds on top of that, in plain language.
   can host a game (public or local network) or join one, without typing any
   launch commands.
 - **Game list.** Join Game shows the games people are hosting, with the server
-  name, size and current map. Pick one to join, or type an address yourself.
+  name, size and current map, and for the one you pick: the game version, the
+  kind of match, the monsters and their difficulty, and the mods it uses. Pick one to join, or type an address yourself.
   The list comes from a public lobby server that works out of the box, and
   shows only games you can join: those of the game you are playing.
   NNBuild can run as a lobby server too, so any community can keep its own
@@ -61,8 +62,9 @@ This page lists what NNBuild adds on top of that, in plain language.
   and tells you so.
 - **Players in a web browser (experimental).** NNBuild can also be built as a
   web page that runs Duke Nukem 3D in a browser, and that page can join a
-  match a desktop host is running. The host sets nothing up: browser players
-  come in on the same port as everyone else. See
+  match a desktop host is running, picked from the same game list or typed by
+  address. It draws up to 240 frames a second. The host sets nothing up:
+  browser players come in on the same port as everyone else. See
   [Players in a web browser](https://nnb.nukemnet.com/multiplayer/web-players.html).
 
 ### While you play

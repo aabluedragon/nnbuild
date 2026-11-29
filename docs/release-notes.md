@@ -8,45 +8,50 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Players in a web browser, two additions to the multiplayer menus, and three
-fixes for bugs that players reported.
+Joining a running Blood match, a fuller list of matches that web pages can
+read too, and the browser version drawing up to 240 frames a second.
 
 **New**
 
-- **A host takes players from a web browser.** NNBuild can be built as a web
-  page that runs Duke Nukem 3D in a browser
-  ([Web build](https://nnb.nukemnet.com/building/web.html), experimental, not
-  among the downloads below). That page can now join a match that a desktop
-  build hosts. The host sets nothing up: browser players come in on the game's
-  usual UDP port, next to everyone else. Start the host with `--noweb` to
-  refuse them. See
-  [Players in a web browser](https://nnb.nukemnet.com/multiplayer/web-players.html).
-- **JOIN BY ADDRESS takes any kind of address.** An IPv4 address, an IPv6
-  address or a host name, each with or without a port:
-  `203.0.113.10`, `[2001:db8::10]:1337`, `play.example.org:1337`.
-- **HOST GAME lets you choose the port.** The new HOST PORT entry sets it, and
-  has a button to go back to the standard port 23513.
+- **Blood: join a match that is already running.** A Blood host started with
+  `--startnow` (alone, at once) or `--latejoin` takes players while the match
+  runs; they can leave and come back. Every machine stays in step. A host
+  without a window (`--headless`) uses almost no processor time, moves past
+  the end-of-level screen by itself and starts a new match after the last
+  level. Blood also finds the art of its shareware version now (`SHARE000.ART`),
+  which it could not before. See
+  [Blood](https://nnb.nukemnet.com/games/blood.html).
+- **The list of matches says more.** Next to its name, map and players, a
+  match now says which game data it uses, which program hosts it and its
+  version, whether the map is one of the game's levels or a map file and the
+  level's title, the mods, the kind of match, the monsters and how hard they
+  are, and whether players in a web browser can join. JOIN GAME shows this for
+  the match under the cursor, and `serverlist` prints it. Duke Nukem 3D and
+  Exhumed report it now; matches hosted by older releases are listed as
+  before.
+- **Web pages can read the list.** The lobby also answers over the web: the
+  public one at `https://nnb.ms.nukemnet.com/list.json`. The browser version
+  of NNBuild uses it: its MULTIPLAYER menu has JOIN GAME, with the same list
+  as the desktop program. See
+  [Lobby server](https://nnb.nukemnet.com/multiplayer/lobby-server.html).
+- **The browser version draws up to 240 frames a second,** as many as the
+  screen shows, instead of 60. A new FRAME RATE entry in VIDEO SETUP sets
+  another limit (SCREEN, 30 to 360, or NONE).
 
 **Fixed**
 
-- **Picking up a weapon after joining a running match.** In a Duke Nukem 3D
-  match where weapons stay when picked up (`-wstay`), a player who joined
-  while the match was running fell out of step with the host on the first
-  weapon they picked up, was reconnected, and in the end had to start the game
-  again. The fault was on the joining side, so each player needs this release,
-  not only the host.
-- **`--zeroping` no longer stops with an error.** With that option the first
-  shot showed "Critical Error in A_InsertSprite" and nothing was shown early.
-  It now does what it says for bullets: the hits of the pistol, the shotgun
-  and the chaingun appear the moment you fire. Other weapons are shown as
-  before.
-- **Shadow Warrior: players load the host's map.** When the host started a
-  match on a map file (`-map`), the other players received the file but loaded
-  the first level, and the match was out of step from the start. The host now
-  says which map the match is on, and the players load it. They need neither
-  the file nor `-map`. Host and players both need this release. Shadow
-  Warrior's log now also names the level it loads and says when a match is out
-  of step.
+- **Browser version: changing the resolution or FULLSCREEN in VIDEO SETUP,
+  then starting a game, crashed** ("memory access out of bounds"). FULLSCREEN
+  now fills the screen through the page, and other resolutions work.
+- Console: `r_maxfps -1` (one frame per refresh of the screen) is accepted
+  again; Duke's own version of the command refused it.
+
+**Known issue**
+
+- A player who rejoins a running Duke Nukem 3D match into the slot of an
+  earlier player can, now and then, fall out of step with the host after
+  picking up a weapon. The game reconnects them by itself. Seen once in seven
+  runs of the same test; being looked into.
 
 ## Downloads
 
