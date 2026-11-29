@@ -90,6 +90,11 @@ computer:
 | `fault`, `churn` with `LJ_HOST_OPTS=--headless` | as without it |
 | `levels` with `LJ_HOST_OPTS=--headless LJ_DELAY=100` | 0 out of sync lines; sums equal at 36 moves on two levels |
 | `quit` | pass: the host saw ALPHA leave by itself and took it in again |
+| `join` with `LJ_HOST_OPTS=--headless` and `LJ_UPTIME=30`; and with `LJ_UPTIME=50 LJ_DELAY=30 LJ_LOSS=2 LJ_JITTER=20` | 0 out of sync lines in 4 logs; sums equal at all 24 moves compared. Before the fix for long uptimes no player got in. |
+| `join` with `LJ_HOST_OPTS=--headless LJ_DELAY=40 LJ_LOSS=3 LJ_JITTER=30` | the same |
+| `churn` with `LJ_HOST_OPTS=--headless LJ_DELAY=20 LJ_LOSS=3 LJ_JITTER=30` | 0 out of sync lines; ALPHA in and taken out 3 times; sums equal at 14 moves |
+| `pair` with `LJ_LOSS=2 LJ_JITTER=20` | pass, sums equal at 17 moves |
+| `levels` with `LJ_HOST_OPTS=--headless LJ_UPTIME=30 LJ_DELAY=50 LJ_LOSS=2` | 0 out of sync lines; sums equal at 37 moves on two levels |
 
 Not run: Windows, a 32-bit build, the web build, a user map (the shareware
 data cannot load one), a match with eight players.
