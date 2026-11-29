@@ -8,50 +8,41 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Joining a running Blood match, a fuller list of matches that web pages can
-read too, and the browser version drawing up to 240 frames a second.
+Joining running matches of Shadow Warrior and Redneck Rampage, the Redneck
+Rampage demo, and Shadow Warrior in the browser.
 
 **New**
 
-- **Blood: join a match that is already running.** A Blood host started with
-  `--startnow` (alone, at once) or `--latejoin` takes players while the match
-  runs; they can leave and come back. Every machine stays in step. A host
-  without a window (`--headless`) uses almost no processor time, moves past
-  the end-of-level screen by itself and starts a new match after the last
-  level. Blood also finds the art of its shareware version now (`SHARE000.ART`),
-  which it could not before. See
-  [Blood](https://nnb.nukemnet.com/games/blood.html).
-- **The list of matches says more.** Next to its name, map and players, a
-  match now says which game data it uses, which program hosts it and its
-  version, whether the map is one of the game's levels or a map file and the
-  level's title, the mods, the kind of match, the monsters and how hard they
-  are, and whether players in a web browser can join. JOIN GAME shows this for
-  the match under the cursor, and `serverlist` prints it. Duke Nukem 3D and
-  Exhumed report it now; matches hosted by older releases are listed as
-  before.
-- **Web pages can read the list.** The lobby also answers over the web: the
-  public one at `https://nnb.ms.nukemnet.com/list.json`. The browser version
-  of NNBuild uses it: its MULTIPLAYER menu has JOIN GAME, with the same list
-  as the desktop program. See
-  [Lobby server](https://nnb.nukemnet.com/multiplayer/lobby-server.html).
-- **The browser version draws up to 240 frames a second,** as many as the
-  screen shows, instead of 60. A new FRAME RATE entry in VIDEO SETUP sets
-  another limit (SCREEN, 30 to 360, or NONE).
+- **Shadow Warrior: join a match that is already running.** A host started
+  with `--startnow` (alone, at once) or `--latejoin` takes players while the
+  match runs; they can leave and come back. `--headless` runs a host without a
+  window. Players need this release too; their command line stays as it was.
+  See [Shadow Warrior](https://nnb.nukemnet.com/games/shadow-warrior.html).
+- **Redneck Rampage: the 1997 demo plays,** and a server started with
+  `--latejoin` takes players while the match runs. See
+  [Redneck Rampage](https://nnb.nukemnet.com/games/redneck-rampage.html).
+- **Shadow Warrior in the browser.** The web build now has a Shadow Warrior
+  program next to Duke Nukem 3D's, up to 240 frames a second, joining a desktop
+  host's match, also one that is already running.
+- Shadow Warrior and Redneck Rampage report their match details to the lobby
+  (game data, kind of match, monsters, level), like Duke Nukem 3D.
+- A loss of sync in Shadow Warrior and Redneck Rampage is written to the log.
 
 **Fixed**
 
-- **Browser version: changing the resolution or FULLSCREEN in VIDEO SETUP,
-  then starting a game, crashed** ("memory access out of bounds"). FULLSCREEN
-  now fills the screen through the page, and other resolutions work.
-- Console: `r_maxfps -1` (one frame per refresh of the screen) is accepted
-  again; Duke's own version of the command refused it.
+- **A player connecting again** could hold two places at the host, keeping
+  others out for about 20 seconds, or take packets of its earlier connection
+  as new and lose sync at once. Affects every game on NNBuild's network layer.
+- **Shadow Warrior shareware** ended a network game of more than 4 players
+  without a word when it had no window; the log now says why (the shareware
+  episode's limit).
+- **Redneck Rampage:** `--monsters <n>` gave no enemies at all.
 
 **Known issue**
 
 - A player who rejoins a running Duke Nukem 3D match into the slot of an
   earlier player can, now and then, fall out of step with the host after
-  picking up a weapon. The game reconnects them by itself. Seen once in seven
-  runs of the same test; being looked into.
+  picking up a weapon. The game reconnects them by itself.
 
 ## Downloads
 
