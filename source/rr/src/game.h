@@ -294,6 +294,7 @@ extern float r_ambientlight;
 
 extern int32_t g_Debug;
 extern int32_t g_Shareware;
+extern int32_t g_enemiesFromCommandLine;  // NNBuild: --monsters <n> or --skill <n> was given
 extern int32_t g_cameraClock;
 extern int32_t g_cameraDistance;
 extern int32_t g_crosshairSum;

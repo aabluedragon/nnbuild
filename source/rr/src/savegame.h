@@ -123,6 +123,8 @@ void G_DeleteSave(savebrief_t const & sv);
 void G_DeleteOldSaves(void);
 uint16_t G_CountOldSaves(void);
 int32_t G_SavePlayer(savebrief_t & sv, bool isAutoSave);
+char *G_SaveNetSnapshot(int32_t *length);
+int32_t G_LoadNetSnapshot(const char *data, int32_t length);
 int32_t G_LoadPlayer(savebrief_t & sv);
 int32_t G_LoadSaveHeaderNew(char const *fn, savehead_t *saveh);
 void ReadSaveGameHeaders(void);

@@ -7834,6 +7834,8 @@ static void G_FatalEngineError(void)
     app_exit(6);
 }
 
+static void G_ApplyCommandName(void);
+
 static void G_Startup(void)
 {
     int32_t i;
@@ -7868,17 +7870,7 @@ static void G_Startup(void)
     if (g_noSound) ud.config.SoundToggle = 0;
     if (g_noMusic) ud.config.MusicToggle = 0;
 
-    if (CommandName)
-    {
-        //        Bstrncpy(szPlayerName, CommandName, 9);
-        //        szPlayerName[10] = '\0';
-        Bstrcpy(tempbuf,CommandName);
-
-        while (Bstrlen(OSD_StripColors(tempbuf,tempbuf)) > 10)
-            tempbuf[Bstrlen(tempbuf)-1] = '\0';
-
-        Bstrncpyz(szPlayerName, tempbuf, sizeof(szPlayerName));
-    }
+    G_ApplyCommandName();
 
     if (CommandMap)
     {
@@ -8050,6 +8042,7 @@ void G_UpdatePlayerFromMenu(void)
 
 void G_BackToMenu(void)
 {
+    g_netMatchRunning = 0;
     boardfilename[0] = 0;
     if (ud.recstat == 1) G_CloseDemoWrite();
     ud.warp_on = 0;
@@ -8154,6 +8147,22 @@ static int32_t check_filename_casing(void)
 }
 #endif
 
+// The player's name from the command line (-name).
+static void G_ApplyCommandName(void)
+{
+    if (CommandName)
+    {
+        //        Bstrncpy(szPlayerName, CommandName, 9);
+        //        szPlayerName[10] = '\0';
+        Bstrcpy(tempbuf,CommandName);
+
+        while (Bstrlen(OSD_StripColors(tempbuf,tempbuf)) > 10)
+            tempbuf[Bstrlen(tempbuf)-1] = '\0';
+
+        Bstrncpyz(szPlayerName, tempbuf, sizeof(szPlayerName));
+    }
+}
+
 void G_MaybeAllocPlayer(int32_t pnum)
 {
     if (g_player[pnum].ps == NULL)
@@ -8257,6 +8266,12 @@ int RR_app_main(int argc, char const * const * argv)
     }
     if (g_netStartNow)
         ud.warp_on = 0;
+
+    // NNBuild: how many players a server that starts the match by itself waits
+    // for. --nplayers says; without it, two, or with --latejoin none but the
+    // server itself: the others join while the match runs.
+    if (g_netStartNowPlayers == 0)
+        g_netStartNowPlayers = g_netLateJoin ? 1 : 2;
 
     // This needs to happen afterwards, as G_CheckCommandLine() is where we set
     // up the command-line-provided search paths (duh).
@@ -8478,7 +8493,10 @@ int RR_app_main(int argc, char const * const * argv)
 
     if (g_netServer || ud.multimode > 1)
     {
-        if (ud.warp_on == 0)
+        // NNBuild: not when the command line asked for enemies (--monsters,
+        // --skill). A server that starts the match by itself has no menu to
+        // ask for them in.
+        if (ud.warp_on == 0 && !g_enemiesFromCommandLine)
         {
             ud.m_monsters_off = 1;
             ud.m_player_skill = 0;
@@ -8490,6 +8508,10 @@ int RR_app_main(int argc, char const * const * argv)
     ++ud.executions;
     CONFIG_WriteSetup(1);
     CONFIG_ReadSetup();
+
+    // NNBuild: reading the settings again put the name from the settings file
+    // back in place of the one from the command line.
+    G_ApplyCommandName();
 
     char const * rtsname = g_rtsNamePtr ? g_rtsNamePtr : ud.rtsname;
     RTS_Init(rtsname);
@@ -8654,6 +8676,10 @@ int RR_app_main(int argc, char const * const * argv)
 
     //    getpackets();
 
+    // NNBuild: start-up is complete. From here on packets are acted on, and
+    // a -connect from the command line is made.
+    Net_StartupDone();
+
 MAIN_LOOP_RESTART:
     totalclock = 0;
     ototalclock = 0;
@@ -8677,7 +8703,9 @@ MAIN_LOOP_RESTART:
         // may change ud.warp_on in an error condition
     }
 
-    if (ud.warp_on == 0)
+    // NNBuild: not when a server has started its match by itself already
+    // (Net_StartupDone); the game is in the level then.
+    if (ud.warp_on == 0 && !(g_player[myconnectindex].ps->gm & MODE_GAME))
     {
         if ((g_netServer || ud.multimode > 1) && boardfilename[0] != 0)
         {
@@ -8696,9 +8724,13 @@ MAIN_LOOP_RESTART:
 
             G_NewGame_EnterLevel();
 
+            // NNBuild: a server on a map file is in its match from here
+            if (g_netServer)
+                g_netMatchRunning = 1;
+
             Net_WaitForEverybody();
         }
-        else// if (g_networkMode != NET_DEDICATED_SERVER)
+        else if (!g_netClient)  // NNBuild: no title while connected; the host's match can begin at any moment
             G_DisplayLogo();
 
         //if (g_networkMode != NET_DEDICATED_SERVER)
@@ -8740,6 +8772,9 @@ MAIN_LOOP_RESTART:
         }
 
         Net_GetPackets();
+
+        // NNBuild: a player who joins the running match enters between two ticks
+        Net_CheckLateJoin();
 
         // only allow binds to function if the player is actually in a game (not in a menu, typing, et cetera) or demo
         CONTROL_BindsEnabled = !!(g_player[myconnectindex].ps->gm & (MODE_GAME|MODE_DEMO));
@@ -8854,11 +8889,19 @@ MAIN_LOOP_RESTART:
             }
         }
 
-        /*if (g_networkMode == NET_DEDICATED_SERVER)
+        if (g_forceHeadless)
         {
-            idle();
+            // NNBuild: a server without a window draws nothing. The tick loop
+            // above waits for a frame between its rounds, so one is counted;
+            // and while no tick is due the processor is given back. (This
+            // loop used to draw every frame into nothing and keep a
+            // processor core busy all the time.)
+            frameJustDrawn = true;
+
+            if (totalclock < ototalclock+TICSPERFRAME)
+                idle();
         }
-        else */if (engineFPSLimit() || g_saveRequested)
+        else if (engineFPSLimit() || g_saveRequested)
         {
             int const smoothRatio = calc_smoothratio(totalclock, ototalclock);
 
@@ -8923,6 +8966,12 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
         }
         if (i >= 0) break;
         if (G_DoMoveThings()) return 1;
+
+        // NNBuild: the level ended at this tick, for every player at the same
+        // one. The ticks after it are not run: how many there are differs from
+        // machine to machine, and one of them could end the level a second time.
+        if ((g_netServer || numplayers > 1) && (g_player[myconnectindex].ps->gm & MODE_EOL))
+            break;
     }
 
 
@@ -9016,6 +9065,17 @@ int G_DoMoveThings(void)
     movefifoplc++;
 
     G_UpdateInterpolations();
+
+    // NNBuild: players who leave the match at this tick (their input says so)
+    for (int i = connecthead; i >= 0; )
+    {
+        int const next = connectpoint2[i];
+
+        if (TEST_SYNC_KEY(g_player[i].inputBits->bits, SK_GAMEQUIT))
+            Net_PlayerLeaves(i);
+
+        i = next;
+    }
 
     /*
         j = -1;

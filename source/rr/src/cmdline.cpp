@@ -38,6 +38,8 @@ const char *CommandMap = NULL;
 const char *CommandName = NULL;
 int32_t g_forceWeaponChoice = 0;
 int32_t g_fakeMultiMode = 0;
+// NNBuild: the command line asked for enemies (--monsters <n>, --skill <n>)
+int32_t g_enemiesFromCommandLine = 0;
 
 void G_ShowParameterHelp(void)
 {
@@ -390,10 +392,18 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                 {
                     if (argc > i+1)
                     {
-                        Net_Connect(argv[i+1]);
+                        // NNBuild: connected once start-up is complete
+                        Net_ConnectLater(argv[i+1]);
                         g_noSetup = g_noLogo = TRUE;
                         i++;
                     }
+                    i++;
+                    continue;
+                }
+                // NNBuild: host, let players join while the match runs
+                if (!Bstrcasecmp(c+1, "latejoin") || !Bstrcasecmp(c+1, "lj"))
+                {
+                    g_netLateJoin = 1;
                     i++;
                     continue;
                 }
@@ -668,6 +678,7 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                         ud.m_player_skill = ud.player_skill = clamp(n-1, 0, g_skillCnt);
                         if (ud.m_player_skill == 4)
                             ud.m_respawn_monsters = ud.respawn_monsters = 1;
+                        g_enemiesFromCommandLine = 1;
                     }
                     break;
                 }
@@ -772,6 +783,7 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                     ud.m_player_skill = ud.player_skill = clamp(Batoi(c), 0, g_skillCnt);
                     if (ud.m_player_skill == 4)
                         ud.m_respawn_monsters = ud.respawn_monsters = 1;
+                    g_enemiesFromCommandLine = 1;
                     break;
                 case 't':
                     c++;
