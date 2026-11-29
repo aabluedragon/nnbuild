@@ -325,6 +325,11 @@ static void sv_postudload();
 // hack
 static int different_user_map;
 
+// NNBuild: set while the state of a running match is loaded for a player who
+// joins it. The caller puts that player into the game before anyone waits at
+// the ready barrier, so the load must not wait there itself.
+static int sv_netsnapshot;
+
 // XXX: keyboard input 'blocked' after load fail? (at least ESC?)
 int32_t G_LoadPlayer(savebrief_t & sv)
 {
@@ -628,6 +633,153 @@ void G_SavePlayerMaybeMulti(savebrief_t & sv, bool isAutoSave)
     {
         G_SavePlayer(sv, isAutoSave);
     }
+}
+
+////////// THE STATE OF A RUNNING MATCH, FOR A PLAYER WHO JOINS IT //////////
+
+// The state travels as a saved game. It is written to a file and read back
+// because the save code works on files; the file is removed afterwards.
+#define NETSNAPSHOT_FILE "nnbjoin.tmp"
+
+static int netsnapshot_path(char *temp, size_t size)
+{
+    return G_ModDirSnprintf(temp, size, "%s", NETSNAPSHOT_FILE);
+}
+
+// Host: returns the state in a buffer the caller frees, NULL on failure.
+// Nobody waits at the ready barrier and no clock is touched: the caller has
+// stopped the match at one tick on every machine already.
+char *G_SaveNetSnapshot(int32_t *length)
+{
+    char temp[BMAX_PATH];
+
+    *length = 0;
+
+    if (netsnapshot_path(temp, sizeof(temp)))
+        return NULL;
+
+    FILE *fil = fopen(temp, "wb");
+
+    if (!fil)
+    {
+        LOG_F(ERROR, "Cannot write %s: %s", temp, strerror(errno));
+        return NULL;
+    }
+
+    ud.user_map = G_HaveUserMap();
+
+#ifdef POLYMER
+    if (videoGetRenderMode() == REND_POLYMER)
+        polymer_resetlights();
+#endif
+
+    // No picture of the screen in this one.
+    intptr_t const saveshot = waloff[TILE_SAVESHOT];
+    waloff[TILE_SAVESHOT] = 0;
+    int const failed = sv_saveandmakesnapshot(fil, "join", 0, 0, 0, 0, false);
+    waloff[TILE_SAVESHOT] = saveshot;
+
+    long const size = ftell(fil);
+    fclose(fil);
+
+    char *buf = NULL;
+
+    if (!failed && size > 0 && (fil = fopen(temp, "rb")) != NULL)
+    {
+        buf = (char *)Xmalloc(size);
+
+        if (fread(buf, 1, size, fil) == (size_t)size)
+            *length = (int32_t)size;
+        else
+            DO_FREE_AND_NULL(buf);
+
+        fclose(fil);
+    }
+
+    unlink(temp);
+
+    return buf;
+}
+
+// Joining player: loads the state. Returns 0 on success. On return the game is
+// in the level at the host's tick, with the players the host had before this
+// one; the caller adds this player.
+int32_t G_LoadNetSnapshot(const char *data, int32_t length)
+{
+    char temp[BMAX_PATH];
+
+    if (netsnapshot_path(temp, sizeof(temp)))
+        return -1;
+
+    FILE *out = fopen(temp, "wb");
+
+    if (!out)
+    {
+        LOG_F(ERROR, "Cannot write %s: %s", temp, strerror(errno));
+        return -1;
+    }
+
+    size_t const written = fwrite(data, 1, length, out);
+    fclose(out);
+
+    int const fil = written == (size_t)length ? kopen4loadfrommod(NETSNAPSHOT_FILE, 0) : -1;
+
+    if (fil == -1)
+    {
+        unlink(temp);
+        return -1;
+    }
+
+    ready2send = 0;
+
+    savehead_t h;
+    int status = sv_loadheader(fil, 0, &h);
+
+    if (status != 0)
+    {
+        // 1: another version of the program or other scripts, -4: 32-bit against 64-bit
+        kclose(fil);
+        unlink(temp);
+        return status > 0 ? 100 + status : status;
+    }
+
+    ud.multimode = h.numplayers;
+
+    FX_StopAllSounds();
+    S_ClearSoundLocks();
+
+    ud.m_volume_number = h.volnum;
+    ud.m_level_number = h.levnum;
+    ud.m_player_skill = h.skill;
+
+    different_user_map = Bstrcmp(boardfilename, h.boardfn);
+    Bmemcpy(boardfilename, h.boardfn, sizeof(boardfilename));
+
+    int const mapIdx = h.volnum*MAXLEVELS + h.levnum;
+
+    if (boardfilename[0])
+        Bstrcpy(currentboardfilename, boardfilename);
+    else if (g_mapInfo[mapIdx].filename)
+        Bstrcpy(currentboardfilename, g_mapInfo[mapIdx].filename);
+
+    if (currentboardfilename[0])
+    {
+        artSetupMapArt(currentboardfilename);
+        append_ext_UNSAFE(currentboardfilename, ".mhk");
+        engineLoadMHK(currentboardfilename);
+    }
+
+    Bmemcpy(currentboardfilename, boardfilename, BMAX_PATH);
+
+    sv_netsnapshot = 1;
+    status = sv_loadsnapshot(fil, 0, &h);
+    sv_netsnapshot = 0;
+
+    sv_postudload();
+    kclose(fil);
+    unlink(temp);
+
+    return status ? 200 + status : 0;
 }
 
 ////////// GENERIC SAVING/LOADING SYSTEM //////////
@@ -2135,7 +2287,8 @@ static void postloadplayer(int32_t savegamep)
     {
         ready2send = 1;
         G_ClearFIFO();
-        Net_WaitForEverybody();
+        if (!sv_netsnapshot)
+            Net_WaitForEverybody();
     }
 
     //8

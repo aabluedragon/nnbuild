@@ -247,7 +247,10 @@ typedef struct {
     // NOTE: wchoice[HANDREMOTE_WEAPON .. MAX_WEAPONS-1] unused
     uint8_t frags[MAXPLAYERS], wchoice[MAX_WEAPONS];
 
-    char vote, gotvote, playerreadyflag, playerquitflag, connected;
+    char vote, gotvote, playerquitflag, connected;
+    // NNBuild: how many times this player has reached the ready barrier. An
+    // int, not a char: a server that runs for days passes 255 level starts.
+    int32_t playerreadyflag;
     char user_name[32];
     char syncval[SYNCFIFOSIZ][MAXSYNCBYTES];
 } playerdata_t;

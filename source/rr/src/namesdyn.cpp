@@ -3046,6 +3046,15 @@ void G_InitDynamicTiles(void)
         for (i = 0; g_dynWeaponList[i].staticval >= 0; i++)
             *(g_dynWeaponList[i].dynvalptr) = g_dynWeaponList[i].staticval_rr;
 
+        // The demo's scripts number the crossbow 4 and the dynamite 5, as
+        // Duke Nukem 3D numbers its rocket launcher and pipe bomb. The
+        // released game has them the other way round.
+        if (RRDEMO)
+        {
+            RPG_WEAPON      = RPG_WEAPON__STATIC;
+            HANDBOMB_WEAPON = HANDBOMB_WEAPON__STATIC;
+        }
+
         PHEIGHT = PHEIGHT_RR;
     }
 

@@ -55,6 +55,9 @@ extern int     g_addonNum;
 #define SHAREWARE           (g_gameType & GAMEFLAG_SHAREWARE)
 #define DEER                (g_gameType & GAMEFLAG_DEER)
 #define REALITY             (g_gameType & GAMEFLAG_REALITY)
+// The 1997 demo of Redneck Rampage (v0.7): its scripts are older than the
+// released game's, and it has one level.
+#define RRDEMO              ((g_gameType & (GAMEFLAG_RR|GAMEFLAG_SHAREWARE)) == (GAMEFLAG_RR|GAMEFLAG_SHAREWARE))
 //#define DUKEBETA            ((g_gameType & GAMEFLAG_DUKEBETA) == GAMEFLAG_DUKEBETA)
 //#define FURY                (g_gameType & GAMEFLAG_FURY)
 

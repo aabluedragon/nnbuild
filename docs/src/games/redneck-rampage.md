@@ -1,8 +1,8 @@
 # Redneck Rampage
 
-Redneck Rampage has its own runtime inside NNBuild. It plays Redneck Rampage
-and Redneck Rampage: Rides Again, and has multiplayer with lobby options on
-the command line. The map editor, script mods and the host console commands of
+Redneck Rampage has its own runtime inside NNBuild. It plays Redneck Rampage,
+Redneck Rampage: Rides Again and the free demo of 1997, and has multiplayer
+with lobby options on the command line. The map editor, script mods and the host console commands of
 the Duke Nukem 3D runtime are not available here.
 
 | | |
@@ -14,16 +14,34 @@ the Duke Nukem 3D runtime are not available here.
 
 ## Data files
 
-You need `REDNECK.GRP` from your own copy of the game. NNBuild recognises two
-releases by size and checksum:
+You need `REDNECK.GRP` from your own copy of the game, or from the free demo.
+NNBuild recognises these releases by size and checksum:
 
-| Release | Data file |
+| Release | Kind |
 | --- | --- |
-| Redneck Rampage | `REDNECK.GRP` |
-| Redneck Rampage: Rides Again | `REDNECK.GRP` of Rides Again |
+| Redneck Rampage | Full game |
+| Redneck Rampage: Rides Again | Full game |
+| Redneck Rampage demo of 1997 (version 0.7) | Demo |
 
-Both games name their data file `REDNECK.GRP`. Keep them in separate folders
+All of them name their data file `REDNECK.GRP`. Keep them in separate folders
 and point NNBuild at the one you want.
+
+A `REDNECK.GRP` that is none of these is used as the complete Redneck Rampage,
+and the log says so.
+
+### The demo
+
+The demo has one level, Taylor Town (episode 1, level 1), with the crowbar,
+the pistol, the shotgun and dynamite. Its scripts are older than the released
+game's, and NNBuild reads them as the demo wrote them.
+
+- When the level ends, a single player sees one closing screen and returns to
+  the title. A match starts the level again.
+- Map files (`-map`) are not loaded with the demo's data.
+- The demo has no music, and many sounds of the complete game are not in it.
+  The log lists them as not found at start; that is expected.
+- A player with the demo and a player with the complete game cannot be in the
+  same match.
 
 How the data is found:
 
@@ -102,12 +120,13 @@ Lobby and server options:
 | `--joinlobby <address>` | Connect to the first game listed on that lobby server. |
 | `--netfile <file>` | Server: send this file to players who connect. Can be given up to eight times. |
 | `--headless` or `--dedicated` | Start a server without a window. It waits for players and starts the match by itself. |
-| `--nplayers <n>` | How many players the server waits for before it starts the match. The default is 2. |
+| `--nplayers <n>` | How many players the server waits for before it starts the match. The default is 2, or 1 with `--latejoin`. |
 | `--wait` | Server without a window: do not start the match automatically. |
 | `--startnow` | Server with a window: start the match automatically as well. |
+| `--latejoin` | Server: let players join the match while it runs. See [Joining a running match](#joining-a-running-match). |
 
 Each of these options has a short form: `-ad`, `-ll`, `-jl`, `-nf`, `-hl` or
-`-dd`, `-np`, `-w` and `-sn`, in the order of the table.
+`-dd`, `-np`, `-w`, `-sn` and `-lj`, in the order of the table.
 
 ```sh
 # A server without a window, listed on a lobby server, starting when 3 players are in
@@ -124,11 +143,57 @@ are loaded at once. A file the player already has is not sent again.
 The game's console has its own `connect`, `disconnect`, `listplayers`, `kick`,
 `kickban` and `password` commands.
 
+### Joining a running match
+
+With `--latejoin`, players can connect to a server whose match has already
+started, leave it, and come back. Without it, the server turns them away.
+
+```sh
+# A server without a window that starts the level alone and takes players as they come
+nnbuild --game rr --headless --latejoin --volume 1 --level 1 --coop 1 --skill 2
+
+# The same with a window
+nnbuild --game rr -server --startnow --latejoin --volume 1 --level 1
+
+# A player
+nnbuild --game rr -connect 192.0.2.10
+```
+
+With `--latejoin`, a server that starts the match by itself (`--headless`, or
+`--startnow`) starts it at once, alone, unless `--nplayers` asks it to wait
+for more players.
+
+When a player connects to a running match:
+
+1. The server sends the player the custom map and the `--netfile` files it
+   lacks, while the match goes on.
+2. The match stops for a moment on every machine at the same point. The
+   server sends the joining player the state of the match, some 300 KB.
+3. Every machine puts the new player into the level at the same start point,
+   and the match goes on with one more player.
+
+A player who quits, or whose connection is lost for 6 seconds, leaves the
+match at the same point on every machine. The others go on. The player can
+connect again and gets a free place.
+
+What a joining player needs:
+
+- The same game data as the server (the demo and the complete game do not mix).
+- The same version of NNBuild, and the same kind of build (64-bit or 32-bit).
+  The server refuses a player that differs and the player's log says why.
+
+A loss of sync is written to every machine's log, with the part of the game
+that differs, for example
+`Out of sync: the enemies differ between player 1 (ALICE) and the host at tick 304`.
+`tests/rr/latejoin.sh` in the source tree tests all of this on one computer.
+
 ## Known limits
 
 - A server without a window has no console in the terminal.
-- `--monsters` can only turn enemies off in this game. Use `--skill` to set
-  the skill.
+- The player of a server without a window is in the level and stands still.
+  Enemies and other players can kill it; the match goes on.
+- A server turns enemies off unless its command line asks for them with
+  `--skill <n>` or `--monsters <n>`. `--monsters 0` turns them off.
 - The video mode is not set from the command line.
 - `-net` is not used by this game. It stops with a message that points to
   `-server` and `connect`.

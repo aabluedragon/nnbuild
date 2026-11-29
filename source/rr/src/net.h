@@ -32,7 +32,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "enet.h"
 
 // net packet specification/compatibility version
-#define NETVERSION    1
+// 2: NNBuild, joining a running match (larger sync records, the players of a
+//    new game named in its packet, a player's settings in the first packet)
+#define NETVERSION    2
 
 extern ENetHost       *g_netClient;
 extern ENetHost       *g_netServer;
@@ -43,6 +45,8 @@ extern int32_t        g_netPlayersWaiting;
 extern int32_t        g_netStartNow;         // dedicated: auto-launch when lobby is full enough (default on for headless)
 extern int32_t        g_netStartNowPlayers;  // players to wait for before auto-start (default 2)
 extern int32_t        g_netWait;             // -wait: hold a dedicated server in the lobby instead of auto-starting
+extern int32_t        g_netLateJoin;         // --latejoin: players can join while the match is running
+extern int32_t        g_netMatchRunning;     // a match was started and this machine has not left it
 extern enet_uint16    g_netPort;
 #ifndef NETCODE_DISABLE
 extern int32_t        g_networkMode;
@@ -137,6 +141,11 @@ enum DukePacket_t
     PACKET_MAP_VOTE,
     PACKET_MAP_VOTE_INITIATE,
     PACKET_MAP_VOTE_CANCEL,
+
+    // NNBuild: joining a running match. Only the host sends these.
+    PACKET_LATEJOIN_WAIT,   // to the joining player: a match is running, wait for its state
+    PACKET_LATEJOIN_STATE,  // to the joining player: the state of the match, a saved game
+    PACKET_LATEJOIN_GO,     // to everyone: the player enters the match now
 };
 
 enum netdisconnect_t
@@ -191,6 +200,7 @@ typedef struct
     int8_t ffire;
     int8_t noexits;
     int8_t coop;
+    uint8_t roster[2];  // NNBuild: the slots of the players in this game, one bit each
 } newgame_t;
 #pragma pack(pop)
 
@@ -227,6 +237,13 @@ int     Net_JoinLobby(const char *masterAddr);
 // NNBuild lobby file transfer (host pushes custom content to joiners)
 void    Net_AddNetFile(const char *path);
 void    Net_SendGameFiles(ENetPeer *peer);
+
+// NNBuild: connecting after start-up, leaving and joining a running match
+void    Net_ConnectLater(const char *srvaddr);
+void    Net_StartupDone(void);
+void    Net_CheckLateJoin(void);
+int     Net_PlayerLeaves(int playerNum);
+void    Net_SetPatience(int loading);
 
 // Packet Handlers
 #endif
@@ -405,6 +422,11 @@ void    faketimerhandler(void);
 #define Net_NotifyNewGame(...) ((void)0)
 
 #define Net_WaitForEverybody(...) ((void)0)
+#define Net_ConnectLater(...) ((void)0)
+#define Net_StartupDone(...) ((void)0)
+#define Net_CheckLateJoin(...) ((void)0)
+#define Net_PlayerLeaves(...) 0
+#define Net_SetPatience(...) ((void)0)
 #define initsynccrc(...) ((void)0)
 #define Net_GetSyncStat(...) ((void)0)
 #define Net_DisplaySyncMsg(...) ((void)0)

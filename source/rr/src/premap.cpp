@@ -2090,6 +2090,9 @@ end_vol4a:
     }
 }
 
+static void P_SetupPlayerSprite(int j, int i, char gameMode);
+static int P_InsertPlayerSprite(int playerNum);
+
 static void resetpspritevars(char gameMode)
 {
     int16_t i, j; //circ;
@@ -2152,7 +2155,15 @@ static void resetpspritevars(char gameMode)
 //    circ = 2048/ud.multimode;
 
     g_whichPalForPlayer = 9;
-    j = 0;
+
+    // NNBuild: the start sprites go to the players who are in the match, in
+    // the order of the player list. That list need not be 0, 1, 2...: a player
+    // who left is not in it, and one who joined later has the number of a free
+    // slot. A start that nobody takes is only remembered as a place to appear
+    // at and its sprite is removed, as the original game does. (This code
+    // used to keep such sprites, hidden; all of them then ran the player's
+    // script every tick on behalf of the first player.)
+    j = connecthead;
     i = headspritestat[STAT_PLAYER];
     while (i >= 0)
     {
@@ -2170,90 +2181,167 @@ static void resetpspritevars(char gameMode)
 
         g_playerSpawnCnt++;
 
-        if (j < MAXPLAYERS)
+        if (j >= 0)
         {
-            s->owner = i;
-            s->shade = 0;
-            s->xrepeat = RR ? 24 : 42;
-            s->yrepeat = RR ? 17 : 36;
-            //s->xrepeat = 42;
-            //s->yrepeat = 36;
-            s->cstat = j < ud.multimode ? 1+256 : 32768;
-            s->xoffset = 0;
-            s->clipdist = 64;
-
-            if (j < g_mostConcurrentPlayers)
-            {
-                if ((gameMode&MODE_EOL) != MODE_EOL || g_player[j].ps->last_extra == 0)
-                {
-                    g_player[j].ps->last_extra = g_player[j].ps->max_player_health;
-                    s->extra = g_player[j].ps->max_player_health;
-                    g_player[j].ps->runspeed = g_playerFriction;
-                }
-                else s->extra = g_player[j].ps->last_extra;
-
-                s->yvel = j;
-
-                if (!g_player[j].pcolor && (g_netServer || ud.multimode > 1) && !(g_gametypeFlags[ud.coop] & GAMETYPE_TDM))
-                {
-                    if (s->pal == 0)
-                    {
-                        int32_t k = 0;
-
-                        for (; k<ud.multimode; k++)
-                        {
-                            if (g_whichPalForPlayer == g_player[k].ps->palookup)
-                            {
-                                g_whichPalForPlayer++;
-                                if (g_whichPalForPlayer >= 17)
-                                    g_whichPalForPlayer = 9;
-                                k=0;
-                            }
-                        }
-                        g_player[j].pcolor = s->pal = g_player[j].ps->palookup = g_whichPalForPlayer++;
-                        if (g_whichPalForPlayer >= 17)
-                            g_whichPalForPlayer = 9;
-                    }
-                    else g_player[j].pcolor = g_player[j].ps->palookup = s->pal;
-                }
-                else
-                {
-                    int32_t k = g_player[j].pcolor;
-
-                    if (g_gametypeFlags[ud.coop] & GAMETYPE_TDM)
-                    {
-                        k = G_GetTeamPalette(g_player[j].pteam);
-                        g_player[j].ps->team = g_player[j].pteam;
-                    }
-                    s->pal = g_player[j].ps->palookup = k;
-                }
-
-                g_player[j].ps->i = i;
-                g_player[j].ps->frag_ps = j;
-                actor[i].owner = i;
-
-                g_player[j].ps->autostep = (20L<<8);
-                g_player[j].ps->autostep_sbw = (4L<<8);
-
-                actor[i].bpos.x = g_player[j].ps->bobpos.x = g_player[j].ps->opos.x = g_player[j].ps->pos.x =        s->x;
-                actor[i].bpos.y = g_player[j].ps->bobpos.y = g_player[j].ps->opos.y = g_player[j].ps->pos.y =        s->y;
-                actor[i].bpos.z = g_player[j].ps->opos.z = g_player[j].ps->pos.z =        s->z;
-                g_player[j].ps->oq16ang = g_player[j].ps->q16ang = fix16_from_int(s->ang);
-
-                updatesector(s->x,s->y,&g_player[j].ps->cursectnum);
-            }
-
-            j++;
+            P_SetupPlayerSprite(j, i, gameMode);
+            j = connectpoint2[j];
         }
         else A_DeleteSprite(i);
 
         i = nexti;
     }
+
+    // More players than the level has starts: the others share the starts.
+    for (; j >= 0 && g_playerSpawnCnt > 0; j = connectpoint2[j])
+        P_SetupPlayerSprite(j, P_InsertPlayerSprite(j), gameMode);
+}
+
+// NNBuild: the APLAYER sprite `i` becomes the body of player `j`. This is what
+// a level start does for every player; a player who joins a running match gets
+// it too (P_SpawnLateJoiner).
+static void P_SetupPlayerSprite(int const j, int const i, char const gameMode)
+{
+    spritetype *const s = &sprite[i];
+
+    s->owner = i;
+    s->shade = 0;
+    s->xrepeat = RR ? 24 : 42;
+    s->yrepeat = RR ? 17 : 36;
+    s->cstat = 1+256;
+    s->xoffset = 0;
+    s->clipdist = 64;
+
+    if ((gameMode&MODE_EOL) != MODE_EOL || g_player[j].ps->last_extra == 0)
+    {
+        g_player[j].ps->last_extra = g_player[j].ps->max_player_health;
+        s->extra = g_player[j].ps->max_player_health;
+        g_player[j].ps->runspeed = g_playerFriction;
+    }
+    else s->extra = g_player[j].ps->last_extra;
+
+    s->yvel = j;
+
+    if (!g_player[j].pcolor && (g_netServer || ud.multimode > 1) && !(g_gametypeFlags[ud.coop] & GAMETYPE_TDM))
+    {
+        if (s->pal == 0)
+        {
+            // the first colour that no other player in the match has
+            for (int tries = 0; tries < 8; tries++)
+            {
+                int k;
+
+                for (k = connecthead; k >= 0; k = connectpoint2[k])
+                    if (g_whichPalForPlayer == g_player[k].ps->palookup)
+                        break;
+
+                if (k < 0)
+                    break;
+
+                if (++g_whichPalForPlayer >= 17)
+                    g_whichPalForPlayer = 9;
+            }
+
+            g_player[j].pcolor = s->pal = g_player[j].ps->palookup = g_whichPalForPlayer++;
+            if (g_whichPalForPlayer >= 17)
+                g_whichPalForPlayer = 9;
+        }
+        else g_player[j].pcolor = g_player[j].ps->palookup = s->pal;
+    }
+    else
+    {
+        int32_t k = g_player[j].pcolor;
+
+        if (g_gametypeFlags[ud.coop] & GAMETYPE_TDM)
+        {
+            k = G_GetTeamPalette(g_player[j].pteam);
+            g_player[j].ps->team = g_player[j].pteam;
+        }
+        s->pal = g_player[j].ps->palookup = k;
+    }
+
+    g_player[j].ps->i = i;
+    g_player[j].ps->frag_ps = j;
+    actor[i].owner = i;
+
+    g_player[j].ps->autostep = (20L<<8);
+    g_player[j].ps->autostep_sbw = (4L<<8);
+
+    actor[i].bpos.x = g_player[j].ps->bobpos.x = g_player[j].ps->opos.x = g_player[j].ps->pos.x =        s->x;
+    actor[i].bpos.y = g_player[j].ps->bobpos.y = g_player[j].ps->opos.y = g_player[j].ps->pos.y =        s->y;
+    actor[i].bpos.z = g_player[j].ps->opos.z = g_player[j].ps->pos.z =        s->z;
+    g_player[j].ps->oq16ang = g_player[j].ps->q16ang = fix16_from_int(s->ang);
+
+    updatesector(s->x,s->y,&g_player[j].ps->cursectnum);
+}
+
+// A new APLAYER sprite for player `playerNum`, at one of the level's starts.
+static int P_InsertPlayerSprite(int const playerNum)
+{
+    auto const &spawn = g_playerSpawnPoints[playerNum % g_playerSpawnCnt];
+
+    return A_InsertSprite(spawn.sect, spawn.pos.x, spawn.pos.y, spawn.pos.z, APLAYER, 0, 0, 0, spawn.ang, 0, 0, 0, STAT_PLAYER);
+}
+
+// NNBuild: puts a player into a level that is already running. Every machine
+// in the match calls this at the same tick, and so does the joining player's
+// own machine after it has loaded the state of that tick; what it does must
+// therefore depend on nothing but that state. It takes a number from the game's
+// random sequence when the game type lets players appear at a random start.
+void P_SpawnLateJoiner(int const playerNum)
+{
+    if (g_playerSpawnCnt <= 0)
+        return;
+
+    DukePlayer_t *const pPlayer = g_player[playerNum].ps;
+
+    // A level start makes every player a copy of the first one, who carries
+    // what the scripts set (the most health, the most ammunition...) and what
+    // the level counted (enemies, secrets). The copy is of a player in the
+    // middle of a game here, so everything that belongs to that player is
+    // set again below.
+    uint8_t const aimMode = pPlayer->aim_mode, autoAim = pPlayer->auto_aim, weaponSwitch = pPlayer->weaponswitch;
+
+    Bmemcpy(pPlayer, g_player[connecthead].ps, sizeof(DukePlayer_t));
+
+    pPlayer->aim_mode     = aimMode;
+    pPlayer->auto_aim     = autoAim;
+    pPlayer->weaponswitch = weaponSwitch;
+    pPlayer->team         = g_player[playerNum].pteam;
+    pPlayer->palookup     = g_player[playerNum].pcolor;
+    pPlayer->last_extra   = 0;  // full health
+
+    P_SetupPlayerSprite(playerNum, P_InsertPlayerSprite(playerNum), MODE_GAME);
+
+    P_ResetStatus(playerNum);
+    P_ResetPlayer(playerNum);  // a start by the rule of the game type, health, weapons, inventory
+
+    pPlayer->gm               = MODE_GAME;
+    pPlayer->over_shoulder_on = 0;
+    pPlayer->timebeforeexit   = 0;
+    pPlayer->customexitsound  = 0;
+    pPlayer->hbomb_on         = 0;
+    pPlayer->access_incs      = 0;
+    pPlayer->numloogs         = 0;
+    pPlayer->reloading        = 0;
+    pPlayer->actors_killed    = 0;
+    pPlayer->secret_rooms     = 0;
+    pPlayer->frag             = 0;
+    pPlayer->fraggedself      = 0;
+    pPlayer->visibility       = ud.const_visibility;
+    pPlayer->zoom             = 768;
+
+    Bmemset(g_player[playerNum].frags, 0, sizeof(g_player[playerNum].frags));
+
+    for (bssize_t TRAVERSE_CONNECT(i))
+    {
+        g_player[i].frags[playerNum] = 0;
+        g_player[i].ps->gm = MODE_GAME;
+    }
 }
 
 static inline void clearfrags(void)
 {
-    for (bssize_t i = 0; i < ud.multimode; i++)
+    for (bssize_t TRAVERSE_CONNECT(i))
     {
         playerdata_t *const pPlayerData = &g_player[i];
         pPlayerData->ps->frag = pPlayerData->ps->fraggedself = 0;
@@ -2413,6 +2501,9 @@ int G_EnterLevel(int gameMode)
 //    flushpackets();
 //    waitforeverybody();
     vote_map = vote_episode = voting = -1;
+
+    // NNBuild: every machine is silent while it loads the level
+    Net_SetPatience(1);
 
     ud.respawn_monsters  = ud.m_respawn_monsters;
     ud.respawn_items     = ud.m_respawn_items;
@@ -2681,7 +2772,7 @@ int G_EnterLevel(int gameMode)
 
     for (i=g_interpolationCnt-1; i>=0; i--) bakipos[i] = *curipos[i];
 
-    for (i=0; i<ud.multimode; i++)
+    for (TRAVERSE_CONNECT(i))
         g_player[i].playerquitflag = 1;
 
     g_player[myconnectindex].ps->over_shoulder_on = 0;
@@ -2717,6 +2808,15 @@ int G_EnterLevel(int gameMode)
         RT_ResetBarScroll();
 
     Net_WaitForEverybody();
+
+    // NNBuild: the clocks start when the wait is over, not before it. Else
+    // every machine makes inputs for the whole time it waited as soon as the
+    // level runs.
+    if (numplayers > 1)
+        G_ResetTimers(0);
+
+    Net_SetPatience(0);
+
     return 0;
 }
 

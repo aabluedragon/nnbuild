@@ -444,6 +444,18 @@ void G_LoadGroups(int32_t autoload)
     {
         grpfile = G_GrpFile();
         i = G_TryLoadingGrp(grpfile);
+
+        // A main data file that is not in the list of known releases. This
+        // runtime is only started for Redneck Rampage, so that is what the
+        // file is taken to be. Taken for Duke Nukem 3D (the value g_gameType
+        // starts with), the game stopped with a division by zero as soon as it
+        // measured the console font, which is at another tile number there.
+        if (i != -1 && g_gameType == GAMEFLAG_DUKE)
+        {
+            LOG_F(WARNING, "\"%s\" is not a release of Redneck Rampage that this program knows; "
+                           "it is used as the complete game.", grpfile);
+            g_gameType = GAMEFLAG_RR;
+        }
     }
 
     if (autoload)

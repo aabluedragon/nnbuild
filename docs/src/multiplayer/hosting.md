@@ -410,8 +410,8 @@ automatically. See
 | Start a host | `--net /n0:<slots>` | `--net /n0:<slots>` | `--server <players>` | `--server` | `--net /n0:<slots>` |
 | Choose the port | `/p<port>` after `--net` | `/p<port>` after `--net` | `--port <port>` | `--port <port>` | `/p<port>` after `--net` |
 | Standard port | 23513 | 23513 | 23513 | 23513 | 23513 |
-| Start without waiting for every player | `--latejoin`, `--startnow` | `--latejoin`, `--startnow` | `--latejoin`, `--startnow` | `--startnow` with `--nplayers <n>` | `--startnow` with `--nplayers <n>` |
-| Join a running match | With `--latejoin` or `--startnow` | With `--latejoin` or `--startnow`, see [Shadow Warrior](../games/shadow-warrior.md#joining-a-running-match) | With `--latejoin` or `--startnow` | No | With `--latejoin` |
+| Start without waiting for every player | `--latejoin`, `--startnow` | `--latejoin`, `--startnow` | `--latejoin`, `--startnow` | `--startnow` with `--nplayers <n>`, or with `--latejoin` | `--startnow` with `--nplayers <n>` |
+| Join a running match | With `--latejoin` or `--startnow` | With `--latejoin` or `--startnow`, see [Shadow Warrior](../games/shadow-warrior.md#joining-a-running-match) | With `--latejoin` or `--startnow` | With `--latejoin` | With `--latejoin` |
 | Put the match on a lobby list | `--advertise <lobby>` | `--advertise <lobby>` | `--advertise <lobby>` | `--advertise <lobby>` | `--advertise <lobby>` |
 | Send files to players | Automatic for mod packs and the custom map | `--netfile <file>` and the custom map | `--netfile <file>` | `--netfile <file>` and the custom map | `--netfile <file>` and the custom map |
 
@@ -425,3 +425,7 @@ Notes:
   `--latejoin` waits for one other player. See
   [Blood](../games/blood.md#joining-a-running-match) for what a join does to
   the running match.
+- In Redneck Rampage, a server with `--latejoin` that starts the match by
+  itself (`--headless`, or `--startnow`) starts it alone, unless `--nplayers`
+  asks for more. See
+  [Redneck Rampage](../games/redneck-rampage.md#joining-a-running-match).

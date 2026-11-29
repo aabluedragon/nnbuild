@@ -39,6 +39,7 @@ extern "C" {
 #ifdef DUKE_RR_GRPSCAN_INCLUDE_REDNECK_CRC
 # define RR_CRC      (int32_t)0x19D9BC79
 # define RRRA_CRC    (int32_t)0x958018C6
+# define RRDEMO_CRC  (int32_t)0x278B783E
 #endif
 
 enum addon_t {

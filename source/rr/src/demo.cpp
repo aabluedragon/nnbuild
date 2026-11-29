@@ -639,7 +639,9 @@ RECHECK:
 
     renderFlushPerms();
 
-    if (!g_netServer && ud.multimode < 2)
+    // NNBuild: no recording is played while this game is connected to a host;
+    // the host's match can begin at any moment.
+    if (!g_netServer && !g_netClient && ud.multimode < 2)
         foundemo = G_OpenDemoRead(g_whichDemo);
 
     if (foundemo == 0)
@@ -1120,6 +1122,15 @@ nextdemo_nomenu:
         // updating totalclock when profiling (both via sampletimer()):
         if (!Demo_IsProfiling())
             G_HandleAsync();
+
+        // NNBuild: a host's match has begun for this player while the title
+        // was up, perhaps before the menu on it was opened.
+        if (g_netMatchRunning && (g_player[myconnectindex].ps->gm & MODE_GAME))
+        {
+            g_player[myconnectindex].ps->gm = MODE_GAME;
+            Menu_Close(myconnectindex);
+            ready2send = 1;
+        }
 
         if (g_player[myconnectindex].ps->gm == MODE_GAME)
         {

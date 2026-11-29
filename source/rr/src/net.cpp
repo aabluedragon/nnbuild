@@ -29,6 +29,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "premap.h"
 #include "savegame.h"
 #include "input.h"
+#include "renderlayer.h"  // idle()
+#include "grpscan.h"     // g_selectedGrp, for the lobby
 
 #include "enet.h"
 #include "lz4.h"
@@ -49,8 +51,14 @@ int32_t g_netPlayersWaiting = 0;
 // is the DEFAULT (armed in RR_app_main). -wait (g_netWait) opts out and holds in the
 // lobby; -startnow forces it on even for a windowed -server.
 int32_t g_netStartNow = 0;
-int32_t g_netStartNowPlayers = 2;
+int32_t g_netStartNowPlayers = 0;  // 0: --nplayers was not given, see RR_app_main
 int32_t g_netWait = 0;
+// NNBuild: joining a running match (see "Leaving and joining a running match"
+// further down). g_netMatchRunning is set from the moment a match starts until
+// this machine is back at the menu; while it is set, the list of players only
+// changes at a tick that every machine agrees on.
+int32_t g_netLateJoin = 0;
+int32_t g_netMatchRunning = 0;
 #ifndef NETCODE_DISABLE
 int32_t g_networkMode = NET_CLIENT;
 #endif
@@ -63,6 +71,46 @@ void RR_faketimerhandler(void) {}
 
 static char recbuf[180];
 static int32_t g_chatPlayer = -1;
+
+// Joining player: the host has said that its match is running.
+static int32_t s_lateJoinWaiting;
+
+// How long a machine that says nothing is kept. While a match runs, every
+// player waits for a silent one, so it is given up after 6 seconds. A machine
+// that loads a level or the state of a match says nothing either, and may
+// take longer: for that time, and until everyone is through the ready
+// barrier, the wait is 15 seconds.
+#define NET_PATIENCE_PLAYING_MS 6000
+#define NET_PATIENCE_LOADING_MS 15000
+
+// NNBuild: nothing that arrives from the network is acted on before start-up
+// is complete (a packet can start a level).
+static int32_t s_netReady;
+// -connect address from the command line; the connection is made after start-up.
+static char s_netConnectAddr[128];
+
+// Host: a player whose connection ended while a match runs. The player leaves
+// the match at a tick, by a mark in the input that goes to every machine.
+static uint8_t s_quitPending[MAXPLAYERS];
+
+// What a joining player tells about itself. It reaches every machine in the
+// packet that lets the player in, because it changes how that player's
+// weapons aim and switch.
+struct netjoininfo_t
+{
+    char    name[32];
+    uint8_t aim_mode, auto_aim, weaponswitch, color, team;
+    uint8_t wchoice[MAX_WEAPONS];
+};
+
+static void Net_ApplyRoster(uint32_t mask);
+static uint32_t Net_RosterMask(void);
+static void Net_QueueLateJoin(ENetPeer *peer, const netjoininfo_t *info);
+static void Net_ClientGone(ENetPeer *peer);
+static void Net_ReceiveLateJoinGo(const uint8_t *pbuf, int32_t length, int32_t forme);
+static void Net_ReceiveLateJoinState(const uint8_t *pbuf, int32_t length);
+static void Net_ConfigurePeer(ENetPeer *peer);
+static void Net_FillJoinInfo(netjoininfo_t *info);
 
 
 // sync a connecting player up with the current game state
@@ -113,6 +161,7 @@ void Net_SyncPlayer(ENetEvent *event)
     g_netPlayersWaiting--;
     ++numplayers;
     ++ud.multimode;
+    LOG_F(INFO, "Player %d connected, %d players are waiting for the match", i, numplayers);
     Net_SendNewPlayer(i);
     Net_SendPlayerIndex(i, event->peer);
     Net_SendClientInfo();
@@ -176,11 +225,15 @@ void Net_WaitForEverybody(void)
 
     P_SetGamePalette(g_player[myconnectindex].ps, TITLEPAL, 8+2+1);
 
+    uint32_t const waitStart = timerGetTicks();
+
     do
     {
         //if (quitevent || keystatus[sc_Escape]) G_GameExit("");
 
-        if (engineFPSLimit())
+        if (g_forceHeadless)
+            idle();  // NNBuild: a server without a window has nothing to show
+        else if (engineFPSLimit())
         {
             display_betascreen();
             gametext_center_shade(170, "Waiting for players", 14);
@@ -190,9 +243,37 @@ void Net_WaitForEverybody(void)
         G_HandleAsync();
         Net_GetPackets();
 
+        // NNBuild: the connection to the host ended while this player waited.
+        if (numplayers < 2)
+        {
+            P_SetGamePalette(g_player[myconnectindex].ps, BASEPAL, 8+2+1);
+            return;
+        }
+
+        // NNBuild: a host that has waited this long goes on without the
+        // players who never answered; they leave the match at its next tick.
+        if (g_netServer && timerGetTicks() - waitStart > NET_PATIENCE_LOADING_MS)
+        {
+            for (int TRAVERSE_CONNECT(j))
+            {
+                ENetPeer *const peer = g_netPlayerPeer[j];
+
+                if (j != myconnectindex && peer && g_player[j].playerreadyflag < g_player[myconnectindex].playerreadyflag)
+                {
+                    LOG_F(WARNING, "Player %d (%s) did not get ready in %d seconds and is dropped", j, g_player[j].user_name,
+                          NET_PATIENCE_LOADING_MS/1000);
+                    Net_ClientGone(peer);
+                    enet_peer_disconnect_now(peer, DISC_KICKED);
+                }
+            }
+        }
+
         int i;
         for (TRAVERSE_CONNECT(i))
         {
+            // NNBuild: the host does not wait for a player whose connection ended.
+            if (g_netServer && i != myconnectindex && g_netPlayerPeer[i] == NULL)
+                continue;
             if (g_player[i].playerreadyflag < g_player[myconnectindex].playerreadyflag) break;
             if ((!g_networkBroadcastMode) && (myconnectindex != connecthead))
             {
@@ -1383,7 +1464,9 @@ void Net_CorrectPrediction(void)
         Net_DoPrediction();
 }
 
-int g_numSyncBytes = 1;
+// NNBuild: one byte for each part of the state (see SyncNames), not one for
+// all of it, so that a loss of sync names the part.
+int g_numSyncBytes = 6;
 char g_szfirstSyncMsg[MAXSYNCBYTES][60];
 int g_foundSyncError = 0;
 
@@ -1574,6 +1657,17 @@ const char *SyncNames[] =
     NULL
 };
 
+// NNBuild: the same parts in plain words, for the log.
+static const char *const SyncParts[] =
+{
+    "the random numbers",
+    "the players (position, angle)",
+    "the players (view, health, sprites)",
+    "the projectiles",
+    "the enemies",
+    "the level (effects, walls, floors)",
+};
+
 static char(*SyncFunc[MAXSYNCBYTES + 1])(void) =
 {
     Net_RandomSync,
@@ -1697,8 +1791,7 @@ void  Net_AddSyncInfoToPacket(int *j)
 
 void Net_GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnectindex)
 {
-    int sb, i;
-    extern int syncvaltail, syncvaltottail;
+    int sb;
     playerdata_t *ppo = &g_player[otherconnectindex];
     char found = 0;
 
@@ -1735,35 +1828,47 @@ void Net_GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int ot
 
     // update syncstat
     // if any of the syncstat vars is non-0 then there is a problem
-    for (int TRAVERSE_CONNECT(i))
-    {
-        if (g_player[i].syncvalhead == syncvaltottail)
-            return;
-    }
 
-    //for (sb = 0; sb < g_numSyncBytes; sb++)
-    //    syncstat[sb] = 0;
+    // NNBuild: the values of one tick are compared once this machine has them
+    // from everyone it hears from. The host hears from every player. A player
+    // hears from the host only, so it compares the host's values with its own.
+    // (This used to compare a player only when its "connected" flag was set,
+    // which nothing ever set, so a loss of sync was never noticed; and with
+    // three players or more, the players did not compare at all.)
+    int const host = connecthead;
 
     while (1)
     {
-        for (int i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
+        if (g_player[host].syncvalhead == syncvaltottail || g_player[myconnectindex].syncvalhead == syncvaltottail)
+            return;
+
+        if (myconnectindex == host)
+            for (int TRAVERSE_CONNECT(i))
+                if (g_player[i].playerquitflag && g_player[i].syncvalhead == syncvaltottail)
+                    return;
+
+        int const slot = syncvaltottail & (SYNCFIFOSIZ - 1);
+
+        for (int TRAVERSE_CONNECT(i))
         {
+            if (i == host || !g_player[i].playerquitflag || (myconnectindex != host && i != myconnectindex))
+                continue;
+
             for (sb = 0; sb < g_numSyncBytes; sb++)
             {
-                if (g_player[i].connected && (g_player[i].syncval[syncvaltottail & (SYNCFIFOSIZ - 1)][sb] != g_player[connecthead].syncval[syncvaltottail & (SYNCFIFOSIZ - 1)][sb]))
+                if (g_player[i].syncval[slot][sb] != g_player[host].syncval[slot][sb])
                 {
+                    // Written to the log the first time each part differs.
+                    if (!syncstat[sb])
+                        LOG_F(ERROR, "Out of sync: %s differ between player %d (%s) and the host at tick %d",
+                              (unsigned)sb < ARRAY_SIZE(SyncParts) ? SyncParts[sb] : "the state", i,
+                              g_player[i].user_name, syncvaltottail);
                     syncstat[sb] = 1;
                 }
             }
         }
 
         syncvaltottail++;
-
-        for (int TRAVERSE_CONNECT(i))
-        {
-            if (g_player[i].syncvalhead == syncvaltottail)
-                return;
-        }
     }
 }
 
@@ -1790,6 +1895,132 @@ void Net_ClearFIFO(void)
     }
 }
 
+// The host hands out the inputs of every tick it has all players' inputs for.
+static void Net_MasterSendTicks(void)
+{
+    input_t *osyn, *nsyn;
+
+    // NNBuild: a player whose connection ended leaves the match at the next
+    // tick that goes out. The host writes that player's input for the tick
+    // itself, with the "quit" bit; every machine takes the player out of the
+    // game when it runs the tick (Net_PlayerLeaves).
+    for (int TRAVERSE_CONNECT(i))
+    {
+        if (!s_quitPending[i] || !g_player[i].playerquitflag)
+            continue;
+
+        input_t &quit = inputfifo[movefifosendplc&(MOVEFIFOSIZ-1)][i];
+        quit = {};
+        quit.bits = 1u << SK_GAMEQUIT;
+        g_player[i].movefifoend = movefifosendplc+1;
+        s_quitPending[i] = 0;
+    }
+
+    //This allows allow packet resends
+    for (int TRAVERSE_CONNECT(i))
+    if (g_player[i].movefifoend <= movefifosendplc)
+    {
+        packbuf[0] = PACKET_TYPE_NULL_PACKET;
+        for (i=connectpoint2[connecthead];i>=0;i=connectpoint2[i])
+            Net_SendPacket(i,packbuf,1);
+        return;
+    }
+
+    while (1)  //Master
+    {
+        for (int TRAVERSE_CONNECT(i))
+        if (g_player[i].playerquitflag && (g_player[i].movefifoend <= movefifosendplc)) return;
+
+        osyn = (input_t *)&inputfifo[(movefifosendplc-1)&(MOVEFIFOSIZ-1)][0];
+        nsyn = (input_t *)&inputfifo[(movefifosendplc)&(MOVEFIFOSIZ-1)][0];
+
+        //MASTER -> SLAVE packet
+        packbuf[0] = PACKET_TYPE_MASTER_TO_SLAVE;
+        int j = 1;
+
+        //Fix timers and buffer/jitter value
+        if ((movefifosendplc&(TIMERUPDATESIZ-1)) == 0)
+        {
+            for (int i=connectpoint2[connecthead];i>=0;i=connectpoint2[i])
+                if (g_player[i].playerquitflag)
+                    packbuf[j++] = min(max(g_player[i].myminlag,-128),127);
+
+            for (int TRAVERSE_CONNECT(i))
+            g_player[i].myminlag = 0x7fffffff;
+        }
+
+        int k = j;
+        for (int TRAVERSE_CONNECT(i))
+        j += g_player[i].playerquitflag + g_player[i].playerquitflag;
+        for (int TRAVERSE_CONNECT(i))
+        {
+            if (g_player[i].playerquitflag == 0) continue;
+
+            packbuf[k] = 0;
+            if (nsyn[i].fvel != osyn[i].fvel)
+            {
+                packbuf[j++] = (char)nsyn[i].fvel;
+                packbuf[j++] = (char)(nsyn[i].fvel>>8);
+                packbuf[k] |= 1;
+            }
+            if (nsyn[i].svel != osyn[i].svel)
+            {
+                packbuf[j++] = (char)nsyn[i].svel;
+                packbuf[j++] = (char)(nsyn[i].svel>>8);
+                packbuf[k] |= 2;
+            }
+            if (nsyn[i].q16avel != osyn[i].q16avel)
+            {
+                packbuf[j++] = (char)((nsyn[i].q16avel) & 255);
+                packbuf[j++] = (char)((nsyn[i].q16avel >> 8) & 255);
+                packbuf[j++] = (char)((nsyn[i].q16avel >> 16) & 255);
+                packbuf[j++] = (char)((nsyn[i].q16avel >> 24) & 255);
+                packbuf[k] |= 4;
+            }
+
+            if ((nsyn[i].bits^osyn[i].bits)&0x000000ff) packbuf[j++] = (nsyn[i].bits&255), packbuf[k] |= 8;
+            if ((nsyn[i].bits^osyn[i].bits)&0x0000ff00) packbuf[j++] = ((nsyn[i].bits>>8)&255), packbuf[k] |= 16;
+            if ((nsyn[i].bits^osyn[i].bits)&0x00ff0000) packbuf[j++] = ((nsyn[i].bits>>16)&255), packbuf[k] |= 32;
+            if ((nsyn[i].bits^osyn[i].bits)&0xff000000) packbuf[j++] = ((nsyn[i].bits>>24)&255), packbuf[k] |= 64;
+
+            if (nsyn[i].q16horz != osyn[i].q16horz)
+            {
+                packbuf[j++] = (char)((nsyn[i].q16horz) & 255);
+                packbuf[j++] = (char)((nsyn[i].q16horz >> 8) & 255);
+                packbuf[j++] = (char)((nsyn[i].q16horz >> 16) & 255);
+                packbuf[j++] = (char)((nsyn[i].q16horz >> 24) & 255);
+                packbuf[k] |= 128;
+            }
+            k++;
+            packbuf[k] = 0;
+            if (nsyn[i].extbits != osyn[i].extbits) packbuf[j++] = nsyn[i].extbits, packbuf[k] |= 1;
+            /*
+            if ((nsyn[i].extbits^osyn[i].extbits)&0x000000ff) packbuf[j++] = (nsyn[i].extbits&255), packbuf[k] |= 1;
+            if ((nsyn[i].extbits^osyn[i].extbits)&0x0000ff00) packbuf[j++] = ((nsyn[i].extbits>>8)&255), packbuf[k] |= 2;
+            if ((nsyn[i].extbits^osyn[i].extbits)&0x00ff0000) packbuf[j++] = ((nsyn[i].extbits>>16)&255), packbuf[k] |= 4;
+            if ((nsyn[i].extbits^osyn[i].extbits)&0xff000000) packbuf[j++] = ((nsyn[i].extbits>>24)&255), packbuf[k] |= 8; */
+            k++;
+        }
+
+        /*        while (g_player[myconnectindex].syncvalhead != syncvaltail)
+                {
+                    packbuf[j++] = g_player[myconnectindex].syncval[syncvaltail&(MOVEFIFOSIZ-1)];
+                    syncvaltail++;
+                } */
+        Net_AddSyncInfoToPacket(&j);
+
+        for (int i=connectpoint2[connecthead];i>=0;i=connectpoint2[i])
+            if (g_player[i].playerquitflag)
+            {
+                Net_SendPacket(i,packbuf,j);
+                if (TEST_SYNC_KEY(nsyn[i].bits,SK_GAMEQUIT))
+                    g_player[i].playerquitflag = 0;
+            }
+
+        movefifosendplc += g_movesPerPacket;
+    }
+}
+
 void Net_GetInput(void)
 {
     input_t* osyn, * nsyn;
@@ -1798,7 +2029,15 @@ void Net_GetInput(void)
         Net_GetPackets();
 
     if (g_player[myconnectindex].movefifoend - movefifoplc >= 100)
+    {
+        // NNBuild: this machine has made a hundred inputs that could not be
+        // run, because another player's do not come. It makes no more. A host
+        // still hands out what it can: a player who is gone leaves the match
+        // by a tick that the host hands out, and until then nothing moves.
+        if (g_netServer && g_networkBroadcastMode == 0 && myconnectindex == connecthead)
+            Net_MasterSendTicks();
         return;
+    }
 
     if (RRRA && g_player[myconnectindex].ps->on_motorcycle)
         P_GetInputMotorcycle(myconnectindex);
@@ -2065,110 +2304,7 @@ void Net_GetInput(void)
         return;
     }
 
-    //This allows allow packet resends
-    for (int TRAVERSE_CONNECT(i))
-    if (g_player[i].movefifoend <= movefifosendplc)
-    {
-        packbuf[0] = PACKET_TYPE_NULL_PACKET;
-        for (i=connectpoint2[connecthead];i>=0;i=connectpoint2[i])
-            Net_SendPacket(i,packbuf,1);
-        return;
-    }
-
-    while (1)  //Master
-    {
-        for (int TRAVERSE_CONNECT(i))
-        if (g_player[i].playerquitflag && (g_player[i].movefifoend <= movefifosendplc)) return;
-
-        osyn = (input_t *)&inputfifo[(movefifosendplc-1)&(MOVEFIFOSIZ-1)][0];
-        nsyn = (input_t *)&inputfifo[(movefifosendplc)&(MOVEFIFOSIZ-1)][0];
-
-        //MASTER -> SLAVE packet
-        packbuf[0] = PACKET_TYPE_MASTER_TO_SLAVE;
-        int j = 1;
-
-        //Fix timers and buffer/jitter value
-        if ((movefifosendplc&(TIMERUPDATESIZ-1)) == 0)
-        {
-            for (int i=connectpoint2[connecthead];i>=0;i=connectpoint2[i])
-                if (g_player[i].playerquitflag)
-                    packbuf[j++] = min(max(g_player[i].myminlag,-128),127);
-
-            for (int TRAVERSE_CONNECT(i))
-            g_player[i].myminlag = 0x7fffffff;
-        }
-
-        int k = j;
-        for (int TRAVERSE_CONNECT(i))
-        j += g_player[i].playerquitflag + g_player[i].playerquitflag;
-        for (int TRAVERSE_CONNECT(i))
-        {
-            if (g_player[i].playerquitflag == 0) continue;
-
-            packbuf[k] = 0;
-            if (nsyn[i].fvel != osyn[i].fvel)
-            {
-                packbuf[j++] = (char)nsyn[i].fvel;
-                packbuf[j++] = (char)(nsyn[i].fvel>>8);
-                packbuf[k] |= 1;
-            }
-            if (nsyn[i].svel != osyn[i].svel)
-            {
-                packbuf[j++] = (char)nsyn[i].svel;
-                packbuf[j++] = (char)(nsyn[i].svel>>8);
-                packbuf[k] |= 2;
-            }
-            if (nsyn[i].q16avel != osyn[i].q16avel)
-            {
-                packbuf[j++] = (char)((nsyn[i].q16avel) & 255);
-                packbuf[j++] = (char)((nsyn[i].q16avel >> 8) & 255);
-                packbuf[j++] = (char)((nsyn[i].q16avel >> 16) & 255);
-                packbuf[j++] = (char)((nsyn[i].q16avel >> 24) & 255);
-                packbuf[k] |= 4;
-            }
-
-            if ((nsyn[i].bits^osyn[i].bits)&0x000000ff) packbuf[j++] = (nsyn[i].bits&255), packbuf[k] |= 8;
-            if ((nsyn[i].bits^osyn[i].bits)&0x0000ff00) packbuf[j++] = ((nsyn[i].bits>>8)&255), packbuf[k] |= 16;
-            if ((nsyn[i].bits^osyn[i].bits)&0x00ff0000) packbuf[j++] = ((nsyn[i].bits>>16)&255), packbuf[k] |= 32;
-            if ((nsyn[i].bits^osyn[i].bits)&0xff000000) packbuf[j++] = ((nsyn[i].bits>>24)&255), packbuf[k] |= 64;
-
-            if (nsyn[i].q16horz != osyn[i].q16horz)
-            {
-                packbuf[j++] = (char)((nsyn[i].q16horz) & 255);
-                packbuf[j++] = (char)((nsyn[i].q16horz >> 8) & 255);
-                packbuf[j++] = (char)((nsyn[i].q16horz >> 16) & 255);
-                packbuf[j++] = (char)((nsyn[i].q16horz >> 24) & 255);
-                packbuf[k] |= 128;
-            }
-            k++;
-            packbuf[k] = 0;
-            if (nsyn[i].extbits != osyn[i].extbits) packbuf[j++] = nsyn[i].extbits, packbuf[k] |= 1;
-            /*
-            if ((nsyn[i].extbits^osyn[i].extbits)&0x000000ff) packbuf[j++] = (nsyn[i].extbits&255), packbuf[k] |= 1;
-            if ((nsyn[i].extbits^osyn[i].extbits)&0x0000ff00) packbuf[j++] = ((nsyn[i].extbits>>8)&255), packbuf[k] |= 2;
-            if ((nsyn[i].extbits^osyn[i].extbits)&0x00ff0000) packbuf[j++] = ((nsyn[i].extbits>>16)&255), packbuf[k] |= 4;
-            if ((nsyn[i].extbits^osyn[i].extbits)&0xff000000) packbuf[j++] = ((nsyn[i].extbits>>24)&255), packbuf[k] |= 8; */
-            k++;
-        }
-
-        /*        while (g_player[myconnectindex].syncvalhead != syncvaltail)
-                {
-                    packbuf[j++] = g_player[myconnectindex].syncval[syncvaltail&(MOVEFIFOSIZ-1)];
-                    syncvaltail++;
-                } */
-        Net_AddSyncInfoToPacket(&j);
-
-        for (int i=connectpoint2[connecthead];i>=0;i=connectpoint2[i])
-            if (g_player[i].playerquitflag)
-            {
-                Net_SendPacket(i,packbuf,j);
-                if (TEST_SYNC_KEY(nsyn[i].bits,SK_GAMEQUIT))
-                    g_player[i].playerquitflag = 0;
-            }
-
-        movefifosendplc += g_movesPerPacket;
-    }
-
+    Net_MasterSendTicks();
 }
 
 void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
@@ -2186,9 +2322,32 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
 #if 0
     initprintf("RECEIVED PACKET: type: %d : len %d\n", packbuf[0], packbufleng);
 #endif
+    // NNBuild: a packet from a player who is not in the match.
+    if ((unsigned)other >= MAXPLAYERS || !g_player[other].ps)
+        return;
+
+    // NNBuild: inputs that were sent before a ready barrier (a level start, a
+    // pause for a joining player) are for ticks that no machine will run: every
+    // machine empties its queues at the barrier. Such a packet can arrive
+    // after this machine emptied its own. The sender's "ready" travels behind
+    // it on the same ordered channel, so everything from a machine is dropped
+    // from the moment this one is at a barrier until that "ready" is here.
+    if ((packbuf[0] == PACKET_TYPE_MASTER_TO_SLAVE || packbuf[0] == PACKET_TYPE_SLAVE_TO_MASTER)
+        && g_player[other].playerreadyflag < g_player[myconnectindex].playerreadyflag)
+        return;
+
     switch (packbuf[0])
     {
+    case PACKET_LATEJOIN_GO:
+        // to a player who is in the match: someone joins (see Net_CheckLateJoin)
+        if (other == connecthead && myconnectindex != connecthead)
+            Net_ReceiveLateJoinGo(packbuf, packbufleng, 0);
+        return;
+
     case PACKET_TYPE_MASTER_TO_SLAVE:  //[0] (receive master sync buffer)
+        if (other != connecthead || myconnectindex == connecthead)
+            return;
+
         j = 1;
 
         if ((g_player[other].movefifoend&(TIMERUPDATESIZ-1)) == 0)
@@ -2277,6 +2436,10 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
 
         break;
     case PACKET_TYPE_SLAVE_TO_MASTER:  //[1] (receive slave sync buffer)
+        // NNBuild: only the host takes these, and only from a player in the match.
+        if (myconnectindex != connecthead || !g_player[other].playerquitflag)
+            return;
+
         j = 3;
         k = packbuf[1] + (int)(packbuf[2]<<8);
 
@@ -2403,8 +2566,6 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
         break;
 
     case PACKET_TYPE_PLAYER_READY:
-        if (g_player[other].playerreadyflag == 0)
-            initprintf("Player %d is ready\n", other);
         g_player[other].playerreadyflag++;
         return;
     //case PACKET_TYPE_QUIT:
@@ -2790,7 +2951,8 @@ void Net_Connect(const char *srvaddr)
         if (enet_host_service(g_netClient, & event, 5000) > 0 &&
                 event.type == ENET_EVENT_TYPE_CONNECT)
         {
-            initprintf("Connection to %s:%d succeeded.\n", oursrvaddr, address.port);
+            LOG_F(INFO, "Connected to %s:%d", oursrvaddr, address.port);
+            Net_ConfigurePeer(g_netClientPeer);
             Xfree(oursrvaddr);
             return;
         }
@@ -2800,13 +2962,74 @@ void Net_Connect(const char *srvaddr)
             /* received. Reset the peer in the event the 5 seconds   */
             /* had run out without any significant event.            */
             enet_peer_reset(g_netClientPeer);
-            initprintf("Connection to %s:%d failed.\n", oursrvaddr, address.port);
+            LOG_F(WARNING, "No answer from %s:%d%s", oursrvaddr, address.port, i > 1 ? ", trying again" : "");
+
+            // NNBuild: a peer that was reset does not connect by itself again.
+            if (i > 1)
+                g_netClientPeer = enet_host_connect(g_netClient, &address, CHAN_MAX, 0);
         }
-        initprintf(i ? "Retrying...\n" : "Giving up connection attempt.\n");
     }
 
+    LOG_F(ERROR, "Could not connect to %s:%d", oursrvaddr, address.port);
     Xfree(oursrvaddr);
     Net_Disconnect();
+}
+
+// NNBuild: -connect on the command line. The connection is made when start-up
+// is complete (Net_StartupDone). Made while the options were still being read,
+// as it used to be, the host's first packets were acted on before the game
+// had loaded its data: a "new game" from a host that starts by itself entered
+// the level in a game that had no art, no sound and no window yet.
+void Net_ConnectLater(const char *srvaddr)
+{
+    Bstrncpyz(s_netConnectAddr, srvaddr, sizeof(s_netConnectAddr));
+}
+
+// A player who connected from the command line waits here for the host: for
+// the start of its match, or for the state of the match that is running. The
+// game enters the level from here, at a moment when nothing else is going on.
+// (The title screen is no place for that: what arrives while it is being set
+// up is undone by the rest of the setting up.) Escape goes to the menu; the
+// connection stays.
+static void Net_WaitForHost(void)
+{
+    I_ClearAllInput();
+
+    while (g_netClient && !(g_player[myconnectindex].ps->gm & MODE_GAME))
+    {
+        if (engineFPSLimit())
+        {
+            videoClearScreen(0);
+            display_betascreen();
+            gametext_center_shade(160, s_lateJoinWaiting ? "Joining the match" : "Waiting for the host to start the match", 14);
+            gametext_center_shade(176, "Escape: menu", 14);
+            videoNextPage();
+        }
+
+        G_HandleAsync();
+
+        if (I_EscapeTrigger())
+        {
+            I_EscapeTriggerClear();
+            break;
+        }
+    }
+}
+
+void Net_StartupDone(void)
+{
+    s_netReady = 1;
+
+    if (s_netConnectAddr[0])
+    {
+        g_networkMode = NET_CLIENT;
+        Net_Connect(s_netConnectAddr);
+        s_netConnectAddr[0] = 0;
+        Net_WaitForHost();
+    }
+
+    // A server that starts the match alone does so here, before the title.
+    Net_GetPackets();
 }
 
 void Net_Disconnect(void)
@@ -2832,15 +3055,18 @@ void Net_Disconnect(void)
             case ENET_EVENT_TYPE_DISCONNECT:
                 numplayers = g_mostConcurrentPlayers = ud.multimode = 1;
                 myconnectindex = screenpeek = 0;
+                g_netMatchRunning = 0;
                 G_BackToMenu();
                 break;
             }
         }
 
-        enet_peer_reset(g_netClientPeer);
+        if (g_netClientPeer)
+            enet_peer_reset(g_netClientPeer);
         g_netClientPeer = NULL;
         enet_host_destroy(g_netClient);
         g_netClient = NULL;
+        g_netMatchRunning = 0;
         return;
     }
 
@@ -2875,38 +3101,33 @@ void Net_ReceiveDisconnect(ENetEvent *event)
     g_netDisconnect = 1;
     numplayers = g_mostConcurrentPlayers = ud.multimode = 1;
     myconnectindex = screenpeek = 0;
+    g_netMatchRunning = 0;
     G_BackToMenu();
+
+    // This player quit, the host has seen it and ended the connection.
+    if (g_gameQuit)
+    {
+        LOG_F(INFO, "Left the match");
+        return;
+    }
+
+    // NNBuild: these go to the log; they used to go nowhere.
+    const char *why;
 
     switch (event->data)
     {
-    case DISC_GAME_STARTED:
-        initprintf("Game already started.\n");
-        return;
-    case DISC_BAD_PASSWORD:
-        initprintf("Bad password.\n");
-        return;
-    case DISC_VERSION_MISMATCH:
-        initprintf("Version mismatch.\n");
-        return;
-    case DISC_INVALID:
-        initprintf("Invalid data detected.\n");
-        return;
-    case DISC_SERVER_QUIT:
-        initprintf("The server is quitting.\n");
-        return;
-    case DISC_SERVER_FULL:
-        initprintf("The server is full.\n");
-        return;
-    case DISC_KICKED:
-        initprintf("You have been kicked from the server.\n");
-        return;
-    case DISC_BANNED:
-        initprintf("You are banned from this server.\n");
-        return;
-    default:
-        initprintf("Disconnected.\n");
-        return;
+    case DISC_GAME_STARTED:     why = "the match has already started and the host does not let players join it"; break;
+    case DISC_BAD_PASSWORD:     why = "wrong password"; break;
+    case DISC_VERSION_MISMATCH: why = "the host runs another version of the program, or other game data"; break;
+    case DISC_INVALID:          why = "the host could not use what this game sent"; break;
+    case DISC_SERVER_QUIT:      why = "the host has quit"; break;
+    case DISC_SERVER_FULL:      why = "the host has no free place"; break;
+    case DISC_KICKED:           why = "removed by the host"; break;
+    case DISC_BANNED:           why = "banned by the host"; break;
+    default:                    why = "the connection ended"; break;
     }
+
+    LOG_F(WARNING, "Disconnected from the host: %s", why);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -2924,13 +3145,78 @@ static char s_rrJoinAddr[128]   = "";   // "ip:port" of the server we are joinin
 
 void Net_SetAdvertise(const char *addr) { NNB_SetAdvertise(addr); }  // -advertise <masteraddr> (shared)
 
+// NNBuild: the game's names are written for its menu font, all in capitals.
+// "HARD ASS" becomes "Hard Ass" for the lobby's list.
+static const char *Net_ListName(const char *name, char *out, size_t size)
+{
+    int wordStart = 1;
+    size_t i = 0;
+
+    for (; name && name[i] && i + 1 < size; i++)
+    {
+        char const c = name[i];
+        out[i] = wordStart ? c : (char)Btolower(c);
+        wordStart = !isalnum((unsigned char)c) && c != '\'';
+    }
+
+    out[i] = 0;
+    return out;
+}
+
+// NNBuild: what this match says about itself in the lobby's list, besides its
+// name, map and player counts (the keys are in masterserver.h). Set before
+// every report; what changed goes out with the next one.
+static void Net_SetLobbyInfo(void)
+{
+    char listName[64];
+
+    // the game data: the demo or which full game
+    NNB_SetInfo("edition", g_selectedGrp && g_selectedGrp->type ? g_selectedGrp->type->name
+                           : RRRA ? "Redneck Rampage: Rides Again" : "Redneck Rampage");
+
+    // the map: one of the game's own levels (with its title) or a map file
+    int const userMap = boardfilename[0] != 0;
+    char const *title = NULL;
+
+    if (!userMap && (unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
+        title = g_mapInfo[ud.volume_number*MAXLEVELS + ud.level_number].name;
+
+    NNB_SetInfo("maptype", userMap ? "user" : "level");
+    NNB_SetInfo("maptitle", title ? Net_ListName(title, listName, sizeof(listName)) : "");
+
+    NNB_SetInfo("mode", (unsigned)ud.coop < MAXGAMETYPES ? Net_ListName(g_gametypeNames[ud.coop], listName, sizeof(listName)) : "");
+
+    // enemies, and how hard they are (the game counts its skills from 1)
+    int const monsters = !ud.monsters_off;
+    char const *skillName = "";
+
+    NNB_SetInfo("monsters", monsters ? "1" : "0");
+
+    if (monsters && ud.player_skill >= 1 && ud.player_skill <= g_skillCnt)
+    {
+        NNB_SetInfoInt("skill", ud.player_skill);
+        skillName = g_skillNames[ud.player_skill-1];
+    }
+    else
+        NNB_SetInfo("skill", "");
+
+    NNB_SetInfo("skillname", Net_ListName(skillName, listName, sizeof(listName)));
+
+    // This game's network is its own (enet), not the engine's: players in a
+    // web browser cannot reach it.
+    NNB_SetInfo("web", "0");
+}
+
 void Net_HostAdvertise(void)  // pulse this server to the masterserver (host only)
 {
     NNB_SetLobbyGame("rr");
     char map[24];
     Bstrncpyz(map, boardfilename[0] ? boardfilename : "Redneck Rampage", sizeof(map));
+    if (g_networkMode == NET_SERVER && Masterserver_IsAdvertising && Masterserver_IsAdvertising())
+        Net_SetLobbyInfo();
+    // With --latejoin there is room for more players while the match runs.
     NNB_HostAdvertisePulse(g_networkMode == NET_SERVER, szPlayerName[0] ? szPlayerName : "NNBuild Redneck server",
-                          g_netPort, numplayers, numplayers, map);
+                          g_netPort, numplayers, g_netLateJoin ? MAXPLAYERS : numplayers, map);
 }
 
 int Net_QueryLobby(const char *masterAddr) { NNB_SetLobbyGame("rr"); return NNB_QueryLobby(masterAddr, "RR"); }  // -lobbylist (shared)
@@ -2956,7 +3242,7 @@ int Net_JoinLobby(const char *masterAddr)
     Bstrncpyz(s_rrJoinAddr, ep, sizeof(s_rrJoinAddr));  // "ip:port" punch target
     g_networkMode = NET_CLIENT;
     LOG_F(INFO, "joinlobby: joining \"%s\" at %s (via masterserver %s)", name, ep, masterAddr);
-    Net_Connect(ep);
+    Net_ConnectLater(ep);
     return 1;
 }
 
@@ -3000,6 +3286,10 @@ void Net_SendGameFiles(ENetPeer *peer)  // host: push custom content to a joinin
 
 void Net_GetPackets(void)
 {
+    // NNBuild: not before start-up is complete. A packet can start a level.
+    if (!s_netReady)
+        return;
+
     Net_HostAdvertise();  // NNBuild: masterserver/lobby heartbeat (host only, rate-limited internally)
 
     if (g_netDisconnect)
@@ -3020,11 +3310,12 @@ void Net_GetPackets(void)
         // NNBuild: headless/dedicated auto-start. Once the pre-game lobby has the
         // requested number of players, the host launches the match for everyone using
         // the same sequence as the "Launch" menu item. Fires once (MODE_GAME then set).
-        if (g_netStartNow && !(g_player[myconnectindex].ps->gm & MODE_GAME)
+        if (g_netStartNow && !g_netMatchRunning && !(g_player[myconnectindex].ps->gm & MODE_GAME)
             && numplayers >= g_netStartNowPlayers)
         {
             g_netStartNow = 0;
-            LOG_F(INFO, "RR: -startnow launching match (%d players in lobby)", numplayers);
+            LOG_F(INFO, "Starting the match with %d player%s%s", numplayers, numplayers == 1 ? "" : "s",
+                  g_netLateJoin ? "; others can join while it runs" : "");
             Net_FillNewGame(&pendingnewgame, 1);
             Net_SendNewGame(1, NULL);
             Net_StartNewGame();
@@ -3067,8 +3358,10 @@ void Net_HandleClientPackets(void)
 
             enet_address_get_host_ip(&event.peer->address, ipaddr, sizeof(ipaddr));
 
-            initprintf("A new client connected from %s:%u.\n", ipaddr, event.peer->address.port);
+            LOG_F(INFO, "A connection from %s:%u", ipaddr, event.peer->address.port);
 
+            event.peer->data = NULL;
+            Net_ConfigurePeer(event.peer);
             Net_SendAcknowledge(event.peer);
             break;
         }
@@ -3085,7 +3378,9 @@ void Net_HandleClientPackets(void)
             // broadcast takes care of enet_packet_destroy itself
             // we set the state to disconnected so enet_host_broadcast
             // doesn't send the player back his own packets
-            if ((event.channelID == CHAN_GAMESTATE && event.packet->data[0] > PACKET_BROADCAST)
+            // (NNBuild: not the packets that only a host may send.)
+            if ((event.channelID == CHAN_GAMESTATE && event.packet->data[0] > PACKET_BROADCAST
+                 && event.packet->data[0] < PACKET_LATEJOIN_WAIT)
                     || event.channelID == CHAN_CHAT)
             {
                 const ENetPacket *pak = event.packet;
@@ -3101,23 +3396,8 @@ void Net_HandleClientPackets(void)
             break;
 
         case ENET_EVENT_TYPE_DISCONNECT:
-            numplayers--;
-            ud.multimode--;
-            
-            P_RemovePlayer(playeridx);
-            
-            packbuf[0] = PACKET_PLAYER_DISCONNECTED;
-            packbuf[1] = playeridx;
-            packbuf[2] = numplayers;
-            packbuf[3] = ud.multimode;
-            packbuf[4] = g_mostConcurrentPlayers;
-            packbuf[5] = myconnectindex;
-            
-            enet_host_broadcast(g_netServer, CHAN_GAMESTATE,
-                                enet_packet_create(packbuf, 6, ENET_PACKET_FLAG_RELIABLE));
-
-            initprintf("%s disconnected.\n", g_player[playeridx].user_name);
-            event.peer->data = NULL;
+        case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT:
+            Net_ClientGone(event.peer);
             break;
 
         default:
@@ -3134,7 +3414,7 @@ void Net_HandleServerPackets(void)
 
     while (enet_host_check_events(g_netClient, &event) > 0)
     {
-        if (event.type == ENET_EVENT_TYPE_DISCONNECT)
+        if (event.type == ENET_EVENT_TYPE_DISCONNECT || event.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT)
         {
             Net_ReceiveDisconnect(&event);
         }
@@ -3157,7 +3437,7 @@ void Net_ParseClientPacket(ENetEvent *event)
         int dest = *packet++;
         int source = *packet++;
         int size = event->packet->dataLength-2;
-        if (g_netPlayerPeer[dest])
+        if ((unsigned)dest < MAXPLAYERS && size > 0 && g_netPlayerPeer[dest])
         {
             ENetPacket *netpacket = enet_packet_create(NULL, size+1, ENET_PACKET_FLAG_RELIABLE);
             char *buffer = (char*)netpacket->data;
@@ -3169,13 +3449,18 @@ void Net_ParseClientPacket(ENetEvent *event)
         break;
     }
     case CHAN_GAME:
-        Net_ParsePacket(event->packet->data, event->packet->dataLength);
+    {
+        // NNBuild: only from a player in the match, and only in its own name.
+        intptr_t const slot = (intptr_t)event->peer->data;
+        if (slot > 0 && slot < MAXPLAYERS && g_netPlayerPeer[slot] == event->peer
+            && event->packet->dataLength >= 2 && event->packet->data[0] == slot)
+            Net_ParsePacket(event->packet->data, event->packet->dataLength);
         break;
+    }
     default:
     {
         uint8_t *pbuf = event->packet->data;
         int32_t packbufleng = event->packet->dataLength;
-        int16_t j;
         int32_t other = pbuf[--packbufleng];
         switch (pbuf[0])
         {
@@ -3285,11 +3570,28 @@ void Net_ParseServerPacket(ENetEvent *event)
         break;
 
     case PACKET_PLAYER_DISCONNECTED:
-        //if ((g_player[myconnectindex].ps->gm & MODE_GAME))
+        // NNBuild: before the match only. While a match runs, a player leaves
+        // at a tick (Net_PlayerLeaves), on every machine at the same one.
+        if (g_netMatchRunning)
+            break;
         P_RemovePlayer(pbuf[1]);
         numplayers = pbuf[2];
         ud.multimode = pbuf[3];
         g_mostConcurrentPlayers = pbuf[4];
+        break;
+
+    case PACKET_LATEJOIN_WAIT:
+        s_lateJoinWaiting = 1;
+        LOG_F(INFO, "The match is running. Waiting for the host to send its state");
+        G_AddUserQuote("Joining the match...");
+        break;
+
+    case PACKET_LATEJOIN_STATE:
+        Net_ReceiveLateJoinState(event->packet->data, event->packet->dataLength);
+        break;
+
+    case PACKET_LATEJOIN_GO:
+        Net_ReceiveLateJoinGo(event->packet->data, event->packet->dataLength, 1);
         break;
 
     //case PACKET_PLAYER_SPAWN:
@@ -3429,9 +3731,16 @@ void Net_SendChallenge()
     B_BUF16(&tempbuf[1], BYTEVERSION);
     B_BUF16(&tempbuf[3], NETVERSION);
     B_BUF32(&tempbuf[5], Bcrc32((uint8_t *)g_netPassword, Bstrlen(g_netPassword), 0));
-    tempbuf[9] = myconnectindex;
 
-    enet_peer_send(g_netClientPeer, CHAN_GAMESTATE, enet_packet_create(&tempbuf[0], 10, ENET_PACKET_FLAG_RELIABLE));
+    // NNBuild: who this player is. A host whose match is running needs it
+    // before it lets the player in.
+    netjoininfo_t info;
+    Net_FillJoinInfo(&info);
+    Bmemcpy(&tempbuf[9], &info, sizeof(info));
+
+    tempbuf[9+sizeof(info)] = myconnectindex;
+
+    enet_peer_send(g_netClientPeer, CHAN_GAMESTATE, enet_packet_create(&tempbuf[0], 10+sizeof(info), ENET_PACKET_FLAG_RELIABLE));
 }
 
 void Net_ReceiveChallenge(uint8_t *pbuf, int32_t packbufleng, ENetEvent *event)
@@ -3440,27 +3749,41 @@ void Net_ReceiveChallenge(uint8_t *pbuf, int32_t packbufleng, ENetEvent *event)
     const uint16_t netVersion = B_UNBUF16(&pbuf[3]);
     const uint32_t crc = B_UNBUF32(&pbuf[5]);
 
-    UNREFERENCED_PARAMETER(packbufleng); // remove when this variable is used
-
-    if (g_player[myconnectindex].ps->gm&MODE_GAME)
-    {
-        enet_peer_disconnect_later(event->peer, DISC_GAME_STARTED);
-        initprintf("Client attempted to connect to started game\n");
+    // NNBuild: a second challenge from a connection that has a place already.
+    if (event->peer->data != NULL)
         return;
-    }
 
     if (byteVersion != BYTEVERSION || netVersion != NETVERSION)
     {
         enet_peer_disconnect_later(event->peer, DISC_VERSION_MISMATCH);
-        initprintf("Bad client protocol: version %u.%u\n", byteVersion, netVersion);
+        LOG_F(WARNING, "Refused a player with another version of the program or other game data (%u.%u, this is %u.%u)",
+              byteVersion, netVersion, (unsigned)BYTEVERSION, (unsigned)NETVERSION);
         return;
     }
     if (crc != Bcrc32((uint8_t *)g_netPassword, Bstrlen(g_netPassword), 0))
     {
         enet_peer_disconnect_later(event->peer, DISC_BAD_PASSWORD);
-        initprintf("Bad password from client.\n");
+        LOG_F(WARNING, "Refused a player with a wrong password");
         return;
     }
+
+    if (g_netMatchRunning || (g_player[myconnectindex].ps->gm&MODE_GAME))
+    {
+        netjoininfo_t info;
+
+        if (!g_netLateJoin || packbufleng < (int32_t)(9+sizeof(info)))
+        {
+            enet_peer_disconnect_later(event->peer, DISC_GAME_STARTED);
+            LOG_F(INFO, "Refused a player: the match has started (--latejoin lets players join it)");
+            return;
+        }
+
+        Bmemcpy(&info, &pbuf[9], sizeof(info));
+        info.name[sizeof(info.name)-1] = 0;
+        Net_QueueLateJoin(event->peer, &info);
+        return;
+    }
+
     Net_SyncPlayer(event);
 }
 
@@ -3858,6 +4181,15 @@ void Net_StartNewGame()
 {
     int32_t i;
 
+    // NNBuild: the players of this game are the ones the host named, whatever
+    // slots they have. From here on the list only changes at a tick.
+    Net_ApplyRoster(pendingnewgame.roster[0] | (pendingnewgame.roster[1] << 8));
+    g_netMatchRunning = 1;
+    Bmemset(s_quitPending, 0, sizeof(s_quitPending));
+
+    // (a host that starts alone has told nobody its name yet, itself included)
+    Bstrncpyz(g_player[myconnectindex].user_name, szPlayerName, sizeof(g_player[myconnectindex].user_name));
+
     for (TRAVERSE_CONNECT(i))
     {
         P_ResetWeapons(i);
@@ -3900,10 +4232,21 @@ void Net_SendNewGame(int32_t frommenu, ENetPeer *peer)
 
 void Net_ReceiveNewGame(ENetEvent *event)
 {
+    // NNBuild: not for a player who has no place yet or waits to be let into
+    // a running match; the host lets that player in once the new level runs.
+    if (event->packet->dataLength < sizeof(newgame_t) || myconnectindex == 0 || s_lateJoinWaiting)
+        return;
+
+    newgame_t newgame;
+    Bmemcpy(&newgame, event->packet->data, sizeof(newgame_t));
+
+    if (!((newgame.roster[0] | (newgame.roster[1] << 8)) & (1 << myconnectindex)))
+        return;
+
     if ((vote_map + vote_episode + voting) != -3)
         G_AddUserQuote("Vote Succeeded");
 
-    Bmemcpy(&pendingnewgame, event->packet->data, sizeof(newgame_t));
+    pendingnewgame = newgame;
     Net_StartNewGame();
 
     //packbuf[0] = PACKET_PLAYER_READY;
@@ -3920,6 +4263,10 @@ void Net_ReceiveNewGame(ENetEvent *event)
 
 void Net_FillNewGame(newgame_t *newgame, int32_t frommenu)
 {
+    uint32_t const roster = Net_RosterMask();
+    newgame->roster[0] = roster & 255;
+    newgame->roster[1] = (roster >> 8) & 255;
+
     if (frommenu)
     {
         newgame->level_number = ud.m_level_number;
@@ -4113,8 +4460,12 @@ void Net_CheckForEnoughVotes()
 
     if (numfor >= requiredvotes)
     {
-        Net_StartNewGame();
+        // NNBuild: the players first, then the host. The host waits for the
+        // players at the start of the level; it used to start before it told
+        // them, and waited for ever.
+        Net_FillNewGame(&pendingnewgame, 1);
         Net_SendNewGame(1, NULL);
+        Net_StartNewGame();
     }
     else if (numagainst >= requiredvotes || (numfor + numagainst) == numplayers)
     {
@@ -4185,6 +4536,666 @@ void Net_ReceiveMapVoteCancel(uint8_t *pbuf)
     }
 
     voting = -1;
+}
+
+////////////////////////////////////////////////////////////////////////////////
+// NNBuild: leaving and joining a running match
+//
+// The match is a lockstep simulation: every machine runs the same ticks from
+// the same inputs, and the host hands out the inputs. Whatever changes who is
+// in the match therefore happens at a tick that every machine agrees on.
+//
+// Leaving. A player's last input carries the "quit" bit: the player's own
+// when it quits, written by the host when the connection just ends
+// (Net_GetInput). Every machine takes the player out of the list of players
+// and removes its sprite when it runs that tick (Net_PlayerLeaves).
+//
+// Joining, with --latejoin on the host:
+//  1. A player connects while the match runs. The host queues it and sends the
+//     files it may lack (Net_QueueLateJoin).
+//  2. From its main loop the host stops handing out inputs, runs every tick it
+//     has handed out, and saves the game into memory. That state goes to the
+//     joining player. Then "go" goes to everyone, behind the last inputs on
+//     the same ordered channel (Net_CheckLateJoin).
+//  3. A player in the match runs the ticks it has got and is then at the
+//     tick the host saved. The joining player loads the state; the host and
+//     the players in the match write theirs and load it again, because a load
+//     does not give back exactly what was saved (Net_LateJoinReload). All of
+//     them now do the same thing (Net_LateJoinIntegrate): add the player to
+//     the list, spawn it with the same code, empty the input queues and meet
+//     at the ready barrier. The match goes on from there.
+//
+// The state is a saved game, so the joining player needs the same kind of
+// build as the host (32-bit or 64-bit) and the same game data and scripts;
+// the saved game's header says so and the load refuses anything else.
+
+struct netjoinwait_t
+{
+    ENetPeer     *peer;
+    netjoininfo_t info;
+};
+
+// Host: players who have connected to a running match and wait to be let in.
+static netjoinwait_t s_joinQueue[MAXPLAYERS];
+static int32_t       s_joinQueueCnt;
+
+// What "go" says.
+struct netjoingo_t
+{
+    int32_t       slot;
+    uint32_t      roster;  // the players after the join, one bit a slot
+    int32_t       pointerSize;
+    netjoininfo_t info;
+    uint8_t       wchoice[MAXPLAYERS][MAX_WEAPONS];
+};
+#define NETJOINGO_SIZE (5 + (int32_t)sizeof(netjoininfo_t) + MAXPLAYERS*MAX_WEAPONS)
+
+// Player in the match: a "go" that waits for the ticks before it to be run.
+static netjoingo_t s_go;
+static int32_t     s_goPending;
+
+// Joining player: the state the host sent.
+static char   *s_joinState;
+static int32_t s_joinStateLength;
+
+// See NET_PATIENCE_PLAYING_MS. (This build of enet does not act on its "limit"
+// and "minimum" values; the last one is the time that counts.)
+void Net_SetPatience(int loading)
+{
+    enet_uint32 const ms = loading ? NET_PATIENCE_LOADING_MS : NET_PATIENCE_PLAYING_MS;
+
+    if (g_netClient && g_netClientPeer)
+        enet_peer_timeout(g_netClientPeer, 0, ms, ms);
+
+    if (g_netServer)
+        for (size_t i = 0; i < g_netServer->peerCount; i++)
+            if (g_netServer->peers[i].state == ENET_PEER_STATE_CONNECTED)
+                enet_peer_timeout(&g_netServer->peers[i], 0, ms, ms);
+}
+
+// enet narrows what it keeps on the way to a peer whenever a packet takes
+// longer than the round trip it has measured so far. It starts from a guess
+// of half a second, so on a link slower than that it narrowed to one packet
+// per round trip and stayed there: the state of a match (some 300 KB) then
+// took minutes, and the joining player was given up first. The narrowing is
+// meant for packets that may be lost; this game sends none of those. It is
+// turned off, for both directions of the connection.
+static void Net_ConfigurePeer(ENetPeer *peer)
+{
+    enet_peer_throttle_configure(peer, ENET_PEER_PACKET_THROTTLE_INTERVAL, ENET_PEER_PACKET_THROTTLE_ACCELERATION, 0);
+}
+
+static uint32_t Net_RosterMask(void)
+{
+    uint32_t mask = 1u << connecthead;
+
+    for (int TRAVERSE_CONNECT(i))
+        if (g_player[i].playerquitflag)
+            mask |= 1u << i;
+
+    return mask;
+}
+
+// Makes the list of players from the slots in `mask`, lowest first.
+static void Net_ApplyRoster(uint32_t mask)
+{
+    int prev = -1, count = 0;
+
+    mask |= 1;  // the host
+
+    for (int i = 0; i < MAXPLAYERS; i++)
+    {
+        if (!(mask & (1u << i)))
+        {
+            g_player[i].playerquitflag = 0;
+            continue;
+        }
+
+        G_MaybeAllocPlayer(i);
+        g_player[i].playerquitflag = 1;
+
+        if (prev < 0)
+            connecthead = i;
+        else
+            connectpoint2[prev] = i;
+
+        prev = i;
+        count++;
+
+        if (g_mostConcurrentPlayers < i+1)
+            g_mostConcurrentPlayers = i+1;
+    }
+
+    connectpoint2[prev] = -1;
+    numplayers = ud.multimode = count;
+}
+
+static void Net_FillJoinInfo(netjoininfo_t *info)
+{
+    Bmemset(info, 0, sizeof(*info));
+    Bstrncpyz(info->name, szPlayerName, sizeof(info->name));
+    info->aim_mode     = ud.mouseaiming;
+    info->auto_aim     = ud.config.AutoAim;
+    info->weaponswitch = ud.weaponswitch;
+    info->color        = ud.color;
+    info->team         = ud.team;
+
+    for (int w = 0; w < MAX_WEAPONS; w++)
+        info->wchoice[w] = g_player[0].wchoice[w];
+}
+
+// Every machine: a player's input has the "quit" bit at the tick that is being
+// run. Returns 1 when the tick must not go on.
+int Net_PlayerLeaves(int playerNum)
+{
+    if (!g_netMatchRunning || playerNum == connecthead)
+        return 0;  // the host: the end of its connection tells the players
+
+    if (playerNum == myconnectindex)
+    {
+        // This player asked to leave, and now every machine has seen it.
+        LOG_F(INFO, "Left the match");
+        G_GameExit(" ");
+    }
+
+    int inList = 0;
+
+    for (int j = connecthead; j >= 0; j = connectpoint2[j])
+    {
+        if (connectpoint2[j] == playerNum)
+        {
+            connectpoint2[j] = connectpoint2[playerNum];
+            inList = 1;
+            break;
+        }
+    }
+
+    if (!inList)
+        return 0;
+
+    g_player[playerNum].playerquitflag = 0;
+    numplayers--;
+    ud.multimode--;
+
+    int const spriteNum = g_player[playerNum].ps->i;
+
+    if ((unsigned)spriteNum < MAXSPRITES && sprite[spriteNum].statnum == STAT_PLAYER && sprite[spriteNum].picnum == APLAYER
+        && sprite[spriteNum].yvel == playerNum)
+        A_DeleteSprite(spriteNum);
+
+    if (screenpeek == playerNum)
+        screenpeek = myconnectindex;
+
+    pub = pus = NUMPAGES;
+
+    Bsprintf(recbuf, "%s^00 is history!", g_player[playerNum].user_name);
+    G_AddUserQuote(recbuf);
+    LOG_F(INFO, "Player %d (%s) left the match at tick %d, %d player%s in it", playerNum,
+          g_player[playerNum].user_name, movefifoplc, numplayers, numplayers == 1 ? "" : "s");
+
+    if (g_netServer)
+    {
+        // A player who quit by itself is still connected. Its place is free
+        // from this tick on, so the connection is ended here.
+        ENetPeer *const peer = g_netPlayerPeer[playerNum];
+
+        s_quitPending[playerNum] = 0;
+        g_netPlayerPeer[playerNum] = NULL;
+
+        if (peer)
+        {
+            peer->data = NULL;
+            enet_peer_disconnect_later(peer, 0);
+        }
+    }
+
+    return 0;
+}
+
+// Host: a connection ended.
+static void Net_ClientGone(ENetPeer *peer)
+{
+    for (int i = 0; i < s_joinQueueCnt; i++)
+    {
+        if (s_joinQueue[i].peer == peer)
+        {
+            for (int j = i+1; j < s_joinQueueCnt; j++)
+                s_joinQueue[j-1] = s_joinQueue[j];
+            s_joinQueueCnt--;
+            LOG_F(INFO, "A player who waited to join has gone");
+            break;
+        }
+    }
+
+    intptr_t const playerNum = (intptr_t)peer->data;
+    peer->data = NULL;
+
+    // never had a place, or the place has gone to someone else since
+    if (playerNum <= 0 || playerNum >= MAXPLAYERS || g_netPlayerPeer[playerNum] != peer)
+        return;
+
+    g_netPlayerPeer[playerNum] = NULL;
+
+    if (g_netMatchRunning)
+    {
+        // The player leaves the match at a tick: see Net_MasterSendTicks.
+        // (That also holds for a player whose connection ends while it is
+        // being let in: it is in the match once the host is through
+        // Net_LateJoinIntegrate, and leaves at the first tick after it.)
+        s_quitPending[playerNum] = 1;
+        LOG_F(INFO, "The connection of player %d (%s) ended", (int)playerNum, g_player[playerNum].user_name);
+        return;
+    }
+
+    // before the match
+    numplayers--;
+    ud.multimode--;
+
+    P_RemovePlayer(playerNum);
+
+    packbuf[0] = PACKET_PLAYER_DISCONNECTED;
+    packbuf[1] = playerNum;
+    packbuf[2] = numplayers;
+    packbuf[3] = ud.multimode;
+    packbuf[4] = g_mostConcurrentPlayers;
+    packbuf[5] = myconnectindex;
+
+    enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, 6, ENET_PACKET_FLAG_RELIABLE));
+
+    LOG_F(INFO, "Player %d (%s) disconnected before the match, %d waiting", (int)playerNum,
+          g_player[playerNum].user_name, numplayers);
+}
+
+// Host: a player has connected while the match runs.
+static void Net_QueueLateJoin(ENetPeer *peer, const netjoininfo_t *info)
+{
+    if (numplayers + s_joinQueueCnt >= MAXPLAYERS)
+    {
+        enet_peer_disconnect_later(peer, DISC_SERVER_FULL);
+        LOG_F(INFO, "Refused a player: no free place");
+        return;
+    }
+
+    netjoinwait_t &wait = s_joinQueue[s_joinQueueCnt++];
+    wait.peer = peer;
+    wait.info = *info;
+
+    // What this player says about itself goes to every machine. Keep it to
+    // values the game can use.
+    if (wait.info.team > 3)
+        wait.info.team = 0;
+    if (wait.info.color && !palookup[wait.info.color])
+        wait.info.color = 0;
+    for (int w = 0; w < MAX_WEAPONS; w++)
+        if (wait.info.wchoice[w] >= MAX_WEAPONS)
+            wait.info.wchoice[w] = 0;
+
+    LOG_F(INFO, "%s wants to join the running match", wait.info.name);
+
+    packbuf[0] = PACKET_LATEJOIN_WAIT;
+    packbuf[1] = myconnectindex;
+    enet_peer_send(peer, CHAN_GAMESTATE, enet_packet_create(packbuf, 2, ENET_PACKET_FLAG_RELIABLE));
+
+    // the user map and the --netfile files, if this player lacks them
+    Net_SendGameFiles(peer);
+}
+
+// Every machine but the joining player's: writes the state of this tick as a
+// saved game and loads it again. A load does not give back exactly what was
+// saved (it sets again what the level start worked out, starts the sounds of
+// the level over, and clears a few things). The joining player can only load,
+// so the others load too, and from here on all of them have the same state.
+// The host loads what it sent; the others what they write themselves, which
+// is the same since they are at the same tick.
+static void Net_LateJoinReload(const char *state, int32_t length)
+{
+    char *own = NULL;
+
+    if (!state)
+    {
+        own = G_SaveNetSnapshot(&length);
+        state = own;
+    }
+
+    int const failed = state ? G_LoadNetSnapshot(state, length) : -1;
+
+    Xfree(own);
+
+    if (failed)
+    {
+        LOG_F(ERROR, "Could not write and load again the state of the match (%d)", failed);
+        G_GameExit("A player joined, and this game could not load the state of the match again.");
+    }
+}
+
+// Every machine, at the same tick: the player in `slot` enters the match.
+// `state` is what the host sent the joining player (on the host only).
+static void Net_LateJoinIntegrate(const netjoingo_t &go, const char *state = NULL, int32_t stateLength = 0)
+{
+    int const slot = go.slot;
+    int const levelTextTime = g_levelTextTime;
+
+    // Everyone starts counting ready barriers again. This comes first: the
+    // load below takes packets in (G_CacheMapData), and a player who is
+    // through its own load already may have said "ready" for this barrier.
+    for (int i = 0; i < MAXPLAYERS; i++)
+        g_player[i].playerreadyflag = 0;
+
+    if (slot != myconnectindex)
+    {
+        int const peek = screenpeek;
+
+        Net_LateJoinReload(state, stateLength);
+
+        if (peek != slot && peek >= 0 && peek < MAXPLAYERS && g_player[peek].playerquitflag)
+            screenpeek = peek;
+    }
+
+    G_MaybeAllocPlayer(slot);
+
+    playerdata_t &joiner = g_player[slot];
+
+    Bstrncpyz(joiner.user_name, go.info.name, sizeof(joiner.user_name));
+    joiner.pcolor = go.info.color;
+    joiner.pteam  = go.info.team;
+
+    for (int w = 0; w < MAX_WEAPONS; w++)
+        joiner.wchoice[w] = go.info.wchoice[w];
+
+    joiner.ps->aim_mode     = go.info.aim_mode;
+    joiner.ps->auto_aim     = go.info.auto_aim;
+    joiner.ps->weaponswitch = go.info.weaponswitch;
+
+    Net_ApplyRoster(go.roster);
+    P_SpawnLateJoiner(slot);
+
+    // Everyone starts from empty queues.
+    G_ClearFIFO();
+    everyothertime = 0;
+    Net_ResetPrediction();
+
+    Bsprintf(recbuf, "%s^00 joined", joiner.user_name);
+    G_AddUserQuote(recbuf);
+    LOG_F(INFO, "Player %d (%s) joined the match, %d players in it", slot, joiner.user_name, numplayers);
+
+    Net_SetPatience(1);  // the joining player is loading
+    Net_WaitForEverybody();
+    Net_SetPatience(0);
+
+    G_ResetTimers(1);
+
+    if (slot != myconnectindex)
+        g_levelTextTime = levelTextTime;
+
+    pub = pus = NUMPAGES;
+}
+
+// "go" as it travels: the type byte, then the fields of netjoingo_t.
+static int32_t Net_PackLateJoinGo(uint8_t *out, const netjoingo_t &go)
+{
+    int32_t n = 0;
+
+    out[n++] = PACKET_LATEJOIN_GO;
+    out[n++] = go.slot;
+    out[n++] = go.roster & 255;
+    out[n++] = (go.roster >> 8) & 255;
+    out[n++] = go.pointerSize;
+    Bmemcpy(&out[n], &go.info, sizeof(go.info));
+    n += sizeof(go.info);
+    Bmemcpy(&out[n], go.wchoice, sizeof(go.wchoice));
+    n += sizeof(go.wchoice);
+
+    return n;
+}
+
+// The host and the players in the match call this from the main loop, between
+// ticks; never from inside a packet handler.
+void Net_CheckLateJoin(void)
+{
+    if (!g_netMatchRunning)
+        return;
+
+    DukePlayer_t *const me = g_player[myconnectindex].ps;
+
+    if ((me->gm & (MODE_GAME|MODE_EOL|MODE_RESTART)) != MODE_GAME || !ready2send)
+        return;
+
+    if (g_netClient)
+    {
+        // A player in the match: "go" has arrived. Run what the host handed
+        // out before it; that ends at the tick the host saved.
+        if (!s_goPending)
+            return;
+
+        while (movefifoplc < g_player[connecthead].movefifoend)
+        {
+            if (g_player[myconnectindex].movefifoend <= movefifoplc)
+                return;  // (the host only hands out a tick it has this player's input for)
+
+            G_DoMoveThings();
+
+            if ((me->gm & (MODE_GAME|MODE_EOL|MODE_RESTART)) != MODE_GAME)
+                return;
+        }
+
+        s_goPending = 0;
+        Net_LateJoinIntegrate(s_go);
+        return;
+    }
+
+    if (!g_netServer || !s_joinQueueCnt)
+        return;
+
+    // A player who is leaving leaves first.
+    for (int i = 0; i < MAXPLAYERS; i++)
+        if (s_quitPending[i])
+            return;
+
+    for (int TRAVERSE_CONNECT(i))
+        if (!g_player[i].playerquitflag)
+            return;
+
+    // No more inputs go out now. Run every tick that has gone out, so that the
+    // state saved here is the one the players stop at.
+    while (movefifoplc < movefifosendplc)
+    {
+        G_DoMoveThings();
+
+        if ((me->gm & (MODE_GAME|MODE_EOL|MODE_RESTART)) != MODE_GAME)
+            return;  // the level ended in one of them; the join waits for the next
+    }
+
+    netjoinwait_t const wait = s_joinQueue[0];
+
+    for (int i = 1; i < s_joinQueueCnt; i++)
+        s_joinQueue[i-1] = s_joinQueue[i];
+    s_joinQueueCnt--;
+
+    netjoingo_t go;
+    go.roster      = Net_RosterMask();
+    go.slot        = -1;
+    go.pointerSize = sizeof(intptr_t);
+    go.info        = wait.info;
+
+    for (int i = 1; i < MAXPLAYERS; i++)
+    {
+        if (!(go.roster & (1u << i)) && !g_netPlayerPeer[i])
+        {
+            go.slot = i;
+            break;
+        }
+    }
+
+    if (go.slot < 0)
+    {
+        enet_peer_disconnect_later(wait.peer, DISC_SERVER_FULL);
+        LOG_F(INFO, "Refused %s: no free place", wait.info.name);
+        return;
+    }
+
+    int32_t length;
+    char *const state = G_SaveNetSnapshot(&length);
+
+    if (!state)
+    {
+        enet_peer_disconnect_later(wait.peer, DISC_INVALID);
+        LOG_F(ERROR, "Could not save the state of the match for %s", wait.info.name);
+        return;
+    }
+
+    LOG_F(INFO, "Pausing at tick %d to let %s in as player %d; the state is %d bytes", movefifoplc, wait.info.name,
+          go.slot, length);
+
+    ENetPacket *const statePacket = enet_packet_create(NULL, length+1, ENET_PACKET_FLAG_RELIABLE);
+    statePacket->data[0] = PACKET_LATEJOIN_STATE;
+    Bmemcpy(statePacket->data+1, state, length);
+    enet_peer_send(wait.peer, CHAN_GAMESTATE, statePacket);
+
+    for (int i = 0; i < MAXPLAYERS; i++)
+        Bmemcpy(go.wchoice[i], g_player[i].wchoice, MAX_WEAPONS);
+
+    // the players of the match from now on; the "go" below goes to the old ones
+    uint32_t const before = go.roster;
+    go.roster |= 1u << go.slot;
+
+    uint8_t buf[NETJOINGO_SIZE+1];
+    int32_t const size = Net_PackLateJoinGo(buf+1, go);
+
+    // to the players in the match: on the channel of the inputs, behind them
+    buf[0] = myconnectindex;
+
+    for (int i = 1; i < MAXPLAYERS; i++)
+        if ((before & (1u << i)) && g_netPlayerPeer[i])
+            enet_peer_send(g_netPlayerPeer[i], CHAN_GAME, enet_packet_create(buf, size+1, ENET_PACKET_FLAG_RELIABLE));
+
+    // to the joining player: behind the state
+    enet_peer_send(wait.peer, CHAN_GAMESTATE, enet_packet_create(buf+1, size, ENET_PACKET_FLAG_RELIABLE));
+
+    g_netPlayerPeer[go.slot] = wait.peer;
+    wait.peer->data = (void *)(intptr_t)go.slot;
+    s_quitPending[go.slot] = 0;
+
+    enet_host_flush(g_netServer);
+
+    Net_LateJoinIntegrate(go, state, length);
+    Xfree(state);
+}
+
+// Joining player: the state of the match.
+static void Net_ReceiveLateJoinState(const uint8_t *pbuf, int32_t length)
+{
+    if (!s_lateJoinWaiting || length < 2)
+        return;
+
+    Xfree(s_joinState);
+    s_joinStateLength = length-1;
+    s_joinState = (char *)Xmalloc(s_joinStateLength);
+    Bmemcpy(s_joinState, pbuf+1, s_joinStateLength);
+
+    LOG_F(INFO, "Got the state of the match, %d bytes", s_joinStateLength);
+}
+
+// Joining player: could not enter. Back to the title, with the reason in the log.
+static void Net_LateJoinFailed(const char *why)
+{
+    LOG_F(ERROR, "Cannot join the running match: %s", why);
+    G_AddUserQuote("Cannot join the match");
+    DO_FREE_AND_NULL(s_joinState);
+    s_lateJoinWaiting = 0;
+    g_netDisconnect = 1;
+}
+
+static void Net_ReceiveLateJoinGo(const uint8_t *pbuf, int32_t length, int32_t forme)
+{
+    if (length < NETJOINGO_SIZE || pbuf[0] != PACKET_LATEJOIN_GO)
+        return;
+
+    netjoingo_t go;
+    int32_t n = 1;
+
+    go.slot = pbuf[n++];
+    go.roster = pbuf[n] | (pbuf[n+1] << 8);
+    n += 2;
+    go.pointerSize = pbuf[n++];
+    Bmemcpy(&go.info, &pbuf[n], sizeof(go.info));
+    n += sizeof(go.info);
+    Bmemcpy(go.wchoice, &pbuf[n], sizeof(go.wchoice));
+    go.info.name[sizeof(go.info.name)-1] = 0;
+
+    if (go.slot <= 0 || go.slot >= MAXPLAYERS || !(go.roster & (1u << go.slot)))
+        return;
+
+    if (!forme)
+    {
+        // A player in the match. The ticks the host handed out before this
+        // may not have been run yet: Net_CheckLateJoin does the rest.
+        if (g_netMatchRunning)
+        {
+            s_go = go;
+            s_goPending = 1;
+        }
+        return;
+    }
+
+    if (!s_lateJoinWaiting)
+        return;
+
+    if (!s_joinState)
+    {
+        Net_LateJoinFailed("the host sent no state");
+        return;
+    }
+
+    if (go.pointerSize != (int32_t)sizeof(intptr_t))
+    {
+        Net_LateJoinFailed(sizeof(intptr_t) == 4 ? "the host is a 64-bit build and this is a 32-bit build"
+                                                 : "the host is a 32-bit build and this is a 64-bit build");
+        return;
+    }
+
+    myconnectindex = go.slot;
+    G_MaybeAllocPlayer(myconnectindex);
+
+    int const failed = G_LoadNetSnapshot(s_joinState, s_joinStateLength);
+
+    DO_FREE_AND_NULL(s_joinState);
+
+    if (failed)
+    {
+        myconnectindex = 0;
+
+        if (failed >= 200)
+        {
+            // part of it is loaded: there is no game to go back to
+            LOG_F(ERROR, "Cannot join the running match: the state could not be loaded (%d)", failed);
+            G_GameExit("Joining the match failed: the state of the match could not be loaded.");
+        }
+
+        Net_LateJoinFailed(failed == -4 ? "the host is another kind of build (32-bit against 64-bit)"
+                         : failed > 100 ? "the host has another version of the program, or other game data or scripts"
+                                        : "the state the host sent cannot be read");
+        return;
+    }
+
+    for (int i = 0; i < MAXPLAYERS; i++)
+        Bmemcpy(g_player[i].wchoice, go.wchoice[i], MAX_WEAPONS);
+
+    s_lateJoinWaiting = 0;
+    g_netMatchRunning = 1;
+    ud.recstat = 0;
+
+    Net_LateJoinIntegrate(go);
+
+    screenpeek = myconnectindex;
+    g_player[myconnectindex].ps->gm = MODE_GAME;
+    Menu_Close(myconnectindex);
+
+    int const mapIndex = ud.volume_number*MAXLEVELS + ud.level_number;
+
+    if (boardfilename[0])
+        LOG_F(INFO, "Joined the match on the user map %s", boardfilename);
+    else if ((unsigned)mapIndex < ARRAY_SIZE(g_mapInfo) && g_mapInfo[mapIndex].name)
+        LOG_F(INFO, "Joined the match on E%dL%d: %s", ud.volume_number+1, ud.level_number+1, g_mapInfo[mapIndex].name);
 }
 
 #endif  // !defined NETCODE_DISABLE
