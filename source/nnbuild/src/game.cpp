@@ -9567,6 +9567,17 @@ static bool G_BeginMultiplayer()
     // addresses are refused even on the initial connection.
     Net_AdminInit();
 
+    // A player running a release before 1.0.7 (mmulti's own protocol, not
+    // enet) gets this as the host's first message: a version that is not its
+    // own. (Such a player is still exchanging game data with the host at that
+    // point and passes the message over; it stops 20 seconds later with "The
+    // server did not finish content negotiation. Check the connection and
+    // game version." Without an answer at all it would wait for ever.)
+    {
+        unsigned char const olderPlayer[4] = { PACKET_TYPE_VERSION, 0, 0x7f, (unsigned char)BYTEVERSION };
+        mmulti_setlegacyreject(olderPlayer, sizeof(olderPlayer));
+    }
+
     bool const networkGame = initmultiplayersparms(netparamcount, netparam);
 
     // Joining an address from the menu (-punchtarget names it) makes this a
@@ -9599,6 +9610,18 @@ static bool G_BeginMultiplayer()
             {
                 startwin_settitle(APPNAME);
                 G_Shutdown();
+                return false;
+            }
+            // The host runs another version: waiting would never end.
+            if (amClient && mmulti_connecterror())
+            {
+                char const *const why = mmulti_connecterror();
+                LOG_F(ERROR, "%s", why);
+                startwin_settitle(APPNAME);
+                if (g_punchTargetAddr[0])
+                    Net_LaunchMenu(why);   // relaunches; does not return
+                wm_msgbox(APPNAME, "%s", why);
+                mmulti_uninitmultiplayers();
                 return false;
             }
 #ifdef __EMSCRIPTEN__

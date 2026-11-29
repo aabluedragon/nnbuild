@@ -41,6 +41,20 @@ int mmulti_getport(void);
 // answer is no larger than the question.
 #define MMULTI_PROBE_QUERY "NBPQ"
 #define MMULTI_PROBE_REPLY "NBPR"
+// From release 1.0.7 on (mmulti on enet) a host also answers a 9-byte question
+// (the eight above and MMULTI_PROTOCOL) with 10 bytes: the 9-byte answer and its
+// own MMULTI_PROTOCOL. Older hosts answer only the 8-byte one, which is how a
+// player tells that the host it wants to join is an older release.
+#define MMULTI_PROTOCOL 1
+
+// Why joining cannot work, once that is known (the host runs another version
+// of the program); NULL while it is not. A game waiting in
+// initmultiplayerscycle() shows it and stops waiting.
+const char *mmulti_connecterror(void);
+// The message a host sends, in the old protocol, to a player running a release
+// before 1.0.7 that tries to join: one the older game understands as "another
+// version" and stops on. Without it such a player gets no answer at all.
+void mmulti_setlegacyreject(const unsigned char *msg, int len);
 
 // Open a NAT / firewall hole toward addr ("a.b.c.d:port" or "[ipv6]:port").
 void mmulti_punchto_str(const char *addr);
@@ -48,14 +62,16 @@ void mmulti_punchto_str(const char *addr);
 // masterserver NAT-punch requests from the real game endpoint.
 void mmulti_sendraw_str(const char *addr, const void *buf, int len);
 void mmulti_dropslot(int slot);
-// Nonzero when the connection this player came in on has ended. Only known for
-// players in a web browser (webnet.h); a native player's silence is the only sign.
+// Nonzero when the connection this player came in on has ended: at once for a
+// player in a web browser (webnet.h) whose page closed it, and for any player
+// after a long silence (enet gives up after a minute; the games act sooner).
 int mmulti_slotgone(int slot);
-// Also service (send acks/retransmits to, and deliver ordered packets from) a
-// slot that isn't in the active connect list yet - used so the host can talk
-// reliably with a late joiner during the state transfer, before it's folded
-// into the running game. Pass -1 to clear.
+// Also deliver ordered packets from a slot that isn't in the active connect
+// list yet - used so the host can hear a late joiner during the state
+// transfer, before it's folded into the running game. Pass -1 to clear.
 void mmulti_setextraslot(int slot);
+// datimeoutcount: milliseconds of silence before the transport gives up on a
+// connection (0: the default, 60000). daresendagaincount is unused.
 void mmulti_setpackettimeout(int datimeoutcount, int daresendagaincount);
 void mmulti_uninitmultiplayers(void);
 void mmulti_sendlogon(void);
