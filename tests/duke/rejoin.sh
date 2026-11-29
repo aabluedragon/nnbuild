@@ -24,6 +24,9 @@
 #   DUKE_JITTER  hold packets up to this many ms longer, at random (reorders them)
 #   DUKE_KEEP    1: a second player stays in the match for every round
 #   DUKE_FILL    put this many more weapons about at the start (a bigger snapshot)
+#   DUKE_LEVEL   the host's level (default: -v1 -l1). "-map /path/to/file.map"
+#                plays a user map, which every joiner has to be sent first (not
+#                with the shareware data, which takes no user maps)
 #   DUKE_KEYS_LIB  sdlkeys.so built from tests/menus/sdlkeys.c (default: built
 #                into the work folder)
 #   WORK         where the run's folder goes (default: $TMPDIR/nnb-duke-rejoin)
@@ -104,8 +107,9 @@ DESYNC='Desynchronized|Out Of Sync'
 # The host, its console fed from a pipe.
 mkfifo "$T/console"
 exec 3<> "$T/console"
-GAME_STDIN="$T/console" game host "" -name SERVER -dedicated -startnow -v1 -l1 -net "/p$PORT" /n0:4
-wait_for "$T/host/out.txt" 'E1L1\|Starting\|joinable' 30
+# shellcheck disable=SC2086
+GAME_STDIN="$T/console" game host "" -name SERVER -dedicated -startnow ${DUKE_LEVEL:--v1 -l1} -net "/p$PORT" /n0:4
+wait_for "$T/host/out.txt" 'E1L[0-9]\|Starting\|joinable' 30
 sleep 3
 H="$T/host/out.txt"
 

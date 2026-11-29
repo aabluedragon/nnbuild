@@ -29,7 +29,11 @@ Some words used on this page:
   it for you. If you do not have it, the join stops and the log says
   `The server uses different base game data`.
 - **Use the same NNBuild version as the host.** If the versions differ, the
-  game closes with `You cannot play with different versions of NNBuild!`.
+  game stops with `The server runs another version of NNBuild.`,
+  `The server runs an older version of NNBuild.` or
+  `You cannot play with different versions of NNBuild!`. Releases before
+  1.0.7 use another network protocol than 1.0.7 and later, and cannot play
+  with them at all.
 - **Use the 64-bit build unless your computer cannot run it.** To join a match
   that is already running, your build must be of the same kind as the host's:
   64-bit with 64-bit, or 32-bit with 32-bit. See
@@ -146,6 +150,8 @@ The screen can also show these messages:
 | `<server> is full.` | The server answered, and every player slot is taken. |
 | `No answer from the server.` | The server answered at first, but the match could not be joined within about 30 seconds. A server that has banned your address behaves like this. NNBuild restarts for this and opens **JOIN GAME** again, without the intro. |
 | `Could not find that address.` | The host name you typed is not known to any name server. Check the spelling. |
+| `The server runs an older version of NNBuild.` | The server runs a release before 1.0.7, which uses another network protocol. Use the server's version, or ask its owner to update. |
+| `The server runs another version of NNBuild.` | The server runs a release whose network protocol differs from yours. |
 
 The host has to run the same NNBuild release as you. An older host does not
 answer the question the **CONNECTING** screen asks.

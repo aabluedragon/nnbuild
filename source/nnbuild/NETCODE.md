@@ -38,77 +38,127 @@ equal (`Net_DebugStateDump`, gamestructures.cpp).
 
 ---
 
-## 1. mmulti transport (`source/build/src/mmulti.cpp`)
+## 1. mmulti transport (`source/build/src/mmulti.cpp`, on enet)
 
-Reliable + ordered delivery, per peer slot:
+mmulti gives Duke Nukem 3D, Shadow Warrior and Exhumed numbered player slots
+and, per slot, **reliable messages delivered in the order they were sent**. Its
+API (`mmulti.h`) is the one the games have always used. Since release 1.0.7 it
+runs on **enet** (`source/build/include/enet.h`, the library Blood and Redneck
+Rampage play over) instead of its own acknowledgement and resend scheme
+(`icnt0/ocnt0/ocnt1`, `ipak/opak[512]`, the `0xaa/0xab` datagrams); that code is
+gone, and git history keeps it.
 
-- `icnt0[]` incoming delivered count, `ocnt0[]/ocnt1[]` outgoing acked/queued,
-  `ipak/opak[MAXPLAYERS][FIFSIZ=512]` the packet rings.
-- `0xaa/0xab` handshake (slave sends `0xaa`, master replies `0xab` with the
-  slot + player count). `ic0 == -1` marks these special handshake packets.
-  The slave accepts a player count up to and including `MAXPLAYERS` (16): a
-  match may use every slot. A count above that on the command line is cut to
-  `MAXPLAYERS` when the host starts.
-- Each datagram packs the ack bitmap **plus as many queued ordered messages as
-  fit in `NET_MAX_DATAGRAM` (1200 bytes)**, starting from the oldest un-acked
-  (`ocnt0`). A single message larger than that goes out alone.
+**How it maps onto enet**
 
-Notable settings / fixes:
+- One `ENetHost` per program, bound to the game port (`/p`, default 23513), on
+  enet's dual-stack IPv6 socket. A player in a host-and-players match takes
+  another port when its own is taken; a host and a peer-to-peer player cannot.
+- Each slot is one `ENetPeer` (`slotpeer[]`); `peerslot[]` maps back. Every game
+  message is **one reliable packet on channel 0**, which keeps them in order.
+  The first byte says what follows: `MSG_GAME` (the game's message) or
+  `MSG_CONTROL` (mmulti's own). enet cuts a message larger than a datagram into
+  pieces and puts it together again; a message may be up to `MAXPAKSIZ` (8192).
+- The host's MTU is `NET_MTU` = **1200** (the web build's 1099): many internet
+  paths drop IP fragments, and one measured path lost every datagram above
+  about 1400 bytes. 1200 fits the smallest IPv6 path MTU (1280) with headers.
+  Two changes to the vendored `enet.h` go with it: a host never takes a
+  connection MTU above its own (`enet_protocol_handle_connect`; the peers' MTU
+  is also set again after `nethost->mtu` changes, since `enet_host_create`
+  gave them the default 1400, which once made every message larger than 1200
+  bytes vanish), and enet reads datagrams into its whole 4 KB buffer instead of
+  `host->mtu` bytes (a WebTransport opening packet of 1200 bytes and more on
+  the same socket arrived cut short).
+- enet's CRC32 checksum is on. It is seeded with the connection's random id,
+  so a datagram of an earlier connection from the same address and port (a
+  player who left and came back on the same port) can never be taken for the
+  new connection's: the old protocol needed a rejoin grace time and a
+  stale-ack clamp for that.
+- enet's throttle is told never to slow down (deceleration 0): a late join's
+  state or a mod file has to arrive in seconds on a line that loses and
+  reorders packets, and the games send little otherwise. enet's in-flight
+  window (64 KB per round trip) paces large transfers.
+- enet gives up on a silent connection after 60-120 s. The games decide much
+  sooner (a host drops a player after 5 s of silence); this is only longer than
+  any wait they allow, so a connection is never lost under them while one side
+  loads a level. `mmulti_setpackettimeout(ms, 0)` changes it.
 
-- **`MAXPAKSIZ = 8192`** is the buffer size (the largest single message, and
-  what a receiver accepts). **`NET_MAX_DATAGRAM = 1200`** is what the sender
-  packs into one datagram. Until release 1.3.2 the sender packed up to
-  `MAXPAKSIZ`, on the assumption that a datagram above the path MTU "just
-  fragments". Many internet paths drop IP fragments altogether: on a measured
-  path every datagram above about 1400 bytes was lost over IPv4 and IPv6, so the
-  late-join snapshot (7930-byte datagrams) never arrived and the joiner ended with
-  "Timed out joining the game in progress". 1200 fits the smallest IPv6 path MTU
-  (1280) with room for the headers and a tunnel's own. Gameplay datagrams are
-  far smaller either way (under 300 bytes).
-- **Pacing of large transfers (`NET_BULK_RESEND_MS = 100`).** The first datagram
-  of each `dosendpackets` call is built as always (oldest unacked first: the
-  fast retransmit gameplay relies on). The datagrams after it send messages that
-  were never sent at once (`bulksentupto[]`), and repeat already-sent ones at
-  most every 100 ms, instead of putting the whole unacked window on the wire on
-  every call. Measured on one computer: the late-join snapshot (270 chunks)
-  still completes in about 0.25 s; a 20 MB mod pack takes about 6 s (3.4 MB/s)
-  where 8 KB datagrams took about 2 s.
-- **Whole-window send (`dosendpackets`).** Originally each call emitted only the
-  *front* packet (~7 chunks) and re-sent it every cycle until acked, so only ~7
-  chunks were ever in flight per ack round-trip — bulk transfers crawled
-  (~180 KB/s; a 22 MB mod couldn't finish before the join timeout). It now emits
-  successive datagrams covering the **whole** unacked window per call (capped by
-  `NET_MAX_PACKETS_PER_CALL = 128`). A one-packet gameplay window is unchanged
-  (loop runs once, same fast retransmit from `ocnt0`); only large streams fan
-  out. Result: 2 MB 12.6 s → 0.19 s, 22 MB → ~1.9 s. Determinism-neutral
-  (delivery stays reliable+ordered).
-- **Stale-ack clamp:** `if (ic0 > ocnt1[other]) ic0 = ocnt1[other];` before
-  advancing `ocnt0`. A peer can't have received more than we sent; a larger
-  `ic0` can only be a stale packet from a *previous* connection on this slot
-  (same-slot rejoin) and would fast-forward our send cursor past packets the
-  peer never got — a permanent reliable-stream deadlock.
-- **Acks only from `ocnt0` on.** A datagram's ack bitmap covers `ic0` to
-  `ic0+255`, and a sender's ring slot is `i & (FIFSIZ-1)`. A delayed or
-  reordered datagram brings an old `ic0`; its bits below `ocnt0` name messages
-  acked long ago, whose slots hold newer messages (`i + 512`) once more than
-  512 have been sent since. Clearing those marked an unsent message as
-  received: it was never sent again and the stream stopped for good. A late
-  join snapshot of over 512 pieces on a line that reorders packets did this
-  (the joiner timed out with "no data from host"). The bitmap is now applied
-  from `max(ic0, ocnt0)` only. Test: `NNB_SNAPCHUNK=300` (both ends) cuts the
-  snapshot into about 800 pieces; `tests/duke/rejoin.sh` with `DUKE_DELAY`,
-  `DUKE_LOSS`, `DUKE_JITTER`. `NNB_MMDEBUG=1` logs each slot's counters once a
-  second (`mmulti_logslotstate`).
-- **Reconnect-notify callback** (`mmulti_setcallbacks(bancheck, joinnotify,
-  reconnectnotify)`): a fresh `0xaa` on a slot that is *already a live in-game
-  player* means that client restarted. The callback drops the stale slot and
-  mmulti **withholds** the `0xab` so the client keeps handshaking and is
-  re-admitted cleanly once the drop completes.
-- `mmulti_dropslot(slot)` fully resets a slot's transport (`otherip = 0`,
-  `icnt0/ocnt0/ocnt1 = 0`, `ipak` cleared). It must run whenever a player
-  leaves — including a **clean** quit (see §3).
-- `mmulti_setextraslot(slot)` services a slot's reliable channel before it's in
-  the connect list (used to talk to a late joiner during the transfer).
+**Joining (host and players, `/n0`).** The player connects with connect data
+`"NB"` (`CONNECT_MAGIC`), `MMULTI_PROTOCOL` and `0xff`. On enet's connect event
+the host chooses the slot exactly as the old `0xaa` handling did
+(`net_tryassign`): the ban check (`mmulti_setcallbacks`), the slot this address
+already holds before a free one, else the first free one; full means the
+connection waits (`PEER_PENDING`) and is asked again every 250 ms. It then sends
+`MSG_CONTROL CTRL_ASSIGN [slot][player count][protocol]` as the first message on
+the channel, so it always arrives before anything of the game. The player is
+`netready` when it has it. A slot count up to and including `MAXPLAYERS` (16) is
+accepted: a match may use every slot.
+
+- **Reconnect-notify:** a new connection from the address of a player already
+  in the match (its program started again) calls the reconnect callback. When
+  that returns nonzero the game drops the old slot, and the new connection
+  waits until it has (the old protocol withheld its `0xab` for the same
+  reason); otherwise the new connection takes the slot over.
+- A host refuses a different `MMULTI_PROTOCOL` with `DISC_VERSION`; the player
+  shows "The server runs another version of NNBuild."
+  (`mmulti_connecterror()`, which the games' connect loops check).
+- `mmulti_dropslot(slot)` lets the slot's connection go (`enet_peer_disconnect_later`:
+  what was already given to enet, such as a kick's reason, still goes out),
+  throws away what had arrived from it and empties the slot. It must run
+  whenever a player leaves, including a **clean** quit (see §3).
+- `mmulti_slotgone(slot)`: enet reported the connection ended: at once for a
+  browser player whose page closed it, otherwise after enet's long timeout.
+- `mmulti_setextraslot(slot)` lets `mmulti_getpacket` hand out the messages of
+  a slot that is not in the connect list yet (a late joiner during the
+  transfer); messages of other slots outside the list wait in `slotin[]`.
+- `mmulti_getoutputcirclesize()`: messages given to enet and not yet
+  acknowledged, for the busiest peer (counted with each packet's free callback;
+  messages waiting for a connection to open count too). Senders of large
+  transfers keep it bounded as before (`Net_DrainReliableWindow`, SW's
+  `LJ_WINDOW`, Exhumed's window), though enet has no 512-entry ring to
+  overflow any more.
+- A message goes on the wire at once unless the last datagrams left less than
+  `1000/packetrate` ms ago (console `packetrate`, default 250); then it goes
+  with the next `mmulti_getpacket`, which services enet.
+
+**Peer-to-peer (`/n1`).** Every player knows every address and its own slot from
+the command line. Each connects to the players **before** it in the order (so
+everyone to slot 0) with its slot in the connect data, and sends a hole-punch
+datagram once a second to those after it until they have connected. A player
+takes an incoming connection for the slot it names when the address matches the
+listed one (with `-stun`, `natfree`, the port may differ). Slot 0 assigns as a
+host does (`CTRL_ASSIGN`) and starts when every slot is connected. Messages for
+a player whose connection is not open yet wait in `slotout[]`.
+
+**Outside enet, on the same socket** (`net_intercept`, enet's intercept
+callback, sees every datagram first):
+
+- `MMULTI_PROBE_QUERY` (8 bytes, the lobby's "are you there?") is answered with
+  the 9-byte `MMULTI_PROBE_REPLY` as always; a 9-byte question (the 8 and
+  `MMULTI_PROTOCOL`) gets 10 bytes, the last being the host's protocol. Only the
+  host answers; no slot is used.
+- `"NBPH"` hole-punches and `"NBMS"` lobby messages are dropped.
+  `mmulti_punchto_str` and `mmulti_sendraw_str` send from enet's socket
+  (`enet_socket_send`), so the lobby still sees the real game endpoint.
+- **Older releases (up to 1.0.6).** They speak the old protocol, which enet
+  cannot read. A host recognises an old player's `0xaa` (9 bytes, valid CRC16)
+  and answers in the old format: an `0xab` ("player 1 of 2") and one old-format
+  datagram carrying the game's message as the first of the host's stream
+  (`mmulti_setlegacyreject`): Duke a `PACKET_TYPE_VERSION` with another version,
+  which stops the old program with "You cannot play with different versions of
+  NNBuild!"; Shadow Warrior an `LJ_ANNOUNCE` with an unknown snapshot format
+  ("the host runs another build or other game data"); Exhumed, which has no
+  such message, a server line saying to update; it gives up waiting for the
+  match's roster after 15 s and carries on at its title screen. (Checked with
+  1.0.6 under Xvfb. Without a display, SDL's dummy video driver, the Exhumed
+  title screen crashes in either release, network or not: not this.) The
+  other way round, a new player asks an old host the probe both ways while it
+  connects: an old host answers only the 8-byte one, and after six such answers
+  with no enet connection the player stops with "The server runs an older
+  version of NNBuild."
+
+`NNB_MMDEBUG=1` logs enet's connection events and, from oldnet, each slot's
+state once a second (`mmulti_logslotstate`: round trip, messages in flight,
+waiting, unread, packets lost).
 
 ---
 
@@ -211,9 +261,11 @@ one it could not queue; a peer queues up to 1024.
 Making leave/rejoin work **every time, regardless of timing**, took four
 independent fixes — the transport, the barrier, the quit path and the roster:
 
-1. **Transport clamp** (§1) — stops the stale-ack deadlock on same-slot rejoin.
+1. **Transport clamp** (§1) — stopped the stale-ack deadlock on same-slot
+   rejoin. Since 1.0.7 enet's per-connection ids and checksum keep an old
+   connection's datagrams apart from a new one's, so there is no clamp.
 2. **Reconnect-notify** (§1) — the host re-admits a hard-killed client that
-   re-handshakes on a live slot.
+   connects again while its old slot is still live.
 3. **Ready-barrier fast-exit** — `Net_WaitForPlayers` skips any slot already
    scheduled for removal (`g_pendingKickSlot`). Otherwise, if a client left
    while the host was in the barrier integrating it, the host sat out the full
@@ -447,7 +499,7 @@ The default lobby everywhere is `NNB_DEFAULT_MASTERSERVER`
   strings carry `[ipv6]` or `a.b.c.d`. The master sends each reply/notify out
   the socket matching the destination family (`ms_send_family` over `g_msSock4/
   6`). Both sides fire packets from the game socket to open the path; mmulti's
-  normal handshake then connects. The join relaunch carries the master via
+  enet connection then goes through. The join relaunch carries the master via
   `-masteraddr` so the connecting client punches through the same one.
 - **Join flow**: menu join → the **CONNECTING** screen (menus.cpp case 20022)
   drives `Masterserver_JoinBegin` / `JoinPoll` / `JoinCancel`, a non-blocking
@@ -476,24 +528,30 @@ The default lobby everywhere is `NNB_DEFAULT_MASTERSERVER`
 
 ## 7c. IPv4 + IPv6 game transport (mmulti)
 
-The reliable UDP transport carries **both** families over a single dual-stack
-`AF_INET6` socket (`IPV6_V6ONLY` off), falling back to a plain `AF_INET` socket
-(`mysock_v4only`) where IPv6 is unavailable.
+mmulti's enet host uses enet's dual-stack `AF_INET6` socket (`IPV6_V6ONLY` off),
+which carries both families. Where the system has no IPv6 sockets, or will
+not turn `IPV6_V6ONLY` off, `enet_socket_create` falls back to an `AF_INET`
+socket (`enet_socket_create_dual` in the vendored `enet.h`, Unix and Windows;
+Blood and Redneck Rampage get it too). enet still holds every address as an
+IPv4-mapped IPv6 address; `enet_sockaddr_for` / `enet_address_from_sockaddr`
+translate for such a socket, `enet_socket_is_ipv4()` says which kind a socket
+is (the log says `IPv4 only`), and a datagram for a real IPv6 address on it is
+dropped like a lost one. enet.cpp's WebTransport/WebRTC output does the same.
+Test: an `LD_PRELOAD` that makes `socket(AF_INET6, ...)` fail, or
+`NNB_ENET_IPV4ONLY=1`.
 
 - Every peer is identified by its full socket address (`sockaddr_in6`), not a
-  32-bit IPv4 + port. IPv4 peers are stored as **IPv4-mapped** addresses
-  (`::ffff:a.b.c.d`) so one socket handles both; `sin6_family == 0` marks an
-  empty slot. Helpers: `addr_valid/addr_eq/addr_eq_ip/addr_set4/addr_get4/
-  addr_to_str/netsendto`.
+  32-bit IPv4 + port. IPv4 peers are held as **IPv4-mapped** addresses
+  (`::ffff:a.b.c.d`), as enet gives them; `sin6_family == 0` marks an empty slot.
+  Helpers: `addr_valid/addr_eq/addr_eq_ip/addr_set4/addr_get4/addr_to_str/
+  addr_from_enet/addr_to_enet`.
 - Peer specs (`/n0 host`, manual entry) resolve via `getaddrinfo` (`resolve_peer`):
   `a.b.c.d[:port]`, `[ipv6::addr]:port`, bare IPv6 literals, and hostnames; an
-  IPv6 result is preferred when a name has both.
-- The IPv4-oriented ban/natfree/`getslotip` code keeps its 32-bit view through
+  IPv6 result is preferred when a name has both. (Not enet's own
+  `enet_address_set_host`, which on Windows knows IPv4 names only.)
+- The IPv4-oriented ban/`getslotip` code keeps its 32-bit view through
   `addr_get4` (returns 0 for a real IPv6 peer); `mmulti_getslotaddrstr` gives the
   full address for logs / the connected-players list.
-- This changes **addressing only**, not the reliable-delivery sequencing, so it
-  is determinism-neutral (verified: IPv4 and native `[::1]` connects both play
-  with 0 desync).
 
 Files: `source/nnbuild/src/masterserver.cpp` / `.h` (protocol + rendezvous),
 `oldnet.cpp` (advertise/pump/launch), `menus.cpp` (Host/Join UI).
@@ -505,10 +563,12 @@ Files: `source/nnbuild/src/masterserver.cpp` / `.h` (protocol + rendezvous),
 The web build (`PLATFORM=EMSCRIPTEN`, `docs/src/building/web.md`) can join a
 match. A page cannot send UDP, so a host also answers **WebTransport** (QUIC
 datagrams) and **WebRTC** (a data channel) **on its game port**, and hands the
-game datagrams it gets that way to mmulti as if they had come by UDP. Nothing
-above `netsendto`/`netread` knows the difference: a browser player is a slot
-with an address like any other, and the reliable stream, late join, rejoin and
-desync checks are the same code.
+game datagrams it gets that way to enet as if they had come by UDP. Nothing
+above enet's socket knows the difference: a browser player is a slot with an
+address like any other, and the reliable stream, late join, rejoin and desync
+checks are the same code. Since 1.0.7 Duke Nukem 3D, Shadow Warrior and Exhumed
+reach the transports exactly as Blood and Redneck Rampage do (below): mmulti's
+enet host is attached with `enet_webnet_attach`.
 
 Build: `USE_WEBNET` (GNUmakefile; on for Linux, Windows, macOS and BSD hosts,
 never for the web build). Run time: a host takes browser players whenever it
@@ -516,20 +576,21 @@ hosts in master/slave mode; `--noweb` (`mmulti_allowwebplayers(0)`) turns it off
 
 **Host side** (`source/build/include/webnet.h`):
 
-- `webnet.cpp` sits between mmulti and the two transports. `netread` offers it
-  every datagram that is not from a native player's address:
+- `webnet.cpp` sits between enet and the two transports. enet's socket hook
+  (`enet.cpp`) offers it every datagram that is not from a native player's address:
   - from a known browser peer's address: it goes to that peer's transport;
   - from an unknown address: a STUN message (cookie `2112A442` at byte 4) is
     offered to WebRTC, a QUIC long-header packet of 1200 bytes or more to
-    WebTransport; anything else is the game's (a native player's `0xaa`).
+    WebTransport; anything else is enet's (a native player's connection request).
 - `webnet_rtc.cpp`: ICE lite (answers STUN checks; fixed ufrag and password,
   `webnet_rtc_ids.h`), DTLS 1.2 through Mbed TLS (`source/mbedtls`), its own
   small SCTP, one data channel (id 0, negotiated, unordered, no retransmits).
 - `webnet_wt.cpp`, `webnet_wt_h3.cpp`: QUIC through quicly with picotls
   (`source/quicly`, `source/picotls`), the little of HTTP/3 that a WebTransport
   session needs, and its datagrams.
-- Neither uses threads or sockets of its own: mmulti's socket sends for them
-  (`webnet_host_io::udp_send`) and `webnet_tick` runs their timers from `netread`.
+- Neither uses threads or sockets of its own: enet's socket sends for them
+  (`webnet_host_io::udp_send`) and `webnet_tick` runs their timers from the
+  socket hook.
 - Their own limits, apart from the game's: 32 connections each; a connection
   that does not finish opening is dropped after 10 s (WebTransport) or 15 s
   (WebRTC), a silent one after 30 s; WebTransport accepts at most 8 new
@@ -550,13 +611,14 @@ hosts in master/slave mode; `--noweb` (`mmulti_allowwebplayers(0)`) turns it off
 **Wrapping** (`webnet_frag.h`, used by both ends). A browser connection carries
 datagrams of at most `WEBNET_MAX_DATAGRAM` (1100) bytes, so each starts with one
 byte: `0` a whole game datagram, `1` one piece of a larger one (number, index,
-count), `2` the "hello" below. `dosendpackets` packs up to
-`WEBNET_GAME_DATAGRAM` (1099) for a browser peer instead of `NET_MAX_DATAGRAM`,
-so pieces are only needed for a single message larger than that.
+count), `2` the "hello" below. enet in the web build keeps its MTU at 1099
+(`WEBNET_GAME_DATAGRAM`), and a host takes the smaller MTU of the two when the
+connection opens, so enet's datagrams travel whole.
 
 **Web build side** (`#ifdef __EMSCRIPTEN__` in mmulti.cpp, `platform/web/`).
-There is no socket. `netinit` does nothing, `/n0 <address>` is kept as text,
-and `webnet-lib.js` (an Emscripten JS library) opens the one connection to the
+There is no socket. enet's socket calls are replaced (`#ifdef __EMSCRIPTEN__`
+in `enet.h`, `enet.cpp`), `/n0 <address>` is kept as text and given to enet as
+the host's name, and `webnet-lib.js` (an Emscripten JS library) opens the one connection to the
 host: WebTransport first, then WebRTC (`/w<n>`: 0 either, 1 WebRTC, 2
 WebTransport, 3 a WebSocket bridge for tests). WebRTC needs no signalling
 server: everything a host would say in its session description is fixed, so
@@ -628,7 +690,8 @@ real time for that reason: the game clock jumps ahead after the long startup,
 and one look at the network is not enough when packets only arrive between
 turns.
 
-Test: `tests/webnet/` (its README lists what was run). `game/web_mp_enet.sh`
+Test: `tests/webnet/` (its README lists what was run). `game/web_mp_sw.sh`
+does the same as `web_mp.sh` for Shadow Warrior. `game/web_mp_enet.sh`
 does it for Blood and Redneck Rampage: a native `--headless --startnow` host,
 the page joining while the match runs, a reload and a second join; for Blood
 it also compares the page's whole-state checksums with the host's
@@ -647,7 +710,8 @@ test WebRTC in a browser without it.
 |------|------|
 | `source/nnbuild/src/oldnet.cpp` | netcode core: handshake glue, late-join, rejoin, ready barrier, file transfer, admin |
 | `source/nnbuild/src/masterserver.cpp` | masterserver protocol, lobby list, STUN/NAT hole-punch rendezvous |
-| `source/build/src/mmulti.cpp` | reliable UDP transport (dual-stack IPv4+IPv6); the web build's side of a browser connection |
+| `source/build/src/mmulti.cpp` | numbered slots with reliable ordered messages, on enet (dual-stack IPv4+IPv6); the web build's side of a browser connection |
+| `source/build/src/enet.cpp`, `source/build/include/enet.h` | enet (vendored), and its socket hooks for players in web browsers |
 | `source/build/src/webnet*.cpp`, `source/build/include/webnet*.h` | host side for players in web browsers: WebTransport and WebRTC on the game port (§7d) |
 | `platform/web/` | the web build's page and its connection code |
 | `source/nnbuild/src/sync.cpp` | per-tick desync detection |
@@ -667,8 +731,10 @@ test WebRTC in a browser without it.
    host alone.
 2. Does it touch `krand()`? Every machine must consume it the same way. Use
    `wrand()` + broadcast for host-only randomness.
-3. Reliable-transport changes: respect `FIFSIZ = 512` (window `< 512`) and never
-   let a big transfer outrun the ring (`Net_DrainReliableWindow`).
+3. Large transfers keep the reliable window bounded (`Net_DrainReliableWindow`,
+   under 512 messages in flight). enet no longer has a ring to overflow, but an
+   unbounded queue holds a whole mod file in memory and delays everything
+   queued after it.
 4. After any change, run the two-instance test and confirm **0** desyncs across
    a join, sustained play, and a leave/rejoin cycle.
 5. Code that runs while predicting (`oldnet_predicting`) works on a copy of the
@@ -746,11 +812,12 @@ Three things here are worth knowing before changing them:
    is edge-triggered for the same reason rule of thumb 3 exists: the barrier
    loop spins thousands of times per second while `totalclock` moves at 120 Hz,
    so an `elapsed % 120 == 0` test queued hundreds of duplicate READYs and
-   filled mmulti's output ring.
+   filled mmulti's output ring (before 1.0.7; now enet's queue).
 4. **Rule of thumb 3 applies here too.** `ExNet_SendCb` drains the reliable
-   window (`EXNET_RELIABLE_WINDOW_MAX 480`) before every chunk. Without it a
-   file past ~512 KB wraps mmulti's 512-entry per-peer ring, chunks a peer never
-   acked are overwritten, and the joiner waits forever for something that will
+   window (`EXNET_RELIABLE_WINDOW_MAX 480`) before every chunk. Before 1.0.7
+   (mmulti's own transport), without it a file past ~512 KB wrapped mmulti's
+   512-entry per-peer ring, chunks a peer never
+   acked were overwritten, and the joiner waited forever for something that will
    never be resent — verified: with the drain disabled a 2 MB `--netfile`
    transfer never even delivered its header and the joiner was dropped by the
    watchdog.
