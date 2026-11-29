@@ -80,6 +80,7 @@ const keyInfo = name => {
         ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'],
         ControlLeft: [17, 'ControlLeft'], ControlRight: [17, 'ControlRight'], ShiftLeft: [16, 'ShiftLeft'], AltLeft: [18, 'AltLeft'],
         Backquote: [192, 'Backquote', '`'], Minus: [189, 'Minus', '-'], Equal: [187, 'Equal', '='],
+        PageUp: [33, 'PageUp'], PageDown: [34, 'PageDown'], Home: [36, 'Home'], End: [35, 'End'],
         F1: [112, 'F1'], F2: [113, 'F2'], F3: [114, 'F3'], F5: [116, 'F5'], F6: [117, 'F6'], F9: [120, 'F9'], F10: [121, 'F10'],
     };
     if (table[name]) { const [vk, code, text] = table[name]; return { vk, code, key: text === undefined ? code.replace(/(Left|Right)$/, '') : (code === 'Enter' ? 'Enter' : text), text }; }
@@ -175,7 +176,9 @@ try {
             for (const type of ['mousePressed', 'mouseReleased'])
                 await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
         } else if (cmd === 'reload') {
-            await send('Page.reload', {});
+            // The answer can be lost when the page is already on its way out.
+            try { await send('Page.reload', {}); }
+            catch (err) { if (!/navigated or closed/.test(err.message)) throw err; }
         } else if (cmd === 'file') {
             // file:<css selector>=<path>  puts a local file into a file input, as a player choosing it would
             const eq = arg.indexOf('=');
@@ -216,7 +219,9 @@ try {
             const limit = Date.now() + (m[2] ? parseFloat(m[2]) : 60) * 1000;
             let ok = false;
             while (Date.now() < limit) {
-                const r = await send('Runtime.evaluate', { expression: m[1], returnByValue: true });
+                // Asked while the page loads anew, the question can go unanswered.
+                const r = await send('Runtime.evaluate', { expression: m[1], returnByValue: true })
+                    .catch(err => { if (/navigated or closed/.test(err.message)) return {}; throw err; });
                 if (r.result?.value) { ok = true; break; }
                 await sleep(250);
             }
