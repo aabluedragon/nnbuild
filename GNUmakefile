@@ -829,15 +829,22 @@ sw_editor_objs := \
     jbhlp.cpp \
     jnstub.cpp \
 
+# The entry point of the program that holds Shadow Warrior alone ("voidsw").
+# The combined program has the game selector instead, so it leaves this out
+# (swmerge_objs below).
+sw_standalone_objs := standalone.cpp
+
 sw_excl := \
     startgtk.game.cpp \
     startwin.game.cpp \
+    $(sw_standalone_objs) \
     $(sw_editor_objs) \
 
 sw_game_objs := $(call getfiltered,sw,*.cpp) \
     colormap.cpp \
     common.cpp \
     grpscan.cpp \
+    $(sw_standalone_objs) \
 
 sw_game_rsrc_objs :=
 sw_editor_rsrc_objs :=
@@ -881,7 +888,7 @@ nnbuild_game_ldflags :=
 # get readable messages and stack traces while debugging.
 ifeq ($(PLATFORM),EMSCRIPTEN)
     WEB_LDFLAGS ?=
-    nnbuild_game_ldflags += \
+    web_game_ldflags := \
         -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=1048576 \
         -sSTACK_SIZE=8388608 \
         -sINITIAL_MEMORY=268435456 -sALLOW_MEMORY_GROWTH=1 \
@@ -892,6 +899,10 @@ ifeq ($(PLATFORM),EMSCRIPTEN)
         --js-library platform/web/webnet-lib.js \
         $(foreach f,$(wildcard platform/web/webnet-rtc.js platform/web/webnet-wt.js),--pre-js $(f)) \
         $(WEB_LDFLAGS)
+    nnbuild_game_ldflags += $(web_game_ldflags)
+    # Shadow Warrior is a web program of its own ("make voidsw.js"), linked
+    # the same way.
+    sw_game_ldflags += $(web_game_ldflags)
 endif
 
 nnbuild_game_stripflags :=
@@ -1186,7 +1197,7 @@ endif
 
 ifeq ($(WITH_SW),1)
 nnbuild_cflags += -DWITH_SW
-swmerge_objs := $(filter-out %GameListSource.game.$o %GrpFile.game.$o %StartupWinController.game.$o %startosx.game.$o %startwin.game.$o %startgtk.game.$o,$(addprefix $(sw_obj)/,$(addsuffix .$o,$(basename $(sw_game_objs)))))
+swmerge_objs := $(filter-out %GameListSource.game.$o %GrpFile.game.$o %StartupWinController.game.$o %startosx.game.$o %startwin.game.$o %startgtk.game.$o $(addprefix %/,$(sw_standalone_objs:.cpp=.$o)),$(addprefix $(sw_obj)/,$(addsuffix .$o,$(basename $(sw_game_objs)))))
 dukemerge_objs := $(addprefix $(nnbuild_obj)/,$(addsuffix .$o,$(basename $(nnbuild_game_objs))))
 
 $(eval $(call MERGE_RULE,sw,$(dukemerge_objs)))

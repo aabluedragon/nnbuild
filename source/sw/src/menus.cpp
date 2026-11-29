@@ -2020,6 +2020,14 @@ ExitMenus(void)
     ControlPanelType = ct_mainmenu;
     UsingMenus = FALSE;
 
+#ifdef __EMSCRIPTEN__
+    // The settings are written when the game is quit, and a web page is not
+    // quit: its tab is closed. So the web build writes them whenever the
+    // player closes the menu or backs out of one of its screens (MNU_UpLevel),
+    // and the page keeps the file between visits (platform/web/index.html).
+    CONFIG_WriteSetup();
+#endif
+
     if (LoadGameOutsideMoveLoop)
         return;
 
@@ -4382,6 +4390,12 @@ MNU_UpLevel(void)
 {
     int zero = 0;
     static int handle1;
+
+#ifdef __EMSCRIPTEN__
+    if (menuarrayptr)   // at the top, ExitMenus() below does it
+        CONFIG_WriteSetup();
+#endif
+
     // if run out of menus then EXIT
     if (!menuarrayptr)
     {

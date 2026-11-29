@@ -4,6 +4,8 @@ obj/
 /dist/
 /nnbuild.js
 /nnbuild.wasm
+/voidsw.js
+/voidsw.wasm
 
 /eduke32
 /mapster32

@@ -382,6 +382,15 @@ void CONFIG_SetDefaults(void)
     }
 
     ud_setup.ScreenBPP = 32;
+#ifdef __EMSCRIPTEN__
+    // The web build draws a small picture with the software renderer, which is
+    // all it has, and lets the page scale it up. A web page cannot open full
+    // screen by itself: the browser allows that only after a key or a click.
+    ud_setup.ScreenMode = 0;
+    ud_setup.ScreenWidth = 640;
+    ud_setup.ScreenHeight = 480;
+    ud_setup.ScreenBPP = 8;
+#endif
     FXToggle = 1;
     MusicToggle = 1;
     FXDevice = 0;
@@ -702,6 +711,12 @@ int32_t CONFIG_ReadSetup(void)
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "ScreenHeight",&ud_setup.ScreenHeight);
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "ScreenBPP", &ud_setup.ScreenBPP);
     if (ud_setup.ScreenBPP < 8) ud_setup.ScreenBPP = 8;
+#ifdef __EMSCRIPTEN__
+    // See CONFIG_SetDefaults: the page does not start full screen, whatever
+    // the last visit ended with.
+    ud_setup.ScreenMode = 0;
+    ud_setup.ScreenBPP = 8;
+#endif
 
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "MaxRefreshFreq", (int32_t *)&maxrefreshfreq);
 
@@ -887,6 +902,7 @@ void CONFIG_WriteSetup(void)
 
     SCRIPT_Save(scripthandle, setupfilename);
     SCRIPT_Free(scripthandle);
+    scripthandle = -1;   // freed: a later call starts a new one (the web build writes more than once)
 
     CONFIG_WriteCvars();
 }
