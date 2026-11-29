@@ -10,8 +10,11 @@
  * Steps, separated by spaces:
  *   s<seconds>     wait (may be fractional)
  *   key:<Name>     press and release: Enter Escape Up Down Left Right Backspace
- *                  Space F1 to F12 LCtrl RCtrl LShift, or a letter or digit
+ *                  Space F1 to F12 LCtrl RCtrl LShift Backslash Tab, or a letter
+ *                  or digit
  *   hold:<Name>:<seconds>   the same key held down for a while (to walk, to fire)
+ *   down:<Name>    press a key and keep it down (until up:<Name>), for
+ *   up:<Name>      example to take a screenshot (key:F12) while it is held
  *   type:<text>    letters, digits and . : [ ] - _ ! (a space: key:Space)
  * The script is taken once: a program that starts itself again does not get
  * it a second time.
@@ -67,6 +70,7 @@ static int named_key(const char *name, SDL_Scancode *sc, SDL_Keycode *sym)
         { "Backspace", SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE }, { "Space", SDL_SCANCODE_SPACE, SDLK_SPACE },
         { "F12", SDL_SCANCODE_F12, SDLK_F12 }, { "LCtrl", SDL_SCANCODE_LCTRL, SDLK_LCTRL },
         { "RCtrl", SDL_SCANCODE_RCTRL, SDLK_RCTRL }, { "LShift", SDL_SCANCODE_LSHIFT, SDLK_LSHIFT },
+        { "Backslash", SDL_SCANCODE_BACKSLASH, SDLK_BACKSLASH }, { "Tab", SDL_SCANCODE_TAB, SDLK_TAB },
     };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if (!strcmp(name, keys[i].name)) { *sc = keys[i].sc; *sym = keys[i].sym; return 1; }
@@ -117,6 +121,20 @@ static void *run(void *unused)
             SDL_Scancode sc; SDL_Keycode sym;
             if (named_key(step + 4, &sc, &sym))
                 push_key(sc, sym, 0, !strcmp(step + 4, "Space") ? " " : NULL);
+        }
+        else if (!strncmp(step, "down:", 5) || !strncmp(step, "up:", 3)) {
+            int const down = step[0] == 'd';
+            SDL_Scancode sc; SDL_Keycode sym;
+            if (named_key(step + (down ? 5 : 3), &sc, &sym)) {
+                SDL_Event ev;
+                memset(&ev, 0, sizeof(ev));
+                ev.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+                ev.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+                ev.key.keysym.scancode = sc;
+                ev.key.keysym.sym = sym;
+                SDL_PushEvent(&ev);
+                usleep(130000);
+            }
         }
         else if (!strncmp(step, "hold:", 5)) {
             char name[16] = "";

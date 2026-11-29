@@ -37,6 +37,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "menus.h"
 
 #include "network.h"
+#include "nnbscore.h"   // NNBuild: scoreboard helpers
 
 #define PANEL_FONT_G 3636
 #define PANEL_FONT_Y 3646
@@ -526,4 +527,178 @@ void PutStringPlayerInfo(PLAYERp pp, const char *string)
     y = TEXT_PLAYER_INFO_Y;
 
     PutStringTimer(pp, x, y, string, GlobInfoStringTime);
+}
+
+// ---------------------------------------------------------------------------
+// NNBuild: the player list held on Show_Scoreboard (Backslash by default), the
+// Shadow Warrior form of Duke's G_ShowScores. It only reads the game: drawing
+// it changes nothing that the players' computers keep in step.
+// ---------------------------------------------------------------------------
+
+// The small font of the frag bar, four pixels a letter. Unlike
+// DisplayMiniBarSmString it leaves out letters the font does not have.
+static void ScoreString(int x, int y, int pal, const char *s, int maxchars = 64)
+{
+    for (int n = 0; *s && n < maxchars; s++, n++, x += 4)
+    {
+        int c = Btoupper((unsigned char)*s);
+        if (c <= ' ' || c > '}')
+            continue;
+        rotatesprite(x << 16, y << 16, 1 << 16, 0, FRAG_FIRST_TILE + (c - FRAG_FIRST_ASCII), 0, pal,
+                     ROTATE_SPRITE_SCREEN_CLIP | ROTATE_SPRITE_CORNER, 0, 0, xdim - 1, ydim - 1);
+    }
+}
+
+// The colour of a player's name: that of the player's sprite, as on the frag
+// bar, or the colour the player chose if there is no sprite.
+static int ScorePal(int pnum)
+{
+    PLAYERp pp = Player + pnum;
+    if (pp->PlayerSprite >= 0 && pp->PlayerSprite < MAXSPRITES && User[pp->PlayerSprite])
+        return User[pp->PlayerSprite]->spal;
+    return PALETTE_PLAYER0 + pp->TeamColor;
+}
+
+static SWBOOL ScoreInMatch(int pnum)
+{
+    short i;
+    TRAVERSE_CONNECT(i)
+    {
+        if (i == pnum)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+void SW_ShowScores(void)
+{
+    extern short LevelSecrets, TotalKillable;
+
+    if (!CommEnabled || numplayers < 2)
+        return;
+
+    int const nslots = min<int>(numplayers, MAX_SW_PLAYERS_REG);
+    SWBOOL const coop = gNet.MultiGameType == MULTI_GAME_COOPERATIVE;
+    SWBOOL const hideHost = SW_ScoreHostHeadless();
+
+    // The rows to show: players in the match, and players who have left (their
+    // name stays, so their last score shows). Places nobody has taken yet, and
+    // a host without a window, which does not play, are left out.
+    int rows[MAX_SW_PLAYERS_REG], nrows = 0;
+    for (int i = 0; i < nslots; i++)
+    {
+        if (hideHost && i == connecthead)
+            continue;
+        if (!ScoreInMatch(i) && Player[i].PlayerName[0] == 0)
+            continue;
+        rows[nrows++] = i;
+    }
+
+    int const x0 = 36;           // #
+    int const xname = x0 + 10;   // 13 letters
+    int const xa = x0 + 66;      // FRAGS / HEALTH
+    int const xb = x0 + 94;      // DEATHS / ARMOR
+    int const xc = x0 + 124;     // NEMESIS / SECRETS
+    int const xping = x0 + 186;
+    int y = 46;
+
+    if (LevelInfo[Level].Description)
+    {
+        short w, h = 0;
+        MNU_MeasureString(LevelInfo[Level].Description, &w, &h);
+        MNU_DrawString(TEXT_XCENTER(w), y - 16, LevelInfo[Level].Description, 1, 16);
+    }
+
+    NNB_ScoreBackdrop(FRAG_FIRST_TILE, x0 - 6, y - 4, xping + 26, y + 10 + 8 * nrows + (coop ? 10 : 2));
+
+    ScoreString(x0, y, PAL_XLAT_BROWN, "#");
+    ScoreString(xname, y, PAL_XLAT_BROWN, "NAME");
+    ScoreString(xa, y, PAL_XLAT_BROWN, coop ? "HEALTH" : "FRAGS");
+    ScoreString(xb, y, PAL_XLAT_BROWN, coop ? "ARMOR" : "DEATHS");
+    ScoreString(xc, y, PAL_XLAT_BROWN, coop ? "SECRETS" : "NEMESIS");
+    ScoreString(xping, y, PAL_XLAT_BROWN, "PING");
+    y += 10;
+
+    char buf[32];
+    for (int r = 0; r < nrows; r++, y += 8)
+    {
+        int const i = rows[r];
+        PLAYERp pp = Player + i;
+        SWBOOL const present = ScoreInMatch(i);
+
+        Bsprintf(buf, "%d", r + 1);
+        ScoreString(x0, y, 0, buf);
+        ScoreString(xname, y, ScorePal(i), pp->PlayerName, 13);
+
+        if (coop)
+        {
+            USERp u = (present && pp->PlayerSprite >= 0) ? User[pp->PlayerSprite] : NULL;
+            if (u)
+            {
+                Bsprintf(buf, "%d", u->Health);
+                ScoreString(xa, y, 0, buf);
+                Bsprintf(buf, "%d", pp->Armor);
+                ScoreString(xb, y, 0, buf);
+            }
+            else
+            {
+                ScoreString(xa, y, 0, "N/A");
+                ScoreString(xb, y, 0, "N/A");
+            }
+            Bsprintf(buf, "%d/%d", pp->SecretsFound, LevelSecrets);
+            ScoreString(xc, y, 0, buf);
+        }
+        else
+        {
+            // Deaths: how often anybody (this player too, and the level) has
+            // killed this player, as on the end-of-level sheet.
+            int deaths = 0, nemesis = -1, nemesisKills = 0;
+            for (int k = 0; k < nslots; k++)
+            {
+                int const n = Player[k].KilledPlayer[i];
+                deaths += n;
+                if (k != i && n > nemesisKills)
+                {
+                    nemesisKills = n;
+                    nemesis = k;
+                }
+            }
+
+            Bsprintf(buf, "%d", pp->Kills);
+            ScoreString(xa, y, 0, buf);
+            Bsprintf(buf, "%d", deaths);
+            ScoreString(xb, y, 0, buf);
+
+            if (pp->KilledPlayer[i] > nemesisKills)
+                ScoreString(xc, y, 0, "THEMSELF!");
+            else if (nemesis >= 0)
+                ScoreString(xc, y, ScorePal(nemesis), Player[nemesis].PlayerName, 13);
+            else
+                ScoreString(xc, y, 0, "NOBODY");
+        }
+
+        if (i == connecthead)
+            ScoreString(xping, y, PAL_XLAT_BROWN, "HOST");
+        else if (!present)
+            ScoreString(xping, y, 0, "LEFT");
+        else
+        {
+            int const ping = SW_ScorePing(i);
+            if (ping < 0)
+                ScoreString(xping, y, 0, "...");
+            else
+            {
+                Bsprintf(buf, "%d", ping);
+                ScoreString(xping, y, 0, buf);
+            }
+        }
+    }
+
+    if (coop)
+    {
+        // Shadow Warrior counts the enemies killed for the whole team, on the
+        // first player.
+        Bsprintf(buf, "KILLS %d/%d", Player[0].Kills, TotalKillable);
+        ScoreString(x0, y + 2, PAL_XLAT_BROWN, buf);
+    }
 }

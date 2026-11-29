@@ -45,6 +45,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define PACKET_TYPE_FILE_CHUNK                      41  // mid-game file transfer: a chunk
 #define PACKET_TYPE_USER_MAP                        42  // host -> joiner: the user map the match is played on (or none)
 #define PACKET_TYPE_LATEJOIN                        43  // entering a running match; second byte says what (latejoin.h)
+#define PACKET_TYPE_SCORE_PING                      60  // scoreboard ping probe/echo (glue/nnbscore.h); not game state
 
 #define PACKET_TYPE_NULL_PACKET                     127
 #define PACKET_TYPE_PLAYER_READY                    250
@@ -124,6 +125,11 @@ void CorrectPrediction(int actualfifoplc);
 void netsendpacket(int ind, uint8_t* buf, int len);
 void netbroadcastpacket(uint8_t* buf, int len);
 int netgetpacket(int *ind, uint8_t* buf);
+
+// NNBuild: ping of each slot and whether the host plays, for the scoreboard
+// (glue/nnbscore.h). Kept apart from the game state.
+int SW_ScorePing(int pnum);        // milliseconds, or -1 if not known
+SWBOOL SW_ScoreHostHeadless(void);
 
 
 enum MultiGameTypes

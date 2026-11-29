@@ -2689,6 +2689,10 @@ drawscreen(PLAYERp pp)
     DrawCompass(pp);
     UpdateMiniBar(pp);
 
+    // NNBuild: the player list, while Show_Scoreboard is held (multiplayer only)
+    if (BUTTON(gamefunc_Show_Scoreboard) && !UsingMenus && !ConInputMode && !MessageInputMode)
+        SW_ShowScores();
+
     if (UsingMenus)
         MNU_DrawMenu();
     else
