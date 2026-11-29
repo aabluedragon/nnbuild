@@ -1,0 +1,70 @@
+# Tests for Exhumed's network game
+
+These run Exhumed (PowerSlave) with no display (`SDL_VIDEODRIVER=dummy`),
+several copies on one computer, press keys by script and read the logs. They
+test joining a match that is already running (`--latejoin`), leaving it and
+coming back. Linux only. Nothing here runs as part of the build.
+
+| File | What it does |
+| --- | --- |
+| `latejoin.sh` | Starts a host and three players, lets two of them join the running match, makes one leave and come back, and checks the logs and screenshots. |
+
+The key presses come from `tests/menus/sdlkeys.c`; `latejoin.sh` builds it
+(it needs `sdl2-config`).
+
+```sh
+make nnbuild
+export NNB_EX_DATA=/path/to/powerslave   # the folder with STUFF.DAT
+
+tests/exhumed/latejoin.sh stagger 10     # players start 0, 1 and 2 seconds apart; ten runs
+tests/exhumed/latejoin.sh together 10    # the three players start at the same moment
+tests/exhumed/latejoin.sh crash 5        # the leaving player is killed instead of quitting
+EX_HOST_OPTS=--headless tests/exhumed/latejoin.sh stagger   # a host with no window
+```
+
+`NNB_BIN` names the program (default: `nnbuild` in this source tree),
+`EX_WORK` the folder for the runs and `EX_PORT` the host's UDP port (the
+players use the next three). Two tests can run at the same time with
+different `EX_WORK` and `EX_PORT`.
+
+## What a run does
+
+1. The host starts with `--startnow --latejoin` and 4 places. The match
+   starts as soon as player A is connected.
+2. B and C connect while the match runs (in `together`, at the same moment
+   as A, so some of them may still make it in at the start). The host lets
+   them in one at a time: it stops everybody at an agreed tick, sends the
+   newcomer the state of the match, and everybody counts ticks from 0 again.
+3. Everybody walks, turns and fires for about 20 seconds.
+4. B leaves: it types `quit` in the console (in `crash` it is killed, and
+   the host drops it after 12 seconds of silence). B then starts again from
+   the same port and is let back into its old place.
+5. At the end every copy takes two screenshots with a turn between them, and
+   the host is stopped first.
+
+A run passes when no copy reports `Out Of Sync`, nobody is dropped for
+silence (in `crash`, only B, once), A, B and C all got into the match, B got
+back in, and in every copy the two last screenshots differ, which they do
+only if the match was still running. The script prints one line per run and
+ends with `PASS` or `FAIL`.
+
+## What it found
+
+- After the host let a player in, the next packets (the host's first inputs
+  of the new count of ticks, and those of the newcomer) were read by the
+  other players in the same go as the host's "go" message, before they had
+  started counting from 0 themselves. Their input for tick 3 looked like one
+  for a tick long past and was thrown away, and every machine then waited for
+  it until the host dropped the newcomer for its silence. A machine now stops
+  reading packets at the "go" message and goes on after it has acted on it.
+- A player who quit was still connected for a moment, and the host took that
+  old connection for the player coming back. The real return then waited for
+  two minutes. The host now lets go of the connection of a player who quit.
+- `quit` in the console left without telling the other players, so they
+  waited 12 seconds before dropping the player. It now says goodbye, as the
+  menu's quit does.
+- A player who quit named, as the first tick without it, its current tick
+  plus the input delay. When a tick had run since it last sent input, that
+  left one or two ticks for which nobody ever got its input, and the match
+  stopped there (about one run in ten). It now names the first tick it has
+  not sent input for.

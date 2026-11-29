@@ -10,8 +10,8 @@
  * Steps, separated by spaces:
  *   s<seconds>     wait (may be fractional)
  *   key:<Name>     press and release: Enter Escape Up Down Left Right Backspace
- *                  Space F1 to F12 LCtrl RCtrl LShift Backslash Tab, or a letter
- *                  or digit
+ *                  Space F1 to F12 LCtrl RCtrl LShift Backslash Tab Grave (the
+ *                  console key), or a letter or digit
  *   hold:<Name>:<seconds>   the same key held down for a while (to walk, to fire)
  *   down:<Name>    press a key and keep it down (until up:<Name>), for
  *   up:<Name>      example to take a screenshot (key:F12) while it is held
@@ -71,6 +71,7 @@ static int named_key(const char *name, SDL_Scancode *sc, SDL_Keycode *sym)
         { "F12", SDL_SCANCODE_F12, SDLK_F12 }, { "LCtrl", SDL_SCANCODE_LCTRL, SDLK_LCTRL },
         { "RCtrl", SDL_SCANCODE_RCTRL, SDLK_RCTRL }, { "LShift", SDL_SCANCODE_LSHIFT, SDLK_LSHIFT },
         { "Backslash", SDL_SCANCODE_BACKSLASH, SDLK_BACKSLASH }, { "Tab", SDL_SCANCODE_TAB, SDLK_TAB },
+        { "Grave", SDL_SCANCODE_GRAVE, SDLK_BACKQUOTE },
     };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if (!strcmp(name, keys[i].name)) { *sc = keys[i].sc; *sym = keys[i].sym; return 1; }
