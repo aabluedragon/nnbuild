@@ -45,6 +45,8 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define PACKET_TYPE_FILE_CHUNK                      41  // mid-game file transfer: a chunk
 #define PACKET_TYPE_USER_MAP                        42  // host -> joiner: the user map the match is played on (or none)
 #define PACKET_TYPE_LATEJOIN                        43  // entering a running match; second byte says what (latejoin.h)
+#define PACKET_TYPE_SERVER_COMMAND                  44  // player -> host: a "!command" for the host's script (scripting.cpp)
+#define PACKET_TYPE_SERVER_MESSAGE                  45  // host -> player: a line from the host's script, shown as "Server: ..."
 
 #define PACKET_TYPE_NULL_PACKET                     127
 #define PACKET_TYPE_PLAYER_READY                    250

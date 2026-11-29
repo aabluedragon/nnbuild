@@ -38,6 +38,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "pal.h"
 #include "demo.h"
 #include "latejoin.h"
+#include "scripting.h"
 
 #include "weapon.h"
 #include "text.h"
@@ -2261,6 +2262,11 @@ getpackets(void)
         case PACKET_TYPE_USER_MAP:      // which user map the match is on; only the host says
             if (otherconnectindex == connecthead && myconnectindex != connecthead)
                 Net_ReceiveUserMapName((const uint8_t *)packbuf, packbufleng);
+            break;
+
+        case PACKET_TYPE_SERVER_COMMAND:   // server scripts (scripting.cpp)
+        case PACKET_TYPE_SERVER_MESSAGE:
+            SW_ScriptPacket(otherconnectindex, (const uint8_t *)packbuf, packbufleng);
             break;
 
         case PACKET_TYPE_LATEJOIN:      // entering a running match (latejoin.cpp)

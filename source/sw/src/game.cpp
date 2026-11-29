@@ -66,6 +66,7 @@ Things required to make savegames work:
 #include "netargs.h"   // NNBuild: unified multiplayer command-line flags
 #include "latejoin.h"  // NNBuild: joining a match that is already running
 #include "nnbjs.h"
+#include "scripting.h"
 #include "pal.h"
 #include "fx_man.h"
 
@@ -21189,6 +21190,7 @@ MenuLevel(void)
         handleevents();
         OSD_DispatchQueued();
         NNBJS_RunFrame();
+        NNBJS_DispatchCommands();
 
         if (quitevent) CON_Quit();
 
@@ -21860,8 +21862,7 @@ Control(int32_t argc, char const * const * argv)
         return;
 
     MONO_PRINT("InitGame done");
-    NNBJS_SetGenericMode(1);
-    NNBJS_Init();
+    SW_ScriptInit();    // --js: the script runtime, with this game's services (scripting.cpp)
     MNU_InitMenus();
     InGame = TRUE;
     GameIntro();
@@ -22195,6 +22196,7 @@ RunLevel(void)
         handleevents();
         OSD_DispatchQueued();
         NNBJS_RunFrame();
+        NNBJS_DispatchCommands();
 
         if (quitevent) CON_Quit();
 
@@ -23975,6 +23977,16 @@ SEND_MESSAGE:
 
                 for (i = 0; i < NUMGAMEFUNCTIONS; i++)
                     CONTROL_ClearButton(i);
+
+                // NNBuild: "!help" and the like are for the host's script
+                // (--js); they go to the host alone (scripting.cpp).
+                if (SW_ScriptChatCommand(MessageInputString))
+                {
+                    adduserquote(MessageInputString);
+                    quotebot += 8;
+                    quotebotgoal = quotebot;
+                    break;
+                }
 
                 // Put who sent this
                 sprintf(ds,"%s: %s",pp->PlayerName,MessageInputString);

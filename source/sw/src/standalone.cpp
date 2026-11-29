@@ -46,6 +46,11 @@ void NNBJS_SetGenericMode(int) { }
 void NNBJS_Init(void) { }
 void NNBJS_Shutdown(void) { }
 void NNBJS_RunFrame(int) { }
+void NNBJS_DispatchCommands(void) { }
+void NNBJS_SetServices(const nnbjs_services_t *) { }
+int NNBJS_QueueServerCommand(int, const char *) { return 0; }
+int NNBJS_IsServerCommandText(const char *) { return 0; }
+void NNBJS_FireChat(const char *, int, const char *) { }
 
 // Playing Duke Nukem 3D's levels, enemies and items inside Shadow Warrior
 // (the NNB_DukeAI_* bridge, declared where it is used in game.cpp). That mode
