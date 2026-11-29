@@ -302,6 +302,12 @@ void Net_GetSyncStat(void)
         }
     }
 #endif
+    {
+        extern unsigned int g_moveThingsCount;
+        extern void Net_DebugStateDump(const char *tag);
+        if ((g_moveThingsCount & 7) == 0)
+            Net_DebugStateDump("tick");
+    }
     if (syncDumpFile)
     {
         extern unsigned int g_moveThingsCount;

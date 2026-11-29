@@ -217,6 +217,7 @@ enum
 };
 static int32_t lateJoinGoRNG[LATEJOIN_RNG_COUNT];
 static void Net_IntegrateLateJoin(int32_t slot);
+extern void Net_DebugStateDump(const char *tag);
 static void Net_CompleteLateJoin(int32_t slot);
 static void Net_DropLaggard(int32_t slot);
 static char *snapshotBuf;
@@ -2785,6 +2786,56 @@ void Net_RebuildConnectList(void)
 
 static void Net_SendInitialSettingsTo(int32_t playerNum);
 
+// Master: tell a late joiner what every other player in the match chose for
+// itself: its name, its options (colour, team, skin) and its weapon order.
+//
+// Each player sends these once, when it starts, and the master passes them on
+// to whoever is connected at that moment. Someone who joins later never got
+// them, and the saved game a late joiner loads does not hold them either: they
+// live in g_player[], not in the player structs. The weapon order is part of
+// the game, not only of the display: when a player's weapon runs dry,
+// P_CheckWeapon picks the next one in that order (and a pick-up does, with
+// cl_weaponswitch 4). A joiner that had zeros there took the knee where the
+// others took the next gun, and lost sync the moment another player's weapon
+// ran empty. These messages travel on the same ordered stream as the snapshot
+// that follows, so the joiner has them before it runs a single tick. (The
+// player structs' copies of the options are then overwritten by the snapshot,
+// which is right: those come from the host's game.)
+static void Net_SendPlayerInfoTo(int32_t joiner)
+{
+    for (int32_t k = 0; k < numplayers; k++)
+    {
+        if (k == joiner || !g_player[k].connected || !g_player[k].ps)
+            continue;
+
+        int32_t l = 0;
+        buf[l++] = PACKET_TYPE_PLAYER_NAME;
+        buf[l++] = (char)k;
+        for (int32_t i = 0; g_player[k].user_name[i] && i < (int32_t)sizeof(g_player[k].user_name) - 1; i++)
+            buf[l++] = g_player[k].user_name[i];
+        buf[l++] = 0;
+        buf[l++] = 0; // no identity: only the master keys scores on it
+        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], l);
+
+        l = 0;
+        buf[l++] = PACKET_TYPE_PLAYER_OPTIONS;
+        buf[l++] = (char)k;
+        buf[l++] = g_player[k].ps->auto_aim;
+        buf[l++] = g_player[k].ps->weaponswitch;
+        buf[l++] = g_player[k].pcolor;
+        buf[l++] = g_player[k].pteam;
+        buf[l++] = g_player[k].pskin;
+        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], l);
+
+        l = 0;
+        buf[l++] = PACKET_TYPE_WEAPON_CHOICE;
+        buf[l++] = (char)k;
+        for (int32_t i = 0; i < 10; i++)
+            buf[l++] = (char)g_player[k].wchoice[i];
+        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], l);
+    }
+}
+
 // Shared by every machine when a late joiner is admitted: flip the slot on,
 // rebuild the rotation, and rewind the input pipeline to tick zero. The
 // world state itself is untouched on existing peers - the joiner arrives at
@@ -2910,6 +2961,7 @@ static void Net_CompleteLateJoin(int32_t slot)
     // every side effect of the spawn.
     LOG_F(INFO, "Late join: spawning local player %d (connecthead %d)", myconnectindex, connecthead);
     P_SpawnLateJoiner(myconnectindex);
+    Net_DebugStateDump("joiner-spawn");
     Net_InitializePrediction();
     LOG_F(INFO, "Late join: spawned local player %d", myconnectindex);
 
@@ -2937,6 +2989,7 @@ void Net_PeerCheckLateJoin(void)
     inputEpoch = lateJoinInputEpoch;
     Net_IntegrateLateJoin(slot);
     P_SpawnLateJoiner(slot);
+    Net_DebugStateDump("peer-spawn");
     Net_InitializePrediction();
     Net_WaitForPlayers();
     G_ResetTimers();
@@ -3046,6 +3099,9 @@ void Net_MasterCheckLateJoin(void)
         return;
     }
 
+    // What the other players chose for themselves; it is not in the snapshot.
+    Net_SendPlayerInfoTo(slot);
+
     if (G_SavePlayer(LATEJOIN_SAVE_SPOT))
     {
         LOG_F(ERROR, "Late join: failed to write the state snapshot");
@@ -3130,6 +3186,7 @@ void Net_MasterCheckLateJoin(void)
     // Snapshot was pre-spawn; spawn the joiner into our live world with the
     // same code the joiner and peers run, keeping every machine identical.
     P_SpawnLateJoiner(slot);
+    Net_DebugStateDump("host-spawn");
     Net_InitializePrediction();
     // The joiner's GUID arrives a little later (its name packet only flushes
     // once it is fully in the game), so score restoration is deferred until

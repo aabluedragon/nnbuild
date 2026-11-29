@@ -38,11 +38,16 @@ Rampage demo, and Shadow Warrior in the browser.
   episode's limit).
 - **Redneck Rampage:** `--monsters <n>` gave no enemies at all.
 
-**Known issue**
+**Known issue** (fixed for the next release)
 
-- A player who rejoins a running Duke Nukem 3D match into the slot of an
-  earlier player can, now and then, fall out of step with the host after
-  picking up a weapon. The game reconnects them by itself.
+- A player who joins or rejoins a running Duke Nukem 3D match while other
+  players are in it can, now and then, fall out of step with the host when
+  another player's weapon runs dry (often just after a pick-up). The game
+  reconnects them by itself. The joiner did not know the others' weapon
+  order; the host now sends it, with their names, colours, teams and skins.
+  A player who takes the slot of an earlier one also no longer inherits that
+  player's list of weapons taken (in a match where weapons stay), which could
+  keep them from picking weapons up.
 
 ## Downloads
 

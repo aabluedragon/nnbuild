@@ -31,6 +31,10 @@ allocation order between machines is a **desync**.
   detector.
 
 **Determinism test hook:** `NETDUKE_SYNCDUMP=1` writes `syncdump.txt`.
+`NNB_LJDUMP=1` writes `ljdump-<pid>.txt`: every player field by its script
+name, `g_player[]` (weapon order, colour, team), the game variables, at a
+late-join spawn and every 8 ticks; host and joiner lines for a tick should be
+equal (`Net_DebugStateDump`, gamestructures.cpp).
 
 ---
 
@@ -156,6 +160,27 @@ first weapon it picked up vanished on its machine and stayed on the others
 (`ifgotweaponce`): `Sync_Engine` and `Sync_Actors` at that tick. When a rule is
 read from a table or a global that is filled at level start, check that a
 loaded game fills it too.
+
+**What the other players chose.** Each player's name, options (colour, team,
+skin) and weapon order are in `g_player[]`, not in the player structs, so they
+are not in the snapshot either. A player sends them once, at its start, and the
+master passes them on to whoever is connected then; a later joiner never got
+them and kept zeros. The weapon order is game state: when a weapon runs dry,
+`P_CheckWeapon` picks the next one by `g_player[].wchoice` (and a pick-up does
+with `cl_weaponswitch` 4); a skin changes what a gibbed player leaves. A joiner
+that had zeros took the knee where everyone else took the next gun, and lost
+sync (`Sync_PlayerData`) the moment another player's weapon ran empty, often
+right after a pick-up. So the master now sends the joiner every other present
+player's name, options and weapon order (`Net_SendPlayerInfoTo`) just before
+the snapshot, on the same ordered stream. Test: `tests/duke/rejoin.sh` with
+`DUKE_KEEP=1`.
+
+**A slot used before.** A joiner takes a slot an earlier player of the match
+may have had; the player struct keeps that player's records, and the snapshot
+carries them faithfully, so every machine agrees, but the new player inherits
+them. `P_SpawnLateJoiner` clears what a level start clears: notably the list of
+weapons taken in weapon-stay mode (`weaprecs`), which kept the new player from
+picking up the earlier player's weapons, and once full, any weapon.
 
 ---
 
