@@ -620,7 +620,13 @@ void CPlayerMsg::Set(const char * pzString)
 
 void CPlayerMsg::Send(void)
 {
-    if (VanillaMode() || !IsWhitespaceOnly(text))
+    if (!VanillaMode() && bloodScriptChatCommand(text)) // NNBuild: "!help" and the like go to the host's script only
+    {
+        char szTemp[128];
+        sprintf(szTemp, "%s: %s", gProfile[myconnectindex].name, text);
+        viewSetMessage(szTemp);
+    }
+    else if (VanillaMode() || !IsWhitespaceOnly(text))
     {
         netBroadcastMessage(myconnectindex, text, bTeamMessage);
         if (!VanillaMode() && (gGameOptions.nGameType != kGameTypeSinglePlayer))

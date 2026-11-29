@@ -54,6 +54,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "menu.h"
 #include "mirrors.h"
 #include "music.h"
+#include "nnbjs.h"
 #include "network.h"
 #include "netargs.h"   // NNBuild: unified multiplayer flag help text
 #include "osdcmds.h"
@@ -268,6 +269,7 @@ void ShutDown(void)
 {
     if (!in3dmode())
         return;
+    NNBJS_Shutdown();   // NNBuild: fire "shutdown" and close the script runtime
     CONFIG_WriteSetup(0);
     netDeinitialize();
     sndTerm();
@@ -2542,6 +2544,7 @@ int Blood_app_main(int argc, char const * const * argv)
     videoSetViewableArea(0, 0, xdim - 1, ydim - 1);
 
     OSD_Exec("autoexec.cfg");
+    bloodScriptInit();  // NNBuild: --js, the script runtime with this game's services (scripting.cpp)
 
     if (!bQuickStart && !gSetup.quickstart)
         credLogosDos();
@@ -2712,6 +2715,8 @@ RESTART:
             }
 
             OSD_DispatchQueued();
+            NNBJS_RunFrame(gGameStarted && !gPaused && gInputMode != INPUT_MODE_1); // NNBuild: scripts' timers, events, player commands
+            NNBJS_DispatchCommands();
 
             if (!gGameStarted)
                 ctrlGetInput();

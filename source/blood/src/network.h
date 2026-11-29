@@ -182,6 +182,12 @@ void netResetToSinglePlayer(void);
 void netBroadcastUserMapPath(const char* pzMapFilename);
 void netBroadcastMessage(int nPlayer, const char *pzMessage, const char bTeamMessage);
 void netBroadcastNotifySpectating(int nPlayer);
+// NNBuild: server scripts (--js; scripting.cpp).
+enum { kScriptTextMax = 200 };
+void netSendServerText(int nDest, bool bCommand, const char *pzText);  // a "!command" to the host, or the host's answer
+void bloodScriptPacket(int nFrom, bool bCommand, const char *pzText);   // one of those arrived
+bool bloodScriptChatCommand(const char *pzText);                         // this player typed a chat line: one for the script?
+void bloodScriptInit(void);                                              // game services and the runtime
 void netWaitForEveryone(char a1);
 void netBroadcastFrag(const char *pzString);
 void netGetPackets(void);
