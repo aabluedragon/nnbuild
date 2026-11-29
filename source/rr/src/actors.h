@@ -144,11 +144,17 @@ typedef struct
     // NOTE: 'dispicnum' is updated every frame, not in sync with game tics!
     int16_t dispicnum;                         // 2b
 
-#ifdef POLYMER
+    // Polymer's light for the actor. NNBuild: in every build, also those
+    // without Polymer (the web build), so that actor_t, which a saved game
+    // and the state sent to a player who joins a running match hold whole,
+    // has the same size and layout in all programs of one kind (32/64-bit).
     int16_t lightId, lightmaxrange;  // 4b
+#ifdef POLYMER
     _prlight *lightptr;              // 4b/8b  aligned on 96 bytes
-    uint8_t lightcount, filler[3];
+#else
+    void *lightptr;                  // unused
 #endif
+    uint8_t lightcount, filler[3];
 } actor_t;
 
 // this struct needs to match the beginning of actor_t above
