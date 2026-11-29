@@ -286,6 +286,9 @@ See [Web build](../building/web.md).
 - Joining a running match works in master/slave mode (`/n0`) only. In a
   peer-to-peer match (`/n1`) everyone has to be there from the start.
 - A player who comes back to a running match does not get their score back.
-- Shareware data cannot load map files or extra data files.
+- Shareware data cannot load map files or extra data files, and allows
+  network games of at most 4 players (the places of `/n0:<n>` count,
+  including a `--headless` host's own). With more, the game ends at once and
+  its log says why.
 - The video mode is not set from the command line.
 - Joining from **Browse Servers** is not available on Windows.
