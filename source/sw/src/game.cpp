@@ -21970,6 +21970,8 @@ void MoveLoop(void)
             break;
 
         domovethings();
+        if (CommEnabled)
+            SimTickRan();
 
         // The level (or the game) ended in this tick.  Run no tick after it:
         // how many more were ready differs from one computer to the next, and

@@ -40,6 +40,8 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //#include "control.h"
 //#include "function.h"
 #include "network.h"
+#include "timer.h"
+#include <math.h>
 //#include "symutil.h"
 
 SWBOOL PredictionOn = TRUE;
@@ -58,6 +60,26 @@ typedef struct
 
 PREDICT Predict[MOVEFIFOSIZ];
 unsigned int predictmovefifoplc;
+
+// The course the view was drawn along before a wrong prediction was made
+// again (CorrectPrediction), for PredictSmoothView.
+typedef struct
+{
+    int ox, oy, oz, x, y, z;
+} PREDICT_COURSE;
+
+static SWBOOL PredictCorrected;
+static PREDICT_COURSE PredictOldCourse;
+
+static void PredictGetCourse(PLAYERp pp, PREDICT_COURSE *c)
+{
+    c->ox = pp->oposx;
+    c->oy = pp->oposy;
+    c->oz = pp->oposz + pp->obob_z;
+    c->x = pp->posx;
+    c->y = pp->posy;
+    c->z = pp->posz + pp->bob_z;
+}
 
 void DoPlayerSectorUpdatePreMove(PLAYERp);
 void DoPlayerSectorUpdatePostMove(PLAYERp);
@@ -221,6 +243,14 @@ CorrectPrediction(int actualfifoplc)
 
     viewtrace_correction(actualfifoplc);
 
+    // Keep the course the view is on now (the first one since the last frame
+    // if there are several), so that the view can leave it gently.
+    if (!PredictCorrected)
+    {
+        PredictGetCourse(ppp, &PredictOldCourse);
+        PredictCorrected = TRUE;
+    }
+
     InitPrediction(&Player[myconnectindex]);
     // puts the predicted pos back to actual pos
     predictmovefifoplc = movefifoplc;
@@ -229,4 +259,152 @@ CorrectPrediction(int actualfifoplc)
     {
         DoPrediction(ppp);
     }
+}
+
+// Whether the local player's own view in a network game can be drawn from
+// the prediction (ppp).  What a player does dead, on a ladder or with a
+// sector object (a boat, a tank, a turret, anything it rides) is done only in
+// the game itself: those actions return at once while predicting, because
+// they change things a prediction must not touch.  The predicted player then
+// stands still, and every tick puts it back where the game has it, without
+// the step between: the view would move in steps 25 ms apart.  The game's
+// own player is drawn instead, which the game moves smoothly from tick to
+// tick, only later.
+SWBOOL
+PredictionCanFollow(PLAYERp pp)
+{
+    if (!PredictionOn || !CommEnabled || pp != Player + myconnectindex)
+        return FALSE;
+
+    if (TEST(pp->Flags, PF_DEAD | PF_CLIMBING))
+        return FALSE;
+
+    if (pp->sop || pp->sop_riding || pp->sop_remote)
+        return FALSE;
+
+    return TRUE;
+}
+
+static void PredictCourseAt(PREDICT_COURSE const *c, int smoothratio, int *x, int *y, int *z)
+{
+    *x = c->ox + mulscale16(c->x - c->ox, smoothratio);
+    *y = c->oy + mulscale16(c->y - c->oy, smoothratio);
+    *z = c->oz + mulscale16(c->z - c->oz, smoothratio);
+}
+
+// The view of the local player in a network game does not jump when its
+// prediction turns out wrong and is made again from the game's state, or
+// when it changes between the prediction and the game's own player
+// (PredictionCanFollow).  The difference between where the view was going
+// and where it goes now is kept and fades out over about a tenth of a
+// second, so the view slides over to the new course instead.  A difference
+// larger than a room (a teleport, a new life) is not kept: the view goes
+// there at once.
+//
+// camerapp is the player the view is drawn from; *x, *y, *z the view drawn
+// from it (bob_z included in *z or not, as long as it is the same every
+// frame), the prediction (ppp) at predratio, the game's player at gameratio.
+// Only the view moves: nothing here is part of the game.
+void
+PredictSmoothView(PLAYERp camerapp, int predratio, int gameratio, int *x, int *y, int *z)
+{
+    static PLAYERp lastsrc;
+    static double ex, ey, ez, lastms;
+
+    double const now = timerGetFractionalTicks();
+    double const dt = now - lastms;
+    lastms = now;
+
+    if (!PredictionOn || !CommEnabled || (camerapp != ppp && camerapp != Player + myconnectindex))
+    {
+        lastsrc = NULL;
+        ex = ey = ez = 0;
+        PredictCorrected = FALSE;
+        return;
+    }
+
+    if (dt > 0)
+    {
+        double const k = exp(-dt / 40.0);
+        ex *= k;
+        ey *= k;
+        ez *= k;
+    }
+
+    SWBOOL jumped = FALSE;
+    int fx = 0, fy = 0, fz = 0;     // the view on the course it was on
+    PREDICT_COURSE c;
+
+    if (lastsrc && camerapp != lastsrc)
+    {
+        PredictGetCourse(lastsrc, &c);
+        PredictCourseAt(&c, lastsrc == ppp ? predratio : gameratio, &fx, &fy, &fz);
+        jumped = TRUE;
+    }
+    else if (PredictCorrected && camerapp == ppp && lastsrc == ppp)
+    {
+        PredictCourseAt(&PredictOldCourse, predratio, &fx, &fy, &fz);
+        jumped = TRUE;
+    }
+
+    if (jumped)
+    {
+        PredictGetCourse(camerapp, &c);
+        int nx, ny, nz;
+        PredictCourseAt(&c, camerapp == ppp ? predratio : gameratio, &nx, &ny, &nz);
+
+        double const dx = ex + (fx - nx), dy = ey + (fy - ny), dz = ez + (fz - nz);
+        if (fabs(dx) < 1024 && fabs(dy) < 1024 && fabs(dz) < Z(64))
+            ex = dx, ey = dy, ez = dz;
+        else
+            ex = ey = ez = 0;
+    }
+
+    PredictCorrected = FALSE;
+    lastsrc = camerapp;
+
+    *x += (int)ex;
+    *y += (int)ey;
+    *z += (int)ez;
+}
+
+// In a network game a tick of the game runs when every player's keys for it
+// are here, which is not when this computer's own clock ticks (that clock
+// counts smoothratio for the prediction).  Everything the game moves is drawn
+// between its last two ticks; counted from this computer's clock, a tick that
+// ran halfway through the count made all of it jump a tick ahead and back, 40
+// times a second (at some delays, and at all of them with an uneven network).
+// SimTickRan notes when each tick ran, on a clock of its own that follows the
+// ticks as they come but evenly, and SimSmoothRatio counts from that clock.
+// When a tick is late, what the game moves stays at its last place until the
+// tick comes, rather than going back.
+static double simTickMs = -1;
+
+void
+SimTickRan(void)
+{
+    double const now = timerGetFractionalTicks();
+    double const len = synctics * 1000.0 / 120.0;
+
+    if (simTickMs < 0 || fabs(now - (simTickMs + len)) > 2 * len)
+    {
+        simTickMs = now;        // the first tick, or after a stop: start here
+        return;
+    }
+
+    // Where the tick was due, moved an eighth of the way to when it came.
+    double const due = simTickMs + len;
+    simTickMs = due + (now - due) / 8;
+}
+
+int
+SimSmoothRatio(void)
+{
+    if (simTickMs < 0)
+        return 65536;
+
+    double const len = synctics * 1000.0 / 120.0;
+    double const r = (timerGetFractionalTicks() - simTickMs) / len;
+
+    return r <= 0 ? 0 : r >= 1 ? 65536 : (int)(r * 65536);
 }

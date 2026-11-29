@@ -9,7 +9,9 @@ keys and reads the logs. Linux only. Nothing here runs as part of the build.
 | `latejoin.sh` | The tests. One argument says which. |
 | `udp_delay.py` | Holds every UDP packet between one player and the host for a while, and can drop some and hold some longer than others, so that they arrive out of order. Two copies on one computer exchange packets in no time and lose none, which hides mistakes in the order of things. |
 | `clock_offset.c` | Moves the clocks that count from the computer's start on (built by `latejoin.sh` for `LJ_UPTIME`). |
-| `../menus/sdlkeys.c` | Hands the game the key presses of a script (built by `latejoin.sh`). |
+| `../menus/sdlkeys.c` | Hands the game the key presses and mouse movements of a script (built by `latejoin.sh` and `prediction.sh`). |
+| `prediction.sh` | Measures how a player's own view follows its keys in a network game, in Shadow Warrior and in Duke Nukem 3D under the same conditions. See [below](#how-the-own-view-follows-the-keys). |
+| `viewtrace.py` | Reads the view trace a game writes with `NNB_VIEWTRACE` and prints latency, jitter, snaps (used by `prediction.sh`). |
 
 ```sh
 make nnbuild
@@ -98,3 +100,39 @@ computer:
 
 Not run: Windows, a 32-bit build, the web build, a user map (the shareware
 data cannot load one), a match with eight players.
+
+## How the own view follows the keys
+
+```sh
+export NNB_SW_DATA=/folder/with/SW.GRP NNB_GRP=/path/to/DUKE3D.GRP
+tests/sw/prediction.sh both                    # SW and Duke, RTT 0, 60, 120, 200 ms
+PR_DELAYS=60 PR_JITTER=30 tests/sw/prediction.sh sw
+PR_BUSY=1 PR_FPS=60 tests/sw/prediction.sh both  # another player walks about; 60 frames a second
+```
+
+For each game and delay a host with no player on the screen (SW
+`--headless`, Duke `-dedicated`) runs a match, and one player joins through
+`udp_delay.py`. The player, with no display and no sound, holds W, S, A, D,
+the arrow keys, Space and LCtrl and moves the mouse on a script, three
+rounds of about 24 seconds, and writes each frame it draws to a view trace
+(`NNB_VIEWTRACE`, `source/build/include/viewtrace.h`); `sdlkeys.c` writes the
+time of each key to `NNB_KEYLOG`. Both games draw at `r_maxfps` (`PR_FPS`,
+default 240). SW plays its fourth shareware level (`PR_SW_LEVEL`): the first
+one starts in a room too small to walk in for long. `viewtrace.py` prints one
+line per run:
+
+| Value | Meaning |
+| --- | --- |
+| `lat` | Milliseconds from a key press (or the start of a mouse movement) to the first frame whose view has moved. |
+| `jit` | How far each frame's view strays from the straight line between the view 20 ms before and 20 ms after (build units, or degrees), root mean square, while a key is held. Close to 0 is smooth. |
+| `cv`, `stall` | The spread of the speed from frame to frame (standard deviation over the mean), and the frames that show the same view as the one before while moving. |
+| `other back`, `stall` | With `PR_BUSY=1` the host plays too and walks about: the frames in which it is drawn a step back against the way it goes, or standing still, while it moves. |
+| `snaps` | Frames that jump: a step three times the steps around it and over 24 units or 3 degrees. |
+| `corrections` | SW: ticks at which the prediction was wrong and was made again. |
+| `hitches` | Frames more than four times the usual time apart (the computer was busy). |
+
+Other settings: `PR_LOSS` (percent), `PR_ROLE=host` (the host plays and is
+measured), `PR_SCRIPT=roam` (a minute of walking about the level),
+`PR_SW_RULES` (SW's whole `-autonet` rules), `PR_VERBOSE=1` (a line per key),
+`PR_WORK`, `NNB_BIN`.
+

@@ -24,11 +24,12 @@ turn; the mouse shows as a turn with no key):
             deviation over the mean.
   stalls    frames that show the same view as the one before while moving,
             in percent.
-  snaps     frames that jump: a step at least three times the median step
-            around it (six frames each side) and larger than 24 units (or 3
-            degrees), anywhere in the trace.  A frame that comes late (the
-            computer was busy) is not a snap; "hitches" counts frames more
-            than four times the usual time after the one before.
+  snaps     frames that jump: a step larger than 24 units (or 3 degrees) and
+            at least three times the median step of the six frames each side,
+            anywhere in the trace, counted only where the frames come evenly
+            (a frame late or early moves the view as far as the time asked);
+            "hitches" counts frames more than four times the usual time after
+            the one before.
   other     with another player drawn (the "O" lines; PR_BUSY=1 in
             prediction.sh makes it move): in what share of the frames that
             show it moving it steps back against its way ("back") or stands
@@ -64,7 +65,10 @@ def load_other(path):
         for line in f:
             p = line.split()
             if len(p) >= 5 and p[0] == "O":
-                out.append((float(p[1]), 0, int(p[2]), int(p[3]), int(p[4]), 0, 0, 0, 0))
+                try:
+                    out.append((float(p[1]), 0, int(p[2]), int(p[3]), int(p[4]), 0, 0, 0, 0))
+                except ValueError:
+                    pass    # the last line, cut short
     return out
 
 
@@ -101,8 +105,11 @@ def load(path):
             if not p:
                 continue
             if p[0] == "F" and len(p) >= 10:
-                t = float(p[1])
-                k, x, y, z, a, h, tic, ptic = (int(v) for v in p[2:10])
+                try:
+                    t = float(p[1])
+                    k, x, y, z, a, h, tic, ptic = (int(v) for v in p[2:10])
+                except ValueError:
+                    continue    # the last line, cut short
                 frames.append((t, k, x, y, z, a, h, tic, ptic))
             elif p[0] == "C":
                 corrections += 1
@@ -297,12 +304,12 @@ def analyse(frames, verbose=False, label="", keys=None):
     dts = [frames[q][0] - frames[q - 1][0] for q in range(1, n)]
     mdt = statistics.median(dts) if dts else 0
     hitches = sum(1 for d in dts if d > 4 * mdt and d > 20)
+    # only where the frames come evenly: a frame late or early (the computer
+    # was busy) moves the view as far as the time asked, which is no snap
     for q in range(len(steps)):
-        # a frame long after the one before (the computer was busy) is not
-        # counted as a snap: the view moved as far as the time asked
-        if dts[q] > 2 * mdt:
-            continue
         lo, hi = max(0, q - 6), min(len(steps), q + 7)
+        if any(not (0.5 * mdt <= dts[r] <= 1.5 * mdt) for r in range(max(0, q - 1), min(len(steps), q + 2))):
+            continue
         around = [steps[r] for r in range(lo, hi) if r != q]
         if not around:
             continue
