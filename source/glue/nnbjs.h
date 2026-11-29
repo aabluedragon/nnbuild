@@ -80,7 +80,66 @@ void NNBJS_RunFrame(int activeLevel = 0);
 #else
 void NNBJS_RunFrame(int activeLevel);
 #endif
-void NNBJS_DispatchCommands(void);
+void NNBJS_DispatchCommands(void);   // run the console commands scripts asked for (a safe point of the game loop)
+
+// ---- Game services ---------------------------------------------------------
+// What the shared runtime needs from the game it runs in for the multiplayer
+// and console part of the `nnb` API: session(), sendMessage(), run(),
+// registerCommand() and its reply(). Duke installs its own; every other game
+// fills this table once (NNBJS_SetServices, before NNBJS_Init) and the runtime
+// calls only these, never another game's state. A NULL member means "not
+// available": the API then reports undefined or throws a JavaScript error.
+//
+// Players are slots 0..MAXPLAYERS-1 as the game numbers them. The runtime
+// calls these on the game thread only (from NNBJS_RunFrame and from the game's
+// own calls into NNBJS_*), so they may read game state directly.
+typedef struct nnbjs_services_s {
+    const char *game;                         // "duke", "sw", "blood", "rr", "exhumed"
+    // This machine hosts a master/slave match: player commands run here.
+    int  (*isServer)(void);
+    // Chat. sendChat goes to every player; sendPrivate to one player only,
+    // shown as "Server: text". Both use the game's own message packets.
+    // `connection` is the value playerConnection gave for that player when
+    // the command arrived; the runtime has already checked that it is still
+    // the same, so a game without playerConnection may ignore it.
+    void (*sendChat)(const char *text);
+    void (*sendPrivate)(int player, uint32_t connection, const char *text);
+    // Optional: a nonzero number for the player's present connection that
+    // changes when the slot is left and taken again (so an answer never
+    // reaches a newcomer in the same slot). When NULL, the runtime counts
+    // the slot's comings and goings itself from playerAt().
+    uint32_t (*playerConnection)(int player);
+    // Run a console (OSD) command. Optional: when NULL the runtime queues the
+    // command and runs it through OSD_Dispatch in NNBJS_DispatchCommands.
+    void (*runCommand)(const char *command);
+    // The match.
+    int  (*gameStarted)(void);                // a level is being played
+    int  (*skill)(void), (*episode)(void), (*level)(void);   // 1-based
+    const char *(*episodeName)(void), *(*levelName)(void);
+    const char *(*mapFile)(void);             // file of the current map, e.g. "E1L1.MAP"
+    const char *(*userMap)(void);             // a user map the match plays, or NULL
+    const char *(*serverAddress)(void);       // the host a player joined, or NULL
+    // The players.
+    int  (*localPlayer)(void), (*hostPlayer)(void);
+    int  (*playerCount)(void);
+    int  (*playerAt)(int ordinal);            // ordinal 0..playerCount()-1 -> slot, or -1
+    const char *(*playerName)(int player);
+    int  (*playerSprite)(int player);         // optional
+} nnbjs_services_t;
+
+void NNBJS_SetServices(const nnbjs_services_t *services); // the table must stay valid
+const nnbjs_services_t *NNBJS_Services(void);             // the active table, or NULL
+
+// A player typed a "!command" (a chat line that starts with '!') and it
+// reached the host. The runtime runs it from its next NNBJS_RunFrame, if the
+// player is still on the same connection, and answers "Unknown server
+// command." itself when no script registered it. Returns 0 when this machine
+// takes no commands (no script, or not the host), so the game can show the
+// line as an ordinary chat message instead.
+int  NNBJS_QueueServerCommand(int player, const char *text);
+// Whether a chat line is meant for the server's script ("!name ..."). Games use
+// it on the sending side to send such a line to the host only.
+int  NNBJS_IsServerCommandText(const char *text);
 
 // Event dispatch — call these from real game hook points. `event` is a short
 // name the script listens for with nnb.on("name", fn).
