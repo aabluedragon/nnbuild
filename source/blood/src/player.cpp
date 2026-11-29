@@ -2069,6 +2069,24 @@ inline void playerDropHand(PLAYER *pPlayer)
     pPlayer->hand = 0;
 }
 
+// NNBuild: 100*tan(look), the look angle in 16.16 Build angle units (2048 to a
+// turn). This was 100.f*tanf(...), whose last bit differs between C libraries
+// (glibc, Windows', the web build's): in one match the machines then had
+// different aims for the same input and lost sync on the first shot that
+// depended on it (NETCODE.md §11). The game's own sine table, with the
+// fraction between two of its entries, gives the same everywhere.
+static fix16_t playerLookToHoriz(fix16_t q16look)
+{
+    int const nAngle = q16look >> 16;
+    int64_t const nFrac = q16look & 0xffff;
+    int64_t const nSin = Sin(nAngle) + (((Sin(nAngle + 1) - (int64_t)Sin(nAngle)) * nFrac) >> 16);
+    int64_t const nCos = Cos(nAngle) + (((Cos(nAngle + 1) - (int64_t)Cos(nAngle)) * nFrac) >> 16);
+    if (nCos <= 0)
+        return 0;   // not reached: the look angle stays within a quarter turn
+    int64_t const nNum = nSin * 100 * 65536;
+    return (fix16_t)((nNum + (nNum >= 0 ? nCos / 2 : -nCos / 2)) / nCos);
+}
+
 void ProcessInput(PLAYER *pPlayer)
 {
     spritetype *pSprite = pPlayer->pSprite;
@@ -2412,7 +2430,7 @@ void ProcessInput(PLAYER *pPlayer)
             gViewLookRecenter = pInput->keyFlags.lookCenter && !pInput->buttonFlags.lookUp && !pInput->buttonFlags.lookDown;
         }
         pPlayer->q16look = fix16_clamp(pPlayer->q16look+(pInput->q16mlook<<3), F16(downAngle), F16(upAngle));
-        pPlayer->q16horiz = fix16_from_float(100.f*tanf(fix16_to_float(pPlayer->q16look)*fPI/1024.f));
+        pPlayer->q16horiz = playerLookToHoriz(pPlayer->q16look);
     }
     int nSector = pSprite->sectnum;
     int florhit = gSpriteHit[pSprite->extra].florhit & 0xc000;
