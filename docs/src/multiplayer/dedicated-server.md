@@ -106,6 +106,8 @@ nnbuild --headless --startnow --name ARENA --coop 1 --volume 1 --level 1 \
 ```
 
 [Server scripts](../modding/server-scripts.md) explains how to write one.
+Scripts run on the servers of the other games too; the command lines are in
+[In the other games](../modding/server-scripts.md#in-the-other-games).
 
 ## Control through MCP
 
@@ -296,7 +298,8 @@ entry may stay on the list until it expires, 30 seconds after the last update.
   On Linux and macOS it reads console commands from its terminal. It starts
   the match by itself once enough players are connected. `--nplayers <n>` sets
   that number (2 if you do not say), and `--wait` turns the automatic start
-  off. The console command `say <text>` sends a chat message to the players.
+  off. The console command `say <text>` sends a chat message to the players,
+  and `changelevel <level>` takes every player to that level.
 - **Redneck Rampage.** `--headless` or `--dedicated` starts a server without a
   window that waits in the pre-game lobby. It starts the match by itself once
   enough players are connected. `--nplayers <n>` sets that number (2 if you do
@@ -308,8 +311,11 @@ entry may stay on the list until it expires, 30 seconds after the last update.
   and it is dead from the start. See
   [Blood](../games/blood.md#joining-a-running-match).
 - **Shadow Warrior.** It accepts `--headless` and `--dedicated` and then opens
-  no window. The code does not show more than that for a dedicated server in
-  this game.
+  no window. With `--startnow` it starts the match alone and takes players at
+  any time. The console command `changelevel <level>` takes every player to
+  that level.
+
+Every one of these servers can run a [server script](../modding/server-scripts.md#in-the-other-games).
 
 The admin commands in [Administering a server](server-admin.md) belong to the
 Duke Nukem 3D family.

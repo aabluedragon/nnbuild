@@ -7,8 +7,10 @@ title.
 
 The runtime plays the classic game, has multiplayer, and has a
 [KEX mode](#kex-mode) that uses the data of the *PowerSlave Exhumed* remaster.
-The map editor, script mods and the host console commands of the Duke Nukem 3D
-runtime are not available here.
+The map editor and the host console commands of the Duke Nukem 3D
+runtime are not available here. Script mods run with the part of the script interface that
+does not depend on Duke Nukem 3D, including
+[server scripts](../modding/server-scripts.md#in-the-other-games).
 
 | | |
 | --- | --- |

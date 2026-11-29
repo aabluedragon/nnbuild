@@ -223,8 +223,14 @@ Shadow Warrior loads JavaScript and TypeScript mods the same way Duke Nukem 3D
 does: from `autojs/<name>/index.ts` or `index.js`, or with `--js <file>`.
 It offers the part of the script interface that does not depend on Duke Nukem
 3D: events with `on` and `off`, `log`, the built-in modules, `fetch`, and
-debugging in VS Code. Functions that read or change Duke Nukem 3D game state
-stop the script with an error. See [Modding](../modding/overview.md).
+debugging in VS Code, and on a server the chat commands, `sendMessage`,
+`session()` and `run` of [server scripts](../modding/server-scripts.md#in-the-other-games).
+Functions that read or change Duke Nukem 3D game state stop the script with
+an error. See [Modding](../modding/overview.md).
+
+The console command `changelevel <level>` (1 to 28, 1 to 4 in the shareware
+episode) goes to that level; in a network game only the host may use it, and
+every player goes there with it.
 
 ## Playing Duke Nukem 3D levels
 

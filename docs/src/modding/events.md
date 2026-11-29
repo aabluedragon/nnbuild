@@ -16,7 +16,7 @@ on('actorSpawned', (e) => {
 
 `on(name, handler)` adds a handler. `off(name)` removes all handlers of that event. Both are described in the [API reference](api-reference.md#events).
 
-All events on this page except `start`, `frame` and `shutdown` exist only in the **Duke runtime** games. Shadow Warrior fires only those three.
+All events on this page except `start`, `frame`, `shutdown`, `chatMessage`, `playerJoined` and `playerLeft` exist only in the **Duke runtime** games. Shadow Warrior, Blood, Redneck Rampage and Exhumed fire those six; their `chatMessage` fires only for a server message that arrives on a player's computer.
 
 ## How handlers run
 
@@ -148,6 +148,17 @@ What does not fire `chatMessage`:
 On a client, `player` is `-1` for chat from other players. If you need the sender there, read the name at the start of `text`.
 
 Be careful with a handler that answers every `chatMessage` with `sendMessage`. If two computers run such a script, they keep answering each other.
+
+## Player events
+
+| Event | Event object | Fires when |
+| --- | --- | --- |
+| `playerJoined` | `{ player: number, name: string }` | A player has come into the match: the player list has a new entry. |
+| `playerLeft` | `{ player: number, name: string }` | A player has left the match. |
+
+- They fire in every game, on every computer, a frame after the player list has changed.
+- The players who are in the match when the scripts are loaded are not announced.
+- A player who leaves and comes back fires `playerLeft` and then `playerJoined` again.
 
 ## CON events
 
@@ -295,4 +306,5 @@ on('EVENT_DAMAGEWALL', (event) => {
 | `menuOpened`, `menuClosed`, `menuChanged`, `escapeMenuOpened` | `{ menu: number, previousMenu?: number }` |
 | `actorSpawned`, `actorDestroyed` | `{ sprite: number, owner: number, tile: number }` |
 | `chatMessage` | `{ player: number, text: string }` |
+| `playerJoined`, `playerLeft` | `{ player: number, name: string }` |
 | any CON event | `{ sprite: number, player: number, dist: number }` |

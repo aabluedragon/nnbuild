@@ -190,6 +190,11 @@ With shareware data, which has one episode, it takes the level number only:
 
 When a player other than the host uses it, it starts a vote instead.
 
+The other games have `changelevel` too; on their host it takes every player
+to the level: Blood `changelevel <episode> <level>`, Redneck Rampage the
+same (`changelevel <level>` with the demo), Shadow Warrior and Exhumed
+`changelevel <level>`. There only the host may use it.
+
 ### nextmap
 
 ```text
