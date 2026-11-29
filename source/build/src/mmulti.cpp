@@ -277,6 +277,13 @@ int connecthead, connectpoint2[MAXPLAYERS];
 
 static int tims, lastsendtims[MAXPLAYERS];
 static char pakbuf[MAXPAKSIZ];
+// A slot that was dropped, and when (GetTickCount). The host answers no
+// handshake from that address for a moment: packets of the stream that was
+// cut off may still be on their way to it, and would be taken by the new
+// connection as its own (see NET_REJOIN_GRACE_MS).
+static struct sockaddr_in6 droppedaddr[MAXPLAYERS];
+static int droppedtims[MAXPLAYERS];
+#define NET_REJOIN_GRACE_MS 1000
 static int bulksentupto[MAXPLAYERS];  // messages below this index were sent at least once
 static int bulkresendtims[MAXPLAYERS]; // when the datagrams after the first last repeated sent messages
 
@@ -1252,6 +1259,8 @@ void mmulti_dropslot(int slot)
         webnet_drop(&otheraddr[slot]);
 #endif
     slotgone[slot] = 0;
+    droppedaddr[slot] = otheraddr[slot];
+    droppedtims[slot] = GetTickCount();
     addr_clear(&otheraddr[slot]);
 
     icnt0[slot] = 0;
@@ -1570,7 +1579,23 @@ int mmulti_getpacket_sized(int *retother, unsigned char *bufptr, int capacity)
                     if (mmulti_bancheck && mmulti_bancheck((int)addr_get4(&snatchaddr)))
                         continue;
 
-                    for (other=1;other<numplayers;other++)
+                    // Just dropped: not yet (it keeps asking).
+                    int recent = 0;
+                    for (i=1;i<numplayers;i++)
+                        if (addr_valid(&droppedaddr[i]) && addr_eq(&droppedaddr[i], &snatchaddr)
+                            && (unsigned)(GetTickCount() - droppedtims[i]) < NET_REJOIN_GRACE_MS)
+                            recent = 1;
+                    if (recent)
+                        continue;
+
+                    // The slot this address already holds, if any, before a
+                    // free one: a slot freed meanwhile comes first in the
+                    // list, and the same player would then hold two.
+                    int sameslot = 0;
+                    for (i=1;i<numplayers;i++)
+                        if (addr_valid(&otheraddr[i]) && addr_eq(&otheraddr[i], &snatchaddr)) { sameslot = i; break; }
+
+                    for (other=(sameslot ? sameslot : 1);other<numplayers;other++)
                     {
                         //Only send to others asking for a response
                         if (addr_valid(&otheraddr[other]) && !addr_eq(&otheraddr[other], &snatchaddr)) continue;
@@ -1652,7 +1677,12 @@ int mmulti_getpacket_sized(int *retother, unsigned char *bufptr, int capacity)
                     }
                 }
             }
-            else if (ic0 >= 0 && other != myconnectindex && crc16ofs >= k + 34)
+            // A player takes nothing from the host's stream before the host
+            // has answered its handshake: what comes before is left over
+            // from an earlier connection from this address (a game started
+            // again on the same port), and would be taken for the new one's.
+            else if (ic0 >= 0 && other != myconnectindex && crc16ofs >= k + 34
+                     && (netready || networkmode != MMULTI_MODE_MS || myconnectindex == connecthead))
             {
                 // Clamp the peer's acknowledged-count to what we've actually
                 // sent. A peer can never have received more packets than we
