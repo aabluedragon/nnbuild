@@ -155,6 +155,21 @@ press to the weapon's first move, and from its release to its rest:
 | 120 | 141 / 761 ms | 18 / 633 ms | 88 / 422 ms |
 | 200 | 244 / 859 ms | 19 / 632 ms | 128 / 415 ms |
 
+Around fire and weapon keys pressed while walking (the 800 ms after each
+press, 240 frames a second, frames out of sight left out): the largest step
+of the weapon from one frame to the next, and the largest change of that step
+(a jump shows in it, a fast smooth move hardly does). Duke's figures are its
+weapon as rotatesprite draws it, between ticks (`RS_LERP`).
+
+| RTT | SW before | SW after | Duke |
+| --- | --- | --- | --- |
+| 120 | step 36 px, change 36 px | step 10 px, change 4 px | step 3 px, change 4 px |
+| 200 | step 49 px, change 49 px | step 8 px, change 3 to 6 px | step 8 px, change 4 px |
+
+SW's sword swing crosses the screen in a quarter of a second (30 pixels a
+tick), so its steps stay larger than those of Duke's pistol; the step change
+is the same. Between runs it varies by a pixel or two.
+
 SW's weapon comes to rest only where its swing crosses the middle, up to
 half a swing (about 0.7 s) after the player stops; that is the game's own
 rule, now without the round trip on top.
