@@ -217,12 +217,26 @@ enum
 };
 static int32_t lateJoinGoRNG[LATEJOIN_RNG_COUNT];
 static void Net_IntegrateLateJoin(int32_t slot);
+extern void Net_DebugStateDump(const char *tag);
 static void Net_CompleteLateJoin(int32_t slot);
 static void Net_DropLaggard(int32_t slot);
 static char *snapshotBuf;
 static uint8_t *snapshotChunkSeen;
 static int32_t snapshotChunksGot, snapshotChunkTotal, snapshotLastLen;
-#define SNAPSHOT_CHUNK_SIZE 1024
+#define SNAPSHOT_CHUNK_MAX 1024
+// Debug: NNB_SNAPCHUNK=<bytes> (both ends) cuts the snapshot into smaller
+// pieces, to test a transfer of many messages without a big game state.
+static int32_t Net_SnapshotChunkSize(void)
+{
+    static int32_t size;
+    if (!size)
+    {
+        char const *e = getenv("NNB_SNAPCHUNK");
+        size = e ? clamp(atoi(e), 64, SNAPSHOT_CHUNK_MAX) : SNAPSHOT_CHUNK_MAX;
+    }
+    return size;
+}
+#define SNAPSHOT_CHUNK_SIZE (Net_SnapshotChunkSize())
 
 static void Net_ClearLateJoinSnapshot(void)
 {
@@ -1670,7 +1684,10 @@ void Net_HandleInput(void)
 // needs to cover the reliable packet reaching the peers, which it does many
 // times over. Small so the command feels responsive.
 #define NET_HOSTEVENT_MARGIN 12
-#define NET_MAX_HOSTEVENTS 32
+// A peer keeps events the host has already fired (it runs behind the host),
+// so its queue must hold more than the host lets itself schedule.
+#define NET_MAX_HOSTEVENTS 1024
+#define NET_HOST_SCHEDULE_LIMIT 128
 
 enum { HOSTEV_MONSTERS, HOSTEV_SPAWN };
 
@@ -1723,27 +1740,40 @@ static void Net_ApplyHostEvent(hostevent_t const &ev)
 // Pumped once per simulated tick from G_DoMoveThings, right after movefifoplc++.
 // Fires any scheduled event whose tick has arrived. Every machine reaches each
 // tick in order, so they all fire at the identical tick.
+//
+// Events due at the same tick fire in the order the host scheduled them: the
+// queue keeps that order (a peer gets them in it, on the ordered stream). The
+// queue used to be compacted by moving its last entry into the hole, so the
+// order of same-tick events depended on what else was queued, which differs
+// between the host and a peer (a peer still holds events the host has fired).
+// Two spawns at one tick then took each other's sprite numbers on different
+// machines, and the match lost sync (seen with many spawn commands at once).
 void Net_RunHostEvents(void)
 {
-    for (int32_t i = 0; i < g_hostEventCount; )
+    int32_t kept = 0;
+    for (int32_t i = 0; i < g_hostEventCount; i++)
     {
         if (movefifoplc >= g_hostEvents[i].tick)
-        {
-            hostevent_t const ev = g_hostEvents[i];
-            g_hostEvents[i] = g_hostEvents[--g_hostEventCount];  // compact
-            Net_ApplyHostEvent(ev);
-        }
+            Net_ApplyHostEvent(g_hostEvents[i]);
         else
-            ++i;
+            g_hostEvents[kept++] = g_hostEvents[i];
     }
+    g_hostEventCount = kept;
 }
 
 // Host side: schedule an event for a future tick, apply it locally at that tick,
 // and broadcast it to every connected peer to apply at the same tick.
-static void Net_ScheduleHostEvent(int32_t kind, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f)
+static int32_t Net_ScheduleHostEvent(int32_t kind, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f)
 {
     if (myconnectindex != connecthead)
-        return;
+        return -1;
+
+    // Never send an event the host itself could not queue.
+    if (g_hostEventCount >= NET_HOST_SCHEDULE_LIMIT)
+    {
+        LOG_F(WARNING, "Too many world changes waiting; this one is not made.");
+        return -1;
+    }
 
     hostevent_t ev;
     ev.tick = g_player[connecthead].movefifoend + NET_HOSTEVENT_MARGIN;
@@ -1766,6 +1796,7 @@ static void Net_ScheduleHostEvent(int32_t kind, int32_t a, int32_t b, int32_t c,
     TRAVERSE_CONNECT(i)
         if (i != myconnectindex)
             mmulti_sendpacket(i, (unsigned char *)packbuf, p);
+    return 0;
 }
 
 void Net_HostMonsters(int32_t on, int32_t skill)
@@ -1777,8 +1808,7 @@ int32_t Net_HostSpawn(int32_t picnum, int32_t x, int32_t y, int32_t z, int32_t s
 {
     if ((unsigned)sectnum >= (unsigned)numsectors || (unsigned)picnum >= MAXTILES)
         return -1;
-    Net_ScheduleHostEvent(HOSTEV_SPAWN, picnum, x, y, z, sectnum, ang);
-    return 0;
+    return Net_ScheduleHostEvent(HOSTEV_SPAWN, picnum, x, y, z, sectnum, ang);
 }
 
 struct PrivateCommand
@@ -1865,6 +1895,19 @@ void Net_ParsePackets(void)
     
     if (numplayers < 2 || (g_networkBroadcastMode == NETMODE_OFFLINE))
         return;
+
+    {
+        static int dbg = -1;
+        static uint32_t last;
+        if (dbg < 0) dbg = getenv("NNB_MMDEBUG") != nullptr;
+        if (dbg && timerGetTicks() - last >= 1000)
+        {
+            last = timerGetTicks();
+            for (int32_t s = 0; s < numplayers; s++)
+                if (s != myconnectindex && (myconnectindex != connecthead ? s == connecthead : mmulti_slotconnected(s)))
+                    mmulti_logslotstate(s, "tick");
+        }
+    }
 
     while ((packbufleng = mmulti_getpacket_sized(&other, (unsigned char*)packbuf, sizeof(packbuf))) > 0)
     {
@@ -2639,7 +2682,10 @@ void Net_SendLateJoinReady(void)
     // timer (Net_NoteLateJoinProgress), so a slow-but-advancing transfer never
     // trips this; only a dead host or lost link does.
     if (lateJoinClientStartMs && (now - lateJoinLastProgressMs > NET_LATEJOIN_IDLE_MS))
+    {
+        mmulti_logslotstate(connecthead, "timeout");
         G_GameExit("Timed out joining the game in progress (no data from host).");
+    }
 
     if (now - lastReadyTic < 150)
         return;
@@ -2785,6 +2831,56 @@ void Net_RebuildConnectList(void)
 
 static void Net_SendInitialSettingsTo(int32_t playerNum);
 
+// Master: tell a late joiner what every other player in the match chose for
+// itself: its name, its options (colour, team, skin) and its weapon order.
+//
+// Each player sends these once, when it starts, and the master passes them on
+// to whoever is connected at that moment. Someone who joins later never got
+// them, and the saved game a late joiner loads does not hold them either: they
+// live in g_player[], not in the player structs. The weapon order is part of
+// the game, not only of the display: when a player's weapon runs dry,
+// P_CheckWeapon picks the next one in that order (and a pick-up does, with
+// cl_weaponswitch 4). A joiner that had zeros there took the knee where the
+// others took the next gun, and lost sync the moment another player's weapon
+// ran empty. These messages travel on the same ordered stream as the snapshot
+// that follows, so the joiner has them before it runs a single tick. (The
+// player structs' copies of the options are then overwritten by the snapshot,
+// which is right: those come from the host's game.)
+static void Net_SendPlayerInfoTo(int32_t joiner)
+{
+    for (int32_t k = 0; k < numplayers; k++)
+    {
+        if (k == joiner || !g_player[k].connected || !g_player[k].ps)
+            continue;
+
+        int32_t l = 0;
+        buf[l++] = PACKET_TYPE_PLAYER_NAME;
+        buf[l++] = (char)k;
+        for (int32_t i = 0; g_player[k].user_name[i] && i < (int32_t)sizeof(g_player[k].user_name) - 1; i++)
+            buf[l++] = g_player[k].user_name[i];
+        buf[l++] = 0;
+        buf[l++] = 0; // no identity: only the master keys scores on it
+        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], l);
+
+        l = 0;
+        buf[l++] = PACKET_TYPE_PLAYER_OPTIONS;
+        buf[l++] = (char)k;
+        buf[l++] = g_player[k].ps->auto_aim;
+        buf[l++] = g_player[k].ps->weaponswitch;
+        buf[l++] = g_player[k].pcolor;
+        buf[l++] = g_player[k].pteam;
+        buf[l++] = g_player[k].pskin;
+        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], l);
+
+        l = 0;
+        buf[l++] = PACKET_TYPE_WEAPON_CHOICE;
+        buf[l++] = (char)k;
+        for (int32_t i = 0; i < 10; i++)
+            buf[l++] = (char)g_player[k].wchoice[i];
+        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], l);
+    }
+}
+
 // Shared by every machine when a late joiner is admitted: flip the slot on,
 // rebuild the rotation, and rewind the input pipeline to tick zero. The
 // world state itself is untouched on existing peers - the joiner arrives at
@@ -2910,6 +3006,7 @@ static void Net_CompleteLateJoin(int32_t slot)
     // every side effect of the spawn.
     LOG_F(INFO, "Late join: spawning local player %d (connecthead %d)", myconnectindex, connecthead);
     P_SpawnLateJoiner(myconnectindex);
+    Net_DebugStateDump("joiner-spawn");
     Net_InitializePrediction();
     LOG_F(INFO, "Late join: spawned local player %d", myconnectindex);
 
@@ -2937,6 +3034,7 @@ void Net_PeerCheckLateJoin(void)
     inputEpoch = lateJoinInputEpoch;
     Net_IntegrateLateJoin(slot);
     P_SpawnLateJoiner(slot);
+    Net_DebugStateDump("peer-spawn");
     Net_InitializePrediction();
     Net_WaitForPlayers();
     G_ResetTimers();
@@ -3046,6 +3144,9 @@ void Net_MasterCheckLateJoin(void)
         return;
     }
 
+    // What the other players chose for themselves; it is not in the snapshot.
+    Net_SendPlayerInfoTo(slot);
+
     if (G_SavePlayer(LATEJOIN_SAVE_SPOT))
     {
         LOG_F(ERROR, "Late join: failed to write the state snapshot");
@@ -3067,7 +3168,7 @@ void Net_MasterCheckLateJoin(void)
 
     int32_t const snapLen = kfilelength(fil);
     int32_t const total = (snapLen + SNAPSHOT_CHUNK_SIZE - 1) / SNAPSHOT_CHUNK_SIZE;
-    char chunk[SNAPSHOT_CHUNK_SIZE + 8];
+    char chunk[SNAPSHOT_CHUNK_MAX + 8];
 
     LOG_F(INFO, "Late join: sending %d byte snapshot in %d chunks", snapLen, total);
 
@@ -3130,6 +3231,7 @@ void Net_MasterCheckLateJoin(void)
     // Snapshot was pre-spawn; spawn the joiner into our live world with the
     // same code the joiner and peers run, keeping every machine identical.
     P_SpawnLateJoiner(slot);
+    Net_DebugStateDump("host-spawn");
     Net_InitializePrediction();
     // The joiner's GUID arrives a little later (its name packet only flushes
     // once it is fully in the game), so score restoration is deferred until

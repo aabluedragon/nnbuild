@@ -1899,6 +1899,22 @@ void P_SpawnLateJoiner(int snum)
     P_ResetWeapons(snum);
     P_ResetInventory(snum);
 
+    // The slot may have been used by an earlier player of this match, whose
+    // records are still in the player struct. A level start clears them
+    // (resetprestat); clear them here too. The one that showed: the list of
+    // weapons taken in weapon-stay mode (weaprecs). The new player could not
+    // pick up a weapon the earlier one had taken, and once 16 were recorded,
+    // none at all. Every machine runs this on the same state, so it is safe.
+    p->weapreccnt = 0;
+    for (auto &rec : p->weaprecs)
+        rec = 0;
+    p->hbomb_on = 0;
+    p->actors_killed = 0;
+    p->lastrandomspot = 0;
+    p->interface_toggle_flag = 0;
+    p->timebeforeexit = 0;
+    p->customexitsound = 0;
+
     // A late joiner starts with a clean score by default; the host separately
     // decides (by GUID identity) whether to restore a previous score afterwards.
     p->frag = p->fraggedself = p->deaths = 0;

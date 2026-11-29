@@ -2208,3 +2208,75 @@ void __fastcall VM_SetProjectile(int const tileNum, int const labelNum, int32_t 
         default: EDUKE32_UNREACHABLE_SECTION(return);
     }
 }
+
+// Debug: NNB_LJDUMP=1 writes every player field (by its CON name), the
+// per-player and global game variables and g_player[] (weapon order, colour,
+// team) to ljdump-<pid>.txt, at a late-join spawn and every 8 ticks, so the
+// state of two machines can be compared line by line after a late join. It
+// only reads; without the variable it does nothing.
+#ifdef _WIN32
+# include <process.h>
+# define nnb_getpid _getpid
+#else
+# define nnb_getpid getpid
+#endif
+void Net_DebugStateDump(const char *tag)
+{
+    static FILE *f;
+    static bool checked;
+    if (!checked)
+    {
+        checked = true;
+        if (getenv("NNB_LJDUMP"))
+        {
+            char fn[48];
+            snprintf(fn, sizeof(fn), "ljdump-%d.txt", (int)nnb_getpid());
+            f = fopen(fn, "a");
+        }
+    }
+    if (!f)
+        return;
+    extern unsigned int g_moveThingsCount;
+    fprintf(f, "== %s tick=%u seed=%08x\n", tag, g_moveThingsCount, (unsigned)randomseed);
+    fprintf(f, "gt flags=%x dmflags=%x coop=%d multimode=%d numplayers=%d\n", (unsigned)Gametypes[ud.coop].flags,
+            (unsigned)ud.dmflags, ud.coop, ud.multimode, numplayers);
+    for (int p = 0; p < MAXPLAYERS; p++)
+    {
+        if (!g_player[p].ps)
+            continue;
+        auto &gp = g_player[p];
+        fprintf(f, "g%d conn=%d bot=%d pcolor=%d pteam=%d pskin=%d wchoice=", p, gp.connected, gp.isBot, gp.pcolor, gp.pteam, gp.pskin);
+        for (int w = 0; w < MAX_WEAPONS; w++) fprintf(f, "%d", gp.wchoice[w]);
+        fprintf(f, " frags=");
+        for (int w = 0; w < MAXPLAYERS; w++) fprintf(f, "%d,", gp.frags[w]);
+        fprintf(f, " fby=%d,%d fd=%d,%d weaprecs=", gp.fraggedby_id, gp.fraggedby_time, gp.fragged_id, gp.fragged_time);
+        for (int w = 0; w < 16; w++) fprintf(f, "%d,", gp.ps->weaprecs[w]);
+        fputc('\n', f);
+        for (int l = 0; l < (int)ARRAY_SIZE(PlayerLabels); l++)
+        {
+            auto const &lab = PlayerLabels[l];
+            if ((lab.flags & LABEL_ISSTRING) || lab.lId < 0)
+                continue;
+            int const n = (lab.flags & LABEL_HASPARM2) ? lab.maxParm2 : 1;
+            fprintf(f, "p%d.%s=", p, lab.name);
+            for (int k = 0; k < n; k++)
+                fprintf(f, "%d,", VM_GetPlayer(p, l, k));
+            fputc('\n', f);
+        }
+    }
+    for (int v = 0; v < g_gameVarCount; v++)
+    {
+        auto const &gv = aGameVars[v];
+        if (gv.flags & GAMEVAR_PTR_MASK)
+            continue;
+        if (gv.flags & GAMEVAR_PERPLAYER)
+        {
+            fprintf(f, "var %s=", gv.szLabel);
+            for (int p = 0; p < MAXPLAYERS; p++) fprintf(f, "%ld,", (long)gv.pValues[p]);
+            fputc('\n', f);
+        }
+        else if (!(gv.flags & (GAMEVAR_PERACTOR | GAMEVAR_SYSTEM)))
+            fprintf(f, "var %s=%ld\n", gv.szLabel, (long)gv.lValue);
+    }
+    fflush(f);
+}

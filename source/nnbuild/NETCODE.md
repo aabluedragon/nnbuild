@@ -31,6 +31,10 @@ allocation order between machines is a **desync**.
   detector.
 
 **Determinism test hook:** `NETDUKE_SYNCDUMP=1` writes `syncdump.txt`.
+`NNB_LJDUMP=1` writes `ljdump-<pid>.txt`: every player field by its script
+name, `g_player[]` (weapon order, colour, team), the game variables, at a
+late-join spawn and every 8 ticks; host and joiner lines for a tick should be
+equal (`Net_DebugStateDump`, gamestructures.cpp).
 
 ---
 
@@ -83,6 +87,18 @@ Notable settings / fixes:
   `ic0` can only be a stale packet from a *previous* connection on this slot
   (same-slot rejoin) and would fast-forward our send cursor past packets the
   peer never got — a permanent reliable-stream deadlock.
+- **Acks only from `ocnt0` on.** A datagram's ack bitmap covers `ic0` to
+  `ic0+255`, and a sender's ring slot is `i & (FIFSIZ-1)`. A delayed or
+  reordered datagram brings an old `ic0`; its bits below `ocnt0` name messages
+  acked long ago, whose slots hold newer messages (`i + 512`) once more than
+  512 have been sent since. Clearing those marked an unsent message as
+  received: it was never sent again and the stream stopped for good. A late
+  join snapshot of over 512 pieces on a line that reorders packets did this
+  (the joiner timed out with "no data from host"). The bitmap is now applied
+  from `max(ic0, ocnt0)` only. Test: `NNB_SNAPCHUNK=300` (both ends) cuts the
+  snapshot into about 800 pieces; `tests/duke/rejoin.sh` with `DUKE_DELAY`,
+  `DUKE_LOSS`, `DUKE_JITTER`. `NNB_MMDEBUG=1` logs each slot's counters once a
+  second (`mmulti_logslotstate`).
 - **Reconnect-notify callback** (`mmulti_setcallbacks(bancheck, joinnotify,
   reconnectnotify)`): a fresh `0xaa` on a slot that is *already a live in-game
   player* means that client restarted. The callback drops the stale slot and
@@ -156,6 +172,37 @@ first weapon it picked up vanished on its machine and stayed on the others
 (`ifgotweaponce`): `Sync_Engine` and `Sync_Actors` at that tick. When a rule is
 read from a table or a global that is filled at level start, check that a
 loaded game fills it too.
+
+**What the other players chose.** Each player's name, options (colour, team,
+skin) and weapon order are in `g_player[]`, not in the player structs, so they
+are not in the snapshot either. A player sends them once, at its start, and the
+master passes them on to whoever is connected then; a later joiner never got
+them and kept zeros. The weapon order is game state: when a weapon runs dry,
+`P_CheckWeapon` picks the next one by `g_player[].wchoice` (and a pick-up does
+with `cl_weaponswitch` 4); a skin changes what a gibbed player leaves. A joiner
+that had zeros took the knee where everyone else took the next gun, and lost
+sync (`Sync_PlayerData`) the moment another player's weapon ran empty, often
+right after a pick-up. So the master now sends the joiner every other present
+player's name, options and weapon order (`Net_SendPlayerInfoTo`) just before
+the snapshot, on the same ordered stream. Test: `tests/duke/rejoin.sh` with
+`DUKE_KEEP=1`.
+
+**A slot used before.** A joiner takes a slot an earlier player of the match
+may have had; the player struct keeps that player's records, and the snapshot
+carries them faithfully, so every machine agrees, but the new player inherits
+them. `P_SpawnLateJoiner` clears what a level start clears: notably the list of
+weapons taken in weapon-stay mode (`weaprecs`), which kept the new player from
+picking up the earlier player's weapons, and once full, any weapon.
+
+**Host commands that change the world** (`spawn`, `monsters`:
+`Net_ScheduleHostEvent`) are sent to every peer with a tick a little ahead and
+fire at that tick everywhere (`Net_RunHostEvents`). Events due at one tick fire
+in the order the host scheduled them; the queue keeps that order. It used to be
+compacted by moving its last entry into a hole, so the order of same-tick events
+depended on what else was queued, and a peer (which still holds events the host
+has fired) applied two spawns in the other order: different sprite numbers, lost
+sync. The host also refuses an event when 128 are waiting, rather than sending
+one it could not queue; a peer queues up to 1024.
 
 ---
 
