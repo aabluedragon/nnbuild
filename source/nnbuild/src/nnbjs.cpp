@@ -82,6 +82,7 @@ extern "C" {
 #include "editorproject.h"
 #include "sjson.h"
 #include "baselayer.h"
+#include "osd.h"
 
 // ---- Duke game hooks (implemented at the bottom, kept together for porting) ----
 namespace nnbjs_game {
@@ -103,7 +104,6 @@ namespace nnbjs_game {
     int menuSelection(void);
     void setMenuSelection(int selection);
     void spriteXYZ(int spriteNum, int *x, int *y, int *z, int *ok);
-    void runCommand(const char *cmd);                         // execute an OSD console/cvar command
     // Generic CON struct access (kind = NNBJS_ACTOR/PLAYER/... from nnbjs.h).
     int  conGet(int kind, int index, const char *member, int parm2, int *ok);
     void conSet(int kind, int index, const char *member, int value, int parm2);
@@ -156,6 +156,24 @@ static int   s_gameStartedPending = 0;
 static int   s_gameSessionActive = 0;
 static int   s_fatalScriptError = 0;
 static int   s_genericMode = 0;
+
+// ---- Game services (nnbjs.h). Duke's table lives in nnbjs_duke.cpp; another
+// game installs its own with NNBJS_SetServices. In generic mode without a
+// table the multiplayer/console API is unavailable rather than reading Duke.
+extern const nnbjs_services_t g_nnbjsDukeServices;
+static const nnbjs_services_t *s_services = nullptr;
+struct nnbjs_server_command_t { int player; uint32_t connection; std::string text; };
+static std::deque<nnbjs_server_command_t> s_serverCommandQueue;
+static const nnbjs_services_t *nnbjs_services(void)
+{
+    if (s_services) return s_services;
+    return s_genericMode ? nullptr : &g_nnbjsDukeServices;
+}
+static bool nnbjs_is_server(void)
+{
+    auto const *sv = nnbjs_services();
+    return sv && sv->isServer && sv->isServer();
+}
 struct nnbjs_fs_callback_t { JSValue callback, value; int error, existsStyle; };
 static std::vector<nnbjs_fs_callback_t> s_fsCallbacks;
 
@@ -166,7 +184,9 @@ static void nnbjs_log(const char *message)
 {
     if (s_genericMode)
     {
-        initprintf("[js] %s\n", message ? message : "");
+        // (initprintf only reaches the start-up window, which is closed by
+        // the time a script runs.)
+        LOG_F(INFO, "[js] %s", message ? message : "");
     }
     else nnbjs_game::log(message);
 }
@@ -1372,8 +1392,11 @@ static JSValue js_nnb_A_InsertSprite(JSContext *ctx, JSValueConst, int argc, JSV
 static JSValue js_nnb_sendMessage(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
     if (argc < 1) return JS_UNDEFINED;
+    auto const *sv = nnbjs_services();
+    if (!sv || !sv->sendChat)
+        return JS_ThrowReferenceError(ctx, "nnb.sendMessage is not supported by the active game");
     const char *s = JS_ToCString(ctx, argv[0]);
-    if (s) { nnbjs_game::sendChat(s); JS_FreeCString(ctx, s); }
+    if (s) { sv->sendChat(s); JS_FreeCString(ctx, s); }
     return JS_UNDEFINED;
 }
 
@@ -1396,7 +1419,7 @@ static JSValue js_nnb_registerCommand(JSContext *ctx, JSValueConst, int argc, JS
 {
     if (argc < 2 || !JS_IsFunction(ctx, argv[1]))
         return JS_ThrowTypeError(ctx, "nnb.registerCommand(name, handler)");
-    if (!nnbjs_game::isServer())
+    if (!nnbjs_is_server())
         return JS_ThrowTypeError(ctx, "Player commands must be registered on the server");
 
     char const *text = JS_ToCString(ctx, argv[0]);
@@ -1412,6 +1435,33 @@ static JSValue js_nnb_registerCommand(JSContext *ctx, JSValueConst, int argc, JS
     return JS_UNDEFINED;
 }
 
+// Which connection a player is on, so that an answer never goes to somebody
+// who took the slot since. A game may number connections itself
+// (services->playerConnection, Duke does); otherwise the runtime counts each
+// slot's arrivals from the player list it sees every frame.
+enum { NNBJS_MAX_SLOTS = 64 };
+static uint32_t s_slotGeneration[NNBJS_MAX_SLOTS];
+static bool s_slotPresent[NNBJS_MAX_SLOTS];
+static std::string s_slotName[NNBJS_MAX_SLOTS];
+static bool s_slotsObserved = false;
+
+static uint32_t nnbjs_player_connection(int player)
+{
+    auto const *sv = nnbjs_services();
+    if (!sv) return 0;
+    if (sv->playerConnection) return sv->playerConnection(player);
+    if ((unsigned)player >= NNBJS_MAX_SLOTS) return 0;
+    return s_slotPresent[player] ? s_slotGeneration[player] + 1 : 0;
+}
+
+static void nnbjs_send_private(int player, uint32_t connection, const char *text)
+{
+    auto const *sv = nnbjs_services();
+    if (!sv || !sv->sendPrivate || !text) return;
+    if (!connection || nnbjs_player_connection(player) != connection) return;
+    sv->sendPrivate(player, connection, text);
+}
+
 static JSValue js_server_reply(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv,
                                int, JSValueConst *data)
 {
@@ -1424,7 +1474,7 @@ static JSValue js_server_reply(JSContext *ctx, JSValueConst, int argc, JSValueCo
     char const *text = JS_ToCString(ctx, argv[0]);
     if (!text)
         return JS_EXCEPTION;
-    nnbjs_game::sendPrivate(player, connection, text);
+    nnbjs_send_private(player, connection, text);
     JS_FreeCString(ctx, text);
     return JS_UNDEFINED;
 }
@@ -1456,14 +1506,29 @@ static JSValue js_nnb_setGamevar(JSContext *ctx, JSValueConst, int argc, JSValue
     return JS_UNDEFINED;
 }
 
+// Console commands a script asks for run later, from the game loop
+// (NNBJS_DispatchCommands): a command such as a level change must not run in
+// the middle of a script callback.
+static std::deque<std::string> s_scriptCommands;
+static bool nnbjs_run_command(const char *cmd)
+{
+    auto const *sv = nnbjs_services();
+    if (!sv || !cmd) return false;
+    if (sv->runCommand) { sv->runCommand(cmd); return true; }
+    while (*cmd == '/' || *cmd == ' ') cmd++;   // tolerate a leading console-style '/'
+    if (*cmd) s_scriptCommands.emplace_back(cmd);
+    return true;
+}
+
 // cvar.run("map E1L3") — execute any OSD console command / cvar assignment.
 static JSValue js_cvar_run(JSContext *ctx, JSValueConst, int argc, JSValueConst *argv)
 {
     if (argc < 1) return JS_ThrowTypeError(ctx, "cvar.run(command)");
     const char *cmd = JS_ToCString(ctx, argv[0]);
     if (!cmd) return JS_EXCEPTION;
-    nnbjs_game::runCommand(cmd);
+    bool const ok = nnbjs_run_command(cmd);
     JS_FreeCString(ctx, cmd);
+    if (!ok) return JS_ThrowReferenceError(ctx, "Console commands are not supported by the active game");
     return JS_UNDEFINED;
 }
 
@@ -1473,7 +1538,7 @@ static JSValue js_cvar_set(JSContext *ctx, JSValueConst, int argc, JSValueConst 
     if (argc < 2) return JS_ThrowTypeError(ctx, "cvar.set(name, value)");
     const char *name = JS_ToCString(ctx, argv[0]);
     const char *val  = JS_ToCString(ctx, argv[1]);
-    if (name && val) { char buf[512]; snprintf(buf, sizeof(buf), "%s %s", name, val); nnbjs_game::runCommand(buf); }
+    if (name && val) { char buf[512]; snprintf(buf, sizeof(buf), "%s %s", name, val); nnbjs_run_command(buf); }
     if (name) JS_FreeCString(ctx, name);
     if (val)  JS_FreeCString(ctx, val);
     return JS_UNDEFINED;
@@ -1570,33 +1635,45 @@ static void nnbjs_set_string(JSContext *ctx, JSValueConst object, const char *na
 // script can keep it without holding a pointer into mutable game structures.
 static JSValue js_nnb_session(JSContext *ctx, JSValueConst, int, JSValueConst *)
 {
+    auto const *sv = nnbjs_services();
+    if (!sv)
+        return JS_ThrowReferenceError(ctx, "nnb.session is not supported by the active game");
+    auto num = [](int (*f)(void), int fallback) { return f ? f() : fallback; };
+    auto str = [](const char *(*f)(void)) -> const char * { return f ? f() : nullptr; };
     JSValue session = JS_NewObject(ctx);
-    int const host = nnbjs_game::hostPlayer();
-    JS_SetPropertyStr(ctx, session, "started", JS_NewBool(ctx, nnbjs_game::gameStarted()));
-    JS_SetPropertyStr(ctx, session, "skill", JS_NewInt32(ctx, nnbjs_game::skill()));
-    JS_SetPropertyStr(ctx, session, "episode", JS_NewInt32(ctx, nnbjs_game::episode()));
-    JS_SetPropertyStr(ctx, session, "level", JS_NewInt32(ctx, nnbjs_game::level()));
-    JS_SetPropertyStr(ctx, session, "localPlayer", JS_NewInt32(ctx, nnbjs_game::localPlayer()));
+    int const host = num(sv->hostPlayer, -1);
+    int const local = num(sv->localPlayer, -1);
+    nnbjs_set_string(ctx, session, "game", sv->game);
+    JS_SetPropertyStr(ctx, session, "started", JS_NewBool(ctx, num(sv->gameStarted, 0)));
+    JS_SetPropertyStr(ctx, session, "skill", JS_NewInt32(ctx, num(sv->skill, 0)));
+    JS_SetPropertyStr(ctx, session, "episode", JS_NewInt32(ctx, num(sv->episode, 0)));
+    JS_SetPropertyStr(ctx, session, "level", JS_NewInt32(ctx, num(sv->level, 0)));
+    JS_SetPropertyStr(ctx, session, "localPlayer", JS_NewInt32(ctx, local));
     JS_SetPropertyStr(ctx, session, "hostPlayer", host >= 0 ? JS_NewInt32(ctx, host) : JS_UNDEFINED);
-    nnbjs_set_string(ctx, session, "hostName", host >= 0 ? nnbjs_game::playerName(host) : nullptr);
-    nnbjs_set_string(ctx, session, "episodeName", nnbjs_game::episodeName());
-    nnbjs_set_string(ctx, session, "levelName", nnbjs_game::levelName());
-    nnbjs_set_string(ctx, session, "userMap", nnbjs_game::userMap());
-    nnbjs_set_string(ctx, session, "serverAddress", nnbjs_game::connectedServer());
+    JS_SetPropertyStr(ctx, session, "isServer", JS_NewBool(ctx, nnbjs_is_server()));
+    nnbjs_set_string(ctx, session, "hostName", host >= 0 && sv->playerName ? sv->playerName(host) : nullptr);
+    nnbjs_set_string(ctx, session, "episodeName", str(sv->episodeName));
+    nnbjs_set_string(ctx, session, "levelName", str(sv->levelName));
+    nnbjs_set_string(ctx, session, "mapFile", str(sv->mapFile));
+    nnbjs_set_string(ctx, session, "userMap", str(sv->userMap));
+    nnbjs_set_string(ctx, session, "serverAddress", str(sv->serverAddress));
     JSValue players = JS_NewArray(ctx);
-    int const count = nnbjs_game::playerCount();
-    for (int ordinal = 0; ordinal < count; ++ordinal)
+    int const count = num(sv->playerCount, 0);
+    uint32_t out = 0;
+    for (int ordinal = 0; ordinal < count && sv->playerAt; ++ordinal)
     {
-        int const index = nnbjs_game::playerAt(ordinal);
+        int const index = sv->playerAt(ordinal);
         if (index < 0) continue;
         JSValue player = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, player, "index", JS_NewInt32(ctx, index));
-        JS_SetPropertyStr(ctx, player, "sprite", JS_NewInt32(ctx, nnbjs_game::playerSpriteAt(index)));
-        JS_SetPropertyStr(ctx, player, "isLocal", JS_NewBool(ctx, index == nnbjs_game::localPlayer()));
+        if (sv->playerSprite)
+            JS_SetPropertyStr(ctx, player, "sprite", JS_NewInt32(ctx, sv->playerSprite(index)));
+        JS_SetPropertyStr(ctx, player, "isLocal", JS_NewBool(ctx, index == local));
         JS_SetPropertyStr(ctx, player, "isHost", JS_NewBool(ctx, index == host));
-        const char *name = nnbjs_game::playerName(index);
+        JS_SetPropertyStr(ctx, player, "connected", JS_NewBool(ctx, 1));
+        const char *name = sv->playerName ? sv->playerName(index) : nullptr;
         JS_SetPropertyStr(ctx, player, "name", JS_NewString(ctx, name ? name : ""));
-        JS_SetPropertyUint32(ctx, players, ordinal, player);
+        JS_SetPropertyUint32(ctx, players, out++, player);
     }
     JS_SetPropertyStr(ctx, session, "players", players);
     return session;
@@ -1774,15 +1851,17 @@ static void nnbjs_define_vb(JSContext *ctx, JSValue target)
         for (auto name : names) JS_SetPropertyStr(ctx, target, name, JS_GetPropertyStr(ctx, s_componentExports, name));
     }
 
-    // SW currently shares the JS host/debugger, but not Duke's game-state
-    // bindings.  Convert accidental Duke calls into a normal JS exception,
-    // which produces the in-game, copyable error dialog instead of a crash.
+    // The other games share the JS host/debugger and the services they
+    // register (session, sendMessage, run, registerCommand: see nnbjs.h), but
+    // not Duke's game-state bindings.  Convert accidental Duke calls into a
+    // normal JS exception, which produces the in-game, copyable error dialog
+    // instead of a crash.
     if (s_genericMode)
     {
         static const char *unsupported[] = {
-            "drawText", "clearText", "spawn", "A_Spawn", "A_InsertSprite", "sendMessage",
-            "getGamevar", "setGamevar", "player", "session", "setMenuText", "setMenuBackground",
-            "currentMenu", "openMenu", "setMenuRoute", "menuSelection", "setMenuSelection", "run",
+            "drawText", "clearText", "spawn", "A_Spawn", "A_InsertSprite",
+            "getGamevar", "setGamevar", "player", "setMenuText", "setMenuBackground",
+            "currentMenu", "openMenu", "setMenuRoute", "menuSelection", "setMenuSelection",
             "define", "sound", "shoot", "addAmmo", "addWeapon", "getActor", "setActor", "getPlayer",
             "setPlayer", "getInput", "setInput", "getSector", "setSector", "getWall", "setWall",
             "getProjectile", "setProjectile", "getActiveProjectile", "setActiveProjectile", "getTileData",
@@ -2145,6 +2224,8 @@ void NNBJS_SetExecutablePath(const char *path)
 }
 
 void NNBJS_SetGenericMode(int enabled) { s_genericMode = enabled != 0; }
+void NNBJS_SetServices(const nnbjs_services_t *services) { s_services = services; }
+const nnbjs_services_t *NNBJS_Services(void) { return nnbjs_services(); }
 
 void NNBJS_SetScriptPath(const char *path)
 {
@@ -2339,8 +2420,11 @@ int NNBJS_GenerateProject(const char *requestedName, int typescript)
         "declare type MenuEvent = { menu: number; previousMenu?: number };\n"
         "declare type ConEvent = { sprite: number; player: number; dist: number };\n"
         "declare type Player = { sprite: number; x: number; y: number; z: number };\n"
-        "declare type SessionPlayer = { index: number; name: string; sprite: number; isLocal: boolean; isHost: boolean };\n"
-        "declare type GameSession = { started: boolean; skill: number; episode: number; level: number; episodeName?: string; levelName?: string; userMap?: string; localPlayer: number; hostPlayer?: number; hostName?: string; serverAddress?: string; players: SessionPlayer[]; };\n"
+        "/** sprite is Duke-only; connected is always true for a listed player. */\n"
+        "declare type SessionPlayer = { index: number; name: string; sprite?: number; isLocal: boolean; isHost: boolean; connected: boolean };\n"
+        "/** game: 'duke' | 'sw' | 'blood' | 'rr' | 'exhumed'. episode/level are 1-based (Shadow Warrior and Powerslave: episode 1, level = the level number). */\n"
+        "declare type GameSession = { game: string; started: boolean; skill: number; episode: number; level: number; episodeName?: string; levelName?: string; mapFile?: string; userMap?: string; localPlayer: number; hostPlayer?: number; hostName?: string; isServer: boolean; serverAddress?: string; players: SessionPlayer[]; };\n"
+        "declare type PlayerEvent = { player: number; name: string };\n"
         "declare type ConValue = number | undefined;\n"
         "declare interface NNBConsole { log(...args: unknown[]): void; error(...args: unknown[]): void; warn(...args: unknown[]): void; info(...args: unknown[]): void; }\n"
         "declare interface NNBHeaders { get(name: string): string | null; }\n"
@@ -2371,11 +2455,11 @@ int NNBJS_GenerateProject(const char *requestedName, int typescript)
         "  | 'WEAPKEY7' | 'WEAPKEY8' | 'WEAPKEY9' | 'WEAPKEY10' | 'WORLD';\n"
         "declare type ConEventName = ConEventShortName | `EVENT_${ConEventShortName}`;\n"
         "declare type NNBLifecycleEventName = 'start' | 'shutdown' | 'frame' | 'playerDied' | 'gameStarted' | 'levelChanged' | 'levelFinished' | 'leftGame' | 'beforeQuit';\n"
-        "declare type NNBEventName = NNBLifecycleEventName | 'menuOpened' | 'menuClosed' | 'menuChanged' | 'escapeMenuOpened' | 'actorSpawned' | 'actorDestroyed' | 'chatMessage' | ConEventName;\n"
+        "declare type NNBEventName = NNBLifecycleEventName | 'menuOpened' | 'menuClosed' | 'menuChanged' | 'escapeMenuOpened' | 'actorSpawned' | 'actorDestroyed' | 'chatMessage' | 'playerJoined' | 'playerLeft' | ConEventName;\n"
         "declare type NNBEventMap = {\n"
         "  start: void; shutdown: void; frame: void; playerDied: void; gameStarted: void; levelChanged: void; levelFinished: void; leftGame: void; beforeQuit: void;\n"
         "  menuOpened: MenuEvent; menuClosed: MenuEvent; menuChanged: MenuEvent; escapeMenuOpened: MenuEvent;\n"
-        "  actorSpawned: ActorEvent; actorDestroyed: ActorEvent; chatMessage: ChatEvent;\n"
+        "  actorSpawned: ActorEvent; actorDestroyed: ActorEvent; chatMessage: ChatEvent; playerJoined: PlayerEvent; playerLeft: PlayerEvent;\n"
         "} & { [K in ConEventName]: ConEvent };\n"
         "declare interface NNB {\n"
         "  on<K extends NNBEventName>(name: K, handler: (event: NNBEventMap[K]) => void): void;\n"
@@ -2422,7 +2506,7 @@ int NNBJS_GenerateProject(const char *requestedName, int typescript)
         "declare interface FS { unlink(path: string, callback?: (error: Error | null) => void): void; rename(oldPath: string, newPath: string, callback?: (error: Error | null) => void): void; unlinkSync(path: string): void; renameSync(oldPath: string, newPath: string): void; }\n"
         "declare type CommandRequest = { player: number; command: string; args: string; reply(text: string): void };\n"
         "declare interface NNB { registerCommand(name: string, handler: (request: CommandRequest) => string | void): void; }\n"
-        "declare module 'nnb' { export type { CommandRequest }; export const registerCommand: NNB['registerCommand']; }\n"
+        "declare module 'nnb' { export type { CommandRequest, PlayerEvent }; export const registerCommand: NNB['registerCommand']; }\n"
         "declare function setTimeout(callback: (...args: any[]) => void, delay?: number, ...args: any[]): number;\n"
         "declare function setInterval(callback: (...args: any[]) => void, delay?: number, ...args: any[]): number;\n"
         "declare function clearTimeout(id?: number): void;\n"
@@ -2765,6 +2849,101 @@ void NNBJS_Shutdown(void)
     JS_FreeContext(s_ctx); JS_FreeRuntime(s_rt);
     s_ctx = nullptr; s_rt = nullptr; s_enabled = 0; s_scriptsLoaded = 0; s_startPending = 0; s_frameEventListened = 0; s_gameStartedPending = 0; s_gameSessionActive = 0;
     s_menuTextOverrides.clear(); s_menuRoutes.clear(); s_observedMenuOpen = -1; s_observedMenuId = -1;
+    s_serverCommandQueue.clear(); s_slotsObserved = false;
+}
+
+// ---- Player commands that reached the host, and who comes and goes --------
+
+int NNBJS_IsServerCommandText(const char *text)
+{
+    if (!text || text[0] != '!') return 0;
+    size_t const length = strcspn(text, " \t");
+    return !commandName(std::string(text, length).c_str()).empty();
+}
+
+int NNBJS_QueueServerCommand(int player, const char *text)
+{
+    if (!s_ctx || !nnbjs_is_server() || !NNBJS_IsServerCommandText(text))
+        return 0;
+    size_t const length = strlen(text);
+    uint32_t const connection = nnbjs_player_connection(player);
+    if (length > 120 || !connection || s_serverCommandQueue.size() >= 64)
+        return 1;   // a command, but not one to run: drop it rather than show it
+    s_serverCommandQueue.push_back({player, connection, std::string(text, length)});
+    return 1;
+}
+
+static void nnbjs_run_queued_server_commands(void)
+{
+    if (!s_scriptsLoaded || s_serverCommandQueue.empty()) return;
+    auto commands = std::move(s_serverCommandQueue);
+    s_serverCommandQueue.clear();
+    for (auto const &command : commands)
+    {
+        if (nnbjs_player_connection(command.player) != command.connection)
+            continue;   // the player left meanwhile
+        if (!NNBJS_RunServerCommand(command.player, command.connection, command.text.c_str()))
+            nnbjs_send_private(command.player, command.connection, "Unknown server command.");
+    }
+}
+
+static void nnbjs_fire_player(const char *event, int player, const char *name)
+{
+    if (!s_ctx || !s_scriptsLoaded) return;
+    JSValue o = JS_NewObject(s_ctx);
+    JS_SetPropertyStr(s_ctx, o, "player", JS_NewInt32(s_ctx, player));
+    JS_SetPropertyStr(s_ctx, o, "name", JS_NewString(s_ctx, name ? name : ""));
+    JSValueConst args[1] = { o };
+    nnbjs_fire(event, 1, args);
+    JS_FreeValue(s_ctx, o);
+}
+
+// Looks at the player list once a frame: counts each slot's arrivals (the
+// connection number when the game has none) and fires playerJoined and
+// playerLeft. The players present when the scripts start are not announced.
+static void nnbjs_observe_players(void)
+{
+    auto const *sv = nnbjs_services();
+    if (!sv || !sv->playerCount || !sv->playerAt) return;
+    bool present[NNBJS_MAX_SLOTS] = {};
+    int const count = sv->playerCount();
+    for (int i = 0; i < count; ++i)
+    {
+        int const slot = sv->playerAt(i);
+        if ((unsigned)slot < NNBJS_MAX_SLOTS) present[slot] = true;
+    }
+    bool const announce = s_slotsObserved && s_scriptsLoaded;
+    for (int slot = 0; slot < NNBJS_MAX_SLOTS; ++slot)
+    {
+        if (present[slot] == s_slotPresent[slot])
+        {
+            if (present[slot] && sv->playerName)
+            {
+                const char *name = sv->playerName(slot);
+                if (name) s_slotName[slot] = name;
+            }
+            continue;
+        }
+        s_slotPresent[slot] = present[slot];
+        if (present[slot])
+        {
+            ++s_slotGeneration[slot];
+            const char *name = sv->playerName ? sv->playerName(slot) : nullptr;
+            s_slotName[slot] = name ? name : "";
+            if (announce) nnbjs_fire_player("playerJoined", slot, s_slotName[slot].c_str());
+        }
+        else if (announce)
+            nnbjs_fire_player("playerLeft", slot, s_slotName[slot].c_str());
+    }
+    if (s_scriptsLoaded) s_slotsObserved = true;
+}
+
+void NNBJS_DispatchCommands(void)
+{
+    auto commands = std::move(s_scriptCommands);
+    s_scriptCommands.clear();
+    for (auto const &command : commands)
+        OSD_Dispatch(command.c_str());
 }
 
 void NNBJS_RunFrame(int activeLevel)
@@ -2808,6 +2987,8 @@ void NNBJS_RunFrame(int activeLevel)
     if (!activeLevel || s_devtoolsPaused)
         s_lastComponentFrame = {};
     if (s_devtoolsPaused) return;
+    nnbjs_observe_players();
+    nnbjs_run_queued_server_commands();
     if (activeLevel && !s_components.empty())
     {
         auto const now = Clock::now();
@@ -2901,7 +3082,7 @@ void NNBJS_FireChat(const char *event, int playerNum, const char *text)
 
 int NNBJS_RunServerCommand(int player, uint32_t connection, const char *text)
 {
-    if (!s_ctx || !nnbjs_game::isServer())
+    if (!s_ctx || !nnbjs_is_server())
         return 0;
 
     auto const length = strcspn(text, " \t");

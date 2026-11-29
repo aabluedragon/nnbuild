@@ -1608,14 +1608,17 @@ char Net_MapSync(void)
         updatecrc(crc, (spr->hitag) & 255);
     }
 
-    for (int j=numwalls;j>=0;j--)
+    // NNBuild: the level's walls and sectors only. (This read one entry past
+    // the end of each array too: what an earlier map or a joiner's saved game
+    // left there, which differs between machines that agree on the level.)
+    for (int j=numwalls-1;j>=0;j--)
     {
         wal = &wall[j];
         updatecrc(crc, (wal->x) & 255);
         updatecrc(crc, (wal->y) & 255);
     }
 
-    for (int j=numsectors;j>=0;j--)
+    for (int j=numsectors-1;j>=0;j--)
     {
         sect = &sector[j];
         updatecrc(crc, (sect->floorz) & 255);
@@ -3504,6 +3507,20 @@ void Net_ParseClientPacket(ENetEvent *event)
             Net_ReceiveChallenge(pbuf, packbufleng, event);
             break;
 
+        case PACKET_SERVER_COMMAND:  // NNBuild: server scripts; the sender is the connection's player
+        {
+            intptr_t const slot = (intptr_t)event->peer->data;
+            if (slot > 0 && slot < MAXPLAYERS && g_netPlayerPeer[slot] == event->peer && packbufleng >= 2)
+            {
+                char text[NET_SCRIPT_TEXT_MAX + 1];
+                int32_t const length = min<int32_t>(packbufleng - 1, NET_SCRIPT_TEXT_MAX);
+                Bmemcpy(text, pbuf + 1, length);
+                text[length] = 0;
+                RR_ScriptPacket(slot, 1, text);
+            }
+            break;
+        }
+
         default:
             Net_ParsePacketCommon(pbuf, packbufleng, 0);
             break;
@@ -3592,6 +3609,17 @@ void Net_ParseServerPacket(ENetEvent *event)
 
     case PACKET_LATEJOIN_GO:
         Net_ReceiveLateJoinGo(event->packet->data, event->packet->dataLength, 1);
+        break;
+
+    case PACKET_SERVER_MESSAGE:  // NNBuild: server scripts
+        if (packbufleng >= 2)
+        {
+            char text[NET_SCRIPT_TEXT_MAX + 1];
+            int32_t const length = min<int32_t>(packbufleng - 1, NET_SCRIPT_TEXT_MAX);
+            Bmemcpy(text, pbuf + 1, length);
+            text[length] = 0;
+            RR_ScriptPacket(0, 0, text);
+        }
         break;
 
     //case PACKET_PLAYER_SPAWN:
@@ -4054,7 +4082,12 @@ void Net_SendMessage(void)
             recbuf[j] = 0;
             Bstrcat(tempbuf+2,recbuf);
 
-            if (g_chatPlayer >= ud.multimode)
+            if (g_chatPlayer >= ud.multimode && RR_ScriptChatCommand(typebuf))
+            {
+                // NNBuild: "!help" and the like go to the host's script only
+                G_AddUserQuote(recbuf);
+            }
+            else if (g_chatPlayer >= ud.multimode)
             {
                 tempbuf[1] = 255;
                 tempbuf[j+2] = myconnectindex;
@@ -4161,6 +4194,55 @@ void Net_SendMessage(void)
             g_player[myconnectindex].ps->gm &= ~(MODE_TYPE|MODE_SENDTOWHOM);
         else pub = NUMPAGES;
     }
+}
+
+// NNBuild: server scripts (scripting.cpp). Chat only: shown, never simulated.
+// The packet ends with the sender's number, as the other packets of this
+// channel; the receiver takes the sender from the connection instead.
+void Net_SendServerText(int32_t dest, int32_t command, const char *text)
+{
+    uint8_t packet[1 + NET_SCRIPT_TEXT_MAX + 2];
+    int32_t const length = min<int32_t>(Bstrlen(text), NET_SCRIPT_TEXT_MAX);
+    packet[0] = command ? PACKET_SERVER_COMMAND : PACKET_SERVER_MESSAGE;
+    Bmemcpy(packet + 1, text, length);
+    packet[1 + length] = 0;
+    packet[2 + length] = myconnectindex;
+    ENetPacket *const enetPacket = enet_packet_create(packet, length + 3, ENET_PACKET_FLAG_RELIABLE);
+    if (command)
+    {
+        if (g_netClient && g_netClientPeer)
+            enet_peer_send(g_netClientPeer, CHAN_GAMESTATE, enetPacket);
+        else
+            enet_packet_destroy(enetPacket);
+    }
+    else if (g_netServer && (unsigned)dest < MAXPLAYERS && g_netPlayerPeer[dest])
+        enet_peer_send(g_netPlayerPeer[dest], CHAN_GAMESTATE, enetPacket);
+    else
+        enet_packet_destroy(enetPacket);
+}
+
+// NNBuild: the console's "changelevel" in a network game. As the end of a
+// passed map vote: the host sends the new game to every player, then starts
+// it itself; all enter the level together.
+void Net_ServerChangeLevel(int32_t volume, int32_t level)
+{
+    if (!g_netServer)
+        return;
+    // A level the data has no map for (the demo of 1997 names levels it
+    // lacks) would send every player back to the menu. (The demo loads maps
+    // from its GRP only, as engineLoadBoard is told in G_EnterLevel.)
+    char const *const filename = g_mapInfo[volume * MAXLEVELS + level].filename;
+    if (!filename || !testkopen(filename, VOLUMEONE))
+    {
+        OSD_Printf("changelevel: E%dL%d has no map here (%s)\n", volume + 1, level + 1, filename ? filename : "none");
+        return;
+    }
+    ud.m_volume_number = volume;
+    ud.m_level_number = level;
+    LOG_F(INFO, "changelevel: the host starts E%dL%d for every player", volume + 1, level + 1);
+    Net_FillNewGame(&pendingnewgame, 1);
+    Net_SendNewGame(1, NULL);
+    Net_StartNewGame();
 }
 
 void Net_ReceiveMessage(uint8_t *pbuf, int32_t packbufleng)

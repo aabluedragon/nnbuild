@@ -26,9 +26,26 @@
 static char *script;
 
 /* One key, down for `seconds`, then up. */
+static void shift_key(int down)
+{
+    /* A game that reads the keyboard itself (Blood's chat) looks at the
+       shift key's own state, not at the modifier of the key event. */
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    ev.key.state = down ? SDL_PRESSED : SDL_RELEASED;
+    ev.key.keysym.scancode = SDL_SCANCODE_LSHIFT;
+    ev.key.keysym.sym = SDLK_LSHIFT;
+    ev.key.keysym.mod = down ? KMOD_LSHIFT : KMOD_NONE;
+    SDL_PushEvent(&ev);
+    usleep(40000);
+}
+
 static void hold_key(SDL_Scancode sc, SDL_Keycode sym, int shift, const char *text, double seconds)
 {
     SDL_Event ev;
+    if (shift)
+        shift_key(1);
     memset(&ev, 0, sizeof(ev));
     ev.type = SDL_KEYDOWN;
     ev.key.state = SDL_PRESSED;
@@ -49,6 +66,10 @@ static void hold_key(SDL_Scancode sc, SDL_Keycode sym, int shift, const char *te
     ev.type = SDL_KEYUP;
     ev.key.state = SDL_RELEASED;
     SDL_PushEvent(&ev);
+    if (shift) {
+        usleep(40000);
+        shift_key(0);
+    }
     usleep(130000);
 }
 

@@ -93,6 +93,11 @@ static int osdcmd_changelevel(osdcmdptr_t parm)
 
     if (numplayers > 1)
     {
+        // NNBuild: the host changes the level for every player.
+        if (g_netServer)
+            Net_ServerChangeLevel(volume, level);
+        else
+            OSD_Printf("changelevel: only the host changes the level\n");
         /*
         if (g_netServer)
             Net_NewGame(volume,level);

@@ -2,9 +2,10 @@
 
 Blood has its own runtime inside NNBuild. It plays the game and has
 multiplayer with lobby options on the command line. A host can let players
-join a match that is already running. The map editor, script mods and the
-host console commands belong to the Duke Nukem 3D runtime and are not
-available here.
+join a match that is already running. The map editor and the host console
+commands belong to the Duke Nukem 3D runtime and are not available here. Script mods run with the part of the script interface that
+does not depend on Duke Nukem 3D, including
+[server scripts](../modding/server-scripts.md#in-the-other-games).
 
 | | |
 | --- | --- |

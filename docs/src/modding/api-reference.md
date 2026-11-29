@@ -256,18 +256,21 @@ The returned object is a copy. It does not change later. Call `session()` again 
 
 | Field | Type | Meaning |
 | --- | --- | --- |
+| `game` | string | `duke`, `sw`, `blood`, `rr` or `exhumed`. |
 | `started` | boolean | `true` while a level is being played. |
 | `skill` | number | Skill level, starting at `1`. |
 | `episode` | number | Episode number, starting at `1`. |
 | `level` | number | Level number inside the episode, starting at `1`. |
 | `episodeName` | string or `undefined` | Name of the episode. |
 | `levelName` | string or `undefined` | Name of the level. |
+| `mapFile` | string or `undefined` | File of the current map (not in Duke Nukem 3D and Exhumed). |
 | `userMap` | string or `undefined` | File name of the user map, when one is loaded. |
 | `localPlayer` | number | Index of the player on this computer, or `-1`. |
 | `hostPlayer` | number or `undefined` | Index of the hosting player. |
 | `hostName` | string or `undefined` | Name of the hosting player. |
+| `isServer` | boolean | `true` when this computer hosts a master/slave match: `registerCommand` works. |
 | `serverAddress` | string or `undefined` | On a client that joined through an address: that address. `undefined` on the host. |
-| `players` | array | One entry per player slot. |
+| `players` | array | One entry per player in the match. |
 
 Each entry of `players`:
 
@@ -275,16 +278,20 @@ Each entry of `players`:
 | --- | --- | --- |
 | `index` | number | Player index. Use it with `getPlayer`, `addAmmo` and similar functions. |
 | `name` | string | Player name. |
-| `sprite` | number | The player's sprite index, or `-1`. |
+| `sprite` | number | The player's sprite index, or `-1`. Duke Nukem 3D only. |
 | `isLocal` | boolean | `true` for the player on this computer. |
 | `isHost` | boolean | `true` for the hosting player. |
+| `connected` | boolean | Always `true`: the list holds the players who are in the match. |
+
+In Shadow Warrior and Exhumed `episode` is always 1 and `level` is the
+level number. In Exhumed `index` is the player's network slot.
 
 ## Chat and server commands
 
 | Function | Returns | Description |
 | --- | --- | --- |
-| `sendMessage(text)` | `undefined` | **Duke.** Sends a chat message. |
-| `registerCommand(name, handler)` | `undefined` | **Duke, server only.** Registers a `!name` chat command. |
+| `sendMessage(text)` | `undefined` | Sends a chat message. All games. |
+| `registerCommand(name, handler)` | `undefined` | **Server only.** Registers a `!name` chat command. All games. |
 
 ### `sendMessage`
 

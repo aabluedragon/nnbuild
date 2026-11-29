@@ -17,7 +17,6 @@
 #include <deque>
 #include <string>
 
-static std::deque<std::string> scriptCommands;
 
 #if SDL_MAJOR_VERSION >= 2 && defined(USE_OPENGL)
 # include "imgui.h"
@@ -214,15 +213,30 @@ int menuOpen(void) { return (ud.gm & MODE_MENU) != 0; }
 int menuSelection(void) { return probey; }
 void setMenuSelection(int selection) { probey = selection; }
 
-void runCommand(const char *cmd)
-{
-    if (!cmd) return;
-    while (*cmd == '/' || *cmd == ' ') cmd++;   // tolerate a leading console-style '/'
-    if (*cmd)
-        scriptCommands.emplace_back(cmd);
-}
-
 } // namespace nnbjs_game
+
+// Duke's table of game services (nnbjs.h). Console commands use the runtime's
+// own queue (runCommand NULL), which Duke's loop runs with NNBJS_DispatchCommands.
+static int nnbjs_duke_isServer(void) { return nnbjs_game::isServer(); }
+extern const nnbjs_services_t g_nnbjsDukeServices = {
+    "duke",
+    nnbjs_duke_isServer,
+    nnbjs_game::sendChat,
+    nnbjs_game::sendPrivate,
+    Net_PlayerConnection,
+    nullptr,
+    nnbjs_game::gameStarted,
+    nnbjs_game::skill, nnbjs_game::episode, nnbjs_game::level,
+    nnbjs_game::episodeName, nnbjs_game::levelName,
+    nullptr,
+    nnbjs_game::userMap,
+    nnbjs_game::connectedServer,
+    nnbjs_game::localPlayer, nnbjs_game::hostPlayer,
+    nnbjs_game::playerCount,
+    nnbjs_game::playerAt,
+    nnbjs_game::playerName,
+    nnbjs_game::playerSpriteAt,
+};
 
 extern "C" int NNBJS_MenuBackground(void) { return s_nnbjsMenuBackground; }
 
@@ -364,13 +378,6 @@ void spriteXYZ(int spriteNum, int *x, int *y, int *z, int *ok)
 
 } // namespace nnbjs_game
 
-extern "C" void NNBJS_DispatchCommands(void)
-{
-    auto commands = std::move(scriptCommands);
-    scriptCommands.clear();
-    for (auto const &command : commands)
-        OSD_Dispatch(command.c_str());
-}
 
 #if SDL_MAJOR_VERSION >= 2 && defined(USE_OPENGL)
 static SDL_Window *s_devtoolsWindow = nullptr;

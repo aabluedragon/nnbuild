@@ -146,6 +146,10 @@ enum DukePacket_t
     PACKET_LATEJOIN_WAIT,   // to the joining player: a match is running, wait for its state
     PACKET_LATEJOIN_STATE,  // to the joining player: the state of the match, a saved game
     PACKET_LATEJOIN_GO,     // to everyone: the player enters the match now
+
+    // NNBuild: server scripts (--js; scripting.cpp). Never passed on by the host.
+    PACKET_SERVER_COMMAND,  // player -> host: a "!command" for the host's script
+    PACKET_SERVER_MESSAGE,  // host -> player: a line of the host's script, shown as "Server: ..."
 };
 
 enum netdisconnect_t
@@ -252,6 +256,13 @@ void    Net_GetInput(void);
 void    Net_GetPackets(void);
 #ifndef NETCODE_DISABLE
 void    Net_SendPacket(int32_t dest, uint8_t* pbuf, int32_t packbufleng);
+// NNBuild: server scripts (scripting.cpp).
+#define NET_SCRIPT_TEXT_MAX 200
+void    Net_SendServerText(int32_t dest, int32_t command, const char *text);  // a "!command" to the host, or the host's answer
+void    Net_ServerChangeLevel(int32_t volume, int32_t level);                 // host: every player starts this level
+void    RR_ScriptPacket(int32_t from, int32_t command, const char *text);     // scripting.cpp: one of those arrived
+int     RR_ScriptChatCommand(const char *text);                               // scripting.cpp: a typed line for the script?
+void    RR_ScriptInit(void);
 void    Net_HandleServerPackets(void);
 void    Net_HandleClientPackets(void);
 void    Net_ParseClientPacket(ENetEvent *event);

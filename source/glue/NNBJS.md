@@ -85,16 +85,21 @@ on('EVENT_SPAWN', event => {
 Lifecycle events include `start`, `shutdown`, `frame`, `gameStarted`,
 `levelChanged`, `levelFinished`, `leftGame`, and `beforeQuit`. Menu events are
 `menuOpened`, `menuClosed`, `menuChanged`, and `escapeMenuOpened`.
+`playerJoined` and `playerLeft` (`{ player, name }`) fire in every game when
+the player list changes.
 
 The Duke runtime exports `drawText`, actor/player/sector/wall accessors,
 `define`, `spawn`/`A_Spawn`/`A_InsertSprite`, gamevars, menu controls, sound,
 weapon helpers, components/prefabs, and session information. The generated
 declarations list their exact names and parameters.
 
-Shadow Warrior currently hosts the safe cross-game subset: module imports,
-`on`, `off`, `log`, `breakpoint`, standard modules, `fetch`, and VS Code
-debugging. Duke-only game-state APIs deliberately throw a JavaScript exception
-in Shadow Warrior rather than dereferencing Duke state. An uncaught script
+Shadow Warrior, Blood, Redneck Rampage and Exhumed host the cross-game
+subset: module imports, `on`, `off`, `log`, `breakpoint`, standard modules,
+`fetch`, VS Code debugging, and the server-script API that each game backs
+with its own services: `session()`, `sendMessage`, `run`/`cvar.run`,
+`registerCommand` with its `reply`, `chatMessage`, `playerJoined` and
+`playerLeft`. Duke-only game-state APIs deliberately throw a JavaScript
+exception there rather than dereferencing Duke state. An uncaught script
 error is logged, displayed in a selectable/copyable in-game dialog, and closes
 the game rather than continuing with a broken mod.
 
@@ -197,7 +202,46 @@ native game-selector GUI, while `--menu`/`-m` forces it.
 
 The lifecycle/API seam is in `source/glue/nnbjs.h` and
 `source/nnbuild/src/nnbjs.cpp`. Duke game-state bindings are implemented in
-`source/nnbuild/src/nnbjs_duke.cpp`. When adding an API, implement the real
+`source/nnbuild/src/nnbjs_duke.cpp`.
+
+### Game services
+
+The multiplayer and console part of the API reaches the game only through a
+table of function pointers, `nnbjs_services_t` (`nnbjs.h`): `isServer`,
+`sendChat`, `sendPrivate`, optional `playerConnection` and `runCommand`, the
+match (`gameStarted`, `skill`, `episode`, `level`, names, map file) and the
+players (`localPlayer`, `hostPlayer`, `playerCount`, `playerAt`,
+`playerName`, optional `playerSprite`). Duke's table is
+`g_nnbjsDukeServices` in `nnbjs_duke.cpp`. Another game fills one and calls,
+before `NNBJS_Init`:
+
+```c
+NNBJS_SetGenericMode(1);
+NNBJS_SetServices(&s_myGameServices);
+NNBJS_Init();
+```
+
+and from its loop `NNBJS_RunFrame(activeLevel)` and then
+`NNBJS_DispatchCommands()` (which runs the console commands scripts asked for
+through `OSD_Dispatch`). The runtime does the rest of a server's work:
+
+- `NNBJS_QueueServerCommand(player, text)` takes a player's `!command` that
+  reached the host; it runs on the next frame if the player is still on the
+  same connection, and an unknown command gets `Unknown server command.`.
+  `NNBJS_IsServerCommandText` tells the sending side to route a chat line to
+  the host instead of to everybody.
+- Without `playerConnection`, the runtime numbers each slot's arrivals itself
+  from the player list it reads every frame, and fires `playerJoined` and
+  `playerLeft` from the same comparison.
+
+The games' tables: `source/sw/src/scripting.cpp`,
+`source/blood/src/scripting.cpp`, `source/rr/src/scripting.cpp`, and the end of
+`source/exhumed/src/nnbnet.cpp`. Each sends `!commands` to the host and the
+answers back in packets of its own netcode; none of it is simulated. A level
+change from a script is the game's console `changelevel`, which every game
+carries out on all machines at once (Exhumed at a tick the host names).
+`tests/scripts/run.sh <game>` runs build247's server script against a
+headless host of each game. When adding an API, implement the real
 binding, export it from `nnb`, and update the generated `nnb.d.ts`; do not ship a
 stub. Add an explicit safe implementation or a deliberate throwing boundary
 for every other supported game.

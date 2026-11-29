@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "fx_man.h"
 #include "exhumed.h"
 #include "config.h"
+#include "nnbnet.h"
 #include "osdcmds.h"
 #include "ramses.h"
 #include "kexinv.h"
@@ -138,6 +139,11 @@ static int osdcmd_changelevel(osdcmdptr_t parm)
         OSD_Printf("changelevel: invalid level number\n");
         return OSDCMD_SHOWHELP;
     }
+
+    // NNBuild: in a network game the host changes the level for every player,
+    // at one tick (nnbnet.cpp).
+    if (ExNet_ChangeLevel(nLevel))
+        return OSDCMD_OK;
 
     levelnew = nLevel;
     levelnum = nLevel;

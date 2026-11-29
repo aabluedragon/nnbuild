@@ -2,8 +2,10 @@
 
 Redneck Rampage has its own runtime inside NNBuild. It plays Redneck Rampage,
 Redneck Rampage: Rides Again and the free demo of 1997, and has multiplayer
-with lobby options on the command line. The map editor, script mods and the host console commands of
-the Duke Nukem 3D runtime are not available here.
+with lobby options on the command line. The map editor and the host console commands of
+the Duke Nukem 3D runtime are not available here. Script mods run with the part of the script interface that
+does not depend on Duke Nukem 3D, including
+[server scripts](../modding/server-scripts.md#in-the-other-games).
 
 | | |
 | --- | --- |

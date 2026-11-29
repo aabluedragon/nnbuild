@@ -1233,7 +1233,7 @@ blood_game_objs := \
     misc.cpp network.cpp osdcmd.cpp player.cpp qav.cpp qheap.cpp replace.cpp \
     resource.cpp screen.cpp sectorfx.cpp seq.cpp sfx.cpp sound.cpp tile.cpp \
     trig.cpp triggers.cpp view.cpp warp.cpp weapon.cpp weather.cpp \
-    nnb_compat.cpp \
+    nnb_compat.cpp scripting.cpp \
 
 components += blood
 dukemerge_objs := $(addprefix $(nnbuild_obj)/,$(addsuffix .$o,$(basename $(nnbuild_game_objs))))
@@ -1265,7 +1265,7 @@ rr_game_objs := \
     global.cpp grpscan.cpp input.cpp menus.cpp namesdyn.cpp net.cpp osdcmds.cpp \
     osdfuncs.cpp player.cpp playmve.cpp premap.cpp rrdh.cpp rts.cpp savegame.cpp \
     sbar.cpp screens.cpp screentext.cpp sector.cpp sounds.cpp soundsdyn.cpp \
-    n64/reality_stubs.cpp \
+    n64/reality_stubs.cpp scripting.cpp \
 
 components += rr
 dukemerge_objs := $(addprefix $(nnbuild_obj)/,$(addsuffix .$o,$(basename $(nnbuild_game_objs))))

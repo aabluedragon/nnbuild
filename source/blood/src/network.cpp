@@ -116,6 +116,8 @@ enum {
     kNetPktJoinFreeze = 243,    // host -> players: stop at this tick
     kNetPktJoinGo     = 244,    // host -> players: add this player (or nobody) and go on
     kNetPktJoinState  = 245,    // host -> joining player: the state, one large packet
+    kNetPktServerCommand = 246, // player -> host: a "!command" for the host's script (scripting.cpp)
+    kNetPktServerMessage = 247, // host -> player: a line of the host's script, shown as "Server: ..."
 };
 
 // Why the host turned a connection away (the number that comes with the disconnect).
@@ -761,6 +763,16 @@ void netGetPackets(void)
         case 255:
             keystatus[1] = 1;
             break;
+        case kNetPktServerCommand: // NNBuild: server scripts (scripting.cpp)
+        case kNetPktServerMessage:
+        {
+            char zText[kScriptTextMax + 1];
+            int const nLength = ClipRange(nSize - 2, 0, kScriptTextMax);
+            memcpy(zText, pPacket, nLength);
+            zText[nLength] = 0;
+            bloodScriptPacket(nPlayer, packet[0] == kNetPktServerCommand, zText);
+            break;
+        }
         case kNetPktJoinReady:  // NNBuild: a player who connected while the match runs has loaded the game
         {
             if (gNetMode != NETWORK_SERVER || nPlayer <= 0 || nPlayer >= kMaxPlayers || s_joinState[nPlayer] != kNetJoinConnected
@@ -966,6 +978,22 @@ void netBroadcastMessage(int nPlayer, const char *pzMessage, const char bTeamMes
             }
         }
     }
+}
+
+// NNBuild: server scripts (scripting.cpp). A "!command" goes to the host
+// only; the host's answers go to one player (or all), shown as "Server: ...".
+// Only shown, never simulated. Own buffers: netSendPacket may run netUpdate.
+void netSendServerText(int nDest, bool bCommand, const char *pzText)
+{
+    if (gNetMode == NETWORK_NONE || !pzText)
+        return;
+    char buffer[2 + kScriptTextMax + 1];
+    char *pPacket = buffer;
+    int const nSize = ClipHigh((int)strlen(pzText), kScriptTextMax);
+    PutPacketByte(pPacket, bCommand ? kNetPktServerCommand : kNetPktServerMessage);
+    PutPacketBuffer(pPacket, pzText, nSize);
+    PutPacketByte(pPacket, 0);
+    netSendPacket(nDest, buffer, pPacket-buffer);
 }
 
 void netBroadcastNotifySpectating(int nPlayer)

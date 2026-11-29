@@ -4,7 +4,12 @@ A server script is a normal script mod that runs on the computer hosting a multi
 
 On a server a script can do things that make no sense elsewhere: answer `!commands` that players type into chat, make announcements, and change maps on a schedule.
 
-Everything on this page needs the **Duke runtime**.
+Server scripts work in every game: Duke Nukem 3D and the games of its
+runtime, Shadow Warrior, Blood, Redneck Rampage and Exhumed (Powerslave).
+In the games other than Duke Nukem 3D a script has the parts of the API this
+page uses (chat commands, `sendMessage`, `session()`, `run`, timers, the
+built-in modules), not Duke's game-state functions. See
+[In the other games](#in-the-other-games) for what differs per game.
 
 ## Starting a server with a script
 
@@ -83,6 +88,24 @@ try {
 
 If the first `registerCommand` succeeds, the computer is the server. The complete example below uses this to decide whether to start its timers.
 
+## Who joins and leaves
+
+`session().players` lists the players who are in the match now. The
+events `playerJoined` and `playerLeft` (`{ player, name }`) fire on the
+server when a player comes into the match or leaves it. The players who are
+already there when the script starts are not announced.
+
+```ts
+import { on, sendMessage } from 'nnb';
+
+on('playerJoined', ({ name }) => {
+  setTimeout(() => sendMessage(`Welcome, ${name}! Type !help for the commands.`), 4000);
+});
+```
+
+A dedicated server is one of the players: its entry has `isHost: true`.
+Leave it out when you count the people who play.
+
 ## Messages to players
 
 `sendMessage(text)` on the host sends `text` to every player. It is shown as `Server: <text>`.
@@ -128,6 +151,36 @@ run('spawn 1680 2');      // spawn tile 1680 next to player 2
 - The command runs a moment later, after your code has returned.
 - The script cannot read the command's output. It goes to the server log.
 - See [Server administration](../multiplayer/server-admin.md) and [Console commands](../reference/console-commands.md) for the commands.
+
+## In the other games
+
+The chat commands, their answers, `sendMessage`, `session()`, `run`, the
+`playerJoined` and `playerLeft` events and everything that does not depend on
+the game (timers, `fs`, `fetch`, `dgram`, `net`) work the same in every game.
+A `!command` goes to the host only, and the answer reaches only the player
+who asked, shown as `Server: <text>`, also for players in a web browser. The
+Duke Nukem 3D functions that read or change the game world (`getPlayer`,
+`spawn`, `drawText`, gamevars and so on) stop the script with an error in
+the other games.
+
+How each game is hosted and how a script changes the level there:
+
+| Game | A headless server | Change the level with `run(...)` | Notes |
+| --- | --- | --- | --- |
+| Duke Nukem 3D | `--headless --startnow --js server.ts -net /p23513 /n0:8` | `changelevel <episode> <level>`, `changelevel <level>` with shareware data, `map E1L3`, `nextmap` | everything on this page |
+| Shadow Warrior | `--game sw --headless --startnow -autonet <rules> --js server.ts -net /p23513 /n0:8` | `changelevel <level>`: level 1 to 28, 1 to 4 in the shareware episode, without an episode | the shareware episode allows 4 players: `/n0:4`. `session().episode` is always 1 and `level` is the level number. |
+| Blood | `--game blood --headless --startnow -server 8 -port 23513 -pname spectator -mp_spectating --js server.ts` | `changelevel <episode> <level>` | at most 8 players |
+| Redneck Rampage | `--game rr --headless --latejoin -port 23513 --volume 1 --level 1 --js server.ts` | `changelevel <episode> <level>`, `changelevel <level>` with the demo | the demo of 1997 holds only its first map, so it has no level to change to |
+| Exhumed (Powerslave) | `--game exhumed --headless --startnow --nplayers 2 --latejoin --js server.ts -net /p23513 /n0:8` | `changelevel <level>`, without an episode | the match and the script start once `--nplayers` players are there, so those first players are not greeted |
+
+In every game the level change runs on the host and reaches all players: the
+host tells every computer, and all of them start the level at the same moment
+(Shadow Warrior and Blood as when the host starts a game from its menu,
+Redneck Rampage as when a map vote has passed, Exhumed at a tick the host
+names). Only the host may use `changelevel` in a network game.
+
+A script can tell the games apart with `session().game`: `duke`, `sw`,
+`blood`, `rr` or `exhumed`.
 
 ## Keeping the game in sync
 
