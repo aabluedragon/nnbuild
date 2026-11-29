@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "network.h"
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
 #include "netshared_enet.h"  // shared enet-transport glue (NAT punch)
+#include "nnbscore.h"        // NNBuild: scoreboard ping
 #include "blood.h"
 #include "endgame.h"
 #include "levels.h"
@@ -134,6 +135,7 @@ enum {
     kNetPktJoinState  = 245,    // host -> joining player: the state, one large packet
     kNetPktServerCommand = 246, // player -> host: a "!command" for the host's script (scripting.cpp)
     kNetPktServerMessage = 247, // host -> player: a line of the host's script, shown as "Server: ..."
+    kNetPktScorePing  = 248,    // host -> players: the players' pings, for the player list (not game state)
 };
 
 // Why the host turned a connection away (the number that comes with the disconnect).
@@ -534,12 +536,50 @@ static void netServerDropJoiner(int nPlayer, int nReason);
 static void netServerDropJoiner(int, int) { }
 #endif
 
+// NNBuild: the players' pings for the player list (glue/nnbscore.h). Enet
+// measures the round trip to each player; once a second the host passes the
+// times on, with whether it plays. Nothing here touches the game's state.
+static nnb_ping_t s_scorePing;
+
+int netScorePing(int nPlayer)
+{
+    if ((unsigned)nPlayer >= NNB_SCORE_MAXSLOTS || !s_scorePing.known)
+        return -1;
+    return s_scorePing.ms[nPlayer];
+}
+
+bool netScoreHostHeadless(void)
+{
+    if (gNetMode == NETWORK_SERVER)
+        return g_forceHeadless != 0;
+    return (s_scorePing.hostFlags & NNB_PING_HOSTHEADLESS) != 0;
+}
+
+static void netScorePingPulse(void)
+{
+#ifndef NETCODE_DISABLE
+    if (gNetMode != NETWORK_SERVER || numplayers < 2)
+        return;
+    for (int p = 0; p < kMaxPlayers && p < NNB_SCORE_MAXSLOTS; p++)
+        s_scorePing.ms[p] = (p != myconnectindex && gNetPlayerPeer[p]) ? (uint16_t)(gNetPlayerPeer[p]->roundTripTime > 9999 ? 9999 : gNetPlayerPeer[p]->roundTripTime) : 0;
+    uint8_t buf[16 + 2 * NNB_SCORE_MAXSLOTS];
+    int const nLen = NNB_PingMakeProbe(&s_scorePing, kNetPktScorePing, kMaxPlayers, g_forceHeadless, buf);
+    if (nLen <= 0)
+        return;
+    s_scorePing.known = 1;
+    for (int p = connecthead; p >= 0; p = connectpoint2[p])
+        if (p != myconnectindex)
+            netSendPacket(p, (char *)buf, nLen);
+#endif
+}
+
 void netGetPackets(void)
 {
     short nPlayer;
     short nSize;
     char buffer[128];
     ChatPipe_Poll();
+    netScorePingPulse();
     while ((nSize = netGetPacket(&nPlayer, packet)) > 0)
     {
         if (nPlayer < 0 || nPlayer >= kMaxPlayers) // NNBuild: the sender's number indexes the player arrays below
@@ -828,6 +868,13 @@ void netGetPackets(void)
                 s_goPlayer = (unsigned char)GetPacketByte(pPacket);
                 GetPacketBuffer(pPacket, &s_goProfile, sizeof(PROFILE));
                 s_goProfile.name[MAXPLAYERNAME-1] = 0;
+            }
+            break;
+        case kNetPktScorePing:  // NNBuild: the players' pings, for the player list
+            if (nPlayer == connecthead && gNetMode == NETWORK_CLIENT)
+            {
+                uint8_t reply[8];   // enet measures the round trip itself: no answer is sent
+                NNB_PingReceive(&s_scorePing, (const uint8_t *)packet, nSize, nPlayer, 0, reply);
             }
             break;
         case NNB_FILE_HEADER:   // NNBuild mid-game file transfer (host -> joiner)

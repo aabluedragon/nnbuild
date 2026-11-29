@@ -69,6 +69,11 @@ void ExNet_ChatSendText(const char *text);   // send a line (HUD prompt or the "
 void ExNet_ScriptInit(void);                       // the game services, then the script runtime
 int  ExNet_ScriptChatCommand(const char *text);    // a typed line for the host's script? sends it
 void ExNet_ScriptPacket(int from, int command, const char *text);
+// ---- player list (Show_Scoreboard; HUD only, never simulated) ---------------
+enum { EXNET_SCORE_NONE = 0, EXNET_SCORE_PLAYING, EXNET_SCORE_HOST, EXNET_SCORE_LEFT };
+int  ExNet_ScorePlayerState(int player);   // EXNET_SCORE_*: whether, and how, to list a game player
+int  ExNet_ScorePing(int player);          // milliseconds, as the host measured; -1 if not known
+int  ExNet_ScoreHostHeadless(void);        // the host has no window and does not play
 
 // ---- masterserver / lobby --------------------------------------------------
 void ExNet_HostAdvertise(void);                // host heartbeat + NAT punch service

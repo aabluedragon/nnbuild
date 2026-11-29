@@ -93,6 +93,7 @@ enum
     gamefunc_Alt_Weapon_Mode,
     gamefunc_Quick_Save,
     gamefunc_Quick_Load,
+    gamefunc_Show_Scoreboard,
     NUMGAMEFUNCTIONS,
 };
 #endif

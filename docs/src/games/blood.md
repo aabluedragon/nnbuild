@@ -211,6 +211,16 @@ A player who receives a file with `--netfile` gets it written into the folder
 the game runs from. Files of type `.grp`, `.zip`, `.pk3`, `.pk4` and `.rff`
 are loaded at once. A file the player already has is not sent again.
 
+### The player list
+
+Hold **Backslash** during a network game to see the players: name, frags,
+deaths and nemesis in Bloodbath and teams, with the two teams' scores under
+the list in teams; health and armor (body, fire and spirit) in co-op, with
+the kills and secrets under the list; and each player's ping. Deaths count
+the kills by players, as the game does. A `--headless` host is left out, and
+a player who only watches (`-mp_spectating`) is shown as `SPECTATOR`.
+**Show Scoreboard** in the controls menu sets another key. See [Playing online](../multiplayer/playing-online.md#the-player-list).
+
 ## In a web browser
 
 Blood also runs in a web browser, with the shareware version (1.11) or your own

@@ -88,6 +88,7 @@ const char gamefunctions[kMaxGameFunctions][kMaxGameFuncLen] =
     "AutoRun",
     "Map_Follow_Mode",
 	"Third_Person_View",
+	"Show_Scoreboard",
 };
 
 const char keydefaults[kMaxGameFunctions * 2][kMaxGameFuncLen] =
@@ -138,6 +139,7 @@ const char keydefaults[kMaxGameFunctions * 2][kMaxGameFuncLen] =
     "CapLck", "",
     "F", "",
 	"F7", "",
+	"Backslash", "",
 };
 
 const char oldkeydefaults[kMaxGameFunctions * 2][kMaxGameFuncLen] =
@@ -188,6 +190,7 @@ const char oldkeydefaults[kMaxGameFunctions * 2][kMaxGameFuncLen] =
     "CapLck", "",
     "F", "",
 	"F7", "",
+	"Backslash", "",
 };
 
 // Nightdive's default.cfg is intentionally a different layout from the DOS
@@ -224,6 +227,7 @@ const char kexkeydefaults[kMaxGameFunctions * 2][kMaxGameFuncLen] =
     "U", "", "I", "", // Mouse aiming / crosshair
     "", "", "", "",  // Weapon cycle (mouse wheel)
     "CapLck", "", "F", "", "F7", "",
+    "Backslash", "",    // Player list
 };
 
 static const char *mousedefaults[MAXMOUSEBUTTONS] =
@@ -300,6 +304,7 @@ int32_t MAXCACHE1DSIZE = (96*1024*1024);
 void SetupGameButtons()
 {
     CONTROL_DefineFlag(gamefunc_Move_Forward,           kFalse);
+    CONTROL_DefineFlag(gamefunc_Show_Scoreboard,        kFalse);
     CONTROL_DefineFlag(gamefunc_Move_Backward,          kFalse);
     CONTROL_DefineFlag(gamefunc_Turn_Left,              kFalse);
     CONTROL_DefineFlag(gamefunc_Turn_Right,             kFalse);

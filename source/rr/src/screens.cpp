@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "osdfuncs.h"
 #include "demo.h"
 #include "mdsprite.h"
+#include "nnbscore.h"   // NNBuild: scoreboard helpers
 
 #ifdef __ANDROID__
 #include "android.h"
@@ -173,43 +174,143 @@ void G_SetCrosshairColor(int32_t r, int32_t g, int32_t b)
     tileInvalidate(CROSSHAIR, -1, -1);
 }
 
-#define SCORESHEETOFFSET -20
+// NNBuild: the player list held on Show_Scoreboard (Backslash by default), as
+// in Duke (source/nnbuild/src/screens.cpp): number, name in the player's
+// colour, frags, deaths and nemesis in a dukematch, or health/armor, kills/
+// deaths and inventory in co-op, and ping. It only reads the game: drawing it
+// changes nothing that the players' computers keep in step.
+static void G_ScoreIcon(int32_t x, int32_t y, int32_t picnum, int32_t have)
+{
+    if ((unsigned)picnum >= MAXTILES || tilesiz[picnum].y <= 0)
+        return;
+    int32_t const z = divscale16(6, max<int32_t>(tilesiz[picnum].y, tilesiz[picnum].x * 6 / 7));
+    rotatesprite_(x << 16, y << 16, z, 0, picnum, have ? 0 : 4, 0, RS_AUTO | RS_TOPLEFT, have ? 0 : 128, 0, 0, 0, xdim - 1, ydim - 1);
+}
+
 static void G_ShowScores(void)
 {
-    int32_t t, i;
+    if (g_mostConcurrentPlayers < 2 || !(g_gametypeFlags[ud.coop] & (GAMETYPE_COOP | GAMETYPE_SCORESHEET)))
+        return;
 
-    if (g_mostConcurrentPlayers > 1 && (g_gametypeFlags[ud.coop]&GAMETYPE_SCORESHEET))
+    int const bCoop = (g_gametypeFlags[ud.coop] & GAMETYPE_COOP) != 0;
+    int const bHideHost = RR_ScoreHostHeadless();
+    int const nslots = min(g_mostConcurrentPlayers, MAXPLAYERS);
+
+    // The rows: players in the match, and players who have left (their name
+    // stays, so their last score shows). Places nobody has taken, and a host
+    // without a window, which does not play, are left out.
+    int rows[MAXPLAYERS], nrows = 0;
+    for (int i = 0; i < nslots; i++)
     {
-        gametext_center(SCORESHEETOFFSET+58+2, "Multiplayer Totals");
-        gametext_center(SCORESHEETOFFSET+58+10, g_mapInfo[G_LastMapInfoIndex()].name);
+        if (bHideHost && i == connecthead)
+            continue;
+        if (!g_player[i].ps || (!g_player[i].playerquitflag && g_player[i].user_name[0] == 0))
+            continue;
+        rows[nrows++] = i;
+    }
 
-        t = 0;
-        minitext(70, SCORESHEETOFFSET+80, "Name", 8, 2+8+16+ROTATESPRITE_MAX);
-        minitext(170, SCORESHEETOFFSET+80, "Frags", 8, 2+8+16+ROTATESPRITE_MAX);
-        minitext(200, SCORESHEETOFFSET+80, "Deaths", 8, 2+8+16+ROTATESPRITE_MAX);
-        minitext(235, SCORESHEETOFFSET+80, "Ping", 8, 2+8+16+ROTATESPRITE_MAX);
+    int yoff = 34;
+    if (nrows >= 14)
+        yoff -= 4;
 
-        for (i=g_mostConcurrentPlayers-1; i>=0; i--)
+    gametext_center(yoff + 12, g_mapInfo[G_LastMapInfoIndex()].name);
+
+    yoff += 26;
+    int const start_x = 63;
+    int const name_x = start_x + 12;
+    int const frags_hp_x = start_x + (bCoop ? 57 : 66);
+    int const deaths_kd_x = start_x + 98;
+    int const misc_x = start_x + (bCoop ? 128 : 134);
+    int const ping_x = start_x + 180;
+    int const flags = 2 + 8 + 16 + ROTATESPRITE_MAX;
+    int const score_start_y = yoff;
+
+    yoff += 10;
+
+    NNB_ScoreBackdrop(BETASCREEN, start_x - 6, score_start_y - 2, ping_x + 21, yoff + 7 * nrows);
+
+    minitext(start_x, score_start_y, "#", 8, flags);
+    minitext(name_x, score_start_y, "NAME", 8, flags);
+    minitext(frags_hp_x, score_start_y, bCoop ? "HP/ARMOR" : "FRAGS", 8, flags);
+    minitext(deaths_kd_x, score_start_y, bCoop ? "K/D" : "DEATHS", 8, flags);
+    minitext(misc_x, score_start_y, bCoop ? "INVENTORY" : "NEMESIS", 8, flags);
+    minitext(ping_x, score_start_y, "PING", 8, flags);
+
+    for (int r = 0; r < nrows; r++, yoff += 7)
+    {
+        int const i = rows[r];
+        DukePlayer_t *const p = g_player[i].ps;
+        int const present = g_player[i].playerquitflag;
+        // A death by another player counts in frags[i][i], one by itself, a
+        // monster or the level in fraggedself.
+        int const deaths = g_player[i].frags[i] + p->fraggedself;
+
+        Bsprintf(tempbuf, "%d", r + 1);
+        minitext(start_x, yoff, tempbuf, 0, flags);
+        minitext(name_x, yoff, g_player[i].user_name, p->palookup, flags);
+
+        if (bCoop)
         {
-            if (!g_player[i].playerquitflag)
-                continue;
+            if (present && (unsigned)p->i < MAXSPRITES)
+                Bsprintf(tempbuf, "%d/%d", TrackerCast(sprite[p->i].extra), p->inv_amount[GET_SHIELD]);
+            else
+                Bstrcpy(tempbuf, "N/A");
+            minitext(frags_hp_x, yoff, tempbuf, 2, flags);
 
-            minitext(70, SCORESHEETOFFSET+90+t, g_player[i].user_name, g_player[i].ps->palookup, 2+8+16+ROTATESPRITE_MAX);
+            Bsprintf(tempbuf, "%d/%d", p->actors_killed, deaths);
+            minitext(deaths_kd_x, yoff, tempbuf, 0, flags);
 
-            Bsprintf(tempbuf, "%-4d", g_player[i].ps->frag);
-            minitext(170, SCORESHEETOFFSET+90+t, tempbuf, 2, 2+8+16+ROTATESPRITE_MAX);
+            G_ScoreIcon(misc_x, yoff, FIRSTAID_ICON, p->inv_amount[GET_FIRSTAID] > 0);
+            G_ScoreIcon(misc_x + 7, yoff, STEROIDS_ICON, p->inv_amount[GET_STEROIDS] > 0);
+            G_ScoreIcon(misc_x + 14, yoff, HOLODUKE_ICON, p->inv_amount[GET_HOLODUKE] > 0);
+            G_ScoreIcon(misc_x + 21, yoff, JETPACK_ICON, p->inv_amount[GET_JETPACK] > 0);
+            // (Redneck Rampage has nothing in the place of the night vision goggles.)
+            G_ScoreIcon(misc_x + 28, yoff, AIRTANK_ICON, p->inv_amount[GET_SCUBA] > 0);
+            G_ScoreIcon(misc_x + 35, yoff, BOOT_ICON, p->inv_amount[GET_BOOTS] > 0);
+        }
+        else
+        {
+            int nemesis = -1, nemesis_kills = 0;
+            for (int k = 0; k < nslots; k++)
+            {
+                if (k == i)
+                    continue;
+                if (g_player[k].frags[i] > nemesis_kills)
+                {
+                    nemesis_kills = g_player[k].frags[i];
+                    nemesis = k;
+                }
+            }
 
-            Bsprintf(tempbuf, "%-4d", g_player[i].frags[i] + g_player[i].ps->fraggedself);
-            minitext(200, SCORESHEETOFFSET+90+t, tempbuf, 2, 2+8+16+ROTATESPRITE_MAX);
+            Bsprintf(tempbuf, "%-4d", p->frag - p->fraggedself);
+            minitext(frags_hp_x, yoff, tempbuf, 2, flags);
 
-            //Bsprintf(tempbuf, "%-4d", g_player[i].ping);
-            //minitext(235, SCORESHEETOFFSET+90+t, tempbuf, 2, 2+8+16+ROTATESPRITE_MAX);
+            Bsprintf(tempbuf, "%-4d", deaths);
+            minitext(deaths_kd_x, yoff, tempbuf, 2, flags);
 
-            t += 7;
+            if (p->fraggedself > nemesis_kills)
+                minitext(misc_x, yoff, "Themself!", 6, flags);
+            else if (nemesis >= 0 && g_player[nemesis].ps)
+                minitext(misc_x, yoff, g_player[nemesis].user_name, g_player[nemesis].ps->palookup, flags);
+            else
+                minitext(misc_x, yoff, "Nobody", 12, flags);
+        }
+
+        if (i == connecthead)
+            minitext(ping_x, yoff, "HOST", 8, flags);
+        else if (!present)
+            minitext(ping_x, yoff, "N/A", 2, flags);
+        else
+        {
+            int const ping = RR_ScorePing(i);
+            if (ping < 0)
+                Bstrcpy(tempbuf, "...");
+            else
+                Bsprintf(tempbuf, "%d", ping);
+            minitext(ping_x, yoff, tempbuf, 12, flags);
         }
     }
 }
-#undef SCORESHEETOFFSET
 
 ////////// TINT ACCUMULATOR //////////
 
@@ -1370,7 +1471,7 @@ void G_DisplayRest(int32_t smoothratio)
         gametext_center(70, "Press F1 to Accept, F2 to Decline");
     }
 
-    if (BUTTON(gamefunc_Show_DukeMatch_Scores))
+    if (BUTTON(gamefunc_Show_Scoreboard))
         G_ShowScores();
 
     if (g_Debug)

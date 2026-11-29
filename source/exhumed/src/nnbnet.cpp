@@ -46,6 +46,7 @@
 #include "netshared.h"   // NNBuild: shared masterserver client + file transfer
 #include "nnbjs.h"       // NNBuild: server scripts (--js)
 #include "config.h"      // KeyboardKeys, gamefunc_SendMessage
+#include "nnbscore.h"    // NNBuild: scoreboard ping
 
 #include <stdio.h>
 
@@ -83,6 +84,7 @@ enum
     EXNET_PT_LEVEL,         // host -> all: go to this level before the named tick (changelevel)
     EXNET_PT_SERVER_COMMAND, // player -> host: a "!command" for the host's script (chat only)
     EXNET_PT_SERVER_MESSAGE, // host -> player: a line of the host's script, "Server: ..."
+    EXNET_PT_SCORE_PING,    // player list ping probe/echo (glue/nnbscore.h); never touches the sim
 };
 
 // How far ahead of the simulated tick a machine publishes its own input.  This
@@ -174,6 +176,12 @@ static uint8_t     s_lateGoGone[kMaxPlayers];
 static int         s_lateGoSlot = -1;
 static int         s_lateGoRejoin;
 static int         s_lateGoReady;
+// A GO has been taken in and this machine has not acted on it yet. Every
+// packet behind the GO belongs to the rebased lockstep (ticks counted from 0
+// again), so none may be read before the rebase: an input for new tick 3
+// read while the old tick is 124 is thrown away as already run, and the
+// rebase would wipe it anyway, leaving every machine waiting for it.
+static int         s_lateGoHold;
 static char        s_lateName[11];
 static int         s_lateColor;
 static char       *s_lateSnapshot;
@@ -207,6 +215,12 @@ static char s_chatBuf[72];
 static int  s_chatLen;
 
 static int ExNet_OSDCmd_Say(osdcmdptr_t parm);   // defined with the rest of the chat code
+
+// ---- player list (Show_Scoreboard) -----------------------------------------
+// The host probes every player once a second and passes on the round trips it
+// measured, with whether it plays (glue/nnbscore.h). Indexed by transport slot.
+// Like chat, this never reaches the simulation.
+static nnb_ping_t s_scorePing;
 
 void ExNet_SetPunchTarget(const char *addr) { Bstrncpyz(s_punchTarget, addr, sizeof(s_punchTarget)); }
 void ExNet_SetMasterAddr(const char *addr)  { Bstrncpyz(s_masterAddr,  addr, sizeof(s_masterAddr)); }
@@ -620,6 +634,16 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             break;
         }
 
+        case EXNET_PT_SCORE_PING:
+        {
+            // Like chat, outside the tick stream: it only feeds the player list.
+            uint8_t reply[8];
+            int const rlen = NNB_PingReceive(&s_scorePing, pkt, len, from, ExNet_IsServer(), reply);
+            if (rlen > 0 && from == connecthead)
+                ExNet_SendDirect(connecthead, reply, rlen);
+            break;
+        }
+
         case EXNET_PT_FILE_HEADER: NNB_RecvFileHeader(&s_recv, pkt, "Exhumed"); break;
         case EXNET_PT_FILE_CHUNK:  NNB_RecvFileChunk(&s_recv, pkt, "Exhumed");  break;
         case EXNET_PT_FILES_DONE:  s_filesDone = 1; break;
@@ -727,6 +751,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
                 Bmemcpy(s_lateGoSlots, &pkt[15], sizeof(s_lateGoSlots));
                 Bmemcpy(s_lateGoGone, &pkt[15 + kMaxPlayers], sizeof(s_lateGoGone));
                 s_lateGoReady = 1;
+                s_lateGoHold = 1;
             }
             break;
 
@@ -739,7 +764,8 @@ static void ExNet_Pump(void)
 {
     int from, len;
 
-    while ((len = ExNet_Recv(&from, s_packbuf)) > 0)
+    // Stop at a GO (see s_lateGoHold); the rest is read after the rebase.
+    while (!s_lateGoHold && (len = ExNet_Recv(&from, s_packbuf)) > 0)
         ExNet_HandlePacket(from, s_packbuf, len);
 }
 
@@ -1121,6 +1147,7 @@ static void ExNet_RebaseLateJoin(void)
     s_lateFreezeTick = UINT32_MAX;
     Bmemset(s_lateFrozen, 0, sizeof(s_lateFrozen));
     s_lateGoReady = 0;
+    s_lateGoHold = 0;
     s_lateGoSlot = -1;
     s_lateGoRejoin = 0;
     s_latePendingRejoin = 0;
@@ -1736,9 +1763,60 @@ static void ExNet_CheckLatePromotion(void)
     if (player < 0 || !ExNet_FinishLatePromotion(player))
     {
         LOG_F(ERROR, "Exhumed net: rejected invalid late-join promotion");
+        s_lateGoReady = 0;
+        s_lateGoHold = 0;
         if (ExNet_IsServer())
             ExNet_AbortLateJoin("one peer rejected roster promotion");
     }
+}
+
+// Player list: the transport slot of a game player, or -1.
+static int ExNet_SlotForPlayer(int player)
+{
+    for (int slot = 0; slot < kMaxPlayers; slot++)
+        if (ExNet_SlotActive(slot) && s_slotToPlayer[slot] == player)
+            return slot;
+    return -1;
+}
+
+int ExNet_ScorePlayerState(int player)
+{
+    int const slot = ExNet_SlotForPlayer(player);
+    if (slot < 0)
+        return EXNET_SCORE_NONE;
+    if (slot == connecthead && ExNet_ScoreHostHeadless())
+        return EXNET_SCORE_NONE;    // a host without a window does not play
+    if (s_gone[slot] == 2)
+        return EXNET_SCORE_LEFT;
+    return slot == connecthead ? EXNET_SCORE_HOST : EXNET_SCORE_PLAYING;
+}
+
+int ExNet_ScorePing(int player)
+{
+    int const slot = ExNet_SlotForPlayer(player);
+    if (slot < 0 || slot >= NNB_SCORE_MAXSLOTS || !s_scorePing.known)
+        return -1;
+    return s_scorePing.ms[slot];
+}
+
+int ExNet_ScoreHostHeadless(void)
+{
+    if (ExNet_IsServer())
+        return g_forceHeadless != 0;
+    return (s_scorePing.hostFlags & NNB_PING_HOSTHEADLESS) != 0;
+}
+
+static void ExNet_ScorePingPulse(void)
+{
+    if (!ExNet_IsServer() || s_activePlayers < 2)
+        return;
+    uint8_t buf[16 + 2 * NNB_SCORE_MAXSLOTS];
+    int const len = NNB_PingMakeProbe(&s_scorePing, EXNET_PT_SCORE_PING, numplayers, g_forceHeadless, buf);
+    if (len <= 0)
+        return;
+    for (int p = 0; p < numplayers; p++)
+        if (p != myconnectindex && ExNet_SlotActive(p) && !s_gone[p])
+            ExNet_SendDirect(p, buf, len);
 }
 
 void ExNet_Update(void)
@@ -1747,6 +1825,7 @@ void ExNet_Update(void)
         return;
 
     ExNet_Pump();
+    ExNet_ScorePingPulse();
     ExNet_HostAdvertise();
     ExNet_CheckTimeouts();
     ExNet_PollStdin();
@@ -1834,6 +1913,12 @@ void ExNet_LoadTickInputs(void)
             {
                 s_gone[p] = 2;          // apply the removal exactly once, on every machine
                 LogoffPlayer(player);
+                // Host: a player who quit is still connected for a moment, and
+                // its slot would be taken for a rejoin by that old connection,
+                // which then goes away. Free the slot for a new one. (A player
+                // dropped for its silence has been let go already.)
+                if (ExNet_IsServer() && mmulti_slotconnected(p))
+                    mmulti_dropslot(p);
             }
             Bmemset(&sPlayerInput[player], 0, sizeof(sPlayerInput[player]));
             continue;
@@ -2030,7 +2115,11 @@ void ExNet_SendQuit(void)
 
     uint8_t pkt[5];
     pkt[0] = EXNET_PT_QUIT;
-    NNB_put32((char *)&pkt[1], s_netTick + EXNET_INPUT_DELAY);
+    // Gone from the first tick this machine has not published input for.
+    // (s_netTick + EXNET_INPUT_DELAY is that tick only right after an
+    // ExNet_Update; a tick run since then left a hole the others waited on
+    // for ever.)
+    NNB_put32((char *)&pkt[1], s_sendTick);
     ExNet_Broadcast(pkt, sizeof(pkt));
 
     // The reliable channel needs a moment to hand the message over before we

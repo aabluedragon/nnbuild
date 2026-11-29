@@ -191,6 +191,10 @@ void bloodScriptInit(void);                                              // game
 void netWaitForEveryone(char a1);
 void netBroadcastFrag(const char *pzString);
 void netGetPackets(void);
+// NNBuild: for the player list (Show_Scoreboard): each player's ping as the
+// host measures it (-1 if not known), and whether the host plays.
+int netScorePing(int nPlayer);
+bool netScoreHostHeadless(void);
 void netBroadcastTaunt(int nPlayer, int nTaunt);
 void netBroadcastTauntRandom(int nPlayer);
 void CalcGameChecksum(void);

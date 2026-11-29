@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "pragmas.h"
 #include "mmulti.h"
 #include "osd.h"
+#include "nnbscore.h"   // NNBuild: scoreboard helpers
 #include "common_game.h"
 
 #include "aihand.h"
@@ -2683,6 +2684,163 @@ void UpdateStatusBar(ClockTicks arg)
     else
     {
         viewDrawPlayerFrags();
+    }
+}
+
+// NNBuild: the player list held on Show_Scoreboard (Backslash by default), the
+// Blood form of Duke's G_ShowScores. It only reads the game: drawing it
+// changes nothing that the players' computers keep in step.
+static bool viewScoreInMatch(int nPlayer)
+{
+    for (int p = connecthead; p >= 0; p = connectpoint2[p])
+        if (p == nPlayer)
+            return true;
+    return false;
+}
+
+// A name in the list: at most 14 letters, in capitals as on the frag bar.
+static const char *viewScoreName(int nPlayer, char *pBuf)
+{
+    Bstrncpyz(pBuf, gProfile[nPlayer].name, 15);
+    Bstrupr(pBuf);
+    return pBuf;
+}
+
+void viewDrawScoreboard(void)
+{
+    if (gGameOptions.nGameType == kGameTypeSinglePlayer || gNetPlayers < 2 && numplayers < 2)
+        return;
+
+    int const kScoreFont = 4;   // the font of the frag bar, which takes the player colours
+    bool const bCoop = gGameOptions.nGameType == kGameTypeCoop;
+    bool const bHideHost = netScoreHostHeadless();
+
+    // The rows: players in the match, and players who have left (their name
+    // stays, so their last score shows). Places nobody has taken, and a host
+    // without a window, which does not play, are left out.
+    int nRows[kMaxPlayers], nCount = 0;
+    for (int i = 0; i < kMaxPlayers; i++)
+    {
+        if (bHideHost && i == connecthead)
+            continue;
+        if (!viewScoreInMatch(i) && gProfile[i].name[0] == 0)
+            continue;
+        nRows[nCount++] = i;
+    }
+
+    int const x0 = 28;            // #
+    int const xName = x0 + 12;
+    int const xA = x0 + 96;       // FRAGS / HEALTH
+    int const xB = x0 + 130;      // DEATHS / ARMOR
+    int const xC = x0 + 168;      // NEMESIS
+    int const xPing = x0 + (gGameOptions.nGameType == kGameTypeCoop ? 176 : 240);
+    int y = 52;
+    int const nRowH = 9;
+    bool const bTeams = gGameOptions.nGameType == kGameTypeTeams;
+
+    viewDrawText(1, levelGetTitle(), 160, y - 22, -128, 0, 1, 1);
+
+    NNB_ScoreBackdrop(2229, x0 - 6, y - 4, xPing + 28, y + 11 + nRowH * nCount + ((bCoop || bTeams) ? 11 : 1));
+
+    int const nHead = 5;   // pal of the headings
+    // (this font has no "#": the numbers have no heading)
+    viewDrawText(kScoreFont, "NAME", xName, y, -128, nHead, 0, 1);
+    viewDrawText(kScoreFont, bCoop ? "HEALTH" : "FRAGS", xA, y, -128, nHead, 0, 1);
+    viewDrawText(kScoreFont, bCoop ? "ARMOR" : "DEATHS", xB, y, -128, nHead, 0, 1);
+    if (!bCoop)
+        viewDrawText(kScoreFont, "NEMESIS", xC, y, -128, nHead, 0, 1);
+    viewDrawText(kScoreFont, "PING", xPing, y, -128, nHead, 0, 1);
+    y += 11;
+
+    char buffer[32];
+    for (int r = 0; r < nCount; r++, y += nRowH)
+    {
+        int const i = nRows[r];
+        PLAYER *pPlayer = &gPlayer[i];
+        bool const bPresent = viewScoreInMatch(i);
+
+        sprintf(buffer, "%d", r + 1);
+        viewDrawText(kScoreFont, buffer, x0, y, -128, 0, 0, 1);
+        viewDrawText(kScoreFont, viewScoreName(i, buffer), xName, y, -128, playerColorPalDefault(pPlayer->teamIdPal), 0, 1);
+
+        bool const bSpectator = (gGameOptions.uNetGameFlags & kNetGameFlagSpectatingAllow) && !strncmp(gProfile[i].name, "spectator", MAXPLAYERNAME);
+        if (bSpectator) // takes no part (-mp_spectating)
+        {
+            viewDrawText(kScoreFont, "SPECTATOR", xA, y, -128, 0, 0, 1);
+        }
+        else if (bCoop)
+        {
+            if (bPresent && pPlayer->pXSprite)
+            {
+                sprintf(buffer, "%d", pPlayer->pXSprite->health >> 4);
+                viewDrawText(kScoreFont, buffer, xA, y, -128, 0, 0, 1);
+                // body, fire and spirit armor
+                sprintf(buffer, "%d/%d/%d", pPlayer->armor[0] >> 4, pPlayer->armor[1] >> 4, pPlayer->armor[2] >> 4);
+                viewDrawText(kScoreFont, buffer, xB, y, -128, 0, 0, 1);
+            }
+            else
+            {
+                viewDrawText(kScoreFont, "N/A", xA, y, -128, 0, 0, 1);
+                viewDrawText(kScoreFont, "N/A", xB, y, -128, 0, 0, 1);
+            }
+        }
+        else
+        {
+            // Deaths: how often the other players have killed this one, and
+            // how often it killed itself. Nemesis: who killed it most.
+            int const nSelf = pPlayer->fragInfo[i] < 0 ? -pPlayer->fragInfo[i] : 0;
+            int nDeaths = nSelf, nNemesis = -1, nNemesisKills = 0;
+            for (int k = 0; k < kMaxPlayers; k++)
+            {
+                if (k == i)
+                    continue;
+                int const n = gPlayer[k].fragInfo[i];
+                if (n > 0)
+                    nDeaths += n;
+                if (n > nNemesisKills)
+                {
+                    nNemesisKills = n;
+                    nNemesis = k;
+                }
+            }
+
+            sprintf(buffer, "%d", pPlayer->fragCount);
+            viewDrawText(kScoreFont, buffer, xA, y, -128, 0, 0, 1);
+            sprintf(buffer, "%d", nDeaths);
+            viewDrawText(kScoreFont, buffer, xB, y, -128, 0, 0, 1);
+            if (nSelf > nNemesisKills)
+                viewDrawText(kScoreFont, "THEMSELF!", xC, y, -128, 0, 0, 1);
+            else if (nNemesis >= 0)
+                viewDrawText(kScoreFont, viewScoreName(nNemesis, buffer), xC, y, -128, playerColorPalDefault(gPlayer[nNemesis].teamIdPal), 0, 1);
+            else
+                viewDrawText(kScoreFont, "NOBODY", xC, y, -128, 0, 0, 1);
+        }
+
+        if (i == connecthead)
+            viewDrawText(kScoreFont, "HOST", xPing, y, -128, nHead, 0, 1);
+        else if (!bPresent)
+            viewDrawText(kScoreFont, "LEFT", xPing, y, -128, 0, 0, 1);
+        else
+        {
+            int const nPing = netScorePing(i);
+            if (nPing < 0)
+                strcpy(buffer, "...");
+            else
+                sprintf(buffer, "%d", nPing);
+            viewDrawText(kScoreFont, buffer, xPing, y, -128, 0, 0, 1);
+        }
+    }
+
+    if (bCoop)
+    {
+        sprintf(buffer, "KILLS %d/%d  SECRETS %d/%d", gKillMgr.at4, gKillMgr.at0,
+                gSecretMgr.nNormalSecretsFound, gSecretMgr.nAllSecrets);
+        viewDrawText(kScoreFont, buffer, x0, y + 2, -128, nHead, 0, 1);
+    }
+    else if (bTeams)
+    {
+        sprintf(buffer, "BLUE %d   RED %d", gPlayerScores[0], gPlayerScores[1]);
+        viewDrawText(kScoreFont, buffer, x0, y + 2, -128, nHead, 0, 1);
     }
 }
 
@@ -5416,6 +5574,8 @@ RORHACK:
 #endif
     viewDrawMapTitle();
     viewDrawAimedPlayerName();
+    if (BUTTON(gamefunc_Show_Scoreboard) && !gGameMenuMgr.m_bActive) // NNBuild: the player list
+        viewDrawScoreboard();
     viewPrintFPS();
     if (gPaused)
     {

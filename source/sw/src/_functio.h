@@ -90,6 +90,7 @@ const char *gamefunctions[] =
     "Alt_Weapon_Mode",
     "Quick_Save",
     "Quick_Load",
+    "Show_Scoreboard",
 };
 
 static const char *keydefaults[] =
@@ -148,6 +149,7 @@ static const char *keydefaults[] =
     "Alt_Weapon_Mode", "", "",
     "Quick_Save", "F6", "",
     "Quick_Load", "F9", "",
+    "Show_Scoreboard", "Backslash", "",
 };
 
 static const char *keydefaults_modern[] =
@@ -206,6 +208,7 @@ static const char *keydefaults_modern[] =
     "Alt_Weapon_Mode", "", "",
     "Quick_Save", "F6", "",
     "Quick_Load", "F9", "",
+    "Show_Scoreboard", "Backslash", "",
 };
 
 

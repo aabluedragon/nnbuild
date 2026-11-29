@@ -35,7 +35,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 extern "C" {
 #endif
 
-#define NUMGAMEFUNCTIONS 60
+#define NUMGAMEFUNCTIONS 61
 #define MAXGAMEFUNCLEN 32
 
 extern char gamefunctions[NUMGAMEFUNCTIONS][MAXGAMEFUNCLEN];
@@ -104,6 +104,7 @@ enum GameFunction_t
    gamefunc_Show_Console,
    gamefunc_Quick_Save,
    gamefunc_Quick_Load,
+   gamefunc_Show_Scoreboard,
    };
 #ifdef __cplusplus
 }

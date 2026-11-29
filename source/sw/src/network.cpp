@@ -35,6 +35,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "names2.h"
 #include "network.h"
 #include "netshared.h"   // NNBuild: shared masterserver-client + file-transfer glue
+#include "nnbscore.h"    // NNBuild: scoreboard ping
 #include "pal.h"
 #include "demo.h"
 #include "latejoin.h"
@@ -1862,6 +1863,41 @@ void Net_SendGameFiles(int slot)
     Net_SendUserMapName(slot);
 }
 
+// NNBuild: scoreboard ping (glue/nnbscore.h). The host probes every player
+// once a second and passes on the times it measured; nothing here touches the
+// game's state.
+static nnb_ping_t s_swPing;
+
+int SW_ScorePing(int pnum)
+{
+    if ((unsigned)pnum >= NNB_SCORE_MAXSLOTS || !s_swPing.known)
+        return -1;
+    return s_swPing.ms[pnum];
+}
+
+SWBOOL SW_ScoreHostHeadless(void)
+{
+    if (myconnectindex == connecthead)
+        return g_forceHeadless != 0;
+    return (s_swPing.hostFlags & NNB_PING_HOSTHEADLESS) != 0;
+}
+
+static void SW_ScorePingPulse(void)
+{
+    if (myconnectindex != connecthead || numplayers < 2)
+        return;
+    uint8_t buf[16 + 2 * NNB_SCORE_MAXSLOTS];
+    int const len = NNB_PingMakeProbe(&s_swPing, PACKET_TYPE_SCORE_PING, numplayers, g_forceHeadless, buf);
+    if (len <= 0)
+        return;
+    short i;
+    TRAVERSE_CONNECT(i)
+    {
+        if (i != myconnectindex)
+            sendpacket(i, buf, len);
+    }
+}
+
 static nnb_filerecv_t s_swRecv;   // incoming file reassembly (shared receiver, netshared.h)
 // The file receiver (NNB_RecvFileHeader/Chunk) reads SW's global packbuf; see the
 // dispatch below. Reassembly/CRC/write/mount are shared in netshared.h.
@@ -1880,6 +1916,8 @@ getpackets(void)
 
     if (!CommEnabled)
         return;
+
+    SW_ScorePingPulse();
 
     while ((packbufleng = netgetpacket(&otherconnectindex, packbuf)) > 0)
     {
@@ -2268,6 +2306,15 @@ getpackets(void)
         case PACKET_TYPE_SERVER_MESSAGE:
             SW_ScriptPacket(otherconnectindex, (const uint8_t *)packbuf, packbufleng);
             break;
+        case PACKET_TYPE_SCORE_PING:    // scoreboard ping; not game state
+        {
+            uint8_t reply[8];
+            int const rlen = NNB_PingReceive(&s_swPing, (const uint8_t *)packbuf, packbufleng, otherconnectindex,
+                                             myconnectindex == connecthead, reply);
+            if (rlen > 0 && otherconnectindex == connecthead)
+                sendpacket(connecthead, reply, rlen);
+            break;
+        }
 
         case PACKET_TYPE_LATEJOIN:      // entering a running match (latejoin.cpp)
             // Like a "ready", some of these end a stretch of the match: what

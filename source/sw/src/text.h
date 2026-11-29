@@ -43,5 +43,6 @@ void PutStringInfoLine(PLAYERp pp, const char *string);
 void PutStringInfoLine2(PLAYERp pp, const char *string);
 void pClearTextLine(PLAYERp pp,long y);
 void pMenuClearTextLine(PLAYERp pp);
+void SW_ShowScores(void);   // NNBuild: player list on Show_Scoreboard
 
 void StringTimer(PANEL_SPRITEp psp);
