@@ -61,6 +61,13 @@ gone, and git history keeps it.
 - The host's MTU is `NET_MTU` = **1200** (the web build's 1099): many internet
   paths drop IP fragments, and one measured path lost every datagram above
   about 1400 bytes. 1200 fits the smallest IPv6 path MTU (1280) with headers.
+  Two changes to the vendored `enet.h` go with it: a host never takes a
+  connection MTU above its own (`enet_protocol_handle_connect`; the peers' MTU
+  is also set again after `nethost->mtu` changes, since `enet_host_create`
+  gave them the default 1400, which once made every message larger than 1200
+  bytes vanish), and enet reads datagrams into its whole 4 KB buffer instead of
+  `host->mtu` bytes (a WebTransport opening packet of 1200 bytes and more on
+  the same socket arrived cut short).
 - enet's CRC32 checksum is on. It is seeded with the connection's random id,
   so a datagram of an earlier connection from the same address and port (a
   player who left and came back on the same port) can never be taken for the

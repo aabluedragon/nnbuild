@@ -2669,8 +2669,10 @@ extern "C" {
             ENetBuffer buffer;
 
             buffer.data       = host->packetData[0];
-            // buffer.dataLength = sizeof (host->packetData[0]);
-            buffer.dataLength = host->mtu;
+            // NNBuild: the whole buffer, not host->mtu. The socket also carries
+            // datagrams that are not enet's (webnet's WebTransport opening packets
+            // are 1200 bytes and more), which would arrive cut short.
+            buffer.dataLength = sizeof (host->packetData[0]);
 
             receivedLength    = enet_socket_receive(host->socket, &host->receivedAddress, &buffer, 1);
 
