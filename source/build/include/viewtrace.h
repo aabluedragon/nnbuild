@@ -46,7 +46,8 @@ static inline double viewtrace_ms(void)
 #endif
 }
 
-static inline FILE *viewtrace_file(void)
+// Not static: one file for the whole program, whichever source file writes.
+inline FILE *viewtrace_file(void)
 {
     static FILE *fp;
     static int  opened;
