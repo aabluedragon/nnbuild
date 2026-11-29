@@ -494,8 +494,51 @@ PredictWeaponFrame(PLAYERp pp)
     }
 }
 
+// What the game does with a weapon (firing, raising, lowering, reloading) it
+// does a tick at a time, 25 ms apart, in steps of up to 30 pixels; it is
+// drawn between its last two places, as everything else the game moves
+// (smoothratio), unless it jumped further (a weapon put out of sight).
+// Duke draws its weapon between ticks the same way.
+//
+// A weapon goes from its sway to what the game does with it and back.  The drawn sway is this computer's,
+// the game's place is the game's, so at that moment the weapon would jump by
+// up to a sway's width.  The difference is kept for each weapon sprite and
+// fades out over about a tenth of a second, so the weapon glides over.
+typedef struct
+{
+    PANEL_SPRITEp psp;
+    SWBOOL sway;        // drawn with the predicted sway last time
+    double ox, oy;      // what is left of the difference
+    int lx, ly;         // where it was drawn last time
+    double lastms;
+    int px, py, cx, cy; // where the game had it the tick before, and now
+    unsigned tick;
+    double fx, fy;      // where it is drawn, following all that closely
+} WEAPON_DRAW;
+
+static WEAPON_DRAW WeaponDraw[8];
+
+static WEAPON_DRAW *PredictWeaponEntry(PANEL_SPRITEp psp, double now, SWBOOL *fresh)
+{
+    WEAPON_DRAW *oldest = &WeaponDraw[0];
+    for (auto &e : WeaponDraw)
+    {
+        if (e.psp == psp && now - e.lastms < 250)
+        {
+            *fresh = FALSE;
+            return &e;
+        }
+        if (e.lastms < oldest->lastms)
+            oldest = &e;
+    }
+    *fresh = TRUE;
+    oldest->psp = psp;
+    return oldest;
+}
+
 // Where to draw the panel sprite psp of the local player: *x, *y are where
-// the game has it, changed when it is a weapon at rest that sways.
+// the game has it, changed when it is a weapon at rest that sways, and
+// glided over when that changes.
 void
 PredictWeaponBob(PANEL_SPRITEp psp, int *x, int *y)
 {
@@ -514,17 +557,92 @@ PredictWeaponBob(PANEL_SPRITEp psp, int *x, int *y)
         simx = psp->sin_amt * sintable[psp->sin_ndx & 2047] >> 14;
         simy = (PredictBobVel(pp) >> psp->bob_height_shift) * sintable[(psp->sin_ndx + 512) & 1023] >> 14;
     }
-    if (psp->x != psp->xorig + simx || psp->y != psp->yorig + simy + UziRecoilYadj)
-        return;
+    SWBOOL const sway = (psp->x == psp->xorig + simx && psp->y == psp->yorig + simy + UziRecoilYadj);
 
-    int bx = 0, by = 0;
-    if (PredictBob.on)
+    double const now = timerGetFractionalTicks();
+    SWBOOL fresh;
+    WEAPON_DRAW *const e = PredictWeaponEntry(psp, now, &fresh);
+
+    if (fresh)
     {
-        int const ndx = (int)PredictBob.ndx & 2047;
-        bx = psp->sin_amt * sintable[ndx] >> 14;
-        by = (PredictBobVel(ppp) >> psp->bob_height_shift) * sintable[(ndx + 512) & 1023] >> 14;
+        e->px = e->cx = psp->x;
+        e->py = e->cy = psp->y;
+        e->tick = movefifoplc;
+    }
+    else if (e->tick != movefifoplc)
+    {
+        e->px = e->cx;
+        e->py = e->cy;
+        e->tick = movefifoplc;
+    }
+    e->cx = psp->x;
+    e->cy = psp->y;
+
+    int nx = *x, ny = *y;
+    if (!sway && abs(e->cx - e->px) <= 64 && abs(e->cy - e->py) <= 64)
+    {
+        nx = e->px + mulscale16(e->cx - e->px, smoothratio);
+        ny = e->py + mulscale16(e->cy - e->py, smoothratio);
+    }
+    if (sway)
+    {
+        int bx = 0, by = 0;
+        if (PredictBob.on)
+        {
+            int const ndx = (int)PredictBob.ndx & 2047;
+            bx = psp->sin_amt * sintable[ndx] >> 14;
+            by = (PredictBobVel(ppp) >> psp->bob_height_shift) * sintable[(ndx + 512) & 1023] >> 14;
+        }
+        nx = psp->xorig + bx;
+        ny = psp->yorig + by + UziRecoilYadj;
     }
 
-    *x = psp->xorig + bx;
-    *y = psp->yorig + by + UziRecoilYadj;
+    if (fresh)
+    {
+        e->ox = e->oy = 0;
+        e->sway = sway;
+    }
+    else
+    {
+        double const dt = now - e->lastms;
+        if (dt > 0)
+        {
+            double const k = exp(-dt / 35.0);
+            e->ox *= k;
+            e->oy *= k;
+        }
+        if (sway != e->sway)
+        {
+            // carry on from where it was drawn
+            e->ox = e->lx - nx;
+            e->oy = e->ly - ny;
+            if (fabs(e->ox) > 100 || fabs(e->oy) > 100)
+                e->ox = e->oy = 0;
+            e->sway = sway;
+        }
+    }
+
+    // The game's ticks come a little unevenly, so its place between them
+    // stops for a frame now and then and catches up in the next; the drawn
+    // weapon follows it within about 15 ms, which evens
+    // that out.  Further than a weapon moves in a tick, it goes at once.
+    double const tx = nx + e->ox, ty = ny + e->oy;
+    double const dt = now - e->lastms;
+    if (fresh || fabs(tx - e->fx) > 64 || fabs(ty - e->fy) > 64 || dt <= 0 || dt > 100)
+    {
+        if (fresh || dt != 0)
+            e->fx = tx, e->fy = ty;
+    }
+    else
+    {
+        double const k = 1 - exp(-dt / 14.0);
+        e->fx += (tx - e->fx) * k;
+        e->fy += (ty - e->fy) * k;
+    }
+
+    *x = (int)lrint(e->fx);
+    *y = (int)lrint(e->fy);
+    e->lx = *x;
+    e->ly = *y;
+    e->lastms = now;
 }

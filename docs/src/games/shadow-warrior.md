@@ -261,7 +261,12 @@ to 28 ms), and moves at least as evenly as Duke Nukem 3D's.
   with your predicted movement, so it starts within a frame or two of your
   key (it started a round trip late, 140 ms at 120 ms round trip and 240 ms at
   200 ms). It still comes to rest where its swing crosses the middle, as it
-  always has.
+  always has. What the game does with the weapon (a sword swing, raising,
+  lowering, reloading) is drawn between the game's ticks, as Duke Nukem 3D
+  draws its weapon, instead of in 25 ms steps of up to 30 pixels, and the
+  weapon glides between its sway and those moves instead of jumping. Firing
+  itself still starts a round trip after the key: the game fires, not the
+  prediction.
 
 `r_maxfps` limits the frame rate when it is set to a number of frames a
 second. By default the game draws as fast as it can, as it always has.
