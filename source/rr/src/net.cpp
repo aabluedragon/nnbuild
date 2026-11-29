@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "savegame.h"
 #include "input.h"
 #include "renderlayer.h"  // idle()
+#include "grpscan.h"     // g_selectedGrp, for the lobby
 
 #include "enet.h"
 #include "lz4.h"
@@ -3144,13 +3145,78 @@ static char s_rrJoinAddr[128]   = "";   // "ip:port" of the server we are joinin
 
 void Net_SetAdvertise(const char *addr) { NNB_SetAdvertise(addr); }  // -advertise <masteraddr> (shared)
 
+// NNBuild: the game's names are written for its menu font, all in capitals.
+// "HARD ASS" becomes "Hard Ass" for the lobby's list.
+static const char *Net_ListName(const char *name, char *out, size_t size)
+{
+    int wordStart = 1;
+    size_t i = 0;
+
+    for (; name && name[i] && i + 1 < size; i++)
+    {
+        char const c = name[i];
+        out[i] = wordStart ? c : (char)Btolower(c);
+        wordStart = !isalnum((unsigned char)c) && c != '\'';
+    }
+
+    out[i] = 0;
+    return out;
+}
+
+// NNBuild: what this match says about itself in the lobby's list, besides its
+// name, map and player counts (the keys are in masterserver.h). Set before
+// every report; what changed goes out with the next one.
+static void Net_SetLobbyInfo(void)
+{
+    char listName[64];
+
+    // the game data: the demo or which full game
+    NNB_SetInfo("edition", g_selectedGrp && g_selectedGrp->type ? g_selectedGrp->type->name
+                           : RRRA ? "Redneck Rampage: Rides Again" : "Redneck Rampage");
+
+    // the map: one of the game's own levels (with its title) or a map file
+    int const userMap = boardfilename[0] != 0;
+    char const *title = NULL;
+
+    if (!userMap && (unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
+        title = g_mapInfo[ud.volume_number*MAXLEVELS + ud.level_number].name;
+
+    NNB_SetInfo("maptype", userMap ? "user" : "level");
+    NNB_SetInfo("maptitle", title ? Net_ListName(title, listName, sizeof(listName)) : "");
+
+    NNB_SetInfo("mode", (unsigned)ud.coop < MAXGAMETYPES ? Net_ListName(g_gametypeNames[ud.coop], listName, sizeof(listName)) : "");
+
+    // enemies, and how hard they are (the game counts its skills from 1)
+    int const monsters = !ud.monsters_off;
+    char const *skillName = "";
+
+    NNB_SetInfo("monsters", monsters ? "1" : "0");
+
+    if (monsters && ud.player_skill >= 1 && ud.player_skill <= g_skillCnt)
+    {
+        NNB_SetInfoInt("skill", ud.player_skill);
+        skillName = g_skillNames[ud.player_skill-1];
+    }
+    else
+        NNB_SetInfo("skill", "");
+
+    NNB_SetInfo("skillname", Net_ListName(skillName, listName, sizeof(listName)));
+
+    // This game's network is its own (enet), not the engine's: players in a
+    // web browser cannot reach it.
+    NNB_SetInfo("web", "0");
+}
+
 void Net_HostAdvertise(void)  // pulse this server to the masterserver (host only)
 {
     NNB_SetLobbyGame("rr");
     char map[24];
     Bstrncpyz(map, boardfilename[0] ? boardfilename : "Redneck Rampage", sizeof(map));
+    if (g_networkMode == NET_SERVER && Masterserver_IsAdvertising && Masterserver_IsAdvertising())
+        Net_SetLobbyInfo();
+    // With --latejoin there is room for more players while the match runs.
     NNB_HostAdvertisePulse(g_networkMode == NET_SERVER, szPlayerName[0] ? szPlayerName : "NNBuild Redneck server",
-                          g_netPort, numplayers, numplayers, map);
+                          g_netPort, numplayers, g_netLateJoin ? MAXPLAYERS : numplayers, map);
 }
 
 int Net_QueryLobby(const char *masterAddr) { NNB_SetLobbyGame("rr"); return NNB_QueryLobby(masterAddr, "RR"); }  // -lobbylist (shared)
