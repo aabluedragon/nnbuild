@@ -1221,6 +1221,7 @@ int32_t    enginePreInit(void);	// a partial setup of the engine used for launch
 int32_t    engineInit(void);
 int32_t enginePostInit(void);
 void   engineUnInit(void);
+void   engineUnloadGameData(void);
 void   initspritelists(void);
 int32_t engineFatalError(char const * msg);
 
@@ -1296,6 +1297,7 @@ int32_t artCrossplayPrepareForeignMapArt(char const *mapName);
 int32_t artCrossplayMapArtPrepared(void);
 void    artCrossplayApplyMapTileRemap(void);
 void    artClearMapArt(void);
+void    artUnloadFiles(void);
 void    artSetupMapArt(const char *filename);
 bool    tileLoad(int16_t tilenume);
 void    tileLoadData(int16_t tilenume, int32_t dasiz, char *buffer);
