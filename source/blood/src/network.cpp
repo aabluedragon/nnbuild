@@ -135,7 +135,7 @@ enum {
     kNetPktJoinState  = 245,    // host -> joining player: the state, one large packet
     kNetPktServerCommand = 246, // player -> host: a "!command" for the host's script (scripting.cpp)
     kNetPktServerMessage = 247, // host -> player: a line of the host's script, shown as "Server: ..."
-    kNetPktScorePing  = 248,    // host -> players: the players' pings, for the player list (not game state)
+    kNetPktScorePing  = 239,    // host -> players: the players' pings, for the player list (not game state)
 };
 
 // Why the host turned a connection away (the number that comes with the disconnect).
