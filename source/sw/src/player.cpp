@@ -45,6 +45,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #include "savedef.h"
 #include "menus.h"
+#include "latejoin.h"
 #include "network.h"
 #include "pal.h"
 #include "demo.h"
@@ -8202,7 +8203,10 @@ domovethings(void)
 #endif
 
     // check for pause of multi-play game
-    if (CommEnabled)
+    // (Not in a match that takes players as it runs: it is meant to run with
+    // nobody in charge, and any one player could stop it for all the others.
+    // Every computer of such a match knows that it is one.)
+    if (CommEnabled && !SW_NetLateJoinEnabled())
         PauseMultiPlay();
 
     TRAVERSE_CONNECT(pnum)

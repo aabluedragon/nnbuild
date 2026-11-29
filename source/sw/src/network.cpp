@@ -2027,6 +2027,11 @@ getpackets(void)
             PACKET_NEW_GAMEp p;
             extern short TimeLimitTable[];
 
+            // In a match that takes players as it runs, the rules are the
+            // host's: a player's "new game" from the menu is not followed.
+            if (SW_NetLateJoinEnabled() && otherconnectindex != connecthead)
+                break;
+
             pp = Player + otherconnectindex;
 
             // Dukes New Game Packet
