@@ -63,6 +63,12 @@ void ExNet_ChatUpdate(void);   // per frame: open the prompt, collect keystrokes
 void ExNet_ChatDraw(void);     // per drawn frame: render the prompt
 void ExNet_ChatSendText(const char *text);   // send a line (HUD prompt or the "say" console command)
 
+// ---- player list (Show_Scoreboard; HUD only, never simulated) ---------------
+enum { EXNET_SCORE_NONE = 0, EXNET_SCORE_PLAYING, EXNET_SCORE_HOST, EXNET_SCORE_LEFT };
+int  ExNet_ScorePlayerState(int player);   // EXNET_SCORE_*: whether, and how, to list a game player
+int  ExNet_ScorePing(int player);          // milliseconds, as the host measured; -1 if not known
+int  ExNet_ScoreHostHeadless(void);        // the host has no window and does not play
+
 // ---- masterserver / lobby --------------------------------------------------
 void ExNet_HostAdvertise(void);                // host heartbeat + NAT punch service
 void ExNet_ClientPunchAttempt(void);           // joiner: ask the master to punch toward the host

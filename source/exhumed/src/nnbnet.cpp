@@ -44,6 +44,7 @@
 #include "kexbreak.h"
 
 #include "netshared.h"   // NNBuild: shared masterserver client + file transfer
+#include "nnbscore.h"    // NNBuild: scoreboard ping
 
 #include <stdio.h>
 
@@ -78,6 +79,7 @@ enum
     EXNET_PT_LATE_FROZEN,   // active roster -> host: reached the freeze tick
     EXNET_PT_LATE_SNAPSHOT, // host -> staged client: one EXSN chunk
     EXNET_PT_LATE_GO,       // host -> all: atomically promote staged slot
+    EXNET_PT_SCORE_PING,    // player list ping probe/echo (glue/nnbscore.h); never touches the sim
 };
 
 // How far ahead of the simulated tick a machine publishes its own input.  This
@@ -197,6 +199,12 @@ static char s_chatBuf[72];
 static int  s_chatLen;
 
 static int ExNet_OSDCmd_Say(osdcmdptr_t parm);   // defined with the rest of the chat code
+
+// ---- player list (Show_Scoreboard) -----------------------------------------
+// The host probes every player once a second and passes on the round trips it
+// measured, with whether it plays (glue/nnbscore.h). Indexed by transport slot.
+// Like chat, this never reaches the simulation.
+static nnb_ping_t s_scorePing;
 
 void ExNet_SetPunchTarget(const char *addr) { Bstrncpyz(s_punchTarget, addr, sizeof(s_punchTarget)); }
 void ExNet_SetMasterAddr(const char *addr)  { Bstrncpyz(s_masterAddr,  addr, sizeof(s_masterAddr)); }
@@ -584,6 +592,16 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             text[min(n, (int)sizeof(text) - 1)] = 0;
             StatusMessage(360, "%s: %s", playerNames[player], text);
             LOG_F(INFO, "Exhumed chat: %s: %s", playerNames[player], text);
+            break;
+        }
+
+        case EXNET_PT_SCORE_PING:
+        {
+            // Like chat, outside the tick stream: it only feeds the player list.
+            uint8_t reply[8];
+            int const rlen = NNB_PingReceive(&s_scorePing, pkt, len, from, ExNet_IsServer(), reply);
+            if (rlen > 0 && from == connecthead)
+                ExNet_SendDirect(connecthead, reply, rlen);
             break;
         }
 
@@ -1706,12 +1724,62 @@ static void ExNet_CheckLatePromotion(void)
     }
 }
 
+// Player list: the transport slot of a game player, or -1.
+static int ExNet_SlotForPlayer(int player)
+{
+    for (int slot = 0; slot < kMaxPlayers; slot++)
+        if (ExNet_SlotActive(slot) && s_slotToPlayer[slot] == player)
+            return slot;
+    return -1;
+}
+
+int ExNet_ScorePlayerState(int player)
+{
+    int const slot = ExNet_SlotForPlayer(player);
+    if (slot < 0)
+        return EXNET_SCORE_NONE;
+    if (slot == connecthead && ExNet_ScoreHostHeadless())
+        return EXNET_SCORE_NONE;    // a host without a window does not play
+    if (s_gone[slot] == 2)
+        return EXNET_SCORE_LEFT;
+    return slot == connecthead ? EXNET_SCORE_HOST : EXNET_SCORE_PLAYING;
+}
+
+int ExNet_ScorePing(int player)
+{
+    int const slot = ExNet_SlotForPlayer(player);
+    if (slot < 0 || slot >= NNB_SCORE_MAXSLOTS || !s_scorePing.known)
+        return -1;
+    return s_scorePing.ms[slot];
+}
+
+int ExNet_ScoreHostHeadless(void)
+{
+    if (ExNet_IsServer())
+        return g_forceHeadless != 0;
+    return (s_scorePing.hostFlags & NNB_PING_HOSTHEADLESS) != 0;
+}
+
+static void ExNet_ScorePingPulse(void)
+{
+    if (!ExNet_IsServer() || s_activePlayers < 2)
+        return;
+    uint8_t buf[16 + 2 * NNB_SCORE_MAXSLOTS];
+    int const len = NNB_PingMakeProbe(&s_scorePing, EXNET_PT_SCORE_PING, numplayers, g_forceHeadless, buf);
+    if (len <= 0)
+        return;
+    for (int p = 0; p < numplayers; p++)
+        if (p != myconnectindex && ExNet_SlotActive(p) && !s_gone[p])
+            ExNet_SendDirect(p, buf, len);
+}
+
 void ExNet_Update(void)
 {
     if (!s_enabled)
         return;
 
     ExNet_Pump();
+    ExNet_ScorePingPulse();
     ExNet_HostAdvertise();
     ExNet_CheckTimeouts();
     ExNet_PollStdin();

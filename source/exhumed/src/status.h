@@ -49,4 +49,6 @@ void SetCounterImmediate(short nVal);
 void ClearStatusMessage();
 void StatusMessage(int messageTime, const char* fmt, ...);
 
+void DrawScoreboard(void);   // NNBuild: the player list on Show_Scoreboard
+
 #endif

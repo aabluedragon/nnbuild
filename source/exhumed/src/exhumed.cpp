@@ -1749,6 +1749,10 @@ static void GameDisplay(void)
 
     G_PrintFPS();
 
+    // NNBuild: the player list, while Show_Scoreboard is held (network game only)
+    if (BUTTON(gamefunc_Show_Scoreboard) && !ExNet_ChatActive())
+        DrawScoreboard();
+
     ExNet_ChatDraw();
 
     videoNextPage();

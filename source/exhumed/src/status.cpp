@@ -40,6 +40,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <stdio.h>
 #include <stdlib.h>
 #include "typedefs.h"
+#include "nnbnet.h"
+#include "nnbscore.h"   // NNBuild: scoreboard helpers
 
 //short nMaskY;
 //short statusmask[MAXXDIM];
@@ -959,4 +961,98 @@ static StatusLoadSave* myLoadSave;
 void StatusLoadSaveConstruct()
 {
     myLoadSave = new StatusLoadSave();
+}
+
+// ---------------------------------------------------------------------------
+// NNBuild: the player list held on Show_Scoreboard (Backslash by default), the
+// Exhumed form of Duke's G_ShowScores. It only reads the game: drawing it
+// changes nothing that the players' computers keep in step.
+// ---------------------------------------------------------------------------
+
+// The game's small font (that of myprintext), drawn over the whole screen.
+// The game's font (that of myprintext) at three quarters of its size, drawn
+// over the whole screen.
+static void ScoreText(int x, int y, const char *str, int shade, int maxchars = 64)
+{
+    int x16 = x << 16;
+    for (int n = 0; *str && n < maxchars; str++, n++)
+    {
+        int const c = Btoupper((unsigned char)*str);
+        if (c < 32 || c >= 128)
+            continue;
+        int const nTile = seq_GetSeqPicnum(kSeqFont2, 0, c - 32);
+        rotatesprite(x16, y << 16, 49152, 0, nTile, shade, kPalNormal, 2 | 8 | 16, 0, 0, xdim - 1, ydim - 1);
+        x16 += (tilesiz[nTile].x + 1) * 49152;
+    }
+}
+
+void DrawScoreboard(void)
+{
+    if (!nNetPlayerCount || nTotalPlayers < 2)
+        return;
+
+    int rows[kMaxPlayers], nrows = 0;
+    for (int i = 0; i < nTotalPlayers && i < kMaxPlayers; i++)
+        if (ExNet_ScorePlayerState(i) != EXNET_SCORE_NONE)
+            rows[nrows++] = i;
+
+    int const x0 = 32;
+    int const xName = x0 + 18;     // a colour mark, then the name
+    int const xScore = x0 + 98;
+    int const xHealth = x0 + 144;
+    int const xPing = x0 + 198;
+    int y = 44;
+    int const nRowH = 9;
+    int const shadeHead = 12, shadeRow = 0;
+
+    NNB_ScoreBackdrop(kTile3571, x0 - 6, y - 4, xPing + 36, y + 12 + nRowH * nrows);
+
+    // (the font has no "#": the numbers have no heading)
+    ScoreText(xName, y, "NAME", shadeHead);
+    ScoreText(xScore, y, "SCORE", shadeHead);
+    ScoreText(xHealth, y, "HEALTH", shadeHead);
+    ScoreText(xPing, y, "PING", shadeHead);
+    y += 12;
+
+    char buf[32];
+    for (int r = 0; r < nrows; r++, y += nRowH)
+    {
+        int const i = rows[r];
+        int const state = ExNet_ScorePlayerState(i);
+
+        sprintf(buf, "%d", r + 1);
+        ScoreText(x0, y, buf, shadeRow);
+
+        // The player's colour: the tile it is taken from (InitPlayerStats),
+        // made small.
+        int const nTile = kTile3571 + i;
+        if (tilesiz[nTile].x > 0 && tilesiz[nTile].y > 0)
+            rotatesprite((xName - 11) << 16, y << 16, divscale16(7, max<int>(tilesiz[nTile].x, tilesiz[nTile].y)), 0,
+                         nTile, 0, kPalNormal, 2 | 8 | 16, 0, 0, xdim - 1, ydim - 1);
+
+        ScoreText(xName, y, playerNames[i], shadeRow, 10);
+
+        sprintf(buf, "%d", nPlayerScore[i]);
+        ScoreText(xScore, y, buf, shadeRow);
+
+        if (state != EXNET_SCORE_LEFT)
+            sprintf(buf, "%d", max(0, (int)PlayerList[i].nHealth) * 100 / kMaxHealth);  // 100 is full
+        else
+            strcpy(buf, "-");
+        ScoreText(xHealth, y, buf, shadeRow);
+
+        if (state == EXNET_SCORE_HOST)
+            ScoreText(xPing, y, "HOST", shadeHead);
+        else if (state == EXNET_SCORE_LEFT)
+            ScoreText(xPing, y, "LEFT", shadeRow);
+        else
+        {
+            int const ping = ExNet_ScorePing(i);
+            if (ping < 0)
+                strcpy(buf, "...");
+            else
+                sprintf(buf, "%d", ping);
+            ScoreText(xPing, y, buf, shadeRow);
+        }
+    }
 }
