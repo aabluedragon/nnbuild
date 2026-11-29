@@ -16,7 +16,7 @@
 #
 # Environment (besides web_run.sh's):
 #   NNB_HOST    the native program (default: nnbuild in this source tree)
-#   MP_SLOTS    slots the host opens (default 2)
+#   MP_SLOTS    slots the host opens (default: the host, the page and MP_NATIVE)
 #   MP_NATIVE   how many native players join as well (default 0)
 #   MP_ADDR     the host's address as the page is given it (default 127.0.0.1)
 #   MP_PORT     the host's UDP port (default: a random one; the bridge listens on the next)
@@ -44,7 +44,7 @@ cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; }
 trap cleanup EXIT
 
 # The host: a dedicated server with no window and no sound.
-( cd "$T/host" && HOME="$T/home" exec env -u DISPLAY -u WAYLAND_DISPLAY SDL_AUDIODRIVER=dummy timeout "${MP_HOST_SECS:-150}" "$HOSTBIN" -usecwd -gamegrp "$T/host/DUKE3D.GRP" -name SERVER -dedicated "${hostopts[@]}" -net "/p$HP" "/n0:${MP_SLOTS:-2}" < /dev/null > "$T/host/out.txt" 2>&1 ) &
+( cd "$T/host" && HOME="$T/home" exec env -u DISPLAY -u WAYLAND_DISPLAY SDL_AUDIODRIVER=dummy timeout "${MP_HOST_SECS:-150}" "$HOSTBIN" -usecwd -gamegrp "$T/host/DUKE3D.GRP" -name SERVER -dedicated "${hostopts[@]}" -net "/p$HP" "/n0:${MP_SLOTS:-$((2 + ${MP_NATIVE:-0}))}" < /dev/null > "$T/host/out.txt" 2>&1 ) &
 pids+=($!)
 for i in $(seq 1 40); do ss -uln 2>/dev/null | grep -q ":$HP " && break; sleep 0.5; done
 # MP_WAIT: wait (up to two minutes) until the host's output has this text, for a host that starts slowly.
