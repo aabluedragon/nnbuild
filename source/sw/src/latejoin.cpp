@@ -110,11 +110,14 @@ enum { LJ_NOBODY = 255 };
 // How long, in milliseconds, before ...
 #define LJ_INPUT_TIMEOUT      5000      // ... a player the match waits for is taken out of it
 #define LJ_BARRIER_TIMEOUT    30000     // ... the same for a player who does not come to a barrier
-#define LJ_ANNOUNCE_TIMEOUT   30000     // ... a newcomer that does not answer is forgotten
+#define LJ_ANNOUNCE_TIMEOUT   12000     // ... a newcomer that does not answer is forgotten
+#define LJ_ANNOUNCE_TURN      3000      // ... a newcomer that does not answer yet lets the next one go first
+#define LJ_NEWCOMER_READY     10000     // ... a newcomer that was sent the match and does not come to the barrier is taken out
 #define LJ_PREPARE_TIMEOUT    120000    // ... the same for one that does not get its level loaded
+#define LJ_PREPARE_SILENT     20000     // ... or that says nothing for this long while it should be loading
 #define LJ_FREEZE_TIMEOUT     8000      // ... a player that does not answer FREEZE is taken out
 #define LJ_FREEZE_SILENT      2000      // ... the same when its input had stopped coming before
-#define LJ_STREAM_TIMEOUT     10000     // ... a newcomer that takes no more pieces is forgotten
+#define LJ_STREAM_TIMEOUT     5000      // ... a newcomer that takes no more pieces is forgotten
 #define LJ_JOINER_TIMEOUT     40000     // ... a newcomer gives up on a host that says nothing
 #define LJ_KEEPALIVE          2000      // ... the host tells a waiting newcomer that it is still wanted
 #define LJ_RETRY              3000      // ... the host tries again after it could not write the match down
@@ -161,9 +164,13 @@ static int      s_hState;
 static int      s_hSlot = -1;
 static uint32_t s_hSince, s_hLastSend;
 static int      s_hHeard;           // it has said HELLO
+static uint32_t s_hHeardMs;         // when it last did
 static int      s_hReadyLevel;      // the level count it has loaded, or -1
 static int      s_hSentLevel;       // the level count it was told, or -1
 static int      s_hAbort;           // it connected again, or gave up
+static uint32_t s_seenMs[MAX_SW_PLAYERS_REG];   // when a newcomer was first seen in this place (0: none)
+static uint32_t s_turnMs[MAX_SW_PLAYERS_REG];   // when it last had its turn at being asked
+static int      s_newcomerSlot = -1;            // just taken in; awaited at the barrier
 static int      s_hFailures;        // times the match could not be written down for it
 static uint32_t s_hRetryAt;         // not before this
 static int      s_hColor, s_hAutoRun;
@@ -259,26 +266,54 @@ static void SetPlayerList(uint32_t mask)
         connectpoint2[last] = -1;
 }
 
+// Frees a place at the transport, for whoever connects next.
+static void FreePlace(int slot)
+{
+    mmulti_dropslot(slot);
+    s_seenMs[slot] = s_turnMs[slot] = 0;
+}
+
 // ---------------------------------------------------------------------------
 // Start-up.
 // ---------------------------------------------------------------------------
 
-// The same computer asks to connect again for a place it holds: the game there
-// was started anew.  mmulti does not answer it; the place is freed first, and
-// the next request finds it free.
+// A request to connect has come from the address that holds this place.
+//
+// It is either the same request once more (a player keeps asking, four times a
+// second, until the host's answer has reached it: on a slow line a second and
+// a third request are on their way before that), or the game on that computer
+// was started anew.  The first only wants the answer again.  For the second
+// the place has to be freed first: its stream of packets belongs to the
+// program that is gone.  mmulti gives no answer then (return 1), and the next
+// request finds the place free.
+//
+// Told apart by time: the repeats come within moments of the first request.
+#define LJ_HANDSHAKE_REPEATS 3000
 static int ReconnectNotify(int slot)
 {
     if ((unsigned)slot >= MAX_SW_PLAYERS_REG)
         return 1;
+
+    if (InPlayerList(slot) || Net_InStream(slot))
+    {
+        // A player of the match (it has been one for longer than a
+        // handshake takes: it got the whole match sent first).
+        if (!s_dead[slot] && !s_left[slot])
+        {
+            LOG_F(INFO, "Player %d (%s) is connecting again; taking the old one out of the match", slot, Player[slot].PlayerName);
+            s_dead[slot] = 1;
+        }
+        return 1;
+    }
+
+    // Somebody who has connected and is not a player yet.
+    if (!s_seenMs[slot] || timerGetTicks() - s_seenMs[slot] < LJ_HANDSHAKE_REPEATS)
+        return 0;
+
     if (slot == s_hSlot)
         s_hAbort = 1;
-    else if (InPlayerList(slot) && !s_dead[slot] && !s_left[slot])
-    {
-        LOG_F(INFO, "Player %d (%s) is connecting again; taking the old one out of the match", slot, Player[slot].PlayerName);
-        s_dead[slot] = 1;
-    }
-    else if (!InPlayerList(slot) && !Net_InStream(slot))
-        mmulti_dropslot(slot);   // was waiting its turn to be taken in
+    else
+        FreePlace(slot);
     return 1;
 }
 
@@ -414,7 +449,9 @@ int SW_NetBarrierGiveUp(int pnum, uint32_t waitStart)
         HostGiveUpOn(pnum, "closed its connection");
         return 1;
     }
-    if (timerGetTicks() - waitStart > LJ_BARRIER_TIMEOUT)
+    // A newcomer has the match already and only has to read it; everybody
+    // else stands still until it has.
+    if (timerGetTicks() - waitStart > (pnum == s_newcomerSlot ? LJ_NEWCOMER_READY : LJ_BARRIER_TIMEOUT))
     {
         HostGiveUpOn(pnum, "did not get ready in time");
         return 1;
@@ -436,7 +473,7 @@ static void HostWatchPlayers(void)
         // can be taken again.
         if (s_left[i] && !InPlayerList(i) && !Net_InStream(i))
         {
-            mmulti_dropslot(i);
+            FreePlace(i);
             s_left[i] = s_dead[i] = 0;
             continue;
         }
@@ -642,7 +679,7 @@ static void HostForgetNewcomer(const char *why, int refuse)
         while (mmulti_getoutputcirclesize() > 0 && timerGetTicks() - start < 400);
     }
     mmulti_setextraslot(-1);
-    mmulti_dropslot(slot);
+    FreePlace(slot);
     s_hSlot = -1;
     s_hState = LJH_IDLE;
     s_hAbort = 0;
@@ -726,6 +763,25 @@ static int HostSendMatch(LjGo &go)
     go.packedSize = (uint32_t)packedSize;
     go.crc = NNB_FileCrc(packed, packedSize);
     Xfree(packed);
+
+    // Wait until the newcomer has all of it.  The others are told to take the
+    // new player in only then: a newcomer that went away while the match was
+    // on its way must not become a player they then stand waiting for.
+    uint32_t lastProgress = timerGetTicks();
+    int pending = mmulti_getoutputcirclesize();
+    while (ok && pending > 0)
+    {
+        int other;
+        mmulti_getpacket(&other, NULL);
+        handleevents();
+        int const remaining = mmulti_getoutputcirclesize();
+        uint32_t const now = timerGetTicks();
+        if (remaining < pending)
+            lastProgress = now;
+        else if (now - lastProgress > LJ_STREAM_TIMEOUT)
+            ok = 0;
+        pending = remaining;
+    }
 
     if (ok)
         LOG_F(INFO, "Late join: sent the match to slot %d (%d bytes, %d packed, %d pieces)",
@@ -832,9 +888,12 @@ static void HostFinishFreeze(void)
     s_hSlot = -1;
     s_hState = LJH_IDLE;
     s_dead[slot] = s_left[slot] = 0;
+    s_seenMs[slot] = s_turnMs[slot] = 0;
 
     StartInputAgain();
+    s_newcomerSlot = slot;
     MeetAndGoOn();
+    s_newcomerSlot = -1;
 }
 
 // Host, every pass of the game loop.
@@ -844,29 +903,48 @@ static void HostJoinMachine(void)
 
     if (s_hSlot < 0)
     {
+        // Whoever has connected and is not a player.  Of several, the one
+        // whose turn is longest ago.
+        int pick = -1;
         for (int i = 1; i < numplayers && i < MAX_SW_PLAYERS_REG; i++)
         {
             if (!mmulti_slotconnected(i) || InPlayerList(i) || Net_InStream(i) || s_left[i])
                 continue;
 
-            s_hSlot = i;
-            s_hState = LJH_ANNOUNCE;
-            s_hSince = now;
-            s_hLastSend = 0;
-            s_hHeard = 0;
-            s_hReadyLevel = s_hSentLevel = -1;
-            s_hAbort = 0;
-            s_hFailures = 0;
-            s_hRetryAt = 0;
-            s_dead[i] = 0;
-            mmulti_setextraslot(i);     // not in the list: have mmulti serve it all the same
-            char addr[80];
-            mmulti_getslotaddrstr(i, addr, sizeof(addr));
-            LOG_F(INFO, "Late join: a player is here for slot %d (%s)", i, addr);
-            break;
+            if (!s_seenMs[i])
+            {
+                s_seenMs[i] = now | 1;
+                s_turnMs[i] = 0;
+                char addr[80];
+                mmulti_getslotaddrstr(i, addr, sizeof(addr));
+                LOG_F(INFO, "Late join: a player is here for slot %d (%s)", i, addr);
+            }
+            else if (now - s_seenMs[i] > LJ_ANNOUNCE_TIMEOUT)
+            {
+                // Connected, and then never a word: it went away at once.
+                LOG_F(WARNING, "Late join: giving up on the player in slot %d: it does not answer", i);
+                FreePlace(i);
+                continue;
+            }
+
+            if (pick < 0 || (int32_t)(s_turnMs[i] - s_turnMs[pick]) < 0)
+                pick = i;
         }
-        if (s_hSlot < 0)
+        if (pick < 0)
             return;
+
+        s_hSlot = pick;
+        s_hState = LJH_ANNOUNCE;
+        s_hSince = now;
+        s_hLastSend = 0;
+        s_hHeard = 0;
+        s_hReadyLevel = s_hSentLevel = -1;
+        s_hAbort = 0;
+        s_hFailures = 0;
+        s_hRetryAt = 0;
+        s_dead[pick] = 0;
+        s_turnMs[pick] = now | 1;
+        mmulti_setextraslot(pick);     // not in the list: have mmulti serve it all the same
     }
 
     if (s_hAbort)
@@ -894,8 +972,29 @@ static void HostJoinMachine(void)
             HostSend(s_hSlot, LJ_ANNOUNCE, body, sizeof(body));
             s_hLastSend = now;
         }
-        if (now - s_hSince > LJ_ANNOUNCE_TIMEOUT)
-            HostForgetNewcomer("it does not answer", 0);
+        if (now - s_hSince > LJ_ANNOUNCE_TURN)
+        {
+            // Not a word yet: still starting, or gone.  mmulti serves one
+            // such place at a time, so let another newcomer have its turn, if
+            // there is one; this one's comes again (its answer, if it gives
+            // one meanwhile, is kept for it).
+            for (int i = 1; i < numplayers && i < MAX_SW_PLAYERS_REG; i++)
+            {
+                if (i == s_hSlot || !mmulti_slotconnected(i) || InPlayerList(i) || Net_InStream(i) || s_left[i])
+                    continue;
+                mmulti_setextraslot(-1);
+                s_hSlot = -1;
+                s_hState = LJH_IDLE;
+                break;
+            }
+            if (s_hSlot >= 0)
+            {
+                if (now - s_seenMs[s_hSlot] > LJ_ANNOUNCE_TIMEOUT)
+                    HostForgetNewcomer("it does not answer", 0);
+                else
+                    s_hSince = now;
+            }
+        }
         break;
 
     case LJH_PREPARE:
@@ -905,6 +1004,8 @@ static void HostJoinMachine(void)
             HostBeginFreeze();
         else if (now - s_hSince > LJ_PREPARE_TIMEOUT)
             HostForgetNewcomer("it did not get the level loaded", LJ_REFUSE_FAILED);
+        else if ((int32_t)(now - s_hHeardMs) > LJ_PREPARE_SILENT)
+            HostForgetNewcomer("it has stopped answering", 0);
         else if (now - s_hLastSend > LJ_KEEPALIVE)
         {
             // Still wanted.  (Between two levels the host says nothing.)
@@ -1033,6 +1134,7 @@ int SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len)
             break;
         }
         s_hHeard = 1;
+        s_hHeardMs = timerGetTicks();
         s_hReadyLevel = pkt[2] == LJ_STAGE_LEVEL_LOADED ? pkt[3] : -1;
         s_hColor = pkt[4];
         s_hAutoRun = pkt[5];
