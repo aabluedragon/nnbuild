@@ -690,7 +690,10 @@ test WebRTC in a browser without it.
    by `camsmoothratio` (this computer's input clock, whose ticks are the
    prediction's), everything the game moves by `smoothratio` from
    `SimSmoothRatio` (an even clock that follows the game's ticks as they run).
-   Mixing them up makes things jump a tick ahead and back. All of this is
+   Mixing them up makes things jump a tick ahead and back. The weapon in the
+   hand is drawn with a sway of its own from the predicted movement
+   (`PredictWeaponBob`) only where the game has it at rest plus its sway;
+   the panel sprites themselves are game state and are not touched. All of this is
    drawing only: nothing in it may be read by a tick (`tests/sw/prediction.sh`
    measures it; `tests/sw/latejoin.sh` checks the game stays in sync).
 

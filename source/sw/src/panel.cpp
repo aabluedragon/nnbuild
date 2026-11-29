@@ -7482,6 +7482,9 @@ pDisplaySprites(PLAYERp pp)
     int const crossplayForeignLevel = SW_CrossplayUsingForeignLevelDomain();
     SWBOOL traced = FALSE;
 
+    if (pp == Player + myconnectindex)
+        PredictWeaponFrame(pp);
+
     TRAVERSE(&pp->PanelSpriteList, psp, next)
     {
         ASSERT(ValidPtr(psp));
@@ -7490,6 +7493,9 @@ pDisplaySprites(PLAYERp pp)
         flags = 0;
         x = psp->x;
         y = psp->y;
+        // NNBuild: a weapon of the local player sways with the prediction
+        // in a network game (predict.cpp); the panel sprite is not changed
+        PredictWeaponBob(psp, &x, &y);
         // initilize pal here - jack with it below
         pal = psp->pal;
 

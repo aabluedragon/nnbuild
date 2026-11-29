@@ -147,6 +147,18 @@ before the changes to drawing between ticks, the own view was the same):
 | 120, 30 ms jitter | 240 | 20 / 14 ms | 2.7 / 21.4 ms | 0.6 / 1.3 u | 2.4 to 9.6 / 0.9 / 2.8 % |
 | 120 | 60 | 13 / 41 ms | 6.3 / 27.2 ms | 2.3 / 1.5 u | 2.1 / 1.8 / 0.1 % |
 
+The weapon's sway (`PR_BUSY=0`, 240 frames a second), from a walking key's
+press to the weapon's first move, and from its release to its rest:
+
+| RTT | SW before | SW after | Duke |
+| --- | --- | --- | --- |
+| 120 | 141 / 761 ms | 18 / 633 ms | 88 / 422 ms |
+| 200 | 244 / 859 ms | 19 / 632 ms | 128 / 415 ms |
+
+SW's weapon comes to rest only where its swing crosses the middle, up to
+half a swing (about 0.7 s) after the player stops; that is the game's own
+rule, now without the round trip on top.
+
 The SW "before" range for "other back" is over the runs made: how often the
 game's ticks fell halfway through the input clock's count depends on how the
 two computers' clocks happen to line up.

@@ -256,8 +256,12 @@ to 28 ms), and moves at least as evenly as Duke Nukem 3D's.
   the game moves jumped a tick ahead and back 40 times a second. It is now
   counted from when the game's ticks run, on an even clock that follows them.
   When a tick is late, things wait where they are instead of going back.
-- Your weapon is moved by the game, not by the prediction: it starts and
-  stops swaying a round trip after you start and stop walking.
+- Your weapon's sway follows the prediction too: while the game has the
+  weapon at rest (not raising, firing or reloading it), it is drawn swaying
+  with your predicted movement, so it starts within a frame or two of your
+  key (it started a round trip late, 140 ms at 120 ms round trip and 240 ms at
+  200 ms). It still comes to rest where its swing crosses the middle, as it
+  always has.
 
 `r_maxfps` limits the frame rate when it is set to a number of frames a
 second. By default the game draws as fast as it can, as it always has.

@@ -28,6 +28,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define QUIET
 #include "build.h"
 #include "viewtrace.h"
+#include "common.h"
 
 #include "keys.h"
 #include "names2.h"
@@ -40,6 +41,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //#include "control.h"
 //#include "function.h"
 #include "network.h"
+#include "lists.h"
 #include "timer.h"
 #include <math.h>
 //#include "symutil.h"
@@ -407,4 +409,122 @@ SimSmoothRatio(void)
     double const r = (timerGetFractionalTicks() - simTickMs) / len;
 
     return r <= 0 ? 0 : r >= 1 ? 65536 : (int)(r * 65536);
+}
+
+// The weapon in the local player's hand sways while the player moves
+// (pWeaponBob in panel.cpp).  That runs in the game, from the game's player,
+// so in a network game the weapon started and stopped swaying a round trip
+// after the player did, while the view moved at once.  Duke draws its weapon
+// from the predicted player.  Here the game's panel sprites are left as they
+// are; only where a weapon is drawn changes: while the game has it at its
+// place of rest plus its sway (and nothing else is moving it: raising,
+// firing, reloading), it is drawn with a sway of its own, worked out the same
+// way from the predicted player's movement on a clock of this computer.
+extern char UziRecoilYadj;
+
+static struct
+{
+    SWBOOL valid;       // following the prediction
+    SWBOOL on;          // swaying (PANF_BOB)
+    double ndx;         // sin_ndx
+    double lastms;
+} PredictBob;
+
+static short PredictBobVel(PLAYERp pp)
+{
+    // as pWeaponBob
+    short bobvel = FindDistance2D(pp->xvect, pp->yvect) >> 15;
+    bobvel = bobvel + DIV4(bobvel);
+    return min(bobvel, short(128));
+}
+
+// Once a frame, before the player's panel sprites are drawn.
+void
+PredictWeaponFrame(PLAYERp pp)
+{
+    double const now = timerGetFractionalTicks();
+    double dt = now - PredictBob.lastms;
+    PredictBob.lastms = now;
+
+    if (!PredictionCanFollow(pp))
+    {
+        PredictBob.valid = FALSE;
+        return;
+    }
+
+    if (!PredictBob.valid)
+    {
+        // start from where the game's weapon is
+        PANEL_SPRITEp psp, next;
+        PredictBob.on = FALSE;
+        PredictBob.ndx = 0;
+        TRAVERSE(&pp->PanelSpriteList, psp, next)
+        {
+            if (psp->sin_amt > 0 && psp->bob_height_shift > 0)
+            {
+                PredictBob.on = !!TEST(psp->flags, PANF_BOB);
+                PredictBob.ndx = psp->sin_ndx;
+                break;
+            }
+        }
+        PredictBob.valid = TRUE;
+        dt = 0;
+    }
+
+    if (dt < 0 || dt > 250)
+        dt = 0;
+
+    if (PLAYER_MOVING(ppp))
+        PredictBob.on = TRUE;
+    else if (PredictBob.on && ((int)PredictBob.ndx & 1023) < 70)
+    {
+        // stops where it crosses the middle, as pWeaponBob does
+        PredictBob.on = FALSE;
+        PredictBob.ndx = (int)PredictBob.ndx & 1024;
+    }
+
+    if (PredictBob.on)
+    {
+        // pWeaponBob: (synctics << 3) a tick, and RANDOM_P2(8) * synctics
+        // more, 3.5 * synctics on average
+        double const perms = ((synctics << 3) + 3.5 * synctics) / (synctics * 1000.0 / 120.0);
+        PredictBob.ndx += dt * perms;
+        while (PredictBob.ndx >= 2048)
+            PredictBob.ndx -= 2048;
+    }
+}
+
+// Where to draw the panel sprite psp of the local player: *x, *y are where
+// the game has it, changed when it is a weapon at rest that sways.
+void
+PredictWeaponBob(PANEL_SPRITEp psp, int *x, int *y)
+{
+    if (!PredictBob.valid || psp->sin_amt <= 0 || psp->bob_height_shift <= 0)
+        return;
+
+    PLAYERp const pp = psp->PlayerP;
+    if (pp != Player + myconnectindex)
+        return;
+
+    // Is it where pWeaponBob put it this tick?  Otherwise something else
+    // moves it, and it is drawn where the game has it.
+    int simx = 0, simy = 0;
+    if (TEST(psp->flags, PANF_BOB))
+    {
+        simx = psp->sin_amt * sintable[psp->sin_ndx & 2047] >> 14;
+        simy = (PredictBobVel(pp) >> psp->bob_height_shift) * sintable[(psp->sin_ndx + 512) & 1023] >> 14;
+    }
+    if (psp->x != psp->xorig + simx || psp->y != psp->yorig + simy + UziRecoilYadj)
+        return;
+
+    int bx = 0, by = 0;
+    if (PredictBob.on)
+    {
+        int const ndx = (int)PredictBob.ndx & 2047;
+        bx = psp->sin_amt * sintable[ndx] >> 14;
+        by = (PredictBobVel(ppp) >> psp->bob_height_shift) * sintable[(ndx + 512) & 1023] >> 14;
+    }
+
+    *x = psp->xorig + bx;
+    *y = psp->yorig + by + UziRecoilYadj;
 }
