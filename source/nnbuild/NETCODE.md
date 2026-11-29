@@ -147,7 +147,10 @@ callback, sees every datagram first):
   which stops the old program with "You cannot play with different versions of
   NNBuild!"; Shadow Warrior an `LJ_ANNOUNCE` with an unknown snapshot format
   ("the host runs another build or other game data"); Exhumed, which has no
-  such message, a server line saying to update (it gives up after 15 s). The
+  such message, a server line saying to update; it gives up waiting for the
+  match's roster after 15 s and carries on at its title screen. (Checked with
+  1.0.6 under Xvfb. Without a display, SDL's dummy video driver, the Exhumed
+  title screen crashes in either release, network or not: not this.) The
   other way round, a new player asks an old host the probe both ways while it
   connects: an old host answers only the 8-byte one, and after six such answers
   with no enet connection the player stops with "The server runs an older
