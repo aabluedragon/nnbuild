@@ -25,6 +25,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //-------------------------------------------------------------------------
 #define QUIET
 #include "build.h"
+#include "viewtrace.h"
 #include "pragmas.h"
 #include "cache1d.h"
 
@@ -2525,6 +2526,31 @@ drawscreen(PLAYERp pp)
             tq16ang = camAng;
             tq16horiz = camHoriz;
             tsectnum = camSect;
+        }
+    }
+
+    if (pp == Player + myconnectindex)
+        viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
+                        (BUTTON(gamefunc_Move_Backward) ? VIEWTRACE_BACKWARD : 0) |
+                        (BUTTON(gamefunc_Strafe_Left) ? VIEWTRACE_STRAFELEFT : 0) |
+                        (BUTTON(gamefunc_Strafe_Right) ? VIEWTRACE_STRAFERIGHT : 0) |
+                        (BUTTON(gamefunc_Turn_Left) ? VIEWTRACE_TURNLEFT : 0) |
+                        (BUTTON(gamefunc_Turn_Right) ? VIEWTRACE_TURNRIGHT : 0) |
+                        (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
+                        (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
+                        tx, ty, tz, tq16ang, tq16horiz, movefifoplc, predictmovefifoplc);
+    if (pp == Player + myconnectindex && viewtrace_file())
+    {
+        short pnum;
+        TRAVERSE_CONNECT(pnum)
+        {
+            if (pnum == myconnectindex)
+                continue;
+            PLAYERp op = Player + pnum;
+            viewtrace_other(op->oposx + mulscale16(op->posx - op->oposx, smoothratio),
+                            op->oposy + mulscale16(op->posy - op->oposy, smoothratio),
+                            op->oposz + mulscale16(op->posz - op->oposz, smoothratio));
+            break;
         }
     }
 

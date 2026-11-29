@@ -1,0 +1,86 @@
+// A record of the view the game draws, for tests only (tests/sw/prediction.sh).
+//
+// With NNB_VIEWTRACE=<file> in its environment the game writes one line for
+// each frame it draws:
+//
+//   F <ms> <keys> <x> <y> <z> <ang> <horiz> <tic> <predtic>
+//
+// <ms> is the time in milliseconds (CLOCK_MONOTONIC on Linux), <keys> the movement keys
+// the game sees held at that frame (VIEWTRACE_* bits), <ang> and <horiz> are
+// 16.16 fixed point, <tic> the last game tick run and <predtic> the last tick
+// the local player's prediction ran to.  Other lines start with another
+// letter: "C <ms> <tic>" a prediction that was wrong and was done again;
+// "O <ms> <x> <y> <z>" where another player (the first one) is drawn in the
+// same frame, which the game moves, not the prediction.
+//
+// Without the variable nothing is written and the cost is one test of a
+// pointer.  Nothing here changes the game.
+
+#pragma once
+
+#include "compat.h"
+#include "timer.h"
+#ifdef __linux__
+# include <time.h>
+#endif
+
+#define VIEWTRACE_FORWARD     1
+#define VIEWTRACE_BACKWARD    2
+#define VIEWTRACE_STRAFELEFT  4
+#define VIEWTRACE_STRAFERIGHT 8
+#define VIEWTRACE_TURNLEFT    16
+#define VIEWTRACE_TURNRIGHT   32
+#define VIEWTRACE_JUMP        64
+#define VIEWTRACE_CROUCH      128
+
+// The same clock as the key script's log (tests/menus/sdlkeys.c), so that a
+// key's time and a frame's time can be compared.
+static inline double viewtrace_ms(void)
+{
+#ifdef __linux__
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6;
+#else
+    return (double)timerGetNanoTicks() * 1000.0 / (double)timerGetNanoTickRate();
+#endif
+}
+
+static inline FILE *viewtrace_file(void)
+{
+    static FILE *fp;
+    static int  opened;
+    if (!opened)
+    {
+        opened = 1;
+        char const *name = getenv("NNB_VIEWTRACE");
+        if (name && name[0])
+        {
+            fp = fopen(name, "w");
+            if (fp)
+                setvbuf(fp, NULL, _IOFBF, 1 << 16);
+        }
+    }
+    return fp;
+}
+
+static inline void viewtrace_frame(int keys, int x, int y, int z, int32_t ang, int32_t horiz, int tic, int predtic)
+{
+    FILE *fp = viewtrace_file();
+    if (fp)
+        fprintf(fp, "F %.3f %d %d %d %d %d %d %d %d\n", viewtrace_ms(), keys, x, y, z, (int)ang, (int)horiz, tic, predtic);
+}
+
+static inline void viewtrace_correction(int tic)
+{
+    FILE *fp = viewtrace_file();
+    if (fp)
+        fprintf(fp, "C %.3f %d\n", viewtrace_ms(), tic);
+}
+
+static inline void viewtrace_other(int x, int y, int z)
+{
+    FILE *fp = viewtrace_file();
+    if (fp)
+        fprintf(fp, "O %.3f %d %d %d\n", viewtrace_ms(), x, y, z);
+}

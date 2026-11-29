@@ -27,6 +27,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <thread>
 
 #include "duke3d.h"
+#include "viewtrace.h"
 //#include "types.h"
 #include "scriplib.h"
 //#include "file_lib.h"
@@ -3638,6 +3639,32 @@ void G_DrawRooms(int snum,int smoothratio)
             }
 
             break;
+        }
+
+        if (snum == myconnectindex)
+            viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
+                            (BUTTON(gamefunc_Move_Backward) ? VIEWTRACE_BACKWARD : 0) |
+                            (BUTTON(gamefunc_Strafe_Left) ? VIEWTRACE_STRAFELEFT : 0) |
+                            (BUTTON(gamefunc_Strafe_Right) ? VIEWTRACE_STRAFERIGHT : 0) |
+                            (BUTTON(gamefunc_Turn_Left) ? VIEWTRACE_TURNLEFT : 0) |
+                            (BUTTON(gamefunc_Turn_Right) ? VIEWTRACE_TURNRIGHT : 0) |
+                            (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
+                            (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
+                            ud.camerapos.x, ud.camerapos.y, ud.camerapos.z, ud.cameraq16ang, ud.cameraq16horiz,
+                            movefifoplc, predictfifoplc);
+        if (snum == myconnectindex && viewtrace_file())
+        {
+            int op;
+            TRAVERSE_CONNECT(op)
+            {
+                if (op == myconnectindex)
+                    continue;
+                DukePlayer_t const *const o = g_player[op].ps;   // as G_DoSpriteAnimations draws it
+                viewtrace_other(o->opos.x + mulscale16(o->pos.x - o->opos.x, smoothratio),
+                                o->opos.y + mulscale16(o->pos.y - o->opos.y, smoothratio),
+                                o->opos.z + mulscale16(o->pos.z - o->opos.z, smoothratio));
+                break;
+            }
         }
 
         int const noDraw = X_OnEventWithReturn(EVENT_DISPLAYROOMS, p->i, snum, 0);

@@ -27,6 +27,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //#define MAIN
 #define QUIET
 #include "build.h"
+#include "viewtrace.h"
 
 #include "keys.h"
 #include "names2.h"
@@ -217,6 +218,8 @@ CorrectPrediction(int actualfifoplc)
 
 //    //DSPRINTF(ds,"PREDICT ERROR: %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld", fix16_to_int(predict->q16ang),  fix16_to_int(Player[myconnectindex].q16ang), predict->x,    Player[myconnectindex].posx, predict->y,    Player[myconnectindex].posy, predict->z,    Player[myconnectindex].posz,  fix16_to_int(predict->q16horiz),fix16_to_int(Player[myconnectindex].q16horiz));
 //    MONO_PRINT(ds);
+
+    viewtrace_correction(actualfifoplc);
 
     InitPrediction(&Player[myconnectindex]);
     // puts the predicted pos back to actual pos
