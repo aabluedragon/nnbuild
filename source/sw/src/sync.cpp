@@ -602,6 +602,7 @@ void SyncTraceMove(void)
         TRACE_ADD(world, sector[i].floorpicnum); TRACE_ADD(world, sector[i].ceilingpicnum);
         TRACE_ADD(world, sector[i].lotag); TRACE_ADD(world, sector[i].hitag); TRACE_ADD(world, sector[i].extra);
         TRACE_ADD(world, sector[i].floorshade); TRACE_ADD(world, sector[i].ceilingshade);
+        TRACE_ADD(world, sector[i].floorstat); TRACE_ADD(world, sector[i].ceilingstat);
     }
     for (i = 0; i < numwalls; i++)
     {
