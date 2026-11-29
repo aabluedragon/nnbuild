@@ -133,7 +133,11 @@ say The next level starts in one minute
 **Player list.** Hold **Backslash** during a network game to see the
 players: name with the player's colour, score, health (100 is full) and
 ping. A host without a window is left out. The score is the number the game
-shows at the top of the screen. To use another key, type
+shows at the top of the screen, and the game counts it its own way: a player
+loses a point for dying by their own hand or by the level, and gains one when
+another player kills them; the killer's score does not change. This is how
+the code recovered from the original game does it, and other ports keep it. To
+use another key, type
 `bind <key> gamefunc_Show_Scoreboard` in the console. See [Playing online](../multiplayer/playing-online.md#the-player-list).
 
 ## KEX mode
