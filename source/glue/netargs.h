@@ -15,11 +15,14 @@
 //   --wait/-w                 dedicated server: DON'T auto-start; hold in the lobby for players
 //   --startnow/-sn            force auto-start even on a windowed -server (dedicated already does)
 //   --headless/-hl or --dedicated/-dd   run a windowless dedicated server (auto-starts by default)
+//   --noweb/--no-web         (host) take no players from web browsers (NETCODE.md §7d)
 //
 // A game passes NULL for any hook/var it does not support; that flag is still
 // accepted (and consumed) but does nothing, so command lines stay portable.
 //
 #include "compat.h"
+
+void mmulti_allowwebplayers(int allow);   // mmulti.h (not included: the games declare its globals their own way)
 
 // One help blurb, printed by every game's -help so the flags are discoverable and
 // documented in exactly one place.
@@ -34,6 +37,7 @@
 "  --nplayers / -np <N>          players to wait for before a dedicated server auto-starts (default 2)\n" \
 "  --startnow / -sn              auto-start with present players\n" \
 "  --wait / -w                   dedicated: hold in the lobby instead of auto-starting\n" \
+"  --noweb                       (host) take no players from web browsers\n" \
 "  (options also accept --flag=value; old -long-name spellings remain compatible)\n"
 
 struct nnb_netarg_ctx
@@ -118,6 +122,11 @@ static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const ch
             *cx->startNowPlayers = v < 2 ? 2 : (v > hi ? hi : v);
         }
         return valConsumed;
+    }
+    if (!Bstrcasecmp(flag, "noweb") || !Bstrcasecmp(flag, "no-web"))
+    {
+        mmulti_allowwebplayers(0);   // the enet games ask the same (enet_webnet_attach)
+        return 1;
     }
     if (!Bstrcasecmp(flag, "startnow") || !Bstrcasecmp(flag, "sn"))
     {

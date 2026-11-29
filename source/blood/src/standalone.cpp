@@ -1,0 +1,33 @@
+// The program that holds Blood alone (the makefile's "nblood").
+//
+// In the combined program the engine's entry point is the game selector
+// (source/nnbuild/src/gameselect.cpp), which starts the chosen game and passes
+// the engine's callbacks on to it. For that, this game's own copies carry the
+// prefix "Blood_". A program with Blood alone has no selector, so here the
+// engine's names lead straight to the game.
+//
+// The web build is such a program: the WebAssembly tools cannot join several
+// games into one (docs/src/building/web.md). The makefile leaves this file out
+// of the combined program.
+
+#include "build.h"
+#include "baselayer.h"
+
+int Blood_app_main(int argc, char const * const * argv);   // blood.cpp
+const char *Blood_G_DefaultDefFile(void);                   // common.cpp
+void Blood_faketimerhandler(void);                          // network.cpp
+
+int app_main(int argc, char const * const * argv)
+{
+    return Blood_app_main(argc, argv);
+}
+
+const char *G_DefaultDefFile(void)
+{
+    return Blood_G_DefaultDefFile();
+}
+
+void faketimerhandler(void)
+{
+    Blood_faketimerhandler();
+}

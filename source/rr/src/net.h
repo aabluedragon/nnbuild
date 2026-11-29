@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #endif
 
 #include "enet.h"
+#include "enet_webnet.h"   // players in web browsers join through the same socket
 
 // net packet specification/compatibility version
 // 2: NNBuild, joining a running match (larger sync records, the players of a

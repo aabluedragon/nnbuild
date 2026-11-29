@@ -39,6 +39,21 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #define TIMERUPDATESIZ 32
 
 ENetHost *g_netServer = NULL;
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+// NNBuild: the web build joins the host named in its page's address (?join=).
+// When the join comes to nothing, or the host is lost, the page loads again
+// without that address, which brings the game back at its menu, and says why
+// (nnbRestart in platform/web/index.html). Does not return.
+static void Net_WebBackToMenu(const char *reason)
+{
+    LOG_F(INFO, "%s Returning to the menu.", reason);
+    EM_ASM({ Module['nnbRestart']('menu', UTF8ToString($0)); }, reason);
+    for (;;)   // the page is on its way out; nothing more of the game may run
+        emscripten_sleep(1000);
+}
+#endif
 ENetHost *g_netClient = NULL;
 ENetPeer *g_netClientPeer = NULL;
 ENetPeer* g_netPlayerPeer[MAXPLAYERS];
@@ -2971,6 +2986,9 @@ void Net_Connect(const char *srvaddr)
     }
 
     LOG_F(ERROR, "Could not connect to %s:%d", oursrvaddr, address.port);
+#ifdef __EMSCRIPTEN__
+    Net_WebBackToMenu("Could not connect to the server.");
+#endif
     Xfree(oursrvaddr);
     Net_Disconnect();
 }
@@ -3091,6 +3109,7 @@ void Net_Disconnect(void)
                 break;
             }
         }
+        enet_webnet_detach();
         enet_host_destroy(g_netServer);
         g_netServer = NULL;
     }
@@ -3128,6 +3147,11 @@ void Net_ReceiveDisconnect(ENetEvent *event)
     }
 
     LOG_F(WARNING, "Disconnected from the host: %s", why);
+#ifdef __EMSCRIPTEN__
+    char text[128];
+    Bsnprintf(text, sizeof(text), "Disconnected from the server: %s.", why);
+    Net_WebBackToMenu(text);
+#endif
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -3305,6 +3329,9 @@ void Net_GetPackets(void)
 
     if (g_netServer)
     {
+        // NNBuild: once the match runs, a player from a web browser joins a
+        // running match, which needs a program of the host's kind (32/64-bit).
+        enet_webnet_set_running(g_netMatchRunning || (g_player[myconnectindex].ps->gm & MODE_GAME));
         Net_HandleClientPackets();
 
         // NNBuild: headless/dedicated auto-start. Once the pre-game lobby has the
@@ -5099,6 +5126,11 @@ static void Net_ReceiveLateJoinState(const uint8_t *pbuf, int32_t length)
 static void Net_LateJoinFailed(const char *why)
 {
     LOG_F(ERROR, "Cannot join the running match: %s", why);
+#ifdef __EMSCRIPTEN__
+    char text[160];
+    Bsnprintf(text, sizeof(text), "Cannot join the running match: %s.", why);
+    Net_WebBackToMenu(text);
+#endif
     G_AddUserQuote("Cannot join the match");
     DO_FREE_AND_NULL(s_joinState);
     s_lateJoinWaiting = 0;

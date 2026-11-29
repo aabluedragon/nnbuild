@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "pragmas.h"
 #ifndef NETCODE_DISABLE
 #include "enet.h"
+#include "enet_webnet.h"     // players in web browsers join through the same socket
 #endif
 #include "compat.h"
 #include "crc32.h"
@@ -79,6 +80,21 @@ bool gNetNotifyProfileUpdate = false; // inform the user that their gProfile set
 bool gNetNotifySpectating = false; // inform every player that we're spectating
 
 NETWORKMODE gNetMode = NETWORK_NONE;
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+// NNBuild: the web build joins the host named in its page's address (?join=).
+// When the join comes to nothing, or the host is lost, the page loads again
+// without that address, which brings the game back at its menu, and says why
+// (nnbRestart in platform/web/index.html). Does not return.
+static void netWebBackToMenu(const char *reason)
+{
+    LOG_F(INFO, "%s Returning to the menu.", reason);
+    EM_ASM({ Module['nnbRestart']('menu', UTF8ToString($0)); }, reason);
+    for (;;)   // the page is on its way out; nothing more of the game may run
+        emscripten_sleep(1000);
+}
+#endif
 char gNetAddress[48];
 // PORT-TODO: Use different port?
 int gNetPort = kNetDefaultPort;
@@ -1769,6 +1785,16 @@ void netInitialize(bool bConsole)
         netResetToSinglePlayer();
         return;
     }
+#ifdef __EMSCRIPTEN__
+    if (gNetMode == NETWORK_SERVER)
+    {
+        // A web page cannot take connections: the web build only joins.
+        LOG_F(ERROR, "The web build cannot host a match; it can join one (?join=<address>).");
+        netDeinitialize();
+        netResetToSinglePlayer();
+        return;
+    }
+#endif
     if (gNetMode == NETWORK_SERVER)
     {
         memset(gNetPlayerPeer, 0, sizeof(gNetPlayerPeer));
@@ -1783,6 +1809,7 @@ void netInitialize(bool bConsole)
             netResetToSinglePlayer();
             return;
         }
+        enet_webnet_attach(gNetENetServer);   // NNBuild: players in web browsers (NETCODE.md §7d)
 
         numplayers = 1;
         // NNBuild: -server gives the player slots. A host that lets players into a
@@ -1940,6 +1967,9 @@ void netInitialize(bool bConsole)
         }
         
         enet_host_service(gNetENetServer, NULL, 0);
+        // NNBuild: from now on a player from a web browser joins a running match,
+        // which needs a program of the host's kind (32-bit or 64-bit).
+        enet_webnet_set_running(1);
     }
     else if (gNetMode == NETWORK_CLIENT)
     {
@@ -1987,6 +2017,9 @@ void netInitialize(bool bConsole)
         else
         {
             LOG_F(ERROR, "Could not connect to %s:%i", gNetAddress, gNetPort);
+#ifdef __EMSCRIPTEN__
+            netWebBackToMenu("Could not connect to the server.");
+#endif
             netDeinitialize();
             netResetToSinglePlayer();
             videoNextPage();
@@ -2027,6 +2060,13 @@ void netInitialize(bool bConsole)
                 case ENET_EVENT_TYPE_DISCONNECT:
                 case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT:
                     LOG_F(ERROR, "Lost connection to server%s", netByeText(event.type == ENET_EVENT_TYPE_DISCONNECT ? event.data : 0));
+#ifdef __EMSCRIPTEN__
+                    {
+                        char why[128];
+                        Bsnprintf(why, sizeof(why), "Lost the connection to the server%s.", netByeText(event.type == ENET_EVENT_TYPE_DISCONNECT ? event.data : 0));
+                        netWebBackToMenu(why);
+                    }
+#endif
                     netDeinitialize();
                     netResetToSinglePlayer();
                     return;
@@ -2099,6 +2139,7 @@ void netDeinitialize(void)
         if (gNetENetServer)
         {
             netServerDisconnect();
+            enet_webnet_detach();
             enet_host_destroy(gNetENetServer);
         }
         else if (gNetENetClient)
@@ -2278,6 +2319,9 @@ void netUpdate(void)
             case ENET_EVENT_TYPE_DISCONNECT:
             case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT: // NNBuild: this enet reports a silent host with an event of its own
                 LOG_F(ERROR, "Lost connection to server%s", netByeText(event.type == ENET_EVENT_TYPE_DISCONNECT ? event.data : 0));
+#ifdef __EMSCRIPTEN__
+                netWebBackToMenu("Lost the connection to the server.");
+#endif
                 netDeinitialize();
                 netResetToSinglePlayer();
                 gQuitGame = gRestartGame = true;

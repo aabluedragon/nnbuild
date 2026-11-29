@@ -1,0 +1,33 @@
+// The program that holds Redneck Rampage alone (the makefile's "rednukem").
+//
+// In the combined program the engine's entry point is the game selector
+// (source/nnbuild/src/gameselect.cpp), which starts the chosen game and passes
+// the engine's callbacks on to it. For that, this game's own copies carry the
+// prefix "RR_". A program with Redneck Rampage alone has no selector, so here the
+// engine's names lead straight to the game.
+//
+// The web build is such a program: the WebAssembly tools cannot join several
+// games into one (docs/src/building/web.md). The makefile leaves this file out
+// of the combined program.
+
+#include "build.h"
+#include "baselayer.h"
+
+int RR_app_main(int argc, char const * const * argv);      // game.cpp
+const char *RR_G_DefaultDefFile(void);                      // common.cpp
+void RR_faketimerhandler(void);                             // net.cpp
+
+int app_main(int argc, char const * const * argv)
+{
+    return RR_app_main(argc, argv);
+}
+
+const char *G_DefaultDefFile(void)
+{
+    return RR_G_DefaultDefFile();
+}
+
+void faketimerhandler(void)
+{
+    RR_faketimerhandler();
+}

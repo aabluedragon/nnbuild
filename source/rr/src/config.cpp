@@ -326,6 +326,15 @@ void CONFIG_SetDefaults(void)
     ud.setup.forcesetup = 1;
     ud.setup.noautoload = 1;
     ud.setup.fullscreen = 1;
+#ifdef __EMSCRIPTEN__
+    // The web build draws a small picture with the software renderer, which is
+    // all it has, and lets the page scale it up. A web page cannot open full
+    // screen by itself: the browser allows that only after a key or a click.
+    ud.setup.fullscreen = 0;
+    ud.setup.xdim = 640;
+    ud.setup.ydim = 480;
+    ud.setup.bpp = 8;
+#endif
     ud.setup.usemouse = 1;
 
     ud.config.VoiceToggle = 5; // bitfield, 1 = local, 2 = dummy, 4 = other players in DM
@@ -841,6 +850,12 @@ int32_t CONFIG_ReadSetup(void)
     SCRIPT_GetNumber(ud.config.scripthandle, "Screen Setup", "ScreenBPP", &ud.setup.bpp);
     
     if (ud.setup.bpp < 8) ud.setup.bpp = 32;
+#ifdef __EMSCRIPTEN__
+    // See CONFIG_SetDefaults: the page does not start full screen, whatever
+    // the last visit ended with.
+    ud.setup.fullscreen = 0;
+    ud.setup.bpp = 8;
+#endif
 
 #ifdef POLYMER
     int32_t rendmode = 0;
@@ -953,6 +968,7 @@ void CONFIG_WriteSetup(uint32_t flags)
     {
         SCRIPT_Save(ud.config.scripthandle, g_setupFileName);
         SCRIPT_Free(ud.config.scripthandle);
+        ud.config.scripthandle = -1;
         return;
     }
 
@@ -1065,7 +1081,10 @@ void CONFIG_WriteSetup(uint32_t flags)
     SCRIPT_Save(ud.config.scripthandle, g_setupFileName);
 
     if ((flags & 2) == 0)
+    {
         SCRIPT_Free(ud.config.scripthandle);
+        ud.config.scripthandle = -1;   // freed: a later call starts a new one (the web build writes more than once)
+    }
 
     OSD_Printf("Wrote %s\n",g_setupFileName);
     CONFIG_WriteSettings();

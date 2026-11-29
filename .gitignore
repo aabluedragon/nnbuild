@@ -6,11 +6,17 @@ obj/
 /nnbuild.wasm
 /voidsw.js
 /voidsw.wasm
+/nblood.js
+/nblood.wasm
+/rednukem.js
+/rednukem.wasm
 
 /eduke32
 /mapster32
 /nnbuild
 /voidsw
+/nblood
+/rednukem
 /wangulator
 /ekenbuild
 /ekenbuild-editor

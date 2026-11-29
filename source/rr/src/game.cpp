@@ -8404,6 +8404,14 @@ int RR_app_main(int argc, char const * const * argv)
     if (g_scriptDebug)
         initprintf("CON debugging activated (level %d).\n",g_scriptDebug);
 
+#ifdef __EMSCRIPTEN__
+    if (g_networkMode == NET_SERVER)
+    {
+        // A web page cannot take connections: the web build only joins.
+        LOG_F(ERROR, "The web build cannot host a match; it can join one (?join=<address>).");
+        g_networkMode = NET_CLIENT;   // the mode of a game that is not a host
+    }
+#endif
 #ifndef NETCODE_DISABLE
     if (g_networkMode == NET_SERVER/* || g_networkMode == NET_DEDICATED_SERVER*/)
     {
@@ -8412,7 +8420,11 @@ int RR_app_main(int argc, char const * const * argv)
 
         if (g_netServer == NULL)
             initprintf("An error occurred while trying to create an ENet server host.\n");
-        else initprintf("Multiplayer server initialized\n");
+        else
+        {
+            initprintf("Multiplayer server initialized\n");
+            enet_webnet_attach(g_netServer);   // NNBuild: players in web browsers (NETCODE.md §7d)
+        }
     }
 #endif
     numplayers = 1;
@@ -8568,6 +8580,12 @@ int RR_app_main(int argc, char const * const * argv)
 
     OSD_Exec(tempbuf);
     OSD_Exec("autoexec.cfg");
+    // -cmd <console command> on the command line: after the saved settings, so
+    // that it wins over them.
+    extern char const *g_startupCommands[];
+    extern int g_numStartupCommands;
+    for (int i = 0; i < g_numStartupCommands; i++)
+        OSD_Dispatch(g_startupCommands[i]);
 
     CONFIG_SetDefaultKeys(keydefaults, true);
 

@@ -428,6 +428,15 @@ void CONFIG_SetDefaults(void)
     gSetup.noautoload       = 1;
     gSetup.quickstart       = 0;
     gSetup.fullscreen       = 1;
+#ifdef __EMSCRIPTEN__
+    // The web build draws a small picture with the software renderer, which is
+    // all it has, and lets the page scale it up. A web page cannot open full
+    // screen by itself: the browser allows that only after a key or a click.
+    gSetup.fullscreen       = 0;
+    gSetup.xdim             = 640;
+    gSetup.ydim             = 480;
+    gSetup.bpp              = 8;
+#endif
     gSetup.usemouse         = 1;
     gSetup.firstlaunch      = 1;
     Bstrcpy(gSetup.lastini, BloodIniFile);
@@ -1064,6 +1073,12 @@ int CONFIG_ReadSetup(void)
     }
 
     if (gSetup.bpp < 8) gSetup.bpp = 32;
+#ifdef __EMSCRIPTEN__
+    // See CONFIG_SetDefaults: the page does not start full screen, whatever
+    // the last visit ended with.
+    gSetup.fullscreen = 0;
+    gSetup.bpp = 8;
+#endif
 
 #ifdef POLYMER
     int32_t rendmode = 0;
@@ -1289,7 +1304,10 @@ void CONFIG_WriteSetup(uint32_t flags)
     SCRIPT_Save(scripthandle, SetupFilename);
 
     if ((flags & 2) == 0)
+    {
         SCRIPT_Free(scripthandle);
+        scripthandle = -1;   // freed: a later call starts a new one (the web build writes more than once)
+    }
 
     OSD_Printf("Wrote %s\n",SetupFilename);
     CONFIG_WriteSettings();

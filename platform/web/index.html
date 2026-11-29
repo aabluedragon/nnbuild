@@ -65,7 +65,7 @@
     <div id="status">Loading…</div>
     <div id="bar" hidden><i></i></div>
     <div id="choices" hidden>
-      <label class="pick"><span id="picklabel">Choose your game data file</span><input id="file" type="file" accept=".grp,.GRP"></label>
+      <label class="pick"><span id="picklabel">Choose your game data file</span><input id="file" type="file" accept=".grp,.GRP" multiple></label>
     </div>
   </div>
 </div>
@@ -108,6 +108,13 @@ const $ = id => document.getElementById(id);
 //            hold a 64-bit build beside them (<program>64.js, <program>64.wasm);
 //            see "wantBits" below
 //   data     the name of the game data file
+//   magic    what that file starts with (default: "KenSilverman", a GRP file)
+//   files    other files of the game's data, kept beside it (optional). Those
+//            the web server has next to the page are fetched with it; a player
+//            who chooses the files picks them together with the data file.
+//            fullFiles are the full version's, which the web server is asked
+//            for only when moreFiles says so
+//   accept   the kinds of file the player is offered to choose (default .grp)
 //   home     the folder the program works in, which is kept in this browser
 //   start    launch options that start the game, given where the data file is
 //   join     launch options that join a host, given its address and the kind
@@ -116,6 +123,7 @@ const $ = id => document.getElementById(id);
 //   failed   launch options that make the game's own menu say why a join
 //            failed. Where a game has none, the page says it
 //   command  launch options that run a console command (?cmd=)
+//   note     what to say when asking the player for the files (optional)
 //   keys     the line about the game's keys under the picture
 const games = {
   duke: {
@@ -148,7 +156,55 @@ const games = {
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, the left <kbd>Ctrl</kbd> crouches,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
   },
+  blood: {
+    name: 'Blood',
+    program: 'nblood',
+    data: 'BLOOD.RFF',
+    magic: 'RFF\x1a',
+    // The files of the shareware version, and those only the full version has.
+    files: ['BLOOD.INI', 'GUI.RFF', 'SOUNDS.RFF', 'SURFACE.DAT', 'TABLES.DAT', 'VOXEL.DAT', 'SHARE000.ART'],
+    fullFiles: [...Array.from({ length: 18 }, (_, i) => 'TILES' + String(i).padStart(3, '0') + '.ART'),
+                'CPART07.AR_', 'CPART15.AR_'],
+    // Fetched from the web server only when it has no shareware pictures.
+    moreFiles: got => got.includes('SHARE000.ART') ? [] : games.blood.fullFiles,
+    accept: '.rff,.RFF,.art,.ART,.dat,.DAT,.ini,.INI,.ar_,.AR_',
+    note: 'Choose all of Blood\'s files at once: BLOOD.RFF, SOUNDS.RFF, GUI.RFF, the .ART, .DAT and BLOOD.INI files. The shareware version works too.',
+    home: '/nnbuild-blood',
+    // -nosetup: no start-up window. -j <folder>: look for the data there.
+    start: grp => ['-usecwd', '-nosetup', '-j', grp.slice(0, grp.lastIndexOf('/'))],
+    // -quick: straight to the match, without the logos. Blood takes the host's
+    // port apart from its address.
+    join: address => {
+      const [host, port] = splitAddress(address);
+      return ['-quick', '-client', host, ...(port ? ['-port', port] : [])];
+    },
+    command: text => ['-cmd', text],
+    keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches,
+      <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+  },
+  rr: {
+    name: 'Redneck Rampage',
+    program: 'rednukem',
+    data: 'REDNECK.GRP',
+    home: '/nnbuild-rr',
+    // -nosetup: no start-up window. -j <folder>: look for the data file there.
+    start: grp => ['-usecwd', '-nosetup', '-j', grp.slice(0, grp.lastIndexOf('/'))],
+    // -nologo: straight to the match, without the logos.
+    join: address => ['-nologo', '-connect', address],
+    command: text => ['-cmd', text],
+    keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches,
+      <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+  },
 };
+// "a.b.c.d:port", "[v6]:port", "name:port" or an address alone: [address, port or ''].
+function splitAddress(address) {
+  const v6 = /^\[(.*)\](?::(\d+))?$/.exec(address);
+  if (v6) return [v6[1], v6[2] || ''];
+  const parts = address.split(':');
+  return parts.length === 2 ? parts : [address, ''];
+}
 // Which game this page serves: the one named with ?game=; or the one a folder
 // in the page's address is named after (/duke/, /sw/); or the one named in this
 // file's <html data-game="...">, which the build script sets in the copy of
@@ -169,7 +225,8 @@ new MutationObserver(() => {
   if (!document.title.includes(game.name)) document.title = game.name + ' - ' + document.title;
 }).observe(document.querySelector('title'), { childList: true });
 $('gamename').textContent = game.name;
-$('picklabel').textContent = 'Choose your ' + game.data;
+$('picklabel').textContent = 'Choose your ' + (game.files ? game.name + ' files' : game.data);
+$('file').accept = game.accept || '.grp,.GRP';
 $('keys').innerHTML = game.keys;
 const overlay = $('overlay'), statusEl = $('status'), bar = $('bar'), choices = $('choices');
 const logEl = $('log');
@@ -198,6 +255,7 @@ let no64 = false;                                 // this game's folder turned o
 const HOME = game.home;                           // kept in the browser between visits
 const KEPT_GRP = HOME + '/data/' + game.data;     // a file the player chose
 const SERVED_GRP = '/served/' + game.data;        // a file from the web server: not kept
+const GAME_FILES = [...(game.files || []), ...(game.fullFiles || [])];   // more files of the game's data (Blood)
 const loading = 'Loading ' + game.name + '…';
 
 function setStatus(text) { statusEl.textContent = text; }
@@ -249,7 +307,9 @@ function fitPicture() {
 new MutationObserver(fitPicture).observe($('canvas'), { attributes: true, attributeFilter: ['width', 'height'] });
 
 let servedGrp;            // undefined: still looking; null: none; Uint8Array: downloaded
+let servedFiles = [];     // [name, Uint8Array] of the game's other files from the web server
 let chosenGrp = null;     // Uint8Array the player picked just now
+let chosenFiles = [];     // [name, Uint8Array] of the other files the player picked with it
 let storeReady = false;   // the program is loaded and the kept folder has been read
 let persistent = false;   // the kept folder really is kept (IndexedDB works here)
 let started = false;
@@ -274,9 +334,10 @@ async function download(url, onProgress) {
   return got === total ? data : data.subarray(0, got);
 }
 
-// A Build game data file starts with the words "KenSilverman".
+// A Build game data file starts with the words "KenSilverman" (Blood's with "RFF" and 1A).
 function looksLikeGrp(data) {
-  return !!data && data.length > 16 && new TextDecoder().decode(data.subarray(0, 12)) === 'KenSilverman';
+  const magic = game.magic || 'KenSilverman';
+  return !!data && data.length > 16 && new TextDecoder('latin1').decode(data.subarray(0, magic.length)) === magic;
 }
 
 function exists(path) { try { Module.FS.stat(path); return true; } catch { return false; } }
@@ -297,10 +358,16 @@ function keep(done) {
 }
 
 $('file').onchange = async ev => {
-  const file = ev.target.files[0];
-  if (!file) return;
-  const data = new Uint8Array(await file.arrayBuffer());
-  if (!looksLikeGrp(data)) { ask('That file is not a game data file. Choose ' + game.data + '.'); return; }
+  const files = Array.from(ev.target.files);
+  if (!files.length) return;
+  // The data file: the one of its name, else the only one chosen.
+  const main = files.find(f => f.name.toUpperCase() === game.data) || (files.length === 1 ? files[0] : null);
+  const data = main ? new Uint8Array(await main.arrayBuffer()) : null;
+  if (!looksLikeGrp(data)) { ask('That is not the game\'s data. Choose ' + game.data + (GAME_FILES.length ? ' and the files that go with it.' : '.')); return; }
+  chosenFiles = [];
+  for (const f of files)
+    if (f !== main && GAME_FILES.includes(f.name.toUpperCase()))
+      chosenFiles.push([f.name.toUpperCase(), new Uint8Array(await f.arrayBuffer())]);
   chosenGrp = data;
   choices.hidden = true;
   maybeStart();
@@ -309,7 +376,8 @@ $('file').onchange = async ev => {
 $('forget').onclick = ev => {
   ev.preventDefault();
   if (!storeReady) return;
-  try { Module.FS.unlink(KEPT_GRP); } catch { /* there was none */ }
+  for (const name of [game.data, ...GAME_FILES])
+    try { Module.FS.unlink(HOME + '/data/' + name); } catch { /* there was none */ }
   keep(() => location.reload());
 };
 
@@ -329,19 +397,23 @@ function maybeStart() {
   if (chosenGrp) {
     FS.mkdirTree(HOME + '/data');
     FS.writeFile(KEPT_GRP, chosenGrp);
+    for (const [name, data] of chosenFiles) FS.writeFile(HOME + '/data/' + name, data);
     chosenGrp = null;
+    chosenFiles = [];
     grp = KEPT_GRP;
     keep();
   } else if (servedGrp) {
     FS.mkdirTree('/served');
     FS.writeFile(SERVED_GRP, servedGrp);
+    for (const [name, data] of servedFiles) FS.writeFile('/served/' + name, data);
     servedGrp = null;
+    servedFiles = [];
     $('datanote').textContent = 'The game data comes with this site. Your settings and saved games stay in this browser on your computer.';
     grp = SERVED_GRP;
   } else if (exists(KEPT_GRP)) {
     grp = KEPT_GRP;
   } else {
-    ask('Choose your ' + game.data + ' to play. The file of the shareware episode works too.');
+    ask(game.note || 'Choose your ' + game.data + ' to play. The file of the shareware episode works too.');
     return;
   }
 
@@ -367,7 +439,9 @@ function maybeStart() {
   if (joinAddress) {
     // The kind of connection, for the network layer's /w<n>: 0 is whichever works.
     const kinds = { rtc: 1, webrtc: 1, wt: 2, webtransport: 2, bridge: 3 };
-    args.push(...game.join(joinAddress, kinds[(params.get('net') || '').toLowerCase()] || 0));
+    const kind = kinds[(params.get('net') || '').toLowerCase()] || 0;
+    Module.nnbNetKind = kind;      // for a game that has no /w<n> (Blood, Redneck Rampage)
+    args.push(...game.join(joinAddress, kind));
   }
   try { Module.callMain(args); }
   catch (err) { programEnded(err); }
@@ -468,6 +542,14 @@ var Module = {
   // The 64-bit build is the same program under another name (see below).
   locateFile: path => path === game.program + '.wasm' ? program + '.wasm' : path,
   noInitialRun: true,
+  // ?env=NAME=value, as many as wanted: environment variables for the program,
+  // for tests and debugging (for example ?env=BLOOD_SYNCDUMP=1).
+  preRun: [() => {
+    for (const pair of params.getAll('env')) {
+      const at = pair.indexOf('=');
+      if (at > 0 && Module.ENV) Module.ENV[pair.slice(0, at)] = pair.slice(at + 1);
+    }
+  }],
   print: line => { addLog(line); console.log(line); },
   printErr: line => { addLog(line); console.warn(line); },
   setStatus: text => { if (!started && !storeReady && text) setStatus(loading); },
@@ -502,7 +584,18 @@ window.addEventListener('unhandledrejection', ev => {
   setStatus('Looking for the game data…');
   progress(0);
   const data = await download(params.get('grp') || game.data, progress);
-  servedGrp = looksLikeGrp(data) ? data : null;
+  const found = looksLikeGrp(data) ? data : null;
+  // The game's other files: those that are there. Blood's shareware version
+  // has one picture file, the full version others (game.moreFiles).
+  if (found && GAME_FILES.length) {
+    setStatus('Loading the game data…');
+    const base = params.get('grp') ? params.get('grp').replace(/[^/]*$/, '') : '';
+    const fetchAll = async names => (await Promise.all(names.map(async name => [name, await download(base + name, () => {})])))
+      .filter(([, d]) => d && d.length);
+    servedFiles = await fetchAll(game.files);
+    if (game.moreFiles) servedFiles.push(...await fetchAll(game.moreFiles(servedFiles.map(([name]) => name))));
+  }
+  servedGrp = found;     // only now: the game starts once this is set
   progress(null);
   maybeStart();
 })();
