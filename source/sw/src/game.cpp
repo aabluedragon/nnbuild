@@ -22171,6 +22171,14 @@ RunLevel(void)
             SW_NetService();
 
         //MONO_PRINT("Before DrawScreen");
+        if (g_forceHeadless)
+        {
+            // --headless: there is no window, so draw nothing; and do not
+            // spin through this loop as fast as the processor allows, as a
+            // game with a screen does.  Ticks are 25 ms apart.
+            idle(2);
+        }
+        else
         drawscreen(Player + screenpeek);
         //MONO_PRINT("After DrawScreen");
 
