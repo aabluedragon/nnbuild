@@ -526,7 +526,16 @@ The default lobby everywhere is `NNB_DEFAULT_MASTERSERVER`
 ## 7c. IPv4 + IPv6 game transport (mmulti)
 
 mmulti's enet host uses enet's dual-stack `AF_INET6` socket (`IPV6_V6ONLY` off),
-which carries both families.
+which carries both families. Where the system has no IPv6 sockets, or will
+not turn `IPV6_V6ONLY` off, `enet_socket_create` falls back to an `AF_INET`
+socket (`enet_socket_create_dual` in the vendored `enet.h`, Unix and Windows;
+Blood and Redneck Rampage get it too). enet still holds every address as an
+IPv4-mapped IPv6 address; `enet_sockaddr_for` / `enet_address_from_sockaddr`
+translate for such a socket, `enet_socket_is_ipv4()` says which kind a socket
+is (the log says `IPv4 only`), and a datagram for a real IPv6 address on it is
+dropped like a lost one. enet.cpp's WebTransport/WebRTC output does the same.
+Test: an `LD_PRELOAD` that makes `socket(AF_INET6, ...)` fail, or
+`NNB_ENET_IPV4ONLY=1`.
 
 - Every peer is identified by its full socket address (`sockaddr_in6`), not a
   32-bit IPv4 + port. IPv4 peers are held as **IPv4-mapped** addresses

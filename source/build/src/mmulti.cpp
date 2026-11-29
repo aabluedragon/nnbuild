@@ -1171,7 +1171,8 @@ static int netinit(int portnum, int anyport)
     probenonce[0] = (uint8_t)r; probenonce[1] = (uint8_t)(r >> 8);
     probenonce[2] = (uint8_t)(r >> 16); probenonce[3] = (uint8_t)(r >> 24);
 
-    LOG_F(INFO, "mmulti: bound UDP port %d (enet, IPv4+IPv6)", myport);
+    LOG_F(INFO, "mmulti: bound UDP port %d (enet, %s)", myport,
+          enet_socket_is_ipv4(nethost->socket) ? "IPv4 only" : "IPv4+IPv6");
     return 1;
 }
 

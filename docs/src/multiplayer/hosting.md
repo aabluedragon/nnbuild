@@ -334,11 +334,15 @@ up. See [Players in a web browser](web-players.md).
 
 ## IPv4 and IPv6
 
-The game listens on IPv4 and IPv6 at the same time. At startup it prints:
+The game listens on IPv4 and IPv6 at the same time when the system allows it,
+and on IPv4 only when it does not. At startup it prints which:
 
 ```text
 mmulti: bound UDP port 23513 (enet, IPv4+IPv6)
 ```
+
+or `(enet, IPv4 only)`. A computer listening on IPv4 only cannot be joined at
+an IPv6 address, and cannot join one.
 
 An address can be written in these ways, here and in the join screens:
 

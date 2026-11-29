@@ -71,6 +71,19 @@ static void enet_webnet_udp_out(const struct sockaddr_in6 *to, const void *data,
 {
     if (webSocket == ENET_SOCKET_NULL)
         return;
+    if (enet_socket_is_ipv4(webSocket))
+    {
+        // An IPv4-only socket (enet.h): only IPv4(-mapped) addresses reach anybody.
+        if (!IN6_IS_ADDR_V4MAPPED(&to->sin6_addr))
+            return;
+        struct sockaddr_in to4;
+        memset(&to4, 0, sizeof(to4));
+        to4.sin_family = AF_INET;
+        to4.sin_port = to->sin6_port;
+        memcpy(&to4.sin_addr, &to->sin6_addr.s6_addr[12], 4);
+        sendto(webSocket, (const char *)data, (int)size, 0, (const struct sockaddr *)&to4, sizeof(to4));
+        return;
+    }
     sendto(webSocket, (const char *)data, (int)size, 0, (const struct sockaddr *)to, sizeof(*to));
 }
 
