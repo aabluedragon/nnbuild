@@ -9542,7 +9542,10 @@ static bool G_BeginMultiplayer()
 
     // A player running a release before 1.0.7 (mmulti's own protocol, not
     // enet) gets this as the host's first message: a version that is not its
-    // own, on which it stops with "You cannot play with different versions".
+    // own. (Such a player is still exchanging game data with the host at that
+    // point and passes the message over; it stops 20 seconds later with "The
+    // server did not finish content negotiation. Check the connection and
+    // game version." Without an answer at all it would wait for ever.)
     {
         static const unsigned char olderPlayer[4] = { PACKET_TYPE_VERSION, 0, 0x7f, BYTEVERSION };
         mmulti_setlegacyreject(olderPlayer, sizeof(olderPlayer));
@@ -9590,7 +9593,9 @@ static bool G_BeginMultiplayer()
                 startwin_settitle(APPNAME);
                 if (g_punchTargetAddr[0])
                     Net_LaunchMenu(why);   // relaunches; does not return
-                G_GameExit(why);
+                wm_msgbox(APPNAME, "%s", why);
+                mmulti_uninitmultiplayers();
+                return false;
             }
 #ifdef __EMSCRIPTEN__
             // The page makes the web build's connection. When it could not, or

@@ -1337,6 +1337,7 @@ int initmultiplayersparms(int argc, const char * const *argv)
     int i, j, daindex, portnum = NETPORT;
     struct sockaddr_in6 roster[MAXPLAYERS];   // NNBuild: all listed addresses, for order-independent P2P
     int rosterCnt = 0;
+    int slotsAsked = 0;   // /n1:<count>
 
     initmultiplayers_reset();
     networkmode = -1; daindex = 0;
@@ -1384,6 +1385,7 @@ int initmultiplayersparms(int argc, const char * const *argv)
                     {
                         numplayers = (argv[i][4]-'0');
                         if ((argv[i][5] >= '0') && (argv[i][5] <= '9')) numplayers = numplayers*10+(argv[i][5]-'0');
+                        slotsAsked = numplayers;
                         printf("mmulti: %d-player game\n", numplayers);
                     }
                     printf("mmulti: Peer-to-peer mode\n");
@@ -1459,8 +1461,13 @@ int initmultiplayersparms(int argc, const char * const *argv)
             for (int r = 0; r < rosterCnt; r++)
                 if (nnb_addr_is_local(&roster[r], portnum)) { self = r; break; }
             myconnectindex = self;
-            if (rosterCnt > numplayers) numplayers = rosterCnt;
+            // Every player is in the list, this one too: as many slots as
+            // addresses (the legacy count above has this player twice), or
+            // the number /n1:<count> asked for.
+            numplayers = max(rosterCnt, slotsAsked);
             if (numplayers > MAXPLAYERS) numplayers = MAXPLAYERS;
+            for (int r = rosterCnt; r < MAXPLAYERS; r++)
+                addr_clear(&otheraddr[r]);
             for (int r = 0; r < rosterCnt && r < MAXPLAYERS; r++)
             {
                 if (r == self) { addr_clear(&otheraddr[r]); continue; }
