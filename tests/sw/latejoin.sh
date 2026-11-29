@@ -14,6 +14,13 @@
 #         levels   a deathmatch with a time limit of 90 s: one player joins on
 #                  the first level, one a few seconds before it ends, one while
 #                  the score is shown; the match goes on to the second level
+#         churn    BRAVO joins and stays; ALPHA joins six times and is killed
+#                  each time, after 0.4 to 5 seconds (so also in the middle of
+#                  joining); then CHARLIE and DELTA join at the same moment
+#         pair     the host starts with --latejoin: it waits for ALPHA, the two
+#                  start together, and BRAVO joins the running match later
+#         quit     ALPHA joins, quits from the game's menu (Esc, QUIT, Y), and
+#                  joins again
 #         classic  host and two players, all there from the start, no --startnow
 #         single   one player, no network: starts a level, saves, loads
 #
@@ -29,6 +36,7 @@
 #   LJ_REJOIN    same (default): ALPHA comes back from the port it had;
 #                other: from another port, as after a restart of its computer
 #   LJ_OPTS      more options for every copy of the game (for example -allsync)
+#   LJ_HOST_OPTS more options for the host in "join", for example --headless
 #   LJ_HOST_ENV  one NAME=value for the host's environment in "join"; for
 #                example SDL_AUDIODRIVER=none gives a host with no sound among
 #                players who have it
@@ -161,7 +169,7 @@ join|fault)
     PA=$((P + 1)); PB=$((P + 2)); PA2=$PA; [ "$REJOIN" = other ] && PA2=$((P + 3))
 
     # The host: alone at first, four places.
-    start host HOST 100 "$(keys 5 90)" "${LJ_HOST_ENV:--}" --startnow -autonet "$RULES" -net "/p$P" /n0:4
+    start host HOST 100 "$(keys 5 90)" "${LJ_HOST_ENV:--}" $LJ_HOST_OPTS --startnow -autonet "$RULES" -net "/p$P" /n0:4
     wait_secs 12
     # ALPHA joins a match that has run for twelve seconds.
     start alpha ALPHA 80 "$(keys 5 70)" "$fault" -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
@@ -226,6 +234,94 @@ levels)
     has bravo 'Loading level \$dozer.map' "BRAVO did not go on to the second level"
     has charlie 'in the match as player [0-9], level 2' "CHARLIE did not enter on the second level"
     total=$((desync_host + desync_alpha + desync_bravo + desync_charlie))
+    [ "$total" = 0 ] || bad "$total out of sync lines"
+    ;;
+
+churn)
+    PB=$((P + 2)); PC=$((P + 3)); PD=$((P + 4))
+    start host HOST 100 "$(keys 5 90)" - --startnow -autonet "$RULES" -net "/p$P" /n0:4
+    wait_secs 8
+    start bravo BRAVO 90 "$(keys 5 80)" - -autonet "$RULES" -net "/p$PB" /n0 "$(host_for $PB)"
+    wait_secs 5
+    n=0
+    for life in 0.4 0.8 1.5 3 5 2; do
+        n=$((n + 1))
+        # (odd rounds from the same port as the round before, even ones from a new port)
+        PA=$((P + 10 + n / 2))
+        start "alpha$n" ALPHA 20 "$(keys 2 10)" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
+        wait_secs 0.3
+        wait_secs "$life"
+        kill -9 "$(cat "$T/alpha$n/pid" 2>/dev/null)" 2>/dev/null
+        wait_secs 2
+    done
+    wait_secs 7
+    start charlie CHARLIE 30 "$(keys 3 20)" - -autonet "$RULES" -net "/p$PC" /n0 "$(host_for $PC)"
+    start delta DELTA 30 "$(keys 3 20)" - -autonet "$RULES" -net "/p$PD" /n0 "$(host_for $PD)"
+    wait_secs 22
+    cleanup; wait 2>/dev/null
+
+    echo "run: $T   rules: $RULES   delay: $DELAY ms each way"
+    report host "the host"; report bravo "BRAVO"; report charlie "CHARLIE"; report delta "DELTA"
+    for n in 1 2 3 4 5 6; do
+        note "ALPHA round $n: $(plain "$T/alpha$n/out.txt" | grep -a -c 'in the match as player') time(s) in the match, $(count 'out of sync' "$T/alpha$n/out.txt") out of sync lines, last line: $(plain "$T/alpha$n/out.txt" | grep -a -v '^$' | tail -1 | cut -c1-70)"
+    done
+    echo "== together"
+    compare_traces host bravo charlie delta alpha4 alpha5 alpha6
+    has host 'BRAVO joined the match in progress' "BRAVO did not get into the match"
+    has host 'CHARLIE joined the match in progress' "CHARLIE did not get into the match"
+    has host 'DELTA joined the match in progress' "DELTA did not get into the match"
+    has charlie 'in the match as player' "CHARLIE did not enter"
+    has delta 'in the match as player' "DELTA did not enter"
+    left=$(count 'ALPHA left the match' "$T/host/out.txt"); came=$(count 'ALPHA joined the match in progress' "$T/host/out.txt")
+    note "ALPHA got into the match $came time(s) and was taken out $left time(s), by the host's log"
+    [ "$came" = "$left" ] || bad "an ALPHA that was killed is still in the match"
+    total=$((desync_host + desync_bravo + desync_charlie + desync_delta))
+    for n in 1 2 3 4 5 6; do total=$((total + $(count 'out of sync' "$T/alpha$n/out.txt"))); done
+    [ "$total" = 0 ] || bad "$total out of sync lines"
+    ;;
+
+quit)
+    PA=$((P + 1))
+    start host HOST 44 "$(keys 5 40)" - --startnow -autonet "$RULES" -net "/p$P" /n0:4
+    wait_secs 6
+    # Esc opens the menu, Up goes to its last entry (QUIT), Y answers "yes".
+    start alpha ALPHA 30 "s3 hold:Up:2 hold:LCtrl:1 s1 hold:Escape:0.2 s1 hold:Up:0.2 s0.5 hold:Enter:0.2 s1 hold:Y:0.3 s600" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
+    wait_secs 16
+    start alpha2 ALPHA 20 "$(keys 3 14)" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
+    wait_secs 19
+    cleanup; wait 2>/dev/null
+
+    echo "run: $T   rules: $RULES   delay: $DELAY ms each way"
+    report host "the host"; report alpha "ALPHA, first time"; report alpha2 "ALPHA, second time"
+    echo "== together"
+    compare_traces host alpha alpha2
+    has host 'ALPHA left the match' "the host did not see ALPHA quit"
+    [ "$(count 'taking it out' "$T/host/out.txt")" = 0 ] || bad "ALPHA did not quit by itself: the host had to take it out"
+    [ "$(count 'ALPHA joined the match in progress' "$T/host/out.txt")" -ge 2 ] || bad "ALPHA did not get into the match a second time"
+    has alpha2 'in the match as player' "ALPHA did not enter the second time"
+    total=$((desync_host + desync_alpha + desync_alpha2))
+    [ "$total" = 0 ] || bad "$total out of sync lines"
+    ;;
+
+pair)
+    PA=$((P + 1)); PB=$((P + 2))
+    start host HOST 60 "$(keys 8 50)" - --latejoin -autonet "$RULES" -net "/p$P" /n0:4
+    wait_secs 3
+    start alpha ALPHA 56 "$(keys 6 50)" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
+    wait_secs 20
+    start bravo BRAVO 35 "$(keys 4 30)" - -autonet "$RULES" -net "/p$PB" /n0 "$(host_for $PB)"
+    wait_secs 32
+    cleanup; wait 2>/dev/null
+
+    echo "run: $T   rules: $RULES   delay: $DELAY ms each way"
+    report host "the host"; report alpha "ALPHA"; report bravo "BRAVO"
+    echo "== together"
+    compare_traces host alpha bravo
+    has host 'Match starts with 2 player' "the host did not start with ALPHA"
+    has alpha 'starts with 2 player' "ALPHA was not told who plays"
+    has host 'BRAVO joined the match in progress' "BRAVO did not get into the match"
+    has bravo 'in the match as player' "BRAVO did not enter"
+    total=$((desync_host + desync_alpha + desync_bravo))
     [ "$total" = 0 ] || bad "$total out of sync lines"
     ;;
 
