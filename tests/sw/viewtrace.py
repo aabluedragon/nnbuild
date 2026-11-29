@@ -41,7 +41,11 @@ turn; the mouse shows as a turn with no key):
             ("stop"), medians, in ms ("W" lines).
   fire/switch  around each press of fire or a weapon key (800 ms after
             it): the largest step of the drawn weapon from one frame to the
-            next (largest over all presses, and the median press), and the
+            next, leaving out steps from or to out of sight (more than 200
+            pixels to a side or 120 up or down) (largest over all presses, and
+            the median press); the largest change of that step from one frame
+            to the next, where frames come evenly ("step change": a fast but
+            smooth move changes it little, a jump by the jump); and the
             largest step of what the drawing adds to the game's place for it
             (the predicted sway and the hand-over between the two).
   corrections  (SW only) ticks at which the prediction turned out wrong and
@@ -186,7 +190,9 @@ def weapon_jumps(weapon, codes):
     Returns (steps, drawing steps), one of each per press."""
     import bisect
     ts = [w[0] for w in weapon]
-    steps, adds = [], []
+    steps, adds, jerks = [], [], []
+    dts = sorted(ts[q] - ts[q - 1] for q in range(1, len(ts)))
+    mdt = dts[len(dts) // 2] if dts else 0
     for t, code in codes:
         if code not in FIRE_KEYS and code not in WEAPON_KEYS:
             continue
@@ -197,12 +203,29 @@ def weapon_jumps(weapon, codes):
             u, v = weapon[q - 1], weapon[q]
             if u[5] != v[5]:
                 continue
+            # out of sight (a sword swung off the screen comes back to rest)
+            if any(abs(w[1]) > 200 or abs(w[2]) > 120 for w in (u, v)):
+                continue
             m = max(m, abs(v[1] - u[1]), abs(v[2] - u[2]))
             d = max(d, abs((v[1] - v[3]) - (u[1] - u[3])), abs((v[2] - v[4]) - (u[2] - u[4])))
+        # the change of the step from one frame to the next, where three
+        # frames come evenly: a move that goes on smoothly changes it little,
+        # however fast; a jump changes it by the jump
+        j = 0
+        for q in range(max(a, 2), b):
+            u, v, w = weapon[q - 2], weapon[q - 1], weapon[q]
+            if not (u[5] == v[5] == w[5]):
+                continue
+            if any(abs(z[1]) > 200 or abs(z[2]) > 120 for z in (u, v, w)):
+                continue
+            if not all(0.5 * mdt <= dt <= 1.5 * mdt for dt in (v[0] - u[0], w[0] - v[0])):
+                continue
+            j = max(j, abs((w[1] - v[1]) - (v[1] - u[1])), abs((w[2] - v[2]) - (v[2] - u[2])))
         if b > a:
             steps.append(m)
             adds.append(d)
-    return steps, adds
+            jerks.append(j)
+    return steps, adds, jerks
 
 
 def load(path):
@@ -532,9 +555,9 @@ def main():
     ws, wt = weapon_response(wl, frames, keys)
     if ws or wt:
         out.append(f"weapon start {med(ws):5.1f}ms stop {med(wt):5.1f}ms")
-    wj, wa = weapon_jumps(wl, load_key_codes(args[2]) if len(args) > 2 else [])
+    wj, wa, wk = weapon_jumps(wl, load_key_codes(args[2]) if len(args) > 2 else [])
     if wj:
-        out.append(f"fire/switch step max {max(wj)}px med {med(wj):.0f}px, drawing's part max {max(wa)}px")
+        out.append(f"fire/switch step max {max(wj)}px med {med(wj):.0f}px, step change max {max(wk)}px med {med(wk):.0f}px, drawing's part max {max(wa)}px")
     om = other_motion(load_other(path))
     if om:
         out.append(f"other back {om[0]:4.1f}% stall {om[1]:4.1f}%")
