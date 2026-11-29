@@ -1,3 +1,12 @@
+// mmulti: the network layer of Duke Nukem 3D, Shadow Warrior and Exhumed.
+//
+// It gives the game numbered player slots and, per slot, reliable messages
+// that arrive in the order they were sent. Since release 1.0.7 it does that on
+// enet (enet.h, the same library Blood and Redneck Rampage play over) instead
+// of its own acknowledgement and resend scheme. What the game sees is
+// unchanged (mmulti.h); see NETCODE.md section 1 for how slots, enet peers
+// and the handshake fit together.
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -8,110 +17,27 @@
 #include "baselayer.h"
 #include "renderlayer.h"
 #include "mmulti.h"
+#include "enet.h"
+#include "enet_webnet.h"
 #include "webnet.h"
 #include "webnet_frag.h"
 
 #include <chrono>
+#include <deque>
 
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
-#include <unistd.h>
-#include <netinet/in.h>
-#ifndef __BEOS__
-#include <arpa/inet.h>
-#endif
-#ifdef __sun
-#include <sys/filio.h>
-#endif
-#include <sys/ioctl.h>
-#include <sys/socket.h>
-#include <netdb.h>
-#include <ifaddrs.h>   // NNBuild: local-interface enumeration for order-independent P2P
-#define SOCKET int
-#define INVALID_HANDLE_VALUE (-1)
-#define INVALID_SOCKET (-1)
-#define SOCKET_ERROR (-1)
-#define closesocket close
-#define ioctlsocket ioctl
-#define LPHOSTENT struct hostent *
-
-#include <sys/time.h>
-static int GetTickCount(void)
-{
-    struct timeval tv;
-    int ti;
-    if (gettimeofday(&tv,NULL) < 0) return 0;
-    // tv is sec.usec, GTC gives msec
-    ti = tv.tv_sec * 1000;
-    ti += tv.tv_usec / 1000;
-    return ti;
-}
+#if !defined _WIN32 && !defined __EMSCRIPTEN__
+#include <ifaddrs.h>   // local interfaces, for order-independent peer-to-peer
 #endif
 
 #ifdef KSFORBUILD
-# include "compat.h"
-# include "baselayer.h"
 # define printf initprintf
 #endif
 
-#ifndef min
-#define min(a,b) ((a)<(b)?(a):(b))
-#endif
-
 #define MAXPLAYERS 16
-// Note that size is restricted by how much is allowed in a UDP packet.
-// Larger packets let the reliable sender pack many ordered messages into one
-// datagram. That matters for the late-join state snapshot (~270KB): the sender
-// only advances past the oldest un-acked message, and a peer acks about once
-// per frame, so throughput is (messages-per-packet x frame-rate). At 2048 only
-// one ~1KB snapshot chunk fit per packet, capping the transfer near 40 KB/s
-// (~7s). Room for several chunks per packet scales that up proportionally.
-// This is the size of the buffers (the largest single message, and what is accepted
-// when receiving). What is put on the wire is limited by NET_MAX_DATAGRAM below.
+// The largest message mmulti_getpacket hands out unless told otherwise.
 #define MAXPAKSIZ 8192
-//#define MAXPAKSIZ 576
 
-// The largest datagram dosendpackets() builds from several messages. A datagram
-// larger than the path's MTU is cut into IP fragments, and many internet paths
-// drop fragments altogether: one measured path lost every datagram above about
-// 1400 bytes over IPv4 and IPv6, so a late-join snapshot packed into 8 KB
-// datagrams never arrived there ("Timed out joining the game in progress"). 1200
-// fits the smallest MTU an IPv6 path may have (1280) with room for the IP and
-// UDP headers and for a tunnel's own header. A single message larger than this
-// still goes out alone, in one datagram.
-#define NET_MAX_DATAGRAM 1200
-
-// A large transfer (snapshot, mod file) needs many datagrams. The first datagram
-// of every call is built as before (oldest unacked messages first), which is all
-// ordinary gameplay ever sends. The datagrams after it carry messages that were
-// never sent yet at once, and repeat messages already sent at most this often,
-// instead of putting the whole unacked window on the wire on every call.
-#define NET_BULK_RESEND_MS 100
-
-
-#define PAKRATE 250  //Packet rate/sec limit ... necessary?
-int packetrate = PAKRATE;
-
-// Max datagrams a single dosendpackets() call may emit to one peer. Normal
-// gameplay has a tiny reliable window that fits in one packet, so this only
-// matters for a large streamed payload (snapshot / mod file): it lets the whole
-// unacked window go onto the wire each cycle instead of just the front packet,
-// which otherwise capped bulk transfers at ~one packet per ack round-trip.
-#define NET_MAX_PACKETS_PER_CALL 128
-#define SIMMIS 0     //Release:0  Test:100 Packets per 256 missed.
-#define SIMLAG 0     //Release:0  Test: 10 Packets to delay receipt
-#if (SIMLAG != 0)
-static int simlagcnt[MAXPLAYERS];
-static char simlagfif[MAXPLAYERS][SIMLAG+1][MAXPAKSIZ+2];
-#endif
-#if ((SIMMIS != 0) || (SIMLAG != 0))
-#pragma message("\n\nWARNING! INTENTIONAL PACKET LOSS SIMULATION IS ENABLED!\nREMEMBER TO CHANGE SIMMIS&SIMLAG to 0 before RELEASE!\n\n")
-#endif
-
-// A clock in milliseconds that only goes forward, for the browser transports.
+// A clock in milliseconds that only goes forward.
 static uint64_t net_clock_ms(void)
 {
     using namespace std::chrono;
@@ -123,8 +49,8 @@ static uint64_t net_clock_ms(void)
 // A web page cannot send UDP. The web build is only ever a player, and its one
 // connection, to the host, is made and held by the page (platform/web/
 // webnet-lib.js) as a WebTransport session or a WebRTC data channel. The host
-// speaks both on its UDP port (webnet.h). Everything this file would put on a
-// socket goes through these calls instead.
+// speaks both on its UDP port (webnet.h). enet's socket calls go through the
+// functions below (enet.cpp, enet.h).
 extern "C"
 {
 // kind: 0 picks one, 1 WebRTC, 2 WebTransport, 3 a WebSocket bridge used for tests.
@@ -140,7 +66,7 @@ int nnb_webnet_recv(void *data, int capacity);   // one datagram, or 0
 #include <emscripten.h>
 
 static char webHostSpec[256];            // the host's address as the player gave it
-static int webKind;                      // which kind of connection was asked for (/w<n>)
+static int webKind = -1;                 // which kind of connection was asked for (/w<n>), -1 none
 static uint16_t webNextNumber;
 static webnet_frag_receiver *webPieces;  // made when the first cut-up datagram arrives
 static int webHostKnown;                 // the host has said what kind of program it is, and it is ours
@@ -148,8 +74,8 @@ static uint64_t webLastHello;
 
 // Nothing of the game is sent until the host has said that it is the same
 // kind of program as this one, 32-bit or 64-bit (webnet_frag.h). Until then
-// the question is repeated; the game's own layer keeps offering its first
-// packet, so nothing is lost by dropping it here.
+// the question is repeated; enet keeps offering its first packet, so nothing
+// is lost by dropping it here.
 static int webclient_send(const char *buf, int len)
 {
     if (!webHostKnown)
@@ -230,12 +156,10 @@ static int webclient_read(char *dabuf, int bufsiz)
 }
 
 // Splits "a.b.c.d:port", "[v6]:port", "name:port", "name" or a bare IPv6
-// address into the host and the port, and asks the page to connect.
-static void webclient_open(const char *spec, int defaultPort)
+// address into the host and the port.
+static void webclient_split(const char *spec, char *host, int hostsize, int *port)
 {
-    char host[256];
-    int port = defaultPort;
-    Bstrncpyz(host, spec, sizeof(host));
+    Bstrncpyz(host, spec, hostsize);
 
     if (host[0] == '[')
     {
@@ -243,7 +167,7 @@ static void webclient_open(const char *spec, int defaultPort)
         if (end)
         {
             if (end[1] == ':')
-                port = atoi(end + 2);
+                *port = atoi(end + 2);
             *end = 0;
             memmove(host, host + 1, strlen(host));
         }
@@ -253,10 +177,18 @@ static void webclient_open(const char *spec, int defaultPort)
         char *colon = strrchr(host, ':');
         if (colon && strchr(host, ':') == colon)   // exactly one colon: a port follows
         {
-            port = atoi(colon + 1);
+            *port = atoi(colon + 1);
             *colon = 0;
         }
     }
+}
+
+// Asks the page to connect.
+static void webclient_open(const char *spec, int defaultPort)
+{
+    char host[256];
+    int port = defaultPort;
+    webclient_split(spec, host, sizeof(host), &port);
 
     // The host shows the certificate for the current 10-day window; clocks
     // differ, so the page is given the windows on either side as well.
@@ -266,13 +198,12 @@ static void webclient_open(const char *spec, int defaultPort)
     if (first + count > WEBNET_WT_CERT_COUNT) count = WEBNET_WT_CERT_COUNT - first;
     if (count < 0) count = 0;
 
-    nnb_webnet_open(host, port, webKind, webnet_rtc_cert_sha256,
+    nnb_webnet_open(host, port, webKind < 0 ? 0 : webKind, webnet_rtc_cert_sha256,
                     count ? webnet_wt_cert_sha256[first] : nullptr, count);
 }
 
-// The same connection for enet, which Blood and Redneck Rampage play over
-// (enet.cpp): it opens one connection to the host and sends and reads
-// whole game datagrams, as mmulti does above.
+// The page's connection as enet's socket (enet.cpp): one connection to the
+// host, carrying whole enet datagrams.
 void webclient_enet_open(const char *spec, int defaultPort, int kind)
 {
     webKind = kind;
@@ -290,62 +221,115 @@ int webclient_enet_read(void *data, int capacity)
 }
 #endif
 
+// ---------------------------------------------------------------------------
+// What every machine agrees on.
+// ---------------------------------------------------------------------------
+
 int networkmode = -1;
 int myconnectindex, numplayers;
 int connecthead, connectpoint2[MAXPLAYERS];
-
-static int tims, lastsendtims[MAXPLAYERS];
-static char pakbuf[MAXPAKSIZ];
-// A slot that was dropped, and when (GetTickCount). The host answers no
-// handshake from that address for a moment: packets of the stream that was
-// cut off may still be on their way to it, and would be taken by the new
-// connection as its own (see NET_REJOIN_GRACE_MS).
-static struct sockaddr_in6 droppedaddr[MAXPLAYERS];
-static int droppedtims[MAXPLAYERS];
-#define NET_REJOIN_GRACE_MS 1000
-static int bulksentupto[MAXPLAYERS];  // messages below this index were sent at least once
-static int bulkresendtims[MAXPLAYERS]; // when the datagrams after the first last repeated sent messages
-
-#define FIFSIZ 512 //16384/40 = 6min:49sec
-static int ipak[MAXPLAYERS][FIFSIZ], icnt0[MAXPLAYERS];
-static int opak[MAXPLAYERS][FIFSIZ], ocnt0[MAXPLAYERS], ocnt1[MAXPLAYERS];
-
-#define PAKMEMSIZ (4096 * 1024) // WHY??????
-static char *pakmem;
-static int pakmemi = 1;
+char syncstate = 0;
+int natfree;   // -stun: a peer-to-peer player may come from another port than listed
 
 #define NETPORT 0x5bd9
-static SOCKET mysock = (SOCKET) INVALID_SOCKET;
-static int mysock_v4only = 0;   // set when the dual-stack IPv6 socket was unavailable
-static int myport = NETPORT, netready = 0;
 
 // ---------------------------------------------------------------------------
-// Peer addressing (IPv4 + IPv6). Every peer is stored as an IPv6 socket
-// address; IPv4 peers are held as IPv4-mapped addresses (::ffff:a.b.c.d) so a
-// single dual-stack socket carries both families. sin6_family == 0 marks an
-// empty slot. The ban/natfree/display code that still thinks in 32-bit IPv4
-// goes through addr_get4() (returns the mapped IPv4, or 0 for a real IPv6 peer).
+// The enet side.
+//
+// One enet host per program, bound to the game port. Each player slot is one
+// enet peer, and every message of the game is one reliable enet packet on
+// channel 0, which keeps them in order. The first byte of a packet says what
+// it is: MSG_GAME (the game's message follows) or MSG_CONTROL (mmulti's own:
+// the host telling a player its slot).
+//
+// A player connecting puts CONNECT_MAGIC, the protocol number and, in
+// peer-to-peer mode, its own slot into enet's connect data. A host refuses a
+// different protocol number (DISC_VERSION), and the player reports it
+// (mmulti_connecterror).
+// ---------------------------------------------------------------------------
+
+#define NET_PEERS     64     // enet peers: players, and connections still being let go
+#define NET_CHANNELS  1
+// The largest datagram enet builds. A datagram larger than the path's MTU is
+// cut into IP fragments, and many internet paths drop fragments altogether:
+// one measured path lost every datagram above about 1400 bytes over IPv4 and
+// IPv6. 1200 fits the smallest MTU an IPv6 path may have (1280) with room for
+// the IP and UDP headers and a tunnel's own. enet cuts a larger message into
+// pieces of this size itself. (The web build keeps to 1099: enet.h.)
+#define NET_MTU       1200
+
+enum { MSG_GAME = 0, MSG_CONTROL = 1 };
+enum { CTRL_ASSIGN = 0xab };   // host -> player: [CTRL_ASSIGN][slot][player count][protocol]
+
+#define CONNECT_MAGIC 0x4e42u   // "NB"
+enum
+{
+    DISC_NONE = 0,
+    DISC_VERSION = 0x4e420001,   // another protocol number
+    DISC_BANNED,
+    DISC_NOTOURS,                // not a player of this match
+    DISC_DROPPED,                // the game dropped the player (mmulti_dropslot)
+};
+
+// How long enet keeps a connection that has gone silent. The games decide
+// for themselves much sooner (a host drops a player after 5 seconds of
+// silence); this only has to be longer than any wait they allow, such as a
+// host loading a level, so that a connection is never lost under them.
+static uint32_t timeoutmin = 60000, timeoutmax = 120000;
+
+static ENetHost *nethost;
+
+// A message is put on the wire at once, unless the last datagrams went out less
+// than 1000/packetrate ms ago; then it goes with the next mmulti_getpacket call
+// (the "packetrate" console command).
+int packetrate = 250;
+static uint64_t lastflush;
+static int myport = NETPORT, netready = 0;
+static int enetstarted;
+static int mmdebug;   // NNB_MMDEBUG: log connection events
+
+// Per enet peer (index into nethost->peers).
+enum { PEER_FREE = -3, PEER_IGNORE = -2, PEER_PENDING = -1 };   // or a slot number
+static int peerslot[NET_PEERS];
+static int peerclaim[NET_PEERS];     // the slot a peer-to-peer player says it has (0xff: none)
+static int peerinflight[NET_PEERS];  // reliable messages handed to enet and not yet acknowledged
+
+// Per slot.
+static ENetPeer *slotpeer[MAXPLAYERS];                 // its connection (possibly still being made)
+static char slotlive[MAXPLAYERS];                      // a player holds it (mmulti_slotconnected)
+static char slotgone[MAXPLAYERS];                      // its connection has ended (mmulti_slotgone)
+static std::deque<ENetPacket *> slotin[MAXPLAYERS];    // arrived, not yet taken by the game
+static std::deque<ENetPacket *> slotout[MAXPLAYERS];   // waiting for the connection to open
+static uint64_t slotconnecttry[MAXPLAYERS];            // when a connection to it was last started
+#define NET_SLOTOUT_MAX 8192
+
+static uint64_t lastpendingtry, lastpunch, lastprobe;
+
+static int peerindex(const ENetPeer *peer) { return (int)(peer - nethost->peers); }
+
+// ---------------------------------------------------------------------------
+// Addresses (IPv4 + IPv6). Every peer is held as an IPv6 socket address; IPv4
+// peers as IPv4-mapped addresses (::ffff:a.b.c.d), as enet's dual-stack socket
+// gives them. sin6_family == 0 marks an empty slot. The ban and display code
+// that still thinks in 32-bit IPv4 goes through addr_get4() (the mapped IPv4,
+// or 0 for a real IPv6 peer).
 // ---------------------------------------------------------------------------
 static struct sockaddr_in6 otheraddr[MAXPLAYERS];
-static struct sockaddr_in6 snatchaddr;
 
 static inline int addr_valid(const struct sockaddr_in6 *a) { return a->sin6_family != 0; }
 static inline void addr_clear(struct sockaddr_in6 *a) { memset(a, 0, sizeof(*a)); }
 
-// Equal endpoint (address + port).
 static inline int addr_eq(const struct sockaddr_in6 *a, const struct sockaddr_in6 *b)
 {
     return a->sin6_family && b->sin6_family && a->sin6_port == b->sin6_port
         && !memcmp(&a->sin6_addr, &b->sin6_addr, sizeof(a->sin6_addr));
 }
-// Equal address only (ignore port) - used by natfree when a peer's port drifts.
 static inline int addr_eq_ip(const struct sockaddr_in6 *a, const struct sockaddr_in6 *b)
 {
     return a->sin6_family && b->sin6_family
         && !memcmp(&a->sin6_addr, &b->sin6_addr, sizeof(a->sin6_addr));
 }
 
-// Build an IPv4-mapped IPv6 endpoint from a network-order IPv4 addr + port.
 static void addr_set4(struct sockaddr_in6 *a, unsigned int ip4_netorder, unsigned short port_netorder)
 {
     memset(a, 0, sizeof(*a));
@@ -356,7 +340,6 @@ static void addr_set4(struct sockaddr_in6 *a, unsigned int ip4_netorder, unsigne
     memcpy(&a->sin6_addr.s6_addr[12], &ip4_netorder, 4);
 }
 
-// Return the network-order IPv4 address if this is a v4-mapped endpoint, else 0.
 static unsigned int addr_get4(const struct sockaddr_in6 *a)
 {
     if (a->sin6_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&a->sin6_addr))
@@ -368,7 +351,6 @@ static unsigned int addr_get4(const struct sockaddr_in6 *a)
     return 0;
 }
 
-// Format an endpoint as "a.b.c.d:port" (v4/mapped) or "[ipv6]:port".
 static void addr_to_str(const struct sockaddr_in6 *a, char *out, int outsize)
 {
     if (!a->sin6_family) { Bstrncpyz(out, "?:?", outsize); return; }
@@ -380,86 +362,41 @@ static void addr_to_str(const struct sockaddr_in6 *a, char *out, int outsize)
     else
     {
         char h[INET6_ADDRSTRLEN] = "";
-        inet_ntop(AF_INET6, (void *)&a->sin6_addr, h, sizeof(h));
+        inet_ntop(AF_INET6, &a->sin6_addr, h, sizeof(h));
         Bsnprintf(out, outsize, "[%s]:%u", h, (unsigned)ntohs(a->sin6_port));
     }
 }
 
-// Send a datagram to an IPv6/mapped endpoint. Handles the v4-only fallback
-// socket by unwrapping the mapped address into a sockaddr_in. Returns nonzero
-// on success.
-#if defined USE_WEBNET && !defined __EMSCRIPTEN__
-// Set while this program hosts a match that players can join from a web
-// browser (webnet.h).
-static int webnetOn;
-#endif
-
-// Players in web browsers whose connections have ended (mmulti_slotgone).
-static char slotgone[MAXPLAYERS];
-
-// Whether a host takes players from web browsers at all (mmulti_allowwebplayers).
-static int webplayersallowed = 1;
-
-void mmulti_allowwebplayers(int allow)
+static void addr_from_enet(const ENetAddress *e, struct sockaddr_in6 *a)
 {
-    webplayersallowed = allow;
+    memset(a, 0, sizeof(*a));
+    a->sin6_family = AF_INET6;
+    a->sin6_port = htons(e->port);
+    memcpy(&a->sin6_addr, &e->host, sizeof(a->sin6_addr));
+    a->sin6_scope_id = e->sin6_scope_id;
 }
 
-int mmulti_webplayersallowed(void)
+static void addr_to_enet(const struct sockaddr_in6 *a, ENetAddress *e)
 {
-#if defined USE_WEBNET && !defined __EMSCRIPTEN__
-    return webplayersallowed;
-#else
-    return 0;
-#endif
-}
-
-static int netsendto_udp(const struct sockaddr_in6 *dst, const char *buf, int len);
-
-// Sends a game datagram to a player. A player in a web browser is reached
-// through its transport; everyone else by UDP.
-static int netsendto(const struct sockaddr_in6 *dst, const char *buf, int len)
-{
-#ifdef __EMSCRIPTEN__
-    // The web build's one connection is to its host. Anything addressed
-    // elsewhere (a lobby, a hole-punch) cannot be sent from a web page.
-    if (!addr_eq(dst, &otheraddr[connecthead]) || myconnectindex == connecthead) return 0;
-    return webclient_send(buf, len);
-#else
-# ifdef USE_WEBNET
-    if (webnetOn && webnet_is_peer(dst))
-        return webnet_send(dst, buf, (size_t)len, net_clock_ms());
-# endif
-    return netsendto_udp(dst, buf, len);
-#endif
-}
-
-static int netsendto_udp(const struct sockaddr_in6 *dst, const char *buf, int len)
-{
-    if (mysock == (SOCKET)INVALID_SOCKET || !dst->sin6_family) return 0;
-    if (mysock_v4only)
-    {
-        unsigned int const ip4 = addr_get4(dst);
-        if (!ip4) return 0;   // can't reach a real IPv6 peer over a v4-only socket
-        struct sockaddr_in s4;
-        memset(&s4, 0, sizeof(s4));
-        s4.sin_family = AF_INET;
-        s4.sin_addr.s_addr = ip4;
-        s4.sin_port = dst->sin6_port;
-        return sendto(mysock, buf, len, 0, (struct sockaddr *)&s4, sizeof(s4)) != SOCKET_ERROR;
-    }
-    return sendto(mysock, buf, len, 0, (struct sockaddr *)dst, sizeof(*dst)) != SOCKET_ERROR;
+    memset(e, 0, sizeof(*e));
+    memcpy(&e->host, &a->sin6_addr, sizeof(e->host));
+    e->port = ntohs(a->sin6_port);
+    e->sin6_scope_id = (enet_uint16)a->sin6_scope_id;
 }
 
 // Resolve a peer spec into an IPv4-mapped-or-IPv6 endpoint. Accepts
 // "a.b.c.d[:port]", "[ip:v6::addr][:port]", "host.name[:port]", and a bare
-// IPv6 literal (colons, no brackets) with the default port. Returns nonzero on
-// success, filling *out (family AF_INET6 always; v4 results are mapped).
+// IPv6 literal (colons, no brackets) with the default port.
 static int resolve_peer(const char *spec, unsigned short defport_netorder, struct sockaddr_in6 *out)
 {
+#ifdef __EMSCRIPTEN__
+    UNREFERENCED_PARAMETER(spec);
+    UNREFERENCED_PARAMETER(defport_netorder);
+    UNREFERENCED_PARAMETER(out);
+    return 0;
+#else
     char host[256] = "";
     char port[16] = "";
-    port[0] = 0;
 
     if (spec[0] == '[')   // bracketed IPv6: [addr]:port
     {
@@ -486,7 +423,7 @@ static int resolve_peer(const char *spec, unsigned short defport_netorder, struc
             Bstrncpyz(port, last + 1, sizeof(port));
         }
         else
-            Bstrncpyz(host, spec, sizeof(host));   // v4/hostname w/o port, or bare IPv6
+            Bstrncpyz(host, spec, sizeof(host));
     }
 
     struct addrinfo hints, *res = NULL;
@@ -516,344 +453,742 @@ static int resolve_peer(const char *spec, unsigned short defport_netorder, struc
     }
     freeaddrinfo(res);
     return ok;
+#endif
 }
 
-#ifdef _WIN32
-int wsainitialized = 0;
-#endif
-
-/*Addfaz NatFree Start*/
-int natfree; //NatFree mode flag
-int nfCurrentPlayer = 0; //Current NatFree player counter. Will only talk with one player at a time
-int nfFinished = 0; //Flag that determines NatFree has found all players and set the correct port numbers [normal routines can then take place]
-int HeardFrom[MAXPLAYERS]; //For connecthead
-int HeardFrom2[MAXPLAYERS]; //For others
-
-int nfCheckCP(int other)  //Check if target player is our current NatFree Player
+// Sends one datagram outside enet's connections from the game socket (a
+// hole-punch, a message to the lobby, an answer to a probe). A web page can
+// send nothing but its one connection.
+static int net_sendraw(const struct sockaddr_in6 *dst, const void *buf, int len)
 {
-    if (!natfree || nfFinished)
+#ifdef __EMSCRIPTEN__
+    UNREFERENCED_PARAMETER(dst);
+    UNREFERENCED_PARAMETER(buf);
+    UNREFERENCED_PARAMETER(len);
+    return 0;
+#else
+    if (!nethost || !addr_valid(dst)) return 0;
+    ENetAddress a;
+    addr_to_enet(dst, &a);
+    ENetBuffer b;
+    b.data = const_cast<void *>(buf);
+    b.dataLength = (size_t)len;
+    return enet_socket_send(nethost->socket, &a, &b, 1) > 0;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// Players in web browsers (host side, webnet.h): enet.cpp's socket hooks
+// carry them on enet's socket, as for Blood and Redneck Rampage.
+// ---------------------------------------------------------------------------
+
+// Whether a host takes players from web browsers at all (mmulti_allowwebplayers).
+static int webplayersallowed = 1;
+
+void mmulti_allowwebplayers(int allow)
+{
+    webplayersallowed = allow;
+}
+
+int mmulti_webplayersallowed(void)
+{
+#if defined USE_WEBNET && !defined __EMSCRIPTEN__
+    return webplayersallowed;
+#else
+    return 0;
+#endif
+}
+
+// ---------------------------------------------------------------------------
+// Older programs.
+//
+// Releases up to 1.0.6 spoke mmulti's own protocol: a player opened with a
+// 9-byte "0xaa" datagram and the host answered "0xab" with its slot. enet
+// cannot read that, so such a player would wait for an answer forever. The
+// host recognises it and answers in the old protocol with one message of the
+// game's choosing (mmulti_setlegacyreject): one that makes the older program
+// stop with "different version". The other way round, an older host never
+// answers a new player's enet connection; the player finds out with the
+// lobby's probe question (MMULTI_PROBE_*), which every release answers, and
+// stops with mmulti_connecterror().
+// ---------------------------------------------------------------------------
+
+static unsigned char legacymsg[64];
+static int legacylen;
+static struct { struct sockaddr_in6 addr; uint64_t when; } legacyseen[8];
+static uint64_t legacylogged;
+
+void mmulti_setlegacyreject(const unsigned char *msg, int len)
+{
+    legacylen = (msg && len > 0 && len <= (int)sizeof(legacymsg)) ? len : 0;
+    if (legacylen)
+        memcpy(legacymsg, msg, legacylen);
+}
+
+// A datagram of the old protocol: [u16 offset of crc][int count]...[u16 crc16].
+static int legacy_isdatagram(const uint8_t *data, int len)
+{
+    if (len < 9) return 0;
+    int const crcofs = data[0] | (data[1] << 8);
+    if (crcofs < 7 || crcofs + 2 != len) return 0;
+    return getcrc16(data, crcofs) == (uint16_t)(data[crcofs] | (data[crcofs + 1] << 8));
+}
+
+static void legacy_put16(uint8_t *p, int v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
+static void legacy_put32(uint8_t *p, int v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+
+// Answers an older player: "you are player 1 of 2", then the game's message as
+// the first message of the host's stream. The older program takes both and
+// reads the message as it reads any other from the host.
+static void legacy_answer(const struct sockaddr_in6 *to)
+{
+    uint8_t p[128];
+    int k = 2;
+    legacy_put32(&p[k], -1); k += 4;
+    p[k++] = 0xab;
+    p[k++] = 1;
+    p[k++] = 2;
+    legacy_put16(&p[0], k);
+    legacy_put16(&p[k], getcrc16(p, k)); k += 2;
+    net_sendraw(to, p, k);
+
+    k = 2;
+    legacy_put32(&p[k], 0); k += 4;
+    memset(&p[k], 0, 32); k += 32;
+    legacy_put16(&p[k], legacylen); k += 2;
+    legacy_put32(&p[k], 0); k += 4;
+    memcpy(&p[k], legacymsg, legacylen); k += legacylen;
+    legacy_put16(&p[k], 0); k += 2;
+    legacy_put16(&p[0], k);
+    legacy_put16(&p[k], getcrc16(p, k)); k += 2;
+    net_sendraw(to, p, k);
+}
+
+// The player's side: what the probes found out about the host.
+static uint8_t probenonce[4];
+static int probelegacy, probeours;
+static const char *connecterror;
+
+const char *mmulti_connecterror(void)
+{
+    return connecterror;
+}
+
+static int net_imhost(void) { return myconnectindex == connecthead; }
+
+static int net_freeslots(void)
+{
+    int freeSlots = 0;
+    for (int i = 1; i < numplayers; i++)
+        if (!slotlive[i] && !addr_valid(&otheraddr[i])) freeSlots++;
+    return freeSlots;
+}
+
+// Sees every datagram that arrives on the game socket before enet does.
+// Returns 1 for one it has dealt with: those are not enet's.
+static int ENET_CALLBACK net_intercept(ENetHost *host, void *event)
+{
+    UNREFERENCED_PARAMETER(event);
+    const uint8_t *const data = host->receivedData;
+    int const len = (int)host->receivedDataLength;
+    struct sockaddr_in6 from;
+    addr_from_enet(&host->receivedAddress, &from);
+
+    if (len >= 4 && !memcmp(data, MMULTI_PROBE_QUERY, 4))
+    {
+        // "Are you there?" (mmulti.h). Only the host answers; no slot is used.
+        // Eight bytes: the question of every release, answered as always.
+        // Nine: the same from this release on, whose answer also carries the
+        // protocol number (one byte more than the question).
+        if (net_imhost() && (len == 8 || len == 9))
+        {
+            uint8_t reply[10];
+            memcpy(reply, MMULTI_PROBE_REPLY, 4);
+            memcpy(reply + 4, data + 4, 4);
+            reply[8] = (uint8_t)net_freeslots();
+            reply[9] = MMULTI_PROTOCOL;
+            net_sendraw(&from, reply, len == 8 ? 9 : 10);
+        }
         return 1;
-    else
-        if (nfCurrentPlayer == other) return 1;
+    }
+
+    if (len >= 4 && !memcmp(data, MMULTI_PROBE_REPLY, 4))
+    {
+        if (len >= 9 && !memcmp(data + 4, probenonce, 4))
+        {
+            if (len == 9) probelegacy++;
+            else if (len == 10) probeours++;
+        }
+        return 1;
+    }
+
+    // Hole-punches ("NBPH") and the lobby's own messages ("NBMS") on the game port.
+    if (len >= 4 && data[0] == 'N' && data[1] == 'B' && (!memcmp(data, "NBPH", 4) || !memcmp(data, "NBMS", 4)))
+        return 1;
+
+    // An older program's datagram (see above).
+    if (net_imhost() && legacy_isdatagram(data, len))
+    {
+        int const count = (int)(data[2] | (data[3] << 8) | (data[4] << 16) | ((unsigned)data[5] << 24));
+        uint64_t const now = net_clock_ms();
+        int known = -1;
+        for (int i = 0; i < (int)ARRAY_SIZE(legacyseen); i++)
+            if (addr_eq(&legacyseen[i].addr, &from) && now - legacyseen[i].when < 60000)
+                known = i;
+
+        if (count == -1 && len == 9 && data[6] == 0xaa)
+        {
+            if (known < 0)
+            {
+                known = 0;
+                for (int i = 1; i < (int)ARRAY_SIZE(legacyseen); i++)
+                    if (legacyseen[i].when < legacyseen[known].when) known = i;
+                legacyseen[known].addr = from;
+            }
+            legacyseen[known].when = now;
+        }
+        else if (count < 0 || known < 0)
+            return 0;
+
+        if (now - legacylogged >= 5000)
+        {
+            legacylogged = now;
+            char abuf[80];
+            addr_to_str(&from, abuf, sizeof(abuf));
+            LOG_F(WARNING, "mmulti: %s runs an older version of NNBuild (before enet networking); %s",
+                  abuf, legacylen ? "told it so" : "it cannot join");
+        }
+        if (legacylen)
+            legacy_answer(&from);
+        return 1;
+    }
 
     return 0;
 }
 
-int nfCheckHF(int other)  //function to check if we've heard from a player
+// ---------------------------------------------------------------------------
+// Messages.
+// ---------------------------------------------------------------------------
+
+static void ENET_CALLBACK net_packet_freed(void *packet)
 {
-    if (HeardFrom[other] == 1)
-        return 1;
-    else
-        return 0;
+    intptr_t const idx = (intptr_t)((ENetPacket *)packet)->userData;
+    if (idx >= 0 && idx < NET_PEERS && peerinflight[idx] > 0)
+        peerinflight[idx]--;
 }
 
-void nfIncCP()  //function to handle currentplayer increment
+// Gives enet a message for a connection that is open.
+static void net_handover(ENetPeer *peer, ENetPacket *packet)
 {
-    if (natfree && !nfFinished)
+    int const idx = peerindex(peer);
+    packet->userData = (void *)(intptr_t)idx;
+    packet->freeCallback = net_packet_freed;
+    peerinflight[idx]++;
+    if (enet_peer_send(peer, 0, packet) < 0)
+        enet_packet_destroy(packet);   // (the callback counts it off again)
+}
+
+static void net_clearqueue(std::deque<ENetPacket *> &q)
+{
+    for (ENetPacket *p : q)
+        enet_packet_destroy(p);
+    q.clear();
+}
+
+static void net_sendqueued(int slot)
+{
+    ENetPeer *const peer = slotpeer[slot];
+    if (!peer || peer->state != ENET_PEER_STATE_CONNECTED)
+        return;
+    while (!slotout[slot].empty())
     {
-        nfCurrentPlayer++; //Increment player counter
-        if (nfCurrentPlayer == myconnectindex) nfCurrentPlayer++; //Bypass my index
-        if (nfCurrentPlayer >= numplayers)
+        ENetPacket *const p = slotout[slot].front();
+        slotout[slot].pop_front();
+        net_handover(peer, p);
+    }
+}
+
+static void net_flush(void)
+{
+    if (nethost)
+        enet_host_flush(nethost);
+}
+
+static void net_peer_setup(ENetPeer *peer)
+{
+    enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, timeoutmin, timeoutmax);
+    // enet slows a connection down when its round trip grows. The games send
+    // little, and a late join's state or a mod file has to arrive in seconds
+    // even on a line that loses and reorders packets: never slow down.
+    enet_peer_throttle_configure(peer, ENET_PEER_PACKET_THROTTLE_INTERVAL, ENET_PEER_PACKET_THROTTLE_ACCELERATION, 0);
+}
+
+// Lets a connection go. Messages already given to enet still go out first
+// (a kick's reason); nothing more is taken from it.
+static void net_letgo(ENetPeer *peer, enet_uint32 why)
+{
+    if (!peer) return;
+    peerslot[peerindex(peer)] = PEER_IGNORE;
+    if (peer->state == ENET_PEER_STATE_CONNECTED)
+    {
+        enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, 3000, 5000);
+        enet_peer_disconnect_later(peer, why);
+    }
+    else
+        enet_peer_reset(peer);
+}
+
+// ---------------------------------------------------------------------------
+// Taking players in.
+// ---------------------------------------------------------------------------
+
+static void net_slotlist(void)
+{
+    connecthead = 0;
+    for (int i = 0; i < numplayers - 1; i++) connectpoint2[i] = i + 1;
+    connectpoint2[numplayers - 1] = -1;
+}
+
+// The game registers these so mmulti can enforce the ban list when a player
+// connects and report join attempts, without knowing the game's ban policy.
+static int  (*mmulti_bancheck)(int ip);
+static void (*mmulti_joinnotify)(int ip);
+// Returns nonzero if a new connection from the address of a player already in
+// the match is that player's program started again: the game drops the old
+// slot, and mmulti keeps the new connection waiting until it has.
+static int  (*mmulti_reconnectnotify)(int slot);
+
+void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), int (*reconnectnotify)(int slot))
+{
+    mmulti_bancheck = bancheck;
+    mmulti_joinnotify = joinnotify;
+    mmulti_reconnectnotify = reconnectnotify;
+}
+
+// A connection that has come in (to the host, or to a peer-to-peer player
+// from a player after it in the order) gets its slot. It stays waiting
+// (PEER_PENDING) while there is none for it, and is asked again later.
+static void net_tryassign(ENetPeer *peer)
+{
+    int const idx = peerindex(peer);
+    struct sockaddr_in6 from;
+    addr_from_enet(&peer->address, &from);
+    char abuf[80];
+    addr_to_str(&from, abuf, sizeof(abuf));
+
+    if (net_imhost() && mmulti_bancheck && mmulti_bancheck((int)addr_get4(&from)))
+    {
+        net_letgo(peer, DISC_BANNED);
+        return;
+    }
+
+    int slot = -1;
+    if (networkmode == MMULTI_MODE_P2P)
+    {
+        // Every player's address is known from the start; the player names its
+        // slot. With -stun the port may differ from the listed one (a router
+        // changed it).
+        int const claim = peerclaim[idx];
+        if (claim < numplayers && claim != myconnectindex && addr_valid(&otheraddr[claim])
+            && (addr_eq(&otheraddr[claim], &from) || (natfree && addr_eq_ip(&otheraddr[claim], &from))))
+            slot = claim;
+        for (int i = 0; slot < 0 && i < numplayers; i++)
+            if (i != myconnectindex && addr_eq(&otheraddr[i], &from))
+                slot = i;
+        // The host also takes a player for a slot nobody was listed for
+        // (/n1:<count>).
+        for (int i = 1; slot < 0 && net_imhost() && i < numplayers; i++)
+            if (!slotlive[i] && !addr_valid(&otheraddr[i]))
+                slot = i;
+        if (slot < 0)
         {
-            nfFinished = 1; //Set NatFree finished flag. Perform non-natfree networking routines
-            LOG_F(INFO, "natfree: all players accounted for.");
+            if (!net_imhost())
+            {
+                LOG_F(WARNING, "mmulti: %s is not a player of this match", abuf);
+                net_letgo(peer, DISC_NOTOURS);
+            }
             return;
         }
     }
-}
-/*Addfaz NatFree End*/
-
-#if defined USE_WEBNET && !defined __EMSCRIPTEN__
-static void webnet_udp_out(const struct sockaddr_in6 *to, const void *data, size_t size)
-{
-    netsendto_udp(to, (const char *)data, (int)size);
-}
-
-static void webnet_log_out(int level, const char *text)
-{
-    if (level == WEBNET_LOG_ERROR) LOG_F(ERROR, "%s", text);
-    else if (level == WEBNET_LOG_WARNING) LOG_F(WARNING, "%s", text);
-    else LOG_F(INFO, "%s", text);
-}
-#endif
-
-void netuninit()
-{
-#if defined USE_WEBNET && !defined __EMSCRIPTEN__
-    if (webnetOn)
-    {
-        webnet_shutdown();
-        webnetOn = 0;
-    }
-#endif
-    if (mysock != (SOCKET)INVALID_HANDLE_VALUE) closesocket(mysock);
-#ifdef _WIN32
-    if (wsainitialized)
-        WSACleanup();
-#endif
-}
-
-static int set_socket_blockmode(SOCKET socket, int onOrOff)
-{
-#ifdef _WIN32
-    u_long flags;
-#else
-    signed int flags;
-#endif
-    int rc = 0;
-
-    /* set socket to be (non-)blocking. */
-
-#ifdef _WIN32
-    flags = (onOrOff) ? 0 : 1;
-    rc = (ioctlsocket(socket, FIONBIO, &flags) == 0);
-#else
-    flags = fcntl(socket, F_GETFL, 0);
-    if (flags != -1)
-    {
-        if (onOrOff)
-            flags &= ~O_NONBLOCK;
-        else
-            flags |= O_NONBLOCK;
-        rc = (fcntl(socket, F_SETFL, flags) == 0);
-    }
-#endif
-
-    return(rc);
-}
-
-int netinit(int portnum)
-{
-#ifdef __EMSCRIPTEN__
-    // No socket: the page holds the web build's connection.
-    myport = portnum;
-    return 1;
-#endif
-#ifdef _WIN32
-    if (wsainitialized == 0)
-    {
-        WSADATA ws;
-
-        if (WSAStartup(0x101,&ws) == SOCKET_ERROR) return(0);
-        wsainitialized = 1;
-    }
-#endif
-
-    // Try a dual-stack IPv6 socket first (carries both IPv4-mapped and native
-    // IPv6 peers). Fall back to a plain IPv4 socket where IPv6 is unavailable.
-    mysock_v4only = 0;
-    mysock = socket(AF_INET6, SOCK_DGRAM, 0);
-    if (mysock == INVALID_SOCKET)
-    {
-        mysock = socket(AF_INET, SOCK_DGRAM, 0);
-        if (mysock == INVALID_SOCKET) return(0);
-        mysock_v4only = 1;
-    }
     else
     {
-        int off = 0;   // IPV6_V6ONLY off => accept IPv4-mapped traffic too
-        if (setsockopt(mysock, IPPROTO_IPV6, IPV6_V6ONLY, (const char *)&off, sizeof(off)) < 0)
+        // The slot this address already holds, if any, before a free one: a
+        // slot freed meanwhile comes first in the list, and the same player
+        // would then hold two.
+        int sameslot = 0;
+        for (int i = 1; i < numplayers; i++)
+            if (slotlive[i] && addr_eq(&otheraddr[i], &from)) { sameslot = i; break; }
+
+        for (int other = (sameslot ? sameslot : 1); other < numplayers; other++)
         {
-            // Some stacks refuse to disable v6-only; drop to an IPv4 socket so
-            // at least IPv4 play keeps working.
-            closesocket(mysock);
-            mysock = socket(AF_INET, SOCK_DGRAM, 0);
-            if (mysock == INVALID_SOCKET) return(0);
-            mysock_v4only = 1;
+            if (slotlive[other] && !addr_eq(&otheraddr[other], &from)) continue;
+            slot = other;
+            break;
         }
+        if (slot < 0)
+            return;   // full; it may be asked again when a slot frees up
     }
 
-    if (!set_socket_blockmode(mysock,0)) return(0);
+    bool const wasNew = !addr_valid(&otheraddr[slot]);
 
-    if (mysock_v4only)
+    if (slotlive[slot] && slotpeer[slot] != peer)
     {
-        struct sockaddr_in ip;
-        memset(&ip, 0, sizeof(ip));
-        ip.sin_family = AF_INET;
-        ip.sin_addr.s_addr = INADDR_ANY;
-        ip.sin_port = htons(portnum);
-        if (bind(mysock,(struct sockaddr *)&ip,sizeof(ip)) == SOCKET_ERROR) return(0);
-        myport = portnum;
-        printf("mmulti: bound UDP port %d (IPv4 only)\n", portnum);
-        return(1);
+        // A player of the match connects again from the same address: its
+        // program started again. The game drops the old slot first, if it
+        // wants to; until then this connection waits.
+        if (net_imhost() && mmulti_reconnectnotify && mmulti_reconnectnotify(slot))
+            return;
+        // Otherwise the new connection takes the slot over. The old one's
+        // program is gone, and so is what was on its way.
+        net_letgo(slotpeer[slot], DISC_DROPPED);
+        slotpeer[slot] = NULL;
+        net_clearqueue(slotin[slot]);
     }
-    else
+
+    if (wasNew && net_imhost() && mmulti_joinnotify)
+        mmulti_joinnotify((int)addr_get4(&from));
+
+    slotpeer[slot] = peer;
+    peerslot[idx] = slot;
+    slotlive[slot] = 1;
+    slotgone[slot] = 0;
+    otheraddr[slot] = from;
+
+    if (net_imhost())
     {
-        struct sockaddr_in6 ip;
-        memset(&ip, 0, sizeof(ip));
-        ip.sin6_family = AF_INET6;
-        ip.sin6_addr = in6addr_any;
-        ip.sin6_port = htons(portnum);
-        if (bind(mysock,(struct sockaddr *)&ip,sizeof(ip)) == SOCKET_ERROR) return(0);
-        myport = portnum;
-        printf("mmulti: bound UDP port %d (IPv4+IPv6)\n", portnum);
-        return(1);
+        ENetPacket *const p = enet_packet_create(NULL, 5, ENET_PACKET_FLAG_RELIABLE);
+        p->data[0] = MSG_CONTROL;
+        p->data[1] = CTRL_ASSIGN;
+        p->data[2] = (uint8_t)slot;
+        p->data[3] = (uint8_t)numplayers;
+        p->data[4] = MMULTI_PROTOCOL;
+        net_handover(peer, p);
     }
+    net_sendqueued(slot);
+    net_flush();
+
+    LOG_F(INFO, "mmulti: player %d connected! (%s)", slot, abuf);
 }
 
-int netsend(int other, char *dabuf, int bufsiz)  //0:buffer full... can't send
+// Starts a connection to a slot: a player to its host, or a peer-to-peer
+// player to one before it in the order.
+static void net_connect(int slot)
 {
-    if (!addr_valid(&otheraddr[other])) return(0);
+    if (!nethost || slotpeer[slot] || !addr_valid(&otheraddr[slot]))
+        return;
+    slotconnecttry[slot] = net_clock_ms();
 
-    /*Addfaz NatFree Start*/
-    if (natfree && !nfFinished)
-    {
-        if (other == connecthead && !nfCheckHF(connecthead))
-            return(0); //Only greet the connecthead if we've heard from them.
-
-        if (myconnectindex != connecthead)
-        {
-            if (!nfCheckCP(other) && other != connecthead)
-                return(0); //Only connect to currentplayer or connecthead
-            else if (!nfCheckCP(other) && !nfCheckHF(other))
-                return(0);
-        }
-    }
-    /*Addfaz NatFree End*/
-
-    return netsendto(&otheraddr[other], dabuf, bufsiz);
-}
-
-// Send a tiny packet from the game socket to addr ("a.b.c.d:port" or
-// "[ipv6]:port") to open a NAT / stateful-firewall hole for that peer (used by
-// the masterserver-assisted join, IPv4 and IPv6). The peer's mmulti ignores the
-// payload (it isn't a valid game packet); the point is only that the datagram
-// leaves through our NAT.
-void mmulti_punchto_str(const char *addr)
-{
-    struct sockaddr_in6 a;
-    if (!addr || !resolve_peer(addr, htons((unsigned short)NETPORT), &a)) return;
-    static const char punch[5] = { 'N', 'B', 'P', 'H', 0 };
-    netsendto(&a, punch, sizeof(punch));
-}
-
-// Send an arbitrary datagram from the game socket to addr (v4 or v6). Used to
-// talk to the masterserver over the game port, so it learns our real game
-// endpoint (v4 or v6) for hole-punching.
-void mmulti_sendraw_str(const char *addr, const void *buf, int len)
-{
-    struct sockaddr_in6 a;
-    if (!addr || !resolve_peer(addr, htons((unsigned short)NETPORT), &a)) return;
-    netsendto(&a, (const char *)buf, len);
-}
-
-int netread(int *other, char *dabuf, int bufsiz)  //0:no packets in buffer
-{
-    int i;
-    int bytes;
-
+    ENetAddress a;
 #ifdef __EMSCRIPTEN__
-    bytes = webclient_read(dabuf, bufsiz);
-    if (bytes <= 0)
-        return 0;
-    snatchaddr = otheraddr[connecthead];   // everything comes from the host
+    // The page connects by the text of the address (it may be a name only the
+    // browser can look up).
+    char host[256];
+    int port = NETPORT;
+    webclient_split(webHostSpec, host, sizeof(host), &port);
+    enet_address_set_host(&a, host);
+    a.port = (enet_uint16)port;
 #else
-    for (;;)
-    {
-# ifdef USE_WEBNET
-        // Game datagrams that players in web browsers sent come out of their
-        // transports, already unwrapped.
-        if (webnetOn)
-        {
-            webnet_tick(net_clock_ms());
-            // Once the host has its players, whoever joins joins a running match.
-            webnet_set_running(netready != 0);
-
-            struct sockaddr_in6 ended;
-            while (webnet_next_closed(&ended))
-                for (i=0;i<MAXPLAYERS;i++)
-                    if (addr_eq(&otheraddr[i], &ended)) slotgone[i] = 1;
-
-            bytes = webnet_receive(&snatchaddr, dabuf, (size_t)bufsiz);
-            if (bytes > 0)
-                break;
-        }
-# endif
-
-        struct sockaddr_storage from;
-        socklen_t fromlen = sizeof(from);
-
-        bytes = recvfrom(mysock, dabuf, bufsiz, 0, (struct sockaddr *)&from, &fromlen);
-        if (bytes <= 0)
-            return 0;
-#if (SIMMIS > 0)
-        if ((wrand()&255) < SIMMIS) return(0);
+    addr_to_enet(&otheraddr[slot], &a);
 #endif
+    enet_uint32 const claim = networkmode == MMULTI_MODE_P2P ? (enet_uint32)myconnectindex : 0xffu;
+    ENetPeer *const peer = enet_host_connect(nethost, &a, NET_CHANNELS,
+                                             (CONNECT_MAGIC << 16) | (MMULTI_PROTOCOL << 8) | claim);
+    if (!peer)
+        return;
+    // (Its throttle is set once it is open: the host checks that its answer
+    // carries the same values the connection request did.)
+    enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, timeoutmin, timeoutmax);
+    slotpeer[slot] = peer;
+    peerslot[peerindex(peer)] = slot;
+    net_flush();
+}
 
-        // Normalize the sender into an IPv6/mapped endpoint (snatchaddr).
-        if (from.ss_family == AF_INET6)
-            memcpy(&snatchaddr, &from, sizeof(struct sockaddr_in6));
-        else if (from.ss_family == AF_INET)
-        {
-            struct sockaddr_in *s4 = (struct sockaddr_in *)&from;
-            addr_set4(&snatchaddr, s4->sin_addr.s_addr, s4->sin_port);
-        }
-        else
-            return(0);
+static void net_event(ENetEvent *ev)
+{
+    ENetPeer *const peer = ev->peer;
+    int const idx = peerindex(peer);
+    int const slot = peerslot[idx];
+    if (mmdebug && ev->type != ENET_EVENT_TYPE_RECEIVE)
+        LOG_F(INFO, "mmdbg event %d peer %d slot %d data %08x", (int)ev->type, idx, slot, (unsigned)ev->data);
 
-# ifdef USE_WEBNET
-        // The same port also carries the browser transports' own traffic
-        // (STUN, DTLS, QUIC). It comes from a browser player's address, or from
-        // an address nobody has yet; never from a native player's.
-        if (webnetOn)
+    switch (ev->type)
+    {
+    case ENET_EVENT_TYPE_CONNECT:
+        if (slot >= 0 && slotpeer[slot] == peer)
         {
-            int native = 0;
-            if (!webnet_is_peer(&snatchaddr))
-                for (i=0;i<MAXPLAYERS;i++)
-                    if (addr_eq(&otheraddr[i], &snatchaddr)) { native = 1; break; }
-            if (!native && webnet_input(&snatchaddr, dabuf, (size_t)bytes, net_clock_ms()))
-                continue;
+            // One this program started.
+            net_peer_setup(peer);
+            if (networkmode == MMULTI_MODE_P2P || !(slot == connecthead && !net_imhost()))
+                slotlive[slot] = 1;
+            net_sendqueued(slot);
+            net_flush();
+            break;
         }
-# endif
+
+        peerinflight[idx] = 0;
+        if ((ev->data >> 16) != CONNECT_MAGIC)
+        {
+            peerslot[idx] = PEER_IGNORE;
+            enet_peer_disconnect(peer, DISC_NOTOURS);
+            break;
+        }
+        if (((ev->data >> 8) & 0xff) != MMULTI_PROTOCOL)
+        {
+            char abuf[80];
+            struct sockaddr_in6 from;
+            addr_from_enet(&peer->address, &from);
+            addr_to_str(&from, abuf, sizeof(abuf));
+            LOG_F(WARNING, "mmulti: %s runs another version of NNBuild (protocol %u, this is %d)",
+                  abuf, (unsigned)((ev->data >> 8) & 0xff), MMULTI_PROTOCOL);
+            peerslot[idx] = PEER_IGNORE;
+            enet_peer_disconnect(peer, DISC_VERSION);
+            break;
+        }
+        if (!net_imhost() && networkmode != MMULTI_MODE_P2P)
+        {
+            // A player in a host-and-players match takes no connections.
+            peerslot[idx] = PEER_IGNORE;
+            enet_peer_disconnect(peer, DISC_NOTOURS);
+            break;
+        }
+        net_peer_setup(peer);
+        peerclaim[idx] = (int)(ev->data & 0xff);
+        peerslot[idx] = PEER_PENDING;
+        net_tryassign(peer);
         break;
-    }
-#endif
 
-    (*other) = myconnectindex;
-    for (i=0;i<MAXPLAYERS;i++)
-        if (addr_eq(&otheraddr[i], &snatchaddr))
-            {(*other) = i; break; }
-
-    /*Addfaz NatFree Start*/
-    if (natfree && !nfFinished)
-    {
-        if (!nfCheckHF((*other))) //Check if have heard from this player already
+    case ENET_EVENT_TYPE_DISCONNECT:
+    case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT:
+        if (slot >= 0 && slotpeer[slot] == peer)
         {
-            if (addr_eq_ip(&otheraddr[nfCurrentPlayer], &snatchaddr)) //Check IP Matches
+            slotpeer[slot] = NULL;
+            if (!net_imhost() && networkmode == MMULTI_MODE_MS && slot == connecthead && !netready)
             {
-                if (!nfCheckHF(nfCurrentPlayer) && !HeardFrom2[nfCurrentPlayer])
-                {
-                    if (otheraddr[nfCurrentPlayer].sin6_port != snatchaddr.sin6_port) //If Port numbers do not match
-                    {
-                        LOG_F(INFO, "natfree: port number for player %d changed from %d to %d.",nfCurrentPlayer,
-                              (int)ntohs(otheraddr[nfCurrentPlayer].sin6_port),(int)ntohs(snatchaddr.sin6_port));
-                        otheraddr[nfCurrentPlayer].sin6_port = snatchaddr.sin6_port; //Correct the port number
-                    }
-                }
-                (*other) = nfCurrentPlayer; //Set pointer
-                if (!nfCheckHF(nfCurrentPlayer) && myconnectindex != connecthead)
-                {
-                    HeardFrom[nfCurrentPlayer] = 1;
-                }
+                // The host did not take this player (yet). It tries again,
+                // unless the host runs another version.
+                slotlive[slot] = 0;
+                if (ev->data == DISC_VERSION && !connecterror)
+                    connecterror = "The server runs another version of NNBuild.";
+            }
+            else if (!slotlive[slot])
+                ;   // a peer-to-peer player not there yet: tried again
+            else
+            {
+                // The game lets the player go when it sees this, or when its
+                // silence lasts; the slot stays the player's until then.
+                slotgone[slot] = 1;
+                net_clearqueue(slotout[slot]);
+                char abuf[80];
+                addr_to_str(&otheraddr[slot], abuf, sizeof(abuf));
+                LOG_F(INFO, "mmulti: the connection with player %d (%s) has ended%s", slot, abuf,
+                      ev->type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT ? " (no answer)" : "");
             }
         }
-        else
+        peerslot[idx] = PEER_FREE;
+        peerinflight[idx] = 0;
+        break;
+
+    case ENET_EVENT_TYPE_RECEIVE:
+    {
+        ENetPacket *const p = ev->packet;
+        if (slot < 0 || slotpeer[slot] != peer || p->dataLength < 1)
         {
-            HeardFrom[i] = 1;
-            HeardFrom2[i] = 1;
+            enet_packet_destroy(p);
+            break;
+        }
+        if (p->data[0] == MSG_GAME)
+        {
+            slotin[slot].push_back(p);
+            break;
+        }
+        if (p->data[0] == MSG_CONTROL && p->dataLength >= 4 && p->data[1] == CTRL_ASSIGN
+            && !net_imhost() && slot == connecthead)
+        {
+            // The host has given this player its slot. A match may use every
+            // slot: MAXPLAYERS of them, numbered from 0.
+            int const mine = p->data[2], count = p->data[3];
+            if (mine < count && count <= MAXPLAYERS && mine != connecthead)
+            {
+                myconnectindex = mine;
+                numplayers = count;
+                net_slotlist();
+                addr_from_enet(&peer->address, &otheraddr[connecthead]);
+                slotlive[connecthead] = 1;
+                netready = 1;
+                LOG_F(INFO, "mmulti: the host took this player in as player %d of %d", mine, count);
+            }
+        }
+        enet_packet_destroy(p);
+        break;
+    }
+
+    default:
+        break;
+    }
+}
+
+// The periodic part: connecting, punching, probing, and asking again for the
+// slot of connections that wait for one.
+static void net_periodic(void)
+{
+    uint64_t const now = net_clock_ms();
+
+    if (net_imhost() && now - lastpendingtry >= 250)
+    {
+        lastpendingtry = now;
+        for (int i = 0; i < (int)nethost->peerCount && i < NET_PEERS; i++)
+            if (peerslot[i] == PEER_PENDING && nethost->peers[i].state == ENET_PEER_STATE_CONNECTED)
+                net_tryassign(&nethost->peers[i]);
+    }
+
+    if (networkmode == MMULTI_MODE_MS)
+    {
+        if (!net_imhost() && !netready)
+        {
+            if (!slotpeer[connecthead] && now - slotconnecttry[connecthead] >= 1000)
+                net_connect(connecthead);
+
+#ifndef __EMSCRIPTEN__
+            // Is the host an older release? Ask as the lobby does, both ways.
+            if (now - lastprobe >= 500)
+            {
+                lastprobe = now;
+                uint8_t q[9];
+                memcpy(q, MMULTI_PROBE_QUERY, 4);
+                memcpy(q + 4, probenonce, 4);
+                q[8] = MMULTI_PROTOCOL;
+                net_sendraw(&otheraddr[connecthead], q, 8);
+                net_sendraw(&otheraddr[connecthead], q, 9);
+            }
+            bool const connected = slotpeer[connecthead] && slotpeer[connecthead]->state == ENET_PEER_STATE_CONNECTED;
+            if (!connected && !probeours && probelegacy >= 6 && !connecterror)
+            {
+                LOG_F(ERROR, "mmulti: the host answers as a release before 1.0.7 (without enet networking)");
+                connecterror = "The server runs an older version of NNBuild.";
+            }
+#endif
         }
     }
-    /*Addfaz NatFree Endt*/
+    else if (networkmode == MMULTI_MODE_P2P)
+    {
+        // Each player connects to those before it in the order, and opens its
+        // router for those after it.
+        for (int i = 0; i < myconnectindex; i++)
+            if (!slotpeer[i] && addr_valid(&otheraddr[i]) && now - slotconnecttry[i] >= 1000)
+                net_connect(i);
+        if (now - lastpunch >= 1000)
+        {
+            lastpunch = now;
+            static const char punch[5] = { 'N', 'B', 'P', 'H', 0 };
+            for (int i = myconnectindex + 1; i < numplayers; i++)
+                if (!slotlive[i] && addr_valid(&otheraddr[i]))
+                    net_sendraw(&otheraddr[i], punch, sizeof(punch));
+        }
+    }
+}
 
-#if (SIMLAG > 1)
-    i = simlagcnt[*other]%(SIMLAG+1);
-    *(short *)&simlagfif[*other][i][0] = bytes; memcpy(&simlagfif[*other][i][2],dabuf,bytes);
-    simlagcnt[*other]++; if (simlagcnt[*other] < SIMLAG+1) return(0);
-    i = simlagcnt[*other]%(SIMLAG+1);
-    bytes = *(short *)&simlagfif[*other][i][0]; memcpy(dabuf,&simlagfif[*other][i][2],bytes);
+static void net_service(void)
+{
+    if (!nethost)
+        return;
+
+    // Whoever joins once the host has its players joins a running match.
+    enet_webnet_set_running(netready != 0);
+
+    ENetEvent ev;
+    while (enet_host_service(nethost, &ev, 0) > 0)
+        net_event(&ev);
+
+    net_periodic();
+}
+
+// ---------------------------------------------------------------------------
+// Starting.
+// ---------------------------------------------------------------------------
+
+static int netinit(int portnum, int anyport)
+{
+    if (!enetstarted)
+    {
+        if (enet_initialize() != 0)
+        {
+            LOG_F(ERROR, "mmulti: enet could not start");
+            return 0;
+        }
+        enetstarted = 1;
+    }
+
+    myport = portnum;
+    mmdebug = getenv("NNB_MMDEBUG") != NULL;
+#ifdef __EMSCRIPTEN__
+    // No socket: the page holds the web build's connection.
+    UNREFERENCED_PARAMETER(anyport);
+    nethost = enet_host_create(NULL, NET_PEERS, NET_CHANNELS, 0, 0);
+#else
+    ENetAddress a;
+    memset(&a, 0, sizeof(a));
+    a.host = ENET_HOST_ANY;
+    a.port = (enet_uint16)portnum;
+    nethost = enet_host_create(&a, NET_PEERS, NET_CHANNELS, 0, 0);
+    if (!nethost && anyport)
+    {
+        // A player can play from any port. (A host and a peer-to-peer
+        // player cannot: the others have their port.)
+        LOG_F(WARNING, "mmulti: UDP port %d is taken; using another", portnum);
+        nethost = enet_host_create(NULL, NET_PEERS, NET_CHANNELS, 0, 0);
+        if (nethost)
+        {
+            ENetAddress bound;
+            if (enet_socket_get_address(nethost->socket, &bound) == 0)
+                myport = bound.port;
+        }
+    }
 #endif
+    if (!nethost)
+    {
+        LOG_F(ERROR, "mmulti: could not open UDP port %d", portnum);
+        return 0;
+    }
 
-    return bytes;
+#ifndef __EMSCRIPTEN__
+    // (The peers took enet's default when the host was made: a connection's
+    // datagrams must never be larger than what the host reads.)
+    nethost->mtu = NET_MTU;
+    for (size_t i = 0; i < nethost->peerCount; i++)
+        nethost->peers[i].mtu = NET_MTU;
+#endif
+    nethost->checksum = enet_crc32;
+    enet_host_set_intercept(nethost, net_intercept);
+
+    for (int i = 0; i < NET_PEERS; i++)
+    {
+        peerslot[i] = PEER_FREE;
+        peerclaim[i] = 0xff;
+        peerinflight[i] = 0;
+    }
+
+    uint32_t const r = (uint32_t)(net_clock_ms() * 2654435761u) ^ (uint32_t)(uintptr_t)&nethost ^ (uint32_t)rand();
+    probenonce[0] = (uint8_t)r; probenonce[1] = (uint8_t)(r >> 8);
+    probenonce[2] = (uint8_t)(r >> 16); probenonce[3] = (uint8_t)(r >> 24);
+
+    LOG_F(INFO, "mmulti: bound UDP port %d (enet, IPv4+IPv6)", myport);
+    return 1;
+}
+
+static void netuninit(void)
+{
+    if (!nethost)
+        return;
+    enet_host_flush(nethost);
+    enet_webnet_detach();
+    for (int i = 0; i < MAXPLAYERS; i++)
+    {
+        net_clearqueue(slotin[i]);
+        net_clearqueue(slotout[i]);
+        slotpeer[i] = NULL;
+    }
+    enet_host_destroy(nethost);
+    nethost = NULL;
 }
 
 int isvalidipaddress(const char *st)
@@ -884,8 +1219,6 @@ int isvalidipaddress(const char *st)
 }
 
 //---------------------------------- Obsolete variables&functions ----------------------------------
-char syncstate = 0;
-void mmulti_setpackettimeout(int datimeoutcount, int daresendagaincount) { UNREFERENCED_PARAMETER(datimeoutcount); UNREFERENCED_PARAMETER(daresendagaincount); }
 void mmulti_generic(int other, unsigned char *bufptr, int messleng, int command)
 {
     UNREFERENCED_PARAMETER(other);
@@ -893,37 +1226,53 @@ void mmulti_generic(int other, unsigned char *bufptr, int messleng, int command)
     UNREFERENCED_PARAMETER(messleng);
     UNREFERENCED_PARAMETER(command);
 }
-void mmulti_flushpackets() {}
 void mmulti_sendlogon() {}
 void mmulti_sendlogoff() {}
+// NatFree (-stun) once picked one peer at a time to greet; enet connects to
+// all of them at once, and a peer-to-peer player's port may differ when natfree is set.
+int nfCheckCP(int other) { UNREFERENCED_PARAMETER(other); return 1; }
+int nfCheckHF(int other) { UNREFERENCED_PARAMETER(other); return 1; }
+void nfIncCP(void) {}
 //--------------------------------------------------------------------------------------------------
+
+// How long (milliseconds) a silent connection is kept before enet gives up on
+// it; the second number is unused. 0 keeps the default (60 s).
+void mmulti_setpackettimeout(int datimeoutcount, int daresendagaincount)
+{
+    UNREFERENCED_PARAMETER(daresendagaincount);
+    timeoutmin = datimeoutcount > 0 ? (uint32_t)datimeoutcount : 60000;
+    timeoutmax = timeoutmin * 2;
+    if (!nethost)
+        return;
+    for (int i = 0; i < MAXPLAYERS; i++)
+        if (slotpeer[i])
+            enet_peer_timeout(slotpeer[i], ENET_PEER_TIMEOUT_LIMIT, timeoutmin, timeoutmax);
+}
+
+void mmulti_flushpackets(void)
+{
+    net_flush();
+}
 
 void mmulti_uninitmultiplayers()
 {
     netuninit();
-    DO_FREE_AND_NULL(pakmem);
 }
 
 static void initmultiplayers_reset(void)
 {
-    int i;
-
     initcrc16();
-    memset(icnt0,0,sizeof(icnt0));
-    memset(ocnt0,0,sizeof(ocnt0));
-    memset(ocnt1,0,sizeof(ocnt1));
-    memset(ipak,0,sizeof(ipak));
-    //memset(opak,0,sizeof(opak)); //Don't need to init opak
-    //memset(pakmem,0,sizeof(pakmem)); //Don't need to init pakmem
-#if (SIMLAG > 1)
-    memset(simlagcnt,0,sizeof(simlagcnt));
-#endif
-
-    lastsendtims[0] = GetTickCount();
-    for (i=1;i<MAXPLAYERS;i++) lastsendtims[i] = lastsendtims[0];
+    netuninit();
+    for (int i = 0; i < MAXPLAYERS; i++)
+    {
+        slotlive[i] = slotgone[i] = 0;
+        slotconnecttry[i] = 0;
+        addr_clear(&otheraddr[i]);
+    }
     numplayers = 1; myconnectindex = 0;
-
-    memset(otheraddr,0,sizeof(otheraddr));
+    netready = 0;
+    probelegacy = probeours = 0;
+    connecterror = NULL;
 }
 
 // Multiplayer command line summary. Assume myconnectindex always = 0 for 192.168.1.2
@@ -962,7 +1311,7 @@ static int nnb_addr_is_local(const struct sockaddr_in6 *a, int listenPort)
     if (IN6_IS_ADDR_LOOPBACK(&a->sin6_addr)) return 1;
     unsigned int const ip4 = addr_get4(a);
     if (ip4 == htonl(INADDR_LOOPBACK)) return 1;
-#ifndef _WIN32
+#if !defined _WIN32 && !defined __EMSCRIPTEN__
     struct ifaddrs *ifa = NULL;
     int found = 0;
     if (getifaddrs(&ifa) == 0)
@@ -986,15 +1335,12 @@ static int nnb_addr_is_local(const struct sockaddr_in6 *a, int listenPort)
 int initmultiplayersparms(int argc, const char * const *argv)
 {
     int i, j, daindex, portnum = NETPORT;
-    char *st;
     struct sockaddr_in6 roster[MAXPLAYERS];   // NNBuild: all listed addresses, for order-independent P2P
     int rosterCnt = 0;
 
-    pakmem = (char *)Xmalloc(PAKMEMSIZ);
     initmultiplayers_reset();
     networkmode = -1; daindex = 0;
 
-//    if (!argv) return 0;
     // go looking for the port, if specified
     for (i=0;i<argc;i++)
     {
@@ -1008,19 +1354,10 @@ int initmultiplayersparms(int argc, const char * const *argv)
             printf("mmulti: Using port %d\n", portnum);
         }
     }
-
-    netinit(portnum);
+    myport = portnum;
 
     for (i=0;i<argc;i++)
     {
-        //if (((argv[i][0] == '/') || (argv[i][0] == '-')) &&
-        //    ((argv[i][1] == 'N') || (argv[i][1] == 'n')) &&
-        //    ((argv[i][2] == 'E') || (argv[i][2] == 'e')) &&
-        //    ((argv[i][3] == 'T') || (argv[i][3] == 't')) &&
-        //     (!argv[i][4]))
-        //   { foundnet = 1; continue; }
-        //if (!foundnet) continue;
-
         if ((argv[i][0] == '-') || (argv[i][0] == '/'))
         {
             if ((argv[i][1] == 'N') || (argv[i][1] == 'n') || (argv[i][1] == 'I') || (argv[i][1] == 'i'))
@@ -1065,7 +1402,6 @@ int initmultiplayersparms(int argc, const char * const *argv)
             }
         }
 
-        st = strdup(argv[i]); if (!st) break;
         {
             struct sockaddr_in6 pa;
 #ifdef __EMSCRIPTEN__
@@ -1077,21 +1413,23 @@ int initmultiplayersparms(int argc, const char * const *argv)
             if (daindex == 0)
                 Bstrncpyz(webHostSpec, argv[i], sizeof(webHostSpec));
 #else
-            int const resolved = resolve_peer(st, htons((unsigned short)NETPORT), &pa);
+            int const resolved = resolve_peer(argv[i], htons((unsigned short)NETPORT), &pa);
 #endif
             if (resolved)
             {
                 if (rosterCnt < MAXPLAYERS) roster[rosterCnt++] = pa;   // for order-independent P2P below
                 if ((networkmode == MMULTI_MODE_P2P) && (daindex == myconnectindex)) daindex++;
-                otheraddr[daindex] = pa;
-                char abuf[80];
-                addr_to_str(&pa, abuf, sizeof(abuf));
-                printf("mmulti: Player %d at %s (%s)\n", daindex, abuf, argv[i]);
+                if (daindex < MAXPLAYERS)
+                {
+                    otheraddr[daindex] = pa;
+                    char abuf[80];
+                    addr_to_str(&pa, abuf, sizeof(abuf));
+                    printf("mmulti: Player %d at %s (%s)\n", daindex, abuf, argv[i]);
+                }
                 daindex++;
             }
             else printf("mmulti: Failed resolving %s\n", argv[i]);
         }
-        free(st);
     }
     if ((networkmode == -1) && (daindex)) { numplayers = 2; networkmode = MMULTI_MODE_MS; } //an IP w/o /n# defaults to /n0
     if ((numplayers >= 2) && (daindex) && (networkmode == MMULTI_MODE_MS)) myconnectindex = 1;
@@ -1122,7 +1460,8 @@ int initmultiplayersparms(int argc, const char * const *argv)
                 if (nnb_addr_is_local(&roster[r], portnum)) { self = r; break; }
             myconnectindex = self;
             if (rosterCnt > numplayers) numplayers = rosterCnt;
-            for (int r = 0; r < rosterCnt; r++)
+            if (numplayers > MAXPLAYERS) numplayers = MAXPLAYERS;
+            for (int r = 0; r < rosterCnt && r < MAXPLAYERS; r++)
             {
                 if (r == self) { addr_clear(&otheraddr[r]); continue; }
                 otheraddr[r] = roster[r];
@@ -1133,36 +1472,36 @@ int initmultiplayersparms(int argc, const char * const *argv)
         }
     }
 
-    //for(i=0;i<numplayers;i++)
-    //   printf("Player %d: %d.%d.%d.%d:%d\n",i,otherip[i]&255,(otherip[i]>>8)&255,(otherip[i]>>16)&255,((unsigned int)otherip[i])>>24,ntohs(otherport[i]));
+    net_slotlist();
 
-    connecthead = 0;
-    for (i=0;i<numplayers-1;i++) connectpoint2[i] = i+1;
-    connectpoint2[numplayers-1] = -1;
+    if (numplayers < 2)
+        return 0;
+
+    // The game socket. A player in a host-and-players match may take another
+    // port when its own is taken; everyone else must have the one given.
+    if (!netinit(portnum, networkmode == MMULTI_MODE_MS && myconnectindex != connecthead))
+        return 0;
 
 #ifdef __EMSCRIPTEN__
-    if (myconnectindex != connecthead && webHostSpec[0])
-        webclient_open(webHostSpec, NETPORT);
-#elif defined USE_WEBNET
+    if (webKind >= 0)
+        EM_ASM({ Module['nnbNetKind'] = $0; }, webKind);
+#else
     // A host also takes players who join from a web browser, on the same port.
-    if (webplayersallowed && networkmode == MMULTI_MODE_MS && myconnectindex == connecthead && numplayers >= 2
-        && mysock != (SOCKET)INVALID_SOCKET)
+    if (networkmode == MMULTI_MODE_MS && net_imhost() && mmulti_webplayersallowed())
     {
-        webnet_init(webnet_udp_out, webnet_log_out);
-        webnetOn = 1;
+        enet_webnet_attach(nethost);
         printf("mmulti: players can also join from a web browser (WebRTC and WebTransport)\n");
     }
 #endif
 
-    return (numplayers >= 2);
+    return 1;
 }
 
 static int minlatejoinplayers = 0;
 
 // Allow the session to begin once minplayers (including the local machine)
-// are connected; remaining slots may complete the 0xaa/0xab handshake while
-// the game is already running (see mmulti_getpacket) and be integrated by
-// the game via a late-join mechanism.
+// are connected; remaining slots may be taken while the game is already
+// running and be integrated by the game via a late-join mechanism.
 void mmulti_allowlatejoin(int minplayers)
 {
     minlatejoinplayers = minplayers;
@@ -1174,11 +1513,11 @@ int mmulti_slotconnected(int slot)
         return 0;
     if (slot == myconnectindex)
         return 1;
-    return addr_valid(&otheraddr[slot]);
+    return slotlive[slot];
 }
 
-// A slot that mmulti_getpacket should also service even though it isn't in the
-// connect list yet (see mmulti_setextraslot). -1 disables.
+// A slot whose messages mmulti_getpacket also hands out even though it isn't
+// in the connect list yet (a late joiner during the state transfer). -1 disables.
 static int mmulti_extraslot = -1;
 
 void mmulti_setextraslot(int slot)
@@ -1186,68 +1525,46 @@ void mmulti_setextraslot(int slot)
     mmulti_extraslot = slot;
 }
 
-// Largest number of unacked reliable packets currently queued for any peer we
-// service (connected peers plus a pending late joiner). Callers streaming a
-// large payload use this to throttle so the 512-entry per-peer ring (opak)
-// never overflows and the 256-wide ack window is never exceeded - otherwise a
-// still-unacked slot gets reused and packets are silently lost. Returns 0 when
-// nothing is in flight.
-// Debug: one line with a slot's reliable-stream counters.
+// Messages given to a slot and not yet acknowledged by it.
+static int net_slotwindow(int slot)
+{
+    if ((unsigned)slot >= MAXPLAYERS || !nethost) return 0;
+    int win = (int)slotout[slot].size();
+    if (slotpeer[slot])
+        win += peerinflight[peerindex(slotpeer[slot])];
+    return win;
+}
+
+// Debug: one line with a slot's connection.
 void mmulti_logslotstate(int slot, const char *why)
 {
     if ((unsigned)slot >= MAXPLAYERS) return;
-    int have = 0, firsthole = -1;
-    for (int i = icnt0[slot]; i < icnt0[slot] + FIFSIZ; i++)
-        if (ipak[slot][i&(FIFSIZ-1)]) have++;
-        else if (firsthole < 0) firsthole = i;
-    int unacked = 0;
-    for (int i = ocnt0[slot]; i < ocnt1[slot]; i++)
-        if (opak[slot][i&(FIFSIZ-1)]) unacked++;
-    LOG_F(INFO, "mmdbg %s slot %d: icnt0=%d held=%d ocnt0=%d ocnt1=%d unacked=%d bulk=%d pakmemi=%d",
-          why, slot, icnt0[slot], have, ocnt0[slot], ocnt1[slot], unacked, bulksentupto[slot], pakmemi);
+    ENetPeer *const peer = slotpeer[slot];
+    LOG_F(INFO, "mmdbg %s slot %d: live=%d gone=%d peer=%s state=%d rtt=%u inflight=%d waiting=%d unread=%d lost=%u",
+          why, slot, slotlive[slot], slotgone[slot], peer ? "yes" : "no", peer ? (int)peer->state : -1,
+          peer ? (unsigned)peer->roundTripTime : 0u, peer && nethost ? peerinflight[peerindex(peer)] : 0,
+          (int)slotout[slot].size(), (int)slotin[slot].size(), peer ? (unsigned)peer->totalPacketsLost : 0u);
 }
 
+// Largest number of messages queued and not yet acknowledged for any peer we
+// talk to (connected peers plus a pending late joiner). Callers streaming a
+// large payload use it to keep a bounded number in flight.
 int mmulti_getoutputcirclesize(void)
 {
     int maxwin = 0;
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
         if (i != myconnectindex)
-        {
-            int const win = ocnt1[i] - ocnt0[i];
-            if (win > maxwin) maxwin = win;
-        }
+            maxwin = max(maxwin, net_slotwindow(i));
         if ((networkmode == MMULTI_MODE_MS) && (myconnectindex != connecthead)) break;
     }
     if ((mmulti_extraslot >= 0) && (mmulti_extraslot != myconnectindex))
-    {
-        int const win = ocnt1[mmulti_extraslot] - ocnt0[mmulti_extraslot];
-        if (win > maxwin) maxwin = win;
-    }
+        maxwin = max(maxwin, net_slotwindow(mmulti_extraslot));
     return maxwin;
 }
 
-// The game registers these so mmulti can enforce the ban list at the
-// transport handshake and report join attempts, without mmulti needing to
-// know about the game's ban policy or player naming.
-static int  (*mmulti_bancheck)(int ip);
-static void (*mmulti_joinnotify)(int ip);
-// Returns nonzero if a fresh handshake arriving on an already-connected slot is
-// a reconnect (the client restarted): the game drops the stale slot and mmulti
-// withholds the 0xab so the client keeps handshaking until it can rejoin clean.
-static int  (*mmulti_reconnectnotify)(int slot);
-
-void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), int (*reconnectnotify)(int slot))
-{
-    mmulti_bancheck = bancheck;
-    mmulti_joinnotify = joinnotify;
-    mmulti_reconnectnotify = reconnectnotify;
-}
-
 // The peer's IPv4 address (network order) for the IPv4-oriented ban/display
-// helpers. Returns 0 for a real IPv6 peer (they can't be represented as a
-// 32-bit IPv4; ban-by-name still works, and the address display uses
-// mmulti_getslotaddrstr).
+// helpers. Returns 0 for a real IPv6 peer.
 int mmulti_getslotip(int slot)
 {
     if ((unsigned)slot >= MAXPLAYERS)
@@ -1255,8 +1572,6 @@ int mmulti_getslotip(int slot)
     return (int)addr_get4(&otheraddr[slot]);
 }
 
-// Full textual address of a slot ("a.b.c.d:port" or "[ipv6]:port"), for logs
-// and the connected-players display. Empty string for an unoccupied slot.
 void mmulti_getslotaddrstr(int slot, char *out, int outsize)
 {
     if (outsize <= 0) return;
@@ -1270,65 +1585,51 @@ int mmulti_getport(void)
     return myport;
 }
 
-// Fully sever a slot at the transport level (used by kick/ban and by the game
-// when it drops a departed player). Clearing the address stops us sending to
-// them and makes their packets fall through as an unknown peer. We ALSO reset
-// this slot's reliable-delivery sequencing to its initial state, so a client
-// that later reconnects into the slot starts from a clean sequence instead of
-// clashing with the previous occupant's stale ack/packet counters (which made
-// the master silently reject the reconnecting client's packets).
 int mmulti_slotgone(int slot)
 {
     return (unsigned)slot < MAXPLAYERS && slotgone[slot];
 }
 
+// Fully sever a slot (kick/ban, a player who left). What was already given to
+// enet for it still goes out (a kick's reason); nothing more comes from it, and
+// whoever connects next starts afresh.
 void mmulti_dropslot(int slot)
 {
     if ((unsigned)slot >= MAXPLAYERS)
         return;
     if (slot == mmulti_extraslot)
         mmulti_extraslot = -1;
-#if defined USE_WEBNET && !defined __EMSCRIPTEN__
-    if (webnetOn && addr_valid(&otheraddr[slot]))
-        webnet_drop(&otheraddr[slot]);
-#endif
+    if (nethost && slotpeer[slot])
+    {
+        net_flush();
+        net_letgo(slotpeer[slot], DISC_DROPPED);
+        net_flush();
+    }
+    slotpeer[slot] = NULL;
+    net_clearqueue(slotin[slot]);
+    net_clearqueue(slotout[slot]);
+    slotlive[slot] = 0;
     slotgone[slot] = 0;
-    droppedaddr[slot] = otheraddr[slot];
-    droppedtims[slot] = GetTickCount();
+    slotconnecttry[slot] = 0;
     addr_clear(&otheraddr[slot]);
-
-    icnt0[slot] = 0;
-    ocnt0[slot] = 0;
-    ocnt1[slot] = 0;
-    bulksentupto[slot] = 0;
-    bulkresendtims[slot] = 0;
-    Bmemset(ipak[slot], 0, sizeof(ipak[slot]));
-    lastsendtims[slot] = GetTickCount();
-#if (SIMLAG > 1)
-    simlagcnt[slot] = 0;
-#endif
-    HeardFrom[slot] = 0;
-    HeardFrom2[slot] = 0;
 }
 
 int initmultiplayerscycle(void)
 {
     int i, k;
-//    extern int totalclock;
 
     handleevents();
     idle();
 
     mmulti_getpacket(&i,0);
 
-    tims = GetTickCount();
     if (myconnectindex == connecthead) //Player 0 only
     {
         if (minlatejoinplayers > 0)
         {
             k = 1;
             for (i=numplayers-1;i>0;i--)
-                if (addr_valid(&otheraddr[i])) k++;
+                if (slotlive[i]) k++;
             if (k >= minlatejoinplayers)
             {
                 netready = 1;
@@ -1336,34 +1637,15 @@ int initmultiplayerscycle(void)
             }
         }
         for (i=numplayers-1;i>0;i--)
-            if (!addr_valid(&otheraddr[i])) break;
+            if (!slotlive[i]) break;
         if (!i)
         {
-            nfIncCP(); //Addfaz NatFree
             netready = 1; //Player 0 is ready
             return 0;
         }
     }
-    else
-    {
-        if (netready) return 0;
-        if (tims < lastsendtims[connecthead]) lastsendtims[connecthead] = tims;
-        if (tims >= lastsendtims[connecthead]+250) //1000/PAKRATE)
-        {
-            lastsendtims[connecthead] = tims;
-
-            //   short crc16ofs;       //offset of crc16
-            //   int icnt0;           //-1 (special packet for MMULTI.C's player collection)
-            //   ...
-            //   unsigned short crc16; //CRC16 of everything except crc16
-            k = 2;
-            *(int *)&pakbuf[k] = -1; k += 4;
-            pakbuf[k++] = 0xaa;
-            *(unsigned short *)&pakbuf[0] = (unsigned short)k;
-            *(unsigned short *)&pakbuf[k] = getcrc16(pakbuf,k); k += 2;
-            netsend(connecthead,pakbuf,k);
-        }
-    }
+    else if (netready)
+        return 0;
 
     return 1;
 }
@@ -1376,162 +1658,46 @@ void mmulti_initmultiplayers(int argc, const char * const *argv, char damultiopt
 
     if (initmultiplayersparms(argc,argv))
     {
-#if 0
-        int i, j, k, otims;
-        //Console code seems to crash Win98 upon quitting game
-        //it's not necessary and it's not portable anyway
-        char tbuf[1024];
-        unsigned int u;
-        HANDLE hconsout;
-        AllocConsole();
-        SetConsoleTitle("Multiplayer status...");
-        hconsout = GetStdHandle(STD_OUTPUT_HANDLE);
-        otims = 0;
-#endif
         while (initmultiplayerscycle())
         {
-#if 0
-            if ((tims < otims) || (tims > otims+100))
-            {
-                otims = tims;
-                sprintf(tbuf,"\rWait for players (%d/%d): ",myconnectindex,numplayers);
-                for (i=0;i<numplayers;i++)
-                {
-                    if (i == myconnectindex) { strcat(tbuf,"<me> "); continue; }
-                    if (!otherip[i]) { strcat(tbuf,"?.?.?.?:? "); continue; }
-                    sprintf(&tbuf[strlen(tbuf)],"%d.%d.%d.%d:%04x ",otherip[i]&255,(otherip[i]>>8)&255,(otherip[i]>>16)&255,(((unsigned int)otherip[i])>>24),otherport[i]);
-                }
-                WriteConsole(hconsout,tbuf,strlen(tbuf),&u,0);
-            }
         }
-        FreeConsole();
-#else
-        }
-#endif
     }
     netready = 1;
 }
 
-// The most that is packed into one datagram for this player. A browser
-// connection carries a little less than a UDP packet (webnet_frag.h).
-static int net_max_datagram(int other)
-{
-#ifdef __EMSCRIPTEN__
-    UNREFERENCED_PARAMETER(other);
-    return WEBNET_GAME_DATAGRAM;
-#else
-# ifdef USE_WEBNET
-    if (webnetOn && webnet_is_peer(&otheraddr[other]))
-        return WEBNET_GAME_DATAGRAM;
-# else
-    UNREFERENCED_PARAMETER(other);
-# endif
-    return NET_MAX_DATAGRAM;
-#endif
-}
-
-void dosendpackets(int other)  //Host to send intially, client to send to others once heard from host.
-{
-    int i, j, k;
-
-    if (!addr_valid(&otheraddr[other])) return;
-
-    //Packet format:
-    //   short crc16ofs;       //offset of crc16
-    //   int icnt0;           //earliest unacked packet
-    //   char ibits[32];       //ack status of packets icnt0<=i<icnt0+256
-    //   while (short leng)    //leng: !=0 for packet, 0 for no more packets
-    //   {
-    //      int ocnt;         //index of following packet data
-    //      char pak[leng];    //actual packet data :)
-    //   }
-    //   unsigned short crc16; //CRC16 of everything except crc16
-
-
-    tims = GetTickCount();
-    if (tims < lastsendtims[other]) lastsendtims[other] = tims;
-    if (tims < lastsendtims[other]+1000/packetrate) return;
-    lastsendtims[other] = tims;
-
-    while ((ocnt0[other] < ocnt1[other]) && (!opak[other][ocnt0[other]&(FIFSIZ-1)])) ocnt0[other]++;
-
-    // Emit successive datagrams covering the whole unacked window, each carrying
-    // the ack bitmap header, until the window is exhausted or the per-call cap is
-    // hit. For ordinary gameplay the window fits in one packet, so this runs
-    // exactly once (unchanged behavior); only a large transfer sends several.
-    int sendfrom = ocnt0[other];
-    int packets = 0;
-    // (the indexes start again when a slot is dropped and taken by another player)
-    if (bulksentupto[other] < ocnt0[other] || bulksentupto[other] > ocnt1[other])
-        bulksentupto[other] = ocnt0[other];
-    int const resendbulk = (tims < bulkresendtims[other]) || (tims >= bulkresendtims[other]+NET_BULK_RESEND_MS);
-    enum { HEADERSIZ = 2+4+32 };
-    int const maxDatagram = net_max_datagram(other);
-    do
-    {
-        k = 2;
-        *(int *)&pakbuf[k] = icnt0[other]; k += 4;
-        memset(&pakbuf[k],0,32);
-        for (i=icnt0[other];i<icnt0[other]+256;i++)
-            if (ipak[other][i&(FIFSIZ-1)])
-                pakbuf[((i-icnt0[other])>>3)+k] |= (1<<((i-icnt0[other])&7));
-        k += 32;
-
-        for (i=sendfrom;i<ocnt1[other];i++)
-        {
-            int const offset = opak[other][i&(FIFSIZ-1)];
-            if (!offset) continue; // packet already acked
-            j = *(short *)&pakmem[offset];
-            if (k+6+j+4 > (int)sizeof(pakbuf))
-                break;
-            // Keep the datagram under the path MTU, unless this message alone is larger.
-            if (k > HEADERSIZ && k+6+j+4 > maxDatagram)
-                break;
-
-            *(unsigned short *)&pakbuf[k] = (unsigned short)j; k += 2;
-            *(int *)&pakbuf[k] = i; k += 4;
-            memcpy(&pakbuf[k],&pakmem[offset+2],j); k += j;
-        }
-
-        *(unsigned short *)&pakbuf[k] = 0; k += 2;
-        *(unsigned short *)&pakbuf[0] = (unsigned short)k;
-        *(unsigned short *)&pakbuf[k] = getcrc16(pakbuf,k); k += 2;
-
-        /*Addfaz NatFree Start*/
-        if (nfCheckCP(other) || !natfree) //Clients only if heard from host
-            netsend(other,pakbuf,k);
-        /*Addfaz NatFree End*/
-
-        packets++;
-        sendfrom = i;   // next datagram continues after what this one packed
-        // Between two repeats of a large transfer, go on with what was never sent.
-        if (!resendbulk && sendfrom < bulksentupto[other])
-            sendfrom = bulksentupto[other];
-    }
-    while (sendfrom < ocnt1[other] && packets < NET_MAX_PACKETS_PER_CALL);
-
-    if (sendfrom > bulksentupto[other])
-        bulksentupto[other] = min(sendfrom, ocnt1[other]);
-    if (resendbulk && packets > 1)
-        bulkresendtims[other] = tims;
-}
-
 void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng)
 {
-//    int i, j;
+    if (numplayers < 2 || !nethost) return;
+    if ((unsigned)other >= MAXPLAYERS || other == myconnectindex || messleng < 0) return;
 
-    if (numplayers < 2) return;
+    ENetPeer *const peer = slotpeer[other];
+    bool const open = peer && peer->state == ENET_PEER_STATE_CONNECTED
+                      && (peerslot[peerindex(peer)] == other) && (slotlive[other] || !net_imhost());
+    // A connection that is still being made, or a peer-to-peer player who has
+    // not connected yet, gets it once it is open. Anyone else gets nothing:
+    // no player holds that slot.
+    if (!open && !peer && !(networkmode == MMULTI_MODE_P2P && addr_valid(&otheraddr[other])))
+        return;
+    if (!open && slotout[other].size() >= NET_SLOTOUT_MAX)
+        return;
 
-    // WHY???????????????
-    if (pakmemi+messleng+2 > PAKMEMSIZ) pakmemi = 1;
-    opak[other][ocnt1[other]&(FIFSIZ-1)] = pakmemi;
-    *(short *)&pakmem[pakmemi] = messleng;
-    memcpy(&pakmem[pakmemi+2],bufptr,messleng); pakmemi += messleng+2;
-    ocnt1[other]++;
+    ENetPacket *const p = enet_packet_create(NULL, (size_t)messleng + 1, ENET_PACKET_FLAG_RELIABLE);
+    if (!p) return;
+    p->data[0] = MSG_GAME;
+    memcpy(p->data + 1, bufptr, messleng);
 
-    //printf("Send: "); for(i=0;i<messleng;i++) printf("%02x ",bufptr[i]); printf("\n");
-
-    dosendpackets(other);
+    if (open)
+    {
+        net_handover(peer, p);
+        uint64_t const now = net_clock_ms();
+        if (packetrate <= 0 || now - lastflush >= (uint64_t)(1000 / max(packetrate, 1)))
+        {
+            lastflush = now;
+            net_flush();
+        }
+    }
+    else
+        slotout[other].push_back(p);
 }
 
 //passing bufptr == 0 enables receive&sending raw packets but does not return any received packets
@@ -1541,351 +1707,82 @@ int mmulti_getpacket(int *retother, unsigned char *bufptr)
     return mmulti_getpacket_sized(retother, bufptr, MAXPAKSIZ);
 }
 
+// The next message of a slot, if any. Returns its size, -1 when it was larger
+// than capacity (it is then dropped), 0 when there is none.
+static int net_take(int slot, unsigned char *bufptr, int capacity)
+{
+    if (slotin[slot].empty())
+        return 0;
+    ENetPacket *const p = slotin[slot].front();
+    slotin[slot].pop_front();
+    int const messleng = (int)p->dataLength - 1;
+    if (messleng > capacity)
+    {
+        enet_packet_destroy(p);
+        return -1;
+    }
+    memcpy(bufptr, p->data + 1, messleng);
+    enet_packet_destroy(p);
+    return messleng;
+}
+
 int mmulti_getpacket_sized(int *retother, unsigned char *bufptr, int capacity)
 {
-    int i, j, k, ic0, crc16ofs, messleng, other;
-
     if (numplayers < 2) return(0);
 
-    if (netready)
-    {
-        for (i=connecthead;i>=0;i=connectpoint2[i])
-        {
-            if (i != myconnectindex) dosendpackets(i);
-            if ((networkmode == MMULTI_MODE_MS) && (myconnectindex != connecthead)) break; //slaves in M/S mode only send to master
-        }
-        // Keep acks/retransmits flowing to a late joiner that isn't in the
-        // connect list yet, so the reliable state transfer actually completes.
-        if ((mmulti_extraslot >= 0) && (mmulti_extraslot != myconnectindex))
-            dosendpackets(mmulti_extraslot);
-    }
+    net_service();
 
-    while (int const received = netread(&other, pakbuf, sizeof(pakbuf)))
-    {
-        //Packet format:
-        //   short crc16ofs;       //offset of crc16
-        //   int icnt0;           //earliest unacked packet
-        //   char ibits[32];       //ack status of packets icnt0<=i<icnt0+256
-        //   while (short leng)    //leng: !=0 for packet, 0 for no more packets
-        //   {
-        //      int ocnt;         //index of following packet data
-        //      char pak[leng];    //actual packet data :)
-        //   }
-        //   unsigned short crc16; //CRC16 of everything except crc16
-
-        // A player asking "are you there?" before joining (see mmulti.h). Only
-        // the host answers. This touches no player slot.
-        if (received == 8 && !memcmp(pakbuf, MMULTI_PROBE_QUERY, 4))
-        {
-            if (myconnectindex == connecthead)
-            {
-                int freeSlots = 0;
-                for (i = 1; i < numplayers; i++)
-                    if (!addr_valid(&otheraddr[i])) freeSlots++;
-
-                char reply[9];
-                memcpy(reply, MMULTI_PROBE_REPLY, 4);
-                memcpy(reply + 4, pakbuf + 4, 4);
-                reply[8] = (char)freeSlots;
-                netsendto(&snatchaddr, reply, sizeof(reply));
-            }
-            continue;
-        }
-
-        if (received < 9)
-            continue;
-        k = 0;
-        crc16ofs = (int)(*(unsigned short *)&pakbuf[k]); k += 2;
-
-        //printf("Recv: "); for(i=0;i<crc16ofs+2;i++) printf("%02x ",pakbuf[i]); printf("\n");
-
-        if (crc16ofs >= 7 && crc16ofs + 2 == received &&
-            getcrc16(pakbuf, crc16ofs) == (*(unsigned short *)&pakbuf[crc16ofs]))
-        {
-            ic0 = *(int *)&pakbuf[k]; k += 4;
-            if (ic0 == -1)
-            {
-                //Slave sends 0xaa to Master at mmulti_initmultiplayers() and waits for 0xab response
-                //Master responds to slave with 0xab whenever it receives a 0xaa - even if during game!
-                if ((pakbuf[k] == 0xaa) && (myconnectindex == connecthead))
-                {
-                    // Reject handshakes from banned addresses outright.
-                    if (mmulti_bancheck && mmulti_bancheck((int)addr_get4(&snatchaddr)))
-                        continue;
-
-                    // Just dropped: not yet (it keeps asking).
-                    int recent = 0;
-                    for (i=1;i<numplayers;i++)
-                        if (addr_valid(&droppedaddr[i]) && addr_eq(&droppedaddr[i], &snatchaddr)
-                            && (unsigned)(GetTickCount() - droppedtims[i]) < NET_REJOIN_GRACE_MS)
-                            recent = 1;
-                    if (recent)
-                        continue;
-
-                    // The slot this address already holds, if any, before a
-                    // free one: a slot freed meanwhile comes first in the
-                    // list, and the same player would then hold two.
-                    int sameslot = 0;
-                    for (i=1;i<numplayers;i++)
-                        if (addr_valid(&otheraddr[i]) && addr_eq(&otheraddr[i], &snatchaddr)) { sameslot = i; break; }
-
-                    for (other=(sameslot ? sameslot : 1);other<numplayers;other++)
-                    {
-                        //Only send to others asking for a response
-                        if (addr_valid(&otheraddr[other]) && !addr_eq(&otheraddr[other], &snatchaddr)) continue;
-
-                        bool const wasNew = !addr_valid(&otheraddr[other]);
-                        otheraddr[other] = snatchaddr;
-                        slotgone[other] = 0;
-
-                        // A fresh handshake on a slot that is already a live
-                        // in-game player means that client restarted. Let the
-                        // game drop the stale slot; withhold the 0xab so the
-                        // client keeps handshaking and is re-admitted cleanly
-                        // (with reset sequence counters) once the drop completes.
-                        if (!wasNew && mmulti_reconnectnotify && mmulti_reconnectnotify(other))
-                            break;
-
-                        if (wasNew && mmulti_joinnotify)
-                            mmulti_joinnotify((int)addr_get4(&snatchaddr));
-
-                        //   short crc16ofs;       //offset of crc16
-                        //   int icnt0;           //-1 (special packet for MMULTI.C's player collection)
-                        //   ...
-                        //   unsigned short crc16; //CRC16 of everything except crc16
-                        k = 2;
-                        *(int *)&pakbuf[k] = -1; k += 4;
-                        pakbuf[k++] = 0xab;
-                        pakbuf[k++] = (char)other;
-                        pakbuf[k++] = (char)numplayers;
-                        *(unsigned short *)&pakbuf[0] = (unsigned short)k;
-                        *(unsigned short *)&pakbuf[k] = getcrc16(pakbuf,k); k += 2;
-
-                        /*Addfaz NatFree Start*/
-                        if (natfree && !nfCheckHF(other))
-                        {
-                            LOG_F(INFO, "natfree: heard from player %d", other);
-                            HeardFrom[other] = 1;
-                            HeardFrom2[other] = 1;
-                            nfIncCP();
-                        }
-                        else
-                        {
-                            char abuf[80];
-                            addr_to_str(&otheraddr[other], abuf, sizeof(abuf));
-                            LOG_F(INFO, "mmulti: player %d connected! (%s)", other, abuf);
-                        }
-                        /*Addfaz NatFree End*/
-
-                        netsend(other,pakbuf,k);
-                        break;
-                    }
-                }
-                else if ((pakbuf[k] == 0xab) && (myconnectindex != connecthead) && crc16ofs >= 9)
-                {
-                    // A match may use every slot: MAXPLAYERS slots, numbered from 0.
-                    // This check used to refuse a slot count of MAXPLAYERS, so nobody
-                    // could join a 16-slot host: its answer was dropped here, unseen.
-                    if (((unsigned int)pakbuf[k+1] < (unsigned int)pakbuf[k+2]) &&
-                            ((unsigned int)pakbuf[k+2] <= (unsigned int)MAXPLAYERS))
-                    {
-                        myconnectindex = (int)pakbuf[k+1];
-                        numplayers = (int)pakbuf[k+2];
-
-                        connecthead = 0;
-                        for (i=0;i<numplayers-1;i++) connectpoint2[i] = i+1;
-                        connectpoint2[numplayers-1] = -1;
-
-                        otheraddr[connecthead] = snatchaddr;
-                        netready = 1;
-
-                        /*Addfaz NatFree Start*/
-                        if (natfree)
-                        {
-                            LOG_F(INFO, "natfree: heard from player %d (head).", connecthead);
-                            HeardFrom[connecthead] = 1;
-                            HeardFrom2[connecthead] = 1;
-                            nfIncCP();
-                        }
-                        /*Addfaz NatFree End*/
-                    }
-                }
-            }
-            // A player takes nothing from the host's stream before the host
-            // has answered its handshake: what comes before is left over
-            // from an earlier connection from this address (a game started
-            // again on the same port), and would be taken for the new one's.
-            else if (ic0 >= 0 && other != myconnectindex && crc16ofs >= k + 34
-                     && (netready || networkmode != MMULTI_MODE_MS || myconnectindex == connecthead))
-            {
-                // Clamp the peer's acknowledged-count to what we've actually
-                // sent. A peer can never have received more packets than we
-                // transmitted, so ic0 > ocnt1 can only be a stale/duplicate
-                // packet from a previous connection on this slot (e.g. a client
-                // that restarted on the same slot mid-game). Honoring such an
-                // ack would fast-forward our send cursor past packets the peer
-                // never got, permanently deadlocking the reliable stream.
-                if (ic0 > ocnt1[other]) ic0 = ocnt1[other];
-                if (ocnt0[other] < ic0) ocnt0[other] = ic0;
-                // Only messages still waiting for an ack (from ocnt0 on). An
-                // older datagram (delayed or reordered on the way) carries an
-                // older ic0, and its bits below ocnt0 name messages that were
-                // acked long ago. Their ring slots (i & (FIFSIZ-1)) may hold a
-                // newer message by now, i + FIFSIZ, once more than FIFSIZ
-                // messages have been sent since ic0: a late join snapshot of
-                // over 512 pieces. Clearing them marked that newer message as
-                // received: it was never sent again, and the joiner waited for
-                // it until it gave up ("no data from host").
-                for (i=max(ic0,ocnt0[other]);i<min(ic0+256,ocnt1[other]);i++)
-                    if (pakbuf[((i-ic0)>>3)+k]&(1<<((i-ic0)&7)))
-                        opak[other][i&(FIFSIZ-1)] = 0;
-                k += 32;
-
-                messleng = (int)(*(unsigned short *)&pakbuf[k]); k += 2;
-                while (messleng && messleng <= crc16ofs - k - 6)
-                {
-                    j = *(int *)&pakbuf[k]; k += 4;
-                    if (j >= icnt0[other] && j - icnt0[other] < FIFSIZ && !ipak[other][j&(FIFSIZ-1)])
-                    {
-                        if (pakmemi+messleng+2 > PAKMEMSIZ) pakmemi = 1;
-                        ipak[other][j&(FIFSIZ-1)] = pakmemi;
-                        *(short *)&pakmem[pakmemi] = messleng;
-                        memcpy(&pakmem[pakmemi+2],&pakbuf[k],messleng); pakmemi += messleng+2;
-                    }
-                    k += messleng;
-                    messleng = (int)(*(unsigned short *)&pakbuf[k]); k += 2;
-                }
-            }
-        }
-    }
+    if (!bufptr) return(0);
 
     //Return next valid packet from any player
-    if (!bufptr) return(0);
-    for (i=connecthead;i>=0;i=connectpoint2[i])
+    for (int i=connecthead;i>=0;i=connectpoint2[i])
     {
         if (i != myconnectindex)
         {
-            j = ipak[i][icnt0[i]&(FIFSIZ-1)];
-            if (j)
+            int const got = net_take(i, bufptr, capacity);
+            if (got != 0)
             {
-                messleng = *(short *)&pakmem[j];
-                *retother = i; ipak[i][icnt0[i]&(FIFSIZ-1)] = 0; icnt0[i]++;
-                if (messleng > capacity)
-                    continue;
-                memcpy(bufptr, &pakmem[j + 2], messleng);
-                //printf("Recv: "); for(i=0;i<messleng;i++) printf("%02x ",bufptr[i]); printf("\n");
-
-                /*Addfaz NatFree Start*/
-                if (natfree && !HeardFrom2[nfCurrentPlayer] && i == nfCurrentPlayer)
-                {
-                    LOG_F(INFO, "natfree: heard from player %d.", i);
-                    HeardFrom2[nfCurrentPlayer] = 1;
-                    HeardFrom[nfCurrentPlayer] = 1;
-                    nfIncCP();
-                }
-                /*Addfaz NatFree End*/
-
-                return(messleng);
+                *retother = i;
+                if (got > 0)
+                    return got;
+                continue;
             }
         }
-        if ((networkmode == MMULTI_MODE_MS) && (myconnectindex != connecthead)) break; //slaves in M/S mode only send to master
+        if ((networkmode == MMULTI_MODE_MS) && (myconnectindex != connecthead)) break; //slaves in M/S mode only hear the master
     }
 
     // Also deliver ordered packets from a late joiner not yet in the connect
     // list, so the host can hear it (readiness, name, GUID) during the transfer.
     if ((mmulti_extraslot >= 0) && (mmulti_extraslot != myconnectindex))
     {
-        i = mmulti_extraslot;
-        j = ipak[i][icnt0[i]&(FIFSIZ-1)];
-        if (j)
-        {
-            messleng = *(short *)&pakmem[j];
-            *retother = i; ipak[i][icnt0[i]&(FIFSIZ-1)] = 0; icnt0[i]++;
-            if (messleng > capacity)
-                return 0;
-            memcpy(bufptr, &pakmem[j + 2], messleng);
-            return(messleng);
-        }
+        int const got = net_take(mmulti_extraslot, bufptr, capacity);
+        if (got != 0)
+            *retother = mmulti_extraslot;
+        if (got > 0)
+            return got;
     }
 
     return(0);
 }
 
-int getexternaladdress(char *buffer, const char *host, int port)
+// Open a NAT / stateful-firewall hole toward addr ("a.b.c.d:port" or
+// "[ipv6]:port") with a tiny datagram from the game socket (the lobby-assisted
+// join, IPv4 and IPv6). The other side ignores it; the point is only that the
+// datagram leaves through our router.
+void mmulti_punchto_str(const char *addr)
 {
-    int bytes_sent, i=0, j=0;
-    struct sockaddr_in dest_addr;
-    struct hostent *h;
-    const char *req = "GET / HTTP/1.0\r\n\r\n";
-    const char *text = "Current IP Address: ";
-    char tempbuf[1024], ipaddr[32];
+    struct sockaddr_in6 a;
+    if (!addr || !resolve_peer(addr, htons((unsigned short)NETPORT), &a)) return;
+    static const char punch[5] = { 'N', 'B', 'P', 'H', 0 };
+    net_sendraw(&a, punch, sizeof(punch));
+}
 
-    memset(buffer, 0, sizeof(ipaddr));
-
-#ifdef _WIN32
-    if (wsainitialized == 0)
-    {
-        WSADATA ws;
-
-        if (WSAStartup(0x101,&ws) == SOCKET_ERROR)
-        {
-            LOG_F(ERROR, "mmulti: Winsock error in getexternaladdress() (%d)",errno);
-            return(0);
-        }
-        wsainitialized = 1;
-    }
-#endif
-
-    if ((h=gethostbyname(host)) == NULL)
-    {
-        LOG_F(ERROR, "mmulti: gethostbyname() error in getexternaladdress() (%d)", h_errno);
-        return(0);
-    }
-
-    dest_addr.sin_addr.s_addr = ((struct in_addr *)(h->h_addr))->s_addr;
-    dest_addr.sin_family = AF_INET;
-    dest_addr.sin_port = htons(port);
-
-    memset(&(dest_addr.sin_zero), '\0', 8);
-
-    mysock = socket(PF_INET, SOCK_STREAM, 0);
-
-    if (mysock == INVALID_SOCKET)
-    {
-        LOG_F(ERROR, "mmulti: socket() error in getexternaladdress() (%d)", errno);
-        return(0);
-    }
-
-    if (connect(mysock, (struct sockaddr *)&dest_addr, sizeof(struct sockaddr)) == SOCKET_ERROR)
-    {
-        LOG_F(ERROR, "mmulti: connect() error in getexternaladdress() (%d)", errno);
-        return(0);
-    }
-
-    bytes_sent = send(mysock, req, strlen(req), 0);
-    if (bytes_sent == SOCKET_ERROR)
-    {
-        LOG_F(ERROR, "mmulti: send() error in getexternaladdress() (%d)", errno);
-        return(0);
-    }
-
-    // LOG_F(INFO, "mmulti: sent %d bytes", bytes_sent);
-    recv(mysock, (char *)&tempbuf, sizeof(tempbuf), 0);
-    closesocket(mysock);
-    j = Bstrlen(text);
-    for (i=Bstrlen(tempbuf);i>0;i--)
-        if (!Bstrncmp(&tempbuf[i], text, j))
-        {
-            i += j;
-            j = 0;
-            while (isdigit(tempbuf[i]) || (tempbuf[i] == '.'))
-            {
-                ipaddr[j] = tempbuf[i];
-                i++, j++;
-            }
-            ipaddr[j++] = '\0';
-            break;
-        }
-    Bmemcpy(buffer,&ipaddr,j);
-    return(1);
+// Send an arbitrary datagram from the game socket to addr (v4 or v6). Used to
+// talk to the masterserver over the game port, so it learns our real game
+// endpoint for hole-punching.
+void mmulti_sendraw_str(const char *addr, const void *buf, int len)
+{
+    struct sockaddr_in6 a;
+    if (!addr || !resolve_peer(addr, htons((unsigned short)NETPORT), &a)) return;
+    net_sendraw(&a, buf, len);
 }

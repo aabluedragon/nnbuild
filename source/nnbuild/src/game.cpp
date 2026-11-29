@@ -9540,6 +9540,14 @@ static bool G_BeginMultiplayer()
     // addresses are refused even on the initial connection.
     Net_AdminInit();
 
+    // A player running a release before 1.0.7 (mmulti's own protocol, not
+    // enet) gets this as the host's first message: a version that is not its
+    // own, on which it stops with "You cannot play with different versions".
+    {
+        static const unsigned char olderPlayer[4] = { PACKET_TYPE_VERSION, 0, 0x7f, BYTEVERSION };
+        mmulti_setlegacyreject(olderPlayer, sizeof(olderPlayer));
+    }
+
     bool const networkGame = initmultiplayersparms(netparamcount, netparam);
 
     // Joining an address from the menu (-punchtarget names it) makes this a
@@ -9573,6 +9581,16 @@ static bool G_BeginMultiplayer()
                 startwin_settitle(APPNAME);
                 G_Shutdown();
                 return false;
+            }
+            // The host runs another version: waiting would never end.
+            if (amClient && mmulti_connecterror())
+            {
+                char const *const why = mmulti_connecterror();
+                LOG_F(ERROR, "%s", why);
+                startwin_settitle(APPNAME);
+                if (g_punchTargetAddr[0])
+                    Net_LaunchMenu(why);   // relaunches; does not return
+                G_GameExit(why);
             }
 #ifdef __EMSCRIPTEN__
             // The page makes the web build's connection. When it could not, or

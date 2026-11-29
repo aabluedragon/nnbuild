@@ -1822,6 +1822,13 @@ extern "C" {
             mtu = ENET_PROTOCOL_MAXIMUM_MTU;
         }
 
+        // NNBuild: never more than this host's own MTU. It reads datagrams of
+        // at most host->mtu bytes, and the other side takes the smaller of the
+        // two from the answer, so both then keep to it.
+        if (mtu > host->mtu) {
+            mtu = host->mtu;
+        }
+
         peer->mtu = mtu;
 
         if (host->outgoingBandwidth == 0 && peer->incomingBandwidth == 0) {

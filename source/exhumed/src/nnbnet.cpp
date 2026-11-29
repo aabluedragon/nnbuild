@@ -1449,6 +1449,18 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
     if (!s_playerName[0])
         Bsnprintf(s_playerName, sizeof(s_playerName), "PLAYER");
 
+    // A player running a release before 1.0.7 (mmulti's own protocol, not
+    // enet) gets this as the host's first message. Those releases have no
+    // message that stops them, so it says why nothing more comes; the player
+    // gives up waiting for the match after 15 seconds.
+    {
+        static const char text[] = "This server runs a newer NNBuild. Update to join it.";
+        uint8_t olderPlayer[1 + sizeof(text) - 1];
+        olderPlayer[0] = EXNET_PT_SERVER_MESSAGE;
+        Bmemcpy(&olderPlayer[1], text, sizeof(text) - 1);
+        mmulti_setlegacyreject(olderPlayer, sizeof(olderPlayer));
+    }
+
     if (ExNet_ResolveAutoJoin())
     {
         char const *netargv[2] = { ExNet_autoJoinServer, NULL };
@@ -1460,6 +1472,8 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
             {
                 handleevents();
                 ExNet_ClientPunchAttempt();
+                if (mmulti_connecterror() && myconnectindex != connecthead)
+                    bail2dos("%s", mmulti_connecterror());
                 if (quitevent) return;
             }
         }
@@ -1488,6 +1502,8 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
             handleevents();
             ExNet_HostAdvertise();
             ExNet_ClientPunchAttempt();
+            if (mmulti_connecterror() && myconnectindex != connecthead)
+                bail2dos("%s", mmulti_connecterror());
             if (quitevent) return;
         }
     }

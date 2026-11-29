@@ -23,8 +23,9 @@ Before writing code that changes the world mid-game, ask:
 2. **Does it touch `krand()`?** The synced game RNG (`randomseed`). Every
    machine must consume it the same number of times. For host-only randomness
    use `wrand()` (non-synced) and broadcast the *result*.
-3. **Reliable transport?** Ring is `FIFSIZ = 512`; keep the window `< 512`;
-   never let a big payload outrun the ring — pump `Net_DrainReliableWindow`.
+3. **Reliable transport?** mmulti runs on enet (reliable, ordered per slot);
+   keep a big transfer's window `< 512` messages in flight;
+   pump `Net_DrainReliableWindow` rather than queue a whole file at once.
 
 `movefifoplc` (in `game.cpp`, `++` once per `G_DoMoveThings`) is the monotonic
 per-tick counter all machines agree on. Tie synced events to it.
@@ -48,9 +49,11 @@ per-game compatibility boundary.
 
 ## Where things live
 
-- `source/build/src/mmulti.cpp` — reliable UDP transport (`icnt0/ocnt0/ocnt1`,
-  `ipak/opak[512]`, `0xaa/0xab` handshake, `MAXPAKSIZ=8192`, `mmulti_dropslot`,
-  reconnect-notify callback).
+- `source/build/src/mmulti.cpp` — player slots with reliable ordered messages,
+  on enet since 1.0.7 (one peer per slot, channel 0, `CTRL_ASSIGN` gives a
+  player its slot, `MAXPAKSIZ=8192`, `mmulti_dropslot`, reconnect-notify
+  callback, the lobby probe and old-release answers in `net_intercept`;
+  NETCODE.md §1).
 - `source/build/src/webnet*.cpp`, `platform/web/` — players in a web browser:
   a host answers WebTransport and WebRTC on its game port and passes their
   datagrams to mmulti (NETCODE.md §7d). The web build (`PLATFORM=EMSCRIPTEN`)
@@ -70,13 +73,14 @@ per-game compatibility boundary.
 
 ## Landmines (already fixed — don't reintroduce)
 
-- **Same-slot rejoin** needs all of: the `ic0 > ocnt1` stale-ack clamp
-  (mmulti), reconnect-notify (mmulti), the ready-barrier fast-exit (skip
+- **Same-slot rejoin** needs all of: separate enet connections that cannot
+  take each other's datagrams (enet's checksum, seeded per connection, is on),
+  reconnect-notify (mmulti), the ready-barrier fast-exit (skip
   `g_pendingKickSlot`), the clean-quit `mmulti_dropslot` in
   `Net_CheckPlayerQuit`, and **not** decrementing `numplayers` on a late-join
   host.
-- **Snapshot transfer speed** = messages-per-packet × ack-rate; it lives on
-  `MAXPAKSIZ`, not the send rate.
+- **Snapshot transfer speed** = enet's in-flight window per round trip; the
+  throttle must not slow down on loss (`net_peer_setup`: deceleration 0).
 - **macOS headless crash**: never call `Bgetappdir()` at `app_main` top
   (CoreFoundation before Cocoa init corrupts startup). Resolve lazily.
 - **Late-join spawn**: must run on master + joiner + peers at the frozen tick;

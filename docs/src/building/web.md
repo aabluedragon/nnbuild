@@ -239,11 +239,11 @@ keeps more of them for the game.
 - **The network.** The program has no socket. Its one connection, to the host
   of the match, is made by the page as a WebTransport session or a WebRTC data
   channel (`platform/web/webnet-*.js`), and the network layer sends and reads
-  its packets through it (`source/build/src/mmulti.cpp`). A host answers both
-  on its game port (`source/build/include/webnet.h`). Blood and Redneck
-  Rampage play over enet instead of mmulti; in the web build enet's socket is
-  that same connection, and on a desktop host enet's socket answers browsers
-  the way mmulti's does (`source/build/src/enet.cpp`).
+  its packets through it. A host answers both on its game port
+  (`source/build/include/webnet.h`). Every game plays over enet (Duke Nukem
+  3D, Shadow Warrior and Exhumed through `source/build/src/mmulti.cpp`): in the
+  web build enet's socket is that connection, and on a desktop host enet's
+  socket also answers browsers (`source/build/src/enet.cpp`).
 - **Starting again.** A desktop build starts itself anew to join a host or to
   return to its menu. The web build has the page load again with the new
   options in its address (`nnbRestart` in `index.html`).

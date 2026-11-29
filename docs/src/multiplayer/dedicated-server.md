@@ -261,7 +261,7 @@ This example goes from an empty directory to a public server for Duke Nukem
    ```text
    Headless dedicated server: no video, no sound (terminal only).
    Start-now enabled: match begins immediately, players may join anytime.
-   mmulti: bound UDP port 23513 (IPv4+IPv6)
+   mmulti: bound UDP port 23513 (enet, IPv4+IPv6)
    Map cycle (3, sequential)
    ```
 

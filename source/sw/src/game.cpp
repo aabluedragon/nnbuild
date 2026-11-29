@@ -19387,6 +19387,23 @@ static void SW_WebBackToMenu(const char *reason)
 }
 #endif
 
+// The host runs another version of the program (mmulti_connecterror): waiting
+// for it would never end. Does not return when that is so.
+static void SW_CheckConnectError(void)
+{
+    char const *const why = mmulti_connecterror();
+    if (!why || myconnectindex == connecthead)
+        return;
+    LOG_F(ERROR, "%s", why);
+#ifdef __EMSCRIPTEN__
+    SW_WebBackToMenu(why);
+#else
+    wm_msgbox(apptitle, "%s", why);
+    uninitmultiplayers();
+    exit(0);
+#endif
+}
+
 // Console commands from the command line (-cmd), run by InitSetup.
 char const *SW_StartupCommands[16];
 int SW_NumStartupCommands;
@@ -19429,6 +19446,13 @@ InitGame(int32_t argc, char const * const * argv)
     // sets numplayers, connecthead, connectpoint2, myconnectindex
 
     extern char s_autoJoinServer[128];
+    // A player running a release before 1.0.7 (mmulti's own protocol, not
+    // enet) gets this as the host's first message: "a match is running here,
+    // in a format that is not yours", on which it gives up joining.
+    {
+        static const unsigned char olderPlayer[6] = { PACKET_TYPE_LATEJOIN, 1 /* LJ_ANNOUNCE */, 0xff, 0xff, 0xff, 0xff };
+        mmulti_setlegacyreject(olderPlayer, sizeof(olderPlayer));
+    }
     if (Net_ResolveAutoJoin())  // -joinlobby: masterserver picked a server to join
     {
         char const *netargv[2] = { s_autoJoinServer, NULL };
@@ -19440,6 +19464,7 @@ InitGame(int32_t argc, char const * const * argv)
             {
                 handleevents();
                 Net_ClientPunchAttempt();
+                SW_CheckConnectError();
                 if (quitevent) { QuitFlag = TRUE; return; }
             }
         }
@@ -19458,6 +19483,7 @@ InitGame(int32_t argc, char const * const * argv)
             handleevents();
             Net_HostAdvertise();       // keep advertising to the masterserver while waiting for joiners
             Net_ClientPunchAttempt();  // NAT hole-punch toward the server (lobby/manual join)
+            SW_CheckConnectError();
 #ifdef __EMSCRIPTEN__
             // The page makes the web build's connection. When it could not, or
             // lost it, there is nothing to wait for.
