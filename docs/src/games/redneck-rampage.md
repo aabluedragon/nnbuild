@@ -187,6 +187,15 @@ that differs, for example
 `Out of sync: the enemies differ between player 1 (ALICE) and the host at tick 304`.
 `tests/rr/latejoin.sh` in the source tree tests all of this on one computer.
 
+### The player list
+
+Hold **Backslash** during a network game to see the players: name, frags,
+deaths and nemesis in a Redneckmatch; health and armor, kills and deaths and
+the items carried in co-op; and each player's ping. A `--headless` host is
+left out. The key is **Show Scoreboard** in the controls menu; it was called
+Show DukeMatch Scores before and had no key, and a key bound under the old
+name still works. See [Playing online](../multiplayer/playing-online.md#the-player-list).
+
 ## Known limits
 
 - A server without a window has no console in the terminal.

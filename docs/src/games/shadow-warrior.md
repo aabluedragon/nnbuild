@@ -217,6 +217,14 @@ answer the list comes back with a message. Then NNBuild restarts itself as a
 player in that match.
 Joining from this list works on Linux and macOS.
 
+### The player list
+
+Hold **Backslash** during a network game to see the players: name, frags,
+deaths and nemesis in WangBang; health, armor and secrets found in co-op,
+with the team's kills under the list; and each player's ping. A
+`--headless` host is left out. **Show Scoreboard** in the controls menu sets
+another key. See [Playing online](../multiplayer/playing-online.md#the-player-list).
+
 ## Script mods
 
 Shadow Warrior loads JavaScript and TypeScript mods the same way Duke Nukem 3D
