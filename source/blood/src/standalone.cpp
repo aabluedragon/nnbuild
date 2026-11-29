@@ -31,3 +31,20 @@ void faketimerhandler(void)
 {
     Blood_faketimerhandler();
 }
+
+// ---- Script mods (source/glue/nnbjs.h) ------------------------------------
+//
+// The script runtime is part of the combined program (source/nnbuild/src), so
+// a program that holds this game alone runs no scripts: the game's calls into
+// it do nothing. Server scripts run on desktop hosts, never in a web page.
+#include "nnbjs.h"
+
+void NNBJS_SetGenericMode(int) { }
+void NNBJS_Init(void) { }
+void NNBJS_Shutdown(void) { }
+void NNBJS_RunFrame(int) { }
+void NNBJS_DispatchCommands(void) { }
+void NNBJS_SetServices(const nnbjs_services_t *) { }
+int NNBJS_QueueServerCommand(int, const char *) { return 0; }
+int NNBJS_IsServerCommandText(const char *) { return 0; }
+void NNBJS_FireChat(const char *, int, const char *) { }
