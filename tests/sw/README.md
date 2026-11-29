@@ -80,6 +80,10 @@ computer:
 | `levels`, directly and with `LJ_DELAY=100` | 0 out of sync lines; sums equal at 37 moves on two levels |
 | `churn`, directly and with `LJ_DELAY=150` | 0 out of sync lines; host and BRAVO play on through all of it |
 | `pair`, `classic`, `single` | pass |
+| `join` with `LJ_HOST_OPTS=--headless`, directly and with `LJ_DELAY=120` | 0 out of sync lines in 4 logs; sums equal at all 24 moves compared |
+| `fault`, `churn` with `LJ_HOST_OPTS=--headless` | as without it |
+| `levels` with `LJ_HOST_OPTS=--headless LJ_DELAY=100` | 0 out of sync lines; sums equal at 36 moves on two levels |
+| `quit` | pass: the host saw ALPHA leave by itself and took it in again |
 
 Not run: Windows, a 32-bit build, the web build, a user map (the shareware
 data cannot load one), a match with eight players.
