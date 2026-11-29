@@ -1,15 +1,25 @@
 # Web build
 
 NNBuild can be built as a web page: the program becomes WebAssembly and runs
-Duke Nukem 3D in a browser, with nothing to install. This build is
+Duke Nukem 3D or Shadow Warrior in a browser, with nothing to install. This build is
 experimental. It is not part of the releases; you build and host it yourself.
 
 ## What works
 
 - **Duke Nukem 3D** with your own `DUKE3D.GRP`. The file of the shareware
   episode works, and so do the full versions.
+- **Shadow Warrior** with your own `SW.GRP`, as a program of its own on a page
+  of its own (see [One page for each game](#one-page-for-each-game)). The
+  shareware file (1.2) has been tried: menus, a new game, walking, fighting,
+  sound, settings, saved games, full screen and joining a match all work.
+  The full version has not been tried.
 - **Joining a multiplayer match** that a desktop build hosts, by the host's
   address. See [Players in a web browser](../multiplayer/web-players.md).
+  A Shadow Warrior match can only be joined before it starts: the host waits
+  for its players (`-net /p<port> /n0:<players>`), and the web player is one of
+  them. Shadow Warrior's own **Browse Servers** list does not work in the web
+  build (it needs the desktop program's lobby code); join with
+  `?join=<address>`, which a site's list of matches can link to.
 - **Sound and music.**
 - **Saved games and settings.** They are kept in the browser (IndexedDB) and
   are there again on the next visit.
@@ -25,7 +35,10 @@ experimental. It is not part of the releases; you build and host it yourself.
   is given a moment every 12 ms to show them and to read the keys). On a
   laptop with a 240 Hz screen (Core i7-13700H, Chrome 158) the game draws 240
   frames a second by default and about 1,000 with NONE; before release 1.0.4
-  it drew 60.
+  it drew 60. Shadow Warrior has no FRAME RATE entry; it keeps the same
+  limit in the console setting `r_maxfps` (for example `?cmd=r_maxfps 0`).
+  In headless Chrome without a frame rate limit it draws 239 frames a second
+  by default, 60 with `r_maxfps 60` and about 860 to 1,200 with `r_maxfps 0`.
 - **Other picture sizes.** The game draws 640×480 unless you pick another
   **RESOLUTION** in VIDEO SETUP; the page scales whatever it draws to fit.
 
@@ -36,7 +49,8 @@ experimental. It is not part of the releases; you build and host it yourself.
 | Hosting a match | A web page cannot listen for connections. The web build joins a match from the lobby's list or by address. |
 | The OpenGL renderers (Polymost, Polymer) | They use desktop OpenGL calls that a browser's WebGL does not have. The picture is drawn by the software renderer and scaled by the page. |
 | The built-in map editor | It needs OpenGL. |
-| The other games (Shadow Warrior, Blood, Redneck Rampage, Exhumed) | Merging several games into one program needs linker steps that the WebAssembly tools do not offer. |
+| The other games (Blood, Redneck Rampage, Exhumed) | Merging several games into one program needs linker steps that the WebAssembly tools do not offer, so each game needs a web program of its own. Duke Nukem 3D and Shadow Warrior have one. |
+| Shadow Warrior: joining a match that has already started, Browse Servers, Duke Nukem 3D levels and script mods | Joining late is not in Shadow Warrior's netcode yet. The server list, the Duke Nukem 3D levels and the script mods come from the Duke Nukem 3D runtime, which the Shadow Warrior program does not hold. |
 | `fetch()` in script mods | The web build has no HTTP client of its own. The call reports an error to the script. |
 | FLAC sound, module music and VP8 video | Their libraries are not built for the web yet. The original games do not need them; Ogg Vorbis is included. |
 
@@ -56,20 +70,38 @@ and put `emcc` on your `PATH`, or set `EMSDK` to the SDK's folder. Then:
 sh platform/build-web.sh
 ```
 
-The result is in `dist/web/`:
+The result is one folder for each game. Duke Nukem 3D is in `dist/web/`:
 
 | File | Size | What it is |
 | --- | --- | --- |
-| `index.html` | 16 KB | The page |
+| `index.html` | 25 KB | The page |
 | `nnbuild.js` | 0.2 MB | The loader that Emscripten writes |
 | `nnbuild.wasm` | 6 MB (2 MB when the web server compresses it) | The program, 32-bit |
 | `nnbuild64.js`, `nnbuild64.wasm` | the same again | The program, 64-bit |
+
+Shadow Warrior is in `dist/web-sw/`:
+
+| File | Size | What it is |
+| --- | --- | --- |
+| `index.html` | 25 KB | The same page |
+| `voidsw.js` | 0.2 MB | The loader |
+| `voidsw.wasm` | 3.9 MB (1.3 MB when compressed) | The program, 32-bit |
+| `voidsw64.js`, `voidsw64.wasm` | 0.2 MB, 4 MB (1.4 MB) | The program, 64-bit |
+
+`WEB_GAMES=duke` or `WEB_GAMES=sw` builds one game only, `WEB_64=duke` leaves
+out Shadow Warrior's 64-bit build, `WEB_OBJ=<folder>` puts the object files
+elsewhere and `WEB_JOBS=<n>` sets how many compilers run at once. Shadow
+Warrior alone is also `make voidsw.js PLATFORM=EMSCRIPTEN`.
 
 The program is built twice. The 32-bit build runs in every browser and is the
 one used for playing alone. The 64-bit build is for joining a match that is
 already running on a 64-bit host, which nearly every host is: the state of a
 running match is sent as a saved game, and saved games differ between 32-bit
 and 64-bit programs. The page picks the build by itself.
+
+Shadow Warrior's 64-bit build is there for the day its matches can be joined
+while they run; today a 32-bit page joins a 64-bit host's match as well, since
+the match starts after everyone has joined.
 
 The script passes its arguments on to `make`. For readable error messages and
 stack traces while debugging, add
@@ -84,23 +116,41 @@ To try the build on your own computer:
 python3 -m http.server --directory dist/web 8080
 ```
 
-Then open <http://localhost:8080>. The page asks for your `DUKE3D.GRP`. It
+Then open <http://localhost:8080> (`dist/web-sw` for Shadow Warrior). The
+page asks for your `DUKE3D.GRP` or `SW.GRP`. It
 keeps the file in the browser, so it asks only once; **Use a different game
 file** under the game makes it ask again.
 
 Opening `index.html` straight from the disk does not work: a browser does not
 let such a page load the program.
 
+## One page for each game
+
+Every game folder holds the same page, `platform/web/index.html`. All that
+differs between the games is a small description near the top of the page's
+script (`games`): the game's name, its program, its data file, the folder it
+keeps its files in, and the launch options that start it, join a host and run
+a console command. The page serves the game that
+
+1. `?game=<name>` names (`duke`, `sw`), or else
+2. a folder in its address is named after (`/duke/`, `/sw/`), or else
+3. the build script marked the copy with (`<html data-game="sw">`).
+
+So a site can serve Duke Nukem 3D at `/duke/` and Shadow Warrior at `/sw/`,
+each folder with its own files. Another game is added with a line in that
+description and a case in `platform/build-web.sh`.
+
 ## Hosting it
 
-Copy the five files to a folder of a web site. Serve the page over `https`
+Copy a game folder's five files to a folder of a web site. Serve the page over `https`
 if players are to join matches from it: browsers only offer WebTransport to
 such pages (a plain `http` page can still join over WebRTC).
 
-- **With the game data on the server:** put a `DUKE3D.GRP` next to the page
-  and the game starts without asking. Only do this with data you are allowed
+- **With the game data on the server:** put a `DUKE3D.GRP` (or `SW.GRP`)
+  next to the page and the game starts without asking. Only do this with data you are allowed
   to give out. The shareware episode comes with its own terms (`LICENSE.DOC`
-  in its package); the full versions may not be given out at all.
+  in its package), and so does Shadow Warrior's; the full versions may not
+  be given out at all.
 - **With the data somewhere else:** `?grp=<address>` names another address
   for the data file. The browser's usual rules for loading from another site
   apply.
@@ -109,7 +159,8 @@ such pages (a plain `http` page can still join over WebRTC).
   example `?args=--skip-cinema` skips the logos.
 - **Console commands:** `?cmd=<command>` runs a console command once the game
   is going; repeat it for more. A command can contain spaces, which an
-  `args` word cannot: `?cmd=r_maxfps 0`.
+  `args` word cannot: `?cmd=r_maxfps 0`. (Shadow Warrior's launch option for
+  this is `-cmd`.)
 - **Straight into a match:** `?join=<address>` joins the host at that
   address, for example `?join=203.0.113.10:23513`.
   [Players in a web browser](../multiplayer/web-players.md) has the details.
@@ -138,6 +189,10 @@ keeps more of them for the game.
   every frame, while waiting for the next frame, and whenever a loop reads
   the keys without having drawn for a few milliseconds
   (`source/build/src/sdlayer.cpp`, `engineFPSLimit` in `baselayer.cpp`).
+  A picture is shown at most once in each of the browser's animation frames:
+  a loop that draws without asking the frame limiter first (a game's logos,
+  films and "press a key" screens) waits for the next animation frame when
+  it has already shown one in the current one (`videoShowFrame`).
 - **No threads.** The page runs on one thread, so it needs no cross-origin
   isolation headers from the server. Everything that would start a helper
   thread (the lobby list, the script debugger) is out of reach in this build.
@@ -149,9 +204,17 @@ keeps more of them for the game.
 - **Starting again.** A desktop build starts itself anew to join a host or to
   return to its menu. The web build has the page load again with the new
   options in its address (`nnbRestart` in `index.html`).
-- **Files.** The program works in the folder `/nnbuild` of Emscripten's file
-  system, which the page copies to and from the browser's storage. A data
+- **Files.** The program works in the folder `/nnbuild` (Shadow Warrior:
+  `/nnbuild-sw`) of Emscripten's file system, which the page copies to and from the browser's storage. A data
   file from the server is put outside that folder and is not kept.
+- **Settings.** A desktop game writes its settings when it is quit; a web
+  page is closed instead. Duke Nukem 3D writes them as they change; Shadow
+  Warrior writes them each time the player leaves a menu screen.
+- **Shadow Warrior's program.** The desktop program holds every game, and a
+  game selector starts the one chosen. The web build of Shadow Warrior is
+  the makefile's stand-alone `voidsw` program instead:
+  `source/sw/src/standalone.cpp` takes the selector's place and answers for
+  the parts of the Duke Nukem 3D runtime that Shadow Warrior calls into.
 - **Esc.** While the game holds the mouse, the browser uses Esc to give the
   mouse back and does not pass the key on. The page passes one on itself, so
   the game's menu opens.
