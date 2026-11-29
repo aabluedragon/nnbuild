@@ -54,6 +54,10 @@ extern int32_t        g_networkMode;
 #define g_networkMode 0
 #endif
 extern int32_t        g_netIndex;
+// NNBuild: for the player list (Show_Scoreboard): each player's ping as the
+// host measures it (-1 if not known), and whether the host plays.
+int32_t RR_ScorePing(int32_t playerNum);
+int32_t RR_ScoreHostHeadless(void);
 extern int32_t        lastsectupdate[MAXSECTORS];
 extern int32_t        lastupdate[MAXSPRITES];
 extern int32_t        lastwallupdate[MAXWALLS];
@@ -146,6 +150,8 @@ enum DukePacket_t
     PACKET_LATEJOIN_WAIT,   // to the joining player: a match is running, wait for its state
     PACKET_LATEJOIN_STATE,  // to the joining player: the state of the match, a saved game
     PACKET_LATEJOIN_GO,     // to everyone: the player enters the match now
+
+    PACKET_SCORE_PING,      // NNBuild: host -> everyone: the players' pings, for the player list (not game state)
 };
 
 enum netdisconnect_t

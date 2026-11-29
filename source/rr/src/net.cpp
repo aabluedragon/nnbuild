@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "net.h"
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
 #include "netshared_enet.h"  // shared enet-transport glue (NAT punch)
+#include "nnbscore.h"        // NNBuild: scoreboard ping
 #include "premap.h"
 #include "savegame.h"
 #include "input.h"
@@ -65,9 +66,46 @@ int32_t g_networkMode = NET_CLIENT;
 int32_t g_netIndex = 2;
 newgame_t pendingnewgame;
 
+// NNBuild: the players' pings for the player list (glue/nnbscore.h). Enet
+// measures the round trip to each player; once a second the host passes the
+// times on, with whether it plays. Nothing here touches the game's state.
+static nnb_ping_t s_scorePing;
+
+int32_t RR_ScorePing(int32_t playerNum)
+{
+    if ((unsigned)playerNum >= NNB_SCORE_MAXSLOTS || !s_scorePing.known)
+        return -1;
+    return s_scorePing.ms[playerNum];
+}
+
+int32_t RR_ScoreHostHeadless(void)
+{
+    if (g_netServer)
+        return g_forceHeadless != 0;
+    return (s_scorePing.hostFlags & NNB_PING_HOSTHEADLESS) != 0;
+}
+
 #ifdef NETCODE_DISABLE
 void RR_faketimerhandler(void) {}
 #else
+
+static void Net_ScorePingPulse(void)
+{
+    if (!g_netServer || numplayers < 2)
+        return;
+    for (int i = 0; i < MAXPLAYERS && i < NNB_SCORE_MAXSLOTS; i++)
+    {
+        ENetPeer *const peer = (i != myconnectindex) ? g_netPlayerPeer[i] : NULL;
+        s_scorePing.ms[i] = peer ? (uint16_t)(peer->roundTripTime > 9999 ? 9999 : peer->roundTripTime) : 0;
+    }
+    uint8_t buf[16 + 2 * NNB_SCORE_MAXSLOTS];
+    int const len = NNB_PingMakeProbe(&s_scorePing, PACKET_SCORE_PING, MAXPLAYERS, g_forceHeadless, buf);
+    if (len <= 0)
+        return;
+    s_scorePing.known = 1;
+    buf[len] = myconnectindex;  // the sender, last, as in the other packets of this channel
+    enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(buf, len + 1, ENET_PACKET_FLAG_RELIABLE));
+}
 
 static char recbuf[180];
 static int32_t g_chatPlayer = -1;
@@ -3306,6 +3344,7 @@ void Net_GetPackets(void)
     if (g_netServer)
     {
         Net_HandleClientPackets();
+        Net_ScorePingPulse();
 
         // NNBuild: headless/dedicated auto-start. Once the pre-game lobby has the
         // requested number of players, the host launches the match for everyone using
@@ -3593,6 +3632,13 @@ void Net_ParseServerPacket(ENetEvent *event)
     case PACKET_LATEJOIN_GO:
         Net_ReceiveLateJoinGo(event->packet->data, event->packet->dataLength, 1);
         break;
+
+    case PACKET_SCORE_PING:  // NNBuild: the players' pings, for the player list
+    {
+        uint8_t reply[8];    // enet measures the round trip itself: no answer is sent
+        NNB_PingReceive(&s_scorePing, pbuf, packbufleng, 0, 0, reply);
+        break;
+    }
 
     //case PACKET_PLAYER_SPAWN:
     //    if (!(g_player[myconnectindex].ps->gm & MODE_GAME)) break;

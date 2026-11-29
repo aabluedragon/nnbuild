@@ -8293,6 +8293,10 @@ int RR_app_main(int argc, char const * const * argv)
         hash_add(&h_gamefuncs,str,i,0);
         Xfree(str);
     }
+    // NNBuild: the player list was called Show_DukeMatch_Scores; binds saved
+    // under that name keep working.
+    hash_add(&h_gamefuncs, "Show_DukeMatch_Scores", gamefunc_Show_Scoreboard, 0);
+    hash_add(&h_gamefuncs, "show_dukematch_scores", gamefunc_Show_Scoreboard, 0);
 
 #ifdef STARTUP_SETUP_WINDOW
     int const readSetup =
@@ -9448,6 +9452,7 @@ static void G_SetupGameButtons(void)
     CONTROL_DefineFlag(gamefunc_Last_Weapon,FALSE);
     CONTROL_DefineFlag(gamefunc_Quick_Save, FALSE);
     CONTROL_DefineFlag(gamefunc_Quick_Load, FALSE);
+    CONTROL_DefineFlag(gamefunc_Show_Scoreboard, FALSE);
     CONTROL_DefineFlag(gamefunc_Alt_Fire,FALSE);
     CONTROL_DefineFlag(gamefunc_Third_Person_View, FALSE);
     CONTROL_DefineFlag(gamefunc_Toggle_Crouch, FALSE);
