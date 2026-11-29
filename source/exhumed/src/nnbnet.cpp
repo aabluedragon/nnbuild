@@ -44,6 +44,8 @@
 #include "kexbreak.h"
 
 #include "netshared.h"   // NNBuild: shared masterserver client + file transfer
+#include "nnbjs.h"       // NNBuild: server scripts (--js)
+#include "config.h"      // KeyboardKeys, gamefunc_SendMessage
 
 #include <stdio.h>
 
@@ -78,6 +80,9 @@ enum
     EXNET_PT_LATE_FROZEN,   // active roster -> host: reached the freeze tick
     EXNET_PT_LATE_SNAPSHOT, // host -> staged client: one EXSN chunk
     EXNET_PT_LATE_GO,       // host -> all: atomically promote staged slot
+    EXNET_PT_LEVEL,         // host -> all: go to this level before the named tick (changelevel)
+    EXNET_PT_SERVER_COMMAND, // player -> host: a "!command" for the host's script (chat only)
+    EXNET_PT_SERVER_MESSAGE, // host -> player: a line of the host's script, "Server: ..."
 };
 
 // How far ahead of the simulated tick a machine publishes its own input.  This
@@ -137,6 +142,11 @@ static uint8_t     s_syncHave[EXNET_RINGSIZ];
 static uint32_t    s_levelGen;
 static uint32_t    s_readyGen[kMaxPlayers];
 static uint32_t    s_lastInputMs[kMaxPlayers];  // master only: liveness watchdog
+// The host's console "changelevel": every machine runs the ticks before
+// s_levelTick and then goes to level s_levelTo, so all leave the level at the
+// same tick (ExNet_ChangeLevel).
+static uint32_t    s_levelTick = UINT32_MAX;
+static int         s_levelTo;
 // mmulti reserves every slot named by the -net declaration.  A --startnow
 // game must distinguish a slot that is merely reserved for a future joiner
 // from one whose player is already part of this deterministic simulation.
@@ -570,6 +580,29 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             s_gone[from] = 1;
             s_goneTick[from] = max(tick, s_netTick);
             LOG_F(INFO, "Exhumed net: player %d leaves at tick %u", from, s_goneTick[from]);
+            break;
+        }
+
+        case EXNET_PT_LEVEL:
+        {
+            if (len < 6 || from != connecthead || ExNet_IsServer())
+                break;
+            s_levelTo = pkt[1];
+            s_levelTick = max(NNB_get32(&pkt[2]), s_netTick);
+            LOG_F(INFO, "Exhumed net: the host changes to level %d at tick %u", s_levelTo, s_levelTick);
+            break;
+        }
+
+        case EXNET_PT_SERVER_COMMAND:
+        case EXNET_PT_SERVER_MESSAGE:
+        {
+            if (len < 2)
+                break;
+            char text[EXNET_SCRIPT_TEXT_MAX + 1];
+            int const n = min(len - 1, EXNET_SCRIPT_TEXT_MAX);
+            Bmemcpy(text, &pkt[1], n);
+            text[n] = 0;
+            ExNet_ScriptPacket(from, pkt[0] == EXNET_PT_SERVER_COMMAND, text);
             break;
         }
 
@@ -1516,6 +1549,8 @@ void ExNet_LevelStart(void)
     if (!s_enabled)
         return;
 
+    s_levelTick = UINT32_MAX;
+
     Bmemset(s_ring,     0, sizeof(s_ring));
     Bmemset(s_ringHave, 0, sizeof(s_ringHave));
     Bmemset(s_syncHave, 0, sizeof(s_syncHave));
@@ -1747,11 +1782,22 @@ int ExNet_MoveFrames(int wallClockFrames)
     if (!s_enabled)
         return wallClockFrames;
 
+    if (s_levelTick != UINT32_MAX && s_netTick >= s_levelTick)
+    {
+        // Every machine stops at this same tick and goes to the level.
+        LOG_F(INFO, "Exhumed net: going to level %d at tick %u", s_levelTo, s_netTick);
+        levelnew = levelnum = (short)s_levelTo;
+        s_levelTick = UINT32_MAX;
+        return 0;
+    }
+
     int ready = 0;
     while (ready < wallClockFrames)
     {
         uint32_t const t = s_netTick + ready;
         if (!s_lateJoiner && s_lateFreezeTick != UINT32_MAX && t >= s_lateFreezeTick)
+            break;
+        if (t >= s_levelTick)
             break;
         int have = 1;
         for (int p = 0; p < numplayers; p++)
@@ -1881,7 +1927,7 @@ void ExNet_ChatSendText(const char *text)
 
 static void ExNet_ChatSend(void)
 {
-    if (s_chatLen > 0)
+    if (s_chatLen > 0 && !ExNet_ScriptChatCommand(s_chatBuf))
         ExNet_ChatSendText(s_chatBuf);
     ExNet_ChatClose();
 }
@@ -1916,9 +1962,22 @@ void ExNet_ChatUpdate(void)
 
     if (!s_chatOpen)
     {
-        if (KB_UnBoundKeyPressed(sc_T))
+        // The key of "Send Message" (T unless changed), or T when nothing
+        // has it. (Only the unbound T used to count, and T is bound to "Send
+        // Message" by default, so the prompt never opened.)
+        int sendKey = -1;
+        for (int k = 0; k < 2 && sendKey < 0; k++)
         {
-            KB_ClearKeyDown(sc_T);
+            int const sc = KeyboardKeys[gamefunc_SendMessage][k];
+            if (sc != 0xff && sc && KB_KeyPressed(sc))
+                sendKey = sc;
+        }
+        if (sendKey < 0 && KB_UnBoundKeyPressed(sc_T))
+            sendKey = sc_T;
+        if (sendKey >= 0)
+        {
+            KB_ClearKeyDown(sendKey);
+            CONTROL_ClearButton(gamefunc_SendMessage);
             KB_FlushKeyboardQueue();
             s_chatOpen = 1;
             s_chatLen  = 0;
@@ -1990,4 +2049,178 @@ void ExNet_Shutdown(void)
         return;
     s_enabled = 0;
     mmulti_uninitmultiplayers();
+}
+
+// ---------------------------------------------------------------------------
+// The host's console "changelevel" in a network game.  The level must change
+// on every machine at the same tick.  The host names the first tick it has not
+// yet sent its own input for: no machine can have run that tick, since each
+// needs the host's input for it, and the message travels ahead of that input on
+// the same reliable channel.  Every machine runs the ticks before it and then
+// goes to the level (ExNet_MoveFrames); the level start barrier follows.
+// ---------------------------------------------------------------------------
+int ExNet_ChangeLevel(int level)
+{
+    if (!s_enabled)
+        return 0;
+    if (!ExNet_IsServer())
+    {
+        OSD_Printf("changelevel: only the host changes the level\n");
+        return 1;
+    }
+    if (s_levelTick != UINT32_MAX)
+        return 1;   // one change at a time
+
+    s_levelTo = level;
+    s_levelTick = s_sendTick;
+
+    uint8_t pkt[6];
+    pkt[0] = EXNET_PT_LEVEL;
+    pkt[1] = (uint8_t)level;
+    NNB_put32((char *)&pkt[2], s_levelTick);
+    ExNet_Broadcast(pkt, sizeof(pkt));
+    LOG_F(INFO, "changelevel: the host starts level %d for every player at tick %u", level, s_levelTick);
+    return 1;
+}
+
+// ---------------------------------------------------------------------------
+// Server scripts (--js; source/glue/nnbjs.h): what the script runtime gets
+// from Powerslave.  A "!command" typed into the chat goes to the host alone,
+// and the script's answers come back to that player, shown as "Server: ...".
+// Like the chat, none of this is simulated.  Players are named by their
+// transport slot, the number that stays the same while they play.
+// ---------------------------------------------------------------------------
+static int ex_isServer(void) { return s_enabled && ExNet_IsServer() && !s_broadcastMode; }
+static int ex_gameStarted(void) { return levelnum > 0; }
+static int ex_episode(void) { return 1; }
+static int ex_level(void) { return levelnum; }
+static int ex_localPlayer(void) { return s_enabled ? myconnectindex : 0; }
+static int ex_hostPlayer(void) { return s_enabled ? connecthead : 0; }
+
+static int ex_playerInMatch(int slot)
+{
+    return ExNet_SlotActive(slot) && !s_gone[slot];
+}
+
+static int ex_playerCount(void)
+{
+    if (!s_enabled) return 1;
+    int count = 0;
+    for (int slot = 0; slot < kMaxPlayers; slot++)
+        if (ex_playerInMatch(slot)) ++count;
+    return count;
+}
+
+static int ex_playerAt(int ordinal)
+{
+    if (!s_enabled) return ordinal == 0 ? 0 : -1;
+    for (int slot = 0; slot < kMaxPlayers; slot++)
+        if (ex_playerInMatch(slot) && ordinal-- == 0) return slot;
+    return -1;
+}
+
+static const char *ex_playerName(int slot)
+{
+    if (!s_enabled) return playerNames[nLocalPlayer];
+    int const player = ExNet_PlayerForSlot(slot);
+    return player >= 0 ? playerNames[player] : nullptr;
+}
+
+static void ex_sendScriptText(int slot, int command, const char *text)
+{
+    uint8_t pkt[1 + EXNET_SCRIPT_TEXT_MAX + 1];
+    int const n = min((int)Bstrlen(text), EXNET_SCRIPT_TEXT_MAX);
+    pkt[0] = command ? EXNET_PT_SERVER_COMMAND : EXNET_PT_SERVER_MESSAGE;
+    Bmemcpy(&pkt[1], text, n);
+    pkt[1 + n] = 0;
+    if (command)    // a player to the host: always its own link (as ExNet_Broadcast)
+        mmulti_sendpacket(connecthead, pkt, n + 2);
+    else
+        ExNet_SendDirect(slot, pkt, n + 2);
+}
+
+static void ex_showServerMessage(const char *text)
+{
+    StatusMessage(360, "Server: %s", text);
+    LOG_F(INFO, "Server: %s", text);
+}
+
+static void ex_sendChat(const char *text)
+{
+    if (!text || !text[0]) return;
+    if (ex_isServer())
+    {
+        for (int slot = 0; slot < kMaxPlayers; slot++)
+            if (slot != myconnectindex && ex_playerInMatch(slot))
+                ex_sendScriptText(slot, 0, text);
+        ex_showServerMessage(text);
+        return;
+    }
+    ExNet_ChatSendText(text);   // a player: an ordinary line in its name
+}
+
+static void ex_sendPrivate(int slot, uint32_t, const char *text)
+{
+    if (!text || !text[0]) return;
+    if (slot == myconnectindex)
+    {
+        ex_showServerMessage(text);
+        return;
+    }
+    if (!ex_isServer() || !ex_playerInMatch(slot)) return;
+    LOG_F(INFO, "Server to %s: %s", ex_playerName(slot), text);
+    ex_sendScriptText(slot, 0, text);
+}
+
+int ExNet_ScriptChatCommand(const char *text)
+{
+    if (!s_enabled || s_broadcastMode || !NNBJS_IsServerCommandText(text))
+        return 0;
+    if (ExNet_IsServer())
+        return NNBJS_QueueServerCommand(myconnectindex, text);
+    ex_sendScriptText(connecthead, 1, text);   // to the host only: the others do not see it
+    StatusMessage(360, "%s: %s", playerNames[nLocalPlayer], text);
+    LOG_F(INFO, "Exhumed chat: %s: %s", playerNames[nLocalPlayer], text);
+    return 1;
+}
+
+void ExNet_ScriptPacket(int from, int command, const char *text)
+{
+    if (command)
+    {
+        if (ExNet_IsServer() && from != myconnectindex && ex_playerInMatch(from))
+            NNBJS_QueueServerCommand(from, text);
+        return;
+    }
+    if (from != connecthead || ExNet_IsServer())
+        return;   // only the host speaks as the server
+    ex_showServerMessage(text);
+    NNBJS_FireChat("chatMessage", connecthead, text);
+}
+
+static const nnbjs_services_t s_exhumedServices = {
+    "exhumed",
+    ex_isServer,
+    ex_sendChat,
+    ex_sendPrivate,
+    nullptr,            // the runtime counts the slots' comings and goings
+    nullptr,            // console commands: the runtime's queue, NNBJS_DispatchCommands
+    ex_gameStarted,
+    nullptr, ex_episode, ex_level,
+    nullptr, nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    ex_localPlayer, ex_hostPlayer,
+    ex_playerCount,
+    ex_playerAt,
+    ex_playerName,
+    nullptr,
+};
+
+void ExNet_ScriptInit(void)
+{
+    NNBJS_SetGenericMode(1);
+    NNBJS_SetServices(&s_exhumedServices);
+    NNBJS_Init();
 }

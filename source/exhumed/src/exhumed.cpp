@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "kexmenu.h"
 #include "player.h"
 #include "network.h"
+#include "nnbjs.h"
 #include "nnbnet.h"    // NNBuild: Powerslave multiplayer
 #include "netargs.h"  // NNBuild: unified multiplayer command-line flags
 #include "input.h"
@@ -1179,7 +1180,9 @@ void CheckKeys()
     }
 
     // Handle cheat codes
-    if (!bInDemo && KB_KeyWaiting())
+    // (NNBuild: not while a chat line is typed: ExNet_ChatUpdate, which runs
+    // after this, would find the typed letters taken.)
+    if (!bInDemo && !ExNet_ChatActive() && KB_KeyWaiting())
     {
         char ch = KB_GetCh();
 
@@ -2656,6 +2659,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
 
     // temp - moving InstallEngine(); before FadeOut as we use nextpage() in FadeOut
     InstallEngine();
+    ExNet_ScriptInit();     // NNBuild: --js, the script runtime with this game's services (nnbnet.cpp)
 
     const char *deffile = G_DefFile();
     uint32_t stime = timerGetTicks();
@@ -2985,6 +2989,8 @@ LATEJOIN_READY:
 
         HandleAsync();
         OSD_DispatchQueued();
+        NNBJS_RunFrame(!bPause);    // NNBuild: scripts' timers, events, player commands
+        NNBJS_DispatchCommands();   // and the console commands they asked for
 
         // mus_enabled is live in the remaster's Audio Settings.  Future
         // tracks already honour it; stop an existing soundtrack too, without

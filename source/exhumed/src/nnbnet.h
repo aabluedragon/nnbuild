@@ -55,6 +55,7 @@ int  ExNet_MoveFrames(int wallClockFrames);    // how many ticks may run right n
 void ExNet_LoadTickInputs(void);               // before each GameMove(): install tick inputs
 void ExNet_EndTick(void);                      // after each GameMove(): sync CRC
 void ExNet_SendQuit(void);                     // announce a clean local quit
+int  ExNet_ChangeLevel(int level);             // console changelevel in a network game (host); 0: not networked
 void ExNet_Shutdown(void);
 
 // ---- chat (HUD only, never simulated) --------------------------------------
@@ -62,6 +63,12 @@ int  ExNet_ChatActive(void);   // a message is being typed: ignore gameplay inpu
 void ExNet_ChatUpdate(void);   // per frame: open the prompt, collect keystrokes
 void ExNet_ChatDraw(void);     // per drawn frame: render the prompt
 void ExNet_ChatSendText(const char *text);   // send a line (HUD prompt or the "say" console command)
+
+// ---- server scripts (--js; chat only, never simulated) ----------------------
+#define EXNET_SCRIPT_TEXT_MAX 200
+void ExNet_ScriptInit(void);                       // the game services, then the script runtime
+int  ExNet_ScriptChatCommand(const char *text);    // a typed line for the host's script? sends it
+void ExNet_ScriptPacket(int from, int command, const char *text);
 
 // ---- masterserver / lobby --------------------------------------------------
 void ExNet_HostAdvertise(void);                // host heartbeat + NAT punch service
