@@ -29,6 +29,12 @@
 #   NNB_BIN      the program (default: nnbuild in this source tree)
 #   LJ_WORK      where runs go (default: a folder under $TMPDIR or /tmp)
 #   LJ_PORT      the host's UDP port (default 30300); players use the ports after it
+#   LJ_UPTIME    days: every copy runs as on a computer that has been on that
+#                long (its clocks are moved on; 25 to 49 days make the game's
+#                32-bit millisecond clock negative as a signed number)
+#   LJ_LOSS      drop this percentage of the packets each way (through the relay)
+#   LJ_JITTER    hold each packet up to this many milliseconds more, at random,
+#                so that packets also arrive out of order (through the relay)
 #   LJ_DELAY     hold every packet between a player and the host this many
 #                milliseconds each way (default 0: no relay)
 #   LJ_RULES     the -autonet rules (default 2,0,2,1,0,0,0,0,0,1: co-operative,
@@ -51,11 +57,21 @@ WORK="${LJ_WORK:-${TMPDIR:-/tmp}/nnb-sw-latejoin}"
 what="${1:-join}"
 P="${LJ_PORT:-30300}"
 DELAY="${LJ_DELAY:-0}"
+LOSS="${LJ_LOSS:-0}"
+JITTER="${LJ_JITTER:-0}"
+# loss or jitter needs the relay
+[ "$DELAY" -gt 0 ] || { [ "$LOSS" = 0 ] && [ "$JITTER" = 0 ]; } || DELAY=1
 RULES="${LJ_RULES:-2,0,2,1,0,0,0,0,0,1}"
 [ -f "$DATA/SW.GRP" ] || { echo "no SW.GRP in $DATA"; exit 2; }
 [ -x "$B" ] || { echo "no program at $B"; exit 2; }
 
 mkdir -p "$WORK"
+PRELOAD="$WORK/sdlkeys.so"
+if [ -n "$LJ_UPTIME" ]; then
+    [ "$WORK/clock_offset.so" -nt "$HERE/clock_offset.c" ] || gcc -shared -fPIC -O1 -o "$WORK/clock_offset.so" "$HERE/clock_offset.c" -ldl || exit 2
+    PRELOAD="$PRELOAD $WORK/clock_offset.so"
+    export NNB_CLOCK_OFFSET=$((LJ_UPTIME * 86400))
+fi
 [ "$WORK/sdlkeys.so" -nt "$ROOT/tests/menus/sdlkeys.c" ] || gcc -shared -fPIC -O1 -o "$WORK/sdlkeys.so" "$ROOT/tests/menus/sdlkeys.c" \
     $(sdl2-config --cflags 2>/dev/null || echo -I/usr/include/SDL2) -lSDL2 -lpthread || exit 2
 
@@ -91,7 +107,7 @@ start() {
     ln -sf "$DATA/SW.GRP" "$d/SW.GRP"
     ( cd "$d" && HOME="$d/home" exec env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
         NNB_SW_NETTRACE=120 $extra \
-        timeout "$secs" env LD_PRELOAD="$WORK/sdlkeys.so" NNB_KEYS="$k" \
+        timeout "$secs" env LD_PRELOAD="$PRELOAD" NNB_KEYS="$k" \
         "$B" --game sw -usecwd -nologo -nosetup -gamegrp "$d/SW.GRP" -name "$name" $LJ_OPTS "$@" \
         < /dev/null > "$d/out.txt" 2>&1 ) &
     last=$!
@@ -108,7 +124,7 @@ host_for() { # player's own port
     if [ "$DELAY" -gt 0 ]; then
         local rp=$(($1 + 50))
         if ! ss -uln 2>/dev/null | grep -q ":$rp "; then
-            python3 -I "$HERE/udp_delay.py" "$rp" "$P" "$DELAY" 400 > "$T/relay-$rp.txt" 2>&1 &
+            python3 -I "$HERE/udp_delay.py" "$rp" "$P" "$DELAY" 400 "$LOSS" "$JITTER" > "$T/relay-$rp.txt" 2>&1 &
             pids+=($!)
             wait_secs 0.5
         fi
@@ -185,7 +201,7 @@ join|fault)
     wait_secs 30
     cleanup; wait 2>/dev/null
 
-    echo "run: $T   rules: $RULES   delay: $DELAY ms each way   ALPHA came back from: $REJOIN port"
+    echo "run: $T   rules: $RULES   delay: $DELAY ms each way, loss $LOSS %, jitter $JITTER ms   ALPHA came back from: $REJOIN port"
     report host "the host"; report alpha "ALPHA, first time"; report bravo "BRAVO"; report alpha2 "ALPHA, second time"
     echo "== together"
     compare_traces host alpha bravo alpha2
@@ -224,7 +240,7 @@ levels)
     wait_secs 42
     cleanup; wait 2>/dev/null
 
-    echo "run: $T   rules: $RULES (time limit halved by -short)   delay: $DELAY ms each way"
+    echo "run: $T   rules: $RULES (time limit halved by -short)   delay: $DELAY ms each way, loss $LOSS %, jitter $JITTER ms"
     report host "the host"; report alpha "ALPHA"; report bravo "BRAVO"; report charlie "CHARLIE"
     echo "== together"
     compare_traces host alpha bravo charlie
@@ -260,7 +276,7 @@ churn)
     wait_secs 22
     cleanup; wait 2>/dev/null
 
-    echo "run: $T   rules: $RULES   delay: $DELAY ms each way"
+    echo "run: $T   rules: $RULES   delay: $DELAY ms each way, loss $LOSS %, jitter $JITTER ms"
     report host "the host"; report bravo "BRAVO"; report charlie "CHARLIE"; report delta "DELTA"
     for n in 1 2 3 4 5 6; do
         note "ALPHA round $n: $(plain "$T/alpha$n/out.txt" | grep -a -c 'in the match as player') time(s) in the match, $(count 'out of sync' "$T/alpha$n/out.txt") out of sync lines, last line: $(plain "$T/alpha$n/out.txt" | grep -a -v '^$' | tail -1 | cut -c1-70)"
@@ -291,7 +307,7 @@ quit)
     wait_secs 19
     cleanup; wait 2>/dev/null
 
-    echo "run: $T   rules: $RULES   delay: $DELAY ms each way"
+    echo "run: $T   rules: $RULES   delay: $DELAY ms each way, loss $LOSS %, jitter $JITTER ms"
     report host "the host"; report alpha "ALPHA, first time"; report alpha2 "ALPHA, second time"
     echo "== together"
     compare_traces host alpha alpha2
@@ -313,7 +329,7 @@ pair)
     wait_secs 32
     cleanup; wait 2>/dev/null
 
-    echo "run: $T   rules: $RULES   delay: $DELAY ms each way"
+    echo "run: $T   rules: $RULES   delay: $DELAY ms each way, loss $LOSS %, jitter $JITTER ms"
     report host "the host"; report alpha "ALPHA"; report bravo "BRAVO"
     echo "== together"
     compare_traces host alpha bravo
@@ -335,7 +351,7 @@ classic)
     wait_secs 40
     cleanup; wait 2>/dev/null
 
-    echo "run: $T   rules: $RULES   delay: $DELAY ms each way"
+    echo "run: $T   rules: $RULES   delay: $DELAY ms each way, loss $LOSS %, jitter $JITTER ms"
     report host "the host"; report alpha "ALPHA"; report bravo "BRAVO"
     echo "== together"
     compare_traces host alpha bravo

@@ -7,7 +7,8 @@ keys and reads the logs. Linux only. Nothing here runs as part of the build.
 | File | What it is |
 | --- | --- |
 | `latejoin.sh` | The tests. One argument says which. |
-| `udp_delay.py` | Holds every UDP packet between one player and the host for a while. Two copies on one computer exchange packets in no time, which hides mistakes in the order of things. |
+| `udp_delay.py` | Holds every UDP packet between one player and the host for a while, and can drop some and hold some longer than others, so that they arrive out of order. Two copies on one computer exchange packets in no time and lose none, which hides mistakes in the order of things. |
+| `clock_offset.c` | Moves the clocks that count from the computer's start on (built by `latejoin.sh` for `LJ_UPTIME`). |
 | `../menus/sdlkeys.c` | Hands the game the key presses of a script (built by `latejoin.sh`). |
 
 ```sh
@@ -16,6 +17,8 @@ export NNB_SW_DATA=/folder/with/SW.GRP     # the shareware file will do
 
 tests/sw/latejoin.sh join                  # about 100 seconds
 LJ_DELAY=100 tests/sw/latejoin.sh join     # the same, 100 ms each way
+LJ_DELAY=40 LJ_LOSS=3 LJ_JITTER=30 tests/sw/latejoin.sh join   # and 3 % lost, out of order
+LJ_UPTIME=30 tests/sw/latejoin.sh join     # as on computers on for 30 days
 tests/sw/latejoin.sh fault                 # must report "out of sync"
 ```
 
@@ -52,6 +55,9 @@ Environment, besides `NNB_SW_DATA`:
 | `LJ_WORK` | Where runs go. Default: a folder under `$TMPDIR` or `/tmp`. Each run gets a folder; `out.txt` in a copy's folder is its log. |
 | `LJ_PORT` | The host's UDP port, default 30300. Players and relays use ports above it. |
 | `LJ_DELAY` | Milliseconds each way between each player and the host, default 0. |
+| `LJ_LOSS` | Percentage of the packets the relay drops, each way. Default 0. |
+| `LJ_JITTER` | Up to this many milliseconds more, at random, for each packet, so that packets overtake each other. Default 0. |
+| `LJ_UPTIME` | Days. Every copy runs as on a computer that has been on that long. The game's millisecond clock is 32 bits: from 25 days on it is negative as a signed number, from 50 days on it has started again at 0. |
 | `LJ_RULES` | The `-autonet` rules. Default `2,0,2,1,0,0,0,0,0,1`: co-operative, first level, monsters. The second number picks the level (0 to 3 with shareware data), the first 0 makes it a deathmatch. |
 | `LJ_REJOIN` | `join`: `same` (default) brings ALPHA back from the port it had, `other` from another one. |
 | `LJ_OPTS` | More options for every copy, for example `-allsync` (the game then compares eight sums instead of one). |
