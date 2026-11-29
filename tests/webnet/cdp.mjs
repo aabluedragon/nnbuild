@@ -4,6 +4,7 @@
 //
 // Environment:
 //   CDP_CHROME        the browser program (default: google-chrome)
+//   CDP_PORT          the port the browser's DevTools listen on (default: a random one from 9300 to 9799)
 //   CDP_CHROME_FLAGS  more switches for it, separated by spaces
 //   CDP_HOST_RULES    host names the browser is to find at given addresses, for example
 //                     "MAP play.test 192.168.1.20" (the browser's --host-resolver-rules)
@@ -22,7 +23,9 @@
 //   key:Name      press and release a key (Enter, Escape, ArrowUp, Space, ControlLeft, a letter ...)
 //   type:text     type text, one key at a time
 //   down:Name / up:Name   hold / release a key
-//   click:x,y     click the page at x,y
+//   hold:Name:N   press a key, hold it N seconds, release it (a press that must not be
+//                 missed on a busy machine, or a key held to walk or to fire)
+//   click:x,y     click the page at x,y; click:<css selector> clicks the middle of that element
 //   eval:js       evaluate JavaScript in the page and log the result
 //   wait:js[:secs]  wait until the JavaScript expression is true (default 60 s)
 //   reload        reload the page (the browser profile, and so its storage, stays)
@@ -40,7 +43,7 @@ const consolePath = `${outdir}/console.txt`;
 writeFileSync(consolePath, '');
 const log = line => appendFileSync(consolePath, line + '\n');
 
-const port = 9300 + Math.floor(Math.random() * 500);
+const port = Number(process.env.CDP_PORT) || 9300 + Math.floor(Math.random() * 500);
 const profile = mkdtempSync(join(tmpdir(), 'nnb-browser-'));   // a throwaway profile, removed at the end
 const electron = process.env.CDP_BROWSER === 'electron';
 const chrome = electron ? spawn(process.env.CDP_ELECTRON, [
@@ -75,10 +78,11 @@ const keyInfo = name => {
     const table = {
         Enter: [13, 'Enter', '\r'], Escape: [27, 'Escape'], Space: [32, 'Space', ' '], Tab: [9, 'Tab'],
         ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'],
-        ControlLeft: [17, 'ControlLeft'], ShiftLeft: [16, 'ShiftLeft'], AltLeft: [18, 'AltLeft'], Backquote: [192, 'Backquote', '`'],
-        F1: [112, 'F1'], F5: [116, 'F5'], F10: [121, 'F10'],
+        ControlLeft: [17, 'ControlLeft'], ControlRight: [17, 'ControlRight'], ShiftLeft: [16, 'ShiftLeft'], AltLeft: [18, 'AltLeft'],
+        Backquote: [192, 'Backquote', '`'], Minus: [189, 'Minus', '-'], Equal: [187, 'Equal', '='],
+        F1: [112, 'F1'], F2: [113, 'F2'], F3: [114, 'F3'], F5: [116, 'F5'], F6: [117, 'F6'], F9: [120, 'F9'], F10: [121, 'F10'],
     };
-    if (table[name]) { const [vk, code, text] = table[name]; return { vk, code, key: text === undefined ? code.replace(/Left$/, '') : (code === 'Enter' ? 'Enter' : text), text }; }
+    if (table[name]) { const [vk, code, text] = table[name]; return { vk, code, key: text === undefined ? code.replace(/(Left|Right)$/, '') : (code === 'Enter' ? 'Enter' : text), text }; }
     const ch = name.length === 1 ? name : '?';
     const upper = ch.toUpperCase();
     const isDigit = /[0-9]/.test(ch);
@@ -153,10 +157,21 @@ try {
                 await sleep(100);
             }
         }
+        else if (cmd === 'hold') {
+            const [name, seconds] = arg.split(':');
+            await press('down', name); await sleep(parseFloat(seconds || '0.3') * 1000); await press('up', name); await sleep(250);
+        }
         else if (cmd === 'down') await press('down', arg);
         else if (cmd === 'up') await press('up', arg);
         else if (cmd === 'click') {
-            const [x, y] = arg.split(',').map(Number);
+            // click:x,y or click:<css selector> (the middle of the element it finds)
+            let x, y;
+            if (/^[0-9.]+,[0-9.]+$/.test(arg)) [x, y] = arg.split(',').map(Number);
+            else {
+                const r = await send('Runtime.evaluate', { returnByValue: true, expression:
+                    `(() => { const b = document.querySelector(${JSON.stringify(arg)}).getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()` });
+                [x, y] = r.result.value;
+            }
             for (const type of ['mousePressed', 'mouseReleased'])
                 await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
         } else if (cmd === 'reload') {

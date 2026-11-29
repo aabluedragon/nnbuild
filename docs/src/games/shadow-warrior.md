@@ -272,6 +272,12 @@ nnbuild --game sw --grp ~/games/sw/SW.GRP \
 [Supported games](overview.md#playing-one-games-levels-in-another). Left out,
 they mean Shadow Warrior.
 
+## In a web browser
+
+Shadow Warrior also runs in a web browser, with the shareware or your own
+`SW.GRP`, and can join a match that a desktop build hosts before it starts.
+See [Web build](../building/web.md).
+
 ## Known limits
 
 - No dedicated server, no server console and no host commands such as kick or

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-game="duke">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,6 +16,7 @@
   header { margin: 18px 0 10px; text-align: center; }
   header h1 { margin: 0; font-size: 22px; letter-spacing: .04em; }
   header h1 span { color: #2ec4ff; }
+  header h1 small { font-size: 15px; font-weight: 500; letter-spacing: 0; color: #8a949e; }
   /* A site that puts this page among others can add a link home, with the
      class "home", in place of the "site-nav" comment in the header. */
   header .home { display: inline-block; margin-top: 4px; color: #8a949e; font-size: 13px; text-decoration: none; }
@@ -51,28 +52,30 @@
   #log { display: none; white-space: pre-wrap; text-align: left; max-width: 760px; width: 94vw; max-height: 220px; overflow: auto;
          font: 12px/1.4 ui-monospace, monospace; color: #8a949e; background: #11151a; padding: 8px; border-radius: 6px; margin-bottom: 16px; }
   #log.show { display: block; }
+  #notice { margin: 10px 16px 0; padding: 6px 14px; border-radius: 6px; background: #3a2a12; color: #ffd28a; }
+  #notice[hidden] { display: none; }
 </style>
 </head>
 <body>
-<header><h1><span>NN</span>Build</h1><!--site-nav--></header>
+<header><h1><span>NN</span>Build <small id="gamename"></small></h1><!--site-nav--></header>
 
 <div id="stage">
   <canvas id="canvas" width="640" height="480" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
   <div id="overlay">
-    <div id="status">Loading NNBuild…</div>
+    <div id="status">Loading…</div>
     <div id="bar" hidden><i></i></div>
     <div id="choices" hidden>
-      <label class="pick">Choose your DUKE3D.GRP<input id="file" type="file" accept=".grp,.GRP"></label>
+      <label class="pick"><span id="picklabel">Choose your game data file</span><input id="file" type="file" accept=".grp,.GRP"></label>
     </div>
   </div>
 </div>
 
+<div id="notice" hidden></div>
+
 <footer>
   <div>Click the game to give it the keyboard and the mouse. <kbd>Esc</kbd> opens the game's menu and
   gives the mouse back to the browser. <button class="plain" id="fullscreen">Full screen</button></div>
-  <div><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
-  <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
-  <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.</div>
+  <div id="keys"></div>
   <div><span id="datanote">NNBuild plays your own game data file. The file, your settings and your saved games stay
   in this browser on your computer.</span> <a href="#" id="forget" hidden>Use a different game file</a>
   <a href="#" id="showlog">Show the game's log</a></div>
@@ -81,12 +84,13 @@
 
 <script>
 'use strict';
-// This page gets the game program (nnbuild.js + nnbuild.wasm) and a game data
-// file, puts the data file where the program can read it, and starts the program.
+// This page gets a game's program (for Duke Nukem 3D: nnbuild.js + nnbuild.wasm)
+// and its game data file, puts the data file where the program can read it,
+// and starts the program.
 //
 // The data file comes from one of three places, tried in this order:
-//   1. a file named DUKE3D.GRP next to this page on the web server
-//      (another address can be given with ?grp=<address>);
+//   1. a file of the game's name (DUKE3D.GRP) next to this page on the web
+//      server (another address can be given with ?grp=<address>);
 //   2. the file the player chose on an earlier visit, kept in this browser;
 //   3. a file the player chooses now from their own computer.
 //
@@ -94,6 +98,79 @@
 // folder the program works in.
 const params = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
+
+// ---- The games ---------------------------------------------------------------
+// Every game is a program of its own, served from a folder of its own together
+// with this page and, if the site has it, the game's data file. What differs
+// between the games is all here:
+//   name     the game's name, as the page shows it
+//   program  the program's files, <program>.js and <program>.wasm. A folder may
+//            hold a 64-bit build beside them (<program>64.js, <program>64.wasm);
+//            see "wantBits" below
+//   data     the name of the game data file
+//   home     the folder the program works in, which is kept in this browser
+//   start    launch options that start the game, given where the data file is
+//   join     launch options that join a host, given its address and the kind
+//            of connection (the network layer's /w<n>). They come last: all
+//            that follows -net is the network layer's
+//   failed   launch options that make the game's own menu say why a join
+//            failed. Where a game has none, the page says it
+//   command  launch options that run a console command (?cmd=)
+//   keys     the line about the game's keys under the picture
+const games = {
+  duke: {
+    name: 'Duke Nukem 3D',
+    program: 'nnbuild',
+    data: 'DUKE3D.GRP',
+    home: '/nnbuild',
+    // -usecwd: settings and saved games go into the kept folder.
+    // --game duke --skip-menu: no game picker; straight to the game's own title and menu.
+    start: grp => ['-usecwd', '--game', 'duke', '--skip-menu', '--gamegrp', grp],
+    // -punchtarget names the host for the game's "no answer" time-out.
+    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    failed: reason => ['-joinerror', reason],
+    command: text => ['--cmd', text],
+    keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
+      <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+  },
+  sw: {
+    name: 'Shadow Warrior',
+    program: 'voidsw',
+    data: 'SW.GRP',
+    home: '/nnbuild-sw',
+    // -nosetup: no start-up window. -j<folder>: look for the data file there.
+    start: grp => ['-usecwd', '-nosetup', '-j' + grp.slice(0, grp.lastIndexOf('/'))],
+    // -nologo: straight to the match, without the logo and the intro.
+    join: (address, kind) => ['-nologo', '-net', '/w' + kind, '/n0', address],
+    command: text => ['-cmd', text],
+    keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, the left <kbd>Ctrl</kbd> crouches,
+      <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+  },
+};
+// Which game this page serves: the one named with ?game=; or the one a folder
+// in the page's address is named after (/duke/, /sw/); or the one named in this
+// file's <html data-game="...">, which the build script sets in the copy of
+// the page it puts beside each game's program.
+const gameId = (() => {
+  const known = id => !!id && Object.prototype.hasOwnProperty.call(games, id);
+  if (known(params.get('game'))) return params.get('game');
+  const folder = location.pathname.toLowerCase().split('/').slice(0, -1).reverse().find(known);
+  if (folder) return folder;
+  const built = document.documentElement.dataset.game;
+  return known(built) ? built : 'duke';
+})();
+const game = games[gameId];
+document.title = game.name + ' - NNBuild';
+// A running program names the tab after itself. Where that name does not say
+// which game it is ("VoidSW"), the game's name is put in front of it.
+new MutationObserver(() => {
+  if (!document.title.includes(game.name)) document.title = game.name + ' - ' + document.title;
+}).observe(document.querySelector('title'), { childList: true });
+$('gamename').textContent = game.name;
+$('picklabel').textContent = 'Choose your ' + game.data;
+$('keys').innerHTML = game.keys;
 const overlay = $('overlay'), statusEl = $('status'), bar = $('bar'), choices = $('choices');
 const logEl = $('log');
 const logLines = [];
@@ -101,23 +178,27 @@ const logLines = [];
 // Joining a host: ?join=<address>, set by the game's own menu (or by a link).
 const joinAddress = params.get('join');
 
-// The program comes as a 32-bit build (nnbuild) and a 64-bit one (nnbuild64).
-// Playing alone uses the 32-bit build, which every browser runs. A player can
-// only join a running match on a host of the same kind, and nearly every host
-// is a 64-bit program, so joining starts with the 64-bit build where the
-// browser can run it. If the host turns out to be the other kind, the game
-// asks for the other build (?bits=) and joins again.
+// A program comes as a 32-bit build (nnbuild) and, for joining, a 64-bit one
+// (nnbuild64). Playing alone uses the 32-bit build, which every browser runs.
+// A player can only join a running match on a host of the same kind, and
+// nearly every host is a 64-bit program, so joining starts with the 64-bit
+// build where the browser can run it. If the host turns out to be the other
+// kind, the game asks for the other build (?bits=) and joins again. A game's
+// folder that holds no 64-bit build gets the 32-bit one (see the end of this
+// file), which can join a match that has not started yet.
 const has64 = (() => {
   try {   // a tiny module whose memory is addressed with 64 bits
     return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]));
   } catch { return false; }
 })();
 const wantBits = params.get('bits') || (joinAddress && has64 ? '64' : '32');
-const program = wantBits === '64' && has64 ? 'nnbuild64' : 'nnbuild';
+let program = wantBits === '64' && has64 ? game.program + '64' : game.program;
+let no64 = false;                                 // this game's folder turned out to hold no 64-bit build
 
-const HOME = '/nnbuild';                          // kept in the browser between visits
-const KEPT_GRP = HOME + '/data/DUKE3D.GRP';       // a file the player chose
-const SERVED_GRP = '/served/DUKE3D.GRP';          // a file from the web server: not kept
+const HOME = game.home;                           // kept in the browser between visits
+const KEPT_GRP = HOME + '/data/' + game.data;     // a file the player chose
+const SERVED_GRP = '/served/' + game.data;        // a file from the web server: not kept
+const loading = 'Loading ' + game.name + '…';
 
 function setStatus(text) { statusEl.textContent = text; }
 function progress(part) { bar.hidden = part == null; if (part != null) bar.firstElementChild.style.width = Math.round(part * 100) + '%'; }
@@ -219,7 +300,7 @@ $('file').onchange = async ev => {
   const file = ev.target.files[0];
   if (!file) return;
   const data = new Uint8Array(await file.arrayBuffer());
-  if (!looksLikeGrp(data)) { ask('That file is not a game data file. Choose DUKE3D.GRP.'); return; }
+  if (!looksLikeGrp(data)) { ask('That file is not a game data file. Choose ' + game.data + '.'); return; }
   chosenGrp = data;
   choices.hidden = true;
   maybeStart();
@@ -240,7 +321,7 @@ function ask(message) {
 
 function maybeStart() {
   if (started) return;
-  if (!storeReady) { if (chosenGrp || servedGrp) { setStatus('Loading NNBuild…'); progress(null); } return; }
+  if (!storeReady) { if (chosenGrp || servedGrp) { setStatus(loading); progress(null); } return; }
   if (servedGrp === undefined && !chosenGrp) return;     // still asking the web server
 
   const FS = Module.FS;
@@ -260,7 +341,7 @@ function maybeStart() {
   } else if (exists(KEPT_GRP)) {
     grp = KEPT_GRP;
   } else {
-    ask('Choose your DUKE3D.GRP to play. The file of the shareware episode works too.');
+    ask('Choose your ' + game.data + ' to play. The file of the shareware episode works too.');
     return;
   }
 
@@ -273,24 +354,20 @@ function maybeStart() {
   document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
   window.addEventListener('pagehide', () => keep());
 
-  // -usecwd: settings and saved games go into the kept folder.
-  // --game duke --skip-menu: no game picker; straight to the game's own title and menu.
-  const args = ['-usecwd', '--game', 'duke', '--skip-menu', '--gamegrp', grp];
+  const args = game.start(grp);
   const extra = params.get('args');
   if (extra) args.push(...extra.split(' ').filter(Boolean));
   // ?cmd=<console command>, as many as wanted: run once the game is going,
   // for example ?cmd=r_maxfps 0 (an "args" word cannot hold a space).
-  for (const command of params.getAll('cmd')) if (command.trim()) args.push('--cmd', command.trim());
-  // The game's own menu sends the player here to join a host (nnbRestart
-  // below), or back with the reason a join failed.
-  if (params.get('joinerror')) args.push('-joinerror', params.get('joinerror'));
+  for (const command of params.getAll('cmd')) if (command.trim()) args.push(...game.command(command.trim()));
+  // The game sends the player here to join a host (nnbRestart below), or back
+  // with the reason a join failed.
+  const joinError = params.get('joinerror');
+  if (joinError && game.failed) args.push(...game.failed(joinError));
   if (joinAddress) {
-    // -punchtarget names the host for the game's "no answer" time-out; the
-    // options after -net are the network layer's: /w<n> picks the kind of
-    // connection (0: whichever works), then the host's address.
+    // The kind of connection, for the network layer's /w<n>: 0 is whichever works.
     const kinds = { rtc: 1, webrtc: 1, wt: 2, webtransport: 2, bridge: 3 };
-    args.push('--skip-cinema', '-punchtarget', joinAddress,
-              '-net', '/w' + (kinds[(params.get('net') || '').toLowerCase()] || 0), '/n0', joinAddress);
+    args.push(...game.join(joinAddress, kinds[(params.get('net') || '').toLowerCase()] || 0));
   }
   try { Module.callMain(args); }
   catch (err) { programEnded(err); }
@@ -385,14 +462,15 @@ var Module = {
   nnbRestart: restart,
   // The game's own full screen setting (VIDEO SETUP) asks the page for it.
   nnbFullscreen: on => setFullscreen(!!on),
-  // Whether this browser can run the 32-bit or the 64-bit build of the program.
-  nnbCanRun: bits => bits === 32 || (bits === 64 && has64),
+  // Whether the 32-bit or the 64-bit build of the program can be run here:
+  // by this browser, and from what this game's folder holds.
+  nnbCanRun: bits => bits === 32 || (bits === 64 && has64 && !no64),
   // The 64-bit build is the same program under another name (see below).
-  locateFile: path => path === 'nnbuild.wasm' ? program + '.wasm' : path,
+  locateFile: path => path === game.program + '.wasm' ? program + '.wasm' : path,
   noInitialRun: true,
   print: line => { addLog(line); console.log(line); },
   printErr: line => { addLog(line); console.warn(line); },
-  setStatus: text => { if (!started && !storeReady && text) setStatus('Loading NNBuild…'); },
+  setStatus: text => { if (!started && !storeReady && text) setStatus(loading); },
   onRuntimeInitialized: () => {
     const FS = Module.FS;
     FS.mkdirTree(HOME);
@@ -423,19 +501,43 @@ window.addEventListener('unhandledrejection', ev => {
 (async () => {
   setStatus('Looking for the game data…');
   progress(0);
-  const data = await download(params.get('grp') || 'DUKE3D.GRP', progress);
+  const data = await download(params.get('grp') || game.data, progress);
   servedGrp = looksLikeGrp(data) ? data : null;
   progress(null);
   maybeStart();
 })();
 
-// Load the program: nnbuild.js or nnbuild64.js.
-{
+// A join that failed, for a game whose own menu has no place to say why
+// (restart() below put the reason in the page's address). It is said once:
+// the reason is taken out of the address, so that loading the page again
+// does not repeat it.
+if (params.get('joinerror') && !game.failed) {
+  $('notice').textContent = 'Could not join the match: ' + params.get('joinerror');
+  $('notice').hidden = false;
+  const rest = new URLSearchParams(location.search);
+  rest.delete('joinerror');
+  history.replaceState(null, '', location.pathname + (rest.toString() ? '?' + rest : '') + location.hash);
+}
+
+// Load the program: <program>.js, or <program>64.js for the 64-bit build. A
+// game's folder need not hold a 64-bit build: when that one cannot be loaded,
+// the 32-bit build is loaded in its place.
+function loadProgram(name) {
   const script = document.createElement('script');
-  script.src = program + '.js';
-  script.onerror = () => { setStatus('Could not load the game program (' + program + '.js).'); progress(null); };
+  script.src = name + '.js';
+  script.onerror = () => {
+    if (name !== game.program) {
+      no64 = true;
+      program = game.program;
+      loadProgram(program);
+      return;
+    }
+    setStatus('Could not load the game program (' + name + '.js).');
+    progress(null);
+  };
   document.body.appendChild(script);
 }
+loadProgram(program);
 </script>
 </body>
 </html>

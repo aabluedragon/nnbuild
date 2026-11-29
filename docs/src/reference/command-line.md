@@ -512,6 +512,7 @@ runtime uses it:
 | `-movescale`, `-turnscale` | number | Movement and turning scale. 256 means one unit. |
 | `-extcompat` | | Controller compatibility mode. |
 | `-nocontroller` | | Turns controller support off. |
+| `-cmd` | console command | Runs a console command once the settings are read, for example `-cmd "r_maxfps 120"`. Can be given up to 16 times. |
 
 ### Blood
 

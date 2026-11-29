@@ -3,10 +3,15 @@
 # browser, runs the given steps (see ../cdp.mjs) and collects the results.
 #
 #   NNB_GRP=/path/to/DUKE3D.GRP web_run.sh <tag> <steps...>
+#   WEB_GAME=sw NNB_GRP=/path/to/SW.GRP web_run.sh <tag> <steps...>
 #
 # Environment:
-#   NNB_GRP    the data file to serve as DUKE3D.GRP (the shareware one will do); "none" serves none
-#   WEB_DIR    the folder holding the web build (default: dist/web of this source tree)
+#   WEB_GAME   the game: duke (default) or sw. It decides the name the data file is served
+#              under and where the web build is looked for
+#   NNB_GRP    the data file to serve next to the page (the shareware one will do); "none" serves none
+#   WEB_DIR    the folder holding the web build (default: dist/web of this source tree,
+#              dist/web-sw for Shadow Warrior)
+#   WEB_PORT   the port the page is served on (default: a random one from 8400 to 8799)
 #   WEB_QUERY  query string for the page, for example "args=-nosound"
 #   WEB_HOST   the address the page is served on (default 127.0.0.1). A page from
 #              another address over http is not a "secure context" and gets no WebTransport.
@@ -16,15 +21,20 @@
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../../.." && pwd)
 WORK="${WORK:-${TMPDIR:-/tmp}/nnb-webnet-game}"
-WEB_DIR="${WEB_DIR:-$ROOT/dist/web}"
-GRP="${NNB_GRP:?set NNB_GRP to a DUKE3D.GRP (or to none)}"
+case "${WEB_GAME:-duke}" in
+    duke) dist=web;    data=DUKE3D.GRP ;;
+    sw)   dist=web-sw; data=SW.GRP ;;
+    *)    echo "WEB_GAME: duke or sw"; exit 1 ;;
+esac
+WEB_DIR="${WEB_DIR:-$ROOT/dist/$dist}"
+GRP="${NNB_GRP:?set NNB_GRP to the game data file, $data (or to none)}"
 tag="$1"; shift
 T="$WORK/run-$tag-$(date +%H%M%S)"
 mkdir -p "$T/site" "$T/out"
-cp "$WEB_DIR"/index.html "$WEB_DIR"/nnbuild.js "$WEB_DIR"/nnbuild.wasm "$T/site/" || { echo "web build not found in $WEB_DIR"; exit 1; }
-cp "$WEB_DIR"/nnbuild64.js "$WEB_DIR"/nnbuild64.wasm "$T/site/" 2>/dev/null
-[ "$GRP" != none ] && ln -sf "$GRP" "$T/site/DUKE3D.GRP"
-PORT=$((8400 + RANDOM % 400))
+# The page and the program: a 32-bit build, and a 64-bit one where the folder has it.
+cp "$WEB_DIR"/index.html "$WEB_DIR"/*.js "$WEB_DIR"/*.wasm "$T/site/" || { echo "web build not found in $WEB_DIR"; exit 1; }
+[ "$GRP" != none ] && ln -sf "$GRP" "$T/site/$data"
+PORT=${WEB_PORT:-$((8400 + RANDOM % 400))}
 WEB_HOST="${WEB_HOST:-127.0.0.1}"
 ( cd "$T/site" && exec python3 -I -m http.server "$PORT" --bind "$WEB_HOST" > "$T/server.txt" 2>&1 ) &
 SERVER=$!

@@ -135,6 +135,13 @@ void InitSetup(void)
     OSD_Exec(APPBASENAME "_cvars.cfg");
     OSD_Exec(APPBASENAME "_autoexec.cfg");
 
+    // -cmd <console command> on the command line: after the saved settings,
+    // so that it wins over them.
+    extern char const *SW_StartupCommands[];
+    extern int SW_NumStartupCommands;
+    for (int i = 0; i < SW_NumStartupCommands; i++)
+        OSD_Dispatch(SW_StartupCommands[i]);
+
     system_getcvars();
     FX_InitCvars();
 }

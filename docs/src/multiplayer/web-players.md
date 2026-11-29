@@ -45,6 +45,14 @@ the desktop build takes ([Playing online](playing-online.md#join-from-the-menu))
 **PLAYER SETUP** in the same menu sets your name and colour, as in the desktop
 build.
 
+**Shadow Warrior** in the browser joins with `?join=<address>` only: its own
+menu has no address to type and its **Browse Servers** list does not work in
+the web build. Its matches start when all players are there, so the browser
+player must join before that, and a host started with `-autonet` needs the
+same settings from the page too: `?join=203.0.113.10:23513&args=-autonet
+0,0,0,1,0,0,2,3,0,1`. A host that starts the match from its Network Game menu
+needs nothing more.
+
 The web build can only join; it cannot host a match. A match from the list
 can be joined when its host's game port can be reached directly (see below):
 the list also shows matches that a desktop build would reach by hole

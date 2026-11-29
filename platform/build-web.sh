@@ -6,10 +6,26 @@
 # Needs emcc on PATH, or EMSDK set to the folder of an installed Emscripten SDK
 # (https://emscripten.org/docs/getting_started/downloads.html).
 #
-# The result is in dist/web/: index.html and the program twice, as a 32-bit
-# build (nnbuild.js, nnbuild.wasm) and a 64-bit one (nnbuild64.js,
-# nnbuild64.wasm). Put the five files on any web server. The page asks the player for their DUKE3D.GRP,
-# or uses a DUKE3D.GRP that lies next to it on the server.
+# On the web every game is a program of its own, in a folder of its own with a
+# copy of the same page (platform/web/index.html):
+#
+#   dist/web/      Duke Nukem 3D: index.html and the program twice, as a 32-bit
+#                  build (nnbuild.js, nnbuild.wasm) and a 64-bit one
+#                  (nnbuild64.js, nnbuild64.wasm)
+#   dist/web-sw/   Shadow Warrior: index.html, voidsw.js + voidsw.wasm (32-bit)
+#                  and voidsw64.js + voidsw64.wasm (64-bit)
+#
+# Put a folder's files on any web server. The page asks the player for the
+# game's data file (DUKE3D.GRP, SW.GRP), or uses one that lies next to it on
+# the server.
+#
+# Environment:
+#   WEB_GAMES   the games to build: "duke sw" (the default), or one of them
+#   WEB_64      the games that also get a 64-bit build (default: "duke sw")
+#               "duke" leaves out voidsw64.js and voidsw64.wasm
+#   WEB_JOBS    how many compilers make runs at once (default: one for each processor)
+#   WEB_OBJ     where the object files go (default obj-web; those of the 64-bit
+#               builds go to the same name with "64" added)
 set -eu
 
 if ! command -v emcc >/dev/null 2>&1; then
@@ -23,24 +39,50 @@ if ! command -v emcc >/dev/null 2>&1; then
     fi
 fi
 
-jobs=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
+jobs=${WEB_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)}
+games=${WEB_GAMES:-duke sw}
+wide=${WEB_64:-duke sw}
+obj=${WEB_OBJ:-obj-web}
 
-mkdir -p dist/web
-cp platform/web/index.html dist/web/
+# What each game is called: the page's name for it (the "games" list in
+# platform/web/index.html), what make is asked for, the program that comes
+# out, and the game's folder under dist/.
+describe() {
+    case "$1" in
+        duke) target=nnbuild;   program=nnbuild; folder=web ;;
+        sw)   target=voidsw.js; program=voidsw;  folder=web-sw ;;
+        *)    echo "build-web.sh: no such game: $1 (duke, sw)" >&2; exit 1 ;;
+    esac
+}
 
-# The 32-bit build: for playing alone, in every browser.
-make -j"$jobs" nnbuild PLATFORM=EMSCRIPTEN PRETTY_OUTPUT=0 obj=obj-web "$@"
-cp nnbuild.js nnbuild.wasm dist/web/
+has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
 
-# The 64-bit build: a player can only join a running match on a host of the
+# The 32-bit builds: for playing alone, in every browser. The games share the
+# engine's object files. Each folder gets the page, marked with its game.
+for game in $games; do
+    describe "$game"
+    make -j"$jobs" "$target" PLATFORM=EMSCRIPTEN PRETTY_OUTPUT=0 obj="$obj" "$@"
+    mkdir -p "dist/$folder"
+    sed "s/<html lang=\"en\" data-game=\"duke\">/<html lang=\"en\" data-game=\"$game\">/" platform/web/index.html > "dist/$folder/index.html"
+    cp "$program.js" "$program.wasm" "dist/$folder/"
+done
+
+# The 64-bit builds: a player can only join a running match on a host of the
 # same kind, and nearly every host is a 64-bit program. Both builds come out
 # under the same name, so this one is renamed; the page points its loader at
 # the renamed program file.
-make -j"$jobs" nnbuild PLATFORM=EMSCRIPTEN WEB64=1 PRETTY_OUTPUT=0 obj=obj-web64 "$@"
-cp nnbuild.js dist/web/nnbuild64.js
-cp nnbuild.wasm dist/web/nnbuild64.wasm
+for game in $games; do
+    has "$wide" "$game" || continue
+    describe "$game"
+    make -j"$jobs" "$target" PLATFORM=EMSCRIPTEN WEB64=1 PRETTY_OUTPUT=0 obj="${obj}64" "$@"
+    cp "$program.js" "dist/$folder/${program}64.js"
+    cp "$program.wasm" "dist/$folder/${program}64.wasm"
 
-# Leave the 32-bit build as "nnbuild.js" in the source folder, as before.
-cp dist/web/nnbuild.js dist/web/nnbuild.wasm .
+    # Leave the 32-bit build under the program's name in the source folder, as before.
+    cp "dist/$folder/$program.js" "dist/$folder/$program.wasm" .
+done
 
-ls -l dist/web
+for game in $games; do
+    describe "$game"
+    ls -l "dist/$folder"
+done

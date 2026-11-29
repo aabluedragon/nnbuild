@@ -19363,6 +19363,30 @@ static void SW_FatalEngineError(void)
     exit(1);
 }
 
+#ifdef __EMSCRIPTEN__
+# include <emscripten.h>
+
+extern "C" int nnb_webnet_state(void);   // platform/web/webnet-lib.js: 2 connected, 3 failed or closed
+
+// The web build joins a host named in its page's address (?join=). When the
+// join comes to nothing, the page loads again without that address, which
+// brings the game back at its menu, and says why (nnbRestart in
+// platform/web/index.html). Does not return.
+static void SW_WebBackToMenu(const char *reason)
+{
+    LOG_F(INFO, "%s Returning to the menu.", reason);
+    EM_ASM({ Module['nnbRestart']('menu', UTF8ToString($0)); }, reason);
+
+    // The page is on its way out. Nothing more of the game may run.
+    for (;;)
+        emscripten_sleep(1000);
+}
+#endif
+
+// Console commands from the command line (-cmd), run by InitSetup.
+char const *SW_StartupCommands[16];
+int SW_NumStartupCommands;
+
 void
 InitGame(int32_t argc, char const * const * argv)
 {
@@ -19430,6 +19454,12 @@ InitGame(int32_t argc, char const * const * argv)
             handleevents();
             Net_HostAdvertise();       // keep advertising to the masterserver while waiting for joiners
             Net_ClientPunchAttempt();  // NAT hole-punch toward the server (lobby/manual join)
+#ifdef __EMSCRIPTEN__
+            // The page makes the web build's connection. When it could not, or
+            // lost it, there is nothing to wait for.
+            if (myconnectindex != connecthead && nnb_webnet_state() == 3)
+                SW_WebBackToMenu("Could not connect to the server.");
+#endif
             if (quitevent)
             {
                 QuitFlag = TRUE;
@@ -21211,6 +21241,10 @@ MenuLevel(void)
         totalclocklock = totalclock;
 
         //drawscreen as fast as you can
+#ifdef __EMSCRIPTEN__
+        if (!engineFPSLimit())   // the web build: not yet time for a picture (see RunLevel)
+            continue;
+#endif
         DrawMenuLevelScreen();
 
         if (UsingMenus)
@@ -22181,6 +22215,12 @@ RunLevel(void)
             idle(2);
         }
         else
+#ifdef __EMSCRIPTEN__
+        // The web build draws one picture for each of the browser's animation
+        // frames, up to the frame rate limit (r_maxfps, 240 by default); when
+        // it is not yet time, the limiter gives the browser its turn.
+        if (engineFPSLimit())
+#endif
         drawscreen(Player + screenpeek);
         //MONO_PRINT("After DrawScreen");
 
@@ -22716,6 +22756,12 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
         if (Bstrcasecmp(arg, "latejoin") == 0 || Bstrcasecmp(arg, "lj") == 0)
         {
             // acted on above
+        }
+        else if (Bstrcasecmp(arg, "cmd") == 0)
+        {
+            // -cmd <console command>: run once the settings are read (InitSetup).
+            if (cnt <= argc-2 && SW_NumStartupCommands < (int)ARRAY_SIZE(SW_StartupCommands))
+                SW_StartupCommands[SW_NumStartupCommands++] = argv[++cnt];
         }
         else if (int const nc = NNB_NetArg(&swNetArgSkip, arg, (cnt+1 < argc) ? argv[cnt+1] : nullptr))
         {
