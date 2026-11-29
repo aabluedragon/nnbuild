@@ -151,6 +151,35 @@ void engineBrowserUncapped(void)
     }
 }
 
+// Every picture shown waits, if need be, for an animation frame it is the
+// first in (videoShowFrame). The game's main loops ask the frame limiter
+// first (engineFPSLimit), which already does that. Other loops that draw (a
+// game's logos, films, "press a key" screens) may not; without this, such a
+// loop would draw again and again without the browser ever getting the
+// moment to show a picture or read a key. With no limit (r_maxfps 0) the
+// browser gets its moment every 12 ms, as engineFPSLimit gives it.
+static void sdlayer_webPaceFrame(void)
+{
+    if (r_maxfps == 0)
+    {
+        engineBrowserUncapped();
+        return;
+    }
+
+    static int lastShown = -1;
+    int now = sdlayer_webAnimationFrames();
+    if (now < 0)
+        return;   // a page that does not count them: no pacing
+
+    if (now == lastShown)
+    {
+        sdlayer_webWaitAnimationFrame();
+        sdlayer_lastBrowserTurn = emscripten_get_now();
+        now = sdlayer_webAnimationFrames();
+    }
+    lastShown = now;
+}
+
 bool engineBrowserFrameDue(int maxFPS)
 {
     static int    lastDrawn = -1;
@@ -2493,6 +2522,10 @@ void videoShowFrame(int32_t w)
 
     if (offscreenrendering) return;
 
+#ifdef __EMSCRIPTEN__
+    sdlayer_webPaceFrame();
+#endif
+
     if (lockcount)
     {
         LOG_F(WARNING, "Frame was still locked at a depth of %d when videoShowFrame() was called!", lockcount);
@@ -2533,10 +2566,6 @@ void videoShowFrame(int32_t w)
     }
 #else
     SDL_Flip(sdl_surface);
-#endif
-#ifdef __EMSCRIPTEN__
-    // SDL has just given the browser its turn to put the frame on the page.
-    sdlayer_lastBrowserTurn = emscripten_get_now();
 #endif
     MicroProfileFlip();
 }
