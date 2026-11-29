@@ -283,6 +283,9 @@ These two games do not use `-net`.
 | Option | Argument | What it does |
 | --- | --- | --- |
 | `-server` | players | Starts a server for that many players (1 to 8). |
+| `--startnow`, `-sn` | | Server: start the match at once, alone. Players join while it runs. Includes `--latejoin`. |
+| `--latejoin`, `-lj` | | Server: wait for one other player only; more players join while the match runs. |
+| `--headless`, `--dedicated` | | Server: no window, no drawing, no sound. |
 | `-client` | host | Connects to a server. |
 | `-port` | number | The server's port. The default is 23513. |
 | `-clientport` | number | The local port a client uses. |

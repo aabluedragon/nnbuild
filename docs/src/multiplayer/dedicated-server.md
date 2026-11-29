@@ -301,9 +301,15 @@ entry may stay on the list until it expires, 30 seconds after the last update.
   window that waits in the pre-game lobby. It starts the match by itself once
   enough players are connected. `--nplayers <n>` sets that number (2 if you do
   not say), and `--wait` turns the automatic start off.
-- **Shadow Warrior and Blood.** Both accept `--headless` and `--dedicated` and
-  then open no window. The code does not show more than that for a dedicated
-  server in these two games.
+- **Blood.** `--headless` or `--dedicated` opens no window, draws nothing and
+  plays no sound. Together with `-server <players> --startnow` it is a server
+  that starts a match alone and takes players at any time. It has no console.
+  Its own player is in the match; give it `-mp_spectating -pname spectator`
+  and it is dead from the start. See
+  [Blood](../games/blood.md#joining-a-running-match).
+- **Shadow Warrior.** It accepts `--headless` and `--dedicated` and then opens
+  no window. The code does not show more than that for a dedicated server in
+  this game.
 
 The admin commands in [Administering a server](server-admin.md) belong to the
 Duke Nukem 3D family.

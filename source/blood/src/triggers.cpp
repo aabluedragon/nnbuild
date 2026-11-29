@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "levels.h"
 #include "loadsave.h"
 #include "player.h"
+#include "network.h"
 #include "seq.h"
 #include "qav.h"
 #include "sfx.h"
@@ -243,7 +244,7 @@ void LifeLeechOperate(spritetype *pSprite, XSPRITE *pXSprite, const EVENT &event
     case kCmdSpritePush:
     {
         int nPlayer = pXSprite->data4;
-        if (nPlayer >= 0 && nPlayer < gNetPlayers)
+        if (nPlayer >= 0 && nPlayer < kMaxPlayers && netPlayerInGame(nPlayer)) // NNBuild: was "< gNetPlayers", which is wrong once a player with a lower number has left
         {
             PLAYER *pPlayer = &gPlayer[nPlayer];
             if (pPlayer->pXSprite->health > 0)

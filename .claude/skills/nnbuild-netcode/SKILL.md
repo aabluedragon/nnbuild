@@ -106,6 +106,14 @@ per-game compatibility boundary.
   `/mnt/storage/claude-tmp/nnb/plat/early_ready.sh`-style timing, not only
   with two fast local copies.
 
+- **Blood (enet, `source/blood/src/network.cpp`, NETCODE.md §11)**: at a join
+  every machine saves and loads the state, not only the joiner, because a
+  Blood load re-initialises AI states and thrown things. The game's RNG seed
+  (`wrandomseed`) is not in a saved game and travels in `PKT_JOINSTATE` with
+  the other unsaved state. A lost player leaves through an input the host
+  makes for it, never by a host-only removal. Test with
+  `tests/blood/latejoin.sh` and compare `syncdump.txt` files.
+
 ## Build
 
 ```

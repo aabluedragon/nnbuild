@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "mmulti.h"
 #include "compat.h"
 #include "renderlayer.h"
+#include "crc32.h"
 #include "vfs.h"
 #include "fx_man.h"
 #include "common.h"
@@ -712,6 +713,11 @@ int16_t startang, startsectnum;
 
 int gDoQuickSave = 0;
 
+// NNBuild: how many levels have been started. A player who joins a running
+// match takes the host's number. BLOOD_SYNCDUMP writes it, so that the lines
+// of a level that is played a second time are not taken for the first.
+int gLevelStartCount = 0;
+
 void StartLevel(GAMEOPTIONS *pOpt)
 {
     const char bTriggerAutosave = gAutosave && !gDemo.bRecording && !gDemo.bPlaying && (pOpt->nGameType == kGameTypeSinglePlayer) && (pOpt->uGameFlags&kGameFlagContinuing); // if demo isn't active and not in multiplayer session and we switched to new level
@@ -1042,6 +1048,9 @@ void StartLevel(GAMEOPTIONS *pOpt)
     gGameStarted = 1;
     ready2send = 1;
     gAutosaveInCurLevel = false;
+    gLevelStartCount++;
+    if (pOpt->nGameType != kGameTypeSinglePlayer || numplayers > 1)
+        LOG_F(INFO, "Blood net: level %s started (episode %d level %d, game type %d, %d player(s))", pOpt->zLevelName, pOpt->nEpisode+1, pOpt->nLevel+1, pOpt->nGameType, numplayers);
     if (bTriggerAutosave && !pOpt->bPermaDeath)
         AutosaveGame(true); // create autosave at start of the new level
 }
@@ -1319,6 +1328,112 @@ void LocalKeys(void)
 
 bool gRestartGame = false;
 
+// NNBuild: a host without a window (--headless) draws nothing, but the main
+// loop does its work once per frame and would run round at full speed, which
+// takes a whole processor core. Such a host sleeps a little in every round and
+// counts every round as a frame.
+static bool headlessFrame(void)
+{
+    idle(2);
+    return true;
+}
+
+// NNBuild: two aids for testing the network game, both off unless asked for in
+// the environment. Blood's own check (netCheckSync) compares the players and the
+// random numbers only.
+//   BLOOD_SYNCDUMP=1       after every tick write checksums of the whole state to
+//                          syncdump.txt: the files of two machines in one match
+//                          must have equal lines for equal level times.
+//   BLOOD_DESYNC_AT=<n>    at level time n spoil the random numbers on this
+//                          machine, to see that a loss of sync is noticed.
+//   BLOOD_ENDLEVEL_AT=<n>  end the level at level time n, as its exit does. Give
+//                          it to every machine of a match.
+static void netTestHooks(void)
+{
+    static int nDump = -1, nDesyncAt = -1, nEndLevelAt = -1;
+    static FILE *pDump = NULL;
+    if (nDump < 0)
+    {
+        const char *pzDump = getenv("BLOOD_SYNCDUMP"), *pzDesync = getenv("BLOOD_DESYNC_AT"), *pzEndLevel = getenv("BLOOD_ENDLEVEL_AT");
+        nDump = pzDump && atoi(pzDump) > 0;
+        nDesyncAt = pzDesync ? atoi(pzDesync) : 0;
+        nEndLevelAt = pzEndLevel ? atoi(pzEndLevel) : 0;
+    }
+    if (nEndLevelAt > 0 && gLevelTime == nEndLevelAt && !(gGameOptions.uGameFlags&kGameFlagContinuing))
+    {
+        LOG_F(WARNING, "BLOOD_ENDLEVEL_AT: ending the level at level time %d", gLevelTime);
+        levelEndLevel(kLevelExitNormal);
+    }
+    if (nDesyncAt > 0 && gLevelTime == nDesyncAt)
+    {
+        LOG_F(WARNING, "BLOOD_DESYNC_AT: spoiling the random numbers at level time %d", gLevelTime);
+        wrandomseed ^= 0x55555555;
+    }
+    if (!nDump)
+        return;
+    if (!pDump && !(pDump = fopen("syncdump.txt", "w")))
+    {
+        nDump = 0;
+        return;
+    }
+    // What the picture is made with, and not the game, is left out: the shades
+    // and palettes that the sector lights set while drawing.
+    unsigned int nSprites = 0, nXSprites = 0, nVel = 0, nSectors = 0, nXSectors = 0, nWalls = 0, nXWalls = 0, nPlayers = 0;
+    int nSpriteCount = 0;
+    for (int i = 0; i < kMaxSprites; i++)
+    {
+        if (sprite[i].statnum >= kMaxStatus)
+            continue;
+        nSpriteCount++;
+        uspritetype spr; // a copy that is not tracked: a write to a tracked one outside the map's arrays marks memory at random
+        memcpy(&spr, &sprite[i], sizeof(spr));
+        spr.shade = 0;
+        nSprites = Bcrc32(&spr, sizeof(spr), nSprites);
+        int const vel[3] = { xvel[i], yvel[i], zvel[i] };
+        nVel = Bcrc32(vel, sizeof(vel), nVel);
+        if (spr.extra > 0 && spr.extra < kMaxXSprites)
+        {
+            XSPRITE xspr = xsprite[spr.extra];
+            xspr.aiState = NULL; // an address in this program
+            nXSprites = Bcrc32(&xspr, sizeof(xspr), nXSprites);
+        }
+    }
+    for (int i = 0; i < numsectors; i++)
+    {
+        usectortype sec;
+        memcpy(&sec, &sector[i], sizeof(sec));
+        sec.ceilingshade = sec.floorshade = 0;
+        sec.ceilingpal = sec.floorpal = 0;
+        sec.visibility = 0;
+        nSectors = Bcrc32(&sec, sizeof(sec), nSectors);
+        if (sec.extra > 0 && sec.extra < kMaxXSectors)
+        {
+            XSECTOR xsec = xsector[sec.extra];
+            xsec.shade = 0; // the sector lights keep these three while drawing (DoSectorLighting)
+            xsec.floorpal = xsec.ceilpal = 0;
+            nXSectors = Bcrc32(&xsec, sizeof(xsec), nXSectors);
+        }
+    }
+    for (int i = 0; i < numwalls; i++)
+    {
+        uwalltype wal;
+        memcpy(&wal, &wall[i], sizeof(wal));
+        wal.shade = 0;
+        wal.pal = 0;
+        nWalls = Bcrc32(&wal, sizeof(wal), nWalls);
+        if (wal.extra > 0 && wal.extra < kMaxXWalls)
+            nXWalls = Bcrc32(&xwall[wal.extra], sizeof(XWALL), nXWalls);
+    }
+    for (int i = connecthead; i >= 0; i = connectpoint2[i]) // after the three addresses the structure starts with
+        nPlayers = Bcrc32((char *)&gPlayer[i] + offsetof(PLAYER, input), sizeof(PLAYER) - offsetof(PLAYER, input), nPlayers) + i;
+    fprintf(pDump, "L=%d level=%d.%d#%d rng=%08x players=%d ply=%08x sprites=%d spr=%08x xspr=%08x vel=%08x sec=%08x xsec=%08x wall=%08x xwall=%08x",
+            gLevelTime, gGameOptions.nEpisode+1, gGameOptions.nLevel+1, gLevelStartCount, (unsigned int)wrandomseed, numplayers, nPlayers, nSpriteCount, nSprites, nXSprites, nVel, nSectors, nXSectors, nWalls, nXWalls);
+    for (int i = connecthead; i >= 0; i = connectpoint2[i]) // where each player is, its health and its frags, for a test to see them play
+        fprintf(pDump, " p%d=%d,%d,%d,%d", i, (int)gPlayer[i].pSprite->x, (int)gPlayer[i].pSprite->y, (int)(gPlayer[i].pXSprite->health>>4), gPlayer[i].fragCount);
+    fputc('\n', pDump);
+    fflush(pDump);
+}
+
 void ProcessFrame(void)
 {
     char buffer[128];
@@ -1448,6 +1563,7 @@ void ProcessFrame(void)
     gLevelTime++;
     gFrame++;
     gFrameClock += kTicsPerFrame;
+    netTestHooks();
     if ((gGameOptions.uGameFlags&kGameFlagContinuing) && !gStartNewGame)
     {
         ready2send = 0;
@@ -1493,6 +1609,10 @@ SWITCH switches[] = {
     { "lobbylist", 81, 1 },  // NNBuild: query a masterserver's server list
     { "joinlobby", 82, 1 },  // NNBuild: query masterserver + join first server
     { "netfile", 83, 1 },    // NNBuild: host offers this file to joiners
+    { "startnow", 91, 0 },   // NNBuild: host starts the match alone; players join while it runs
+    { "sn", 91, 0 },
+    { "latejoin", 92, 0 },   // NNBuild: host lets players join while the match runs
+    { "lj", 92, 0 },
     { "headless", 84, 0 },   // NNBuild: windowless server (engine sets g_forceHeadless)
     { "dedicated", 84, 0 },
     { "console", 84, 0 },
@@ -1608,6 +1728,8 @@ void PrintHelp(void)
         "-validate\t\tRun DOS 1.21 compatibility unit test\n"
         "-rff\t\tSpecify an RFF file for Blood game resources\n"
         "-server [players]\tStart a multiplayer server\n"
+        "-startnow\tServer: start the match alone; players join while it runs\n"
+        "-latejoin\tServer: start with one other player; more join while the match runs\n"
 #ifdef STARTUP_SETUP_WINDOW
         "-setup/nosetup\tEnable or disable startup window\n"
 #endif
@@ -1737,6 +1859,15 @@ void ParseOptions(void)
             break;
         case 84:  // NNBuild: -headless/-dedicated/-console; engine already set
             break;  // g_forceHeadless from its early argv scan, so just accept it here
+        case 91:  // NNBuild: --startnow: do not wait for players; they join the running match
+            gNetStartNow = true;
+            gNetLateJoin = true;
+            bQuickNetStart = 1; // as -auto: no waiting in the menu either
+            bQuickStart = 1;
+            break;
+        case 92:  // NNBuild: --latejoin: players may join the running match
+            gNetLateJoin = true;
+            break;
 
         case 21:
             if (OptArgc < 1)
@@ -2282,7 +2413,7 @@ int Blood_app_main(int argc, char const * const * argv)
     if (pUserTiles)
     {
         strcpy(buffer,pUserTiles);
-        strcat(buffer,"%03i.ART");
+        strcat(buffer,"000.ART"); // NNBuild: the engine puts the file number over these digits; it does not expand "%03i" (see tile.cpp)
         if (!tileInit(0,buffer))
             ThrowError("User specified ART files not found");
     }
@@ -2390,6 +2521,8 @@ int Blood_app_main(int argc, char const * const * argv)
     viewResizeView(gViewSize);
     vsync = videoSetVsync(vsync);
     LOG_F(INFO, "Initializing sound system");
+    if (g_forceHeadless) // NNBuild: nobody listens to a host without a window
+        SoundToggle = MusicToggle = 0;
     sndInit();
     sfxInit();
     gChoke.Init(518, playerHandChoke);
@@ -2414,13 +2547,20 @@ int Blood_app_main(int argc, char const * const * argv)
         credLogosDos();
     scrSetDac();
 RESTART:
+    if (gNetStartNow && gNetMode == NETWORK_SERVER) // NNBuild: this host starts its matches by itself, also the next one after an episode has ended
+        bQuickNetStart = 1;
     netResetState();
     gViewIndex = myconnectindex;
     gMe = gView = &gPlayer[myconnectindex];
     netBroadcastPlayerInfo(myconnectindex);
-    if (numplayers >= 2)   // NNBuild: only announce the wait when it's an actual network game
-        LOG_F(INFO, "Waiting for network players!");
-    netWaitForEveryone(0);
+    if (gNetJoining)   // NNBuild: the host's match is running: take its state instead of waiting for a start
+        netLateJoinClient();
+    else
+    {
+        if (numplayers >= 2)   // NNBuild: only announce the wait when it's an actual network game
+            LOG_F(INFO, "Waiting for network players!");
+        netWaitForEveryone(0);
+    }
     if (gRestartGame)
     {
         // Network error
@@ -2507,13 +2647,13 @@ RESTART:
                     g_gameUpdateAvgTime = g_gameUpdateTime;
                 g_gameUpdateAvgTime = ((GAMEUPDATEAVGTIMENUMSAMPLES-1.f)*g_gameUpdateAvgTime+g_gameUpdateTime)/((float) GAMEUPDATEAVGTIMENUMSAMPLES);
             }
-            bDraw = engineFPSLimit() != 0;
+            bDraw = g_forceHeadless ? headlessFrame() : engineFPSLimit() != 0;
             if (gQuitRequest && gQuitGame)
                 videoClearScreen(0);
             else
             {
                 netCheckSync();
-                if (bDraw)
+                if (bDraw && !g_forceHeadless)
                 {
                     viewDrawScreen();
                     g_gameUpdateAndDrawTime = timerGetFractionalTicks() - gameUpdateStartTime;
@@ -2522,8 +2662,8 @@ RESTART:
         }
         else
         {
-            bDraw = engineFPSLimit() != 0;
-            if (bDraw)
+            bDraw = g_forceHeadless ? headlessFrame() : engineFPSLimit() != 0;
+            if (bDraw && !g_forceHeadless)
             {
                 videoClearScreen(gMenuColor);
                 if (gGameMenuMgr.m_bActive && (nGammaMenu < 40))
@@ -2630,7 +2770,8 @@ RESTART:
                 break;
             }
             frameJustDrawn = true;
-            videoNextPage();
+            if (!g_forceHeadless)
+                videoNextPage();
         }
         //scrNextPage();
         if (TestBitString(gotpic, 2342))
@@ -2645,6 +2786,7 @@ RESTART:
         //}
         if (gStartNewGame)
             StartLevel(&gGameOptions);
+        netLateJoinUpdate(); // NNBuild: a player comes into the running match
     }
     ready2send = 0;
     if (gDemo.bRecording)

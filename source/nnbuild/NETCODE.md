@@ -564,6 +564,7 @@ test WebRTC in a browser without it.
 | `source/nnbuild/src/premap.cpp` | `P_SpawnLateJoiner`, `P_RandomSpawnPoint` |
 | `source/nnbuild/src/osdcmds.cpp` | console commands (`map`, admin) |
 | `source/exhumed/src/nnbnet.cpp` | the whole Powerslave/Exhumed netcode (see §10) |
+| `source/blood/src/network.cpp` | Blood's netcode on enet, with joining a running match (see §11) |
 | `source/glue/netshared.h`, `source/glue/netargs.h` | masterserver client, file transfer and the shared `--flag` set, used by every game |
 
 ---
@@ -670,3 +671,73 @@ cannot diverge; `PlayerList[p].q16horiz` and `Ra[p].nTarget` are both assigned
 straight from the synced input.
 
 Test recipe and the full option list: `source/exhumed/EXHUMED_UNIFY.md`.
+
+---
+
+## 11. Blood (`source/blood/src/network.cpp`)
+
+Blood keeps NBlood's netcode: enet (the single-header fork in
+`source/build/include/enet.h`), a host and clients, **not** mmulti. Players
+are a linked list (`connecthead`, `connectpoint2[]`), at most 8. In the
+default packet mode (master/slave, `PACKETMODE_1`) a client sends its input
+to the host (packet type 1) and the host sends every player's input for a
+tick in one packet (type 0); a client can only run a tick the host has sent.
+`netWaitForEveryone()` is the barrier: each machine counts its own rounds in
+`gPlayerReady[]` and waits until everyone has counted as far.
+
+**Joining a running match** (`--startnow`, `--latejoin`; the long comment
+above `netLateJoinUpdate()` has the steps):
+
+| Piece | Where |
+|---|---|
+| New connection while the match runs: slot, `BLOOD_SERVICE_LATEJOIN` | `netServerAcceptLate` |
+| The joiner asks for the state when it has loaded the game | `netLateJoinClient`, packet `kNetPktJoinReady` |
+| Stop at one tick on every machine | `netLateJoinHost` / `netLateJoinPeer`, `netJoinDrain`, packet `kNetPktJoinFreeze` |
+| Add and spawn the player, the same code everywhere | `netJoinAddPlayer`, `playerLateJoin` (player.cpp), packet `kNetPktJoinGo` |
+| Save to memory and load again, on **every** machine | `netJoinReload`, `LoadSave::SaveNetSnapshot` / `LoadNetSnapshot` |
+| State to the joiner, one enet packet | `PKT_JOINSTATE` + `playerNetState*` + the saved game, packet `kNetPktJoinState` |
+| A lost player leaves at one tick everywhere | `netInputForLostPlayers`, `s_playerGone[]`, packet 249 |
+
+Things to know before changing it:
+
+1. **Everybody loads, not only the joiner.** Loading a Blood saved game is not
+   the inverse of saving: `actInit(true)` and `aiInit()` start the monsters'
+   AI states again (`XSPRITE.aiState` is a pointer and is not restored),
+   reset the seqs of dudes and zero the speed of things. A joiner can only
+   load. So at the join tick every machine saves and loads; all then hold the
+   same state. Loading also sets `gFrame`, the input FIFOs and the checksum
+   FIFOs to 0 everywhere, which is the new input numbering.
+2. **What a saved game does not hold** goes to the joiner next to it
+   (`PKT_JOINSTATE`): `wrandomseed` (the game's RNG is `wrand()`; the saved
+   game stores the unused `randomseed`), `randSeed`, `gChokeCounter[]`,
+   `gProfileNet[]`, the randomizer seeds (db.cpp), and the round/lives/kill
+   state of player.cpp (`gPlayerNetState[]`). The base-point table is saved
+   whole in this mode. When a rule is read from a global that only the level
+   start sets, add it there.
+3. **Players have no AI state.** `XSPRITE::CalcChecksum()` adds the address of
+   `aiState`. A load gives player sprites one (`aiInit`), and with ASLR the
+   address differs per process: machines in sync reported `OUT OF SYNC`. With
+   two players the two addresses mostly cancel in the XOR, with three they do
+   not. `PlayerLoadSave::Load` clears it in snapshot mode.
+4. **Do not write tracked structs outside the map arrays.** `spritetype`,
+   `sectortype` and `walltype` are tracked: a write to a local copy marks
+   memory by its address. Copy into `uspritetype`/`usectortype`/`uwalltype`.
+5. **A lost player.** This enet reports a silent peer as
+   `ENET_EVENT_TYPE_DISCONNECT_TIMEOUT`, not `..._DISCONNECT`, and its time is
+   `timeoutMaximum` alone (`netPeerSetTimeout`: 5 s). The host must not take
+   the player out by itself: it makes one input with the quit flag for it
+   (`ProcessFrame` then removes it at that tick on every machine) and tells
+   the others not to wait for it in barriers. The input has to be made before
+   `netGetInput`'s "200 ticks ahead" test, or the host never gets as far.
+6. **`netUpdate()` runs inside `netSendPacket()`**, whose caller is often
+   still using the shared `packet` buffer. Anything sent from an event handler
+   needs its own buffer.
+7. **Player numbers are not 0..n-1** once somebody has left. Use
+   `netPlayerInGame()` or walk the list; `i < gNetPlayers` is wrong.
+8. **Only the host really compared checksums.** A client stores the host's
+   sums for every other player. It now compares its own with the host's, and
+   both write `Game out of sync` to the log.
+
+Test: `tests/blood/latejoin.sh` (README there). `BLOOD_SYNCDUMP=1` writes
+checksums of the whole state per tick to `syncdump.txt`;
+`tests/blood/syncdiff.py` compares two machines.
