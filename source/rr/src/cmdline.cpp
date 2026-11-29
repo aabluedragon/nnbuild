@@ -625,6 +625,7 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                     { "con",'x',1 }, { "path",'j',1 }, { "coop",'c',1 }, { "players",'q',1 },
                     { "respawn",'t',1 }, { "weapons",'u',1 }, { "ai",'a',0 }, { "record",'r',0 },
                     { "coords",'w',0 }, { "monsters",'e',1 }, { "mnst",'e',1 },
+                    { "enemies",'e',1 },  // what the game selector passes for --monsters
                 };
                 char name[24]; const char *inlineVal = Bstrchr(c+1, '=');
                 if (inlineVal) { int n = min((int)(inlineVal-(c+1)), 23); Bmemcpy(name, c+1, n); name[n] = 0; inlineVal++; }
@@ -675,7 +676,7 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                     else
                     {
                         ud.m_monsters_off = 0;
-                        ud.m_player_skill = ud.player_skill = clamp(n-1, 0, g_skillCnt);
+                        ud.m_player_skill = ud.player_skill = clamp(n, 1, g_skillCnt);
                         if (ud.m_player_skill == 4)
                             ud.m_respawn_monsters = ud.respawn_monsters = 1;
                         g_enemiesFromCommandLine = 1;
