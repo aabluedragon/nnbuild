@@ -29,6 +29,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #include "keys.h"
 #include "game.h"
+#include "grpscan.h"
 #include "config.h"
 #include "tags.h"
 #include "names2.h"
@@ -1619,6 +1620,82 @@ void Net_SetAdvertise(const char *addr) { NNB_SetAdvertise(addr); }
 
 // Called each net tic from getpackets(): service NAT-punch requests and pulse
 // this server's presence (host only). Mirrors Duke's Net_HostAdvertise().
+
+// The level table's titles are already in normal capitals; the skill names
+// start with '^', the menu's mark for the letter of a shortcut.
+static const char *Net_ListName(const char *name, char *out, size_t size)
+{
+    size_t n = 0;
+    for (; name && *name && n + 1 < size; name++)
+        if (*name != '^')
+            out[n++] = *name;
+    out[n] = 0;
+    return out;
+}
+
+// What this match says about itself in the lobby's list, besides its name,
+// map and player counts (the keys are listed in masterserver.h; Duke's
+// Net_SetLobbyInfo sets the same). Set before every report: what changed
+// goes out with the next one.
+static void Net_SetLobbyInfo(void)
+{
+    extern short Level, Skill;
+    extern char UserMapName[80];
+    char text[64];
+
+    // The game data. The group file found by name can be another one than the
+    // game loaded (-gamegrp), so its name is used only when it is of the same
+    // kind, shareware or full.
+    char const *edition = SW_SHAREWARE ? "Shadow Warrior Shareware" : "Shadow Warrior";
+    if (g_selectedGrp && g_selectedGrp->type && g_selectedGrp->type->name
+        && !(g_selectedGrp->type->gameflags & GAMEFLAG_SHAREWARE) == !SW_SHAREWARE)
+        edition = g_selectedGrp->type->name;
+    NNB_SetInfo("edition", edition);
+
+    // The map: one of the game's own levels, with its title, or a map file.
+    bool const userMap = UserMapName[0] != 0;
+    NNB_SetInfo("maptype", userMap ? "user" : "level");
+    char const *title = NULL;
+    if (!userMap && Level >= 0 && Level < MAX_LEVELS_CROSSPLAY + 2)
+        title = LevelInfo[Level].Description;
+    if (title && title[0] == ' ')
+        title = NULL;   // the title screen's level has no title
+    NNB_SetInfo("maptitle", title ? Net_ListName(title, text, sizeof(text)) : "");
+
+    // The kind of match.
+    char const *mode = "";
+    switch (gNet.MultiGameType)
+    {
+    case MULTI_GAME_COMMBAT:
+    case MULTI_GAME_COMMBAT_NO_RESPAWN:
+        if (gNet.TeamPlay)
+            mode = gNet.NoRespawn ? "Team Deathmatch, no respawn" : "Team Deathmatch";
+        else
+            mode = gNet.NoRespawn ? "Deathmatch, no respawn" : "Deathmatch";
+        break;
+    case MULTI_GAME_COOPERATIVE: mode = "Cooperative"; break;
+    case MULTI_GAME_AI_BOTS:     mode = "Bots"; break;
+    }
+    NNB_SetInfo("mode", mode);
+
+    // Monsters, and how hard they are. Skill is -1 without monsters, else 0 to
+    // 3; the list counts from 1.
+    bool const monsters = Skill >= 0 && Skill < (int)ARRAY_SIZE(SkillNames);
+    NNB_SetInfo("monsters", monsters ? "1" : "0");
+    if (monsters)
+    {
+        NNB_SetInfoInt("skill", Skill + 1);
+        NNB_SetInfo("skillname", Net_ListName(SkillNames[Skill], text, sizeof(text)));
+    }
+    else
+    {
+        NNB_SetInfo("skill", "");
+        NNB_SetInfo("skillname", "");
+    }
+
+    NNB_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
+}
+
 void Net_HostAdvertise(void)
 {
     if (!Masterserver_IsAdvertising)  // weak-absent in the standalone SW build
@@ -1645,10 +1722,12 @@ void Net_HostAdvertise(void)
         if (mmulti_slotconnected(i)) present++;
 
     Net_LobbyIdentify();
+    Net_SetLobbyInfo();
     char const *name = Player[connecthead].PlayerName;
-    if (Masterserver_AdvertisePulse)
-        Masterserver_AdvertisePulse(name && name[0] ? name : "NNBuild SW server",
-                                    mmulti_getport(), present, numplayers, map);
+    // (with the facts every game reports alike: the program, its version, and
+    // whether it is a 32- or 64-bit build, which a newcomer must match)
+    NNB_HostAdvertisePulse(1, name && name[0] ? name : "NNBuild SW server",
+                           mmulti_getport(), present, numplayers, map);
 }
 
 // ===== Mid-game file transfer (ported from Duke oldnet.cpp) ==================
