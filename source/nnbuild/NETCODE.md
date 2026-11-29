@@ -746,6 +746,23 @@ test WebRTC in a browser without it.
    sets `oldnet_predictspawn` for the length of the call so that its spark
    shows at once; everything that shot changes outside the copy is left to
    the real shot (`P_PostFireHitscan` returns early).
+6. Shadow Warrior predicts differently (`source/sw/src/predict.cpp`): a copy
+   of the local player (`ppp`) runs only its movement action with
+   `Prediction` set, against the real world, and its sprite, `User` and
+   `randomseed` are put back afterwards. Actions that would change anything
+   else return at once while predicting (death, ladders, boats, tanks,
+   turrets); the view is then drawn from the game's own player
+   (`PredictionCanFollow`). A frame is drawn by two counts: the predicted view
+   by `camsmoothratio` (this computer's input clock, whose ticks are the
+   prediction's), everything the game moves by `smoothratio` from
+   `SimSmoothRatio` (an even clock that follows the game's ticks as they run).
+   Mixing them up makes things jump a tick ahead and back. The weapon in the
+   hand is drawn with a sway of its own from the predicted movement
+   (`PredictWeaponBob`) only where the game has it at rest plus its sway,
+   and between the game's ticks otherwise, with the hand-over between the two
+   faded; the panel sprites themselves are game state and are not touched. All of this is
+   drawing only: nothing in it may be read by a tick (`tests/sw/prediction.sh`
+   measures it; `tests/sw/latejoin.sh` checks the game stays in sync).
 
 ---
 

@@ -25,6 +25,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //-------------------------------------------------------------------------
 #define QUIET
 #include "build.h"
+#include "viewtrace.h"
 #include "pragmas.h"
 #include "cache1d.h"
 
@@ -2401,8 +2402,14 @@ drawscreen(PLAYERp pp)
 
 
     smoothratio = calc_smoothratio (totalclock, ototalclock, 40);
+    // NNBuild: in a network game smoothratio counts from this computer's
+    // clock, whose ticks are the prediction's; what the game moves is drawn
+    // by a count from the game's own ticks instead (SimSmoothRatio).
+    int camsmoothratio = smoothratio;
+    if (CommEnabled && !PedanticMode)
+        smoothratio = SimSmoothRatio();
     if (GamePaused && !ReloadPrompt) // The checks were brought over from domovethings
-        smoothratio = 65536;
+        smoothratio = camsmoothratio = 65536;
 
     if (!ScreenSavePic)
     {
@@ -2414,21 +2421,29 @@ drawscreen(PLAYERp pp)
 
     // TENSW: when rendering with prediction, the only thing that counts should
     // be the predicted player.
-    if (PredictionOn && CommEnabled && pp == Player+myconnectindex)
+    // NNBuild: unless the prediction cannot follow what the player does
+    // (PredictionCanFollow); and the view slides over, rather than jumps,
+    // when a prediction is made again or that changes (PredictSmoothView).
+    if (PredictionCanFollow(pp))
         camerapp = ppp;
     else
         camerapp = pp;
 
-    tx = camerapp->oposx + mulscale16(camerapp->posx - camerapp->oposx, smoothratio);
-    ty = camerapp->oposy + mulscale16(camerapp->posy - camerapp->oposy, smoothratio);
-    tz = camerapp->oposz + mulscale16(camerapp->posz - camerapp->oposz, smoothratio);
+    // the prediction counts by this computer's clock, the game by its own
+    int const viewsmoothratio = (camerapp == ppp) ? camsmoothratio : smoothratio;
+
+    tx = camerapp->oposx + mulscale16(camerapp->posx - camerapp->oposx, viewsmoothratio);
+    ty = camerapp->oposy + mulscale16(camerapp->posy - camerapp->oposy, viewsmoothratio);
+    tz = camerapp->oposz + mulscale16(camerapp->posz - camerapp->oposz, viewsmoothratio);
+    if (pp == Player + myconnectindex)
+        PredictSmoothView(camerapp, camsmoothratio, smoothratio, &tx, &ty, &tz);
     // TODO: It'd be better to check pp->input.q16angvel instead, problem is that
     // it's been repurposed for the q16ang diff while tying input to framerate
     if (PedanticMode || (pp != Player+myconnectindex) ||
         (TEST(pp->Flags, PF_DEAD) && (loc.q16angvel == 0)))
     {
-        tq16ang = camerapp->oq16ang + mulscale16(((camerapp->q16ang + fix16_from_int(1024) - camerapp->oq16ang) & 0x7FFFFFF) - fix16_from_int(1024), smoothratio);
-        tq16horiz = camerapp->oq16horiz + mulscale16(camerapp->q16horiz - camerapp->oq16horiz, smoothratio);
+        tq16ang = camerapp->oq16ang + mulscale16(((camerapp->q16ang + fix16_from_int(1024) - camerapp->oq16ang) & 0x7FFFFFF) - fix16_from_int(1024), viewsmoothratio);
+        tq16horiz = camerapp->oq16horiz + mulscale16(camerapp->q16horiz - camerapp->oq16horiz, viewsmoothratio);
     }
     else if (gs.InterpolateSO && !CommEnabled)
     {
@@ -2502,7 +2517,7 @@ drawscreen(PLAYERp pp)
     {
         tz += bob_amt;
         tz += PedanticMode ? camerapp->bob_z :
-                             camerapp->obob_z + mulscale16(camerapp->bob_z - camerapp->obob_z, smoothratio);
+                             camerapp->obob_z + mulscale16(camerapp->bob_z - camerapp->obob_z, viewsmoothratio);
 
         // recoil only when not in camera
         //tq16horiz = tq16horiz + fix16_from_int(camerapp->recoil_horizoff);
@@ -2525,6 +2540,31 @@ drawscreen(PLAYERp pp)
             tq16ang = camAng;
             tq16horiz = camHoriz;
             tsectnum = camSect;
+        }
+    }
+
+    if (pp == Player + myconnectindex)
+        viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
+                        (BUTTON(gamefunc_Move_Backward) ? VIEWTRACE_BACKWARD : 0) |
+                        (BUTTON(gamefunc_Strafe_Left) ? VIEWTRACE_STRAFELEFT : 0) |
+                        (BUTTON(gamefunc_Strafe_Right) ? VIEWTRACE_STRAFERIGHT : 0) |
+                        (BUTTON(gamefunc_Turn_Left) ? VIEWTRACE_TURNLEFT : 0) |
+                        (BUTTON(gamefunc_Turn_Right) ? VIEWTRACE_TURNRIGHT : 0) |
+                        (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
+                        (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
+                        tx, ty, tz, tq16ang, tq16horiz, movefifoplc, predictmovefifoplc);
+    if (pp == Player + myconnectindex && viewtrace_file())
+    {
+        short pnum;
+        TRAVERSE_CONNECT(pnum)
+        {
+            if (pnum == myconnectindex)
+                continue;
+            PLAYERp op = Player + pnum;
+            viewtrace_other(op->oposx + mulscale16(op->posx - op->oposx, smoothratio),
+                            op->oposy + mulscale16(op->posy - op->oposy, smoothratio),
+                            op->oposz + mulscale16(op->posz - op->oposz, smoothratio));
+            break;
         }
     }
 

@@ -11,11 +11,14 @@
  *   s<seconds>     wait (may be fractional)
  *   key:<Name>     press and release: Enter Escape Up Down Left Right Backspace
  *                  Space F1 to F12 LCtrl RCtrl LShift Backslash Tab Grave (the
- *                  console key), or a letter or digit
+ *                  console key) Comma Period, or a letter or digit
  *   hold:<Name>:<seconds>   the same key held down for a while (to walk, to fire)
  *   down:<Name>    press a key and keep it down (until up:<Name>), for
  *   up:<Name>      example to take a screenshot (key:F12) while it is held
+ *   mouse:<x>:<seconds>   the mouse moved sideways, <x> counts a second
  *   type:<text>    letters, digits and . : [ ] - _ ! (a space: key:Space)
+ * With NNB_KEYLOG=<file> the time of each key press and release and of each
+ * mouse movement is written there (tests/sw/prediction.sh).
  * The script is taken once: a program that starts itself again does not get
  * it a second time.
  */
@@ -24,9 +27,24 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 static char *script;
+static FILE *keylog;
+
+/* NNB_KEYLOG=<file>: each key pressed or let go and each start and end of a
+   mouse movement, with the time (CLOCK_MONOTONIC, milliseconds):
+   "K <ms> down|up <scancode>", "M <ms> start|stop <x a second>". */
+static void logkey(const char *what, const char *how, int code)
+{
+    if (!keylog)
+        return;
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    fprintf(keylog, "%s %.3f %s %d\n", what, ts.tv_sec * 1000.0 + ts.tv_nsec / 1e6, how, code);
+    fflush(keylog);
+}
 
 /* One key, down for `seconds`, then up. */
 static void shift_key(int down)
@@ -55,6 +73,7 @@ static void hold_key(SDL_Scancode sc, SDL_Keycode sym, int shift, const char *te
     ev.key.keysym.scancode = sc;
     ev.key.keysym.sym = sym;
     ev.key.keysym.mod = shift ? KMOD_LSHIFT : KMOD_NONE;
+    logkey("K", "down", sc);
     SDL_PushEvent(&ev);
 
     if (text && SDL_IsTextInputActive()) {
@@ -68,6 +87,7 @@ static void hold_key(SDL_Scancode sc, SDL_Keycode sym, int shift, const char *te
     usleep((useconds_t)(seconds * 1e6));
     ev.type = SDL_KEYUP;
     ev.key.state = SDL_RELEASED;
+    logkey("K", "up", sc);
     SDL_PushEvent(&ev);
     if (shift) {
         usleep(40000);
@@ -93,6 +113,7 @@ static int named_key(const char *name, SDL_Scancode *sc, SDL_Keycode *sym)
         { "RCtrl", SDL_SCANCODE_RCTRL, SDLK_RCTRL }, { "LShift", SDL_SCANCODE_LSHIFT, SDLK_LSHIFT },
         { "Backslash", SDL_SCANCODE_BACKSLASH, SDLK_BACKSLASH }, { "Tab", SDL_SCANCODE_TAB, SDLK_TAB },
         { "Grave", SDL_SCANCODE_GRAVE, SDLK_BACKQUOTE },
+        { "Comma", SDL_SCANCODE_COMMA, SDLK_COMMA }, { "Period", SDL_SCANCODE_PERIOD, SDLK_PERIOD },
     };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if (!strcmp(name, keys[i].name)) { *sc = keys[i].sc; *sym = keys[i].sym; return 1; }
@@ -154,9 +175,34 @@ static void *run(void *unused)
                 ev.key.state = down ? SDL_PRESSED : SDL_RELEASED;
                 ev.key.keysym.scancode = sc;
                 ev.key.keysym.sym = sym;
+                logkey("K", down ? "down" : "up", sc);
                 SDL_PushEvent(&ev);
                 usleep(130000);
             }
+        }
+        else if (!strncmp(step, "mouse:", 6)) {
+            /* mouse:<x>:<seconds>: the mouse moved sideways <x> counts a second
+               (negative: to the left), in small steps every 4 ms. */
+            double const rate = atof(step + 6);
+            const char *colon = strchr(step + 6, ':');
+            double const seconds = colon ? atof(colon + 1) : 1;
+            int const steps = (int)(seconds * 250);
+            double owed = 0;
+            logkey("M", "start", (int)rate);
+            for (int i = 0; i < steps; i++) {
+                owed += rate / 250;
+                int const dx = (int)owed;
+                owed -= dx;
+                if (dx) {
+                    SDL_Event ev;
+                    memset(&ev, 0, sizeof(ev));
+                    ev.type = SDL_MOUSEMOTION;
+                    ev.motion.xrel = dx;
+                    SDL_PushEvent(&ev);
+                }
+                usleep(4000);
+            }
+            logkey("M", "stop", (int)rate);
         }
         else if (!strncmp(step, "hold:", 5)) {
             char name[16] = "";
@@ -180,6 +226,10 @@ __attribute__((constructor)) static void start(void)
         return;
     script = strdup(keys);
     unsetenv("NNB_KEYS");
+    const char *log = getenv("NNB_KEYLOG");
+    if (log && log[0])
+        keylog = fopen(log, "w");
+    unsetenv("NNB_KEYLOG");
     pthread_t thread;
     if (pthread_create(&thread, NULL, run, NULL) == 0)
         pthread_detach(thread);

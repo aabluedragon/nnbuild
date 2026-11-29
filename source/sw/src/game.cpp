@@ -21996,6 +21996,8 @@ void MoveLoop(void)
             break;
 
         domovethings();
+        if (CommEnabled)
+            SimTickRan();
 
         // The level (or the game) ended in this tick.  Run no tick after it:
         // how many more were ready differs from one computer to the next, and
@@ -22251,6 +22253,10 @@ RunLevel(void)
         // frames, up to the frame rate limit (r_maxfps, 240 by default); when
         // it is not yet time, the limiter gives the browser its turn.
         if (engineFPSLimit())
+#else
+        // On a computer the game draws as fast as it can, as it always has,
+        // unless r_maxfps is set to a number of frames a second.
+        if (r_maxfps <= 0 || engineFPSLimit())
 #endif
         drawscreen(Player + screenpeek);
         //MONO_PRINT("After DrawScreen");

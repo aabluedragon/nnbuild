@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // Savage Baggage Masters
 
 #include "duke3d.h"
+#include "viewtrace.h"
 #include "osd.h"
 #include "gamedef.h"
 #include "sounds.h"
@@ -1142,6 +1143,19 @@ void P_DisplayWeapon(int snum)
 
     weaponX -= 58 + pPlayer->weapon_ang;
     weaponYOffset -= (pPlayer->hard_landing<<3);
+
+    if (snum == myconnectindex && viewtrace_file())
+    {
+        // The weapon's place (sway, raising, landing), drawn between its
+        // last two places as rotatesprite does for RS_LERP.
+        static int32_t lastX, lastY, goalX, goalY;
+        int32_t const x = weaponX + 58 - (160 - 90), y = weaponY + 80 - weaponYOffset;
+        if (x != goalX || y != goalY)
+            lastX = goalX, lastY = goalY, goalX = x, goalY = y;
+        int32_t const lx = goalX - mulscale16(65536 - rotatespritesmoothratio, goalX - lastX);
+        int32_t const ly = goalY - mulscale16(65536 - rotatespritesmoothratio, goalY - lastY);
+        viewtrace_weapon(lx, ly, x, y, pPlayer->curr_weapon);
+    }
 
     int currentWeapon = PWEAPON(snum, (pPlayer->last_weapon >= 0) ? pPlayer->last_weapon : pPlayer->curr_weapon, WorksLike);
     g_gun_pos=weaponYOffset;

@@ -225,6 +225,52 @@ with the team's kills under the list; and each player's ping. A
 `--headless` host is left out. **Show Scoreboard** in the controls menu sets
 another key. See [Playing online](../multiplayer/playing-online.md#the-player-list).
 
+### Your own movement in a network game
+
+In a network game every computer runs each tick of the match only when it
+has every player's keys for it, so the game itself always shows your player
+where it was a round trip ago. What you see of yourself is a prediction: your
+computer moves a copy of your player with your own keys at once, and draws
+the view from that copy, between its last two ticks. Turning and looking up
+or down with the mouse or the keys go to the view directly, at every frame.
+
+Measured with `tests/sw/prediction.sh` (a player and a host on one
+computer, 0 to 200 ms round trip, at 240 and 60 frames a second), the view
+starts to move 9 to 21 ms after a movement key is pressed and 1 to 10 ms
+after the mouse moves, whatever the delay (Duke Nukem 3D: 13 to 41 ms and 10
+to 28 ms), and moves at least as evenly as Duke Nukem 3D's.
+
+- When the prediction cannot follow what your player does, the view is
+  drawn from the game's own player instead, which is smooth but a round trip
+  late: dead, on a ladder, and riding or steering a boat, a tank or a turret.
+  Before, the view then moved in steps 25 ms apart.
+- When a prediction turns out wrong (something pushed you that your computer
+  did not know of yet), the view slides over to the right place in about a
+  tenth of a second rather than jumping there. A jump larger than a room (a
+  teleport, a new life) is shown at once.
+- What the game moves (other players, monsters, doors, lifts, and your own
+  player in the cases above) is drawn between its last two ticks. How far
+  between was counted from your computer's clock, but a tick of the game runs
+  when every player's keys for it are there, which is not when your clock
+  ticks: at some delays, and at all of them on an uneven network, everything
+  the game moves jumped a tick ahead and back 40 times a second. It is now
+  counted from when the game's ticks run, on an even clock that follows them.
+  When a tick is late, things wait where they are instead of going back.
+- Your weapon's sway follows the prediction too: while the game has the
+  weapon at rest (not raising, firing or reloading it), it is drawn swaying
+  with your predicted movement, so it starts within a frame or two of your
+  key (it started a round trip late, 140 ms at 120 ms round trip and 240 ms at
+  200 ms). It still comes to rest where its swing crosses the middle, as it
+  always has. What the game does with the weapon (a sword swing, raising,
+  lowering, reloading) is drawn between the game's ticks, as Duke Nukem 3D
+  draws its weapon, instead of in 25 ms steps of up to 30 pixels, and the
+  weapon glides between its sway and those moves instead of jumping. Firing
+  itself still starts a round trip after the key: the game fires, not the
+  prediction.
+
+`r_maxfps` limits the frame rate when it is set to a number of frames a
+second. By default the game draws as fast as it can, as it always has.
+
 ## Script mods
 
 Shadow Warrior loads JavaScript and TypeScript mods the same way Duke Nukem 3D

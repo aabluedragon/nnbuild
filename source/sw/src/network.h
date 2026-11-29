@@ -122,6 +122,12 @@ extern short NumSyncBytes;
 void InitPrediction(PLAYERp pp);
 void DoPrediction(PLAYERp ppp);
 void CorrectPrediction(int actualfifoplc);
+SWBOOL PredictionCanFollow(PLAYERp pp);
+void PredictSmoothView(PLAYERp camerapp, int predratio, int gameratio, int *x, int *y, int *z);
+void SimTickRan(void);
+int SimSmoothRatio(void);
+void PredictWeaponFrame(PLAYERp pp);
+void PredictWeaponBob(struct PANEL_SPRITEstruct *psp, int *x, int *y);
 
 //TENSW: safe packet senders
 void netsendpacket(int ind, uint8_t* buf, int len);

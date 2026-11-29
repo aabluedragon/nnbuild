@@ -26,6 +26,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #undef MAIN
 #include "build.h"
+#include "viewtrace.h"
 #include "common.h"
 
 #include "keys.h"
@@ -7479,6 +7480,10 @@ pDisplaySprites(PLAYERp pp)
     int flags;
     int x1,y1,x2,y2;
     int const crossplayForeignLevel = SW_CrossplayUsingForeignLevelDomain();
+    SWBOOL traced = FALSE;
+
+    if (pp == Player + myconnectindex && !DrawBeforeView)
+        PredictWeaponFrame(pp);
 
     TRAVERSE(&pp->PanelSpriteList, psp, next)
     {
@@ -7488,8 +7493,22 @@ pDisplaySprites(PLAYERp pp)
         flags = 0;
         x = psp->x;
         y = psp->y;
+        // NNBuild: a weapon of the local player sways with the prediction
+        // in a network game, and is drawn between the game's ticks and
+        // glides between the two (predict.cpp); the panel sprite is not
+        // changed
+        if (!DrawBeforeView)    // (drawn before smoothratio is counted)
+            PredictWeaponBob(psp, &x, &y);
         // initilize pal here - jack with it below
         pal = psp->pal;
+
+        // the first weapon sprite that sways: how far it is from its rest
+        if (!traced && pp == Player + myconnectindex && psp->sin_amt > 0 && psp->bob_height_shift > 0 &&
+            !DrawBeforeView && viewtrace_file())
+        {
+            viewtrace_weapon(x - psp->xorig, y - psp->yorig, psp->x - psp->xorig, psp->y - psp->yorig, (int)(((intptr_t)psp >> 4) & 0xffffff));
+            traced = TRUE;
+        }
 
         if (DrawBeforeView)
             if (!TEST(psp->flags, PANF_DRAW_BEFORE_VIEW))
