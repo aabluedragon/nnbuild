@@ -172,7 +172,8 @@ static uint32_t s_seenMs[MAX_SW_PLAYERS_REG];   // when a newcomer was first see
 static uint32_t s_turnMs[MAX_SW_PLAYERS_REG];   // when it last had its turn at being asked
 static int      s_newcomerSlot = -1;            // just taken in; awaited at the barrier
 static int      s_hFailures;        // times the match could not be written down for it
-static uint32_t s_hRetryAt;         // not before this
+static int      s_hRetrying;        // the match could not be written down for it ...
+static uint32_t s_hRetryFrom;       // ... at this time: try again LJ_RETRY later
 static int      s_hColor, s_hAutoRun;
 static char     s_hName[32];
 static uint8_t  s_levelCount;       // counts level starts on the host
@@ -870,7 +871,8 @@ static void HostFinishFreeze(void)
             // the save tables do not know).  It may be possible in a moment.
             s_hState = LJH_PREPARE;
             s_hSince = timerGetTicks();
-            s_hRetryAt = s_hSince + LJ_RETRY;
+            s_hRetrying = 1;
+            s_hRetryFrom = s_hSince;
         }
         else
             HostForgetNewcomer(sent < 0 ? "the match cannot be written down" : "the match did not reach it", LJ_REFUSE_FAILED);
@@ -897,6 +899,21 @@ static void HostFinishFreeze(void)
 }
 
 // Host, every pass of the game loop.
+// Times in this file are milliseconds of a clock that started when the
+// computer did (timerGetTicks), cut to 32 bits.  Only the time between two
+// readings means anything: after 24.8 days of running, a reading is above
+// 2^31 and wrongly negative as a signed number, and after 49.7 days it starts
+// again at 0.  So no reading is ever compared with a fixed value such as 0.
+
+// Is newcomer a's turn at being asked before b's?  The one that never had a
+// turn first, then the one whose turn was longest ago.
+static int TurnBefore(int a, int b)
+{
+    if (!s_turnMs[a] || !s_turnMs[b])
+        return !s_turnMs[a] && s_turnMs[b];
+    return (int32_t)(s_turnMs[a] - s_turnMs[b]) < 0;
+}
+
 static void HostJoinMachine(void)
 {
     uint32_t const now = timerGetTicks();
@@ -927,7 +944,7 @@ static void HostJoinMachine(void)
                 continue;
             }
 
-            if (pick < 0 || (int32_t)(s_turnMs[i] - s_turnMs[pick]) < 0)
+            if (pick < 0 || TurnBefore(i, pick))
                 pick = i;
         }
         if (pick < 0)
@@ -941,7 +958,7 @@ static void HostJoinMachine(void)
         s_hReadyLevel = s_hSentLevel = -1;
         s_hAbort = 0;
         s_hFailures = 0;
-        s_hRetryAt = 0;
+        s_hRetrying = 0;
         s_dead[pick] = 0;
         s_turnMs[pick] = now | 1;
         mmulti_setextraslot(pick);     // not in the list: have mmulti serve it all the same
@@ -1000,11 +1017,12 @@ static void HostJoinMachine(void)
     case LJH_PREPARE:
         if (s_hSentLevel != s_levelCount)
             HostSendLevel();            // the level has changed since it was told
-        else if (s_hReadyLevel == s_levelCount && ready2send && !ExitLevel && (int32_t)(now - s_hRetryAt) >= 0)
+        else if (s_hReadyLevel == s_levelCount && ready2send && !ExitLevel
+                 && (!s_hRetrying || now - s_hRetryFrom >= LJ_RETRY))
             HostBeginFreeze();
         else if (now - s_hSince > LJ_PREPARE_TIMEOUT)
             HostForgetNewcomer("it did not get the level loaded", LJ_REFUSE_FAILED);
-        else if ((int32_t)(now - s_hHeardMs) > LJ_PREPARE_SILENT)
+        else if (now - s_hHeardMs > LJ_PREPARE_SILENT)
             HostForgetNewcomer("it has stopped answering", 0);
         else if (now - s_hLastSend > LJ_KEEPALIVE)
         {
