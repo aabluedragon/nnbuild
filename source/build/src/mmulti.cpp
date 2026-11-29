@@ -1173,6 +1173,21 @@ void mmulti_setextraslot(int slot)
 // never overflows and the 256-wide ack window is never exceeded - otherwise a
 // still-unacked slot gets reused and packets are silently lost. Returns 0 when
 // nothing is in flight.
+// Debug: one line with a slot's reliable-stream counters.
+void mmulti_logslotstate(int slot, const char *why)
+{
+    if ((unsigned)slot >= MAXPLAYERS) return;
+    int have = 0, firsthole = -1;
+    for (int i = icnt0[slot]; i < icnt0[slot] + FIFSIZ; i++)
+        if (ipak[slot][i&(FIFSIZ-1)]) have++;
+        else if (firsthole < 0) firsthole = i;
+    int unacked = 0;
+    for (int i = ocnt0[slot]; i < ocnt1[slot]; i++)
+        if (opak[slot][i&(FIFSIZ-1)]) unacked++;
+    LOG_F(INFO, "mmdbg %s slot %d: icnt0=%d held=%d ocnt0=%d ocnt1=%d unacked=%d bulk=%d pakmemi=%d",
+          why, slot, icnt0[slot], have, ocnt0[slot], ocnt1[slot], unacked, bulksentupto[slot], pakmemi);
+}
+
 int mmulti_getoutputcirclesize(void)
 {
     int maxwin = 0;
@@ -1693,7 +1708,16 @@ int mmulti_getpacket_sized(int *retother, unsigned char *bufptr, int capacity)
                 // never got, permanently deadlocking the reliable stream.
                 if (ic0 > ocnt1[other]) ic0 = ocnt1[other];
                 if (ocnt0[other] < ic0) ocnt0[other] = ic0;
-                for (i=ic0;i<min(ic0+256,ocnt1[other]);i++)
+                // Only messages still waiting for an ack (from ocnt0 on). An
+                // older datagram (delayed or reordered on the way) carries an
+                // older ic0, and its bits below ocnt0 name messages that were
+                // acked long ago. Their ring slots (i & (FIFSIZ-1)) may hold a
+                // newer message by now, i + FIFSIZ, once more than FIFSIZ
+                // messages have been sent since ic0: a late join snapshot of
+                // over 512 pieces. Clearing them marked that newer message as
+                // received: it was never sent again, and the joiner waited for
+                // it until it gave up ("no data from host").
+                for (i=max(ic0,ocnt0[other]);i<min(ic0+256,ocnt1[other]);i++)
                     if (pakbuf[((i-ic0)>>3)+k]&(1<<((i-ic0)&7)))
                         opak[other][i&(FIFSIZ-1)] = 0;
                 k += 32;

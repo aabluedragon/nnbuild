@@ -23,7 +23,7 @@
 #   DUKE_LOSS    drop this percentage of packets each way (needs DUKE_DELAY)
 #   DUKE_JITTER  hold packets up to this many ms longer, at random (reorders them)
 #   DUKE_KEEP    1: a second player stays in the match for every round
-#   DUKE_FILL    spawn this many more things at the start (a bigger snapshot)
+#   DUKE_FILL    put this many more weapons about at the start (a bigger snapshot)
 #   DUKE_KEYS_LIB  sdlkeys.so built from tests/menus/sdlkeys.c (default: built
 #                into the work folder)
 #   WORK         where the run's folder goes (default: $TMPDIR/nnb-duke-rejoin)
@@ -109,10 +109,6 @@ wait_for "$T/host/out.txt" 'E1L1\|Starting\|joinable' 30
 sleep 3
 H="$T/host/out.txt"
 
-# DUKE_FILL=n: n more things lying about from the start (a bigger snapshot).
-for _ in $(seq 1 "${DUKE_FILL:-0}"); do
-    echo "spawn ATOMICHEALTH 0" >&3
-done
 
 WEAPONS=(SHOTGUNSPRITE CHAINGUNSPRITE RPGSPRITE FREEZESPRITE DEVISTATORSPRITE SHRINKERSPRITE HBOMBAMMO TRIPBOMBSPRITE FIRSTGUNSPRITE)
 walk() {  # random keys: walk, turn and fire for about <seconds>
@@ -141,6 +137,14 @@ if [ "${DUKE_KEEP:-0}" = 1 ]; then
     keepslot=$(grep -a -o 'spawning local player [0-9]*' "$T/keep/out.txt" | tail -1 | grep -o '[0-9]*$')
     sleep 2
 fi
+
+# DUKE_FILL=n: n more weapons lying about from the start, put in front of the
+# second player (or the host's own place) as it turns: a bigger snapshot.
+for _ in $(seq 1 "${DUKE_FILL:-0}"); do
+    echo "spawn ${WEAPONS[$((RANDOM % ${#WEAPONS[@]}))]} ${keepslot:-0}" >&3
+    sleep 0.01
+done
+[ "${DUKE_FILL:-0}" -gt 0 ] && sleep 2
 
 joined=0; bad=0
 for r in $(seq 1 "$ROUNDS"); do

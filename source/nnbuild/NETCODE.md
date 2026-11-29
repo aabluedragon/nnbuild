@@ -87,6 +87,18 @@ Notable settings / fixes:
   `ic0` can only be a stale packet from a *previous* connection on this slot
   (same-slot rejoin) and would fast-forward our send cursor past packets the
   peer never got — a permanent reliable-stream deadlock.
+- **Acks only from `ocnt0` on.** A datagram's ack bitmap covers `ic0` to
+  `ic0+255`, and a sender's ring slot is `i & (FIFSIZ-1)`. A delayed or
+  reordered datagram brings an old `ic0`; its bits below `ocnt0` name messages
+  acked long ago, whose slots hold newer messages (`i + 512`) once more than
+  512 have been sent since. Clearing those marked an unsent message as
+  received: it was never sent again and the stream stopped for good. A late
+  join snapshot of over 512 pieces on a line that reorders packets did this
+  (the joiner timed out with "no data from host"). The bitmap is now applied
+  from `max(ic0, ocnt0)` only. Test: `NNB_SNAPCHUNK=300` (both ends) cuts the
+  snapshot into about 800 pieces; `tests/duke/rejoin.sh` with `DUKE_DELAY`,
+  `DUKE_LOSS`, `DUKE_JITTER`. `NNB_MMDEBUG=1` logs each slot's counters once a
+  second (`mmulti_logslotstate`).
 - **Reconnect-notify callback** (`mmulti_setcallbacks(bancheck, joinnotify,
   reconnectnotify)`): a fresh `0xaa` on a slot that is *already a live in-game
   player* means that client restarted. The callback drops the stale slot and
@@ -181,6 +193,16 @@ carries them faithfully, so every machine agrees, but the new player inherits
 them. `P_SpawnLateJoiner` clears what a level start clears: notably the list of
 weapons taken in weapon-stay mode (`weaprecs`), which kept the new player from
 picking up the earlier player's weapons, and once full, any weapon.
+
+**Host commands that change the world** (`spawn`, `monsters`:
+`Net_ScheduleHostEvent`) are sent to every peer with a tick a little ahead and
+fire at that tick everywhere (`Net_RunHostEvents`). Events due at one tick fire
+in the order the host scheduled them; the queue keeps that order. It used to be
+compacted by moving its last entry into a hole, so the order of same-tick events
+depended on what else was queued, and a peer (which still holds events the host
+has fired) applied two spawns in the other order: different sprite numbers, lost
+sync. The host also refuses an event when 128 are waiting, rather than sending
+one it could not queue; a peer queues up to 1024.
 
 ---
 

@@ -61,6 +61,7 @@ void mmulti_uninitmultiplayers(void);
 void mmulti_sendlogon(void);
 void mmulti_sendlogoff(void);
 int mmulti_getoutputcirclesize(void);
+void mmulti_logslotstate(int slot, const char *why);
 void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng);
 int mmulti_getpacket(int *other, unsigned char *bufptr);
 int mmulti_getpacket_sized(int *other, unsigned char *bufptr, int capacity);

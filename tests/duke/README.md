@@ -19,7 +19,19 @@ DUKE_DELAY=40 DUKE_LOSS=5 DUKE_JITTER=30 tests/duke/rejoin.sh 30   # through a l
 
 `NNB_BIN` names the program (default: `nnbuild` in this source tree), `WORK`
 the folder for the runs, `DUKE_PORT` the host's UDP port, `DUKE_OPTS` the game
-options (default `-noffire -wstay -y5 --skill 1`, weapons stay where they lie).
+options (default `-noffire -wstay -y5 --skill 1`, weapons stay where they lie),
+`DUKE_FILL=n` puts n more weapons about before the first round (spawned in
+front of the second player, many at a time).
+
+Two switches of the game help here, given to every process through the
+environment: `NNB_SNAPCHUNK=300` cuts the late-join state into pieces of 300
+bytes (about 800 pieces instead of 240: a transfer of more than 512 messages
+without a huge level), and `NNB_MMDEBUG=1` logs each connection's reliable
+stream counters once a second (`mmdbg` lines).
+
+```sh
+NNB_SNAPCHUNK=300 DUKE_KEEP=1 DUKE_DELAY=40 DUKE_LOSS=8 DUKE_JITTER=30 tests/duke/rejoin.sh 40
+```
 
 ## What `rejoin.sh` does
 
@@ -61,5 +73,20 @@ second player through `DUKE_DELAY=40 DUKE_LOSS=5 DUKE_JITTER=30`, 3 with
 `DUKE_OPTS="--skill 2"`. The dumps of host and joiner were equal at every
 dumped tick. In one of the lossy runs, 2 joins late in the run (snapshots of
 over 520 pieces, the level full of weapons left lying) got no data after the
-first messages and timed out; the other lossy run had snapshots as large and
-no such case.
+first messages and timed out.
+
+That was the transport (NETCODE.md §1, "Acks only from `ocnt0` on"): an ack
+datagram that arrived late cleared the ring slot of a newer message once over
+512 had been sent. With `NNB_SNAPCHUNK=300` (every snapshot 800+ pieces) on
+8 % loss it happened at every join (4 of 4 joiners and the second player
+itself gave up), and `NNB_MMDEBUG` showed the joiner waiting for message 546
+while the host counted everything up to 827 as received. After the fix:
+40 rounds with `NNB_SNAPCHUNK=300` and 40 ms + 8 % loss + 30 ms jitter
+(snapshots of 818 to 1686 pieces), 40 rounds with 5 % loss (240 to 529
+pieces), 30 rounds on a clean line, all with the second player: every join
+went through, 0 timeouts, 0 lines of lost sync.
+
+`DUKE_FILL=4000` (4000 `spawn` commands in a row) once put the second player
+and the host out of step: spawns due at the same tick fired in a different
+order on a peer. With the host event queue kept in order, `DUKE_FILL=3000`
+gave 0 lines of lost sync.

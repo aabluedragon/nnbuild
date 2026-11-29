@@ -48,6 +48,12 @@ Rampage demo, and Shadow Warrior in the browser.
   A player who takes the slot of an earlier one also no longer inherits that
   player's list of weapons taken (in a match where weapons stay), which could
   keep them from picking weapons up.
+- Also fixed for the next release: on a line that loses or reorders packets,
+  joining a running match whose state is sent in over 512 pieces (a level
+  with many things lying about) could stop dead, and the player gave up with
+  "Timed out joining the game in progress (no data from host)". Affects every
+  game on NNBuild's network layer. And many `spawn` commands at once could
+  put a Duke Nukem 3D match out of step.
 
 ## Downloads
 

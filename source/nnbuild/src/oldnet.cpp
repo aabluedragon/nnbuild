@@ -223,7 +223,20 @@ static void Net_DropLaggard(int32_t slot);
 static char *snapshotBuf;
 static uint8_t *snapshotChunkSeen;
 static int32_t snapshotChunksGot, snapshotChunkTotal, snapshotLastLen;
-#define SNAPSHOT_CHUNK_SIZE 1024
+#define SNAPSHOT_CHUNK_MAX 1024
+// Debug: NNB_SNAPCHUNK=<bytes> (both ends) cuts the snapshot into smaller
+// pieces, to test a transfer of many messages without a big game state.
+static int32_t Net_SnapshotChunkSize(void)
+{
+    static int32_t size;
+    if (!size)
+    {
+        char const *e = getenv("NNB_SNAPCHUNK");
+        size = e ? clamp(atoi(e), 64, SNAPSHOT_CHUNK_MAX) : SNAPSHOT_CHUNK_MAX;
+    }
+    return size;
+}
+#define SNAPSHOT_CHUNK_SIZE (Net_SnapshotChunkSize())
 
 static void Net_ClearLateJoinSnapshot(void)
 {
@@ -1671,7 +1684,10 @@ void Net_HandleInput(void)
 // needs to cover the reliable packet reaching the peers, which it does many
 // times over. Small so the command feels responsive.
 #define NET_HOSTEVENT_MARGIN 12
-#define NET_MAX_HOSTEVENTS 32
+// A peer keeps events the host has already fired (it runs behind the host),
+// so its queue must hold more than the host lets itself schedule.
+#define NET_MAX_HOSTEVENTS 1024
+#define NET_HOST_SCHEDULE_LIMIT 128
 
 enum { HOSTEV_MONSTERS, HOSTEV_SPAWN };
 
@@ -1724,27 +1740,40 @@ static void Net_ApplyHostEvent(hostevent_t const &ev)
 // Pumped once per simulated tick from G_DoMoveThings, right after movefifoplc++.
 // Fires any scheduled event whose tick has arrived. Every machine reaches each
 // tick in order, so they all fire at the identical tick.
+//
+// Events due at the same tick fire in the order the host scheduled them: the
+// queue keeps that order (a peer gets them in it, on the ordered stream). The
+// queue used to be compacted by moving its last entry into the hole, so the
+// order of same-tick events depended on what else was queued, which differs
+// between the host and a peer (a peer still holds events the host has fired).
+// Two spawns at one tick then took each other's sprite numbers on different
+// machines, and the match lost sync (seen with many spawn commands at once).
 void Net_RunHostEvents(void)
 {
-    for (int32_t i = 0; i < g_hostEventCount; )
+    int32_t kept = 0;
+    for (int32_t i = 0; i < g_hostEventCount; i++)
     {
         if (movefifoplc >= g_hostEvents[i].tick)
-        {
-            hostevent_t const ev = g_hostEvents[i];
-            g_hostEvents[i] = g_hostEvents[--g_hostEventCount];  // compact
-            Net_ApplyHostEvent(ev);
-        }
+            Net_ApplyHostEvent(g_hostEvents[i]);
         else
-            ++i;
+            g_hostEvents[kept++] = g_hostEvents[i];
     }
+    g_hostEventCount = kept;
 }
 
 // Host side: schedule an event for a future tick, apply it locally at that tick,
 // and broadcast it to every connected peer to apply at the same tick.
-static void Net_ScheduleHostEvent(int32_t kind, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f)
+static int32_t Net_ScheduleHostEvent(int32_t kind, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f)
 {
     if (myconnectindex != connecthead)
-        return;
+        return -1;
+
+    // Never send an event the host itself could not queue.
+    if (g_hostEventCount >= NET_HOST_SCHEDULE_LIMIT)
+    {
+        LOG_F(WARNING, "Too many world changes waiting; this one is not made.");
+        return -1;
+    }
 
     hostevent_t ev;
     ev.tick = g_player[connecthead].movefifoend + NET_HOSTEVENT_MARGIN;
@@ -1767,6 +1796,7 @@ static void Net_ScheduleHostEvent(int32_t kind, int32_t a, int32_t b, int32_t c,
     TRAVERSE_CONNECT(i)
         if (i != myconnectindex)
             mmulti_sendpacket(i, (unsigned char *)packbuf, p);
+    return 0;
 }
 
 void Net_HostMonsters(int32_t on, int32_t skill)
@@ -1778,8 +1808,7 @@ int32_t Net_HostSpawn(int32_t picnum, int32_t x, int32_t y, int32_t z, int32_t s
 {
     if ((unsigned)sectnum >= (unsigned)numsectors || (unsigned)picnum >= MAXTILES)
         return -1;
-    Net_ScheduleHostEvent(HOSTEV_SPAWN, picnum, x, y, z, sectnum, ang);
-    return 0;
+    return Net_ScheduleHostEvent(HOSTEV_SPAWN, picnum, x, y, z, sectnum, ang);
 }
 
 struct PrivateCommand
@@ -1866,6 +1895,19 @@ void Net_ParsePackets(void)
     
     if (numplayers < 2 || (g_networkBroadcastMode == NETMODE_OFFLINE))
         return;
+
+    {
+        static int dbg = -1;
+        static uint32_t last;
+        if (dbg < 0) dbg = getenv("NNB_MMDEBUG") != nullptr;
+        if (dbg && timerGetTicks() - last >= 1000)
+        {
+            last = timerGetTicks();
+            for (int32_t s = 0; s < numplayers; s++)
+                if (s != myconnectindex && (myconnectindex != connecthead ? s == connecthead : mmulti_slotconnected(s)))
+                    mmulti_logslotstate(s, "tick");
+        }
+    }
 
     while ((packbufleng = mmulti_getpacket_sized(&other, (unsigned char*)packbuf, sizeof(packbuf))) > 0)
     {
@@ -2640,7 +2682,10 @@ void Net_SendLateJoinReady(void)
     // timer (Net_NoteLateJoinProgress), so a slow-but-advancing transfer never
     // trips this; only a dead host or lost link does.
     if (lateJoinClientStartMs && (now - lateJoinLastProgressMs > NET_LATEJOIN_IDLE_MS))
+    {
+        mmulti_logslotstate(connecthead, "timeout");
         G_GameExit("Timed out joining the game in progress (no data from host).");
+    }
 
     if (now - lastReadyTic < 150)
         return;
@@ -3123,7 +3168,7 @@ void Net_MasterCheckLateJoin(void)
 
     int32_t const snapLen = kfilelength(fil);
     int32_t const total = (snapLen + SNAPSHOT_CHUNK_SIZE - 1) / SNAPSHOT_CHUNK_SIZE;
-    char chunk[SNAPSHOT_CHUNK_SIZE + 8];
+    char chunk[SNAPSHOT_CHUNK_MAX + 8];
 
     LOG_F(INFO, "Late join: sending %d byte snapshot in %d chunks", snapLen, total);
 
