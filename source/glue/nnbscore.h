@@ -26,6 +26,7 @@
 #include "compat.h"
 #include "build.h"
 #include "timer.h"
+#include "palette.h"
 
 #define NNB_SCORE_MAXSLOTS 16
 #define NNB_PING_HOSTHEADLESS 1   // flags: the host has no window and does not play
@@ -100,11 +101,49 @@ static inline int NNB_PingReceive(nnb_ping_t *pt, const uint8_t *pkt, int len, i
     return 0;
 }
 
+// A tile for the box below: `preferred` if it will do, else the first tile of
+// the game that does (looked for once). It must have no see-through pixels
+// (rotatesprite leaves them out even when told not to, when it blends) and
+// no pixels that stay bright in the dark (the "fullbright" colours).
+static inline int16_t NNB_ScoreSolidTile(int16_t preferred)
+{
+    static int16_t s_found = -2, s_for = -1;
+    if (s_found != -2 && s_for == preferred)
+        return s_found;
+    s_for = preferred;
+    s_found = -1;
+    for (int pass = 0; pass < 2 && s_found < 0; pass++)
+    {
+        int const first = pass ? 0 : preferred, last = pass ? MAXTILES : preferred + 1;
+        for (int i = max(0, first); i < last && i < MAXTILES; i++)
+        {
+            int const w = tilesiz[i].x, h = tilesiz[i].y;
+            if (w < 8 || h < 8 || w > 512 || h > 512)
+                continue;
+            if (!waloff[i] && !tileLoad((int16_t)i))
+                continue;
+            const uint8_t *p = (const uint8_t *)waloff[i];
+            const uint8_t *dark = palookup[0] ? (const uint8_t *)palookup[0] + ((numshades - 1) << 8) : NULL;
+            int k = 0;
+            while (k < w * h && p[k] != 255
+                   && (!dark || curpalette[dark[p[k]]].r + curpalette[dark[p[k]]].g + curpalette[dark[p[k]]].b < 96))
+                k++;
+            if (k == w * h)
+            {
+                s_found = (int16_t)i;
+                break;
+            }
+        }
+    }
+    return s_found;
+}
+
 // A dark, see-through box from (x1,y1) to (x2,y2) in the 320x200 space of the
-// status bar, drawn with any tile of the game (it is scaled up and darkened to
-// black). Same conversion to screen pixels as Duke's get_xdim/get_ydim.
+// status bar, drawn with a tile of the game (scaled and darkened to black).
+// Same conversion to screen pixels as Duke's get_xdim/get_ydim.
 static inline void NNB_ScoreBackdrop(int16_t picnum, int32_t x1, int32_t y1, int32_t x2, int32_t y2)
 {
+    picnum = NNB_ScoreSolidTile(picnum);
     if ((unsigned)picnum >= MAXTILES || tilesiz[picnum].x <= 0 || tilesiz[picnum].y <= 0)
         return;
     int32_t const screenwidth = scale(240 << 16, xdim, ydim);
@@ -114,12 +153,23 @@ static inline void NNB_ScoreBackdrop(int16_t picnum, int32_t x1, int32_t y1, int
     int32_t yb = mulscale16((y2 << 16) + rotatesprite_y_offset - (200 << 15), rotatesprite_yxaspect) + (200 << 15);
     int32_t const cy1 = scale(ya, ydim, 200 << 16);
     int32_t const cy2 = scale(yb, ydim, 200 << 16);
-    // Big enough to cover the whole 320x200 space whatever the tile's size.
-    int32_t zx = divscale16(400, tilesiz[picnum].x), zy = divscale16(260, tilesiz[picnum].y);
-    int32_t const z = max(zx, zy);
-    // Twice at half strength: three quarters dark, and the view still shows.
-    for (int pass = 0; pass < 2; pass++)
-        rotatesprite_(-40 << 16, -30 << 16, z, 0, picnum, 127, 0,
-                      RS_TRANS1 | RS_AUTO | RS_TOPLEFT | RS_NOMASK, 0, 0,
-                      max(0, cx1), max(0, cy1), min(xdim - 1, cx2), min(ydim - 1, cy2));
+    // The tile, scaled to about 32 units, side by side over the box (and
+    // clipped to it). Twice at half strength: three quarters dark, and the
+    // view still shows through.
+    int32_t const w = tilesiz[picnum].x, h = tilesiz[picnum].y;
+    int32_t const z = max(divscale16(32, w), divscale16(32, h));
+    // Without the tile's animation, which would draw another tile in its place.
+    uint8_t const animbak = picanm[picnum].sf;
+    picanm[picnum].sf = 0;
+    // The software renderer needs the game's blend table to see through; a
+    // game that has none (Exhumed) gets a solid box.
+    int const seeThrough = videoGetRenderMode() != REND_CLASSIC || blendtable[0] != NULL;
+    int32_t const stepx = w * z, stepy = h * z;   // 16.16
+    for (int pass = 0; pass < (seeThrough ? 2 : 1); pass++)
+        for (int32_t ty = (y1 - 1) << 16; ty < ((y2 + 1) << 16); ty += stepy)
+            for (int32_t tx = (x1 - 1) << 16; tx < ((x2 + 1) << 16); tx += stepx)
+                rotatesprite_(tx, ty, z, 0, picnum, 127, 0,
+                              (seeThrough ? RS_TRANS1 : 0) | RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_NOMASK, 0, 0,
+                              max(0, cx1), max(0, cy1), min(xdim - 1, cx2), min(ydim - 1, cy2));
+    picanm[picnum].sf = animbak;
 }
