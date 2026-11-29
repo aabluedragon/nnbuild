@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 // Savage Baggage Masters
 
 #include "duke3d.h"
+#include "viewtrace.h"
 #include "osd.h"
 #include "gamedef.h"
 #include "sounds.h"
@@ -1137,6 +1138,8 @@ void P_DisplayWeapon(int snum)
         weaponX -= (sintable[((pPlayer->weapon_sway>>1)+512)&2047]/(1024+512));
         weaponYOffset -= (sprite[pPlayer->i].xrepeat < 32) ? klabs(sintable[(pPlayer->weapon_sway << 2) & 2047] >> 9)
                                                : klabs(sintable[(pPlayer->weapon_sway >> 1) & 2047] >> 10);
+        if (snum == myconnectindex && viewtrace_file())
+            viewtrace_weapon(weaponX - (160 - 90), (80 - (pPlayer->weapon_pos * pPlayer->weapon_pos)) - weaponYOffset);
     }
     else weaponYOffset -= 16;
 

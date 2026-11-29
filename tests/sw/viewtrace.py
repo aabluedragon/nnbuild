@@ -35,6 +35,10 @@ turn; the mouse shows as a turn with no key):
             show it moving it steps back against its way ("back") or stands
             still ("stall").  The game moves it, not the prediction: this is
             the game's own smoothing from tick to tick.
+  weapon    from a walking key's press to the first frame in which the
+            weapon in the hand starts to sway ("start"), and from its release
+            to the last frame in which it still moves before it rests
+            ("stop"), medians, in ms ("W" lines).
   corrections  (SW only) ticks at which the prediction turned out wrong and
             was made again from the game's state.
 
@@ -117,18 +121,86 @@ def load(path):
 
 
 def load_keys(path):
-    downs, mouse = [], []
+    downs, mouse, ups = [], [], []
     try:
         with open(path) as f:
             for line in f:
                 p = line.split()
                 if len(p) >= 3 and p[0] == "K" and p[2] == "down":
                     downs.append(float(p[1]))
+                elif len(p) >= 3 and p[0] == "K" and p[2] == "up":
+                    ups.append(float(p[1]))
                 elif len(p) >= 3 and p[0] == "M":
                     mouse.append((float(p[1]), p[2]))
     except OSError:
         pass
-    return downs, mouse
+    return downs, mouse, ups
+
+
+def load_weapon(path):
+    """the W lines: (time, dx, dy) of the weapon's sway"""
+    out = []
+    with open(path) as f:
+        for line in f:
+            p = line.split()
+            if len(p) >= 4 and p[0] == "W":
+                try:
+                    out.append((float(p[1]), int(p[2]), int(p[3])))
+                except ValueError:
+                    pass
+    return out
+
+
+def weapon_response(weapon, frames, keys):
+    """For each stretch of walking (W or S held) with the weapon at rest
+    before it: milliseconds from the key press to the first frame whose
+    weapon has moved ("start"), and from the key's release to the last frame
+    in which the weapon still moves before it comes to rest ("stop")."""
+    starts, stops = [], []
+    if not weapon or not keys or not keys[0]:
+        return starts, stops
+    ts = [w[0] for w in weapon]
+    import bisect
+    i, n = 0, len(frames)
+    while i < n:
+        k = frames[i][1]
+        j = i
+        while j + 1 < n and frames[j + 1][1] == k:
+            j += 1
+        if k in (FWD, BACK) and i > 0:
+            t0 = frames[i][0]
+            near = [t for t in keys[0] if t0 - 300 <= t <= t0 + 1]
+            tk = near[-1] if near else t0
+            ups = [t for t in keys[2] if t >= tk]
+            tu = ups[0] if ups else frames[j][0]
+            a = bisect.bisect_right(ts, tk)
+            if a > 0:
+                rest = weapon[a - 1][1:]
+                still = all(w[1:] == rest for w in weapon[bisect.bisect_left(ts, tk - 150):a])
+                if still:
+                    for w in weapon[a:]:
+                        if w[0] > tu + 1000:
+                            break
+                        if w[1:] != rest:
+                            starts.append(w[0] - tk)
+                            break
+            # stop: the last change before 300 ms without one, after release
+            b = bisect.bisect_right(ts, tu)
+            last = None
+            for q in range(max(b, 1), len(weapon)):
+                if weapon[q][0] > tu + 2000:
+                    break
+                if weapon[q][1:] != weapon[q - 1][1:]:
+                    last = weapon[q][0]
+                elif last is not None and weapon[q][0] - last > 300:
+                    break
+                elif last is None and weapon[q][0] - tu > 300:
+                    last = tu
+                    break
+            if last is not None:
+                stops.append(last - tu)
+        i = j + 1
+    return starts, stops
 
 
 def linfit_resid(ts, vs):
@@ -349,6 +421,9 @@ def main():
         unit = "deg" if kind in ("turn", "mouse") else "u"
         lat = med(x[0] for x in r)
         out.append(f"{kind} lat {lat:5.1f}ms jit {med(x[1] for x in r):5.2f}{unit} cv {med(x[2] for x in r):4.2f} stall {med(x[3] for x in r):4.1f}%")
+    ws, wt = weapon_response(load_weapon(path), frames, keys)
+    if ws or wt:
+        out.append(f"weapon start {med(ws):5.1f}ms stop {med(wt):5.1f}ms")
     om = other_motion(load_other(path))
     if om:
         out.append(f"other back {om[0]:4.1f}% stall {om[1]:4.1f}%")

@@ -26,6 +26,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #undef MAIN
 #include "build.h"
+#include "viewtrace.h"
 #include "common.h"
 
 #include "keys.h"
@@ -7479,6 +7480,7 @@ pDisplaySprites(PLAYERp pp)
     int flags;
     int x1,y1,x2,y2;
     int const crossplayForeignLevel = SW_CrossplayUsingForeignLevelDomain();
+    SWBOOL traced = FALSE;
 
     TRAVERSE(&pp->PanelSpriteList, psp, next)
     {
@@ -7490,6 +7492,14 @@ pDisplaySprites(PLAYERp pp)
         y = psp->y;
         // initilize pal here - jack with it below
         pal = psp->pal;
+
+        // the first weapon sprite that sways: how far it is from its rest
+        if (!traced && pp == Player + myconnectindex && psp->sin_amt > 0 && psp->bob_height_shift > 0 &&
+            !DrawBeforeView && viewtrace_file())
+        {
+            viewtrace_weapon(x - psp->xorig, y - psp->yorig);
+            traced = TRUE;
+        }
 
         if (DrawBeforeView)
             if (!TEST(psp->flags, PANF_DRAW_BEFORE_VIEW))
