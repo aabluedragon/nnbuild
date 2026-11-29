@@ -64,19 +64,128 @@
 // it a turn (SDL does that). A loop that waits for a key or for time to pass
 // without drawing would not, and would hang the page, so reading the events
 // gives the browser a turn too whenever none was given for a few milliseconds.
+//
+// How the browser is given its turn matters for the frame rate. A timer
+// (emscripten_sleep) is the obvious way, but a browser makes a timer that is
+// set from within a timer wait at least 4 ms, and the game's turns come one
+// after another like that: four turns a frame were 16 ms, and the game could
+// not draw more than 60 frames a second however fast the machine. So:
+//  - a turn in passing goes through a message to the page itself, which the
+//    browser answers as soon as it has done what was waiting (no 4 ms);
+//  - the frames are paced by the browser's own animation frames: the game
+//    draws once for each time the browser is about to put a picture on the
+//    screen (60, 120, 240 times a second, whatever the screen does), and
+//    draws it right then, so that it is shown at once (engineFPSLimit);
+//  - SDL is told not to make its own timer turn after each frame.
 static double sdlayer_lastBrowserTurn;
+
+// One turn for the browser, as short as it can be.
+EM_ASYNC_JS(void, sdlayer_webYield, (), {
+    await new Promise(resolve => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
+        channel.port2.postMessage(0);
+    });
+});
+
+// Waits until the browser starts its next animation frame. A hidden page gets
+// none, and a match must go on there too, so the wait ends after 25 ms anyway.
+EM_ASYNC_JS(void, sdlayer_webWaitAnimationFrame, (), {
+    await new Promise(resolve => {
+        let done = false;
+        const go = () => { if (!done) { done = true; resolve(); } };
+        requestAnimationFrame(go);
+        setTimeout(go, 25);
+    });
+});
 
 static void sdlayer_giveBrowserATurn(void)
 {
-    emscripten_sleep(0);
+    sdlayer_webYield();
     sdlayer_lastBrowserTurn = emscripten_get_now();
 }
 
 // Hands the browser the given time, for the frame limiter (engineFPSLimit).
 void engineBrowserWait(unsigned milliseconds)
 {
-    emscripten_sleep(milliseconds);
+    if (milliseconds == 0)
+        sdlayer_webYield();
+    else
+        emscripten_sleep(milliseconds);
     sdlayer_lastBrowserTurn = emscripten_get_now();
+}
+
+// The number of animation frames the browser has started so far, and how
+// often it starts them (its measure of the screen's refresh rate; 0 until it
+// knows). platform/web/index.html counts them (Module.nnbAnimationFrames).
+static int sdlayer_webAnimationFrames(void)
+{
+    return EM_ASM_INT({ return Module['nnbAnimationFrames'] ? Module['nnbAnimationFrames']() : -1; });
+}
+
+double engineBrowserRefreshRate(void)
+{
+    return EM_ASM_DOUBLE({ return Module['nnbRefreshRate'] ? Module['nnbRefreshRate']() : 0; });
+}
+
+// The frame limiter's question in the web build: is it time to draw? A frame
+// is drawn only in an animation frame of the browser's that the game has not
+// drawn in yet, so never more than the screen shows. With a limit (maxFPS > 0)
+// a frame is also not drawn before its time: the times follow one another at
+// 1/maxFPS, and the first animation frame that comes within half a refresh of
+// one draws it, which keeps a limit below the refresh rate even. maxFPS -1 is
+// no limit but the screen's. Not yet: wait for the next animation frame; the
+// caller asks again.
+// No limit (r_maxfps 0): draw as often as possible, but let the browser show
+// a picture and read the keys and the mouse at least every 12 ms. Without
+// that, turns that never wait for an animation frame leave it none, and the
+// page stops answering.
+void engineBrowserUncapped(void)
+{
+    static double lastFrameWait;
+    double const t = emscripten_get_now();
+    if (t - lastFrameWait >= 12.0)
+    {
+        sdlayer_webWaitAnimationFrame();
+        lastFrameWait = sdlayer_lastBrowserTurn = emscripten_get_now();
+    }
+}
+
+bool engineBrowserFrameDue(int maxFPS)
+{
+    static int    lastDrawn = -1;
+    static double due;
+    int const now = sdlayer_webAnimationFrames();
+    if (now < 0)
+        return true;   // a page that does not count them: no pacing
+
+    if (now != lastDrawn)
+    {
+        double const t = emscripten_get_now();
+        bool ready = true;
+
+        if (maxFPS > 0)
+        {
+            double const interval = 1000.0 / maxFPS;
+            double const rate     = engineBrowserRefreshRate();
+            double const slack    = rate > 0 ? 500.0 / rate : 2.0;
+
+            if (t < due - slack)
+                ready = false;
+            else
+                due = (t - due > interval + slack) ? t + interval : due + interval;   // fell behind: start again from now
+        }
+
+        if (ready)
+        {
+            lastDrawn = now;
+            return true;
+        }
+    }
+
+    sdlayer_webWaitAnimationFrame();
+    sdlayer_lastBrowserTurn = emscripten_get_now();
+    return false;
 }
 
 // The web build's full screen is the page's: the page puts the game on the
@@ -499,6 +608,11 @@ void sdlayer_sethints()
 
 #if defined SDL_HINT_NO_SIGNAL_HANDLERS
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+#ifdef __EMSCRIPTEN__
+    // No timer turn after each frame: the game gives the browser its turns
+    // itself, without a timer's 4 ms (see sdlayer_giveBrowserATurn).
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_ASYNCIFY, "0");
+#endif
 #endif
 #if defined SDL_HINT_VIDEO_HIGHDPI_DISABLED
     SDL_SetHint(SDL_HINT_VIDEO_HIGHDPI_DISABLED, "1");

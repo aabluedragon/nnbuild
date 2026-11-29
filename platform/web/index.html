@@ -278,6 +278,9 @@ function maybeStart() {
   const args = ['-usecwd', '--game', 'duke', '--skip-menu', '--gamegrp', grp];
   const extra = params.get('args');
   if (extra) args.push(...extra.split(' ').filter(Boolean));
+  // ?cmd=<console command>, as many as wanted: run once the game is going,
+  // for example ?cmd=r_maxfps 0 (an "args" word cannot hold a space).
+  for (const command of params.getAll('cmd')) if (command.trim()) args.push('--cmd', command.trim());
   // The game's own menu sends the player here to join a host (nnbRestart
   // below), or back with the reason a join failed.
   if (params.get('joinerror')) args.push('-joinerror', params.get('joinerror'));
@@ -352,8 +355,33 @@ function restart(what, value) {
   setTimeout(go, 1500);          // in case the browser's storage does not answer
 }
 
+// The browser's animation frames: the game draws one picture for each
+// (engineFPSLimit in the program), so it shows as many as the screen does. The
+// time between them is the screen's refresh rate, which a page is not told.
+let animationFrames = 0, refreshRate = 0;
+{
+  const gaps = [];
+  let last = 0;
+  const count = now => {
+    animationFrames++;
+    if (last && document.visibilityState === 'visible') {
+      gaps.push(now - last);
+      if (gaps.length > 120) gaps.shift();
+      if (gaps.length >= 30 && animationFrames % 30 === 0) {
+        const sorted = gaps.slice().sort((a, b) => a - b), middle = sorted[sorted.length >> 1];
+        if (middle > 0) refreshRate = Math.round(1000 / middle);
+      }
+    }
+    last = now;
+    requestAnimationFrame(count);
+  };
+  requestAnimationFrame(count);
+}
+
 var Module = {
   canvas: $('canvas'),
+  nnbAnimationFrames: () => animationFrames,
+  nnbRefreshRate: () => refreshRate,
   nnbRestart: restart,
   // The game's own full screen setting (VIDEO SETUP) asks the page for it.
   nnbFullscreen: on => setFullscreen(!!on),

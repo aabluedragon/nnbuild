@@ -1676,22 +1676,6 @@ static int osdcmd_crosshaircolor(osdcmdptr_t parm)
     return OSDCMD_OK;
 }
 
-static int osdcmd_maxfps(const osdfuncparm_t *parm)
-{
-    //extern unsigned int g_frameDelay;
-
-    if (parm->numparms != 1)
-    {
-        OSD_Printf("\"r_maxfps\" is \"%d\"\n",r_maxfps);
-        return OSDCMD_SHOWHELP;
-    }
-    r_maxfps = max(0,min(1000,Batoi(parm->parms[0])));
-    if (r_maxfps) g_frameDelay = (1000/r_maxfps);
-    else g_frameDelay = 0;
-    OSD_Printf("%s\n",parm->raw);
-    return OSDCMD_OK;
-}
-
 static int osdcmd_inittimer(const osdfuncparm_t *parm)
 {
     if (parm->numparms != 1)
@@ -1806,7 +1790,9 @@ int registerosdcommands(void)
     OSD_RegisterFunction("restartsound","restartsound: reinitializes the sound system",osdcmd_restartsound);
     OSD_RegisterFunction("restartvid","restartvid: reinitializes the video mode",osdcmd_restartvid);
 
-    OSD_RegisterFunction("r_maxfps", "r_maxfps: sets a framerate cap",osdcmd_maxfps);
+    // r_maxfps is the engine's setting (baselayer.cpp): -1 one frame per
+    // refresh of the screen, 0 no limit, else frames a second. This game's old
+    // command for it refused -1 and set the frame delay in the wrong unit.
 
     OSD_RegisterFunction("addlogvar","addlogvar <gamevar>: prints the value of a gamevar", osdcmd_addlogvar);
     OSD_RegisterFunction("setvar","setvar <gamevar> <value>: sets the value of a gamevar", osdcmd_setvar);

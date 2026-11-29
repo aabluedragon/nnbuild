@@ -17,6 +17,15 @@ experimental. It is not part of the releases; you build and host it yourself.
   button, or with **FULLSCREEN** in the game's VIDEO SETUP, which does the
   same. In Chrome and Edge, <kbd>Esc</kbd> still opens the game's menu while
   the page is full screen; hold it down to leave full screen.
+- **Smooth frames.** The game draws one picture each time the browser is
+  about to show one, so as many as the screen shows, up to 240 a second by
+  default. **FRAME RATE** in VIDEO SETUP sets another limit: SCREEN (one for
+  each refresh of the screen, however fast), 30 to 360, or NONE (as many as the
+  computer can draw; the browser still shows only what the screen can, and it
+  is given a moment every 12 ms to show them and to read the keys). On a
+  laptop with a 240 Hz screen (Core i7-13700H, Chrome 158) the game draws 240
+  frames a second by default and about 1,000 with NONE; before release 1.0.4
+  it drew 60.
 - **Other picture sizes.** The game draws 640×480 unless you pick another
   **RESOLUTION** in VIDEO SETUP; the page scales whatever it draws to fit.
 
@@ -98,6 +107,9 @@ such pages (a plain `http` page can still join over WebRTC).
 - **Extra launch options:** `?args=<options>` adds
   [launch options](../reference/command-line.md), separated by spaces. For
   example `?args=--skip-cinema` skips the logos.
+- **Console commands:** `?cmd=<command>` runs a console command once the game
+  is going; repeat it for more. A command can contain spaces, which an
+  `args` word cannot: `?cmd=r_maxfps 0`.
 - **Straight into a match:** `?join=<address>` joins the host at that
   address, for example `?join=203.0.113.10:23513`.
   [Players in a web browser](../multiplayer/web-players.md) has the details.

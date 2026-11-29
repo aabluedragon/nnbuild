@@ -11,6 +11,9 @@
 
 #ifdef __EMSCRIPTEN__
 void engineBrowserWait(unsigned milliseconds);  // sdlayer.cpp
+bool engineBrowserFrameDue(int maxFPS);         // sdlayer.cpp
+void engineBrowserUncapped(void);               // sdlayer.cpp
+double engineBrowserRefreshRate(void);          // sdlayer.cpp
 #endif
 
 #define MINICORO_IMPL
@@ -52,7 +55,14 @@ char    g_keyNameTable[NUMKEYS][24];
 
 char    g_controllerSupportFlags;
 
+#ifdef __EMSCRIPTEN__
+// The web build draws at most 240 frames a second unless the player picks
+// another limit (VIDEO SETUP, FRAME RATE), and never more than the screen shows
+// (engineBrowserFrameDue).
+int32_t r_maxfps = 240;
+#else
 int32_t r_maxfps = -1;
+#endif
 uint64_t g_frameDelay;
 
 
@@ -895,6 +905,22 @@ int engineFPSLimit(bool const throttle)
     if (r_maxfps == -2)
         return true;
 
+#ifdef __EMSCRIPTEN__
+    // The web build, with the default setting: a frame each time the browser
+    // is about to show one, as many as the screen shows (sdlayer.cpp). The
+    // browser's measure of the refresh rate also stands in for the one the
+    // system would give, which a browser does not tell.
+    {
+        double const rate = engineBrowserRefreshRate();
+        if (rate > 0)
+            refreshfreq = rate;
+    }
+    if (r_maxfps != 0)
+        return engineBrowserFrameDue(r_maxfps);
+    engineBrowserUncapped();
+    return true;
+#endif
+
     g_frameDelay = calcFrameDelay(!throttle || ((unsigned)(r_maxfps-1) < (unsigned)refreshfreq) ? r_maxfps : -1);
 
     if (g_frameDelay != lastDelay)
@@ -920,8 +946,7 @@ int engineFPSLimit(bool const throttle)
     // The last moments are waited out in the callers' loop as before.
     uint64_t const ticksLeft = g_frameDelay - (frameTicks - lastFrameTicks);
     double const   msLeft    = (double)ticksLeft * 1000.0 / (double)timerGetNanoTickRate();
-    if (msLeft > 5.0)
-        engineBrowserWait(1);
+    engineBrowserWait(msLeft > 6.0 ? 1 : 0);   // 0: a turn without a timer's delay
 #endif
 
     return false;

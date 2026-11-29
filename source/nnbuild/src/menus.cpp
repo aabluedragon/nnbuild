@@ -4485,9 +4485,9 @@ cheat_for_port_credits2:
             c = (320>>1)-120;
 
 #if defined(USE_OPENGL)
-            x = (7/*+(videoGetRenderMode() >= 3)*/);
+            x = (8/*+(videoGetRenderMode() >= 3)*/);
 #else
-            x = 7;
+            x = 8;
 #endif
             onbar = (!videoGetRenderMode() && probey == 6); // (probey == 4);
             if (probey == 0 || probey == 1 || probey == 2)
@@ -4758,6 +4758,35 @@ cheat_for_port_credits2:
             menutext(c+168,50+16+16,MENUHIGHLIGHT(2),0,newfullscreen?"YES":"NO");
 
             menutext(c+16,50+16+16+22,MENUHIGHLIGHT(3),changesmade==0,"APPLY CHANGES");
+
+            // FRAME RATE: the most frames drawn a second (the r_maxfps setting).
+            // SCREEN is one for each refresh of the screen, NONE no limit.
+            {
+                static int const limits[] = { -1, 30, 60, 120, 144, 165, 240, 360, 0 };
+                int const count = (int)ARRAY_SIZE(limits);
+                int at = 0;
+                while (at < count && limits[at] != r_maxfps) at++;
+                if (at == count) at = 0;
+
+                int step = 0;
+                if (x == 7) step = 1;
+                else if (probey == 7 && KB_KeyPressed(sc_RightArrow)) { step = 1; KB_ClearKeyDown(sc_RightArrow); }
+                else if (probey == 7 && KB_KeyPressed(sc_LeftArrow)) { step = -1; KB_ClearKeyDown(sc_LeftArrow); }
+                if (step)
+                {
+                    at = (at + step + count) % count;
+                    char command[32];
+                    Bsprintf(command, "r_maxfps %d", limits[at]);
+                    OSD_Dispatch(command);   // applies it the way the console does
+                    S_PlaySound(PISTOL_BODYHIT);
+                }
+
+                menutext(c,50+62+16+16+16+16,MENUHIGHLIGHT(7),0,"FRAME RATE");
+                if (r_maxfps == -1) Bstrcpy(tempbuf, "SCREEN");
+                else if (r_maxfps == 0) Bstrcpy(tempbuf, "NONE");
+                else Bsprintf(tempbuf, "%d", r_maxfps);
+                menutext(c+168,50+62+16+16+16+16,MENUHIGHLIGHT(7),0,tempbuf);
+            }
 
             menutext(c,50+62+16,MENUHIGHLIGHT(4),PHX(-6),"COLOR CORRECTION");
             /*        {
