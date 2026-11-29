@@ -203,7 +203,9 @@ The Duke, SW and Exhumed runtimes start network games with `-net`.
 | `-net` | `--net` | network words | Duke, SW, Exhumed | Starts a network game. See [The `-net` block](#the--net-block). |
 | `--startnow` | `-sn`, `-nowait` | | Duke | Host: start at once with whoever is present, even alone. The other slots stay open and players can join at any time. |
 | `--startnow` | `-sn` | | Exhumed | Host: start with the players who are present. |
+| `--startnow` | `-sn` | | SW | Host: start at once and alone, with the rules given by `-autonet`. The other places stay open and players can join at any time. See [Shadow Warrior](../games/shadow-warrior.md#joining-a-running-match). |
 | `--latejoin` | `-lj` | | Duke, Exhumed | Host: let players join while the match is running. |
+| `--latejoin` | `-lj` | | SW | Host: start when one other player has connected; the other places stay open. |
 | `--async` | `-as` | | Duke | Host: never make everyone wait for one slow player. Only that player feels the delay. Without it, all players wait for each other. |
 | `--noweb` | `--no-web` | | Duke | Host: do not take players who join from a web browser. See [Players in a web browser](../multiplayer/web-players.md). |
 | `--zeroping` | | | Duke | Shows where your own bullets hit (pistol, shotgun, chaingun) at once instead of waiting for the server. Each player sets this for themselves. |
@@ -333,7 +335,7 @@ graphics or sound.
 | Option | Other spellings | Runtime | What it does |
 | --- | --- | --- | --- |
 | `--dedicated` | `-dd` | Duke, RR, Exhumed | Runs as a server without a window. |
-| `--headless` | `-hl`, `--console` | Duke, RR, Exhumed | The same. |
+| `--headless` | `-hl`, `--console` | Duke, SW, RR, Exhumed | The same. |
 | `--wait` | `-w` | RR, Exhumed | Do not start the match automatically. |
 
 - **Duke.** The server reads console commands typed in its terminal. It takes
@@ -344,6 +346,10 @@ graphics or sound.
   reads console commands typed in its terminal.
 - **RR.** The server waits for players and starts the match by itself. It has
   no console in the terminal.
+- **SW.** Only `--headless`. The host draws nothing, but it is still player 1
+  of the match: it stands where it started. Combine it with `--startnow`,
+  `-autonet` and `-net`. See
+  [Shadow Warrior](../games/shadow-warrior.md#joining-a-running-match).
 
 ```sh
 nnbuild --game duke --dedicated --startnow -name Server -net /p23513 /n0:8

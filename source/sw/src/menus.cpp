@@ -45,6 +45,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "function.h"
 #include "gamedefs.h"
 #include "config.h"
+#include "latejoin.h"
 #include "network.h"
 #include "fx_man.h"
 #include "music.h"
@@ -2086,6 +2087,16 @@ MNU_StartNetGame(void)
     // CTW REMOVED END
 
     // always assumed that a demo is playing
+
+    // In a match that takes players as it runs, only the host starts a game
+    // (see PACKET_TYPE_NEW_GAME in network.cpp).
+    if (CommEnabled && SW_NetLateJoinEnabled() && myconnectindex != connecthead)
+    {
+        if (!AutoNet)
+            ExitMenus();
+        adduserquote("Only the host starts a new game in this match.");
+        return TRUE;
+    }
 
     ready2send = 0;
     // Skill can go negative here

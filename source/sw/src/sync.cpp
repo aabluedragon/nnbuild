@@ -34,6 +34,8 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 SWBOOL SyncPrintMode = TRUE;
 short NumSyncBytes = 1;
+unsigned int SyncChecksDone;    // how many times the players' sums have been compared
+extern unsigned int MoveThingsCount;
 char sync_first[MAXSYNCBYTES][60];
 int sync_found = FALSE;
 
@@ -364,9 +366,6 @@ SyncStatMessage(void)
                 // save off loop count
                 MoveCount = MoveThingsCount;
 
-                // On the screen only until now, so a player's log showed nothing.
-                LOG_F(ERROR, "Game out of sync with the other players (%s), at move %u", SyncNames[i], MoveCount);
-
                 for (j = 0; j < NumSyncBytes; j++)
                 {
                     if (syncstat[j] != 0 && sync_first[j][0] == '\0')
@@ -470,12 +469,19 @@ GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnec
             {
                 if (Player[i].syncval[syncvaltottail & (SYNCFIFOSIZ - 1)][sb] != Player[connecthead].syncval[syncvaltottail & (SYNCFIFOSIZ - 1)][sb])
                 {
+                    // Written to the log here, where it is found.  It used to
+                    // be written by the code that draws the message, which a
+                    // game without a screen never runs.
+                    if (!syncstat[sb])
+                        LOG_F(ERROR, "Game out of sync with the other players (%s), at move %u, check %d, player %d",
+                              SyncNames[sb], MoveThingsCount, syncvaltottail, i);
                     syncstat[sb] = 1;
                 }
             }
         }
 
         syncvaltottail++;
+        SyncChecksDone++;
 
         TRAVERSE_CONNECT(i)
         {
@@ -483,6 +489,132 @@ GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnec
                 return;
         }
     }
+}
+
+////////////////////////////////////////////////////////////////////////
+//
+// A look at the match for tests (NNB_SW_NETTRACE=<moves>): every so many
+// moves, one log line with sums over the state of the game.  The lines of two
+// computers in the same match are the same line for the same move, so a
+// difference shows which part of the state went apart and when.  This looks
+// at far more than the one byte the game compares.
+//
+////////////////////////////////////////////////////////////////////////
+
+// For tests (NNB_SW_DESYNC_AT=<n>): after this computer's n-th move of a
+// network game its random numbers differ from everybody else's.  A test of the
+// sync check that cannot fail proves nothing; this makes it fail.
+void SyncTestFault(void)
+{
+    static int at = -1;
+    static unsigned int moves;
+    if (at < 0)
+    {
+        char const *const e = Bgetenv("NNB_SW_DESYNC_AT");
+        at = e ? atoi(e) : 0;
+    }
+    if (at <= 0 || !CommEnabled || ++moves != (unsigned int)at)
+        return;
+    randomseed += 12345;
+    LOG_F(WARNING, "Test: the random seed was changed on this computer at its move %u (NNB_SW_DESYNC_AT)", moves);
+}
+
+static uint32_t TraceSum(uint32_t h, const void *data, size_t size)
+{
+    const uint8_t *p = (const uint8_t *)data;
+    while (size--)
+        h = (h ^ *p++) * 16777619u;
+    return h;
+}
+#define TRACE_ADD(h, v) do { auto const v_ = (v); h = TraceSum(h, &v_, sizeof(v_)); } while (0)
+
+void SyncTraceMove(void)
+{
+    static int every = -1;
+    if (every < 0)
+    {
+        char const *const e = Bgetenv("NNB_SW_NETTRACE");
+        every = e ? atoi(e) : 0;
+    }
+    if (every <= 0 || !CommEnabled || (MoveThingsCount % every) != 0)
+        return;
+
+    uint32_t players = 2166136261u, sprites = 2166136261u, users = 2166136261u, world = 2166136261u;
+    int nsprites = 0, i;
+    char flags[MAX_SW_PLAYERS_REG * 12 + 1] = "";
+
+    TRAVERSE_CONNECT(i)
+    {
+        PLAYERp const pp = Player + i;
+        TRACE_ADD(players, i);
+        TRACE_ADD(players, pp->posx); TRACE_ADD(players, pp->posy); TRACE_ADD(players, pp->posz);
+        TRACE_ADD(players, pp->q16ang); TRACE_ADD(players, pp->q16horiz);
+        // Three flags are kept by each player's own computer only, as it
+        // reads its keys and mouse (mouse aiming, and the two that go with
+        // looking up and down: the others just take the view from the input).
+        int const flagsHere = pp->Flags & ~(PF_MOUSE_AIMING_ON | PF_LOOKING | PF_LOCK_HORIZ);
+        TRACE_ADD(players, pp->cursectnum); TRACE_ADD(players, flagsHere);
+        TRACE_ADD(players, pp->xvect); TRACE_ADD(players, pp->yvect);
+        TRACE_ADD(players, pp->WpnFlags); TRACE_ADD(players, pp->Armor); TRACE_ADD(players, pp->Kills);
+        players = TraceSum(players, pp->WpnAmmo, sizeof(pp->WpnAmmo));
+        players = TraceSum(players, pp->InventoryAmount, sizeof(pp->InventoryAmount));
+        TRACE_ADD(players, pp->PlayerSprite);
+        Bsnprintf(flags + Bstrlen(flags), sizeof(flags) - Bstrlen(flags), " %x", (unsigned)flagsHere);
+        if (pp->PlayerSprite >= 0 && User[pp->PlayerSprite])
+        {
+            TRACE_ADD(players, User[pp->PlayerSprite]->Health);
+            TRACE_ADD(players, User[pp->PlayerSprite]->WeaponNum);
+        }
+    }
+
+    for (i = 0; i < MAXSPRITES; i++)
+    {
+        SPRITEp const sp = &sprite[i];
+        if (sp->statnum >= MAXSTATUS)
+            continue;
+        nsprites++;
+        TRACE_ADD(sprites, i);
+        TRACE_ADD(sprites, sp->x); TRACE_ADD(sprites, sp->y); TRACE_ADD(sprites, sp->z);
+        TRACE_ADD(sprites, sp->cstat); TRACE_ADD(sprites, sp->picnum); TRACE_ADD(sprites, sp->sectnum);
+        TRACE_ADD(sprites, sp->statnum); TRACE_ADD(sprites, sp->ang); TRACE_ADD(sprites, sp->owner);
+        TRACE_ADD(sprites, sp->xvel); TRACE_ADD(sprites, sp->yvel); TRACE_ADD(sprites, sp->zvel);
+        TRACE_ADD(sprites, sp->lotag); TRACE_ADD(sprites, sp->hitag); TRACE_ADD(sprites, sp->extra);
+        TRACE_ADD(sprites, sp->xrepeat); TRACE_ADD(sprites, sp->yrepeat); TRACE_ADD(sprites, sp->pal);
+
+        USERp const u = User[i];
+        if (!u)
+            continue;
+        TRACE_ADD(users, i);
+        TRACE_ADD(users, u->Health); TRACE_ADD(users, u->Flags); TRACE_ADD(users, u->Flags2);
+        TRACE_ADD(users, u->Tics); TRACE_ADD(users, u->WaitTics); TRACE_ADD(users, u->ID);
+        TRACE_ADD(users, u->Counter); TRACE_ADD(users, u->Counter2); TRACE_ADD(users, u->Counter3);
+        TRACE_ADD(users, u->xchange); TRACE_ADD(users, u->ychange); TRACE_ADD(users, u->zchange);
+        TRACE_ADD(users, u->sx); TRACE_ADD(users, u->sy); TRACE_ADD(users, u->sz);
+        TRACE_ADD(users, u->loz); TRACE_ADD(users, u->hiz);
+        TRACE_ADD(users, u->wait_active_check); TRACE_ADD(users, u->Dist);
+        TRACE_ADD(users, (int)(u->tgt_sp ? u->tgt_sp - sprite : -1));
+        TRACE_ADD(users, (int)(u->State ? 1 : 0));
+    }
+
+    for (i = 0; i < numsectors; i++)
+    {
+        TRACE_ADD(world, sector[i].floorz); TRACE_ADD(world, sector[i].ceilingz);
+        TRACE_ADD(world, sector[i].floorpicnum); TRACE_ADD(world, sector[i].ceilingpicnum);
+        TRACE_ADD(world, sector[i].lotag); TRACE_ADD(world, sector[i].hitag); TRACE_ADD(world, sector[i].extra);
+        TRACE_ADD(world, sector[i].floorshade); TRACE_ADD(world, sector[i].ceilingshade);
+        TRACE_ADD(world, sector[i].floorstat); TRACE_ADD(world, sector[i].ceilingstat);
+    }
+    for (i = 0; i < numwalls; i++)
+    {
+        TRACE_ADD(world, wall[i].x); TRACE_ADD(world, wall[i].y);
+        TRACE_ADD(world, wall[i].picnum); TRACE_ADD(world, wall[i].overpicnum);
+        TRACE_ADD(world, wall[i].cstat); TRACE_ADD(world, wall[i].lotag); TRACE_ADD(world, wall[i].hitag);
+    }
+
+    extern short Level;
+    LOG_F(INFO, "net trace: level %d move %u seed %08x players %08x sprites %d:%08x users %08x world %08x anims %d list %x flags%s checks %u",
+          (int)Level, MoveThingsCount, (unsigned)randomseed, players, nsprites, sprites, users, world, (int)AnimCnt,
+          [] { int j; unsigned m = 0; TRAVERSE_CONNECT(j) m |= 1u << j; return m; } (), flags, SyncChecksDone);
 }
 
 

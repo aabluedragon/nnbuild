@@ -109,6 +109,186 @@ extern STATE s_NotRestored[];
 
 OrgTileListP otlist[] = {&orgwalllist, &orgwalloverlist, &orgsectorceilinglist, &orgsectorfloorlist};
 
+// ---------------------------------------------------------------------------
+// The stream a saved game goes to (mfile.h).
+// ---------------------------------------------------------------------------
+
+MFILE *MF_OpenWrite(const char *name)
+{
+    buildvfs_FILE fp = Bfopen(name, "wb");
+    if (!fp)
+        return NULL;
+    MFILE *f = (MFILE *)Xcalloc(1, sizeof(MFILE));
+    f->wfp = fp;
+    f->rfd = buildvfs_kfd_invalid;
+    return f;
+}
+
+MFILE *MF_OpenRead(const char *name)
+{
+    buildvfs_kfd fd = kopen4load(name, 0);
+    if (fd == buildvfs_kfd_invalid)
+        return NULL;
+    MFILE *f = (MFILE *)Xcalloc(1, sizeof(MFILE));
+    f->rfd = fd;
+    return f;
+}
+
+MFILE *MF_OpenMemWrite(void)
+{
+    MFILE *f = (MFILE *)Xcalloc(1, sizeof(MFILE));
+    f->rfd = buildvfs_kfd_invalid;
+    f->ismem = 1;
+    f->cap = 1024 * 1024;
+    f->mem = (uint8_t *)Xmalloc(f->cap);
+    return f;
+}
+
+MFILE *MF_OpenMemRead(const uint8_t *data, size_t size)
+{
+    MFILE *f = (MFILE *)Xcalloc(1, sizeof(MFILE));
+    f->rfd = buildvfs_kfd_invalid;
+    f->ismem = 2;
+    f->mem = const_cast<uint8_t *>(data);
+    f->size = size;
+    return f;
+}
+
+void MF_Write(const void *ptr, size_t size, size_t num, MFILE *f)
+{
+    if (!f->ismem)
+    {
+        dfwrite(ptr, (int)size, (int)num, f->wfp);
+        return;
+    }
+
+    size_t const bytes = size * num;
+    if (f->size + bytes > f->cap)
+    {
+        while (f->size + bytes > f->cap)
+            f->cap *= 2;
+        f->mem = (uint8_t *)Xrealloc(f->mem, f->cap);
+    }
+    Bmemcpy(f->mem + f->size, ptr, bytes);
+    f->size += bytes;
+}
+
+void MF_Read(void *ptr, size_t size, size_t num, MFILE *f)
+{
+    if (!f->ismem)
+    {
+        kdfread(ptr, (int)size, (int)num, f->rfd);
+        return;
+    }
+
+    size_t const bytes = size * num;
+    if (f->pos + bytes > f->size)
+    {
+        // Past the end: hand back zeroes, and let the caller find out from err.
+        f->err = 1;
+        Bmemset(ptr, 0, bytes);
+        return;
+    }
+    Bmemcpy(ptr, f->mem + f->pos, bytes);
+    f->pos += bytes;
+}
+
+uint8_t *MF_TakeMem(MFILE *f, size_t *size)
+{
+    uint8_t *const mem = f->mem;
+    *size = f->size;
+    f->mem = NULL;
+    f->size = f->cap = 0;
+    return mem;
+}
+
+void MF_Close(MFILE *f)
+{
+    if (!f)
+        return;
+    if (f->wfp)
+        Bfclose(f->wfp);
+    if (f->rfd != buildvfs_kfd_invalid)
+        kclose(f->rfd);
+    if (f->ismem == 1)
+        Xfree(f->mem);
+    Xfree(f);
+}
+
+// ---------------------------------------------------------------------------
+// The state a host sends to a player who joins a running match is a saved
+// game, made in memory (SW_SaveNetSnapshot / SW_LoadNetSnapshot at the end of
+// this file).  s_netSnap is set while one is written or read.  It differs from
+// a saved game on disk in three ways:
+//
+//   - what belongs to one player's own computer stays out or is not read back:
+//     the picture for the load menu, the settings (gs), the screen size, the
+//     view, the map the player has seen, which player "I" am;
+//   - the random seed, the frame-skip counters and the tick clock are kept as
+//     read.  LoadGame() used to set them back to their level-start values after
+//     reading them, which nobody sees alone and which would put a joiner out of
+//     step with the others at once;
+//   - a block of simulation variables that a saved game never held (NetExtras)
+//     is added at the end.
+// ---------------------------------------------------------------------------
+static SWBOOL s_netSnap = FALSE;
+
+// Reads over <bytes> of a saved game without keeping them.
+static void MSkip(MFILE_READ fil, size_t bytes)
+{
+    char scratch[1024];
+    while (bytes > 0)
+    {
+        size_t const n = min(bytes, sizeof(scratch));
+        MREAD(scratch, n, 1, fil);
+        bytes -= n;
+    }
+}
+#define MREAD_LOCAL(ptr, size, num, handle) do { if (s_netSnap) MSkip((handle), (size_t)(size) * (num)); else MREAD((ptr), (size), (num), (handle)); } while (0)
+
+extern SWBOOL GamePaused;
+extern SWBOOL left_foot;
+extern short wait_active_check_offset;
+extern int ChopTics;
+extern char PlayerGravity;
+extern SWBOOL SpawnPositionUsed[MAX_SW_PLAYERS_REG+1];
+extern short alreadythrew, alreadythrew2;
+extern unsigned int MoveThingsCount;
+
+// Simulation variables that are not part of a saved game.  Every one of them
+// is read by code that runs in a game tick, so a joiner needs the host's value.
+// A new one goes at the end of both lists.
+static void NetExtrasWrite(MFILE_WRITE fil)
+{
+    int foot = (int)FootMode;
+    MWRITE(&GamePaused, sizeof(GamePaused), 1, fil);
+    MWRITE(&foot, sizeof(foot), 1, fil);
+    MWRITE(&left_foot, sizeof(left_foot), 1, fil);
+    MWRITE(&wait_active_check_offset, sizeof(wait_active_check_offset), 1, fil);
+    MWRITE(&ChopTics, sizeof(ChopTics), 1, fil);
+    MWRITE(&PlayerGravity, sizeof(PlayerGravity), 1, fil);
+    MWRITE(SpawnPositionUsed, sizeof(SpawnPositionUsed), 1, fil);
+    MWRITE(&alreadythrew, sizeof(alreadythrew), 1, fil);
+    MWRITE(&MoveThingsCount, sizeof(MoveThingsCount), 1, fil);
+    MWRITE(&alreadythrew2, sizeof(alreadythrew2), 1, fil);
+}
+
+static void NetExtrasRead(MFILE_READ fil)
+{
+    int foot = 0;
+    MREAD(&GamePaused, sizeof(GamePaused), 1, fil);
+    MREAD(&foot, sizeof(foot), 1, fil);
+    FootMode = (FOOT_TYPE)foot;
+    MREAD(&left_foot, sizeof(left_foot), 1, fil);
+    MREAD(&wait_active_check_offset, sizeof(wait_active_check_offset), 1, fil);
+    MREAD(&ChopTics, sizeof(ChopTics), 1, fil);
+    MREAD(&PlayerGravity, sizeof(PlayerGravity), 1, fil);
+    MREAD(SpawnPositionUsed, sizeof(SpawnPositionUsed), 1, fil);
+    MREAD(&alreadythrew, sizeof(alreadythrew), 1, fil);
+    MREAD(&MoveThingsCount, sizeof(MoveThingsCount), 1, fil);
+    MREAD(&alreadythrew2, sizeof(alreadythrew2), 1, fil);
+}
+
 int
 PanelSpriteToNdx(PLAYERp pp, PANEL_SPRITEp psprite)
 {
@@ -154,6 +334,10 @@ PanelNdxToSprite(PLAYERp pp, int ndx)
     return NULL;
 }
 
+// What SaveGame was writing when a pointer had no name in the save tables
+// (saveable.cpp); set by the SaveSym...Info macros below.
+static const char *s_saveWhat = "";
+
 int SaveSymDataInfo(MFILE_WRITE fil, void *ptr)
 {
     saveddatasym sym;
@@ -161,6 +345,8 @@ int SaveSymDataInfo(MFILE_WRITE fil, void *ptr)
     if (Saveable_FindDataSym(ptr, &sym))
     {
         FILE *fp;
+
+        LOG_F(ERROR, "Saved game: the data %s points at (%p) is not in the save tables", s_saveWhat, ptr);
 
         fp = fopen("savegame symbols missing.txt", "a");
         if (fp)
@@ -183,6 +369,8 @@ static int SaveSymCodeInfo_raw(MFILE_WRITE fil, void *ptr)
     {
         FILE *fp;
 
+        LOG_F(ERROR, "Saved game: the function %s points at (%p) is not in the save tables", s_saveWhat, ptr);
+
         fp = fopen("savegame symbols missing.txt", "a");
         if (fp)
         {
@@ -202,6 +390,10 @@ static int SaveSymCodeInfo(MFILE_WRITE fil, T * ptr)
     return SaveSymCodeInfo_raw(fil, (void *)ptr);
 }
 
+// From here on the two take note of what they are asked to write, for the log.
+#define SaveSymDataInfo(fil, ptr) (s_saveWhat = #ptr, SaveSymDataInfo((fil), (ptr)))
+#define SaveSymCodeInfo(fil, ptr) (s_saveWhat = #ptr, SaveSymCodeInfo((fil), (ptr)))
+
 int LoadSymDataInfo(MFILE_READ fil, void **ptr)
 {
     saveddatasym sym;
@@ -220,9 +412,37 @@ int LoadSymCodeInfo(MFILE_READ fil, void **ptr)
 }
 
 
+static int SaveGameTo(MFILE_WRITE fil, short save_num);
+
 int SaveGame(short save_num)
 {
     MFILE_WRITE fil;
+    char game_name[80];
+
+    sprintf(game_name,"game%d.sav",save_num);
+    if ((fil = MOPEN_WRITE(game_name)) == MOPEN_WRITE_ERR)
+        return -1;
+
+    int const saveisshot = SaveGameTo(fil, save_num);
+    MCLOSE_WRITE(fil);
+
+    ////DSPRINTF(ds, "done saving");
+    //MONO_PRINT(ds);
+
+    if (saveisshot)
+        CON_Message("There was a problem saving. See \"Save Help\" section of release notes.");
+    else
+        PutStringInfo(&Player[myconnectindex], "Game Saved");
+
+    LOG_F(INFO, "Saved game %s%s", game_name, saveisshot ? " could not be written in full" : " written");
+
+    return saveisshot ? -1 : 0;
+}
+
+// Writes the game to <fil>.  Returns nonzero when something in it could not be
+// written down (a pointer to something the save tables do not know).
+static int SaveGameTo(MFILE_WRITE fil, short save_num)
+{
     int i,j;
     short ndx;
     PLAYER tp;
@@ -235,28 +455,27 @@ int SaveGame(short save_num)
     PANEL_SPRITE tpanel_sprite;
     PANEL_SPRITEp psp,cur,next;
     SECTOR_OBJECTp sop;
-    char game_name[80];
     int saveisshot=0;
     OrgTileP otp, next_otp;
 
     Saveable_Init();
 
-    sprintf(game_name,"game%d.sav",save_num);
-    if ((fil = MOPEN_WRITE(game_name)) == MOPEN_WRITE_ERR)
-        return -1;
-
     MWRITE(&GameVersion,sizeof(GameVersion),1,fil);
 
-    MWRITE(SaveGameDescr[save_num],sizeof(SaveGameDescr[save_num]),1,fil);
+    if (!s_netSnap)
+        MWRITE(SaveGameDescr[save_num],sizeof(SaveGameDescr[save_num]),1,fil);
 
     MWRITE(&Level,sizeof(Level),1,fil);
     MWRITE(&Skill,sizeof(Skill),1,fil);
 
-    ScreenSaveSetup();
+    if (!s_netSnap)
+    {
+        ScreenSaveSetup();
 
-    ScreenSave(fil);
+        ScreenSave(fil);
 
-    ScreenTileUnLock();
+        ScreenTileUnLock();
+    }
 
     MWRITE(&numplayers,sizeof(numplayers),1,fil);
     MWRITE(&myconnectindex,sizeof(myconnectindex),1,fil);
@@ -622,7 +841,9 @@ int SaveGame(short save_num)
         TRAVERSE(otlist[i], otp, next_otp)
         {
             MWRITE(&ndx,sizeof(ndx),1,fil);
-            MWRITE(&otp,sizeof(*otp),1,fil);
+            // (This wrote from &otp: the bytes of the pointer variable and
+            // whatever followed it in memory, not the entry.)
+            MWRITE(otp,sizeof(*otp),1,fil);
             ndx++;
         }
         ndx = -1;
@@ -682,17 +903,10 @@ int SaveGame(short save_num)
     MWRITE(BossSpriteNum, sizeof(BossSpriteNum), 1, fil);
     //MWRITE(&Zombies, sizeof(Zombies), 1, fil);
 
-    MCLOSE_WRITE(fil);
+    if (s_netSnap)
+        NetExtrasWrite(fil);
 
-    ////DSPRINTF(ds, "done saving");
-    //MONO_PRINT(ds);
-
-    if (saveisshot)
-        CON_Message("There was a problem saving. See \"Save Help\" section of release notes.");
-    else
-        PutStringInfo(&Player[myconnectindex], "Game Saved");
-
-    return saveisshot ? -1 : 0;
+    return saveisshot;
 }
 
 int LoadGameFullHeader(short save_num, char *descr, short *level, short *skill)
@@ -749,9 +963,25 @@ void LoadGameDescr(short save_num, char *descr)
 }
 
 
+static int LoadGameFrom(MFILE_READ fil, short save_num);
+
 int LoadGame(short save_num)
 {
     MFILE_READ fil;
+    char game_name[80];
+
+    sprintf(game_name,"game%d.sav",save_num);
+    if ((fil = MOPEN_READ(game_name)) == MOPEN_READ_ERR)
+        return -1;
+
+    int const failed = LoadGameFrom(fil, save_num);
+    LOG_F(INFO, "Saved game %s %s", game_name, failed ? "could not be loaded" : "loaded");
+    return failed;
+}
+
+// Reads the game from <fil> and closes it.
+static int LoadGameFrom(MFILE_READ fil, short save_num)
+{
     int i,j,saveisshot=0;
     short ndx,SpriteNum,sectnum;
     PLAYERp pp = NULL;
@@ -760,16 +990,11 @@ int LoadGame(short save_num)
     SECT_USERp sectu;
     ANIMp a;
     PANEL_SPRITEp psp,next;
-    char game_name[80];
     OrgTileP otp;
 
     extern SWBOOL InMenuLevel;
 
     Saveable_Init();
-
-    sprintf(game_name,"game%d.sav",save_num);
-    if ((fil = MOPEN_READ(game_name)) == MOPEN_READ_ERR)
-        return -1;
 
     MREAD(&i,sizeof(i),1,fil);
     if (i != GameVersion)
@@ -787,17 +1012,21 @@ int LoadGame(short save_num)
 
     Terminate3DSounds();
 
-    MREAD(SaveGameDescr[save_num], sizeof(SaveGameDescr[save_num]),1,fil);
+    if (!s_netSnap)
+        MREAD(SaveGameDescr[save_num], sizeof(SaveGameDescr[save_num]),1,fil);
 
     MREAD(&Level,sizeof(Level),1,fil);
     MREAD(&Skill,sizeof(Skill),1,fil);
 
-    ScreenLoadSaveSetup();
-    ScreenLoad(fil);
-    ScreenTileUnLock();
+    if (!s_netSnap)
+    {
+        ScreenLoadSaveSetup();
+        ScreenLoad(fil);
+        ScreenTileUnLock();
+    }
 
     MREAD(&numplayers, sizeof(numplayers),1,fil);
-    MREAD(&myconnectindex,sizeof(myconnectindex),1,fil);
+    MREAD_LOCAL(&myconnectindex,sizeof(myconnectindex),1,fil);
     MREAD(&connecthead,sizeof(connecthead),1,fil);
     MREAD(connectpoint2,sizeof(connectpoint2),1,fil);
 
@@ -1000,10 +1229,10 @@ int LoadGame(short save_num)
         }
     }
 
-    MREAD(&loc,sizeof(loc),1,fil);
+    MREAD_LOCAL(&loc,sizeof(loc),1,fil);
 
     MREAD(LevelName,sizeof(LevelName),1,fil);
-    MREAD(&screenpeek,sizeof(screenpeek),1,fil);
+    MREAD_LOCAL(&screenpeek,sizeof(screenpeek),1,fil);
     MREAD(&totalsynctics,sizeof(totalsynctics),1,fil);  // same as kens lockclock
 
     // do all sector manipulation structures
@@ -1065,8 +1294,8 @@ int LoadGame(short save_num)
 #endif
 #endif
 
-    MREAD(&totalclock,sizeof(totalclock),1,fil);
-    MREAD(&numframes,sizeof(numframes),1,fil);
+    MREAD_LOCAL(&totalclock,sizeof(totalclock),1,fil);
+    MREAD_LOCAL(&numframes,sizeof(numframes),1,fil);
     MREAD(&randomseed,sizeof(randomseed),1,fil);
     MREAD(&numshades,sizeof(numshades),1,fil);
 
@@ -1077,7 +1306,7 @@ int LoadGame(short save_num)
     MREAD(&parallaxyscale_override,sizeof(parallaxyscale_override),1,fil);
     MREAD(&pskybits_override,sizeof(pskybits_override),1,fil);
 
-    MREAD(&BorderInfo,sizeof(BorderInfo),1,fil);
+    MREAD_LOCAL(&BorderInfo,sizeof(BorderInfo),1,fil);
     MREAD(&MoveSkip2,sizeof(MoveSkip2),1,fil);
     MREAD(&MoveSkip4,sizeof(MoveSkip4),1,fil);
     MREAD(&MoveSkip8,sizeof(MoveSkip8),1,fil);
@@ -1152,9 +1381,12 @@ int LoadGame(short save_num)
     decltype(SongTrack) SavedSongTrack;
     MREAD(&SavedSongTrack,sizeof(SongTrack),1,fil);
 
-    MREAD(palette,sizeof(palette),1,fil);
-    MREAD(palette_data,sizeof(palette_data),1,fil);
+    MREAD_LOCAL(palette,sizeof(palette),1,fil);
+    MREAD_LOCAL(palette_data,sizeof(palette_data),1,fil);
 
+    if (s_netSnap)
+        MSkip(fil, sizeof(gs));   // the host's own settings
+    else
     {
         SWBOOL AmbBak = gs.Ambient;
         SWBOOL MusicBak = gs.MusicOn;
@@ -1176,13 +1408,14 @@ int LoadGame(short save_num)
 
     MREAD(&LevelSecrets,sizeof(LevelSecrets),1,fil);
 
-    MREAD(show2dwall,sizeof(show2dwall),1,fil);
-    MREAD(show2dsprite,sizeof(show2dsprite),1,fil);
-    MREAD(show2dsector,sizeof(show2dsector),1,fil);
+    MREAD_LOCAL(show2dwall,sizeof(show2dwall),1,fil);
+    MREAD_LOCAL(show2dsprite,sizeof(show2dsprite),1,fil);
+    MREAD_LOCAL(show2dsector,sizeof(show2dsector),1,fil);
 
     MREAD(&Bunny_Count,sizeof(Bunny_Count),1,fil);
 
-    MREAD(UserMapName,sizeof(UserMapName),1,fil);
+    // (A joiner keeps the name it found the host's user map under.)
+    MREAD_LOCAL(UserMapName,sizeof(UserMapName),1,fil);
     MREAD(&GodMode,sizeof(GodMode),1,fil);
 
     MREAD(&FinishTimer,sizeof(FinishTimer),1,fil);
@@ -1194,7 +1427,13 @@ int LoadGame(short save_num)
     MREAD(BossSpriteNum, sizeof(BossSpriteNum), 1, fil);
     //MREAD(&Zombies, sizeof(Zombies), 1, fil);
 
+    if (s_netSnap)
+        NetExtrasRead(fil);
+
+    int const ranShort = fil->err;
     MCLOSE_READ(fil);
+    if (ranShort)
+        return -1;
 
 
     //!!IMPORTANT - this POST stuff will not work here now becaus it does actual reads
@@ -1228,8 +1467,11 @@ int LoadGame(short save_num)
     calc_sector_reachability();
 
     // what is this for? don't remember
-    totalclock = totalsynctics;
-    ototalclock = totalsynctics;
+    if (!s_netSnap)
+    {
+        totalclock = totalsynctics;
+        ototalclock = totalsynctics;
+    }
 
     // this is ok - just duplicating sector list with pointers
     for (sop = SectorObject; sop < &SectorObject[SIZ(SectorObject)]; sop++)
@@ -1242,6 +1484,10 @@ int LoadGame(short save_num)
     //restore players info
     for (i = 0; i < numplayers; i++)
     {
+        // (pp was left at whatever the loop above ended on, so with more than
+        // one player only the last one got its weapon pointers back, once per
+        // player.  Nobody saw it: games were only saved with one player.)
+        pp = &Player[i];
 #if PANEL_SAVE
         pp->CurWpn = PanelNdxToSprite(pp, (int)(intptr_t)pp->CurWpn);
 
@@ -1265,11 +1511,14 @@ int LoadGame(short save_num)
 #endif
     }
 
+    if (!s_netSnap)
     {
         int SavePlayClock = PlayClock;
         InitTimingVars();
         PlayClock = SavePlayClock;
     }
+    else
+        ototalclock = (int32_t) totalclock;
     InitNetVars();
 
     SetupAspectRatio();
@@ -1297,11 +1546,69 @@ int LoadGame(short save_num)
     // this is not a new game
     NewGame = FALSE;
 
-
-    DoPlayerDivePalette(Player+myconnectindex);
-    DoPlayerNightVisionPalette(Player+myconnectindex);
+    // (A joiner's own player does not exist yet: it is put into the level
+    // after this, by the same code on every computer.)
+    if (!s_netSnap)
+    {
+        DoPlayerDivePalette(Player+myconnectindex);
+        DoPlayerNightVisionPalette(Player+myconnectindex);
+    }
 
     return 0;
+}
+
+// ---------------------------------------------------------------------------
+// The running match as a block of memory, for a player who joins it.
+// ---------------------------------------------------------------------------
+
+// What must be the same on the two computers for the block to mean the same
+// thing: it holds whole structures, pointers included.
+uint32_t SW_NetSnapshotFormat(void)
+{
+    uint32_t h = 2166136261u;
+    uint32_t const parts[] =
+    {
+        (uint32_t)GameVersion, (uint32_t)sizeof(void *),
+        (uint32_t)sizeof(PLAYER), (uint32_t)sizeof(USER), (uint32_t)sizeof(SECT_USER),
+        (uint32_t)sizeof(SECTOR_OBJECT), (uint32_t)sizeof(PANEL_SPRITE), (uint32_t)sizeof(ANIM),
+        (uint32_t)sizeof(SPRITE), (uint32_t)sizeof(SECTOR), (uint32_t)sizeof(WALL),
+        (uint32_t)sizeof(Track), (uint32_t)sizeof(gs), (uint32_t)sizeof(gNet),
+        (uint32_t)MAXSPRITES, (uint32_t)MAXSECTORS, (uint32_t)MAXWALLS, (uint32_t)MAXTILES,
+        4u,   // raise when the layout of a snapshot changes
+    };
+    for (uint32_t const part : parts)
+        for (int b = 0; b < 4; b++)
+            h = (h ^ ((part >> (b * 8)) & 255)) * 16777619u;
+    return h;
+}
+
+// Returns the state (free it with Xfree) and its size, or NULL.
+uint8_t *SW_SaveNetSnapshot(size_t *size)
+{
+    MFILE_WRITE fil = MF_OpenMemWrite();
+
+    s_netSnap = TRUE;
+    int const saveisshot = SaveGameTo(fil, 0);
+    s_netSnap = FALSE;
+
+    uint8_t *mem = NULL;
+    if (!saveisshot)
+        mem = MF_TakeMem(fil, size);
+    MF_Close(fil);
+    return mem;
+}
+
+// Replaces the level in memory by the state in <data>.  The level the state
+// was taken on must be loaded.  Returns 0 when it worked.
+int SW_LoadNetSnapshot(const uint8_t *data, size_t size)
+{
+    MFILE_READ fil = MF_OpenMemRead(data, size);
+
+    s_netSnap = TRUE;
+    int const failed = LoadGameFrom(fil, 0);
+    s_netSnap = FALSE;
+
+    return failed;
 }
 
 void

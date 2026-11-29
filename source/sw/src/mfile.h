@@ -24,16 +24,48 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 */
 //-------------------------------------------------------------------------
 
+#ifndef mfile_h_
+#define mfile_h_
+
 #include "compat.h"
 #include "cache1d.h"
 
-typedef BFILE* MFILE_WRITE;
-typedef buildvfs_kfd MFILE_READ;
-#define MREAD(ptr, size, num,handle) kdfread((ptr),(size),(num),(handle))
-#define MWRITE(ptr, size, num,handle) dfwrite((ptr),(size),(num),(handle))
-#define MOPEN_WRITE(name) Bfopen(name,"wb")
-#define MOPEN_READ(name) kopen4load(name,0)
-#define MCLOSE_WRITE(handle) Bfclose(handle)
-#define MCLOSE_READ(handle) kclose(handle)
-#define MOPEN_WRITE_ERR 0
-#define MOPEN_READ_ERR buildvfs_kfd_invalid
+// What a saved game is written to and read from.  It is a file on disk, as it
+// always was, or a block of memory: the state a host sends to a player who
+// joins a match that is already running (see latejoin.cpp) never touches the
+// disk.  A file is compressed by the engine as it is written; memory is plain.
+struct MFILE
+{
+    buildvfs_FILE wfp;      // file being written, or NULL
+    buildvfs_kfd  rfd;      // file being read, or buildvfs_kfd_invalid
+    uint8_t      *mem;      // memory being written (owned) or read (borrowed)
+    size_t        size;     // bytes written so far, or bytes there are to read
+    size_t        cap;      // bytes allocated for writing
+    size_t        pos;      // read position
+    int           ismem;
+    int           err;      // a read ran past the end
+};
+
+typedef MFILE *MFILE_WRITE;
+typedef MFILE *MFILE_READ;
+
+MFILE *MF_OpenWrite(const char *name);
+MFILE *MF_OpenRead(const char *name);
+MFILE *MF_OpenMemWrite(void);
+MFILE *MF_OpenMemRead(const uint8_t *data, size_t size);
+void   MF_Write(const void *ptr, size_t size, size_t num, MFILE *f);
+void   MF_Read(void *ptr, size_t size, size_t num, MFILE *f);
+// Takes the memory written so far; the caller frees it with Xfree.
+uint8_t *MF_TakeMem(MFILE *f, size_t *size);
+void   MF_Close(MFILE *f);
+
+#define MREAD(ptr, size, num,handle) MF_Read((ptr),(size),(num),(handle))
+#define MWRITE(ptr, size, num,handle) MF_Write((ptr),(size),(num),(handle))
+#define MOPEN_WRITE(name) MF_OpenWrite(name)
+#define MOPEN_READ(name) MF_OpenRead(name)
+#define MCLOSE_WRITE(handle) MF_Close(handle)
+#define MCLOSE_READ(handle) MF_Close(handle)
+#define MOPEN_WRITE_ERR NULL
+#define MOPEN_READ_ERR NULL
+
+#endif

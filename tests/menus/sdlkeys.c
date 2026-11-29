@@ -10,7 +10,7 @@
  * Steps, separated by spaces:
  *   s<seconds>     wait (may be fractional)
  *   key:<Name>     press and release: Enter Escape Up Down Left Right Backspace
- *                  Space F12 LCtrl RCtrl LShift, or a letter or digit
+ *                  Space F1 to F12 LCtrl RCtrl LShift, or a letter or digit
  *   hold:<Name>:<seconds>   the same key held down for a while (to walk, to fire)
  *   type:<text>    letters, digits and . : [ ] - _ ! (a space: key:Space)
  * The script is taken once: a program that starts itself again does not get
@@ -70,6 +70,15 @@ static int named_key(const char *name, SDL_Scancode *sc, SDL_Keycode *sym)
     };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if (!strcmp(name, keys[i].name)) { *sc = keys[i].sc; *sym = keys[i].sym; return 1; }
+    /* F1 to F12 */
+    if (name[0] == 'F' && name[1] >= '1' && name[1] <= '9') {
+        int n = atoi(name + 1);
+        if (n >= 1 && n <= 12) {
+            *sc = (SDL_Scancode)(SDL_SCANCODE_F1 + (n - 1));
+            *sym = SDL_SCANCODE_TO_KEYCODE(*sc);
+            return 1;
+        }
+    }
     if (name[0] && !name[1]) {
         char c = name[0];
         if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');

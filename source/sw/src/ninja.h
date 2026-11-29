@@ -34,6 +34,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define NINJA_SWIM_SPEED            50
 
 void InitPlayerSprite(PLAYERp pp);
+void InitPlayerSpriteOver(PLAYERp pp, short old);
 void InitAllPlayerSprites(void);
 void PlayerPanelSetup(void);
 void PlayerDeathReset(PLAYERp pp);

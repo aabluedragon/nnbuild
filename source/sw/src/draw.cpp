@@ -2249,7 +2249,10 @@ void PreDrawStackedWater(void)
 }
 
 
-void FAF_DrawRooms(int x, int y, int z, fix16_t q16ang, fix16_t q16horiz, short sectnum)
+// The sectors that show another sector's floor or ceiling (floors above
+// floors) get the picture and the flags for that only while the rooms are
+// drawn.  The tags of their marker sprites hold what the sector had.
+static void FAF_OverridePics(void)
 {
     short i,nexti;
 
@@ -2275,8 +2278,14 @@ void FAF_DrawRooms(int x, int y, int z, fix16_t q16ang, fix16_t q16horiz, short 
             RESET(sector[sprite[i].sectnum].floorstat, FLOOR_STAT_PLAX);
         }
     }
+}
 
-    renderDrawRoomsQ16(x,y,z,q16ang,q16horiz,sectnum);
+// Puts back what FAF_OverridePics changed.  Not all of it: a sky ceiling or
+// floor stays without its sky flag, which the game's logic sees as well (a
+// shot that hits the sky is gone).  The game has always done it this way.
+static void FAF_RestorePics(void)
+{
+    short i,nexti;
 
     TRAVERSE_SPRITE_STAT(headspritestat[STAT_CEILING_FLOOR_PIC_OVERRIDE], i, nexti)
     {
@@ -2302,6 +2311,26 @@ void FAF_DrawRooms(int x, int y, int z, fix16_t q16ang, fix16_t q16horiz, short 
             RESET(sector[sprite[i].sectnum].floorstat, FLOOR_STAT_PLAX);
         }
     }
+}
+
+void FAF_DrawRooms(int x, int y, int z, fix16_t q16ang, fix16_t q16horiz, short sectnum)
+{
+    FAF_OverridePics();
+    renderDrawRoomsQ16(x,y,z,q16ang,q16horiz,sectnum);
+    FAF_RestorePics();
+}
+
+// A game that draws nothing (--headless) still has to leave the game's state
+// as drawing a frame does: drawing changes the marker sprites of the sectors
+// above and the sky flags of those sectors (see FAF_RestorePics), and the
+// computers of a network game must agree on all of it.
+void drawscreen_headless(void)
+{
+    extern SWBOOL FAF_DebugView;
+    if (FAF_DebugView)
+        return;
+    FAF_OverridePics();
+    FAF_RestorePics();
 }
 
 short ScreenSavePic = FALSE;

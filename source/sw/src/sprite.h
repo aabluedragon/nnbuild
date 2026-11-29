@@ -30,6 +30,8 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 void KillSprite(int16_t SpriteNum);
 int16_t SpawnSprite(short stat, short id, STATEp state, short sectnum, int x, int y, int z, int ang, int vel);
+void SpawnSpriteSetup(int16_t SpriteNum, short id, STATEp state, int x, int y, int z, int init_ang, int vel);
+void RespawnSprite(int16_t SpriteNum, short stat, short id, STATEp state, short sectnum, int x, int y, int z, int init_ang, int vel);
 void SpriteSetup(void);
 int move_actor(short SpriteNum, int xchange, int ychange, int zchange);
 short GetSpriteDir(short sn);

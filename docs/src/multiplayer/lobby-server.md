@@ -172,6 +172,9 @@ out, and such a match is then listed without them.
 | `web` | `1` when players in a web browser can join, `0` when the host turned them away | `1` |
 | `bits` | `32` or `64`: the kind of program that can join while the match runs | `64` |
 
+Shadow Warrior reports all of these but `mods`. Its `mode` is `Deathmatch`,
+`Team Deathmatch`, `Cooperative`, with `, no respawn` when the dead stay dead.
+
 A program that hosts matches of its own on this lobby (another source port)
 names itself in `port`. Keys a lobby or a game does not know are passed on
 untouched, so more can be added later.

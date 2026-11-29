@@ -44,6 +44,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define PACKET_TYPE_FILE_HEADER                     40  // mid-game file transfer: begin (name/size/crc)
 #define PACKET_TYPE_FILE_CHUNK                      41  // mid-game file transfer: a chunk
 #define PACKET_TYPE_USER_MAP                        42  // host -> joiner: the user map the match is played on (or none)
+#define PACKET_TYPE_LATEJOIN                        43  // entering a running match; second byte says what (latejoin.h)
 
 #define PACKET_TYPE_NULL_PACKET                     127
 #define PACKET_TYPE_PLAYER_READY                    250
@@ -174,6 +175,10 @@ extern SWBOOL AutoNet;
 
 void UpdateInputs(void);
 void getpackets(void);
+// Whose input the host's packets hold (see network.cpp).
+void Net_StreamReset(void);
+int  Net_InStream(int pnum);
+void Net_MasterSendInputs(void);
 void Net_SetAdvertise(const char *addr);  // NNBuild masterserver/lobby advertise
 void Net_HostAdvertise(void);
 void Net_SetPunchTarget(const char *addr);  // client NAT-punch: server to reach

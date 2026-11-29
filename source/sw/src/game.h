@@ -2386,6 +2386,7 @@ void getsyncstat(void); // sync.c
 void SyncStatMessage(void); // sync.c
 
 void drawscreen(PLAYERp pp);    // draw.c
+void drawscreen_headless(void); // draw.c: what drawing changes in the game, without drawing
 void post_analyzesprites(void); // draw.c
 int COVERsetgamemode(int mode, int xdim, int ydim, int bpp);    // draw.c
 void ScreenCaptureKeys(void);   // draw.c
