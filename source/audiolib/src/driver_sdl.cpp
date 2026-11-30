@@ -180,6 +180,13 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
     int chunksize = 512;
 #ifdef __ANDROID__
     chunksize = droidinfo.audio_buffer_size;
+#elif defined __EMSCRIPTEN__
+    // SDL's Web Audio backend mixes from a ScriptProcessorNode on the page's
+    // main thread, between frames. 512 samples (~11 ms) leaves no slack: any
+    // longer frame, or a browser that throttles the page (Opera GX's CPU
+    // limiter), starves the node and the sound crackles and warps. 2048
+    // samples (~43 ms at 48 kHz) rides over those stalls.
+    chunksize = 2048;
 #endif
 
     SDL_AudioSpec spec = {};
@@ -194,7 +201,13 @@ int SDLDrv_PCM_Init(int *mixrate, int *numchannels, void * initdata)
     SDL_AudioSpec actual = {};
 
 #if (SDL_MAJOR_VERSION >= 2)
+#ifdef __EMSCRIPTEN__
+    // Mix at the AudioContext's own rate (often 48000, sometimes 96000 or
+    // more) instead of resampling our 44100/48000 mix in SDL on every block.
+    audio_dev = err = SDL_OpenAudioDevice(nullptr, 0, &spec, &actual, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
+#else
     audio_dev = err = SDL_OpenAudioDevice(nullptr, 0, &spec, &actual, 0);
+#endif
 #else
     err = !SDL_OpenAudio(&spec, &actual);
 #endif
