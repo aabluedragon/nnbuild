@@ -255,8 +255,9 @@ void P_GetSkinFrame(int32_t skin, int32_t aplayerStartFrame, int32_t aplayerNumF
         { {0,1,5}, {0,3,5}, {0,3,5}, {20,1,5}, {0,3,5}, {0,1,5}, {30,1,1}, {30,8,1}, {38,1,1} },
         // 5 Enforcer (LIZMAN; no flinch/duck -> first dying frame / stand)
         { {0,1,5}, {0,4,5}, {0,4,5}, {70,2,5}, {45,3,5}, {0,1,5}, {60,1,1}, {60,6,1}, {65,1,1} },
-        // 6 Pig Cop (PIGCOP; dive stands in for duck; no jump -> walk)
-        { {30,1,5}, {0,4,5}, {0,4,5}, {30,2,5}, {0,4,5}, {40,2,5}, {55,1,1}, {55,5,1}, {60,1,1} },
+        // 6 Pig Cop (PIGCOP; no jump -> walk). Duck/crawl: the second frame of
+        // its dive (45), the one lying flat on the ground (40 is half-way down).
+        { {30,1,5}, {0,4,5}, {0,4,5}, {30,2,5}, {0,4,5}, {45,1,5}, {55,1,1}, {55,5,1}, {60,1,1} },
         // 7 Alien Beast (NEWBEAST; walk starts at tile 10; no duck -> stand)
         { {10,1,5}, {10,4,5}, {10,4,5}, {30,3,5}, {80,2,5}, {10,1,5}, {71,1,1}, {72,8,1}, {79,1,1} },
     };
@@ -328,7 +329,19 @@ int32_t P_SkinRenderTile(int32_t skin, int32_t aplayerStartFrame, int32_t aplaye
         P_GetSkinFrame(skin, aplayerStartFrame, aplayerNumFrames, &skinStart, &skinFrames, &skinViewtype);
         int32_t const skinBase = P_SkinBaseTile(skin);
         int32_t const skinOffset = skinViewtype == 5 ? clamp(direction, 0, 4) : 0;
-        return skinBase + skinStart + skinOffset + skinViewtype * (klabs(curframe) % skinFrames);
+        int32_t const tile = skinBase + skinStart + skinOffset + skinViewtype * (klabs(curframe) % skinFrames);
+
+        // An enemy faces whoever it shoots, so its firing frames were drawn
+        // from the front and the sides only (the Trooper's and the Pig Cop's
+        // have no art from behind). A skinned player kicking seen from behind
+        // had no picture and vanished. Where a frame has no art from this side,
+        // the skin's standing frame from the same side is drawn instead.
+        if ((unsigned)tile < MAXTILES && tilesiz[tile].x > 0)
+            return tile;
+        int32_t standStart, standFrames, standViewtype;
+        P_GetSkinFrame(skin, 0, 1, &standStart, &standFrames, &standViewtype);
+        int32_t const stand = skinBase + standStart + (standViewtype == 5 ? clamp(direction, 0, 4) : 0);
+        return ((unsigned)stand < MAXTILES && tilesiz[stand].x > 0) ? stand : skinBase + standStart;
     }
 
     if (skin == 8)
