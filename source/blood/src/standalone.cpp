@@ -46,5 +46,5 @@ void NNBJS_RunFrame(int) { }
 void NNBJS_DispatchCommands(void) { }
 void NNBJS_SetServices(const nnbjs_services_t *) { }
 int NNBJS_QueueServerCommand(int, const char *) { return 0; }
-int NNBJS_IsServerCommandText(const char *) { return 0; }
+int NNBJS_IsServerCommandText(const char *text) { return NNBJS_ServerCommandSyntax(text); } // a player without scripts still sends "!cmd" to the host
 void NNBJS_FireChat(const char *, int, const char *) { }

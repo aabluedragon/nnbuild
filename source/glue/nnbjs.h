@@ -141,6 +141,24 @@ int  NNBJS_QueueServerCommand(int player, const char *text);
 // it on the sending side to send such a line to the host only.
 int  NNBJS_IsServerCommandText(const char *text);
 
+// The test itself, with no script runtime: a player's program needs it even
+// when it has none (the web builds of Shadow Warrior, Blood and Redneck
+// Rampage), or its "!help" would go out as ordinary chat that the host's
+// script never sees. A '!' and then 1 to 32 letters, digits, '_' or '-', up to
+// the first space or tab.
+static inline int NNBJS_ServerCommandSyntax(const char *text)
+{
+    if (!text || text[0] != '!') return 0;
+    int length = 0;
+    for (const char *p = text + 1; *p && *p != ' ' && *p != '\t'; ++p, ++length)
+    {
+        unsigned char const c = (unsigned char)*p;
+        int const ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+        if (!ok || length >= 32) return 0;
+    }
+    return length > 0;
+}
+
 // Event dispatch — call these from real game hook points. `event` is a short
 // name the script listens for with nnb.on("name", fn).
 void NNBJS_FireSimple(const char *event);                                     // e.g. "playerDied"

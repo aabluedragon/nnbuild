@@ -2856,9 +2856,7 @@ void NNBJS_Shutdown(void)
 
 int NNBJS_IsServerCommandText(const char *text)
 {
-    if (!text || text[0] != '!') return 0;
-    size_t const length = strcspn(text, " \t");
-    return !commandName(std::string(text, length).c_str()).empty();
+    return NNBJS_ServerCommandSyntax(text);
 }
 
 int NNBJS_QueueServerCommand(int player, const char *text)
