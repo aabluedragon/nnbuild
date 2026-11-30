@@ -8,52 +8,42 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Blood and Redneck Rampage in the browser, server scripts and the player list
-in every game, and fixes to joining running matches.
+A new network layer for every game, and smoother movement in network games
+of Shadow Warrior.
 
-**New**
+**Changed**
 
-- **Blood and Redneck Rampage in the browser.** The web build now has Blood
-  (shareware 1.11 or your own files) and Redneck Rampage programs next to Duke
-  Nukem 3D's and Shadow Warrior's. A player in the browser joins a desktop
-  host's match, also one that is already running, over WebTransport or WebRTC
-  on the host's usual port. See
-  [Players in a web browser](https://nnb.nukemnet.com/multiplayer/web-players.html).
-- **Server scripts in every game.** `--js server.ts` on a Shadow Warrior,
-  Blood, Redneck Rampage or Exhumed host works as on Duke Nukem 3D: chat
-  `!commands` with private answers, `sendMessage`, `session()`, `run()`, and
-  the new `playerJoined` and `playerLeft` events. `changelevel` now changes
-  the level for every player in a network game of Shadow Warrior, Redneck
-  Rampage and Exhumed. See
-  [Server scripts](https://nnb.nukemnet.com/modding/server-scripts.html).
-- **The player list in every game.** Hold **Backslash** in a network game of
-  Shadow Warrior, Blood, Redneck Rampage or Exhumed to see the players, their
-  score and their ping, as in Duke Nukem 3D. See
-  [Playing online](https://nnb.nukemnet.com/multiplayer/playing-online.html#the-player-list).
-- **Blood:** `--servername` sets the name the lobby shows, and the lobby now
-  shows Blood's match details (game data, kind of match, monsters, level).
+- **A new network layer.** Every game now sends its network traffic over
+  ENet, a widely used library for games, in place of NNBuild's own
+  reliable-UDP code. The port, the server list, hole punching, players in a
+  web browser, joining and rejoining running matches all work as before.
+  Each player now has a connection of its own, which recovers better from
+  lost and reordered packets. The game listens on IPv4 and IPv6 together
+  where the system allows it, and on IPv4 only where it does not. See
+  [Hosting](https://nnb.nukemnet.com/multiplayer/hosting.html#ipv4-and-ipv6).
+- **1.0.7 cannot play with older releases.** Every player and the host need
+  1.0.7. A player of 1.0.6 or earlier who tries to join a 1.0.7 host is told
+  that the host runs another version (in Exhumed it gives up after 15
+  seconds), and a 1.0.7 player who tries to join an older host is told that
+  the host runs an older version.
 
-**Fixed**
+**Better**
 
-- **Duke Nukem 3D:** a player who joined or rejoined a running match while
-  others were in it could, now and then, fall out of step with the host when
-  another player's weapon ran dry (often just after a pick-up). The joiner did
-  not know the others' weapon order; the host now sends it, with their names,
-  colours, teams and skins. A player who takes the slot of an earlier one no
-  longer inherits that player's list of weapons taken. Many `spawn` commands
-  at once no longer put a match out of step.
-- **Joining a running match could stop dead** on a line that loses or
-  reorders packets when the match's state was sent in over 512 pieces, and the
-  player gave up with "Timed out joining the game in progress". Affects every
-  game on NNBuild's network layer.
-- **Exhumed:** a second player joining a running match was dropped as timed
-  out; a player who quit could stall the match; chat could not be opened.
-- **Blood** aimed very slightly differently in the browser than on the
-  desktop. Its aim now uses whole numbers, the same everywhere (a desktop
-  player of 1.0.5 and one of this release are not in step in Blood).
-- **Redneck Rampage:** its sync check read past the end of the map and could
-  report a late joiner out of sync at the next level; its match types are
-  called RedneckMatch.
+- **Shadow Warrior: smoother movement in a network game,** now as smooth as
+  in Duke Nukem 3D:
+  - Other players, monsters, doors and lifts no longer jitter back and forth
+    at some network delays, and on any uneven connection.
+  - Your view no longer moves in steps when you are dead, on a ladder, or in
+    a boat, a tank or a turret.
+  - When the prediction of your own movement turns out wrong, the view slides
+    to the right place instead of jumping.
+  - Your weapon sways with your movement at once, instead of a round trip
+    late. Raising, lowering and swinging it is drawn smoothly.
+
+  See [Your own movement in a network game](https://nnb.nukemnet.com/games/shadow-warrior.html#your-own-movement-in-a-network-game).
+- **Shadow Warrior:** `r_maxfps` limits the frame rate when it is set to a
+  number.
+- Changes from EDuke32, which NNBuild is based on, up to November 2026.
 
 ## Downloads
 
