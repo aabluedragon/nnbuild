@@ -97,8 +97,8 @@ It starts level E3L6 of Duke Nukem 3D with Ion Fury as the game.
 ## Known limits
 
 - **No Map Editor entry in the title menu.**
-- **The software renderer** (no OpenGL, or a test run without a display) can
-  crash in Ion Fury's menus on some screens. Use the OpenGL renderer.
+- **The software renderer** (no OpenGL, or a test run without a display)
+  draws Ion Fury's menus incompletely. Use the OpenGL renderer.
 - **The map editor has no Ion Fury target.** It can target Duke Nukem 3D,
   NAM, NAPALM and WWII GI.
 - **Only Aftershock is built in.** Other releases depend on a `.grpinfo` file,

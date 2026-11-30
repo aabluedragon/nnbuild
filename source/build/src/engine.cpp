@@ -8036,6 +8036,11 @@ static void dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16_t
         {
             y1 = nry1[v]; y2 = nry1[nextv];
             yinc = divscale16(y2-y1,x2-x1);
+            // NNBuild: a very large or far-off tile overflows the fixed-point
+            // edge coordinates, and the span then reached far outside the
+            // column buffers (the DNF bike HUD below; Ion Fury's menus drawn
+            // without OpenGL wrote into other heap blocks and crashed later).
+            // The span is kept to the clip box; it starts where the box does.
             if (dax2 > dax1)
             {
                 yplc = y1 + mulscale16((dax1<<16)+65535-x1,yinc);
@@ -8043,14 +8048,18 @@ static void dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16_t
                 // set dt_t 3864  (bike HUD, 700x220)
                 // set dt_a 100
                 // set dt_z 1280000  <- CRASH!
-                Bassert((unsigned)dax1 < (unsigned)xdim && (unsigned)dax2 < (unsigned)xdim+1);
-                qinterpolatedown16short((intptr_t)&uplc[dax1], dax2-dax1, yplc, yinc);
+                if (dax1 < cx1) { yplc += (cx1 - dax1) * yinc; dax1 = cx1; }
+                if (dax2 > cx2 + 1) dax2 = cx2 + 1;
+                if (dax2 > dax1)
+                    qinterpolatedown16short((intptr_t)&uplc[dax1], dax2-dax1, yplc, yinc);
             }
             else
             {
                 yplc = y2 + mulscale16((dax2<<16)+65535-x2,yinc);
-                Bassert((unsigned)dax2 < (unsigned)xdim && (unsigned)dax1 < (unsigned)xdim+1);
-                qinterpolatedown16short((intptr_t)&dplc[dax2], dax1-dax2, yplc, yinc);
+                if (dax2 < cx1) { yplc += (cx1 - dax2) * yinc; dax2 = cx1; }
+                if (dax1 > cx2 + 1) dax1 = cx2 + 1;
+                if (dax1 > dax2)
+                    qinterpolatedown16short((intptr_t)&dplc[dax2], dax1-dax2, yplc, yinc);
             }
         }
         nextv = v;
@@ -8099,6 +8108,11 @@ static void dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16_t
 
     x1 = (lx>>16);
     x2 = (rx>>16);
+    // NNBuild: kept to the clip box like the spans above (overflowed edges).
+    if (x1 < cx1) x1 = cx1;
+    if (x2 > cx2 + 1) x2 = cx2 + 1;
+    if (x2 <= x1)
+        return;
 
     oy = 0;
     x = (x1<<16)-1-gx1;
@@ -8409,6 +8423,10 @@ static void dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16_t
                 if (startumost[x] > y1) y1 = startumost[x];
                 if (startdmost[x] < y2) y2 = startdmost[x];
             }
+            // NNBuild: and always within the clip box (RS_NOCLIP spans of an
+            // overflowed tile read past ylookup and the frame).
+            if (y1 < cy1) y1 = cy1;
+            if (y2 > cy2 + 1) y2 = cy2 + 1;
             if (y2 <= y1) continue;
 
             switch (y1-oy)
