@@ -891,6 +891,12 @@ static int A_ShootCustom(int const spriteNum, int const projecTile, int shootAng
             {
                 auto curHit = &hits[hitCount];
                 int const hitVoid = Proj_DoHitscan(spriteNum, (pProj->cstat >= 0) ? pProj->cstat : 256 + 1, &nextStartPos, zvel, shootAng, curHit);
+                {
+                    extern FILE *g_nnbTickTrace;
+                    if (g_nnbTickTrace)   // debug: NNB_TICKTRACE
+                        fprintf(g_nnbTickTrace, "H from %d at %d,%d,%d ang %d zvel %d -> void %d sprite %d wall %d sect %d at %d,%d,%d\n", spriteNum,
+                                nextStartPos.x, nextStartPos.y, nextStartPos.z, shootAng, zvel, hitVoid, curHit->sprite, curHit->wall, curHit->sect, curHit->x, curHit->y, curHit->z);
+                }
 
                 // Hit void space, bail.
                 if (hitVoid)
@@ -1826,6 +1832,12 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
         }
     }
 
+    {
+        extern FILE *g_nnbTickTrace;
+        if (g_nnbTickTrace)   // debug: NNB_TICKTRACE
+            fprintf(g_nnbTickTrace, "Z shoot %d tile %d projflag %d workslike %x player %d pred %d\n", spriteNum, projecTile,
+                    (int)A_CheckSpriteTileFlags(projecTile, SFLAG_PROJECTILE), (unsigned)Proj_GetProjectile(projecTile)->workslike, playerNum, (int)oldnet_predicting);
+    }
 #ifdef EDUKE32_STANDALONE
     return A_CheckSpriteTileFlags(projecTile, SFLAG_PROJECTILE) ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos) : -1;
 #else

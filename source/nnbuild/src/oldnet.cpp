@@ -1885,7 +1885,19 @@ void Net_BroadcastRotationMode(void)
             mmulti_sendpacket(i, packet, sizeof(packet));
 }
 
+static void Net_ParsePackets_(void);
+// NNBuild: a sound a packet sets off as it arrives (a chat line's) is this
+// computer's, even when packets are read during a game tick: it stays out of
+// the game logic's record of sounds (sounds.cpp, S_SimSoundContext).
 void Net_ParsePackets(void)
+{
+    extern int g_nnbLocalDepth;
+    ++g_nnbLocalDepth;
+    Net_ParsePackets_();
+    --g_nnbLocalDepth;
+}
+
+static void Net_ParsePackets_(void)
 {
     int i, j;
     int other;

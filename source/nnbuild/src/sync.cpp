@@ -26,6 +26,15 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #include "duke3d.h"
 
+// Debug files name themselves after the process (NETDUKE_SYNCDUMP, NNB_TICKTRACE...).
+#ifdef _WIN32
+# include <process.h>
+# define nnb_debug_getpid _getpid
+#else
+# include <unistd.h>
+# define nnb_debug_getpid getpid
+#endif
+
 char g_szfirstSyncMsg[MAX_SYNC_TYPES][60];
 int32_t g_syncCheckStartTick;
 
@@ -267,6 +276,20 @@ static SyncType_t syncType[] = {
 };
 #define NUM_SYNC_TYPES (int32_t)(sizeof(syncType) / sizeof(syncType[0]))
 
+// Debug: NNB_SYNCLOG=1 logs every sync value this machine computes (W) and
+// every one it checks from another (R), to synclog-<pid>.txt.
+static FILE *Net_SyncLog(void)
+{
+    static FILE *f;
+    static bool checked;
+    if (!checked)
+    {
+        checked = true;
+        if (getenv("NNB_SYNCLOG")) { char fn[40]; snprintf(fn, sizeof(fn), "synclog-%d.txt", (int)nnb_debug_getpid()); f = fopen(fn, "a"); }
+    }
+    return f;
+}
+
 void Net_GetSyncStat(void)
 {
     if (numplayers < 2)
@@ -274,6 +297,14 @@ void Net_GetSyncStat(void)
 
     for (int32_t i = 0; i < NUM_SYNC_TYPES; i++)
         syncData[INPUTFIFO_CURTICK][i] = syncType[i].func();
+
+    if (FILE *const sl = Net_SyncLog())
+    {
+        extern unsigned int g_moveThingsCount;
+        fprintf(sl, "W plc=%d mtc=%u", movefifoplc, g_moveThingsCount);
+        for (int32_t i = 0; i < NUM_SYNC_TYPES; i++) fprintf(sl, " %d", syncData[INPUTFIFO_CURTICK][i]);
+        fprintf(sl, " tsf=%d ns=%d\n", tailspritefree, Numsprites);
+    }
 
     // Set NETDUKE_SYNCDUMP to write per-tick state to syncdump.txt for
     // diffing runs against each other when chasing desyncs.
@@ -283,7 +314,7 @@ void Net_GetSyncStat(void)
     {
         syncDumpChecked = true;
         if (getenv("NETDUKE_SYNCDUMP"))
-            syncDumpFile = fopen("syncdump.txt", "w");
+            { char fn[40]; snprintf(fn, sizeof(fn), "syncdump-%d.txt", (int)nnb_debug_getpid()); syncDumpFile = fopen(fn, "a"); }
     }
 #if KRANDDEBUG
     // With NETDUKE_KRD set (requires a KRANDDEBUG=1 build), record a backtrace
@@ -501,6 +532,9 @@ void Net_GetSyncInfoFromPacket(char *packbuf, int *j, int otherconnectindex)
     {
         char head_sync = syncData[tickNum & (MOVEFIFOSIZ - 1)][sb];
         char player_sync = packbuf[(*j)++];
+        if (FILE *const sl = Net_SyncLog())
+            if (sb == 0 || player_sync != head_sync)
+                fprintf(sl, "R from=%d tick=%d plc=%d type=%d mine=%d theirs=%d\n", otherconnectindex, tickNum, movefifoplc, sb, head_sync, player_sync);
 
         if (player_sync != head_sync)
         {

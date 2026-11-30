@@ -54,7 +54,11 @@ static inline void VM_UseDummySprite(void)
 int g_errorLineNum;
 int g_tw;
 
+#include <set>
+
 static int X_DoExecute(void);
+bool VM_EventIsLocal(int event);
+extern FILE *g_nnbTickTrace;
 
 // The Duke module has no input.cpp of its own. These mirror the shared
 // Duke/Redneck helpers for the CON screen loop, so the module links on its own
@@ -175,6 +179,8 @@ void VM_ScriptInfo(intptr_t const* const ptr, int const range)
     }
 }
 
+FILE *g_nnbTickTrace; // debug: NNB_TICKTRACE=<tick>, see game.cpp
+
 void X_OnEvent(int iEventID, int iActor, int iPlayer, int lDist)
 {
     if (iEventID<0 || iEventID >= MAXEVENTS)
@@ -217,7 +223,49 @@ void X_OnEvent(int iEventID, int iActor, int iPlayer, int lDist)
 
         insptr = apScript + apScriptEvents[iEventID]; 
 
+        extern int g_nnbSimDepth;
+        uint32_t const seedBefore = randomseed;
+        static int watchPlayers = -1;
+        if (watchPlayers < 0) watchPlayers = getenv("NNB_SIMVARLOG") != nullptr;
+        static DukePlayer_t psBefore[MAXPLAYERS];
+        bool const watching = watchPlayers && !g_nnbSimDepth;
+        if (watching)
+            for (int p = 0; p < MAXPLAYERS; p++) if (g_player[p].ps) psBefore[p] = *g_player[p].ps;
+
+        // NNBuild: an event that runs on this computer alone (drawing, menus,
+        // sound; VM_EventIsLocal) must not move the game's random numbers.
+        bool const localEvent = VM_EventIsLocal(iEventID) && (networkmode >= 0 || numplayers > 1);
+        randomseed_t const randomBefore = g_random;
+        short const globalRandomBefore = g_globalRandom;
+
         while (!X_DoExecute());
+
+        if (localEvent)
+        {
+            randomseed = seedBefore;
+            g_random = randomBefore;
+            g_globalRandom = globalRandomBefore;
+        }
+
+        if (watching)
+            for (int p = 0; p < MAXPLAYERS; p++)
+                if (g_player[p].ps && memcmp(&psBefore[p], g_player[p].ps, sizeof(DukePlayer_t)))
+                {
+                    auto const *a = (uint8_t const *)&psBefore[p], *b = (uint8_t const *)g_player[p].ps;
+                    size_t off = 0; while (off < sizeof(DukePlayer_t) && a[off] == b[off]) off++;
+                    static std::set<uint64_t> seen;
+                    if (seen.insert(((uint64_t)iEventID << 32) | off).second)
+                        LOG_F(INFO, "simvar: event %d (%s) changed player %d's struct at byte %d outside the game tick (kickback %d weapon_pos %d)", iEventID, EventNames[iEventID], p, (int)off, g_player[p].ps->kickback_pic, g_player[p].ps->weapon_pos);
+                }
+
+        if (g_nnbTickTrace && g_nnbSimDepth && !oldnet_predicting)
+            fprintf(g_nnbTickTrace, "E %d a=%d p=%d seed %08x -> %08x ns=%d\n", iEventID, iActor, iPlayer, (unsigned)seedBefore, (unsigned)randomseed, Numsprites);
+        if (watchPlayers && !g_nnbSimDepth && randomseed != seedBefore)
+        {
+            static uint8_t seen[MAXEVENTS];
+            if (!seen[iEventID]++)
+                LOG_F(INFO, "simvar: event %d (%s) used the game's random numbers outside the game tick", iEventID, EventNames[iEventID]);
+        }
 
         if (vm.flags & VM_KILL)
         {
@@ -1219,6 +1267,20 @@ static int X_DoExecute(void)
 
     g_tw = tw;
     tw = VM_DECODE_INST(tw);
+
+    if (g_nnbTickTrace)
+    {
+        static int traceSprite = -2;
+        if (traceSprite == -2) { char const *e = getenv("NNB_TICKTRACE_SPRITE"); traceSprite = e ? atoi(e) : -1; }
+        extern int g_nnbSimDepth;
+        static int traceEvent = -2;
+        if (traceEvent == -2) { char const *e = getenv("NNB_TICKTRACE_EVENT"); traceEvent = e ? atoi(e) : -1; }
+        static int tracePic = -2;
+        if (tracePic == -2) { char const *e = getenv("NNB_TICKTRACE_PIC"); tracePic = e ? atoi(e) : -1; }
+        if (((traceSprite >= 0 && vm.spriteNum == traceSprite) || (traceEvent >= 0 && g_currentEvent == traceEvent)
+             || (tracePic >= 0 && (unsigned)vm.spriteNum < MAXSPRITES && sprite[vm.spriteNum].picnum == tracePic)) && g_nnbSimDepth && !oldnet_predicting)
+            fprintf(g_nnbTickTrace, "  L%d %s seed %08x ev %d s%d p%d\n", g_errorLineNum, VM_GetKeywordForID(tw), (unsigned)randomseed, g_currentEvent, vm.spriteNum, vm.playerNum);
+    }
 
     switch (tw)
     {
@@ -3539,6 +3601,12 @@ static int X_DoExecute(void)
             g_lastSaveSlot = *insptr++;
 
             if (g_lastSaveSlot > 9)
+                break;
+            // NNBuild: no script saves in a network game. Ion Fury's scripts
+            // autosave at every level start; in a network game that made every
+            // computer save the match (a multiplayer save each, several MB) and
+            // drew a frame inside the game tick on each.
+            if (networkmode >= 0 || numplayers > 1)
                 break;
             if ((tw == CON_SAVE) || !(ud.savegame[g_lastSaveSlot][0]))
             {
@@ -5960,8 +6028,12 @@ void A_Execute(int spriteNum, int playerNum, int playerDist)
     vm.flags = 0;
 
     insptr = 4 + (g_tile[vm.pSprite->picnum].execPtr);
+    uint32_t const traceSeed = randomseed;
     while (!X_DoExecute());
     insptr = NULL;
+    extern int g_nnbSimDepth;
+    if (g_nnbTickTrace && g_nnbSimDepth && !oldnet_predicting)
+        fprintf(g_nnbTickTrace, "A %d pic=%d p=%d d=%d seed %08x -> %08x ns=%d\n", spriteNum, picnum, playerNum, playerDist, (unsigned)traceSeed, (unsigned)randomseed, Numsprites);
     vm.flags &= ~VM_TERMINATE;
 
     if (vm.flags & VM_KILL)

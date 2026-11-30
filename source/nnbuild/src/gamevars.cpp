@@ -22,12 +22,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 //-------------------------------------------------------------------------
 
+#include <set>
 #include "duke3d.h"
 #include "gamedef.h"
 #include "osd.h"
 #include "gamevars.h"
 #include "gamestructures.h"
 
+int Gv_SimValue(gamevar_t const &var, int value); // NNBuild: see below
+bool VM_InGameLogic(void);
 gamevar_t aGameVars[MAXGAMEVARS];
 gamearray_t aGameArrays[MAXGAMEARRAYS];
 int g_gameVarCount = 0;
@@ -755,6 +758,115 @@ badindex:
     return -1;
 }
 
+
+// NNBuild: the values a script reads that belong to this computer alone (which
+// player is "me", the clock, the screen, the camera, the weapon as drawn)
+// differ between the computers of a network game. Read during the game tick
+// they make each computer play the game differently: Ion Fury's scripts, written
+// for one player, move effects and spawn rain with them every tick. In a
+// network game, during the tick, they read as values every computer agrees on:
+// "me" is the player the script is working for (the actor's nearest player, or
+// the sprite's when the script chose one, or the first player), the clock is
+// the game's own clock (lockclock), and the screen and camera are that player's
+// view on a 320x200 screen. Drawing and menus outside the tick are unchanged,
+// and so is a game for one player.
+// Whether the script now running is the game's logic, which every computer of a
+// network game runs alike, rather than drawing, menus, sound or the like, which
+// each computer runs for itself. Actor code runs only in the game tick; events
+// by their kind. EVENT_FAKEDOMOVETHINGS is the prediction of one's own moves.
+bool VM_EventIsLocal(int const event)
+{
+    static int8_t local[MAXEVENTS];
+    static bool init;
+    if (!init)
+    {
+        init = true;
+        static char const *const parts[] = { "DISPLAY", "MENU", "SCREEN", "LOADTILE", "MENUTILE", "BONUSTILE", "LOGO", "ANIMATESPRITES",
+                                             "SOUND", "CUTSCENE", "DRAWWEAPON", "CAPIR", "MUSICSLOT", "INIT", "SETDEFAULTS",
+                                             "VALIDATESTART", "NEWGAMECUSTOM", "LOADGAME", "SAVEGAME", "FAKEDOMOVETHINGS", "CHANGEMENU" };
+        for (int e = 0; e < MAXEVENTS; e++)
+            for (char const *part : parts)
+                if (strstr(EventNames[e], part) && strcmp(EventNames[e], "EVENT_RECOGSOUND"))
+                    local[e] = 1;
+    }
+    return (unsigned)event < MAXEVENTS && local[event];
+}
+
+int g_nnbLocalDepth; // >0 while packets are read (Net_ParsePackets): sounds then are this computer's (sounds.cpp)
+
+bool VM_InGameLogic(void)
+{
+    extern int g_nnbSimDepth;
+    if (g_currentEvent >= 0)
+        return !VM_EventIsLocal(g_currentEvent);
+    return g_nnbSimDepth > 0;
+}
+
+int Gv_SimPlayer(void)
+{
+    if ((unsigned)vm.playerNum < MAXPLAYERS && g_player[vm.playerNum].ps && g_player[vm.playerNum].connected)
+        return vm.playerNum;
+    if ((unsigned)vm.spriteNum < MAXSPRITES && sprite[vm.spriteNum].statnum != MAXSTATUS)
+    {
+        int const p = A_FindPlayer(&sprite[vm.spriteNum], NULL);
+        if ((unsigned)p < MAXPLAYERS && g_player[p].ps)
+            return p;
+    }
+    return connecthead;
+}
+
+int Gv_SimValue(gamevar_t const &var, int const value)
+{
+    if (networkmode < 0 && numplayers < 2)
+        return value;
+
+    void const *const a = (void const *)var.lValue;
+    int const p = Gv_SimPlayer();
+    auto const ps = g_player[p].ps;
+    if (!ps)
+        return value;
+
+    if (a == &myconnectindex || a == &screenpeek) return p;
+    if (a == &totalclock) return (int)lockclock;
+    if (a == &g_currentweapon) return ps->curr_weapon;
+    if (a == &g_kb) return ps->kickback_pic;
+    if (a == &xdim) return 320;
+    if (a == &ydim) return 200;
+    if (a == &windowxy1.x || a == &windowxy1.y) return 0;
+    if (a == &windowxy2.x) return 319;
+    if (a == &windowxy2.y) return 199;
+    if (a == &viewingrange || a == &yxaspect) return 65536;
+    if (a == &g_currentFrameRate) return REALGAMETICSPERSEC;
+    if (a == &g_gs || a == &g_looking_arc || a == &g_gun_pos || a == &g_weapon_xoffset || a == &g_looking_angSR1
+        || a == &display_mirror || a == &g_cameraDistance || a == &g_cameraClock)
+        return 0;
+
+    bool const q16 = (var.flags & GAMEVAR_PTR_MASK) == GAMEVAR_Q16PTR;
+    auto angle = [q16](fix16_t v) { return q16 ? fix16_to_int(v) : (int)v; };
+    if (a == &ud.camerapos.x || a == &predictedPlayer.pos.x) return ps->pos.x;
+    if (a == &ud.camerapos.y || a == &predictedPlayer.pos.y) return ps->pos.y;
+    if (a == &ud.camerapos.z || a == &predictedPlayer.pos.z) return ps->pos.z;
+    if (a == &ud.cameraq16ang || a == &predictedPlayer.q16ang) return angle(ps->q16ang);
+    if (a == &ud.cameraq16horiz || a == &predictedPlayer.q16horiz) return angle(ps->q16horiz);
+    if (a == &ud.camerasect || a == &predictedPlayer.cursectnum) return ps->cursectnum;
+    if (a == &predictedPlayer.opos.x) return ps->opos.x;
+    if (a == &predictedPlayer.opos.y) return ps->opos.y;
+    if (a == &predictedPlayer.opos.z) return ps->opos.z;
+    if (a == &predictedPlayer.vel.x) return ps->vel.x;
+    if (a == &predictedPlayer.vel.y) return ps->vel.y;
+    if (a == &predictedPlayer.vel.z) return ps->vel.z;
+    if (a == &predictedPlayer.q16horizoff) return angle(ps->q16horizoff);
+    if (a == &predictedPlayer.oq16horiz) return angle(ps->oq16horiz);
+    if (a == &predictedPlayer.oq16horizoff) return angle(ps->oq16horizoff);
+    if (a == &predictedPlayer.oq16ang) return angle(ps->oq16ang);
+    if (a == &predictedPlayer.jumping_counter) return ps->jumping_counter;
+    if (a == &predictedPlayer.jumping_toggle) return ps->jumping_toggle;
+    if (a == &predictedPlayer.on_ground) return ps->on_ground;
+    if (a == &predictedPlayer.hard_landing) return ps->hard_landing;
+    if (a == &predictedPlayer.return_to_center) return ps->return_to_center;
+    return value;
+}
+
 int __fastcall Gv_GetVar(int id, int iActor, int iPlayer)
 {
     if (id & (GV_FLAG_STRUCT | GV_FLAG_ARRAY))
@@ -786,6 +898,23 @@ int __fastcall Gv_GetVar(int id, int iActor, int iPlayer)
         case GAMEVAR_INT16PTR:  returnValue = *(int16_t*)var.lValue; break;
         case GAMEVAR_INT8PTR:   returnValue = *(uint8_t*)var.lValue; break;
         case GAMEVAR_Q16PTR:    returnValue = fix16_to_int(*(fix16_t*)var.lValue); break;
+    }
+
+    if (EDUKE32_PREDICT_FALSE(var.flags & GAMEVAR_SYNCCHECK))
+    {
+        if (VM_InGameLogic())
+        {
+            returnValue = Gv_SimValue(var, returnValue);
+            static int logIt = -1;
+            if (logIt < 0) logIt = getenv("NNB_SIMVARLOG") != nullptr;
+            if (logIt)
+            {
+                static std::set<uint64_t> seen;
+                uint64_t const key = ((uint64_t)(id & (MAXGAMEVARS - 1)) << 40) | ((uint64_t)(g_currentEvent & 0xffff) << 20) | (uint64_t)(vm.pSprite ? vm.pSprite->picnum & 0xfffff : 0);
+                if (seen.insert(key).second)
+                    LOG_F(INFO, "simvar: %s read in the game tick (event %d, actor tile %d)", var.szLabel, g_currentEvent, vm.pSprite ? vm.pSprite->picnum : -1);
+            }
+        }
     }
 
     return NEGATE_ON_CONDITION(returnValue, id & GV_FLAG_NEGATIVE);

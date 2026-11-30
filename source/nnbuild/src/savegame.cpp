@@ -23,6 +23,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#include <vector>
 #include "gameexec.h"
 #include "md4.h"
 
@@ -184,6 +185,52 @@ static void sv_preprojectilesave()
             Bmemcpy(&savegame_projectiledata[cnt++], g_tile[i].proj, sizeof(projectile_t));
         }
     }
+}
+
+// NNBuild: a saved game holds the projectiles as they are (proj), not their
+// defaults (defproj), which a new level copies back over them
+// (Gv_ResetSystemDefaults). Loading used to leave the defaults as whatever the
+// new allocation held: on a player who had joined a running match (the late
+// join loads a snapshot), every projectile a script defines (Ion Fury's
+// blood, sparks, ...) did nothing after the next level change, and the match
+// went out of step. The defaults come from this program's own CON, the same
+// on every computer; they are kept across the load. The old allocations are
+// freed rather than lost under the file's stale pointers.
+static std::vector<std::pair<int, projectile_t>> sv_keptProjectileDefaults;
+static std::vector<projectile_t *> sv_oldProjectileBlocks;
+
+static void sv_keepProjectileDefaults(void)
+{
+    sv_keptProjectileDefaults.clear();
+    sv_oldProjectileBlocks.clear();
+    for (int i = 0; i < MAXTILES; i++)
+    {
+        if (g_tile[i].defproj)
+            sv_keptProjectileDefaults.emplace_back(i, *g_tile[i].defproj);
+        if (g_tile[i].proj)
+            sv_oldProjectileBlocks.push_back(g_tile[i].proj);
+    }
+}
+
+static void sv_restoreProjectileDefaults(void)
+{
+    for (auto *const block : sv_oldProjectileBlocks)
+        Xfree(block);
+    sv_oldProjectileBlocks.clear();
+    for (auto &tile : g_tile)   // the file's pointers mean nothing here
+        if (!tile.proj)
+            tile.defproj = NULL;
+    for (auto const &kept : sv_keptProjectileDefaults)
+    {
+        auto &tile = g_tile[kept.first];
+        if (!tile.proj)   // defined by the script but not in the file: as defined
+        {
+            C_AllocProjectile(kept.first);
+            *tile.proj = kept.second;
+        }
+        *tile.defproj = kept.second;
+    }
+    sv_keptProjectileDefaults.clear();
 }
 
 static void sv_postprojectilesave()
@@ -445,6 +492,7 @@ int32_t G_LoadPlayer(int32_t spot)
     if (kdfread(&g_cloudX,sizeof(g_cloudX),1,fil) != 1) goto corrupt;
     if (kdfread(&g_cloudY,sizeof(g_cloudY),1,fil) != 1) goto corrupt;
 
+    sv_keepProjectileDefaults();   // NNBuild: see above
     if (kdfread(&g_tile[0], sizeof(tiledata_t), MAXTILES, fil) != MAXTILES) goto corrupt;
     if (kdfread(&g_scriptSize,sizeof(g_scriptSize),1,fil) != 1) goto corrupt;
     if (!g_scriptSize) goto corrupt;
@@ -505,6 +553,7 @@ int32_t G_LoadPlayer(int32_t spot)
         if (i.proj)
             i.proj = 0;
     sv_postprojectileload();
+    sv_restoreProjectileDefaults();   // NNBuild: see above
 
     if (kdfread(&lockclock,sizeof(lockclock),1,fil) != 1) goto corrupt;
     if (kdfread(&g_pskyidx,sizeof(g_pskyidx),1,fil) != 1) goto corrupt;
@@ -577,6 +626,7 @@ int32_t G_LoadPlayer(int32_t spot)
     if (kdfread(&g_dynTileList[0],sizeof(g_dynTileList[0]),g_dynTileListSize,fil) != g_dynTileListSize) goto corrupt;
 
     if (Gv_ReadSave(fil, lateJoinSnapshot)) goto corrupt;
+    if (lateJoinSnapshot && S_SimSoundRead(fil)) goto corrupt;   // NNBuild: the game logic's sounds
 
     kclose(fil);
 
@@ -1025,6 +1075,8 @@ int32_t G_SavePlayer(int32_t spot)
     dfwrite(&g_dynTileList[0],sizeof(g_dynTileList[0]),g_dynTileListSize,fil);
 
     Gv_WriteSave(fil, lateJoinSnapshot);
+    if (lateJoinSnapshot)
+        S_SimSoundWrite(fil);   // NNBuild: the game logic's sounds
 
     fclose(fil);
 

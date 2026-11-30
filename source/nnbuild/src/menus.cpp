@@ -1667,8 +1667,7 @@ void M_DisplayMenus(void)
 
         case 20001:
         {
-            rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-            menutext(160, 24, 0, 0, "NETWORK GAME");
+            Menu_DrawTopBarTitle(19, "NETWORK GAME");
 
 #ifdef __EMSCRIPTEN__
             // The web build can join a match: one from the lobby's list (the
@@ -1706,8 +1705,7 @@ void M_DisplayMenus(void)
 
         case 20010:   // HOST GAME
         {
-            rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-            menutext(160, 24, 0, 0, "HOST GAME");
+            Menu_DrawTopBarTitle(19, "HOST GAME");
 
             // A setting from an older file or the console may be out of range.
             if (g_netHostPort < NET_PORT_MIN || g_netHostPort > NET_PORT_MAX)
@@ -1746,8 +1744,7 @@ void M_DisplayMenus(void)
 
         case 20011:   // HOST PORT - typing the port for HOST GAME
         {
-            rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-            menutext(160, 24, 0, 0, "HOST PORT");
+            Menu_DrawTopBarTitle(19, "HOST PORT");
 
             mgametext(160, 64, "The UDP port players connect to:", 0, 2 + 8 + 16);
 
@@ -1803,8 +1800,7 @@ void M_DisplayMenus(void)
 
         case 20020:   // JOIN GAME - masterserver lobby list
         {
-            rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-            menutext(160, 24, 0, 0, "JOIN GAME");
+            Menu_DrawTopBarTitle(19, "JOIN GAME");
 
             // Up to this many matches fit above the two entries that follow them.
             enum { LIST_MAX = 10, ROW = 8 };
@@ -1911,8 +1907,7 @@ void M_DisplayMenus(void)
 
         case 20022:   // CONNECTING - reaching the server picked in JOIN GAME
         {
-            rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-            menutext(160, 24, 0, 0, "CONNECTING");
+            Menu_DrawTopBarTitle(19, "CONNECTING");
 
             // One step of the attempt per frame; nothing in it waits.
             struct msjoin_t join;
@@ -1975,8 +1970,7 @@ void M_DisplayMenus(void)
 
         case 20021:   // JOIN - manual address entry
         {
-            rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-            menutext(160, 24, 0, 0, "JOIN BY ADDRESS");
+            Menu_DrawTopBarTitle(19, "JOIN BY ADDRESS");
 
             // An IPv4 address, an IPv6 address or a host name, each with or
             // without a port (Menu_TypedAddressOk).
@@ -2368,8 +2362,7 @@ void M_DisplayMenus(void)
         case 20004:
         case 20005:
         {
-            rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-            menutext(160, 24, 0, 0, "MULTIPLAYER MACROS");
+            Menu_DrawTopBarTitle(19, "MULTIPLAYER MACROS");
 
             if (g_currentMenu == 20004)
             {
@@ -2481,8 +2474,7 @@ void M_DisplayMenus(void)
         case 10001:
         {
             c = 60;
-            rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-            menutext(160, 24, 0, 0, "ADULT MODE");
+            Menu_DrawTopBarTitle(19, "ADULT MODE");
 
             x = M_Probe(60, 50 + 16, 16, 2);
             if (x == -1)
@@ -2597,8 +2589,7 @@ void M_DisplayMenus(void)
             else
             {
                 rotatesprite(160 << 16, 200 << 15, 65536L, 0, MENUSCREEN, 16, 0, 10 + 64, 0, 0, xdim - 1, ydim - 1);
-                rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-                menutext(160, 24, 0, 0, "LOAD GAME");
+                Menu_DrawTopBarTitle(19, "LOAD GAME");
                 rotatesprite(101 << 16, 97 << 16, 65536 >> 1, 512, TILE_LOADSHOT, -32, 0, 4 + 10 + 64, 0, 0, xdim - 1, ydim - 1);
 
                 M_DisplaySaveGameList();
@@ -2783,8 +2774,7 @@ void M_DisplayMenus(void)
             else
             {
                 rotatesprite(160 << 16, 200 << 15, 65536L, 0, MENUSCREEN, 16, 0, 10 + 64, 0, 0, xdim - 1, ydim - 1);
-                rotatesprite(160 << 16, 19 << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-                menutext(160, 24, 0, 0, "SAVE GAME");
+                Menu_DrawTopBarTitle(19, "SAVE GAME");
 
                 rotatesprite(101 << 16, 97 << 16, 65536L >> 1, 512, TILE_LOADSHOT, -32, 0, 4 + 10 + 64, 0, 0, xdim - 1, ydim - 1);
                 sprintf(tempbuf, "PLAYERS: %-2d                      ", ud.multimode);
@@ -3147,10 +3137,16 @@ cheat_for_port_credits2:
                 if (PLUTOPAK)   // JBF 20030804
                     rotatesprite((c+100)<<16,36<<16,65536L,0,PLUTOPAKSPRITE+2,(sintable[((int32_t)totalclock<<4)&2047]>>11),0,2+8,0,0,xdim-1,ydim-1);
             }
-            int const menuY = FURY ? FURY_TOP_MENU_Y : (hasEditor ? 61 : 67);
+            // Ion Fury: NEW GAME, CONTINUE, MULTIPLAYER, OPTIONS, READ ME!, QUIT.
+            // MULTIPLAYER (NNBuild) opens the same host/join screens as Duke's;
+            // the list starts one row higher to keep QUIT on the screen.
+            int const menuY = FURY ? FURY_TOP_MENU_Y - FURY_TOP_MENU_STEP : (hasEditor ? 61 : 67);
             int const menuStep = FURY ? FURY_TOP_MENU_STEP : (hasEditor ? 15 : 16);
-            int const menuItems = FURY ? 5 : (hasEditor ? 8 : 7);
+            int const menuItems = FURY ? 6 : (hasEditor ? 8 : 7);
             x = M_Probe(c, menuY, menuStep, menuItems);
+            int const row = x;
+            if (FURY && x >= 2)   // map Ion Fury's rows onto the cases below
+                x = (x == 2) ? 100 : x - 1;
             if (x >= 0)
             {
                 if (ud.multimode > 1 && x == 0 && ud.recstat != 2)
@@ -3160,16 +3156,19 @@ cheat_for_port_credits2:
                 }
                 else
                 {
-                    last_zero = x;
+                    last_zero = row;
                     switch (x)
                     {
                     case 0:
                         ChangeToMenu(G_HasNewGameCustomChoices() ? MENU_NEWGAMECUSTOM : MENU_EPISODE);
                         break;
+                    case 100:   // Ion Fury: MULTIPLAYER
+                        KB_FlushKeyboardQueue();
+                        ChangeToMenu(MENU_NETWORK);
+                        break;
                     case 1:
                         if (FURY)
                         {
-                            last_zero = 1;
                             ChangeToMenu(MENU_LOAD);
                         }
                         else
@@ -3225,9 +3224,10 @@ cheat_for_port_credits2:
             if (FURY)
             {
                 menutext(c, menuY + menuStep * 1, MENUHIGHLIGHT(1), 0, "CONTINUE");
-                menutext(c, menuY + menuStep * 2, MENUHIGHLIGHT(2), PHX(-3), "OPTIONS");
-                menutext(c, menuY + menuStep * 3, MENUHIGHLIGHT(3), PHX(-4), "READ ME!");
-                menutext(c, menuY + menuStep * 4, MENUHIGHLIGHT(4), PHX(-5), "QUIT");
+                menutext(c, menuY + menuStep * 2, MENUHIGHLIGHT(2), 0, "MULTIPLAYER");
+                menutext(c, menuY + menuStep * 3, MENUHIGHLIGHT(3), PHX(-3), "OPTIONS");
+                menutext(c, menuY + menuStep * 4, MENUHIGHLIGHT(4), PHX(-4), "READ ME!");
+                menutext(c, menuY + menuStep * 5, MENUHIGHLIGHT(5), PHX(-5), "QUIT");
             }
             else
             {
@@ -3306,7 +3306,10 @@ cheat_for_port_credits2:
                 break;
             case 4:
                 last_fifty = 4;
-                ChangeToMenu(FURY ? MENU_QUITTOTITLE : MENU_STORY);
+                // Ion Fury's QUIT: to the title alone, but in a network game it
+                // leaves the match and the program (MENU_QUIT, as Duke's QUIT GAME);
+                // going to the title would leave the match without a word.
+                ChangeToMenu(FURY ? ((numplayers > 1 || networkmode >= 0) ? MENU_QUIT : MENU_QUITTOTITLE) : MENU_STORY);
                 break;
             case 5:
                 if (numplayers < 2)

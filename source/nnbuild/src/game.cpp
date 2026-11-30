@@ -70,7 +70,17 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <shellapi.h>
 #define UPDATEINTERVAL 604800 // 1w
 #include "winbits.h"
+
 #endif /* _WIN32 */
+// Debug files name themselves after the process (NETDUKE_SYNCDUMP, NNB_TICKTRACE...).
+#ifdef _WIN32
+# include <process.h>
+# define nnb_debug_getpid _getpid
+#else
+# include <unistd.h>
+# define nnb_debug_getpid getpid
+#endif
+
 int g_scriptSanityChecks = 1;
 
 user_defs ud;
@@ -115,6 +125,7 @@ static int nonsharedtimer;
 static void G_DrawCameraText(short i);
 static int G_MoveLoop(void);
 static int G_DoMoveThings(void);
+int g_nnbSimDepth; // NNBuild: >0 while the synchronised game tick runs (G_DoMoveThings)
 static int G_PlaybackDemo(void);
 
 enum
@@ -3882,6 +3893,11 @@ int A_InsertSprite(int whatsect,int s_x,int s_y,int s_z,int s_pn,int s_s,int s_x
     }
 
     int i = insertsprite(whatsect,s_ss);
+    {
+        extern FILE *g_nnbTickTrace;
+        if (g_nnbTickTrace && g_nnbSimDepth && !oldnet_predicting)   // debug: NNB_TICKTRACE
+            fprintf(g_nnbTickTrace, "S %d pic=%d owner=%d stat=%d seed %08x ev %d s%d\n", i, s_pn, s_ow, s_ss, (unsigned)randomseed, g_currentEvent, vm.spriteNum);
+    }
     int p;
     spritetype *s = &sprite[i];
 
@@ -8631,7 +8647,9 @@ static int parsedefinitions_game(scriptfile *pScript, int firstPass)
 
             for (keyIndex = 0; keyIndex < NUMGAMEFUNCTIONS; ++keyIndex)
             {
-                if (!(gamefuncBitmap & (1ULL << keyIndex)))
+                // NNBuild: chat and the player list stay for network games (as
+                // with CON's undefinegamefunc, gamedef.cpp).
+                if (!(gamefuncBitmap & (1ULL << keyIndex)) && keyIndex != gamefunc_SendMessage && keyIndex != gamefunc_Show_Scoreboard)
                 {
                     if (gamefunctions[keyIndex][0] != '\0')
                         hash_delete(&h_gamefuncs, gamefunctions[keyIndex]);
@@ -9384,7 +9402,26 @@ static int G_EndOfLevel(void)
     return 1;
 }
 
+static void G_DrawFrame_();
+// NNBuild: drawing a frame belongs to this computer alone, and computers draw
+// different numbers of frames. Scripts and effects that pick random numbers
+// while drawing (Ion Fury's do) must not move the game's random numbers, or
+// the next game tick differs between the computers of a network game.
 static void G_DrawFrame()
+{
+    int32_t const seed = randomseed;
+    randomseed_t const random = g_random;
+    short const globalRandom = g_globalRandom;
+    G_DrawFrame_();
+    if (networkmode >= 0 || numplayers > 1)
+    {
+        randomseed = seed;
+        g_random = random;
+        g_globalRandom = globalRandom;
+    }
+}
+
+static void G_DrawFrame_()
 {
     // only allow binds to function if the player is actually in a game (not in a menu, typing, et cetera) or demo
     CONTROL_BindsEnabled = (ud.gm == MODE_GAME || ud.gm == MODE_DEMO);
@@ -11060,7 +11097,16 @@ static int G_MoveLoop()
     return 0;
 }
 
+static int G_DoMoveThings_(void);
 static int G_DoMoveThings(void)
+{
+    ++g_nnbSimDepth;
+    int const r = G_DoMoveThings_();
+    --g_nnbSimDepth;
+    return r;
+}
+
+static int G_DoMoveThings_(void)
 {
     int i, j;
 //    char ch;
@@ -11164,6 +11210,49 @@ static int G_DoMoveThings(void)
 
     everyothertime++;
     g_moveThingsCount++;
+
+    {
+        extern FILE *g_nnbTickTrace;
+        static int traceTick = -2;
+        if (traceTick == -2) { char const *e = getenv("NNB_TICKTRACE"); traceTick = e ? atoi(e) : -1; }
+        static FILE *allTicks;
+        if (traceTick == 0)   // every tick, one file
+        {
+            static int session;
+            if (!allTicks || g_moveThingsCount == 1)   // a new file each time the tick count starts again (a late join)
+            {
+                if (allTicks) fclose(allTicks);
+                char fn[40];
+                static unsigned const startStamp = (unsigned)time(NULL); snprintf(fn, sizeof(fn), "ticktrace-%d-%u-%d.txt", (int)nnb_debug_getpid(), startStamp, session++);
+                allTicks = fopen(fn, "w");
+            }
+            g_nnbTickTrace = allTicks;
+            if (allTicks) fprintf(allTicks, "== tick %u seed %08x ns %d\n", g_moveThingsCount, (unsigned)randomseed, Numsprites);
+        }
+        else
+        {
+            if (g_nnbTickTrace) { fclose(g_nnbTickTrace); g_nnbTickTrace = nullptr; }
+            if ((int)g_moveThingsCount == traceTick) g_nnbTickTrace = fopen("ticktrace.txt", "w");
+        }
+    }
+    if (g_moveThingsCount == 1 && getenv("NETDUKE_STATEDUMP"))   // debug: the world as the first tick finds it
+    {
+        if (FILE *sf = fopen("statedump_000.txt", "w"))
+        {
+            fprintf(sf, "seed=%08x ns=%d\n", (unsigned)randomseed, Numsprites);
+            for (int32_t k = 0; k < MAXSPRITES; k++)
+                if (sprite[k].statnum != MAXSTATUS)
+                {
+                    fprintf(sf, "%d st=%d pic=%d %d,%d,%d a=%d e=%d lt=%d ht=%d ow=%d td=", k, sprite[k].statnum, sprite[k].picnum, sprite[k].x, sprite[k].y, sprite[k].z,
+                            sprite[k].ang, sprite[k].extra, sprite[k].lotag, sprite[k].hitag, sprite[k].owner);
+                    for (int t = 0; t < 10; t++)
+                        fprintf(sf, "%d%c", (int32_t)actor[k].t_data[t], t == 9 ? '\n' : ',');
+                }
+            fclose(sf);
+        }
+        extern void Net_DebugStateDump(const char *tag);
+        Net_DebugStateDump("before-first-tick");
+    }
 
     if (ud.recstat == 1) G_DemoRecord();
 

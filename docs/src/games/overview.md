@@ -61,11 +61,11 @@ of that runtime.
 | Host and join from the game's menus | Multiplayer menu | A server list only, see [Shadow Warrior](shadow-warrior.md#multiplayer) | - | - | - |
 | List your game on a lobby server (`--advertise`) | Yes | Yes | Yes | Yes | Yes |
 | Join the first listed game (`--joinlobby`) | - | Yes | Yes | Yes | Yes |
-| Join a match that is already running | Yes | Yes | - | - | Yes |
+| Join a match that is already running | Yes | Yes | Yes (`--startnow`) | Yes (`--latejoin`) | Yes |
 | Server without a window | Yes | Yes, as a player that stands still | - | Yes | Yes |
 | Server console (type commands in the terminal) | Yes | - | - | - | Linux and macOS |
 | Kick, ban, map rotation and the other host commands | Yes | - | - | - | - |
-| JavaScript and TypeScript mods | Yes | Limited | - | - | - |
+| JavaScript and TypeScript mods | Yes | Limited | Server scripts | Server scripts | Server scripts |
 | Map editor and projects | Yes | - | - | - | - |
 | Control by an AI assistant (MCP) | Yes | - | - | - | - |
 

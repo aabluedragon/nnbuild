@@ -1405,7 +1405,17 @@ int32_t __fastcall VM_GetPlayer(int const playerNum, int32_t labelNum, int const
         case PLAYER_FOOTPRINTSHADE:         return ps.footprintshade;
         case PLAYER_BOOT_AMOUNT:            return ps.inv_amount[GET_BOOTS];
         case PLAYER_SCREAM_VOICE:           return ps.scream_voice;
-        case PLAYER_GM:                     return ud.gm;
+        case PLAYER_GM:
+        {
+            // NNBuild: ud.gm is this computer's (its menu open, chat being typed).
+            // The game logic of a network game sees those two as off on every
+            // computer, or a script that pauses while the menu is open (Ion
+            // Fury's weapon bob) plays differently on the computer in the menu.
+            extern bool VM_InGameLogic(void);
+            if ((networkmode >= 0 || numplayers > 1) && VM_InGameLogic())
+                return ud.gm & ~(MODE_MENU | MODE_TYPE);
+            return ud.gm;
+        }
         case PLAYER_ON_WARPING_SECTOR:      return ps.on_warping_sector;
         case PLAYER_FOOTPRINTCOUNT:         return ps.footprintcount;
         case PLAYER_HBOMB_ON:               return ps.hbomb_on;

@@ -108,6 +108,11 @@ void S_Cleanup(void);
 void S_Update(void);
 void S_DetachSoundsFromSprite(int spriteNum);
 
+// NNBuild: the game logic's own record of its sounds in a network game (sounds.cpp)
+void S_SimSoundReset(void);
+void S_SimSoundWrite(FILE *fil);
+int  S_SimSoundRead(int fil);
+
 // Music Playback
 void S_MusicShutdown(void);
 void S_MusicStartup(void);

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Duke Nukem 3D: players rejoin a running match into the slot an earlier player
-# used, and pick up weapons. Everything runs on this computer, without a window.
+# Duke Nukem 3D (or Ion Fury, on the same runtime): players rejoin a running
+# match into the slot an earlier player used, and pick up weapons. Everything
+# runs on this computer, without a window.
 #
 #   NNB_GRP=/path/to/DUKE3D.GRP tests/duke/rejoin.sh [rounds]
+#   DUKE_GAME=ionfury NNB_GRP="/path/to/Ion Fury/fury.grp" tests/duke/rejoin.sh [rounds]
 #
 # A dedicated host (-dedicated -startnow, late join) runs the whole time. Each
 # round, one player joins; the host puts weapons in front of it (spawn
@@ -14,7 +16,9 @@
 # before it, whose weapons run dry while it plays.
 #
 # Environment:
-#   NNB_GRP      DUKE3D.GRP (the shareware one will do)
+#   NNB_GRP      DUKE3D.GRP (the shareware one will do), or Ion Fury's fury.grp
+#                (its fury.grpinfo next to it is used too)
+#   DUKE_GAME    duke (default) or ionfury
 #   NNB_BIN      the program (default: nnbuild in this source tree)
 #   DUKE_PORT    UDP port of the host (default 31600); players use the next ports
 #   DUKE_OPTS    game options of the host and players (default: -noffire -wstay
@@ -44,6 +48,15 @@ DELAY="${DUKE_DELAY:-0}"
 LOSS="${DUKE_LOSS:-0}"
 JITTER="${DUKE_JITTER:-0}"
 ROUNDS="${1:-30}"
+GAME="${DUKE_GAME:-duke}"
+case "$GAME" in
+    duke)    GRPNAME=DUKE3D.GRP
+             WEAPONS=(SHOTGUNSPRITE CHAINGUNSPRITE RPGSPRITE FREEZESPRITE DEVISTATORSPRITE SHRINKERSPRITE HBOMBAMMO TRIPBOMBSPRITE FIRSTGUNSPRITE);;
+    ionfury) GRPNAME=fury.grp
+             # I_SHOTGUN I_PLASMACROSSBOW I_MINIGUN I_SMG I_GRENADELAUNCHER I_CLUSTERPUCK and ammo (Ion Fury's names.con)
+             WEAPONS=(224 220 221 230 231 222 225 227 218);;
+    *) echo "DUKE_GAME: duke or ionfury"; exit 2;;
+esac
 
 [ -x "$BIN" ] || { echo "no program at $BIN (set NNB_BIN)"; exit 2; }
 [ -f "$GRP" ] || { echo "no $GRP"; exit 2; }
@@ -66,14 +79,15 @@ game() {
     local name="$1" keys="$2"; shift 2
     local d="$T/$name"
     mkdir -p "$d/home"
-    ln -sf "$GRP" "$d/DUKE3D.GRP"
+    ln -sf "$GRP" "$d/$GRPNAME"
+    [ -f "${GRP%.*}.grpinfo" ] && ln -sf "${GRP%.*}.grpinfo" "$d/"
     (
         cd "$d" || exit 1
         export HOME="$d/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
         unset DISPLAY WAYLAND_DISPLAY
         [ -n "$keys" ] && export LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$keys"
         # shellcheck disable=SC2086
-        exec "$BIN" --game duke -usecwd --skip-menu --skip-cinema -gamegrp "$d/DUKE3D.GRP" \
+        exec "$BIN" --game "$GAME" -usecwd --skip-menu --skip-cinema -gamegrp "$d/$GRPNAME" \
             -masteraddr 127.0.0.1:9 $OPTS "$@" > out.txt 2>&1
     ) < "${GAME_STDIN:-/dev/null}" &
     PID=$!
@@ -113,8 +127,6 @@ wait_for "$T/host/out.txt" 'E1L[0-9]\|Starting\|joinable' 30
 sleep 3
 H="$T/host/out.txt"
 
-
-WEAPONS=(SHOTGUNSPRITE CHAINGUNSPRITE RPGSPRITE FREEZESPRITE DEVISTATORSPRITE SHRINKERSPRITE HBOMBAMMO TRIPBOMBSPRITE FIRSTGUNSPRITE)
 walk() {  # random keys: walk, turn and fire for about <seconds>
     local s=0 k="s$1"
     while [ "$s" -lt "$2" ]; do
@@ -192,7 +204,7 @@ total=0
 for f in "$T"/*/out.txt; do total=$((total + $(count "$f" "$DESYNC"))); done
 {
     echo "run: $T   rounds: $ROUNDS   joined: $joined   rounds with a desync: $bad"
-    echo "options: $OPTS   delay: $DELAY ms   loss: $LOSS %   jitter: $JITTER ms   second player: ${DUKE_KEEP:-0}"
+    echo "game: $GAME   options: $OPTS   delay: $DELAY ms   loss: $LOSS %   jitter: $JITTER ms   second player: ${DUKE_KEEP:-0}"
     echo "desync lines: $total (host $(count "$H" "$DESYNC")${DUKE_KEEP:+, second player $(count "$T/keep/out.txt" "$DESYNC")})"
 } | tee "$T/result.txt"
 [ "$total" = 0 ] && [ "$joined" = "$ROUNDS" ]

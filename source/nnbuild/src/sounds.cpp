@@ -30,6 +30,151 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "vfs.h"
 
 #include <atomic>
+#include <vector>
+
+// ---- NNBuild: sounds as the game logic sees them, in a network game -------
+//
+// "Is this sound playing on this actor?" is a question about this computer's
+// sound card. In a network game its answer differs between computers (a
+// server without sound, sounds out of earshot, voices stolen), and Ion Fury's
+// scripts ask it in the game logic all the time (ifactorsound, soundonce,
+// stopsound): each computer then plays the game differently. So in a network
+// game the game logic gets its answer from this record instead: a sound the
+// game logic started plays, as far as the game logic knows, for the length of
+// its file (looping ones until stopped), on every computer alike. It counts in
+// lockclock, the game's own clock, and travels in a late joiner's snapshot.
+// Sound output itself is unchanged.
+
+namespace
+{
+struct SimSound
+{
+    int16_t sprite;   // -1: not tied to an actor
+    int16_t sound;
+    int32_t endClock; // INT32_MAX: until stopped
+};
+std::vector<SimSound> g_simSounds;
+std::vector<int32_t> g_simSoundLength;   // per sound, in clocks; -1 not known yet
+}
+
+static bool S_SimSoundsOn(void)
+{
+    return networkmode >= 0 || numplayers > 1;
+}
+
+// Whether the code now running is the game logic (see VM_InGameLogic), and not
+// the prediction of one's own moves.
+static bool S_SimSoundContext(void)
+{
+    extern bool VM_InGameLogic(void);
+    extern int g_nnbLocalDepth;   // reading packets: a chat line's sound is this computer's
+    return S_SimSoundsOn() && !oldnet_predicting && !g_nnbLocalDepth && VM_InGameLogic();
+}
+
+// The length of a sound's file in clocks (120 a second), read from the file:
+// the same on every computer with the same game data. Ogg Vorbis: the last
+// page's granule position over the sample rate; WAV: data over byte rate;
+// anything else: its size at 11025 bytes a second.
+static int32_t S_SimSoundLength(int const num)
+{
+    if ((unsigned)num >= g_simSoundLength.size())
+        g_simSoundLength.resize(num + 1, -1);
+    if (g_simSoundLength[num] >= 0)
+        return g_simSoundLength[num];
+
+    int32_t clocks = 120;
+    if (g_sounds[num] != &nullsound && g_sounds[num]->filename)
+    {
+        buildvfs_kfd fp = S_OpenAudio(g_sounds[num]->filename, g_loadFromGroupOnly, 0);
+        if (fp != buildvfs_kfd_invalid)
+        {
+            int32_t const size = kfilelength(fp);
+            uint8_t head[64] = {};
+            kread(fp, head, sizeof(head));
+            if (!memcmp(head, "OggS", 4))
+            {
+                uint32_t rate = 0;
+                for (int i = 0; i + 16 <= (int)sizeof(head); i++)
+                    if (head[i] == 1 && !memcmp(&head[i + 1], "vorbis", 6))
+                    {
+                        rate = head[i + 12] | (head[i + 13] << 8) | (head[i + 14] << 16) | ((uint32_t)head[i + 15] << 24);
+                        break;
+                    }
+                int32_t const tailSize = min(size, 65536);
+                std::vector<uint8_t> tail(tailSize);
+                klseek(fp, size - tailSize, SEEK_SET);
+                kread(fp, tail.data(), tailSize);
+                uint64_t granule = 0;
+                for (int i = tailSize - 14; i >= 0; i--)
+                    if (!memcmp(&tail[i], "OggS", 4))
+                    {
+                        for (int b = 7; b >= 0; b--) granule = (granule << 8) | tail[i + 6 + b];
+                        break;
+                    }
+                if (rate > 0 && granule > 0 && granule < (uint64_t)rate * 3600)
+                    clocks = (int32_t)(granule * 120 / rate);
+            }
+            else if (!memcmp(head, "RIFF", 4) && !memcmp(head + 8, "WAVE", 4))
+            {
+                uint32_t const byteRate = head[28] | (head[29] << 8) | (head[30] << 16) | ((uint32_t)head[31] << 24);
+                if (byteRate > 0)
+                    clocks = (int32_t)((int64_t)max(size - 44, 0) * 120 / byteRate);
+            }
+            else
+                clocks = (int32_t)((int64_t)size * 120 / 11025);
+            kclose(fp);
+        }
+    }
+    g_simSoundLength[num] = max<int32_t>(clocks, 1);
+    return g_simSoundLength[num];
+}
+
+static void S_SimSoundPrune(void)
+{
+    size_t out = 0;
+    for (auto const &e : g_simSounds)
+        if (e.endClock > (int32_t)lockclock)
+            g_simSounds[out++] = e;
+    g_simSounds.resize(out);
+}
+
+static void S_SimSoundStarted(int const num, int const spriteNum)
+{
+    if (!S_SimSoundContext() || (unsigned)num > (unsigned)g_highestSoundIdx || g_sounds[num] == &nullsound)
+        return;
+    S_SimSoundPrune();
+    if (g_simSounds.size() >= 4096)
+        g_simSounds.erase(g_simSounds.begin());
+    bool const loop = (g_sounds[num]->flags & SF_LOOP) != 0;
+    int32_t const end = loop ? INT32_MAX : (int32_t)lockclock + S_SimSoundLength(num);
+    g_simSounds.push_back({ (int16_t)((unsigned)spriteNum < MAXSPRITES ? spriteNum : -1), (int16_t)num, end });
+}
+
+void S_SimSoundReset(void)
+{
+    g_simSounds.clear();
+}
+
+void S_SimSoundWrite(FILE *fil)
+{
+    S_SimSoundPrune();
+    int32_t const n = (int32_t)g_simSounds.size();
+    dfwrite(&n, sizeof(n), 1, fil);
+    if (n)
+        dfwrite(g_simSounds.data(), sizeof(SimSound), n, fil);
+}
+
+int S_SimSoundRead(int fil)
+{
+    int32_t n = 0;
+    if (kdfread(&n, sizeof(n), 1, fil) != 1 || n < 0 || n > 4096)
+        return 1;
+    g_simSounds.resize(n);
+    if (n && kdfread(g_simSounds.data(), sizeof(SimSound), n, fil) != n)
+        return 1;
+    return 0;
+}
+
 
 int32_t g_numEnvSoundsPlaying, g_highestSoundIdx;
 static bool g_dukeTalk;
@@ -912,6 +1057,8 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t& pos)
     if (!Net_InPredictableState(spriteNum))
         return -1;
 
+    S_SimSoundStarted(num, spriteNum);
+
     int sndNum = X_OnEventWithReturn(EVENT_SOUND, spriteNum, screenpeek, num);
 
     if ((sndNum == -1 && num != -1) || !ud.config.SoundToggle || (unsigned)spriteNum >= MAXSPRITES) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
@@ -1074,6 +1221,8 @@ int S_PlaySound(int num)
     if (!Net_InPredictableState())
         return -1;
 
+    S_SimSoundStarted(num, -1);
+
     int sndnum = X_OnEventWithReturn(EVENT_SOUND, g_player[screenpeek].ps->i, screenpeek, num);
 
     if ((sndnum == -1 && num != -1) || !ud.config.SoundToggle) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
@@ -1136,6 +1285,15 @@ void S_StopEnvSound(int soundNum, int spriteNum)
 {
     if (!Net_InPredictableState(spriteNum))
         return;
+
+    if (S_SimSoundContext())
+    {
+        size_t out = 0;
+        for (auto const &e : g_simSounds)
+            if (!(e.sound == soundNum && (spriteNum == -1 || e.sprite == spriteNum)))
+                g_simSounds[out++] = e;
+        g_simSounds.resize(out);
+    }
 
     // Match the modern/Fury behavior: stopping an invalid, undefined, or
     // currently non-playing sound is a harmless no-op. Ion Fury scripts use
@@ -1339,6 +1497,15 @@ int A_CheckSoundPlaying(int spriteNum, int soundNum)
 {
     if (EDUKE32_PREDICT_FALSE((unsigned)soundNum > (unsigned)g_highestSoundIdx)) return 0;
 
+    if (S_SimSoundContext())
+    {
+        S_SimSoundPrune();
+        for (auto const &e : g_simSounds)
+            if (e.sound == soundNum && (spriteNum == -1 || e.sprite == spriteNum))
+                return 1;
+        return 0;
+    }
+
     if (g_nnbDukeAISoundCheckHook != NULL)
         return g_nnbDukeAISoundCheckHook(soundNum, spriteNum);
 
@@ -1357,6 +1524,15 @@ int A_CheckSoundPlaying(int spriteNum, int soundNum)
 // Check if actor <i> is playing any sound.
 int A_CheckAnySoundPlaying(int spriteNum)
 {
+    if (S_SimSoundContext())
+    {
+        S_SimSoundPrune();
+        for (auto const &e : g_simSounds)
+            if (e.sprite == spriteNum)
+                return 1;
+        return 0;
+    }
+
     int const msp = g_highestSoundIdx;
 
     for (int i = 0; i <= msp; ++i)
@@ -1377,6 +1553,14 @@ int A_CheckAnySoundPlaying(int spriteNum)
 int S_CheckSoundPlaying(int soundNum)
 {
     if (EDUKE32_PREDICT_FALSE((unsigned)soundNum > (unsigned)g_highestSoundIdx)) return false;
+    if (S_SimSoundContext())
+    {
+        S_SimSoundPrune();
+        for (auto const &e : g_simSounds)
+            if (e.sound == soundNum)
+                return true;
+        return false;
+    }
     return (g_sounds[soundNum]->playing != 0);
 }
 
@@ -1384,6 +1568,10 @@ void S_DetachSoundsFromSprite(int spriteNum)
 {
     if (oldnet_predicting)
         return;
+
+    for (auto &e : g_simSounds)   // the sound plays on, but no longer on this actor
+        if (e.sprite == spriteNum)
+            e.sprite = -1;
 
     for (int i = 0; i <= g_highestSoundIdx; ++i)
     {

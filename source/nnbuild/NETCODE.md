@@ -30,7 +30,66 @@ allocation order between machines is a **desync**.
   in-flight packets stamped with the old tick numbering don't false-positive the
   detector.
 
-**Determinism test hook:** `NETDUKE_SYNCDUMP=1` writes `syncdump.txt`.
+**What belongs to one computer (Duke runtime, Ion Fury above all).** A CON
+script can read things that differ between the computers of a match: which
+player is "me", the clock, the screen and camera, the weapon as drawn, whether
+a sound is playing, whether the menu is open. Read by the game logic, they make
+each computer play the game differently. Ion Fury's scripts, written for one
+player, do this all the time. So in a network game, while the **game logic**
+runs (`VM_InGameLogic`, gamevars.cpp: actor code, and every event but the
+drawing, menu, sound and prediction ones, `VM_EventIsLocal`):
+
+- the `GAMEVAR_SYNCCHECK` system variables read as values every computer agrees
+  on (`Gv_SimValue`): `myconnectindex`/`screenpeek` are the player the script is
+  working for (the actor's nearest player, the sprite's when the script chose
+  one, else `connecthead`), `totalclock` is `lockclock`, the screen is 320x200,
+  the camera and `my*` values are that player's;
+- `player[].gm` reads without `MODE_MENU` and `MODE_TYPE`;
+- sound queries (`ifactorsound`, `ifsound`, `soundonce`, `stopsound`,
+  `ifnosounds`) answer from the game logic's own record (sounds.cpp,
+  `S_SimSound*`): a sound the game logic started plays for its file's length
+  (Ogg: last granule over the rate; looping ones until stopped), counted in
+  `lockclock`; the record travels in the late-join snapshot after the game
+  variables;
+- the drawing of a frame (`G_DrawFrame`) and every local event put the game's
+  random numbers (`randomseed`, `g_random`, `g_globalRandom`) back as they
+  found them;
+- a script's `save`/`savenn` does nothing (Ion Fury autosaves at every level
+  start; in a network game that made every computer save the match);
+- a player whose health, armour and ammo caps were never set (CON sets player
+  0's only) takes `connecthead`'s at level start (`P_InheritPlayerCaps`), as a
+  late joiner does;
+- a sound a packet sets off as it arrives (chat, a server line) stays out of
+  the sound record, even when packets are read during a tick
+  (`g_nnbLocalDepth`, `Net_ParsePackets`).
+
+Also found with Ion Fury, true for every game on this runtime:
+
+- **Projectile defaults after a load.** A saved game (and so the late-join
+  snapshot) holds the script-defined projectiles as they are, not their
+  defaults, which every new level copies back over them. Loading left the
+  defaults empty, so on a player who had joined mid-match every scripted
+  projectile did nothing after the next level change. The defaults, which come
+  from the program's own CON, are kept across the load
+  (`sv_keepProjectileDefaults`, savegame.cpp).
+- **Chat and the player list** stay defined when a game's CON or `keyconfig`
+  removes them (Ion Fury removes both).
+- **`--headless` skips the intro** (`g_noLogo`): Ion Fury's logos held a
+  headless server for about 40 s before its level loaded.
+
+Nothing of this applies to a game for one player.
+
+**Determinism test hooks:** `NETDUKE_SYNCDUMP=1` writes `syncdump-<pid>.txt`
+(appended to, so a player that reconnects keeps its first session).
+`NNB_SYNCLOG=1` logs every sync value computed and checked (`synclog-<pid>.txt`).
+`NNB_TICKTRACE=0` writes every event and actor run of every game tick with the
+random seed before and after (`ticktrace-<pid>-<start>-<n>.txt`, a new file each
+time the tick count starts again); `NNB_TICKTRACE_SPRITE=<i>`,
+`NNB_TICKTRACE_PIC=<tile>` and `NNB_TICKTRACE_EVENT=<id>` add every CON
+instruction run for that sprite, tile or event. Two machines' files of one
+session compare tick by tick (the prediction is left out). `NNB_SIMVARLOG=1`
+logs a local value read by the game logic, and an event outside the tick that
+moves the random numbers or a player's data.
 `NNB_LJDUMP=1` writes `ljdump-<pid>.txt`: every player field by its script
 name, `g_player[]` (weapon order, colour, team), the game variables, at a
 late-join spawn and every 8 ticks; host and joiner lines for a tick should be

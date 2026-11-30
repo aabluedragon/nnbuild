@@ -5211,6 +5211,12 @@ repeatcase:
                     continue;
                 }
 
+                // NNBuild: chat and the player list are what a network game
+                // needs; a game for one player (Ion Fury) undefines them, and
+                // its players could then neither chat nor see the scores.
+                if (j == gamefunc_SendMessage || j == gamefunc_Show_Scoreboard)
+                    continue;
+
                 hash_delete(&h_gamefuncs, gamefunctions[j]);
                 gamefunctions[j][0] = '\0';
 

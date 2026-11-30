@@ -907,6 +907,8 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     g_netServerConsole = TRUE;
                     g_noSound = TRUE;
                     g_noMusic = TRUE;
+                    g_noLogo = 1;        // nobody watches the intro (see --headless)
+                    g_noLogoAnim = 1;
                     LOG_F(INFO, "Dedicated server enabled (headless, reading stdin).");
                     i++;
                     continue;
@@ -974,6 +976,10 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     g_netServerConsole = TRUE;
                     g_noSound = TRUE;
                     g_noMusic = TRUE;
+                    // Nobody watches the intro: Ion Fury's logos otherwise held
+                    // a headless server for about 40 s before its level loaded.
+                    g_noLogo = 1;
+                    g_noLogoAnim = 1;
                     LOG_F(INFO, "Headless dedicated server: no video, no sound (terminal only).");
                     i++;
                     continue;

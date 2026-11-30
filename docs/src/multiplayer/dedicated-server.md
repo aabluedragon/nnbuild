@@ -17,7 +17,7 @@ Start NNBuild with `--headless` (short `-hl`) or `--dedicated` (short `-dd`).
 In the Duke Nukem 3D family the two options do the same thing:
 
 - **The server is headless.** Headless means it has no window, no graphics and
-  no sound, and it does not look for game controllers. It needs only a
+  no sound, and it does not look for game controllers. It skips the intro. It needs only a
   terminal, so it runs on a machine without a screen and over SSH.
 - **The server reads commands from its terminal.** Whatever you type on its
   standard input is run as a console command. This is the admin console.

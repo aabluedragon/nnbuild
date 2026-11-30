@@ -1815,12 +1815,35 @@ static void insert_player_sprite(int pNum)
     p->cursectnum = s->sectnum;
 }
 
+static void P_InheritPlayerCaps(void)
+{
+    auto const refp = g_player[connecthead].ps;
+    if (!refp)
+        return;
+    for (int p = 0; p < MAXPLAYERS; p++)
+    {
+        auto const ps = g_player[p].ps;
+        if (!ps || ps == refp || ps->max_player_health > 0)
+            continue;
+        ps->max_player_health = refp->max_player_health;
+        ps->max_shield_amount = refp->max_shield_amount;
+        for (int w = 0; w < MAX_WEAPONS; w++)
+            ps->max_ammo_amount[w] = refp->max_ammo_amount[w];
+    }
+}
+
 static void resetpspritevars(char g)
 {
     short i;
     DukeStatus_t tsbar[MAXPLAYERS];
 
     UNREFERENCED_PARAMETER(g);
+
+    // The CON scripts set the health, armour and ammo caps for player 0 only
+    // (gamestartup, and Ion Fury's menus). A player whose caps were never set
+    // would spawn with 0 health, so it takes the first player's, as a late
+    // joiner does (P_SpawnLateJoiner). The same on every machine.
+    P_InheritPlayerCaps();
 
     if (ud.recstat != 2)
     {
@@ -2078,6 +2101,8 @@ void G_UpdateWeaponStay(void)
 
 int G_EnterLevel(int g)
 {
+    S_SimSoundReset();   // NNBuild: a new level starts with no sounds in the game logic's record
+
     int i;
 
     artCrossplayResetLevel();

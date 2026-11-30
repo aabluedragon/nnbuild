@@ -53,10 +53,33 @@ Ion Fury uses its own main script (`scripts/main.con`) and definitions file
 Because Ion Fury uses the Duke Nukem 3D runtime, the launch options of that
 runtime apply. See [Launch options](../reference/command-line.md).
 
-- **Multiplayer from the command line.** `-net`, `--latejoin`, `--startnow`,
-  `--dedicated` and `--advertise` are available, and so are the host console
-  commands. See [Hosting a match](../multiplayer/hosting.md).
+- **Multiplayer**, as in Duke Nukem 3D: **MULTIPLAYER** in the title menu
+  (player setup, the server list, join by address, host a game), or the launch
+  options `-net`, `--latejoin`, `--startnow`, `--dedicated` and `--advertise`,
+  with the host console commands. Players can join a match that is already
+  running and rejoin with their score. See [Hosting a match](../multiplayer/hosting.md).
 - **Mods in JavaScript or TypeScript.** See [Modding](../modding/overview.md).
+
+## Multiplayer
+
+Ion Fury plays online on the same network code as Duke Nukem 3D. Every player
+needs the same `fury.grp`. For example, a dedicated server that players can
+join at any time, and a player joining it:
+
+```sh
+nnbuild --game ionfury --game-dir "/home/you/games/Ion Fury" \
+    -dedicated -startnow -v1 -l1 -net /n0:4
+nnbuild --game ionfury --game-dir "/home/you/games/Ion Fury" -net /n0 192.0.2.10
+```
+
+Ion Fury's scripts were written for one player. In a network game NNBuild
+keeps them the same on every computer: what a script asks about "its" player,
+the clock, the screen, the menu or a sound that is playing gets the same answer
+on every computer, and the game does not autosave. Chat (**T**) and the player list (hold
+**Backslash**) work as in Duke Nukem 3D; Ion Fury's own setup leaves them out.
+In the in-game menu,
+**QUIT** leaves the match and the program, as Duke Nukem 3D's **QUIT GAME**
+does.
 
 ## Playing a Duke Nukem 3D level with Ion Fury
 
@@ -73,9 +96,9 @@ It starts level E3L6 of Duke Nukem 3D with Ion Fury as the game.
 
 ## Known limits
 
-- **No Multiplayer or Map Editor entry in the title menu.** Ion Fury's title
-  menu offers New Game, Continue, Options, Read Me and Quit. Start network
-  games with launch options.
+- **No Map Editor entry in the title menu.**
+- **The software renderer** (no OpenGL, or a test run without a display) can
+  crash in Ion Fury's menus on some screens. Use the OpenGL renderer.
 - **The map editor has no Ion Fury target.** It can target Duke Nukem 3D,
   NAM, NAPALM and WWII GI.
 - **Only Aftershock is built in.** Other releases depend on a `.grpinfo` file,

@@ -5,7 +5,7 @@
 #
 #   NNB_DATA=/folder/with/the/game/data tests/scripts/run.sh <game>
 #
-#   game: duke | sw | blood | rr | exhumed
+#   game: duke | ionfury | sw | blood | rr | exhumed
 #
 # What happens (as build247's vienna/scripts/test/run-local.sh for Duke):
 #   1. A host starts like the Vienna server: --headless --startnow --js server.ts.
@@ -47,6 +47,11 @@ joinnet() { local port=$((P + 11)); [ "$2" = b ] && port=$((P + 12)); echo -name
 case "$game" in
 duke)
     files="DUKE3D.GRP"; gameopt="--game duke --gamegrp DUKE3D.GRP"
+    hostopt="--coop 1 --volume 1 --level 1"; playeropt="--skip-cinema"
+    levels="E1L1 E1L2 E1L3 E1L4 E1L5 E1L6"; levelpat='E1L[0-9]:|Entering'
+    ;;
+ionfury)   # on the Duke runtime: as duke, with Ion Fury's data (fury.grp and its fury.grpinfo)
+    files="fury.grp fury.grpinfo"; gameopt="--game ionfury --gamegrp fury.grp"
     hostopt="--coop 1 --volume 1 --level 1"; playeropt="--skip-cinema"
     levels="E1L1 E1L2 E1L3 E1L4 E1L5 E1L6"; levelpat='E1L[0-9]:|Entering'
     ;;
