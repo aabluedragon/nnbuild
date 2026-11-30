@@ -426,6 +426,13 @@ static int resolve_peer(const char *spec, unsigned short defport_netorder, struc
             Bstrncpyz(host, spec, sizeof(host));
     }
 
+    // Windows answers no lookup before Winsock is started, and enet starts it
+    // only in netinit, after the command line's addresses are looked up here:
+    // a Windows player's "-net /n0 <host>" lost its host and the program waited
+    // as a host itself (release 1.0.7). Start enet (Winsock) first.
+    if (!enetstarted && enet_initialize() == 0)
+        enetstarted = 1;
+
     struct addrinfo hints, *res = NULL;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
