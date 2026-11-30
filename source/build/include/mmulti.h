@@ -45,7 +45,11 @@ int mmulti_getport(void);
 // (the eight above and MMULTI_PROTOCOL) with 10 bytes: the 9-byte answer and its
 // own MMULTI_PROTOCOL. Older hosts answer only the 8-byte one, which is how a
 // player tells that the host it wants to join is an older release.
-#define MMULTI_PROTOCOL 1
+// Raise it whenever two builds can no longer play together, also when only a
+// game's own data changes (the Duke snapshot gained Ion Fury's sound record
+// and projectile defaults in 1.0.8: protocol 2), so a mismatched player is
+// told so instead of failing on the snapshot.
+#define MMULTI_PROTOCOL 2
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

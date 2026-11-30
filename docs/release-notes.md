@@ -8,42 +8,38 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-A new network layer for every game, and smoother movement in network games
-of Shadow Warrior.
+Ion Fury in multiplayer, a fix for Windows players who could not join a
+game, and cleaner sound in the browser.
+
+**New**
+
+- **Ion Fury: multiplayer.** Ion Fury now has a MULTIPLAYER entry in its
+  main menu, like Duke Nukem 3D, and plays network games with the same
+  network code: the server list, joining and rejoining running matches,
+  players in a web browser, server scripts and chat. Its scripts were
+  written for one player; NNBuild keeps every machine in step with them.
+  See [Ion Fury](https://nnb.nukemnet.com/games/ion-fury.html#multiplayer).
+
+**Fixed**
+
+- **Windows: joining a game by its address did not work** in 1.0.7 (for
+  example `-net /n0 <address>`): the player waited as if it were the host.
+- **Web: crackling or warped sound,** worst in browsers that slow the page
+  down, such as Opera GX with its CPU limiter. The browser version now mixes
+  sound in larger blocks, at the browser's own sample rate.
+- **Web: Shadow Warrior, Blood and Redneck Rampage** send `!commands` to the
+  server, as Duke Nukem 3D does.
+- **Player skins:** the Trooper and Pig Cop skins no longer vanish during a
+  quick kick, and the Pig Cop lies flat when crouching.
+- **Late joiners after a level change** got projectiles with wrong settings
+  (all games on the Duke Nukem 3D code).
+- **Software renderer:** a crash when a menu drew pictures partly off the
+  screen (seen in Ion Fury).
 
 **Changed**
 
-- **A new network layer.** Every game now sends its network traffic over
-  ENet, a widely used library for games, in place of NNBuild's own
-  reliable-UDP code. The port, the server list, hole punching, players in a
-  web browser, joining and rejoining running matches all work as before.
-  Each player now has a connection of its own, which recovers better from
-  lost and reordered packets. The game listens on IPv4 and IPv6 together
-  where the system allows it, and on IPv4 only where it does not. See
-  [Hosting](https://nnb.nukemnet.com/multiplayer/hosting.html#ipv4-and-ipv6).
-- **1.0.7 cannot play with older releases.** Every player and the host need
-  1.0.7. A player of 1.0.6 or earlier who tries to join a 1.0.7 host is told
-  that the host runs another version (in Exhumed it gives up after 15
-  seconds), and a 1.0.7 player who tries to join an older host is told that
-  the host runs an older version.
-
-**Better**
-
-- **Shadow Warrior: smoother movement in a network game,** now as smooth as
-  in Duke Nukem 3D:
-  - Other players, monsters, doors and lifts no longer jitter back and forth
-    at some network delays, and on any uneven connection.
-  - Your view no longer moves in steps when you are dead, on a ladder, or in
-    a boat, a tank or a turret.
-  - When the prediction of your own movement turns out wrong, the view slides
-    to the right place instead of jumping.
-  - Your weapon sways with your movement at once, instead of a round trip
-    late. Raising, lowering and swinging it is drawn smoothly.
-
-  See [Your own movement in a network game](https://nnb.nukemnet.com/games/shadow-warrior.html#your-own-movement-in-a-network-game).
-- **Shadow Warrior:** `r_maxfps` limits the frame rate when it is set to a
-  number.
-- Changes from EDuke32, which NNBuild is based on, up to November 2026.
+- **1.0.8 cannot play with 1.0.7.** Every player and the host need 1.0.8.
+  A player of another version is told that the host runs another version.
 
 ## Downloads
 
