@@ -866,6 +866,21 @@ void Net_MasterCheckTimeouts(void)
         return;  // a roster change / state transfer is already in progress
 
     uint32_t const now = timerGetTicks();
+
+    // The host's own stalls (a slow first frame, loading textures, the window
+    // being dragged) are not the players' silence: their packets wait unread
+    // meanwhile. Move every player's last-heard time on by the stall, so only
+    // silence while the host was running counts.
+    static uint32_t lastCheck;
+    if (lastCheck && now - lastCheck > 1000)
+    {
+        LOG_F(INFO, "Host stalled for %u ms; not counted as the players' silence.", now - lastCheck);
+        for (int32_t i = 0; i < MAXPLAYERS; i++)
+            if (g_slotLastPacketMs[i])
+                g_slotLastPacketMs[i] += now - lastCheck;
+    }
+    lastCheck = now;
+
     for (int32_t i = 0; i < numplayers; i++)
     {
         if (i == myconnectindex || !g_player[i].connected)
@@ -4177,7 +4192,12 @@ void Net_WaitForPlayers()
         // that was closed, or one that found it cannot join after all.
         if (myconnectindex == connecthead)
         {
-            bool const waitedLong = timerGetTicks() - waitStart > 10000;
+            // Everyone is loading the level here, so this wait costs the
+            // others nothing extra. 10 s was too short: a Windows player
+            // starting Ion Fury for the first time (160 MB of data, its
+            // texture cache built on the first windowed start) reached this
+            // point 13 s after the host and was dropped.
+            bool const waitedLong = timerGetTicks() - waitStart > 45000;
             int32_t dropped = 0;
             TRAVERSE_CONNECT(i)
             {

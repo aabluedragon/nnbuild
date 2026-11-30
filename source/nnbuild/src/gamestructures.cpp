@@ -1735,6 +1735,12 @@ void __fastcall VM_SetPlayer(int const playerNum, int const labelNum, int const 
 
 int32_t __fastcall VM_GetPlayerInput(int const playerNum, int32_t labelNum)
 {
+    // A player who has left the match: no input, and no error. Ion Fury's
+    // scripts keep asking for it every tick (every machine drops a player at
+    // the same tick, so this stays in step); -1 read as every key held.
+    if ((unsigned)playerNum < MAXPLAYERS && g_player[playerNum].ps != NULL && !g_player[playerNum].connected && numplayers > 1)
+        return 0;
+
     if (((unsigned)playerNum >= MAXPLAYERS || g_player[playerNum].ps == NULL || !g_player[playerNum].connected) && g_scriptSanityChecks)
     {
         CON_ERRPRINTF("invalid player %d\n", playerNum);
@@ -1760,6 +1766,9 @@ int32_t __fastcall VM_GetPlayerInput(int const playerNum, int32_t labelNum)
 
 void __fastcall VM_SetPlayerInput(int const playerNum, int const labelNum, int32_t const newValue)
 {
+    if ((unsigned)playerNum < MAXPLAYERS && g_player[playerNum].ps != NULL && !g_player[playerNum].connected && numplayers > 1)
+        return;  // a player who has left the match (see VM_GetPlayerInput)
+
     if (((unsigned)playerNum >= MAXPLAYERS || g_player[playerNum].ps == NULL || !g_player[playerNum].connected) && g_scriptSanityChecks)
     {
         CON_ERRPRINTF("invalid player %d\n", playerNum);

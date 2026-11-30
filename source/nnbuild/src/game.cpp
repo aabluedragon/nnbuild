@@ -10515,6 +10515,17 @@ MAIN_LOOP_RESTART:
 
         G_DoCheats();
 
+        // A main loop that stops for over a second in a network game stops
+        // this machine's packets too, and the others may drop it: say so.
+        if (numplayers > 1 && (ud.gm & MODE_GAME))
+        {
+            static uint32_t lastLoop;
+            uint32_t const nowLoop = timerGetTicks();
+            if (lastLoop && nowLoop - lastLoop > 1000)
+                LOG_F(WARNING, "Main loop stalled for %u ms.", nowLoop - lastLoop);
+            lastLoop = nowLoop;
+        }
+
         // Runs every frame regardless of whether the simulation could advance,
         // so a lockstep stall opens the countdown dialog and eventually drops
         // the laggard instead of freezing the game.
