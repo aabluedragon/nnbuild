@@ -377,13 +377,29 @@ DisplayFragString(PLAYERp pp, short xs, short ys, const char *buffer)
     }
 }
 
+// NNBuild: the player's place in the frag bar: among the players that play,
+// left to right. A host that only watches (gNET.HostSpectates) has none, and
+// the first player is the leftmost, not the second.
+static short FragSlot(PLAYERp pp)
+{
+    short slot = 0;
+    for (PLAYERp p = Player; p < pp; p++)
+        if (!PlayerSpectates(p))
+            slot++;
+    return slot;
+}
+
 void
 DisplayFragNumbers(PLAYERp pp)
 {
     char buffer[32];
     short xs, ys;
     short frag_bar;
-    short pnum = pp - Player;
+    short pnum;
+
+    if (PlayerSpectates(pp))
+        return;
+    pnum = FragSlot(pp);
 
     static int xoffs[] =
     {
@@ -421,7 +437,11 @@ DisplayFragNames(PLAYERp pp)
 {
     short xs, ys;
     short frag_bar;
-    short pnum = pp - Player;
+    short pnum;
+
+    if (PlayerSpectates(pp))
+        return;
+    pnum = FragSlot(pp);
 
     static int xoffs[] =
     {

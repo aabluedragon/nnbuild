@@ -33,7 +33,7 @@ Some words used on this page:
   `The server runs an older version of NNBuild.` or
   `You cannot play with different versions of NNBuild!`. Releases before
   1.0.7 use another network protocol than 1.0.7 and later, and cannot play
-  with them at all; no two of 1.0.7 to 1.0.11 can play together either.
+  with them at all; no two of 1.0.7 to 1.0.12 can play together either.
 - **Use the 64-bit build unless your computer cannot run it.** To join a match
   that is already running, your build must be of the same kind as the host's:
   64-bit with 64-bit, or 32-bit with 32-bit. See

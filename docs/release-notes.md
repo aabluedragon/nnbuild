@@ -8,8 +8,9 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Fixes for Duke Nukem 3D and Shadow Warrior network games, and one format for
-the state of a match and its messages in every game.
+Fixes for Duke Nukem 3D, Shadow Warrior and Blood network games, and one
+format for the state of a match and its messages in every game. (1.0.11 was
+never published as a release; everything in it is here.)
 
 **Fixed**
 
@@ -23,6 +24,10 @@ the state of a match and its messages in every game.
   match (in the frag bar, standing in the level). A server with no window now
   only watches: it is not listed, can not be seen, hit or hurt, and is not
   aimed at.
+- **Shadow Warrior and Blood: the leftmost name at the top was empty, or said
+  "spectator",** in a match on a dedicated server. The first player is now the
+  leftmost; a server that only watches (Blood's spectator, a server with no
+  window) takes no place in that bar.
 
 **Changed**
 
@@ -31,7 +36,8 @@ the state of a match and its messages in every game.
   five games (checked, packed, with a clear message when it can not be used),
   and every network message is written and read the same way. The state that
   goes to a joining player is smaller than before (often under half).
-- **1.0.11 cannot play with 1.0.10.** Every player and the host need 1.0.11.
+- **1.0.12 cannot play with 1.0.10 or earlier.** Every player and the host
+  need 1.0.12.
   Shadow Warrior saved games from older versions do not load.
 
 ## Downloads

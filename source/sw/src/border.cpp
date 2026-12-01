@@ -194,7 +194,8 @@ SetFragBar(PLAYERp pp)
         return;
 
     //num_frag_bars = ((numplayers-1)/4)+1;
-    num_frag_bars = ((OrigCommPlayers-1)/4)+1;
+    // (NNBuild: a host that only watches takes no place in it.)
+    num_frag_bars = ((OrigCommPlayers - (gNet.HostSpectates ? 1 : 0) - 1)/4)+1;
 
     for (i = windowxy1.x; i <= windowxy2.x; i++)
     {

@@ -1637,6 +1637,9 @@ static float viewDrawParametricBlend(const float t)
     return sqt / (2.0f * (sqt - t) + 1.0f);
 }
 
+// NNBuild: how many players have a place in the bar at the top (viewDrawPlayerSlots).
+static int viewPlayersInBar(void);
+
 void viewDrawWeaponSelect(PLAYER* pPlayer, XSPRITE *pXSprite)
 {
     const int weaponIcons[][4] =
@@ -1681,7 +1684,7 @@ void viewDrawWeaponSelect(PLAYER* pPlayer, XSPRITE *pXSprite)
     int statsOffset = 0;
     if (gGameOptions.nGameType != kGameTypeSinglePlayer) // offset for multiplayer stats bar
     {
-        for (int nRows = (gNetPlayers - 1) / 4; nRows >= 0; nRows--)
+        for (int nRows = (viewPlayersInBar() - 1) / 4; nRows >= 0; nRows--)
         {
             statsOffset += 9;
         }
@@ -2047,9 +2050,31 @@ void DrawPackItemInStatusBar2(PLAYER *pPlayer, int x, int y, int x2, int y2, int
     DrawStatNumber("%3d", pPlayer->packSlots[pPlayer->packItemId].curAmount, kSBarNumberInv, x2, y2, 4, 0, nStat, nScale);
 }
 
+// NNBuild: whether player <p> takes no part in the match and has no place in
+// the bar at the top: a spectator (-mp_spectating), or a host with no window
+// (a server). The first player that plays is then the leftmost.
+static bool viewPlayerWatchesOnly(int p)
+{
+    if ((gGameOptions.uNetGameFlags & kNetGameFlagSpectatingAllow) && !strncmp(gProfile[p].name, "spectator", MAXPLAYERNAME))
+        return true;
+    return p == connecthead && netScoreHostHeadless();
+}
+
+static int viewPlayersInBar(void)
+{
+    int n = 0;
+    for (int p = connecthead; p >= 0; p = connectpoint2[p])
+        if (!viewPlayerWatchesOnly(p))
+            n++;
+    return n;
+}
+
 void viewDrawPlayerSlots(void)
 {
-    for (int nRows = (gNetPlayers - 1) / 4; nRows >= 0; nRows--)
+    int const nPlayers = viewPlayersInBar();
+    if (nPlayers <= 0)
+        return;
+    for (int nRows = (nPlayers - 1) / 4; nRows >= 0; nRows--)
     {
         for (int nCol = 0; nCol < 4; nCol++)
         {
@@ -2063,10 +2088,13 @@ char gTempStr[128];
 void viewDrawPlayerFrags(void)
 {
     viewDrawPlayerSlots();
-    for (int i = 0, p = connecthead; p >= 0; i++, p = connectpoint2[p])
+    for (int i = 0, p = connecthead; p >= 0; p = connectpoint2[p])
     {
-        int x = 80 * (i & 3);
-        int y = 9 * (i / 4);
+        if (viewPlayerWatchesOnly(p))
+            continue;   // NNBuild: no place in the bar
+        int const nSlot = i++;
+        int x = 80 * (nSlot & 3);
+        int y = 9 * (nSlot / 4);
         int col = playerColorPalDefault(gPlayer[p].teamIdPal);
         char* name = gProfile[p].name;
         if ((gProfile[p].skill == 2) || (gGameOptions.uNetGameFlags&kNetGameFlagSkillIssue))
@@ -2083,10 +2111,13 @@ void viewDrawPlayerFrags(void)
 void viewDrawPlayerFlags(void)
 {
     viewDrawPlayerSlots();
-    for (int i = 0, p = connecthead; p >= 0; i++, p = connectpoint2[p])
+    for (int i = 0, p = connecthead; p >= 0; p = connectpoint2[p])
     {
-        int x = 80 * (i & 3);
-        int y = 9 * (i / 4);
+        if (viewPlayerWatchesOnly(p))
+            continue;   // NNBuild: no place in the bar
+        int const nSlot = i++;
+        int x = 80 * (nSlot & 3);
+        int y = 9 * (nSlot / 4);
         int col = playerColorPalDefault(gPlayer[p].teamIdPal);
         char* name = gProfile[p].name;
         if ((gProfile[p].skill == 2) || (gGameOptions.uNetGameFlags&kNetGameFlagSkillIssue))
@@ -2231,7 +2262,7 @@ void viewDrawMultiKill(ClockTicks arg)
     int nY = 40;
     if (gGameOptions.nGameType != kGameTypeSinglePlayer) // offset for multiplayer stats bar
     {
-        for (int nRows = (gNetPlayers - 1) / 4; nRows >= 0; nRows--)
+        for (int nRows = (viewPlayersInBar() - 1) / 4; nRows >= 0; nRows--)
         {
             nY += 5;
         }
@@ -2359,7 +2390,7 @@ void viewDrawWinner(const char *pString, int nPal)
     int nY = 40;
     if (gGameOptions.nGameType != kGameTypeSinglePlayer) // offset for multiplayer stats bar
     {
-        for (int nRows = (gNetPlayers - 1) / 4; nRows >= 0; nRows--)
+        for (int nRows = (viewPlayersInBar() - 1) / 4; nRows >= 0; nRows--)
         {
             nY += 5;
         }
@@ -2685,7 +2716,7 @@ void UpdateStatusBar(ClockTicks arg)
             if (!gTeamsScoreStyle)
             {
                 int nY = 0;
-                for (int nRows = (gNetPlayers - 1) / 4; nRows >= 0; nRows--)
+                for (int nRows = (viewPlayersInBar() - 1) / 4; nRows >= 0; nRows--)
                 {
                     nY += 9;
                 }
@@ -3045,7 +3076,7 @@ void viewResizeView(int size)
         gViewY1 = ydim-1;
         if (bDrawFragsBg)
         {
-            gViewY0 = (tilesiz[2229].y*ydim*((gNetPlayers+3)/4))/200;
+            gViewY0 = (tilesiz[2229].y*ydim*((viewPlayersInBar()+3)/4))/200;
         }
         gViewX0S = divscale16(gViewX0, xscalecorrect);
         gViewY0S = divscale16(gViewY0, yscale);
@@ -3060,7 +3091,7 @@ void viewResizeView(int size)
         gViewY1 = ydim-1-(25*ydim)/200;
         if (bDrawFragsBg)
         {
-            gViewY0 = (tilesiz[2229].y*ydim*((gNetPlayers+3)/4))/200;
+            gViewY0 = (tilesiz[2229].y*ydim*((viewPlayersInBar()+3)/4))/200;
         }
 
         int height = gViewY1-gViewY0;
@@ -3077,7 +3108,7 @@ void viewResizeView(int size)
     viewUpdateWeatherRatio();
     if (gViewMode == 4) // 2D map view
     {
-        int nOffset = bDrawFragsBg && !VanillaMode() ? (tilesiz[2229].y*ydim*((gNetPlayers+3)/4))/200 : 0;
+        int nOffset = bDrawFragsBg && !VanillaMode() ? (tilesiz[2229].y*ydim*((viewPlayersInBar()+3)/4))/200 : 0;
         nOffset = divscale16(nOffset, yscale);
         nOffset += gGameOptions.nGameType == kGameTypeSinglePlayer && !VanillaMode() ? 6 : 1;
         gGameMessageMgr.SetCoordinates(1, nOffset);
