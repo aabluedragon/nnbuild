@@ -44,6 +44,23 @@ typedef struct
 // Host: builds the probe if one is due (once a second). Returns its length, or
 // 0 if none is due yet; then send the buffer to every other connected player.
 // buf needs 9 + 2*NNB_SCORE_MAXSLOTS bytes.
+// What the scoreboard shows: the ping of a player slot in ms (-1: not known
+// yet), and whether the host has no window and plays no part (it is then left
+// off the board). The host knows the latter of itself.
+static inline int NNB_PingOf(nnb_ping_t const *pt, int slot)
+{
+    if ((unsigned)slot >= NNB_SCORE_MAXSLOTS || !pt->known)
+        return -1;
+    return pt->ms[slot];
+}
+
+static inline int NNB_PingHostHeadless(nnb_ping_t const *pt, int amHost, int iAmHeadless)
+{
+    if (amHost)
+        return iAmHeadless != 0;
+    return (pt->hostFlags & NNB_PING_HOSTHEADLESS) != 0;
+}
+
 static inline int NNB_PingMakeProbe(nnb_ping_t *pt, uint8_t type, int nslots, int hostHeadless, uint8_t *buf)
 {
     uint32_t const now = timerGetTicks();

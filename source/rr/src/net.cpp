@@ -50,9 +50,7 @@ ENetHost *g_netServer = NULL;
 static void Net_WebBackToMenu(const char *reason)
 {
     LOG_F(INFO, "%s Returning to the menu.", reason);
-    EM_ASM({ Module['nnbRestart']('menu', UTF8ToString($0)); }, reason);
-    for (;;)   // the page is on its way out; nothing more of the game may run
-        emscripten_sleep(1000);
+    mmulti_webrestart("menu", reason);
 }
 #endif
 ENetHost *g_netClient = NULL;
@@ -88,16 +86,12 @@ static nnb_ping_t s_scorePing;
 
 int32_t RR_ScorePing(int32_t playerNum)
 {
-    if ((unsigned)playerNum >= NNB_SCORE_MAXSLOTS || !s_scorePing.known)
-        return -1;
-    return s_scorePing.ms[playerNum];
+    return NNB_PingOf(&s_scorePing, playerNum);
 }
 
 int32_t RR_ScoreHostHeadless(void)
 {
-    if (g_netServer)
-        return g_forceHeadless != 0;
-    return (s_scorePing.hostFlags & NNB_PING_HOSTHEADLESS) != 0;
+    return NNB_PingHostHeadless(&s_scorePing, g_netServer != NULL, g_forceHeadless);
 }
 
 #ifdef NETCODE_DISABLE
@@ -1527,25 +1521,13 @@ char syncstat[MAXSYNCBYTES];
 int syncvaltail, syncvaltottail;
 
 static int crctable[256];
-#define updatecrc(dcrc,xz) (dcrc = (crctable[((dcrc)>>8)^((xz)&255)]^((dcrc)<<8)))
+#include "nnbsynccrc.h"
+#include "nnbsyncstream.h"
+#define updatecrc(dcrc,xz) NNB_SYNC_UPDATECRC(crctable, dcrc, xz)
 
 void initsynccrc(void)
 {
-    int i, j, k, a;
-
-    for (j=0;j<256;j++)     //Calculate CRC table
-    {
-        k = (j<<8); a = 0;
-        for (i=7;i>=0;i--)
-        {
-            if (((k^a)&0x8000) > 0)
-                a = ((a<<1)&65535) ^ 0x1021;   //0x1021 = genpoly
-            else
-                a = ((a<<1)&65535);
-            k = ((k<<1)&65535);
-        }
-        crctable[j] = (a&65535);
-    }
+    NNB_SyncCrcInit(crctable);
 }
 
 char Net_PlayerSync(void)
@@ -1737,23 +1719,9 @@ static char(*SyncFunc[MAXSYNCBYTES + 1])(void) =
 
 void Net_GetSyncStat(void)
 {
-    int i;
-    playerdata_t *pp = &g_player[myconnectindex];
-    unsigned int val;
-    static unsigned int count;
-
     if (numplayers < 2)
         return;
-
-    for (i = 0; SyncFunc[i]; i++)
-    {
-        pp->syncval[pp->syncvalhead & (SYNCFIFOSIZ - 1)][i] = (*SyncFunc[i])();
-    }
-
-    val = pp->syncval[pp->syncvalhead & (SYNCFIFOSIZ - 1)][0];
-    count += val;
-
-    pp->syncvalhead++;
+    NNB_SyncRecord(g_player, myconnectindex, SyncFunc);   // glue/nnbsyncstream.h
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -1832,101 +1800,37 @@ void Net_DisplaySyncMsg(void)
 
 void  Net_AddSyncInfoToPacket(int *j)
 {
-    int sb;
-    int count = 0;
-
-    // sync testing
-    while (g_player[myconnectindex].syncvalhead != syncvaltail && count++ < 4)
-    {
-        for (sb = 0; sb < g_numSyncBytes; sb++)
-            packbuf[(*j)++] = g_player[myconnectindex].syncval[syncvaltail & (SYNCFIFOSIZ - 1)][sb];
-
-        syncvaltail++;
-    }
+    NNB_SyncAddToPacket(g_player, myconnectindex, g_numSyncBytes, &syncvaltail, packbuf, j);
 }
 
 void Net_GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnectindex)
 {
-    int sb;
-    playerdata_t *ppo = &g_player[otherconnectindex];
-    char found = 0;
-
-    // have had problems with this routine crashing when players quit
-    // games.
-
     // if ready2send is not set then don't try to get sync info
-
     if (!ready2send)
         return;
 
-    // Suspect that its trying to traverse the connect list
-    // for a player that does not exist.  This tries to take care of that
-
+    // Only from a player in the list of players (one who has just quit may
+    // still have a packet on its way).
+    char found = 0;
     for (int TRAVERSE_CONNECT(i))
-    {
         if (otherconnectindex == i)
             found = 1;
-    }
-
     if (!found)
         return;
 
-    // sync testing
-    //while ((*j) != packbufleng) // changed this on Kens suggestion
-    while ((*j) < packbufleng)
-    {
-        for (sb = 0; sb < g_numSyncBytes; sb++)
-        {
-            ppo->syncval[ppo->syncvalhead & (SYNCFIFOSIZ - 1)][sb] = packbuf[(*j)++];
-        }
-        ppo->syncvalhead++;
-    }
-
-    // update syncstat
-    // if any of the syncstat vars is non-0 then there is a problem
-
-    // NNBuild: the values of one tick are compared once this machine has them
-    // from everyone it hears from. The host hears from every player. A player
-    // hears from the host only, so it compares the host's values with its own.
-    // (This used to compare a player only when its "connected" flag was set,
-    // which nothing ever set, so a loss of sync was never noticed; and with
-    // three players or more, the players did not compare at all.)
-    int const host = connecthead;
-
-    while (1)
-    {
-        if (g_player[host].syncvalhead == syncvaltottail || g_player[myconnectindex].syncvalhead == syncvaltottail)
-            return;
-
-        if (myconnectindex == host)
-            for (int TRAVERSE_CONNECT(i))
-                if (g_player[i].playerquitflag && g_player[i].syncvalhead == syncvaltottail)
-                    return;
-
-        int const slot = syncvaltottail & (SYNCFIFOSIZ - 1);
-
-        for (int TRAVERSE_CONNECT(i))
-        {
-            if (i == host || !g_player[i].playerquitflag || (myconnectindex != host && i != myconnectindex))
-                continue;
-
-            for (sb = 0; sb < g_numSyncBytes; sb++)
-            {
-                if (g_player[i].syncval[slot][sb] != g_player[host].syncval[slot][sb])
-                {
-                    // Written to the log the first time each part differs.
-                    if (!syncstat[sb])
-                        LOG_F(ERROR, "Out of sync: %s differ between player %d (%s) and the host at tick %d",
-                              (unsigned)sb < ARRAY_SIZE(SyncParts) ? SyncParts[sb] : "the state", i,
-                              g_player[i].user_name, syncvaltottail);
-                    syncstat[sb] = 1;
-                }
-            }
-        }
-
-        syncvaltottail++;
-    }
+    // The values of one tick are compared once this machine has them from
+    // everyone it hears from (glue/nnbsyncstream.h, shared with Shadow Warrior).
+    NNB_SyncFromPacket(g_player, myconnectindex, connecthead, otherconnectindex, g_numSyncBytes,
+                       packbuf, packbufleng, j, &syncvaltottail, syncstat,
+                       [](int i) { return g_player[i].playerquitflag != 0; },
+                       [](int sb, int i, int tick) {
+                           // Written to the log the first time each part differs.
+                           LOG_F(ERROR, "Out of sync: %s differ between player %d (%s) and the host at tick %d",
+                                 (unsigned)sb < ARRAY_SIZE(SyncParts) ? SyncParts[sb] : "the state", i,
+                                 g_player[i].user_name, tick);
+                       });
 }
+
 
 void Net_ClearFIFO(void)
 {
@@ -3212,64 +3116,38 @@ void Net_SetAdvertise(const char *addr) { NNB_SetAdvertise(addr); }  // -adverti
 
 // NNBuild: the game's names are written for its menu font, all in capitals.
 // "HARD ASS" becomes "Hard Ass" for the lobby's list.
-static const char *Net_ListName(const char *name, char *out, size_t size)
-{
-    int wordStart = 1;
-    size_t i = 0;
-
-    for (; name && name[i] && i + 1 < size; i++)
-    {
-        char const c = name[i];
-        out[i] = wordStart ? c : (char)Btolower(c);
-        wordStart = !isalnum((unsigned char)c) && c != '\'';
-    }
-
-    out[i] = 0;
-    return out;
-}
+#include "nnblobby.h"
 
 // NNBuild: what this match says about itself in the lobby's list, besides its
 // name, map and player counts (the keys are in masterserver.h). Set before
 // every report; what changed goes out with the next one.
 static void Net_SetLobbyInfo(void)
 {
-    char listName[64];
-
+    nnb_matchinfo_t m = {};
     // the game data: the demo or which full game
-    NNB_SetInfo("edition", g_selectedGrp && g_selectedGrp->type ? g_selectedGrp->type->name
-                           : RRRA ? "Redneck Rampage: Rides Again" : "Redneck Rampage");
+    m.edition = g_selectedGrp && g_selectedGrp->type ? g_selectedGrp->type->name
+              : RRRA ? "Redneck Rampage: Rides Again" : "Redneck Rampage";
 
     // the map: one of the game's own levels (with its title) or a map file
-    int const userMap = boardfilename[0] != 0;
-    char const *title = NULL;
+    m.userMap = boardfilename[0] != 0;
+    if (!m.userMap && (unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
+        m.mapTitle = g_mapInfo[ud.volume_number*MAXLEVELS + ud.level_number].name;
 
-    if (!userMap && (unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
-        title = g_mapInfo[ud.volume_number*MAXLEVELS + ud.level_number].name;
-
-    NNB_SetInfo("maptype", userMap ? "user" : "level");
-    NNB_SetInfo("maptitle", title ? Net_ListName(title, listName, sizeof(listName)) : "");
-
-    NNB_SetInfo("mode", (unsigned)ud.coop < MAXGAMETYPES ? Net_ListName(g_gametypeNames[ud.coop], listName, sizeof(listName)) : "");
+    m.mode = (unsigned)ud.coop < MAXGAMETYPES ? g_gametypeNames[ud.coop] : "";
 
     // enemies, and how hard they are (the game counts its skills from 1)
-    int const monsters = !ud.monsters_off;
-    char const *skillName = "";
-
-    NNB_SetInfo("monsters", monsters ? "1" : "0");
-
-    if (monsters && ud.player_skill >= 1 && ud.player_skill <= g_skillCnt)
+    m.monsters = !ud.monsters_off;
+    if (ud.player_skill >= 1 && ud.player_skill <= g_skillCnt)
     {
-        NNB_SetInfoInt("skill", ud.player_skill);
-        skillName = g_skillNames[ud.player_skill-1];
+        m.skill = ud.player_skill;
+        m.skillName = g_skillNames[ud.player_skill-1];
     }
-    else
-        NNB_SetInfo("skill", "");
-
-    NNB_SetInfo("skillname", Net_ListName(skillName, listName, sizeof(listName)));
 
     // Players in web browsers join through the enet host's own socket
     // (enet_webnet.h), unless --noweb.
-    NNB_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
+    m.web = mmulti_webplayersallowed();
+    m.titleCase = 1;
+    NNB_SetMatchInfo(NNB_SetInfo, &m);
 }
 
 void Net_HostAdvertise(void)  // pulse this server to the masterserver (host only)
@@ -3318,11 +3196,10 @@ int Net_JoinLobby(const char *masterAddr)
 // before the match-start NEW_GAME packet, so the client has the files by the time
 // it enters the level. Mirrors the Blood/Duke transfer (FNV-1a crc, 1KB chunks).
 // Wire constants + crc/byte helpers are shared in netshared.h (NNB_*).
-static char     s_rrNetFiles[NNB_MAX_NETFILES][BMAX_PATH];
-static int      s_rrNetFileCount = 0;
+static nnb_netfiles_t s_rrNetFiles;   // --netfile (netshared.h)
 static nnb_filerecv_t s_rrRecv;   // incoming file reassembly (shared receiver, netshared.h)
 
-void Net_AddNetFile(const char *path) { if (s_rrNetFileCount < NNB_MAX_NETFILES) Bstrncpyz(s_rrNetFiles[s_rrNetFileCount++], path, BMAX_PATH); }
+void Net_AddNetFile(const char *path) { NNB_NetFilesAdd(&s_rrNetFiles, path); }
 
 // enet transport callback for the shared NNB_SendFile: reliable send to one peer.
 static void rr_SendCb(void *ctx, const void *buf, int len)
@@ -3339,8 +3216,8 @@ void Net_SendGameFiles(ENetPeer *peer)  // host: push custom content to a joinin
 {
     if (!g_netServer || !peer) return;
     char offer[NNB_MAX_NETFILES + 1][BMAX_PATH]; int n = 0;
-    for (int i = 0; i < s_rrNetFileCount && n < NNB_MAX_NETFILES; i++)
-        Bstrncpyz(offer[n++], s_rrNetFiles[i], BMAX_PATH);
+    for (int i = 0; i < s_rrNetFiles.count && n < NNB_MAX_NETFILES; i++)
+        Bstrncpyz(offer[n++], s_rrNetFiles.path[i], BMAX_PATH);
     if (boardfilename[0] && n <= NNB_MAX_NETFILES)      // the current user map, if any
         Bstrncpyz(offer[n++], boardfilename, BMAX_PATH);
     if (n == 0) return;
@@ -3633,11 +3510,11 @@ void Net_ParseServerPacket(ENetEvent *event)
         break;
 
     case NNB_FILE_HEADER:   // NNBuild: host is pushing custom content to us
-        NNB_RecvFileHeader(&s_rrRecv, pbuf, "RR");
+        NNB_RecvFileHeader(&s_rrRecv, pbuf, (int)event->packet->dataLength, "RR");   // sent without the trailing byte the others carry
         break;
 
     case NNB_FILE_CHUNK:
-        NNB_RecvFileChunk(&s_rrRecv, pbuf, "RR");
+        NNB_RecvFileChunk(&s_rrRecv, pbuf, (int)event->packet->dataLength, "RR");
         break;
 
     case PACKET_ACK:
@@ -4793,8 +4670,6 @@ static uint32_t Net_RosterMask(void)
 // Makes the list of players from the slots in `mask`, lowest first.
 static void Net_ApplyRoster(uint32_t mask)
 {
-    int prev = -1, count = 0;
-
     mask |= 1;  // the host
 
     for (int i = 0; i < MAXPLAYERS; i++)
@@ -4808,20 +4683,11 @@ static void Net_ApplyRoster(uint32_t mask)
         G_MaybeAllocPlayer(i);
         g_player[i].playerquitflag = 1;
 
-        if (prev < 0)
-            connecthead = i;
-        else
-            connectpoint2[prev] = i;
-
-        prev = i;
-        count++;
-
         if (g_mostConcurrentPlayers < i+1)
             g_mostConcurrentPlayers = i+1;
     }
 
-    connectpoint2[prev] = -1;
-    numplayers = ud.multimode = count;
+    numplayers = ud.multimode = mmulti_connectlist_set(mask, MAXPLAYERS);
 }
 
 static void Net_FillJoinInfo(netjoininfo_t *info)

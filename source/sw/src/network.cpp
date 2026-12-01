@@ -35,6 +35,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "names2.h"
 #include "network.h"
 #include "netshared.h"   // NNBuild: shared masterserver-client + file-transfer glue
+#include "nnbsyncstream.h"   // the desync check shared with Redneck Rampage
 #include "nnbscore.h"    // NNBuild: scoreboard ping
 #include "pal.h"
 #include "demo.h"
@@ -1148,17 +1149,7 @@ InitTimingVars(void)
 void
 AddSyncInfoToPacket(int *j)
 {
-    int sb;
-    int count = 0;
-
-    // sync testing
-    while (Player[myconnectindex].syncvalhead != syncvaltail && count++ < 4)
-    {
-        for (sb = 0; sb < NumSyncBytes; sb++)
-            packbuf[(*j)++] = Player[myconnectindex].syncval[syncvaltail & (SYNCFIFOSIZ - 1)][sb];
-
-        syncvaltail++;
-    }
+    NNB_SyncAddToPacket(Player, myconnectindex, NumSyncBytes, &syncvaltail, packbuf, j);   // glue/nnbsyncstream.h
 }
 
 // Renamed: the canonical faketimerhandler is a dispatcher in gameselect.cpp.
@@ -1652,17 +1643,18 @@ static void Net_SetLobbyInfo(void)
     if (g_selectedGrp && g_selectedGrp->type && g_selectedGrp->type->name
         && !(g_selectedGrp->type->gameflags & GAMEFLAG_SHAREWARE) == !SW_SHAREWARE)
         edition = g_selectedGrp->type->name;
-    NNB_SetInfo("edition", edition);
+    nnb_matchinfo_t m = {};
+    m.edition = edition;
 
     // The map: one of the game's own levels, with its title, or a map file.
-    bool const userMap = UserMapName[0] != 0;
-    NNB_SetInfo("maptype", userMap ? "user" : "level");
+    m.userMap = UserMapName[0] != 0;
     char const *title = NULL;
-    if (!userMap && Level >= 0 && Level < MAX_LEVELS_CROSSPLAY + 2)
+    if (!m.userMap && Level >= 0 && Level < MAX_LEVELS_CROSSPLAY + 2)
         title = LevelInfo[Level].Description;
     if (title && title[0] == ' ')
         title = NULL;   // the title screen's level has no title
-    NNB_SetInfo("maptitle", title ? Net_ListName(title, text, sizeof(text)) : "");
+    if (title)
+        m.mapTitle = Net_ListName(title, text, sizeof(text));
 
     // The kind of match.
     char const *mode = "";
@@ -1678,24 +1670,20 @@ static void Net_SetLobbyInfo(void)
     case MULTI_GAME_COOPERATIVE: mode = "Cooperative"; break;
     case MULTI_GAME_AI_BOTS:     mode = "Bots"; break;
     }
-    NNB_SetInfo("mode", mode);
+    m.mode = mode;
 
     // Monsters, and how hard they are. Skill is -1 without monsters, else 0 to
     // 3; the list counts from 1.
-    bool const monsters = Skill >= 0 && Skill < (int)ARRAY_SIZE(SkillNames);
-    NNB_SetInfo("monsters", monsters ? "1" : "0");
-    if (monsters)
+    char skillText[64];
+    m.monsters = Skill >= 0 && Skill < (int)ARRAY_SIZE(SkillNames);
+    if (m.monsters)
     {
-        NNB_SetInfoInt("skill", Skill + 1);
-        NNB_SetInfo("skillname", Net_ListName(SkillNames[Skill], text, sizeof(text)));
-    }
-    else
-    {
-        NNB_SetInfo("skill", "");
-        NNB_SetInfo("skillname", "");
+        m.skill = Skill + 1;
+        m.skillName = Net_ListName(SkillNames[Skill], skillText, sizeof(skillText));
     }
 
-    NNB_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
+    m.web = mmulti_webplayersallowed();
+    NNB_SetMatchInfo(NNB_SetInfo, &m);   // its own names are cased by Net_ListName above
 }
 
 void Net_HostAdvertise(void)
@@ -1738,11 +1726,10 @@ void Net_HostAdvertise(void)
 // client dedups by size+CRC, writes any missing file, and mounts group files.
 extern char UserMapName[80];
 // Chunk size / max files / crc / byte helpers are shared in netshared.h (NNB_*).
-static char s_swNetFiles[NNB_MAX_NETFILES][BMAX_PATH];
-static int  s_swNetFileCount = 0;
-void Net_AddNetFile(const char *path) { if (s_swNetFileCount < NNB_MAX_NETFILES) Bstrncpyz(s_swNetFiles[s_swNetFileCount++], path, BMAX_PATH); }
+static nnb_netfiles_t s_swNetFiles;   // --netfile (netshared.h)
+void Net_AddNetFile(const char *path) { NNB_NetFilesAdd(&s_swNetFiles, path); }
 
-// NNB_HaveFile (shared dedup check) lives in netshared.h.
+// NNB_HaveFile (shared check: size and CRC-32) lives in netshared.h.
 
 // mmulti transport callback for the shared NNB_SendFile. ctx carries the target slot
 // (-1 = all connected joiners); SW streams over mmulti's reliable channel.
@@ -1781,12 +1768,10 @@ static void Net_SendUserMapName(int slot)
         int const fil = kopen4loadfrommod(UserMapName, 0);
         if (fil != -1)
         {
-            size = kfilelength(fil);
-            char *data = (char *)Xmalloc(size + 1);
-            kread(fil, data, size);
+            int32_t fileSize = 0;
+            if (NNB_XferIdentify(fil, &fileSize, &crc))   // the CRC-32 of the shared file transfer
+                size = fileSize;
             kclose(fil);
-            crc = NNB_FileCrc(data, size);
-            Xfree(data);
         }
     }
 
@@ -1856,9 +1841,9 @@ static void Net_ReceiveUserMapName(const uint8_t *pkt, int pktlen)
 void Net_SendGameFiles(int slot)
 {
     if (myconnectindex != connecthead) return;
-    int const total = s_swNetFileCount + (UserMapName[0] ? 1 : 0);
+    int const total = s_swNetFiles.count + (UserMapName[0] ? 1 : 0);
     int idx = 0;
-    for (int i = 0; i < s_swNetFileCount; i++) Net_SendFile(slot, s_swNetFiles[i], ++idx, total);
+    for (int i = 0; i < s_swNetFiles.count; i++) Net_SendFile(slot, s_swNetFiles.path[i], ++idx, total);
     if (UserMapName[0]) Net_SendFile(slot, UserMapName, ++idx, total);
     Net_SendUserMapName(slot);
 }
@@ -1870,16 +1855,12 @@ static nnb_ping_t s_swPing;
 
 int SW_ScorePing(int pnum)
 {
-    if ((unsigned)pnum >= NNB_SCORE_MAXSLOTS || !s_swPing.known)
-        return -1;
-    return s_swPing.ms[pnum];
+    return NNB_PingOf(&s_swPing, pnum);
 }
 
 SWBOOL SW_ScoreHostHeadless(void)
 {
-    if (myconnectindex == connecthead)
-        return g_forceHeadless != 0;
-    return (s_swPing.hostFlags & NNB_PING_HOSTHEADLESS) != 0;
+    return NNB_PingHostHeadless(&s_swPing, myconnectindex == connecthead, g_forceHeadless);
 }
 
 static void SW_ScorePingPulse(void)
@@ -2292,10 +2273,10 @@ getpackets(void)
             break;
 
         case PACKET_TYPE_FILE_HEADER:   // mid-game file transfer (host -> joiner)
-            NNB_RecvFileHeader(&s_swRecv, (const uint8_t *)packbuf, "SW");
+            NNB_RecvFileHeader(&s_swRecv, (const uint8_t *)packbuf, packbufleng, "SW");
             break;
         case PACKET_TYPE_FILE_CHUNK:
-            NNB_RecvFileChunk(&s_swRecv, (const uint8_t *)packbuf, "SW");
+            NNB_RecvFileChunk(&s_swRecv, (const uint8_t *)packbuf, packbufleng, "SW");
             break;
         case PACKET_TYPE_USER_MAP:      // which user map the match is on; only the host says
             if (otherconnectindex == connecthead && myconnectindex != connecthead)

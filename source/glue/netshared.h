@@ -20,6 +20,8 @@
 //
 #include "compat.h"
 #include "nnbdefaults.h"   // NNB_DEFAULT_MASTERSERVER, the public lobby
+#include "nnblobby.h"      // what a match says about itself in the lobby
+#include "nnbxfer.h"       // the file-transfer protocol every game shares
 
 #ifdef __GNUC__
 # define MS_WEAK __attribute__((weak))
@@ -101,17 +103,27 @@ static inline uint16_t NNB_get16(const uint8_t *p) { return (uint16_t)(p[0]|(p[1
 #define NNB_FILE_CHUNK_SIZE  1024
 #define NNB_MAX_NETFILES     8
 
+// The files a host offers joiners (--netfile: a mod's group file, a user map),
+// in the order given. Every game keeps one of these.
+typedef struct
+{
+    char path[NNB_MAX_NETFILES][BMAX_PATH];
+    int  count;
+} nnb_netfiles_t;
+
+static inline void NNB_NetFilesAdd(nnb_netfiles_t *l, const char *path)
+{
+    if (l->count < NNB_MAX_NETFILES)
+        Bstrncpyz(l->path[l->count++], path, BMAX_PATH);
+}
+
 // Receiver state for one incoming file. The transport (enet for Blood/RR, mmulti
 // for SW) only decides how bytes arrive; reassembly, CRC check, safe write and
 // group-mount are identical, so they live here.
 struct nnb_filerecv_t
 {
-    char    *buf;                                    // reassembly buffer (owned; freed when done/reset)
-    int      chunkTotal, chunksGot, lastLen;
-    uint32_t crc;
-    char     name[64];
+    nnb_xferin_t in;   // the file on its way (nnbxfer.h)
 };
-
 // NOTE: the three functions below call engine services (kopen4loadfrommod, buildvfs_*,
 // initgroupfile, LOG_F, Xmalloc, ...), so include this header AFTER the engine/game
 // headers that declare them (it is, in every game's netcode TU).
@@ -181,9 +193,7 @@ static inline void NNB_HostAdvertisePulse(int isServer, const char *name, int po
     // What every game says the same way: which program hosts the match, and
     // which kind of program it is. The game adds its own facts with
     // NNB_SetInfo before calling this (edition, mode, monsters, map type, ...).
-    NNB_SetInfo("port", NNB_SOURCE_PORT);
-    NNB_SetInfo("portver", NNB_VERSION);
-    NNB_SetInfo("bits", sizeof(void *) == 8 ? "64" : "32");
+    NNB_SetHostInfo(NNB_SetInfo);   // nnblobby.h
     if (Masterserver_AdvertisePulse) Masterserver_AdvertisePulse(name, port, players, maxplayers, map);
 }
 
@@ -201,106 +211,101 @@ static inline int NNB_QueryFirstServer(const char *masterAddr, char *outEp, int 
     return 1;
 }
 
-// Host-side file sender. Builds the HEADER + CHUNK packets and hands each to <send>
-// (the game's transport: enet for Blood/RR, mmulti for SW). hdrType/chunkType are the
-// leading packet-type bytes (NNB_FILE_HEADER/CHUNK for the enet games; SW passes its
-// own mmulti packet types). <ctx> is passed through to the callback (a peer, a slot).
+// Host-side file sender: the shared protocol (nnbxfer.h), pushed: the offer and
+// every chunk go to <send> at once, in order (a joiner that has the file lets
+// the chunks go by). <send> is the game's transport (enet for Blood/RR, mmulti
+// for SW and Exhumed); hdrType/chunkType are the game's packet-type bytes;
+// <ctx> is passed through (a peer, a slot).
 typedef void (*nnb_sendfn)(void *ctx, const void *buf, int len);
 static inline void NNB_SendFile(nnb_sendfn send, void *ctx, const char *name,
                                int fileIndex, int fileTotal, uint8_t hdrType, uint8_t chunkType,
                                const char *tag)
 {
-    int fil = kopen4loadfrommod(name, 0);
-    if (fil == -1) { LOG_F(WARNING, "%s: can't open %s to send", tag, name); return; }
-    int const size = kfilelength(fil);
-    char *data = (char *)Xmalloc(size + 1);
-    kread(fil, data, size); kclose(fil);
-    uint32_t const crc = NNB_FileCrc(data, size);
-    int const total = (size + NNB_FILE_CHUNK_SIZE - 1) / NNB_FILE_CHUNK_SIZE;
-    LOG_F(INFO, "%s: sending %s (%d bytes, %d chunks) to joiner(s)", tag, name, size, total);
+    buildvfs_kfd const fil = kopen4loadfrommod(name, 0);
+    if (fil == buildvfs_kfd_invalid) { LOG_F(WARNING, "%s: can't open %s to send", tag, name); return; }
 
-    char hdr[80]; int hl = 0;
-    hdr[hl++] = (char)hdrType;
-    NNB_put32(&hdr[hl], (uint32_t)size); hl += 4;
-    NNB_put32(&hdr[hl], crc); hl += 4;
-    NNB_put16(&hdr[hl], (uint16_t)total); hl += 2;
-    int const namelen = min((int)Bstrlen(name), 63);
-    hdr[hl++] = (char)namelen;
-    Bmemcpy(&hdr[hl], name, namelen); hl += namelen;
-    hdr[hl++] = (char)clamp(fileIndex, 1, 255);
-    hdr[hl++] = (char)clamp(fileTotal, 1, 255);
-    send(ctx, hdr, hl);
-
-    char chunk[NNB_FILE_CHUNK_SIZE + 8];
-    for (int seq = 0; seq < total; seq++)
+    static uint32_t s_nextId;
+    nnb_xferoffer_t offer = {};
+    offer.id = ++s_nextId;
+    offer.index = (uint8_t)clamp(fileIndex, 1, 255);
+    offer.total = (uint8_t)clamp(fileTotal, 1, 255);
+    Bstrncpyz(offer.name, NNB_XferBaseName(name), sizeof(offer.name));
+    if (!NNB_XferValidName(offer.name) || !NNB_XferIdentify(fil, &offer.size, &offer.crc))
     {
-        int const len = min(NNB_FILE_CHUNK_SIZE, size - seq * NNB_FILE_CHUNK_SIZE);
-        chunk[0] = (char)chunkType;
-        NNB_put16(&chunk[1], (uint16_t)seq);
-        NNB_put16(&chunk[3], (uint16_t)total);
-        NNB_put16(&chunk[5], (uint16_t)len);
-        Bmemcpy(&chunk[7], &data[seq * NNB_FILE_CHUNK_SIZE], len);
-        send(ctx, chunk, len + 7);
+        LOG_F(WARNING, "%s: can't send %s", tag, name);
+        kclose(fil);
+        return;
     }
-    Xfree(data);
+    LOG_F(INFO, "%s: sending %s (%d bytes, %d chunks) to joiner(s)", tag, name, (int)offer.size,
+          (int)((offer.size + NNB_XFER_CHUNK - 1) / NNB_XFER_CHUNK));
+
+    uint8_t packet[NNB_XFER_CHUNK_HEAD + NNB_XFER_CHUNK];
+    send(ctx, packet, NNB_XferPackOffer(hdrType, &offer, packet));
+    for (int32_t offset = 0; offset < offer.size;)
+    {
+        int const count = min<int32_t>(NNB_XFER_CHUNK, offer.size - offset);
+        int const head = NNB_XferPackChunkHead(chunkType, offer.id, (uint32_t)offset, packet);
+        if (kread(fil, packet + head, count) != count)
+            break;
+        send(ctx, packet, head + count);
+        offset += count;
+    }
+    kclose(fil);
 }
 
-// Do we already have <name> at this size+crc? Searches mounted groups + the cwd.
+// Do we already have <name> at this size and CRC-32 (nnbxfer.h)? Searches the
+// mounted groups and the working folder.
 static inline int NNB_HaveFile(const char *name, int size, uint32_t crc)
 {
-    int fil = kopen4loadfrommod(name, 0);
-    if (fil == -1) return 0;
-    int const len = kfilelength(fil);
-    if (len != size) { kclose(fil); return 0; }
-    char *tmp = (char *)Xmalloc(len + 1);
-    kread(fil, tmp, len); kclose(fil);
-    uint32_t const have = NNB_FileCrc(tmp, len);
-    Xfree(tmp);
-    return have == crc;
+    buildvfs_kfd const fil = kopen4loadfrommod(name, 0);
+    if (fil == buildvfs_kfd_invalid) return 0;
+    int32_t haveSize = 0;
+    uint32_t haveCrc = 0;
+    bool const same = kfilelength(fil) == size && NNB_XferIdentify(fil, &haveSize, &haveCrc) && haveCrc == crc;
+    kclose(fil);
+    return same;
 }
 
-// Host->joiner file receiver (transport-independent). <tag> names the game for logs.
-static inline void NNB_RecvFileHeader(nnb_filerecv_t *r, const uint8_t *pkt, const char *tag)
+// Host->joiner file receiver (transport-independent). <pkt> and <len> are the
+// whole packet, with its type byte; <tag> names the game for logs. A file is
+// written to the working folder under its own name, and a group file is
+// mounted once it is all there.
+static inline void NNB_RecvFileHeader(nnb_filerecv_t *r, const uint8_t *pkt, int len, const char *tag)
 {
-    int j = 1;
-    int const size = (int)NNB_get32(&pkt[j]); j += 4;
-    r->crc = NNB_get32(&pkt[j]); j += 4;
-    r->chunkTotal = NNB_get16(&pkt[j]); j += 2;
-    int const namelen = pkt[j++];
-    Bmemcpy(r->name, &pkt[j], min(namelen, 63)); r->name[min(namelen, 63)] = 0; j += namelen;
-    int const fileIndex = pkt[j++], fileTotal = pkt[j++];
-    char ofY[24] = ""; if (fileTotal > 1) Bsnprintf(ofY, sizeof(ofY), " (file %d of %d)", fileIndex, fileTotal);
-    DO_FREE_AND_NULL(r->buf); r->chunksGot = 0;
-    if (NNB_HaveFile(r->name, size, r->crc)) { LOG_F(INFO, "%s: already have %s%s, skipping", tag, r->name, ofY); return; }
-    if (r->chunkTotal > 0) r->buf = (char *)Xmalloc(r->chunkTotal * NNB_FILE_CHUNK_SIZE);
-    LOG_F(INFO, "%s: receiving %s (%d bytes) from host%s", tag, r->name, size, ofY);
-}
-
-static inline void NNB_RecvFileChunk(nnb_filerecv_t *r, const uint8_t *pkt, const char *tag)
-{
-    if (!r->buf) return;
-    int const seq = NNB_get16(&pkt[1]), total = NNB_get16(&pkt[3]), len = NNB_get16(&pkt[5]);
-    if (total != r->chunkTotal || (unsigned)seq >= (unsigned)total || (unsigned)len > NNB_FILE_CHUNK_SIZE) return;
-    Bmemcpy(&r->buf[seq * NNB_FILE_CHUNK_SIZE], &pkt[7], len);
-    r->chunksGot++;
-    if (seq == total - 1) r->lastLen = len;
-    if (r->chunksGot < r->chunkTotal) return;
-    int const filesize = (r->chunkTotal - 1) * NNB_FILE_CHUNK_SIZE + r->lastLen;
-    if (NNB_FileCrc(r->buf, filesize) != r->crc) { LOG_F(ERROR, "%s: %s CRC mismatch, discarding", tag, r->name); DO_FREE_AND_NULL(r->buf); return; }
-    const char *fslash = Bstrrchr(r->name, '/'), *bslash = Bstrrchr(r->name, '\\');
-    const char *base = max(fslash, bslash); base = base ? base + 1 : r->name;
-    if (base[0] == 0 || Bstrstr(base, "..")) { LOG_F(ERROR, "%s: unsafe recv name '%s'", tag, r->name); DO_FREE_AND_NULL(r->buf); return; }
-    buildvfs_FILE fp = buildvfs_fopen_write(base);
-    if (fp)
+    nnb_xferoffer_t offer;
+    NNB_XferInClear(&r->in);
+    if (!NNB_XferParseOffer(pkt, len, &offer) || !NNB_XferValidName(offer.name))
     {
-        buildvfs_fwrite(r->buf, 1, filesize, fp); buildvfs_fclose(fp);
-        LOG_F(INFO, "%s: wrote %s (%d bytes)", tag, base, filesize);
-        const char *ext = Bstrrchr(r->name, '.');
-        if (ext && (!Bstrcasecmp(ext, ".grp") || !Bstrcasecmp(ext, ".zip") || !Bstrcasecmp(ext, ".pk3")
-                 || !Bstrcasecmp(ext, ".pk4") || !Bstrcasecmp(ext, ".rff")))
-            if (initgroupfile(base) != -1) LOG_F(INFO, "%s: mounted %s", tag, base);
-        // .map user maps are just written to the working dir; the game opens them by name.
+        LOG_F(ERROR, "%s: refused a file offer", tag);
+        return;
     }
-    else LOG_F(ERROR, "%s: couldn't write %s", tag, base);
-    DO_FREE_AND_NULL(r->buf);
+    char ofY[24] = "";
+    if (offer.total > 1) Bsnprintf(ofY, sizeof(ofY), " (file %d of %d)", offer.index, offer.total);
+    if (NNB_XferMatches(offer.name, offer.size, offer.crc))
+    {
+        LOG_F(INFO, "%s: already have %s%s, skipping", tag, offer.name, ofY);
+        return;
+    }
+    if (!NNB_XferInBegin(&r->in, &offer, offer.name))
+    {
+        LOG_F(ERROR, "%s: couldn't write %s", tag, offer.name);
+        return;
+    }
+    LOG_F(INFO, "%s: receiving %s (%d bytes) from host%s", tag, offer.name, (int)offer.size, ofY);
+}
+
+static inline void NNB_RecvFileChunk(nnb_filerecv_t *r, const uint8_t *pkt, int len, const char *tag)
+{
+    int const result = NNB_XferInChunk(&r->in, pkt, len);
+    if (result == -1)
+        LOG_F(ERROR, "%s: %s did not arrive intact, discarding", tag, r->in.path);
+    if (result != 1)
+        return;
+    const char *const name = r->in.path;
+    LOG_F(INFO, "%s: wrote %s", tag, name);
+    const char *ext = Bstrrchr(name, '.');
+    if (ext && (!Bstrcasecmp(ext, ".grp") || !Bstrcasecmp(ext, ".zip") || !Bstrcasecmp(ext, ".pk3")
+             || !Bstrcasecmp(ext, ".pk4") || !Bstrcasecmp(ext, ".rff")))
+        if (initgroupfile(name) != -1) LOG_F(INFO, "%s: mounted %s", tag, name);
+    // .map user maps are just written to the working dir; the game opens them by name.
 }

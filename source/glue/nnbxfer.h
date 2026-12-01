@@ -1,0 +1,273 @@
+// Sending a file from the host to a player: one protocol and one implementation
+// for every game (Duke Nukem 3D / Ion Fury in netcontent.cpp, the others through
+// netshared.h's NNB_SendFile / NNB_RecvFile*).
+//
+// Three messages, each led by the game's own packet-type byte:
+//   offer  [type][id 4][kind 1][size 4][crc 4][index 1][total 1][bundle crc 4][bundle size 4][name]
+//   chunk  [type][id 4][offset 4][up to NNB_XFER_CHUNK bytes]
+//   reply  [type][id 4][NNB_XFER_NEED | HAVE | SAVED | REJECTED]
+// crc is CRC-32 (Bcrc32) of the whole file. A file goes in one of two ways:
+// asked first (Duke): the host sends the offer, the player answers NEED or
+// HAVE, the chunks follow only for NEED and the player answers SAVED; or
+// pushed (the other games): the offer and all its chunks go out at once, in
+// order, ahead of whatever the host sends next, and a player that has the file
+// already lets its chunks go by. The player writes to a temporary file next to
+// the destination and renames it over when the whole file checks out.
+//
+// Header-only. The game includes its engine headers (build.h, cache1d) first.
+#pragma once
+#ifndef nnbxfer_h_
+#define nnbxfer_h_
+
+#include "compat.h"
+#include "crc32.h"
+#include "vfs.h"
+#ifndef _WIN32
+# include <unistd.h>
+#endif
+
+enum
+{
+    NNB_XFER_OFFER_HEAD = 24,     // the offer before its name
+    NNB_XFER_NAME_MAX   = 200,
+    NNB_XFER_CHUNK_HEAD = 9,
+    NNB_XFER_CHUNK      = 1024,   // bytes of the file in one chunk
+};
+
+enum { NNB_XFER_NEED, NNB_XFER_HAVE, NNB_XFER_SAVED, NNB_XFER_REJECTED };
+
+typedef struct
+{
+    uint32_t id;
+    uint8_t  kind;                // the game's own (Duke: pack, user map, loose file)
+    int32_t  size;
+    uint32_t crc;
+    uint8_t  index, total;        // file <index> of <total> the host sends now
+    uint32_t bundleCrc;           // Duke: the map a file belongs with
+    int32_t  bundleSize;
+    char     name[NNB_XFER_NAME_MAX + 1];
+} nnb_xferoffer_t;
+
+static inline int NNB_XferPackOffer(uint8_t type, const nnb_xferoffer_t *o, uint8_t *out)
+{
+    int const namelen = (int)min<size_t>(Bstrlen(o->name), NNB_XFER_NAME_MAX);
+    out[0] = type;
+    B_BUF32(out + 1, o->id);
+    out[5] = o->kind;
+    B_BUF32(out + 6, (uint32_t)o->size);
+    B_BUF32(out + 10, o->crc);
+    out[14] = o->index;
+    out[15] = o->total;
+    B_BUF32(out + 16, o->bundleCrc);
+    B_BUF32(out + 20, (uint32_t)o->bundleSize);
+    Bmemcpy(out + NNB_XFER_OFFER_HEAD, o->name, namelen);
+    return NNB_XFER_OFFER_HEAD + namelen;
+}
+
+static inline bool NNB_XferParseOffer(const uint8_t *pkt, int len, nnb_xferoffer_t *o)
+{
+    if (len <= NNB_XFER_OFFER_HEAD || len > NNB_XFER_OFFER_HEAD + NNB_XFER_NAME_MAX)
+        return false;
+    o->id = B_UNBUF32(pkt + 1);
+    o->kind = pkt[5];
+    o->size = (int32_t)B_UNBUF32(pkt + 6);
+    o->crc = B_UNBUF32(pkt + 10);
+    o->index = pkt[14];
+    o->total = pkt[15];
+    o->bundleCrc = B_UNBUF32(pkt + 16);
+    o->bundleSize = (int32_t)B_UNBUF32(pkt + 20);
+    Bmemcpy(o->name, pkt + NNB_XFER_OFFER_HEAD, len - NNB_XFER_OFFER_HEAD);
+    o->name[len - NNB_XFER_OFFER_HEAD] = 0;
+    return o->size > 0 && o->index > 0 && o->index <= o->total;
+}
+
+// The chunk's head; the bytes of the file follow it in the same packet.
+static inline int NNB_XferPackChunkHead(uint8_t type, uint32_t id, uint32_t offset, uint8_t *out)
+{
+    out[0] = type;
+    B_BUF32(out + 1, id);
+    B_BUF32(out + 5, offset);
+    return NNB_XFER_CHUNK_HEAD;
+}
+
+static inline bool NNB_XferParseChunk(const uint8_t *pkt, int len, uint32_t *id, uint32_t *offset,
+                                      const uint8_t **data, int *bytes)
+{
+    if (len <= NNB_XFER_CHUNK_HEAD || len > NNB_XFER_CHUNK_HEAD + NNB_XFER_CHUNK)
+        return false;
+    *id = B_UNBUF32(pkt + 1);
+    *offset = B_UNBUF32(pkt + 5);
+    *data = pkt + NNB_XFER_CHUNK_HEAD;
+    *bytes = len - NNB_XFER_CHUNK_HEAD;
+    return true;
+}
+
+static inline int NNB_XferPackReply(uint8_t type, uint32_t id, uint8_t reply, uint8_t *out)
+{
+    out[0] = type;
+    B_BUF32(out + 1, id);
+    out[5] = reply;
+    return 6;
+}
+
+static inline const char *NNB_XferBaseName(const char *path)
+{
+    const char *base = path;
+    for (const char *p = path; *p; ++p)
+        if (*p == '/' || *p == '\\')
+            base = p + 1;
+    return base;
+}
+
+// A name a player may write: no folders, nothing hidden, no special characters.
+static inline bool NNB_XferValidName(const char *name)
+{
+    size_t const len = Bstrlen(name);
+    if (len == 0 || len > NNB_XFER_NAME_MAX || name[0] == '.' || name[len - 1] == '.' ||
+        name[len - 1] == ' ' || Bstrstr(name, ".."))
+        return false;
+    for (const unsigned char *c = (const unsigned char *)name; *c; ++c)
+        if (*c < 32 || *c == 127 || strchr("/\\:*?\"<>|", *c))
+            return false;
+    return true;
+}
+
+// Opens a file of the file system (not one inside a group file).
+static inline buildvfs_kfd NNB_XferOpen(const char *path)
+{
+    int const previousMode = pathsearchmode;
+    pathsearchmode = 1;
+    buildvfs_kfd const handle = kopen4loadfrommod(path, 0);
+    pathsearchmode = previousMode;
+    return handle;
+}
+
+// Size and CRC-32 of an open file; leaves it at its start.
+static inline bool NNB_XferIdentify(buildvfs_kfd handle, int32_t *size, uint32_t *crc)
+{
+    auto const length = kfilelength(handle);
+    if (length <= 0 || length > INT32_MAX)
+        return false;
+    *size = (int32_t)length;
+    *crc = 0;
+    char block[16384];
+    for (int32_t remaining = *size; remaining > 0;)
+    {
+        int const count = min<int32_t>(remaining, (int32_t)sizeof(block));
+        if (kread(handle, block, count) != count)
+            return false;
+        *crc = Bcrc32(block, count, *crc);
+        remaining -= count;
+    }
+    return klseek(handle, 0, BSEEK_SET) == 0;
+}
+
+static inline bool NNB_XferMatches(const char *path, int32_t size, uint32_t crc)
+{
+    buildvfs_kfd const handle = NNB_XferOpen(path);
+    if (handle == buildvfs_kfd_invalid)
+        return false;
+    int32_t haveSize;
+    uint32_t haveCrc;
+    bool const match = kfilelength(handle) == size && NNB_XferIdentify(handle, &haveSize, &haveCrc) && haveCrc == crc;
+    kclose(handle);
+    return match;
+}
+
+// Puts a finished temporary file in its place, over an older one.
+static inline bool NNB_XferPublish(const char *temp, const char *path)
+{
+    if (rename(temp, path) == 0)
+        return true;
+#ifdef _WIN32
+    return MoveFileExA(temp, path, MOVEFILE_REPLACE_EXISTING) != 0;
+#else
+    return false;
+#endif
+}
+
+// A temporary name next to <path> (so publishing it is one rename).
+static inline void NNB_XferTempName(const char *path, char *out, size_t size)
+{
+    static unsigned serial;
+#ifdef _WIN32
+    unsigned long const pid = (unsigned long)GetCurrentProcessId();
+#else
+    unsigned long const pid = (unsigned long)getpid();
+#endif
+    char const *base = NNB_XferBaseName(path);
+    Bsnprintf(out, size, "%.*s.%lu-%u.part", (int)(base - path), path, pid, ++serial);
+}
+
+// The file a player is receiving.
+typedef struct
+{
+    uint32_t      id;          // 0: none
+    int32_t       size, offset;
+    uint32_t      want, crc;
+    buildvfs_FILE stream;
+    char          path[BMAX_PATH], temp[BMAX_PATH];
+} nnb_xferin_t;
+
+static inline void NNB_XferInClear(nnb_xferin_t *in)
+{
+    if (in->stream)
+        buildvfs_fclose(in->stream);
+    if (in->temp[0])
+        remove(in->temp);
+    Bmemset(in, 0, sizeof(*in));
+}
+
+// Starts writing the file of <offer> to <path>.
+static inline bool NNB_XferInBegin(nnb_xferin_t *in, const nnb_xferoffer_t *offer, const char *path)
+{
+    NNB_XferInClear(in);
+    Bstrncpyz(in->path, path, sizeof(in->path));
+    NNB_XferTempName(path, in->temp, sizeof(in->temp));
+    in->stream = buildvfs_fopen_write(in->temp);
+    if (!in->stream)
+    {
+        in->temp[0] = 0;
+        return false;
+    }
+    in->id = offer->id;
+    in->size = offer->size;
+    in->want = offer->crc;
+    return true;
+}
+
+// One chunk. 0: more to come; 1: the whole file is here, checked and in its
+// place (in->path); -1: it went wrong (the file is dropped); -2: not for the
+// file being received (a pushed file the player had: let it go by).
+static inline int NNB_XferInChunk(nnb_xferin_t *in, const uint8_t *pkt, int len)
+{
+    uint32_t id, offset;
+    const uint8_t *data;
+    int bytes;
+    if (!NNB_XferParseChunk(pkt, len, &id, &offset, &data, &bytes) || !in->stream || id != in->id)
+        return -2;
+    if (offset != (uint32_t)in->offset || bytes > in->size - in->offset ||
+        buildvfs_fwrite(data, 1, bytes, in->stream) != (size_t)bytes)
+    {
+        NNB_XferInClear(in);
+        return -1;
+    }
+    in->offset += bytes;
+    in->crc = Bcrc32(data, bytes, in->crc);
+    if (in->offset < in->size)
+        return 0;
+
+    bool const closed = buildvfs_fclose(in->stream) == 0;
+    in->stream = nullptr;
+    bool const saved = closed && in->crc == in->want && NNB_XferPublish(in->temp, in->path);
+    if (saved)
+        in->temp[0] = 0;   // nothing to remove
+    int const result = saved ? 1 : -1;
+    char path[BMAX_PATH];
+    Bstrncpyz(path, in->path, sizeof(path));
+    NNB_XferInClear(in);
+    Bstrncpyz(in->path, path, sizeof(in->path));   // for the caller to name
+    return result;
+}
+
+#endif

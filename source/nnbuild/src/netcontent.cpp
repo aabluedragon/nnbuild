@@ -5,6 +5,7 @@
 #include "crc32.h"
 #include "grpscan.h"
 #include "oldnet.h"
+#include "nnbxfer.h"   // the file-transfer protocol every game shares
 
 #include <array>
 #include <chrono>
@@ -14,15 +15,15 @@
 
 namespace {
 
-constexpr int chunkSize = 1024;
+constexpr int chunkSize = NNB_XFER_CHUNK;
 constexpr int fileSendWindow = 128;
 constexpr int contentProtocol = 1;
-constexpr int fileHeaderSize = 24;
+constexpr int fileHeaderSize = NNB_XFER_OFFER_HEAD;
 constexpr int idleTimeout = 20000;
 constexpr char cacheDir[] = "netcache";
 
 enum ContentKind { Pack, UserMap, LooseFile };
-enum FileReply { NeedFile, HaveFile, FileSaved, FileRejected };
+enum FileReply { NeedFile = NNB_XFER_NEED, HaveFile = NNB_XFER_HAVE, FileSaved = NNB_XFER_SAVED, FileRejected = NNB_XFER_REJECTED };
 
 struct ContentFile
 {
@@ -42,12 +43,8 @@ struct MapAsset
 
 struct IncomingFile
 {
-    uint32_t id = 0;
-    int offset = 0;
-    uint32_t crc = 0;
-    buildvfs_FILE stream = nullptr;
+    nnb_xferin_t in = {};   // the bytes on their way (nnbxfer.h)
     ContentFile file;
-    std::string path, tempPath;
 };
 
 IncomingFile incoming;
@@ -60,14 +57,7 @@ uint32_t startupKeepalive;
 int replySlot = -1, fileReply = -1;
 uint32_t outgoingId, lastContentProgress;
 
-char const *basenameOf(char const *path)
-{
-    char const *base = path;
-    for (auto p = path; *p; ++p)
-        if (*p == '/' || *p == '\\')
-            base = p + 1;
-    return base;
-}
+char const *basenameOf(char const *path) { return NNB_XferBaseName(path); }
 
 bool hasExtension(char const *path, char const *extension)
 {
@@ -75,58 +65,22 @@ bool hasExtension(char const *path, char const *extension)
     return dot && !Bstrcasecmp(dot, extension);
 }
 
-bool validName(std::string const &name)
-{
-    if (name.empty() || name.size() > 200 || name.front() == '.' ||
-        name.back() == '.' || name.back() == ' ' || name.find("..") != std::string::npos)
-        return false;
+bool validName(std::string const &name) { return NNB_XferValidName(name.c_str()); }
 
-    for (unsigned char c : name)
-        if (c < 32 || c == 127 || strchr("/\\:*?\"<>|", c))
-            return false;
-
-    return true;
-}
-
-buildvfs_kfd openContent(char const *path)
-{
-    int const previousMode = pathsearchmode;
-    pathsearchmode = 1;
-    auto const handle = kopen4loadfrommod(path, 0);
-    pathsearchmode = previousMode;
-    return handle;
-}
+buildvfs_kfd openContent(char const *path) { return NNB_XferOpen(path); }
 
 bool identifyFile(buildvfs_kfd handle, ContentFile &file)
 {
-    auto const length = kfilelength(handle);
-    if (length <= 0 || length > INT32_MAX)
+    int32_t size = 0;
+    uint32_t crc = 0;
+    if (!NNB_XferIdentify(handle, &size, &crc))
         return false;
-
-    file.size = static_cast<int>(length);
-    file.crc = 0;
-    std::array<char, 16384> block;
-    for (int remaining = file.size; remaining > 0;)
-    {
-        int const count = min(remaining, static_cast<int>(block.size()));
-        if (kread(handle, block.data(), count) != count)
-            return false;
-        file.crc = Bcrc32(block.data(), count, file.crc);
-        remaining -= count;
-    }
-    return klseek(handle, 0, BSEEK_SET) == 0;
+    file.size = size;
+    file.crc = crc;
+    return true;
 }
 
-bool matchesFile(std::string const &path, ContentFile const &file)
-{
-    auto const handle = openContent(path.c_str());
-    if (handle == buildvfs_kfd_invalid)
-        return false;
-    ContentFile local;
-    bool const match = kfilelength(handle) == file.size && identifyFile(handle, local) && local.crc == file.crc;
-    kclose(handle);
-    return match;
-}
+bool matchesFile(std::string const &path, ContentFile const &file) { return NNB_XferMatches(path.c_str(), file.size, file.crc); }
 
 std::string cacheDirectory(ContentFile const &file)
 {
@@ -142,37 +96,25 @@ std::string cachePath(ContentFile const &file)
     return cacheDirectory(file) + "/" + file.name;
 }
 
-unsigned temporaryId;
+// The cache folder of <file>, made if need be.
+void makeCacheDirectory(ContentFile const &file)
+{
+    buildvfs_mkdir(cacheDir, S_IRWXU);
+    buildvfs_mkdir(cacheDirectory(file).c_str(), S_IRWXU);
+}
 
 buildvfs_FILE openCacheFile(ContentFile const &file, std::string &temp)
 {
-    auto const directory = cacheDirectory(file);
-    buildvfs_mkdir(cacheDir, S_IRWXU);
-    buildvfs_mkdir(directory.c_str(), S_IRWXU);
-    // The temporary file is adjacent to the destination so a finished write
-    // can be published with one rename, including across server restarts.
-    char suffix[64];
-    Bsnprintf(suffix, sizeof(suffix), "/.%lu-%u.part",
-#ifdef _WIN32
-              static_cast<unsigned long>(GetCurrentProcessId()),
-#else
-              static_cast<unsigned long>(getpid()),
-#endif
-              ++temporaryId);
-    temp = directory + suffix;
+    makeCacheDirectory(file);
+    // The temporary file is next to the destination, so a finished write is
+    // published with one rename, also across server restarts.
+    char name[BMAX_PATH];
+    NNB_XferTempName(cachePath(file).c_str(), name, sizeof(name));
+    temp = name;
     return buildvfs_fopen_write(temp.c_str());
 }
 
-bool publishCacheFile(std::string const &temp, std::string const &path)
-{
-    if (rename(temp.c_str(), path.c_str()) == 0)
-        return true;
-#ifdef _WIN32
-    return MoveFileExA(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-    return false;
-#endif
-}
+bool publishCacheFile(std::string const &temp, std::string const &path) { return NNB_XferPublish(temp.c_str(), path.c_str()); }
 
 bool copyToCache(buildvfs_kfd handle, ContentFile const &file)
 {
@@ -295,18 +237,13 @@ bool findLocalFile(char const *directory, ContentFile const &file, std::string &
 
 void sendReply(int slot, uint32_t id, FileReply reply)
 {
-    unsigned char packet[6] = { PACKET_TYPE_FILE_REPLY };
-    B_BUF32(packet + 1, id);
-    packet[5] = reply;
-    mmulti_sendpacket(slot, packet, sizeof(packet));
+    uint8_t packet[6];
+    mmulti_sendpacket(slot, packet, NNB_XferPackReply(PACKET_TYPE_FILE_REPLY, id, (uint8_t)reply, packet));
 }
 
 void clearIncoming(void)
 {
-    if (incoming.stream)
-        buildvfs_fclose(incoming.stream);
-    if (!incoming.tempPath.empty())
-        remove(incoming.tempPath.c_str());
+    NNB_XferInClear(&incoming.in);
     incoming = {};
 }
 
@@ -324,22 +261,24 @@ bool readMapKey(const char *map, unsigned &crc, int &size)
 
 void receiveOffer(int slot, const char *packet, int length)
 {
-    if (length <= fileHeaderSize || length > fileHeaderSize + 200)
+    if (length <= fileHeaderSize || length > fileHeaderSize + NNB_XFER_NAME_MAX)
         return;
     clearIncoming();
 
+    nnb_xferoffer_t offer;
+    bool const parsed = NNB_XferParseOffer(reinterpret_cast<const uint8_t *>(packet), length, &offer);
     uint32_t const id = B_UNBUF32(packet + 1);
     ContentFile file;
-    file.kind = static_cast<ContentKind>(static_cast<uint8_t>(packet[5]));
-    file.size = static_cast<int32_t>(B_UNBUF32(packet + 6));
-    file.crc = B_UNBUF32(packet + 10);
-    unsigned const index = static_cast<uint8_t>(packet[14]);
-    unsigned const total = static_cast<uint8_t>(packet[15]);
-    file.bundleCrc = B_UNBUF32(packet + 16);
-    file.bundleSize = static_cast<int32_t>(B_UNBUF32(packet + 20));
-    file.name.assign(packet + fileHeaderSize, length - fileHeaderSize);
+    file.kind = static_cast<ContentKind>(offer.kind);
+    file.size = offer.size;
+    file.crc = offer.crc;
+    unsigned const index = offer.index;
+    unsigned const total = offer.total;
+    file.bundleCrc = offer.bundleCrc;
+    file.bundleSize = offer.bundleSize;
+    file.name = offer.name;
 
-    if (file.size <= 0 || index == 0 || index > total || !validName(file.name) ||
+    if (!parsed || !validName(file.name) ||
         (file.kind == Pack && (!receivingStartup || startupPacks.size() >= MAXNETMODFILES ||
                               !Net_ValidPackName(file.name.c_str()))) ||
         (file.kind == UserMap && (receivingStartup || file.bundleSize <= 0 || !mapExtension(file.name))) ||
@@ -378,9 +317,8 @@ void receiveOffer(int slot, const char *packet, int length)
         return;
     }
 
-    incoming.path = path;
-    incoming.stream = openCacheFile(file, incoming.tempPath);
-    if (!incoming.stream)
+    makeCacheDirectory(file);
+    if (!NNB_XferInBegin(&incoming.in, &offer, path.c_str()))
     {
         LOG_F(ERROR, "Could not open the download cache for %s", file.name.c_str());
         clearIncoming();
@@ -388,7 +326,6 @@ void receiveOffer(int slot, const char *packet, int length)
         return;
     }
 
-    incoming.id = id;
     incoming.file = std::move(file);
     LOG_F(INFO, "Downloading %s (%d bytes, file %u of %u)",
           incoming.file.name.c_str(), incoming.file.size, index, total);
@@ -401,36 +338,19 @@ void receiveOffer(int slot, const char *packet, int length)
 
 void receiveChunk(int slot, char const *packet, int length)
 {
-    if (length <= 9 || length > 9 + chunkSize || !incoming.stream)
-        return;
-
-    uint32_t const id = B_UNBUF32(packet + 1);
-    uint32_t const offset = B_UNBUF32(packet + 5);
-    int const bytes = length - 9;
-    if (id != incoming.id)
-        return;
-
-    if (offset != static_cast<uint32_t>(incoming.offset) || bytes > incoming.file.size - incoming.offset ||
-        buildvfs_fwrite(packet + 9, 1, bytes, incoming.stream) != static_cast<size_t>(bytes))
+    uint32_t const id = length > 4 ? B_UNBUF32(packet + 1) : 0;
+    int const result = NNB_XferInChunk(&incoming.in, reinterpret_cast<const uint8_t *>(packet), length);
+    if (result == -2 || result == 0)
     {
-        clearIncoming();
-        sendReply(slot, id, FileRejected);
+        if (result == 0)
+            g_lateJoinPercent = static_cast<int>(100LL * incoming.in.offset / incoming.file.size);
         return;
     }
 
-    incoming.offset += bytes;
-    incoming.crc = Bcrc32(packet + 9, bytes, incoming.crc);
-    g_lateJoinPercent = static_cast<int>(100LL * incoming.offset / incoming.file.size);
-    if (incoming.offset < incoming.file.size)
-        return;
-
-    bool const closed = buildvfs_fclose(incoming.stream) == 0;
-    incoming.stream = nullptr;
-    bool const saved = closed && incoming.crc == incoming.file.crc &&
-                       publishCacheFile(incoming.tempPath, incoming.path);
+    bool const saved = result == 1;
     if (saved)
     {
-        rememberPack(incoming.file, incoming.path);
+        rememberPack(incoming.file, incoming.in.path);
         LOG_F(INFO, "Received %s (%d bytes)", incoming.file.name.c_str(), incoming.file.size);
     }
     else
@@ -480,27 +400,27 @@ bool sendFile(int slot, char const *path, ContentKind kind, int index, int total
     }
 
     uint32_t const id = ++outgoingId;
-    unsigned char offer[fileHeaderSize + 200] = { PACKET_TYPE_FILE_HEADER };
-    B_BUF32(offer + 1, id);
-    offer[5] = kind;
-    B_BUF32(offer + 6, file.size);
-    B_BUF32(offer + 10, file.crc);
-    offer[14] = index;
-    offer[15] = total;
-    B_BUF32(offer + 16, bundleCrc);
-    B_BUF32(offer + 20, bundleSize);
-    Bmemcpy(offer + fileHeaderSize, file.name.data(), file.name.size());
+    nnb_xferoffer_t offer = {};
+    offer.id = id;
+    offer.kind = static_cast<uint8_t>(kind);
+    offer.size = file.size;
+    offer.crc = file.crc;
+    offer.index = static_cast<uint8_t>(index);
+    offer.total = static_cast<uint8_t>(total);
+    offer.bundleCrc = bundleCrc;
+    offer.bundleSize = bundleSize;
+    Bstrncpyz(offer.name, file.name.c_str(), sizeof(offer.name));
+    uint8_t offerPacket[fileHeaderSize + NNB_XFER_NAME_MAX];
     replySlot = slot;
     fileReply = -1;
-    mmulti_sendpacket(slot, offer, fileHeaderSize + file.name.size());
+    mmulti_sendpacket(slot, offerPacket, NNB_XferPackOffer(PACKET_TYPE_FILE_HEADER, &offer, offerPacket));
     int const answer = waitForReply();
     bool ok = answer == HaveFile;
 
     if (answer == NeedFile)
     {
         LOG_F(INFO, "Sending %s (%d bytes) to player %d", file.name.c_str(), file.size, slot);
-        unsigned char chunk[9 + chunkSize] = { PACKET_TYPE_FILE_CHUNK };
-        B_BUF32(chunk + 1, id);
+        unsigned char chunk[NNB_XFER_CHUNK_HEAD + chunkSize];
         fileReply = -1;
         ok = true;
         for (int offset = 0; offset < file.size;)
@@ -513,8 +433,8 @@ bool sendFile(int slot, char const *path, ContentKind kind, int index, int total
                 ok = false;
                 break;
             }
-            B_BUF32(chunk + 5, offset);
-            mmulti_sendpacket(slot, chunk, 9 + count);
+            NNB_XferPackChunkHead(PACKET_TYPE_FILE_CHUNK, id, static_cast<uint32_t>(offset), chunk);
+            mmulti_sendpacket(slot, chunk, NNB_XFER_CHUNK_HEAD + count);
             offset += count;
         }
         ok = ok && waitForReply() == FileSaved;

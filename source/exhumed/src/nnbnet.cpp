@@ -200,9 +200,8 @@ static int  s_playerColor;
 static int  s_startNowPlayers = 2;
 static int  s_startNow;
 static int  s_wait;
-static char s_netFiles[NNB_MAX_NETFILES][BMAX_PATH];
+static nnb_netfiles_t s_netFiles;   // --netfile (netshared.h)
 static int  s_filesDone = 0;   // host said it has finished streaming (joiner side)
-static int  s_netFileCount;
 static nnb_filerecv_t s_recv;
 
 // ---- chat ------------------------------------------------------------------
@@ -235,8 +234,7 @@ void ExNet_SetWait(int on)                  { s_wait = on; }
 void ExNet_SetLateJoin(int on)               { s_lateJoinEnabled = on; }
 void ExNet_AddNetFile(const char *path)
 {
-    if (s_netFileCount < NNB_MAX_NETFILES)
-        Bstrncpyz(s_netFiles[s_netFileCount++], path, BMAX_PATH);
+    NNB_NetFilesAdd(&s_netFiles, path);
 }
 
 int ExNet_Enabled(void)  { return s_enabled; }
@@ -644,8 +642,8 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             break;
         }
 
-        case EXNET_PT_FILE_HEADER: NNB_RecvFileHeader(&s_recv, pkt, "Exhumed"); break;
-        case EXNET_PT_FILE_CHUNK:  NNB_RecvFileChunk(&s_recv, pkt, "Exhumed");  break;
+        case EXNET_PT_FILE_HEADER: NNB_RecvFileHeader(&s_recv, pkt, len, "Exhumed"); break;
+        case EXNET_PT_FILE_CHUNK:  NNB_RecvFileChunk(&s_recv, pkt, len, "Exhumed");  break;
         case EXNET_PT_FILES_DONE:  s_filesDone = 1; break;
 
         case EXNET_PT_LATE_ANNOUNCE:
@@ -894,22 +892,12 @@ int ExNet_ResolveAutoJoin(void)
 
 static int ExNet_DrainReliableWindow(void)
 {
-    if (mmulti_getoutputcirclesize() <= EXNET_RELIABLE_WINDOW_MAX)
+    // The shared drain gives up only when nothing is acknowledged for 10 s
+    // (this copy used to give up 10 s after it started, however it went).
+    if (mmulti_drainoutput(EXNET_RELIABLE_WINDOW_MAX, 10000, NULL))
         return 1;
-
-    uint32_t const start = timerGetTicks();
-    while (mmulti_getoutputcirclesize() > EXNET_RELIABLE_WINDOW_MAX)
-    {
-        int32_t o;
-        mmulti_getpacket(&o, NULL);
-        handleevents();
-        if (timerGetTicks() - start > 10000)
-        {
-            LOG_F(WARNING, "Exhumed: reliable output window stalled while streaming; peer not acking -- aborting transfer");
-            return 0;
-        }
-    }
-    return 1;
+    LOG_F(WARNING, "Exhumed: reliable output window stalled while streaming; peer not acking -- aborting transfer");
+    return 0;
 }
 
 static int s_sendAbort = 0;
@@ -943,13 +931,13 @@ void ExNet_SendGameFiles(int slot)
     if (!ExNet_IsServer())
         return;
 
-    int const total = s_netFileCount + (gUserMapFilename[0] ? 1 : 0);
+    int const total = s_netFiles.count + (gUserMapFilename[0] ? 1 : 0);
 
     s_sendAbort = 0;
 
     int idx = 0;
-    for (int i = 0; i < s_netFileCount; i++)
-        ExNet_SendFile(slot, s_netFiles[i], ++idx, total);
+    for (int i = 0; i < s_netFiles.count; i++)
+        ExNet_SendFile(slot, s_netFiles.path[i], ++idx, total);
     if (gUserMapFilename[0])
         ExNet_SendFile(slot, gUserMapFilename, ++idx, total);
 
@@ -1809,17 +1797,12 @@ int ExNet_ScorePlayerState(int player)
 
 int ExNet_ScorePing(int player)
 {
-    int const slot = ExNet_SlotForPlayer(player);
-    if (slot < 0 || slot >= NNB_SCORE_MAXSLOTS || !s_scorePing.known)
-        return -1;
-    return s_scorePing.ms[slot];
+    return NNB_PingOf(&s_scorePing, ExNet_SlotForPlayer(player));
 }
 
 int ExNet_ScoreHostHeadless(void)
 {
-    if (ExNet_IsServer())
-        return g_forceHeadless != 0;
-    return (s_scorePing.hostFlags & NNB_PING_HOSTHEADLESS) != 0;
+    return NNB_PingHostHeadless(&s_scorePing, ExNet_IsServer(), g_forceHeadless);
 }
 
 static void ExNet_ScorePingPulse(void)

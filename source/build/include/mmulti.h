@@ -49,7 +49,9 @@ int mmulti_getport(void);
 // game's own data changes (the Duke snapshot gained Ion Fury's sound record
 // and projectile defaults in 1.0.8: protocol 2), so a mismatched player is
 // told so instead of failing on the snapshot.
-#define MMULTI_PROTOCOL 2
+// 3: one file-transfer protocol for every game (glue/nnbxfer.h); the other
+// games' file messages changed shape.
+#define MMULTI_PROTOCOL 3
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in
@@ -85,6 +87,29 @@ void mmulti_logslotstate(int slot, const char *why);
 void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng);
 int mmulti_getpacket(int *other, unsigned char *bufptr);
 int mmulti_getpacket_sized(int *other, unsigned char *bufptr, int capacity);
+// Pumps the transport until at most <limit> reliable messages are still on
+// their way (0: until all are delivered). pump (NULL: handleevents) runs each
+// time round, to keep the window alive. Returns 0 if nothing was acknowledged
+// for <stallms> (the peer stopped taking them), 1 otherwise. Shared by every
+// game that streams a snapshot or files over mmulti.
+int mmulti_drainoutput(int limit, unsigned int stallms, void (*pump)(void));
+
+// Makes the list of players (connecthead, connectpoint2) from the slots set in
+// <mask>, lowest first, looking at slots below <maxslots>. Returns how many
+// there are (connecthead is -1 when none). Every game's roster changes (a
+// player joins or leaves at an agreed tick) end here.
+int mmulti_connectlist_set(unsigned int mask, int maxslots);
+
+#ifdef __EMSCRIPTEN__
+// The web build cannot start itself again the way a native build does: it
+// asks its page to load it again (nnbRestart in platform/web/index.html).
+//   "join" <address>   come back as a player joining that host
+//   "menu" <reason>    come back at the menu, saying why
+//   "again"            come back with the same options (rejoin after a desync)
+//   "bits" <32|64>     come back as the 32-bit or the 64-bit web build
+// Does not return. Shared by every game's web build.
+void mmulti_webrestart(const char *what, const char *value);
+#endif
 void mmulti_flushpackets(void);
 void mmulti_generic(int other, unsigned char *bufptr, int messleng, int command);
 int isvalidipaddress(const char *st);

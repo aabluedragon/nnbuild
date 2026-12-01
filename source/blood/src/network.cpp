@@ -91,9 +91,7 @@ NETWORKMODE gNetMode = NETWORK_NONE;
 static void netWebBackToMenu(const char *reason)
 {
     LOG_F(INFO, "%s Returning to the menu.", reason);
-    EM_ASM({ Module['nnbRestart']('menu', UTF8ToString($0)); }, reason);
-    for (;;)   // the page is on its way out; nothing more of the game may run
-        emscripten_sleep(1000);
+    mmulti_webrestart("menu", reason);
 }
 #endif
 char gNetAddress[48];
@@ -101,7 +99,7 @@ char gNetAddress[48];
 int gNetPort = kNetDefaultPort;
 int gNetPortLocal = -1;
 
-const short kNetVersion = 0x246;
+const short kNetVersion = 0x247;   // 0x247: the shared file transfer (glue/nnbxfer.h)
 
 PKT_STARTGAME gPacketStartGame;
 
@@ -505,11 +503,10 @@ short netGetPacket(short *pSource, char *pMessage)
 // netSendPacket, in two commands; the client dedups by size+CRC, writes missing
 // files, and mounts group files. Commands 240/241 (NNB_FILE_HEADER/CHUNK) unused by
 // Blood. Wire constants + crc/byte helpers are shared in netshared.h (NNB_*).
-static char     s_blNetFiles[NNB_MAX_NETFILES][BMAX_PATH];
-static int      s_blNetFileCount = 0;
+static nnb_netfiles_t s_blNetFiles;   // --netfile (netshared.h)
 static nnb_filerecv_t s_blRecv;   // incoming file reassembly (shared receiver, netshared.h)
 
-void Net_AddNetFile(const char *path) { if (s_blNetFileCount < NNB_MAX_NETFILES) Bstrncpyz(s_blNetFiles[s_blNetFileCount++], path, BMAX_PATH); }
+void Net_AddNetFile(const char *path) { NNB_NetFilesAdd(&s_blNetFiles, path); }
 
 // Blood transport callback for the shared NNB_SendFile: reliable send to one player.
 static void Net_SendCbBlood(void *ctx, const void *buf, int len)
@@ -523,9 +520,9 @@ static void Net_SendFileBlood(int nDest, const char *name, int fileIndex, int fi
 
 void Net_SendGameFiles(int nDest)  // host: send offered files to a joiner
 {
-    if (gNetMode != NETWORK_SERVER || s_blNetFileCount == 0) return;
-    for (int i = 0; i < s_blNetFileCount; i++)
-        Net_SendFileBlood(nDest, s_blNetFiles[i], i + 1, s_blNetFileCount);
+    if (gNetMode != NETWORK_SERVER || s_blNetFiles.count == 0) return;
+    for (int i = 0; i < s_blNetFiles.count; i++)
+        Net_SendFileBlood(nDest, s_blNetFiles.path[i], i + 1, s_blNetFiles.count);
 }
 
 // The file receiver (NNB_RecvFileHeader/Chunk) + dedup check live in netshared.h.
@@ -543,16 +540,12 @@ static nnb_ping_t s_scorePing;
 
 int netScorePing(int nPlayer)
 {
-    if ((unsigned)nPlayer >= NNB_SCORE_MAXSLOTS || !s_scorePing.known)
-        return -1;
-    return s_scorePing.ms[nPlayer];
+    return NNB_PingOf(&s_scorePing, nPlayer);
 }
 
 bool netScoreHostHeadless(void)
 {
-    if (gNetMode == NETWORK_SERVER)
-        return g_forceHeadless != 0;
-    return (s_scorePing.hostFlags & NNB_PING_HOSTHEADLESS) != 0;
+    return NNB_PingHostHeadless(&s_scorePing, gNetMode == NETWORK_SERVER, g_forceHeadless);
 }
 
 static void netScorePingPulse(void)
@@ -878,10 +871,10 @@ void netGetPackets(void)
             }
             break;
         case NNB_FILE_HEADER:   // NNBuild mid-game file transfer (host -> joiner)
-            NNB_RecvFileHeader(&s_blRecv, (const uint8_t *)packet, "Blood");
+            NNB_RecvFileHeader(&s_blRecv, (const uint8_t *)packet, nSize, "Blood");
             break;
         case NNB_FILE_CHUNK:
-            NNB_RecvFileChunk(&s_blRecv, (const uint8_t *)packet, "Blood");
+            NNB_RecvFileChunk(&s_blRecv, (const uint8_t *)packet, nSize, "Blood");
             break;
         }
     }
@@ -2185,8 +2178,10 @@ void netInitialize(bool bConsole)
                     else  // NNBuild: mid-game file transfer arrives on the GAME channel during join
                     {
                         const uint8_t *pkt = (const uint8_t *)event.packet->data + 1;  // skip prepended sender index
-                        if (pkt[0] == NNB_FILE_HEADER)      NNB_RecvFileHeader(&s_blRecv, pkt, "Blood");
-                        else if (pkt[0] == NNB_FILE_CHUNK)  NNB_RecvFileChunk(&s_blRecv, pkt, "Blood");
+                        int const len = (int)event.packet->dataLength - 1;
+                        if (len < 1) {}
+                        else if (pkt[0] == NNB_FILE_HEADER) NNB_RecvFileHeader(&s_blRecv, pkt, len, "Blood");
+                        else if (pkt[0] == NNB_FILE_CHUNK)  NNB_RecvFileChunk(&s_blRecv, pkt, len, "Blood");
                     }
                     enet_packet_destroy(event.packet);
                     break;
@@ -2261,30 +2256,25 @@ static void Net_SetLobbyInfo(void)
     static int shareware = -1;
     if (shareware < 0)
         shareware = !testkopen("TILES000.ART", 0) && testkopen("SHARE000.ART", 0);
-    NNB_SetInfo("edition", shareware ? "Blood Shareware" : "Blood");
+    nnb_matchinfo_t m = {};
+    m.edition = shareware ? "Blood Shareware" : "Blood";
 
     // One of the game's own levels has a title in BLOOD.INI; a map file has none.
-    char const *title = levelGetTitle();
-    NNB_SetInfo("maptype", title ? "level" : "user");
-    NNB_SetInfo("maptitle", title ? title : "");
+    m.mapTitle = levelGetTitle();
+    m.userMap = m.mapTitle == NULL;
 
     static char const *const modes[] = { "Single Player", "Cooperative", "BloodBath", "Teams" };
-    NNB_SetInfo("mode", (unsigned)gGameOptions.nGameType < ARRAY_SIZE(modes) ? modes[(unsigned)gGameOptions.nGameType] : "");
+    m.mode = (unsigned)gGameOptions.nGameType < ARRAY_SIZE(modes) ? modes[(unsigned)gGameOptions.nGameType] : "";
 
-    int const monsters = gGameOptions.nMonsterSettings != 0;
-    NNB_SetInfo("monsters", monsters ? "1" : "0");
-    if (monsters && (unsigned)gGameOptions.nDifficulty < 5)
+    m.monsters = gGameOptions.nMonsterSettings != 0;
+    if ((unsigned)gGameOptions.nDifficulty < 5)
     {
-        NNB_SetInfoInt("skill", gGameOptions.nDifficulty + 1);
-        NNB_SetInfo("skillname", zDiffStrings[(unsigned)gGameOptions.nDifficulty]);
-    }
-    else
-    {
-        NNB_SetInfo("skill", "");
-        NNB_SetInfo("skillname", "");
+        m.skill = gGameOptions.nDifficulty + 1;
+        m.skillName = zDiffStrings[(unsigned)gGameOptions.nDifficulty];
     }
 
-    NNB_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
+    m.web = mmulti_webplayersallowed();
+    NNB_SetMatchInfo(NNB_SetInfo, &m);
 }
 
 void Net_HostAdvertise(void)  // pulse this server to the masterserver (host only)
@@ -2459,8 +2449,8 @@ void netUpdate(void)
                     // Skip the sender-index byte netSendPacket prepends; our command is next.
                     const uint8_t *pkt = (const uint8_t *)event.packet->data + 1;
                     if (event.packet->dataLength < 2)   enet_packet_destroy(event.packet);
-                    else if (pkt[0] == NNB_FILE_HEADER) { NNB_RecvFileHeader(&s_blRecv, pkt, "Blood"); enet_packet_destroy(event.packet); }
-                    else if (pkt[0] == NNB_FILE_CHUNK)  { NNB_RecvFileChunk(&s_blRecv, pkt, "Blood"); enet_packet_destroy(event.packet); }
+                    else if (pkt[0] == NNB_FILE_HEADER) { NNB_RecvFileHeader(&s_blRecv, pkt, (int)event.packet->dataLength - 1, "Blood"); enet_packet_destroy(event.packet); }
+                    else if (pkt[0] == NNB_FILE_CHUNK)  { NNB_RecvFileChunk(&s_blRecv, pkt, (int)event.packet->dataLength - 1, "Blood"); enet_packet_destroy(event.packet); }
                     else if (pkt[0] == kNetPktJoinState) // the state of the running match: far too large for the packet queue
                     {
                         if (s_joinStatePacket)

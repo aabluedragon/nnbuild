@@ -27,6 +27,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //#define MAIN
 #define QUIET
 #include "build.h"
+#include "nnbsimclock.h"
 #include "viewtrace.h"
 #include "common.h"
 
@@ -370,45 +371,19 @@ PredictSmoothView(PLAYERp camerapp, int predratio, int gameratio, int *x, int *y
     *z += (int)ez;
 }
 
-// In a network game a tick of the game runs when every player's keys for it
-// are here, which is not when this computer's own clock ticks (that clock
-// counts smoothratio for the prediction).  Everything the game moves is drawn
-// between its last two ticks; counted from this computer's clock, a tick that
-// ran halfway through the count made all of it jump a tick ahead and back, 40
-// times a second (at some delays, and at all of them with an uneven network).
-// SimTickRan notes when each tick ran, on a clock of its own that follows the
-// ticks as they come but evenly, and SimSmoothRatio counts from that clock.
-// When a tick is late, what the game moves stays at its last place until the
-// tick comes, rather than going back.
-static double simTickMs = -1;
+// The clock everything the game moves is drawn by (glue/nnbsimclock.h).
+static nnb_simclock_t simClock = NNB_SIMCLOCK_INIT;
 
 void
 SimTickRan(void)
 {
-    double const now = timerGetFractionalTicks();
-    double const len = synctics * 1000.0 / 120.0;
-
-    if (simTickMs < 0 || fabs(now - (simTickMs + len)) > 2 * len)
-    {
-        simTickMs = now;        // the first tick, or after a stop: start here
-        return;
-    }
-
-    // Where the tick was due, moved an eighth of the way to when it came.
-    double const due = simTickMs + len;
-    simTickMs = due + (now - due) / 8;
+    NNB_SimClockTick(&simClock, synctics * 1000.0 / 120.0);
 }
 
 int
 SimSmoothRatio(void)
 {
-    if (simTickMs < 0)
-        return 65536;
-
-    double const len = synctics * 1000.0 / 120.0;
-    double const r = (timerGetFractionalTicks() - simTickMs) / len;
-
-    return r <= 0 ? 0 : r >= 1 ? 65536 : (int)(r * 65536);
+    return NNB_SimClockRatio(&simClock, synctics * 1000.0 / 120.0);
 }
 
 // The weapon in the local player's hand sways while the player moves

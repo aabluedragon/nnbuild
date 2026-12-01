@@ -251,20 +251,7 @@ static uint32_t PlayerListMask(void)
 
 static void SetPlayerList(uint32_t mask)
 {
-    int last = -1;
-    connecthead = -1;
-    CommPlayers = 0;
-    for (int i = 0; i < MAX_SW_PLAYERS_REG; i++)
-    {
-        if (!(mask & (1u << i)))
-            continue;
-        if (last < 0) connecthead = i;
-        else connectpoint2[last] = i;
-        last = i;
-        CommPlayers++;
-    }
-    if (last >= 0)
-        connectpoint2[last] = -1;
+    CommPlayers = mmulti_connectlist_set(mask, MAX_SW_PLAYERS_REG);
 }
 
 // Frees a place at the transport, for whoever connects next.
@@ -625,25 +612,7 @@ static void MeetAndGoOn(void)
 
 int SW_NetDrainWindow(void)
 {
-    int pending = mmulti_getoutputcirclesize();
-    if (pending <= LJ_WINDOW)
-        return 1;
-
-    uint32_t lastProgress = timerGetTicks();
-    while (pending > LJ_WINDOW)
-    {
-        int other;
-        mmulti_getpacket(&other, NULL);   // sends, and takes in acknowledgements; hands out nothing
-        handleevents();
-        int const remaining = mmulti_getoutputcirclesize();
-        uint32_t const now = timerGetTicks();
-        if (remaining < pending)
-            lastProgress = now;
-        else if (now - lastProgress > LJ_STREAM_TIMEOUT)
-            return 0;
-        pending = remaining;
-    }
-    return 1;
+    return mmulti_drainoutput(LJ_WINDOW, LJ_STREAM_TIMEOUT, NULL);
 }
 
 // ---------------------------------------------------------------------------
@@ -768,21 +737,8 @@ static int HostSendMatch(LjGo &go)
     // Wait until the newcomer has all of it.  The others are told to take the
     // new player in only then: a newcomer that went away while the match was
     // on its way must not become a player they then stand waiting for.
-    uint32_t lastProgress = timerGetTicks();
-    int pending = mmulti_getoutputcirclesize();
-    while (ok && pending > 0)
-    {
-        int other;
-        mmulti_getpacket(&other, NULL);
-        handleevents();
-        int const remaining = mmulti_getoutputcirclesize();
-        uint32_t const now = timerGetTicks();
-        if (remaining < pending)
-            lastProgress = now;
-        else if (now - lastProgress > LJ_STREAM_TIMEOUT)
-            ok = 0;
-        pending = remaining;
-    }
+    if (ok)
+        ok = mmulti_drainoutput(0, LJ_STREAM_TIMEOUT, NULL);
 
     if (ok)
         LOG_F(INFO, "Late join: sent the match to slot %d (%d bytes, %d packed, %d pieces)",

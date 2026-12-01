@@ -10660,6 +10660,14 @@ MAIN_LOOP_RESTART:
             frameJustDrawn = true;
         }
 
+        // --headless / --dedicated: there is no window and nothing is drawn,
+        // so do not spin through this loop as fast as the processor allows
+        // (Shadow Warrior's headless loop does the same). Ticks are 33 ms
+        // apart. A server that spins took a whole core, or all of a capped
+        // share of one, and then ran only in slices: its players felt that.
+        if (g_forceHeadless)
+            idle(2);
+
         // KEEP THIS AT THE END OF THIS WHILE LOOP
         if (ud.gm & MODE_DEMO)
             goto MAIN_LOOP_RESTART;

@@ -172,9 +172,9 @@ accepted: a match may use every slot.
 - `mmulti_getoutputcirclesize()`: messages given to enet and not yet
   acknowledged, for the busiest peer (counted with each packet's free callback;
   messages waiting for a connection to open count too). Senders of large
-  transfers keep it bounded as before (`Net_DrainReliableWindow`, SW's
-  `LJ_WINDOW`, Exhumed's window), though enet has no 512-entry ring to
-  overflow any more.
+  transfers keep it bounded with `mmulti_drainoutput` (Duke's
+  `Net_DrainReliableWindow`, SW's `LJ_WINDOW`, Exhumed's window), though enet
+  has no 512-entry ring to overflow any more.
 - A message goes on the wire at once unless the last datagrams left less than
   `1000/packetrate` ms ago (console `packetrate`, default 250); then it goes
   with the next `mmulti_getpacket`, which services enet.
@@ -347,6 +347,17 @@ independent fixes — the transport, the barrier, the quit path and the roster:
 ---
 
 ## 4. Async vs lockstep
+
+The jitter buffer (`bufferjitter`, `Net_HandleInput`): the game runs up to
+that many ticks behind this computer's own input, so that every player's input
+for a tick is here when it runs. It aims at the worst lag of the last stretch
+**plus one** (a player lagging `lag` ticks is covered by `lag + 1`), grows by
+at least one tick when it is short, and shrinks a step at a time when it is
+long. Until December 2026 it aimed at the lag itself and could not grow by a
+single tick, so it stayed a tick short: on any uneven connection a tick waited
+several times a second and other players and the world were drawn a tick back
+and forward again (`tests/sw/prediction.sh duke` with `PR_JITTER=25`: from
+3.3% of frames to 0.0%).
 
 - **Lockstep** (default): every tick waits for all players' inputs. Sync-clean;
   slow clients stall everyone.
@@ -780,6 +791,50 @@ test WebRTC in a browser without it.
 | `source/exhumed/src/nnbnet.cpp` | the whole Powerslave/Exhumed netcode (see §10) |
 | `source/blood/src/network.cpp` | Blood's netcode on enet, with joining a running match (see §11) |
 | `source/glue/netshared.h`, `source/glue/netargs.h` | masterserver client, file transfer and the shared `--flag` set, used by every game |
+| `source/glue/nnbsimclock.h` | the even clock what the game moves is drawn by in a network game (`NNB_SimClockTick`/`NNB_SimClockRatio`), for a game whose ticks run at uneven times (Shadow Warrior; see §9.6 for why Duke does not) |
+| `source/glue/nnbsyncstream.h` | the desync check's ring, sending and comparing, for Shadow Warrior and Redneck Rampage |
+| `source/glue/nnbsynccrc.h` | the desync check's CRC-16 table and update (Duke/Ion Fury, Redneck Rampage, Shadow Warrior) |
+| `source/glue/nnbscore.h` | scoreboard pings (`NNB_PingOf`, `NNB_PingHostHeadless`), every game but Duke |
+| `source/glue/nnbxfer.h` | the file transfer every game uses (Duke asked-first in `netcontent.cpp`, the others pushed through `netshared.h`) |
+| `source/glue/nnblobby.h` | what a match says about itself in the lobby's list: `NNB_SetMatchInfo` (edition, map, mode, monsters, skill, web) and `NNB_SetHostInfo` (port, version, bits), for Duke/Ion Fury, Shadow Warrior, Blood and Redneck Rampage; `NNB_LobbyTitleCase` |
+| `source/glue/nnbchatpipe.h` | NukemNet's lobby chat over a named pipe (Windows), for Duke/Ion Fury and Blood; each game keeps only its pipe's name (`NNBuild`, `NotBlood`: NukemNet looks for those) and how a line is shown |
+| `source/glue/netargs.h` | the shared multiplayer flags; Duke reads `--advertise`, `--noweb` and `--lobbylist` through it, and keeps its own `--startnow` (which also lets players join the running match) and `--dedicated` (which reads console commands) |
+
+Shared by every game on mmulti (`mmulti.h`): `mmulti_drainoutput` (keep a
+stream's reliable window bounded, give up when nothing is acknowledged for a
+while), `mmulti_connectlist_set` (the list of players from a mask of slots, at
+a roster change) and, in the web build, `mmulti_webrestart` (the page loads
+the game again: to the menu, to join, as the other web build). In
+`netshared.h`, `nnb_netfiles_t` is the list of files a host offers joiners
+(Shadow Warrior, Blood, Redneck Rampage, Exhumed). A game's own copy of one of
+these is a bug waiting to happen: use the shared one.
+
+Sending files from the host to a player is one protocol and one
+implementation for every game, `glue/nnbxfer.h` (offer, chunks, reply; CRC-32;
+written to a temporary file and renamed into place). Duke asks first
+(`netcontent.cpp`: the player answers whether it needs the file, which feeds
+its download cache, mod packs and map bundles); the other games push the offer
+and its chunks at once through `NNB_SendFile`/`NNB_RecvFile*` in
+`netshared.h`, ahead of the level message their joins expect. Network protocol
+3 (Blood `kNetVersion` 0x247, Redneck Rampage `NETVERSION` 3) is the version
+with it. `tests/netfile/run.sh` checks a `--netfile` arriving intact for a
+late joiner in Shadow Warrior, Blood, Redneck Rampage and Exhumed;
+`DUKE_LEVEL="-map ..." tests/duke/rejoin.sh` does it for Duke's user maps.
+
+The desync check of Shadow Warrior and Redneck Rampage (the same 3D Realms
+design: a ring of check bytes per player, sent with the input) is one
+implementation, `glue/nnbsyncstream.h`; each game keeps only its check
+functions over its own state. The host compares every player with itself and
+a player compares itself with the host (Shadow Warrior's players used to wait
+for bytes they never got in a match of three or more, and so never compared).
+`tests/sw/latejoin.sh fault` and `tests/rr/latejoin.sh desync` make a player go
+out of sync on purpose and pass only when it is reported. The CRC the checks
+are made with is shared too (`nnbsynccrc.h`).
+
+What stays with each game, and why: the check functions themselves read each
+game's own state; Duke tags each check with its tick, which late joining
+relies on, and Blood and Exhumed compare one checksum of their own (different
+designs, not copies); and the prediction is each game's own movement code.
 
 ---
 
@@ -790,7 +845,7 @@ test WebRTC in a browser without it.
    host alone.
 2. Does it touch `krand()`? Every machine must consume it the same way. Use
    `wrand()` + broadcast for host-only randomness.
-3. Large transfers keep the reliable window bounded (`Net_DrainReliableWindow`,
+3. Large transfers keep the reliable window bounded (`mmulti_drainoutput`; Duke's `Net_DrainReliableWindow`,
    under 512 messages in flight). enet no longer has a ring to overflow, but an
    unbounded queue holds a whole mod file in memory and delays everything
    queued after it.
@@ -814,7 +869,13 @@ test WebRTC in a browser without it.
    (`PredictionCanFollow`). A frame is drawn by two counts: the predicted view
    by `camsmoothratio` (this computer's input clock, whose ticks are the
    prediction's), everything the game moves by `smoothratio` from
-   `SimSmoothRatio` (an even clock that follows the game's ticks as they run).
+   `SimSmoothRatio` (an even clock that follows the game's ticks as they run,
+   `glue/nnbsimclock.h`). Duke and Ion Fury do not use that clock: their
+   adaptive jitter buffer (`bufferjitter`) already holds ticks back so that
+   they run when the input clock ticks, and ticks often run several at once.
+   Drawn by the game-tick clock, the other player stood still in 37% of the
+   frames with 25 ms of jitter, against under 4% by the input clock
+   (`tests/sw/prediction.sh duke`, PR_BUSY=1, December 2026).
    Mixing them up makes things jump a tick ahead and back. The weapon in the
    hand is drawn with a sway of its own from the predicted movement
    (`PredictWeaponBob`) only where the game has it at rest plus its sway,

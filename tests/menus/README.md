@@ -9,6 +9,7 @@ only. Nothing here runs as part of the build.
 | `sdlkeys.c` | A small library, loaded into the game with `LD_PRELOAD`, that hands SDL the key presses of a script. |
 | `run.sh` | Builds that library, starts the game with a script of keys and prints the folder with the results. |
 | `join_forms.sh` | Types addresses into **JOIN BY ADDRESS** against a host it starts, and says whether the player got into the match. |
+| `shots.sh` | Photographs menu screens with OpenGL in a window on a private X server (Xvfb, openbox), one picture a screen, opened directly with `NNB_MENU=<menu number>`. For Duke Nukem 3D and Ion Fury (`MENU_GAME=ionfury`). |
 
 ```sh
 make nnbuild
@@ -25,3 +26,13 @@ tests/menus/join_forms.sh "1.2.3.4:99999=27444" ":1337=27444" "nosuch.invalid=27
 `run.sh` has an example that sets the port in **HOST GAME** and hosts on it.
 The lobby is pointed at an address nothing answers on, so these tests never
 talk to a real lobby server.
+
+To look over screens the way players see them (fonts, alignment, sliders):
+
+```sh
+MENU_GAME=ionfury NNB_GRP="$HOME/.local/share/Steam/steamapps/common/Ion Fury/fury.grp" \
+    tests/menus/shots.sh /tmp/fury-menus 0 202 205 212 230 600 604 700 20001 20003 20010 20020
+```
+
+`NNB_MENU=<number>` also works on its own: the game opens that screen the first
+time its menu is shown.

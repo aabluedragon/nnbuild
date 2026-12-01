@@ -42,40 +42,31 @@ const char *Net_LobbyGameName(void)
     return g_scriptVersion == 13 ? "duke13" : "duke";
 }
 
-// The game's own names are written for its menu font, all in capitals.
-// "RED LIGHT DISTRICT" becomes "Red Light District" for a list.
-static const char *Net_ListName(const char *name, char *out, size_t size)
-{
-    bool wordStart = true;
-    size_t i = 0;
-    for (; name && name[i] && i + 1 < size; i++)
-    {
-        char const c = name[i];
-        out[i] = wordStart ? c : (char)Btolower(c);
-        wordStart = !isalnum((unsigned char)c) && c != '\'';
-    }
-    out[i] = 0;
-    return out;
-}
+#include "nnblobby.h"   // what the match says about itself, as every game says it
 
 // What this match says about itself in the lobby's list, besides its name,
 // map and player counts (masterserver.h lists the keys). Set before every
 // report: what changed since the last one goes out with the next.
 static void Net_SetLobbyInfo(void)
 {
-    char listName[64];
-
-    Masterserver_SetInfo("port", NNB_SOURCE_PORT);
-    Masterserver_SetInfo("portver", NNB_VERSION);
-    Masterserver_SetInfo("edition", g_gameNamePtr ? g_gameNamePtr : "Duke Nukem 3D");
-
+    nnb_matchinfo_t m = {};
+    m.edition = g_gameNamePtr ? g_gameNamePtr : "Duke Nukem 3D";
     // The map: one of the game's own levels (with its title) or a map file.
-    bool const userMap = boardfilename[0] != 0;
-    Masterserver_SetInfo("maptype", userMap ? "user" : "level");
-    char const *title = NULL;
-    if (!userMap && (unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
-        title = g_mapInfo[ud.volume_number * MAXLEVELS + ud.level_number].name;
-    Masterserver_SetInfo("maptitle", title ? Net_ListName(title, listName, sizeof(listName)) : "");
+    m.userMap = boardfilename[0] != 0;
+    if (!m.userMap && (unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
+        m.mapTitle = g_mapInfo[ud.volume_number * MAXLEVELS + ud.level_number].name;
+    m.mode = Gametypes[ud.coop].name;
+    // Monsters, and how hard they are: the game counts its skills from 1.
+    m.monsters = !DMFLAGS_TEST(DMFLAG_NOMONSTERS);
+    if (ud.player_skill >= 1 && ud.player_skill <= (int)ARRAY_SIZE(g_skillNames))
+    {
+        m.skill = ud.player_skill;
+        m.skillName = g_skillNames[ud.player_skill - 1];
+    }
+    m.web = mmulti_webplayersallowed();
+    m.titleCase = 1;
+    NNB_SetHostInfo(Masterserver_SetInfo);
+    NNB_SetMatchInfo(Masterserver_SetInfo, &m);
 
     // The mods: the extra group files and the mod folder the match was started with.
     char mods[160];
@@ -89,26 +80,6 @@ static void Net_SetLobbyInfo(void)
             Bsnprintf(mods + used, sizeof(mods) - used, "%s%s", used ? ";" : "", dir);
     }
     Masterserver_SetInfo("mods", mods);
-
-    Masterserver_SetInfo("mode", Net_ListName(Gametypes[ud.coop].name, listName, sizeof(listName)));
-
-    // Monsters, and how hard they are: the game counts its skills from 1.
-    bool const monsters = !DMFLAGS_TEST(DMFLAG_NOMONSTERS);
-    Masterserver_SetInfo("monsters", monsters ? "1" : "0");
-    char skill[8] = "";
-    char const *skillName = "";
-    if (monsters && ud.player_skill >= 1 && ud.player_skill <= (int)ARRAY_SIZE(g_skillNames))
-    {
-        Bsnprintf(skill, sizeof(skill), "%d", (int)ud.player_skill);
-        skillName = g_skillNames[ud.player_skill - 1];
-    }
-    Masterserver_SetInfo("skill", skill);
-    Masterserver_SetInfo("skillname", Net_ListName(skillName, listName, sizeof(listName)));
-
-    // Who can join: players in a web browser, and which kind of program can
-    // join while the match runs (the state that is sent differs by kind).
-    Masterserver_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
-    Masterserver_SetInfo("bits", sizeof(void *) == 8 ? "64" : "32");
 }
 
 // When a client is relaunched to join a specific server (from the lobby or a
@@ -875,9 +846,14 @@ void Net_MasterCheckTimeouts(void)
     if (lastCheck && now - lastCheck > 1000)
     {
         LOG_F(INFO, "Host stalled for %u ms; not counted as the players' silence.", now - lastCheck);
+        // Never past now: a packet read just after the stall already set it
+        // to now, and a time in the future read as an endless silence.
         for (int32_t i = 0; i < MAXPLAYERS; i++)
             if (g_slotLastPacketMs[i])
-                g_slotLastPacketMs[i] += now - lastCheck;
+            {
+                uint32_t const moved = g_slotLastPacketMs[i] + (now - lastCheck);
+                g_slotLastPacketMs[i] = (int32_t)(now - moved) < 0 ? now : moved;
+            }
     }
     lastCheck = now;
 
@@ -897,7 +873,7 @@ void Net_MasterCheckTimeouts(void)
         uint32_t const last = g_slotLastPacketMs[i];
         if (last == 0)
             continue;  // haven't heard from this slot yet this session
-        if (now - last > NET_CLIENT_TIMEOUT_MS)
+        if ((int32_t)(now - last) > NET_CLIENT_TIMEOUT_MS)
         {
             LOG_F(INFO, "Player %d (%s) timed out (%u ms silent); dropping.",
                   i, g_player[i].user_name, now - last);
@@ -1331,30 +1307,14 @@ void Net_PollStdin(void)
 }
 
 // Limit the packets in flight while streaming over the reliable ring.
+static void Net_DrainPump(void) { gameHandleEvents(); }
+
 bool Net_DrainReliableWindow(int limit)
 {
-    int pending = mmulti_getoutputcirclesize();
-    if (pending <= limit)
+    if (mmulti_drainoutput(limit, 10000, Net_DrainPump))
         return true;
-
-    uint32_t lastProgress = timerGetTicks();
-    while (pending > limit)
-    {
-        int32_t slot;
-        mmulti_getpacket(&slot, nullptr);
-        gameHandleEvents();
-        int const remaining = mmulti_getoutputcirclesize();
-        uint32_t const now = timerGetTicks();
-        if (remaining < pending)
-            lastProgress = now;
-        else if (now - lastProgress > 10000)
-        {
-            LOG_F(WARNING, "Reliable output window stalled while streaming; peer not acking - aborting transfer");
-            return false;
-        }
-        pending = remaining;
-    }
-    return true;
+    LOG_F(WARNING, "Reliable output window stalled while streaming; peer not acking - aborting transfer");
+    return false;
 }
 
 // Dedicated-server status screen, drawn in place of the 3D view. Local only.
@@ -1540,7 +1500,14 @@ void Net_HandleInput(void)
 
     if (((g_player[myconnectindex].movefifoend - 1) & (TIMERUPDATESIZ - 1)) == 0)
     {
-        i = mymaxlag - bufferjitter;
+        // A tick runs once every player's input for it is here, and the loop
+        // in G_MoveLoop lets the game run up to bufferjitter ticks behind this
+        // computer's own input: a player whose input lags ours by `lag` ticks
+        // is covered by a buffer of lag + 1. Aiming at the lag itself left the
+        // buffer one tick short, and a tick waited whenever the lag reached
+        // its worst: the world was drawn a tick back and forward again,
+        // several times a second on any uneven connection.
+        i = mymaxlag + 1 - bufferjitter;
         mymaxlag = 0;
         if (i > 0)
         {
@@ -1548,7 +1515,9 @@ void Net_HandleInput(void)
             // hitch (level load, window drag) used to add (2+i)>>2 ticks in
             // one step - a 100-tick stall meant a full second of input lag
             // that stuck around near-permanently.
-            bufferjitter += min(((2 + i) >> 2), 2);
+            // ((2 + i) >> 2 alone is 0 for one tick short: the buffer
+            // stayed a tick under what the input needed, for good.)
+            bufferjitter += clamp(((2 + i) >> 2), 1, 2);
         }
         else if (i < 0)
         {
@@ -2840,20 +2809,7 @@ void Net_ApplyConnectedMask(uint16_t mask)
 // in ascending slot order so every machine derives the identical list.
 void Net_RebuildConnectList(void)
 {
-    int32_t last = -1;
-    connecthead = -1;
-    for (int32_t i = 0; i < numplayers; i++)
-    {
-        if (!g_player[i].connected)
-            continue;
-        if (connecthead < 0)
-            connecthead = i;
-        else
-            connectpoint2[last] = i;
-        last = i;
-    }
-    if (last >= 0)
-        connectpoint2[last] = -1;
+    mmulti_connectlist_set(Net_ConnectedMask(), numplayers);
 }
 
 static void Net_SendInitialSettingsTo(int32_t playerNum);
@@ -3583,14 +3539,7 @@ void Net_EnterMessage(void)
 //   "menu" <reason>    come back at the menu, saying why the join failed
 //   "again"            come back with the same options (rejoin after a desync)
 //   "bits" <32|64>     come back as the 32-bit or the 64-bit web build
-static void Net_WebRestart(const char *what, const char *value)
-{
-    EM_ASM({ Module['nnbRestart'](UTF8ToString($0), UTF8ToString($1)); }, what, value ? value : "");
-
-    // The page is on its way out. Nothing more of the game may run.
-    for (;;)
-        emscripten_sleep(1000);
-}
+static void Net_WebRestart(const char *what, const char *value) { mmulti_webrestart(what, value); }
 #endif
 
 // The process's own argv, stashed at startup so a desynced client can relaunch

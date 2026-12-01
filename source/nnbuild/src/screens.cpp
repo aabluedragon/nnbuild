@@ -89,13 +89,17 @@ void G_ShowScores(bool bonus)
             gametext(160, 176, "PRESS ANY KEY TO CONTINUE", 0, 2 + 8 + 16);
     }
 
-    // Duke3D + Atomic Edition logos
-    rotatesprite(160 << 16, yoff << 16, 65536L, 0, INGAMEDUKETHREEDEE, 0, 0, 10, 0, 0, xdim - 1, ydim - 1);
-    if (PLUTOPAK)   // JBF 20030804
-        rotatesprite((260) << 16, (yoff + 2) << 16, 65536L, 0, PLUTOPAKSPRITE + 2, 0, 0, 2 + 8, 0, 0, xdim - 1, ydim - 1);
+    // Duke3D + Atomic Edition logos (Ion Fury has none: its level name takes
+    // their place, as its large text would otherwise cover the table header)
+    if (!FURY)
+    {
+        rotatesprite(160 << 16, yoff << 16, 65536L, 0, INGAMEDUKETHREEDEE, 0, 0, 10, 0, 0, xdim - 1, ydim - 1);
+        if (PLUTOPAK)   // JBF 20030804
+            rotatesprite((260) << 16, (yoff + 2) << 16, 65536L, 0, PLUTOPAKSPRITE + 2, 0, 0, 2 + 8, 0, 0, xdim - 1, ydim - 1);
+    }
 
     // Level name
-    gametext(160, yoff + 26, g_mapInfo[(ud.volume_number * MAXLEVELS) + ud.last_level - 1].name, 0, 2 + 8 + 16);
+    gametext(160, yoff + (FURY ? 4 : 26), g_mapInfo[(ud.volume_number * MAXLEVELS) + ud.last_level - 1].name, 0, 2 + 8 + 16);
 
     yoff += 36;
     const int start_x = 63;

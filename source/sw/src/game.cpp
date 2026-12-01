@@ -19379,11 +19379,7 @@ extern "C" int nnb_webnet_state(void);   // platform/web/webnet-lib.js: 2 connec
 static void SW_WebBackToMenu(const char *reason)
 {
     LOG_F(INFO, "%s Returning to the menu.", reason);
-    EM_ASM({ Module['nnbRestart']('menu', UTF8ToString($0)); }, reason);
-
-    // The page is on its way out. Nothing more of the game may run.
-    for (;;)
-        emscripten_sleep(1000);
+    mmulti_webrestart("menu", reason);
 }
 #endif
 

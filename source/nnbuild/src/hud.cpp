@@ -52,9 +52,22 @@ static void G_DrawFragbarCell(const char* text, uint8_t pal, int32_t ypos, int32
 {
     int32_t const xpos = 259;
     int32_t const x_offset = scale(120, xdim, ydim) - (160); // Widescreen offset
-    vec2_t const dim = { 60, 5 };
+    vec2_t const dim = { 60, FURY ? 7 : 5 };
 
     rotatesprite_(0, 0, 65536, 0, BETASCREEN, 0, 4, RS_AUTO | RS_TOPLEFT | RS_STRETCH | RS_TRANS1 | RS_TRANS2, 0, 0, get_xdim(xpos + x_offset), get_ydim(ypos), get_xdim(xpos + x_offset + dim.x), get_ydim(ypos + dim.y));
+
+    if (FURY)
+    {
+        // Ion Fury's MINIFONT is far larger than Duke's: use its small text
+        // (as minitext does there), or the rows run into each other.
+        G_ScreenText(STARTALPHANUM, xpos + 1, ypos, 16384, 0, 0, text, -127, pal, RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_ALIGN_R,
+                     0, 5, 7, 0, 0, TEXT_UPPERCASE | TEXT_VARHEIGHT, 0, 0, xdim - 1, ydim - 1);
+        Bsprintf(tempbuf, "%d", value);
+        G_ScreenText(STARTALPHANUM, xpos + dim.x - 1, ypos, 16384, 0, 0, tempbuf, -127, pal, RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_ALIGN_R,
+                     0, 5, 7, 0, 0, TEXT_UPPERCASE | TEXT_VARHEIGHT | TEXT_XRIGHT, 0, 0, xdim - 1, ydim - 1);
+        return;
+    }
+
     G_ScreenText(MINIFONT, xpos + 1, ypos, 65536, 0, 0, text, -127, pal, RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_ALIGN_R, 0, 3, 5, 1, 1, TEXT_UPPERCASE, 0, 0, xdim, ydim);
 
     Bsprintf(tempbuf, "%d", value);
@@ -137,13 +150,13 @@ void G_DrawFrags(void)
                 if (numTeamMembers > 0)
                 {
                     G_DrawFragbarCell(teams[team].name, teams[team].palnum, ypos, teams[team].frags - teams[team].suicides);
-                    ypos += 6;
+                    ypos += FURY ? 8 : 6;
 
                     for (int32_t idx = 0; idx < numTeamMembers; idx++)
                     {
                         auto const plr = &g_player[teamMembers[idx]];
                         G_DrawFragbarCell(plr->user_name, plr->ps->palookup, ypos, plr->ps->frag - plr->ps->fraggedself);
-                        ypos += 6;
+                        ypos += FURY ? 8 : 6;
                     }
                 }
             }
@@ -160,7 +173,7 @@ void G_DrawFrags(void)
 
                 G_DrawFragbarCell(plr->user_name, plr->ps->palookup, ypos, plr->ps->frag - plr->ps->fraggedself);
 
-                ypos += 6;
+                ypos += FURY ? 8 : 6;
             }
         }
     }

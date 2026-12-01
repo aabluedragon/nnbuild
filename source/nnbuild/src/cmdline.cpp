@@ -28,6 +28,24 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "cmdline.h"
 #include "mapeditor.h"
 #include "masterserver.h"
+#include "netargs.h"   // the multiplayer flags every game shares
+
+// --lobbylist <lobby>: print the matches a lobby lists (as every game does).
+static int G_PrintLobbyList(const char *masterAddr)
+{
+    msserver_t list[32];
+    int32_t const count = Masterserver_QueryList(masterAddr, list, ARRAY_SIZE(list), 1500);
+    if (count < 0)
+    {
+        LOG_F(WARNING, "lobbylist: no answer from %s", masterAddr);
+        return -1;
+    }
+    LOG_F(INFO, "lobbylist: %d match(es) at %s", (int)count, masterAddr);
+    for (int32_t k = 0; k < count && k < (int32_t)ARRAY_SIZE(list); k++)
+        LOG_F(INFO, "  %s  %s  %d/%d  %s  [%s]", list[k].addr[0] ? list[k].addr : list[k].addr6, list[k].name,
+              (int)list[k].players, (int)list[k].maxplayers, list[k].map, list[k].game);
+    return count;
+}
 #include "serverlevel.h"
 #include "nnbjs.h"
 
@@ -870,14 +888,31 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     i++;
                     continue;
                 }
-                if (!Bstrcasecmp(c + 1, "noweb") || !Bstrcasecmp(c + 1, "no-web"))
                 {
-                    // Host: do not take players who join from a web browser
-                    // (the WebRTC and WebTransport answering on the game port).
-                    mmulti_allowwebplayers(0);
-                    LOG_F(INFO, "Players from web browsers will not be taken.");
-                    i++;
-                    continue;
+                    // The multiplayer flags every game reads the same way
+                    // (glue/netargs.h): --advertise <lobby>, --noweb and
+                    // --lobbylist <lobby>, also as --flag=value. The others it
+                    // shares have meanings of Duke's own here (--startnow
+                    // also lets players join the running match, --dedicated
+                    // reads console commands), so they stay below.
+                    char name[16];
+                    char const *f = c;
+                    while (*f == '-') f++;
+                    size_t n = 0;
+                    while (f[n] && f[n] != '=' && n < sizeof(name) - 1) { name[n] = f[n]; n++; }
+                    name[n] = 0;
+                    if (!Bstrcasecmp(name, "advertise") || !Bstrcasecmp(name, "ad") || !Bstrcasecmp(name, "noweb")
+                        || !Bstrcasecmp(name, "no-web") || !Bstrcasecmp(name, "lobbylist") || !Bstrcasecmp(name, "ll"))
+                    {
+                        nnb_netarg_ctx cx = {};
+                        cx.setAdvertise = Masterserver_SetAdvertise;
+                        cx.queryLobby = G_PrintLobbyList;
+                        int const used = NNB_NetArg(&cx, c, (i + 1 < argc) ? argv[i + 1] : nullptr);
+                        if (!Bstrcasecmp(name, "noweb") || !Bstrcasecmp(name, "no-web"))
+                            LOG_F(INFO, "Players from web browsers will not be taken.");
+                        i += used > 0 ? used : 1;
+                        continue;
+                    }
                 }
                 if (!Bstrcasecmp(c + 1, "async") || !Bstrcasecmp(c + 1, "as"))
                 {
@@ -910,19 +945,6 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     g_noLogo = 1;        // nobody watches the intro (see --headless)
                     g_noLogoAnim = 1;
                     LOG_F(INFO, "Dedicated server enabled (headless, reading stdin).");
-                    i++;
-                    continue;
-                }
-                if (!Bstrcasecmp(c + 1, "advertise") || !Bstrcasecmp(c + 1, "ad"))
-                {
-                    // Host: publish this server to a masterserver so it shows up
-                    // in the in-game lobby. Next arg is the masterserver
-                    // host[:port] (IPv4, [IPv6] or a hostname).
-                    if (i + 1 < argc && argv[i + 1][0])
-                    {
-                        Masterserver_SetAdvertise(argv[i + 1]);
-                        i++;
-                    }
                     i++;
                     continue;
                 }

@@ -146,6 +146,18 @@ static inline int32_t Menu_ApplyScriptOriginY(int32_t const y) { return y + Menu
 static inline int32_t Menu_ApplyScriptOriginX16(int32_t const x) { return x + g_menuScriptOrigin.x; }
 static inline int32_t Menu_ApplyScriptOriginY16(int32_t const y) { return y + g_menuScriptOrigin.y; }
 
+// Menu text in Ion Fury is drawn at the script's menu origin (Menu_GameText,
+// menutext_). The small "minitext" lines must be too, or they sit above the
+// rows they belong to.
+static inline int Menu_MiniText(int const x, int const y, char const *const t, int const s, int const p, int const sb)
+{
+    return minitext_(FURY ? Menu_ApplyScriptOriginX(x) : x, FURY ? Menu_ApplyScriptOriginY(y) : y, t, s, p, sb);
+}
+#undef minitextshade
+#undef minitext
+#define minitextshade(x, y, t, s, p, sb) Menu_MiniText(x, y, t, s, p, sb)
+#define minitext(x, y, t, p, sb) Menu_MiniText(x, y, t, 0, p, sb)
+
 static constexpr int32_t FURY_BLUE_ZOOM = 16384;
 static constexpr int32_t FURY_BLUE_SPACE = 5 << 16;
 static constexpr int32_t FURY_BLUE_YLINE = 7 << 16;
@@ -495,7 +507,7 @@ static int Menu_DrawLeftMenuText(int x,int y,int s,int p,const char *t)
 static void Menu_DrawTopBarTitle(int const y, char const * const title, int const titleY = -1)
 {
     rotatesprite(320 << 15, y << 16, 65536L, 0, MENUBAR, 16, 0, 10, 0, 0, xdim - 1, ydim - 1);
-    menutext(320 >> 1, FURY ? max(0, y - 16) : (titleY >= 0 ? titleY : y + 5), 0, 0, title);
+    menutext(320 >> 1, FURY ? y - 16 : (titleY >= 0 ? titleY : y + 5), 0, 0, title);   // Fury: centred in the bar, also one drawn high
 }
 
 static inline bool Menu_IsRenderableTile(int const tile)
@@ -553,6 +565,15 @@ static void Menu_DrawPlayerPreview(int const pal)
     int const tile = Menu_PlayerPreviewTile();
     if (tile < 0)
         return;
+
+    if (FURY)
+    {
+        // Ion Fury's sprites are taller than Duke's: put the top of the one
+        // drawn (at half size, centred on its tile) under the title bar.
+        int const half = tilesiz[tile].y >> 2;
+        rotatesprite(272 << 16, (40 + half) << 16, 32768L, 0, tile, 0, pal, 10, 0, 0, xdim - 1, ydim - 1);
+        return;
+    }
 
     int const anchorTile = Menu_IsRenderableTile(APLAYER) ? APLAYER : tile;
     rotatesprite(260 << 16, (24 + (tilesiz[anchorTile].y >> 1)) << 16, 49152L, 0, tile,
@@ -746,8 +767,11 @@ static bool Menu_DrawFurySlider(int const type, int const x, int const y, int co
     if (!FURY)
         return false;
 
-    int32_t const slidebarz = ud.menu_slidebarz > 0 ? ud.menu_slidebarz : (65536L >> type);
-    int32_t const slidecursorz = ud.menu_slidecursorz > 0 ? ud.menu_slidecursorz : slidebarz;
+    // Ion Fury's script sizes its slider for its own menus. In the small-text
+    // rows here (8 units apart) that is too tall: draw it at 5/8 of that.
+    int32_t const slidebarzScript = ud.menu_slidebarz > 0 ? ud.menu_slidebarz : (65536L >> type);
+    int32_t const slidebarz = type ? (slidebarzScript * 5) >> 3 : slidebarzScript;
+    int32_t const slidecursorz = ud.menu_slidecursorz > 0 ? (type ? (ud.menu_slidecursorz * 5) >> 3 : ud.menu_slidecursorz) : slidebarz;
 
     int32_t const slidebarwidth = tilesiz[SLIDEBAR].x * slidebarz;
     int32_t const slidebarheight = tilesiz[SLIDEBAR].y * slidebarz;
@@ -759,8 +783,12 @@ static bool Menu_DrawFurySlider(int const type, int const x, int const y, int co
 
     int const range = maxValue - minValue;
     int32_t const slidebarmargin = ud.menu_slidebarmargin > 0 ? ud.menu_slidebarmargin : 0;
-    int32_t const sx = x << 16;
-    int32_t const sy = (y << 16) - (slidebarheight >> 1);
+    // The callers place the slider for Duke's narrow one (at x + 22, 64 wide).
+    // Ion Fury's is 90 wide: keep its right end on a 4:3 screen.
+    // The text beside it is drawn with the script's menu origin
+    // (Menu_GameText): so is the slider, or it sits above its row.
+    int32_t const sx = min<int32_t>(Menu_ApplyScriptOriginX16(x << 16), ((320 - 6) << 16) - slidebarwidth);
+    int32_t const sy = Menu_ApplyScriptOriginY16(y << 16) - (slidebarheight >> 1);
     int32_t const rawslideregionwidth = slidebarwidth - (slidebarmargin << 1) - slidecursorwidth;
     int32_t const slideregionwidth = rawslideregionwidth > 0 ? rawslideregionwidth : 1;
     int const clampedValue = clamp(value - minValue, 0, range > 0 ? range : 0);
@@ -1527,6 +1555,19 @@ void M_DisplayMenus(void)
     const char *p = NULL;
     bool furySkillSelectionPreprocessed = false;
 
+    // Testing aid: NNB_MENU=<menu number> opens that screen the first time the
+    // menu is shown, so a test can photograph any screen directly.
+    {
+        static bool nnbMenuEnvDone;
+        if (!nnbMenuEnvDone)
+        {
+            nnbMenuEnvDone = true;
+            if (char const *const want = getenv("NNB_MENU"))
+                if (*want)
+                    ChangeToMenu(atoi(want));
+        }
+    }
+
     if (buttonstat != 0 && !onbar)
     {
         x = MOUSE_GetButtons()<<3;
@@ -1584,7 +1625,9 @@ void M_DisplayMenus(void)
     if (!furyVerifyPrompt)
         Menu_RunDisplayEvent(EVENT_DISPLAYMENU);
 
-    if (FURY && (menuOverGame || g_currentMenu == MENU_SKILL) && backgroundOK && !furyVerifyPrompt)
+    // Ion Fury's title art is bright and busy: behind every screen but the
+    // main menu it is darkened, as over a running game, so the text reads.
+    if (FURY && (menuOverGame || g_currentMenu != MENU_MAIN) && backgroundOK && !furyVerifyPrompt)
         videoFadeToBlack(1);
 
     if (KB_KeyPressed(sc_Q))
@@ -1826,7 +1869,7 @@ void M_DisplayMenus(void)
             int32_t const nServers = (s_count > 0) ? (s_count > LIST_MAX ? LIST_MAX : s_count) : 0;
             int32_t const nItems = nServers + 2;   // + "enter address" + "refresh"
 
-            int32_t const y0 = 40;
+            int32_t const y0 = FURY ? 46 : 40;   // Ion Fury's title bar reaches lower
             x = probesm(40, y0, ROW, nItems);
 
             // One row a match: its name, players, map and kind of match.
@@ -3367,8 +3410,11 @@ cheat_for_port_credits2:
 
         case 100:
         {
-            rotatesprite(160<<16,19<<16,65536L,0,MENUBAR,16,0,10,0,0,xdim-1,ydim-1);
-            menutext(160,24,0,0,"SELECT AN EPISODE");
+            if (!FURY)   // Ion Fury's script draws its own "GAME MODE" header here
+            {
+                rotatesprite(160<<16,19<<16,65536L,0,MENUBAR,16,0,10,0,0,xdim-1,ydim-1);
+                menutext(160,24,0,0,"SELECT AN EPISODE");
+            }
             x = M_Probe(160,VOLUMEONE?60:60-(g_numVolumes*2),20,VOLUMEONE?3:g_numVolumes+1);
             if (x >= 0)
             {
@@ -5321,12 +5367,17 @@ cheat_for_port_credits2:
                 S_PlaySound(KICK_HIT);
             }
 
+            // Ion Fury's small text sits lower than Duke's: start the list
+            // under the two lines above it, one row shorter.
+            int const listRows = FURY ? 12 : 13;
+            int const listY = FURY ? 62 : 51;
+
             m = probey - 6;
             if (m < 0) m = 0;
-            else if (m + 13 >= keybindFuncCount + 1) m = keybindFuncCount + 1 - 13;
+            else if (m + listRows >= keybindFuncCount + 1) m = keybindFuncCount + 1 - listRows;
             if (m < 0) m = 0;
 
-            for (l=0; l < min(13,keybindFuncCount + 1); l++)
+            for (l=0; l < min(listRows,keybindFuncCount + 1); l++)
             {
                 if (l+m == noneFuncIndex)
                     strcpy(tempbuf, "  -NONE-");
@@ -5334,7 +5385,7 @@ cheat_for_port_credits2:
                     strcpy(tempbuf, CONFIG_FunctionNumToName(Menu_KeybindFuncAt(m+l)));
 
                 for (i=0;tempbuf[i];i++) if (tempbuf[i]=='_') tempbuf[i] = ' ';
-                minitext(100,51+l*8,tempbuf,(m+l == probey)?0:16,10+16);
+                minitext(100,listY+l*8,tempbuf,(m+l == probey)?0:16,10+16);
             }
 
             mgametext(320>>1,161,"PRESS \"ESCAPE\" TO CANCEL",0,2+8+16);
@@ -5432,7 +5483,10 @@ cheat_for_port_credits2:
             mgametext(c+160-16,46+16-8,tempbuf,MENUHIGHLIGHT(1),2+8+16);
 
             // Digital Axes
-            Menu_DrawTopBarTitle(94, "DIGITAL AXES SETUP", 43 + 16 + 16 + 16 + 8);
+            if (FURY)   // a second title bar would cover the Y-axis row: a heading instead
+                mgametext(320 >> 1, axes_start_ypos + 4, "DIGITAL AXES", 0, 2 + 8 + 16);
+            else
+                Menu_DrawTopBarTitle(94, "DIGITAL AXES SETUP", 43 + 16 + 16 + 16 + 8);
 
             static const char* directions[] = { "UP:", "DOWN:", "LEFT:", "RIGHT:" };
 
@@ -6134,6 +6188,14 @@ cheat_for_port_credits2:
                 if (g_currentMenu == MENU_LOAD) menutext(c,24,0,0,"LOAD GAME");
                 else menutext(c,24,0,0,"SAVE GAME");
             }
+            else
+            {
+                // Ion Fury draws only the list of slots: over a running game
+                // it floated on the bright view, with no title.
+                if (ud.gm & MODE_GAME)
+                    videoFadeToBlack(1);
+                Menu_DrawTopBarTitle(19, g_currentMenu == MENU_LOAD ? "LOAD GAME" : "SAVE GAME", 24);
+            }
 
             if (g_currentMenu >= 360 && g_currentMenu <= 369)
             {
@@ -6630,10 +6692,15 @@ VOLUME_ALL_40x:
         case 600:
         {
             c = (320>>1) - 120;
-            if ((ud.gm&MODE_GAME) != MODE_GAME)
-                G_DrawFrags();
-            rotatesprite(160<<16,26<<16,65536L,0,MENUBAR,16,0,10,0,0,xdim-1,ydim-1);
-            menutext(160,31,0,0,&g_player[myconnectindex].user_name[0]);
+            if (FURY)
+                Menu_DrawTopBarTitle(19, "NEW GAME", 24);
+            else
+            {
+                if ((ud.gm&MODE_GAME) != MODE_GAME)
+                    G_DrawFrags();
+                rotatesprite(160<<16,26<<16,65536L,0,MENUBAR,16,0,10,0,0,xdim-1,ydim-1);
+                menutext(160,31,0,0,&g_player[myconnectindex].user_name[0]);
+            }
 
             x = M_Probe(c,57-8,16,7);
 
@@ -6742,19 +6809,19 @@ VOLUME_ALL_40x:
             //if(ud.m_coop==1) mgametext(c+70,57-7-9,"COOPERATIVE PLAY",0,2+8+16);
             //else if(ud.m_coop==2) mgametext(c+70,57-7-9,"DUKEMATCH (NO SPAWN)",0,2+8+16);
             //else mgametext(c+70,57-7-9,"DUKEMATCH (SPAWN)",0,2+8+16);
-            mgametext(c+70,57-7-9,Gametypes[ud.m_coop].name,MENUHIGHLIGHT(0),2+8+16);
+            mgametext(c+70,57-7-9+(FURY ? 9 : 0),Gametypes[ud.m_coop].name,MENUHIGHLIGHT(0),2+8+16);
             if (VOLUMEONE)
             {
-                mgametext(c+70,57+16-7-9,EpisodeNames[ud.m_volume_number],MENUHIGHLIGHT(1),2+8+16);
+                mgametext(c+70,57+16-7-9+(FURY ? 9 : 0),EpisodeNames[ud.m_volume_number],MENUHIGHLIGHT(1),2+8+16);
             }
             else
             {
-                mgametext(c+70,57+16-7-9,EpisodeNames[ud.m_volume_number],MENUHIGHLIGHT(1),2+8+16);
+                mgametext(c+70,57+16-7-9+(FURY ? 9 : 0),EpisodeNames[ud.m_volume_number],MENUHIGHLIGHT(1),2+8+16);
             }
 
-            mgametext(c+70,57+16+16-7-9,&g_mapInfo[MAXLEVELS*ud.m_volume_number+ud.m_level_number].name[0],MENUHIGHLIGHT(2),2+8+16);
+            mgametext(c+70,57+16+16-7-9+(FURY ? 9 : 0),&g_mapInfo[MAXLEVELS*ud.m_volume_number+ud.m_level_number].name[0],MENUHIGHLIGHT(2),2+8+16);
 
-            mgametext(c+70,57+16+16+16-7-9, ud.m_player_skill > 0 ? g_skillNames[ud.m_player_skill-1] : "NONE",MENUHIGHLIGHT(3),2+8+16);
+            mgametext(c+70,57+16+16+16-7-9+(FURY ? 9 : 0), ud.m_player_skill > 0 ? g_skillNames[ud.m_player_skill-1] : "NONE",MENUHIGHLIGHT(3),2+8+16);
 
             c -= 44;
 

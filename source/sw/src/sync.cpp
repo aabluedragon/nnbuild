@@ -40,25 +40,13 @@ char sync_first[MAXSYNCBYTES][60];
 int sync_found = FALSE;
 
 static int crctable[256];
-#define updatecrc(dcrc,xz) (dcrc = (crctable[((dcrc)>>8)^((xz)&255)]^((dcrc)<<8)))
+#include "nnbsynccrc.h"
+#include "nnbsyncstream.h"
+#define updatecrc(dcrc,xz) NNB_SYNC_UPDATECRC(crctable, dcrc, xz)
 
 void initsynccrc(void)
 {
-    int i, j, k, a;
-
-    for (j=0; j<256; j++)   //Calculate CRC table
-    {
-        k = (j<<8); a = 0;
-        for (i=7; i>=0; i--)
-        {
-            if (((k^a)&0x8000) > 0)
-                a = ((a<<1)&65535) ^ 0x1021;   //0x1021 = genpoly
-            else
-                a = ((a<<1)&65535);
-            k = ((k<<1)&65535);
-        }
-        crctable[j] = (a&65535);
-    }
+    NNB_SyncCrcInit(crctable);
 }
 
 #if SYNC_TEST
@@ -307,21 +295,13 @@ static uint8_t(*SyncFunc[MAXSYNCBYTES + 1]) (void) =
 void
 getsyncstat(void)
 {
-    int i;
-    PLAYERp pp = Player + myconnectindex;
-
     if (!CommEnabled)
         return;
 
     if (numplayers < 2)
         return;
 
-    for (i = 0; SyncFunc[i]; i++)
-    {
-        pp->syncval[pp->syncvalhead & (SYNCFIFOSIZ - 1)][i] = (*SyncFunc[i])();
-    }
-
-    pp->syncvalhead++;
+    NNB_SyncRecord(Player, myconnectindex, SyncFunc);   // glue/nnbsyncstream.h
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -414,81 +394,35 @@ SyncStatMessage(void)
 void
 GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnectindex)
 {
-    int sb, i;
+    int i;
     extern int syncvaltottail;
-    PLAYERp ppo = &Player[otherconnectindex];
     SWBOOL found = FALSE;
 
-    // have had problems with this routine crashing when players quit
-    // games.
-
     // if ready2send is not set then don't try to get sync info
-
     if (!ready2send)
         return;
 
-    // Suspect that its trying to traverse the connect list
-    // for a player that does not exist.  This tries to take care of that
-
+    // Only from a player in the list of players (one who has just quit may
+    // still have a packet on its way).
     TRAVERSE_CONNECT(i)
     {
         if (otherconnectindex == i)
             found = TRUE;
     }
-
     if (!found)
         return;
 
-    // sync testing
-    //while ((*j) != packbufleng) // changed this on Kens suggestion
-    while ((*j) < packbufleng)
-    {
-        for (sb = 0; sb < NumSyncBytes; sb++)
-        {
-            ppo->syncval[ppo->syncvalhead & (SYNCFIFOSIZ - 1)][sb] = packbuf[(*j)++];
-        }
-        ppo->syncvalhead++;
-    }
-
-    // update syncstat
-    // if any of the syncstat vars is non-0 then there is a problem
-    TRAVERSE_CONNECT(i)
-    {
-        if (Player[i].syncvalhead == syncvaltottail)
-            return;
-    }
-
-    //for (sb = 0; sb < NumSyncBytes; sb++)
-    //    syncstat[sb] = 0;
-
-    while (TRUE)
-    {
-        for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
-        {
-            for (sb = 0; sb < NumSyncBytes; sb++)
-            {
-                if (Player[i].syncval[syncvaltottail & (SYNCFIFOSIZ - 1)][sb] != Player[connecthead].syncval[syncvaltottail & (SYNCFIFOSIZ - 1)][sb])
-                {
-                    // Written to the log here, where it is found.  It used to
-                    // be written by the code that draws the message, which a
-                    // game without a screen never runs.
-                    if (!syncstat[sb])
-                        LOG_F(ERROR, "Game out of sync with the other players (%s), at move %u, check %d, player %d",
-                              SyncNames[sb], MoveThingsCount, syncvaltottail, i);
-                    syncstat[sb] = 1;
-                }
-            }
-        }
-
-        syncvaltottail++;
-        SyncChecksDone++;
-
-        TRAVERSE_CONNECT(i)
-        {
-            if (Player[i].syncvalhead == syncvaltottail)
-                return;
-        }
-    }
+    // Compared once this machine has the values of a tick from everyone it
+    // hears from (glue/nnbsyncstream.h, shared with Redneck Rampage).
+    SyncChecksDone += NNB_SyncFromPacket(Player, myconnectindex, connecthead, otherconnectindex, NumSyncBytes,
+                                         packbuf, packbufleng, j, &syncvaltottail, syncstat,
+                                         [](int) { return true; },
+                                         [](int sb, int player, int tick) {
+                                             // Written to the log here, where it is found: a game
+                                             // without a screen never draws the message.
+                                             LOG_F(ERROR, "Game out of sync with the other players (%s), at move %u, check %d, player %d",
+                                                   SyncNames[sb], MoveThingsCount, tick, player);
+                                         });
 }
 
 ////////////////////////////////////////////////////////////////////////

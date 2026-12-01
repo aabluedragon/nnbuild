@@ -94,6 +94,17 @@ static int webclient_send(const char *buf, int len)
                             [](const uint8_t *out, size_t length) { nnb_webnet_send(out, (int)length); });
 }
 
+#ifdef __EMSCRIPTEN__
+void mmulti_webrestart(const char *what, const char *value)
+{
+    EM_ASM({ Module['nnbRestart'](UTF8ToString($0), UTF8ToString($1)); }, what, value ? value : "");
+
+    // The page is on its way out. Nothing more of the game may run.
+    for (;;)
+        emscripten_sleep(1000);
+}
+#endif
+
 static int webclient_read(char *dabuf, int bufsiz)
 {
     uint8_t raw[WEBNET_MAX_DATAGRAM + 64];
@@ -122,9 +133,7 @@ static int webclient_read(char *dabuf, int bufsiz)
                     // The host is the other kind of program. The page loads the
                     // other web build and comes back (platform/web/index.html).
                     printf("mmulti: the host is a %d-bit program; loading the %d-bit web build\n", raw[1] * 8, raw[1] * 8);
-                    EM_ASM({ Module['nnbRestart']('bits', $0 == 8 ? '64' : '32'); }, raw[1]);
-                    for (;;)
-                        emscripten_sleep(1000);
+                    mmulti_webrestart("bits", raw[1] == 8 ? "64" : "32");
                 }
                 // This browser cannot run the other build. It can still join
                 // a match that has not started; a running one it cannot, and
@@ -132,9 +141,7 @@ static int webclient_read(char *dabuf, int bufsiz)
                 if (size >= 3 && raw[2])
                 {
                     printf("mmulti: the match is running on a %d-bit host; this browser cannot join it\n", raw[1] * 8);
-                    EM_ASM({ Module['nnbRestart']('menu', 'This browser cannot join a running match.'); });
-                    for (;;)
-                        emscripten_sleep(1000);
+                    mmulti_webrestart("menu", "This browser cannot join a running match.");
                 }
             }
             if (size >= 2)
@@ -1576,6 +1583,52 @@ int mmulti_getoutputcirclesize(void)
     if ((mmulti_extraslot >= 0) && (mmulti_extraslot != myconnectindex))
         maxwin = max(maxwin, net_slotwindow(mmulti_extraslot));
     return maxwin;
+}
+
+int mmulti_connectlist_set(unsigned int mask, int maxslots)
+{
+    int last = -1, count = 0;
+    connecthead = -1;
+    for (int i = 0; i < maxslots && i < MAXMULTIPLAYERS && i < 32; i++)
+    {
+        if (!(mask & (1u << i)))
+            continue;
+        if (last < 0)
+            connecthead = i;
+        else
+            connectpoint2[last] = i;
+        last = i;
+        count++;
+    }
+    if (last >= 0)
+        connectpoint2[last] = -1;
+    return count;
+}
+
+int mmulti_drainoutput(int limit, unsigned int stallms, void (*pump)(void))
+{
+    int pending = mmulti_getoutputcirclesize();
+    if (pending <= limit)
+        return 1;
+
+    uint32_t lastProgress = timerGetTicks();
+    while (pending > limit)
+    {
+        int other;
+        mmulti_getpacket(&other, NULL);   // sends, and takes in acknowledgements
+        if (pump)
+            pump();
+        else
+            handleevents();
+        int const remaining = mmulti_getoutputcirclesize();
+        uint32_t const now = timerGetTicks();
+        if (remaining < pending)
+            lastProgress = now;
+        else if (now - lastProgress > stallms)
+            return 0;
+        pending = remaining;
+    }
+    return 1;
 }
 
 // The peer's IPv4 address (network order) for the IPv4-oriented ban/display
