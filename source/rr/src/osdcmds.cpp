@@ -120,12 +120,9 @@ static int osdcmd_changelevel(osdcmdptr_t parm)
 
                 voting = myconnectindex;
 
-                tempbuf[0] = PACKET_MAP_VOTE_INITIATE;
-                tempbuf[1] = myconnectindex;
-                tempbuf[2] = ud.m_volume_number;
-                tempbuf[3] = ud.m_level_number;
-
-                enet_peer_send(g_netClientPeer, CHAN_GAMESTATE, enet_packet_create(tempbuf, 4, ENET_PACKET_FLAG_RELIABLE));
+                // NNBuild: the whole of the vote, as the menu sends it (the four
+                // bytes sent here were read as a full newgame_t)
+                Net_SendMapVoteInitiate();
             }
             if ((g_gametypeFlags[ud.m_coop] & GAMETYPE_PLAYERSFRIENDLY) && !(g_gametypeFlags[ud.m_coop] & GAMETYPE_TDM))
                 ud.m_noexits = 0;
@@ -256,12 +253,9 @@ static int osdcmd_map(osdcmdptr_t parm)
                 g_player[myconnectindex].vote = g_player[myconnectindex].gotvote = 1;
                 voting = myconnectindex;
 
-                tempbuf[0] = PACKET_MAP_VOTE_INITIATE;
-                tempbuf[1] = myconnectindex;
-                tempbuf[2] = ud.m_volume_number;
-                tempbuf[3] = ud.m_level_number;
-
-                enet_peer_send(g_netClientPeer, CHAN_GAMESTATE, enet_packet_create(tempbuf, 4, ENET_PACKET_FLAG_RELIABLE));
+                // NNBuild: the whole of the vote, as the menu sends it (the four
+                // bytes sent here were read as a full newgame_t)
+                Net_SendMapVoteInitiate();
             }
             if ((g_gametypeFlags[ud.m_coop] & GAMETYPE_PLAYERSFRIENDLY) && !(g_gametypeFlags[ud.m_coop] & GAMETYPE_TDM))
                 ud.m_noexits = 0;

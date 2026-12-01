@@ -267,7 +267,8 @@ void receiveOffer(int slot, const char *packet, int length)
 
     nnb_xferoffer_t offer;
     bool const parsed = NNB_XferParseOffer(reinterpret_cast<const uint8_t *>(packet), length, &offer);
-    uint32_t const id = B_UNBUF32(packet + 1);
+    nnb_reader_t r = NNB_ReaderAt(packet, length, 1);
+    uint32_t const id = NNB_Get32(&r);      // [type][id 4]... (glue/nnbxfer.h)
     ContentFile file;
     file.kind = static_cast<ContentKind>(offer.kind);
     file.size = offer.size;
@@ -338,7 +339,8 @@ void receiveOffer(int slot, const char *packet, int length)
 
 void receiveChunk(int slot, char const *packet, int length)
 {
-    uint32_t const id = length > 4 ? B_UNBUF32(packet + 1) : 0;
+    nnb_reader_t r = NNB_ReaderAt(packet, length, 1);
+    uint32_t const id = NNB_Get32(&r);      // [type][id 4]... (0 when short)
     int const result = NNB_XferInChunk(&incoming.in, reinterpret_cast<const uint8_t *>(packet), length);
     if (result == -2 || result == 0)
     {
@@ -548,17 +550,28 @@ bool Net_HandleContentPacket(int slot, const char *packet, int length)
                 receiveChunk(slot, packet, length);
             break;
         case PACKET_TYPE_FILE_REPLY:
-            if (host && slot == replySlot && length == 6 && B_UNBUF32(packet + 1) == outgoingId &&
-                static_cast<unsigned char>(packet[5]) <= FileRejected)
-                fileReply = static_cast<unsigned char>(packet[5]);
+        {
+            // [type][id 4][reply 1]
+            nnb_reader_t r = NNB_ReaderAt(packet, length, 1);
+            uint32_t const id = NNB_Get32(&r);
+            uint8_t const reply = NNB_Get8(&r);
+            if (host && slot == replySlot && r.ok && !NNB_ReadLeft(&r) && id == outgoingId && reply <= FileRejected)
+                fileReply = reply;
             break;
+        }
         case PACKET_TYPE_CONTENT_READY:
-            if (!host && receivingStartup && length == 6 && packet[1] == contentProtocol)
+        {
+            // [type][protocol 1][base game CRC 4]; [type] alone keeps a waiting player waiting
+            nnb_reader_t r = NNB_ReaderAt(packet, length, 1);
+            uint8_t const protocol = NNB_Get8(&r);
+            uint32_t const baseCrc = NNB_Get32(&r);
+            if (!host && receivingStartup && r.ok && !NNB_ReadLeft(&r) && protocol == contentProtocol)
             {
-                startupBaseCrc = static_cast<int32_t>(B_UNBUF32(packet + 2));
+                startupBaseCrc = static_cast<int32_t>(baseCrc);
                 startupComplete = true;
             }
             break;
+        }
         default:
             return false;
     }
@@ -579,9 +592,12 @@ static bool sendStartupPacks(int slot)
 
 static void sendContentReady(int slot)
 {
-    unsigned char ready[6] = { PACKET_TYPE_CONTENT_READY, contentProtocol };
-    B_BUF32(ready + 2, g_selectedGrp ? g_selectedGrp->type->crcval : 0);
-    mmulti_sendpacket(slot, ready, sizeof(ready));
+    uint8_t ready[6];
+    nnb_writer_t w = NNB_Writer(ready, sizeof(ready));
+    NNB_Put8(&w, PACKET_TYPE_CONTENT_READY);
+    NNB_Put8(&w, contentProtocol);
+    NNB_Put32(&w, g_selectedGrp ? g_selectedGrp->type->crcval : 0);
+    mmulti_sendpacket(slot, ready, w.len);
 }
 
 void Net_KeepWaitingPlayersAlive(int activeSlot)
@@ -593,10 +609,12 @@ void Net_KeepWaitingPlayersAlive(int activeSlot)
 
     // Startup transfers run one peer at a time. The remaining peers may
     // already have handshaken and be waiting to receive their packs.
-    unsigned char packet[] = { PACKET_TYPE_CONTENT_READY };
+    uint8_t packet[1];
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, PACKET_TYPE_CONTENT_READY);
     for (int slot = 1; slot < numplayers; ++slot)
         if (slot != activeSlot && mmulti_slotconnected(slot) && (sendingStartup || !g_player[slot].connected))
-            mmulti_sendpacket(slot, packet, sizeof(packet));
+            mmulti_sendpacket(slot, packet, w.len);
 }
 
 bool Net_SendStartupContent(int slot)

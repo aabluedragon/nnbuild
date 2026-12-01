@@ -57,58 +57,24 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define SYNC_TEST TRUE
 #define MAXSYNCBYTES 16
 
-#pragma pack(push,1)
-// Slave->Master: PlayerIndex = who to send the packet to (-1 = all)
-// Master->Slave: PlayerIndex = who sent the packet originally
-typedef struct
-{
-    uint8_t PacketType;  // first byte is always packet type
-    uint8_t PlayerIndex;
-} PACKET_PROXY,*PACKET_PROXYp;
-
-typedef struct
-{
-    uint8_t PacketType;  // first byte is always packet type
-    uint8_t FirstPlayerIndex;
-    SWBOOL AutoAim;
-    uint8_t Level;
-    uint8_t Episode;
-    int8_t Skill;
-    uint8_t GameType;
-    SWBOOL HurtTeammate;
-    SWBOOL SpawnMarkers;
-    SWBOOL TeamPlay;
-    uint8_t KillLimit;
-    uint8_t TimeLimit;
-    SWBOOL Nuke;
-} PACKET_NEW_GAME,*PACKET_NEW_GAMEp;
-
-typedef struct
-{
-    uint8_t PacketType;  // first byte is always packet type
-    SWBOOL AutoRun;
-    uint8_t Color;
-    char PlayerName[32];
-} PACKET_OPTIONS,*PACKET_OPTIONSp;
-
-typedef struct
-{
-    uint8_t PacketType;  // first byte is always packet type
-    char PlayerName[32];
-} PACKET_NAME_CHANGE,*PACKET_NAME_CHANGEp;
-
-typedef struct
-{
-    uint8_t PacketType;  // first byte is always packet type
-    uint8_t RTSnum;
-} PACKET_RTS,*PACKET_RTSp;
-
-typedef struct
-{
-    uint8_t PacketType;  // first byte is always packet type
-    int Version;
-} PACKET_VERSION,*PACKET_VERSIONp;
-#pragma pack(pop)
+// The messages below are written with nnb_writer_t and read with
+// nnb_reader_t (glue/nnbpacket.h), numbers little-endian, one after the other:
+//
+//   PROXY        [type][player 1] then the packet passed on. Slave->Master:
+//                the player to send it to (255 = all); Master->Slave: the
+//                player who sent it.
+//   NEW_GAME     [type][first player 1 (0)][auto aim 1][level 1][episode 1 (0)]
+//                [skill 1][game type 1][hurt teammate 1][spawn markers 1]
+//                [team play 1][kill limit 1][time limit 1][nuke 1]
+//                [host spectates 1 (NNBuild: gNET.HostSpectates)]
+//   PLAYER_OPTIONS [type][auto run 1][colour 1][name 32]
+//   NAME_CHANGE  [type][name 32]
+//   RTS          [type][sound 1]
+//   VERSION      [type][version 4]
+//   MESSAGE      [type][text][0]
+#include "nnbpacket.h"
+#define PACKET_PROXY_HEAD 2
+#define PACKET_NAME_LEN   32
 
 #include "nnblockstep.h"
 extern nnb_lag_t g_lag;     // network.cpp: the lockstep loop's buffer and clock
@@ -140,6 +106,8 @@ int netgetpacket(int *ind, uint8_t* buf);
 // (glue/nnbscore.h). Kept apart from the game state.
 int SW_ScorePing(int pnum);        // milliseconds, or -1 if not known
 SWBOOL SW_ScoreHostHeadless(void);
+// Whether <pp> is a host that only watches (gNET.HostSpectates).
+SWBOOL PlayerSpectates(struct PLAYERstruct *pp);
 
 
 enum MultiGameTypes
@@ -168,6 +136,10 @@ typedef struct
     SWBOOL AutoAim;
     SWBOOL NoRespawn; // for commbat type games
     SWBOOL Nuke;
+    // NNBuild: the host only watches (a server with no window, --headless): its
+    // player is in no one's way, can not be hurt and is not listed. Part of the
+    // match's settings, so every machine knows it at the same time.
+    SWBOOL HostSpectates;
 } gNET,*gNETp;
 
 extern gNET gNet;

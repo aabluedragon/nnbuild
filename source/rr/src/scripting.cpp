@@ -96,12 +96,12 @@ static void rr_sendChat(const char *text)
     if (g_netClient && g_netClientPeer)
     {
         uint8_t packet[2 + sizeof(line) + 1];
-        int32_t const length = Bstrlen(line);
-        packet[0] = PACKET_MESSAGE;
-        packet[1] = 255;
-        Bmemcpy(packet + 2, line, length);
-        packet[2 + length] = myconnectindex;
-        enet_peer_send(g_netClientPeer, CHAN_CHAT, enet_packet_create(packet, length + 3, 0));
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, PACKET_MESSAGE);
+        NNB_Put8(&w, 255);
+        NNB_PutBytes(&w, line, Bstrlen(line));
+        NNB_Put8(&w, myconnectindex);
+        enet_peer_send(g_netClientPeer, CHAN_CHAT, enet_packet_create(packet, w.len, 0));
     }
     G_AddUserQuote(line);
 }

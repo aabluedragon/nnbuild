@@ -2141,6 +2141,8 @@ MNU_StartNetGame(void)
     gNet.TimeLimitClock     = gNet.TimeLimit;
     gNet.TeamPlay           = gs.NetTeamPlay;
     gNet.MultiGameType      = gs.NetGameType+1;
+    // NNBuild: a host with no window (--headless) only watches.
+    gNet.HostSpectates      = g_forceHeadless && myconnectindex == connecthead;
 
     if (gNet.MultiGameType == MULTI_GAME_COMMBAT_NO_RESPAWN)
     {
@@ -2154,21 +2156,25 @@ MNU_StartNetGame(void)
 
     if (CommEnabled)
     {
-        PACKET_NEW_GAME p;
+        // (layout: network.h)
+        uint8_t p[14];
+        nnb_writer_t w = NNB_Writer(p, sizeof(p));
+        NNB_Put8(&w, PACKET_TYPE_NEW_GAME);
+        NNB_Put8(&w, 0);                    // first player (unused)
+        NNB_Put8(&w, gs.AutoAim);
+        NNB_Put8(&w, Level);
+        NNB_Put8(&w, 0);                    // episode (unused)
+        NNB_Put8(&w, (uint8_t)(int8_t)Skill);
+        NNB_Put8(&w, gs.NetGameType);
+        NNB_Put8(&w, gs.NetHurtTeammate);
+        NNB_Put8(&w, gs.NetSpawnMarkers);
+        NNB_Put8(&w, gs.NetTeamPlay);
+        NNB_Put8(&w, gs.NetKillLimit);
+        NNB_Put8(&w, gs.NetTimeLimit);
+        NNB_Put8(&w, gs.NetNuke);
+        NNB_Put8(&w, gNet.HostSpectates);
 
-        p.PacketType = PACKET_TYPE_NEW_GAME;
-        p.Level = Level;
-        p.Skill = Skill;
-        p.GameType = gs.NetGameType;
-        p.AutoAim = gs.AutoAim;
-        p.HurtTeammate = gs.NetHurtTeammate;
-        p.TeamPlay = gs.NetTeamPlay;
-        p.SpawnMarkers = gs.NetSpawnMarkers;
-        p.KillLimit = gs.NetKillLimit;
-        p.TimeLimit = gs.NetTimeLimit;
-        p.Nuke = gs.NetNuke;
-
-        netbroadcastpacket((uint8_t*)(&p), sizeof(p));            // TENSW
+        netbroadcastpacket(p, w.len);            // TENSW
     }
 
 

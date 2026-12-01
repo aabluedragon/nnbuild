@@ -51,7 +51,10 @@ int mmulti_getport(void);
 // told so instead of failing on the snapshot.
 // 3: one file-transfer protocol for every game (glue/nnbxfer.h); the other
 // games' file messages changed shape.
-#define MMULTI_PROTOCOL 3
+// 4: the state a joiner receives is one container for every game
+// (glue/nnbstate.h), and the late-join messages are laid out by one writer
+// (glue/nnbpacket.h).
+#define MMULTI_PROTOCOL 4
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

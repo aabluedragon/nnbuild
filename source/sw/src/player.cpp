@@ -310,6 +310,11 @@ void DoPlayerOperateTurret(PLAYERp pp);
 void DoPlayerBeginDive(PLAYERp pp);
 void DoPlayerDive(PLAYERp pp);
 void DoPlayerTeleportPause(PLAYERp pp);
+SWBOOL PlayerSpectates(PLAYERp pp)
+{
+    return CommEnabled && gNet.HostSpectates && pp == Player + connecthead;
+}
+
 SWBOOL PlayerFlyKey(void);
 void OperateSectorObject(SECTOR_OBJECTp sop, short newang, int newx, int newy);
 void CheckFootPrints(PLAYERp pp);
@@ -1356,8 +1361,8 @@ DoPickTarget(SPRITEp sp, uint32_t max_delta_ang, SWBOOL skip_targets)
                 if (skip_targets && TEST(eu->Flags, SPR_TARGETED))
                     continue;
 
-                // don't pick a dead player
-                if (eu->PlayerP && TEST(eu->PlayerP->Flags, PF_DEAD))
+                // don't pick a dead player, nor a host that only watches
+                if (eu->PlayerP && (TEST(eu->PlayerP->Flags, PF_DEAD) || PlayerSpectates(eu->PlayerP)))
                     continue;
             }
 
@@ -8121,6 +8126,15 @@ domovethings(void)
     {
         pp = Player + i;
         pp->input = pp->inputfifo[movefifoplc & (MOVEFIFOSIZ - 1)];
+
+        // NNBuild: a host that only watches is not in the match's world: not
+        // seen, nothing runs into it or hits it. Every tick, on every machine,
+        // since the game sets its sprite's bits again in many places.
+        if (PlayerSpectates(pp) && pp->SpriteP)
+        {
+            RESET(pp->SpriteP->cstat, CSTAT_SPRITE_BLOCK | CSTAT_SPRITE_BLOCK_HITSCAN | CSTAT_SPRITE_BLOCK_MISSILE);
+            SET(pp->SpriteP->cstat, CSTAT_SPRITE_INVISIBLE);
+        }
     }
     movefifoplc++;
 

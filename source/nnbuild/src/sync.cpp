@@ -502,26 +502,36 @@ void Net_DisplaySyncMsg(void)
 }
 
 // Always at the end of the packet: the values this machine has not sent yet.
-void Net_AddSyncInfoToPacket(int *j)
+void Net_AddSyncInfoToPacket(nnb_writer_t *w)
 {
     if (g_gameQuit)  // leaving: nothing more to compare
     {
-        packbuf[(*j)++] = 0;
+        NNB_Put8(w, 0);
         return;
     }
     if (!g_syncCheck.count)
         Net_SyncReset(0);
-    *j += NNB_SyncPack(&g_syncCheck, (uint8_t *)&packbuf[*j]);
+    // NNB_SyncPack lays its bytes down itself, in the room the writer has left.
+    uint8_t room[1024];
+    if (NNB_SyncPackMax(&g_syncCheck) > (int)sizeof(room))
+    {
+        w->ok = false;
+        return;
+    }
+    NNB_PutBytes(w, room, NNB_SyncPack(&g_syncCheck, room));
 }
 
-void Net_GetSyncInfoFromPacket(char *packbuf, int packbufleng, int *j, int otherconnectindex)
+void Net_GetSyncInfoFromPacket(nnb_reader_t *r, int otherconnectindex)
 {
     if (!g_syncCheck.count)
         Net_SyncReset(0);
     // Not while not playing, from a player who has gone, or when leaving.
     bool const compare = ready2send && g_player[otherconnectindex].connected && !g_gameQuit;
-    int const n = NNB_SyncUnpack(&g_syncCheck, otherconnectindex, (const uint8_t *)packbuf + *j,
-                                 packbufleng - *j, compare, Net_SyncReport);
+    int left;
+    nnb_reader_t const at = *r;
+    const uint8_t *const rest = NNB_GetRest(r, &left);
+    *r = at;
+    int const n = NNB_SyncUnpack(&g_syncCheck, otherconnectindex, rest, left, compare, Net_SyncReport);
     if (n > 0)
-        *j += n;
+        NNB_GetBytes(r, NULL, n);
 }

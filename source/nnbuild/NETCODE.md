@@ -795,6 +795,8 @@ test WebRTC in a browser without it.
 | `source/glue/nnbsynccheck.h` | the desync check of every game: values tagged with their tick, sent with the input, compared when both ends have them; `NNB_DESYNC_AT` for the tests |
 | `source/glue/nnbpredict.h` | predicting the local player: the count of predicted ticks, where each put the player, the check and the running again, easing the view over a correction (Duke/Ion Fury, Shadow Warrior, Blood, Redneck Rampage) |
 | `source/glue/nnblockstep.h` | the lockstep loop's timing: when a tick may run, the jitter buffer, the player's clock kept in step with the host's (Duke/Ion Fury, Shadow Warrior, Blood, Redneck Rampage) |
+| `source/glue/nnbstate.h` | the state of a match as a newcomer gets it, one format for every game: an "NNBS" header (game, the game's format id, the freeze tick, CRC-32, optional LZ4) and tagged sections (`SAVE`, `RNG `, `PLYR`, ...) |
+| `source/glue/nnbpacket.h` | writing and reading a message's bytes, for every game: little-endian, every read checked against the message's end (`nnb_writer_t`, `nnb_reader_t`) |
 | `source/glue/nnblatejoin.h` | taking a player into a running match: the host's and the newcomer's steps (`NNB_JoinHostService`, `NNB_JoiningService`), the state sent in pieces (`NNB_ChunkSend`, `nnb_chunkin_t`), the ready barrier (`nnb_barrier_t`), who has gone quiet (`nnb_silence_t`) |
 | `source/glue/nnbsynccrc.h` | the desync check's CRC-16 table and update (Duke/Ion Fury, Redneck Rampage, Shadow Warrior) |
 | `source/glue/nnbscore.h` | scoreboard pings (`NNB_PingOf`, `NNB_PingHostHeadless`), every game but Duke |
@@ -889,6 +891,20 @@ Rampage the last tick the host sent (the players stop there by themselves, no
 answer needed); Exhumed a tick 60 ahead (every player answers when it is
 there); Shadow Warrior asks every player to stop, and names the tick once all
 have answered (the last one everybody's input is here for).
+
+The state a newcomer receives is one format in every game (`glue/nnbstate.h`):
+a header saying which game wrote it, in which of its formats (a build's
+savegame layout, the sizes of its tables), at which tick the match stopped,
+how big it is, its CRC-32 and whether the body is LZ4; then sections, each a
+four-letter tag and its bytes. What a section holds stays each game's own
+(Duke's savegame, Shadow Warrior's snapshot, Blood's join header and saved
+game, Redneck Rampage's snapshot, Exhumed's EXSN image, the random seeds and
+player choices that are not in a savegame); putting it together, checking it
+and unpacking it is one implementation, and a newcomer that can not use it is
+told why in the same words in every game. It travels with `NNB_ChunkSend`.
+Every late-join and control message is written and read with
+`glue/nnbpacket.h`: the fields stay each game's, the bytes and the checks of a
+short message are shared.
 
 Exhumed's lockstep runs on the same buffer as the others (`nnb_lag_t`,
 `NNB_LockstepReady`): it publishes its input ahead of the tick being run, and

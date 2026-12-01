@@ -37,6 +37,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "netshared.h"   // NNBuild: shared masterserver-client + file-transfer glue
 #include "nnbscore.h"    // NNBuild: scoreboard ping
 #include "nnblatejoin.h" // NNBuild: taking players into a running match, the waits (every game)
+#include "nnbpacket.h"   // NNBuild: the bytes of a message, one writer and reader for every game
 #include "pal.h"
 #include "demo.h"
 #include "latejoin.h"
@@ -129,8 +130,9 @@ SW_AVERAGE_PACKET AveragePacket;
 
 void SyncReset(void);
 int SyncPack(uint8_t *out);
-void GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnectindex);
-void AddSyncInfoToPacket(int *j);
+int SyncPackMax(void);
+void GetSyncInfoFromPacket(nnb_reader_t *r, int otherconnectindex);   // sync.cpp
+void AddSyncInfoToPacket(nnb_writer_t *w);
 
 // when you set totalclock to 0 also set this one
 int ototalclock;
@@ -146,8 +148,7 @@ SWBOOL NetModeOverride = FALSE;
 
 void netsendpacket(int ind, uint8_t* buf, int len)
 {
-    uint8_t bbuf[sizeof(packbuf) + sizeof(PACKET_PROXY)];
-    PACKET_PROXYp prx = (PACKET_PROXYp)bbuf;
+    uint8_t bbuf[sizeof(packbuf) + PACKET_PROXY_HEAD];
 
     // send via master if in M/S mode and we are not the master, and the recipient is not the master and not ourselves
     if (!NetBroadcastMode && myconnectindex != connecthead && ind != myconnectindex && ind != connecthead)
@@ -165,12 +166,12 @@ void netsendpacket(int ind, uint8_t* buf, int len)
         buildputs("\n");
 #endif
 
-        prx->PacketType = PACKET_TYPE_PROXY;
-        prx->PlayerIndex = (uint8_t)ind;
-        memcpy(&prx[1], buf, len);  // &prx[1] == (char*)prx + sizeof(PACKET_PROXY)
-        len += sizeof(PACKET_PROXY);
+        nnb_writer_t w = NNB_Writer(bbuf, sizeof(bbuf));
+        NNB_Put8(&w, PACKET_TYPE_PROXY);
+        NNB_Put8(&w, ind);
+        NNB_PutBytes(&w, buf, len);
 
-        sendpacket(connecthead, bbuf, len);
+        sendpacket(connecthead, bbuf, w.len);
         return;
     }
 
@@ -187,8 +188,7 @@ void netsendpacket(int ind, uint8_t* buf, int len)
 void netbroadcastpacket(uint8_t* buf, int len)
 {
     int i;
-    uint8_t bbuf[sizeof(packbuf) + sizeof(PACKET_PROXY)];
-    PACKET_PROXYp prx = (PACKET_PROXYp)bbuf;
+    uint8_t bbuf[sizeof(packbuf) + PACKET_PROXY_HEAD];
 
     // broadcast via master if in M/S mode and we are not the master
     if (!NetBroadcastMode && myconnectindex != connecthead)
@@ -206,12 +206,12 @@ void netbroadcastpacket(uint8_t* buf, int len)
         buildputs("\n");
 #endif
 
-        prx->PacketType = PACKET_TYPE_PROXY;
-        prx->PlayerIndex = (uint8_t)(-1);
-        memcpy(&prx[1], buf, len);
-        len += sizeof(PACKET_PROXY);
+        nnb_writer_t w = NNB_Writer(bbuf, sizeof(bbuf));
+        NNB_Put8(&w, PACKET_TYPE_PROXY);
+        NNB_Put8(&w, 255);      // all
+        NNB_PutBytes(&w, buf, len);
 
-        sendpacket(connecthead, bbuf, len);
+        sendpacket(connecthead, bbuf, w.len);
         return;
     }
 
@@ -235,11 +235,13 @@ int netgetpacket(int *ind, uint8_t* buf)
 {
     int i;
     int len;
-    PACKET_PROXYp prx;
 
     // (buf is packbuf: never take more than it holds.)
     len = mmulti_getpacket_sized(ind, buf, NET_PACKBUF_SIZE);
-    if ((unsigned)len < sizeof(PACKET_PROXY) || buf[0] != PACKET_TYPE_PROXY)
+    nnb_reader_t r = NNB_Reader(buf, len);
+    uint8_t const type = NNB_Get8(&r);
+    uint8_t const playerIndex = NNB_Get8(&r);
+    if (!r.ok || type != PACKET_TYPE_PROXY)
     {
 #ifdef NET_DEBUG_MSGS
         if (len > 0)
@@ -253,12 +255,12 @@ int netgetpacket(int *ind, uint8_t* buf)
         return len;
     }
 
-    prx = (PACKET_PROXYp)buf;
-
+    // [PACKET_TYPE_PROXY][player 1][the packet]. To the host, [player] is who
+    // it is for (255: everybody); passed on by the host, who sent it.
 #ifdef NET_DEBUG_MSGS
-    buildprintf("netgetpacket() got proxy from %d\nPlayerIndex=%d Contents:",*ind,prx->PlayerIndex);
-    for (i=0; i<len-(int)sizeof(PACKET_PROXY); i++)
-        buildprintf(" %02x", *(((char *)&prx[1])+i));
+    buildprintf("netgetpacket() got proxy from %d\nPlayerIndex=%d Contents:",*ind,playerIndex);
+    for (i=PACKET_PROXY_HEAD; i<len; i++)
+        buildprintf(" %02x", buf[i]);
     buildputs("\n");
 #endif
 
@@ -266,12 +268,13 @@ int netgetpacket(int *ind, uint8_t* buf)
     {
         // I am the master
 
-        if (prx->PlayerIndex == (uint8_t)(-1))
+        // Rewrite the player index to be the sender's connection number
+        nnb_writer_t sender = NNB_WriterAt(buf, len, 1);
+        NNB_Put8(&sender, *ind);
+
+        if (playerIndex == 255)
         {
             // broadcast
-
-            // Rewrite the player index to be the sender's connection number
-            prx->PlayerIndex = (uint8_t)*ind;
 
             // Transmit to all the other players except ourselves and the sender
             for (i = connecthead; i >= 0; i = connectpoint2[i])
@@ -284,24 +287,21 @@ int netgetpacket(int *ind, uint8_t* buf)
             }
 
             // Return the packet payload to the caller
-            len -= sizeof(PACKET_PROXY);
-            memmove(buf, &prx[1], len);
+            len -= PACKET_PROXY_HEAD;
+            memmove(buf, buf + PACKET_PROXY_HEAD, len);
             return len;
         }
         else
         {
             // proxy send to a specific player
 
-            i = prx->PlayerIndex;
-
-            // Rewrite the player index to be the sender's connection number
-            prx->PlayerIndex = (uint8_t)*ind;
+            i = playerIndex;
 
             // Transmit to the intended recipient
             if (i == myconnectindex)
             {
-                len -= sizeof(PACKET_PROXY);
-                memmove(buf, &prx[1], len);
+                len -= PACKET_PROXY_HEAD;
+                memmove(buf, buf + PACKET_PROXY_HEAD, len);
                 return len;
             }
 
@@ -315,9 +315,9 @@ int netgetpacket(int *ind, uint8_t* buf)
     else if (*ind == connecthead)
     {
         // I am a slave, and the proxy message came from the master
-        *ind = prx->PlayerIndex;
-        len -= sizeof(PACKET_PROXY);
-        memmove(buf, &prx[1], len);
+        *ind = playerIndex;
+        len -= PACKET_PROXY_HEAD;
+        memmove(buf, buf + PACKET_PROXY_HEAD, len);
         return len;
     }
     else
@@ -328,113 +328,74 @@ int netgetpacket(int *ind, uint8_t* buf)
 }
 
 
-int EncodeBits(SW_PACKET *pak, SW_PACKET *old_pak, uint8_t* buf)
+// One tick's input as a change from the last: [flags 1], then what changed,
+// in flag order: 1 vel (2 bytes), 2 svel (2), 4 q16angvel and q16ang (4 + 4),
+// 8 q16aimvel and q16horiz (4 + 4), 16/32/64/128 a byte of bits (low first).
+void EncodeBits(SW_PACKET *pak, SW_PACKET *old_pak, nnb_writer_t *w)
 {
-    uint8_t* base_ptr = buf;
-    unsigned i;
-
-    // skipping the bits field sync test fake byte (Ed. Ken)
-    *buf = 0;
-    buf++;
-
-    // TODO: Properly copy the values in a cross-platform manner
+    uint8_t flags = 0;
     if (pak->vel != old_pak->vel)
-    {
-        *((short *)buf) = pak->vel;
-        buf += sizeof(pak->vel);
-        SET(*base_ptr, BIT(0));
-    }
-
+        SET(flags, BIT(0));
     if (pak->svel != old_pak->svel)
-    {
-        *((short *)buf) = pak->svel;
-        buf += sizeof(pak->svel);
-        SET(*base_ptr, BIT(1));
-    }
-
+        SET(flags, BIT(1));
     if ((pak->q16angvel != old_pak->q16angvel) || (pak->q16ang != old_pak->q16ang))
-    {
-        *((fix16_t *)buf) = pak->q16angvel;
-        buf += sizeof(pak->q16angvel);
-        *((fix16_t *)buf) = pak->q16ang;
-        buf += sizeof(pak->q16ang);
-        SET(*base_ptr, BIT(2));
-    }
-
+        SET(flags, BIT(2));
     if ((pak->q16aimvel != old_pak->q16aimvel) || (pak->q16horiz != old_pak->q16horiz))
-    {
-        *((fix16_t *)buf) = pak->q16aimvel;
-        buf += sizeof(pak->q16aimvel);
-        *((fix16_t *)buf) = pak->q16horiz;
-        buf += sizeof(pak->q16horiz);
-        SET(*base_ptr, BIT(3));
-    }
-
+        SET(flags, BIT(3));
     //won't work if > 4 bytes
-    for (i = 0; i < sizeof(pak->bits); i++)
-    {
+    for (unsigned i = 0; i < sizeof(pak->bits); i++)
         if (TEST(pak->bits ^ old_pak->bits, 0xff<<(i<<3)))
-        {
-            *buf = (pak->bits>>(i<<3));
-            buf++;
-            SET(*base_ptr, BIT(i+4));
-        }
-    }
+            SET(flags, BIT(i+4));
 
-    return buf - base_ptr;
+    NNB_Put8(w, flags);
+    if (TEST(flags, BIT(0)))
+        NNB_Put16(w, (uint16_t)pak->vel);
+    if (TEST(flags, BIT(1)))
+        NNB_Put16(w, (uint16_t)pak->svel);
+    if (TEST(flags, BIT(2)))
+    {
+        NNB_Put32(w, (uint32_t)pak->q16angvel);
+        NNB_Put32(w, (uint32_t)pak->q16ang);
+    }
+    if (TEST(flags, BIT(3)))
+    {
+        NNB_Put32(w, (uint32_t)pak->q16aimvel);
+        NNB_Put32(w, (uint32_t)pak->q16horiz);
+    }
+    for (unsigned i = 0; i < sizeof(pak->bits); i++)
+        if (TEST(flags, BIT(i+4)))
+            NNB_Put8(w, (uint32_t)pak->bits >> (i<<3));
 }
 
-int DecodeBits(SW_PACKET *pak, SW_PACKET *old_pak, uint8_t* buf)
+void DecodeBits(SW_PACKET *pak, SW_PACKET *old_pak, nnb_reader_t *r)
 {
-    uint8_t* base_ptr = buf;
-    unsigned i;
-
-    // skipping the bits field sync test fake byte (Ed. Ken)
-    buf++;
+    uint8_t const flags = NNB_Get8(r);
 
     *pak = *old_pak;
 
-    // TODO: Properly copy the values in a cross-platform manner
-    if (TEST(*base_ptr, BIT(0)))
+    if (TEST(flags, BIT(0)))
+        pak->vel = (int16_t)NNB_Get16(r);
+    if (TEST(flags, BIT(1)))
+        pak->svel = (int16_t)NNB_Get16(r);
+    if (TEST(flags, BIT(2)))
     {
-        pak->vel = *(short *)buf;
-        buf += sizeof(pak->vel);
+        pak->q16angvel = (fix16_t)NNB_Get32(r);
+        pak->q16ang = (fix16_t)NNB_Get32(r);
     }
-
-    if (TEST(*base_ptr, BIT(1)))
+    if (TEST(flags, BIT(3)))
     {
-        pak->svel = *(short *)buf;
-        buf += sizeof(pak->svel);
+        pak->q16aimvel = (fix16_t)NNB_Get32(r);
+        pak->q16horiz = (fix16_t)NNB_Get32(r);
     }
-
-    if (TEST(*base_ptr, BIT(2)))
-    {
-        pak->q16angvel = *(fix16_t *)buf;
-        buf += sizeof(pak->q16angvel);
-        pak->q16ang = *(fix16_t *)buf;
-        buf += sizeof(pak->q16ang);
-    }
-
-    if (TEST(*base_ptr, BIT(3)))
-    {
-        pak->q16aimvel = *(fix16_t *)buf;
-        buf += sizeof(pak->q16aimvel);
-        pak->q16horiz = *(fix16_t *)buf;
-        buf += sizeof(pak->q16horiz);
-    }
-
     //won't work if > 4 bytes
-    for (i = 0; i < sizeof(pak->bits); i++)
+    for (unsigned i = 0; i < sizeof(pak->bits); i++)
     {
-        if (TEST(*base_ptr, BIT(i+4)))
+        if (TEST(flags, BIT(i+4)))
         {
             RESET(pak->bits, 0xff<<(i<<3));
-            SET(pak->bits, ((int)(*buf))<<(i<<3));
-            buf++;
+            SET(pak->bits, ((int)NNB_Get8(r))<<(i<<3));
         }
     }
-
-    return buf - base_ptr;
 }
 
 void
@@ -486,9 +447,11 @@ SW_SendMessage(short pnum, const char *text)
     if (!CommEnabled)
         return;
 
-    tempbuf[0] = PACKET_TYPE_MESSAGE;
-    strcpy((char *)&tempbuf[1], text);
-    netsendpacket(pnum, tempbuf, strlen(text) + 2);
+    nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
+    NNB_Put8(&w, PACKET_TYPE_MESSAGE);
+    NNB_PutBytes(&w, text, (int)strlen(text));
+    NNB_Put8(&w, 0);
+    netsendpacket(pnum, tempbuf, w.len);
 }
 
 
@@ -497,7 +460,6 @@ InitNetPlayerOptions(void)
 {
 //    short pnum;
     PLAYERp pp = Player + myconnectindex;
-    PACKET_OPTIONS p;
 
     // if you don't have a name :(
     if (!CommPlayerName[0])
@@ -513,19 +475,13 @@ InitNetPlayerOptions(void)
 
     if (CommEnabled)
     {
-        p.PacketType = PACKET_TYPE_PLAYER_OPTIONS;
-        p.AutoRun = gs.AutoRun;
-        p.Color = gs.NetColor;
-        strcpy(p.PlayerName, CommPlayerName);
-
-        //TRAVERSE_CONNECT(pnum)
-        {
-            //if (pnum != myconnectindex)
-            {
-                //netsendpacket(pnum, (char *)(&p), sizeof(p));
-                netbroadcastpacket((uint8_t*)(&p), sizeof(p));
-            }
-        }
+        uint8_t p[3 + PACKET_NAME_LEN];
+        nnb_writer_t w = NNB_Writer(p, sizeof(p));
+        NNB_Put8(&w, PACKET_TYPE_PLAYER_OPTIONS);
+        NNB_Put8(&w, gs.AutoRun);
+        NNB_Put8(&w, gs.NetColor);
+        NNB_PutText(&w, CommPlayerName, PACKET_NAME_LEN);
+        netbroadcastpacket(p, w.len);
     }
 }
 
@@ -534,7 +490,6 @@ SendMulitNameChange(char *new_name)
 {
 //    short pnum;
     PLAYERp pp = Player + myconnectindex;
-    PACKET_NAME_CHANGE p;
 
     if (!CommEnabled)
         return;
@@ -544,16 +499,11 @@ SendMulitNameChange(char *new_name)
     strcpy(CommPlayerName, new_name);
     SetRedrawScreen(pp);
 
-    //TRAVERSE_CONNECT(pnum)
-    {
-        //if (pnum != myconnectindex)
-        {
-            p.PacketType = PACKET_TYPE_NAME_CHANGE;
-            strcpy(p.PlayerName, pp->PlayerName);
-            //netsendpacket(pnum, (char *)(&p), sizeof(p));
-            netbroadcastpacket((uint8_t*)(&p), sizeof(p));
-        }
-    }
+    uint8_t p[1 + PACKET_NAME_LEN];
+    nnb_writer_t w = NNB_Writer(p, sizeof(p));
+    NNB_Put8(&w, PACKET_TYPE_NAME_CHANGE);
+    NNB_PutText(&w, pp->PlayerName, PACKET_NAME_LEN);
+    netbroadcastpacket(p, w.len);
 }
 
 void
@@ -561,23 +511,17 @@ SendVersion(int version)
 {
 //    short pnum;
     PLAYERp pp = Player + myconnectindex;
-    PACKET_VERSION p;
 
     if (!CommEnabled)
         return;
 
     pp->PlayerVersion = version;
 
-    //TRAVERSE_CONNECT(pnum)
-    {
-        //if (pnum != myconnectindex)
-        {
-            p.PacketType = PACKET_TYPE_VERSION;
-            p.Version = version;
-            //netsendpacket(pnum, (char *)(&p), sizeof(p));
-            netbroadcastpacket((uint8_t*)(&p), sizeof(p));
-        }
-    }
+    uint8_t p[5];
+    nnb_writer_t w = NNB_Writer(p, sizeof(p));
+    NNB_Put8(&w, PACKET_TYPE_VERSION);
+    NNB_Put32(&w, (uint32_t)version);
+    netbroadcastpacket(p, w.len);
 }
 
 void
@@ -661,11 +605,13 @@ struct SwBarrier
 
     void send(int p, int32_t)
     {
-        uint8_t pkt[1] = { PACKET_TYPE_PLAYER_READY };
+        uint8_t pkt[1];
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        NNB_Put8(&w, PACKET_TYPE_PLAYER_READY);
         if (p >= 0)
-            netsendpacket(p, pkt, 1);
+            netsendpacket(p, pkt, w.len);
         else
-            netbroadcastpacket(pkt, 1);
+            netbroadcastpacket(pkt, w.len);
     }
 
     // A match that takes players as it runs must not stand still for one who
@@ -713,14 +659,29 @@ waitforeverybody(void)
 
         if (quitevent || (wfe_ExitCallback && wfe_ExitCallback()))
         {
-            uint8_t pkt[1] = { PACKET_TYPE_MENU_LEVEL_QUIT };
-            netbroadcastpacket(pkt, 1);
+            uint8_t pkt[1];
+            nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+            NNB_Put8(&w, PACKET_TYPE_MENU_LEVEL_QUIT);
+            netbroadcastpacket(pkt, w.len);
             TerminateGame();
             exit(0);
         }
 
         if (NNB_BarrierPoll(&barrier, game, timerGetTicks()) == NNB_BARRIER_DONE)
             return;
+
+        // A wait that goes on for 5 seconds says whom it waits for, once.
+        static uint32_t loggedFor;
+        if (timerGetTicks() - barrier.start > 5000 && loggedFor != barrier.start)
+        {
+            loggedFor = barrier.start;
+            char what[160];
+            size_t len = 0;
+            what[0] = 0;
+            for (int p = connecthead; p >= 0 && len < sizeof(what); p = connectpoint2[p])
+                len += snprintf(what + len, sizeof(what) - len, " %d:%d", p, Player[p].playerreadyflag);
+            LOG_F(WARNING, "waitforeverybody() #%d has waited 5 s; ready counts:%s", barrier.target, what);
+        }
 
         // (A player whose host has gone: see SW_NetBarrierGiveUp.)
         if (QuitFlag && SW_NetLateJoinEnabled() && myconnectindex != connecthead)
@@ -899,8 +860,9 @@ void ErrorCorrectionQuit(void)
                 getpackets();
             }
 
-            tempbuf[0] = PACKET_TYPE_NULL_PACKET;
-            netbroadcastpacket(tempbuf, 1);
+            nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
+            NNB_Put8(&w, PACKET_TYPE_NULL_PACKET);
+            netbroadcastpacket(tempbuf, w.len);
         }
     }
 }
@@ -1002,8 +964,11 @@ void Net_MasterSendInputs(void)
                 return;
         }
 
-        packbuf[0] = PACKET_TYPE_MASTER_TO_SLAVE;
-        j = 1;
+        // [type], every TIMERUPDATESIZ ticks [lag 1] of each player but the
+        // host, then the input of each player in the stream, then the check
+        // values.
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_MASTER_TO_SLAVE);
 
         // Fix timers and buffer/jitter value
         if (NNB_LagUpdateDue(movefifosendplc, TIMERUPDATESIZ))
@@ -1011,7 +976,7 @@ void Net_MasterSendInputs(void)
             TRAVERSE_STREAM(i)
             {
                 if (i == connecthead) continue;
-                packbuf[j++] = NNB_LagReport(&g_lag, i);
+                NNB_Put8(&w, (uint8_t)NNB_LagReport(&g_lag, i));
             }
 
             NNB_LagClearMins(&g_lag);
@@ -1023,25 +988,24 @@ void Net_MasterSendInputs(void)
             pp = Player + i;
 
 #if !BIT_CODEC
-            memcpy(&packbuf[j], &pp->inputfifo[movefifosendplc & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
-            j += sizeof(SW_PACKET);
+            NNB_PutBytes(&w, &pp->inputfifo[movefifosendplc & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
 #else
-            j += EncodeBits(&pp->inputfifo[(movefifosendplc) & (MOVEFIFOSIZ - 1)],
-                            &pp->inputfifo[(movefifosendplc - 1) & (MOVEFIFOSIZ - 1)],
-                            &packbuf[j]);
+            EncodeBits(&pp->inputfifo[(movefifosendplc) & (MOVEFIFOSIZ - 1)],
+                       &pp->inputfifo[(movefifosendplc - 1) & (MOVEFIFOSIZ - 1)],
+                       &w);
 #endif
             //pp->movefifoend++;
         }
 
 #if SYNC_TEST
-        AddSyncInfoToPacket(&j);
+        AddSyncInfoToPacket(&w);
 #endif
 
         TRAVERSE_STREAM(i)
         /* if (!playerquitflag[i])*/
         {
             if (i == connecthead) continue;
-            netsendpacket(i, packbuf, j);
+            netsendpacket(i, packbuf, w.len);
             /*
             pp = Player + i;
             if (TEST(pp->inputfifo[movefifosendplc & (MOVEFIFOSIZ - 1)].bits,QUITBIT)
@@ -1091,9 +1055,16 @@ InitTimingVars(void)
 
 
 void
-AddSyncInfoToPacket(int *j)
+AddSyncInfoToPacket(nnb_writer_t *w)
 {
-    *j += SyncPack(packbuf + *j);   // glue/nnbsynccheck.h
+    // glue/nnbsynccheck.h lays its bytes down itself; then they go in.
+    uint8_t room[1024];
+    if (SyncPackMax() > (int)sizeof(room))
+    {
+        w->ok = false;
+        return;
+    }
+    NNB_PutBytes(w, room, SyncPack(room));
 }
 
 // Renamed: the canonical faketimerhandler is a dispatcher in gameselect.cpp.
@@ -1102,7 +1073,7 @@ void SW_faketimerhandler(void) { ; }
 void
 UpdateInputs(void)
 {
-    int i, j;
+    int i;
     PLAYERp pp;
     void getinput(SW_PACKET *, SWBOOL);
     extern SWBOOL BotMode;
@@ -1221,15 +1192,15 @@ UpdateInputs(void)
 
     if (NetBroadcastMode)
     {
-        packbuf[0] = PACKET_TYPE_BROADCAST;
-        j = 1;
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_BROADCAST);
 
         if (((Player[myconnectindex].movefifoend - 1) & (TIMERUPDATESIZ - 1)) == 0 /* CTW REMOVED && !gTenActivated */)
         {
             if (myconnectindex == connecthead)
             {
                 for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
-                    packbuf[j++] = NNB_LagReport(&g_lag, i);
+                    NNB_Put8(&w, (uint8_t)NNB_LagReport(&g_lag, i));
             }
             else
             {
@@ -1242,19 +1213,18 @@ UpdateInputs(void)
         pp = Player + myconnectindex;
 
 #if !BIT_CODEC
-        memcpy(&packbuf[j], &pp->inputfifo[(Player[myconnectindex].movefifoend - 1) & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
-        j += sizeof(SW_PACKET);
+        NNB_PutBytes(&w, &pp->inputfifo[(Player[myconnectindex].movefifoend - 1) & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
 #else
-        j += EncodeBits(&pp->inputfifo[(Player[myconnectindex].movefifoend - 1) & (MOVEFIFOSIZ - 1)],
-                        &pp->inputfifo[(Player[myconnectindex].movefifoend - 2) & (MOVEFIFOSIZ - 1)],
-                        &packbuf[j]);
+        EncodeBits(&pp->inputfifo[(Player[myconnectindex].movefifoend - 1) & (MOVEFIFOSIZ - 1)],
+                   &pp->inputfifo[(Player[myconnectindex].movefifoend - 2) & (MOVEFIFOSIZ - 1)],
+                   &w);
 #endif
 
 #if SYNC_TEST
-        AddSyncInfoToPacket(&j);
+        AddSyncInfoToPacket(&w);
 #endif
 
-        netbroadcastpacket(packbuf, j);
+        netbroadcastpacket(packbuf, w.len);
 
         return;
     } // NetBroadcastMode
@@ -1267,24 +1237,23 @@ UpdateInputs(void)
             totalclock -= synctics * NNB_LagClockShift(&g_lag, connecthead);
             NNB_LagClearMins(&g_lag);
         }
-        packbuf[0] = PACKET_TYPE_SLAVE_TO_MASTER;
-        j = 1;
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_SLAVE_TO_MASTER);
 
         pp = Player + myconnectindex;
 #if !BIT_CODEC
-        memcpy(&packbuf[j], &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
-        j += sizeof(SW_PACKET);
+        NNB_PutBytes(&w, &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
 #else
-        j += EncodeBits(&pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
-                        &pp->inputfifo[(pp->movefifoend - 2) & (MOVEFIFOSIZ - 1)],
-                        &packbuf[j]);
+        EncodeBits(&pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
+                   &pp->inputfifo[(pp->movefifoend - 2) & (MOVEFIFOSIZ - 1)],
+                   &w);
 #endif
 
 #if SYNC_TEST
-        AddSyncInfoToPacket(&j);
+        AddSyncInfoToPacket(&w);
 #endif
 
-        netsendpacket(connecthead, packbuf, j);
+        netsendpacket(connecthead, packbuf, w.len);
         return;
     }
 
@@ -1647,8 +1616,8 @@ void Net_SendFile(int slot, const char *name, int fileIndex, int fileTotal)
 //   [type][size 4][checksum 4][name length 1][name]
 static void Net_SendUserMapName(int slot)
 {
-    char pkt[80];
-    int  len = 0, size = 0;
+    uint8_t pkt[80];
+    int  size = 0;
     uint32_t crc = 0;
 
     int const namelen = min((int)Bstrlen(UserMapName), 63);  // as much as the file's header carries
@@ -1664,12 +1633,13 @@ static void Net_SendUserMapName(int slot)
         }
     }
 
-    pkt[len++] = (char)PACKET_TYPE_USER_MAP;
-    NNB_put32(&pkt[len], (uint32_t)size); len += 4;
-    NNB_put32(&pkt[len], crc); len += 4;
-    pkt[len++] = (char)namelen;
-    Bmemcpy(&pkt[len], UserMapName, namelen); len += namelen;
-    Net_SendCbSW((void *)(intptr_t)slot, pkt, len);
+    nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+    NNB_Put8(&w, PACKET_TYPE_USER_MAP);
+    NNB_Put32(&w, (uint32_t)size);
+    NNB_Put32(&w, crc);
+    NNB_Put8(&w, namelen);
+    NNB_PutBytes(&w, UserMapName, namelen);
+    Net_SendCbSW((void *)(intptr_t)slot, pkt, w.len);
 }
 
 // Joiner: take the host's word for the user map. The packet follows the map's
@@ -1677,12 +1647,12 @@ static void Net_SendUserMapName(int slot)
 // arrive before the host's first "ready", so before any level is chosen.
 static void Net_ReceiveUserMapName(const uint8_t *pkt, int pktlen)
 {
-    if (pktlen < 10)
+    nnb_reader_t r = NNB_ReaderAt(pkt, pktlen, 1);
+    int const      size    = (int)NNB_Get32(&r);
+    uint32_t const crc     = NNB_Get32(&r);
+    int const      namelen = min((int)NNB_Get8(&r), min(NNB_ReadLeft(&r), 63));
+    if (!r.ok)
         return;
-
-    int const      size    = (int)NNB_get32(&pkt[1]);
-    uint32_t const crc     = NNB_get32(&pkt[5]);
-    int const      namelen = min((int)pkt[9], min(pktlen - 10, 63));
 
     if (namelen <= 0)
     {
@@ -1693,7 +1663,7 @@ static void Net_ReceiveUserMapName(const uint8_t *pkt, int pktlen)
     }
 
     char name[64];
-    Bmemcpy(name, &pkt[10], namelen);
+    NNB_GetBytes(&r, name, namelen);
     name[namelen] = '\0';
 
     // The file was written under its bare name; a player who had it already
@@ -1802,7 +1772,8 @@ getpackets(void)
             //if (!ready2send)
             //    break;
 
-            j = 1;
+        {
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
 
             if ((Player[otherconnectindex].movefifoend & (TIMERUPDATESIZ - 1)) == 0)
             {
@@ -1810,9 +1781,9 @@ getpackets(void)
                 {
                     for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
                     {
+                        int8_t const lag = (int8_t)NNB_Get8(&r);
                         if (i == myconnectindex)
-                            g_lag.hostminlag = (int)((signed char) packbuf[j]);
-                        j++;
+                            g_lag.hostminlag = lag;
                     }
                 }
             }
@@ -1820,12 +1791,11 @@ getpackets(void)
             pp = Player + otherconnectindex;
 
 #if !BIT_CODEC
-            memcpy(&pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)], &packbuf[j], sizeof(SW_PACKET));
-            j += sizeof(SW_PACKET);
+            NNB_GetBytes(&r, &pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
 #else
-            j += DecodeBits(&pp->inputfifo[(pp->movefifoend) & (MOVEFIFOSIZ - 1)],
-                            &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
-                            &packbuf[j]);
+            DecodeBits(&pp->inputfifo[(pp->movefifoend) & (MOVEFIFOSIZ - 1)],
+                       &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
+                       &r);
 #endif
 
             pp->movefifoend++;
@@ -1842,18 +1812,19 @@ getpackets(void)
             }
 
 #if SYNC_TEST
-            GetSyncInfoFromPacket(packbuf, packbufleng, &j, otherconnectindex);
+            GetSyncInfoFromPacket(&r, otherconnectindex);
 #endif
 
             //DSPRINTF(ds,"Receive packet size %d",j);
             //MONO_PRINT(ds);
 
             break;
+        }
 
         case PACKET_TYPE_MASTER_TO_SLAVE:
         {
             // Here slave is receiving
-            j = 1;
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
 
             // The tick this packet is for.  Every other player's input comes
             // from these packets alone, so the host's count is the tick.
@@ -1866,9 +1837,9 @@ getpackets(void)
                 {
                     if (i == connecthead) continue;
                     // if (playerquitflag[i]) continue;
+                    int8_t const lag = (int8_t)NNB_Get8(&r);
                     if (i == myconnectindex)
-                        g_lag.hostminlag = (int)((signed char) packbuf[j]);
-                    j++;
+                        g_lag.hostminlag = lag;
                 }
             }
 
@@ -1881,26 +1852,27 @@ getpackets(void)
 
 #if !BIT_CODEC
                 if (i != myconnectindex)
-                    memcpy(&pp->inputfifo[pp->movefifoend++ & (MOVEFIFOSIZ - 1)], &packbuf[j], sizeof(SW_PACKET));
-                j += sizeof(SW_PACKET);
+                    NNB_GetBytes(&r, &pp->inputfifo[pp->movefifoend++ & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
+                else
+                    NNB_GetBytes(&r, NULL, sizeof(SW_PACKET));
 #else
                 if (i == myconnectindex)
                 {
                     // The host's copy of this player's own input for the tick.
                     // It is the input this player sent, unless the host gave
                     // up waiting and wrote a "quit" in its place.
-                    j += DecodeBits(&tempinput,
-                                    &pp->inputfifo[(tick - 1) & (MOVEFIFOSIZ - 1)],
-                                    &packbuf[j]);
+                    DecodeBits(&tempinput,
+                               &pp->inputfifo[(tick - 1) & (MOVEFIFOSIZ - 1)],
+                               &r);
                     if (TEST(tempinput.bits, BIT(SK_QUIT_GAME))
                         && !TEST(pp->inputfifo[tick & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)))
                         SW_NetDroppedByHost();
                 }
                 else
                 {
-                    j += DecodeBits(&pp->inputfifo[(pp->movefifoend) & (MOVEFIFOSIZ - 1)],
-                                    &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
-                                    &packbuf[j]);
+                    DecodeBits(&pp->inputfifo[(pp->movefifoend) & (MOVEFIFOSIZ - 1)],
+                               &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
+                               &r);
                     if (TEST(pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)) && i != connecthead)
                         quitters |= 1u << i;
                     pp->movefifoend++;
@@ -1910,7 +1882,7 @@ getpackets(void)
 
             // The rest is the host's check values (glue/nnbsynccheck.h).
 #if SYNC_TEST
-            GetSyncInfoFromPacket(packbuf, packbufleng, &j, otherconnectindex);
+            GetSyncInfoFromPacket(&r, otherconnectindex);
 #endif
 
             TRAVERSE_STREAM(i)
@@ -1934,24 +1906,24 @@ getpackets(void)
         }
 
         case PACKET_TYPE_SLAVE_TO_MASTER:
+        {
             // Here master is receiving
             pp = Player + otherconnectindex;
-            j = 1;
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
 
 #if !BIT_CODEC
-            memcpy(&pp->inputfifo[Player[otherconnectindex].movefifoend & (MOVEFIFOSIZ - 1)], &packbuf[j], sizeof(SW_PACKET));
-            j += sizeof(SW_PACKET);
+            NNB_GetBytes(&r, &pp->inputfifo[Player[otherconnectindex].movefifoend & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
 #else
-            j += DecodeBits(&pp->inputfifo[(Player[otherconnectindex].movefifoend) & (MOVEFIFOSIZ - 1)],
-                            &pp->inputfifo[(Player[otherconnectindex].movefifoend - 1) & (MOVEFIFOSIZ - 1)],
-                            &packbuf[j]);
+            DecodeBits(&pp->inputfifo[(Player[otherconnectindex].movefifoend) & (MOVEFIFOSIZ - 1)],
+                       &pp->inputfifo[(Player[otherconnectindex].movefifoend - 1) & (MOVEFIFOSIZ - 1)],
+                       &r);
 #endif
 
             Player[otherconnectindex].movefifoend++;
             SW_NetHeardInput(otherconnectindex);
 
 #if SYNC_TEST
-            GetSyncInfoFromPacket(packbuf, packbufleng, &j, otherconnectindex);
+            GetSyncInfoFromPacket(&r, otherconnectindex);
 #endif
 
             // Tic duping
@@ -1964,6 +1936,7 @@ getpackets(void)
             }
 
             break;
+        }
 
         case PACKET_TYPE_MESSAGE:
         {
@@ -1973,19 +1946,22 @@ getpackets(void)
 
             PlaySound(DIGI_PMESSAGE,&tp->posx,&tp->posy,&tp->posz,v3df_dontpan);
 
-            memcpy(ds,&packbuf[1],packbufleng-1);
-            ds[packbufleng-1] = 0;
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+            int n;
+            const uint8_t *const text = NNB_GetRest(&r, &n);
+            n = min<int>(n, 255);   // (a line is under 256: SW_SendMessage; ds holds more)
+            memcpy(ds, text, n);
+            ds[n] = 0;
             adduserquote(ds);
             break;
         }
 
         case PACKET_TYPE_RTS:
         {
-            PACKET_RTSp p;
-
-            p = (PACKET_RTSp)packbuf;
-
-            PlaySoundRTS(p->RTSnum);
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+            uint8_t const num = NNB_Get8(&r);
+            if (r.ok)
+                PlaySoundRTS(num);
 
             break;
         }
@@ -1994,7 +1970,6 @@ getpackets(void)
         case PACKET_TYPE_NEW_GAME:
         {
             extern SWBOOL NewGame, ShortGameMode, DemoInitOnce;
-            PACKET_NEW_GAMEp p;
             extern short TimeLimitTable[];
 
             // In a match that takes players as it runs, the rules are the
@@ -2008,20 +1983,33 @@ getpackets(void)
             //level_number //volume_number //player_skill //monsters_off //respawn_monsters
             //respawn_items //respawn_inventory //coop //marker //friendlyfire //boardname
 
-            p = (PACKET_NEW_GAMEp)packbuf;
+            // (layout: network.h)
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+            NNB_Get8(&r);                                   // first player (unused)
+            SWBOOL const autoAim = NNB_Get8(&r);
+            uint8_t const level = NNB_Get8(&r);
+            NNB_Get8(&r);                                   // episode (unused)
+            int8_t const skill = (int8_t)NNB_Get8(&r);
+            uint8_t const gameType = NNB_Get8(&r);
+            SWBOOL const hurtTeammate = NNB_Get8(&r), spawnMarkers = NNB_Get8(&r), teamPlay = NNB_Get8(&r);
+            uint8_t const killLimit = NNB_Get8(&r), timeLimit = NNB_Get8(&r);
+            SWBOOL const nuke = NNB_Get8(&r), hostSpectates = NNB_Get8(&r);
+            if (!r.ok)
+                break;
 
             ready2send = 0;
 
-            Level = p->Level;
-            Skill = p->Skill;
+            Level = level;
+            Skill = skill;
 
-            gNet.HurtTeammate = p->HurtTeammate;
-            gNet.SpawnMarkers = p->SpawnMarkers;
-            gNet.TeamPlay   = p->TeamPlay;
-            gNet.AutoAim    = p->AutoAim;
-            gNet.Nuke       = p->Nuke;
-            gNet.KillLimit          = p->KillLimit*10;
-            gNet.TimeLimit          = TimeLimitTable[p->TimeLimit]*60*120;
+            gNet.HurtTeammate = hurtTeammate;
+            gNet.SpawnMarkers = spawnMarkers;
+            gNet.TeamPlay   = teamPlay;
+            gNet.AutoAim    = autoAim;
+            gNet.Nuke       = nuke;
+            gNet.HostSpectates = hostSpectates;
+            gNet.KillLimit          = killLimit*10;
+            gNet.TimeLimit          = TimeLimitTable[timeLimit]*60*120;
 
             if (ShortGameMode)
             {
@@ -2030,7 +2018,7 @@ getpackets(void)
             }
 
             gNet.TimeLimitClock = gNet.TimeLimit;
-            gNet.MultiGameType = p->GameType+1;
+            gNet.MultiGameType = gameType+1;
 
             // settings for No Respawn Commbat mode
             if (gNet.MultiGameType == MULTI_GAME_COMMBAT_NO_RESPAWN)
@@ -2066,52 +2054,57 @@ getpackets(void)
 
         case PACKET_TYPE_VERSION:
         {
-            PACKET_VERSIONp p;
-
             pp = Player + otherconnectindex;
-            p = (PACKET_VERSIONp)packbuf;
-
-            //tenDbLprintf(gTenLog, 3, "rcv pid %d version %lx", (int) otherconnectindex, (int) p->Version);
-            pp->PlayerVersion = p->Version;
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+            int const version = (int)NNB_Get32(&r);
+            if (r.ok)
+                pp->PlayerVersion = version;
             break;
         }
 
         case PACKET_TYPE_PLAYER_OPTIONS:
         {
-            PACKET_OPTIONSp p;
-
             pp = Player + otherconnectindex;
-            p = (PACKET_OPTIONSp)packbuf;
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+            SWBOOL const autoRun = NNB_Get8(&r);
+            uint8_t const color = NNB_Get8(&r);
+            char name[PACKET_NAME_LEN];
+            NNB_GetText(&r, name, sizeof(name));
+            if (!r.ok)
+                break;
 
             // auto run
-            if (p->AutoRun)
+            if (autoRun)
                 SET(pp->Flags, PF_LOCK_RUN);
             else
                 RESET(pp->Flags, PF_LOCK_RUN);
 
             // palette
-            pp->TeamColor = p->Color;
+            pp->TeamColor = color;
             pp->SpriteP->pal = PALETTE_PLAYER0 + pp->TeamColor;
             User[pp->SpriteP - sprite]->spal = pp->SpriteP->pal;
 
             // names
-            strcpy(pp->PlayerName, p->PlayerName);
+            strcpy(pp->PlayerName, name);
 
             break;
         }
 
         case PACKET_TYPE_NAME_CHANGE:
         {
-            PACKET_NAME_CHANGEp p;
             pp = Player + otherconnectindex;
-            p = (PACKET_NAME_CHANGEp)packbuf;
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+            char name[PACKET_NAME_LEN];
+            NNB_GetText(&r, name, sizeof(name));
+            if (!r.ok)
+                break;
 
             // someone else has changed their name
 
-            DSPRINTF(ds,"Recieved name: %s",p->PlayerName);
+            DSPRINTF(ds,"Recieved name: %s",name);
             MONO_PRINT(ds);
 
-            strcpy(pp->PlayerName, p->PlayerName);
+            strcpy(pp->PlayerName, name);
             //strcpy(CommPlayerName, p->PlayerName);
             SetRedrawScreen(Player+myconnectindex);
             break;

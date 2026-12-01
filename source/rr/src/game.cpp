@@ -6640,19 +6640,19 @@ void G_HandleLocalKeys(void)
                 G_AddUserQuote(ud.ridecule[ridiculeNum-1]);
 
 #ifndef NETCODE_DISABLE
-                tempbuf[0] = PACKET_MESSAGE;
-                tempbuf[1] = 255;
-                tempbuf[2] = 0;
-                Bstrcat(tempbuf+2,ud.ridecule[ridiculeNum-1]);
+                {
+                    // to everybody (255): the line, then the sender
+                    nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
+                    NNB_Put8(&w, PACKET_MESSAGE);
+                    NNB_Put8(&w, 255);
+                    NNB_PutBytes(&w, ud.ridecule[ridiculeNum-1], Bstrlen(ud.ridecule[ridiculeNum-1]));
+                    NNB_Put8(&w, myconnectindex);
 
-                ridiculeNum = 2+strlen(ud.ridecule[ridiculeNum-1]);
-
-                tempbuf[ridiculeNum++] = myconnectindex;
-
-                if (g_netClient)
-                    enet_peer_send(g_netClientPeer, CHAN_CHAT, enet_packet_create(tempbuf, ridiculeNum, 0));
-                else if (g_netServer)
-                    enet_host_broadcast(g_netServer, CHAN_CHAT, enet_packet_create(tempbuf, ridiculeNum, 0));
+                    if (g_netClient)
+                        enet_peer_send(g_netClientPeer, CHAN_CHAT, enet_packet_create(tempbuf, w.len, 0));
+                    else if (g_netServer)
+                        enet_host_broadcast(g_netServer, CHAN_CHAT, enet_packet_create(tempbuf, w.len, 0));
+                }
 #endif
                 pus = NUMPAGES;
                 pub = NUMPAGES;
@@ -6666,14 +6666,15 @@ void G_HandleLocalKeys(void)
 #ifndef NETCODE_DISABLE
                 if ((g_netServer || ud.multimode > 1))
                 {
-                    tempbuf[0] = PACKET_RTS;
-                    tempbuf[1] = ridiculeNum;
-                    tempbuf[2] = myconnectindex;
+                    nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
+                    NNB_Put8(&w, PACKET_RTS);
+                    NNB_Put8(&w, ridiculeNum);
+                    NNB_Put8(&w, myconnectindex);
 
                     if (g_netClient)
-                        enet_peer_send(g_netClientPeer, CHAN_CHAT, enet_packet_create(tempbuf, 3, 0));
+                        enet_peer_send(g_netClientPeer, CHAN_CHAT, enet_packet_create(tempbuf, w.len, 0));
                     else if (g_netServer)
-                        enet_host_broadcast(g_netServer, CHAN_CHAT, enet_packet_create(tempbuf, 3, 0));
+                        enet_host_broadcast(g_netServer, CHAN_CHAT, enet_packet_create(tempbuf, w.len, 0));
                 }
 #endif
                 pus = NUMPAGES;

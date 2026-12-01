@@ -31,11 +31,13 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "enet.h"
 #include "enet_webnet.h"   // players in web browsers join through the same socket
+#include "nnbpacket.h"     // NNBuild: every message is written and read with this (glue/nnbpacket.h)
 
 // net packet specification/compatibility version
 // 2: NNBuild, joining a running match (larger sync records, the players of a
 //    new game named in its packet, a player's settings in the first packet)
-#define NETVERSION    4   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces
+#define NETVERSION    5   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
+                          // 5: that state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h
 
 extern ENetHost       *g_netClient;
 extern ENetHost       *g_netServer;
@@ -232,8 +234,6 @@ char Net_MapSync(void);
 char Net_RandomSync(void);
 void Net_GetSyncStat(void);
 void Net_DisplaySyncMsg(void);
-void Net_AddSyncInfoToPacket(int* j);
-void Net_GetSyncInfoFromPacket(uint8_t* packbuf, int packbufleng, int* j, int otherconnectindex);
 
 
 // Connect/Disconnect
@@ -335,14 +335,14 @@ void    Net_FillNewGame(newgame_t *newgame, int32_t frommenu);
 void    Net_ExtractNewGame(newgame_t *newgame, int32_t menuonly);
 
 void    Net_SendMapVoteInitiate(void);
-void    Net_ReceiveMapVoteInitiate(uint8_t *pbuf);
+void    Net_ReceiveMapVoteInitiate(uint8_t *pbuf, int32_t packbufleng);
 
 void    Net_SendMapVote(int32_t votefor);
-void    Net_ReceiveMapVote(uint8_t *pbuf);
+void    Net_ReceiveMapVote(uint8_t *pbuf, int32_t packbufleng);
 void    Net_CheckForEnoughVotes();
 
 void    Net_SendMapVoteCancel(int32_t failed);
-void    Net_ReceiveMapVoteCancel(uint8_t *pbuf);
+void    Net_ReceiveMapVoteCancel(uint8_t *pbuf, int32_t packbufleng);
 
 //////////
 

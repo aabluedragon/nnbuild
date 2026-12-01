@@ -8,29 +8,31 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-The rest of the network code is now shared by every game: steadier joins in
-Blood and Redneck Rampage, and smoother Exhumed matches on uneven connections.
+Fixes for Duke Nukem 3D and Shadow Warrior network games, and one format for
+the state of a match and its messages in every game.
 
 **Fixed**
 
-- **Blood and Redneck Rampage: joining a running match** sends the state of
-  the match in pieces, paced by what the newcomer has acknowledged, as the
-  other games do, instead of in one large packet.
-- **Blood and Redneck Rampage: a player whose game froze** (stopped, not
-  disconnected) is taken out of the match after 5 seconds (Blood) or 6
-  (Redneck Rampage), as a player who disconnects is; a host that stalls for a
-  moment (a level load) does not count that time against its players.
-- **Exhumed: fewer stalls on uneven connections.** How far ahead a player's
-  input is sent now follows how late the others' input comes, as in the other
-  games, instead of a fixed three ticks.
+- **Duke Nukem 3D: no music on E1L1** for a player who joined a running match
+  straight from the start (from a server list or the web page's Multiplayer
+  button). The level's music now plays.
+- **Duke Nukem 3D: the troopers' jetpack sound stuttered** in network games.
+  It was started again before it had finished, because the length of the
+  game's sounds was misread.
+- **Shadow Warrior: a dedicated server showed a player of its own** in the
+  match (in the frag bar, standing in the level). A server with no window now
+  only watches: it is not listed, can not be seen, hit or hurt, and is not
+  aimed at.
 
 **Changed**
 
-- **One network code for every game, finished:** stopping the match for a
-  newcomer, sending it the state and noticing a silent player are now the same
-  code in all five games, and Exhumed's lockstep uses the same buffer as the
-  others.
-- **1.0.10 cannot play with 1.0.9.** Every player and the host need 1.0.10.
+- **One format for the state of a match and its messages in every game.** The
+  state a player gets when it joins a running match is one container in all
+  five games (checked, packed, with a clear message when it can not be used),
+  and every network message is written and read the same way. The state that
+  goes to a joining player is smaller than before (often under half).
+- **1.0.11 cannot play with 1.0.10.** Every player and the host need 1.0.11.
+  Shadow Warrior saved games from older versions do not load.
 
 ## Downloads
 

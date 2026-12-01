@@ -101,12 +101,13 @@ static const char *sw_playerName(int player)
 // The host's messages: shown as "Server: text" by the player it is sent to.
 static void sw_sendServerMessage(int pnum, const char *text)
 {
+    // [type][text][0]
     uint8_t packet[1 + SW_SERVER_TEXT_MAX + 1];
-    packet[0] = PACKET_TYPE_SERVER_MESSAGE;
-    size_t const length = min<size_t>(strlen(text), SW_SERVER_TEXT_MAX);
-    memcpy(packet + 1, text, length);
-    packet[1 + length] = 0;
-    netsendpacket(pnum, packet, (int)length + 2);
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, PACKET_TYPE_SERVER_MESSAGE);
+    NNB_PutBytes(&w, text, (int)min<size_t>(strlen(text), SW_SERVER_TEXT_MAX));
+    NNB_Put8(&w, 0);
+    netsendpacket(pnum, packet, w.len);
 }
 
 static void sw_showServerMessage(const char *text)
@@ -158,29 +159,34 @@ int SW_ScriptChatCommand(const char *text)
         return NNBJS_QueueServerCommand(myconnectindex, text);
 
     // To the host only: the other players do not see it.
+    // [type][text][0]
     uint8_t packet[1 + SW_SERVER_TEXT_MAX + 1];
-    packet[0] = PACKET_TYPE_SERVER_COMMAND;
-    size_t const length = min<size_t>(strlen(text), SW_SERVER_TEXT_MAX);
-    memcpy(packet + 1, text, length);
-    packet[1 + length] = 0;
-    netsendpacket(connecthead, packet, (int)length + 2);
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, PACKET_TYPE_SERVER_COMMAND);
+    NNB_PutBytes(&w, text, (int)min<size_t>(strlen(text), SW_SERVER_TEXT_MAX));
+    NNB_Put8(&w, 0);
+    netsendpacket(connecthead, packet, w.len);
     return 1;
 }
 
 void SW_ScriptPacket(int from, const uint8_t *packet, int length)
 {
     if (length < 2 || length > SW_SERVER_TEXT_MAX + 2) return;
+    nnb_reader_t r = NNB_Reader(packet, length);
+    uint8_t const type = NNB_Get8(&r);
+    int left;
+    const uint8_t *const rest = NNB_GetRest(&r, &left);
     char text[SW_SERVER_TEXT_MAX + 1];
-    int const n = min(length - 1, SW_SERVER_TEXT_MAX);
-    memcpy(text, packet + 1, n);
+    int const n = min(left, SW_SERVER_TEXT_MAX);
+    memcpy(text, rest, n);
     text[n] = 0;
 
-    if (packet[0] == PACKET_TYPE_SERVER_COMMAND)
+    if (type == PACKET_TYPE_SERVER_COMMAND)
     {
         if (myconnectindex == connecthead && from != myconnectindex)
             NNBJS_QueueServerCommand(from, text);
     }
-    else if (packet[0] == PACKET_TYPE_SERVER_MESSAGE)
+    else if (type == PACKET_TYPE_SERVER_MESSAGE)
     {
         if (from != connecthead) return;   // only the host speaks as the server
         PLAYERp tp = Player + myconnectindex;

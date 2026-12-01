@@ -42,8 +42,10 @@ See the GNU General Public License for more details.
 //      input and answers; the answer travels behind its last input, so H then
 //      has all the input there is.  H sends what it has not yet sent, and runs
 //      the match to the last tick for which everybody's input is there: tick F.
-//   4. H writes the match down (a saved game in memory, save.cpp) and sends it
-//      to N in CHUNKs.
+//   4. H writes the match down (a saved game in memory, save.cpp), puts it in
+//      the container every game sends its state in (glue/nnbstate.h: it
+//      carries the build check, the tick, the size and the CRC, and packs it)
+//      and sends that to N in CHUNKs.
 //   5. H says GO to N and to P: run to tick F, take player N in, and count
 //      ticks from 0 again.  H does the same.  N reads the match it was sent,
 //      which is the match at tick F, and then takes itself in with the same
@@ -65,7 +67,6 @@ See the GNU General Public License for more details.
 #include "build.h"
 #include "baselayer.h"
 #include "mmulti.h"
-#include "lz4.h"
 
 #include "keys.h"
 #include "names2.h"
@@ -75,6 +76,8 @@ See the GNU General Public License for more details.
 #include "lists.h"
 #include "network.h"
 #include "nnblatejoin.h"   // taking players into a running match (every game)
+#include "nnbstate.h"      // the state a joiner receives, one container for every game
+#include "nnbpacket.h"     // the bytes of a message, one writer and reader for every game
 #include "netshared.h"
 #include "pal.h"
 #include "menus.h"
@@ -95,7 +98,7 @@ enum
     LJ_LEVEL,           // H -> N: load this.                         [level count 1][level 2][skill 1][rules]
     LJ_FREEZE,          // H -> P: take no more input.                [number 1]
     LJ_FREEZE_ACK,      // P -> H: that was my last.                  [number 1]
-    LJ_CHUNK,           // H -> N: a piece of the match.              [index 2][pieces 2][bytes 2][data]
+    LJ_CHUNK,           // H -> N: a piece of the state (glue/nnbstate.h). [index 2][pieces 2][bytes 2][data]
     LJ_GO,              // H -> N, P: see LjGo below.
     LJ_ROSTER,          // H -> the players of a --latejoin start: who plays. [mask 2]
     LJ_REFUSE,          // H -> N: not this time.                     [reason 1]
@@ -191,17 +194,16 @@ static int      s_frozen;           // the host has stopped the match
 static int      s_goPending;        // GO has arrived and has not been acted on
 static int      s_enteredLate;
 
+// [slot 1][tick 4][mask 2][colour 1][auto run 1][name 32]. The build check,
+// size and CRC of the match the newcomer was sent are in the state itself.
 struct LjGo
 {
     int      slot;                  // the player to take in, or LJ_NOBODY
     uint32_t tick;                  // run to this tick first
     uint32_t mask;                  // the players of the match after that
-    uint32_t format;                // SW_NetSnapshotFormat() of the host
     int      color, autoRun;
     char     name[32];
-    uint32_t rawSize, packedSize, crc;   // the match as sent in CHUNKs
 };
-#define LJ_GO_SIZE (2 + 1 + 4 + 2 + 4 + 1 + 1 + 32 + 4 + 4 + 4)
 static LjGo s_go;
 
 // --- the newcomer ----------------------------------------------------------
@@ -219,6 +221,17 @@ void SW_NetSetStartNow(int on)   { s_startNow = on; if (on) s_lateJoin = 1; }
 int  SW_NetLateJoinEnabled(void) { return s_lateJoin; }
 int  SW_NetStartNow(void)        { return s_startNow; }
 int  SW_NetFrozen(void)          { return s_frozen; }
+
+// For the log when the match has stood still: what it waits for.
+void SW_NetDescribeStall(char *out, size_t size)
+{
+    int i;
+    size_t len = snprintf(out, size, "frozen %d, newcomer slot %d step %d, input ends:", s_frozen, s_join.slot, s_join.phase);
+    TRAVERSE_CONNECT(i)
+        if (len < size)
+            len += snprintf(out + len, size - len, " %d:%u%s%s%s", i, Player[i].movefifoend, Net_InStream(i) ? "" : "(not in stream)",
+                            s_dead[i] ? "(dead)" : "", s_left[i] ? "(left)" : "");
+}
 int  SW_NetIsLateJoiner(void)    { return s_joiner; }
 int  SW_NetSlotDead(int pnum)    { return (unsigned)pnum < MAX_SW_PLAYERS_REG && s_dead[pnum]; }
 
@@ -355,11 +368,12 @@ void SW_NetAfterConnect(void)
     SetPlayerList(mask);
 
     uint8_t pkt[4];
-    pkt[0] = PACKET_TYPE_LATEJOIN;
-    pkt[1] = LJ_ROSTER;
-    NNB_put16((char *)&pkt[2], (uint16_t)mask);
+    nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+    NNB_Put8(&w, PACKET_TYPE_LATEJOIN);
+    NNB_Put8(&w, LJ_ROSTER);
+    NNB_Put16(&w, mask);
     for (int i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
-        mmulti_sendpacket(i, pkt, sizeof(pkt));
+        mmulti_sendpacket(i, pkt, w.len);
 
     LOG_F(INFO, "Match starts with %d player(s); %d place(s) in all", (int)CommPlayers, numplayers);
 }
@@ -623,14 +637,13 @@ int SW_NetDrainWindow(void)
 // Host: taking a newcomer in.
 // ---------------------------------------------------------------------------
 
-static void HostSend(int slot, int what, const uint8_t *body, int bodyLen)
+// A late-join message of kind <what>, its fields written after it.
+static nnb_writer_t LjBegin(uint8_t *pkt, int cap, int what)
 {
-    uint8_t pkt[64];
-    pkt[0] = PACKET_TYPE_LATEJOIN;
-    pkt[1] = (uint8_t)what;
-    if (bodyLen > 0)
-        memcpy(&pkt[2], body, bodyLen);
-    mmulti_sendpacket(slot, pkt, 2 + bodyLen);
+    nnb_writer_t w = NNB_Writer(pkt, cap);
+    NNB_Put8(&w, PACKET_TYPE_LATEJOIN);
+    NNB_Put8(&w, what);
+    return w;
 }
 
 static void HostForgetNewcomer(int slot, const char *why, int refuse)
@@ -640,8 +653,10 @@ static void HostForgetNewcomer(int slot, const char *why, int refuse)
     {
         // Let the word arrive before the place is cut off: wait, for a
         // moment, until it has been acknowledged.
-        uint8_t const reason = (uint8_t)refuse;
-        HostSend(slot, LJ_REFUSE, &reason, 1);
+        uint8_t pkt[3];
+        nnb_writer_t w = LjBegin(pkt, sizeof(pkt), LJ_REFUSE);
+        NNB_Put8(&w, refuse);
+        mmulti_sendpacket(slot, pkt, w.len);
         uint32_t const start = timerGetTicks();
         do
         {
@@ -657,42 +672,38 @@ static void HostForgetNewcomer(int slot, const char *why, int refuse)
 
 static void HostSendLevel(void)
 {
-    uint8_t body[1 + 2 + 1 + sizeof(gNET)];
-    body[0] = s_levelCount;
-    NNB_put16((char *)&body[1], (uint16_t)Level);
-    body[3] = (uint8_t)(int8_t)Skill;
-    memcpy(&body[4], &gNet, sizeof(gNET));
-    HostSend(s_hSlot, LJ_LEVEL, body, sizeof(body));
+    uint8_t pkt[2 + 1 + 2 + 1 + sizeof(gNET)];
+    nnb_writer_t w = LjBegin(pkt, sizeof(pkt), LJ_LEVEL);
+    NNB_Put8(&w, s_levelCount);
+    NNB_Put16(&w, (uint16_t)Level);
+    NNB_Put8(&w, (uint8_t)(int8_t)Skill);
+    NNB_PutBytes(&w, &gNet, sizeof(gNET));    // the rules, as the structure holds them
+    mmulti_sendpacket(s_hSlot, pkt, w.len);
     s_hSentLevel = s_levelCount;
     s_join.since = timerGetTicks();     // it has the whole time again to load it
 }
 
 static void HostSendGo(const LjGo &go, int toNewcomer)
 {
-    uint8_t pkt[LJ_GO_SIZE];
-    int j = 0;
-    pkt[j++] = PACKET_TYPE_LATEJOIN;
-    pkt[j++] = LJ_GO;
-    pkt[j++] = (uint8_t)go.slot;
-    NNB_put32((char *)&pkt[j], go.tick); j += 4;
-    NNB_put16((char *)&pkt[j], (uint16_t)go.mask); j += 2;
-    NNB_put32((char *)&pkt[j], go.format); j += 4;
-    pkt[j++] = (uint8_t)go.color;
-    pkt[j++] = (uint8_t)go.autoRun;
-    memcpy(&pkt[j], go.name, 32); j += 32;
-    NNB_put32((char *)&pkt[j], go.rawSize); j += 4;
-    NNB_put32((char *)&pkt[j], go.packedSize); j += 4;
-    NNB_put32((char *)&pkt[j], go.crc); j += 4;
+    uint8_t pkt[64];
+    nnb_writer_t w = LjBegin(pkt, sizeof(pkt), LJ_GO);
+    NNB_Put8(&w, go.slot);
+    NNB_Put32(&w, go.tick);
+    NNB_Put16(&w, (uint16_t)go.mask);
+    NNB_Put8(&w, go.color);
+    NNB_Put8(&w, go.autoRun);
+    NNB_PutBytes(&w, go.name, 32);
 
     if (toNewcomer)
-        mmulti_sendpacket(go.slot, pkt, j);
+        mmulti_sendpacket(go.slot, pkt, w.len);
     else
-        netbroadcastpacket(pkt, j);
+        netbroadcastpacket(pkt, w.len);
 }
 
-// Sends the match as it stands to the newcomer.  Fills in the sizes in <go>.
-// Returns 1 when it was sent, 0 when the newcomer stopped taking it, -1 when
-// the match could not be written down.
+// Sends the match as it stands to the newcomer: one state container
+// (glue/nnbstate.h) of the game's format, at the stop's tick, packed, its one
+// section SAVE the saved game in memory. Returns 1 when it was sent, 0 when
+// the newcomer stopped taking it, -1 when the match could not be written down.
 static int HostSendMatch(LjGo &go)
 {
     size_t rawSize = 0;
@@ -703,26 +714,21 @@ static int HostSendMatch(LjGo &go)
         return -1;
     }
 
-    int const bound = LZ4_compressBound((int)rawSize);
-    char *const packed = (char *)Xmalloc(bound);
-    int const packedSize = LZ4_compress_default((const char *)raw, packed, (int)rawSize, bound);
+    nnb_statewriter_t sw;
+    NNB_StateBegin(&sw);
+    NNB_StateAdd(&sw, "SAVE", raw, (int32_t)rawSize);
     Xfree(raw);
-    if (packedSize <= 0)
-    {
-        Xfree(packed);
+    int32_t stateSize = 0;
+    uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_SW, SW_NetSnapshotFormat(), go.tick, true, &stateSize);
+    if (!state)
         return -1;
-    }
 
-    int const pieces = (packedSize + LJ_CHUNK_SIZE - 1) / LJ_CHUNK_SIZE;
+    int const pieces = (stateSize + LJ_CHUNK_SIZE - 1) / LJ_CHUNK_SIZE;
     uint8_t const head[2] = { PACKET_TYPE_LATEJOIN, LJ_CHUNK };
-    int ok = NNB_ChunkSend(head, 2, packed, packedSize, LJ_CHUNK_SIZE,
+    int ok = NNB_ChunkSend(head, 2, state, stateSize, LJ_CHUNK_SIZE,
                            [&go](const uint8_t *pkt, int len) { mmulti_sendpacket(go.slot, (unsigned char *)pkt, len); },
                            [] { return SW_NetDrainWindow() != 0; });
-
-    go.rawSize = (uint32_t)rawSize;
-    go.packedSize = (uint32_t)packedSize;
-    go.crc = NNB_FileCrc(packed, packedSize);
-    Xfree(packed);
+    free(state);
 
     // Wait until the newcomer has all of it.  The others are told to take the
     // new player in only then: a newcomer that went away while the match was
@@ -732,7 +738,7 @@ static int HostSendMatch(LjGo &go)
 
     if (ok)
         LOG_F(INFO, "Late join: sent the match to slot %d (%d bytes, %d packed, %d pieces)",
-              go.slot, (int)rawSize, packedSize, pieces);
+              go.slot, (int)rawSize, (int)stateSize, pieces);
     return ok;
 }
 
@@ -759,8 +765,10 @@ static void HostBeginFreeze(void)
         NNB_FreezeStart(&s_freeze, NNB_FREEZE_LATER, need);
     }
 
-    uint8_t pkt[3] = { PACKET_TYPE_LATEJOIN, LJ_FREEZE, s_freeze.number };
-    netbroadcastpacket(pkt, sizeof(pkt));
+    uint8_t pkt[3];
+    nnb_writer_t w = LjBegin(pkt, sizeof(pkt), LJ_FREEZE);
+    NNB_Put8(&w, s_freeze.number);
+    netbroadcastpacket(pkt, w.len);
 }
 
 // Every player has stopped: bring the match to one tick everywhere, send it to
@@ -791,7 +799,6 @@ static int HostFinishFreeze(void)
     LjGo go = {};
     go.slot = LJ_NOBODY;
     go.tick = tick;
-    go.format = SW_NetSnapshotFormat();
 
     if (!RunToTick(tick))
     {
@@ -876,9 +883,10 @@ static int OtherNewcomer(int slot)
 
 static void HostAnnounce(int slot)
 {
-    uint8_t body[4];
-    NNB_put32((char *)body, SW_NetSnapshotFormat());
-    HostSend(slot, LJ_ANNOUNCE, body, sizeof(body));
+    uint8_t pkt[6];
+    nnb_writer_t w = LjBegin(pkt, sizeof(pkt), LJ_ANNOUNCE);
+    NNB_Put32(&w, SW_NetSnapshotFormat());
+    mmulti_sendpacket(slot, pkt, w.len);
 }
 
 // Shadow Warrior's steps of taking a newcomer in, in the order every game
@@ -1049,10 +1057,35 @@ static void PlayerGo(void)
     MeetAndGoOn();
 }
 
+// A match that has run no tick for 3 seconds says what it stands on, once:
+// whose input has come how far, whether input is being taken at all, and the
+// clocks that drive it.
+static void StallWatch(void)
+{
+    static uint32_t since;
+    static unsigned int at = UINT32_MAX;
+    uint32_t const now = timerGetTicks();
+    if (at != movefifoplc || ExitLevel)
+    {
+        at = movefifoplc;
+        since = now;
+        return;
+    }
+    if (!since || now - since <= 3000)
+        return;
+    since = 0;      // once for this stop
+    char what[256];
+    SW_NetDescribeStall(what, sizeof(what));
+    LOG_F(WARNING, "The match has run no tick for 3 s at move %u: ready2send %d, totalclock %d, ototalclock %d, %s",
+          movefifoplc, (int)ready2send, (int)totalclock, ototalclock, what);
+}
+
 void SW_NetService(void)
 {
     if (!CommEnabled || NetBroadcastMode)
         return;
+
+    StallWatch();
 
     if (!IsHost())
     {
@@ -1080,7 +1113,12 @@ void SW_NetService(void)
 // ---------------------------------------------------------------------------
 int SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len)
 {
-    if (len < 2)
+    // [PACKET_TYPE_LATEJOIN][what], then the fields of <what>. A message too
+    // short for its fields is left alone (r.ok false).
+    nnb_reader_t r = NNB_Reader(pkt, len);
+    NNB_Get8(&r);
+    uint8_t const what = NNB_Get8(&r);
+    if (!r.ok)
         return 0;
 
     int const host = IsHost();
@@ -1088,19 +1126,24 @@ int SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len)
     if (!host && from == connecthead)
         s_jHeardMs = timerGetTicks();
 
-    switch (pkt[1])
+    switch (what)
     {
     case LJ_ROSTER:
-        if (host || from != connecthead || len < 4)
+    {
+        uint16_t const mask = NNB_Get16(&r);
+        if (host || from != connecthead || !r.ok)
             break;
         s_lateJoin = 1;
-        SetPlayerList(NNB_get16(&pkt[2]));
+        SetPlayerList(mask);
         OrigCommPlayers = numplayers;
         LOG_F(INFO, "The host's match starts with %d player(s) and can be joined while it runs", (int)CommPlayers);
         break;
+    }
 
     case LJ_ANNOUNCE:
-        if (host || from != connecthead || len < 6 || s_joiner || ready2send)
+    {
+        uint32_t const format = NNB_Get32(&r);
+        if (host || from != connecthead || !r.ok || s_joiner || ready2send)
             break;
         s_lateJoin = 1;
         s_joiner = 1;
@@ -1109,86 +1152,106 @@ int SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len)
         SetPlayerList((1u << connecthead) | (1u << myconnectindex));
         OrigCommPlayers = numplayers;
         LOG_F(INFO, "Late join: the host's match is already running");
-        if (NNB_get32(&pkt[2]) != SW_NetSnapshotFormat())
+        if (format != SW_NetSnapshotFormat())
             s_jRefused = LJ_REFUSE_FORMAT;
         return 1;
+    }
 
     case LJ_HELLO:
-        if (!host || from != s_hSlot || len < 6 + 32)
+    {
+        uint8_t const stage = NNB_Get8(&r), levelCount = NNB_Get8(&r);
+        uint8_t const color = NNB_Get8(&r), autoRun = NNB_Get8(&r);
+        char name[32];
+        NNB_GetText(&r, name, sizeof(name));
+        if (!host || from != s_hSlot || !r.ok)
             break;
-        if (pkt[2] == LJ_STAGE_GIVING_UP)
+        if (stage == LJ_STAGE_GIVING_UP)
         {
             NNB_JoinHostAbort(&s_join, "it went away or connected again");
             break;
         }
         s_hHeard = 1;
         s_hHeardMs = timerGetTicks();
-        s_hReadyLevel = pkt[2] == LJ_STAGE_LEVEL_LOADED ? pkt[3] : -1;
-        s_hColor = pkt[4];
-        s_hAutoRun = pkt[5];
-        memcpy(s_hName, &pkt[6], 32);
-        s_hName[31] = 0;
+        s_hReadyLevel = stage == LJ_STAGE_LEVEL_LOADED ? levelCount : -1;
+        s_hColor = color;
+        s_hAutoRun = autoRun;
+        memcpy(s_hName, name, sizeof(s_hName));
         break;
+    }
 
     case LJ_LEVEL:
-        if (host || !s_joiner || from != connecthead || len < 6 + (int)sizeof(gNET))
+    {
+        uint8_t const levelCount = NNB_Get8(&r);
+        int16_t const level = (int16_t)NNB_Get16(&r);
+        int8_t const skill = (int8_t)NNB_Get8(&r);
+        gNET net;
+        NNB_GetBytes(&r, &net, sizeof(gNET));
+        if (host || !s_joiner || from != connecthead || !r.ok)
             break;
-        s_jLevelCount = pkt[2];
-        s_jLevel = (int16_t)NNB_get16(&pkt[3]);
-        s_jSkill = (int8_t)pkt[5];
-        memcpy(&s_jNet, &pkt[6], sizeof(gNET));
+        s_jLevelCount = levelCount;
+        s_jLevel = level;
+        s_jSkill = skill;
+        s_jNet = net;
         s_jLevelPending = 1;
         return 1;
+    }
 
     case LJ_FREEZE:
-        if (host || s_joiner || from != connecthead || len < 3)
+    {
+        uint8_t const number = NNB_Get8(&r);
+        if (host || s_joiner || from != connecthead || !r.ok)
             break;
         s_frozen = 1;
-        {
-            uint8_t ack[3] = { PACKET_TYPE_LATEJOIN, LJ_FREEZE_ACK, pkt[2] };
-            netsendpacket(connecthead, ack, sizeof(ack));
-        }
+        uint8_t ack[3];
+        nnb_writer_t w = LjBegin(ack, sizeof(ack), LJ_FREEZE_ACK);
+        NNB_Put8(&w, number);
+        netsendpacket(connecthead, ack, w.len);
         break;
+    }
 
     case LJ_FREEZE_ACK:
-        if (host && len >= 3 && (unsigned)from < MAX_SW_PLAYERS_REG)
-            NNB_FreezeAck(&s_freeze, from, pkt[2]);
+    {
+        uint8_t const number = NNB_Get8(&r);
+        if (host && r.ok && (unsigned)from < MAX_SW_PLAYERS_REG)
+            NNB_FreezeAck(&s_freeze, from, number);
         break;
+    }
 
     case LJ_CHUNK:
     {
         if (host || !s_joiner || from != connecthead)
             break;
-        NNB_ChunkIn(&s_jIn, pkt + 2, len - 2, LJ_CHUNK_SIZE, 65535);
+        int n;
+        const uint8_t *const piece = NNB_GetRest(&r, &n);
+        NNB_ChunkIn(&s_jIn, piece, n, LJ_CHUNK_SIZE, 65535);
         s_jStatus = "Receiving the match";
         break;
     }
 
     case LJ_GO:
     {
-        if (host || from != connecthead || len < LJ_GO_SIZE)
+        LjGo go = {};
+        go.slot = NNB_Get8(&r);
+        go.tick = NNB_Get32(&r);
+        go.mask = NNB_Get16(&r);
+        go.color = NNB_Get8(&r);
+        go.autoRun = NNB_Get8(&r);
+        NNB_GetText(&r, go.name, sizeof(go.name));
+        if (host || from != connecthead || !r.ok)
             break;
-        int j = 2;
-        s_go.slot = pkt[j++];
-        s_go.tick = NNB_get32(&pkt[j]); j += 4;
-        s_go.mask = NNB_get16(&pkt[j]); j += 2;
-        s_go.format = NNB_get32(&pkt[j]); j += 4;
-        s_go.color = pkt[j++];
-        s_go.autoRun = pkt[j++];
-        memcpy(s_go.name, &pkt[j], 32); j += 32;
-        s_go.name[31] = 0;
-        s_go.rawSize = NNB_get32(&pkt[j]); j += 4;
-        s_go.packedSize = NNB_get32(&pkt[j]); j += 4;
-        s_go.crc = NNB_get32(&pkt[j]); j += 4;
+        s_go = go;
         s_goPending = 1;
         return 1;   // what follows belongs to the match after the stop
     }
 
     case LJ_REFUSE:
-        if (host || !s_joiner || from != connecthead || len < 3)
+    {
+        uint8_t const reason = NNB_Get8(&r);
+        if (host || !s_joiner || from != connecthead || !r.ok)
             break;
-        s_jRefused = pkt[2];
+        s_jRefused = reason;
         return 1;
+    }
     }
 
     return 0;
@@ -1200,19 +1263,18 @@ int SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len)
 
 static void JoinerSay(int stage)
 {
-    uint8_t pkt[6 + 32] = {};
-    pkt[0] = PACKET_TYPE_LATEJOIN;
-    pkt[1] = LJ_HELLO;
-    pkt[2] = (uint8_t)stage;
-    pkt[3] = (uint8_t)s_jLevelCount;
-    pkt[4] = (uint8_t)gs.NetColor;
-    pkt[5] = (uint8_t)(gs.AutoRun != 0);
+    uint8_t pkt[6 + 32];
+    nnb_writer_t w = LjBegin(pkt, sizeof(pkt), LJ_HELLO);
+    NNB_Put8(&w, stage);
+    NNB_Put8(&w, s_jLevelCount);
+    NNB_Put8(&w, gs.NetColor);
+    NNB_Put8(&w, gs.AutoRun != 0);
     // (as InitNetPlayerOptions() names a player at a normal start)
     if (!CommPlayerName[0])
         sprintf(CommPlayerName, "PLAYER %d", myconnectindex + 1);
     Bstrupr(CommPlayerName);
-    Bstrncpyz((char *)&pkt[6], CommPlayerName, 32);
-    netsendpacket(connecthead, pkt, sizeof(pkt));
+    NNB_PutText(&w, CommPlayerName, 32);
+    netsendpacket(connecthead, pkt, w.len);
 }
 
 static void JoinerDraw(void)
@@ -1245,24 +1307,27 @@ static int JoinerEnter(void)
 
     if (s_go.slot != myconnectindex)
         return JoinerFail("the host let somebody else in");
-    if (s_go.format != SW_NetSnapshotFormat())
-        return JoinerFail("the host runs another build or other game data");
-    if (!NNB_ChunkInComplete(&s_jIn) || s_go.packedSize != (uint32_t)NNB_ChunkInSize(&s_jIn)
-        || NNB_FileCrc((const char *)s_jIn.data, (int)s_go.packedSize) != s_go.crc)
+    if (!NNB_ChunkInComplete(&s_jIn))
         return JoinerFail("the match arrived incomplete");
 
-    uint8_t *const raw = (uint8_t *)Xmalloc(s_go.rawSize + 1);
-    int const got = LZ4_decompress_safe((const char *)s_jIn.data, (char *)raw, (int)s_go.packedSize, (int)s_go.rawSize);
+    // The container (glue/nnbstate.h) checks the host's build and game data,
+    // the size and the CRC, and unpacks; its error says what was wrong.
+    nnb_state_t state;
+    bool const opened = NNB_StateOpen(&state, s_jIn.data, NNB_ChunkInSize(&s_jIn), NNB_GAME_SW, SW_NetSnapshotFormat());
     NNB_ChunkInFree(&s_jIn);
-    if (got != (int)s_go.rawSize)
+    if (!opened)
+        return JoinerFail(state.error);
+    int32_t saveSize = 0;
+    const uint8_t *const save = NNB_StateFind(&state, "SAVE", &saveSize);
+    if (!save || state.tick != s_go.tick)
     {
-        Xfree(raw);
-        return JoinerFail("the match could not be unpacked");
+        NNB_StateFree(&state);
+        return JoinerFail(save ? "the match is of another tick than the host's stop" : "the match is missing a part");
     }
 
     // The level is loaded; what is read now takes the place of all of it.
-    int const failed = SW_LoadNetSnapshot(raw, s_go.rawSize);
-    Xfree(raw);
+    int const failed = SW_LoadNetSnapshot(save, (size_t)saveSize);
+    NNB_StateFree(&state);
     if (failed)
         return JoinerFail("the match could not be read");
 

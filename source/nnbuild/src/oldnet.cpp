@@ -6,6 +6,8 @@
 #include "oldnet.h"
 #include "net_predict.h"
 #include "nnblatejoin.h"   // NNBuild: taking players into a running match, the waits (every game)
+#include "nnbstate.h"      // NNBuild: the state a joiner receives, one container for every game
+#include "nnbpacket.h"     // NNBuild: the bytes of a message, one writer and reader for every game
 #include "masterserver.h"
 #include "netcontent.h"
 #include "serverlevel.h"
@@ -175,9 +177,12 @@ static int32_t g_lateJoinRestoreFrag = 0, g_lateJoinRestoreFraggedself = 0, g_la
 static bool g_slotAwaitingRestore[MAXPLAYERS];
 static uint16_t lateJoinGoMask;
 static uint16_t inputEpoch, lateJoinInputEpoch;
-// Pointer size of the host build, from the GO packet. The snapshot is a
-// savegame, and saves are not portable between 32-bit and 64-bit builds.
-static uint8_t lateJoinHostPointerSize;
+// What the state a joiner receives holds (the container's format,
+// glue/nnbstate.h): the pointer size of the build, because the snapshot is a
+// savegame and saves are not portable between 32-bit and 64-bit builds, and
+// the savegame version, which differs with the game data. A joiner whose
+// format differs is told so before it reads anything.
+#define LATEJOIN_STATE_FORMAT ((uint32_t)sizeof(intptr_t) | ((uint32_t)BYTEVERSION << 8))
 enum
 {
     LATEJOIN_RNG_RANDOMSEED,
@@ -189,7 +194,21 @@ enum
     LATEJOIN_RNG_WRANDOMSEED,
     LATEJOIN_RNG_COUNT
 };
+// The RNG state at the frozen tick. The joiner takes it from the state's RNG
+// section; the players already in the match, who get no state, from the GO.
 static int32_t lateJoinGoRNG[LATEJOIN_RNG_COUNT];
+
+// The host's RNG state, in LATEJOIN_RNG_* order.
+static void Net_TakeLateJoinRNG(int32_t *rng)
+{
+    rng[LATEJOIN_RNG_RANDOMSEED]    = (int32_t)randomseed;
+    rng[LATEJOIN_RNG_GLOBAL_RANDOM] = (int32_t)g_globalRandom;
+    rng[LATEJOIN_RNG_AUX_GLOBAL]    = g_random.global;
+    rng[LATEJOIN_RNG_ANIMWALL]      = g_random.animwall;
+    rng[LATEJOIN_RNG_PLAYER]        = g_random.player;
+    rng[LATEJOIN_RNG_PLAYERWEAPON]  = g_random.playerweapon;
+    rng[LATEJOIN_RNG_WRANDOMSEED]   = (int32_t)wrandomseed;
+}
 static void Net_IntegrateLateJoin(int32_t slot);
 extern void Net_DebugStateDump(const char *tag);
 static void Net_CompleteLateJoin(int32_t slot);
@@ -229,34 +248,52 @@ static void Net_ApplyLateJoinRNG(void)
 static int g_chatPlayer = -1;
 static char recbuf[180];
 
+// A text that ends with a 0 (a name, an identity): the text, then the 0.
+static void Net_PutCText(nnb_writer_t *w, const char *text, int maxLen)
+{
+    int n = 0;
+    while (n < maxLen && text[n])
+        n++;
+    NNB_PutBytes(w, text, n);
+    NNB_Put8(w, 0);
+}
+
+// Reads such a text up to its 0 (or the end of the message), keeping the
+// first <n> - 1 characters in <out>.
+static void Net_GetCText(nnb_reader_t *r, char *out, int n)
+{
+    int k = 0;
+    while (NNB_ReadLeft(r) > 0)
+    {
+        uint8_t const c = NNB_Get8(r);
+        if (!c)
+            break;
+        if (k < n - 1)
+            out[k++] = (char)c;
+    }
+    out[k] = 0;
+}
+
+// The player a passed-on message is about ([1]). The host corrects it to the
+// player that sent it before passing it on.
+static int32_t Net_PacketPlayer(nnb_reader_t *r, int other, int len, const char *what)
+{
+    int32_t playerNum = NNB_Get8(r);
+    if (myconnectindex == connecthead && playerNum != other)
+    {
+        OSD_Printf("%s: Player index doesn't match client index!\n", what);
+        playerNum = other;
+        nnb_writer_t fix = NNB_WriterAt(packbuf, len, 1); // Sanitize before re-transmit.
+        NNB_Put8(&fix, playerNum);
+    }
+    return playerNum;
+}
+
 extern char *rtsptr; // game.c
 
 int pingTime;
 
-static void Net_AddPingTimeToPacket(int* j)
-{
-    B_BUF32(&packbuf[(*j)], pingTime);
-    (*j) += sizeof(int32_t);
-}
-
-static void Net_GetPingTimeFromPacket(int* j)
-{
-    pingTime = (int32_t)B_UNBUF32(&packbuf[(*j)]);
-    (*j) += sizeof(int32_t);
-}
-
-static void Net_AddPlayerPingToPacket(int* j, int playerNum)
-{
-    B_BUF32(&packbuf[(*j)], g_player[playerNum].ping);
-    (*j) += sizeof(int32_t);
-}
-
-static void Net_GetPlayerPingFromPacket(int* j, int playerNum)
-{
-    g_player[playerNum].ping = (uint32_t)B_UNBUF32(&packbuf[(*j)]);
-    (*j) += sizeof(int32_t);
-}
-
+// PING: the host's send time, then (host to players) each player's ping.
 static void Net_SendPing(void)
 {
     if (myconnectindex != connecthead)
@@ -267,22 +304,22 @@ static void Net_SendPing(void)
     uint32_t tics = timerGetTicks();
     if (tics - lastPingTime >= 1000)
     {
-        packbuf[0] = PACKET_TYPE_PING;
-        int j = 1;
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_PING);
 
         lastPingTime = pingTime = tics;
-        Net_AddPingTimeToPacket(&j);
+        NNB_Put32(&w, pingTime);
 
         int i;
         TRAVERSE_CONNECT(i)
         {
-            Net_AddPlayerPingToPacket(&j, i);
+            NNB_Put32(&w, g_player[i].ping);
         }
 
         TRAVERSE_CONNECT(i)
         {
             if (i != myconnectindex)
-                mmulti_sendpacket(i, (unsigned char*)packbuf, j);
+                mmulti_sendpacket(i, (unsigned char*)packbuf, w.len);
         }
     }
 }
@@ -306,54 +343,44 @@ void Net_GetPackets(void)
     Net_ParsePackets();
 }
 
-void Net_AddPlayerInputToPacket(int* j, int playerNum, input_t* osyn, input_t* nsyn)
+// One player's input as a change from the last: [input flags 1][ext flags 1],
+// then each field that changed, in flag order. Input flags: 1 fvel (2 bytes),
+// 2 svel (2), 4 q16avel (4), 8 q16horz (4), 16/32/64/128 a byte of bits (low
+// first); ext flags: 1/2/4/8 a byte of extbits (low first).
+static void Net_AddPlayerInputToPacket(nnb_writer_t *w, int playerNum, input_t* osyn, input_t* nsyn)
 {
-    int inputFlagsPos = (*j)++;
-    int extFlagsPos = (*j)++;
+    input_t const &o = osyn[playerNum], &n = nsyn[playerNum];
+    uint32_t const bitsChanged = (uint32_t)(n.bits ^ o.bits), extChanged = (uint32_t)(n.extbits ^ o.extbits);
 
-    packbuf[inputFlagsPos] = 0;
-    packbuf[extFlagsPos] = 0;
-
-    if (nsyn[playerNum].fvel != osyn[playerNum].fvel)
+    uint8_t inputFlags = 0, extFlags = 0;
+    if (n.fvel != o.fvel)       inputFlags |= 1;
+    if (n.svel != o.svel)       inputFlags |= 2;
+    if (n.q16avel != o.q16avel) inputFlags |= 4;
+    if (n.q16horz != o.q16horz) inputFlags |= 8;
+    for (int b = 0; b < 4; b++)
     {
-        B_BUF16(&packbuf[(*j)], nsyn[playerNum].fvel);
-        (*j) += sizeof(int16_t);
-        packbuf[inputFlagsPos] |= 1;
-    }
-    if (nsyn[playerNum].svel != osyn[playerNum].svel)
-    {
-        B_BUF16(&packbuf[(*j)], nsyn[playerNum].svel);
-        (*j) += sizeof(int16_t);
-        packbuf[inputFlagsPos] |= 2;
-    }
-    if (nsyn[playerNum].q16avel != osyn[playerNum].q16avel)
-    {
-        B_BUF32(&packbuf[(*j)], nsyn[playerNum].q16avel);
-        (*j) += sizeof(fix16_t);
-        packbuf[inputFlagsPos] |= 4;
-    }
-    if (nsyn[playerNum].q16horz != osyn[playerNum].q16horz)
-    {
-        B_BUF32(&packbuf[(*j)], nsyn[playerNum].q16horz);
-        (*j) += sizeof(fix16_t);
-        packbuf[inputFlagsPos] |= 8;
+        if (bitsChanged & (0xffu << (b * 8))) inputFlags |= 16 << b;
+        if (extChanged & (0xffu << (b * 8)))  extFlags |= 1 << b;
     }
 
-    if ((nsyn[playerNum].bits ^ osyn[playerNum].bits) & 0x000000ff) packbuf[(*j)++] = (nsyn[playerNum].bits & 255), packbuf[inputFlagsPos] |= 16;
-    if ((nsyn[playerNum].bits ^ osyn[playerNum].bits) & 0x0000ff00) packbuf[(*j)++] = ((nsyn[playerNum].bits >> 8) & 255), packbuf[inputFlagsPos] |= 32;
-    if ((nsyn[playerNum].bits ^ osyn[playerNum].bits) & 0x00ff0000) packbuf[(*j)++] = ((nsyn[playerNum].bits >> 16) & 255), packbuf[inputFlagsPos] |= 64;
-    if ((nsyn[playerNum].bits ^ osyn[playerNum].bits) & 0xff000000) packbuf[(*j)++] = ((nsyn[playerNum].bits >> 24) & 255), packbuf[inputFlagsPos] |= 128;
-
-    if ((nsyn[playerNum].extbits ^ osyn[playerNum].extbits) & 0x000000ff) packbuf[(*j)++] = (nsyn[playerNum].extbits & 255), packbuf[extFlagsPos] |= 1;
-    if ((nsyn[playerNum].extbits ^ osyn[playerNum].extbits) & 0x0000ff00) packbuf[(*j)++] = ((nsyn[playerNum].extbits >> 8) & 255), packbuf[extFlagsPos] |= 2;
-    if ((nsyn[playerNum].extbits ^ osyn[playerNum].extbits) & 0x00ff0000) packbuf[(*j)++] = ((nsyn[playerNum].extbits >> 16) & 255), packbuf[extFlagsPos] |= 4;
-    if ((nsyn[playerNum].extbits ^ osyn[playerNum].extbits) & 0xff000000) packbuf[(*j)++] = ((nsyn[playerNum].extbits >> 24) & 255), packbuf[extFlagsPos] |= 8;
+    NNB_Put8(w, inputFlags);
+    NNB_Put8(w, extFlags);
+    if (inputFlags & 1) NNB_Put16(w, (uint16_t)n.fvel);
+    if (inputFlags & 2) NNB_Put16(w, (uint16_t)n.svel);
+    if (inputFlags & 4) NNB_Put32(w, (uint32_t)n.q16avel);
+    if (inputFlags & 8) NNB_Put32(w, (uint32_t)n.q16horz);
+    for (int b = 0; b < 4; b++)
+        if (inputFlags & (16 << b))
+            NNB_Put8(w, ((uint32_t)n.bits >> (b * 8)) & 255);
+    for (int b = 0; b < 4; b++)
+        if (extFlags & (1 << b))
+            NNB_Put8(w, ((uint32_t)n.extbits >> (b * 8)) & 255);
 }
 
-void Net_GetPlayerInputFromPacket(int* j, int playerNum, input_t* osyn, input_t* nsyn)
+static void Net_GetPlayerInputFromPacket(nnb_reader_t *r, int playerNum, input_t* osyn, input_t* nsyn)
 {
-    char inputFlags = packbuf[(*j)++];
-    char extFlags = packbuf[(*j)++];
+    uint8_t const inputFlags = NNB_Get8(r);
+    uint8_t const extFlags = NNB_Get8(r);
 
     // Lockstep trusts our own local input and just skips the master's echo of
     // it (they're identical - the master never substitutes). In async the
@@ -361,56 +388,34 @@ void Net_GetPlayerInputFromPacket(int* j, int playerNum, input_t* osyn, input_t*
     // version like any other player, or we desync. So only skip when NOT async.
     if (playerNum == myconnectindex && !g_netAsyncMode)
     {
-        if (inputFlags & 1) (*j) += sizeof(int16_t);
-        if (inputFlags & 2) (*j) += sizeof(int16_t);
-        if (inputFlags & 4) (*j) += sizeof(fix16_t);
-        if (inputFlags & 8) (*j) += sizeof(fix16_t);
-
-        if (inputFlags & 16) (*j)++;
-        if (inputFlags & 32) (*j)++;
-        if (inputFlags & 64) (*j)++;
-        if (inputFlags & 128) (*j)++;
-
-        if (extFlags & 1) (*j)++;
-        if (extFlags & 2) (*j)++;
-        if (extFlags & 4) (*j)++;
-        if (extFlags & 8) (*j)++;
-
+        int skip = 0;
+        if (inputFlags & 1) skip += sizeof(int16_t);
+        if (inputFlags & 2) skip += sizeof(int16_t);
+        if (inputFlags & 4) skip += sizeof(fix16_t);
+        if (inputFlags & 8) skip += sizeof(fix16_t);
+        for (int b = 0; b < 4; b++)
+        {
+            if (inputFlags & (16 << b)) skip++;
+            if (extFlags & (1 << b)) skip++;
+        }
+        NNB_GetBytes(r, NULL, skip);
         return;
     }
 
     nsyn[playerNum] = osyn[playerNum];
+    input_t &n = nsyn[playerNum];
 
-    if (inputFlags & 1)
-    {
-        nsyn[playerNum].fvel = (short)B_UNBUF16(&packbuf[(*j)]);
-        (*j) += sizeof(int16_t);
-    }
-    if (inputFlags & 2)
-    {
-        nsyn[playerNum].svel = (short)B_UNBUF16(&packbuf[(*j)]);
-        (*j) += sizeof(int16_t);
-    }
-    if (inputFlags & 4)
-    {
-        nsyn[playerNum].q16avel = (fix16_t)B_UNBUF32(&packbuf[(*j)]);
-        (*j) += sizeof(fix16_t);
-    }
-    if (inputFlags & 8)
-    {
-        nsyn[playerNum].q16horz = (fix16_t)B_UNBUF32(&packbuf[(*j)]);
-        (*j) += sizeof(fix16_t);
-    }
+    if (inputFlags & 1) n.fvel = (int16_t)NNB_Get16(r);
+    if (inputFlags & 2) n.svel = (int16_t)NNB_Get16(r);
+    if (inputFlags & 4) n.q16avel = (fix16_t)NNB_Get32(r);
+    if (inputFlags & 8) n.q16horz = (fix16_t)NNB_Get32(r);
 
-    if (inputFlags & 16)   nsyn[playerNum].bits = ((nsyn[playerNum].bits & 0xffffff00) | ((int)packbuf[(*j)++]));
-    if (inputFlags & 32)   nsyn[playerNum].bits = ((nsyn[playerNum].bits & 0xffff00ff) | ((int)packbuf[(*j)++]) << 8);
-    if (inputFlags & 64)   nsyn[playerNum].bits = ((nsyn[playerNum].bits & 0xff00ffff) | ((int)packbuf[(*j)++]) << 16);
-    if (inputFlags & 128)  nsyn[playerNum].bits = ((nsyn[playerNum].bits & 0x00ffffff) | ((int)packbuf[(*j)++]) << 24);
-
-    if (extFlags & 1)      nsyn[playerNum].extbits = ((nsyn[playerNum].extbits & 0xffffff00) | ((int)packbuf[(*j)++]));
-    if (extFlags & 2)      nsyn[playerNum].extbits = ((nsyn[playerNum].extbits & 0xffff00ff) | ((int)packbuf[(*j)++]) << 8);
-    if (extFlags & 4)      nsyn[playerNum].extbits = ((nsyn[playerNum].extbits & 0xff00ffff) | ((int)packbuf[(*j)++]) << 16);
-    if (extFlags & 8)      nsyn[playerNum].extbits = ((nsyn[playerNum].extbits & 0x00ffffff) | ((int)packbuf[(*j)++]) << 24);
+    for (int b = 0; b < 4; b++)
+        if (inputFlags & (16 << b))
+            n.bits = (n.bits & ~(0xffu << (b * 8))) | ((uint32_t)NNB_Get8(r) << (b * 8));
+    for (int b = 0; b < 4; b++)
+        if (extFlags & (1 << b))
+            n.extbits = (n.extbits & ~(0xffu << (b * 8))) | ((uint32_t)NNB_Get8(r) << (b * 8));
 
     g_player[playerNum].movefifoend++;
 
@@ -435,13 +440,14 @@ static int32_t Net_CountVoters(uint16_t stalledMask)
 
 static void Net_BroadcastLagState(void)
 {
-    packbuf[0] = PACKET_TYPE_LAG_NOTIFY;
-    B_BUF16(&packbuf[1], lagStalledMask);
-    B_BUF16(&packbuf[3], (uint16_t)g_netLagSecsLeft);
-    B_BUF16(&packbuf[5], lagDropVoteMask);
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_LAG_NOTIFY);
+    NNB_Put16(&w, lagStalledMask);
+    NNB_Put16(&w, (uint16_t)g_netLagSecsLeft);
+    NNB_Put16(&w, lagDropVoteMask);
     for (int32_t i = 0; i < numplayers; i++)
         if (i != myconnectindex && g_player[i].connected)
-            mmulti_sendpacket(i, (unsigned char *)packbuf, 7);
+            mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
 
     g_netLagActive = 1;
     g_netLagMask = lagStalledMask;
@@ -491,10 +497,11 @@ void Net_LagUpdate(void)
             lagDropVoteMask = 0;
             g_netLagActive = 0;
             g_netLagMask = 0;
-            packbuf[0] = PACKET_TYPE_LAG_CLEAR;
+            nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+            NNB_Put8(&w, PACKET_TYPE_LAG_CLEAR);
             for (int32_t i = 0; i < numplayers; i++)
                 if (i != myconnectindex && g_player[i].connected)
-                    mmulti_sendpacket(i, (unsigned char *)packbuf, 1);
+                    mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
         }
         return;
     }
@@ -686,14 +693,15 @@ void Net_MasterCheckRestore(void)
         Net_ApplyRestoreScore(slot);         // apply locally
 
         // Tell everyone so their scoreboards agree.
-        packbuf[0] = PACKET_TYPE_RESTORE_SCORE;
-        packbuf[1] = (char)slot;
-        B_BUF32(&packbuf[2],  g_lateJoinRestoreFrag);
-        B_BUF32(&packbuf[6],  g_lateJoinRestoreFraggedself);
-        B_BUF32(&packbuf[10], g_lateJoinRestoreDeaths);
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_RESTORE_SCORE);
+        NNB_Put8(&w, slot);
+        NNB_Put32(&w, g_lateJoinRestoreFrag);
+        NNB_Put32(&w, g_lateJoinRestoreFraggedself);
+        NNB_Put32(&w, g_lateJoinRestoreDeaths);
         for (int32_t i = 0; i < numplayers; i++)
             if (i != myconnectindex && g_player[i].connected)
-                mmulti_sendpacket(i, (unsigned char *)packbuf, 14);
+                mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
     }
 }
 
@@ -740,18 +748,19 @@ void Net_MasterCheckDrop(void)
     // roster change lands identically without needing a ready barrier.
     int32_t const dropTick = movefifosendplc;
 
-    packbuf[0] = PACKET_TYPE_DROP_PLAYER;
-    packbuf[1] = (char)slot;
-    B_BUF16(&packbuf[2], Net_ConnectedMask() & ~(1 << slot));
-    B_BUF32(&packbuf[4], dropTick);
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_DROP_PLAYER);
+    NNB_Put8(&w, slot);
+    NNB_Put16(&w, Net_ConnectedMask() & ~(1 << slot));
+    NNB_Put32(&w, dropTick);
     for (int32_t i = 0; i < numplayers; i++)
         if (i != myconnectindex && g_player[i].connected)
-            mmulti_sendpacket(i, (unsigned char *)packbuf, 8);
+            mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
 
     // Also inform the departing player so it can exit cleanly, then sever it
     // at the transport level.
     if (g_player[slot].connected && mmulti_slotconnected(slot))
-        mmulti_sendpacket(slot, (unsigned char *)packbuf, 8);
+        mmulti_sendpacket(slot, (unsigned char *)packbuf, w.len);
 
     Net_ApplyRemoval(slot, g_pendingKickReason);
     mmulti_dropslot(slot);
@@ -901,10 +910,11 @@ static void Net_DropLaggard(int32_t slot)
     g_netLagActive = 0;
     g_netLagMask = 0;
 
-    packbuf[0] = PACKET_TYPE_LAG_CLEAR;
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_LAG_CLEAR);
     for (int32_t i = 0; i < numplayers; i++)
         if (i != myconnectindex && g_player[i].connected)
-            mmulti_sendpacket(i, (unsigned char *)packbuf, 1);
+            mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
 }
 
 // A non-laggard presses the vote key: tell the master (or, on the master,
@@ -920,9 +930,10 @@ void Net_LagVote(void)
     }
     else
     {
-        packbuf[0] = PACKET_TYPE_LAG_VOTE;
-        packbuf[1] = (char)myconnectindex;
-        mmulti_sendpacket(connecthead, (unsigned char *)packbuf, 2);
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_LAG_VOTE);
+        NNB_Put8(&w, myconnectindex);
+        mmulti_sendpacket(connecthead, (unsigned char *)packbuf, w.len);
     }
 
     g_netLagVoteMask |= (1 << myconnectindex);
@@ -1434,12 +1445,12 @@ void Net_HandleInput(void)
             g_asyncOutCur = netInput;
             g_asyncSentCount++;
 
-            B_BUF16(packbuf + 1, inputEpoch);
-            int aj = 3;
-            packbuf[0] = PACKET_TYPE_SLAVE_TO_MASTER;
-            Net_AddPlayerInputToPacket(&aj, 0, &g_asyncOutPrev, &g_asyncOutCur);
-            Net_AddSyncInfoToPacket(&aj);
-            mmulti_sendpacket(connecthead, (unsigned char*)packbuf, aj);
+            nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+            NNB_Put8(&w, PACKET_TYPE_SLAVE_TO_MASTER);
+            NNB_Put16(&w, inputEpoch);
+            Net_AddPlayerInputToPacket(&w, 0, &g_asyncOutPrev, &g_asyncOutCur);
+            Net_AddSyncInfoToPacket(&w);
+            mmulti_sendpacket(connecthead, (unsigned char*)packbuf, w.len);
         }
         return;
     }
@@ -1488,17 +1499,17 @@ void Net_HandleInput(void)
             NNB_LagClearMins(&g_lag);
         }
 
-        packbuf[0] = PACKET_TYPE_SLAVE_TO_MASTER;
-        B_BUF16(packbuf + 1, inputEpoch);
-        j = 3;
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_SLAVE_TO_MASTER);
+        NNB_Put16(&w, inputEpoch);
 
         osyn = (input_t *)&inputfifo[(g_player[myconnectindex].movefifoend-2)&(MOVEFIFOSIZ-1)][myconnectindex];
         nsyn = (input_t *)&inputfifo[(g_player[myconnectindex].movefifoend-1)&(MOVEFIFOSIZ-1)][myconnectindex];
 
-        Net_AddPlayerInputToPacket(&j, 0, osyn, nsyn);
-        Net_AddSyncInfoToPacket(&j);
+        Net_AddPlayerInputToPacket(&w, 0, osyn, nsyn);
+        Net_AddSyncInfoToPacket(&w);
 
-        mmulti_sendpacket(connecthead, (unsigned char*)packbuf,j);
+        mmulti_sendpacket(connecthead, (unsigned char*)packbuf, w.len);
         return;
     }
 
@@ -1540,29 +1551,31 @@ void Net_HandleInput(void)
         nsyn = (input_t *)&inputfifo[(movefifosendplc)&(MOVEFIFOSIZ-1)];
 
         //MASTER -> SLAVE packet
-        packbuf[0] = PACKET_TYPE_MASTER_TO_SLAVE;
+        // [type][epoch 2][player count 1], then per player [index 1][lag 1][input].
+        uint8_t playerCount = 0;
+        TRAVERSE_CONNECT(i)
+            playerCount++;
 
-        B_BUF16(packbuf + 1, inputEpoch);
-        j = 4;
-        char playerCount = 0;
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_MASTER_TO_SLAVE);
+        NNB_Put16(&w, inputEpoch);
+        NNB_Put8(&w, playerCount);
         TRAVERSE_CONNECT(i)
         {
-            packbuf[j++] = i; // Player Index
+            NNB_Put8(&w, i); // Player Index
 
             //Fix timers and buffer/jitter value 
-            packbuf[j++] = NNB_LagReport(&g_lag, i);
+            NNB_Put8(&w, (uint8_t)NNB_LagReport(&g_lag, i));
             if (NNB_LagUpdateDue(movefifosendplc, TIMERUPDATESIZ))
                 g_lag.minlag[i] = NNB_LAG_NONE;
 
-            Net_AddPlayerInputToPacket(&j, i, osyn, nsyn);
-            playerCount++;
+            Net_AddPlayerInputToPacket(&w, i, osyn, nsyn);
         }
-        packbuf[3] = playerCount;
 
-        Net_AddSyncInfoToPacket(&j); // Must always be at the end of the packet.
+        Net_AddSyncInfoToPacket(&w); // Must always be at the end of the packet.
 
         TRAVERSE_CONNECT(i)
-            mmulti_sendpacket(i, (unsigned char*)packbuf, j);
+            mmulti_sendpacket(i, (unsigned char*)packbuf, w.len);
 
         movefifosendplc++;
 
@@ -1690,21 +1703,21 @@ static int32_t Net_ScheduleHostEvent(int32_t kind, int32_t a, int32_t b, int32_t
 
     Net_QueueHostEvent(ev);
 
-    int32_t p = 0;
-    packbuf[p++] = PACKET_TYPE_HOST_EVENT;
-    B_BUF32(&packbuf[p], ev.tick); p += 4;
-    packbuf[p++] = (char)ev.kind;
-    B_BUF32(&packbuf[p], ev.a); p += 4;
-    B_BUF32(&packbuf[p], ev.b); p += 4;
-    B_BUF32(&packbuf[p], ev.c); p += 4;
-    B_BUF32(&packbuf[p], ev.d); p += 4;
-    B_BUF32(&packbuf[p], ev.e); p += 4;
-    B_BUF32(&packbuf[p], ev.f); p += 4;
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_HOST_EVENT);
+    NNB_Put32(&w, ev.tick);
+    NNB_Put8(&w, ev.kind);
+    NNB_Put32(&w, ev.a);
+    NNB_Put32(&w, ev.b);
+    NNB_Put32(&w, ev.c);
+    NNB_Put32(&w, ev.d);
+    NNB_Put32(&w, ev.e);
+    NNB_Put32(&w, ev.f);
 
     int32_t i;
     TRAVERSE_CONNECT(i)
         if (i != myconnectindex)
-            mmulti_sendpacket(i, (unsigned char *)packbuf, p);
+            mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
     return 0;
 }
 
@@ -1738,15 +1751,19 @@ void Net_ServerMessage(int slot, const char *text)
     if (myconnectindex != connecthead || !text || !text[0])
         return;
 
-    char packet[MAXUSERQUOTELEN] = { PACKET_TYPE_SERVER_MESSAGE };
-    Bsnprintf(packet + 1, sizeof(packet) - 1, "^07Server: %s", text);
-    int const length = 1 + Bstrlen(packet + 1);
+    // [type][the line, no 0]
+    char line[MAXUSERQUOTELEN - 1];
+    Bsnprintf(line, sizeof(line), "^07Server: %s", text);
     if (slot < 0 || slot == myconnectindex)
-        G_AddUserQuote(packet + 1);
+        G_AddUserQuote(line);
 
+    uint8_t packet[MAXUSERQUOTELEN];
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, PACKET_TYPE_SERVER_MESSAGE);
+    NNB_PutBytes(&w, line, Bstrlen(line));
     for (int i = 0; i < numplayers; ++i)
         if (i != myconnectindex && g_player[i].connected && (slot < 0 || i == slot))
-            mmulti_sendpacket(i, (unsigned char *)packet, length);
+            mmulti_sendpacket(i, packet, w.len);
 }
 
 static void Net_QueuePrivateCommand(int slot, const char *text, size_t length)
@@ -1777,10 +1794,12 @@ void Net_SendServerCommand(const char *text)
         Net_QueuePrivateCommand(myconnectindex, text, Bstrlen(text));
     else
     {
-        unsigned char packet[121] = { PACKET_TYPE_SERVER_COMMAND };
-        size_t const length = min<size_t>(sizeof(packet) - 1, Bstrlen(text));
-        Bmemcpy(packet + 1, text, length);
-        mmulti_sendpacket(connecthead, packet, length + 1);
+        // [type][the command, no 0; at most 120 bytes]
+        uint8_t packet[121];
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, PACKET_TYPE_SERVER_COMMAND);
+        NNB_PutBytes(&w, text, (int)min<size_t>(sizeof(packet) - 1, Bstrlen(text)));
+        mmulti_sendpacket(connecthead, packet, w.len);
     }
 }
 
@@ -1788,10 +1807,13 @@ void Net_BroadcastRotationMode(void)
 {
     if (myconnectindex != connecthead || numplayers < 2)
         return;
-    unsigned char packet[] = { PACKET_TYPE_ROTATION_MODE, (unsigned char)g_mapRotationMode };
+    uint8_t packet[2];
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, PACKET_TYPE_ROTATION_MODE);
+    NNB_Put8(&w, g_mapRotationMode);
     for (int i = 1; i < numplayers; ++i)
         if (g_player[i].connected)
-            mmulti_sendpacket(i, packet, sizeof(packet));
+            mmulti_sendpacket(i, packet, w.len);
 }
 
 static void Net_ParsePackets_(void);
@@ -1868,24 +1890,27 @@ static void Net_ParsePackets_(void)
                 osyn = (input_t*)&inputfifo[(g_player[connecthead].movefifoend - 1) & (MOVEFIFOSIZ - 1)];
                 nsyn = (input_t*)&inputfifo[(g_player[connecthead].movefifoend) & (MOVEFIFOSIZ - 1)];
 
-                if (packbufleng < 4 || B_UNBUF16(packbuf + 1) != inputEpoch)
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint16_t const epoch = NNB_Get16(&r);
+                uint8_t const playerCount = NNB_Get8(&r);
+                if (!r.ok || epoch != inputEpoch)
                     break;
-                char playerCount = packbuf[3];
-                j = 4;
                 for(int32_t i = 0; i < playerCount; i++)
                 {
-                    int32_t playerNum = packbuf[j++];
+                    int32_t playerNum = NNB_Get8(&r);
 
                     //Fix timers and buffer/jitter value 
-                    int32_t minlag = (int32_t)((signed char)packbuf[j++]);
+                    int32_t minlag = (int8_t)NNB_Get8(&r);
+                    if (!r.ok || playerNum >= MAXPLAYERS)
+                        break;
 
                     if (((g_player[other].movefifoend & (TIMERUPDATESIZ - 1)) == 0) && (playerNum == myconnectindex))
                         g_lag.hostminlag = minlag;
 
-                    Net_GetPlayerInputFromPacket(&j, playerNum, osyn, nsyn);
+                    Net_GetPlayerInputFromPacket(&r, playerNum, osyn, nsyn);
                 }
 
-                Net_GetSyncInfoFromPacket(packbuf, packbufleng, &j, other);
+                Net_GetSyncInfoFromPacket(&r, other);
 
                 movefifosendplc++;
 
@@ -1893,47 +1918,59 @@ static void Net_ParsePackets_(void)
             }
             case PACKET_TYPE_SLAVE_TO_MASTER:  //[1] (receive slave sync buffer)
             {
-                if (myconnectindex != connecthead || packbufleng < 3 ||
-                    B_UNBUF16(packbuf + 1) != inputEpoch)
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint16_t const epoch = NNB_Get16(&r);
+                if (myconnectindex != connecthead || !r.ok || epoch != inputEpoch)
                     break;
-                j = 3;
 
                 osyn = (input_t *)&inputfifo[(g_player[other].movefifoend-1)&(MOVEFIFOSIZ-1)];
                 nsyn = (input_t *)&inputfifo[(g_player[other].movefifoend)&(MOVEFIFOSIZ-1)];
 
-                Net_GetPlayerInputFromPacket(&j, other, osyn, nsyn);
-                Net_GetSyncInfoFromPacket(packbuf, packbufleng, &j, other);
+                Net_GetPlayerInputFromPacket(&r, other, osyn, nsyn);
+                Net_GetSyncInfoFromPacket(&r, other);
                 break;
             }
 
             // ****** Misc packets ******
             case PACKET_TYPE_INIT_SETTINGS:
             {
-                if (myconnectindex == connecthead || packbufleng != 23)
+                if (myconnectindex == connecthead)
                     continue;
 
-                j = 1;
-                ud.m_level_number = ud.level_number     = packbuf[j++];
-                ud.m_volume_number = ud.volume_number   = packbuf[j++];
-                ud.m_player_skill = ud.player_skill     = packbuf[j++];
+                // Read whole before anything is applied: a short message
+                // changes nothing.
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint8_t const level = NNB_Get8(&r), volume = NNB_Get8(&r), skill = NNB_Get8(&r);
+                uint8_t const coop = NNB_Get8(&r), warp = NNB_Get8(&r), fraglimit = NNB_Get8(&r);
+                uint8_t const multimode = NNB_Get8(&r), playerai = NNB_Get8(&r);
+                uint32_t const dmflags = NNB_Get32(&r), nameSeed = NNB_Get32(&r);
+                uint16_t const mask = NNB_Get16(&r);
+                uint8_t const async = NNB_Get8(&r), dedicated = NNB_Get8(&r);
+                uint8_t const rotation = NNB_Get8(&r), lateJoin = NNB_Get8(&r);
+                if (!r.ok || NNB_ReadLeft(&r))
+                    continue;
+
+                ud.m_level_number = ud.level_number     = level;
+                ud.m_volume_number = ud.volume_number   = volume;
+                ud.m_player_skill = ud.player_skill     = skill;
 
                 // Non-menu variables handled by G_EnterLevel
-                ud.m_coop               = packbuf[j++];
-                ud.warp_on              = packbuf[j++];
-                ud.fraglimit            = packbuf[j++];
-                ud.multimode            = packbuf[j++];
-                ud.playerai             = packbuf[j++];
-                ud.m_dmflags            = (int32_t)B_UNBUF32(&packbuf[j]); j += sizeof(int32_t);
-                botNameSeed             = (int32_t)B_UNBUF32(&packbuf[j]); j += sizeof(int32_t);
+                ud.m_coop               = coop;
+                ud.warp_on              = warp;
+                ud.fraglimit            = fraglimit;
+                ud.multimode            = multimode;
+                ud.playerai             = playerai;
+                ud.m_dmflags            = (int32_t)dmflags;
+                botNameSeed             = (int32_t)nameSeed;
 
-                Net_ApplyConnectedMask(B_UNBUF16(&packbuf[j])); j += sizeof(uint16_t);
+                Net_ApplyConnectedMask(mask);
                 Net_RebuildConnectList();
-                g_netAsyncMode = packbuf[j++];
-                g_netServerDedicated = packbuf[j++];
+                g_netAsyncMode = async;
+                g_netServerDedicated = dedicated;
                 // Mirror the host's rotation state so our level-end handling
                 // matches the host's (see Net_EndOfLevel / Net_BuildInitialSettings).
-                g_mapRotationMode = packbuf[j++];
-                g_netLateJoin = packbuf[j++];
+                g_mapRotationMode = rotation;
+                g_netLateJoin = lateJoin;
 
                 if (M_DMFLAGS_TEST(DMFLAG_ALLOWVISIBILITYCHANGE))
                     LOG_F(INFO, "Visibility adjustment enabled for multiplayer.");
@@ -1944,7 +1981,8 @@ static void Net_ParsePackets_(void)
             }
             case PACKET_TYPE_LATEJOIN_ANNOUNCE:
             {
-                if (myconnectindex == connecthead || packbufleng != 1)
+                nnb_reader_t announce = NNB_ReaderAt(packbuf, packbufleng, 1);   // nothing follows the type
+                if (myconnectindex == connecthead || NNB_ReadLeft(&announce))
                     break;
                 if (!g_netLateJoiner)
                 {
@@ -1971,8 +2009,16 @@ static void Net_ParsePackets_(void)
             }
             case PACKET_TYPE_LATEJOIN_GO:
             {
-                if (myconnectindex == connecthead || packbufleng != 4 + LATEJOIN_RNG_COUNT * 4 + 3 ||
-                    static_cast<uint8_t>(packbuf[1]) >= numplayers)
+                // Slot, roster, the RNG state (for the players already in the
+                // match; the joiner has it in the state), input epoch.
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint8_t const goSlot = NNB_Get8(&r);
+                uint16_t const goMask = NNB_Get16(&r);
+                int32_t goRNG[LATEJOIN_RNG_COUNT];
+                for (i = 0; i < LATEJOIN_RNG_COUNT; i++)
+                    goRNG[i] = (int32_t)NNB_Get32(&r);
+                uint16_t const goEpoch = NNB_Get16(&r);
+                if (myconnectindex == connecthead || !r.ok || NNB_ReadLeft(&r) || goSlot >= numplayers)
                     break;
                 if (g_netLateJoiner == 1 && !NNB_ChunkInComplete(&snapshotIn))
                 {
@@ -1986,12 +2032,10 @@ static void Net_ParsePackets_(void)
                 // existing peers wait until they have simulated every tick
                 // the master broadcast (see Net_PeerCheckLateJoin), so that
                 // all machines fold the new player in on the identical tick.
-                lateJoinGoSlot = (uint8_t)packbuf[1];
-                lateJoinGoMask = B_UNBUF16(&packbuf[2]);
-                for (i = 0; i < LATEJOIN_RNG_COUNT; i++)
-                    lateJoinGoRNG[i] = (int32_t)B_UNBUF32(&packbuf[4 + i * 4]);
-                lateJoinInputEpoch = B_UNBUF16(packbuf + 4 + LATEJOIN_RNG_COUNT * 4);
-                lateJoinHostPointerSize = (uint8_t)packbuf[4 + LATEJOIN_RNG_COUNT * 4 + 2];
+                lateJoinGoSlot = goSlot;
+                lateJoinGoMask = goMask;
+                Bmemcpy(lateJoinGoRNG, goRNG, sizeof(lateJoinGoRNG));
+                lateJoinInputEpoch = goEpoch;
                 // Drain through the final broadcast tick even when the local
                 // jitter buffer would normally keep that tick queued.
                 if (lateJoinGoSlot != myconnectindex && (ud.gm & MODE_GAME))
@@ -2000,12 +2044,16 @@ static void Net_ParsePackets_(void)
             }
             case PACKET_TYPE_RESTORE_SCORE:
             {
-                int32_t const slot = (uint8_t)packbuf[1];
-                if ((unsigned)slot < MAXPLAYERS && g_player[slot].ps)
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                int32_t const slot = NNB_Get8(&r);
+                int32_t const frag = (int32_t)NNB_Get32(&r);
+                int32_t const fraggedself = (int32_t)NNB_Get32(&r);
+                int32_t const deaths = (int32_t)NNB_Get32(&r);
+                if (r.ok && (unsigned)slot < MAXPLAYERS && g_player[slot].ps)
                 {
-                    g_player[slot].ps->frag        = (int32_t)B_UNBUF32(&packbuf[2]);
-                    g_player[slot].ps->fraggedself = (int32_t)B_UNBUF32(&packbuf[6]);
-                    g_player[slot].ps->deaths      = (int32_t)B_UNBUF32(&packbuf[10]);
+                    g_player[slot].ps->frag        = frag;
+                    g_player[slot].ps->fraggedself = fraggedself;
+                    g_player[slot].ps->deaths      = deaths;
                 }
                 break;
             }
@@ -2037,25 +2085,32 @@ static void Net_ParsePackets_(void)
                 if (other == connecthead && myconnectindex != connecthead)
                 {
                     hostevent_t ev;
-                    int32_t q = 1;
-                    ev.tick = (int32_t)B_UNBUF32(&packbuf[q]); q += 4;
-                    ev.kind = (uint8_t)packbuf[q++];
-                    ev.a = (int32_t)B_UNBUF32(&packbuf[q]); q += 4;
-                    ev.b = (int32_t)B_UNBUF32(&packbuf[q]); q += 4;
-                    ev.c = (int32_t)B_UNBUF32(&packbuf[q]); q += 4;
-                    ev.d = (int32_t)B_UNBUF32(&packbuf[q]); q += 4;
-                    ev.e = (int32_t)B_UNBUF32(&packbuf[q]); q += 4;
-                    ev.f = (int32_t)B_UNBUF32(&packbuf[q]); q += 4;
-                    Net_QueueHostEvent(ev);
+                    nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                    ev.tick = (int32_t)NNB_Get32(&r);
+                    ev.kind = NNB_Get8(&r);
+                    ev.a = (int32_t)NNB_Get32(&r);
+                    ev.b = (int32_t)NNB_Get32(&r);
+                    ev.c = (int32_t)NNB_Get32(&r);
+                    ev.d = (int32_t)NNB_Get32(&r);
+                    ev.e = (int32_t)NNB_Get32(&r);
+                    ev.f = (int32_t)NNB_Get32(&r);
+                    if (r.ok)
+                        Net_QueueHostEvent(ev);
                 }
                 break;
             }
             case PACKET_TYPE_LAG_NOTIFY:
             {
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint16_t const mask = NNB_Get16(&r);
+                int16_t const secs = (int16_t)NNB_Get16(&r);
+                uint16_t const votes = NNB_Get16(&r);
+                if (!r.ok)
+                    break;
                 g_netLagActive = 1;
-                g_netLagMask = B_UNBUF16(&packbuf[1]);
-                g_netLagSecsLeft = (int16_t)B_UNBUF16(&packbuf[3]);
-                g_netLagVoteMask = B_UNBUF16(&packbuf[5]);
+                g_netLagMask = mask;
+                g_netLagSecsLeft = secs;
+                g_netLagVoteMask = votes;
                 break;
             }
             case PACKET_TYPE_LAG_CLEAR:
@@ -2068,13 +2123,20 @@ static void Net_ParsePackets_(void)
             case PACKET_TYPE_LAG_VOTE:
             {
                 // Master tallies a slave's drop vote.
-                if (myconnectindex == connecthead)
-                    lagDropVoteMask |= (1 << (uint8_t)packbuf[1]);
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint8_t const voter = NNB_Get8(&r);
+                if (myconnectindex == connecthead && r.ok && voter < MAXPLAYERS)
+                    lagDropVoteMask |= (1 << voter);
                 break;
             }
             case PACKET_TYPE_DROP_PLAYER:
             {
-                int32_t const slot = (uint8_t)packbuf[1];
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                int32_t const slot = NNB_Get8(&r);
+                uint16_t const dropMask = NNB_Get16(&r);
+                int32_t const dropTick = (int32_t)NNB_Get32(&r);
+                if (!r.ok)
+                    break;
 
                 if (slot == myconnectindex)
                 {
@@ -2086,14 +2148,14 @@ static void Net_ParsePackets_(void)
                 // Apply at the master-tagged tick (Net_PeerCheckDrop) so every
                 // machine removes the player on the identical tick.
                 g_pendingDropSlot = slot;
-                g_pendingDropMask = B_UNBUF16(&packbuf[2]);
-                g_pendingDropTick = (int32_t)B_UNBUF32(&packbuf[4]);
+                g_pendingDropMask = dropMask;
+                g_pendingDropTick = dropTick;
                 g_netLagActive = 0;
                 g_netLagMask = 0;
                 break;
             }
             case PACKET_TYPE_CONTENT_RECONNECT:
-                if (myconnectindex != connecthead && packbufleng == 1)
+                if (myconnectindex != connecthead && packbufleng == 1)   // nothing follows the type
                 {
                     contentReconnectTime = timerGetTicks();
                     contentReconnectPending = true;
@@ -2101,26 +2163,49 @@ static void Net_ParsePackets_(void)
                 }
                 break;
             case PACKET_TYPE_ROTATION_MODE:
-                if (myconnectindex != connecthead && packbufleng == 2 &&
-                    static_cast<unsigned char>(packbuf[1]) <= 2)
-                    g_mapRotationMode = packbuf[1];
+            {
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint8_t const mode = NNB_Get8(&r);
+                if (myconnectindex != connecthead && r.ok && !NNB_ReadLeft(&r) && mode <= 2)
+                    g_mapRotationMode = mode;
                 break;
+            }
             case PACKET_TYPE_SERVER_COMMAND:
-                if (myconnectindex == connecthead && packbufleng >= 2)
-                    Net_QueuePrivateCommand(other, packbuf + 1, packbufleng - 1);
+            {
+                // [type][the command, no 0]
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                int n;
+                const uint8_t *const command = NNB_GetRest(&r, &n);
+                if (myconnectindex == connecthead && r.ok && n >= 1)
+                    Net_QueuePrivateCommand(other, (const char *)command, n);
                 break;
+            }
             case PACKET_TYPE_SERVER_MESSAGE:
-                if (myconnectindex != connecthead && packbufleng > 1 && packbufleng < MAXUSERQUOTELEN)
+            {
+                // [type][the line, no 0]
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                int n;
+                const uint8_t *const text = NNB_GetRest(&r, &n);
+                if (myconnectindex != connecthead && r.ok && n >= 1 && n < MAXUSERQUOTELEN - 1)
                 {
-                    packbuf[packbufleng] = 0;
-                    G_AddUserQuote(packbuf + 1);
-                    NNBJS_FireChat("chatMessage", connecthead, packbuf + 1);
+                    char line[MAXUSERQUOTELEN];
+                    Bmemcpy(line, text, n);
+                    line[n] = 0;
+                    G_AddUserQuote(line);
+                    NNBJS_FireChat("chatMessage", connecthead, line);
                     S_PlaySound(EXITMENUSOUND);
                 }
                 break;
+            }
             case PACKET_TYPE_NEW_GAME:
             {
-                if (packbufleng != 15)
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint8_t const level = NNB_Get8(&r), volume = NNB_Get8(&r);
+                uint8_t const skill = NNB_Get8(&r), coop = NNB_Get8(&r);
+                uint32_t const dmflags = NNB_Get32(&r);
+                uint32_t flags = NNB_Get32(&r);
+                uint16_t const epoch = NNB_Get16(&r);
+                if (!r.ok || NNB_ReadLeft(&r))
                     break;
                 if (myconnectindex == connecthead)
                 {
@@ -2131,15 +2216,13 @@ static void Net_ParsePackets_(void)
                 if (vote.level != -1 || vote.episode != -1 || vote.starter != -1)
                     G_AddUserQuote("VOTE SUCCEEDED");
 
-                j = 1;
                 // Non-menu versions of these variables are handled by G_EnterLevel
-                ud.m_level_number   = packbuf[j++];
-                ud.m_volume_number  = packbuf[j++];
-                ud.m_player_skill   = packbuf[j++];
-                ud.m_coop           = packbuf[j++];
-                ud.m_dmflags        = (int32_t)B_UNBUF32(&packbuf[j]);  j += sizeof(int32_t);
-                uint32_t flags      = (uint32_t)B_UNBUF32(&packbuf[j]); j += sizeof(int32_t);
-                inputEpoch          = B_UNBUF16(packbuf + j);
+                ud.m_level_number   = level;
+                ud.m_volume_number  = volume;
+                ud.m_player_skill   = skill;
+                ud.m_coop           = coop;
+                ud.m_dmflags        = (int32_t)dmflags;
+                inputEpoch          = epoch;
                 G_NewGame(flags | NEWGAME_FROMSERVER);
                 break;
             }
@@ -2156,54 +2239,65 @@ static void Net_ParsePackets_(void)
             }
             case PACKET_TYPE_PING:
             {
-                j = 1;
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                int32_t const sent = (int32_t)NNB_Get32(&r);
+                if (!r.ok)
+                    break;
                 if (myconnectindex == connecthead) // We're the master, recieving from the client
                 {
-                    Net_GetPingTimeFromPacket(&j);
+                    pingTime = sent;
                     uint32_t tics = timerGetTicks();
                     g_player[other].ping = tics - pingTime;
                 }
                 else
                 {
-                    Net_GetPingTimeFromPacket(&j);
+                    pingTime = sent;
                     TRAVERSE_CONNECT(i)
                     {
-                        Net_GetPlayerPingFromPacket(&j, i);
+                        uint32_t const ping = NNB_Get32(&r);
+                        if (r.ok)
+                            g_player[i].ping = ping;
                     }
 
                     // Send ping time we got from master back to it, to calculate how long it took.
-                    j = 1;
-                    Net_AddPingTimeToPacket(&j);
-                    mmulti_sendpacket(connecthead, (unsigned char*)packbuf, j);
+                    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+                    NNB_Put8(&w, PACKET_TYPE_PING);
+                    NNB_Put32(&w, pingTime);
+                    mmulti_sendpacket(connecthead, (unsigned char*)packbuf, w.len);
                 }
                 break;
             }
             case PACKET_TYPE_MESSAGE:
             {
-                if (packbufleng <= 2 || packbufleng - 2 >= MAXUSERQUOTELEN)
+                // [type][to 1: a player, or 255 all][text]
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint8_t const to = NNB_Get8(&r);
+                int textLen;
+                const uint8_t *const text = NNB_GetRest(&r, &textLen);
+                if (!r.ok || textLen <= 0 || textLen >= MAXUSERQUOTELEN)
                     break;
                 //slaves in M/S mode only send to master
                 if (myconnectindex == connecthead)
                 {
-                    if (packbuf[1] == 255)
+                    if (to == 255)
                     {
                         //Master re-transmits message to all others
                         TRAVERSE_CONNECT(i)
                             if (i != other)
                                 mmulti_sendpacket(i, (unsigned char*)packbuf, packbufleng);
                     }
-                    else if (static_cast<uint8_t>(packbuf[1]) != myconnectindex)
+                    else if (to != myconnectindex)
                     {
                         //Master re-transmits message not intended for master
-                        const auto player = static_cast<uint8_t>(packbuf[1]);
-                        if (player < numplayers && g_player[player].connected)
-                            mmulti_sendpacket(player, (unsigned char*)packbuf, packbufleng);
+                        if (to < numplayers && g_player[to].connected)
+                            mmulti_sendpacket(to, (unsigned char*)packbuf, packbufleng);
                         break;
                     }
                 }
 
-                Bmemcpy(recbuf, packbuf + 2, packbufleng - 2);
-                recbuf[packbufleng - 2] = 0;
+                textLen = min<int>(textLen, sizeof(recbuf) - 1);
+                Bmemcpy(recbuf, text, textLen);
+                recbuf[textLen] = 0;
 
                 G_AddUserQuote(recbuf);
                 NNBJS_FireChat("chatMessage", myconnectindex == connecthead ? other : -1, recbuf);
@@ -2222,17 +2316,25 @@ static void Net_ParsePackets_(void)
                     continue;
                 }
 
-                ud.fraglimit = packbuf[1];
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint8_t const fraglimit = NNB_Get8(&r);
+                if (!r.ok)
+                    break;
+                ud.fraglimit = fraglimit;
                 Bsprintf(tempbuf, "FRAGLIMIT CHANGED TO %d", ud.fraglimit);
                 G_AddUserQuote(tempbuf);
                 break;
             }
             case PACKET_TYPE_EOL:
             {
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                uint8_t const level = NNB_Get8(&r), fromBonus = NNB_Get8(&r), secret = NNB_Get8(&r);
+                if (!r.ok)
+                    break;
                 ud.gm = MODE_EOL;
-                ud.level_number = packbuf[1];
-                ud.from_bonus = packbuf[2];
-                ud.secretlevel = packbuf[3];
+                ud.level_number = level;
+                ud.from_bonus = fromBonus;
+                ud.secretlevel = secret;
                 break;
             }
 
@@ -2243,14 +2345,19 @@ static void Net_ParsePackets_(void)
                 {
                     case PACKET_TYPE_VERSION:
                     {
-                        if (packbuf[2] != (char)atoi(VERSION))
+                        // [type][player 1][program version 1][savegame version 1]
+                        nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 2);
+                        uint8_t const version = NNB_Get8(&r), byteVersion = NNB_Get8(&r);
+                        if (!r.ok)
+                            continue;
+                        if (version != (uint8_t)atoi(VERSION))
                         {
-                            LOG_F(ERROR, "Player has version %d, expecting %d", packbuf[2], (char)atoi(VERSION));
+                            LOG_F(ERROR, "Player has version %d, expecting %d", version, (uint8_t)atoi(VERSION));
                             G_GameExit("You cannot play with different versions of " APPNAME "!");
                         }
-                        if (packbuf[3] != (char)BYTEVERSION)
+                        if (byteVersion != (uint8_t)BYTEVERSION)
                         {
-                            LOG_F(ERROR, "Player has version %d, expecting %d (%d, %d, %d)", packbuf[3], BYTEVERSION, BYTEVERSION_NETDUKE32, PLUTOPAK, VOLUMEONE);
+                            LOG_F(ERROR, "Player has version %d, expecting %d (%d, %d, %d)", byteVersion, BYTEVERSION, BYTEVERSION_NETDUKE32, PLUTOPAK, VOLUMEONE);
                             G_GameExit("You cannot play Duke with different versions!");
                         }
 
@@ -2258,19 +2365,19 @@ static void Net_ParsePackets_(void)
                     }
                     case PACKET_TYPE_PLAYER_OPTIONS:
                     {
-                        int32_t playerNum = packbuf[1];
-                        if ((myconnectindex == connecthead) && playerNum != other)
-                        {
-                            OSD_Printf("PACKET_TYPE_PLAYER_OPTIONS: Player index doesn't match client index!\n");
-                            playerNum = packbuf[1] = other; // Sanitize before re-transmit.
-                        }
+                        // [type][player 1][auto aim 1][weapon switch 1][colour 1][team 1][skin 1]
+                        nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                        int32_t const playerNum = Net_PacketPlayer(&r, other, packbufleng, "PACKET_TYPE_PLAYER_OPTIONS");
+                        uint8_t const autoAim = NNB_Get8(&r), weaponSwitch = NNB_Get8(&r), color = NNB_Get8(&r);
+                        uint8_t const team = NNB_Get8(&r), skin = NNB_Get8(&r);
+                        if (!r.ok || playerNum >= MAXPLAYERS || !g_player[playerNum].ps)
+                            continue;
 
-                        j = 2;
-                        g_player[playerNum].ps->auto_aim = packbuf[j++];
-                        g_player[playerNum].ps->weaponswitch = packbuf[j++];
-                        g_player[playerNum].ps->palookup = g_player[playerNum].pcolor = playerColor_getValidPal(packbuf[j++]);
-                        g_player[playerNum].pteam = packbuf[j++];
-                        g_player[playerNum].pskin = P_ValidateSkin(packbuf[j++]);
+                        g_player[playerNum].ps->auto_aim = autoAim;
+                        g_player[playerNum].ps->weaponswitch = weaponSwitch;
+                        g_player[playerNum].ps->palookup = g_player[playerNum].pcolor = playerColor_getValidPal(color);
+                        g_player[playerNum].pteam = team;
+                        g_player[playerNum].pskin = P_ValidateSkin(skin);
 
                         if (g_player[playerNum].pskin)
                             LOG_F(INFO, "Player %d is using the %s skin", playerNum,
@@ -2280,29 +2387,16 @@ static void Net_ParsePackets_(void)
                     }
                     case PACKET_TYPE_PLAYER_NAME:
                     {
-                        int32_t playerNum = packbuf[1];
-                        if ((myconnectindex == connecthead) && playerNum != other)
-                        {
-                            OSD_Printf("PACKET_TYPE_PLAYER_NAME: Player index doesn't match client index!\n");
-                            playerNum = packbuf[1] = other; // Sanitize before re-transmit.
-                        }
+                        // [type][player 1][name, 0][identity, 0]
+                        nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                        int32_t const playerNum = Net_PacketPlayer(&r, other, packbufleng, "PACKET_TYPE_PLAYER_NAME");
+                        if (!r.ok || playerNum >= MAXPLAYERS)
+                            continue;
 
-                        for (i = 2; packbuf[i] && i < (int32_t)sizeof(g_player[0].user_name); i++)
-                        {
-                            g_player[playerNum].user_name[i - 2] = packbuf[i];
-                        }
-                        g_player[playerNum].user_name[i - 2] = 0;
-                        while (packbuf[i] && i < packbufleng) i++; // skip any remaining name bytes
-                        i++;                                       // and its null terminator
-
+                        // (at most sizeof - 2 characters, as always)
+                        Net_GetCText(&r, g_player[playerNum].user_name, sizeof(g_player[0].user_name) - 1);
                         // Read the appended GUID (see Net_SendPlayerName).
-                        if ((unsigned)playerNum < MAXPLAYERS)
-                        {
-                            int32_t g = 0;
-                            while (i < packbufleng && packbuf[i] && g < NET_GUID_LEN - 1)
-                                g_playerGuid[playerNum][g++] = packbuf[i++];
-                            g_playerGuid[playerNum][g] = 0;
-                        }
+                        Net_GetCText(&r, g_playerGuid[playerNum], NET_GUID_LEN);
 
                         LOG_F(INFO, "Player %d's name is now %s", playerNum, g_player[playerNum].user_name);
 
@@ -2310,17 +2404,16 @@ static void Net_ParsePackets_(void)
                     }
                     case PACKET_TYPE_WEAPON_CHOICE:
                     {
-                        int32_t playerNum = packbuf[1];
-                        if ((myconnectindex == connecthead) && playerNum != other)
-                        {
-                            OSD_Printf("PACKET_TYPE_WEAPON_CHOICE: Player index doesn't match client index!\n");
-                            playerNum = packbuf[1] = other; // Sanitize before re-transmit.
-                        }
+                        // [type][player 1][weapon order 10]
+                        nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                        int32_t const playerNum = Net_PacketPlayer(&r, other, packbufleng, "PACKET_TYPE_WEAPON_CHOICE");
+                        uint8_t choice[10];
+                        NNB_GetBytes(&r, choice, sizeof(choice));
+                        if (!r.ok || playerNum >= MAXPLAYERS)
+                            continue;
 
-                        i = 2;
-
-                        j = i; //This used to be Duke packet #9... now concatenated with Duke packet #6
-                        for (; i - j < 10; i++) g_player[playerNum].wchoice[i - j] = packbuf[i];
+                        //This used to be Duke packet #9... now concatenated with Duke packet #6
+                        for (i = 0; i < 10; i++) g_player[playerNum].wchoice[i] = choice[i];
 
                         break;
                     }
@@ -2332,8 +2425,12 @@ static void Net_ParsePackets_(void)
                         if (ud.config.SoundToggle == 0 || ud.lockout == 1 || ud.config.FXDevice < 0 || !(ud.config.VoiceToggle & 4))
                             break;
 
-                        rtsptr = (char*)RTS_GetSound(packbuf[1] - 1);
-                        FX_Play3D(rtsptr, RTS_SoundLength(packbuf[1] - 1), FX_ONESHOT, 0, 0, 1, 255, fix16_one, -packbuf[1]);
+                        nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                        int const lump = NNB_Get8(&r);   // [type][sound 1]
+                        if (!r.ok)
+                            continue;
+                        rtsptr = (char*)RTS_GetSound(lump - 1);
+                        FX_Play3D(rtsptr, RTS_SoundLength(lump - 1), FX_ONESHOT, 0, 0, 1, 255, fix16_one, -lump);
                         g_RTSPlaying = 7;
                         break;
                     }
@@ -2344,12 +2441,14 @@ static void Net_ParsePackets_(void)
                     }
                     case PACKET_TYPE_USER_MAP:
                     {
-                        int const length = packbufleng - 1;
-                        if (length < 0 || length >= (int)sizeof(boardfilename) ||
-                            memchr(packbuf + 1, '\0', length))
+                        // [type][the map's file name, no 0]
+                        nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                        int length;
+                        const uint8_t *const name = NNB_GetRest(&r, &length);
+                        if (!r.ok || length >= (int)sizeof(boardfilename) || memchr(name, '\0', length))
                             break;
 
-                        Bmemcpy(boardfilename, packbuf + 1, length);
+                        Bmemcpy(boardfilename, name, length);
                         boardfilename[length] = 0;
                         Bcorrectfilename(boardfilename, 0);
                         if (boardfilename[0] != 0)
@@ -2368,17 +2467,17 @@ static void Net_ParsePackets_(void)
                     }
                     case PACKET_TYPE_MAP_VOTE:
                     {
-                        int32_t playerNum = packbuf[1];
-                        if ((myconnectindex == connecthead) && playerNum != other)
-                        {
-                            OSD_Printf("PACKET_TYPE_MAP_VOTE: Player index doesn't match client index!\n");
-                            playerNum = packbuf[1] = other; // Sanitize before re-transmit.
-                        }
+                        // [type][player 1][yes 1]
+                        nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                        int32_t const playerNum = Net_PacketPlayer(&r, other, packbufleng, "PACKET_TYPE_MAP_VOTE");
+                        uint8_t const yes = NNB_Get8(&r);
+                        if (!r.ok || playerNum >= MAXPLAYERS)
+                            continue;
 
                         if ((vote.starter == myconnectindex || myconnectindex == connecthead) && g_player[playerNum].gotvote == 0)
                         {
                             g_player[playerNum].gotvote = 1;
-                            if (packbuf[2])
+                            if (yes)
                                 vote.yes_votes++;
 
                             Bsprintf(tempbuf, "CONFIRMED VOTE FROM %s", g_player[playerNum].user_name);
@@ -2388,21 +2487,21 @@ static void Net_ParsePackets_(void)
                     }
                     case PACKET_TYPE_MAP_VOTE_INITIATE: // call map vote
                     {
-                        int32_t playerNum = packbuf[1];
-                        if ((myconnectindex == connecthead) && playerNum != other)
-                        {
-                            OSD_Printf("PACKET_TYPE_MAP_VOTE_INITIATE: Player index doesn't match client index!\n");
-                            playerNum = packbuf[1] = other; // Sanitize before re-transmit.
-                        }
-
-                        j = 2;
+                        // [type][player 1][episode 1][level 1][skill 1][game type 1][dmflags 4]
+                        nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                        int32_t const playerNum = Net_PacketPlayer(&r, other, packbufleng, "PACKET_TYPE_MAP_VOTE_INITIATE");
+                        uint8_t const episode = NNB_Get8(&r), level = NNB_Get8(&r);
+                        uint8_t const skill = NNB_Get8(&r), gametype = NNB_Get8(&r);
+                        uint32_t const dmflags = NNB_Get32(&r);
+                        if (!r.ok || playerNum >= MAXPLAYERS || episode >= MAXVOLUMES || level >= MAXLEVELS)
+                            continue;
 
                         vote.starter            = playerNum;
-                        vote.episode            = packbuf[j++];
-                        vote.level              = packbuf[j++];
-                        vote.skill              = packbuf[j++];
-                        vote.gametype           = packbuf[j++];
-                        vote.dmflags            = (int32_t)B_UNBUF32(&packbuf[j]); j += sizeof(int32_t);
+                        vote.episode            = episode;
+                        vote.level              = level;
+                        vote.skill              = skill;
+                        vote.gametype           = gametype;
+                        vote.dmflags            = (int32_t)dmflags;
 
                         Bsprintf(tempbuf, "%s^00 HAS CALLED A VOTE TO CHANGE MAP TO %s (E%dL%d)",
                             g_player[playerNum].user_name,
@@ -2423,12 +2522,11 @@ static void Net_ParsePackets_(void)
                     }
                     case PACKET_TYPE_MAP_VOTE_CANCEL: // cancel map vote
                     {
-                        int32_t playerNum = packbuf[1];
-                        if ((myconnectindex == connecthead) && playerNum != other)
-                        {
-                            OSD_Printf("PACKET_TYPE_MAP_VOTE_CANCEL: Player index doesn't match client index!\n");
-                            playerNum = packbuf[1] = other; // Sanitize before re-transmit.
-                        }
+                        // [type][player 1]
+                        nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                        int32_t const playerNum = Net_PacketPlayer(&r, other, packbufleng, "PACKET_TYPE_MAP_VOTE_CANCEL");
+                        if (!r.ok || playerNum >= MAXPLAYERS)
+                            continue;
 
                         if (vote.starter == playerNum)
                         {
@@ -2455,10 +2553,15 @@ static void Net_ParsePackets_(void)
                     }
                     case PACKET_TYPE_LOAD_GAME:
                     {
+                        // [type][save slot 1][player 1]
+                        nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                        uint8_t const slot = NNB_Get8(&r), who = NNB_Get8(&r);
+                        if (!r.ok)
+                            continue;
                         multiflag = 2;
                         multiwhat = 0;
-                        multiwho = packbuf[2]; //other: need to send in m/s mode because of possible re-transmit
-                        multipos = packbuf[1];
+                        multiwho = who; //other: need to send in m/s mode because of possible re-transmit
+                        multipos = slot;
                         G_LoadPlayer(multipos);
                         multiflag = 0;
                         break;
@@ -2497,12 +2600,13 @@ void Net_SendQuit(void)
         {
             int i;
 
-            tempbuf[0] = PACKET_TYPE_MENU_LEVEL_QUIT;
-            tempbuf[1] = myconnectindex;
+            nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
+            NNB_Put8(&w, PACKET_TYPE_MENU_LEVEL_QUIT);
+            NNB_Put8(&w, myconnectindex);
 
             TRAVERSE_CONNECT(i)
             {
-                if (i != myconnectindex) mmulti_sendpacket(i, (unsigned char*)tempbuf,2);
+                if (i != myconnectindex) mmulti_sendpacket(i, (unsigned char*)tempbuf, w.len);
                 if (myconnectindex != connecthead) break; //slaves in M/S mode only send to master
             }
             G_GameExit(" ");
@@ -2519,15 +2623,16 @@ void Net_SendWeaponChoice(void)
 {
     int i,l;
 
-    buf[0] = PACKET_TYPE_WEAPON_CHOICE;
-    buf[1] = myconnectindex;
-    l = 2;
+    nnb_writer_t w = NNB_Writer(buf, sizeof(buf));
+    NNB_Put8(&w, PACKET_TYPE_WEAPON_CHOICE);
+    NNB_Put8(&w, myconnectindex);
 
     for (i=0;i<10;i++)
     {
         g_player[myconnectindex].wchoice[i] = g_player[0].wchoice[i];
-        buf[l++] = (char)g_player[0].wchoice[i];
+        NNB_Put8(&w, g_player[0].wchoice[i]);
     }
+    l = w.len;
 
     TRAVERSE_CONNECT(i)
     {
@@ -2542,14 +2647,15 @@ void Net_SendVersion(void)
 
     if (numplayers < 2) return;
 
-    buf[0] = PACKET_TYPE_VERSION;
-    buf[1] = myconnectindex;
-    buf[2] = (char)atoi(s_buildRev);
-    buf[3] = BYTEVERSION;
+    nnb_writer_t w = NNB_Writer(buf, sizeof(buf));
+    NNB_Put8(&w, PACKET_TYPE_VERSION);
+    NNB_Put8(&w, myconnectindex);
+    NNB_Put8(&w, atoi(s_buildRev));
+    NNB_Put8(&w, BYTEVERSION);
 
     TRAVERSE_CONNECT(i)
     {
-        if (i != myconnectindex) mmulti_sendpacket(i, (unsigned char*)&buf[0],4);
+        if (i != myconnectindex) mmulti_sendpacket(i, (unsigned char*)&buf[0], w.len);
         if (myconnectindex != connecthead) break; //slaves in M/S mode only send to master
     }
 
@@ -2609,28 +2715,26 @@ void Net_SendLateJoinReady(void)
         return;
     lastReadyTic = now;
 
-    buf[0] = PACKET_TYPE_LATEJOIN_READY;
-    buf[1] = myconnectindex;
-    mmulti_sendpacket(connecthead, (unsigned char *)&buf[0], 2);
+    nnb_writer_t w = NNB_Writer(buf, sizeof(buf));
+    NNB_Put8(&w, PACKET_TYPE_LATEJOIN_READY);
+    NNB_Put8(&w, myconnectindex);
+    mmulti_sendpacket(connecthead, (unsigned char *)&buf[0], w.len);
 }
 
 void Net_SendPlayerOptions(void)
 {
     int i,l;
 
-    buf[0] = PACKET_TYPE_PLAYER_OPTIONS;
-    buf[1] = myconnectindex;
-    l = 2;
+    nnb_writer_t w = NNB_Writer(buf, sizeof(buf));
+    NNB_Put8(&w, PACKET_TYPE_PLAYER_OPTIONS);
+    NNB_Put8(&w, myconnectindex);
 
-    //null terminated player name to send
-//    for (i=0;szPlayerName[i];i++) buf[l++] = Btoupper(szPlayerName[i]);
-//    buf[l++] = 0;
-
-    buf[l++] = g_player[myconnectindex].ps->auto_aim = ud.config.AutoAim;
-    buf[l++] = g_player[myconnectindex].ps->weaponswitch = ud.weaponswitch;
-    buf[l++] = g_player[myconnectindex].ps->palookup = g_player[myconnectindex].pcolor = playerColor_getValidPal(ud.color);
-    buf[l++] = g_player[myconnectindex].pteam = ud.team;
-    buf[l++] = g_player[myconnectindex].pskin = P_ValidateSkin(ud.skin);
+    NNB_Put8(&w, g_player[myconnectindex].ps->auto_aim = ud.config.AutoAim);
+    NNB_Put8(&w, g_player[myconnectindex].ps->weaponswitch = ud.weaponswitch);
+    NNB_Put8(&w, g_player[myconnectindex].ps->palookup = g_player[myconnectindex].pcolor = playerColor_getValidPal(ud.color));
+    NNB_Put8(&w, g_player[myconnectindex].pteam = ud.team);
+    NNB_Put8(&w, g_player[myconnectindex].pskin = P_ValidateSkin(ud.skin));
+    l = w.len;
 
     TRAVERSE_CONNECT(i)
     {
@@ -2644,13 +2748,14 @@ void Net_SendFragLimit(void)
     if (myconnectindex != connecthead)
         return;
 
-    packbuf[0] = PACKET_TYPE_FRAGLIMIT_CHANGED;
-    packbuf[1] = ud.fraglimit;
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_FRAGLIMIT_CHANGED);
+    NNB_Put8(&w, ud.fraglimit);
 
     int32_t i;
     TRAVERSE_CONNECT(i)
     {
-        if (i != myconnectindex) mmulti_sendpacket(i, (unsigned char*)packbuf, 2);
+        if (i != myconnectindex) mmulti_sendpacket(i, (unsigned char*)packbuf, w.len);
         if (myconnectindex != connecthead) break; //slaves in M/S mode only send to master
     }
 }
@@ -2666,19 +2771,21 @@ void Net_SendPlayerName(void)
     if (numplayers < 2)
         return;
 
-    buf[0] = PACKET_TYPE_PLAYER_NAME;
-    buf[1] = myconnectindex;
-    l = 2;
+    nnb_writer_t w = NNB_Writer(buf, sizeof(buf));
+    NNB_Put8(&w, PACKET_TYPE_PLAYER_NAME);
+    NNB_Put8(&w, myconnectindex);
 
     //null terminated player name to send
-    for (i=0;szPlayerName[i];i++) buf[l++] = Btoupper(szPlayerName[i]);
-    buf[l++] = 0;
+    char name[sizeof(szPlayerName)];
+    for (i=0;szPlayerName[i] && i < (int)sizeof(name) - 1;i++) name[i] = Btoupper(szPlayerName[i]);
+    name[i] = 0;
+    Net_PutCText(&w, name, sizeof(name));
 
     // Append our stable GUID (also null-terminated) so the host can key score
     // restoration on identity rather than nickname. Remember our own too.
     Bstrncpyz(g_playerGuid[myconnectindex], g_netClientGuid, NET_GUID_LEN);
-    for (i=0;g_netClientGuid[i];i++) buf[l++] = g_netClientGuid[i];
-    buf[l++] = 0;
+    Net_PutCText(&w, g_netClientGuid, NET_GUID_LEN);
+    l = w.len;
 
     TRAVERSE_CONNECT(i)
     {
@@ -2693,16 +2800,18 @@ void Net_SendUserMapName(void)
         return;
 
     Bcorrectfilename(boardfilename, 0);
-    unsigned char packet[1 + BMAX_PATH] = { PACKET_TYPE_USER_MAP };
-    int const length = Bstrlen(boardfilename);
-    Bmemcpy(packet + 1, boardfilename, length);
+    // [type][the map's file name, no 0]
+    uint8_t packet[1 + BMAX_PATH];
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, PACKET_TYPE_USER_MAP);
+    NNB_PutBytes(&w, boardfilename, Bstrlen(boardfilename));
 
     if (myconnectindex != connecthead)
-        mmulti_sendpacket(connecthead, packet, 1 + length);
+        mmulti_sendpacket(connecthead, packet, w.len);
     else
         for (int i = 1; i < numplayers; ++i)
             if (g_player[i].connected)
-                mmulti_sendpacket(i, packet, 1 + length);
+                mmulti_sendpacket(i, packet, w.len);
 }
 
 uint16_t Net_ConnectedMask(void)
@@ -2758,31 +2867,29 @@ static void Net_SendPlayerInfoTo(int32_t joiner)
         if (k == joiner || !g_player[k].connected || !g_player[k].ps)
             continue;
 
-        int32_t l = 0;
-        buf[l++] = PACKET_TYPE_PLAYER_NAME;
-        buf[l++] = (char)k;
-        for (int32_t i = 0; g_player[k].user_name[i] && i < (int32_t)sizeof(g_player[k].user_name) - 1; i++)
-            buf[l++] = g_player[k].user_name[i];
-        buf[l++] = 0;
-        buf[l++] = 0; // no identity: only the master keys scores on it
-        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], l);
+        nnb_writer_t w = NNB_Writer(buf, sizeof(buf));
+        NNB_Put8(&w, PACKET_TYPE_PLAYER_NAME);
+        NNB_Put8(&w, k);
+        Net_PutCText(&w, g_player[k].user_name, sizeof(g_player[k].user_name) - 1);
+        NNB_Put8(&w, 0); // no identity: only the master keys scores on it
+        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], w.len);
 
-        l = 0;
-        buf[l++] = PACKET_TYPE_PLAYER_OPTIONS;
-        buf[l++] = (char)k;
-        buf[l++] = g_player[k].ps->auto_aim;
-        buf[l++] = g_player[k].ps->weaponswitch;
-        buf[l++] = g_player[k].pcolor;
-        buf[l++] = g_player[k].pteam;
-        buf[l++] = g_player[k].pskin;
-        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], l);
+        w = NNB_Writer(buf, sizeof(buf));
+        NNB_Put8(&w, PACKET_TYPE_PLAYER_OPTIONS);
+        NNB_Put8(&w, k);
+        NNB_Put8(&w, g_player[k].ps->auto_aim);
+        NNB_Put8(&w, g_player[k].ps->weaponswitch);
+        NNB_Put8(&w, g_player[k].pcolor);
+        NNB_Put8(&w, g_player[k].pteam);
+        NNB_Put8(&w, g_player[k].pskin);
+        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], w.len);
 
-        l = 0;
-        buf[l++] = PACKET_TYPE_WEAPON_CHOICE;
-        buf[l++] = (char)k;
+        w = NNB_Writer(buf, sizeof(buf));
+        NNB_Put8(&w, PACKET_TYPE_WEAPON_CHOICE);
+        NNB_Put8(&w, k);
         for (int32_t i = 0; i < 10; i++)
-            buf[l++] = (char)g_player[k].wchoice[i];
-        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], l);
+            NNB_Put8(&w, g_player[k].wchoice[i]);
+        mmulti_sendpacket(joiner, (unsigned char *)&buf[0], w.len);
     }
 }
 
@@ -2828,25 +2935,6 @@ static void Net_IntegrateLateJoin(int32_t slot)
 // load it; G_LoadPlayer ends in the ready barrier the others are waiting at.
 static void Net_CompleteLateJoin(int32_t slot)
 {
-    if (lateJoinHostPointerSize != sizeof(intptr_t))
-    {
-        LOG_F(ERROR, "Late join: host is a %d-bit build, this is a %d-bit build",
-              lateJoinHostPointerSize * 8, (int)sizeof(intptr_t) * 8);
-        Net_ClearLateJoinSnapshot();
-#ifdef __EMSCRIPTEN__
-        // The web version comes as a 32-bit and a 64-bit build; the page loads
-        // the one that fits this host and joins again. (It normally has by
-        // now: the network layer asks the host's kind before it joins.) A
-        // browser that cannot run the other build goes back to the menu.
-        if (EM_ASM_INT({ return Module['nnbCanRun']($0) ? 1 : 0; }, lateJoinHostPointerSize * 8))
-            Net_WebRestart("bits", lateJoinHostPointerSize == 8 ? "64" : "32");
-        Net_WebRestart("menu", "This browser cannot join a running match.");
-#endif
-        G_GameExit(sizeof(intptr_t) == 4
-            ? "This match is hosted by a 64-bit build.\nJoining a match in progress needs the 64-bit build of the game."
-            : "This match is hosted by a 32-bit build.\nJoining a match in progress needs the 32-bit build of the game.");
-    }
-
     if (!NNB_ChunkInComplete(&snapshotIn))
     {
         LOG_F(ERROR, "Late join: snapshot incomplete (%d/%d chunks)",
@@ -2854,6 +2942,57 @@ static void Net_CompleteLateJoin(int32_t slot)
         G_GameExit("Late join failed: incomplete state snapshot.");
     }
 
+    // One container (glue/nnbstate.h): opening it checks the game, the
+    // host's build and data (LATEJOIN_STATE_FORMAT), size and CRC, and unpacks.
+    nnb_state_t state;
+    bool const opened = NNB_StateOpen(&state, snapshotIn.data, NNB_ChunkInSize(&snapshotIn),
+                                      NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT);
+    Net_ClearLateJoinSnapshot();
+
+    // A host of the other pointer size (its savegame version the same): the
+    // savegame cannot be read here, but the other build of this game can.
+    uint32_t const hostPointerSize = state.format & 0xff;
+    if (!opened && state.game == NNB_GAME_DUKE && state.format != LATEJOIN_STATE_FORMAT &&
+        (state.format >> 8) == (uint32_t)BYTEVERSION && (hostPointerSize == 4 || hostPointerSize == 8))
+    {
+        LOG_F(ERROR, "Late join: host is a %d-bit build, this is a %d-bit build",
+              (int)hostPointerSize * 8, (int)sizeof(intptr_t) * 8);
+#ifdef __EMSCRIPTEN__
+        // The web version comes as a 32-bit and a 64-bit build; the page loads
+        // the one that fits this host and joins again. (It normally has by
+        // now: the network layer asks the host's kind before it joins.) A
+        // browser that cannot run the other build goes back to the menu.
+        if (EM_ASM_INT({ return Module['nnbCanRun']($0) ? 1 : 0; }, (int)hostPointerSize * 8))
+            Net_WebRestart("bits", hostPointerSize == 8 ? "64" : "32");
+        Net_WebRestart("menu", "This browser cannot join a running match.");
+#endif
+        G_GameExit(sizeof(intptr_t) == 4
+            ? "This match is hosted by a 64-bit build.\nJoining a match in progress needs the 64-bit build of the game."
+            : "This match is hosted by a 32-bit build.\nJoining a match in progress needs the 32-bit build of the game.");
+    }
+    if (!opened)
+    {
+        LOG_F(ERROR, "Late join: the state of the match could not be opened: %s", state.error);
+        Bsnprintf(tempbuf, sizeof(tempbuf), "Late join failed: %s.", state.error);
+        G_GameExit(tempbuf);
+    }
+
+    int32_t saveLen = 0, rngLen = 0;
+    uint8_t const *const save = NNB_StateFind(&state, "SAVE", &saveLen);
+    uint8_t const *const rngBytes = NNB_StateFind(&state, "RNG ", &rngLen);
+    if (!save || !saveLen || !rngBytes || rngLen != LATEJOIN_RNG_COUNT * 4)
+    {
+        NNB_StateFree(&state);
+        G_GameExit("Late join failed: the state of the match is missing a part.");
+    }
+    LOG_F(INFO, "Late join: state of tick %u, savegame %d bytes", state.tick, saveLen);
+
+    // The RNG state at the frozen tick, applied after the load (below).
+    nnb_reader_t rr = NNB_Reader(rngBytes, rngLen);
+    for (int32_t i = 0; i < LATEJOIN_RNG_COUNT; i++)
+        lateJoinGoRNG[i] = (int32_t)NNB_Get32(&rr);
+
+    // The savegame is read by the game's own reader, from the file it reads.
     char temp[BMAX_PATH];
     if (g_modDir[0] != '/')
         Bsnprintf(temp, sizeof(temp), "%s/egamlj.sav", g_modDir);
@@ -2862,11 +3001,14 @@ static void Net_CompleteLateJoin(int32_t slot)
 
     buildvfs_FILE fil = buildvfs_fopen_write(temp);
     if (fil == NULL)
+    {
+        NNB_StateFree(&state);
         G_GameExit("Late join failed: can't write state snapshot.");
+    }
 
-    buildvfs_fwrite(snapshotIn.data, 1, NNB_ChunkInSize(&snapshotIn), fil);
+    buildvfs_fwrite(save, 1, saveLen, fil);
     buildvfs_fclose(fil);
-    Net_ClearLateJoinSnapshot();
+    NNB_StateFree(&state);
 
     Bstrncpyz(g_lateJoinStatus, "Entering the level", sizeof(g_lateJoinStatus));
     g_lateJoinPercent = 100;
@@ -2947,8 +3089,9 @@ void Net_PeerCheckLateJoin(void)
 // startup barriers and wait for the snapshot.
 static void Net_AnnounceLateJoin(int32_t slot)
 {
-    packbuf[0] = PACKET_TYPE_LATEJOIN_ANNOUNCE;
-    mmulti_sendpacket(slot, (unsigned char *)packbuf, 1);
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_LATEJOIN_ANNOUNCE);
+    mmulti_sendpacket(slot, (unsigned char *)packbuf, w.len);
     Net_SendInitialSettingsTo(slot);
 }
 
@@ -2980,6 +3123,12 @@ static int Net_SendLateJoinState(int32_t slot)
         return NNB_FINISH_FAILED;
     }
 
+    // The state goes as one container (glue/nnbstate.h): SAVE, the savegame
+    // the game's own writer just made; RNG, the RNG state at this tick, which
+    // the savegame does not fully hold (deathmatch late spawn placement
+    // consumes randomseed, and sync.cpp validates it). The container checks
+    // the joiner's build and data (LATEJOIN_STATE_FORMAT), size and CRC, and
+    // packs it.
     int32_t const fil = kopen4loadfrommod("egamlj.sav", 0);
     if (fil == -1)
     {
@@ -2990,27 +3139,53 @@ static int Net_SendLateJoinState(int32_t slot)
         return NNB_FINISH_FAILED;
     }
 
-    int32_t const snapLen = kfilelength(fil);
-    char *const snap = snapLen > 0 ? (char *)Xmalloc(snapLen) : nullptr;
-    bool const haveSnap = snap && kread(fil, snap, snapLen) == snapLen;
+    int32_t const saveLen = kfilelength(fil);
+    nnb_statewriter_t sw;
+    NNB_StateBegin(&sw);
+    uint8_t *const save = saveLen > 0 ? NNB_StateAdd(&sw, "SAVE", nullptr, saveLen) : nullptr;
+    bool const haveSave = save && kread(fil, save, saveLen) == saveLen;
+    kclose(fil);
 
-    LOG_F(INFO, "Late join: sending %d byte snapshot in %d chunks", snapLen,
+    int32_t rng[LATEJOIN_RNG_COUNT];
+    Net_TakeLateJoinRNG(rng);
+    uint8_t rngBytes[LATEJOIN_RNG_COUNT * 4];
+    nnb_writer_t rw = NNB_Writer(rngBytes, sizeof(rngBytes));
+    for (int32_t i = 0; i < LATEJOIN_RNG_COUNT; i++)
+        NNB_Put32(&rw, rng[i]);
+    NNB_StateAdd(&sw, "RNG ", rngBytes, rw.len);
+
+    int32_t snapLen = 0;
+    uint8_t *snap = NNB_StateFinish(&sw, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT, (uint32_t)movefifoplc, true, &snapLen);
+    if (!haveSave)
+    {
+        free(snap);
+        snap = nullptr;
+    }
+    if (!snap)
+    {
+        LOG_F(ERROR, "Late join: failed to put the state together");
+        g_lateJoinFreeze = 0;
+        lateJoinPending = -1;
+        mmulti_setextraslot(-1);
+        return NNB_FINISH_FAILED;
+    }
+
+    LOG_F(INFO, "Late join: sending %d byte state (savegame %d bytes) in %d chunks", snapLen, saveLen,
           (snapLen + SNAPSHOT_CHUNK_SIZE - 1) / SNAPSHOT_CHUNK_SIZE);
 
     // In pieces, keeping the reliable window from overflowing (which also keeps
     // acks and the others' traffic flowing): glue/nnblatejoin.h.
     uint8_t const head = PACKET_TYPE_SNAPSHOT_CHUNK;
-    bool const sent = haveSnap && NNB_ChunkSend(&head, 1, snap, snapLen, SNAPSHOT_CHUNK_SIZE,
+    bool const sent = NNB_ChunkSend(&head, 1, snap, snapLen, SNAPSHOT_CHUNK_SIZE,
         [slot](const uint8_t *pkt, int len) { mmulti_sendpacket(slot, (unsigned char *)pkt, len); },
         [] { return Net_DrainReliableWindow() != 0; });
-    Xfree(snap);
+    free(snap);
     if (!sent)
     {
         // The joiner died mid-stream. Abort instead of spinning a full
         // timeout per remaining chunk (which would freeze every other
         // player and corrupt the reliable ring). The slot frees up to rejoin.
         LOG_F(WARNING, "Late join aborted: slot %d stopped acking during the snapshot", slot);
-        kclose(fil);
         mmulti_dropslot(slot);
         lateJoinPending = -1;
         g_lateJoinFreeze = 0;
@@ -3018,31 +3193,23 @@ static int Net_SendLateJoinState(int32_t slot)
         g_player[slot].connected = 0;
         return NNB_FINISH_FAILED;
     }
-    kclose(fil);
 
     // Everyone integrates the same roster; the GO carries it so the joiner
-    // learns who is actually present.
+    // learns who is actually present. The players already in the match get
+    // no state, so the GO carries them the RNG state too.
     g_player[slot].connected = 1;
 
-    packbuf[0] = PACKET_TYPE_LATEJOIN_GO;
-    packbuf[1] = (char)slot;
-    B_BUF16(&packbuf[2], Net_ConnectedMask());
-    // RNG state isn't fully covered by the savegame snapshot. Deathmatch late
-    // spawn placement consumes randomseed, and sync.cpp validates it, so the GO
-    // packet carries the exact pre-spawn RNG state used by all machines.
-    B_BUF32(&packbuf[4], (int32_t)randomseed);
-    B_BUF32(&packbuf[8], (int32_t)g_globalRandom);
-    B_BUF32(&packbuf[12], g_random.global);
-    B_BUF32(&packbuf[16], g_random.animwall);
-    B_BUF32(&packbuf[20], g_random.player);
-    B_BUF32(&packbuf[24], g_random.playerweapon);
-    B_BUF32(&packbuf[28], (int32_t)wrandomseed);
-    B_BUF16(&packbuf[4 + LATEJOIN_RNG_COUNT * 4], ++inputEpoch);
-    packbuf[4 + LATEJOIN_RNG_COUNT * 4 + 2] = (char)sizeof(intptr_t);
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_LATEJOIN_GO);
+    NNB_Put8(&w, slot);
+    NNB_Put16(&w, Net_ConnectedMask());
+    for (int32_t i = 0; i < LATEJOIN_RNG_COUNT; i++)
+        NNB_Put32(&w, rng[i]);
+    NNB_Put16(&w, ++inputEpoch);
 
     for (int32_t i = 0; i < numplayers; i++)
         if (i != myconnectindex && g_player[i].connected)
-            mmulti_sendpacket(i, (unsigned char *)packbuf, 4 + LATEJOIN_RNG_COUNT * 4 + 3);
+            mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
 
     Net_IntegrateLateJoin(slot);
     // Snapshot was pre-spawn; spawn the joiner into our live world with the
@@ -3177,35 +3344,34 @@ void Net_MasterCheckLateJoin(void)
 
 static int32_t Net_BuildInitialSettings(void)
 {
-    packbuf[0] = PACKET_TYPE_INIT_SETTINGS;
-
-    int32_t j = 1;
-    packbuf[j++] = ud.m_level_number;
-    packbuf[j++] = ud.m_volume_number;
-    packbuf[j++] = ud.m_player_skill;
-    packbuf[j++] = ud.m_coop;
-    packbuf[j++] = ud.warp_on;
-    packbuf[j++] = ud.fraglimit;
-    packbuf[j++] = ud.multimode;
-    packbuf[j++] = ud.playerai;
-    B_BUF32(&packbuf[j], ud.m_dmflags); j += sizeof(int32_t);
-    B_BUF32(&packbuf[j], botNameSeed); j += sizeof(int32_t);
-    B_BUF16(&packbuf[j], Net_ConnectedMask()); j += sizeof(uint16_t);
-    packbuf[j++] = (char)g_netAsyncMode;
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_INIT_SETTINGS);
+    NNB_Put8(&w, ud.m_level_number);
+    NNB_Put8(&w, ud.m_volume_number);
+    NNB_Put8(&w, ud.m_player_skill);
+    NNB_Put8(&w, ud.m_coop);
+    NNB_Put8(&w, ud.warp_on);
+    NNB_Put8(&w, ud.fraglimit);
+    NNB_Put8(&w, ud.multimode);
+    NNB_Put8(&w, ud.playerai);
+    NNB_Put32(&w, ud.m_dmflags);
+    NNB_Put32(&w, botNameSeed);
+    NNB_Put16(&w, Net_ConnectedMask());
+    NNB_Put8(&w, g_netAsyncMode);
 
     // A dedicated host announces that slot 0 is a non-participating spectator so
     // every machine deterministically applies the same spectator state to it.
     g_netServerDedicated = g_netServerConsole ? 1 : 0;
-    packbuf[j++] = (char)g_netServerDedicated;
+    NNB_Put8(&w, g_netServerDedicated);
 
     // Whether the host rotates maps. Clients must know this so that at level
     // end they suppress their own advance and wait for the host's NEW_GAME
     // (Net_EndOfLevel); otherwise the host defers while clients advance locally
     // and the machines desync onto different levels.
-    packbuf[j++] = (char)g_mapRotationMode;
-    packbuf[j++] = g_netLateJoin != 0;
+    NNB_Put8(&w, g_mapRotationMode);
+    NNB_Put8(&w, g_netLateJoin != 0);
 
-    return j;
+    return w.len;
 }
 
 void Net_SendInitialSettings(void)
@@ -3235,16 +3401,16 @@ void Net_SendNewGame(uint32_t flags)
     if (numplayers < 2 || myconnectindex != connecthead) // Only hosts should be allowed to do this.
         return;
 
-    packbuf[0] = PACKET_TYPE_NEW_GAME;
-    
-    int32_t j = 1;
-    packbuf[j++] = ud.m_level_number;
-    packbuf[j++] = ud.m_volume_number;
-    packbuf[j++] = ud.m_player_skill;
-    packbuf[j++] = ud.m_coop;
-    B_BUF32(&packbuf[j], ud.m_dmflags); j += sizeof(int32_t);
-    B_BUF32(&packbuf[j], flags);        j += sizeof(int32_t);
-    B_BUF16(&packbuf[j], ++inputEpoch); j += sizeof(uint16_t);
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_NEW_GAME);
+    NNB_Put8(&w, ud.m_level_number);
+    NNB_Put8(&w, ud.m_volume_number);
+    NNB_Put8(&w, ud.m_player_skill);
+    NNB_Put8(&w, ud.m_coop);
+    NNB_Put32(&w, ud.m_dmflags);
+    NNB_Put32(&w, flags);
+    NNB_Put16(&w, ++inputEpoch);
+    int32_t const j = w.len;
 
     int i;
     TRAVERSE_CONNECT(i)
@@ -3298,15 +3464,16 @@ void Net_EndOfLevel(bool secret)
     }
 
 #if 0 // [JM] Disabled for Duke64 TC compat. Might break other things, but here's hoping it does not.
-    packbuf[0] = PACKET_TYPE_EOL;
-    packbuf[1] = ud.level_number;
-    packbuf[2] = ud.from_bonus;
-    packbuf[3] = ud.secretlevel;
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_EOL);
+    NNB_Put8(&w, ud.level_number);
+    NNB_Put8(&w, ud.from_bonus);
+    NNB_Put8(&w, ud.secretlevel);
 
     int i;
     TRAVERSE_CONNECT(i)
     {
-        if (i != myconnectindex) mmulti_sendpacket(i, (unsigned char*)packbuf, 4);
+        if (i != myconnectindex) mmulti_sendpacket(i, (unsigned char*)packbuf, w.len);
         if (myconnectindex != connecthead) break; //slaves in M/S mode only send to master
     }
 #endif
@@ -3320,8 +3487,6 @@ void Net_EnterMessage(void)
     {
         if (g_chatPlayer != -1 || ud.multimode < 3)
         {
-            tempbuf[0] = PACKET_TYPE_MESSAGE;
-            tempbuf[2] = 0;
             recbuf[0]  = 0;
 
             if (ud.multimode < 3)
@@ -3347,16 +3512,21 @@ void Net_EnterMessage(void)
             Bstrcat(recbuf,typebuf);
             j = Bstrlen(recbuf);
             recbuf[j] = 0;
-            Bstrcat(tempbuf+2,recbuf);
+
+            // [type][to 1: a player, or 255 all][text]
+            uint8_t chat[2 + sizeof(recbuf)];
+            nnb_writer_t w = NNB_Writer(chat, sizeof(chat));
+            NNB_Put8(&w, PACKET_TYPE_MESSAGE);
+            NNB_Put8(&w, g_chatPlayer >= ud.multimode ? 255 : g_chatPlayer);
+            NNB_PutBytes(&w, recbuf, j);
 
             if (g_chatPlayer >= ud.multimode)
             {
                 ChatPipe_SendMessage(typebuf);
-                tempbuf[1] = 255;
 
                 TRAVERSE_CONNECT(ch)
                 {
-                    if (ch != myconnectindex) mmulti_sendpacket(ch, (unsigned char*)tempbuf,j+2);
+                    if (ch != myconnectindex) mmulti_sendpacket(ch, chat, w.len);
                     if (myconnectindex != connecthead) break; //slaves in M/S mode only send to master
                 }
 
@@ -3373,10 +3543,9 @@ void Net_EnterMessage(void)
             }
             else if (g_chatPlayer >= 0)
             {
-                tempbuf[1] = (char)g_chatPlayer;
                 if (myconnectindex != connecthead)
                     g_chatPlayer = connecthead;
-                mmulti_sendpacket(g_chatPlayer, (unsigned char*)tempbuf,j+2);
+                mmulti_sendpacket(g_chatPlayer, chat, w.len);
             }
 
             g_chatPlayer = -1;
@@ -3643,10 +3812,12 @@ void Net_RestartForContent(const char *statePath)
 {
     LOG_F(INFO, "Restarting the match with the selected pack; players will reconnect");
     g_lateJoinFreeze = 1;
-    unsigned char packet[] = { PACKET_TYPE_CONTENT_RECONNECT };
+    uint8_t packet[1];
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, PACKET_TYPE_CONTENT_RECONNECT);
     for (int i = 1; i < numplayers; ++i)
         if (mmulti_slotconnected(i))
-            mmulti_sendpacket(i, packet, sizeof(packet));
+            mmulti_sendpacket(i, packet, w.len);
 
     auto const start = timerGetTicks();
     while (mmulti_getoutputcirclesize() > 0 && timerGetTicks() - start < 1800)
@@ -3689,11 +3860,12 @@ void Net_ClientReconnect(void)
     // actually transmitted before we tear the socket down.
     if (numplayers > 1 && myconnectindex != connecthead)
     {
-        packbuf[0] = PACKET_TYPE_PLAYER_LEAVING;
-        packbuf[1] = (char)myconnectindex;
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_PLAYER_LEAVING);
+        NNB_Put8(&w, myconnectindex);
         for (int32_t rep = 0; rep < 8; rep++)
         {
-            mmulti_sendpacket(connecthead, (unsigned char *)packbuf, 2);
+            mmulti_sendpacket(connecthead, (unsigned char *)packbuf, w.len);
             int32_t o;
             mmulti_getpacket(&o, NULL);  // drive dosendpackets so it goes out now
         }
@@ -4072,13 +4244,14 @@ struct DukeBarrier
 
     void send(int p, int32_t)
     {
-        packbuf[0] = PACKET_TYPE_PLAYER_READY;
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_PLAYER_READY);
         if (p >= 0)
-            mmulti_sendpacket(p, (unsigned char *)packbuf, 1);
+            mmulti_sendpacket(p, (unsigned char *)packbuf, w.len);
         else
             for (int32_t i = connecthead; i >= 0; i = connectpoint2[i])
                 if (i != myconnectindex)
-                    mmulti_sendpacket(i, (unsigned char *)packbuf, 1);
+                    mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
     }
 
     // The host never waits here for good: a player who does not become ready
@@ -4173,11 +4346,12 @@ void allowtimetocorrecterrorswhenquitting(void)
         if (KB_KeyPressed(sc_Escape))
             return;
 
-        packbuf[0] = PACKET_TYPE_NULL_PACKET;
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_NULL_PACKET);
         TRAVERSE_CONNECT(i)
         {
             if (i != myconnectindex)
-                mmulti_sendpacket(i, (unsigned char*)packbuf,1);
+                mmulti_sendpacket(i, (unsigned char*)packbuf, w.len);
             if (myconnectindex != connecthead)
                 break; //slaves in M/S mode only send to master
         }
@@ -4214,19 +4388,19 @@ void Net_InitiateVote()
 
     g_player[myconnectindex].gotvote = vote.yes_votes = 1;
     
-    packbuf[0] = PACKET_TYPE_MAP_VOTE_INITIATE;
-    int32_t j = 1;
-    packbuf[j++] = vote.starter           = myconnectindex;
-    packbuf[j++] = vote.episode           = ud.m_volume_number;
-    packbuf[j++] = vote.level             = ud.m_level_number;
-    packbuf[j++] = vote.skill             = ud.m_player_skill;
-    packbuf[j++] = vote.gametype          = ud.m_coop;
-    B_BUF32(&packbuf[j], ud.m_dmflags); j += sizeof(int32_t);
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_MAP_VOTE_INITIATE);
+    NNB_Put8(&w, vote.starter           = myconnectindex);
+    NNB_Put8(&w, vote.episode           = ud.m_volume_number);
+    NNB_Put8(&w, vote.level             = ud.m_level_number);
+    NNB_Put8(&w, vote.skill             = ud.m_player_skill);
+    NNB_Put8(&w, vote.gametype          = ud.m_coop);
+    NNB_Put32(&w, ud.m_dmflags);
 
     int32_t c = 0;
     TRAVERSE_CONNECT(c)
     {
-        if (c != myconnectindex) mmulti_sendpacket(c, (unsigned char*)packbuf, j);
+        if (c != myconnectindex) mmulti_sendpacket(c, (unsigned char*)packbuf, w.len);
         if (myconnectindex != connecthead) break; //slaves in M/S mode only send to master
     }
 }
@@ -4241,13 +4415,14 @@ void Net_CancelVote()
         g_player[i].gotvote = 0;
     }
 
-    packbuf[0] = PACKET_TYPE_MAP_VOTE_CANCEL;
-    packbuf[1] = myconnectindex;
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_MAP_VOTE_CANCEL);
+    NNB_Put8(&w, myconnectindex);
 
     int32_t c = 0;
     TRAVERSE_CONNECT(c)
     {
-        if (c != myconnectindex) mmulti_sendpacket(c, (unsigned char*)packbuf, 2);
+        if (c != myconnectindex) mmulti_sendpacket(c, (unsigned char*)packbuf, w.len);
         if (myconnectindex != connecthead) break; //slaves in M/S mode only send to master
     }
 }

@@ -651,7 +651,11 @@ int32_t G_LoadPlayer(int32_t spot)
             G_SetupFilenameBasedMusic(levname, boardfilename);
         }
 
-        if (g_mapInfo[musicIdx].musicfn != NULL && (musicIdx != g_musicIndex || different_user_map))
+        // Also when no music is playing at all (g_musicSize 0): a player who
+        // joins a running match straight from the start has played nothing,
+        // and its music number is still 0, which is E1L1's: the level's music
+        // looked as if it were playing already, and the player heard none.
+        if (g_mapInfo[musicIdx].musicfn != NULL && (musicIdx != g_musicIndex || different_user_map || g_musicSize == 0))
         {
             ud.music_episode = g_musicIndex / MAXLEVELS;
             ud.music_level = g_musicIndex % MAXLEVELS;

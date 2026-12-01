@@ -41,6 +41,7 @@ int sync_found = FALSE;
 static int crctable[256];
 #include "nnbsynccrc.h"
 #include "nnbsynccheck.h"
+#include "nnbpacket.h"
 nnb_synccheck_t g_swSync;       // the check every game uses
 #define updatecrc(dcrc,xz) NNB_SYNC_UPDATECRC(crctable, dcrc, xz)
 
@@ -422,7 +423,7 @@ SyncStatMessage(void)
 
 
 void
-GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnectindex)
+GetSyncInfoFromPacket(nnb_reader_t *r, int otherconnectindex)
 {
     int i;
     SWBOOL found = FALSE;
@@ -434,10 +435,15 @@ GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnec
         if (otherconnectindex == i)
             found = TRUE;
     }
-    int const n = NNB_SyncUnpack(&g_swSync, otherconnectindex, packbuf + *j, packbufleng - *j,
+    // The rest of the message, read in place; then the bytes it used.
+    int left;
+    nnb_reader_t const at = *r;
+    const uint8_t *const rest = NNB_GetRest(r, &left);
+    *r = at;
+    int const n = NNB_SyncUnpack(&g_swSync, otherconnectindex, rest, left,
                                  ready2send && found, SyncReport);
     if (n > 0)
-        *j += n;
+        NNB_GetBytes(r, NULL, n);
 }
 
 // This computer's values not sent yet, at <out>; returns the bytes written.
@@ -445,6 +451,13 @@ int
 SyncPack(uint8_t *out)
 {
     return NNB_SyncPack(&g_swSync, out);
+}
+
+// The most bytes SyncPack writes.
+int
+SyncPackMax(void)
+{
+    return NNB_SyncPackMax(&g_swSync);
 }
 
 ////////////////////////////////////////////////////////////////////////

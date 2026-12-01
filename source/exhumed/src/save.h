@@ -56,11 +56,13 @@ public:
     static void LoadGame(const char* path);
     static void SaveGame(const char* path);
     // EXSN is an all-player world image used only by the multiplayer late-join
-    // protocol. It deliberately has a separate signature from ordinary EXSV
-    // saves, whose one-local-player layout remains compatible.
+    // protocol, apart from ordinary EXSV saves, whose one-local-player layout
+    // remains compatible. It has no header of its own: it travels in the state
+    // container (glue/nnbstate.h), whose format is NetworkSnapshotFormat().
     static void LoadNetworkSnapshot(const char* path);
     static void SaveNetworkSnapshot(const char* path);
     static int IsNetworkSnapshot();
+    static uint32_t NetworkSnapshotFormat();
 };
 
 void LoadSaveSetup();

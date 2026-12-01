@@ -43,6 +43,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbsynccheck.h"    // NNBuild: the desync check every game uses
 #include "nnblockstep.h"     // NNBuild: the lockstep loop every game shares
 #include "nnblatejoin.h"     // NNBuild: taking players into a running match, the waits (every game)
+#include "nnbstate.h"        // NNBuild: the state of the match for a newcomer, one container for every game
+#include "nnbpacket.h"       // NNBuild: writing and reading the bytes of a message (every game)
 #include "blood.h"
 #include "endgame.h"
 #include "levels.h"
@@ -95,7 +97,8 @@ char gNetAddress[48];
 int gNetPort = kNetDefaultPort;
 int gNetPortLocal = -1;
 
-const short kNetVersion = 0x248;   // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces
+const short kNetVersion = 0x249;   // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces;
+                                   // 0x249: the state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h
 
 PKT_STARTGAME gPacketStartGame;
 
@@ -180,26 +183,21 @@ static void netJoinInfoDescribe(char *pzText, size_t nTextSize, const PKT_JOININ
                   pMine->byteVersion, pTheirs->ptrSize*8, pMine->ptrSize*8, pTheirs->sizePlayer, pMine->sizePlayer);
 }
 
-// What comes before the saved game in the state of the match (kNetPktJoinState).
-struct PKT_JOINSTATE {
+// The state of the match (kNetPktJoinState) is one container every game
+// shares (glue/nnbstate.h). Its format is the checksum of PKT_JOININFO: a
+// newcomer whose program or episode file differs from the host's is told so.
+// Its sections:
+//   JOIN  the player list as every machine has it and the counts the waits use
+//   RNG   the game's random numbers: a saved game does not hold their seed
+//   PLYR  the settings the players changed, to be used when they next enter the level
+//   PNET  playerNetStateWrite()
+//   SAVE  the saved game
+static uint32_t netStateFormat(void)
+{
     PKT_JOININFO info;
-    short nPlayer;                      // the number of the player this is for
-    short connecthead;
-    short connectpoint2[kMaxPlayers];
-    short numplayers;
-    int nReadyCount;                    // the host's count of netWaitForEveryone() rounds
-    int nLevelStartCount;               // how many levels the host has started (for the test checksums)
-    unsigned int wrandomseed;           // the game's random numbers: a saved game does not hold their seed
-    unsigned int qrandSeed;
-    unsigned int randomizerSeeds[3];    // db.cpp, set when a map is loaded
-    int chokeCounter[kMaxPlayers];
-    char playerGone[kMaxPlayers];       // players in the list whose connection is lost: nobody waits for them
-    PROFILE profileNet[kMaxPlayers];    // settings the players changed, to be used when they next enter the level
-    PKT_STARTGAME startGame;
-    int nPlayerStateSize;               // playerNetStateSize() bytes follow this header
-    int nDataSize;                      // then the saved game
-    unsigned int nDataCRC;
-};
+    netJoinInfoFill(&info);
+    return Bcrc32(&info, sizeof(info), 0);
+}
 
 extern unsigned int randSeed;           // misc.cpp
 extern int gChokeCounter[kMaxPlayers];  // blood.cpp
@@ -239,12 +237,6 @@ static nnb_chunkin_t s_joinStateIn;   // joining player: the pieces of the state
 // The state of the match goes in pieces of this size, and no more than
 // kNetJoinWindow bytes of them wait to be acknowledged at a time.
 enum { kNetJoinChunk = 4096, kNetJoinWindow = 128*1024, kNetJoinMaxBytes = 64<<20 };
-
-struct PKT_CONNECTINFO {
-    short numplayers;
-    short connecthead;
-    short connectpoint2[kMaxPlayers];
-};
 
 void netServerDisconnect(void)
 {
@@ -323,9 +315,9 @@ void netSendPacket(int nDest, char *pBuffer, int nSize)
         if (gNetPlayerPeer[nDest] != NULL)
         {
             ENetPacket *pNetPacket = enet_packet_create(NULL, nSize + 1, ENET_PACKET_FLAG_RELIABLE);
-            char *pPBuffer = (char*)pNetPacket->data;
-            PutPacketByte(pPBuffer, myconnectindex);
-            PutPacketBuffer(pPBuffer, pBuffer, nSize);
+            nnb_writer_t w = NNB_Writer(pNetPacket->data, nSize + 1);
+            NNB_Put8(&w, myconnectindex);
+            NNB_PutBytes(&w, pBuffer, nSize);
             enet_peer_send(gNetPlayerPeer[nDest], BLOOD_ENET_GAME, pNetPacket);
             enet_host_service(gNetENetServer, NULL, 0);
         }
@@ -335,19 +327,19 @@ void netSendPacket(int nDest, char *pBuffer, int nSize)
         if (nDest == 0)
         {
             ENetPacket *pNetPacket = enet_packet_create(NULL, nSize + 1, ENET_PACKET_FLAG_RELIABLE);
-            char *pPBuffer = (char*)pNetPacket->data;
-            PutPacketByte(pPBuffer, myconnectindex);
-            PutPacketBuffer(pPBuffer, pBuffer, nSize);
+            nnb_writer_t w = NNB_Writer(pNetPacket->data, nSize + 1);
+            NNB_Put8(&w, myconnectindex);
+            NNB_PutBytes(&w, pBuffer, nSize);
             enet_peer_send(gNetENetPeer, BLOOD_ENET_GAME, pNetPacket);
         }
         else
         {
             ENetPacket *pNetPacket = enet_packet_create(NULL, nSize + 3, ENET_PACKET_FLAG_RELIABLE);
-            char *pPBuffer = (char*)pNetPacket->data;
-            PutPacketByte(pPBuffer, BLOOD_SERVICE_SENDTOID);
-            PutPacketByte(pPBuffer, nDest);
-            PutPacketByte(pPBuffer, myconnectindex);
-            PutPacketBuffer(pPBuffer, pBuffer, nSize);
+            nnb_writer_t w = NNB_Writer(pNetPacket->data, nSize + 3);
+            NNB_Put8(&w, BLOOD_SERVICE_SENDTOID);
+            NNB_Put8(&w, nDest);
+            NNB_Put8(&w, myconnectindex);
+            NNB_PutBytes(&w, pBuffer, nSize);
             enet_peer_send(gNetENetPeer, BLOOD_ENET_SERVICE, pNetPacket);
         }
         enet_host_service(gNetENetClient, NULL, 0);
@@ -431,20 +423,77 @@ void netRecordChecksum(int nFrame)
 }
 
 // The rest of a packet from <nPlayer>: its checksums (glue/nnbsynccheck.h).
-static void netGetChecksums(int nPlayer, char *&pPacket, char *pEnd)
+static void netGetChecksums(int nPlayer, nnb_reader_t *r)
 {
     if (!gBloodSync.count)
         netSyncReset();
     bool const bCompare = gGameOptions.nGameType != kGameTypeSinglePlayer && numplayers > 1;
-    int const n = NNB_SyncUnpack(&gBloodSync, nPlayer, (const uint8_t *)pPacket, (int)(pEnd - pPacket), bCompare, netSyncReport);
-    pPacket = n > 0 ? pPacket + n : pEnd;
+    int nLeft = 0;
+    const uint8_t *const p = NNB_GetRest(r, &nLeft);
+    if (nLeft > 0)
+        NNB_SyncUnpack(&gBloodSync, nPlayer, p, nLeft, bCompare, netSyncReport);
 }
 
-static void netPutChecksums(char *&pPacket)
+// This machine's checksums, at the end of an input packet.
+static void netPutChecksums(nnb_writer_t *w)
 {
     if (!gBloodSync.count)
         netSyncReset();
-    pPacket += NNB_SyncPack(&gBloodSync, (uint8_t *)pPacket);
+    if (!w->ok || w->len + NNB_SyncPackMax(&gBloodSync) > w->cap)
+    {
+        w->ok = false;
+        return;
+    }
+    w->len += NNB_SyncPack(&gBloodSync, w->buf + w->len);
+}
+
+// One player's input as it travels: the flags of what changed, the movement,
+// then only the parts the flags name (the flags are set here from the input).
+static void netPutInput(nnb_writer_t *w, GINPUT *pInput)
+{
+    if (pInput->buttonFlags.byte)
+        pInput->syncFlags.buttonChange = 1;
+    if (pInput->keyFlags.word)
+        pInput->syncFlags.keyChange = 1;
+    if (pInput->useFlags.byte)
+        pInput->syncFlags.useChange = 1;
+    if (pInput->newWeapon)
+        pInput->syncFlags.weaponChange = 1;
+    if (pInput->q16mlook)
+        pInput->syncFlags.mlookChange = 1;
+    NNB_Put8(w, pInput->syncFlags.byte);
+    NNB_Put16(w, (uint16_t)pInput->forward);
+    NNB_Put32(w, (uint32_t)pInput->q16turn);
+    NNB_Put16(w, (uint16_t)pInput->strafe);
+    if (pInput->syncFlags.buttonChange)
+        NNB_Put8(w, pInput->buttonFlags.byte);
+    if (pInput->syncFlags.keyChange)
+        NNB_Put16(w, pInput->keyFlags.word);
+    if (pInput->syncFlags.useChange)
+        NNB_Put8(w, pInput->useFlags.byte);
+    if (pInput->syncFlags.weaponChange)
+        NNB_Put8(w, pInput->newWeapon);
+    if (pInput->syncFlags.mlookChange)
+        NNB_Put32(w, (uint32_t)pInput->q16mlook);
+}
+
+static void netGetInputFields(nnb_reader_t *r, GINPUT *pInput)
+{
+    memset(pInput, 0, sizeof(GINPUT));
+    pInput->syncFlags.byte = NNB_Get8(r);
+    pInput->forward = (int16_t)NNB_Get16(r);
+    pInput->q16turn = (fix16_t)NNB_Get32(r);
+    pInput->strafe = (int16_t)NNB_Get16(r);
+    if (pInput->syncFlags.buttonChange)
+        pInput->buttonFlags.byte = NNB_Get8(r);
+    if (pInput->syncFlags.keyChange)
+        pInput->keyFlags.word = NNB_Get16(r);
+    if (pInput->syncFlags.useChange)
+        pInput->useFlags.byte = NNB_Get8(r);
+    if (pInput->syncFlags.weaponChange)
+        pInput->newWeapon = NNB_Get8(r);
+    if (pInput->syncFlags.mlookChange)
+        pInput->q16mlook = (fix16_t)NNB_Get32(r);
 }
 
 short netGetPacket(short *pSource, char *pMessage)
@@ -457,15 +506,15 @@ short netGetPacket(short *pSource, char *pMessage)
     {
         ENetPacket *pEPacket = gNetPacketFifo[gNetPacketTail];
         gNetPacketTail = (gNetPacketTail+1)%kENetFifoSize;
-        char *pPacket = (char*)pEPacket->data;
+        nnb_reader_t r = NNB_Reader(pEPacket->data, (int)pEPacket->dataLength);
         int nSize = (int)pEPacket->dataLength-1;
         if (nSize <= 0 || nSize > (int)sizeof(packet)) // NNBuild: nothing the game sends this way is larger than its buffer
         {
             enet_packet_destroy(pEPacket);
             continue;
         }
-        *pSource = GetPacketByte(pPacket);
-        memcpy(pMessage, pPacket, nSize);
+        *pSource = NNB_Get8(&r);     // the sender, then the message
+        NNB_GetBytes(&r, pMessage, nSize);
         enet_packet_destroy(pEPacket);
         netUpdate();
         return nSize;
@@ -554,8 +603,8 @@ void netGetPackets(void)
     {
         if (nPlayer < 0 || nPlayer >= kMaxPlayers) // NNBuild: the sender's number indexes the player arrays below
             continue;
-        char *pPacket = packet;
-        switch (GetPacketByte(pPacket))
+        nnb_reader_t r = NNB_Reader(packet, nSize);
+        switch (NNB_Get8(&r))
         {
         case 0: // From master
             for (int p = connecthead; p >= 0; p = connectpoint2[p])
@@ -563,73 +612,34 @@ void netGetPackets(void)
                 if (p != myconnectindex)
                 {
                     GINPUT *pInput = &gFifoInput[gNetFifoHead[p]&255][p];
-                    memset(pInput, 0, sizeof(GINPUT));
-                    pInput->syncFlags.byte = GetPacketByte(pPacket);
-                    pInput->forward = GetPacketWord(pPacket);
-                    pInput->q16turn = GetPacketDWord(pPacket);
-                    pInput->strafe = GetPacketWord(pPacket);
-                    if (pInput->syncFlags.buttonChange)
-                        pInput->buttonFlags.byte = GetPacketByte(pPacket);
-                    if (pInput->syncFlags.keyChange)
-                        pInput->keyFlags.word = GetPacketWord(pPacket);
-                    if (pInput->syncFlags.useChange)
-                        pInput->useFlags.byte = GetPacketByte(pPacket);
-                    if (pInput->syncFlags.weaponChange)
-                        pInput->newWeapon = GetPacketByte(pPacket);
-                    if (pInput->syncFlags.mlookChange)
-                        pInput->q16mlook = GetPacketDWord(pPacket);
+                    netGetInputFields(&r, pInput);
                     gPlayerTyping[p] = pInput->keyFlags.isTyping;
                     gNetFifoHead[p]++;
                 }
                 else
                 {
-                    SYNCFLAGS syncFlags;
-                    syncFlags.byte = GetPacketByte(pPacket);
-                    pPacket += 2+4+2;
-                    if (syncFlags.buttonChange)
-                        pPacket++;
-                    if (syncFlags.keyChange)
-                        pPacket+=2;
-                    if (syncFlags.useChange)
-                        pPacket++;
-                    if (syncFlags.weaponChange)
-                        pPacket++;
-                    if (syncFlags.mlookChange)
-                        pPacket+=4;
+                    GINPUT mine;    // our own, as the host passed it on: read past
+                    netGetInputFields(&r, &mine);
                 }
             }
             if (((gNetFifoHead[connecthead]-1)&15)==0)
             {
                 for (int p = connectpoint2[connecthead]; p >= 0; p = connectpoint2[p])
                 {
-                    int nLag = (signed char)GetPacketByte(pPacket);
+                    int nLag = (int8_t)NNB_Get8(&r);
                     if (p == myconnectindex)
                         gNetLag.hostminlag = nLag;
                 }
             }
-            netGetChecksums(nPlayer, pPacket, packet+nSize);
+            netGetChecksums(nPlayer, &r);
             break;
         case 1: // From slave
         {
             GINPUT *pInput = &gFifoInput[gNetFifoHead[nPlayer]&255][nPlayer];
-            memset(pInput, 0, sizeof(GINPUT));
-            pInput->syncFlags.byte = GetPacketByte(pPacket);
-            pInput->forward = GetPacketWord(pPacket);
-            pInput->q16turn = GetPacketDWord(pPacket);
-            pInput->strafe = GetPacketWord(pPacket);
-            if (pInput->syncFlags.buttonChange)
-                pInput->buttonFlags.byte = GetPacketByte(pPacket);
-            if (pInput->syncFlags.keyChange)
-                pInput->keyFlags.word = GetPacketWord(pPacket);
-            if (pInput->syncFlags.useChange)
-                pInput->useFlags.byte = GetPacketByte(pPacket);
-            if (pInput->syncFlags.weaponChange)
-                pInput->newWeapon = GetPacketByte(pPacket);
-            if (pInput->syncFlags.mlookChange)
-                pInput->q16mlook = GetPacketDWord(pPacket);
+            netGetInputFields(&r, pInput);
             gPlayerTyping[nPlayer] = pInput->keyFlags.isTyping;
             gNetFifoHead[nPlayer]++;
-            netGetChecksums(nPlayer, pPacket, packet+nSize);
+            netGetChecksums(nPlayer, &r);
             break;
         }
         case 2:
@@ -638,34 +648,28 @@ void netGetPackets(void)
             {
                 for (int p = connectpoint2[connecthead]; p >= 0; p = connectpoint2[p])
                 {
-                    int nLag = (signed char)GetPacketByte(pPacket);
+                    int nLag = (int8_t)NNB_Get8(&r);
                     if (p == myconnectindex)
                         gNetLag.hostminlag = nLag;
                 }
             }
             GINPUT *pInput = &gFifoInput[gNetFifoHead[nPlayer]&255][nPlayer];
-            memset(pInput, 0, sizeof(GINPUT));
-            pInput->syncFlags.byte = GetPacketByte(pPacket);
-            pInput->forward = GetPacketWord(pPacket);
-            pInput->q16turn = GetPacketDWord(pPacket);
-            pInput->strafe = GetPacketWord(pPacket);
-            if (pInput->syncFlags.buttonChange)
-                pInput->buttonFlags.byte = GetPacketByte(pPacket);
-            if (pInput->syncFlags.keyChange)
-                pInput->keyFlags.word = GetPacketWord(pPacket);
-            if (pInput->syncFlags.useChange)
-                pInput->useFlags.byte = GetPacketByte(pPacket);
-            if (pInput->syncFlags.weaponChange)
-                pInput->newWeapon = GetPacketByte(pPacket);
-            if (pInput->syncFlags.mlookChange)
-                pInput->q16mlook = GetPacketDWord(pPacket);
+            netGetInputFields(&r, pInput);
             gPlayerTyping[nPlayer] = pInput->keyFlags.isTyping;
             gNetFifoHead[nPlayer]++;
-            netGetChecksums(nPlayer, pPacket, packet+nSize);
+            netGetChecksums(nPlayer, &r);
             break;
         }
         case 8: // team message
-            pPacket += 4;
+        {
+            char zText[96];     // with the name it fits the line (buffer)
+            NNB_Get32(&r);  // the sender's number
+            int nLength = 0;
+            const uint8_t *pText = NNB_GetRest(&r, &nLength);
+            nLength = ClipRange(nLength, 0, (int)sizeof(zText) - 1);
+            memcpy(zText, pText, nLength);
+            zText[nLength] = 0;   // (it came with its 0; this is in case it did not)
+            const char *pPacket = zText;
             if (pPacket[0] != '/' || (pPacket[0] == '/' && (!pPacket[1] || (pPacket[1] >= '1' && pPacket[1] <= '8' && pPacket[1] - '1' == myconnectindex))))
             {
                 sprintf(buffer, !VanillaMode() ? "%s (TEAM): %s" : "%s (TEAM) : %s", gProfile[nPlayer].name, pPacket);
@@ -674,8 +678,17 @@ void netGetPackets(void)
                     sndStartSample("DMRADIO", 128, -1);
             }
             break;
+        }
         case 3:
-            pPacket += 4;
+        {
+            char zText[96];     // with the name it fits the line (buffer)
+            NNB_Get32(&r);  // the sender's number
+            int nLength = 0;
+            const uint8_t *pText = NNB_GetRest(&r, &nLength);
+            nLength = ClipRange(nLength, 0, (int)sizeof(zText) - 1);
+            memcpy(zText, pText, nLength);
+            zText[nLength] = 0;   // (it came with its 0; this is in case it did not)
+            const char *pPacket = zText;
             if (pPacket[0] != '/' || (pPacket[0] == '/' && (!pPacket[1] || (pPacket[1] >= '1' && pPacket[1] <= '8' && pPacket[1] - '1' == myconnectindex))))
             {
                 sprintf(buffer, !VanillaMode() ? "%s: %s" : "%s : %s", gProfile[nPlayer].name, pPacket);
@@ -684,11 +697,12 @@ void netGetPackets(void)
                     sndStartSample("DMRADIO", 128, -1);
             }
             break;
+        }
         case 4:
         {
             if (gPlayer[nPlayer].pXSprite && (gPlayer[nPlayer].pXSprite->health == 0) && !VanillaMode()) // if player is dead, don't play taunt
                 break;
-            int nTaunt = GetPacketByte(pPacket);
+            int nTaunt = NNB_Get8(&r);
             if (gPlayer[nPlayer].pSprite && (nTaunt >= 10) && !VanillaMode()) // cultist talk
             {
                 nTaunt = ClipRange(nTaunt-10, 0, 4);
@@ -707,7 +721,9 @@ void netGetPackets(void)
             viewSetMessage(buffer, gColorMsg && !VanillaMode() ? playerColorPalMessage(gPlayer[nPlayer].teamId) : 0);
             break;
         case 7:
-            nPlayer = GetPacketDWord(pPacket);
+            nPlayer = (int)NNB_Get32(&r);
+            if (!r.ok || nPlayer < 0 || nPlayer >= kMaxPlayers)
+                break;
             dassert(nPlayer != myconnectindex);
             netWaitForEveryone(0);
             netPlayerQuit(nPlayer);
@@ -716,13 +732,18 @@ void netGetPackets(void)
         case 248:
         {
             char szMapPath[BMAX_PATH];
-            memcpy(szMapPath, pPacket, sizeof(szMapPath));
-            szMapPath[BMAX_PATH-1] = '\0';
+            int nLength = 0;
+            const uint8_t *pPath = NNB_GetRest(&r, &nLength);
+            nLength = ClipRange(nLength, 0, BMAX_PATH-1);
+            memcpy(szMapPath, pPath, nLength);
+            szMapPath[nLength] = '\0';
             NetAlertMissingMap(!testkopen(szMapPath, 0));
             break;
         }
         case 249:
-            nPlayer = GetPacketDWord(pPacket);
+            nPlayer = (int)NNB_Get32(&r);
+            if (!r.ok || nPlayer < 0 || nPlayer >= kMaxPlayers)
+                break;
             dassert(nPlayer != myconnectindex);
             if (gPacketMode == PACKETMODE_1)
             {
@@ -730,8 +751,7 @@ void netGetPackets(void)
                 // this machine happens to be on, put the machines out of sync. Its last
                 // input, made by the host, has the quit flag: every machine takes it out
                 // at that tick (ProcessFrame). Until then nobody waits for it.
-                if (nPlayer >= 0 && nPlayer < kMaxPlayers)
-                    s_playerGone[nPlayer] = true;
+                s_playerGone[nPlayer] = true;
                 break;
             }
             netPlayerQuit(nPlayer);
@@ -743,25 +763,31 @@ void netGetPackets(void)
         case 251:
             if (s_joinState[nPlayer] != kNetJoinNone) // NNBuild: not in the match yet; its profile comes with kNetPktJoinReady
                 break;
-            memcpy(&gProfile[nPlayer], pPacket, sizeof(PROFILE));
+            if (!NNB_GetBytes(&r, &gProfile[nPlayer], sizeof(PROFILE)))
+                break;
             if (gPlayerMsg.IsWhitespaceOnly(gProfile[nPlayer].name))
                 Bstrncpyz(gProfile[nPlayer].name, gPlayerNames[nPlayer], MAXPLAYERNAME);
             gProfileNet[nPlayer] = gProfile[nPlayer];
             break;
         case 253:
-            memcpy(&gProfileNet[nPlayer], pPacket, sizeof(PROFILE));
+            if (!NNB_GetBytes(&r, &gProfileNet[nPlayer], sizeof(PROFILE)))
+                break;
             if (gPlayerMsg.IsWhitespaceOnly(gProfileNet[nPlayer].name))
                 Bstrncpyz(gProfileNet[nPlayer].name, gPlayerNames[nPlayer], MAXPLAYERNAME);
             break;
         case 252:
-            pPacket += 4;
-            memcpy(&gPacketStartGame, pPacket, sizeof(PKT_STARTGAME));
-            if (gPacketStartGame.version != kNetVersion)
+        {
+            PKT_STARTGAME startGame;
+            NNB_Get32(&r);  // the sender's number
+            NNB_GetBytes(&r, &startGame, sizeof(startGame));
+            if (!r.ok || startGame.version != kNetVersion)
                 ThrowError("\nThese versions of Blood cannot play together.\n");
+            gPacketStartGame = startGame;
             gStartNewGame = 1;
             SetGameVanillaMode(0); // turn off vanilla mode for multiplayer so menus don't get bugged
             gPlayerRoundEnding = 0;
             break;
+        }
         case 255:
             keystatus[1] = 1;
             break;
@@ -769,19 +795,24 @@ void netGetPackets(void)
         case kNetPktServerMessage:
         {
             char zText[kScriptTextMax + 1];
-            int const nLength = ClipRange(nSize - 2, 0, kScriptTextMax);
-            memcpy(zText, pPacket, nLength);
+            int nLength = 0;
+            const uint8_t *pText = NNB_GetRest(&r, &nLength);
+            nLength = ClipRange(nLength - 1, 0, kScriptTextMax);   // the text, then its 0
+            memcpy(zText, pText, nLength);
             zText[nLength] = 0;
             bloodScriptPacket(nPlayer, packet[0] == kNetPktServerCommand, zText);
             break;
         }
         case kNetPktJoinReady:  // NNBuild: a player who connected while the match runs has loaded the game
         {
-            if (gNetMode != NETWORK_SERVER || nPlayer <= 0 || nPlayer >= kMaxPlayers || s_joinState[nPlayer] != kNetJoinConnected
-                || nSize < 1 + (int)sizeof(PKT_JOININFO) + (int)sizeof(PROFILE))
+            if (gNetMode != NETWORK_SERVER || nPlayer <= 0 || nPlayer >= kMaxPlayers || s_joinState[nPlayer] != kNetJoinConnected)
                 break;
             PKT_JOININFO theirs, mine;
-            GetPacketBuffer(pPacket, &theirs, sizeof(theirs));
+            PROFILE profile;
+            NNB_GetBytes(&r, &theirs, sizeof(theirs));
+            NNB_GetBytes(&r, &profile, sizeof(profile));
+            if (!r.ok)
+                break;
             netJoinInfoFill(&mine);
             theirs.zIniName[sizeof(theirs.zIniName)-1] = 0;
             if (memcmp(&theirs, &mine, sizeof(mine)))
@@ -792,7 +823,7 @@ void netGetPackets(void)
                 netServerDropJoiner(nPlayer, kNetByeDifferentBuild);
                 break;
             }
-            GetPacketBuffer(pPacket, &s_joinProfile[nPlayer], sizeof(PROFILE));
+            s_joinProfile[nPlayer] = profile;
             s_joinProfile[nPlayer].name[MAXPLAYERNAME-1] = 0;
             if (gPlayerMsg.IsWhitespaceOnly(s_joinProfile[nPlayer].name))
                 Bstrncpyz(s_joinProfile[nPlayer].name, gPlayerNames[nPlayer], MAXPLAYERNAME);
@@ -803,16 +834,25 @@ void netGetPackets(void)
         case kNetPktJoinFreeze: // NNBuild: the host stops the match at this tick to let a player in
             if (gNetMode == NETWORK_CLIENT && nPlayer == connecthead)
             {
-                s_freezeTick = GetPacketDWord(pPacket);
+                int const nTick = (int)NNB_Get32(&r);
+                if (!r.ok)
+                    break;
+                s_freezeTick = nTick;
                 s_freezePending = true;
             }
             break;
         case kNetPktJoinGo:     // NNBuild: the host's answer once every machine has stopped
             if (gNetMode == NETWORK_CLIENT && nPlayer == connecthead)
             {
-                s_goState = GetPacketByte(pPacket) ? 1 : 2;
-                s_goPlayer = (unsigned char)GetPacketByte(pPacket);
-                GetPacketBuffer(pPacket, &s_goProfile, sizeof(PROFILE));
+                bool const bJoin = NNB_Get8(&r) != 0;
+                int const nWho = NNB_Get8(&r);
+                PROFILE profile;
+                NNB_GetBytes(&r, &profile, sizeof(profile));
+                if (!r.ok)
+                    break;
+                s_goState = bJoin ? 1 : 2;
+                s_goPlayer = nWho;
+                s_goProfile = profile;
                 s_goProfile.name[MAXPLAYERNAME-1] = 0;
             }
             break;
@@ -847,10 +887,10 @@ void netBroadcastMyLogoff(bool bRestart)
 {
     if (numplayers < 2)
         return;
-    char *pPacket = packet;
-    PutPacketByte(pPacket, 7);
-    PutPacketDWord(pPacket, myconnectindex);
-    netSendPacketAll(packet, pPacket - packet);
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, 7);
+    NNB_Put32(&w, myconnectindex);
+    netSendPacketAll(packet, w.len);
     netWaitForEveryone(0);
     ready2send = 0;
     gQuitGame = true;
@@ -877,10 +917,10 @@ void netBroadcastPlayerInfo(int nPlayer)
     if (numplayers < 2)
         return;
     pProfile->skill = gProfileNet[nPlayer].skill = gSkill; // only update skill if in multiplayer
-    char *pPacket = packet;
-    PutPacketByte(pPacket, 251);
-    PutPacketBuffer(pPacket, pProfile, sizeof(PROFILE));
-    netSendPacketAll(packet, pPacket-packet);
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, 251);
+    NNB_PutBytes(&w, pProfile, sizeof(PROFILE));
+    netSendPacketAll(packet, w.len);
 }
 
 void netBroadcastPlayerInfoUpdate(int nPlayer)
@@ -899,10 +939,10 @@ void netBroadcastPlayerInfoUpdate(int nPlayer)
     if (numplayers < 2)
         return;
     pProfile->skill = gSkill; // only update skill if in multiplayer
-    char *pPacket = packet;
-    PutPacketByte(pPacket, 253);
-    PutPacketBuffer(pPacket, pProfile, sizeof(PROFILE));
-    netSendPacketAll(packet, pPacket-packet);
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, 253);
+    NNB_PutBytes(&w, pProfile, sizeof(PROFILE));
+    netSendPacketAll(packet, w.len);
     gNetNotifyProfileUpdate = true;
 }
 
@@ -911,11 +951,11 @@ void netBroadcastNewGame(void)
     if (numplayers < 2)
         return;
     gPacketStartGame.version = kNetVersion;
-    char *pPacket = packet;
-    PutPacketByte(pPacket, 252);
-    PutPacketDWord(pPacket, myconnectindex);
-    PutPacketBuffer(pPacket, &gPacketStartGame, sizeof(PKT_STARTGAME));
-    netSendPacketAll(packet, pPacket-packet);
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, 252);
+    NNB_Put32(&w, myconnectindex);
+    NNB_PutBytes(&w, &gPacketStartGame, sizeof(PKT_STARTGAME));
+    netSendPacketAll(packet, w.len);
 }
 
 void netBroadcastTaunt(int nPlayer, int nTaunt)
@@ -927,10 +967,10 @@ void netBroadcastTaunt(int nPlayer, int nTaunt)
     gPlayer[nPlayer].tauntTime = (gLevelTime>>6);
     if (numplayers > 1)
     {
-        char *pPacket = packet;
-        PutPacketByte(pPacket, 4);
-        PutPacketByte(pPacket, nTaunt);
-        netSendPacketAll(packet, pPacket-packet);
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, 4);
+        NNB_Put8(&w, nTaunt);
+        netSendPacketAll(packet, w.len);
     }
     sndStartSample(4400+nTaunt, 128, 1, 0);
 }
@@ -945,10 +985,10 @@ void netBroadcastTauntRandom(int nPlayer)
     const int nTaunt = QRandom(5);
     if (numplayers > 1)
     {
-        char *pPacket = packet;
-        PutPacketByte(pPacket, 4);
-        PutPacketByte(pPacket, 10+nTaunt);
-        netSendPacketAll(packet, pPacket-packet);
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, 4);
+        NNB_Put8(&w, 10+nTaunt);
+        netSendPacketAll(packet, w.len);
     }
     sndStartSample(1008+nTaunt, 2, 1, 0);
 }
@@ -958,10 +998,11 @@ void netBroadcastUserMapPath(const char *pzMapFilename)
     if (numplayers > 1)
     {
         int nSize = strlen(pzMapFilename);
-        char *pPacket = packet;
-        PutPacketByte(pPacket, 248);
-        PutPacketBuffer(pPacket, pzMapFilename, nSize+1);
-        netSendPacketAll(packet, pPacket-packet);
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, 248);
+        NNB_PutBytes(&w, pzMapFilename, nSize+1);
+        if (w.ok)
+            netSendPacketAll(packet, w.len);
     }
 }
 
@@ -970,20 +1011,22 @@ void netBroadcastMessage(int nPlayer, const char *pzMessage, const char bTeamMes
     if (numplayers > 1)
     {
         int nSize = strlen(pzMessage);
-        char *pPacket = packet;
-        PutPacketByte(pPacket, !bTeamMessage ? 3 : 8);
-        PutPacketDWord(pPacket, nPlayer);
-        PutPacketBuffer(pPacket, pzMessage, nSize+1);
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, !bTeamMessage ? 3 : 8);
+        NNB_Put32(&w, nPlayer);
+        NNB_PutBytes(&w, pzMessage, nSize+1);
+        if (!w.ok)
+            return;
         if (!bTeamMessage)
         {
-            netSendPacketAll(packet, pPacket-packet);
+            netSendPacketAll(packet, w.len);
         }
         else
         {
             for (int p = connecthead; p >= 0; p = connectpoint2[p])
             {
                 if ((p != myconnectindex) && (gPlayer[p].teamId == gPlayer[myconnectindex].teamId))
-                    netSendPacket(p, packet, pPacket-packet);
+                    netSendPacket(p, packet, w.len);
             }
         }
     }
@@ -997,12 +1040,12 @@ void netSendServerText(int nDest, bool bCommand, const char *pzText)
     if (gNetMode == NETWORK_NONE || !pzText)
         return;
     char buffer[2 + kScriptTextMax + 1];
-    char *pPacket = buffer;
     int const nSize = ClipHigh((int)strlen(pzText), kScriptTextMax);
-    PutPacketByte(pPacket, bCommand ? kNetPktServerCommand : kNetPktServerMessage);
-    PutPacketBuffer(pPacket, pzText, nSize);
-    PutPacketByte(pPacket, 0);
-    netSendPacket(nDest, buffer, pPacket-buffer);
+    nnb_writer_t w = NNB_Writer(buffer, sizeof(buffer));
+    NNB_Put8(&w, bCommand ? kNetPktServerCommand : kNetPktServerMessage);
+    NNB_PutBytes(&w, pzText, nSize);
+    NNB_Put8(&w, 0);
+    netSendPacket(nDest, buffer, w.len);
 }
 
 void netBroadcastNotifySpectating(int nPlayer)
@@ -1012,10 +1055,10 @@ void netBroadcastNotifySpectating(int nPlayer)
     gNetNotifySpectating = true;
     if (numplayers > 1)
     {
-        char *pPacket = packet;
-        PutPacketByte(pPacket, 6);
-        PutPacketDWord(pPacket, nPlayer);
-        netSendPacketAll(packet, pPacket-packet);
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, 6);
+        NNB_Put32(&w, nPlayer);
+        netSendPacketAll(packet, w.len);
     }
 }
 
@@ -1035,9 +1078,9 @@ struct BloodBarrier
 
     void send(int, int32_t)
     {
-        char *pPacket = packet;
-        PutPacketByte(pPacket, 250);
-        netSendPacketAll(packet, pPacket-packet);
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, 250);
+        netSendPacketAll(packet, w.len);
     }
 
     bool giveUp(int p, uint32_t) { return s_playerGone[p] != 0; }   // a lost player will never answer
@@ -1072,10 +1115,11 @@ void netBroadcastFrag(const char *pzString)
         int nLength = strlen(pzString);
         if (nLength > 0)
         {
-            char *pPacket = packet;
-            PutPacketByte(pPacket, 5);
-            PutPacketBuffer(pPacket, pzString, nLength+1);
-            netSendPacketAll(packet, pPacket-packet);
+            nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+            NNB_Put8(&w, 5);
+            NNB_PutBytes(&w, pzString, nLength+1);
+            if (w.ok)
+                netSendPacketAll(packet, w.len);
         }
     }
 }
@@ -1083,14 +1127,14 @@ void netBroadcastFrag(const char *pzString)
 void netSendEmptyPackets(void)
 {
     ClockTicks nClock = totalclock;
-    char *pPacket = packet;
-    PutPacketByte(pPacket, 254);
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, 254);
     for (int i = 0; i < 8; i++)
     {
         if (nClock <= totalclock)
         {
             nClock = totalclock+kTicsPerFrame;
-            netSendPacketAll(packet, pPacket-packet);
+            netSendPacketAll(packet, w.len);
         }
     }
 }
@@ -1129,53 +1173,30 @@ void netMasterUpdate(void)
             {
                 if (v4)
                     return;
-                char *pPacket = packet;
-                PutPacketByte(pPacket, 254);
+                nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+                NNB_Put8(&w, 254);
                 for (; p >= 0; p = connectpoint2[p])
-                    netSendPacket(p, packet, pPacket-packet);
+                    netSendPacket(p, packet, w.len);
                 return;
             }
         v4 = 1;
-        char *pPacket = packet;
-        PutPacketByte(pPacket, 0);
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, 0);
         for (int p = connecthead; p >= 0; p = connectpoint2[p])
         {
             GINPUT *pInput = &gFifoInput[gNetFifoMasterTail&255][p];
-            if (pInput->buttonFlags.byte)
-                pInput->syncFlags.buttonChange = 1;
-            if (pInput->keyFlags.word)
-                pInput->syncFlags.keyChange = 1;
-            if (pInput->useFlags.byte)
-                pInput->syncFlags.useChange = 1;
-            if (pInput->newWeapon)
-                pInput->syncFlags.weaponChange = 1;
-            if (pInput->q16mlook)
-                pInput->syncFlags.mlookChange = 1;
-            PutPacketByte(pPacket, pInput->syncFlags.byte);
-            PutPacketWord(pPacket, pInput->forward);
-            PutPacketDWord(pPacket, pInput->q16turn);
-            PutPacketWord(pPacket, pInput->strafe);
-            if (pInput->syncFlags.buttonChange)
-                PutPacketByte(pPacket, pInput->buttonFlags.byte);
-            if (pInput->syncFlags.keyChange)
-                PutPacketWord(pPacket, pInput->keyFlags.word);
-            if (pInput->syncFlags.useChange)
-                PutPacketByte(pPacket, pInput->useFlags.byte);
-            if (pInput->syncFlags.weaponChange)
-                PutPacketByte(pPacket, pInput->newWeapon);
-            if (pInput->syncFlags.mlookChange)
-                PutPacketDWord(pPacket, pInput->q16mlook);
+            netPutInput(&w, pInput);
             gPlayerTyping[p] = pInput->keyFlags.isTyping;
         }
         if (NNB_LagUpdateDue(gNetFifoMasterTail, 16))
         {
             for (int p = connectpoint2[connecthead]; p >= 0; p = connectpoint2[p])
-                PutPacketByte(pPacket, NNB_LagReport(&gNetLag, p));
+                NNB_Put8(&w, NNB_LagReport(&gNetLag, p));
             NNB_LagClearMins(&gNetLag);
         }
-        netPutChecksums(pPacket);
+        netPutChecksums(&w);
         for (int p = connectpoint2[connecthead]; p >= 0; p = connectpoint2[p])
-            netSendPacket(p, packet, pPacket-packet);
+            netSendPacket(p, packet, w.len);
         gNetFifoMasterTail++;
     } while (1);
 }
@@ -1212,84 +1233,38 @@ void netGetInput(void)
         NNB_LagUpdate(&gNetLag);
     if (gPacketMode == PACKETMODE_2)
     {
-        char *pPacket = packet;
-        PutPacketByte(pPacket, 2);
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, 2);
         if (((gNetFifoHead[myconnectindex]-1)&15) == 0)
         {
             if (myconnectindex == connecthead)
             {
                 for (int p = connectpoint2[connecthead]; p >= 0; p = connectpoint2[p])
-                    PutPacketByte(pPacket, NNB_LagReport(&gNetLag, p));
+                    NNB_Put8(&w, NNB_LagReport(&gNetLag, p));
             }
             else
                 totalclock -= NNB_LagClockShift(&gNetLag, connecthead) * kTicsPerFrame;
             NNB_LagClearMins(&gNetLag);
         }
-        if (input.buttonFlags.byte)
-            input.syncFlags.buttonChange = 1;
-        if (input.keyFlags.word)
-            input.syncFlags.keyChange = 1;
-        if (input.useFlags.byte)
-            input.syncFlags.useChange = 1;
-        if (input.newWeapon)
-            input.syncFlags.weaponChange = 1;
-        if (input.q16mlook)
-            input.syncFlags.mlookChange = 1;
-        PutPacketByte(pPacket, input.syncFlags.byte);
-        PutPacketWord(pPacket, input.forward);
-        PutPacketDWord(pPacket, input.q16turn);
-        PutPacketWord(pPacket, input.strafe);
-        if (input.syncFlags.buttonChange)
-            PutPacketByte(pPacket, input.buttonFlags.byte);
-        if (input.syncFlags.keyChange)
-            PutPacketWord(pPacket, input.keyFlags.word);
-        if (input.syncFlags.useChange)
-            PutPacketByte(pPacket, input.useFlags.byte);
-        if (input.syncFlags.weaponChange)
-            PutPacketByte(pPacket, input.newWeapon);
-        if (input.syncFlags.mlookChange)
-            PutPacketDWord(pPacket, input.q16mlook);
+        netPutInput(&w, &input);
         gPlayerTyping[myconnectindex] = input.keyFlags.isTyping;
-        netPutChecksums(pPacket);
-        netSendPacketAll(packet, pPacket-packet);
+        netPutChecksums(&w);
+        netSendPacketAll(packet, w.len);
         return;
     }
     if (myconnectindex != connecthead)
     {
-        char *pPacket = packet;
-        PutPacketByte(pPacket, 1);
-        if (input.buttonFlags.byte)
-            input.syncFlags.buttonChange = 1;
-        if (input.keyFlags.word)
-            input.syncFlags.keyChange = 1;
-        if (input.useFlags.byte)
-            input.syncFlags.useChange = 1;
-        if (input.newWeapon)
-            input.syncFlags.weaponChange = 1;
-        if (input.q16mlook)
-            input.syncFlags.mlookChange = 1;
-        PutPacketByte(pPacket, input.syncFlags.byte);
-        PutPacketWord(pPacket, input.forward);
-        PutPacketDWord(pPacket, input.q16turn);
-        PutPacketWord(pPacket, input.strafe);
-        if (input.syncFlags.buttonChange)
-            PutPacketByte(pPacket, input.buttonFlags.byte);
-        if (input.syncFlags.keyChange)
-            PutPacketWord(pPacket, input.keyFlags.word);
-        if (input.syncFlags.useChange)
-            PutPacketByte(pPacket, input.useFlags.byte);
-        if (input.syncFlags.weaponChange)
-            PutPacketByte(pPacket, input.newWeapon);
-        if (input.syncFlags.mlookChange)
-            PutPacketDWord(pPacket, input.q16mlook);
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, 1);
+        netPutInput(&w, &input);
         gPlayerTyping[myconnectindex] = input.keyFlags.isTyping;
         if (NNB_LagUpdateDue(gNetFifoHead[myconnectindex]-1, 16))
         {
             totalclock -= NNB_LagClockShift(&gNetLag, connecthead) * kTicsPerFrame;
             NNB_LagClearMins(&gNetLag);
         }
-        netPutChecksums(pPacket);
-        netSendPacket(connecthead, packet, pPacket-packet);
+        netPutChecksums(&w);
+        netSendPacket(connecthead, packet, w.len);
         return;
     }
     netMasterUpdate();
@@ -1320,9 +1295,10 @@ void netGetInput(void)
 //    the others load too, and all have the same state. Loading also starts the
 //    input numbering at 0 on every machine.
 // 5. The host sends its saved game to the new player, with the few things the
-//    simulation reads that a saved game does not hold (PKT_JOINSTATE), in pieces
-//    (kNetPktJoinState, glue/nnblatejoin.h). The new player puts them together
-//    and loads it (netLateJoinClient).
+//    simulation reads that a saved game does not hold, in one container
+//    (glue/nnbstate.h) sent in pieces (kNetPktJoinState, glue/nnblatejoin.h).
+//    The new player puts them together, opens the container and loads it
+//    (netLateJoinClient).
 // 6. netWaitForEveryone() again, now with the new player, and the match goes on.
 //
 // A player whose connection is lost leaves by an input the host makes for it
@@ -1373,20 +1349,20 @@ static bool netServerPlayerLost(int nPlayer, const char *pzHow)
     // This runs inside netSendPacket() too, whose caller may be using the
     // shared packet buffer: build the message elsewhere.
     char quitPacket[8];
-    char *pPacket = quitPacket;
-    PutPacketByte(pPacket, 249);
-    PutPacketDWord(pPacket, nPlayer);
+    nnb_writer_t w = NNB_Writer(quitPacket, sizeof(quitPacket));
+    NNB_Put8(&w, 249);
+    NNB_Put32(&w, nPlayer);
     if (gPacketMode == PACKETMODE_1)
     {
         // The other machines must take the player out at the same tick as
         // this one. Tell them that nobody waits for it any more; its last
         // input, with the quit flag, is made in netMasterUpdate().
         s_playerGone[nPlayer] = true;
-        netSendPacketAll(quitPacket, pPacket - quitPacket);
+        netSendPacketAll(quitPacket, w.len);
         return true;
     }
     // TODO: Game most likely will go out of sync here...
-    netSendPacketAll(quitPacket, pPacket - quitPacket);
+    netSendPacketAll(quitPacket, w.len);
     netPlayerQuit(nPlayer);
     netWaitForEveryone(0);
     if (gNetPlayers <= 1)
@@ -1500,10 +1476,11 @@ static void netServerAcceptLate(ENetPeer *pPeer)
     gNetPlayerPeer[nPlayer] = pPeer;
     s_joinState[nPlayer] = kNetJoinConnected;
     Net_SendGameFiles(nPlayer);
-    char buffer[2];
-    buffer[0] = BLOOD_SERVICE_LATEJOIN;
-    buffer[1] = nPlayer;
-    ENetPacket *pEPacket = enet_packet_create(buffer, sizeof(buffer), ENET_PACKET_FLAG_RELIABLE);
+    uint8_t buffer[2];
+    nnb_writer_t w = NNB_Writer(buffer, sizeof(buffer));
+    NNB_Put8(&w, BLOOD_SERVICE_LATEJOIN);
+    NNB_Put8(&w, nPlayer);
+    ENetPacket *pEPacket = enet_packet_create(buffer, w.len, ENET_PACKET_FLAG_RELIABLE);
     enet_peer_send(pPeer, BLOOD_ENET_SERVICE, pEPacket);
 }
 
@@ -1616,10 +1593,10 @@ struct BlJoinHost
             char buffer[16];
             netMasterUpdate(); // everything that can be sent is sent; the players stop where this ends
             NNB_FreezeName(&s_joinFreeze, gNetFifoMasterTail);
-            char *pPacket = buffer;
-            PutPacketByte(pPacket, kNetPktJoinFreeze);
-            PutPacketDWord(pPacket, s_joinFreeze.tick);
-            netSendPacketAll(buffer, pPacket-buffer);
+            nnb_writer_t w = NNB_Writer(buffer, sizeof(buffer));
+            NNB_Put8(&w, kNetPktJoinFreeze);
+            NNB_Put32(&w, s_joinFreeze.tick);
+            netSendPacketAll(buffer, w.len);
         }
     }
 
@@ -1639,12 +1616,12 @@ struct BlJoinHost
 
         // The player may have gone while we stopped. The others wait for an answer either way.
         bool bJoin = gNetPlayerPeer[slot] != NULL && s_joinState[slot] == kNetJoinReady;
-        char *pPacket = buffer;
-        PutPacketByte(pPacket, kNetPktJoinGo);
-        PutPacketByte(pPacket, bJoin);
-        PutPacketByte(pPacket, slot);
-        PutPacketBuffer(pPacket, &s_joinProfile[slot], sizeof(PROFILE));
-        netSendPacketAll(buffer, pPacket-buffer);
+        nnb_writer_t w = NNB_Writer(buffer, sizeof(buffer));
+        NNB_Put8(&w, kNetPktJoinGo);
+        NNB_Put8(&w, bJoin);
+        NNB_Put8(&w, slot);
+        NNB_PutBytes(&w, &s_joinProfile[slot], sizeof(PROFILE));
+        netSendPacketAll(buffer, w.len);
 
         if (bJoin)
         {
@@ -1657,36 +1634,43 @@ struct BlJoinHost
 
         if (bJoin && gNetPlayerPeer[slot])
         {
-            PKT_JOINSTATE state;
-            memset(&state, 0, sizeof(state));
-            netJoinInfoFill(&state.info);
-            state.nPlayer = slot;
-            state.connecthead = connecthead;
-            for (int i = 0; i < kMaxPlayers; i++)
-                state.connectpoint2[i] = connectpoint2[i];
-            state.numplayers = numplayers;
-            state.nReadyCount = gPlayerReady[myconnectindex];
-            state.nLevelStartCount = gLevelStartCount;
-            state.wrandomseed = wrandomseed;
-            state.qrandSeed = randSeed;
-            dbRandomizerSeeds(state.randomizerSeeds, false);
-            memcpy(state.chokeCounter, gChokeCounter, sizeof(state.chokeCounter));
-            for (int i = 0; i < kMaxPlayers; i++)
-                state.playerGone[i] = s_playerGone[i];
-            memcpy(state.profileNet, gProfileNet, sizeof(state.profileNet));
-            state.startGame = gPacketStartGame;
-            state.nPlayerStateSize = playerNetStateSize();
-            state.nDataSize = nDataSize;
-            state.nDataCRC = Bcrc32(pData, nDataSize, 0);
+            nnb_statewriter_t sw;
+            NNB_StateBegin(&sw);
 
-            int32_t const nStateSize = sizeof(state) + state.nPlayerStateSize + nDataSize;
-            char *const pState = (char *)Xmalloc(nStateSize);
-            char *pOut = pState;
-            memcpy(pOut, &state, sizeof(state));
-            pOut += sizeof(state);
-            playerNetStateWrite(pOut);
-            pOut += state.nPlayerStateSize;
-            memcpy(pOut, pData, nDataSize);
+            uint8_t join[64 + 8*kMaxPlayers + sizeof(PKT_STARTGAME)];
+            nnb_writer_t w = NNB_Writer(join, sizeof(join));
+            NNB_Put16(&w, slot);                        // the number of the player this is for
+            NNB_Put16(&w, connecthead);
+            for (int i = 0; i < kMaxPlayers; i++)
+                NNB_Put16(&w, connectpoint2[i]);
+            NNB_Put16(&w, numplayers);
+            NNB_Put32(&w, gPlayerReady[myconnectindex]); // the host's count of netWaitForEveryone() rounds
+            NNB_Put32(&w, gLevelStartCount);            // how many levels the host has started (for the test checksums)
+            for (int i = 0; i < kMaxPlayers; i++)
+                NNB_Put32(&w, gChokeCounter[i]);
+            for (int i = 0; i < kMaxPlayers; i++)       // players in the list whose connection is lost: nobody waits for them
+                NNB_Put8(&w, s_playerGone[i]);
+            NNB_PutBytes(&w, &gPacketStartGame, sizeof(PKT_STARTGAME));
+            NNB_StateAdd(&sw, "JOIN", join, w.len);
+
+            uint8_t rng[20];
+            unsigned int randomizerSeeds[3];            // db.cpp, set when a map is loaded
+            dbRandomizerSeeds(randomizerSeeds, false);
+            w = NNB_Writer(rng, sizeof(rng));
+            NNB_Put32(&w, wrandomseed);
+            NNB_Put32(&w, randSeed);
+            for (int i = 0; i < 3; i++)
+                NNB_Put32(&w, randomizerSeeds[i]);
+            NNB_StateAdd(&sw, "RNG ", rng, w.len);
+
+            NNB_StateAdd(&sw, "PLYR", gProfileNet, sizeof(gProfileNet));
+            uint8_t *const pPlayerState = NNB_StateAdd(&sw, "PNET", NULL, playerNetStateSize());
+            if (pPlayerState)
+                playerNetStateWrite((char *)pPlayerState);
+            NNB_StateAdd(&sw, "SAVE", pData, nDataSize);
+
+            int32_t nStateSize = 0;
+            uint8_t *const pState = NNB_StateFinish(&sw, NNB_GAME_BLOOD, netStateFormat(), s_joinFreeze.tick, true, &nStateSize);
             LOG_F(INFO, "Blood net: sending the state of the match to player %d (%d bytes in %d pieces)", slot,
                   (int)nStateSize, (int)((nStateSize + kNetJoinChunk - 1) / kNetJoinChunk));
 
@@ -1695,12 +1679,12 @@ struct BlJoinHost
             // of them waiting to be acknowledged.
             ENetPeer *const pPeer = gNetPlayerPeer[slot];
             uint8_t const head[2] = { (uint8_t)myconnectindex, (uint8_t)kNetPktJoinState };
-            bool const bSent = NNB_ChunkSend(head, 2, pState, nStateSize, kNetJoinChunk,
+            bool const bSent = pState && NNB_ChunkSend(head, 2, pState, nStateSize, kNetJoinChunk,
                 [pPeer](const uint8_t *pkt, int len) {
                     enet_peer_send(pPeer, BLOOD_ENET_GAME, enet_packet_create(const_cast<uint8_t *>(pkt), len, ENET_PACKET_FLAG_RELIABLE));
                 },
                 [pPeer] { return NNB_EnetDrainPeer(gNetENetServer, pPeer, kNetJoinWindow); });
-            Xfree(pState);
+            free(pState);
             if (!bSent)
             {
                 // It is in the match on every machine already: it leaves it as
@@ -1814,65 +1798,84 @@ void netLateJoinUpdate(void)
 // it cannot be used, and we are not in a match.
 static bool netLateJoinEnter(void)
 {
-    PKT_JOININFO info;
-    netJoinInfoFill(&info);
-
-    // The pieces, put together (netUpdate).
-    const char *pIn = (const char *)s_joinStateIn.data;
-    size_t const nLength = NNB_ChunkInSize(&s_joinStateIn);
-    PKT_JOINSTATE state;
+    // The pieces, put together (netUpdate), opened: the container checks
+    // what was sent, its size and checksum, and unpacks it.
+    nnb_state_t st;
     const char *pzError = NULL;
-    if (nLength < sizeof(state))
-        pzError = "it is too short";
-    else
+    if (!NNB_StateOpen(&st, s_joinStateIn.data, NNB_ChunkInSize(&s_joinStateIn), NNB_GAME_BLOOD, netStateFormat()))
+        pzError = st.error;
+    NNB_ChunkInFree(&s_joinStateIn);
+
+    int32_t nJoin = 0, nRng = 0, nProfiles = 0, nPlayerState = 0, nData = 0;
+    const uint8_t *pJoin = NULL, *pRng = NULL, *pProfiles = NULL, *pPlayerState = NULL, *pData = NULL;
+    short nPlayer = 0, nConnectHead = 0, nNumPlayers = 0, connectpoint2In[kMaxPlayers];
+    int nReadyCount = 0, nLevelStartCount = 0, chokeCounter[kMaxPlayers];
+    char playerGone[kMaxPlayers];
+    PKT_STARTGAME startGame;
+    if (!pzError)
     {
-        memcpy(&state, pIn, sizeof(state));
-        pIn += sizeof(state);
-        state.info.zIniName[sizeof(state.info.zIniName)-1] = 0;
-        if (memcmp(&state.info, &info, sizeof(info)))
-            pzError = "the host runs a different build of the program, or another episode file";
-        else if (state.nPlayerStateSize != playerNetStateSize() || state.nDataSize <= 0
-                 || nLength != sizeof(state) + state.nPlayerStateSize + state.nDataSize)
-            pzError = "its size is wrong";
-        else if (state.nDataCRC != Bcrc32(pIn + state.nPlayerStateSize, state.nDataSize, 0))
-            pzError = "its checksum is wrong";
-        else if (state.nPlayer <= 0 || state.nPlayer >= kMaxPlayers || state.connecthead != 0)
+        pJoin = NNB_StateFind(&st, "JOIN", &nJoin);
+        pRng = NNB_StateFind(&st, "RNG ", &nRng);
+        pProfiles = NNB_StateFind(&st, "PLYR", &nProfiles);
+        pPlayerState = NNB_StateFind(&st, "PNET", &nPlayerState);
+        pData = NNB_StateFind(&st, "SAVE", &nData);
+        nnb_reader_t r = NNB_Reader(pJoin, nJoin);
+        nPlayer = (short)NNB_Get16(&r);
+        nConnectHead = (short)NNB_Get16(&r);
+        for (int i = 0; i < kMaxPlayers; i++)
+            connectpoint2In[i] = (short)NNB_Get16(&r);
+        nNumPlayers = (short)NNB_Get16(&r);
+        nReadyCount = (int)NNB_Get32(&r);
+        nLevelStartCount = (int)NNB_Get32(&r);
+        for (int i = 0; i < kMaxPlayers; i++)
+            chokeCounter[i] = (int)NNB_Get32(&r);
+        for (int i = 0; i < kMaxPlayers; i++)
+            playerGone[i] = (char)NNB_Get8(&r);
+        NNB_GetBytes(&r, &startGame, sizeof(startGame));
+        if (!pJoin || !r.ok || !pRng || nRng != 20 || nProfiles != (int32_t)sizeof(gProfileNet)
+            || !pPlayerState || nPlayerState != playerNetStateSize() || !pData || nData <= 0)
+            pzError = "a part of it is missing or of the wrong size";
+        else if (nPlayer <= 0 || nPlayer >= kMaxPlayers || nConnectHead != 0)
             pzError = "its player list is wrong";
     }
     if (pzError)
     {
         LOG_F(ERROR, "Blood net: cannot use the state of the match the host sent: %s", pzError);
-        NNB_ChunkInFree(&s_joinStateIn);
+        NNB_StateFree(&st);
         netDeinitialize();
         netResetToSinglePlayer();
         return false;
     }
 
     // The players of the match, as every machine in it has them.
-    myconnectindex = state.nPlayer;
-    connecthead = state.connecthead;
+    myconnectindex = nPlayer;
+    connecthead = nConnectHead;
     for (int i = 0; i < kMaxPlayers; i++)
-        connectpoint2[i] = state.connectpoint2[i];
-    gInitialNetPlayers = gNetPlayers = numplayers = state.numplayers;
+        connectpoint2[i] = connectpoint2In[i];
+    gInitialNetPlayers = gNetPlayers = numplayers = nNumPlayers;
     gViewIndex = myconnectindex;
     gMe = gView = &gPlayer[myconnectindex];
-    gPacketStartGame = state.startGame;
+    gPacketStartGame = startGame;
     gGameOptions.nGameType = gPacketStartGame.gameType; // the saved game sets it again; until then this is no single-player game
     VanillaModeUpdate();
 
-    LoadSave::LoadNetSnapshot(pIn + state.nPlayerStateSize, state.nDataSize);
+    LoadSave::LoadNetSnapshot((const char *)pData, nData);
 
     // What the simulation reads and the saved game does not hold.
-    wrandomseed = state.wrandomseed;
-    randSeed = state.qrandSeed;
-    dbRandomizerSeeds(state.randomizerSeeds, true);
-    memcpy(gChokeCounter, state.chokeCounter, sizeof(state.chokeCounter));
-    memcpy(gProfileNet, state.profileNet, sizeof(state.profileNet));
+    nnb_reader_t r = NNB_Reader(pRng, nRng);
+    wrandomseed = NNB_Get32(&r);
+    randSeed = NNB_Get32(&r);
+    unsigned int randomizerSeeds[3];
+    for (int i = 0; i < 3; i++)
+        randomizerSeeds[i] = NNB_Get32(&r);
+    dbRandomizerSeeds(randomizerSeeds, true);
+    memcpy(gChokeCounter, chokeCounter, sizeof(gChokeCounter));
+    memcpy(gProfileNet, pProfiles, sizeof(gProfileNet));
     for (int i = 0; i < kMaxPlayers; i++) // a player lost just before we came: its last input is on the way, but it will never answer a wait
-        if (state.playerGone[i])          // (the host may have told us of one lost since, with packet 249: keep that)
+        if (playerGone[i])                // (the host may have told us of one lost since, with packet 249: keep that)
             s_playerGone[i] = true;
-    playerNetStateRead(pIn);
-    NNB_ChunkInFree(&s_joinStateIn);
+    playerNetStateRead((const char *)pPlayerState);
+    NNB_StateFree(&st);
 
     // The map as far as the host has seen it is not ours to know.
     memset(show2dsector, 0, sizeof(show2dsector));
@@ -1884,13 +1887,13 @@ static bool netLateJoinEnter(void)
     // match began, and are in a new one now: what came from them while we
     // waited here is on top of the host's count.
     for (int i = 0; i < kMaxPlayers; i++)
-        gPlayerReady[i] += state.nReadyCount;
-    gLevelStartCount = state.nLevelStartCount;
+        gPlayerReady[i] += nReadyCount;
+    gLevelStartCount = nLevelStartCount;
 
     gStartNewGame = 0;
     gGameMenuMgr.Deactivate();
     LOG_F(INFO, "Blood net: loaded the state of the match (%d bytes): level %s, %d players, we are player %d",
-          state.nDataSize, gGameOptions.zLevelName, numplayers, myconnectindex);
+          nData, gGameOptions.zLevelName, numplayers, myconnectindex);
     netWaitForEveryone(0);
     viewSetMessage("You joined the game");
     return true;
@@ -1911,13 +1914,13 @@ bool netLateJoinClient(void)
         void answer()
         {
             char buffer[8+sizeof(PKT_JOININFO)+sizeof(PROFILE)];
-            char *pPacket = buffer;
             PKT_JOININFO info;
             netJoinInfoFill(&info);
-            PutPacketByte(pPacket, kNetPktJoinReady);
-            PutPacketBuffer(pPacket, &info, sizeof(info));
-            PutPacketBuffer(pPacket, &gProfile[myconnectindex], sizeof(PROFILE));
-            netSendPacket(connecthead, buffer, pPacket-buffer);
+            nnb_writer_t w = NNB_Writer(buffer, sizeof(buffer));
+            NNB_Put8(&w, kNetPktJoinReady);
+            NNB_PutBytes(&w, &info, sizeof(info));
+            NNB_PutBytes(&w, &gProfile[myconnectindex], sizeof(PROFILE));
+            netSendPacket(connecthead, buffer, w.len);
             LOG_F(INFO, "Blood net: asked the host for the state of its match");
         }
         bool here() { return NNB_ChunkInComplete(&s_joinStateIn); }
@@ -2146,15 +2149,13 @@ void netInitialize(bool bConsole)
         enet_host_service(gNetENetServer, NULL, 0);
 
         // Send connect info
-        char *pPacket = packet;
-        PutPacketByte(pPacket, BLOOD_SERVICE_CONNECTINFO);
-        PKT_CONNECTINFO connectinfo;
-        connectinfo.numplayers = numplayers;
-        connectinfo.connecthead = connecthead;
-        for (int i = 0; i < numplayers; i++)
-            connectinfo.connectpoint2[i] = connectpoint2[i];
-        PutPacketBuffer(pPacket, &connectinfo, sizeof(connectinfo));
-        ENetPacket *pEPacket = enet_packet_create(packet, pPacket-packet, ENET_PACKET_FLAG_RELIABLE);
+        nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&w, BLOOD_SERVICE_CONNECTINFO);
+        NNB_Put16(&w, numplayers);
+        NNB_Put16(&w, connecthead);
+        for (int i = 0; i < kMaxPlayers; i++)
+            NNB_Put16(&w, i < numplayers ? connectpoint2[i] : 0);
+        ENetPacket *pEPacket = enet_packet_create(packet, w.len, ENET_PACKET_FLAG_RELIABLE);
         enet_host_broadcast(gNetENetServer, BLOOD_ENET_SERVICE, pEPacket);
         //enet_packet_destroy(pEPacket);
         
@@ -2166,10 +2167,10 @@ void netInitialize(bool bConsole)
         {
             if (!gNetPlayerPeer[i])
                 continue;
-            char *pPacket = packet;
-            PutPacketByte(pPacket, BLOOD_SERVICE_CONNECTID);
-            PutPacketByte(pPacket, i);
-            ENetPacket *pEPacket = enet_packet_create(packet, pPacket-packet, ENET_PACKET_FLAG_RELIABLE);
+            nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+            NNB_Put8(&w, BLOOD_SERVICE_CONNECTID);
+            NNB_Put8(&w, i);
+            ENetPacket *pEPacket = enet_packet_create(packet, w.len, ENET_PACKET_FLAG_RELIABLE);
             enet_peer_send(gNetPlayerPeer[i], BLOOD_ENET_SERVICE, pEPacket);
 
             enet_host_service(gNetENetServer, NULL, 0);
@@ -2283,29 +2284,33 @@ void netInitialize(bool bConsole)
                     //LOG_F(INFO, "NETEVENT");
                     if (event.channelID == BLOOD_ENET_SERVICE)
                     {
-                        char *pPacket = (char*)event.packet->data;
-                        switch (GetPacketByte(pPacket))
+                        nnb_reader_t r = NNB_Reader(event.packet->data, (int)event.packet->dataLength);
+                        switch (NNB_Get8(&r))
                         {
                         case BLOOD_SERVICE_CONNECTINFO:
                         {
-                            PKT_CONNECTINFO *connectinfo = (PKT_CONNECTINFO*)pPacket;
-                            gInitialNetPlayers = gNetPlayers = numplayers = connectinfo->numplayers;
-                            connecthead = connectinfo->connecthead;
+                            short nPlayers = (short)NNB_Get16(&r), nHead = (short)NNB_Get16(&r), next[kMaxPlayers];
+                            for (int i = 0; i < kMaxPlayers; i++)
+                                next[i] = (short)NNB_Get16(&r);
+                            if (!r.ok || nPlayers < 1 || nPlayers > kMaxPlayers)
+                                break;
+                            gInitialNetPlayers = gNetPlayers = numplayers = nPlayers;
+                            connecthead = nHead;
                             for (int i = 0; i < numplayers; i++)
-                                connectpoint2[i] = connectinfo->connectpoint2[i];
+                                connectpoint2[i] = next[i];
                             //LOG_F(INFO, "BLOOD_SERVICE_CONNECTINFO");
                             break;
                         }
                         case BLOOD_SERVICE_CONNECTID:
                             dassert(numplayers > 1);
-                            myconnectindex = GetPacketByte(pPacket);
+                            myconnectindex = NNB_Get8(&r);
                             bWaitServer = false;
                             //LOG_F(INFO, "BLOOD_SERVICE_CONNECTID");
                             break;
                         case BLOOD_SERVICE_LATEJOIN:
                             // NNBuild: the host's match is running. Until its state comes
                             // (netLateJoinClient) the host is the only player we talk to.
-                            myconnectindex = ClipRange(GetPacketByte(pPacket), 1, kMaxPlayers-1);
+                            myconnectindex = ClipRange(NNB_Get8(&r), 1, kMaxPlayers-1);
                             connecthead = 0;
                             connectpoint2[0] = myconnectindex;
                             connectpoint2[myconnectindex] = -1;
@@ -2499,18 +2504,19 @@ void netUpdate(void)
                 {
                 case BLOOD_ENET_SERVICE:
                 {
-                    char *pPacket = (char*)event.packet->data;
-                    if (GetPacketByte(pPacket) != BLOOD_SERVICE_SENDTOID)
+                    nnb_reader_t r = NNB_Reader(event.packet->data, (int)event.packet->dataLength);
+                    if (NNB_Get8(&r) != BLOOD_SERVICE_SENDTOID)
                         ThrowError("Packet error\n");
-                    int nDest = GetPacketByte(pPacket);
-                    int nSource = GetPacketByte(pPacket);
-                    int nSize = event.packet->dataLength-3;
-                    if (gNetPlayerPeer[nDest] != NULL)
+                    int nDest = NNB_Get8(&r);
+                    int nSource = NNB_Get8(&r);
+                    int nSize = 0;
+                    const uint8_t *pPayload = NNB_GetRest(&r, &nSize);
+                    if (r.ok && nDest < kMaxPlayers && gNetPlayerPeer[nDest] != NULL)
                     {
                         ENetPacket *pNetPacket = enet_packet_create(NULL, nSize + 1, ENET_PACKET_FLAG_RELIABLE);
-                        char *pPBuffer = (char*)pNetPacket->data;
-                        PutPacketByte(pPBuffer, nSource);
-                        PutPacketBuffer(pPBuffer, pPacket, nSize);
+                        nnb_writer_t w = NNB_Writer(pNetPacket->data, nSize + 1);
+                        NNB_Put8(&w, nSource);
+                        NNB_PutBytes(&w, pPayload, nSize);
                         enet_peer_send(gNetPlayerPeer[nDest], BLOOD_ENET_GAME, pNetPacket);
                         enet_host_service(gNetENetServer, NULL, 0);
                     }

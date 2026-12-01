@@ -33,11 +33,12 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 const char kSaveSig[] = "EXSV";
 const uint16_t kSaveVersion = 10008;   // NNBuild: all pitched, jointed KEX Cobra records are serialized
-static char const kNetworkSnapshotSig[] = "EXSN";
 // EXSN v6 retains every reusable body/chunk/gun allocator entry and all
 // revised KEX projectile records. A staging level's unwritten pool tail could
-// otherwise leak into a rejoin respawn.
-static uint16_t const kNetworkSnapshotVersion = 6;
+// otherwise leak into a rejoin respawn. v7: the image travels in the state
+// container every game shares (glue/nnbstate.h), whose format is this
+// version; the image itself no longer starts with "EXSN" and the version.
+static uint16_t const kNetworkSnapshotVersion = 7;
 static int s_networkSnapshot;
 
 static char const *Exhumed_SaveTestFilename(void)
@@ -217,16 +218,21 @@ static void Exhumed_LoadStateFile(const char *pzFile, char const *expectedSignat
         bail2dos("Error loading save file %s.", filename);
     }
 
-    char actualSignature[4];
-    buildvfs_read(LoadSave::hLFile, &actualSignature, sizeof(actualSignature));
-    if (memcmp(actualSignature, expectedSignature, sizeof(actualSignature)) != 0) {
-        bail2dos("Invalid save file signature");
-    }
+    // (A network snapshot has no signature: the container it came in was
+    // checked already.)
+    if (expectedSignature)
+    {
+        char actualSignature[4];
+        buildvfs_read(LoadSave::hLFile, &actualSignature, sizeof(actualSignature));
+        if (memcmp(actualSignature, expectedSignature, sizeof(actualSignature)) != 0) {
+            bail2dos("Invalid save file signature");
+        }
 
-    uint16_t version;
-    buildvfs_read(LoadSave::hLFile, &version, 2);
-    if (version != versionExpected) {
-        bail2dos("Invalid save file version");
+        uint16_t version;
+        buildvfs_read(LoadSave::hLFile, &version, 2);
+        if (version != versionExpected) {
+            bail2dos("Invalid save file version");
+        }
     }
 
     StopAllSounds();
@@ -281,7 +287,7 @@ void LoadSave::LoadGame(const char* pzFile)
 
 void LoadSave::LoadNetworkSnapshot(const char* pzFile)
 {
-    Exhumed_LoadStateFile(pzFile, kNetworkSnapshotSig, kNetworkSnapshotVersion, 1);
+    Exhumed_LoadStateFile(pzFile, NULL, kNetworkSnapshotVersion, 1);
 }
 
 static void Exhumed_SaveStateFile(const char *pzFile, char const *signature,
@@ -299,8 +305,11 @@ static void Exhumed_SaveStateFile(const char *pzFile, char const *signature,
         bail2dos("Error creating save file");
     }
 
-    buildvfs_write(LoadSave::hSFile, signature, 4);
-    buildvfs_write(LoadSave::hSFile, &version, 2);
+    if (signature)
+    {
+        buildvfs_write(LoadSave::hSFile, signature, 4);
+        buildvfs_write(LoadSave::hSFile, &version, 2);
+    }
 
     LoadSave* rover = LoadSave::head.next;
     while (rover != &LoadSave::head)
@@ -321,7 +330,12 @@ void LoadSave::SaveGame(const char* pzFile)
 
 void LoadSave::SaveNetworkSnapshot(const char* pzFile)
 {
-    Exhumed_SaveStateFile(pzFile, kNetworkSnapshotSig, kNetworkSnapshotVersion, 1);
+    Exhumed_SaveStateFile(pzFile, NULL, kNetworkSnapshotVersion, 1);
+}
+
+uint32_t LoadSave::NetworkSnapshotFormat()
+{
+    return kNetworkSnapshotVersion;
 }
 
 void MyLoadSave::Load()

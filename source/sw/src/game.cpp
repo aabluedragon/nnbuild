@@ -133,9 +133,10 @@ SWBOOL Global_PLock = TRUE;
 SWBOOL Global_PLock = FALSE;
 #endif
 
-// NNBuild: 21 since the player record lost its desync ring (glue/nnbsynccheck.h):
+// NNBuild: 21 since the player record lost its desync ring (glue/nnbsynccheck.h),
+// 22 since the match settings say whether the host only watches (gNET.HostSpectates):
 // saved games hold the record whole, and a game of another version does not join.
-int GameVersion = 21;
+int GameVersion = 22;
 
 char DemoText[3][64];
 int DemoTextYstart = 0;
@@ -19447,8 +19448,12 @@ InitGame(int32_t argc, char const * const * argv)
     // enet) gets this as the host's first message: "a match is running here,
     // in a format that is not yours", on which it gives up joining.
     {
-        static const unsigned char olderPlayer[6] = { PACKET_TYPE_LATEJOIN, 1 /* LJ_ANNOUNCE */, 0xff, 0xff, 0xff, 0xff };
-        mmulti_setlegacyreject(olderPlayer, sizeof(olderPlayer));
+        uint8_t olderPlayer[6];
+        nnb_writer_t w = NNB_Writer(olderPlayer, sizeof(olderPlayer));
+        NNB_Put8(&w, PACKET_TYPE_LATEJOIN);
+        NNB_Put8(&w, 1);            // LJ_ANNOUNCE
+        NNB_Put32(&w, 0xffffffff);  // a format no build has
+        mmulti_setlegacyreject(olderPlayer, w.len);
     }
     if (Net_ResolveAutoJoin())  // -joinlobby: masterserver picked a server to join
     {
@@ -21233,8 +21238,9 @@ MenuLevel(void)
             {
                 uint8_t pbuf[1];
                 QuitFlag = TRUE;
-                pbuf[0] = PACKET_TYPE_MENU_LEVEL_QUIT;
-                netbroadcastpacket(pbuf, 1);                      // TENSW
+                nnb_writer_t w = NNB_Writer(pbuf, sizeof(pbuf));
+                NNB_Put8(&w, PACKET_TYPE_MENU_LEVEL_QUIT);
+                netbroadcastpacket(pbuf, w.len);                      // TENSW
                 break;
             }
 
@@ -21959,8 +21965,62 @@ dsprintf_null(char * /*str*/, const char * /*format*/, ...)
 
 void getinput(SW_PACKET *, SWBOOL);
 
+// For the tests (NNB_HANG_TRACE=1, not on Windows): a thread watches the main
+// loop, and when it has not come round for 8 seconds the main thread writes
+// its own stack (addresses; addr2line names them with an unstripped build) to
+// standard error, once. A match that stands still with nothing in its log is
+// otherwise impossible to place.
+#if !defined _WIN32 && !defined __EMSCRIPTEN__
+# include <execinfo.h>
+# include <pthread.h>
+# include <signal.h>
+# include <atomic>
+# include <thread>
+# include <chrono>
+static std::atomic<unsigned> s_mainLoopTurns;
+static pthread_t s_mainThread;
+static void HangTraceHandler(int)
+{
+    void *frames[48];
+    int const n = backtrace(frames, 48);
+    static char const head[] = "\n=== HANG TRACE (main thread stack)\n";
+    write(2, head, sizeof(head) - 1);
+    backtrace_symbols_fd(frames, n, 2);
+}
+static void HangTraceStart(void)
+{
+    static bool started;
+    if (started || !getenv("NNB_HANG_TRACE"))
+        return;
+    started = true;
+    s_mainThread = pthread_self();
+    signal(SIGUSR2, HangTraceHandler);
+    std::thread([] {
+        unsigned last = s_mainLoopTurns.load();
+        int still = 0;
+        for (;;)
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            unsigned const now = s_mainLoopTurns.load();
+            still = now == last ? still + 1 : 0;
+            last = now;
+            if (still == 8)
+                for (int k = 0; k < 3; k++)     // three samples, a second apart
+                {
+                    pthread_kill(s_mainThread, SIGUSR2);
+                    std::this_thread::sleep_for(std::chrono::seconds(1));
+                }
+        }
+    }).detach();
+}
+# define HANG_TRACE_TURN() (HangTraceStart(), s_mainLoopTurns++)
+#else
+# define HANG_TRACE_TURN() ((void)0)
+#endif
+
 void MoveLoop(void)
 {
+    HANG_TRACE_TURN();
     int pnum;
 
     getpackets();
@@ -21979,7 +22039,27 @@ void MoveLoop(void)
         for (pnum=connecthead; pnum>=0; pnum=connectpoint2[pnum])
             present |= 1u << pnum;
         if (!NNB_LockstepReady(present, (int32_t)movefifoplc, [](int p) { return (int32_t)Player[p].movefifoend; }))
+        {
+            // A network match that has stood still for 3 seconds says why, once
+            // (a player's input that does not come; a newcomer being taken in).
+            static uint32_t stuckSince;
+            static unsigned int stuckAt = UINT32_MAX;
+            uint32_t const now = timerGetTicks();
+            if (stuckAt != movefifoplc)
+            {
+                stuckAt = movefifoplc;
+                stuckSince = now;
+            }
+            else if (stuckSince && now - stuckSince > 3000)
+            {
+                extern void SW_NetDescribeStall(char *out, size_t size);
+                char what[256];
+                SW_NetDescribeStall(what, sizeof(what));
+                LOG_F(WARNING, "The match has waited 3 s at move %u for input: %s", movefifoplc, what);
+                stuckSince = 0;     // once for this stop
+            }
             break;
+        }
 
         domovethings();
         if (CommEnabled)
@@ -23673,12 +23753,12 @@ FunctionKeys(PLAYERp pp)
 
             if (CommEnabled)
             {
-                PACKET_RTS p;
+                uint8_t p[2];
+                nnb_writer_t w = NNB_Writer(p, sizeof(p));
+                NNB_Put8(&w, PACKET_TYPE_RTS);
+                NNB_Put8(&w, fn_key);
 
-                p.PacketType = PACKET_TYPE_RTS;
-                p.RTSnum = fn_key;
-
-                netbroadcastpacket((uint8_t*)(&p), sizeof(p));            // TENSW
+                netbroadcastpacket(p, w.len);            // TENSW
             }
         }
 

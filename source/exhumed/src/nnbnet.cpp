@@ -50,6 +50,8 @@
 #include "nnbsynccheck.h" // NNBuild: the desync check every game uses
 #include "nnblatejoin.h"  // NNBuild: taking players into a running match, the waits (every game)
 #include "nnblockstep.h"  // NNBuild: the lockstep loop's timing (every game)
+#include "nnbstate.h"     // NNBuild: the state of the match for a newcomer, one container for every game
+#include "nnbpacket.h"    // NNBuild: writing and reading the bytes of a message (every game)
 
 #include <stdio.h>
 
@@ -310,10 +312,11 @@ static void ExNet_Broadcast(void *buf, int len)
     {
         uint8_t relay[sizeof(s_packbuf) + 2];
         if (len > (int)sizeof(s_packbuf)) len = sizeof(s_packbuf);
-        relay[0] = EXNET_PT_PROXY;
-        relay[1] = 255;
-        Bmemcpy(&relay[2], buf, len);
-        mmulti_sendpacket(connecthead, relay, len + 2);
+        nnb_writer_t w = NNB_Writer(relay, sizeof(relay));
+        NNB_Put8(&w, EXNET_PT_PROXY);
+        NNB_Put8(&w, 255);
+        NNB_PutBytes(&w, buf, len);
+        mmulti_sendpacket(connecthead, relay, w.len);
         return;
     }
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
@@ -337,14 +340,16 @@ static int ExNet_Recv(int *from, uint8_t *buf)
 {
     int len = mmulti_getpacket(from, buf);
 
-    if (len < 2 || buf[0] != EXNET_PT_PROXY)
+    nnb_reader_t r = NNB_Reader(buf, len);
+    int const type = NNB_Get8(&r);
+    int const dest = NNB_Get8(&r);
+    if (!r.ok || type != EXNET_PT_PROXY)
         return len;
-
-    int const dest = buf[1];
 
     if (myconnectindex == connecthead)
     {
-        buf[1] = (uint8_t)*from;   // rewrite to the sender so the recipient knows who spoke
+        nnb_writer_t sender = NNB_WriterAt(buf, len, 1);
+        NNB_Put8(&sender, *from);   // rewrite to the sender so the recipient knows who spoke
 
         if (dest == 255)
         {
@@ -382,27 +387,27 @@ static int ExNet_Recv(int *from, uint8_t *buf)
 // ---------------------------------------------------------------------------
 #define EXNET_INPUT_BYTES 21
 
-static void ExNet_PackInput(uint8_t *p, const PlayerInput *in)
+static void ExNet_PackInput(nnb_writer_t *w, const PlayerInput *in)
 {
-    NNB_put32((char *)&p[0],  (uint32_t)in->xVel);
-    NNB_put32((char *)&p[4],  (uint32_t)in->yVel);
-    NNB_put32((char *)&p[8],  (uint32_t)in->nAngle);
-    NNB_put32((char *)&p[12], (uint32_t)in->horizon);
-    NNB_put16((char *)&p[16], in->buttons);
-    NNB_put16((char *)&p[18], (uint16_t)in->nTarget);
-    p[20] = (uint8_t)in->nItem;
+    NNB_Put32(w, (uint32_t)in->xVel);
+    NNB_Put32(w, (uint32_t)in->yVel);
+    NNB_Put32(w, (uint32_t)in->nAngle);
+    NNB_Put32(w, (uint32_t)in->horizon);
+    NNB_Put16(w, in->buttons);
+    NNB_Put16(w, (uint16_t)in->nTarget);
+    NNB_Put8(w, (uint8_t)in->nItem);
 }
 
-static void ExNet_UnpackInput(const uint8_t *p, PlayerInput *in)
+static void ExNet_UnpackInput(nnb_reader_t *r, PlayerInput *in)
 {
     Bmemset(in, 0, sizeof(*in));
-    in->xVel    = (int32_t)NNB_get32(&p[0]);
-    in->yVel    = (int32_t)NNB_get32(&p[4]);
-    in->nAngle  = (fix16_t)NNB_get32(&p[8]);
-    in->horizon = (fix16_t)NNB_get32(&p[12]);
-    in->buttons = NNB_get16(&p[16]);
-    in->nTarget = (int16_t)NNB_get16(&p[18]);
-    in->nItem   = (int8_t)p[20];
+    in->xVel    = (int32_t)NNB_Get32(r);
+    in->yVel    = (int32_t)NNB_Get32(r);
+    in->nAngle  = (fix16_t)NNB_Get32(r);
+    in->horizon = (fix16_t)NNB_Get32(r);
+    in->buttons = NNB_Get16(r);
+    in->nTarget = (int16_t)NNB_Get16(r);
+    in->nItem   = (int8_t)NNB_Get8(r);
 }
 
 // ---------------------------------------------------------------------------
@@ -516,6 +521,7 @@ static void ExNet_SyncReset(void)
 // ---------------------------------------------------------------------------
 static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
 {
+    nnb_reader_t r = NNB_ReaderAt(pkt, len, 1);   // the fields, after the type byte
     switch (pkt[0])
     {
         case EXNET_PT_ROSTER:
@@ -523,27 +529,31 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             // Only the master may define the initial session roster. A later
             // roster change uses LATE_GO and an EXSN image, never this startup
             // packet, so it cannot be mistaken for an ordinary connection.
-            if (len != 1 + kMaxPlayers || from != connecthead || ExNet_IsServer() || s_rosterReady)
+            uint8_t slots[kMaxPlayers];
+            NNB_GetBytes(&r, slots, sizeof(slots));
+            if (!r.ok || NNB_ReadLeft(&r) || from != connecthead || ExNet_IsServer() || s_rosterReady)
                 break;
             for (int slot = 0; slot < kMaxPlayers; slot++)
-                if (pkt[1 + slot] > 1)
+                if (slots[slot] > 1)
                     return;
-            if (ExNet_ApplyRoster(&pkt[1]))
+            if (ExNet_ApplyRoster(slots))
                 LOG_F(INFO, "Exhumed net: received initial roster (%d active player(s))", s_activePlayers);
             break;
         }
 
         case EXNET_PT_INPUT:
         {
-            if (len < 1 + 4 + EXNET_INPUT_BYTES || !ExNet_SlotActive(from))
+            uint32_t const tick = NNB_Get32(&r);
+            PlayerInput input;
+            ExNet_UnpackInput(&r, &input);
+            if (!r.ok || !ExNet_SlotActive(from))
                 break;
-            uint32_t const tick = NNB_get32(&pkt[1]);
             // A tick we have already run, or one absurdly far ahead, can only be
             // a duplicate or a corrupt packet; either way it must not scribble
             // over a live ring slot.
             if (tick < s_netTick || tick - s_netTick >= EXNET_RINGSIZ)
                 break;
-            ExNet_UnpackInput(&pkt[5], &s_ring[from][tick & EXNET_RINGMASK]);
+            Bmemcpy(&s_ring[from][tick & EXNET_RINGMASK], &input, sizeof(input));   // padding and all, as before
             s_ringHave[from][tick & EXNET_RINGMASK] = 1;
             if (tick + 1 > s_heardEnd[from])
                 s_heardEnd[from] = tick + 1;
@@ -553,9 +563,9 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
 
         case EXNET_PT_READY:
         {
-            if (len < 5 || !ExNet_SlotActive(from))
+            int32_t const gen = (int32_t)NNB_Get32(&r);
+            if (!r.ok || !ExNet_SlotActive(from))
                 break;
-            int32_t const gen = (int32_t)NNB_get32(&pkt[1]);
             if (gen > s_readyGen[from])
                 s_readyGen[from] = gen;
             break;
@@ -565,39 +575,48 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
         {
             if (!s_sync.count)
                 ExNet_SyncReset();
-            NNB_SyncUnpack(&s_sync, from, pkt + 1, len - 1, ExNet_SlotActive(from), ExNet_ReportDesync);
+            int n = 0;
+            const uint8_t *const values = NNB_GetRest(&r, &n);
+            if (n > 0)
+                NNB_SyncUnpack(&s_sync, from, values, n, ExNet_SlotActive(from), ExNet_ReportDesync);
             break;
         }
 
         case EXNET_PT_OPTIONS:
-            if (len >= 1 + 1 + 11 && ExNet_SlotActive(from))
+        {
+            int const color = NNB_Get8(&r);
+            char name[11];
+            NNB_GetText(&r, name, sizeof(name));
+            if (r.ok && ExNet_SlotActive(from))
             {
                 int const player = ExNet_PlayerForSlot(from);
-                nPlayerColor[player] = clamp(pkt[1], 0, 7);
-                Bmemcpy(playerNames[player], &pkt[2], 10);
+                nPlayerColor[player] = clamp(color, 0, 7);
+                Bmemcpy(playerNames[player], name, 10);
                 playerNames[player][10] = 0;
             }
+        }
             break;
 
         case EXNET_PT_DROP:
         {
             // Only the master may evict, and only a slave listens to it.
-            if (len < 6 || from != connecthead || ExNet_IsServer())
+            int const who = NNB_Get8(&r);
+            uint32_t const tick = NNB_Get32(&r);
+            if (!r.ok || from != connecthead || ExNet_IsServer())
                 break;
-            int const who = pkt[1];
             if (!ExNet_SlotActive(who) || s_gone[who])
                 break;
             s_gone[who] = 1;
-            s_goneTick[who] = max(NNB_get32(&pkt[2]), s_netTick);
+            s_goneTick[who] = max(tick, s_netTick);
             LOG_F(WARNING, "Exhumed net: master dropped silent player %d at tick %u", who, s_goneTick[who]);
             break;
         }
 
         case EXNET_PT_QUIT:
         {
-            if (len < 5 || !ExNet_SlotActive(from))
+            uint32_t const tick = NNB_Get32(&r);
+            if (!r.ok || !ExNet_SlotActive(from))
                 break;
-            uint32_t const tick = NNB_get32(&pkt[1]);
             // Everyone drops this player at the same tick, so the sims stay
             // identical across the removal.
             s_gone[from] = 1;
@@ -608,10 +627,12 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
 
         case EXNET_PT_LEVEL:
         {
-            if (len < 6 || from != connecthead || ExNet_IsServer())
+            int const level = NNB_Get8(&r);
+            uint32_t const tick = NNB_Get32(&r);
+            if (!r.ok || from != connecthead || ExNet_IsServer())
                 break;
-            s_levelTo = pkt[1];
-            s_levelTick = max(NNB_get32(&pkt[2]), s_netTick);
+            s_levelTo = level;
+            s_levelTick = max(tick, s_netTick);
             LOG_F(INFO, "Exhumed net: the host changes to level %d at tick %u", s_levelTo, s_levelTick);
             break;
         }
@@ -619,11 +640,13 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
         case EXNET_PT_SERVER_COMMAND:
         case EXNET_PT_SERVER_MESSAGE:
         {
-            if (len < 2)
+            int n = 0;
+            const uint8_t *const p = NNB_GetRest(&r, &n);
+            if (n < 1)
                 break;
             char text[EXNET_SCRIPT_TEXT_MAX + 1];
-            int const n = min(len - 1, EXNET_SCRIPT_TEXT_MAX);
-            Bmemcpy(text, &pkt[1], n);
+            n = min(n, EXNET_SCRIPT_TEXT_MAX);
+            Bmemcpy(text, p, n);
             text[n] = 0;
             ExNet_ScriptPacket(from, pkt[0] == EXNET_PT_SERVER_COMMAND, text);
             break;
@@ -631,12 +654,15 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
 
         case EXNET_PT_CHAT:
         {
-            if (len < 2 || !ExNet_SlotActive(from))
+            int const length = NNB_Get8(&r);
+            int left = 0;
+            const uint8_t *const p = NNB_GetRest(&r, &left);
+            if (!r.ok || !ExNet_SlotActive(from))
                 break;
             int const player = ExNet_PlayerForSlot(from);
-            int const n = min((int)pkt[1], len - 2);
+            int const n = min(length, left);
             char text[sizeof(s_chatBuf)];
-            Bmemcpy(text, &pkt[2], min(n, (int)sizeof(text) - 1));
+            Bmemcpy(text, p, min(n, (int)sizeof(text) - 1));
             text[min(n, (int)sizeof(text) - 1)] = 0;
             StatusMessage(360, "%s: %s", playerNames[player], text);
             LOG_F(INFO, "Exhumed chat: %s: %s", playerNames[player], text);
@@ -658,7 +684,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
         case EXNET_PT_FILES_DONE:  s_filesDone = 1; break;
 
         case EXNET_PT_LATE_ANNOUNCE:
-            if (len == 1 && from == connecthead && !ExNet_IsServer())
+            if (!NNB_ReadLeft(&r) && from == connecthead && !ExNet_IsServer())
             {
                 s_lateJoiner = 1;
                 LOG_F(INFO, "Exhumed net: joining a game already in progress; waiting for host state");
@@ -669,23 +695,28 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             // The staging client sends phase 0 immediately after it has heard
             // the announce, then phase 1 after the ordinary game-file stream
             // has mounted and its engine is ready to load an EXSN image.
-            if (ExNet_IsServer() && from == s_latePendingSlot && len == 1 + 1 + 1 + 11)
+        {
+            int const phase = NNB_Get8(&r);
+            int const color = NNB_Get8(&r);
+            char name[sizeof(s_lateName)];
+            NNB_GetText(&r, name, sizeof(name));
+            if (ExNet_IsServer() && from == s_latePendingSlot && r.ok && !NNB_ReadLeft(&r))
             {
-                int const phase = pkt[1];
-                s_lateColor = clamp(pkt[2], 0, 7);
-                Bmemcpy(s_lateName, &pkt[3], sizeof(s_lateName));
-                s_lateName[sizeof(s_lateName) - 1] = 0;
+                s_lateColor = clamp(color, 0, 7);
+                Bmemcpy(s_lateName, name, sizeof(s_lateName));
                 if (phase == 0)
                     s_lateAssetsReady = 1;
                 else if (phase == 1 && s_lateAssetsSent)
                     s_lateSnapshotReady = 1;
             }
             break;
+        }
 
         case EXNET_PT_LATE_FREEZE:
-            if (len == 1 + 4 && from == connecthead && !s_lateJoiner && ExNet_SlotActive(myconnectindex))
+        {
+            uint32_t const tick = NNB_Get32(&r);
+            if (r.ok && !NNB_ReadLeft(&r) && from == connecthead && !s_lateJoiner && ExNet_SlotActive(myconnectindex))
             {
-                uint32_t const tick = NNB_get32(&pkt[1]);
                 if (tick == UINT32_MAX)
                 {
                     NNB_FreezeStop(&s_freeze);
@@ -705,42 +736,61 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
                     LOG_F(WARNING, "Exhumed net: late-join freeze tick %u arrived after local tick %u", tick, s_netTick);
             }
             break;
+        }
 
         case EXNET_PT_LATE_FROZEN:
-            if (ExNet_IsServer() && len == 1 + 4 && ExNet_SlotActive(from) && s_freeze.on
-                && (uint32_t)s_freeze.tick == NNB_get32(&pkt[1]))
+        {
+            uint32_t const tick = NNB_Get32(&r);
+            if (ExNet_IsServer() && r.ok && !NNB_ReadLeft(&r) && ExNet_SlotActive(from) && s_freeze.on
+                && (uint32_t)s_freeze.tick == tick)
                 NNB_FreezeAck(&s_freeze, from, s_freeze.number);
+        }
             break;
 
         case EXNET_PT_LATE_SNAPSHOT:
         {
-            if (!s_lateJoiner || from != connecthead || len < 1 + 2 + 2 + 2)
+            // A piece (glue/nnblatejoin.h): its number, the count, its size, its bytes.
+            nnb_reader_t head = r;
+            NNB_Get16(&head);
+            NNB_Get16(&head);
+            uint32_t const bytes = NNB_Get16(&head);
+            if (!s_lateJoiner || from != connecthead || !head.ok)
                 break;
-            if (NNB_ChunkGet16(&pkt[5]) != (uint32_t)(len - 7))   // nothing after the piece
+            if (bytes != (uint32_t)NNB_ReadLeft(&head))   // nothing after the piece
                 break;
-            NNB_ChunkIn(&s_lateSnapshot, pkt + 1, len - 1, EXNET_LATE_CHUNK_SIZE, EXNET_LATE_MAX_BYTES / EXNET_LATE_CHUNK_SIZE);
+            int n = 0;
+            const uint8_t *const piece = NNB_GetRest(&r, &n);
+            NNB_ChunkIn(&s_lateSnapshot, piece, n, EXNET_LATE_CHUNK_SIZE, EXNET_LATE_MAX_BYTES / EXNET_LATE_CHUNK_SIZE);
             break;
         }
 
         case EXNET_PT_LATE_GO:
-            if (len == 1 + 1 + 1 + 1 + 11 + kMaxPlayers + kMaxPlayers && from == connecthead)
+        {
+            int const slot = NNB_Get8(&r);
+            int const color = NNB_Get8(&r);
+            int const rejoin = NNB_Get8(&r);
+            char name[sizeof(s_lateName)];
+            uint8_t slots[kMaxPlayers], gone[kMaxPlayers];
+            NNB_GetText(&r, name, sizeof(name));
+            NNB_GetBytes(&r, slots, sizeof(slots));
+            NNB_GetBytes(&r, gone, sizeof(gone));
+            if (r.ok && !NNB_ReadLeft(&r) && from == connecthead)
             {
-                int const slot = pkt[1];
-                if ((unsigned)slot >= (unsigned)numplayers || pkt[3] > 1)
+                if ((unsigned)slot >= (unsigned)numplayers || rejoin > 1)
                     break;
                 for (int i = 0; i < kMaxPlayers; i++)
-                    if (pkt[15 + i] > 1 || pkt[15 + kMaxPlayers + i] > 1)
+                    if (slots[i] > 1 || gone[i] > 1)
                         return;
                 s_lateGoSlot = slot;
-                s_lateColor = clamp(pkt[2], 0, 7);
-                s_lateGoRejoin = pkt[3];
-                Bmemcpy(s_lateName, &pkt[4], sizeof(s_lateName));
-                s_lateName[sizeof(s_lateName) - 1] = 0;
-                Bmemcpy(s_lateGoSlots, &pkt[15], sizeof(s_lateGoSlots));
-                Bmemcpy(s_lateGoGone, &pkt[15 + kMaxPlayers], sizeof(s_lateGoGone));
+                s_lateColor = clamp(color, 0, 7);
+                s_lateGoRejoin = rejoin;
+                Bmemcpy(s_lateName, name, sizeof(s_lateName));
+                Bmemcpy(s_lateGoSlots, slots, sizeof(s_lateGoSlots));
+                Bmemcpy(s_lateGoGone, gone, sizeof(s_lateGoGone));
                 s_lateGoReady = 1;
                 s_lateGoHold = 1;
             }
+        }
             break;
 
         default:
@@ -760,9 +810,10 @@ static void ExNet_Pump(void)
 static void ExNet_SendRoster(void)
 {
     uint8_t pkt[1 + kMaxPlayers];
-    pkt[0] = EXNET_PT_ROSTER;
-    Bmemcpy(&pkt[1], s_activeSlot, sizeof(s_activeSlot));
-    ExNet_Broadcast(pkt, sizeof(pkt));
+    nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+    NNB_Put8(&w, EXNET_PT_ROSTER);
+    NNB_PutBytes(&w, s_activeSlot, sizeof(s_activeSlot));
+    ExNet_Broadcast(pkt, w.len);
 }
 
 static int ExNet_WaitForRoster(void)
@@ -935,8 +986,10 @@ void ExNet_SendGameFiles(int slot)
     // send aborted: joiners block on this marker, so withholding it would turn
     // "no mod files" into a stall.
     s_sendAbort = 0;
-    uint8_t done[1] = { EXNET_PT_FILES_DONE };
-    ExNet_SendCb((void *)(intptr_t)slot, done, sizeof(done));
+    uint8_t done[1];
+    nnb_writer_t w = NNB_Writer(done, sizeof(done));
+    NNB_Put8(&w, EXNET_PT_FILES_DONE);
+    ExNet_SendCb((void *)(intptr_t)slot, done, w.len);
 }
 
 // Joiner side of the same exchange. The received files are mounted the moment
@@ -982,10 +1035,11 @@ static void ExNet_SendOptions(void)
         return;
 
     uint8_t pkt[1 + 1 + 11];
-    pkt[0] = EXNET_PT_OPTIONS;
-    pkt[1] = (uint8_t)s_playerColor;
-    Bmemcpy(&pkt[2], playerNames[nLocalPlayer], 11);
-    ExNet_Broadcast(pkt, sizeof(pkt));
+    nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+    NNB_Put8(&w, EXNET_PT_OPTIONS);
+    NNB_Put8(&w, s_playerColor);
+    NNB_PutText(&w, playerNames[nLocalPlayer], 11);
+    ExNet_Broadcast(pkt, w.len);
 }
 
 static void ExNet_SendLateReady(int phase)
@@ -994,12 +1048,12 @@ static void ExNet_SendLateReady(int phase)
         return;
 
     uint8_t pkt[1 + 1 + 1 + 11];
-    pkt[0] = EXNET_PT_LATE_READY;
-    pkt[1] = (uint8_t)phase;
-    pkt[2] = (uint8_t)s_playerColor;
-    Bmemset(&pkt[3], 0, 11);
-    Bstrncpyz((char *)&pkt[3], s_playerName, 11);
-    ExNet_SendDirect(connecthead, pkt, sizeof(pkt));
+    nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+    NNB_Put8(&w, EXNET_PT_LATE_READY);
+    NNB_Put8(&w, phase);
+    NNB_Put8(&w, s_playerColor);
+    NNB_PutText(&w, s_playerName, 11);
+    ExNet_SendDirect(connecthead, pkt, w.len);
 }
 
 static int ExNet_ApplyLateRoster(void)
@@ -1169,9 +1223,10 @@ static void ExNet_AbortLateJoin(char const *reason)
     if (s_freeze.on)
     {
         uint8_t thaw[1 + 4];
-        thaw[0] = EXNET_PT_LATE_FREEZE;
-        NNB_put32((char *)&thaw[1], UINT32_MAX);
-        ExNet_Broadcast(thaw, sizeof(thaw));
+        nnb_writer_t w = NNB_Writer(thaw, sizeof(thaw));
+        NNB_Put8(&w, EXNET_PT_LATE_FREEZE);
+        NNB_Put32(&w, UINT32_MAX);
+        ExNet_Broadcast(thaw, w.len);
     }
     NNB_FreezeStop(&s_freeze);
 
@@ -1208,32 +1263,38 @@ static int ExNet_SendLateSnapshot(void)
         return 0;
     }
 
-    char *const image = (char *)Xmalloc(fileBytes);
-    if (Bfread(image, 1, fileBytes, fp) != (size_t)fileBytes)
+    // The image goes in the state container every game shares
+    // (glue/nnbstate.h): one section, SAVE, packed. The container's format is
+    // the EXSN version; it carries the size and checksum.
+    nnb_statewriter_t sw;
+    NNB_StateBegin(&sw);
+    uint8_t *const image = NNB_StateAdd(&sw, "SAVE", NULL, (int32_t)fileBytes);
+    bool const readOk = image && Bfread(image, 1, fileBytes, fp) == (size_t)fileBytes;
+    Bfclose(fp);
+    remove(path);
+    int32_t stateBytes = 0;
+    uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_EXHUMED, LoadSave::NetworkSnapshotFormat(),
+                                           (uint32_t)s_freeze.tick, true, &stateBytes);
+    if (!readOk || !state)
     {
-        Xfree(image);
-        Bfclose(fp);
-        remove(path);
+        free(state);
         ExNet_AbortLateJoin("could not read the EXSN image");
         return 0;
     }
 
     // In pieces, without overrunning the reliable window (glue/nnblatejoin.h).
-    LOG_F(INFO, "Exhumed net: streaming %ld-byte EXSN image to staged slot %d", fileBytes, s_latePendingSlot);
+    LOG_F(INFO, "Exhumed net: streaming %ld-byte EXSN image (%d bytes packed) to staged slot %d", fileBytes, (int)stateBytes,
+          s_latePendingSlot);
     uint8_t const head = EXNET_PT_LATE_SNAPSHOT;
-    bool const sent = NNB_ChunkSend(&head, 1, image, (int32_t)fileBytes, EXNET_LATE_CHUNK_SIZE,
+    bool const sent = NNB_ChunkSend(&head, 1, state, stateBytes, EXNET_LATE_CHUNK_SIZE,
                                     [](const uint8_t *pkt, int len) { ExNet_SendDirect(s_latePendingSlot, (void *)pkt, len); },
                                     [] { return ExNet_DrainReliableWindow() != 0; });
-    Xfree(image);
+    free(state);
     if (!sent)
     {
-        Bfclose(fp);
-        remove(path);
         ExNet_AbortLateJoin("staged client stopped acknowledging EXSN data");
         return 0;
     }
-    Bfclose(fp);
-    remove(path);
 
     uint8_t roster[kMaxPlayers];
     Bmemcpy(roster, s_activeSlot, sizeof(roster));
@@ -1244,20 +1305,21 @@ static int ExNet_SendLateSnapshot(void)
         gone[slot] = s_gone[slot] != 0;
     gone[s_latePendingSlot] = 0;  // this is the player being admitted/rejoined
 
-    uint8_t go[1 + 1 + 1 + 1 + 11 + kMaxPlayers + kMaxPlayers] = {};
-    go[0] = EXNET_PT_LATE_GO;
-    go[1] = (uint8_t)s_latePendingSlot;
-    go[2] = (uint8_t)s_lateColor;
-    go[3] = (uint8_t)s_latePendingRejoin;
-    Bstrncpyz((char *)&go[4], s_lateName[0] ? s_lateName : "PLAYER", 11);
-    Bmemcpy(&go[15], roster, sizeof(roster));
-    Bmemcpy(&go[15 + kMaxPlayers], gone, sizeof(gone));
+    uint8_t go[1 + 1 + 1 + 1 + 11 + kMaxPlayers + kMaxPlayers];
+    nnb_writer_t w = NNB_Writer(go, sizeof(go));
+    NNB_Put8(&w, EXNET_PT_LATE_GO);
+    NNB_Put8(&w, s_latePendingSlot);
+    NNB_Put8(&w, s_lateColor);
+    NNB_Put8(&w, s_latePendingRejoin);
+    NNB_PutText(&w, s_lateName[0] ? s_lateName : "PLAYER", 11);
+    NNB_PutBytes(&w, roster, sizeof(roster));
+    NNB_PutBytes(&w, gone, sizeof(gone));
 
     // Reliable ordering guarantees the joiner processes every preceding EXSN
     // chunk before this GO command. Existing peers are frozen, so they cannot
     // simulate a changed roster before they receive the same command.
-    ExNet_SendDirect(s_latePendingSlot, go, sizeof(go));
-    ExNet_Broadcast(go, sizeof(go));
+    ExNet_SendDirect(s_latePendingSlot, go, w.len);
+    ExNet_Broadcast(go, w.len);
     s_lateGoSlot = s_latePendingSlot;
     s_lateColor = clamp(s_lateColor, 0, 7);
     s_lateGoRejoin = s_latePendingRejoin;
@@ -1277,8 +1339,10 @@ static int ExNet_SendLateSnapshot(void)
 
 static void ExNet_SendLateAnnounce(int slot)
 {
-    uint8_t announce[1] = { EXNET_PT_LATE_ANNOUNCE };
-    ExNet_SendDirect(slot, announce, sizeof(announce));
+    uint8_t announce[1];
+    nnb_writer_t w = NNB_Writer(announce, sizeof(announce));
+    NNB_Put8(&w, EXNET_PT_LATE_ANNOUNCE);
+    ExNet_SendDirect(slot, announce, w.len);
 }
 
 // Exhumed's steps of taking a newcomer (or a player coming back) in.
@@ -1334,9 +1398,10 @@ struct ExJoinHost
                 need |= 1u << slot;
         NNB_FreezeStart(&s_freeze, (int32_t)(s_netTick + EXNET_LATE_FREEZE_LEAD), need);
         uint8_t pkt[1 + 4];
-        pkt[0] = EXNET_PT_LATE_FREEZE;
-        NNB_put32((char *)&pkt[1], (uint32_t)s_freeze.tick);
-        ExNet_Broadcast(pkt, sizeof(pkt));
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        NNB_Put8(&w, EXNET_PT_LATE_FREEZE);
+        NNB_Put32(&w, (uint32_t)s_freeze.tick);
+        ExNet_Broadcast(pkt, w.len);
         LOG_F(INFO, "Exhumed net: late join will freeze at tick %d", s_freeze.tick);
     }
 
@@ -1431,20 +1496,33 @@ static int ExNet_EnterLateJoin(void)
         return 0;
     }
 
+    // The container checks the EXSN version, the size and the checksum, and
+    // unpacks the image.
+    nnb_state_t st;
+    bool const opened = NNB_StateOpen(&st, s_lateSnapshot.data, NNB_ChunkInSize(&s_lateSnapshot), NNB_GAME_EXHUMED,
+                                      LoadSave::NetworkSnapshotFormat());
+    ExNet_ClearLateSnapshot();
+    if (!opened)
+    {
+        LOG_F(ERROR, "Exhumed net: cannot use the state of the match the host sent: %s", st.error);
+        return 0;
+    }
+    int32_t bytes = 0;
+    const uint8_t *const image = NNB_StateFind(&st, "SAVE", &bytes);
+
     char path[BMAX_PATH];
     ExNet_LateSnapshotPath(path, sizeof(path));
-    int const bytes = NNB_ChunkInSize(&s_lateSnapshot);
-    FILE *const fp = Bfopen(path, "wb");
-    if (!fp || Bfwrite(s_lateSnapshot.data, 1, bytes, fp) != (size_t)bytes)
+    FILE *const fp = image && bytes > 0 ? Bfopen(path, "wb") : NULL;
+    if (!fp || Bfwrite(image, 1, bytes, fp) != (size_t)bytes)
     {
         if (fp) Bfclose(fp);
         remove(path);
+        NNB_StateFree(&st);
         LOG_F(ERROR, "Exhumed net: could not write the staged EXSN image");
-        ExNet_ClearLateSnapshot();
         return 0;
     }
     Bfclose(fp);
-    ExNet_ClearLateSnapshot();
+    NNB_StateFree(&st);
     LoadSave::LoadNetworkSnapshot(path);
     remove(path);
 
@@ -1469,9 +1547,10 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
     {
         static const char text[] = "This server runs a newer NNBuild. Update to join it.";
         uint8_t olderPlayer[1 + sizeof(text) - 1];
-        olderPlayer[0] = EXNET_PT_SERVER_MESSAGE;
-        Bmemcpy(&olderPlayer[1], text, sizeof(text) - 1);
-        mmulti_setlegacyreject(olderPlayer, sizeof(olderPlayer));
+        nnb_writer_t w = NNB_Writer(olderPlayer, sizeof(olderPlayer));
+        NNB_Put8(&w, EXNET_PT_SERVER_MESSAGE);
+        NNB_PutBytes(&w, text, sizeof(text) - 1);
+        mmulti_setlegacyreject(olderPlayer, w.len);
     }
 
     if (ExNet_ResolveAutoJoin())
@@ -1645,9 +1724,10 @@ void ExNet_LevelStart(void)
         void send(int, int32_t gen)
         {
             uint8_t pkt[5];
-            pkt[0] = EXNET_PT_READY;
-            NNB_put32((char *)&pkt[1], (uint32_t)gen);
-            ExNet_Broadcast(pkt, sizeof(pkt));
+            nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+            NNB_Put8(&w, EXNET_PT_READY);
+            NNB_Put32(&w, (uint32_t)gen);
+            ExNet_Broadcast(pkt, w.len);
         }
         // A player that has gone is not waited for; after 30 s the level
         // starts anyway.
@@ -1757,10 +1837,11 @@ static void ExNet_CheckTimeouts(void)
         s_goneTick[p] = s_netTick;
 
         uint8_t pkt[6];
-        pkt[0] = EXNET_PT_DROP;
-        pkt[1] = (uint8_t)p;
-        NNB_put32((char *)&pkt[2], s_goneTick[p]);
-        ExNet_Broadcast(pkt, sizeof(pkt));
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        NNB_Put8(&w, EXNET_PT_DROP);
+        NNB_Put8(&w, p);
+        NNB_Put32(&w, s_goneTick[p]);
+        ExNet_Broadcast(pkt, w.len);
 
         LOG_F(WARNING, "Exhumed net: player %d timed out, dropping at tick %u", p, s_goneTick[p]);
         mmulti_dropslot(p);
@@ -1777,9 +1858,10 @@ static void ExNet_CheckLateFreeze(void)
     if (!ExNet_IsServer())
     {
         uint8_t pkt[1 + 4];
-        pkt[0] = EXNET_PT_LATE_FROZEN;
-        NNB_put32((char *)&pkt[1], (uint32_t)s_freeze.tick);
-        ExNet_SendDirect(connecthead, pkt, sizeof(pkt));
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        NNB_Put8(&w, EXNET_PT_LATE_FROZEN);
+        NNB_Put32(&w, (uint32_t)s_freeze.tick);
+        ExNet_SendDirect(connecthead, pkt, w.len);
     }
     LOG_F(INFO, "Exhumed net: reached late-join freeze tick %d", s_freeze.tick);
 }
@@ -1871,10 +1953,11 @@ void ExNet_Update(void)
         s_ringHave[myconnectindex][s_sendTick & EXNET_RINGMASK] = 1;
 
         uint8_t pkt[1 + 4 + EXNET_INPUT_BYTES];
-        pkt[0] = EXNET_PT_INPUT;
-        NNB_put32((char *)&pkt[1], s_sendTick);
-        ExNet_PackInput(&pkt[5], &local);
-        ExNet_Broadcast(pkt, sizeof(pkt));
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        NNB_Put8(&w, EXNET_PT_INPUT);
+        NNB_Put32(&w, s_sendTick);
+        ExNet_PackInput(&w, &local);
+        ExNet_Broadcast(pkt, w.len);
 
         s_sendTick++;
 
@@ -1976,8 +2059,13 @@ void ExNet_EndTick(void)
             ExNet_SyncReset();
         NNB_SyncRecord(&s_sync, (int32_t)t, &crc, ExNet_ReportDesync);
         uint8_t pkt[1 + 1 + 4 * (4 + 4)];
-        pkt[0] = EXNET_PT_SYNC;
-        ExNet_Broadcast(pkt, 1 + NNB_SyncPack(&s_sync, pkt + 1));
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        NNB_Put8(&w, EXNET_PT_SYNC);
+        if (w.len + NNB_SyncPackMax(&s_sync) <= w.cap)    // the values the shared check packs (glue/nnbsynccheck.h)
+        {
+            w.len += NNB_SyncPack(&s_sync, w.buf + w.len);
+            ExNet_Broadcast(pkt, w.len);
+        }
     }
 
     {
@@ -2042,10 +2130,11 @@ void ExNet_ChatSendText(const char *text)
     int const n = min((int)Bstrlen(text), (int)sizeof(s_chatBuf) - 1);
 
     uint8_t pkt[2 + sizeof(s_chatBuf)];
-    pkt[0] = EXNET_PT_CHAT;
-    pkt[1] = (uint8_t)n;
-    Bmemcpy(&pkt[2], text, n);
-    ExNet_Broadcast(pkt, 2 + n);
+    nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+    NNB_Put8(&w, EXNET_PT_CHAT);
+    NNB_Put8(&w, n);
+    NNB_PutBytes(&w, text, n);
+    ExNet_Broadcast(pkt, w.len);
 
     StatusMessage(360, "%s: %s", playerNames[nLocalPlayer], text);
     LOG_F(INFO, "Exhumed chat: %s: %s", playerNames[nLocalPlayer], text);
@@ -2155,13 +2244,14 @@ void ExNet_SendQuit(void)
         return;
 
     uint8_t pkt[5];
-    pkt[0] = EXNET_PT_QUIT;
+    nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+    NNB_Put8(&w, EXNET_PT_QUIT);
     // Gone from the first tick this machine has not published input for.
     // (s_netTick + EXNET_INPUT_DELAY is that tick only right after an
     // ExNet_Update; a tick run since then left a hole the others waited on
     // for ever.)
-    NNB_put32((char *)&pkt[1], s_sendTick);
-    ExNet_Broadcast(pkt, sizeof(pkt));
+    NNB_Put32(&w, s_sendTick);
+    ExNet_Broadcast(pkt, w.len);
 
     // The reliable channel needs a moment to hand the message over before we
     // tear the socket down, or the peers sit waiting on input from a player
@@ -2205,10 +2295,11 @@ int ExNet_ChangeLevel(int level)
     s_levelTick = s_sendTick;
 
     uint8_t pkt[6];
-    pkt[0] = EXNET_PT_LEVEL;
-    pkt[1] = (uint8_t)level;
-    NNB_put32((char *)&pkt[2], s_levelTick);
-    ExNet_Broadcast(pkt, sizeof(pkt));
+    nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+    NNB_Put8(&w, EXNET_PT_LEVEL);
+    NNB_Put8(&w, level);
+    NNB_Put32(&w, s_levelTick);
+    ExNet_Broadcast(pkt, w.len);
     LOG_F(INFO, "changelevel: the host starts level %d for every player at tick %u", level, s_levelTick);
     return 1;
 }
@@ -2260,13 +2351,14 @@ static void ex_sendScriptText(int slot, int command, const char *text)
 {
     uint8_t pkt[1 + EXNET_SCRIPT_TEXT_MAX + 1];
     int const n = min((int)Bstrlen(text), EXNET_SCRIPT_TEXT_MAX);
-    pkt[0] = command ? EXNET_PT_SERVER_COMMAND : EXNET_PT_SERVER_MESSAGE;
-    Bmemcpy(&pkt[1], text, n);
-    pkt[1 + n] = 0;
+    nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+    NNB_Put8(&w, command ? EXNET_PT_SERVER_COMMAND : EXNET_PT_SERVER_MESSAGE);
+    NNB_PutBytes(&w, text, n);
+    NNB_Put8(&w, 0);
     if (command)    // a player to the host: always its own link (as ExNet_Broadcast)
-        mmulti_sendpacket(connecthead, pkt, n + 2);
+        mmulti_sendpacket(connecthead, pkt, w.len);
     else
-        ExNet_SendDirect(slot, pkt, n + 2);
+        ExNet_SendDirect(slot, pkt, w.len);
 }
 
 static void ex_showServerMessage(const char *text)

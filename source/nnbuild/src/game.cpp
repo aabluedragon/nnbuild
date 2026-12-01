@@ -7670,16 +7670,17 @@ static void G_HandleVoteKeys(void)
             if(vote_yes)
                 vote.yes_votes++;
 
-            tempbuf[0] = PACKET_TYPE_MAP_VOTE;
-            tempbuf[1] = myconnectindex;
-            tempbuf[2] = vote_yes;
+            nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
+            NNB_Put8(&w, PACKET_TYPE_MAP_VOTE);
+            NNB_Put8(&w, myconnectindex);
+            NNB_Put8(&w, vote_yes);
             
             player->gotvote = 1;
             G_AddUserQuote("VOTE CAST");
 
             TRAVERSE_CONNECT(i)
             {
-                if (i != myconnectindex) mmulti_sendpacket(i, (unsigned char*)tempbuf, 3);
+                if (i != myconnectindex) mmulti_sendpacket(i, (unsigned char*)tempbuf, w.len);
                 if (myconnectindex != connecthead) break; //slaves in M/S mode only send to master
             }
     
@@ -7883,14 +7884,12 @@ static void G_HandleLocalKeys(void)
 
                 G_AddUserQuote(ud.ridecule[ridiculeNum - 1]);
 
-                ch = 0;
-
-                tempbuf[ch] = PACKET_TYPE_MESSAGE;
-                tempbuf[ch+1] = 255;
-                tempbuf[ch+2] = 0;
-                Bstrcat(tempbuf+2,ud.ridecule[ridiculeNum -1]);
-
-                int packetLength = 2+strlen(ud.ridecule[ridiculeNum-1]);
+                // [type][to 1: 255, all][text]
+                nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
+                NNB_Put8(&w, PACKET_TYPE_MESSAGE);
+                NNB_Put8(&w, 255);
+                NNB_PutBytes(&w, ud.ridecule[ridiculeNum - 1], strlen(ud.ridecule[ridiculeNum - 1]));
+                int const packetLength = w.len;
 
                 if (ud.multimode > 1)
                     TRAVERSE_CONNECT(ch)
@@ -7916,12 +7915,13 @@ static void G_HandleLocalKeys(void)
 
                     if (ud.multimode > 1)
                     {
-                        tempbuf[0] = PACKET_TYPE_RTS;
-                        tempbuf[1] = ridiculeNum;
+                        nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
+                        NNB_Put8(&w, PACKET_TYPE_RTS);
+                        NNB_Put8(&w, ridiculeNum);
 
                         TRAVERSE_CONNECT(ch)
                         {
-                            if (ch != myconnectindex) mmulti_sendpacket(ch,(unsigned char*)tempbuf,2);
+                            if (ch != myconnectindex) mmulti_sendpacket(ch,(unsigned char*)tempbuf, w.len);
                             if (myconnectindex != connecthead) break; //slaves in M/S mode only send to master
                         }
                     }
@@ -9564,12 +9564,14 @@ struct NetKeepAliveWhileBlocked
                 if (waited < 1000 || done.load())
                     continue;
                 waited = 0;
-                unsigned char nullpacket = PACKET_TYPE_NULL_PACKET;
+                uint8_t nullpacket[1];
+                nnb_writer_t w = NNB_Writer(nullpacket, sizeof(nullpacket));
+                NNB_Put8(&w, PACKET_TYPE_NULL_PACKET);
                 int32_t i;
                 TRAVERSE_CONNECT(i)
                 {
                     if (i != myconnectindex)
-                        mmulti_sendpacket(i, &nullpacket, 1);
+                        mmulti_sendpacket(i, nullpacket, w.len);
                     if (myconnectindex != connecthead)
                         break; // a client only talks to the host
                 }
@@ -9611,8 +9613,13 @@ static bool G_BeginMultiplayer()
     // server did not finish content negotiation. Check the connection and
     // game version." Without an answer at all it would wait for ever.)
     {
-        unsigned char const olderPlayer[4] = { PACKET_TYPE_VERSION, 0, 0x7f, (unsigned char)BYTEVERSION };
-        mmulti_setlegacyreject(olderPlayer, sizeof(olderPlayer));
+        uint8_t olderPlayer[4];
+        nnb_writer_t w = NNB_Writer(olderPlayer, sizeof(olderPlayer));
+        NNB_Put8(&w, PACKET_TYPE_VERSION);
+        NNB_Put8(&w, 0);
+        NNB_Put8(&w, 0x7f);
+        NNB_Put8(&w, BYTEVERSION);
+        mmulti_setlegacyreject(olderPlayer, w.len);
     }
 
     bool const networkGame = initmultiplayersparms(netparamcount, netparam);

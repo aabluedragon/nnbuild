@@ -118,11 +118,13 @@ void sendChat(const char *text)
     // deliver it locally, write to the optional chat pipe, and route it through
     // the master so every connected player receives the same packet.
     char message[MAXUSERQUOTELEN];
-    char packet[MAXUSERQUOTELEN + 2];
+    uint8_t packet[MAXUSERQUOTELEN + 2];
     Bsnprintf(message, sizeof(message), "%s^07: %s", g_player[myconnectindex].user_name, text);
-    packet[0] = PACKET_TYPE_MESSAGE;
-    packet[1] = 255;  // all players
-    Bstrncpyz(packet + 2, message, sizeof(packet) - 2);
+    // [type][to 1: 255, all players][text]
+    nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
+    NNB_Put8(&w, PACKET_TYPE_MESSAGE);
+    NNB_Put8(&w, 255);
+    NNB_PutBytes(&w, message, (int)Bstrlen(message));
 
     G_AddUserQuote(message);
     ChatPipe_SendMessage(text);
@@ -130,11 +132,11 @@ void sendChat(const char *text)
     if (ud.multimode > 1)
     {
         int player;
-        int const length = (int)Bstrlen(packet + 2) + 2;
+        int const length = w.len;
         TRAVERSE_CONNECT(player)
         {
             if (player != myconnectindex)
-                mmulti_sendpacket(player, (unsigned char *)packet, length);
+                mmulti_sendpacket(player, packet, length);
             // In master/slave mode, clients send only to the master; it relays.
             if (myconnectindex != connecthead) break;
         }

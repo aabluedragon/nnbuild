@@ -120,6 +120,49 @@ static int32_t S_SimSoundLength(int const num)
                 if (byteRate > 0)
                     clocks = (int32_t)((int64_t)max(size - 44, 0) * 120 / byteRate);
             }
+            else if (!memcmp(head, "Creative Voice File", 19))
+            {
+                // VOC (every sound of Duke Nukem 3D): the samples of its data
+                // blocks at each block's own rate. Counted at 11025 bytes a
+                // second, as before, an 8000 Hz sound ended early: a looping
+                // "soundonce" (the troopers' jetpack) was started again before
+                // the last one had finished, and stuttered.
+                std::vector<uint8_t> voc(size);
+                klseek(fp, 0, SEEK_SET);
+                kread(fp, voc.data(), size);
+                int32_t pos = size >= 22 ? (voc[20] | (voc[21] << 8)) : size;
+                uint32_t rate = 11025;
+                double seconds = 0;
+                while (pos + 4 <= size && voc[pos] != 0)
+                {
+                    int const type = voc[pos];
+                    int32_t const len = voc[pos + 1] | (voc[pos + 2] << 8) | (voc[pos + 3] << 16);
+                    uint8_t const *b = &voc[pos + 4];
+                    if (pos + 4 + len > size)
+                        break;
+                    if (type == 1 && len >= 2)             // sound data: time constant, codec, samples
+                    {
+                        rate = 1000000 / (256 - b[0]);
+                        seconds += double(len - 2) / rate;
+                    }
+                    else if (type == 2)                    // more samples at the last rate
+                        seconds += double(len) / rate;
+                    else if (type == 3 && len >= 3)        // silence: length - 1, time constant
+                        seconds += double((b[0] | (b[1] << 8)) + 1) / (1000000 / (256 - b[2]));
+                    else if (type == 9 && len >= 12)       // sound data: rate, bits, channels, codec, samples
+                    {
+                        uint32_t const r = b[0] | (b[1] << 8) | (b[2] << 16) | ((uint32_t)b[3] << 24);
+                        int const bytes = max(1, b[4] / 8) * max(1, (int)b[5]);
+                        if (r > 0)
+                        {
+                            rate = r;
+                            seconds += double((len - 12) / bytes) / r;
+                        }
+                    }
+                    pos += 4 + len;
+                }
+                clocks = seconds > 0 ? (int32_t)(seconds * 120) : (int32_t)((int64_t)size * 120 / 11025);
+            }
             else
                 clocks = (int32_t)((int64_t)size * 120 / 11025);
             kclose(fp);
@@ -554,6 +597,7 @@ static int S_PlayMusic(const char* fn)
         g_musicSize = MyMusicSize;
     }
 
+    LOG_F(INFO, "Music: playing %s", fn);   // NNBuild: which music a level got, for the tests and for reports
     return 0;
 }
 

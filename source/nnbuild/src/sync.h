@@ -11,13 +11,14 @@ typedef struct
 } SyncType_t;
 
 #include "nnbsynccheck.h"
+#include "nnbpacket.h"
 extern nnb_synccheck_t g_syncCheck;
 void Net_SyncReset(int32_t start);
 
 void initsynccrc(void);
 void Net_GetSyncStat(void);
 void Net_DisplaySyncMsg(void);
-void Net_AddSyncInfoToPacket(int *j);
-void Net_GetSyncInfoFromPacket(char *packbuf, int packbufleng, int *j, int otherconnectindex);
+void Net_AddSyncInfoToPacket(nnb_writer_t *w);
+void Net_GetSyncInfoFromPacket(nnb_reader_t *r, int otherconnectindex);
 
 #endif

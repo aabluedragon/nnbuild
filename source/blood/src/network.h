@@ -105,58 +105,7 @@ struct PKT_STARTGAME {
 extern PKT_STARTGAME gPacketStartGame;
 
 
-inline void PutPacketByte(char *&p, int a2)
-{
-    //dassert(p - packet + 1 < sizeof(packet));
-    *p++ = a2;
-}
-
-inline void PutPacketWord(char *&p, int a2)
-{
-    //dassert(p - packet + 2 < sizeof(packet));
-    *(short*)p = a2;
-    p += 2;
-}
-
-inline void PutPacketDWord(char *&p, int a2)
-{
-    //dassert(p - packet + 4 < sizeof(packet));
-    *(int*)p = a2;
-    p += 4;
-}
-
-inline void PutPacketBuffer(char *&p, const void *pBuffer, int size)
-{
-    //dassert(p + size < packet + sizeof(packet));
-    memcpy(p, pBuffer, size);
-    p += size;
-}
-
-inline char GetPacketByte(char *&p)
-{
-    return *p++;
-}
-
-inline short GetPacketWord(char *&p)
-{
-    short t = *(short*)p;
-    p += 2;
-    return t;
-}
-
-inline int GetPacketDWord(char *&p)
-{
-    int t = *(int*)p;
-    p += 4;
-    return t;
-}
-
-inline void GetPacketBuffer(char *&p, void *pBuffer, int size)
-{
-    //dassert(p + size < packet + sizeof(packet));
-    memcpy(pBuffer, p, size);
-    p += size;
-}
+// Messages are written and read with glue/nnbpacket.h (nnb_writer_t, nnb_reader_t).
 
 // Is a player with this number in the game? The numbers of the players are not
 // 0..n-1 once somebody has left, so "nPlayer < gNetPlayers" is no test for it.

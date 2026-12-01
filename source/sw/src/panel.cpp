@@ -289,7 +289,7 @@ PlayerUpdateHealth(PLAYERp pp, short value)
     if (Prediction)
         return;
 
-    if (GodMode)
+    if (GodMode || PlayerSpectates(pp))   // NNBuild: a host that only watches is not hurt
     {
         if (value < 0)
             return;

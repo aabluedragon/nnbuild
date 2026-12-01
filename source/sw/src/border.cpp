@@ -215,6 +215,8 @@ SetFragBar(PLAYERp pp)
     // for (i = 0; i < numplayers; i++)
     TRAVERSE_CONNECT(i)
     {
+        if (PlayerSpectates(Player + i))
+            continue;   // NNBuild: a host that only watches is not listed
         PlayerUpdateKills(Player + i, 0);
         DisplayFragNames(Player + i);
     }
