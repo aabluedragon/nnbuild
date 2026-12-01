@@ -180,8 +180,11 @@ static uint32_t s_hRetryFrom;       // ... at this time: try again LJ_RETRY late
 static int      s_hColor, s_hAutoRun;
 static char     s_hName[32];
 static uint8_t  s_levelCount;       // counts level starts on the host
-static uint8_t  s_freezeNumber;
-static uint8_t  s_freezeAck[MAX_SW_PLAYERS_REG];
+// Stopping the match for a newcomer: the freeze record every game shares
+// (glue/nnblatejoin.h). The host asks every player to stop; each answers with
+// the freeze's number; the tick is named once all have (the last one
+// everybody's input is here for).
+static nnb_freeze_t s_freeze = { NNB_FREEZE_LATER };
 
 // --- everybody -------------------------------------------------------------
 static int      s_frozen;           // the host has stopped the match
@@ -747,10 +750,16 @@ static void HostBeginFreeze(void)
         pp->movefifoend++;
     }
 
-    s_freezeNumber++;
-    memset(s_freezeAck, 0, sizeof(s_freezeAck));
+    {
+        int i;
+        uint32_t need = 0;
+        TRAVERSE_CONNECT(i)
+            if (i != myconnectindex && !s_dead[i] && Net_InStream(i))
+                need |= 1u << i;
+        NNB_FreezeStart(&s_freeze, NNB_FREEZE_LATER, need);
+    }
 
-    uint8_t pkt[3] = { PACKET_TYPE_LATEJOIN, LJ_FREEZE, s_freezeNumber };
+    uint8_t pkt[3] = { PACKET_TYPE_LATEJOIN, LJ_FREEZE, s_freeze.number };
     netbroadcastpacket(pkt, sizeof(pkt));
 }
 
@@ -775,7 +784,9 @@ static int HostFinishFreeze(void)
         tick = movefifosendplc;
     }
 
-    LOG_F(INFO, "Late join: the match stops at tick %u for the player in slot %d", tick, slot);
+    NNB_FreezeName(&s_freeze, (int32_t)tick);
+    LOG_F(INFO, "Late join: the match stops at tick %d for the player in slot %d", s_freeze.tick, slot);
+    NNB_FreezeStop(&s_freeze);      // every player has stopped; the match is run to that tick below
 
     LjGo go = {};
     go.slot = LJ_NOBODY;
@@ -975,7 +986,9 @@ struct SwJoinHost
         int i, waiting = 0;
         TRAVERSE_CONNECT(i)
         {
-            if (i == myconnectindex || s_dead[i] || !Net_InStream(i) || s_freezeAck[i] == s_freezeNumber)
+            if (i == myconnectindex || s_dead[i] || !Net_InStream(i))
+                NNB_FreezeExcuse(&s_freeze, i);
+            if (i == myconnectindex || s_dead[i] || !Net_InStream(i) || NNB_FreezeHasAck(&s_freeze, i))
                 continue;
             if (mmulti_slotgone(i))
                 HostGiveUpOn(i, "closed its connection");
@@ -985,7 +998,7 @@ struct SwJoinHost
             else
                 waiting = 1;
         }
-        return !waiting;
+        return !waiting && NNB_FreezeAllAnswered(&s_freeze);
     }
 
     int finish(int) { return HostFinishFreeze(); }
@@ -1139,7 +1152,7 @@ int SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len)
 
     case LJ_FREEZE_ACK:
         if (host && len >= 3 && (unsigned)from < MAX_SW_PLAYERS_REG)
-            s_freezeAck[from] = pkt[2];
+            NNB_FreezeAck(&s_freeze, from, pkt[2]);
         break;
 
     case LJ_CHUNK:

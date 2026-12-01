@@ -3064,6 +3064,8 @@ static int Net_SendLateJoinState(int32_t slot)
 // staged, so "prepared" is the host having simulated every tick it broadcast
 // (all peers then settle on the identical state) and the freeze itself has
 // nothing left to do.
+static nnb_freeze_t lateJoinStop = { NNB_FREEZE_LATER };
+
 struct DukeJoinHost
 {
     const char *why() { return "the state of the match did not reach it"; }
@@ -3120,8 +3122,19 @@ struct DukeJoinHost
     // Still announcing meanwhile: it keeps the joiner's idle timer going.
     void keepAlive(int slot) { Net_AnnounceLateJoin(slot); }
 
-    void freeze() {}
-    int frozen(uint32_t) { return movefifoplc >= movefifosendplc; }
+    // The match stops at the last tick the host sent: the freeze record every
+    // game shares (glue/nnblatejoin.h). That tick is named when it is checked,
+    // not when the freeze starts: ticks already on their way out still count
+    // (taking it earlier saved the state a few ticks before the one the
+    // players stopped at, and they went out of sync). The players need not
+    // answer: with no input from the host after that tick, they stop there by
+    // themselves.
+    void freeze() { NNB_FreezeStart(&lateJoinStop, NNB_FREEZE_LATER, 0); }
+    int frozen(uint32_t)
+    {
+        NNB_FreezeName(&lateJoinStop, movefifosendplc);
+        return NNB_FreezeReached(&lateJoinStop, movefifoplc) && NNB_FreezeAllAnswered(&lateJoinStop);
+    }
 
     int finish(int slot) { return Net_SendLateJoinState(slot); }
 

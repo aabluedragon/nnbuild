@@ -125,6 +125,7 @@ static int32_t g_chatPlayer = -1;
 static int32_t s_lateJoinWaiting;
 static int32_t s_joinGoHere;
 static nnb_joining_t s_coming;
+static nnb_chunkin_t s_joinState;   // the pieces of the state of the match, put together (glue/nnblatejoin.h)
 static void Net_JoiningService(void);
 
 // How long a machine that says nothing is kept. While a match runs, every
@@ -134,6 +135,13 @@ static void Net_JoiningService(void);
 // barrier, the wait is 15 seconds.
 #define NET_PATIENCE_PLAYING_MS 6000
 #define NET_PATIENCE_LOADING_MS 15000
+
+// Host: when each player was last heard from (glue/nnblatejoin.h); every
+// packet from a player counts (Net_HandleClientPackets). One silent for
+// longer than the patience of the moment (Net_SetPatience) is dropped
+// (Net_HostCheckSilence); enet's own timeout stays behind that.
+static nnb_silence_t s_heard;
+static uint32_t s_patienceMs = NET_PATIENCE_PLAYING_MS;
 
 // NNBuild: nothing that arrives from the network is acted on before start-up
 // is complete (a packet can start a level).
@@ -3257,6 +3265,9 @@ void Net_HandleClientPackets(void)
             event.peer -> data,
             event.channelID);
             */
+            // NNBuild: heard from (Net_HostCheckSilence)
+            if (playeridx > 0 && g_netPlayerPeer[playeridx] == event.peer)
+                NNB_SilenceHeard(&s_heard, (int)playeridx, timerGetTicks());
             Net_ParseClientPacket(&event);
             // broadcast takes care of enet_packet_destroy itself
             // we set the state to disconnected so enet_host_broadcast
@@ -3280,6 +3291,8 @@ void Net_HandleClientPackets(void)
 
         case ENET_EVENT_TYPE_DISCONNECT:
         case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT:
+            if (playeridx > 0)
+                NNB_SilenceForget(&s_heard, (int)playeridx);
             Net_ClientGone(event.peer);
             break;
 
@@ -3480,6 +3493,7 @@ void Net_ParseServerPacket(ENetEvent *event)
     case PACKET_LATEJOIN_WAIT:
         s_lateJoinWaiting = 1;
         s_joinGoHere = 0;
+        NNB_ChunkInFree(&s_joinState);
         LOG_F(INFO, "The match is running. Waiting for the host to send its state");
         G_AddUserQuote("Joining the match...");
         NNB_JoiningStart(&s_coming, timerGetTicks());
@@ -4565,16 +4579,22 @@ struct netjoingo_t
 static netjoingo_t s_go;
 static int32_t     s_goPending;
 
-// Joining player: the state the host sent, and its "go".
-static char   *s_joinState;
-static int32_t s_joinStateLength;
+// Joining player: the "go" of the host (the state is s_joinState).
 static netjoingo_t s_joinGo;
+
+// The state of a running match goes in pieces of this size, and no more than
+// NET_JOIN_WINDOW bytes of them wait to be acknowledged at a time.
+#define NET_JOIN_CHUNK     4096
+#define NET_JOIN_WINDOW    (128*1024)
+#define NET_JOIN_MAX_BYTES (64<<20)
 
 // See NET_PATIENCE_PLAYING_MS. (This build of enet does not act on its "limit"
 // and "minimum" values; the last one is the time that counts.)
 void Net_SetPatience(int loading)
 {
     enet_uint32 const ms = loading ? NET_PATIENCE_LOADING_MS : NET_PATIENCE_PLAYING_MS;
+
+    s_patienceMs = ms;
 
     if (g_netClient && g_netClientPeer)
         enet_peer_timeout(g_netClientPeer, 0, ms, ms);
@@ -4595,6 +4615,56 @@ void Net_SetPatience(int loading)
 static void Net_ConfigurePeer(ENetPeer *peer)
 {
     enet_peer_throttle_configure(peer, ENET_PEER_PACKET_THROTTLE_INTERVAL, ENET_PEER_PACKET_THROTTLE_ACCELERATION, 0);
+}
+
+// Host, between ticks of a running match: a player that has said nothing for
+// longer than the patience of the moment is dropped, the way a player whose
+// connection ended is (Net_ClientGone). While the match runs every player
+// sends its input each tick, so silence means it is gone (its program stopped,
+// its link died). The waits (Net_WaitForEverybody) are not watched: a player
+// that is ready says so once and is silent until the others are.
+static void Net_HostCheckSilence(void)
+{
+    uint32_t const now = timerGetTicks();
+
+    // The host's own stalls (a level load, the waits, a hitch) are not the
+    // players' silence: their packets wait unread meanwhile.
+    static uint32_t lastCheck;
+
+    if (lastCheck && now - lastCheck > 1000)
+    {
+        LOG_F(INFO, "The host stalled for %u ms; not counted as the players' silence", now - lastCheck);
+        NNB_SilenceExcuse(&s_heard, now - lastCheck, now);
+    }
+
+    lastCheck = now;
+
+    for (int i = 1; i < MAXPLAYERS; i++)
+    {
+        ENetPeer *const peer = g_netPlayerPeer[i];
+
+        if (i == myconnectindex || !peer || s_quitPending[i])
+        {
+            NNB_SilenceForget(&s_heard, i);
+            continue;
+        }
+
+        if (!s_heard.heard[i])
+        {
+            NNB_SilenceHeard(&s_heard, i, now);  // watched from now on
+            continue;
+        }
+
+        uint32_t const silent = NNB_SilenceFor(&s_heard, i, now);
+
+        if (silent <= s_patienceMs)
+            continue;
+
+        LOG_F(WARNING, "Player %d (%s) has said nothing for %u ms and is dropped", i, g_player[i].user_name, silent);
+        NNB_SilenceForget(&s_heard, i);
+        Net_ClientGone(peer);
+        enet_peer_disconnect_now(peer, DISC_KICKED);
+    }
 }
 
 static uint32_t Net_RosterMask(void)
@@ -4925,6 +4995,8 @@ static char        s_refuseName[32];
 // enet's reliable channel, and its connecting is the answer. A newcomer that
 // goes quiet is given up by enet (Net_SetPatience) and leaves the queue
 // (Net_ClientGone), so there are no limits here.
+static nnb_freeze_t s_joinFreeze = { NNB_FREEZE_LATER };
+
 struct RrJoinHost
 {
     const char *why() { return s_refuseWhy ? s_refuseWhy : "the level ended first"; }
@@ -4956,7 +5028,10 @@ struct RrJoinHost
     void keepAlive(int) { }
 
     // No more inputs go out now (this all happens in one call, between ticks).
-    void freeze() { }
+    // The match stops at the last tick that has gone out: the freeze record
+    // every game shares (glue/nnblatejoin.h). The players stop there by
+    // themselves (no input after it), so none has to answer.
+    void freeze() { NNB_FreezeStart(&s_joinFreeze, NNB_FREEZE_LATER, 0); }
 
     // Run every tick that has gone out, so that the state saved here is the
     // one the players stop at.
@@ -4964,7 +5039,8 @@ struct RrJoinHost
     {
         DukePlayer_t *const me = g_player[myconnectindex].ps;
 
-        while (movefifoplc < movefifosendplc)
+        NNB_FreezeName(&s_joinFreeze, movefifosendplc);   // named when checked, as Duke does
+        while (!NNB_FreezeReached(&s_joinFreeze, movefifoplc))
         {
             G_DoMoveThings();
 
@@ -5023,10 +5099,26 @@ struct RrJoinHost
         LOG_F(INFO, "Pausing at tick %d to let %s in as player %d; the state is %d bytes", movefifoplc, wait.info.name,
               go.slot, length);
 
-        ENetPacket *const statePacket = enet_packet_create(NULL, length+1, ENET_PACKET_FLAG_RELIABLE);
-        statePacket->data[0] = PACKET_LATEJOIN_STATE;
-        Bmemcpy(statePacket->data+1, state, length);
-        enet_peer_send(wait.peer, CHAN_GAMESTATE, statePacket);
+        // In pieces (glue/nnblatejoin.h), on the channel of the "go" that
+        // follows, so that it stays behind them; never more than a window of
+        // them waiting to be acknowledged.
+        ENetPeer *const peer = wait.peer;
+        uint8_t const head = PACKET_LATEJOIN_STATE;
+        bool const sent = NNB_ChunkSend(&head, 1, state, length, NET_JOIN_CHUNK,
+            [peer](const uint8_t *pkt, int len) {
+                enet_peer_send(peer, CHAN_GAMESTATE, enet_packet_create(const_cast<uint8_t *>(pkt), len, ENET_PACKET_FLAG_RELIABLE));
+            },
+            [peer] { return NNB_EnetDrainPeer(g_netServer, peer, NET_JOIN_WINDOW); });
+
+        if (!sent)
+        {
+            // Nothing has been said to the players yet: the match goes on
+            // without it.
+            LOG_F(WARNING, "%s stopped taking the state of the match and is let go", wait.info.name);
+            Xfree(state);
+            enet_peer_disconnect_now(peer, DISC_INVALID);
+            return NNB_FINISH_IN;
+        }
 
         for (int i = 0; i < MAXPLAYERS; i++)
             Bmemcpy(go.wchoice[i], g_player[i].wchoice, MAX_WEAPONS);
@@ -5088,7 +5180,8 @@ static void Net_HostLateJoin(void)
 }
 
 // The host and the players in the match call this from the main loop, between
-// ticks; never from inside a packet handler.
+// ticks; never from inside a packet handler. The host also watches its
+// players' silence here (Net_HostCheckSilence).
 void Net_CheckLateJoin(void)
 {
     if (!g_netMatchRunning)
@@ -5125,21 +5218,21 @@ void Net_CheckLateJoin(void)
     if (!g_netServer)
         return;
 
+    Net_HostCheckSilence();
     Net_HostLateJoin();
 }
 
-// Joining player: the state of the match.
+// Joining player: a piece of the state of the match.
 static void Net_ReceiveLateJoinState(const uint8_t *pbuf, int32_t length)
 {
     if (!s_lateJoinWaiting || length < 2)
         return;
 
-    Xfree(s_joinState);
-    s_joinStateLength = length-1;
-    s_joinState = (char *)Xmalloc(s_joinStateLength);
-    Bmemcpy(s_joinState, pbuf+1, s_joinStateLength);
+    if (!NNB_ChunkIn(&s_joinState, pbuf+1, length-1, NET_JOIN_CHUNK, NET_JOIN_MAX_BYTES / NET_JOIN_CHUNK))
+        return;
 
-    LOG_F(INFO, "Got the state of the match, %d bytes", s_joinStateLength);
+    if (NNB_ChunkInComplete(&s_joinState))
+        LOG_F(INFO, "Got the state of the match, %d bytes in %d pieces", NNB_ChunkInSize(&s_joinState), s_joinState.total);
 }
 
 // Joining player: could not enter. Back to the title, with the reason in the log.
@@ -5152,7 +5245,7 @@ static void Net_LateJoinFailed(const char *why)
     Net_WebBackToMenu(text);
 #endif
     G_AddUserQuote("Cannot join the match");
-    DO_FREE_AND_NULL(s_joinState);
+    NNB_ChunkInFree(&s_joinState);
     s_lateJoinWaiting = 0;
     g_netDisconnect = 1;
 }
@@ -5201,9 +5294,9 @@ static void Net_ReceiveLateJoinGo(const uint8_t *pbuf, int32_t length, int32_t f
 // False: it could not (Net_LateJoinFailed has said why).
 static bool Net_LateJoinEnter(void)
 {
-    if (!s_joinState)
+    if (!NNB_ChunkInComplete(&s_joinState))
     {
-        Net_LateJoinFailed("the host sent no state");
+        Net_LateJoinFailed(s_joinState.data ? "the state of the match did not all come" : "the host sent no state");
         return false;
     }
 
@@ -5217,9 +5310,9 @@ static bool Net_LateJoinEnter(void)
     myconnectindex = s_joinGo.slot;
     G_MaybeAllocPlayer(myconnectindex);
 
-    int const failed = G_LoadNetSnapshot(s_joinState, s_joinStateLength);
+    int const failed = G_LoadNetSnapshot((const char *)s_joinState.data, NNB_ChunkInSize(&s_joinState));
 
-    DO_FREE_AND_NULL(s_joinState);
+    NNB_ChunkInFree(&s_joinState);
 
     if (failed)
     {

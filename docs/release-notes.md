@@ -8,46 +8,29 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Ion Fury player skins and spawn points, smoother network games in every
-game, and one shared network code under all of them.
-
-**New**
-
-- **Ion Fury: player skins.** In multiplayer you can play as a Cultist, a
-  Shotgunner, a Greater Cultist or a Deacon (Player Setup, Skin), or as
-  Lo Wang if the Shadow Warrior data is installed.
-- **Spawn points on single-player levels.** Outside co-op, players no longer
-  all start on the same spot on a level made for one player (every Ion Fury
-  level, some Duke levels): the places where the level's enemies stand become
-  starts too, and a player who respawns is not put on top of another. In
-  co-op everyone still starts together.
+The rest of the network code is now shared by every game: steadier joins in
+Blood and Redneck Rampage, and smoother Exhumed matches on uneven connections.
 
 **Fixed**
 
-- **Fewer stutters in network games** in Shadow Warrior, Blood and Redneck
-  Rampage, from the same fixes Duke got: other players no longer jump back a
-  step when the connection is uneven.
-- **Shadow Warrior: players now check that they are in sync with the host**
-  in matches of three or more; before, only the host checked.
-- **Your player skin is remembered** between starts (it was reset every time).
-- **A server that runs for days** no longer stops at its 128th level start
-  (Duke Nukem 3D and Ion Fury).
-- **Players who load slowly** (Ion Fury's first start on Windows) get 45
-  seconds to load a level instead of 10 before the host drops them, and a
-  host that stalls no longer counts that time against its players.
-- **A dedicated Duke server** uses far less processor time.
-- **Ion Fury:** menu sliders, small text, titles and lists are placed
-  correctly, and its scoreboard and frag counter fit its font.
+- **Blood and Redneck Rampage: joining a running match** sends the state of
+  the match in pieces, paced by what the newcomer has acknowledged, as the
+  other games do, instead of in one large packet.
+- **Blood and Redneck Rampage: a player whose game froze** (stopped, not
+  disconnected) is taken out of the match after 5 seconds (Blood) or 6
+  (Redneck Rampage), as a player who disconnects is; a host that stalls for a
+  moment (a level load) does not count that time against its players.
+- **Exhumed: fewer stalls on uneven connections.** How far ahead a player's
+  input is sent now follows how late the others' input comes, as in the other
+  games, instead of a fixed three ticks.
 
 **Changed**
 
-- **One network code for every game.** The desync check, the prediction of
-  your own player, the timing of the lockstep loop, taking a player into a
-  running match and the waits around it are now one implementation shared by
-  Duke Nukem 3D, Ion Fury, Shadow Warrior, Blood, Redneck Rampage and
-  Exhumed.
-- **1.0.9 cannot play with 1.0.8.** Every player and the host need 1.0.9.
-  Shadow Warrior saved games from older versions do not load.
+- **One network code for every game, finished:** stopping the match for a
+  newcomer, sending it the state and noticing a silent player are now the same
+  code in all five games, and Exhumed's lockstep uses the same buffer as the
+  others.
+- **1.0.10 cannot play with 1.0.9.** Every player and the host need 1.0.10.
 
 ## Downloads
 

@@ -29,3 +29,42 @@ static inline void NNB_SendPunch(const char *masterAddr, const char *target, ENe
         LOG_F(INFO, "%s: requested NAT punch to %s via masterserver %s", tag, target, msEp);
     }
 }
+
+// Bytes of reliable data to <peer> not acknowledged yet: in flight, and still
+// waiting to go.
+static inline uint32_t NNB_EnetPeerUnacked(ENetPeer *peer)
+{
+    uint32_t pending = peer->reliableDataInTransit;
+    for (ENetListIterator it = enet_list_begin(&peer->outgoingReliableCommands);
+         it != enet_list_end(&peer->outgoingReliableCommands); it = enet_list_next(it))
+        pending += ((ENetOutgoingCommand *)it)->fragmentLength;
+    return pending;
+}
+
+// The drain of the state sent in pieces (glue/nnblatejoin.h NNB_ChunkSend) on
+// enet: wait until no more than <window> bytes to <peer> wait to be
+// acknowledged, keeping <host> serviced meanwhile (what it receives waits for
+// the game's own packet loop). False: the connection ended, or the peer
+// acknowledged nothing for 10 seconds.
+static inline bool NNB_EnetDrainPeer(ENetHost *host, ENetPeer *peer, uint32_t window)
+{
+    uint32_t least = UINT32_MAX, progress = timerGetTicks();
+    for (;;)
+    {
+        enet_host_service(host, NULL, 0);
+        if (peer->state != ENET_PEER_STATE_CONNECTED)
+            return false;
+        uint32_t const pending = NNB_EnetPeerUnacked(peer);
+        if (pending <= window)
+            return true;
+        uint32_t const now = timerGetTicks();
+        if (pending < least)
+        {
+            least = pending;
+            progress = now;
+        }
+        else if (now - progress > 10000)
+            return false;
+        enet_host_service(host, NULL, 1);
+    }
+}

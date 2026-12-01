@@ -49,6 +49,7 @@
 #include "nnbscore.h"    // NNBuild: scoreboard ping
 #include "nnbsynccheck.h" // NNBuild: the desync check every game uses
 #include "nnblatejoin.h"  // NNBuild: taking players into a running match, the waits (every game)
+#include "nnblockstep.h"  // NNBuild: the lockstep loop's timing (every game)
 
 #include <stdio.h>
 
@@ -143,6 +144,28 @@ static nnb_synccheck_t s_sync;   // glue/nnbsynccheck.h
 // re-announce for the level we just left harmless.
 static int32_t     s_levelGen;
 static int32_t     s_readyGen[kMaxPlayers];
+// The buffer of the lockstep loop every game shares (glue/nnblockstep.h).
+// Exhumed publishes its input ahead of the tick being run; how far ahead is
+// that buffer: never less than EXNET_INPUT_DELAY, more when the others' input
+// comes in late or unevenly. Only how far ahead this machine's own input goes
+// changes: every tick still gets exactly one input from every player, tagged
+// with its tick, so every machine runs the same.
+static nnb_lag_t   s_lag = { 1 };
+static uint32_t    s_heardEnd[kMaxPlayers];     // one past the newest tick of input from each player
+
+static uint32_t ExNet_InputDelay(void)
+{
+    return s_lag.jitter > EXNET_INPUT_DELAY ? (uint32_t)s_lag.jitter : EXNET_INPUT_DELAY;
+}
+
+// The tick counts start again at <sendTick> (a level, a late join).
+static void ExNet_LagReset(uint32_t sendTick)
+{
+    NNB_LagReset(&s_lag);
+    for (auto &end : s_heardEnd)
+        end = sendTick;
+}
+
 static nnb_silence_t s_heard;                   // master only: when each player's input last came (glue/nnblatejoin.h)
 // The host's console "changelevel": every machine runs the ticks before
 // s_levelTick and then goes to level s_levelTo, so all leave the level at the
@@ -167,8 +190,10 @@ static int         s_latePendingRejoin;
 static int         s_lateAssetsReady;
 static int         s_lateAssetsSent;
 static int         s_lateSnapshotReady;
-static uint32_t    s_lateFreezeTick = UINT32_MAX;
-static uint8_t     s_lateFrozen[kMaxPlayers];
+// The tick the match stops at for a newcomer, and who has stopped there: the
+// freeze record every game shares (glue/nnblatejoin.h). The host names a tick
+// a little ahead (EXNET_LATE_FREEZE_LEAD); every player answers when it is there.
+static nnb_freeze_t s_freeze = { NNB_FREEZE_LATER };
 static uint8_t     s_lateGoSlots[kMaxPlayers];
 static uint8_t     s_lateGoGone[kMaxPlayers];
 static int         s_lateGoSlot = -1;
@@ -520,6 +545,8 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
                 break;
             ExNet_UnpackInput(&pkt[5], &s_ring[from][tick & EXNET_RINGMASK]);
             s_ringHave[from][tick & EXNET_RINGMASK] = 1;
+            if (tick + 1 > s_heardEnd[from])
+                s_heardEnd[from] = tick + 1;
             NNB_SilenceHeard(&s_heard, from, timerGetTicks());
             break;
         }
@@ -661,8 +688,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
                 uint32_t const tick = NNB_get32(&pkt[1]);
                 if (tick == UINT32_MAX)
                 {
-                    s_lateFreezeTick = UINT32_MAX;
-                    Bmemset(s_lateFrozen, 0, sizeof(s_lateFrozen));
+                    NNB_FreezeStop(&s_freeze);
                     LOG_F(INFO, "Exhumed net: late-join transfer released without promotion");
                     break;
                 }
@@ -672,8 +698,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
                 // the staged connection instead.
                 if (tick >= s_netTick)
                 {
-                    s_lateFreezeTick = tick;
-                    Bmemset(s_lateFrozen, 0, sizeof(s_lateFrozen));
+                    NNB_FreezeStart(&s_freeze, (int32_t)tick, 0);
                     LOG_F(INFO, "Exhumed net: freezing at tick %u for a late join", tick);
                 }
                 else
@@ -682,9 +707,9 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             break;
 
         case EXNET_PT_LATE_FROZEN:
-            if (ExNet_IsServer() && len == 1 + 4 && ExNet_SlotActive(from)
-                && s_lateFreezeTick == NNB_get32(&pkt[1]))
-                s_lateFrozen[from] = 1;
+            if (ExNet_IsServer() && len == 1 + 4 && ExNet_SlotActive(from) && s_freeze.on
+                && (uint32_t)s_freeze.tick == NNB_get32(&pkt[1]))
+                NNB_FreezeAck(&s_freeze, from, s_freeze.number);
             break;
 
         case EXNET_PT_LATE_SNAPSHOT:
@@ -1090,14 +1115,14 @@ static void ExNet_RebaseLateJoin(void)
     // accepting a freshly sampled tick 0 input here would desync that player
     // from the joiner. Real input starts at tick EXNET_INPUT_DELAY on everyone.
     s_sendTick = EXNET_INPUT_DELAY;
+    ExNet_LagReset(s_sendTick);
 
     for (int slot = 0; slot < numplayers; slot++)
         if (ExNet_SlotActive(slot) && !s_gone[slot])
             for (uint32_t t = 0; t < EXNET_INPUT_DELAY; t++)
                 s_ringHave[slot][t & EXNET_RINGMASK] = 1;
 
-    s_lateFreezeTick = UINT32_MAX;
-    Bmemset(s_lateFrozen, 0, sizeof(s_lateFrozen));
+    NNB_FreezeStop(&s_freeze);
     s_lateGoReady = 0;
     s_lateGoHold = 0;
     s_lateGoSlot = -1;
@@ -1141,15 +1166,14 @@ static void ExNet_AbortLateJoin(char const *reason)
 
     // Existing peers may already be parked at the agreed tick. A special
     // all-ones freeze value is a release marker, not a simulation tick.
-    if (s_lateFreezeTick != UINT32_MAX)
+    if (s_freeze.on)
     {
         uint8_t thaw[1 + 4];
         thaw[0] = EXNET_PT_LATE_FREEZE;
         NNB_put32((char *)&thaw[1], UINT32_MAX);
         ExNet_Broadcast(thaw, sizeof(thaw));
     }
-    s_lateFreezeTick = UINT32_MAX;
-    Bmemset(s_lateFrozen, 0, sizeof(s_lateFrozen));
+    NNB_FreezeStop(&s_freeze);
 
     if ((unsigned)slot < (unsigned)numplayers)
         mmulti_dropslot(slot);
@@ -1300,27 +1324,30 @@ struct ExJoinHost
     // Not a drain: every machine stops at a tick a little ahead.
     void freeze()
     {
-        s_lateFreezeTick = s_netTick + EXNET_LATE_FREEZE_LEAD;
-        Bmemset(s_lateFrozen, 0, sizeof(s_lateFrozen));
+        // Every player in the match answers, except a rejoiner: it still has
+        // an active compact roster entry, but it was already LogoffPlayer()'d
+        // and is deliberately outside normal traffic until GO, so it cannot
+        // acknowledge this freeze from its loader.
+        uint32_t need = 0;
+        for (int slot = 0; slot < numplayers; slot++)
+            if (slot != myconnectindex && ExNet_SlotActive(slot) && !s_gone[slot])
+                need |= 1u << slot;
+        NNB_FreezeStart(&s_freeze, (int32_t)(s_netTick + EXNET_LATE_FREEZE_LEAD), need);
         uint8_t pkt[1 + 4];
         pkt[0] = EXNET_PT_LATE_FREEZE;
-        NNB_put32((char *)&pkt[1], s_lateFreezeTick);
+        NNB_put32((char *)&pkt[1], (uint32_t)s_freeze.tick);
         ExNet_Broadcast(pkt, sizeof(pkt));
-        LOG_F(INFO, "Exhumed net: late join will freeze at tick %u", s_lateFreezeTick);
+        LOG_F(INFO, "Exhumed net: late join will freeze at tick %d", s_freeze.tick);
     }
 
     int frozen(uint32_t)
     {
-        if (s_netTick != s_lateFreezeTick)
+        if (s_netTick != (uint32_t)s_freeze.tick)
             return 0;
-        s_lateFrozen[myconnectindex] = 1;
         for (int slot = 0; slot < numplayers; slot++)
-            // A rejoiner still has an active compact roster entry, but it was
-            // already LogoffPlayer()'d and is deliberately outside normal traffic
-            // until GO. It cannot acknowledge this freeze from its loader.
-            if (ExNet_SlotActive(slot) && !s_gone[slot] && !s_lateFrozen[slot])
-                return 0;
-        return 1;
+            if (!ExNet_SlotActive(slot) || s_gone[slot])
+                NNB_FreezeExcuse(&s_freeze, slot);    // gone meanwhile: not waited for
+        return NNB_FreezeAllAnswered(&s_freeze);
     }
 
     // (ExNet_SendLateSnapshot gives up itself, saying why.)
@@ -1586,6 +1613,7 @@ void ExNet_LevelStart(void)
     s_levelGen++;
     s_netTick   = 0;
     s_sendTick  = 0;
+    ExNet_LagReset(EXNET_INPUT_DELAY);     // the first ticks are seeded idle below
 
     // Nobody has published input for the first EXNET_INPUT_DELAY ticks yet --
     // by construction, since publishing runs ahead of simulation by exactly
@@ -1663,7 +1691,7 @@ void ExNet_LevelStart(void)
 // same way: it only gathers on a tick boundary.
 int ExNet_WantsInput(void)
 {
-    return s_enabled && s_sendTick < s_netTick + EXNET_INPUT_DELAY;
+    return s_enabled && s_sendTick < s_netTick + ExNet_InputDelay();
 }
 
 // ---------------------------------------------------------------------------
@@ -1741,26 +1769,26 @@ static void ExNet_CheckTimeouts(void)
 
 static void ExNet_CheckLateFreeze(void)
 {
-    if (s_lateJoiner || s_lateFreezeTick == UINT32_MAX || s_netTick != s_lateFreezeTick
-        || s_lateFrozen[myconnectindex])
+    if (s_lateJoiner || !s_freeze.on || s_netTick != (uint32_t)s_freeze.tick
+        || NNB_FreezeHasAck(&s_freeze, myconnectindex))
         return;
 
-    s_lateFrozen[myconnectindex] = 1;
+    NNB_FreezeAck(&s_freeze, myconnectindex, s_freeze.number);
     if (!ExNet_IsServer())
     {
         uint8_t pkt[1 + 4];
         pkt[0] = EXNET_PT_LATE_FROZEN;
-        NNB_put32((char *)&pkt[1], s_lateFreezeTick);
+        NNB_put32((char *)&pkt[1], (uint32_t)s_freeze.tick);
         ExNet_SendDirect(connecthead, pkt, sizeof(pkt));
     }
-    LOG_F(INFO, "Exhumed net: reached late-join freeze tick %u", s_lateFreezeTick);
+    LOG_F(INFO, "Exhumed net: reached late-join freeze tick %d", s_freeze.tick);
 }
 
 static void ExNet_CheckLatePromotion(void)
 {
     if (!s_lateGoReady || s_lateJoiner)
         return;
-    if (s_lateFreezeTick == UINT32_MAX || s_netTick != s_lateFreezeTick)
+    if (!s_freeze.on || s_netTick != (uint32_t)s_freeze.tick)
         return;
 
     int const player = ExNet_ApplyLateRoster();
@@ -1835,7 +1863,7 @@ void ExNet_Update(void)
     // Publishing is driven by simulation progress, not by the wall clock: one
     // new input per tick we have run.  That makes the pipeline self-regulating
     // -- if a peer stalls us, we stop producing too, and nothing runs away.
-    while (s_sendTick < s_netTick + EXNET_INPUT_DELAY)
+    while (s_sendTick < s_netTick + ExNet_InputDelay())
     {
         PlayerInput const local = sPlayerInput[nLocalPlayer];
 
@@ -1849,6 +1877,13 @@ void ExNet_Update(void)
         ExNet_Broadcast(pkt, sizeof(pkt));
 
         s_sendTick++;
+
+        // How far behind this machine's own input the others' is.
+        for (int p = 0; p < numplayers; p++)
+            if (p != myconnectindex && ExNet_SlotActive(p) && !s_gone[p])
+                NNB_LagNote(&s_lag, p, (int32_t)(s_sendTick - 1) - (int32_t)s_heardEnd[p]);
+        if (NNB_LagUpdateDue((int32_t)(s_sendTick - 1), 16))
+            NNB_LagUpdate(&s_lag);
     }
 }
 
@@ -1873,20 +1908,18 @@ int ExNet_MoveFrames(int wallClockFrames)
     while (ready < wallClockFrames)
     {
         uint32_t const t = s_netTick + ready;
-        if (!s_lateJoiner && s_lateFreezeTick != UINT32_MAX && t >= s_lateFreezeTick)
+        if (!s_lateJoiner && s_freeze.on && (int32_t)t >= s_freeze.tick)
             break;
         if (t >= s_levelTick)
             break;
-        int have = 1;
+        // The lockstep loop every game shares: a tick runs once the input of
+        // every player in it is here (a player gone by then counts as here).
+        uint32_t present = 0;
         for (int p = 0; p < numplayers; p++)
-        {
-            if (!ExNet_SlotActive(p))
-                continue;
-            if (s_gone[p] && t >= s_goneTick[p])
-                continue;
-            if (!s_ringHave[p][t & EXNET_RINGMASK]) { have = 0; break; }
-        }
-        if (!have)
+            if (ExNet_SlotActive(p) && !(s_gone[p] && t >= s_goneTick[p]))
+                present |= 1u << p;
+        if (!NNB_LockstepReady(present, (int32_t)t,
+                               [t](int p) { return (int32_t)(s_ringHave[p][t & EXNET_RINGMASK] ? t + 1 : t); }))
             break;
         ready++;
     }

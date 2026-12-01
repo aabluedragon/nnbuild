@@ -281,6 +281,68 @@ static inline bool NNB_BarrierIsReady(const nnb_barrier_t *b, Game &g, int p)
 }
 
 // ---------------------------------------------------------------------------
+// Stopping the match at a tick every machine agrees on (the FREEZE step of
+// taking a newcomer in). The host names the tick, or names it later
+// (NNB_FREEZE_LATER) once it knows where everyone's input ends; the players it
+// asks to say they have stopped (<need>, a bit a player) answer with the
+// freeze's number, so an answer to an earlier freeze is not taken for this
+// one. The match is stopped when every player asked has answered and this
+// machine has run up to the tick. How a game asks and answers is its own
+// packets; which tick it names is its own choice (the last tick it sent, a
+// tick a little ahead, the last one everybody's input is here for).
+// ---------------------------------------------------------------------------
+enum { NNB_FREEZE_LATER = -1 };
+
+typedef struct
+{
+    int32_t  tick;          // the tick the match stops at; NNB_FREEZE_LATER: not named yet
+    uint8_t  number;        // this freeze's number (answers carry it)
+    uint32_t need, acked;   // players asked to answer; those that have
+    bool     on;
+} nnb_freeze_t;
+
+static inline void NNB_FreezeStart(nnb_freeze_t *f, int32_t tick, uint32_t need)
+{
+    f->tick = tick;
+    f->number++;
+    f->need = need;
+    f->acked = 0;
+    f->on = true;
+}
+
+static inline void NNB_FreezeStop(nnb_freeze_t *f)
+{
+    f->on = false;
+    f->tick = NNB_FREEZE_LATER;
+    f->need = f->acked = 0;
+}
+
+static inline void NNB_FreezeName(nnb_freeze_t *f, int32_t tick) { f->tick = tick; }
+
+// Player <p> says it has stopped, for freeze <number>.
+static inline void NNB_FreezeAck(nnb_freeze_t *f, int p, uint8_t number)
+{
+    if (f->on && number == f->number && (unsigned)p < 32)
+        f->acked |= 1u << p;
+}
+
+// Player <p> is not waited for any more (it was given up).
+static inline void NNB_FreezeExcuse(nnb_freeze_t *f, int p)
+{
+    if ((unsigned)p < 32)
+        f->need &= ~(1u << p);
+}
+
+static inline bool NNB_FreezeHasAck(const nnb_freeze_t *f, int p) { return (unsigned)p < 32 && ((f->acked >> p) & 1); }
+static inline bool NNB_FreezeAllAnswered(const nnb_freeze_t *f) { return (f->need & ~f->acked) == 0; }
+
+// This machine has run every tick before the freeze tick (<ran>: ticks run).
+static inline bool NNB_FreezeReached(const nnb_freeze_t *f, int32_t ran)
+{
+    return f->on && f->tick != NNB_FREEZE_LATER && ran >= f->tick;
+}
+
+// ---------------------------------------------------------------------------
 // The host's side of taking a newcomer in, one step at a time. The game
 // passes its own actions; this keeps the order, the times and the giving up.
 //

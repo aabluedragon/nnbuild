@@ -869,16 +869,33 @@ or after a join is `nnb_barrier_t` (a count per player, master/slave or every
 player with every other; a game whose message carries the count says it again);
 a player that has gone quiet is noticed with `nnb_silence_t`.
 
-All five games take a newcomer through those two sequencers. What stays each
-game's own, and why: Blood and Redneck Rampage send the state as one reliable
-ENet packet (ENet splits it, controls its flow and keeps it in order with what
-follows; the window that `NNB_ChunkSend` protects is mmulti's), and they run
-the whole join inside one call between two frames, so they call the host
-sequencer until it stops moving; a player that stops answering is ENet's
-peer timeout there, not `nnb_silence_t`. How each game stops the match (Duke,
-Blood and Redneck Rampage run to the last tick sent, Shadow Warrior asks every
-player to stop and answer, Exhumed names a tick a little ahead) is the game's
-`freeze`/`frozen`.
+All five games take a newcomer through those two sequencers, send the state
+with `NNB_ChunkSend` and put it together with `nnb_chunkin_t`. Blood and
+Redneck Rampage send the pieces on the same reliable ENet channel as what
+follows the state (so the "go" stays behind them), and their drain (`NNB_EnetDrainPeer`, `glue/netshared_enet.h`) waits while
+more than 128 KB to the newcomer is unacknowledged, giving up when the
+connection ends or nothing is acknowledged for 10 s. Their hosts also watch
+every player with `nnb_silence_t` in the frames of a running match: one silent
+longer than the game's patience (Blood 5 s, Redneck Rampage `NET_PATIENCE_*`)
+leaves the way a player whose ENet connection ended does, and a stall of the
+host's own over 1 s is excused; ENet's peer timeout stays behind that. Blood
+and Redneck Rampage run the whole join inside one call between two frames, so
+they call the host sequencer until it stops moving.
+
+Stopping the match at a tick every machine agrees on is the freeze record
+every game shares (`nnb_freeze_t`): the tick, the freeze's number and who has
+answered. Which tick a game names is its choice: Duke, Blood and Redneck
+Rampage the last tick the host sent (the players stop there by themselves, no
+answer needed); Exhumed a tick 60 ahead (every player answers when it is
+there); Shadow Warrior asks every player to stop, and names the tick once all
+have answered (the last one everybody's input is here for).
+
+Exhumed's lockstep runs on the same buffer as the others (`nnb_lag_t`,
+`NNB_LockstepReady`): it publishes its input ahead of the tick being run, and
+how far ahead is the buffer, never less than 3 ticks, more when the others'
+input comes in late or unevenly. Only how far ahead this machine's own input
+goes changes; every tick still gets exactly one input from every player,
+tagged with its tick.
 
 ---
 
