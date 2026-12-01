@@ -133,7 +133,9 @@ SWBOOL Global_PLock = TRUE;
 SWBOOL Global_PLock = FALSE;
 #endif
 
-int GameVersion = 20;
+// NNBuild: 21 since the player record lost its desync ring (glue/nnbsynccheck.h):
+// saved games hold the record whole, and a game of another version does not join.
+int GameVersion = 21;
 
 char DemoText[3][64];
 int DemoTextYstart = 0;
@@ -272,7 +274,6 @@ SWBOOL ExitLevel = FALSE;
 int16_t OrigCommPlayers=0;
 extern uint8_t CommPlayers;
 extern SWBOOL CommEnabled;
-extern unsigned int bufferjitter;
 
 SWBOOL CameraTestMode = FALSE;
 
@@ -21964,31 +21965,20 @@ void MoveLoop(void)
 
     getpackets();
 
-    if (PredictionOn && CommEnabled)
-    {
-        while (predictmovefifoplc < Player[myconnectindex].movefifoend)
-        {
-            DoPrediction(ppp);
-        }
-    }
+    PredictAdvance();
 
     //While you have new input packets to process...
     if (!CommEnabled)
-        bufferjitter = 0;
+        g_lag.jitter = 0;
 
-    while (Player[myconnectindex].movefifoend - movefifoplc > bufferjitter)
+    // The lockstep loop every game shares (glue/nnblockstep.h).
+    while (NNB_LockstepDue(&g_lag, (int32_t)Player[myconnectindex].movefifoend, (int32_t)movefifoplc))
     {
-        //Make sure you have at least 1 packet from everyone else
+        // A tick runs once every player's input for it is here.
+        uint32_t present = 0;
         for (pnum=connecthead; pnum>=0; pnum=connectpoint2[pnum])
-        {
-            if (movefifoplc == Player[pnum].movefifoend)
-            {
-                break;
-            }
-        }
-
-        //Pnum is >= 0 only if last loop was broken, meaning a player wasn't caught up
-        if (pnum >= 0)
+            present |= 1u << pnum;
+        if (!NNB_LockstepReady(present, (int32_t)movefifoplc, [](int p) { return (int32_t)Player[p].movefifoend; }))
             break;
 
         domovethings();

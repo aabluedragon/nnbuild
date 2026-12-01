@@ -73,6 +73,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "warp.h"
 #include "weapon.h"
 #include "weather.h"
+#include "nnbsynccheck.h"   // NNBuild: the desync check every game uses (its test switch)
 #ifdef NOONE_EXTENSIONS
 #include "nnexts.h"
 #endif
@@ -1343,7 +1344,7 @@ static bool headlessFrame(void)
 }
 
 // NNBuild: two aids for testing the network game, both off unless asked for in
-// the environment. Blood's own check (netCheckSync) compares the players and the
+// the environment. Blood's own check (CalcGameChecksum, compared by glue/nnbsynccheck.h) covers the players and the
 // random numbers only.
 //   BLOOD_SYNCDUMP=1       after every tick write checksums of the whole state to
 //                          syncdump.txt: the files of two machines in one match
@@ -1358,9 +1359,9 @@ static void netTestHooks(void)
     static FILE *pDump = NULL;
     if (nDump < 0)
     {
-        const char *pzDump = getenv("BLOOD_SYNCDUMP"), *pzDesync = getenv("BLOOD_DESYNC_AT"), *pzEndLevel = getenv("BLOOD_ENDLEVEL_AT");
+        const char *pzDump = getenv("BLOOD_SYNCDUMP"), *pzEndLevel = getenv("BLOOD_ENDLEVEL_AT");
         nDump = pzDump && atoi(pzDump) > 0;
-        nDesyncAt = pzDesync ? atoi(pzDesync) : 0;
+        nDesyncAt = NNB_SyncTestFaultTick("BLOOD_DESYNC_AT");   // glue/nnbsynccheck.h
         nEndLevelAt = pzEndLevel ? atoi(pzEndLevel) : 0;
     }
     if (nEndLevelAt > 0 && gLevelTime == nEndLevelAt && !(gGameOptions.uGameFlags&kGameFlagContinuing))
@@ -1469,9 +1470,7 @@ void ProcessFrame(void)
     gNetFifoTail++;
     if (!(gFrame&7))
     {
-        CalcGameChecksum();
-        memcpy(gCheckFifo[gCheckHead[myconnectindex]&255][myconnectindex], gChecksum, sizeof(gChecksum));
-        gCheckHead[myconnectindex]++;
+        netRecordChecksum(gFrame);
     }
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
@@ -2630,12 +2629,10 @@ RESTART:
         {
             char gameUpdate = false;
             double const gameUpdateStartTime = timerGetFractionalTicks();
-            while (gPredictTail < gNetFifoHead[myconnectindex] && !gPaused)
-            {
-                viewUpdatePrediction(&gFifoInput[gPredictTail&255][myconnectindex]);
-            }
+            if (!gPaused)
+                viewUpdatePrediction();
             if (numplayers == 1)
-                gBufferJitter = 0;
+                gNetLag.jitter = 0;
             ctrlGetInput();
             if (totalclock >= gNetFifoClock && ready2send)
             {
@@ -2650,13 +2647,13 @@ RESTART:
                     {
                         netGetInput();
                         gNetFifoClock += kTicsPerFrame;
-                        while (gNetFifoHead[myconnectindex]-gNetFifoTail > gBufferJitter && !gStartNewGame && !gQuitGame)
+                        // The lockstep loop every game shares (glue/nnblockstep.h).
+                        while (NNB_LockstepDue(&gNetLag, gNetFifoHead[myconnectindex], gNetFifoTail) && !gStartNewGame && !gQuitGame)
                         {
-                            int i;
-                            for (i = connecthead; i >= 0; i = connectpoint2[i])
-                                if (gNetFifoHead[i] == gNetFifoTail)
-                                    break;
-                            if (i >= 0)
+                            uint32_t present = 0;
+                            for (int i = connecthead; i >= 0; i = connectpoint2[i])
+                                present |= 1u << i;
+                            if (!NNB_LockstepReady(present, gNetFifoTail, [](int p) { return gNetFifoHead[p]; }))
                                 break;
                             faketimerhandler();
                             ProcessFrame();
@@ -2677,7 +2674,6 @@ RESTART:
                 videoClearScreen(0);
             else
             {
-                netCheckSync();
                 if (bDraw && !g_forceHeadless)
                 {
                     viewDrawScreen();

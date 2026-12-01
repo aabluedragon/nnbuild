@@ -56,10 +56,46 @@ const char *g_playerSkinNames[MAXPLAYERSKINS] = {
     "Lo Wang", "Shelly"
 };
 
+// Ion Fury: its own enemies, from its scripts (scripts/names.con, enemies.con).
+// The same skin numbers go over the network; in Ion Fury they name these. The
+// player herself is Shelly (0); Lo Wang (8) needs the Shadow Warrior data, as
+// in Duke; 9 (Shelly as a skin) means nothing here.
+enum
+{
+    FURY_A_CULTIST = 12096,
+    FURY_A_SHOTGUNNER = 11796,
+    FURY_A_GREATER = 12288,
+    FURY_A_DEACON = 11450,
+};
+
+static const char *const g_furySkinNames[MAXPLAYERSKINS] = {
+    "Shelly", "Cultist", "Shotgunner", "Greater Cultist", "Deacon",
+    "", "", "", "Lo Wang", ""
+};
+
+const char *P_SkinName(int32_t skin)
+{
+    if ((unsigned)skin >= MAXPLAYERSKINS)
+        skin = 0;
+    return FURY ? g_furySkinNames[skin] : g_playerSkinNames[skin];
+}
+
 // Which stock enemy each skin is drawn as. Assault Captain shares the Assault
 // Trooper's art (in Duke it's a palette variant), so it reuses LIZTROOP.
 int32_t P_SkinBaseTile(int32_t skin)
 {
+    if (FURY)
+    {
+        switch (skin)
+        {
+            case 1: return FURY_A_CULTIST;
+            case 2: return FURY_A_SHOTGUNNER;
+            case 3: return FURY_A_GREATER;
+            case 4: return FURY_A_DEACON;
+        }
+        return -1;
+    }
+
     switch (skin)
     {
         case 1: return LIZTROOP;    // Assault Trooper
@@ -96,7 +132,7 @@ int32_t P_SkinUsesPlayerPalette(int32_t skin)
 
 int32_t P_SkinIsCrossplayProfile(int32_t skin)
 {
-    return skin == 8 || skin == 9;
+    return skin == 8 || (skin == 9 && !FURY);
 }
 
 int32_t P_SkinVoiceGame(int32_t skin)
@@ -151,7 +187,7 @@ int32_t P_SkinIndexFromName(char const *name)
     for (int32_t i = 0; i < MAXPLAYERSKINS; ++i)
     {
         char skinName[64];
-        P_NormalizeSkinName(g_playerSkinNames[i], skinName, sizeof(skinName));
+        P_NormalizeSkinName(P_SkinName(i), skinName, sizeof(skinName));
         if (!Bstrcmp(normalized, skinName))
             return i;
     }
@@ -181,6 +217,10 @@ int32_t P_SkinFootOffset(int32_t picnum, int32_t yrepeat, int32_t cstat, int32_t
 int32_t P_ValidateSkin(int32_t skin)
 {
     if (skin <= 0 || skin >= MAXPLAYERSKINS)
+        return 0;
+
+    // Ion Fury: only the skins it has (its enemies, and Lo Wang).
+    if (FURY && !g_furySkinNames[skin][0])
         return 0;
 
     if (P_SkinIsCrossplayProfile(skin))
@@ -221,6 +261,24 @@ enum
 
 static int32_t P_SkinStateForAPlayerAction(int32_t aplayerStartFrame, int32_t aplayerNumFrames)
 {
+    // Ion Fury's player actions (scripts/player.con: PLAYER_STAND, ...; two
+    // sets of them, which differ in a few start frames).
+    if (FURY)
+    {
+        switch (aplayerStartFrame)
+        {
+            case 15:  case 135:            return SKIN_STATE_WALK;      // PLAYER_WALK/RUN, PLAYER_SWIMMING
+            case 105:                      return SKIN_STATE_WALK;      // PLAYER_LADDER_CLIMB
+            case 85:  case 90:             return SKIN_STATE_ATTACK;    // PLAYER_BATON, PLAYER_BATON_JAB
+            case 40:  case 45:  case 55:   return SKIN_STATE_JUMP;      // PLAYER_JUMP, PLAYER_FALL
+            case 60:                       return SKIN_STATE_DUCK;      // PLAYER_CROUCH(_WALK/_RUN)
+            case 155:                      return SKIN_STATE_PAIN;      // PLAYER_HIT, PLAYER_SHOCKED
+            case 170:                      return SKIN_STATE_DYING;     // PLAYER_DYING
+            case 176:                      return SKIN_STATE_DEAD;      // PLAYER_DEAD
+            default:                       return SKIN_STATE_STAND;     // PLAYER_STAND, PLAYER_LADDER, ...
+        }
+    }
+
     switch (aplayerStartFrame)
     {
         case 20:  case 375:            return SKIN_STATE_WALK;      // PWALK/PRUN/PFROZEN, PSWIMMING
@@ -262,12 +320,28 @@ void P_GetSkinFrame(int32_t skin, int32_t aplayerStartFrame, int32_t aplayerNumF
         { {10,1,5}, {10,4,5}, {10,4,5}, {30,3,5}, {80,2,5}, {10,1,5}, {71,1,1}, {72,8,1}, {79,1,1} },
     };
 
+    // Ion Fury's enemies, from scripts/enemies.con (AC_CULTIST_*: the
+    // Shotgunner uses the Cultist's actions; AC_GREATER_*; AC_DEACON_*: a
+    // floating machine with one frame for each way it moves).
+    static const frameinfo fury[5][SKIN_STATE_COUNT] =
+    {
+        {},
+        // 1 Cultist: idle 64, walk 0x4, dodge 32x4, shoot 64x3, crouch 96, hit 126, dying 126x8, dead 131
+        { {64,1,5}, {0,4,5}, {0,4,5}, {64,3,5}, {32,4,5}, {96,1,5}, {126,1,1}, {126,8,1}, {131,1,1} },
+        // 2 Shotgunner: the Cultist's actions on its own art
+        { {64,1,5}, {0,4,5}, {0,4,5}, {64,3,5}, {32,4,5}, {96,1,5}, {126,1,1}, {126,8,1}, {131,1,1} },
+        // 3 Greater Cultist: idle 64, walk 0x4, dodge 32x4, shoot 64x3, crouch 96, hit 132, dying 132x7, dead 138
+        { {64,1,5}, {0,4,5}, {0,4,5}, {64,3,5}, {32,4,5}, {96,1,5}, {132,1,1}, {132,7,1}, {138,1,1} },
+        // 4 Deacon: base 0, forward 5, back 10, shoot 25x4, shocked 45, dying 58x5
+        { {0,1,5}, {5,1,5}, {10,1,5}, {25,4,5}, {0,1,5}, {0,1,5}, {45,1,5}, {58,5,1}, {62,1,1} },
+    };
+
     int const state = P_SkinStateForAPlayerAction(aplayerStartFrame, aplayerNumFrames);
 
     if ((unsigned)skin >= MAXPLAYERSKINS || skin <= 0 || !P_SkinHasEnemySpriteArt(skin))
         skin = 1;
 
-    frameinfo const f = tbl[skin][state];
+    frameinfo const f = FURY ? fury[skin < 5 ? skin : 1][state] : tbl[skin][state];
     *startFrame = f.start;
     *numFrames  = f.frames;
     *viewType   = f.viewtype;
@@ -352,6 +426,18 @@ int32_t P_SkinRenderTile(int32_t skin, int32_t aplayerStartFrame, int32_t aplaye
     }
 
     return -1;
+}
+
+// The player's walking action (for the menu's picture of a skin).
+int32_t P_SkinWalkAction(void)
+{
+    return FURY ? 15 : 20;
+}
+
+// Whether the player's action is lying dead (the body rests on the floor).
+int32_t P_SkinActionIsDead(int32_t aplayerStartFrame)
+{
+    return aplayerStartFrame == (FURY ? 176 : 113);
 }
 
 int32_t P_SkinReferenceTile(int32_t skin)
@@ -498,6 +584,11 @@ static int32_t P_CrossplayShellyVoice(int32_t soundNum, int32_t playerDead)
 int32_t P_SkinRemapVoice(int32_t skin, int32_t soundNum, int32_t playerDead)
 {
     int32_t pain, dying, roam, recog;
+
+    // Ion Fury's enemy skins keep Shelly's voice (their own sounds are
+    // scripted, not numbered like Duke's).
+    if (FURY && skin != 8)
+        return soundNum;
 
     // Only PRED and PIG expose a full CON-remappable sound set as runtime
     // symbols (see dnames.h); the other enemies' pain/dying/roam sounds live

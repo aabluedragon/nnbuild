@@ -110,17 +110,19 @@ typedef struct
 } PACKET_VERSION,*PACKET_VERSIONp;
 #pragma pack(pop)
 
-extern uint8_t syncstat[MAXSYNCBYTES];
+#include "nnblockstep.h"
+extern nnb_lag_t g_lag;     // network.cpp: the lockstep loop's buffer and clock
 extern SWBOOL PredictionOn;
 extern PLAYER PredictPlayer;
 extern PLAYERp ppp;
 extern short predictangpos[MOVEFIFOSIZ];
-extern unsigned int predictmovefifoplc;
 extern SWBOOL Prediction;
 extern short NumSyncBytes;
 
 void InitPrediction(PLAYERp pp);
-void DoPrediction(PLAYERp ppp);
+void PredictAdvance(void);
+void PredictReset(void);
+unsigned int PredictCursor(void);
 void CorrectPrediction(int actualfifoplc);
 SWBOOL PredictionCanFollow(PLAYERp pp);
 void PredictSmoothView(PLAYERp camerapp, int predratio, int gameratio, int *x, int *y, int *z);

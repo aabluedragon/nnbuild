@@ -35,16 +35,13 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 # define nnb_debug_getpid getpid
 #endif
 
-char g_szfirstSyncMsg[MAX_SYNC_TYPES][60];
-int32_t g_syncCheckStartTick;
+// The check itself is the one every game uses (glue/nnbsynccheck.h); what is
+// checked is Duke's own (the Sync_* functions below).
+nnb_synccheck_t g_syncCheck;
 
 static int crctable[256];
 #include "nnbsynccrc.h"
 #define updatecrc(dcrc,xz) NNB_SYNC_UPDATECRC(crctable, dcrc, xz)
-
-int8_t syncData[MOVEFIFOSIZ][MAX_SYNC_TYPES];
-bool syncError[MAX_SYNC_TYPES];
-bool g_foundSyncError = false;
 
 void initsynccrc(void)
 {
@@ -263,6 +260,22 @@ static SyncType_t syncType[] = {
 };
 #define NUM_SYNC_TYPES (int32_t)(sizeof(syncType) / sizeof(syncType[0]))
 
+static const char *syncNames[NUM_SYNC_TYPES];
+
+// Forgets every check; ticks before <start> are not compared (packets with the
+// tick numbering from before a restart can still be on their way).
+void Net_SyncReset(int32_t start)
+{
+    if (!g_syncCheck.count)
+    {
+        for (int32_t i = 0; i < NUM_SYNC_TYPES; i++)
+            syncNames[i] = syncType[i].name;
+        // One byte a check, the most ticks a packet carries: four.
+        NNB_SyncSetup(&g_syncCheck, NUM_SYNC_TYPES, 1, 4, 1, syncNames);
+    }
+    NNB_SyncReset(&g_syncCheck, start);
+}
+
 // Debug: NNB_SYNCLOG=1 logs every sync value this machine computes (W) and
 // every one it checks from another (R), to synclog-<pid>.txt.
 static FILE *Net_SyncLog(void)
@@ -277,20 +290,56 @@ static FILE *Net_SyncLog(void)
     return f;
 }
 
+// The first difference in a check: in the log, and a player who differs from
+// the host can not go on simulating a valid world: it remembers why and asks to
+// reconnect; the main loop tells the player and relaunches it
+// (Net_ClientReconnect), which leaves cleanly and joins again in sync. The host
+// stays put; only the player that went its own way rebuilds itself.
+static void Net_SyncReport(nnb_synccheck_t *sc, int check, int player, int32_t tick, uint32_t mine, uint32_t theirs)
+{
+    OSD_Printf("Desynchronized! Player: %d, Type: %s, Head CRC: %d, Player CRC: %d, TickNum: %d, MoveFifoPlc: %d\n",
+               player, sc->names[check], (int)(int8_t)mine, (int)(int8_t)theirs, tick, movefifoplc);
+    if (FILE *const sl = Net_SyncLog())
+        fprintf(sl, "R from=%d tick=%d plc=%d type=%d mine=%u theirs=%u\n", player, tick, movefifoplc, check, mine, theirs);
+    if (!g_netReconnectPending && myconnectindex != connecthead && player == connecthead)
+    {
+        Bstrncpyz(g_netDesyncReason, sc->names[check], sizeof(g_netDesyncReason));
+        g_netReconnectPending = 1;
+    }
+}
+
 void Net_GetSyncStat(void)
 {
     if (numplayers < 2)
         return;
 
+    if (!g_syncCheck.count)
+        Net_SyncReset(0);
+
+    // Tagged with the number of ticks run, which every machine agrees on.
+    uint32_t values[NNB_SYNC_MAXCHECKS];
     for (int32_t i = 0; i < NUM_SYNC_TYPES; i++)
-        syncData[INPUTFIFO_CURTICK][i] = syncType[i].func();
+        values[i] = (uint8_t)syncType[i].func();
+    NNB_SyncRecord(&g_syncCheck, movefifoplc, values, Net_SyncReport);
+
+    {
+        static int faultAt = -1;
+        extern unsigned int g_moveThingsCount;
+        if (faultAt < 0)
+            faultAt = NNB_SyncTestFaultTick(nullptr);
+        if (faultAt > 0 && g_moveThingsCount == (unsigned)faultAt)
+        {
+            randomseed += 12345;
+            LOG_F(WARNING, "Test: the random seed was changed on this computer at its move %u (NNB_DESYNC_AT)", g_moveThingsCount);
+        }
+    }
 
     if (FILE *const sl = Net_SyncLog())
     {
         extern unsigned int g_moveThingsCount;
         fprintf(sl, "W plc=%d mtc=%u", movefifoplc, g_moveThingsCount);
-        for (int32_t i = 0; i < NUM_SYNC_TYPES; i++) fprintf(sl, " %d", syncData[INPUTFIFO_CURTICK][i]);
-        fprintf(sl, " tsf=%d ns=%d\n", tailspritefree, Numsprites);
+        for (int32_t i = 0; i < NUM_SYNC_TYPES; i++) fprintf(sl, " %u", values[i]);
+        fprintf(sl, " tsf=%d ns=%d cmp=%u\n", tailspritefree, Numsprites, g_syncCheck.compared);
     }
 
     // Set NETDUKE_SYNCDUMP to write per-tick state to syncdump.txt for
@@ -348,11 +397,10 @@ void Net_GetSyncStat(void)
                 if (t != 1 && t != 4 && t != 5)  // T2/T5/T6 hold script pointers
                     fnv(actor[i].t_data[t]);
         }
-        extern int mymaxlag, otherminlag, bufferjitter;
         fprintf(syncDumpFile, "%u seed=%08x ws=%08x grand=%08x wg=%04x wp=%04x ns=%d acrc=%08x bj=%d oml=%d",
                 g_moveThingsCount, (unsigned)randomseed, (unsigned)wrandomseed,
                 (unsigned)g_globalRandom, (unsigned)g_random.global,
-                (unsigned)g_random.playerweapon, Numsprites, acrc, bufferjitter, otherminlag);
+                (unsigned)g_random.playerweapon, Numsprites, acrc, g_lag.jitter, g_lag.hostminlag);
         for (int32_t ALL_PLAYERS(i))
             fprintf(syncDumpFile, " fd%d=%d", i, g_player[i].movefifoend - movefifoplc);
         for (int32_t ALL_PLAYERS(i))
@@ -408,143 +456,72 @@ void Net_GetSyncStat(void)
 //
 ////////////////////////////////////////////////////////////////////////
 
-int desynched_players[MAXPLAYERS];
-
 void Net_DisplaySyncMsg(void)
 {
-    static unsigned int moveCount = 0;
+    static unsigned int moveCount;
+    static bool announced;
     extern unsigned int g_moveThingsCount;
 
     if (numplayers < 2)
         return;
 
-    for (int32_t i = 0; i < NUM_SYNC_TYPES; i++)
+    nnb_synccheck_t const *const sc = &g_syncCheck;
+    if (!NNB_SyncFoundDifference(sc))
     {
-        // syncError is NON 0 - out of sync
-        if (syncError[i])
+        announced = false;
+        return;
+    }
+    if (!announced)
+    {
+        announced = true;
+        moveCount = g_moveThingsCount;
+        S_PlaySound(DUKE_KILLED2);
+        char what[200];
+        NNB_SyncDescribe(sc, what, sizeof(what));
+        LOG_F(ERROR, "Out Of Sync - %s (moveCount %u, tick %d)", what, g_moveThingsCount, sc->firstTick);
+    }
+
+    for (int32_t i = 0; i < sc->count; i++)
+        if (sc->differs[i])
         {
-            sprintf(tempbuf, "Out Of Sync - %s", syncType[i].name);
+            Bsprintf(tempbuf, "Out Of Sync - %s", sc->names[i]);
             printext256(4, 100 + (i * 8), 31, 1, tempbuf, 0);
-
-            if (!g_foundSyncError && g_szfirstSyncMsg[i][0] == '\0')
-            {
-                S_PlaySound(DUKE_KILLED2);
-
-                // g_foundSyncError one so test all of them and then never test again
-                g_foundSyncError = true;
-
-                // save off loop count
-                moveCount = g_moveThingsCount;
-
-                for (int32_t j = 0; j < NUM_SYNC_TYPES; j++)
-                {
-                    if (syncError[j] && g_szfirstSyncMsg[j][0] == '\0')
-                    {
-                        sprintf(tempbuf, "Out Of Sync - %s", syncType[j].name);
-                        strcpy(g_szfirstSyncMsg[j], tempbuf);
-                        LOG_F(ERROR, "%s (moveCount %u)", tempbuf, g_moveThingsCount);
-                    }
-                }
-            }
         }
-    }
 
-    // print out the g_szfirstSyncMsg message you got
-    for (int32_t i = 0; i < NUM_SYNC_TYPES; i++)
-    {
-        if (g_szfirstSyncMsg[i][0] != '\0')
+    Bsprintf(tempbuf, "FIRST at tick %d, moveCount %u", sc->firstTick, moveCount);
+    printext256(4, 44, 31, 1, tempbuf, 0);
+
+    int ypos = 180;
+    for (int32_t i = 0; i < MAXPLAYERS && i < NNB_SYNC_MAXPLAYERS; i++)
+        if (sc->player[i])
         {
-            sprintf(tempbuf, "FIRST %s", g_szfirstSyncMsg[i]);
-            printext256(4, 44 + (i * 8), 31, 1, tempbuf, 0);
-            sprintf(tempbuf, "moveCount %d",moveCount);
-            printext256(4, 52 + (i * 8), 31, 1, tempbuf, 0);
-
-            int ypos = 180;
-            for (i = 0; i < MAXPLAYERS; i++)
-            {
-                if (desynched_players[i] == 1)
-                {
-                    Bsprintf(tempbuf, "DESYNCHED: %s (IDX: %d)", g_player[i].user_name, i);
-                    printext256(4, ypos, 31, 0, tempbuf, 0);
-                    ypos += 8;
-                }
-            }
+            Bsprintf(tempbuf, "DESYNCHED: %s (IDX: %d)", g_player[i].user_name, i);
+            printext256(4, ypos, 31, 0, tempbuf, 0);
+            ypos += 8;
         }
-    }
 }
 
+// Always at the end of the packet: the values this machine has not sent yet.
 void Net_AddSyncInfoToPacket(int *j)
 {
-    auto p = &g_player[myconnectindex];
-    int32_t const tickNum = (myconnectindex == connecthead) ? movefifoplc-1 : movefifoplc;
-    
-    if(tickNum == p->lastSyncTick || g_gameQuit) // Already sent this one, or disconnecting.
+    if (g_gameQuit)  // leaving: nothing more to compare
     {
-        B_BUF32(&packbuf[(*j)], -1);
-        (*j) += sizeof(int32_t);
+        packbuf[(*j)++] = 0;
         return;
     }
-
-    p->lastSyncTick = tickNum;
-    B_BUF32(&packbuf[(*j)], tickNum);
-    (*j) += sizeof(int32_t);
-
-    for (int32_t sb = 0; sb < NUM_SYNC_TYPES; sb++)
-    {
-        packbuf[(*j)++] = syncData[tickNum & (MOVEFIFOSIZ-1)][sb];
-    }
+    if (!g_syncCheck.count)
+        Net_SyncReset(0);
+    *j += NNB_SyncPack(&g_syncCheck, (uint8_t *)&packbuf[*j]);
 }
 
-void Net_GetSyncInfoFromPacket(char *packbuf, int *j, int otherconnectindex)
+void Net_GetSyncInfoFromPacket(char *packbuf, int packbufleng, int *j, int otherconnectindex)
 {
-    // if ready2send is not set, or player is disconnected then don't try to get sync info
-#if 1
-    if (!ready2send || !g_player[otherconnectindex].connected || g_gameQuit)
-        return;
-#endif
-
-    int32_t const tickNum = (int32_t)B_UNBUF32(&packbuf[(*j)]);
-    (*j) += sizeof(int32_t);
-
-    // g_syncCheckStartTick skips verification of the first ticks after a
-    // late join: packets timestamped with the pre-join tick numbering can
-    // still be in flight when the counters restart at zero.
-    if (tickNum < g_syncCheckStartTick || tickNum == g_player[otherconnectindex].lastSyncTick || (tickNum > movefifoplc))
-        return;
-
-    g_player[otherconnectindex].lastSyncTick = tickNum;
-
-    // Grab sync info from packet buffer
-    for (int32_t sb = 0; sb < NUM_SYNC_TYPES; sb++)
-    {
-        char head_sync = syncData[tickNum & (MOVEFIFOSIZ - 1)][sb];
-        char player_sync = packbuf[(*j)++];
-        if (FILE *const sl = Net_SyncLog())
-            if (sb == 0 || player_sync != head_sync)
-                fprintf(sl, "R from=%d tick=%d plc=%d type=%d mine=%d theirs=%d\n", otherconnectindex, tickNum, movefifoplc, sb, head_sync, player_sync);
-
-        if (player_sync != head_sync)
-        {
-            if (!syncError[sb])
-            {
-                OSD_Printf("Desynchronized! Player: %d, Type: %s, Head CRC: %d, Player CRC: %d, TickNum: %d, MoveFifoPlc: %d\n", otherconnectindex, syncType[sb].name, head_sync, player_sync, tickNum, movefifoplc);
-                syncError[sb] = true;
-            }
-
-            desynched_players[otherconnectindex] = 1;
-
-            // A client that has diverged from the host can't keep simulating a
-            // valid world. Remember why and flag a reconnect; the main loop
-            // tells the player and relaunches us (Net_ClientReconnect), which
-            // leaves cleanly and rejoins in sync. (The host stays put; only the
-            // diverged client rebuilds itself.)
-            if (!g_netReconnectPending && myconnectindex != connecthead && otherconnectindex == connecthead)
-            {
-                Bstrncpyz(g_netDesyncReason, syncType[sb].name, sizeof(g_netDesyncReason));
-                g_netReconnectPending = 1;
-            }
-        }
-    }
+    if (!g_syncCheck.count)
+        Net_SyncReset(0);
+    // Not while not playing, from a player who has gone, or when leaving.
+    bool const compare = ready2send && g_player[otherconnectindex].connected && !g_gameQuit;
+    int const n = NNB_SyncUnpack(&g_syncCheck, otherconnectindex, (const uint8_t *)packbuf + *j,
+                                 packbufleng - *j, compare, Net_SyncReport);
+    if (n > 0)
+        *j += n;
 }
-
-

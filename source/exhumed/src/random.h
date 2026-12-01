@@ -43,5 +43,6 @@ int KexRandomMax(int max);
 // state CRC: two machines that have consumed randomness differently have
 // already desynced, even if nothing has visibly moved apart yet.
 int RandomGetSeed();
+void RandomTestSpoil();
 
 #endif

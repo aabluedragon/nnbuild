@@ -5,6 +5,7 @@
 #include "grpscan.h"
 #include "oldnet.h"
 #include "net_predict.h"
+#include "nnblatejoin.h"   // NNBuild: taking players into a running match, the waits (every game)
 #include "masterserver.h"
 #include "netcontent.h"
 #include "serverlevel.h"
@@ -110,7 +111,7 @@ int32_t g_netHostPort = NET_DEFAULT_PORT;
 int netQuitSend  = 0;
 int quittimer = 0;
 int lastpackettime = 0;
-int mymaxlag, otherminlag, bufferjitter = 1;
+nnb_lag_t g_lag = { 1 };   // the buffer and clock of the lockstep loop every game shares (glue/nnblockstep.h)
 
 int movefifosendplc;
 int movefifoplc;
@@ -125,12 +126,14 @@ static uint16_t lagStalledMask;    // Which slots we are stalled on.
 static uint16_t lagDropVoteMask;   // Which slots have been voted to drop.
 
 static int32_t lateJoinPending = -1;
-static uint32_t lateJoinAnnounceStart = 0; // master: when we began announcing the pending join
-static uint32_t lateJoinLastAnnounce = 0;  // master: last announce (re)send time
 static bool lateJoinJoinerReady = false;   // master: joiner reached its main loop (its READY arrived)
-static uint32_t lateJoinClientStartMs = 0; // joiner: when we entered late-join wait (backstop timeout)
 static uint32_t lateJoinLastProgressMs = 0; // joiner: last time snapshot/file data arrived (idle timeout)
 static int32_t lateJoinGoSlot = -1;
+
+// The order of taking a newcomer in, its times and the giving up are the ones
+// every game shares (glue/nnblatejoin.h): the host's side, and the joiner's.
+static nnb_joinhost_t lateJoinHost = { NNB_ADMIT_IDLE, -1, 0, {}, nullptr };
+static nnb_joining_t lateJoinComing;
 
 // Abort the late join only after this long with NO progress at all - a genuine
 // stall (dead host / lost link), never while a large mod download is streaming.
@@ -191,9 +194,7 @@ static void Net_IntegrateLateJoin(int32_t slot);
 extern void Net_DebugStateDump(const char *tag);
 static void Net_CompleteLateJoin(int32_t slot);
 static void Net_DropLaggard(int32_t slot);
-static char *snapshotBuf;
-static uint8_t *snapshotChunkSeen;
-static int32_t snapshotChunksGot, snapshotChunkTotal, snapshotLastLen;
+static nnb_chunkin_t snapshotIn;   // the pieces of the state, put together (glue/nnblatejoin.h)
 #define SNAPSHOT_CHUNK_MAX 1024
 // Debug: NNB_SNAPCHUNK=<bytes> (both ends) cuts the snapshot into smaller
 // pieces, to test a transfer of many messages without a big game state.
@@ -211,11 +212,7 @@ static int32_t Net_SnapshotChunkSize(void)
 
 static void Net_ClearLateJoinSnapshot(void)
 {
-    DO_FREE_AND_NULL(snapshotBuf);
-    DO_FREE_AND_NULL(snapshotChunkSeen);
-    snapshotChunksGot = 0;
-    snapshotChunkTotal = 0;
-    snapshotLastLen = 0;
+    NNB_ChunkInFree(&snapshotIn);
 }
 
 static void Net_ApplyLateJoinRNG(void)
@@ -301,15 +298,6 @@ void Net_GetPackets(void)
 #endif
 
     ChatPipe_Poll();
-
-    // Joiner: act on the GO once init is done and the engine can load/draw.
-    if (lateJoinGoSlot == myconnectindex && in3dmode() && g_netLateJoinerReady)
-    {
-        int32_t const slot = lateJoinGoSlot;
-        lateJoinGoSlot = -1;
-        Net_ApplyConnectedMask(lateJoinGoMask);
-        Net_CompleteLateJoin(slot);
-    }
 
     if (numplayers < 2 || g_networkBroadcastMode == NETMODE_OFFLINE)
         return;
@@ -563,10 +551,11 @@ static int32_t g_pendingDropSlot = -1;   // slave side: removal announced, apply
 static uint16_t g_pendingDropMask;
 static int32_t g_pendingDropTick;
 
-// Master: real-time (ms) of the last packet seen from each slot, for detecting
-// a client that left ungracefully (crash/close/network loss) so its slot can be
-// freed for someone to rejoin. 0 means "not heard from this session yet".
-static uint32_t g_slotLastPacketMs[MAXPLAYERS];
+// Master: when the last packet came from each slot, for detecting a client
+// that left ungracefully (crash/close/network loss) so its slot can be freed
+// for someone to rejoin. Not watched until heard from this session
+// (glue/nnblatejoin.h).
+static nnb_silence_t g_slotHeard;
 #define NET_CLIENT_TIMEOUT_MS 5000
 
 // ---- Score persistence across reconnects (master, keyed by client GUID) ----
@@ -846,14 +835,7 @@ void Net_MasterCheckTimeouts(void)
     if (lastCheck && now - lastCheck > 1000)
     {
         LOG_F(INFO, "Host stalled for %u ms; not counted as the players' silence.", now - lastCheck);
-        // Never past now: a packet read just after the stall already set it
-        // to now, and a time in the future read as an endless silence.
-        for (int32_t i = 0; i < MAXPLAYERS; i++)
-            if (g_slotLastPacketMs[i])
-            {
-                uint32_t const moved = g_slotLastPacketMs[i] + (now - lastCheck);
-                g_slotLastPacketMs[i] = (int32_t)(now - moved) < 0 ? now : moved;
-            }
+        NNB_SilenceExcuse(&g_slotHeard, now - lastCheck, now);
     }
     lastCheck = now;
 
@@ -866,18 +848,17 @@ void Net_MasterCheckTimeouts(void)
         if (mmulti_slotgone(i))
         {
             LOG_F(INFO, "Player %d (%s) closed the connection; dropping.", i, g_player[i].user_name);
-            g_slotLastPacketMs[i] = 0;
+            NNB_SilenceForget(&g_slotHeard, i);
             Net_ScheduleRemove(i, "left");
             return;
         }
-        uint32_t const last = g_slotLastPacketMs[i];
-        if (last == 0)
-            continue;  // haven't heard from this slot yet this session
-        if ((int32_t)(now - last) > NET_CLIENT_TIMEOUT_MS)
+        // 0: haven't heard from this slot yet this session.
+        uint32_t const silent = NNB_SilenceFor(&g_slotHeard, i, now);
+        if (silent > NET_CLIENT_TIMEOUT_MS)
         {
             LOG_F(INFO, "Player %d (%s) timed out (%u ms silent); dropping.",
-                  i, g_player[i].user_name, now - last);
-            g_slotLastPacketMs[i] = 0;
+                  i, g_player[i].user_name, silent);
+            NNB_SilenceForget(&g_slotHeard, i);
             Net_ScheduleRemove(i, "timed out");
             return;
         }
@@ -1492,43 +1473,10 @@ void Net_HandleInput(void)
 
     TRAVERSE_CONNECT(i)
     if (i != myconnectindex)
-    {
-        int32_t lag = (g_player[myconnectindex].movefifoend-1)-g_player[i].movefifoend;
-        g_player[i].myminlag = min(g_player[i].myminlag, lag);
-        mymaxlag = max(mymaxlag, lag);
-    }
+        NNB_LagNote(&g_lag, i, (g_player[myconnectindex].movefifoend-1)-g_player[i].movefifoend);
 
-    if (((g_player[myconnectindex].movefifoend - 1) & (TIMERUPDATESIZ - 1)) == 0)
-    {
-        // A tick runs once every player's input for it is here, and the loop
-        // in G_MoveLoop lets the game run up to bufferjitter ticks behind this
-        // computer's own input: a player whose input lags ours by `lag` ticks
-        // is covered by a buffer of lag + 1. Aiming at the lag itself left the
-        // buffer one tick short, and a tick waited whenever the lag reached
-        // its worst: the world was drawn a tick back and forward again,
-        // several times a second on any uneven connection.
-        i = mymaxlag + 1 - bufferjitter;
-        mymaxlag = 0;
-        if (i > 0)
-        {
-            // Grow towards the observed jitter, but never leap: a single
-            // hitch (level load, window drag) used to add (2+i)>>2 ticks in
-            // one step - a 100-tick stall meant a full second of input lag
-            // that stuck around near-permanently.
-            // ((2 + i) >> 2 alone is 0 for one tick short: the buffer
-            // stayed a tick under what the input needed, for good.)
-            bufferjitter += clamp(((2 + i) >> 2), 1, 2);
-        }
-        else if (i < 0)
-        {
-            // The old decay ((2 - i) >> 2) rounds to zero for small
-            // overshoots, so bufferjitter could never drop the last couple
-            // of ticks back to the real jitter floor. Always step down.
-            bufferjitter -= max(((2 - i) >> 2), 1);
-        }
-
-        bufferjitter = clamp(bufferjitter, 0, 10);
-    }
+    if (NNB_LagUpdateDue(g_player[myconnectindex].movefifoend - 1, TIMERUPDATESIZ))
+        NNB_LagUpdate(&g_lag);
 
     // Master/Slave
     if (myconnectindex != connecthead)   //Slave
@@ -1536,31 +1484,8 @@ void Net_HandleInput(void)
         //Fix timers and buffer/jitter value
         if (((g_player[myconnectindex].movefifoend-1)&(TIMERUPDATESIZ-1)) == 0)
         {
-            // [JM] I wish this wasn't so fucking cryptic.
-            i = g_player[connecthead].myminlag - otherminlag;
-            if (klabs(i) > 2)
-            {
-                if (klabs(i) > 8)
-                {
-                    if (i < 0)
-                        i++;
-                    i >>= 1;
-                }
-                else
-                {
-                    if (i < 0)
-                        i = -1;
-                    if (i > 0)
-                        i = 1;
-                }
-                totalclock -= TICSPERFRAME * i;
-                otherminlag += i;
-            }
-
-            TRAVERSE_CONNECT(i)
-            {
-                g_player[i].myminlag = 0x7fffffff;
-            }
+            totalclock -= TICSPERFRAME * NNB_LagClockShift(&g_lag, connecthead);
+            NNB_LagClearMins(&g_lag);
         }
 
         packbuf[0] = PACKET_TYPE_SLAVE_TO_MASTER;
@@ -1625,9 +1550,9 @@ void Net_HandleInput(void)
             packbuf[j++] = i; // Player Index
 
             //Fix timers and buffer/jitter value 
-            packbuf[j++] = min(max(g_player[i].myminlag, -128), 127);
-            if ((movefifosendplc & (TIMERUPDATESIZ - 1)) == 0)
-                g_player[i].myminlag = 0x7fffffff;
+            packbuf[j++] = NNB_LagReport(&g_lag, i);
+            if (NNB_LagUpdateDue(movefifosendplc, TIMERUPDATESIZ))
+                g_lag.minlag[i] = NNB_LAG_NONE;
 
             Net_AddPlayerInputToPacket(&j, i, osyn, nsyn);
             playerCount++;
@@ -1918,8 +1843,7 @@ static void Net_ParsePackets_(void)
             continue;
 
         lastpackettime = (int32_t)totalclock;
-        if ((unsigned)other < MAXPLAYERS)
-            g_slotLastPacketMs[other] = timerGetTicks();
+        NNB_SilenceHeard(&g_slotHeard, other, timerGetTicks());
 
         if (Net_HandleContentPacket(other, packbuf, packbufleng))
         {
@@ -1956,12 +1880,12 @@ static void Net_ParsePackets_(void)
                     int32_t minlag = (int32_t)((signed char)packbuf[j++]);
 
                     if (((g_player[other].movefifoend & (TIMERUPDATESIZ - 1)) == 0) && (playerNum == myconnectindex))
-                        otherminlag = minlag;
+                        g_lag.hostminlag = minlag;
 
                     Net_GetPlayerInputFromPacket(&j, playerNum, osyn, nsyn);
                 }
 
-                Net_GetSyncInfoFromPacket(packbuf, &j, other);
+                Net_GetSyncInfoFromPacket(packbuf, packbufleng, &j, other);
 
                 movefifosendplc++;
 
@@ -1978,7 +1902,7 @@ static void Net_ParsePackets_(void)
                 nsyn = (input_t *)&inputfifo[(g_player[other].movefifoend)&(MOVEFIFOSIZ-1)];
 
                 Net_GetPlayerInputFromPacket(&j, other, osyn, nsyn);
-                Net_GetSyncInfoFromPacket(packbuf, &j, other);
+                Net_GetSyncInfoFromPacket(packbuf, packbufleng, &j, other);
                 break;
             }
 
@@ -2027,7 +1951,7 @@ static void Net_ParsePackets_(void)
                     LOG_F(INFO, "Joining a game in progress; waiting for the state snapshot...");
                     Bstrncpyz(g_lateJoinStatus, "Connecting to game in progress", sizeof(g_lateJoinStatus));
                     g_lateJoinPercent = 0;
-                    lateJoinClientStartMs = timerGetTicks();  // start the client backstop timeout
+                    NNB_JoiningStart(&lateJoinComing, timerGetTicks());
                 }
                 Net_NoteLateJoinProgress();
                 g_netLateJoiner = 1;
@@ -2036,37 +1960,13 @@ static void Net_ParsePackets_(void)
             }
             case PACKET_TYPE_SNAPSHOT_CHUNK:
             {
-                int32_t const seq = B_UNBUF16(&packbuf[1]);
-                int32_t const total = B_UNBUF16(&packbuf[3]);
-                int32_t const len = B_UNBUF16(&packbuf[5]);
-
-                if (total <= 0 || (unsigned)seq >= (unsigned)total || (unsigned)len > SNAPSHOT_CHUNK_SIZE)
+                bool const first = !snapshotIn.data;
+                if (!NNB_ChunkIn(&snapshotIn, (const uint8_t *)packbuf + 1, packbufleng - 1, SNAPSHOT_CHUNK_SIZE, 65535))
                     break;
-
-                if (snapshotBuf == NULL || snapshotChunkTotal != total)
-                {
-                    Net_ClearLateJoinSnapshot();
-                    snapshotBuf = (char *)Xmalloc(total * SNAPSHOT_CHUNK_SIZE);
-                    snapshotChunkSeen = (uint8_t *)Xcalloc(total, sizeof(uint8_t));
-                    snapshotChunksGot = 0;
-                    snapshotChunkTotal = total;
+                if (first)
                     Bstrncpyz(g_lateJoinStatus, "Receiving game state", sizeof(g_lateJoinStatus));
-                    g_lateJoinPercent = 0;
-                }
-
-                Bmemcpy(&snapshotBuf[seq * SNAPSHOT_CHUNK_SIZE], &packbuf[7], len);
-                if (!snapshotChunkSeen[seq])
-                {
-                    snapshotChunkSeen[seq] = 1;
-                    snapshotChunksGot++;
-                }
                 Net_NoteLateJoinProgress();
-                if (seq == total - 1)
-                    snapshotLastLen = len;
-
-                if (snapshotChunkTotal > 0)
-                    g_lateJoinPercent = 100 * snapshotChunksGot / snapshotChunkTotal;
-
+                g_lateJoinPercent = NNB_ChunkInPercent(&snapshotIn);
                 break;
             }
             case PACKET_TYPE_LATEJOIN_GO:
@@ -2074,10 +1974,10 @@ static void Net_ParsePackets_(void)
                 if (myconnectindex == connecthead || packbufleng != 4 + LATEJOIN_RNG_COUNT * 4 + 3 ||
                     static_cast<uint8_t>(packbuf[1]) >= numplayers)
                     break;
-                if (g_netLateJoiner == 1 && (snapshotBuf == NULL || snapshotChunksGot < snapshotChunkTotal))
+                if (g_netLateJoiner == 1 && !NNB_ChunkInComplete(&snapshotIn))
                 {
                     LOG_F(WARNING, "Late join: GO arrived before complete snapshot (%d/%d chunks); waiting",
-                          snapshotChunksGot, snapshotChunkTotal);
+                          snapshotIn.got, snapshotIn.total);
                     break;
                 }
 
@@ -2374,7 +2274,7 @@ static void Net_ParsePackets_(void)
 
                         if (g_player[playerNum].pskin)
                             LOG_F(INFO, "Player %d is using the %s skin", playerNum,
-                                  g_playerSkinNames[g_player[playerNum].pskin]);
+                                  P_SkinName(g_player[playerNum].pskin));
 
                         break;
                     }
@@ -2668,20 +2568,42 @@ void Net_SendLateJoinReady(void)
     // single ready packet can be lost while the master is still announcing.
     static uint32_t lastReadyTic = 0;
 
-    if (!g_netLateJoiner || numplayers < 2 || myconnectindex == connecthead)
+    if (g_netLateJoiner != 1 || numplayers < 2 || myconnectindex == connecthead)
         return;
 
-    uint32_t const now = timerGetTicks();
-
-    // Backstop: abort only on a genuine stall - no snapshot/file data at all for
-    // NET_LATEJOIN_IDLE_MS. A large mod download keeps resetting the progress
-    // timer (Net_NoteLateJoinProgress), so a slow-but-advancing transfer never
-    // trips this; only a dead host or lost link does.
-    if (lateJoinClientStartMs && (now - lateJoinLastProgressMs > NET_LATEJOIN_IDLE_MS))
+    // Duke's steps of coming into a running match, in the order every game
+    // shares (glue/nnblatejoin.h). Started when the host's first
+    // LATEJOIN_ANNOUNCE arrived, so the place is offered already; the READY
+    // heartbeat below answers it. Runs from the main loop, so the GO is acted
+    // on once init is done and the engine can load and draw.
+    struct DukeJoining
     {
-        mmulti_logslotstate(connecthead, "timeout");
-        G_GameExit("Timed out joining the game in progress (no data from host).");
-    }
+        bool offered() { return true; }
+        void answer() {}
+        bool here() { return lateJoinGoSlot == myconnectindex && in3dmode() && g_netLateJoinerReady; }
+        bool enter()
+        {
+            int32_t const slot = lateJoinGoSlot;
+            lateJoinGoSlot = -1;
+            Net_ApplyConnectedMask(lateJoinGoMask);
+            Net_CompleteLateJoin(slot);   // exits the game if it fails
+            return true;
+        }
+        // Backstop: abort only on a genuine stall - no snapshot/file data at
+        // all for NET_LATEJOIN_IDLE_MS. A large mod download keeps resetting
+        // the progress timer (Net_NoteLateJoinProgress), so a slow-but-advancing
+        // transfer never trips this; only a dead host or lost link does.
+        uint32_t heard() { return lateJoinLastProgressMs; }
+        void fail(const char *)
+        {
+            mmulti_logslotstate(connecthead, "timeout");
+            G_GameExit("Timed out joining the game in progress (no data from host).");
+        }
+    } game;
+
+    uint32_t const now = timerGetTicks();
+    if (NNB_JoiningService(&lateJoinComing, game, 0, NET_LATEJOIN_IDLE_MS, now) != 1)
+        return;   // in the match
 
     if (now - lastReadyTic < 150)
         return;
@@ -2876,8 +2798,7 @@ static void Net_IntegrateLateJoin(int32_t slot)
 
     // Give the freshly-joined slot a current heartbeat so the idle-timeout
     // drop doesn't fire before its first input packet arrives.
-    if ((unsigned)slot < MAXPLAYERS)
-        g_slotLastPacketMs[slot] = timerGetTicks();
+    NNB_SilenceHeard(&g_slotHeard, slot, timerGetTicks());
 
     Net_RebuildConnectList();
 
@@ -2891,7 +2812,7 @@ static void Net_IntegrateLateJoin(int32_t slot)
 
     // Packets stamped with the old tick numbering may still be in flight;
     // don't let them false-positive the desync detector.
-    g_syncCheckStartTick = MOVEFIFOSIZ;
+    Net_SyncReset(MOVEFIFOSIZ);
 
     g_lateJoinFreeze = 0;
     lateJoinPending = -1;
@@ -2926,10 +2847,10 @@ static void Net_CompleteLateJoin(int32_t slot)
             : "This match is hosted by a 32-bit build.\nJoining a match in progress needs the 32-bit build of the game.");
     }
 
-    if (snapshotBuf == NULL || snapshotChunksGot < snapshotChunkTotal)
+    if (!NNB_ChunkInComplete(&snapshotIn))
     {
         LOG_F(ERROR, "Late join: snapshot incomplete (%d/%d chunks)",
-              snapshotChunksGot, snapshotChunkTotal);
+              snapshotIn.got, snapshotIn.total);
         G_GameExit("Late join failed: incomplete state snapshot.");
     }
 
@@ -2943,8 +2864,7 @@ static void Net_CompleteLateJoin(int32_t slot)
     if (fil == NULL)
         G_GameExit("Late join failed: can't write state snapshot.");
 
-    buildvfs_fwrite(snapshotBuf, 1,
-                    (snapshotChunkTotal - 1) * SNAPSHOT_CHUNK_SIZE + snapshotLastLen, fil);
+    buildvfs_fwrite(snapshotIn.data, 1, NNB_ChunkInSize(&snapshotIn), fil);
     buildvfs_fclose(fil);
     Net_ClearLateJoinSnapshot();
 
@@ -3023,100 +2943,21 @@ void Net_PeerCheckLateJoin(void)
     G_ResetTimers();
 }
 
-// Master only: called once per frame from the move loop. When an empty slot
-// completes the mmulti handshake mid-game, pause the input flow (the
-// lockstep peers stall on their own), snapshot the paused state, stream it
-// to the joiner, then tell everyone to fold the new player in.
-void Net_MasterCheckLateJoin(void)
+// Master: tell a staged joiner what's going on, so it knows to stay out of the
+// startup barriers and wait for the snapshot.
+static void Net_AnnounceLateJoin(int32_t slot)
 {
-    if (!g_netLateJoin || myconnectindex != connecthead || numplayers < 2)
-        return;
+    packbuf[0] = PACKET_TYPE_LATEJOIN_ANNOUNCE;
+    mmulti_sendpacket(slot, (unsigned char *)packbuf, 1);
+    Net_SendInitialSettingsTo(slot);
+}
 
-    if (!(ud.gm & MODE_GAME) || ud.recstat == 2)
-        return;
-
-    if (lateJoinPending < 0)
-    {
-        for (int32_t i = 1; i < numplayers; i++)
-        {
-            if (!g_player[i].connected && mmulti_slotconnected(i))
-            {
-                lateJoinPending = i;
-                g_lateJoinFreeze = 1;
-                lateJoinJoinerReady = false;
-                lateJoinAnnounceStart = lateJoinLastAnnounce = timerGetTicks();
-                // Service this slot's reliable channel even though it isn't in
-                // the connect list yet, so announce/files/snapshot deliver (with
-                // retransmits) and we can hear the joiner's readiness signal.
-                mmulti_setextraslot(i);
-                // Forget the previous occupant's identity so score restoration
-                // keys only on the GUID the NEW joiner sends (arriving during its
-                // init, before we build the GO packet). A joiner that never sends
-                // one simply can't reclaim a score.
-                g_playerGuid[i][0] = 0;
-                ++playerConnections[i];
-                LOG_F(INFO, "Late joiner in slot %d; pausing for state transfer", i);
-
-                if (!Net_SendStartupContent(i))
-                {
-                    mmulti_dropslot(i);
-                    lateJoinPending = -1;
-                    g_lateJoinFreeze = 0;
-                    return;
-                }
-                lateJoinAnnounceStart = lateJoinLastAnnounce = timerGetTicks();
-
-                // Tell the joiner what's going on, so it knows to stay out of
-                // the startup barriers and wait for the snapshot.
-                packbuf[0] = PACKET_TYPE_LATEJOIN_ANNOUNCE;
-                mmulti_sendpacket(i, (unsigned char *)packbuf, 1);
-                Net_SendInitialSettingsTo(i);
-                break;
-            }
-        }
-        if (lateJoinPending < 0)
-            return;
-    }
-
-    Net_KeepWaitingPlayersAlive(lateJoinPending);
-
-    // A reconnecting client can take a variable amount of time to finish its
-    // own init before it starts reading packets, so a fixed announce window is
-    // a race: announce too early and every copy is lost before the joiner is
-    // listening. Instead, keep re-announcing until the joiner proves it is up
-    // and reading packets by sending us a READY packet (lateJoinJoinerReady),
-    // and only then proceed to stream the snapshot. A generous timeout guards
-    // against a joiner that dies mid-init so we don't freeze the game forever.
-    {
-        uint32_t const now = timerGetTicks();
-        if (now - lateJoinLastAnnounce > 200)
-        {
-            lateJoinLastAnnounce = now;
-            packbuf[0] = PACKET_TYPE_LATEJOIN_ANNOUNCE;
-            mmulti_sendpacket(lateJoinPending, (unsigned char *)packbuf, 1);
-            Net_SendInitialSettingsTo(lateJoinPending);
-        }
-        if (!lateJoinJoinerReady)
-        {
-            if (now - lateJoinAnnounceStart > 25000)
-            {
-                LOG_F(WARNING, "Late joiner in slot %d never became ready; aborting join", lateJoinPending);
-                mmulti_dropslot(lateJoinPending);
-                lateJoinPending = -1;
-                g_lateJoinFreeze = 0;
-                mmulti_setextraslot(-1);
-            }
-            return;  // keep announcing until the joiner is listening
-        }
-    }
-
-    // Wait until we have simulated every tick we broadcast, so that all
-    // peers can settle on the identical state.
-    if (movefifoplc < movefifosendplc)
-        return;
-
-    int32_t const slot = lateJoinPending;
-
+// Master, once every broadcast tick is simulated: send the joiner its files,
+// the others' player info and the snapshot, then tell everyone to fold the new
+// player in. A failure cleans up after itself (each the way it always has) and
+// says so in the log.
+static int Net_SendLateJoinState(int32_t slot)
+{
     // Packs were negotiated before the joiner compiled its CON files. The
     // current user map must also be present before it loads the snapshot.
     if (!Net_SendGameFiles(slot))
@@ -3124,7 +2965,7 @@ void Net_MasterCheckLateJoin(void)
         mmulti_dropslot(slot);
         lateJoinPending = -1;
         g_lateJoinFreeze = 0;
-        return;
+        return NNB_FINISH_FAILED;
     }
 
     // What the other players chose for themselves; it is not in the snapshot.
@@ -3136,7 +2977,7 @@ void Net_MasterCheckLateJoin(void)
         g_lateJoinFreeze = 0;
         lateJoinPending = -1;
         mmulti_setextraslot(-1);
-        return;
+        return NNB_FINISH_FAILED;
     }
 
     int32_t const fil = kopen4loadfrommod("egamlj.sav", 0);
@@ -3146,43 +2987,36 @@ void Net_MasterCheckLateJoin(void)
         g_lateJoinFreeze = 0;
         lateJoinPending = -1;
         mmulti_setextraslot(-1);
-        return;
+        return NNB_FINISH_FAILED;
     }
 
     int32_t const snapLen = kfilelength(fil);
-    int32_t const total = (snapLen + SNAPSHOT_CHUNK_SIZE - 1) / SNAPSHOT_CHUNK_SIZE;
-    char chunk[SNAPSHOT_CHUNK_MAX + 8];
+    char *const snap = snapLen > 0 ? (char *)Xmalloc(snapLen) : nullptr;
+    bool const haveSnap = snap && kread(fil, snap, snapLen) == snapLen;
 
-    LOG_F(INFO, "Late join: sending %d byte snapshot in %d chunks", snapLen, total);
+    LOG_F(INFO, "Late join: sending %d byte snapshot in %d chunks", snapLen,
+          (snapLen + SNAPSHOT_CHUNK_SIZE - 1) / SNAPSHOT_CHUNK_SIZE);
 
-    for (int32_t seq = 0; seq < total; seq++)
+    // In pieces, keeping the reliable window from overflowing (which also keeps
+    // acks and the others' traffic flowing): glue/nnblatejoin.h.
+    uint8_t const head = PACKET_TYPE_SNAPSHOT_CHUNK;
+    bool const sent = haveSnap && NNB_ChunkSend(&head, 1, snap, snapLen, SNAPSHOT_CHUNK_SIZE,
+        [slot](const uint8_t *pkt, int len) { mmulti_sendpacket(slot, (unsigned char *)pkt, len); },
+        [] { return Net_DrainReliableWindow() != 0; });
+    Xfree(snap);
+    if (!sent)
     {
-        int32_t const len = min(SNAPSHOT_CHUNK_SIZE, snapLen - seq * SNAPSHOT_CHUNK_SIZE);
-
-        chunk[0] = PACKET_TYPE_SNAPSHOT_CHUNK;
-        B_BUF16(&chunk[1], (uint16_t)seq);
-        B_BUF16(&chunk[3], (uint16_t)total);
-        B_BUF16(&chunk[5], (uint16_t)len);
-        kread(fil, &chunk[7], len);
-
-        mmulti_sendpacket(slot, (unsigned char *)chunk, len + 7);
-
-        // Keep the reliable-delivery window from overflowing; this also
-        // keeps acks and peer traffic flowing while we blast the file out.
-        if (!Net_DrainReliableWindow())
-        {
-            // The joiner died mid-stream. Abort instead of spinning a full
-            // timeout per remaining chunk (which would freeze every other
-            // player and corrupt the reliable ring). The slot frees up to rejoin.
-            LOG_F(WARNING, "Late join aborted: slot %d stopped acking during the snapshot", slot);
-            kclose(fil);
-            mmulti_dropslot(slot);
-            lateJoinPending = -1;
-            g_lateJoinFreeze = 0;
-            mmulti_setextraslot(-1);
-            g_player[slot].connected = 0;
-            return;
-        }
+        // The joiner died mid-stream. Abort instead of spinning a full
+        // timeout per remaining chunk (which would freeze every other
+        // player and corrupt the reliable ring). The slot frees up to rejoin.
+        LOG_F(WARNING, "Late join aborted: slot %d stopped acking during the snapshot", slot);
+        kclose(fil);
+        mmulti_dropslot(slot);
+        lateJoinPending = -1;
+        g_lateJoinFreeze = 0;
+        mmulti_setextraslot(-1);
+        g_player[slot].connected = 0;
+        return NNB_FINISH_FAILED;
     }
     kclose(fil);
 
@@ -3222,6 +3056,110 @@ void Net_MasterCheckLateJoin(void)
     g_slotAwaitingRestore[slot] = true;
     Net_WaitForPlayers();  // The joiner reaches this barrier from inside G_LoadPlayer.
     G_ResetTimers();
+    return NNB_FINISH_IN;
+}
+
+// Duke's steps of taking a newcomer in (glue/nnblatejoin.h keeps their order,
+// times and giving up). Duke pauses its input flow as soon as a joiner is
+// staged, so "prepared" is the host having simulated every tick it broadcast
+// (all peers then settle on the identical state) and the freeze itself has
+// nothing left to do.
+struct DukeJoinHost
+{
+    const char *why() { return "the state of the match did not reach it"; }
+
+    // Staging sends the startup packs, which can take a while; the joiner's
+    // turn (and its 25 s to answer) starts on the next frame, after them.
+    int pick(uint32_t)
+    {
+        if (lateJoinPending >= 0)
+            return lateJoinPending;
+
+        for (int32_t i = 1; i < numplayers; i++)
+        {
+            if (g_player[i].connected || !mmulti_slotconnected(i))
+                continue;
+            lateJoinPending = i;
+            g_lateJoinFreeze = 1;
+            lateJoinJoinerReady = false;
+            // Service this slot's reliable channel even though it isn't in
+            // the connect list yet, so announce/files/snapshot deliver (with
+            // retransmits) and we can hear the joiner's readiness signal.
+            mmulti_setextraslot(i);
+            // Forget the previous occupant's identity so score restoration
+            // keys only on the GUID the NEW joiner sends (arriving during its
+            // init, before we build the GO packet). A joiner that never sends
+            // one simply can't reclaim a score.
+            g_playerGuid[i][0] = 0;
+            ++playerConnections[i];
+            LOG_F(INFO, "Late joiner in slot %d; pausing for state transfer", i);
+
+            if (!Net_SendStartupContent(i))
+            {
+                mmulti_dropslot(i);
+                lateJoinPending = -1;
+                g_lateJoinFreeze = 0;
+            }
+            return -1;
+        }
+        return -1;
+    }
+
+    // A reconnecting client can take a variable amount of time to finish its
+    // own init before it starts reading packets, so a fixed announce window is
+    // a race: announce too early and every copy is lost before the joiner is
+    // listening. Instead, keep re-announcing until the joiner proves it is up
+    // and reading packets by sending us a READY packet (lateJoinJoinerReady).
+    void offer(int slot) { Net_AnnounceLateJoin(slot); }
+    int answered(int, uint32_t) { return lateJoinJoinerReady; }
+
+    void prepare(int) {}
+    // Wait until we have simulated every tick we broadcast, so that all
+    // peers can settle on the identical state.
+    int prepared(int, uint32_t) { return movefifoplc >= movefifosendplc; }
+    // Still announcing meanwhile: it keeps the joiner's idle timer going.
+    void keepAlive(int slot) { Net_AnnounceLateJoin(slot); }
+
+    void freeze() {}
+    int frozen(uint32_t) { return movefifoplc >= movefifosendplc; }
+
+    int finish(int slot) { return Net_SendLateJoinState(slot); }
+
+    // (Net_SendLateJoinState gives up by itself.)
+    void forget(int slot, const char *why)
+    {
+        if (lateJoinPending < 0)
+            return;
+        LOG_F(WARNING, "Late joiner in slot %d: %s; aborting join", slot, why ? why : "its turn is over");
+        mmulti_dropslot(slot);
+        lateJoinPending = -1;
+        g_lateJoinFreeze = 0;
+        mmulti_setextraslot(-1);
+    }
+};
+
+// Master only: called once per frame from the move loop. When an empty slot
+// completes the mmulti handshake mid-game, pause the input flow (the
+// lockstep peers stall on their own), snapshot the paused state, stream it
+// to the joiner, then tell everyone to fold the new player in.
+void Net_MasterCheckLateJoin(void)
+{
+    if (!g_netLateJoin || myconnectindex != connecthead || numplayers < 2)
+        return;
+
+    if (!(ud.gm & MODE_GAME) || ud.recstat == 2)
+        return;
+
+    if (lateJoinPending >= 0)
+        Net_KeepWaitingPlayersAlive(lateJoinPending);
+
+    // The joiner has 25 s to answer the announce (said every 200 ms); a
+    // generous limit that guards against one that dies mid-init, so we don't
+    // freeze the game forever. The announce goes on every 200 ms until the
+    // state is sent. No limit on the rest, as before.
+    static nnb_joinlimits_t const limits = { 200, 25000, 200, 0, 0 };
+    DukeJoinHost game;
+    NNB_JoinHostService(&lateJoinHost, game, limits, timerGetTicks());
 }
 
 static int32_t Net_BuildInitialSettings(void)
@@ -3949,14 +3887,11 @@ void Net_ClearFIFO(void)
 {
     netInput = {}; // Clear all networked input.
 
-    memset(&syncData, 0, sizeof(syncData));
-    memset(&syncError, 0, sizeof(syncError));
-    memset(&g_szfirstSyncMsg, 0, sizeof(g_szfirstSyncMsg));
-    g_foundSyncError = false;
+    Net_SyncReset(0);
 
-    bufferjitter = 1;
-    mymaxlag = otherminlag = 0;
-    movefifoplc = movefifosendplc = predictfifoplc = 0;
+    NNB_LagReset(&g_lag);
+    movefifoplc = movefifosendplc = 0;
+    NNB_PredictReset(&g_dukePredict, 0);
 
     // The tick counter just reset, so drop any host events still scheduled
     // against the old numbering - they'd otherwise fire at the wrong tick (or
@@ -3974,8 +3909,6 @@ void Net_ClearFIFO(void)
     for (int32_t i = 0; i < MAXPLAYERS; i++)
     {
         g_player[i].movefifoend = 0;
-        g_player[i].myminlag = 0;
-        g_player[i].lastSyncTick = -1;
     }
 }
 
@@ -4109,72 +4042,82 @@ void Net_WaitForHostStart()
     }
 }
 
+// The wait every game shares (glue/nnblatejoin.h), on Duke's players.
+struct DukeBarrier
+{
+    bool dropped = false;
+
+    int32_t &ready(int p) { return g_player[p].playerreadyflag; }
+
+    uint32_t players()
+    {
+        uint32_t mask = 0;
+        for (int32_t i = connecthead; i >= 0; i = connectpoint2[i])
+            mask |= 1u << i;
+        return mask;
+    }
+
+    void send(int p, int32_t)
+    {
+        packbuf[0] = PACKET_TYPE_PLAYER_READY;
+        if (p >= 0)
+            mmulti_sendpacket(p, (unsigned char *)packbuf, 1);
+        else
+            for (int32_t i = connecthead; i >= 0; i = connectpoint2[i])
+                if (i != myconnectindex)
+                    mmulti_sendpacket(i, (unsigned char *)packbuf, 1);
+    }
+
+    // The host never waits here for good: a player who does not become ready
+    // (one that dropped or stalled while joining) is let go after a while, so
+    // that one bad connection can not freeze the server; it can come back. A
+    // player whose connection has ended (mmulti_slotgone: a page that was
+    // closed) is not waited for at all, nor a place about to be emptied (a
+    // player that left and comes back into it: g_pendingKickSlot), which would
+    // otherwise keep the host here while the player waits for its state.
+    // 45 s: everyone loads the level here, and a Windows player starting Ion
+    // Fury for the first time (160 MB of data, its texture cache built on the
+    // first start) got here 13 s after the host.
+    bool giveUp(int p, uint32_t ms)
+    {
+        if (myconnectindex != connecthead)
+            return false;
+        if (p == g_pendingKickSlot)
+            return true;
+        if (ms <= 45000 && !mmulti_slotgone(p))
+            return false;
+        LOG_F(WARNING, "Player %d (%s) never became ready; disconnecting to keep the server alive.", p, g_player[p].user_name);
+        g_player[p].connected = 0;
+        if (g_player[p].ps && (unsigned)g_player[p].ps->i < MAXSPRITES)
+        {
+            P_QuickKill(g_player[p].ps);
+            A_DeleteSprite(g_player[p].ps->i);
+        }
+        mmulti_dropslot(p);
+        NNB_SilenceForget(&g_slotHeard, p);
+        dropped = true;
+        return true;
+    }
+};
+
 void Net_WaitForPlayers()
 {
-    int i;
-
     if (numplayers < 2)
         return;
 
-    g_player[myconnectindex].playerreadyflag++;
-    packbuf[0] = PACKET_TYPE_PLAYER_READY;
-    if (myconnectindex != connecthead)
-        mmulti_sendpacket(connecthead, (unsigned char*)packbuf, 1);
+    DukeBarrier game;
+    nnb_barrier_t barrier;
+    NNB_BarrierEnter(&barrier, game, myconnectindex, connecthead, false, timerGetTicks());
 
     auto oldPal = g_player[myconnectindex].ps->palette;
     P_SetGamePalette(g_player[myconnectindex].ps, TITLEPAL, 11);
 
-    uint32_t const waitStart = timerGetTicks();
-
     while (1)
     {
-        //if (quitevent) G_GameExit(""); // This sucks
         gameHandleEvents();
 
-        // Master resilience: never hang here forever. If a slot never becomes
-        // ready within a grace period (e.g. a client that dropped or stalled
-        // during a mid-game join), disconnect the stragglers and carry on so
-        // the whole server can't be frozen by one bad peer. They can reconnect.
-        //
-        // A player whose connection has ended is not waited for at all. That
-        // is only known for players in web browsers (mmulti_slotgone): a page
-        // that was closed, or one that found it cannot join after all.
-        if (myconnectindex == connecthead)
-        {
-            // Everyone is loading the level here, so this wait costs the
-            // others nothing extra. 10 s was too short: a Windows player
-            // starting Ion Fury for the first time (160 MB of data, its
-            // texture cache built on the first windowed start) reached this
-            // point 13 s after the host and was dropped.
-            bool const waitedLong = timerGetTicks() - waitStart > 45000;
-            int32_t dropped = 0;
-            TRAVERSE_CONNECT(i)
-            {
-                if (i != myconnectindex
-                    && g_player[i].playerreadyflag < g_player[myconnectindex].playerreadyflag
-                    && (waitedLong || mmulti_slotgone(i)))
-                {
-                    LOG_F(WARNING, "Player %d (%s) never became ready; disconnecting to keep the server alive.",
-                          i, g_player[i].user_name);
-                    g_player[i].connected = 0;
-                    if (g_player[i].ps && (unsigned)g_player[i].ps->i < MAXSPRITES)
-                    {
-                        P_QuickKill(g_player[i].ps);
-                        A_DeleteSprite(g_player[i].ps->i);
-                    }
-                    mmulti_dropslot(i);
-                    if ((unsigned)i < MAXPLAYERS)
-                        g_slotLastPacketMs[i] = 0;
-                    dropped = 1;
-                }
-            }
-            if (dropped)
-            {
-                Net_RebuildConnectList();
-                P_SetGamePalette(g_player[myconnectindex].ps, oldPal, 11);
-                return;
-            }
-        }
+        if (NNB_BarrierPoll(&barrier, game, timerGetTicks()) == NNB_BARRIER_DONE)
+            break;
 
         if (!engineFPSLimit())
             continue;
@@ -4185,62 +4128,20 @@ void Net_WaitForPlayers()
         {
             int ypos = 8;
             gametext(8, ypos, "^12Player Status:", -127, 2);
-            TRAVERSE_CONNECT(i)
+            for (int32_t i = connecthead; i >= 0; i = connectpoint2[i])
             {
                 ypos += 8;
                 gametext(8, ypos, g_player[i].user_name, -127, 2);
-
-                if (g_player[i].playerreadyflag >= g_player[myconnectindex].playerreadyflag)
-                    gametext(107, ypos, "^7- ^8Ready!", -127, 2);
-                else
-                    gametext(107, ypos, "^7- ^10Loading", -127, 2);
+                gametext(107, ypos, NNB_BarrierIsReady(&barrier, game, i) ? "^7- ^8Ready!" : "^7- ^10Loading", -127, 2);
             }
         }
 
         videoNextPage();
-
-        // Check if ready, if not, break from loop.
-        TRAVERSE_CONNECT(i)
-        {
-            // A slot scheduled for removal (e.g. a client that left and is
-            // reconnecting on the same slot) will never signal ready on this
-            // dead connection. Don't block the barrier on it - otherwise the
-            // master sits here until the 10s timeout before it can return to the
-            // main loop and process the drop + clean re-admit, which the joiner
-            // experiences as being stuck on "waiting for the state snapshot".
-            if (i == g_pendingKickSlot)
-                continue;
-
-            if (g_player[i].playerreadyflag < g_player[myconnectindex].playerreadyflag)
-                break;
-
-            //slaves in M/S mode only wait for master
-            if (myconnectindex != connecthead)
-            {
-                i = -1; // we're a slave
-                break;
-            }
-        }
-
-        // -1 Means we iterated through all players without breaking in above loop. All players ready.
-        if (i <= -1)
-        {
-            // master sends ready packet once it hears from all slaves
-            if (myconnectindex == connecthead)
-            {
-                TRAVERSE_CONNECT(i)
-                {
-                    packbuf[0] = PACKET_TYPE_PLAYER_READY;
-
-                    if (i != myconnectindex)
-                        mmulti_sendpacket(i, (unsigned char*)packbuf, 1);
-                }
-            }
-
-            P_SetGamePalette(g_player[myconnectindex].ps, oldPal, 11);
-            return;
-        }
     }
+
+    if (game.dropped)
+        Net_RebuildConnectList();
+    P_SetGamePalette(g_player[myconnectindex].ps, oldPal, 11);
 }
 
 void allowtimetocorrecterrorswhenquitting(void)

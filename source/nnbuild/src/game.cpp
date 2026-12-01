@@ -3662,7 +3662,7 @@ void G_DrawRooms(int snum,int smoothratio)
                             (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
                             (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
                             ud.camerapos.x, ud.camerapos.y, ud.camerapos.z, ud.cameraq16ang, ud.cameraq16horiz,
-                            movefifoplc, predictfifoplc);
+                            movefifoplc, g_dukePredict.cursor);
         if (snum == myconnectindex && viewtrace_file())
         {
             int op;
@@ -6702,7 +6702,7 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
                     // it at respawn - otherwise the player's dead z (bumped +20<<8
                     // for Duke's corpse) leaves the enemy body sunken.
                     int32_t const newFootOfs = P_SkinFootOffset(t->picnum, t->yrepeat, t->cstat, 1);
-                    if (aplayerStart == 113)
+                    if (P_SkinActionIsDead(aplayerStart))
                         t->z = actor[i].floorz - newFootOfs;
                     else
                         t->z += origFootOfs - newFootOfs;
@@ -11092,18 +11092,20 @@ static int G_MoveLoop()
     if (numplayers > 1)
         Net_DoPrediction(PREDICTSTATE_PROCESS);
     else
-        bufferjitter = 0;
+        g_lag.jitter = 0;
 
     // While a late-join transfer is pending, consume exactly the ticks that
     // were broadcast (movefifosendplc) so all machines pause on one state.
     while (g_lateJoinFreeze ? (movefifoplc < movefifosendplc)
-                            : ((g_player[myconnectindex].movefifoend-movefifoplc) > bufferjitter))
+                            : NNB_LockstepDue(&g_lag, g_player[myconnectindex].movefifoend, movefifoplc))
     {
-        if (numplayers > 1)
+        if (numplayers > 1 && !g_gameQuit)
         {
+            uint32_t present = 0;
             TRAVERSE_CONNECT(i)
-                if ((g_player[i].movefifoend <= movefifoplc) && !g_gameQuit)
-                    return 0; // Player hasn't caught up yet, don't process the next tic.
+                present |= 1u << i;
+            if (!NNB_LockstepReady(present, movefifoplc, [](int p) { return g_player[p].movefifoend; }))
+                return 0; // A player's input for the tick is not here yet.
         }
 
         int32_t doMoveReturn = G_DoMoveThings();

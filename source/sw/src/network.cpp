@@ -35,8 +35,8 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "names2.h"
 #include "network.h"
 #include "netshared.h"   // NNBuild: shared masterserver-client + file-transfer glue
-#include "nnbsyncstream.h"   // the desync check shared with Redneck Rampage
 #include "nnbscore.h"    // NNBuild: scoreboard ping
+#include "nnblatejoin.h" // NNBuild: taking players into a running match, the waits (every game)
 #include "pal.h"
 #include "demo.h"
 #include "latejoin.h"
@@ -107,11 +107,8 @@ uint8_t CommPlayers = 0;
 unsigned int movefifoplc, movefifosendplc; //, movefifoend[MAX_SW_PLAYERS];
 unsigned int MoveThingsCount;
 
-//int myminlag[MAX_SW_PLAYERS];
-int mymaxlag, otherminlag;
-unsigned int bufferjitter = 1;
-extern char sync_first[MAXSYNCBYTES][60];
-extern int sync_found;
+// The buffer and clock of the lockstep loop every game shares (glue/nnblockstep.h).
+nnb_lag_t g_lag = { 1 };
 
 //
 // Tic Duplication - so you can move multiple times per packet
@@ -130,10 +127,8 @@ typedef struct
 int MovesPerPacket = 1;
 SW_AVERAGE_PACKET AveragePacket;
 
-// GAME.C sync state variables
-uint8_t syncstat[MAXSYNCBYTES];
-//int syncvalhead[MAX_SW_PLAYERS];
-int syncvaltail, syncvaltottail;
+void SyncReset(void);
+int SyncPack(uint8_t *out);
 void GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnectindex);
 void AddSyncInfoToPacket(int *j);
 
@@ -651,11 +646,38 @@ Connect(void)
 
 SWBOOL (*wfe_ExitCallback)(void);
 
+// The wait every game shares (glue/nnblatejoin.h), on Shadow Warrior's players.
+struct SwBarrier
+{
+    int32_t &ready(int p) { return Player[p].playerreadyflag; }
+
+    uint32_t players()
+    {
+        uint32_t mask = 0;
+        for (int i = connecthead; i >= 0; i = connectpoint2[i])
+            mask |= 1u << i;
+        return mask;
+    }
+
+    void send(int p, int32_t)
+    {
+        uint8_t pkt[1] = { PACKET_TYPE_PLAYER_READY };
+        if (p >= 0)
+            netsendpacket(p, pkt, 1);
+        else
+            netbroadcastpacket(pkt, 1);
+    }
+
+    // A match that takes players as it runs must not stand still for one who
+    // has gone: the host stops waiting for it here and takes it out of the
+    // match at the next game tick (latejoin.cpp, which also notices a host
+    // that has gone).
+    bool giveUp(int p, uint32_t ms) { return SW_NetBarrierGiveUp(p, timerGetTicks() - ms) != 0; }
+};
+
 void
 waitforeverybody(void)
 {
-    int i, size = 1;
-
     if (!CommEnabled)
         return;
 
@@ -665,42 +687,15 @@ waitforeverybody(void)
         return;
 
     LOG_F(INFO, "waitforeverybody() #%d", Player[myconnectindex].playerreadyflag + 1);
-    uint32_t const waitStart = timerGetTicks();
 
-    //tenDbLprintf(gTenLog, 3, "in w4e");
-    //tenDbFlushLog(gTenLog);
-    tempbuf[0] = PACKET_TYPE_PLAYER_READY;
-#ifdef DEBUG
-    tempbuf[1] = Player[myconnectindex].playerreadyflag + 1;
-    size++;
-#endif
-    // if we're a peer or slave, not a master
-    if (!NetBroadcastMode && myconnectindex != connecthead)
-        netsendpacket(connecthead, tempbuf, size);
-    else if (NetBroadcastMode)
-        netbroadcastpacket(tempbuf, size);
-
-#if 0
-    for (i = connecthead; i >= 0; i = connectpoint2[i])
-    {
-        if (i != myconnectindex)
-        {
-            DSPRINTF(ds,"Ready packet sent to %d", i);
-            DebugWriteString(ds);
-        }
-    }
-#endif
-
-    //KEY_PRESSED(KEYSC_ESC) = FALSE;
-    Player[myconnectindex].playerreadyflag++;
+    SwBarrier game;
+    nnb_barrier_t barrier;
+    NNB_BarrierEnter(&barrier, game, myconnectindex, connecthead, NetBroadcastMode != 0, timerGetTicks());
 
     while (TRUE)
     {
         if (PlayerQuitMenuLevel >= 0)
         {
-            //DSPRINTF(ds,"%d, Player Quit Menu Level %d", myconnectindex, PlayerQuitMenuLevel);
-            //DebugWriteString(ds);
-
             MenuCommPlayerQuit(PlayerQuitMenuLevel);
             PlayerQuitMenuLevel = -1;
         }
@@ -718,54 +713,14 @@ waitforeverybody(void)
 
         if (quitevent || (wfe_ExitCallback && wfe_ExitCallback()))
         {
-            // allow exit
-            //if (KEY_PRESSED(KEYSC_ESC))
-            {
-//                short pnum;
-                //TRAVERSE_CONNECT(pnum)
-                {
-                    //if (pnum != myconnectindex)
-                    {
-                        tempbuf[0] = PACKET_TYPE_MENU_LEVEL_QUIT;
-                        //netsendpacket(pnum, tempbuf, 1);
-                        netbroadcastpacket(tempbuf, 1);
-                    }
-                }
-
-                TerminateGame();
-                exit(0);
-            }
+            uint8_t pkt[1] = { PACKET_TYPE_MENU_LEVEL_QUIT };
+            netbroadcastpacket(pkt, 1);
+            TerminateGame();
+            exit(0);
         }
 
-#if 0
-        for (i = connecthead; i >= 0; i = connectpoint2[i])
-        {
-            DSPRINTF(ds,"myindex %d, myready %d, Player %d, Ready %d", myconnectindex, Player[myconnectindex].playerreadyflag, i, Player[i].playerreadyflag);
-            DebugWriteString(ds);
-        }
-#endif
-
-        for (i = connecthead; i >= 0; i = connectpoint2[i])
-        {
-            // A match that takes players as it runs must not stand still for
-            // one who has gone: the host stops waiting for it here, and takes
-            // it out of the match at the next game tick.
-            if (i != myconnectindex && Player[i].playerreadyflag < Player[myconnectindex].playerreadyflag
-                && SW_NetBarrierGiveUp(i, waitStart))
-                Player[i].playerreadyflag = Player[myconnectindex].playerreadyflag;
-
-            if (Player[i].playerreadyflag < Player[myconnectindex].playerreadyflag)
-                break;
-            if ((!NetBroadcastMode) && (myconnectindex != connecthead)) { i = -1; break; } //slaves in M/S mode only wait for master
-        }
-
-        if (i < 0)
-        {
-            // master sends ready packet once it hears from all slaves
-            if (!NetBroadcastMode && myconnectindex == connecthead)
-                netbroadcastpacket(tempbuf, size);
+        if (NNB_BarrierPoll(&barrier, game, timerGetTicks()) == NNB_BARRIER_DONE)
             return;
-        }
 
         // (A player whose host has gone: see SW_NetBarrierGiveUp.)
         if (QuitFlag && SW_NetLateJoinEnabled() && myconnectindex != connecthead)
@@ -962,26 +917,16 @@ InitNetVars(void)
     {
         pp = Player + pnum;
         pp->movefifoend = 0;
-        Player[pnum].syncvalhead = 0;
         memset(pp->inputfifo,0,sizeof(pp->inputfifo));
     }
     movefifoplc = 0;
     movefifosendplc = 0;
-    syncvaltail = 0;
-    syncvaltottail = 0;
-    predictmovefifoplc = 0;
+    PredictReset();
 
-    memset(&syncstat, 0, sizeof(syncstat));
     syncstate = 0;
-    memset(sync_first, 0, sizeof(sync_first));
-    sync_found = FALSE;
+    SyncReset();
 
-    TRAVERSE_CONNECT(pnum)
-    {
-        Player[pnum].myminlag = 0;
-    }
-
-    otherminlag = mymaxlag = 0;
+    NNB_LagReset(&g_lag);
 
     memset(&AveragePacket, 0, sizeof(AveragePacket));
     Net_StreamReset();
@@ -1061,17 +1006,15 @@ void Net_MasterSendInputs(void)
         j = 1;
 
         // Fix timers and buffer/jitter value
-        if ((movefifosendplc & (TIMERUPDATESIZ - 1)) == 0)
+        if (NNB_LagUpdateDue(movefifosendplc, TIMERUPDATESIZ))
         {
             TRAVERSE_STREAM(i)
             {
                 if (i == connecthead) continue;
-                /* if (!playerquitflag[i]) */
-                packbuf[j++] = min(max(Player[i].myminlag, -128), 127);
+                packbuf[j++] = NNB_LagReport(&g_lag, i);
             }
 
-            for (i = connecthead; i >= 0; i = connectpoint2[i])
-                Player[i].myminlag = 0x7fffffff;
+            NNB_LagClearMins(&g_lag);
         }
 
         TRAVERSE_STREAM(i)
@@ -1146,10 +1089,11 @@ InitTimingVars(void)
 }
 
 
+
 void
 AddSyncInfoToPacket(int *j)
 {
-    NNB_SyncAddToPacket(Player, myconnectindex, NumSyncBytes, &syncvaltail, packbuf, j);   // glue/nnbsyncstream.h
+    *j += SyncPack(packbuf + *j);   // glue/nnbsynccheck.h
 }
 
 // Renamed: the canonical faketimerhandler is a dispatcher in gameselect.cpp.
@@ -1260,22 +1204,11 @@ UpdateInputs(void)
     TRAVERSE_CONNECT(i)
     {
         if (i != myconnectindex)
-        {
-            int k = (Player[myconnectindex].movefifoend - 1) - Player[i].movefifoend;
-            Player[i].myminlag = min(Player[i].myminlag, k);
-            mymaxlag = max(mymaxlag, k);
-        }
+            NNB_LagNote(&g_lag, i, (int)(Player[myconnectindex].movefifoend - 1) - (int)Player[i].movefifoend);
     }
 
-    if (((Player[myconnectindex].movefifoend - 1) & (TIMERUPDATESIZ - 1)) == 0)
-    {
-        i = mymaxlag - bufferjitter;
-        mymaxlag = 0;
-        if (i > 0)
-            bufferjitter += ((2 + i) >> 2);
-        else if (i < 0)
-            bufferjitter -= ((2 - i) >> 2);
-    }
+    if (NNB_LagUpdateDue(Player[myconnectindex].movefifoend - 1, TIMERUPDATESIZ))
+        NNB_LagUpdate(&g_lag);
 
     // If this isn't the master, and the player decided to quit, leave
     // the game after sending the message. Otherwise, before processing
@@ -1296,36 +1229,14 @@ UpdateInputs(void)
             if (myconnectindex == connecthead)
             {
                 for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
-                    packbuf[j++] = min(max(Player[i].myminlag, -128), 127);
+                    packbuf[j++] = NNB_LagReport(&g_lag, i);
             }
             else
             {
-                i = Player[connecthead].myminlag - otherminlag;
-                if (labs(i) > 2)
-                {
-                    ////DSPRINTF(ds,"lag correction: %d,%d,%d",i,Player[connecthead].myminlag,otherminlag);
-                    //MONO_PRINT(ds);
-
-                    if (labs(i) > 8)
-                    {
-                        if (i < 0)
-                            i++;
-                        i >>= 1;
-                    }
-                    else
-                    {
-                        if (i < 0)
-                            i = -1;
-                        if (i > 0)
-                            i = 1;
-                    }
-                    totalclock -= synctics * i;
-                    otherminlag += i;
-                }
+                totalclock -= synctics * NNB_LagClockShift(&g_lag, connecthead);
             }
 
-            for (i = connecthead; i >= 0; i = connectpoint2[i])
-                Player[i].myminlag = 0x7fffffff;
+            NNB_LagClearMins(&g_lag);
         }
 
         pp = Player + myconnectindex;
@@ -1353,30 +1264,8 @@ UpdateInputs(void)
     {
         if (((Player[myconnectindex].movefifoend - 1) & (TIMERUPDATESIZ - 1)) == 0)
         {
-            i = Player[connecthead].myminlag - otherminlag;
-            if (labs(i) > 2)
-            {
-                if (labs(i) > 8)
-                {
-                    if (i < 0)
-                        i++;
-                    i >>= 1;
-                }
-                else
-                {
-                    if (i < 0)
-                        i = -1;
-                    if (i > 0)
-                        i = 1;
-                }
-                totalclock -= synctics * i;
-                otherminlag += i;
-            }
-
-            for (i = connecthead; i >= 0; i = connectpoint2[i])
-            {
-                Player[i].myminlag = 0x7fffffff;
-            }
+            totalclock -= synctics * NNB_LagClockShift(&g_lag, connecthead);
+            NNB_LagClearMins(&g_lag);
         }
         packbuf[0] = PACKET_TYPE_SLAVE_TO_MASTER;
         j = 1;
@@ -1922,7 +1811,7 @@ getpackets(void)
                     for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
                     {
                         if (i == myconnectindex)
-                            otherminlag = (int)((signed char) packbuf[j]);
+                            g_lag.hostminlag = (int)((signed char) packbuf[j]);
                         j++;
                     }
                 }
@@ -1978,7 +1867,7 @@ getpackets(void)
                     if (i == connecthead) continue;
                     // if (playerquitflag[i]) continue;
                     if (i == myconnectindex)
-                        otherminlag = (int)((signed char) packbuf[j]);
+                        g_lag.hostminlag = (int)((signed char) packbuf[j]);
                     j++;
                 }
             }
@@ -2019,25 +1908,7 @@ getpackets(void)
 #endif
             }
 
-            // (This was "j != packbufleng": a packet read wrongly never ended it.)
-            while (j + NumSyncBytes <= packbufleng)
-            {
-                for (i = connecthead; i >= 0; i = connectpoint2[i])
-                {
-                    if (i != myconnectindex)
-                    {
-                        for (sb = 0; sb < NumSyncBytes; sb++)
-                        {
-                            Player[i].syncval[Player[i].syncvalhead & (SYNCFIFOSIZ - 1)][sb] = packbuf[j + sb];
-                        }
-
-                        Player[i].syncvalhead++;
-                    }
-                }
-
-                j += NumSyncBytes;
-            }
-
+            // The rest is the host's check values (glue/nnbsynccheck.h).
 #if SYNC_TEST
             GetSyncInfoFromPacket(packbuf, packbufleng, &j, otherconnectindex);
 #endif

@@ -8,38 +8,46 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Ion Fury in multiplayer, a fix for Windows players who could not join a
-game, and cleaner sound in the browser.
+Ion Fury player skins and spawn points, smoother network games in every
+game, and one shared network code under all of them.
 
 **New**
 
-- **Ion Fury: multiplayer.** Ion Fury now has a MULTIPLAYER entry in its
-  main menu, like Duke Nukem 3D, and plays network games with the same
-  network code: the server list, joining and rejoining running matches,
-  players in a web browser, server scripts and chat. Its scripts were
-  written for one player; NNBuild keeps every machine in step with them.
-  See [Ion Fury](https://nnb.nukemnet.com/games/ion-fury.html#multiplayer).
+- **Ion Fury: player skins.** In multiplayer you can play as a Cultist, a
+  Shotgunner, a Greater Cultist or a Deacon (Player Setup, Skin), or as
+  Lo Wang if the Shadow Warrior data is installed.
+- **Spawn points on single-player levels.** Outside co-op, players no longer
+  all start on the same spot on a level made for one player (every Ion Fury
+  level, some Duke levels): the places where the level's enemies stand become
+  starts too, and a player who respawns is not put on top of another. In
+  co-op everyone still starts together.
 
 **Fixed**
 
-- **Windows: joining a game by its address did not work** in 1.0.7 (for
-  example `-net /n0 <address>`): the player waited as if it were the host.
-- **Web: crackling or warped sound,** worst in browsers that slow the page
-  down, such as Opera GX with its CPU limiter. The browser version now mixes
-  sound in larger blocks, at the browser's own sample rate.
-- **Web: Shadow Warrior, Blood and Redneck Rampage** send `!commands` to the
-  server, as Duke Nukem 3D does.
-- **Player skins:** the Trooper and Pig Cop skins no longer vanish during a
-  quick kick, and the Pig Cop lies flat when crouching.
-- **Late joiners after a level change** got projectiles with wrong settings
-  (all games on the Duke Nukem 3D code).
-- **Software renderer:** a crash when a menu drew pictures partly off the
-  screen (seen in Ion Fury).
+- **Fewer stutters in network games** in Shadow Warrior, Blood and Redneck
+  Rampage, from the same fixes Duke got: other players no longer jump back a
+  step when the connection is uneven.
+- **Shadow Warrior: players now check that they are in sync with the host**
+  in matches of three or more; before, only the host checked.
+- **Your player skin is remembered** between starts (it was reset every time).
+- **A server that runs for days** no longer stops at its 128th level start
+  (Duke Nukem 3D and Ion Fury).
+- **Players who load slowly** (Ion Fury's first start on Windows) get 45
+  seconds to load a level instead of 10 before the host drops them, and a
+  host that stalls no longer counts that time against its players.
+- **A dedicated Duke server** uses far less processor time.
+- **Ion Fury:** menu sliders, small text, titles and lists are placed
+  correctly, and its scoreboard and frag counter fit its font.
 
 **Changed**
 
-- **1.0.8 cannot play with 1.0.7.** Every player and the host need 1.0.8.
-  A player of another version is told that the host runs another version.
+- **One network code for every game.** The desync check, the prediction of
+  your own player, the timing of the lockstep loop, taking a player into a
+  running match and the waits around it are now one implementation shared by
+  Duke Nukem 3D, Ion Fury, Shadow Warrior, Blood, Redneck Rampage and
+  Exhumed.
+- **1.0.9 cannot play with 1.0.8.** Every player and the host need 1.0.9.
+  Shadow Warrior saved games from older versions do not load.
 
 ## Downloads
 

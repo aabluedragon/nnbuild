@@ -37,6 +37,13 @@ int RandomGetSeed()
     return randseed;
 }
 
+// NNBuild, for the tests (NNB_DESYNC_AT): this machine's random numbers part
+// from everybody else's.
+void RandomTestSpoil()
+{
+    randseed ^= 0x55555;
+}
+
 int RandomBit()
 {
     randseed = (randseed >> 1) | ((((randseed >> 1) ^ (randseed >> 28)) & 1) << 28);

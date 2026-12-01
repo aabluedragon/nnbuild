@@ -36,7 +36,11 @@ enum
 extern int32_t oldnet_predictcontext;  // Must set to player number on code branches that are able to predict sounds and other effects.
 
 NET_PREDICT_EXTERN int32_t oldnet_predicting;  // Check if oldnet_predicting is non-zero and return in code branches you want to avoid going into during prediction.
-NET_PREDICT_EXTERN int predictfifoplc; // Current tick we're predicting
+// The count of predicted ticks, the record of where each put the player and
+// the check are the ones every game shares (glue/nnbpredict.h); its cursor is
+// the tick being predicted.
+#include "nnbpredict.h"
+NET_PREDICT_EXTERN nnb_predict_t g_dukePredict;
 
 // Set while predicted code may add sprites. Predicting swaps in a copy of the
 // sprites that is thrown away afterwards, so a sprite added then harms

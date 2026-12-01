@@ -187,12 +187,16 @@ enum netmode_t
 #error "MOVEFIFOSIZ is greater than or equal to SYNCFIFOSIZ!"
 #endif
 
-extern char syncstat[MAXSYNCBYTES];
+#include "nnbsynccheck.h"
+#include "nnbpredict.h"
+#include "nnblockstep.h"
+extern nnb_synccheck_t g_rrSync;
+extern nnb_predict_t g_rrPredict;
+extern nnb_lag_t g_lag;
 extern char g_szfirstSyncMsg[MAXSYNCBYTES][60];
 
 extern int g_numSyncBytes;
 extern int g_foundSyncError;
-extern int syncvaltail, syncvaltottail;
 
 #pragma pack(push,1)
 typedef struct

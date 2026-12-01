@@ -10,17 +10,14 @@ typedef struct
     char (*func)(void);
 } SyncType_t;
 
-extern char g_szfirstSyncMsg[MAX_SYNC_TYPES][60];
-extern int32_t g_syncCheckStartTick;
-
-extern int8_t syncData[MOVEFIFOSIZ][MAX_SYNC_TYPES];
-extern bool syncError[MAX_SYNC_TYPES];
-extern bool g_foundSyncError;
+#include "nnbsynccheck.h"
+extern nnb_synccheck_t g_syncCheck;
+void Net_SyncReset(int32_t start);
 
 void initsynccrc(void);
 void Net_GetSyncStat(void);
 void Net_DisplaySyncMsg(void);
 void Net_AddSyncInfoToPacket(int *j);
-void Net_GetSyncInfoFromPacket(char *packbuf, int *j, int otherconnectindex);
+void Net_GetSyncInfoFromPacket(char *packbuf, int packbufleng, int *j, int otherconnectindex);
 
 #endif

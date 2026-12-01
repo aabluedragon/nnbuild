@@ -156,12 +156,15 @@ typedef struct {
     PlayerDisplay_t display;
     input_t* inputBits;
 
-    int32_t movefifoend, myminlag, lastSyncTick;
+    int32_t movefifoend;
     int32_t pcolor, pteam, pskin, frags[MAXPLAYERS], wchoice[MAX_WEAPONS];
     int32_t fraggedby_time, fraggedby_id, fragged_time, fragged_id;
     uint32_t ping;
 
-    char gotvote, playerreadyflag, connected, isBot;
+    // playerreadyflag: how many times the player reached the ready barrier. An
+    // int: a server that runs for days passes 127 level starts.
+    int32_t playerreadyflag;
+    char gotvote, connected, isBot;
     char user_name[32];
 } playerdata_t;
 extern playerdata_t g_player[MAXPLAYERS];
@@ -247,6 +250,9 @@ void P_ProcessInput(int snum);
 extern const char *g_playerSkinNames[MAXPLAYERSKINS];
 int32_t P_SkinBaseTile(int32_t skin);
 int32_t P_ValidateSkin(int32_t skin);
+const char *P_SkinName(int32_t skin);
+int32_t P_SkinWalkAction(void);
+int32_t P_SkinActionIsDead(int32_t aplayerStartFrame);
 int32_t P_SkinIndexFromName(char const *name);
 int32_t P_SkinHasEnemySpriteArt(int32_t skin);
 int32_t P_SkinHasRenderableArt(int32_t skin);

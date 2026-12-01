@@ -629,6 +629,31 @@ void P_RandomSpawnPoint(int snum)
     // We don't have a spawn for this player in co-op, so use the default!
     if (i >= g_numPlayerSprites)
         i = 0;
+
+    // NNBuild: not on top of another player. From the start drawn, the first
+    // one with no living player within 1024 units (the same choice on every
+    // machine: the players' places are part of the match). Cooperative and
+    // fixed-start matches keep their start.
+    if (ud.multimode > 1 && !(Gametypes[ud.coop].flags & (GAMETYPE_FIXEDRESPAWN | GAMETYPE_COOP)) && g_numPlayerSprites > 1)
+    {
+        for (int tries = 0; tries < g_numPlayerSprites; tries++)
+        {
+            int const k = (i + tries) % g_numPlayerSprites;
+            bool taken = false;
+            for (int32_t ALL_PLAYERS(playerNum))
+            {
+                auto const otherp = g_player[playerNum].ps;
+                if (playerNum != snum && otherp && (unsigned)otherp->i < MAXSPRITES && sprite[otherp->i].extra > 0
+                    && FindDistance2D(otherp->pos.x - g_playerSpawnPoints[k].pos.x, otherp->pos.y - g_playerSpawnPoints[k].pos.y) < 1024)
+                    taken = true;
+            }
+            if (!taken)
+            {
+                i = k;
+                break;
+            }
+        }
+    }
  
     sprite[p->i].xyz = actor[p->i].bpos = p->opos = p->pos = g_playerSpawnPoints[i].pos;
     p->bobposx = p->pos.x;
@@ -1709,6 +1734,45 @@ static void prepare_spawns(void)
 
         A_DeleteSprite(i); // Purge the APLAYER sprite, we don't need it anymore.
         i = nexti;
+    }
+
+    // NNBuild: a match that is not cooperative on a level made for one player
+    // (every Ion Fury level, some Duke ones) has a single start, or a few, and
+    // the players all started on the same spot and were born into each other.
+    // There, the places the level's enemies stand become starts as well: an
+    // enemy stands where a player can, and the list is the same on every
+    // machine (it is taken from the level as it was loaded, in sprite order).
+    // Only places at least 2048 units from every other start are taken. In a
+    // cooperative match everyone may start together, as before. Done at every
+    // level start, players or not (a host that starts alone is joined later,
+    // and the starts go to the newcomers with the state of the match); one
+    // player alone always starts at the level's own first start.
+    int const levelStarts = g_numPlayerSprites;
+    if (!(Gametypes[ud.coop].flags & GAMETYPE_COOP) && g_numPlayerSprites > 0
+        && g_numPlayerSprites < MAXPLAYERS)
+    {
+        for (int j = 0; j < MAXSPRITES && g_numPlayerSprites < MAXPLAYERS; j++)
+        {
+            spritetype const *const e = &sprite[j];
+            if (e->statnum == MAXSTATUS || (unsigned)e->sectnum >= (unsigned)numsectors || !A_CheckEnemySprite(e))
+                continue;
+            int32_t const floorz = getflorzofslope(e->sectnum, e->x, e->y);
+            if (floorz - getceilzofslope(e->sectnum, e->x, e->y) < (48 << 8))
+                continue;   // too low for a player
+            bool farEnough = true;
+            for (int k = 0; k < g_numPlayerSprites && farEnough; k++)
+                farEnough = FindDistance2D(g_playerSpawnPoints[k].pos.x - e->x, g_playerSpawnPoints[k].pos.y - e->y) >= 2048;
+            if (!farEnough)
+                continue;
+            auto spawnPoint = &g_playerSpawnPoints[g_numPlayerSprites++];
+            spawnPoint->pos = { e->x, e->y, floorz };
+            spawnPoint->ang = e->ang;
+            spawnPoint->sectnum = e->sectnum;
+            spawnPoint->pal = 0;
+        }
+        if (g_numPlayerSprites > levelStarts)
+            LOG_F(INFO, "Spawn points: %d of the level's own and %d where its enemies stand", levelStarts,
+                  g_numPlayerSprites - levelStarts);
     }
 }
 

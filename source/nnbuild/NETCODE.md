@@ -792,7 +792,10 @@ test WebRTC in a browser without it.
 | `source/blood/src/network.cpp` | Blood's netcode on enet, with joining a running match (see §11) |
 | `source/glue/netshared.h`, `source/glue/netargs.h` | masterserver client, file transfer and the shared `--flag` set, used by every game |
 | `source/glue/nnbsimclock.h` | the even clock what the game moves is drawn by in a network game (`NNB_SimClockTick`/`NNB_SimClockRatio`), for a game whose ticks run at uneven times (Shadow Warrior; see §9.6 for why Duke does not) |
-| `source/glue/nnbsyncstream.h` | the desync check's ring, sending and comparing, for Shadow Warrior and Redneck Rampage |
+| `source/glue/nnbsynccheck.h` | the desync check of every game: values tagged with their tick, sent with the input, compared when both ends have them; `NNB_DESYNC_AT` for the tests |
+| `source/glue/nnbpredict.h` | predicting the local player: the count of predicted ticks, where each put the player, the check and the running again, easing the view over a correction (Duke/Ion Fury, Shadow Warrior, Blood, Redneck Rampage) |
+| `source/glue/nnblockstep.h` | the lockstep loop's timing: when a tick may run, the jitter buffer, the player's clock kept in step with the host's (Duke/Ion Fury, Shadow Warrior, Blood, Redneck Rampage) |
+| `source/glue/nnblatejoin.h` | taking a player into a running match: the host's and the newcomer's steps (`NNB_JoinHostService`, `NNB_JoiningService`), the state sent in pieces (`NNB_ChunkSend`, `nnb_chunkin_t`), the ready barrier (`nnb_barrier_t`), who has gone quiet (`nnb_silence_t`) |
 | `source/glue/nnbsynccrc.h` | the desync check's CRC-16 table and update (Duke/Ion Fury, Redneck Rampage, Shadow Warrior) |
 | `source/glue/nnbscore.h` | scoreboard pings (`NNB_PingOf`, `NNB_PingHostHeadless`), every game but Duke |
 | `source/glue/nnbxfer.h` | the file transfer every game uses (Duke asked-first in `netcontent.cpp`, the others pushed through `netshared.h`) |
@@ -821,20 +824,61 @@ with it. `tests/netfile/run.sh` checks a `--netfile` arriving intact for a
 late joiner in Shadow Warrior, Blood, Redneck Rampage and Exhumed;
 `DUKE_LEVEL="-map ..." tests/duke/rejoin.sh` does it for Duke's user maps.
 
-The desync check of Shadow Warrior and Redneck Rampage (the same 3D Realms
-design: a ring of check bytes per player, sent with the input) is one
-implementation, `glue/nnbsyncstream.h`; each game keeps only its check
-functions over its own state. The host compares every player with itself and
-a player compares itself with the host (Shadow Warrior's players used to wait
-for bytes they never got in a match of three or more, and so never compared).
-`tests/sw/latejoin.sh fault` and `tests/rr/latejoin.sh desync` make a player go
-out of sync on purpose and pass only when it is reported. The CRC the checks
-are made with is shared too (`nnbsynccrc.h`).
+The desync check is one implementation for every game,
+`glue/nnbsynccheck.h`. Each machine records a few check values per tick (the
+game's own functions over its own state: what is worth checking differs), tags
+them with the tick, sends the ones not sent yet with its next packet
+(`[n][tick 4][values]...`) and compares what comes in with its own values of
+the same tick, at once or as soon as it gets there. Who compares with whom
+follows who hears from whom: with a host in between, the host compares every
+player and a player compares itself with the host. Duke/Ion Fury, Redneck
+Rampage and Shadow Warrior send one byte a check every tick, Blood four
+32-bit sums every 8 frames, Exhumed one 32-bit CRC every 8 ticks in a packet of
+its own. `NNB_DESYNC_AT=<n>` makes a machine spoil its random numbers at its
+n-th tick; `tests/desync/run.sh` checks for every game that a loss of sync is
+reported (a Duke player that loses sync leaves at once to join again; the host
+sees it leave for that) and that a clean match reports none.
 
-What stays with each game, and why: the check functions themselves read each
-game's own state; Duke tags each check with its tick, which late joining
-relies on, and Blood and Exhumed compare one checksum of their own (different
-designs, not copies); and the prediction is each game's own movement code.
+Predicting the local player (`glue/nnbpredict.h`) keeps, for every game that
+predicts (Duke/Ion Fury, Shadow Warrior, Blood, Redneck Rampage), the count of
+predicted ticks, where each tick put the player, the check against the game
+when the game runs that tick, and the running again from the game's player;
+`NNB_PredictEase` slides the view over a correction (Shadow Warrior). What a
+tick of prediction does stays each game's movement code. Duke, and Blood
+outside vanilla mode, start the copy again every tick (their copy holds more
+than the player); the others only when it had the player wrong.
+
+The lockstep loop's timing (`glue/nnblockstep.h`) was the same 3D Realms code
+in Duke, Shadow Warrior, Blood and Redneck Rampage, each copy with its own
+faults: a tick runs when every player's input for it is here
+(`NNB_LockstepReady`), the game runs up to `jitter` ticks behind this machine's
+own input (`NNB_LockstepDue`), `jitter` follows the worst lag seen
+(`NNB_LagNote`, `NNB_LagUpdate`: aim at lag + 1, grow by one or two, always come
+down), and a player moves its clock to stay in step with the host
+(`NNB_LagReport`, `NNB_LagClockShift`). The fixes found in Duke (§9) now hold
+for all four.
+
+Taking a player into a running match (`glue/nnblatejoin.h`): the host's steps
+(pick a newcomer, offer it a place until it answers, prepare it, stop the match
+at a tick everyone agrees on, send the state, take it in) and their times are
+`NNB_JoinHostService`; the newcomer's are `NNB_JoiningService`; each game passes
+its own actions (how its state is written down, how a player is put in, its
+packets). The state goes in pieces through the reliable window
+(`NNB_ChunkSend`, `nnb_chunkin_t`); the wait for every machine at a level start
+or after a join is `nnb_barrier_t` (a count per player, master/slave or every
+player with every other; a game whose message carries the count says it again);
+a player that has gone quiet is noticed with `nnb_silence_t`.
+
+All five games take a newcomer through those two sequencers. What stays each
+game's own, and why: Blood and Redneck Rampage send the state as one reliable
+ENet packet (ENet splits it, controls its flow and keeps it in order with what
+follows; the window that `NNB_ChunkSend` protects is mmulti's), and they run
+the whole join inside one call between two frames, so they call the host
+sequencer until it stops moving; a player that stops answering is ENet's
+peer timeout there, not `nnb_silence_t`. How each game stops the match (Duke,
+Blood and Redneck Rampage run to the last tick sent, Shadow Warrior asks every
+player to stop and answer, Exhumed names a tick a little ahead) is the game's
+`freeze`/`frozen`.
 
 ---
 

@@ -226,22 +226,16 @@ void LoadSave::LoadGame(char *pzFile)
     yax_update(numyaxbunches > 0 ? 2 : 1);
 #endif
     calc_sector_reachability();
-    memset(myMinLag, 0, sizeof(myMinLag));
-    otherMinLag = 0;
-    myMaxLag = 0;
+    NNB_LagReset(&gNetLag);
     gNetFifoClock = 0;
     gNetFifoTail = 0;
     memset(gNetFifoHead, 0, sizeof(gNetFifoHead));
-    gPredictTail = 0;
+    viewResetPrediction();
     gNetFifoMasterTail = 0;
     memset(gFifoInput, 0, sizeof(gFifoInput));
     memset(gChecksum, 0, sizeof(gChecksum));
-    memset(gCheckFifo, 0, sizeof(gCheckFifo));
-    memset(gCheckHead, 0, sizeof(gCheckHead));
-    gSendCheckTail = 0;
-    gCheckTail = 0;
-    gBufferJitter = 0;
-    bOutOfSync = 0;
+    netSyncReset();
+    gNetLag.jitter = 0;
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) // NNBuild: the players in the game, whatever their numbers (they are not 0..n-1 after someone left)
         playerSetRace(&gPlayer[i], gPlayer[i].lifeMode);
     if (VanillaMode())

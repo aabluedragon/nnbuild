@@ -766,7 +766,7 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                         if (skin >= 0)
                         {
                             ud.skin = skin;
-                            LOG_F(INFO, "Player skin/profile: %s (%d)", g_playerSkinNames[skin], skin);
+                            LOG_F(INFO, "Player skin/profile: %s (%d)", P_SkinName(skin), skin);
                         }
                         else
                         {

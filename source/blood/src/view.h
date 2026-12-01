@@ -128,7 +128,8 @@ static inline double calcFrameDelay(unsigned int const maxFPS) { return maxFPS ?
 void viewGetFontInfo(int id, const char *unk1, int *pXSize, int *pYSize);
 void viewToggle(int viewMode);
 void viewInitializePrediction(void);
-void viewUpdatePrediction(GINPUT *pInput);
+void viewUpdatePrediction(void);
+void viewResetPrediction(void);
 void sub_158B4(PLAYER *pPlayer);
 void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput);
 void fakePlayerProcess(PLAYER *pPlayer, GINPUT *pInput);

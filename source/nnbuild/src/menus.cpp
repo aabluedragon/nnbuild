@@ -547,7 +547,7 @@ static int Menu_PlayerPreviewTile(void)
         int skinStart, skinFrames, skinViewType;
         int const skinBase = P_SkinBaseTile(ud.skin);
 
-        P_GetSkinFrame(ud.skin, 20, 4, &skinStart, &skinFrames, &skinViewType);
+        P_GetSkinFrame(ud.skin, P_SkinWalkAction(), 4, &skinStart, &skinFrames, &skinViewType);
         return Menu_FirstRenderableAnimationTile(skinBase, skinStart, skinFrames, skinViewType,
                                                  previewFrame % max(skinFrames, 1));
     }
@@ -2357,7 +2357,7 @@ void M_DisplayMenus(void)
                         break;
 
                         case 3:
-                            mgametext(d - 50, yy, g_playerSkinNames[(unsigned)ud.skin < MAXPLAYERSKINS ? ud.skin : 0], MENUHIGHLIGHT(io), 2 + 8 + 16);
+                            mgametext(d - 50, yy, P_SkinName(P_ValidateSkin(ud.skin)), MENUHIGHLIGHT(io), 2 + 8 + 16);
                             break;
 
                         case 4:

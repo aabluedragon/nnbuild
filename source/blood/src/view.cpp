@@ -61,6 +61,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "warp.h"
 #include "weapon.h"
 #include "weather.h"
+#include "nnbpredict.h"   // NNBuild: the prediction every game shares
 #ifdef NOONE_EXTENSIONS
 #include "nnexts.h"
 #endif
@@ -121,7 +122,9 @@ bool gPrediction = true;
 
 VIEW predict, predictOld;
 
-VIEW predictFifo[256];
+// The count of predicted ticks, the record of where each put the player and the
+// check are the ones every game shares (glue/nnbpredict.h).
+nnb_predict_t gBloodPredict;
 
 int gInterpolate;
 int nInterpolations;
@@ -338,21 +341,37 @@ void viewInitializePrediction(void)
     }
 }
 
-void viewUpdatePrediction(GINPUT *pInput)
+// One tick of prediction: tick <nTick> of this player's input on the copy (predict).
+static void viewPredictTick(int32_t nTick, nnb_predictat_t *pAt)
 {
+    GINPUT *pInput = &gFifoInput[nTick&255][myconnectindex];
     predictOld = predict;
     short bakCstat = gMe->pSprite->cstat;
     gMe->pSprite->cstat = 0;
     fakePlayerProcess(gMe, pInput);
     fakeActProcessSprites();
     gMe->pSprite->cstat = bakCstat;
-    predictFifo[gPredictTail&255] = predict;
-    gPredictTail++;
+    pAt->x = predict.at50;
+    pAt->y = predict.at54;
+    pAt->z = predict.at58;
+    pAt->ang = predict.at30;
+    pAt->horiz = predict.at24;
     if (numplayers != 1)
     {
         gViewAngle = predict.at30;
         gViewLook = predict.at20;
     }
+}
+
+// Predicts this player's ticks as far as its own input goes.
+void viewUpdatePrediction(void)
+{
+    NNB_PredictAdvance(&gBloodPredict, gNetFifoHead[myconnectindex], viewPredictTick);
+}
+
+void viewResetPrediction(void)
+{
+    NNB_PredictReset(&gBloodPredict, 0);
 }
 
 void sub_158B4(PLAYER *pPlayer)
@@ -960,17 +979,13 @@ void viewCorrectPrediction(void)
         return;
     }
     spritetype *pSprite = gMe->pSprite;
-    VIEW *pView = &predictFifo[(gNetFifoTail-1)&255];
-    const char bCalPrediction = !VanillaMode() || (gMe->q16ang != pView->at30 || pView->at24 != gMe->q16horiz || pView->at50 != pSprite->x || pView->at54 != pSprite->y || pView->at58 != pSprite->z);
-    if (bCalPrediction)
+    nnb_predictat_t actual = { pSprite->x, pSprite->y, pSprite->z, gMe->q16ang, gMe->q16horiz };
+    // Outside vanilla mode the copy always starts again from the game.
+    if (NNB_PredictCheck(&gBloodPredict, gNetFifoTail, &actual, !VanillaMode()))
     {
         viewInitializePrediction();
         predictOld = gPrevView[myconnectindex];
-        gPredictTail = gNetFifoTail;
-        while (gPredictTail < gNetFifoHead[myconnectindex])
-        {
-            viewUpdatePrediction(&gFifoInput[gPredictTail&255][myconnectindex]);
-        }
+        viewUpdatePrediction();
     }
 }
 
@@ -5859,7 +5874,7 @@ void viewPrintFPS(void)
                 printext256(windowxy2.x-(chars<<(3-x)), windowxy1.y+40+FPS_YOFFSET,
                     FPS_COLOR(maxGameUpdate >= SLOW_FRAME_TIME), -1, tempbuf, x);
                 
-                chars = Bsprintf(tempbuf, "bufferjitter: %i", gBufferJitter);
+                chars = Bsprintf(tempbuf, "bufferjitter: %i", gNetLag.jitter);
 
                 printext256(windowxy2.x-(chars<<(3-x))+1, windowxy1.y+50+2+FPS_YOFFSET, 0, -1, tempbuf, x);
                 printext256(windowxy2.x-(chars<<(3-x)), windowxy1.y+50+FPS_YOFFSET,

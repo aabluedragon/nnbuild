@@ -2552,7 +2552,7 @@ drawscreen(PLAYERp pp)
                         (BUTTON(gamefunc_Turn_Right) ? VIEWTRACE_TURNRIGHT : 0) |
                         (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
                         (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
-                        tx, ty, tz, tq16ang, tq16horiz, movefifoplc, predictmovefifoplc);
+                        tx, ty, tz, tq16ang, tq16horiz, movefifoplc, PredictCursor());
     if (pp == Player + myconnectindex && viewtrace_file())
     {
         short pnum;

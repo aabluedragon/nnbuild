@@ -21,6 +21,9 @@
 #   SHOT_WAIT  seconds before the picture (default 40: the software OpenGL of
 #              Xvfb takes a while over its first frames)
 #   SHOT_PAR   runs at once (default 3)
+#   SHOT_ARGS  more options for the game
+#   SHOT_CFG   console settings to start with, written to nnbuild_settings.cfg
+#              (e.g. 'skin "1"': the game reads its settings after its options)
 #   WORK       where runs go (default $TMPDIR/nnb-shots)
 # Needs Xvfb, openbox and ImageMagick's import.
 set -u
@@ -29,6 +32,7 @@ ROOT=$(cd "$HERE/../.." && pwd)
 out="${1:?usage: shots.sh <outdir> <menu number>...}"; shift
 export B="${NNB_BIN:-$ROOT/nnbuild}" GRP="${NNB_GRP:?set NNB_GRP}" GAME="${MENU_GAME:-duke}"
 export SIZE="${SHOT_SIZE:-1024x768}" WAIT="${SHOT_WAIT:-40}" WORK="${WORK:-${TMPDIR:-/tmp}/nnb-shots}"
+export SHOT_ARGS="${SHOT_ARGS:-}" SHOT_CFG="${SHOT_CFG:-}"
 case "$GAME" in duke) export GRPNAME=DUKE3D.GRP;; ionfury) export GRPNAME=fury.grp;; *) echo "MENU_GAME: duke or ionfury"; exit 2;; esac
 mkdir -p "$out" "$WORK"; export out=$(cd "$out" && pwd)
 
@@ -36,12 +40,13 @@ one() {
     id=$1; T="$WORK/$GAME-$id"; rm -rf "$T"; mkdir -p "$T/home"; cd "$T" || return
     ln -sf "$GRP" "$GRPNAME"; [ -f "${GRP%.*}.grpinfo" ] && ln -sf "${GRP%.*}.grpinfo" .
     printf '[Screen Setup]\nScreenBPP = 32\nScreenWidth = %s\nScreenHeight = %s\nScreenMode = 0\n' "${SIZE%x*}" "${SIZE#*x}" > nnbuild.cfg
+    [ -n "$SHOT_CFG" ] && printf '%s\n' "$SHOT_CFG" > nnbuild_settings.cfg
     # a display number of its own for each run
     D=:$((100 + id % 50 + RANDOM % 50))
     Xvfb $D -screen 0 "${SIZE}x24" >/dev/null 2>&1 & XP=$!
     sleep 1; DISPLAY=$D openbox >/dev/null 2>&1 & OP=$!; sleep 1
     NNB_MENU=$id HOME="$T/home" DISPLAY=$D SDL_AUDIODRIVER=dummy timeout $((WAIT + 30)) "$B" --game "$GAME" -usecwd \
-        -nosetup --skip-cinema -gamegrp "$GRPNAME" -name TESTER -masteraddr 127.0.0.1:9 < /dev/null > out.txt 2>&1 & GP=$!
+        -nosetup --skip-cinema -gamegrp "$GRPNAME" -name TESTER -masteraddr 127.0.0.1:9 $SHOT_ARGS < /dev/null > out.txt 2>&1 & GP=$!
     sleep "$WAIT"
     DISPLAY=$D import -window root "$out/$id.png" || echo "no picture of $id"
     kill $GP 2>/dev/null; wait $GP 2>/dev/null; kill $OP $XP 2>/dev/null

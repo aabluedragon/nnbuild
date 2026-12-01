@@ -8246,7 +8246,7 @@ int RR_app_main(int argc, char const * const * argv)
     ud.multimode = 1;
 
     g_movesPerPacket = 1;
-    bufferjitter = 1;
+    NNB_LagReset(&g_lag);
     initsynccrc();
 
     // This needs to happen before G_CheckCommandLine() because G_GameExit()
@@ -8981,18 +8981,19 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
     int i;
 
     if (numplayers > 1)
-        while (predictfifoplc < g_player[myconnectindex].movefifoend) Net_DoPrediction();
+        Net_DoPrediction();
 
     Net_GetPackets();
 
-    if (numplayers < 2) bufferjitter = 0;
-    while (g_player[myconnectindex].movefifoend-movefifoplc > bufferjitter)
+    if (numplayers < 2) g_lag.jitter = 0;
+    // The lockstep loop every game shares (glue/nnblockstep.h).
+    while (NNB_LockstepDue(&g_lag, g_player[myconnectindex].movefifoend, movefifoplc))
     {
+        uint32_t present = 0;
         for(TRAVERSE_CONNECT(i))
-        {
-            if (movefifoplc == g_player[i].movefifoend) break;
-        }
-        if (i >= 0) break;
+            present |= 1u << i;
+        if (!NNB_LockstepReady(present, movefifoplc, [](int p) { return g_player[p].movefifoend; }))
+            break;
         if (G_DoMoveThings()) return 1;
 
         // NNBuild: the level ended at this tick, for every player at the same
@@ -9129,8 +9130,7 @@ int G_DoMoveThings(void)
 
         if (desyncAt == -1)
         {
-            char const *const env = getenv("RR_DESYNC_AT");
-            desyncAt = env ? Batoi(env) : 0;
+            desyncAt = NNB_SyncTestFaultTick("RR_DESYNC_AT");   // glue/nnbsynccheck.h
         }
 
         if (desyncAt > 0 && g_moveThingsCount == (uint32_t)desyncAt)

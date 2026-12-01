@@ -934,7 +934,7 @@ osdcvardata_t cvar[] =
     // Player Colors
     { "team", "team: player's team number", (void*)&ud.team, CVAR_INT | CVAR_MULTI, 0, 3 },
     { "color", "player palette", (void*)&ud.m_color, CVAR_INT | CVAR_MULTI, 0, MAXPALOOKUPS - 1 },
-    { "skin", "player skin: 0=Duke 1=Assault Trooper 2=Assault Captain 3=Octabrain 4=Assault Commander 5=Enforcer 6=Pig Cop 7=Alien Beast 8=Lo Wang 9=Shelly (unavailable skins fall back to Duke)", (void*)&ud.skin, CVAR_INT | CVAR_MULTI, 0, MAXPLAYERSKINS - 1 },
+    { "skin", "player skin: 0=Duke 1=Assault Trooper 2=Assault Captain 3=Octabrain 4=Assault Commander 5=Enforcer 6=Pig Cop 7=Alien Beast 8=Lo Wang 9=Shelly; in Ion Fury 0=Shelly 1=Cultist 2=Shotgunner 3=Greater Cultist 4=Deacon 8=Lo Wang (unavailable skins fall back to the game's own player)", (void*)&ud.skin, CVAR_INT | CVAR_MULTI, 0, MAXPLAYERSKINS - 1 },
     { "sv_maprotation", "map rotation: 0 off, 1 sequential, 2 random", (void*)&g_mapRotationMode, CVAR_INT | CVAR_FUNCPTR, 0, 2 },
 
     // Mouse
@@ -1078,8 +1078,9 @@ static int osdcmd_cvar_set_game(osdcmdptr_t parm)
     }
     else if (!Bstrcasecmp(parm->name, "skin"))
     {
-        if (ud.skin && !P_ValidateSkin(ud.skin))
-            ud.skin = 0;
+        // Not checked here: the setting is read before the game's art is
+        // loaded, when every skin looks missing, and the player's choice was
+        // lost at every start. It is checked where it is used (P_ValidateSkin).
         G_UpdatePlayerFromMenu();
     }
     else if (!Bstrcasecmp(parm->name, "osdscale"))

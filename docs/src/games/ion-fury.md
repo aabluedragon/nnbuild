@@ -81,6 +81,16 @@ In the in-game menu,
 **QUIT** leaves the match and the program, as Duke Nukem 3D's **QUIT GAME**
 does.
 
+**Skins:** in **Player Setup**, **Skin** lets you play as a Cultist, a
+Shotgunner, a Greater Cultist or a Deacon instead of Shelly (or as Lo Wang if
+the Shadow Warrior data is installed). The console setting is `skin`: 1
+Cultist, 2 Shotgunner, 3 Greater Cultist, 4 Deacon, 8 Lo Wang.
+
+**Starts:** Ion Fury's levels have one start each. In a match that is not
+cooperative, the places where the level's enemies stand become starts as
+well, so the players start apart, and a player who respawns is not put on
+top of another. In a cooperative match everyone starts together.
+
 ## Playing a Duke Nukem 3D level with Ion Fury
 
 You can give a Duke Nukem 3D data file as a second data source. NNBuild sees

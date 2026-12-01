@@ -34,14 +34,14 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 SWBOOL SyncPrintMode = TRUE;
 short NumSyncBytes = 1;
-unsigned int SyncChecksDone;    // how many times the players' sums have been compared
 extern unsigned int MoveThingsCount;
 char sync_first[MAXSYNCBYTES][60];
 int sync_found = FALSE;
 
 static int crctable[256];
 #include "nnbsynccrc.h"
-#include "nnbsyncstream.h"
+#include "nnbsynccheck.h"
+nnb_synccheck_t g_swSync;       // the check every game uses
 #define updatecrc(dcrc,xz) NNB_SYNC_UPDATECRC(crctable, dcrc, xz)
 
 void initsynccrc(void)
@@ -292,6 +292,14 @@ static uint8_t(*SyncFunc[MAXSYNCBYTES + 1]) (void) =
     NULL
 };
 
+// Written to the log where the difference is found: a game without a screen
+// never draws the message.
+static void SyncReport(nnb_synccheck_t *sc, int check, int player, int32_t tick, uint32_t, uint32_t)
+{
+    LOG_F(ERROR, "Game out of sync with the other players (%s), at move %u, check %d, player %d",
+          sc->names[check], MoveThingsCount, tick, player);
+}
+
 void
 getsyncstat(void)
 {
@@ -301,7 +309,29 @@ getsyncstat(void)
     if (numplayers < 2)
         return;
 
-    NNB_SyncRecord(Player, myconnectindex, SyncFunc);   // glue/nnbsyncstream.h
+    // Tagged with the move the values belong to, which every computer agrees on.
+    uint32_t values[NNB_SYNC_MAXCHECKS];
+    for (int i = 0; i < NumSyncBytes && SyncFunc[i]; i++)
+        values[i] = (*SyncFunc[i])();
+    NNB_SyncRecord(&g_swSync, (int32_t)movefifoplc, values, SyncReport);
+}
+
+// Every check forgotten: a new match, level or late join (InitNetVars).
+void SyncReset(void)
+{
+    int count = 0;
+    while (count < NumSyncBytes && SyncFunc[count])
+        count++;
+    // One byte a check, at most four a packet, every move: player.cpp checks
+    // every 64th move only "#ifndef DEBUG", and game.h defines DEBUG (as 0).
+    NNB_SyncSetup(&g_swSync, count, 1, 4, 1, SyncNames);
+    memset(sync_first, 0, sizeof(sync_first));
+    sync_found = FALSE;
+}
+
+unsigned int SyncChecksDone(void)
+{
+    return g_swSync.compared;
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -330,7 +360,7 @@ SyncStatMessage(void)
     for (i = 0; i < NumSyncBytes; i++)
     {
         // syncstat is NON 0 - out of sync
-        if (syncstat[i] != 0)
+        if (g_swSync.differs[i])
         {
             if (NumSyncBytes > 1)
             {
@@ -348,7 +378,7 @@ SyncStatMessage(void)
 
                 for (j = 0; j < NumSyncBytes; j++)
                 {
-                    if (syncstat[j] != 0 && sync_first[j][0] == '\0')
+                    if (g_swSync.differs[j] && sync_first[j][0] == '\0')
                     {
                         sprintf(ds, "OUT OF SYNC - %s", SyncNames[j]);
                         strcpy(sync_first[j], ds);
@@ -395,34 +425,26 @@ void
 GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnectindex)
 {
     int i;
-    extern int syncvaltottail;
     SWBOOL found = FALSE;
 
-    // if ready2send is not set then don't try to get sync info
-    if (!ready2send)
-        return;
-
     // Only from a player in the list of players (one who has just quit may
-    // still have a packet on its way).
+    // still have a packet on its way), and only while playing.
     TRAVERSE_CONNECT(i)
     {
         if (otherconnectindex == i)
             found = TRUE;
     }
-    if (!found)
-        return;
+    int const n = NNB_SyncUnpack(&g_swSync, otherconnectindex, packbuf + *j, packbufleng - *j,
+                                 ready2send && found, SyncReport);
+    if (n > 0)
+        *j += n;
+}
 
-    // Compared once this machine has the values of a tick from everyone it
-    // hears from (glue/nnbsyncstream.h, shared with Redneck Rampage).
-    SyncChecksDone += NNB_SyncFromPacket(Player, myconnectindex, connecthead, otherconnectindex, NumSyncBytes,
-                                         packbuf, packbufleng, j, &syncvaltottail, syncstat,
-                                         [](int) { return true; },
-                                         [](int sb, int player, int tick) {
-                                             // Written to the log here, where it is found: a game
-                                             // without a screen never draws the message.
-                                             LOG_F(ERROR, "Game out of sync with the other players (%s), at move %u, check %d, player %d",
-                                                   SyncNames[sb], MoveThingsCount, tick, player);
-                                         });
+// This computer's values not sent yet, at <out>; returns the bytes written.
+int
+SyncPack(uint8_t *out)
+{
+    return NNB_SyncPack(&g_swSync, out);
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -444,8 +466,7 @@ void SyncTestFault(void)
     static unsigned int moves;
     if (at < 0)
     {
-        char const *const e = Bgetenv("NNB_SW_DESYNC_AT");
-        at = e ? atoi(e) : 0;
+        at = NNB_SyncTestFaultTick("NNB_SW_DESYNC_AT");
     }
     if (at <= 0 || !CommEnabled || ++moves != (unsigned int)at)
         return;
@@ -548,7 +569,7 @@ void SyncTraceMove(void)
     extern short Level;
     LOG_F(INFO, "net trace: level %d move %u seed %08x players %08x sprites %d:%08x users %08x world %08x anims %d list %x flags%s checks %u",
           (int)Level, MoveThingsCount, (unsigned)randomseed, players, nsprites, sprites, users, world, (int)AnimCnt,
-          [] { int j; unsigned m = 0; TRAVERSE_CONNECT(j) m |= 1u << j; return m; } (), flags, SyncChecksDone);
+          [] { int j; unsigned m = 0; TRAVERSE_CONNECT(j) m |= 1u << j; return m; } (), flags, SyncChecksDone());
 }
 
 

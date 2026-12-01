@@ -13,7 +13,6 @@
 
 #define INPUTFIFO_CURTICK (movefifoplc & (MOVEFIFOSIZ - 1))
 #define INPUTFIFO_LASTTICK ((movefifoplc - 1) & (MOVEFIFOSIZ - 1))
-#define INPUTFIFO_PREDICTTICK (predictfifoplc & (MOVEFIFOSIZ - 1))
 
 struct votedata_t
 {
@@ -26,7 +25,8 @@ OLDNET_EXTERN votedata_t vote;
 
 extern int quittimer;
 extern int lastpackettime;
-extern int mymaxlag, otherminlag, bufferjitter;
+#include "nnblockstep.h"
+extern nnb_lag_t g_lag;
 
 extern int movefifosendplc;
 extern int movefifoplc;

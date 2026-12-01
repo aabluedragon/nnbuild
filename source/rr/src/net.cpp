@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
 #include "netshared_enet.h"  // shared enet-transport glue (NAT punch)
 #include "nnbscore.h"        // NNBuild: scoreboard ping
+#include "nnblatejoin.h"     // NNBuild: taking players into a running match, the waits (every game)
 #include "premap.h"
 #include "savegame.h"
 #include "input.h"
@@ -119,8 +120,12 @@ static void Net_ScorePingPulse(void)
 static char recbuf[180];
 static int32_t g_chatPlayer = -1;
 
-// Joining player: the host has said that its match is running.
+// Joining player: the host has said that its match is running; its "go" has
+// come (s_joinGo); its steps (glue/nnblatejoin.h).
 static int32_t s_lateJoinWaiting;
+static int32_t s_joinGoHere;
+static nnb_joining_t s_coming;
+static void Net_JoiningService(void);
 
 // How long a machine that says nothing is kept. While a match runs, every
 // player waits for a silent one, so it is given up after 6 seconds. A machine
@@ -254,30 +259,64 @@ void RR_faketimerhandler(void)
     //Net_Update();
 }
 
+// The wait every game shares (glue/nnblatejoin.h), on Redneck Rampage's players.
+struct RrBarrier
+{
+    uint32_t start;
+
+    int32_t &ready(int p) { return g_player[p].playerreadyflag; }
+
+    uint32_t players()
+    {
+        uint32_t mask = 0;
+        for (int TRAVERSE_CONNECT(i))
+            mask |= 1u << i;
+        return mask;
+    }
+
+    void send(int p, int32_t)
+    {
+        packbuf[0] = PACKET_TYPE_PLAYER_READY;
+        if (p >= 0)
+            Net_SendPacket(p, packbuf, 1);
+        else
+            for (int TRAVERSE_CONNECT(i))
+                if (i != myconnectindex)
+                    Net_SendPacket(i, packbuf, 1);
+    }
+
+    // NNBuild: the host does not wait for a player whose connection ended, and
+    // after waiting this long it goes on without the players who never
+    // answered; they leave the match at its next tick.
+    bool giveUp(int p, uint32_t ms)
+    {
+        if (!g_netServer)
+            return false;
+        ENetPeer *const peer = g_netPlayerPeer[p];
+        if (!peer)
+            return true;
+        if (ms <= NET_PATIENCE_LOADING_MS)
+            return false;
+        LOG_F(WARNING, "Player %d (%s) did not get ready in %d seconds and is dropped", p, g_player[p].user_name,
+              NET_PATIENCE_LOADING_MS/1000);
+        Net_ClientGone(peer);
+        enet_peer_disconnect_now(peer, DISC_KICKED);
+        return true;
+    }
+};
+
 void Net_WaitForEverybody(void)
 {
     if (numplayers < 2) return;
 
-    packbuf[0] = PACKET_TYPE_PLAYER_READY;
-    g_player[myconnectindex].playerreadyflag++;
-
-    // if we're a peer or slave, not a master
-    if ((g_networkBroadcastMode == 1) || (!g_networkBroadcastMode && (myconnectindex != connecthead)))
-        for (int TRAVERSE_CONNECT(i))
-    {
-        if (i != myconnectindex) Net_SendPacket(i, packbuf, 1);
-        if ((!g_networkBroadcastMode) && (myconnectindex != connecthead)) break; //slaves in M/S mode only send to master
-    }
-
+    RrBarrier game;
+    nnb_barrier_t barrier;
+    NNB_BarrierEnter(&barrier, game, myconnectindex, connecthead, g_networkBroadcastMode == 1, timerGetTicks());
 
     P_SetGamePalette(g_player[myconnectindex].ps, TITLEPAL, 8+2+1);
 
-    uint32_t const waitStart = timerGetTicks();
-
     do
     {
-        //if (quitevent || keystatus[sc_Escape]) G_GameExit("");
-
         if (g_forceHeadless)
             idle();  // NNBuild: a server without a window has nothing to show
         else if (engineFPSLimit())
@@ -292,58 +331,11 @@ void Net_WaitForEverybody(void)
 
         // NNBuild: the connection to the host ended while this player waited.
         if (numplayers < 2)
-        {
-            P_SetGamePalette(g_player[myconnectindex].ps, BASEPAL, 8+2+1);
-            return;
-        }
-
-        // NNBuild: a host that has waited this long goes on without the
-        // players who never answered; they leave the match at its next tick.
-        if (g_netServer && timerGetTicks() - waitStart > NET_PATIENCE_LOADING_MS)
-        {
-            for (int TRAVERSE_CONNECT(j))
-            {
-                ENetPeer *const peer = g_netPlayerPeer[j];
-
-                if (j != myconnectindex && peer && g_player[j].playerreadyflag < g_player[myconnectindex].playerreadyflag)
-                {
-                    LOG_F(WARNING, "Player %d (%s) did not get ready in %d seconds and is dropped", j, g_player[j].user_name,
-                          NET_PATIENCE_LOADING_MS/1000);
-                    Net_ClientGone(peer);
-                    enet_peer_disconnect_now(peer, DISC_KICKED);
-                }
-            }
-        }
-
-        int i;
-        for (TRAVERSE_CONNECT(i))
-        {
-            // NNBuild: the host does not wait for a player whose connection ended.
-            if (g_netServer && i != myconnectindex && g_netPlayerPeer[i] == NULL)
-                continue;
-            if (g_player[i].playerreadyflag < g_player[myconnectindex].playerreadyflag) break;
-            if ((!g_networkBroadcastMode) && (myconnectindex != connecthead))
-            {
-                // we're a slave
-                i = -1; break;
-            }
-            //slaves in M/S mode only wait for master
-        }
-        if (i < 0)
-        {
-            // master sends ready packet once it hears from all slaves
-            if (!g_networkBroadcastMode && myconnectindex == connecthead)
-                for (int TRAVERSE_CONNECT(i))
-            {
-                packbuf[0] = PACKET_TYPE_PLAYER_READY;
-                if (i != myconnectindex) Net_SendPacket(i, packbuf, 1);
-            }
-
-            P_SetGamePalette(g_player[myconnectindex].ps, BASEPAL, 8+2+1);
-            return;
-        }
+            break;
     }
-    while (1);
+    while (NNB_BarrierPoll(&barrier, game, timerGetTicks()) != NNB_BARRIER_DONE);
+
+    P_SetGamePalette(g_player[myconnectindex].ps, BASEPAL, 8+2+1);
 }
 
 void Net_ResetPrediction(void)
@@ -372,12 +364,28 @@ void Net_ResetPrediction(void)
     my_stairs = g_player[myconnectindex].ps->stairs;
 }
 
-void Net_DoPrediction(void)
+// The count of predicted ticks, the record of where each put the player, the
+// check and the running again are the ones every game shares
+// (glue/nnbpredict.h); what a tick of prediction does is the game's.
+nnb_predict_t g_rrPredict;
+
+// Where the prediction compares the player.
+static void Net_PredictWhere(vec3_t const &pos, fix16_t ang, fix16_t horiz, nnb_predictat_t *at)
+{
+    at->x = pos.x;
+    at->y = pos.y;
+    at->z = pos.z;
+    at->ang = ang;
+    at->horiz = horiz;
+}
+
+// One tick of prediction: tick <tick> of this player's input on the copy (my*).
+static void Net_PredictTick(int32_t tick, nnb_predictat_t *at)
 {
     DukePlayer_t *const pPlayer = g_player[myconnectindex].ps;
     spritetype *const   pSprite = &sprite[pPlayer->i];
 
-    input_t  *const pInput = &inputfifo[predictfifoplc&(MOVEFIFOSIZ-1)][myconnectindex];
+    input_t  *const pInput = &inputfifo[tick&(MOVEFIFOSIZ-1)][myconnectindex];
 
     int16_t backcstat = pSprite->cstat;
     pSprite->cstat &= ~257;
@@ -1465,12 +1473,15 @@ FAKEHORIZONLY:;
 
 ENDFAKEPROCESSINPUT:
 
-    myposbak[predictfifoplc&(MOVEFIFOSIZ-1)] = mypos;
-    myangbak[predictfifoplc&(MOVEFIFOSIZ-1)] = myang;
-    myhorizbak[predictfifoplc&(MOVEFIFOSIZ-1)] = myhoriz;
-    predictfifoplc++;
+    Net_PredictWhere(mypos, myang, myhoriz, at);
 
     pSprite->cstat = backcstat;
+}
+
+// Predicts this player's ticks as far as its own input goes.
+void Net_DoPrediction(void)
+{
+    NNB_PredictAdvance(&g_rrPredict, g_player[myconnectindex].movefifoend, Net_PredictTick);
 }
 
 void Net_CorrectPrediction(void)
@@ -1478,11 +1489,12 @@ void Net_CorrectPrediction(void)
     if (numplayers < 2)
         return;
 
-    int i = ((movefifoplc-1)&(MOVEFIFOSIZ-1));
     DukePlayer_t *p = g_player[myconnectindex].ps;
 
-    if (!Bmemcmp(&p->pos, &myposbak[i], sizeof(vec3_t))
-        && p->q16horiz == myhorizbak[i] && p->q16ang == myangbak[i]) return;
+    nnb_predictat_t actual;
+    Net_PredictWhere(p->pos, p->q16ang, p->q16horiz, &actual);
+    if (!NNB_PredictCheck(&g_rrPredict, movefifoplc, &actual, false))
+        return;
 
     mypos = p->pos; omypos = p->opos, myvel = p->vel;
     myang = p->q16ang; omyang = p->oq16ang;
@@ -1506,9 +1518,7 @@ void Net_CorrectPrediction(void)
     my_moto_turb = p->moto_turb;
     my_stairs = p->stairs;
 
-    predictfifoplc = movefifoplc;
-    while (predictfifoplc < g_player[myconnectindex].movefifoend)
-        Net_DoPrediction();
+    Net_DoPrediction();
 }
 
 // NNBuild: one byte for each part of the state (see SyncNames), not one for
@@ -1516,13 +1526,11 @@ void Net_CorrectPrediction(void)
 int g_numSyncBytes = 6;
 char g_szfirstSyncMsg[MAXSYNCBYTES][60];
 int g_foundSyncError = 0;
-
-char syncstat[MAXSYNCBYTES];
-int syncvaltail, syncvaltottail;
+nnb_synccheck_t g_rrSync;   // glue/nnbsynccheck.h: the check every game uses
+nnb_lag_t g_lag = { 1 };    // glue/nnblockstep.h: the buffer and clock of the lockstep loop
 
 static int crctable[256];
 #include "nnbsynccrc.h"
-#include "nnbsyncstream.h"
 #define updatecrc(dcrc,xz) NNB_SYNC_UPDATECRC(crctable, dcrc, xz)
 
 void initsynccrc(void)
@@ -1717,11 +1725,33 @@ static char(*SyncFunc[MAXSYNCBYTES + 1])(void) =
     NULL
 };
 
+// Written to the log the first time each part differs.
+static void Net_SyncReport(nnb_synccheck_t *, int sb, int i, int32_t tick, uint32_t, uint32_t)
+{
+    LOG_F(ERROR, "Out of sync: %s differ between player %d (%s) and the host at tick %d",
+          (unsigned)sb < ARRAY_SIZE(SyncParts) ? SyncParts[sb] : "the state", i,
+          (unsigned)i < MAXPLAYERS ? g_player[i].user_name : "?", tick);
+}
+
+static void Net_SyncReset(void)
+{
+    // One byte a part, at most four ticks a packet, every tick.
+    NNB_SyncSetup(&g_rrSync, g_numSyncBytes, 1, 4, 1, SyncNames);
+    memset(&g_szfirstSyncMsg, 0, sizeof(g_szfirstSyncMsg));
+    g_foundSyncError = 0;
+}
+
 void Net_GetSyncStat(void)
 {
     if (numplayers < 2)
         return;
-    NNB_SyncRecord(g_player, myconnectindex, SyncFunc);   // glue/nnbsyncstream.h
+    if (!g_rrSync.count)
+        Net_SyncReset();
+    // Tagged with the tick, which every machine agrees on.
+    uint32_t values[NNB_SYNC_MAXCHECKS];
+    for (int i = 0; i < g_rrSync.count && SyncFunc[i]; i++)
+        values[i] = (uint8_t)(*SyncFunc[i])();
+    NNB_SyncRecord(&g_rrSync, movefifoplc, values, Net_SyncReport);
 }
 
 ////////////////////////////////////////////////////////////////////////
@@ -1746,7 +1776,7 @@ void Net_DisplaySyncMsg(void)
     for (i = 0; i < g_numSyncBytes; i++)
     {
         // syncstat is NON 0 - out of sync
-        if (syncstat[i] != 0)
+        if (g_rrSync.differs[i])
         {
             if (g_numSyncBytes > 1)
             {
@@ -1764,7 +1794,7 @@ void Net_DisplaySyncMsg(void)
 
                 for (j = 0; j < g_numSyncBytes; j++)
                 {
-                    if (syncstat[j] != 0 && g_szfirstSyncMsg[j][0] == '\0')
+                    if (g_rrSync.differs[j] && g_szfirstSyncMsg[j][0] == '\0')
                     {
                         Bsprintf(tempbuf, "Out Of Sync (%s) - Please restart game", SyncNames[j]);
                         Bstrcpy(g_szfirstSyncMsg[j], tempbuf);
@@ -1800,35 +1830,25 @@ void Net_DisplaySyncMsg(void)
 
 void  Net_AddSyncInfoToPacket(int *j)
 {
-    NNB_SyncAddToPacket(g_player, myconnectindex, g_numSyncBytes, &syncvaltail, packbuf, j);
+    if (!g_rrSync.count)
+        Net_SyncReset();
+    *j += NNB_SyncPack(&g_rrSync, packbuf + *j);
 }
 
 void Net_GetSyncInfoFromPacket(uint8_t *packbuf, int packbufleng, int *j, int otherconnectindex)
 {
-    // if ready2send is not set then don't try to get sync info
-    if (!ready2send)
-        return;
-
-    // Only from a player in the list of players (one who has just quit may
-    // still have a packet on its way).
+    if (!g_rrSync.count)
+        Net_SyncReset();
+    // Only while playing and from a player in the match (one who has just quit
+    // may still have a packet on its way).
     char found = 0;
     for (int TRAVERSE_CONNECT(i))
-        if (otherconnectindex == i)
+        if (otherconnectindex == i && g_player[i].playerquitflag)
             found = 1;
-    if (!found)
-        return;
-
-    // The values of one tick are compared once this machine has them from
-    // everyone it hears from (glue/nnbsyncstream.h, shared with Shadow Warrior).
-    NNB_SyncFromPacket(g_player, myconnectindex, connecthead, otherconnectindex, g_numSyncBytes,
-                       packbuf, packbufleng, j, &syncvaltottail, syncstat,
-                       [](int i) { return g_player[i].playerquitflag != 0; },
-                       [](int sb, int i, int tick) {
-                           // Written to the log the first time each part differs.
-                           LOG_F(ERROR, "Out of sync: %s differ between player %d (%s) and the host at tick %d",
-                                 (unsigned)sb < ARRAY_SIZE(SyncParts) ? SyncParts[sb] : "the state", i,
-                                 g_player[i].user_name, tick);
-                       });
+    int const n = NNB_SyncUnpack(&g_rrSync, otherconnectindex, packbuf + *j, packbufleng - *j,
+                                 ready2send && found, Net_SyncReport);
+    if (n > 0)
+        *j += n;
 }
 
 
@@ -1836,22 +1856,16 @@ void Net_ClearFIFO(void)
 {
     int i = 0;
 
-    syncvaltail = 0L;
-    syncvaltottail = 0L;
-    memset(&syncstat, 0, sizeof(syncstat));
-    memset(&g_szfirstSyncMsg, 0, sizeof(g_szfirstSyncMsg));
-    g_foundSyncError = 0;
+    Net_SyncReset();
 
-    bufferjitter = 1;
-    mymaxlag = otherminlag = 0;
-    movefifoplc = movefifosendplc = predictfifoplc = 0;
+    NNB_LagReset(&g_lag);
+    movefifoplc = movefifosendplc = 0;
+    NNB_PredictReset(&g_rrPredict, 0);
     avgfvel = avgsvel = avgavel = avghorz = avgbits = avgextbits = 0;
 
     for (; i < MAXPLAYERS; i++)
     {
         Bmemset(&g_player[i].movefifoend, 0, sizeof(g_player[i].movefifoend));
-        Bmemset(&g_player[i].syncvalhead, 0, sizeof(g_player[i].syncvalhead));
-        Bmemset(&g_player[i].myminlag, 0, sizeof(g_player[i].myminlag));
     }
 }
 
@@ -1899,14 +1913,13 @@ static void Net_MasterSendTicks(void)
         int j = 1;
 
         //Fix timers and buffer/jitter value
-        if ((movefifosendplc&(TIMERUPDATESIZ-1)) == 0)
+        if (NNB_LagUpdateDue(movefifosendplc, TIMERUPDATESIZ))
         {
             for (int i=connectpoint2[connecthead];i>=0;i=connectpoint2[i])
                 if (g_player[i].playerquitflag)
-                    packbuf[j++] = min(max(g_player[i].myminlag,-128),127);
+                    packbuf[j++] = NNB_LagReport(&g_lag, i);
 
-            for (int TRAVERSE_CONNECT(i))
-            g_player[i].myminlag = 0x7fffffff;
+            NNB_LagClearMins(&g_lag);
         }
 
         int k = j;
@@ -1962,11 +1975,6 @@ static void Net_MasterSendTicks(void)
             k++;
         }
 
-        /*        while (g_player[myconnectindex].syncvalhead != syncvaltail)
-                {
-                    packbuf[j++] = g_player[myconnectindex].syncval[syncvaltail&(MOVEFIFOSIZ-1)];
-                    syncvaltail++;
-                } */
         Net_AddSyncInfoToPacket(&j);
 
         for (int i=connectpoint2[connecthead];i>=0;i=connectpoint2[i])
@@ -2056,31 +2064,13 @@ void Net_GetInput(void)
     }
 #endif
 
+    // The lockstep loop every game shares (glue/nnblockstep.h).
     for (int TRAVERSE_CONNECT(i))
     if (i != myconnectindex)
-    {
-        int k = (g_player[myconnectindex].movefifoend-1)-g_player[i].movefifoend;
-        g_player[i].myminlag = min(g_player[i].myminlag,k);
-        mymaxlag = max(mymaxlag,k);
-    }
-#if 0
-    if (((g_player[myconnectindex].movefifoend - 1) & (TIMERUPDATESIZ - 1)) == 0)
-    {
-        i = mymaxlag - bufferjitter;
-        mymaxlag = 0;
-        if (i > 0)
-            bufferjitter += ((2 + i) >> 2);
-        else if (i < 0)
-            bufferjitter -= ((2 - i) >> 2);
-    }
-#else
-    if (((g_player[myconnectindex].movefifoend-1)&(TIMERUPDATESIZ-1)) == 0)
-    {
-        int i = mymaxlag-bufferjitter; mymaxlag = 0;
-        if (i > 0) bufferjitter += ((3+i)>>2);
-        else if (i < 0) bufferjitter -= ((1-i)>>2);
-    }
-#endif
+        NNB_LagNote(&g_lag, i, (g_player[myconnectindex].movefifoend-1)-g_player[i].movefifoend);
+
+    if (NNB_LagUpdateDue(g_player[myconnectindex].movefifoend-1, TIMERUPDATESIZ))
+        NNB_LagUpdate(&g_lag);
 
     if (g_networkBroadcastMode == 1)
     {
@@ -2092,22 +2082,13 @@ void Net_GetInput(void)
         if (((g_player[myconnectindex].movefifoend-1)&(TIMERUPDATESIZ-1)) == 0)
         {
             if (myconnectindex != connecthead)
-            {
-                int i = g_player[connecthead].myminlag-otherminlag;
-                if (klabs(i) > 8) i >>= 1;
-                else if (klabs(i) > 2) i = ksgn(i);
-                else i = 0;
-
-                totalclock -= TICSPERFRAME*i;
-                g_player[connecthead].myminlag -= i; otherminlag += i;
-            }
+                totalclock -= TICSPERFRAME * NNB_LagClockShift(&g_lag, connecthead);
 
             if (myconnectindex == connecthead)
                 for(int i=connectpoint2[connecthead];i>=0;i=connectpoint2[i])
-                    packbuf[j++] = min(max(g_player[i].myminlag,-128),127);
+                    packbuf[j++] = NNB_LagReport(&g_lag, i);
 
-            for(int i=connecthead;i>=0;i=connectpoint2[i])
-                g_player[i].myminlag = 0x7fffffff;
+            NNB_LagClearMins(&g_lag);
         }
 
         osyn = (input_t *)&inputfifo[(g_player[myconnectindex].movefifoend-2)&(MOVEFIFOSIZ-1)][myconnectindex];
@@ -2159,11 +2140,6 @@ void Net_GetInput(void)
                 if ((nsyn[0].extbits^osyn[0].extbits)&0x00ff0000) packbuf[j++] = ((nsyn[0].extbits>>16)&255), packbuf[k] |= 4;
                 if ((nsyn[0].extbits^osyn[0].extbits)&0xff000000) packbuf[j++] = ((nsyn[0].extbits>>24)&255), packbuf[k] |= 8; */
 
-        /*        while (g_player[myconnectindex].syncvalhead != syncvaltail)
-                {
-                    packbuf[j++] = g_player[myconnectindex].syncval[syncvaltail&(MOVEFIFOSIZ-1)];
-                    syncvaltail++;
-                } */
 
         Net_AddSyncInfoToPacket(&j);
 
@@ -2178,30 +2154,8 @@ void Net_GetInput(void)
         //Fix timers and buffer/jitter value
         if (((g_player[myconnectindex].movefifoend-1)&(TIMERUPDATESIZ-1)) == 0)
         {
-            int i = g_player[connecthead].myminlag - otherminlag;
-            if (klabs(i) > 2)
-            {
-                if (klabs(i) > 8)
-                {
-                    if (i < 0)
-                        i++;
-                    i >>= 1;
-                }
-                else
-                {
-                    if (i < 0)
-                        i = -1;
-                    if (i > 0)
-                        i = 1;
-                }
-                totalclock -= TICSPERFRAME * i;
-                otherminlag += i;
-            }
-
-            for (int TRAVERSE_CONNECT(i))
-            {
-                g_player[i].myminlag = 0x7fffffff;
-            }
+            totalclock -= TICSPERFRAME * NNB_LagClockShift(&g_lag, connecthead);
+            NNB_LagClearMins(&g_lag);
         }
 
         packbuf[0] = PACKET_TYPE_SLAVE_TO_MASTER;
@@ -2253,11 +2207,6 @@ void Net_GetInput(void)
                 if ((nsyn[0].extbits^osyn[0].extbits)&0x00ff0000) packbuf[j++] = ((nsyn[0].extbits>>16)&255), packbuf[2] |= 4;
                 if ((nsyn[0].extbits^osyn[0].extbits)&0xff000000) packbuf[j++] = ((nsyn[0].extbits>>24)&255), packbuf[2] |= 8; */
 
-        /*        while (g_player[myconnectindex].syncvalhead != syncvaltail)
-                {
-                    packbuf[j++] = g_player[myconnectindex].syncval[syncvaltail&(MOVEFIFOSIZ-1)];
-                    syncvaltail++;
-                } */
         Net_AddSyncInfoToPacket(&j);
 
         Net_SendPacket(connecthead,packbuf,j);
@@ -2315,7 +2264,7 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
             {
                 if (g_player[i].playerquitflag == 0) continue;
                 if (i == myconnectindex)
-                    otherminlag = (int)((signed char)packbuf[j]);
+                    g_lag.hostminlag = (int)((signed char)packbuf[j]);
                 j++;
             }
 
@@ -2436,11 +2385,6 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
                     if (k&2048) nsyn[other].extbits = ((nsyn[other].extbits&0x00ffffff)|((int)packbuf[j++])<<24); */
         g_player[other].movefifoend++;
 
-        /*            while (j != packbufleng)
-                    {
-                        g_player[other].syncval[g_player[other].syncvalhead&(MOVEFIFOSIZ-1)] = packbuf[j++];
-                        g_player[other].syncvalhead++;
-                    } */
         Net_GetSyncInfoFromPacket(packbuf, packbufleng, &j, other);
 
         for (i=g_movesPerPacket-1;i>=1;i--)
@@ -2452,8 +2396,8 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
         break;
 
     case PACKET_TYPE_BROADCAST:
-        g_player[other].movefifoend = movefifoplc = movefifosendplc = predictfifoplc = 0;
-        g_player[other].syncvalhead = syncvaltottail = 0L;
+        g_player[other].movefifoend = movefifoplc = movefifosendplc = 0;
+        NNB_PredictReset(&g_rrPredict, 0);
     case SERVER_GENERATED_BROADCAST:
         j = 1;
 
@@ -2462,7 +2406,7 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
                 for (i=connectpoint2[connecthead];i>=0;i=connectpoint2[i])
                 {
                     if (i == myconnectindex)
-                        otherminlag = (int)((signed char)packbuf[j]);
+                        g_lag.hostminlag = (int)((signed char)packbuf[j]);
                     j++;
                 }
 
@@ -2509,13 +2453,6 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
             g_player[other].movefifoend++;
         }
 
-        /*
-                    while (j < packbufleng)
-                    {
-                        g_player[other].syncval[g_player[other].syncvalhead&(MOVEFIFOSIZ-1)] = packbuf[j++];
-                        g_player[other].syncvalhead++;
-                    }
-                    */
         Net_GetSyncInfoFromPacket(packbuf, packbufleng, &j, other);
 
         if (j > packbufleng)
@@ -3542,8 +3479,11 @@ void Net_ParseServerPacket(ENetEvent *event)
 
     case PACKET_LATEJOIN_WAIT:
         s_lateJoinWaiting = 1;
+        s_joinGoHere = 0;
         LOG_F(INFO, "The match is running. Waiting for the host to send its state");
         G_AddUserQuote("Joining the match...");
+        NNB_JoiningStart(&s_coming, timerGetTicks());
+        Net_JoiningService();
         break;
 
     case PACKET_LATEJOIN_STATE:
@@ -4625,9 +4565,10 @@ struct netjoingo_t
 static netjoingo_t s_go;
 static int32_t     s_goPending;
 
-// Joining player: the state the host sent.
+// Joining player: the state the host sent, and its "go".
 static char   *s_joinState;
 static int32_t s_joinStateLength;
+static netjoingo_t s_joinGo;
 
 // See NET_PATIENCE_PLAYING_MS. (This build of enet does not act on its "limit"
 // and "minimum" values; the last one is the time that counts.)
@@ -4968,6 +4909,184 @@ static int32_t Net_PackLateJoinGo(uint8_t *out, const netjoingo_t &go)
     return n;
 }
 
+// Host: the newcomer being taken in (glue/nnblatejoin.h); its slot is its
+// place in s_joinQueue.
+static nnb_joinhost_t s_join = { NNB_ADMIT_IDLE, -1 };
+
+// Host: a newcomer turned away at the end, and why (RrJoinHost::refuse).
+static ENetPeer   *s_refusePeer;
+static uint32_t    s_refuseCode;
+static const char *s_refuseWhy;
+static char        s_refuseName[32];
+
+// Redneck Rampage's steps of taking a newcomer in, in the order every game
+// shares (glue/nnblatejoin.h). It was told to wait (PACKET_LATEJOIN_WAIT) and
+// sent its files when it connected (Net_QueueLateJoin): that is the offer, on
+// enet's reliable channel, and its connecting is the answer. A newcomer that
+// goes quiet is given up by enet (Net_SetPatience) and leaves the queue
+// (Net_ClientGone), so there are no limits here.
+struct RrJoinHost
+{
+    const char *why() { return s_refuseWhy ? s_refuseWhy : "the level ended first"; }
+
+    // The first in the queue, once nobody is on the way out.
+    int pick(uint32_t)
+    {
+        if (!s_joinQueueCnt)
+            return -1;
+
+        // A player who is leaving leaves first.
+        for (int i = 0; i < MAXPLAYERS; i++)
+            if (s_quitPending[i])
+                return -1;
+
+        for (int TRAVERSE_CONNECT(i))
+            if (!g_player[i].playerquitflag)
+                return -1;
+
+        s_refusePeer = NULL;
+        s_refuseWhy = NULL;
+        return 0;
+    }
+
+    void offer(int) { }
+    int answered(int, uint32_t) { return 1; }
+    void prepare(int) { }
+    int prepared(int, uint32_t) { return 1; }
+    void keepAlive(int) { }
+
+    // No more inputs go out now (this all happens in one call, between ticks).
+    void freeze() { }
+
+    // Run every tick that has gone out, so that the state saved here is the
+    // one the players stop at.
+    int frozen(uint32_t)
+    {
+        DukePlayer_t *const me = g_player[myconnectindex].ps;
+
+        while (movefifoplc < movefifosendplc)
+        {
+            G_DoMoveThings();
+
+            if ((me->gm & (MODE_GAME|MODE_EOL|MODE_RESTART)) != MODE_GAME)
+                return -1;  // the level ended in one of them; the join waits for the next
+        }
+        return 1;
+    }
+
+    // Turned away at the end: forget() says so.
+    int refuse(netjoinwait_t const &wait, uint32_t code, const char *why)
+    {
+        s_refusePeer = wait.peer;
+        s_refuseCode = code;
+        s_refuseWhy = why ? why : "the state of the match could not be saved";
+        Bstrncpyz(s_refuseName, wait.info.name, sizeof(s_refuseName));
+        return NNB_FINISH_FAILED;
+    }
+
+    // The state to the newcomer, "go" to everyone, and in.
+    int finish(int)
+    {
+        if (!s_joinQueueCnt)
+            return NNB_FINISH_IN;  // (it left the queue on the way: nothing was said to anyone)
+
+        netjoinwait_t const wait = s_joinQueue[0];
+
+        for (int i = 1; i < s_joinQueueCnt; i++)
+            s_joinQueue[i-1] = s_joinQueue[i];
+        s_joinQueueCnt--;
+
+        netjoingo_t go;
+        go.roster      = Net_RosterMask();
+        go.slot        = -1;
+        go.pointerSize = sizeof(intptr_t);
+        go.info        = wait.info;
+
+        for (int i = 1; i < MAXPLAYERS; i++)
+        {
+            if (!(go.roster & (1u << i)) && !g_netPlayerPeer[i])
+            {
+                go.slot = i;
+                break;
+            }
+        }
+
+        if (go.slot < 0)
+            return refuse(wait, DISC_SERVER_FULL, "no free place");
+
+        int32_t length;
+        char *const state = G_SaveNetSnapshot(&length);
+
+        if (!state)
+            return refuse(wait, DISC_INVALID, NULL);
+
+        LOG_F(INFO, "Pausing at tick %d to let %s in as player %d; the state is %d bytes", movefifoplc, wait.info.name,
+              go.slot, length);
+
+        ENetPacket *const statePacket = enet_packet_create(NULL, length+1, ENET_PACKET_FLAG_RELIABLE);
+        statePacket->data[0] = PACKET_LATEJOIN_STATE;
+        Bmemcpy(statePacket->data+1, state, length);
+        enet_peer_send(wait.peer, CHAN_GAMESTATE, statePacket);
+
+        for (int i = 0; i < MAXPLAYERS; i++)
+            Bmemcpy(go.wchoice[i], g_player[i].wchoice, MAX_WEAPONS);
+
+        // the players of the match from now on; the "go" below goes to the old ones
+        uint32_t const before = go.roster;
+        go.roster |= 1u << go.slot;
+
+        uint8_t buf[NETJOINGO_SIZE+1];
+        int32_t const size = Net_PackLateJoinGo(buf+1, go);
+
+        // to the players in the match: on the channel of the inputs, behind them
+        buf[0] = myconnectindex;
+
+        for (int i = 1; i < MAXPLAYERS; i++)
+            if ((before & (1u << i)) && g_netPlayerPeer[i])
+                enet_peer_send(g_netPlayerPeer[i], CHAN_GAME, enet_packet_create(buf, size+1, ENET_PACKET_FLAG_RELIABLE));
+
+        // to the joining player: behind the state
+        enet_peer_send(wait.peer, CHAN_GAMESTATE, enet_packet_create(buf+1, size, ENET_PACKET_FLAG_RELIABLE));
+
+        g_netPlayerPeer[go.slot] = wait.peer;
+        wait.peer->data = (void *)(intptr_t)go.slot;
+        s_quitPending[go.slot] = 0;
+
+        enet_host_flush(g_netServer);
+
+        Net_LateJoinIntegrate(go, state, length);
+        Xfree(state);
+        return NNB_FINISH_IN;
+    }
+
+    void forget(int, const char *)
+    {
+        if (!s_refusePeer)
+            return;  // the level ended first: it stays first in the queue
+
+        enet_peer_disconnect_later(s_refusePeer, s_refuseCode);
+        if (s_refuseCode == DISC_SERVER_FULL)
+            LOG_F(INFO, "Refused %s: no free place", s_refuseName);
+        else
+            LOG_F(ERROR, "Could not save the state of the match for %s", s_refuseName);
+        s_refusePeer = NULL;
+    }
+};
+
+// Host: stop, take the first newcomer in, go on. All steps run in this one
+// call, between two ticks, as no input may go out while the match is stopped.
+static void Net_HostLateJoin(void)
+{
+    static nnb_joinlimits_t const limits = { 0, 0, 0, 0, 0 };
+    RrJoinHost game;
+    int phase;
+    do
+    {
+        phase = s_join.phase;
+        NNB_JoinHostService(&s_join, game, limits, timerGetTicks());
+    } while (s_join.phase != phase && s_join.phase != NNB_ADMIT_IDLE);
+}
+
 // The host and the players in the match call this from the main loop, between
 // ticks; never from inside a packet handler.
 void Net_CheckLateJoin(void)
@@ -5003,102 +5122,10 @@ void Net_CheckLateJoin(void)
         return;
     }
 
-    if (!g_netServer || !s_joinQueueCnt)
+    if (!g_netServer)
         return;
 
-    // A player who is leaving leaves first.
-    for (int i = 0; i < MAXPLAYERS; i++)
-        if (s_quitPending[i])
-            return;
-
-    for (int TRAVERSE_CONNECT(i))
-        if (!g_player[i].playerquitflag)
-            return;
-
-    // No more inputs go out now. Run every tick that has gone out, so that the
-    // state saved here is the one the players stop at.
-    while (movefifoplc < movefifosendplc)
-    {
-        G_DoMoveThings();
-
-        if ((me->gm & (MODE_GAME|MODE_EOL|MODE_RESTART)) != MODE_GAME)
-            return;  // the level ended in one of them; the join waits for the next
-    }
-
-    netjoinwait_t const wait = s_joinQueue[0];
-
-    for (int i = 1; i < s_joinQueueCnt; i++)
-        s_joinQueue[i-1] = s_joinQueue[i];
-    s_joinQueueCnt--;
-
-    netjoingo_t go;
-    go.roster      = Net_RosterMask();
-    go.slot        = -1;
-    go.pointerSize = sizeof(intptr_t);
-    go.info        = wait.info;
-
-    for (int i = 1; i < MAXPLAYERS; i++)
-    {
-        if (!(go.roster & (1u << i)) && !g_netPlayerPeer[i])
-        {
-            go.slot = i;
-            break;
-        }
-    }
-
-    if (go.slot < 0)
-    {
-        enet_peer_disconnect_later(wait.peer, DISC_SERVER_FULL);
-        LOG_F(INFO, "Refused %s: no free place", wait.info.name);
-        return;
-    }
-
-    int32_t length;
-    char *const state = G_SaveNetSnapshot(&length);
-
-    if (!state)
-    {
-        enet_peer_disconnect_later(wait.peer, DISC_INVALID);
-        LOG_F(ERROR, "Could not save the state of the match for %s", wait.info.name);
-        return;
-    }
-
-    LOG_F(INFO, "Pausing at tick %d to let %s in as player %d; the state is %d bytes", movefifoplc, wait.info.name,
-          go.slot, length);
-
-    ENetPacket *const statePacket = enet_packet_create(NULL, length+1, ENET_PACKET_FLAG_RELIABLE);
-    statePacket->data[0] = PACKET_LATEJOIN_STATE;
-    Bmemcpy(statePacket->data+1, state, length);
-    enet_peer_send(wait.peer, CHAN_GAMESTATE, statePacket);
-
-    for (int i = 0; i < MAXPLAYERS; i++)
-        Bmemcpy(go.wchoice[i], g_player[i].wchoice, MAX_WEAPONS);
-
-    // the players of the match from now on; the "go" below goes to the old ones
-    uint32_t const before = go.roster;
-    go.roster |= 1u << go.slot;
-
-    uint8_t buf[NETJOINGO_SIZE+1];
-    int32_t const size = Net_PackLateJoinGo(buf+1, go);
-
-    // to the players in the match: on the channel of the inputs, behind them
-    buf[0] = myconnectindex;
-
-    for (int i = 1; i < MAXPLAYERS; i++)
-        if ((before & (1u << i)) && g_netPlayerPeer[i])
-            enet_peer_send(g_netPlayerPeer[i], CHAN_GAME, enet_packet_create(buf, size+1, ENET_PACKET_FLAG_RELIABLE));
-
-    // to the joining player: behind the state
-    enet_peer_send(wait.peer, CHAN_GAMESTATE, enet_packet_create(buf+1, size, ENET_PACKET_FLAG_RELIABLE));
-
-    g_netPlayerPeer[go.slot] = wait.peer;
-    wait.peer->data = (void *)(intptr_t)go.slot;
-    s_quitPending[go.slot] = 0;
-
-    enet_host_flush(g_netServer);
-
-    Net_LateJoinIntegrate(go, state, length);
-    Xfree(state);
+    Net_HostLateJoin();
 }
 
 // Joining player: the state of the match.
@@ -5165,20 +5192,29 @@ static void Net_ReceiveLateJoinGo(const uint8_t *pbuf, int32_t length, int32_t f
     if (!s_lateJoinWaiting)
         return;
 
+    s_joinGo = go;
+    s_joinGoHere = 1;
+    Net_JoiningService();
+}
+
+// Joining player: the state and "go" are here. Load the state and enter.
+// False: it could not (Net_LateJoinFailed has said why).
+static bool Net_LateJoinEnter(void)
+{
     if (!s_joinState)
     {
         Net_LateJoinFailed("the host sent no state");
-        return;
+        return false;
     }
 
-    if (go.pointerSize != (int32_t)sizeof(intptr_t))
+    if (s_joinGo.pointerSize != (int32_t)sizeof(intptr_t))
     {
         Net_LateJoinFailed(sizeof(intptr_t) == 4 ? "the host is a 64-bit build and this is a 32-bit build"
                                                  : "the host is a 32-bit build and this is a 64-bit build");
-        return;
+        return false;
     }
 
-    myconnectindex = go.slot;
+    myconnectindex = s_joinGo.slot;
     G_MaybeAllocPlayer(myconnectindex);
 
     int const failed = G_LoadNetSnapshot(s_joinState, s_joinStateLength);
@@ -5199,17 +5235,17 @@ static void Net_ReceiveLateJoinGo(const uint8_t *pbuf, int32_t length, int32_t f
         Net_LateJoinFailed(failed == -4 ? "the host is another kind of build (32-bit against 64-bit)"
                          : failed > 100 ? "the host has another version of the program, or other game data or scripts"
                                         : "the state the host sent cannot be read");
-        return;
+        return false;
     }
 
     for (int i = 0; i < MAXPLAYERS; i++)
-        Bmemcpy(g_player[i].wchoice, go.wchoice[i], MAX_WEAPONS);
+        Bmemcpy(g_player[i].wchoice, s_joinGo.wchoice[i], MAX_WEAPONS);
 
     s_lateJoinWaiting = 0;
     g_netMatchRunning = 1;
     ud.recstat = 0;
 
-    Net_LateJoinIntegrate(go);
+    Net_LateJoinIntegrate(s_joinGo);
 
     screenpeek = myconnectindex;
     g_player[myconnectindex].ps->gm = MODE_GAME;
@@ -5221,6 +5257,33 @@ static void Net_ReceiveLateJoinGo(const uint8_t *pbuf, int32_t length, int32_t f
         LOG_F(INFO, "Joined the match on the user map %s", boardfilename);
     else if ((unsigned)mapIndex < ARRAY_SIZE(g_mapInfo) && g_mapInfo[mapIndex].name)
         LOG_F(INFO, "Joined the match on E%dL%d: %s", ud.volume_number+1, ud.level_number+1, g_mapInfo[mapIndex].name);
+
+    return true;
+}
+
+// Joining player: Redneck Rampage's steps of coming into a running match, in
+// the order every game shares (glue/nnblatejoin.h). They are taken when a
+// packet of the host's brings the next one: PACKET_LATEJOIN_WAIT is the
+// offer (the player's connecting was its answer: it says nothing more),
+// PACKET_LATEJOIN_GO behind the state lets it in. A host that stops
+// answering is noticed by enet (Net_SetPatience), so there are no limits here.
+static void Net_JoiningService(void)
+{
+    struct RrJoining
+    {
+        bool offered() { return s_lateJoinWaiting != 0; }
+        void answer() { }
+        bool here() { return s_joinGoHere != 0; }
+        bool enter()
+        {
+            s_joinGoHere = 0;
+            return Net_LateJoinEnter();
+        }
+        uint32_t heard() { return timerGetTicks(); }
+        void fail(const char *why) { Net_LateJoinFailed(why); }
+    } game;
+
+    NNB_JoiningService(&s_coming, game, 0, 0, timerGetTicks());
 }
 
 #endif  // !defined NETCODE_DISABLE

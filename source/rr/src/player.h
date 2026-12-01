@@ -242,7 +242,7 @@ typedef struct {
     DukePlayer_t *ps;
     input_t *inputBits;
 
-    int32_t movefifoend, syncvalhead, myminlag;
+    int32_t movefifoend;
     int32_t pcolor, pteam;
     // NOTE: wchoice[HANDREMOTE_WEAPON .. MAX_WEAPONS-1] unused
     uint8_t frags[MAXPLAYERS], wchoice[MAX_WEAPONS];
@@ -252,7 +252,6 @@ typedef struct {
     // int, not a char: a server that runs for days passes 255 level starts.
     int32_t playerreadyflag;
     char user_name[32];
-    char syncval[SYNCFIFOSIZ][MAXSYNCBYTES];
 } playerdata_t;
 #pragma pack(pop)
 

@@ -16,11 +16,22 @@ ActorData_t  backupActor;
 int32_t      backupSeed;
 randomseed_t backupRandom;
 
-static void Net_ProcessPrediction(void)
+// Where the prediction compares the player.
+static void Net_PredictWhere(DukePlayer_t const *p, nnb_predictat_t *at)
+{
+    at->x = p->pos.x;
+    at->y = p->pos.y;
+    at->z = p->pos.z;
+    at->ang = p->q16ang;
+    at->horiz = p->q16horiz;
+}
+
+// One tick of prediction: tick <tick> of this player's input on the copy.
+static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
 {
     input_t backupInput = *g_player[myconnectindex].inputBits;
 
-    *g_player[myconnectindex].inputBits = inputfifo[INPUTFIFO_PREDICTTICK][myconnectindex];
+    *g_player[myconnectindex].inputBits = inputfifo[tick & (MOVEFIFOSIZ - 1)][myconnectindex];
 
     // Clear bits that could cause trouble
     g_player[myconnectindex].inputBits->bits &= ~(BIT(SK_PAUSE) | BIT(SK_MULTIFLAG) | BIT(SK_GAMEQUIT));
@@ -37,13 +48,7 @@ static void Net_ProcessPrediction(void)
 
     *g_player[myconnectindex].inputBits = backupInput;
 
-#if 0
-    predictBackup[INPUTFIFO_PREDICTTICK].pos = predictedPlayer.pos;
-    predictBackup[INPUTFIFO_PREDICTTICK].q16ang = predictedPlayer.q16ang;
-    predictBackup[INPUTFIFO_PREDICTTICK].q16horiz = predictedPlayer.q16horiz;
-#endif
-
-    predictfifoplc++;
+    Net_PredictWhere(&predictedPlayer, at);
 }
 
 static void Net_ResetPredictionData(void)
@@ -96,8 +101,12 @@ void Net_CorrectPrediction(void)
     auto olook_ang    = predictedPlayer.olook_ang;
     auto scream_voice = predictedPlayer.scream_voice;
 
+    // The copy holds more than the player (sprites, game variables), so it
+    // always starts again from the game.
+    nnb_predictat_t actual;
+    Net_PredictWhere(p, &actual);
+    NNB_PredictCheck(&g_dukePredict, movefifoplc, &actual, true);
     Net_ResetPredictionData();
-    predictfifoplc = movefifoplc;
     Net_DoPrediction(PREDICTSTATE_CORRECT);
 
     // Annoying Hacks to stop clobbering. Will need to figure out better ways to fix these.
@@ -256,7 +265,7 @@ void Net_DoPrediction(int state)
     Net_SwapPredictedLinkedLists();
 
     // Process
-    while (predictfifoplc < g_player[myconnectindex].movefifoend) Net_ProcessPrediction();
+    NNB_PredictAdvance(&g_dukePredict, g_player[myconnectindex].movefifoend, Net_ProcessPrediction);
     // -------
 
     Net_SwapPredictedLinkedLists();

@@ -47,6 +47,8 @@
 #include "nnbjs.h"       // NNBuild: server scripts (--js)
 #include "config.h"      // KeyboardKeys, gamefunc_SendMessage
 #include "nnbscore.h"    // NNBuild: scoreboard ping
+#include "nnbsynccheck.h" // NNBuild: the desync check every game uses
+#include "nnblatejoin.h"  // NNBuild: taking players into a running match, the waits (every game)
 
 #include <stdio.h>
 
@@ -130,9 +132,7 @@ static uint32_t    s_goneTick[kMaxPlayers];  // tick a quitter stops being requi
 static uint8_t     s_gone[kMaxPlayers];
 static int         s_enabled;
 static int         s_broadcastMode;  // mmulti P2P (everyone talks to everyone)
-static int         s_syncFailed;
-static uint32_t    s_syncCrc[EXNET_RINGSIZ];
-static uint8_t     s_syncHave[EXNET_RINGSIZ];
+static nnb_synccheck_t s_sync;   // glue/nnbsynccheck.h
 // Level-start barrier. A machine can reach the barrier AFTER a peer's READY has
 // already been pumped in (the joiner drains the host's game-file stream first,
 // and the host announces READY while the joiner is still loading ART), so a
@@ -141,9 +141,9 @@ static uint8_t     s_syncHave[EXNET_RINGSIZ];
 // runs the same number of them -- and treat a peer as ready for this level once
 // the generation it announced has caught up. That also makes a straggler's
 // re-announce for the level we just left harmless.
-static uint32_t    s_levelGen;
-static uint32_t    s_readyGen[kMaxPlayers];
-static uint32_t    s_lastInputMs[kMaxPlayers];  // master only: liveness watchdog
+static int32_t     s_levelGen;
+static int32_t     s_readyGen[kMaxPlayers];
+static nnb_silence_t s_heard;                   // master only: when each player's input last came (glue/nnblatejoin.h)
 // The host's console "changelevel": every machine runs the ticks before
 // s_levelTick and then goes to level s_levelTo, so all leave the level at the
 // same tick (ExNet_ChangeLevel).
@@ -167,8 +167,6 @@ static int         s_latePendingRejoin;
 static int         s_lateAssetsReady;
 static int         s_lateAssetsSent;
 static int         s_lateSnapshotReady;
-static uint32_t    s_lateStartMs;
-static uint32_t    s_lateLastAnnounceMs;
 static uint32_t    s_lateFreezeTick = UINT32_MAX;
 static uint8_t     s_lateFrozen[kMaxPlayers];
 static uint8_t     s_lateGoSlots[kMaxPlayers];
@@ -184,11 +182,7 @@ static int         s_lateGoReady;
 static int         s_lateGoHold;
 static char        s_lateName[11];
 static int         s_lateColor;
-static char       *s_lateSnapshot;
-static uint8_t    *s_lateSnapshotSeen;
-static int         s_lateSnapshotChunks;
-static int         s_lateSnapshotGot;
-static int         s_lateSnapshotLastLen;
+static nnb_chunkin_t s_lateSnapshot;   // the pieces of the EXSN image, put together (glue/nnblatejoin.h)
 
 // ---- configuration ---------------------------------------------------------
 static char s_punchTarget[128];
@@ -273,15 +267,7 @@ static int ExNet_ApplyRoster(uint8_t const *slots)
 
 static void ExNet_ClearLateSnapshot(void)
 {
-    if (s_lateSnapshot)
-        Xfree(s_lateSnapshot);
-    if (s_lateSnapshotSeen)
-        Xfree(s_lateSnapshotSeen);
-    s_lateSnapshot = NULL;
-    s_lateSnapshotSeen = NULL;
-    s_lateSnapshotChunks = 0;
-    s_lateSnapshotGot = 0;
-    s_lateSnapshotLastLen = 0;
+    NNB_ChunkInFree(&s_lateSnapshot);
 }
 
 // ---------------------------------------------------------------------------
@@ -485,14 +471,19 @@ static void ExNet_NetworkSnapshotSelftest(void)
               localSpriteOkay ? "OK" : "MISMATCH");
 }
 
-static void ExNet_ReportDesync(uint32_t tick, uint32_t mine, uint32_t theirs, int who)
+static void ExNet_ReportDesync(nnb_synccheck_t *, int, int who, int32_t tick, uint32_t mine, uint32_t theirs)
 {
-    if (s_syncFailed)
-        return;
-    s_syncFailed = 1;
-    LOG_F(ERROR, "Exhumed net: Out Of Sync at tick %u -- local crc %08x, player %d crc %08x",
+    LOG_F(ERROR, "Exhumed net: Out Of Sync at tick %d -- local crc %08x, player %d crc %08x",
           tick, mine, who, theirs);
     StatusMessage(300, "OUT OF SYNC");
+}
+
+// Every check forgotten: a new level or a late join.
+static void ExNet_SyncReset(void)
+{
+    static const char *const names[] = { "state" };
+    // One 32-bit CRC every EXNET_SYNC_INTERVAL ticks, at most four a packet.
+    NNB_SyncSetup(&s_sync, 1, 4, 4, EXNET_SYNC_INTERVAL, names);
 }
 
 // ---------------------------------------------------------------------------
@@ -529,7 +520,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
                 break;
             ExNet_UnpackInput(&pkt[5], &s_ring[from][tick & EXNET_RINGMASK]);
             s_ringHave[from][tick & EXNET_RINGMASK] = 1;
-            s_lastInputMs[from] = timerGetTicks();
+            NNB_SilenceHeard(&s_heard, from, timerGetTicks());
             break;
         }
 
@@ -537,7 +528,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
         {
             if (len < 5 || !ExNet_SlotActive(from))
                 break;
-            uint32_t const gen = NNB_get32(&pkt[1]);
+            int32_t const gen = (int32_t)NNB_get32(&pkt[1]);
             if (gen > s_readyGen[from])
                 s_readyGen[from] = gen;
             break;
@@ -545,16 +536,9 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
 
         case EXNET_PT_SYNC:
         {
-            if (len < 9 || !ExNet_SlotActive(from))
-                break;
-            uint32_t const tick = NNB_get32(&pkt[1]);
-            uint32_t const crc  = NNB_get32(&pkt[5]);
-            if (tick >= s_netTick || s_netTick - tick >= EXNET_RINGSIZ)
-                break;                                   // we have not run it yet, or it aged out
-            if (!s_syncHave[tick & EXNET_RINGMASK])
-                break;
-            if (s_syncCrc[tick & EXNET_RINGMASK] != crc)
-                ExNet_ReportDesync(tick, s_syncCrc[tick & EXNET_RINGMASK], crc, from);
+            if (!s_sync.count)
+                ExNet_SyncReset();
+            NNB_SyncUnpack(&s_sync, from, pkt + 1, len - 1, ExNet_SlotActive(from), ExNet_ReportDesync);
             break;
         }
 
@@ -707,28 +691,9 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
         {
             if (!s_lateJoiner || from != connecthead || len < 1 + 2 + 2 + 2)
                 break;
-            int const seq = NNB_get16(&pkt[1]);
-            int const total = NNB_get16(&pkt[3]);
-            int const bytes = NNB_get16(&pkt[5]);
-            if (total <= 0 || total > EXNET_LATE_MAX_BYTES / EXNET_LATE_CHUNK_SIZE
-                || seq < 0 || seq >= total || bytes <= 0 || bytes > EXNET_LATE_CHUNK_SIZE
-                || len != 1 + 2 + 2 + 2 + bytes)
+            if (NNB_ChunkGet16(&pkt[5]) != (uint32_t)(len - 7))   // nothing after the piece
                 break;
-            if (!s_lateSnapshot || s_lateSnapshotChunks != total)
-            {
-                ExNet_ClearLateSnapshot();
-                s_lateSnapshot = (char *)Xmalloc((size_t)total * EXNET_LATE_CHUNK_SIZE);
-                s_lateSnapshotSeen = (uint8_t *)Xcalloc(total, sizeof(*s_lateSnapshotSeen));
-                s_lateSnapshotChunks = total;
-            }
-            Bmemcpy(&s_lateSnapshot[seq * EXNET_LATE_CHUNK_SIZE], &pkt[7], bytes);
-            if (!s_lateSnapshotSeen[seq])
-            {
-                s_lateSnapshotSeen[seq] = 1;
-                s_lateSnapshotGot++;
-            }
-            if (seq == total - 1)
-                s_lateSnapshotLastLen = bytes;
+            NNB_ChunkIn(&s_lateSnapshot, pkt + 1, len - 1, EXNET_LATE_CHUNK_SIZE, EXNET_LATE_MAX_BYTES / EXNET_LATE_CHUNK_SIZE);
             break;
         }
 
@@ -1072,7 +1037,7 @@ static int ExNet_ApplyLateRoster(void)
     // A reclaimed slot may still carry the old process's watchdog timestamp.
     // Treat the authoritative GO as current traffic so the master gives the
     // returning client the normal input-delay window after the rebase.
-    s_lastInputMs[s_lateGoSlot] = timerGetTicks();
+    NNB_SilenceHeard(&s_heard, s_lateGoSlot, timerGetTicks());
 
     return newPlayer;
 }
@@ -1118,14 +1083,13 @@ static void ExNet_RebaseLateJoin(void)
 {
     Bmemset(s_ring, 0, sizeof(s_ring));
     Bmemset(s_ringHave, 0, sizeof(s_ringHave));
-    Bmemset(s_syncHave, 0, sizeof(s_syncHave));
+    ExNet_SyncReset();
     s_netTick = 0;
     // These initial delayed-input ticks are intentionally idle. Existing peers
     // may resume a few frames before the staging process leaves its loader, so
     // accepting a freshly sampled tick 0 input here would desync that player
     // from the joiner. Real input starts at tick EXNET_INPUT_DELAY on everyone.
     s_sendTick = EXNET_INPUT_DELAY;
-    s_syncFailed = 0;
 
     for (int slot = 0; slot < numplayers; slot++)
         if (ExNet_SlotActive(slot) && !s_gone[slot])
@@ -1165,9 +1129,14 @@ static void ExNet_LateSnapshotPath(char *path, size_t size)
 #endif
 }
 
+// The order of taking a newcomer in, its times and the giving up are the ones
+// every game shares (glue/nnblatejoin.h).
+static nnb_joinhost_t s_join = { NNB_ADMIT_IDLE, -1 };
+
 static void ExNet_AbortLateJoin(char const *reason)
 {
     int const slot = s_latePendingSlot;
+    NNB_JoinHostReset(&s_join);
     LOG_F(WARNING, "Exhumed net: late join aborted%s%s", reason ? ": " : "", reason ? reason : "");
 
     // Existing peers may already be parked at the agreed tick. A special
@@ -1215,39 +1184,29 @@ static int ExNet_SendLateSnapshot(void)
         return 0;
     }
 
-    int const chunks = ((int)fileBytes + EXNET_LATE_CHUNK_SIZE - 1) / EXNET_LATE_CHUNK_SIZE;
-    if (chunks <= 0 || chunks > 65535)
+    char *const image = (char *)Xmalloc(fileBytes);
+    if (Bfread(image, 1, fileBytes, fp) != (size_t)fileBytes)
     {
+        Xfree(image);
         Bfclose(fp);
         remove(path);
-        ExNet_AbortLateJoin("EXSN image has too many chunks");
+        ExNet_AbortLateJoin("could not read the EXSN image");
         return 0;
     }
 
+    // In pieces, without overrunning the reliable window (glue/nnblatejoin.h).
     LOG_F(INFO, "Exhumed net: streaming %ld-byte EXSN image to staged slot %d", fileBytes, s_latePendingSlot);
-    for (int seq = 0; seq < chunks; seq++)
+    uint8_t const head = EXNET_PT_LATE_SNAPSHOT;
+    bool const sent = NNB_ChunkSend(&head, 1, image, (int32_t)fileBytes, EXNET_LATE_CHUNK_SIZE,
+                                    [](const uint8_t *pkt, int len) { ExNet_SendDirect(s_latePendingSlot, (void *)pkt, len); },
+                                    [] { return ExNet_DrainReliableWindow() != 0; });
+    Xfree(image);
+    if (!sent)
     {
-        int const bytes = min(EXNET_LATE_CHUNK_SIZE, (int)fileBytes - seq * EXNET_LATE_CHUNK_SIZE);
-        uint8_t pkt[1 + 2 + 2 + 2 + EXNET_LATE_CHUNK_SIZE];
-        pkt[0] = EXNET_PT_LATE_SNAPSHOT;
-        NNB_put16((char *)&pkt[1], (uint16_t)seq);
-        NNB_put16((char *)&pkt[3], (uint16_t)chunks);
-        NNB_put16((char *)&pkt[5], (uint16_t)bytes);
-        if (Bfread(&pkt[7], 1, bytes, fp) != (size_t)bytes)
-        {
-            Bfclose(fp);
-            remove(path);
-            ExNet_AbortLateJoin("could not read an EXSN chunk");
-            return 0;
-        }
-        ExNet_SendDirect(s_latePendingSlot, pkt, 7 + bytes);
-        if (!ExNet_DrainReliableWindow())
-        {
-            Bfclose(fp);
-            remove(path);
-            ExNet_AbortLateJoin("staged client stopped acknowledging EXSN data");
-            return 0;
-        }
+        Bfclose(fp);
+        remove(path);
+        ExNet_AbortLateJoin("staged client stopped acknowledging EXSN data");
+        return 0;
     }
     Bfclose(fp);
     remove(path);
@@ -1292,12 +1251,18 @@ static int ExNet_SendLateSnapshot(void)
     return 1;
 }
 
-static void ExNet_HostCheckLateJoin(void)
+static void ExNet_SendLateAnnounce(int slot)
 {
-    if (!s_lateJoinEnabled || !ExNet_IsServer() || !s_enabled || numplayers < 2)
-        return;
+    uint8_t announce[1] = { EXNET_PT_LATE_ANNOUNCE };
+    ExNet_SendDirect(slot, announce, sizeof(announce));
+}
 
-    if (s_latePendingSlot < 0)
+// Exhumed's steps of taking a newcomer (or a player coming back) in.
+struct ExJoinHost
+{
+    const char *why() { return "the state of the match did not reach it"; }
+
+    int pick(uint32_t)
     {
         for (int slot = 0; slot < numplayers; slot++)
         {
@@ -1311,77 +1276,103 @@ static void ExNet_HostCheckLateJoin(void)
             s_lateAssetsReady = 0;
             s_lateAssetsSent = 0;
             s_lateSnapshotReady = 0;
-            s_lateStartMs = s_lateLastAnnounceMs = timerGetTicks();
             mmulti_setextraslot(slot);
-            uint8_t announce[1] = { EXNET_PT_LATE_ANNOUNCE };
-            ExNet_SendDirect(slot, announce, sizeof(announce));
             LOG_F(INFO, "Exhumed net: staged %s in transport slot %d",
                   rejoin ? "rejoiner" : "late joiner", slot);
-            return;
+            return slot;
         }
-        return;
+        return -1;
     }
 
-    uint32_t const now = timerGetTicks();
-    if (now - s_lateStartMs > 120000)
-    {
-        ExNet_AbortLateJoin("staged client timed out");
-        return;
-    }
+    void offer(int slot) { ExNet_SendLateAnnounce(slot); }
+    int answered(int, uint32_t) { return s_lateAssetsReady; }
 
-    if (!s_lateAssetsReady && now - s_lateLastAnnounceMs >= 500)
+    void prepare(int slot)
     {
-        s_lateLastAnnounceMs = now;
-        uint8_t announce[1] = { EXNET_PT_LATE_ANNOUNCE };
-        ExNet_SendDirect(s_latePendingSlot, announce, sizeof(announce));
-    }
-
-    if (s_lateAssetsReady && !s_lateAssetsSent)
-    {
-        ExNet_SendGameFiles(s_latePendingSlot);
+        ExNet_SendGameFiles(slot);
         s_lateAssetsSent = 1;
         LOG_F(INFO, "Exhumed net: staged client received game files; waiting for snapshot readiness");
-        return;
     }
 
-    if (!s_lateSnapshotReady)
-        return;
+    int prepared(int, uint32_t) { return s_lateSnapshotReady; }
+    void keepAlive(int) {}
 
-    if (s_lateFreezeTick == UINT32_MAX)
+    // Not a drain: every machine stops at a tick a little ahead.
+    void freeze()
     {
         s_lateFreezeTick = s_netTick + EXNET_LATE_FREEZE_LEAD;
         Bmemset(s_lateFrozen, 0, sizeof(s_lateFrozen));
-        uint8_t freeze[1 + 4];
-        freeze[0] = EXNET_PT_LATE_FREEZE;
-        NNB_put32((char *)&freeze[1], s_lateFreezeTick);
-        ExNet_Broadcast(freeze, sizeof(freeze));
+        uint8_t pkt[1 + 4];
+        pkt[0] = EXNET_PT_LATE_FREEZE;
+        NNB_put32((char *)&pkt[1], s_lateFreezeTick);
+        ExNet_Broadcast(pkt, sizeof(pkt));
         LOG_F(INFO, "Exhumed net: late join will freeze at tick %u", s_lateFreezeTick);
-        return;
     }
 
-    if (s_netTick != s_lateFreezeTick)
+    int frozen(uint32_t)
+    {
+        if (s_netTick != s_lateFreezeTick)
+            return 0;
+        s_lateFrozen[myconnectindex] = 1;
+        for (int slot = 0; slot < numplayers; slot++)
+            // A rejoiner still has an active compact roster entry, but it was
+            // already LogoffPlayer()'d and is deliberately outside normal traffic
+            // until GO. It cannot acknowledge this freeze from its loader.
+            if (ExNet_SlotActive(slot) && !s_gone[slot] && !s_lateFrozen[slot])
+                return 0;
+        return 1;
+    }
+
+    // (ExNet_SendLateSnapshot gives up itself, saying why.)
+    int finish(int) { return ExNet_SendLateSnapshot() ? NNB_FINISH_IN : NNB_FINISH_FAILED; }
+
+    void forget(int, const char *why)
+    {
+        if (s_latePendingSlot >= 0)
+            ExNet_AbortLateJoin(why ? why : "its turn is over");
+    }
+};
+
+static void ExNet_HostCheckLateJoin(void)
+{
+    if (!s_lateJoinEnabled || !ExNet_IsServer() || !s_enabled || numplayers < 2)
         return;
 
-    s_lateFrozen[myconnectindex] = 1;
-    for (int slot = 0; slot < numplayers; slot++)
-        // A rejoiner still has an active compact roster entry, but it was
-        // already LogoffPlayer()'d and is deliberately outside normal traffic
-        // until GO. It cannot acknowledge this freeze from its loader.
-        if (ExNet_SlotActive(slot) && !s_gone[slot] && !s_lateFrozen[slot])
-            return;
-
-    ExNet_SendLateSnapshot();
+    // Two minutes for each step at most.
+    static nnb_joinlimits_t const limits = { 500, 120000, 0, 120000, 120000 };
+    ExJoinHost game;
+    NNB_JoinHostService(&s_join, game, limits, timerGetTicks());
 }
+
+static int ExNet_EnterLateJoin(void);
 
 int ExNet_LoadLateJoinSnapshot(void)
 {
     if (!s_lateJoiner)
         return 0;
 
-    uint32_t const start = timerGetTicks();
-    uint32_t lastReady = 0;
-    while (!s_lateGoReady || !s_lateSnapshot || s_lateSnapshotGot < s_lateSnapshotChunks
-           || s_lateSnapshotLastLen <= 0)
+    // Exhumed's steps of coming into a running match, in the order every game
+    // shares (glue/nnblatejoin.h). The host has offered the place already.
+    struct ExJoining
+    {
+        uint32_t start;
+        bool offered() { return true; }
+        void answer() { ExNet_SendLateReady(1); }
+        bool here() { return s_lateGoReady && NNB_ChunkInComplete(&s_lateSnapshot); }
+        bool enter() { return ExNet_EnterLateJoin() != 0; }
+        uint32_t heard() { return start; }      // two minutes in all
+        void fail(const char *why)
+        {
+            LOG_F(WARNING, "Exhumed net: timed out waiting for the late-join EXSN image (%s)", why);
+            ExNet_ClearLateSnapshot();
+        }
+    } game;
+
+    nnb_joining_t coming;
+    game.start = timerGetTicks();
+    NNB_JoiningStart(&coming, game.start);
+    uint32_t lastReady = game.start;
+    for (;;)
     {
         handleevents();
         ExNet_Pump();
@@ -1391,14 +1382,20 @@ int ExNet_LoadLateJoinSnapshot(void)
             lastReady = now;
             ExNet_SendLateReady(1);
         }
-        if (quitevent || now - start > 120000)
+        if (quitevent)
         {
-            LOG_F(WARNING, "Exhumed net: timed out waiting for the late-join EXSN image");
-            ExNet_ClearLateSnapshot();
+            game.fail("closed by the player");
             return 0;
         }
+        int const r = NNB_JoiningService(&coming, game, 0, 120000, now);
+        if (r <= 0)
+            return r == 0;
     }
+}
 
+// The state of the match and the host's GO are here: step in.
+static int ExNet_EnterLateJoin(void)
+{
     int const player = ExNet_ApplyLateRoster();
     if (player < 0)
     {
@@ -1409,9 +1406,9 @@ int ExNet_LoadLateJoinSnapshot(void)
 
     char path[BMAX_PATH];
     ExNet_LateSnapshotPath(path, sizeof(path));
-    int const bytes = (s_lateSnapshotChunks - 1) * EXNET_LATE_CHUNK_SIZE + s_lateSnapshotLastLen;
+    int const bytes = NNB_ChunkInSize(&s_lateSnapshot);
     FILE *const fp = Bfopen(path, "wb");
-    if (!fp || Bfwrite(s_lateSnapshot, 1, bytes, fp) != (size_t)bytes)
+    if (!fp || Bfwrite(s_lateSnapshot.data, 1, bytes, fp) != (size_t)bytes)
     {
         if (fp) Bfclose(fp);
         remove(path);
@@ -1431,6 +1428,7 @@ int ExNet_LoadLateJoinSnapshot(void)
     }
     return 1;
 }
+
 
 void ExNet_Connect(int argc, char const * const *argv, int firstnet)
 {
@@ -1584,11 +1582,10 @@ void ExNet_LevelStart(void)
 
     Bmemset(s_ring,     0, sizeof(s_ring));
     Bmemset(s_ringHave, 0, sizeof(s_ringHave));
-    Bmemset(s_syncHave, 0, sizeof(s_syncHave));
+    ExNet_SyncReset();
     s_levelGen++;
     s_netTick   = 0;
     s_sendTick  = 0;
-    s_syncFailed = 0;
 
     // Nobody has published input for the first EXNET_INPUT_DELAY ticks yet --
     // by construction, since publishing runs ahead of simulation by exactly
@@ -1599,51 +1596,54 @@ void ExNet_LevelStart(void)
             for (uint32_t t = 0; t < EXNET_INPUT_DELAY; t++)
                 s_ringHave[p][t & EXNET_RINGMASK] = 1;
 
-    s_readyGen[myconnectindex] = s_levelGen;
-
-    uint8_t pkt[5];
-    pkt[0] = EXNET_PT_READY;
-    NNB_put32((char *)&pkt[1], s_levelGen);
-    ExNet_Broadcast(pkt, sizeof(pkt));
-
     LOG_F(INFO, "Exhumed net: waiting for all %d active player(s) at the level-start barrier...", s_activePlayers);
 
-    int const startTic = (int)totalclock;
-    int lastAnnounce = startTic;
+    // The wait every game shares (glue/nnblatejoin.h). Exhumed's players all
+    // hear each other; the "ready" carries the level's number, so it is said
+    // again every second (a peer that was still loading when the first went
+    // out has no other way to learn this machine is here) and a copy of it
+    // does no harm.
+    struct ExBarrier
+    {
+        int32_t &ready(int p) { return s_readyGen[p]; }
+        uint32_t players()
+        {
+            uint32_t mask = 0;
+            for (int p = 0; p < numplayers; p++)
+                if (ExNet_SlotActive(p))
+                    mask |= 1u << p;
+            return mask;
+        }
+        void send(int, int32_t gen)
+        {
+            uint8_t pkt[5];
+            pkt[0] = EXNET_PT_READY;
+            NNB_put32((char *)&pkt[1], (uint32_t)gen);
+            ExNet_Broadcast(pkt, sizeof(pkt));
+        }
+        // A player that has gone is not waited for; after 30 s the level
+        // starts anyway.
+        bool giveUp(int p, uint32_t ms) { return s_gone[p] || ms > 30000; }
+    } game;
+
+    s_readyGen[myconnectindex] = s_levelGen - 1;   // counted up to the level's number
+    nnb_barrier_t barrier;
+    NNB_BarrierEnter(&barrier, game, myconnectindex, connecthead, true, timerGetTicks(), 1000);
+
     for (;;)
     {
         handleevents();
         ExNet_Pump();
         ExNet_HostAdvertise();
 
-        int all = 1;
-        for (int p = 0; p < numplayers; p++)
-            if (ExNet_SlotActive(p) && s_readyGen[p] < s_levelGen && !s_gone[p]) { all = 0; break; }
-        if (all)
-            break;
-
         if (quitevent)
             return;
 
-        // Re-announce periodically: a peer that was still loading when our first
-        // READY went out has no other way to learn we are here.
-        //
-        // Edge-triggered on purpose. This loop spins thousands of times per
-        // second while totalclock only advances at 120 Hz, so a plain
-        // "elapsed % 120 == 0" test re-broadcast on EVERY iteration that fell
-        // inside the matching tic -- hundreds of duplicate READYs, which filled
-        // mmulti's 512-entry output ring ("output pakbuf filled for peer 0")
-        // and cost us the host's own READY. A joiner that reached the barrier
-        // before the host then waited there forever.
-        if ((int)totalclock - lastAnnounce >= 120)
+        uint32_t const now = timerGetTicks();
+        if (NNB_BarrierPoll(&barrier, game, now) == NNB_BARRIER_DONE)
         {
-            lastAnnounce = (int)totalclock;
-            ExNet_Broadcast(pkt, 1);
-        }
-
-        if ((int)totalclock - startTic > 120 * 30)
-        {
-            LOG_F(WARNING, "Exhumed net: level-start barrier timed out, starting anyway");
+            if (now - barrier.start > 30000)
+                LOG_F(WARNING, "Exhumed net: level-start barrier timed out, starting anyway");
             break;
         }
     }
@@ -1715,12 +1715,12 @@ static void ExNet_CheckTimeouts(void)
     {
         if (!ExNet_SlotActive(p) || p == myconnectindex || s_gone[p])
             continue;
-        if (!s_lastInputMs[p])                    // never heard from yet: start the clock
+        if (!s_heard.heard[p])                    // never heard from yet: start the clock
         {
-            s_lastInputMs[p] = now;
+            NNB_SilenceHeard(&s_heard, p, now);
             continue;
         }
-        if (now - s_lastInputMs[p] < EXNET_INPUT_TIMEOUT_MS)
+        if (NNB_SilenceFor(&s_heard, p, now) < EXNET_INPUT_TIMEOUT_MS)
             continue;
 
         // Everyone is stalled on the same first missing tick, so naming the
@@ -1937,16 +1937,25 @@ void ExNet_EndTick(void)
 
     ExNet_NetworkSnapshotSelftest();
 
-    s_syncCrc[t & EXNET_RINGMASK]  = crc;
-    s_syncHave[t & EXNET_RINGMASK] = 1;
-
     if ((t % EXNET_SYNC_INTERVAL) == 0)
     {
-        uint8_t pkt[9];
+        if (!s_sync.count)
+            ExNet_SyncReset();
+        NNB_SyncRecord(&s_sync, (int32_t)t, &crc, ExNet_ReportDesync);
+        uint8_t pkt[1 + 1 + 4 * (4 + 4)];
         pkt[0] = EXNET_PT_SYNC;
-        NNB_put32((char *)&pkt[1], t);
-        NNB_put32((char *)&pkt[5], crc);
-        ExNet_Broadcast(pkt, sizeof(pkt));
+        ExNet_Broadcast(pkt, 1 + NNB_SyncPack(&s_sync, pkt + 1));
+    }
+
+    {
+        static int faultAt = -1;
+        if (faultAt < 0)
+            faultAt = NNB_SyncTestFaultTick(nullptr);
+        if (faultAt > 0 && t == (uint32_t)faultAt)
+        {
+            RandomTestSpoil();
+            LOG_F(WARNING, "Test: the random seed was changed on this computer at its tick %u (NNB_DESYNC_AT)", t);
+        }
     }
 
     // NNB_EXNET_DEBUG=<ticks> traces the lockstep cursor. Without it a clean

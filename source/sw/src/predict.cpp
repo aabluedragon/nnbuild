@@ -28,6 +28,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define QUIET
 #include "build.h"
 #include "nnbsimclock.h"
+#include "nnbpredict.h"
 #include "viewtrace.h"
 #include "common.h"
 
@@ -53,16 +54,9 @@ PLAYER PredictPlayer;
 USER PredictUser;
 PLAYERp ppp = &PredictPlayer;
 
-typedef struct
-{
-    int x,y,z;
-    int bob_z;
-    fix16_t q16horiz, q16ang;
-    short filler;
-} PREDICT, *PREDICTp;
-
-PREDICT Predict[MOVEFIFOSIZ];
-unsigned int predictmovefifoplc;
+// The count of ticks, the record of where each put the player, the check and
+// the running again are the ones every game shares (glue/nnbpredict.h).
+static nnb_predict_t SwPredict;
 
 // The course the view was drawn along before a wrong prediction was made
 // again (CorrectPrediction), for PredictSmoothView.
@@ -144,19 +138,26 @@ PredictDebug(PLAYERp ppp)
 #endif
 
 
-void
-DoPrediction(PLAYERp ppp)
+// Where the prediction compares the player: its place, the bob of its view
+// (in z), where it faces and looks.
+static void PredictWhere(PLAYERp pp, nnb_predictat_t *at)
+{
+    at->x = pp->posx;
+    at->y = pp->posy;
+    at->z = pp->posz + pp->bob_z;
+    at->ang = pp->q16ang;
+    at->horiz = pp->q16horiz;
+}
+
+// One tick of prediction: tick <tick> of this player's input on the copy (ppp).
+static void
+PredictTick(int tick, nnb_predictat_t *at)
 {
     USERp u;
     SPRITE spr;
     int bakrandomseed;
 
-    // routine called from MoveLoop
-
-    if (!PredictionOn)
-        return;
-
-    ppp->input = Player[myconnectindex].inputfifo[predictmovefifoplc & (MOVEFIFOSIZ-1)];
+    ppp->input = Player[myconnectindex].inputfifo[tick & (MOVEFIFOSIZ-1)];
 
     // get rid of input bits so it doesn't go into other code branches that would
     // get it out of sync
@@ -209,40 +210,43 @@ DoPrediction(PLAYERp ppp)
     sprite[Player[myconnectindex].PlayerSprite] = spr;
     randomseed = bakrandomseed;
 
-    Predict[predictmovefifoplc & (MOVEFIFOSIZ-1)].q16ang = ppp->q16ang;
-    Predict[predictmovefifoplc & (MOVEFIFOSIZ-1)].x = ppp->posx;
-    Predict[predictmovefifoplc & (MOVEFIFOSIZ-1)].y = ppp->posy;
-    Predict[predictmovefifoplc & (MOVEFIFOSIZ-1)].z = ppp->posz;
-    Predict[predictmovefifoplc & (MOVEFIFOSIZ-1)].bob_z = ppp->bob_z;
-    Predict[predictmovefifoplc & (MOVEFIFOSIZ-1)].q16horiz = ppp->q16horiz;
-    predictmovefifoplc++;
+    PredictWhere(ppp, at);
 }
 
+// Predicts this player's ticks as far as its own input goes (MoveLoop).
+void
+PredictAdvance(void)
+{
+    if (!PredictionOn || !CommEnabled)
+        return;
+    NNB_PredictAdvance(&SwPredict, (int32_t)Player[myconnectindex].movefifoend, PredictTick);
+}
+
+// The tick count starts again (InitNetVars).
+void
+PredictReset(void)
+{
+    NNB_PredictReset(&SwPredict, 0);
+}
+
+unsigned int
+PredictCursor(void)
+{
+    return (unsigned int)SwPredict.cursor;
+}
+
+// The game has run tick <actualfifoplc>: if the prediction had the player
+// elsewhere, it starts again from the game's player.
 void
 CorrectPrediction(int actualfifoplc)
 {
-    PREDICTp predict = &Predict[actualfifoplc & (MOVEFIFOSIZ-1)];
-
-    if (!PredictionOn)
+    if (!PredictionOn || !CommEnabled)
         return;
 
-    if (!CommEnabled)
+    nnb_predictat_t actual;
+    PredictWhere(&Player[myconnectindex], &actual);
+    if (!NNB_PredictCheck(&SwPredict, actualfifoplc + 1, &actual, false))
         return;
-
-    // see if player position is predicted position
-    if (predict->q16ang == Player[myconnectindex].q16ang &&
-        predict->x == Player[myconnectindex].posx &&
-        predict->y == Player[myconnectindex].posy &&
-        predict->z == Player[myconnectindex].posz &&
-        predict->bob_z == Player[myconnectindex].bob_z &&
-        predict->q16horiz == Player[myconnectindex].q16horiz
-        )
-    {
-        return;
-    }
-
-//    //DSPRINTF(ds,"PREDICT ERROR: %ld %ld %ld %ld %ld %ld %ld %ld %ld %ld", fix16_to_int(predict->q16ang),  fix16_to_int(Player[myconnectindex].q16ang), predict->x,    Player[myconnectindex].posx, predict->y,    Player[myconnectindex].posy, predict->z,    Player[myconnectindex].posz,  fix16_to_int(predict->q16horiz),fix16_to_int(Player[myconnectindex].q16horiz));
-//    MONO_PRINT(ds);
 
     viewtrace_correction(actualfifoplc);
 
@@ -255,13 +259,7 @@ CorrectPrediction(int actualfifoplc)
     }
 
     InitPrediction(&Player[myconnectindex]);
-    // puts the predicted pos back to actual pos
-    predictmovefifoplc = movefifoplc;
-
-    while (predictmovefifoplc < Player[myconnectindex].movefifoend)
-    {
-        DoPrediction(ppp);
-    }
+    NNB_PredictAdvance(&SwPredict, (int32_t)Player[myconnectindex].movefifoend, PredictTick);
 }
 
 // Whether the local player's own view in a network game can be drawn from
@@ -312,63 +310,45 @@ void
 PredictSmoothView(PLAYERp camerapp, int predratio, int gameratio, int *x, int *y, int *z)
 {
     static PLAYERp lastsrc;
-    static double ex, ey, ez, lastms;
+    static nnb_predictease_t ease;   // glue/nnbpredict.h
 
     double const now = timerGetFractionalTicks();
-    double const dt = now - lastms;
-    lastms = now;
 
     if (!PredictionOn || !CommEnabled || (camerapp != ppp && camerapp != Player + myconnectindex))
     {
         lastsrc = NULL;
-        ex = ey = ez = 0;
+        NNB_PredictEaseStop(&ease);
+        ease.lastMs = now;
         PredictCorrected = FALSE;
         return;
     }
 
-    if (dt > 0)
-    {
-        double const k = exp(-dt / 40.0);
-        ex *= k;
-        ey *= k;
-        ez *= k;
-    }
-
     SWBOOL jumped = FALSE;
-    int fx = 0, fy = 0, fz = 0;     // the view on the course it was on
+    int32_t from[3], to[3];         // the view on the course it was on, and on the one it is on now
     PREDICT_COURSE c;
 
     if (lastsrc && camerapp != lastsrc)
     {
         PredictGetCourse(lastsrc, &c);
-        PredictCourseAt(&c, lastsrc == ppp ? predratio : gameratio, &fx, &fy, &fz);
+        PredictCourseAt(&c, lastsrc == ppp ? predratio : gameratio, &from[0], &from[1], &from[2]);
         jumped = TRUE;
     }
     else if (PredictCorrected && camerapp == ppp && lastsrc == ppp)
     {
-        PredictCourseAt(&PredictOldCourse, predratio, &fx, &fy, &fz);
+        PredictCourseAt(&PredictOldCourse, predratio, &from[0], &from[1], &from[2]);
         jumped = TRUE;
     }
 
     if (jumped)
     {
         PredictGetCourse(camerapp, &c);
-        int nx, ny, nz;
-        PredictCourseAt(&c, camerapp == ppp ? predratio : gameratio, &nx, &ny, &nz);
-
-        double const dx = ex + (fx - nx), dy = ey + (fy - ny), dz = ez + (fz - nz);
-        if (fabs(dx) < 1024 && fabs(dy) < 1024 && fabs(dz) < Z(64))
-            ex = dx, ey = dy, ez = dz;
-        else
-            ex = ey = ez = 0;
+        PredictCourseAt(&c, camerapp == ppp ? predratio : gameratio, &to[0], &to[1], &to[2]);
     }
 
     PredictCorrected = FALSE;
     lastsrc = camerapp;
 
-    *x += (int)ex;
-    *y += (int)ey;
-    *z += (int)ez;
+    NNB_PredictEase(&ease, now, jumped ? from : nullptr, jumped ? to : nullptr, 1024, Z(64), x, y, z);
 }
 
 // The clock everything the game moves is drawn by (glue/nnbsimclock.h).
