@@ -69,10 +69,14 @@ bool softsurface_initialize(vec2_t bufferResolution,
     scanPosLookupTable = (uint16_t *)(buffer + newBufferSize);
 
     // calculate the scanPosLookupTable for horizontal scaling
-    uint32_t incr = recXScale16;
+    // NNBuild: each picture pixel takes the source pixel under its middle.
+    // Starting a whole step in read one source pixel ahead: unscaled, every
+    // row lost its first pixel and ended with the next row's first (the web
+    // build, which shows the picture through this, had a wrong right edge).
+    uint32_t incr = recXScale16 >> 1;
     for (int32_t i = 0; i < destBufferRes.x; ++i)
     {
-        scanPosLookupTable[i] = incr >> 16;
+        scanPosLookupTable[i] = min<uint32_t>(incr >> 16, bufferRes.x - 1);
         incr += recXScale16;
     }
 
