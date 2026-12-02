@@ -1337,6 +1337,27 @@ vec2_t G_ScreenText(const int32_t font,
     return size;
 }
 
+// NNBuild: Ion Fury's small font has tiles about twice as large as Duke's
+// (13x18 for an 'A'); its own scripts draw it at a quarter of that
+// (gametext_zoom 16384). Drawn here at full size, and the multiplayer messages
+// (f & 4) at the chat scale on top of it, its letters filled a third of the
+// screen. Every line of this text takes the size Ion Fury's own text has.
+static int32_t G_FuryTextZoom(int32_t f, int32_t z)
+{
+    int32_t const zoom = (ud.gametext_zoom > 0 && ud.gametext_zoom < 65536) ? ud.gametext_zoom : 16384;
+    int32_t const base = scale(z, zoom, 65536);
+    if (!(f & 4))
+        return base;
+    // f & 4 draws in screen pixels through textsc(): the chat scale is taken
+    // back out, and the size follows the screen's height as the 320x200 text does.
+    return scale(scale(base, ydim, 200), 65536, max(1, textsc(65536)));
+}
+
+static inline int32_t G_FuryTextLineHeight(int32_t tile, int32_t z)
+{
+    return ((tilesiz[tile + ('A' - '!')].y + 2) * z) >> 16;
+}
+
 int32_t G_PrintGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const char *t,
     int32_t s, int32_t p, int32_t o,
     int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t z)
@@ -1349,6 +1370,17 @@ int32_t G_PrintGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const cha
 
     if (t == NULL)
         return -1;
+
+    // Ion Fury: its own size, its letters' own widths (no fixed-width digits),
+    // and its own space (MEDFONT_XSPACE: 8).
+    bool const fury = FURY && tile == STARTALPHANUM && !(o & 256);
+    if (fury)
+    {
+        z = G_FuryTextZoom(f, z);
+        f &= ~(8 | 2);
+        squishtext = 0;
+    }
+    int32_t const spacew = (fury || (f & 8)) ? 8 : 5;
 
     if (o & 256)
     {
@@ -1367,7 +1399,7 @@ int32_t G_PrintGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const cha
 
             if (*t == 32)
             {
-                newx += ((((f & 8) ? 8 : 5) - squishtext) * z) >> 16;
+                newx += ((spacew - squishtext) * z) >> 16;
                 continue;
             }
 
@@ -1383,7 +1415,7 @@ int32_t G_PrintGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const cha
 
             newx += i = ((((f & 8) ? 8 : tilesiz[ac].x) - squishtext) * z) >> 16;
 
-            if (*t >= '0' && *t <= '9')
+            if (!fury && *t >= '0' && *t <= '9')
                 newx -= i - ((8 * z) >> 16);
         } while (*(++t));
 
@@ -1403,7 +1435,7 @@ int32_t G_PrintGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const cha
 
         if (*t == 32)
         {
-            x += ((((f & 8) ? 8 : 5) - squishtext) * z) >> 16;
+            x += ((spacew - squishtext) * z) >> 16;
             continue;
         }
 
@@ -1448,13 +1480,13 @@ int32_t G_PrintGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const cha
             ((8 - squishtext) * z) >> 16 :
             ((tilesiz[ac].x - squishtext) * z) >> 16;
 
-        if ((*t >= '0' && *t <= '9'))
+        if (!fury && (*t >= '0' && *t <= '9'))
             x -= i - ((8 * z) >> 16);
 
         if ((o & 256) == 0) //  wrapping long strings doesn't work for precise coordinates due to overflow
         {
             if (((f & 4) ? textsc(x) : x) > (ud.config.ScreenWidth - USERQUOTE_RIGHTOFFSET))
-                x = origx, y += (8 * z) >> 16;
+                x = origx, y += fury ? G_FuryTextLineHeight(tile, z) : (8 * z) >> 16;
         }
     } while (*(++t));
 
@@ -1467,6 +1499,21 @@ int G_GameTextLen(int x,const char *t)
 
     if (t == NULL)
         return -1;
+
+    if (FURY)   // measured as G_PrintGameText draws it for a message (f & 4)
+    {
+        int32_t const z = G_FuryTextZoom(4, 65536);
+        int32_t w = 0;
+        for (; *t; ++t)
+        {
+            if (*t == 32) { w += 8 * z; continue; }
+            ac = *t - '!' + STARTALPHANUM;
+            if (ac < STARTALPHANUM || ac > (STARTALPHANUM + 93))
+                break;
+            w += tilesiz[ac].x * z;
+        }
+        return textsc(x + (w >> 16));
+    }
 
     do
     {
@@ -1507,22 +1554,28 @@ void G_DrawWavyCenteredText(int32_t y, const char *t, int32_t tc)
 
     // Measure the (unscaled, 320-wide space) width so we can centre it.
     int32_t w = 0;
+    // In 1/65536ths: Ion Fury's letters are drawn smaller (G_FuryTextZoom).
+    int32_t const z = FURY ? G_FuryTextZoom(0, 65536) : 65536;
+    auto const advance = [z](char c, int32_t ac) -> int32_t {
+        if (c == ' ') return (FURY ? 8 : 5) * z;
+        return (!FURY && c >= '0' && c <= '9') ? (8 << 16) : tilesiz[ac].x * z;
+    };
     for (const char *s = t; *s; ++s)
     {
-        if (*s == ' ') { w += 5; continue; }
         int32_t const ac = *s - '!' + STARTALPHANUM;
-        if ((unsigned)(ac - STARTALPHANUM) > 93u) continue;
-        w += (*s >= '0' && *s <= '9') ? 8 : tilesiz[ac].x;
+        if (*s != ' ' && (unsigned)(ac - STARTALPHANUM) > 93u) continue;
+        w += advance(*s, ac);
     }
 
-    int32_t x = 160 - (w >> 1);
+    int32_t x16 = (160 << 16) - (w >> 1);
     int32_t i = 0;
     char one[2] = { 0, 0 };
     for (const char *s = t; *s; ++s)
     {
-        if (*s == ' ') { x += 5; continue; }
         int32_t const ac = *s - '!' + STARTALPHANUM;
+        if (*s == ' ') { x16 += advance(' ', ac); continue; }
         if ((unsigned)(ac - STARTALPHANUM) > 93u) continue;
+        int32_t const x = x16 >> 16;
 
         // Colour drift: neighbouring letters differ by one step and the whole
         // pattern scrolls one step every half-second, so colour ripples slowly
@@ -1541,7 +1594,7 @@ void G_DrawWavyCenteredText(int32_t y, const char *t, int32_t tc)
         // that one column so every glyph lands exactly where we place it.
         gametextpalbits((x == 160) ? 161 : x, y, one, shade, pal, 2);
         ++i;
-        x += (*s >= '0' && *s <= '9') ? 8 : tilesiz[ac].x;
+        x16 += advance(*s, ac);
     }
 }
 
@@ -1917,28 +1970,31 @@ static void G_PrintGameQuotes(void)
     //quotebotgoal = j;
     //j = quotebot;
     j = scale(j,ydim,200);
+    // A message line's height on screen (Ion Fury's letters are taller).
+    int32_t const lineh = FURY ? max(textsc(8), textsc(G_FuryTextLineHeight(STARTALPHANUM, G_FuryTextZoom(4, 65536))))
+                               : textsc(8);
     for (i=MAXUSERQUOTES-1;i>=0;i--)
     {
         if (user_quote_time[i] <= 0) continue;
         k = user_quote_time[i];
         if (hud_glowingquotes)
         {
-            if (k > 4) { mpgametext(j,user_quote[i],(sintable[(((int32_t)totalclock+(i<<2))<<5)&2047]>>11),2+8+16); j += textsc(8); }
-            else if (k > 2) { mpgametext(j,user_quote[i],(sintable[(((int32_t)totalclock+(i<<2))<<5)&2047]>>11),2+8+16+1); j += textsc(k<<1); }
-            else { mpgametext(j,user_quote[i],(sintable[(((int32_t)totalclock+(i<<2))<<5)&2047]>>11),2+8+16+1+32); j += textsc(k<<1); }
+            if (k > 4) { mpgametext(j,user_quote[i],(sintable[(((int32_t)totalclock+(i<<2))<<5)&2047]>>11),2+8+16); j += lineh; }
+            else if (k > 2) { mpgametext(j,user_quote[i],(sintable[(((int32_t)totalclock+(i<<2))<<5)&2047]>>11),2+8+16+1); j += ((lineh*k)>>2); }
+            else { mpgametext(j,user_quote[i],(sintable[(((int32_t)totalclock+(i<<2))<<5)&2047]>>11),2+8+16+1+32); j += ((lineh*k)>>2); }
         }
         else
         {
-            if (k > 4) { mpgametext(j,user_quote[i],0,2+8+16); j += textsc(8); }
-            else if (k > 2) { mpgametext(j,user_quote[i],0,2+8+16+1); j += textsc(k<<1); }
-            else { mpgametext(j,user_quote[i],0,2+8+16+1+32); j += textsc(k<<1); }
+            if (k > 4) { mpgametext(j,user_quote[i],0,2+8+16); j += lineh; }
+            else if (k > 2) { mpgametext(j,user_quote[i],0,2+8+16+1); j += ((lineh*k)>>2); }
+            else { mpgametext(j,user_quote[i],0,2+8+16+1+32); j += ((lineh*k)>>2); }
         }
         l = G_GameTextLen(USERQUOTE_LEFTOFFSET,OSD_StripColors(tempbuf,user_quote[i]));
         while (l > (ud.config.ScreenWidth - USERQUOTE_RIGHTOFFSET))
         {
             l -= (ud.config.ScreenWidth-USERQUOTE_RIGHTOFFSET);
-            if (k > 4) j += textsc(8);
-            else j += textsc(k<<1);
+            if (k > 4) j += lineh;
+            else j += ((lineh*k)>>2);
 
         }
     }

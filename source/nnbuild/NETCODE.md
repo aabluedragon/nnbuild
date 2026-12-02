@@ -59,6 +59,15 @@ drawing, menu, sound and prediction ones, `VM_EventIsLocal`):
 - a player whose health, armour and ammo caps were never set (CON sets player
   0's only) takes `connecthead`'s at level start (`P_InheritPlayerCaps`), as a
   late joiner does;
+- the variables Ion Fury keeps one player's state in (damage seen, screen
+  shake, the weapon's state, buttons held), shared by every player in its
+  scripts, are each player's own (`GAMEVAR_EACHPLAYER`, `Gv_EachPlayerVar`,
+  gamevars.cpp; found by reading the scripts: the shared variables only the
+  player's own code writes, and a few more). Code run for no player (the
+  world, level start) writes every player's and reads the first player's.
+  Shared, every player's code overwrote the others': the "just hurt" check
+  fired every tick (red screen, shaking), and a held button counted down once
+  per player;
 - a sound a packet sets off as it arrives (chat, a server line) stays out of
   the sound record, even when packets are read during a tick
   (`g_nnbLocalDepth`, `Net_ParsePackets`).

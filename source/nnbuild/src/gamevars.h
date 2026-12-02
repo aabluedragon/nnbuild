@@ -35,6 +35,7 @@ enum GamevarFlags_t {
     GAMEVAR_NOMULTI     = 0x00080000, // don't attach to multiplayer packets
     GAMEVAR_Q16PTR      = 0x00100000,
     GAMEVAR_SERIALIZE   = 0x00200000, // write into permasaves
+    GAMEVAR_EACHPLAYER  = 0x00400000, // NNBuild: a one-player game's variable made per-player (Gv_EachPlayerVar)
 
     GAMEVAR_RAWQ16PTR   = GAMEVAR_Q16PTR | GAMEVAR_SPECIAL,
     GAMEVAR_PTR_MASK    = GAMEVAR_INT32PTR | GAMEVAR_INT16PTR | GAMEVAR_INT8PTR | GAMEVAR_Q16PTR | GAMEVAR_RAWQ16PTR,
@@ -149,6 +150,24 @@ static FORCE_INLINE int __fastcall Gv_GetArrayValue(int const id, int index)
     }
 }
 
+// NNBuild: Ion Fury's scripts, written for one player, keep that player's
+// state (damage seen, screen shake, the weapon's state, held buttons) in
+// variables every player shares; in a network game each player's code
+// overwrote the others'. Those variables are made per-player
+// (GAMEVAR_EACHPLAYER, Gv_EachPlayerVar). Code that runs for no player (the
+// world, level start: player -1) writes every player's and reads the first
+// player's, as it did the one shared value; with one player nothing changes.
+extern int connecthead;
+static FORCE_INLINE bool Gv_ForEveryPlayer(gamevar_t const &var, int const playerNum)
+{
+    return EDUKE32_PREDICT_FALSE((unsigned)playerNum >= MAXPLAYERS) && (var.flags & GAMEVAR_EACHPLAYER);
+}
+static FORCE_INLINE int Gv_PlayerSlot(gamevar_t const &var, int const playerNum)
+{
+    return Gv_ForEveryPlayer(var, playerNum) ? (connecthead & (MAXPLAYERS - 1)) : (playerNum & (MAXPLAYERS - 1));
+}
+bool Gv_EachPlayerVar(char const *label);
+
 static FORCE_INLINE void __fastcall Gv_DivVar(int const id, int32_t const d)
 {
     using namespace libdivide;
@@ -164,7 +183,14 @@ static FORCE_INLINE void __fastcall Gv_DivVar(int const id, int32_t const d)
     switch (var.flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK))
     {
         case GAMEVAR_PERACTOR: iptr = &var.pValues[vm.spriteNum & (MAXSPRITES - 1)]; goto jmp;
-        case GAMEVAR_PERPLAYER: iptr = &var.pValues[vm.playerNum & (MAXPLAYERS - 1)]; fallthrough__;
+        case GAMEVAR_PERPLAYER:
+            if (Gv_ForEveryPlayer(var, vm.playerNum))
+            {
+                for (int p = 0; p < MAXPLAYERS; p++)
+                    var.pValues[p] = libdivide_s32_branchfree_do(var.pValues[p], dptr);
+                break;
+            }
+            iptr = &var.pValues[vm.playerNum & (MAXPLAYERS - 1)]; fallthrough__;
         default: jmp: *iptr = libdivide_s32_branchfree_do(*iptr, dptr); break;
 
         case GAMEVAR_RAWQ16PTR:
@@ -200,7 +226,13 @@ static FORCE_INLINE void __fastcall Gv_DivVar(int const id, int32_t const d)
                 var.lValue operator operand;                                                           \
                 break;                                                                                 \
             case GAMEVAR_PERPLAYER:                                                                    \
-                var.pValues[vm.playerNum & (MAXPLAYERS-1)] operator operand;                           \
+                if (Gv_ForEveryPlayer(var, vm.playerNum))                                              \
+                {                                                                                      \
+                    for (int p = 0; p < MAXPLAYERS; p++)                                               \
+                        var.pValues[p] operator operand;                                               \
+                }                                                                                      \
+                else                                                                                   \
+                    var.pValues[vm.playerNum & (MAXPLAYERS-1)] operator operand;                       \
                 break;                                                                                 \
             case GAMEVAR_PERACTOR:                                                                     \
                 var.pValues[vm.spriteNum & (MAXSPRITES-1)] operator operand;                           \

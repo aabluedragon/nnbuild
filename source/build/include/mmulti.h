@@ -54,7 +54,10 @@ int mmulti_getport(void);
 // 4: the state a joiner receives is one container for every game
 // (glue/nnbstate.h), and the late-join messages are laid out by one writer
 // (glue/nnbpacket.h).
-#define MMULTI_PROTOCOL 4
+// 5: Ion Fury's variables that hold one player's state are per-player
+// (gamevars.h, GAMEVAR_EACHPLAYER); the state a joiner receives lays them out
+// so, and the scripts are compiled for it.
+#define MMULTI_PROTOCOL 5
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

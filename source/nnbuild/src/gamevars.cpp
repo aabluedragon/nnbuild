@@ -200,6 +200,76 @@ static void Gv_FreeOwnPointers(gv_ownPointer *&kept, int count)
     DO_FREE_AND_NULL(kept);
 }
 
+// NNBuild: Ion Fury's variables that hold one player's state, made
+// per-player (GAMEVAR_EACHPLAYER, gamevars.h). Found by reading its scripts
+// (base game and Aftershock): shared variables the player's own code writes
+// (the player actor, the events run for a player, the states those call) and
+// nothing else writes, the screen shake and a few the items or the world also
+// set for the player (held buttons, the face, damage and sizzling).
+static char const *const g_furyEachPlayerVars[] = {
+    "bike_rank_stat", "bobcounter2", "bombette_throw", "buffer_menu", "cancel_rejump", "dialog_counter",
+    "dialog_display", "dialog_lineslow", "dialog_n1", "dialog_n2", "dialog_numlines", "dialog_portrait",
+    "fallcount", "flash_keycards", "fly_z", "get_aaa_temp", "gfy", "gfy_f",
+    "gun_pos2", "hitwall", "hlaugh_return", "hub_health_trans", "hud_shade_nextsector", "killplayer",
+    "load_game", "main_smg_fired", "minigun_heat", "minigun_shell_temp", "nogrunting", "nosavespam",
+    "other_smg", "other_smg_toggle", "p_crouch_z", "p_dead_count", "p_dead_count2", "p_drown_dmg",
+    "p_face_angry", "p_face_grin", "p_face_idle", "p_footpal", "p_jump_sound", "p_keyflash_delay",
+    "p_killfall_buffer", "p_ladder_ang", "p_ladder_horiz", "p_ladder_push", "p_ladder_x", "p_ladder_y",
+    "p_ladder_z", "p_ladderid", "p_laddermounted", "p_last_hp", "p_lastxv", "p_lastyv",
+    "p_lastz", "p_need_discard_quote", "p_need_land_z", "p_need_water_land", "p_need_water_ls", "p_need_water_rise",
+    "p_pl_ang", "p_prompt_temp", "p_roll_fast", "p_save_x", "p_save_y", "p_save_z",
+    "p_secret_quote", "p_sizzled_count", "p_skiplastgib", "p_skiplastkill", "p_slimedmg_count", "p_want_angry",
+    "p_xvel", "payne_mode", "paynekiller", "photomode_flags", "photomode_usehold", "player_has_cheated",
+    "press_alt", "press_backward", "press_crouch", "press_forward", "press_jump", "press_kick",
+    "press_left", "press_reload", "press_right", "profiler", "reset_time_input", "shakeitbaby",
+    "shakeitbaby_killer", "shakeitbabylow", "shakeitbabymed", "shakeitbabysm", "shakeitbabysm_fu", "shakeitbabysm_fu_c",
+    "skip_enter_autosave", "smooth_weaponcount", "started_from_beginning", "testsnd", "w0alt", "w1_sparkle",
+    "w2alt", "w2alt_count", "w3alt", "w3alt_ammo", "w3alt_count", "w3alt_lastinv",
+    "w4alt_zing", "w5_sparkle", "w5alt", "w5alt_delay", "w5alt_delay2", "w6_sparkle",
+    "way_nearest", "way_num", "weapon1_alt", "weapon1_alt_skill", "weapon1_alt_time", "weapon_horiz",
+    "weapon_horiz_real", "weapon_look_ang", "weapon_mini_fire", "weapon_pos", "weapon_recoilamt", "weapon_recoilflags",
+    "weapon_recoilspeed", "weapon_strafe", "weapon_sway2", "weapon_xoffset2", "weaponcycle", "weaponlast",
+    "zoom_target"
+};
+
+bool Gv_EachPlayerVar(char const *label)
+{
+    for (char const *name : g_furyEachPlayerVars)
+        if (!Bstrcmp(name, label))
+            return true;
+    return false;
+}
+
+// A saved game made before those variables were per-player holds them shared,
+// but the scripts were compiled for per-player ones: each takes the saved value
+// for every player (also in the saved states of levels left).
+static void Gv_MakeEachPlayerVars(void)
+{
+    if (!FURY)
+        return;
+    for (int i = 0; i < g_gameVarCount; i++)
+    {
+        auto &var = aGameVars[i];
+        if ((var.flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK | GAMEVAR_SYSTEM | GAMEVAR_SPECIAL)) || !Gv_EachPlayerVar(var.szLabel))
+            continue;
+        intptr_t const value = var.lValue;
+        var.flags |= GAMEVAR_PERPLAYER | GAMEVAR_EACHPLAYER;
+        var.pValues = (intptr_t *)Xcalloc(MAXPLAYERS, sizeof(intptr_t));
+        for (int p = 0; p < MAXPLAYERS; p++)
+            var.pValues[p] = value;
+        if (var.flags & GAMEVAR_NORESET)
+            continue;
+        for (auto &mapInfo : g_mapInfo)
+            if (mapInfo.savedstate)
+            {
+                intptr_t const saved = (intptr_t)mapInfo.savedstate->vars[i];
+                mapInfo.savedstate->vars[i] = (intptr_t *)Xcalloc(MAXPLAYERS, sizeof(intptr_t));
+                for (int p = 0; p < MAXPLAYERS; p++)
+                    mapInfo.savedstate->vars[i][p] = saved;
+            }
+    }
+}
+
 int Gv_ReadSave(int fil, bool lateJoinSnapshot)
 {
     int i;
@@ -303,6 +373,7 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
     //  Bsprintf(g_szBuf,"CP:%s %d",__FILE__,__LINE__);
     //  AddLog(g_szBuf);
     Gv_RefreshPointers();
+    Gv_MakeEachPlayerVars();
     Gv_RestoreOwnPointers(ownVars, numOwnVars, ownArrays, numOwnArrays);
     Gv_FreeOwnPointers(ownVars, numOwnVars);
     Gv_FreeOwnPointers(ownArrays, numOwnArrays);
@@ -584,6 +655,10 @@ void Gv_NewVar(const char* pszLabel, intptr_t lValue, uint32_t dwFlags)
         gV = g_gameVarCount;
 
     auto& newVar = aGameVars[gV];
+
+    if (FURY && !(dwFlags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK | GAMEVAR_SYSTEM | GAMEVAR_SPECIAL))
+        && (newVar.flags & GAMEVAR_SYSTEM) == 0 && Gv_EachPlayerVar(pszLabel))
+        dwFlags |= GAMEVAR_PERPLAYER | GAMEVAR_EACHPLAYER;
 
     // If it's a user gamevar...
     if ((newVar.flags & GAMEVAR_SYSTEM) == 0)
@@ -974,7 +1049,7 @@ int __fastcall Gv_GetVar(int id, int iActor, int iPlayer)
     {
         default:                returnValue = var.lValue; break;
         case GAMEVAR_PERACTOR:  returnValue = var.pValues[iActor & (MAXSPRITES - 1)]; break;
-        case GAMEVAR_PERPLAYER: returnValue = var.pValues[iPlayer & (MAXPLAYERS - 1)]; break;
+        case GAMEVAR_PERPLAYER: returnValue = var.pValues[Gv_PlayerSlot(var, iPlayer)]; break;
         case GAMEVAR_RAWQ16PTR:
         case GAMEVAR_INT32PTR:  returnValue = *(int32_t*)var.lValue; break;
         case GAMEVAR_INT16PTR:  returnValue = *(int16_t*)var.lValue; break;
@@ -1008,7 +1083,13 @@ static FORCE_INLINE void __fastcall setvar__(int const gameVar, int const newVal
     switch (var.flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK))
     {
         default:                var.lValue = newValue; break;
-        case GAMEVAR_PERPLAYER: var.pValues[playerNum & (MAXPLAYERS - 1)] = newValue; break;
+        case GAMEVAR_PERPLAYER:
+            if (Gv_ForEveryPlayer(var, playerNum))
+                for (int p = 0; p < MAXPLAYERS; p++)
+                    var.pValues[p] = newValue;
+            else
+                var.pValues[playerNum & (MAXPLAYERS - 1)] = newValue;
+            break;
         case GAMEVAR_PERACTOR:  var.pValues[spriteNum & (MAXSPRITES - 1)] = newValue; break;
         case GAMEVAR_RAWQ16PTR:
         case GAMEVAR_INT32PTR:  *((int32_t*)var.lValue) = (int32_t)newValue; break;
@@ -1031,7 +1112,7 @@ void __fastcall Gv_SetVar(int id, int lValue, int iActor, int iPlayer)
     switch (aGameVars[id].flags & (GAMEVAR_USER_MASK|GAMEVAR_PTR_MASK))
     {
     case GAMEVAR_PERPLAYER:
-        if (iPlayer < 0 || iPlayer > MAXPLAYERS-1)
+        if ((iPlayer < 0 || iPlayer > MAXPLAYERS-1) && !(aGameVars[id].flags & GAMEVAR_EACHPLAYER))
         {
             OSD_Printf(CON_ERROR "Gv_SetVar(): invalid player (%d) for per-player gamevar %s from sprite %d, player %d\n",g_errorLineNum,VM_GetKeywordForID(g_tw),iPlayer,aGameVars[id].szLabel,vm.spriteNum,vm.playerNum);
             return;

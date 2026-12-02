@@ -1311,7 +1311,11 @@ static int X_DoExecute(void)
 
         case CON_SETVAR_PLAYER:
             insptr++;
-            aGameVars[*insptr].pValues[vm.playerNum & (MAXPLAYERS - 1)] = insptr[1];
+            if (Gv_ForEveryPlayer(aGameVars[*insptr], vm.playerNum))
+                for (int p = 0; p < MAXPLAYERS; p++)
+                    aGameVars[*insptr].pValues[p] = insptr[1];
+            else
+                aGameVars[*insptr].pValues[vm.playerNum & (MAXPLAYERS - 1)] = insptr[1];
             insptr += 2;
             break;
 

@@ -8,30 +8,29 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Ion Fury in a web browser, and leaner dedicated servers.
+Ion Fury multiplayer fixes.
 
 **Fixed**
 
-- **Ion Fury in a web browser crashed** on the first sound (its sounds are Ogg
-  Vorbis; the sound decoder started a thread, and a browser page has none),
-  and a browser player joining a running Ion Fury match crashed while loading
-  its state. Both work now.
-- **Loading a saved game or a running match's state kept addresses from the
-  computer that wrote it** for some of the game's system variables and arrays
-  (DMFLAGS, gotsector, show2dsector, and any a game has as a pointer on one
-  computer and a plain value on another). Players whose program differs from
-  the host's (a web browser) crashed in the first script that read one.
-- **`-cachesize` on the command line now wins** over a game's own definitions
-  (Ion Fury's asks for 256 MB).
+- **Ion Fury in a network game: the screen stayed red after a hit until the
+  player died, and shook all the time.** Ion Fury's scripts, written for one
+  player, keep that player's state (the health seen last tick, the screen
+  shake, the weapon's state, the buttons held) in variables every player
+  shares, so each player's code overwrote the others'. A player with less
+  health than another was "hurt" again every tick, and the shake of one
+  player's hits shook every screen. These variables are now each player's own;
+  a game for one player is unchanged, and older saved games still load.
+- **Ion Fury's Electrifryer: holding the right mouse button did not charge it,
+  and its strikes did not show right, in a network game.** Same cause: every
+  player's code counted the shared "button held" and animation values down.
+- **Ion Fury's messages were huge in a network game** ("joined", kills, chat,
+  the "joining game in progress" screen). They are now the size of Ion Fury's
+  own text.
 
 **Changed**
 
-- **A headless server (`--headless`) needs much less memory.** It no longer
-  preloads sounds or the level's art, and no longer runs prediction (which
-  only changes what a player sees). An Ion Fury server takes about 330 MB
-  instead of 515 MB, and less processor time.
-- **1.0.13 plays with 1.0.12.** Hosts and players of 1.0.12 and 1.0.13 can play
-  together; 1.0.10 and earlier cannot.
+- **1.0.14 does not play with 1.0.13 or earlier.** A player of another version
+  is told so when joining.
 
 ## Downloads
 

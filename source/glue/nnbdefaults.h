@@ -12,5 +12,5 @@
 // it goes by as a source port (a match on the lobby's list says which program
 // hosts it; see Masterserver_SetInfo). A release changes the number here and
 // the default in platform/package.sh.
-#define NNB_VERSION     "1.0.13"
+#define NNB_VERSION     "1.0.14"
 #define NNB_SOURCE_PORT "nnbuild"
