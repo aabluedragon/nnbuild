@@ -89,8 +89,18 @@ static char* getScreenshotPath(const char* filename)
     return ret;
 }
 
+// NNBuild: no picture before there is a screen (F12 on the screen shown when
+// the game stops during start-up, before any video mode).
+static bool videoCanCapture(void)
+{
+    return xdim > 0 && ydim > 0;
+}
+
 int videoCaptureScreen(const char *filename, char inverseit)
 {
+    if (!videoCanCapture())
+        return -1;
+
     char* fn = getScreenshotPath(filename);
     buildvfs_FILE fp = capturecounter.opennextfile_withext(fn, "png");
 
@@ -168,6 +178,9 @@ int videoCaptureScreen(const char *filename, char inverseit)
 
 int videoCaptureScreenTGA(const char *filename, char inverseit)
 {
+    if (!videoCanCapture())
+        return -1;
+
     int32_t i;
     char head[18] = { 0,1,1,0,0,0,1,24,0,0,0,0,0/*wlo*/,0/*whi*/,0/*hlo*/,0/*hhi*/,8,0 };
     //char palette[4*256];

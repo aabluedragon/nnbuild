@@ -207,6 +207,10 @@ How the match starts depends on one option:
 `--startnow` includes `--latejoin`. The older spelling `-nowait` means the
 same as `--startnow`.
 
+Without either option, a player who connects after the match has started is
+turned away with a message saying so. This includes a player who dropped and
+started the game again.
+
 With one of these options a player can also leave and come back, and can be
 brought back automatically after losing sync. See
 [Playing online](playing-online.md#leaving-and-coming-back).

@@ -45,8 +45,12 @@ void png_set_pal(uint8_t const * const data, int numentries)
     Bmemcpy(png.pal_data, data, numentries * 3);
 }
 
-void png_set_text(char const * const keyword, char const * const text)
+void png_set_text(char const * const keyword, char const * text)
 {
+    // NNBuild: a picture taken before the console has its version text (F12
+    // on the screen shown when the game stops during start-up) has none.
+    if (!text)
+        text = "";
     unsigned const keylen  = Bstrlen(keyword);
     Bassert(keylen < 79);
     unsigned const textlen = Bstrlen(text);

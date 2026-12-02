@@ -276,6 +276,7 @@ enum
     DISC_BANNED,
     DISC_NOTOURS,                // not a player of this match
     DISC_DROPPED,                // the game dropped the player (mmulti_dropslot)
+    DISC_CLOSED,                 // the match is running and takes no one in (mmulti_setclosed)
 };
 
 // How long enet keeps a connection that has gone silent. The games decide
@@ -772,6 +773,17 @@ static void (*mmulti_joinnotify)(int ip);
 // slot, and mmulti keeps the new connection waiting until it has.
 static int  (*mmulti_reconnectnotify)(int slot);
 
+// A host whose match has started and takes no players in while it runs
+// (no --latejoin) refuses new connections and says why, so the player is not
+// left waiting for a match that will never take it (a player who timed out
+// and started again, say).
+static int joinclosed;
+
+void mmulti_setclosed(int closed)
+{
+    joinclosed = closed;
+}
+
 void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), int (*reconnectnotify)(int slot))
 {
     mmulti_bancheck = bancheck;
@@ -793,6 +805,13 @@ static void net_tryassign(ENetPeer *peer)
     if (net_imhost() && mmulti_bancheck && mmulti_bancheck((int)addr_get4(&from)))
     {
         net_letgo(peer, DISC_BANNED);
+        return;
+    }
+
+    if (net_imhost() && joinclosed && networkmode == MMULTI_MODE_MS)
+    {
+        LOG_F(INFO, "mmulti: %s connected, but the match takes no players in while it runs", abuf);
+        net_letgo(peer, DISC_CLOSED);
         return;
     }
 
@@ -983,6 +1002,8 @@ static void net_event(ENetEvent *ev)
                 slotlive[slot] = 0;
                 if (ev->data == DISC_VERSION && !connecterror)
                     connecterror = "The server runs another version of NNBuild.";
+                if (ev->data == DISC_CLOSED && !connecterror)
+                    connecterror = "The match on this server has started, and it takes no players in while it runs.";
             }
             else if (!slotlive[slot])
                 ;   // a peer-to-peer player not there yet: tried again

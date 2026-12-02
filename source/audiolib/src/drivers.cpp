@@ -250,10 +250,18 @@ int SoundDriver_PCM_BeginPlayback(char *BufferStart, int BufferSize, int NumDivi
     return SoundDrivers[ASS_PCMSoundDriver].PCM_BeginPlayback(BufferStart, BufferSize, NumDivisions, CallBackFunc);
 }
 
-void SoundDriver_PCM_Shutdown(void)                        { SoundDrivers[ASS_PCMSoundDriver].PCM_Shutdown(); }
-void SoundDriver_PCM_StopPlayback(void)                    { SoundDrivers[ASS_PCMSoundDriver].PCM_StopPlayback(); }
-void SoundDriver_PCM_Lock(void)                            { SoundDrivers[ASS_PCMSoundDriver].PCM_Lock(); }
-void SoundDriver_PCM_Unlock(void)                          { SoundDrivers[ASS_PCMSoundDriver].PCM_Unlock(); }
+// Sound that was never started (-nosound) leaves the driver unselected
+// (ASS_AutoDetect), and music still locks the mixer when it starts
+// (MV_HookMusicRoutine): the table was read before its start, which crashed
+// the web build as the first level began.
+static int SoundDriver_PCM_Selected(void)
+{
+    return ASS_PCMSoundDriver >= 0 && ASS_PCMSoundDriver < ASS_NumSoundCards;
+}
+void SoundDriver_PCM_Shutdown(void)                        { if (SoundDriver_PCM_Selected() && SoundDrivers[ASS_PCMSoundDriver].PCM_Shutdown) SoundDrivers[ASS_PCMSoundDriver].PCM_Shutdown(); }
+void SoundDriver_PCM_StopPlayback(void)                    { if (SoundDriver_PCM_Selected() && SoundDrivers[ASS_PCMSoundDriver].PCM_StopPlayback) SoundDrivers[ASS_PCMSoundDriver].PCM_StopPlayback(); }
+void SoundDriver_PCM_Lock(void)                            { if (SoundDriver_PCM_Selected() && SoundDrivers[ASS_PCMSoundDriver].PCM_Lock) SoundDrivers[ASS_PCMSoundDriver].PCM_Lock(); }
+void SoundDriver_PCM_Unlock(void)                          { if (SoundDriver_PCM_Selected() && SoundDrivers[ASS_PCMSoundDriver].PCM_Unlock) SoundDrivers[ASS_PCMSoundDriver].PCM_Unlock(); }
 int  SoundDriver_MIDI_Init(midifuncs *funcs)               { return SoundDrivers[ASS_MIDISoundDriver].MIDI_Init(funcs); }
 int  SoundDriver_MIDI_StartPlayback(void)                  { return SoundDrivers[ASS_MIDISoundDriver].MIDI_StartPlayback(); }
 // Music that was never started (for example with -nomusic) leaves the driver

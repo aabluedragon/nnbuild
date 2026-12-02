@@ -564,6 +564,7 @@ static int32_t g_pendingDropTick;
 // (glue/nnblatejoin.h).
 static nnb_silence_t g_slotHeard;
 #define NET_CLIENT_TIMEOUT_MS 5000
+#define NET_INPUT_LEAD_MAX 30   // ticks (one second): see Net_HandleInput
 
 // ---- Score persistence across reconnects (master, keyed by client GUID) ----
 
@@ -1455,7 +1456,13 @@ void Net_HandleInput(void)
         return;
     }
 
-    if (g_player[myconnectindex].movefifoend - movefifoplc >= 100)
+    // How far this machine's input may run ahead of the game. One second is
+    // more than any playable ping needs; while the match waits for a player
+    // (one who timed out, say), more would only pile up input for the game to
+    // work through afterwards before this player sends anything new. It was
+    // 100 ticks: Ion Fury, whose ticks cost far more than Duke's, then kept
+    // the match waiting on this player for seconds after the drop.
+    if (g_player[myconnectindex].movefifoend - movefifoplc >= NET_INPUT_LEAD_MAX)
         return;
 
     // Put our local input into the FIFO to be processed by P_ProcessInput and such.
@@ -3324,6 +3331,13 @@ struct DukeJoinHost
 // to the joiner, then tell everyone to fold the new player in.
 void Net_MasterCheckLateJoin(void)
 {
+    // A match that takes no one in while it runs (no --latejoin) tells anyone
+    // who connects once it has started, instead of taking the connection and
+    // leaving the player waiting for good (a player who timed out and started
+    // again, say). It stays closed to the end of the match.
+    if (!g_netLateJoin && myconnectindex == connecthead && numplayers > 1 && (ud.gm & MODE_GAME))
+        mmulti_setclosed(1);
+
     if (!g_netLateJoin || myconnectindex != connecthead || numplayers < 2)
         return;
 

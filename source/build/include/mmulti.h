@@ -84,6 +84,9 @@ int mmulti_slotgone(int slot);
 // list yet - used so the host can hear a late joiner during the state
 // transfer, before it's folded into the running game. Pass -1 to clear.
 void mmulti_setextraslot(int slot);
+// Host: nonzero once the match has started and takes no players in while it
+// runs (no --latejoin): new connections are refused, and told why.
+void mmulti_setclosed(int closed);
 // datimeoutcount: milliseconds of silence before the transport gives up on a
 // connection (0: the default, 60000). daresendagaincount is unused.
 void mmulti_setpackettimeout(int datimeoutcount, int daresendagaincount);
