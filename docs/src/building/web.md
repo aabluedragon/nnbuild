@@ -1,7 +1,7 @@
 # Web build
 
 NNBuild can be built as a web page: the program becomes WebAssembly and runs
-Duke Nukem 3D, Shadow Warrior, Blood or Redneck Rampage in a browser, with
+Duke Nukem 3D, Ion Fury, Shadow Warrior, Blood or Redneck Rampage in a browser, with
 nothing to install. This build is
 experimental. It is not part of the releases; you build and host it yourself.
 
@@ -9,6 +9,11 @@ experimental. It is not part of the releases; you build and host it yourself.
 
 - **Duke Nukem 3D** with your own `DUKE3D.GRP`. The file of the shareware
   episode works, and so do the full versions.
+- **Ion Fury** with your own `fury.grp` (Ion Fury: Aftershock), on Duke's page
+  and program: `?game=ionfury`, or a page in a folder named `ionfury`. A new
+  game, walking, fighting, sound, and joining a running match have been
+  tried (1.0.13 or later: earlier web builds crashed on the first Ogg Vorbis
+  sound and loading a running match's state).
 - **Shadow Warrior** with your own `SW.GRP`, as a program of its own on a page
   of its own (see [One page for each game](#one-page-for-each-game)). The
   shareware file (1.2) has been tried: menus, a new game, walking, fighting,

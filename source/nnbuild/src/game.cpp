@@ -117,6 +117,7 @@ char user_quote[MAXUSERQUOTES][MAXUSERQUOTELEN];
 int g_worldTourCommentary = 0;
 
 int32_t MAXCACHE1DSIZE = (96*1024*1024);
+bool g_cacheSizeFromCommandLine;   // NNBuild: -cachesize wins over a game's .def
 
 int tempwallptr;
 
@@ -8405,7 +8406,10 @@ static int parsedefinitions_game(scriptfile *pScript, int firstPass)
             int j;
             if (scriptfile_getnumber(pScript,&j) || !firstPass) break;
 
-            if (j > 0) MAXCACHE1DSIZE = j<<10;
+            // NNBuild: -cachesize on the command line wins. Ion Fury's
+            // ashock.def asks for 256 MB, which a dedicated server on a small
+            // machine cannot spare and does not need.
+            if (j > 0 && !g_cacheSizeFromCommandLine) MAXCACHE1DSIZE = j<<10;
         }
         break;
         case T_INCLUDE:

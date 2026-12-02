@@ -121,6 +121,15 @@ typedef enum : bool
 } playbackstatus;
 
 
+// NNBuild: a web browser has no threads (the web build has no pthreads); the
+// thread pool cannot start a worker there and the program aborted on the first
+// Ogg Vorbis sound (all of Ion Fury's). There the decoder starts at once.
+#ifdef __EMSCRIPTEN__
+# define MV_TASK_SCHEDULER async::inline_scheduler()
+#else
+# define MV_TASK_SCHEDULER async::default_scheduler()
+#endif
+
 typedef struct VoiceNode
 {
     struct VoiceNode *next;

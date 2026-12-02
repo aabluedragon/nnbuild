@@ -17,6 +17,15 @@ int32_t      backupSeed;
 randomseed_t backupRandom;
 
 // Where the prediction compares the player.
+// NNBuild: prediction only changes what a player sees: it runs the game ahead
+// on a copy (sprites, players, every per-actor game variable). A headless
+// server shows nothing; on Ion Fury the copy alone took about 70 MB, and the
+// copy's game logic ran every tick on a server's one core.
+static inline bool Net_PredictionOff(void)
+{
+    return numplayers < 2 || g_forceHeadless;
+}
+
 static void Net_PredictWhere(DukePlayer_t const *p, nnb_predictat_t *at)
 {
     at->x = p->pos.x;
@@ -80,7 +89,7 @@ static void Net_ResetPredictionData(void)
 
 void Net_CorrectPrediction(void)
 {
-    if (numplayers < 2)
+    if (Net_PredictionOff())
         return;
 
     DukePlayer_t *p = g_player[myconnectindex].ps;
@@ -169,7 +178,7 @@ static void Net_InitializeGameVarPointers(void)
 static bool using_predicted_pointers;
 void        Net_InitializePrediction(void)
 {
-    if ((numplayers < 2) || (g_player[myconnectindex].ps == NULL))
+    if (Net_PredictionOff() || (g_player[myconnectindex].ps == NULL))
         return;
 
     if (using_predicted_pointers)
@@ -184,7 +193,7 @@ void        Net_InitializePrediction(void)
 
 void Net_UsePredictedPointers(void)
 {
-    if (numplayers < 2)
+    if (Net_PredictionOff())
         return;
 
     g_player[myconnectindex].ps = &predictedPlayer;
@@ -205,7 +214,7 @@ void Net_UsePredictedPointers(void)
 
 void Net_UseOriginalPointers(void)
 {
-    if (numplayers < 2)
+    if (Net_PredictionOff())
         return;
 
     g_player[myconnectindex].ps = originalPlayer;
@@ -244,7 +253,7 @@ void Net_SwapPredictedLinkedLists(void)
 
 void Net_DoPrediction(int state)
 {
-    if (numplayers < 2)
+    if (Net_PredictionOff())
         return;
 
     oldnet_predicting = state;

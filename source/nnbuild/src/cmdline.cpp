@@ -855,6 +855,7 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     {
                         unsigned int j = atol(argv[i + 1]);
                         MAXCACHE1DSIZE = j << 10;
+                        g_cacheSizeFromCommandLine = true;
                         LOG_F(INFO, "Cache size: %dkB", j);
                         i++;
                     }

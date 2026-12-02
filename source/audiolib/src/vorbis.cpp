@@ -372,7 +372,7 @@ int MV_PlayVorbis(char *ptr, uint32_t length, int loopstart, int loopend, int pi
     //if (vd->task.valid() && !vd->task.ready())
     //    vd->task.wait();
 
-    voice->task = async::spawn([voice]() -> int
+    voice->task = async::spawn(MV_TASK_SCHEDULER, [voice]() -> int
     {
 #if defined _WIN32
         debugThreadName("MV_PlayVorbis");

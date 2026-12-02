@@ -28,6 +28,8 @@
 #   DUKE_JITTER  hold packets up to this many ms longer, at random (reorders them)
 #   DUKE_KEEP    1: a second player stays in the match for every round
 #   DUKE_FILL    put this many more weapons about at the start (a bigger snapshot)
+#   DUKE_HOST_OPTS  more options for the host only, for example --headless (a
+#                server as the public ones run)
 #   DUKE_LEVEL   the host's level (default: -v1 -l1). "-map /path/to/file.map"
 #                plays a user map, which every joiner has to be sent first (not
 #                with the shareware data, which takes no user maps)
@@ -122,7 +124,7 @@ DESYNC='Desynchronized|Out Of Sync'
 mkfifo "$T/console"
 exec 3<> "$T/console"
 # shellcheck disable=SC2086
-GAME_STDIN="$T/console" game host "" -name SERVER -dedicated -startnow ${DUKE_LEVEL:--v1 -l1} -net "/p$PORT" /n0:4
+GAME_STDIN="$T/console" game host "" -name SERVER -dedicated -startnow ${DUKE_HOST_OPTS:-} ${DUKE_LEVEL:--v1 -l1} -net "/p$PORT" /n0:4
 wait_for "$T/host/out.txt" 'E1L[0-9]\|Starting\|joinable' 30
 sleep 3
 H="$T/host/out.txt"

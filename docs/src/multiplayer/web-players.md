@@ -143,7 +143,7 @@ address.
 | Some port numbers are refused by browsers | Chrome will not connect to ports it considers unsafe, such as 6000 and 6665 to 6669. The standard port 23513 is fine. |
 | A page from the internet joining a host on your own network | Chrome asks for permission to reach the local network first. |
 | Joining a running match on a 64-bit host needs a browser with 64-bit WebAssembly | Chrome 133 and Firefox 134 or later have it. A browser without it is told "This browser cannot join a running match." and can join before the match starts. |
-| Duke Nukem 3D, Shadow Warrior, Blood and Redneck Rampage only | Exhumed has no web build. |
+| Duke Nukem 3D, Ion Fury, Shadow Warrior, Blood and Redneck Rampage only | Exhumed has no web build. |
 
 ## When it does not connect
 

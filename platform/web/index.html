@@ -142,6 +142,24 @@ const games = {
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
   },
+  ionfury: {
+    name: 'Ion Fury',
+    program: 'nnbuild',
+    data: 'fury.grp',
+    // fury.grp is a ZIP file, not a GRP. The game is not free: the web server
+    // has none, and the player gives the page its own copy (Ion Fury:
+    // Aftershock, as Steam and GOG have it), which the page keeps.
+    magic: 'PK\x03\x04',
+    note: 'Choose fury.grp from your own copy of Ion Fury: Aftershock (in the game\'s folder on Steam or GOG). The page keeps it in this browser.',
+    home: '/nnbuild-fury',
+    start: grp => ['-usecwd', '--game', 'ionfury', '--skip-menu', '--gamegrp', grp],
+    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    failed: reason => ['-joinerror', reason],
+    command: text => ['--cmd', text],
+    keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+      <kbd>E</kbd> uses, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
+      <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+  },
   sw: {
     name: 'Shadow Warrior',
     program: 'voidsw',

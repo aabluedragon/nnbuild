@@ -8,37 +8,30 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Fixes for Duke Nukem 3D, Shadow Warrior and Blood network games, and one
-format for the state of a match and its messages in every game. (1.0.11 was
-never published as a release; everything in it is here.)
+Ion Fury in a web browser, and leaner dedicated servers.
 
 **Fixed**
 
-- **Duke Nukem 3D: no music on E1L1** for a player who joined a running match
-  straight from the start (from a server list or the web page's Multiplayer
-  button). The level's music now plays.
-- **Duke Nukem 3D: the troopers' jetpack sound stuttered** in network games.
-  It was started again before it had finished, because the length of the
-  game's sounds was misread.
-- **Shadow Warrior: a dedicated server showed a player of its own** in the
-  match (in the frag bar, standing in the level). A server with no window now
-  only watches: it is not listed, can not be seen, hit or hurt, and is not
-  aimed at.
-- **Shadow Warrior and Blood: the leftmost name at the top was empty, or said
-  "spectator",** in a match on a dedicated server. The first player is now the
-  leftmost; a server that only watches (Blood's spectator, a server with no
-  window) takes no place in that bar.
+- **Ion Fury in a web browser crashed** on the first sound (its sounds are Ogg
+  Vorbis; the sound decoder started a thread, and a browser page has none),
+  and a browser player joining a running Ion Fury match crashed while loading
+  its state. Both work now.
+- **Loading a saved game or a running match's state kept addresses from the
+  computer that wrote it** for some of the game's system variables and arrays
+  (DMFLAGS, gotsector, show2dsector, and any a game has as a pointer on one
+  computer and a plain value on another). Players whose program differs from
+  the host's (a web browser) crashed in the first script that read one.
+- **`-cachesize` on the command line now wins** over a game's own definitions
+  (Ion Fury's asks for 256 MB).
 
 **Changed**
 
-- **One format for the state of a match and its messages in every game.** The
-  state a player gets when it joins a running match is one container in all
-  five games (checked, packed, with a clear message when it can not be used),
-  and every network message is written and read the same way. The state that
-  goes to a joining player is smaller than before (often under half).
-- **1.0.12 cannot play with 1.0.10 or earlier.** Every player and the host
-  need 1.0.12.
-  Shadow Warrior saved games from older versions do not load.
+- **A headless server (`--headless`) needs much less memory.** It no longer
+  preloads sounds or the level's art, and no longer runs prediction (which
+  only changes what a player sees). An Ion Fury server takes about 330 MB
+  instead of 515 MB, and less processor time.
+- **1.0.13 plays with 1.0.12.** Hosts and players of 1.0.12 and 1.0.13 can play
+  together; 1.0.10 and earlier cannot.
 
 ## Downloads
 

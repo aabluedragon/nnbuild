@@ -117,7 +117,7 @@ int MV_PlayXMP(char *ptr, uint32_t length, int loopstart, int loopend, int pitch
     xd->ptr = ptr;
     xd->length = length;
 
-    voice->task = async::spawn([voice]() -> int
+    voice->task = async::spawn(MV_TASK_SCHEDULER, [voice]() -> int
     {
         auto xd = (xmp_data *)voice->rawdataptr;
         auto ctx = xd->ctx;

@@ -460,7 +460,9 @@ static void cacheExtraTextureMaps(int tileNum, int type)
 
 void G_CacheMapData(void)
 {
-    if (ud.recstat == 2 || !ud.config.useprecache)
+    // NNBuild: a headless server draws nothing; loading the level's art up
+    // front took about 200 MB of an Ion Fury server's memory.
+    if (ud.recstat == 2 || !ud.config.useprecache || g_forceHeadless)
         return;
 
     g_precacheCount = 0;

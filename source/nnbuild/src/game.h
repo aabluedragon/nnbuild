@@ -201,6 +201,7 @@ bool G_HasNewGameCustomChoices(void);
 extern char boardfilename[BMAX_PATH];
 extern char currentboardfilename[BMAX_PATH];
 extern int32_t MAXCACHE1DSIZE;
+extern bool g_cacheSizeFromCommandLine;
 extern int32_t playerswhenstarted;
 extern int32_t r_pr_defaultlights;
 

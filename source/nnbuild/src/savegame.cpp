@@ -196,41 +196,65 @@ static void sv_preprojectilesave()
 // went out of step. The defaults come from this program's own CON, the same
 // on every computer; they are kept across the load. The old allocations are
 // freed rather than lost under the file's stale pointers.
-static std::vector<std::pair<int, projectile_t>> sv_keptProjectileDefaults;
-static std::vector<projectile_t *> sv_oldProjectileBlocks;
+// Plain arrays, not std::vector: in the 64-bit web build (memory64) the
+// vectors here came out of push_back with no storage and a wild size, and
+// freeing their "pointers" crashed every browser player joining an Ion Fury
+// match.
+struct sv_keptProjectile { int tile; projectile_t def; };
+static sv_keptProjectile *sv_keptProjectileDefaults;
+static int sv_numKeptProjectileDefaults;
+static projectile_t **sv_oldProjectileBlocks;
+static int sv_numOldProjectileBlocks;
 
 static void sv_keepProjectileDefaults(void)
 {
-    sv_keptProjectileDefaults.clear();
-    sv_oldProjectileBlocks.clear();
+    int numDefaults = 0, numBlocks = 0;
+    for (auto const &tile : g_tile)
+    {
+        numDefaults += tile.defproj != NULL;
+        numBlocks += tile.proj != NULL;
+    }
+    DO_FREE_AND_NULL(sv_keptProjectileDefaults);
+    DO_FREE_AND_NULL(sv_oldProjectileBlocks);
+    sv_numKeptProjectileDefaults = sv_numOldProjectileBlocks = 0;
+    if (numDefaults)
+        sv_keptProjectileDefaults = (sv_keptProjectile *)Xmalloc(numDefaults * sizeof(sv_keptProjectile));
+    if (numBlocks)
+        sv_oldProjectileBlocks = (projectile_t **)Xmalloc(numBlocks * sizeof(projectile_t *));
     for (int i = 0; i < MAXTILES; i++)
     {
         if (g_tile[i].defproj)
-            sv_keptProjectileDefaults.emplace_back(i, *g_tile[i].defproj);
+        {
+            sv_keptProjectileDefaults[sv_numKeptProjectileDefaults].tile = i;
+            sv_keptProjectileDefaults[sv_numKeptProjectileDefaults++].def = *g_tile[i].defproj;
+        }
         if (g_tile[i].proj)
-            sv_oldProjectileBlocks.push_back(g_tile[i].proj);
+            sv_oldProjectileBlocks[sv_numOldProjectileBlocks++] = g_tile[i].proj;
     }
 }
 
 static void sv_restoreProjectileDefaults(void)
 {
-    for (auto *const block : sv_oldProjectileBlocks)
-        Xfree(block);
-    sv_oldProjectileBlocks.clear();
+    for (int i = 0; i < sv_numOldProjectileBlocks; i++)
+        Xfree(sv_oldProjectileBlocks[i]);
+    DO_FREE_AND_NULL(sv_oldProjectileBlocks);
+    sv_numOldProjectileBlocks = 0;
     for (auto &tile : g_tile)   // the file's pointers mean nothing here
         if (!tile.proj)
             tile.defproj = NULL;
-    for (auto const &kept : sv_keptProjectileDefaults)
+    for (int i = 0; i < sv_numKeptProjectileDefaults; i++)
     {
-        auto &tile = g_tile[kept.first];
+        auto const &kept = sv_keptProjectileDefaults[i];
+        auto &tile = g_tile[kept.tile];
         if (!tile.proj)   // defined by the script but not in the file: as defined
         {
-            C_AllocProjectile(kept.first);
-            *tile.proj = kept.second;
+            C_AllocProjectile(kept.tile);
+            *tile.proj = kept.def;
         }
-        *tile.defproj = kept.second;
+        *tile.defproj = kept.def;
     }
-    sv_keptProjectileDefaults.clear();
+    DO_FREE_AND_NULL(sv_keptProjectileDefaults);
+    sv_numKeptProjectileDefaults = 0;
 }
 
 static void sv_postprojectilesave()

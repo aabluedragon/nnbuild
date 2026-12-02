@@ -127,6 +127,79 @@ void Gv_Clear(void)
     return;
 }
 
+// NNBuild: the system variables and arrays that point into the program
+// (DMFLAGS, gotpic, every structure shortcut...) are saved with the host's
+// addresses. A player whose program has other addresses (a web browser: the
+// first script that read one crashed there) must keep its own; they are kept
+// by name across the load, so no list has to be kept in step by hand.
+struct gv_ownPointer { char const *label; intptr_t value, defaultValue; unsigned int flags; };
+
+static gv_ownPointer *Gv_KeepOwnPointers(int &count, bool arrays)
+{
+    count = 0;
+    auto *kept = (gv_ownPointer *)Xmalloc(sizeof(gv_ownPointer) * (arrays ? MAXGAMEARRAYS : MAXGAMEVARS));
+    if (arrays)
+    {
+        for (int i = 0; i < g_gameArrayCount; i++)
+            if ((aGameArrays[i].flags & GAMEARRAY_SYSTEM) && aGameArrays[i].szLabel)
+                kept[count++] = { Xstrdup(aGameArrays[i].szLabel), (intptr_t)aGameArrays[i].pValues, 0, (unsigned int)aGameArrays[i].flags };
+    }
+    else
+    {
+        for (int i = 0; i < g_gameVarCount; i++)
+            if ((aGameVars[i].flags & (GAMEVAR_PTR_MASK | GAMEVAR_SYSTEM)) && aGameVars[i].szLabel)
+                kept[count++] = { Xstrdup(aGameVars[i].szLabel), aGameVars[i].lValue, aGameVars[i].defaultValue, aGameVars[i].flags };
+    }
+    return kept;
+}
+
+static gv_ownPointer const *Gv_FindOwnPointer(gv_ownPointer const *kept, int count, char const *label)
+{
+    for (int i = 0; i < count; i++)
+        if (!Bstrcmp(kept[i].label, label))
+            return &kept[i];
+    return nullptr;
+}
+
+static void Gv_RestoreOwnPointers(gv_ownPointer *vars, int numVars, gv_ownPointer *arrays, int numArrays)
+{
+    for (int i = 0; i < g_gameVarCount; i++)
+        if (aGameVars[i].flags & GAMEVAR_PTR_MASK)
+        {
+            // A variable may be a pointer on one computer and a plain value on
+            // another (rendmode: a program without OpenGL keeps 0 there).
+            if (auto const *own = Gv_FindOwnPointer(vars, numVars, aGameVars[i].szLabel))
+            {
+                aGameVars[i].flags = (aGameVars[i].flags & ~GAMEVAR_PTR_MASK) | (own->flags & GAMEVAR_PTR_MASK);
+                aGameVars[i].lValue = own->value;
+                aGameVars[i].defaultValue = own->defaultValue;
+            }
+            else
+            {
+                LOG_F(WARNING, "Saved game: system variable %s is unknown here", aGameVars[i].szLabel);
+                aGameVars[i].flags &= ~GAMEVAR_PTR_MASK;
+                aGameVars[i].lValue = aGameVars[i].defaultValue = 0;
+            }
+        }
+    for (int i = 0; i < g_gameArrayCount; i++)
+        if (aGameArrays[i].flags & GAMEARRAY_SYSTEM)
+        {
+            if (auto const *own = Gv_FindOwnPointer(arrays, numArrays, aGameArrays[i].szLabel))
+                aGameArrays[i].pValues = (intptr_t *)own->value;
+            else
+                LOG_F(WARNING, "Saved game: system array %s is unknown here", aGameArrays[i].szLabel);
+        }
+}
+
+static void Gv_FreeOwnPointers(gv_ownPointer *&kept, int count)
+{
+    if (!kept)
+        return;
+    for (int i = 0; i < count; i++)
+        Xfree((void *)kept[i].label);
+    DO_FREE_AND_NULL(kept);
+}
+
 int Gv_ReadSave(int fil, bool lateJoinSnapshot)
 {
     int i;
@@ -138,6 +211,10 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
     Bmemset(&savedstate,0,sizeof(savedstate));
 
     //     AddLog("Reading gamevars from savegame");
+
+    int numOwnVars, numOwnArrays;
+    gv_ownPointer *ownVars = Gv_KeepOwnPointers(numOwnVars, false);
+    gv_ownPointer *ownArrays = Gv_KeepOwnPointers(numOwnArrays, true);
 
     Gv_FreeMapStates();
     Gv_Free(); // nuke 'em from orbit, it's the only way to be sure...
@@ -226,6 +303,9 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
     //  Bsprintf(g_szBuf,"CP:%s %d",__FILE__,__LINE__);
     //  AddLog(g_szBuf);
     Gv_RefreshPointers();
+    Gv_RestoreOwnPointers(ownVars, numOwnVars, ownArrays, numOwnArrays);
+    Gv_FreeOwnPointers(ownVars, numOwnVars);
+    Gv_FreeOwnPointers(ownArrays, numOwnArrays);
     DO_FREE_AND_NULL(discardMapState);
     DO_FREE_AND_NULL(discardValues);
 #if 0
@@ -243,6 +323,8 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
 #endif
     return(0);
 corrupt:
+    Gv_FreeOwnPointers(ownVars, numOwnVars);
+    Gv_FreeOwnPointers(ownArrays, numOwnArrays);
     DO_FREE_AND_NULL(discardMapState);
     DO_FREE_AND_NULL(discardValues);
     if (lateJoinSnapshot)
@@ -1606,4 +1688,11 @@ void Gv_RefreshPointers(void)
     aGameArrays[Gv_GetArrayIndex("gotpic")].pValues = (intptr_t*)&gotpic[0];
     aGameArrays[Gv_GetArrayIndex("tilesizx")].pValues = (intptr_t*)&tilesiz[0].x;
     aGameArrays[Gv_GetArrayIndex("tilesizy")].pValues = (intptr_t*)&tilesiz[0].y;
+
+    // NNBuild: these too point into this program. A saved game (and the late
+    // join's snapshot) holds the host's addresses; a player in a web browser
+    // has others, and the first script that read DMFLAGS crashed there.
+    aGameVars[Gv_GetVarIndex("DMFLAGS")].lValue = (intptr_t)&ud.dmflags;
+    aGameArrays[Gv_GetArrayIndex("gotsector")].pValues = (intptr_t*)&gotsector[0];
+    aGameArrays[Gv_GetArrayIndex("show2dsector")].pValues = (intptr_t*)&show2dsector[0];
 }

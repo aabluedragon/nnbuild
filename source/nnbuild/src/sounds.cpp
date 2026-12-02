@@ -801,7 +801,10 @@ int32_t S_LoadSound(uint32_t num)
 
 void S_PrecacheSounds(void)
 {
-    if (!g_sounds)
+    // NNBuild: nothing plays on a computer without sound (a headless server):
+    // Ion Fury's 1404 sounds took most of a server's memory. The game logic's
+    // own record of sounds (S_SimSoundLength) reads the files itself.
+    if (!g_sounds || g_noSound)
         return;
 
     int precachestart = timerGetTicks();
