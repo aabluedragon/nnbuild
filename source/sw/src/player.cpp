@@ -4891,12 +4891,15 @@ PlayerInDiveArea(PLAYERp pp)
     return FALSE;
 }
 
+// NNBuild: going under and coming up are predicted (the copy, ppp, warps to
+// the water's other sector at once). What else they do (splash, sounds,
+// footprints, triggers, the palette, the echo) is left to the game: those
+// parts check Prediction, or act on the real player only (pp == Player +
+// screenpeek is never the copy). Before, the view walked on over the water
+// until the game took the player under, a round trip later.
 int
 PlayerCanDive(PLAYERp pp)
 {
-    if (Prediction)
-        return FALSE;
-
     // Crawl - check for diving
     if (TEST_SYNC_KEY(pp, SK_CRAWL) || pp->jump_speed > 0)
     {
@@ -4921,9 +4924,6 @@ PlayerCanDive(PLAYERp pp)
 int
 PlayerCanDiveNoWarp(PLAYERp pp)
 {
-    if (Prediction)
-        return FALSE;
-
     // check for diving
     if (pp->jump_speed > 1400)
     {
@@ -4942,7 +4942,8 @@ PlayerCanDiveNoWarp(PLAYERp pp)
                 pp->z_speed = Z(20);
                 pp->jump_speed = 0;
 
-                PlaySound(DIGI_SPLASH1, &pp->posx, &pp->posy, &pp->posz, v3df_dontpan);
+                if (!Prediction)
+                    PlaySound(DIGI_SPLASH1, &pp->posx, &pp->posy, &pp->posz, v3df_dontpan);
                 DoPlayerBeginDiveNoWarp(pp);
                 return TRUE;
             }
@@ -5116,9 +5117,6 @@ DoPlayerWarpToUnderwater(PLAYERp pp)
     char Found = FALSE;
     short over, under;
 
-    if (Prediction)
-        return;
-
     if (sectu == NULL)
         return;
 
@@ -5193,9 +5191,6 @@ DoPlayerWarpToSurface(PLAYERp pp)
 
     SPRITEp under_sp = NULL, over_sp = NULL;
     char Found = FALSE;
-
-    if (Prediction)
-        return;
 
     if (sectu == NULL)
         return;
@@ -5299,9 +5294,6 @@ DoPlayerBeginDive(PLAYERp pp)
     SPRITEp sp = &sprite[pp->PlayerSprite];
     USERp u = User[pp->PlayerSprite];
 
-    if (Prediction)
-        return;
-
     if (pp->Bloody) pp->Bloody = FALSE; // Water washes away the blood
 
     SET(pp->Flags, PF_DIVING);
@@ -5348,9 +5340,6 @@ void DoPlayerBeginDiveNoWarp(PLAYERp pp)
     SPRITEp sp = &sprite[pp->PlayerSprite];
     USERp u = User[pp->PlayerSprite];
 
-    if (Prediction)
-        return;
-
     if (pp->cursectnum < 0 || !SectorIsUnderwaterArea(pp->cursectnum))
         return;
 
@@ -5362,7 +5351,8 @@ void DoPlayerBeginDiveNoWarp(PLAYERp pp)
         pp->Reverb = 140;
     }
 
-    CheckFootPrints(pp);
+    if (!Prediction)
+        CheckFootPrints(pp);
 
     if (pp->lo_sectp && TEST(pp->lo_sectp->extra, SECTFX_LIQUID_MASK) == SECTFX_LIQUID_LAVA)
     {
@@ -5394,20 +5384,20 @@ void DoPlayerBeginDiveNoWarp(PLAYERp pp)
 void
 DoPlayerStopDiveNoWarp(PLAYERp pp)
 {
-    if (Prediction)
-        return;
-
-    if (!NoMeters) SetRedrawScreen(pp);
-
-    if (FX_SoundValidAndActive(pp->TalkVocHandle))
+    if (!Prediction)
     {
-        FX_StopSound(pp->TalkVocHandle);
-        pp->TalkVocHandle = 0;
-        pp->PlayerTalking = FALSE;
-    }
+        if (!NoMeters) SetRedrawScreen(pp);
 
-    // stop diving no warp
-    PlayerSound(DIGI_SURFACE,&pp->posx,&pp->posy,&pp->posz,v3df_dontpan|v3df_follow|v3df_doppler,pp);
+        if (FX_SoundValidAndActive(pp->TalkVocHandle))
+        {
+            FX_StopSound(pp->TalkVocHandle);
+            pp->TalkVocHandle = 0;
+            pp->PlayerTalking = FALSE;
+        }
+
+        // stop diving no warp
+        PlayerSound(DIGI_SURFACE,&pp->posx,&pp->posy,&pp->posz,v3df_dontpan|v3df_follow|v3df_doppler,pp);
+    }
 
     pp->bob_amt = 0;
 
@@ -5429,20 +5419,20 @@ DoPlayerStopDive(PLAYERp pp)
 {
     SPRITEp sp = &sprite[pp->PlayerSprite];
 
-    if (Prediction)
-        return;
-
-    if (!NoMeters) SetRedrawScreen(pp);
-
-    if (FX_SoundValidAndActive(pp->TalkVocHandle))
+    if (!Prediction)
     {
-        FX_StopSound(pp->TalkVocHandle);
-        pp->TalkVocHandle = 0;
-        pp->PlayerTalking = FALSE;
-    }
+        if (!NoMeters) SetRedrawScreen(pp);
 
-    // stop diving with warp
-    PlayerSound(DIGI_SURFACE,&pp->posx,&pp->posy,&pp->posz,v3df_dontpan|v3df_follow|v3df_doppler,pp);
+        if (FX_SoundValidAndActive(pp->TalkVocHandle))
+        {
+            FX_StopSound(pp->TalkVocHandle);
+            pp->TalkVocHandle = 0;
+            pp->PlayerTalking = FALSE;
+        }
+
+        // stop diving with warp
+        PlayerSound(DIGI_SURFACE,&pp->posx,&pp->posy,&pp->posz,v3df_dontpan|v3df_follow|v3df_doppler,pp);
+    }
 
     pp->bob_amt = 0;
     DoPlayerWarpToSurface(pp);
