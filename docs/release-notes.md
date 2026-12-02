@@ -8,28 +8,41 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Ion Fury multiplayer fixes.
+Shadow Warrior's levels in Duke Nukem 3D online, and fixes.
+
+**New**
+
+- **Shadow Warrior's levels in Duke Nukem 3D, online and with shareware
+  data.** A server started with `--game.levels sw --grp SW.GRP` plays Shadow
+  Warrior's levels with Duke's player and weapons, players can join it while
+  it runs, and it can rotate through the levels or change to one. Shareware
+  Duke plays the shareware episode of Shadow Warrior this way. Such matches
+  are listed in the lobby apart from plain Duke Nukem 3D matches. See
+  [Duke Nukem 3D](https://nnb.nukemnet.com/games/duke-nukem-3d.html#playing-other-games-levels).
+- **Shadow Warrior: going under water and coming up are predicted**, so they
+  happen at once on the player's screen instead of after the ping.
 
 **Fixed**
 
-- **Ion Fury in a network game: the screen stayed red after a hit until the
-  player died, and shook all the time.** Ion Fury's scripts, written for one
-  player, keep that player's state (the health seen last tick, the screen
-  shake, the weapon's state, the buttons held) in variables every player
-  shares, so each player's code overwrote the others'. A player with less
-  health than another was "hurt" again every tick, and the shake of one
-  player's hits shook every screen. These variables are now each player's own;
-  a game for one player is unchanged, and older saved games still load.
-- **Ion Fury's Electrifryer: holding the right mouse button did not charge it,
-  and its strikes did not show right, in a network game.** Same cause: every
-  player's code counted the shared "button held" and animation values down.
-- **Ion Fury's messages were huge in a network game** ("joined", kills, chat,
-  the "joining game in progress" screen). They are now the size of Ion Fury's
-  own text.
+- **Ion Fury in a network game:** the Loverboy's burst (hold and release the
+  right mouse button) did not fire, and the baton's strikes were drawn wrongly
+  and shook while the right button was held.
+- **A match without `--latejoin` left a player who connected after it started
+  waiting for good** (a player who timed out and started the game again).
+  The player is now told the match takes no one in while it runs.
+- **After a long wait for a player who timed out, Ion Fury kept the match
+  waiting several seconds more.** A player's input now runs at most one second
+  ahead of the game.
+- **The web build crashed when the level began with `-nosound`.**
+- **F12 crashed the program when there was no screen yet** (the message shown
+  when the game stops during start-up).
+- **The web build drew a wrong column of pixels at the right edge.**
+- **A script whose interface had a comment with an apostrophe in it failed to
+  load.**
 
 **Changed**
 
-- **1.0.14 does not play with 1.0.13 or earlier.** A player of another version
+- **1.0.15 does not play with 1.0.14 or earlier.** A player of another version
   is told so when joining.
 
 ## Downloads
