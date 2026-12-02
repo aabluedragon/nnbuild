@@ -9511,6 +9511,7 @@ static void G_DrawFrame_()
 
         auto pSprite = originalPlayer->i;
         sprite[pSprite] = predicted_sprite[pSprite];
+        Net_BeginFuryDraw();
 
         // And an even worse hack to get slimers to attach to your face.
         // Get rid of this once we have full actor prediction again.
@@ -9553,6 +9554,7 @@ static void G_DrawFrame_()
 
     if (numplayers > 1 && (screenpeek == myconnectindex))
     {
+        Net_EndFuryDraw();
         Net_SwapPredictedLinkedLists();
         Net_UseOriginalPointers();
     }

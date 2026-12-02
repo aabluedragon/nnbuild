@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "osd.h"
 #include "gamevars.h"
 #include "gamestructures.h"
+#include "net_predict.h"
 
 int Gv_SimValue(gamevar_t const &var, int value); // NNBuild: see below
 bool VM_InGameLogic(void);
@@ -243,6 +244,61 @@ bool Gv_EachPlayerVar(char const *label)
 // A saved game made before those variables were per-player holds them shared,
 // but the scripts were compiled for per-player ones: each takes the saved value
 // for every player (also in the saved states of levels left).
+static char const *const g_furyEachPlayerArrays[] = { "num_targets", "pocket_list", "dialog_linecount" };
+
+bool Gv_EachPlayerArray(char const *label)
+{
+    for (auto name : g_furyEachPlayerArrays)
+        if (!Bstrcmp(name, label))
+            return true;
+    return false;
+}
+
+// Which block code running for this player uses: its own; the predicted copy
+// while the local player is predicted or drawn from the prediction; the first
+// player's for code that runs for no player (writes go to every block).
+int Gv_ArrayPlayerBlock(int const playerNum)
+{
+    if ((unsigned)playerNum >= MAXPLAYERS)
+        return connecthead & (MAXPLAYERS - 1);
+    if (playerNum == myconnectindex && g_player[playerNum].ps == &predictedPlayer)
+        return MAXPLAYERS;
+    return playerNum;
+}
+
+void Gv_PredictEachPlayerArrays(int const playerNum)
+{
+    for (int i = 0; i < g_gameArrayCount; i++)
+        if ((aGameArrays[i].flags & GAMEARRAY_EACHPLAYER) && (unsigned)playerNum < MAXPLAYERS)
+        {
+            size_t const block = Gv_GetArrayAllocSizeForCount(i, Gv_ArrayScriptSize(i));
+            Bmemcpy((char *)aGameArrays[i].pValues + block * MAXPLAYERS, (char *)aGameArrays[i].pValues + block * playerNum, block);
+        }
+}
+
+// A save from before the arrays were per-player: every player gets the one array.
+static void Gv_MakeEachPlayerArrays(void)
+{
+    if (!FURY)
+        return;
+    for (int i = 0; i < g_gameArrayCount; i++)
+    {
+        auto &arr = aGameArrays[i];
+        if ((arr.flags & (GAMEARRAY_EACHPLAYER | GAMEARRAY_SYSTEM | GAMEARRAY_VARSIZE | GAMEARRAY_BITMAP)) || !Gv_EachPlayerArray(arr.szLabel)
+            || arr.size <= 0)
+            continue;
+        size_t const block = Gv_GetArrayAllocSize(i);
+        auto const values = (intptr_t *)Xaligned_alloc(ARRAY_ALIGNMENT, block * (MAXPLAYERS + 1));
+        for (int p = 0; p <= MAXPLAYERS; p++)
+            Bmemcpy((char *)values + block * p, arr.pValues, block);
+        if (arr.flags & GAMEARRAY_ALLOCATED)
+            ALIGNED_FREE_AND_NULL(arr.pValues);
+        arr.pValues = values;
+        arr.flags |= GAMEARRAY_ALLOCATED | GAMEARRAY_EACHPLAYER;
+        arr.size *= MAXPLAYERS + 1;
+    }
+}
+
 static void Gv_MakeEachPlayerVars(void)
 {
     if (!FURY)
@@ -374,6 +430,7 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
     //  AddLog(g_szBuf);
     Gv_RefreshPointers();
     Gv_MakeEachPlayerVars();
+    Gv_MakeEachPlayerArrays();
     Gv_RestoreOwnPointers(ownVars, numOwnVars, ownArrays, numOwnArrays);
     Gv_FreeOwnPointers(ownVars, numOwnVars);
     Gv_FreeOwnPointers(ownArrays, numOwnArrays);
@@ -587,6 +644,12 @@ void Gv_NewArray(const char* pszLabel, void* arrayptr, intptr_t asize, uint32_t 
 
     aGameArrays[i].flags = flags & ~GAMEARRAY_RESET;
     aGameArrays[i].size = asize;
+    // (Gv_ResetVars makes it again from the whole size and the flag.)
+    if (FURY && !arrayptr && !(flags & (GAMEARRAY_SYSTEM | GAMEARRAY_VARSIZE | GAMEARRAY_BITMAP | GAMEARRAY_EACHPLAYER)) && asize > 0 && Gv_EachPlayerArray(pszLabel))
+    {
+        aGameArrays[i].flags |= GAMEARRAY_EACHPLAYER;
+        aGameArrays[i].size = asize * (MAXPLAYERS + 1);
+    }
 
     if (arrayptr)
         aGameArrays[i].pValues = (intptr_t*)arrayptr;
@@ -902,9 +965,10 @@ static int __fastcall Gv_GetArrayOrStruct(int const gameVar, int const spriteNum
     {
         int const arrayIndex = Gv_NormalizeArrayIndex(gv, Gv_GetVar(*insptr++, spriteNum, playerNum));
 
-        CHECK_INDEX(aGameArrays[gv].size);
+        CHECK_INDEX(Gv_ArrayScriptSize(gv));
 
-        returnValue = Gv_GetArrayValue(gv, arrayIndex);
+        returnValue = Gv_GetArrayValue(gv, (aGameArrays[gv].flags & GAMEARRAY_EACHPLAYER)
+                                           ? arrayIndex + Gv_ArrayScriptSize(gv) * Gv_ArrayPlayerBlock(playerNum) : arrayIndex);
     }
 
     return returnValue;

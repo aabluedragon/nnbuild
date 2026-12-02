@@ -68,6 +68,17 @@ drawing, menu, sound and prediction ones, `VM_EventIsLocal`):
   Shared, every player's code overwrote the others': the "just hurt" check
   fired every tick (red screen, shaking), and a held button counted down once
   per player;
+- so are its three player arrays (`GAMEARRAY_EACHPLAYER`: the Loverboy's
+  locked targets, the item pocket, dialog lines), one block per player and one
+  for the local player's prediction; shared, any player not aiming emptied the
+  targets every tick and the Loverboy's burst never fired;
+- Ion Fury draws the local player from the game's own state, the prediction
+  giving only where it stands and looks (`Net_BeginFuryDraw`, net_predict.cpp):
+  the prediction does not run its player script, where most of its weapon
+  logic is, and its drawing code keeps values from frame to frame in game
+  variables, which the prediction's copy reset every tick (the baton shook).
+  The drawing gets a copy of the game variables that keeps what the drawing
+  changed until the game changes it, and nothing it writes reaches the game;
 - a sound a packet sets off as it arrives (chat, a server line) stays out of
   the sound record, even when packets are read during a tick
   (`g_nnbLocalDepth`, `Net_ParsePackets`).

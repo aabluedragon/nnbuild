@@ -57,7 +57,9 @@ int mmulti_getport(void);
 // 5: Ion Fury's variables that hold one player's state are per-player
 // (gamevars.h, GAMEVAR_EACHPLAYER); the state a joiner receives lays them out
 // so, and the scripts are compiled for it.
-#define MMULTI_PROTOCOL 5
+// 6: so are its few player arrays (GAMEARRAY_EACHPLAYER: the Loverboy's locked
+// targets, the item pocket, dialog lines); a block per player in that state.
+#define MMULTI_PROTOCOL 6
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

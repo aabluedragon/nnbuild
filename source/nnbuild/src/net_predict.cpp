@@ -68,6 +68,8 @@ static void Net_ResetPredictionData(void)
 
     memcpy(predicted_sprite, original_sprite, sizeof(predicted_sprite));
 
+    Gv_PredictEachPlayerArrays(myconnectindex);
+
     reset_predicted_linked_list(spritesect);
     reset_predicted_linked_list(spritestat);
     predicted_Numsprites     = Numsprites;
@@ -185,6 +187,7 @@ void        Net_InitializePrediction(void)
         OSD_Printf("^02Prediction Code Error! Tried to init prediction while currently using predicted pointers!\n");
 
     originalPlayer        = g_player[myconnectindex].ps;
+    Net_ForgetFuryDraw();
     oldnet_predictcontext = NOT_PREDICTABLE;  // Must be initialized to NOT_PREDICTABLE.
     Net_InitializeGameVarPointers();
     Net_UseOriginalPointers();
@@ -232,6 +235,139 @@ void Net_UseOriginalPointers(void)
     }
 
     using_predicted_pointers = false;
+}
+
+// NNBuild: Ion Fury draws from the game's own state, the prediction only moves the view.
+// Its player script (the APLAYER actor: most of the weapon logic, press_alt
+// and the like counting down) is not run by the prediction, so the predicted
+// weapon ran on without it (the baton held at frames 51/52 instead of 48/49).
+// And its drawing code keeps values of its own from frame to frame in game
+// variables (smooth_weaponcount, the baton's smoothed frame): in the predicted
+// copy, reset from the game every tick, those jumped back each tick, and the
+// weapon shook. So while drawing, the local player is the game's own with the
+// predicted view, and the game variables are a copy of the game's: a value the
+// drawing code changed stays in the copy until the game itself changes it, and
+// nothing the drawing code writes reaches the game (the other computers do not
+// run this computer's drawing). Per-actor variables stay the predicted copy
+// (the drawing code writes a few: animations of other actors).
+static DukePlayer_t furyDrawPlayer;
+static intptr_t furyDraw_lValue[MAXGAMEVARS], furyDrawLast_lValue[MAXGAMEVARS], furyDrawStart_lValue[MAXGAMEVARS], furySaved_lValue[MAXGAMEVARS];
+static intptr_t *furyDraw_pValues[MAXGAMEVARS], *furyDrawLast_pValues[MAXGAMEVARS], *furyDrawStart_pValues[MAXGAMEVARS];
+static uint8_t furyDrawKeeps[MAXGAMEVARS];  // the drawing code changed this one: bit 0 global, bit 1 per-player
+static bool furyDrawing;
+
+static bool Net_FuryDrawVar(int i)
+{
+    return !(aGameVars[i].flags & (GAMEVAR_SPECIAL | GAMEVAR_NOMULTI | GAMEVAR_PTR_MASK));
+}
+
+// After Net_SwapPredictedLinkedLists and Net_UsePredictedPointers.
+void Net_BeginFuryDraw(void)
+{
+    if (!FURY || Net_PredictionOff() || furyDrawing || !originalPlayer)
+        return;
+    furyDrawing = true;
+
+    for (int i = g_gameVarCount - 1; i >= 0; i--)
+    {
+        if (!Net_FuryDrawVar(i))
+            continue;
+        auto &var = aGameVars[i];
+        if (var.flags & GAMEVAR_PERACTOR)
+            continue;
+        if (var.flags & GAMEVAR_PERPLAYER)
+        {
+            if (!furyDraw_pValues[i])
+            {
+                furyDraw_pValues[i] = (intptr_t *)Xcalloc(MAXPLAYERS, sizeof(intptr_t));
+                furyDrawLast_pValues[i] = (intptr_t *)Xcalloc(MAXPLAYERS, sizeof(intptr_t));
+                furyDrawStart_pValues[i] = (intptr_t *)Xcalloc(MAXPLAYERS, sizeof(intptr_t));
+                furyDrawKeeps[i] &= ~2;
+            }
+            for (int p = 0; p < MAXPLAYERS; p++)
+            {
+                intptr_t const game = original_pValues[i][p];
+                if (!(furyDrawKeeps[i] & 2) || game != furyDrawLast_pValues[i][p])
+                    furyDraw_pValues[i][p] = game;
+                furyDrawLast_pValues[i][p] = game;
+            }
+            Bmemcpy(furyDrawStart_pValues[i], furyDraw_pValues[i], sizeof(intptr_t) * MAXPLAYERS);
+            var.pValues = furyDraw_pValues[i];
+        }
+        else
+        {
+            intptr_t const game = predicted_lValue[i];  // swapped: the game's value is there now
+            if (!(furyDrawKeeps[i] & 1) || game != furyDrawLast_lValue[i])
+                furyDraw_lValue[i] = game;
+            furyDrawLast_lValue[i] = game;
+            furyDrawStart_lValue[i] = furyDraw_lValue[i];
+            furySaved_lValue[i] = var.lValue;
+            var.lValue = furyDraw_lValue[i];
+        }
+    }
+
+    // The game's player, seen from where the prediction has it.
+    DukePlayer_t const &v = predictedPlayer;
+    furyDrawPlayer = *originalPlayer;
+    furyDrawPlayer.pos = v.pos; furyDrawPlayer.opos = v.opos; furyDrawPlayer.vel = v.vel;
+    furyDrawPlayer.q16ang = v.q16ang; furyDrawPlayer.oq16ang = v.oq16ang; furyDrawPlayer.q16angvel = v.q16angvel;
+    furyDrawPlayer.q16horiz = v.q16horiz; furyDrawPlayer.oq16horiz = v.oq16horiz;
+    furyDrawPlayer.q16horizoff = v.q16horizoff; furyDrawPlayer.oq16horizoff = v.oq16horizoff;
+    furyDrawPlayer.look_ang = v.look_ang; furyDrawPlayer.olook_ang = v.olook_ang;
+    furyDrawPlayer.rotscrnang = v.rotscrnang; furyDrawPlayer.orotscrnang = v.orotscrnang;
+    furyDrawPlayer.cursectnum = v.cursectnum;
+    furyDrawPlayer.bobposx = v.bobposx; furyDrawPlayer.bobposy = v.bobposy;
+    furyDrawPlayer.pyoff = v.pyoff; furyDrawPlayer.opyoff = v.opyoff;
+    furyDrawPlayer.truefz = v.truefz; furyDrawPlayer.truecz = v.truecz;
+    furyDrawPlayer.on_ground = v.on_ground; furyDrawPlayer.spritebridge = v.spritebridge; furyDrawPlayer.sbs = v.sbs;
+    furyDrawPlayer.jumping_counter = v.jumping_counter; furyDrawPlayer.jumping_toggle = v.jumping_toggle;
+    furyDrawPlayer.falling_counter = v.falling_counter; furyDrawPlayer.hard_landing = v.hard_landing;
+    g_player[myconnectindex].ps = &furyDrawPlayer;
+}
+
+// Before Net_SwapPredictedLinkedLists and Net_UseOriginalPointers.
+void Net_EndFuryDraw(void)
+{
+    if (!furyDrawing)
+        return;
+    furyDrawing = false;
+
+    for (int i = g_gameVarCount - 1; i >= 0; i--)
+    {
+        if (!Net_FuryDrawVar(i))
+            continue;
+        auto &var = aGameVars[i];
+        if (var.flags & GAMEVAR_PERACTOR)
+            continue;
+        if (var.flags & GAMEVAR_PERPLAYER)
+        {
+            if (var.pValues != furyDraw_pValues[i])
+                continue;
+            if (Bmemcmp(furyDrawStart_pValues[i], furyDraw_pValues[i], sizeof(intptr_t) * MAXPLAYERS))
+                furyDrawKeeps[i] |= 2;
+            var.pValues = predicted_pValues[i];
+        }
+        else
+        {
+            furyDraw_lValue[i] = var.lValue;
+            if (furyDraw_lValue[i] != furyDrawStart_lValue[i])
+                furyDrawKeeps[i] |= 1;
+            var.lValue = furySaved_lValue[i];
+        }
+    }
+    g_player[myconnectindex].ps = &predictedPlayer;
+}
+
+// The variables are made again (a new game, a loaded game): start again.
+void Net_ForgetFuryDraw(void)
+{
+    Bmemset(furyDrawKeeps, 0, sizeof(furyDrawKeeps));
+    for (int i = 0; i < MAXGAMEVARS; i++)
+    {
+        DO_FREE_AND_NULL(furyDraw_pValues[i]);
+        DO_FREE_AND_NULL(furyDrawLast_pValues[i]);
+        DO_FREE_AND_NULL(furyDrawStart_pValues[i]);
+    }
 }
 
 void Net_SwapPredictedLinkedLists(void)

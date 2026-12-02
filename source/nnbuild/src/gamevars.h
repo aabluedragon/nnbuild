@@ -60,6 +60,7 @@ enum GamearrayFlags_t
     GAMEARRAY_UINT8         = GAMEARRAY_INT8 | GAMEARRAY_UNSIGNED,
     GAMEARRAY_BITMAP        = 0x00100000,
     GAMEARRAY_WARN          = 0x00200000,
+    GAMEARRAY_EACHPLAYER    = 0x00400000,  // NNBuild: one block per player (Gv_EachPlayerArray)
 
     GAMEARRAY_SIZE_MASK     = GAMEARRAY_INT8 | GAMEARRAY_INT16 | GAMEARRAY_BITMAP,
     GAMEARRAY_STORAGE_MASK  = GAMEARRAY_INT8 | GAMEARRAY_INT16 | GAMEARRAY_BITMAP | GAMEARRAY_STRIDE2,
@@ -167,6 +168,18 @@ static FORCE_INLINE int Gv_PlayerSlot(gamevar_t const &var, int const playerNum)
     return Gv_ForEveryPlayer(var, playerNum) ? (connecthead & (MAXPLAYERS - 1)) : (playerNum & (MAXPLAYERS - 1));
 }
 bool Gv_EachPlayerVar(char const *label);
+
+// The same for Ion Fury's few player arrays (the Loverboy's locked targets,
+// the item pocket, dialog lines): such an array holds MAXPLAYERS + 1 blocks of
+// the script's size, one per player plus the local player's predicted copy.
+// aGameArrays[].size is the whole, so saves and late-join snapshots carry every block.
+bool Gv_EachPlayerArray(char const *label);
+static FORCE_INLINE int Gv_ArrayScriptSize(int const id)
+{
+    return (aGameArrays[id].flags & GAMEARRAY_EACHPLAYER) ? aGameArrays[id].size / (MAXPLAYERS + 1) : aGameArrays[id].size;
+}
+int Gv_ArrayPlayerBlock(int playerNum);
+void Gv_PredictEachPlayerArrays(int playerNum);
 
 static FORCE_INLINE void __fastcall Gv_DivVar(int const id, int32_t const d)
 {

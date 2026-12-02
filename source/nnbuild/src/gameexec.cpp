@@ -4873,9 +4873,22 @@ static int X_DoExecute(void)
             VM_ABORT_IF((unsigned)arrayNum >= (unsigned)g_gameArrayCount,
                 "invalid array %d or index %d", arrayNum, arrayIndex);
             arrayIndex = Gv_NormalizeArrayIndex(arrayNum, arrayIndex);
-            VM_ABORT_IF((unsigned)arrayIndex >= (unsigned)aGameArrays[arrayNum].size, "invalid array %d or index %d", arrayNum, arrayIndex);
+            VM_ABORT_IF((unsigned)arrayIndex >= (unsigned)Gv_ArrayScriptSize(arrayNum), "invalid array %d or index %d", arrayNum, arrayIndex);
 
-            SetArray(arrayNum, arrayIndex, Gv_GetVarX(*insptr++));
+            int const newValue = Gv_GetVarX(*insptr++);
+            if (aGameArrays[arrayNum].flags & GAMEARRAY_EACHPLAYER)
+            {
+                int const blockSize = Gv_ArrayScriptSize(arrayNum);
+                if ((unsigned)vm.playerNum >= MAXPLAYERS && oldnet_predicting)
+                    SetArray(arrayNum, arrayIndex + blockSize * MAXPLAYERS, newValue);
+                else if ((unsigned)vm.playerNum >= MAXPLAYERS)
+                    for (int p = 0; p <= MAXPLAYERS; p++)
+                        SetArray(arrayNum, arrayIndex + blockSize * p, newValue);
+                else
+                    SetArray(arrayNum, arrayIndex + blockSize * Gv_ArrayPlayerBlock(vm.playerNum), newValue);
+                break;
+            }
+            SetArray(arrayNum, arrayIndex, newValue);
             break;
         }
 
