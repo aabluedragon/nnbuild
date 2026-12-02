@@ -101,6 +101,10 @@ struct TS {
         {
             char c = s[i];
             if (c == '\'' || c == '"' || c == '`') { skipStringNoEmit(); continue; }
+            // A comment in the skipped part (an interface's body) may hold an
+            // apostrophe ("the game's") or a brace: neither counts.
+            if (c == '/' && at(1) == '/') { while (i < len && s[i] != '\n') i++; continue; }
+            if (c == '/' && at(1) == '*') { i += 2; while (i + 1 < len && !(s[i] == '*' && s[i + 1] == '/')) i++; i = min(i + 2, len); continue; }
             if (c == open) d++;
             else if (c == close) { d--; i++; if (d == 0) return; else continue; }
             i++;

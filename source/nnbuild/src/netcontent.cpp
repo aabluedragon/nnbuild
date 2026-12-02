@@ -718,6 +718,9 @@ bool Net_SendMap(const char *map, int slot)
 {
     if (myconnectindex != connecthead || !map[0])
         return true;
+    // A level of the game named with --game.levels: every player has it.
+    if (!Net_IsCachedMap(map) && G_CrossplayLevel(map))
+        return true;
 
     unsigned bundle;
     int size;

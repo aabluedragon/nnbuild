@@ -259,6 +259,25 @@ static int osdcmd_map(const osdfuncparm_t *parm)
     BUILDVFS_FIND_REC *r;
     char filename[256];
 
+    // Shareware plays its own levels and those of the game named with
+    // --game.levels (a Shadow Warrior level in Duke's runtime), nothing else.
+    if (VOLUMEONE && parm->numparms >= 1)
+    {
+        char name[BMAX_PATH];
+        Bstrncpyz(name, parm->parms[0], sizeof(name) - 4);
+        if (!strchr(name, '.'))
+            Bstrcat(name, ".map");
+        unsigned vol, lev;
+        char extra[8];
+        bool const ownLevel = (name[0] == 'e' || name[0] == 'E')   // E1L3, e1l3.map
+            && sscanf(name + 1, "%u%*[lL]%u%7s", &vol, &lev, extra) == 3 && !Bstrcasecmp(extra, ".map");
+        if (!ownLevel && !G_CrossplayLevel(name))
+        {
+            OSD_Printf(OSD_ERROR "map: other levels than the game's own need the registered version.\n");
+            return OSDCMD_OK;
+        }
+    }
+
     if ((parm->numparms == 1 || parm->numparms == 2) && numplayers > 1 &&
         myconnectindex == connecthead && g_networkBroadcastMode == NETMODE_MASTERSLAVE)
     {
@@ -349,12 +368,13 @@ static int osdcmd_map(const osdfuncparm_t *parm)
         if (strchr(filename,'.') == 0)
             strcat(filename,".map");
 
-        if ((i = kopen4loadfrommod(filename,0)) < 0)
+        if ((i = kopen4loadfrommod(filename,0)) >= 0)
+            kclose(i);
+        else if (!G_CrossplayLevel(filename))
         {
             OSD_Printf(OSD_ERROR "map: file \"%s\" not found.\n", filename);
             return OSDCMD_OK;
         }
-        kclose(i);
 
         boardfilename[0] = '/';
         boardfilename[1] = 0;
@@ -1717,11 +1737,11 @@ int registerosdcommands(void)
     if (VOLUMEONE)
         OSD_RegisterFunction("changelevel","changelevel <level>: warps to the given level", osdcmd_changelevel);
     else
-    {
         OSD_RegisterFunction("changelevel","changelevel <volume> <level>: warps to the given level", osdcmd_changelevel);
-        OSD_RegisterFunction("map","map <E#L#|map path> [pack|base]", osdcmd_map);
-        OSD_RegisterFunction("changemap","changemap <E#L#|map path> [pack|base]", osdcmd_map);
-    }
+    // Shareware has them too, for the levels of the game named with
+    // --game.levels (osdcmd_map refuses other map files there).
+    OSD_RegisterFunction("map","map <E#L#|map path> [pack|base]", osdcmd_map);
+    OSD_RegisterFunction("changemap","changemap <E#L#|map path> [pack|base]", osdcmd_map);
 
     OSD_RegisterFunction("addpath","addpath <path>: adds path to game filesystem", osdcmd_addpath);
 

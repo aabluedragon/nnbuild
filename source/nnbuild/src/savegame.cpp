@@ -418,6 +418,23 @@ int32_t G_LoadPlayer(int32_t spot)
     different_user_map = Bstrncmp(boardfilename, boardName, sizeof(boardName));
     Bmemcpy(&boardfilename[0], &boardName[0], BMAX_PATH);
 
+    // NNBuild: a level of the game named with --game.levels (a Shadow Warrior
+    // level in Duke's runtime) has its art prepared from the level as it is on
+    // disk, as G_EnterLevel does: load it, prepare the art, then read the saved
+    // world over it. Without this a player joining a running match (or a saved
+    // game) drew the level with Duke's tiles.
+    if (boardfilename[0] && G_CrossplayLevel(boardfilename))
+    {
+        vec3_t pos;
+        int16_t ang, sect;
+        if (engineLoadBoard(boardfilename, 0, &pos, &ang, &sect) >= 0)
+        {
+            artCrossplayCaptureMapSprites();
+            artCrossplayPrepareForeignMapArt(boardfilename);
+            artCrossplayApplyMapTileRemap();
+        }
+    }
+
     {
         int const mapIdx = ud.volume_number * MAXLEVELS + ud.level_number;
 

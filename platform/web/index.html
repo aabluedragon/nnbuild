@@ -160,6 +160,24 @@ const games = {
       <kbd>E</kbd> uses, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
   },
+  // Shadow Warrior's levels played in Duke Nukem 3D: Duke's program, player and
+  // weapons, with SW.GRP beside DUKE3D.GRP as the source of the levels
+  // (--game.levels sw). Shareware data of both will do.
+  swduke: {
+    name: 'Shadow Warrior levels in Duke Nukem 3D',
+    program: 'nnbuild',
+    data: 'DUKE3D.GRP',
+    files: ['SW.GRP'],
+    home: '/nnbuild-swduke',
+    start: grp => ['-usecwd', '--game', 'duke', '--skip-menu', '--gamegrp', grp,
+                   '--game.levels', 'sw', '--grp', grp.slice(0, grp.lastIndexOf('/')) + '/SW.GRP', '-map', '$BULLET.MAP'],
+    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    failed: reason => ['-joinerror', reason],
+    command: text => ['--cmd', text],
+    keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
+      <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+  },
   sw: {
     name: 'Shadow Warrior',
     program: 'voidsw',

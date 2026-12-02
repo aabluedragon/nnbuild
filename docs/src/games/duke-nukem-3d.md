@@ -166,6 +166,18 @@ You keep Duke's player, weapons and rules. Item and weapon pickups in the level
 are replaced by their Duke Nukem 3D counterparts. Every other Shadow Warrior
 object in the level, including its enemies, is removed.
 
+This works with the shareware data of both games, too: the four levels of
+Shadow Warrior's shareware episode are `$BULLET.MAP`, `$DOZER.MAP`,
+`$SHRINE.MAP` and `$WOODS.MAP`.
+
+In multiplayer every player needs the same Shadow Warrior data file and the
+same `--game.levels sw --grp` options; the server sends only the level's name.
+A server can rotate through such levels with a `maplist.txt` that names the
+map files, and the `map` console command changes to one. Such a match is
+listed in the lobby apart from plain Duke Nukem 3D matches (see
+[Lobby server](../multiplayer/lobby-server.md)), so only players who have
+Shadow Warrior's data see it.
+
 `--game.items` and `--game.weapons` are explained in
 [Supported games](overview.md#playing-one-games-levels-in-another).
 
@@ -173,7 +185,11 @@ object in the level, including its enemies, is removed.
 
 - **Shareware data.** With a shareware data file you cannot load map files
   (`-map`), use the `map` and `changemap` console commands, or open the map
-  editor.
+  editor. Levels of another game named with `--game.levels` are the
+  exception.
+- **Shadow Warrior skies.** Some outdoor skies of Shadow Warrior levels are
+  drawn with the wrong picture in Duke's runtime (`$SHRINE.MAP` shows Duke's
+  "FLOOR MIRROR" sign).
 - **Players.** A match has at most 16 player slots.
 - **Joining a running match.** The joining player needs the same kind of
   build as the host: both 64-bit, or both 32-bit.

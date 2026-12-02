@@ -34,7 +34,21 @@ char g_masterServerAddr[128] = NNB_DEFAULT_MASTERSERVER;
 // The short name the lobby files this game's matches under. A player is only
 // shown matches with the same name, so data sets that cannot play together get
 // different names. Valid once the game data and its CON are loaded.
+static const char *Net_LobbyBaseGameName(void);
+
+// A match playing Shadow Warrior's levels (--game.levels sw) is listed apart:
+// only players who have Shadow Warrior's data too can join it.
 const char *Net_LobbyGameName(void)
+{
+    static char name[40];
+    char const *const base = Net_LobbyBaseGameName();
+    if (artCrossplayForeignDataCount() <= 0 || artCrossplayDomainGame(ART_CROSSPLAY_DOMAIN_LEVELS) != ART_CROSSPLAY_GAME_SW)
+        return base;
+    Bsnprintf(name, sizeof(name), "%s+swlevels", base);
+    return name;
+}
+
+static const char *Net_LobbyBaseGameName(void)
 {
     if (FURY)      return "ionfury";
     if (WW2GI)     return "ww2gi";
@@ -2461,7 +2475,9 @@ static void Net_ParsePackets_(void)
                         if (boardfilename[0] != 0)
                         {
                             i = kopen4loadfrommod(boardfilename, 0);
-                            if (i < 0)
+                            if (i < 0 && G_CrossplayLevel(boardfilename))
+                                ;   // in the other game's data, which every player has
+                            else if (i < 0)
                             {
                                 boardfilename[0] = 0;
                                 if (myconnectindex == connecthead)

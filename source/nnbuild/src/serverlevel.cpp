@@ -117,6 +117,18 @@ bool selectLevel(std::string const &name, int &volume, int &level, std::string &
     auto const separator = path.find_last_of("/\\");
     if (extension == std::string::npos || (separator != std::string::npos && extension < separator))
         path += ".map";
+    // A level of the game named with --game.levels: every player has that
+    // game's data, so it is named, not sent (G_CrossplayLevel).
+    if (G_CrossplayLevel(path.c_str()))
+    {
+        char name[BMAX_PATH];
+        Bsnprintf(name, sizeof(name), "/%s", path.c_str());
+        Bcorrectfilename(name, 0);
+        userMap = name;
+        volume = 0;
+        level = 7;
+        return true;
+    }
     if (!VOLUMEONE && Net_StageUserMap(path.c_str(), userMap))
     {
         volume = 0;

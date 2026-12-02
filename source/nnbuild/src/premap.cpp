@@ -1543,7 +1543,9 @@ void G_NewGame(uint32_t flags)
 
     if ((myconnectindex == connecthead) && !(flags & NEWGAME_NOSEND))
     {
-        if (numplayers > 1 && boardfilename[0] && !Net_IsCachedMap(boardfilename))
+        if (numplayers > 1 && boardfilename[0] && !Net_IsCachedMap(boardfilename) && G_CrossplayLevel(boardfilename))
+            Net_SendUserMapName();   // every player has the other game's data
+        else if (numplayers > 1 && boardfilename[0] && !Net_IsCachedMap(boardfilename))
         {
             std::string staged;
             if (!Net_StageUserMap(boardfilename, staged) || !Net_SendMap(staged.c_str(), -1))
@@ -2241,7 +2243,11 @@ int G_EnterLevel(int g)
 
     auto& m = g_mapInfo[mapidx];
 
-    if (VOLUMEONE || !Menu_HaveUserMap())
+    // Shareware plays no user level, but does play one of the game named
+    // with --game.levels (G_CrossplayLevel).
+    bool const userMapAllowed = !VOLUMEONE || G_CrossplayLevel(boardfilename);
+
+    if (!userMapAllowed || !Menu_HaveUserMap())
     {
         if (m.name == NULL || m.filename == NULL)
         {
@@ -2271,7 +2277,7 @@ int G_EnterLevel(int g)
     char levelName[BMAX_PATH];
     NNBJS_BeginLevelAttachments();
 
-    if (!VOLUMEONE && G_HaveUserMap())
+    if (userMapAllowed && G_HaveUserMap())
     {
         int const previousMode = pathsearchmode;
         if (MapEditor_Playing() || !DukeEditor::LaunchProjectFolder().empty())

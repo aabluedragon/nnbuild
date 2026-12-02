@@ -243,6 +243,7 @@ different names:
 | `duke-worldtour` | Duke Nukem 3D: 20th Anniversary World Tour |
 | `nam`, `napalm`, `ww2gi`, `ionfury` | NAM, NAPALM, World War II GI, Ion Fury |
 | `sw`, `sw-shareware` | Shadow Warrior, and its shareware episode |
+| `duke+swlevels`, `duke-shareware+swlevels` (and so on) | The Duke Nukem 3D runtime playing Shadow Warrior's levels (`--game.levels sw`) |
 | `blood` | Blood |
 | `rr` | Redneck Rampage and Rides Again |
 | `exhumed` | Exhumed / PowerSlave |

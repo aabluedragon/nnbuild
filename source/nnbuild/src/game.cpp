@@ -125,6 +125,18 @@ static int nonsharedtimer;
 
 static void G_DrawCameraText(short i);
 static int G_MoveLoop(void);
+
+bool G_CrossplayLevel(char const *filename)
+{
+    if (!filename || !filename[0] || artCrossplayForeignDataCount() <= 0)
+        return false;
+    char *data = NULL;
+    int32_t size = 0;
+    bool const found = artCrossplayReadForeignDataEntry(filename, &data, &size, NULL, 0) != 0;
+    if (data)
+        Xfree(data);
+    return found;
+}
 static int G_DoMoveThings(void);
 int g_nnbSimDepth; // NNBuild: >0 while the synchronised game tick runs (G_DoMoveThings)
 static int G_PlaybackDemo(void);
@@ -9241,7 +9253,10 @@ static void G_Startup(void)
             Bstrncpyz(boardfilename, CommandMap, sizeof(boardfilename));
             LOG_F(INFO, "Using project level: '%s'.", boardfilename);
         }
-        else if (VOLUMEONE)
+        // NNBuild: shareware Duke still plays a level of another game named
+        // with --game.levels (Shadow Warrior's shareware levels, say); only
+        // Duke's own and user levels need the registered version.
+        else if (VOLUMEONE && artCrossplayForeignDataCount() <= 0)
         {
             LOG_F(ERROR, "The -map option is available in the registered version only!");
             boardfilename[0] = 0;
@@ -9263,16 +9278,8 @@ static void G_Startup(void)
 
             Bcorrectfilename(boardfilename,0);
 
-            i = kopen4loadfrommod(boardfilename,0);
-            int crossplayMapFound = 0;
-            if (i == -1 && artCrossplayForeignDataCount() > 0)
-            {
-                char *crossplayMapData = NULL;
-                int32_t crossplayMapSize = 0;
-                crossplayMapFound = artCrossplayReadForeignDataEntry(boardfilename, &crossplayMapData, &crossplayMapSize, NULL, 0);
-                if (crossplayMapData)
-                    Xfree(crossplayMapData);
-            }
+            i = VOLUMEONE ? -1 : kopen4loadfrommod(boardfilename,0);
+            int const crossplayMapFound = i == -1 && G_CrossplayLevel(boardfilename);
             if (i!=-1 || crossplayMapFound)
             {
                 LOG_F(INFO, "Using level: '%s'.",boardfilename);
@@ -9281,7 +9288,10 @@ static void G_Startup(void)
             }
             else
             {
-                LOG_F(ERROR, "Level '%s' not found.",boardfilename);
+                if (VOLUMEONE)
+                    LOG_F(ERROR, "Level '%s' is not in the other game's data; other levels need the registered version.", boardfilename);
+                else
+                    LOG_F(ERROR, "Level '%s' not found.",boardfilename);
                 boardfilename[0] = 0;
             }
         }

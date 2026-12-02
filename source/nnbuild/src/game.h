@@ -251,6 +251,11 @@ static inline int32_t G_GetNextPlayer(int32_t pNum)
 }
 #define ALL_PLAYERS(i) i = 0; i != -1; i = G_GetNextPlayer(i)
 
+// NNBuild: the level is in the data of the game named with --game.levels
+// (a Shadow Warrior level in Duke's runtime), not in this game's. Every
+// player has that data, so a network match sends its name, not the file.
+bool G_CrossplayLevel(char const *filename);
+
 static inline int G_HaveUserMap(void)
 {
     return (boardfilename[0] != 0 && ud.level_number == 7 && ud.volume_number == 0);
