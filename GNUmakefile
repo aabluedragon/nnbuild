@@ -1159,7 +1159,7 @@ $$(obj)/$(1)_merged.o: $$($(1)merge_objs) $(2) platform/wasm-localize.py
 	@emnm -g --defined-only $(2) 2>/dev/null | awk 'NF == 3 {print $$$$3}' | sort -u > $$(obj)/$(1)_prior_strong.txt
 	@emnm -g --defined-only $$($(1)merge_objs) 2>/dev/null | awk 'NF == 3 {print $$$$3}' | sort -u > $$(obj)/$(1)_strong.txt
 	@comm -12 $$(obj)/$(1)_prior_strong.txt $$(obj)/$(1)_strong.txt > $$(obj)/$(1)_hide.txt
-	"$$$$(em-config LLVM_ROOT)/wasm-ld" -r $$($(1)merge_objs) -o $$(obj)/$(1)_premerge.o
+	"$$$$(em-config LLVM_ROOT)/wasm-ld" -r $(if $(filter-out 0,$(WEB64)),-mwasm64) $$($(1)merge_objs) -o $$(obj)/$(1)_premerge.o
 	python3 platform/wasm-localize.py $$(obj)/$(1)_hide.txt $$(obj)/$(1)_premerge.o $$@
 endef
 else ifeq ($(PLATFORM),DARWIN)
@@ -1235,6 +1235,15 @@ blood_root := $(source)/blood
 blood_src := $(blood_root)/src
 blood_obj := $(obj)/blood
 blood_cflags := -I$(source)/glue -I$(blood_src) -Wno-c++11-narrowing -Wno-narrowing
+# Blood's structures have bit fields of mixed types (packed GINPUT, XSPRITE,
+# XSECTOR...). MinGW lays those out the Microsoft way by default, so Windows'
+# layout differed from every other system's: the state a newcomer receives
+# and the input that travels must read the same everywhere (loadsave.cpp
+# checks the sizes). The engine's few bit fields are of one type each and
+# come out the same either way.
+ifeq ($(PLATFORM),WINDOWS)
+    blood_cflags += -mno-ms-bitfields
+endif
 blood_game_deps := audiolib mact
 blood_merge_srcs := \
     blood.cpp actor.cpp ai.cpp aibat.cpp aibeast.cpp aiboneel.cpp aiburn.cpp \
