@@ -90,6 +90,17 @@ drawing, menu, sound and prediction ones, `VM_EventIsLocal`):
   millions and the page ran out of memory on joining.) A new write path for
   per-actor variables must call `GV_ACTOR_WRITE`, or the prediction changes
   the game;
+- the prediction does not run Ion Fury's player script (actor APLAYER), and
+  that script changes the jump every tick: it ends the lift at counter 720,
+  dips the player on landing (`p_need_land_z`), starts a hop on landing with
+  jump held and a jump just after leaving an edge (`fix_jump_physics`), pushes
+  the player off the ceiling and sets `autostep`. `Net_PredictFuryPlayerScript`
+  (net_predict.cpp) applies those rules to the predicted player after each
+  predicted tick (1.0.22), with the prediction's own copies of the per-player
+  variables; jumps were shown too high and pulled back every tick. Measure
+  with `NNB_FPSLOG=1` ("re-predicted z up to": how far a correction moved the
+  view) and the test hooks `NNB_TESTJUMP=<ticks>` and `NNB_TESTWALK=1`
+  (player.cpp), over a delayed link (tests/sw/udp_delay.py);
 - a sound a packet sets off as it arrives (chat, a server line) stays out of
   the sound record, even when packets are read during a tick
   (`g_nnbLocalDepth`, `Net_ParsePackets`).

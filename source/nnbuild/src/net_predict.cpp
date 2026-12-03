@@ -37,6 +37,137 @@ static void Net_PredictWhere(DukePlayer_t const *p, nnb_predictat_t *at)
 }
 
 // One tick of prediction: tick <tick> of this player's input on the copy.
+// Ion Fury's player script (actor APLAYER, scripts/player.con) changes the
+// player's jump every tick, after the engine has moved the player; the
+// prediction does not run that script (it would play sounds, spawn things
+// and change shared state), so a jump went higher than the game's and a
+// landing did not dip, and the view was pulled back at every tick of a jump.
+// These are its rules for the jump, applied at the same point of the tick
+// to the predicted player and its own copy of the per-player variable.
+static void Net_PredictFuryPlayerScript(DukePlayer_t *const p)
+{
+    int const playerNum = myconnectindex;
+    bool const jumpKey = TEST_SYNC_KEY(g_player[playerNum].inputBits->bits, SK_JUMP);
+
+    // fix_jump_physics: a jump also starts on landing while jump is held (a
+    // hop), and just after walking off an edge. Its counters are per-player
+    // variables; the prediction has its own copy of them.
+    {
+        auto const startJump = [p](int32_t &fallcount) {
+            fallcount += 2;
+            p->jumping_counter = 181;
+            p->vel.z = -181;
+            p->jumping_toggle = 1;
+            p->falling_counter = 0;
+        };
+        int32_t fallcount = Gv_GetVarByLabel("fallcount", 0, p->i, playerNum);
+        int32_t cancel    = Gv_GetVarByLabel("cancel_rejump", 0, p->i, playerNum);
+        int32_t lastz     = Gv_GetVarByLabel("p_lastz", 0, p->i, playerNum);
+        int const lotag   = (unsigned)p->cursectnum < MAXSECTORS ? sector[p->cursectnum].lotag : 0;
+        auto const floorDist = [p](int n) { return actor[p->i].floorz - sprite[p->i].z <= (n << 8); };
+
+        if (lotag != ST_1_ABOVE_WATER && lotag != ST_2_UNDERWATER && actor[p->i].t_data[0] >= 2)
+        {
+            if (p->jumping_counter == 0)
+            {
+                if (p->pos.z > lastz)
+                {
+                    if (floorDist(4))
+                    {
+                        if (fallcount == 0)
+                            fallcount = 1;
+                        if (p->jumping_toggle != 0)
+                            fallcount += 2;
+                        if (fallcount == 1)
+                        {
+                            if (jumpKey)
+                            {
+                                fallcount++;
+                                p->jumping_counter = 181;
+                                p->vel.z = -181;
+                                p->jumping_toggle = 1;
+                            }
+                        }
+                        else if (jumpKey)
+                        {
+                            p->jumping_toggle = 1;
+                            if (floorDist(1) && cancel == 0)
+                                startJump(fallcount);
+                            cancel = 1;
+                        }
+                        else
+                        {
+                            cancel = 0;
+                            if (p->jumping_toggle == 0)
+                                fallcount = 0;
+                        }
+                    }
+                    else
+                    {
+                        cancel = 0;
+                        if (fallcount <= 1 && p->jumping_toggle == 0 && jumpKey)
+                            startJump(fallcount);
+                        fallcount++;
+                    }
+                }
+                else if (floorDist(2) && p->jumping_toggle == 0 && fallcount > 0)
+                    fallcount = 0;
+            }
+            else
+                fallcount = 10;
+        }
+        lastz = p->pos.z;
+        Gv_SetVarByLabel("fallcount", fallcount, p->i, playerNum);
+        Gv_SetVarByLabel("cancel_rejump", cancel, p->i, playerNum);
+        Gv_SetVarByLabel("p_lastz", lastz, p->i, playerNum);
+    }
+
+    // A jump's lift ends once its counter passes 720 (the engine's own goes
+    // on to 1280).
+    if (p->jumping_counter > 720)
+        p->jumping_counter = 0;
+
+    // In the air with the head at the ceiling: pushed down by a tick of
+    // gravity, so the player does not stick to it.
+    if (!p->on_ground && p->pos.z - 1024 <= p->truecz)
+    {
+        p->pos.z += g_spriteGravity;
+        p->vel.z += g_spriteGravity;
+    }
+
+    // Landing: falling sets p_need_land_z to 30; then each tick on the
+    // ground pushes the player down by (p_need_land_z - 15) * 32, one less
+    // each tick, and the fall stops below 256: a short dip. Jumping or a
+    // water floor (lotag 1) ends it.
+    int32_t land = Gv_GetVarByLabel("p_need_land_z", 0, p->i, playerNum);
+    bool const falling = p->jumping_counter == 0 && !p->on_ground && p->vel.z > 2048;
+    if (falling)
+        land = 30;
+    if ((unsigned)p->cursectnum < MAXSECTORS && sector[p->cursectnum].lotag == ST_1_ABOVE_WATER)
+        land = 0;
+    if (p->jumping_counter > 348)
+        land = 0;
+    else if (p->on_ground && land != 0)
+    {
+        int32_t const push = (land - 15) << 5;
+        land--;
+        int32_t v = p->vel.z + push;
+        if (v < 256)
+            v = 0;
+        p->vel.z = v;
+    }
+    Gv_SetVarByLabel("p_need_land_z", land, p->i, playerNum);
+
+    // How high a step the player climbs: lower while rising (its
+    // PLAYER_AUTOSTEP_JUMP 5120 against PLAYER_AUTOSTEP 6144), the bridge
+    // value while crouching.
+    bool const ducking = p->on_ground && TEST_SYNC_KEY(g_player[playerNum].inputBits->bits, SK_CROUCH);
+    if (ducking)
+        p->autostep = p->autostep_sbw;
+    else
+        p->autostep = p->vel.z < 0 ? 5120 : 6144;
+}
+
 static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
 {
     input_t backupInput = *g_player[myconnectindex].inputBits;
@@ -54,6 +185,8 @@ static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
         //X_OnEvent(EVENT_FAKEDOMOVETHINGS, g_player[myconnectindex].ps->i, myconnectindex, -1);
         P_ProcessInput(myconnectindex);
         G_MovePlayerSprite(myconnectindex);
+        if (FURY)
+            Net_PredictFuryPlayerScript(&predictedPlayer);
     }
 
     *g_player[myconnectindex].inputBits = backupInput;
@@ -72,6 +205,7 @@ static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
 // the game (Net_ResetPredictionData). Usually it writes none.
 bool g_gvActorJournal;                          // predicted pointers in use
 int g_predictCopies;                            // NNB_FPSLOG: variables copied
+int g_predictSnapZ;                             // NNB_FPSLOG: largest view correction (z)
 static intptr_t *s_actorCopy[MAXGAMEVARS];      // the prediction's copy of a variable
 static uint8_t   s_actorCopyLive[MAXGAMEVARS];  // that copy holds this tick's prediction
 static std::vector<int16_t> s_actorCopied;      // variables copied this tick
@@ -181,7 +315,26 @@ void Net_CorrectPrediction(void)
     Net_PredictWhere(p, &actual);
     NNB_PredictCheck(&g_dukePredict, movefifoplc, &actual, true);
     { double const r0 = timerGetFractionalTicks(); Net_ResetPredictionData(); g_predictResetMs += timerGetFractionalTicks() - r0; }
+    // Testing aid (NNB_FPSLOG): how far this correction moved the view of the
+    // ticks already predicted (what a player sees as a jerk).
+    static int const snapLog = getenv("NNB_FPSLOG") ? 1 : 0;
+    static nnb_predictat_t oldAt[NNB_PREDICT_RING];
+    static int32_t oldTick[NNB_PREDICT_RING];
+    if (snapLog)
+    {
+        memcpy(oldAt, g_dukePredict.at, sizeof(oldAt));
+        memcpy(oldTick, g_dukePredict.tick, sizeof(oldTick));
+    }
     Net_DoPrediction(PREDICTSTATE_CORRECT);
+    if (snapLog)
+    {
+        for (int32_t t = movefifoplc; t < g_player[myconnectindex].movefifoend; t++)
+        {
+            int const sl = t & (NNB_PREDICT_RING - 1);
+            if (oldTick[sl] == t && g_dukePredict.tick[sl] == t)
+                g_predictSnapZ = max(g_predictSnapZ, klabs(oldAt[sl].z - g_dukePredict.at[sl].z));
+        }
+    }
 
     // Annoying Hacks to stop clobbering. Will need to figure out better ways to fix these.
     // If that's even possible given this mess. May just be the poison we need.

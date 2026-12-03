@@ -2201,6 +2201,12 @@ void P_GetInput(int snum, bool uncapped)
     }
 
     localInput.bits |=   BUTTON(gamefunc_Jump)            << SK_JUMP;
+    {
+        // Testing aid: NNB_TESTJUMP=<ticks> holds jump for 6 ticks of every <ticks>.
+        static int const testJump = getenv("NNB_TESTJUMP") ? atoi(getenv("NNB_TESTJUMP")) : 0;
+        if (testJump > 0 && (int)(movefifoplc % testJump) < 6)
+            localInput.bits |= 1 << SK_JUMP;
+    }
     localInput.bits |=   BUTTON(gamefunc_Steroids)        << SK_STEROIDS;
     localInput.bits |=   BUTTON(gamefunc_Look_Up)         << SK_LOOK_UP;
     localInput.bits |=   BUTTON(gamefunc_Look_Down)       << SK_LOOK_DOWN;
@@ -2243,6 +2249,15 @@ void P_GetInput(int snum, bool uncapped)
         return;
     }
 
+    {
+        // Testing aid: NNB_TESTWALK=1 walks forward and turns, in circles.
+        static int const testWalk = getenv("NNB_TESTWALK") ? 1 : 0;
+        if (testWalk)
+        {
+            tempInput.fvel = NORMALKEYMOVE * 2;
+            tempInput.q16avel = F16(((movefifoplc / 120) & 1) ? 6 : -6);
+        }
+    }
     localInput.q16avel = tempInput.q16avel;
     localInput.q16horz = tempInput.q16horz;
 

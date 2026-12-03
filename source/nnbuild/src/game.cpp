@@ -1878,12 +1878,15 @@ static void G_PrintFPS(void)
             {
                 static int32_t lastPlc;
                 extern double g_predictCorrectMs, g_predictProcessMs, g_predictResetMs;
-                extern int g_predictCopies;
-                LOG_F(INFO, "fpslog: %.1f fps, %d ticks/s, players %d; prediction ms/s: correct %.1f (reset %.1f), per frame %.1f; copies %d",
+                extern int g_predictCopies, g_predictSnapZ;
+                static uint32_t lastMisses;
+                uint32_t const misses = g_dukePredict.misses - lastMisses;
+                lastMisses = g_dukePredict.misses;
+                LOG_F(INFO, "fpslog: %.1f fps, %d ticks/s, players %d; prediction ms/s: correct %.1f (reset %.1f), per frame %.1f; copies %d, missed ticks %u, re-predicted z up to %d",
                       1000.f * frameCount / cumulativeFrameDelay, (int)(movefifoplc - lastPlc), numplayers,
-                      g_predictCorrectMs, g_predictResetMs, g_predictProcessMs, g_predictCopies);
+                      g_predictCorrectMs, g_predictResetMs, g_predictProcessMs, g_predictCopies, misses, g_predictSnapZ);
                 g_predictCorrectMs = g_predictProcessMs = g_predictResetMs = 0;
-                g_predictCopies = 0;
+                g_predictCopies = g_predictSnapZ = 0;
                 lastPlc = movefifoplc;
             }
             lastFPS = 1000.f * frameCount / cumulativeFrameDelay;
@@ -11441,6 +11444,7 @@ static int G_DoMoveThings_(void)
         G_MoveWorld();
         NNBJS_RunFixedUpdate(double(TICSPERFRAME) / TICRATE);
     }
+
     // G_DoWorldSim() -------------------------
 
     Net_CorrectPrediction();
