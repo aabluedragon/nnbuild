@@ -198,11 +198,9 @@ Between two levels the score screen goes on by itself after 10 seconds in such
 a match, so that nobody has to be at the host's keyboard. After the last level
 the first starts again.
 
-A newcomer must use the same kind of build as the host, 64-bit with 64-bit or
-32-bit with 32-bit, and the same game data. The reason is the same as for Duke
-Nukem 3D, see
-[32-bit and 64-bit builds](../multiplayer/hosting.md#32-bit-and-64-bit-builds).
-A newcomer with the wrong kind is told so in its log and its game closes.
+A newcomer needs the same game data as the host. 64-bit and 32-bit builds
+can join each other's matches (since 1.0.16), see
+[32-bit and 64-bit builds](../multiplayer/playing-online.md#32-bit-and-64-bit-builds).
 
 When Shadow Warrior runs as a network game, **New Game** opens the Network
 Game menu. Its **Browse Servers** entry shows the Shadow Warrior matches on a

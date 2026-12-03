@@ -266,22 +266,9 @@ that both kinds read the same way.
 The 32-bit builds are the 32-bit Windows build and the ARMv7 Linux build.
 Joining a running match between those two has not been tried.
 
-If your build is the wrong kind, the join runs to the end of the transfer and
-then the game closes with one of these messages:
-
-```text
-This match is hosted by a 64-bit build.
-Joining a match in progress needs the 64-bit build of the game.
-```
-
-```text
-This match is hosted by a 32-bit build.
-Joining a match in progress needs the 32-bit build of the game.
-```
-
-The same rule applies whenever your game joins a running match by itself:
-when you come back after a lost connection, after it lost sync, and after the
-server changed its mod pack.
+The same holds whenever your game joins a running match by itself: when you
+come back after a lost connection, after it lost sync, and after the server
+changed its mod pack.
 
 ## Automatic downloads
 

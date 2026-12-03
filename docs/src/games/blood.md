@@ -171,9 +171,8 @@ What happens when a player leaves:
 
 Rules and limits:
 
-- The host and the player must run the same build of NNBuild, built for the
-  same processor size (both 64-bit, or both 32-bit), and use an episode file
-  with the same name. The host turns away a player that differs, and one for
+- The host and the player must run the same version of NNBuild (64-bit and
+  32-bit builds mix, since 1.0.16) and use an episode file with the same name. The host turns away a player that differs, and one for
   whom no slot is free; the reason is in the player's log.
 - It needs the default packet mode. With `-broadcast` or `-masterslave` the
   two options are ignored.

@@ -261,9 +261,9 @@ Things to know about the pack:
 While the check runs, the server refuses another level change and changes to
 the map cycle.
 
-Players come back in the same way as someone who joins a running match, so
-they need the same kind of build as the server, 32-bit or 64-bit. See
-[32-bit and 64-bit builds](hosting.md#32-bit-and-64-bit-builds).
+Players come back in the same way as someone who joins a running match; a
+32-bit or 64-bit build both can (see
+[32-bit and 64-bit builds](playing-online.md#32-bit-and-64-bit-builds)).
 
 ### What is kept
 

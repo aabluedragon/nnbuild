@@ -182,7 +182,7 @@ connect again and gets a free place.
 What a joining player needs:
 
 - The same game data as the server (the demo and the complete game do not mix).
-- The same version of NNBuild, and the same kind of build (64-bit or 32-bit).
+- The same version of NNBuild (64-bit and 32-bit builds mix, since 1.0.16).
   The server refuses a player that differs and the player's log says why.
 
 A loss of sync is written to every machine's log, with the part of the game

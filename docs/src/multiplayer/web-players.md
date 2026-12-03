@@ -120,10 +120,9 @@ signalling server and nothing to install on either side.
   program, and the page tells the browser their fingerprints. This lets the
   connection open; it does not prove who the host is, any more than a plain
   UDP match does.
-- **32-bit and 64-bit.** A player can only join a *running* match on a host of
-  its own kind ([32-bit and 64-bit builds](hosting.md#32-bit-and-64-bit-builds)).
-  The web build comes as both. The page asks the host which kind it is before
-  it takes a place in the match, and loads the matching program by itself.
+- **32-bit and 64-bit.** The web build comes as both, and either joins a host
+  of either kind, also a running match
+  ([32-bit and 64-bit builds](playing-online.md#32-bit-and-64-bit-builds)).
 - **Leaving.** Closing the tab ends the connection, and the host lets the
   player go at once.
 

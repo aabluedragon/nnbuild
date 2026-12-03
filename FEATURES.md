@@ -250,9 +250,9 @@ Open **Map Editor** from the title menu.
   written by AI coding assistants. It is provided as is, with no warranty and no
   liability of any kind. You use it at your own risk, and you are responsible
   for how you use it.
-- Joining a match that is already running needs the same kind of build as the
-  host: a 64-bit player cannot join a 32-bit host mid-game, or the other way
-  round. Use the 64-bit build unless your computer cannot run it.
+- The 64-bit and 32-bit builds play together in every game, also when a
+  player joins a match that is already running (since 1.0.16). Use the 64-bit
+  build unless your computer cannot run it.
 - NNBuild does not include any game's data. You need your own copy of each
   game you want to play.
 

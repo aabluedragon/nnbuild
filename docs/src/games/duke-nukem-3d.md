@@ -191,8 +191,8 @@ Shadow Warrior's data see it.
   drawn with the wrong picture in Duke's runtime (`$SHRINE.MAP` shows Duke's
   "FLOOR MIRROR" sign).
 - **Players.** A match has at most 16 player slots.
-- **Joining a running match.** The joining player needs the same kind of
-  build as the host: both 64-bit, or both 32-bit.
+- **Joining a running match.** 64-bit and 32-bit builds can join each
+  other's matches, also while they run (since 1.0.16).
 - **Base game data is never sent.** Every player needs their own copy of the
   same edition the server uses. A server can share up to eight mod packs.
 - **`--grp` and mod packs.** In multiplayer, a mod pack given with `--grp` is

@@ -225,28 +225,11 @@ waiting and closes.
 
 ### 32-bit and 64-bit builds
 
-NNBuild comes as a 64-bit build and as a 32-bit build. A player can join a
-running match only with the same kind of build as the host's.
-
-- **Host with the 64-bit build unless the machine cannot run it**, and ask
-  your players to use the 64-bit build too.
-- A 32-bit player cannot join a running match on a 64-bit host, and a 64-bit
-  player cannot join a running match on a 32-bit host.
-- 64-bit with 64-bit works, and 32-bit with 32-bit works. The operating system
-  does not matter: a Linux server and Windows players get along.
-
-The 32-bit builds are the 32-bit Windows build and the ARMv7 Linux build.
-Joining a running match between those two has not been tried.
-
-The reason is that the host sends a newcomer the running match as a saved
-game, and a saved game made by one kind of build cannot be read by the other.
-A player with the wrong kind of build is told so at the end of the transfer,
-and the game closes. The other players still see the usual pause while that
-join is attempted.
-
-The rule covers every way of entering a running match: joining late, coming
-back, reconnecting after a loss of sync, and reconnecting after a change of
-mod pack.
+NNBuild comes as a 64-bit build and as a 32-bit build. Since 1.0.16 they play
+together in every game, also when a player joins a running match: the host
+sends the running match in a form both kinds read the same way. Host with the
+64-bit build unless the machine cannot run it. See
+[32-bit and 64-bit builds](playing-online.md#32-bit-and-64-bit-builds).
 
 ## Lockstep and no-wait mode
 

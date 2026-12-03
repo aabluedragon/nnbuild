@@ -68,9 +68,9 @@ The full list is on the [Features](https://nnb.nukemnet.com/features.html) page.
   liability of any kind. You use it at your own risk, and you are responsible
   for how you use it.
 - The program file is named `nnbuild` (`nnbuild.exe` on Windows).
-- Joining a match that is already running needs the same kind of build as the
-  host: a 64-bit player cannot join a 32-bit host mid-game, or the other way
-  round. Use the 64-bit build unless your computer cannot run it.
+- The 64-bit and 32-bit builds play together in every game, also when a
+  player joins a match that is already running (since 1.0.16). Use the 64-bit
+  build unless your computer cannot run it.
 - The builds are not code-signed. Windows and macOS will ask for confirmation
   the first time you run them; the [Downloads](https://nnb.nukemnet.com/downloads.html)
   page explains how to proceed.
