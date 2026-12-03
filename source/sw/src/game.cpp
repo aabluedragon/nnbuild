@@ -1604,9 +1604,50 @@ static int32_t SW_CrossplayIsHiddenDukeControlSprite(int16_t sourcePicnum)
     return 0;
 }
 
+// The lists Shadow Warrior keeps its player starts in.  A sprite in one of them
+// is where a player is put -- at the start of a level, after a death in a
+// deathmatch, and when joining a running match -- and must stay there.
+static int32_t SW_CrossplayIsPlayerStartStat(int32_t statnum)
+{
+    return (statnum >= STAT_MULTI_START && statnum < STAT_MULTI_START + MAX_SW_PLAYERS_REG) ||
+           (statnum >= STAT_CO_OP_START && statnum < STAT_CO_OP_START + MAX_SW_PLAYERS_REG);
+}
+
+// Duke's player starts (APLAYER) become Shadow Warrior's multiplayer starts, in
+// the map's order as Duke takes them.  Runs before InitMultiPlayerInfo(), which
+// otherwise has only the one start it makes at the level's own start.  Without
+// them a player put anywhere after the level began -- respawning in a
+// deathmatch or joining a running match -- found no start at all and was put
+// at 0,0, outside the level, where nothing is drawn.
+static void SW_CrossplayAdoptDukePlayerStarts(void)
+{
+    if (!SW_CrossplayIsDukeLikeGame(artCrossplayEffectiveDomainGame(ART_CROSSPLAY_DOMAIN_LEVELS)))
+        return;
+
+    int32_t starts = 0;
+    for (int32_t i = 0; i < MAXSPRITES && starts < MAX_SW_PLAYERS_REG; ++i)
+    {
+        if (sprite[i].statnum == MAXSTATUS || artCrossplayOriginalMapSpritePicnum(i) != NNB_DUKE_APLAYER)
+            continue;
+
+        change_sprite_stat((short)i, STAT_MULTI_START + starts);
+        sprite[i].picnum = ST1;
+        sprite[i].lotag = starts;
+        sprite[i].hitag = 0;
+        RESET(sprite[i].cstat, CSTAT_SPRITE_BLOCK | CSTAT_SPRITE_BLOCK_HITSCAN);
+        SET(sprite[i].cstat, CSTAT_SPRITE_INVISIBLE);
+        ++starts;
+    }
+
+    LOG_F(INFO, "Crossplay: %d Duke player start(s) are the level's multiplayer starts.", starts);
+}
+
 static int32_t SW_CrossplaySpriteIsHiddenDukeControlSprite(int32_t spriteNum)
 {
     if ((unsigned)spriteNum >= MAXSPRITES || sprite[spriteNum].statnum == MAXSTATUS)
+        return 0;
+
+    if (SW_CrossplayIsPlayerStartStat(sprite[spriteNum].statnum))
         return 0;
 
     // Duke owns the lifetime of its own actors and effects.  Their display tiles
@@ -2476,6 +2517,12 @@ static void SW_CrossplayPrepareForeignMapSprites(void)
             continue;
 
         if (sprite[i].statnum >= STAT_PLAYER0 && sprite[i].statnum < STAT_PLAYER0 + MAX_SW_PLAYERS)
+            continue;
+
+        // The player starts (SW_CrossplayAdoptDukePlayerStarts, InitMultiPlayerInfo)
+        // are Shadow Warrior's own; parking them with Duke's sprites emptied the
+        // start lists.
+        if (SW_CrossplayIsPlayerStartStat(sprite[i].statnum))
             continue;
 
         // Duke already owns its actors, including their skill filtering and
@@ -6955,15 +7002,22 @@ static void SW_CrossplaySpawnDukeQuake(int32_t quakeTics)
     if (quakeTics <= 0)
         return;
 
-    PLAYERp const quakePlayer = Player + myconnectindex;
-    if (quakePlayer == NULL || (unsigned)quakePlayer->cursectnum >= (unsigned)numsectors)
-        return;
-
     if (Bgetenv("NNB_CP_BREAK_DEBUG") != NULL)
         LOG_F(INFO, "CPQUAKE %d tics", quakeTics);
 
-    SpawnQuake(quakePlayer->cursectnum, quakePlayer->posx, quakePlayer->posy, quakePlayer->posz,
-               (short)(quakeTics * 2), 4, 60000);
+    // A quake is a sprite, part of the match: one at every player, in player
+    // order, so every computer makes the same ones.  It used to be one at the
+    // player at this keyboard, which differed from computer to computer.
+    int32_t pnum;
+    TRAVERSE_CONNECT(pnum)
+    {
+        PLAYERp const quakePlayer = Player + pnum;
+        if ((unsigned)quakePlayer->cursectnum >= (unsigned)numsectors)
+            continue;
+
+        SpawnQuake(quakePlayer->cursectnum, quakePlayer->posx, quakePlayer->posy, quakePlayer->posz,
+                   (short)(quakeTics * 2), 4, 60000);
+    }
 }
 
 static int32_t SW_CrossplayExplodeDukeSourceSprite(int32_t spriteNum, vec3_t const *hitPos, int32_t soundNum)
@@ -17800,7 +17854,13 @@ static void SW_CrossplayDukeAITick(void)
     if (!g_swCrossplayDukeAIActive)
         return;
 
-    PLAYERp const localPlayer = Player + myconnectindex;
+    // The player Duke's actors know as theirs: the same on every computer in a
+    // network game -- the first in the match -- never the one at this keyboard.
+    // Each computer used to put its own player there, so an actor chasing a
+    // player saw Duke's player sprite on one computer and a plain sprite on the
+    // next, took another branch of its code and drew another random number, and
+    // the match came apart (first seen after a level change with a newcomer).
+    PLAYERp const localPlayer = Player + connecthead;
     if ((unsigned)localPlayer->PlayerSprite >= MAXSPRITES)
         return;
 
@@ -17829,8 +17889,9 @@ static void SW_CrossplayDukeAITick(void)
 
     NNB_DukeAI_SetPlayerCount(mirroredCount > 0 ? mirroredCount : 1);
 
-    // The player sprite swapped into Duke's own STAT_PLAYER list is the local
-    // one; the rest are mirrored by position only, which is what the AI reads.
+    // The player sprite swapped into Duke's own STAT_PLAYER list is that first
+    // player's (Duke's player 0, as BeginPlayerSprite says); the rest are
+    // mirrored by position only, which is what the AI reads.
     g_swCrossplayDukeAIPlayerSprite = (int16_t)localPlayer->PlayerSprite;
 
     SW_CrossplayZGuard("pre-enter");
@@ -20392,6 +20453,8 @@ InitLevel(void)
 
     QueueReset();
     PreMapCombineFloors();
+    if (crossplayVisualMap)
+        SW_CrossplayAdoptDukePlayerStarts();
     InitMultiPlayerInfo();
     InitAllPlayerSprites();
     if (crossplayVisualMap)
