@@ -181,6 +181,14 @@ static FORCE_INLINE int Gv_ArrayScriptSize(int const id)
 int Gv_ArrayPlayerBlock(int playerNum);
 void Gv_PredictEachPlayerArrays(int playerNum);
 
+// Multiplayer prediction works on the game's own per-actor variables and
+// takes its changes back afterwards (net_predict.cpp): while it runs, every
+// write to a per-actor variable is noted first. One flag test otherwise.
+extern bool g_gvActorJournal;
+void Gv_JournalActor(int id, int spriteNum);
+#define GV_ACTOR_WRITE(id, spriteNum) \
+    do { if (EDUKE32_PREDICT_FALSE(g_gvActorJournal)) Gv_JournalActor((id), (spriteNum) & (MAXSPRITES - 1)); } while (0)
+
 static FORCE_INLINE void __fastcall Gv_DivVar(int const id, int32_t const d)
 {
     using namespace libdivide;
@@ -195,7 +203,7 @@ static FORCE_INLINE void __fastcall Gv_DivVar(int const id, int32_t const d)
 
     switch (var.flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK))
     {
-        case GAMEVAR_PERACTOR: iptr = &var.pValues[vm.spriteNum & (MAXSPRITES - 1)]; goto jmp;
+        case GAMEVAR_PERACTOR: GV_ACTOR_WRITE(id, vm.spriteNum); iptr = &var.pValues[vm.spriteNum & (MAXSPRITES - 1)]; goto jmp;
         case GAMEVAR_PERPLAYER:
             if (Gv_ForEveryPlayer(var, vm.playerNum))
             {
@@ -248,6 +256,7 @@ static FORCE_INLINE void __fastcall Gv_DivVar(int const id, int32_t const d)
                     var.pValues[vm.playerNum & (MAXPLAYERS-1)] operator operand;                       \
                 break;                                                                                 \
             case GAMEVAR_PERACTOR:                                                                     \
+                GV_ACTOR_WRITE(id, vm.spriteNum);                                                      \
                 var.pValues[vm.spriteNum & (MAXSPRITES-1)] operator operand;                           \
                 break;                                                                                 \
             case GAMEVAR_RAWQ16PTR:                                                                    \

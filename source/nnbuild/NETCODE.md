@@ -79,6 +79,14 @@ drawing, menu, sound and prediction ones, `VM_EventIsLocal`):
   variables, which the prediction's copy reset every tick (the baton shook).
   The drawing gets a copy of the game variables that keeps what the drawing
   changed until the game changes it, and nothing it writes reaches the game;
+- per-actor game variables have no predicted copy (1.0.20): copying Ion
+  Fury's ~550 of them for every sprite slot each tick cost 30-60 MB a tick.
+  While the predicted pointers are in use (prediction and drawing), every
+  write to one goes through `GV_ACTOR_WRITE` (gamevars.h), which notes the
+  game's value first; `Net_UseOriginalPointers` puts the game's values back and
+  keeps the prediction's (laid over the game's again next time, until
+  `Net_ResetPredictionData`). A new write path for per-actor variables must
+  call `GV_ACTOR_WRITE`, or the prediction changes the game;
 - a sound a packet sets off as it arrives (chat, a server line) stays out of
   the sound record, even when packets are read during a tick
   (`g_nnbLocalDepth`, `Net_ParsePackets`).

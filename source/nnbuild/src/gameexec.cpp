@@ -1305,6 +1305,7 @@ static int X_DoExecute(void)
 
         case CON_SETVAR_ACTOR:
             insptr++;
+            GV_ACTOR_WRITE(*insptr, vm.spriteNum);
             aGameVars[*insptr].pValues[vm.spriteNum & (MAXSPRITES - 1)] = insptr[1];
             insptr += 2;
             break;

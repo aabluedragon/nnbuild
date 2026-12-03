@@ -8,44 +8,29 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Every game in a web browser has touch controls, the server lists show each
-match's ping and details, and a controller's sticks work in Duke Nukem 3D.
+Ion Fury plays faster online and has its music in a web browser, its menus
+follow the mouse, and the touch controls are easier to handle.
 
 **New**
 
-- **Touch controls for every game in the browser** (Duke Nukem 3D, Shadow
-  Warrior, Shadow Warrior in Duke Nukem 3D's levels, Blood, Redneck Rampage),
-  laid out for thumbs:
-  - The stick is analog, from standing still to full speed. It works through
-    the game's own controller support, so the game's Joystick settings apply
-    to it.
-  - The stick goes wherever the left thumb lands in the lower left of the
-    screen. A finger anywhere else turns and aims, the black bands beside the
-    picture included.
-  - Fire and Use are the biggest buttons, under the right thumb, with Kick,
-    Jump and Crouch below them and the previous and next weapon above. Auto run
-    sits beside the stick. The top corners hold the menu, the map, the player
-    list and scores, the inventory and the weapon numbers.
-  - On a phone or a tablet the game fills the screen. Held upright, the
-    picture moves up and the buttons grow to fill the space under it; held
-    sideways, they fill the bands at its sides. The ⛶ button goes back to the
-    page.
-- **Ping in the server lists** (JOIN GAME in Duke Nukem 3D and Ion Fury,
-  Browse Servers in Shadow Warrior): each match's ping, measured to its host's
-  game port, as the match itself will be played. In a browser it goes over the
-  connection a browser player uses.
-- **Room details:** choosing a match in the list shows everything it says
-  about itself: the game and the program, the kind of match and its monsters,
-  the map, the players, the ping, the mods, its addresses and whether it takes
-  players from a browser. It's joined from there.
+- **Ion Fury's menus follow the mouse:** the item under the pointer is
+  chosen, and a click opens that item (it opened the one chosen before).
+- **Touch controls:**
+  - A short tap on the picture fires (in the menus it still chooses).
+  - The stick is gentler: it does nothing near its middle, and a small push
+    walks slowly; only near the rim is it full speed.
 
 **Fixed**
 
-- **Duke Nukem 3D with a controller:** its sticks did nothing. The left one now
-  moves and sidesteps and the right one turns and looks up and down, with a
-  dead zone; settings saved while the sticks had none get these defaults.
-- **Browser:** a short tap of a touch button reaches the game; it could come
-  and go before the game looked at its keys.
+- **Ion Fury online was slow:** every player's game copied all of Ion Fury's
+  script variables for every sprite, tens of megabytes, at each of the game's
+  30 steps a second, to show its own moves at once. It now keeps only what
+  those moves change. The difference is largest in a browser and on slower
+  computers.
+- **Ion Fury in a browser had no music:** its music is tracker modules, and
+  the web build could not play them.
+- **Sound setup:** "Midi System" could show "MOUSE SETUP" in a web browser
+  and on macOS, where there are two MIDI choices; it stepped one past them.
 
 ## Downloads
 

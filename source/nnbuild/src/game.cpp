@@ -1871,6 +1871,19 @@ static void G_PrintFPS(void)
 
         if (cumulativeFrameDelay >= 1000.0)
         {
+            // Testing aid: NNB_FPSLOG=1 logs the frame rate and the game's
+            // tick rate once a second.
+            static int const fpsLog = getenv("NNB_FPSLOG") ? 1 : 0;
+            if (fpsLog)
+            {
+                static int32_t lastPlc;
+                extern double g_predictCorrectMs, g_predictProcessMs, g_predictResetMs;
+                LOG_F(INFO, "fpslog: %.1f fps, %d ticks/s, players %d; prediction ms/s: correct %.1f (copy %.1f), per frame %.1f",
+                      1000.f * frameCount / cumulativeFrameDelay, (int)(movefifoplc - lastPlc), numplayers,
+                      g_predictCorrectMs, g_predictResetMs, g_predictProcessMs);
+                g_predictCorrectMs = g_predictProcessMs = g_predictResetMs = 0;
+                lastPlc = movefifoplc;
+            }
             lastFPS = 1000.f * frameCount / cumulativeFrameDelay;
             g_currentFrameRate = Blrintf(lastFPS);
             frameCount = 0;
@@ -11174,7 +11187,12 @@ static int G_MoveLoop()
     Net_PeerCheckDrop();
 
     if (numplayers > 1)
+    {
+        extern double g_predictProcessMs;
+        double const t0 = timerGetFractionalTicks();
         Net_DoPrediction(PREDICTSTATE_PROCESS);
+        g_predictProcessMs += timerGetFractionalTicks() - t0;
+    }
     else
         g_lag.jitter = 0;
 

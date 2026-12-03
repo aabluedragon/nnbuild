@@ -1,5 +1,6 @@
 #define NET_PREDICT_CPP_
 
+#include <vector>
 #include "duke3d.h"
 #include "oldnet.h"
 #include "net_predict.h"
@@ -60,6 +61,83 @@ static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
     Net_PredictWhere(&predictedPlayer, at);
 }
 
+// ---- Per-actor variables: a change log instead of a copy -------------------
+// Ion Fury has ~550 per-actor variables of MAXSPRITES values each; copying them
+// for the prediction every tick moved 30-60 MB a tick and slowed multiplayer
+// (badly in a browser). The prediction (and the drawing, which uses its view)
+// instead writes the game's own values; each value is noted with the game's
+// value before its first change (GV_ACTOR_WRITE), and put back when the game's
+// pointers return. What the prediction made of them is kept (s_actorOverlay)
+// and laid over the game's values the next time, until the next tick starts
+// the prediction again from the game (Net_ResetPredictionData).
+bool g_gvActorJournal;
+struct ActorJournalEntry { int32_t key; intptr_t value; };   // key: var * MAXSPRITES + sprite
+static std::vector<ActorJournalEntry> s_actorUndo, s_actorOverlay;
+static constexpr int ACTOR_JOURNAL_HASH = 1 << 14;
+static int32_t  s_actorSeenKey[ACTOR_JOURNAL_HASH];
+static uint32_t s_actorSeenGen[ACTOR_JOURNAL_HASH];
+static uint32_t s_actorGen;
+
+static bool Net_ActorJournalSeen(int32_t const key)
+{
+    if (s_actorUndo.size() >= ACTOR_JOURNAL_HASH / 2)
+        return false;   // full: entries may repeat, which undoing in reverse allows
+    uint32_t h = (uint32_t)key * 2654435761u >> (32 - 14);
+    for (;; h = (h + 1) & (ACTOR_JOURNAL_HASH - 1))
+    {
+        if (s_actorSeenGen[h] != s_actorGen)
+        {
+            s_actorSeenGen[h] = s_actorGen;
+            s_actorSeenKey[h] = key;
+            return false;
+        }
+        if (s_actorSeenKey[h] == key)
+            return true;
+    }
+}
+
+void Gv_JournalActor(int const id, int const spriteNum)
+{
+    int32_t const key = id * MAXSPRITES + spriteNum;
+    if (!Net_ActorJournalSeen(key))
+        s_actorUndo.push_back({ key, aGameVars[id].pValues[spriteNum] });
+}
+
+static void Net_ActorJournalBegin(void)
+{
+    if (g_gvActorJournal)
+        return;
+    if (++s_actorGen == 0)
+    {
+        Bmemset(s_actorSeenGen, 0, sizeof(s_actorSeenGen));
+        s_actorGen = 1;
+    }
+    s_actorUndo.clear();
+    for (auto const &e : s_actorOverlay)
+    {
+        int const id = e.key / MAXSPRITES, spr = e.key % MAXSPRITES;
+        Gv_JournalActor(id, spr);
+        aGameVars[id].pValues[spr] = e.value;
+    }
+    g_gvActorJournal = true;
+}
+
+static void Net_ActorJournalEnd(void)
+{
+    if (!g_gvActorJournal)
+        return;
+    g_gvActorJournal = false;
+    s_actorOverlay.clear();
+    for (auto const &e : s_actorUndo)
+        s_actorOverlay.push_back({ e.key, aGameVars[e.key / MAXSPRITES].pValues[e.key % MAXSPRITES] });
+    for (size_t i = s_actorUndo.size(); i-- > 0;)
+    {
+        auto const &e = s_actorUndo[i];
+        aGameVars[e.key / MAXSPRITES].pValues[e.key % MAXSPRITES] = e.value;
+    }
+    s_actorUndo.clear();
+}
+
 static void Net_ResetPredictionData(void)
 {
     DukePlayer_t *p  = g_player[myconnectindex].ps;
@@ -75,6 +153,11 @@ static void Net_ResetPredictionData(void)
     predicted_Numsprites     = Numsprites;
     predicted_tailspritefree = tailspritefree;
 
+    // Per-actor variables are not copied: the prediction changes the game's
+    // own and takes the changes back (Net_ActorJournal*). Its changes start
+    // again from the game here.
+    s_actorOverlay.clear();
+
     for (int i = g_gameVarCount - 1; i >= 0; i--)
     {
         if (aGameVars[i].flags & (/*GAMEVAR_READONLY |*/ GAMEVAR_SPECIAL | GAMEVAR_NOMULTI | GAMEVAR_PTR_MASK))
@@ -83,16 +166,20 @@ static void Net_ResetPredictionData(void)
         if (aGameVars[i].flags & GAMEVAR_PERPLAYER)
             Bmemcpy(predicted_pValues[i], original_pValues[i], sizeof(intptr_t) * MAXPLAYERS);
         else if (aGameVars[i].flags & GAMEVAR_PERACTOR)
-            Bmemcpy(predicted_pValues[i], original_pValues[i], sizeof(intptr_t) * MAXSPRITES);
+            continue;
         else
             predicted_lValue[i] = aGameVars[i].lValue;
     }
 }
 
+double g_predictCorrectMs, g_predictProcessMs, g_predictResetMs;   // NNB_FPSLOG
+
 void Net_CorrectPrediction(void)
 {
     if (Net_PredictionOff())
         return;
+    double const t0 = timerGetFractionalTicks();
+    struct Timed { double t0; ~Timed() { g_predictCorrectMs += timerGetFractionalTicks() - t0; } } timed{ t0 };
 
     DukePlayer_t *p = g_player[myconnectindex].ps;
 
@@ -117,7 +204,7 @@ void Net_CorrectPrediction(void)
     nnb_predictat_t actual;
     Net_PredictWhere(p, &actual);
     NNB_PredictCheck(&g_dukePredict, movefifoplc, &actual, true);
-    Net_ResetPredictionData();
+    { double const r0 = timerGetFractionalTicks(); Net_ResetPredictionData(); g_predictResetMs += timerGetFractionalTicks() - r0; }
     Net_DoPrediction(PREDICTSTATE_CORRECT);
 
     // Annoying Hacks to stop clobbering. Will need to figure out better ways to fix these.
@@ -169,11 +256,7 @@ static void Net_InitializeGameVarPointers(void)
             if (!predicted_pValues[i])
                 predicted_pValues[i] = (intptr_t *)Xcalloc(MAXPLAYERS, sizeof(intptr_t));
         }
-        else if (aGameVars[i].flags & GAMEVAR_PERACTOR)
-        {
-            if (!predicted_pValues[i])
-                predicted_pValues[i] = (intptr_t *)Xcalloc(MAXSPRITES, sizeof(intptr_t));
-        }
+
     }
 }
 
@@ -208,10 +291,11 @@ void Net_UsePredictedPointers(void)
         if (aGameVars[i].flags & (/*GAMEVAR_READONLY |*/ GAMEVAR_SPECIAL | GAMEVAR_NOMULTI | GAMEVAR_PTR_MASK))
             continue;
 
-        if (aGameVars[i].flags & (GAMEVAR_PERPLAYER | GAMEVAR_PERACTOR))
+        if (aGameVars[i].flags & GAMEVAR_PERPLAYER)
             aGameVars[i].pValues = predicted_pValues[i];
     }
 
+    Net_ActorJournalBegin();
     using_predicted_pointers = true;
 }
 
@@ -233,6 +317,7 @@ void Net_UseOriginalPointers(void)
         if (aGameVars[i].flags & (GAMEVAR_PERPLAYER | GAMEVAR_PERACTOR))
             aGameVars[i].pValues = original_pValues[i];
     }
+    Net_ActorJournalEnd();
 
     using_predicted_pointers = false;
 }

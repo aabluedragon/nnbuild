@@ -720,10 +720,14 @@ function look(dx, dy) {
   const scale = LOOK_SPEED * (r.width ? 640 / r.width : 1);
   Module._nnb_web_look(Math.round(dx * scale), Math.round(dy * scale));
 }
-function click(x, y) {     // a tap on the picture: a click where it was, for the menus
+// A tap on the picture: the left mouse button where it was, held as long as a
+// button's press so the game sees it. In the menus it chooses; in the game
+// it fires (the left button is Fire).
+function click(x, y) {
   const c = $('canvas');
-  for (const type of ['mousedown', 'mouseup'])
-    c.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'mousedown' ? 1 : 0, bubbles: true }));
+  const send = type => c.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'mousedown' ? 1 : 0, bubbles: true }));
+  send('mousedown');
+  setTimeout(() => send('mouseup'), MIN_PRESS_MS);
 }
 function startLook(t, tap) {
   looks.set(t.identifier, { x: t.clientX, y: t.clientY, startX: t.clientX, startY: t.clientY, time: performance.now(), moved: false, tap });
@@ -825,7 +829,14 @@ function buildTouch() {
     // As a gamepad: the stick's place, from 0 at the middle to 1 at the rim,
     // on each axis. The game's own controller settings (dead zone,
     // sensitivity) apply to it, as to any controller.
-    if (touchPad) { setPad(dx / radius, dy / radius); return; }
+    // Shaped for a thumb: a dead zone at the middle, then a curve, so a small
+    // push walks slowly and only near the rim is it full speed.
+    if (touchPad) {
+      const m = Math.min(1, len / radius), DEAD = 0.15;
+      const k = m <= DEAD ? 0 : Math.pow((m - DEAD) / (1 - DEAD), 1.8) / (m || 1);
+      setPad(dx / radius * k, dy / radius * k);
+      return;
+    }
     const want = new Set(), dead = radius * 0.28;
     if (len > dead) {
       const a = Math.atan2(dy, dx), cos = Math.cos(a), sin = Math.sin(a);

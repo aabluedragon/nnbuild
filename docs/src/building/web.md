@@ -69,7 +69,7 @@ experimental. It is not part of the releases; you build and host it yourself.
 | Shadow Warrior: joining a match that has already started, Browse Servers, Duke Nukem 3D levels and script mods | Joining late is not in Shadow Warrior's netcode yet. The server list, the Duke Nukem 3D levels and the script mods come from the Duke Nukem 3D runtime, which the Shadow Warrior program does not hold. |
 | Blood and Redneck Rampage: their own multiplayer menus, the lobby's list | The web build only joins, by `?join=<address>`: a web page cannot host, and the list of matches comes from the Duke Nukem 3D runtime. |
 | `fetch()` in script mods | The web build has no HTTP client of its own. The call reports an error to the script. |
-| FLAC sound, module music and VP8 video | Their libraries are not built for the web yet. The original games do not need them; Ogg Vorbis is included. |
+| FLAC sound and VP8 video | Their libraries are not built for the web yet. The original games do not need them; Ogg Vorbis and module music (Ion Fury's) are included. |
 
 NAM and WWII GI use the same runtime as Duke Nukem 3D and may work with
 `?args=--game nam` or `?args=--game ww2gi`; they have not been tried.

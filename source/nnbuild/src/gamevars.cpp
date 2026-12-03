@@ -970,7 +970,10 @@ void A_ResetVars(int iActor)
     int i=(MAXGAMEVARS-1);
     for (;i>=0;i--)
         if ((aGameVars[i].flags & GAMEVAR_PERACTOR) && !(aGameVars[i].flags & GAMEVAR_NODEFAULT))
+        {
+            GV_ACTOR_WRITE(i, iActor);
             aGameVars[i].pValues[iActor]=aGameVars[i].defaultValue;
+        }
 }
 
 static int Gv_GetVarIndex(const char *szGameLabel)
@@ -1343,7 +1346,7 @@ static FORCE_INLINE void __fastcall setvar__(int const gameVar, int const newVal
             else
                 var.pValues[playerNum & (MAXPLAYERS - 1)] = newValue;
             break;
-        case GAMEVAR_PERACTOR:  var.pValues[spriteNum & (MAXSPRITES - 1)] = newValue; break;
+        case GAMEVAR_PERACTOR:  GV_ACTOR_WRITE(gameVar, spriteNum); var.pValues[spriteNum & (MAXSPRITES - 1)] = newValue; break;
         case GAMEVAR_RAWQ16PTR:
         case GAMEVAR_INT32PTR:  *((int32_t*)var.lValue) = (int32_t)newValue; break;
         case GAMEVAR_INT16PTR:  *((int16_t*)var.lValue) = (int16_t)newValue; break;

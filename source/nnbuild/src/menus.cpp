@@ -146,6 +146,99 @@ static inline int32_t Menu_ApplyScriptOriginY(int32_t const y) { return y + Menu
 static inline int32_t Menu_ApplyScriptOriginX16(int32_t const x) { return x + g_menuScriptOrigin.x; }
 static inline int32_t Menu_ApplyScriptOriginY16(int32_t const y) { return y + g_menuScriptOrigin.y; }
 
+// Pointer selection. Where the game draws a mouse pointer over its menus
+// (Ion Fury's EVENT_DISPLAYCURSOR), the item under the pointer is selected
+// and a click activates it, not whatever the keyboard last chose. Items are
+// found where they are drawn: MENUHIGHLIGHT(n) names item n, and the next
+// menu text drawn records its place (screen units, 16.16, origin applied).
+// probe_() uses what the previous frame drew.
+#define MENU_HIT_MAX 64
+struct MenuHitTable
+{
+    int menu, count;
+    int16_t item[MENU_HIT_MAX];
+    int32_t y[MENU_HIT_MAX], x1[MENU_HIT_MAX], x2[MENU_HIT_MAX];
+};
+static MenuHitTable s_hitDrawing = { -1, 0 }, s_hitReady = { -1, 0 };
+static int s_hitNextItem = -1;
+
+static void Menu_HitNewFrame(void)
+{
+    s_hitReady = s_hitDrawing;
+    s_hitDrawing.menu = g_currentMenu;
+    s_hitDrawing.count = 0;
+    s_hitNextItem = -1;
+}
+
+static int Menu_HitNoteItem(int const item, int const shade)
+{
+    s_hitNextItem = item;
+    return shade;
+}
+
+static void Menu_HitRecord(int32_t const x1, int32_t const x2, int32_t const yc)
+{
+    int const item = s_hitNextItem;
+    s_hitNextItem = -1;
+    if (item < 0 || s_hitDrawing.menu != g_currentMenu)
+        return;
+    for (int i = 0; i < s_hitDrawing.count; i++)
+        if (s_hitDrawing.item[i] == item)
+        {
+            // The same item drawn again on its row (its value): widen it.
+            if (klabs(s_hitDrawing.y[i] - yc) < (6 << 16))
+            {
+                s_hitDrawing.x1[i] = min(s_hitDrawing.x1[i], x1);
+                s_hitDrawing.x2[i] = max(s_hitDrawing.x2[i], x2);
+            }
+            return;
+        }
+    if (s_hitDrawing.count >= MENU_HIT_MAX)
+        return;
+    int const n = s_hitDrawing.count++;
+    s_hitDrawing.item[n] = item;
+    s_hitDrawing.y[n] = yc;
+    s_hitDrawing.x1[n] = x1;
+    s_hitDrawing.x2[n] = x2;
+}
+
+static bool Menu_PointerShown(void)
+{
+    return VM_HaveEvent(EVENT_DISPLAYCURSOR);
+}
+
+// The item under the pointer in the last frame's table, or -1.
+static int Menu_HitAt(vec2_t const pos)
+{
+    MenuHitTable const &t = s_hitReady;
+    if (t.menu != g_currentMenu || t.count <= 0)
+        return -1;
+    int best = -1;
+    int64_t bestScore = INT64_MAX;
+    for (int i = 0; i < t.count; i++)
+    {
+        // Half the gap to the nearest other row, at most 8 pixels.
+        int32_t half = 8 << 16;
+        for (int j = 0; j < t.count; j++)
+        {
+            int32_t const d = klabs(t.y[j] - t.y[i]);
+            if (d >= (3 << 16))
+                half = min(half, d >> 1);
+        }
+        int32_t const dy = klabs(pos.y - t.y[i]);
+        if (dy > half)
+            continue;
+        int32_t const dx = pos.x < t.x1[i] - (16 << 16) ? t.x1[i] - pos.x
+                         : pos.x > t.x2[i] + (16 << 16) ? pos.x - t.x2[i] : 0;
+        if (dx > (60 << 16))
+            continue;
+        int64_t const score = (int64_t)dx * 4 + dy;
+        if (score < bestScore)
+            bestScore = score, best = t.item[i];
+    }
+    return best;
+}
+
 // Menu text in Ion Fury is drawn at the script's menu origin (Menu_GameText,
 // menutext_). The small "minitext" lines must be too, or they sit above the
 // rows they belong to.
@@ -166,11 +259,21 @@ static int32_t Menu_GameText(int32_t const x, int32_t const y, char const *text,
                              int32_t const shade, int32_t const pal, int32_t const bits)
 {
     if (!FURY)
-        return G_PrintGameText(2, STARTALPHANUM, Menu_ApplyScriptOriginX(x), Menu_ApplyScriptOriginY(y), text,
-                               shade, pal, bits, 0, 0, xdim - 1, ydim - 1, 65536);
+    {
+        int32_t const r = G_PrintGameText(2, STARTALPHANUM, Menu_ApplyScriptOriginX(x), Menu_ApplyScriptOriginY(y), text,
+                                          shade, pal, bits, 0, 0, xdim - 1, ydim - 1, 65536);
+        int32_t const w = max(r - x, 8);
+        int32_t const left = (x == (320 >> 1)) ? x - (w >> 1) : x;
+        Menu_HitRecord(Menu_ApplyScriptOriginX16(left << 16), Menu_ApplyScriptOriginX16((left + w) << 16),
+                       Menu_ApplyScriptOriginY16((y + 4) << 16));
+        return r;
+    }
 
     if (text == nullptr)
+    {
+        s_hitNextItem = -1;
         return x;
+    }
 
     text = NNBJS_MenuText(text);
 
@@ -186,6 +289,11 @@ static int32_t Menu_GameText(int32_t const x, int32_t const y, char const *text,
                                     zoom, 0, 0, text, shade, pal, orientation, 0,
                                     xspace, FURY_BLUE_YLINE, xbetween, 0, textFlags,
                                     0, 0, xdim - 1, ydim - 1);
+
+    {
+        int32_t const left = Menu_ApplyScriptOriginX16(x << 16) - ((textFlags & TEXT_XCENTER) ? dim.x >> 1 : 0);
+        Menu_HitRecord(left, left + max(dim.x, 8 << 16), Menu_ApplyScriptOriginY16(y << 16) + (dim.y >> 1) - (FURY_BLUE_YLINE >> 2));
+    }
 
     return x + (dim.x >> 16);
 }
@@ -339,10 +447,34 @@ static inline int Menu_UpdateScreenOK(int cm)
     return 1;
 }
 
+static vec2_t s_hitLastPointer = { INT32_MIN, INT32_MIN };
+
+// Pointer over an item: true and *item set. Selects it when the pointer moved.
+static bool Menu_PointerItem(int *item)
+{
+    vec2_t pos;
+    if (!Menu_PointerShown() || !mouseReadAbs(&pos, &g_mouseAbs))
+        return false;
+    bool const moved = pos.x != s_hitLastPointer.x || pos.y != s_hitLastPointer.y;
+    s_hitLastPointer = pos;
+    int const hit = Menu_HitAt(pos);
+    if (hit < 0)
+        return false;
+    if (moved && hit != probey)
+    {
+        probey = hit;
+        S_PlaySound(KICK_HIT);
+    }
+    *item = hit;
+    return true;
+}
+
 static void Menu_ReadProbeInput(void)
 {
     CONTROL_GetInput(&minfo);
-    mi += (minfo.mousey + minfo.dz);
+    // With a pointer on screen, moving the mouse points; it does not step
+    // through the items as well.
+    mi += (Menu_PointerShown() ? 0 : minfo.mousey) + minfo.dz;
     mii += minfo.mousex;
 }
 
@@ -388,10 +520,13 @@ static int probe_(int type,int x,int y,int i,int numItems, bool processSelection
 {
     short centre;
 
+    int pointed = -1;
     if (processSelection)
     {
         Menu_ReadProbeInput();
         Menu_UpdateProbeSelection(numItems);
+        if (Menu_PointerItem(&pointed) && pointed >= numItems)
+            pointed = -1, probey = min(probey, numItems - 1);
     }
 
     if (x == (320>>1))
@@ -415,6 +550,8 @@ static int probe_(int type,int x,int y,int i,int numItems, bool processSelection
 skipcursor:
     if (KB_KeyPressed(sc_Space) || KB_KeyPressed(sc_kpad_Enter) || KB_KeyPressed(sc_Enter) || (LMB && !onbar))
     {
+        if (LMB && pointed >= 0)
+            probey = pointed;   // the item clicked on
         if (g_currentMenu != 110)
             S_PlaySound(PISTOL_BODYHIT);
         KB_ClearKeyDown(sc_Enter);
@@ -458,7 +595,7 @@ static inline int probesm(int x,int y,int i,int numItems)
 
 #define UNSELMENUSHADE (ud.menu_shadedeselected != 0 ? ud.menu_shadedeselected : 10)
 #define DISABLEDMENUSHADE (ud.menu_shadedisabled != 0 ? ud.menu_shadedisabled : 20)
-#define MENUHIGHLIGHT(x) (probey == (x) ? (sintable[((int32_t)totalclock << 5) & 2047] >> 12) : UNSELMENUSHADE)
+#define MENUHIGHLIGHT(x) Menu_HitNoteItem((x), probey == (x) ? (sintable[((int32_t)totalclock << 5) & 2047] >> 12) : UNSELMENUSHADE)
 
 int menutext_(int x,int y,int s,int p,const char *t,int bits, bool centerAtMenuMidpoint)
 {
@@ -490,6 +627,12 @@ int menutext_(int x,int y,int s,int p,const char *t,int bits, bool centerAtMenuM
                                     zoom, 0, 0, t, s, p, orientation, 0,
                                     xspace, yline, xbetween, 0, textFlags,
                                     0, 0, xdim - 1, ydim - 1);
+
+    {
+        int32_t const left = Menu_ApplyScriptOriginX16(x << 16) - ((textFlags & TEXT_XCENTER) ? dim.x >> 1 : 0);
+        int32_t const top = Menu_ApplyScriptOriginY16((y << 16) - ((FURY ? 0 : 12) << 16));
+        Menu_HitRecord(left, left + max(dim.x, 8 << 16), top + (dim.y >> 1));
+    }
 
     return x + (dim.x >> 16);
 }
@@ -1586,6 +1729,8 @@ void M_DisplayMenus(void)
     int l,m;
     const char *p = NULL;
     bool furySkillSelectionPreprocessed = false;
+
+    Menu_HitNewFrame();
 
     // Testing aid: NNB_MENU=<menu number> opens that screen the first time the
     // menu is shown, so a test can photograph any screen directly.
@@ -5957,6 +6102,7 @@ cheat_for_port_credits2:
                 soundrate = ud.config.MixRate;
                 soundvoices = ud.config.NumVoices;
                 soundbits = ud.config.NumBits;
+                musicdevice = 0; // a saved driver this build does not have
                 for (i = 0; i < (int32_t)ARRAY_SIZE(MEOSV_SOUND_MIDIDRIVER); i++)
                 {
                     if (MEOSV_SOUND_MIDIDRIVER[i] == ud.config.MusicDevice)
@@ -6165,7 +6311,7 @@ cheat_for_port_credits2:
                             if (musicdevice >= (int32_t)ARRAY_SIZE(MEOSV_SOUND_MIDIDRIVER))
                                 musicdevice = 0;
                         }
-                        modval(0, 2, (int*)&musicdevice, 1, probey == io);
+                        modval(0, (int32_t)ARRAY_SIZE(MEOSV_SOUND_MIDIDRIVER) - 1, (int*)&musicdevice, 1, probey == io);
 
                         if (musicdevice != i)
                             changesmade |= 8;
@@ -7099,6 +7245,30 @@ VOLUME_ALL_40x:
     Menu_FuryLateVerifyPrompt();
     if (!(FURY && Menu_IsVerifyPrompt(g_currentMenu)))
         Menu_DisplayScriptCursor();
+
+    // Testing aid: NNB_MENUHIT=1 marks each item's pointer row.
+    {
+        static int const hitDebug = getenv("NNB_MENUHIT") ? 1 : 0;
+        static int32_t hitLogAt;
+        if (hitDebug && (int32_t)totalclock - hitLogAt > 120)
+        {
+            hitLogAt = (int32_t)totalclock;
+            vec2_t pos = {};
+            int const ok = mouseReadAbs(&pos, &g_mouseAbs);
+            LOG_F(INFO, "menuhit: menu %d items %d pointer %d (%d,%d) shown %d hit %d probey %d", g_currentMenu, s_hitDrawing.count, ok,
+                  pos.x >> 16, pos.y >> 16, (int)Menu_PointerShown(), ok ? Menu_HitAt(pos) : -9, probey);
+            for (int i = 0; i < s_hitDrawing.count; i++)
+                LOG_F(INFO, "menuhit:  item %d y %d x %d..%d", s_hitDrawing.item[i], s_hitDrawing.y[i] >> 16,
+                      s_hitDrawing.x1[i] >> 16, s_hitDrawing.x2[i] >> 16);
+        }
+        if (hitDebug)
+            for (int i = 0; i < s_hitDrawing.count; i++)
+            {
+                int32_t const sx = scale(s_hitDrawing.x1[i] >> 16, xdim, 320), ex = scale(s_hitDrawing.x2[i] >> 16, xdim, 320);
+                int32_t const sy = scale(s_hitDrawing.y[i] >> 16, ydim, 200);
+                renderDrawLine(sx << 12, sy << 12, ex << 12, sy << 12, 255);
+            }
+    }
 
     // The normal HUD path draws DevTools during gameplay. Draw it here too at
     // title/menu screens, where there is no HUD pass yet.
