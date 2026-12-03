@@ -8,17 +8,37 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Shadow Warrior in Duke Nukem 3D's levels is playable online.
+Shadow Warrior in Duke Nukem 3D's levels plays more like Duke, and Duke Nukem 3D
+in a web browser can be played on a phone or a tablet.
+
+**New**
+
+- **Touch controls for Duke Nukem 3D in the browser:** buttons over the
+  picture, placed as NukemNet places them: a stick to walk, Fire, Use, Jump,
+  Crouch, Kick, the weapons, the inventory, the map and the menu. A finger
+  dragged over the picture turns and aims, and a tap is a click. They're on
+  by default on phones and tablets and off elsewhere; the button under the
+  picture turns them on and off.
+- **Shadow Warrior in Duke Nukem 3D's levels:** a player whose connection to
+  the host stalls sees "CONNECTION STALLED" and then "RECONNECTING", rather
+  than a frozen picture.
 
 **Fixed**
 
-- **Shadow Warrior in Duke Nukem 3D's levels, online:** a player joining a
-  running match appeared outside the level and saw nothing, and players who
-  died came back there too; they now start at the level's player starts.
-  After a level change, the computers' games drifted apart and the joiner was
-  dropped from the match. Both work now, from desktop builds and web browsers.
-- 1.0.17 doesn't play online with earlier releases; everyone in a match needs
-  1.0.17.
+- **Shadow Warrior in Duke Nukem 3D's levels:**
+  - The sword is as strong against Duke's enemies as against Shadow Warrior's:
+    two cuts for an assault trooper.
+  - Lo Wang jumps as high as Duke, however briefly the key is pressed, so
+    Duke's jumps (out of the projection room into the cinema) are as easy as
+    in Duke.
+  - Lo Wang fits through Duke's air ducts when crouching, like the one from
+    the toilets in Hollywood Holocaust.
+  - Changing the player's skin no longer makes the player invisible, and
+    every player sees everyone's skin.
+  - A match set to no monsters has none of Duke's enemies.
+  - A host could crash during a match when a player had left it.
+- 1.0.18 doesn't play online with earlier releases; everyone in a match needs
+  1.0.18.
 
 ## Downloads
 

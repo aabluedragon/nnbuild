@@ -393,6 +393,13 @@ void SW_NetInputEpochStarted(void)
     s_frozen = 0;
 }
 
+uint32_t SW_NetHostSilentMs(void)
+{
+    if (!CommEnabled || NetBroadcastMode || IsHost() || !ready2send || numplayers < 2)
+        return 0;
+    return NNB_SilenceFor(&s_heard, connecthead, timerGetTicks());
+}
+
 void SW_NetHeardInput(int pnum)
 {
     if ((unsigned)pnum < MAX_SW_PLAYERS_REG)

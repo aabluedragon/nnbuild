@@ -133,7 +133,12 @@ extern SWBOOL FinishedLevel;
 // goes better with slightly slower run speed than I had it at
 #if JUMP_STUFF == 4
 #define PLAYER_JUMP_GRAV 24
-#define PLAYER_JUMP_AMT (-650)
+// Duke's jump on Duke Nukem 3D's levels: always the full height (about 70
+// units above the eye, as Duke's own jump arc gives), however briefly the key
+// is pressed.  Shadow Warrior's reaches its full 64 only while the key is held
+// and about 33 on a tap, which made Duke's jumps -- out of the projection room
+// into the cinema, onto ledges -- much harder than in Duke.
+#define PLAYER_JUMP_AMT (SW_CrossplayUseDukePlayerDimensions() ? -686 : -650)
 #define PLAYER_CLIMB_JUMP_AMT (-1100)
 #define MAX_JUMP_DURATION 12
 char PlayerGravity = PLAYER_JUMP_GRAV;
@@ -178,9 +183,20 @@ int SW_PlayerHeight(void)
     return SW_CrossplayUseDukePlayerDimensions() ? Z(38) : SW_NATIVE_PLAYER_HEIGHT;
 }
 
+// Duke's crouch: the eye drops 11 units a tic and the ground pulls it back half
+// way, so it settles 22 units below the standing 40 -- 18 above the floor.
 int SW_PlayerCrawlHeight(void)
 {
-    return SW_CrossplayUseDukePlayerDimensions() ? Z(24) : SW_NATIVE_PLAYER_CRAWL_HEIGHT;
+    return SW_CrossplayUseDukePlayerDimensions() ? Z(18) : SW_NATIVE_PLAYER_CRAWL_HEIGHT;
+}
+
+// Room kept above a crouching player's eye: Duke keeps the same 4 units
+// (PMINHEIGHT) crouching or not.  Shadow Warrior's 12, on top of the crouch
+// height, came to more than the 32 units of Duke's air ducts, so Lo Wang could
+// not crawl into them.
+int SW_PlayerCrawlCeilingDist(void)
+{
+    return SW_CrossplayUseDukePlayerDimensions() ? Z(4) : SW_NATIVE_PLAYER_CRAWL_CEILING_DIST;
 }
 
 int SW_PlayerStepHeight(void)
@@ -3750,7 +3766,7 @@ DoPlayerJump(PLAYERp pp)
     for (i = 0; i < synctics; i++)
     {
         // PlayerGravity += synctics;  // See how increase gravity as we go?
-        if (TEST_SYNC_KEY(pp, SK_JUMP))
+        if (TEST_SYNC_KEY(pp, SK_JUMP) || SW_CrossplayUseDukePlayerDimensions())
         {
             if (pp->JumpDuration > 0)
             {

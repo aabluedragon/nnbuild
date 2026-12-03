@@ -2330,6 +2330,8 @@ int  SW_CrossplaySkinIsDuke(int index);
 int  SW_CrossplaySkinPalette(int index);
 int  SW_CrossplayPlayerSkinTile(int index, int state, int frame, int direction);
 void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu);
+void SW_CrossplaySendPlayerSkin(void);
+void SW_CrossplayReceivePlayerSkin(int pnum, int isDuke, int value);
 int  SW_CrossplayDukeNukeButtonPresses(void);
 int  SW_CrossplayDukeNukeButtonRunning(void);
 int SW_CrossplayDukeMapBridgeActive(void); // game.c

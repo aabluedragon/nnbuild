@@ -54,6 +54,30 @@
   #log.show { display: block; }
   #notice { margin: 10px 16px 0; padding: 6px 14px; border-radius: 6px; background: #3a2a12; color: #ffd28a; }
   #notice[hidden] { display: none; }
+  /* Touch controls: buttons over the picture, for playing on a phone or a
+     tablet without a keyboard or a mouse (see "Touch controls" below). */
+  #touch { position: absolute; inset: 0; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none;
+           -webkit-touch-callout: none; z-index: 2; }
+  #touch[hidden] { display: none; }
+  #touch .corner { position: absolute; display: flex; flex-direction: column; gap: 1.2vmin; pointer-events: none; }
+  #touch .corner.tl { top: 1.5vmin; left: 1.5vmin; align-items: flex-start; }
+  #touch .corner.tr { top: 1.5vmin; right: 1.5vmin; align-items: flex-end; }
+  #touch .corner.bl { bottom: 2vmin; left: 2vmin; }
+  #touch .corner.br { bottom: 2vmin; right: 2vmin; align-items: flex-end; }
+  #touch .row { display: flex; gap: 1.2vmin; align-items: flex-end; }
+  #touch .b { pointer-events: auto; min-width: 9vmin; height: 9vmin; padding: 0 1.4vmin; box-sizing: border-box;
+              display: flex; align-items: center; justify-content: center; border-radius: 2vmin;
+              background: rgba(20, 26, 32, .45); border: 1px solid rgba(216, 221, 227, .35); color: rgba(240, 244, 248, .85);
+              font: 600 clamp(10px, 2.6vmin, 18px)/1 system-ui, sans-serif; }
+  #touch .b.sm { min-width: 6.5vmin; height: 6.5vmin; padding: 0 1vmin; border-radius: 1.5vmin; }
+  #touch .b.xl { min-width: 15vmin; height: 15vmin; border-radius: 50%; font-size: clamp(12px, 3.2vmin, 22px); }
+  #touch .b.on, #touch .b.down { background: rgba(46, 196, 255, .55); color: #0b0d10; }
+  #touch .stick { pointer-events: auto; position: relative; width: 30vmin; height: 30vmin; border-radius: 50%;
+                  background: rgba(20, 26, 32, .35); border: 1px solid rgba(216, 221, 227, .3); }
+  #touch .stick i { position: absolute; left: 50%; top: 50%; width: 12vmin; height: 12vmin; margin: -6vmin 0 0 -6vmin;
+                    border-radius: 50%; background: rgba(216, 221, 227, .45); pointer-events: none; }
+  #touch .stick span { position: absolute; color: rgba(240, 244, 248, .6); font: 600 clamp(10px, 2.4vmin, 16px)/1 system-ui, sans-serif; }
+  #touchtype { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
 </style>
 </head>
 <body>
@@ -68,13 +92,16 @@
       <label class="pick"><span id="picklabel">Choose your game data file</span><input id="file" type="file" accept=".grp,.GRP" multiple></label>
     </div>
   </div>
+  <div id="touch" hidden></div>
+  <input id="touchtype" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
 </div>
 
 <div id="notice" hidden></div>
 
 <footer>
   <div>Click the game to give it the keyboard and the mouse. <kbd>Esc</kbd> opens the game's menu and
-  gives the mouse back to the browser. <button class="plain" id="fullscreen">Full screen</button></div>
+  gives the mouse back to the browser. <button class="plain" id="fullscreen">Full screen</button>
+  <button class="plain" id="touchtoggle" hidden>Touch controls: off</button></div>
   <div id="keys"></div>
   <div><span id="datanote">NNBuild plays your own game data file. The file, your settings and your saved games stay
   in this browser on your computer.</span> <a href="#" id="forget" hidden>Use a different game file</a>
@@ -125,6 +152,32 @@ const $ = id => document.getElementById(id);
 //   command  launch options that run a console command (?cmd=)
 //   note     what to say when asking the player for the files (optional)
 //   keys     the line about the game's keys under the picture
+// The touch controls of a game: what is in each corner of the picture, as
+// NukemNet places them for Duke Nukem 3D (its games/duke3d.js, "jsdos"
+// controls). A button is [label, key] -- the key as KeyboardEvent.code, pressed
+// for as long as the button is held -- with options: sm/xl (size), through (a
+// finger on it also turns and aims, so Fire can be held while aiming), type
+// (opens the phone's keyboard, after pressing the key if there is one), toggle
+// (a key the game itself treats as on/off, shown lit after each press).
+// The keys are NNBuild's own defaults for Duke. NukemNet's "Aim" toggles mouse
+// aiming in the DOS game; NNBuild always aims with the mouse, so that place has
+// the map instead. Fire and Use are the Fire and Open keys, not mouse buttons.
+// Anywhere else on the picture, a finger turns and aims as the mouse does, and
+// a tap is a click (the menus answer to it).
+const dukeTouch = multiplayer => ({
+  tl: [[['Esc', 'Escape'], ['⌨', '', { type: true }], ['Map', 'Tab'], ['Run', 'CapsLock', { toggle: true }]],
+       [['1', 'Digit1', { sm: true }], ['2', 'Digit2', { sm: true }], ['3', 'Digit3', { sm: true }],
+        ['4', 'Digit4', { sm: true }], ['5', 'Digit5', { sm: true }]]],
+  tr: [[...(multiplayer ? [['Chat', 'KeyT', { type: true }]] : []), ['[', 'BracketLeft'], [']', 'BracketRight'],
+        ['Enter', 'Enter'], ['⛶', '', { fullscreen: true }]],
+       [['6', 'Digit6', { sm: true }], ['7', 'Digit7', { sm: true }], ['8', 'Digit8', { sm: true }],
+        ['9', 'Digit9', { sm: true }], ['0', 'Digit0', { sm: true }]]],
+  // The stick: forward, back and the two sidesteps (the finger on the picture turns).
+  stick: { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' },
+  br: [[['Kick', 'KeyQ', { through: true }], ['Jump', 'Space', { through: true }], ['Crch', 'ControlLeft', { through: true }]],
+       [['Fire', 'ControlRight', { xl: true, through: true }], ['Use', 'KeyE', { xl: true, through: true }]]],
+});
+
 const games = {
   duke: {
     name: 'Duke Nukem 3D',
@@ -141,6 +194,7 @@ const games = {
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+    touch: dukeTouch,
   },
   ionfury: {
     name: 'Ion Fury',
@@ -471,6 +525,7 @@ function maybeStart() {
   FS.chdir(HOME);
   overlay.hidden = true;
   $('canvas').focus();
+  showTouch();
   setInterval(keep, 4000);
   document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
   window.addEventListener('pagehide', () => keep());
@@ -577,6 +632,212 @@ let animationFrames = 0, refreshRate = 0;
   };
   requestAnimationFrame(count);
 }
+
+// ---- Touch controls ------------------------------------------------------------
+// On by default where the screen is touched (a phone, a tablet), off elsewhere;
+// the button under the picture turns them on and off, and the page remembers.
+// The buttons press the game's keys (key events, as the keyboard sends them).
+// A finger dragged over the picture turns and aims: the program's
+// nnb_web_look(), since a phone has no mouse pointer for the game to capture.
+const touchLayout = game.touch ? game.touch(!!joinAddress) : null;
+const touchScreen = (navigator.maxTouchPoints || 0) > 0 || matchMedia('(pointer: coarse)').matches;
+let touchOn = !!touchLayout && (localStorage.getItem('nnb-touch') ?? (touchScreen ? 'on' : 'off')) === 'on';
+
+const KEY_NAMES = { Escape: 'Escape', Tab: 'Tab', CapsLock: 'CapsLock', Enter: 'Enter', Space: ' ',
+                    BracketLeft: '[', BracketRight: ']', ControlLeft: 'Control', ControlRight: 'Control',
+                    Backspace: 'Backspace' };
+function keyName(code) {
+  if (KEY_NAMES[code]) return KEY_NAMES[code];
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+  if (/^Digit\d$/.test(code)) return code.slice(5);
+  return code;
+}
+function sendKey(code, down, key) {
+  if (!code) return;
+  window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup',
+    { code, key: key || keyName(code), bubbles: true, cancelable: true }));
+}
+function tapKey(code, key) { sendKey(code, true, key); setTimeout(() => sendKey(code, false, key), 60); }
+
+// Typing (chat, a saved game's name): the phone's keyboard, through a hidden
+// text field whose letters are passed on as key presses.
+const typeField = $('touchtype');
+function openTyping() { typeField.value = ''; typeField.focus({ preventScroll: true }); }
+typeField.addEventListener('input', ev => {
+  for (const ch of ev.data || '') {
+    const code = /[a-z]/i.test(ch) ? 'Key' + ch.toUpperCase() : /\d/.test(ch) ? 'Digit' + ch : ch === ' ' ? 'Space' : '';
+    sendKey(code || 'Unidentified', true, ch); sendKey(code || 'Unidentified', false, ch);
+  }
+  typeField.value = '';
+});
+typeField.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' || ev.key === 'Backspace' || ev.key === 'Escape') {
+    ev.preventDefault(); tapKey(ev.key === 'Backspace' ? 'Backspace' : ev.key, ev.key);
+    if (ev.key !== 'Backspace') typeField.blur();
+  }
+});
+
+// Turning: how far the view turns for a finger's move across the picture.
+const LOOK_SPEED = 3;
+const looks = new Map();    // touch identifier -> {x, y, startX, startY, time, moved, tap}
+function look(dx, dy) {
+  if (typeof Module._nnb_web_look !== 'function') return;
+  const c = $('canvas'), r = c.getBoundingClientRect();
+  const scale = LOOK_SPEED * (r.width ? 640 / r.width : 1);
+  Module._nnb_web_look(Math.round(dx * scale), Math.round(dy * scale));
+}
+function click(x, y) {     // a tap on the picture: a click where it was, for the menus
+  const c = $('canvas');
+  for (const type of ['mousedown', 'mouseup'])
+    c.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'mousedown' ? 1 : 0, bubbles: true }));
+}
+function startLook(t, tap) {
+  looks.set(t.identifier, { x: t.clientX, y: t.clientY, startX: t.clientX, startY: t.clientY, time: performance.now(), moved: false, tap });
+}
+
+function buildTouch() {
+  const root = $('touch');
+  root.textContent = '';
+  const button = ([label, code, opt = {}]) => {
+    const b = document.createElement('div');
+    b.className = 'b' + (opt.sm ? ' sm' : '') + (opt.xl ? ' xl' : '');
+    b.textContent = label;
+    b.addEventListener('touchstart', ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      if (opt.fullscreen) { setFullscreen(!document.fullscreenElement); return; }
+      if (opt.toggle) { tapKey(code); b.classList.toggle('on'); return; }
+      if (opt.type) { if (code) tapKey(code); setTimeout(openTyping, code ? 120 : 0); return; }
+      b.classList.add('down');
+      sendKey(code, true);
+      if (opt.through) for (const t of ev.changedTouches) startLook(t, false);
+    }, { passive: false });
+    const up = ev => {
+      ev.preventDefault(); ev.stopPropagation();
+      if (opt.fullscreen || opt.toggle || opt.type) return;
+      if (ev.touches && [...ev.touches].some(t => t.target === b)) return;   // another finger still on it
+      b.classList.remove('down');
+      sendKey(code, false);
+      for (const t of ev.changedTouches) looks.delete(t.identifier);
+    };
+    b.addEventListener('touchend', up, { passive: false });
+    b.addEventListener('touchcancel', up, { passive: false });
+    if (opt.through) b.addEventListener('touchmove', ev => { ev.preventDefault(); ev.stopPropagation(); moveLooks(ev); }, { passive: false });
+    return b;
+  };
+  for (const corner of ['tl', 'tr', 'br']) {
+    const box = document.createElement('div');
+    box.className = 'corner ' + corner;
+    for (const rowDef of touchLayout[corner]) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      for (const def of rowDef) row.appendChild(button(def));
+      box.appendChild(row);
+    }
+    root.appendChild(box);
+  }
+  // The stick: the direction of the finger from its middle presses the keys of
+  // that direction (two at once on a diagonal).
+  const corner = document.createElement('div');
+  corner.className = 'corner bl';
+  const stick = document.createElement('div');
+  stick.className = 'stick';
+  const knob = document.createElement('i');
+  stick.appendChild(knob);
+  for (const [text, css] of [['↑', 'left:50%;top:6%;transform:translateX(-50%)'], ['↓', 'left:50%;bottom:6%;transform:translateX(-50%)'],
+                             ['<', 'left:7%;top:50%;transform:translateY(-50%)'], ['>', 'right:7%;top:50%;transform:translateY(-50%)']]) {
+    const s = document.createElement('span'); s.textContent = text; s.style.cssText = css; stick.appendChild(s);
+  }
+  corner.appendChild(stick);
+  root.appendChild(corner);
+  const keys = touchLayout.stick, held = new Set();
+  let stickTouch = null;
+  const setHeld = want => {
+    for (const k of [...held]) if (!want.has(k)) { held.delete(k); sendKey(k, false); }
+    for (const k of want) if (!held.has(k)) { held.add(k); sendKey(k, true); }
+  };
+  const moveStick = t => {
+    const r = stick.getBoundingClientRect(), radius = r.width / 2;
+    let dx = t.clientX - (r.left + radius), dy = t.clientY - (r.top + radius);
+    const len = Math.hypot(dx, dy);
+    if (len > radius) { dx *= radius / len; dy *= radius / len; }
+    knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    const want = new Set(), dead = radius * 0.28;
+    if (len > dead) {
+      const a = Math.atan2(dy, dx), cos = Math.cos(a), sin = Math.sin(a);
+      if (sin < -0.38) want.add(keys.up);
+      if (sin > 0.38) want.add(keys.down);
+      if (cos < -0.38) want.add(keys.left);
+      if (cos > 0.38) want.add(keys.right);
+    }
+    setHeld(want);
+  };
+  stick.addEventListener('touchstart', ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    if (stickTouch === null) { stickTouch = ev.changedTouches[0].identifier; moveStick(ev.changedTouches[0]); }
+  }, { passive: false });
+  stick.addEventListener('touchmove', ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    for (const t of ev.changedTouches) if (t.identifier === stickTouch) moveStick(t);
+  }, { passive: false });
+  const stickUp = ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    for (const t of ev.changedTouches) if (t.identifier === stickTouch) {
+      stickTouch = null; knob.style.transform = ''; setHeld(new Set());
+    }
+  };
+  stick.addEventListener('touchend', stickUp, { passive: false });
+  stick.addEventListener('touchcancel', stickUp, { passive: false });
+}
+
+function moveLooks(ev) {
+  for (const t of ev.changedTouches) {
+    const l = looks.get(t.identifier);
+    if (!l) continue;
+    const dx = t.clientX - l.x, dy = t.clientY - l.y;
+    l.x = t.clientX; l.y = t.clientY;
+    if (Math.hypot(t.clientX - l.startX, t.clientY - l.startY) > 10) l.moved = true;
+    if (dx || dy) look(dx, dy);
+  }
+}
+// The rest of the picture: turning, and taps for the menus. Caught on the way
+// down to the picture (capture), and kept from it: the program's own handling
+// of a touch would make every finger a held mouse button as well. A mouse is
+// left alone, so the page still plays with one while the controls are shown.
+if (touchLayout) {
+  const area = $('stage');
+  const mine = ev => touchOn && started && ev.target === $('canvas');
+  const opts = { passive: false, capture: true };
+  area.addEventListener('touchstart', ev => {
+    if (!mine(ev)) return;
+    ev.preventDefault(); ev.stopPropagation();
+    for (const t of ev.changedTouches) startLook(t, true);
+  }, opts);
+  area.addEventListener('touchmove', ev => { if (!mine(ev)) return; ev.preventDefault(); ev.stopPropagation(); moveLooks(ev); }, opts);
+  const end = ev => {
+    if (!mine(ev)) return;
+    ev.preventDefault(); ev.stopPropagation();
+    for (const t of ev.changedTouches) {
+      const l = looks.get(t.identifier);
+      looks.delete(t.identifier);
+      if (l && l.tap && !l.moved && ev.type === 'touchend' && performance.now() - l.time < 300) click(t.clientX, t.clientY);
+    }
+  };
+  area.addEventListener('touchend', end, opts);
+  area.addEventListener('touchcancel', end, opts);
+  buildTouch();
+}
+function showTouch() {
+  if (!touchLayout) return;
+  $('touch').hidden = !touchOn || !started;
+  $('touchtoggle').hidden = false;
+  $('touchtoggle').textContent = 'Touch controls: ' + (touchOn ? 'on' : 'off');
+}
+$('touchtoggle').onclick = () => {
+  touchOn = !touchOn;
+  localStorage.setItem('nnb-touch', touchOn ? 'on' : 'off');
+  showTouch();
+};
+showTouch();
 
 var Module = {
   canvas: $('canvas'),

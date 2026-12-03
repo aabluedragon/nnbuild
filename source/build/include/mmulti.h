@@ -64,7 +64,9 @@ int mmulti_getport(void);
 // Duke state when it plays Duke Nukem 3D's levels.
 // 8: Shadow Warrior in Duke Nukem 3D's levels runs the same on every computer
 // (player starts, the player Duke's actors chase, quakes).
-#define MMULTI_PROTOCOL 8
+// 9: Lo Wang in Duke Nukem 3D's levels jumps and crouches as Duke does, his
+// sword hits Duke's enemies harder, and players send each other their skins.
+#define MMULTI_PROTOCOL 9
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

@@ -2090,6 +2090,16 @@ getpackets(void)
             break;
         }
 
+        case PACKET_TYPE_PLAYER_SKIN:
+        {
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+            int const isDuke = NNB_Get8(&r);
+            int const value = NNB_Get8(&r);
+            if (r.ok)
+                SW_CrossplayReceivePlayerSkin(otherconnectindex, isDuke, value);
+            break;
+        }
+
         case PACKET_TYPE_NAME_CHANGE:
         {
             pp = Player + otherconnectindex;

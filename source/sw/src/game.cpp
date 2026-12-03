@@ -4101,6 +4101,55 @@ int SW_CrossplaySkinPalette(int index)
            ? g_swCrossplaySkinValue[index] : 0;
 }
 
+// Every player's skin, as that player chose it: a Shadow Warrior colour on Lo
+// Wang, or one of Duke's skins by Duke's own number (the menu's list counts only
+// the skins each computer can draw, so its positions are not passed around).
+// How players look, not game state: each player sends their own (a packet),
+// and it is never part of the lockstep simulation or a joiner's snapshot.
+static struct { int8_t known, isDuke; uint8_t value; } g_swCrossplayPlayerSkin[MAXPLAYERS];
+static int32_t g_swCrossplaySkinSent = -1;
+static ClockTicks g_swCrossplaySkinSentClock;
+
+// Sent when the player picks another skin, and every few seconds besides, so a
+// player who joins later learns it too.
+void SW_CrossplaySendPlayerSkin(void)
+{
+    if (!SW_CrossplayUseDukePlayerDimensions())
+        return;
+
+    int const skin = gs.PlayerSkin;
+    int const isDuke = SW_CrossplaySkinIsDuke(skin);
+    int const value = isDuke ? g_swCrossplaySkinValue[skin] : SW_CrossplaySkinPalette(skin);
+
+    if ((unsigned)myconnectindex < MAXPLAYERS)
+        g_swCrossplayPlayerSkin[myconnectindex] = { 1, (int8_t)isDuke, (uint8_t)value };
+
+    if (!CommEnabled || numplayers < 2)
+        return;
+
+    int32_t const code = (isDuke << 8) | value;
+    if (code == g_swCrossplaySkinSent && totalclock - g_swCrossplaySkinSentClock < 120 * 4)
+        return;
+
+    g_swCrossplaySkinSent = code;
+    g_swCrossplaySkinSentClock = totalclock;
+
+    uint8_t p[3] = { PACKET_TYPE_PLAYER_SKIN, (uint8_t)isDuke, (uint8_t)value };
+    netbroadcastpacket(p, sizeof(p));
+}
+
+void SW_CrossplayReceivePlayerSkin(int pnum, int isDuke, int value)
+{
+    if ((unsigned)pnum >= MAXPLAYERS)
+        return;
+
+    // A Duke skin this computer cannot draw shows as Lo Wang.
+    if (isDuke && !NNB_DukeAI_PlayerSkinUsable(value))
+        isDuke = 0, value = 0;
+
+    g_swCrossplayPlayerSkin[pnum] = { 1, (int8_t)(isDuke != 0), (uint8_t)(isDuke ? value : (value & 7)) };
+}
+
 // Works out which of the bridge's animation states the player is in, from the
 // flags Shadow Warrior already keeps, and swaps the drawn sprite for the skin's
 // own art.  The world sprite is left alone: Duke's enemies aim at that.
@@ -4109,16 +4158,24 @@ void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu)
     if (tsp == NULL || tu == NULL || tu->PlayerP == NULL)
         return;
 
-    int const skin = gs.PlayerSkin;
+    PLAYERp const pp = tu->PlayerP;
+    int const pnum = (int)(pp - Player);
 
-    if (!SW_CrossplaySkinIsDuke(skin))
+    // Each player is drawn with their own skin; one whose skin has not arrived
+    // yet keeps their team colour.
+    if ((unsigned)pnum >= MAXPLAYERS || !g_swCrossplayPlayerSkin[pnum].known)
+        return;
+
+    int const isDuke = g_swCrossplayPlayerSkin[pnum].isDuke;
+    int const value = g_swCrossplayPlayerSkin[pnum].value;
+
+    if (!isDuke)
     {
         // Shadow Warrior's own skins are a palette on Lo Wang.
-        tsp->pal = (uint8_t)(PALETTE_PLAYER0 + SW_CrossplaySkinPalette(skin));
+        tsp->pal = (uint8_t)(PALETTE_PLAYER0 + value);
         return;
     }
 
-    PLAYERp const pp = tu->PlayerP;
     int state;
 
     if (tu->Health <= 0)
@@ -4134,18 +4191,32 @@ void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu)
     else
         state = 0;                                  // standing
 
-    // Which way the player is facing relative to the eye, in the five steps
-    // Duke's directional art is cut into.
+    // Which way the player is facing relative to the eye, in the eight steps
+    // of a turn.  Duke's directional art has five views; the other three are
+    // those drawn mirrored, as Duke's own renderer does.
     int const viewAngle = NORM_ANGLE(getangle(tsp->x - Player[screenpeek].posx, tsp->y - Player[screenpeek].posy) -
                                      tsp->ang + 1024 + 128);
-    int const direction = viewAngle >> 8;
+    int direction = viewAngle >> 8;
+    int const mirrored = direction > 4;
+    if (mirrored)
+        direction = 8 - direction;
 
-    int const tile = SW_CrossplayPlayerSkinTile(skin, state, (int)(totalclock >> 3), direction);
+    int const tile = NNB_DukeAI_PlayerSkinTile(value, state, (int)(totalclock >> 3), direction);
 
     if (tile >= 0)
     {
         tsp->picnum = (int16_t)tile;
         tsp->pal = 0;
+
+        // Duke's art at Duke's own size: the scale set before is for Lo Wang's
+        // much bigger art.
+        tsp->xrepeat = (uint8_t)SW_PlayerSpriteXRepeat();
+        tsp->yrepeat = (uint8_t)SW_PlayerSpriteYRepeat();
+
+        if (mirrored)
+            SET(tsp->cstat, CSTAT_SPRITE_XFLIP);
+        else
+            RESET(tsp->cstat, CSTAT_SPRITE_XFLIP);
     }
 }
 
@@ -6410,10 +6481,18 @@ static int32_t SW_CrossplayDukeSpriteHitDamage(int32_t spriteNum)
 
     if (User[spriteNum] != NULL)
     {
+        // Shadow Warrior's own range for a hit is 50-80 for the sword and 10-40
+        // for the fist (damage.h); a fixed number here, since this is game
+        // state and every computer has to agree on it.  The sword used to be
+        // 12 like a shuriken, three cuts for an assault trooper (30 health)
+        // and nine for a pig cop (100): far weaker than it is against Shadow
+        // Warrior's own enemies.
         switch (User[spriteNum]->WeaponNum)
         {
         case WPN_SWORD:
+            return 50;
         case WPN_FIST:
+            return 20;
         case WPN_STAR:
             return 12;
         case WPN_SHOTGUN:
@@ -7911,6 +7990,10 @@ static int32_t SW_CrossplaySpawnDukeRespawnedSprite(sw_crossplay_duke_respawn_t 
         return 1;
 
     if (SW_CrossplaySpawnDukeRespawnedPickup(respawn))
+        return 1;
+
+    // A respawning enemy stays away in a match without monsters, as in Duke.
+    if (Skill < 0 && respawn.pal == 0 && NNB_DukeAI_IsEnemyTile(respawn.spawnPicnum))
         return 1;
 
     int16_t const spriteNum = COVERinsertsprite(respawn.sectnum, STAT_NO_STATE);
@@ -16800,9 +16883,14 @@ static void SW_CrossplayDukeAIClearStatLists(void)
 
 // Records the current (SW) status lists in traversal order, then rebuilds the
 // lists containing only Duke's sprites, in their Duke statnums and picnums.
+// The host's sprites as the tic began: they go back where they were, whatever
+// list Duke's code moved them to.
+static uint8_t g_swCrossplayDukeAIWasHostSprite[MAXSPRITES];
+
 static void SW_CrossplayDukeAIEnterDukeSpace(void)
 {
     g_swCrossplayDukeAISwCount = 0;
+    Bmemset(g_swCrossplayDukeAIWasHostSprite, 0, sizeof(g_swCrossplayDukeAIWasHostSprite));
 
     // Ownership is recorded once per tic and read on the next one, so by the time
     // it is read the slot it names can have been freed and handed back out to the
@@ -16829,6 +16917,7 @@ static void SW_CrossplayDukeAIEnterDukeSpace(void)
             g_swCrossplayDukeAISwSprites[g_swCrossplayDukeAISwCount] = (int16_t)spriteNum;
             g_swCrossplayDukeAISwStats[g_swCrossplayDukeAISwCount] = (int16_t)statnum;
             ++g_swCrossplayDukeAISwCount;
+            g_swCrossplayDukeAIWasHostSprite[spriteNum] = 1;
         }
     }
 
@@ -16921,6 +17010,24 @@ static void SW_CrossplayDukeAILeaveDukeSpace(void)
             // means it stops moving and stops being drawn.
             if (User[spriteNum] != NULL)
             {
+                // ...but one the host already had when the tic began is put back
+                // in its own list below, with the rest of them.  Duke's code can
+                // move a host sprite into one of its own lists -- a player's
+                // body, which Duke's actors know as one of Duke's players -- and
+                // putting such a sprite back a second time, in Duke's list
+                // number, left a player's body in Shadow Warrior's shrapnel
+                // list, running a player's animation there with no actor
+                // attributes: the server crashed on the next tic.
+                if (g_swCrossplayDukeAIWasHostSprite[spriteNum])
+                {
+                    static int32_t warned;
+                    if (warned++ < 16)
+                        LOG_F(WARNING, "Crossplay: Duke's code moved host sprite %d (tile %d%s) to its status list %d; put back.",
+                              spriteNum, TrackerCast(sprite[spriteNum].picnum),
+                              User[spriteNum]->PlayerP != NULL ? ", a player" : "", statnum);
+                    continue;
+                }
+
                 if (strayCount < (int32_t)ARRAY_SIZE(straySprites))
                 {
                     straySprites[strayCount] = (int16_t)spriteNum;
@@ -17808,6 +17915,18 @@ void SW_CrossplayDukeAISetupLevel(void)
         if (!SW_CrossplayDukeShouldRunDukeAI(dukePicnum,
                                              SW_CrossplayDukeSpriteBehaviorFlagsForSprite(spriteNum, dukePicnum)))
             continue;
+
+        // "No monsters" (Skill -1): Shadow Warrior takes its own enemies off the
+        // map for it, and Duke takes its enemies off for monsters_off -- the
+        // uncoloured ones, as A_Spawn() does.  The skill passed to Duke is
+        // clamped to 0, so without this a match set to no monsters still had
+        // all of Duke's.
+        if (Skill < 0 && NNB_DukeAI_IsEnemyTile(dukePicnum) && sprite[spriteNum].pal == 0)
+        {
+            SW_CrossplayClearDukeSpriteBehavior(spriteNum);
+            SW_CrossplayDeleteDukeSprite(spriteNum);
+            continue;
+        }
 
         SW_CrossplayDukeAIAdoptSprite(spriteNum, dukePicnum);
     }

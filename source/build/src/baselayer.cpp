@@ -351,16 +351,38 @@ int32_t mouseAdvanceClickState(void)
     return 0;
 }
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+// The web page's touch controls: a finger dragged across the picture turns and
+// aims as the mouse would.  A phone or tablet has no pointer to capture, so the
+// mouse is never "grabbed" there and this comes in on its own way, read below
+// whether or not the mouse is captured (platform/web/index.html, touch controls).
+static vec2_t g_webLook;
+extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_look(int dx, int dy)
+{
+    g_webLook.x += dx;
+    g_webLook.y += dy;
+}
+#endif
+
 void mouseReadPos(int32_t *x, int32_t *y)
 {
+#ifdef __EMSCRIPTEN__
+    vec2_t const look = g_webLook;
+    g_webLook.x = g_webLook.y = 0;
+#else
+    vec2_t const look = { 0, 0 };
+#endif
+
     if (!g_mouseEnabled || !g_mouseGrabbed || !appactive)
     {
-        *x = *y = 0;
+        *x = appactive ? look.x : 0;
+        *y = appactive ? look.y : 0;
         return;
     }
 
-    *x = g_mousePos.x;
-    *y = g_mousePos.y;
+    *x = g_mousePos.x + look.x;
+    *y = g_mousePos.y + look.y;
     g_mousePos.x = g_mousePos.y = 0;
 }
 

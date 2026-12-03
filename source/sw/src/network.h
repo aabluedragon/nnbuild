@@ -47,6 +47,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define PACKET_TYPE_LATEJOIN                        43  // entering a running match; second byte says what (latejoin.h)
 #define PACKET_TYPE_SERVER_COMMAND                  44  // player -> host: a "!command" for the host's script (scripting.cpp)
 #define PACKET_TYPE_SERVER_MESSAGE                  45  // host -> player: a line from the host's script, shown as "Server: ..."
+#define PACKET_TYPE_PLAYER_SKIN                     46  // a player's skin on Duke Nukem 3D's levels; how they are drawn, not game state
 #define PACKET_TYPE_SCORE_PING                      60  // scoreboard ping probe/echo (glue/nnbscore.h); not game state
 
 #define PACKET_TYPE_NULL_PACKET                     127

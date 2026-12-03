@@ -102,7 +102,9 @@ int SW_PlayerSpriteYRepeat(void);
 #define PLAYER_RUN_CEILING_DIST SW_PlayerRunCeilingDist()
 #define PLAYER_SWIM_CEILING_DIST (Z(12))
 #define PLAYER_DIVE_CEILING_DIST (Z(22))
-#define PLAYER_CRAWL_CEILING_DIST (Z(12))
+#define SW_NATIVE_PLAYER_CRAWL_CEILING_DIST (Z(12))
+int SW_PlayerCrawlCeilingDist(void);
+#define PLAYER_CRAWL_CEILING_DIST SW_PlayerCrawlCeilingDist()
 #define PLAYER_JUMP_CEILING_DIST Z(4)
 #define PLAYER_FALL_CEILING_DIST Z(4)
 #define PLAYER_WADE_CEILING_DIST Z(4)

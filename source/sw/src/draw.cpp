@@ -33,6 +33,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "names2.h"
 #include "panel.h"
 #include "game.h"
+#include "latejoin.h"
 #include "quake.h"
 #include "vis.h"
 
@@ -703,7 +704,6 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
             (unsigned)SpriteNum < MAXSPRITES && SpriteNum == tu->PlayerP->PlayerSprite)
         {
             SW_CrossplayScalePlayerTSprite(tsp);
-            SW_CrossplayApplyPlayerSkin(tsp, tu);
         }
 
         //if(tsp->statnum == STAT_GENERIC_QUEUE)
@@ -910,6 +910,13 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
         {
             tsp->clipdist = sprite[SpriteNum].clipdist;
         }
+
+        // The skin goes on last: the rotation and palette code above set the
+        // drawn tile and palette from Lo Wang's own animation, and used to undo
+        // a skin put on before them.
+        if (crossplayForeignLevel && tu != NULL && tu->PlayerP != NULL &&
+            (unsigned)SpriteNum < MAXSPRITES && SpriteNum == tu->PlayerP->PlayerSprite)
+            SW_CrossplayApplyPlayerSkin(tsp, tu);
 
         // Call my sprite handler
         // Does autosizing and voxel handling
@@ -2354,6 +2361,8 @@ drawscreen(PLAYERp pp)
 
     int const viewingRange = viewingrange;
 
+    SW_CrossplaySendPlayerSkin();
+
     if (HelpInputMode)
     {
         renderFlushPerms();
@@ -2728,6 +2737,23 @@ drawscreen(PLAYERp pp)
 
     DrawCompass(pp);
     UpdateMiniBar(pp);
+
+    // NNBuild: a player whose connection to the host has stalled is told so,
+    // rather than left looking at a frozen picture.  (Display only.)
+    {
+        uint32_t const silent = SW_NetHostSilentMs();
+        if (silent > 1000)
+        {
+            char msg[80];
+            short w, h;
+            if (silent < 5000)
+                Bsnprintf(msg, sizeof(msg), "CONNECTION STALLED...");
+            else
+                Bsnprintf(msg, sizeof(msg), "RECONNECTING... %us", (unsigned)(silent / 1000));
+            MNU_MeasureString(msg, &w, &h);
+            MNU_DrawString(TEXT_TEST_COL(w), 40, msg, 0, 19);
+        }
+    }
 
     // NNBuild: the player list, while Show_Scoreboard is held (multiplayer only)
     if (BUTTON(gamefunc_Show_Scoreboard) && !UsingMenus && !ConInputMode && !MessageInputMode)
