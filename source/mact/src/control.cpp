@@ -515,20 +515,28 @@ static void controlUpdateAxisState(int index, ControlInfo *const info)
     a.last = a.axis;
     *out = {};
 
-    int axisScaled10k = klabs(in * 10000 / 32767);
+    // How far the stick is pushed, 0..10000: for the two sticks the distance
+    // of the stick from its middle, for any other axis the axis alone.
+    bool const stick = index <= CONTROLLER_AXIS_LEFTY || (joystick.isGameController && (index <= CONTROLLER_AXIS_RIGHTY));
+    int const reach = stick ? min(10000, joydist(joystick.pAxis[source & ~1], joystick.pAxis[source | 1]) * 10000 / 32767)
+                            : min(10000, klabs(in * 10000 / 32767));
 
-    if (axisScaled10k >= a.saturation)
-        out->analog = 32767 * ksgn(in);
+    // Nothing inside the dead zone, full at the saturation, and straight in
+    // between (it used to multiply the push by itself and jump to full at the
+    // saturation; and an axis pushed a little off its line never got there).
+    // A stick keeps its direction: each axis is its share of the push.
+    if (reach <= a.deadzone || !in)
+        out->analog = 0;
     else
     {
-        // this assumes there are two sticks comprised of axes 0 and 1, and 2 and 3... because when isGameController is true, there are
-        if (index <= CONTROLLER_AXIS_LEFTY || (joystick.isGameController && (index <= CONTROLLER_AXIS_RIGHTY)))
-            axisScaled10k = min(10000, joydist(joystick.pAxis[source & ~1], joystick.pAxis[source | 1]) * 10000 / 32767);
-
-        if (axisScaled10k < a.deadzone)
-            out->analog = 0;
-        else
-            out->analog = in * (axisScaled10k - a.deadzone) / a.saturation;
+        int const span = max(1, (int)a.saturation - (int)a.deadzone);
+        float amount = min(1.f, float(reach - a.deadzone) / span);
+        // Turning and looking keep a finer middle for aiming (about what
+        // they had before), moving and strafing are straight.
+        if (a.mapping.analogmap == analog_turning || a.mapping.analogmap == analog_lookingupanddown)
+            amount *= amount;
+        float const share = stick ? float(in) * 10000.f / (32767.f * max(1, reach)) : (float)ksgn(in);
+        out->analog = Blrintf(clamp(32767.f * amount * share, -32767.f, 32767.f));
     }
 
     if (controllerDigitizeAxis(index))

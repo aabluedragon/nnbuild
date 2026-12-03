@@ -78,7 +78,10 @@ The build has been tried in Chrome on Linux, and its touch controls in Chrome's
 emulation of phones and tablets; real phones have not been tried yet. The touch
 controls are on by default on touch screens, and the button under the picture
 turns them on and off. Their stick is a gamepad's left stick (the page adds a
-gamepad to the browser's list), so the game's controller settings apply to it. Joining a match has been tried
+gamepad to the browser's list), so the game's controller settings apply to it.
+It comes to where the thumb lands, the speed grows in step with the push, and
+it is full at nine tenths of the way to the rim; a push towards one side is
+full on that side, also a little off the line. Joining a match has been tried
 over WebTransport in Chrome 158 and over WebRTC in Chromium 156 (in Electron).
 
 ## Building

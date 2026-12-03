@@ -86,7 +86,9 @@
   #touch .b.xl { min-width: calc(var(--u) * 1.67); height: calc(var(--u) * 1.67); border-radius: 50%; font-size: max(12px, calc(var(--u) * .36)); }
   #touch .b.on, #touch .b.down { background: rgba(46, 196, 255, .55); color: #0b0d10; }
   #touch .stick { pointer-events: auto; position: relative; width: calc(var(--u) * 3.33); height: calc(var(--u) * 3.33); border-radius: 50%;
-                  background: rgba(20, 26, 32, .35); border: 1px solid rgba(216, 221, 227, .3); }
+                  background: rgba(20, 26, 32, .35); border: 1px solid rgba(216, 221, 227, .3);
+                  /* room between it and the screen's edge for the thumb */
+                  margin: 0 0 calc(var(--u) * .35) calc(var(--u) * .45); }
   #touch .stick i { position: absolute; left: 50%; top: 50%; width: calc(var(--u) * 1.33); height: calc(var(--u) * 1.33);
                     margin: calc(var(--u) * -.67) 0 0 calc(var(--u) * -.67); border-radius: 50%; background: rgba(216, 221, 227, .45); pointer-events: none; }
   #touch .stick span { position: absolute; color: rgba(240, 244, 248, .6); font: 600 max(10px, calc(var(--u) * .27))/1 system-ui, sans-serif; }
@@ -826,15 +828,18 @@ function buildTouch() {
     const len = Math.hypot(dx, dy);
     if (len > radius) { dx *= radius / len; dy *= radius / len; }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
-    // As a gamepad: the stick's place, from 0 at the middle to 1 at the rim,
-    // on each axis. The game's own controller settings (dead zone,
-    // sensitivity) apply to it, as to any controller.
-    // Shaped for a thumb: a dead zone at the middle, then a curve, so a small
-    // push walks slowly and only near the rim is it full speed.
+    // As a gamepad: how far the knob is pushed, straight (half way is half
+    // speed), full at nine tenths of the way to the rim so a thumb gets there
+    // without hunting for the edge. The game's own controller settings (its
+    // small dead zone in the middle) apply to it, as to any controller.
+    // A push towards one side is full on that side's axis, as the keys are:
+    // all the way left is -1 across, also when the thumb is a little off
+    // the line (the circle is stretched to a square).
     if (touchPad) {
-      const m = Math.min(1, len / radius), DEAD = 0.15;
-      const k = m <= DEAD ? 0 : Math.pow((m - DEAD) / (1 - DEAD), 1.8) / (m || 1);
-      setPad(dx / radius * k, dy / radius * k);
+      const m = Math.min(1, len / (radius * 0.9));
+      if (!len) { setPad(0, 0); return; }
+      const ux = dx / len, uy = dy / len, side = Math.max(Math.abs(ux), Math.abs(uy));
+      setPad(ux / side * m, uy / side * m);
       return;
     }
     const want = new Set(), dead = radius * 0.28;
@@ -849,7 +854,10 @@ function buildTouch() {
   };
   stick.addEventListener('touchstart', ev => {
     ev.preventDefault(); ev.stopPropagation();
-    if (stickTouch === null) { stickTouch = ev.changedTouches[0].identifier; moveStick(ev.changedTouches[0]); }
+    // The stick comes to the thumb: where it lands is the middle, so the
+    // first touch does not already push (floatingStick.start).
+    floatingStick.release(ev);
+    if (stickTouch === null) floatingStick.start(ev.changedTouches[0]);
   }, { passive: false });
   stick.addEventListener('touchmove', ev => {
     ev.preventDefault(); ev.stopPropagation();
@@ -870,6 +878,13 @@ function buildTouch() {
   // screen (not on a button) gets the stick under it, so it need not find the
   // stick's place first. Elsewhere a finger turns and aims.
   floatingStick = {
+    // A finger the stick still holds but that is no longer on the screen (its
+    // end was lost, as a busy page can lose it) lets go, so the stick never
+    // stays pushed.
+    release(ev) {
+      if (stickTouch !== null && ev.touches && ![...ev.touches].some(x => x.identifier === stickTouch))
+        stickUp({ preventDefault() {}, stopPropagation() {}, changedTouches: [{ identifier: stickTouch }] });
+    },
     takes(t) {
       if (stickTouch !== null) return false;
       const st = $('stage').getBoundingClientRect();
@@ -879,8 +894,11 @@ function buildTouch() {
       stick.style.transform = '';
       const r = stick.getBoundingClientRect(), radius = r.width / 2, st = $('stage').getBoundingClientRect();
       // The stick's middle where the thumb is, kept on the screen.
-      const x = Math.max(st.left + radius, Math.min(st.right - radius, t.clientX));
-      const y = Math.max(st.top + radius, Math.min(st.bottom - radius, t.clientY));
+      // On the picture, and far enough from the screen's edges that the thumb
+      // can push the knob all the way out on every side.
+      const room = radius * 1.35;
+      const x = Math.max(st.left + radius, room, Math.min(st.right - radius, window.innerWidth - room, t.clientX));
+      const y = Math.max(st.top + radius, room, Math.min(st.bottom - radius, window.innerHeight - room, t.clientY));
       stick.style.transform = `translate(${x - (r.left + radius)}px, ${y - (r.top + radius)}px)`;
       origin = { x, y };
       stickTouch = t.identifier;
@@ -916,6 +934,7 @@ if (touchLayout) {
   area.addEventListener('touchstart', ev => {
     if (!mine(ev)) return;
     ev.preventDefault(); ev.stopPropagation();
+    if (floatingStick) floatingStick.release(ev);
     for (const t of ev.changedTouches) {
       if (floatingStick && floatingStick.takes(t)) {
         floatingStick.start(t);
@@ -953,6 +972,14 @@ if (touchLayout) {
   };
   area.addEventListener('touchend', end, opts);
   area.addEventListener('touchcancel', end, opts);
+  // A listener over the whole window (passive: it never holds up scrolling)
+  // makes the browser hand every touch to the page. Without it the browser
+  // goes by the places of the page's own listeners as it last drew them, and
+  // while the game keeps the page busy those lag behind the stick, which
+  // moves to the thumb: its moves and its release could be lost, and it
+  // stayed pushed or did not move.
+  for (const name of ['touchstart', 'touchmove', 'touchend', 'touchcancel'])
+    window.addEventListener(name, () => {}, { passive: true, capture: true });
   buildTouch();
 }
 // The game filling the window (.filled), and full screen where the browser

@@ -8,10 +8,28 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Ion Fury in a web browser joins online matches again, and its title menu is
-smooth.
+Ion Fury in a web browser joins online matches again, its title menu is
+smooth, and the touch stick moves you as far as you push it.
 
 **Fixed**
+
+- **The touch stick:**
+  - It sat close to the left edge, so a thumb ran out of room before
+    pushing it all the way left. It now comes to where the thumb lands, a
+    little away from the edges of the screen.
+  - Pushing it all the way did not always give full speed, and a small push
+    could be a jump: the page bent the push into a curve, and the game added
+    a second dead zone and its own uneven scaling. Now speed grows in step
+    with the push, is full at nine tenths of the way to the rim, and a push
+    towards one side is full on that side, also a little off the line.
+  - Sometimes the stick missed the thumb's moves or its release and stayed
+    pushed while the game was busy.
+- **Game controllers (Duke Nukem 3D, Ion Fury, NAM and WWII GI):**
+  sidestepping with a stick was all or nothing, and moving reached
+  full speed a third of the way. Both now follow the stick, from slow to the
+  speed of the keys. For every game, a stick is now straight from its dead
+  zone to full instead of jumping to full near the edge; turning and looking
+  keep their finer middle for aiming.
 
 - **Ion Fury in a browser left a match right after joining (1.0.20):** the
   faster online play of 1.0.20 noted every change the game's own moves made,
