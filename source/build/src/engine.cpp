@@ -14359,6 +14359,17 @@ void renderFlushPerms(void)
 //
 // rotatesprite
 //
+static double rs_budgetMs, rs_budgetUsed;
+
+// A time budget, in ms, for large blended sprites from now on (0: none). The
+// game sets one around a screen whose effects the software renderer cannot
+// keep up with, and takes it away after.
+void rotatesprite_budget(double ms)
+{
+    rs_budgetMs = ms;
+    rs_budgetUsed = 0;
+}
+
 void rotatesprite_(int32_t sx, int32_t sy, int32_t z, int16_t a, int16_t picnum,
                    int8_t dashade, char dapalnum, int32_t dastat, uint8_t daalpha, uint8_t dablend,
                    int32_t cx1, int32_t cy1, int32_t cx2, int32_t cy2)
@@ -14380,9 +14391,18 @@ void rotatesprite_(int32_t sx, int32_t sy, int32_t z, int16_t a, int16_t picnum,
     auto const impermanent = (dastat & RS_PERM) == 0 || videoGetRenderMode() == REND_POLYMER;
     if (impermanent || (numpages < 2) || (beforedrawrooms != 0))
     {
+        // A large blended sprite while a budget is set (rotatesprite_budget):
+        // drawn only while this frame's ones have taken less than the budget.
+        bool const budgeted = rs_budgetMs > 0 && (dablend != 0 || (dastat & (RS_TRANS1 | RS_TRANS2)))
+                              && (int64_t)z * max(tilesiz[picnum].x, tilesiz[picnum].y) > ((int64_t)160 << 16);
+        if (budgeted && rs_budgetUsed >= rs_budgetMs)
+            return;
+        double const rs0 = budgeted ? timerGetFractionalTicks() : 0;
         videoBeginDrawing(); //{{{
         dorotatesprite(sx,sy,z,a,picnum,dashade,dapalnum,dastat,daalpha,dablend,cx1,cy1,cx2,cy2,guniqhudid);
         videoEndDrawing();   //}}}
+        if (budgeted)
+            rs_budgetUsed += timerGetFractionalTicks() - rs0;
     }
 
     if ((dastat & RS_NOMASK) && (cx1 <= 0) && (cy1 <= 0) && (cx2 >= xdim-1) && (cy2 >= ydim-1) &&

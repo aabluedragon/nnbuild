@@ -8,29 +8,21 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Ion Fury plays faster online and has its music in a web browser, its menus
-follow the mouse, and the touch controls are easier to handle.
-
-**New**
-
-- **Ion Fury's menus follow the mouse:** the item under the pointer is
-  chosen, and a click opens that item (it opened the one chosen before).
-- **Touch controls:**
-  - A short tap on the picture fires (in the menus it still chooses).
-  - The stick is gentler: it does nothing near its middle, and a small push
-    walks slowly; only near the rim is it full speed.
+Ion Fury in a web browser joins online matches again, and its title menu is
+smooth.
 
 **Fixed**
 
-- **Ion Fury online was slow:** every player's game copied all of Ion Fury's
-  script variables for every sprite, tens of megabytes, at each of the game's
-  30 steps a second, to show its own moves at once. It now keeps only what
-  those moves change. The difference is largest in a browser and on slower
-  computers.
-- **Ion Fury in a browser had no music:** its music is tracker modules, and
-  the web build could not play them.
-- **Sound setup:** "Midi System" could show "MOUSE SETUP" in a web browser
-  and on macOS, where there are two MIDI choices; it stepped one past them.
+- **Ion Fury in a browser left a match right after joining (1.0.20):** the
+  faster online play of 1.0.20 noted every change the game's own moves made,
+  one by one, and in a browser that list could grow until the page ran out of
+  memory. It now keeps a copy only of what those moves change, and a joined
+  match runs at the screen's full rate.
+- **Ion Fury's title menu was slow in a browser:** the fog drifting over the
+  Aftershock title picture is dozens of large see-through layers each frame,
+  and the browser draws them without a graphics card; the pointer barely
+  moved. The fog now gets a share of each frame: a fast computer draws all of
+  it, a slower one a little less.
 
 ## Downloads
 

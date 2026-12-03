@@ -1878,10 +1878,12 @@ static void G_PrintFPS(void)
             {
                 static int32_t lastPlc;
                 extern double g_predictCorrectMs, g_predictProcessMs, g_predictResetMs;
-                LOG_F(INFO, "fpslog: %.1f fps, %d ticks/s, players %d; prediction ms/s: correct %.1f (copy %.1f), per frame %.1f",
+                extern int g_predictCopies;
+                LOG_F(INFO, "fpslog: %.1f fps, %d ticks/s, players %d; prediction ms/s: correct %.1f (reset %.1f), per frame %.1f; copies %d",
                       1000.f * frameCount / cumulativeFrameDelay, (int)(movefifoplc - lastPlc), numplayers,
-                      g_predictCorrectMs, g_predictResetMs, g_predictProcessMs);
+                      g_predictCorrectMs, g_predictResetMs, g_predictProcessMs, g_predictCopies);
                 g_predictCorrectMs = g_predictProcessMs = g_predictResetMs = 0;
+                g_predictCopies = 0;
                 lastPlc = movefifoplc;
             }
             lastFPS = 1000.f * frameCount / cumulativeFrameDelay;
@@ -3040,7 +3042,20 @@ void G_DrawBackground(void)
 
         videoClearScreen(0);
 
+        // Ion Fury draws its title background here: the picture, then 64
+        // fog and smoke particles a layer at random places every frame,
+        // rotated, blended and scaled past the screen. With a graphics card
+        // that is nothing; the software renderer (the web build's only one)
+        // fills the whole screen for each, and the menus crawled on slower
+        // computers. Those sprites get a time budget a frame: a fast computer
+        // still draws them all, a slower one fewer (the fog is random noise
+        // that changes every frame, so it looks the same, a little thinner).
+        bool const furyBudget = FURY && videoGetRenderMode() == REND_CLASSIC;
+        if (furyBudget)
+            rotatesprite_budget(4.0);
         int const menuTile = X_OnEventWithReturn(EVENT_GETMENUTILE, g_player[screenpeek].ps->i, screenpeek, selectedMenuTile);
+        if (furyBudget)
+            rotatesprite_budget(0);
         if ((unsigned)menuTile >= MAXTILES || tilesiz[menuTile].x <= 0 || tilesiz[menuTile].y <= 0)
         {
             if (FURY)

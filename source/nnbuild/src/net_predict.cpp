@@ -61,81 +61,57 @@ static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
     Net_PredictWhere(&predictedPlayer, at);
 }
 
-// ---- Per-actor variables: a change log instead of a copy -------------------
-// Ion Fury has ~550 per-actor variables of MAXSPRITES values each; copying them
-// for the prediction every tick moved 30-60 MB a tick and slowed multiplayer
-// (badly in a browser). The prediction (and the drawing, which uses its view)
-// instead writes the game's own values; each value is noted with the game's
-// value before its first change (GV_ACTOR_WRITE), and put back when the game's
-// pointers return. What the prediction made of them is kept (s_actorOverlay)
-// and laid over the game's values the next time, until the next tick starts
-// the prediction again from the game (Net_ResetPredictionData).
-bool g_gvActorJournal;
-struct ActorJournalEntry { int32_t key; intptr_t value; };   // key: var * MAXSPRITES + sprite
-static std::vector<ActorJournalEntry> s_actorUndo, s_actorOverlay;
-static constexpr int ACTOR_JOURNAL_HASH = 1 << 14;
-static int32_t  s_actorSeenKey[ACTOR_JOURNAL_HASH];
-static uint32_t s_actorSeenGen[ACTOR_JOURNAL_HASH];
-static uint32_t s_actorGen;
+// ---- Per-actor variables: copied only when the prediction writes them -----
+// Ion Fury has ~550 per-actor variables of MAXSPRITES values each; copying all
+// of them for the prediction every tick moved 30-60 MB a tick and slowed
+// multiplayer (badly in a browser). Now the prediction (and the drawing, which
+// uses its view) reads the game's own arrays, and a variable is copied only
+// when it first writes one of its values in a tick (GV_ACTOR_WRITE): from then
+// on, that variable's array is the prediction's copy whenever the predicted
+// pointers are in use, until the next tick starts the prediction again from
+// the game (Net_ResetPredictionData). Usually it writes none.
+bool g_gvActorJournal;                          // predicted pointers in use
+int g_predictCopies;                            // NNB_FPSLOG: variables copied
+static intptr_t *s_actorCopy[MAXGAMEVARS];      // the prediction's copy of a variable
+static uint8_t   s_actorCopyLive[MAXGAMEVARS];  // that copy holds this tick's prediction
+static std::vector<int16_t> s_actorCopied;      // variables copied this tick
 
-static bool Net_ActorJournalSeen(int32_t const key)
+void Gv_JournalActor(int const id, int const)
 {
-    if (s_actorUndo.size() >= ACTOR_JOURNAL_HASH / 2)
-        return false;   // full: entries may repeat, which undoing in reverse allows
-    uint32_t h = (uint32_t)key * 2654435761u >> (32 - 14);
-    for (;; h = (h + 1) & (ACTOR_JOURNAL_HASH - 1))
-    {
-        if (s_actorSeenGen[h] != s_actorGen)
-        {
-            s_actorSeenGen[h] = s_actorGen;
-            s_actorSeenKey[h] = key;
-            return false;
-        }
-        if (s_actorSeenKey[h] == key)
-            return true;
-    }
+    if ((unsigned)id >= MAXGAMEVARS || s_actorCopyLive[id])
+        return;
+    auto &var = aGameVars[id];
+    if (var.flags & (GAMEVAR_SPECIAL | GAMEVAR_NOMULTI | GAMEVAR_PTR_MASK))
+        return;   // never kept apart from the game (Net_UsePredictedPointers)
+    if (!s_actorCopy[id])
+        s_actorCopy[id] = (intptr_t *)Xmalloc(sizeof(intptr_t) * MAXSPRITES);
+    Bmemcpy(s_actorCopy[id], var.pValues, sizeof(intptr_t) * MAXSPRITES);
+    var.pValues = s_actorCopy[id];
+    s_actorCopyLive[id] = 1;
+    s_actorCopied.push_back((int16_t)id);
+    g_predictCopies++;
 }
 
-void Gv_JournalActor(int const id, int const spriteNum)
-{
-    int32_t const key = id * MAXSPRITES + spriteNum;
-    if (!Net_ActorJournalSeen(key))
-        s_actorUndo.push_back({ key, aGameVars[id].pValues[spriteNum] });
-}
-
+// Net_UsePredictedPointers: this tick's copies are the arrays again.
 static void Net_ActorJournalBegin(void)
 {
-    if (g_gvActorJournal)
-        return;
-    if (++s_actorGen == 0)
-    {
-        Bmemset(s_actorSeenGen, 0, sizeof(s_actorSeenGen));
-        s_actorGen = 1;
-    }
-    s_actorUndo.clear();
-    for (auto const &e : s_actorOverlay)
-    {
-        int const id = e.key / MAXSPRITES, spr = e.key % MAXSPRITES;
-        Gv_JournalActor(id, spr);
-        aGameVars[id].pValues[spr] = e.value;
-    }
+    for (int16_t const id : s_actorCopied)
+        aGameVars[id].pValues = s_actorCopy[id];
     g_gvActorJournal = true;
 }
 
+// Net_UseOriginalPointers has given every variable the game's array back.
 static void Net_ActorJournalEnd(void)
 {
-    if (!g_gvActorJournal)
-        return;
     g_gvActorJournal = false;
-    s_actorOverlay.clear();
-    for (auto const &e : s_actorUndo)
-        s_actorOverlay.push_back({ e.key, aGameVars[e.key / MAXSPRITES].pValues[e.key % MAXSPRITES] });
-    for (size_t i = s_actorUndo.size(); i-- > 0;)
-    {
-        auto const &e = s_actorUndo[i];
-        aGameVars[e.key / MAXSPRITES].pValues[e.key % MAXSPRITES] = e.value;
-    }
-    s_actorUndo.clear();
+}
+
+// Start the prediction's values again from the game (a new tick, a new game).
+static void Net_ActorJournalReset(void)
+{
+    for (int16_t const id : s_actorCopied)
+        s_actorCopyLive[id] = 0;
+    s_actorCopied.clear();
 }
 
 static void Net_ResetPredictionData(void)
@@ -156,7 +132,7 @@ static void Net_ResetPredictionData(void)
     // Per-actor variables are not copied: the prediction changes the game's
     // own and takes the changes back (Net_ActorJournal*). Its changes start
     // again from the game here.
-    s_actorOverlay.clear();
+    Net_ActorJournalReset();
 
     for (int i = g_gameVarCount - 1; i >= 0; i--)
     {
