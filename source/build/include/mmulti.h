@@ -62,7 +62,9 @@ int mmulti_getport(void);
 // 7: the state a joiner receives is the same from 32-bit and 64-bit programs
 // in every game (mmulti_portablesnapshot), and Shadow Warrior's carries the
 // Duke state when it plays Duke Nukem 3D's levels.
-#define MMULTI_PROTOCOL 7
+// 8: Shadow Warrior in Duke Nukem 3D's levels runs the same on every computer
+// (player starts, the player Duke's actors chase, quakes).
+#define MMULTI_PROTOCOL 8
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

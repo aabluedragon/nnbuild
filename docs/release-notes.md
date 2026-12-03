@@ -8,36 +8,17 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-32-bit and 64-bit builds play together, Shadow Warrior in Duke Nukem 3D's
-levels online and in the browser, and fixes.
-
-**New**
-
-- **32-bit and 64-bit builds play together in every game**, also when a
-  player joins a match that is already running. Before, a player could join a
-  running match only with a build of the same kind as the host's. In a web
-  browser, this means Safari (which runs only the 32-bit build) can join
-  running matches too. See
-  [32-bit and 64-bit builds](https://nnb.nukemnet.com/multiplayer/playing-online.html#32-bit-and-64-bit-builds).
-- **Shadow Warrior in Duke Nukem 3D's levels, online.** Lo Wang in Duke's
-  levels (`--game sw --game.levels duke --grp DUKE3D.GRP`): players can join
-  such a match while it runs, from a desktop build or a web browser, with the
-  shareware data of both games too. See
-  [Shadow Warrior](https://nnb.nukemnet.com/games/shadow-warrior.html#playing-duke-nukem-3d-levels).
+Shadow Warrior in Duke Nukem 3D's levels is playable online.
 
 **Fixed**
 
-- **Score screens listed the server** (and spectators) as a player in Shadow
-  Warrior, Blood and Redneck Rampage. Now only players are listed, from the
-  first row.
-- **Shadow Warrior in Duke's levels:** the host could crash when a player
-  joined, shareware Shadow Warrior loaded Duke's levels empty and froze, and a
-  joiner could be dropped while the host read Duke's art from a slow disk.
-
-**Changed**
-
-- **1.0.16 does not play with 1.0.15 or earlier.** A player of another version
-  is told so when joining.
+- **Shadow Warrior in Duke Nukem 3D's levels, online:** a player joining a
+  running match appeared outside the level and saw nothing, and players who
+  died came back there too; they now start at the level's player starts.
+  After a level change, the computers' games drifted apart and the joiner was
+  dropped from the match. Both work now, from desktop builds and web browsers.
+- 1.0.17 doesn't play online with earlier releases; everyone in a match needs
+  1.0.17.
 
 ## Downloads
 
