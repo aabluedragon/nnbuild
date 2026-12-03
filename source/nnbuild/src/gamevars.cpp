@@ -326,6 +326,167 @@ static void Gv_MakeEachPlayerVars(void)
     }
 }
 
+// NNBuild: the late-join snapshot is the same for 32-bit and 64-bit programs.
+// A saved game writes the variable and array records whole, and they hold
+// pointers and intptr_t values (8 bytes in a 64-bit program, 4 in a 32-bit
+// one: a web browser's usual build). The snapshot writes them field by field
+// with fixed sizes: every intptr_t value as 64 bits, read back into this
+// program's intptr_t (a script's values fit in 32 bits). Pointers are not
+// written; a program keeps its own (Gv_KeepOwnPointers).
+static void Gv_WriteInt64s(intptr_t const *values, int count, FILE *fil)
+{
+    if (count <= 0)
+        return;
+    auto *wide = (int64_t *)Xmalloc(sizeof(int64_t) * count);
+    for (int i = 0; i < count; i++)
+        wide[i] = B_LITTLE64((int64_t)values[i]);
+    dfwrite(wide, sizeof(int64_t), count, fil);
+    Xfree(wide);
+}
+
+static int Gv_ReadInt64s(intptr_t *values, int count, int fil)
+{
+    if (count <= 0)
+        return 0;
+    auto *wide = (int64_t *)Xmalloc(sizeof(int64_t) * count);
+    int const ok = kdfread(wide, sizeof(int64_t), count, fil) == count;
+    if (ok)
+        for (int i = 0; i < count; i++)
+            values[i] = (intptr_t)(int64_t)B_LITTLE64(wide[i]);
+    Xfree(wide);
+    return ok ? 0 : 1;
+}
+
+// An array whose elements are intptr_t (no size flag); the others hold bytes,
+// bits or 16-bit values, the same in every program.
+static bool Gv_ArrayHoldsIntptr(int const arrayIdx)
+{
+    return !(aGameArrays[arrayIdx].flags & (GAMEARRAY_SIZE_MASK | GAMEARRAY_BITMAP));
+}
+
+#pragma pack(push, 1)
+struct gv_portableVar { int64_t value, defaultValue; uint32_t flags; char label[MAXVARLABEL]; };
+struct gv_portableArray { int64_t size, flags; char label[MAXARRAYLABEL]; };
+#pragma pack(pop)
+
+static void Gv_WritePortable(FILE *fil)
+{
+    dfwrite(&g_gameVarCount, sizeof(g_gameVarCount), 1, fil);
+    for (int i = 0; i < g_gameVarCount; i++)
+    {
+        auto const &var = aGameVars[i];
+        gv_portableVar rec;
+        Bmemset(&rec, 0, sizeof(rec));
+        rec.value = B_LITTLE64((var.flags & GAMEVAR_USER_MASK) ? 0 : (int64_t)var.lValue);
+        rec.defaultValue = B_LITTLE64((int64_t)var.defaultValue);
+        rec.flags = B_LITTLE32((uint32_t)var.flags);
+        if (var.szLabel)
+            Bstrncpyz(rec.label, var.szLabel, sizeof(rec.label));
+        dfwrite(&rec, sizeof(rec), 1, fil);
+        if (var.flags & GAMEVAR_PERPLAYER)
+            Gv_WriteInt64s(var.pValues, MAXPLAYERS, fil);
+        else if (var.flags & GAMEVAR_PERACTOR)
+            Gv_WriteInt64s(var.pValues, MAXSPRITES, fil);
+    }
+
+    dfwrite(&g_gameArrayCount, sizeof(g_gameArrayCount), 1, fil);
+    for (int i = 0; i < g_gameArrayCount; i++)
+    {
+        auto const &arr = aGameArrays[i];
+        gv_portableArray rec;
+        Bmemset(&rec, 0, sizeof(rec));
+        rec.size = B_LITTLE64((int64_t)arr.size);
+        rec.flags = B_LITTLE64((int64_t)arr.flags);
+        if (arr.szLabel)
+            Bstrncpyz(rec.label, arr.szLabel, sizeof(rec.label));
+        dfwrite(&rec, sizeof(rec), 1, fil);
+        if (Gv_ArrayHoldsIntptr(i))
+            Gv_WriteInt64s(arr.pValues, (int)arr.size, fil);
+        else
+        {
+            int32_t const allocSize = Gv_GetArrayAllocSize(i);
+            if (allocSize > 0)
+                dfwrite(arr.pValues, allocSize, 1, fil);
+        }
+    }
+}
+
+static int Gv_ReadPortable(int fil)
+{
+    if (kdfread(&g_gameVarCount, sizeof(g_gameVarCount), 1, fil) != 1) return 1;
+    if ((unsigned)g_gameVarCount > MAXGAMEVARS) return 1;
+    for (int i = 0; i < g_gameVarCount; i++)
+    {
+        gv_portableVar rec;
+        if (kdfread(&rec, sizeof(rec), 1, fil) != 1) return 1;
+        auto &var = aGameVars[i];
+        var.flags = B_LITTLE32(rec.flags);
+        var.lValue = (intptr_t)(int64_t)B_LITTLE64(rec.value);
+        var.defaultValue = (intptr_t)(int64_t)B_LITTLE64(rec.defaultValue);
+        if (!var.szLabel)
+            var.szLabel = (char *)Xcalloc(MAXVARLABEL, sizeof(char));
+        rec.label[MAXVARLABEL - 1] = 0;
+        Bstrcpy(var.szLabel, rec.label);
+        hash_add(&h_gamevars, var.szLabel, i, 1);
+
+        if (var.flags & GAMEVAR_PERPLAYER)
+        {
+            var.pValues = (intptr_t *)Xaligned_alloc(PLAYER_VAR_ALIGNMENT, MAXPLAYERS * sizeof(intptr_t));
+            if (Gv_ReadInt64s(var.pValues, MAXPLAYERS, fil)) return 1;
+        }
+        else if (var.flags & GAMEVAR_PERACTOR)
+        {
+            var.pValues = (intptr_t *)Xaligned_alloc(ACTOR_VAR_ALIGNMENT, MAXSPRITES * sizeof(intptr_t));
+            if (Gv_ReadInt64s(var.pValues, MAXSPRITES, fil)) return 1;
+        }
+    }
+
+    if (kdfread(&g_gameArrayCount, sizeof(g_gameArrayCount), 1, fil) != 1) return 1;
+    if ((unsigned)g_gameArrayCount > MAXGAMEARRAYS) return 1;
+    for (int i = 0; i < g_gameArrayCount; i++)
+    {
+        gv_portableArray rec;
+        if (kdfread(&rec, sizeof(rec), 1, fil) != 1) return 1;
+        auto &arr = aGameArrays[i];
+        int64_t const size = (int64_t)B_LITTLE64(rec.size);
+        if (size < 0 || size > INT32_MAX) return 1;
+        arr.size = (intptr_t)size;
+        arr.flags = (uintptr_t)(uint64_t)B_LITTLE64(rec.flags);
+        if (!arr.szLabel)
+            arr.szLabel = (char *)Xcalloc(MAXARRAYLABEL, sizeof(char));
+        rec.label[MAXARRAYLABEL - 1] = 0;
+        Bstrcpy(arr.szLabel, rec.label);
+        hash_add(&h_arrays, arr.szLabel, i, 1);
+
+        // A system array's values live in the program (gotpic, tilesizx...):
+        // they are read and dropped; Gv_RestoreOwnPointers points the array
+        // back at this program's own.
+        int32_t const allocSize = Gv_GetArrayAllocSize(i);
+        intptr_t *values = nullptr;
+        if (allocSize > 0)
+        {
+            values = (intptr_t *)Xaligned_alloc(ARRAY_ALIGNMENT, allocSize);
+            Bmemset(values, 0, allocSize);
+            int const bad = Gv_ArrayHoldsIntptr(i) ? Gv_ReadInt64s(values, (int)arr.size, fil)
+                                                   : kdfread(values, allocSize, 1, fil) < 1;
+            if (bad)
+            {
+                Xaligned_free(values);
+                return 1;
+            }
+        }
+        if (arr.flags & GAMEARRAY_SYSTEM)
+        {
+            if (values)
+                Xaligned_free(values);
+            arr.pValues = nullptr;
+        }
+        else
+            arr.pValues = values;
+    }
+    return 0;
+}
+
 int Gv_ReadSave(int fil, bool lateJoinSnapshot)
 {
     int i;
@@ -348,6 +509,12 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
     //  Bsprintf(g_szBuf,"CP:%s %d",__FILE__,__LINE__);
     //  AddLog(g_szBuf);
 
+    if (lateJoinSnapshot)
+    {
+        if (Gv_ReadPortable(fil)) goto corrupt;
+    }
+    else
+    {
     if (kdfread(&g_gameVarCount,sizeof(g_gameVarCount),1,fil) != 1) goto corrupt;
     if ((unsigned)g_gameVarCount > MAXGAMEVARS) goto corrupt;
     for (i=0;i<g_gameVarCount;i++)
@@ -384,6 +551,7 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
             if (kdfread(aGameArrays[i].pValues, arrayAllocSize, 1, fil) < 1) goto corrupt;
         }
     }
+    }
     //  Bsprintf(g_szBuf,"CP:%s %d",__FILE__,__LINE__);
     //  AddLog(g_szBuf);
 
@@ -415,7 +583,13 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
         }
     }
 
-    if (kdfread(&l,sizeof(l),1,fil) != 1) goto corrupt;
+    if (lateJoinSnapshot)
+    {
+        int32_t l32;
+        if (kdfread(&l32,sizeof(l32),1,fil) != 1) goto corrupt;
+        l = l32;
+    }
+    else if (kdfread(&l,sizeof(l),1,fil) != 1) goto corrupt;
     if ((unsigned long)l >= sizeof(g_szBuf)) goto corrupt;
     if (kdfread(g_szBuf,l,1,fil) != 1) goto corrupt;
     g_szBuf[l]=0;
@@ -460,7 +634,7 @@ corrupt:
     return(1);
 }
 
-void Gv_WriteSave(FILE *fil, bool skipMapStates)
+void Gv_WriteSave(FILE *fil, bool lateJoinSnapshot)
 {
     int i, j;
     intptr_t l;
@@ -469,6 +643,10 @@ void Gv_WriteSave(FILE *fil, bool skipMapStates)
     Bmemset(&savedstate,0,sizeof(savedstate));
 
     //   AddLog("Saving Game Vars to File");
+    if (lateJoinSnapshot)
+        Gv_WritePortable(fil);
+    else
+    {
     dfwrite(&g_gameVarCount,sizeof(g_gameVarCount),1,fil);
 
     for (i=0;i<g_gameVarCount;i++)
@@ -500,6 +678,11 @@ void Gv_WriteSave(FILE *fil, bool skipMapStates)
         if (arrayAllocSize > 0)
             dfwrite(aGameArrays[i].pValues, arrayAllocSize, 1, fil);
     }
+    }
+
+    // The saved states of levels left hold the host's pointers; a late join
+    // needs only the level being played.
+    bool const skipMapStates = lateJoinSnapshot;
 
     if (!skipMapStates)
         for (i=0;i<(MAXVOLUMES*MAXLEVELS);i++)
@@ -529,7 +712,13 @@ void Gv_WriteSave(FILE *fil, bool skipMapStates)
 
     Bsprintf(g_szBuf,"EOF: EDuke32");
     l=strlen(g_szBuf);
-    dfwrite(&l,sizeof(l),1,fil);
+    if (lateJoinSnapshot)
+    {
+        int32_t const l32 = (int32_t)l;
+        dfwrite(&l32,sizeof(l32),1,fil);
+    }
+    else
+        dfwrite(&l,sizeof(l),1,fil);
     dfwrite(g_szBuf,l,1,fil);
 }
 

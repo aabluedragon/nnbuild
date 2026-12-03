@@ -162,6 +162,14 @@ int Saveable_RestoreCodeSym(savedcodesym *sym, void **ptr)
     return 0;
 }
 
+unsigned int Saveable_DataElemSize(saveddatasym const *sym)
+{
+    if (sym->module == 0 || sym->module > nummodules || sym->index >= saveablemodules[sym->module-1]->numdata)
+        return 1;
+    unsigned int const elemSize = saveablemodules[sym->module-1]->data[sym->index].elemSize;
+    return elemSize ? elemSize : 1;
+}
+
 int Saveable_RestoreDataSym(saveddatasym *sym, void **ptr)
 {
     if (sym->module == 0)

@@ -163,19 +163,27 @@ const games = {
   // Shadow Warrior's levels played in Duke Nukem 3D: Duke's program, player and
   // weapons, with SW.GRP beside DUKE3D.GRP as the source of the levels
   // (--game.levels sw). Shareware data of both will do.
-  swduke: {
-    name: 'Shadow Warrior levels in Duke Nukem 3D',
-    program: 'nnbuild',
-    data: 'DUKE3D.GRP',
-    files: ['SW.GRP'],
-    home: '/nnbuild-swduke',
-    start: grp => ['-usecwd', '--game', 'duke', '--skip-menu', '--gamegrp', grp,
-                   '--game.levels', 'sw', '--grp', grp.slice(0, grp.lastIndexOf('/')) + '/SW.GRP', '-map', '$BULLET.MAP'],
-    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
-    failed: reason => ['-joinerror', reason],
-    command: text => ['--cmd', text],
+  // Lo Wang, with Shadow Warrior's weapons, in Duke Nukem 3D's levels and
+  // among its enemies (--game sw --game.levels duke). Needs Duke's level code
+  // and Shadow Warrior's game in one program: nnbuildsw, the web build's
+  // combined program (platform/build-web.sh, game "swinduke").
+  swinduke: {
+    name: 'Shadow Warrior in Duke Nukem 3D',
+    program: 'nnbuildsw',
+    data: 'SW.GRP',
+    files: ['DUKE3D.GRP'],
+    home: '/nnbuild-swinduke',
+    // SW.GRP is linked into the game's folder (linkData), where Shadow Warrior
+    // looks for its main data before it reads its options. Named with
+    // --gamegrp it was only added as one more file, after the game had decided
+    // it was the full version, and a shareware host refused to let it join.
+    linkData: true,
+    start: grp => ['-usecwd', '--game', 'sw', '-nosetup',
+                   '--game.levels', 'duke', '--grp', grp.slice(0, grp.lastIndexOf('/')) + '/DUKE3D.GRP'],
+    join: (address, kind) => ['-nologo', '-net', '/w' + kind, '/n0', address],
+    command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
-      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> or left <kbd>Ctrl</kbd> crouches, <kbd>Z</kbd> drops caltrops,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
   },
   sw: {
@@ -455,6 +463,11 @@ function maybeStart() {
 
   started = true;
   $('forget').hidden = grp !== KEPT_GRP;
+  if (game.linkData) {   // the main data under its own name in the game's folder
+    const link = HOME + '/' + game.data;
+    try { FS.unlink(link); } catch (e) { }
+    FS.symlink(grp, link);
+  }
   FS.chdir(HOME);
   overlay.hidden = true;
   $('canvas').focus();

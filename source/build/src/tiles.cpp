@@ -1935,7 +1935,11 @@ static int artCrossplayLoadForeignTileFromSlot(int32_t slot, int16_t sourceTile)
         char const *artData = NULL;
         int32_t artSize = 0;
         if (!artCrossplayReadArtFileCached(slot, artIndex, &artData, &artSize))
+        {
+            if (pass > 0 && artIndex > preferred)
+                break;   // no ART files past the first one missing
             continue;
+        }
 
         int const status = artCrossplayInstallTileFromArtBuffer(artData, artSize, sourceTile, paletteRemap);
         if (status > 0)
@@ -2820,7 +2824,15 @@ static int artCrossplayCopyForeignTileFromPath(char const *grpPath, int16_t sour
         char const *artData = NULL;
         int32_t artSize = 0;
         if (!artCrossplayReadArtFileCached(ART_CROSSPLAY_ART_CACHE_SCRATCH, artIndex, &artData, &artSize))
+        {
+            // ART files are numbered from 0 without gaps: past the first one
+            // missing there are none. Looking for all 200 possible names, in
+            // every kind of container, took seconds for a tile the game data
+            // does not have -- in the middle of a tick.
+            if (pass > 0 && artIndex > preferred)
+                break;
             continue;
+        }
 
         if (artCrossplayCopyTileFromArtBuffer(artData, artSize, sourceTile, destTile, paletteRemap))
             return 1;
@@ -2865,11 +2877,14 @@ int16_t artCrossplayLoadForeignGameTilePal(int32_t game, int16_t sourceTile, int
             else if (dataGame >= 0)
                 continue;
 
-            artCrossplayClearArtCache();
+            // The ART files read stay in memory until the level ends
+            // (artCrossplayResetLevel): a tile loaded while the match runs
+            // must not cost reading them out of the game data again. Each
+            // load used to empty this cache first, and a few new actors at
+            // once held a tick up for seconds -- long enough for a host to
+            // drop a player who had just joined.
             if (!artCrossplayCopyForeignTileFromPath(g_crossplayForeignData[i], sourceTile, destTile, sourcePal))
                 continue;
-
-            artCrossplayClearArtCache();
 
             g_crossplayGeneratedTiles[g_crossplayGeneratedTileCount++] = destTile;
             g_crossplayForeignTileRemap[g_crossplayForeignTileRemapCount++] = { game, sourceTile, destTile,
@@ -2878,8 +2893,23 @@ int16_t artCrossplayLoadForeignGameTilePal(int32_t game, int16_t sourceTile, int
         }
     }
 
-    artCrossplayClearArtCache();
     return -1;
+}
+
+// The tiles loaded so far on this level, in the order they were loaded, for a
+// late join: the host sends the list and the joiner loads the same art and
+// translates the host's tile numbers into its own (each computer numbers them
+// in its own order, since drawing loads them too). Returns the count; with an
+// index in range fills in that entry.
+int32_t artCrossplayForeignTileLoaded(int32_t index, int32_t *game, int16_t *sourceTile, int16_t *sourcePal,
+                                      int16_t *destTile)
+{
+    if ((unsigned)index < (unsigned)g_crossplayForeignTileRemapCount)
+    {
+        auto const &r = g_crossplayForeignTileRemap[index];
+        *game = r.game, *sourceTile = r.sourceTile, *sourcePal = r.sourcePal, *destTile = r.destTile;
+    }
+    return g_crossplayForeignTileRemapCount;
 }
 
 int16_t artCrossplayLoadForeignGameTile(int32_t game, int16_t sourceTile)
@@ -3397,6 +3427,21 @@ int32_t artCrossplayPrepareForeignMapArt(char const *mapName)
 
     Xfree(usedTiles);
     artCrossplayClearArtCache();
+
+    // Read the container's ART files now, while the level loads: the tiles
+    // the level's actors need later (artCrossplayLoadForeignGameTilePal) are
+    // then copied out of memory. Opening the game data in the middle of a tick
+    // could take seconds -- on a slow or network drive, or for a tile the data
+    // does not have -- and a host that stands still that long drops players.
+    if (grpPath)
+    {
+        artCrossplaySetScratchContainer(grpPath);
+        char const *artData = NULL;
+        int32_t artSize = 0;
+        for (int32_t i = 0; i < ART_CROSSPLAY_MAX_BASE_ART_FILES; ++i)
+            if (!artCrossplayReadArtFileCached(ART_CROSSPLAY_ART_CACHE_SCRATCH, i, &artData, &artSize))
+                break;
+    }
 
     if (copied > 0)
     {

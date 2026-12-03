@@ -104,6 +104,7 @@ extern int g_totalLines,g_lineNumber;
 extern int g_errorCnt,g_warningCnt;
 
 extern uint8_t* bitptr;
+extern int32_t *g_scriptByteOffsetSlots, g_numScriptByteOffsetSlots;
 
 typedef struct {
     int spriteNum;

@@ -1147,7 +1147,22 @@ MERGE_NM := $(CROSS)nm$(CROSS_SUFFIX)
 MERGE_LD := $(CROSS)ld$(CROSS_SUFFIX)
 MERGE_OBJCOPY := $(CROSS)objcopy$(CROSS_SUFFIX)
 
-ifeq ($(PLATFORM),DARWIN)
+ifeq ($(PLATFORM),EMSCRIPTEN)
+# The web build: Emscripten's llvm-objcopy cannot localize symbols in
+# WebAssembly objects, so platform/wasm-localize.py does it (and drops the
+# COMDAT groups, as --force-group-allocation does for ELF). Only the combined
+# program asks for this (WITH_SW=1 and so on on the command line: see
+# platform/build-web.sh, game "swduke"); the per-game web programs need none.
+define MERGE_RULE
+$$(obj)/$(1)_merged.o: $$($(1)merge_objs) $(2) platform/wasm-localize.py
+	@echo "Merging $(1) objects (localizing game-internal collisions with prior games)..."
+	@emnm -g --defined-only $(2) 2>/dev/null | awk 'NF == 3 {print $$$$3}' | sort -u > $$(obj)/$(1)_prior_strong.txt
+	@emnm -g --defined-only $$($(1)merge_objs) 2>/dev/null | awk 'NF == 3 {print $$$$3}' | sort -u > $$(obj)/$(1)_strong.txt
+	@comm -12 $$(obj)/$(1)_prior_strong.txt $$(obj)/$(1)_strong.txt > $$(obj)/$(1)_hide.txt
+	"$$$$(em-config LLVM_ROOT)/wasm-ld" -r $$($(1)merge_objs) -o $$(obj)/$(1)_premerge.o
+	python3 platform/wasm-localize.py $$(obj)/$(1)_hide.txt $$(obj)/$(1)_premerge.o $$@
+endef
+else ifeq ($(PLATFORM),DARWIN)
 # macOS: objcopy is unavailable, so this uses ld -r + -unexported_symbols_list.
 MERGE_ARCH := $(shell $(CC) -dumpmachine | sed -e 's/-.*//' -e 's/aarch64/arm64/')
 ifneq (,$(filter -arch,$(ARCH)))

@@ -19455,6 +19455,9 @@ InitGame(int32_t argc, char const * const * argv)
         NNB_Put32(&w, 0xffffffff);  // a format no build has
         mmulti_setlegacyreject(olderPlayer, w.len);
     }
+    // A late join's snapshot (save.cpp) reads the same in 32-bit and 64-bit
+    // programs.
+    mmulti_portablesnapshot = 1;
     if (Net_ResolveAutoJoin())  // -joinlobby: masterserver picked a server to join
     {
         char const *netargv[2] = { s_autoJoinServer, NULL };
@@ -21732,18 +21735,29 @@ StatScreen(PLAYERp mpp)
     x = STAT_START_X;
     y = STAT_START_Y;
 
-    sprintf(ds,"  NAME         1     2     3     4     5     6     7    8     KILLS");
-    DisplayMiniBarSmString(mpp, x, y, 0, ds);
-    rows = OrigCommPlayers;
-    cols = OrigCommPlayers;
+    // The players only: a host without a window, which does not play, and
+    // places nobody took are not listed, and the players fill the table from
+    // its first row and column (SW_ScoreRows, as the scoreboard in the match).
+    extern int SW_ScoreRows(int *rows);
+    int shown[MAX_SW_PLAYERS_REG];
+    int const nshown = SW_ScoreRows(shown);
+    rows = cols = nshown;
     mpp = Player + myconnectindex;
+
+    DisplayMiniBarSmString(mpp, x, y, 0, "  NAME");
+    for (j = 0; j < cols; j++)
+    {
+        sprintf(ds, "%d", j + 1);
+        DisplayMiniBarSmString(mpp, STAT_TABLE_X + j * STAT_TABLE_XOFF, y, 0, ds);
+    }
+    DisplayMiniBarSmString(mpp, STAT_TABLE_X + SM_SIZ(50), y, 0, "KILLS");
 
     y += STAT_HEADER_Y;
 
     for (i = 0; i < rows; i++)
     {
         x = STAT_START_X;
-        pp = Player + i;
+        pp = Player + shown[i];
 
         sprintf(ds,"%d", i+1);
         DisplayMiniBarSmString(mpp, x, y, 0, ds);
@@ -21754,32 +21768,28 @@ StatScreen(PLAYERp mpp)
         x = STAT_TABLE_X;
         for (j = 0; j < cols; j++)
         {
+            int const victim = shown[j];
             pal = 0;
-            death_total[j] += pp->KilledPlayer[j];
+            death_total[j] += pp->KilledPlayer[victim];
 
             if (i == j)
             {
                 // don't add kill for self or team player
                 pal = PALETTE_PLAYER0 + 4;
-                kills[i] -= pp->KilledPlayer[j];  // subtract self kills
+                kills[i] -= pp->KilledPlayer[victim];  // subtract self kills
             }
-            else if (gNet.TeamPlay)
+            else if (gNet.TeamPlay && pp->TeamColor == Player[victim].TeamColor)
             {
-                if (pp->TeamColor == Player[j].TeamColor)
-                {
-                    // don't add kill for self or team player
-                    pal = PALETTE_PLAYER0 + 4;
-                    kills[i] -= pp->KilledPlayer[j];  // subtract self kills
-                }
-                else
-                    kills[i] += pp->KilledPlayer[j];  // kills added here
+                // don't add kill for self or team player
+                pal = PALETTE_PLAYER0 + 4;
+                kills[i] -= pp->KilledPlayer[victim];
             }
             else
             {
-                kills[i] += pp->KilledPlayer[j];  // kills added here
+                kills[i] += pp->KilledPlayer[victim];  // kills added here
             }
 
-            sprintf(ds,"%d", pp->KilledPlayer[j]);
+            sprintf(ds,"%d", pp->KilledPlayer[victim]);
             DisplayMiniBarSmString(mpp, x, y, pal, ds);
             x += STAT_TABLE_XOFF;
         }
@@ -21804,18 +21814,13 @@ StatScreen(PLAYERp mpp)
         x += STAT_TABLE_XOFF;
     }
 
-    x = STAT_START_X;
-    y += STAT_OFF_Y;
-
     // Kills
     x = STAT_TABLE_X + SM_SIZ(50);
     y = STAT_START_Y + STAT_HEADER_Y;
 
     for (i = 0; i < rows; i++)
     {
-        pp = Player + i;
-
-        sprintf(ds,"%d", kills[i]); //pp->Kills);
+        sprintf(ds,"%d", kills[i]);
         DisplayMiniBarSmString(mpp, x, y, 0, ds);
 
         y += STAT_OFF_Y;
@@ -25304,9 +25309,9 @@ void Saveable_Init_Dynamic()
 {
     static saveable_data saveable_build_data[] =
     {
-        {sector, MAXSECTORS*sizeof(sectortype)},
-        {sprite, MAXSPRITES*sizeof(spritetype)},
-        {wall, MAXWALLS*sizeof(walltype)},
+        {sector, MAXSECTORS*sizeof(sectortype), sizeof(sectortype)},
+        {sprite, MAXSPRITES*sizeof(spritetype), sizeof(spritetype)},
+        {wall, MAXWALLS*sizeof(walltype), sizeof(walltype)},
     };
 
     saveable_build.data = saveable_build_data;
@@ -25314,3 +25319,306 @@ void Saveable_Init_Dynamic()
 }
 
 // vim:ts=4:sw=4:expandtab:
+
+
+//-------------------------------------------------------------------------
+// The crossplay state of a running Duke level, for a player who joins the
+// match: the tables this runtime keeps for Duke's sector effects, doors,
+// trains, charges and its bookkeeping of Duke's actors (above), and Duke's
+// own side (NNB_DukeAI_WriteState, crossplay_dukeai.cpp). The host writes it
+// at the end of its late-join snapshot (save.cpp) and the joiner reads it back
+// over the level it has just loaded; without it the joiner's level went on
+// from its beginning and the match went out of sync at once.
+//
+// Left out: the self-tests, the level list, skins, sound names and caches,
+// which the same game data gives every machine. None of what is sent holds a
+// pointer or a field of the program's pointer size, so 32-bit and 64-bit
+// programs read each other's.
+//-------------------------------------------------------------------------
+
+struct sw_crossplay_state_block_t
+{
+    void *data;
+    size_t size;
+};
+
+static sw_crossplay_state_block_t const s_swCrossplayState[] =
+{
+    { &g_swCrossplayDukeHiddenCharges, sizeof(g_swCrossplayDukeHiddenCharges) },
+    { &g_swCrossplayDukeSpriteBehaviors, sizeof(g_swCrossplayDukeSpriteBehaviors) },
+    { &g_swCrossplayDukeSpriteBehaviorCount, sizeof(g_swCrossplayDukeSpriteBehaviorCount) },
+    { &g_swCrossplayDukeActorAttackEvents, sizeof(g_swCrossplayDukeActorAttackEvents) },
+    { &g_swCrossplayDukeActorDeathEvents, sizeof(g_swCrossplayDukeActorDeathEvents) },
+    { &g_swCrossplayDukeTeleportEvents, sizeof(g_swCrossplayDukeTeleportEvents) },
+    { &g_swCrossplayDukeTeleportTic, sizeof(g_swCrossplayDukeTeleportTic) },
+    { &g_swCrossplayDukeLastTeleportTic, sizeof(g_swCrossplayDukeLastTeleportTic) },
+    { &g_swCrossplayDukeMinTeleportGap, sizeof(g_swCrossplayDukeMinTeleportGap) },
+    { &g_swCrossplayDukeTripmineDetonations, sizeof(g_swCrossplayDukeTripmineDetonations) },
+    { &g_swCrossplayDukeCardsRemovedAtLoad, sizeof(g_swCrossplayDukeCardsRemovedAtLoad) },
+    { &g_swCrossplayDukeRotators, sizeof(g_swCrossplayDukeRotators) },
+    { &g_swCrossplayDukeRotatorOrigins, sizeof(g_swCrossplayDukeRotatorOrigins) },
+    { &g_swCrossplayDukeTrains, sizeof(g_swCrossplayDukeTrains) },
+    { &g_swCrossplayDukeTrainCarryTics, sizeof(g_swCrossplayDukeTrainCarryTics) },
+    { &g_swCrossplayDukeTrainRideOffset, sizeof(g_swCrossplayDukeTrainRideOffset) },
+    { &g_swCrossplayDukeTrainRideTics, sizeof(g_swCrossplayDukeTrainRideTics) },
+    { &g_swCrossplayDukeTrainRideWobble, sizeof(g_swCrossplayDukeTrainRideWobble) },
+    { &g_swCrossplayDukeTrainCrushKills, sizeof(g_swCrossplayDukeTrainCrushKills) },
+    { &g_swCrossplayDukeTrainOrigins, sizeof(g_swCrossplayDukeTrainOrigins) },
+    { &g_swCrossplayDukeLocators, sizeof(g_swCrossplayDukeLocators) },
+    { &g_swCrossplayDukeConveyors, sizeof(g_swCrossplayDukeConveyors) },
+    { &g_swCrossplayDukeTeleporters, sizeof(g_swCrossplayDukeTeleporters) },
+    { &g_swCrossplayDukeActivators, sizeof(g_swCrossplayDukeActivators) },
+    { &g_swCrossplayDukeTouchplates, sizeof(g_swCrossplayDukeTouchplates) },
+    { &g_swCrossplayDukeMasterSwitches, sizeof(g_swCrossplayDukeMasterSwitches) },
+    { &g_swCrossplayDukeZMovers, sizeof(g_swCrossplayDukeZMovers) },
+    { &g_swCrossplayDukeSectorZAnims, sizeof(g_swCrossplayDukeSectorZAnims) },
+    { &g_swCrossplayDukeWarpElevators, sizeof(g_swCrossplayDukeWarpElevators) },
+    { &g_swCrossplayDukeSwingDoors, sizeof(g_swCrossplayDukeSwingDoors) },
+    { &g_swCrossplayDukeSwingDoorOrigins, sizeof(g_swCrossplayDukeSwingDoorOrigins) },
+    { &g_swCrossplayDukeSlidingDoors, sizeof(g_swCrossplayDukeSlidingDoors) },
+    { &g_swCrossplayDukeSlidingDoorOrigins, sizeof(g_swCrossplayDukeSlidingDoorOrigins) },
+    { &g_swCrossplayDukeStretchBridges, sizeof(g_swCrossplayDukeStretchBridges) },
+    { &g_swCrossplayDukeAutoCloses, sizeof(g_swCrossplayDukeAutoCloses) },
+    { &g_swCrossplayDukeExplosives, sizeof(g_swCrossplayDukeExplosives) },
+    { &g_swCrossplayDukeViewscreens, sizeof(g_swCrossplayDukeViewscreens) },
+    { &g_swCrossplayDukeViewscreenCount, sizeof(g_swCrossplayDukeViewscreenCount) },
+    { &g_swCrossplayDukeMirrorsBroken, sizeof(g_swCrossplayDukeMirrorsBroken) },
+    { &g_swCrossplayDukePissTimer, sizeof(g_swCrossplayDukePissTimer) },
+    { &g_swCrossplayDukePissSprite, sizeof(g_swCrossplayDukePissSprite) },
+    { &g_swCrossplayDukePissEvents, sizeof(g_swCrossplayDukePissEvents) },
+    { &g_swCrossplayDukeCameras, sizeof(g_swCrossplayDukeCameras) },
+    { &g_swCrossplayDukeCameraCount, sizeof(g_swCrossplayDukeCameraCount) },
+    { &g_swCrossplayDukeCameraView, sizeof(g_swCrossplayDukeCameraView) },
+    { &g_swCrossplayDukeCameraScreen, sizeof(g_swCrossplayDukeCameraScreen) },
+    { &g_swCrossplayDukeCurViewscreen, sizeof(g_swCrossplayDukeCurViewscreen) },
+    { &g_swCrossplayDukeCameraInUse, sizeof(g_swCrossplayDukeCameraInUse) },
+    { &g_swCrossplayDukeCameraPanTic, sizeof(g_swCrossplayDukeCameraPanTic) },
+    { &g_swCrossplayDukeCameraHoldPos, sizeof(g_swCrossplayDukeCameraHoldPos) },
+    { &g_swCrossplayDukeCameraHoldAng, sizeof(g_swCrossplayDukeCameraHoldAng) },
+    { &g_swCrossplayDukeCameraHoldSect, sizeof(g_swCrossplayDukeCameraHoldSect) },
+    { &g_swCrossplayDukeExplosiveSources, sizeof(g_swCrossplayDukeExplosiveSources) },
+    { &g_swCrossplayDukeLights, sizeof(g_swCrossplayDukeLights) },
+    { &g_swCrossplayDukeLightnings, sizeof(g_swCrossplayDukeLightnings) },
+    { &g_swCrossplayDukeWaterWarps, sizeof(g_swCrossplayDukeWaterWarps) },
+    { &g_swCrossplayDukeRespawns, sizeof(g_swCrossplayDukeRespawns) },
+    { &g_swCrossplayDukeDropFloors, sizeof(g_swCrossplayDukeDropFloors) },
+    { &g_swCrossplayDukeTeethDoors, sizeof(g_swCrossplayDukeTeethDoors) },
+    { &g_swCrossplayDukeQuakes, sizeof(g_swCrossplayDukeQuakes) },
+    { &g_swCrossplayDukeQuakeDebris, sizeof(g_swCrossplayDukeQuakeDebris) },
+    { &g_swCrossplayDukeQuakeOrigins, sizeof(g_swCrossplayDukeQuakeOrigins) },
+    { &g_swCrossplayDukeWallAnims, sizeof(g_swCrossplayDukeWallAnims) },
+    { &g_swCrossplayDukePistons, sizeof(g_swCrossplayDukePistons) },
+    { &g_swCrossplayDukeIncrementalMovers, sizeof(g_swCrossplayDukeIncrementalMovers) },
+    { &g_swCrossplayDukeWaves, sizeof(g_swCrossplayDukeWaves) },
+    { &g_swCrossplayDukeProjectileShooters, sizeof(g_swCrossplayDukeProjectileShooters) },
+    { &g_swCrossplayDukeMapSounds, sizeof(g_swCrossplayDukeMapSounds) },
+    { &g_swCrossplayDukeTransients, sizeof(g_swCrossplayDukeTransients) },
+    { &g_swCrossplayDukeTripmines, sizeof(g_swCrossplayDukeTripmines) },
+    { &g_swCrossplayDukeTrainPlayerCarrySector, sizeof(g_swCrossplayDukeTrainPlayerCarrySector) },
+    { &g_swCrossplayDukeTrainPlayerLastCarrySector, sizeof(g_swCrossplayDukeTrainPlayerLastCarrySector) },
+    { &g_swCrossplayDukeTrainPlayerCarryGrace, sizeof(g_swCrossplayDukeTrainPlayerCarryGrace) },
+    { &g_swCrossplayDukeTeleporterBlockSector, sizeof(g_swCrossplayDukeTeleporterBlockSector) },
+    { &g_swCrossplayDukeTeleporterBlockSprite, sizeof(g_swCrossplayDukeTeleporterBlockSprite) },
+    { &g_swCrossplayDukeRotatorCount, sizeof(g_swCrossplayDukeRotatorCount) },
+    { &g_swCrossplayDukeRotatorOriginCount, sizeof(g_swCrossplayDukeRotatorOriginCount) },
+    { &g_swCrossplayDukeTrainCount, sizeof(g_swCrossplayDukeTrainCount) },
+    { &g_swCrossplayDukeTrainOriginCount, sizeof(g_swCrossplayDukeTrainOriginCount) },
+    { &g_swCrossplayDukeLocatorCount, sizeof(g_swCrossplayDukeLocatorCount) },
+    { &g_swCrossplayDukeConveyorCount, sizeof(g_swCrossplayDukeConveyorCount) },
+    { &g_swCrossplayDukeTeleporterCount, sizeof(g_swCrossplayDukeTeleporterCount) },
+    { &g_swCrossplayDukeActivatorCount, sizeof(g_swCrossplayDukeActivatorCount) },
+    { &g_swCrossplayDukeTouchplateCount, sizeof(g_swCrossplayDukeTouchplateCount) },
+    { &g_swCrossplayDukeMasterSwitchCount, sizeof(g_swCrossplayDukeMasterSwitchCount) },
+    { &g_swCrossplayDukeZMoverCount, sizeof(g_swCrossplayDukeZMoverCount) },
+    { &g_swCrossplayDukeSectorZAnimCount, sizeof(g_swCrossplayDukeSectorZAnimCount) },
+    { &g_swCrossplayDukeWarpElevatorCount, sizeof(g_swCrossplayDukeWarpElevatorCount) },
+    { &g_swCrossplayDukeSwingDoorCount, sizeof(g_swCrossplayDukeSwingDoorCount) },
+    { &g_swCrossplayDukeSwingDoorOriginCount, sizeof(g_swCrossplayDukeSwingDoorOriginCount) },
+    { &g_swCrossplayDukeSlidingDoorCount, sizeof(g_swCrossplayDukeSlidingDoorCount) },
+    { &g_swCrossplayDukeSlidingDoorOriginCount, sizeof(g_swCrossplayDukeSlidingDoorOriginCount) },
+    { &g_swCrossplayDukeStretchBridgeCount, sizeof(g_swCrossplayDukeStretchBridgeCount) },
+    { &g_swCrossplayDukeAutoCloseCount, sizeof(g_swCrossplayDukeAutoCloseCount) },
+    { &g_swCrossplayDukeExplosiveCount, sizeof(g_swCrossplayDukeExplosiveCount) },
+    { &g_swCrossplayDukeExplosiveSourceCount, sizeof(g_swCrossplayDukeExplosiveSourceCount) },
+    { &g_swCrossplayDukeLightCount, sizeof(g_swCrossplayDukeLightCount) },
+    { &g_swCrossplayDukeLightningCount, sizeof(g_swCrossplayDukeLightningCount) },
+    { &g_swCrossplayDukeWaterWarpCount, sizeof(g_swCrossplayDukeWaterWarpCount) },
+    { &g_swCrossplayDukeWaterWarpEvents, sizeof(g_swCrossplayDukeWaterWarpEvents) },
+    { &g_swCrossplayDukeRespawnCount, sizeof(g_swCrossplayDukeRespawnCount) },
+    { &g_swCrossplayDukeDropFloorCount, sizeof(g_swCrossplayDukeDropFloorCount) },
+    { &g_swCrossplayDukeTeethDoorCount, sizeof(g_swCrossplayDukeTeethDoorCount) },
+    { &g_swCrossplayDukeQuakeCount, sizeof(g_swCrossplayDukeQuakeCount) },
+    { &g_swCrossplayDukeQuakeDebrisCount, sizeof(g_swCrossplayDukeQuakeDebrisCount) },
+    { &g_swCrossplayDukeQuakeOriginCount, sizeof(g_swCrossplayDukeQuakeOriginCount) },
+    { &g_swCrossplayDukeWallAnimCount, sizeof(g_swCrossplayDukeWallAnimCount) },
+    { &g_swCrossplayDukePistonCount, sizeof(g_swCrossplayDukePistonCount) },
+    { &g_swCrossplayDukeIncrementalMoverCount, sizeof(g_swCrossplayDukeIncrementalMoverCount) },
+    { &g_swCrossplayDukeWaveCount, sizeof(g_swCrossplayDukeWaveCount) },
+    { &g_swCrossplayDukeProjectileShooterCount, sizeof(g_swCrossplayDukeProjectileShooterCount) },
+    { &g_swCrossplayDukeMapSoundCount, sizeof(g_swCrossplayDukeMapSoundCount) },
+    { &g_swCrossplayDukeTransientCount, sizeof(g_swCrossplayDukeTransientCount) },
+    { &g_swCrossplayDukeTripmineCount, sizeof(g_swCrossplayDukeTripmineCount) },
+    { &g_swCrossplayDukeTeleporterHold, sizeof(g_swCrossplayDukeTeleporterHold) },
+    { &g_swCrossplayDukeWaterWarpHold, sizeof(g_swCrossplayDukeWaterWarpHold) },
+    { &g_swCrossplayDukeSectorSpeed, sizeof(g_swCrossplayDukeSectorSpeed) },
+    { &g_swCrossplayDukeExplosiveActivations, sizeof(g_swCrossplayDukeExplosiveActivations) },
+    { &g_swCrossplayDukeMapTriggerEvents, sizeof(g_swCrossplayDukeMapTriggerEvents) },
+    { &g_swCrossplayDukeChargeState, sizeof(g_swCrossplayDukeChargeState) },
+    { &g_swCrossplayDukeChargeFuse, sizeof(g_swCrossplayDukeChargeFuse) },
+    { &g_swCrossplayDukeChargeStageTic, sizeof(g_swCrossplayDukeChargeStageTic) },
+    { &g_swCrossplayDukeChargeStage, sizeof(g_swCrossplayDukeChargeStage) },
+    { &g_swCrossplayDukeMapTriggerQueue, sizeof(g_swCrossplayDukeMapTriggerQueue) },
+    { &g_swCrossplayDukeMapTriggerQueueCount, sizeof(g_swCrossplayDukeMapTriggerQueueCount) },
+    { &g_swCrossplayDukeCardUses, sizeof(g_swCrossplayDukeCardUses) },
+    { &g_swCrossplayDukeCardDenials, sizeof(g_swCrossplayDukeCardDenials) },
+    { &g_swCrossplayDukeNukeTic, sizeof(g_swCrossplayDukeNukeTic) },
+    { &g_swCrossplayDukeNukeSprite, sizeof(g_swCrossplayDukeNukeSprite) },
+    { &g_swCrossplayDukeNukeSecret, sizeof(g_swCrossplayDukeNukeSecret) },
+    { &g_swCrossplayDukeNukePresses, sizeof(g_swCrossplayDukeNukePresses) },
+    { &g_swCrossplayMirrorEjections, sizeof(g_swCrossplayMirrorEjections) },
+    { &g_swCrossplayDukeAIPlayerSprite, sizeof(g_swCrossplayDukeAIPlayerSprite) },
+    { &g_swCrossplayDukeAIPlayerPicnum, sizeof(g_swCrossplayDukeAIPlayerPicnum) },
+    { &g_swCrossplayDukeAIPlayerStat, sizeof(g_swCrossplayDukeAIPlayerStat) },
+    { &g_swCrossplayDukeAIPlayerYvel, sizeof(g_swCrossplayDukeAIPlayerYvel) },
+    { &g_swCrossplayDukeAIPlayerExtra, sizeof(g_swCrossplayDukeAIPlayerExtra) },
+    { &g_swCrossplayDukeAIPlayerTileSize, sizeof(g_swCrossplayDukeAIPlayerTileSize) },
+    { &g_swCrossplayDukeAIOwned, sizeof(g_swCrossplayDukeAIOwned) },
+    { &g_swCrossplayDukeAIDukePicnum, sizeof(g_swCrossplayDukeAIDukePicnum) },
+    { &g_swCrossplayDukeAIDukeStat, sizeof(g_swCrossplayDukeAIDukeStat) },
+    { &g_swCrossplayDukeAIDukePal, sizeof(g_swCrossplayDukeAIDukePal) },
+    { &g_swCrossplayDukeAIFrameFallbacks, sizeof(g_swCrossplayDukeAIFrameFallbacks) },
+    { &g_swCrossplayDukeAIFrameResolveFailures, sizeof(g_swCrossplayDukeAIFrameResolveFailures) },
+    { &g_swCrossplayDukeAISwSprites, sizeof(g_swCrossplayDukeAISwSprites) },
+    { &g_swCrossplayDukeAISwStats, sizeof(g_swCrossplayDukeAISwStats) },
+    { &g_swCrossplayDukeAISwCount, sizeof(g_swCrossplayDukeAISwCount) },
+    { &g_swCrossplayDukeAIActive, sizeof(g_swCrossplayDukeAIActive) },
+    { &g_swCrossplayDukeAIAdopted, sizeof(g_swCrossplayDukeAIAdopted) },
+    { &g_swCrossplayDukeAIPlayerDamageEvents, sizeof(g_swCrossplayDukeAIPlayerDamageEvents) },
+    { &g_swCrossplayDukeAIPlayerHealEvents, sizeof(g_swCrossplayDukeAIPlayerHealEvents) },
+    { &g_swCrossplayDukeAITicAccumulator, sizeof(g_swCrossplayDukeAITicAccumulator) },
+    { &g_swCrossplayDukeAISoundEvents, sizeof(g_swCrossplayDukeAISoundEvents) },
+    { &g_swCrossplayDukeAISoundPlays, sizeof(g_swCrossplayDukeAISoundPlays) },
+    { &g_swCrossplayDukeSoundHolds, sizeof(g_swCrossplayDukeSoundHolds) },
+    { &g_swCrossplayDukeSoundHoldCount, sizeof(g_swCrossplayDukeSoundHoldCount) },
+    { &g_swCrossplayDukeSoundTic, sizeof(g_swCrossplayDukeSoundTic) },
+    { &g_swCrossplayMirrorMaskWalls, sizeof(g_swCrossplayMirrorMaskWalls) },
+    { &g_swCrossplayMirrorMaskPicnum, sizeof(g_swCrossplayMirrorMaskPicnum) },
+    { &g_swCrossplayMirrorMaskCount, sizeof(g_swCrossplayMirrorMaskCount) },
+    { &g_swCrossplayDukeAIOldPos, sizeof(g_swCrossplayDukeAIOldPos) },
+    { &g_swCrossplayDukeAIHasOldPos, sizeof(g_swCrossplayDukeAIHasOldPos) },
+    { &g_swCrossplayDukeBlasts, sizeof(g_swCrossplayDukeBlasts) },
+    { &g_swCrossplayDukeBlastCount, sizeof(g_swCrossplayDukeBlastCount) },
+    { &g_swCrossplayDukeDropsConverted, sizeof(g_swCrossplayDukeDropsConverted) },
+    { &g_swCrossplayZGuardSprite, sizeof(g_swCrossplayZGuardSprite) },
+};
+
+extern "C" void NNB_DukeAI_WriteState(void (*write)(void const *, size_t, void *), void *ctx);
+extern "C" int NNB_DukeAI_ReadState(int (*read)(void *, size_t, void *), void *ctx);
+
+static uint32_t SW_CrossplayStateSize(void)
+{
+    size_t total = 0;
+    for (auto const &b : s_swCrossplayState)
+        total += b.size;
+    return (uint32_t)total;
+}
+
+int32_t SW_CrossplayDukeLevelsActive(void)
+{
+    return g_swCrossplayDukeLevelTotal > 0;
+}
+
+void SW_CrossplayStateWrite(void (*write)(void const *, size_t, void *), void *ctx)
+{
+    uint32_t const header[2] = { (uint32_t)ARRAY_SIZE(s_swCrossplayState), SW_CrossplayStateSize() };
+    write(header, sizeof(header), ctx);
+    for (auto const &b : s_swCrossplayState)
+        write(b.data, b.size, ctx);
+
+    // The Duke art loaded while the level ran, and the host's numbers for it.
+    int32_t game = 0;
+    int16_t entry[4];
+    int32_t const tiles = artCrossplayForeignTileLoaded(-1, &game, &entry[0], &entry[1], &entry[2]);
+    write(&tiles, sizeof(tiles), ctx);
+    for (int32_t i = 0; i < tiles; i++)
+    {
+        artCrossplayForeignTileLoaded(i, &game, &entry[0], &entry[1], &entry[2]);
+        entry[3] = (int16_t)game;
+        write(entry, sizeof(entry), ctx);
+    }
+
+    NNB_DukeAI_WriteState(write, ctx);
+}
+
+// The host's sprites, walls and sectors name the Duke art it loaded while the
+// level ran by its own tile numbers. This computer loads the same art, in the
+// host's order, and puts its own numbers in their place: each computer numbers
+// those tiles in the order it needed them, and drawing needs some too.
+static void SW_CrossplayTranslateHostTiles(int16_t const (*entries)[4], int32_t count)
+{
+    static int16_t hostToHere[MAXTILES];
+    for (int32_t i = 0; i < MAXTILES; i++)
+        hostToHere[i] = -1;
+
+    int32_t translated = 0, missing = 0;
+    for (int32_t i = 0; i < count; i++)
+    {
+        int16_t const source = entries[i][0], pal = entries[i][1], hostTile = entries[i][2];
+        int16_t const here = artCrossplayLoadForeignGameTilePal(entries[i][3], source, pal);
+        if ((unsigned)hostTile >= MAXTILES)
+            continue;
+        if (here < 0)
+            missing++;
+        else if (here != hostTile)
+            hostToHere[hostTile] = here, translated++;
+    }
+    if (missing)
+        LOG_F(WARNING, "Crossplay: %d tile(s) of the host's level could not be loaded here", missing);
+    if (!translated)
+        return;
+
+    auto fix = [](auto &&picnum) {
+        int16_t const tile = picnum;
+        if ((unsigned)tile < MAXTILES && hostToHere[tile] >= 0)
+            picnum = hostToHere[tile];
+    };
+    for (int32_t i = 0; i < MAXSPRITES; i++)
+        if (sprite[i].statnum != MAXSTATUS)
+            fix(sprite[i].picnum);
+    for (int32_t i = 0; i < numwalls; i++)
+        fix(wall[i].picnum), fix(wall[i].overpicnum);
+    for (int32_t i = 0; i < numsectors; i++)
+        fix(sector[i].floorpicnum), fix(sector[i].ceilingpicnum);
+    LOG_F(INFO, "Crossplay: %d of the host's %d loaded tile(s) have other numbers here", translated, count);
+}
+
+// Returns 0 when it worked; <read> returns 0 when it read all it was asked for.
+int SW_CrossplayStateRead(int (*read)(void *, size_t, void *), void *ctx)
+{
+    uint32_t header[2];
+    if (read(header, sizeof(header), ctx) != 0)
+        return -1;
+    if (header[0] != ARRAY_SIZE(s_swCrossplayState) || header[1] != SW_CrossplayStateSize())
+    {
+        LOG_F(ERROR, "Crossplay: the host's level state does not fit this program (%u blocks, %u bytes; here %u, %u)",
+              header[0], header[1], (unsigned)ARRAY_SIZE(s_swCrossplayState), SW_CrossplayStateSize());
+        return -1;
+    }
+    for (auto const &b : s_swCrossplayState)
+        if (read(b.data, b.size, ctx) != 0)
+            return -1;
+
+    int32_t tiles = 0;
+    if (read(&tiles, sizeof(tiles), ctx) != 0 || tiles < 0 || tiles > MAXTILES)
+        return -1;
+    int16_t (*const entries)[4] = (int16_t (*)[4])Xmalloc(sizeof(int16_t[4]) * (tiles + 1));
+    if (tiles && read(entries, sizeof(int16_t[4]) * tiles, ctx) != 0)
+    {
+        Xfree(entries);
+        return -1;
+    }
+    SW_CrossplayTranslateHostTiles(entries, tiles);
+    Xfree(entries);
+
+    return NNB_DukeAI_ReadState(read, ctx);
+}

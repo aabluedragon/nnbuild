@@ -293,6 +293,161 @@ static void sv_postprojectileload()
 // hack
 static int different_user_map;
 
+// NNBuild: the late-join snapshot is the same for 32-bit and 64-bit programs
+// (a web browser usually runs the 32-bit build, nearly every host is a 64-bit
+// program). A saved game keeps writing what it always wrote; the snapshot
+// writes the parts that depend on the size of a pointer in a fixed form:
+// - g_tile[]: execPtr and loadPtr as indices into apScript (int32, -1 for
+//   none), flags and cacherange; proj and defproj are not written (a loaded
+//   game builds them again from the projectile data that follows);
+// - apScript[]: every entry as 64 bits, the entries that point into the
+//   script (bitptr) as indices, not as byte offsets, and the entries that hold
+//   a distance in bytes (a switch's end, g_scriptByteOffsetSlots: their
+//   positions go first) as a number of entries;
+// - not at all: the actors' "script pointer" flags (T2, T5 and T6 hold
+//   indices into the script, never addresses) and g_dynTileList (names and
+//   pointers into the program, the same in every copy of it);
+// - the gamevars: Gv_WriteSave / Gv_ReadSave.
+// Everything else the snapshot holds has the same size in both builds.
+#pragma pack(push, 1)
+struct sv_portableTile { int32_t execIdx, loadIdx; uint32_t flags; int32_t cacherange; };
+#pragma pack(pop)
+
+static int32_t sv_scriptIndex(intptr_t const *ptr)
+{
+    return ptr ? (int32_t)(ptr - apScript) : -1;
+}
+
+static void sv_writePortableTiles(FILE *fil)
+{
+    auto *recs = (sv_portableTile *)Xmalloc(sizeof(sv_portableTile) * MAXTILES);
+    for (int i = 0; i < MAXTILES; i++)
+    {
+        recs[i].execIdx = B_LITTLE32(sv_scriptIndex(g_tile[i].execPtr));
+        recs[i].loadIdx = B_LITTLE32(sv_scriptIndex(g_tile[i].loadPtr));
+        recs[i].flags = B_LITTLE32(g_tile[i].flags);
+        recs[i].cacherange = B_LITTLE32(g_tile[i].cacherange);
+    }
+    dfwrite(recs, sizeof(sv_portableTile), MAXTILES, fil);
+    Xfree(recs);
+}
+
+// Read before apScript exists: the indices are kept in execPtr and loadPtr
+// (as numbers + 1, so none stays NULL) until sv_fixPortableTiles.
+static int sv_readPortableTiles(int fil)
+{
+    auto *recs = (sv_portableTile *)Xmalloc(sizeof(sv_portableTile) * MAXTILES);
+    int const ok = kdfread(recs, sizeof(sv_portableTile), MAXTILES, fil) == MAXTILES;
+    if (ok)
+        for (int i = 0; i < MAXTILES; i++)
+        {
+            int32_t const execIdx = B_LITTLE32(recs[i].execIdx), loadIdx = B_LITTLE32(recs[i].loadIdx);
+            g_tile[i].execPtr = (intptr_t *)(intptr_t)(execIdx + 1);
+            g_tile[i].loadPtr = (intptr_t *)(intptr_t)(loadIdx + 1);
+            g_tile[i].flags = B_LITTLE32(recs[i].flags);
+            g_tile[i].cacherange = B_LITTLE32(recs[i].cacherange);
+            g_tile[i].proj = g_tile[i].defproj = NULL;
+        }
+    Xfree(recs);
+    return ok ? 0 : 1;
+}
+
+static int sv_fixPortableTiles(void)
+{
+    for (auto &tile : g_tile)
+    {
+        intptr_t const execIdx = (intptr_t)tile.execPtr - 1, loadIdx = (intptr_t)tile.loadPtr - 1;
+        if (execIdx < -1 || execIdx >= g_scriptSize || loadIdx < -1 || loadIdx >= g_scriptSize)
+            return 1;
+        tile.execPtr = execIdx >= 0 ? apScript + execIdx : NULL;
+        tile.loadPtr = loadIdx >= 0 ? apScript + loadIdx : NULL;
+    }
+    return 0;
+}
+
+// A recorded switch end that still is one: a distance in bytes to a place in
+// the script, not a pointer, and listed once.
+static bool sv_isSwitchEnd(int32_t const slot, uint8_t *seen)
+{
+    if (slot < 0 || slot >= g_scriptSize || bitmap_test(seen, slot))
+        return false;
+    intptr_t const end = apScript[slot];
+    if ((bitptr[slot >> 3] & (BITPTR_POINTER << (slot & 7))) ||
+        end <= 0 || end % (intptr_t)sizeof(intptr_t) || end / (intptr_t)sizeof(intptr_t) > g_scriptSize)
+        return false;
+    bitmap_set(seen, slot);
+    return true;
+}
+
+static void sv_writePortableScript(FILE *fil)
+{
+    auto *seen = (uint8_t *)Xcalloc(1, (g_scriptSize + 7) >> 3);
+    auto *slots = (int32_t *)Xmalloc(sizeof(int32_t) * max(1, g_numScriptByteOffsetSlots));
+    int32_t numSlots = 0;
+    for (int i = 0; i < g_numScriptByteOffsetSlots; i++)
+        if (sv_isSwitchEnd(g_scriptByteOffsetSlots[i], seen))
+            slots[numSlots++] = g_scriptByteOffsetSlots[i];
+    Xfree(seen);
+    dfwrite(&numSlots, sizeof(numSlots), 1, fil);
+    if (numSlots > 0)
+        dfwrite(slots, sizeof(int32_t), numSlots, fil);
+
+    auto *wide = (int64_t *)Xmalloc(sizeof(int64_t) * g_scriptSize);
+    for (int i = 0; i < g_scriptSize; i++)
+    {
+        int64_t v = (int64_t)apScript[i];
+        if (bitptr[i >> 3] & (BITPTR_POINTER << (i & 7)))
+            v = (intptr_t *)apScript[i] - apScript;
+        wide[i] = v;
+    }
+    for (int i = 0; i < numSlots; i++)
+        wide[slots[i]] /= (int64_t)sizeof(intptr_t);
+    Xfree(slots);
+    for (int i = 0; i < g_scriptSize; i++)
+        wide[i] = B_LITTLE64(wide[i]);
+    dfwrite(wide, sizeof(int64_t), g_scriptSize, fil);
+    Xfree(wide);
+}
+
+static int sv_readPortableScript(int fil)
+{
+    int32_t numSlots;
+    if (kdfread(&numSlots, sizeof(numSlots), 1, fil) != 1 || numSlots < 0 || numSlots > g_scriptSize)
+        return 1;
+    int32_t *slots = numSlots > 0 ? (int32_t *)Xmalloc(sizeof(int32_t) * numSlots) : nullptr;
+    if (numSlots > 0 && kdfread(slots, sizeof(int32_t), numSlots, fil) != numSlots)
+    {
+        Xfree(slots);
+        return 1;
+    }
+
+    auto *wide = (int64_t *)Xmalloc(sizeof(int64_t) * g_scriptSize);
+    int ok = kdfread(wide, sizeof(int64_t), g_scriptSize, fil) == g_scriptSize;
+    for (int i = 0; ok && i < numSlots; i++)
+    {
+        if ((unsigned)slots[i] >= (unsigned)g_scriptSize)
+            ok = 0;
+        else
+            wide[slots[i]] = B_LITTLE64((int64_t)B_LITTLE64(wide[slots[i]]) * (int64_t)sizeof(intptr_t));
+    }
+    Xfree(slots);
+    for (int i = 0; ok && i < g_scriptSize; i++)
+    {
+        int64_t const v = (int64_t)B_LITTLE64(wide[i]);
+        if (bitptr[i >> 3] & (BITPTR_POINTER << (i & 7)))
+        {
+            if (v < 0 || v > g_scriptSize)
+                ok = 0;
+            else
+                apScript[i] = (intptr_t)(apScript + v);
+        }
+        else
+            apScript[i] = (intptr_t)v;
+    }
+    Xfree(wide);
+    return ok ? 0 : 1;
+}
+
 int32_t G_LoadPlayer(int32_t spot)
 {
     bool const lateJoinSnapshot = (spot == LATEJOIN_SAVE_SPOT);
@@ -384,7 +539,7 @@ int32_t G_LoadPlayer(int32_t spot)
 
     FX_StopAllSounds();
 
-    if (numplayers > 1)
+    if (numplayers > 1 || lateJoinSnapshot)
     {
         if (kdfread(&buf,19,1,fil) != 1) goto corrupt;
     }
@@ -534,7 +689,11 @@ int32_t G_LoadPlayer(int32_t spot)
     if (kdfread(&g_cloudY,sizeof(g_cloudY),1,fil) != 1) goto corrupt;
 
     sv_keepProjectileDefaults();   // NNBuild: see above
-    if (kdfread(&g_tile[0], sizeof(tiledata_t), MAXTILES, fil) != MAXTILES) goto corrupt;
+    if (lateJoinSnapshot)
+    {
+        if (sv_readPortableTiles(fil)) goto corrupt;
+    }
+    else if (kdfread(&g_tile[0], sizeof(tiledata_t), MAXTILES, fil) != MAXTILES) goto corrupt;
     if (kdfread(&g_scriptSize,sizeof(g_scriptSize),1,fil) != 1) goto corrupt;
     if (!g_scriptSize) goto corrupt;
     scriptptrs = (char*)Xcalloc(1,g_scriptSize * sizeof(scriptptrs));
@@ -544,6 +703,12 @@ int32_t G_LoadPlayer(int32_t spot)
     if (apScript != NULL)
         Xfree(apScript);
     apScript = (intptr_t*)Xcalloc(1,g_scriptSize * sizeof(intptr_t));
+    if (lateJoinSnapshot)
+    {
+        if (sv_readPortableScript(fil) || sv_fixPortableTiles()) goto corrupt;
+    }
+    else
+    {
     if (kdfread(&apScript[0],sizeof(apScript),g_scriptSize,fil) != g_scriptSize) goto corrupt;
     for (i=0; i<g_scriptSize; i++)
         if (bitptr[i>>3]&(BITPTR_POINTER<<(i&7)))
@@ -566,8 +731,16 @@ int32_t G_LoadPlayer(int32_t spot)
             g_tile[i].loadPtr = (intptr_t *)j;
         }
 
+    }
+
     scriptptrs = (char*)Xrealloc(scriptptrs, MAXSPRITES * sizeof(scriptptrs));
 
+    if (lateJoinSnapshot)
+    {
+        if (kdfread(&actor[0],sizeof(ActorData_t),MAXSPRITES,fil) != MAXSPRITES) goto corrupt;
+    }
+    else
+    {
     if (kdfread(&scriptptrs[0],sizeof(scriptptrs),MAXSPRITES,fil) != MAXSPRITES) goto corrupt;
     if (kdfread(&actor[0],sizeof(ActorData_t),MAXSPRITES,fil) != MAXSPRITES) goto corrupt;
 
@@ -578,6 +751,8 @@ int32_t G_LoadPlayer(int32_t spot)
         if (scriptptrs[i]&2) T5(i) += j;
         if (scriptptrs[i]&4) T6(i) += j;
     }
+    }
+    Xfree(scriptptrs);
 
     // Projectiles
     if (kdfread(&savegame_projectiles[0],sizeof(savegame_projectiles),1,fil) != 1) goto corrupt;
@@ -664,7 +839,7 @@ int32_t G_LoadPlayer(int32_t spot)
         if (kdfread((char *)apXStrings[i],MAXQUOTELEN,1,fil) != 1) goto corrupt;
     }
 
-    if (kdfread(&g_dynTileList[0],sizeof(g_dynTileList[0]),g_dynTileListSize,fil) != g_dynTileListSize) goto corrupt;
+    if (!lateJoinSnapshot && kdfread(&g_dynTileList[0],sizeof(g_dynTileList[0]),g_dynTileListSize,fil) != g_dynTileListSize) goto corrupt;
 
     if (Gv_ReadSave(fil, lateJoinSnapshot)) goto corrupt;
     if (lateJoinSnapshot && S_SimSoundRead(fil)) goto corrupt;   // NNBuild: the game logic's sounds
@@ -879,7 +1054,13 @@ int32_t G_SavePlayer(int32_t spot)
     dfwrite(&bv,sizeof(bv),1,fil);
     dfwrite(&ud.multimode,sizeof(ud.multimode),1,fil);
 
-    dfwrite(&ud.savegame[spot][0],19,1,fil);
+    if (lateJoinSnapshot)
+    {
+        char name[19] = {};
+        dfwrite(name,19,1,fil);
+    }
+    else
+        dfwrite(&ud.savegame[spot][0],19,1,fil);
     dfwrite(&ud.volume_number,sizeof(ud.volume_number),1,fil);
     dfwrite(&ud.level_number,sizeof(ud.level_number),1,fil);
     dfwrite(&ud.player_skill,sizeof(ud.player_skill),1,fil);
@@ -965,6 +1146,16 @@ int32_t G_SavePlayer(int32_t spot)
     dfwrite(&g_cloudX,sizeof(g_cloudX),1,fil);
     dfwrite(&g_cloudY,sizeof(g_cloudY),1,fil);
 
+    if (lateJoinSnapshot)
+    {
+        sv_writePortableTiles(fil);
+        dfwrite(&g_scriptSize,sizeof(g_scriptSize),1,fil);
+        dfwrite(&bitptr[0],sizeof(bitptr[0]),(g_scriptSize+7)>>3,fil);
+        sv_writePortableScript(fil);
+        dfwrite(&actor[0],sizeof(ActorData_t),MAXSPRITES,fil);
+    }
+    else
+    {
     for (i=0; i<MAXTILES; i++)
         if (g_tile[i].execPtr)
         {
@@ -1062,6 +1253,8 @@ int32_t G_SavePlayer(int32_t spot)
         if (scriptptrs[i]&4)
             T6(i) += j;
     }
+    Xfree(scriptptrs);
+    }
 
     // Projectiles
     sv_preprojectilesave();
@@ -1117,7 +1310,8 @@ int32_t G_SavePlayer(int32_t spot)
             dfwrite(apXStrings[i],MAXQUOTELEN, 1, fil);
     }
 
-    dfwrite(&g_dynTileList[0],sizeof(g_dynTileList[0]),g_dynTileListSize,fil);
+    if (!lateJoinSnapshot)
+        dfwrite(&g_dynTileList[0],sizeof(g_dynTileList[0]),g_dynTileListSize,fil);
 
     Gv_WriteSave(fil, lateJoinSnapshot);
     if (lateJoinSnapshot)

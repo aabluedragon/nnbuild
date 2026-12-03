@@ -11822,7 +11822,10 @@ static int32_t engineLoadBoardCrossplayForeign(const char *filename, char flags,
     }
 
     LOG_F(INFO, "Crossplay: loading foreign level %s from %s.", filename ? filename : "", sourcePath);
-    int32_t const status = engineLoadBoardNative(tempPath, flags, dapos, daang, dacursectnum);
+    // The copy is a file of our own on disk: open it from there whatever the
+    // caller asked for. "From game data only" (Shadow Warrior's shareware asks
+    // that) found nothing, and the level came up with no sectors at all.
+    int32_t const status = engineLoadBoardNative(tempPath, flags & ~3, dapos, daang, dacursectnum);
     unlink(tempPath);
     return status;
 }

@@ -79,6 +79,16 @@ public:
     static bool bNetSnapshot;           // set while such a state is written or read
     static char *SaveNetSnapshot(int *pnSize);  // the caller frees the result with Xfree()
     static void LoadNetSnapshot(const char *pData, int nSize);
+    // A 32-bit and a 64-bit program read each other's state of a network
+    // match: of structures that hold pointers (PLAYER, XSPRITE, SEQINST) it
+    // has only the bytes from <nFrom> on, <nBytes> of each of the <nCount>
+    // structures <nStride> bytes apart. The pointers are made again on loading.
+    void WriteParts(void const *pArray, int nCount, int nStride, int nFrom, int nBytes);
+    void ReadParts(void *pArray, int nCount, int nStride, int nFrom, int nBytes);
+    // The size of the part of a PLAYER and of an XSPRITE that state holds,
+    // which a joining player's program must share with the host's (network.cpp).
+    static int NetPlayerSize(void);
+    static int NetXSpriteSize(void);
 private:
     static char *pMemSave;              // output buffer while writing to memory
     static int nMemSaveSize, nMemSaveCap;

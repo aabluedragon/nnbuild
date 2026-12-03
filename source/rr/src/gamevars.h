@@ -103,8 +103,10 @@ void Gv_DumpValues(void);
 void Gv_InitWeaponPointers(void);
 void Gv_RefreshPointers(void);
 void Gv_ResetVars(void);
-int Gv_ReadSave(buildvfs_kfd kFile);
-void Gv_WriteSave(buildvfs_FILE fil);
+// portable: the form of the state sent to a player who joins a running match,
+// the same from a 32-bit and a 64-bit program (see Gv_WriteSave).
+int Gv_ReadSave(buildvfs_kfd kFile, bool portable = false);
+void Gv_WriteSave(buildvfs_FILE fil, bool portable = false);
 void Gv_Clear(void);
 
 void Gv_ResetSystemDefaults(void);

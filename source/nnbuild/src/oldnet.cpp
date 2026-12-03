@@ -192,11 +192,17 @@ static bool g_slotAwaitingRestore[MAXPLAYERS];
 static uint16_t lateJoinGoMask;
 static uint16_t inputEpoch, lateJoinInputEpoch;
 // What the state a joiner receives holds (the container's format,
-// glue/nnbstate.h): the pointer size of the build, because the snapshot is a
-// savegame and saves are not portable between 32-bit and 64-bit builds, and
+// glue/nnbstate.h): the revision of the snapshot's layout in the low byte, and
 // the savegame version, which differs with the game data. A joiner whose
-// format differs is told so before it reads anything.
-#define LATEJOIN_STATE_FORMAT ((uint32_t)sizeof(intptr_t) | ((uint32_t)BYTEVERSION << 8))
+// format differs is told so before it reads anything. The snapshot is the
+// same for 32-bit and 64-bit builds (savegame.cpp, gamevars.cpp: the parts of
+// a saved game that depend on the size of a pointer are written in a fixed
+// form), so a browser's 32-bit build joins a 64-bit host and the reverse.
+// Releases up to 1.0.15 put the size of a pointer in the low byte (4 or 8),
+// and wrote a layout that depended on it; LATEJOIN_STATE_PORTABLE is neither,
+// so those builds and this one refuse each other's snapshot.
+#define LATEJOIN_STATE_PORTABLE 0x11u
+#define LATEJOIN_STATE_FORMAT (LATEJOIN_STATE_PORTABLE | ((uint32_t)BYTEVERSION << 8))
 enum
 {
     LATEJOIN_RNG_RANDOMSEED,
@@ -2972,26 +2978,17 @@ static void Net_CompleteLateJoin(int32_t slot)
                                       NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT);
     Net_ClearLateJoinSnapshot();
 
-    // A host of the other pointer size (its savegame version the same): the
-    // savegame cannot be read here, but the other build of this game can.
-    uint32_t const hostPointerSize = state.format & 0xff;
-    if (!opened && state.game == NNB_GAME_DUKE && state.format != LATEJOIN_STATE_FORMAT &&
-        (state.format >> 8) == (uint32_t)BYTEVERSION && (hostPointerSize == 4 || hostPointerSize == 8))
+    // A host of release 1.0.15 or older wrote a snapshot that depended on the
+    // size of a pointer (its format's low byte, 4 or 8); this build reads
+    // only the portable one, whatever its own pointer size.
+    uint32_t const hostRevision = state.format & 0xff;
+    if (!opened && state.game == NNB_GAME_DUKE && (hostRevision == 4 || hostRevision == 8))
     {
-        LOG_F(ERROR, "Late join: host is a %d-bit build, this is a %d-bit build",
-              (int)hostPointerSize * 8, (int)sizeof(intptr_t) * 8);
+        LOG_F(ERROR, "Late join: the host (a %d-bit build) runs an older version of NNBuild", (int)hostRevision * 8);
 #ifdef __EMSCRIPTEN__
-        // The web version comes as a 32-bit and a 64-bit build; the page loads
-        // the one that fits this host and joins again. (It normally has by
-        // now: the network layer asks the host's kind before it joins.) A
-        // browser that cannot run the other build goes back to the menu.
-        if (EM_ASM_INT({ return Module['nnbCanRun']($0) ? 1 : 0; }, (int)hostPointerSize * 8))
-            Net_WebRestart("bits", hostPointerSize == 8 ? "64" : "32");
-        Net_WebRestart("menu", "This browser cannot join a running match.");
+        Net_WebRestart("menu", "The host runs an older version of NNBuild.");
 #endif
-        G_GameExit(sizeof(intptr_t) == 4
-            ? "This match is hosted by a 64-bit build.\nJoining a match in progress needs the 64-bit build of the game."
-            : "This match is hosted by a 32-bit build.\nJoining a match in progress needs the 32-bit build of the game.");
+        G_GameExit("Late join failed: the host runs an older version of NNBuild.");
     }
     if (!opened)
     {

@@ -1302,3 +1302,232 @@ extern "C" int NNB_DukeAI_PlayerSkinTile(int skin, int state, int frame, int dir
 
     return tile;
 }
+
+//-------------------------------------------------------------------------
+// The state of Duke's side of a level, for a player who joins a running
+// match: the host's runtime (Shadow Warrior) writes it into its late-join
+// snapshot and the joiner reads it back over the level it has just loaded, so
+// Duke's actors go on exactly as they do on the other machines. Without it a
+// joiner's Duke actors started from the level's beginning and the match went
+// out of sync at once.
+//
+// What is written is what Duke's own actor code changes while a level runs
+// (the engine's sprites and sectors travel in the host's snapshot): the actor
+// records, sector animations, cyclers, animated walls, the deletion queue, the
+// earthquake, Duke's player records (mirrors of the host's players), the CON
+// variables and arrays, and this bridge's own tables. Everything else -- the
+// compiled scripts, tile tables, sound names -- comes from the same game data
+// on every machine and was set up by the level load.
+//-------------------------------------------------------------------------
+
+static uint32_t const kDukeAIStateMagic = 0x44414953;   // "SIAD"
+
+// The state is the same for 32-bit and 64-bit programs, so either kind can
+// join a match the other hosts: CON values (intptr_t, of the program's pointer
+// size) travel as 64-bit numbers. The other records hold no field whose size
+// depends on the kind of program.
+static void DukeAI_PutValues(void (*write)(void const *, size_t, void *), void *ctx, intptr_t const *values, size_t count)
+{
+    int64_t buf[256];
+    while (count > 0)
+    {
+        size_t const n = min<size_t>(count, ARRAY_SIZE(buf));
+        for (size_t i = 0; i < n; i++)
+            buf[i] = values[i];
+        write(buf, n * sizeof(int64_t), ctx);
+        values += n, count -= n;
+    }
+}
+
+static bool DukeAI_GetValues(int (*read)(void *, size_t, void *), void *ctx, intptr_t *values, size_t count)
+{
+    int64_t buf[256];
+    while (count > 0)
+    {
+        size_t const n = min<size_t>(count, ARRAY_SIZE(buf));
+        if (read(buf, n * sizeof(int64_t), ctx) != 0)
+            return false;
+        for (size_t i = 0; i < n; i++)
+            values[i] = (intptr_t)buf[i];
+        values += n, count -= n;
+    }
+    return true;
+}
+
+// The CON variables whose values travel: not those that point at engine or
+// game fields (covered where those fields are), nor the read-only ones, which
+// mirror the engine (the renderer in use, for one) and can differ between
+// two programs that play the same match -- rendmode points at the OpenGL
+// renderer's setting in a program that has one and is a plain value in the
+// web build.
+static bool DukeAI_VarTravels(int i)
+{
+    return !(aGameVars[i].flags & (GAMEVAR_INT32PTR | GAMEVAR_INT16PTR | GAMEVAR_INT8PTR | GAMEVAR_Q16PTR |
+                                   GAMEVAR_READONLY));
+}
+
+// Which variables travel, and as what: both sides must agree, or the values
+// would be read into the wrong variables.
+static uint32_t DukeAI_VarFingerprint(void)
+{
+    uint32_t h = 2166136261u;
+    for (int i = 0; i < g_gameVarCount; i++)
+    {
+        unsigned const kind = !DukeAI_VarTravels(i) ? 0 : (aGameVars[i].flags & GAMEVAR_PERPLAYER) ? 1
+                            : (aGameVars[i].flags & GAMEVAR_PERACTOR) ? 2 : 3;
+        h = (h ^ kind) * 16777619u;
+    }
+    return h;
+}
+
+// An array's storage: elements of intptr_t, or bytes (8- and 16-bit arrays,
+// bit maps), which are the same on every kind of program.
+static bool DukeAI_ArrayOfValues(int i) { return !(aGameArrays[i].flags & GAMEARRAY_SIZE_MASK); }
+
+extern "C" void NNB_DukeAI_WriteState(void (*write)(void const *, size_t, void *), void *ctx)
+{
+    auto put = [&](void const *p, size_t n) { write(p, n, ctx); };
+    int32_t const header[5] = { (int32_t)kDukeAIStateMagic, MAXSPRITES, g_gameVarCount, g_gameArrayCount,
+                                (int32_t)DukeAI_VarFingerprint() };
+    put(header, sizeof(header));
+
+    put(actor, sizeof(ActorData_t) * MAXSPRITES);
+    put(&g_animateCount, sizeof(g_animateCount));
+    put(sectorAnims, sizeof(sectorAnims));
+    put(&g_numCyclers, sizeof(g_numCyclers));
+    put(cyclers, sizeof(cyclers));
+    put(&g_numAnimWalls, sizeof(g_numAnimWalls));
+    put(animwall, sizeof(animwall));
+    put(g_origins, sizeof(g_origins));
+    put(&g_spriteDeleteQueuePos, sizeof(g_spriteDeleteQueuePos));
+    put(&g_spriteDeleteQueueSize, sizeof(g_spriteDeleteQueueSize));
+    put(SpriteDeletionQueue, sizeof(SpriteDeletionQueue));
+    put(&g_earthquakeTime, sizeof(g_earthquakeTime));
+    put(&g_globalRandom, sizeof(g_globalRandom));
+
+    for (int i = 0; i < MAXPLAYERS; i++)
+    {
+        uint8_t const present = g_player[i].ps != NULL;
+        put(&present, 1);
+        if (present)
+            put(g_player[i].ps, sizeof(DukePlayer_t));
+    }
+
+    // CON variables: the values, not the records (which hold this machine's
+    // pointers); DukeAI_VarTravels says which.
+    for (int i = 0; i < g_gameVarCount; i++)
+    {
+        unsigned const flags = aGameVars[i].flags;
+        if (!DukeAI_VarTravels(i))
+            continue;
+        if (flags & GAMEVAR_PERPLAYER)
+            DukeAI_PutValues(write, ctx, aGameVars[i].pValues, MAXPLAYERS);
+        else if (flags & GAMEVAR_PERACTOR)
+            DukeAI_PutValues(write, ctx, aGameVars[i].pValues, MAXSPRITES);
+        else
+            DukeAI_PutValues(write, ctx, &aGameVars[i].lValue, 1);
+    }
+    for (int i = 0; i < g_gameArrayCount; i++)
+    {
+        if (aGameArrays[i].flags & GAMEARRAY_SYSTEM)
+            continue;   // the engine's own tables (tile sizes, what was drawn)
+        int64_t const size = aGameArrays[i].size;
+        put(&size, sizeof(size));
+        size_t const bytes = Gv_GetArrayAllocSize(i);
+        if (bytes > 0 && DukeAI_ArrayOfValues(i))
+            DukeAI_PutValues(write, ctx, aGameArrays[i].pValues, bytes / sizeof(intptr_t));
+        else if (bytes > 0)
+            put(aGameArrays[i].pValues, bytes);
+    }
+
+    put(g_dukeAIMirroredHealth, sizeof(g_dukeAIMirroredHealth));
+    put(&g_dukeAILevelReady, sizeof(g_dukeAILevelReady));
+    put(g_dukeAIPlayerFresh, sizeof(g_dukeAIPlayerFresh));
+    put(g_dukeAIPendingDamage, sizeof(g_dukeAIPendingDamage));
+    put(g_dukeAIMapObjectHits, sizeof(g_dukeAIMapObjectHits));
+    put(&g_dukeAIMapObjectHitCount, sizeof(g_dukeAIMapObjectHitCount));
+}
+
+// Returns 0 when it worked. <read> returns 0 when it read all it was asked for.
+extern "C" int NNB_DukeAI_ReadState(int (*read)(void *, size_t, void *), void *ctx)
+{
+    auto get = [&](void *p, size_t n) { return read(p, n, ctx) == 0; };
+    int32_t header[5];
+    if (!get(header, sizeof(header)))
+        return -1;
+    if (header[0] != (int32_t)kDukeAIStateMagic || header[1] != MAXSPRITES || header[2] != g_gameVarCount ||
+        header[3] != g_gameArrayCount || header[4] != (int32_t)DukeAI_VarFingerprint())
+    {
+        LOG_F(ERROR, "Crossplay: the host's Duke state does not fit this game (its scripts differ?)");
+        return -1;
+    }
+
+    bool ok = get(actor, sizeof(ActorData_t) * MAXSPRITES) && get(&g_animateCount, sizeof(g_animateCount)) &&
+              get(sectorAnims, sizeof(sectorAnims)) && get(&g_numCyclers, sizeof(g_numCyclers)) &&
+              get(cyclers, sizeof(cyclers)) && get(&g_numAnimWalls, sizeof(g_numAnimWalls)) &&
+              get(animwall, sizeof(animwall)) && get(g_origins, sizeof(g_origins)) &&
+              get(&g_spriteDeleteQueuePos, sizeof(g_spriteDeleteQueuePos)) &&
+              get(&g_spriteDeleteQueueSize, sizeof(g_spriteDeleteQueueSize)) &&
+              get(SpriteDeletionQueue, sizeof(SpriteDeletionQueue)) && get(&g_earthquakeTime, sizeof(g_earthquakeTime)) &&
+              get(&g_globalRandom, sizeof(g_globalRandom));
+    if (!ok)
+        return -1;
+
+    for (int i = 0; i < MAXPLAYERS; i++)
+    {
+        uint8_t present = 0;
+        if (!get(&present, 1))
+            return -1;
+        if (!present)
+            continue;
+        DukePlayer_t incoming;
+        if (!get(&incoming, sizeof(incoming)))
+            return -1;
+        if (g_player[i].ps)
+            *g_player[i].ps = incoming;
+    }
+
+    for (int i = 0; i < g_gameVarCount; i++)
+    {
+        unsigned const flags = aGameVars[i].flags;
+        if (!DukeAI_VarTravels(i))
+            continue;
+        if (flags & GAMEVAR_PERPLAYER)
+            ok = DukeAI_GetValues(read, ctx, aGameVars[i].pValues, MAXPLAYERS);
+        else if (flags & GAMEVAR_PERACTOR)
+            ok = DukeAI_GetValues(read, ctx, aGameVars[i].pValues, MAXSPRITES);
+        else
+            ok = DukeAI_GetValues(read, ctx, &aGameVars[i].lValue, 1);
+        if (!ok)
+            return -1;
+    }
+    for (int i = 0; i < g_gameArrayCount; i++)
+    {
+        if (aGameArrays[i].flags & GAMEARRAY_SYSTEM)
+            continue;
+        int64_t size = 0;
+        if (!get(&size, sizeof(size)))
+            return -1;
+        if (size != aGameArrays[i].size)
+        {
+            // A script resized it (resizearray): take the host's size.
+            size_t const bytes = Gv_GetArrayAllocSizeForCount(i, (size_t)size);
+            aGameArrays[i].pValues = (intptr_t *)Xrealloc(aGameArrays[i].pValues, bytes);
+            aGameArrays[i].size = (intptr_t)size;
+        }
+        size_t const bytes = Gv_GetArrayAllocSize(i);
+        if (bytes > 0 && DukeAI_ArrayOfValues(i))
+            ok = DukeAI_GetValues(read, ctx, aGameArrays[i].pValues, bytes / sizeof(intptr_t));
+        else if (bytes > 0)
+            ok = get(aGameArrays[i].pValues, bytes);
+        if (!ok)
+            return -1;
+    }
+
+    ok = get(g_dukeAIMirroredHealth, sizeof(g_dukeAIMirroredHealth)) &&
+         get(&g_dukeAILevelReady, sizeof(g_dukeAILevelReady)) && get(g_dukeAIPlayerFresh, sizeof(g_dukeAIPlayerFresh)) &&
+         get(g_dukeAIPendingDamage, sizeof(g_dukeAIPendingDamage)) &&
+         get(g_dukeAIMapObjectHits, sizeof(g_dukeAIMapObjectHits)) &&
+         get(&g_dukeAIMapObjectHitCount, sizeof(g_dukeAIMapObjectHitCount));
+    return ok ? 0 : -1;
+}

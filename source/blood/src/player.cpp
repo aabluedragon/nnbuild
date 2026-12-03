@@ -3463,12 +3463,9 @@ void PlayerLoadSave::Load(void)
     Read(gPlayerScores, sizeof(gPlayerScores));
     Read(&gNetPlayers, sizeof(gNetPlayers));
     Read(&gProfile, sizeof(gProfile));
-    Read(&gPlayer, sizeof(gPlayer));
-    #ifdef NOONE_EXTENSIONS
-        Read(&gPlayerCtrl, sizeof(gPlayerCtrl));
-    #endif
-    if (bNetSnapshot) // the state of a network match: leave no pointer of the machine that wrote it
+    if (bNetSnapshot) // the state of a network match: no pointer of the machine that wrote it, which may be 32-bit or 64-bit (LoadSave::WriteParts)
     {
+        ReadParts(gPlayer, kMaxPlayers, sizeof(PLAYER), offsetof(PLAYER, input), NetPlayerSize());
         for (int i = 0; i < kMaxPlayers; i++)
         {
             gPlayer[i].pSprite = NULL;
@@ -3476,6 +3473,11 @@ void PlayerLoadSave::Load(void)
             gPlayer[i].pDudeInfo = NULL;
         }
     }
+    else
+        Read(&gPlayer, sizeof(gPlayer));
+    #ifdef NOONE_EXTENSIONS
+        Read(&gPlayerCtrl, sizeof(gPlayerCtrl));
+    #endif
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) { // NNBuild: the players in the game, whatever their numbers (they are not 0..n-1 after someone left)
         gPlayer[i].pSprite = &sprite[gPlayer[i].nSprite];
         gPlayer[i].pXSprite = &xsprite[gPlayer[i].pSprite->extra];
@@ -3514,7 +3516,10 @@ void PlayerLoadSave::Save(void)
     Write(gPlayerScores, sizeof(gPlayerScores));
     Write(&gNetPlayers, sizeof(gNetPlayers));
     Write(&gProfile, sizeof(gProfile));
-    Write(&gPlayer, sizeof(gPlayer));
+    if (bNetSnapshot) // the same for 32-bit and 64-bit programs
+        WriteParts(gPlayer, kMaxPlayers, sizeof(PLAYER), offsetof(PLAYER, input), NetPlayerSize());
+    else
+        Write(&gPlayer, sizeof(gPlayer));
     
     #ifdef NOONE_EXTENSIONS
     Write(&gPlayerCtrl, sizeof(gPlayerCtrl));

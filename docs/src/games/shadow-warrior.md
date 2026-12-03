@@ -328,6 +328,10 @@ nnbuild --game sw --grp ~/games/sw/SW.GRP \
     -j ~/maps -map MYLEVEL.MAP --skip-menu
 ```
 
+Online, a match in Duke Nukem 3D's levels works like any other Shadow Warrior
+match, and players can join it while it runs, from a desktop build or a web
+browser. Every player needs the same data files as the host.
+
 `--game.items` and `--game.weapons` are explained in
 [Supported games](overview.md#playing-one-games-levels-in-another). Left out,
 they mean Shadow Warrior.
@@ -335,7 +339,7 @@ they mean Shadow Warrior.
 ## In a web browser
 
 Shadow Warrior also runs in a web browser, with the shareware or your own
-`SW.GRP`, and can join a match that a desktop build hosts before it starts.
+`SW.GRP`, and can join a match that a desktop build hosts, also while it runs.
 See [Web build](../building/web.md).
 
 ## Known limits

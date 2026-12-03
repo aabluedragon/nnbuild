@@ -219,21 +219,21 @@ void CKillMgr::Draw(void)
         viewDrawText(3, "#", 85, 35, -128, 0, 0, 1);
         viewDrawText(3, "NAME", 100, 35, -128, 0, 0, 1);
         viewDrawText(3, "FRAGS", 210, 35, -128, 0, 0, 1);
-        int nStart = 0;
-        int nEnd = gInitialNetPlayers;
-        //if (dword_28E3D4 == 1)
-        //{
-        //    nStart++;
-        //    nEnd++;
-        //}
-        for (int i = nStart; i < nEnd; i++)
+        // NNBuild: the players only, filling the table from its first row: a
+        // host without a window and spectators, which do not play, and places
+        // nobody took are left out (as on the scoreboard in the match).
+        extern int viewScoreRows(int *nRows);
+        int nRows[kMaxPlayers];
+        int const nCount = viewScoreRows(nRows);
+        for (int r = 0; r < nCount; r++)
         {
-            sprintf(pBuffer, "%-2d", i);
-            viewDrawText(3, pBuffer, 85, 50+8*i, -128, 0, 0, 1);
+            int const i = nRows[r];
+            sprintf(pBuffer, "%-2d", r + 1);
+            viewDrawText(3, pBuffer, 85, 50+8*r, -128, 0, 0, 1);
             sprintf(pBuffer, "%s", gProfile[i].name);
-            viewDrawText(3, pBuffer, 100, 50+8*i, -128, 0, 0, 1);
+            viewDrawText(3, pBuffer, 100, 50+8*r, -128, 0, 0, 1);
             sprintf(pBuffer, "%d", gPlayer[i].fragCount);
-            viewDrawText(3, pBuffer, 210, 50+8*i, -128, 0, 0, 1);
+            viewDrawText(3, pBuffer, 210, 50+8*r, -128, 0, 0, 1);
         }
     }
 }

@@ -60,6 +60,8 @@ void NNBJS_FireChat(const char *, int, const char *) { }
 extern "C"
 {
 int NNB_DukeAI_BeginLevel(int) { return 0; }
+void NNB_DukeAI_WriteState(void (*)(void const *, size_t, void *), void *) { }
+int NNB_DukeAI_ReadState(int (*)(void *, size_t, void *), void *) { return 0; }
 int NNB_DukeAI_SpawnMapActor(int) { return 0; }
 void NNB_DukeAI_RunTic(void) { }
 void NNB_DukeAI_SetPlayerCount(int) { }

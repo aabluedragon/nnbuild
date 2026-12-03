@@ -187,19 +187,17 @@ static void G_ScoreIcon(int32_t x, int32_t y, int32_t picnum, int32_t have)
     rotatesprite_(x << 16, y << 16, z, 0, picnum, have ? 0 : 4, 0, RS_AUTO | RS_TOPLEFT, have ? 0 : 128, 0, 0, 0, xdim - 1, ydim - 1);
 }
 
-static void G_ShowScores(void)
+// The players a score table lists, in slot order, into rows[] (room for
+// MAXPLAYERS); returns how many. Players in the match, and players who have
+// left (their name stays, so their last score shows). Places nobody has taken,
+// and a host without a window, which does not play, are left out. Used by the
+// scoreboard during the match and by the totals at the end of a level
+// (G_DisplayMPResultsScreen).
+static int G_ScoreRows(int *rows)
 {
-    if (g_mostConcurrentPlayers < 2 || !(g_gametypeFlags[ud.coop] & (GAMETYPE_COOP | GAMETYPE_SCORESHEET)))
-        return;
-
-    int const bCoop = (g_gametypeFlags[ud.coop] & GAMETYPE_COOP) != 0;
     int const bHideHost = RR_ScoreHostHeadless();
     int const nslots = min(g_mostConcurrentPlayers, MAXPLAYERS);
-
-    // The rows: players in the match, and players who have left (their name
-    // stays, so their last score shows). Places nobody has taken, and a host
-    // without a window, which does not play, are left out.
-    int rows[MAXPLAYERS], nrows = 0;
+    int nrows = 0;
     for (int i = 0; i < nslots; i++)
     {
         if (bHideHost && i == connecthead)
@@ -208,6 +206,18 @@ static void G_ShowScores(void)
             continue;
         rows[nrows++] = i;
     }
+    return nrows;
+}
+
+static void G_ShowScores(void)
+{
+    if (g_mostConcurrentPlayers < 2 || !(g_gametypeFlags[ud.coop] & (GAMETYPE_COOP | GAMETYPE_SCORESHEET)))
+        return;
+
+    int const bCoop = (g_gametypeFlags[ud.coop] & GAMETYPE_COOP) != 0;
+    int const nslots = min(g_mostConcurrentPlayers, MAXPLAYERS);
+    int rows[MAXPLAYERS];
+    int const nrows = G_ScoreRows(rows);
 
     int yoff = 34;
     if (nrows >= 14)
@@ -2437,32 +2447,41 @@ static void G_DisplayMPResultsScreen(void)
 
     minitext(38, 80, "Name", 8, 2+8+16+128);
     minitext(269, 80, "Kills", 8, 2+8+16+128);
-    for (i=0; i<g_mostConcurrentPlayers; i++)
+
+    // NNBuild: the players only, filling the table from its first row and
+    // column: a host without a window, which does not play, and places nobody
+    // took are left out (G_ScoreRows, as on the scoreboard in the match).
+    int shown[MAXPLAYERS];
+    int const nshown = G_ScoreRows(shown);
+
+    for (i=0; i<nshown; i++)
     {
         Bsprintf(tempbuf, "%-4d", i+1);
         minitext(92+(i*23), 80, tempbuf, RR ? 0 : 3, 2+8+16+128);
     }
 
-    for (i=0; i<g_mostConcurrentPlayers; i++)
+    for (int r=0; r<nshown; r++)
     {
         int32_t xfragtotal = 0;
-        Bsprintf(tempbuf, "%d", i+1);
+        i = shown[r];
+        Bsprintf(tempbuf, "%d", r+1);
 
         minitext(30, 90+t, tempbuf, 0, 2+8+16+128);
         minitext(38, 90+t, g_player[i].user_name, g_player[i].ps->palookup, 2+8+16+128);
 
-        for (y=0; y<g_mostConcurrentPlayers; y++)
+        for (int c=0; c<nshown; c++)
         {
+            y = shown[c];
             if (i == y)
             {
                 Bsprintf(tempbuf, "%-4d", g_player[y].ps->fraggedself);
-                minitext(92+(y*23), 90+t, tempbuf, RR ? 0 : 2, 2+8+16+128);
+                minitext(92+(c*23), 90+t, tempbuf, RR ? 0 : 2, 2+8+16+128);
                 xfragtotal -= g_player[y].ps->fraggedself;
             }
             else
             {
                 Bsprintf(tempbuf, "%-4d", g_player[i].frags[y]);
-                minitext(92+(y*23), 90+t, tempbuf, 0, 2+8+16+128);
+                minitext(92+(c*23), 90+t, tempbuf, 0, 2+8+16+128);
                 xfragtotal += g_player[i].frags[y];
             }
         }
@@ -2473,18 +2492,20 @@ static void G_DisplayMPResultsScreen(void)
         t += 7;
     }
 
-    for (y=0; y<g_mostConcurrentPlayers; y++)
+    for (int c=0; c<nshown; c++)
     {
         int32_t yfragtotal = 0;
-        for (i=0; i<g_mostConcurrentPlayers; i++)
+        y = shown[c];
+        for (int r=0; r<nshown; r++)
         {
+            i = shown[r];
             if (i == y)
                 yfragtotal += g_player[i].ps->fraggedself;
             else
                 yfragtotal += g_player[i].frags[y];
         }
         Bsprintf(tempbuf, "%-4d", yfragtotal);
-        minitext(92+(y*23), 96+(8*7), tempbuf, RR ? 0 : 2, 2+8+16+128);
+        minitext(92+(c*23), 96+(8*7), tempbuf, RR ? 0 : 2, 2+8+16+128);
     }
 
     minitext(45, 96+(8*7), "Deaths", RR ? 0 : 8, 2+8+16+128);

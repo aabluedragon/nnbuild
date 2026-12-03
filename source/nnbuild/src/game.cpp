@@ -9694,6 +9694,11 @@ static bool G_BeginMultiplayer()
         mmulti_setlegacyreject(olderPlayer, w.len);
     }
 
+    // The state of the match a newcomer receives is the same bytes from a
+    // 32-bit and a 64-bit program (savegame.cpp), so the web build joins a
+    // host of either kind as it is (mmulti.cpp, webclient_read).
+    mmulti_portablesnapshot = 1;
+
     bool const networkGame = initmultiplayersparms(netparamcount, netparam);
 
     // Joining an address from the menu (-punchtarget names it) makes this a

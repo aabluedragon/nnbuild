@@ -2703,6 +2703,11 @@ void Net_Connect(const char *srvaddr)
     char *addrstr = NULL;
     int32_t i;
 
+    // The state of the match a newcomer receives is the same bytes from a
+    // 32-bit and a 64-bit program, so the web build joins a host of either
+    // kind as it is (mmulti.cpp, webclient_read).
+    mmulti_portablesnapshot = 1;
+
     char *oursrvaddr = Xstrdup(srvaddr);
 
     Net_Disconnect();
@@ -3072,7 +3077,7 @@ void Net_GetPackets(void)
     if (g_netServer)
     {
         // NNBuild: once the match runs, a player from a web browser joins a
-        // running match, which needs a program of the host's kind (32/64-bit).
+        // running match; the page is told so (webnet.cpp).
         enet_webnet_set_running(g_netMatchRunning || (g_player[myconnectindex].ps->gm & MODE_GAME));
         Net_HandleClientPackets();
         Net_ScorePingPulse();
@@ -4530,10 +4535,12 @@ void Net_ReceiveMapVoteCancel(uint8_t *pbuf, int32_t packbufleng)
 //     the list, spawn it with the same code, empty the input queues and meet
 //     at the ready barrier. The match goes on from there.
 //
-// The state is a saved game, so the joining player needs the same kind of
-// build as the host (32-bit or 64-bit) and the same game data and scripts;
-// the container's format (Net_StateFormat) and the saved game's header say
-// so, and the load refuses anything else.
+// The state is a saved game in its portable form (sv_portable in
+// savegame.cpp): the same from a 32-bit and a 64-bit program, so a player of
+// either kind joins a host of either kind. The joining player needs the same
+// version of the program and the same game data and scripts; the container's
+// format (Net_StateFormat) and the saved game's header say so, and the load
+// refuses anything else.
 
 struct netjoinwait_t
 {
@@ -4558,12 +4565,15 @@ struct netjoingo_t
 // The state of the match is one container every game shares (glue/nnbstate.h):
 //   SAVE  the saved game (G_SaveNetSnapshot)
 //   PLYR  the weapon choices of every player (MAXPLAYERS x MAX_WEAPONS)
-// Its format is the kind of build (32-bit or 64-bit), the save version and
-// the net version: a newcomer of another kind is told so before it reads the
-// saved game, whose own header still checks the game data and scripts.
+// Its format is the form of the state, the save version and the net version:
+// a newcomer of another version is told so before it reads the saved game,
+// whose own header still checks the game data and scripts. The form was the
+// size of a pointer (4 or 8) before the state was portable, so those versions
+// and this one refuse each other's.
+#define NET_STATE_PORTABLE 0x41  // the portable saved game, its first form
 static uint32_t Net_StateFormat(void)
 {
-    return (uint32_t)sizeof(intptr_t) | ((uint32_t)(BYTEVERSION & 0xffff) << 8) | ((uint32_t)(NETVERSION & 0xff) << 24);
+    return (uint32_t)NET_STATE_PORTABLE | ((uint32_t)(BYTEVERSION & 0xffff) << 8) | ((uint32_t)(NETVERSION & 0xff) << 24);
 }
 
 // Player in the match: a "go" that waits for the ticks before it to be run.

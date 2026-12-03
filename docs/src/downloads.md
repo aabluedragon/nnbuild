@@ -19,9 +19,9 @@ points at the newest release.
 | macOS, Intel | [nnbuild-macos-x64.zip](https://github.com/aabluedragon/nnbuild/releases/latest/download/nnbuild-macos-x64.zip) | macOS 14 or later |
 
 Pick a 64-bit build unless your computer cannot run it. A 32-bit build and a
-64-bit build cannot [join each other's matches in
-progress](multiplayer/playing-online.md#32-bit-and-64-bit-builds). The 32-bit
-builds are the 32-bit Windows one and the ARMv7 Linux one.
+64-bit build [play together](multiplayer/playing-online.md#32-bit-and-64-bit-builds),
+also in matches that are already running. The 32-bit builds are the 32-bit
+Windows one and the ARMv7 Linux one.
 
 All releases, with their notes, are listed on the
 [releases page](https://github.com/aabluedragon/nnbuild/releases).

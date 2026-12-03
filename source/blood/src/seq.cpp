@@ -582,13 +582,30 @@ class SeqLoadSave : public LoadSave {
     virtual void Save(void);
 };
 
+// NNBuild: the state of a network match is the same for 32-bit and 64-bit
+// programs (LoadSave::WriteParts): of a SEQINST it holds what follows the two
+// pointers, which loading makes again.
+#define kSeqNetFrom  ((int)offsetof(SEQINST, nSeq))
+#define kSeqNetBytes ((int)(offsetof(SEQINST, isPlaying) + sizeof(((SEQINST *)0)->isPlaying) - offsetof(SEQINST, nSeq)))
+
 void SeqLoadSave::Load(void)
 {
-    Read(&siWall, sizeof(siWall));
-    Read(&siMasked, sizeof(siMasked));
-    Read(&siCeiling, sizeof(siCeiling));
-    Read(&siFloor, sizeof(siFloor));
-    Read(&siSprite, sizeof(siSprite));
+    if (bNetSnapshot)
+    {
+        ReadParts(siWall, kMaxXWalls, sizeof(SEQINST), kSeqNetFrom, kSeqNetBytes);
+        ReadParts(siMasked, kMaxXWalls, sizeof(SEQINST), kSeqNetFrom, kSeqNetBytes);
+        ReadParts(siCeiling, kMaxXSectors, sizeof(SEQINST), kSeqNetFrom, kSeqNetBytes);
+        ReadParts(siFloor, kMaxXSectors, sizeof(SEQINST), kSeqNetFrom, kSeqNetBytes);
+        ReadParts(siSprite, kMaxXSprites, sizeof(SEQINST), kSeqNetFrom, kSeqNetBytes);
+    }
+    else
+    {
+        Read(&siWall, sizeof(siWall));
+        Read(&siMasked, sizeof(siMasked));
+        Read(&siCeiling, sizeof(siCeiling));
+        Read(&siFloor, sizeof(siFloor));
+        Read(&siSprite, sizeof(siSprite));
+    }
     Read(&activeList, sizeof(activeList));
     Read(&activeCount, sizeof(activeCount));
     for (int i = 0; i < kMaxXWalls; i++)
@@ -639,11 +656,22 @@ void SeqLoadSave::Load(void)
 
 void SeqLoadSave::Save(void)
 {
-    Write(&siWall, sizeof(siWall));
-    Write(&siMasked, sizeof(siMasked));
-    Write(&siCeiling, sizeof(siCeiling));
-    Write(&siFloor, sizeof(siFloor));
-    Write(&siSprite, sizeof(siSprite));
+    if (bNetSnapshot)
+    {
+        WriteParts(siWall, kMaxXWalls, sizeof(SEQINST), kSeqNetFrom, kSeqNetBytes);
+        WriteParts(siMasked, kMaxXWalls, sizeof(SEQINST), kSeqNetFrom, kSeqNetBytes);
+        WriteParts(siCeiling, kMaxXSectors, sizeof(SEQINST), kSeqNetFrom, kSeqNetBytes);
+        WriteParts(siFloor, kMaxXSectors, sizeof(SEQINST), kSeqNetFrom, kSeqNetBytes);
+        WriteParts(siSprite, kMaxXSprites, sizeof(SEQINST), kSeqNetFrom, kSeqNetBytes);
+    }
+    else
+    {
+        Write(&siWall, sizeof(siWall));
+        Write(&siMasked, sizeof(siMasked));
+        Write(&siCeiling, sizeof(siCeiling));
+        Write(&siFloor, sizeof(siFloor));
+        Write(&siSprite, sizeof(siSprite));
+    }
     Write(&activeList, sizeof(activeList));
     Write(&activeCount, sizeof(activeCount));
 }

@@ -330,6 +330,19 @@ static int different_user_map;
 // the ready barrier, so the load must not wait there itself.
 static int sv_netsnapshot;
 
+// NNBuild: set while the state of a running match is written or read (the
+// host writes it, every machine of the match reads it). That state is
+// "portable": the same bytes from a 32-bit and a 64-bit program, so that a
+// player of either kind can join a host of either kind. A saved game keeps the
+// program's own form (and so loads the saved games of earlier versions). What
+// differs between the two kinds is what is the size of a pointer:
+//  - actor_t (the pointer to the actor's Polymer light): DS_ACTORS
+//  - g_animatePtr (offsets into sector[] kept as pointers): DS_PTRSIZED
+//  - the game variables (gamevar_t, and their values): Gv_WriteSave
+// Everything else in a saved game is of fixed-size types. The header says
+// which form a file has (savehead_t::ptrsize 0: portable).
+static int sv_portable;
+
 // XXX: keyboard input 'blocked' after load fail? (at least ESC?)
 int32_t G_LoadPlayer(savebrief_t & sv)
 {
@@ -676,7 +689,9 @@ char *G_SaveNetSnapshot(int32_t *length)
     // No picture of the screen in this one.
     intptr_t const saveshot = waloff[TILE_SAVESHOT];
     waloff[TILE_SAVESHOT] = 0;
+    sv_portable = 1;
     int const failed = sv_saveandmakesnapshot(fil, "join", 0, 0, 0, 0, false);
+    sv_portable = 0;
     waloff[TILE_SAVESHOT] = saveshot;
 
     long const size = ftell(fil);
@@ -733,11 +748,13 @@ int32_t G_LoadNetSnapshot(const char *data, int32_t length)
     ready2send = 0;
 
     savehead_t h;
+    sv_portable = 1;
     int status = sv_loadheader(fil, 0, &h);
+    sv_portable = 0;
 
     if (status != 0)
     {
-        // 1: another version of the program or other scripts, -4: 32-bit against 64-bit
+        // 1: another version of the program or other scripts, -4: not a portable state
         kclose(fil);
         unlink(temp);
         return status > 0 ? 100 + status : status;
@@ -772,7 +789,9 @@ int32_t G_LoadNetSnapshot(const char *data, int32_t length)
     Bmemcpy(currentboardfilename, boardfilename, BMAX_PATH);
 
     sv_netsnapshot = 1;
+    sv_portable = 1;
     status = sv_loadsnapshot(fil, 0, &h);
+    sv_portable = 0;
     sv_netsnapshot = 0;
 
     sv_postudload();
@@ -818,7 +837,92 @@ static uint8_t savegame_comprthres;
 #define DS_SAVEFN 256  // .ptr is function that is run when saving
 #define DS_NOCHK 1024  // don't check for diffs (and don't write out in dump) since assumed constant throughout demo
 #define DS_PROTECTFN 512
+#define DS_PTRSIZED 2048  // elements of intptr_t: int64_t in a portable state (see sv_portable)
+#define DS_ACTORS 4096    // elements of actor_t: actorportable_t in a portable state
 #define DS_END (0x70000000)
+
+// actor_t without its pointer (to the actor's Polymer light, which a load sets
+// to NULL anyway): the part before it and the part after it. actor_t is packed
+// and otherwise of fixed-size types, so these bytes are the same in a 32-bit
+// and a 64-bit program.
+#define ACTOR_PORT_HEAD offsetof(actor_t, lightptr)
+#define ACTOR_PORT_TAIL (sizeof(actor_t) - ACTOR_PORT_HEAD - sizeof(void *))
+#pragma pack(push, 1)
+struct actorportable_t
+{
+    uint8_t head[ACTOR_PORT_HEAD];
+    uint8_t tail[ACTOR_PORT_TAIL];
+};
+#pragma pack(pop)
+EDUKE32_STATIC_ASSERT(sizeof(actorportable_t) == 100);
+
+// The size of an element as the file holds it.
+static uint32_t ds_filesize(uint32_t flags, uint32_t size)
+{
+    if (sv_portable)
+    {
+        if (flags & DS_PTRSIZED)
+            return sizeof(int64_t);
+        if (flags & DS_ACTORS)
+            return sizeof(actorportable_t);
+    }
+
+    return size;
+}
+
+// Portable state: <cnt> elements at <ptr> in the form of the file, in a buffer
+// the caller frees.
+static void *ds_toportable(uint32_t flags, const void *ptr, int32_t cnt)
+{
+    if (flags & DS_PTRSIZED)
+    {
+        auto const src = (const intptr_t *)ptr;
+        auto const dst = (int64_t *)Xmalloc(cnt * sizeof(int64_t));
+
+        for (int32_t i = 0; i < cnt; i++)
+            dst[i] = src[i];
+
+        return dst;
+    }
+
+    auto const src = (const actor_t *)ptr;
+    auto const dst = (actorportable_t *)Xmalloc(cnt * sizeof(actorportable_t));
+
+    for (int32_t i = 0; i < cnt; i++)
+    {
+        auto const bytes = (const uint8_t *)&src[i];
+        Bmemcpy(dst[i].head, bytes, ACTOR_PORT_HEAD);
+        Bmemcpy(dst[i].tail, bytes + ACTOR_PORT_HEAD + sizeof(void *), ACTOR_PORT_TAIL);
+    }
+
+    return dst;
+}
+
+// ...and back.
+static void ds_fromportable(uint32_t flags, void *ptr, const void *buf, int32_t cnt)
+{
+    if (flags & DS_PTRSIZED)
+    {
+        auto const src = (const int64_t *)buf;
+        auto const dst = (intptr_t *)ptr;
+
+        for (int32_t i = 0; i < cnt; i++)
+            dst[i] = (intptr_t)src[i];
+
+        return;
+    }
+
+    auto const src = (const actorportable_t *)buf;
+    auto const dst = (actor_t *)ptr;
+
+    for (int32_t i = 0; i < cnt; i++)
+    {
+        auto const bytes = (uint8_t *)&dst[i];
+        Bmemcpy(bytes, src[i].head, ACTOR_PORT_HEAD);
+        dst[i].lightptr = NULL;
+        Bmemcpy(bytes + ACTOR_PORT_HEAD + sizeof(void *), src[i].tail, ACTOR_PORT_TAIL);
+    }
+}
 
 static int32_t ds_getcnt(const dataspec_t *spec)
 {
@@ -876,10 +980,16 @@ static uint8_t *writespecdata(const dataspec_t *spec, FILE *fil, uint8_t *dump)
 
         if (fil)
         {
-            if ((spec->flags & DS_CMP) || ((spec->flags & DS_CNTMASK) == 0 && spec->size * cnt <= savegame_comprthres))
-                fwrite(ptr, spec->size, cnt, fil);
+            uint32_t const size = ds_filesize(spec->flags, spec->size);
+            void *const    port = size != spec->size ? ds_toportable(spec->flags, ptr, cnt) : NULL;
+            void *const    data = port ? port : ptr;
+
+            if ((spec->flags & DS_CMP) || ((spec->flags & DS_CNTMASK) == 0 && size * cnt <= savegame_comprthres))
+                fwrite(data, size, cnt, fil);
             else
-                dfwrite_LZ4((void *)ptr, spec->size, cnt, fil);
+                dfwrite_LZ4(data, size, cnt, fil);
+
+            Xfree(port);
         }
 
         if (dump && (spec->flags & (DS_NOCHK|DS_CMP)) == 0)
@@ -948,10 +1058,19 @@ static int32_t readspecdata(const dataspec_t *spec, int32_t fil, uint8_t **dumpv
 
         if (fil >= 0)
         {
-            auto const mem  = (dump && (spec->flags & DS_NOCHK) == 0) ? dump : (uint8_t *)ptr;
-            bool const comp = !((spec->flags & DS_CNTMASK) == 0 && spec->size * cnt <= savegame_comprthres);
-            int const  siz  = comp ? cnt : cnt * spec->size;
-            int const  ksiz = comp ? kdfread_LZ4(mem, spec->size, siz, fil) : kread(fil, mem, siz);
+            auto const     mem  = (dump && (spec->flags & DS_NOCHK) == 0) ? dump : (uint8_t *)ptr;
+            uint32_t const size = ds_filesize(spec->flags, spec->size);
+            auto const     port = size != spec->size ? (uint8_t *)Xmalloc(size * cnt) : NULL;
+            bool const     comp = !((spec->flags & DS_CNTMASK) == 0 && size * cnt <= savegame_comprthres);
+            int const      siz  = comp ? cnt : cnt * size;
+            int const      ksiz = comp ? kdfread_LZ4(port ? port : mem, size, siz, fil) : kread(fil, port ? port : mem, siz);
+
+            if (port)
+            {
+                if (ksiz == siz)
+                    ds_fromportable(spec->flags, mem, port, cnt);
+                Xfree(port);
+            }
 
             if (ksiz != siz)
             {
@@ -1398,7 +1517,7 @@ static char svgm_script_string [] = "blK:scri";
 static const dataspec_t svgm_script[] =
 {
     { DS_STRING, (void *)svgm_script_string, 0, 1 },
-    { 0, &actor[0], sizeof(actor_t), MAXSPRITES },
+    { DS_ACTORS, &actor[0], sizeof(actor_t), MAXSPRITES },
     { DS_SAVEFN|DS_LOADFN, (void *)&sv_postactordata, 0, 1 },
     { DS_END, 0, 0, 0 }
 };
@@ -1414,7 +1533,7 @@ static const dataspec_t svgm_anmisc[] =
     { 0, &g_animateGoal[0], sizeof(g_animateGoal[0]), MAXANIMATES },
     { 0, &g_animateVel[0], sizeof(g_animateVel[0]), MAXANIMATES },
     { DS_SAVEFN, (void *)&sv_preanimateptrsave, 0, 1 },
-    { 0, &g_animatePtr[0], sizeof(g_animatePtr[0]), MAXANIMATES },
+    { DS_PTRSIZED, &g_animatePtr[0], sizeof(g_animatePtr[0]), MAXANIMATES },
     { DS_SAVEFN|DS_LOADFN , (void *)&sv_postanimateptr, 0, 1 },
     { 0, &g_curViewscreen, sizeof(g_curViewscreen), 1 },
     { 0, &g_origins[0], sizeof(g_origins[0]), ARRAY_SIZE(g_origins) },
@@ -1607,7 +1726,7 @@ int32_t sv_saveandmakesnapshot(FILE *fil, char const *name, int8_t spot, int8_t 
     Bmemcpy(h.headerstr, "E32SAVEGAME", 11);
     h.majorver = SV_MAJOR_VER;
     h.minorver = SV_MINOR_VER;
-    h.ptrsize  = sizeof(intptr_t);
+    h.ptrsize  = sv_portable ? 0 : sizeof(intptr_t);
 
     if (isAutoSave)
         h.ptrsize |= 1u << 7u;
@@ -1750,13 +1869,14 @@ int32_t sv_loadheader(int32_t fil, int32_t spot, savehead_t *h)
         }
     }
 
-    if (h->getPtrSize() != sizeof(intptr_t))
+    // 0: the portable state for a player who joins a running match (sv_portable)
+    if (h->getPtrSize() != (sv_portable ? 0 : sizeof(intptr_t)))
     {
 #ifndef DEBUGGINGAIDS
         if (havedemo)
 #endif
             OSD_Printf("File incompatible. Expected pointer size %d, found %d\n",
-                       (int32_t)sizeof(intptr_t), h->getPtrSize());
+                       sv_portable ? 0 : (int32_t)sizeof(intptr_t), h->getPtrSize());
 
         Bmemset(h->headerstr, 0, sizeof(h->headerstr));
         return -4;
@@ -1978,6 +2098,12 @@ static void sv_postactordata()
 static void sv_preanimateptrsave()
 {
     G_Util_PtrToIdx(g_animatePtr, g_animateCnt, sector, P2I_FWD);
+
+    // The unused ones hold what they last pointed at, an address of this
+    // program; a portable state holds nothing of this program's addresses.
+    if (sv_portable)
+        for (int i = g_animateCnt; i < MAXANIMATES; i++)
+            g_animatePtr[i] = NULL;
 }
 static void sv_postanimateptr()
 {
@@ -2076,7 +2202,7 @@ static uint8_t *dosaveplayer2(FILE *fil, uint8_t *mem)
     PRINTSIZE("script");
     mem=writespecdata(svgm_anmisc, fil, mem);  // animates, quotes & misc.
     PRINTSIZE("animisc");
-    Gv_WriteSave(fil);  // gamevars
+    Gv_WriteSave(fil, sv_portable);  // gamevars
     mem=writespecdata((const dataspec_t *)svgm_vars, 0, mem);
     PRINTSIZE("vars");
 
@@ -2106,7 +2232,7 @@ static int32_t doloadplayer2(int32_t fil, uint8_t **memptr)
 
     int i;
 
-    if ((i = Gv_ReadSave(fil))) return i;
+    if ((i = Gv_ReadSave(fil, sv_portable))) return i;
 
     if (mem)
     {

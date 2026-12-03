@@ -246,6 +246,75 @@ static void MSkip(MFILE_READ fil, size_t bytes)
 }
 #define MREAD_LOCAL(ptr, size, num, handle) do { if (s_netSnap) MSkip((handle), (size_t)(size) * (num)); else MREAD((ptr), (size), (num), (handle)); } while (0)
 
+// Structures that hold pointers have another layout in a 32-bit program than
+// in a 64-bit one, and a snapshot must mean the same to both: a player of
+// either kind can join a match the other hosts. In a snapshot they are written
+// member by member (savesnap.h lists the members), each pointer as 8 bytes. A
+// saved game is still written as it always was.
+struct snap_field_t
+{
+    uint32_t offset, size;
+    uint8_t pointer;
+};
+#define SNAP_FIELD(T, member, isPointer) { (uint32_t)offsetof(T, member), (uint32_t)sizeof(((T *)0)->member), isPointer }
+#include "savesnap.h"
+
+static void SnapWrite(MFILE_WRITE fil, void const *obj, snap_field_t const *fields, size_t count, size_t size)
+{
+    if (!s_netSnap)
+    {
+        MWRITE(obj, size, 1, fil);
+        return;
+    }
+    auto const base = (uint8_t const *)obj;
+    for (size_t i = 0; i < count; i++)
+    {
+        if (fields[i].pointer)
+        {
+            // A pointer, or an index the save keeps in one (PanelSpriteToNdx).
+            int64_t const value = (intptr_t)*(void * const *)(base + fields[i].offset);
+            MWRITE(&value, sizeof(value), 1, fil);
+        }
+        else
+            MWRITE(base + fields[i].offset, fields[i].size, 1, fil);
+    }
+}
+
+static void SnapRead(MFILE_READ fil, void *obj, snap_field_t const *fields, size_t count, size_t size)
+{
+    if (!s_netSnap)
+    {
+        MREAD(obj, size, 1, fil);
+        return;
+    }
+    auto const base = (uint8_t *)obj;
+    memset(base, 0, size);
+    for (size_t i = 0; i < count; i++)
+    {
+        if (fields[i].pointer)
+        {
+            int64_t value = 0;
+            MREAD(&value, sizeof(value), 1, fil);
+            *(void **)(base + fields[i].offset) = (void *)(intptr_t)value;
+        }
+        else
+            MREAD(base + fields[i].offset, fields[i].size, 1, fil);
+    }
+}
+
+// The size a structure takes in a snapshot.
+static uint32_t SnapSize(snap_field_t const *fields, size_t count)
+{
+    uint32_t total = 0;
+    for (size_t i = 0; i < count; i++)
+        total += fields[i].pointer ? 8 : fields[i].size;
+    return total;
+}
+
+#define SNAP_WRITE(fil, obj, T) SnapWrite((fil), (obj), snap_##T, ARRAY_SIZE(snap_##T), sizeof(T))
+#define SNAP_READ(fil, obj, T) SnapRead((fil), (obj), snap_##T, ARRAY_SIZE(snap_##T), sizeof(T))
+#define SNAP_SIZE(T) SnapSize(snap_##T, ARRAY_SIZE(snap_##T))
+
 extern SWBOOL GamePaused;
 extern SWBOOL left_foot;
 extern short wait_active_check_offset;
@@ -357,6 +426,17 @@ int SaveSymDataInfo(MFILE_WRITE fil, void *ptr)
         return 1;
     }
 
+    if (s_netSnap)
+    {
+        // An element and the place in it rather than a byte offset: arrays of
+        // structures with pointers in them (animation states, action sets)
+        // have elements of another size in a program of the other kind.
+        unsigned int const elemSize = Saveable_DataElemSize(&sym);
+        uint32_t const portable[4] = { sym.module, sym.index, sym.offset / elemSize, sym.offset % elemSize };
+        MWRITE(portable, sizeof(portable), 1, fil);
+        return 0;
+    }
+
     MWRITE(&sym, sizeof(sym), 1, fil);
 
     return 0;
@@ -398,7 +478,15 @@ int LoadSymDataInfo(MFILE_READ fil, void **ptr)
 {
     saveddatasym sym;
 
-    MREAD(&sym, sizeof(sym), 1, fil);
+    if (s_netSnap)
+    {
+        uint32_t portable[4] = {};
+        MREAD(portable, sizeof(portable), 1, fil);
+        sym.module = portable[0], sym.index = portable[1], sym.offset = 0;
+        sym.offset = portable[2] * Saveable_DataElemSize(&sym) + portable[3];
+    }
+    else
+        MREAD(&sym, sizeof(sym), 1, fil);
 
     return Saveable_RestoreDataSym(&sym, ptr);
 }
@@ -506,7 +594,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
             pp->MiniBarAmmoDigit[ndx] = (PANEL_SPRITEp)(intptr_t)PanelSpriteToNdx(&Player[i], pp->MiniBarAmmoDigit[ndx]);
 #endif
 
-        MWRITE(&tp, sizeof(PLAYER),1,fil);
+        SNAP_WRITE(fil, &tp, PLAYER);
 
         //////
 
@@ -547,7 +635,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
 
             // Panel Sprite - save in structure
             psp->sibling = (PANEL_SPRITEp)(intptr_t)PanelSpriteToNdx(pp, cur->sibling);
-            MWRITE(psp, sizeof(PANEL_SPRITE),1,fil);
+            SNAP_WRITE(fil, psp, PANEL_SPRITE);
 
             saveisshot |= SaveSymDataInfo(fil, psp->PlayerP);
             saveisshot |= SaveSymDataInfo(fil, psp->State);
@@ -631,7 +719,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
             memcpy(&tu, User[i], sizeof(USER));
             u = &tu;
 
-            MWRITE(u,sizeof(USER),1,fil);
+            SNAP_WRITE(fil, u, USER);
 
             if (u->WallShade)
             {
@@ -640,7 +728,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
 
             if (u->rotator)
             {
-                MWRITE(u->rotator,sizeof(*u->rotator),1,fil);
+                SNAP_WRITE(fil, u->rotator, ROTATOR);
                 if (u->rotator->origx)
                     MWRITE(u->rotator->origx,sizeof(*u->rotator->origx)*u->rotator->num_walls,1,fil);
                 if (u->rotator->origy)
@@ -674,7 +762,8 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
     // Sector object
     //
 
-    MWRITE(SectorObject, sizeof(SectorObject),1,fil);
+    for (i = 0; i < (int)SIZ(SectorObject); i++)
+        SNAP_WRITE(fil, &SectorObject[i], SECTOR_OBJECT);
 
     for (ndx = 0; ndx < (short)SIZ(SectorObject); ndx++)
     {
@@ -699,11 +788,18 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
     MWRITE(&y_max_bound, sizeof(y_max_bound),1,fil);
 
 
-    MWRITE(Track, sizeof(Track),1,fil);
+    for (i = 0; i < (int)SIZ(Track); i++)
+        SNAP_WRITE(fil, &Track[i], TRACK);
     for (i = 0; i < MAX_TRACKS; i++)
     {
-        ASSERT(Track[i].TrackPoint);
-        if (Track[i].NumPoints == 0)
+        // Another game's level (Duke's, with --game.levels) is set up without
+        // SW's tracks, so none has a record: write the one empty record the
+        // loader reads for a track without points. The late-join snapshot of
+        // such a level crashed the host here.
+        static TRACK_POINT const noTrackPoint = {};
+        if (Track[i].TrackPoint == NULL)
+            MWRITE(&noTrackPoint, sizeof(TRACK_POINT),1,fil);
+        else if (Track[i].NumPoints == 0)
             MWRITE(Track[i].TrackPoint, sizeof(TRACK_POINT),1,fil);
         else
             MWRITE(Track[i].TrackPoint, Track[i].NumPoints * sizeof(TRACK_POINT),1,fil);
@@ -761,7 +857,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
                 }
             }
         }
-        MWRITE(a,sizeof(ANIM),1,fil);
+        SNAP_WRITE(fil, a, ANIM);
 
         if ((intptr_t)a->ptr == -2 || (intptr_t)a->ptr == -3)
         {
@@ -785,7 +881,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
         MWRITE(&ndx,sizeof(ndx),1,fil);
 
         memcpy(a,&Anim[i],sizeof(ANIM));
-        MWRITE(a,sizeof(ANIM),1,fil);
+        SNAP_WRITE(fil, a, ANIM);
 
         saveisshot |= SaveSymDataInfo(fil, a->ptr);
         saveisshot |= SaveSymCodeInfo(fil, a->callback);
@@ -843,7 +939,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
             MWRITE(&ndx,sizeof(ndx),1,fil);
             // (This wrote from &otp: the bytes of the pointer variable and
             // whatever followed it in memory, not the entry.)
-            MWRITE(otp,sizeof(*otp),1,fil);
+            SNAP_WRITE(fil, otp, ORG_TILE);
             ndx++;
         }
         ndx = -1;
@@ -905,6 +1001,12 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
 
     if (s_netSnap)
         NetExtrasWrite(fil);
+
+    // Another game's level (Duke's): the state of its effects and actors.
+    extern int32_t SW_CrossplayDukeLevelsActive(void);
+    extern void SW_CrossplayStateWrite(void (*write)(void const *, size_t, void *), void *ctx);
+    if (s_netSnap && SW_CrossplayDukeLevelsActive())
+        SW_CrossplayStateWrite([](void const *p, size_t n, void *f) { MWRITE(p, n, 1, (MFILE_WRITE)f); }, fil);
 
     return saveisshot;
 }
@@ -1038,7 +1140,7 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
     {
         pp = &Player[i];
 
-        MREAD(pp, sizeof(*pp), 1, fil);
+        SNAP_READ(fil, pp, PLAYER);
 
         saveisshot |= LoadSymDataInfo(fil, (void **)&pp->remote_sprite);
         saveisshot |= LoadSymDataInfo(fil, (void **)&pp->remote.sop_control);
@@ -1079,7 +1181,7 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
             psp = (PANEL_SPRITEp)CallocMem(sizeof(PANEL_SPRITE), 1);
             ASSERT(psp);
 
-            MREAD(psp, sizeof(PANEL_SPRITE),1,fil);
+            SNAP_READ(fil, psp, PANEL_SPRITE);
             INSERT_TAIL(&pp->PanelSpriteList,psp);
 
             saveisshot |= LoadSymDataInfo(fil, (void **)&psp->PlayerP);
@@ -1142,7 +1244,7 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
     while (SpriteNum != -1)
     {
         User[SpriteNum] = u = (USERp)CallocMem(sizeof(USER), 1);
-        MREAD(u,sizeof(USER),1,fil);
+        SNAP_READ(fil, u, USER);
 
         if (u->WallShade)
         {
@@ -1153,7 +1255,7 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
         if (u->rotator)
         {
             u->rotator = (ROTATORp)CallocMem(sizeof(*u->rotator), 1);
-            MREAD(u->rotator,sizeof(*u->rotator),1,fil);
+            SNAP_READ(fil, u->rotator, ROTATOR);
 
             if (u->rotator->origx)
             {
@@ -1190,7 +1292,8 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
         MREAD(&SpriteNum,sizeof(SpriteNum),1,fil);
     }
 
-    MREAD(SectorObject, sizeof(SectorObject),1,fil);
+    for (i = 0; i < (int)SIZ(SectorObject); i++)
+        SNAP_READ(fil, &SectorObject[i], SECTOR_OBJECT);
 
     for (ndx = 0; ndx < (short)SIZ(SectorObject); ndx++)
     {
@@ -1214,7 +1317,8 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
     MREAD(&x_max_bound, sizeof(x_max_bound),1,fil);
     MREAD(&y_max_bound, sizeof(y_max_bound),1,fil);
 
-    MREAD(Track, sizeof(Track),1,fil);
+    for (i = 0; i < (int)SIZ(Track); i++)
+        SNAP_READ(fil, &Track[i], TRACK);
     for (i = 0; i < MAX_TRACKS; i++)
     {
         if (Track[i].NumPoints == 0)
@@ -1244,7 +1348,7 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
     for (i = 0; i < AnimCnt; i++)
     {
         a = &Anim[i];
-        MREAD(a,sizeof(ANIM),1,fil);
+        SNAP_READ(fil, a, ANIM);
 
         if ((intptr_t)a->ptr == -2)
         {
@@ -1284,7 +1388,7 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
 
         AnimCnt++;
 
-        MREAD(a,sizeof(ANIM),1,fil);
+        SNAP_READ(fil, a, ANIM);
 
         saveisshot |= LoadSymDataInfo(fil, (void **)&a->ptr);
         saveisshot |= LoadSymCodeInfo(fil, (void **)&a->callback);
@@ -1346,7 +1450,7 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
             otp = (OrgTileP)CallocMem(sizeof(*otp), 1);
             ASSERT(otp);
 
-            MREAD(otp, sizeof(*otp),1,fil);
+            SNAP_READ(fil, otp, ORG_TILE);
             INSERT_TAIL(otlist[i],otp);
         }
     }
@@ -1429,6 +1533,16 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
 
     if (s_netSnap)
         NetExtrasRead(fil);
+
+    extern int32_t SW_CrossplayDukeLevelsActive(void);
+    extern int SW_CrossplayStateRead(int (*read)(void *, size_t, void *), void *ctx);
+    if (s_netSnap && SW_CrossplayDukeLevelsActive() &&
+        SW_CrossplayStateRead([](void *p, size_t n, void *f) {
+            MFILE_READ const mf = (MFILE_READ)f;
+            MREAD(p, n, 1, mf);
+            return mf->err ? -1 : 0;
+        }, fil))
+        fil->err = 1;
 
     int const ranShort = fil->err;
     MCLOSE_READ(fil);
@@ -1562,19 +1676,21 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
 // ---------------------------------------------------------------------------
 
 // What must be the same on the two computers for the block to mean the same
-// thing: it holds whole structures, pointers included.
+// thing. The structures with pointers in them count by their size in a
+// snapshot, which is the same for 32-bit and 64-bit programs (SnapWrite).
 uint32_t SW_NetSnapshotFormat(void)
 {
     uint32_t h = 2166136261u;
     uint32_t const parts[] =
     {
-        (uint32_t)GameVersion, (uint32_t)sizeof(void *),
-        (uint32_t)sizeof(PLAYER), (uint32_t)sizeof(USER), (uint32_t)sizeof(SECT_USER),
-        (uint32_t)sizeof(SECTOR_OBJECT), (uint32_t)sizeof(PANEL_SPRITE), (uint32_t)sizeof(ANIM),
+        (uint32_t)GameVersion,
+        SNAP_SIZE(PLAYER), SNAP_SIZE(USER), (uint32_t)sizeof(SECT_USER),
+        SNAP_SIZE(SECTOR_OBJECT), SNAP_SIZE(PANEL_SPRITE), SNAP_SIZE(ANIM),
+        SNAP_SIZE(ROTATOR), SNAP_SIZE(TRACK), SNAP_SIZE(ORG_TILE),
         (uint32_t)sizeof(SPRITE), (uint32_t)sizeof(SECTOR), (uint32_t)sizeof(WALL),
-        (uint32_t)sizeof(Track), (uint32_t)sizeof(gs), (uint32_t)sizeof(gNet),
+        (uint32_t)sizeof(gs), (uint32_t)sizeof(gNet),
         (uint32_t)MAXSPRITES, (uint32_t)MAXSECTORS, (uint32_t)MAXWALLS, (uint32_t)MAXTILES,
-        4u,   // raise when the layout of a snapshot changes
+        5u,   // raise when the layout of a snapshot changes
     };
     for (uint32_t const part : parts)
         for (int b = 0; b < 4; b++)

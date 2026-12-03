@@ -34,9 +34,8 @@ Some words used on this page:
   `You cannot play with different versions of NNBuild!`. Releases before
   1.0.7 use another network protocol than 1.0.7 and later, and cannot play
   with them at all; no two of 1.0.7 to 1.0.12 can play together either.
-- **Use the 64-bit build unless your computer cannot run it.** To join a match
-  that is already running, your build must be of the same kind as the host's:
-  64-bit with 64-bit, or 32-bit with 32-bit. See
+- **Use the 64-bit build unless your computer cannot run it.** 32-bit and
+  64-bit builds play together. See
   [32-bit and 64-bit builds](#32-bit-and-64-bit-builds).
 - **Tell NNBuild which lobby server to use**, if you want a server list. See
   the next section.
@@ -247,17 +246,17 @@ the level together with everyone else.
 
 ### 32-bit and 64-bit builds
 
-NNBuild comes as a 64-bit build and as a 32-bit build. A player cannot join a
-running match with the other kind. The running match is sent to a new player
-in the form of a saved game, and a saved game made by one kind of build cannot
-be read by the other.
+NNBuild comes as a 64-bit build and as a 32-bit build. Since 1.0.16 they play
+together in every game: a player of either kind can join a match of either
+kind, also while it runs. The running match is sent to a new player in a form
+that both kinds read the same way.
 
 - **Use the 64-bit build unless your computer cannot run it.** The
   [Downloads](../downloads.md) page lists the builds.
-- A player with the 32-bit build cannot join a running match on a 64-bit host.
-  A player with the 64-bit build cannot join a running match on a 32-bit host.
-- 64-bit with 64-bit works, and 32-bit with 32-bit works. The operating system
-  does not matter. A Windows player can join a Linux server, for example.
+- The operating system does not matter either. A Windows player can join a
+  Linux server, for example.
+- Up to 1.0.15, a player could join a running match only with a build of the
+  same kind as the host's.
 
 The 32-bit builds are the 32-bit Windows build and the ARMv7 Linux build.
 Joining a running match between those two has not been tried.

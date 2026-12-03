@@ -17,13 +17,20 @@
 #   dist/web-blood/  Blood: index.html, nblood.js + nblood.wasm, nblood64.js + nblood64.wasm
 #   dist/web-rr/   Redneck Rampage: index.html, rednukem.js + rednukem.wasm,
 #                  rednukem64.js + rednukem64.wasm
+#   dist/web-swinduke/  Shadow Warrior in Duke Nukem 3D (Lo Wang in Duke's
+#                  levels): index.html, nnbuildsw.js + nnbuildsw.wasm and the
+#                  64-bit pair. The one combined program: NNBuild with Shadow
+#                  Warrior merged in (WITH_SW=1), since the mode needs Duke's
+#                  level code and Shadow Warrior's game together. Not built
+#                  unless asked for in WEB_GAMES.
 #
 # Put a folder's files on any web server. The page asks the player for the
 # game's data file (DUKE3D.GRP, SW.GRP, REDNECK.GRP; Blood's BLOOD.RFF and the
 # files that go with it), or uses what lies next to it on the server.
 #
 # Environment:
-#   WEB_GAMES   the games to build: "duke sw blood rr" (the default), or some of them
+#   WEB_GAMES   the games to build: "duke sw blood rr" (the default), or some of
+#               them, and "swinduke" for the combined program
 #   WEB_64      the games that also get a 64-bit build (default: the same four);
 #               "duke" leaves out the others' 64-bit programs
 #   WEB_JOBS    how many compilers make runs at once (default: one for each processor)
@@ -44,20 +51,38 @@ fi
 
 jobs=${WEB_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)}
 games=${WEB_GAMES:-duke sw blood rr}
-wide=${WEB_64:-duke sw blood rr}
+wide=${WEB_64:-duke sw blood rr swinduke}
 obj=${WEB_OBJ:-obj-web}
 
 # What each game is called: the page's name for it (the "games" list in
 # platform/web/index.html), what make is asked for, the program that comes
 # out, and the game's folder under dist/.
 describe() {
+    extra=""; objsuffix=""
     case "$1" in
         duke) target=nnbuild;   program=nnbuild; folder=web ;;
+        swinduke) target=nnbuild; program=nnbuild; folder=web-swinduke
+                  extra="WITH_SW=1"; objsuffix="-swinduke" ;;
         sw)   target=voidsw.js; program=voidsw;  folder=web-sw ;;
         blood) target=nblood.js; program=nblood; folder=web-blood ;;
         rr)   target=rednukem.js; program=rednukem; folder=web-rr ;;
-        *)    echo "build-web.sh: no such game: $1 (duke, sw, blood, rr)" >&2; exit 1 ;;
+        *)    echo "build-web.sh: no such game: $1 (duke, sw, blood, rr, swinduke)" >&2; exit 1 ;;
     esac
+    # The name the program has in its folder: the combined program is renamed,
+    # and its loader script is pointed at the renamed .wasm.
+    out=$program
+    [ "$1" = swinduke ] && out=nnbuildsw
+    return 0
+}
+
+# Copies the program just built as <out><bits>.js/.wasm into dist/<folder>.
+install_program() {
+    if [ "$out" = "$program" ]; then
+        cp "$program.js" "dist/$folder/$out$1.js"
+    else
+        sed "s/$program\.wasm/$out.wasm/g" "$program.js" > "dist/$folder/$out$1.js"
+    fi
+    cp "$program.wasm" "dist/$folder/$out$1.wasm"
 }
 
 has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
@@ -69,10 +94,10 @@ for game in $games; do
     # The 32-bit and the 64-bit build come out under the same name, and make
     # cannot tell them apart: it is always linked anew.
     rm -f "$program.js" "$program.wasm"
-    make -j"$jobs" "$target" PLATFORM=EMSCRIPTEN PRETTY_OUTPUT=0 obj="$obj" "$@"
+    make -j"$jobs" "$target" PLATFORM=EMSCRIPTEN PRETTY_OUTPUT=0 obj="$obj$objsuffix" $extra "$@"
     mkdir -p "dist/$folder"
     sed "s/<html lang=\"en\" data-game=\"duke\">/<html lang=\"en\" data-game=\"$game\">/" platform/web/index.html > "dist/$folder/index.html"
-    cp "$program.js" "$program.wasm" "dist/$folder/"
+    install_program ""
 done
 
 # The 64-bit builds: a player can only join a running match on a host of the
@@ -83,12 +108,12 @@ for game in $games; do
     has "$wide" "$game" || continue
     describe "$game"
     rm -f "$program.js" "$program.wasm"
-    make -j"$jobs" "$target" PLATFORM=EMSCRIPTEN WEB64=1 PRETTY_OUTPUT=0 obj="${obj}64" "$@"
-    cp "$program.js" "dist/$folder/${program}64.js"
-    cp "$program.wasm" "dist/$folder/${program}64.wasm"
+    make -j"$jobs" "$target" PLATFORM=EMSCRIPTEN WEB64=1 PRETTY_OUTPUT=0 obj="${obj}64$objsuffix" $extra "$@"
+    install_program 64
 
-    # Leave the 32-bit build under the program's name in the source folder, as before.
-    cp "dist/$folder/$program.js" "dist/$folder/$program.wasm" .
+    # Leave the 32-bit build under the program's name in the source folder, as
+    # before (not the combined program, which shares the name with Duke's).
+    [ "$out" = "$program" ] && cp "dist/$folder/$program.js" "dist/$folder/$program.wasm" .
 done
 
 for game in $games; do

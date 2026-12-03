@@ -2744,6 +2744,26 @@ static bool viewScoreInMatch(int nPlayer)
     return false;
 }
 
+// NNBuild: the players a score table lists, in slot order, into nRows[] (room
+// for kMaxPlayers); returns how many. Players in the match, and players who
+// have left (their name stays, so their last score shows). Places nobody has
+// taken, spectators and a host without a window, which do not play, are left
+// out. Used by the scoreboard during the match and by the table at its end
+// (CKillMgr::Draw, endgame.cpp).
+int viewScoreRows(int *nRows)
+{
+    int nCount = 0;
+    for (int i = 0; i < kMaxPlayers; i++)
+    {
+        if (viewPlayerWatchesOnly(i))
+            continue;
+        if (!viewScoreInMatch(i) && gProfile[i].name[0] == 0)
+            continue;
+        nRows[nCount++] = i;
+    }
+    return nCount;
+}
+
 // A name in the list: at most 14 letters, in capitals as on the frag bar.
 static const char *viewScoreName(int nPlayer, char *pBuf)
 {
@@ -2759,20 +2779,8 @@ void viewDrawScoreboard(void)
 
     int const kScoreFont = 4;   // the font of the frag bar, which takes the player colours
     bool const bCoop = gGameOptions.nGameType == kGameTypeCoop;
-    bool const bHideHost = netScoreHostHeadless();
-
-    // The rows: players in the match, and players who have left (their name
-    // stays, so their last score shows). Places nobody has taken, and a host
-    // without a window, which does not play, are left out.
-    int nRows[kMaxPlayers], nCount = 0;
-    for (int i = 0; i < kMaxPlayers; i++)
-    {
-        if (bHideHost && i == connecthead)
-            continue;
-        if (!viewScoreInMatch(i) && gProfile[i].name[0] == 0)
-            continue;
-        nRows[nCount++] = i;
-    }
+    int nRows[kMaxPlayers];
+    int const nCount = viewScoreRows(nRows);
 
     int const x0 = 28;            // #
     int const xName = x0 + 12;

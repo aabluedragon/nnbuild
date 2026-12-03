@@ -97,8 +97,9 @@ char gNetAddress[48];
 int gNetPort = kNetDefaultPort;
 int gNetPortLocal = -1;
 
-const short kNetVersion = 0x249;   // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces;
-                                   // 0x249: the state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h
+const short kNetVersion = 0x24a;   // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces;
+                                   // 0x249: the state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h;
+                                   // 0x24a: the state is the same for 32-bit and 64-bit programs
 
 PKT_STARTGAME gPacketStartGame;
 
@@ -144,9 +145,10 @@ enum {
 
 // The state of the match is a saved game, and a saved game is made of the
 // program's own structures. Host and joining player must have them alike.
+// Their pointers are left out of it (LoadSave::WriteParts), so a 32-bit and a
+// 64-bit program can be in one match; the sizes are those of what it holds.
 struct PKT_JOININFO {
     short netVersion, byteVersion;
-    int ptrSize;
     int sizePlayer, sizeXSprite, sizeSprite, sizeXSector, sizeXWall, sizeGameOptions, sizeProfile;
     char zIniName[32];  // the episode file, without its folder, in capitals: it names the levels, and the game looks at it
 };
@@ -156,9 +158,8 @@ static void netJoinInfoFill(PKT_JOININFO *pInfo)
     memset(pInfo, 0, sizeof(*pInfo));
     pInfo->netVersion = kNetVersion;
     pInfo->byteVersion = BYTEVERSION;
-    pInfo->ptrSize = (int)sizeof(void *);
-    pInfo->sizePlayer = (int)sizeof(PLAYER);
-    pInfo->sizeXSprite = (int)sizeof(XSPRITE);
+    pInfo->sizePlayer = LoadSave::NetPlayerSize();
+    pInfo->sizeXSprite = LoadSave::NetXSpriteSize();
     pInfo->sizeSprite = (int)sizeof(spritetype);
     pInfo->sizeXSector = (int)sizeof(XSECTOR);
     pInfo->sizeXWall = (int)sizeof(XWALL);
@@ -179,8 +180,8 @@ static void netJoinInfoDescribe(char *pzText, size_t nTextSize, const PKT_JOININ
         Bsnprintf(pzText, nTextSize, "it plays %.31s and we play %.31s", pTheirs->zIniName, pMine->zIniName);
     else
         Bsnprintf(pzText, nTextSize, "the two programs are not built alike (net version %x and %x, save version %d and %d, "
-                  "%d and %d bit, player data of %d and %d bytes)", pTheirs->netVersion, pMine->netVersion, pTheirs->byteVersion,
-                  pMine->byteVersion, pTheirs->ptrSize*8, pMine->ptrSize*8, pTheirs->sizePlayer, pMine->sizePlayer);
+                  "player data of %d and %d bytes)", pTheirs->netVersion, pMine->netVersion, pTheirs->byteVersion,
+                  pMine->byteVersion, pTheirs->sizePlayer, pMine->sizePlayer);
 }
 
 // The state of the match (kNetPktJoinState) is one container every game
@@ -1977,6 +1978,10 @@ bool netLateJoinClient(void) { return false; }
 void netInitialize(bool bConsole)
 {
     netDeinitialize();
+    // The state of the match a newcomer receives is the same bytes from a
+    // 32-bit and a 64-bit program, so the web build joins a host of either
+    // kind as it is (mmulti.cpp, webclient_read).
+    mmulti_portablesnapshot = 1;
     memset(gPlayerReady, 0, sizeof(gPlayerReady));
     netResetState();
 #ifndef NETCODE_DISABLE

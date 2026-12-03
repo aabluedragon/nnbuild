@@ -121,6 +121,11 @@ int mmulti_connectlist_set(unsigned int mask, int maxslots);
 // Does not return. Shared by every game's web build.
 void mmulti_webrestart(const char *what, const char *value);
 #endif
+// Set by a game whose late-join snapshot reads the same in 32-bit and 64-bit
+// programs: its web build then joins a host of the other kind as it is,
+// rather than loading its other build (or giving up, where the browser has
+// only the one).
+extern int mmulti_portablesnapshot;
 void mmulti_flushpackets(void);
 void mmulti_generic(int other, unsigned char *bufptr, int messleng, int command);
 int isvalidipaddress(const char *st);

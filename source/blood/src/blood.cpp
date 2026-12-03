@@ -1398,9 +1398,12 @@ static void netTestHooks(void)
         nVel = Bcrc32(vel, sizeof(vel), nVel);
         if (spr.extra > 0 && spr.extra < kMaxXSprites)
         {
-            XSPRITE xspr = xsprite[spr.extra];
-            xspr.aiState = NULL; // an address in this program
-            nXSprites = Bcrc32(&xspr, sizeof(xspr), nXSprites);
+            // aiState, an address in this program, is left out: the sums are
+            // the same in 32-bit and 64-bit programs
+            XSPRITE const &xspr = xsprite[spr.extra];
+            size_t const nGap = offsetof(XSPRITE, aiState), nAfter = nGap + sizeof(xspr.aiState);
+            nXSprites = Bcrc32(&xspr, nGap, nXSprites);
+            nXSprites = Bcrc32((char const *)&xspr + nAfter, sizeof(XSPRITE) - nAfter, nXSprites);
         }
     }
     for (int i = 0; i < numsectors; i++)
@@ -1429,8 +1432,8 @@ static void netTestHooks(void)
         if (wal.extra > 0 && wal.extra < kMaxXWalls)
             nXWalls = Bcrc32(&xwall[wal.extra], sizeof(XWALL), nXWalls);
     }
-    for (int i = connecthead; i >= 0; i = connectpoint2[i]) // after the three addresses the structure starts with
-        nPlayers = Bcrc32((char *)&gPlayer[i] + offsetof(PLAYER, input), sizeof(PLAYER) - offsetof(PLAYER, input), nPlayers) + i;
+    for (int i = connecthead; i >= 0; i = connectpoint2[i]) // after the three addresses the structure starts with, up to the padding at its end
+        nPlayers = Bcrc32((char *)&gPlayer[i] + offsetof(PLAYER, input), LoadSave::NetPlayerSize(), nPlayers) + i;
     fprintf(pDump, "L=%d level=%d.%d#%d rng=%08x players=%d ply=%08x sprites=%d spr=%08x xspr=%08x vel=%08x sec=%08x xsec=%08x wall=%08x xwall=%08x",
             gLevelTime, gGameOptions.nEpisode+1, gGameOptions.nLevel+1, gLevelStartCount, (unsigned int)wrandomseed, numplayers, nPlayers, nSpriteCount, nSprites, nXSprites, nVel, nSectors, nXSectors, nWalls, nXWalls);
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) // where each player is, its health and its frags, for a test to see them play

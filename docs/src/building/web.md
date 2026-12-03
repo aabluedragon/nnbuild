@@ -122,17 +122,11 @@ builds, `WEB_OBJ=<folder>` puts the object files elsewhere and
 PLATFORM=EMSCRIPTEN` (Blood) or `make rednukem.js PLATFORM=EMSCRIPTEN`
 (Redneck Rampage); add `WEB64=1` for the 64-bit build.
 
-The program is built twice. The 32-bit build runs in every browser and is the
-one used for playing alone. The 64-bit build is for joining a match that is
-already running on a 64-bit host, which nearly every host is: the state of a
-running match is sent as a saved game, and saved games differ between 32-bit
-and 64-bit programs. The page picks the build by itself.
-
-Shadow Warrior's 64-bit build is there for the day its matches can be joined
-while they run; today a 32-bit page joins a 64-bit host's match as well, since
-the match starts after everyone has joined. Blood and Redneck Rampage use
-theirs: a player who joins one of their running matches gets the match's
-state as a saved game, as in Duke Nukem 3D.
+The program is built twice, 32-bit and 64-bit. The 32-bit build runs in every
+browser, including those without 64-bit WebAssembly (Safari). Either build can
+join a match on a host of either kind, also while it runs: the state of a
+running match is sent in a form that 32-bit and 64-bit programs read the same
+way. The page picks the build by itself.
 
 The script passes its arguments on to `make`. For readable error messages and
 stack traces while debugging, add

@@ -46,6 +46,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "sound.h"
 #include "view.h"
 #include "weather.h"
+#include "player.h"
 #ifdef NOONE_EXTENSIONS
 #include "nnexts.h"
 #endif
@@ -169,6 +170,44 @@ void LoadSave::Write(void const *pData, int nSize)
     }
     RawWrite(pData, nSize);
 }
+
+void LoadSave::WriteParts(void const *pArray, int nCount, int nStride, int nFrom, int nBytes)
+{
+    char *pBuffer = (char *)Xmalloc(max(nCount * nBytes, 1));
+    for (int i = 0; i < nCount; i++)
+        memcpy(pBuffer + i * nBytes, (char const *)pArray + i * nStride + nFrom, nBytes);
+    Write(pBuffer, nCount * nBytes);
+    Xfree(pBuffer);
+}
+
+void LoadSave::ReadParts(void *pArray, int nCount, int nStride, int nFrom, int nBytes)
+{
+    char *pBuffer = (char *)Xmalloc(max(nCount * nBytes, 1));
+    Read(pBuffer, nCount * nBytes);
+    for (int i = 0; i < nCount; i++)
+        memcpy((char *)pArray + i * nStride + nFrom, pBuffer + i * nBytes, nBytes);
+    Xfree(pBuffer);
+}
+
+// The parts of the structures with pointers that the state of a network match
+// holds (WriteParts). A PLAYER starts with three pointers; nothing after them
+// is aligned to more than 4 bytes, so the rest is laid out alike in 32-bit and
+// 64-bit programs, but for the padding at the end. XSPRITE is packed and has
+// one pointer, aiState. A SEQINST starts with two pointers. The sizes are
+// checked here: a pointer (or a long, a size_t) added to the part kept, or a
+// field that changes the layout, must be dealt with in the state's code, and
+// the number below changed with it.
+#define kNetPlayerBytes  ((int)(offsetof(PLAYER, pPosture) + sizeof(((PLAYER *)0)->pPosture) - offsetof(PLAYER, input)))
+#define kNetXSpriteGap   ((int)offsetof(XSPRITE, aiState))
+#define kNetXSpriteAfter ((int)(offsetof(XSPRITE, aiState) + sizeof(AISTATE *)))
+EDUKE32_STATIC_ASSERT(offsetof(PLAYER, input) == 3 * sizeof(void *));
+EDUKE32_STATIC_ASSERT(offsetof(PLAYER, pPosture) + sizeof(((PLAYER *)0)->pPosture) - offsetof(PLAYER, input) == 1668);
+EDUKE32_STATIC_ASSERT(offsetof(XSPRITE, aiState) == 54 && sizeof(XSPRITE) - sizeof(AISTATE *) == 58);
+EDUKE32_STATIC_ASSERT(offsetof(SEQINST, nSeq) == 2 * sizeof(void *));
+EDUKE32_STATIC_ASSERT(offsetof(SEQINST, isPlaying) + 1 - offsetof(SEQINST, nSeq) == 12);
+
+int LoadSave::NetPlayerSize(void)  { return kNetPlayerBytes; }
+int LoadSave::NetXSpriteSize(void) { return (int)sizeof(XSPRITE) - (int)sizeof(AISTATE *); }
 
 void LoadSave::LoadGame(char *pzFile)
 {
@@ -518,7 +557,16 @@ void MyLoadSave::Load(void)
     {
         int nXSprite = sprite[nSprite].extra;
         if (nXSprite > 0)
-            Read(&xsprite[nXSprite], sizeof(XSPRITE));
+        {
+            if (bNetSnapshot) // no address of the program that wrote it (actInit gives the dudes their AI states again)
+            {
+                ReadParts(&xsprite[nXSprite], 1, sizeof(XSPRITE), 0, kNetXSpriteGap);
+                ReadParts(&xsprite[nXSprite], 1, sizeof(XSPRITE), kNetXSpriteAfter, (int)sizeof(XSPRITE) - kNetXSpriteAfter);
+                xsprite[nXSprite].aiState = NULL;
+            }
+            else
+                Read(&xsprite[nXSprite], sizeof(XSPRITE));
+        }
     }
     memset(xwall, 0, sizeof(xwall));
     for (int nWall = 0; nWall < numwalls; nWall++)
@@ -634,7 +682,15 @@ void MyLoadSave::Save(void)
     {
         int nXSprite = sprite[nSprite].extra;
         if (nXSprite > 0)
-            Write(&xsprite[nXSprite], sizeof(XSPRITE));
+        {
+            if (bNetSnapshot) // the same for 32-bit and 64-bit programs (WriteParts)
+            {
+                WriteParts(&xsprite[nXSprite], 1, sizeof(XSPRITE), 0, kNetXSpriteGap);
+                WriteParts(&xsprite[nXSprite], 1, sizeof(XSPRITE), kNetXSpriteAfter, (int)sizeof(XSPRITE) - kNetXSpriteAfter);
+            }
+            else
+                Write(&xsprite[nXSprite], sizeof(XSPRITE));
+        }
     }
     for (int nWall = 0; nWall < numwalls; nWall++)
     {

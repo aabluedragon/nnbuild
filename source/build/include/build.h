@@ -1284,6 +1284,8 @@ int16_t artCrossplayReserveTile(int32_t xsize, int32_t ysize);
 // As above, but recoloured through the source game's own alternate palette, for
 // art the source game draws at a non-zero pal (Duke's assault troopers are 22).
 int16_t artCrossplayLoadForeignGameTilePal(int32_t game, int16_t sourceTile, int32_t sourcePal);
+int32_t artCrossplayForeignTileLoaded(int32_t index, int32_t *game, int16_t *sourceTile, int16_t *sourcePal,
+                                      int16_t *destTile);
 void    artCrossplayResetLevel(void);
 void    artCrossplayCaptureMapSprites(void);
 int32_t artCrossplayIsOriginalMapSprite(int32_t spriteNum);

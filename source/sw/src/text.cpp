@@ -590,21 +590,16 @@ static SWBOOL ScoreInMatch(int pnum)
     return FALSE;
 }
 
-void SW_ShowScores(void)
+// The players a score table lists, in slot order, into rows[] (room for
+// MAX_SW_PLAYERS_REG); returns how many. Players in the match, and players who
+// have left (their name stays, so their last score shows). Places nobody has
+// taken, and a host without a window, which does not play, are left out. Used
+// by the scoreboard during the match and by the table at its end (StatScreen).
+int SW_ScoreRows(int *rows)
 {
-    extern short LevelSecrets, TotalKillable;
-
-    if (!CommEnabled || numplayers < 2)
-        return;
-
     int const nslots = min<int>(numplayers, MAX_SW_PLAYERS_REG);
-    SWBOOL const coop = gNet.MultiGameType == MULTI_GAME_COOPERATIVE;
     SWBOOL const hideHost = SW_ScoreHostHeadless();
-
-    // The rows to show: players in the match, and players who have left (their
-    // name stays, so their last score shows). Places nobody has taken yet, and
-    // a host without a window, which does not play, are left out.
-    int rows[MAX_SW_PLAYERS_REG], nrows = 0;
+    int nrows = 0;
     for (int i = 0; i < nslots; i++)
     {
         if (hideHost && i == connecthead)
@@ -613,6 +608,20 @@ void SW_ShowScores(void)
             continue;
         rows[nrows++] = i;
     }
+    return nrows;
+}
+
+void SW_ShowScores(void)
+{
+    extern short LevelSecrets, TotalKillable;
+
+    if (!CommEnabled || numplayers < 2)
+        return;
+
+    SWBOOL const coop = gNet.MultiGameType == MULTI_GAME_COOPERATIVE;
+    int const nslots = min<int>(numplayers, MAX_SW_PLAYERS_REG);
+    int rows[MAX_SW_PLAYERS_REG];
+    int const nrows = SW_ScoreRows(rows);
 
     int const x0 = 36;           // #
     int const xname = x0 + 10;   // 13 letters

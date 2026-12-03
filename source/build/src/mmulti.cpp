@@ -44,6 +44,8 @@ static uint64_t net_clock_ms(void)
     return (uint64_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+int mmulti_portablesnapshot;
+
 #ifdef __EMSCRIPTEN__
 // ---- The web build ----------------------------------------------------------
 // A web page cannot send UDP. The web build is only ever a player, and its one
@@ -126,7 +128,9 @@ static int webclient_read(char *dabuf, int bufsiz)
 
         if (raw[0] == WEBNET_FRAG_HELLO)
         {
-            if (size >= 2 && raw[1] != sizeof(void *))
+            if (size >= 2 && raw[1] != sizeof(void *) && mmulti_portablesnapshot)
+                printf("mmulti: the host is a %d-bit program; this game's match reads the same here\n", raw[1] * 8);
+            else if (size >= 2 && raw[1] != sizeof(void *))
             {
                 if (EM_ASM_INT({ return Module['nnbCanRun']($0) ? 1 : 0; }, raw[1] * 8))
                 {

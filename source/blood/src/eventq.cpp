@@ -665,7 +665,8 @@ void EventQLoadSave::Load()
 {
     if (eventQ.PQueue)
         delete eventQ.PQueue;
-    Read(&eventQ, sizeof(eventQ));
+    if (!bNetSnapshot) // a pointer, of no use; the state of a network match leaves it out, as its size is the program's (32-bit or 64-bit)
+        Read(&eventQ, sizeof(eventQ));
     if (VanillaMode())
         eventQ.PQueue = new VanillaPriorityQueue<EVENT>();
     else
@@ -696,7 +697,8 @@ void EventQLoadSave::Save()
     // DG: support arbitrary number of events instead of just 1024 (fix crashes when saving in WLB)
     EventWithTime* events = new EventWithTime[nEvents];
 
-    Write(&eventQ, sizeof(eventQ)); // FIXME: what's the point of saving this? this only writes a pointer that is invalid on load anyway
+    if (!bNetSnapshot) // NNBuild: see Load
+        Write(&eventQ, sizeof(eventQ)); // FIXME: what's the point of saving this? this only writes a pointer that is invalid on load anyway
     Write(&nEvents, sizeof(nEvents));
     for (uint32_t i = 0; i < nEvents; i++)
     {

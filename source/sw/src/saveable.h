@@ -32,6 +32,11 @@ typedef struct
 {
     void *base;
     unsigned int size;
+    // The size of one element when the object is an array (of arrays), else
+    // the object's size: a pointer into it is sent to a player who joins a
+    // running match as an element and a place in it, which mean the same in
+    // 32-bit and 64-bit programs where a byte offset need not (save.cpp).
+    unsigned int elemSize;
 } saveable_data;
 
 typedef struct
@@ -49,8 +54,14 @@ static FORCE_INLINE constexpr enable_if_t<!std::is_pointer<T>::value, size_t> SA
     return sizeof(obj);
 }
 
+template <typename T>
+static FORCE_INLINE constexpr size_t SAVE_ELEMSIZEOF(T const &) noexcept
+{
+    return sizeof(typename std::remove_all_extents<T>::type);
+}
+
 #define SAVE_CODE(s) (void*)(s)
-#define SAVE_DATA(s) { (void*)&(s), SAVE_SIZEOF(s) }
+#define SAVE_DATA(s) { (void*)&(s), SAVE_SIZEOF(s), SAVE_ELEMSIZEOF(s) }
 
 #define NUM_SAVEABLE_ITEMS(x) ARRAY_SIZE(x)
 
@@ -72,6 +83,7 @@ void Saveable_Init_Dynamic(void);
 
 int Saveable_FindCodeSym(void *ptr, savedcodesym *sym);
 int Saveable_FindDataSym(void *ptr, saveddatasym *sym);
+unsigned int Saveable_DataElemSize(saveddatasym const *sym);
 
 int Saveable_RestoreCodeSym(savedcodesym *sym, void **ptr);
 int Saveable_RestoreDataSym(saveddatasym *sym, void **ptr);

@@ -111,7 +111,7 @@ void Gv_ResetSystemDefaults(void);
 void Gv_InitWeaponPointers(void);
 void Gv_RefreshPointers(void);
 void Gv_Init(void);
-void Gv_WriteSave(FILE* fil, bool skipMapStates = false);
+void Gv_WriteSave(FILE* fil, bool lateJoinSnapshot = false);
 int Gv_ReadSave(int fil, bool lateJoinSnapshot = false);
 
 size_t __fastcall Gv_GetArrayAllocSizeForCount(int const arrayIdx, size_t const count);

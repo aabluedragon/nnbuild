@@ -813,6 +813,25 @@ static const vec2_t actorvartable[] =
 
 
 uint8_t *bitptr; // pointer to bitmap of which bytecode positions contain pointers
+
+// NNBuild: the bytecode positions that hold a distance in bytes into the
+// script, not a pointer and not an index: a switch's end (CON_SWITCH). Such a
+// distance is 8 times the number of entries in a 64-bit program and 4 times in
+// a 32-bit one, so the late-join snapshot writes it as a number of entries
+// (savegame.cpp). Filled while compiling.
+int32_t *g_scriptByteOffsetSlots;
+int32_t g_numScriptByteOffsetSlots;
+static int32_t g_maxScriptByteOffsetSlots;
+
+static void C_AddScriptByteOffsetSlot(int32_t const slot)
+{
+    if (g_numScriptByteOffsetSlots >= g_maxScriptByteOffsetSlots)
+    {
+        g_maxScriptByteOffsetSlots = max(256, g_maxScriptByteOffsetSlots * 2);
+        g_scriptByteOffsetSlots = (int32_t *)Xrealloc(g_scriptByteOffsetSlots, g_maxScriptByteOffsetSlots * sizeof(int32_t));
+    }
+    g_scriptByteOffsetSlots[g_numScriptByteOffsetSlots++] = slot;
+}
 #define BITPTR_SET(x) bitmap_set(bitptr, x)
 #define BITPTR_CLEAR(x) bitmap_clear(bitptr, x)
 #define BITPTR_IS_POINTER(x) bitmap_test(bitptr, x)
@@ -4722,6 +4741,8 @@ ifvar:
 
                     // save 'end' location
                     scriptWriteAtOffset((intptr_t)g_scriptPtr - (intptr_t)apScript, tempscrptr);
+                    if (!g_switchCountPhase)   // (counting the cases of an outer switch compiles this one only to be dropped)
+                        C_AddScriptByteOffsetSlot((int32_t)(tempscrptr - apScript));
                 }
                 else
                 {
@@ -6602,6 +6623,7 @@ void C_Compile(const char* fileName)
 
     apScript = (intptr_t*)Xcalloc(1, g_scriptSize * sizeof(intptr_t));
     bitptr = (uint8_t*)Xcalloc(1, (((g_scriptSize + 7) >> 3) + 1) * sizeof(uint8_t));
+    g_numScriptByteOffsetSlots = 0;
 
     g_errorCnt = 0;
     g_labelCnt = 0;

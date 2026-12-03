@@ -84,8 +84,147 @@ void Gv_Clear(void)
         DO_FREE_AND_NULL(gameVar.szLabel);
 }
 
-int Gv_ReadSave(buildvfs_kfd kFile)
+// NNBuild: the game variables in the state sent to a player who joins a
+// running match. That state must be the same bytes from a 32-bit and a 64-bit
+// program, and a variable (gamevar_t, and every value of one) is the size of a
+// pointer. So each one goes field by field, every number as 64 bits:
+//   value (int64), default (int64), flags (uint64), label (MAXVARLABEL bytes)
+//   then, for a per-player or per-actor variable, its values (int64 each)
+// A variable that points at a variable of the program (GAMEVAR_PTR_MASK) goes
+// without its value: the address means nothing to another program, and the
+// loading program keeps its own (both run the same scripts, so the variable
+// has the same number on both). The states of maps that the scripts saved
+// (savemapstate) do not go: they are held whole with pointer-sized parts, and
+// every machine of the match drops its own at the join, so all stay alike.
+#pragma pack(push, 1)
+struct gamevarportable_t
 {
+    int64_t  value, defaultValue;
+    uint64_t flags;
+};
+#pragma pack(pop)
+
+static void Gv_WritePortableValues(buildvfs_FILE fil, const intptr_t *values, int count)
+{
+    int64_t *const buf = (int64_t *)Xmalloc(count * sizeof(int64_t));
+
+    for (int i = 0; i < count; i++)
+        buf[i] = values[i];
+
+    dfwrite_LZ4(buf, sizeof(int64_t), count, fil);
+    Xfree(buf);
+}
+
+static int Gv_ReadPortableValues(buildvfs_kfd kFile, intptr_t *values, int count)
+{
+    int64_t *const buf = (int64_t *)Xmalloc(count * sizeof(int64_t));
+    int const ok = kdfread_LZ4(buf, sizeof(int64_t), count, kFile) == count;
+
+    if (ok)
+        for (int i = 0; i < count; i++)
+            values[i] = (intptr_t)buf[i];
+
+    Xfree(buf);
+    return ok;
+}
+
+static void Gv_WriteSavePortable(buildvfs_FILE fil)
+{
+    buildvfs_fwrite("BEG: NNBport", 12, 1, fil);
+
+    int32_t const count = B_LITTLE32(g_gameVarCount);
+    dfwrite_LZ4(&count, sizeof(count), 1, fil);
+
+    for (bssize_t i = 0; i < g_gameVarCount; i++)
+    {
+        gamevar_t const &var = aGameVars[i];
+        gamevarportable_t port;
+
+        port.value        = (var.flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK)) ? 0 : (int64_t)var.global;
+        port.defaultValue = (int64_t)var.defaultValue;
+        port.flags        = (uint64_t)var.flags;
+
+        dfwrite_LZ4(&port, sizeof(port), 1, fil);
+        dfwrite_LZ4(var.szLabel, sizeof(uint8_t) * MAXVARLABEL, 1, fil);
+
+        if (var.flags & GAMEVAR_PERPLAYER)
+            Gv_WritePortableValues(fil, var.pValues, MAXPLAYERS);
+        else if (var.flags & GAMEVAR_PERACTOR)
+            Gv_WritePortableValues(fil, var.pValues, MAXSPRITES);
+    }
+
+    buildvfs_fwrite("EOF: NNBport", 12, 1, fil);
+}
+
+static int Gv_ReadSavePortable(buildvfs_kfd kFile)
+{
+    char tbuf[12];
+
+    if (kread(kFile, tbuf, 12) != 12) return -7;
+    if (Bmemcmp(tbuf, "BEG: NNBport", 12)) { OSD_Printf("BEG ERR\n"); return 2; }
+
+    int32_t count;
+    if (kdfread_LZ4(&count, sizeof(count), 1, kFile) != 1) return -7;
+    count = B_LITTLE32(count);
+
+    if ((unsigned)count > MAXGAMEVARS) return -7;
+
+    // The variables that point into this program, before Gv_Free. The same
+    // scripts make the same variables in the same order (the saved game's
+    // header has checked the scripts).
+    static intptr_t own[MAXGAMEVARS];
+    for (bssize_t i = 0; i < MAXGAMEVARS; i++)
+        own[i] = i < g_gameVarCount ? aGameVars[i].global : 0;
+
+    Gv_Free();
+    g_gameVarCount = count;
+
+    for (bssize_t i = 0; i < g_gameVarCount; i++)
+    {
+        gamevar_t &var = aGameVars[i];
+        gamevarportable_t port;
+
+        if (kdfread_LZ4(&port, sizeof(port), 1, kFile) != 1) return -7;
+
+        var.szLabel = (char *)Xrealloc(var.szLabel, MAXVARLABEL * sizeof(uint8_t));
+        if (kdfread_LZ4(var.szLabel, MAXVARLABEL, 1, kFile) != 1) return -7;
+        hash_add(&h_gamevars, var.szLabel, i, 1);
+
+        var.flags        = (uintptr_t)port.flags;
+        var.defaultValue = (intptr_t)port.defaultValue;
+
+        if (var.flags & GAMEVAR_PERPLAYER)
+        {
+            var.pValues = (intptr_t *)Xaligned_alloc(PLAYER_VAR_ALIGNMENT, MAXPLAYERS * sizeof(intptr_t));
+            if (!Gv_ReadPortableValues(kFile, var.pValues, MAXPLAYERS)) return -7;
+        }
+        else if (var.flags & GAMEVAR_PERACTOR)
+        {
+            var.pValues = (intptr_t *)Xaligned_alloc(ACTOR_VAR_ALIGNMENT, MAXSPRITES * sizeof(intptr_t));
+            if (!Gv_ReadPortableValues(kFile, var.pValues, MAXSPRITES)) return -7;
+        }
+        else if (var.flags & GAMEVAR_PTR_MASK)
+            var.global = own[i];
+        else
+            var.global = (intptr_t)port.value;
+    }
+
+    Gv_InitWeaponPointers();
+
+    for (bssize_t i = 0; i < (MAXVOLUMES * MAXLEVELS); i++)
+        G_FreeMapState(i);
+
+    if (kread(kFile, tbuf, 12) != 12) return -13;
+    if (Bmemcmp(tbuf, "EOF: NNBport", 12)) { OSD_Printf("EOF ERR\n"); return 2; }
+
+    return 0;
+}
+
+int Gv_ReadSave(buildvfs_kfd kFile, bool portable)
+{
+    if (portable)
+        return Gv_ReadSavePortable(kFile);
+
     char tbuf[12];
 
     if (kread(kFile, tbuf, 12)!=12) goto corrupt;
@@ -165,8 +304,14 @@ corrupt:
     return -7;
 }
 
-void Gv_WriteSave(buildvfs_FILE fil)
+void Gv_WriteSave(buildvfs_FILE fil, bool portable)
 {
+    if (portable)
+    {
+        Gv_WriteSavePortable(fil);
+        return;
+    }
+
     //   AddLog("Saving Game Vars to File");
     buildvfs_fwrite("BEG: EDuke32", 12, 1, fil);
 
