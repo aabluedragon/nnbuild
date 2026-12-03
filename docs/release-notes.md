@@ -8,41 +8,35 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Shadow Warrior's levels in Duke Nukem 3D online, and fixes.
+32-bit and 64-bit builds play together, Shadow Warrior in Duke Nukem 3D's
+levels online and in the browser, and fixes.
 
 **New**
 
-- **Shadow Warrior's levels in Duke Nukem 3D, online and with shareware
-  data.** A server started with `--game.levels sw --grp SW.GRP` plays Shadow
-  Warrior's levels with Duke's player and weapons, players can join it while
-  it runs, and it can rotate through the levels or change to one. Shareware
-  Duke plays the shareware episode of Shadow Warrior this way. Such matches
-  are listed in the lobby apart from plain Duke Nukem 3D matches. See
-  [Duke Nukem 3D](https://nnb.nukemnet.com/games/duke-nukem-3d.html#playing-other-games-levels).
-- **Shadow Warrior: going under water and coming up are predicted**, so they
-  happen at once on the player's screen instead of after the ping.
+- **32-bit and 64-bit builds play together in every game**, also when a
+  player joins a match that is already running. Before, a player could join a
+  running match only with a build of the same kind as the host's. In a web
+  browser, this means Safari (which runs only the 32-bit build) can join
+  running matches too. See
+  [32-bit and 64-bit builds](https://nnb.nukemnet.com/multiplayer/playing-online.html#32-bit-and-64-bit-builds).
+- **Shadow Warrior in Duke Nukem 3D's levels, online.** Lo Wang in Duke's
+  levels (`--game sw --game.levels duke --grp DUKE3D.GRP`): players can join
+  such a match while it runs, from a desktop build or a web browser, with the
+  shareware data of both games too. See
+  [Shadow Warrior](https://nnb.nukemnet.com/games/shadow-warrior.html#playing-duke-nukem-3d-levels).
 
 **Fixed**
 
-- **Ion Fury in a network game:** the Loverboy's burst (hold and release the
-  right mouse button) did not fire, and the baton's strikes were drawn wrongly
-  and shook while the right button was held.
-- **A match without `--latejoin` left a player who connected after it started
-  waiting for good** (a player who timed out and started the game again).
-  The player is now told the match takes no one in while it runs.
-- **After a long wait for a player who timed out, Ion Fury kept the match
-  waiting several seconds more.** A player's input now runs at most one second
-  ahead of the game.
-- **The web build crashed when the level began with `-nosound`.**
-- **F12 crashed the program when there was no screen yet** (the message shown
-  when the game stops during start-up).
-- **The web build drew a wrong column of pixels at the right edge.**
-- **A script whose interface had a comment with an apostrophe in it failed to
-  load.**
+- **Score screens listed the server** (and spectators) as a player in Shadow
+  Warrior, Blood and Redneck Rampage. Now only players are listed, from the
+  first row.
+- **Shadow Warrior in Duke's levels:** the host could crash when a player
+  joined, shareware Shadow Warrior loaded Duke's levels empty and froze, and a
+  joiner could be dropped while the host read Duke's art from a slow disk.
 
 **Changed**
 
-- **1.0.15 does not play with 1.0.14 or earlier.** A player of another version
+- **1.0.16 does not play with 1.0.15 or earlier.** A player of another version
   is told so when joining.
 
 ## Downloads

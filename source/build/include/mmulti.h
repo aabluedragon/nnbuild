@@ -59,7 +59,10 @@ int mmulti_getport(void);
 // so, and the scripts are compiled for it.
 // 6: so are its few player arrays (GAMEARRAY_EACHPLAYER: the Loverboy's locked
 // targets, the item pocket, dialog lines); a block per player in that state.
-#define MMULTI_PROTOCOL 6
+// 7: the state a joiner receives is the same from 32-bit and 64-bit programs
+// in every game (mmulti_portablesnapshot), and Shadow Warrior's carries the
+// Duke state when it plays Duke Nukem 3D's levels.
+#define MMULTI_PROTOCOL 7
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in
