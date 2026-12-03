@@ -26,6 +26,11 @@
   #stage { position: relative; width: min(96vw, calc((100vh - 190px) * var(--w, 4) / var(--h, 3))); aspect-ratio: var(--w, 4) / var(--h, 3); background: #000; }
   /* The game draws a small picture (640x480 unless changed); the browser scales it. "pixelated" keeps the pixels sharp. */
   #canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; outline: none; background: #000; }
+  /* .filled: full screen where the browser cannot do it (an iPhone's Safari
+     has none for a page): the same, filling the window. */
+  #stage.filled { position: fixed; inset: 0; z-index: 10; width: 100vw; height: 100vh; height: 100dvh; aspect-ratio: auto;
+                  display: flex; align-items: center; justify-content: center; }
+  #stage.filled #canvas { width: min(100vw, 100dvh * var(--w, 4) / var(--h, 3)); height: min(100dvh, 100vw * var(--h, 3) / var(--w, 4)); }
   #stage:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; display: flex; align-items: center; justify-content: center; }
   #stage:fullscreen #canvas { width: min(100vw, 100vh * var(--w, 4) / var(--h, 3)); height: min(100vh, 100vw * var(--h, 3) / var(--w, 4)); }
   #overlay {
@@ -59,24 +64,32 @@
   #touch { position: absolute; inset: 0; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none;
            -webkit-touch-callout: none; z-index: 2; }
   #touch[hidden] { display: none; }
-  #touch .corner { position: absolute; display: flex; flex-direction: column; gap: 1.2vmin; pointer-events: none; }
-  #touch .corner.tl { top: 1.5vmin; left: 1.5vmin; align-items: flex-start; }
-  #touch .corner.tr { top: 1.5vmin; right: 1.5vmin; align-items: flex-end; }
-  #touch .corner.bl { bottom: 2vmin; left: 2vmin; }
-  #touch .corner.br { bottom: 2vmin; right: 2vmin; align-items: flex-end; }
-  #touch .row { display: flex; gap: 1.2vmin; align-items: flex-end; }
-  #touch .b { pointer-events: auto; min-width: 9vmin; height: 9vmin; padding: 0 1.4vmin; box-sizing: border-box;
-              display: flex; align-items: center; justify-content: center; border-radius: 2vmin;
+  /* Each corner is sized by its own --u (a standard button's size). Over the
+     picture it is 9vmin; where the picture leaves black bands beside it (a
+     phone held upright, in full screen) fitTouch() makes it as big as the band
+     next to the corner allows. */
+  #touch .corner { --u: 9vmin; position: absolute; display: flex; flex-direction: column; gap: calc(var(--u) * .13); pointer-events: none; }
+  #touch .corner.tl { top: calc(var(--u) * .17); left: calc(var(--u) * .17); align-items: flex-start; }
+  #touch .corner.tr { top: calc(var(--u) * .17); right: calc(var(--u) * .17); align-items: flex-end; }
+  #touch .corner.bl { bottom: calc(var(--u) * .22); left: calc(var(--u) * .22); }
+  #touch .corner.br { bottom: calc(var(--u) * .22); right: calc(var(--u) * .22); align-items: flex-end; }
+  #touch .row { display: flex; gap: calc(var(--u) * .13); align-items: flex-end; }
+  /* Fitted into a band: a corner's rows wrap, so its buttons can be bigger
+     than one row across half the screen would allow. */
+  #touch .corner.banded .row { flex-wrap: wrap; }
+  #touch .corner.tr.banded .row, #touch .corner.br.banded .row { justify-content: flex-end; }
+  #touch .b { pointer-events: auto; min-width: var(--u); height: var(--u); padding: 0 calc(var(--u) * .15); box-sizing: border-box;
+              display: flex; align-items: center; justify-content: center; border-radius: calc(var(--u) * .22);
               background: rgba(20, 26, 32, .45); border: 1px solid rgba(216, 221, 227, .35); color: rgba(240, 244, 248, .85);
-              font: 600 clamp(10px, 2.6vmin, 18px)/1 system-ui, sans-serif; }
-  #touch .b.sm { min-width: 6.5vmin; height: 6.5vmin; padding: 0 1vmin; border-radius: 1.5vmin; }
-  #touch .b.xl { min-width: 15vmin; height: 15vmin; border-radius: 50%; font-size: clamp(12px, 3.2vmin, 22px); }
+              font: 600 max(10px, calc(var(--u) * .29))/1 system-ui, sans-serif; }
+  #touch .b.sm { min-width: calc(var(--u) * .72); height: calc(var(--u) * .72); padding: 0 calc(var(--u) * .11); border-radius: calc(var(--u) * .17); }
+  #touch .b.xl { min-width: calc(var(--u) * 1.67); height: calc(var(--u) * 1.67); border-radius: 50%; font-size: max(12px, calc(var(--u) * .36)); }
   #touch .b.on, #touch .b.down { background: rgba(46, 196, 255, .55); color: #0b0d10; }
-  #touch .stick { pointer-events: auto; position: relative; width: 30vmin; height: 30vmin; border-radius: 50%;
+  #touch .stick { pointer-events: auto; position: relative; width: calc(var(--u) * 3.33); height: calc(var(--u) * 3.33); border-radius: 50%;
                   background: rgba(20, 26, 32, .35); border: 1px solid rgba(216, 221, 227, .3); }
-  #touch .stick i { position: absolute; left: 50%; top: 50%; width: 12vmin; height: 12vmin; margin: -6vmin 0 0 -6vmin;
-                    border-radius: 50%; background: rgba(216, 221, 227, .45); pointer-events: none; }
-  #touch .stick span { position: absolute; color: rgba(240, 244, 248, .6); font: 600 clamp(10px, 2.4vmin, 16px)/1 system-ui, sans-serif; }
+  #touch .stick i { position: absolute; left: 50%; top: 50%; width: calc(var(--u) * 1.33); height: calc(var(--u) * 1.33);
+                    margin: calc(var(--u) * -.67) 0 0 calc(var(--u) * -.67); border-radius: 50%; background: rgba(216, 221, 227, .45); pointer-events: none; }
+  #touch .stick span { position: absolute; color: rgba(240, 244, 248, .6); font: 600 max(10px, calc(var(--u) * .27))/1 system-ui, sans-serif; }
   #touchtype { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
 </style>
 </head>
@@ -154,17 +167,21 @@ const $ = id => document.getElementById(id);
 //   keys     the line about the game's keys under the picture
 // The touch controls of a game: what is in each corner of the picture, as
 // NukemNet places them for Duke Nukem 3D (its games/duke3d.js, "jsdos"
-// controls). A button is [label, key] -- the key as KeyboardEvent.code, pressed
-// for as long as the button is held -- with options: sm/xl (size), through (a
-// finger on it also turns and aims, so Fire can be held while aiming), type
-// (opens the phone's keyboard, after pressing the key if there is one), toggle
-// (a key the game itself treats as on/off, shown lit after each press).
-// The keys are NNBuild's own defaults for Duke. NukemNet's "Aim" toggles mouse
-// aiming in the DOS game; NNBuild always aims with the mouse, so that place has
-// the map instead. Fire and Use are the Fire and Open keys, not mouse buttons.
-// Anywhere else on the picture, a finger turns and aims as the mouse does, and
-// a tap is a click (the menus answer to it).
-const dukeTouch = multiplayer => ({
+// controls), used for every game here. A button is [label, key] -- the key as
+// KeyboardEvent.code, pressed for as long as the button is held -- with
+// options: sm/xl (size), through (a finger on it also turns and aims, so Fire
+// can be held while aiming), type (opens the phone's keyboard, after pressing
+// the key if there is one), toggle (a key the game itself treats as on/off,
+// shown lit after each press), fullscreen.
+// The keys are NNBuild's defaults, which all the games share for these: Fire is
+// the right Ctrl, Use E, Jump Space, Crouch the left Ctrl, autorun Caps Lock,
+// the inventory [ ] and Enter, the map Tab, chat T. NukemNet's "Aim" toggles
+// mouse aiming in the DOS game; NNBuild always aims with the mouse, so that
+// place has the map instead. <extra> is the button in Kick's place: Duke's and
+// Redneck Rampage's kick, Shadow Warrior's medkit, Blood's alternate fire.
+// Anywhere else on the screen, a finger turns and aims as the mouse does, and
+// a tap on the picture is a click (the menus answer to it).
+const touchControls = extra => multiplayer => ({
   tl: [[['Esc', 'Escape'], ['⌨', '', { type: true }], ['Map', 'Tab'], ['Run', 'CapsLock', { toggle: true }]],
        [['1', 'Digit1', { sm: true }], ['2', 'Digit2', { sm: true }], ['3', 'Digit3', { sm: true }],
         ['4', 'Digit4', { sm: true }], ['5', 'Digit5', { sm: true }]]],
@@ -174,9 +191,10 @@ const dukeTouch = multiplayer => ({
         ['9', 'Digit9', { sm: true }], ['0', 'Digit0', { sm: true }]]],
   // The stick: forward, back and the two sidesteps (the finger on the picture turns).
   stick: { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' },
-  br: [[['Kick', 'KeyQ', { through: true }], ['Jump', 'Space', { through: true }], ['Crch', 'ControlLeft', { through: true }]],
+  br: [[[...extra, { through: true }], ['Jump', 'Space', { through: true }], ['Crch', 'ControlLeft', { through: true }]],
        [['Fire', 'ControlRight', { xl: true, through: true }], ['Use', 'KeyE', { xl: true, through: true }]]],
 });
+const kickTouch = touchControls(['Kick', 'KeyQ']);
 
 const games = {
   duke: {
@@ -194,7 +212,7 @@ const games = {
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
-    touch: dukeTouch,
+    touch: kickTouch,
   },
   ionfury: {
     name: 'Ion Fury',
@@ -213,6 +231,7 @@ const games = {
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> uses, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+    touch: kickTouch,
   },
   // Shadow Warrior's levels played in Duke Nukem 3D: Duke's program, player and
   // weapons, with SW.GRP beside DUKE3D.GRP as the source of the levels
@@ -239,6 +258,7 @@ const games = {
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> or left <kbd>Ctrl</kbd> crouches, <kbd>Z</kbd> drops caltrops,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+    touch: touchControls(['Med', 'KeyM']),
   },
   sw: {
     name: 'Shadow Warrior',
@@ -253,6 +273,7 @@ const games = {
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, the left <kbd>Ctrl</kbd> crouches,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+    touch: touchControls(['Med', 'KeyM']),
   },
   blood: {
     name: 'Blood',
@@ -280,6 +301,7 @@ const games = {
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+    touch: touchControls(['Alt', 'KeyX']),
   },
   rr: {
     name: 'Redneck Rampage',
@@ -294,6 +316,7 @@ const games = {
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+    touch: kickTouch,
   },
 };
 // "a.b.c.d:port", "[v6]:port", "name:port" or an address alone: [address, port or ''].
@@ -704,7 +727,7 @@ function buildTouch() {
     b.textContent = label;
     b.addEventListener('touchstart', ev => {
       ev.preventDefault(); ev.stopPropagation();
-      if (opt.fullscreen) { setFullscreen(!document.fullscreenElement); return; }
+      if (opt.fullscreen) { toggleFull(); return; }
       if (opt.toggle) { tapKey(code); b.classList.toggle('on'); return; }
       if (opt.type) { if (code) tapKey(code); setTimeout(openTyping, code ? 120 : 0); return; }
       b.classList.add('down');
@@ -805,7 +828,8 @@ function moveLooks(ev) {
 // left alone, so the page still plays with one while the controls are shown.
 if (touchLayout) {
   const area = $('stage');
-  const mine = ev => touchOn && started && ev.target === $('canvas');
+  // The picture, and the black around it (full screen leaves bands of it).
+  const mine = ev => touchOn && started && (ev.target === $('canvas') || ev.target === area);
   const opts = { passive: false, capture: true };
   area.addEventListener('touchstart', ev => {
     if (!mine(ev)) return;
@@ -819,16 +843,64 @@ if (touchLayout) {
     for (const t of ev.changedTouches) {
       const l = looks.get(t.identifier);
       looks.delete(t.identifier);
-      if (l && l.tap && !l.moved && ev.type === 'touchend' && performance.now() - l.time < 300) click(t.clientX, t.clientY);
+      if (l && l.tap && !l.moved && ev.type === 'touchend' && performance.now() - l.time < 300 && ev.target === $('canvas'))
+        click(t.clientX, t.clientY);
     }
   };
   area.addEventListener('touchend', end, opts);
   area.addEventListener('touchcancel', end, opts);
   buildTouch();
 }
+// Full screen, or where the browser has none for a page (an iPhone), the
+// game's part of the page filling the window.
+function toggleFull() {
+  const stage = $('stage');
+  if (stage.requestFullscreen) setFullscreen(!document.fullscreenElement);
+  else { stage.classList.toggle('filled'); fitTouch(); }
+}
+if (!$('stage').requestFullscreen) $('fullscreen').onclick = toggleFull;
+
+// Where the picture leaves black bands beside it (full screen with a phone held
+// upright: above and below; on a wide screen: left and right), the corners
+// beside each band grow to fill it, so the buttons are big under the fingers.
+// Over the picture they keep their small size.
+function fitTouch() {
+  const root = $('touch');
+  if (!touchLayout || root.hidden) return;
+  const st = $('stage').getBoundingClientRect(), cv = $('canvas').getBoundingClientRect();
+  const bands = { top: cv.top - st.top, bottom: st.bottom - cv.bottom, left: cv.left - st.left, right: st.right - cv.right };
+  const small = 0.09 * Math.min(innerWidth, innerHeight);      // 9vmin, the size over the picture
+  const upright = Math.min(bands.top, bands.bottom) > small;
+  const wide = !upright && Math.min(bands.left, bands.right) > small;
+  for (const name of ['tl', 'tr', 'bl', 'br']) {
+    const c = root.querySelector('.corner.' + name);
+    if (!c) continue;
+    c.style.removeProperty('--u'); c.style.removeProperty('max-width'); c.classList.remove('banded');
+    if (!upright && !wide) continue;
+    const room = upright ? { w: st.width / 2, h: name[0] === 't' ? bands.top : bands.bottom }
+                         : { w: name[1] === 'l' ? bands.left : bands.right, h: st.height / 2 };
+    // The biggest button size at which the corner, its rows wrapped to the
+    // width it has, still fits its band (with a little room around it).
+    c.classList.add('banded');
+    const fits = u => {
+      c.style.setProperty('--u', u + 'px');
+      c.style.maxWidth = Math.max(0, room.w - u * 0.45) + 'px';
+      return c.scrollWidth + u * 0.4 <= room.w && c.offsetHeight + u * 0.45 <= room.h;
+    };
+    let lo = small, hi = small * 3.2;
+    if (!fits(lo)) { c.style.removeProperty('--u'); c.style.removeProperty('max-width'); c.classList.remove('banded'); continue; }
+    for (let k = 0; k < 12; k++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
+    fits(Math.floor(lo));
+  }
+}
+for (const ev of ['resize', 'orientationchange']) window.addEventListener(ev, () => requestAnimationFrame(fitTouch));
+document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitTouch));
+new MutationObserver(() => requestAnimationFrame(fitTouch)).observe($('canvas'), { attributes: true, attributeFilter: ['width', 'height'] });
+
 function showTouch() {
   if (!touchLayout) return;
   $('touch').hidden = !touchOn || !started;
+  requestAnimationFrame(fitTouch);
   $('touchtoggle').hidden = false;
   $('touchtoggle').textContent = 'Touch controls: ' + (touchOn ? 'on' : 'off');
 }
