@@ -74,8 +74,11 @@ experimental. It is not part of the releases; you build and host it yourself.
 NAM and WWII GI use the same runtime as Duke Nukem 3D and may work with
 `?args=--game nam` or `?args=--game ww2gi`; they have not been tried.
 
-The build has been tried in Chrome on Linux. Other browsers, and phones, have
-not been tried; there are no touch controls. Joining a match has been tried
+The build has been tried in Chrome on Linux, and its touch controls in Chrome's
+emulation of phones and tablets; real phones have not been tried yet. The touch
+controls are on by default on touch screens, and the button under the picture
+turns them on and off. Their stick is a gamepad's left stick (the page adds a
+gamepad to the browser's list), so the game's controller settings apply to it. Joining a match has been tried
 over WebTransport in Chrome 158 and over WebRTC in Chromium 156 (in Electron).
 
 ## Building

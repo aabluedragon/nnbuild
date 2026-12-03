@@ -960,6 +960,11 @@ static char s_joinName[48];
 // The screen asks the server over each of its addresses first; see
 // Masterserver_JoinBegin. That needs written-out addresses: a host name would
 // mean waiting for a name server, so one is joined the direct way instead.
+// The match whose details are shown (ROOM DETAILS), and the list row to go
+// back to.
+static struct msserver_t s_detailServer;
+static int32_t s_detailReturn = -1;
+
 static void Menu_BeginJoin(const struct msserver_t *server)
 {
     char const *shown = server->name[0] ? server->name : (server->addr[0] ? server->addr : server->addr6);
@@ -1056,6 +1061,33 @@ static void Menu_TrimTyped(char *text)
         lead++;
     if (lead)
         memmove(text, text + lead, length - lead + 1);
+}
+
+// A listed match's ping, for the list: "45ms", "..." while it is asked, "--"
+// when it did not answer.
+static const char *Menu_PingText(const struct msserver_t *server, char *out, int32_t outsize)
+{
+    int32_t const ms = Masterserver_Ping(server);
+    if (ms >= 0) Bsnprintf(out, outsize, "%dms", ms > 9999 ? 9999 : ms);
+    else Bstrncpyz(out, ms == -1 ? "..." : "--", outsize);
+    return out;
+}
+
+// Join a match picked from the list.
+static void Menu_JoinListed(const struct msserver_t *server)
+{
+#ifdef __EMSCRIPTEN__
+    // The page connects, and reports back here if it could not: no "are you
+    // there?" first, which is asked over UDP. A match whose host turned web
+    // players away is not tried at all.
+    char web[4];
+    if (Masterserver_Info(server, "web", web, sizeof(web))[0] == '0')
+        Bsnprintf(g_joinErrorMsg, sizeof(g_joinErrorMsg), "%.22s takes no web players.", server->name);
+    else
+        Net_LaunchAddress(server->addr[0] ? server->addr : server->addr6);
+#else
+    Menu_BeginJoin(server);   // tries the server's IPv4 and IPv6 address together
+#endif
 }
 
 // The same for an address typed in JOIN BY ADDRESS.
@@ -1846,8 +1878,9 @@ void M_DisplayMenus(void)
             Menu_DrawTopBarTitle(19, "JOIN GAME");
 
             // Up to this many matches fit above the two entries that follow them.
-            enum { LIST_MAX = 10, ROW = 8 };
+            enum { LIST_MAX = 9, ROW = 8 };
             static struct msserver_t s_list[LIST_MAX];
+            if (s_detailReturn >= 0) { probey = s_detailReturn; s_detailReturn = -1; }   // back from a match's details
             // -2 = ask the lobby, -3 = waiting for its answer, -1 = no answer, >=0 = results
             static int32_t s_count = -2;
             if (s_count == -2)
@@ -1869,17 +1902,26 @@ void M_DisplayMenus(void)
             int32_t const nServers = (s_count > 0) ? (s_count > LIST_MAX ? LIST_MAX : s_count) : 0;
             int32_t const nItems = nServers + 2;   // + "enter address" + "refresh"
 
-            int32_t const y0 = FURY ? 46 : 40;   // Ion Fury's title bar reaches lower
+            int32_t const y0 = FURY ? 54 : 48;   // under the column names; Ion Fury's title bar reaches lower
             x = probesm(40, y0, ROW, nItems);
 
-            // One row a match: its name, players, map and kind of match.
+            // One row a match: its name, players, ping, map and kind of match.
+            // The font is not of fixed width: each column has its own place.
+            static int32_t const colX[5] = { 40, 132, 166, 196, 236 };
+            static char const *const colName[5] = { "NAME", "PLAYERS", "PING", "MAP", "MATCH" };
+            for (int32_t c = 0; c < 5; c++)
+                minitextshade(colX[c], y0 - ROW, colName[c], 8, 0, 2 + 8 + 16);
             for (int32_t i = 0; i < nServers; i++)
             {
-                char line[96], mode[40];
-                Masterserver_Info(&s_list[i], "mode", mode, sizeof(mode));
-                Bsnprintf(line, sizeof(line), "%-18.18s %2d/%-2d  %-14.14s %.18s",
-                          s_list[i].name, s_list[i].players, s_list[i].maxplayers, s_list[i].map, mode);
-                minitextshade(40, y0 + i * ROW, line, (probey == i) ? 0 : 16, 0, 2 + 8 + 16);
+                char col[5][40];
+                Bsnprintf(col[0], sizeof(col[0]), "%.20s", s_list[i].name);
+                Bsnprintf(col[1], sizeof(col[1]), "%d/%d", s_list[i].players, s_list[i].maxplayers);
+                Menu_PingText(&s_list[i], col[2], sizeof(col[2]));
+                Bsnprintf(col[3], sizeof(col[3]), "%.8s", s_list[i].map);
+                Masterserver_Info(&s_list[i], "mode", col[4], sizeof(col[4]));
+                col[4][16] = 0;
+                for (int32_t c = 0; c < 5; c++)
+                    minitextshade(colX[c], y0 + i * ROW, col[c], (probey == i) ? 0 : 16, 0, 2 + 8 + 16);
             }
             minitextshade(40, y0 + nServers * ROW, "Enter address manually...", (probey == nServers) ? 0 : 16, 0, 2 + 8 + 16);
             minitextshade(40, y0 + (nServers + 1) * ROW, "Refresh list", (probey == nServers + 1) ? 0 : 16, 0, 2 + 8 + 16);
@@ -1930,21 +1972,60 @@ void M_DisplayMenus(void)
             if (x == -1) { s_count = -2; ChangeToMenu(20001); }
             else if (x >= 0 && x < nServers)
             {
-#ifdef __EMSCRIPTEN__
-                // The page connects, and reports back here if it could not: no
-                // "are you there?" first, which is asked over UDP. A match
-                // whose host turned web players away is not tried at all.
-                char web[4];
-                if (Masterserver_Info(&s_list[x], "web", web, sizeof(web))[0] == '0')
-                    Bsnprintf(g_joinErrorMsg, sizeof(g_joinErrorMsg), "%.22s takes no web players.", s_list[x].name);
-                else
-                    Net_LaunchAddress(s_list[x].addr[0] ? s_list[x].addr : s_list[x].addr6);
-#else
-                Menu_BeginJoin(&s_list[x]);   // tries the server's IPv4 and IPv6 address together
-#endif
+                // A match picked opens its details, where it is joined.
+                s_detailServer = s_list[x];
+                s_detailReturn = probey;
+                ChangeToMenu(20023);
+                probey = 0;
             }
             else if (x == nServers) { g_joinAddrBuf[0] = 0; s_joinAddrBad = false; inputloc = 0; KB_FlushKeyboardQueue(); ChangeToMenu(20021); }
             else if (x == nServers + 1) { s_count = -2; g_joinErrorMsg[0] = 0; }   // refresh
+            break;
+        }
+
+        case 20023:   // ROOM DETAILS - everything a listed match says about itself
+        {
+            Menu_DrawTopBarTitle(19, "ROOM DETAILS");
+            const struct msserver_t *pick = &s_detailServer;
+            int32_t const y0 = FURY ? 46 : 40;
+            int32_t y = y0;
+            char text[200], value[160];
+
+            mgametext(160, y, pick->name, 0, 2 + 8 + 16);
+            y += 14;
+
+            auto row = [&](const char *label, const char *what) {
+                if (!what[0]) return;
+                minitextshade(40, y, label, 8, 0, 2 + 8 + 16);
+                minitextshade(100, y, what, 0, 0, 2 + 8 + 16);
+                y += 8;
+            };
+
+            Masterserver_DescribeMatch(pick, 0, text, sizeof(text)); row("Game", text);
+            Masterserver_DescribeMatch(pick, 1, text, sizeof(text)); row("Match", text);
+            Masterserver_DescribeMatch(pick, 2, text, sizeof(text)); row("Map", text);
+            Bsnprintf(text, sizeof(text), "%d of %d", pick->players, pick->maxplayers); row("Players", text);
+            {
+                int32_t const ms = Masterserver_Ping(pick);
+                if (ms >= 0) Bsnprintf(text, sizeof(text), "%d ms", ms);
+                else Bstrcpy(text, ms == -1 ? "asking..." : "no answer");
+                row("Ping", text);
+            }
+            Masterserver_Info(pick, "mods", value, sizeof(value)); row("Mods", value);
+            if (pick->addr[0]) { Menu_AddressForDisplay(pick->addr, text, sizeof(text)); row("IPv4", text); }
+            if (pick->addr6[0]) { Menu_AddressForDisplay(pick->addr6, text, sizeof(text)); row("IPv6", text); }
+            Masterserver_Info(pick, "web", value, sizeof(value));
+            row("Web players", value[0] == '0' ? "not taken" : value[0] ? "welcome" : "");
+            Masterserver_Info(pick, "bits", value, sizeof(value));
+            if (value[0]) { Bsnprintf(text, sizeof(text), "%s-bit", value); row("Host", text); }
+
+            int32_t const yItems = 160;
+            x = probesm(130, yItems, 9, 2);
+            minitextshade(140, yItems, "Join this game", probey == 0 ? 0 : 16, 0, 2 + 8 + 16);
+            minitextshade(140, yItems + 9, "Back to the list", probey == 1 ? 0 : 16, 0, 2 + 8 + 16);
+
+            if (x == 0) { ChangeToMenu(20020); Menu_JoinListed(pick); }
+            else if (x == -1 || x == 1) ChangeToMenu(20020);
             break;
         }
 

@@ -16,7 +16,7 @@ host has to provide, and the limits.
 1. Open the page of the web build and let it load your game data.
 2. In the game's menu choose **MULTIPLAYER**.
 3. Choose **JOIN GAME** for the list of matches on the lobby server, move to
-   one and press <kbd>Enter</kbd>. The list works as in the desktop build
+   one and press <kbd>Enter</kbd>, then **Join this game**. The list works as in the desktop build
    ([Join from the menu](playing-online.md#join-from-the-menu)); the page gets
    it from the lobby over the web
    ([The list for web pages](lobby-server.md#the-list-for-web-pages)).

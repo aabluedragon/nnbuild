@@ -476,6 +476,19 @@ void CONFIG_SetDefaults(void)
 
 #if !defined GEKKO
     //CONFIG_SetGameControllerDefaultsStandard();
+    // The sticks of a controller: the left one moves and sidesteps, the right
+    // one turns and looks up and down (joystickanalogdefaults), from standing
+    // still to full speed. The web page's touch stick is a controller's left
+    // stick (platform/web/index.html). Buttons are left for the player to bind.
+    static char const *const stickdefaults[] = { "analog_strafing", "analog_moving", "analog_turning", "analog_lookingupanddown" };
+    for (int i = 0; i < MAXJOYAXES; i++)
+    {
+        ud.config.JoystickAnalogueScale[i] = DEFAULTJOYSTICKANALOGUESCALE;
+        ud.config.JoystickAnalogueInvert[i] = 0;
+        ud.config.JoystickAnalogueDead[i] = DEFAULTJOYSTICKANALOGUEDEAD;
+        ud.config.JoystickAnalogueSaturate[i] = DEFAULTJOYSTICKANALOGUESATURATE;
+        ud.config.JoystickAnalogueAxes[i] = i < (int)ARRAY_SIZE(stickdefaults) ? CONFIG_AnalogNameToNum(stickdefaults[i]) : -1;
+    }
 #else
     for (int i = 0; i < MAXJOYBUTTONSANDHATS; i++)
     {
@@ -636,9 +649,9 @@ void CONFIG_SetupJoystick(void)
     char temp[80];
     int32_t scale;
 
-    if (ud.config.scripthandle < 0) return;
-
-    for (i = 0; i < MAXJOYBUTTONSANDHATS; i++)
+    // Without a settings file (the first run, or a page's first visit) the
+    // defaults set by CONFIG_SetDefaults are applied as they are.
+    for (i = 0; i < MAXJOYBUTTONSANDHATS && ud.config.scripthandle >= 0; i++)
     {
         Bsprintf(str, "ControllerButton%d", i);
         temp[0] = 0;
@@ -652,11 +665,13 @@ void CONFIG_SetupJoystick(void)
     }
 
     // map over the axes
-    for (i = 0; i < MAXJOYAXES; i++)
+    for (i = 0; i < MAXJOYAXES && ud.config.scripthandle >= 0; i++)
     {
+        // Settings files written while there were no defaults hold empty
+        // axes and zero ranges; those keep the defaults.
         Bsprintf(str, "ControllerAnalogAxes%d", i);
         temp[0] = 0;
-        if (!SCRIPT_GetString(ud.config.scripthandle, "Controls", str, temp))
+        if (!SCRIPT_GetString(ud.config.scripthandle, "Controls", str, temp) && temp[0])
             ud.config.JoystickAnalogueAxes[i] = CONFIG_AnalogNameToNum(temp);
 
         Bsprintf(str, "ControllerDigitalAxes%d_0", i);
@@ -672,7 +687,7 @@ void CONFIG_SetupJoystick(void)
         Bsprintf(str, "ControllerAnalogScale%d", i);
         scale = ud.config.JoystickAnalogueScale[i];
         SCRIPT_GetNumber(ud.config.scripthandle, "Controls", str, &scale);
-        ud.config.JoystickAnalogueScale[i] = scale;
+        if (scale) ud.config.JoystickAnalogueScale[i] = scale;
 
         Bsprintf(str, "ControllerAnalogInvert%d", i);
         scale = ud.config.JoystickAnalogueInvert[i];
@@ -687,7 +702,7 @@ void CONFIG_SetupJoystick(void)
         Bsprintf(str, "ControllerAnalogSaturate%d", i);
         scale = ud.config.JoystickAnalogueSaturate[i];
         SCRIPT_GetNumber(ud.config.scripthandle, "Controls", str, &scale);
-        ud.config.JoystickAnalogueSaturate[i] = scale;
+        if (scale) ud.config.JoystickAnalogueSaturate[i] = scale;
     }
 
     for (i = 0; i < MAXJOYBUTTONSANDHATS; i++)
@@ -702,6 +717,8 @@ void CONFIG_SetupJoystick(void)
         CONTROL_MapDigitalAxis(i, ud.config.JoystickDigitalFunctions[i][1], 1);
         CONTROL_SetAnalogAxisScale(i, ud.config.JoystickAnalogueScale[i], controldevice_joystick);
         CONTROL_SetAnalogAxisInvert(i, ud.config.JoystickAnalogueInvert[i]);
+        // Without it a stick has no dead zone and no range: any touch of it is full speed.
+        JOYSTICK_SetDeadZone(i, ud.config.JoystickAnalogueDead[i], ud.config.JoystickAnalogueSaturate[i]);
     }
 }
 

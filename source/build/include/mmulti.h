@@ -41,6 +41,11 @@ int mmulti_getport(void);
 // answer is no larger than the question.
 #define MMULTI_PROBE_QUERY "NBPQ"
 #define MMULTI_PROBE_REPLY "NBPR"
+#ifdef __EMSCRIPTEN__
+// The web build: the certificate hashes a page is to accept from a host
+// (WebRTC's, and wtCount WebTransport ones in a row).
+void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHashes, int *wtCount);
+#endif
 // From release 1.0.7 on (mmulti on enet) a host also answers a 9-byte question
 // (the eight above and MMULTI_PROTOCOL) with 10 bytes: the 9-byte answer and its
 // own MMULTI_PROTOCOL. Older hosts answer only the 8-byte one, which is how a

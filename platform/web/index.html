@@ -68,15 +68,15 @@
      picture it is 9vmin; where the picture leaves black bands beside it (a
      phone held upright, in full screen) fitTouch() makes it as big as the band
      next to the corner allows. */
-  #touch .corner { --u: 9vmin; position: absolute; display: flex; flex-direction: column; gap: calc(var(--u) * .13); pointer-events: none; }
+  #touch .corner { --u: max(9vmin, 40px); position: absolute; display: flex; flex-direction: column; gap: calc(var(--u) * .13); pointer-events: none; }
   #touch .corner.tl { top: calc(var(--u) * .17); left: calc(var(--u) * .17); align-items: flex-start; }
   #touch .corner.tr { top: calc(var(--u) * .17); right: calc(var(--u) * .17); align-items: flex-end; }
-  #touch .corner.bl { bottom: calc(var(--u) * .22); left: calc(var(--u) * .22); }
+  #touch .corner.bl { bottom: calc(var(--u) * .22); left: calc(var(--u) * .22); align-items: flex-start; }
   #touch .corner.br { bottom: calc(var(--u) * .22); right: calc(var(--u) * .22); align-items: flex-end; }
   #touch .row { display: flex; gap: calc(var(--u) * .13); align-items: flex-end; }
   /* Fitted into a band: a corner's rows wrap, so its buttons can be bigger
      than one row across half the screen would allow. */
-  #touch .corner.banded .row { flex-wrap: wrap; }
+  #touch .corner.tl.banded .row, #touch .corner.tr.banded .row { flex-wrap: wrap; }
   #touch .corner.tr.banded .row, #touch .corner.br.banded .row { justify-content: flex-end; }
   #touch .b { pointer-events: auto; min-width: var(--u); height: var(--u); padding: 0 calc(var(--u) * .15); box-sizing: border-box;
               display: flex; align-items: center; justify-content: center; border-radius: calc(var(--u) * .22);
@@ -175,24 +175,32 @@ const $ = id => document.getElementById(id);
 // shown lit after each press), fullscreen.
 // The keys are NNBuild's defaults, which all the games share for these: Fire is
 // the right Ctrl, Use E, Jump Space, Crouch the left Ctrl, autorun Caps Lock,
-// the inventory [ ] and Enter, the map Tab, chat T. NukemNet's "Aim" toggles
-// mouse aiming in the DOS game; NNBuild always aims with the mouse, so that
-// place has the map instead. <extra> is the button in Kick's place: Duke's and
+// the inventory [ ] and Enter, the map Tab, chat T, the player list and
+// scores \ (held), the weapon before and after ; and '. NukemNet's "Aim"
+// toggles mouse aiming in the DOS game; NNBuild always aims with the mouse, so
+// that place has the map instead. <extra> is the button in Kick's place: Duke's and
 // Redneck Rampage's kick, Shadow Warrior's medkit, Blood's alternate fire.
 // Anywhere else on the screen, a finger turns and aims as the mouse does, and
 // a tap on the picture is a click (the menus answer to it).
 const touchControls = extra => multiplayer => ({
-  tl: [[['Esc', 'Escape'], ['⌨', '', { type: true }], ['Map', 'Tab'], ['Run', 'CapsLock', { toggle: true }]],
+  // Up top, for the index fingers or a reach of the thumbs: what is not needed
+  // in a fight.
+  tl: [[['Esc', 'Escape'], ['⌨', '', { type: true }], ['Map', 'Tab'], ['Score', 'Backslash']],
        [['1', 'Digit1', { sm: true }], ['2', 'Digit2', { sm: true }], ['3', 'Digit3', { sm: true }],
         ['4', 'Digit4', { sm: true }], ['5', 'Digit5', { sm: true }]]],
   tr: [[...(multiplayer ? [['Chat', 'KeyT', { type: true }]] : []), ['[', 'BracketLeft'], [']', 'BracketRight'],
         ['Enter', 'Enter'], ['⛶', '', { fullscreen: true }]],
        [['6', 'Digit6', { sm: true }], ['7', 'Digit7', { sm: true }], ['8', 'Digit8', { sm: true }],
         ['9', 'Digit9', { sm: true }], ['0', 'Digit0', { sm: true }]]],
-  // The stick: forward, back and the two sidesteps (the finger on the picture turns).
+  // Under the left thumb: the stick (forward, back and the sidesteps; a finger
+  // elsewhere turns), with the run switch above it.
+  bl: [[['Auto run', 'CapsLock', { toggle: true }]]],
   stick: { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' },
-  br: [[[...extra, { through: true }], ['Jump', 'Space', { through: true }], ['Crch', 'ControlLeft', { through: true }]],
-       [['Fire', 'ControlRight', { xl: true, through: true }], ['Use', 'KeyE', { xl: true, through: true }]]],
+  // Under the right thumb: Fire and Use, the biggest, where the thumb rests;
+  // the moves below them; the weapon switch above.
+  br: [[['◀ Wpn', 'Semicolon'], ['Wpn ▶', 'Quote']],
+       [['Fire', 'ControlRight', { xl: true, through: true }], ['Use', 'KeyE', { xl: true, through: true }]],
+       [[...extra, { through: true }], ['Jump', 'Space', { through: true }], ['Crch', 'ControlLeft', { through: true }]]],
 });
 const kickTouch = touchControls(['Kick', 'KeyQ']);
 
@@ -680,7 +688,10 @@ function sendKey(code, down, key) {
   window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup',
     { code, key: key || keyName(code), bubbles: true, cancelable: true }));
 }
-function tapKey(code, key) { sendKey(code, true, key); setTimeout(() => sendKey(code, false, key), 60); }
+// A key is held at least this long: the game looks at its keys once a frame,
+// and a quick tap could otherwise come and go between two looks.
+const MIN_PRESS_MS = 100;
+function tapKey(code, key) { sendKey(code, true, key); setTimeout(() => sendKey(code, false, key), MIN_PRESS_MS); }
 
 // Typing (chat, a saved game's name): the phone's keyboard, through a hidden
 // text field whose letters are passed on as key presses.
@@ -718,6 +729,30 @@ function startLook(t, tap) {
   looks.set(t.identifier, { x: t.clientX, y: t.clientY, startX: t.clientX, startY: t.clientY, time: performance.now(), moved: false, tap });
 }
 
+// The stick is a game controller's left stick: the page adds a gamepad of the
+// browser's standard layout (navigator.getGamepads), which the program finds
+// when it starts as it would a real one. Moving and sidestepping are then
+// analog, as with a controller, from standing still to full speed, through the
+// game's built-in controller support (its Joystick settings apply). It has to
+// be there when the program starts, so it is added only when the touch
+// controls are on as the page loads; turned on later, the stick presses the
+// movement keys instead.
+let touchPad = null;
+function setPad(x, y) {
+  touchPad.axes[0] = Math.max(-1, Math.min(1, x));
+  touchPad.axes[1] = Math.max(-1, Math.min(1, y));
+  touchPad.timestamp = performance.now();
+}
+if (touchLayout && touchOn) {
+  touchPad = {
+    id: 'NNBuild touch controls (STANDARD GAMEPAD)', index: 0, connected: true, mapping: 'standard',
+    axes: [0, 0, 0, 0], timestamp: performance.now(), vibrationActuator: null,
+    buttons: Array.from({ length: 17 }, () => ({ pressed: false, touched: false, value: 0 })),
+  };
+  const real = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [];
+  navigator.getGamepads = () => [touchPad, ...Array.from(real() || []).filter(Boolean)];
+}
+
 function buildTouch() {
   const root = $('touch');
   root.textContent = '';
@@ -731,6 +766,8 @@ function buildTouch() {
       if (opt.toggle) { tapKey(code); b.classList.toggle('on'); return; }
       if (opt.type) { if (code) tapKey(code); setTimeout(openTyping, code ? 120 : 0); return; }
       b.classList.add('down');
+      b.downAt = performance.now();
+      clearTimeout(b.release);
       sendKey(code, true);
       if (opt.through) for (const t of ev.changedTouches) startLook(t, false);
     }, { passive: false });
@@ -739,7 +776,7 @@ function buildTouch() {
       if (opt.fullscreen || opt.toggle || opt.type) return;
       if (ev.touches && [...ev.touches].some(t => t.target === b)) return;   // another finger still on it
       b.classList.remove('down');
-      sendKey(code, false);
+      b.release = setTimeout(() => sendKey(code, false), Math.max(0, MIN_PRESS_MS - (performance.now() - b.downAt)));
       for (const t of ev.changedTouches) looks.delete(t.identifier);
     };
     b.addEventListener('touchend', up, { passive: false });
@@ -747,10 +784,12 @@ function buildTouch() {
     if (opt.through) b.addEventListener('touchmove', ev => { ev.preventDefault(); ev.stopPropagation(); moveLooks(ev); }, { passive: false });
     return b;
   };
-  for (const corner of ['tl', 'tr', 'br']) {
+  const corners = {};
+  for (const corner of ['tl', 'tr', 'bl', 'br']) {
     const box = document.createElement('div');
     box.className = 'corner ' + corner;
-    for (const rowDef of touchLayout[corner]) {
+    corners[corner] = box;
+    for (const rowDef of touchLayout[corner] || []) {
       const row = document.createElement('div');
       row.className = 'row';
       for (const def of rowDef) row.appendChild(button(def));
@@ -760,8 +799,7 @@ function buildTouch() {
   }
   // The stick: the direction of the finger from its middle presses the keys of
   // that direction (two at once on a diagonal).
-  const corner = document.createElement('div');
-  corner.className = 'corner bl';
+  const corner = corners.bl;
   const stick = document.createElement('div');
   stick.className = 'stick';
   const knob = document.createElement('i');
@@ -771,19 +809,23 @@ function buildTouch() {
     const s = document.createElement('span'); s.textContent = text; s.style.cssText = css; stick.appendChild(s);
   }
   corner.appendChild(stick);
-  root.appendChild(corner);
   const keys = touchLayout.stick, held = new Set();
-  let stickTouch = null;
+  let stickTouch = null, origin = null;
   const setHeld = want => {
     for (const k of [...held]) if (!want.has(k)) { held.delete(k); sendKey(k, false); }
     for (const k of want) if (!held.has(k)) { held.add(k); sendKey(k, true); }
   };
   const moveStick = t => {
     const r = stick.getBoundingClientRect(), radius = r.width / 2;
-    let dx = t.clientX - (r.left + radius), dy = t.clientY - (r.top + radius);
+    const cx = origin ? origin.x : r.left + radius, cy = origin ? origin.y : r.top + radius;
+    let dx = t.clientX - cx, dy = t.clientY - cy;
     const len = Math.hypot(dx, dy);
     if (len > radius) { dx *= radius / len; dy *= radius / len; }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
+    // As a gamepad: the stick's place, from 0 at the middle to 1 at the rim,
+    // on each axis. The game's own controller settings (dead zone,
+    // sensitivity) apply to it, as to any controller.
+    if (touchPad) { setPad(dx / radius, dy / radius); return; }
     const want = new Set(), dead = radius * 0.28;
     if (len > dead) {
       const a = Math.atan2(dy, dx), cos = Math.cos(a), sin = Math.sin(a);
@@ -806,11 +848,40 @@ function buildTouch() {
     ev.preventDefault(); ev.stopPropagation();
     for (const t of ev.changedTouches) if (t.identifier === stickTouch) {
       stickTouch = null; knob.style.transform = ''; setHeld(new Set());
+      if (touchPad) setPad(0, 0);
+      origin = null; stick.style.transform = '';
     }
   };
   stick.addEventListener('touchend', stickUp, { passive: false });
   stick.addEventListener('touchcancel', stickUp, { passive: false });
+
+  // A floating stick: a thumb that lands anywhere in the lower left of the
+  // screen (not on a button) gets the stick under it, so it need not find the
+  // stick's place first. Elsewhere a finger turns and aims.
+  floatingStick = {
+    takes(t) {
+      if (stickTouch !== null) return false;
+      const st = $('stage').getBoundingClientRect();
+      return t.clientX < st.left + st.width * 0.45 && t.clientY > st.top + st.height * 0.45;
+    },
+    start(t) {
+      stick.style.transform = '';
+      const r = stick.getBoundingClientRect(), radius = r.width / 2, st = $('stage').getBoundingClientRect();
+      // The stick's middle where the thumb is, kept on the screen.
+      const x = Math.max(st.left + radius, Math.min(st.right - radius, t.clientX));
+      const y = Math.max(st.top + radius, Math.min(st.bottom - radius, t.clientY));
+      stick.style.transform = `translate(${x - (r.left + radius)}px, ${y - (r.top + radius)}px)`;
+      origin = { x, y };
+      stickTouch = t.identifier;
+      moveStick(t);
+    },
+    owns: id => id === stickTouch,
+    move: moveStick,
+    end: t => stickUp({ preventDefault() {}, stopPropagation() {}, changedTouches: [t] }),
+  };
 }
+let floatingStick = null;
+const stickTaps = new Map();   // a short touch of the stick's area is still a tap (menus)
 
 function moveLooks(ev) {
   for (const t of ev.changedTouches) {
@@ -834,13 +905,35 @@ if (touchLayout) {
   area.addEventListener('touchstart', ev => {
     if (!mine(ev)) return;
     ev.preventDefault(); ev.stopPropagation();
-    for (const t of ev.changedTouches) startLook(t, true);
+    for (const t of ev.changedTouches) {
+      if (floatingStick && floatingStick.takes(t)) {
+        floatingStick.start(t);
+        stickTaps.set(t.identifier, { x: t.clientX, y: t.clientY, time: performance.now(), moved: false });
+      } else startLook(t, true);
+    }
   }, opts);
-  area.addEventListener('touchmove', ev => { if (!mine(ev)) return; ev.preventDefault(); ev.stopPropagation(); moveLooks(ev); }, opts);
+  area.addEventListener('touchmove', ev => {
+    if (!mine(ev)) return;
+    ev.preventDefault(); ev.stopPropagation();
+    for (const t of ev.changedTouches) if (floatingStick && floatingStick.owns(t.identifier)) {
+      floatingStick.move(t);
+      const tap = stickTaps.get(t.identifier);
+      if (tap && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > 10) tap.moved = true;
+    }
+    moveLooks(ev);
+  }, opts);
   const end = ev => {
     if (!mine(ev)) return;
     ev.preventDefault(); ev.stopPropagation();
     for (const t of ev.changedTouches) {
+      if (floatingStick && floatingStick.owns(t.identifier)) {
+        floatingStick.end(t);
+        const tap = stickTaps.get(t.identifier);
+        stickTaps.delete(t.identifier);
+        if (tap && !tap.moved && ev.type === 'touchend' && performance.now() - tap.time < 300 && ev.target === $('canvas'))
+          click(t.clientX, t.clientY);
+        continue;
+      }
       const l = looks.get(t.identifier);
       looks.delete(t.identifier);
       if (l && l.tap && !l.moved && ev.type === 'touchend' && performance.now() - l.time < 300 && ev.target === $('canvas'))
@@ -851,12 +944,21 @@ if (touchLayout) {
   area.addEventListener('touchcancel', end, opts);
   buildTouch();
 }
-// Full screen, or where the browser has none for a page (an iPhone), the
-// game's part of the page filling the window.
+// The game filling the window (.filled), and full screen where the browser
+// lets a page have it (not an iPhone's). With the touch controls on, a game
+// starts filling the window: on a phone the page around it would leave a
+// small picture. The ⛶ button goes between that and the page.
 function toggleFull() {
   const stage = $('stage');
-  if (stage.requestFullscreen) setFullscreen(!document.fullscreenElement);
-  else { stage.classList.toggle('filled'); fitTouch(); }
+  const big = stage.classList.contains('filled') || document.fullscreenElement;
+  if (big) {
+    stage.classList.remove('filled');
+    if (document.fullscreenElement) setFullscreen(false);
+  } else {
+    stage.classList.add('filled');
+    if (stage.requestFullscreen) setFullscreen(true);
+  }
+  requestAnimationFrame(fitTouch);
 }
 if (!$('stage').requestFullscreen) $('fullscreen').onclick = toggleFull;
 
@@ -867,9 +969,18 @@ if (!$('stage').requestFullscreen) $('fullscreen').onclick = toggleFull;
 function fitTouch() {
   const root = $('touch');
   if (!touchLayout || root.hidden) return;
-  const st = $('stage').getBoundingClientRect(), cv = $('canvas').getBoundingClientRect();
+  const canvas = $('canvas');
+  canvas.style.transform = '';
+  const st = $('stage').getBoundingClientRect(), cv = canvas.getBoundingClientRect();
   const bands = { top: cv.top - st.top, bottom: st.bottom - cv.bottom, left: cv.left - st.left, right: st.right - cv.right };
-  const small = 0.09 * Math.min(innerWidth, innerHeight);      // 9vmin, the size over the picture
+  // Held upright, the picture moves up: the band below it, under the thumbs,
+  // holds the stick and Fire, and gets most of the room.
+  if (bands.top + bands.bottom > 0.25 * st.height) {
+    const shift = Math.round(Math.min(bands.top, bands.bottom) * 0.45);
+    canvas.style.transform = `translateY(${-shift}px)`;
+    bands.top -= shift; bands.bottom += shift;
+  }
+  const small = Math.max(0.09 * Math.min(innerWidth, innerHeight), 40);   // the size over the picture
   const upright = Math.min(bands.top, bands.bottom) > small;
   const wide = !upright && Math.min(bands.left, bands.right) > small;
   for (const name of ['tl', 'tr', 'bl', 'br']) {
@@ -877,18 +988,32 @@ function fitTouch() {
     if (!c) continue;
     c.style.removeProperty('--u'); c.style.removeProperty('max-width'); c.classList.remove('banded');
     if (!upright && !wide) continue;
-    const room = upright ? { w: st.width / 2, h: name[0] === 't' ? bands.top : bands.bottom }
-                         : { w: name[1] === 'l' ? bands.left : bands.right, h: st.height / 2 };
+    // The thumbs' corners keep their rows whole (Fire beside Use) and get
+    // the room they need: upright, the right one more of the width; on a wide
+    // screen, a little of the picture's edge as well.
+    const bottom = name[0] === 'b';
+    const room = upright
+      ? { w: st.width * (bottom ? (name[1] === 'r' ? 0.58 : 0.42) : 0.5), h: name[0] === 't' ? bands.top : bands.bottom }
+      : { w: (name[1] === 'l' ? bands.left : bands.right) + (bottom ? cv.width * 0.12 : 0), h: st.height * (bottom ? 0.62 : 0.38) };
     // The biggest button size at which the corner, its rows wrapped to the
     // width it has, still fits its band (with a little room around it).
     c.classList.add('banded');
     const fits = u => {
       c.style.setProperty('--u', u + 'px');
-      c.style.maxWidth = Math.max(0, room.w - u * 0.45) + 'px';
-      return c.scrollWidth + u * 0.4 <= room.w && c.offsetHeight + u * 0.45 <= room.h;
+      // The top corners' rows wrap to the width they have; the thumbs' do not,
+      // and are measured as they are.
+      if (!bottom) c.style.maxWidth = Math.max(0, room.w - u * 0.45) + 'px';
+      const width = bottom ? c.offsetWidth : c.scrollWidth;
+      return width + u * 0.4 <= room.w && c.offsetHeight + u * 0.45 <= room.h;
     };
     let lo = small, hi = small * 3.2;
-    if (!fits(lo)) { c.style.removeProperty('--u'); c.style.removeProperty('max-width'); c.classList.remove('banded'); continue; }
+    if (!fits(lo)) {
+      // Too little room even at the smallest size: the top corners still wrap
+      // to their half, so that they do not run into each other.
+      c.style.removeProperty('--u');
+      if (bottom) { c.style.removeProperty('max-width'); c.classList.remove('banded'); }
+      continue;
+    }
     for (let k = 0; k < 12; k++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
     fits(Math.floor(lo));
   }
@@ -897,9 +1022,11 @@ for (const ev of ['resize', 'orientationchange']) window.addEventListener(ev, ()
 document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitTouch));
 new MutationObserver(() => requestAnimationFrame(fitTouch)).observe($('canvas'), { attributes: true, attributeFilter: ['width', 'height'] });
 
+let touchFilled = false;   // the game was made to fill the window once, as it started
 function showTouch() {
   if (!touchLayout) return;
   $('touch').hidden = !touchOn || !started;
+  if (touchOn && started && touchScreen && !touchFilled) { touchFilled = true; $('stage').classList.add('filled'); }
   requestAnimationFrame(fitTouch);
   $('touchtoggle').hidden = false;
   $('touchtoggle').textContent = 'Touch controls: ' + (touchOn ? 'on' : 'off');

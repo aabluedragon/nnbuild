@@ -5,6 +5,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "masterserver.h"
 #include "compat.h"
@@ -1616,6 +1617,8 @@ int32_t Masterserver_QueryListAll(const char *masterAddr, struct msserver_t *out
 // text, one match per line.
 extern "C" void nnb_lobby_list_begin(const char *lobby, const char *game);
 extern "C" int  nnb_lobby_list_poll(char *out, int capacity);
+extern "C" int  nnb_lobby_list_asked(void);   // counts the lists asked for
+void Masterserver_PingBegin(const struct msserver_t *list, int32_t count);
 
 void Masterserver_QueryListBegin(const char *masterAddr)
 {
@@ -1674,6 +1677,10 @@ int32_t Masterserver_QueryListPoll(struct msserver_t *out, int32_t maxout, int32
     }
 
     *count = got;
+    // The pings start when a list is first handed over.
+    static int32_t pingedAsk = -1;
+    int const ask = nnb_lobby_list_asked();
+    if (got > 0 && pingedAsk != ask) { pingedAsk = ask; Masterserver_PingBegin(out, got); }
     return 1;
 }
 #else
@@ -1717,7 +1724,198 @@ int32_t Masterserver_QueryListPoll(struct msserver_t *out, int32_t maxout, int32
     if (n > maxout) n = maxout;
     if (n > 0) Bmemcpy(out, s_queryList, n * sizeof(out[0]));
     *count = n;
+    // The pings start when a list is first handed over.
+    static int32_t pingedGen = 0;
+    if (n > 0 && pingedGen != s_queryGen) { pingedGen = s_queryGen; Masterserver_PingBegin(out, n); }
     return 1;
+}
+#endif
+
+// ---------------------------------------------------------------------------
+// client side: the ping of each listed match
+// ---------------------------------------------------------------------------
+//
+// Measured the way a match's own traffic goes: to the host's game port, with
+// mmulti's "are you there?" question (MMULTI_PROBE_QUERY), which every release
+// answers at once without using a player slot. A native program asks over UDP,
+// a page over the WebTransport or WebRTC connection its host takes on that same
+// UDP port. The best of a few answers is kept.
+
+#define MS_PING_TRIES     4      // questions to each match
+#define MS_PING_EVERY_MS  250    // one every this long
+#define MS_PING_WAIT_MS   1500   // the last one gets this long to be answered
+#define MS_PING_MAX       64
+#define MS_PING_GAME_PORT 23513  // an address written without a port (mmulti's default)
+
+static std::mutex s_pingMutex;
+static struct { char key[260]; int32_t ms; } s_ping[MS_PING_MAX];   // ms: -1 asking, -2 no answer
+static int32_t s_pingCount = 0, s_pingGen = 0;
+
+#ifdef __EMSCRIPTEN__
+static void ms_ping_collect(void);
+#endif
+static void ms_ping_key(const struct msserver_t *server, char *out, int32_t outsize)
+{
+    Bsnprintf(out, outsize, "%s|%s", server->addr, server->addr6);
+}
+
+int32_t Masterserver_Ping(const struct msserver_t *server)
+{
+    char key[260];
+    ms_ping_key(server, key, sizeof(key));
+#ifdef __EMSCRIPTEN__
+    ms_ping_collect();
+#endif
+    std::lock_guard<std::mutex> lock(s_pingMutex);
+    for (int32_t i = 0; i < s_pingCount; i++)
+        if (!Bstrcmp(s_ping[i].key, key))
+            return s_ping[i].ms;
+    return -2;
+}
+
+static void ms_ping_result(int32_t gen, int32_t index, int32_t ms)
+{
+    std::lock_guard<std::mutex> lock(s_pingMutex);
+    if (gen != s_pingGen || index < 0 || index >= s_pingCount)
+        return;
+    if (ms >= 0 && (s_ping[index].ms < 0 || ms < s_ping[index].ms)) s_ping[index].ms = ms;
+    else if (ms == -2 && s_ping[index].ms == -1) s_ping[index].ms = -2;
+}
+
+#ifdef __EMSCRIPTEN__
+// The page opens a connection to each host, asks over it and closes it
+// (platform/web/webnet-lib.js). It is told the certificates the hosts show, as
+// a join is (mmulti.cpp).
+extern "C" void nnb_lobby_ping_begin(const char *hosts, const unsigned char *rtcCertHash,
+                                     const unsigned char *wtCertHashes, int wtCertHashCount, int gen);
+extern "C" int  nnb_lobby_ping_get(int index, int gen);   // ms, -1 asking, -2 no answer
+
+static int32_t s_webPingGen = 0;
+
+void Masterserver_PingBegin(const struct msserver_t *list, int32_t count)
+{
+    std::string hosts;
+    int32_t gen;
+    {
+        std::lock_guard<std::mutex> lock(s_pingMutex);
+        gen = ++s_pingGen;
+        s_pingCount = min<int32_t>(count, MS_PING_MAX);
+        for (int32_t i = 0; i < s_pingCount; i++)
+        {
+            ms_ping_key(&list[i], s_ping[i].key, sizeof(s_ping[i].key));
+            s_ping[i].ms = -1;
+            char web[4];
+            // A host that turns web players away does not answer a page either.
+            if (Masterserver_Info(&list[i], "web", web, sizeof(web))[0] == '0') s_ping[i].ms = -2;
+            hosts += s_ping[i].ms == -2 ? "" : (list[i].addr[0] ? list[i].addr : list[i].addr6);
+            hosts += '\n';
+        }
+    }
+    s_webPingGen = gen;
+
+    const unsigned char *rtc, *wt;
+    int certs;
+    mmulti_webcerts(&rtc, &wt, &certs);
+    nnb_lobby_ping_begin(hosts.c_str(), rtc, wt, certs, gen);
+}
+
+// The page's answers are read when they are asked for.
+static void ms_ping_collect(void)
+{
+    int32_t n;
+    { std::lock_guard<std::mutex> lock(s_pingMutex); n = s_pingCount; }
+    for (int32_t i = 0; i < n; i++)
+    {
+        int const ms = nnb_lobby_ping_get(i, s_webPingGen);
+        if (ms != -1) ms_ping_result(s_webPingGen, i, ms);
+    }
+}
+#else
+void Masterserver_PingBegin(const struct msserver_t *list, int32_t count)
+{
+    struct target_t { struct sockaddr_storage dst[2]; int have[2]; uint32_t sentAt[MS_PING_TRIES]; };
+    std::vector<std::pair<std::string, std::string>> addrs;
+    int32_t gen;
+    {
+        std::lock_guard<std::mutex> lock(s_pingMutex);
+        gen = ++s_pingGen;
+        s_pingCount = min<int32_t>(count, MS_PING_MAX);
+        for (int32_t i = 0; i < s_pingCount; i++)
+        {
+            ms_ping_key(&list[i], s_ping[i].key, sizeof(s_ping[i].key));
+            s_ping[i].ms = -1;
+            addrs.emplace_back(list[i].addr, list[i].addr6);
+        }
+    }
+
+    std::thread([addrs, gen]
+    {
+        int32_t const n = (int32_t)addrs.size();
+        std::vector<target_t> t(n);
+        for (int32_t i = 0; i < n; i++)
+        {
+            t[i].have[0] = addrs[i].first[0] && ms_resolve(addrs[i].first.c_str(), MS_PING_GAME_PORT, &t[i].dst[0]);
+            t[i].have[1] = addrs[i].second[0] && ms_resolve(addrs[i].second.c_str(), MS_PING_GAME_PORT, &t[i].dst[1]);
+            if (!t[i].have[0] && !t[i].have[1]) ms_ping_result(gen, i, -2);
+        }
+
+        MS_SOCKET sock[2] = { ms_opensocket(AF_INET, -1), ms_opensocket(AF_INET6, -1) };
+        for (MS_SOCKET s : sock)
+            if (s != (MS_SOCKET)INVALID_SOCKET) ms_setnonblock(s);
+
+        // The question: the tag, then which match and which try (mmulti.h).
+        uint32_t const start = ms_nowms();
+        uint32_t const end = start + (MS_PING_TRIES - 1) * MS_PING_EVERY_MS + MS_PING_WAIT_MS;
+        int32_t sent = 0;
+        while ((int32_t)(ms_nowms() - end) < 0)
+        {
+            uint32_t const now = ms_nowms();
+            if (sent < MS_PING_TRIES && (int32_t)(now - (start + sent * MS_PING_EVERY_MS)) >= 0)
+            {
+                for (int32_t i = 0; i < n; i++)
+                {
+                    uint8_t q[8];
+                    Bmemcpy(q, MMULTI_PROBE_QUERY, 4);
+                    q[4] = (uint8_t)i; q[5] = (uint8_t)sent; q[6] = (uint8_t)gen; q[7] = 0x5a;
+                    t[i].sentAt[sent] = now;
+                    for (int v = 0; v < 2; v++)
+                        if (t[i].have[v] && sock[v] != (MS_SOCKET)INVALID_SOCKET)
+                            sendto(sock[v], (const char *)q, sizeof(q), 0, (struct sockaddr *)&t[i].dst[v], ms_sslen(&t[i].dst[v]));
+                }
+                sent++;
+            }
+
+            for (MS_SOCKET s : sock)
+            {
+                if (s == (MS_SOCKET)INVALID_SOCKET) continue;
+                uint8_t buf[64];
+                int got;
+                while ((got = (int)recv(s, (char *)buf, sizeof(buf), 0)) > 0)
+                {
+                    if (got < 9 || Bmemcmp(buf, MMULTI_PROBE_REPLY, 4) || buf[6] != (uint8_t)gen || buf[7] != 0x5a)
+                        continue;
+                    int32_t const i = buf[4], k = buf[5];
+                    if (i < n && k < sent)
+                        ms_ping_result(gen, i, (int32_t)(ms_nowms() - t[i].sentAt[k]));
+                }
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(s_pingMutex);
+                if (gen != s_pingGen) break;   // a newer list is being asked about
+            }
+#ifdef _WIN32
+            Sleep(5);
+#else
+            usleep(5000);
+#endif
+        }
+
+        for (MS_SOCKET s : sock)
+            if (s != (MS_SOCKET)INVALID_SOCKET) ms_close(s);
+        for (int32_t i = 0; i < n; i++)
+            ms_ping_result(gen, i, -2);   // those that never answered
+    }).detach();
 }
 #endif
 

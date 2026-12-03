@@ -177,7 +177,12 @@ int  Net_QueryLobby(const char *masterAddr); // client: fetch+log masterserver s
 
 // In-menu server browser (menus.cpp) support.
 // addr is the server's IPv4 address and addr6 its IPv6 address; either may be "".
-struct sw_lobby_server { char addr[128]; char addr6[128]; char name[32]; char map[24]; int players, maxplayers; };
+struct sw_lobby_server { char addr[128]; char addr6[128]; char name[32]; char map[24]; int players, maxplayers; char info[480]; };
+// A listed server's ping in ms (-1 while it is asked, -2 no answer), and its
+// details in words (masterserver.h, Masterserver_DescribeMatch and _Info).
+int   Net_LobbyPing(const struct sw_lobby_server *server);
+const char *Net_LobbyDescribe(const struct sw_lobby_server *server, int line, char *out, int outsize);
+const char *Net_LobbyInfo(const struct sw_lobby_server *server, const char *key, char *out, int outsize);
 int   Net_QueryLobbyList(const char *masterAddr, struct sw_lobby_server *out, int maxout);
 // The same without waiting: Begin starts asking (0 when that is not possible),
 // Poll returns 1 once *count holds the number of servers written to out (-1: no answer).

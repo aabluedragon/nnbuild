@@ -49,6 +49,8 @@ extern "C" {
                                       char *outMasterEp, int32_t outcap, void *buf, int32_t cap) MS_WEAK;
     void    Masterserver_SetInfo(const char *key, const char *value) MS_WEAK;
     const char *Masterserver_Info(const void *server, const char *key, char *out, int32_t outsize) MS_WEAK;
+    const char *Masterserver_DescribeMatch(const void *server, int32_t line, char *out, int32_t outsize) MS_WEAK;
+    int32_t Masterserver_Ping(const void *server) MS_WEAK;
 }
 
 // One advertised server from Masterserver_QueryList. MUST match masterserver.h's

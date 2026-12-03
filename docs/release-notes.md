@@ -8,37 +8,44 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Shadow Warrior in Duke Nukem 3D's levels plays more like Duke, and Duke Nukem 3D
-in a web browser can be played on a phone or a tablet.
+Every game in a web browser has touch controls, the server lists show each
+match's ping and details, and a controller's sticks work in Duke Nukem 3D.
 
 **New**
 
-- **Touch controls for Duke Nukem 3D in the browser:** buttons over the
-  picture, placed as NukemNet places them: a stick to walk, Fire, Use, Jump,
-  Crouch, Kick, the weapons, the inventory, the map and the menu. A finger
-  dragged over the picture turns and aims, and a tap is a click. They're on
-  by default on phones and tablets and off elsewhere; the button under the
-  picture turns them on and off.
-- **Shadow Warrior in Duke Nukem 3D's levels:** a player whose connection to
-  the host stalls sees "CONNECTION STALLED" and then "RECONNECTING", rather
-  than a frozen picture.
+- **Touch controls for every game in the browser** (Duke Nukem 3D, Shadow
+  Warrior, Shadow Warrior in Duke Nukem 3D's levels, Blood, Redneck Rampage),
+  laid out for thumbs:
+  - The stick is analog, from standing still to full speed. It works through
+    the game's own controller support, so the game's Joystick settings apply
+    to it.
+  - The stick goes wherever the left thumb lands in the lower left of the
+    screen. A finger anywhere else turns and aims, the black bands beside the
+    picture included.
+  - Fire and Use are the biggest buttons, under the right thumb, with Kick,
+    Jump and Crouch below them and the previous and next weapon above. Auto run
+    sits beside the stick. The top corners hold the menu, the map, the player
+    list and scores, the inventory and the weapon numbers.
+  - On a phone or a tablet the game fills the screen. Held upright, the
+    picture moves up and the buttons grow to fill the space under it; held
+    sideways, they fill the bands at its sides. The ⛶ button goes back to the
+    page.
+- **Ping in the server lists** (JOIN GAME in Duke Nukem 3D and Ion Fury,
+  Browse Servers in Shadow Warrior): each match's ping, measured to its host's
+  game port, as the match itself will be played. In a browser it goes over the
+  connection a browser player uses.
+- **Room details:** choosing a match in the list shows everything it says
+  about itself: the game and the program, the kind of match and its monsters,
+  the map, the players, the ping, the mods, its addresses and whether it takes
+  players from a browser. It's joined from there.
 
 **Fixed**
 
-- **Shadow Warrior in Duke Nukem 3D's levels:**
-  - The sword is as strong against Duke's enemies as against Shadow Warrior's:
-    two cuts for an assault trooper.
-  - Lo Wang jumps as high as Duke, however briefly the key is pressed, so
-    Duke's jumps (out of the projection room into the cinema) are as easy as
-    in Duke.
-  - Lo Wang fits through Duke's air ducts when crouching, like the one from
-    the toilets in Hollywood Holocaust.
-  - Changing the player's skin no longer makes the player invisible, and
-    every player sees everyone's skin.
-  - A match set to no monsters has none of Duke's enemies.
-  - A host could crash during a match when a player had left it.
-- 1.0.18 doesn't play online with earlier releases; everyone in a match needs
-  1.0.18.
+- **Duke Nukem 3D with a controller:** its sticks did nothing. The left one now
+  moves and sidesteps and the right one turns and looks up and down, with a
+  dead zone; settings saved while the sticks had none get these defaults.
+- **Browser:** a short tap of a touch button reaches the game; it could come
+  and go before the game looked at its keys.
 
 ## Downloads
 

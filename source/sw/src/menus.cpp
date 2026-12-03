@@ -479,6 +479,7 @@ static SWBOOL s_sbJoining = FALSE;   // the CONNECTING steps are running
 static sw_join_status s_sbJoin;      // how far they are, for drawing
 static char s_sbJoinName[40];        // the server being reached
 static char s_sbNote[64];            // why the last attempt ended; shown under the list
+static SWBOOL s_sbDetails = FALSE;   // the picked server's details are shown
 
 extern SWBOOL(*cust_callback)(UserCall call, MenuItem_p item);
 extern UserCall cust_callback_call;
@@ -561,6 +562,71 @@ static SWBOOL MNU_ServerBrowserConnecting(UserCall UNUSED(call), MenuItem_p UNUS
     return TRUE;
 }
 
+// A listed server's ping, for the list: "45ms", "..." while it is asked, "--"
+// when it did not answer (Masterserver_Ping: to the host's game port).
+static const char *MNU_ServerBrowserPingText(const sw_lobby_server *server, char *out, int outsize)
+{
+    int const ms = Net_LobbyPing(server);
+    if (ms >= 0) Bsnprintf(out, outsize, "%dms", ms > 9999 ? 9999 : ms);
+    else Bstrncpyz(out, ms == -1 ? "..." : "--", outsize);
+    return out;
+}
+
+static void MNU_ServerBrowserJoin(void);
+
+// The picked server's details. Like the CONNECTING steps, they run in place of
+// the menu, so that ESC goes back to the list instead of leaving it.
+static SWBOOL MNU_ServerBrowserDetails(UserCall UNUSED(call), MenuItem_p UNUSED(item))
+{
+    sw_lobby_server const *server = &s_sbList[s_sbSel];
+    char line[200], text[160], value[64];
+    int y = 34;
+
+    MNU_DrawString(20, y, server->name, 0, 16);
+    y += 14;
+    auto row = [&](const char *label, const char *what) {
+        if (!what[0]) return;
+        MNU_DrawSmallString(20, y, label, 1, 16);
+        Bstrncpyz(line, what, sizeof(line));
+        MNU_DrawSmallString(70, y, line, 0, 16);
+        y += 9;
+    };
+    row("Game", Net_LobbyDescribe(server, 0, text, sizeof(text)));
+    row("Match", Net_LobbyDescribe(server, 1, text, sizeof(text)));
+    row("Map", Net_LobbyDescribe(server, 2, text, sizeof(text)));
+    Bsnprintf(text, sizeof(text), "%d of %d", server->players, server->maxplayers);
+    row("Players", text);
+    int const ms = Net_LobbyPing(server);
+    if (ms >= 0) Bsnprintf(text, sizeof(text), "%d ms", ms);
+    else Bstrncpyz(text, ms == -1 ? "asking..." : "no answer", sizeof(text));
+    row("Ping", text);
+    row("Mods", Net_LobbyInfo(server, "mods", text, sizeof(text)));
+    row("IPv4", server->addr);
+    row("IPv6", server->addr6);
+    Net_LobbyInfo(server, "web", value, sizeof(value));
+    row("Web", value[0] == '0' ? "no web players" : value[0] ? "web players welcome" : "");
+
+    MNU_DrawString(20, y + 8, "ENTER = join   ESC = back to the list", 1, 16);
+
+    if (KEY_PRESSED(KEYSC_ESC) || (MOUSE_GetButtons() & M_RIGHTBUTTON))
+    {
+        KEY_PRESSED(KEYSC_ESC) = FALSE;
+        MOUSE_ClearButton(M_RIGHTBUTTON);
+        CONTROL_ClearButton(gamefunc_Show_Menu);
+        s_sbDetails = FALSE;
+        cust_callback = NULL;
+    }
+    else if (KEY_PRESSED(KEYSC_ENTER) || KEY_PRESSED(KEYSC_KPENTER) || KEY_PRESSED(KEYSC_SPACE) || (MOUSE_GetButtons() & M_LEFTBUTTON))
+    {
+        KEY_PRESSED(KEYSC_ENTER) = KEY_PRESSED(KEYSC_KPENTER) = KEY_PRESSED(KEYSC_SPACE) = FALSE;
+        MOUSE_ClearButton(M_LEFTBUTTON);
+        s_sbDetails = FALSE;
+        cust_callback = NULL;
+        MNU_ServerBrowserJoin();   // may hand the screen on to the CONNECTING steps
+    }
+    return TRUE;
+}
+
 // Start reaching the selected server. Where the server cannot be asked first,
 // join it directly, as the browser always used to.
 static void MNU_ServerBrowserJoin(void)
@@ -613,16 +679,27 @@ SWBOOL MNU_ServerBrowserDraw(UserCall UNUSED(call), MenuItem *UNUSED(item))
     }
     Bsnprintf(line, sizeof(line), "%d server(s):", s_sbCount);
     MNU_DrawString(20, 54, line, 1, 16);
+    // The font is not of fixed width: each column has its own place.
+    // The small font, so that a name and a map fit.
+    static int const colX[4] = { 30, 150, 210, 250 };
+    static char const *const colName[4] = { "NAME", "MAP", "PLAYERS", "PING" };
+    for (int c = 0; c < 4; c++)
+        MNU_DrawSmallString(colX[c], 66, colName[c], 1, 16);
     for (int i = 0; i < s_sbCount; i++)
     {
-        Bsnprintf(line, sizeof(line), "%c %-16s %-8s %d/%d",
-                  i == s_sbSel ? '>' : ' ', s_sbList[i].name, s_sbList[i].map,
-                  s_sbList[i].players, s_sbList[i].maxplayers);
-        MNU_DrawString(20, 68 + i * 9, line, i == s_sbSel ? 0 : 12, 16);
+        char col[4][40];
+        int const shade = i == s_sbSel ? 0 : 12;
+        Bsnprintf(col[0], sizeof(col[0]), "%.24s", s_sbList[i].name);
+        Bsnprintf(col[1], sizeof(col[1]), "%.12s", s_sbList[i].map);
+        Bsnprintf(col[2], sizeof(col[2]), "%d/%d", s_sbList[i].players, s_sbList[i].maxplayers);
+        MNU_ServerBrowserPingText(&s_sbList[i], col[3], sizeof(col[3]));
+        if (i == s_sbSel) MNU_DrawSmallString(22, 76 + i * 9, ">", shade, 16);
+        for (int c = 0; c < 4; c++)
+            MNU_DrawSmallString(colX[c], 76 + i * 9, col[c], shade, 16);
     }
-    MNU_DrawString(20, 68 + s_sbCount * 9 + 8, "ENTER = join   R = refresh   ESC = back", 1, 16);
+    MNU_DrawString(20, 74 + s_sbCount * 9 + 8, "ENTER = details   R = refresh   ESC = back", 1, 16);
     if (s_sbNote[0])
-        MNU_DrawString(20, 68 + s_sbCount * 9 + 22, s_sbNote, 1, 16);
+        MNU_DrawString(20, 74 + s_sbCount * 9 + 22, s_sbNote, 1, 16);
     return TRUE;
 }
 
@@ -642,8 +719,14 @@ SWBOOL MNU_ServerBrowserMove(UserCall UNUSED(call), MenuItem *UNUSED(item))
 // cleared the keys by the time it runs.
 static SWBOOL MNU_ServerBrowserChosen(void)
 {
-    if (!s_sbJoining && s_sbCount > 0)
-        MNU_ServerBrowserJoin();
+    // A server picked shows its details first; it is joined from there.
+    if (!s_sbJoining && s_sbCount > 0 && s_sbSel >= 0 && s_sbSel < s_sbCount)
+    {
+        s_sbDetails = TRUE;
+        cust_callback = MNU_ServerBrowserDetails;
+        cust_callback_call = uc_setup;
+        cust_callback_item = NULL;
+    }
     return TRUE;
 }
 

@@ -1313,6 +1313,7 @@ int Net_QueryLobbyList(const char *masterAddr, sw_lobby_server *out, int maxout)
         Bstrncpyz(out[i].map,  list[i].map,  sizeof(out[i].map));
         out[i].players = list[i].players;
         out[i].maxplayers = list[i].maxplayers;
+        Bstrncpyz(out[i].info, list[i].info, sizeof(out[i].info));
     }
     return n;
 }
@@ -1339,9 +1340,47 @@ int Net_QueryLobbyListPoll(sw_lobby_server *out, int maxout, int *count)
         Bstrncpyz(out[i].map,  list[i].map,  sizeof(out[i].map));
         out[i].players = list[i].players;
         out[i].maxplayers = list[i].maxplayers;
+        Bstrncpyz(out[i].info, list[i].info, sizeof(out[i].info));
     }
     *count = n;
     return 1;
+}
+
+// The record the lobby code knows a listed server by.
+static void Net_LobbyRecord(const sw_lobby_server *server, nnb_msserver_t *out)
+{
+    Bmemset(out, 0, sizeof(*out));
+    Bstrncpyz(out->addr,  server->addr,  sizeof(out->addr));
+    Bstrncpyz(out->addr6, server->addr6, sizeof(out->addr6));
+    Bstrncpyz(out->name,  server->name,  sizeof(out->name));
+    Bstrncpyz(out->map,   server->map,   sizeof(out->map));
+    Bstrncpyz(out->info,  server->info,  sizeof(out->info));
+    out->players = server->players;
+    out->maxplayers = server->maxplayers;
+}
+
+int Net_LobbyPing(const sw_lobby_server *server)
+{
+    if (!Masterserver_Ping) return -2;
+    nnb_msserver_t record;
+    Net_LobbyRecord(server, &record);
+    return Masterserver_Ping(&record);
+}
+
+const char *Net_LobbyDescribe(const sw_lobby_server *server, int line, char *out, int outsize)
+{
+    if (outsize > 0) out[0] = 0;
+    if (!Masterserver_DescribeMatch) return out;
+    nnb_msserver_t record;
+    Net_LobbyRecord(server, &record);
+    return Masterserver_DescribeMatch(&record, line, out, outsize);
+}
+
+const char *Net_LobbyInfo(const sw_lobby_server *server, const char *key, char *out, int outsize)
+{
+    nnb_msserver_t record;
+    Net_LobbyRecord(server, &record);
+    return NNB_Info(&record, key, out, outsize);
 }
 
 const char *Net_GetMasterAddr(void) { return s_swMasterAddr[0] ? s_swMasterAddr : NNB_DEFAULT_MASTERSERVER; }

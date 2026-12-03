@@ -211,6 +211,78 @@ addToLibrary({
       .catch(err => { clearTimeout(timer); fail(err && err.message ? err.message : err); });
   },
 
+  // int nnb_lobby_list_asked(void): counts the lists asked for, so the program
+  // knows a new one from the same one read again.
+  nnb_lobby_list_asked__deps: ['$NNBLobby'],
+  nnb_lobby_list_asked__sig: 'i',
+  nnb_lobby_list_asked: () => NNBLobby.asked,
+
+  // The ping of each listed match (masterserver.h, Masterserver_Ping). A page
+  // cannot send UDP, so it opens the connection its host takes on its game port
+  // (WebTransport, or WebRTC when the page has no WebTransport), asks "what are
+  // you?" (webnet_frag.h's HELLO, which the host answers at once) a few times,
+  // keeps the best time and closes the connection. Making the connection is not
+  // counted.
+  $NNBPing: { gen: 0, ms: [] },
+
+  // void nnb_lobby_ping_begin(const char *hosts, const unsigned char *rtcCertHash,
+  //                           const unsigned char *wtCertHashes, int wtCertHashCount, int gen);
+  // hosts: one "address:port" a line, "" for a match not to be asked.
+  nnb_lobby_ping_begin__deps: ['$NNBPing', '$NNBNet', '$UTF8ToString'],
+  nnb_lobby_ping_begin__sig: 'vpppii',
+  nnb_lobby_ping_begin: (hostsPtr, rtcHashPtr, wtHashesPtr, wtHashCount, gen) => {
+    const copy = (ptr, size) => HEAPU8.slice(ptr, ptr + size);
+    const rtcHash = copy(rtcHashPtr, 32), wtHashes = [];
+    for (let i = 0; i < wtHashCount; i++) wtHashes.push(copy(wtHashesPtr + 32 * i, 32));
+    const hosts = UTF8ToString(hostsPtr).split('\n');
+    if (hosts.length && hosts[hosts.length - 1] === '') hosts.pop();
+    NNBPing.gen = gen;
+    NNBPing.ms = hosts.map(h => h ? -1 : -2);
+
+    const pingOne = async (spec, index) => {
+      const m = /^\[([^\]]+)\](?::(\d+))?$/.exec(spec) || /^([^:]+)(?::(\d+))?$/.exec(spec);
+      if (!m) return -2;
+      let host = m[1] === 'localhost' ? '127.0.0.1' : m[1];
+      const port = +(m[2] || 23513);
+      const canWt = typeof WebTransport === 'function' && typeof nnbWebTransportConnect === 'function' && wtHashes.length > 0;
+      const canRtc = typeof RTCPeerConnection === 'function' && typeof nnbWebRtcConnect === 'function' && NNBNet.isAddress(host);
+      let link = null;
+      for (const connect of [canWt && (() => nnbWebTransportConnect(host, port, wtHashes, 5000)),
+                             canRtc && (() => nnbWebRtcConnect(host, port, rtcHash, 5000))]) {
+        if (!connect) continue;
+        try { link = await connect(); break; } catch (e) { /* the next way */ }
+      }
+      if (!link) return -2;
+      let best = -2;
+      try {
+        for (let k = 0; k < 4; k++) {
+          const t0 = performance.now();
+          const answered = await new Promise(resolve => {
+            const timer = setTimeout(() => resolve(false), 1500);
+            link.onmessage = bytes => { if (bytes[0] === 2) { clearTimeout(timer); resolve(true); } };
+            link.send(new Uint8Array([2]));
+          });
+          if (answered) {
+            const ms = Math.round(performance.now() - t0);
+            if (best < 0 || ms < best) best = ms;
+            if (gen === NNBPing.gen) NNBPing.ms[index] = best;
+          }
+        }
+      } finally { link.onmessage = null; try { link.close(); } catch (e) { /* gone */ } }
+      return best;
+    };
+    hosts.forEach((spec, i) => {
+      if (!spec) return;
+      pingOne(spec, i).then(ms => { if (gen === NNBPing.gen && NNBPing.ms[i] < 0) NNBPing.ms[i] = ms < 0 ? -2 : ms; },
+                            () => { if (gen === NNBPing.gen && NNBPing.ms[i] < 0) NNBPing.ms[i] = -2; });
+    });
+  },
+
+  // int nnb_lobby_ping_get(int index, int gen): ms, -1 asking, -2 no answer.
+  nnb_lobby_ping_get__deps: ['$NNBPing'],
+  nnb_lobby_ping_get__sig: 'iii',
+  nnb_lobby_ping_get: (index, gen) => gen === NNBPing.gen && index < NNBPing.ms.length ? NNBPing.ms[index] : -1,
+
   // 0: no answer yet. 1: the list is in the buffer (possibly empty). -1: the lobby could not be asked.
   nnb_lobby_list_poll__deps: ['$NNBLobby', '$stringToUTF8'],
   nnb_lobby_list_poll__sig: 'ipi',

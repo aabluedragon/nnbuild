@@ -210,7 +210,11 @@ lobby server and joins the one you pick. It asks the lobby server named with
 `-masteraddr <address>`, or the public lobby `nnb.ms.nukemnet.com` if that
 option was not given.
 
-Press Enter on a match to join it. NNBuild first asks the server whether it
+Each row shows the match's name, map, players and ping (the time its host took
+to answer on its game port; `...` while it is asked, `--` without an answer).
+Press Enter on a match for its details: the game, the kind of match, the map,
+the players, the ping, the mods and its addresses. Press Enter there to join it,
+or Esc to go back to the list. NNBuild first asks the server whether it
 is there, over its IPv4 and its IPv6 address at once, and shows the progress.
 IPv6 is used when it answers. Esc cancels, and after 25 seconds without an
 answer the list comes back with a message. Then NNBuild restarts itself as a

@@ -97,6 +97,14 @@ int32_t Masterserver_QueryListAll(const char *masterAddr, struct msserver_t *out
 void    Masterserver_QueryListBegin(const char *masterAddr);
 int32_t Masterserver_QueryListPoll(struct msserver_t *out, int32_t maxout, int32_t *count);
 
+// The ping of each listed match: the best time, in ms, its host took to answer
+// "are you there?" on its game port (UDP; in the web build, over the page's
+// WebTransport or WebRTC connection to that port). The questions are sent when
+// QueryListPoll first hands a list over, or by PingBegin. Ping returns -1 while
+// the answer is awaited and -2 when there was none.
+void    Masterserver_PingBegin(const struct msserver_t *list, int32_t count);
+int32_t Masterserver_Ping(const struct msserver_t *server);
+
 // ----- Client side: reach a listed server ------------------------------------
 // A listed server may have an IPv4 address, an IPv6 address, or both. Before the
 // game commits to one, it asks the server over each of them "are you there?"

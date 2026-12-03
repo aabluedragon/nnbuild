@@ -566,6 +566,14 @@ static void controlPollDevices(ControlInfo *const info)
     memset(info, 0, sizeof(ControlInfo));
     handleevents();
 
+#ifdef __EMSCRIPTEN__
+    // In the browser a controller is always used when there is one: the page's
+    // touch controls are one (their stick is a gamepad's left stick,
+    // platform/web/index.html), and a game's saved settings may have the
+    // controller off.
+    CONTROL_JoystickEnabled = CONTROL_JoyPresent;
+#endif
+
 #ifdef __ANDROID__
     CONTROL_Android_PollDevices(info);
 #endif

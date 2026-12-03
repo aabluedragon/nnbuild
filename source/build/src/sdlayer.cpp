@@ -641,6 +641,9 @@ void sdlayer_sethints()
     // No timer turn after each frame: the game gives the browser its turns
     // itself, without a timer's 4 ms (see sdlayer_giveBrowserATurn).
     SDL_SetHint(SDL_HINT_EMSCRIPTEN_ASYNCIFY, "0");
+    // A page's touch controls are a gamepad (platform/web/index.html), used
+    // while the canvas has no keyboard focus: SDL would drop its input then.
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
 #endif
 #endif
 #if defined SDL_HINT_VIDEO_HIGHDPI_DISABLED

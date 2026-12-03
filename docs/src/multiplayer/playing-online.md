@@ -67,12 +67,17 @@ The address is saved with your other settings. More about lobbies is on the
 1. Choose **MULTIPLAYER** in the main menu. The **NETWORK GAME** screen opens
    with **PLAYER SETUP**, **JOIN GAME** and **HOST GAME**.
 2. Choose **JOIN GAME**. NNBuild asks the lobby server for its list and shows
-   up to 10 matches. The bottom of the screen shows which lobby was asked, as
+   up to 9 matches. The bottom of the screen shows which lobby was asked, as
    `Masterserver:` followed by its address.
-3. Move to a match and press Enter.
+3. Move to a match and press Enter. **ROOM DETAILS** shows everything the
+   match says about itself (below), with its ping and its addresses.
+4. Choose **Join this game**, or **Back to the list**.
 
 Each row shows the server's name, the player and slot numbers the server
-reported, the map and the kind of match. Under the list, the match the cursor
+reported, its ping, the map and the kind of match. The ping is the time the
+host took to answer on its game port, the way the match will be played: `...`
+while it is asked, `--` when it did not answer. In a browser it is measured
+over the connection a browser player uses. Under the list, the match the cursor
 is on is described in full:
 
 | Line | Example |

@@ -67,6 +67,20 @@ int nnb_webnet_recv(void *data, int capacity);   // one datagram, or 0
 
 #include <emscripten.h>
 
+// The certificates a host shows a page (webnet.h): the one of the current
+// 10-day window and, as clocks differ, those of the windows on either side.
+void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHashes, int *wtCount)
+{
+    int64_t const window = ((int64_t)time(NULL) - WEBNET_WT_CERT_BASE) / WEBNET_WT_CERT_PERIOD;
+    int first = (int)window - 1, count = 3;
+    if (first < 0) { count += first; first = 0; }
+    if (first + count > WEBNET_WT_CERT_COUNT) count = WEBNET_WT_CERT_COUNT - first;
+    if (count < 0) count = 0;
+    *rtcHash = webnet_rtc_cert_sha256;
+    *wtHashes = count ? webnet_wt_cert_sha256[first] : nullptr;
+    *wtCount = count;
+}
+
 static char webHostSpec[256];            // the host's address as the player gave it
 static int webKind = -1;                 // which kind of connection was asked for (/w<n>), -1 none
 static uint16_t webNextNumber;
@@ -201,16 +215,10 @@ static void webclient_open(const char *spec, int defaultPort)
     int port = defaultPort;
     webclient_split(spec, host, sizeof(host), &port);
 
-    // The host shows the certificate for the current 10-day window; clocks
-    // differ, so the page is given the windows on either side as well.
-    int64_t const window = ((int64_t)time(NULL) - WEBNET_WT_CERT_BASE) / WEBNET_WT_CERT_PERIOD;
-    int first = (int)window - 1, count = 3;
-    if (first < 0) { count += first; first = 0; }
-    if (first + count > WEBNET_WT_CERT_COUNT) count = WEBNET_WT_CERT_COUNT - first;
-    if (count < 0) count = 0;
-
-    nnb_webnet_open(host, port, webKind < 0 ? 0 : webKind, webnet_rtc_cert_sha256,
-                    count ? webnet_wt_cert_sha256[first] : nullptr, count);
+    const unsigned char *rtc, *wt;
+    int count;
+    mmulti_webcerts(&rtc, &wt, &count);
+    nnb_webnet_open(host, port, webKind < 0 ? 0 : webKind, rtc, wt, count);
 }
 
 // The page's connection as enet's socket (enet.cpp): one connection to the
