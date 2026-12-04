@@ -469,6 +469,8 @@ static intptr_t furyDraw_lValue[MAXGAMEVARS], furyDrawLast_lValue[MAXGAMEVARS], 
 static intptr_t *furyDraw_pValues[MAXGAMEVARS], *furyDrawLast_pValues[MAXGAMEVARS], *furyDrawStart_pValues[MAXGAMEVARS];
 static uint8_t furyDrawKeeps[MAXGAMEVARS];  // the drawing code changed this one: bit 0 global, bit 1 per-player
 static bool furyDrawing;
+static bool furyDrawQuoteKept;   // the drawing code changed the quote fields (ftq, fta)
+static int16_t furyDrawQuoteFtq, furyDrawQuoteFta, furyDrawQuoteGameFtq, furyDrawQuoteGameFta, furyDrawQuoteStartFtq, furyDrawQuoteStartFta;
 
 static bool Net_FuryDrawVar(int i)
 {
@@ -536,6 +538,24 @@ void Net_BeginFuryDraw(void)
     furyDrawPlayer.on_ground = v.on_ground; furyDrawPlayer.spritebridge = v.spritebridge; furyDrawPlayer.sbs = v.sbs;
     furyDrawPlayer.jumping_counter = v.jumping_counter; furyDrawPlayer.jumping_toggle = v.jumping_toggle;
     furyDrawPlayer.falling_counter = v.falling_counter; furyDrawPlayer.hard_landing = v.hard_landing;
+    // The quote on screen (ftq, fta) as the drawing code left it, while the
+    // game has not changed it since: Ion Fury's EVENT_DISPLAYSTART turns the
+    // keycard quotes into its own ("DOOR UNLOCKED") and echoes it once. On a
+    // fresh copy every frame it saw the old quote again and echoed it again,
+    // every frame.
+    // The game counts fta down every tick: the quote is known by ftq alone,
+    // and fta is kept only where the drawing code changed it (it clears some
+    // quotes: ftq and fta 0).
+    if (furyDrawQuoteKept && originalPlayer->ftq == furyDrawQuoteGameFtq)
+    {
+        furyDrawPlayer.ftq = furyDrawQuoteFtq;
+        if (furyDrawQuoteFta != furyDrawQuoteGameFta)
+            furyDrawPlayer.fta = furyDrawQuoteFta;
+    }
+    else
+        furyDrawQuoteKept = false;
+    furyDrawQuoteStartFtq = furyDrawPlayer.ftq;
+    furyDrawQuoteStartFta = furyDrawPlayer.fta;
     g_player[myconnectindex].ps = &furyDrawPlayer;
 }
 
@@ -568,6 +588,14 @@ void Net_EndFuryDraw(void)
                 furyDrawKeeps[i] |= 1;
             var.lValue = furySaved_lValue[i];
         }
+    }
+    if (furyDrawPlayer.ftq != furyDrawQuoteStartFtq || furyDrawPlayer.fta != furyDrawQuoteStartFta)
+    {
+        furyDrawQuoteKept = true;
+        furyDrawQuoteFtq = furyDrawPlayer.ftq;
+        furyDrawQuoteFta = furyDrawPlayer.fta;
+        furyDrawQuoteGameFtq = originalPlayer->ftq;
+        furyDrawQuoteGameFta = originalPlayer->fta;
     }
     g_player[myconnectindex].ps = &predictedPlayer;
 }
