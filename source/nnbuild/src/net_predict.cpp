@@ -206,6 +206,7 @@ static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
 bool g_gvActorJournal;                          // predicted pointers in use
 int g_predictCopies;                            // NNB_FPSLOG: variables copied
 int g_predictSnapZ;                             // NNB_FPSLOG: largest view correction (z)
+int g_predictSnapXY;                            // NNB_FPSLOG: largest view correction (x/y)
 static intptr_t *s_actorCopy[MAXGAMEVARS];      // the prediction's copy of a variable
 static uint8_t   s_actorCopyLive[MAXGAMEVARS];  // that copy holds this tick's prediction
 static std::vector<int16_t> s_actorCopied;      // variables copied this tick
@@ -332,7 +333,10 @@ void Net_CorrectPrediction(void)
         {
             int const sl = t & (NNB_PREDICT_RING - 1);
             if (oldTick[sl] == t && g_dukePredict.tick[sl] == t)
+            {
                 g_predictSnapZ = max(g_predictSnapZ, klabs(oldAt[sl].z - g_dukePredict.at[sl].z));
+                g_predictSnapXY = max(g_predictSnapXY, max(klabs(oldAt[sl].x - g_dukePredict.at[sl].x), klabs(oldAt[sl].y - g_dukePredict.at[sl].y)));
+            }
         }
     }
 

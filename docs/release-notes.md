@@ -8,27 +8,17 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-**New**
-
-- **Ion Fury: pickups come back in deathmatch.** Ion Fury's scripts take a
-  weapon, ammo, health or armour away for good once it is picked up, so a
-  deathmatch level ran dry. With the host's respawn options (`--respawn 2` for
-  items, `3` for inventory, `23` for both, or **Respawn Items** and **Respawn
-  Inventory** in the menu), each pickup of the level now comes back about 26
-  seconds after it is taken, on every computer at the same moment. Players
-  who join late get the waiting pickups with the rest of the match.
-
 **Fixed**
 
-- **`--respawn` did nothing.** The long form of the respawn option was taken
-  for the start of `--resolution` and dropped; only `-t2` worked. Both forms
-  work now.
-- **Server scripts: `session().game` said `duke` in Ion Fury, NAM and WWII
-  GI.** It now says `ionfury`, `nam` or `ww2gi`.
-- **Map rotation: the first change played the same level again.** A server
-  that started on a level of its `maplist.txt` went to the first entry of the
-  list at its first rotation, even when that was the level being played. It
-  now goes to the entry after the level being played.
+- **Ion Fury online: the chaingun's two buttons worked wrongly.** Holding
+  the right button from rest never spun the barrels up, and holding the left
+  button fired in a different rhythm from single player. Ion Fury's chaingun
+  keeps its spin count in the game's `weaponcount`; in a network game the game
+  logic read each player's own value but wrote a value they all shared, so
+  the count never moved. Each player now has their own, starting every tick
+  where single player's would, and the chaingun behaves the same online as
+  alone (checked tick by tick against single player, for both buttons and
+  both together).
 
 ## Downloads
 

@@ -1228,6 +1228,12 @@ int Gv_SimPlayer(void)
     return connecthead;
 }
 
+// weaponcount in a network game's logic: one per player. In single player
+// it is the global the weapon drawing sets to kickback_pic every frame, which
+// the scripts then change (Ion Fury's chaingun counts its spin with it); here
+// each tick starts it at the player's kickback_pic (G_DoMoveThings).
+int g_simKb[MAXPLAYERS];
+
 int Gv_SimValue(gamevar_t const &var, int const value)
 {
     if (networkmode < 0 && numplayers < 2)
@@ -1242,7 +1248,7 @@ int Gv_SimValue(gamevar_t const &var, int const value)
     if (a == &myconnectindex || a == &screenpeek) return p;
     if (a == &totalclock) return (int)lockclock;
     if (a == &g_currentweapon) return ps->curr_weapon;
-    if (a == &g_kb) return ps->kickback_pic;
+    if (a == &g_kb) return g_simKb[p];
     if (a == &xdim) return 320;
     if (a == &ydim) return 200;
     if (a == &windowxy1.x || a == &windowxy1.y) return 0;
@@ -1333,6 +1339,11 @@ int __fastcall Gv_GetVar(int id, int iActor, int iPlayer)
     return NEGATE_ON_CONDITION(returnValue, id & GV_FLAG_NEGATIVE);
 }
 
+bool Gv_SimPointerVar(gamevar_t const &var)
+{
+    return var.lValue == (intptr_t)&g_kb && !(networkmode < 0 && numplayers < 2) && VM_InGameLogic();
+}
+
 static FORCE_INLINE void __fastcall setvar__(int const gameVar, int const newValue, int const spriteNum, int const playerNum)
 {
     gamevar_t& var = aGameVars[gameVar];
@@ -1348,7 +1359,18 @@ static FORCE_INLINE void __fastcall setvar__(int const gameVar, int const newVal
             break;
         case GAMEVAR_PERACTOR:  GV_ACTOR_WRITE(gameVar, spriteNum); var.pValues[spriteNum & (MAXSPRITES - 1)] = newValue; break;
         case GAMEVAR_RAWQ16PTR:
-        case GAMEVAR_INT32PTR:  *((int32_t*)var.lValue) = (int32_t)newValue; break;
+        case GAMEVAR_INT32PTR:
+            // NNBuild: in a network game's logic weaponcount is its player's
+            // own (g_simKb, read by Gv_SimValue); writing the global instead
+            // left Ion Fury's chaingun unable to spin up with alt fire from rest
+            // ("add weaponcount 1" then "setp[].kickback_pic weaponcount").
+            if (Gv_SimPointerVar(var))
+            {
+                g_simKb[Gv_SimPlayer() & (MAXPLAYERS - 1)] = newValue;
+                break;
+            }
+            *((int32_t*)var.lValue) = (int32_t)newValue;
+            break;
         case GAMEVAR_INT16PTR:  *((int16_t*)var.lValue) = (int16_t)newValue; break;
         case GAMEVAR_INT8PTR:   *((uint8_t*)var.lValue) = (uint8_t)newValue; break;
         case GAMEVAR_Q16PTR:    *(fix16_t*)var.lValue = fix16_from_int((int16_t)newValue); break;

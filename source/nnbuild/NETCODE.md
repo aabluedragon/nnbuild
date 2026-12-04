@@ -43,7 +43,11 @@ drawing, menu, sound and prediction ones, `VM_EventIsLocal`):
   on (`Gv_SimValue`): `myconnectindex`/`screenpeek` are the player the script is
   working for (the actor's nearest player, the sprite's when the script chose
   one, else `connecthead`), `totalclock` is `lockclock`, the screen is 320x200,
-  the camera and `my*` values are that player's;
+  the camera and `my*` values are that player's; `weaponcount` is that
+  player's own (`g_simKb`, set to its `kickback_pic` as each tick starts, as
+  single player's drawing leaves the global), and writes to it, `add`/`sub`
+  and the other operators included, go there (Ion Fury's chaingun counts its
+  spin with it);
 - `player[].gm` reads without `MODE_MENU` and `MODE_TYPE`;
 - sound queries (`ifactorsound`, `ifsound`, `soundonce`, `stopsound`,
   `ifnosounds`) answer from the game logic's own record (sounds.cpp,

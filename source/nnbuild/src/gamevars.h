@@ -189,8 +189,19 @@ void Gv_JournalActor(int id, int spriteNum);
 #define GV_ACTOR_WRITE(id, spriteNum) \
     do { if (EDUKE32_PREDICT_FALSE(g_gvActorJournal)) Gv_JournalActor((id), (spriteNum) & (MAXSPRITES - 1)); } while (0)
 
+// NNBuild: weaponcount in a network game's logic is its player's
+// kickback_pic (Gv_SimValue, setvar__); the in-place operators then go
+// through Gv_GetVar/Gv_SetVar instead of the raw global.
+bool Gv_SimPointerVar(gamevar_t const &var);
+
 static FORCE_INLINE void __fastcall Gv_DivVar(int const id, int32_t const d)
 {
+    if (EDUKE32_PREDICT_FALSE(aGameVars[id].flags & GAMEVAR_SYNCCHECK) && d != 0 && Gv_SimPointerVar(aGameVars[id]))
+    {
+        Gv_SetVar(id, Gv_GetVar(id, vm.spriteNum, vm.playerNum) / d, vm.spriteNum, vm.playerNum);
+        return;
+    }
+
     using namespace libdivide;
 
     auto& var = aGameVars[id];
@@ -241,6 +252,13 @@ static FORCE_INLINE void __fastcall Gv_DivVar(int const id, int32_t const d)
     {                                                                                                  \
         auto &var = aGameVars[id];                                                                     \
                                                                                                        \
+        if (EDUKE32_PREDICT_FALSE(var.flags & GAMEVAR_SYNCCHECK) && Gv_SimPointerVar(var))           \
+        {                                                                                              \
+            int32_t value = Gv_GetVar(id, vm.spriteNum, vm.playerNum);                                 \
+            value operator operand;                                                                    \
+            Gv_SetVar(id, value, vm.spriteNum, vm.playerNum);                                          \
+            return;                                                                                    \
+        }                                                                                              \
         switch (var.flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK))                                    \
         {                                                                                              \
             default:                                                                                   \
