@@ -91,6 +91,13 @@ cooperative, the places where the level's enemies stand become starts as
 well, so the players start apart, and a player who respawns is not put on
 top of another. In a cooperative match everyone starts together.
 
+**Pickups in deathmatch:** Ion Fury's scripts take a pickup away for good once
+it is picked up. In a match that is not cooperative, NNBuild puts each pickup
+of the level back about 26 seconds after it is taken, when the host turns on
+respawning: `--respawn 2` (or **Respawn Items** in the menu) for weapons, ammo,
+health and armour, `--respawn 3` (**Respawn Inventory**) for the inventory
+items, and `--respawn 23` for both.
+
 ## Playing a Duke Nukem 3D level with Ion Fury
 
 You can give a Duke Nukem 3D data file as a second data source. NNBuild sees

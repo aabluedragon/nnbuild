@@ -161,6 +161,7 @@ static int   s_genericMode = 0;
 // game installs its own with NNBJS_SetServices. In generic mode without a
 // table the multiplayer/console API is unavailable rather than reading Duke.
 extern const nnbjs_services_t g_nnbjsDukeServices;
+const char *nnbjs_duke_gameName(void);
 static const nnbjs_services_t *s_services = nullptr;
 struct nnbjs_server_command_t { int player; uint32_t connection; std::string text; };
 static std::deque<nnbjs_server_command_t> s_serverCommandQueue;
@@ -1643,7 +1644,7 @@ static JSValue js_nnb_session(JSContext *ctx, JSValueConst, int, JSValueConst *)
     JSValue session = JS_NewObject(ctx);
     int const host = num(sv->hostPlayer, -1);
     int const local = num(sv->localPlayer, -1);
-    nnbjs_set_string(ctx, session, "game", sv->game);
+    nnbjs_set_string(ctx, session, "game", sv == &g_nnbjsDukeServices ? nnbjs_duke_gameName() : sv->game);
     JS_SetPropertyStr(ctx, session, "started", JS_NewBool(ctx, num(sv->gameStarted, 0)));
     JS_SetPropertyStr(ctx, session, "skill", JS_NewInt32(ctx, num(sv->skill, 0)));
     JS_SetPropertyStr(ctx, session, "episode", JS_NewInt32(ctx, num(sv->episode, 0)));

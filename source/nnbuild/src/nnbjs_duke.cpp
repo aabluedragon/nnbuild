@@ -220,6 +220,9 @@ void setMenuSelection(int selection) { probey = selection; }
 // Duke's table of game services (nnbjs.h). Console commands use the runtime's
 // own queue (runCommand NULL), which Duke's loop runs with NNBJS_DispatchCommands.
 static int nnbjs_duke_isServer(void) { return nnbjs_game::isServer(); }
+// session().game: the games Duke's code runs are told apart (the table's own
+// name is "duke" for all of them).
+const char *nnbjs_duke_gameName(void) { return FURY ? "ionfury" : WW2GI ? "ww2gi" : NAM ? "nam" : "duke"; }
 extern const nnbjs_services_t g_nnbjsDukeServices = {
     "duke",
     nnbjs_duke_isServer,

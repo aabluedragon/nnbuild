@@ -788,7 +788,13 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     i++;
                     continue;
                 }
-                if (!Bstrncasecmp(c + 1, "resolution", 10) || !Bstrncasecmp(c + 1, "res", 3))
+                // "res" or "resolution", alone or followed by "=" or the size:
+                // a prefix match took --respawn as well, and dropped it.
+                auto const isResolution = [](char const *o) {
+                    char const *rest = !Bstrncasecmp(o, "resolution", 10) ? o + 10 : !Bstrncasecmp(o, "res", 3) ? o + 3 : nullptr;
+                    return rest && (*rest == '\0' || *rest == '=' || isdigit((unsigned char)*rest));
+                };
+                if (isResolution(c + 1))
                 {
                     if (const char *resolution = G_CommandLineOptionValue(c + 1, "res", "resolution", &i, argc, argv))
                     {

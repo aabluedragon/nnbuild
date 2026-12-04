@@ -8,14 +8,27 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+**New**
+
+- **Ion Fury: pickups come back in deathmatch.** Ion Fury's scripts take a
+  weapon, ammo, health or armour away for good once it is picked up, so a
+  deathmatch level ran dry. With the host's respawn options (`--respawn 2` for
+  items, `3` for inventory, `23` for both, or **Respawn Items** and **Respawn
+  Inventory** in the menu), each pickup of the level now comes back about 26
+  seconds after it is taken, on every computer at the same moment. Players
+  who join late get the waiting pickups with the rest of the match.
+
 **Fixed**
 
-- **Ion Fury online: "DOOR UNLOCKED" over and over.** Ion Fury's drawing code
-  changes the keycard message to its own and writes it out once. Online,
-  NNBuild draws from a fresh copy of your player each frame (so drawing cannot
-  change the shared game), and the change was lost: the message was written
-  again every frame, about a hundred times per door. The change now stays
-  until the game itself shows another message.
+- **`--respawn` did nothing.** The long form of the respawn option was taken
+  for the start of `--resolution` and dropped; only `-t2` worked. Both forms
+  work now.
+- **Server scripts: `session().game` said `duke` in Ion Fury, NAM and WWII
+  GI.** It now says `ionfury`, `nam` or `ww2gi`.
+- **Map rotation: the first change played the same level again.** A server
+  that started on a level of its `maplist.txt` went to the first entry of the
+  list at its first rotation, even when that was the level being played. It
+  now goes to the entry after the level being played.
 
 ## Downloads
 

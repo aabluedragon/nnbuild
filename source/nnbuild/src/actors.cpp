@@ -9059,10 +9059,122 @@ void G_RemoveVisibleEnemies(void)
     }
 }
 
+// NNBuild: Ion Fury's pickups never come back: its scripts delete one when it
+// is taken, with no deathmatch respawn (Duke's scripts do it with ifrespawn).
+// In a deathmatch with "respawn items" (weapons, ammo, health, armour) or
+// "respawn inventory", every such pickup of the level gets a hidden marker
+// sprite (STAT_NNB_ITEMRESPAWN) holding the pickup's tile, place and look;
+// when the pickup is gone the marker counts down and puts a new one in its
+// place. Markers are sprites, so a player who joins late gets them in the
+// snapshot. Runs in the synchronised tick on every machine.
+#define STAT_NNB_ITEMRESPAWN 1000
+#define NNB_ITEMRESPAWN_TICS 768   // as Duke's RESPAWNITEMTIME (about 26 seconds)
+
+static int G_FuryRespawnKind(int const tile)
+{
+    switch (tile)
+    {
+    case 240: case 241: case 242: case 243: case 244:   // hazard suit .. damage booster
+    case 17206: case 17207: case 17208: case 17209: case 17213: case 17214:
+        return 2;   // inventory
+    case 217:   // access card
+    case 17200: // collectible
+        return 0;
+    }
+    if ((tile >= 209 && tile <= 233) || tile == 16083 || (tile >= 17201 && tile <= 17212))
+        return 1;   // weapons, ammo, health, armour
+    return 0;
+}
+
+static bool G_FuryRespawnOn(int const kind)
+{
+    return kind == 1 ? DMFLAGS_TEST(DMFLAG_RESPAWNITEMS) : kind == 2 ? DMFLAGS_TEST(DMFLAG_RESPAWNINVENTORY) : false;
+}
+
+static bool G_FuryRespawnMatch(void)
+{
+    return FURY && ud.multimode > 1 && !GTFLAGS(GAMETYPE_COOP)
+           && (DMFLAGS_TEST(DMFLAG_RESPAWNITEMS) || DMFLAGS_TEST(DMFLAG_RESPAWNINVENTORY));
+}
+
+void G_FuryMarkRespawningItems(void)
+{
+    if (!G_FuryRespawnMatch())
+        return;
+    int count = 0;
+    for (int i = 0; i < MAXSPRITES; i++)
+    {
+        spritetype const s = sprite[i];
+        if (s.statnum >= MAXSTATUS || s.statnum == STAT_NNB_ITEMRESPAWN || !G_FuryRespawnOn(G_FuryRespawnKind(s.picnum)))
+            continue;
+        int const m = insertsprite(s.sectnum, STAT_NNB_ITEMRESPAWN);
+        if (m < 0)
+            break;
+        spritetype *const ms = &sprite[m];
+        ms->x = s.x, ms->y = s.y, ms->z = s.z;
+        ms->picnum = 0;
+        ms->cstat = CSTAT_SPRITE_INVISIBLE;
+        ms->hitag = s.picnum;
+        ms->pal = s.pal, ms->shade = s.shade, ms->ang = s.ang;
+        ms->xrepeat = s.xrepeat, ms->yrepeat = s.yrepeat;
+        ms->owner = i;
+        ms->lotag = 0;
+        ms->xvel = ms->yvel = ms->zvel = 0;
+        ms->extra = -1;
+        count++;
+    }
+    if (count)
+        LOG_F(INFO, "%d pickups come back after they are taken.", count);
+}
+
+static void G_FuryRespawnItems(void)
+{
+    if (oldnet_predicting || !FURY)
+        return;
+    for (int m = headspritestat[STAT_NNB_ITEMRESPAWN], next; m >= 0; m = next)
+    {
+        next = nextspritestat[m];
+        spritetype *const ms = &sprite[m];
+        if (ms->owner >= 0)
+        {
+            spritetype const *const s = &sprite[ms->owner];
+            if (s->statnum < MAXSTATUS && s->picnum == ms->hitag)
+                continue;
+            ms->owner = -1;   // taken
+            ms->lotag = NNB_ITEMRESPAWN_TICS;
+            continue;
+        }
+        if (--ms->lotag > 0)
+            continue;
+        int const i = insertsprite(ms->sectnum, STAT_DEFAULT);
+        if (i < 0)
+        {
+            ms->lotag = TICRATE;   // no free sprite: try again in a second
+            continue;
+        }
+        spritetype *const s = &sprite[i];
+        Bmemset(s, 0, sizeof(spritetype));
+        s->x = ms->x, s->y = ms->y, s->z = ms->z;
+        s->sectnum = ms->sectnum;
+        s->statnum = STAT_DEFAULT;
+        s->picnum = ms->hitag;
+        s->pal = ms->pal, s->shade = ms->shade, s->ang = ms->ang;
+        s->xrepeat = ms->xrepeat, s->yrepeat = ms->yrepeat;
+        s->clipdist = 32;
+        s->owner = -1;
+        s->extra = -1;
+        A_Spawn(-1, i);
+        ms->owner = i;
+        if (sprite[i].statnum < MAXSTATUS)
+            A_PlaySound(TELEPORTER, i);
+    }
+}
+
 void G_MoveWorld(void)
 {
     NNB_DukeWatchTick();
     G_RemoveVisibleEnemies();
+    G_FuryRespawnItems();
 
     X_OnEvent(EVENT_PREWORLD, -1, -1, 0);
 

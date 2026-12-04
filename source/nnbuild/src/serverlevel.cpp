@@ -436,11 +436,42 @@ void Net_CheckMapRotation(void)
         levelChangeFailed();
 }
 
+// The rotation entry of the level being played, for a server that did not
+// get to it through the rotation (it started on a level of the list): the
+// next map is then the one after it, not the first entry again. A map file
+// is matched by its file name (the game plays it from its netcache folder).
+static int currentCycleEntry(void)
+{
+    char const *const board = boardfilename;
+    char const *const slash = Bstrrchr(board, '/');
+    char const *const boardName = slash ? slash + 1 : board;
+    for (size_t i = 0; i < cycle.size(); i++)
+    {
+        ServerLevel const &entry = cycle[i];
+        if (!entry.pack.empty())
+            continue;
+        int volume, level;
+        if (parseEpisodeLevel(entry.level, volume, level))
+        {
+            if (!board[0] && volume == ud.volume_number && level == ud.level_number)
+                return static_cast<int>(i);
+            continue;
+        }
+        size_t const cut = entry.level.find_last_of("/\\");
+        std::string const name = cut == std::string::npos ? entry.level : entry.level.substr(cut + 1);
+        if (board[0] && !Bstrcasecmp(name.c_str(), boardName))
+            return static_cast<int>(i);
+    }
+    return -1;
+}
+
 int32_t Net_RotateNextMap(void)
 {
     readCycle();
     if (cycle.empty())
         return -1;
+    if (cycleIndex < 0)
+        cycleIndex = currentCycleEntry();
     int const index = g_mapRotationMode == 2
         ? wrand() % cycle.size()
         : (cycleIndex + 1) % cycle.size();

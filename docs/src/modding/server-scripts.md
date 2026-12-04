@@ -179,8 +179,8 @@ host tells every computer, and all of them start the level at the same moment
 Redneck Rampage as when a map vote has passed, Exhumed at a tick the host
 names). Only the host may use `changelevel` in a network game.
 
-A script can tell the games apart with `session().game`: `duke`, `sw`,
-`blood`, `rr` or `exhumed`.
+A script can tell the games apart with `session().game`: `duke`, `ionfury`,
+`nam`, `ww2gi`, `sw`, `blood`, `rr` or `exhumed`.
 
 ## Keeping the game in sync
 

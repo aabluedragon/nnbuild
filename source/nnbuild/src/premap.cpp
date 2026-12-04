@@ -2330,6 +2330,7 @@ int G_EnterLevel(int g)
     allignwarpelevators();
     resetpspritevars(g);
     G_RemoveVisibleEnemies();   // after resetpspritevars: their places are player starts
+    G_FuryMarkRespawningItems();
 
     //cachedebug = 0;
     automapping = 0;

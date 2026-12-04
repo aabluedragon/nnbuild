@@ -94,7 +94,7 @@ void NNBJS_DispatchCommands(void);   // run the console commands scripts asked f
 // calls these on the game thread only (from NNBJS_RunFrame and from the game's
 // own calls into NNBJS_*), so they may read game state directly.
 typedef struct nnbjs_services_s {
-    const char *game;                         // "duke", "sw", "blood", "rr", "exhumed"
+    const char *game;                         // "duke", "sw", "blood", "rr", "exhumed" (Duke's table: session().game also says "ionfury", "nam", "ww2gi")
     // This machine hosts a master/slave match: player commands run here.
     int  (*isServer)(void);
     // Chat. sendChat goes to every player; sendPrivate to one player only,
