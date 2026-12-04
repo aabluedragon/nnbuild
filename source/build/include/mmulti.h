@@ -71,7 +71,10 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // (player starts, the player Duke's actors chase, quakes).
 // 9: Lo Wang in Duke Nukem 3D's levels jumps and crouches as Duke does, his
 // sword hits Duke's enemies harder, and players send each other their skins.
-#define MMULTI_PROTOCOL 9
+// 10: a player comes into a running Duke Nukem 3D / Ion Fury match while it
+// goes on (the state, then every tick's input since, to catch up; GO names the
+// tick), and Ion Fury without monsters plays at its normal skill.
+#define MMULTI_PROTOCOL 10
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in
@@ -106,6 +109,8 @@ void mmulti_uninitmultiplayers(void);
 void mmulti_sendlogon(void);
 void mmulti_sendlogoff(void);
 int mmulti_getoutputcirclesize(void);
+// Reliable messages to <slot> still on their way.
+int mmulti_slotwindow(int slot);
 void mmulti_logslotstate(int slot, const char *why);
 void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng);
 int mmulti_getpacket(int *other, unsigned char *bufptr);

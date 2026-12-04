@@ -9170,11 +9170,107 @@ static void G_FuryRespawnItems(void)
     }
 }
 
+// Ion Fury deathmatch: the Loverboy's alt fire (hold the right button, sweep
+// the crosshair over targets, let go: it fires at each in turn) locks only
+// onto sprites its scripts flag as enemies, and the enemies' own code keeps or
+// drops a lock every tick (enemy_checkw1alt); players have neither. Here, in
+// the game tick on every computer, a player charging the alt fire
+// (weapon1_alt >= 13, button held) locks onto another living player in view
+// near the crosshair, within the scripts' range (W1ALT_DIST), into its first
+// three target slots (num_targets, per player); a locked player who dies or
+// leaves the scripts' cone (W1ALT_ANG) is dropped as an enemy would drop
+// itself. The firing part of the scripts takes any sprite.
+#define FURY_W1ALT_DIST      16384
+#define FURY_W1ALT_ANG       192
+#define FURY_W1ALT_LOCKANG   40      // crosshair over the target
+#define FURY_S_LOVEALT_LOCK  66
+#define FURY_WEAPON_LOVERBOY 1
+
+static void G_FuryLockOnPlayers(void)
+{
+    if (oldnet_predicting || !FURY || ud.multimode < 2 || GTFLAGS(GAMETYPE_COOP))
+        return;
+    static int arrayId = -2;
+    if (arrayId == -2)
+        arrayId = hash_find(&h_arrays, "num_targets");
+    if (arrayId < 0 || !(aGameArrays[arrayId].flags & GAMEARRAY_EACHPLAYER)
+        || (aGameArrays[arrayId].flags & (GAMEARRAY_TYPE_MASK | GAMEARRAY_STRIDE2)))
+        return;
+    int const block = Gv_ArrayScriptSize(arrayId);
+    if (block < 7)
+        return;
+
+    int p, o;
+    for (ALL_PLAYERS(p))
+    {
+        DukePlayer_t *const ps = g_player[p].ps;
+        int const pi = ps->i;
+        if ((unsigned)pi >= MAXSPRITES || sprite[pi].extra <= 0 || ps->curr_weapon != FURY_WEAPON_LOVERBOY)
+            continue;
+        intptr_t *const targets = aGameArrays[arrayId].pValues + block * p;
+        if (Gv_GetVarByLabel("press_alt", 0, pi, p) <= 0)
+            continue;
+        int const facing = fix16_to_int(ps->q16ang) & 2047;
+        auto const delta = [&](int q) {
+            int const d = (facing - getangle(sprite[q].x - ps->pos.x, sprite[q].y - ps->pos.y)) & 2047;
+            return d > 1023 ? 2048 - d : d;
+        };
+        // A player who can be shot: not a dedicated server's own stand-in
+        // (invisible, shots pass through it; player.cpp).
+        auto const isPlayer = [](int q) {
+            return (unsigned)q < MAXSPRITES && sprite[q].picnum == APLAYER && sprite[q].statnum == STAT_PLAYER
+                   && !(sprite[q].cstat & CSTAT_SPRITE_INVISIBLE) && (sprite[q].cstat & CSTAT_SPRITE_BLOCK_HITSCAN);
+        };
+
+        // Drop locked players who died or left the cone (slots 1-6, closing up as the scripts do).
+        for (int k = 1; k <= 6; k++)
+        {
+            int const q = (int)targets[k];
+            bool const anyPlayer = (unsigned)q < MAXSPRITES && sprite[q].picnum == APLAYER && sprite[q].statnum == STAT_PLAYER;
+            if (anyPlayer && (!isPlayer(q) || sprite[q].extra <= 0 || delta(q) > FURY_W1ALT_ANG))
+            {
+                for (int m = k; m < 6; m++)
+                    targets[m] = targets[m + 1];
+                targets[6] = -1;
+                k--;
+            }
+        }
+
+        if (Gv_GetVarByLabel("weapon1_alt", 0, pi, p) < 13)
+            continue;
+        for (ALL_PLAYERS(o))
+        {
+            int const q = g_player[o].ps->i;
+            if (o == p || (g_netServerDedicated && o == connecthead) || !isPlayer(q) || sprite[q].extra <= 0)
+                continue;
+            if (ldist(&sprite[pi], &sprite[q]) >= FURY_W1ALT_DIST || delta(q) > FURY_W1ALT_LOCKANG)
+                continue;
+            if (!cansee(ps->pos.x, ps->pos.y, ps->pos.z, ps->cursectnum, sprite[q].x, sprite[q].y,
+                        sprite[q].z - (32 << 8), sprite[q].sectnum))
+                continue;
+            bool have = false;
+            for (int k = 1; k <= 3; k++)
+                have |= targets[k] == q;
+            if (have)
+                continue;
+            for (int k = 1; k <= 3; k++)
+                if (targets[k] == -1)
+                {
+                    targets[k] = q;
+                    if (p == screenpeek)   // heard by that player, as the scripts' lock sound
+                        S_PlaySound(FURY_S_LOVEALT_LOCK);
+                    break;
+                }
+        }
+    }
+}
+
 void G_MoveWorld(void)
 {
     NNB_DukeWatchTick();
     G_RemoveVisibleEnemies();
     G_FuryRespawnItems();
+    G_FuryLockOnPlayers();
 
     X_OnEvent(EVENT_PREWORLD, -1, -1, 0);
 

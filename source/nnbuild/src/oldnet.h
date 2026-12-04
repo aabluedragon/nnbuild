@@ -96,6 +96,9 @@ enum DukePacket_t
     PACKET_TYPE_SERVER_COMMAND,
     PACKET_TYPE_SERVER_MESSAGE,
 
+    PACKET_TYPE_LATEJOIN_INPUTS,   // Master -> late joiner: every player's input for ticks since the state, to catch up.
+    PACKET_TYPE_LATEJOIN_CAUGHTUP, // Late joiner -> master: the tick it has simulated up to.
+
     PACKET_END, // Should remain last in list.
 };
 
@@ -184,6 +187,10 @@ void Net_ApplyConnectedMask(uint16_t mask);
 void Net_RebuildConnectList(void);
 void Net_MasterCheckLateJoin(void);
 void Net_PeerCheckLateJoin(void);
+void Net_LateJoinCatchUp(void);   // joiner: simulate the ticks since the state, come in at the GO
+int G_LateJoinSimTick(void);      // game.cpp: one game tick, for the joiner catching up
+void G_PumpMatchDuringTransfer(void); // game.cpp: host keeps the match going while it waits on a transfer
+OLDNET_EXTERN bool g_pumpMatchDuringTransfer;  // set around the host's join transfers that may pump the match
 void Net_MasterCheckDrop(void);
 void Net_PeerCheckDrop(void);
 void Net_MasterCheckTimeouts(void);

@@ -1604,6 +1604,11 @@ void mmulti_logslotstate(int slot, const char *why)
 // Largest number of messages queued and not yet acknowledged for any peer we
 // talk to (connected peers plus a pending late joiner). Callers streaming a
 // large payload use it to keep a bounded number in flight.
+int mmulti_slotwindow(int slot)
+{
+    return ((unsigned)slot < MAXMULTIPLAYERS && slot != myconnectindex) ? net_slotwindow(slot) : 0;
+}
+
 int mmulti_getoutputcirclesize(void)
 {
     int maxwin = 0;

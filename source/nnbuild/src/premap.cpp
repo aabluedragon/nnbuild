@@ -2199,6 +2199,15 @@ int G_EnterLevel(int g)
 
     ud.coop = ud.m_coop;
     ud.dmflags = ud.m_dmflags;
+    // Duke means "no monsters" by skill 0 (--monsters 0 sets it); no
+    // monsters is its own flag (DMFLAG_NOMONSTERS). Ion Fury's skills are 1-5
+    // and its scripts take anything up to the easiest as "halve every hit on
+    // a player" (player_damage_mods / htextra in player.con): with armour on
+    // top, a pistol round took 1-2 health in deathmatch. Without monsters it
+    // plays at its normal skill (Wanton Carnage: hits count as they are).
+    // Every computer enters the level here with the same settings.
+    if (FURY && ud.player_skill == 0 && DMFLAGS_TEST(DMFLAG_NOMONSTERS))
+        ud.player_skill = 2;
 
     if (ud.player_skill > 3)
         DMFLAGS_SET(DMFLAG_RESPAWNMONSTERS, true);

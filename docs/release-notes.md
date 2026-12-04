@@ -10,15 +10,32 @@ before 1.0.0, and every later release contains everything they had.
 
 **Fixed**
 
-- **Ion Fury online: the chaingun's two buttons worked wrongly.** Holding
-  the right button from rest never spun the barrels up, and holding the left
-  button fired in a different rhythm from single player. Ion Fury's chaingun
-  keeps its spin count in the game's `weaponcount`; in a network game the game
-  logic read each player's own value but wrote a value they all shared, so
-  the count never moved. Each player now has their own, starting every tick
-  where single player's would, and the chaingun behaves the same online as
-  alone (checked tick by tick against single player, for both buttons and
-  both together).
+- **Ion Fury: with no monsters, every hit on a player counted for half.**
+  NNBuild turned monsters off the way Duke Nukem 3D does, by setting the skill
+  to 0, and Ion Fury's scripts treat any skill up to their easiest as "halve
+  the damage a player takes". With armour taking its share as well, a
+  Loverboy round took only 1-2 health in deathmatch. Turning monsters off no
+  longer changes how much damage players take: without monsters Ion Fury
+  plays at its normal skill (Wanton Carnage), where hits count in full.
+- **Ion Fury deathmatch: the Loverboy's hold-and-release burst never locked
+  onto players.** Ion Fury's scripts lock only onto enemies, so holding the
+  right button over another player did nothing. Players are now locked onto
+  like enemies (up to three, near the crosshair, in sight and in range;
+  released when they die or leave the aim), and letting go fires at each.
+- **A player joining stopped the match for everyone for several seconds**
+  (about 6.6 s on the Vienna Ion Fury server). The match now goes on while
+  the newcomer downloads and loads the game: the newcomer gets the state of a
+  recent tick and then plays forward through the ticks since, on its own,
+  until it has caught up. Everyone else stops only at the very end, for about
+  one round trip (about 0.1 s). Players need this release to join servers
+  running it.
+
+**Ion Fury maps**
+
+- The four Ion Fury deathmatch maps on the build247 server (Hollywood
+  Holocaust, Seppuku Station, IOD2 and Dwango 5) now look like Ion Fury:
+  Ion Fury textures, lamps, signs, posters, plants and barrels; Ion Fury
+  switches, doors and lifts that work, with Ion Fury sounds.
 
 ## Downloads
 

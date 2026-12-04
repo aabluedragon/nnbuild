@@ -10682,7 +10682,7 @@ MAIN_LOOP_RESTART:
                 // Headless console server: there is no video output at all, so
                 // skip every draw path (the timing side effects above still run).
             }
-            else if (g_netLateJoiner == 1 && !(ud.gm & MODE_GAME))
+            else if ((g_netLateJoiner == 1 && !(ud.gm & MODE_GAME)) || g_netLateJoiner == 3)
             {
                 // Joining a game in progress: no world yet - show a loading
                 // screen with the current phase on its own line, then a progress
@@ -11195,14 +11195,34 @@ RECHECK:
     return 1;
 }
 
+static int G_DoMoveThings(void);
+static bool g_inTransferPump;
+
+// The joiner catching up on the ticks played since the state it loaded.
+int G_LateJoinSimTick(void)
+{
+    return G_DoMoveThings();
+}
+
 static int G_MoveLoop()
 {
     int i;
 
-    Net_MasterCheckLateJoin();
-    Net_PeerCheckLateJoin();
-    Net_MasterCheckDrop();
-    Net_PeerCheckDrop();
+    // A joiner catching up runs the ticks the host sends it, nothing else.
+    if (g_netLateJoiner == 3)
+    {
+        Net_LateJoinCatchUp();
+        return 0;
+    }
+
+    // From inside a transfer the host is waiting on: only the match's ticks.
+    if (!g_inTransferPump)
+    {
+        Net_MasterCheckLateJoin();
+        Net_PeerCheckLateJoin();
+        Net_MasterCheckDrop();
+        Net_PeerCheckDrop();
+    }
 
     if (numplayers > 1)
     {
@@ -11236,6 +11256,35 @@ static int G_MoveLoop()
     }
 
     return 0;
+}
+
+// Host: a transfer to a newcomer that waits on it (a file offer's answer, the
+// file's pieces) keeps the match going meanwhile: the players' inputs are
+// relayed and the ticks due are run, as the main loop does. Without this the
+// others stopped for as long as the transfer took.
+void G_PumpMatchDuringTransfer(void)
+{
+    if (!g_pumpMatchDuringTransfer || g_inTransferPump || myconnectindex != connecthead || numplayers < 2 || !(ud.gm & MODE_GAME)
+        || g_lateJoinFreeze || ud.recstat == 2 || g_netLateJoiner)
+        return;
+    g_inTransferPump = true;
+    // The wait may be inside packet reading, where a sound counts as this
+    // computer's (g_nnbLocalDepth); these are game ticks, whose sounds go in the
+    // game logic's record like everyone else's (sounds.cpp). Left as it was, the
+    // host's record missed them and a script asking whether a sound still
+    // plays (Ion Fury's player) took another branch than on the other players.
+    extern int g_nnbLocalDepth;
+    int const localDepth = g_nnbLocalDepth;
+    g_nnbLocalDepth = 0;
+    int frames = 0;
+    while ((int32_t)(totalclock - ototalclock) >= TICSPERFRAME && frames++ < 8)
+    {
+        ototalclock += TICSPERFRAME;
+        Net_HandleInput();
+        G_MoveLoop();
+    }
+    g_nnbLocalDepth = localDepth;
+    g_inTransferPump = false;
 }
 
 static int G_DoMoveThings_(void);

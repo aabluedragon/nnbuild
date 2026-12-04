@@ -145,6 +145,15 @@ static int32_t lateJoinPending = -1;
 static bool lateJoinJoinerReady = false;   // master: joiner reached its main loop (its READY arrived)
 static uint32_t lateJoinLastProgressMs = 0; // joiner: last time snapshot/file data arrived (idle timeout)
 static int32_t lateJoinGoSlot = -1;
+// Joiner: every player's input for the ticks since the state (host's
+// numbering), until it has simulated them; the tick the GO takes it in at.
+struct ljtick_t { int32_t tick; uint16_t mask; input_t in[MAXPLAYERS]; };
+static std::deque<ljtick_t> lateJoinTicks;
+static int32_t lateJoinGoTick = -1;
+static int32_t lateJoinCatchUpFrom;
+static uint32_t lateJoinCatchUpMs;
+static int32_t lateJoinSavedSoundToggle = 1;
+static void Net_LateJoinNoteCaughtUp(int32_t slot, int32_t tick);
 
 // The order of taking a newcomer in, its times and the giving up are the ones
 // every game shares (glue/nnblatejoin.h): the host's side, and the joiner's.
@@ -231,7 +240,7 @@ static void Net_TakeLateJoinRNG(int32_t *rng)
 }
 static void Net_IntegrateLateJoin(int32_t slot);
 extern void Net_DebugStateDump(const char *tag);
-static void Net_CompleteLateJoin(int32_t slot);
+static void Net_LoadLateJoinState(void);
 static void Net_DropLaggard(int32_t slot);
 static nnb_chunkin_t snapshotIn;   // the pieces of the state, put together (glue/nnblatejoin.h)
 #define SNAPSHOT_CHUNK_MAX 1024
@@ -1320,7 +1329,8 @@ void Net_PollStdin(void)
 }
 
 // Limit the packets in flight while streaming over the reliable ring.
-static void Net_DrainPump(void) { gameHandleEvents(); }
+// The host's match goes on meanwhile (a newcomer's files).
+static void Net_DrainPump(void) { gameHandleEvents(); G_PumpMatchDuringTransfer(); }
 
 bool Net_DrainReliableWindow(int limit)
 {
@@ -1442,8 +1452,9 @@ void Net_HandleInput(void)
     Net_GetPackets();
 
     // A late-join state transfer is in progress: stop generating and
-    // aggregating input so every machine settles on the same tick.
-    if (g_lateJoinFreeze)
+    // aggregating input so every machine settles on the same tick. A joiner
+    // catching up sends nothing until it is in.
+    if (g_lateJoinFreeze || g_netLateJoiner == 3)
         return;
 
     // Async slave: our own player is authoritative-driven by the master's
@@ -1710,6 +1721,23 @@ void Net_RunHostEvents(void)
     g_hostEventCount = kept;
 }
 
+static void Net_SendHostEventTo(int32_t slot, hostevent_t const &ev)
+{
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_HOST_EVENT);
+    NNB_Put32(&w, ev.tick);
+    NNB_Put8(&w, ev.kind);
+    NNB_Put32(&w, ev.a);
+    NNB_Put32(&w, ev.b);
+    NNB_Put32(&w, ev.c);
+    NNB_Put32(&w, ev.d);
+    NNB_Put32(&w, ev.e);
+    NNB_Put32(&w, ev.f);
+    mmulti_sendpacket(slot, (unsigned char *)packbuf, w.len);
+}
+
+static int32_t Net_LateJoinStreamSlot(void);
+
 // Host side: schedule an event for a future tick, apply it locally at that tick,
 // and broadcast it to every connected peer to apply at the same tick.
 static int32_t Net_ScheduleHostEvent(int32_t kind, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e, int32_t f)
@@ -1730,21 +1758,14 @@ static int32_t Net_ScheduleHostEvent(int32_t kind, int32_t a, int32_t b, int32_t
 
     Net_QueueHostEvent(ev);
 
-    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
-    NNB_Put8(&w, PACKET_TYPE_HOST_EVENT);
-    NNB_Put32(&w, ev.tick);
-    NNB_Put8(&w, ev.kind);
-    NNB_Put32(&w, ev.a);
-    NNB_Put32(&w, ev.b);
-    NNB_Put32(&w, ev.c);
-    NNB_Put32(&w, ev.d);
-    NNB_Put32(&w, ev.e);
-    NNB_Put32(&w, ev.f);
-
     int32_t i;
     TRAVERSE_CONNECT(i)
         if (i != myconnectindex)
-            mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
+            Net_SendHostEventTo(i, ev);
+    // A newcomer catching up simulates the same ticks.
+    int32_t const joiner = Net_LateJoinStreamSlot();
+    if (joiner >= 0)
+        Net_SendHostEventTo(joiner, ev);
     return 0;
 }
 
@@ -2045,6 +2066,7 @@ static void Net_ParsePackets_(void)
                 for (i = 0; i < LATEJOIN_RNG_COUNT; i++)
                     goRNG[i] = (int32_t)NNB_Get32(&r);
                 uint16_t const goEpoch = NNB_Get16(&r);
+                int32_t const goTick = (int32_t)NNB_Get32(&r);
                 if (myconnectindex == connecthead || !r.ok || NNB_ReadLeft(&r) || goSlot >= numplayers)
                     break;
                 if (g_netLateJoiner == 1 && !NNB_ChunkInComplete(&snapshotIn))
@@ -2063,10 +2085,50 @@ static void Net_ParsePackets_(void)
                 lateJoinGoMask = goMask;
                 Bmemcpy(lateJoinGoRNG, goRNG, sizeof(lateJoinGoRNG));
                 lateJoinInputEpoch = goEpoch;
+                lateJoinGoTick = goTick;
                 // Drain through the final broadcast tick even when the local
                 // jitter buffer would normally keep that tick queued.
                 if (lateJoinGoSlot != myconnectindex && (ud.gm & MODE_GAME))
                     g_lateJoinFreeze = 1;
+                break;
+            }
+            case PACKET_TYPE_LATEJOIN_INPUTS:
+            {
+                // Every player's input for the ticks since the state.
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                int32_t const first = (int32_t)NNB_Get32(&r);
+                int32_t const count = NNB_Get8(&r);
+                uint16_t const mask = NNB_Get16(&r);
+                if (other != connecthead || myconnectindex == connecthead || !g_netLateJoiner || g_netLateJoiner == 2 || !r.ok)
+                    break;
+                for (int32_t t = 0; t < count && r.ok; t++)
+                {
+                    ljtick_t tk = {};
+                    tk.tick = first + t;
+                    tk.mask = mask;
+                    for (int32_t p = 0; p < MAXPLAYERS; p++)
+                        if (mask & (1u << p))
+                        {
+                            input_t &in = tk.in[p];
+                            in.bits = NNB_Get32(&r);
+                            in.extbits = NNB_Get32(&r);
+                            in.fvel = (int16_t)NNB_Get16(&r);
+                            in.svel = (int16_t)NNB_Get16(&r);
+                            in.q16avel = (fix16_t)NNB_Get32(&r);
+                            in.q16horz = (fix16_t)NNB_Get32(&r);
+                        }
+                    if (r.ok)
+                        lateJoinTicks.push_back(tk);
+                }
+                Net_NoteLateJoinProgress();
+                break;
+            }
+            case PACKET_TYPE_LATEJOIN_CAUGHTUP:
+            {
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                int32_t const tick = (int32_t)NNB_Get32(&r);
+                if (r.ok && myconnectindex == connecthead)
+                    Net_LateJoinNoteCaughtUp(other, tick);
                 break;
             }
             case PACKET_TYPE_RESTORE_SCORE:
@@ -2715,13 +2777,12 @@ void Net_SendLateJoinReady(void)
     {
         bool offered() { return true; }
         void answer() {}
-        bool here() { return lateJoinGoSlot == myconnectindex && in3dmode() && g_netLateJoinerReady; }
+        // The state is in: load it and catch up (Net_LateJoinCatchUp), while
+        // the match goes on; the GO comes once that is done.
+        bool here() { return NNB_ChunkInComplete(&snapshotIn) && in3dmode() && g_netLateJoinerReady; }
         bool enter()
         {
-            int32_t const slot = lateJoinGoSlot;
-            lateJoinGoSlot = -1;
-            Net_ApplyConnectedMask(lateJoinGoMask);
-            Net_CompleteLateJoin(slot);   // exits the game if it fails
+            Net_LoadLateJoinState();   // exits the game if it fails
             return true;
         }
         // Backstop: abort only on a genuine stall - no snapshot/file data at
@@ -2960,17 +3021,11 @@ static void Net_IntegrateLateJoin(int32_t slot)
     G_AddUserQuote(buf);
 }
 
-// Joiner side of PACKET_TYPE_LATEJOIN_GO: persist the streamed snapshot and
-// load it; G_LoadPlayer ends in the ready barrier the others are waiting at.
-static void Net_CompleteLateJoin(int32_t slot)
+// Joiner: opens the streamed state and loads it, then catches up on the
+// ticks played since (Net_LateJoinCatchUp) until the host's GO, while the
+// match goes on. Exits the game if the state cannot be used.
+static void Net_LoadLateJoinState(void)
 {
-    if (!NNB_ChunkInComplete(&snapshotIn))
-    {
-        LOG_F(ERROR, "Late join: snapshot incomplete (%d/%d chunks)",
-              snapshotIn.got, snapshotIn.total);
-        G_GameExit("Late join failed: incomplete state snapshot.");
-    }
-
     // One container (glue/nnbstate.h): opening it checks the game, the
     // host's build and data (LATEJOIN_STATE_FORMAT), size and CRC, and unpacks.
     nnb_state_t state;
@@ -3005,9 +3060,18 @@ static void Net_CompleteLateJoin(int32_t slot)
         NNB_StateFree(&state);
         G_GameExit("Late join failed: the state of the match is missing a part.");
     }
-    LOG_F(INFO, "Late join: state of tick %u, savegame %d bytes", state.tick, saveLen);
+    int32_t const tick = (int32_t)state.tick;
+    LOG_F(INFO, "Late join: state of tick %d, savegame %d bytes", tick, saveLen);
+    int32_t tickLen = 0;
+    uint8_t const *const tickBytes = NNB_StateFind(&state, "TICK", &tickLen);
+    int32_t hostEveryOther = 0;
+    if (tickBytes && tickLen >= 4)
+    {
+        nnb_reader_t tr = NNB_Reader(tickBytes, tickLen);
+        hostEveryOther = (int32_t)NNB_Get32(&tr);
+    }
 
-    // The RNG state at the frozen tick, applied after the load (below).
+    // The RNG state at that tick, applied after the load (below).
     nnb_reader_t rr = NNB_Reader(rngBytes, rngLen);
     for (int32_t i = 0; i < LATEJOIN_RNG_COUNT; i++)
         lateJoinGoRNG[i] = (int32_t)NNB_Get32(&rr);
@@ -3025,23 +3089,28 @@ static void Net_CompleteLateJoin(int32_t slot)
         NNB_StateFree(&state);
         G_GameExit("Late join failed: can't write state snapshot.");
     }
-
     buildvfs_fwrite(save, 1, saveLen, fil);
     buildvfs_fclose(fil);
     NNB_StateFree(&state);
 
-    Bstrncpyz(g_lateJoinStatus, "Entering the level", sizeof(g_lateJoinStatus));
-    g_lateJoinPercent = 100;
+    Bstrncpyz(g_lateJoinStatus, "Catching up with the match", sizeof(g_lateJoinStatus));
+    g_lateJoinPercent = 0;
 
-    inputEpoch = lateJoinInputEpoch;
-    LOG_F(INFO, "Late join: integrate slot %d before snapshot load", slot);
-    Net_IntegrateLateJoin(slot);
+    // Our own player is not in this world yet (the state is of the players
+    // already in the match, with their roster); it comes in at the GO. The
+    // load keeps the state's roster and tick count (g_netLateJoiner 3).
+    G_MaybeAllocPlayer(myconnectindex);
+    g_netLateJoiner = 3;
+    // The fast replay would play every sound of the ticks it goes through.
+    // (The game logic's own record of its sounds does not depend on this.)
+    lateJoinSavedSoundToggle = ud.config.SoundToggle;
+    ud.config.SoundToggle = 0;
+    FX_StopAllSounds();
 
-    LOG_F(INFO, "Late join: loading state snapshot for slot %d", slot);
+    LOG_F(INFO, "Late join: loading the state");
     multiflag = 0;
     if (G_LoadPlayer(LATEJOIN_SAVE_SPOT))
         G_GameExit("Late join failed: couldn't load state snapshot.");
-    LOG_F(INFO, "Late join: loaded state snapshot for slot %d", slot);
 
     int const mapIndex = ud.volume_number * MAXLEVELS + ud.level_number;
     if (static_cast<unsigned>(mapIndex) < ARRAY_SIZE(g_mapInfo))
@@ -3051,31 +3120,144 @@ static void Net_CompleteLateJoin(int32_t slot)
             LOG_F(INFO, "Joined E%dL%d: %s", ud.volume_number + 1, ud.level_number + 1, name);
     }
 
-    // The snapshot was captured before this slot was inserted into the running
-    // roster, and savegames restore connecthead/connectpoint2 from that
-    // pre-join state. Re-apply the master's authoritative roster after loading
-    // so this client traverses the same player list as the host and peers.
+    // RNG state lives outside the savegame snapshot, and so do these.
+    Net_ApplyLateJoinRNG();
+    everyothertime = hostEveryOther;
+
+    // Who is in the match is the state's roster (the players at its tick),
+    // as on the host: our own slot is not in it until the GO. The per-player
+    // loops of a game tick go by these flags.
+    {
+        uint16_t mask = 0;
+        int32_t p;
+        TRAVERSE_CONNECT(p)
+            mask |= 1u << p;
+        for (p = 0; p < MAXPLAYERS; p++)
+            g_player[p].connected = (mask >> p) & 1;
+        LOG_F(INFO, "Late join: catching up with players 0x%x", mask);
+    }
+    screenpeek = connecthead;
+    // The prediction keeps pointers to the game's variables and a copy of
+    // the world; set it up for the state just loaded (with the pointers of
+    // before the load, each tick's prediction reset put the game's weapon
+    // variables back to the old, empty ones).
+    Net_InitializePrediction();
+
+    // Carry on from the state's tick, in the host's numbering, with the
+    // inputs the host sends for every tick from it on.
+    movefifoplc = movefifosendplc = tick;
+    for (int32_t p = 0; p < MAXPLAYERS; p++)
+        g_player[p].movefifoend = tick;
+    while (!lateJoinTicks.empty() && lateJoinTicks.front().tick < tick)
+        lateJoinTicks.pop_front();
+    lateJoinCatchUpFrom = tick;
+    lateJoinCatchUpMs = timerGetTicks();
+    Net_NoteLateJoinProgress();
+}
+
+// Joiner, from G_MoveLoop while catching up: simulate the ticks whose input
+// has come (for a while each frame, faster than real time), tell the host how
+// far it has come, and come in at the GO.
+void Net_LateJoinCatchUp(void)
+{
+    if (g_netLateJoiner != 3)
+        return;
+
+    uint32_t const start = timerGetTicks();
+    int32_t const before = movefifoplc;
+    while (!lateJoinTicks.empty() && lateJoinTicks.front().tick == movefifoplc
+           && !(lateJoinGoTick >= 0 && movefifoplc >= lateJoinGoTick) && timerGetTicks() - start < 40)
+    {
+        ljtick_t const &t = lateJoinTicks.front();
+        int32_t i;
+        for (int32_t p = 0; p < MAXPLAYERS; p++)
+            if (t.mask & (1u << p))
+            {
+                inputfifo[t.tick & (MOVEFIFOSIZ - 1)][p] = t.in[p];
+                g_player[p].movefifoend = t.tick + 1;
+            }
+        lateJoinTicks.pop_front();
+        G_LateJoinSimTick();
+        (void)i;
+    }
+    if (!lateJoinTicks.empty() && lateJoinTicks.front().tick != movefifoplc
+        && !(lateJoinGoTick >= 0 && movefifoplc >= lateJoinGoTick))
+    {
+        LOG_F(ERROR, "Late join: input for tick %d came where tick %d was due", lateJoinTicks.front().tick, (int)movefifoplc);
+        ud.config.SoundToggle = lateJoinSavedSoundToggle;
+        G_GameExit("Late join failed: the match's inputs came out of order.");
+    }
+
+    uint32_t const now = timerGetTicks();
+    static uint32_t lastSaid;
+    static int32_t lastTick = -1;
+    if (movefifoplc != before || now - lastSaid > 100)
+    {
+        if (movefifoplc != lastTick || now - lastSaid > 100)
+        {
+            nnb_writer_t w = NNB_Writer(buf, sizeof(buf));
+            NNB_Put8(&w, PACKET_TYPE_LATEJOIN_CAUGHTUP);
+            NNB_Put32(&w, (uint32_t)movefifoplc);
+            mmulti_sendpacket(connecthead, (unsigned char *)&buf[0], w.len);
+            lastSaid = now;
+            lastTick = movefifoplc;
+        }
+        Net_NoteLateJoinProgress();
+    }
+    int32_t const behind = lateJoinTicks.empty() ? 0 : (int32_t)lateJoinTicks.size();
+    int32_t const done = movefifoplc - lateJoinCatchUpFrom;
+    g_lateJoinPercent = (done + behind) > 0 ? clamp(done * 100 / (done + behind), 0, 99) : 0;
+
+    if ((int32_t)(now - lateJoinLastProgressMs) > NET_LATEJOIN_IDLE_MS)
+    {
+        ud.config.SoundToggle = lateJoinSavedSoundToggle;
+        mmulti_logslotstate(connecthead, "timeout");
+        G_GameExit("Timed out joining the game in progress (no data from host).");
+    }
+
+    if (lateJoinGoSlot != myconnectindex || movefifoplc < lateJoinGoTick)
+        return;
+    if (movefifoplc != lateJoinGoTick)
+    {
+        LOG_F(ERROR, "Late join: at tick %d, the match took us in at tick %d", (int)movefifoplc, lateJoinGoTick);
+        ud.config.SoundToggle = lateJoinSavedSoundToggle;
+        G_GameExit("Late join failed: the match went past the tick it took us in at.");
+    }
+
+    // Come in: the same steps as every other machine, at the same tick.
+    int32_t const slot = lateJoinGoSlot;
+    lateJoinGoSlot = -1;
+    lateJoinGoTick = -1;
+    LOG_F(INFO, "Late join: caught up on %d ticks in %u ms; coming in at tick %d", (int)movefifoplc - lateJoinCatchUpFrom,
+          timerGetTicks() - lateJoinCatchUpMs, (int)movefifoplc);
+
+    // The RNG state we reached ourselves must be the host's.
+    int32_t mine[LATEJOIN_RNG_COUNT];
+    Net_TakeLateJoinRNG(mine);
+    for (int32_t i = 0; i < LATEJOIN_RNG_WRANDOMSEED; i++)
+        if (mine[i] != lateJoinGoRNG[i])
+        {
+            LOG_F(WARNING, "Late join: our RNG %d is %d, the host's %d (out of sync)", i, mine[i], lateJoinGoRNG[i]);
+            break;
+        }
+
+    ud.config.SoundToggle = lateJoinSavedSoundToggle;
+    inputEpoch = lateJoinInputEpoch;
+    Net_IntegrateLateJoin(slot);
     Net_ApplyConnectedMask(lateJoinGoMask);
     Net_RebuildConnectList();
-    LOG_F(INFO, "Late join: restored roster mask 0x%x for slot %d", lateJoinGoMask, slot);
-
-    // RNG state lives outside the savegame snapshot. Deathmatch late-spawn
-    // placement consumes randomseed, so restore the master's exact state before
-    // running P_SpawnLateJoiner.
     Net_ApplyLateJoinRNG();
-
-    // The snapshot is a pre-spawn world (our slot was never present, so it is
-    // dead at the origin). Spawn ourselves now with the exact same code every
-    // other machine runs against the same pre-spawn state, so the result is
-    // bit-identical everywhere without depending on the savegame capturing
-    // every side effect of the spawn.
-    LOG_F(INFO, "Late join: spawning local player %d (connecthead %d)", myconnectindex, connecthead);
+    screenpeek = myconnectindex;
     P_SpawnLateJoiner(myconnectindex);
     Net_DebugStateDump("joiner-spawn");
     Net_InitializePrediction();
-    LOG_F(INFO, "Late join: spawned local player %d", myconnectindex);
-
+    lateJoinTicks.clear();
     g_netLateJoiner = 2;
+    Bstrncpyz(g_lateJoinStatus, "Entering the level", sizeof(g_lateJoinStatus));
+    g_lateJoinPercent = 100;
+    Net_WaitForPlayers();
+    G_ResetTimers();
+    LOG_F(INFO, "Late join: in the match as player %d", myconnectindex);
 }
 
 // Existing peers: integrate a pending late join once every broadcast tick
@@ -3115,48 +3297,28 @@ static void Net_AnnounceLateJoin(int32_t slot)
     Net_SendInitialSettingsTo(slot);
 }
 
-// Master, once every broadcast tick is simulated: send the joiner its files,
-// the others' player info and the snapshot, then tell everyone to fold the new
-// player in. A failure cleans up after itself (each the way it always has) and
-// says so in the log.
-static int Net_SendLateJoinState(int32_t slot)
+// The state of the match at the tick the host has simulated to (movefifoplc),
+// as one container (glue/nnbstate.h): SAVE, the savegame the game's own writer
+// makes; RNG, the RNG state at this tick, which the savegame does not fully
+// hold (deathmatch late spawn placement consumes randomseed, and sync.cpp
+// validates it). The container checks the joiner's build and data
+// (LATEJOIN_STATE_FORMAT), size and CRC, and packs it. nullptr if it could not
+// be written.
+
+static uint8_t *Net_BuildLateJoinState(int32_t *outLen)
 {
-    // Packs were negotiated before the joiner compiled its CON files. The
-    // current user map must also be present before it loads the snapshot.
-    if (!Net_SendGameFiles(slot))
-    {
-        mmulti_dropslot(slot);
-        lateJoinPending = -1;
-        g_lateJoinFreeze = 0;
-        return NNB_FINISH_FAILED;
-    }
-
-    // What the other players chose for themselves; it is not in the snapshot.
-    Net_SendPlayerInfoTo(slot);
-
+    *outLen = 0;
     if (G_SavePlayer(LATEJOIN_SAVE_SPOT))
     {
         LOG_F(ERROR, "Late join: failed to write the state snapshot");
-        g_lateJoinFreeze = 0;
-        lateJoinPending = -1;
-        mmulti_setextraslot(-1);
-        return NNB_FINISH_FAILED;
+        return nullptr;
     }
 
-    // The state goes as one container (glue/nnbstate.h): SAVE, the savegame
-    // the game's own writer just made; RNG, the RNG state at this tick, which
-    // the savegame does not fully hold (deathmatch late spawn placement
-    // consumes randomseed, and sync.cpp validates it). The container checks
-    // the joiner's build and data (LATEJOIN_STATE_FORMAT), size and CRC, and
-    // packs it.
     int32_t const fil = kopen4loadfrommod("egamlj.sav", 0);
     if (fil == -1)
     {
         LOG_F(ERROR, "Late join: failed to read back the state snapshot");
-        g_lateJoinFreeze = 0;
-        lateJoinPending = -1;
-        mmulti_setextraslot(-1);
-        return NNB_FINISH_FAILED;
+        return nullptr;
     }
 
     int32_t const saveLen = kfilelength(fil);
@@ -3174,50 +3336,201 @@ static int Net_SendLateJoinState(int32_t slot)
         NNB_Put32(&rw, rng[i]);
     NNB_StateAdd(&sw, "RNG ", rngBytes, rw.len);
 
-    int32_t snapLen = 0;
-    uint8_t *snap = NNB_StateFinish(&sw, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT, (uint32_t)movefifoplc, true, &snapLen);
+    // Game-tick counters the savegame does not hold (a load resets them):
+    // everyothertime decides on which ticks walls animate and cyclers run.
+    uint8_t tickBytes[4];
+    nnb_writer_t tw = NNB_Writer(tickBytes, sizeof(tickBytes));
+    NNB_Put32(&tw, (uint32_t)everyothertime);
+    NNB_StateAdd(&sw, "TICK", tickBytes, tw.len);
+
+    uint8_t *snap = NNB_StateFinish(&sw, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT, (uint32_t)movefifoplc, true, outLen);
     if (!haveSave)
     {
         free(snap);
         snap = nullptr;
     }
     if (!snap)
-    {
         LOG_F(ERROR, "Late join: failed to put the state together");
-        g_lateJoinFreeze = 0;
-        lateJoinPending = -1;
-        mmulti_setextraslot(-1);
-        return NNB_FINISH_FAILED;
-    }
+    else
+        LOG_F(INFO, "Late join: state of tick %d: %d bytes (savegame %d bytes) in %d chunks", (int)movefifoplc, *outLen,
+              saveLen, (*outLen + SNAPSHOT_CHUNK_SIZE - 1) / SNAPSHOT_CHUNK_SIZE);
+    return snap;
+}
 
-    LOG_F(INFO, "Late join: sending %d byte state (savegame %d bytes) in %d chunks", snapLen, saveLen,
-          (snapLen + SNAPSHOT_CHUNK_SIZE - 1) / SNAPSHOT_CHUNK_SIZE);
+// Taking a newcomer in while the match goes on (NETCODE.md §2). The host
+// writes the state down at the tick it has simulated to (T0) without
+// stopping, and sends it a few pieces a frame. From T0 on it also sends the
+// newcomer every player's input for each tick it broadcasts (LATEJOIN_INPUTS),
+// and the world changes it schedules. The newcomer loads the state and
+// simulates those ticks, faster than real time, telling the host how far it
+// has come (LATEJOIN_CAUGHTUP). Once it is a few ticks behind, the match stops
+// at the last tick the host sent; the newcomer simulates up to it, and every
+// machine puts it in at that tick as before. The stop lasts about a round
+// trip instead of the whole transfer.
+#define LATEJOIN_STREAM_WINDOW 192  // state pieces in flight; the ring holds 512
+#define LATEJOIN_INPUT_BATCH   8    // ticks in one LATEJOIN_INPUTS message
+#define LATEJOIN_NEAR_TICKS    6    // this close behind, the match stops for it
 
-    // In pieces, keeping the reliable window from overflowing (which also keeps
-    // acks and the others' traffic flowing): glue/nnblatejoin.h.
-    uint8_t const head = PACKET_TYPE_SNAPSHOT_CHUNK;
-    bool const sent = NNB_ChunkSend(&head, 1, snap, snapLen, SNAPSHOT_CHUNK_SIZE,
-        [slot](const uint8_t *pkt, int len) { mmulti_sendpacket(slot, (unsigned char *)pkt, len); },
-        [] { return Net_DrainReliableWindow() != 0; });
-    free(snap);
-    if (!sent)
+static struct
+{
+    int      stage;        // 0: files; 1: write the state; 2: sending
+    uint8_t *snap;
+    int32_t  snapLen, snapNext, snapTotal;   // pieces: sent, in all
+    int32_t  t0, fwdNext;  // the state's tick; the next tick whose input goes
+    uint16_t mask;         // the players at T0
+    int32_t  caughtUp;     // the tick the newcomer has simulated to (-1: none yet)
+    uint32_t started;      // ms
+    uint32_t stopped;      // ms: when the match stopped for it
+    const char *why;
+} ljs = { 0, nullptr, 0, 0, 0, 0, 0, 0, -1, 0, 0, nullptr };
+
+static void Net_LateJoinNoteCaughtUp(int32_t slot, int32_t tick)
+{
+    if (slot == lateJoinPending && ljs.stage >= 2)
+        ljs.caughtUp = tick;
+}
+
+// The newcomer being sent the inputs, or -1.
+static int32_t Net_LateJoinStreamSlot(void)
+{
+    return (ljs.stage >= 2 && lateJoinPending >= 0) ? lateJoinPending : -1;
+}
+
+static void Net_LateJoinStreamFree(void)
+{
+    free(ljs.snap);
+    ljs.snap = nullptr;
+    ljs.stage = 0;
+    ljs.caughtUp = -1;
+}
+
+// Every player's input for the ticks broadcast since the last call.
+static void Net_LateJoinForwardInputs(int32_t slot)
+{
+    while (ljs.fwdNext < movefifosendplc)
     {
-        // The joiner died mid-stream. Abort instead of spinning a full
-        // timeout per remaining chunk (which would freeze every other
-        // player and corrupt the reliable ring). The slot frees up to rejoin.
-        LOG_F(WARNING, "Late join aborted: slot %d stopped acking during the snapshot", slot);
-        mmulti_dropslot(slot);
-        lateJoinPending = -1;
-        g_lateJoinFreeze = 0;
-        mmulti_setextraslot(-1);
-        g_player[slot].connected = 0;
-        return NNB_FINISH_FAILED;
+        int32_t const count = min<int32_t>(LATEJOIN_INPUT_BATCH, movefifosendplc - ljs.fwdNext);
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_LATEJOIN_INPUTS);
+        NNB_Put32(&w, (uint32_t)ljs.fwdNext);
+        NNB_Put8(&w, count);
+        NNB_Put16(&w, ljs.mask);
+        for (int32_t t = ljs.fwdNext; t < ljs.fwdNext + count; t++)
+            for (int32_t p = 0; p < MAXPLAYERS; p++)
+                if (ljs.mask & (1u << p))
+                {
+                    input_t const &in = inputfifo[t & (MOVEFIFOSIZ - 1)][p];
+                    NNB_Put32(&w, in.bits);
+                    NNB_Put32(&w, in.extbits);
+                    NNB_Put16(&w, (uint16_t)in.fvel);
+                    NNB_Put16(&w, (uint16_t)in.svel);
+                    NNB_Put32(&w, (uint32_t)in.q16avel);
+                    NNB_Put32(&w, (uint32_t)in.q16horz);
+                }
+        mmulti_sendpacket(slot, (unsigned char *)packbuf, w.len);
+        ljs.fwdNext += count;
     }
+}
 
+// Host, every frame from the newcomer's answer to its coming in: the next
+// step. 1: the newcomer is close enough to stop the match for; 0: not yet;
+// -1: give up (ljs.why).
+static int Net_LateJoinStreamStep(int32_t slot)
+{
+    switch (ljs.stage)
+    {
+    case 0:
+        // The current user map must be there before the state is loaded.
+        // (The packs went when it was staged, before it compiled its scripts.)
+        g_pumpMatchDuringTransfer = true;   // the match goes on while the files go
+        if (!Net_SendGameFiles(slot))
+        {
+            g_pumpMatchDuringTransfer = false;
+            ljs.why = "the level's files did not reach it";
+            return -1;
+        }
+        g_pumpMatchDuringTransfer = false;
+        // What the other players chose for themselves; it is not in the state.
+        Net_SendPlayerInfoTo(slot);
+        ljs.stage = 1;
+        return 0;
+
+    case 1:
+    {
+        ljs.snap = Net_BuildLateJoinState(&ljs.snapLen);
+        if (!ljs.snap)
+        {
+            ljs.why = "the state of the match could not be written down";
+            return -1;
+        }
+        ljs.snapNext = 0;
+        ljs.snapTotal = (ljs.snapLen + SNAPSHOT_CHUNK_SIZE - 1) / SNAPSHOT_CHUNK_SIZE;
+        ljs.t0 = ljs.fwdNext = movefifoplc;
+        ljs.mask = Net_ConnectedMask();
+        ljs.caughtUp = -1;
+        ljs.started = timerGetTicks();
+        if (ljs.snapTotal <= 0 || ljs.snapTotal > 65535)
+        {
+            ljs.why = "the state of the match is too big";
+            return -1;
+        }
+        // World changes scheduled before T0 and still to come.
+        for (int32_t i = 0; i < g_hostEventCount; i++)
+            Net_SendHostEventTo(slot, g_hostEvents[i]);
+        ljs.stage = 2;
+    }
+    // fall through
+    default:
+        if (Net_ConnectedMask() != ljs.mask)
+        {
+            ljs.why = "a player left the match meanwhile";
+            return -1;
+        }
+        if (!mmulti_slotconnected(slot))
+        {
+            ljs.why = "it went away";
+            return -1;
+        }
+        {
+            int const chunk = SNAPSHOT_CHUNK_SIZE;
+            uint8_t pkt[1 + NNB_CHUNK_HEAD + SNAPSHOT_CHUNK_MAX];
+            while (ljs.snapNext < ljs.snapTotal && mmulti_slotwindow(slot) < LATEJOIN_STREAM_WINDOW)
+            {
+                int32_t const off = ljs.snapNext * chunk;
+                int const len = min<int32_t>(chunk, ljs.snapLen - off);
+                pkt[0] = PACKET_TYPE_SNAPSHOT_CHUNK;
+                NNB_ChunkPut16(pkt + 1, (uint32_t)ljs.snapNext);
+                NNB_ChunkPut16(pkt + 3, (uint32_t)ljs.snapTotal);
+                NNB_ChunkPut16(pkt + 5, (uint32_t)len);
+                memcpy(pkt + 1 + NNB_CHUNK_HEAD, ljs.snap + off, len);
+                mmulti_sendpacket(slot, pkt, 1 + NNB_CHUNK_HEAD + len);
+                ljs.snapNext++;
+            }
+            if (ljs.snapNext >= ljs.snapTotal && ljs.snap)
+            {
+                LOG_F(INFO, "Late join: state sent in %u ms", timerGetTicks() - ljs.started);
+                free(ljs.snap);
+                ljs.snap = nullptr;
+            }
+        }
+        Net_LateJoinForwardInputs(slot);
+        if (ljs.snapNext < ljs.snapTotal || ljs.caughtUp < 0)
+            return 0;
+        return movefifosendplc - ljs.caughtUp <= LATEJOIN_NEAR_TICKS;
+    }
+}
+
+// Host, once the match has stopped and the newcomer has simulated up to that
+// tick: tell everyone to fold it in, and do so.
+static int Net_FinishLateJoin(int32_t slot)
+{
     // Everyone integrates the same roster; the GO carries it so the joiner
-    // learns who is actually present. The players already in the match get
-    // no state, so the GO carries them the RNG state too.
+    // learns who is actually present, the RNG state (the joiner computed the
+    // same one and checks it) and the tick.
     g_player[slot].connected = 1;
+
+    int32_t rng[LATEJOIN_RNG_COUNT];
+    Net_TakeLateJoinRNG(rng);
 
     nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
     NNB_Put8(&w, PACKET_TYPE_LATEJOIN_GO);
@@ -3226,14 +3539,17 @@ static int Net_SendLateJoinState(int32_t slot)
     for (int32_t i = 0; i < LATEJOIN_RNG_COUNT; i++)
         NNB_Put32(&w, rng[i]);
     NNB_Put16(&w, ++inputEpoch);
+    NNB_Put32(&w, (uint32_t)movefifoplc);
 
     for (int32_t i = 0; i < numplayers; i++)
         if (i != myconnectindex && g_player[i].connected)
             mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
 
+    LOG_F(INFO, "Late join: slot %d comes in at tick %d, %u ms after the state was written; the match stopped for %u ms",
+          slot, (int)movefifoplc, timerGetTicks() - ljs.started, timerGetTicks() - ljs.stopped);
+    Net_LateJoinStreamFree();
     Net_IntegrateLateJoin(slot);
-    // Snapshot was pre-spawn; spawn the joiner into our live world with the
-    // same code the joiner and peers run, keeping every machine identical.
+    // Every machine spawns the joiner into the same world with the same code.
     P_SpawnLateJoiner(slot);
     Net_DebugStateDump("host-spawn");
     Net_InitializePrediction();
@@ -3241,21 +3557,20 @@ static int Net_SendLateJoinState(int32_t slot)
     // once it is fully in the game), so score restoration is deferred until
     // then - see Net_MasterCheckRestore.
     g_slotAwaitingRestore[slot] = true;
-    Net_WaitForPlayers();  // The joiner reaches this barrier from inside G_LoadPlayer.
+    Net_WaitForPlayers();
     G_ResetTimers();
     return NNB_FINISH_IN;
 }
 
 // Duke's steps of taking a newcomer in (glue/nnblatejoin.h keeps their order,
-// times and giving up). Duke pauses its input flow as soon as a joiner is
-// staged, so "prepared" is the host having simulated every tick it broadcast
-// (all peers then settle on the identical state) and the freeze itself has
-// nothing left to do.
+// times and giving up). The match goes on while the newcomer gets ready and
+// catches up ("prepared"); it stops only at the end, at the last tick the host
+// sent, for the newcomer to reach it and every machine to take it in.
 static nnb_freeze_t lateJoinStop = { NNB_FREEZE_LATER };
 
 struct DukeJoinHost
 {
-    const char *why() { return "the state of the match did not reach it"; }
+    const char *why() { return ljs.why ? ljs.why : "the state of the match did not reach it"; }
 
     // Staging sends the startup packs, which can take a while; the joiner's
     // turn (and its 25 s to answer) starts on the next frame, after them.
@@ -3269,8 +3584,9 @@ struct DukeJoinHost
             if (g_player[i].connected || !mmulti_slotconnected(i))
                 continue;
             lateJoinPending = i;
-            g_lateJoinFreeze = 1;
             lateJoinJoinerReady = false;
+            Net_LateJoinStreamFree();
+            ljs.why = nullptr;
             // Service this slot's reliable channel even though it isn't in
             // the connect list yet, so announce/files/snapshot deliver (with
             // retransmits) and we can hear the joiner's readiness signal.
@@ -3281,13 +3597,16 @@ struct DukeJoinHost
             // one simply can't reclaim a score.
             g_playerGuid[i][0] = 0;
             ++playerConnections[i];
-            LOG_F(INFO, "Late joiner in slot %d; pausing for state transfer", i);
+            LOG_F(INFO, "Late joiner in slot %d; the match goes on while it gets ready", i);
 
-            if (!Net_SendStartupContent(i))
+            g_pumpMatchDuringTransfer = true;
+            bool const sent = Net_SendStartupContent(i);
+            g_pumpMatchDuringTransfer = false;
+            if (!sent)
             {
                 mmulti_dropslot(i);
                 lateJoinPending = -1;
-                g_lateJoinFreeze = 0;
+                mmulti_setextraslot(-1);
             }
             return -1;
         }
@@ -3302,32 +3621,46 @@ struct DukeJoinHost
     void offer(int slot) { Net_AnnounceLateJoin(slot); }
     int answered(int, uint32_t) { return lateJoinJoinerReady; }
 
-    void prepare(int) {}
-    // Wait until we have simulated every tick we broadcast, so that all
-    // peers can settle on the identical state.
-    int prepared(int, uint32_t) { return movefifoplc >= movefifosendplc; }
-    // Still announcing meanwhile: it keeps the joiner's idle timer going.
-    void keepAlive(int slot) { Net_AnnounceLateJoin(slot); }
+    void prepare(int) { Net_LateJoinStreamFree(); }
+    int prepared(int slot, uint32_t) { return Net_LateJoinStreamStep(slot); }
+    // The announce keeps the joiner's idle timer going until the state flows
+    // (its pieces and the inputs do so from then on).
+    void keepAlive(int slot)
+    {
+        if (ljs.stage < 2)
+            Net_AnnounceLateJoin(slot);
+    }
 
     // The match stops at the last tick the host sent: the freeze record every
     // game shares (glue/nnblatejoin.h). That tick is named when it is checked,
-    // not when the freeze starts: ticks already on their way out still count
-    // (taking it earlier saved the state a few ticks before the one the
-    // players stopped at, and they went out of sync). The players need not
-    // answer: with no input from the host after that tick, they stop there by
-    // themselves.
-    void freeze() { NNB_FreezeStart(&lateJoinStop, NNB_FREEZE_LATER, 0); }
+    // not when the freeze starts: ticks already on their way out still count.
+    // The players need not answer: with no input from the host after that
+    // tick, they stop there by themselves. The newcomer has to reach it too.
+    void freeze()
+    {
+        g_lateJoinFreeze = 1;
+        ljs.stopped = timerGetTicks();
+        NNB_FreezeStart(&lateJoinStop, NNB_FREEZE_LATER, 0);
+    }
     int frozen(uint32_t)
     {
+        int32_t const slot = lateJoinPending;
+        if (slot < 0 || !mmulti_slotconnected(slot))
+        {
+            ljs.why = "it went away";
+            return -1;
+        }
         NNB_FreezeName(&lateJoinStop, movefifosendplc);
-        return NNB_FreezeReached(&lateJoinStop, movefifoplc) && NNB_FreezeAllAnswered(&lateJoinStop);
+        Net_LateJoinForwardInputs(slot);
+        return NNB_FreezeReached(&lateJoinStop, movefifoplc) && NNB_FreezeAllAnswered(&lateJoinStop)
+               && ljs.caughtUp == movefifosendplc;
     }
 
-    int finish(int slot) { return Net_SendLateJoinState(slot); }
+    int finish(int slot) { return Net_FinishLateJoin(slot); }
 
-    // (Net_SendLateJoinState gives up by itself.)
     void forget(int slot, const char *why)
     {
+        Net_LateJoinStreamFree();
         if (lateJoinPending < 0)
             return;
         LOG_F(WARNING, "Late joiner in slot %d: %s; aborting join", slot, why ? why : "its turn is over");

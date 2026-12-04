@@ -369,6 +369,7 @@ int waitForReply(void)
         Net_KeepWaitingPlayersAlive(replySlot);
         handleevents();
         Net_ParsePackets();
+        G_PumpMatchDuringTransfer();   // the match goes on while a newcomer is answered
         if (fileReply == -1)
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }

@@ -965,10 +965,23 @@ int32_t G_LoadPlayer(int32_t spot)
 
         ready2send = 1;
 
-        clearfifo();
-        Net_WaitForPlayers();
+        // A joiner catching up keeps the state's tick count and meets the
+        // others at the GO (Net_LateJoinCatchUp), not here.
+        if (!(lateJoinSnapshot && g_netLateJoiner == 3))
+        {
+            clearfifo();
+            Net_WaitForPlayers();
+        }
 
+        // A joiner catching up plays on from the host's game clock: the game
+        // logic reads it (totalclock in scripts, the end of each sound in the
+        // logic's record of sounds). Reset to 0, Ion Fury's player script found
+        // sounds still playing that had ended on the host. Everyone resets it
+        // together at the GO.
+        ClockTicks const savedLockclock = lockclock;
         G_ResetTimers();
+        if (lateJoinSnapshot && g_netLateJoiner == 3)
+            totalclock = ototalclock = lockclock = savedLockclock;
         calc_sector_reachability();
     }
 

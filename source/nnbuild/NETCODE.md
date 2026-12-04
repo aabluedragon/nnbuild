@@ -291,30 +291,69 @@ and delay its window.
 
 ---
 
-## 2. Late join (`Net_MasterCheckLateJoin` / `Net_CompleteLateJoin`)
+## 2. Late join (`Net_MasterCheckLateJoin` / `Net_LateJoinCatchUp`)
 
-A client may join a match already in progress:
+A client may join a match already in progress. Since 1.0.28 (protocol 10)
+the match **goes on** while it does; it stops only at the end, for about a
+round trip. (Before, it froze from the handshake to the end: 6.6 s on the
+Vienna Ion Fury server, most of it the joiner loading the game.)
 
 1. Master notices an empty slot completed the handshake (`!connected &&
-   mmulti_slotconnected`). It **freezes** input flow (`g_lateJoinFreeze`), so
-   every machine is paused on the same tick.
-2. The master announces its base GRP and offers the active packs. The joiner
-   checks the local file size and CRC before requesting any bytes. It mounts
-   the packs before compiling CON and loading art.
-3. The joiner sends `LATEJOIN_READY` from its main loop. The master sends the
-   current user map and its companion files, then streams the paused state
-   in `SNAPSHOT_CHUNK` messages. The reliable window stays below 512 entries,
-   and the idle timeout resets whenever new data arrives.
-4. Master broadcasts `LATEJOIN_GO` (slot, roster mask, auxiliary RNG seeds),
-   integrates the joiner, and spawns it.
-5. Existing peers drain the old input stream through the final broadcast tick
-   and apply the same spawn. The joiner loads the streamed savegame and uses
-   the current roster for its spawn. The host supplies the new input epoch so
-   peers can discard input still in transit from the previous epoch.
-6. All meet at the `Net_WaitForPlayers` ready barrier (`playerreadyflag`).
+   mmulti_slotconnected`) and offers the startup packs; the match runs on.
+2. The joiner checks the local file size and CRC before requesting any bytes,
+   mounts the packs, compiles CON and loads art, then sends `LATEJOIN_READY`
+   from its main loop.
+3. The master sends the current user map and the other players' info. Its
+   waits for the joiner's answers keep the match going
+   (`G_PumpMatchDuringTransfer`: inputs relayed and due ticks run, only while
+   `g_pumpMatchDuringTransfer` is set around those two transfers; pumping from
+   inside packet parsing re-entered the parser and froze the host for 45 s).
+4. The master writes the state at the tick it has simulated to, T0
+   (`Net_BuildLateJoinState`: savegame, RNG, `TICK`), without stopping, and
+   sends it in `SNAPSHOT_CHUNK`s a few a frame (at most 192 in flight). From
+   T0 on it sends the joiner every player's input for each tick it broadcasts
+   (`LATEJOIN_INPUTS`, full values, 8 ticks a message) and the world changes it
+   schedules (`HOST_EVENT`).
+5. The joiner loads the state (`Net_LoadLateJoinState`, `g_netLateJoiner` 3),
+   keeps the state's roster and tick numbering, and simulates the ticks whose
+   input has come, up to 40 ms a frame (`Net_LateJoinCatchUp` from
+   `G_MoveLoop`; sound off, a loading screen), reporting its tick
+   (`LATEJOIN_CAUGHTUP`).
+6. When it is at most 6 ticks behind, the master stops the input flow
+   (`g_lateJoinFreeze`) at the last tick it sent, T; peers stop there by
+   themselves. Once the joiner reports T, the master broadcasts `LATEJOIN_GO`
+   (slot, roster mask, RNG seeds, input epoch, T) and integrates and spawns
+   it; peers drain to T and do the same; the joiner, at T, checks its RNG
+   against the GO's (a mismatch is logged as out of sync) and does the same.
+7. All meet at the `Net_WaitForPlayers` ready barrier (`playerreadyflag`).
+   The host logs how long the match stopped ("the match stopped for N ms").
+
+**What the catch-up needs that the old join did not.** The joiner now runs
+game ticks on the loaded state, so anything those ticks read that a load does
+not restore has to match the host's (each of these desynced or crashed it):
+`everyothertime` (walls animate and cyclers run on alternate ticks; a load
+resets it, so it goes in the state's `TICK` section); `g_player[].connected`
+(the per-player loops, `ALL_PLAYERS`, go by it: the joiner's own slot is
+not in the match until the GO); the prediction's pointers to the game
+variables (`Net_InitializePrediction` after the load: with the old ones,
+each tick's prediction reset put Ion Fury's weapon variables back to empty
+arrays); the game clock `lockclock` (a load resets the timers; the logic
+reads it as `totalclock` and the record of sounds keeps each sound's end in
+it, so with it at 0 Ion Fury's player script, asking whether a sound still
+plays with `ifactorsound`, went another way: kept from the state while the
+joiner catches up, reset by everyone at the GO). Likewise the ticks the host
+runs while it waits on the newcomer (`G_PumpMatchDuringTransfer`) are often
+inside packet reading, where a sound counts as this computer's
+(`g_nnbLocalDepth`); the pump clears it, so those ticks' sounds go in the
+record as on every other machine. Sync checks start only 256 ticks after a
+join, so a joiner that went its own way is caught late, often after the next
+join. Test: `tests/duke/rejoin.sh` with `DUKE_KEEP=1` and
+`DUKE_DELAY=25`, Duke and
+`DUKE_GAME=ionfury`; the joiner's log says "caught up on N ticks" and must not
+say "our RNG ... (out of sync)".
 
 Deterministic spawn: `P_SpawnLateJoiner` runs on master, joiner and peers at the
-identical frozen RNG state, so its `P_RandomSpawnPoint` (`krand()`) lands on the
+identical RNG state of tick T, so its `P_RandomSpawnPoint` (`krand()`) lands on the
 same spot everywhere.
 
 **What the snapshot does not carry.** The snapshot is a savegame, and a
