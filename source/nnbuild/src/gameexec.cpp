@@ -2820,7 +2820,7 @@ static int X_DoExecute(void)
 
     case CON_DISPLAYRAND:
         insptr++;
-        Gv_SetVarX(*insptr++, rand());
+        Gv_SetVarX(*insptr++, system_15bit_rand());
         break;
 
     case CON_DRAGPOINT:
@@ -5119,7 +5119,11 @@ static int X_DoExecute(void)
 
     case CON_DISPLAYRANDVAR:
         insptr++;
-        Gv_SetVarX(*insptr, mulscale15(rand(), *(insptr+1)+1));
+        // NNBuild: rand() is 0..32767 only on Windows; elsewhere (Linux,
+        // macOS, the web build) it goes to 2^31, and "displayrandvar x 24"
+        // gave up to 1.6 million: Ion Fury's title background then drew that
+        // many sprites a frame (the menu after choosing a campaign stalled).
+        Gv_SetVarX(*insptr, mulscale15(system_15bit_rand(), *(insptr+1)+1));
         insptr += 2;
         break;
 
@@ -5189,7 +5193,7 @@ static int X_DoExecute(void)
     case CON_DISPLAYRANDVARVAR:
         insptr++;
         j=*insptr++;
-        Gv_SetVarX(j,mulscale(rand(), Gv_GetVarX(*insptr++)+1, 15));
+        Gv_SetVarX(j,mulscale(system_15bit_rand(), Gv_GetVarX(*insptr++)+1, 15));
         break;
 
     case CON_INV:

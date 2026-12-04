@@ -227,6 +227,7 @@ extern void keySetState(int32_t key, int32_t state);
 extern vec2_t  g_mousePos;
 extern vec2_t  g_mouseAbs;
 extern int32_t g_mouseBits;
+extern int32_t g_mouseHeldBits;
 extern uint8_t g_mouseClickState;
 extern bool    g_mouseGrabbed;
 extern bool    g_mouseEnabled;
@@ -335,6 +336,7 @@ void keyFlushChars(void);
 void mouseInit(void);
 void mouseUninit(void);
 int32_t mouseReadAbs(vec2_t *pResult, vec2_t const *pInput);
+int32_t mouseReadHeldButtons(void);
 void mouseMoveToCenter(void);  // Blood (NotBlood) compat
 void mouseGrabInput(bool grab);
 void mouseLockToWindow(char a);

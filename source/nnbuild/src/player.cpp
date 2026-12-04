@@ -2250,12 +2250,20 @@ void P_GetInput(int snum, bool uncapped)
     }
 
     {
-        // Testing aid: NNB_TESTWALK=1 walks forward and turns, in circles.
-        static int const testWalk = getenv("NNB_TESTWALK") ? 1 : 0;
-        if (testWalk)
+        // Testing aid: NNB_TESTWALK=1 walks forward and turns, in circles; 2 walks
+        // back and forth.
+        static int const testWalk = getenv("NNB_TESTWALK") ? atoi(getenv("NNB_TESTWALK")) : 0;
+        if (testWalk == 2)   // back and forth, 1.5 seconds each way
+        {
+            bool const fwd = ((movefifoplc / 45) & 1) == 0;
+            tempInput.fvel = fwd ? NORMALKEYMOVE : -NORMALKEYMOVE;
+            localInput.extbits |= fwd ? EXTBIT_MOVEFORWARD : EXTBIT_MOVEBACKWARD;
+        }
+        else if (testWalk)
         {
             tempInput.fvel = NORMALKEYMOVE * 2;
             tempInput.q16avel = F16(((movefifoplc / 120) & 1) ? 6 : -6);
+            localInput.extbits |= EXTBIT_MOVEFORWARD;
         }
     }
     localInput.q16avel = tempInput.q16avel;

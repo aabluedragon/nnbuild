@@ -160,10 +160,17 @@ struct MenuHitTable
     int32_t y[MENU_HIT_MAX], x1[MENU_HIT_MAX], x2[MENU_HIT_MAX];
 };
 static MenuHitTable s_hitDrawing = { -1, 0 }, s_hitReady = { -1, 0 };
+static bool s_sliderLeftWasDown, s_sliderLeftNow;   // the left button held, last frame and this one (slider drag)
+static int32_t s_sliderDragX = INT32_MIN, s_sliderDragY = INT32_MIN, s_sliderDragMenu = -1;   // the slider being dragged
 static int s_hitNextItem = -1;
 
 static void Menu_HitNewFrame(void)
 {
+    // The left button as the last frame saw it: a drag starts with a press.
+    s_sliderLeftWasDown = s_sliderLeftNow;
+    s_sliderLeftNow = (mouseReadHeldButtons() & M_LEFTBUTTON) != 0;
+    if (!s_sliderLeftNow)
+        s_sliderDragX = s_sliderDragY = INT32_MIN, s_sliderDragMenu = -1;
     s_hitReady = s_hitDrawing;
     s_hitDrawing.menu = g_currentMenu;
     s_hitDrawing.count = 0;
@@ -904,44 +911,116 @@ static inline int Menu_FurySliderPal(int const damodify, int const pa)
     return damodify && ud.slidebar_palselected != 0 ? ud.slidebar_palselected : 0;
 }
 
-static bool Menu_DrawFurySlider(int const type, int const x, int const y, int const value, int const minValue, int const maxValue,
-                                int const damodify, int const shade, int const pal, int const reverse)
+// Where Ion Fury's slider is drawn (screen units, 16.16, origin applied) and
+// the part of it the thumb travels.
+struct FurySliderGeom
 {
-    if (!FURY)
-        return false;
+    int32_t barz, cursorz, sx, sy, width, height, cursorWidth, cursorHeight, margin, region;
+};
 
+static bool Menu_FurySliderGeom(int const type, int const x, int const y, FurySliderGeom *g)
+{
     // Ion Fury's script sizes its slider for its own menus. In the small-text
     // rows here (8 units apart) that is too tall: draw it at 5/8 of that.
     int32_t const slidebarzScript = ud.menu_slidebarz > 0 ? ud.menu_slidebarz : (65536L >> type);
-    int32_t const slidebarz = type ? (slidebarzScript * 5) >> 3 : slidebarzScript;
-    int32_t const slidecursorz = ud.menu_slidecursorz > 0 ? (type ? (ud.menu_slidecursorz * 5) >> 3 : ud.menu_slidecursorz) : slidebarz;
+    g->barz = type ? (slidebarzScript * 5) >> 3 : slidebarzScript;
+    g->cursorz = ud.menu_slidecursorz > 0 ? (type ? (ud.menu_slidecursorz * 5) >> 3 : ud.menu_slidecursorz) : g->barz;
 
-    int32_t const slidebarwidth = tilesiz[SLIDEBAR].x * slidebarz;
-    int32_t const slidebarheight = tilesiz[SLIDEBAR].y * slidebarz;
-    int32_t const slidecursorwidth = tilesiz[SLIDEBAR + 1].x * slidecursorz;
-    int32_t const slidecursorheight = tilesiz[SLIDEBAR + 1].y * slidecursorz;
-
-    if (slidebarwidth <= 0 || slidebarheight <= 0 || slidecursorwidth <= 0 || slidecursorheight <= 0)
+    g->width = tilesiz[SLIDEBAR].x * g->barz;
+    g->height = tilesiz[SLIDEBAR].y * g->barz;
+    g->cursorWidth = tilesiz[SLIDEBAR + 1].x * g->cursorz;
+    g->cursorHeight = tilesiz[SLIDEBAR + 1].y * g->cursorz;
+    if (g->width <= 0 || g->height <= 0 || g->cursorWidth <= 0 || g->cursorHeight <= 0)
         return false;
 
-    int const range = maxValue - minValue;
-    int32_t const slidebarmargin = ud.menu_slidebarmargin > 0 ? ud.menu_slidebarmargin : 0;
+    // The script's margin (the bar's end caps) is in the bar picture's own
+    // pixels: it scales with the bar. Taken as screen units it was 16 at each
+    // end of a bar 56 wide, and the thumb could not reach either end of the
+    // groove (it moved over the middle 20 units only).
+    g->margin = ud.menu_slidebarmargin > 0 ? mulscale16(ud.menu_slidebarmargin, g->barz) : 0;
     // The callers place the slider for Duke's narrow one (at x + 22, 64 wide).
     // Ion Fury's is 90 wide: keep its right end on a 4:3 screen.
     // The text beside it is drawn with the script's menu origin
     // (Menu_GameText): so is the slider, or it sits above its row.
-    int32_t const sx = min<int32_t>(Menu_ApplyScriptOriginX16(x << 16), ((320 - 6) << 16) - slidebarwidth);
-    int32_t const sy = Menu_ApplyScriptOriginY16(y << 16) - (slidebarheight >> 1);
-    int32_t const rawslideregionwidth = slidebarwidth - (slidebarmargin << 1) - slidecursorwidth;
-    int32_t const slideregionwidth = rawslideregionwidth > 0 ? rawslideregionwidth : 1;
+    g->sx = min<int32_t>(Menu_ApplyScriptOriginX16(x << 16), ((320 - 6) << 16) - g->width);
+    g->sy = Menu_ApplyScriptOriginY16(y << 16) - (g->height >> 1);
+    g->region = max<int32_t>(g->width - (g->margin << 1) - g->cursorWidth, 1);
+    return true;
+}
+
+static bool Menu_DrawFurySlider(int const type, int const x, int const y, int const value, int const minValue, int const maxValue,
+                                int const damodify, int const shade, int const pal, int const reverse)
+{
+    FurySliderGeom g;
+    if (!FURY || !Menu_FurySliderGeom(type, x, y, &g))
+        return false;
+
+    // The slider is part of its row: pointing at it selects the row.
+    Menu_HitRecord(g.sx, g.sx + g.width, g.sy + (g.height >> 1));
+
+    int const range = maxValue - minValue;
     int const clampedValue = clamp(value - minValue, 0, range > 0 ? range : 0);
-    int32_t const slidepointoffset = scale(slideregionwidth, reverse ? (range - clampedValue) : clampedValue, range > 0 ? range : 1);
-    int32_t const slidepointx = sx + slidebarmargin + slidepointoffset;
-    int32_t const slidepointy = sy + (slidebarheight >> 1) - (slidecursorheight >> 1);
+    int32_t const slidepointoffset = scale(g.region, reverse ? (range - clampedValue) : clampedValue, range > 0 ? range : 1);
+    int32_t const slidepointx = g.sx + g.margin + slidepointoffset;
+    int32_t const slidepointy = g.sy + (g.height >> 1) - (g.cursorHeight >> 1);
 
-    rotatesprite(sx, sy, slidebarz, 0, SLIDEBAR, shade, Menu_FurySliderPal(damodify, pal), 2 | 8 | 16, 0, 0, xdim - 1, ydim - 1);
-    rotatesprite(slidepointx, slidepointy, slidecursorz, 0, SLIDEBAR + 1, shade, Menu_FurySliderPal(damodify, pal), 2 | 8 | 16, 0, 0, xdim - 1, ydim - 1);
+    rotatesprite(g.sx, g.sy, g.barz, 0, SLIDEBAR, shade, Menu_FurySliderPal(damodify, pal), 2 | 8 | 16, 0, 0, xdim - 1, ydim - 1);
+    rotatesprite(slidepointx, slidepointy, g.cursorz, 0, SLIDEBAR + 1, shade, Menu_FurySliderPal(damodify, pal), 2 | 8 | 16, 0, 0, xdim - 1, ydim - 1);
 
+    return true;
+}
+
+// Ion Fury: the left button pressed on a slider and held puts the thumb, and
+// the value, where the pointer is, until it is let go. The slider is known by
+// its place on the screen; the one being dragged keeps the drag even when the
+// pointer leaves it.
+
+static bool Menu_FurySliderDrag(int const type, int const x, int const y, int *const p, int const dainc, int const rev,
+                                int const minValue, int const maxValue)
+{
+    FurySliderGeom g;
+    vec2_t pos;
+    if (!FURY || !Menu_PointerShown() || !Menu_FurySliderGeom(type, x, y, &g) || !mouseReadAbs(&pos, &g_mouseAbs))
+        return false;
+
+    // Held, not the menu's click bits: a click on the row clears those while
+    // the button is still down.
+    bool const down = s_sliderLeftNow;
+    bool const mine = s_sliderDragX == g.sx && s_sliderDragY == g.sy && s_sliderDragMenu == g_currentMenu;
+    if (!down)
+    {
+        if (mine)
+            s_sliderDragX = s_sliderDragY = INT32_MIN, s_sliderDragMenu = -1;
+        return false;
+    }
+    if (!mine)
+    {
+        // A press starts a drag only on the slider (a little room above and below).
+        bool const over = pos.x >= g.sx && pos.x <= g.sx + g.width
+                       && pos.y >= g.sy - (2 << 16) && pos.y <= g.sy + g.height + (2 << 16);
+        if (!over || s_sliderLeftWasDown || s_sliderDragMenu >= 0)
+            return false;
+        s_sliderDragX = g.sx, s_sliderDragY = g.sy, s_sliderDragMenu = g_currentMenu;
+    }
+
+    int const range = maxValue - minValue;
+    if (range <= 0)
+        return true;
+    // The thumb's centre goes to the pointer.
+    int32_t const along = clamp(pos.x - (g.sx + g.margin + (g.cursorWidth >> 1)), 0, g.region);
+    int value = (int)(((int64_t)along * range + (g.region >> 1)) / g.region);
+    if (rev)
+        value = range - value;
+    // Whole steps of the slider, the ends always reachable.
+    int const step = max(dainc, 1);
+    if (value > 0 && value < range)
+        value = clamp(((value + (step >> 1)) / step) * step, 0, range);
+    value += minValue;
+    if (value != *p)
+    {
+        *p = value;
+        S_PlaySound(KICK_HIT);
+    }
     return true;
 }
 
@@ -958,7 +1037,14 @@ static void _bar(int type, int x,int y,int *p,int dainc,int damodify,int s, int 
     else rev = 0;
     y-=2;
 
-    if (damodify)
+    // Ion Fury, with its pointer: dragging sets the value; the mouse moving
+    // with the button held does not step it as well.
+    bool const furyPointer = FURY && Menu_PointerShown();
+    bool const dragging = damodify && Menu_FurySliderDrag(type, x, y, p, dainc, rev, min, max);
+    if (furyPointer)
+        mii = 0;
+
+    if (damodify && !dragging)
     {
         if (*p >= min && *p <= max && (KB_KeyPressed(sc_LeftArrow) || KB_KeyPressed(sc_kpad_4) || ((buttonstat&1) && (WHEELUP || mii < -256))))         // && onbar) )
         {

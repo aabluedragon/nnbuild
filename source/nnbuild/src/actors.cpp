@@ -2230,7 +2230,20 @@ static void G_MovePlayers(void) //Players
 
         if (s->owner >= 0) // Players
         {
-            G_MovePlayerSprite(s->yvel);
+            // NNBuild: only the slot's own sprite moves its player. A player
+            // sprite left behind (a player who dropped without the sprite
+            // being removed, then a new player in the slot) carried the same
+            // slot number, and each one moved the player again: the player's
+            // script ran 2-4 times a tick (Ion Fury's weapon swayed that much
+            // faster). Remove such a sprite; every machine has the same ones.
+            int const playerNum = s->yvel;
+            if ((unsigned)playerNum < MAXPLAYERS && g_player[playerNum].ps && g_player[playerNum].ps->i == i)
+                G_MovePlayerSprite(playerNum);
+            else if (s->picnum == APLAYER)
+            {
+                LOG_F(INFO, "Removed a left-over player sprite %d (slot %d)", i, playerNum);
+                A_DeleteSprite(i);
+            }
         }
         else // HoloDukes
         {

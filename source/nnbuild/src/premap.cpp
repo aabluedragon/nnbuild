@@ -1975,6 +1975,15 @@ void P_SpawnLateJoiner(int snum)
     }
     p->last_extra = 0; // force insert_player_sprite to (re)fill to max health
 
+    // An earlier player's sprite of this slot that is still there goes: the
+    // slot gets a new one, and two would both move this player.
+    if ((unsigned)p->i < MAXSPRITES && sprite[p->i].statnum == STAT_PLAYER && sprite[p->i].picnum == APLAYER
+        && sprite[p->i].yvel == snum && sprite[p->i].owner >= 0)
+    {
+        LOG_F(INFO, "Removed slot %d's earlier player sprite %d", snum, p->i);
+        A_DeleteSprite(p->i);
+    }
+
     insert_player_sprite(snum); // sets p->i, position, full health
 
     // Don't always drop the joiner onto their fixed per-slot start - scatter

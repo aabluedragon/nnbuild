@@ -328,6 +328,7 @@ const char *keyGetName(int32_t num) { return ((unsigned)num >= NUMKEYS) ? NULL :
 vec2_t  g_mousePos;
 vec2_t  g_mouseAbs;
 int32_t g_mouseBits;
+int32_t g_mouseHeldBits;   // buttons held now: like g_mouseBits, but only press and release change it
 uint8_t g_mouseClickState;
 
 bool g_mouseEnabled;
@@ -404,6 +405,12 @@ int32_t mouseReadAbs(vec2_t * const pResult, vec2_t const * const pInput)
 int32_t mouseReadButtons(void)
 {
     return (!g_mouseEnabled || !appactive || !g_mouseInsideWindow || (osd && osd->flags & OSD_CAPTURE)) ? 0 : g_mouseBits;
+}
+
+// The buttons held now (g_mouseHeldBits): what clearing a click leaves alone.
+int32_t mouseReadHeldButtons(void)
+{
+    return (!g_mouseEnabled || !appactive || !g_mouseInsideWindow || (osd && osd->flags & OSD_CAPTURE)) ? 0 : g_mouseHeldBits;
 }
 
 controllerinput_t joystick;

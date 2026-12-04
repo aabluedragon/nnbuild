@@ -59,12 +59,14 @@ static inline void RI_ProcessMouse(const RAWMOUSE *rmouse)
             if (g_mouseCallback)
                 g_mouseCallback(i+1, 1);
             g_mouseBits |= 1<<i;
+            g_mouseHeldBits |= 1<<i;
         }
         else if (rmouse->usButtonFlags & (mask<<1)) // button up
         {
             if (g_mouseCallback)
                 g_mouseCallback(i+1, 0);
             g_mouseBits &= ~(1<<i);
+            g_mouseHeldBits &= ~(1<<i);
         }
     }
 

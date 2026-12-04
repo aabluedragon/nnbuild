@@ -2779,6 +2779,10 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
                 break;
 
             if (ev->button.state == SDL_PRESSED)
+                g_mouseHeldBits |= (1 << j);
+            else
+                g_mouseHeldBits &= ~(1 << j);
+            if (ev->button.state == SDL_PRESSED)
                 g_mouseBits |= (1 << j);
             else
 #if SDL_MAJOR_VERSION < 2

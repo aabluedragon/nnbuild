@@ -8,16 +8,24 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-"No monsters" in Ion Fury now means no monsters.
+Ion Fury fixes: the weapon sway online, a menu that stalled, and the sliders.
 
 **Fixed**
 
-- **Ion Fury: with no monsters, enemies still stood in the level.** The game
-  hides each enemy as the level loads, but Ion Fury's own scripts showed its
-  cultists again: they stood around and did not fight. Now every enemy is
-  removed from the level when monsters are off, including any that would
-  appear later. Their places are still used to spread out where players start
-  in a deathmatch.
+- **Online, a player could move several times a tick.** When a player timed out
+  or closed the connection, their body stayed in the match, still marked as
+  that player. Each body left in a slot moved the next player in that slot
+  again, every tick. In Ion Fury this showed as the weapon swaying two to four
+  times too fast; it touched Duke too. The old body now goes when someone new
+  takes the slot, and only a player's own body moves them.
+- **Ion Fury: the menu stalled after New Game, Capital Offense (Linux, macOS
+  and the browser).** The scripts' "display random" numbers went far past
+  their range everywhere but Windows, and the title background then drew about
+  a million sprites a frame. Those numbers keep their range now, and the menu
+  runs at full speed.
+- **Ion Fury: sliders in Options.** The thumb could not reach either end of a
+  slider; it now goes all the way. Press the mouse button on a slider and drag:
+  the thumb, and the value, follow the pointer.
 
 ## Downloads
 
