@@ -2320,6 +2320,7 @@ int G_EnterLevel(int g)
     prelevel(g);
     allignwarpelevators();
     resetpspritevars(g);
+    G_RemoveVisibleEnemies();   // after resetpspritevars: their places are player starts
 
     //cachedebug = 0;
     automapping = 0;

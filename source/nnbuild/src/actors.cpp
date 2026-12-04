@@ -9018,9 +9018,38 @@ static void NNB_DukeWatchTick(void)
           TrackerCast(sprite[i].x), TrackerCast(sprite[i].y));
 }
 
+// NNBuild: with no monsters, an enemy is hidden as it is spawned (A_Spawn),
+// but a game's scripts can show it again: Ion Fury's set the size of its
+// cultists and put them back among the actors, and they stood in the level
+// (they did not fight). Remove every enemy that can be seen, at the start of
+// the level (after its enemies' places became player starts) and at every
+// tick (enemies spawned later). Enemies the spawn hid stay as they were (Duke
+// is unchanged); one the game keeps invisible (Ion Fury's boss-health
+// tracker) is left alone. The setting is the match's, the same on every
+// machine, and this runs in the synchronised tick.
+void G_RemoveVisibleEnemies(void)
+{
+    if (!DMFLAGS_TEST(DMFLAG_NOMONSTERS) || oldnet_predicting)
+        return;
+    for (int i = 0; i < MAXSPRITES; i++)
+    {
+        spritetype const *const s = &sprite[i];
+        if (s->statnum >= MAXSTATUS || s->xrepeat == 0 || (s->cstat & CSTAT_SPRITE_INVISIBLE) || !A_CheckEnemySprite(s))
+            continue;
+        A_DeleteSprite(i);
+        if (sprite[i].statnum < MAXSTATUS)   // the game's EVENT_KILLIT kept it: hide it
+        {
+            sprite[i].xrepeat = sprite[i].yrepeat = 0;
+            sprite[i].cstat = CSTAT_SPRITE_INVISIBLE;
+            changespritestat(i, STAT_MISC);
+        }
+    }
+}
+
 void G_MoveWorld(void)
 {
     NNB_DukeWatchTick();
+    G_RemoveVisibleEnemies();
 
     X_OnEvent(EVENT_PREWORLD, -1, -1, 0);
 

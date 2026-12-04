@@ -8,18 +8,16 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Jumping in Ion Fury online is smooth.
+"No monsters" in Ion Fury now means no monsters.
 
 **Fixed**
 
-- **Ion Fury: jumping online jerked.** Your own moves are shown at once, before
-  the server has them, by working them out ahead on your computer. Ion Fury's
-  own rules for jumping were left out of that: its jumps are lower than the
-  engine's, it dips a little on landing, holding jump hops again as you land,
-  you can still jump just after walking off an edge, and the ceiling pushes you
-  down. So every jump was shown too high and pulled back, tick after tick. Those
-  rules are now worked out ahead too, and the picture follows the jump without
-  being pulled back.
+- **Ion Fury: with no monsters, enemies still stood in the level.** The game
+  hides each enemy as the level loads, but Ion Fury's own scripts showed its
+  cultists again: they stood around and did not fight. Now every enemy is
+  removed from the level when monsters are off, including any that would
+  appear later. Their places are still used to spread out where players start
+  in a deathmatch.
 
 ## Downloads
 
