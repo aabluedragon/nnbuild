@@ -1644,18 +1644,21 @@ void G_MakeNewGamePreparations(int vn, int ln, int sk)
     ud.last_level = -1;
     g_lastSaveSlot = -1;
 
+    // NNBuild: G_FreeMapState also frees the copies of the per-player and
+    // per-actor variables. A plain Xfree of the state lost them: Ion Fury
+    // saves the map state at every level start (553 actor variables, 128 KB
+    // each), so a server going round its maps grew about 69 MB a level
+    // until the system killed it. Freed before Gv_ResetVars, while the
+    // variables' flags are the ones the copies were made with.
+    for (i=0;i<(MAXVOLUMES*MAXLEVELS);i++)
+        if (g_mapInfo[i].savedstate)
+            G_FreeMapState(i);
+
     //AddLog("Newgame");
     Gv_ResetVars();
     Gv_InitWeaponPointers();
     Gv_RefreshPointers();
     Gv_ResetSystemDefaults();
-
-    for (i=0;i<(MAXVOLUMES*MAXLEVELS);i++)
-        if (g_mapInfo[i].savedstate)
-        {
-            Xfree(g_mapInfo[i].savedstate);
-            g_mapInfo[i].savedstate = NULL;
-        }
 
     ud.gm = 0; // [JM] Needed?
     // Set up some player-specific info

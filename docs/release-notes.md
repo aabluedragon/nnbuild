@@ -10,32 +10,25 @@ before 1.0.0, and every later release contains everything they had.
 
 **Fixed**
 
-- **Ion Fury: with no monsters, every hit on a player counted for half.**
-  NNBuild turned monsters off the way Duke Nukem 3D does, by setting the skill
-  to 0, and Ion Fury's scripts treat any skill up to their easiest as "halve
-  the damage a player takes". With armour taking its share as well, a
-  Loverboy round took only 1-2 health in deathmatch. Turning monsters off no
-  longer changes how much damage players take: without monsters Ion Fury
-  plays at its normal skill (Wanton Carnage), where hits count in full.
-- **Ion Fury deathmatch: the Loverboy's hold-and-release burst never locked
-  onto players.** Ion Fury's scripts lock only onto enemies, so holding the
-  right button over another player did nothing. Players are now locked onto
-  like enemies (up to three, near the crosshair, in sight and in range;
-  released when they die or leave the aim), and letting go fires at each.
-- **A player joining stopped the match for everyone for several seconds**
-  (about 6.6 s on the Vienna Ion Fury server). The match now goes on while
-  the newcomer downloads and loads the game: the newcomer gets the state of a
-  recent tick and then plays forward through the ticks since, on its own,
-  until it has caught up. Everyone else stops only at the very end, for about
-  one round trip (about 0.1 s). Players need this release to join servers
-  running it.
+- **An Ion Fury server ran out of memory after a few hours.** Ion Fury's
+  scripts save the level's state each time a level starts, and starting a
+  new level threw that saved state away without the copies of the scripts'
+  per-object variables in it: about 69 MB lost at every level change. A
+  server going round its maps grew until the system killed it (the build247
+  Vienna server, which has 1 GB of memory, did so on 5 December). Memory now
+  stays the same however many levels are played: about 320 MB for an Ion
+  Fury server. Players in a browser lost the same memory at each level.
 
 **Ion Fury maps**
 
-- The four Ion Fury deathmatch maps on the build247 server (Hollywood
-  Holocaust, Seppuku Station, IOD2 and Dwango 5) now look like Ion Fury:
-  Ion Fury textures, lamps, signs, posters, plants and barrels; Ion Fury
-  switches, doors and lifts that work, with Ion Fury sounds.
+- The four Ion Fury deathmatch maps on the build247 server have new rooms
+  and places, more Ion Fury dressing, rounder and less blocky shapes, and an
+  Ion Fury 3D skybox: a night city skyline that moves with the player.
+  Hollywood Holocaust has a bar, a back alley, a fire escape and a roof
+  terrace; Seppuku Station a ticket hall, a tunnel and control room over the
+  track, a noodle bar and a real-sized metro car; IOD2 a server-room wing, a
+  balcony over the street and a marble lobby; Dwango 5 an office, a
+  generator hall, a loading bay and a lift up to the yard.
 
 ## Downloads
 

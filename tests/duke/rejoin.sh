@@ -33,6 +33,9 @@
 #   DUKE_LEVEL   the host's level (default: -v1 -l1). "-map /path/to/file.map"
 #                plays a user map, which every joiner has to be sent first (not
 #                with the shareware data, which takes no user maps)
+#   DUKE_MAPCYCLE  map files, separated by spaces: before each round the host
+#                changes to the next one (the console's "map"), and the second
+#                player, if DUKE_KEEP=1, has to follow it
 #   DUKE_KEYS_LIB  sdlkeys.so built from tests/menus/sdlkeys.c (default: built
 #                into the work folder)
 #   WORK         where the run's folder goes (default: $TMPDIR/nnb-duke-rejoin)
@@ -166,6 +169,14 @@ done
 
 joined=0; bad=0
 for r in $(seq 1 "$ROUNDS"); do
+    if [ -n "${DUKE_MAPCYCLE:-}" ]; then
+        read -r -a cycle <<< "$DUKE_MAPCYCLE"
+        next=${cycle[$(((r - 1) % ${#cycle[@]}))]}
+        changes=$(count "$H" 'Changing server level')
+        echo "map $next" >&3
+        for _ in $(seq 1 100); do [ "$(count "$H" 'Changing server level')" -gt "$changes" ] && break; sleep 0.2; done
+        sleep 4
+    fi
     lefts=$(count "$H" 'left the game|timed out|dropp')
     address 1
     name="p$r"

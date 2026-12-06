@@ -21,7 +21,10 @@ DUKE_DELAY=40 DUKE_LOSS=5 DUKE_JITTER=30 tests/duke/rejoin.sh 30   # through a l
 the folder for the runs, `DUKE_PORT` the host's UDP port, `DUKE_OPTS` the game
 options (default `-noffire -wstay -y5 --skill 1`, weapons stay where they lie),
 `DUKE_FILL=n` puts n more weapons about before the first round (spawned in
-front of the second player, many at a time).
+front of the second player, many at a time). `DUKE_MAPCYCLE` lists map
+files, separated by spaces: before each round the host changes to the next
+one, and with `DUKE_KEEP=1` the second player has to follow every change
+(this found the Ion Fury memory lost at each level change, fixed in 1.0.29).
 
 Two switches of the game help here, given to every process through the
 environment: `NNB_SNAPCHUNK=300` cuts the late-join state into pieces of 300
