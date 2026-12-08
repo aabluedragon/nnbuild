@@ -10,7 +10,9 @@
 #                    A joins on the statistics screen, B some levels later
 #           plain    a match that starts with both players present; nobody joins later
 #           single   a single-player game
-#           all      join, join with 100 ms delay, desync, levels, plain, single
+#           quit     a host whose own player only watches (as the build247 servers);
+#                    A joins and leaves with the menu's END GAME, B joins and QUITs
+#           all      join, join with 100 ms delay, desync, levels, plain, single, quit
 #   delay:  for "join": milliseconds each way between every player and the host (default 0)
 #
 # Environment:
@@ -32,7 +34,7 @@ LIMIT=240       # no game of a test lives longer than this many seconds, whateve
 test="${1:-join}"; delay="${2:-0}"
 if [ "$test" = all ]; then
     bad=0
-    for t in "join 0" "join 100" "desync" "levels" "plain" "single"; do
+    for t in "join 0" "join 100" "desync" "levels" "plain" "single" "quit"; do
         "$0" $t || bad=1
     done
     exit $bad
@@ -190,6 +192,28 @@ single)
     stopall
     expect "ticks the game ran" "$(ticks solo)" -ge 200
     moved solo 0
+    ;;
+quit)
+    # A player who left a match where only the host's watching player remained
+    # went on as if somebody else had left: no quit, and a view of its own
+    # removed player (a weather.cpp or gameutil.cpp assertion), up to 1.0.29.
+    echo "== quit: host watches; A joins and ends the game from the menu, B joins and quits; port $PORT"
+    start host "" -server 8 --startnow -port "$PORT" -pname spectator -mp_spectating -mp_mode 1 -mp_dudes 0
+    waitlog host "level .* started" 20 || fail=1
+    # Escape opens the menu (NEW GAME, OPTIONS, SAVE GAME, LOAD GAME, HELP,
+    # CREDITS, END GAME, QUIT); Y answers the question.
+    menu() { local k="hold:W:2 hold:RCtrl:1 s1 key:Escape s1.5"; for _ in $(seq 1 "$1"); do k="$k key:Down s0.3"; done; echo "$k key:Enter s1.5 key:Y"; }
+    KEYS="$(menu 6)" start a "" -client 127.0.0.1 -port "$PORT" -pname ALICE
+    waitlog host "player 1 (ALICE) left the game" 40 || fail=1
+    sleep 4
+    expect "A still running at the menu after END GAME (1 = yes)" "$(pgrep -P "$(cat "$T/a/pid")" -c)" -eq 1
+    KEYS="$(menu 7)" start b "" -client 127.0.0.1 -port "$PORT" -pname BOB
+    waitlog host "player 1 (BOB) left the game" 40 || fail=1
+    sleep 4
+    expect "B gone after QUIT (0 = gone)" "$(pgrep -P "$(cat "$T/b/pid")" -c)" -eq 0
+    stopall
+    for d in a b; do expect "assertions in $d" "$(grep -a -c "Assertion failed" "$T/$d/out.txt")" -eq 0; done
+    for d in host a b; do expect "loss-of-sync lines of $d" "$(desyncs $d)" -eq 0; done
     ;;
 *)
     echo "unknown test: $test"; exit 2

@@ -1480,8 +1480,15 @@ void ProcessFrame(void)
         if (gPlayer[i].input.keyFlags.quit)
         {
             gPlayer[i].input.keyFlags.quit = 0;
+            // NNBuild: decided before the logoff. netPlayerQuit turns a player
+            // who is left alone into a single-player game (myconnectindex 0),
+            // so a client leaving a server where only the host's spectator
+            // remained went on as if somebody else had left: no quit, and a
+            // view of its own removed player (sector -1, a weather.cpp or
+            // gameutil.cpp assertion on the way out).
+            const bool bMe = i == myconnectindex;
             netBroadcastPlayerLogoff(i);
-            if (i == myconnectindex)
+            if (bMe)
             {
                 // netBroadcastMyLogoff(gQuitRequest == 2);
                 gQuitGame = true;

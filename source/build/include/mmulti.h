@@ -27,6 +27,10 @@ void mmulti_allowlatejoin(int minplayers);
 // called with 0 before the match is set up. Builds without that support ignore it.
 void mmulti_allowwebplayers(int allow);
 int mmulti_webplayersallowed(void);   // whether this program, as a host, takes them
+// --clientport <port> (glue/netargs.h): the UDP port a joining player binds
+// when the -net words name no /p. 0 or a port out of range: none asked.
+void mmulti_setclientport(int port);
+int mmulti_clientport(void);
 int mmulti_slotconnected(int slot);
 void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), int (*reconnectnotify)(int slot));
 int mmulti_getslotip(int slot);

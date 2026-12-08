@@ -2712,7 +2712,20 @@ void Net_Connect(const char *srvaddr)
 
     Net_Disconnect();
 
-    g_netClient = enet_host_create(NULL, 1, CHAN_MAX, 0, 0);
+    // NNBuild: --clientport <port> (glue/netargs.h) picks the local port.
+    if (int const cport = mmulti_clientport())
+    {
+        ENetAddress local = {};
+        local.host = ENET_HOST_ANY;
+        local.port = (enet_uint16)cport;
+        g_netClient = enet_host_create(&local, 1, CHAN_MAX, 0, 0);
+        if (g_netClient == NULL)
+            initprintf("Could not open UDP port %d (--clientport).\n", cport);
+        else
+            initprintf("Joining from UDP port %d (--clientport).\n", cport);
+    }
+    else
+        g_netClient = enet_host_create(NULL, 1, CHAN_MAX, 0, 0);
 
     if (g_netClient == NULL)
     {

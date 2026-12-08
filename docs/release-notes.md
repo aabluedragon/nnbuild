@@ -10,25 +10,22 @@ before 1.0.0, and every later release contains everything they had.
 
 **Fixed**
 
-- **An Ion Fury server ran out of memory after a few hours.** Ion Fury's
-  scripts save the level's state each time a level starts, and starting a
-  new level threw that saved state away without the copies of the scripts'
-  per-object variables in it: about 69 MB lost at every level change. A
-  server going round its maps grew until the system killed it (the build247
-  Vienna server, which has 1 GB of memory, did so on 5 December). Memory now
-  stays the same however many levels are played: about 320 MB for an Ion
-  Fury server. Players in a browser lost the same memory at each level.
+- **Blood: leaving an online game could crash the game** with an assertion
+  (in `weather.cpp` or `gameutil.cpp`) instead of going back to the menu or
+  quitting. It happened whenever the only other player was the server's own
+  spectator, as on the build247 Blood server when you are the only one
+  playing: leaving turned the game into a single-player one halfway through,
+  so it no longer saw that it was you who left and went on showing your
+  removed player. **End game** now goes back to the menu and **Quit** closes
+  the game. Players need this release; servers don't.
 
-**Ion Fury maps**
+**New**
 
-- The four Ion Fury deathmatch maps on the build247 server have new rooms
-  and places, more Ion Fury dressing, rounder and less blocky shapes, and an
-  Ion Fury 3D skybox: a night city skyline that moves with the player.
-  Hollywood Holocaust has a bar, a back alley, a fire escape and a roof
-  terrace; Seppuku Station a ticket hall, a tunnel and control room over the
-  track, a noodle bar and a real-sized metro car; IOD2 a server-room wing, a
-  balcony over the street and a marble lobby; Dwango 5 an office, a
-  generator hall, a loading bay and a lift up to the yard.
+- **`-clientport <port>` in every game.** A joining player can choose the
+  UDP port the game connects from (for a firewall or port forward), the same
+  as `/p<port>` in the `-net` words. Blood already had it; Duke Nukem 3D, Ion
+  Fury, Shadow Warrior, Exhumed and Redneck Rampage now have it too. In the
+  `-net` games it can go before or after `-net`, and a `/p` there still wins.
 
 ## Downloads
 

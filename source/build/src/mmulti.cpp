@@ -504,6 +504,22 @@ static int net_sendraw(const struct sockaddr_in6 *dst, const void *buf, int len)
 #endif
 }
 
+// --clientport <port>: the UDP port of a player who joins, when the -net
+// words have no /p (the same as /p<port> there). A host keeps its own port.
+static int clientportasked;
+
+void mmulti_setclientport(int port)
+{
+    clientportasked = (port > 1024 && port < 65535) ? port : 0;
+    if (port && !clientportasked)
+        LOG_F(WARNING, "--clientport %d: a port must be from 1025 to 65534", port);
+}
+
+int mmulti_clientport(void)
+{
+    return clientportasked;
+}
+
 // ---------------------------------------------------------------------------
 // Players in web browsers (host side, webnet.h): enet.cpp's socket hooks
 // carry them on enet's socket, as for Blood and Redneck Rampage.
@@ -1391,6 +1407,7 @@ int initmultiplayersparms(int argc, const char * const *argv)
     networkmode = -1; daindex = 0;
 
     // go looking for the port, if specified
+    int portgiven = 0;
     for (i=0;i<argc;i++)
     {
         if (argv[i][0] != '-' && argv[i][0] != '/') continue;
@@ -1398,7 +1415,7 @@ int initmultiplayersparms(int argc, const char * const *argv)
         {
             char *p;
             j = strtol(argv[i]+2, &p, 10);
-            if (!(*p) && j > 1024 && j<65535) portnum = j;
+            if (!(*p) && j > 1024 && j<65535) { portnum = j; portgiven = 1; }
 
             printf("mmulti: Using port %d\n", portnum);
         }
@@ -1409,6 +1426,20 @@ int initmultiplayersparms(int argc, const char * const *argv)
     {
         if ((argv[i][0] == '-') || (argv[i][0] == '/'))
         {
+            // NNBuild: -clientport <port> among the -net words (Duke and Shadow
+            // Warrior give mmulti every word after -net), also --clientport=<port>.
+            {
+                char const *w = argv[i];
+                while (*w == '-') w++;
+                if (!Bstrncasecmp(w, "clientport", 10) && (w[10] == 0 || w[10] == '='))
+                {
+                    if (w[10] == '=')
+                        mmulti_setclientport(atoi(w + 11));
+                    else if (i + 1 < argc)
+                        mmulti_setclientport(atoi(argv[++i]));
+                    continue;
+                }
+            }
             if ((argv[i][1] == 'N') || (argv[i][1] == 'n') || (argv[i][1] == 'I') || (argv[i][1] == 'i'))
             {
                 numplayers = 2;
@@ -1483,6 +1514,12 @@ int initmultiplayersparms(int argc, const char * const *argv)
     }
     if ((networkmode == -1) && (daindex)) { numplayers = 2; networkmode = MMULTI_MODE_MS; } //an IP w/o /n# defaults to /n0
     if ((numplayers >= 2) && (daindex) && (networkmode == MMULTI_MODE_MS)) myconnectindex = 1;
+    // --clientport: a player who lists a host (or its peers) and gave no /p.
+    if (clientportasked && daindex && !portgiven)
+    {
+        portnum = myport = clientportasked;
+        printf("mmulti: Using port %d (--clientport)\n", portnum);
+    }
     if (daindex > numplayers) numplayers = daindex;
 
     // The per-slot tables hold MAXPLAYERS entries, so a larger count (/n0:20)

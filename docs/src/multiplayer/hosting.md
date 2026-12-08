@@ -399,6 +399,7 @@ automatically. See
 | --- | --- | --- | --- | --- | --- |
 | Start a host | `--net /n0:<slots>` | `--net /n0:<slots>` | `--server <players>` | `--server` | `--net /n0:<slots>` |
 | Choose the port | `/p<port>` after `--net` | `/p<port>` after `--net` | `--port <port>` | `--port <port>` | `/p<port>` after `--net` |
+| A player's own port | `--clientport <port>` or `/p<port>` | `--clientport <port>` or `/p<port>` | `--clientport <port>` | `--clientport <port>` | `--clientport <port>` or `/p<port>` |
 | Standard port | 23513 | 23513 | 23513 | 23513 | 23513 |
 | Start without waiting for every player | `--latejoin`, `--startnow` | `--latejoin`, `--startnow` | `--latejoin`, `--startnow` | `--startnow` with `--nplayers <n>`, or with `--latejoin` | `--startnow` with `--nplayers <n>` |
 | Join a running match | With `--latejoin` or `--startnow` | With `--latejoin` or `--startnow`, see [Shadow Warrior](../games/shadow-warrior.md#joining-a-running-match) | With `--latejoin` or `--startnow` | With `--latejoin` | With `--latejoin` |

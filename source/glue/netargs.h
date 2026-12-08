@@ -16,6 +16,7 @@
 //   --startnow/-sn            force auto-start even on a windowed -server (dedicated already does)
 //   --headless/-hl or --dedicated/-dd   run a windowless dedicated server (auto-starts by default)
 //   --noweb/--no-web         (host) take no players from web browsers (NETCODE.md §7d)
+//   --clientport <port>      (player) the UDP port this computer joins from (as /p<port>)
 //
 // A game passes NULL for any hook/var it does not support; that flag is still
 // accepted (and consumed) but does nothing, so command lines stay portable.
@@ -23,6 +24,7 @@
 #include "compat.h"
 
 void mmulti_allowwebplayers(int allow);   // mmulti.h (not included: the games declare its globals their own way)
+void mmulti_setclientport(int port);      // mmulti.h: --clientport
 
 // One help blurb, printed by every game's -help so the flags are discoverable and
 // documented in exactly one place.
@@ -38,6 +40,7 @@ void mmulti_allowwebplayers(int allow);   // mmulti.h (not included: the games d
 "  --startnow / -sn              auto-start with present players\n" \
 "  --wait / -w                   dedicated: hold in the lobby instead of auto-starting\n" \
 "  --noweb                       (host) take no players from web browsers\n" \
+"  --clientport <port>           (player) the UDP port this computer joins from\n" \
 "  (options also accept --flag=value; old -long-name spellings remain compatible)\n"
 
 struct nnb_netarg_ctx
@@ -121,6 +124,14 @@ static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const ch
             int const hi = cx->maxPlayers > 2 ? cx->maxPlayers : 2;
             *cx->startNowPlayers = v < 2 ? 2 : (v > hi ? hi : v);
         }
+        return valConsumed;
+    }
+    if (!Bstrcasecmp(flag, "clientport"))
+    {
+        // The games on mmulti read it when they join (initmultiplayersparms);
+        // Redneck Rampage when it makes its connection (Net_Connect).
+        if (!val) return 1;
+        mmulti_setclientport(atoi(val));
         return valConsumed;
     }
     if (!Bstrcasecmp(flag, "noweb") || !Bstrcasecmp(flag, "no-web"))

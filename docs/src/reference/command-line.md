@@ -208,6 +208,7 @@ The Duke, SW and Exhumed runtimes start network games with `-net`.
 | `--latejoin` | `-lj` | | SW | Host: start when one other player has connected; the other places stay open. |
 | `--async` | `-as` | | Duke | Host: never make everyone wait for one slow player. Only that player feels the delay. Without it, all players wait for each other. |
 | `--noweb` | `--no-web` | | Duke, SW, Blood, RR, Exhumed | Host: do not take players who join from a web browser. See [Players in a web browser](../multiplayer/web-players.md). |
+| `--clientport` | `-clientport` | port | Duke, SW, Blood, RR, Exhumed | Player: the UDP port this computer joins from, 1025 to 65534. In Duke, SW and Exhumed it is the same as `/p<port>` in the `-net` words and can stand before or after `-net`; a `/p` given there wins. Without it a player uses 23513 (Duke, SW, Exhumed; another free port when that one is taken) or any free port (Blood, RR). |
 | `--zeroping` | | | Duke | Shows where your own bullets hit (pistol, shotgun, chaingun) at once instead of waiting for the server. Each player sets this for themselves. |
 | `--nplayers` | `-np` | number | Exhumed, RR | Number of players to wait for before the match starts. The default is 2. |
 | `--netfile` | `-nf` | file | Exhumed, RR | Host: send this file to players who join. Blood accepts `--netfile` only. |
@@ -253,6 +254,8 @@ nnbuild --game duke -net /n0 192.0.2.10:23513
 
 # Join when your own port has to differ from the host's (same computer)
 nnbuild --game duke -net /p23514 /n0 127.0.0.1:23513
+# the same
+nnbuild --game duke -clientport 23514 -net /n0 127.0.0.1:23513
 ```
 
 In host-and-clients mode the host lists no addresses, and each client lists
@@ -323,6 +326,7 @@ does not know. Only use options listed for Blood on this page.
 | `-server` | | Starts a server. |
 | `-connect` | host or host:port | Connects to a server. |
 | `-port` | number | The port to host on or connect to. The default is 23513. |
+| `-clientport` | number | The local port a client uses (see `--clientport` above). |
 | `-password` | text | The server password. |
 | `--startnow` | | Server with a window: start the match automatically when enough players are in. |
 | `--wait` | | Server without a window: do not start the match automatically. |
