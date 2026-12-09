@@ -277,7 +277,7 @@ bool simpleLoops(Board const &board, int sector, std::vector<vec2_t> const &corn
     {
         auto const &w = board.walls[i];
         vec2_t const a = w.xy, b = board.walls[w.point2].xy, c = board.walls[board.walls[w.point2].point2].xy;
-        bool const near = isCorner(a) || isCorner(b);
+        bool const nearCorner = isCorner(a) || isCorner(b);
         if (isCorner(b) && orient(a, b, c) == 0 &&
             (int64_t(b.x - a.x) * (c.x - b.x) + int64_t(b.y - a.y) * (c.y - b.y)) < 0)
             return false;
@@ -287,7 +287,7 @@ bool simpleLoops(Board const &board, int sector, std::vector<vec2_t> const &corn
             if (j == i || j == w.point2 || o.point2 == i)
                 continue;
             vec2_t const p = o.xy, q = board.walls[o.point2].xy;
-            if ((near || isCorner(p) || isCorner(q)) && j > i && segmentsTouch(a, b, p, q))
+            if ((nearCorner || isCorner(p) || isCorner(q)) && j > i && segmentsTouch(a, b, p, q))
                 return false;
         }
     }
@@ -464,25 +464,25 @@ bool AddWallOpening(Board &board, WallOpening const &request, OpeningResult &res
         // doorway through a thick wall. When it is no deeper than the depth,
         // the cut replaces it; otherwise the portal is carved into the room.
         auto const &room = next.sectors[other];
-        int far = -1;
+        int farWall = -1;
         bool doorway = room.wallnum == 4;
         for (int i = room.wallptr; doorway && i < room.wallptr + room.wallnum; ++i)
         {
             if (i == twin || next.walls[i].nextwall < 0)
                 continue;
-            if (far >= 0 || i == next.walls[twin].point2 || next.walls[i].point2 == twin)
+            if (farWall >= 0 || i == next.walls[twin].point2 || next.walls[i].point2 == twin)
                 doorway = false;
-            far = i;
+            farWall = i;
         }
         double thickness = 0;
-        if (doorway && far >= 0)
+        if (doorway && farWall >= 0)
         {
-            double const d1 = frame.depth(vec(next.walls[far].xy));
-            double const d2 = frame.depth(vec(next.walls[next.walls[far].point2].xy));
-            doorway = std::min(d1, d2) > 0 && next.walls[far].nextsector != sector;
+            double const d1 = frame.depth(vec(next.walls[farWall].xy));
+            double const d2 = frame.depth(vec(next.walls[next.walls[farWall].point2].xy));
+            doorway = std::min(d1, d2) > 0 && next.walls[farWall].nextsector != sector;
             thickness = std::max(d1, d2);
         }
-        if (doorway && far >= 0 && thickness <= request.depth + 0.5)
+        if (doorway && farWall >= 0 && thickness <= request.depth + 0.5)
         {
             if (room.lotag || room.hitag)
                 return fail("The doorway sector " + std::to_string(other) +
@@ -764,21 +764,21 @@ bool AddWallOpening(Board &board, WallOpening const &request, OpeningResult &res
         std::vector<int> unique = farWalls;
         std::sort(unique.begin(), unique.end());
         unique.erase(std::unique(unique.begin(), unique.end()), unique.end());
-        for (int far : unique)
+        for (int farWall : unique)
         {
-            auto const material = next.walls[far];
+            auto const material = next.walls[farWall];
             vec2_t const c = material.xy, e = next.walls[material.point2].xy;
             double const span = length(c, e);
             Vec const direction = (vec(e) - vec(c)) * (1 / span);
             std::vector<std::pair<double, vec2_t>> splits;
             for (int k = 0; k <= count; ++k)
             {
-                bool const onWall = (k < count && farWalls[k] == far) || (k > 0 && farWalls[k - 1] == far);
+                bool const onWall = (k < count && farWalls[k] == farWall) || (k > 0 && farWalls[k - 1] == farWall);
                 if (onWall && !same(back[k], c) && !same(back[k], e))
                     splits.push_back({dot(vec(back[k]) - vec(c), direction), back[k]});
             }
             std::sort(splits.begin(), splits.end(), [](auto const &x, auto const &y) { return x.first < y.first; });
-            Replacement r{far, {}};
+            Replacement r{farWall, {}};
             std::vector<std::pair<double, vec2_t>> starts{{0.0, c}};
             for (auto const &s : splits)
                 if (!same(s.second, starts.back().second))
