@@ -79,9 +79,12 @@ emulation of phones and tablets; real phones have not been tried yet. The touch
 controls are on by default on touch screens, and the button under the picture
 turns them on and off. Their stick is a gamepad's left stick (the page adds a
 gamepad to the browser's list), so the game's controller settings apply to it.
-It comes to where the thumb lands, the speed grows in step with the push, and
-it is full at nine tenths of the way to the rim; a push towards one side is
-full on that side, also a little off the line. Joining a match has been tried
+It stays in its place (a thumb that lands a little outside its rim takes it
+too), the speed grows in step with the push, and it is full at nine tenths of
+the way to the rim; a push towards one side is full on that side, also a
+little off the line. A tap anywhere else, on the picture or the black around
+it, is a click: it fires, and chooses in the menus. A touch on a button or the
+stick, or just beside one, is never a tap. Joining a match has been tried
 over WebTransport in Chrome 158 and over WebRTC in Chromium 156 (in Electron).
 
 ## Building

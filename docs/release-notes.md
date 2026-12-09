@@ -8,24 +8,16 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-**Fixed**
+**Fixed** (playing in a browser with the touch controls)
 
-- **Blood: leaving an online game could crash the game** with an assertion
-  (in `weather.cpp` or `gameutil.cpp`) instead of going back to the menu or
-  quitting. It happened whenever the only other player was the server's own
-  spectator, as on the build247 Blood server when you are the only one
-  playing: leaving turned the game into a single-player one halfway through,
-  so it no longer saw that it was you who left and went on showing your
-  removed player. **End game** now goes back to the menu and **Quit** closes
-  the game. Players need this release; servers don't.
-
-**New**
-
-- **`-clientport <port>` in every game.** A joining player can choose the
-  UDP port the game connects from (for a firewall or port forward), the same
-  as `/p<port>` in the `-net` words. Blood already had it; Duke Nukem 3D, Ion
-  Fury, Shadow Warrior, Exhumed and Redneck Rampage now have it too. In the
-  `-net` games it can go before or after `-net`, and a `/p` there still wins.
+- **The stick stays in its place.** It used to jump to wherever a thumb
+  landed in the lower left of the screen. Now its middle never moves: the
+  knob goes from there towards the thumb, and a thumb that lands a little
+  outside the rim takes it too.
+- **A tap on the black around the picture fires**, as a tap on the picture
+  does (in the menus it clicks at the nearest edge of the picture). A touch
+  on a button or the stick, or one that lands just beside them, never counts
+  as a tap, so a button that is just missed does not fire as well.
 
 ## Downloads
 

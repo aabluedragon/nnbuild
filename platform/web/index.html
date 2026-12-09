@@ -183,7 +183,8 @@ const $ = id => document.getElementById(id);
 // that place has the map instead. <extra> is the button in Kick's place: Duke's and
 // Redneck Rampage's kick, Shadow Warrior's medkit, Blood's alternate fire.
 // Anywhere else on the screen, a finger turns and aims as the mouse does, and
-// a tap on the picture is a click (the menus answer to it).
+// a tap there, on the picture or the black around it, is a click (the menus
+// answer to it; in the game it fires).
 const touchControls = extra => multiplayer => ({
   // Up top, for the index fingers or a reach of the thumbs: what is not needed
   // in a fight.
@@ -194,8 +195,8 @@ const touchControls = extra => multiplayer => ({
         ['Enter', 'Enter'], ['⛶', '', { fullscreen: true }]],
        [['6', 'Digit6', { sm: true }], ['7', 'Digit7', { sm: true }], ['8', 'Digit8', { sm: true }],
         ['9', 'Digit9', { sm: true }], ['0', 'Digit0', { sm: true }]]],
-  // Under the left thumb: the stick (forward, back and the sidesteps; a finger
-  // elsewhere turns), with the run switch above it.
+  // Under the left thumb: the stick, which stays in its place (forward, back
+  // and the sidesteps; a finger elsewhere turns), with the run switch above it.
   bl: [[['Auto run', 'CapsLock', { toggle: true }]]],
   stick: { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' },
   // Under the right thumb: Fire and Use, the biggest, where the thumb rests;
@@ -722,11 +723,16 @@ function look(dx, dy) {
   const scale = LOOK_SPEED * (r.width ? 640 / r.width : 1);
   Module._nnb_web_look(Math.round(dx * scale), Math.round(dy * scale));
 }
-// A tap on the picture: the left mouse button where it was, held as long as a
+// A tap on the screen: the left mouse button where it was, held as long as a
 // button's press so the game sees it. In the menus it chooses; in the game
 // it fires (the left button is Fire).
 function click(x, y) {
-  const c = $('canvas');
+  const c = $('canvas'), r = c.getBoundingClientRect();
+  // From the black beside the picture: at the nearest point of its edge, the
+  // place the program knows (a menu chooses only over an entry).
+  // (Whole pixels, as a mouse event has them, inside its edge.)
+  x = Math.max(Math.ceil(r.left), Math.min(Math.floor(r.right) - 1, x));
+  y = Math.max(Math.ceil(r.top), Math.min(Math.floor(r.bottom) - 1, y));
   const send = type => c.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'mousedown' ? 1 : 0, bubbles: true }));
   send('mousedown');
   setTimeout(() => send('mouseup'), MIN_PRESS_MS);
@@ -816,15 +822,14 @@ function buildTouch() {
   }
   corner.appendChild(stick);
   const keys = touchLayout.stick, held = new Set();
-  let stickTouch = null, origin = null;
+  let stickTouch = null;
   const setHeld = want => {
     for (const k of [...held]) if (!want.has(k)) { held.delete(k); sendKey(k, false); }
     for (const k of want) if (!held.has(k)) { held.add(k); sendKey(k, true); }
   };
   const moveStick = t => {
     const r = stick.getBoundingClientRect(), radius = r.width / 2;
-    const cx = origin ? origin.x : r.left + radius, cy = origin ? origin.y : r.top + radius;
-    let dx = t.clientX - cx, dy = t.clientY - cy;
+    let dx = t.clientX - (r.left + radius), dy = t.clientY - (r.top + radius);
     const len = Math.hypot(dx, dy);
     if (len > radius) { dx *= radius / len; dy *= radius / len; }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
@@ -854,10 +859,8 @@ function buildTouch() {
   };
   stick.addEventListener('touchstart', ev => {
     ev.preventDefault(); ev.stopPropagation();
-    // The stick comes to the thumb: where it lands is the middle, so the
-    // first touch does not already push (floatingStick.start).
-    floatingStick.release(ev);
-    if (stickTouch === null) floatingStick.start(ev.changedTouches[0]);
+    touchStick.release(ev);
+    if (stickTouch === null) touchStick.start(ev.changedTouches[0]);
   }, { passive: false });
   stick.addEventListener('touchmove', ev => {
     ev.preventDefault(); ev.stopPropagation();
@@ -868,16 +871,15 @@ function buildTouch() {
     for (const t of ev.changedTouches) if (t.identifier === stickTouch) {
       stickTouch = null; knob.style.transform = ''; setHeld(new Set());
       if (touchPad) setPad(0, 0);
-      origin = null; stick.style.transform = '';
     }
   };
   stick.addEventListener('touchend', stickUp, { passive: false });
   stick.addEventListener('touchcancel', stickUp, { passive: false });
 
-  // A floating stick: a thumb that lands anywhere in the lower left of the
-  // screen (not on a button) gets the stick under it, so it need not find the
-  // stick's place first. Elsewhere a finger turns and aims.
-  floatingStick = {
+  // The stick stays where it is: its middle is always the same place, and the
+  // knob goes towards the thumb from there. A thumb that lands a little
+  // outside the rim takes it too (STICK_REACH), so it need not be exact.
+  touchStick = {
     // A finger the stick still holds but that is no longer on the screen (its
     // end was lost, as a busy page can lose it) lets go, so the stick never
     // stays pushed.
@@ -885,32 +887,32 @@ function buildTouch() {
       if (stickTouch !== null && ev.touches && ![...ev.touches].some(x => x.identifier === stickTouch))
         stickUp({ preventDefault() {}, stopPropagation() {}, changedTouches: [{ identifier: stickTouch }] });
     },
-    takes(t) {
-      if (stickTouch !== null) return false;
-      const st = $('stage').getBoundingClientRect();
-      return t.clientX < st.left + st.width * 0.45 && t.clientY > st.top + st.height * 0.45;
+    near(t) {
+      const r = stick.getBoundingClientRect(), radius = r.width / 2;
+      return Math.hypot(t.clientX - (r.left + radius), t.clientY - (r.top + radius)) <= radius * STICK_REACH;
     },
-    start(t) {
-      stick.style.transform = '';
-      const r = stick.getBoundingClientRect(), radius = r.width / 2, st = $('stage').getBoundingClientRect();
-      // The stick's middle where the thumb is, kept on the screen.
-      // On the picture, and far enough from the screen's edges that the thumb
-      // can push the knob all the way out on every side.
-      const room = radius * 1.35;
-      const x = Math.max(st.left + radius, room, Math.min(st.right - radius, window.innerWidth - room, t.clientX));
-      const y = Math.max(st.top + radius, room, Math.min(st.bottom - radius, window.innerHeight - room, t.clientY));
-      stick.style.transform = `translate(${x - (r.left + radius)}px, ${y - (r.top + radius)}px)`;
-      origin = { x, y };
-      stickTouch = t.identifier;
-      moveStick(t);
-    },
+    takes(t) { return stickTouch === null && touchStick.near(t); },
+    start(t) { stickTouch = t.identifier; moveStick(t); },
     owns: id => id === stickTouch,
     move: moveStick,
     end: t => stickUp({ preventDefault() {}, stopPropagation() {}, changedTouches: [t] }),
   };
 }
-let floatingStick = null;
-const stickTaps = new Map();   // a short touch of the stick's area is still a tap (menus)
+let touchStick = null;
+// How far from the stick's middle a thumb still takes it, in its radius.
+const STICK_REACH = 1.3;
+// A finger that lands this close to a button (in the button's size) is a
+// near miss of it: it may turn, but its tap is no click, so a button that is
+// just missed does not fire as well.
+const BUTTON_MARGIN = 0.25;
+function nearControl(t) {
+  if (touchStick && touchStick.near(t)) return true;
+  for (const b of document.querySelectorAll('#touch .b')) {
+    const r = b.getBoundingClientRect(), m = Math.min(r.width, r.height) * BUTTON_MARGIN;
+    if (t.clientX >= r.left - m && t.clientX <= r.right + m && t.clientY >= r.top - m && t.clientY <= r.bottom + m) return true;
+  }
+  return false;
+}
 
 function moveLooks(ev) {
   for (const t of ev.changedTouches) {
@@ -922,7 +924,10 @@ function moveLooks(ev) {
     if (dx || dy) look(dx, dy);
   }
 }
-// The rest of the picture: turning, and taps for the menus. Caught on the way
+// The rest of the screen: turning, and taps (a click: the menus choose, the
+// game fires), on the picture and on the black around it alike. A touch that
+// starts on a button or the stick is theirs and never a tap; one that lands
+// just beside them is not a tap either (nearControl). Caught on the way
 // down to the picture (capture), and kept from it: the program's own handling
 // of a touch would make every finger a held mouse button as well. A mouse is
 // left alone, so the page still plays with one while the controls are shown.
@@ -934,39 +939,26 @@ if (touchLayout) {
   area.addEventListener('touchstart', ev => {
     if (!mine(ev)) return;
     ev.preventDefault(); ev.stopPropagation();
-    if (floatingStick) floatingStick.release(ev);
+    if (touchStick) touchStick.release(ev);
     for (const t of ev.changedTouches) {
-      if (floatingStick && floatingStick.takes(t)) {
-        floatingStick.start(t);
-        stickTaps.set(t.identifier, { x: t.clientX, y: t.clientY, time: performance.now(), moved: false });
-      } else startLook(t, true);
+      if (touchStick && touchStick.takes(t)) touchStick.start(t);
+      else startLook(t, !nearControl(t));
     }
   }, opts);
   area.addEventListener('touchmove', ev => {
     if (!mine(ev)) return;
     ev.preventDefault(); ev.stopPropagation();
-    for (const t of ev.changedTouches) if (floatingStick && floatingStick.owns(t.identifier)) {
-      floatingStick.move(t);
-      const tap = stickTaps.get(t.identifier);
-      if (tap && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > 10) tap.moved = true;
-    }
+    for (const t of ev.changedTouches) if (touchStick && touchStick.owns(t.identifier)) touchStick.move(t);
     moveLooks(ev);
   }, opts);
   const end = ev => {
     if (!mine(ev)) return;
     ev.preventDefault(); ev.stopPropagation();
     for (const t of ev.changedTouches) {
-      if (floatingStick && floatingStick.owns(t.identifier)) {
-        floatingStick.end(t);
-        const tap = stickTaps.get(t.identifier);
-        stickTaps.delete(t.identifier);
-        if (tap && !tap.moved && ev.type === 'touchend' && performance.now() - tap.time < 300 && ev.target === $('canvas'))
-          click(t.clientX, t.clientY);
-        continue;
-      }
+      if (touchStick && touchStick.owns(t.identifier)) { touchStick.end(t); continue; }
       const l = looks.get(t.identifier);
       looks.delete(t.identifier);
-      if (l && l.tap && !l.moved && ev.type === 'touchend' && performance.now() - l.time < 300 && ev.target === $('canvas'))
+      if (l && l.tap && !l.moved && ev.type === 'touchend' && performance.now() - l.time < 300)
         click(t.clientX, t.clientY);
     }
   };
