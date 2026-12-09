@@ -347,9 +347,14 @@ static const char * joystickanalogdefaults[MAXJOYAXES] =
    };
 
 
+// Strafing and moving (the left stick) go from standing still at the dead zone
+// to the keys' speed at the stick's edge, as in the other games. They had
+// strafing at 0.4 of the scale and full speed at 55 % of the push (saturation
+// 0.45), for a stick that used to be all or nothing (controls.cpp). Dead zone
+// and saturation are parts of the push (CONFIG_SetJoystickDeadZone).
 static const int32_t joystickanalogscaledefaults[MAXJOYAXES] =
    {
-   DEFAULTJOYSTICKANALOGUESCALE/10*4,
+   DEFAULTJOYSTICKANALOGUESCALE,
    DEFAULTJOYSTICKANALOGUESCALE,
    DEFAULTJOYSTICKANALOGUESCALE,
    DEFAULTJOYSTICKANALOGUESCALE/10*2,
@@ -358,7 +363,7 @@ static const int32_t joystickanalogscaledefaults[MAXJOYAXES] =
 
 static const int32_t joystickanalogdeaddefaults[MAXJOYAXES] =
    {
-   fix16_from_float(0.05f),
+   fix16_from_float(0.1f),
    fix16_from_float(0.1f),
    fix16_from_float(0.15f),
    fix16_from_float(0.15f),
@@ -376,8 +381,8 @@ static const int32_t joystickanalogsnapzone[MAXJOYAXES] =
 
 static const int32_t joystickanalogsaturatedefaults[MAXJOYAXES] =
    {
-   fix16_from_float(0.45f),
-   fix16_from_float(0.45f),
+   fix16_from_float(0.05f),
+   fix16_from_float(0.05f),
    fix16_from_float(0.2f),
    fix16_from_float(0.35f),
    };

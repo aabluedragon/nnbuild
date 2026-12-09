@@ -3508,6 +3508,9 @@ int actDamageSprite(int nSource, spritetype *pSprite, DAMAGE_TYPE damageType, in
     XSPRITE *pXSprite = &xsprite[pSprite->extra];
     if ((pXSprite->health == 0 && pSprite->statnum != kStatDude) || pXSprite->locked)
         return 0;
+    // NNBuild: the body of a player that only watches is out of the world.
+    if (pXSprite->health == 0 && IsPlayerSprite(pSprite) && playerIsSpectator(pSprite->type - kDudePlayer1))
+        return 0;
 
     if (nSource == -1) 
         nSource = pSprite->index;

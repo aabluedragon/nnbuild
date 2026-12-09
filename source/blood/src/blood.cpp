@@ -1564,6 +1564,7 @@ void ProcessFrame(void)
     DoSectorPanning();
     actProcessSprites();
     actPostProcess();
+    playerHideSpectators();
 #ifdef POLYMER
     G_RefreshLights();
 #endif

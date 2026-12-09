@@ -982,6 +982,12 @@ int A_IncurDamage(int const spriteNum)
 
         int const playerNum = P_GetP(pSprite);
 
+        if (P_Spectates(playerNum))
+        {
+            pActor->extra = -1;  // NNBuild: a host that only watches is not hurt
+            return -1;
+        }
+
         if (pActor->owner >= 0 && (sprite[pActor->owner].picnum == APLAYER))
         {
             if (
@@ -1205,6 +1211,15 @@ ACTOR_STATIC void G_MovePlayers(void)
                     pSprite->cstat = 257;
                     if (!RR && !WW2GI)
                         pPlayer->inv_amount[GET_JETPACK] = 1599;
+                }
+
+                // NNBuild: a host that only watches stays out of the world
+                // whatever its script did, and loses no health to the level
+                // (a floor that hurts, water) either.
+                if (P_Spectates(P_GetP(pSprite)))
+                {
+                    pSprite->extra = pPlayer->max_player_health;
+                    P_HideSpectator(P_GetP(pSprite));
                 }
 
                 if (pSprite->extra > 0)

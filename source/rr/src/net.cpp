@@ -81,6 +81,7 @@ int32_t g_networkMode = NET_CLIENT;
 #endif
 int32_t g_netIndex = 2;
 newgame_t pendingnewgame;
+int32_t g_netHostSpectates = 0;  // see net.h
 
 // NNBuild: the players' pings for the player list (glue/nnbscore.h). Enet
 // measures the round trip to each player; once a second the host passes the
@@ -94,7 +95,7 @@ int32_t RR_ScorePing(int32_t playerNum)
 
 int32_t RR_ScoreHostHeadless(void)
 {
-    return NNB_PingHostHeadless(&s_scorePing, g_netServer != NULL, g_forceHeadless);
+    return g_netHostSpectates || NNB_PingHostHeadless(&s_scorePing, g_netServer != NULL, g_forceHeadless);
 }
 
 #ifdef NETCODE_DISABLE
@@ -2839,6 +2840,8 @@ void Net_StartupDone(void)
 
 void Net_Disconnect(void)
 {
+    g_netHostSpectates = 0;
+
     if (g_netClient)
     {
         ENetEvent event;
@@ -4155,6 +4158,7 @@ static int32_t Net_PackNewGame(uint8_t *out, int32_t size, const newgame_t &g)
     NNB_Put8(&w, g.coop);
     NNB_Put8(&w, g.roster[0]);
     NNB_Put8(&w, g.roster[1]);
+    NNB_Put8(&w, g.hostspectates);
     return w.ok ? w.len : 0;
 }
 
@@ -4177,6 +4181,7 @@ static bool Net_UnpackNewGame(const uint8_t *in, int32_t size, newgame_t *g)
     g->coop = (int8_t)NNB_Get8(&r);
     g->roster[0] = NNB_Get8(&r);
     g->roster[1] = NNB_Get8(&r);
+    g->hostspectates = (int8_t)(NNB_Get8(&r) != 0);
     return r.ok;
 }
 
@@ -4234,6 +4239,9 @@ void Net_FillNewGame(newgame_t *newgame, int32_t frommenu)
     uint32_t const roster = Net_RosterMask();
     newgame->roster[0] = roster & 255;
     newgame->roster[1] = (roster >> 8) & 255;
+    // Only the host knows whether it has a window; what a player sends (a
+    // vote) carries the value it was told.
+    newgame->hostspectates = g_netServer ? (g_forceHeadless != 0) : (g_netHostSpectates != 0);
 
     if (frommenu)
     {
@@ -4288,6 +4296,11 @@ void Net_ExtractNewGame(newgame_t *newgame, int32_t menuonly)
         ud.ffire = newgame->ffire;
         ud.noexits = newgame->noexits;
         ud.coop = newgame->coop;
+
+        if (g_netHostSpectates != newgame->hostspectates)
+            LOG_F(INFO, newgame->hostspectates ? "The host has no window and only watches: its player is not in the match"
+                                               : "The host plays in the match");
+        g_netHostSpectates = newgame->hostspectates;
     }
 }
 
@@ -4578,6 +4591,7 @@ struct netjoingo_t
 // The state of the match is one container every game shares (glue/nnbstate.h):
 //   SAVE  the saved game (G_SaveNetSnapshot)
 //   PLYR  the weapon choices of every player (MAXPLAYERS x MAX_WEAPONS)
+//   HOST  one byte: the host only watches (g_netHostSpectates)
 // Its format is the form of the state, the save version and the net version:
 // a newcomer of another version is told so before it reads the saved game,
 // whose own header still checks the game data and scripts. The form was the
@@ -5111,10 +5125,13 @@ struct RrJoinHost
         for (int i = 0; i < MAXPLAYERS; i++)
             Bmemcpy(wchoice[i], g_player[i].wchoice, MAX_WEAPONS);
 
+        uint8_t const hostSpectates = g_netHostSpectates != 0;
+
         nnb_statewriter_t sw;
         NNB_StateBegin(&sw);
         NNB_StateAdd(&sw, "SAVE", state, length);
         NNB_StateAdd(&sw, "PLYR", wchoice, sizeof(wchoice));
+        NNB_StateAdd(&sw, "HOST", &hostSpectates, 1);
         int32_t packedLength = 0;
         uint8_t *const packed = NNB_StateFinish(&sw, NNB_GAME_RR, Net_StateFormat(), movefifoplc, true, &packedLength);
 
@@ -5330,11 +5347,12 @@ static bool Net_LateJoinEnter(void)
     }
     NNB_ChunkInFree(&s_joinState);
 
-    int32_t saveLength = 0, choiceLength = 0;
+    int32_t saveLength = 0, choiceLength = 0, hostLength = 0;
     const uint8_t *const save = NNB_StateFind(&opened, "SAVE", &saveLength);
     const uint8_t *const choices = NNB_StateFind(&opened, "PLYR", &choiceLength);
+    const uint8_t *const host = NNB_StateFind(&opened, "HOST", &hostLength);
 
-    if (!save || saveLength <= 0 || !choices || choiceLength != MAXPLAYERS*MAX_WEAPONS)
+    if (!save || saveLength <= 0 || !choices || choiceLength != MAXPLAYERS*MAX_WEAPONS || !host || hostLength != 1)
     {
         NNB_StateFree(&opened);
         Net_LateJoinFailed("a part of the state of the match is missing");
@@ -5365,6 +5383,9 @@ static bool Net_LateJoinEnter(void)
 
     for (int i = 0; i < MAXPLAYERS; i++)
         Bmemcpy(g_player[i].wchoice, choices + i*MAX_WEAPONS, MAX_WEAPONS);
+    g_netHostSpectates = host[0] != 0;
+    if (g_netHostSpectates)
+        LOG_F(INFO, "The host has no window and only watches: its player is not in the match");
     NNB_StateFree(&opened);
 
     s_lateJoinWaiting = 0;

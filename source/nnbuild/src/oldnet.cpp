@@ -3370,6 +3370,16 @@ static uint8_t *Net_BuildLateJoinState(int32_t *outLen)
 #define LATEJOIN_STREAM_WINDOW 192  // state pieces in flight; the ring holds 512
 #define LATEJOIN_INPUT_BATCH   8    // ticks in one LATEJOIN_INPUTS message
 #define LATEJOIN_NEAR_TICKS    6    // this close behind, the match stops for it
+// From the state being written: a newcomer that has not caught up by then is
+// given up (it can come again), so that one that can not keep up (a slow
+// phone that simulates slower than the match runs) does not keep the place
+// for good and every later newcomer waiting behind it.
+#define LATEJOIN_CATCHUP_MS    120000
+// Once the state is all sent, the newcomer loads it and then says how far it
+// has come at least every 100 ms (LATEJOIN_CAUGHTUP). Silent this long, it is
+// given up: a player that went away without a word takes the transport a
+// minute or two to notice (its connection's own time-out).
+#define LATEJOIN_SILENCE_MS    15000
 
 static struct
 {
@@ -3435,8 +3445,23 @@ static void Net_LateJoinForwardInputs(int32_t slot)
 // Host, every frame from the newcomer's answer to its coming in: the next
 // step. 1: the newcomer is close enough to stop the match for; 0: not yet;
 // -1: give up (ljs.why).
+// The newcomer's connection: still there. A page that was closed, or a
+// player that went away without a word (its silence ended the connection),
+// leaves the place taken at the transport (mmulti_slotconnected) until the
+// game lets it go (mmulti_slotgone), so both are looked at.
+static bool Net_LateJoinerThere(int32_t slot)
+{
+    return slot >= 0 && mmulti_slotconnected(slot) && !mmulti_slotgone(slot);
+}
+
 static int Net_LateJoinStreamStep(int32_t slot)
 {
+    if (!Net_LateJoinerThere(slot))
+    {
+        ljs.why = "it went away";
+        return -1;
+    }
+
     switch (ljs.stage)
     {
     case 0:
@@ -3486,9 +3511,19 @@ static int Net_LateJoinStreamStep(int32_t slot)
             ljs.why = "a player left the match meanwhile";
             return -1;
         }
-        if (!mmulti_slotconnected(slot))
+        if (!Net_LateJoinerThere(slot))
         {
             ljs.why = "it went away";
+            return -1;
+        }
+        if (timerGetTicks() - ljs.started > LATEJOIN_CATCHUP_MS)
+        {
+            ljs.why = "it did not catch up with the match in time";
+            return -1;
+        }
+        if (ljs.snapNext >= ljs.snapTotal && NNB_SilenceFor(&g_slotHeard, slot, timerGetTicks()) > LATEJOIN_SILENCE_MS)
+        {
+            ljs.why = "it stopped answering";
             return -1;
         }
         {
@@ -3583,6 +3618,14 @@ struct DukeJoinHost
         {
             if (g_player[i].connected || !mmulti_slotconnected(i))
                 continue;
+            // Somebody who connected and went away again before its turn: the
+            // place is let go, for the next one.
+            if (mmulti_slotgone(i))
+            {
+                LOG_F(INFO, "Late join: the player waiting in slot %d went away; slot freed", i);
+                mmulti_dropslot(i);
+                continue;
+            }
             lateJoinPending = i;
             lateJoinJoinerReady = false;
             Net_LateJoinStreamFree();
@@ -3619,7 +3662,15 @@ struct DukeJoinHost
     // listening. Instead, keep re-announcing until the joiner proves it is up
     // and reading packets by sending us a READY packet (lateJoinJoinerReady).
     void offer(int slot) { Net_AnnounceLateJoin(slot); }
-    int answered(int, uint32_t) { return lateJoinJoinerReady; }
+    int answered(int slot, uint32_t)
+    {
+        if (!Net_LateJoinerThere(slot))
+        {
+            ljs.why = "it went away";
+            return -2;
+        }
+        return lateJoinJoinerReady;
+    }
 
     void prepare(int) { Net_LateJoinStreamFree(); }
     int prepared(int slot, uint32_t) { return Net_LateJoinStreamStep(slot); }
@@ -3645,7 +3696,7 @@ struct DukeJoinHost
     int frozen(uint32_t)
     {
         int32_t const slot = lateJoinPending;
-        if (slot < 0 || !mmulti_slotconnected(slot))
+        if (!Net_LateJoinerThere(slot))
         {
             ljs.why = "it went away";
             return -1;
@@ -3696,8 +3747,13 @@ void Net_MasterCheckLateJoin(void)
     // The joiner has 25 s to answer the announce (said every 200 ms); a
     // generous limit that guards against one that dies mid-init, so we don't
     // freeze the game forever. The announce goes on every 200 ms until the
-    // state is sent. No limit on the rest, as before.
-    static nnb_joinlimits_t const limits = { 200, 25000, 200, 0, 0 };
+    // state is sent. Getting ready has no limit of its own (the level's files
+    // can take long on a slow connection); catching up has
+    // LATEJOIN_CATCHUP_MS. The match stops for the last ticks for about a
+    // round trip; 20 s at most, so that a newcomer that stalls there does not
+    // keep it stopped. A newcomer that went away is given up at once
+    // (Net_LateJoinerThere).
+    static nnb_joinlimits_t const limits = { 200, 25000, 200, 0, 20000 };
     DukeJoinHost game;
     NNB_JoinHostService(&lateJoinHost, game, limits, timerGetTicks());
 }

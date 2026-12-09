@@ -28,9 +28,11 @@
   #canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; outline: none; background: #000; }
   /* .filled: full screen where the browser cannot do it (an iPhone's Safari
      has none for a page): the same, filling the window. */
-  #stage.filled { position: fixed; inset: 0; z-index: 10; width: 100vw; height: 100vh; height: 100dvh; aspect-ratio: auto;
+  /* --app-h: the height the window shows (fitTouch), without the browser's
+     bars; 100dvh until it is known. */
+  #stage.filled { position: fixed; inset: 0; z-index: 10; width: 100vw; height: 100vh; height: var(--app-h, 100dvh); aspect-ratio: auto;
                   display: flex; align-items: center; justify-content: center; }
-  #stage.filled #canvas { width: min(100vw, 100dvh * var(--w, 4) / var(--h, 3)); height: min(100dvh, 100vw * var(--h, 3) / var(--w, 4)); }
+  #stage.filled #canvas { width: min(100vw, var(--app-h, 100dvh) * var(--w, 4) / var(--h, 3)); height: min(var(--app-h, 100dvh), 100vw * var(--h, 3) / var(--w, 4)); }
   #stage:fullscreen { width: 100vw; height: 100vh; aspect-ratio: auto; display: flex; align-items: center; justify-content: center; }
   #stage:fullscreen #canvas { width: min(100vw, 100vh * var(--w, 4) / var(--h, 3)); height: min(100vh, 100vw * var(--h, 3) / var(--w, 4)); }
   #overlay {
@@ -995,10 +997,14 @@ if (!$('stage').requestFullscreen) $('fullscreen').onclick = toggleFull;
 // Where the picture leaves black bands beside it (full screen with a phone held
 // upright: above and below; on a wide screen: left and right), the corners
 // beside each band grow to fill it, so the buttons are big under the fingers.
-// Over the picture they keep their small size.
+// Over the picture they keep their small size. Whatever the room, no two
+// corners ever overlap (the last step below).
 function fitTouch() {
   const root = $('touch');
   if (!touchLayout || root.hidden) return;
+  // The height the window shows, without the browser's bars (an address bar
+  // takes some of it, an installed app none): the filled stage's height.
+  document.documentElement.style.setProperty('--app-h', innerHeight + 'px');
   const canvas = $('canvas');
   canvas.style.transform = '';
   const st = $('stage').getBoundingClientRect(), cv = canvas.getBoundingClientRect();
@@ -1013,39 +1019,104 @@ function fitTouch() {
   const small = Math.max(0.09 * Math.min(innerWidth, innerHeight), 40);   // the size over the picture
   const upright = Math.min(bands.top, bands.bottom) > small;
   const wide = !upright && Math.min(bands.left, bands.right) > small;
-  for (const name of ['tl', 'tr', 'bl', 'br']) {
-    const c = root.querySelector('.corner.' + name);
-    if (!c) continue;
-    c.style.removeProperty('--u'); c.style.removeProperty('max-width'); c.classList.remove('banded');
-    if (!upright && !wide) continue;
-    // The thumbs' corners keep their rows whole (Fire beside Use) and get
-    // the room they need: upright, the right one more of the width; on a wide
-    // screen, a little of the picture's edge as well.
-    const bottom = name[0] === 'b';
-    const room = upright
-      ? { w: st.width * (bottom ? (name[1] === 'r' ? 0.58 : 0.42) : 0.5), h: name[0] === 't' ? bands.top : bands.bottom }
-      : { w: (name[1] === 'l' ? bands.left : bands.right) + (bottom ? cv.width * 0.12 : 0), h: st.height * (bottom ? 0.62 : 0.38) };
-    // The biggest button size at which the corner, its rows wrapped to the
-    // width it has, still fits its band (with a little room around it).
-    c.classList.add('banded');
-    const fits = u => {
-      c.style.setProperty('--u', u + 'px');
-      // The top corners' rows wrap to the width they have; the thumbs' do not,
-      // and are measured as they are.
-      if (!bottom) c.style.maxWidth = Math.max(0, room.w - u * 0.45) + 'px';
-      const width = bottom ? c.offsetWidth : c.scrollWidth;
-      return width + u * 0.4 <= room.w && c.offsetHeight + u * 0.45 <= room.h;
-    };
-    let lo = small, hi = small * 3.2;
-    if (!fits(lo)) {
-      // Too little room even at the smallest size: the top corners still wrap
-      // to their half, so that they do not run into each other.
-      c.style.removeProperty('--u');
-      if (bottom) { c.style.removeProperty('max-width'); c.classList.remove('banded'); }
-      continue;
-    }
+  const corner = name => root.querySelector('.corner.' + name);
+  const size = {};   // each corner's button size (--u), in pixels
+  const setU = (c, u) => { size[c.className.split(' ')[1]] = u; c.style.setProperty('--u', u + 'px'); };
+  // The biggest size from lo to hi at which fits() holds (lo if not even that).
+  const biggest = (fits, lo, hi) => {
+    if (!fits(lo)) return lo;
     for (let k = 0; k < 12; k++) { const mid = (lo + hi) / 2; if (fits(mid)) lo = mid; else hi = mid; }
-    fits(Math.floor(lo));
+    return Math.floor(lo);
+  };
+  for (const name of ['tl', 'tr', 'bl', 'br']) {
+    const c = corner(name);
+    if (!c) continue;
+    c.style.removeProperty('max-width'); c.classList.remove('banded');
+    setU(c, small);
+  }
+  if (upright) {
+    for (const name of ['tl', 'tr', 'bl', 'br']) {
+      const c = corner(name);
+      if (!c) continue;
+      // The thumbs' corners keep their rows whole (Fire beside Use) and get
+      // the room they need, the right one more of the width.
+      const bottom = name[0] === 'b';
+      const room = { w: st.width * (bottom ? (name[1] === 'r' ? 0.58 : 0.42) : 0.5), h: bottom ? bands.bottom : bands.top };
+      // The biggest button size at which the corner, its rows wrapped to the
+      // width it has, still fits its band (with a little room around it).
+      c.classList.add('banded');
+      const fits = u => {
+        setU(c, u);
+        // The top corners' rows wrap to the width they have; the thumbs' do not,
+        // and are measured as they are.
+        if (!bottom) c.style.maxWidth = Math.max(0, room.w - u * 0.45) + 'px';
+        const width = bottom ? c.offsetWidth : c.scrollWidth;
+        return width + u * 0.4 <= room.w && c.offsetHeight + u * 0.45 <= room.h;
+      };
+      if (!fits(small)) {
+        // Too little room even at the smallest size: the top corners still wrap
+        // to their half, so that they do not run into each other.
+        setU(c, small);
+        if (bottom) { c.style.removeProperty('max-width'); c.classList.remove('banded'); }
+        continue;
+      }
+      setU(c, biggest(fits, small, small * 3.2));
+    }
+  } else if (wide) {
+    // Held sideways: a band left and right of the picture, as tall as the
+    // window. Each side's two corners share its height. The thumb's corner
+    // comes first: it gets all of it but what the top corner (what is not
+    // needed in a fight) takes at the smallest size. The top one then grows
+    // into what is left, keeping its two rows whole, never bigger than the
+    // thumb's. Both may reach a little over the picture's edge, and where the
+    // band is too narrow for the smallest size, over it as far as they must.
+    for (const side of ['l', 'r']) {
+      const band = side === 'l' ? bands.left : bands.right;
+      const top = corner('t' + side), bottom = corner('b' + side);
+      const below = c => c ? c.getBoundingClientRect().bottom - st.top : 0;   // where it ends, from the stage's top
+      let thumb = small * 3.2;
+      if (bottom) {
+        bottom.classList.add('banded');
+        const room = { w: band + cv.width * 0.12, h: st.height - below(top) };
+        const fits = u => { setU(bottom, u); return bottom.offsetWidth + u * 0.4 <= room.w && bottom.offsetHeight + u * 0.45 <= room.h; };
+        let u = biggest(fits, small, small * 3.2);
+        if (!fits(u)) {
+          // Not even the smallest fits the band: as big as the height allows,
+          // reaching further over the picture (up to a fifth of it); where
+          // even that is too narrow, the height alone decides.
+          const tall = v => { setU(bottom, v); return bottom.offsetHeight + v * 0.45 <= room.h; };
+          const over = v => tall(v) && bottom.offsetWidth + v * 0.4 <= band + cv.width * 0.22;
+          u = over(small * 0.6) ? biggest(over, small * 0.6, small * 2) : biggest(tall, small * 0.6, small);
+        }
+        setU(bottom, u);
+        thumb = u;
+      }
+      if (top) {
+        const end = bottom ? bottom.getBoundingClientRect().top - st.top : st.height;
+        const room = { w: band + cv.width * 0.1 };
+        const fits = u => { setU(top, u); return top.offsetWidth + u * 0.4 <= room.w && below(top) + u * 0.15 <= end; };
+        setU(top, biggest(fits, small, Math.max(small, Math.min(thumb, small * 2.5))));
+      }
+    }
+  }
+  // Last: corners that overlap get smaller until they do not. A top corner
+  // gives way first (it holds what is not needed in a fight), then the thumb's
+  // below it; two corners side by side both give way.
+  const box = c => c.getBoundingClientRect();
+  const clash = (a, b) => { const p = box(a), q = box(b); return p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom; };
+  const least = small * 0.55;
+  const shrink = c => { const u = size[c.className.split(' ')[1]]; if (u <= least) return false; setU(c, Math.max(least, Math.floor(u * 0.94))); return true; };
+  const pairs = [['tl', 'bl'], ['tr', 'br'], ['tl', 'br'], ['tr', 'bl'], ['tl', 'tr'], ['bl', 'br']];
+  for (let k = 0; k < 40; k++) {
+    let any = false;
+    for (const [m, n] of pairs) {
+      const a = corner(m), b = corner(n);
+      if (!a || !b || !clash(a, b)) continue;
+      any = true;
+      if (m[0] !== n[0]) { if (!shrink(a)) shrink(b); }   // a top corner and a bottom one
+      else { shrink(a); shrink(b); }                       // side by side
+    }
+    if (!any) break;
   }
 }
 for (const ev of ['resize', 'orientationchange']) window.addEventListener(ev, () => requestAnimationFrame(fitTouch));

@@ -804,6 +804,7 @@ void P_RandomSpawnPoint(int playerNum)
     pPlayer->cursectnum = g_playerSpawnPoints[i].sect;
 
     sprite[pPlayer->i].cstat = 1 + 256;
+    P_HideSpectator(playerNum);  // NNBuild: unless it is a host that only watches
 }
 
 static inline void P_ResetTintFade(DukePlayer_t *const pPlayer)
@@ -2272,6 +2273,8 @@ static void P_SetupPlayerSprite(int const j, int const i, char const gameMode)
     g_player[j].ps->oq16ang = g_player[j].ps->q16ang = fix16_from_int(s->ang);
 
     updatesector(s->x,s->y,&g_player[j].ps->cursectnum);
+
+    P_HideSpectator(j);  // NNBuild: a host that only watches is out of the world from the level's first tick
 }
 
 // A new APLAYER sprite for player `playerNum`, at one of the level's starts.

@@ -2519,6 +2519,29 @@ void ProcessInput(PLAYER *pPlayer)
     CheckPickUp(pPlayer);
 }
 
+bool playerIsSpectator(int nPlayer)
+{
+    return (unsigned)nPlayer < kMaxPlayers && (gGameOptions.uNetGameFlags & kNetGameFlagSpectatingAllow)
+        && !strncmp(gProfile[nPlayer].name, "spectator", MAXPLAYERNAME);
+}
+
+// A spectator's body lies where it came in (a spawn point): it is not seen,
+// nothing runs into it, and shots go through it, so that nobody finds a body
+// that answers to the server's name there or blows it to pieces. Every tick on
+// every machine, after the animations (which set these bits again), and only
+// from names and settings every machine has, so they all agree.
+void playerHideSpectators(void)
+{
+    for (int i = connecthead; i >= 0; i = connectpoint2[i])
+    {
+        PLAYER *pPlayer = &gPlayer[i];
+        if (!playerIsSpectator(i) || !pPlayer->pSprite || !pPlayer->pXSprite || pPlayer->pXSprite->health > 0)
+            continue;
+        pPlayer->pSprite->cstat |= CSTAT_SPRITE_INVISIBLE;
+        pPlayer->pSprite->cstat &= (unsigned short)~(CSTAT_SPRITE_BLOCK | CSTAT_SPRITE_BLOCK_HITSCAN);
+    }
+}
+
 void playerProcess(PLAYER *pPlayer)
 {
     spritetype *pSprite = pPlayer->pSprite;

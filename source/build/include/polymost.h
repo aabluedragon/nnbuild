@@ -354,6 +354,18 @@ extern char ptempbuf[MAXWALLSB<<1];
 
 extern hitdata_t polymost_hitdata;
 
+// NNBuild: the projection of the last polymost drawrooms, read right after it
+// while its viewport is still set, so an editor can map between world points
+// and viewport pixels (see polymost_editorfunc for the pixel-to-view part).
+typedef struct
+{
+    float halfx, horiz, horiz2, ratio, vrcorrection, yxscale;
+    float chang, shang, ctang, stang;
+    float cosang, sinang, cosang2, sinang2;
+    vec3_t pos;
+} polymost_view_t;
+extern void polymost_getView(polymost_view_t *view);
+
 typedef struct
 {
     uint32_t rev;

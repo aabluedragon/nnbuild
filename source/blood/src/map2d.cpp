@@ -131,6 +131,8 @@ void DrawMap(int x, int y, int z, short a)
 
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
+        if (i != gView->nPlayer && playerIsSpectator(i)) // NNBuild: it only watches (a server's own player)
+            continue;
         if (gViewMap.bFollowMode || gView->nPlayer != i)
         {
             PLAYER *pPlayer = &gPlayer[i];

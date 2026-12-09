@@ -23,7 +23,9 @@ In the Duke Nukem 3D family the two options do the same thing:
   standard input is run as a console command. This is the admin console.
 - **The server does not play.** It holds the first slot as a spectator that
   cannot be seen, cannot be hit and is left out of the scoreboard and the frag
-  bar. With `/n0:8` there is room for 7 players.
+  bar. Aiming at the spot where it waits shows no name, monsters never go
+  after it, and the map does not show it. With `/n0:8` there is room for 7
+  players.
 
 A dedicated server has nobody at the keyboard, so always give it:
 
@@ -299,20 +301,26 @@ entry may stay on the list until it expires, 30 seconds after the last update.
   the match by itself once enough players are connected. `--nplayers <n>` sets
   that number (2 if you do not say), and `--wait` turns the automatic start
   off. The console command `say <text>` sends a chat message to the players,
-  and `changelevel <level>` takes every player to that level.
+  and `changelevel <level>` takes every player to that level. Its own player
+  only watches: it cannot be seen, hit or touched, it sets nothing off,
+  monsters never go after it, and the score bar leaves it out.
 - **Redneck Rampage.** `--headless` or `--dedicated` starts a server without a
   window that waits in the pre-game lobby. It starts the match by itself once
   enough players are connected. `--nplayers <n>` sets that number (2 if you do
-  not say), and `--wait` turns the automatic start off.
+  not say), and `--wait` turns the automatic start off. Its own player only
+  watches: it cannot be seen, hit or touched, aiming at it shows no name,
+  monsters never go after it, and the map and the frag bar leave it out.
 - **Blood.** `--headless` or `--dedicated` opens no window, draws nothing and
   plays no sound. Together with `-server <players> --startnow` it is a server
   that starts a match alone and takes players at any time. It has no console.
   Its own player is in the match; give it `-mp_spectating -pname spectator`
-  and it is dead from the start. See
+  and it is dead from the start, and its body is out of the way: it cannot be
+  seen or hit, aiming at it shows no name, and the map does not show it. See
   [Blood](../games/blood.md#joining-a-running-match).
 - **Shadow Warrior.** It accepts `--headless` and `--dedicated` and then opens
   no window. With `--startnow` it starts the match alone and takes players at
-  any time. The console command `changelevel <level>` takes every player to
+  any time. Its own player only watches: it cannot be seen or hit, monsters
+  never go after it, and the map does not show it. The console command `changelevel <level>` takes every player to
   that level.
 
 Every one of these servers can run a [server script](../modding/server-scripts.md#in-the-other-games).

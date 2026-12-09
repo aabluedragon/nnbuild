@@ -111,6 +111,43 @@ change its height later, edit **Above floor** in the Inspector.
 To put objects on a catwalk, choose its level in the
 [floor list](#show-one-floor-at-a-time) and then place sprites as usual.
 
+## Cut openings in walls
+
+Draw an opening on a wall in the 3D view and the editor builds it from
+sectors: a round window, an arch, a doorway of any shape.
+
+1. Choose **Build → Wall opening...**, or select a wall and click **Cut an
+   opening...** in the Inspector. The editor switches to 3D.
+2. Choose **Rectangle**, **Ellipse**, **Arch** or **Polygon**, then drag
+   across a wall. For a polygon, click its corners, then click the first
+   corner or press Enter; Backspace removes the last corner. The shape snaps
+   to the toolbar grid. Hold Alt to draw freely, or Shift to keep an ellipse
+   or arch round.
+3. The outline shows each slice of the cut, and turns red with the reason
+   when the cut cannot be made. Adjust **Along wall**, **Above floor**,
+   **Width**, **Height**, **Slices** (**Auto** picks a number from the width)
+   and **Depth** if needed.
+4. Click **Cut opening** or press Enter. Escape clears the shape.
+
+The cut is one sector per slice. Their floors and ceilings follow the bottom
+and top of the shape, so round edges get sloped slices. The new walls,
+floors and ceilings take the cut wall's tile, shade and palette, and the
+wall's texture continues across the cut. What it builds depends on the wall:
+
+- **A solid wall with nothing behind it** within **Depth**: a niche of that
+  depth.
+- **A solid wall with a room behind it** within **Depth**: a passage into
+  that room. The room's wall must face the opening across its whole width.
+- **A portal into a thin doorway** (a sector of four walls with no tags or
+  sprites): the opening takes the doorway's place.
+- **Any other portal**: the rest of the portal is closed, and the opening
+  reaches **Depth** units into the room behind.
+
+The editor refuses a cut that leaves the wall's face, overhangs itself,
+meets the room behind only in part, crosses other walls, covers a sprite or
+the player start, or would leave slices too thin to build. Each cut is one
+undo step.
+
 ## The Section view
 
 Section is a side view. It cuts through the map along a straight line and

@@ -6479,6 +6479,9 @@ void G_HandleLocalKeys(void)
         CONTROL_ClearButton(gamefunc_See_Coop_View);
         screenpeek = connectpoint2[screenpeek];
         if (screenpeek == -1) screenpeek = 0;
+        // NNBuild: not through the eyes of a host that only watches
+        if (P_Spectates(screenpeek) && screenpeek != myconnectindex && connectpoint2[screenpeek] >= 0)
+            screenpeek = connectpoint2[screenpeek];
         g_restorePalette = -1;
     }
 
@@ -9045,9 +9048,20 @@ int G_DoMoveThings(void)
             if (g_player[i].ps->holoduke_on != -1)
                 sprite[g_player[i].ps->holoduke_on].cstat ^= 256;
 
+        // NNBuild: this hitscan stops at a sprite with any bit of cstat set,
+        // invisible ones too, so a host that only watches is taken out of it:
+        // its name never shows, and a player behind it is named.
+        int const spectatorSprite = P_Spectates(connecthead) ? g_player[connecthead].ps->i : -1;
+        int16_t const spectatorCstat = spectatorSprite >= 0 ? sprite[spectatorSprite].cstat : 0;
+        if (spectatorSprite >= 0)
+            sprite[spectatorSprite].cstat = 0;
+
         hitscan((vec3_t *)pPlayer, pPlayer->cursectnum, sintable[(fix16_to_int(pPlayer->q16ang) + 512) & 2047],
                 sintable[fix16_to_int(pPlayer->q16ang) & 2047], fix16_to_int(F16(100) - pPlayer->q16horiz - pPlayer->q16horizoff) << 11, &hitData,
                 0xffff0030);
+
+        if (spectatorSprite >= 0)
+            sprite[spectatorSprite].cstat = spectatorCstat;
 
         for (bssize_t TRAVERSE_CONNECT(i))
             if (g_player[i].ps->holoduke_on != -1)
@@ -9058,7 +9072,7 @@ int G_DoMoveThings(void)
         {
             int const playerNum = P_Get(hitData.sprite);
 
-            if (playerNum != screenpeek && g_player[playerNum].ps->dead_flag == 0)
+            if (playerNum != screenpeek && g_player[playerNum].ps->dead_flag == 0 && !P_Spectates(playerNum))
             {
                 if (pPlayer->fta == 0 || pPlayer->ftq == QUOTE_RESERVED3)
                 {
@@ -9091,6 +9105,11 @@ int G_DoMoveThings(void)
 
     for (bssize_t TRAVERSE_CONNECT(i))
         Bmemcpy(g_player[i].inputBits, &inputfifo[movefifoplc&(MOVEFIFOSIZ-1)][i], sizeof(input_t));
+
+    // NNBuild: a host that only watches does nothing in the world, whatever
+    // reaches its program (on every machine, so all run the same).
+    if (P_Spectates(connecthead))
+        Bmemset(g_player[connecthead].inputBits, 0, sizeof(input_t));
 
     movefifoplc++;
 
@@ -9199,7 +9218,7 @@ int G_DoMoveThings(void)
         if (ud.pause_on == 0)
         {
             P_ProcessInput(i);
-            if (!DEER)
+            if (!DEER && !P_Spectates(i))  // NNBuild: a host that only watches touches nothing
                 P_CheckSectors(i);
         }
     }

@@ -140,7 +140,7 @@ player who left can come back the same way.
 ```sh
 # A server for up to 8 players that starts alone and has no window.
 # Its own player takes no part: with -mp_spectating a player named
-# "spectator" is dead from the start.
+# "spectator" is dead from the start, and its body cannot be seen or hit.
 nnbuild --game blood --skip-menu --headless -server 8 --startnow \
     -mp_spectating -pname spectator
 

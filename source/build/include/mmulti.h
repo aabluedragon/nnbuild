@@ -78,7 +78,11 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // 10: a player comes into a running Duke Nukem 3D / Ion Fury match while it
 // goes on (the state, then every tick's input since, to catch up; GO names the
 // tick), and Ion Fury without monsters plays at its normal skill.
-#define MMULTI_PROTOCOL 10
+// 11: Exhumed's host says whether it only watches (no window), in the roster
+// at the start and in the state a joiner receives; its player is then not in
+// the world. In Duke Nukem 3D / Ion Fury and Shadow Warrior, monsters no longer
+// go after a host that only watches, so the world goes on differently from 10's.
+#define MMULTI_PROTOCOL 11
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

@@ -254,6 +254,11 @@ int __fastcall A_FindPlayer(spritetype *s, int *d)
 
         for (ALL_PLAYERS(j))
         {
+            // NNBuild: a dedicated server's own player is not in the match: no
+            // monster goes for it (it stays, unseen, at a spawn point). Every
+            // machine knows g_netServerDedicated, so they all choose alike.
+            if (g_netServerDedicated && j == connecthead)
+                continue;
             auto const pPlayer = g_player[j].ps;
             x = A_FP_ManhattanDist(pPlayer, s);
             if (x < closest && sprite[pPlayer->i].extra > 0)

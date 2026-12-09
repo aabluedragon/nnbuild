@@ -354,6 +354,10 @@ void    P_UpdatePosWhenViewingCam(DukePlayer_t *pPlayer);
 void    P_ProcessInput(int playerNum);
 void    P_DHProcessInput(int playerNum);
 void    P_QuickKill(DukePlayer_t *pPlayer);
+// NNBuild: whether player <playerNum> is a host that only watches
+// (g_netHostSpectates), and taking its player out of the world (player.cpp).
+int     P_Spectates(int playerNum);
+void    P_HideSpectator(int playerNum);
 void    P_SelectNextInvItem(DukePlayer_t *pPlayer);
 void    P_UpdateScreenPal(DukePlayer_t *pPlayer);
 void    P_EndLevel(void);

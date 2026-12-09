@@ -1124,10 +1124,22 @@ void G_DisplayPlayerId(void)
                 sprite[g_player[i].ps->holoduke_on].cstat ^= 256;
         }
 
+        // NNBuild: a dedicated server's own player is not in the match (it
+        // stays, unseen, where it was put in: a spawn point). This look stops
+        // at a sprite with any bit set, the unseen one too, and would show the
+        // server's name there: it is let through.
+        int const hostSprite = (g_netServerDedicated && connecthead >= 0) ? g_player[connecthead].ps->i : -1;
+        int16_t const hostCstat = (unsigned)hostSprite < MAXSPRITES ? sprite[hostSprite].cstat : 0;
+        if ((unsigned)hostSprite < MAXSPRITES)
+            sprite[hostSprite].cstat = 0;
+
         hitscan(&ud.camerapos, ud.camerasect,
             sintable[(fix16_to_int(ud.cameraq16ang) + 512) & 2047],
             sintable[fix16_to_int(ud.cameraq16ang) & 2047],
             fix16_to_int(F16(100) - ud.cameraq16horiz) << 11, &hit, 0xffff0030);
+
+        if ((unsigned)hostSprite < MAXSPRITES)
+            sprite[hostSprite].cstat = hostCstat;
 
         for (ALL_PLAYERS(i))
         {

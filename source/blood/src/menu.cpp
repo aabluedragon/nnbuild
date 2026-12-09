@@ -4362,7 +4362,7 @@ void SetJoystickDeadzone(CGameMenuItemSlider* pItem)
         if (pItem == pItemOptionsControlJoystickAxisDeadzone[nAxis])
         {
             JoystickAnalogueDead[nAxis] = pItem->nValue;
-            JOYSTICK_SetDeadZone(nAxis, JoystickAnalogueDead[nAxis], JoystickAnalogueSaturate[nAxis]);
+            CONFIG_SetJoystickDeadZone(nAxis);
             GenerateJoystickAxisHeatmap(nAxis);
             break;
         }
@@ -4376,7 +4376,7 @@ void SetJoystickSaturate(CGameMenuItemSlider* pItem)
         if (pItem == pItemOptionsControlJoystickAxisSaturate[nAxis])
         {
             JoystickAnalogueSaturate[nAxis] = pItem->nValue;
-            JOYSTICK_SetDeadZone(nAxis, JoystickAnalogueDead[nAxis], JoystickAnalogueSaturate[nAxis]);
+            CONFIG_SetJoystickDeadZone(nAxis);
             GenerateJoystickAxisHeatmap(nAxis);
             break;
         }

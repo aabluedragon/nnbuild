@@ -772,10 +772,19 @@ void DrawStatus()
 
         int nTile = kTile3593;
 
-        int x = 320 / (nTotalPlayers + 1);
-
+        // NNBuild: a host without a window does not play and has no score
+        // here; the others share the width.
+        int nShown = 0;
         for (int i = 0; i < nTotalPlayers; i++)
+            nShown += ExNet_ScorePlayerState(i) != EXNET_SCORE_NONE;
+
+        int x = 320 / (nShown + 1);
+
+        for (int i = 0; i < nTotalPlayers; i++, nTile++)
         {
+            if (ExNet_ScorePlayerState(i) == EXNET_SCORE_NONE)
+                continue;
+
             int nScore = nPlayerScore[i];
             if (word_9AD54[i] == nScore)
             {
@@ -802,7 +811,6 @@ void DrawStatus()
             myprintext(x - (nStringLen / 2), 4, stringBuf, shade);
 
             x *= 2;
-            nTile++;
         }
 
         if (nNetTime >= 0)

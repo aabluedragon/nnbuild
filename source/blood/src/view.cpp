@@ -1990,6 +1990,8 @@ void viewDrawAimedPlayerName(void)
         if (!IsPlayerSprite(pSprite))
             return;
         char nPlayer = pSprite->type-kDudePlayer1;
+        if (playerIsSpectator(nPlayer)) // NNBuild: it only watches (a server's own player)
+            return;
         if (powerupCheck(&gPlayer[nPlayer], kPwUpDoppleganger) && !IsTargetTeammate(gView, gPlayer[nPlayer].pSprite)) // if doppleganger powerup is active, set player id as viewer
             nPlayer = gView->pSprite->type-kDudePlayer1;
         char* szName = gProfile[nPlayer].name;

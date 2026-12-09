@@ -128,8 +128,36 @@ static void P_IncurDamage(DukePlayer_t * const pPlayer)
     sprite[pPlayer->i].extra = pPlayer->last_extra + playerDamage;
 }
 
+// NNBuild: a host without a window (--headless, a dedicated server) only
+// watches, but it has a player slot and a player sprite like everybody else.
+// Every machine knows it does from the match's settings (g_netHostSpectates),
+// so every machine treats that player the same way at the same tick: it is not
+// in the world. Its sprite is never drawn, nothing collides with it, shots,
+// projectiles and explosions pass it by (P_HideSpectator), it takes no damage
+// (A_IncurDamage, P_QuickKill, G_MovePlayers), enemies never choose it
+// (A_FindPlayer), it touches nothing (P_CheckSectors, G_CheckPlayerInSector),
+// and no screen shows it.
+int P_Spectates(int const playerNum)
+{
+    return g_netHostSpectates && playerNum == connecthead && (g_netServer || g_netClient);
+}
+
+void P_HideSpectator(int const playerNum)
+{
+    if (!P_Spectates(playerNum))
+        return;
+
+    int const spriteNum = g_player[playerNum].ps->i;
+
+    if ((unsigned)spriteNum < MAXSPRITES)
+        sprite[spriteNum].cstat = (sprite[spriteNum].cstat | 32768) & ~(1 | 256);  // invisible; blocks neither movement nor shots
+}
+
 void P_QuickKill(DukePlayer_t * const pPlayer)
 {
+    if (P_Spectates(connecthead) && pPlayer == g_player[connecthead].ps)
+        return;  // NNBuild: a host that only watches is not killed
+
     P_PalFrom(pPlayer, 48, 48,48,48);
 
     sprite[pPlayer->i].extra = 0;
@@ -3494,6 +3522,10 @@ void P_GetInput(int playerNum)
 
     input_t input {};
 
+    // A controller's stick moves as fast as the keys at full tilt (walking, or
+    // running when running), and in proportion in between: CONTROL_ANALOGFULL
+    // is full tilt with the default settings (control.h). This divided by
+    // analogExtent, so the stick never went faster than about half the keys.
     if (BUTTON(gamefunc_Strafe))
     {
         static int strafeyaw;
@@ -3501,7 +3533,7 @@ void P_GetInput(int playerNum)
         input.svel = -(info.mousex + strafeyaw) >> 3;
         strafeyaw  = (info.mousex + strafeyaw) % 8;
 
-        input.svel -= info.dyaw * keyMove / analogExtent;
+        input.svel -= clamp(info.dyaw * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
     }
     else
     {
@@ -3517,8 +3549,8 @@ void P_GetInput(int playerNum)
     if (ud.mouseflip) input.q16horz = -input.q16horz;
 
     input.q16horz -= fix16_from_int(info.dpitch) / analogExtent * analogTurnAmount;
-    input.svel -= info.dx * keyMove / analogExtent;
-    input.fvel -= info.dz * keyMove / analogExtent;
+    input.svel -= clamp(info.dx * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
+    input.fvel -= clamp(info.dz * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
 
     if (BUTTON(gamefunc_Strafe))
     {
@@ -4418,7 +4450,8 @@ void P_DHGetInput(int const playerNum)
         input.svel = -(info.mousex + strafeyaw) >> 3;
         strafeyaw  = (info.mousex + strafeyaw) % 8;
 
-        input.svel -= info.dyaw * keyMove / analogExtent;
+        // The stick as P_GetInput: full tilt is the keys' speed.
+        input.svel -= clamp(info.dyaw * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
     }
     else
     {
@@ -4434,8 +4467,8 @@ void P_DHGetInput(int const playerNum)
     if (ud.mouseflip) input.q16horz = -input.q16horz;
 
     input.q16horz -= fix16_from_int(info.dpitch) / analogExtent * analogTurnAmount;
-    input.svel -= info.dx * keyMove / analogExtent;
-    input.fvel -= info.dz * keyMove / analogExtent;
+    input.svel -= clamp(info.dx * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
+    input.fvel -= clamp(info.dz * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
 
     if (BUTTON(gamefunc_Strafe))
     {
@@ -5448,7 +5481,7 @@ int P_FindOtherPlayer(int playerNum, int32_t *pDist)
 
     for (bssize_t TRAVERSE_CONNECT(otherPlayer))
     {
-        if (playerNum != otherPlayer && sprite[g_player[otherPlayer].ps->i].extra > 0)
+        if (playerNum != otherPlayer && sprite[g_player[otherPlayer].ps->i].extra > 0 && !P_Spectates(otherPlayer))
         {
             int otherPlayerDist = klabs(g_player[otherPlayer].ps->opos.x - g_player[playerNum].ps->pos.x) +
                                   klabs(g_player[otherPlayer].ps->opos.y - g_player[playerNum].ps->pos.y) +
@@ -7431,6 +7464,8 @@ void P_ProcessInput(int playerNum)
     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
     spritetype *const   pSprite = &sprite[pPlayer->i];
 
+    P_HideSpectator(playerNum);  // NNBuild: a host that only watches is not in the world (every tick, every machine)
+
     ++pPlayer->player_par;
 
     uint32_t playerBits = g_player[playerNum].inputBits->bits;
@@ -8459,7 +8494,7 @@ check_enemy_sprite:
             {
                 if (pPlayer->on_ground == 1)
                 {
-                    if (!REALITY && pPlayer->dummyplayersprite < 0)
+                    if (!REALITY && pPlayer->dummyplayersprite < 0 && !P_Spectates(playerNum))
                         pPlayer->dummyplayersprite = A_Spawn(pPlayer->i,PLAYERONWATER);
 
                     pPlayer->footprintcount = 6;

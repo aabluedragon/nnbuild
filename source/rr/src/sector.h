@@ -180,7 +180,7 @@ EXTERN_INLINE int32_t G_CheckPlayerInSector(int32_t sect)
 {
     int32_t i;
     for (TRAVERSE_CONNECT(i))
-        if ((unsigned)g_player[i].ps->i < MAXSPRITES && sprite[g_player[i].ps->i].sectnum == sect)
+        if ((unsigned)g_player[i].ps->i < MAXSPRITES && sprite[g_player[i].ps->i].sectnum == sect && !P_Spectates(i))  // NNBuild: not a host that only watches
             return i;
     return -1;
 }

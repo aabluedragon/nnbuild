@@ -24642,10 +24642,14 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     int32_t svel = 0, vel = 0;
     fix16_t q16aimvel = 0, q16angvel = 0;
 
+    // A controller's stick moves as fast as the keys at full tilt (walking, or
+    // running when running), and in proportion in between: CONTROL_ANALOGFULL
+    // is full tilt with the default settings (control.h). This divided by
+    // analogExtent, so the stick never went faster than about half the keys.
     if (BUTTON(gamefunc_Strafe) && !pp->sop)
     {
         svel = -info.mousex;
-        svel -= info.dyaw * keymove / analogExtent;
+        svel -= clamp(info.dyaw * keymove / CONTROL_ANALOGFULL, -keymove, keymove);
     }
     else
     {
@@ -24662,8 +24666,8 @@ getinput(SW_PACKET *loc, SWBOOL tied)
         q16aimvel = -q16aimvel;
 
     q16aimvel -= fix16_from_int(info.dpitch) * turnamount / analogExtent;
-    svel -= info.dx * keymove / analogExtent;
-    vel -= info.dz * keymove / analogExtent;
+    svel -= clamp(info.dx * keymove / CONTROL_ANALOGFULL, -keymove, keymove);
+    vel -= clamp(info.dz * keymove / CONTROL_ANALOGFULL, -keymove, keymove);
 
     if (BUTTON(gamefunc_Strafe) && !pp->sop)
     {
@@ -25108,6 +25112,10 @@ void drawoverheadmap(int cposx, int cposy, int czoom, short cang)
     for (i = 0; i < numsectors; i++)
         for (j = headspritesect[i]; j >= 0; j = nextspritesect[j])
         {
+            // NNBuild: a host that only watches is not in the match's world.
+            if (connecthead >= 0 && connecthead != screenpeek && PlayerSpectates(Player + connecthead)
+                && j == Player[connecthead].PlayerSprite)
+                continue;
             for (p=connecthead; p >= 0; p=connectpoint2[p])
             {
                 if (Player[p].PlayerSprite == j)

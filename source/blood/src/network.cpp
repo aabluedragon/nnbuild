@@ -97,9 +97,11 @@ char gNetAddress[48];
 int gNetPort = kNetDefaultPort;
 int gNetPortLocal = -1;
 
-const short kNetVersion = 0x24a;   // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces;
+const short kNetVersion = 0x24b;   // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces;
                                    // 0x249: the state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h;
-                                   // 0x24a: the state is the same for 32-bit and 64-bit programs
+                                   // 0x24a: the state is the same for 32-bit and 64-bit programs;
+                                   // 0x24b: a spectator's body is out of the world (playerHideSpectators), so the
+                                   // world goes on differently from 0x24a's
 
 PKT_STARTGAME gPacketStartGame;
 

@@ -549,6 +549,7 @@ These are the values of `operation` for `editor_edit`.
 | --- | --- | --- |
 | `room` | `points`: a list of at least three `[x, y]` pairs | Adds a sector with that outline. An edge with the same two end points as an existing solid wall becomes a portal. |
 | `extend` | `index`: a solid wall. Optional `depth`, from 128 to 32768. The default is 1536. | Adds a rectangular room behind the wall |
+| `wall_opening` | `index`: a wall. `shape`: `rectangle`, `ellipse`, `arch` or `polygon`. `width` (along the wall) and `height` (z units, 16 per map unit). Optional `u` (from the wall's first vertex; centred if left out), `v` (above the floor; default 0), `slices` (1 to 64; chosen from the width if left out) and `depth` (8 to 4096; default 64). A polygon gives `points` as `[u, v]` pairs instead of the box. | Cuts the shape into the wall: a niche, a passage to the room behind, or a new shape for a doorway or portal (see [Cut openings in walls](building-tools.md#cut-openings-in-walls)). The answer's `result` says what was built. |
 | `split` | `index`: a wall | Adds a vertex at the middle of the wall |
 | `move_vertex` | `index`: the wall that starts at the vertex. `x`, `y`. | Moves the vertex, together with the corners joined to it |
 | `sprite` | `tile`, `x`, `y`. Optional `sector` to prefer. | Places a sprite on the floor |

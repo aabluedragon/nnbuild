@@ -947,6 +947,7 @@ nnbuild_game_objs := \
     editorboard.cpp \
     editorlive.cpp \
     editortools.cpp \
+    editoropening.cpp \
     editormcp.cpp \
     editorproject.cpp \
     editorprefab.cpp \

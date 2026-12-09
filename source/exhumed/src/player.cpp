@@ -477,6 +477,15 @@ void PlayerInterruptKeys()
     int fvel = 0, svel = 0;
     fix16_t q16avel = 0, q16horz = 0;
 
+    // A controller's stick moves as fast as the keys at full tilt (walking, or
+    // running when running), and in proportion in between: CONTROL_ANALOGFULL
+    // is full tilt with the default settings (control.h). Its share is counted
+    // in 1/256 of the keys' steps, which are only 6 and 12. This divided by
+    // analogExtent in whole steps, so the stick went half as fast as the keys
+    // at most, and a half push a third of that.
+    int const stickMove = keyMove << 8;
+    int stickF = 0, stickS = 0;
+
     if (BUTTON(gamefunc_Strafe))
     {
         static int strafeyaw;
@@ -484,7 +493,7 @@ void PlayerInterruptKeys()
         svel = -(info.mousex + strafeyaw) >> 6;
         strafeyaw  = (info.mousex + strafeyaw) % 64;
 
-        svel -= info.dyaw * keyMove / analogExtent;
+        stickS -= clamp(info.dyaw * stickMove / CONTROL_ANALOGFULL, -stickMove, stickMove);
     }
     else
     {
@@ -500,8 +509,8 @@ void PlayerInterruptKeys()
     if (mouseflip) q16horz = -q16horz;
 
     q16horz -= fix16_from_int(info.dpitch) / analogExtent * analogTurnAmount;
-    svel -= info.dx * keyMove / analogExtent;
-    fvel -= info.dz * keyMove / analogExtent;
+    stickS -= clamp(info.dx * stickMove / CONTROL_ANALOGFULL, -stickMove, stickMove);
+    stickF -= clamp(info.dz * stickMove / CONTROL_ANALOGFULL, -stickMove, stickMove);
 
     if (BUTTON(gamefunc_Strafe))
     {
@@ -561,14 +570,15 @@ void PlayerInterruptKeys()
     if (BUTTON(gamefunc_Move_Backward))
         fvel += -keyMove;
 
-    fvel = clamp(fvel, -12, 12);
-    svel = clamp(svel, -12, 12);
+    // In 1/256 of a step from here on, the keys' and the stick's together.
+    fvel = clamp((fvel << 8) + stickF, -12 << 8, 12 << 8);
+    svel = clamp((svel << 8) + stickS, -12 << 8, 12 << 8);
 
     if (!bFollowMode && nMapMode)
     {
         mapTurn += q16avel << 3;
-        mapForward += fvel << 8;
-        mapStrafe += svel << 8;;
+        mapForward += fvel;
+        mapStrafe += svel;
 
         lPlayerYVel = 0;
         lPlayerXVel = 0;
@@ -580,8 +590,8 @@ void PlayerInterruptKeys()
 
     inita &= kAngleMask;
 
-    lPlayerXVel += fvel * Cos(inita) + svel * Sin(inita);
-    lPlayerYVel += fvel * Sin(inita) - svel * Cos(inita);
+    lPlayerXVel += (fvel * Cos(inita) + svel * Sin(inita)) >> 8;
+    lPlayerYVel += (fvel * Sin(inita) - svel * Cos(inita)) >> 8;
 
     lPlayerXVel -= (lPlayerXVel >> 5) + (lPlayerXVel >> 6);
     lPlayerYVel -= (lPlayerYVel >> 5) + (lPlayerYVel >> 6);
@@ -924,6 +934,33 @@ short GetPlayerFromSprite(short nSprite)
     return RunData[sprite[nSprite].owner].nVal;
 }
 
+// NNBuild: a host without a window (--headless, a dedicated server) only
+// watches, but it has a player and a body like everybody else. Every machine
+// knows it does (ExNet_PlayerSpectates: the host said so at the start), so
+// every machine takes that player out of the world, at the same tick: its
+// body, its double (the copy shown above water) and its floor marker are
+// never drawn, nothing collides with them, shots, projectiles and explosions
+// pass them by, and the enemies, which look only for a player sprite with
+// those bits, never see it (FindPlayer). It is also not hurt (FuncPlayer),
+// picks nothing up and touches no floor trigger. Applied again at every tick,
+// as the game sets those bits itself (a restart, the double).
+static void PlayerHideSpectator(short nPlayer)
+{
+    if (!ExNet_PlayerSpectates(nPlayer))
+        return;
+
+    short const nSprite = PlayerList[nPlayer].nSprite;
+    short const nDopple = nDoppleSprite[nPlayer];
+    short const nFloor = nPlayerFloorSprite[nPlayer];
+
+    if ((unsigned)nSprite < kMaxSprites)
+        sprite[nSprite].cstat = (sprite[nSprite].cstat | 0x8000) & ~0x101;
+    if ((unsigned)nDopple < kMaxSprites)
+        sprite[nDopple].cstat = (sprite[nDopple].cstat | 0x8000) & ~0x101;
+    if ((unsigned)nFloor < kMaxSprites)
+        sprite[nFloor].cstat |= 0x8000;
+}
+
 void RestartPlayer(short nPlayer)
 {
     int nSprite = PlayerList[nPlayer].nSprite;
@@ -1124,6 +1161,8 @@ void RestartPlayer(short nPlayer)
     }
 
     BuildRa(nPlayer);
+
+    PlayerHideSpectator(nPlayer);   // NNBuild: unless it is a host that only watches
 
     if (nPlayer == nLocalPlayer)
     {
@@ -1516,6 +1555,9 @@ static void PlayerPickupKey(int nPlayer, int nKey, int nSprite, int nItem)
 
 void PlayerCheckItemPickup(int nPlayer, int nPickupSprite, int valueFlag)
 {
+    if (ExNet_PlayerSpectates(nPlayer))
+        return;   // NNBuild: a host that only watches picks nothing up
+
     int nPlayerSprite = PlayerList[nPlayer].nSprite;
 
     if (nPickupSprite >= 0 && sprite[nPickupSprite].statnum >= 900)
@@ -2267,8 +2309,8 @@ void FuncPlayer(int a, int nDamage, int nRun)
 
         case 0xA0000:
         {
-            if (PlayerList[nPlayer].nHealth <= 0) {
-                return;
+            if (PlayerList[nPlayer].nHealth <= 0 || ExNet_PlayerSpectates(nPlayer)) {
+                return;   // NNBuild: a host that only watches is not hurt
             }
 
             nDamage = runlist_CheckRadialDamage(nPlayerSprite);
@@ -2294,8 +2336,8 @@ void FuncPlayer(int a, int nDamage, int nRun)
             }
 
             // ok continue case 0x80000 as normal, loc_1C57C
-            if (!PlayerList[nPlayer].nHealth) {
-                return;
+            if (!PlayerList[nPlayer].nHealth || ExNet_PlayerSpectates(nPlayer)) {
+                return;   // NNBuild: a host that only watches is not hurt
             }
 
             if (!PlayerList[nPlayer].invincibility)
@@ -2400,6 +2442,8 @@ void FuncPlayer(int a, int nDamage, int nRun)
 
         case 0x20000:
         {
+            PlayerHideSpectator(nPlayer);   // NNBuild: every tick, on every machine
+
             sprite[nPlayerSprite].xvel = sPlayerInput[nPlayer].xVel >> 14;
             sprite[nPlayerSprite].yvel = sPlayerInput[nPlayer].yVel >> 14;
 
@@ -3135,7 +3179,11 @@ loc_1AB8E:
                 PlayerCheckItemPickup(nPlayer, nPickupSprite, var_30);
 
                 // CORRECT ? // loc_1BAF9:
-                if (bTouchFloor)
+                // NNBuild: a host that only watches sets off no floor or
+                // sector trigger, where it stands or where a lift takes it.
+                bool const bTriggers = !ExNet_PlayerSpectates(nPlayer);
+
+                if (bTouchFloor && bTriggers)
                 {
                     if (sector[sprite[nPlayerSprite].sectnum].lotag > 0)
                     {
@@ -3143,7 +3191,7 @@ loc_1AB8E:
                     }
                 }
 
-                if (nSector != sprite[nPlayerSprite].sectnum)
+                if (nSector != sprite[nPlayerSprite].sectnum && bTriggers)
                 {
                     if (sector[nSector].lotag > 0)
                     {
@@ -3624,6 +3672,8 @@ loc_1BD2E:
             {
                 sprite[nDopple].cstat = 0x8000;
             }
+
+            PlayerHideSpectator(nPlayer);   // NNBuild: the double too, after the lines above
 
             MoveWeapons(nPlayer);
             return;

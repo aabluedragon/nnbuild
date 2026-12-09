@@ -728,7 +728,7 @@ void CONFIG_SetDefaults(void)
         JoystickAnalogueDead[i] = joystickanalogdeaddefaults[i];
         JoystickAnalogueSaturate[i] = joystickanalogsaturatedefaults[i];
         CONTROL_SetAnalogAxisScale(i, JoystickAnalogueScale[i], controldevice_joystick);
-        JOYSTICK_SetDeadZone(i, JoystickAnalogueDead[i], JoystickAnalogueSaturate[i]);
+        CONFIG_SetJoystickDeadZone(i);
 
         JoystickDigitalFunctions[i][0] = CONFIG_FunctionNameToNum(joystickdigitaldefaults[i*2]);
         JoystickDigitalFunctions[i][1] = CONFIG_FunctionNameToNum(joystickdigitaldefaults[i*2+1]);
@@ -842,6 +842,20 @@ void CONFIG_SetupMouse(void)
 }
 
 
+// Blood keeps a stick's dead zone and saturation as parts of its push in 16.16
+// fixed point (its menu shows them as percentages, up to 50 %): the dead zone
+// is the part in the middle that does nothing, the saturation the part at the
+// edge that counts as pushed all the way. The controller code takes 0..10000
+// for where the push starts to count and where it is full. They were handed
+// to it as they were, so moving started at two thirds of the push and never
+// got to full speed, and turning and looking hardly worked at all.
+void CONFIG_SetJoystickDeadZone(int axis)
+{
+    int const dead = clamp(mulscale16(JoystickAnalogueDead[axis], 10000), 0, 10000);
+    int const full = clamp(10000 - mulscale16(JoystickAnalogueSaturate[axis], 10000), dead, 10000);
+    JOYSTICK_SetDeadZone(axis, dead, full);
+}
+
 void CONFIG_SetupJoystick(void)
 {
     int32_t i;
@@ -911,6 +925,19 @@ void CONFIG_SetupJoystick(void)
         JoystickAnalogueSnap[i] = scale;
     }
 
+    // Settings saved by earlier versions hold the old defaults of the left
+    // stick (strafing and moving): full at 55 % of the push (saturation 0.45),
+    // strafing at 0.4 of the speed. Nobody chose those: take the new ones.
+    for (i=0; i<2; i++)
+    {
+        if (JoystickAnalogueSaturate[i] == fix16_from_float(0.45f))
+        {
+            JoystickAnalogueScale[i] = joystickanalogscaledefaults[i];
+            JoystickAnalogueDead[i] = joystickanalogdeaddefaults[i];
+            JoystickAnalogueSaturate[i] = joystickanalogsaturatedefaults[i];
+        }
+    }
+
     for (i=0; i<MAXJOYBUTTONSANDHATS; i++)
     {
         CONTROL_MapButton(JoystickFunctions[i][0], i, 0, controldevice_joystick);
@@ -922,7 +949,7 @@ void CONFIG_SetupJoystick(void)
         CONTROL_MapDigitalAxis(i, JoystickDigitalFunctions[i][0], 0);
         CONTROL_MapDigitalAxis(i, JoystickDigitalFunctions[i][1], 1);
         CONTROL_SetAnalogAxisScale(i, JoystickAnalogueScale[i], controldevice_joystick);
-        JOYSTICK_SetDeadZone(i, JoystickAnalogueDead[i], JoystickAnalogueSaturate[i]);
+        CONFIG_SetJoystickDeadZone(i);
         CONTROL_SetAnalogAxisInvert(i, JoystickAnalogueInvert[i]);
         JOYSTICK_SetSnapZone(i, JoystickAnalogueSnap[i]);
     }

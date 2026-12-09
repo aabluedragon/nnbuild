@@ -500,6 +500,11 @@ void        CheckPickUp(PLAYER *pPlayer);
 int         ActionScan(PLAYER *pPlayer, int *a2, int *a3);
 void        ProcessInput(PLAYER *pPlayer);
 void        playerProcess(PLAYER *pPlayer);
+// NNBuild: a player that only watches (-mp_spectating, named "spectator": a
+// server's own player). It dies as it comes in and stays dead; its body is
+// kept out of the world (playerHideSpectators).
+bool        playerIsSpectator(int nPlayer);
+void        playerHideSpectators(void);
 spritetype *playerFireMissile(PLAYER *pPlayer, int a2, int a3, int a4, int a5, int a6);
 spritetype *playerFireThing(PLAYER *pPlayer, int a2, int a3, int thingType, int a5);
 void        playerFrag(PLAYER *pKiller, PLAYER *pVictim);

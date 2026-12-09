@@ -2093,15 +2093,12 @@ void P_GetInput(int snum, bool uncapped)
 
     // A controller's stick: as fast as the keys at full tilt (walking, or
     // running when running), in proportion in between. info.dx/dz come from
-    // the controller code with its sensitivity applied; 17476 is full tilt
-    // with the default settings (32767 x in_joyunit 0.2 x scale 65536/24576).
+    // the controller code with its sensitivity applied; CONTROL_ANALOGFULL is
+    // full tilt with the default settings (control.h).
     // It used to take info.dx as it was (any touch strafed at full speed) and
     // info.dz / 64 (full speed at a third of the way).
-    {
-        constexpr int32_t analogFull = 17476;
-        tempInput.svel -= clamp(info.dx * keymove / analogFull, -keymove, keymove);
-        tempInput.fvel -= clamp(info.dz * keymove / analogFull, -keymove, keymove);
-    }
+    tempInput.svel -= clamp(info.dx * keymove / CONTROL_ANALOGFULL, -keymove, keymove);
+    tempInput.fvel -= clamp(info.dz * keymove / CONTROL_ANALOGFULL, -keymove, keymove);
 
     if (BUTTON(gamefunc_Strafe))
     {

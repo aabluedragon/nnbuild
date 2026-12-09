@@ -2575,6 +2575,8 @@ static void G_DrawOverheadMap(int cposx, int cposy, int czoom, short cang)
     for(ALL_PLAYERS(p))
     {
         if (ud.scrollmode && p == screenpeek) continue;
+        // NNBuild: a dedicated server's own player is not in the match.
+        if (g_netServerDedicated && p == connecthead && p != screenpeek) continue;
 
         ox = sprite[g_player[p].ps->i].x-cposx;
         oy = sprite[g_player[p].ps->i].y-cposy;

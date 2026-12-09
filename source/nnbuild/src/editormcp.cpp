@@ -50,23 +50,27 @@ char const tools[] = R"json({
    "inputSchema":{"type":"object","properties":{"kind":{"enum":["map","sectors","walls","sprites"]},"index":{"type":"integer","minimum":0},"count":{"type":"integer","minimum":1,"maximum":80}},"additionalProperties":false}},
   {"name":"editor_presence","description":"Move your visible cursor and select an object for other participants to see.",
    "inputSchema":{"type":"object","properties":{"kind":{"enum":["none","sector","wall","vertex","sprite","start"]},"index":{"type":"integer","minimum":0},"x":{"type":"integer"},"y":{"type":"integer"},"clear":{"type":"boolean"}},"additionalProperties":false}},
-  {"name":"editor_edit","description":"Commit one edit against a revision you inspected. Map coordinates are Build units. Use editor_inspect for record indexes and properties.",
+  {"name":"editor_edit","description":"Commit one edit against a revision you inspected. Map coordinates are Build units. Use editor_inspect for record indexes and properties. wall_opening cuts a rectangle, ellipse, arch or polygon into wall index: u along the wall from its first vertex and v in z units above the floor place the shape's lower-left corner; width, height or polygon points of [u, v]; slices for round edges; depth for a niche or the thickest wall to pass through.",
    "inputSchema":{"type":"object","required":["revision","operation"],"properties":{
       "revision":{"type":"integer","minimum":1},
-      "operation":{"enum":["room","extend","split","move_vertex","sprite","move_sprite","start","set","delete","batch"]},
+      "operation":{"enum":["room","extend","split","move_vertex","sprite","move_sprite","start","set","delete","wall_opening","batch"]},
       "label":{"type":"string","maxLength":64},
       "edits":{"type":"array","minItems":1,"maxItems":64,"items":{"type":"object","required":["operation"],"properties":{
-        "operation":{"enum":["room","extend","split","move_vertex","sprite","move_sprite","start","set","delete"]},
+        "operation":{"enum":["room","extend","split","move_vertex","sprite","move_sprite","start","set","delete","wall_opening"]},
         "kind":{"enum":["sector","wall","sprite","start"]},"index":{"type":"integer","minimum":0},"sector":{"type":"integer","minimum":0},
         "x":{"type":"integer"},"y":{"type":"integer"},"angle":{"type":"integer","minimum":0,"maximum":2047},
-        "tile":{"type":"integer","minimum":0},"depth":{"type":"integer","minimum":128,"maximum":32768},
+        "tile":{"type":"integer","minimum":0},"depth":{"type":"integer","minimum":8,"maximum":32768},
+        "shape":{"enum":["rectangle","ellipse","arch","polygon"]},"u":{"type":"integer"},"v":{"type":"integer"},
+        "width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1},"slices":{"type":"integer","minimum":1,"maximum":64},
         "points":{"type":"array","minItems":3,"maxItems":8192,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}},
         "properties":{"type":"object","additionalProperties":{"type":"integer"}}
       },"additionalProperties":false}},
       "kind":{"enum":["sector","wall","sprite","start"]},
       "index":{"type":"integer","minimum":0},"sector":{"type":"integer","minimum":0},
       "x":{"type":"integer"},"y":{"type":"integer"},"angle":{"type":"integer","minimum":0,"maximum":2047},
-      "tile":{"type":"integer","minimum":0},"depth":{"type":"integer","minimum":128,"maximum":32768},
+      "tile":{"type":"integer","minimum":0},"depth":{"type":"integer","minimum":8,"maximum":32768},
+      "shape":{"enum":["rectangle","ellipse","arch","polygon"]},"u":{"type":"integer"},"v":{"type":"integer"},
+      "width":{"type":"integer","minimum":1},"height":{"type":"integer","minimum":1},"slices":{"type":"integer","minimum":1,"maximum":64},
       "points":{"type":"array","minItems":3,"maxItems":8192,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}},
       "properties":{"type":"object","additionalProperties":{"type":"integer"}}
    },"additionalProperties":false}},
@@ -561,6 +565,7 @@ struct Mcp
     LiveSession session;
     Presence presence;
     std::string address, name;
+    std::string editNote; // what the last editor_edit built, when it says more than the revision
     bool embedded = false, native = false;
 
     bool ready() const { return embedded ? GetWorkspace().board != nullptr : session.mode() == LiveMode::Joined; }
@@ -770,24 +775,29 @@ struct Mcp
             p.kind = kind; p.index = index; p.position = pos; p.cursor = true;
         };
         bool changed = false;
-        if (operation == "room")
-        {
+        auto readPoints = [&](std::vector<vec2_t> &outline) {
             auto const points = sjson_find_member(input, "points");
             const int count = points && points->tag == SJSON_ARRAY ? sjson_child_count(points) : 0;
-            if (count >= 3 && count <= MAXWALLSV7)
+            if (count < 3 || count > MAXWALLSV7)
+                return false;
+            sjson_node *point;
+            sjson_foreach(point, points)
             {
-                std::vector<vec2_t> outline;
-                sjson_node *point;
-                sjson_foreach(point, points)
-                {
-                    int64_t x, y;
-                    if (point->tag != SJSON_ARRAY || sjson_child_count(point) != 2 ||
-                        !integer(sjson_find_element(point, 0), -BXY_MAX, BXY_MAX, x) ||
-                        !integer(sjson_find_element(point, 1), -BXY_MAX, BXY_MAX, y))
-                        break;
-                    outline.push_back({int(x), int(y)});
-                }
-                changed = int(outline.size()) == count && board.addRoom(outline);
+                int64_t x, y;
+                if (point->tag != SJSON_ARRAY || sjson_child_count(point) != 2 ||
+                    !integer(sjson_find_element(point, 0), -BXY_MAX, BXY_MAX, x) ||
+                    !integer(sjson_find_element(point, 1), -BXY_MAX, BXY_MAX, y))
+                    return false;
+                outline.push_back({int(x), int(y)});
+            }
+            return true;
+        };
+        if (operation == "room")
+        {
+            std::vector<vec2_t> outline;
+            if (readPoints(outline))
+            {
+                changed = board.addRoom(outline);
                 if (changed)
                 {
                     selectAt(ObjectKind::Sector, board.sectors.size() - 1, outline.back());
@@ -801,8 +811,12 @@ struct Mcp
             if (operation == "extend")
             {
                 int depth = 1536;
-                changed = (!sjson_find_member(input, "depth") || argument(input, "depth", 128, 32768, depth)) &&
-                          board.extendRoom(index, depth);
+                if (sjson_find_member(input, "depth") && !argument(input, "depth", 128, 32768, depth))
+                {
+                    error = "Extend a room from 128 to 32768 units deep.";
+                    return false;
+                }
+                changed = board.extendRoom(index, depth);
                 if (changed)
                 {
                     selectAt(ObjectKind::Sector, board.sectors.size() - 1, board.walls[index].xy);
@@ -828,6 +842,65 @@ struct Mcp
                     changed = true;
                 }
             }
+        }
+        else if (operation == "wall_opening")
+        {
+            WallOpening opening;
+            std::string const shape = stringOf(input, "shape");
+            if (shape == "ellipse") opening.shape = OpeningShape::Ellipse;
+            else if (shape == "arch") opening.shape = OpeningShape::Arch;
+            else if (shape == "polygon") opening.shape = OpeningShape::Polygon;
+            else if (!shape.empty() && shape != "rectangle")
+            {
+                error = "Choose a rectangle, ellipse, arch or polygon shape.";
+                return false;
+            }
+            auto optional = [&](char const *key, int low, int high, int &out) {
+                return !sjson_find_member(input, key) || argument(input, key, low, high, out);
+            };
+            if (!indexed(board.walls.size()))
+            {
+                error = "Choose an existing wall index.";
+                return false;
+            }
+            opening.wall = index;
+            if (!optional("slices", 1, 64, opening.slices) || !optional("depth", 8, 4096, opening.depth))
+            {
+                error = "Use 1 to 64 slices and a depth from 8 to 4096 units.";
+                return false;
+            }
+            if (opening.shape == OpeningShape::Polygon)
+            {
+                if (!readPoints(opening.points))
+                {
+                    error = "A polygon needs points as at least three [u, v] pairs.";
+                    return false;
+                }
+            }
+            else
+            {
+                auto const &w = board.walls[index];
+                auto const end = board.walls[w.point2].xy;
+                int const length = int(std::hypot(double(end.x) - w.x, double(end.y) - w.y));
+                if (!argument(input, "width", 1, 65536, opening.width) || !argument(input, "height", 1, 1 << 24, opening.height))
+                {
+                    error = "Supply the shape's width in Build units and height in z units.";
+                    return false;
+                }
+                opening.u = (length - opening.width) / 2;
+                if (!optional("u", -BXY_MAX, BXY_MAX, opening.u) || !optional("v", -(1 << 24), 1 << 24, opening.v))
+                {
+                    error = "Use u along the wall and v above the floor in Build units.";
+                    return false;
+                }
+            }
+            OpeningResult result;
+            if (!AddWallOpening(board, opening, result, error))
+                return false;
+            editNote = result.summary;
+            selectAt(ObjectKind::Sector, result.firstSector, board.walls[board.sectors[result.firstSector].wallptr].xy);
+            p.activity = Activity::DrawRoom;
+            changed = true;
         }
         else if (operation == "sprite" || operation == "move_sprite" || operation == "start")
         {
@@ -930,6 +1003,7 @@ struct Mcp
         auto const &before = draft();
         Board board = before;
         auto p = embedded ? workspace.presence : presence;
+        editNote.clear();
         std::string const operation = stringOf(input, "operation");
         auto const batch = operation == "batch";
         std::string label = stringOf(input, "label");
@@ -1274,7 +1348,12 @@ struct Mcp
         if (tool == "editor_presence" && showPresence(args, error))
             return status(ctx);
         if (tool == "editor_edit" && edit(ctx, args, error))
-            return status(ctx);
+        {
+            auto const out = status(ctx);
+            if (!editNote.empty())
+                sjson_put_string(ctx, out, "result", editNote.c_str());
+            return out;
+        }
         if (tool == "editor_export")
         {
             std::string const path = stringOf(args, "path");

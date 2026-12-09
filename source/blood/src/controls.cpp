@@ -83,7 +83,7 @@ void ctrlInit(void)
 
     // JBF 20040215: evil and nasty place to do this, but joysticks are evil and nasty too
     for (int i = 0; i < joystick.numAxes; i++)
-        JOYSTICK_SetDeadZone(i, JoystickAnalogueDead[i], JoystickAnalogueSaturate[i]);
+        CONFIG_SetJoystickDeadZone(i);
     CONTROL_DefineFlag(gamefunc_Move_Forward, false);
     CONTROL_DefineFlag(gamefunc_Move_Backward, false);
     CONTROL_DefineFlag(gamefunc_Turn_Left, false);
@@ -640,13 +640,18 @@ void ctrlGetInput(void)
     if (CONTROL_JoystickEnabled) // controller input
     {
         constexpr float analogExtent  = 32767.f; // KEEPINSYNC sdlayer.cpp
-        input.strafe = fix16_ssub(input.strafe, fix16_from_float(scaleAdjustmentToInterval(info.dx / analogExtent)));
-        input.forward = fix16_ssub(input.forward, fix16_from_float(scaleAdjustmentToInterval(info.dz / analogExtent)));
-        if (!run) // when autorun is off/run is not held, reduce overall speed for controller
-        {
-            input.strafe = clamp(input.strafe, -256, 256);
-            input.forward = clamp(input.forward, -256, 256);
-        }
+        // The stick is held like a key: a tick moves as far as the stick is
+        // pushed, full tilt (CONTROL_ANALOGFULL, control.h) at the keys' speed,
+        // walking or running as with the keys, and in proportion in between.
+        // Like the keys above, it tops up what the tick already has, however
+        // many frames are drawn in it. It used to add the stick unscaled on
+        // every frame: running, any push was full speed; walking was held to
+        // 256 a frame, so the speed was the frame rate's.
+        auto const topUp = [](int has, int want) { return want > 0 ? max(want - has, 0) : want < 0 ? min(want - has, 0) : 0; };
+        int const stickStrafe = clamp(-info.dx * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
+        int const stickForward = clamp(-info.dz * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
+        input.strafe += topUp(gInput.strafe + input.strafe, stickStrafe);
+        input.forward += topUp(gInput.forward + input.forward, stickForward);
         if (info.mousey == 0)
         {
             if (gMouseAim)

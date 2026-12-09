@@ -64,6 +64,17 @@ anything. Preserve intentional layout, effects, and texture choices.
 | `start` | `x`, `y`, optional `sector` and `angle` |
 | `set` | `kind`, `index` for records, and numeric `properties` |
 | `delete` | `kind` of `sector` or `sprite` and its `index` |
+| `wall_opening` | Wall `index`, `shape` (`rectangle`, `ellipse`, `arch` or `polygon`), `width` and `height`, optional `u`, `v`, `slices` and `depth`; a polygon gives `points` as `[u, v]` pairs instead |
+
+A `wall_opening` measures `u` along the wall from its first vertex, the
+left end when facing the wall from its sector, and `v` in z units above the
+floor. The default `u` centers the shape, `v` defaults to 0, `slices`
+defaults to automatic, and `depth` to 64. Heights use 16 z units per map
+unit, so a circle 512 wide is 8192 tall. The cut becomes a niche, a passage
+into a room behind the wall within `depth`, a replacement for a thin
+doorway sector, or a cut `depth` units into the room behind a portal. A
+refused cut returns the reason; a successful one reports what it built in
+`result`.
 
 To apply `set`, use the editable field names from the corresponding
 `editor_inspect` record. Geometry references and record indexes come from

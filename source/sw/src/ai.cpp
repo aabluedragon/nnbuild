@@ -387,7 +387,21 @@ DoActorPickClosePlayer(short SpriteNum)
         goto TARGETACTOR;
 
     // Set initial target to Player 0
+    // NNBuild: or the first one who plays, when Player 0 is a host that only
+    // watches (PlayerSpectates): it is not in the match's world, and no
+    // monster goes for it.
     u->tgt_sp = Player->SpriteP;
+    if (PlayerSpectates(Player))
+    {
+        TRAVERSE_CONNECT(pnum)
+        {
+            if (!PlayerSpectates(&Player[pnum]))
+            {
+                u->tgt_sp = Player[pnum].SpriteP;
+                break;
+            }
+        }
+    }
 
     if (TEST(u->Flags2, SPR2_DONT_TARGET_OWNER))
     {
@@ -395,7 +409,7 @@ DoActorPickClosePlayer(short SpriteNum)
         {
             pp = &Player[pnum];
 
-            if (sp->owner == pp->PlayerSprite)
+            if (sp->owner == pp->PlayerSprite || PlayerSpectates(pp))
                 continue;
 
             u->tgt_sp = pp->SpriteP;
@@ -409,6 +423,9 @@ DoActorPickClosePlayer(short SpriteNum)
     TRAVERSE_CONNECT(pnum)
     {
         pp = &Player[pnum];
+
+        if (PlayerSpectates(pp))   // NNBuild: a host that only watches
+            continue;
 
         // Zombies don't target their masters!
         if (TEST(u->Flags2, SPR2_DONT_TARGET_OWNER))
@@ -439,6 +456,9 @@ DoActorPickClosePlayer(short SpriteNum)
     TRAVERSE_CONNECT(pnum)
     {
         pp = &Player[pnum];
+
+        if (PlayerSpectates(pp))   // NNBuild: a host that only watches
+            continue;
 
         // Zombies don't target their masters!
         if (TEST(u->Flags2, SPR2_DONT_TARGET_OWNER))

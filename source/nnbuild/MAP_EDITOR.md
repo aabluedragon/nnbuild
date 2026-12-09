@@ -48,6 +48,44 @@ data archive in the same launch.
   lift travel. **Pick cut** positions the section in Plan. Click a level in
   Section or use **All floors** in Plan to filter what you see and select.
 
+## Cut openings in walls
+
+Choose **Build → Wall opening**, or select a wall and click **Cut an
+opening** in the Inspector. The editor switches to 3D. Choose
+**Rectangle**, **Ellipse**, **Arch** or **Polygon**, then drag across a
+wall to draw the shape. For a polygon, click its corners, then click the
+first corner or press Enter. Backspace removes the last corner. The shape
+snaps to the toolbar grid. Hold Alt to draw freely, or Shift to keep an
+ellipse or arch round.
+
+The outline shows each slice of the cut and turns red when the cut cannot
+be made. The window says why. Adjust **Along wall**, **Above floor**,
+**Width** and **Height** if needed, then click **Cut opening** or press
+Enter. Escape clears the shape. Heights are in z units, 16 per map unit,
+so a circle 256 units wide is 4096 tall.
+
+The cut is made of classic sectors, one per slice. Their floors and
+ceilings follow the bottom and top of the shape, and round edges use sloped
+slices. **Slices** sets their number; **Auto** picks one from the width.
+New walls, floors and ceilings use the cut wall's tile, shade and palette,
+and the wall's texture continues across the cut.
+
+- On a one-sided wall with nothing behind it within **Depth**, the cut is a
+  niche of that depth.
+- If another room lies behind the wall within **Depth**, the cut becomes a
+  passage into that room. Its wall must face the opening across the whole
+  width.
+- On a portal into a thin doorway sector with four walls, the opening
+  replaces the doorway. The doorway must have no tags or sprites.
+- On any other portal, the rest of the portal is closed and the cut
+  reaches **Depth** units into the room behind.
+
+The editor refuses a cut that leaves the wall's face, overhangs itself, or
+meets the room behind only in part. A polygon must be one span at every
+point along the wall. The editor also refuses a cut that crosses other
+walls, covers a sprite or the player start, or leaves slices too thin to
+build. Each cut is one undo step and works in live sessions.
+
 ## Link mechanisms
 
 Choose a preset in **Build → Linked mechanisms** for Duke3D 1.3D and Atomic.
@@ -230,8 +268,9 @@ its own authenticated HTTPS proxy to the endpoint. Set
 Use `editor_status` and `editor_inspect` to read the current draft and
 revision. Use `editor_presence` to point to a world position and select an
 object. `editor_edit` changes geometry, places entities and player starts,
-and sets classic map properties. `editor_export` writes a local version 7 map
-on the adapter's machine.
+and sets classic map properties. Its `wall_opening` operation cuts a shape
+into a wall as described in [Cut openings in walls](#cut-openings-in-walls).
+`editor_export` writes a local version 7 map on the adapter's machine.
 
 For related edits, call `editor_edit` with `operation: "batch"`, the latest
 `revision`, an optional `label`, and an array of up to 64 `edits`. Each

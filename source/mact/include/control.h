@@ -109,6 +109,13 @@ typedef struct
     int32_t mousey;
 } ControlInfo;
 
+// What dx (strafing) and dz (moving) read with the stick pushed all the way and
+// the default settings: 32767 x in_joyunit 0.2 x axis scale 65536 / 24576
+// (DEFAULTJOYUNIT and DEFAULTAXISSCALE in _control.h). Each game makes this its
+// movement keys' speed, and the speed in between in proportion. Dividing by the
+// axis's whole range (32767) instead gave a little over half the keys' speed.
+#define CONTROL_ANALOGFULL 17476
+
 typedef enum
 {
     controltype_keyboard,

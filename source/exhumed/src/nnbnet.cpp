@@ -183,6 +183,10 @@ static uint8_t     s_activeSlot[kMaxPlayers];
 static int         s_slotToPlayer[kMaxPlayers];
 static int         s_activePlayers;
 static int         s_rosterReady;
+// The host has no window and only watches (ExNet_PlayerSpectates). The host
+// decides it and sends it with the roster at the start, and in the state of
+// the match to a newcomer, so every machine has the same value.
+static int         s_hostSpectates;
 
 // ---- late-join staging -----------------------------------------------------
 static int         s_lateJoinEnabled;
@@ -270,6 +274,11 @@ static int ExNet_SlotActive(int slot)
 static int ExNet_PlayerForSlot(int slot)
 {
     return ExNet_SlotActive(slot) ? s_slotToPlayer[slot] : -1;
+}
+
+int ExNet_PlayerSpectates(int player)
+{
+    return s_enabled && s_hostSpectates && player >= 0 && player == ExNet_PlayerForSlot(connecthead);
 }
 
 static int ExNet_ApplyRoster(uint8_t const *slots)
@@ -531,13 +540,16 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             // packet, so it cannot be mistaken for an ordinary connection.
             uint8_t slots[kMaxPlayers];
             NNB_GetBytes(&r, slots, sizeof(slots));
-            if (!r.ok || NNB_ReadLeft(&r) || from != connecthead || ExNet_IsServer() || s_rosterReady)
+            int const hostSpectates = NNB_Get8(&r);
+            if (!r.ok || NNB_ReadLeft(&r) || from != connecthead || ExNet_IsServer() || s_rosterReady || hostSpectates > 1)
                 break;
             for (int slot = 0; slot < kMaxPlayers; slot++)
                 if (slots[slot] > 1)
                     return;
+            s_hostSpectates = hostSpectates;
             if (ExNet_ApplyRoster(slots))
-                LOG_F(INFO, "Exhumed net: received initial roster (%d active player(s))", s_activePlayers);
+                LOG_F(INFO, "Exhumed net: received initial roster (%d active player(s))%s", s_activePlayers,
+                      s_hostSpectates ? "; the host has no window and only watches" : "");
             break;
         }
 
@@ -809,10 +821,11 @@ static void ExNet_Pump(void)
 
 static void ExNet_SendRoster(void)
 {
-    uint8_t pkt[1 + kMaxPlayers];
+    uint8_t pkt[1 + kMaxPlayers + 1];
     nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
     NNB_Put8(&w, EXNET_PT_ROSTER);
     NNB_PutBytes(&w, s_activeSlot, sizeof(s_activeSlot));
+    NNB_Put8(&w, s_hostSpectates);
     ExNet_Broadcast(pkt, w.len);
 }
 
@@ -1264,10 +1277,13 @@ static int ExNet_SendLateSnapshot(void)
     }
 
     // The image goes in the state container every game shares
-    // (glue/nnbstate.h): one section, SAVE, packed. The container's format is
-    // the EXSN version; it carries the size and checksum.
+    // (glue/nnbstate.h), packed: SAVE, and HOST, one byte, whether the host
+    // only watches. The container's format is the EXSN version; it carries
+    // the size and checksum.
+    uint8_t const hostSpectates = s_hostSpectates != 0;
     nnb_statewriter_t sw;
     NNB_StateBegin(&sw);
+    NNB_StateAdd(&sw, "HOST", &hostSpectates, 1);
     uint8_t *const image = NNB_StateAdd(&sw, "SAVE", NULL, (int32_t)fileBytes);
     bool const readOk = image && Bfread(image, 1, fileBytes, fp) == (size_t)fileBytes;
     Bfclose(fp);
@@ -1346,9 +1362,18 @@ static void ExNet_SendLateAnnounce(int slot)
 }
 
 // Exhumed's steps of taking a newcomer (or a player coming back) in.
+// The newcomer's connection has ended (a page that was closed, or a player
+// that went away without a word): the place stays taken at the transport
+// (mmulti_slotconnected) until the game lets it go, so it is looked at too.
+static bool ExNet_NewcomerGone(int slot)
+{
+    return !mmulti_slotconnected(slot) || mmulti_slotgone(slot);
+}
+
 struct ExJoinHost
 {
-    const char *why() { return "the state of the match did not reach it"; }
+    const char *gone = nullptr;
+    const char *why() { return gone ? gone : "the state of the match did not reach it"; }
 
     int pick(uint32_t)
     {
@@ -1356,6 +1381,14 @@ struct ExJoinHost
         {
             if (slot == myconnectindex || !mmulti_slotconnected(slot))
                 continue;
+            // Somebody who connected and went away again before its turn:
+            // the place is let go, for the next one.
+            if (!ExNet_SlotActive(slot) && mmulti_slotgone(slot))
+            {
+                LOG_F(INFO, "Exhumed net: the player waiting in transport slot %d went away; slot freed", slot);
+                mmulti_dropslot(slot);
+                continue;
+            }
             int const rejoin = ExNet_SlotActive(slot) && s_gone[slot] == 2;
             if (ExNet_SlotActive(slot) && !rejoin)
                 continue;
@@ -1373,7 +1406,11 @@ struct ExJoinHost
     }
 
     void offer(int slot) { ExNet_SendLateAnnounce(slot); }
-    int answered(int, uint32_t) { return s_lateAssetsReady; }
+    int answered(int slot, uint32_t)
+    {
+        if (ExNet_NewcomerGone(slot)) { gone = "it went away"; return -2; }
+        return s_lateAssetsReady;
+    }
 
     void prepare(int slot)
     {
@@ -1382,7 +1419,11 @@ struct ExJoinHost
         LOG_F(INFO, "Exhumed net: staged client received game files; waiting for snapshot readiness");
     }
 
-    int prepared(int, uint32_t) { return s_lateSnapshotReady; }
+    int prepared(int slot, uint32_t)
+    {
+        if (ExNet_NewcomerGone(slot)) { gone = "it went away"; return -1; }
+        return s_lateSnapshotReady;
+    }
     void keepAlive(int) {}
 
     // Not a drain: every machine stops at a tick a little ahead.
@@ -1407,6 +1448,7 @@ struct ExJoinHost
 
     int frozen(uint32_t)
     {
+        if (s_latePendingSlot >= 0 && ExNet_NewcomerGone(s_latePendingSlot)) { gone = "it went away"; return -1; }
         if (s_netTick != (uint32_t)s_freeze.tick)
             return 0;
         for (int slot = 0; slot < numplayers; slot++)
@@ -1507,8 +1549,18 @@ static int ExNet_EnterLateJoin(void)
         LOG_F(ERROR, "Exhumed net: cannot use the state of the match the host sent: %s", st.error);
         return 0;
     }
-    int32_t bytes = 0;
+    int32_t bytes = 0, hostBytes = 0;
     const uint8_t *const image = NNB_StateFind(&st, "SAVE", &bytes);
+    const uint8_t *const host = NNB_StateFind(&st, "HOST", &hostBytes);
+    if (!host || hostBytes != 1 || host[0] > 1)
+    {
+        NNB_StateFree(&st);
+        LOG_F(ERROR, "Exhumed net: the state of the match the host sent does not say whether the host plays");
+        return 0;
+    }
+    s_hostSpectates = host[0];
+    if (s_hostSpectates)
+        LOG_F(INFO, "Exhumed net: the host has no window and only watches");
 
     char path[BMAX_PATH];
     ExNet_LateSnapshotPath(path, sizeof(path));
@@ -1609,6 +1661,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
     s_enabled       = 1;
     s_rosterReady   = 0;
     s_activePlayers = 0;
+    s_hostSpectates = 0;
     Bmemset(s_activeSlot, 0, sizeof(s_activeSlot));
     for (int slot = 0; slot < kMaxPlayers; slot++)
         s_slotToPlayer[slot] = -1;
@@ -1623,6 +1676,9 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
             LOG_F(ERROR, "Exhumed net: host could not form an initial player roster");
             return;
         }
+        s_hostSpectates = g_forceHeadless ? 1 : 0;   // a host without a window only watches
+        if (s_hostSpectates)
+            LOG_F(INFO, "Exhumed net: this host has no window and only watches; its player is not in the match");
         ExNet_SendRoster();
     }
     else if (!ExNet_WaitForRoster())
@@ -1912,7 +1968,7 @@ int ExNet_ScorePing(int player)
 
 int ExNet_ScoreHostHeadless(void)
 {
-    return NNB_PingHostHeadless(&s_scorePing, ExNet_IsServer(), g_forceHeadless);
+    return (s_enabled && s_hostSpectates) || NNB_PingHostHeadless(&s_scorePing, ExNet_IsServer(), g_forceHeadless);
 }
 
 static void ExNet_ScorePingPulse(void)
@@ -2040,6 +2096,16 @@ void ExNet_LoadTickInputs(void)
         }
         sPlayerInput[player] = s_ring[p][t & EXNET_RINGMASK];
         s_ringHave[p][t & EXNET_RINGMASK] = 0;
+
+        // A host that only watches does nothing in the world: it walks, fires
+        // and uses nothing, whatever keys reach its program (on every
+        // machine, so all run the same).
+        if (ExNet_PlayerSpectates(player))
+        {
+            sPlayerInput[player].xVel = sPlayerInput[player].yVel = 0;
+            sPlayerInput[player].buttons = 0;
+            sPlayerInput[player].nItem = -1;
+        }
     }
 }
 
@@ -2268,6 +2334,7 @@ void ExNet_Shutdown(void)
     if (!s_enabled)
         return;
     s_enabled = 0;
+    s_hostSpectates = 0;
     mmulti_uninitmultiplayers();
 }
 

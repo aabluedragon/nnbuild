@@ -75,6 +75,14 @@ int  ExNet_ScorePlayerState(int player);   // EXNET_SCORE_*: whether, and how, t
 int  ExNet_ScorePing(int player);          // milliseconds, as the host measured; -1 if not known
 int  ExNet_ScoreHostHeadless(void);        // the host has no window and does not play
 
+// ---- a host that only watches (simulated: the same on every machine) --------
+// A host without a window (--headless, a dedicated server) still has a player,
+// game index 0. Every machine learns from the host that it only watches (the
+// roster at the start, the state of the match for a newcomer), and its player
+// is then not in the world: invisible, intangible, not hurt, no target, and it
+// touches nothing (player.cpp). Nonzero for that player.
+int  ExNet_PlayerSpectates(int player);
+
 // ---- masterserver / lobby --------------------------------------------------
 void ExNet_HostAdvertise(void);                // host heartbeat + NAT punch service
 void ExNet_ClientPunchAttempt(void);           // joiner: ask the master to punch toward the host

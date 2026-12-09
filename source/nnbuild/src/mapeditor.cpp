@@ -33,7 +33,7 @@ using DukeEditor::PlayPoint;
 using DukeEditor::Presence;
 
 enum class Mode { Menu, Edit, Play };
-enum class Tool { Select, Room, Sprite, Start, Pillar, Catwalk, Cut, Prefab };
+enum class Tool { Select, Room, Sprite, Start, Pillar, Catwalk, Cut, Prefab, Opening };
 using Kind = ObjectKind;
 enum class Action { Idle, New, Open, Join, Save, SaveAs, Play, BuildTools, Title, Quit };
 
@@ -148,7 +148,22 @@ int catwalkTile = 342, catwalkLength = 1024, catwalkWidth = 512, catwalkHeight =
 std::vector<Selection> group;
 bool showPreset, showStairs, showCatwalk;
 DukeEditor::MechanismSetup preset;
+// Wall opening tool: the shape drawn on a wall's face in 3D, in wall-local
+// u (along the wall) and absolute z while drawing.
+bool showOpening, openingReady, openingDragging, openingPick;
+DukeEditor::WallOpening opening;
+vec2_t openingAnchor;
+std::vector<vec2_t> openingClicks;
+vec2_t openingEnds[2];
+size_t openingWalls;
+std::string openingPreview;
+bool openingPreviewFailed;
+// The last 3D frame's projection, for mapping the pointer onto a wall.
+polymost_view_t sceneView;
+ImVec2 sceneViewOrigin;
+bool sceneViewValid;
 void switchTool(Tool next);
+void openOpeningTool();
 int selectedSector();
 void openPreset(DukeEditor::Mechanism type);
 
@@ -1307,6 +1322,8 @@ void drawToolbar(float workspaceWidth)
             showStairs = true;
         if (ImGui::MenuItem("Catwalk...", nullptr, false, editable()))
             showCatwalk = true;
+        if (ImGui::MenuItem("Wall opening...", nullptr, false, editable()))
+            openOpeningTool();
         ImGui::Separator();
         if (ImGui::BeginMenu("Linked mechanisms", editable() && DukeEditor::DukeMechanisms(projectWorkspace.effectiveTarget)))
         {
@@ -2269,7 +2286,12 @@ void switchTool(Tool next)
     if (tool != next)
         outline.clear();
     tool = next;
-    if (tool != Tool::Select)
+    if (tool == Tool::Opening)
+    {
+        view3D = true;
+        sectionView = false;
+    }
+    else if (tool != Tool::Select)
     {
         view3D = false;
         sectionView = false;
@@ -2646,6 +2668,335 @@ void floorPicker()
     ImGui::EndCombo();
 }
 
+// The world point to the pixel where the last 3D frame drew it: polymost's
+// own projection, then the inverse of its pointer-to-view mapping (look up
+// and down, tilt and the projection hack ratio).
+bool viewToScreen(double x, double y, double z, ImVec2 &out)
+{
+    if (!sceneViewValid)
+        return false;
+    auto const &v = sceneView;
+    float const dx = float(x - v.pos.x), dy = float(y - v.pos.y);
+    float const px = dy * v.cosang - dx * v.sinang, py = dx * v.cosang2 + dy * v.sinang2;
+    if (py < 1e-4f)
+        return false;
+    float const a = v.halfx * px / py, b = float(z - v.pos.z) * v.yxscale / py;
+    float const f = v.halfx / v.vrcorrection, den = b * v.shang + f * v.chang;
+    if (den <= 1e-6f)
+        return false;
+    float const lambda = f * f / den;
+    float const ox2 = a * lambda / f, oy2 = b * lambda / f * v.chang - lambda * v.shang - v.horiz2;
+    float const ox = ox2 * v.ctang - oy2 * v.stang, oy = ox2 * v.stang + oy2 * v.ctang;
+    out = {sceneViewOrigin.x + ox / v.ratio + v.halfx, sceneViewOrigin.y + oy / v.ratio + v.horiz};
+    return true;
+}
+
+// The direction of the ray through a pixel of the last 3D frame, per unit of
+// view depth, with z in Build z units.
+bool viewRay(ImVec2 pixel, double dir[3])
+{
+    if (!sceneViewValid)
+        return false;
+    auto const &v = sceneView;
+    float const ox = (pixel.x - sceneViewOrigin.x - v.halfx) * v.ratio, oy = (pixel.y - sceneViewOrigin.y - v.horiz) * v.ratio;
+    float const f = v.halfx / v.vrcorrection;
+    float const o2x = ox * v.ctang + oy * v.stang, o2y = oy * v.ctang - ox * v.stang + v.horiz2;
+    float const vy = o2y * v.chang + f * v.shang, vz = f * v.chang - o2y * v.shang;
+    float const d = -v.sinang * v.sinang2 - v.cosang * v.cosang2;
+    if (vz <= 1e-6f || std::fabs(d) < 1e-12f)
+        return false;
+    float const k = o2x * (f / vz) / v.halfx;
+    dir[0] = (k * v.sinang2 - v.cosang) / d;
+    dir[1] = (-v.sinang - v.cosang2 * k) / d;
+    dir[2] = vy * (f / vz) / v.yxscale;
+    return true;
+}
+
+double wallLength(int wall)
+{
+    auto const a = board.walls[wall].xy, b = board.walls[board.walls[wall].point2].xy;
+    return std::hypot(double(b.x) - a.x, double(b.y) - a.y);
+}
+
+vec2_t wallAt(int wall, double u)
+{
+    auto const a = board.walls[wall].xy, b = board.walls[board.walls[wall].point2].xy;
+    double const t = u / std::max(wallLength(wall), 1.0);
+    return {int(std::lround(a.x + (b.x - a.x) * t)), int(std::lround(a.y + (b.y - a.y) * t))};
+}
+
+bool wallToScreen(int wall, double u, double z, ImVec2 &out)
+{
+    auto const a = board.walls[wall].xy, b = board.walls[board.walls[wall].point2].xy;
+    double const t = u / std::max(wallLength(wall), 1.0);
+    return viewToScreen(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, z, out);
+}
+
+// The side of a wall that faces the 3D camera, or -1 from behind a solid wall.
+int frontWall(int wall)
+{
+    if (unsigned(wall) >= board.walls.size())
+        return -1;
+    auto const &w = board.walls[wall];
+    auto const b = board.walls[w.point2].xy;
+    int64_t const side = (int64_t(b.x) - w.x) * (int64_t(camera.y) - w.y) - (int64_t(b.y) - w.y) * (int64_t(camera.x) - w.x);
+    if (side > 0)
+        return wall;
+    return w.nextwall >= 0 && unsigned(w.nextwall) < board.walls.size() ? w.nextwall : -1;
+}
+
+// Where the pointer meets the wall's plane, in u along the wall and z.
+bool wallPointer(int wall, ImVec2 pixel, double &u, double &z)
+{
+    double dir[3];
+    if (unsigned(wall) >= board.walls.size() || !viewRay(pixel, dir))
+        return false;
+    auto const a = board.walls[wall].xy, b = board.walls[board.walls[wall].point2].xy;
+    double const ex = double(b.x) - a.x, ey = double(b.y) - a.y, length = std::hypot(ex, ey);
+    auto const &pos = sceneView.pos;
+    double const side = ex * (double(pos.y) - a.y) - ey * (double(pos.x) - a.x);
+    double const along = ex * dir[1] - ey * dir[0];
+    if (length < 1 || std::fabs(along) < 1e-12)
+        return false;
+    double const t = -side / along;
+    if (t <= 0)
+        return false;
+    u = ((pos.x + t * dir[0] - a.x) * ex + (pos.y + t * dir[1] - a.y) * ey) / length;
+    z = pos.z + t * dir[2];
+    return true;
+}
+
+// Keep a point on the wall's face, on the snap grid: u in grid steps from
+// the wall's first corner, z in eight times that from the floor.
+void snapToFace(int wall, double &u, double &z, bool snap)
+{
+    int const sector = board.wallSector(wall);
+    double const length = wallLength(wall);
+    u = clamp(u, 0.0, length);
+    if (snap && grid)
+        u = std::min(std::round(u / grid) * grid, length);
+    auto const at = wallAt(wall, u);
+    double const floor = board.floorAt(sector, at), ceiling = board.ceilingAt(sector, at);
+    if (snap && grid)
+        z = floor - std::round((floor - z) / (grid * 8.0)) * grid * 8.0;
+    z = clamp(z, ceiling, floor);
+}
+
+bool pointerOnFace(int wall, ImVec2 pixel, double &u, double &z)
+{
+    if (!wallPointer(wall, pixel, u, z))
+        return false;
+    int const sector = board.wallSector(wall);
+    double const length = wallLength(wall);
+    if (u < -4 || u > length + 4)
+        return false;
+    auto const at = wallAt(wall, clamp(u, 0.0, length));
+    return z >= board.ceilingAt(sector, at) - 64 && z <= board.floorAt(sector, at) + 64;
+}
+
+void clearOpening(char const *message = nullptr)
+{
+    openingReady = openingDragging = openingPick = false;
+    openingClicks.clear();
+    openingPreview.clear();
+    if (message)
+        status(message);
+}
+
+// The opening's box from two drawn corners in (u, z).
+void updateOpening(vec2_t first, vec2_t second)
+{
+    int const sector = board.wallSector(opening.wall);
+    int const left = std::min(first.x, second.x), right = std::max(first.x, second.x);
+    int const top = std::min(first.y, second.y), bottom = std::max(first.y, second.y);
+    opening.u = left;
+    opening.width = right - left;
+    opening.height = bottom - top;
+    opening.v = board.floorAt(sector, wallAt(opening.wall, left + (right - left) / 2.0)) - bottom;
+}
+
+void polygonFromClicks()
+{
+    int low = openingClicks[0].x, high = low;
+    for (auto const &c : openingClicks)
+        low = std::min(low, c.x), high = std::max(high, c.x);
+    int const floor = board.floorAt(board.wallSector(opening.wall), wallAt(opening.wall, (low + high) / 2.0));
+    opening.points.clear();
+    for (auto const &c : openingClicks)
+        opening.points.push_back({c.x, floor - c.y});
+}
+
+// Dry-run the cut so the tool can say what it will build before it is applied.
+void previewOpening()
+{
+    Board copy = board;
+    DukeEditor::OpeningResult result;
+    std::string error;
+    openingPreviewFailed = !DukeEditor::AddWallOpening(copy, opening, result, error);
+    openingPreview = openingPreviewFailed ? error : "Ready: " + result.summary;
+}
+
+void beginOpening(int wall, double u, double z)
+{
+    if (!editable())
+        return;
+    bool const polygon = opening.shape == DukeEditor::OpeningShape::Polygon;
+    if (wall != opening.wall || openingReady)
+        clearOpening();
+    opening.wall = wall;
+    selection = {Kind::Wall, wall};
+    auto const &w = board.walls[wall];
+    openingEnds[0] = w.xy;
+    openingEnds[1] = board.walls[w.point2].xy;
+    openingWalls = board.walls.size();
+    snapToFace(wall, u, z, !ImGui::GetIO().KeyAlt);
+    vec2_t const at{int(std::lround(u)), int(std::lround(z))};
+    if (!polygon)
+    {
+        openingAnchor = at;
+        openingDragging = true;
+        updateOpening(at, at);
+        return;
+    }
+    if (openingClicks.size() >= 3)
+    {
+        ImVec2 first, here;
+        if (wallToScreen(wall, openingClicks[0].x, openingClicks[0].y, first) && wallToScreen(wall, u, z, here) &&
+            distanceSquared(first, here) < 100.f)
+        {
+            polygonFromClicks();
+            openingReady = true;
+            previewOpening();
+            return;
+        }
+    }
+    if (openingClicks.empty() || openingClicks.back().x != at.x || openingClicks.back().y != at.y)
+        openingClicks.push_back(at);
+    status("Click the next corner. Click the first corner or press Enter to close the polygon.");
+}
+
+void closeOpeningPolygon()
+{
+    if (opening.shape != DukeEditor::OpeningShape::Polygon || openingClicks.size() < 3 || openingReady)
+        return;
+    polygonFromClicks();
+    openingReady = true;
+    previewOpening();
+}
+
+void openingInput(ImVec2 mouse, bool leftClick)
+{
+    // A drawn shape belongs to the wall it was drawn on.
+    if ((openingReady || openingDragging || !openingClicks.empty()) &&
+        (unsigned(opening.wall) >= board.walls.size() || board.walls.size() != openingWalls ||
+         board.walls[opening.wall].x != openingEnds[0].x || board.walls[opening.wall].y != openingEnds[0].y))
+        clearOpening("The map changed. Draw the opening again.");
+    if (leftClick && editable())
+    {
+        int wall = !openingClicks.empty() ? opening.wall : selection.kind == Kind::Wall ? frontWall(selection.index) : -1;
+        double u, z;
+        if (wall >= 0 && pointerOnFace(wall, mouse, u, z))
+            beginOpening(wall, u, z);
+        else
+        {
+            // Let the next 3D frame find the wall under the pointer.
+            openingPick = pick3D = true;
+            pickPosition = mouse;
+        }
+    }
+    if (!openingDragging)
+        return;
+    double u, z;
+    if (wallPointer(opening.wall, mouse, u, z))
+    {
+        snapToFace(opening.wall, u, z, !ImGui::GetIO().KeyAlt);
+        vec2_t at{int(std::lround(u)), int(std::lround(z))};
+        if (ImGui::GetIO().KeyShift)
+        {
+            // As tall as it is wide, so an ellipse is a circle.
+            int const height = std::abs(at.x - openingAnchor.x) * 16;
+            at.y = openingAnchor.y + (at.y < openingAnchor.y ? -height : height);
+        }
+        updateOpening(openingAnchor, at);
+    }
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    {
+        openingDragging = false;
+        if (opening.width >= 8 && opening.height >= 64)
+        {
+            openingReady = true;
+            previewOpening();
+            status("Press Enter or Cut opening to cut it. Escape clears the shape.");
+        }
+        else
+            status("Drag across the wall's face to draw the shape.");
+    }
+}
+
+void drawOpeningOverlay(ImDrawList *draw, ImVec2 mouse)
+{
+    if (unsigned(opening.wall) >= board.walls.size() || !sceneViewValid)
+        return;
+    int const wall = opening.wall, sector = board.wallSector(wall);
+    if (sector < 0)
+        return;
+    draw->PushClipRect(sceneMin, sceneMax, true);
+    double const length = wallLength(wall);
+    auto line = [&](double u1, double z1, double u2, double z2, ImU32 color, float thickness) {
+        ImVec2 a, b;
+        if (wallToScreen(wall, u1, z1, a) && wallToScreen(wall, u2, z2, b))
+            draw->AddLine(a, b, color, thickness);
+    };
+    // The wall's face.
+    auto const a = board.walls[wall].xy, b = board.walls[board.walls[wall].point2].xy;
+    double const ceilingA = board.ceilingAt(sector, a), floorA = board.floorAt(sector, a);
+    double const ceilingB = board.ceilingAt(sector, b), floorB = board.floorAt(sector, b);
+    ImU32 const face = IM_COL32(255, 177, 93, 110);
+    line(0, ceilingA, length, ceilingB, face, 1.f);
+    line(0, floorA, length, floorB, face, 1.f);
+    line(0, ceilingA, 0, floorA, face, 1.f);
+    line(length, ceilingB, length, floorB, face, 1.f);
+
+    std::vector<DukeEditor::OpeningStation> stations;
+    std::string error;
+    bool const polygon = opening.shape == DukeEditor::OpeningShape::Polygon;
+    if ((openingReady || openingDragging) && DukeEditor::OpeningProfile(board, opening, stations, error) && stations.size() >= 2)
+    {
+        ImU32 const edge = openingPreviewFailed && openingReady ? IM_COL32(255, 110, 90, 255) : accent;
+        for (size_t k = 0; k + 1 < stations.size(); ++k)
+        {
+            auto const &l = stations[k], &r = stations[k + 1];
+            line(l.u, l.topRight, r.u, r.topLeft, edge, 2.f);
+            line(l.u, l.bottomRight, r.u, r.bottomLeft, edge, 2.f);
+        }
+        for (size_t k = 0; k < stations.size(); ++k)
+        {
+            auto const &s = stations[k];
+            bool const end = k == 0 || k + 1 == stations.size();
+            line(s.u, std::min(s.topLeft, s.topRight), s.u, std::max(s.bottomLeft, s.bottomRight),
+                 end ? edge : IM_COL32(255, 177, 93, 120), end ? 2.f : 1.f);
+        }
+    }
+    else if (polygon && !openingClicks.empty())
+    {
+        for (size_t i = 0; i + 1 < openingClicks.size(); ++i)
+            line(openingClicks[i].x, openingClicks[i].y, openingClicks[i + 1].x, openingClicks[i + 1].y, accent, 2.f);
+        double u, z;
+        if (wallPointer(wall, mouse, u, z))
+        {
+            snapToFace(wall, u, z, !ImGui::GetIO().KeyAlt);
+            line(openingClicks.back().x, openingClicks.back().y, u, z, IM_COL32(255, 177, 93, 160), 1.f);
+        }
+        for (auto const &c : openingClicks)
+        {
+            ImVec2 p;
+            if (wallToScreen(wall, c.x, c.y, p))
+                draw->AddCircleFilled(p, 3.5f, accent, 10);
+        }
+    }
+    draw->PopClipRect();
+}
+
 void drawLiveOverview(ImDrawList *draw, ImVec2 min, ImVec2 max)
 {
     draw->AddRectFilled(min, max, IM_COL32(17, 28, 36, 242), 5);
@@ -2678,7 +3029,7 @@ void drawScene()
     {
         view3D = true;
         sectionView = false;
-        tool = Tool::Select;
+        if (tool != Tool::Opening) tool = Tool::Select;
         if (cameraSector < 0) frameScene();
     }
     ImGui::SameLine();
@@ -2735,19 +3086,30 @@ void drawScene()
     auto const mouseDelta = ImGui::GetIO().MouseDelta;
     if ((sceneHovered && (mouseDelta.x != 0.f || mouseDelta.y != 0.f)) || ImGui::IsMouseClicked(ImGuiMouseButton_Left))
         controlPointer = {};
-    pick3D = pickSurface3D = false;
+    pick3D = pickSurface3D = openingPick = false;
     auto const draw = ImGui::GetWindowDrawList();
+    if (tool == Tool::Opening && !view3D)
+        switchTool(Tool::Select);
     if (view3D)
     {
         animateCamera();
         pickSurface3D = surfaceClick();
-        if (pickSurface3D || (sceneHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !cameraLook))
+        bool const leftClick = sceneHovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !cameraLook;
+        if (tool == Tool::Opening)
+            openingInput(ImGui::GetIO().MousePos, leftClick && !pickSurface3D);
+        if (pickSurface3D || (leftClick && tool != Tool::Opening))
         {
             pick3D = true;
             pickPosition = ImGui::GetIO().MousePos;
         }
+        if (tool == Tool::Opening)
+            drawOpeningOverlay(draw, ImGui::GetIO().MousePos);
         draw->AddRectFilled({sceneMin.x + 8, sceneMax.y - 30}, {sceneMax.x - 8, sceneMax.y - 7}, IM_COL32(15, 21, 27, 220), 4);
-        draw->AddText({sceneMin.x + 15, sceneMax.y - 27}, mute, "Right-drag look  |  WASD fly  |  Q/E height");
+        draw->AddText({sceneMin.x + 15, sceneMax.y - 27}, mute, tool != Tool::Opening ?
+                      "Right-drag look  |  WASD fly  |  Q/E height" :
+                      opening.shape == DukeEditor::OpeningShape::Polygon ?
+                      "Click corners on a wall  |  Enter closes, then cuts  |  Esc clears  |  Right-drag look" :
+                      "Drag on a wall to draw  |  Shift keeps it round  |  Enter cuts  |  Esc clears  |  Right-drag look");
         if (shared)
             drawPerspectivePointers(draw);
         if (overview)
@@ -2793,8 +3155,22 @@ void render3D()
         searchstat = -1;
     }
     drawrooms(camera.x, camera.y, camera.z, cameraAngle, cameraHorizon, cameraSector);
+    polymost_getView(&sceneView);
+    sceneViewOrigin = {start.x + x1, start.y + y1};
+    sceneViewValid = true;
     renderDrawMasks();
-    if (pickSurface3D && searchit == 1)
+    if (openingPick)
+    {
+        // The opening tool's click: start drawing on the wall under it.
+        double u, z;
+        int const wall = searchit == 1 && (searchstat == 0 || searchstat == 4) ? frontWall(searchwall) : -1;
+        if (wall >= 0 && pointerOnFace(wall, pickPosition, u, z))
+            beginOpening(wall, u, z);
+        else
+            status("Click a wall's face to draw the opening on it.", true);
+        openingPick = false;
+    }
+    else if (pickSurface3D && searchit == 1)
     {
         auto const &hit = polymost_hitdata;
         PlayPoint point;
@@ -3107,6 +3483,9 @@ void inspectWall()
             status("Could not extend this wall into a room.", true);
     }
     ImGui::EndDisabled();
+    if (ImGui::Button("Cut an opening..."))
+        openOpeningTool();
+    ImGui::SetItemTooltip("Draw a rectangle, ellipse, arch or polygon on this wall in 3D.");
 }
 
 void inspectVertex()
@@ -3645,8 +4024,119 @@ void drawPreset()
     ImGui::End();
 }
 
+void cutOpening()
+{
+    if (!openingReady || !editable())
+        return;
+    std::string error;
+    DukeEditor::OpeningResult result;
+    if (toolChange("Cut wall opening", error, [&](Board &next) {
+        return DukeEditor::AddWallOpening(next, opening, result, error);
+    }))
+    {
+        status(result.summary);
+        clearOpening();
+        selection = {Kind::Sector, result.firstSector};
+    }
+}
+
+void openOpeningTool()
+{
+    showOpening = true;
+    if (selection.kind == Kind::Wall && frontWall(selection.index) >= 0)
+        opening.wall = frontWall(selection.index);
+    switchTool(Tool::Opening);
+    if (cameraSector < 0)
+        frameScene();
+    status(opening.shape == DukeEditor::OpeningShape::Polygon ? "Click the polygon's corners on a wall in 3D." :
+           "Drag across a wall in 3D to draw the opening.");
+}
+
+void drawOpeningTool()
+{
+    if (!showOpening)
+        return;
+    positionToolWindow(380, 460);
+    if (ImGui::Begin("Wall opening", &showOpening))
+    {
+        using DukeEditor::OpeningShape;
+        ImGui::TextWrapped("In 3D, drag across a wall to draw the shape. For a polygon, click its corners and "
+                           "click the first corner or press Enter. Snap follows the toolbar; hold Alt to draw freely.");
+        bool changed = false;
+        for (auto shape : {OpeningShape::Rectangle, OpeningShape::Ellipse, OpeningShape::Arch, OpeningShape::Polygon})
+        {
+            if (shape != OpeningShape::Rectangle)
+                ImGui::SameLine();
+            char const *const names[] = {"Rectangle", "Ellipse", "Arch", "Polygon"};
+            if (ImGui::RadioButton(names[int(shape)], opening.shape == shape) && opening.shape != shape)
+            {
+                bool const polygon = (shape == OpeningShape::Polygon) != (opening.shape == OpeningShape::Polygon);
+                opening.shape = shape;
+                if (polygon)
+                    clearOpening();
+                changed = true;
+            }
+        }
+        changed |= ImGui::SliderInt("Slices", &opening.slices, 0, 32, opening.slices ? "%d" : "Auto");
+        ImGui::SetItemTooltip("Sector strips across a round edge. Auto picks a count from the width.");
+        setupInteger("Depth", opening.depth, 8);
+        opening.depth = clamp(opening.depth, 8, 4096);
+        ImGui::SetItemTooltip("A niche's depth, or the thickest wall to cut through into a room behind it. "
+                              "On a portal, how far the cut reaches into the room behind.");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+            changed = true;
+        bool const box = opening.shape != OpeningShape::Polygon;
+        if (openingReady && box)
+        {
+            ImGui::Separator();
+            auto field = [&](char const *label, int &value, int step) {
+                ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * .48f);
+                if (ImGui::InputInt(label, &value, step, step * 4))
+                    changed = true;
+            };
+            field("Along wall", opening.u, 8);
+            ImGui::SetItemTooltip("The left edge, in units from the wall's first corner.");
+            field("Above floor", opening.v, 256);
+            ImGui::SetItemTooltip("The bottom edge, in z units above the floor below the shape's center.");
+            field("Width", opening.width, 8);
+            field("Height", opening.height, 256);
+            ImGui::SetItemTooltip("In z units: 16 per unit across, so a circle 256 wide is 4096 tall.");
+        }
+        if (changed && openingReady)
+            previewOpening();
+        if (!openingPreview.empty())
+        {
+            ImGui::Separator();
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextColored(openingPreviewFailed ? ImVec4(1, .55f, .45f, 1) : accentText, "%s", openingPreview.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        ImGui::Separator();
+        ImGui::BeginDisabled(!openingReady || !editable());
+        if (ImGui::Button("Cut opening"))
+            cutOpening();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Clear"))
+            clearOpening();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(tool == Tool::Opening);
+        if (ImGui::Button("Draw in 3D"))
+            openOpeningTool();
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+    if (!showOpening)
+    {
+        clearOpening();
+        if (tool == Tool::Opening)
+            switchTool(Tool::Select);
+    }
+}
+
 void drawStructureTools()
 {
+    drawOpeningTool();
     if (showStairs)
     {
         positionToolWindow(365, 223);
@@ -4302,11 +4792,12 @@ void drawTools()
                 grid = scale;
         ImGui::EndCombo();
     }
-    if (tool == Tool::Pillar || tool == Tool::Catwalk || tool == Tool::Cut || tool == Tool::Prefab)
+    if (tool == Tool::Pillar || tool == Tool::Catwalk || tool == Tool::Cut || tool == Tool::Prefab || tool == Tool::Opening)
     {
         ImGui::SameLine();
         ImGui::TextColored(accentText, "%s", tool == Tool::Pillar ? "Draw pillar" : tool == Tool::Catwalk ?
-                           "Place catwalk" : tool == Tool::Prefab ? "Place prefab" : "Pick section cut");
+                           "Place catwalk" : tool == Tool::Prefab ? "Place prefab" : tool == Tool::Opening ?
+                           "Draw wall opening" : "Pick section cut");
     }
 }
 
@@ -4340,6 +4831,16 @@ void keyboardShortcuts()
         if (pressed(ImGuiKey_Delete)) deleteSelection();
         if (pressed(ImGuiKey_Escape)) outline.clear();
         if ((tool == Tool::Room || tool == Tool::Pillar) && !outline.empty() && pressed(ImGuiKey_Enter)) finishRoom();
+        if (tool == Tool::Opening)
+        {
+            if (pressed(ImGuiKey_Escape)) clearOpening();
+            if (pressed(ImGuiKey_Backspace) && !openingReady && !openingClicks.empty()) openingClicks.pop_back();
+            if (pressed(ImGuiKey_Enter) || pressed(ImGuiKey_KeypadEnter))
+            {
+                if (openingReady) cutOpening();
+                else closeOpeningPolygon();
+            }
+        }
     }
 }
 

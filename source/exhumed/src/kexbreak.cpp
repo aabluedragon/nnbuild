@@ -58,6 +58,7 @@
 #include "queen.h"
 #include "save.h"
 #include "status.h"
+#include "nnbnet.h"   // ExNet_PlayerSpectates
 
 void KillCreatures();   // object.cpp, undeclared there
 
@@ -1011,7 +1012,7 @@ static void KexBreak_MineTick(int nProp)
         for (int i = 0; i < nTotalPlayers; i++)
         {
             int const nPlayer = PlayerList[i].nSprite;
-            if (nPlayer < 0 || PlayerList[i].nHealth <= 0)
+            if (nPlayer < 0 || PlayerList[i].nHealth <= 0 || ExNet_PlayerSpectates(i))   // NNBuild: not a host that only watches
                 continue;
             // A_CanSeeTarget calls kexActor::CanSee(): the Magic 8 Ball's
             // eye is origin + height/2 + stepHeight (16 + 16 KEX units),
@@ -2585,7 +2586,7 @@ int KexPlayer_OnSectorFloor(int nPlayer, int nSector)
         return 0;
     int const nSprite = PlayerList[nPlayer].nSprite;
     if (nSprite < 0 || PlayerList[nPlayer].nHealth <= 0
-        || sprite[nSprite].sectnum != nSector)
+        || sprite[nSprite].sectnum != nSector || ExNet_PlayerSpectates(nPlayer))   // NNBuild: a host that only watches stands on nothing
         return 0;
     // The remaster tests floor-plane distance against the player's 48-unit
     // StepHeight. Use the exact sloped Build floor under the actor, rather
@@ -3232,7 +3233,7 @@ void KexRemote_Tick(void)
         {
             int const nSprite = PlayerList[nPlayer].nSprite;
             if (nSprite < 0 || PlayerList[nPlayer].nHealth <= 0
-                || sprite[nSprite].sectnum != r.sector)
+                || sprite[nSprite].sectnum != r.sector || ExNet_PlayerSpectates(nPlayer))   // NNBuild: not a host that only watches
                 continue;
             KexRemote_Fire(r);
             break;

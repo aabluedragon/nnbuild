@@ -5480,6 +5480,13 @@ void polymost_editorfunc(void)
     hitallsprites = 0;
 }
 
+void polymost_getView(polymost_view_t *view)
+{
+    *view = { ghalfx, ghoriz, ghoriz2, 1.f / get_projhack_ratio(), gvrcorrection, gyxscale,
+              gchang, gshang, gctang, gstang, gcosang, gsinang, gcosang2, gsinang2,
+              { globalposx, globalposy, globalposz } };
+}
+
 
 // variables that are set to ceiling- or floor-members, depending
 // on which one is processed right now

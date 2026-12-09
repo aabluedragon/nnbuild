@@ -377,7 +377,7 @@ int __fastcall A_FindPlayer(const spritetype *pSprite, int32_t *dist)
         DukePlayer_t *const pPlayer    = g_player[j].ps;
         int32_t             playerDist = A_FP_ManhattanDist(pPlayer, pSprite);
 
-        if (playerDist < closestPlayerDist && sprite[pPlayer->i].extra > 0)
+        if (playerDist < closestPlayerDist && sprite[pPlayer->i].extra > 0 && !P_Spectates(j))  // NNBuild: never a host that only watches
         {
             closestPlayer     = j;
             closestPlayerDist = playerDist;

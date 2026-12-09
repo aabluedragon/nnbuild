@@ -36,8 +36,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // net packet specification/compatibility version
 // 2: NNBuild, joining a running match (larger sync records, the players of a
 //    new game named in its packet, a player's settings in the first packet)
-#define NETVERSION    5   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
+#define NETVERSION    6   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
                           // 5: that state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h
+                          // 6: whether the host only watches, in the new game and in that state (g_netHostSpectates)
 
 extern ENetHost       *g_netClient;
 extern ENetHost       *g_netServer;
@@ -61,6 +62,12 @@ extern int32_t        g_netIndex;
 // host measures it (-1 if not known), and whether the host plays.
 int32_t RR_ScorePing(int32_t playerNum);
 int32_t RR_ScoreHostHeadless(void);
+// NNBuild: the host has no window (--headless, a dedicated server) and only
+// watches. The host says so in the new game (newgame_t.hostspectates), and a
+// player who joins a running match finds it in the state of the match, so
+// every machine has the same value. Its player is then not in the world
+// (P_Spectates, player.cpp).
+extern int32_t        g_netHostSpectates;
 extern int32_t        lastsectupdate[MAXSECTORS];
 extern int32_t        lastupdate[MAXSPRITES];
 extern int32_t        lastwallupdate[MAXWALLS];
@@ -217,6 +224,7 @@ typedef struct
     int8_t noexits;
     int8_t coop;
     uint8_t roster[2];  // NNBuild: the slots of the players in this game, one bit each
+    int8_t hostspectates;  // NNBuild: the host has no window and only watches (g_netHostSpectates)
 } newgame_t;
 #pragma pack(pop)
 

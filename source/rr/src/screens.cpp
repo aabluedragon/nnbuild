@@ -676,6 +676,7 @@ static void G_DrawOverheadMap(int32_t cposx, int32_t cposy, int32_t czoom, int16
     for (TRAVERSE_CONNECT(p))
     {
         if (ud.scrollmode && p == screenpeek) continue;
+        if (P_Spectates(p) && p != screenpeek) continue;  // NNBuild: a host that only watches is not on the map
 
         DukePlayer_t const * const pPlayer = g_player[p].ps;
         uspritetype const * const pSprite = (uspritetype const *)&sprite[pPlayer->i];
