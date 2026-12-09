@@ -682,11 +682,28 @@ bool Net_BootstrapContent(void)
 
     if (startupBaseCrc && (!g_selectedGrp || g_selectedGrp->type->crcval != startupBaseCrc))
     {
+        auto const *const had = g_selectedGrp;
         g_selectedGrp = FindGroup(startupBaseCrc);
         if (!g_selectedGrp)
         {
-            LOG_F(ERROR, "The server uses different base game data (GRP CRC %08x). Select the matching GRP.",
-                  static_cast<unsigned>(startupBaseCrc));
+            // Say which games, where both are known (Ion Fury and Ion Fury:
+            // Aftershock both come as fury.grp).
+            char const *theirs = nullptr;
+            for (auto const *grp = listgrps; grp && !theirs; grp = grp->next)
+                if (static_cast<uint32_t>(grp->crcval) == startupBaseCrc)
+                    theirs = grp->name;
+            char const *const mine = had && had->type ? had->type->name : nullptr;
+            static char why[192];
+            if (theirs && mine)
+                Bsnprintf(why, sizeof(why), "The server plays %s; this game is %s.", theirs, mine);
+            else if (theirs)
+                Bsnprintf(why, sizeof(why), "The server plays %s, whose data this computer does not have.", theirs);
+            else
+                Bsnprintf(why, sizeof(why), "The server uses different base game data (GRP CRC %08x). Select the matching GRP.",
+                          static_cast<unsigned>(startupBaseCrc));
+            LOG_F(ERROR, "%s", why);
+            if (g_punchTargetAddr[0])
+                Net_LaunchMenu(why);   // joined from the menu or a web page: back there; does not return
             return false;
         }
     }

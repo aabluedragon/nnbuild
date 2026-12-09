@@ -45,6 +45,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #include "_functio.h"
 #include "_config.h"
+#include "nnbwebkeys.h"
 
 #include "renderlayer.h"
 
@@ -545,6 +546,23 @@ void CONFIG_ReadKeys(int32_t scripthandle)
         }
     }
 
+#ifdef __EMSCRIPTEN__
+    // Keys a browser saved before 1.0.33: those still on the old defaults
+    // leave Ctrl (Ctrl+W closes the tab; glue/nnbwebkeys.h).
+    int32_t webKeyVersion = 0;
+    SCRIPT_GetNumber(scripthandle, "Controls", "WebKeyVersion", &webKeyVersion);
+    if (webKeyVersion < NNB_WEBKEY_VERSION && numkeyentries > 0)
+    {
+        nnb_keymove_t const moves[] = {
+            { gamefunc_Caltrops, sc_C, sc_Z, gamefunc_Crouch, sc_LeftControl },
+            { gamefunc_Crouch, sc_LeftControl, sc_C, -1, 0 },
+            { gamefunc_Fire, sc_RightControl, NNB_KEY_NONE, -1, 0 },
+        };
+        if (NNB_WebKeysOffCtrl(KeyboardKeys, NUMGAMEFUNCTIONS, moves, ARRAY_SIZE(moves), nullptr))
+            LOG_F(INFO, "Keys: crouch moved to C, and Ctrl let go (Ctrl+W closes the browser tab).");
+    }
+#endif
+
     for (i=0; i<NUMGAMEFUNCTIONS; i++)
     {
         if (i == gamefunc_Show_Console)
@@ -839,6 +857,9 @@ void CONFIG_WriteSetup(void)
     if (g_grpNamePtr && g_addonNum == -1)
         SCRIPT_PutString(scripthandle, "Setup", "SelectedGRP", g_grpNamePtr);
 
+#ifdef __EMSCRIPTEN__
+    SCRIPT_PutNumber(scripthandle, "Controls", "WebKeyVersion", NNB_WEBKEY_VERSION, FALSE, FALSE);
+#endif
     SCRIPT_PutNumber(scripthandle, "Controls","UseMouse",ud_setup.UseMouse,FALSE,FALSE);
     SCRIPT_PutNumber(scripthandle, "Controls","UseJoystick",ud_setup.UseJoystick,FALSE,FALSE);
     SCRIPT_PutNumber(scripthandle, "Controls","MouseSensitivity",gs.MouseSpeed,FALSE,FALSE);

@@ -31,9 +31,11 @@ ROOT=$(cd "$HERE/../../.." && pwd)
 export WORK="${WORK:-${TMPDIR:-/tmp}/nnb-webnet-game}"
 HOSTBIN="${NNB_HOST:-$ROOT/nnbuild}"
 GRP="${NNB_GRP:?set NNB_GRP to a DUKE3D.GRP}"
-# WEB_GAME=ionfury: an Ion Fury match (NNB_GRP is its fury.grp); the page plays it too.
+# WEB_GAME=ionfury: an Ion Fury match (NNB_GRP is Ion Fury: Aftershock's fury.grp);
+# WEB_GAME=ionfury-base: one of Ion Fury without Aftershock (NNB_GRP is its
+# fury.grp). The page plays it too, from its page for that edition.
 HGAME=duke; HDATA=DUKE3D.GRP
-[ "${WEB_GAME:-duke}" = ionfury ] && { HGAME=ionfury; HDATA=fury.grp; }
+case "${WEB_GAME:-duke}" in ionfury|ionfury-base) HGAME=ionfury; HDATA=fury.grp ;; esac
 tag="$1"; kind="$2"; shift 2
 hostopts=()
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do hostopts+=("$1"); shift; done

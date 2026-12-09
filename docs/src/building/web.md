@@ -9,8 +9,12 @@ experimental. It is not part of the releases; you build and host it yourself.
 
 - **Duke Nukem 3D** with your own `DUKE3D.GRP`. The file of the shareware
   episode works, and so do the full versions.
-- **Ion Fury** with your own `fury.grp` (Ion Fury: Aftershock), on Duke's page
-  and program: `?game=ionfury`, or a page in a folder named `ionfury`. A new
+- **Ion Fury** with your own `fury.grp`, on Duke's page and program. The game
+  comes as two different `fury.grp` files, and the page has an entry for each:
+  `?game=ionfury` (or a folder named `ionfury`) for Ion Fury: Aftershock, and
+  `?game=ionfury-base` (or a folder named `ionfury-base`) for Ion Fury without
+  the expansion (1.0.33 or later). Each tells a player who gives it the other
+  one's file where it plays. A new
   game, walking, fighting, sound, and joining a running match have been
   tried (1.0.13 or later: earlier web builds crashed on the first Ogg Vorbis
   sound and loading a running match's state).
@@ -230,7 +234,11 @@ Options menu.
 
 Some keys belong to the browser and never reach the game, for example
 <kbd>Ctrl</kbd>+<kbd>W</kbd> (close the tab) and <kbd>F11</kbd>. Full screen
-keeps more of them for the game.
+keeps more of them for the game. Since 1.0.33 no game uses either Ctrl key by
+default, so that a player crouching with Ctrl while walking with W does not
+close the tab: <kbd>C</kbd> crouches and the left mouse button fires. Keys a
+browser kept from an earlier visit move the same way once, unless the player
+had changed them (`source/glue/nnbwebkeys.h`).
 
 ## How it differs inside
 

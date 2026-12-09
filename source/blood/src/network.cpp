@@ -76,6 +76,7 @@ bool gRobust = false;
 bool bOutOfSync = false;
 bool ready2send = false;
 bool gNetNotifyProfileUpdate = false; // inform the user that their gProfile settings will update upon next respawn (needed to keep game in sync)
+static bool netTakeName(int nPlayer);   // NNBuild: a new name counts at once (below)
 bool gNetNotifySpectating = false; // inform every player that we're spectating
 
 NETWORKMODE gNetMode = NETWORK_NONE;
@@ -777,6 +778,7 @@ void netGetPackets(void)
                 break;
             if (gPlayerMsg.IsWhitespaceOnly(gProfileNet[nPlayer].name))
                 Bstrncpyz(gProfileNet[nPlayer].name, gPlayerNames[nPlayer], MAXPLAYERNAME);
+            netTakeName(nPlayer);
             break;
         case 252:
         {
@@ -926,12 +928,45 @@ void netBroadcastPlayerInfo(int nPlayer)
     netSendPacketAll(packet, w.len);
 }
 
+// NNBuild: a new name counts at once. The rest of a profile changed during a
+// match waits for the player's next spawn, when every computer takes it at the
+// same tick (playerStart), since it changes how the game plays; the name only
+// shows. True if the name changed.
+static bool netTakeName(int nPlayer)
+{
+    PROFILE &now = gProfile[nPlayer];
+    PROFILE const &next = gProfileNet[nPlayer];
+    if (!Bstrncmp(now.name, next.name, MAXPLAYERNAME))
+        return false;
+    char was[MAXPLAYERNAME];
+    Bstrncpyz(was, now.name, sizeof(was));
+    Bstrncpyz(now.name, next.name, sizeof(now.name));
+    LOG_F(INFO, "Blood net: player %d (%s) is now %s", nPlayer, was, now.name);
+    if (gGameStarted && was[0])
+    {
+        char message[96];
+        Bsnprintf(message, sizeof(message), "\r%s\r is now \r%s\r", was, now.name);
+        viewSetMessage(message, 0, MESSAGE_PRIORITY_INI);
+    }
+    return true;
+}
+
+// The parts of a profile that wait for the next spawn: not the name.
+static bool netProfileWaits(PROFILE const &now, PROFILE const &next)
+{
+    return now.nAutoAim != next.nAutoAim || now.nWeaponSwitch != next.nWeaponSwitch ||
+           now.bWeaponFastSwitch != next.bWeaponFastSwitch || now.skill != next.skill ||
+           now.nTeamPreference != next.nTeamPreference || now.nColorPreference != next.nColorPreference ||
+           now.nModel != next.nModel || now.nWeaponHBobbing != next.nWeaponHBobbing;
+}
+
 void netBroadcastPlayerInfoUpdate(int nPlayer)
 {
     PROFILE *pProfile = &gProfileNet[nPlayer];
     Bstrncpyz(pProfile->name, szPlayerName, sizeof(szPlayerName));
     if (gPlayerMsg.IsWhitespaceOnly(pProfile->name))
         Bstrncpyz(pProfile->name, gPlayerNames[nPlayer], MAXPLAYERNAME);
+    netTakeName(nPlayer);
     pProfile->nAutoAim = gAutoAim;
     pProfile->nWeaponSwitch = gWeaponSwitch;
     pProfile->bWeaponFastSwitch = gWeaponFastSwitch;
@@ -946,7 +981,7 @@ void netBroadcastPlayerInfoUpdate(int nPlayer)
     NNB_Put8(&w, 253);
     NNB_PutBytes(&w, pProfile, sizeof(PROFILE));
     netSendPacketAll(packet, w.len);
-    gNetNotifyProfileUpdate = true;
+    gNetNotifyProfileUpdate = netProfileWaits(gProfile[nPlayer], *pProfile);
 }
 
 void netBroadcastNewGame(void)

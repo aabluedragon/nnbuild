@@ -194,6 +194,11 @@ extern MenuGameplayEntry g_MenuGameplayEntries[MAXMENUGAMEPLAYENTRIES];
 void G_ClearNewGameChoices(void);
 MenuGameplayEntry *G_GetNewGameCustomEntry(int const *indexes, int count);
 bool G_HasNewGameCustomChoices(void);
+// One bit an entry of <entries> (MAXMENUGAMEPLAYENTRIES of them, may be null):
+// open (neither locked nor hidden) or not. Opening one shows it and lets it be
+// chosen, as EDuke32's userdef newgamecustomopen/newgamecustomsubopen do.
+uint32_t G_NewGameCustomOpen(MenuGameplayEntry const *entries);
+void G_OpenNewGameCustom(MenuGameplayEntry *entries, uint32_t bits);
 
 #define MAX_ARRAYRANGE_VALUES 32
 

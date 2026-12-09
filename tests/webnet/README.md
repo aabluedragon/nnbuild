@@ -27,7 +27,7 @@ export NNB_GRP=/path/to/DUKE3D.GRP # the shareware file will do
 # Join a running match over WebTransport, with one native player in it too;
 # walk, shoot, reload the page, rejoin.
 tests/webnet/game/web_mp.sh try wt -startnow -v1 -l1 -- \
-    s30 down:w s3 up:w down:ControlLeft s3 up:ControlLeft reload s20 down:w s3 up:w
+    s30 down:w s3 up:w down:Mouse0 s3 up:Mouse0 reload s20 down:w s3 up:w
 ```
 
 `MP_NATIVE=1` adds a native player. The script prints a summary: the lines
@@ -80,7 +80,7 @@ tests/webnet/game/web_sw.sh
 # A native host that waits for two players, and the page joins: walk, fire.
 # Both are given the same match settings (-autonet), as a launcher does.
 tests/webnet/game/web_mp_sw.sh try wt -- "wait:logLines.some(l=>l.includes('Loading level'))" \
-    s5 hold:w:2 hold:ControlLeft:2 s20 shot:end
+    s5 hold:w:2 hold:Mouse0:2 s20 shot:end
 ```
 
 `web_mp_sw.sh` takes the same kinds as `web_mp.sh` (`wt`, `rtc`, `auto`,
@@ -117,7 +117,7 @@ WEB_GAME=rr NNB_GRP=/path/to/REDNECK.GRP tests/webnet/game/web_solo.sh
 # page's whole-state checksums with the host's and the native player's.
 J="wait:logLines.some(l=>/You joined the game/.test(l)):120"
 MP_NATIVE=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh try wt -- \
-    "$J" hold:w:2 hold:ControlLeft:1 s20 syncdump reload "$J" hold:w:2 s12 syncdump
+    "$J" hold:w:2 hold:Mouse0:1 s20 syncdump reload "$J" hold:w:2 s12 syncdump
 ```
 
 For Redneck Rampage wait for `Joined the match on` instead, and leave out

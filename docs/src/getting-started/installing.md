@@ -21,7 +21,7 @@ examples on this site use that name.
 | --- | --- |
 | Duke Nukem 3D | `DUKE3D.GRP` |
 | Duke Nukem 3D: 20th Anniversary World Tour | `DUKE3D.GRP` plus the loose files installed next to it |
-| Ion Fury | `fury.grp` |
+| Ion Fury, or Ion Fury: Aftershock | `fury.grp` (a different file for each: see [Ion Fury](../games/ion-fury.md)) |
 | NAM | `NAM.GRP` |
 | NAPALM | `NAPALM.GRP` |
 | WWII GI | `WW2GI.GRP` |

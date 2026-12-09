@@ -2535,6 +2535,7 @@ int Blood_app_main(int argc, char const * const * argv)
 
         OSD_Exec(buffer);
     }
+    CONFIG_MoveWebKeysOffCtrl();
 
     // PORT-TODO: CD audio init
 

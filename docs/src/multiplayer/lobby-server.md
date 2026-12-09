@@ -241,7 +241,9 @@ different names:
 | `duke13` | Duke Nukem 3D 1.3D |
 | `duke-shareware` | Duke Nukem 3D shareware |
 | `duke-worldtour` | Duke Nukem 3D: 20th Anniversary World Tour |
-| `nam`, `napalm`, `ww2gi`, `ionfury` | NAM, NAPALM, World War II GI, Ion Fury |
+| `nam`, `napalm`, `ww2gi` | NAM, NAPALM, World War II GI |
+| `ionfury` | Ion Fury: Aftershock |
+| `ionfury-base` | Ion Fury without Aftershock (1.0.33 and later; 1.0.32 and earlier did not start it) |
 | `sw`, `sw-shareware` | Shadow Warrior, and its shareware episode |
 | `duke+swlevels`, `duke-shareware+swlevels` (and so on) | The Duke Nukem 3D runtime playing Shadow Warrior's levels (`--game.levels sw`) |
 | `blood` | Blood |

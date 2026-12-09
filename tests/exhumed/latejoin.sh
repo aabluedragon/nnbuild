@@ -56,7 +56,7 @@ mkdir -p "$WORK"
 walk() { # first seconds
     local out="s$1" t=0
     while [ "$t" -lt "$2" ]; do
-        out="$out hold:W:1.5 hold:RCtrl:1 hold:Left:0.6 hold:W:1.5 hold:Space:0.2 hold:RCtrl:1 hold:Right:0.6"
+        out="$out hold:W:1.5 hold:Mouse1:1 hold:Left:0.6 hold:W:1.5 hold:Space:0.2 hold:Mouse1:1 hold:Right:0.6"
         t=$((t + 7))
     done
     echo "$out"

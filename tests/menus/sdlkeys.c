@@ -11,7 +11,9 @@
  *   s<seconds>     wait (may be fractional)
  *   key:<Name>     press and release: Enter Escape Up Down Left Right Backspace
  *                  Space F1 to F12 LCtrl RCtrl LShift Backslash Tab Grave (the
- *                  console key) Comma Period, or a letter or digit
+ *                  console key) Comma Period, or a letter or digit; Mouse1 is
+ *                  the left mouse button (every game's Fire since NNBuild 1.0.33,
+ *                  which leaves both Ctrl keys free)
  *   hold:<Name>:<seconds>   the same key held down for a while (to walk, to fire)
  *   down:<Name>    press a key and keep it down (until up:<Name>), for
  *   up:<Name>      example to take a screenshot (key:F12) while it is held
@@ -62,9 +64,30 @@ static void shift_key(int down)
     usleep(40000);
 }
 
+/* The left mouse button, named Mouse1, taken for a key by the steps. */
+#define MOUSE1_SC ((SDL_Scancode)(SDL_NUM_SCANCODES + 1))
+static void push_button(int down)
+{
+    SDL_Event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+    ev.button.button = SDL_BUTTON_LEFT;
+    ev.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+    ev.button.clicks = 1;
+    logkey("K", down ? "down" : "up", MOUSE1_SC);
+    SDL_PushEvent(&ev);
+}
+
 static void hold_key(SDL_Scancode sc, SDL_Keycode sym, int shift, const char *text, double seconds)
 {
     SDL_Event ev;
+    if (sc == MOUSE1_SC) {
+        push_button(1);
+        usleep((useconds_t)(seconds * 1e6));
+        push_button(0);
+        usleep(130000);
+        return;
+    }
     if (shift)
         shift_key(1);
     memset(&ev, 0, sizeof(ev));
@@ -117,6 +140,7 @@ static int named_key(const char *name, SDL_Scancode *sc, SDL_Keycode *sym)
     };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if (!strcmp(name, keys[i].name)) { *sc = keys[i].sc; *sym = keys[i].sym; return 1; }
+    if (!strcmp(name, "Mouse1")) { *sc = MOUSE1_SC; *sym = SDLK_UNKNOWN; return 1; }
     /* F1 to F12 */
     if (name[0] == 'F' && name[1] >= '1' && name[1] <= '9') {
         int n = atoi(name + 1);
@@ -168,7 +192,11 @@ static void *run(void *unused)
         else if (!strncmp(step, "down:", 5) || !strncmp(step, "up:", 3)) {
             int const down = step[0] == 'd';
             SDL_Scancode sc; SDL_Keycode sym;
-            if (named_key(step + (down ? 5 : 3), &sc, &sym)) {
+            if (named_key(step + (down ? 5 : 3), &sc, &sym) && sc == MOUSE1_SC) {
+                push_button(down);
+                usleep(130000);
+            }
+            else if (named_key(step + (down ? 5 : 3), &sc, &sym)) {
                 SDL_Event ev;
                 memset(&ev, 0, sizeof(ev));
                 ev.type = down ? SDL_KEYDOWN : SDL_KEYUP;

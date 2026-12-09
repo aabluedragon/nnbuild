@@ -35,6 +35,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "scriplib.h"
 #include "osd.h"
 #include "osdcmds.h"
+#include "nnbwebkeys.h"
 #include "osdfuncs.h"
 
 // we load this in to get default button and key assignments
@@ -284,6 +285,38 @@ void CONFIG_RepairFuryDefaults(void)
         if (ud.config.KeyboardKeys[i][0] != 0xff || ud.config.KeyboardKeys[i][1] != 0xff)
             CONFIG_MapKey(i, ud.config.KeyboardKeys[i][0], 0, ud.config.KeyboardKeys[i][1], 0);
     }
+}
+
+// Key settings a browser saved before 1.0.33: the keys still on the old
+// defaults leave Ctrl (Ctrl+W closes the tab; glue/nnbwebkeys.h). Called once
+// the saved settings are in.
+void CONFIG_MoveWebKeysOffCtrl(void)
+{
+#ifdef __EMSCRIPTEN__
+    int32_t version = 0;
+    if (ud.config.scripthandle >= 0)
+        SCRIPT_GetNumber(ud.config.scripthandle, "Controls", "WebKeyVersion", &version);
+    if (version >= NNB_WEBKEY_VERSION)
+        return;
+
+    nnb_keymove_t const moves[] = {
+        { gamefunc_Toggle_Crouch, sc_C, NNB_KEY_NONE, gamefunc_Crouch, sc_LeftControl },
+        { gamefunc_Crouch, sc_LeftControl, sc_C, -1, 0 },
+        { gamefunc_Fire, sc_RightControl, NNB_KEY_NONE, -1, 0 },
+    };
+    uint8_t before[NUMGAMEFUNCTIONS][2];
+    bool changed[NUMGAMEFUNCTIONS];
+    Bmemcpy(before, ud.config.KeyboardKeys, sizeof(before));
+    if (NNB_WebKeysOffCtrl(ud.config.KeyboardKeys, NUMGAMEFUNCTIONS, moves, ARRAY_SIZE(moves), changed))
+    {
+        for (int i = 0; i < NUMGAMEFUNCTIONS; ++i)
+            if (changed[i])
+                CONFIG_MapKey(i, ud.config.KeyboardKeys[i][0], before[i][0], ud.config.KeyboardKeys[i][1], before[i][1]);
+        LOG_F(INFO, "Keys: crouch moved to C, and Ctrl let go (Ctrl+W closes the browser tab).");
+    }
+    if (ud.config.scripthandle >= 0)
+        SCRIPT_PutNumber(ud.config.scripthandle, "Controls", "WebKeyVersion", NNB_WEBKEY_VERSION, FALSE, FALSE);
+#endif
 }
 
 void CONFIG_SetDefaults(void)

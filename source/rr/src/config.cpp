@@ -393,7 +393,7 @@ void CONFIG_SetDefaults(void)
     if (RR)
     {
         Bstrcpy((char*)keydefaults[gamefunc_Holo_Duke<<1], "B");
-        Bstrcpy((char*)keydefaults[gamefunc_Jetpack<<1], "C");
+        Bstrcpy((char*)keydefaults[gamefunc_Jetpack<<1], "Z");   // C crouches (glue/nnbwebkeys.h)
         Bstrcpy((char*)keydefaults[gamefunc_NightVision<<1], "Y");
         Bstrcpy((char*)keydefaults[gamefunc_MedKit<<1], "R");
         Bstrcpy((char*)keydefaults[gamefunc_Steroids<<1], "M");

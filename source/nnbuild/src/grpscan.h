@@ -3,3 +3,4 @@
 #include "../../duke3d/src/grpscan.h"
 
 bool G_IsBaseGrp(uint32_t crc, int32_t size);
+bool G_FuryWithoutAftershock(void);

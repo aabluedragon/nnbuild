@@ -112,12 +112,12 @@ char keydefaults[NUMGAMEFUNCTIONS*2][MAXGAMEFUNCLEN] =
    "Left", "Kpad4",
    "Right", "KPad6",
    "LAlt", "RAlt",
-   "RCtrl", "",
+   "", "",          // Fire: the mouse (Ctrl+W closes a browser tab; glue/nnbwebkeys.h)
    "E", "",
    "LShift", "RShift",
    "CapLck", "",
    "Space", "/",
-   "LCtrl", "",
+   "C", "",         // Crouch
    "PgUp", "Kpad9",
    "PgDn", "Kpad3",
    "Insert", "Kpad0",

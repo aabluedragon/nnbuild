@@ -91,7 +91,7 @@ keys() { # first seconds [nospace]
     local out="s$1" t=0 space="hold:Space:0.4"
     [ -n "$3" ] && space="s0.4"
     while [ "$t" -lt "$2" ]; do
-        out="$out hold:Up:2 hold:LCtrl:1 hold:Left:1 hold:Up:2 $space hold:LCtrl:1 hold:Right:1 s0.6"
+        out="$out hold:Up:2 hold:Mouse1:1 hold:Left:1 hold:Up:2 $space hold:Mouse1:1 hold:Right:1 s0.6"
         t=$((t + 9))
     done
     echo "$out s600"
@@ -301,7 +301,7 @@ quit)
     start host HOST 44 "$(keys 5 40)" - $LJ_HOST_OPTS --startnow -autonet "$RULES" -net "/p$P" /n0:4
     wait_secs 6
     # Esc opens the menu, Up goes to its last entry (QUIT), Y answers "yes".
-    start alpha ALPHA 30 "s3 hold:Up:2 hold:LCtrl:1 s1 hold:Escape:0.2 s1 hold:Up:0.2 s0.5 hold:Enter:0.2 s1 hold:Y:0.3 s600" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
+    start alpha ALPHA 30 "s3 hold:Up:2 hold:Mouse1:1 s1 hold:Escape:0.2 s1 hold:Up:0.2 s0.5 hold:Enter:0.2 s1 hold:Y:0.3 s600" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
     wait_secs 16
     start alpha2 ALPHA 20 "$(keys 3 14)" - -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
     wait_secs 19
@@ -363,7 +363,7 @@ classic)
 single)
     # A level on its own. F2 opens the save menu: Enter takes the first place,
     # a name, Enter again. F3 opens the load menu: Enter loads that place.
-    start solo SOLO 40 "s6 hold:Up:2 hold:LCtrl:1 key:F2 s1.5 hold:Enter:0.3 s1 type:test s0.5 hold:Enter:0.3 s2.5 hold:Up:3 hold:LCtrl:1 s1 key:F3 s1.5 hold:Enter:0.3 s3 hold:Up:2 s600" - -level1 -nodemo
+    start solo SOLO 40 "s6 hold:Up:2 hold:Mouse1:1 key:F2 s1.5 hold:Enter:0.3 s1 type:test s0.5 hold:Enter:0.3 s2.5 hold:Up:3 hold:Mouse1:1 s1 key:F3 s1.5 hold:Enter:0.3 s3 hold:Up:2 s600" - -level1 -nodemo
     wait_secs 26
     cleanup; wait 2>/dev/null
     echo "run: $T"

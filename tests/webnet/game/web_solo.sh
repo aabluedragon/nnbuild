@@ -58,7 +58,7 @@ WEB_SECS="${WEB_SECS:-240}" bash "$HERE/web_run.sh" "$tag" \
     $newgame shot:2-level "$listen" \
     $saving shot:3-saved \
     hold:w:1.5 s0.3 shot:4-walked hold:ArrowLeft:0.6 hold:w:1 s0.3 shot:5-walked-more \
-    hold:ControlLeft:1.5 s0.5 shot:6-fired "eval:'sound peak: '+window.nnbPeak.toFixed(3)" \
+    hold:Mouse0:1.5 s0.5 shot:6-fired "eval:'sound peak: '+window.nnbPeak.toFixed(3)" \
     hold:Escape:0.3 s1 shot:7-menu hold:Escape:0.3 s1.5 "$files" \
     s5 reload \
     "$up" s3 $again shot:8-again "$files" \

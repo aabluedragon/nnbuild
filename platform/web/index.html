@@ -168,6 +168,9 @@ const $ = id => document.getElementById(id);
 //            failed. Where a game has none, the page says it
 //   command  launch options that run a console command (?cmd=)
 //   note     what to say when asking the player for the files (optional)
+//   check    looks at a chosen or kept data file (a reader: at(offset, length)
+//            gives bytes, size is its length) and says what is wrong with it,
+//            or nothing when it is the right one (optional)
 //   keys     the line about the game's keys under the picture
 // The touch controls of a game: what is in each corner of the picture, as
 // NukemNet places them for Duke Nukem 3D (its games/duke3d.js, "jsdos"
@@ -178,7 +181,9 @@ const $ = id => document.getElementById(id);
 // the key if there is one), toggle (a key the game itself treats as on/off,
 // shown lit after each press), fullscreen.
 // The keys are NNBuild's defaults, which all the games share for these: Fire is
-// the right Ctrl, Use E, Jump Space, Crouch the left Ctrl, autorun Caps Lock,
+// the left mouse button ('Mouse0' here: pressed on the picture's right edge,
+// where no menu entry is), Use E, Jump Space, Crouch C (since NNBuild 1.0.33
+// no game uses Ctrl, as Ctrl+W closes the browser's tab), autorun Caps Lock,
 // the inventory [ ] and Enter, the map Tab, chat T, the player list and
 // scores \ (held), the weapon before and after ; and '. NukemNet's "Aim"
 // toggles mouse aiming in the DOS game; NNBuild always aims with the mouse, so
@@ -204,10 +209,44 @@ const touchControls = extra => multiplayer => ({
   // Under the right thumb: Fire and Use, the biggest, where the thumb rests;
   // the moves below them; the weapon switch above.
   br: [[['◀ Wpn', 'Semicolon'], ['Wpn ▶', 'Quote']],
-       [['Fire', 'ControlRight', { xl: true, through: true }], ['Use', 'KeyE', { xl: true, through: true }]],
-       [[...extra, { through: true }], ['Jump', 'Space', { through: true }], ['Crch', 'ControlLeft', { through: true }]]],
+       [['Fire', 'Mouse0', { xl: true, through: true }], ['Use', 'KeyE', { xl: true, through: true }]],
+       [[...extra, { through: true }], ['Jump', 'Space', { through: true }], ['Crch', 'KeyC', { through: true }]]],
 });
 const kickTouch = touchControls(['Kick', 'KeyQ']);
+const furyKeys = `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+      <kbd>E</kbd> uses, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Shift</kbd> runs,
+      <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`;
+
+// Which Ion Fury a fury.grp is: 'aftershock', 'base' (Ion Fury alone), or ''
+// when it cannot tell. fury.grp is a ZIP file; the list of the files in it (its
+// central directory, at the end) has ashock.def only in Aftershock's.
+function furyEdition(f) {
+  const tailLen = Math.min(f.size, 65536 + 22);
+  const tail = f.at(f.size - tailLen, tailLen);
+  let end = -1;
+  for (let i = tail.length - 22; i >= 0 && end < 0; i--)
+    if (tail[i] === 0x50 && tail[i + 1] === 0x4b && tail[i + 2] === 5 && tail[i + 3] === 6) end = i;
+  if (end < 0) return '';
+  const v = new DataView(tail.buffer, tail.byteOffset + end, 22);
+  const listSize = v.getUint32(12, true), listAt = v.getUint32(16, true);
+  if (!listSize || listAt + listSize > f.size) return '';
+  const names = new TextDecoder('latin1').decode(f.at(listAt, listSize)).toLowerCase();
+  if (names.includes('ashock.def')) return 'aftershock';
+  return names.includes('fury.def') ? 'base' : '';
+}
+// What to say when a player gives one Ion Fury's file to the other's page.
+function furyWrong(isName, otherId, wantName) {
+  return `That fury.grp is ${isName}'s, which plays on its own page: ${otherId === 'ionfury' ? 'Ion Fury: Aftershock' : 'Ion Fury'}` +
+    ` (<a href="${otherPage(otherId)}">go there</a>). Here, choose the fury.grp of ${wantName}.`;
+}
+// The page of another game: its folder beside this one where the site has one
+// (/ionfury/ beside /ionfury-base/), else this page with ?game=.
+function otherPage(id) {
+  const parts = location.pathname.split('/');
+  const here = parts[parts.length - 2] || '';
+  if (here.toLowerCase() === gameId) return parts.slice(0, -2).join('/') + '/' + id + '/';
+  return '?game=' + encodeURIComponent(id);
+}
 
 const games = {
   duke: {
@@ -223,27 +262,44 @@ const games = {
     failed: reason => ['-joinerror', reason],
     command: text => ['--cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
-      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Shift</kbd> runs,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
     touch: kickTouch,
   },
+  // Ion Fury comes as two different fury.grp files, two games here: Ion Fury
+  // with its expansion Aftershock (Steam and GOG put that one in the game's
+  // folder for those who have the expansion), and Ion Fury alone. Players of
+  // one cannot play with players of the other, so each has its own servers.
+  // fury.grp is a ZIP file, not a GRP. The game is not free: the web server
+  // has none, and the player gives the page its own copy, which the page keeps.
   ionfury: {
-    name: 'Ion Fury',
+    name: 'Ion Fury: Aftershock',
     program: 'nnbuild',
     data: 'fury.grp',
-    // fury.grp is a ZIP file, not a GRP. The game is not free: the web server
-    // has none, and the player gives the page its own copy (Ion Fury:
-    // Aftershock, as Steam and GOG have it), which the page keeps.
     magic: 'PK\x03\x04',
     note: 'Choose fury.grp from your own copy of Ion Fury: Aftershock (in the game\'s folder on Steam or GOG). The page keeps it in this browser.',
+    check: f => furyEdition(f) === 'base' ? furyWrong('Ion Fury without Aftershock', 'ionfury-base', 'Ion Fury: Aftershock') : '',
     home: '/nnbuild-fury',
     start: grp => ['-usecwd', '--game', 'ionfury', '--skip-menu', '--gamegrp', grp],
     join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
     failed: reason => ['-joinerror', reason],
     command: text => ['--cmd', text],
-    keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
-      <kbd>E</kbd> uses, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches, <kbd>Shift</kbd> runs,
-      <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+    keys: furyKeys,
+    touch: kickTouch,
+  },
+  'ionfury-base': {
+    name: 'Ion Fury',
+    program: 'nnbuild',
+    data: 'fury.grp',
+    magic: 'PK\x03\x04',
+    note: 'Choose fury.grp from your own copy of Ion Fury, without the Aftershock expansion (in the game\'s folder on Steam or GOG). The page keeps it in this browser.',
+    check: f => furyEdition(f) === 'aftershock' ? furyWrong('Ion Fury: Aftershock', 'ionfury', 'Ion Fury without Aftershock') : '',
+    home: '/nnbuild-fury-base',
+    start: grp => ['-usecwd', '--game', 'ionfury', '--skip-menu', '--gamegrp', grp],
+    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    failed: reason => ['-joinerror', reason],
+    command: text => ['--cmd', text],
+    keys: furyKeys,
     touch: kickTouch,
   },
   // Shadow Warrior's levels played in Duke Nukem 3D: Duke's program, player and
@@ -269,7 +325,7 @@ const games = {
     join: (address, kind) => ['-nologo', '-net', '/w' + kind, '/n0', address],
     command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
-      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> or left <kbd>Ctrl</kbd> crouches, <kbd>Z</kbd> drops caltrops,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Z</kbd> drops caltrops,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
     touch: touchControls(['Med', 'KeyM']),
   },
@@ -284,7 +340,7 @@ const games = {
     join: (address, kind) => ['-nologo', '-net', '/w' + kind, '/n0', address],
     command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
-      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, the left <kbd>Ctrl</kbd> crouches,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Z</kbd> drops caltrops,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
     touch: touchControls(['Med', 'KeyM']),
   },
@@ -312,7 +368,7 @@ const games = {
     },
     command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
-      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
     touch: touchControls(['Alt', 'KeyX']),
   },
@@ -327,7 +383,7 @@ const games = {
     join: address => ['-nologo', '-connect', address],
     command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
-      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>Ctrl</kbd> crouches,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
     touch: kickTouch,
   },
@@ -475,6 +531,15 @@ function looksLikeGrp(data) {
 }
 
 function exists(path) { try { Module.FS.stat(path); return true; } catch { return false; } }
+// Reads parts of a kept file without reading all of it (check in "games").
+function keptReader(path) {
+  const FS = Module.FS, size = FS.stat(path).size;
+  return { size, at: (offset, length) => {
+    const buf = new Uint8Array(length), s = FS.open(path, 'r');
+    try { FS.read(s, buf, 0, length, offset); } finally { FS.close(s); }
+    return buf;
+  } };
+}
 
 // Write the kept folder to the browser's storage. Runs between two turns of
 // the game, so it never sees a file half written by one write call.
@@ -498,6 +563,8 @@ $('file').onchange = async ev => {
   const main = files.find(f => f.name.toUpperCase() === game.data) || (files.length === 1 ? files[0] : null);
   const data = main ? new Uint8Array(await main.arrayBuffer()) : null;
   if (!looksLikeGrp(data)) { ask('That is not the game\'s data. Choose ' + game.data + (GAME_FILES.length ? ' and the files that go with it.' : '.')); return; }
+  const wrong = game.check ? game.check({ size: data.length, at: (o, n) => data.subarray(o, o + n) }) : '';
+  if (wrong) { ask(wrong, true); return; }
   chosenFiles = [];
   for (const f of files)
     if (f !== main && GAME_FILES.includes(f.name.toUpperCase()))
@@ -515,8 +582,9 @@ $('forget').onclick = ev => {
   keep(() => location.reload());
 };
 
-function ask(message) {
-  setStatus(message);
+// <html>: the message has a link in it (only messages written here).
+function ask(message, html) {
+  if (html) statusEl.innerHTML = message; else setStatus(message);
   progress(null);
   choices.hidden = false;
 }
@@ -545,6 +613,12 @@ function maybeStart() {
     $('datanote').textContent = 'The game data comes with this site. Your settings and saved games stay in this browser on your computer.';
     grp = SERVED_GRP;
   } else if (exists(KEPT_GRP)) {
+    const wrong = game.check ? game.check(keptReader(KEPT_GRP)) : '';
+    if (wrong) {   // kept from an earlier visit: the page can forget it
+      ask(wrong, true);
+      $('forget').hidden = false;
+      return;
+    }
     grp = KEPT_GRP;
   } else {
     ask(game.note || 'Choose your ' + game.data + ' to play. The file of the shareware episode works too.');
@@ -690,6 +764,7 @@ function keyName(code) {
 }
 function sendKey(code, down, key) {
   if (!code) return;
+  if (code === 'Mouse0') { holdMouse(down); return; }
   window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup',
     { code, key: key || keyName(code), bubbles: true, cancelable: true }));
 }
@@ -738,6 +813,14 @@ function click(x, y) {
   const send = type => c.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'mousedown' ? 1 : 0, bubbles: true }));
   send('mousedown');
   setTimeout(() => send('mouseup'), MIN_PRESS_MS);
+}
+// Fire: the left mouse button held as long as the button is, pressed on the
+// picture's right edge (half way down), where the menus have nothing to choose.
+function holdMouse(down) {
+  const c = $('canvas'), r = c.getBoundingClientRect();
+  c.dispatchEvent(new MouseEvent(down ? 'mousedown' : 'mouseup', {
+    clientX: Math.floor(r.right) - 1, clientY: Math.round((r.top + r.bottom) / 2),
+    button: 0, buttons: down ? 1 : 0, bubbles: true }));
 }
 function startLook(t, tap) {
   looks.set(t.identifier, { x: t.clientX, y: t.clientY, startX: t.clientX, startY: t.clientY, time: performance.now(), moved: false, tap });

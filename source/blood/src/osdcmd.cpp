@@ -543,6 +543,31 @@ static int osdcmd_god(osdcmdptr_t UNUSED(parm))
     return OSDCMD_OK;
 }
 
+// NNBuild: name <new name>: the player's name, shown to the others at once
+// (netBroadcastPlayerInfoUpdate), as the Player Setup menu's name.
+static int osdcmd_name(osdcmdptr_t parm)
+{
+    if (parm->numparms < 1)
+    {
+        OSD_Printf("name: you are \"%s\"\n", szPlayerName);
+        return OSDCMD_OK;
+    }
+    char name[MAXPLAYERNAME] = {};
+    for (int i = 0; i < parm->numparms; i++)
+    {
+        if (i)
+            Bstrncat(name, " ", sizeof(name) - Bstrlen(name) - 1);
+        Bstrncat(name, parm->parms[i], sizeof(name) - Bstrlen(name) - 1);
+    }
+    Bstrncpyz(szPlayerName, name, sizeof(szPlayerName));
+    if (numplayers > 1 || gGameOptions.nGameType != kGameTypeSinglePlayer)
+        netBroadcastPlayerInfoUpdate(myconnectindex);
+    else
+        Bstrncpyz(gProfile[myconnectindex].name, szPlayerName, MAXPLAYERNAME);
+    OSD_Printf("name: you are now \"%s\"\n", szPlayerName);
+    return OSDCMD_OK;
+}
+
 static int osdcmd_noclip(osdcmdptr_t UNUSED(parm))
 {
     UNREFERENCED_CONST_PARAMETER(parm);
@@ -1488,9 +1513,7 @@ int32_t registerosdcommands(void)
 //#endif
     OSD_RegisterFunction("music","music E<ep>L<lev>: change music", osdcmd_music);
 //
-//#if !defined NETCODE_DISABLE
-//    OSD_RegisterFunction("name","name: change your multiplayer nickname", osdcmd_name);
-//#endif
+    OSD_RegisterFunction("name","name <new name>: change your multiplayer nickname (the others see it at once)", osdcmd_name);
 //
     OSD_RegisterFunction("noclip","noclip: toggles clipping mode", osdcmd_noclip);
     OSD_RegisterFunction("notarget","notarget: toggles ai player detection", osdcmd_notarget);

@@ -102,8 +102,8 @@ const char keydefaults[kMaxGameFunctions * 2][kMaxGameFuncLen] =
     "D", "",
     "LShift", "RShift",
     "Space", "",
-    "LCtrl", "",
-    "RCtrl", "",
+    "C", "",             // Crouch (Ctrl+W closes a browser tab; glue/nnbwebkeys.h)
+    "", "",              // Fire: the mouse
     "E", "",
     "PgUp", "",
     "PgDn", "",
@@ -208,7 +208,7 @@ const char kexkeydefaults[kMaxGameFunctions * 2][kMaxGameFuncLen] =
     "D", "",             // Strafe right
     "", "",              // Run
     "Space", "",         // Jump
-    "", "",              // Crouch
+    "C", "",             // Crouch
     "", "",              // Fire (mouse left)
     "E", "",             // Interact
     "", "", "", "", "", "", "", "", "", "", "", "", // look/chat actions
@@ -217,7 +217,7 @@ const char kexkeydefaults[kMaxGameFunctions * 2][kMaxGameFuncLen] =
     "Pause", "",        // Pause
     "Tab", "",          // Automap
     "LAlt", "",         // Zoom map in
-    "LCtrl", "",        // Zoom map out
+    "Z", "",            // Zoom map out (not Ctrl: Ctrl+W closes a browser tab)
     "F11", "",          // Gamma
     "Escape", "",       // Escape
     "", "", "", "",  // Screen size

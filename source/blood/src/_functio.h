@@ -115,11 +115,11 @@ const char keydefaults[NUMGAMEFUNCTIONS*2][MAXGAMEFUNCLEN] =
    "A", "",
    "D", "",
    "Space", "/",
-   "LCtrl", "",
+   "C", "",         // Crouch (Ctrl+W closes a browser tab; nnbwebkeys.h)
    "LShift", "RShift",
    "CapLck", "",
    "E", "",
-   "RCtrl", "",
+   "", "",          // Weapon_Fire: the mouse
    "X", "",
    "Home", "KPad7",
    "End", "Kpad1",
@@ -158,7 +158,7 @@ const char keydefaults[NUMGAMEFUNCTIONS*2][MAXGAMEFUNCLEN] =
    "ScrLck", "",
    "", "",
    "B", "",
-   "C", "",
+   "Z", "",
    "J", "",
    "M", "",
    "P", "",

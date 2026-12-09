@@ -579,6 +579,11 @@ const memberlabel_t UserdefsLabels[] =
     { "limit_hit",              USERDEFS_LIMIT_HIT,             0, 0, -1 },
     { "winner",                 USERDEFS_WINNER,                0, 0, -1 },
     { "fov",                    USERDEFS_FOV,                   0, 0, -1 },
+    // Which entries of the custom New Game menu (def file newgamechoices) are
+    // open: one bit an entry. Ion Fury's scripts open the zones a player has
+    // reached (scripts/menu.con).
+    { "newgamecustomopen",      USERDEFS_NEWGAMECUSTOMOPEN,     0, 0, -1 },
+    { "newgamecustomsubopen",   USERDEFS_NEWGAMECUSTOMSUBOPEN,  LABEL_HASPARM2, MAXMENUGAMEPLAYENTRIES, -1 },
     { "",                       -1,                             0, 0, -1 } // END OF LIST
 };
 
@@ -932,6 +937,8 @@ int32_t __fastcall VM_GetUserdef(int32_t labelNum, int const lParm2)
         case USERDEFS_LIMIT_HIT:            return ud.limit_hit;
         case USERDEFS_WINNER:               return ud.winner;
         case USERDEFS_FOV:                  return ud.fov;
+        case USERDEFS_NEWGAMECUSTOMOPEN:    return G_NewGameCustomOpen(g_MenuGameplayEntries);
+        case USERDEFS_NEWGAMECUSTOMSUBOPEN: return G_NewGameCustomOpen(g_MenuGameplayEntries[lParm2].subentries);
 
         default: EDUKE32_UNREACHABLE_SECTION(return -1);
     }
@@ -1163,6 +1170,8 @@ void __fastcall VM_SetUserdef(int const labelNum, int const lParm2, int32_t cons
         case USERDEFS_LIMIT_HIT:        ud.limit_hit            = newValue; return;
         case USERDEFS_WINNER:           ud.winner               = newValue; return;
         case USERDEFS_FOV:              ud.fov                  = newValue; return;
+        case USERDEFS_NEWGAMECUSTOMOPEN:    G_OpenNewGameCustom(g_MenuGameplayEntries, newValue); return;
+        case USERDEFS_NEWGAMECUSTOMSUBOPEN: G_OpenNewGameCustom(g_MenuGameplayEntries[lParm2].subentries, newValue); return;
 
         default: return;
     }

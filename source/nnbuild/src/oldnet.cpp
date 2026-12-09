@@ -50,7 +50,8 @@ const char *Net_LobbyGameName(void)
 
 static const char *Net_LobbyBaseGameName(void)
 {
-    if (FURY)      return "ionfury";
+    // Ion Fury alone and Ion Fury with Aftershock have different data.
+    if (FURY)      return G_FuryWithoutAftershock() ? "ionfury-base" : "ionfury";
     if (WW2GI)     return "ww2gi";
     if (NAPALM)    return "napalm";
     if (NAM)       return "nam";
@@ -140,6 +141,11 @@ static int32_t lagWaitActive;      // Master: a stall dialog is currently open.
 static uint32_t lagWaitDeadline;   // timerGetTicks() value when the countdown hits 0.
 static uint16_t lagStalledMask;    // Which slots we are stalled on.
 static uint16_t lagDropVoteMask;   // Which slots have been voted to drop.
+// Master: every LAGWAIT_LOOK_MS of a countdown, whether the match moved on
+// meanwhile (see Net_LagUpdate): when the current look began, and the tick then.
+#define LAGWAIT_LOOK_MS 3000
+static uint32_t lagLookStart;
+static int32_t lagLookTick;
 
 static int32_t lateJoinPending = -1;
 static bool lateJoinJoinerReady = false;   // master: joiner reached its main loop (its READY arrived)
@@ -483,6 +489,38 @@ static void Net_BroadcastLagState(void)
     g_netLagVoteMask = lagDropVoteMask;
 }
 
+// Master: close the countdown, and tell the players if it was open.
+static void Net_LagClear(void)
+{
+    bool const wasOpen = lagWaitActive;
+    lagWaitActive = 0;
+    lagStalledMask = 0;
+    lagDropVoteMask = 0;
+    g_netLagActive = 0;
+    g_netLagMask = 0;
+    if (!wasOpen)
+        return;
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_LAG_CLEAR);
+    for (int32_t i = 0; i < numplayers; i++)
+        if (i != myconnectindex && g_player[i].connected)
+            mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
+}
+
+// Master: whether the stalled players hold anyone up: the host's own player
+// (unless the host only watches), another player, or a newcomer that answered
+// and waits to come in. A player alone on a dedicated server holds up no one,
+// and dropping it would gain nothing; a player that is gone is let go after
+// NET_CLIENT_TIMEOUT_MS of silence all the same (Net_MasterCheckTimeouts).
+static bool Net_LagHoldsSomeoneUp(uint16_t stalledMask)
+{
+    if (!g_netServerDedicated && !((stalledMask >> myconnectindex) & 1))
+        return true;
+    if (Net_CountVoters(stalledMask) > 0)
+        return true;
+    return lateJoinPending >= 0 && lateJoinJoinerReady;
+}
+
 // Master, every frame (from the main loop, independent of the simulation
 // clock): detect a lockstep stall, run the WC3-style countdown dialog, and
 // drop a laggard on timeout or majority vote so the game never hangs.
@@ -517,21 +555,12 @@ void Net_LagUpdate(void)
     if (stalled && !lagWaitActive && (now - lastAdvanceTime) < 500)
         return;  // Within the grace period; not a real stall yet.
 
-    if (!stalled)
+    // Nobody to wait for, or nobody held up by the wait: no countdown. (It
+    // dropped a player alone on Vienna's Ion Fury server, "You were removed
+    // from the game", for keeping no one waiting.)
+    if (!stalled || !Net_LagHoldsSomeoneUp(stalled))
     {
-        if (lagWaitActive)
-        {
-            lagWaitActive = 0;
-            lagStalledMask = 0;
-            lagDropVoteMask = 0;
-            g_netLagActive = 0;
-            g_netLagMask = 0;
-            nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
-            NNB_Put8(&w, PACKET_TYPE_LAG_CLEAR);
-            for (int32_t i = 0; i < numplayers; i++)
-                if (i != myconnectindex && g_player[i].connected)
-                    mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
-        }
+        Net_LagClear();
         return;
     }
 
@@ -544,7 +573,30 @@ void Net_LagUpdate(void)
         lagWaitActive = 1;
         lagDropVoteMask = 0;
         lagWaitDeadline = now + (uint32_t)secs * 1000u;
+        lagLookStart = now;
+        lagLookTick = movefifosendplc;
         LOG_F(INFO, "Lockstep stall: waiting for player(s) mask 0x%x, %d second countdown", stalled, secs);
+    }
+    else if (now - lagLookStart >= LAGWAIT_LOOK_MS)
+    {
+        // Did the match move on meanwhile? A player whose input comes late or
+        // in bursts (a slow phone, a busy connection, a page the browser runs
+        // less often) is the one the host waits for at nearly every look,
+        // although the match goes on; the countdown only closed at a moment
+        // when nobody was waited for, so it could run out on a match that
+        // never stopped. At a third of the game's speed or more, the player
+        // keeps up: the countdown closes, and opens anew from the top at the
+        // next real stop.
+        int32_t const ran = movefifosendplc - lagLookTick;
+        uint32_t const looked = now - lagLookStart;
+        if ((int64_t)ran * 1000 * 3 >= (int64_t)looked * REALGAMETICSPERSEC)
+        {
+            LOG_F(INFO, "Lockstep stall over: the match ran %d ticks in %u ms", ran, looked);
+            Net_LagClear();
+            return;
+        }
+        lagLookStart = now;
+        lagLookTick = movefifosendplc;
     }
 
     lagStalledMask = stalled;
@@ -754,6 +806,29 @@ static void Net_ScheduleRemove(int32_t slot, const char *reasonQuote)
     g_lateJoinFreeze = 1;  // pause the master's input flow while we drain
 }
 
+// The message for a player the host removed, from the host's reason (the
+// quote the others see after the player's name; empty from an older host).
+static const char *Net_RemovedWhy(const char *reason)
+{
+    static char msg[160];
+    char const *why = nullptr;
+    if (!Bstrcmp(reason, "dropped (lag)"))
+        why = "the match waited 30 seconds for your game to go on";
+    else if (!Bstrcmp(reason, "timed out"))
+        why = "the server heard nothing from your game for 5 seconds";
+    else if (!Bstrcmp(reason, "was kicked"))
+        why = "the server's operator removed you";
+    else if (!Bstrcmp(reason, "was banned"))
+        why = "the server's operator banned you";
+    if (why)
+        Bsnprintf(msg, sizeof(msg), "You were removed from the game: %s.", why);
+    else if (reason[0])
+        Bsnprintf(msg, sizeof(msg), "You were removed from the game (%s).", reason);
+    else
+        Bstrncpyz(msg, "You were removed from the game.", sizeof(msg));
+    return msg;
+}
+
 static void Net_ApplyRemoval(int32_t slot, const char *reasonQuote)
 {
     g_player[slot].connected = 0;
@@ -783,6 +858,9 @@ void Net_MasterCheckDrop(void)
     NNB_Put8(&w, slot);
     NNB_Put16(&w, Net_ConnectedMask() & ~(1 << slot));
     NNB_Put32(&w, dropTick);
+    // Why, for the player who goes (Net_RemovedWhy). Players of 1.0.32 and
+    // before read the fields above only, and take no harm from more.
+    NNB_PutText(&w, g_pendingKickReason, sizeof(g_pendingKickReason));
     for (int32_t i = 0; i < numplayers; i++)
         if (i != myconnectindex && g_player[i].connected)
             mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
@@ -861,15 +939,15 @@ void Net_MasterCheckTimeouts(void)
         return;
     if (!(ud.gm & MODE_GAME) || ud.recstat == 2)
         return;
-    if (g_pendingKickSlot >= 0 || g_lateJoinFreeze || lateJoinPending >= 0)
-        return;  // a roster change / state transfer is already in progress
 
     uint32_t const now = timerGetTicks();
 
     // The host's own stalls (a slow first frame, loading textures, the window
     // being dragged) are not the players' silence: their packets wait unread
     // meanwhile. Move every player's last-heard time on by the stall, so only
-    // silence while the host was running counts.
+    // silence while the host was running counts. Measured on every frame,
+    // also those that check nothing below: the time a newcomer took to come
+    // in was taken for a stall of the host's, and excused everyone's silence.
     static uint32_t lastCheck;
     if (lastCheck && now - lastCheck > 1000)
     {
@@ -877,6 +955,13 @@ void Net_MasterCheckTimeouts(void)
         NNB_SilenceExcuse(&g_slotHeard, now - lastCheck, now);
     }
     lastCheck = now;
+
+    // A removal under way, or the match stopped for a newcomer to come in:
+    // the roster is changing. While a newcomer only gets ready, the players
+    // in the match are watched as ever (a newcomer that kept connecting and
+    // going away left them unwatched for minutes).
+    if (g_pendingKickSlot >= 0 || g_lateJoinFreeze)
+        return;
 
     for (int32_t i = 0; i < numplayers; i++)
     {
@@ -933,18 +1018,7 @@ static void Net_DropLaggard(int32_t slot)
 {
     LOG_F(INFO, "Dropping lagging player %d (%s)", slot, g_player[slot].user_name);
     Net_ScheduleRemove(slot, "dropped (lag)");
-
-    lagWaitActive = 0;
-    lagStalledMask = 0;
-    lagDropVoteMask = 0;
-    g_netLagActive = 0;
-    g_netLagMask = 0;
-
-    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
-    NNB_Put8(&w, PACKET_TYPE_LAG_CLEAR);
-    for (int32_t i = 0; i < numplayers; i++)
-        if (i != myconnectindex && g_player[i].connected)
-            mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
+    Net_LagClear();
 }
 
 // A non-laggard presses the vote key: tell the master (or, on the master,
@@ -2229,8 +2303,12 @@ static void Net_ParsePackets_(void)
 
                 if (slot == myconnectindex)
                 {
-                    // We were removed by the host.
-                    G_GameExit("You were removed from the game.");
+                    // We were removed by the host; a host of 1.0.33 or later
+                    // says why.
+                    char why[32] = "";
+                    if (NNB_ReadLeft(&r) >= (int)sizeof(why))
+                        NNB_GetText(&r, why, sizeof(why));
+                    G_GameExit(Net_RemovedWhy(why));
                     break;
                 }
 
@@ -3628,6 +3706,9 @@ struct DukeJoinHost
             }
             lateJoinPending = i;
             lateJoinJoinerReady = false;
+            // Heard from from now on: the place's last occupant does not count
+            // (LATEJOIN_SILENCE_MS).
+            NNB_SilenceForget(&g_slotHeard, i);
             Net_LateJoinStreamFree();
             ljs.why = nullptr;
             // Service this slot's reliable channel even though it isn't in
@@ -3717,7 +3798,8 @@ struct DukeJoinHost
         LOG_F(WARNING, "Late joiner in slot %d: %s; aborting join", slot, why ? why : "its turn is over");
         mmulti_dropslot(slot);
         lateJoinPending = -1;
-        g_lateJoinFreeze = 0;
+        // A removal that is under way keeps the match stopped until it is done.
+        g_lateJoinFreeze = g_pendingKickSlot >= 0;
         mmulti_setextraslot(-1);
     }
 };

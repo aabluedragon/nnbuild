@@ -53,6 +53,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #define __SETUP__   // JBF 20031211
 #include "_functio.h"
+#include "nnbwebkeys.h"
 
 hashtable_t h_gamefuncs    = { NUMGAMEFUNCTIONS<<1, NULL };
 
@@ -749,6 +750,38 @@ void CONFIG_SetDefaults(void)
 
 
 // wrapper for CONTROL_MapKey(), generates key bindings to reflect changes to keyboard setup
+// Key settings a browser saved before 1.0.33: the keys still on the old
+// defaults leave Ctrl (Ctrl+W closes the tab; glue/nnbwebkeys.h). Called once
+// the saved settings are in.
+void CONFIG_MoveWebKeysOffCtrl(void)
+{
+#ifdef __EMSCRIPTEN__
+    int32_t version = 0;
+    if (scripthandle >= 0)
+        SCRIPT_GetNumber(scripthandle, "Controls", "WebKeyVersion", &version);
+    if (version >= NNB_WEBKEY_VERSION)
+        return;
+
+    nnb_keymove_t const moves[] = {
+        { gamefunc_CrystalBall, sc_C, sc_Z, gamefunc_Crouch, sc_LeftControl },
+        { gamefunc_Crouch, sc_LeftControl, sc_C, -1, 0 },
+        { gamefunc_Weapon_Fire, sc_RightControl, NNB_KEY_NONE, -1, 0 },
+    };
+    uint8_t before[NUMGAMEFUNCTIONS][2];
+    bool changed[NUMGAMEFUNCTIONS];
+    Bmemcpy(before, KeyboardKeys, sizeof(before));
+    if (NNB_WebKeysOffCtrl(KeyboardKeys, NUMGAMEFUNCTIONS, moves, ARRAY_SIZE(moves), changed))
+    {
+        for (int i = 0; i < NUMGAMEFUNCTIONS; ++i)
+            if (changed[i])
+                CONFIG_MapKey(i, KeyboardKeys[i][0], before[i][0], KeyboardKeys[i][1], before[i][1]);
+        LOG_F(INFO, "Keys: crouch moved to C, and Ctrl let go (Ctrl+W closes the browser tab).");
+    }
+    if (scripthandle >= 0)
+        SCRIPT_PutNumber(scripthandle, "Controls", "WebKeyVersion", NNB_WEBKEY_VERSION, FALSE, FALSE);
+#endif
+}
+
 void CONFIG_MapKey(int which, kb_scancode key1, kb_scancode oldkey1, kb_scancode key2, kb_scancode oldkey2)
 {
     int const keys[] = { key1, key2, oldkey1, oldkey2 };

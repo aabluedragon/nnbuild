@@ -12,7 +12,9 @@
 #           single   a single-player game
 #           quit     a host whose own player only watches (as the build247 servers);
 #                    A joins and leaves with the menu's END GAME, B joins and QUITs
-#           all      join, join with 100 ms delay, desync, levels, plain, single, quit
+#           rename   A and B in a match; A changes its name in the console (name RENAMED):
+#                    the host and B must show the new name at once, not at A's next spawn
+#           all      join, join with 100 ms delay, desync, levels, plain, single, quit, rename
 #   delay:  for "join": milliseconds each way between every player and the host (default 0)
 #
 # Environment:
@@ -34,7 +36,7 @@ LIMIT=240       # no game of a test lives longer than this many seconds, whateve
 test="${1:-join}"; delay="${2:-0}"
 if [ "$test" = all ]; then
     bad=0
-    for t in "join 0" "join 100" "desync" "levels" "plain" "single" "quit"; do
+    for t in "join 0" "join 100" "desync" "levels" "plain" "single" "quit" "rename"; do
         "$0" $t || bad=1
     done
     exit $bad
@@ -49,12 +51,12 @@ pids=()
 cleanup() { for p in "${pids[@]}"; do pkill -KILL -P "$p" 2>/dev/null; kill "$p" 2>/dev/null; done; }
 trap cleanup EXIT
 
-# Walk (W), fire (right Ctrl), turn, and press "use" (E) now and then, which
+# Walk (W), fire (the left mouse button), turn, and press "use" (E) now and then, which
 # brings a dead player back. These are the game's own keys when it has no
 # settings file, as in a fresh folder.
 KEYS=""
 for i in 1 2 3 4 5 6 7 8 9 10; do
-    KEYS="$KEYS hold:W:1.5 hold:RCtrl:1.2 hold:Right:0.5 hold:W:1 hold:E:0.3 hold:RCtrl:1 hold:Left:0.8 hold:W:1.2"
+    KEYS="$KEYS hold:W:1.5 hold:Mouse1:1.2 hold:Right:0.5 hold:W:1 hold:E:0.3 hold:Mouse1:1 hold:Left:0.8 hold:W:1.2"
 done
 
 # start <folder> <more environment or ""> <options...>
@@ -202,7 +204,7 @@ quit)
     waitlog host "level .* started" 20 || fail=1
     # Escape opens the menu (NEW GAME, OPTIONS, SAVE GAME, LOAD GAME, HELP,
     # CREDITS, END GAME, QUIT); Y answers the question.
-    menu() { local k="hold:W:2 hold:RCtrl:1 s1 key:Escape s1.5"; for _ in $(seq 1 "$1"); do k="$k key:Down s0.3"; done; echo "$k key:Enter s1.5 key:Y"; }
+    menu() { local k="hold:W:2 hold:Mouse1:1 s1 key:Escape s1.5"; for _ in $(seq 1 "$1"); do k="$k key:Down s0.3"; done; echo "$k key:Enter s1.5 key:Y"; }
     KEYS="$(menu 6)" start a "" -client 127.0.0.1 -port "$PORT" -pname ALICE
     waitlog host "player 1 (ALICE) left the game" 40 || fail=1
     sleep 4
@@ -213,6 +215,25 @@ quit)
     expect "B gone after QUIT (0 = gone)" "$(pgrep -P "$(cat "$T/b/pid")" -c)" -eq 0
     stopall
     for d in a b; do expect "assertions in $d" "$(grep -a -c "Assertion failed" "$T/$d/out.txt")" -eq 0; done
+    for d in host a b; do expect "loss-of-sync lines of $d" "$(desyncs $d)" -eq 0; done
+    ;;
+rename)
+    # Up to 1.0.32 a new name counted only from the player's next spawn: the
+    # host and the others went on showing the old one (the whole profile waited
+    # for the spawn, as its game settings must).
+    echo "== rename: A and B play; A renames itself in the console; port $PORT"
+    start host "" -server 8 --startnow -port "$PORT" -pname spectator -mp_spectating -mp_mode 1 -mp_dudes 0
+    waitlog host "level .* started" 20 || fail=1
+    KEYS="hold:W:2 s1" start b "" -client 127.0.0.1 -port "$PORT" -pname BOB
+    waitlog host "(BOB) is in the match" 40 || fail=1
+    # Grave opens the console; the name; Enter; Grave closes it.
+    KEYS="hold:W:2 s8 key:Grave s1 type:name key:Space type:RENAMED s0.3 key:Enter s1 key:Grave hold:W:1 s20" \
+        start a "" -client 127.0.0.1 -port "$PORT" -pname ALICE
+    waitlog host "(ALICE) is in the match" 40 || fail=1
+    waitlog host "(ALICE) is now RENAMED" 30 || fail=1
+    waitlog b "(ALICE) is now RENAMED" 5 || fail=1
+    expect "A's own name (1 = changed)" "$(grep -a -c 'you are now "RENAMED"' "$T/a/out.txt")" -ge 1
+    stopall
     for d in host a b; do expect "loss-of-sync lines of $d" "$(desyncs $d)" -eq 0; done
     ;;
 *)

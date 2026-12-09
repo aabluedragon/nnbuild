@@ -452,6 +452,27 @@ and forward again (`tests/sw/prediction.sh duke` with `PR_JITTER=25`: from
   the whole world). Input FIFO: `inputfifo[MOVEFIFOSIZ][MAXPLAYERS]`,
   `movefifoplc/movefifosendplc/movefifoend`.
 
+**The lag countdown (`Net_LagUpdate`, Duke and Ion Fury).** When the host's
+match has not moved for 500 ms it names the players it waits for and starts a
+30 s countdown (`LAGWAIT_COUNTDOWN_SEC`, `NETDUKE_LAGSECS` for tests); a vote
+or the end of the countdown drops them (`Net_DropLaggard`, "dropped (lag)").
+Since 1.0.33:
+
+- It runs only while somebody is held up (`Net_LagHoldsSomeoneUp`): the host's
+  own player, another player who is not stalled, or a joiner ready to come in.
+  A dedicated server with one slow player waits for it; up to 1.0.32 it
+  removed it, and on Vienna's Ion Fury server ("you were removed" every few
+  minutes) a player whose browser ran slowly, or a joiner that stalled the
+  match, set it off.
+- It closes once the match runs again at a third of its speed or more over 3 s
+  (`LAGWAIT_LOOK_MS`), not only when it is caught up: a slow player who keeps
+  up in bursts does not run it down to the end.
+- The silence time-out (`Net_MasterCheckTimeouts`, 5 s) keeps watching while a
+  joiner is being let in; the host's own stall is measured before that check.
+- `PACKET_TYPE_DROP_PLAYER` carries the reason (32 bytes after the tick; older
+  programs ignore it), and the removed player's game says it ("the match
+  waited 30 seconds for your game to go on", `Net_RemovedWhy`).
+
 ---
 
 ## 5. Game data, packs, and map cycles

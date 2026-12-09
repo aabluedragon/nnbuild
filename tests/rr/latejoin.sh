@@ -66,7 +66,7 @@ if [ ! -f "$KEYS_LIB" ] && command -v sdl2-config > /dev/null; then
 fi
 [ -f "$KEYS_LIB" ] || echo "note: no sdlkeys.so, the players will stand still"
 
-WALK="hold:W:3 hold:RCtrl:2 hold:Left:1 hold:W:3 hold:RCtrl:2 hold:Right:1 hold:W:2 hold:RCtrl:2"
+WALK="hold:W:3 hold:Mouse1:2 hold:Left:1 hold:W:3 hold:Mouse1:2 hold:Right:1 hold:W:2 hold:Mouse1:2"
 
 # run <name> <seconds> <keys> <options...>: one game process in its own folder
 run() {

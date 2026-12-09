@@ -22,7 +22,7 @@
 #
 # Example: join, walk and fire, play 30 seconds, reload, join again, play.
 #   web_mp_enet.sh try wt -- "wait:logLines.some(l=>/joined the match|is in the match/i.test(l)):90" \
-#       hold:w:2 hold:ControlLeft:1 s30 reload "wait:...:90" hold:w:2 s20
+#       hold:w:2 hold:Mouse0:1 s30 reload "wait:...:90" hold:w:2 s20
 #
 # Environment (besides web_run.sh's):
 #   WEB_GAME      blood or rr

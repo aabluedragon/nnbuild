@@ -507,6 +507,24 @@ void G_ClearNewGameChoices(void)
         G_ClearNewGameChoice(&g_MenuGameplayEntries[i]);
 }
 
+uint32_t G_NewGameCustomOpen(MenuGameplayEntry const *entries)
+{
+    uint32_t bits = 0;
+    if (entries)
+        for (int i = 0; i < MAXMENUGAMEPLAYENTRIES && i < 32; ++i)
+            if (entries[i].isValid() && !(entries[i].flags & (MEF_Disabled | MEF_Hidden)))
+                bits |= 1u << i;
+    return bits;
+}
+
+void G_OpenNewGameCustom(MenuGameplayEntry *entries, uint32_t bits)
+{
+    if (entries)
+        for (int i = 0; i < MAXMENUGAMEPLAYENTRIES && i < 32; ++i)
+            if (bits & (1u << i))
+                entries[i].flags &= ~(MEF_Disabled | MEF_Hidden);
+}
+
 bool G_HasNewGameCustomChoices(void)
 {
     return g_MenuGameplayEntries[0].isValid();
@@ -10364,6 +10382,7 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     OSD_Exec("autoexec.cfg");
     Net_RestoreServerSettings();
 
+    CONFIG_MoveWebKeysOffCtrl();
     CONFIG_SetDefaultKeys(keydefaults, true);
     CONFIG_RepairFuryDefaults();
 

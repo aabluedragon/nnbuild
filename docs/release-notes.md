@@ -10,56 +10,37 @@ before 1.0.0, and every later release contains everything they had.
 
 **Fixed**
 
-- **A public Duke Nukem 3D or Ion Fury server no longer becomes impossible to
-  join.** When a player who was being let in went silent or closed the game
-  partway, the server kept waiting for it for minutes, and nobody else could
-  get in meanwhile. Now it gives up 15 seconds after the player goes silent,
-  at once when the connection closes, and after 2 minutes in any case; the
-  next player is let in. Exhumed's server also frees the slot of a player who
-  left while waiting to be let in.
-- **A server that does not play is hidden better.**
-  - In Duke Nukem 3D and Ion Fury, aiming at the spot where the server's own
-    player waits no longer shows the server's name. Monsters no longer go
-    after it, and the map no longer shows it.
-  - In Blood, the server's body (a player named `spectator`, dead from the
-    start) can no longer be seen, hit or named, and the map no longer shows it.
-  - In Shadow Warrior, monsters no longer pick the server as a target, and the
-    map no longer shows it.
-  - In Redneck Rampage and Exhumed, a `--headless` server's player used to
-    stand in the level like any other: it could be seen, shot and killed,
-    and it picked things up. Now it is out of the world: it cannot be seen,
-    hit or touched, it sets nothing off, monsters never go after it, and the
-    frag bar and score bar leave it out (in Redneck Rampage also the map, and
-    aiming at it shows no name).
-
-  Players need this release to join servers running it.
-- **A controller's stick goes as fast as the keys when pushed all the way**, in
-  every game, and in proportion when pushed part of the way. It used to reach
-  about half the keys' speed in Shadow Warrior and Redneck Rampage, and in
-  Exhumed it moved in coarse steps (nothing at a quarter push). In Blood it
-  started moving only at about two thirds of the push and its speed depended
-  on the frame rate; turning and looking with the right stick hardly worked.
-  Blood settings saved with the old stick defaults are moved to the new ones.
-  This also applies to the touch stick in the browser, which is a controller's
-  left stick.
-- **Touch controls on a phone held sideways no longer overlap.** On smaller
-  phones, and on tablets with the address bar showing, the top rows (Esc, Map,
-  the weapon numbers) were squeezed into one tall column that ran into the
-  stick and Fire. Now the stick and Fire get the room first and grow into the
-  whole height beside the picture. The top rows keep their two rows and get
-  what is left, and no two groups of buttons ever overlap. The controls are
-  sized to the height the window actually shows, with the address bar or
-  without it, as in an installed web app.
+- **The Ion Fury server no longer removes players every few minutes.** A
+  server with nobody of its own playing counted a stall of the match against
+  the players it waited for, and removed them after 30 seconds ("you were
+  removed"), even when the match had only slowed down and nobody else was held
+  up, and while someone was joining. Now the server waits only when somebody
+  else is really held up, closes the countdown as soon as the match runs again
+  at a third of its speed or more, and a player who is removed is told why
+  (the match waited 30 seconds for their game, nothing was heard from it for
+  5 seconds, or the operator removed them). Duke Nukem 3D servers get the same.
+- **A new name in Blood counts at once.** A player who changed their name in
+  Player Setup during a match kept the old one for everyone else until their
+  next spawn. Blood also has the console command `name <new name>` now.
 
 **New**
 
-- **The map editor cuts openings in walls in 3D.** Draw a rectangle, an
-  ellipse, an arch or any polygon on a wall in the 3D view (Build → Wall
-  opening..., or "Cut an opening..." in a wall's Inspector). The editor builds
-  it: a niche in a solid wall, a passage to the room behind it, or a new
-  shape for a doorway or a portal. Round edges get sloped slices. Each cut is
-  one undo step and passes the map check. The editor's MCP tools have the
-  same as `wall_opening`.
+- **Ion Fury without Aftershock.** Ion Fury comes as two different `fury.grp`
+  files: the game alone, and the game with its expansion Aftershock. NNBuild
+  played only Aftershock's; the other stopped with script errors. Now both
+  play, each with its own definitions, and they are kept apart online: the
+  server list shows each player only the matches of their own edition, and
+  joining a server of the other edition says which edition it plays. In the
+  browser the two have a page each, and a page given the other edition's
+  `fury.grp` says where it plays.
+- **No game uses Ctrl by default any more**, in every game: **C** crouches and
+  the left mouse button fires. In a browser, crouching with Ctrl while walking
+  with W closed the tab (Ctrl+W). Where C did something else, that moved to Z
+  (Shadow Warrior's caltrops, Blood's crystal ball, Redneck Rampage's cow
+  pie, Exhumed's map zoom; Duke Nukem 3D and Ion Fury drop the crouch
+  toggle on C). The touch controls' Fire and Crouch buttons follow. Keys a
+  browser kept from an earlier visit move the same way, once, unless the
+  player had changed them; the classic key layouts stay as they were.
 
 ## Downloads
 

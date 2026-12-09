@@ -193,12 +193,12 @@ const char keydefaults[NUMGAMEFUNCTIONS*2][MAXGAMEFUNCLEN] =
    "Left", "Kpad4",
    "Right", "KPad6",
    "LAlt", "RAlt",
-   "RCtrl", "",
+   "", "",          // Fire: the mouse (Ctrl+W closes a browser tab; nnbwebkeys.h)
    "E", "",
    "LShift", "RShift",
    "", "",
    "Space", "/",
-   "LCtrl", "",
+   "C", "",         // Crouch
    "PgUp", "Kpad9",
    "PgDn", "Kpad3",
    "Insert", "Kpad0",
@@ -250,7 +250,7 @@ const char keydefaults[NUMGAMEFUNCTIONS*2][MAXGAMEFUNCLEN] =
    "F9", "",
    "", "",
    "F7", "",
-   "C", "",
+   "", "",          // Toggle_Crouch: C crouches
    };
 
 const char oldkeydefaults[NUMGAMEFUNCTIONS*2][MAXGAMEFUNCLEN] =

@@ -42,7 +42,7 @@ WEB_SECS="${WEB_SECS:-240}" bash "$HERE/web_run.sh" "$tag" \
     "wait:logLines.some(l=>l.includes('Loading level'))" s3 \
     hold:t:0.3 s0.5 type:swchan s0.3 hold:Enter:0.3 s1 shot:3-level \
     "$listen" hold:w:1.2 s0.3 shot:4-walked \
-    hold:2:0.3 s1 hold:ControlRight:1.5 s0.5 shot:5-fired "eval:'sound peak: '+window.nnbPeak.toFixed(3)" \
+    hold:2:0.3 s1 hold:Mouse0:1.5 s0.5 shot:5-fired "eval:'sound peak: '+window.nnbPeak.toFixed(3)" \
     hold:Minus:0.3 s0.5 hold:Minus:0.3 s0.5 \
     hold:Escape:0.3 s1 hold:ArrowDown:0.3 s0.7 hold:ArrowDown:0.3 s0.7 hold:Enter:0.3 s1.5 hold:Enter:0.3 s1.5 \
     type:web s0.5 hold:Enter:0.3 s2 shot:6-saved "$files" "$setting" \

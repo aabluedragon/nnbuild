@@ -977,6 +977,7 @@ static gs_dataSignature_t const gs_dataSignatures[] =
     // the known signature here lets the selector infer the runtime before
     // Duke's GRP scanner has parsed grpinfo metadata.
     { GS_GAME_IONFURY, 160826590, 0xE175FB41u },
+    { GS_GAME_IONFURY,  92644105, 0xF3A52423u },   // Ion Fury without Aftershock
 
     // Shadow Warrior main/shareware/add-on GRPs.
     { GS_GAME_SW,    47536148, 0x7545319Fu },
@@ -2143,7 +2144,7 @@ extern "C" const char *G_DefaultDefFile(void)
 #ifdef WITH_EXHUMED
     if (g_activeGame == GS_GAME_EXHUMED) return Exhumed_G_DefaultDefFile();
 #endif
-    if (g_activeGame == GS_GAME_IONFURY) return "ashock.def";
+    if (g_activeGame == GS_GAME_IONFURY) return G_FuryWithoutAftershock() ? "fury.def" : "ashock.def";
     return Duke_G_DefaultDefFile();
 }
 

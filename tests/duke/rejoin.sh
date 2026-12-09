@@ -137,7 +137,7 @@ walk() {  # random keys: walk, turn and fire for about <seconds>
     while [ "$s" -lt "$2" ]; do
         case $((RANDOM % 6)) in
             0|1) k="$k hold:w:$((1 + RANDOM % 2))";;
-            2) k="$k hold:RCtrl:1";;
+            2) k="$k hold:Mouse1:1";;
             3) k="$k hold:Left:0.$((2 + RANDOM % 7))";;
             4) k="$k hold:Right:0.$((2 + RANDOM % 7))";;
             5) k="$k hold:w:1 key:$((RANDOM % 7 + 1))";;
@@ -152,7 +152,7 @@ if [ "${DUKE_KEEP:-0}" = 1 ]; then
     # It fires a lot, so that its weapons run dry while the others join: the
     # game then picks its next weapon by its weapon order (wchoice). It gets
     # guns only (a rocket would kill it) and presses Space to come back.
-    k="s6"; for _ in $(seq 1 150); do k="$k hold:w:0.6 hold:RCtrl:$((4 + RANDOM % 4)) hold:Left:0.$((1 + RANDOM % 3)) key:Space"; done
+    k="s6"; for _ in $(seq 1 150); do k="$k hold:w:0.6 hold:Mouse1:$((4 + RANDOM % 4)) hold:Left:0.$((1 + RANDOM % 3)) key:Space"; done
     game keep "$k" -name KEEPER -net "/p$((PORT + 9))" /n0 "$ADDR"
     wait_for "$T/keep/out.txt" 'Joined E\|Desync' 40 || echo "the second player did not join"
     keepslot=$(grep -a -o 'spawning local player [0-9]*' "$T/keep/out.txt" | tail -1 | grep -o '[0-9]*$')

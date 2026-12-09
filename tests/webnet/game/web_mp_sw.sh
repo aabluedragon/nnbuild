@@ -15,7 +15,7 @@
 #
 # Example: join, walk, fire.
 #   web_mp_sw.sh try wt -- "wait:logLines.some(l=>l.includes('Loading level'))" s5 \
-#       hold:w:2 hold:ControlRight:2 s20 shot:end
+#       hold:w:2 hold:Mouse0:2 s20 shot:end
 #
 # Environment (besides web_run.sh's):
 #   NNB_HOST      the native program (default: nnbuild in this source tree)

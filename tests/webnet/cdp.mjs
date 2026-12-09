@@ -20,7 +20,9 @@
 // Steps:
 //   sN            wait N seconds (may be fractional)
 //   shot:name     save a screenshot as <outdir>/name.png
-//   key:Name      press and release a key (Enter, Escape, ArrowUp, Space, ControlLeft, a letter ...)
+//   key:Name      press and release a key (Enter, Escape, ArrowUp, Space, ControlLeft, a letter ...);
+//                 Mouse0 is the left mouse button on the game's picture (every game's Fire
+//                 since NNBuild 1.0.33, which leaves both Ctrl keys free)
 //   type:text     type text, one key at a time
 //   down:Name / up:Name   hold / release a key
 //   hold:Name:N   press a key, hold it N seconds, release it (a press that must not be
@@ -127,6 +129,13 @@ try {
     await send('Page.navigate', { url });
 
     const press = async (type, name) => {
+        if (name === 'Mouse0') {   // the left mouse button, in the middle of the canvas
+            const r = await send('Runtime.evaluate', { returnByValue: true, expression:
+                `(() => { const b = (document.querySelector('canvas') || document.body).getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()` });
+            const [x, y] = r.result.value;
+            await send('Input.dispatchMouseEvent', { type: type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, button: 'left', buttons: type === 'down' ? 1 : 0, clickCount: 1 });
+            return;
+        }
         const k = keyInfo(name);
         await send('Input.dispatchKeyEvent', {
             type: type === 'down' ? (k.text ? 'keyDown' : 'rawKeyDown') : 'keyUp',
@@ -211,6 +220,10 @@ try {
             }
             for (const [key, count] of [...stacks.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4))
                 log(`[profile] stack ${(100 * count / total).toFixed(1)}%: ${key}`);
+        } else if (cmd === 'cpu') {
+            // cpu:<rate>  runs the page as on a computer <rate> times slower (1: normal speed)
+            await send('Emulation.setCPUThrottlingRate', { rate: parseFloat(arg) || 1 });
+            log(`[driver] CPU slowed ${arg}x`);
         } else if (cmd === 'eval') {
             const r = await send('Runtime.evaluate', { expression: arg, returnByValue: true, awaitPromise: true });
             log(`[eval] ${arg} => ${JSON.stringify(r.result?.value ?? r.result?.description ?? r.exceptionDetails?.text)}`);

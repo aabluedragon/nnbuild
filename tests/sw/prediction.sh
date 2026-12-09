@@ -54,13 +54,13 @@ pause() { timeout "$1" tail -f /dev/null; }
 # strafing and turning with keys, a pause after each so the view comes to
 # rest, then a turn with the mouse each way, a jump, a crouch, and a walk
 # with fire and weapon keys (2, then 1) pressed on the way. The keys
-# are both games' defaults: W S A D, arrows to turn, Space, LCtrl, E, RCtrl.
+# are both games' defaults: W S A D, arrows to turn, Space, C, E, the left mouse button.
 #
 # PR_SCRIPT=roam instead: a minute of walking about the level, turning and
 # opening doors, for snaps and corrections where
 # there are stairs, slopes, doors and lifts.
 script() { # first game
-    local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=LCtrl
+    local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
     if [ "${PR_SCRIPT:-keys}" = roam ]; then
         for r in 1 2 3 4 5 6; do
             out="$out hold:$fw:2 key:$op hold:Left:0.5 hold:$fw:1.5 hold:$sl:0.8 key:$op"
@@ -73,7 +73,7 @@ script() { # first game
         out="$out hold:$fw:1.6 s1 hold:$bk:1.6 s1 hold:$sl:1.4 s1 hold:$sr:1.4 s1"
         out="$out hold:Left:1.4 s1 hold:Right:1.4 s1 mouse:1500:1.2 s1 mouse:-1500:1.2 s1"
         out="$out hold:$ju:0.3 s1.5 hold:$cr:0.8 s1.5"
-        out="$out down:$fw s0.5 key:RCtrl s0.7 key:RCtrl s0.5 key:2 s0.9 key:1 s0.9 key:RCtrl s0.5 up:$fw s1"
+        out="$out down:$fw s0.5 key:Mouse1 s0.7 key:Mouse1 s0.5 key:2 s0.9 key:1 s0.9 key:Mouse1 s0.5 up:$fw s1"
     done
     echo "$out s60"
 }

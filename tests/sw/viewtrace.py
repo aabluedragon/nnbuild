@@ -177,7 +177,7 @@ def load_key_codes(path):
     return out
 
 
-FIRE_KEYS = {228}                       # RCtrl
+FIRE_KEYS = {228, 513}                  # RCtrl, the left mouse button (sdlkeys.c MOUSE1_SC)
 WEAPON_KEYS = set(range(30, 40))        # 1 to 0
 
 

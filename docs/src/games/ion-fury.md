@@ -15,11 +15,25 @@ runtime into Ion Fury mode when you choose this game.
 You need `fury.grp` from your own copy of Ion Fury. Leave it in the game's own
 folder, next to the files it was installed with.
 
-NNBuild has one release built in: **Ion Fury: Aftershock**. It is recognised by
-the size and checksum of its `fury.grp`. Other releases are recognised when a
-`.grpinfo` file that describes them is in a search folder. Ion Fury installs
-normally include one, named `fury.grpinfo`. For that reason, point NNBuild at
-the game's own folder rather than at a copy of `fury.grp` alone.
+Ion Fury comes as two different `fury.grp` files, and NNBuild plays both
+(1.0.33 and later; 1.0.32 and earlier did not start the first):
+
+| Edition | `fury.grp` | Definitions file |
+| --- | --- | --- |
+| **Ion Fury** (the game without its expansion) | 92,644,105 bytes, checksum `F3A52423` | `fury.def` |
+| **Ion Fury: Aftershock** (the game with its expansion; Steam and GOG put this file in the game's folder for those who have the expansion) | 160,826,590 bytes, checksum `E175FB41` | `ashock.def` |
+
+Both are recognised by the size and checksum of their `fury.grp`. Other
+releases are recognised when a `.grpinfo` file that describes them is in a
+search folder. Ion Fury installs normally include one, named `fury.grpinfo`.
+For that reason, point NNBuild at the game's own folder rather than at a copy
+of `fury.grp` alone.
+
+The two editions are different games for playing together: a player can only
+join a match of the same edition. The server list keeps them apart
+(`ionfury` for Aftershock, `ionfury-base` for Ion Fury alone), and joining a
+server of the other edition by its address ends with a message that says
+which edition the server plays.
 
 How the data is found:
 
@@ -46,7 +60,7 @@ nnbuild --game ionfury --game-dir "/home/you/games/Ion Fury" --skip-menu --skip-
 ```
 
 Ion Fury uses its own main script (`scripts/main.con`) and definitions file
-(`ashock.def`). NNBuild selects both for you.
+(`fury.def`, or `ashock.def` for Aftershock). NNBuild selects both for you.
 
 ## What you can do in this game
 
@@ -63,7 +77,8 @@ runtime apply. See [Launch options](../reference/command-line.md).
 ## Multiplayer
 
 Ion Fury plays online on the same network code as Duke Nukem 3D. Every player
-needs the same `fury.grp`. For example, a dedicated server that players can
+needs the same `fury.grp`: Ion Fury and Ion Fury: Aftershock do not play
+together. For example, a dedicated server that players can
 join at any time, and a player joining it:
 
 ```sh
@@ -118,5 +133,5 @@ It starts level E3L6 of Duke Nukem 3D with Ion Fury as the game.
   draws Ion Fury's menus incompletely. Use the OpenGL renderer.
 - **The map editor has no Ion Fury target.** It can target Duke Nukem 3D,
   NAM, NAPALM and WWII GI.
-- **Only Aftershock is built in.** Other releases depend on a `.grpinfo` file,
-  as described above.
+- **Two releases are built in:** the `fury.grp` files of Ion Fury and of Ion
+  Fury: Aftershock described above. Other releases depend on a `.grpinfo` file.
