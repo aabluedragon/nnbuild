@@ -134,6 +134,12 @@ static FORCE_INLINE bool S_SoundIsValid(int soundNum)
     return (unsigned)soundNum <= (unsigned)g_highestSoundIdx && g_sounds[soundNum] && g_sounds[soundNum] != &nullsound && g_sounds[soundNum]->ptr;
 }
 
+// The game defines this sound (loaded or not yet).
+static FORCE_INLINE bool S_SoundIsDefined(int soundNum)
+{
+    return (unsigned)soundNum <= (unsigned)g_highestSoundIdx && g_sounds[soundNum] && g_sounds[soundNum] != &nullsound && g_sounds[soundNum]->filename;
+}
+
 static FORCE_INLINE bool S_IsAmbientSFX(int const spriteNum) { return (sprite[spriteNum].picnum == MUSICANDSFX && sprite[spriteNum].lotag < 999); }
 
 #endif

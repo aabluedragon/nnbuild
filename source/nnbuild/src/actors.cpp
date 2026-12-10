@@ -2295,7 +2295,14 @@ static void G_MoveFX(void)
                 T1(spriteNum) = 0;
             }
 
-            if (pSprite->lotag >= 1000 && pSprite->lotag < 2000)
+            // An echo for the room (Duke Nukem 3D's levels: lotag 1000 + its
+            // strength, hitag its reach); not when the lotag is one of the
+            // game's sounds. Ion Fury's sounds go past 1000: a door's sound
+            // sprite (lotag its opening sound, 1541, hitag its closing one)
+            // set the strongest echo, one that never fades, around the door
+            // (NNBuild 1.0.34 and earlier: a loud, growing stutter at every
+            // shot near the doors of the Ion Fury server's maps).
+            if (pSprite->lotag >= 1000 && pSprite->lotag < 2000 && !S_SoundIsDefined(pSprite->lotag))
             {
                 int32_t playerDist = ldist(&sprite[pPlayer->i], pSprite);
 

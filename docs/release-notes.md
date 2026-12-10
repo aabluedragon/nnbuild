@@ -10,22 +10,25 @@ before 1.0.0, and every later release contains everything they had.
 
 **Fixed**
 
-- **Ion Fury no longer loses sync soon after you start shooting**, in the
-  browser above all. Each computer in a match keeps a record of the sounds the
-  game is playing, and Ion Fury's weapon and effect scripts ask it ("is this
-  sound still playing?") to decide what happens. That record drifted apart
-  between the server and the players: a player's own computer left out the
-  sounds of their own moves, a sound only one player hears went into that
-  player's record alone, restarting a sound on the sound card took it out of
-  the record, and ambient sounds went in or out depending on where each
-  computer's player stood. Soon a shot left a bullet hole on one computer and
-  not on another, and the match lost sync. The record is now the same on
-  every computer. A player using the mirror in Duke Nukem 3D could also make
-  the computers disagree, and so could an Ion Fury player on a ladder whose
-  computer draws with OpenGL; both are fixed.
+- **No more loud stutter when shooting near doors in Ion Fury.** Duke
+  Nukem 3D's levels mark rooms that echo with a sound sprite numbered from
+  1000 up, and Ion Fury's own sounds are numbered past 1000. So near a door
+  whose sound sprite carries one of those sounds, NNBuild turned on the
+  strongest echo, one that never fades: every shot came back again and
+  again, louder, until it clipped. This happened on the Ion Fury server's
+  levels and could in Ion Fury's own levels too. A sound sprite that names
+  one of the game's sounds no longer makes an echo.
+- **Echoes fade and stop cleanly in every game.** This applies everywhere
+  the echo is used (Duke Nukem 3D's echoing rooms in Duke, NAM, WWII GI,
+  Ion Fury and Redneck Rampage; Blood under water):
+  - an echo is never stronger than the strongest in Duke Nukem 3D's own
+    levels, so it always fades;
+  - leaving an echoing room just after a sound no longer leaves a piece of
+    the echo repeating about six times a second until the next sound;
+  - every echoing room sounds like the first one, not with a higher, buzzing
+    echo.
 
-Players of 1.0.33 and earlier cannot join a 1.0.34 match (it says the server
-runs another version): update every computer.
+Players of 1.0.34 and 1.0.35 can play together.
 
 ## Downloads
 

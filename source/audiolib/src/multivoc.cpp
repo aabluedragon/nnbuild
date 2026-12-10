@@ -283,6 +283,12 @@ static void MV_ServiceVoc(void)
             dest   += count;
             length -= count;
         } while (length > 0);
+
+        // NNBuild: the buffer holds the echo now. Marked empty still (no
+        // sound playing), it was not cleared once the echo ended, and played
+        // its piece of echo again each time round the ring (every 32
+        // buffers, about 6 times a second) until a sound started.
+        MV_BufferEmpty[MV_MixPage] = FALSE;
     }
 
     VoiceNode *MusicVoice = nullptr;
@@ -740,9 +746,18 @@ int MV_Pan3D(int handle, int angle, int distance)
         MV_PanTable[angle][volume].right);
 }
 
+// The echo feeds back: each mix buffer starts with the output of a moment
+// before (MV_ReverbDelay), turned down to MV_ReverbVolume, so a sound comes
+// back again and again. Duke Nukem 3D's own levels ask for up to 176 (it
+// comes back at 69 %, gone within a third of a second); from about 250 on it
+// hardly fades, and at 255 (feedback 1) never: every sound since went round
+// and round, louder, until it clipped (a loud stutter). NNBuild: no stronger
+// than the levels' strongest.
+#define MV_MAXREVERBLEVEL MIX_VOLUME(176)
+
 void MV_SetReverb(int reverb)
 {
-    MV_ReverbLevel = MIX_VOLUME(reverb);
+    MV_ReverbLevel = min(MIX_VOLUME(reverb), MV_MAXREVERBLEVEL);
     MV_ReverbVolume = fix16_smul(fix16_from_int(MV_ReverbLevel), F16(1.f/MV_MAXVOLUME));
 }
 
@@ -751,6 +766,11 @@ int MV_GetReverbDelay(void) { return tabledivide32(MV_ReverbDelay, MV_SampleSize
 
 void MV_SetReverbDelay(int delay)
 {
+    // NNBuild: 0 is the delay the echo starts with (three mix buffers). It
+    // was the shortest (one buffer, about 5 ms): the games set it so when the
+    // echo ends, and every echo after the first buzzed at a higher pitch.
+    if (delay <= 0)
+        delay = MV_MIXBUFFERSIZE * 3;
     MV_ReverbDelay = max(MV_MIXBUFFERSIZE, min(delay, MV_GetMaxReverbDelay())) * MV_SampleSize;
 }
 
