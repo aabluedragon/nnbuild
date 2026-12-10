@@ -2262,15 +2262,40 @@ void P_GetInput(int snum, bool uncapped)
             tempInput.q16avel = F16(((movefifoplc / 120) & 1) ? 6 : -6);
             localInput.extbits |= EXTBIT_MOVEFORWARD;
         }
+        // NNB_TESTFACE=1 turns toward the nearest other living player.
+        static int const testFace = getenv("NNB_TESTFACE") ? atoi(getenv("NNB_TESTFACE")) : 0;
+        if (testFace)
+        {
+            int best = -1, bestDist = INT32_MAX, o;
+            for (ALL_PLAYERS(o))
+            {
+                auto const op = g_player[o].ps;
+                if (o == snum || (unsigned)op->i >= MAXSPRITES || sprite[op->i].extra <= 0 || (sprite[op->i].cstat & CSTAT_SPRITE_INVISIBLE))
+                    continue;
+                int const d = FindDistance2D(op->pos.x - p->pos.x, op->pos.y - p->pos.y);
+                if (d < bestDist)
+                    best = o, bestDist = d;
+            }
+            if (best >= 0)
+            {
+                auto const op = g_player[best].ps;
+                int delta = (getangle(op->pos.x - p->pos.x, op->pos.y - p->pos.y) - fix16_to_int(p->q16ang)) & 2047;
+                if (delta > 1023)
+                    delta -= 2048;
+                tempInput.q16avel = F16(clamp(delta, -64, 64));
+            }
+        }
         // NNB_TESTWEAPON=<n> presses weapon key n every two seconds (held for
         // four ticks).
         static int const testWeapon = getenv("NNB_TESTWEAPON") ? atoi(getenv("NNB_TESTWEAPON")) : 0;
         if (testWeapon > 0 && testWeapon <= 10 && (movefifoplc % 60) < 4)
             localInput.bits |= (testWeapon << SK_WEAPON_BITS);
         // NNB_TESTFIRE=1 holds the fire button for a second, then lets go for a
-        // second; 2 does the same with alt-fire.
+        // second; 2 does the same with alt-fire; 3 holds alt-fire all the time.
         static int const testFire = getenv("NNB_TESTFIRE") ? atoi(getenv("NNB_TESTFIRE")) : 0;
-        if (testFire && ((movefifoplc / 30) & 1))
+        if (testFire == 3)
+            localInput.extbits |= EXTBIT_ALTFIRE;
+        else if (testFire && ((movefifoplc / 30) & 1))
         {
             if (testFire == 2)
                 localInput.extbits |= EXTBIT_ALTFIRE;

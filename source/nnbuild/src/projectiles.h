@@ -3,8 +3,6 @@
 #ifndef PROJECTILES_H
 #define PROJECTILES_H
 
-#include <vector>
-
 #define SHOOT_HARDCODED_ZVEL INT32_MIN
 
 // Structs
@@ -70,10 +68,17 @@ projectile_t* Proj_GetProjectile(int tile);
 // kept aside by work that must leave the game as it found it: prediction and
 // drawing in multiplayer. Keep the copy between uses so it is not allocated
 // again each time.
+//
+// Plain arrays, not std::vector: the 64-bit browser build's compiler (clang
+// 24, memory64) got std::vector<projectile_t>::push_back wrong. On growth it
+// kept the old, empty buffer and freed the new one, so the first copy wrote to
+// address 0 and the browser crashed at a late join (savegame.cpp met the same).
 struct ProjectileSettings
 {
-    std::vector<int16_t>      tiles;
-    std::vector<projectile_t> values;
+    int16_t      *tiles    = nullptr;
+    projectile_t *values   = nullptr;
+    int           count    = 0;
+    int           capacity = 0;
 };
 void Proj_SaveSettings(ProjectileSettings &copy);
 void Proj_RestoreSettings(ProjectileSettings const &copy);

@@ -22,6 +22,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 //-------------------------------------------------------------------------
 #include "duke3d.h"
+#include "grpscan.h"
 #include "compat.h"
 #include "colmatch.h"
 #include "nnbjs.h"
@@ -9201,7 +9202,10 @@ static void G_FuryRespawnItems(void)
 // near the crosshair, within the scripts' range (W1ALT_DIST), into its first
 // three target slots (num_targets, per player); a locked player who dies or
 // leaves the scripts' cone (W1ALT_ANG) is dropped as an enemy would drop
-// itself. The firing part of the scripts takes any sprite.
+// itself. Aftershock's firing part takes any sprite; Ion Fury without
+// Aftershock fires only at a sprite flagged as an enemy or at the one it fired
+// at last (last_target, kept per actor), so the player about to be fired at is
+// named as that one: before, its burst passed every locked player by.
 #define FURY_W1ALT_DIST      16384
 #define FURY_W1ALT_ANG       192
 #define FURY_W1ALT_LOCKANG   40      // crosshair over the target
@@ -9221,6 +9225,17 @@ static void G_FuryLockOnPlayers(void)
     int const block = Gv_ArrayScriptSize(arrayId);
     if (block < 7)
         return;
+    bool const baseFury = G_FuryWithoutAftershock();
+    static int lastTargetId = -2;
+    if (lastTargetId == -2)
+        lastTargetId = hash_find(&h_gamevars, "last_target");
+
+    // A player who can be shot: not a dedicated server's own stand-in
+    // (invisible, shots pass through it; player.cpp).
+    auto const isPlayer = [](int q) {
+        return (unsigned)q < MAXSPRITES && sprite[q].picnum == APLAYER && sprite[q].statnum == STAT_PLAYER
+               && !(sprite[q].cstat & CSTAT_SPRITE_INVISIBLE) && (sprite[q].cstat & CSTAT_SPRITE_BLOCK_HITSCAN);
+    };
 
     int p, o;
     for (ALL_PLAYERS(p))
@@ -9230,18 +9245,29 @@ static void G_FuryLockOnPlayers(void)
         if ((unsigned)pi >= MAXSPRITES || sprite[pi].extra <= 0 || ps->curr_weapon != FURY_WEAPON_LOVERBOY)
             continue;
         intptr_t *const targets = aGameArrays[arrayId].pValues + block * p;
+
+        // The burst: weapon1_alt -N to -1 names the slot it fires at next.
+        // The script run that sees the button let go (press_alt 2 -> 1 with
+        // weapon1_alt 15) counts the N locked slots and fires at slot N at
+        // once, so that slot is named a tick ahead.
+        if (baseFury && lastTargetId >= 0 && (aGameVars[lastTargetId].flags & GAMEVAR_PERACTOR))
+        {
+            int const alt = Gv_GetVarByLabel("weapon1_alt", 0, pi, p);
+            int slot = (alt < 0 && alt >= -6) ? -alt : 0;
+            if (alt >= 15 && Gv_GetVarByLabel("press_alt", 0, pi, p) == 2)
+                for (int k = 1; k <= 6; k++)
+                    slot += targets[k] != -1;
+            int const q = slot ? (int)targets[slot] : -1;
+            if (isPlayer(q) && sprite[q].extra > 0)
+                Gv_SetVar(lastTargetId, q, pi, p);
+        }
+
         if (Gv_GetVarByLabel("press_alt", 0, pi, p) <= 0)
             continue;
         int const facing = fix16_to_int(ps->q16ang) & 2047;
         auto const delta = [&](int q) {
             int const d = (facing - getangle(sprite[q].x - ps->pos.x, sprite[q].y - ps->pos.y)) & 2047;
             return d > 1023 ? 2048 - d : d;
-        };
-        // A player who can be shot: not a dedicated server's own stand-in
-        // (invisible, shots pass through it; player.cpp).
-        auto const isPlayer = [](int q) {
-            return (unsigned)q < MAXSPRITES && sprite[q].picnum == APLAYER && sprite[q].statnum == STAT_PLAYER
-                   && !(sprite[q].cstat & CSTAT_SPRITE_INVISIBLE) && (sprite[q].cstat & CSTAT_SPRITE_BLOCK_HITSCAN);
         };
 
         // Drop locked players who died or left the cone (slots 1-6, closing up as the scripts do).

@@ -32,7 +32,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gamestructures.h"
 
 #include <string>
-#include <vector>
 #include <unordered_map>
 
 #define LINE_NUMBER (g_lineNumber << 12)
@@ -212,8 +211,15 @@ static intptr_t g_scriptStateChainOffset;
 // prependstate puts its code before the state for the calls made earlier in
 // the scripts too (Ion Fury: Aftershock replaces 28 of the game's states so;
 // the game's own calls, compiled first, went on to the old code: weapon key 0
-// hid the weapon instead of choosing the Home Wrecker).
-static std::vector<std::pair<int32_t, int32_t>> g_stateCalls;
+// hid the weapon instead of choosing the Home Wrecker). A plain array: the
+// 64-bit browser build's compiler gets some std::vector growth wrong
+// (projectiles.h).
+struct StateCall
+{
+    int32_t offset, label;
+};
+static StateCall *g_stateCalls;
+static int g_stateCallCount, g_stateCallCapacity;
 int32_t g_currentEvent = -1;
 
 char *textptr;
@@ -2290,7 +2296,12 @@ DO_DEFSTATE:
                     VLOG_F(LOG_CON, "%s:%d: debug: state label '%s'.", g_scriptFileName, g_lineNumber, label + (j << 6));
 
                 // 'state' type labels are always script addresses, as far as I can see
-                g_stateCalls.emplace_back((int32_t)(g_scriptPtr - apScript), j);
+                if (g_stateCallCount == g_stateCallCapacity)
+                {
+                    g_stateCallCapacity = max(1024, g_stateCallCapacity * 2);
+                    g_stateCalls = (StateCall *)Xrealloc(g_stateCalls, g_stateCallCapacity * sizeof(StateCall));
+                }
+                g_stateCalls[g_stateCallCount++] = { (int32_t)(g_scriptPtr - apScript), j };
                 scriptWritePointer((intptr_t)(apScript + labelcode[j]), g_scriptPtr++);
                 continue;
 
@@ -2343,9 +2354,9 @@ DO_DEFSTATE:
                 {
                     g_scriptStateChainOffset = labelcode[stateLabelNum];
                     labelcode[stateLabelNum] = currentOffset;
-                    for (auto const &call : g_stateCalls)
-                        if (call.second == stateLabelNum)
-                            scriptWritePointer((intptr_t)(apScript + currentOffset), apScript + call.first);
+                    for (int k = 0; k < g_stateCallCount; k++)
+                        if (g_stateCalls[k].label == stateLabelNum)
+                            scriptWritePointer((intptr_t)(apScript + currentOffset), apScript + g_stateCalls[k].offset);
                 }
                 else
                 {
@@ -6565,7 +6576,7 @@ void C_Compile(const char* fileName)
     Bmemset(apScriptStateEnd, 0, sizeof(apScriptStateEnd));
     g_scriptStateBreakOffset = 0;
     g_scriptStateChainOffset = 0;
-    g_stateCalls.clear();
+    g_stateCallCount = 0;
 
     for (auto& i : g_tile)
         Bmemset(&i, 0, sizeof(tiledata_t));

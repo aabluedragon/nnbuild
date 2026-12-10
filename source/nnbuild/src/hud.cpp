@@ -1098,6 +1098,27 @@ void G_DrawCrosshair(void)
 
 #define WITHIN_TIME(starttime, totaltime) ((starttime - (int32_t)totalclock) > 0 && (starttime - (int32_t)totalclock) <= totaltime)
 
+// One line of the multiplayer names and messages, centred. Ion Fury's small
+// font has letters about twice as tall as Duke's (13x18 for an 'A') and its
+// MINIFONT is far larger too: at Duke's sizes the name of the player under the
+// crosshair and the lines under it filled the middle of the screen and ran into
+// each other. In Ion Fury these lines use its small font, scaled to the height
+// Duke's text has (8 for STARTALPHANUM, 5 for MINIFONT).
+static void G_PlayerIdText(int32_t font, int32_t y, char const *text, int32_t pal, int32_t alpha)
+{
+    int32_t const o = RS_AUTO | RS_NOCLIP | RS_TOPLEFT, f = TEXT_XCENTER | TEXT_UPPERCASE;
+    if (FURY)
+    {
+        int32_t const letterh = max<int32_t>(1, tilesiz[STARTALPHANUM + ('A' - '!')].y);
+        int32_t const z = scale(65536, font == MINIFONT ? 5 : 8, letterh);
+        G_ScreenText(STARTALPHANUM, 160, y, z, 0, 0, text, -127, pal, o, alpha, 8, letterh, 1, 0, f, 0, 0, xdim, ydim);
+    }
+    else if (font == MINIFONT)
+        G_ScreenText(MINIFONT, 160, y, 65536, 0, 0, text, -127, pal, o, alpha, 3, 5, 1, 1, f, 0, 0, xdim, ydim);
+    else
+        G_ScreenText(STARTALPHANUM, 160, y, 65536, 0, 0, text, -127, pal, o, alpha, 4, 8, 0, 1, f, 0, 0, xdim, ydim);
+}
+
 void G_DisplayPlayerId(void)
 {
     int idalpha;
@@ -1165,15 +1186,15 @@ void G_DisplayPlayerId(void)
                 idalpha += ID_ALPHA_RANGE - scale(ud.playerid_time - (int32_t)totalclock, ID_ALPHA_RANGE, ID_FADETIME);
             }
 
-            G_ScreenText(STARTALPHANUM, 160, ID_YPOS, 65536, 0, 0, g_player[ud.playerid_num].user_name, -127, g_player[ud.playerid_num].ps->palookup, RS_AUTO | RS_NOCLIP | RS_TOPLEFT, idalpha, 4, 8, 0, 1, TEXT_XCENTER | TEXT_UPPERCASE, 0, 0, xdim, ydim);
+            G_PlayerIdText(STARTALPHANUM, ID_YPOS, g_player[ud.playerid_num].user_name, g_player[ud.playerid_num].ps->palookup, idalpha);
 
             if ((!GTFLAGS(GAMETYPE_COOP) && !GTFLAGS(GAMETYPE_PLAYERSFRIENDLY)) && ((GTFLAGS(GAMETYPE_TDM) && (g_player[ud.playerid_num].pteam != g_player[screenpeek].pteam)) || !GTFLAGS(GAMETYPE_TDM)))
             {
-                G_ScreenText(MINIFONT, 160, ID_YPOS + 8, 65536, 0, 0, "Enemy", -127, 2, RS_AUTO | RS_NOCLIP | RS_TOPLEFT, idalpha, 3, 5, 1, 1, TEXT_XCENTER | TEXT_UPPERCASE, 0, 0, xdim, ydim);
+                G_PlayerIdText(MINIFONT, ID_YPOS + 8, "Enemy", 2, idalpha);
             }
             else if ((GTFLAGS(GAMETYPE_COOP) || GTFLAGS(GAMETYPE_PLAYERSFRIENDLY)) || (GTFLAGS(GAMETYPE_TDM) && (g_player[ud.playerid_num].pteam == g_player[screenpeek].pteam)))
             {
-                G_ScreenText(MINIFONT, 160, ID_YPOS + 8, 65536, 0, 0, "Friendly", -127, 6, RS_AUTO | RS_NOCLIP | RS_TOPLEFT, idalpha, 3, 5, 1, 1, TEXT_XCENTER | TEXT_UPPERCASE, 0, 0, xdim, ydim);
+                G_PlayerIdText(MINIFONT, ID_YPOS + 8, "Friendly", 6, idalpha);
 
                 if (WW2GI)
                 {
@@ -1183,7 +1204,7 @@ void G_DisplayPlayerId(void)
                 {
                     Bsprintf(tempbuf, "^12Health: ^02%d ^07/ ^12Armor: ^06%d", TrackerCast(sprite[g_player[ud.playerid_num].ps->i].extra), g_player[ud.playerid_num].ps->inv_amount[GET_SHIELD]);
                 }
-                G_ScreenText(MINIFONT, 160, ID_YPOS + 14, 65536, 0, 0, tempbuf, -127, 12, RS_AUTO | RS_NOCLIP | RS_TOPLEFT, idalpha, 3, 5, 1, 1, TEXT_XCENTER | TEXT_UPPERCASE, 0, 0, xdim, ydim);
+                G_PlayerIdText(MINIFONT, ID_YPOS + 14, tempbuf, 12, idalpha);
             }
         }
     }
@@ -1200,7 +1221,7 @@ void G_DisplayPlayerId(void)
 
             // HACK: Modulo palookup to keep under 3 digits. ScreenText really needs a 3-digit form of color code.
             Bsprintf(tempbuf, "KILLED ^%02d%s", g_player[g_player[screenpeek].fragged_id].ps->palookup % 100, g_player[g_player[screenpeek].fragged_id].user_name);
-            G_ScreenText(STARTALPHANUM, 160, ID_YPOS - 9, 65536, 0, 0, tempbuf, -127, 0, RS_AUTO | RS_NOCLIP | RS_TOPLEFT, idalpha, 4, 8, 0, 1, TEXT_XCENTER | TEXT_UPPERCASE, 0, 0, xdim, ydim);
+            G_PlayerIdText(STARTALPHANUM, ID_YPOS - 9, tempbuf, 0, idalpha);
         }
 
         if (WITHIN_TIME(g_player[screenpeek].fraggedby_time, KILLID_TIME))
@@ -1213,7 +1234,7 @@ void G_DisplayPlayerId(void)
 
             // HACK: Modulo palookup to keep under 3 digits. ScreenText really needs a 3-digit form of color code.
             Bsprintf(tempbuf, "KILLED BY ^%02d%s", g_player[g_player[screenpeek].fraggedby_id].ps->palookup % 100, g_player[g_player[screenpeek].fraggedby_id].user_name);
-            G_ScreenText(STARTALPHANUM, 160, ID_YPOS - 18, 65536, 0, 0, tempbuf, -127, 0, RS_AUTO | RS_NOCLIP | RS_TOPLEFT, idalpha, 4, 8, 0, 1, TEXT_XCENTER | TEXT_UPPERCASE, 0, 0, xdim, ydim);
+            G_PlayerIdText(STARTALPHANUM, ID_YPOS - 18, tempbuf, 0, idalpha);
         }
 
         if (ud.limit_hit == 1) // Someone won!
@@ -1232,13 +1253,13 @@ void G_DisplayPlayerId(void)
                 Bsprintf(tempbuf, "%s ^8Wins!", g_player[ud.winner].user_name);
             }
 
-            G_ScreenText(STARTALPHANUM, 160, ID_YPOS - 36, 65536, 0, 0, tempbuf, -127, pal, RS_AUTO | RS_NOCLIP | RS_TOPLEFT, 0, 4, 8, 0, 1, TEXT_XCENTER | TEXT_UPPERCASE, 0, 0, xdim, ydim);
+            G_PlayerIdText(STARTALPHANUM, ID_YPOS - 36, tempbuf, pal, 0);
         }
 
         if (screenpeek != myconnectindex)
         {
-            G_ScreenText(MINIFONT, 160, 16, 65536, 0, 0, "Following", -127, 6, RS_AUTO | RS_NOCLIP | RS_TOPLEFT, 64, 3, 5, 1, 1, TEXT_XCENTER | TEXT_UPPERCASE, 0, 0, xdim, ydim);
-            G_ScreenText(STARTALPHANUM, 160, 16 + 7, 65536, 0, 0, g_player[screenpeek].user_name, -127, g_player[screenpeek].ps->palookup, RS_AUTO | RS_NOCLIP | RS_TOPLEFT, 64, 4, 8, 0, 1, TEXT_XCENTER | TEXT_UPPERCASE, 0, 0, xdim, ydim);
+            G_PlayerIdText(MINIFONT, 16, "Following", 6, 64);
+            G_PlayerIdText(STARTALPHANUM, 16 + 7, g_player[screenpeek].user_name, g_player[screenpeek].ps->palookup, 64);
         }
     }
 }

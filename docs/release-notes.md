@@ -36,6 +36,15 @@ before 1.0.0, and every later release contains everything they had.
   your weapon, which still fired. Aftershock replaces 28 parts of Ion Fury's
   own scripts, but the game went on running the old parts wherever Ion Fury
   itself called them. Now Aftershock's versions run everywhere.
+- **Ion Fury: the Loverboy's hold-and-release burst works against players.**
+  In Ion Fury without Aftershock, the burst passed every locked player by:
+  its scripts fire only at monsters, or at the target they fired at last.
+  Players you have locked onto now get Ion Fury's skull marker over their
+  heads, on your screen only, as monsters do (in both editions).
+- **Ion Fury: smaller player names.** The name of the player under your
+  crosshair, the lines under it, and the kill and win messages were drawn in
+  Ion Fury's large letters at Duke Nukem 3D's sizes, so they were huge and ran
+  into each other. They now use Ion Fury's small letters at Duke's heights.
 - **Fixed memory damage from four settings.** Changing mouse smoothing,
   controller look smoothing, swapped controller sticks, or Blood's NukemNet
   chat pipe wrote past the setting in memory. In the browser this could crash

@@ -6198,6 +6198,61 @@ static int getofs_viewtype_mirrored(uint16_t& cstat, int angDiff)
 //#pragma auto_inline(off)
 #pragma optimize("g",off)
 #endif
+// Ion Fury deathmatch: the Loverboy's alt fire marks each enemy it locks onto
+// with a target icon (A_TARGET_ICON 6801 shown as its action's frame, 1860
+// tiles on: 8661; an actor the enemies' own code spawns and moves). Players are locked onto by G_FuryLockOnPlayers (actors.cpp) and have
+// no such code, so nothing showed the lock: the viewer's locked players get
+// the icon here, drawn on the viewer's screen only.
+#define FURY_TARGET_ICON_TILE (6801 + 1860)
+
+static bool G_FuryViewerLockedOn(int spriteNum)
+{
+    if (!FURY || ud.multimode < 2 || (unsigned)screenpeek >= MAXPLAYERS || g_player[screenpeek].ps->curr_weapon != 1)
+        return false;
+    static int arrayId = -2;
+    if (arrayId == -2)
+        arrayId = hash_find(&h_arrays, "num_targets");
+    if (arrayId < 0 || !(aGameArrays[arrayId].flags & GAMEARRAY_EACHPLAYER)
+        || (aGameArrays[arrayId].flags & (GAMEARRAY_TYPE_MASK | GAMEARRAY_STRIDE2)))
+        return false;
+    int const block = Gv_ArrayScriptSize(arrayId);
+    if (block < 7)
+        return false;
+    intptr_t const *const targets = aGameArrays[arrayId].pValues + block * screenpeek;
+    for (int k = 1; k <= 6; k++)
+        if (targets[k] == spriteNum)
+            return true;
+    return false;
+}
+
+// Added after the scripts' own sprite event (EVENT_ANIMATESPRITES), which
+// would take the icon, a copy of the player's drawn sprite, for the player.
+static void G_FuryAddLockIcons(void)
+{
+    if (!FURY || ud.multimode < 2)
+        return;
+    int const drawn = spritesortcnt;
+    for (int j = 0; j < drawn && spritesortcnt < maxspritesonscreen; j++)
+    {
+        auto const t = &tsprite[j];
+        int const i = t->owner;
+        if (t->statnum == TSPR_TEMP || (unsigned)i >= MAXSPRITES || sprite[i].picnum != APLAYER || sprite[i].yvel == screenpeek
+            || !t->xrepeat || !t->yrepeat || (t->cstat & CSTAT_SPRITE_INVISIBLE) || !G_FuryViewerLockedOn(i))
+            continue;
+        auto const icon = &tsprite[spritesortcnt++];
+        *icon = *t;
+        icon->statnum = TSPR_TEMP;
+        icon->picnum  = FURY_TARGET_ICON_TILE;
+        icon->cstat   = CSTAT_SPRITE_TRANSLUCENT;
+        icon->shade   = -127;
+        icon->pal     = 0;
+        icon->xrepeat = 7;
+        icon->yrepeat = 6;
+        icon->xoffset = icon->yoffset = 0;
+        icon->z -= (tilesiz[t->picnum].y << 2) * t->yrepeat + 256;   // where the scripts put it over an enemy
+    }
+}
+
 void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t smoothratio)
 {
     UNREFERENCED_PARAMETER(z);
@@ -7161,6 +7216,8 @@ skip:
         for (j = spritesortcnt - 1; j >= 0; j--)
             G_DoEventAnimSprites(j);
     }
+
+    G_FuryAddLockIcons();
 }
 #ifdef _MSC_VER
 //#pragma auto_inline()
@@ -9678,7 +9735,7 @@ void G_StateLeakCheck(bool const after, int const kind, char const *const tag)
             for (int o = 0; o < (int)sizeof(DukePlayer_t); o++)
                 if (a[o] != b[o]) { report("player", p, o, a[o], b[o], -1); break; }
         }
-    for (size_t k = 0; k < sProjectiles.tiles.size() && reported <= 400; k++)
+    for (int k = 0; k < sProjectiles.count && reported <= 400; k++)
     {
         int const tile = sProjectiles.tiles[k];
         if (!g_tile[tile].proj || !Bmemcmp(&sProjectiles.values[k], g_tile[tile].proj, sizeof(projectile_t)))

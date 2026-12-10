@@ -49,20 +49,26 @@ void C_FreeProjectile(int32_t tileNum)
 
 void Proj_SaveSettings(ProjectileSettings &copy)
 {
-    copy.tiles.clear();
-    copy.values.clear();
+    copy.count = 0;
 
     for (int i = 0; i < MAXTILES; i++)
         if (g_tile[i].proj)
         {
-            copy.tiles.push_back(i);
-            copy.values.push_back(*g_tile[i].proj);
+            if (copy.count == copy.capacity)
+            {
+                copy.capacity = max(64, copy.capacity * 2);
+                copy.tiles    = (int16_t *)Xrealloc(copy.tiles, copy.capacity * sizeof(int16_t));
+                copy.values   = (projectile_t *)Xrealloc(copy.values, copy.capacity * sizeof(projectile_t));
+            }
+            copy.tiles[copy.count]  = i;
+            copy.values[copy.count] = *g_tile[i].proj;
+            copy.count++;
         }
 }
 
 void Proj_RestoreSettings(ProjectileSettings const &copy)
 {
-    for (size_t k = 0; k < copy.tiles.size(); k++)
+    for (int k = 0; k < copy.count; k++)
         if (auto const proj = g_tile[copy.tiles[k]].proj)
             *proj = copy.values[k];
 }
