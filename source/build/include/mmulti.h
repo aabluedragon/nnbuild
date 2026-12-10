@@ -82,7 +82,12 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // at the start and in the state a joiner receives; its player is then not in
 // the world. In Duke Nukem 3D / Ion Fury and Shadow Warrior, monsters no longer
 // go after a host that only watches, so the world goes on differently from 10's.
-#define MMULTI_PROTOCOL 11
+// 12: Duke Nukem 3D / Ion Fury keep the game logic's record of sounds the same
+// on every computer (a player's own sounds, the sounds only one computer
+// hears, a sound restarted by the sound card, ambient sounds left out), and
+// their scripts read rendmode and htdispicnum alike everywhere: the world goes
+// on differently from 11's.
+#define MMULTI_PROTOCOL 12
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

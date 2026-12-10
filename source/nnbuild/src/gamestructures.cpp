@@ -2036,7 +2036,18 @@ int32_t __fastcall VM_GetSprite(int const spriteNum, int32_t labelNum, int const
         case ACTOR_HTSTAYPUT:       return act.actorstayput;
         case ACTOR_HTFLOORZOFFSET:  return act.floorzoffset;
         case ACTOR_HTWATERZOFFSET:  return act.waterzoffset;
-        case ACTOR_HTDISPICNUM:     return act.dispicnum;
+        case ACTOR_HTDISPICNUM:
+        {
+            // NNBuild: dispicnum is the tile this computer last drew for the
+            // sprite (the drawing writes it, for the angle it sees it from, or
+            // not at all on a server that draws nothing). The game logic of a
+            // network game reads the sprite's own tile instead, the same on
+            // every computer (Ion Fury's scripts read it during the tick).
+            extern bool VM_InGameLogic(void);
+            if ((networkmode >= 0 || numplayers > 1) && VM_InGameLogic())
+                return spr.picnum;
+            return act.dispicnum;
+        }
         case ACTOR_HTTIMETOSLEEP:   return act.timetosleep;
         case ACTOR_HTFLOORZ:        return act.floorz;
         case ACTOR_HTCEILINGZ:      return act.ceilingz;

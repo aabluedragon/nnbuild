@@ -171,7 +171,9 @@ static void Gv_RestoreOwnPointers(gv_ownPointer *vars, int numVars, gv_ownPointe
             // another (rendmode: a program without OpenGL keeps 0 there).
             if (auto const *own = Gv_FindOwnPointer(vars, numVars, aGameVars[i].szLabel))
             {
-                aGameVars[i].flags = (aGameVars[i].flags & ~GAMEVAR_PTR_MASK) | (own->flags & GAMEVAR_PTR_MASK);
+                // GAMEVAR_SYNCCHECK too: whether the game logic reads it as every
+                // computer's value is this program's (rendmode: a host from before).
+                aGameVars[i].flags = (aGameVars[i].flags & ~(GAMEVAR_PTR_MASK | GAMEVAR_SYNCCHECK)) | (own->flags & (GAMEVAR_PTR_MASK | GAMEVAR_SYNCCHECK));
                 aGameVars[i].lValue = own->value;
                 aGameVars[i].defaultValue = own->defaultValue;
             }
@@ -1256,6 +1258,12 @@ int Gv_SimValue(gamevar_t const &var, int const value)
     if (a == &windowxy2.y) return 199;
     if (a == &viewingrange || a == &yxaspect) return 65536;
     if (a == &g_currentFrameRate) return REALGAMETICSPERSEC;
+#ifdef USE_OPENGL
+    // The renderer: a server, a web page and a computer set to classic draw
+    // in software (0), the others with OpenGL. Ion Fury's ladder sets the
+    // player's view pitch, which aims the weapon, by it.
+    if (a == &rendmode) return 0;
+#endif
     if (a == &g_gs || a == &g_looking_arc || a == &g_gun_pos || a == &g_weapon_xoffset || a == &g_looking_angSR1
         || a == &display_mirror || a == &g_cameraDistance || a == &g_cameraClock)
         return 0;
@@ -1854,7 +1862,7 @@ static void Gv_AddSystemVars(void)
     Gv_NewVar("numteams", (intptr_t)&numTeams, GAMEVAR_SYSTEM | GAMEVAR_INT8PTR | GAMEVAR_READONLY);
 
 # ifdef USE_OPENGL
-    Gv_NewVar("rendmode", (intptr_t)&rendmode, GAMEVAR_READONLY | GAMEVAR_INT32PTR | GAMEVAR_SYSTEM);
+    Gv_NewVar("rendmode", (intptr_t)&rendmode, GAMEVAR_READONLY | GAMEVAR_INT32PTR | GAMEVAR_SYSTEM | GAMEVAR_SYNCCHECK);
 # else
     Gv_NewVar("rendmode", 0, GAMEVAR_READONLY | GAMEVAR_SYSTEM);
 # endif

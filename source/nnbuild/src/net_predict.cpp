@@ -638,6 +638,10 @@ void Net_DoPrediction(int state)
     if (Net_PredictionOff())
         return;
 
+    extern void G_StateLeakCheck(bool after, int kind, char const *tag);   // testing aid: NNB_STATELEAK
+    G_StateLeakCheck(false, 2, state == PREDICTSTATE_CORRECT ? "correct" : "predict");
+    struct LeakAfter { int s; ~LeakAfter() { G_StateLeakCheck(true, 2, s == PREDICTSTATE_CORRECT ? "correct" : "predict"); } } leakAfter{ state };
+
     oldnet_predicting = state;
 
     int16_t pSpriteNum = g_player[myconnectindex].ps->i;

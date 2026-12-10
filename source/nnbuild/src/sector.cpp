@@ -3389,8 +3389,7 @@ static void P_DoSectorInteractions(int32_t playerNum)
         default:
             if (sector[p->cursectnum].lotag >= 10000 && sector[p->cursectnum].lotag < 16383)
             {
-                if (playerNum == screenpeek || (Gametypes[ud.coop].flags & GAMETYPE_COOPSOUND))
-                    A_PlaySound(sector[p->cursectnum].lotag - 10000, p->i);
+                S_PlayViewerSound(playerNum == screenpeek || (Gametypes[ud.coop].flags & GAMETYPE_COOPSOUND), sector[p->cursectnum].lotag - 10000, p->i, p->i);
                 sector[p->cursectnum].lotag = 0;
             }
             break;
@@ -3486,9 +3485,11 @@ void P_CheckSectors(int snum)
         i = P_FindWall(p,&hitscanwall);
 
         if (i < 1280 && hitscanwall >= 0 && wall[hitscanwall].overpicnum == MIRROR)
-            if (wall[hitscanwall].lotag > 0 && !A_CheckSoundPlaying(p->i,wall[hitscanwall].lotag) && snum == screenpeek)
+            if (wall[hitscanwall].lotag > 0 && !A_CheckSoundPlaying(p->i,wall[hitscanwall].lotag))
             {
-                A_PlaySound(wall[hitscanwall].lotag,p->i);
+                // NNBuild: heard by that player; and the rest of opening is
+                // skipped on every computer (it was only on that player's).
+                S_PlayViewerSound(snum == screenpeek, wall[hitscanwall].lotag, p->i, p->i);
                 return;
             }
 

@@ -9528,12 +9528,151 @@ static void G_DrawFrame_();
 // different numbers of frames. Scripts and effects that pick random numbers
 // while drawing (Ion Fury's do) must not move the game's random numbers, or
 // the next game tick differs between the computers of a network game.
+// Testing aid (NNB_STATELEAK): logs the game state that code which is not the
+// game tick changed in a network game: the drawing of a frame (1), the
+// prediction of one's own moves (2), or both (3). Each computer draws and
+// predicts as it goes, so whatever they change in the game makes the computers
+// play differently. Called before and after; the drawing's own field
+// (dispicnum) is not reported.
+void G_StateLeakCheck(bool const after, int const kind, char const *const tag)
+{
+    static int const on = getenv("NNB_STATELEAK") ? atoi(getenv("NNB_STATELEAK")) : 0;
+    if (!(on & kind) || numplayers < 2)
+        return;
+    static ActorData_t *sActor;
+    static spritetype *sSprite;
+    static sectortype *sSector;
+    static walltype *sWall;
+    static int16_t sHeadStat[MAXSTATUS + 1], sNextStat[MAXSPRITES], sHeadSect[MAXSECTORS + 1], sNextSect[MAXSPRITES];
+    static int16_t sQueue[1024];
+    static int sQueuePos;
+    static intptr_t sGlobal[MAXGAMEVARS];
+    static uint32_t sArrHash[MAXGAMEARRAYS];
+    static DukePlayer_t sPlayer[MAXPLAYERS];
+    static int reported;
+    if (!sActor)
+    {
+        sActor = (ActorData_t *)Xmalloc(sizeof(ActorData_t) * MAXSPRITES);
+        sSprite = (spritetype *)Xmalloc(sizeof(spritetype) * MAXSPRITES);
+        sSector = (sectortype *)Xmalloc(sizeof(sectortype) * MAXSECTORS);
+        sWall = (walltype *)Xmalloc(sizeof(walltype) * MAXWALLS);
+    }
+    auto arrHash = [](int i) -> uint32_t {
+        auto const &a = aGameArrays[i];
+        if (!a.pValues || (a.flags & (GAMEARRAY_SYSTEM | GAMEARRAY_READONLY)))
+            return 0;
+        uint8_t const *b = (uint8_t const *)a.pValues;
+        size_t const n = Gv_GetArrayAllocSize(i);
+        uint32_t h = 2166136261u;
+        for (size_t k = 0; k < n; k++)
+            h = (h ^ b[k]) * 16777619u;
+        return h;
+    };
+    if (!after)
+    {
+        Bmemcpy(sActor, actor, sizeof(ActorData_t) * MAXSPRITES);
+        Bmemcpy(sSprite, sprite, sizeof(spritetype) * MAXSPRITES);
+        Bmemcpy(sSector, sector, sizeof(sectortype) * MAXSECTORS);
+        Bmemcpy(sWall, wall, sizeof(walltype) * MAXWALLS);
+        Bmemcpy(sHeadStat, headspritestat, sizeof(sHeadStat));
+        Bmemcpy(sNextStat, nextspritestat, sizeof(sNextStat));
+        Bmemcpy(sHeadSect, headspritesect, sizeof(sHeadSect));
+        Bmemcpy(sNextSect, nextspritesect, sizeof(sNextSect));
+        Bmemcpy(sQueue, SpriteDeletionQueue, sizeof(int16_t) * min<int>(1024, g_spriteDeleteQueueSize));
+        sQueuePos = g_spriteDeleteQueuePos;
+        for (int i = 0; i < g_gameVarCount; i++)
+            sGlobal[i] = aGameVars[i].lValue;
+        for (int i = 0; i < g_gameArrayCount; i++)
+            sArrHash[i] = arrHash(i);
+        for (int p = 0; p < MAXPLAYERS; p++)
+            if (g_player[p].ps)
+                sPlayer[p] = *g_player[p].ps;
+        return;
+    }
+    if (reported > 400)
+        return;
+    auto report = [&](char const *what, int idx, int off, int before, int now, int pic) {
+        reported++;
+        LOG_F(WARNING, "STATELEAK %s tick %d: %s %d offset %d: %d -> %d (pic %d)", tag, movefifoplc, what, idx, off, before, now, pic);
+    };
+    for (int i = 0; i < MAXSPRITES && reported <= 400; i++)
+    {
+        ActorData_t cmpActor = actor[i];
+        cmpActor.dispicnum = sActor[i].dispicnum;   // the drawing's own field
+        if (Bmemcmp(&sActor[i], &cmpActor, sizeof(ActorData_t)))
+        {
+            uint8_t const *a = (uint8_t const *)&sActor[i], *b = (uint8_t const *)&cmpActor;
+            for (int o = 0; o < (int)sizeof(ActorData_t); o += 4)
+                if (Bmemcmp(a + o, b + o, 4))
+                {
+                    int va, vb;
+                    Bmemcpy(&va, a + o, 4), Bmemcpy(&vb, b + o, 4);
+                    report("actor", i, o, va, vb, sprite[i].picnum);
+                    break;
+                }
+        }
+        if (Bmemcmp(&sSprite[i], &sprite[i], sizeof(spritetype)))
+        {
+            uint8_t const *a = (uint8_t const *)&sSprite[i], *b = (uint8_t const *)&sprite[i];
+            for (int o = 0; o < (int)sizeof(spritetype); o += 2)
+                if (Bmemcmp(a + o, b + o, 2))
+                {
+                    report("sprite", i, o, *(int16_t const *)(a + o), *(int16_t const *)(b + o), sSprite[i].picnum);
+                    break;
+                }
+        }
+        if (sNextStat[i] != nextspritestat[i] || sNextSect[i] != nextspritesect[i])
+            report("spritelist", i, 0, sNextStat[i], nextspritestat[i], sprite[i].picnum);
+    }
+    for (int i = 0; i <= MAXSTATUS; i++)
+        if (sHeadStat[i] != headspritestat[i])
+            report("headstat", i, 0, sHeadStat[i], headspritestat[i], -1);
+    for (int i = 0; i < numsectors; i++)
+        if (Bmemcmp(&sSector[i], &sector[i], sizeof(sectortype)))
+        {
+            uint8_t const *a = (uint8_t const *)&sSector[i], *b = (uint8_t const *)&sector[i];
+            for (int o = 0; o < (int)sizeof(sectortype); o++)
+                if (a[o] != b[o]) { report("sector", i, o, a[o], b[o], -1); break; }
+        }
+    for (int i = 0; i < numwalls; i++)
+        if (Bmemcmp(&sWall[i], &wall[i], sizeof(walltype)))
+        {
+            uint8_t const *a = (uint8_t const *)&sWall[i], *b = (uint8_t const *)&wall[i];
+            for (int o = 0; o < (int)sizeof(walltype); o++)
+                if (a[o] != b[o]) { report("wall", i, o, a[o], b[o], -1); break; }
+        }
+    if (sQueuePos != g_spriteDeleteQueuePos || Bmemcmp(sQueue, SpriteDeletionQueue, sizeof(int16_t) * min<int>(1024, g_spriteDeleteQueueSize)))
+        report("deletequeue", 0, 0, sQueuePos, g_spriteDeleteQueuePos, -1);
+    for (int i = 0; i < g_gameVarCount; i++)
+        if (!(aGameVars[i].flags & (GAMEVAR_PERPLAYER | GAMEVAR_PERACTOR | GAMEVAR_PTR_MASK | GAMEVAR_SPECIAL | GAMEVAR_NOMULTI))
+            && sGlobal[i] != aGameVars[i].lValue)
+        {
+            reported++;
+            LOG_F(WARNING, "STATELEAK %s tick %d: global %s: %d -> %d", tag, movefifoplc, aGameVars[i].szLabel, (int)sGlobal[i], (int)aGameVars[i].lValue);
+        }
+    for (int i = 0; i < g_gameArrayCount; i++)
+        if (sArrHash[i] != arrHash(i))
+        {
+            reported++;
+            LOG_F(WARNING, "STATELEAK %s tick %d: array %s changed", tag, movefifoplc, aGameArrays[i].szLabel);
+        }
+    for (int p = 0; p < MAXPLAYERS; p++)
+        if (g_player[p].ps && Bmemcmp(&sPlayer[p], g_player[p].ps, sizeof(DukePlayer_t)))
+        {
+            uint8_t const *a = (uint8_t const *)&sPlayer[p], *b = (uint8_t const *)g_player[p].ps;
+            for (int o = 0; o < (int)sizeof(DukePlayer_t); o++)
+                if (a[o] != b[o]) { report("player", p, o, a[o], b[o], -1); break; }
+        }
+}
+
 static void G_DrawFrame()
 {
     int32_t const seed = randomseed;
     randomseed_t const random = g_random;
     short const globalRandom = g_globalRandom;
+    G_StateLeakCheck(false, 1, "draw");
     G_DrawFrame_();
+    G_StateLeakCheck(true, 1, "draw");
     if (networkmode >= 0 || numplayers > 1)
     {
         randomseed = seed;
@@ -11308,6 +11447,79 @@ void G_PumpMatchDuringTransfer(void)
     g_inTransferPump = false;
 }
 
+// Debug: NNB_TICKRING=<n> keeps the tick trace (see NNB_TICKTRACE=0) of the
+// last n game ticks in memory and writes it to ticktrace-ring-<pid>.txt when
+// this computer finds it went out of sync (G_TickTraceRingDump, sync.cpp): a
+// player whose own files go away when it reconnects (the web page reloads)
+// still leaves the ticks that went wrong.
+#if !defined _WIN32
+static struct { char *buf; size_t len; } g_tickRing[256];
+static int g_tickRingSize = -1, g_tickRingPos;
+static FILE *g_tickRingFile;
+static char *g_tickRingBuf;
+static size_t g_tickRingLen;
+#endif
+
+static bool G_TickTraceRingStart(void)
+{
+#if !defined _WIN32
+    if (g_tickRingSize < 0)
+    {
+        char const *e = getenv("NNB_TICKRING");
+        g_tickRingSize = e ? clamp(atoi(e), 0, (int)ARRAY_SIZE(g_tickRing)) : 0;
+    }
+    if (!g_tickRingSize)
+        return false;
+    extern FILE *g_nnbTickTrace;
+    if (g_tickRingFile)
+    {
+        fclose(g_tickRingFile);
+        (free)(g_tickRing[g_tickRingPos].buf);   // libc free, not the mimalloc macro: open_memstream allocates with libc
+        g_tickRing[g_tickRingPos].buf = g_tickRingBuf;
+        g_tickRing[g_tickRingPos].len = g_tickRingLen;
+        g_tickRingPos = (g_tickRingPos + 1) % g_tickRingSize;
+    }
+    g_tickRingBuf = nullptr;
+    g_tickRingLen = 0;
+    g_tickRingFile = open_memstream(&g_tickRingBuf, &g_tickRingLen);
+    g_nnbTickTrace = g_tickRingFile;
+    if (g_tickRingFile)
+        fprintf(g_tickRingFile, "== tick %u seed %08x ns %d plc %d\n", g_moveThingsCount, (unsigned)randomseed, Numsprites, (int)movefifoplc);
+    return true;
+#else
+    return false;
+#endif
+}
+
+void G_TickTraceRingDump(void)
+{
+#if !defined _WIN32
+    static bool done;
+    if (done || g_tickRingSize <= 0)
+        return;
+    done = true;
+    char fn[48];
+    snprintf(fn, sizeof(fn), "ticktrace-ring-%d.txt", (int)nnb_debug_getpid());
+    FILE *const f = fopen(fn, "w");
+    if (!f)
+        return;
+    for (int i = 0; i < g_tickRingSize; i++)
+    {
+        auto const &e = g_tickRing[(g_tickRingPos + i) % g_tickRingSize];
+        if (e.buf)
+            fwrite(e.buf, 1, e.len, f);
+    }
+    if (g_tickRingFile)
+    {
+        fflush(g_tickRingFile);
+        if (g_tickRingBuf)
+            fwrite(g_tickRingBuf, 1, g_tickRingLen, f);
+    }
+    fclose(f);
+    LOG_F(INFO, "Wrote the last %d ticks' trace to %s", g_tickRingSize, fn);
+#endif
+}
+
 static int G_DoMoveThings_(void);
 static int G_DoMoveThings(void)
 {
@@ -11427,7 +11639,9 @@ static int G_DoMoveThings_(void)
         static int traceTick = -2;
         if (traceTick == -2) { char const *e = getenv("NNB_TICKTRACE"); traceTick = e ? atoi(e) : -1; }
         static FILE *allTicks;
-        if (traceTick == 0)   // every tick, one file
+        if (G_TickTraceRingStart())
+            ;
+        else if (traceTick == 0)   // every tick, one file
         {
             static int session;
             if (!allTicks || g_moveThingsCount == 1)   // a new file each time the tick count starts again (a late join)

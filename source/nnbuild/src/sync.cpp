@@ -301,6 +301,8 @@ static void Net_SyncReport(nnb_synccheck_t *sc, int check, int player, int32_t t
                player, sc->names[check], (int)(int8_t)mine, (int)(int8_t)theirs, tick, movefifoplc);
     if (FILE *const sl = Net_SyncLog())
         fprintf(sl, "R from=%d tick=%d plc=%d type=%d mine=%u theirs=%u\n", player, tick, movefifoplc, check, mine, theirs);
+    extern void G_TickTraceRingDump(void);
+    G_TickTraceRingDump();   // debug: NNB_TICKRING
     if (!g_netReconnectPending && myconnectindex != connecthead && player == connecthead)
     {
         Bstrncpyz(g_netDesyncReason, sc->names[check], sizeof(g_netDesyncReason));
@@ -410,6 +412,29 @@ void Net_GetSyncStat(void)
                     (int32_t)pp->pos.y, (int32_t)pp->pos.z, (unsigned)pp->q16ang,
                     (int32_t)sprite[pp->i].extra, (int32_t)pp->opos.x, (int32_t)pp->opos.y,
                     (int32_t)pp->opos.z, (int32_t)pp->cursectnum);
+        }
+        // NETDUKE_SYNCDUMP=2: also the STAT_MISC sprites (index:tile:queued for
+        // deletion), which the checks leave out.
+        static int const miscDump = getenv("NETDUKE_SYNCDUMP") ? atoi(getenv("NETDUKE_SYNCDUMP")) : 0;
+        if (miscDump == 3)   // a cheap fingerprint of the same
+        {
+            uint32_t mh = 2166136261u;
+            int mc = 0;
+            for (int32_t k = headspritestat[STAT_MISC]; k >= 0; k = nextspritestat[k], mc++)
+                mh = (mh ^ (uint32_t)(k * 65537 + sprite[k].picnum * 3 + ((actor[k].flags & SFLAG_QUEUEDFORDELETE) ? 1 : 0))) * 16777619u;
+            fprintf(syncDumpFile, " dq=%d mc=%d mh=%08x", (int)g_spriteDeleteQueuePos, mc, mh);
+            extern uint32_t S_SimSoundHash(int *count);
+            int sc;
+            uint32_t const sh = S_SimSoundHash(&sc);
+            fprintf(syncDumpFile, " sc=%d sh=%08x sl=", sc, sh);
+            extern void S_SimSoundList(FILE *f);
+            S_SimSoundList(syncDumpFile);
+        }
+        else if (miscDump >= 2)
+        {
+            fprintf(syncDumpFile, " dq=%d ml=", (int)g_spriteDeleteQueuePos);
+            for (int32_t k = headspritestat[STAT_MISC]; k >= 0; k = nextspritestat[k])
+                fprintf(syncDumpFile, "%d:%d:%d,", k, (int)sprite[k].picnum, (actor[k].flags & SFLAG_QUEUEDFORDELETE) ? 1 : 0);
         }
         fputc('\n', syncDumpFile);
         fflush(syncDumpFile);

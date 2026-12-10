@@ -10,37 +10,22 @@ before 1.0.0, and every later release contains everything they had.
 
 **Fixed**
 
-- **The Ion Fury server no longer removes players every few minutes.** A
-  server with nobody of its own playing counted a stall of the match against
-  the players it waited for, and removed them after 30 seconds ("you were
-  removed"), even when the match had only slowed down and nobody else was held
-  up, and while someone was joining. Now the server waits only when somebody
-  else is really held up, closes the countdown as soon as the match runs again
-  at a third of its speed or more, and a player who is removed is told why
-  (the match waited 30 seconds for their game, nothing was heard from it for
-  5 seconds, or the operator removed them). Duke Nukem 3D servers get the same.
-- **A new name in Blood counts at once.** A player who changed their name in
-  Player Setup during a match kept the old one for everyone else until their
-  next spawn. Blood also has the console command `name <new name>` now.
+- **Ion Fury no longer loses sync soon after you start shooting**, in the
+  browser above all. Each computer in a match keeps a record of the sounds the
+  game is playing, and Ion Fury's weapon and effect scripts ask it ("is this
+  sound still playing?") to decide what happens. That record drifted apart
+  between the server and the players: a player's own computer left out the
+  sounds of their own moves, a sound only one player hears went into that
+  player's record alone, restarting a sound on the sound card took it out of
+  the record, and ambient sounds went in or out depending on where each
+  computer's player stood. Soon a shot left a bullet hole on one computer and
+  not on another, and the match lost sync. The record is now the same on
+  every computer. A player using the mirror in Duke Nukem 3D could also make
+  the computers disagree, and so could an Ion Fury player on a ladder whose
+  computer draws with OpenGL; both are fixed.
 
-**New**
-
-- **Ion Fury without Aftershock.** Ion Fury comes as two different `fury.grp`
-  files: the game alone, and the game with its expansion Aftershock. NNBuild
-  played only Aftershock's; the other stopped with script errors. Now both
-  play, each with its own definitions, and they are kept apart online: the
-  server list shows each player only the matches of their own edition, and
-  joining a server of the other edition says which edition it plays. In the
-  browser the two have a page each, and a page given the other edition's
-  `fury.grp` says where it plays.
-- **No game uses Ctrl by default any more**, in every game: **C** crouches and
-  the left mouse button fires. In a browser, crouching with Ctrl while walking
-  with W closed the tab (Ctrl+W). Where C did something else, that moved to Z
-  (Shadow Warrior's caltrops, Blood's crystal ball, Redneck Rampage's cow
-  pie, Exhumed's map zoom; Duke Nukem 3D and Ion Fury drop the crouch
-  toggle on C). The touch controls' Fire and Crouch buttons follow. Keys a
-  browser kept from an earlier visit move the same way, once, unless the
-  player had changed them; the classic key layouts stay as they were.
+Players of 1.0.33 and earlier cannot join a 1.0.34 match (it says the server
+runs another version): update every computer.
 
 ## Downloads
 

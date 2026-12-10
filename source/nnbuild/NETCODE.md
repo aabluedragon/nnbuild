@@ -54,7 +54,22 @@ drawing, menu, sound and prediction ones, `VM_EventIsLocal`):
   `S_SimSound*`): a sound the game logic started plays for its file's length
   (Ogg: last granule over the rate; looping ones until stopped), counted in
   `lockclock`; the record travels in the late-join snapshot after the game
-  variables;
+  variables. It must be the same on every computer, so: a sound is recorded
+  before the prediction's check (a player's own computer skips the sound
+  itself, played already by its prediction, and used to skip the record with
+  it); a sound only one computer hears (`globalsound`, and the C code's
+  `snum == screenpeek` sounds) is recorded on every computer and played on
+  that one (`S_PlayViewerSound`); stopping a sound's voices to start it again
+  (`S_PlaySound3D`, by this computer's sound card) leaves the record alone;
+  and the ambient sounds (`MUSICANDSFX`, heard from this computer's viewer)
+  stay out of it. Before 1.0.34 the record drifted apart within a second of
+  firing, and Ion Fury's weapon and spark scripts, which ask it, then played
+  differently: a bullet hole more on the server than on the shooter's
+  computer, and the next shot's random numbers parted (a lost sync, mostly
+  seen in the web build);
+- `rendmode` reads 0 (Ion Fury's ladder sets the view pitch, which aims, by
+  it) and `htdispicnum` reads the sprite's own tile (the drawing writes the
+  tile it drew there);
 - the drawing of a frame (`G_DrawFrame`) and every local event put the game's
   random numbers (`randomseed`, `g_random`, `g_globalRandom`) back as they
   found them;
@@ -140,6 +155,16 @@ moves the random numbers or a player's data.
 name, `g_player[]` (weapon order, colour, team), the game variables, at a
 late-join spawn and every 8 ticks; host and joiner lines for a tick should be
 equal (`Net_DebugStateDump`, gamestructures.cpp).
+`NETDUKE_SYNCDUMP=2` adds the `STAT_MISC` sprites (which the checks leave out)
+to each line; `=3` adds a fingerprint of them, the deletion queue's position,
+and the record of sounds (count, fingerprint and entries `sprite:sound:end`).
+`NNB_TICKRING=<n>` keeps the last n ticks' trace (as `NNB_TICKTRACE=0`) in
+memory and writes it to `ticktrace-ring-<pid>.txt` when a sync check fails: for
+the web build, whose page reloads (and loses its files) on a lost sync, stream
+the files to the console while it runs. `NNB_STATELEAK=1` logs any game state
+the drawing of a frame changed, `=2` the prediction, `=3` both (game.cpp).
+`NNB_TESTFIRE=1` holds fire for a second in every two (player.cpp), with
+`NNB_TESTWALK=1` for a player that walks and shoots.
 
 ---
 

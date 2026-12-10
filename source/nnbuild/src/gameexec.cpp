@@ -1762,8 +1762,12 @@ static int X_DoExecute(void)
 
             if ((Gametypes[ud.coop].flags & GAMETYPE_COOPSOUND) && !A_CheckEnemySprite(vm.pSprite))
                 A_PlaySound(soundNum, g_player[vm.playerNum].ps->i);
-            else if (vm.playerNum == screenpeek || (Gametypes[ud.coop].flags & GAMETYPE_COOPSOUND))
-                A_PlaySound(soundNum, g_player[screenpeek].ps->i);
+            else   // heard by that player alone; recorded alike everywhere (S_PlayViewerSound)
+            {
+                int const recordSprite = ((unsigned)vm.playerNum < MAXPLAYERS && g_player[vm.playerNum].ps) ? g_player[vm.playerNum].ps->i : -1;
+                S_PlayViewerSound(vm.playerNum == screenpeek || (Gametypes[ud.coop].flags & GAMETYPE_COOPSOUND), soundNum,
+                                  recordSprite, g_player[screenpeek].ps->i);
+            }
 
             break;
         }
@@ -3642,7 +3646,10 @@ static int X_DoExecute(void)
     case CON_QUAKE:
         insptr++;
         g_earthquakeTime = (char)Gv_GetVarX(*insptr++);
-        A_PlaySound(EARTHQUAKE,g_player[screenpeek].ps->i);
+        {
+            extern int Gv_SimPlayer(void);
+            S_PlayViewerSound(true, EARTHQUAKE, g_player[Gv_SimPlayer()].ps->i, g_player[screenpeek].ps->i);   // each at its own viewer
+        }
         break;
 
     case CON_IFMOVE:

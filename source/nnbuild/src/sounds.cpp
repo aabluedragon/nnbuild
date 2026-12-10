@@ -181,8 +181,13 @@ static void S_SimSoundPrune(void)
     g_simSounds.resize(out);
 }
 
+static int s_simRecordOff;   // S_PlayViewerSound: recorded already
+static void S_StopEnvSoundVoices(int soundNum, int spriteNum);
+
 static void S_SimSoundStarted(int const num, int const spriteNum)
 {
+    if (s_simRecordOff)
+        return;
     if (!S_SimSoundContext() || (unsigned)num > (unsigned)g_highestSoundIdx || g_sounds[num] == &nullsound)
         return;
     S_SimSoundPrune();
@@ -205,6 +210,23 @@ void S_SimSoundWrite(FILE *fil)
     dfwrite(&n, sizeof(n), 1, fil);
     if (n)
         dfwrite(g_simSounds.data(), sizeof(SimSound), n, fil);
+}
+
+// debug (NETDUKE_SYNCDUMP=3): a fingerprint of the record
+uint32_t S_SimSoundHash(int *count)
+{
+    S_SimSoundPrune();
+    uint32_t h = 2166136261u;
+    for (auto const &e : g_simSounds)
+        h = (h ^ (uint32_t)(e.sprite * 65537 + e.sound * 7 + e.endClock)) * 16777619u;
+    *count = (int)g_simSounds.size();
+    return h;
+}
+
+void S_SimSoundList(FILE *f)
+{
+    for (auto const &e : g_simSounds)
+        fprintf(f, "%d:%d:%d,", e.sprite, e.sound, e.endClock == INT32_MAX ? -1 : e.endClock);
 }
 
 int S_SimSoundRead(int fil)
@@ -1101,10 +1123,14 @@ int32_t S_PlaySoundXYZ(int32_t num,int32_t i,int32_t x,int32_t y,int32_t z)
 
 int S_PlaySound3D(int num, int spriteNum, const vec3_t& pos)
 {
+    // The game logic's record first: a player's own computer skips the sound
+    // below (its prediction played it already) and once skipped the record as
+    // well, so "is this sound playing?" answered differently there than on the
+    // other computers, and the game went differently (a lost sync).
+    S_SimSoundStarted(num, spriteNum);
+
     if (!Net_InPredictableState(spriteNum))
         return -1;
-
-    S_SimSoundStarted(num, spriteNum);
 
     int sndNum = X_OnEventWithReturn(EVENT_SOUND, spriteNum, screenpeek, num);
 
@@ -1198,7 +1224,7 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t& pos)
     }
 
     if (snd->playing && PN(spriteNum) != MUSICANDSFX)
-        S_StopEnvSound(sndNum, spriteNum);
+        S_StopEnvSoundVoices(sndNum, spriteNum);
 
     int const repeatp = (snd->flags & SF_LOOP);
 
@@ -1265,10 +1291,10 @@ int S_PlaySound(int num)
     if (g_nnbDukeAISoundHook != NULL)
         return g_nnbDukeAISoundHook(num, -1);
 
+    S_SimSoundStarted(num, -1);   // before the prediction's check, as in S_PlaySound3D
+
     if (!Net_InPredictableState())
         return -1;
-
-    S_SimSoundStarted(num, -1);
 
     int sndnum = X_OnEventWithReturn(EVENT_SOUND, g_player[screenpeek].ps->i, screenpeek, num);
 
@@ -1319,6 +1345,34 @@ error:
     return voice;
 }
 
+// A sound of the game logic that not every computer plays: only the one whose
+// view is the player it is for (snum == screenpeek), or each computer at its
+// own viewer's place (an earthquake). The game logic's record of sounds
+// (A_CheckSoundPlaying) takes it on every computer alike, at recordSprite (-1:
+// no actor); the sound itself plays only where audible, at playSprite. Played
+// and recorded on that one computer alone, it made the scripts' "is this sound
+// playing?" answer differently there, and the game go differently.
+int S_PlayViewerSound(bool const audible, int const soundNum, int const recordSprite, int const playSprite)
+{
+    S_SimSoundStarted(soundNum, recordSprite);
+    if (!audible)
+        return -1;
+    ++s_simRecordOff;
+    int const voice = A_PlaySound(soundNum, playSprite);
+    --s_simRecordOff;
+    return voice;
+}
+
+// Plays a sound without the game logic's record taking it (S_PlayViewerSound
+// recorded it already, as another sound perhaps: one picked by rand()).
+int S_PlayUnrecordedSound(int const soundNum, int const spriteNum)
+{
+    ++s_simRecordOff;
+    int const voice = A_PlaySound(soundNum, spriteNum);
+    --s_simRecordOff;
+    return voice;
+}
+
 int A_PlaySound(int soundNum, int spriteNum)
 {
     if (g_nnbDukeAISoundHook != NULL)
@@ -1330,10 +1384,7 @@ int A_PlaySound(int soundNum, int spriteNum)
 
 void S_StopEnvSound(int soundNum, int spriteNum)
 {
-    if (!Net_InPredictableState(spriteNum))
-        return;
-
-    if (S_SimSoundContext())
+    if (S_SimSoundContext())   // before the prediction's check, as in S_PlaySound3D
     {
         size_t out = 0;
         for (auto const &e : g_simSounds)
@@ -1342,6 +1393,18 @@ void S_StopEnvSound(int soundNum, int spriteNum)
         g_simSounds.resize(out);
     }
 
+    if (!Net_InPredictableState(spriteNum))
+        return;
+
+    S_StopEnvSoundVoices(soundNum, spriteNum);
+}
+
+// The sound's voices on this computer stop; the game logic's record is not
+// touched (S_PlaySound3D restarting a sound that still plays here: whether it
+// does is this computer's own, and stopping the record with it took out the
+// entry just made, on some computers only).
+static void S_StopEnvSoundVoices(int soundNum, int spriteNum)
+{
     // Match the modern/Fury behavior: stopping an invalid, undefined, or
     // currently non-playing sound is a harmless no-op. Ion Fury scripts use
     // this defensively for optional state values, and warning here produces

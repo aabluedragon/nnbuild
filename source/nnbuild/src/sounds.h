@@ -89,6 +89,8 @@ int S_CheckSoundPlaying(int soundNum);
 
 // Sound Playback
 int A_PlaySound(int soundNum, int spriteNum);
+int S_PlayViewerSound(bool audible, int soundNum, int recordSprite, int playSprite);
+int S_PlayUnrecordedSound(int soundNum, int spriteNum);
 int S_PlaySound(int num);
 int S_PlaySound3D(int num, int spriteNum, const vec3_t& pos);
 int32_t S_PlaySoundXYZ(int32_t num, int32_t i, int32_t x, int32_t y, int32_t z);

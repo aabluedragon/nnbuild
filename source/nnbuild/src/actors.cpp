@@ -2278,6 +2278,13 @@ static void G_MoveFX(void)
 
         case MUSICANDSFX__:
         {
+            // NNBuild: ambient sounds are this computer's (heard from its
+            // viewer, as its sound settings allow), and stay out of the game
+            // logic's record of sounds (sounds.cpp): one computer starting
+            // one and another not made the record differ between them.
+            extern int g_nnbLocalDepth;
+            struct LocalSounds { LocalSounds() { ++g_nnbLocalDepth; } ~LocalSounds() { --g_nnbLocalDepth; } } const localSounds;
+
             int32_t const spriteHitag = (uint16_t)pSprite->hitag;
             auto const    pPlayer = g_player[screenpeek].ps;
 
@@ -2355,13 +2362,21 @@ static void G_MoveFX(void)
                         T5(spriteNum)--;
                     else
                     {
+                        // NNBuild: the timer starts again on every computer when a
+                        // player is in the sector (it did only where that player
+                        // was this computer's: the computers' actors then differed);
+                        // the sound is heard where this computer's player is there.
+                        bool anyIn = false, localIn = false;
                         for (int32_t ALL_PLAYERS(playerNum))
-                        {
-                            if (playerNum == myconnectindex && g_player[playerNum].ps->cursectnum == pSprite->sectnum)
+                            if (g_player[playerNum].ps->cursectnum == pSprite->sectnum)
                             {
-                                S_PlaySound(pSprite->lotag + (unsigned)g_globalRandom % (pSprite->hitag + 1));
-                                T5(spriteNum) = GAMETICSPERSEC * 40 + g_globalRandom % (GAMETICSPERSEC * 40);
+                                anyIn = true;
+                                localIn |= playerNum == myconnectindex;
                             }
+                        if (anyIn)
+                        {
+                            S_PlayViewerSound(localIn, pSprite->lotag + (unsigned)g_globalRandom % (pSprite->hitag + 1), -1, -1);
+                            T5(spriteNum) = GAMETICSPERSEC * 40 + g_globalRandom % (GAMETICSPERSEC * 40);
                         }
                     }
                 }
@@ -7098,7 +7113,7 @@ static void G_MoveEffectors(void)   //STATNUM 3
                     if ((pData[0]&31) ==  8)
                     {
                         g_earthquakeTime = 48;
-                        A_PlaySound(EARTHQUAKE,g_player[screenpeek].ps->i);
+                        S_PlayViewerSound(true, EARTHQUAKE, g_player[connecthead].ps->i, g_player[screenpeek].ps->i);   // each at its own viewer
                     }
 
                     if (klabs(pSector->floorheinum-pData[5]) < 8)
@@ -9257,8 +9272,8 @@ static void G_FuryLockOnPlayers(void)
                 if (targets[k] == -1)
                 {
                     targets[k] = q;
-                    if (p == screenpeek)   // heard by that player, as the scripts' lock sound
-                        S_PlaySound(FURY_S_LOVEALT_LOCK);
+                    // heard by that player, as the scripts' lock sound
+                    S_PlayViewerSound(p == screenpeek, FURY_S_LOVEALT_LOCK, -1, -1);
                     break;
                 }
         }

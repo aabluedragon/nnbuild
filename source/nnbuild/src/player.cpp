@@ -2262,6 +2262,10 @@ void P_GetInput(int snum, bool uncapped)
             tempInput.q16avel = F16(((movefifoplc / 120) & 1) ? 6 : -6);
             localInput.extbits |= EXTBIT_MOVEFORWARD;
         }
+        // NNB_TESTFIRE=1 holds the fire button for a second, then lets go for a second.
+        static int const testFire = getenv("NNB_TESTFIRE") ? atoi(getenv("NNB_TESTFIRE")) : 0;
+        if (testFire && ((movefifoplc / 30) & 1))
+            localInput.bits |= BIT(SK_FIRE);
     }
     localInput.q16avel = tempInput.q16avel;
     localInput.q16horz = tempInput.q16horz;
@@ -2335,8 +2339,7 @@ static int P_DoCounters(DukePlayer_t *p)
         if (p->last_pissed_time == (26*219))
         {
             A_PlaySound(FLUSH_TOILET,p->i);
-            if (snum == screenpeek || GTFLAGS(GAMETYPE_COOPSOUND))
-                A_PlaySound(DUKE_PISSRELIEF,p->i);
+            S_PlayViewerSound(snum == screenpeek || GTFLAGS(GAMETYPE_COOPSOUND), DUKE_PISSRELIEF, p->i, p->i);
         }
 
         if (p->last_pissed_time == (26*218))
@@ -2362,8 +2365,7 @@ static int P_DoCounters(DukePlayer_t *p)
         if (p->inv_amount[GET_STEROIDS] == 0)
             P_SelectNextInvItem(p);
         if (!(p->inv_amount[GET_STEROIDS]&7))
-            if (snum == screenpeek || GTFLAGS(GAMETYPE_COOPSOUND))
-                A_PlaySound(DUKE_HARTBEAT,p->i);
+            S_PlayViewerSound(snum == screenpeek || GTFLAGS(GAMETYPE_COOPSOUND), DUKE_HARTBEAT, p->i, p->i);
     }
 
     if (p->heat_on && p->inv_amount[GET_HEATS] > 0)
@@ -2476,15 +2478,16 @@ static int P_DoCounters(DukePlayer_t *p)
         {
             if (!WW2GI)
             {
-                if ((int32_t)totalclock > 1024)
-                    if (snum == screenpeek || GTFLAGS(GAMETYPE_COOPSOUND))
-                    {
-
-                        if (rand()&1)
-                            A_PlaySound(DUKE_CRACK,p->i);
-                        else A_PlaySound(DUKE_CRACK2,p->i);
-
-                    }
+                // NNBuild: which of the two (rand(), this computer's own) and the
+                // clock are this computer's: the record of sounds takes the first
+                // on every computer, and the one heard is this computer's choice.
+                if ((int32_t)lockclock > 1024)
+                {
+                    bool const heard = snum == screenpeek || GTFLAGS(GAMETYPE_COOPSOUND);
+                    S_PlayViewerSound(false, DUKE_CRACK, p->i, p->i);
+                    if (heard)
+                        S_PlayUnrecordedSound((rand()&1) ? DUKE_CRACK : DUKE_CRACK2, p->i);
+                }
 
                 A_PlaySound(DUKE_CRACK_FIRST,p->i);
             }
