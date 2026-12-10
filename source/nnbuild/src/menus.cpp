@@ -161,6 +161,7 @@ struct MenuHitTable
 };
 static MenuHitTable s_hitDrawing = { -1, 0 }, s_hitReady = { -1, 0 };
 static bool s_sliderLeftWasDown, s_sliderLeftNow;   // the left button held, last frame and this one (slider drag)
+static int s_sliderLeftFrames;                       // frames it has been held, this one counted
 static int32_t s_sliderDragX = INT32_MIN, s_sliderDragY = INT32_MIN, s_sliderDragMenu = -1;   // the slider being dragged
 static int s_hitNextItem = -1;
 
@@ -169,6 +170,7 @@ static void Menu_HitNewFrame(void)
     // The left button as the last frame saw it: a drag starts with a press.
     s_sliderLeftWasDown = s_sliderLeftNow;
     s_sliderLeftNow = (mouseReadHeldButtons() & M_LEFTBUTTON) != 0;
+    s_sliderLeftFrames = s_sliderLeftNow ? s_sliderLeftFrames + 1 : 0;
     if (!s_sliderLeftNow)
         s_sliderDragX = s_sliderDragY = INT32_MIN, s_sliderDragMenu = -1;
     s_hitReady = s_hitDrawing;
@@ -209,9 +211,11 @@ static void Menu_HitRecord(int32_t const x1, int32_t const x2, int32_t const yc)
     s_hitDrawing.x2[n] = x2;
 }
 
+// A pointer is on the screen: Ion Fury's own (its EVENT_DISPLAYCURSOR), or,
+// in every game, a finger's (a touch screen, the web page's touch controls).
 static bool Menu_PointerShown(void)
 {
-    return VM_HaveEvent(EVENT_DISPLAYCURSOR);
+    return VM_HaveEvent(EVENT_DISPLAYCURSOR) || g_mousePointerTouch;
 }
 
 // The item under the pointer in the last frame's table, or -1.
@@ -534,6 +538,25 @@ static int probe_(int type,int x,int y,int i,int numItems, bool processSelection
         Menu_UpdateProbeSelection(numItems);
         if (Menu_PointerItem(&pointed) && pointed >= numItems)
             pointed = -1, probey = min(probey, numItems - 1);
+    }
+    else if (g_mousePointerTouch && LMB)
+    {
+        // The item was chosen before; only what the finger is on.
+        vec2_t pos;
+        if (Menu_PointerShown() && mouseReadAbs(&pos, &g_mouseAbs))
+        {
+            int const hit = Menu_HitAt(pos);
+            if (hit >= 0 && hit < numItems)
+                pointed = hit;
+        }
+    }
+
+    // A mouse's click anywhere is Enter, as it always was in Duke Nukem 3D;
+    // a finger's tap counts on an item only.
+    if (LMB && !onbar && g_mousePointerTouch && pointed < 0)
+    {
+        MOUSE_ClearButton(M_LEFTBUTTON);
+        buttonstat &= ~1;
     }
 
     if (x == (320>>1))
@@ -918,6 +941,35 @@ struct FurySliderGeom
     int32_t barz, cursorz, sx, sy, width, height, cursorWidth, cursorHeight, margin, region;
 };
 
+static bool Menu_FurySliderGeom(int const type, int const x, int const y, FurySliderGeom *g);
+
+// Where the slider is pointed at: its row is chosen there, and a press there
+// starts dragging its thumb. Ion Fury's slider, or Duke's: _bar() draws Duke's
+// thumb centred on x + 1 .. x + 65 (units of the big menu, or of the small one
+// at half size), the bar 3 units over its row.
+static bool Menu_SliderGeom(int const type, int const x, int const y, FurySliderGeom *g,
+                            int32_t *hx1, int32_t *hx2, int32_t *hy1, int32_t *hy2)
+{
+    if (FURY)
+    {
+        if (!Menu_FurySliderGeom(type, x, y, g))
+            return false;
+        *hx1 = g->sx, *hx2 = g->sx + g->width;
+        *hy1 = g->sy - (2 << 16), *hy2 = g->sy + g->height + (2 << 16);
+        return true;
+    }
+    int32_t const u = 1 << (16 - type);
+    *g = {};
+    // The thumb's middle at the lowest value: it is drawn one unit in, from
+    // its middle moved by its picture's offset.
+    g->sx = (x << 16) + (1 - picanm[SLIDEBAR + 1].xofs) * u;
+    g->region = 64 * u;
+    int32_t const midy = (y << 16) - 3 * u;
+    *hx1 = (x << 16) - 4 * u, *hx2 = (x << 16) + 70 * u;
+    *hy1 = midy - 6 * u, *hy2 = midy + 6 * u;
+    return true;
+}
+
 static bool Menu_FurySliderGeom(int const type, int const x, int const y, FurySliderGeom *g)
 {
     // Ion Fury's script sizes its slider for its own menus. In the small-text
@@ -980,7 +1032,8 @@ static bool Menu_FurySliderDrag(int const type, int const x, int const y, int *c
 {
     FurySliderGeom g;
     vec2_t pos;
-    if (!FURY || !Menu_PointerShown() || !Menu_FurySliderGeom(type, x, y, &g) || !mouseReadAbs(&pos, &g_mouseAbs))
+    int32_t hx1, hx2, hy1, hy2;
+    if (!Menu_PointerShown() || !Menu_SliderGeom(type, x, y, &g, &hx1, &hx2, &hy1, &hy2) || !mouseReadAbs(&pos, &g_mouseAbs))
         return false;
 
     // Held, not the menu's click bits: a click on the row clears those while
@@ -995,10 +1048,12 @@ static bool Menu_FurySliderDrag(int const type, int const x, int const y, int *c
     }
     if (!mine)
     {
-        // A press starts a drag only on the slider (a little room above and below).
-        bool const over = pos.x >= g.sx && pos.x <= g.sx + g.width
-                       && pos.y >= g.sy - (2 << 16) && pos.y <= g.sy + g.height + (2 << 16);
-        if (!over || s_sliderLeftWasDown || s_sliderDragMenu >= 0)
+        // A press starts a drag only on the slider (a little room above and
+        // below). A finger lands and presses at once, so the press may have
+        // come a frame before its row was chosen (and this called): a press
+        // that new still starts it.
+        bool const over = pos.x >= hx1 && pos.x <= hx2 && pos.y >= hy1 && pos.y <= hy2;
+        if (!over || s_sliderLeftFrames > 2 || s_sliderDragMenu >= 0)
             return false;
         s_sliderDragX = g.sx, s_sliderDragY = g.sy, s_sliderDragMenu = g_currentMenu;
     }
@@ -1037,11 +1092,11 @@ static void _bar(int type, int x,int y,int *p,int dainc,int damodify,int s, int 
     else rev = 0;
     y-=2;
 
-    // Ion Fury, with its pointer: dragging sets the value; the mouse moving
-    // with the button held does not step it as well.
-    bool const furyPointer = FURY && Menu_PointerShown();
+    // With a pointer (Ion Fury's, a finger's): dragging sets the value; the
+    // mouse moving with the button held does not step it as well.
+    bool const pointer = Menu_PointerShown();
     bool const dragging = damodify && Menu_FurySliderDrag(type, x, y, p, dainc, rev, min, max);
-    if (furyPointer)
+    if (pointer)
         mii = 0;
 
     if (damodify && !dragging)
@@ -1081,6 +1136,14 @@ static void _bar(int type, int x,int y,int *p,int dainc,int damodify,int s, int 
     xloc = *p;
     if (Menu_DrawFurySlider(type, x, y, xloc, min, max, damodify, s, pa, rev))
         return;
+
+    {
+        // Duke's slider is part of its row: pointing at it chooses the row.
+        FurySliderGeom g;
+        int32_t hx1, hx2, hy1, hy2;
+        if (Menu_SliderGeom(type, x, y, &g, &hx1, &hx2, &hy1, &hy2))
+            Menu_HitRecord(hx1, hx2, (hy1 + hy2) >> 1);
+    }
 
     rotatesprite((x<<16)+(22<<(16-type)),(y<<16)-(3<<(16-type)),65536L>>type,0,SLIDEBAR,s,pa,10,0,0,xdim-1,ydim-1);
     if (rev == 0)
@@ -1604,10 +1667,16 @@ static void Menu_RunDisplayEvent(int eventID)
 
 static void Menu_DisplayScriptCursor(void)
 {
-    if (!VM_HaveEvent(EVENT_DISPLAYCURSOR))
-        return;
-
     vec2_t mousePos;
+
+    if (!VM_HaveEvent(EVENT_DISPLAYCURSOR))
+    {
+        // A finger points without a script's pointer: Duke's crosshair where
+        // it is (as EDuke32's menus show the mouse).
+        if (g_mousePointerTouch && mouseReadAbs(&mousePos, &g_mouseAbs))
+            rotatesprite_fs_alpha(mousePos.x, mousePos.y, 65536, 0, CROSSHAIR, 0, 0, 2 | 8, 255 / 4);
+        return;
+    }
 
     if (!mouseReadAbs(&mousePos, &g_mouseAbs))
         return;

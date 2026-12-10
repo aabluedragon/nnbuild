@@ -3841,6 +3841,270 @@ const char *gametype[] = {"WangBang (spawn)","WangBang (no spawn)","Cooperative"
 const char *playercolors[] = {"Brown","Gray","Purple","Red","Yellow","Olive","Green","Blue"};
 const char *monsterskills[] = {"No Monsters","Easy","Normal","Hard","Insane!"};
 
+////////////////////////////////////////////////
+// NNBuild: pointing with a finger (a touch screen, the web page's touch
+// controls). The item under it is chosen, a tap on it does what Enter does,
+// a tap on nothing does nothing, and a slider's knob follows a finger held
+// on its bar. Where things are is worked out as the drawing places them.
+////////////////////////////////////////////////
+struct MNU_Rect { int x1, y1, x2, y2; };
+void MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw);
+
+static void MNU_RectAdd(MNU_Rect *r, int x1, int y1, int x2, int y2)
+{
+    if (r->x1 > r->x2) { r->x1 = x1, r->y1 = y1, r->x2 = x2, r->y2 = y2; return; }
+    r->x1 = min(r->x1, x1), r->y1 = min(r->y1, y1);
+    r->x2 = max(r->x2, x2), r->y2 = max(r->y2, y2);
+}
+
+// A tile drawn with MenuDrawFlags (from its middle and offsets) or, corner,
+// from its top left.
+static void MNU_RectAddTile(MNU_Rect *r, int pic, int x, int y, SWBOOL corner)
+{
+    if ((unsigned)pic >= MAXTILES || tilesiz[pic].x <= 0)
+        return;
+    if (!corner)
+    {
+        x -= picanm[pic].xofs + (tilesiz[pic].x >> 1);
+        y -= picanm[pic].yofs + (tilesiz[pic].y >> 1);
+    }
+    MNU_RectAdd(r, x, y, x + tilesiz[pic].x, y + tilesiz[pic].y);
+}
+
+// A line of text as MNU_DrawString draws it.
+static void MNU_RectAddText(MNU_Rect *r, const char *text, int x, int y)
+{
+    if (!text)
+        return;
+    if (text[0] == '^')
+    {
+        short w = 0, h = 0;
+        MNU_MeasureStringLarge(&text[1], &w, &h);
+        MNU_RectAdd(r, x, y, x + w, y + h);
+        return;
+    }
+    for (const char *c = text; *c; ++c)
+    {
+        short const ac = *c - '!' + STARTALPHANUM;
+        if ((ac < STARTALPHANUM || ac > ENDALPHANUM) && *c != asc_Space)
+            break;
+        if (*c > asc_Space && *c < 127)
+        {
+            MNU_RectAddTile(r, ac, x, y, FALSE);
+            x += tilesiz[ac].x;
+        }
+        else
+            x += 4;
+    }
+}
+
+// Each slider's bar as last drawn: its item, the bar's ends, the knob's
+// first place and the number of places.
+#define MNU_POINTER_SLIDERS 16
+static struct { MenuItem *item; MenuGroup *menu; int x1, x2, y, knob0, places; } MNU_pointerSliders[MNU_POINTER_SLIDERS];
+
+static void MNU_PointerNoteSlider(MenuItem *item, int x1, int x2, int y, int knob0, int places)
+{
+    int free = -1;
+    for (int i = 0; i < MNU_POINTER_SLIDERS; i++)
+    {
+        if (MNU_pointerSliders[i].item == item && MNU_pointerSliders[i].menu == currentmenu)
+        {
+            free = i;
+            break;
+        }
+        if (free < 0 && (MNU_pointerSliders[i].item == NULL || MNU_pointerSliders[i].menu != currentmenu))
+            free = i;
+    }
+    if (free < 0)
+        return;
+    MNU_pointerSliders[free] = { item, currentmenu, x1, x2, y, knob0, places };
+}
+
+static int MNU_PointerSliderAt(MenuItem *item)
+{
+    for (int i = 0; i < MNU_POINTER_SLIDERS; i++)
+        if (MNU_pointerSliders[i].item == item && MNU_pointerSliders[i].menu == currentmenu)
+            return i;
+    return -1;
+}
+
+// The bar of a slider, from its left cap to its right one.
+static SWBOOL MNU_SliderBarRect(MenuItem *item, MNU_Rect *r)
+{
+    int const k = MNU_PointerSliderAt(item);
+    if (k < 0)
+        return FALSE;
+    *r = { 1, 0, 0, 0 };
+    MNU_RectAddTile(r, pic_slidelend, MNU_pointerSliders[k].x1, MNU_pointerSliders[k].y, FALSE);
+    MNU_RectAddTile(r, pic_sliderend, MNU_pointerSliders[k].x2 - tilesiz[pic_sliderend].x, MNU_pointerSliders[k].y, FALSE);
+    r->y1 -= 3, r->y2 += 3;   // a little room above and below for a finger
+    return r->x1 <= r->x2;
+}
+
+static MNU_Rect MNU_ItemRect(MenuItem *item)
+{
+    MNU_Rect r = { 1, 0, 0, 0 };
+    if (currentmenu->items == load_i || currentmenu->items == save_i)
+    {
+        // The slots, drawn by MNU_DrawLoadSave over the picture of the list.
+        MNU_Rect list = { 1, 0, 0, 0 };
+        MNU_RectAddTile(&list, pic_savedescr, SD_XSTART, SD_YSTART, FALSE);
+        r = { list.x1, item->y - 1, list.x2, item->y + SD_YOFF - 1 };
+        return r;
+    }
+    if (item->type == mt_button)
+    {
+        if (item->text)
+        {
+            MNU_RectAddText(&r, item->text, item->x, item->y);
+            MNU_RectAddTile(&r, pic_radiobuttn1, OPT_XSIDE, item->y, FALSE);
+        }
+        else
+        {
+            MNU_RectAddTile(&r, pic_radiobuttn1, item->x, item->y, FALSE);
+            MNU_RectAddTile(&r, item->pic, item->x + tilesiz[pic_radiobuttn1].x + 4, item->y, FALSE);
+        }
+    }
+    else if (item->text)
+        MNU_RectAddText(&r, item->text, item->x, item->y);
+    else if (item->pic)
+        MNU_RectAddTile(&r, item->pic, item->x, item->y, FALSE);
+    if (item->type == mt_slider)
+    {
+        MNU_Rect bar;
+        if (MNU_SliderBarRect(item, &bar))
+            MNU_RectAdd(&r, bar.x1, bar.y1, bar.x2, bar.y2);
+    }
+    return r;
+}
+
+// The item under the point, or -1. Rows close together share the gap.
+static int MNU_ItemAt(int px, int py)
+{
+    if (!currentmenu || !currentmenu->items)
+        return -1;
+    int best = -1, bestScore = INT32_MAX;
+    for (int i = 0; currentmenu->items[i].type != mt_none; i++)
+    {
+        MenuItem *const item = &currentmenu->items[i];
+        if (item->type == mt_inert || TEST(item->flags, mf_disabled))
+            continue;
+        MNU_Rect const r = MNU_ItemRect(item);
+        if (r.x1 > r.x2)
+            continue;
+        int const dx = px < r.x1 - 6 ? r.x1 - px : px > r.x2 + 6 ? px - r.x2 : 0;
+        int const dy = py < r.y1 - 2 ? r.y1 - py : py > r.y2 + 2 ? py - r.y2 : 0;
+        if (dx > 24 || dy > 4)
+            continue;
+        int const score = dx * 4 + dy * 8 + klabs(py - ((r.y1 + r.y2) >> 1));
+        if (score < bestScore)
+            bestScore = score, best = i;
+    }
+    return best;
+}
+
+// Puts the slider's knob (and its value) under the point.
+static void MNU_SliderTo(MenuItem *item, int px)
+{
+    int const k = MNU_PointerSliderAt(item);
+    if (k < 0)
+        return;
+    int const places = MNU_pointerSliders[k].places;
+    if (places <= 1)
+        return;
+    int const knobw = tilesiz[pic_sliderknob].x, step = tilesiz[pic_slidebar].x;
+    int const along = px - MNU_pointerSliders[k].knob0 - (knobw >> 1);
+    int want;
+    if (places > MAX_SLDR_WIDTH)
+    {
+        int const span = max(MAX_SLDR_WIDTH * step - knobw, 1);
+        want = (along * (places - 1) + (span >> 1)) / span;
+    }
+    else
+        want = step > 0 ? (along + (step >> 1)) / step : 0;
+    want = clamp(want, 0, places - 1);
+    int const have = slidersettings[item->slider];
+    if (want != have)
+    {
+        static int handle;
+        int zero = 0;
+        MNU_DoSlider(want - have, item, FALSE);
+        if (!FX_SoundValidAndActive(handle))
+            handle = PlaySound(DIGI_STAR, &zero, &zero, &zero, v3df_dontpan);
+    }
+}
+
+static MenuItem *MNU_pointerDrag;   // the slider whose knob a finger holds
+static MenuGroup *MNU_pointerDragMenu;
+
+// Before the menu takes its input: the finger's part in it (*input changed).
+static void MNU_PointerInput(UserInput *input)
+{
+    static SWBOOL wasHeld;
+    static int lastX = INT32_MIN, lastY = INT32_MIN;
+    vec2_t pos;
+
+    SWBOOL const held = g_mousePointerTouch && (mouseReadHeldButtons() & 1);
+    SWBOOL const pressed = held && !wasHeld;
+    wasHeld = held;
+    if (!held)
+        MNU_pointerDrag = NULL;
+
+    if (!g_mousePointerTouch || !currentmenu || !currentmenu->items || cust_callback || MenuInputMode
+        || !mouseReadAbs(&pos, &g_mouseAbs))
+        return;
+
+    int const px = pos.x >> 16, py = pos.y >> 16;
+    SWBOOL const moved = px != lastX || py != lastY;
+    lastX = px, lastY = py;
+
+    if (MNU_pointerDrag && MNU_pointerDragMenu == currentmenu)
+    {
+        MNU_SliderTo(MNU_pointerDrag, px);
+        input->button0 = FALSE;
+        return;
+    }
+
+    int const hit = MNU_ItemAt(px, py);
+    if (hit >= 0 && (moved || pressed) && hit != currentmenu->cursor)
+    {
+        static int handle;
+        int zero = 0;
+        MNU_SelectItem(currentmenu, hit, FALSE);
+        if (!FX_SoundValidAndActive(handle))
+            handle = PlaySound(DIGI_STAR, &zero, &zero, &zero, v3df_dontpan);
+    }
+    if (!held)
+        return;
+    // The menus take a held left button for Enter again and again: a finger's
+    // press counts once, as it lands, and only on an item. A tap on nothing
+    // chooses nothing.
+    MenuItem *const item = hit >= 0 ? &currentmenu->items[hit] : NULL;
+    if (!pressed || !item || item->type == mt_slider)
+        input->button0 = FALSE;
+    if (pressed && item && item->type == mt_slider)
+    {
+        // A press on the bar takes the knob; on the slider's name it only chooses it.
+        MNU_Rect bar;
+        if (MNU_SliderBarRect(item, &bar) && px >= bar.x1 - 4 && px <= bar.x2 + 4 && py >= bar.y1 && py <= bar.y2)
+        {
+            MNU_pointerDrag = item, MNU_pointerDragMenu = currentmenu;
+            MNU_SliderTo(item, px);
+        }
+    }
+}
+
+// The finger's place, while it points in the menus.
+static void MNU_DrawPointer(void)
+{
+    vec2_t pos;
+    if (!g_mousePointerTouch || !mouseReadAbs(&pos, &g_mouseAbs))
+        return;
+    int const pic = tilesiz[pic_shuriken1].x > 0 ? pic_shuriken1 : pic_yinyang;
+    rotatesprite_fs_alpha(pos.x, pos.y, MZ >> 1, 0, pic, 0, 0, 2 | 8, 255 / 4);
+}
+
 void
 MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
 {
@@ -4306,6 +4570,8 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
     // Draw the right end cap
     rotatesprite(x << 16, y << 16, MZ, 0, pic_sliderend, shade, 0, MenuDrawFlags, 0, 0, xdim - 1, ydim - 1);
 
+    MNU_PointerNoteSlider(item - 1, item->x, x + tilesiz[pic_sliderend].x, y, knobx, barwidth);
+
     // Draw the knob, compressing the X coordinate if the bar is too wide
     if (barwidth > MAX_SLDR_WIDTH)
     {
@@ -4708,6 +4974,7 @@ MNU_DrawMenu(void)
     {
         MNU_DrawMenuContents();
     }
+    MNU_DrawPointer();
 }
 
 ////////////////////////////////////////////////
@@ -4871,6 +5138,7 @@ void MNU_DoMenu(CTLType UNUSED(type))
         tst_input.dir = dir_None;
 
         CONTROL_GetUserInput(&tst_input);
+        MNU_PointerInput(&tst_input);
         mnu_input = tst_input;
 
         if (mnu_input.dir != dir_None)

@@ -8558,6 +8558,12 @@ int RR_app_main(int argc, char const * const * argv)
 
         G_SetupGameButtons();
         CONFIG_SetupMouse();
+        // A finger points in the menus (the web page's touch controls ask this).
+        g_mousePointerWanted = [](void) -> int32_t
+        {
+            int32_t const gm = g_player[myconnectindex].ps->gm;
+            return (gm & MODE_MENU) && !(gm & MODE_TYPE);
+        };
         CONFIG_SetupJoystick();
 
         CONTROL_JoystickEnabled = (ud.setup.usejoystick && CONTROL_JoyPresent);

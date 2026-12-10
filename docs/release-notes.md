@@ -8,64 +8,35 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-**Fixed**
-
-- **No more loud stutter when shooting near doors in Ion Fury.** Duke
-  Nukem 3D's levels mark rooms that echo with a sound sprite numbered from
-  1000 up, and Ion Fury's own sounds are numbered past 1000. So near a door
-  whose sound sprite carries one of those sounds, NNBuild turned on the
-  strongest echo, one that never fades: every shot came back again and
-  again, louder, until it clipped. This happened on the Ion Fury server's
-  levels and could in Ion Fury's own levels too. A sound sprite that names
-  one of the game's sounds no longer makes an echo.
-- **Echoes fade and stop cleanly in every game.** This applies everywhere
-  the echo is used (Duke Nukem 3D's echoing rooms in Duke, NAM, WWII GI,
-  Ion Fury and Redneck Rampage; Blood under water):
-  - an echo is never stronger than the strongest in Duke Nukem 3D's own
-    levels, so it always fades;
-  - leaving an echoing room just after a sound no longer leaves a piece of
-    the echo repeating about six times a second until the next sound;
-  - every echoing room sounds like the first one, not with a higher, buzzing
-    echo.
-- **Ion Fury online no longer loses sync after revolver shots.** Ion Fury
-  takes the random part of the revolver's damage away while its recoil lasts.
-  NNBuild runs your own player a little ahead of the server, and a shot made
-  in that look-ahead could leave the damage changed on your computer only.
-  This was seen most in the browser.
-- **Ion Fury: Aftershock: key 0 chooses the Home Wrecker.** It used to hide
-  your weapon, which still fired. Aftershock replaces 28 parts of Ion Fury's
-  own scripts, but the game went on running the old parts wherever Ion Fury
-  itself called them. Now Aftershock's versions run everywhere.
-- **Ion Fury: the Loverboy's hold-and-release burst works against players.**
-  In Ion Fury without Aftershock, the burst passed every locked player by:
-  its scripts fire only at monsters, or at the target they fired at last.
-  Players you have locked onto now get Ion Fury's skull marker over their
-  heads, on your screen only, as monsters do (in both editions).
-- **Ion Fury: smaller player names.** The name of the player under your
-  crosshair, the lines under it, and the kill and win messages were drawn in
-  Ion Fury's large letters at Duke Nukem 3D's sizes, so they were huge and ran
-  into each other. They now use Ion Fury's small letters at Duke's heights.
-- **Fixed memory damage from four settings.** Changing mouse smoothing,
-  controller look smoothing, swapped controller sticks, or Blood's NukemNet
-  chat pipe wrote past the setting in memory. In the browser this could crash
-  the game.
-
 **New**
 
-- **Chat in the map editor's live sessions.** Click **Chat** in the toolbar
-  to talk to everyone editing the map with you. AI participants can read and
-  write the chat too, through the new `editor_chat` tool.
-- **Alternate fire on the touch controls** of Ion Fury, Ion Fury: Aftershock
-  and Shadow Warrior: the **Alt** button where Kick is in Duke Nukem 3D. Ion
-  Fury's quick swap is on its own button (**Fryer**; in Aftershock **Baton**).
-  Shadow Warrior's alternate weapon mode now has a key by default, X, and an
-  existing setup gets X if no other function uses it.
-- **Typing symbols on a touch screen.** Text typed after the **Chat** or ⌨
-  touch button now keeps `! ? @ # : " ( )` and the other symbols of a US
-  keyboard, in every game. A phone's curly quotes and dashes become plain ones.
+- **On a touch screen, your finger is the mouse in the menus**, in every
+  game (Duke Nukem 3D, NAM, WWII GI, Ion Fury, Ion Fury: Aftershock, Shadow
+  Warrior, Blood and Redneck Rampage), in the browser and in the programs:
+  - the game's pointer shows where your finger is and follows it as it
+    moves;
+  - the item under your finger is chosen, and tapping it picks it, as
+    Enter does; a tap on an empty part of the screen does nothing;
+  - put your finger on a slider (volume, mouse speed and the others) and
+    slide it to change the value.
 
-Everyone in a match needs 1.0.35: a 1.0.34 player cannot join a 1.0.35 server,
-or the other way round.
+  In the game itself the touch controls work as before: a finger turns you
+  and a tap fires.
+
+**Fixed**
+
+- **Ion Fury: letters no longer run into each other.** Ion Fury's letters
+  are drawn edge to edge with no space between them, and NNBuild's own
+  writing lost half a pixel here and there, so letters touched or overlapped.
+  NNBuild's text in Ion Fury now has even gaps between letters, in Ion Fury's
+  orange and yellow:
+  - the screen you see while joining a match in progress (downloading the
+    level, the progress bar, waiting for the server);
+  - the level's name, the menus and NNBuild's other writing in Ion Fury.
+- **Ion Fury: a server's level shows its name**, for example HOLLYWOOD, not
+  the folder the level was downloaded to (/NETCACHE/...).
+
+1.0.35 and 1.0.36 can play together: the network protocol is unchanged.
 
 ## Downloads
 

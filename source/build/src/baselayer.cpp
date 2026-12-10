@@ -334,6 +334,8 @@ uint8_t g_mouseClickState;
 bool g_mouseEnabled;
 bool g_mouseGrabbed;
 bool g_mouseInsideWindow   = 1;
+bool g_mousePointerTouch;
+int32_t (*g_mousePointerWanted)(void);
 bool g_mouseLockedToWindow = 1;
 
 void (*g_mouseCallback)(int32_t, int32_t);
@@ -363,6 +365,20 @@ extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_look(int dx, int dy)
 {
     g_webLook.x += dx;
     g_webLook.y += dy;
+}
+// The page asks whether a finger on the picture should be the mouse (a menu
+// is up) or turn the view (the game is being played).
+extern "C" EMSCRIPTEN_KEEPALIVE int nnb_web_pointer_wanted(void)
+{
+    return g_mousePointerWanted ? !!g_mousePointerWanted() : 0;
+}
+// The page's mouse events are a finger's (1) or a real mouse's (0). A touch
+// screen never says the pointer came into the picture, so a finger brings it.
+extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_pointer_touch(int touch)
+{
+    mouseSetPointerTouch(!!touch);
+    if (touch)
+        g_mouseInsideWindow = 1;
 }
 #endif
 

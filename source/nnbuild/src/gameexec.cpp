@@ -2395,7 +2395,9 @@ static int X_DoExecute(void)
                     Bsnprintf(apStrings[i], MAXQUOTELEN, "Volume %d", ud.volume_number + 1);
                     break;
                 case STR_USERMAPFILENAME:
-                    Bstrncpy(apStrings[i], boardfilename, MAXQUOTELEN - 1);
+                    // Shown as the level's name (Ion Fury): no folders and no
+                    // ".map", or a map the server sent showed its cache path.
+                    Bstrncpy(apStrings[i], G_MapDisplayName(boardfilename), MAXQUOTELEN - 1);
                     apStrings[i][MAXQUOTELEN - 1] = '\0';
                     break;
                 case STR_YOURTIME:

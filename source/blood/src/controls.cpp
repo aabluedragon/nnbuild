@@ -38,6 +38,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "messages.h"
 #include "sound.h"
 #include "trig.h"
+#include "gamemenu.h"
 #include "view.h"
 #include "weapon.h"
 
@@ -77,6 +78,8 @@ void ctrlInit(void)
     CONTROL_Startup(controltype_keyboardandmouse, &GetTime, 120);
     CONFIG_SetupMouse();
     CONFIG_SetupJoystick();
+    // A finger points in the menus (the web page's touch controls ask this).
+    g_mousePointerWanted = [](void) -> int32_t { return gGameMenuMgr.m_bActive; };
 
     CONTROL_JoystickEnabled = (gSetup.usejoystick && CONTROL_JoyPresent);
     CONTROL_MouseEnabled = (gSetup.usemouse && CONTROL_MousePresent);

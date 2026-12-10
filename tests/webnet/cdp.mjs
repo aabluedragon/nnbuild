@@ -8,6 +8,7 @@
 //   CDP_CHROME_FLAGS  more switches for it, separated by spaces
 //   CDP_HOST_RULES    host names the browser is to find at given addresses, for example
 //                     "MAP play.test 192.168.1.20" (the browser's --host-resolver-rules)
+//   CDP_TOUCH=1       the page has a touch screen (a phone's), set before it loads
 //   CDP_REAL_SIZE=1   do not fix the page at 1000x800; with a windowed browser
 //                     (CDP_CHROME pointing at one that drops --headless) the
 //                     page then changes size when it goes full screen
@@ -33,6 +34,9 @@
 //   reload        reload the page (the browser profile, and so its storage, stays)
 //   file:sel=path choose a local file in a file input
 //   profile:N     sample the page for N seconds and log where the time went
+//   tap:x,y       a finger taps the page at x,y (CDP_TOUCH=1: a touch screen)
+//   tdown:x,y / tmove:x,y / tup   a finger lands, moves (in steps), lifts
+//   drag:x1,y1,x2,y2[,secs]       a finger lands, slides over secs (default 0.6), lifts
 // The page's console output and errors go to <outdir>/console.txt.
 import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
@@ -123,6 +127,8 @@ try {
     // page that goes full screen is then really resized, which a fixed size hides.
     if (!process.env.CDP_REAL_SIZE)
         await send('Emulation.setDeviceMetricsOverride', { width: 1000, height: 800, deviceScaleFactor: 1, mobile: false });
+    if (process.env.CDP_TOUCH)
+        await send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 });
     // "init:js" steps run in the page before any of its own scripts.
     for (const step of steps)
         if (step.startsWith('init:')) await send('Page.addScriptToEvaluateOnNewDocument', { source: step.slice(5) });
@@ -143,6 +149,7 @@ try {
             ...(type === 'down' && k.text ? { text: k.text } : {}),
         });
     };
+    let fingerAt = [0, 0];
     for (const step of steps) {
         const colon = step.indexOf(':');
         const cmd = colon < 0 ? step : step.slice(0, colon), arg = colon < 0 ? '' : step.slice(colon + 1);
@@ -170,6 +177,24 @@ try {
         else if (cmd === 'hold') {
             const [name, seconds] = arg.split(':');
             await press('down', name); await sleep(parseFloat(seconds || '0.3') * 1000); await press('up', name); await sleep(250);
+        }
+        else if (cmd === 'tap' || cmd === 'tdown' || cmd === 'tmove' || cmd === 'tup' || cmd === 'drag') {
+            // A finger: id 1, one at a time. tmove slides from where it was in a few steps.
+            const at = arg ? arg.split(',').map(Number) : [];
+            const finger = (type, x, y) => send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 1 }] });
+            const slide = async (x0, y0, x1, y1, secs) => {
+                const n = Math.max(2, Math.round(secs * 30));
+                for (let i = 1; i <= n; i++) { await finger('touchMove', x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n); await sleep(secs * 1000 / n); }
+            };
+            if (cmd === 'tap') { await finger('touchStart', at[0], at[1]); await sleep(120); await finger('touchEnd'); await sleep(250); }
+            else if (cmd === 'tdown') { await finger('touchStart', at[0], at[1]); fingerAt = at; }
+            else if (cmd === 'tmove') { await slide(fingerAt[0], fingerAt[1], at[0], at[1], 0.3); fingerAt = at; }
+            else if (cmd === 'tup') await finger('touchEnd');
+            else {
+                await finger('touchStart', at[0], at[1]); await sleep(150);
+                await slide(at[0], at[1], at[2], at[3], at[4] || 0.6); await sleep(150);
+                await finger('touchEnd'); await sleep(250);
+            }
         }
         else if (cmd === 'down') await press('down', arg);
         else if (cmd === 'up') await press('up', arg);

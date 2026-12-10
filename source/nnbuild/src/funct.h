@@ -142,6 +142,7 @@ extern int32_t G_GetStringNumLines(const char *text, const char *end, const int3
 extern char* G_GetSubString(const char *text, const char *end, const int32_t iter, const int32_t length);
 extern int32_t G_GetStringTile(int32_t font, char *t, int32_t f);
 
+extern int32_t G_FuryLetterGap(int32_t font);
 extern vec2_t G_ScreenTextSize(const int32_t font, int32_t x, int32_t y, const int32_t z, const int32_t blockangle, const char *str, const int32_t o, int32_t xspace, int32_t yline, int32_t xbetween, int32_t ybetween, const int32_t f, int32_t x1, int32_t y1, int32_t x2, int32_t y2);
 
 extern void G_AddCoordsFromRotation(vec2_t *coords, const vec2_t *unitDirection, const int32_t magnitude);

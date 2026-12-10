@@ -41,6 +41,7 @@ void G_DisplayPlayerId(void);
 void G_AddKillToFeed(int victim, int attacker);
 
 void G_PrintLevelName(void);
+char const *G_MapDisplayName(char const *path);
 
 // Inline Functions
 static inline int32_t sbarsc(int32_t sc)

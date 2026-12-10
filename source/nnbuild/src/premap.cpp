@@ -131,7 +131,7 @@ static void G_DoLoadScreen(const char* statustext, int percent)
     {
         auto const name = MapEditor_PlaytestName();
         menutext(160, 90, 0, 0, name ? "LOADING PLAYTEST" : "LOADING USER MAP");
-        gametextpal(160, 90 + 10, name ? name : boardfilename, 14, 2);
+        gametextpal(160, 90 + 10, name ? name : G_MapDisplayName(boardfilename), 14, 2);
     }
     else
     {

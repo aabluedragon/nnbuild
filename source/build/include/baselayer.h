@@ -233,6 +233,13 @@ extern bool    g_mouseGrabbed;
 extern bool    g_mouseEnabled;
 extern bool    g_mouseInsideWindow;
 extern bool    g_mouseLockedToWindow;
+// The pointer is a finger (a touch screen, or the web page's touch controls):
+// the menus show a pointer for it and take the item under it, as a mouse's.
+extern bool    g_mousePointerTouch;
+void mouseSetPointerTouch(bool touch);   // sets it; a finger's pointer is not held to the window
+// Set by the game: whether its menus (or another screen made to be pointed
+// at) are up, so that a finger points there rather than turning the view.
+extern int32_t (*g_mousePointerWanted)(void);
 
 enum
 {

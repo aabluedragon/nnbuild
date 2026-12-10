@@ -667,6 +667,26 @@ int32_t G_GetStringTile(int32_t font, char *t, int32_t f)
 }
 
 // qstrdim
+// NNBuild: Ion Fury's letters fill their tiles edge to edge, and its fonts
+// leave little or nothing between them (its scripts: no gap in the medium
+// font, two pixels in the big one), so its words ran together, outlines
+// touching. Every line of text in Ion Fury gets this much more room between
+// letters, in the font's own pixels (scaled with the text): the measuring
+// (qstrdim, centring, line wrapping) and the drawing alike.
+int32_t G_FuryLetterGap(int32_t const font)
+{
+    if (!FURY)
+        return 0;
+    // (Tile names are variables here: a game may move them.)
+    if (font == STARTALPHANUM)
+        return 2 << 16;
+    if (font == BIGALPHANUM)
+        return 3 << 16;
+    if (font == MINIFONT)
+        return 1 << 16;
+    return 0;
+}
+
 vec2_t G_ScreenTextSize(const int32_t font,
     int32_t x, int32_t y, const int32_t z, const int32_t blockangle,
     const char *str, const int32_t o,
@@ -718,6 +738,9 @@ vec2_t G_ScreenTextSize(const int32_t font,
         ybetween <<= 16;
     }
     // coordinate values should be shifted left by 16
+
+    if (!(f & TEXT_XJUSTIFY))
+        xbetween += G_FuryLetterGap(font);
 
     // handle zooming where applicable
     xspace = scale(xspace, z, 65536);
@@ -1025,6 +1048,11 @@ vec2_t G_ScreenText(const int32_t font,
 
     // size is the return value, and we need it for alignment
     size = G_ScreenTextSize(font, x, y, z, blockangle, str, o | ROTATESPRITE_FULL16, xspace, yline, (f & TEXT_XJUSTIFY) ? 0 : xbetween, (f & TEXT_YJUSTIFY) ? 0 : ybetween, f & ~(TEXT_XJUSTIFY | TEXT_YJUSTIFY), x1, y1, x2, y2);
+
+    // The same room between letters G_ScreenTextSize() measured with (when
+    // justified, the gaps are worked out from the measured lines instead).
+    if (!(f & TEXT_XJUSTIFY))
+        xbetween += G_FuryLetterGap(font);
 
     // handle zooming where applicable
     xspace = scale(xspace, z, 65536);
@@ -1388,6 +1416,88 @@ static inline int32_t G_FuryTextLineHeight(int32_t tile, int32_t z)
     return ((tilesiz[tile + ('A' - '!')].y + 2) * z) >> 16;
 }
 
+// Ion Fury's medium font as G_PrintGameText draws it, placed to a 65536th of
+// a pixel: its letters, a quarter of their size, are 3.5 pixels wide, and
+// placed on whole pixels each lost half a pixel, so they overlapped. With
+// G_FuryLetterGap() between them. f, o and the return value as there.
+static int32_t G_PrintFuryGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const char *t,
+    int32_t s, int32_t p, int32_t o, int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t z)
+{
+    bool const precise = (o & 256) != 0;   // x and y already in 65536ths
+    int32_t const widthx = precise ? (320 << 16) : 320;
+    int32_t const gap = scale(G_FuryLetterGap(tile), z, 65536);
+    int32_t const space = 8 * z;
+    int32_t const lineHeight = G_FuryTextLineHeight(tile, z) << 16;
+    o &= ~256;
+
+    // The width of a letter and the room after it, or -1 past the font.
+    auto const advance = [&](char const c) -> int32_t {
+        int32_t const ac = c - '!' + tile;
+        if (ac < tile || ac > tile + 93)
+            return -1;
+        return tilesiz[ac].x * z + gap;
+    };
+
+    int32_t fx = precise ? x : x << 16;
+    int32_t fy = precise ? y : y << 16;
+    int32_t const origx = fx, origy = fy;
+
+    if (x == (widthx >> 1))
+    {
+        int32_t w = 0, last = 0;
+        for (char const *c = t; *c; ++c)
+        {
+            if (*c == ' ') { w += space; last = 0; continue; }
+            if (*c == '^' && isdigit(*(c + 1))) { c += 1 + isdigit(*(c + 2)); continue; }
+            int32_t const a = advance(*c);
+            if (a < 0) break;
+            w += a; last = gap;
+        }
+        w -= last;   // no room after the last letter
+        fx = (f & 4) ? ((xres >> 1) << 16) - textsc(w >> 1) : (160 << 16) - (w >> 1);
+    }
+
+    for (; *t; ++t)
+    {
+        if (*t == ' ')
+        {
+            fx += space;
+            continue;
+        }
+        if (*t == '^' && isdigit(*(t + 1)))
+        {
+            char smallbuf[3] = { *++t, 0, 0 };
+            if (isdigit(*(t + 1)))
+                smallbuf[1] = *++t;
+            p = atoi(smallbuf);
+            continue;
+        }
+        int32_t const a = advance(*t);
+        if (a < 0)
+            break;
+        int32_t const ac = *t - '!' + tile;
+
+        if (f & 4)
+            rotatesprite(textsc(fx), origy + textsc(fy - origy), textsc(z), 0, ac, s, p, (8 | 16 | (o & 1) | (o & 32)), x1, y1, x2, y2);
+        else if (f & 1)
+            rotatesprite(fx, fy, z, 0, ac, s, p, (8 | 16 | (o & 1) | (o & 32)), x1, y1, x2, y2);
+        else if (o & 16)
+            rotatesprite(fx, fy, z, 0, ac, s, p, (2 | o), x1, y1, x2, y2);
+        else
+            // From the letter's left edge, its middle on the line: centred on
+            // its spot, a wide letter moved further left than a narrow one and
+            // the gaps between them came out uneven.
+            rotatesprite(fx, fy - ((tilesiz[ac].y * z) >> 1), z, 0, ac, s, p, (2 | 16 | o), x1, y1, x2, y2);
+
+        fx += a;
+
+        if (!precise && (((f & 4) ? textsc(fx >> 16) : fx >> 16) > (ud.config.ScreenWidth - USERQUOTE_RIGHTOFFSET)))
+            fx = origx, fy += lineHeight;
+    }
+
+    return precise ? fx : fx >> 16;
+}
+
 int32_t G_PrintGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const char *t,
     int32_t s, int32_t p, int32_t o,
     int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t z)
@@ -1405,11 +1515,7 @@ int32_t G_PrintGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const cha
     // and its own space (MEDFONT_XSPACE: 8).
     bool const fury = FURY && tile == STARTALPHANUM && !(o & 256);
     if (fury)
-    {
-        z = G_FuryTextZoom(f, z);
-        f &= ~(8 | 2);
-        squishtext = 0;
-    }
+        return G_PrintFuryGameText(f & ~(8 | 2), tile, x, y, t, s, p, o, x1, y1, x2, y2, G_FuryTextZoom(f, z));
     int32_t const spacew = (fury || (f & 8)) ? 8 : 5;
 
     if (o & 256)
@@ -1540,7 +1646,7 @@ int G_GameTextLen(int x,const char *t)
             ac = *t - '!' + STARTALPHANUM;
             if (ac < STARTALPHANUM || ac > (STARTALPHANUM + 93))
                 break;
-            w += tilesiz[ac].x * z;
+            w += tilesiz[ac].x * z + scale(G_FuryLetterGap(STARTALPHANUM), z, 65536);
         }
         return textsc(x + (w >> 16));
     }
@@ -1581,14 +1687,19 @@ void G_DrawWavyCenteredText(int32_t y, const char *t, int32_t tc)
     // set of cool, cohesive tones - lively but not flashy. The tc divisors set
     // the pace (smaller = faster); totalclock runs at 120 ticks/second.
     static uint8_t const s_pals[] = { 9, 9, 9, 16, 16, 9, 9, 12 }; // blue, deep blue, steel
+    // Ion Fury's own text colours (its menus: 10 orange, 11 yellow); the
+    // numbers above are other colours there (red, green).
+    static uint8_t const s_furyPals[] = { 10, 10, 10, 11, 11, 10, 10, 11 };
 
     // Measure the (unscaled, 320-wide space) width so we can centre it.
     int32_t w = 0;
     // In 1/65536ths: Ion Fury's letters are drawn smaller (G_FuryTextZoom).
     int32_t const z = FURY ? G_FuryTextZoom(0, 65536) : 65536;
-    auto const advance = [z](char c, int32_t ac) -> int32_t {
+    // Ion Fury: with room between the letters (G_FuryLetterGap).
+    int32_t const gap = scale(G_FuryLetterGap(STARTALPHANUM), z, 65536);
+    auto const advance = [z, gap](char c, int32_t ac) -> int32_t {
         if (c == ' ') return (FURY ? 8 : 5) * z;
-        return (!FURY && c >= '0' && c <= '9') ? (8 << 16) : tilesiz[ac].x * z;
+        return (!FURY && c >= '0' && c <= '9') ? (8 << 16) : tilesiz[ac].x * z + gap;
     };
     for (const char *s = t; *s; ++s)
     {
@@ -1596,6 +1707,8 @@ void G_DrawWavyCenteredText(int32_t y, const char *t, int32_t tc)
         if (*s != ' ' && (unsigned)(ac - STARTALPHANUM) > 93u) continue;
         w += advance(*s, ac);
     }
+    if (*t && t[Bstrlen(t) - 1] != ' ')
+        w -= gap;   // no room after the last letter
 
     int32_t x16 = (160 << 16) - (w >> 1);
     int32_t i = 0;
@@ -1617,6 +1730,18 @@ void G_DrawWavyCenteredText(int32_t y, const char *t, int32_t tc)
         int32_t const shade = klabs(phase - 128) * 14 / 128;
 
         one[0] = *s;
+        if (FURY)
+        {
+            // Placed to a 65536th of a pixel, as Ion Fury's text is
+            // (G_PrintFuryGameText): on whole pixels its small letters overlapped.
+            // From its left edge (centred on its spot, a wide letter moved
+            // further left than a narrow one), its middle on the line.
+            int32_t const furyPal = s_furyPals[(uint32_t)((tc / 60) + i) % ARRAY_SIZE(s_furyPals)];
+            rotatesprite(x16, (y << 16) - ((tilesiz[ac].y * z) >> 1), z, 0, ac, shade, furyPal, 2 | 16, 0, 0, xdim - 1, ydim - 1);
+            ++i;
+            x16 += advance(*s, ac);
+            continue;
+        }
         // G_PrintGameText treats x == 160 (the 320-wide screen centre) as a
         // magic "auto-centre this string" flag, which would re-centre this lone
         // glyph and knock it out of the row - visible as a misaligned character
@@ -10558,6 +10683,8 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     G_SetupGameButtons();
     CONFIG_SetupMouse();
     CONFIG_SetupJoystick();
+    // A finger points in the menus (the web page's touch controls ask this).
+    g_mousePointerWanted = [](void) -> int32_t { return (ud.gm & MODE_MENU) != 0 && !(ud.gm & MODE_TYPE); };
 
     CONTROL_JoystickEnabled = (ud.config.UseJoystick && CONTROL_JoyPresent);
     CONTROL_MouseEnabled = (ud.config.UseMouse && CONTROL_MousePresent);

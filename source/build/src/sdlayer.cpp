@@ -1563,13 +1563,31 @@ void mouseGrabInput(bool grab)
     if (appactive && g_mouseEnabled)
     {
 #if !defined EDUKE32_TOUCH_DEVICES
-        if ((grab != g_mouseGrabbed) && !grabmouse_low(grab))
+        if ((grab != g_mouseGrabbed) && !grabmouse_low(grab && !g_mousePointerTouch))
 #endif
             g_mouseGrabbed = grab;
     }
     else
         g_mouseGrabbed = grab;
 
+}
+
+//
+// A finger points in place of the mouse (touch), or a real mouse again. While
+// a finger points the mouse is not held to the window (relative mode, in the
+// browser its pointer lock), whatever the game asked for: held, the pointer
+// moves only by the mouse's own motion, which a finger has none of, and it
+// stays where it was. A real mouse is held again as the game wants.
+//
+void mouseSetPointerTouch(bool touch)
+{
+    if (touch == g_mousePointerTouch)
+        return;
+    g_mousePointerTouch = touch;
+#if !defined EDUKE32_TOUCH_DEVICES
+    if (g_mouseGrabbed && g_mouseEnabled && appactive)
+        grabmouse_low(!touch);
+#endif
 }
 
 void mouseLockToWindow(char a)
@@ -2720,6 +2738,17 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
 #ifndef GEKKO
             g_mouseAbs.x = ev->motion.x;
             g_mouseAbs.y = ev->motion.y;
+# if SDL_MAJOR_VERSION >= 2
+            // A touch screen's finger, as SDL passes it on as the mouse. (In
+            // the browser the page's own mouse events say nothing of where they
+            // come from: it says so itself, nnb_web_pointer_touch.)
+            if (ev->motion.which == SDL_TOUCH_MOUSEID)
+                mouseSetPointerTouch(true);
+#  ifndef __EMSCRIPTEN__
+            else
+                mouseSetPointerTouch(false);
+#  endif
+# endif
             fallthrough__;
 #endif
         case SDL_JOYBALLMOTION:
@@ -2777,6 +2806,20 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
 
             if (j < 0)
                 break;
+
+#if SDL_MAJOR_VERSION >= 2
+            if (ev->button.state == SDL_PRESSED)
+            {
+                // A finger's press is where the finger is (it may not have
+                // moved there first, as a mouse does).
+                if (ev->button.which == SDL_TOUCH_MOUSEID)
+                    mouseSetPointerTouch(true), g_mouseAbs.x = ev->button.x, g_mouseAbs.y = ev->button.y;
+# ifndef __EMSCRIPTEN__
+                else
+                    mouseSetPointerTouch(false);
+# endif
+            }
+#endif
 
             if (ev->button.state == SDL_PRESSED)
                 g_mouseHeldBits |= (1 << j);
@@ -3167,7 +3210,7 @@ int32_t handleevents_pollsdl(void)
                     case SDL_WINDOWEVENT_FOCUS_LOST:
                         appactive = (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED);
                         if (g_mouseGrabbed && g_mouseEnabled)
-                            grabmouse_low(appactive);
+                            grabmouse_low(appactive && !g_mousePointerTouch);
 #ifdef _WIN32
                         windowsHandleFocusChange(appactive);
 #endif

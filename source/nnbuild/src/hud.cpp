@@ -1271,6 +1271,23 @@ void G_AddKillToFeed(int victim, int attacker)
     g_player[attacker].fragged_id = victim;
 }
 
+// A map file's name as a level name: no folders and no ".map". A map the
+// server sent lives in "/netcache/<crc>-<size>/", and its whole path was
+// shown as the level's name.
+char const *G_MapDisplayName(char const *path)
+{
+    static char name[BMAX_PATH];
+    char const *base = path;
+    for (char const *c = path; *c; ++c)
+        if (*c == '/' || *c == '\\')
+            base = c + 1;
+    Bstrncpyz(name, base, sizeof(name));
+    char *const dot = Bstrrchr(name, '.');
+    if (dot && dot != name && !Bstrcasecmp(dot, ".map"))
+        *dot = 0;
+    return name;
+}
+
 // Level Name
 void G_PrintLevelName(void)
 {
@@ -1290,7 +1307,7 @@ void G_PrintLevelName(void)
     else if (g_mapInfo[(ud.volume_number * MAXLEVELS) + ud.level_number].name != NULL)
     {
         if (currentboardfilename[0] != 0 && ud.volume_number == 0 && ud.level_number == 7)
-            menutext_(160, 75, -g_levelTextTime + 22, 0, currentboardfilename, bits);
+            menutext_(160, 75, -g_levelTextTime + 22, 0, G_MapDisplayName(currentboardfilename), bits);
         else
             menutext_(160, 75, -g_levelTextTime + 22, 0, g_mapInfo[(ud.volume_number * MAXLEVELS) + ud.level_number].name, bits);
     }

@@ -43,6 +43,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "function.h"
 
 #include "rts.h"
+#include "menus.h"
 
 /*
 ===================
@@ -119,6 +120,8 @@ void InitSetup(void)
     SetupGameButtons();
     CONFIG_SetupMouse();
     CONFIG_SetupJoystick();
+    // A finger points in the menus (the web page's touch controls ask this).
+    g_mousePointerWanted = [](void) -> int32_t { return UsingMenus; };
 
     CONTROL_JoystickEnabled = (ud_setup.UseJoystick && CONTROL_JoyPresent);
     CONTROL_MouseEnabled = (ud_setup.UseMouse && CONTROL_MousePresent);
