@@ -336,6 +336,7 @@ bool g_mouseGrabbed;
 bool g_mouseInsideWindow   = 1;
 bool g_mousePointerTouch;
 int32_t (*g_mousePointerWanted)(void);
+void (*g_saveSettings)(void);
 bool g_mouseLockedToWindow = 1;
 
 void (*g_mouseCallback)(int32_t, int32_t);
@@ -374,6 +375,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE int nnb_web_pointer_wanted(void)
 }
 // The page's mouse events are a finger's (1) or a real mouse's (0). A touch
 // screen never says the pointer came into the picture, so a finger brings it.
+// The page is hidden or closed: the game writes its settings, which the page
+// then keeps (a tab is closed, never quit, and the games write them on quitting).
+extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_save_settings(void)
+{
+    if (g_saveSettings)
+        g_saveSettings();
+}
 extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_pointer_touch(int touch)
 {
     mouseSetPointerTouch(!!touch);

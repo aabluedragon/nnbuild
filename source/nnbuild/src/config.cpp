@@ -1102,7 +1102,8 @@ void CONFIG_WriteSetup(uint32_t flags)
     if (ud.config.scripthandle < 0)
         ud.config.scripthandle = SCRIPT_Init(g_setupFileName);
 
-    SCRIPT_PutNumber(ud.config.scripthandle, "Misc", "Executions", ++ud.executions, false, false);
+    // Written again while the game runs (the web build, CONFIG_WRITE_AGAIN): no new run.
+    SCRIPT_PutNumber(ud.config.scripthandle, "Misc", "Executions", (flags & CONFIG_WRITE_AGAIN) ? ud.executions : ++ud.executions, false, false);
     SCRIPT_PutNumber(ud.config.scripthandle, "Setup", "ConfigVersion", BYTEVERSION_NETDUKE32, false, false);
     SCRIPT_PutNumber(ud.config.scripthandle, "Setup", "ForceSetup", ud.config.ForceSetup, false, false);
 

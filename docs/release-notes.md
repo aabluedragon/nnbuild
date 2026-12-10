@@ -8,38 +8,35 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-**New**
-
-- **On a touch screen, your finger is the mouse in the menus**, in every
-  game (Duke Nukem 3D, NAM, WWII GI, Ion Fury, Ion Fury: Aftershock, Shadow
-  Warrior, Blood and Redneck Rampage), in the browser and in the programs:
-  - the game's pointer shows where your finger is and follows it as it
-    moves;
-  - the item under your finger is chosen, and tapping it picks it, as
-    Enter does; a tap on an empty part of the screen does nothing;
-  - put your finger on a slider (volume, mouse speed and the others) and
-    slide it to change the value.
-  - in the browser, while a menu is up, the stick and the buttons you
-    fight with step aside, so they cover none of the menu; the rows at the
-    top (Esc, ⌨, Enter, the numbers) stay.
-
-  In the game itself the touch controls work as before: a finger turns you
-  and a tap fires.
-
 **Fixed**
 
-- **Ion Fury: letters no longer run into each other.** Ion Fury's letters
-  are drawn edge to edge with no space between them, and NNBuild's own
-  writing lost half a pixel here and there, so letters touched or overlapped.
-  NNBuild's text in Ion Fury now has even gaps between letters, in Ion Fury's
-  orange and yellow:
-  - the screen you see while joining a match in progress (downloading the
-    level, the progress bar, waiting for the server);
-  - the level's name, the menus and NNBuild's other writing in Ion Fury.
-- **Ion Fury: a server's level shows its name**, for example HOLLYWOOD, not
-  the folder the level was downloaded to (/NETCACHE/...).
+- **Ion Fury: Aftershock no longer crashes on the Disperser's alternate
+  fire.** With the Disperser in its shotgun or grenade launcher mode
+  (keys 3 and 7), alternate fire, which switches between them, crashed the
+  game, in the browser with "The game has ended". NNBuild compiled Ion
+  Fury's scripts wrongly where Aftershock replaces a part of them that a
+  `switch` uses: a later step wrote over the player's weapon code. Alternate
+  fire now switches the mode, alone and in multiplayer.
+- **In the browser, every game remembers your settings**: keys, mouse speed,
+  sound, screen and the other options, and the answers to first questions.
+  The games write their settings when they quit, and a browser tab is
+  closed, never quit, so changes could be lost; Duke Nukem 3D and Ion Fury
+  kept almost none of them. They are now written as you change them and
+  kept in the browser with your saved games.
 
-1.0.35 and 1.0.36 can play together: the network protocol is unchanged.
+**New**
+
+- **In the browser, play from your own game files** with `?own=1` on a
+  game's page: the page asks for your files, for example a full version's
+  `DUKE3D.GRP`, rather than loading the shareware data next to it, and keeps
+  them apart from the shareware's, with their own settings and saved games.
+  build247.nukemnet.com lists every game for this at the bottom of its page,
+  under "Your own game files".
+- **NAM and World War II GI in the browser**, from your own files
+  (`?game=nam`, `?game=ww2gi` on Duke Nukem 3D's page). NAM asks for
+  `NAM.GRP` and `GAME.CON`.
+
+1.0.36 and 1.0.37 can play together: the network protocol is unchanged.
 
 ## Downloads
 

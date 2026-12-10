@@ -42,7 +42,12 @@ experimental. It is not part of the releases; you build and host it yourself.
   (`--startnow` or `--latejoin`).
 - **Sound and music.**
 - **Saved games and settings.** They are kept in the browser (IndexedDB) and
-  are there again on the next visit.
+  are there again on the next visit. The games write their settings when
+  they quit, and a browser tab is closed, never quit, so in the browser they
+  write them as you change them: as you leave each menu screen, a moment
+  after each key, click or touch while a menu is up, and when the page is
+  hidden. Since 1.0.37 this covers every game, with Duke Nukem 3D's and Ion
+  Fury's keys, mouse and sound settings.
 - **Keyboard and mouse**, and full screen: from the page's **Full screen**
   button, or with **FULLSCREEN** in the game's VIDEO SETUP, which does the
   same. In Chrome and Edge, <kbd>Esc</kbd> still opens the game's menu while
@@ -75,8 +80,11 @@ experimental. It is not part of the releases; you build and host it yourself.
 | `fetch()` in script mods | The web build has no HTTP client of its own. The call reports an error to the script. |
 | FLAC sound and VP8 video | Their libraries are not built for the web yet. The original games do not need them; Ogg Vorbis and module music (Ion Fury's) are included. |
 
-NAM and WWII GI use the same runtime as Duke Nukem 3D and may work with
-`?args=--game nam` or `?args=--game ww2gi`; they have not been tried.
+NAM and WWII GI use the same runtime as Duke Nukem 3D: `?game=nam` and
+`?game=ww2gi` on Duke's page (its program files) play them, from the
+player's own files (they have no shareware data). NAM asks for `NAM.GRP` and
+`GAME.CON` together, as its main script is not in the GRP; WWII GI asks for
+`WW2GI.GRP`.
 
 The build has been tried in Chrome on Linux, and its touch controls in Chrome's
 emulation of phones and tablets; real phones have not been tried yet. The touch
@@ -176,7 +184,8 @@ script (`games`): the game's name, its program, its data file, the folder it
 keeps its files in, and the launch options that start it, join a host and run
 a console command. The page serves the game that
 
-1. `?game=<name>` names (`duke`, `sw`, `blood`, `rr`), or else
+1. `?game=<name>` names (`duke`, `ionfury`, `ionfury-base`, `nam`, `ww2gi`,
+   `sw`, `swinduke`, `blood`, `rr`), or else
 2. a folder in its address is named after (`/duke/`, `/sw/`, `/blood/`,
    `/rr/`), or else
 3. the build script marked the copy with (`<html data-game="sw">`).
@@ -202,6 +211,12 @@ such pages (a plain `http` page can still join over WebRTC).
   to give out. The shareware episode comes with its own terms (`LICENSE.DOC`
   in its package), and so does Shadow Warrior's; the full versions may not
   be given out at all.
+- **With the player's own files, though the server has data:** `?own=1`
+  makes the page ask for the player's files and not load those next to it,
+  for a full version or another copy the player owns. It keeps them, the
+  settings and the saved games in a browser folder of their own, apart from
+  those of the data the site comes with. build247.nukemnet.com's "Your own
+  game files" links to its games this way.
 - **With the data somewhere else:** `?grp=<address>` names another address
   for the data file (for Blood, the address of `BLOOD.RFF`; the other files
   are fetched from the same folder). The browser's usual rules for loading from another site

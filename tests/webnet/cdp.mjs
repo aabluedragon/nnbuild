@@ -32,7 +32,7 @@
 //   eval:js       evaluate JavaScript in the page and log the result
 //   wait:js[:secs]  wait until the JavaScript expression is true (default 60 s)
 //   reload        reload the page (the browser profile, and so its storage, stays)
-//   file:sel=path choose a local file in a file input
+//   file:sel=path[|path...]  choose local files in a file input
 //   profile:N     sample the page for N seconds and log where the time went
 //   tap:x,y       a finger taps the page at x,y (CDP_TOUCH=1: a touch screen)
 //   tdown:x,y / tmove:x,y / tup   a finger lands, moves (in steps), lifts
@@ -214,11 +214,11 @@ try {
             try { await send('Page.reload', {}); }
             catch (err) { if (!/navigated or closed/.test(err.message)) throw err; }
         } else if (cmd === 'file') {
-            // file:<css selector>=<path>  puts a local file into a file input, as a player choosing it would
+            // file:<css selector>=<path>[|<path>...]  puts local files into a file input, as a player choosing them would
             const eq = arg.indexOf('=');
             const doc = await send('DOM.getDocument', {});
             const node = await send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: arg.slice(0, eq) });
-            await send('DOM.setFileInputFiles', { nodeId: node.nodeId, files: [arg.slice(eq + 1)] });
+            await send('DOM.setFileInputFiles', { nodeId: node.nodeId, files: arg.slice(eq + 1).split('|') });
         } else if (cmd === 'profile') {
             // Sample the page for N seconds and log where the time went.
             await send('Profiler.enable'); await send('Profiler.setSamplingInterval', { interval: 500 });

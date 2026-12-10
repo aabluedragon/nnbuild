@@ -240,6 +240,9 @@ void mouseSetPointerTouch(bool touch);   // sets it; a finger's pointer is not h
 // Set by the game: whether its menus (or another screen made to be pointed
 // at) are up, so that a finger points there rather than turning the view.
 extern int32_t (*g_mousePointerWanted)(void);
+// Set by the game: writes its settings now (the web page asks for it when the
+// page is hidden or closed: a browser tab is closed, never quit).
+extern void (*g_saveSettings)(void);
 
 enum
 {

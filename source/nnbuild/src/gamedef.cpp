@@ -2029,6 +2029,11 @@ static int C_CountCaseStatements()
     intptr_t const casePtrOffset = g_caseTablePtr - apScript;
     intptr_t const scriptPtrOffset = g_scriptPtr - apScript;
     bool const     backupSwitchCount = g_switchCountPhase;
+    // The state calls this pass compiles are thrown away with its code: kept,
+    // a prependstate later would write its address over whatever the real
+    // pass put there (Ion Fury: Aftershock's Disperser switch overwrote the
+    // middle of the player's weapon switch, and its alternate fire crashed).
+    int const      backupStateCallCount = g_stateCallCount;
 
     g_numCases = 0;
     g_caseTablePtr = NULL;
@@ -2036,6 +2041,7 @@ static int C_CountCaseStatements()
     g_switchCountPhase = true;
     C_ParseCommand(true);
     g_switchCountPhase = backupSwitchCount;
+    g_stateCallCount = backupStateCallCount;
 
     // since we processed the endswitch, we need to re-increment g_checkingSwitch
     g_checkingSwitch++;
@@ -2354,8 +2360,11 @@ DO_DEFSTATE:
                 {
                     g_scriptStateChainOffset = labelcode[stateLabelNum];
                     labelcode[stateLabelNum] = currentOffset;
+                    // Only a call that still names the state's old code: a
+                    // place the compiler went back over holds something else.
                     for (int k = 0; k < g_stateCallCount; k++)
-                        if (g_stateCalls[k].label == stateLabelNum)
+                        if (g_stateCalls[k].label == stateLabelNum
+                            && apScript[g_stateCalls[k].offset] == (intptr_t)(apScript + g_scriptStateChainOffset))
                             scriptWritePointer((intptr_t)(apScript + currentOffset), apScript + g_stateCalls[k].offset);
                 }
                 else

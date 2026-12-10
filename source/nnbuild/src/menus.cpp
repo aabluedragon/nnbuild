@@ -1900,6 +1900,24 @@ void M_DisplayMenus(void)
         }
     }
 
+#ifdef __EMSCRIPTEN__
+    // The settings are written when the game is quit, and a web page is not
+    // quit: its tab is closed. So the web build writes them whenever the
+    // player leaves a menu screen, for another or by closing the menu (as
+    // Shadow Warrior, Blood and Redneck Rampage do), and the page keeps the
+    // files between visits (platform/web/index.html).
+    {
+        static int lastScreen = -1;
+        int const screen = (ud.gm & MODE_MENU) ? g_currentMenu : -1;
+        if (screen != lastScreen)
+        {
+            if (lastScreen >= 0)
+                CONFIG_WriteSetup(CONFIG_WRITE_AGAIN);
+            lastScreen = screen;
+        }
+    }
+#endif
+
     if (buttonstat != 0 && !onbar)
     {
         x = MOUSE_GetButtons()<<3;

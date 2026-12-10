@@ -8564,6 +8564,7 @@ int RR_app_main(int argc, char const * const * argv)
             int32_t const gm = g_player[myconnectindex].ps->gm;
             return (gm & MODE_MENU) && !(gm & MODE_TYPE);
         };
+        g_saveSettings = [](void) { CONFIG_WriteSetup(0); };
         CONFIG_SetupJoystick();
 
         CONTROL_JoystickEnabled = (ud.setup.usejoystick && CONTROL_JoyPresent);

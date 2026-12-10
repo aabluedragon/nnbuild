@@ -10685,6 +10685,7 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     CONFIG_SetupJoystick();
     // A finger points in the menus (the web page's touch controls ask this).
     g_mousePointerWanted = [](void) -> int32_t { return (ud.gm & MODE_MENU) != 0 && !(ud.gm & MODE_TYPE); };
+    g_saveSettings = [](void) { CONFIG_WriteSetup(CONFIG_WRITE_AGAIN); };
 
     CONTROL_JoystickEnabled = (ud.config.UseJoystick && CONTROL_JoyPresent);
     CONTROL_MouseEnabled = (ud.config.UseMouse && CONTROL_MousePresent);

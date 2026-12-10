@@ -80,6 +80,7 @@ void ctrlInit(void)
     CONFIG_SetupJoystick();
     // A finger points in the menus (the web page's touch controls ask this).
     g_mousePointerWanted = [](void) -> int32_t { return gGameMenuMgr.m_bActive; };
+    g_saveSettings = [](void) { CONFIG_WriteSetup(0); };
 
     CONTROL_JoystickEnabled = (gSetup.usejoystick && CONTROL_JoyPresent);
     CONTROL_MouseEnabled = (gSetup.usemouse && CONTROL_MousePresent);

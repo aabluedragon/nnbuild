@@ -170,6 +170,8 @@ const $ = id => document.getElementById(id);
 //   failed   launch options that make the game's own menu say why a join
 //            failed. Where a game has none, the page says it
 //   command  launch options that run a console command (?cmd=)
+//   need     those of "files" without which the game does not start: a player
+//            who chooses the data file is asked to choose these with it
 //   note     what to say when asking the player for the files (optional)
 //   check    looks at a chosen or kept data file (a reader: at(offset, length)
 //            gives bytes, size is its length) and says what is wrong with it,
@@ -323,6 +325,8 @@ const games = {
     program: 'nnbuildsw',
     data: 'SW.GRP',
     files: ['DUKE3D.GRP'],
+    need: ['DUKE3D.GRP'],
+    note: 'Choose SW.GRP and DUKE3D.GRP, both at once. The files of the shareware episodes work too.',
     home: '/nnbuild-swinduke',
     // SW.GRP is linked into the game's folder (linkData), where Shadow Warrior
     // looks for its main data before it reads its options. Named with
@@ -385,6 +389,7 @@ const games = {
     name: 'Redneck Rampage',
     program: 'rednukem',
     data: 'REDNECK.GRP',
+    note: 'Choose REDNECK.GRP from your Redneck Rampage folder. The page keeps it in this browser.',
     home: '/nnbuild-rr',
     // -nosetup: no start-up window. -j <folder>: look for the data file there.
     start: grp => ['-usecwd', '-nosetup', '-j', grp.slice(0, grp.lastIndexOf('/'))],
@@ -393,6 +398,43 @@ const games = {
     command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches,
+      <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+    touch: kickTouch,
+  },
+  // NAM and World War II GI: Duke's program plays them (--game nam, ww2gi).
+  // The site has no data of theirs: they are on the site's list of games for
+  // the player's own files (?own=1). NAM's main script is not in NAM.GRP but
+  // beside it (GAME.CON); World War II GI's scripts are in WW2GI.GRP.
+  nam: {
+    name: 'NAM',
+    program: 'nnbuild',
+    data: 'NAM.GRP',
+    files: ['GAME.CON'],
+    need: ['GAME.CON'],
+    note: 'Choose NAM.GRP and GAME.CON from your NAM folder, both at once. The page keeps them in this browser.',
+    home: '/nnbuild-nam',
+    // -j <folder>: GAME.CON is looked for beside NAM.GRP too.
+    start: grp => ['-usecwd', '--game', 'nam', '--skip-menu', '-j', grp.slice(0, grp.lastIndexOf('/')), '--gamegrp', grp],
+    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    failed: reason => ['-joinerror', reason],
+    command: text => ['--cmd', text],
+    keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Shift</kbd> runs,
+      <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
+    touch: kickTouch,
+  },
+  ww2gi: {
+    name: 'World War II GI',
+    program: 'nnbuild',
+    data: 'WW2GI.GRP',
+    note: 'Choose WW2GI.GRP from your World War II GI folder. The page keeps it in this browser.',
+    home: '/nnbuild-ww2gi',
+    start: grp => ['-usecwd', '--game', 'ww2gi', '--skip-menu', '--gamegrp', grp],
+    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    failed: reason => ['-joinerror', reason],
+    command: text => ['--cmd', text],
+    keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Shift</kbd> runs,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
     touch: kickTouch,
   },
@@ -451,7 +493,13 @@ const wantBits = params.get('bits') || (joinAddress && has64 ? '64' : '32');
 let program = wantBits === '64' && has64 ? game.program + '64' : game.program;
 let no64 = false;                                 // this game's folder turned out to hold no 64-bit build
 
-const HOME = game.home;                           // kept in the browser between visits
+// The player's own files (?own=1: the site's choice for advanced players, a
+// full version or any copy they have): the page does not look for the game's
+// data on the web server, and asks for the player's. Its folder in the browser
+// is apart from that of the data the site comes with, so that settings and
+// saved games of a full version and of a shareware episode are not mixed.
+const ownFiles = !!params.get('own') && params.get('own') !== '0';
+const HOME = game.home + (ownFiles ? '-own' : '');  // kept in the browser between visits
 const KEPT_GRP = HOME + '/data/' + game.data;     // a file the player chose
 const SERVED_GRP = '/served/' + game.data;        // a file from the web server: not kept
 const GAME_FILES = [...(game.files || []), ...(game.fullFiles || [])];   // more files of the game's data (Blood)
@@ -574,6 +622,8 @@ $('file').onchange = async ev => {
   if (!looksLikeGrp(data)) { ask('That is not the game\'s data. Choose ' + game.data + (GAME_FILES.length ? ' and the files that go with it.' : '.')); return; }
   const wrong = game.check ? game.check({ size: data.length, at: (o, n) => data.subarray(o, o + n) }) : '';
   if (wrong) { ask(wrong, true); return; }
+  const missing = (game.need || []).filter(name => !files.some(f => f.name.toUpperCase() === name));
+  if (missing.length) { ask('Choose ' + missing.join(' and ') + ' too, together with ' + game.data + '.'); return; }
   chosenFiles = [];
   for (const f of files)
     if (f !== main && GAME_FILES.includes(f.name.toUpperCase()))
@@ -646,8 +696,28 @@ function maybeStart() {
   $('canvas').focus();
   showTouch();
   setInterval(keep, 4000);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) keep(); });
-  window.addEventListener('pagehide', () => keep());
+  // The settings. The games write them on quitting, and a tab is closed,
+  // never quit; their menus write them too as the player leaves each screen.
+  // A change made last, with the menu still open, is written here: a moment
+  // after each key, click or touch while a menu is up (where the settings
+  // are changed), and when the page is hidden. Closing or reloading the page
+  // is too late for that: the browser drops the page before its storage has
+  // taken the files.
+  const saveSettings = () => {
+    try { if (typeof Module._nnb_web_save_settings === 'function') Module._nnb_web_save_settings(); }
+    catch (err) { /* the program has ended */ }
+    keep();
+  };
+  let settingsTimer = 0;
+  const changedInMenu = () => {
+    if (!pointerWanted()) return;
+    clearTimeout(settingsTimer);
+    settingsTimer = setTimeout(saveSettings, 400);
+  };
+  for (const type of ['keyup', 'pointerup', 'touchend', 'wheel'])
+    window.addEventListener(type, changedInMenu, { capture: true, passive: true });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) saveSettings(); });
+  window.addEventListener('pagehide', saveSettings);
 
   const args = game.start(grp);
   const extra = params.get('args');
@@ -1378,6 +1448,11 @@ window.addEventListener('unhandledrejection', ev => {
 });
 
 (async () => {
+  if (ownFiles) {   // the player's own files only
+    servedGrp = null;
+    maybeStart();
+    return;
+  }
   setStatus('Looking for the game data…');
   progress(0);
   const data = await download(params.get('grp') || game.data, progress);

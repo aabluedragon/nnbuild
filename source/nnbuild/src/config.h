@@ -29,6 +29,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 int32_t CONFIG_ReadSetup( void );
 void CONFIG_GetSetupFilename( void );
+// flags: 1 only what the start-up window sets; CONFIG_WRITE_AGAIN written
+// again while the game runs (not counted as one more run of the game).
+#define CONFIG_WRITE_AGAIN 4
 void CONFIG_WriteSetup(uint32_t flags);
 void CONFIG_ReadSettings(void);
 void CONFIG_SetupMouse( void );
