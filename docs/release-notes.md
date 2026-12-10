@@ -19,6 +19,9 @@ before 1.0.0, and every later release contains everything they had.
     Enter does; a tap on an empty part of the screen does nothing;
   - put your finger on a slider (volume, mouse speed and the others) and
     slide it to change the value.
+  - in the browser, while a menu is up, the stick and the buttons you
+    fight with step aside, so they cover none of the menu; the rows at the
+    top (Esc, ⌨, Enter, the numbers) stay.
 
   In the game itself the touch controls work as before: a finger turns you
   and a tap fires.
