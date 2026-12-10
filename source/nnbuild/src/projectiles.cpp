@@ -47,6 +47,26 @@ void C_FreeProjectile(int32_t tileNum)
     g_tile[tileNum].defproj = NULL;
 }
 
+void Proj_SaveSettings(ProjectileSettings &copy)
+{
+    copy.tiles.clear();
+    copy.values.clear();
+
+    for (int i = 0; i < MAXTILES; i++)
+        if (g_tile[i].proj)
+        {
+            copy.tiles.push_back(i);
+            copy.values.push_back(*g_tile[i].proj);
+        }
+}
+
+void Proj_RestoreSettings(ProjectileSettings const &copy)
+{
+    for (size_t k = 0; k < copy.tiles.size(); k++)
+        if (auto const proj = g_tile[copy.tiles[k]].proj)
+            *proj = copy.values[k];
+}
+
 void C_DefineProjectile(int32_t tileNum, int32_t labelNum, int32_t val)
 {
     if (g_tile[tileNum].proj == NULL)

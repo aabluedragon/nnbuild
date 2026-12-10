@@ -188,10 +188,12 @@ Open **Map Editor** from the title menu.
 
 - **Live editing.** Host a session and up to 32 people can edit the same map at
   the same time. You see each other's cursors and selections, a shared history
-  shows who changed what, and undo works across everyone's changes.
+  shows who changed what, undo works across everyone's changes, and a chat
+  lets everyone in the session talk.
 - **AI co-builders.** An AI assistant can join a session as a participant with
-  its own cursor and label. It can build rooms and place objects, and its
-  changes appear in the shared history and can be undone like anyone else's.
+  its own cursor and label. It can build rooms and place objects, read and
+  answer the chat, and its changes appear in the shared history and can be
+  undone like anyone else's.
 
 ---
 

@@ -243,6 +243,11 @@ its author and the affected objects. Undo and Redo apply the most recent
 change in the shared draft, including changes made by an AI participant.
 Use matching editor versions so every participant supports the history protocol.
 You can save a local copy or playtest while everyone else keeps editing.
+
+Click **Chat** in the toolbar to talk to everyone in the session. Type a
+line and press Enter. While the window is closed, the button counts unread
+lines and the status bar shows the latest one. AI participants can read and
+write the chat too. Chat needs NNBuild 1.0.35 or later on each machine.
 Use a project ZIP to share the assets and settings that accompany the draft.
 
 ## MCP participants
@@ -279,6 +284,8 @@ so indexes reflect earlier operations in the same batch. The host publishes
 the entire batch as a single revision after validation. If any step fails
 or the host revision moves, inspect the current state before retrying.
 `editor_history` reads grouped changes with the author and touched records.
+`editor_chat` says a line to everyone in the session, and `editor_status`
+lists the chat's latest lines.
 
 ### Control the game, server, or local editor
 

@@ -74,6 +74,8 @@ char const tools[] = R"json({
       "points":{"type":"array","minItems":3,"maxItems":8192,"items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer"}}},
       "properties":{"type":"object","additionalProperties":{"type":"integer"}}
    },"additionalProperties":false}},
+  {"name":"editor_chat","description":"Say something to everyone in the live session. editor_status lists the chat's latest lines.",
+   "inputSchema":{"type":"object","required":["text"],"properties":{"text":{"type":"string","minLength":1,"maxLength":160}},"additionalProperties":false}},
   {"name":"editor_history","description":"Read recent grouped changes and the participant and objects associated with each revision.",
    "inputSchema":{"type":"object","properties":{"count":{"type":"integer","minimum":1,"maximum":24}},"additionalProperties":false}},
   {"name":"editor_export","description":"Save a classic version 7 .MAP on the machine running this MCP adapter.",
@@ -604,6 +606,21 @@ struct Mcp
             sjson_put_bool(ctx, out, "busy", workspace.busy);
             sjson_put_bool(ctx, out, "can_undo", workspace.undoable);
             sjson_put_bool(ctx, out, "can_redo", workspace.redoable);
+        }
+        if (link && !link->chat().empty())
+        {
+            auto const lines = sjson_put_array(ctx, out, "chat");
+            auto const &chat = link->chat();
+            for (size_t i = chat.size() > 12 ? chat.size() - 12 : 0; i < chat.size(); ++i)
+            {
+                auto const item = sjson_mkobject(ctx);
+                sjson_put_int(ctx, item, "slot", chat[i].slot);
+                sjson_put_string(ctx, item, "name", chat[i].name.c_str());
+                if (chat[i].ai)
+                    sjson_put_bool(ctx, item, "ai", true);
+                sjson_put_string(ctx, item, "text", chat[i].text.c_str());
+                sjson_append_element(lines, item);
+            }
         }
         auto const array = sjson_put_array(ctx, out, "players");
         for (int i = 0; link && i < maxEditors; ++i)
@@ -1345,6 +1362,23 @@ struct Mcp
         }
         if (tool == "editor_history")
             return history(ctx, args, error);
+        if (tool == "editor_chat")
+        {
+            std::string const text = stringOf(args, "text");
+            if (embedded)
+            {
+                WorkspaceRequest request{WorkspaceAction::Say};
+                request.text = text;
+                if (!ControlWorkspace(request, error))
+                    return nullptr;
+            }
+            else if (!session.say(text))
+            {
+                error = "Write a message of printable characters.";
+                return nullptr;
+            }
+            return status(ctx);
+        }
         if (tool == "editor_presence" && showPresence(args, error))
             return status(ctx);
         if (tool == "editor_edit" && edit(ctx, args, error))

@@ -3,6 +3,8 @@
 #ifndef PROJECTILES_H
 #define PROJECTILES_H
 
+#include <vector>
+
 #define SHOOT_HARDCODED_ZVEL INT32_MIN
 
 // Structs
@@ -63,6 +65,18 @@ void C_DefineProjectile(int32_t tileNum, int32_t labelNum, int32_t val);
 
 int Proj_GetDamage(projectile_t* pProj);
 projectile_t* Proj_GetProjectile(int tile);
+
+// The projectile settings scripts change while the game runs (setprojectile),
+// kept aside by work that must leave the game as it found it: prediction and
+// drawing in multiplayer. Keep the copy between uses so it is not allocated
+// again each time.
+struct ProjectileSettings
+{
+    std::vector<int16_t>      tiles;
+    std::vector<projectile_t> values;
+};
+void Proj_SaveSettings(ProjectileSettings &copy);
+void Proj_RestoreSettings(ProjectileSettings const &copy);
 
 int A_Shoot(int spriteNum, int projecTile, int const forceZvel = SHOOT_HARDCODED_ZVEL);
 

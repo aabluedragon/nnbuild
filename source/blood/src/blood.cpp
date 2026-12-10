@@ -195,7 +195,7 @@ char bDemoState = 0;
 bool gNetPortOverride = false;
 char gNetMapOverride[BMAX_PATH] = "";
 bool gNetRetry = false;
-bool gChatPipeUse = false;
+int32_t gChatPipeUse = false;   // a CVAR_BOOL is 32-bit (net_chatpipe)
 
 int gMultiModeInit = -1;
 int gMultiScoreLimit = -1;

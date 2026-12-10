@@ -80,7 +80,7 @@ extern char bVanilla;
 extern char bDemoState;
 
 extern bool gNetRetry;
-extern bool gChatPipeUse;
+extern int32_t gChatPipeUse;
 
 extern int gMultiModeInit;
 extern int gMultiScoreLimit;

@@ -27,8 +27,36 @@ before 1.0.0, and every later release contains everything they had.
     the echo repeating about six times a second until the next sound;
   - every echoing room sounds like the first one, not with a higher, buzzing
     echo.
+- **Ion Fury online no longer loses sync after revolver shots.** Ion Fury
+  takes the random part of the revolver's damage away while its recoil lasts.
+  NNBuild runs your own player a little ahead of the server, and a shot made
+  in that look-ahead could leave the damage changed on your computer only.
+  This was seen most in the browser.
+- **Ion Fury: Aftershock: key 0 chooses the Home Wrecker.** It used to hide
+  your weapon, which still fired. Aftershock replaces 28 parts of Ion Fury's
+  own scripts, but the game went on running the old parts wherever Ion Fury
+  itself called them. Now Aftershock's versions run everywhere.
+- **Fixed memory damage from four settings.** Changing mouse smoothing,
+  controller look smoothing, swapped controller sticks, or Blood's NukemNet
+  chat pipe wrote past the setting in memory. In the browser this could crash
+  the game.
 
-Players of 1.0.34 and 1.0.35 can play together.
+**New**
+
+- **Chat in the map editor's live sessions.** Click **Chat** in the toolbar
+  to talk to everyone editing the map with you. AI participants can read and
+  write the chat too, through the new `editor_chat` tool.
+- **Alternate fire on the touch controls** of Ion Fury, Ion Fury: Aftershock
+  and Shadow Warrior: the **Alt** button where Kick is in Duke Nukem 3D. Ion
+  Fury's quick swap is on its own button (**Fryer**; in Aftershock **Baton**).
+  Shadow Warrior's alternate weapon mode now has a key by default, X, and an
+  existing setup gets X if no other function uses it.
+- **Typing symbols on a touch screen.** Text typed after the **Chat** or ⌨
+  touch button now keeps `! ? @ # : " ( )` and the other symbols of a US
+  keyboard, in every game. A phone's curly quotes and dashes become plain ones.
+
+Everyone in a match needs 1.0.35: a 1.0.34 player cannot join a 1.0.35 server,
+or the other way round.
 
 ## Downloads
 

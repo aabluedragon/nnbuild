@@ -154,6 +154,19 @@ such as "Undo Draw room".
 The session keeps up to 24 undo steps. The undo history you had before the
 session is not available while you are in it.
 
+## Chat
+
+Click **Chat** in the toolbar to open the session's chat. Type a line in the
+box at the bottom and press **Enter**. Everyone in the session sees it, with
+your name in your colour. A line can be up to 160 characters long.
+
+While the chat is closed, the button shows how many lines you have not read,
+for example **Chat 2**, and the status line shows the latest one. AI
+participants can read the chat and write in it too.
+
+Chat needs NNBuild 1.0.35 or later. An older version on another machine still
+edits with you but does not see the chat.
+
 ## Save and playtest during a session
 
 - **Save.** Saving writes a copy on your own machine. It does not affect the

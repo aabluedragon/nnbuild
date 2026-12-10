@@ -41,6 +41,8 @@ anything. Preserve intentional layout, effects, and texture choices.
   `kind` and `index`. Point to the area you are about to work on so a human can
   follow. Each successful edit also updates your selection and activity. Use
   `{"clear": true}` to clear your cursor and selection when done.
+- Read the `chat` lines in `editor_status` for requests from the people in
+  the session, and answer or announce your work with `editor_chat`.
 - Pass the latest `revision` to `editor_edit`. Reinspect before retrying a
   conflict, especially after any change that can renumber walls or sprites.
   Keep edits consistent with the active Duke3D edition and avoid assigning

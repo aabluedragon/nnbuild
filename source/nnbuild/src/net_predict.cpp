@@ -653,6 +653,15 @@ void Net_DoPrediction(int state)
     backupSeed   = randomseed;
     backupRandom = g_random;
 
+    // The projectile settings are the game's own, not a predicted copy, and
+    // the player's scripts change them: Ion Fury's revolver takes its bullets'
+    // random damage away while its recoil lasts and gives it back once the
+    // recoil has gone, from the player's (predicted) variables. A predicted
+    // shot could take it away on this computer only, and the game's random
+    // numbers parted at the next hit.
+    static ProjectileSettings backupProjectiles;
+    Proj_SaveSettings(backupProjectiles);
+
     // Change to predicted sprite/actor
     sprite[pSpriteNum].cstat &= ~257;
     actor[pSpriteNum] = predicted_pActor;
@@ -675,6 +684,7 @@ void Net_DoPrediction(int state)
 
     randomseed = backupSeed;
     g_random   = backupRandom;
+    Proj_RestoreSettings(backupProjectiles);
 
     oldnet_predicting = PREDICTSTATE_OFF;
 }

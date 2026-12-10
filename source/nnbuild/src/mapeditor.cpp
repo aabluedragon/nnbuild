@@ -142,6 +142,11 @@ PlayPoint queuedPlayPoint;
 PlayPoint surfacePoint;
 uint64_t surfaceRevision;
 bool batchSelection, sectionView, filterFloor, cutAlongX = true, showLinks, showChecks, showChanges;
+// The live session's chat: the window, the last line read there, the last one
+// shown in the status line, the line being written.
+bool showChat, focusChat;
+uint32_t chatSeen, chatNoticed;
+char chatInput[DukeEditor::chatLength + 1];
 int floorLayer, cutCoordinate, pillarSector = -1;
 int stairSteps = 4, stairTread = 384, stairRise = 8;
 int catwalkTile = 342, catwalkLength = 1024, catwalkWidth = 512, catwalkHeight = 48, catwalkAngle;
@@ -1343,6 +1348,21 @@ void drawToolbar(float workspaceWidth)
     }
     ImGui::SameLine();
     sessionMenu();
+    if (online())
+    {
+        auto const &chat = live.chat();
+        auto const unread = std::count_if(chat.begin(), chat.end(), [](auto const &line) {
+            return line.serial > chatSeen && line.slot != live.localSlot();
+        });
+        auto const chatLabel = (unread ? "Chat " + std::to_string(unread) : std::string("Chat")) + "###chat";
+        ImGui::SameLine();
+        if (choice(chatLabel.c_str(), showChat))
+        {
+            showChat = !showChat;
+            focusChat = showChat;
+        }
+        ImGui::SetItemTooltip("Talk to everyone in the live session");
+    }
     ImGui::SameLine();
     ImGui::BeginDisabled(!canUndo() || !editable());
     if (ImGui::Button("Undo")) useHistory(undo, redo);
@@ -1791,6 +1811,15 @@ void pollLive()
         redo.clear();
         livePrefabBindings.clear();
     }
+    if (!online())
+        chatSeen = chatNoticed = 0;   // the next session numbers its lines from 1
+    for (auto const &line : live.chat())
+        if (line.serial > chatNoticed)
+        {
+            chatNoticed = line.serial;
+            if (!showChat && line.slot != live.localSlot())
+                status(line.name + ": " + line.text);
+        }
     if (!notice.empty())
         status(std::move(notice), true);
 }
@@ -4245,6 +4274,46 @@ void drawMapCheck()
     ImGui::End();
 }
 
+void drawChat()
+{
+    if (!showChat || !online())
+        return;
+    positionToolWindow(360, 300);
+    if (ImGui::Begin("Chat", &showChat))
+    {
+        auto const &chat = live.chat();
+        ImGui::BeginChild("Lines", ImVec2(0, -ImGui::GetFrameHeightWithSpacing()));
+        if (chat.empty())
+            ImGui::TextDisabled("What anyone in the session says appears here.");
+        for (auto const &line : chat)
+        {
+            ImGui::TextColored(playerColor(line.slot), "%s%s:", line.name.c_str(), line.ai ? " (AI)" : "");
+            ImGui::SameLine();
+            ImGui::TextWrapped("%s", line.text.c_str());
+        }
+        if (!chat.empty() && chat.back().serial > chatSeen)
+        {
+            ImGui::SetScrollHereY(1.f);
+            chatSeen = chat.back().serial;
+        }
+        ImGui::EndChild();
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::InputTextWithHint("##say", "Message (Enter sends)", chatInput, sizeof(chatInput),
+                                     ImGuiInputTextFlags_EnterReturnsTrue))
+        {
+            if (live.say(chatInput))
+                chatInput[0] = '\0';
+            focusChat = true;
+        }
+        if (focusChat)
+        {
+            ImGui::SetKeyboardFocusHere(-1);
+            focusChat = false;
+        }
+    }
+    ImGui::End();
+}
+
 void drawChangeHistory()
 {
     if (!showChanges)
@@ -4911,6 +4980,7 @@ void drawWorkspace()
     drawStructureTools();
     drawMapCheck();
     drawChangeHistory();
+    drawChat();
 
     videoClearScreen(0);
     if (view3D)
@@ -5074,6 +5144,14 @@ bool ControlWorkspace(WorkspaceRequest const &request, std::string &error)
         stopPlay = false;
         returnToEditor();
         return true;
+    }
+    if (action == WorkspaceAction::Say)
+    {
+        if (!online())
+            error = "Host or join a live session first.";
+        else if (!live.say(request.text))
+            error = "Write a message of printable characters.";
+        return error.empty();
     }
     if (mode != Mode::Edit)
     {

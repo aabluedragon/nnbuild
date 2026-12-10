@@ -5,7 +5,7 @@
 
 namespace DukeEditor {
 
-enum class WorkspaceAction { Enter, New, Open, Save, Undo, Redo, Play, Stop, Close, Plan, Perspective, Frame, Host, Join, Leave, BuildTools, Section };
+enum class WorkspaceAction { Enter, New, Open, Save, Undo, Redo, Play, Stop, Close, Plan, Perspective, Frame, Host, Join, Leave, BuildTools, Section, Say };
 
 struct WorkspaceState
 {
@@ -24,7 +24,7 @@ struct WorkspaceState
 struct WorkspaceRequest
 {
     WorkspaceAction action;
-    std::string path, address, name;
+    std::string path, address, name, text;   // text: Say's line for the live session's chat
     GameTarget target = GameTarget::Inherit;
     int port = 0;
     bool discard = false, overwrite = false;

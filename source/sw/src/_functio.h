@@ -146,7 +146,7 @@ static const char *keydefaults[] =
     "Previous_Weapon", ";", "",
     "Show_Menu", "", "",
     "Show_Console", "NumLck", "",
-    "Alt_Weapon_Mode", "", "",
+    "Alt_Weapon_Mode", "X", "",     // the web page's touch button Alt presses X
     "Quick_Save", "F6", "",
     "Quick_Load", "F9", "",
     "Show_Scoreboard", "Backslash", "",
@@ -205,7 +205,7 @@ static const char *keydefaults_modern[] =
     "Previous_Weapon", ";", "",
     "Show_Menu", "", "",
     "Show_Console", "`", "",
-    "Alt_Weapon_Mode", "", "",
+    "Alt_Weapon_Mode", "X", "",     // the web page's touch button Alt presses X
     "Quick_Save", "F6", "",
     "Quick_Load", "F9", "",
     "Show_Scoreboard", "Backslash", "",

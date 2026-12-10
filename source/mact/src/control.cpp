@@ -42,9 +42,9 @@ float CONTROL_MouseAxesSensitivity[2] = { DEFAULTMOUSESENSITIVITY, DEFAULTMOUSES
 float CONTROL_MouseSensitivity     = DEFAULTMOUSESENSITIVITY;
 float CONTROL_MouseSensitivityUnit = DEFAULTMOUSEUNIT;
 
-bool CONTROL_MouseSmoothing = false;
-bool CONTROL_JoyLookSmoothing = false;
-bool CONTROL_GamepadSticksSwapped = false;
+int32_t CONTROL_MouseSmoothing = false;
+int32_t CONTROL_JoyLookSmoothing = false;
+int32_t CONTROL_GamepadSticksSwapped = false;
 float CONTROL_JoySensitivityUnit   = DEFAULTJOYUNIT;
 
 static int32_t CONTROL_NumMouseButtons  = 0;

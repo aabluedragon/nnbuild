@@ -220,6 +220,7 @@ request with no `Origin` header. If the header is present, it must be
 | `editor_presence` | Yes | Yes | No |
 | `editor_edit` | Yes | Yes | No |
 | `editor_history` | Yes | Yes | No |
+| `editor_chat` | Yes | Yes | No |
 | `editor_export` | Yes | Yes | No |
 | `editor_check` | No | Yes | No |
 | `editor_control` | No | Yes | No |
@@ -260,6 +261,7 @@ Reads the state of the session and who is in it. No arguments.
 | `slot` | This participant's place in the session |
 | `tile_limit` | Tile numbers must be below this value |
 | `players` | One entry for each participant: `slot`, `name`, `ai`, `activity`, and if present `selection` and `cursor` |
+| `chat` | In a session with chat, its last 12 lines, oldest first: `slot`, `name`, `text`, and `ai` for an AI participant's line |
 | `notice` | Adapter only. A message from the session, such as the reason for a refusal. |
 
 In the game, the answer also has `session`, `name`, `path`, `view` (`plan`,
@@ -338,6 +340,18 @@ Each change has `revision`, `author`, `slot`, `label`, `ai`,
 `structure_changed`, and the lists `touched` and `removed` with the kind and
 index of each object. The lists show up to 80 objects each. `touched_count`
 and `removed_count` give the full numbers.
+
+### editor_chat
+
+Says a line to everyone in the live session.
+
+| Argument | Meaning |
+| --- | --- |
+| `text` | The line, up to 160 printable ASCII characters |
+
+The line appears in each participant's **Chat** window. The answer is the same
+as for `editor_status`; the line is in its `chat` list once the host has
+passed it on.
 
 ### editor_export
 
@@ -620,7 +634,8 @@ The positions of walls and sprites are not properties. Use `move_vertex`,
 
 ## A good working order for an assistant
 
-1. Call `editor_status` to check the connection and see who else is there.
+1. Call `editor_status` to check the connection, see who else is there, and
+   read what people asked for in the `chat`.
 2. Call `editor_inspect` with `kind` set to `map`, then read the sectors and
    walls of the area to work on.
 3. Call `editor_presence` to point at that area, so people can see where the
@@ -630,4 +645,5 @@ The positions of walls and sprites are not properties. Use `move_vertex`,
 6. Read the changed records to confirm the result. In the game, run
    `editor_check` and try the map with `editor_control` and the action
    `playtest`.
-7. Call `editor_presence` with `clear` set to `true` when the work is done.
+7. Call `editor_presence` with `clear` set to `true` when the work is done,
+   and say what changed with `editor_chat`.

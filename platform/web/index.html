@@ -182,17 +182,20 @@ const $ = id => document.getElementById(id);
 // shown lit after each press), fullscreen.
 // The keys are NNBuild's defaults, which all the games share for these: Fire is
 // the left mouse button ('Mouse0' here: pressed on the picture's right edge,
-// where no menu entry is), Use E, Jump Space, Crouch C (since NNBuild 1.0.33
+// where no menu entry is; 'Mouse2' is the right one), Use E, Jump Space, Crouch C (since NNBuild 1.0.33
 // no game uses Ctrl, as Ctrl+W closes the browser's tab), autorun Caps Lock,
 // the inventory [ ] and Enter, the map Tab, chat T, the player list and
 // scores \ (held), the weapon before and after ; and '. NukemNet's "Aim"
 // toggles mouse aiming in the DOS game; NNBuild always aims with the mouse, so
 // that place has the map instead. <extra> is the button in Kick's place: Duke's and
-// Redneck Rampage's kick, Shadow Warrior's medkit, Blood's alternate fire.
+// Redneck Rampage's kick, or the alternate fire (Blood's X, Shadow Warrior's
+// alternate weapon mode on X, Ion Fury's right mouse button). <more> are buttons
+// between the weapon switches (Shadow Warrior's medkit; Ion Fury's quick swap,
+// on the kick's key: to the Electrifryer, in Aftershock to the baton).
 // Anywhere else on the screen, a finger turns and aims as the mouse does, and
 // a tap there, on the picture or the black around it, is a click (the menus
 // answer to it; in the game it fires).
-const touchControls = extra => multiplayer => ({
+const touchControls = (extra, more = []) => multiplayer => ({
   // Up top, for the index fingers or a reach of the thumbs: what is not needed
   // in a fight.
   tl: [[['Esc', 'Escape'], ['⌨', '', { type: true }], ['Map', 'Tab'], ['Score', 'Backslash']],
@@ -208,11 +211,14 @@ const touchControls = extra => multiplayer => ({
   stick: { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' },
   // Under the right thumb: Fire and Use, the biggest, where the thumb rests;
   // the moves below them; the weapon switch above.
-  br: [[['◀ Wpn', 'Semicolon'], ['Wpn ▶', 'Quote']],
+  br: [[['◀ Wpn', 'Semicolon'], ...more, ['Wpn ▶', 'Quote']],
        [['Fire', 'Mouse0', { xl: true, through: true }], ['Use', 'KeyE', { xl: true, through: true }]],
        [[...extra, { through: true }], ['Jump', 'Space', { through: true }], ['Crch', 'KeyC', { through: true }]]],
 });
 const kickTouch = touchControls(['Kick', 'KeyQ']);
+const furyTouch = touchControls(['Alt', 'Mouse2'], [['Baton', 'KeyQ']]);       // Aftershock
+const furyBaseTouch = touchControls(['Alt', 'Mouse2'], [['Fryer', 'KeyQ']]);
+const swTouch = touchControls(['Alt', 'KeyX'], [['Med', 'KeyM']]);
 const furyKeys = `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> uses, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Shift</kbd> runs,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`;
@@ -285,7 +291,7 @@ const games = {
     failed: reason => ['-joinerror', reason],
     command: text => ['--cmd', text],
     keys: furyKeys,
-    touch: kickTouch,
+    touch: furyTouch,
   },
   'ionfury-base': {
     name: 'Ion Fury',
@@ -300,7 +306,7 @@ const games = {
     failed: reason => ['-joinerror', reason],
     command: text => ['--cmd', text],
     keys: furyKeys,
-    touch: kickTouch,
+    touch: furyBaseTouch,
   },
   // Shadow Warrior's levels played in Duke Nukem 3D: Duke's program, player and
   // weapons, with SW.GRP beside DUKE3D.GRP as the source of the levels
@@ -327,7 +333,7 @@ const games = {
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Z</kbd> drops caltrops,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
-    touch: touchControls(['Med', 'KeyM']),
+    touch: touchControls(['Med', 'KeyM']),   // Duke's weapons: no alternate fire
   },
   sw: {
     name: 'Shadow Warrior',
@@ -342,7 +348,7 @@ const games = {
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Z</kbd> drops caltrops,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
-    touch: touchControls(['Med', 'KeyM']),
+    touch: swTouch,
   },
   blood: {
     name: 'Blood',
@@ -764,7 +770,8 @@ function keyName(code) {
 }
 function sendKey(code, down, key) {
   if (!code) return;
-  if (code === 'Mouse0') { holdMouse(down); return; }
+  const mouse = /^Mouse([0-2])$/.exec(code);
+  if (mouse) { holdMouse(down, +mouse[1]); return; }
   window.dispatchEvent(new KeyboardEvent(down ? 'keydown' : 'keyup',
     { code, key: key || keyName(code), bubbles: true, cancelable: true }));
 }
@@ -774,14 +781,36 @@ const MIN_PRESS_MS = 100;
 function tapKey(code, key) { sendKey(code, true, key); setTimeout(() => sendKey(code, false, key), MIN_PRESS_MS); }
 
 // Typing (chat, a saved game's name): the phone's keyboard, through a hidden
-// text field whose letters are passed on as key presses.
+// text field whose letters are passed on as key presses. The games take a
+// character from its key and Shift, as on a US keyboard: '!' is Shift and 1.
 const typeField = $('touchtype');
 function openTyping() { typeField.value = ''; typeField.focus({ preventScroll: true }); }
+const TYPE_KEYS = { ' ': 'Space', '-': 'Minus', '=': 'Equal', '[': 'BracketLeft', ']': 'BracketRight',
+                    '\\': 'Backslash', ';': 'Semicolon', "'": 'Quote', ',': 'Comma', '.': 'Period', '/': 'Slash',
+                    '`': 'Backquote' };
+const TYPE_SHIFTED = { '!': 'Digit1', '@': 'Digit2', '#': 'Digit3', '$': 'Digit4', '%': 'Digit5', '^': 'Digit6',
+                       '&': 'Digit7', '*': 'Digit8', '(': 'Digit9', ')': 'Digit0', '_': 'Minus', '+': 'Equal',
+                       '{': 'BracketLeft', '}': 'BracketRight', '|': 'Backslash', ':': 'Semicolon', '"': 'Quote',
+                       '<': 'Comma', '>': 'Period', '?': 'Slash', '~': 'Backquote' };
+// What a phone's keyboard puts in place of the plain characters (curly quotes).
+const TYPE_PLAIN = { '\u2018': "'", '\u2019': "'", '\u201a': "'", '\u201c': '"', '\u201d': '"', '\u201e': '"',
+                     '\u2026': '...', '\u2013': '-', '\u2014': '-', '\u00a0': ' ' };
+function typeChar(ch) {
+  let code = TYPE_KEYS[ch], shift = false;
+  if (/^[a-z]$/i.test(ch)) {
+    code = 'Key' + ch.toUpperCase();
+    // Caps Lock (the Auto run button) turns the letters around in the games.
+    shift = (ch !== ch.toLowerCase()) !== !!document.querySelector('#touch .b.on[data-code="CapsLock"]');
+  } else if (/^\d$/.test(ch)) code = 'Digit' + ch;
+  else if (TYPE_SHIFTED[ch]) { code = TYPE_SHIFTED[ch]; shift = true; }
+  if (!code) return;   // not on the keyboard the games know
+  if (shift) sendKey('ShiftLeft', true, 'Shift');
+  sendKey(code, true, ch); sendKey(code, false, ch);
+  if (shift) sendKey('ShiftLeft', false, 'Shift');
+}
 typeField.addEventListener('input', ev => {
-  for (const ch of ev.data || '') {
-    const code = /[a-z]/i.test(ch) ? 'Key' + ch.toUpperCase() : /\d/.test(ch) ? 'Digit' + ch : ch === ' ' ? 'Space' : '';
-    sendKey(code || 'Unidentified', true, ch); sendKey(code || 'Unidentified', false, ch);
-  }
+  for (const ch of ev.data || '')
+    for (const c of TYPE_PLAIN[ch] || ch) typeChar(c);
   typeField.value = '';
 });
 typeField.addEventListener('keydown', ev => {
@@ -816,11 +845,12 @@ function click(x, y) {
 }
 // Fire: the left mouse button held as long as the button is, pressed on the
 // picture's right edge (half way down), where the menus have nothing to choose.
-function holdMouse(down) {
+// <button> as a mouse event numbers them: 0 the left, 1 the middle, 2 the right.
+function holdMouse(down, button = 0) {
   const c = $('canvas'), r = c.getBoundingClientRect();
   c.dispatchEvent(new MouseEvent(down ? 'mousedown' : 'mouseup', {
     clientX: Math.floor(r.right) - 1, clientY: Math.round((r.top + r.bottom) / 2),
-    button: 0, buttons: down ? 1 : 0, bubbles: true }));
+    button, buttons: down ? [1, 4, 2][button] : 0, bubbles: true }));
 }
 function startLook(t, tap) {
   looks.set(t.identifier, { x: t.clientX, y: t.clientY, startX: t.clientX, startY: t.clientY, time: performance.now(), moved: false, tap });
@@ -857,6 +887,7 @@ function buildTouch() {
     const b = document.createElement('div');
     b.className = 'b' + (opt.sm ? ' sm' : '') + (opt.xl ? ' xl' : '');
     b.textContent = label;
+    if (code) b.dataset.code = code;
     b.addEventListener('touchstart', ev => {
       ev.preventDefault(); ev.stopPropagation();
       if (opt.fullscreen) { toggleFull(); return; }

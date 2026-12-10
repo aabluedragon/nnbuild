@@ -187,9 +187,11 @@ extern uint64_t CONTROL_ButtonHeldState;
 extern LastSeenInput CONTROL_LastSeenInput;
 
 // Input preferences (cvars cl_mousesmooth, cl_joysmoothing, cl_swapjoysticks).
-extern bool CONTROL_MouseSmoothing;        // average each mouse delta with the previous one
-extern bool CONTROL_JoyLookSmoothing;      // low-pass the controller look axes
-extern bool CONTROL_GamepadSticksSwapped;  // exchange the left and right sticks
+// 32-bit, as the console keeps a CVAR_BOOL (a bool here: setting one wrote
+// three bytes past it).
+extern int32_t CONTROL_MouseSmoothing;        // average each mouse delta with the previous one
+extern int32_t CONTROL_JoyLookSmoothing;      // low-pass the controller look axes
+extern int32_t CONTROL_GamepadSticksSwapped;  // exchange the left and right sticks
 
 
 // PROTOTYPES

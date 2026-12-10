@@ -53,6 +53,17 @@ struct ChangeRecord
     bool replayed = false;
 };
 
+// A line of the session's chat. The host numbers the lines as they come and
+// passes each to everyone, its writer too.
+struct ChatLine
+{
+    uint32_t serial = 0;
+    int slot = -1;
+    bool ai = false;
+    std::string name, text;
+};
+constexpr size_t chatLength = 160;
+
 ChangeRecord DescribeChange(Board const &before, Board const &after, uint64_t revision,
                             std::string author, std::string label, int slot = -1, bool ai = false);
 
@@ -71,6 +82,9 @@ public:
                 bool strict = false, bool assisted = false);
     bool useHistory(uint32_t base, bool redo);
     void updatePresence(const Presence &presence);
+    // Says <text> to everyone in the session (printable ASCII, up to chatLength
+    // characters). It comes back in chat() once the host has passed it on.
+    bool say(std::string const &text);
 
     LiveMode mode() const;
     int localSlot() const;
@@ -85,6 +99,7 @@ public:
     const Board *boardAtRevision(uint32_t revision) const;
     const std::array<Collaborator, maxEditors> &players() const;
     const std::deque<ChangeRecord> &changes() const;
+    const std::deque<ChatLine> &chat() const;   // the last lines, oldest first
     std::string takeNotice();
 
 private:

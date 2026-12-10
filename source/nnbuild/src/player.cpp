@@ -2262,10 +2262,21 @@ void P_GetInput(int snum, bool uncapped)
             tempInput.q16avel = F16(((movefifoplc / 120) & 1) ? 6 : -6);
             localInput.extbits |= EXTBIT_MOVEFORWARD;
         }
-        // NNB_TESTFIRE=1 holds the fire button for a second, then lets go for a second.
+        // NNB_TESTWEAPON=<n> presses weapon key n every two seconds (held for
+        // four ticks).
+        static int const testWeapon = getenv("NNB_TESTWEAPON") ? atoi(getenv("NNB_TESTWEAPON")) : 0;
+        if (testWeapon > 0 && testWeapon <= 10 && (movefifoplc % 60) < 4)
+            localInput.bits |= (testWeapon << SK_WEAPON_BITS);
+        // NNB_TESTFIRE=1 holds the fire button for a second, then lets go for a
+        // second; 2 does the same with alt-fire.
         static int const testFire = getenv("NNB_TESTFIRE") ? atoi(getenv("NNB_TESTFIRE")) : 0;
         if (testFire && ((movefifoplc / 30) & 1))
-            localInput.bits |= BIT(SK_FIRE);
+        {
+            if (testFire == 2)
+                localInput.extbits |= EXTBIT_ALTFIRE;
+            else
+                localInput.bits |= BIT(SK_FIRE);
+        }
     }
     localInput.q16avel = tempInput.q16avel;
     localInput.q16horz = tempInput.q16horz;

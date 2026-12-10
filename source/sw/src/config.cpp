@@ -563,6 +563,19 @@ void CONFIG_ReadKeys(int32_t scripthandle)
     }
 #endif
 
+    // The alternate weapon mode has a key since NNBuild 1.0.35, X (the web
+    // page's touch button Alt presses it). Saved keys get it where the mode
+    // has none and no other function has X.
+    if (numkeyentries > 0 && NNB_KeyUnbound(KeyboardKeys[gamefunc_Alt_Weapon_Mode][0]) &&
+        NNB_KeyUnbound(KeyboardKeys[gamefunc_Alt_Weapon_Mode][1]))
+    {
+        bool xTaken = false;
+        for (i = 0; i < NUMGAMEFUNCTIONS; i++)
+            xTaken |= NNB_FuncHasKey(KeyboardKeys, i, sc_X);
+        if (!xTaken)
+            KeyboardKeys[gamefunc_Alt_Weapon_Mode][0] = sc_X;
+    }
+
     for (i=0; i<NUMGAMEFUNCTIONS; i++)
     {
         if (i == gamefunc_Show_Console)

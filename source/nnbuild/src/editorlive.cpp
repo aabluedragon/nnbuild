@@ -17,7 +17,10 @@ constexpr size_t labelLimit = 64;
 constexpr size_t packetLimit = maxBoardBytes + maxBoardBytes / 255 + 128;
 constexpr int historyLimit = 24;
 
-enum Packet : uint8_t { Hello = 1, Welcome, Player, Left, Cursor, Edit, State, Problem, HistoryRequest };
+// Chat (NNBuild 1.0.35): a participant's line to the host, the host's to everyone
+// with the writer's slot first. Older programs leave a packet they do not know.
+enum Packet : uint8_t { Hello = 1, Welcome, Player, Left, Cursor, Edit, State, Problem, HistoryRequest, Chat };
+constexpr size_t chatLimit = 100;   // lines kept
 
 void number(Bytes &out, uint32_t value)
 {
@@ -67,6 +70,18 @@ std::string cleanLabel(std::string const &label)
         if (c >= 32 && c < 127 && text.size() < labelLimit)
             text.push_back(c);
     return text.empty() ? "Edit map" : text;
+}
+
+std::string cleanChat(uint8_t const *data, size_t length)
+{
+    std::string text;
+    for (size_t i = 0; i < length && text.size() < chatLength; ++i)
+        if (data[i] >= 32 && data[i] < 127)
+            text.push_back(data[i]);
+    auto const first = text.find_first_not_of(' ');
+    if (first == std::string::npos)
+        return {};
+    return text.substr(first, text.find_last_not_of(' ') - first + 1);
 }
 
 void putLabel(Bytes &bytes, std::string const &label)
@@ -274,6 +289,8 @@ struct LiveSession::Impl
     std::deque<Past> past;
     std::deque<Restore> undo, redo;
     std::deque<ChangeRecord> changes;
+    std::deque<ChatLine> chat;
+    uint32_t chatSerial = 0;
     std::string lastLabel;
     bool lastAssisted = false;
     std::array<Collaborator, maxEditors> players;
@@ -282,6 +299,22 @@ struct LiveSession::Impl
     Bytes lastPresence;
 
     bool hosting() const { return mode == LiveMode::Hosting; }
+
+    void addChat(int from, std::string text)
+    {
+        chat.push_back({++chatSerial, from, players[from].ai, players[from].name, std::move(text)});
+        if (chat.size() > chatLimit)
+            chat.pop_front();
+    }
+
+    // The host's copy of a line, for everyone.
+    void passChat(int from, std::string const &text)
+    {
+        addChat(from, text);
+        Bytes line{Chat, uint8_t(from)};
+        line.insert(line.end(), text.begin(), text.end());
+        broadcast(line);
+    }
     ENetPeer *peer(int id) const { return &link->peers[id - 1]; }
 
     void broadcast(Bytes const &data, int except = -1, bool reliable = true)
@@ -438,6 +471,12 @@ struct LiveSession::Impl
             if (!message.finished() || replay > 1 || !restore(base, replay != 0, id))
                 send(peer(id), snapshot(true));
         }
+        else if (type == Chat && message.remaining <= chatLength * 2)
+        {
+            auto const text = cleanChat(message.data, message.remaining);
+            if (!text.empty())
+                passChat(id, text);
+        }
     }
 
     void clientPacket(Message message)
@@ -514,6 +553,14 @@ struct LiveSession::Impl
                 if (message.remaining <= 160)
                     notice.assign(reinterpret_cast<char const *>(message.data), message.remaining);
                 break;
+            case Chat:
+            {
+                int const from = message.byte();
+                auto const text = message.valid && message.remaining <= chatLength * 2 ? cleanChat(message.data, message.remaining) : std::string();
+                if (from < maxEditors && !players[from].name.empty() && !text.empty())
+                    addChat(from, text);
+                break;
+            }
         }
     }
 };
@@ -716,6 +763,23 @@ void LiveSession::updatePresence(const Presence &presence)
         send(impl->server, packet, false);
 }
 
+bool LiveSession::say(std::string const &said)
+{
+    auto const text = cleanChat(reinterpret_cast<uint8_t const *>(said.data()), said.size());
+    if (text.empty())
+        return false;
+    if (impl->hosting())
+    {
+        impl->passChat(impl->slot, text);
+        return true;
+    }
+    if (impl->mode != LiveMode::Joined)
+        return false;
+    Bytes line{Chat};
+    line.insert(line.end(), text.begin(), text.end());
+    return send(impl->server, line);
+}
+
 LiveMode LiveSession::mode() const { return impl->mode; }
 int LiveSession::localSlot() const { return impl->slot; }
 int LiveSession::artLimit() const { return impl->limit; }
@@ -736,6 +800,7 @@ const Board *LiveSession::boardAtRevision(uint32_t revision) const
 }
 const std::array<Collaborator, maxEditors> &LiveSession::players() const { return impl->players; }
 const std::deque<ChangeRecord> &LiveSession::changes() const { return impl->changes; }
+const std::deque<ChatLine> &LiveSession::chat() const { return impl->chat; }
 std::string LiveSession::takeNotice() { auto notice = std::move(impl->notice); impl->notice.clear(); return notice; }
 
 } // namespace DukeEditor

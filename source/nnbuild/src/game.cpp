@@ -9549,6 +9549,8 @@ void G_StateLeakCheck(bool const after, int const kind, char const *const tag)
     static intptr_t sGlobal[MAXGAMEVARS];
     static uint32_t sArrHash[MAXGAMEARRAYS];
     static DukePlayer_t sPlayer[MAXPLAYERS];
+    static ProjectileSettings sProjectiles;
+    static intptr_t sPerPlayer[MAXGAMEVARS][MAXPLAYERS];
     static int reported;
     if (!sActor)
     {
@@ -9581,12 +9583,17 @@ void G_StateLeakCheck(bool const after, int const kind, char const *const tag)
         Bmemcpy(sQueue, SpriteDeletionQueue, sizeof(int16_t) * min<int>(1024, g_spriteDeleteQueueSize));
         sQueuePos = g_spriteDeleteQueuePos;
         for (int i = 0; i < g_gameVarCount; i++)
+        {
             sGlobal[i] = aGameVars[i].lValue;
+            if ((aGameVars[i].flags & GAMEVAR_PERPLAYER) && aGameVars[i].pValues)
+                Bmemcpy(sPerPlayer[i], aGameVars[i].pValues, sizeof(intptr_t) * MAXPLAYERS);
+        }
         for (int i = 0; i < g_gameArrayCount; i++)
             sArrHash[i] = arrHash(i);
         for (int p = 0; p < MAXPLAYERS; p++)
             if (g_player[p].ps)
                 sPlayer[p] = *g_player[p].ps;
+        Proj_SaveSettings(sProjectiles);
         return;
     }
     if (reported > 400)
@@ -9650,6 +9657,14 @@ void G_StateLeakCheck(bool const after, int const kind, char const *const tag)
             reported++;
             LOG_F(WARNING, "STATELEAK %s tick %d: global %s: %d -> %d", tag, movefifoplc, aGameVars[i].szLabel, (int)sGlobal[i], (int)aGameVars[i].lValue);
         }
+    for (int i = 0; i < g_gameVarCount && reported <= 400; i++)
+        if ((aGameVars[i].flags & GAMEVAR_PERPLAYER) && !(aGameVars[i].flags & (GAMEVAR_PTR_MASK | GAMEVAR_SPECIAL | GAMEVAR_NOMULTI)) && aGameVars[i].pValues)
+            for (int p = 0; p < MAXPLAYERS; p++)
+                if (sPerPlayer[i][p] != aGameVars[i].pValues[p])
+                {
+                    reported++;
+                    LOG_F(WARNING, "STATELEAK %s tick %d: player %d's %s: %d -> %d", tag, movefifoplc, p, aGameVars[i].szLabel, (int)sPerPlayer[i][p], (int)aGameVars[i].pValues[p]);
+                }
     for (int i = 0; i < g_gameArrayCount; i++)
         if (sArrHash[i] != arrHash(i))
         {
@@ -9663,6 +9678,19 @@ void G_StateLeakCheck(bool const after, int const kind, char const *const tag)
             for (int o = 0; o < (int)sizeof(DukePlayer_t); o++)
                 if (a[o] != b[o]) { report("player", p, o, a[o], b[o], -1); break; }
         }
+    for (size_t k = 0; k < sProjectiles.tiles.size() && reported <= 400; k++)
+    {
+        int const tile = sProjectiles.tiles[k];
+        if (!g_tile[tile].proj || !Bmemcmp(&sProjectiles.values[k], g_tile[tile].proj, sizeof(projectile_t)))
+            continue;
+        uint8_t const *a = (uint8_t const *)&sProjectiles.values[k], *b = (uint8_t const *)g_tile[tile].proj;
+        for (int o = 0; o < (int)sizeof(projectile_t); o += 2)
+            if (Bmemcmp(a + o, b + o, 2))
+            {
+                report("projectile", tile, o, *(int16_t const *)(a + o), *(int16_t const *)(b + o), tile);
+                break;
+            }
+    }
 }
 
 static void G_DrawFrame()

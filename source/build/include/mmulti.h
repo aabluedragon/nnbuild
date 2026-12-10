@@ -87,7 +87,10 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // hears, a sound restarted by the sound card, ambient sounds left out), and
 // their scripts read rendmode and htdispicnum alike everywhere: the world goes
 // on differently from 11's.
-#define MMULTI_PROTOCOL 12
+// 13: Ion Fury: Aftershock's scripts replace the game's own states for every
+// call to them (prependstate; weapon key 0 chooses the Home Wrecker): the
+// world goes on differently from 12's.
+#define MMULTI_PROTOCOL 13
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in
