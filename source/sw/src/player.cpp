@@ -8059,9 +8059,28 @@ void MultiPlayLimits(void)
     }
 }
 
+// What a pause of the match does on this computer apart from the match
+// itself: no prediction and no music while it lasts. Also called when the
+// host's state taken in place (state sync, latejoin.cpp) is of a paused match
+// and this computer's was not, or the other way round.
+static SWBOOL PauseSavePrediction;
+void PauseMultiPlayHere(SWBOOL paused)
+{
+    if (paused)
+    {
+        PauseSavePrediction = PredictionOn;
+        PredictionOn = FALSE;
+        MUSIC_Pause();
+    }
+    else
+    {
+        PredictionOn = PauseSavePrediction;
+        MUSIC_Continue();
+    }
+}
+
 void PauseMultiPlay(void)
 {
-    static SWBOOL SavePrediction;
     PLAYERp pp;
     short pnum,p;
 
@@ -8087,14 +8106,11 @@ void PauseMultiPlay(void)
                     TRAVERSE_CONNECT(p)
                     PutStringTimer(Player + p, TEXT_TEST_COL(w), 100, MSG_GAME_PAUSED, 999);
 
-                    SavePrediction = PredictionOn;
-                    PredictionOn = FALSE;
-                    MUSIC_Pause();
+                    PauseMultiPlayHere(TRUE);
                 }
                 else
                 {
-                    PredictionOn = SavePrediction;
-                    MUSIC_Continue();
+                    PauseMultiPlayHere(FALSE);
                     TRAVERSE_CONNECT(p)
                     pClearTextLine(Player + p, 100);
                 }
@@ -8333,7 +8349,10 @@ domovethings(void)
 
     MultiPlayLimits();
 
-    if (MoveSkip8 == 0)     // 8=5x 4=10x, 2=20x, 0=40x per second
+    // (Not in a tick that is run again from the host's state, state sync: it
+    // plays no sound, and the list of sounds is the one of the tick the game
+    // had reached.)
+    if (MoveSkip8 == 0 && !SW_NetResyncRerun())     // 8=5x 4=10x, 2=20x, 0=40x per second
         DoUpdateSounds3D();
 
     CorrectPrediction(movefifoplc - 1);

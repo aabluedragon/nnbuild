@@ -22211,6 +22211,11 @@ void MoveLoop(void)
 
     getpackets();
 
+    // State sync (latejoin.cpp), between two ticks: the host writes its state
+    // down for a player whose state is not the host's any more; that player
+    // takes it here, and the loop below runs the ticks since again.
+    SW_NetResyncService();
+
     PredictAdvance();
 
     //While you have new input packets to process...
@@ -22218,6 +22223,7 @@ void MoveLoop(void)
         g_lag.jitter = 0;
 
     // The lockstep loop every game shares (glue/nnblockstep.h).
+    uint32_t const loopBegan = timerGetTicks();
     while (NNB_LockstepDue(&g_lag, (int32_t)Player[myconnectindex].movefifoend, (int32_t)movefifoplc))
     {
         // A tick runs once every player's input for it is here. Async player:
@@ -22251,15 +22257,34 @@ void MoveLoop(void)
             break;
         }
 
+        // A tick that was run before and is run again from the host's state
+        // (state sync) is silent, leaves this player's view alone, and is not
+        // a tick on the clock things are drawn by.
+        int const rerun = SW_NetResyncTickBegin((int32_t)movefifoplc);
         domovethings();
-        if (CommEnabled)
+        if (rerun)
+            SW_NetResyncTickEnd();
+        else if (CommEnabled)
             SimTickRan();
+        SW_NetResyncTestSlowTick();     // a test's slow computer (NNB_SLOW_TICK)
 
         // The level (or the game) ended in this tick.  Run no tick after it:
         // how many more were ready differs from one computer to the next, and
         // what a player carries into the next level (health, ammunition,
         // flags) would then differ too.
         if (CommEnabled && (ExitLevel || QuitFlag))
+            break;
+
+        // A computer too slow for the match never gets to the end of the
+        // ticks that are due: while it runs them, more come. It used to stay
+        // in this loop then, sent nothing and read nothing, and the host took
+        // it out of the match after five seconds of that. Now the loop is
+        // left after a tenth of a second (a hundred ticks and more on a
+        // computer that keeps up): its input goes out, the screen is drawn,
+        // and state sync, which looks between two ticks (SW_NetResyncService
+        // above), sees how far behind it is and has it jump to the host's
+        // state.
+        if (CommEnabled && timerGetTicks() - loopBegan >= 100)
             break;
 
 #if DEBUG

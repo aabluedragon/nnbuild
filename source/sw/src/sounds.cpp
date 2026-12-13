@@ -617,9 +617,13 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
     return FALSE;
 }
 
+static SWBOOL s_soundsKept;      // state sync: see Sounds3DKeepBegin
+
 void
 StopFX(void)
 {
+    if (s_soundsKept)
+        return;
     FX_StopAllSounds();
 }
 
@@ -953,6 +957,11 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
     }
 
     if (Prediction)
+        return -1;
+
+    // A tick run again from the host's state (state sync, latejoin.cpp): its
+    // sounds were heard the first time.
+    if (SW_NetResyncRerun())
         return -1;
 
     if (!gs.FxOn)
@@ -1513,6 +1522,9 @@ DeleteNoSoundOwner(short spritenum)
 {
     VOC3D_INFOp vp, dp;
 
+    if (s_soundsKept)
+        return;
+
     vp = voc3dstart;
 
     while (vp)
@@ -1576,6 +1588,9 @@ void DeleteNoFollowSoundOwner(short spritenum)
 {
     VOC3D_INFOp vp, dp;
     SPRITEp sp = &sprite[spritenum];
+
+    if (s_soundsKept)
+        return;
 
     vp = voc3dstart;
 
@@ -2102,12 +2117,148 @@ DoUpdateSounds3D(void)
 }
 
 //////////////////////////////////////////////////
+// State sync (latejoin.cpp): a player takes the host's state of the match in
+// place of its own, and what it hears goes on. A level that ends, or a saved
+// game that is loaded, stops every sound; this load is between two ticks of a
+// match that runs on, and a second of silence in the middle of it would tell
+// the player what nobody is to notice.
+//
+// Between Sounds3DKeepBegin and Sounds3DKeepEnd the list of sounds stays as
+// it is while the sprites are taken away and put back (Terminate3DSounds,
+// StopFX and the two DeleteNo...Owner functions do nothing). Afterwards a
+// sound whose sprite is not there any more, or is another thing now (the
+// player's game had gone its own way), is ended if it loops and stays where
+// it was heard last if it does not: it would follow that other sprite about,
+// and a looping one would never end.
+//////////////////////////////////////////////////
+struct KeptSound
+{
+    VOC3D_INFOp p;
+    short spritenum;    // the sprite it belongs to, or -1
+    int what;           // what that sprite was (SoundSpriteIs)
+};
+static KeptSound *s_keptSounds;
+static int s_keptSoundCount;
+
+// What a sprite is, as far as a sound of it is concerned. (Not its picture:
+// that changes with every frame of its animation.)
+static int SoundSpriteIs(short spritenum)
+{
+    if (sprite[spritenum].statnum >= MAXSTATUS)
+        return -1;
+    USERp const u = User[spritenum];
+    return u ? 0x10000 + u->ID : (int)sprite[spritenum].picnum;
+}
+
+// <x> points into the <count> things from <first> on.
+template <typename T> static SWBOOL SoundPointsInto(const int *x, const T *first, size_t count)
+{
+    return (uintptr_t)x >= (uintptr_t)first && (uintptr_t)x < (uintptr_t)(first + count);
+}
+
+void
+Sounds3DKeepBegin(void)
+{
+    VOC3D_INFOp p;
+    int count = 0;
+
+    for (p = voc3dstart; p; p = p->next)
+        count++;
+    s_keptSounds = (KeptSound *)Xrealloc(s_keptSounds, sizeof(KeptSound) * (count + 1));
+    s_keptSoundCount = 0;
+
+    for (p = voc3dstart; p; p = p->next)
+    {
+        if (p->deleted)
+            continue;
+
+        short spritenum = -1;
+        if (p->owner >= 0 && p->owner < MAXSPRITES)
+            spritenum = p->owner;
+
+        if (TEST(p->flags, v3df_follow))
+        {
+            // Where it is now, should it have to stay there.
+            p->fx = *p->x;
+            p->fy = *p->y;
+            p->fz = *p->z;
+
+            if (SoundPointsInto(p->x, &sprite[0], MAXSPRITES))
+            {
+                if (spritenum < 0)
+                    spritenum = (short)(((uintptr_t)p->x - (uintptr_t)&sprite[0]) / sizeof(sprite[0]));
+            }
+            else if (!SoundPointsInto(p->x, &Player[0], ARRAY_SIZE(Player))
+                     && !SoundPointsInto(p->x, &SectorObject[0], ARRAY_SIZE(SectorObject)))
+            {
+                // It follows something that may be in memory the load gives
+                // back: it stays here.
+                RESET(p->flags, v3df_follow);
+            }
+        }
+
+        KeptSound &k = s_keptSounds[s_keptSoundCount++];
+        k.p = p;
+        k.spritenum = spritenum;
+        k.what = spritenum >= 0 ? SoundSpriteIs(spritenum) : -1;
+    }
+
+    s_soundsKept = TRUE;
+}
+
+// <levelThere>: the state was taken (or nothing was changed). If not, the
+// level is gone, and the caller ends every sound.
+// Returns how many sounds went on; <ended>: how many did not go on as they
+// were.
+int
+Sounds3DKeepEnd(SWBOOL levelThere, int *ended)
+{
+    *ended = 0;
+    if (!s_soundsKept)
+        return 0;
+    s_soundsKept = FALSE;
+
+    int const count = s_keptSoundCount;
+    for (int i = 0; i < count && levelThere; i++)
+    {
+        KeptSound const &k = s_keptSounds[i];
+        if (k.spritenum < 0)
+            continue;
+        int const now = SoundSpriteIs(k.spritenum);
+        if (now >= 0 && now == k.what)
+            continue;
+        ++*ended;
+
+        VOC3D_INFOp const p = k.p;
+        if ((p->vp && (p->vp->voc_flags & vf_loop)) || TEST(p->flags, v3df_ambient))
+        {
+            if (FX_SoundValidAndActive(p->handle))
+                FX_StopSound(p->handle);
+            p->handle = 0;
+            p->deleted = TRUE;
+        }
+        else
+        {
+            RESET(p->flags, v3df_follow);
+            p->owner = -1;
+        }
+    }
+    s_keptSoundCount = 0;
+
+    Delete3DSounds();
+    return count - *ended;
+}
+
+//////////////////////////////////////////////////
 // Terminate the sounds list
 //////////////////////////////////////////////////
 void
 Terminate3DSounds(void)
 {
     VOC3D_INFOp vp;
+
+    if (s_soundsKept)
+        return;
 
     vp = voc3dstart;
 
@@ -2164,6 +2315,11 @@ Set3DSoundOwner(short spritenum)
 
     p = voc3dend;
     if (!p) return;
+
+    // (No sound was put on the list by a tick that is run again, state sync:
+    // the last one on it is some other sound.)
+    if (SW_NetResyncRerun())
+        return;
 
     // Queue up sounds with ambient flag even if they didn't play right away!
     if (p->handle != -1 || TEST(p->flags,v3df_ambient))

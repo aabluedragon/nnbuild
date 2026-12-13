@@ -1003,6 +1003,7 @@ InitNetVars(void)
     memset(&AveragePacket, 0, sizeof(AveragePacket));
     Net_StreamReset();
     SW_NetInputEpochStarted();
+    SW_NetResyncNewCount();     // a state on its way to a player is of the old count (state sync)
 }
 
 // ---------------------------------------------------------------------------
@@ -1219,7 +1220,10 @@ UpdateInputs(void)
 // TENSW: this way we are guaranteed that the most advanced player is no more
 // than 200 frames ahead of the most laggy. We're more healthy if the queue
 // doesn't overflow, that's for sure.
-    if (Player[myconnectindex].movefifoend - movefifoplc >= 100)
+// (Counted with a sign: after a state taken in place that is ahead of this
+// player's own input (state sync), the game is ahead of the input for a
+// moment, and the unsigned difference then stopped all input for good.)
+    if ((int)(Player[myconnectindex].movefifoend - movefifoplc) >= 100)
         return;
 
     getinput(&loc, FALSE);
@@ -2340,6 +2344,15 @@ getpackets(void)
             PlayerQuitMenuLevel = otherconnectindex;
             break;
         }
+
+        // State sync (latejoin.cpp): a player asks for the host's state of the
+        // match, a piece of it comes, or a player says it took it. The pieces
+        // are only kept here; the state is taken between two ticks (MoveLoop).
+        case PACKET_TYPE_RESYNC_ASK:
+        case PACKET_TYPE_RESYNC_PIECE:
+        case PACKET_TYPE_RESYNC_DONE:
+            SW_NetResyncPacket(otherconnectindex, packbuf, packbufleng);
+            break;
 
         case PACKET_TYPE_PLAYER_READY:
             Player[otherconnectindex].playerreadyflag++;

@@ -229,6 +229,22 @@ PredictReset(void)
     NNB_PredictReset(&SwPredict, 0);
 }
 
+// The game's state was replaced by the host's of tick <tick> (state sync,
+// latejoin.cpp): the copy starts again from the game's player as it is now,
+// and predicts from that tick. The view leaves the course it was on gently,
+// as after a wrong prediction.
+void
+PredictRestart(int tick)
+{
+    if (PredictionOn && CommEnabled && !PredictCorrected)
+    {
+        PredictGetCourse(ppp, &PredictOldCourse);
+        PredictCorrected = TRUE;
+    }
+    NNB_PredictReset(&SwPredict, tick);
+    InitPrediction(&Player[myconnectindex]);
+}
+
 unsigned int
 PredictCursor(void)
 {

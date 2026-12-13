@@ -63,6 +63,10 @@ See the GNU General Public License for more details.
 //
 // What is not in the saved game and has to travel with it is listed in
 // save.cpp (NetExtras).
+//
+// STATE SYNC.  A player whose state of the match is not the host's any more,
+// or who has fallen far behind, is sent the host's state and takes it in
+// place while the match runs on: see the end of this file.
 
 #include "build.h"
 #include "baselayer.h"
@@ -77,6 +81,8 @@ See the GNU General Public License for more details.
 #include "network.h"
 #include "nnblatejoin.h"   // taking players into a running match (every game)
 #include "nnbstate.h"      // the state a joiner receives, one container for every game
+#include "nnbresync.h"     // state sync: the host's state repairs a player's, in place (every game)
+#include "nnbsynccheck.h"  // the check of every tick, which finds a player whose state differs
 #include "nnbpacket.h"     // the bytes of a message, one writer and reader for every game
 #include "netshared.h"
 #include "pal.h"
@@ -1443,5 +1449,532 @@ int SW_NetLateJoinClient(void)
         int const r = NNB_JoiningService(&coming, game, 0, LJ_JOINER_TIMEOUT, timerGetTicks());
         if (r <= 0)
             return r == 0;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// State sync (glue/nnbresync.h): the host's state of the match is the truth.
+//
+// A player whose state is not the host's any more (the check of every tick
+// finds it, on the host and on the player), or who has fallen far behind the
+// match, gets the host's state of one tick and takes it in place: it reads it
+// between two ticks, makes the state's tick the next one to run, and the tick
+// loop (MoveLoop) runs the ticks played since again from the input it already
+// holds, silently. The match does not stop and nobody else notices. Up to
+// 1.0.38 such a player read "GAME OUT OF SYNC! Restart the game." for the
+// rest of the match. A peer-to-peer match (/n1) has no host whose state could
+// be sent, and still shows that.
+//
+// The state is the one a newcomer reads (HostSendMatch): a saved game in
+// memory, which holds nothing packed, here in a container that is not packed
+// either, so that the second state a player needs goes as its difference from
+// the first. For that difference to be small the saved game is spread out:
+// every sprite's record gets a place of its own, where in the saved game
+// itself each shot fired moves all that follows it (SW_SaveNetState in
+// save.cpp; a few KB then instead of a hundred). A newcomer's is written with
+// the match stopped at a tick every player has reached. This one the host
+// writes between two of its own ticks while the match runs on, and the player
+// gets to that tick by itself.
+//
+// A saved game holds, inside the players' structures, things that are this
+// computer's own; they are kept over the load (ResyncLoad): the input queues
+// and their counts, how many barriers each player has been to, this player's
+// view, the fade of the screen, the voices a player's words are heard on.
+//
+// What the player hears goes on over the load, music and sounds: a loaded
+// game stops them all, this does not (Sounds3DKeepBegin in sounds.cpp). Only
+// the sound of a sprite that is not there any more, or is another thing now,
+// is ended. The ticks that are run again make no sound: theirs were heard.
+//
+// Nothing in Shadow Warrior is tied to a tick without coming through the
+// input queues. A player who leaves, or whom the host gives up on, leaves by
+// a "quit" in its input, and a pause is a key in the input too: a tick that
+// is run again does them again. A newcomer taken in and a new level start the
+// count of ticks again; a state of the old count is dropped on both ends then
+// (SW_NetResyncNewCount), and the player asks again if it still has to.
+//
+//   NNB_RESYNC_TEST=<n>   (player) ask for the state every n ticks although
+//                         nothing is wrong: every load must leave it in sync
+//   NNB_RESYNC_EVERY=<ms> (host) least time between two states for a player
+//   NNB_DESYNC_AT / NNB_DESYNC_EVERY  (player) spoil the game on purpose (sync.cpp)
+// ---------------------------------------------------------------------------
+extern nnb_synccheck_t g_swSync;            // sync.cpp
+void SyncMessageForget(void);               // sync.cpp
+void PauseMultiPlayHere(SWBOOL paused);     // player.cpp
+
+static nnb_resynchost_t   s_resyncHost[MAX_SW_PLAYERS_REG];
+static nnb_resyncplayer_t s_resyncPlayer;
+static int s_resyncRerun;       // the tick being run was run before (a player, after it took a state)
+static int s_resyncGaveUp;      // a player: the host's state could not be used, three times over
+
+// This player's view, which only its own computer moves: where it looks (the
+// mouse turns it every frame; the game sets it now and then, at a teleporter
+// or on a ladder) and the flags of looking up and down. The others take where
+// it looks from its input. (In the pedantic mode the game moves all of it.)
+struct ResyncView
+{
+    fix16_t camq16ang, camq16horiz, q16horizbase, q16horizoff, oq16ang, oq16horiz;
+    int flags;
+};
+#define RESYNC_VIEW_FLAGS (PF_MOUSE_AIMING_ON | PF_LOOKING | PF_LOCK_HORIZ)
+static ResyncView s_resyncView;
+
+static void ResyncKeepView(ResyncView *v)
+{
+    PLAYERp const pp = Player + myconnectindex;
+    v->camq16ang = pp->camq16ang;
+    v->camq16horiz = pp->camq16horiz;
+    v->q16horizbase = pp->q16horizbase;
+    v->q16horizoff = pp->q16horizoff;
+    v->oq16ang = pp->oq16ang;
+    v->oq16horiz = pp->oq16horiz;
+    v->flags = pp->Flags & RESYNC_VIEW_FLAGS;
+}
+
+static void ResyncPutView(const ResyncView *v)
+{
+    if (PedanticMode)
+        return;
+    PLAYERp const pp = Player + myconnectindex;
+    pp->camq16ang = v->camq16ang;
+    pp->camq16horiz = v->camq16horiz;
+    pp->q16horizbase = v->q16horizbase;
+    pp->q16horizoff = v->q16horizoff;
+    pp->oq16ang = v->oq16ang;
+    pp->oq16horiz = v->oq16horiz;
+    pp->Flags = (pp->Flags & ~RESYNC_VIEW_FLAGS) | v->flags;
+}
+
+// The match has a host whose state repairs a player's.
+int SW_NetResyncRepairs(void)
+{
+    return CommEnabled && !NetBroadcastMode;
+}
+
+// ... and it can be written down or taken now: a level is running and the
+// match is not stopped for a newcomer.
+static int ResyncApplies(void)
+{
+    return SW_NetResyncRepairs() && numplayers > 1 && ready2send && !ExitLevel && !QuitFlag
+           && !s_joiner && !s_frozen && !s_goPending;
+}
+
+// A test: this computer, a player of the match, is too slow for it for a
+// while (NNB_SLOW_TICK), falls behind and is given the state to jump to.
+// After each tick it runs.
+void SW_NetResyncTestSlowTick(void)
+{
+    if (SW_NetResyncRepairs() && numplayers > 1 && myconnectindex != connecthead)
+        NNB_ResyncTestSlowTick((int32_t)movefifoplc);
+}
+
+int SW_NetResyncRerun(void) { return s_resyncRerun; }
+int SW_NetResyncQuiet(void) { return s_resyncRerun || NNB_ResyncPlayerQuiet(&s_resyncPlayer); }
+int SW_NetResyncGaveUp(void) { return s_resyncGaveUp; }
+
+// The game loop is about to run tick <tick>. Nonzero when this computer ran
+// it before and runs it again from the host's state: it makes no sound and
+// says nothing twice (SW_NetResyncRerun), and leaves this player's view as it
+// is, which had what that tick did to it the first time
+// (SW_NetResyncTickEnd, after the tick).
+int SW_NetResyncTickBegin(int32_t tick)
+{
+    s_resyncRerun = NNB_ResyncPlayerQuiet(&s_resyncPlayer) && tick < s_resyncPlayer.catchUpTo;
+    if (s_resyncRerun)
+        ResyncKeepView(&s_resyncView);
+    return s_resyncRerun;
+}
+
+void SW_NetResyncTickEnd(void)
+{
+    if (!s_resyncRerun)
+        return;
+    s_resyncRerun = 0;
+    // (Not when the tick ended the level or the game: the players' sprites
+    // are gone then.)
+    if (!ExitLevel && !QuitFlag)
+        ResyncPutView(&s_resyncView);
+}
+
+// The count of ticks starts again (a level, a newcomer taken in): a state on
+// its way is of the old count. What a player holds stays the base of its next
+// one; if the two ends do not agree on it any more, the player says so and
+// gets a whole one.
+void SW_NetResyncNewCount(void)
+{
+    NNB_ResyncHostNewCount(s_resyncHost, MAX_SW_PLAYERS_REG);
+    NNB_ResyncPlayerNewCount(&s_resyncPlayer);
+    s_resyncRerun = 0;
+    s_resyncGaveUp = 0;
+}
+
+// The part of a state sync state that holds the match: a snapshot, spread
+// out so that two of them differ only where the match does (save.cpp).
+#define RESYNC_SECTION "SPRD"
+
+// Player: reads the host's state (an unpacked container) in place of this
+// computer's and makes its tick the next one to run. Returns NULL, or why it
+// could not.
+static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick)
+{
+    double const t0 = timerGetFractionalTicks();
+    nnb_state_t state;
+    // (It is not packed and is read where it lies.)
+    if (!NNB_StateOpenEx(&state, container, size, NNB_GAME_SW, SW_NetSnapshotFormat(), true))
+        return state.error;
+    int32_t saveSize = 0;
+    const uint8_t *const save = NNB_StateFind(&state, RESYNC_SECTION, &saveSize);
+    if (!save || saveSize <= 0)
+    {
+        NNB_StateFree(&state);
+        return "it is missing a part";
+    }
+    int32_t const tick = (int32_t)state.tick;
+
+    // The match's input from that tick on has to be here still: the ticks
+    // since are run again from it (or, when the state is ahead of this
+    // computer, the match goes on from it).
+    int i;
+    int32_t newest = 0;
+    for (i = 0; i < MAX_SW_PLAYERS_REG; i++)
+        if (InPlayerList(i) || Net_InStream(i))
+            newest = max(newest, (int32_t)Player[i].movefifoend);
+    if (tick > (int32_t)Player[connecthead].movefifoend || newest - tick > (int32_t)MOVEFIFOSIZ - 4)
+    {
+        NNB_StateFree(&state);
+        return "the match's input since its tick is not here any more";
+    }
+
+    // What is this computer's own and is inside the structures a saved game
+    // holds: every player's input and how much of it is here, and how many
+    // barriers each has been to (what has come over the network, which the
+    // host's copy of is the host's); this player's view; the fade of the
+    // screen, which each computer works out for the player it shows.
+    struct KeptInput
+    {
+        SW_PACKET fifo[MOVEFIFOSIZ];
+        unsigned int end;
+        int ready;
+        // The voices of this computer's sound that a player's words and the
+        // nuke's countdown are heard on.
+        SWBOOL talking;
+        int talkNum, talkHandle, nukeHandle;
+    };
+    static KeptInput kept[MAX_SW_PLAYERS_REG];
+    for (i = 0; i < MAX_SW_PLAYERS_REG; i++)
+    {
+        memcpy(kept[i].fifo, Player[i].inputfifo, sizeof(kept[i].fifo));
+        kept[i].end = Player[i].movefifoend;
+        kept[i].ready = Player[i].playerreadyflag;
+        kept[i].talking = Player[i].PlayerTalking;
+        kept[i].talkNum = Player[i].TalkVocnum;
+        kept[i].talkHandle = Player[i].TalkVocHandle;
+        kept[i].nukeHandle = Player[i].nukevochandle;
+    }
+    ResyncView view;
+    ResyncKeepView(&view);
+    PLAYERp const shown = Player + screenpeek;
+    short const fadeAmt = shown->FadeAmt, fadeTics = shown->FadeTics;
+    unsigned char const startColor = shown->StartColor;
+    SWBOOL const nightVision = shown->NightVision;
+    static unsigned char tempPal[sizeof(shown->temp_pal)];
+    memcpy(tempPal, shown->temp_pal, sizeof(tempPal));
+    SWBOOL const wasPaused = GamePaused;
+    // The music of a boss is this computer's own as well: it begins when this
+    // player first sees the boss, as the screen is drawn (BossHealthMeter),
+    // and a saved game holds that it did.
+    extern SWBOOL serpwasseen, sumowasseen, zillawasseen;
+    extern short BossSpriteNum[3];
+    extern uint8_t RedBookSong[40];
+    SWBOOL const bossSeen[3] = { serpwasseen, sumowasseen, zillawasseen };
+    short bossWas[3];
+    memcpy(bossWas, BossSpriteNum, sizeof(bossWas));
+
+    // What this computer hears goes on: its sounds are not stopped as a
+    // loaded game's are (sounds.cpp).
+    Sounds3DKeepBegin();
+    int const failed = SW_LoadNetStateInPlace(save, (size_t)saveSize);
+    NNB_StateFree(&state);
+    int soundsEnded = 0;
+    if (failed > 0)
+    {
+        Sounds3DKeepEnd(TRUE, &soundsEnded);
+        return "it does not fit this version of the game";
+    }
+
+    for (i = 0; i < MAX_SW_PLAYERS_REG; i++)
+    {
+        memcpy(Player[i].inputfifo, kept[i].fifo, sizeof(kept[i].fifo));
+        Player[i].movefifoend = kept[i].end;
+        Player[i].playerreadyflag = kept[i].ready;
+        Player[i].PlayerTalking = kept[i].talking;
+        Player[i].TalkVocnum = kept[i].talkNum;
+        Player[i].TalkVocHandle = kept[i].talkHandle;
+        Player[i].nukevochandle = kept[i].nukeHandle;
+    }
+    // A state ahead of this computer's own input (async: it had fallen far
+    // behind the match and made no input meanwhile, UpdateInputs()): the
+    // game runs no tick until its own input is ahead of the game again. Its
+    // clock is put forward by what is missing, up to the host's newest tick
+    // here, so the inputs it did not make are made now, at once. They go to
+    // the host like any others, which keeps the host's count of this
+    // player's inputs and its own the same (the host numbers them as they
+    // come); they come late there, as after any stall, and the host's next
+    // report of that moves the clock the rest of the way.
+    if (gNet.Async && myconnectindex != connecthead && (int32_t)Player[myconnectindex].movefifoend < tick)
+        totalclock += synctics * ((int32_t)Player[connecthead].movefifoend - (int32_t)Player[myconnectindex].movefifoend);
+    // ... but for the sounds of sprites that are not there any more.
+    int const soundsOn = Sounds3DKeepEnd(!failed, &soundsEnded);
+    // (A boss that was dead in this computer's game and lives in the host's
+    // has not been seen yet: its music begins again when it is.)
+    serpwasseen = bossSeen[0] && !(bossWas[0] == -2 && BossSpriteNum[0] != -2);
+    sumowasseen = bossSeen[1] && !(bossWas[1] == -2 && BossSpriteNum[1] != -2);
+    zillawasseen = bossSeen[2] && !(bossWas[2] == -2 && BossSpriteNum[2] != -2);
+    // The level's music comes back when a boss dies, in the tick it dies in
+    // (DoDeathSpecial and the like). One that died in ticks this computer
+    // does not play, the state being ahead of it, has it come back here.
+    // (In a tick that is run again the call is made again and does nothing:
+    // that music is playing.)
+    for (i = 0; i < 3 && !failed; i++)
+        if (BossSpriteNum[i] == -2 && bossWas[i] != -2)
+        {
+            if (!SW_SHAREWARE && gs.MusicOn)
+                PlaySong(0, RedBookSong[Level], TRUE, FALSE);
+            break;
+        }
+    CommPlayers = 0;
+    TRAVERSE_CONNECT(i)
+        CommPlayers++;
+
+    if (failed || !InPlayerList(myconnectindex))
+    {
+        // The level this computer had is gone and the host's is not here
+        // whole (a state that passed the container's checks and still cannot
+        // be read: it should not happen), or this player is not in the host's
+        // match any more. There is nothing to play on with.
+        LOG_F(ERROR, "State sync: %s; leaving the match",
+              failed ? "the host's state could not be read to its end" : "this player is not in the host's state of the match");
+        if (failed)
+        {
+            StopFX();
+            Terminate3DSounds();
+        }
+        QuitFlag = TRUE;
+        ready2send = 0;
+        return failed ? "it could not be read to its end" : "this player is not in it";
+    }
+
+    if (!InPlayerList(screenpeek))
+        screenpeek = myconnectindex;
+    ResyncPutView(&view);
+    {
+        // The screen is faded as it was; the two fades that stay for as long
+        // as their cause does (under water, night vision) are looked at again.
+        PLAYERp const pp = Player + screenpeek;
+        pp->FadeAmt = fadeAmt;
+        pp->FadeTics = fadeTics;
+        pp->StartColor = startColor;
+        pp->NightVision = nightVision;
+        memcpy(pp->temp_pal, tempPal, sizeof(tempPal));
+        DoPlayerDivePalette(pp);
+        DoPlayerNightVisionPalette(pp);
+    }
+    // The numbers on the status bar are drawn once and stay until they
+    // change; they are this computer's own (the host draws none for this
+    // player) and went with the state it had. They are drawn again.
+    SetRedrawScreen(Player + myconnectindex);
+    if (GamePaused != wasPaused)
+        PauseMultiPlayHere(GamePaused);
+
+    // Play on from the state's tick: the tick loop runs the ticks since again
+    // from the input in the queues. The check values of a tick are worked out
+    // before it runs and carry the number of the next one (getsyncstat): this
+    // computer's from tick + 1 on are of the state it had, and are worked out
+    // again as those ticks run.
+    movefifoplc = (unsigned int)tick;
+    PredictRestart(tick);
+    // (Whether this computer's own check had found its game differing: it
+    // has said so then.)
+    bool const foundHere = NNB_SyncPlayerDiffers(&g_swSync, connecthead);
+    NNB_SyncRewind(&g_swSync, tick + 1);
+    SyncMessageForget();
+    s_resyncGaveUp = 0;
+
+    // A state this player did not ask for: the host's check found this
+    // player's game differing before this computer's own did (the host's
+    // values for those ticks were still on their way here, and the check,
+    // which begins again at the state's tick, will not see them). This
+    // computer's log gets its line as well, as when it finds the difference
+    // itself (SyncReport).
+    if (!foundHere && !NNB_ResyncInWaiting(&s_resyncPlayer.in))
+        LOG_F(ERROR, "Game out of sync with the other players (the host found it first), before move %d", tick);
+    LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms (%d sounds go on, %d do not)", tick,
+          timerGetFractionalTicks() - t0, soundsOn, soundsEnded);
+    *outTick = tick;
+    return nullptr;
+}
+
+static void ResyncSay(int level, const char *text)
+{
+    if (level == NNB_RESYNC_SAY_WARN)
+        LOG_F(WARNING, "%s", text);
+    else
+        LOG_F(INFO, "%s", text);
+}
+
+// What the two sequencers (glue/nnbresync.h) need of this game.
+struct SwResyncHost
+{
+    bool there(int p)
+    {
+        return p != myconnectindex && InPlayerList(p) && Net_InStream(p) && !s_dead[p] && !s_left[p] && mmulti_slotconnected(p);
+    }
+    const char *name(int p) { return Player[p].PlayerName; }
+    bool differs(int p) { return NNB_SyncPlayerDiffers(&g_swSync, p); }
+    int32_t firstTick() { return g_swSync.firstTick; }
+    bool mayWrite() { return !s_frozen; }
+    uint8_t *write(int32_t *size, int32_t *tick)
+    {
+        double const t0 = timerGetFractionalTicks();
+        // (Written behind the room the container needs in front of its
+        // one part, so that a block of this size is not copied again.)
+        size_t rawSize = 0;
+        size_t const head = NNB_STATE_HEAD + 8;
+        uint8_t *const raw = SW_SaveNetState(&rawSize, head);
+        if (!raw)
+        {
+            // (A state the save tables do not know; it may be possible in a moment.)
+            LOG_F(WARNING, "State sync: the match could not be written down at tick %u", movefifoplc);
+            return nullptr;
+        }
+        nnb_statewriter_t sw;
+        NNB_StateBeginIn(&sw, raw, (int32_t)(head + rawSize), RESYNC_SECTION, (int32_t)rawSize);
+        *tick = (int32_t)movefifoplc;
+        uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_SW, SW_NetSnapshotFormat(), movefifoplc, false, size);
+        if (state)
+            LOG_F(INFO, "State sync: the state of tick %u (%d bytes) written in %.1f ms", movefifoplc, *size,
+                  timerGetFractionalTicks() - t0);
+        return state;
+    }
+    int chunk() { return LJ_CHUNK_SIZE; }
+    bool room(int p) { return mmulti_slotwindow(p) < 192; }
+    void send(int p, int id, const uint8_t *piece, int len)
+    {
+        uint8_t pkt[2 + NNB_RESYNC_PIECE_HEAD + NNB_RESYNC_PIECE_MAX];
+        pkt[0] = PACKET_TYPE_RESYNC_PIECE;
+        pkt[1] = (uint8_t)id;
+        memcpy(pkt + 2, piece, len);
+        mmulti_sendpacket(p, pkt, 2 + len);
+    }
+    void say(int level, const char *text) { ResyncSay(level, text); }
+};
+
+struct SwResyncPlayer
+{
+    int32_t tick() { return (int32_t)movefifoplc; }
+    int32_t hostEnd() { return (int32_t)Player[connecthead].movefifoend; }
+    bool differs(int32_t *tick)
+    {
+        if (!NNB_SyncPlayerDiffers(&g_swSync, connecthead))
+            return false;
+        *tick = g_swSync.firstTick;
+        return true;
+    }
+    void ask(int why, int32_t tick, int32_t base)
+    {
+        uint8_t pkt[16];
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        NNB_Put8(&w, PACKET_TYPE_RESYNC_ASK);
+        NNB_Put8(&w, why);
+        NNB_Put32(&w, (uint32_t)tick);
+        NNB_Put32(&w, (uint32_t)base);
+        mmulti_sendpacket(connecthead, pkt, w.len);
+    }
+    void done(int32_t tick, int32_t at, bool ok)
+    {
+        // The check values that carry a tick's number are of the state before
+        // the tick before it (getsyncstat): the first ones of the state taken
+        // carry its tick + 1.
+        if (ok && at < tick + 1)
+            at = tick + 1;
+        uint8_t pkt[16];
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        NNB_Put8(&w, PACKET_TYPE_RESYNC_DONE);
+        NNB_Put32(&w, (uint32_t)tick);
+        NNB_Put32(&w, (uint32_t)at);
+        NNB_Put8(&w, ok);
+        mmulti_sendpacket(connecthead, pkt, w.len);
+    }
+    const char *load(const uint8_t *container, int32_t size, int32_t *tick) { return ResyncLoad(container, size, tick); }
+    // (Which ticks are run again, and so are silent, the game loop asks tick
+    // by tick: SW_NetResyncTickBegin.)
+    void quiet(bool) { }
+    void giveUp(const char *)
+    {
+        // Shadow Warrior had no way out of a lost sync but to say so, and it
+        // says so again now (SyncStatMessage) until a state can be used: this
+        // goes on asking for one.
+        s_resyncGaveUp = 1;
+    }
+    void say(int level, const char *text) { ResyncSay(level, text); }
+};
+
+// Once a frame, between two ticks of a running match (MoveLoop).
+void SW_NetResyncService(void)
+{
+    if (!ResyncApplies())
+        return;
+    if (IsHost())
+    {
+        SwResyncHost game;
+        NNB_ResyncHostRun(s_resyncHost, MAX_SW_PLAYERS_REG, game, timerGetTicks());
+    }
+    else
+    {
+        SwResyncPlayer game;
+        NNB_ResyncPlayerRun(&s_resyncPlayer, game, timerGetTicks());
+    }
+}
+
+// A packet of state sync (the layouts are in network.h).
+void SW_NetResyncPacket(int from, const uint8_t *pkt, int len)
+{
+    if (!SW_NetResyncRepairs() || len < 1)
+        return;
+    int const host = IsHost();
+    switch (pkt[0])
+    {
+    case PACKET_TYPE_RESYNC_ASK:
+    {
+        // A player asks for the state of the match.
+        nnb_reader_t r = NNB_ReaderAt(pkt, len, 1);
+        int const why = NNB_Get8(&r);
+        int32_t const tick = (int32_t)NNB_Get32(&r);
+        int32_t const base = (int32_t)NNB_Get32(&r);
+        if (r.ok && host && (unsigned)from < MAX_SW_PLAYERS_REG && from != myconnectindex && InPlayerList(from))
+            NNB_ResyncHostAsked(&s_resyncHost[from], why, tick, base, timerGetTicks());
+        break;
+    }
+    case PACKET_TYPE_RESYNC_PIECE:
+        // A piece of the state this player takes in place (SW_NetResyncService).
+        if (!host && from == connecthead && len > 2)
+            NNB_ResyncPlayerPiece(&s_resyncPlayer, pkt + 1, len - 1);
+        break;
+    case PACKET_TYPE_RESYNC_DONE:
+    {
+        nnb_reader_t r = NNB_ReaderAt(pkt, len, 1);
+        int32_t const tick = (int32_t)NNB_Get32(&r);
+        int32_t const at = (int32_t)NNB_Get32(&r);
+        int const ok = NNB_Get8(&r);
+        if (!r.ok || !host || (unsigned)from >= MAX_SW_PLAYERS_REG || from == myconnectindex)
+            break;
+        char text[256];
+        // Its values are compared again from the tick it plays on from.
+        if (NNB_ResyncHostAnswered(&s_resyncHost[from], Player[from].PlayerName, tick, at, ok != 0, timerGetTicks(), text, sizeof(text)))
+            NNB_SyncForgive(&g_swSync, from, at);
+        if (text[0])
+            LOG_F(INFO, "%s", text);
+        break;
+    }
     }
 }

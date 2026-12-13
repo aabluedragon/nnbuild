@@ -31,6 +31,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "names2.h"
 #include "network.h"
 #include "menus.h"
+#include "latejoin.h"
 
 SWBOOL SyncPrintMode = TRUE;
 short NumSyncBytes = 1;
@@ -335,6 +336,14 @@ unsigned int SyncChecksDone(void)
     return g_swSync.compared;
 }
 
+// What SyncStatMessage has to show is forgotten: this computer took the
+// host's state and is in sync again (state sync, latejoin.cpp).
+void SyncMessageForget(void)
+{
+    memset(sync_first, 0, sizeof(sync_first));
+    sync_found = FALSE;
+}
+
 ////////////////////////////////////////////////////////////////////////
 //
 // Sync Message print
@@ -357,6 +366,18 @@ SyncStatMessage(void)
 
     if (numplayers <= 1)
         return;
+
+    // In a match with a host, a player whose state differs is sent the host's
+    // and takes it in place (state sync, latejoin.cpp): the difference is in
+    // the log (SyncReport) and nothing is lost, so nothing is shown. Only
+    // when that player could not use the states it was sent is it told, as
+    // before, for as long as that lasts. A peer-to-peer match has no host to
+    // put it right.
+    if (SW_NetResyncRepairs() && !SW_NetResyncGaveUp())
+    {
+        SyncMessageForget();
+        return;
+    }
 
     for (i = 0; i < NumSyncBytes; i++)
     {
@@ -473,18 +494,35 @@ SyncPackMax(void)
 // For tests (NNB_SW_DESYNC_AT=<n>): after this computer's n-th move of a
 // network game its random numbers differ from everybody else's.  A test of the
 // sync check that cannot fail proves nothing; this makes it fail.
+//
+// NNB_DESYNC_EVERY=<n>: a player (not the host) does so again every n moves:
+// a game that keeps going its own way, which the host's state has to put
+// right every time (state sync, latejoin.cpp). Not in a move that is run
+// again from such a state.
 void SyncTestFault(void)
 {
-    static int at = -1;
-    static unsigned int moves;
+    static int at = -1, every;
+    static unsigned int moves, next;
     if (at < 0)
     {
         at = NNB_SyncTestFaultTick("NNB_SW_DESYNC_AT");
+        every = NNB_SyncTestFaultEvery();
+        next = every > 0 ? (unsigned int)every : 0;
     }
-    if (at <= 0 || !CommEnabled || ++moves != (unsigned int)at)
+    if (!CommEnabled)
         return;
-    randomseed += 12345;
-    LOG_F(WARNING, "Test: the random seed was changed on this computer at its move %u (NNB_SW_DESYNC_AT)", moves);
+    ++moves;
+    if (at > 0 && moves == (unsigned int)at)
+    {
+        randomseed += 12345;
+        LOG_F(WARNING, "Test: the random seed was changed on this computer at its move %u (NNB_SW_DESYNC_AT)", moves);
+    }
+    if (every > 0 && moves >= next && !SW_NetResyncQuiet() && SW_NetResyncRepairs() && myconnectindex != connecthead)
+    {
+        next = moves + (unsigned int)every;
+        randomseed += 12345;
+        LOG_F(WARNING, "Test: the random seed was changed on this computer at its move %u (NNB_DESYNC_EVERY)", moves);
+    }
 }
 
 static uint32_t TraceSum(uint32_t h, const void *data, size_t size)
