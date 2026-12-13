@@ -1499,3 +1499,57 @@ Things to know before changing it:
 Test: `tests/blood/latejoin.sh` (README there). `BLOOD_SYNCDUMP=1` writes
 checksums of the whole state per tick to `syncdump.txt`;
 `tests/blood/syncdiff.py` compares two machines.
+
+### State sync (§4a) in Blood
+
+A join makes every machine save and load (above), because a Blood load is
+not the state it saved: it starts the AI and the thrown things again. A
+repair cannot work that way, as only one player takes the state. So a repair
+has a state of its own, `LoadSave::SaveNetRepair` / `LoadNetRepair`
+(`bNetRepair`), which is the host's in everything and resets nothing. With a
+join-style load in its place the `reload` test gave 287 lost-sync lines and
+1167 of 1211 ticks different.
+
+- **What a repair state has over a saved game:** no `actInit`/`aiInit` after
+  the load; each `XSPRITE.aiState` goes as a number in a generated list of
+  the 308 `AISTATE` objects (`aistates.h`, made by `source/blood/aistates.sh`;
+  `--check` says whether it is current: **run it when a state is added**);
+  the velocity tables go whole; running seqs are kept, not started again; the
+  AI's three "last place" tables (`gSpriteStuckage`, `gSpritePrevLoc`,
+  `gSpritePrevSect`); each player's `dudeInfo` is made again with the state's
+  clipdist; `Numsprites` is counted again. The event list is padded to a
+  multiple of 256, so that the tables after it keep their place and two
+  states differ little.
+- **Sections:** SAVE (first, written in place), TICK (the FIFO tick, the
+  level's start count, the player list, the choke counters), RNG, PNET.
+  `gProfileNet` stays local. The format number is a CRC of the newcomer's
+  format, the count of AI states and a layout number.
+- **Packets** 236 ASK, 237 piece, 238 DONE (network version 0x24d). Pieces
+  are taken in `netUpdate`, as the game's 576-byte packet buffer would drop
+  them; `netGetPackets()` is drained before a complete state is loaded, so
+  that the inputs before it are in the FIFO.
+- **The sequencers count in `gFrame`**, the sync check's unit; the FIFO tick
+  travels in TICK (the two part while paused and at a join).
+- **`netResyncUpdate`** runs once a frame and also inside the tick loop while
+  it is behind the clock: a computer too slow for the match stays in that
+  loop for seconds with no frame in between. `netResyncNewCount` is called
+  from `netResetState` and `LoadGame`.
+- **A quit is an input**, but every machine waits once at that tick: a state
+  from before a quit cannot be played on from after it. The player-list
+  comparison refuses such a state and the next one comes whole (a window of 1
+  to 3 ticks; seen and recovered in tests that asked every 3 ticks).
+- **Sizes and times:** 5.3 MB raw; 94 to 245 KB the first time; differences
+  0.2 to 0.6 KB without monsters, 3 to 20 KB with; about 1 ms to write, 3 to
+  6 ms to pack, 1 to 2 ms to load.
+- **Limits:** a custom dude's AI state is not in the list (`NOONE_EXTENSIONS`
+  is off in this build): the host logs it once and writes no state. Blood's
+  own check covers the players and one random stream every 8 frames, so a
+  difference in the monsters alone is noticed when it reaches those. A sound
+  stopped and started again inside the ticks run again loses its restart.
+  `qrand` is each machine's own and in no check; `wrand` is the game's.
+
+Test: `tests/blood/statesync.sh [reload every once behind clean leave]`: a
+co-op match with monsters on E1M4, host and player walking and firing, a
+third player who gets no state, and the whole state compared tick by tick
+(`BLOOD_SYNCDUMP`, which gained `ai=`, `seq=` and `monsters=`).
+`NNB_DESYNC_AT` counts the machine's own ticks, `BLOOD_DESYNC_AT` level time.
