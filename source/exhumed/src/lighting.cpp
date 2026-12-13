@@ -868,7 +868,7 @@ public:
 
 void LightingLoadSave::Load()
 {
-    Read(&bTorch, sizeof(bTorch));
+    ReadMine(&bTorch, sizeof(bTorch));   // the local player's torch (SetTorch): kept when the host's state is taken in place
     Read(&nFirstFlash, sizeof(nFirstFlash));
     Read(&nLastFlash, sizeof(nLastFlash));
     Read(&nFlashDepth, sizeof(nFlashDepth));
