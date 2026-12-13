@@ -684,6 +684,53 @@ keeps the delay at zero and the data small, and leaves room for the next
 step: predicting a player's own shots and doors by running the logic ahead
 and rolling back, for which a fast in-place state is the first half.
 
+Powerslave's and Blood's parts are in §10 and §11.
+
+### State sync in Shadow Warrior (`source/sw/src/latejoin.cpp`, `save.cpp`)
+
+- **The state is the in-memory saved game "spread out"** (section `SPRD`):
+  every sprite and every User record has a slot of its own and the parts of
+  varying length are padded, so that two states differ little (1.8 MB raw,
+  about 169 KB the first time, 1 to 10 KB as a difference; SW in Duke's
+  levels 6.6 MB raw). A late join still sends the plain stream (`SAVE`). The
+  host writes into the state's block (`SW_SaveNetState`, `NNB_StateBeginIn`)
+  and the player reads it in place: about 5 ms on the host, 1 ms to load.
+- **SW's check value tagged k is the state after k-1 ticks**, so the player
+  rewinds its check to `tick + 1`, and DONE's `at` is at least `tick + 1`.
+- **Kept as this computer's own** over the load: the input FIFOs and their
+  counts, the ready flags, its view and aim flags, the screen fade of the
+  viewed player, what a pause did, the talk and nuke voice handles, the three
+  "boss was seen" flags (the level's music comes back for a boss that died in
+  ticks stepped over), the list of 3D sounds; the status bar is drawn again.
+- **Sounds go on** (`Sounds3DKeepBegin`/`Sounds3DKeepEnd`): while the level
+  is taken away and put back, `StopFX`, `Terminate3DSounds` and the two
+  `DeleteNo...Owner` functions do nothing; afterwards only a looping sound
+  whose sprite is gone or another thing is ended. Silent in the ticks run
+  again: `PlaySound`, `Set3DSoundOwner`, `DoUpdateSounds3D`, `adduserquote`,
+  the draw clock.
+- **A state ahead of the player's own input** (async): the player puts its
+  clock forward so that the missing inputs are really made and sent. The host
+  numbers a player's inputs as they arrive; a silent jump would leave the two
+  counts apart and the prediction ahead by that much. `UpdateInputs` counts
+  the input lead with a sign (unsigned, a game ahead of its input stopped all
+  input for good).
+- **`MoveLoop` leaves the tick loop after 100 ms** in a network game: a
+  player too slow for the match stayed in it, sent and read nothing, and was
+  dropped after 5 s, before any state could reach it.
+- **When the host finds the difference first** and repairs at once, the
+  player logs `Game out of sync with the other players (the host found it
+  first), before move N`. Nothing shows on screen while repairs work; after
+  three states of no use the old message is back.
+- **Limits:** `PLAYER_OPTIONS`/`NAME_CHANGE` apply on receipt, so a state
+  written before the host got them can undo them on that player until the
+  next state. On-screen text older than the ticks run again is gone. Boss
+  levels were not run (they need the full game).
+- **Known fault, older than state sync:** SW in Duke's levels, co-op with
+  monsters, crashes now and then on every machine at the same move (1.0.38
+  does too): `SpriteControl` meets a joiner's player sprite in status list 5
+  (Duke's `STAT_MISC`) with no `Attrib`; the slot once held a Duke enemy, so
+  the Duke AI bridge appears to act on it still.
+
 ## 5. Game data, packs, and map cycles
 
 Use `-gamegrp /path/to/DUKE3D.GRP` to select Duke Nukem 3D 1.3D or Atomic
