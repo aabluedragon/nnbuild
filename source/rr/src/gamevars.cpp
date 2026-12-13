@@ -104,6 +104,31 @@ struct gamevarportable_t
 };
 #pragma pack(pop)
 
+// NNBuild: set while the portable state is written or read for a player who
+// is in the match already (state sync, GV_PORTABLE_STORED): each block's bytes
+// go as they are, not packed. The network layer packs that state itself and
+// sends it as the difference from the last one (glue/nnbresync.h); packed
+// block by block, two states that differ in a few bytes share almost none.
+static bool gv_stored;
+
+static void Gv_PutBlock(const void *data, int size, int count, buildvfs_FILE fil)
+{
+    if (gv_stored)
+        buildvfs_fwrite(data, size, count, fil);
+    else
+        dfwrite_LZ4(data, size, count, fil);
+}
+
+// Returns <count>, or something else if the block could not be read.
+static int Gv_GetBlock(void *data, int size, int count, buildvfs_kfd kFile)
+{
+    if (!gv_stored)
+        return kdfread_LZ4(data, size, count, kFile);
+
+    int const bytes = size * count;
+    return kread(kFile, data, bytes) == bytes ? count : -1;
+}
+
 static void Gv_WritePortableValues(buildvfs_FILE fil, const intptr_t *values, int count)
 {
     int64_t *const buf = (int64_t *)Xmalloc(count * sizeof(int64_t));
@@ -111,14 +136,14 @@ static void Gv_WritePortableValues(buildvfs_FILE fil, const intptr_t *values, in
     for (int i = 0; i < count; i++)
         buf[i] = values[i];
 
-    dfwrite_LZ4(buf, sizeof(int64_t), count, fil);
+    Gv_PutBlock(buf, sizeof(int64_t), count, fil);
     Xfree(buf);
 }
 
 static int Gv_ReadPortableValues(buildvfs_kfd kFile, intptr_t *values, int count)
 {
     int64_t *const buf = (int64_t *)Xmalloc(count * sizeof(int64_t));
-    int const ok = kdfread_LZ4(buf, sizeof(int64_t), count, kFile) == count;
+    int const ok = Gv_GetBlock(buf, sizeof(int64_t), count, kFile) == count;
 
     if (ok)
         for (int i = 0; i < count; i++)
@@ -133,7 +158,7 @@ static void Gv_WriteSavePortable(buildvfs_FILE fil)
     buildvfs_fwrite("BEG: NNBport", 12, 1, fil);
 
     int32_t const count = B_LITTLE32(g_gameVarCount);
-    dfwrite_LZ4(&count, sizeof(count), 1, fil);
+    Gv_PutBlock(&count, sizeof(count), 1, fil);
 
     for (bssize_t i = 0; i < g_gameVarCount; i++)
     {
@@ -144,8 +169,8 @@ static void Gv_WriteSavePortable(buildvfs_FILE fil)
         port.defaultValue = (int64_t)var.defaultValue;
         port.flags        = (uint64_t)var.flags;
 
-        dfwrite_LZ4(&port, sizeof(port), 1, fil);
-        dfwrite_LZ4(var.szLabel, sizeof(uint8_t) * MAXVARLABEL, 1, fil);
+        Gv_PutBlock(&port, sizeof(port), 1, fil);
+        Gv_PutBlock(var.szLabel, sizeof(uint8_t) * MAXVARLABEL, 1, fil);
 
         if (var.flags & GAMEVAR_PERPLAYER)
             Gv_WritePortableValues(fil, var.pValues, MAXPLAYERS);
@@ -164,7 +189,7 @@ static int Gv_ReadSavePortable(buildvfs_kfd kFile)
     if (Bmemcmp(tbuf, "BEG: NNBport", 12)) { OSD_Printf("BEG ERR\n"); return 2; }
 
     int32_t count;
-    if (kdfread_LZ4(&count, sizeof(count), 1, kFile) != 1) return -7;
+    if (Gv_GetBlock(&count, sizeof(count), 1, kFile) != 1) return -7;
     count = B_LITTLE32(count);
 
     if ((unsigned)count > MAXGAMEVARS) return -7;
@@ -184,10 +209,10 @@ static int Gv_ReadSavePortable(buildvfs_kfd kFile)
         gamevar_t &var = aGameVars[i];
         gamevarportable_t port;
 
-        if (kdfread_LZ4(&port, sizeof(port), 1, kFile) != 1) return -7;
+        if (Gv_GetBlock(&port, sizeof(port), 1, kFile) != 1) return -7;
 
         var.szLabel = (char *)Xrealloc(var.szLabel, MAXVARLABEL * sizeof(uint8_t));
-        if (kdfread_LZ4(var.szLabel, MAXVARLABEL, 1, kFile) != 1) return -7;
+        if (Gv_GetBlock(var.szLabel, MAXVARLABEL, 1, kFile) != 1) return -7;
         hash_add(&h_gamevars, var.szLabel, i, 1);
 
         var.flags        = (uintptr_t)port.flags;
@@ -211,8 +236,11 @@ static int Gv_ReadSavePortable(buildvfs_kfd kFile)
 
     Gv_InitWeaponPointers();
 
-    for (bssize_t i = 0; i < (MAXVOLUMES * MAXLEVELS); i++)
-        G_FreeMapState(i);
+    // (A player who takes the host's state in place keeps its own, as the
+    // host keeps its: nobody else drops theirs then.)
+    if (!gv_stored)
+        for (bssize_t i = 0; i < (MAXVOLUMES * MAXLEVELS); i++)
+            G_FreeMapState(i);
 
     if (kread(kFile, tbuf, 12) != 12) return -13;
     if (Bmemcmp(tbuf, "EOF: NNBport", 12)) { OSD_Printf("EOF ERR\n"); return 2; }
@@ -220,10 +248,15 @@ static int Gv_ReadSavePortable(buildvfs_kfd kFile)
     return 0;
 }
 
-int Gv_ReadSave(buildvfs_kfd kFile, bool portable)
+int Gv_ReadSave(buildvfs_kfd kFile, int portable)
 {
     if (portable)
-        return Gv_ReadSavePortable(kFile);
+    {
+        gv_stored = portable == GV_PORTABLE_STORED;
+        int const status = Gv_ReadSavePortable(kFile);
+        gv_stored = false;
+        return status;
+    }
 
     char tbuf[12];
 
@@ -304,11 +337,13 @@ corrupt:
     return -7;
 }
 
-void Gv_WriteSave(buildvfs_FILE fil, bool portable)
+void Gv_WriteSave(buildvfs_FILE fil, int portable)
 {
     if (portable)
     {
+        gv_stored = portable == GV_PORTABLE_STORED;
         Gv_WriteSavePortable(fil);
+        gv_stored = false;
         return;
     }
 

@@ -123,8 +123,12 @@ void G_DeleteSave(savebrief_t const & sv);
 void G_DeleteOldSaves(void);
 uint16_t G_CountOldSaves(void);
 int32_t G_SavePlayer(savebrief_t & sv, bool isAutoSave);
-char *G_SaveNetSnapshot(int32_t *length);
-int32_t G_LoadNetSnapshot(const char *data, int32_t length);
+char *G_SaveNetSnapshot(int32_t *length, bool forRepair = false);
+uint8_t *G_SaveNetSnapshotInto(int32_t head, int32_t slack, int32_t *length, int32_t *cap);
+int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace = false);
+// For the tests (RR_STATECHECK): where a byte of the state written last for a repair is.
+extern int32_t g_netSnapshotMap;
+int32_t G_NetSnapshotWhere(int32_t offset, const char **part, int32_t *index, int32_t *element, int32_t *byte);
 int32_t G_LoadPlayer(savebrief_t & sv);
 int32_t G_LoadSaveHeaderNew(char const *fn, savehead_t *saveh);
 void ReadSaveGameHeaders(void);

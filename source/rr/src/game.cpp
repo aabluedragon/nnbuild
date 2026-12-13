@@ -8812,6 +8812,10 @@ MAIN_LOOP_RESTART:
         // NNBuild: a player who joins the running match enters between two ticks
         Net_CheckLateJoin();
 
+        // NNBuild: state sync, between two ticks as well: the host's state
+        // repairs a player's whose game is not the host's any more
+        Net_ResyncService();
+
         // only allow binds to function if the player is actually in a game (not in a menu, typing, et cetera) or demo
         CONTROL_BindsEnabled = !!(g_player[myconnectindex].ps->gm & (MODE_GAME|MODE_DEMO));
 
@@ -8996,7 +9000,16 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
 
     Net_GetPackets();
 
+    // NNBuild, state sync: a player takes its steps here too, before every
+    // tick, not only once a frame (the main loop). A computer too slow for
+    // the match does not leave the main loop's loop of ticks for as long as
+    // it is behind (the host's reports move its clock on): it is here that
+    // it sees how far behind it is, and takes the host's state to jump to.
+    if (numplayers > 1 && myconnectindex != connecthead)
+        Net_ResyncService();
+
     if (numplayers < 2) g_lag.jitter = 0;
+
     // The lockstep loop every game shares (glue/nnblockstep.h).
     while (NNB_LockstepDue(&g_lag, g_player[myconnectindex].movefifoend, movefifoplc))
     {
@@ -9011,6 +9024,11 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
             break;
         if (G_DoMoveThings()) return 1;
 
+        // NNBuild, state sync: a test's slow machine (NNB_SLOW_TICK), which
+        // falls behind the match and is given the host's state to jump to
+        if (numplayers > 1 && myconnectindex != connecthead)
+            Net_ResyncTestSlowTick();
+
         // NNBuild: the level ended at this tick, for every player at the same
         // one. The ticks after it are not run: how many there are differs from
         // machine to machine, and one of them could end the level a second time.
@@ -9024,6 +9042,8 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
 
 int G_DoMoveThings(void)
 {
+    Net_ResyncBeforeTick();  // NNBuild: state sync, the sound of a tick that is not run again
+
     if (DEER)
         sub_579A0();
     ud.camerasprite = -1;
@@ -9167,6 +9187,25 @@ int G_DoMoveThings(void)
         if (desyncAt > 0 && g_moveThingsCount == (uint32_t)desyncAt)
         {
             LOG_F(WARNING, "RR_DESYNC_AT: spoiling the random numbers at tick %d", desyncAt);
+            randomseed += 12345;
+        }
+
+        // NNB_DESYNC_EVERY=<n>: a player (not the host) spoils them again
+        // every n ticks: a game that keeps going its own way, which the
+        // host's state has to put right every time (state sync). Not in a
+        // tick that is run again after a state was taken.
+        static int desyncEvery = -1, desyncNext;
+
+        if (desyncEvery == -1)
+        {
+            desyncEvery = NNB_SyncTestFaultEvery();
+            desyncNext = desyncEvery;
+        }
+
+        if (desyncEvery > 0 && myconnectindex != connecthead && !Net_ResyncQuiet() && (int)g_moveThingsCount >= desyncNext)
+        {
+            desyncNext = g_moveThingsCount + desyncEvery;
+            LOG_F(WARNING, "NNB_DESYNC_EVERY: spoiling the random numbers at tick %d", (int)g_moveThingsCount);
             randomseed += 12345;
         }
 

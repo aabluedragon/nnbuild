@@ -166,6 +166,12 @@ enum DukePacket_t
     PACKET_SERVER_COMMAND,  // player -> host: a "!command" for the host's script
     PACKET_SERVER_MESSAGE,  // host -> player: a line of the host's script, shown as "Server: ..."
     PACKET_SCORE_PING,      // NNBuild: host -> everyone: the players' pings, for the player list (not game state)
+
+    // NNBuild: state sync (glue/nnbresync.h). On the channel of the inputs,
+    // between one player and the host; never passed on.
+    PACKET_RESYNC_ASK,      // player -> host: send me the state of the match
+    PACKET_RESYNC_STATE,    // host -> player: a piece of the state it takes in place
+    PACKET_RESYNC_DONE,     // player -> host: took it (or could not), and the tick it plays on from
 };
 
 enum netdisconnect_t
@@ -273,6 +279,13 @@ void    Net_StartupDone(void);
 void    Net_CheckLateJoin(void);
 int     Net_PlayerLeaves(int playerNum);
 void    Net_SetPatience(int loading);
+
+// NNBuild: state sync (glue/nnbresync.h): the host's state of the match is the truth.
+void    Net_ResyncService(void);     // between two ticks, every frame of a match (a player: before every tick too): the host's and the player's steps
+void    Net_ResyncBeforeTick(void);  // before every tick
+void    Net_ResyncTestSlowTick(void);   // after every tick a player runs: a test's computer too slow for the match
+bool    Net_ResyncQuiet(void);       // player: a tick is run again after a state was taken (no sound, nothing said)
+bool    Net_ResyncApplies(void);     // the match has a host whose state repairs a player's
 
 // Packet Handlers
 #endif
@@ -463,6 +476,11 @@ void    faketimerhandler(void);
 #define Net_CheckLateJoin(...) ((void)0)
 #define Net_PlayerLeaves(...) 0
 #define Net_SetPatience(...) ((void)0)
+#define Net_ResyncService(...) ((void)0)
+#define Net_ResyncBeforeTick(...) ((void)0)
+#define Net_ResyncTestSlowTick(...) ((void)0)
+#define Net_ResyncQuiet(...) false
+#define Net_ResyncApplies(...) false
 #define initsynccrc(...) ((void)0)
 #define Net_GetSyncStat(...) ((void)0)
 #define Net_DisplaySyncMsg(...) ((void)0)
