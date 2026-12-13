@@ -1473,8 +1473,19 @@ static void dfwrite_func(intptr_t fp, const void *inbuf, int32_t length)
 }
 
 
+// NNBuild: while set, kdfread and dfwrite store a block's bytes as they are.
+// A state of the match that the network layer packs itself (and sends as the
+// difference from the last one, glue/nnbresync.h) is written this way: packed
+// block by block, two states that differ in a few bytes share almost none.
+int32_t g_dfStore;
+
 int32_t kdfread(void *buffer, int dasizeof, int count, buildvfs_kfd fil)
 {
+    if (g_dfStore)
+    {
+        int32_t const bytes = dasizeof * count;
+        return kread(fil, buffer, bytes) == bytes ? count : -1;
+    }
     return klzw_read_compressed(buffer, dasizeof, count, (intptr_t)fil, kdfread_func);
 }
 
@@ -1514,6 +1525,11 @@ int32_t kdfread_LZ4(void *buffer, int dasizeof, int count, buildvfs_kfd fil)
 
 void dfwrite(const void *buffer, int dasizeof, int count, buildvfs_FILE fil)
 {
+    if (g_dfStore)
+    {
+        buildvfs_fwrite(buffer, dasizeof, count, fil);
+        return;
+    }
     klzw_write_compressed(buffer, dasizeof, count, (intptr_t)fil, dfwrite_func);
 }
 

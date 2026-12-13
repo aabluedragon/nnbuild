@@ -51,6 +51,7 @@ typedef struct
     const char *const *names; // names of the checks, for the messages
 
     int32_t start;            // ticks before this one are not compared
+    int32_t from[NNB_SYNC_MAXPLAYERS];   // ... nor a player's before this one (its state was repaired)
     int32_t sent;             // newest tick of this machine's that went out
     int32_t newest;           // newest tick of this machine's recorded
     nnb_syncrec_t mine[NNB_SYNC_RING];
@@ -79,6 +80,8 @@ static inline void NNB_SyncReset(nnb_synccheck_t *sc, int32_t start)
 {
     sc->start = start;
     sc->sent = sc->newest = start - 1;
+    for (auto &f : sc->from)
+        f = start;
     for (auto &r : sc->mine)
         r.tick = -1;
     for (auto &pl : sc->early)
@@ -159,10 +162,59 @@ static inline void NNB_SyncRecord(nnb_synccheck_t *sc, int32_t tick, const uint3
         nnb_syncrec_t *const e = NNB_SyncEarly(sc, p, tick);
         if (e->tick == tick)
         {
-            NNB_SyncCompare(sc, p, r, e->v, report);
+            if (tick >= sc->from[p])
+                NNB_SyncCompare(sc, p, r, e->v, report);
             e->tick = -1;
         }
     }
+}
+
+// State sync (nnbresync.h). The differences found so far are settled: either
+// player <player>'s state was repaired, and its values are compared again
+// from tick <from> on, or (player < 0) this machine's own was.
+static inline void NNB_SyncForgive(nnb_synccheck_t *sc, int player, int32_t from)
+{
+    if (player >= 0 && player < NNB_SYNC_MAXPLAYERS)
+    {
+        sc->player[player] = 0;
+        if (from > sc->from[player])
+            sc->from[player] = from;
+        for (auto &e : sc->early[player])
+            if (e.tick >= 0 && e.tick < from)
+                e.tick = -1;
+    }
+    else
+        memset(sc->player, 0, sizeof(sc->player));
+    bool any = false;
+    for (int p = 0; p < NNB_SYNC_MAXPLAYERS; p++)
+        any = any || sc->player[p];
+    if (!any)
+    {
+        memset(sc->differs, 0, sizeof(sc->differs));
+        sc->firstTick = -1;
+        sc->firstPlayer = -1;
+    }
+}
+
+// This machine took the host's state of tick <tick> and runs on from it: its
+// own values of that tick and later are of the state it had before, and will
+// be recorded again as it runs those ticks.
+static inline void NNB_SyncRewind(nnb_synccheck_t *sc, int32_t tick)
+{
+    for (auto &r : sc->mine)
+        if (r.tick >= tick)
+            r.tick = -1;
+    if (sc->newest >= tick)
+        sc->newest = tick - 1;
+    for (auto &f : sc->from)
+        if (f < tick)
+            f = tick;
+    NNB_SyncForgive(sc, -1, 0);
+}
+
+static inline bool NNB_SyncPlayerDiffers(const nnb_synccheck_t *sc, int player)
+{
+    return player >= 0 && player < NNB_SYNC_MAXPLAYERS && sc->player[player];
 }
 
 static inline int NNB_SyncEntryBytes(const nnb_synccheck_t *sc) { return 4 + sc->count * sc->width; }
@@ -225,7 +277,7 @@ static inline int NNB_SyncUnpack(nnb_synccheck_t *sc, int from, const uint8_t *b
                 theirs[c] |= (uint32_t)buf[j++] << (8 * b);
         }
         int32_t const tick = (int32_t)t;
-        if (tick < sc->start)
+        if (tick < sc->start || tick < sc->from[from])
             continue;
         const nnb_syncrec_t *const r = NNB_SyncMine(sc, tick);
         if (r->tick == tick)
@@ -250,6 +302,14 @@ static inline int NNB_SyncTestFaultTick(const char *olderName)
     const char *e = getenv("NNB_DESYNC_AT");
     if (!e && olderName)
         e = getenv(olderName);
+    return e ? atoi(e) : 0;
+}
+
+// NNB_DESYNC_EVERY=<n>: the machine spoils its game again every n ticks (a
+// game that keeps going its own way: other data, a faulty mod), 0: never.
+static inline int NNB_SyncTestFaultEvery(void)
+{
+    const char *e = getenv("NNB_DESYNC_EVERY");
     return e ? atoi(e) : 0;
 }
 

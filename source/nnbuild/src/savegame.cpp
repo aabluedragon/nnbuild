@@ -522,7 +522,8 @@ int32_t G_LoadPlayer(int32_t spot)
     }
     else ud.multimode = nump;
 
-    if (numplayers > 1)
+    // (A state taken in place, glue/nnbresync.h, is in between two frames.)
+    if (numplayers > 1 && !g_netResyncLoading)
     {
         pub = NUMPAGES;
         pus = NUMPAGES;
@@ -853,10 +854,15 @@ int32_t G_LoadPlayer(int32_t spot)
         g_player[myconnectindex].ps->over_shoulder_on = 1;
     }
 
+    // A state taken in place is of the level being played, by the player
+    // whose view this is: its art is loaded and its view stays.
+    if (!g_netResyncLoading)
+    {
     screenpeek = myconnectindex;
 
     clearbufbyte(gotpic,sizeof(gotpic),0L);
     G_CacheMapData();
+    }
 
     {
         int32_t musicIdx = (ud.music_episode * MAXLEVELS) + ud.music_level;
@@ -883,7 +889,8 @@ int32_t G_LoadPlayer(int32_t spot)
         if (ud.config.MusicToggle)
             S_PauseMusic(false);
 
-        ud.gm = MODE_GAME;
+        if (!g_netResyncLoading)   // (its caller keeps the menu as it is)
+            ud.gm = MODE_GAME;
         ud.recstat = 0;
 
         if (g_player[myconnectindex].ps->jetpack_on)
@@ -967,7 +974,8 @@ int32_t G_LoadPlayer(int32_t spot)
 
         // A joiner catching up keeps the state's tick count and meets the
         // others at the GO (Net_LateJoinCatchUp), not here.
-        if (!(lateJoinSnapshot && g_netLateJoiner == 3))
+        // (So does a player taking the host's state in place.)
+        if (!(lateJoinSnapshot && (g_netLateJoiner == 3 || g_netResyncLoading)))
         {
             clearfifo();
             Net_WaitForPlayers();
@@ -978,8 +986,11 @@ int32_t G_LoadPlayer(int32_t spot)
         // logic's record of sounds). Reset to 0, Ion Fury's player script found
         // sounds still playing that had ended on the host. Everyone resets it
         // together at the GO.
+        // A player taking the host's state in place keeps its own clock, and
+        // takes the game's (lockclock) from the state.
         ClockTicks const savedLockclock = lockclock;
-        G_ResetTimers();
+        if (!g_netResyncLoading)
+            G_ResetTimers();
         if (lateJoinSnapshot && g_netLateJoiner == 3)
             totalclock = ototalclock = lockclock = savedLockclock;
         calc_sector_reachability();

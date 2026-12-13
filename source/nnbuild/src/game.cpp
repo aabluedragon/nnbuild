@@ -11595,6 +11595,7 @@ static int G_MoveLoop()
         Net_PeerCheckLateJoin();
         Net_MasterCheckDrop();
         Net_PeerCheckDrop();
+        Net_ResyncService();   // state sync: the host's state repairs a player's
     }
 
     if (numplayers > 1)

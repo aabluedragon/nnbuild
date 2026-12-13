@@ -8,6 +8,7 @@
 #include "nnblatejoin.h"   // NNBuild: taking players into a running match, the waits (every game)
 #include "nnbasync.h"      // NNBuild: async netplay, the host never waits (every game)
 #include "nnbstate.h"      // NNBuild: the state a joiner receives, one container for every game
+#include "nnbresync.h"     // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbpacket.h"     // NNBuild: the bytes of a message, one writer and reader for every game
 #include "masterserver.h"
 #include "netcontent.h"
@@ -259,6 +260,12 @@ extern void Net_DebugStateDump(const char *tag);
 static void Net_LoadLateJoinState(void);
 static void Net_DropLaggard(int32_t slot);
 static nnb_chunkin_t snapshotIn;   // the pieces of the state, put together (glue/nnblatejoin.h)
+static uint8_t *Net_BuildLateJoinState(int32_t *outLen, bool forRepair = false);
+static void Net_ResyncNewCount(void);
+static void Net_ResyncGotAsk(int32_t from, int why, int32_t tick, int32_t base);
+static void Net_ResyncGotPiece(const uint8_t *piece, int len);
+static void Net_ResyncGotDone(int32_t from, int32_t tick, int32_t at, bool ok);
+static void Net_ResyncNoteHostEvent(struct hostevent_t const &ev);
 #define SNAPSHOT_CHUNK_MAX 1024
 // Debug: NNB_SNAPCHUNK=<bytes> (both ends) cuts the snapshot into smaller
 // pieces, to test a transfer of many messages without a big game state.
@@ -1859,7 +1866,10 @@ void Net_RunHostEvents(void)
     for (int32_t i = 0; i < g_hostEventCount; i++)
     {
         if (movefifoplc >= g_hostEvents[i].tick)
+        {
+            Net_ResyncNoteHostEvent(g_hostEvents[i]);
             Net_ApplyHostEvent(g_hostEvents[i]);
+        }
         else
             g_hostEvents[kept++] = g_hostEvents[i];
     }
@@ -2287,6 +2297,34 @@ static void Net_ParsePackets_(void)
                 int32_t const tick = (int32_t)NNB_Get32(&r);
                 if (r.ok && myconnectindex == connecthead)
                     Net_LateJoinNoteCaughtUp(other, tick);
+                break;
+            }
+            case PACKET_TYPE_RESYNC_ASK:
+            {
+                // A player asks for the state of the match (state sync).
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                int const why = NNB_Get8(&r);
+                int32_t const tick = (int32_t)NNB_Get32(&r);
+                int32_t const base = (int32_t)NNB_Get32(&r);
+                if (r.ok && myconnectindex == connecthead)
+                    Net_ResyncGotAsk(other, why, tick, base);
+                break;
+            }
+            case PACKET_TYPE_RESYNC_CHUNK:
+            {
+                // A piece of the state this player takes in place.
+                if (other == connecthead && myconnectindex != connecthead && packbufleng > 2)
+                    Net_ResyncGotPiece((const uint8_t *)packbuf + 1, packbufleng - 1);
+                break;
+            }
+            case PACKET_TYPE_RESYNC_DONE:
+            {
+                nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+                int32_t const tick = (int32_t)NNB_Get32(&r);
+                int32_t const at = (int32_t)NNB_Get32(&r);
+                int const ok = NNB_Get8(&r);
+                if (r.ok && myconnectindex == connecthead)
+                    Net_ResyncGotDone(other, tick, at, ok != 0);
                 break;
             }
             case PACKET_TYPE_RESTORE_SCORE:
@@ -3467,10 +3505,16 @@ static void Net_AnnounceLateJoin(int32_t slot)
 // (LATEJOIN_STATE_FORMAT), size and CRC, and packs it. nullptr if it could not
 // be written.
 
-static uint8_t *Net_BuildLateJoinState(int32_t *outLen)
+// <forRepair>: for a player already in the match (state sync,
+// glue/nnbresync.h): the savegame's blocks are stored unpacked and so is the
+// container, because that state goes as its difference from the last one.
+static uint8_t *Net_BuildLateJoinState(int32_t *outLen, bool forRepair)
 {
     *outLen = 0;
-    if (G_SavePlayer(LATEJOIN_SAVE_SPOT))
+    g_dfStore = forRepair;
+    int const saved = G_SavePlayer(LATEJOIN_SAVE_SPOT);
+    g_dfStore = 0;
+    if (saved)
     {
         LOG_F(ERROR, "Late join: failed to write the state snapshot");
         return nullptr;
@@ -3505,7 +3549,7 @@ static uint8_t *Net_BuildLateJoinState(int32_t *outLen)
     NNB_Put32(&tw, (uint32_t)everyothertime);
     NNB_StateAdd(&sw, "TICK", tickBytes, tw.len);
 
-    uint8_t *snap = NNB_StateFinish(&sw, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT, (uint32_t)movefifoplc, true, outLen);
+    uint8_t *snap = NNB_StateFinish(&sw, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT, (uint32_t)movefifoplc, !forRepair, outLen);
     if (!haveSave)
     {
         free(snap);
@@ -3513,7 +3557,7 @@ static uint8_t *Net_BuildLateJoinState(int32_t *outLen)
     }
     if (!snap)
         LOG_F(ERROR, "Late join: failed to put the state together");
-    else
+    else if (!forRepair)
         LOG_F(INFO, "Late join: state of tick %d: %d bytes (savegame %d bytes) in %d chunks", (int)movefifoplc, *outLen,
               saveLen, (*outLen + SNAPSHOT_CHUNK_SIZE - 1) / SNAPSHOT_CHUNK_SIZE);
     return snap;
@@ -3714,6 +3758,303 @@ static int Net_LateJoinStreamStep(int32_t slot)
         if (ljs.snapNext < ljs.snapTotal || ljs.caughtUp < 0)
             return 0;
         return movefifosendplc - ljs.caughtUp <= LATEJOIN_NEAR_TICKS;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// State sync (glue/nnbresync.h): the host's state of the match is the truth.
+//
+// A player whose state is not the host's any more (the check of every tick
+// finds it, on the host and on the player), or who has fallen far behind the
+// match, gets the host's state of one tick and takes it in place: it loads
+// it between two frames, runs the ticks played since again from the inputs
+// it already holds (silently), and plays on. Nobody else notices and the
+// match does not stop. Up to 1.0.38 that player left the match and joined it
+// again. Peer-to-peer matches (/n1) have no host whose state could be sent.
+//
+// The state is the one a newcomer loads, written unpacked
+// (Net_BuildLateJoinState with forRepair) so that the second one a player
+// needs goes as its difference from the first.
+//
+//   NNB_RESYNC_TEST=<n>   (player) ask for the state every n ticks although
+//                         nothing is wrong: every load must leave it in sync
+//   NNB_RESYNC_EVERY=<ms> (host) least time between two states for a player
+//   NNB_DESYNC_AT / NNB_DESYNC_EVERY  (player) spoil the game on purpose
+// ---------------------------------------------------------------------------
+static nnb_resynchost_t   resyncHost[MAXPLAYERS];
+static nnb_resyncplayer_t resyncPlayer;
+static int32_t            resyncSavedSound;
+static hostevent_t        resyncFired[64];      // player: world changes of the last ticks (run again after a state)
+static int32_t            resyncFiredCount;
+
+bool Net_ResyncApplies(void)
+{
+    return numplayers > 1 && !g_networkBroadcastMode && (ud.gm & MODE_GAME) && (!g_netLateJoiner || g_netLateJoiner == 2);
+}
+
+bool Net_ResyncQuiet(void) { return NNB_ResyncPlayerQuiet(&resyncPlayer); }
+
+static void Net_ResyncNoteHostEvent(hostevent_t const &ev)
+{
+    if (myconnectindex == connecthead)
+        return;
+    if (resyncFiredCount == (int32_t)ARRAY_SIZE(resyncFired))
+        memmove(&resyncFired[0], &resyncFired[1], sizeof(resyncFired[0]) * --resyncFiredCount);
+    resyncFired[resyncFiredCount++] = ev;
+}
+
+// The count of ticks starts again (a level, a newcomer taken in): a state on
+// its way is of the old count. What a player holds stays the base of its next
+// one; if the two ends do not agree on it any more, the player says so and
+// gets a whole one.
+static void Net_ResyncNewCount(void)
+{
+    NNB_ResyncHostNewCount(resyncHost, MAXPLAYERS);
+    if (NNB_ResyncPlayerNewCount(&resyncPlayer))
+        ud.config.SoundToggle = resyncSavedSound;
+    resyncFiredCount = 0;
+}
+
+static void Net_ResyncGotAsk(int32_t from, int why, int32_t tick, int32_t base)
+{
+    if ((unsigned)from < MAXPLAYERS && from != myconnectindex && g_player[from].connected)
+        NNB_ResyncHostAsked(&resyncHost[from], why, tick, base, timerGetTicks());
+}
+
+static void Net_ResyncGotDone(int32_t from, int32_t tick, int32_t at, bool ok)
+{
+    if ((unsigned)from >= MAXPLAYERS || from == myconnectindex)
+        return;
+    char text[256];
+    // Its values are compared again from the tick it plays on from.
+    if (NNB_ResyncHostAnswered(&resyncHost[from], g_player[from].user_name, tick, at, ok, timerGetTicks(), text, sizeof(text)))
+        NNB_SyncForgive(&g_syncCheck, from, at);
+    if (text[0])
+        LOG_F(INFO, "%s", text);
+}
+
+static void Net_ResyncGotPiece(const uint8_t *piece, int len)
+{
+    NNB_ResyncPlayerPiece(&resyncPlayer, piece, len);
+}
+
+// Player: loads the host's state (an unpacked container) in place and makes
+// its tick the next one to run. Returns NULL, or why it could not.
+static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick)
+{
+    double const t0 = timerGetFractionalTicks();
+    nnb_state_t state;
+    if (!NNB_StateOpen(&state, container, size, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT))
+        return state.error;
+    int32_t saveLen = 0, rngLen = 0, tickLen = 0;
+    uint8_t const *const save = NNB_StateFind(&state, "SAVE", &saveLen);
+    uint8_t const *const rngBytes = NNB_StateFind(&state, "RNG ", &rngLen);
+    uint8_t const *const tickBytes = NNB_StateFind(&state, "TICK", &tickLen);
+    if (!save || !saveLen || !rngBytes || rngLen != LATEJOIN_RNG_COUNT * 4)
+    {
+        NNB_StateFree(&state);
+        return "it is missing a part";
+    }
+    int32_t const tick = (int32_t)state.tick;
+
+    // The match's inputs from that tick on have to be here still: the ticks
+    // since are run again from them (or, when the state is ahead of this
+    // computer, the match goes on from it).
+    int32_t newest = 0;
+    for (int32_t p = 0; p < MAXPLAYERS; p++)
+        if (g_player[p].connected)
+            newest = max<int32_t>(newest, g_player[p].movefifoend);
+    if (tick > g_player[connecthead].movefifoend || newest - tick > MOVEFIFOSIZ - 4)
+    {
+        NNB_StateFree(&state);
+        return "the match's inputs since its tick are not here any more";
+    }
+
+    int32_t hostEveryOther = 0;
+    if (tickBytes && tickLen >= 4)
+    {
+        nnb_reader_t tr = NNB_Reader(tickBytes, tickLen);
+        hostEveryOther = (int32_t)NNB_Get32(&tr);
+    }
+    nnb_reader_t rr = NNB_Reader(rngBytes, rngLen);
+    int32_t rng[LATEJOIN_RNG_COUNT];
+    for (int32_t i = 0; i < LATEJOIN_RNG_COUNT; i++)
+        rng[i] = (int32_t)NNB_Get32(&rr);
+
+    char temp[BMAX_PATH];
+    if (g_modDir[0] != '/')
+        Bsnprintf(temp, sizeof(temp), "%s/egamlj.sav", g_modDir);
+    else
+        Bstrcpy(temp, "egamlj.sav");
+    buildvfs_FILE fil = buildvfs_fopen_write(temp);
+    if (fil == NULL)
+    {
+        NNB_StateFree(&state);
+        return "it could not be written to a file";
+    }
+    buildvfs_fwrite(save, 1, saveLen, fil);
+    buildvfs_fclose(fil);
+    NNB_StateFree(&state);
+
+    // What is this computer's own and a saved game holds anyway: the menu,
+    // the view, the map as far as seen, a few settings.
+    auto const myGm = ud.gm;
+    int32_t const myScreenpeek = screenpeek;
+    auto const myAutoRun = ud.auto_run;
+    auto const myCrosshair = ud.crosshair;
+    static decltype(show2dsector) myMap;
+    Bmemcpy(myMap, show2dsector, sizeof(myMap));
+
+    g_netResyncLoading = 1;
+    g_dfStore = 1;
+    multiflag = 0;
+    int const failed = G_LoadPlayer(LATEJOIN_SAVE_SPOT);
+    g_dfStore = 0;
+    g_netResyncLoading = 0;
+    if (failed)
+        return "the game could not load it";
+
+    ud.gm = myGm;
+    screenpeek = myScreenpeek;
+    ud.auto_run = myAutoRun;
+    ud.crosshair = myCrosshair;
+    Bmemcpy(show2dsector, myMap, sizeof(myMap));
+
+    // What the savegame does not hold, as for a newcomer.
+    Bmemcpy(lateJoinGoRNG, rng, sizeof(lateJoinGoRNG));
+    Net_ApplyLateJoinRNG();
+    everyothertime = hostEveryOther;
+    Net_InitializePrediction();
+
+    // Play on from the state's tick: the ticks since are run again from the
+    // inputs in the FIFO, by the tick loop.
+    movefifoplc = tick;
+    NNB_PredictReset(&g_dukePredict, tick);
+    NNB_SyncRewind(&g_syncCheck, tick);
+    // World changes the host scheduled that had fired since.
+    int32_t kept = 0;
+    for (int32_t i = 0; i < resyncFiredCount; i++)
+        if (resyncFired[i].tick > tick)
+            Net_QueueHostEvent(resyncFired[i]);
+        else
+            resyncFired[kept++] = resyncFired[i];
+    resyncFiredCount = kept;
+
+    LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms", tick, timerGetFractionalTicks() - t0);
+    *outTick = tick;
+    return nullptr;
+}
+
+// What the two sequencers (glue/nnbresync.h) need of this game.
+struct DukeResyncHost
+{
+    bool there(int p) { return p != myconnectindex && g_player[p].connected && !g_player[p].isBot && mmulti_slotconnected(p); }
+    const char *name(int p) { return g_player[p].user_name; }
+    bool differs(int p) { return NNB_SyncPlayerDiffers(&g_syncCheck, p); }
+    int32_t firstTick() { return g_syncCheck.firstTick; }
+    bool mayWrite() { return !g_lateJoinFreeze && lateJoinGoSlot < 0; }
+    uint8_t *write(int32_t *size, int32_t *tick)
+    {
+        double const t0 = timerGetFractionalTicks();
+        *tick = movefifoplc;
+        uint8_t *const state = Net_BuildLateJoinState(size, true);
+        if (state)
+            LOG_F(INFO, "State sync: the state of tick %d (%d bytes) written in %.1f ms", (int)movefifoplc, *size,
+                  timerGetFractionalTicks() - t0);
+        return state;
+    }
+    int chunk() { return SNAPSHOT_CHUNK_SIZE; }
+    bool room(int p) { return mmulti_slotwindow(p) < 192; }
+    void send(int p, int id, const uint8_t *piece, int len)
+    {
+        uint8_t pkt[2 + NNB_RESYNC_PIECE_HEAD + NNB_RESYNC_PIECE_MAX];
+        pkt[0] = PACKET_TYPE_RESYNC_CHUNK;
+        pkt[1] = (uint8_t)id;
+        memcpy(pkt + 2, piece, len);
+        mmulti_sendpacket(p, pkt, 2 + len);
+    }
+    void say(int level, const char *text)
+    {
+        if (level == NNB_RESYNC_SAY_WARN)
+            LOG_F(WARNING, "%s", text);
+        else
+            LOG_F(INFO, "%s", text);
+    }
+};
+
+struct DukeResyncPlayer
+{
+    int32_t tick() { return movefifoplc; }
+    int32_t hostEnd() { return g_player[connecthead].movefifoend; }
+    bool differs(int32_t *tick)
+    {
+        if (!NNB_SyncPlayerDiffers(&g_syncCheck, connecthead))
+            return false;
+        *tick = g_syncCheck.firstTick;
+        return true;
+    }
+    void ask(int why, int32_t tick, int32_t base)
+    {
+        uint8_t pkt[16];
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        NNB_Put8(&w, PACKET_TYPE_RESYNC_ASK);
+        NNB_Put8(&w, why);
+        NNB_Put32(&w, (uint32_t)tick);
+        NNB_Put32(&w, (uint32_t)base);
+        mmulti_sendpacket(connecthead, pkt, w.len);
+    }
+    void done(int32_t tick, int32_t at, bool ok)
+    {
+        uint8_t pkt[16];
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        NNB_Put8(&w, PACKET_TYPE_RESYNC_DONE);
+        NNB_Put32(&w, (uint32_t)tick);
+        NNB_Put32(&w, (uint32_t)at);
+        NNB_Put8(&w, ok);
+        mmulti_sendpacket(connecthead, pkt, w.len);
+    }
+    const char *load(const uint8_t *container, int32_t size, int32_t *tick) { return Net_ResyncLoad(container, size, tick); }
+    void quiet(bool on)
+    {
+        if (on)
+        {
+            resyncSavedSound = ud.config.SoundToggle;
+            ud.config.SoundToggle = 0;
+        }
+        else
+            ud.config.SoundToggle = resyncSavedSound;
+    }
+    void giveUp(const char *)
+    {
+        // The way out of a lost sync from before: leave and join again.
+        if (!g_netReconnectPending)
+        {
+            Bstrncpyz(g_netDesyncReason, "state", sizeof(g_netDesyncReason));
+            g_netReconnectPending = 1;
+        }
+    }
+    void say(int level, const char *text)
+    {
+        if (level == NNB_RESYNC_SAY_WARN)
+            LOG_F(WARNING, "%s", text);
+        else
+            LOG_F(INFO, "%s", text);
+    }
+};
+
+void Net_ResyncService(void)
+{
+    if (!Net_ResyncApplies() || ud.recstat == 2 || g_netReconnectPending)
+        return;
+    if (myconnectindex == connecthead)
+    {
+        DukeResyncHost game;
+        NNB_ResyncHostRun(resyncHost, MAXPLAYERS, game, timerGetTicks());
+    }
+    else
+    {
+        DukeResyncPlayer game;
+        NNB_ResyncPlayerRun(&resyncPlayer, game, timerGetTicks());
     }
 }
 
@@ -4664,6 +5005,7 @@ void Net_ClearFIFO(void)
     // against the old numbering - they'd otherwise fire at the wrong tick (or
     // never) after the restart.
     g_hostEventCount = 0;
+    Net_ResyncNewCount();   // and any state on its way to a player (state sync)
 
     // Async: inputs are numbered from 0 again, each player's first one
     // encoded and decoded against the same zeroed base.

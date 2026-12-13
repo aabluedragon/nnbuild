@@ -303,7 +303,10 @@ static void Net_SyncReport(nnb_synccheck_t *sc, int check, int player, int32_t t
         fprintf(sl, "R from=%d tick=%d plc=%d type=%d mine=%u theirs=%u\n", player, tick, movefifoplc, check, mine, theirs);
     extern void G_TickTraceRingDump(void);
     G_TickTraceRingDump();   // debug: NNB_TICKRING
-    if (!g_netReconnectPending && myconnectindex != connecthead && player == connecthead)
+    // With a host, its state repairs this player's in place (state sync,
+    // Net_ResyncService). Without one (peer-to-peer) the player leaves and
+    // joins again, as every player did up to 1.0.38.
+    if (!g_netReconnectPending && myconnectindex != connecthead && player == connecthead && !Net_ResyncApplies())
     {
         Bstrncpyz(g_netDesyncReason, sc->names[check], sizeof(g_netDesyncReason));
         g_netReconnectPending = 1;
@@ -333,6 +336,19 @@ void Net_GetSyncStat(void)
         {
             randomseed += 12345;
             LOG_F(WARNING, "Test: the random seed was changed on this computer at its move %u (NNB_DESYNC_AT)", g_moveThingsCount);
+        }
+        // NNB_DESYNC_EVERY=<n>: again every n ticks (a game that keeps going its own way).
+        static int faultEvery = -1, faultNext;
+        if (faultEvery < 0)
+        {
+            faultEvery = NNB_SyncTestFaultEvery();
+            faultNext = faultEvery;
+        }
+        if (faultEvery > 0 && !Net_ResyncQuiet() && (int)g_moveThingsCount >= faultNext && myconnectindex != connecthead)
+        {
+            faultNext = g_moveThingsCount + faultEvery;
+            randomseed += 12345;
+            LOG_F(WARNING, "Test: the random seed was changed on this computer at its move %u (NNB_DESYNC_EVERY)", g_moveThingsCount);
         }
     }
 
@@ -496,15 +512,25 @@ void Net_DisplaySyncMsg(void)
         announced = false;
         return;
     }
+    // With a host, a difference is repaired from the host's state within
+    // moments (state sync): it goes in the log and the match plays on.
+    bool const repaired = Net_ResyncApplies();
     if (!announced)
     {
         announced = true;
         moveCount = g_moveThingsCount;
-        S_PlaySound(DUKE_KILLED2);
         char what[200];
         NNB_SyncDescribe(sc, what, sizeof(what));
-        LOG_F(ERROR, "Out Of Sync - %s (moveCount %u, tick %d)", what, g_moveThingsCount, sc->firstTick);
+        if (repaired)
+            LOG_F(WARNING, "State differs from the host's - %s (moveCount %u, tick %d)", what, g_moveThingsCount, sc->firstTick);
+        else
+        {
+            S_PlaySound(DUKE_KILLED2);
+            LOG_F(ERROR, "Out Of Sync - %s (moveCount %u, tick %d)", what, g_moveThingsCount, sc->firstTick);
+        }
     }
+    if (repaired)
+        return;
 
     for (int32_t i = 0; i < sc->count; i++)
         if (sc->differs[i])

@@ -99,6 +99,10 @@ enum DukePacket_t
     PACKET_TYPE_LATEJOIN_INPUTS,   // Master -> late joiner: every player's input for ticks since the state, to catch up.
     PACKET_TYPE_LATEJOIN_CAUGHTUP, // Late joiner -> master: the tick it has simulated up to.
 
+    PACKET_TYPE_RESYNC_ASK,        // Player -> master: send me the state of the match (state sync, glue/nnbresync.h).
+    PACKET_TYPE_RESYNC_CHUNK,      // Master -> player: a piece of the state it takes in place.
+    PACKET_TYPE_RESYNC_DONE,       // Player -> master: took it (or could not), and the tick it plays on from.
+
     PACKET_END, // Should remain last in list.
 };
 
@@ -145,6 +149,7 @@ OLDNET_EXTERN int32_t g_lateJoinPercent; // Joiner: 0..100 progress of the curre
 OLDNET_EXTERN int32_t g_netLateJoinerReady; // Joiner reached the main loop; safe to load the snapshot.
 OLDNET_EXTERN int32_t g_lateJoinFreeze; // Master: input flow paused for a state transfer.
 OLDNET_EXTERN int32_t g_netReconnectPending; // Client: desynced, reconnect from a fresh process.
+OLDNET_EXTERN int32_t g_netResyncLoading;    // Player: taking the host's state in place (G_LoadPlayer keeps the match's counts).
 OLDNET_EXTERN char g_netDesyncReason[64];    // Client: which sync stream first diverged.
 void Net_StoreProcessArgs(int32_t argc, char const * const *argv);
 void Net_ClientReconnect(void);
@@ -188,6 +193,10 @@ void Net_RebuildConnectList(void);
 void Net_MasterCheckLateJoin(void);
 void Net_PeerCheckLateJoin(void);
 void Net_LateJoinCatchUp(void);   // joiner: simulate the ticks since the state, come in at the GO
+// State sync (glue/nnbresync.h): the host's state of the match is the truth.
+void Net_ResyncService(void);     // every frame of a match, between two ticks: the host's and the player's steps
+bool Net_ResyncQuiet(void);       // player: running those ticks again (no sound, nothing said)
+bool Net_ResyncApplies(void);     // the match has a host whose state repairs a player's (not peer-to-peer)
 int G_LateJoinSimTick(void);      // game.cpp: one game tick, for the joiner catching up
 void G_PumpMatchDuringTransfer(void); // game.cpp: host keeps the match going while it waits on a transfer
 OLDNET_EXTERN bool g_pumpMatchDuringTransfer;  // set around the host's join transfers that may pump the match
