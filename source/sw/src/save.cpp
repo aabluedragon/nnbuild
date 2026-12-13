@@ -232,6 +232,12 @@ void MF_Close(MFILE *f)
 //     is added at the end.
 // ---------------------------------------------------------------------------
 static SWBOOL s_netSnap = FALSE;
+// ... and it is read by a player of the match it is the state of, between two
+// frames, in place of the state that player had (state sync, latejoin.cpp).
+// Everything that belongs to this computer stays as it is then: the count of
+// ticks and the input queues, the view, the music. The caller keeps what a
+// saved game holds of those inside its structures (SW_NetResyncLoad).
+static SWBOOL s_netRepair = FALSE;
 
 // Reads over <bytes> of a saved game without keeping them.
 static void MSkip(MFILE_READ fil, size_t bytes)
@@ -1631,8 +1637,21 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
         InitTimingVars();
         PlayClock = SavePlayClock;
     }
-    else
+    else if (!s_netRepair)
         ototalclock = (int32_t) totalclock;
+
+    if (s_netRepair)
+    {
+        // The match goes on from here with the clock, the count of ticks, the
+        // view, the palette and the music this computer has. The sounds of
+        // the level it had were stopped with it; the ones that go on for as
+        // long as the level does start again.
+        PlayingLevel = Level;
+        if (gs.Ambient)
+            StartAmbientSound();
+    }
+    else
+    {
     InitNetVars();
 
     SetupAspectRatio();
@@ -1648,6 +1667,7 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
         StartAmbientSound();
     FX_SetVolume(gs.SoundVolume);
     SetSongVolume(gs.MusicVolume);
+    }
 
     TRAVERSE_CONNECT(i)
     {
@@ -1725,6 +1745,29 @@ int SW_LoadNetSnapshot(const uint8_t *data, size_t size)
     s_netSnap = FALSE;
 
     return failed;
+}
+
+// The same for a player of the match the state is of (state sync): the state
+// takes the place of the one this computer has, and the match goes on.
+// Returns 0 when it worked, 1 when the state does not fit this program
+// (nothing was changed), -1 when it could not be read to its end: the level
+// this computer had is gone then.
+int SW_LoadNetSnapshotInPlace(const uint8_t *data, size_t size)
+{
+    int version = 0;
+    if (size < sizeof(version))
+        return 1;
+    memcpy(&version, data, sizeof(version));
+    if (version != GameVersion)
+        return 1;
+
+    MFILE_READ fil = MF_OpenMemRead(data, size);
+
+    s_netSnap = s_netRepair = TRUE;
+    int const failed = LoadGameFrom(fil, 0);
+    s_netSnap = s_netRepair = FALSE;
+
+    return failed ? -1 : 0;
 }
 
 void

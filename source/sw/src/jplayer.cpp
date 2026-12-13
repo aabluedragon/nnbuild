@@ -220,6 +220,11 @@ void adduserquote(const char *daquote)
 {
     int i;
 
+    // A tick run again from the host's state (state sync, latejoin.cpp): what
+    // it says was said the first time.
+    if (SW_NetResyncRerun())
+        return;
+
     SetRedrawScreen(Player+myconnectindex);
 
     for (i=MAXUSERQUOTES-1; i>0; i--)

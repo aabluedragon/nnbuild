@@ -60,9 +60,27 @@ int  SW_NetBarrierGiveUp(int pnum, uint32_t waitStart);
 // Keep the stream of packets to a player inside what the transport holds.
 int  SW_NetDrainWindow(void);
 
+// --- state sync: the host's state repairs a player's, in place -------------
+// (glue/nnbresync.h; how Shadow Warrior does it is described in latejoin.cpp.)
+void SW_NetResyncService(void);     // once a frame, between two ticks of a running match (MoveLoop)
+// A packet of type PACKET_TYPE_RESYNC_ASK, _PIECE or _DONE.
+void SW_NetResyncPacket(int from, const uint8_t *pkt, int len);
+void SW_NetResyncNewCount(void);    // the count of ticks starts again (InitNetVars)
+// Around each tick the game loop runs. Begin: nonzero when the tick was run
+// before and is run again from the host's state (then End is called after it).
+int  SW_NetResyncTickBegin(int32_t tick);
+void SW_NetResyncTickEnd(void);
+int  SW_NetResyncRerun(void);       // inside such a tick: no sound, no message twice
+int  SW_NetResyncQuiet(void);       // a player: such ticks are still to run
+int  SW_NetResyncGaveUp(void);      // a player: the host's state could not be used; the game is out of sync
+int  SW_NetResyncRepairs(void);     // the match has a host whose state repairs a player's
+
 // --- save.cpp: the match as a block of memory ------------------------------
 uint32_t SW_NetSnapshotFormat(void);
 uint8_t *SW_SaveNetSnapshot(size_t *size);
 int      SW_LoadNetSnapshot(const uint8_t *data, size_t size);
+// In place of the state of a running match; 0, 1 (it does not fit, nothing
+// changed) or -1 (it could not be read to its end; the level is gone).
+int      SW_LoadNetSnapshotInPlace(const uint8_t *data, size_t size);
 
 #endif

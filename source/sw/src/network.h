@@ -48,6 +48,9 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define PACKET_TYPE_SERVER_COMMAND                  44  // player -> host: a "!command" for the host's script (scripting.cpp)
 #define PACKET_TYPE_SERVER_MESSAGE                  45  // host -> player: a line from the host's script, shown as "Server: ..."
 #define PACKET_TYPE_PLAYER_SKIN                     46  // a player's skin on Duke Nukem 3D's levels; how they are drawn, not game state
+#define PACKET_TYPE_RESYNC_ASK                      47  // state sync, player -> host: send me the state of the match (latejoin.cpp)
+#define PACKET_TYPE_RESYNC_PIECE                    48  // state sync, host -> player: a piece of the state it takes in place
+#define PACKET_TYPE_RESYNC_DONE                     49  // state sync, player -> host: took it (or could not)
 #define PACKET_TYPE_SCORE_PING                      60  // scoreboard ping probe/echo (glue/nnbscore.h); not game state
 
 #define PACKET_TYPE_NULL_PACKET                     127
@@ -74,6 +77,9 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //   RTS          [type][sound 1]
 //   VERSION      [type][version 4]
 //   MESSAGE      [type][text][0]
+//   RESYNC_ASK   [type][why 1][tick 4][base 4]        (glue/nnbresync.h)
+//   RESYNC_PIECE [type][id 1][piece 2][pieces 2][bytes 2][data]
+//   RESYNC_DONE  [type][tick 4][at 4][ok 1]
 #include "nnbpacket.h"
 #define PACKET_PROXY_HEAD 2
 #define PACKET_NAME_LEN   32
@@ -91,6 +97,7 @@ extern short NumSyncBytes;
 void InitPrediction(PLAYERp pp);
 void PredictAdvance(void);
 void PredictReset(void);
+void PredictRestart(int tick);
 unsigned int PredictCursor(void);
 void CorrectPrediction(int actualfifoplc);
 SWBOOL PredictionCanFollow(PLAYERp pp);
@@ -99,6 +106,10 @@ void SimTickRan(void);
 int SimSmoothRatio(void);
 void PredictWeaponFrame(PLAYERp pp);
 void PredictWeaponBob(struct PANEL_SPRITEstruct *psp, int *x, int *y);
+
+// State sync (latejoin.cpp): the tick being run was run before and is run
+// again from the host's state. It plays no sound and says nothing twice.
+int SW_NetResyncRerun(void);
 
 //TENSW: safe packet senders
 void netsendpacket(int ind, uint8_t* buf, int len);

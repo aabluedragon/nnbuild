@@ -22211,6 +22211,11 @@ void MoveLoop(void)
 
     getpackets();
 
+    // State sync (latejoin.cpp), between two ticks: the host writes its state
+    // down for a player whose state is not the host's any more; that player
+    // takes it here, and the loop below runs the ticks since again.
+    SW_NetResyncService();
+
     PredictAdvance();
 
     //While you have new input packets to process...
@@ -22251,8 +22256,14 @@ void MoveLoop(void)
             break;
         }
 
+        // A tick that was run before and is run again from the host's state
+        // (state sync) is silent, leaves this player's view alone, and is not
+        // a tick on the clock things are drawn by.
+        int const rerun = SW_NetResyncTickBegin((int32_t)movefifoplc);
         domovethings();
-        if (CommEnabled)
+        if (rerun)
+            SW_NetResyncTickEnd();
+        else if (CommEnabled)
             SimTickRan();
 
         // The level (or the game) ended in this tick.  Run no tick after it:

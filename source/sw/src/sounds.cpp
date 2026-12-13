@@ -955,6 +955,11 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
     if (Prediction)
         return -1;
 
+    // A tick run again from the host's state (state sync, latejoin.cpp): its
+    // sounds were heard the first time.
+    if (SW_NetResyncRerun())
+        return -1;
+
     if (!gs.FxOn)
         return -1;
 
@@ -2164,6 +2169,11 @@ Set3DSoundOwner(short spritenum)
 
     p = voc3dend;
     if (!p) return;
+
+    // (No sound was put on the list by a tick that is run again, state sync:
+    // the last one on it is some other sound.)
+    if (SW_NetResyncRerun())
+        return;
 
     // Queue up sounds with ambient flag even if they didn't play right away!
     if (p->handle != -1 || TEST(p->flags,v3df_ambient))

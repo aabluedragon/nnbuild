@@ -1003,6 +1003,7 @@ InitNetVars(void)
     memset(&AveragePacket, 0, sizeof(AveragePacket));
     Net_StreamReset();
     SW_NetInputEpochStarted();
+    SW_NetResyncNewCount();     // a state on its way to a player is of the old count (state sync)
 }
 
 // ---------------------------------------------------------------------------
@@ -2340,6 +2341,15 @@ getpackets(void)
             PlayerQuitMenuLevel = otherconnectindex;
             break;
         }
+
+        // State sync (latejoin.cpp): a player asks for the host's state of the
+        // match, a piece of it comes, or a player says it took it. The pieces
+        // are only kept here; the state is taken between two ticks (MoveLoop).
+        case PACKET_TYPE_RESYNC_ASK:
+        case PACKET_TYPE_RESYNC_PIECE:
+        case PACKET_TYPE_RESYNC_DONE:
+            SW_NetResyncPacket(otherconnectindex, packbuf, packbufleng);
+            break;
 
         case PACKET_TYPE_PLAYER_READY:
             Player[otherconnectindex].playerreadyflag++;
