@@ -3,10 +3,12 @@
 # loss of sync, and must not see one where there is none. For each game a host
 # runs a match and a player joins it; the player spoils its own random numbers
 # on purpose (NNB_DESYNC_AT) a few seconds after it joined. The test passes when
-# both the host and the player report the loss of sync (Duke: the player
-# reports it and leaves to join again, the host sees it leave for that), and a
-# second run of the same match without the switch reports none. Everything runs on this computer,
-# with no window and no sound.
+# both the host and the player report the loss of sync, and a second run of
+# the same match without the switch reports none. Everything runs on this
+# computer, with no window and no sound.
+#
+# This is the test of the check alone. What happens next (the player is given
+# the host's state and plays on) is tests/statesync/run.sh.
 #
 #   NNB_DATA=$HOME/dev/build247/data tests/desync/run.sh [duke] [sw] [blood] [rr] [exhumed]
 #
@@ -67,10 +69,7 @@ run() {   # <game> <spoil: 0|1>
         env $env "$B" -usecwd $ma "${join[@]}" < /dev/null > out.txt 2>&1 ) &
     wait
     local h p spoiled
-    # A Duke player that lost sync with the host leaves at once to join again
-    # (in sync); the host sees it leave for that.
-    local hostre="$SYNCRE"; [ "$spoil" = 1 ] && [ $g = duke ] && hostre="$SYNCRE|left to reconnect"
-    h=$(grep -aciE "$hostre" "$T/host/out.txt"); p=$(grep -aciE "$SYNCRE" "$T/player/out.txt")
+    h=$(grep -aciE "$SYNCRE" "$T/host/out.txt"); p=$(grep -aciE "$SYNCRE" "$T/player/out.txt")
     spoiled=$(grep -ac "NNB_DESYNC_AT\|DESYNC_AT" "$T/player/out.txt")
     if [ "$spoil" = 1 ]; then
         if [ "$spoiled" -eq 0 ]; then echo "FAIL $g spoiled: the player never spoiled its game ($T)"; fail=1

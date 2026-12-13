@@ -4,16 +4,19 @@ This page explains, in plain language, what happens between the computers in
 a match. You do not need it to play or to host. It is here for players and
 server owners who want to know why NNBuild behaves the way it does.
 
-It describes the Duke Nukem 3D family. The technical version, written for
+It describes the Duke Nukem 3D family; the other games work the same way
+where this page does not say otherwise. The technical version, written for
 people who work on the code, is
 [NETCODE.md](https://github.com/aabluedragon/nnbuild/blob/multiplayer/source/nnbuild/NETCODE.md).
 
 ## Every computer runs the whole game
 
 In many online games one server works out what happens and tells everyone the
-result. NNBuild works differently. Every computer in the match runs the
-complete game: every monster, every door, every rocket. The computers do not
-send each other where things are. They only send what each player pressed.
+result many times a second. NNBuild sends far less. Every computer in the
+match runs the complete game: every monster, every door, every rocket. While
+all goes well the computers do not send each other where things are. They
+only send what each player pressed. The host's game is still the one that
+counts, as [described below](#the-hosts-game-is-the-truth).
 
 The game moves forward in small steps, about 30 each second. For each step the
 host collects the input of every player and sends the full set to everyone.
@@ -53,23 +56,48 @@ replace the game's rules, and the rules are read once, when the game starts.
 So the server starts again with the new pack, and every player's game
 restarts, fetches the pack and joins the new match.
 
-## What a desync is
+## The host's game is the truth
 
-A **desync** is the moment when one computer's game stops matching the others.
-It may start small: a monster one step to the left. But every later step
-builds on the one before, so the difference grows until the players are no
-longer in the same match.
+Every computer works the match out for itself, but only one of them decides
+what really happened: the host. If a player's game ever comes out differently
+from the host's, the host's game wins.
+
+A difference like that is called a **desync**. It may start small: a monster
+one step to the left. But every later step builds on the one before, so left
+alone it would grow until the player is no longer in the same match.
 
 NNBuild watches for this constantly. On every step each computer sums up its
 view of the game in a few short check values: the players' positions and
 state, the monsters and other objects, the projectiles, the map and the random
 numbers. Each player's values are compared with the host's.
 
-A copy of the game that has drifted cannot be steered back, because nobody
-knows which earlier step went wrong. So NNBuild does the reliable thing. The
-player's game says that it has lost sync, restarts itself and joins the match
-again as a new arrival, which brings it a fresh copy of the host's game. The
-player's score is given back afterwards.
+When they differ, the host writes down the whole match as it stands, the same
+way a saved game is made, and sends it to that one player. The player's game
+takes it over while it plays: it loads the host's match between two frames,
+plays the few steps that happened since from the inputs it already has, and
+goes on. That takes one long frame. There is no loading screen, the match does
+not stop, and the other players notice nothing.
+
+The first time, the player is sent the whole match (about 200 KB in Duke
+Nukem 3D, 2.4 MB in Ion Fury). After that the host and the player both know
+what the player was last given, so the next time only what changed since is
+sent: a few kilobytes.
+
+The same thing rescues a computer that **cannot keep up**. A player whose
+game has fallen more than three seconds behind the match, because the machine
+is too slow or was busy with something else, asks the host for the match as it
+is now and jumps to it, where it used to play every missed step first.
+
+Before version 1.0.39 a copy of the game that had drifted could not be steered
+back. Duke Nukem 3D and Ion Fury restarted the player's game to join again;
+the other games showed `OUT OF SYNC` and carried on wrongly.
+
+Why keep working the match out on every computer at all, if the host decides?
+Because it costs nothing to send and nothing to wait for. Your game does not
+have to be told where every monster is thirty times a second, and it does not
+show the world a moment late to smooth over missing news. It also means your
+own moves can be shown the instant you press, worked out by the same rules the
+host will use.
 
 ## How joining a running match works
 
@@ -114,8 +142,9 @@ player into a different match.
 ## Why some changes must be host commands
 
 Suppose a host could simply add a monster to its own copy of the game. The
-monster would exist on the host and nowhere else, and the match would desync
-at once. The same goes for removing a player or clearing all monsters.
+monster would exist on the host and nowhere else, and every player's game
+would differ from the host's at once and have to be sent the whole match. The
+same goes for removing a player or clearing all monsters.
 
 So changes like these go through commands that every computer carries out
 together. The host picks a step a short time in the future, and tells every

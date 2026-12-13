@@ -211,8 +211,7 @@ Without either option, a player who connects after the match has started is
 turned away with a message saying so. This includes a player who dropped and
 started the game again.
 
-With one of these options a player can also leave and come back, and can be
-brought back automatically after losing sync. See
+With one of these options a player can also leave and come back. See
 [Playing online](playing-online.md#leaving-and-coming-back).
 
 When a player joins a running match, the match pauses for everyone while the
@@ -233,8 +232,13 @@ sends the running match in a form both kinds read the same way. Host with the
 
 ## Async and lockstep
 
-NNBuild keeps every player's game identical by running the same steps on every
-computer. There are two ways to pace those steps.
+NNBuild runs the same steps on every computer, and the host's game is the one
+that counts: a player's game that comes out differently, or falls far behind,
+is sent the host's match and takes it over while it plays
+([How multiplayer works](how-it-works.md#the-hosts-game-is-the-truth)). There
+are two ways to pace the steps. In the normal one each player feels only their
+own connection's delay; in the other, which the host has to ask for, everyone
+feels the same delay.
 
 **Async** is the normal mode in every game since 1.0.38. The host never
 waits. Each player's computer sends its input to the host, and the host makes
@@ -257,15 +261,17 @@ by all. There is no lag countdown in async mode, because the match never stops
 for a slow player. A player whose connection goes completely silent is still
 removed after a few seconds.
 
-**Lockstep** is turned on by the host with `--lockstep` (short `-lck`).
+**Lockstep** makes the delay equal for all players. It is off unless the
+host turns it on with `--lockstep` (short `-lck`).
 
 ```sh
 nnbuild --name ARENA --startnow --lockstep --coop 1 --volume 1 --level 1 --net /n0:8
 ```
 
 The match moves forward only when the host has every player's input for the
-next step. Everyone sees the same thing at the same moment. The cost is that
-one slow connection slows everybody. NNBuild limits the damage with a
+next step. Everyone sees the same thing at the same moment, and nobody has
+the advantage of a faster connection. The cost is that one slow connection
+slows everybody. NNBuild limits the damage with a
 countdown and a vote, described in
 [Playing online](playing-online.md#when-a-player-lags).
 
@@ -275,8 +281,8 @@ A match always runs in lockstep in [peer-to-peer mode](#peer-to-peer-mode), in
 Blood's `-broadcast` mode, and in Shadow Warrior when the host sends several
 steps in one packet (`-f2`, `-f4`, `-f8`).
 
-Since 1.0.38 every player needs 1.0.38 or later: an older one is refused when
-it connects.
+Every player needs the host's version, 1.0.39 or later: an older one is
+refused when it connects.
 
 ## Peer-to-peer mode
 
