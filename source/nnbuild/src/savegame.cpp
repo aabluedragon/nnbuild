@@ -538,7 +538,9 @@ int32_t G_LoadPlayer(int32_t spot)
     if (spot != LATEJOIN_SAVE_SPOT)
         Net_WaitForPlayers();
 
-    FX_StopAllSounds();
+    // (A state taken in place: what this computer hears goes on.)
+    if (!g_netResyncLoading)
+        FX_StopAllSounds();
 
     if (numplayers > 1 || lateJoinSnapshot)
     {
@@ -865,6 +867,10 @@ int32_t G_LoadPlayer(int32_t spot)
     }
 
     {
+        // (A state taken in place: the music, the sounds and the echo of the
+        // room are this computer's and go on as they are.)
+        if (!g_netResyncLoading)
+        {
         int32_t musicIdx = (ud.music_episode * MAXLEVELS) + ud.music_level;
 
         if (G_HaveUserMap() && ud.music_level == USERMAPMUSICFAKELEVEL && ud.music_episode == USERMAPMUSICFAKEVOLUME)
@@ -888,19 +894,21 @@ int32_t G_LoadPlayer(int32_t spot)
 
         if (ud.config.MusicToggle)
             S_PauseMusic(false);
+        }
 
         if (!g_netResyncLoading)   // (its caller keeps the menu as it is)
             ud.gm = MODE_GAME;
         ud.recstat = 0;
 
-        if (g_player[myconnectindex].ps->jetpack_on)
+        if (g_player[myconnectindex].ps->jetpack_on && !g_netResyncLoading)
             A_PlaySound(DUKE_JETPACK_IDLE, g_player[myconnectindex].ps->i);
 
         g_restorePalette = 1;
         P_UpdateScreenPal(g_player[myconnectindex].ps);
         G_UpdateScreenArea();
 
-        FX_SetReverb(0);
+        if (!g_netResyncLoading)
+            FX_SetReverb(0);
 
         if (ud.lockout == 0)
         {

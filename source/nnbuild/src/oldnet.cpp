@@ -3920,8 +3920,11 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     int32_t const myScreenpeek = screenpeek;
     auto const myAutoRun = ud.auto_run;
     auto const myCrosshair = ud.crosshair;
+    auto const myMusicEpisode = ud.music_episode;
+    auto const myMusicLevel = ud.music_level;
     static decltype(show2dsector) myMap;
     Bmemcpy(myMap, show2dsector, sizeof(myMap));
+    S_ResyncNoteVoices();   // what it hears goes on
 
     g_netResyncLoading = 1;
     g_dfStore = 1;
@@ -3936,7 +3939,10 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     screenpeek = myScreenpeek;
     ud.auto_run = myAutoRun;
     ud.crosshair = myCrosshair;
+    ud.music_episode = myMusicEpisode;
+    ud.music_level = myMusicLevel;
     Bmemcpy(show2dsector, myMap, sizeof(myMap));
+    S_ResyncStopStrayVoices();
 
     // What the savegame does not hold, as for a newcomer.
     Bmemcpy(lateJoinGoRNG, rng, sizeof(lateJoinGoRNG));
