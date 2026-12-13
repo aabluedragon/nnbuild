@@ -1360,6 +1360,39 @@ void StopSpriteSound(short nSprite)
     }
 }
 
+// NNBuild, state sync (nnbnet.cpp): a player takes the host's state in place
+// and what it hears goes on: its sounds are not stopped as a loaded game's
+// are. Only a sound whose sprite is not the same one after the load (the
+// player's game had gone its own way: there the sprite is free now, or a
+// thing of another kind) is stopped, or it would follow that other thing
+// about, and a looping one would never end. What kind of thing a sprite is,
+// its list says (statnum); its picture changes with every frame it is drawn
+// in.
+static short s_resyncSoundStat[kMaxActiveSounds];
+
+void SoundResyncNote(void)
+{
+    for (int i = 0; i < kMaxActiveSounds; i++)
+    {
+        int const nSprite = sActiveSound[i].nSprite;
+        s_resyncSoundStat[i] = (dig && (unsigned)nSprite < (unsigned)kMaxSprites && FX_SoundValidAndActive(sActiveSound[i].hFX))
+                               ? sprite[nSprite].statnum : -1;
+    }
+}
+
+void SoundResyncStopStray(void)
+{
+    for (int i = 0; i < kMaxActiveSounds; i++)
+    {
+        int const nSprite = sActiveSound[i].nSprite;
+        if (s_resyncSoundStat[i] < 0 || (unsigned)nSprite >= (unsigned)kMaxSprites)
+            continue;
+        if (sprite[nSprite].statnum != s_resyncSoundStat[i] && FX_SoundValidAndActive(sActiveSound[i].hFX))
+            FX_StopSound(sActiveSound[i].hFX);
+        s_resyncSoundStat[i] = -1;
+    }
+}
+
 void StopAllSounds(void)
 {
     KexTactile_StopAll();

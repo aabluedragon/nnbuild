@@ -423,14 +423,20 @@ uint32_t LoadSave::NetworkSnapshotFormat()
 // The EXSN image in memory: what SaveNetworkSnapshot writes to a file. The
 // host writes it between two ticks while the match runs (state sync), so
 // nothing here may change the game.
-uint8_t* LoadSave::SaveNetworkSnapshotMemory(int32_t* pSize)
+uint8_t* LoadSave::SaveNetworkSnapshotMemory(int32_t nHead, int32_t* pSize, int32_t* pCap)
 {
-    *pSize = 0;
+    // (As big as the last one and a little more: the block is not grown
+    // again and again while it is written.)
+    static int32_t nLastCap;
+    *pSize = *pCap = 0;
+    if (nHead < 0)
+        return NULL;
     s_networkSnapshot = 1;
     KexWall_ClipEnd();
-    s_memOut = NULL;
-    s_memOutSize = s_memOutCap = 0;
-    s_memOutFailed = 0;
+    s_memOutCap = nLastCap > nHead ? nLastCap : nHead + (1 << 20);
+    s_memOut = (uint8_t *)malloc(s_memOutCap);
+    s_memOutSize = nHead;
+    s_memOutFailed = s_memOut == NULL;
     s_memOutOn = 1;
 
     for (LoadSave* rover = LoadSave::head.next; rover != &LoadSave::head; rover = rover->next)
@@ -440,20 +446,22 @@ uint8_t* LoadSave::SaveNetworkSnapshotMemory(int32_t* pSize)
     s_networkSnapshot = 0;
     uint8_t *pImage = s_memOut;
     s_memOut = NULL;
-    if (s_memOutFailed || s_memOutSize <= 0)
+    if (s_memOutFailed || s_memOutSize <= nHead)
     {
         free(pImage);
         return NULL;
     }
-    *pSize = s_memOutSize;
+    *pSize = s_memOutSize - nHead;
+    *pCap = s_memOutCap;
+    nLastCap = s_memOutSize + (64 << 10);
     return pImage;
 }
 
 // A player in the match takes the host's image in place (state sync). The
 // world becomes the host's. What is this computer's own stays: every module
 // steps over those values (ReadMine), and what depends on who is looking is
-// put right below. Sounds go on playing and nothing is drawn or reset: this
-// runs between two frames of a running match.
+// put right below. Sounds and music go on playing and nothing is drawn or
+// reset: this runs between two frames of a running match.
 const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize)
 {
     if (!pImage || nSize <= 0)
@@ -476,8 +484,14 @@ const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t 
 
     KexWall_ClipEnd();
 
+    // What this computer hears goes on (a loaded game's sounds are stopped):
+    // only a sound of a sprite that is not the same one after the load is.
+    SoundResyncNote();
+
     for (LoadSave* rover = LoadSave::head.next; rover != &LoadSave::head; rover = rover->next)
         rover->Load();
+
+    SoundResyncStopStray();
 
     int const bad = s_memInShort || s_memInPos != s_memInSize;
     s_memInOn = 0;

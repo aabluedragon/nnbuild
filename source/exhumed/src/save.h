@@ -70,11 +70,14 @@ public:
     static int IsNetworkSnapshot();
     static uint32_t NetworkSnapshotFormat();
     // State sync (nnbnet.cpp, glue/nnbresync.h): the same image written to
-    // memory (free() it), between two ticks of a running match, and taken in
-    // place by a player in the match: the world becomes the host's, and what
-    // is this computer's own stays (ReadMine). The second returns NULL, or
-    // why the image could not be used.
-    static uint8_t* SaveNetworkSnapshotMemory(int32_t* pSize);
+    // memory, between two ticks of a running match, and taken in place by a
+    // player in the match: the world becomes the host's, and what is this
+    // computer's own stays (ReadMine). The first returns a malloc()ed block
+    // of *pCap bytes with the image's *pSize bytes behind nHead free ones
+    // (room for what the caller puts in front, so that the image is not
+    // copied again). The second returns NULL, or why the image could not be
+    // used.
+    static uint8_t* SaveNetworkSnapshotMemory(int32_t nHead, int32_t* pSize, int32_t* pCap);
     static const char* LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize);
     static int IsInPlace();
     // Testing aid (NNB_EXNET_STATESUMS, nnbnet.cpp): a line for every value

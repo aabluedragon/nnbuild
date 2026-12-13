@@ -140,6 +140,9 @@ short PlayFX2(unsigned short nSound, short nSprite);
 short PlayFXAtXYZ(unsigned short nSound, int x, int y, int z, int nSector);
 short D3PlayFX(unsigned short nSound, short nSprite);
 void StopSpriteSound(short nSprite);
+// NNBuild, state sync: around a state taken in place (save.cpp).
+void SoundResyncNote(void);
+void SoundResyncStopStray(void);
 
 void StartSwirlies();
 void UpdateSwirlies();

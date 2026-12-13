@@ -2655,6 +2655,8 @@ static void ExNet_ScorePingPulse(void)
 //                         nothing is wrong: every load must leave it in sync
 //   NNB_RESYNC_EVERY=<ms> (host) least time between two states for a player
 //   NNB_DESYNC_AT / NNB_DESYNC_EVERY  (player) spoil the game on purpose
+//   NNB_SLOW_TICK=<ms>[,<from>[,<to>]]  (player) every tick takes that much
+//                         longer: it falls behind and jumps to the state
 //   NNB_EXNET_STATESUMS=<n>  every n ticks, a checksum of every value of the
 //                         state to exnet-statesums.txt, to compare two machines
 //   NNB_EXNET_RESYNC_HOLD=<n>  (player) a state comes n ticks late: that many
@@ -2697,14 +2699,14 @@ static uint8_t *ExNet_ResyncWrite(int32_t *size, int32_t *tick)
     double const t0 = timerGetFractionalTicks();
     *size = 0;
     *tick = (int32_t)s_netTick;
-    int32_t bytes = 0;
-    uint8_t *const image = LoadSave::SaveNetworkSnapshotMemory(&bytes);
-    if (!image)
+    // The image is written where the state will hold it (behind the room for
+    // the state's head and the section's), and is not copied again.
+    int32_t bytes = 0, cap = 0;
+    uint8_t *const block = LoadSave::SaveNetworkSnapshotMemory(NNB_STATE_HEAD + 8, &bytes, &cap);
+    if (!block)
         return nullptr;
     nnb_statewriter_t sw;
-    NNB_StateBegin(&sw);
-    NNB_StateAdd(&sw, "SAVE", image, bytes);
-    free(image);
+    NNB_StateBeginIn(&sw, block, cap, "SAVE", bytes);      // (the block is the writer's from here)
     uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_EXHUMED, LoadSave::NetworkSnapshotFormat(), s_netTick, false, size);
     if (state)
         LOG_F(INFO, "State sync: the state of tick %u (%d bytes) written in %.1f ms", s_netTick, (int)*size,
@@ -2717,8 +2719,9 @@ static uint8_t *ExNet_ResyncWrite(int32_t *size, int32_t *tick)
 static const char *ExNet_ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick)
 {
     double const t0 = timerGetFractionalTicks();
+    // (Read where it lies: it is not packed, and the caller keeps it.)
     nnb_state_t st;
-    if (!NNB_StateOpen(&st, container, size, NNB_GAME_EXHUMED, LoadSave::NetworkSnapshotFormat()))
+    if (!NNB_StateOpenEx(&st, container, size, NNB_GAME_EXHUMED, LoadSave::NetworkSnapshotFormat(), true))
         return st.error;
     int32_t bytes = 0;
     const uint8_t *const image = NNB_StateFind(&st, "SAVE", &bytes);
@@ -3246,6 +3249,11 @@ void ExNet_EndTick(void)
                   (int)PlayerList[nLocalPlayer].nHealth);
         }
     }
+
+    // Test (NNB_SLOW_TICK, glue/nnbresync.h): a player's computer too slow
+    // for the match, which falls behind and is given the state to jump to.
+    if (!ExNet_IsServer())
+        NNB_ResyncTestSlowTick((int32_t)t);
 }
 
 // ---------------------------------------------------------------------------
