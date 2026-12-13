@@ -150,6 +150,10 @@ OLDNET_EXTERN int32_t g_netLateJoinerReady; // Joiner reached the main loop; saf
 OLDNET_EXTERN int32_t g_lateJoinFreeze; // Master: input flow paused for a state transfer.
 OLDNET_EXTERN int32_t g_netReconnectPending; // Client: desynced, reconnect from a fresh process.
 OLDNET_EXTERN int32_t g_netResyncLoading;    // Player: taking the host's state in place (G_LoadPlayer keeps the match's counts).
+OLDNET_EXTERN const uint8_t *g_netLoadMem;   // Player: G_LoadPlayer(LATEJOIN_SAVE_SPOT) reads these bytes, not the file.
+OLDNET_EXTERN int32_t g_netLoadMemSize;
+OLDNET_EXTERN int32_t g_netSaveMemHead;      // Host: G_SavePlayer(LATEJOIN_SAVE_SPOT) writes to memory, behind this many free bytes (0: to the file).
+uint8_t *G_TakeSaveMemory(int32_t *size, int32_t *cap);   // ... and this is that block (free()); NULL if there is none
 OLDNET_EXTERN char g_netDesyncReason[64];    // Client: which sync stream first diverged.
 void Net_StoreProcessArgs(int32_t argc, char const * const *argv);
 void Net_ClientReconnect(void);
@@ -195,6 +199,7 @@ void Net_PeerCheckLateJoin(void);
 void Net_LateJoinCatchUp(void);   // joiner: simulate the ticks since the state, come in at the GO
 // State sync (glue/nnbresync.h): the host's state of the match is the truth.
 void Net_ResyncService(void);     // every frame of a match, between two ticks: the host's and the player's steps
+void Net_ResyncTestSlowTick(void);   // a test: this computer is too slow for the match
 bool Net_ResyncQuiet(void);       // player: running those ticks again (no sound, nothing said)
 bool Net_ResyncApplies(void);     // the match has a host whose state repairs a player's (not peer-to-peer)
 int G_LateJoinSimTick(void);      // game.cpp: one game tick, for the joiner catching up

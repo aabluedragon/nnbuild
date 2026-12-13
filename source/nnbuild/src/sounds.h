@@ -113,6 +113,8 @@ void S_DetachSoundsFromSprite(int spriteNum);
 // NNBuild: the game logic's own record of its sounds in a network game (sounds.cpp)
 void S_SimSoundReset(void);
 void S_SimSoundWrite(FILE *fil);
+void S_ResyncNoteVoices(void);        // state sync: before a state is taken in place ...
+void S_ResyncStopStrayVoices(void);   // ... and after: sounds whose sprite is another one now stop
 int  S_SimSoundRead(int fil);
 
 // Music Playback

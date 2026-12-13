@@ -3511,28 +3511,46 @@ static void Net_AnnounceLateJoin(int32_t slot)
 static uint8_t *Net_BuildLateJoinState(int32_t *outLen, bool forRepair)
 {
     *outLen = 0;
+    // A repair's state is written straight to memory where that can be done
+    // (savegame.cpp), with room in front for what goes before it here.
+    int32_t const memHead = NNB_STATE_HEAD + 8;
     g_dfStore = forRepair;
+    g_netSaveMemHead = forRepair ? memHead : 0;
     int const saved = G_SavePlayer(LATEJOIN_SAVE_SPOT);
     g_dfStore = 0;
+    g_netSaveMemHead = 0;
+    int32_t memSize = 0, memCap = 0;
+    uint8_t *const mem = G_TakeSaveMemory(&memSize, &memCap);
     if (saved)
     {
+        free(mem);
         LOG_F(ERROR, "Late join: failed to write the state snapshot");
         return nullptr;
     }
 
-    int32_t const fil = kopen4loadfrommod("egamlj.sav", 0);
-    if (fil == -1)
-    {
-        LOG_F(ERROR, "Late join: failed to read back the state snapshot");
-        return nullptr;
-    }
-
-    int32_t const saveLen = kfilelength(fil);
     nnb_statewriter_t sw;
-    NNB_StateBegin(&sw);
-    uint8_t *const save = saveLen > 0 ? NNB_StateAdd(&sw, "SAVE", nullptr, saveLen) : nullptr;
-    bool const haveSave = save && kread(fil, save, saveLen) == saveLen;
-    kclose(fil);
+    int32_t saveLen = 0;
+    bool haveSave = false;
+    if (mem)
+    {
+        saveLen = memSize - memHead;
+        NNB_StateBeginIn(&sw, mem, memCap, "SAVE", saveLen);
+        haveSave = saveLen > 0;
+    }
+    else
+    {
+        int32_t const fil = kopen4loadfrommod("egamlj.sav", 0);
+        if (fil == -1)
+        {
+            LOG_F(ERROR, "Late join: failed to read back the state snapshot");
+            return nullptr;
+        }
+        saveLen = kfilelength(fil);
+        NNB_StateBegin(&sw);
+        uint8_t *const save = saveLen > 0 ? NNB_StateAdd(&sw, "SAVE", nullptr, saveLen) : nullptr;
+        haveSave = save && kread(fil, save, saveLen) == saveLen;
+        kclose(fil);
+    }
 
     int32_t rng[LATEJOIN_RNG_COUNT];
     Net_TakeLateJoinRNG(rng);
@@ -3844,7 +3862,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
 {
     double const t0 = timerGetFractionalTicks();
     nnb_state_t state;
-    if (!NNB_StateOpen(&state, container, size, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT))
+    if (!NNB_StateOpenEx(&state, container, size, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT, true))
         return state.error;
     int32_t saveLen = 0, rngLen = 0, tickLen = 0;
     uint8_t const *const save = NNB_StateFind(&state, "SAVE", &saveLen);
@@ -3881,20 +3899,6 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     for (int32_t i = 0; i < LATEJOIN_RNG_COUNT; i++)
         rng[i] = (int32_t)NNB_Get32(&rr);
 
-    char temp[BMAX_PATH];
-    if (g_modDir[0] != '/')
-        Bsnprintf(temp, sizeof(temp), "%s/egamlj.sav", g_modDir);
-    else
-        Bstrcpy(temp, "egamlj.sav");
-    buildvfs_FILE fil = buildvfs_fopen_write(temp);
-    if (fil == NULL)
-    {
-        NNB_StateFree(&state);
-        return "it could not be written to a file";
-    }
-    buildvfs_fwrite(save, 1, saveLen, fil);
-    buildvfs_fclose(fil);
-    NNB_StateFree(&state);
 
     // What is this computer's own and a saved game holds anyway: the menu,
     // the view, the map as far as seen, a few settings.
@@ -3902,15 +3906,24 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     int32_t const myScreenpeek = screenpeek;
     auto const myAutoRun = ud.auto_run;
     auto const myCrosshair = ud.crosshair;
+    auto const myMusicEpisode = ud.music_episode;
+    auto const myMusicLevel = ud.music_level;
     static decltype(show2dsector) myMap;
     Bmemcpy(myMap, show2dsector, sizeof(myMap));
+    S_ResyncNoteVoices();   // what it hears goes on
 
+    // The savegame is read where it lies in the state, not from a file.
     g_netResyncLoading = 1;
     g_dfStore = 1;
+    g_netLoadMem = save;
+    g_netLoadMemSize = saveLen;
     multiflag = 0;
     int const failed = G_LoadPlayer(LATEJOIN_SAVE_SPOT);
+    g_netLoadMem = nullptr;
+    g_netLoadMemSize = 0;
     g_dfStore = 0;
     g_netResyncLoading = 0;
+    NNB_StateFree(&state);
     if (failed)
         return "the game could not load it";
 
@@ -3918,7 +3931,10 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     screenpeek = myScreenpeek;
     ud.auto_run = myAutoRun;
     ud.crosshair = myCrosshair;
+    ud.music_episode = myMusicEpisode;
+    ud.music_level = myMusicLevel;
     Bmemcpy(show2dsector, myMap, sizeof(myMap));
+    S_ResyncStopStrayVoices();
 
     // What the savegame does not hold, as for a newcomer.
     Bmemcpy(lateJoinGoRNG, rng, sizeof(lateJoinGoRNG));
@@ -4041,6 +4057,8 @@ struct DukeResyncPlayer
             LOG_F(INFO, "%s", text);
     }
 };
+
+void Net_ResyncTestSlowTick(void) { NNB_ResyncTestSlowTick(movefifoplc); }
 
 void Net_ResyncService(void)
 {
