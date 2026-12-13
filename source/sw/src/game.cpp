@@ -22223,6 +22223,7 @@ void MoveLoop(void)
         g_lag.jitter = 0;
 
     // The lockstep loop every game shares (glue/nnblockstep.h).
+    uint32_t const loopBegan = timerGetTicks();
     while (NNB_LockstepDue(&g_lag, (int32_t)Player[myconnectindex].movefifoend, (int32_t)movefifoplc))
     {
         // A tick runs once every player's input for it is here. Async player:
@@ -22265,12 +22266,25 @@ void MoveLoop(void)
             SW_NetResyncTickEnd();
         else if (CommEnabled)
             SimTickRan();
+        SW_NetResyncTestSlowTick();     // a test's slow computer (NNB_SLOW_TICK)
 
         // The level (or the game) ended in this tick.  Run no tick after it:
         // how many more were ready differs from one computer to the next, and
         // what a player carries into the next level (health, ammunition,
         // flags) would then differ too.
         if (CommEnabled && (ExitLevel || QuitFlag))
+            break;
+
+        // A computer too slow for the match never gets to the end of the
+        // ticks that are due: while it runs them, more come. It used to stay
+        // in this loop then, sent nothing and read nothing, and the host took
+        // it out of the match after five seconds of that. Now the loop is
+        // left after a tenth of a second (a hundred ticks and more on a
+        // computer that keeps up): its input goes out, the screen is drawn,
+        // and state sync, which looks between two ticks (SW_NetResyncService
+        // above), sees how far behind it is and has it jump to the host's
+        // state.
+        if (CommEnabled && timerGetTicks() - loopBegan >= 100)
             break;
 
 #if DEBUG

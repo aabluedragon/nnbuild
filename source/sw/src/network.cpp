@@ -1220,7 +1220,10 @@ UpdateInputs(void)
 // TENSW: this way we are guaranteed that the most advanced player is no more
 // than 200 frames ahead of the most laggy. We're more healthy if the queue
 // doesn't overflow, that's for sure.
-    if (Player[myconnectindex].movefifoend - movefifoplc >= 100)
+// (Counted with a sign: after a state taken in place that is ahead of this
+// player's own input (state sync), the game is ahead of the input for a
+// moment, and the unsigned difference then stopped all input for good.)
+    if ((int)(Player[myconnectindex].movefifoend - movefifoplc) >= 100)
         return;
 
     getinput(&loc, FALSE);

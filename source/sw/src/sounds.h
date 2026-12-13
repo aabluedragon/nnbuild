@@ -72,6 +72,10 @@ extern VOC3D_INFOp voc3dend;
 
 void DoUpdateSounds3D(void);
 void Terminate3DSounds(void);
+// State sync: the sounds go on while the host's state takes the place of
+// this computer's (sounds.cpp).
+void Sounds3DKeepBegin(void);
+int  Sounds3DKeepEnd(SWBOOL levelThere, int *ended);
 
 void Set3DSoundOwner(short spritenum);
 void PlaySpriteSound(short spritenum, int attrib_ndx, Voc3D_Flags flags);

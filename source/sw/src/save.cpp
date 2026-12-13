@@ -1703,12 +1703,9 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
     if (s_netRepair)
     {
         // The match goes on from here with the clock, the count of ticks, the
-        // view, the palette and the music this computer has. The sounds of
-        // the level it had were stopped with it; the ones that go on for as
-        // long as the level does start again.
+        // view, the palette, the music and the sounds this computer has (the
+        // caller keeps the sounds: Sounds3DKeepBegin).
         PlayingLevel = Level;
-        if (gs.Ambient)
-            StartAmbientSound();
     }
     else
     {
@@ -1895,8 +1892,9 @@ template <typename F> static int64_t SpreadWalk(const uint8_t *dir, size_t dirSi
     return (int64_t)cur;
 }
 
-// The stream just written, with its marks in s_marks, spread out (Xfree it).
-static uint8_t *SnapSpread(const uint8_t *stream, size_t size, size_t *outSize)
+// The stream just written, with its marks in s_marks, spread out, behind
+// <head> bytes that are left free (free() it).
+static uint8_t *SnapSpread(const uint8_t *stream, size_t size, size_t head, size_t *outSize)
 {
     int groups = 0;
     for (int k = 0; k < s_markCount; k++)
@@ -1954,15 +1952,21 @@ static uint8_t *SnapSpread(const uint8_t *stream, size_t size, size_t *outSize)
     }
 
     size_t const total = SPREAD_HEAD + dirSize + (size_t)dataSize;
-    uint8_t *const out = (uint8_t *)Xcalloc(1, total);
-    uint32_t const head[4] = { SPREAD_MAGIC, (uint32_t)size, (uint32_t)dirSize, (uint32_t)dataSize };
-    memcpy(out, head, SPREAD_HEAD);
+    uint8_t *const block = (uint8_t *)calloc(1, head + total);
+    if (!block)
+    {
+        Xfree(dir);
+        return NULL;
+    }
+    uint8_t *const out = block + head;
+    uint32_t const first[4] = { SPREAD_MAGIC, (uint32_t)size, (uint32_t)dirSize, (uint32_t)dataSize };
+    memcpy(out, first, SPREAD_HEAD);
     memcpy(out + SPREAD_HEAD, dir, dirSize);
     uint8_t *const data = out + SPREAD_HEAD + dirSize;
     SpreadWalk(dir, dirSize, [&](uint64_t from, uint64_t to, uint32_t len) { memcpy(data + to, stream + from, len); });
     Xfree(dir);
     *outSize = total;
-    return out;
+    return block;
 }
 
 // The stream a spread state was made of (Xfree it), or NULL if <data> is not
@@ -1998,8 +2002,10 @@ static uint8_t *SnapGather(const uint8_t *data, size_t size, size_t *streamSize)
 }
 
 // The running match for a player of it whose state is to be put right: a
-// snapshot, spread out (Xfree it). NULL if it could not be written.
-uint8_t *SW_SaveNetState(size_t *size)
+// snapshot, spread out, <size> bytes behind <head> bytes that are left free
+// for what the caller puts in front (free() the block). NULL if it could not
+// be written.
+uint8_t *SW_SaveNetState(size_t *size, size_t head)
 {
     MFILE_WRITE fil = MF_OpenMemWrite();
 
@@ -2011,7 +2017,7 @@ uint8_t *SW_SaveNetState(size_t *size)
 
     uint8_t *out = NULL;
     if (!saveisshot)
-        out = SnapSpread(fil->mem, fil->size, size);
+        out = SnapSpread(fil->mem, fil->size, head, size);
     MF_Close(fil);
     return out;
 }
