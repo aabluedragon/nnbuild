@@ -79,8 +79,11 @@ int  SW_NetResyncRepairs(void);     // the match has a host whose state repairs 
 uint32_t SW_NetSnapshotFormat(void);
 uint8_t *SW_SaveNetSnapshot(size_t *size);
 int      SW_LoadNetSnapshot(const uint8_t *data, size_t size);
-// In place of the state of a running match; 0, 1 (it does not fit, nothing
-// changed) or -1 (it could not be read to its end; the level is gone).
-int      SW_LoadNetSnapshotInPlace(const uint8_t *data, size_t size);
+// The same for state sync: laid out so that two states of one match differ
+// only where the match does. Taken in place of the state of a running match;
+// 0, 1 (it does not fit, nothing changed) or -1 (it could not be read to its
+// end; the level is gone).
+uint8_t *SW_SaveNetState(size_t *size);
+int      SW_LoadNetStateInPlace(const uint8_t *data, size_t size);
 
 #endif

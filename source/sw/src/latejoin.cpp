@@ -1468,9 +1468,13 @@ int SW_NetLateJoinClient(void)
 // The state is the one a newcomer reads (HostSendMatch): a saved game in
 // memory, which holds nothing packed, here in a container that is not packed
 // either, so that the second state a player needs goes as its difference from
-// the first. A newcomer's is written with the match stopped at a tick every
-// player has reached. This one the host writes between two of its own ticks
-// while the match runs on, and the player gets to that tick by itself.
+// the first. For that difference to be small the saved game is spread out:
+// every sprite's record gets a place of its own, where in the saved game
+// itself each shot fired moves all that follows it (SW_SaveNetState in
+// save.cpp; a few KB then instead of a hundred). A newcomer's is written with
+// the match stopped at a tick every player has reached. This one the host
+// writes between two of its own ticks while the match runs on, and the player
+// gets to that tick by itself.
 //
 // A saved game holds, inside the players' structures, things that are this
 // computer's own; they are kept over the load (ResyncLoad): the input queues
@@ -1587,7 +1591,12 @@ void SW_NetResyncNewCount(void)
     NNB_ResyncHostNewCount(s_resyncHost, MAX_SW_PLAYERS_REG);
     NNB_ResyncPlayerNewCount(&s_resyncPlayer);
     s_resyncRerun = 0;
+    s_resyncGaveUp = 0;
 }
+
+// The part of a state sync state that holds the match: a snapshot, spread
+// out so that two of them differ only where the match does (save.cpp).
+#define RESYNC_SECTION "SPRD"
 
 // Player: reads the host's state (an unpacked container) in place of this
 // computer's and makes its tick the next one to run. Returns NULL, or why it
@@ -1599,7 +1608,7 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     if (!NNB_StateOpen(&state, container, size, NNB_GAME_SW, SW_NetSnapshotFormat()))
         return state.error;
     int32_t saveSize = 0;
-    const uint8_t *const save = NNB_StateFind(&state, "SAVE", &saveSize);
+    const uint8_t *const save = NNB_StateFind(&state, RESYNC_SECTION, &saveSize);
     if (!save || saveSize <= 0)
     {
         NNB_StateFree(&state);
@@ -1649,10 +1658,10 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     memcpy(tempPal, shown->temp_pal, sizeof(tempPal));
     SWBOOL const wasPaused = GamePaused;
 
-    int const failed = SW_LoadNetSnapshotInPlace(save, (size_t)saveSize);
+    int const failed = SW_LoadNetStateInPlace(save, (size_t)saveSize);
     NNB_StateFree(&state);
     if (failed > 0)
-        return "it is of another version of the game";
+        return "it does not fit this version of the game";
 
     for (i = 0; i < MAX_SW_PLAYERS_REG; i++)
     {
@@ -1695,6 +1704,10 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     // (A sound's number at the host means nothing here.)
     for (i = 0; i < MAX_SW_PLAYERS_REG; i++)
         Player[i].nukevochandle = 0;
+    // The numbers on the status bar are drawn once and stay until they
+    // change; they are this computer's own (the host draws none for this
+    // player) and went with the state it had. They are drawn again.
+    SetRedrawScreen(Player + myconnectindex);
     if (GamePaused != wasPaused)
         PauseMultiPlayHere(GamePaused);
 
@@ -1737,7 +1750,7 @@ struct SwResyncHost
     {
         double const t0 = timerGetFractionalTicks();
         size_t rawSize = 0;
-        uint8_t *const raw = SW_SaveNetSnapshot(&rawSize);
+        uint8_t *const raw = SW_SaveNetState(&rawSize);
         if (!raw)
         {
             // (A state the save tables do not know; it may be possible in a moment.)
@@ -1746,7 +1759,7 @@ struct SwResyncHost
         }
         nnb_statewriter_t sw;
         NNB_StateBegin(&sw);
-        NNB_StateAdd(&sw, "SAVE", raw, (int32_t)rawSize);
+        NNB_StateAdd(&sw, RESYNC_SECTION, raw, (int32_t)rawSize);
         Xfree(raw);
         *tick = (int32_t)movefifoplc;
         uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_SW, SW_NetSnapshotFormat(), movefifoplc, false, size);

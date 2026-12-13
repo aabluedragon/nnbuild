@@ -321,6 +321,45 @@ static uint32_t SnapSize(snap_field_t const *fields, size_t count)
 #define SNAP_READ(fil, obj, T) SnapRead((fil), (obj), snap_##T, ARRAY_SIZE(snap_##T), sizeof(T))
 #define SNAP_SIZE(T) SnapSize(snap_##T, ARRAY_SIZE(snap_##T))
 
+// ---------------------------------------------------------------------------
+// Where the parts of a snapshot begin (state sync, see SnapSpread below).
+//
+// A snapshot is a stream: a sprite that is there takes its bytes and one that
+// is not takes none, so every shot fired moves all that follows it. While a
+// state for state sync is written, SaveGameTo notes where each part of
+// varying length begins. Nothing goes to the stream for it: a snapshot is the
+// same bytes with and without.
+// ---------------------------------------------------------------------------
+enum { SNAPMARK_PART = -1, SNAPMARK_SLOTS = -2 };
+struct SnapMarkRec
+{
+    uint32_t pos;       // in the stream
+    int32_t  what;      // SNAPMARK_PART, SNAPMARK_SLOTS, or the number of the sprite a record is of
+    uint32_t unit;      // SNAPMARK_PART: the part gets room in multiples of this
+};
+static SnapMarkRec *s_marks;
+static int s_markCount, s_markCap;
+static SWBOOL s_marking = FALSE;
+
+static void SnapMarkAdd(MFILE_WRITE fil, int32_t what, uint32_t unit)
+{
+    if (!s_marking)
+        return;
+    if (s_markCount == s_markCap)
+    {
+        s_markCap = s_markCap ? s_markCap * 2 : 4096;
+        s_marks = (SnapMarkRec *)Xrealloc(s_marks, s_markCap * sizeof(*s_marks));
+    }
+    s_marks[s_markCount++] = { (uint32_t)fil->size, what, unit };
+}
+
+// A part begins here whose length may differ from one state to the next.
+static void SnapPart(MFILE_WRITE fil, uint32_t unit) { SnapMarkAdd(fil, SNAPMARK_PART, unit); }
+// Records of sprites begin here, in the order of their numbers...
+static void SnapSlots(MFILE_WRITE fil) { SnapMarkAdd(fil, SNAPMARK_SLOTS, 0); }
+// ...and here the record of sprite <index>.
+static void SnapSlot(MFILE_WRITE fil, int32_t index) { SnapMarkAdd(fil, index, 0); }
+
 extern SWBOOL GamePaused;
 extern SWBOOL left_foot;
 extern short wait_active_check_offset;
@@ -631,6 +670,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
         unsigned j;
         pp = &Player[i];
         ndx = 0;
+        SnapPart(fil, 16384);
 
         TRAVERSE(&pp->PanelSpriteList, cur, next)
         {
@@ -665,6 +705,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
     }
 #endif
 
+    SnapPart(fil, 4096);
     MWRITE(&numsectors,sizeof(numsectors),1,fil);
     MWRITE(sector,sizeof(SECTOR), numsectors, fil);
 
@@ -693,15 +734,18 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
 
     MWRITE(&Numsprites,sizeof(Numsprites),1,fil);
     //Preserve sprite indices
+    SnapSlots(fil);
     for (i = 0; i < MAXSPRITES; i++)
     {
         if (sprite[i].statnum != MAXSTATUS)
         {
+            SnapSlot(fil, i);
             MWRITE(&i,sizeof(i),1,fil);
 
             MWRITE(&sprite[i],sizeof(SPRITE),1,fil);
         }
     }
+    SnapPart(fil, 4096);
     i = -1;
     MWRITE(&i,sizeof(i),1,fil);
 
@@ -714,12 +758,14 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
     MWRITE(&tailspritefree,sizeof(tailspritefree),1,fil);
 
     //User information
+    SnapSlots(fil);
     for (i = 0; i < MAXSPRITES; i++)
     {
         ndx = i;
         if (User[i])
         {
             // write header
+            SnapSlot(fil, i);
             MWRITE(&ndx,sizeof(ndx),1,fil);
 
             memcpy(&tu, User[i], sizeof(USER));
@@ -761,6 +807,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
             saveisshot |= SaveSymDataInfo(fil, u->tgt_sp);
         }
     }
+    SnapPart(fil, 4096);
     ndx = -1;
     MWRITE(&ndx,sizeof(ndx),1,fil);
 
@@ -823,6 +870,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
 
 #if ANIM_SAVE
 #if 1
+    SnapPart(fil, 4096);
     MWRITE(&AnimCnt,sizeof(AnimCnt),1,fil);
 
     for (i = 0, a = &tanim; i < AnimCnt; i++)
@@ -902,6 +950,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
 #endif
 #endif
 
+    SnapPart(fil, 4096);
     MWRITE(&totalclock,sizeof(totalclock),1,fil);
     MWRITE(&numframes,sizeof(numframes),1,fil);
     MWRITE(&randomseed,sizeof(randomseed),1,fil);
@@ -920,6 +969,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
     MWRITE(&MoveSkip8,sizeof(MoveSkip8),1,fil);
 
     // long interpolations
+    SnapPart(fil, 4096);
     MWRITE(&numinterpolations,sizeof(numinterpolations),1,fil);
     MWRITE(oldipos,sizeof(oldipos),1,fil);
     MWRITE(bakipos,sizeof(bakipos),1,fil);
@@ -927,6 +977,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
         saveisshot |= SaveSymDataInfo(fil, curipos[i]);
 
     // short interpolations
+    SnapPart(fil, 4096);
     MWRITE(&short_numinterpolations,sizeof(short_numinterpolations),1,fil);
     MWRITE(short_oldipos,sizeof(short_oldipos),1,fil);
     MWRITE(short_bakipos,sizeof(short_bakipos),1,fil);
@@ -934,9 +985,11 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
         saveisshot |= SaveSymDataInfo(fil, short_curipos[i]);
 
     // SO interpolations
+    SnapPart(fil, 4096);
     saveisshot |= so_writeinterpolations(fil);
 
     // parental lock
+    SnapPart(fil, 4096);
     for (i = 0; i < (int)SIZ(otlist); i++)
     {
         ndx = 0;
@@ -953,6 +1006,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
     }
 
     // mirror
+    SnapPart(fil, 4096);
     MWRITE(mirror,sizeof(mirror),1,fil);
     MWRITE(&mirrorcnt,sizeof(mirrorcnt),1,fil);
     MWRITE(&mirrorinview,sizeof(mirrorinview),1,fil);
@@ -1005,12 +1059,14 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
     MWRITE(BossSpriteNum, sizeof(BossSpriteNum), 1, fil);
     //MWRITE(&Zombies, sizeof(Zombies), 1, fil);
 
+    SnapPart(fil, 4096);
     if (s_netSnap)
         NetExtrasWrite(fil);
 
     // Another game's level (Duke's): the state of its effects and actors.
     extern int32_t SW_CrossplayDukeLevelsActive(void);
     extern void SW_CrossplayStateWrite(void (*write)(void const *, size_t, void *), void *ctx);
+    SnapPart(fil, 4096);
     if (s_netSnap && SW_CrossplayDukeLevelsActive())
         SW_CrossplayStateWrite([](void const *p, size_t n, void *f) { MWRITE(p, n, 1, (MFILE_WRITE)f); }, fil);
 
@@ -1359,7 +1415,11 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
         if ((intptr_t)a->ptr == -2)
         {
             // maintain compatibility with sinking boat which points to user data
-            int offset;
+            // (It is written as an intptr_t. This read an int: in a 64-bit
+            // program four bytes of eight, and nothing after it was where
+            // the load looked for it: a level with a boat going down could
+            // not be loaded, from a file or as a state of a match.)
+            intptr_t offset;
             MREAD(&j, sizeof(j),1,fil);
             MREAD(&offset, sizeof(offset),1,fil);
             a->ptr = (int *)(((char *)User[j]) + offset);
@@ -1367,7 +1427,7 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
         else if ((intptr_t)a->ptr == -3)
         {
             // maintain compatibility with sinking boat which points to user data
-            int offset;
+            intptr_t offset;
             MREAD(&j, sizeof(j),1,fil);
             MREAD(&offset, sizeof(offset),1,fil);
             a->ptr = (int *)(((char *)SectUser[j]) + offset);
@@ -1747,26 +1807,242 @@ int SW_LoadNetSnapshot(const uint8_t *data, size_t size)
     return failed;
 }
 
-// The same for a player of the match the state is of (state sync): the state
-// takes the place of the one this computer has, and the match goes on.
+// ---------------------------------------------------------------------------
+// The state for state sync: a snapshot, spread out.
+//
+// The host sends a player the second state it needs as its difference from
+// the first (nnbresync.h compares the two byte by byte), which is small only
+// where the same thing is at the same place in both. In the stream it is not:
+// see SnapMarkRec above. So the stream is cut at the marks and its parts are
+// laid out again:
+//
+//   [magic 4][size of the stream 4][of the directory 4][of the data 4]
+//   [directory][data]
+//
+// The directory names the parts in the order of the stream:
+//   a part:               [0][its length][its unit]: in the data it gets room
+//                         of its length rounded up to the unit, so that what
+//                         follows stays where it is while it grows a little;
+//   records of sprites:   [1][slot][count] and count lengths (0: no record).
+//                         Record n is at n * slot from the first, or after
+//                         the one before it when that one is longer than a
+//                         slot; the room is that of the highest sprite number
+//                         there is, rounded up to SPREAD_SPRITES sprites.
+// The room nothing is written to is zero. SnapGather makes the stream again.
+// Only state sync uses this; a player who joins is sent the stream itself.
+// ---------------------------------------------------------------------------
+enum { SPREAD_MAGIC = 0x50535753 /* "SWSP" */, SPREAD_HEAD = 16, SPREAD_SPRITES = 512, SPREAD_MOST = 128 << 20 };
+
+static uint32_t Spread32(const uint8_t *p)
+{
+    uint32_t v;
+    memcpy(&v, p, sizeof(v));
+    return v;
+}
+
+// Goes through a directory and calls piece(place in the stream, place in the
+// data, length) for each part and each record. Returns the size of the data,
+// or -1 when the directory is not one.
+template <typename F> static int64_t SpreadWalk(const uint8_t *dir, size_t dirSize, F &&piece)
+{
+    size_t d = 0;
+    uint64_t stream = 0, cur = 0;
+    while (d < dirSize)
+    {
+        if (dirSize - d < 12)
+            return -1;
+        uint32_t const kind = Spread32(dir + d), a = Spread32(dir + d + 4), b = Spread32(dir + d + 8);
+        d += 12;
+        if (kind == 0)
+        {
+            if (!b || b > 65536)
+                return -1;
+            piece(stream, cur, a);
+            stream += a;
+            cur += ((uint64_t)a + b - 1) / b * b;
+        }
+        else if (kind == 1)
+        {
+            if (!a || a > 65536 || b > (uint32_t)MAXSPRITES || dirSize - d < (size_t)b * 4)
+                return -1;
+            uint64_t const base = cur;
+            uint32_t most = 0;
+            for (uint32_t i = 0; i < b; i++)
+            {
+                uint32_t const len = Spread32(dir + d + (size_t)i * 4);
+                if (!len)
+                    continue;
+                uint64_t const at = base + (uint64_t)i * a;
+                if (cur < at)
+                    cur = at;
+                piece(stream, cur, len);
+                stream += len;
+                cur += len;
+                most = i + 1;
+                if (cur > SPREAD_MOST)
+                    return -1;
+            }
+            d += (size_t)b * 4;
+            uint64_t const room = base + (uint64_t)((most + SPREAD_SPRITES - 1) / SPREAD_SPRITES * SPREAD_SPRITES) * a;
+            if (cur < room)
+                cur = room;
+        }
+        else
+            return -1;
+        if (cur > SPREAD_MOST || stream > SPREAD_MOST)
+            return -1;
+    }
+    return (int64_t)cur;
+}
+
+// The stream just written, with its marks in s_marks, spread out (Xfree it).
+static uint8_t *SnapSpread(const uint8_t *stream, size_t size, size_t *outSize)
+{
+    int groups = 0;
+    for (int k = 0; k < s_markCount; k++)
+        groups += s_marks[k].what == SNAPMARK_SLOTS;
+    size_t const dirMost = (size_t)s_markCount * 12 + (size_t)groups * MAXSPRITES * 4;
+    uint8_t *const dir = (uint8_t *)Xcalloc(1, dirMost + 1);
+    size_t dirSize = 0;
+    auto put = [&](uint32_t v) { memcpy(dir + dirSize, &v, 4); dirSize += 4; };
+    auto endOf = [&](int k) { return k + 1 < s_markCount ? (size_t)s_marks[k + 1].pos : size; };
+
+    SWBOOL bad = s_markCount == 0 || s_marks[0].pos != 0 || s_marks[0].what != SNAPMARK_PART;
+    for (int k = 0; k < s_markCount && !bad; )
+    {
+        SnapMarkRec const &m = s_marks[k];
+        if (m.what == SNAPMARK_PART)
+        {
+            put(0); put((uint32_t)(endOf(k) - m.pos)); put(m.unit);
+            k++;
+        }
+        else if (m.what == SNAPMARK_SLOTS)
+        {
+            // The records follow it at once, in the order of their sprites.
+            bad = endOf(k) != m.pos;
+            int j = k + 1, last = -1;
+            uint32_t least = 0;
+            for (; j < s_markCount && s_marks[j].what >= 0 && !bad; j++)
+            {
+                uint32_t const len = (uint32_t)(endOf(j) - s_marks[j].pos);
+                if (s_marks[j].what <= last || s_marks[j].what >= MAXSPRITES || !len)
+                    bad = TRUE;
+                last = s_marks[j].what;
+                if (!least || len < least)
+                    least = len;
+            }
+            // A slot is the size of the shortest record, which is that of all
+            // but a few (a sprite that has more to keep is longer).
+            put(1); put(least ? (least + 7) & ~7u : 8); put(MAXSPRITES);
+            for (int r = k + 1; r < j && !bad; r++)
+            {
+                uint32_t const len = (uint32_t)(endOf(r) - s_marks[r].pos);
+                memcpy(dir + dirSize + (size_t)s_marks[r].what * 4, &len, 4);
+            }
+            dirSize += (size_t)MAXSPRITES * 4;
+            k = j;
+        }
+        else
+            bad = TRUE;     // a record outside of a run of records
+    }
+
+    int64_t const dataSize = bad ? -1 : SpreadWalk(dir, dirSize, [](uint64_t, uint64_t, uint32_t) {});
+    if (dataSize < 0)
+    {
+        Xfree(dir);
+        return NULL;
+    }
+
+    size_t const total = SPREAD_HEAD + dirSize + (size_t)dataSize;
+    uint8_t *const out = (uint8_t *)Xcalloc(1, total);
+    uint32_t const head[4] = { SPREAD_MAGIC, (uint32_t)size, (uint32_t)dirSize, (uint32_t)dataSize };
+    memcpy(out, head, SPREAD_HEAD);
+    memcpy(out + SPREAD_HEAD, dir, dirSize);
+    uint8_t *const data = out + SPREAD_HEAD + dirSize;
+    SpreadWalk(dir, dirSize, [&](uint64_t from, uint64_t to, uint32_t len) { memcpy(data + to, stream + from, len); });
+    Xfree(dir);
+    *outSize = total;
+    return out;
+}
+
+// The stream a spread state was made of (Xfree it), or NULL if <data> is not
+// one.
+static uint8_t *SnapGather(const uint8_t *data, size_t size, size_t *streamSize)
+{
+    if (size < SPREAD_HEAD || Spread32(data) != (uint32_t)SPREAD_MAGIC)
+        return NULL;
+    uint64_t const want = Spread32(data + 4), dirSize = Spread32(data + 8), dataSize = Spread32(data + 12);
+    if (want > SPREAD_MOST || SPREAD_HEAD + dirSize + dataSize != size)
+        return NULL;
+    const uint8_t *const dir = data + SPREAD_HEAD, *const from = dir + dirSize;
+    uint8_t *const stream = (uint8_t *)Xmalloc(want ? (size_t)want : 1);
+    uint64_t got = 0;
+    SWBOOL bad = FALSE;
+    int64_t const walked = SpreadWalk(dir, (size_t)dirSize, [&](uint64_t to, uint64_t at, uint32_t len)
+    {
+        if (bad || to != got || to + len > want || at + len > dataSize)
+        {
+            bad = TRUE;
+            return;
+        }
+        memcpy(stream + to, from + at, len);
+        got += len;
+    });
+    if (bad || walked < 0 || (uint64_t)walked != dataSize || got != want)
+    {
+        Xfree(stream);
+        return NULL;
+    }
+    *streamSize = (size_t)want;
+    return stream;
+}
+
+// The running match for a player of it whose state is to be put right: a
+// snapshot, spread out (Xfree it). NULL if it could not be written.
+uint8_t *SW_SaveNetState(size_t *size)
+{
+    MFILE_WRITE fil = MF_OpenMemWrite();
+
+    s_markCount = 0;
+    s_netSnap = s_marking = TRUE;
+    SnapPart(fil, 256);
+    int const saveisshot = SaveGameTo(fil, 0);
+    s_netSnap = s_marking = FALSE;
+
+    uint8_t *out = NULL;
+    if (!saveisshot)
+        out = SnapSpread(fil->mem, fil->size, size);
+    MF_Close(fil);
+    return out;
+}
+
+// Takes such a state: it takes the place of the one this computer has, and
+// the match goes on. What is this computer's own stays (s_netRepair).
 // Returns 0 when it worked, 1 when the state does not fit this program
 // (nothing was changed), -1 when it could not be read to its end: the level
 // this computer had is gone then.
-int SW_LoadNetSnapshotInPlace(const uint8_t *data, size_t size)
+int SW_LoadNetStateInPlace(const uint8_t *data, size_t size)
 {
+    size_t streamSize = 0;
+    uint8_t *const stream = SnapGather(data, size, &streamSize);
+    if (!stream)
+        return 1;
     int version = 0;
-    if (size < sizeof(version))
+    if (streamSize >= sizeof(version))
+        memcpy(&version, stream, sizeof(version));
+    if (streamSize < sizeof(version) || version != GameVersion)
+    {
+        Xfree(stream);
         return 1;
-    memcpy(&version, data, sizeof(version));
-    if (version != GameVersion)
-        return 1;
+    }
 
-    MFILE_READ fil = MF_OpenMemRead(data, size);
+    MFILE_READ fil = MF_OpenMemRead(stream, streamSize);
 
     s_netSnap = s_netRepair = TRUE;
     int const failed = LoadGameFrom(fil, 0);
     s_netSnap = s_netRepair = FALSE;
 
+    Xfree(stream);
     return failed ? -1 : 0;
 }
 
