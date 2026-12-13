@@ -1793,10 +1793,21 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     // again as those ticks run.
     movefifoplc = (unsigned int)tick;
     PredictRestart(tick);
+    // (Whether this computer's own check had found its game differing: it
+    // has said so then.)
+    bool const foundHere = NNB_SyncPlayerDiffers(&g_swSync, connecthead);
     NNB_SyncRewind(&g_swSync, tick + 1);
     SyncMessageForget();
     s_resyncGaveUp = 0;
 
+    // A state this player did not ask for: the host's check found this
+    // player's game differing before this computer's own did (the host's
+    // values for those ticks were still on their way here, and the check,
+    // which begins again at the state's tick, will not see them). This
+    // computer's log gets its line as well, as when it finds the difference
+    // itself (SyncReport).
+    if (!foundHere && !NNB_ResyncInWaiting(&s_resyncPlayer.in))
+        LOG_F(ERROR, "Game out of sync with the other players (the host found it first), before move %d", tick);
     LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms (%d sounds go on, %d do not)", tick,
           timerGetFractionalTicks() - t0, soundsOn, soundsEnded);
     *outTick = tick;
