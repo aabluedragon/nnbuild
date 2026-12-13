@@ -71,14 +71,17 @@ enum
     NNB_RESYNC_WHY_TEST = 5,
 };
 
+// (The words "out of sync" are what a log is searched for. Either end may
+// find a difference first, and the other then repairs it before its own check
+// has said a word: with this the host's log and the player's both say it.)
 static inline const char *NNB_ResyncWhy(int why)
 {
     switch (why)
     {
-    case NNB_RESYNC_WHY_SYNC: return "its state differed";
+    case NNB_RESYNC_WHY_SYNC: return "out of sync with the host";
     case NNB_RESYNC_WHY_BEHIND: return "it fell behind";
     case NNB_RESYNC_WHY_AGAIN: return "the last state could not be used";
-    case NNB_RESYNC_WHY_HOST: return "its state differed";
+    case NNB_RESYNC_WHY_HOST: return "out of sync with the host";
     case NNB_RESYNC_WHY_TEST: return "a test asked";
     }
     return "?";
