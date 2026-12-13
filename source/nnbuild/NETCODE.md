@@ -1,9 +1,13 @@
 # NNBuild Multiplayer / Netcode
 
 NNBuild is a NetDuke32 (EDuke32-family) fork. Multiplayer uses the classic
-**mmulti** master/slave UDP transport under a **deterministic lockstep**
-simulation. This document captures the architecture and the notable fixes so
-the netcode can be worked on without reintroducing desyncs.
+**mmulti** master/slave UDP transport. Every computer runs the game from the
+shared inputs (a **deterministic** simulation), and since 1.0.39 the **host's
+state is the truth**: a player whose game differs from the host's, or falls
+behind, is given the host's state and takes it in place (§4a). This document
+captures the architecture and the notable fixes so the netcode can be worked
+on without reintroducing desyncs. A desync no longer breaks a match, but each
+one costs a repair: keep them at zero.
 
 ---
 
@@ -15,7 +19,9 @@ allocation order between machines is a **desync**.
 
 - Sync is verified every tick by a CRC over positions, angles, health and the
   RNG streams (`sync.cpp` / `Net_GetSyncStat`). **`Desynchronized!` / `Out Of
-  Sync` in the logs is the authoritative failure signal.**
+  Sync` in the logs is the authoritative failure signal.** (Since 1.0.39 the
+  player is then repaired from the host's state, §4a, and plays on; the line
+  still means something made the two games differ, which is a bug to find.)
 - The per-tick counter is **`movefifoplc`** (monotonic; incremented once per
   `G_DoMoveThings()` in `game.cpp`). All machines process the same ticks in the
   same order.
@@ -568,6 +574,116 @@ Since 1.0.33:
   waited 30 seconds for your game to go on", `Net_RemovedWhy`).
 
 ---
+
+## 4a. State sync: the host's state is the truth (`source/glue/nnbresync.h`, every game)
+
+Since 1.0.39. Every computer still runs the game from the shared inputs
+(§0), because that costs no bandwidth and no delay, and it is what the
+prediction of a player's own moves runs on. What changed is what happens when
+a player's game is **not** the host's any more, or cannot keep up:
+
+- **Before:** the match was "out of sync" for that player for good. Duke left
+  the match and joined again (a few seconds of a loading screen); the other
+  games showed a warning and played on wrongly.
+- **Now:** the host writes its state down at one tick and sends it to that
+  player only. The player **takes it in place**: it loads the state between
+  two frames, makes the state's tick the next tick to run, and its own tick
+  loop runs the ticks played since again from the inputs it already holds,
+  with no sound. The match does not stop, nobody else notices, and the player
+  sees one long frame (Duke: 16 ms; Ion Fury: about 0.2 s).
+
+The host's state wins every time, so a difference cannot grow, whatever
+caused it (other game data, a faulty mod, a float that rounds differently on
+another processor, a bug). `Desynchronized!` / `Out of sync` in a log still
+says a difference was **found**; it no longer says the match is broken.
+
+**Who asks.** Both ends compare the same values (`nnbsynccheck.h`). The
+player asks (ASK) when its values differ from the host's; the host starts one
+itself when it sees the difference first (`NNB_SyncPlayerDiffers`). A player
+also asks when it is **far behind** (90 ticks for 1.5 s: a computer too slow
+for the match, a long stall): it then gets the state of *now* and jumps to it
+instead of running every missed tick. A player that cannot use what it got
+(a base it does not hold, a damaged message, inputs that are gone) says so
+and gets a whole state; after three failures in a row the game falls back on
+what it did before 1.0.39.
+
+**The message** (`NNB_ResyncWrite` / `NNB_ResyncRead`). The state is what the
+game writes for a newcomer (`nnbstate.h`, §2), with two differences: its
+blocks are stored unpacked (Duke: `g_dfStore` makes `dfwrite`/`kdfread` raw),
+and the container is not packed either. That is what makes the **second**
+state a player needs small: it goes as its difference from the first (the
+two bodies XORed, runs of zeros written as counts, then LZ4). Duke: a whole
+state is about 200 KB, a difference 1 to 4 KB; Ion Fury 2.4 MB and 15 KB.
+Both ends keep the last state (packed) as the base of the next. The CRC is of
+the whole body in its zero-run form, so it also proves that a difference put
+on the base came out as the host's state.
+
+**What it costs the host**, in which the match waits: Duke 15 ms, Ion Fury
+about 100 ms (its state is 83 MB unpacked). So: a state is written once a
+frame for every player that needs one; at least a second passes between two
+repairs of one player (`NNB_RESYNC_EVERY` on the host changes it); and not
+more than a tenth of the host's time goes into it, however many players ask.
+On Linux the state is written straight to memory (`fopencookie`,
+savegame.cpp), not through `egamlj.sav`.
+
+**The two sequencers** are shared: `NNB_ResyncHostRun` and
+`NNB_ResyncPlayerRun`, called once a frame **between two ticks** (never from
+inside packet reading). A game passes its own actions: write the state, send
+a packet, load a state in place, sound off and on. The packets are the
+game's own: ASK `[why 1][tick 4][base 4]`, the pieces
+`[id 1][piece 2][pieces 2][bytes 2][data]`, DONE `[tick 4][at 4][ok 1]`.
+DONE tells the host from which tick to compare that player again
+(`NNB_SyncForgive`); the player's own check starts again at the state's tick
+(`NNB_SyncRewind`).
+
+**What a game's in-place load has to get right** (each of these was a bug in
+some game on the way):
+
+- Keep what is this computer's own: the menu, whose view, local settings,
+  the map as far as seen, the connection, the input FIFO **and its counts**.
+  A normal load of a state resets several of these.
+- The inputs from the state's tick on must still be in the FIFO (the ring is
+  256 ticks in Duke, SW, RR and Exhumed, 1024 in Blood); if not, refuse, and
+  the player asks again.
+- Everything the game logic reads has to be in the state or restored beside
+  it: the random numbers, per-tick counters (`everyothertime`), the game
+  clock the logic reads (`lockclock`).
+- World changes tied to a tick that do **not** come through the input FIFO
+  (Duke: the host's scheduled events, `Net_RunHostEvents`) are kept for a
+  while and queued again when they fall after the state's tick.
+- Reset the prediction to the state's tick.
+- Sounds and music go on: a state taken in place does not stop them as a
+  loaded game does. Duke stops only a sound whose sprite is another one after
+  the load (`S_ResyncStopStrayVoices`).
+- A new count of ticks (a level, a newcomer taken in) drops a repair on its
+  way on both ends (`NNB_ResyncHostNewCount`, `NNB_ResyncPlayerNewCount`).
+
+Where there is no host between the players (Duke's peer-to-peer `/n1`),
+nothing changes: there is no one whose state could be the truth.
+
+**The equal-latency switch.** `--lockstep` (`-lck`), off by default, is
+unchanged in what it does: every tick waits for every player's input, so all
+players feel the same delay, the slowest one's. State sync works there too.
+
+**Tests.** `tests/statesync/run.sh [game...] [mode...]`: `once` (the player
+spoils its random numbers once and must be repaired), `every` (again and
+again: every time, the later states as differences), `reload` (nothing is
+wrong, the player asks every 1.5 s: **every load must leave it in sync**;
+this is the test of whether a state taken in place really is the host's),
+`behind` (a computer too slow for the match), `clean` (no state may be
+sent). `LINK="60 2 20"` puts a delay, loss and jitter between them;
+`OTHERS=2` adds players with nothing wrong, who must not be touched. Test
+switches: `NNB_DESYNC_AT`, `NNB_DESYNC_EVERY`, `NNB_RESYNC_TEST`,
+`NNB_SLOW_TICK` (players), `NNB_RESYNC_EVERY` (host). The strongest check of
+a game's in-place load is its rejoin test with `NNB_RESYNC_TEST=45` set:
+players join, shoot and leave while everyone reloads the host's state all
+the time (Duke: 208 loads, Ion Fury with a map cycle: 73, no difference).
+
+**What it is not.** The players' computers still run the game logic; the
+host does not stream the world as snapshots to be drawn a moment late. That
+keeps the delay at zero and the data small, and leaves room for the next
+step: predicting a player's own shots and doors by running the logic ahead
+and rolling back, for which a fast in-place state is the first half.
 
 ## 5. Game data, packs, and map cycles
 
