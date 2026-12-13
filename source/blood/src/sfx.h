@@ -74,6 +74,8 @@ void sfxPlay3DSoundCP(spritetype* pSprite, int soundId, int chanId = -1, int nFl
 void sfxKill3DSound(spritetype *pSprite, int chanId = -1, int soundId = -1);
 void sfxKillAllSounds(void);
 void sfxKillSpriteSounds(spritetype *pSprite);
+void sfxResyncNote(void);         // NNBuild, state sync: before a state is taken in place ...
+void sfxResyncStopStray(void);    // ... and after: sounds whose sprite is another one now stop
 void sfxUpdateSpritePos(spritetype *pSprite, vec3_t const *pOldPos = NULL);
 void sfxCorrectListenerPos(void);
 void sfxResetListener(void);

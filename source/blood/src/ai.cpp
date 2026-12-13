@@ -77,6 +77,40 @@ AISTATE genRecoil = {kAiStateRecoil, 5, -1, 20, NULL, NULL, NULL, &genIdle };
 
 int gCultTeslaFireChance[5] = {0x2000, 0x4000, 0x8000, 0xa000, 0xe000};
 
+// NNBuild: the list of every AI state (aistates.h, written by
+// source/blood/aistates.sh). XSPRITE.aiState is an address, which is another
+// one in every program; the state of a match that a player takes in place
+// (state sync, LoadSave::SaveNetRepair) holds a state's place in this list
+// instead, counted from 1.
+#define AISTATE_ENTRY(name) extern AISTATE name;
+#include "aistates.h"
+#undef AISTATE_ENTRY
+static AISTATE *const gAIStateList[] = {
+#define AISTATE_ENTRY(name) &name,
+#include "aistates.h"
+#undef AISTATE_ENTRY
+};
+
+int aiStateCount(void)
+{
+    return (int)ARRAY_SIZE(gAIStateList);
+}
+
+int aiStateNumber(const AISTATE *pState)
+{
+    if (!pState)
+        return 0;
+    for (int i = 0; i < (int)ARRAY_SIZE(gAIStateList); i++)
+        if (gAIStateList[i] == pState)
+            return i+1;
+    return -1;
+}
+
+AISTATE *aiStateByNumber(int nState)
+{
+    return nState >= 1 && nState <= (int)ARRAY_SIZE(gAIStateList) ? gAIStateList[nState-1] : NULL;
+}
+
 bool dudeIsPlayingSeq(spritetype *pSprite, int nSeq)
 {
     if (pSprite->statnum == kStatDude && pSprite->type >= kDudeBase && pSprite->type < kDudeMax)
@@ -1806,6 +1840,16 @@ void AILoadSave::Load(void)
     Read(cumulDamage, sizeof(cumulDamage));
     Read(gDudeSlope, sizeof(gDudeSlope));
     Read(gDudeExtra, sizeof(gDudeExtra));
+    if (bNetRepair)
+    {
+        // NNBuild: a state taken in place holds where each dude was when it
+        // last chose its way (aiChooseDirection), as the host has it: the
+        // host goes on without loading anything.
+        Read(gSpriteStuckage, sizeof(gSpriteStuckage));
+        Read((void *)&gSpritePrevLoc, sizeof(gSpritePrevLoc));
+        Read(gSpritePrevSect, sizeof(gSpritePrevSect));
+        return;
+    }
     memset(gSpriteStuckage, 0, sizeof(gSpriteStuckage));
     memset((void *)&gSpritePrevLoc, 0, sizeof(gSpritePrevLoc));
     memset(gSpritePrevSect, -1, sizeof(gSpritePrevSect));
@@ -1816,6 +1860,12 @@ void AILoadSave::Save(void)
     Write(cumulDamage, sizeof(cumulDamage));
     Write(gDudeSlope, sizeof(gDudeSlope));
     Write(gDudeExtra, sizeof(gDudeExtra));
+    if (bNetRepair) // NNBuild: see Load
+    {
+        Write(gSpriteStuckage, sizeof(gSpriteStuckage));
+        Write((void const *)&gSpritePrevLoc, sizeof(gSpritePrevLoc));
+        Write(gSpritePrevSect, sizeof(gSpritePrevSect));
+    }
 }
 
 static AILoadSave *myLoadSave;

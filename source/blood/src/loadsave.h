@@ -79,6 +79,21 @@ public:
     static bool bNetSnapshot;           // set while such a state is written or read
     static char *SaveNetSnapshot(int *pnSize);  // the caller frees the result with Xfree()
     static void LoadNetSnapshot(const char *pData, int nSize);
+    // NNBuild: state sync (glue/nnbresync.h, network.cpp). The state of the
+    // match that one player takes in place, while the host and the others
+    // play on: it has to be exactly what the host holds, so it also has
+    // what loading otherwise makes again (the dudes' AI states as numbers,
+    // actInit() and aiInit() are left out), its tables have a fixed place
+    // (the difference between two states is what goes to the player) and
+    // its blocks are not packed. Loading it keeps what is this computer's
+    // own. bNetSnapshot is set with it.
+    static bool bNetRepair;
+    // Xfree(); NULL: it could not be written. The state lies <nHead> bytes
+    // into the block, for what the caller puts in front of it without
+    // copying it (the block has room for *pnCap bytes in all).
+    static char *SaveNetRepair(int *pnSize, int nHead = 0, int *pnCap = NULL);
+    static void LoadNetRepair(const char *pData, int nSize);
+    static bool bNetRepairFailed;       // writing: something has no place in such a state
     // A 32-bit and a 64-bit program read each other's state of a network
     // match: of structures that hold pointers (PLAYER, XSPRITE, SEQINST) it
     // has only the bytes from <nFrom> on, <nBytes> of each of the <nCount>

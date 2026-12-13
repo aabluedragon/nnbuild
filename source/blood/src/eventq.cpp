@@ -661,6 +661,17 @@ public:
     virtual void Save();
 };
 
+// NNBuild: in the state a player takes in place (state sync) the list of
+// events is filled up to the next multiple of this many, so that what follows
+// it keeps its place from one state to the next while events come and go:
+// what is sent is the difference between two states.
+enum { kEventRepairRound = 256 };
+
+static int evRepairRoom(int nEvents)
+{
+    return (nEvents + kEventRepairRound - 1) / kEventRepairRound * kEventRepairRound;
+}
+
 void EventQLoadSave::Load()
 {
     if (eventQ.PQueue)
@@ -680,6 +691,12 @@ void EventQLoadSave::Load()
         Read(&eventtime, sizeof(eventtime));
         Read(&event, sizeof(event));
         eventQ.PQueue->Insert(eventtime, event);
+    }
+    if (bNetRepair) // NNBuild: the list is filled up to a round size (Save)
+    {
+        char filler[sizeof(unsigned int) + sizeof(EVENT)];
+        for (int i = nEvents; i < evRepairRoom(nEvents); i++)
+            Read(filler, sizeof(filler));
     }
     Read(rxBucket, sizeof(rxBucket));
     Read(bucketHead, sizeof(bucketHead));
@@ -712,6 +729,12 @@ void EventQLoadSave::Save()
     for (uint32_t i = 0; i < nEvents; i++)
     {
         eventQ.PQueue->Insert(events[i].evTime, events[i].event);
+    }
+    if (bNetRepair) // NNBuild: filled up to a round size (evRepairRoom)
+    {
+        char const filler[sizeof(unsigned int) + sizeof(EVENT)] = {};
+        for (int i = (int)nEvents; i < evRepairRoom((int)nEvents); i++)
+            Write(filler, sizeof(filler));
     }
     Write(rxBucket, sizeof(rxBucket));
     Write(bucketHead, sizeof(bucketHead));

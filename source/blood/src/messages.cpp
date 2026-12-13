@@ -1056,6 +1056,12 @@ public:
 
 void MessagesLoadSave::Load()
 {
+    if (bNetRepair) // NNBuild: a state taken in place (state sync): whether the host's player cheated is not ours to take
+    {
+        auto bTheirs = CCheatMgr::m_bPlayerCheated;
+        Read(&bTheirs, sizeof(bTheirs));
+        return;
+    }
     Read(&CCheatMgr::m_bPlayerCheated, sizeof(CCheatMgr::m_bPlayerCheated));
 }
 
