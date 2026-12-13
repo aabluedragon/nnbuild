@@ -62,6 +62,8 @@ LoadSave LoadSave::head(123);
 FILE *LoadSave::hSFile = NULL;
 int LoadSave::hLFile = -1;
 bool LoadSave::bNetSnapshot = false;
+bool LoadSave::bNetRepair = false;
+bool LoadSave::bNetRepairFailed = false;
 char *LoadSave::pMemSave = NULL;
 int LoadSave::nMemSaveSize = 0;
 int LoadSave::nMemSaveCap = 0;
@@ -116,7 +118,8 @@ void LoadSave::Load(void)
 
 void LoadSave::Read(void *pData, int nSize)
 {
-    while (nSize >= LZ4_THRESHOLD_SIZE)
+    // (A state taken in place is not packed block by block: Write.)
+    while (nSize >= LZ4_THRESHOLD_SIZE && !bNetRepair)
     {
         int nCompSize;
         RawRead((void *)&nCompSize, sizeof(nCompSize));
@@ -142,7 +145,11 @@ void LoadSave::Read(void *pData, int nSize)
 
 void LoadSave::Write(void const *pData, int nSize)
 {
-    while (nSize >= LZ4_THRESHOLD_SIZE)
+    // NNBuild: the state a player takes in place (state sync) goes as its
+    // difference from the last one, which the network layer packs as a whole
+    // (glue/nnbresync.h). Packed block by block, two states that differ in a
+    // few bytes would share almost none.
+    while (nSize >= LZ4_THRESHOLD_SIZE && !bNetRepair)
     {
         int nCompSize = LZ4_compressBound(nSize);
         void *pOut = Xaligned_alloc(16, nCompSize);
@@ -272,6 +279,7 @@ void LoadSave::LoadGame(char *pzFile)
     viewResetPrediction();
     gNetFifoMasterTail = 0;
     netAsyncReset();   // NNBuild: async inputs are numbered with the ticks
+    netResyncNewCount();   // NNBuild: and a state on its way to a player is of the old numbering (state sync)
     memset(gFifoInput, 0, sizeof(gFifoInput));
     memset(gChecksum, 0, sizeof(gChecksum));
     netSyncReset();
@@ -423,6 +431,103 @@ void LoadSave::LoadNetSnapshot(const char *pData, int nSize)
     bNetSnapshot = false;
 }
 
+// NNBuild: state sync. The state of the match at the tick the host has run
+// to, for one player to take in place (bNetRepair in loadsave.h says what is
+// different about it). Writing it changes nothing in the game: the host plays
+// on from where it is. NULL if it could not be written.
+char *LoadSave::SaveNetRepair(int *pnSize, int nHead, int *pnCap)
+{
+    dassert(hSFile == NULL);
+    bNetSnapshot = bNetRepair = true;
+    bNetRepairFailed = false;
+    // One block of the size the last state had (it hardly changes while a
+    // level runs), with some to spare: megabytes are not copied again and
+    // again as it grows.
+    static int nLastSize;
+    nMemSaveCap = nHead + nLastSize + 0x10000;
+    pMemSave = (char *)Xmalloc(nMemSaveCap);
+    nMemSaveSize = nHead;
+    LoadSave *rover = head.next;
+    while (rover != &head)
+    {
+        rover->Save();
+        rover = rover->next;
+    }
+    bNetSnapshot = bNetRepair = false;
+    char *pData = pMemSave;
+    *pnSize = nLastSize = nMemSaveSize - nHead;
+    if (pnCap)
+        *pnCap = nMemSaveCap;
+    pMemSave = NULL;
+    nMemSaveSize = nMemSaveCap = 0;
+    if (bNetRepairFailed)
+    {
+        Xfree(pData);
+        *pnSize = 0;
+        return NULL;
+    }
+    return pData;
+}
+
+// A player takes the host's state in place: between two ticks of a running
+// match, in the level it is in. Nothing of what LoadGame() does around a
+// saved game is wanted here: the sounds play on, the view, the menu, the
+// clock and the input of this computer stay, and the tick counts are the
+// caller's to set (netResyncLoad, network.cpp).
+void LoadSave::LoadNetRepair(const char *pData, int nSize)
+{
+    // This computer's own, though a saved game holds it: its clock, the map
+    // as far as this player has seen it, what its last picture drew.
+    ClockTicks const nMyClock = totalclock;
+    static char myShow2dSector[sizeof(show2dsector)], myShow2dWall[sizeof(show2dwall)], myShow2dSprite[sizeof(show2dsprite)];
+    static char myGotpic[sizeof(gotpic)], myGotsector[sizeof(gotsector)];
+    memcpy(myShow2dSector, show2dsector, sizeof(show2dsector));
+    memcpy(myShow2dWall, show2dwall, sizeof(show2dwall));
+    memcpy(myShow2dSprite, show2dsprite, sizeof(show2dsprite));
+    memcpy(myGotpic, gotpic, sizeof(gotpic));
+    memcpy(myGotsector, gotsector, sizeof(gotsector));
+    auto const myAutomapping = automapping;
+
+    bNetSnapshot = bNetRepair = true;
+    pMemLoad = pData;
+    nMemLoadSize = nSize;
+    nMemLoadPos = 0;
+    seqKillAll();   // the running seqs let go of their files; the state's take them again (SeqLoadSave::Load)
+    LoadSave *rover = head.next;
+    while (rover != &head)
+    {
+        rover->Load();
+        rover = rover->next;
+    }
+    pMemLoad = NULL;
+    nMemLoadSize = nMemLoadPos = 0;
+    bNetSnapshot = bNetRepair = false;
+
+    totalclock = nMyClock;
+    memcpy(show2dsector, myShow2dSector, sizeof(show2dsector));
+    memcpy(show2dwall, myShow2dWall, sizeof(show2dwall));
+    memcpy(show2dsprite, myShow2dSprite, sizeof(show2dsprite));
+    memcpy(gotpic, myGotpic, sizeof(gotpic));
+    memcpy(gotsector, myGotsector, sizeof(gotsector));
+    automapping = myAutomapping;
+
+    // What the game keeps outside its saved game and makes from it. The
+    // engine's count of sprites; and each player's own entry in the table of
+    // dudes, which playerSetRace() fills from the player's kind and skill
+    // (it also sets the sprite's clipdist, which is the state's to say).
+    Numsprites = 0;
+    for (int i = 0; i < kMaxSprites; i++)
+        if (sprite[i].statnum < kMaxStatus)
+            Numsprites++;
+    for (int i = connecthead; i >= 0; i = connectpoint2[i])
+    {
+        auto const nClipDist = gPlayer[i].pSprite->clipdist;
+        playerSetRace(&gPlayer[i], gPlayer[i].lifeMode);
+        gPlayer[i].pSprite->clipdist = nClipDist;
+    }
+    gGameStarted = 1;
+}
+
 void LoadSave::SaveGame(char *pzFile)
 {
     // TODO: use buildvfs_open_write() etc (probably in the whole file?)
@@ -554,6 +659,19 @@ void MyLoadSave::Load(void)
     Read(nextXWall, sizeof(nextXWall));
     Read(nextXSector, sizeof(nextXSector));
     memset(xsprite, 0, sizeof(xsprite[0])*kMaxXSprites);
+    if (bNetRepair)
+    {
+        // NNBuild: a state taken in place has the whole table at a fixed
+        // place (Save), and each dude's AI state as its number (aistates.h).
+        ReadParts(xsprite, kMaxXSprites, sizeof(XSPRITE), 0, kNetXSpriteGap);
+        ReadParts(xsprite, kMaxXSprites, sizeof(XSPRITE), kNetXSpriteAfter, (int)sizeof(XSPRITE) - kNetXSpriteAfter);
+        int16_t *pStates = (int16_t *)Xmalloc(kMaxXSprites * sizeof(int16_t));
+        Read(pStates, kMaxXSprites * sizeof(int16_t));
+        for (int i = 0; i < kMaxXSprites; i++)
+            xsprite[i].aiState = aiStateByNumber(pStates[i]);
+        Xfree(pStates);
+    }
+    else
     for (int nSprite = 0; nSprite < kMaxSprites; nSprite++)
     {
         int nXSprite = sprite[nSprite].extra;
@@ -583,9 +701,10 @@ void MyLoadSave::Load(void)
         if (nXSector > 0)
             Read(&xsector[nXSector], sizeof(XSECTOR));
     }
-    Read(xvel, nNumSprites*sizeof(xvel[0]));
-    Read(yvel, nNumSprites*sizeof(yvel[0]));
-    Read(zvel, nNumSprites*sizeof(zvel[0]));
+    // (A state taken in place has the whole tables: a fixed place for what follows.)
+    Read(xvel, (bNetRepair ? kMaxSprites : nNumSprites)*sizeof(xvel[0]));
+    Read(yvel, (bNetRepair ? kMaxSprites : nNumSprites)*sizeof(yvel[0]));
+    Read(zvel, (bNetRepair ? kMaxSprites : nNumSprites)*sizeof(zvel[0]));
     Read(&gMapRev, sizeof(gMapRev));
     Read(&gSongId, sizeof(gSongId));
     Read(&gSkyCount, sizeof(gSkyCount));
@@ -600,7 +719,8 @@ void MyLoadSave::Load(void)
     Read(&skyInfo, sizeof(skyInfo));
 
     *tileSetupSky(0) = skyInfo;
-    gCheatMgr.ResetCheats();
+    if (!bNetRepair) // (a state taken in place: the cheats are this computer's own, and the player is the state's)
+        gCheatMgr.ResetCheats();
 
 }
 
@@ -635,7 +755,7 @@ void MyLoadSave::Save(void)
     Write(qsprite_filler, sizeof(qsprite_filler[0])*kMaxSprites);
     Write(&randomseed, sizeof(randomseed));
     Write(&parallaxtype, sizeof(parallaxtype));
-    char showinvisibilitytemp; // don't set to current showinvisibility var
+    char showinvisibilitytemp = 0; // don't set to current showinvisibility var
     Write(&showinvisibilitytemp, sizeof(showinvisibilitytemp));
     Write(&pSky->horizfrac, sizeof(pSky->horizfrac));
     Write(&pSky->yoffs, sizeof(pSky->yoffs));
@@ -679,6 +799,38 @@ void MyLoadSave::Save(void)
     Write(nextXSprite, sizeof(nextXSprite));
     Write(nextXWall, sizeof(nextXWall));
     Write(nextXSector, sizeof(nextXSector));
+    if (bNetRepair)
+    {
+        // NNBuild: a state taken in place has the whole table, so that what
+        // follows it has the same place in every state of a level, and each
+        // dude's AI state as its number in the list of them (aistates.h):
+        // loading does not make it again.
+        WriteParts(xsprite, kMaxXSprites, sizeof(XSPRITE), 0, kNetXSpriteGap);
+        WriteParts(xsprite, kMaxXSprites, sizeof(XSPRITE), kNetXSpriteAfter, (int)sizeof(XSPRITE) - kNetXSpriteAfter);
+        int16_t *pStates = (int16_t *)Xcalloc(kMaxXSprites, sizeof(int16_t));
+        for (int nSprite = 0; nSprite < kMaxSprites; nSprite++)
+        {
+            int const nXSprite = sprite[nSprite].extra;
+            if (sprite[nSprite].statnum >= kMaxStatus || nXSprite <= 0 || nXSprite >= kMaxXSprites)
+                continue;
+            int const nState = aiStateNumber(xsprite[nXSprite].aiState);
+            if (nState < 0)
+            {
+                // A state the list does not have: no state can be written
+                // that another program would read right. Said once.
+                static bool bSaid = false;
+                if (!bSaid)
+                    LOG_F(ERROR, "State sync: the AI state of sprite %d (type %d) is not in aistates.h; run source/blood/aistates.sh",
+                          nSprite, (int)sprite[nSprite].type);
+                bSaid = bNetRepairFailed = true;
+                continue;
+            }
+            pStates[nXSprite] = (int16_t)nState;
+        }
+        Write(pStates, kMaxXSprites * sizeof(int16_t));
+        Xfree(pStates);
+    }
+    else
     for (int nSprite = 0; nSprite < kMaxSprites; nSprite++)
     {
         int nXSprite = sprite[nSprite].extra;
@@ -705,9 +857,9 @@ void MyLoadSave::Save(void)
         if (nXSector > 0)
             Write(&xsector[nXSector], sizeof(XSECTOR));
     }
-    Write(xvel, nNumSprites*sizeof(xvel[0]));
-    Write(yvel, nNumSprites*sizeof(yvel[0]));
-    Write(zvel, nNumSprites*sizeof(zvel[0]));
+    Write(xvel, (bNetRepair ? kMaxSprites : nNumSprites)*sizeof(xvel[0]));
+    Write(yvel, (bNetRepair ? kMaxSprites : nNumSprites)*sizeof(yvel[0]));
+    Write(zvel, (bNetRepair ? kMaxSprites : nNumSprites)*sizeof(zvel[0]));
     Write(&gMapRev, sizeof(gMapRev));
     Write(&gSongId, sizeof(gSongId));
     Write(&gSkyCount, sizeof(gSkyCount));

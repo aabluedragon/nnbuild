@@ -102,6 +102,7 @@ void UnlockInstance(SEQINST *pInst);
 void seqSpawn(int nSeq, int nType, int nXIndex, int nCallbackID = -1);
 void seqKill(int nType, int nXIndex);
 void seqKillAll(void);
+unsigned int seqSyncSum(void);
 int seqGetStatus(int nType, int nXIndex);
 int seqGetID(int nType, int nXIndex);
 void seqProcess(int nTicks);

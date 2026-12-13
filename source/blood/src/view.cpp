@@ -374,6 +374,16 @@ void viewResetPrediction(void)
     NNB_PredictReset(&gBloodPredict, 0);
 }
 
+// NNBuild: the game was put back to tick <nTick> with the host's state (state
+// sync, network.cpp): the copy starts again from the game's player, and this
+// player's ticks from there on are predicted again.
+void viewRestartPrediction(int nTick)
+{
+    NNB_PredictReset(&gBloodPredict, nTick);
+    viewInitializePrediction();
+    predictOld = predict;
+}
+
 void sub_158B4(PLAYER *pPlayer)
 {
     predict.at38 = predict.at58 - pPlayer->pPosture[pPlayer->lifeMode][predict.at48].eyeAboveZ;
@@ -5991,6 +6001,21 @@ static char message[256];
 
 void ViewLoadSave::Load(void)
 {
+    if (bNetRepair)
+    {
+        // NNBuild: a state taken in place (state sync): all of this is of
+        // the host's picture, and this computer keeps its own.
+        static char other[sizeof(message) + 64];
+        Read(other, sizeof(messageTime));
+        Read(other, sizeof(message));
+        Read(other, sizeof(otherMirrorGotpic));
+        Read(other, sizeof(bakMirrorGotpic));
+        Read(other, sizeof(gScreenTilt));
+        Read(other, sizeof(deliriumTilt));
+        Read(other, sizeof(deliriumTurn));
+        Read(other, sizeof(deliriumPitch));
+        return;
+    }
     Read(&messageTime, sizeof(messageTime));
     Read(message, sizeof(message));
     Read(otherMirrorGotpic, sizeof(otherMirrorGotpic));

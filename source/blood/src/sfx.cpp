@@ -607,6 +607,36 @@ void sfxKillSpriteSounds(spritetype *pSprite)
     }
 }
 
+// NNBuild, state sync (network.cpp): a player takes the host's state in place
+// and what it hears goes on: its sounds are not stopped as a loaded game's
+// are. Only a sound that follows a sprite which is not the same one any more
+// (the player's game had gone its own way: there the place is free now, or
+// another sprite's) is stopped, or it would follow that other sprite about,
+// and a looping one would never end. sfxResyncNote() before the load,
+// sfxResyncStopStray() when the ticks since the state have been run again:
+// a sprite made in those ticks is made again by then, at the same place.
+static short gBonkleResyncType[ARRAY_SIZE(Bonkle)];
+
+void sfxResyncNote(void)
+{
+    for (int i = 0; i < nBonkles; i++)
+    {
+        BONKLE *pBonkle = BonkleCache[i];
+        gBonkleResyncType[pBonkle - Bonkle] = pBonkle->pSndSpr ? pBonkle->pSndSpr->type : -1;
+    }
+}
+
+void sfxResyncStopStray(void)
+{
+    for (int i = nBonkles - 1; i >= 0; i--)
+    {
+        BONKLE *pBonkle = BonkleCache[i];
+        spritetype *pSprite = pBonkle->pSndSpr;
+        if (pSprite && (pSprite->statnum >= kMaxStatus || pSprite->type != gBonkleResyncType[pBonkle - Bonkle]))
+            sfxKillSoundInternal(i);
+    }
+}
+
 void sfxUpdateSpritePos(spritetype *pSprite, vec3_t const *pOldPos)
 {
     dassert(pSprite != NULL);

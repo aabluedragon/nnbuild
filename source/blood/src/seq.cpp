@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 #include <string.h>
 #include "build.h"
+#include "crc32.h"
 #include "common_game.h"
 
 #include "blood.h"
@@ -478,6 +479,21 @@ void seqKill(int nType, int nXIndex)
     activeList[i] = activeList[activeCount];
     pInst->isPlaying = 0;
     UnlockInstance(pInst);
+}
+
+// NNBuild: a sum of the seqs that are running, for the test that compares the
+// whole state of two machines of a match (BLOOD_SYNCDUMP, blood.cpp).
+unsigned int seqSyncSum(void)
+{
+    unsigned int nSum = Bcrc32(&activeCount, sizeof(activeCount), 0);
+    for (int i = 0; i < activeCount; i++)
+    {
+        SEQINST const *const pInst = GetInstance(activeList[i].type, activeList[i].xindex);
+        int const what[6] = { activeList[i].type, activeList[i].xindex, pInst ? pInst->nSeq : -1, pInst ? pInst->nCallbackID : -1,
+                              pInst ? pInst->timeCount : -1, pInst ? pInst->frameIndex : -1 };
+        nSum = Bcrc32(what, sizeof(what), nSum);
+    }
+    return nSum;
 }
 
 void seqKillAll(void)

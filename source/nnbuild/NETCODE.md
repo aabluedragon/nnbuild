@@ -643,8 +643,7 @@ some game on the way):
   the map as far as seen, the connection, the input FIFO **and its counts**.
   A normal load of a state resets several of these.
 - The inputs from the state's tick on must still be in the FIFO (the ring is
-  256 ticks in Duke, SW, RR and Exhumed, 1024 in Blood); if not, refuse, and
-  the player asks again.
+  256 ticks in every game); if not, refuse, and the player asks again.
 - Everything the game logic reads has to be in the state or restored beside
   it: the random numbers, per-tick counters (`everyothertime`), the game
   clock the logic reads (`lockclock`).
@@ -1367,6 +1366,62 @@ guarded to `nLocalPlayer`) and the local machine's own `horizon` publish, so it
 cannot diverge; `PlayerList[p].q16horiz` and `Ra[p].nTarget` are both assigned
 straight from the synced input.
 
+### State sync (§4a) in Powerslave
+
+`ExNet_ResyncService` runs once a pass in `ExNet_Update`, never from packet
+parsing, and drives the shared sequencers; the packets are
+`EXNET_PT_RESYNC_ASK`, `_PIECE` and `_DONE`. The host writes the image
+straight into the state's block (`ExNet_ResyncWrite`,
+`LoadSave::SaveNetworkSnapshotMemory`): about 985 KB, 177 KB packed the first
+time, 2 to 3 KB as a difference; under 2 ms to write and 5 ms to pack. The
+player reads it where it lies (`ExNet_ResyncLoad`,
+`LoadNetworkSnapshotInPlace`) in well under a millisecond, and the ticks
+since are run again at once, 16 a pass, with the sound off
+(`ExNet_MoveFrames`).
+
+- **What stays this computer's own** on an in-place load is read with
+  `ReadMine` (a value is stepped over, not taken): the status bar, the map
+  and what was seen of it, `gotpic`/`gotsector`, the clocks (`tclocks`,
+  `totalclock`, `moveframes`), the camera and its target, the torch flag,
+  the creepy timer, the ambient channel, the local player's look while
+  alive. `initx…inita` are made again from the local player's sprite.
+- **Records tied to a tick.** `s_gone`/`s_goneTick` go back to "pending"
+  when the state is older than the drop. Lockstep's `s_ringHave` marks are
+  put back for the ticks run again and cleared for the ticks stepped over. A
+  state from before `s_levelTick` or `s_freeze.tick` is refused.
+- **The async ring is 256 ticks.** A player further behind keeps the newest
+  inputs and runs nothing until the state comes (`s_ringFrom`); before
+  1.0.39 it dropped them and stood still for good.
+- **The check is three values** every 8 ticks (`EXNET_PT_SYNC`): the players
+  (as before), every used sprite (index, place, angle, sector, statnum,
+  owner, speeds, tags, and the head of the free list) and the level (every
+  sector's floor and ceiling height, every wall's place). With a host, a
+  player's values go to the host only and are compared with the host's only.
+- **Pitfalls found on the way** (each one made two computers differ):
+  - Never put `initx/inity/inita` into the world: they are the local
+    player's. `BuildBubble` gave bubbles that angle, and a late joiner's
+    save point was each computer's own player's place.
+  - An idle `PlayerInput` needs `nItem = -1`; all zeros is "use the first
+    item". The ticks seeded at a level start used a heart for every player.
+  - In lockstep nobody publishes input for the first `EXNET_INPUT_DELAY`
+    ticks of a count (`ExNet_SeedIdleTicks`).
+  - A late joiner never runs `LoadLevel`, so what is built there has to be
+    in the image (`nTrapInterval[]`); every player's `nTemperature[]` and
+    manacle state is in it too, not only the local player's (snapshot
+    format 9).
+  - Lockstep: when a silent player is dropped, the others' silence clocks
+    start again; the match had stood still for them as well, and they were
+    dropped right after.
+- **Not covered:** Kex mode keeps state outside the image and seeds a random
+  number from the timer, and the finale's statics are not in the image
+  (neither was tested with a repair). During the silent re-run only sound is
+  held back: a status message or palette flash of those ticks can show
+  twice.
+- **Test aids:** `NNB_EXNET_STATESUMS=<n>` writes `exnet-statesums.txt` (every
+  value of the image and every sprite field) for a comparison of two
+  computers; `NNB_EXNET_RESYNC_HOLD=<ticks>` holds a state back so that ticks
+  really are run again.
+
 Test recipe and the full option list: `source/exhumed/EXHUMED_UNIFY.md`.
 
 ---
@@ -1444,3 +1499,57 @@ Things to know before changing it:
 Test: `tests/blood/latejoin.sh` (README there). `BLOOD_SYNCDUMP=1` writes
 checksums of the whole state per tick to `syncdump.txt`;
 `tests/blood/syncdiff.py` compares two machines.
+
+### State sync (§4a) in Blood
+
+A join makes every machine save and load (above), because a Blood load is
+not the state it saved: it starts the AI and the thrown things again. A
+repair cannot work that way, as only one player takes the state. So a repair
+has a state of its own, `LoadSave::SaveNetRepair` / `LoadNetRepair`
+(`bNetRepair`), which is the host's in everything and resets nothing. With a
+join-style load in its place the `reload` test gave 287 lost-sync lines and
+1167 of 1211 ticks different.
+
+- **What a repair state has over a saved game:** no `actInit`/`aiInit` after
+  the load; each `XSPRITE.aiState` goes as a number in a generated list of
+  the 308 `AISTATE` objects (`aistates.h`, made by `source/blood/aistates.sh`;
+  `--check` says whether it is current: **run it when a state is added**);
+  the velocity tables go whole; running seqs are kept, not started again; the
+  AI's three "last place" tables (`gSpriteStuckage`, `gSpritePrevLoc`,
+  `gSpritePrevSect`); each player's `dudeInfo` is made again with the state's
+  clipdist; `Numsprites` is counted again. The event list is padded to a
+  multiple of 256, so that the tables after it keep their place and two
+  states differ little.
+- **Sections:** SAVE (first, written in place), TICK (the FIFO tick, the
+  level's start count, the player list, the choke counters), RNG, PNET.
+  `gProfileNet` stays local. The format number is a CRC of the newcomer's
+  format, the count of AI states and a layout number.
+- **Packets** 236 ASK, 237 piece, 238 DONE (network version 0x24d). Pieces
+  are taken in `netUpdate`, as the game's 576-byte packet buffer would drop
+  them; `netGetPackets()` is drained before a complete state is loaded, so
+  that the inputs before it are in the FIFO.
+- **The sequencers count in `gFrame`**, the sync check's unit; the FIFO tick
+  travels in TICK (the two part while paused and at a join).
+- **`netResyncUpdate`** runs once a frame and also inside the tick loop while
+  it is behind the clock: a computer too slow for the match stays in that
+  loop for seconds with no frame in between. `netResyncNewCount` is called
+  from `netResetState` and `LoadGame`.
+- **A quit is an input**, but every machine waits once at that tick: a state
+  from before a quit cannot be played on from after it. The player-list
+  comparison refuses such a state and the next one comes whole (a window of 1
+  to 3 ticks; seen and recovered in tests that asked every 3 ticks).
+- **Sizes and times:** 5.3 MB raw; 94 to 245 KB the first time; differences
+  0.2 to 0.6 KB without monsters, 3 to 20 KB with; about 1 ms to write, 3 to
+  6 ms to pack, 1 to 2 ms to load.
+- **Limits:** a custom dude's AI state is not in the list (`NOONE_EXTENSIONS`
+  is off in this build): the host logs it once and writes no state. Blood's
+  own check covers the players and one random stream every 8 frames, so a
+  difference in the monsters alone is noticed when it reaches those. A sound
+  stopped and started again inside the ticks run again loses its restart.
+  `qrand` is each machine's own and in no check; `wrand` is the game's.
+
+Test: `tests/blood/statesync.sh [reload every once behind clean leave]`: a
+co-op match with monsters on E1M4, host and player walking and firing, a
+third player who gets no state, and the whole state compared tick by tick
+(`BLOOD_SYNCDUMP`, which gained `ai=`, `seq=` and `monsters=`).
+`NNB_DESYNC_AT` counts the machine's own ticks, `BLOOD_DESYNC_AT` level time.

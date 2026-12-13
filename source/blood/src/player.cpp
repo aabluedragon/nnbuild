@@ -3510,7 +3510,8 @@ void PlayerLoadSave::Load(void)
         // sync check adds the address of the state to its sum
         // (XSPRITE::CalcChecksum): machines that are in sync would report a
         // loss of sync, as the address differs from one process to the next.
-        if (bNetSnapshot)
+        // (A state taken in place says itself what the host has there.)
+        if (bNetSnapshot && !bNetRepair)
             gPlayer[i].pXSprite->aiState = NULL;
         
     #ifdef NOONE_EXTENSIONS
@@ -3531,7 +3532,8 @@ void PlayerLoadSave::Load(void)
     #endif
 
     }
-    gCrouchToggleState = 0; // reset crouch toggle state
+    if (!bNetRepair) // (a state taken in place: the keys are this computer's own)
+        gCrouchToggleState = 0; // reset crouch toggle state
 }
 
 void PlayerLoadSave::Save(void)

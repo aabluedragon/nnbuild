@@ -1523,12 +1523,38 @@ static void dfwrite_func(intptr_t fp, const void *inbuf, int32_t length)
 // block by block, two states that differ in a few bytes share almost none.
 int32_t g_dfStore;
 
+// Each block goes with its length in front. A few blocks are not the same
+// size in every build of the program (an array of the program's own that a
+// 64-bit build keeps wider than a 32-bit one); the reader takes the bytes it
+// has room for and passes over the rest, which is what the packed form does
+// without saying so (it reads by packed chunks, not by bytes). Without the
+// length a 32-bit player read everything after such a block from the wrong
+// place in a 64-bit host's state.
+int32_t g_dfStoreOdd;   // blocks read whose length was not the one asked for
+
 int32_t kdfread(void *buffer, int dasizeof, int count, buildvfs_kfd fil)
 {
     if (g_dfStore)
     {
-        int32_t const bytes = dasizeof * count;
-        return kread(fil, buffer, bytes) == bytes ? count : -1;
+        int32_t const want = dasizeof * count;
+        uint8_t head[4];
+        if (kread(fil, head, 4) != 4)
+            return -1;
+        int32_t const have = (int32_t)(head[0] | ((uint32_t)head[1] << 8) | ((uint32_t)head[2] << 16) | ((uint32_t)head[3] << 24));
+        if (have < 0)
+            return -1;
+        int32_t const take = min(have, want);
+        if (take > 0 && kread(fil, buffer, take) != take)
+            return -1;
+        if (have != want)
+        {
+            g_dfStoreOdd++;
+            if (have > take)
+                klseek(fil, have - take, BSEEK_CUR);
+            else
+                Bmemset((char *)buffer + take, 0, want - take);
+        }
+        return count;
     }
     return klzw_read_compressed(buffer, dasizeof, count, (intptr_t)fil, kdfread_func);
 }
@@ -1571,6 +1597,9 @@ void dfwrite(const void *buffer, int dasizeof, int count, buildvfs_FILE fil)
 {
     if (g_dfStore)
     {
+        uint32_t const bytes = (uint32_t)(dasizeof * count);
+        uint8_t const head[4] = { (uint8_t)bytes, (uint8_t)(bytes >> 8), (uint8_t)(bytes >> 16), (uint8_t)(bytes >> 24) };
+        buildvfs_fwrite(head, 1, 4, fil);
         buildvfs_fwrite(buffer, dasizeof, count, fil);
         return;
     }
