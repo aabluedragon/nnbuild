@@ -435,13 +435,18 @@ void LoadSave::LoadNetSnapshot(const char *pData, int nSize)
 // to, for one player to take in place (bNetRepair in loadsave.h says what is
 // different about it). Writing it changes nothing in the game: the host plays
 // on from where it is. NULL if it could not be written.
-char *LoadSave::SaveNetRepair(int *pnSize)
+char *LoadSave::SaveNetRepair(int *pnSize, int nHead, int *pnCap)
 {
     dassert(hSFile == NULL);
     bNetSnapshot = bNetRepair = true;
     bNetRepairFailed = false;
-    pMemSave = NULL;
-    nMemSaveSize = nMemSaveCap = 0;
+    // One block of the size the last state had (it hardly changes while a
+    // level runs), with some to spare: megabytes are not copied again and
+    // again as it grows.
+    static int nLastSize;
+    nMemSaveCap = nHead + nLastSize + 0x10000;
+    pMemSave = (char *)Xmalloc(nMemSaveCap);
+    nMemSaveSize = nHead;
     LoadSave *rover = head.next;
     while (rover != &head)
     {
@@ -450,7 +455,9 @@ char *LoadSave::SaveNetRepair(int *pnSize)
     }
     bNetSnapshot = bNetRepair = false;
     char *pData = pMemSave;
-    *pnSize = nMemSaveSize;
+    *pnSize = nLastSize = nMemSaveSize - nHead;
+    if (pnCap)
+        *pnCap = nMemSaveCap;
     pMemSave = NULL;
     nMemSaveSize = nMemSaveCap = 0;
     if (bNetRepairFailed)

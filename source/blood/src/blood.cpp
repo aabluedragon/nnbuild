@@ -1352,6 +1352,10 @@ static bool headlessFrame(void)
 //                          must have equal lines for equal level times.
 //   BLOOD_DESYNC_AT=<n>    at level time n spoil the random numbers on this
 //                          machine, to see that a loss of sync is noticed.
+//   NNB_DESYNC_AT=<n>      the same at this machine's n-th tick, as in every
+//                          game (glue/nnbsynccheck.h): a player that came
+//                          into a running match counts from there, however
+//                          long the level has been going.
 //   NNB_DESYNC_EVERY=<n>   a player (not the host) spoils its random numbers
 //                          again every n ticks: the host's state has to put
 //                          it right every time (state sync, network.cpp).
@@ -1362,13 +1366,15 @@ static bool headlessFrame(void)
 // is each machine's own: it is not in the checksums.
 static void netTestHooks(void)
 {
-    static int nDump = -1, nDesyncAt = -1, nDesyncEvery = 0, nEndLevelAt = -1;
+    static int nDump = -1, nDesyncAt = -1, nDesyncAtTick = 0, nMyTicks = 0, nDesyncEvery = 0, nEndLevelAt = -1;
     static FILE *pDump = NULL;
     if (nDump < 0)
     {
         const char *pzDump = getenv("BLOOD_SYNCDUMP"), *pzEndLevel = getenv("BLOOD_ENDLEVEL_AT");
         nDump = pzDump && atoi(pzDump) > 0;
-        nDesyncAt = NNB_SyncTestFaultTick("BLOOD_DESYNC_AT");   // glue/nnbsynccheck.h
+        const char *pzDesyncAt = getenv("BLOOD_DESYNC_AT");
+        nDesyncAt = pzDesyncAt ? atoi(pzDesyncAt) : 0;
+        nDesyncAtTick = NNB_SyncTestFaultTick(NULL);   // glue/nnbsynccheck.h
         nDesyncEvery = NNB_SyncTestFaultEvery();
         nEndLevelAt = pzEndLevel ? atoi(pzEndLevel) : 0;
     }
@@ -1380,6 +1386,11 @@ static void netTestHooks(void)
     if (nDesyncAt > 0 && gLevelTime == nDesyncAt)
     {
         LOG_F(WARNING, "BLOOD_DESYNC_AT: spoiling the random numbers at level time %d", gLevelTime);
+        wrandomseed ^= 0x55555555;
+    }
+    if (nDesyncAtTick > 0 && ++nMyTicks == nDesyncAtTick)
+    {
+        LOG_F(WARNING, "NNB_DESYNC_AT: spoiling the random numbers at this computer's tick %d (level time %d)", nMyTicks, gLevelTime);
         wrandomseed ^= 0x55555555;
     }
     // A game that keeps going its own way (other data, a faulty mod): a
@@ -2715,7 +2726,16 @@ RESTART:
                                 break;
                             faketimerhandler();
                             ProcessFrame();
+                            netResyncSlowTick(); // NNBuild: a test's slow machine (NNB_SLOW_TICK)
                         }
+                        // NNBuild: a computer that does not keep up with the
+                        // match is in this loop longer every time (each round
+                        // has the ticks of the round before to make up for),
+                        // seconds in the end, with no frame in between. The
+                        // state sync, once a frame otherwise (below), has to
+                        // go on here: it is what brings that computer back.
+                        if (totalclock >= gNetFifoClock && ready2send)
+                            netResyncUpdate();
                     } while (totalclock >= gNetFifoClock && ready2send);
                     gameUpdate = true;
                 } while (0);

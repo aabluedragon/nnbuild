@@ -342,6 +342,7 @@ static nnb_chunkin_t s_joinStateIn;   // joining player: the pieces of the state
 static nnb_resynchost_t s_resyncHost[kMaxPlayers];
 static nnb_resyncplayer_t s_resyncPlayer;
 static int s_resyncSavedSound;      // player: the sound setting while ticks are run again silently
+static bool s_resyncStraySounds;    // player: sounds of sprites that may be other ones now wait to be looked at (sfxResyncNote)
 
 // The state of the match goes in pieces of this size, and no more than
 // kNetJoinWindow bytes of them wait to be acknowledged at a time.
@@ -2208,13 +2209,14 @@ bool netLateJoinClient(void)
 // over). This one is loaded by one player while the others play on, so it
 // has to be what the host holds, exactly: LoadSave::SaveNetRepair (loadsave.h).
 // Its sections:
+//   SAVE  LoadSave::SaveNetRepair(), written straight into the container's
+//         block (megabytes, not copied on the way)
 //   TICK  the tick of the input FIFO it is of (the container's own tick is
 //         the frame, the unit of the sync check: the two part while the game
 //         is paused), how many levels were started, the player list, and the
 //         choke counters
 //   RNG   the game's random numbers, as for a newcomer
 //   PNET  playerNetStateWrite(), as for a newcomer
-//   SAVE  LoadSave::SaveNetRepair()
 // The settings the players sent for their next spawn (gProfileNet) stay the
 // player's own: they are what came over the network, not what the match has
 // played.
@@ -2253,13 +2255,21 @@ void netResyncNewCount(void)
     NNB_ResyncHostNewCount(s_resyncHost, kMaxPlayers);
     if (NNB_ResyncPlayerNewCount(&s_resyncPlayer))
         SoundToggle = s_resyncSavedSound;
+    s_resyncStraySounds = false;
+}
+
+// A test's slow machine (NNB_SLOW_TICK): after each tick a player runs.
+void netResyncSlowTick(void)
+{
+    if (myconnectindex != connecthead && netResyncApplies())
+        NNB_ResyncTestSlowTick(gFrame);
 }
 
 // The format of the state: the newcomer's (the same program, the same game
 // files), and the list of AI states, whose numbers it holds.
 static uint32_t netResyncFormat(void)
 {
-    uint32_t const mine[3] = { netStateFormat(), (uint32_t)aiStateCount(), 1 /* the layout of the sections */ };
+    uint32_t const mine[3] = { netStateFormat(), (uint32_t)aiStateCount(), 2 /* the layout of the sections */ };
     return Bcrc32(mine, sizeof(mine), 0);
 }
 
@@ -2293,13 +2303,14 @@ enum { kNetResyncTickBytes = 4 + 4 + 2 + 2*kMaxPlayers + 2 + 4*kMaxPlayers };
 static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick)
 {
     double const t0 = timerGetFractionalTicks();
-    int nSaveSize = 0;
-    char *const pSave = LoadSave::SaveNetRepair(&nSaveSize);
+    int nSaveSize = 0, nCap = 0;
+    char *const pSave = LoadSave::SaveNetRepair(&nSaveSize, NNB_STATE_HEAD + 8, &nCap);
     if (!pSave)
         return NULL;
 
+    // The saved game is the container's first section, where it was written.
     nnb_statewriter_t sw;
-    NNB_StateBegin(&sw);
+    NNB_StateBeginIn(&sw, (uint8_t *)pSave, nCap, "SAVE", nSaveSize);
 
     uint8_t tick[kNetResyncTickBytes];
     nnb_writer_t w = NNB_Writer(tick, sizeof(tick));
@@ -2326,8 +2337,6 @@ static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick)
     uint8_t *const pPlayerState = NNB_StateAdd(&sw, "PNET", NULL, playerNetStateSize());
     if (pPlayerState)
         playerNetStateWrite((char *)pPlayerState);
-    NNB_StateAdd(&sw, "SAVE", pSave, nSaveSize);
-    Xfree(pSave);
 
     uint8_t *const pState = NNB_StateFinish(&sw, NNB_GAME_BLOOD, netResyncFormat(), (uint32_t)gFrame, false, pnSize);
     *pnTick = gFrame;
@@ -2343,7 +2352,7 @@ static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32
 {
     double const t0 = timerGetFractionalTicks();
     nnb_state_t st;
-    if (!NNB_StateOpen(&st, pContainer, nSize, NNB_GAME_BLOOD, netResyncFormat()))
+    if (!NNB_StateOpenEx(&st, pContainer, nSize, NNB_GAME_BLOOD, netResyncFormat(), true)) // read where it lies
         return st.error;
     int32_t nTick = 0, nRng = 0, nPlayerState = 0, nSave = 0;
     const uint8_t *const pTick = NNB_StateFind(&st, "TICK", &nTick);
@@ -2393,6 +2402,13 @@ static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32
         NNB_StateFree(&st);
         return pzWhy;
     }
+
+    // What this computer hears goes on (a loaded game's sounds are stopped;
+    // these are not). The sounds of sprites that are other ones now are
+    // stopped when the ticks since have been run again (netResyncUpdate).
+    if (!s_resyncStraySounds)
+        sfxResyncNote();
+    s_resyncStraySounds = true;
 
     LoadSave::LoadNetRepair((const char *)pSave, nSave);
 
@@ -2545,6 +2561,11 @@ void netResyncUpdate(void)
             return;
         BlResyncPlayer game;
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, timerGetTicks());
+        if (s_resyncStraySounds && !NNB_ResyncPlayerQuiet(&s_resyncPlayer))
+        {
+            sfxResyncStopStray();
+            s_resyncStraySounds = false;
+        }
     }
 }
 
@@ -2552,6 +2573,7 @@ void netResyncUpdate(void)
 void netLateJoinUpdate(void) { }
 bool netLateJoinClient(void) { return false; }
 void netResyncUpdate(void) { }
+void netResyncSlowTick(void) { }
 void netResyncNewCount(void) { }
 bool netResyncQuiet(void) { return false; }
 #endif

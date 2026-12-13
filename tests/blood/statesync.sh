@@ -22,12 +22,17 @@
 #           the later ones as differences from the one before
 #   once    the player spoils them once (NNB_DESYNC_AT); one state must put
 #           it right
+#   behind  the player's computer is too slow for the match for a while
+#           (NNB_SLOW_TICK): it falls behind, asks, and jumps to the host's
+#           state, which is ahead of it. From there on its whole state must
+#           be the host's. (Not with HOSTOPT=--lockstep: there the match
+#           waits for the slow one, and nobody falls behind.)
 #   clean   nothing is wrong and nobody asks: no state may be sent
 #   leave   as reload, and the other player's program is killed on the way:
 #           it leaves the match at a tick, and a state from before that tick
 #           can not be played on from after it. Such a state may be refused
 #           (the next one is whole); the player must be the host's again
-#   all     the five of them
+#   all     all of them
 #
 # Three machines play: the host, ALICE, who gets the host's states, and BOB,
 # who gets none and must not notice: the host writes its state down while the
@@ -54,7 +59,10 @@ SECS="${SECS:-40}"
 LIMIT=$((SECS + 80))    # no game of a test lives longer than this many seconds, whatever happens to the script
 
 modes="$*"; modes="${modes:-reload}"
-[ "$modes" = all ] && modes="reload every once clean leave"
+if [ "$modes" = all ]; then
+    modes="reload every once behind clean leave"
+    case " $HOSTOPT " in *" --lockstep "*) modes="reload every once clean leave";; esac
+fi
 
 # The list of AI states the state holds numbers of has to match the sources.
 "$ROOT/source/blood/aistates.sh" --check || exit 1
@@ -106,7 +114,8 @@ for mode in $modes; do
     case $mode in
         reload) env="NNB_RESYNC_TEST=45";;
         every)  env="NNB_DESYNC_EVERY=75";;
-        once)   env="NNB_DESYNC_AT=700";;       # level time 700: some ten seconds after the player came in
+        once)   env="NNB_DESYNC_AT=300";;       # its tick 300: ten seconds after the player came in
+        behind) env="NNB_SLOW_TICK=70,200,560";; # 70 ms more a tick, from tick 200 to tick 560
         clean)  env="";;
         leave)  env="NNB_RESYNC_TEST=45";;
         *) echo "unknown mode: $mode"; exit 2;;
@@ -177,6 +186,11 @@ for mode in $modes; do
             expect "states taken" "$took" -le 2
             expect "ticks at which the whole state differs ($out)" "$differ" -ge 1
             expect "ticks at which the whole state differs" "$differ" -le 90;;
+        behind)
+            expect "states sent for falling behind" "$(count host 'gets the state of tick .*\(it fell behind\)')" -ge 1
+            expect "states taken" "$took" -ge 1
+            expect "loss-of-sync lines" "$lost" -eq 0
+            expect "ticks at which the whole state differs ($out)" "$differ" -eq 0;;
         clean)
             expect "states sent" "$sent" -eq 0
             expect "loss-of-sync lines" "$lost" -eq 0
