@@ -3913,6 +3913,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     S_ResyncNoteVoices();   // what it hears goes on
 
     // The savegame is read where it lies in the state, not from a file.
+    int32_t const oddBefore = g_dfStoreOdd;
     g_netResyncLoading = 1;
     g_dfStore = 1;
     g_netLoadMem = save;
@@ -3957,6 +3958,15 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     resyncFiredCount = kept;
 
     LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms", tick, timerGetFractionalTicks() - t0);
+    // Blocks the host's build keeps in another size than this one does (a
+    // 64-bit host and a 32-bit player): said once, for whoever looks into a
+    // difference between two such builds.
+    static bool saidOdd;
+    if (g_dfStoreOdd != oddBefore && !saidOdd)
+    {
+        saidOdd = true;
+        LOG_F(INFO, "State sync: %d blocks of the host's state are of another size in this build", g_dfStoreOdd - oddBefore);
+    }
     *outTick = tick;
     return nullptr;
 }
