@@ -27,6 +27,7 @@
 #   PR_SCRIPT   keys (default) or roam (see script() below)
 #   PR_VERBOSE  1: also a line for every stretch of one key
 #   PR_HOSTOPT  more options for the host, e.g. --lockstep (Duke and SW)
+#   PR_PORT     the first UDP port used (default 30500; two runs at once need two)
 #   NNB_BIN     the program, default nnbuild in this source tree
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -39,7 +40,7 @@ LOSS="${PR_LOSS:-0}"
 FPS="${PR_FPS:-240}"
 which="${1:-both}"
 ROLE="${PR_ROLE:-player}"
-P=30500
+P=${PR_PORT:-30500}
 
 mkdir -p "$WORK"
 KEYS_LIB="$WORK/sdlkeys.so"
