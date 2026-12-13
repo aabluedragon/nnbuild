@@ -8060,7 +8060,12 @@ void ActorLoadSave::Load(void)
     Read(gAffectedXWalls, sizeof(gAffectedXWalls));
     Read(&gPostCount, sizeof(gPostCount));
     Read(gPost, sizeof(gPost));
-    actInit(true);
+    // NNBuild: actInit() and aiInit() make part of the state again: the
+    // dudes think from their first AI state, their seqs start over, things
+    // and dudes stand still. A state taken in place (state sync) is the
+    // host's as it is, and the host does not load anything.
+    if (!bNetRepair)
+        actInit(true);
 }
 
 void ActorLoadSave::Save(void)

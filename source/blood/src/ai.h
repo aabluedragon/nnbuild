@@ -41,6 +41,12 @@ extern AISTATE aiState[];
 extern AISTATE genIdle;
 extern AISTATE genRecoil;
 
+// NNBuild: every AI state has a number (aistates.h), for the state of a match
+// that goes to another program, where the state's address is another one.
+int aiStateCount(void);
+int aiStateNumber(const AISTATE *pState);   // 0: none; -1: not in the list
+AISTATE *aiStateByNumber(int nState);       // NULL: none, or no such number
+
 enum AI_SFX_PRIORITY {
     AI_SFX_PRIORITY_0 = 0,
     AI_SFX_PRIORITY_1,

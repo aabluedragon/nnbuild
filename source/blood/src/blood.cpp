@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "common_game.h"
 #include "gamedefs.h"
 
+#include "ai.h"
 #include "asound.h"
 #include "db.h"
 #include "blood.h"
@@ -1351,17 +1352,24 @@ static bool headlessFrame(void)
 //                          must have equal lines for equal level times.
 //   BLOOD_DESYNC_AT=<n>    at level time n spoil the random numbers on this
 //                          machine, to see that a loss of sync is noticed.
+//   NNB_DESYNC_EVERY=<n>   a player (not the host) spoils its random numbers
+//                          again every n ticks: the host's state has to put
+//                          it right every time (state sync, network.cpp).
 //   BLOOD_ENDLEVEL_AT=<n>  end the level at level time n, as its exit does. Give
 //                          it to every machine of a match.
+// The random numbers are those the game plays with (wrand: the monsters, the
+// weapons). The other generator (qrand) serves the picture and the sound, and
+// is each machine's own: it is not in the checksums.
 static void netTestHooks(void)
 {
-    static int nDump = -1, nDesyncAt = -1, nEndLevelAt = -1;
+    static int nDump = -1, nDesyncAt = -1, nDesyncEvery = 0, nEndLevelAt = -1;
     static FILE *pDump = NULL;
     if (nDump < 0)
     {
         const char *pzDump = getenv("BLOOD_SYNCDUMP"), *pzEndLevel = getenv("BLOOD_ENDLEVEL_AT");
         nDump = pzDump && atoi(pzDump) > 0;
         nDesyncAt = NNB_SyncTestFaultTick("BLOOD_DESYNC_AT");   // glue/nnbsynccheck.h
+        nDesyncEvery = NNB_SyncTestFaultEvery();
         nEndLevelAt = pzEndLevel ? atoi(pzEndLevel) : 0;
     }
     if (nEndLevelAt > 0 && gLevelTime == nEndLevelAt && !(gGameOptions.uGameFlags&kGameFlagContinuing))
@@ -1374,6 +1382,15 @@ static void netTestHooks(void)
         LOG_F(WARNING, "BLOOD_DESYNC_AT: spoiling the random numbers at level time %d", gLevelTime);
         wrandomseed ^= 0x55555555;
     }
+    // A game that keeps going its own way (other data, a faulty mod): a
+    // player, not the host, spoils its random numbers again every n ticks.
+    // Not in the ticks run again after the host's state was taken (state
+    // sync): those are of the past.
+    if (nDesyncEvery > 0 && myconnectindex != connecthead && gLevelTime > 0 && (gLevelTime % nDesyncEvery) == 0 && !netResyncQuiet())
+    {
+        LOG_F(WARNING, "NNB_DESYNC_EVERY: spoiling the random numbers at level time %d", gLevelTime);
+        wrandomseed ^= 0x55555555;
+    }
     if (!nDump)
         return;
     if (!pDump && !(pDump = fopen("syncdump.txt", "w")))
@@ -1383,13 +1400,21 @@ static void netTestHooks(void)
     }
     // What the picture is made with, and not the game, is left out: the shades
     // and palettes that the sector lights set while drawing.
-    unsigned int nSprites = 0, nXSprites = 0, nVel = 0, nSectors = 0, nXSectors = 0, nWalls = 0, nXWalls = 0, nPlayers = 0;
-    int nSpriteCount = 0;
+    unsigned int nSprites = 0, nXSprites = 0, nVel = 0, nSectors = 0, nXSectors = 0, nWalls = 0, nXWalls = 0, nPlayers = 0, nAI = 0;
+    int nSpriteCount = 0, nMonsters = 0, nHunting = 0;
     for (int i = 0; i < kMaxSprites; i++)
     {
         if (sprite[i].statnum >= kMaxStatus)
             continue;
         nSpriteCount++;
+        // The monsters, and how many of them are after somebody: a test of
+        // what they think needs some that do.
+        if (sprite[i].statnum == kStatDude && !IsPlayerSprite(&sprite[i]) && sprite[i].extra > 0 && sprite[i].extra < kMaxXSprites)
+        {
+            nMonsters++;
+            if (xsprite[sprite[i].extra].target >= 0)
+                nHunting++;
+        }
         uspritetype spr; // a copy that is not tracked: a write to a tracked one outside the map's arrays marks memory at random
         memcpy(&spr, &sprite[i], sizeof(spr));
         spr.shade = 0;
@@ -1404,6 +1429,13 @@ static void netTestHooks(void)
             size_t const nGap = offsetof(XSPRITE, aiState), nAfter = nGap + sizeof(xspr.aiState);
             nXSprites = Bcrc32(&xspr, nGap, nXSprites);
             nXSprites = Bcrc32((char const *)&xspr + nAfter, sizeof(XSPRITE) - nAfter, nXSprites);
+            // What a dude thinks: its AI state as its number in the list of
+            // them, and what the AI keeps of it next to the sprite.
+            int const ai[8] = { aiStateNumber(xspr.aiState), cumulDamage[spr.extra], gDudeSlope[spr.extra], gDudeExtra[spr.extra].clock,
+                                gDudeExtra[spr.extra].teslaHit, (int)gDudeExtra[spr.extra].sfx_priority,
+                                gDudeExtra[spr.extra].stats.thinkTime, gDudeExtra[spr.extra].stats.active };
+            nAI = Bcrc32(ai, sizeof(ai), nAI);
+            nAI = Bcrc32(&gSpriteHit[spr.extra], sizeof(SPRITEHIT), nAI);
         }
     }
     for (int i = 0; i < numsectors; i++)
@@ -1434,8 +1466,8 @@ static void netTestHooks(void)
     }
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) // after the three addresses the structure starts with, up to the padding at its end
         nPlayers = Bcrc32((char *)&gPlayer[i] + offsetof(PLAYER, input), LoadSave::NetPlayerSize(), nPlayers) + i;
-    fprintf(pDump, "L=%d level=%d.%d#%d rng=%08x players=%d ply=%08x sprites=%d spr=%08x xspr=%08x vel=%08x sec=%08x xsec=%08x wall=%08x xwall=%08x",
-            gLevelTime, gGameOptions.nEpisode+1, gGameOptions.nLevel+1, gLevelStartCount, (unsigned int)wrandomseed, numplayers, nPlayers, nSpriteCount, nSprites, nXSprites, nVel, nSectors, nXSectors, nWalls, nXWalls);
+    fprintf(pDump, "L=%d level=%d.%d#%d rng=%08x players=%d ply=%08x sprites=%d spr=%08x xspr=%08x vel=%08x sec=%08x xsec=%08x wall=%08x xwall=%08x ai=%08x seq=%08x monsters=%d,%d",
+            gLevelTime, gGameOptions.nEpisode+1, gGameOptions.nLevel+1, gLevelStartCount, (unsigned int)wrandomseed, numplayers, nPlayers, nSpriteCount, nSprites, nXSprites, nVel, nSectors, nXSectors, nWalls, nXWalls, nAI, seqSyncSum(), nMonsters, nHunting);
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) // where each player is, its health and its frags, for a test to see them play
         fprintf(pDump, " p%d=%d,%d,%d,%d", i, (int)gPlayer[i].pSprite->x, (int)gPlayer[i].pSprite->y, (int)(gPlayer[i].pXSprite->health>>4), gPlayer[i].fragCount);
     fputc('\n', pDump);
@@ -2836,6 +2868,7 @@ RESTART:
         if (gStartNewGame)
             StartLevel(&gGameOptions);
         netLateJoinUpdate(); // NNBuild: a player comes into the running match
+        netResyncUpdate();   // NNBuild: state sync, the host's state repairs a player's in place
     }
     ready2send = 0;
     if (gDemo.bRecording)

@@ -130,6 +130,7 @@ void viewToggle(int viewMode);
 void viewInitializePrediction(void);
 void viewUpdatePrediction(void);
 void viewResetPrediction(void);
+void viewRestartPrediction(int nTick);
 void sub_158B4(PLAYER *pPlayer);
 void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput);
 void fakePlayerProcess(PLAYER *pPlayer, GINPUT *pInput);
