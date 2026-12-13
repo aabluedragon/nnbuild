@@ -446,9 +446,10 @@ enum {
 
     GRP_ZIP = GRP_RESERVED_ID_START,
     GRP_FILESYSTEM = GRP_RESERVED_ID_START + 1,
+    GRP_MEMORY = GRP_RESERVED_ID_START - 1,   // NNBuild: a block of memory read as a file (kopenmem)
 };
 
-EDUKE32_STATIC_ASSERT(MAXGROUPFILES <= GRP_RESERVED_ID_START);
+EDUKE32_STATIC_ASSERT(MAXGROUPFILES <= GRP_RESERVED_ID_START - 1);
 
 int32_t numgroupfiles = 0;
 static int32_t gnumfiles[MAXGROUPFILES];
@@ -707,7 +708,7 @@ void uninitgroupfile(void)
     // JBF 20040111: "close" any files open in groups
     for (i=0; i<MAXOPENFILES; i++)
     {
-        if (filegrp[i] < GRP_RESERVED_ID_START)   // JBF 20040130: not external or ZIPped
+        if (filegrp[i] < GRP_MEMORY)   // JBF 20040130: not external or ZIPped (NNBuild: or memory)
             filehan[i] = -1;
     }
 }
@@ -924,10 +925,42 @@ buildvfs_kfd kopen4loadfrommod(const char *fileName, char searchfirst)
     return (kFile == buildvfs_kfd_invalid) ? kopen4load(fileName, searchfirst) : kFile;
 }
 
+// NNBuild: a block of memory read as a file (a state of the match that came
+// over the network is loaded by the game's own reader without a file in
+// between; Ion Fury's is 80 MB). The block has to stay until kclose.
+static int32_t memfilelen[MAXOPENFILES];
+
+buildvfs_kfd kopenmem(const void *data, int32_t size)
+{
+    int32_t newhandle = MAXOPENFILES - 1;
+    if (!data || size < 0)
+        return buildvfs_kfd_invalid;
+    while (filehan[newhandle] != -1)
+    {
+        newhandle--;
+        if (newhandle < 0)
+            return buildvfs_kfd_invalid;
+    }
+    filegrp[newhandle] = GRP_MEMORY;
+    filehan[newhandle] = (intptr_t)data;
+    filepos[newhandle] = 0;
+    memfilelen[newhandle] = size;
+    return newhandle;
+}
+
 int32_t kread_internal(int32_t handle, void *buffer, int32_t leng, const uint8_t *arraygrp, const intptr_t *arrayhan, int32_t *arraypos)
 {
-    int32_t filenum = arrayhan[handle];
     int32_t groupnum = arraygrp[handle];
+
+    if (groupnum == GRP_MEMORY)
+    {
+        leng = max(0, min(leng, memfilelen[handle] - arraypos[handle]));
+        Bmemcpy(buffer, (const uint8_t *)arrayhan[handle] + arraypos[handle], leng);
+        arraypos[handle] += leng;
+        return leng;
+    }
+
+    int32_t filenum = arrayhan[handle];
 
     if (groupnum == GRP_FILESYSTEM) return Bread(filenum,buffer,leng);
 #ifdef WITHKPLIB
@@ -976,6 +1009,13 @@ int32_t klseek_internal(int32_t handle, int32_t offset, int32_t whence, const ui
 {
     int32_t const groupnum = arraygrp[handle];
 
+    if (groupnum == GRP_MEMORY)
+    {
+        int32_t const to = whence == BSEEK_SET ? offset : whence == BSEEK_END ? memfilelen[handle] + offset : arraypos[handle] + offset;
+        if (to < 0)
+            return -1;
+        return arraypos[handle] = to;
+    }
     if (groupnum == GRP_FILESYSTEM) return Blseek(arrayhan[handle],offset,whence);
 #ifdef WITHKPLIB
     else if (groupnum == GRP_ZIP)
@@ -1014,6 +1054,8 @@ int32_t klseek_internal(int32_t handle, int32_t offset, int32_t whence, const ui
 int32_t kfilelength_internal(int32_t handle, const uint8_t *arraygrp, intptr_t *arrayhan, int32_t *arraypos)
 {
     int32_t const groupnum = arraygrp[handle];
+    if (groupnum == GRP_MEMORY)
+        return memfilelen[handle];
     if (groupnum == GRP_FILESYSTEM)
     {
         return buildvfs_length(arrayhan[handle]);
@@ -1039,6 +1081,7 @@ int32_t ktell_internal(int32_t handle, const uint8_t *arraygrp, intptr_t *arrayh
 {
     int32_t groupnum = arraygrp[handle];
 
+    if (groupnum == GRP_MEMORY) return arraypos[handle];
     if (groupnum == GRP_FILESYSTEM) return Blseek(arrayhan[handle],0,BSEEK_CUR);
 #ifdef WITHKPLIB
     else if (groupnum == GRP_ZIP)
@@ -1061,7 +1104,8 @@ int32_t ktell_internal(int32_t handle, const uint8_t *arraygrp, intptr_t *arrayh
 void kclose_internal(int32_t handle, const uint8_t *arraygrp, intptr_t *arrayhan)
 {
     if (handle < 0) return;
-    if (arraygrp[handle] == GRP_FILESYSTEM) Bclose(arrayhan[handle]);
+    if (arraygrp[handle] == GRP_MEMORY) { /* the block is its owner's */ }
+    else if (arraygrp[handle] == GRP_FILESYSTEM) Bclose(arrayhan[handle]);
 #ifdef WITHKPLIB
     else if (arraygrp[handle] == GRP_ZIP)
     {

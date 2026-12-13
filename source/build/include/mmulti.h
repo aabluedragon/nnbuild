@@ -95,7 +95,10 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // timing byte tells each player its lead, not its lag (a 13 player would run
 // its clock further ahead at every report). Exhumed's ticks come from the host
 // (EXNET_PT_TICK) and its roster says which mode the match is in.
-#define MMULTI_PROTOCOL 14
+// 15: state sync (glue/nnbresync.h): the host's state of the match repairs a
+// player's in place. A 14 player would take the three new messages for
+// nothing and never be repaired, and a 14 host would not answer them.
+#define MMULTI_PROTOCOL 15
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in
