@@ -34,6 +34,28 @@ Before writing code that changes the world mid-game, ask:
 `movefifoplc` (in `game.cpp`, `++` once per `G_DoMoveThings`) is the monotonic
 per-tick counter all machines agree on. Tie synced events to it.
 
+## State sync: the host's state repairs a player (1.0.39)
+
+Determinism is still the rule, but a break of it is no longer the end of a
+player's match. With a host, a player whose per-tick check differs, or who is
+far behind, is sent the host's state, loads it **in place** between two frames
+and runs the ticks since again from its input FIFO (`source/glue/nnbresync.h`,
+NETCODE.md §4a; first state whole, later ones as a difference). What that asks
+of a change:
+
+- **Everything the game logic reads must be in the game's state** (the one a
+  late joiner loads) or restored beside it. A value kept outside it survives a
+  repair wrong, and the repair repeats for ever.
+- **What is this computer's own must survive an in-place load**: menu, view,
+  settings, the map as seen, sounds and music, the connection, the input FIFO
+  and its counts. A normal load resets these; the in-place path must not.
+- **A record tied to a tick** (a queued world change, a drop, a level start)
+  must be put back in step when the tick counter goes back to the state's.
+- Test with `tests/statesync/run.sh <game>`; `reload` (nothing is wrong, the
+  player reloads the host's state every 1.5 s) is the test of the in-place
+  load. Also once with a browser player:
+  `MP_QUERY="bits=32&env=NNB_RESYNC_TEST=45"` with `tests/webnet/game/web_mp.sh`.
+
 ## JavaScript/TypeScript mod boundary
 
 The `nnb` API is an embedded local runtime, not a network replication layer.
@@ -131,6 +153,17 @@ per-game compatibility boundary.
   differ in the last bit (Blood's aim did; `playerLookToHoriz`). And nothing
   a late join's saved game holds whole may depend on build options such as
   `POLYMER` (Redneck Rampage's `actor_t` did).
+
+- **The engine's `swap` and the C++ library**: `pragmas.h` has `swap(&a, &b)`
+  swapping what two pointers point to. As a function template it was found by
+  the C++ library's own unqualified `swap` of two pointers (libc++ 22+, the
+  web build's): every `std::vector` of a struct of the global namespace lost
+  its contents the first time it grew, and the heap with it (a browser late
+  join crashed in 1.0.35, a browser state load in 1.0.39). It is an object
+  now, which that lookup does not find. Never add a function named `swap`,
+  `move`, `begin`... to the global namespace; and a crash only in the browser
+  build is worth one run under `-fsanitize=address`
+  (`CUSTOMOPT="-fsanitize=address -g"`, own `obj=` folder).
 
 ## Build
 
