@@ -29,6 +29,7 @@
 #             better than a network one: the states are written to files)
 #   SECS      how long the player stays (default 40)
 #   HOSTOPT   more options for the host (--lockstep, say)
+#   PORT_BASE the first UDP port used (default: a random one from 26000 on)
 # Prints one line a run, PASS or FAIL, and exits 1 on a FAIL.
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -47,7 +48,7 @@ done
 games="${games:- duke sw blood rr exhumed}"
 modes="${modes:- once every reload clean}"
 fail=0
-port=$((26000 + RANDOM % 2000))
+port=${PORT_BASE:-$((26000 + RANDOM % 2000))}
 # A line that says a player's state differs from the host's.
 SYNCRE='out of sync|desynchron|state differs'
 
