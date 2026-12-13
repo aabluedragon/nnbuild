@@ -970,22 +970,25 @@ public:
 
 void ViewLoadSave::Load()
 {
+    // (The local player's own look is put back after a state taken in place:
+    // LoadSave::LoadNetworkSnapshotInPlace.)
     Read(nDestVertPan, sizeof(nDestVertPan));
     Read(dVertPan, sizeof(dVertPan));
     Read(nVertPan, sizeof(nVertPan));
-    Read(&nCamerax, sizeof(nCamerax));
-    Read(&nCameray, sizeof(nCameray));
-    Read(&nCameraz, sizeof(nCameraz));
+    // (ReadMine: this computer's view, kept when the host's state is taken in place.)
+    ReadMine(&nCamerax, sizeof(nCamerax));
+    ReadMine(&nCameray, sizeof(nCameray));
+    ReadMine(&nCameraz, sizeof(nCameraz));
     Read(&bTouchFloor, sizeof(bTouchFloor));
     Read(nQuake, sizeof(nQuake));
     Read(&nChunkTotal, sizeof(nChunkTotal));
-    Read(&besttarget, sizeof(besttarget));
+    ReadMine(&besttarget, sizeof(besttarget));
 
     // TODO - view vars?
 
-    Read(&bCamera, sizeof(bCamera));
-    Read(&enemy, sizeof(enemy));
-    Read(&nEnemyPal, sizeof(nEnemyPal));
+    ReadMine(&bCamera, sizeof(bCamera));
+    ReadMine(&enemy, sizeof(enemy));
+    ReadMine(&nEnemyPal, sizeof(nEnemyPal));
 }
 
 void ViewLoadSave::Save()
