@@ -69,10 +69,13 @@ projectile_t* Proj_GetProjectile(int tile);
 // drawing in multiplayer. Keep the copy between uses so it is not allocated
 // again each time.
 //
-// Plain arrays, not std::vector: the 64-bit browser build's compiler (clang
-// 24, memory64) got std::vector<projectile_t>::push_back wrong. On growth it
-// kept the old, empty buffer and freed the new one, so the first copy wrote to
-// address 0 and the browser crashed at a late join (savegame.cpp met the same).
+// Plain arrays, not std::vector: in the browser build
+// std::vector<projectile_t>::push_back went wrong. On growth it kept the old,
+// empty buffer and freed the new one, so the first copy wrote to address 0 and
+// the browser crashed at a late join (savegame.cpp met the same). The cause,
+// found with 1.0.39, was not the compiler: the C++ library picked up the
+// engine's swap(T*, T*) for its own pointers (pragmas.h, fixed there). A
+// vector would do now; the arrays stay as they work.
 struct ProjectileSettings
 {
     int16_t      *tiles    = nullptr;
