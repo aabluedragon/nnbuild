@@ -4854,17 +4854,16 @@ static void Net_TakeMatchMore(const uint8_t *more, int32_t length)
 
 // Host: the state of the match at the tick it is at, as the container above;
 // NULL if it could not be written. The saved game in it is handed back too
-// (<save>, the caller frees it). forRepair: for a player who is in the match
-// (state sync): nothing is packed, neither the saved game's blocks nor the
-// container, so that the next state the player needs can go as its
+// (<save>, the caller frees it), unless it was written straight into the
+// state's block (<save> is NULL then). forRepair: for a player who is in the
+// match (state sync): nothing is packed, neither the saved game's blocks nor
+// the container, so that the next state the player needs can go as its
 // difference from this one. Writing changes nothing in the game.
 static uint8_t *Net_WriteMatchState(bool forRepair, int32_t *size, char **save, int32_t *saveLength)
 {
     *size = 0;
-    *save = G_SaveNetSnapshot(saveLength, forRepair);
-
-    if (!*save)
-        return NULL;
+    *save = NULL;
+    *saveLength = 0;
 
     uint8_t wchoice[MAXPLAYERS][MAX_WEAPONS];
     for (int i = 0; i < MAXPLAYERS; i++)
@@ -4875,9 +4874,28 @@ static uint8_t *Net_WriteMatchState(bool forRepair, int32_t *size, char **save, 
     uint8_t more[NET_STATE_MORE_SIZE];
     Net_PutMatchMore(more);
 
+    // A repair's state is written many times in a match. Where the saved
+    // game can be written to memory, it is written where its section lies
+    // in the state's block, with room behind it for the other sections: it
+    // goes through no file and is not copied.
     nnb_statewriter_t sw;
-    NNB_StateBegin(&sw);
-    NNB_StateAdd(&sw, "SAVE", *save, *saveLength);
+    int32_t blockSize = 0;
+    int32_t const others = 4*8 + (int32_t)sizeof(wchoice) + 2 + (int32_t)sizeof(more);
+    uint8_t *const block = forRepair ? G_SaveNetSnapshotInto(NNB_STATE_HEAD + 8, others, saveLength, &blockSize) : NULL;
+
+    if (block)
+        NNB_StateBeginIn(&sw, block, blockSize, "SAVE", *saveLength);
+    else
+    {
+        *save = G_SaveNetSnapshot(saveLength, forRepair);
+
+        if (!*save)
+            return NULL;
+
+        NNB_StateBegin(&sw);
+        NNB_StateAdd(&sw, "SAVE", *save, *saveLength);
+    }
+
     NNB_StateAdd(&sw, "PLYR", wchoice, sizeof(wchoice));
     NNB_StateAdd(&sw, "HOST", &hostSpectates, 1);
     NNB_StateAdd(&sw, "ASYN", &async, 1);
@@ -5762,15 +5780,14 @@ static void Net_JoiningService(void)
 //   NNB_DESYNC_AT / NNB_DESYNC_EVERY  (player) spoil the game on purpose
 //   RR_STATECHECK=<1|2>   (player) compare states byte by byte (Net_StateCheck)
 //   RR_RESYNC_HOLD=<n>    (player) let a state wait for up to n ticks (Net_ResyncService)
-//   RR_STALL_AT=<n>       (player) run no tick from the nth on: it falls behind (G_MoveLoop)
+//   NNB_SLOW_TICK=<ms>[,<from>[,<to>]]  (player) a computer too slow for the match: it falls behind
 // ---------------------------------------------------------------------------
 #define NET_RESYNC_CHUNK  1200         // bytes of the state in one packet
 #define NET_RESYNC_WINDOW (32*1024)    // bytes to a player that may wait to be acknowledged
 
 static nnb_resynchost_t   s_resyncHost[MAXPLAYERS];
 static nnb_resyncplayer_t s_resyncPlayer;
-static int32_t            s_resyncSavedSound;
-static bool               s_resyncSilenced;   // player: the sound is off for the ticks that are run again
+static bool               s_resyncSilenced;   // player: ticks are being run again, and nothing of them is heard or said
 static bool               s_resyncGaveUp;     // player: the host's state was of no use three times in a row
 
 // Whether the match has a host whose state repairs a player's. (Without one,
@@ -5783,21 +5800,12 @@ bool Net_ResyncApplies(void)
 static bool Net_ResyncGaveUp(void) { return s_resyncGaveUp; }
 
 // No sound while the ticks since a state are run again: they were heard when
-// they were run the first time.
+// they were run the first time. (S_PlaySound and S_PlaySound3D ask
+// Net_ResyncQuiet. The sound setting itself is left alone: the sprites that
+// make the level's sounds start theirs again when it changes.)
 static void Net_ResyncSilence(bool on)
 {
-    if (on == s_resyncSilenced)
-        return;
-
     s_resyncSilenced = on;
-
-    if (on)
-    {
-        s_resyncSavedSound = ud.config.SoundToggle;
-        ud.config.SoundToggle = 0;
-    }
-    else
-        ud.config.SoundToggle = s_resyncSavedSound;
 }
 
 // Player: a tick is being run again after a state was taken. What it says was
@@ -6030,8 +6038,10 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
 {
     double const t0 = timerGetFractionalTicks();
 
+    // (Not packed, it is read where it lies: the sections point into
+    // <container>, which stays until this returns.)
     nnb_state_t opened;
-    if (!NNB_StateOpen(&opened, container, size, NNB_GAME_RR, Net_StateFormat()))
+    if (!NNB_StateOpenEx(&opened, container, size, NNB_GAME_RR, Net_StateFormat(), true))
         return opened.error;
 
     int32_t saveLength = 0, choiceLength = 0, moreLength = 0;
@@ -6062,18 +6072,20 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     }
 
     // What is this computer's own and a saved game holds anyway: for every
-    // player whether its menu is open, its view from behind and the scale of
-    // its map (a player's own machine alone sets them); who is still in the
-    // match as the host's packets tell it; a few settings; the map as far as
-    // seen; where the clouds are; which music plays; where the level's file is.
-    struct { uint8_t gm, overShoulder; uint16_t zoom; } own[MAXPLAYERS];
+    // player whether its menu is open, its view from behind, the scale of
+    // its map (a player's own machine alone sets them) and the sound of its
+    // scream; who is still in the match as the host's packets tell it; a few
+    // settings; the map as far as seen; where the clouds are; which music
+    // plays; where the level's file is; what the sprites that make the
+    // level's sounds hold of them (S_ResyncNoteVoices).
+    struct { uint8_t gm, overShoulder; uint16_t zoom; int8_t scream; } own[MAXPLAYERS];
     uint8_t inMatch[MAXPLAYERS];
 
     for (int i = 0; i < MAXPLAYERS; i++)
     {
         inMatch[i] = g_player[i].playerquitflag;
         if (DukePlayer_t const *const ps = g_player[i].ps)
-            own[i] = { ps->gm, ps->over_shoulder_on, ps->zoom };
+            own[i] = { ps->gm, ps->over_shoulder_on, ps->zoom, ps->scream_voice };
     }
 
     // (for the check further down: this machine's values of the state it has
@@ -6102,6 +6114,10 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     if (Net_StateCheck() >= 2)
         Net_StateCheckAgainstOwn(tick, save, saveLength);
 
+    // What this computer hears goes on: its sounds and music are not stopped
+    // as a loaded game's are.
+    S_ResyncNoteVoices();
+
     int const failed = G_LoadNetSnapshot((const char *)save, saveLength, true);
 
     if (!failed && Net_StateCheck() >= 1)
@@ -6118,6 +6134,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     if (failed && failed < 200)
     {
         // nothing of it was loaded
+        S_ResyncStopStrayVoices();
         NNB_StateFree(&opened);
         return failed > 100 ? "it is of another version of the program, other game data or another level"
                             : "the game could not read it";
@@ -6130,7 +6147,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
             ps->gm = own[i].gm;
             ps->over_shoulder_on = own[i].overShoulder;
             ps->zoom = own[i].zoom;
-            ps->scream_voice = -1;  // (a sound of the host's machine; the sounds here were stopped)
+            ps->scream_voice = own[i].scream;  // (the number of a sound that plays here, or does not)
         }
     }
 
@@ -6143,6 +6160,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     g_cloudY = myCloudY;
     Bmemcpy(&show2dsector[0], mySeen, sizeof(mySeen));
     Bmemcpy(currentboardfilename, myBoard, BMAX_PATH);
+    S_ResyncStopStrayVoices();
 
     if (failed)
     {
@@ -6335,8 +6353,15 @@ struct RrResyncPlayer
     void say(int level, const char *text) { Net_ResyncSay(level, text); }
 };
 
+// For the tests, after every tick a player runs: NNB_SLOW_TICK makes its
+// computer too slow for the match.
+void Net_ResyncTestSlowTick(void) { NNB_ResyncTestSlowTick(movefifoplc); }
+
 // The host and the players in the match call this from the main loop, between
-// two ticks; never from inside a packet handler.
+// two ticks; never from inside a packet handler. A player calls it before
+// every tick as well (G_MoveLoop): the main loop comes round only when the
+// ticks that are due have been run, which a computer too slow for the match
+// never gets to.
 void Net_ResyncService(void)
 {
     if (!Net_ResyncApplies() || ud.recstat == 2)
@@ -6360,10 +6385,10 @@ void Net_ResyncService(void)
         // (a newcomer's "go" waits: the count of ticks is about to start again)
 
         // For the tests: RR_RESYNC_HOLD=<n> in a player's environment: it
-        // takes its steps here only every n ticks, so that a state waits
-        // while up to n ticks are run, which are then run again. (As the
-        // main loop goes, a state is loaded before the ticks whose inputs
-        // came behind it are run: one tick is run again, seldom more.)
+        // takes its steps here only once every n ticks, so that a state
+        // waits while up to n ticks are run, which are then run again. (As
+        // the main loop goes, a state is loaded before the ticks whose
+        // inputs came behind it are run: one tick is run again, seldom more.)
         static int hold = -1;
         static int32_t holdUntil;
 
@@ -6375,7 +6400,7 @@ void Net_ResyncService(void)
 
         if (hold > 1)
         {
-            if (movefifoplc < holdUntil && movefifoplc > holdUntil - hold)
+            if (movefifoplc < holdUntil && movefifoplc >= holdUntil - hold)
                 return;
             holdUntil = movefifoplc + hold;
         }

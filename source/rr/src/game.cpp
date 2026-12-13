@@ -9000,39 +9000,15 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
 
     Net_GetPackets();
 
+    // NNBuild, state sync: a player takes its steps here too, before every
+    // tick, not only once a frame (the main loop). A computer too slow for
+    // the match does not leave the main loop's loop of ticks for as long as
+    // it is behind (the host's reports move its clock on): it is here that
+    // it sees how far behind it is, and takes the host's state to jump to.
+    if (numplayers > 1 && myconnectindex != connecthead)
+        Net_ResyncService();
+
     if (numplayers < 2) g_lag.jitter = 0;
-
-    // NNBuild, for the tests: RR_STALL_AT=<n> in a player's environment: once
-    // it has run n ticks its machine runs no more, as one that cannot keep
-    // up, until the host's state has brought it back to the match (state
-    // sync: "it fell behind") or 8 seconds have passed.
-    {
-        static int stallAt = -1;
-        static int32_t stallTick = -1;
-        static uint32_t stallSince;
-
-        if (stallAt == -1)
-        {
-            char const *const env = getenv("RR_STALL_AT");
-            stallAt = env ? Batoi(env) : 0;
-        }
-
-        if (stallAt > 0 && myconnectindex != connecthead && g_moveThingsCount >= (uint32_t)stallAt)
-        {
-            if (stallTick < 0)
-            {
-                stallTick = movefifoplc;
-                stallSince = timerGetTicks();
-                LOG_F(WARNING, "RR_STALL_AT: running no tick from tick %d on", stallTick);
-            }
-
-            if (movefifoplc == stallTick && timerGetTicks() - stallSince < 8000)
-                return 0;
-
-            LOG_F(WARNING, "RR_STALL_AT: running ticks again, from tick %d", (int)movefifoplc);
-            stallAt = 0;
-        }
-    }
 
     // The lockstep loop every game shares (glue/nnblockstep.h).
     while (NNB_LockstepDue(&g_lag, g_player[myconnectindex].movefifoend, movefifoplc))
@@ -9047,6 +9023,11 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
         if (!NNB_LockstepReady(present, movefifoplc, [](int p) { return g_player[p].movefifoend; }))
             break;
         if (G_DoMoveThings()) return 1;
+
+        // NNBuild, state sync: a test's slow machine (NNB_SLOW_TICK), which
+        // falls behind the match and is given the host's state to jump to
+        if (numplayers > 1 && myconnectindex != connecthead)
+            Net_ResyncTestSlowTick();
 
         // NNBuild: the level ended at this tick, for every player at the same
         // one. The ticks after it are not run: how many there are differs from

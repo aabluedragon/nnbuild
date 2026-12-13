@@ -667,12 +667,162 @@ void G_SavePlayerMaybeMulti(savebrief_t & sv, bool isAutoSave)
 ////////// THE STATE OF A RUNNING MATCH, FOR A PLAYER WHO JOINS IT //////////
 
 // The state travels as a saved game. It is written to a file and read back
-// because the save code works on files; the file is removed afterwards.
+// because the save code works on files; the file is removed afterwards. (A
+// state for a repair, of which there are many, goes through memory instead
+// where it can: G_SaveNetSnapshotInto, and G_LoadNetSnapshot in place.)
 #define NETSNAPSHOT_FILE "nnbjoin.tmp"
 
 static int netsnapshot_path(char *temp, size_t size)
 {
     return G_ModDirSnprintf(temp, size, "%s", NETSNAPSHOT_FILE);
+}
+
+// A state for a repair (state sync) is written many times in a match, and a
+// player reads it from memory (kopenmem). Where the C library can write to
+// memory through a FILE (glibc), the host writes it there as well, into the
+// block the state it is a part of is finished in: nothing goes through a
+// file and nothing is copied. Elsewhere it is written to the file as before.
+static struct
+{
+    uint8_t *data;
+    size_t   head, size, cap, last;
+    bool     failed;
+    FILE *   fil;
+} s_netMem;
+
+#ifdef __GLIBC__
+static ssize_t netmem_write(void *, const char *buf, size_t n)
+{
+    if (s_netMem.failed)
+        return 0;
+
+    if (s_netMem.size + n > s_netMem.cap)
+    {
+        size_t cap = s_netMem.cap;
+        while (cap < s_netMem.size + n)
+            cap += cap / 2;
+
+        uint8_t *const grown = (uint8_t *)realloc(s_netMem.data, cap);
+
+        if (!grown)
+        {
+            s_netMem.failed = true;
+            return 0;
+        }
+
+        s_netMem.data = grown;
+        s_netMem.cap = cap;
+    }
+
+    Bmemcpy(s_netMem.data + s_netMem.size, buf, n);
+    s_netMem.size += n;
+    return (ssize_t)n;
+}
+#endif
+
+// How many bytes of the saved game have been written to <fil>.
+static long sv_tell(FILE *fil)
+{
+    if (fil && fil == s_netMem.fil)
+    {
+        fflush(fil);
+        return (long)(s_netMem.size - s_netMem.head);
+    }
+
+    return ftell(fil);
+}
+
+static int netsnapshot_write(FILE *fil, bool forRepair)
+{
+    ud.user_map = G_HaveUserMap();
+
+#ifdef POLYMER
+    if (videoGetRenderMode() == REND_POLYMER)
+        polymer_resetlights();
+#endif
+
+    // No picture of the screen in this one.
+    intptr_t const saveshot = waloff[TILE_SAVESHOT];
+    waloff[TILE_SAVESHOT] = 0;
+    sv_portable = 1;
+    sv_stored = forRepair;
+    int const failed = sv_saveandmakesnapshot(fil, "join", 0, 0, 0, 0, false);
+    sv_portable = sv_stored = 0;
+    waloff[TILE_SAVESHOT] = saveshot;
+
+    return failed;
+}
+
+// Host, for a repair: the state as G_SaveNetSnapshot writes it for one, in a
+// block of memory of its own (malloc), <head> free bytes in front of it and
+// <slack> behind: <length> bytes of state, <cap> bytes of block. NULL where
+// the C library cannot write to memory (use G_SaveNetSnapshot), or on failure.
+uint8_t *G_SaveNetSnapshotInto(int32_t head, int32_t slack, int32_t *length, int32_t *cap)
+{
+    *length = *cap = 0;
+
+#ifdef __GLIBC__
+    // As big as the last one and a little more, so that it is not grown
+    // (growing copies it).
+    s_netMem.head = s_netMem.size = head;
+    s_netMem.cap = head + (s_netMem.last ? s_netMem.last + 65536 : (size_t)8 << 20) + slack;
+    s_netMem.failed = false;
+    s_netMem.data = (uint8_t *)malloc(s_netMem.cap);
+
+    if (!s_netMem.data)
+        return NULL;
+
+    cookie_io_functions_t io = {};
+    io.write = netmem_write;
+    FILE *const fil = fopencookie(NULL, "wb", io);
+
+    if (!fil)
+    {
+        DO_FREE_AND_NULL(s_netMem.data);
+        return NULL;
+    }
+
+    s_netMem.fil = fil;
+    int failed = netsnapshot_write(fil, true);
+    failed |= fclose(fil) != 0;
+    s_netMem.fil = NULL;
+
+    uint8_t *    data = s_netMem.data;
+    size_t const size = s_netMem.size - head;
+    s_netMem.data = NULL;
+
+    if (failed || s_netMem.failed)
+    {
+        free(data);
+        return NULL;
+    }
+
+    s_netMem.last = size;
+
+    if (s_netMem.size + slack > s_netMem.cap)
+    {
+        // (it grew, and to just its size)
+        s_netMem.cap = s_netMem.size + slack;
+        uint8_t *const grown = (uint8_t *)realloc(data, s_netMem.cap);
+        if (!grown)
+            free(data);
+        data = grown;
+    }
+
+    if (!data || s_netMem.cap > 0x7fffffffu)
+    {
+        free(data);
+        return NULL;
+    }
+
+    *length = (int32_t)size;
+    *cap = (int32_t)s_netMem.cap;
+    return data;
+#else
+    UNREFERENCED_PARAMETER(head);
+    UNREFERENCED_PARAMETER(slack);
+    return NULL;
+#endif
 }
 
 // Host: returns the state in a buffer the caller frees, NULL on failure.
@@ -697,21 +847,7 @@ char *G_SaveNetSnapshot(int32_t *length, bool forRepair)
         return NULL;
     }
 
-    ud.user_map = G_HaveUserMap();
-
-#ifdef POLYMER
-    if (videoGetRenderMode() == REND_POLYMER)
-        polymer_resetlights();
-#endif
-
-    // No picture of the screen in this one.
-    intptr_t const saveshot = waloff[TILE_SAVESHOT];
-    waloff[TILE_SAVESHOT] = 0;
-    sv_portable = 1;
-    sv_stored = forRepair;
-    int const failed = sv_saveandmakesnapshot(fil, "join", 0, 0, 0, 0, false);
-    sv_portable = sv_stored = 0;
-    waloff[TILE_SAVESHOT] = saveshot;
+    int const failed = netsnapshot_write(fil, forRepair);
 
     long const size = ftell(fil);
     fclose(fil);
@@ -744,26 +880,38 @@ char *G_SaveNetSnapshot(int32_t *length, bool forRepair)
 int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace)
 {
     char temp[BMAX_PATH];
+    int  fil;
 
-    if (netsnapshot_path(temp, sizeof(temp)))
-        return -1;
-
-    FILE *out = fopen(temp, "wb");
-
-    if (!out)
+    if (inPlace)
     {
-        LOG_F(ERROR, "Cannot write %s: %s", temp, strerror(errno));
-        return -1;
+        // read where it lies in memory, with no file in between (<data> stays
+        // until this returns)
+        temp[0] = 0;
+        fil = kopenmem(data, length);
     }
+    else
+    {
+        if (netsnapshot_path(temp, sizeof(temp)))
+            return -1;
 
-    size_t const written = fwrite(data, 1, length, out);
-    fclose(out);
+        FILE *out = fopen(temp, "wb");
 
-    int const fil = written == (size_t)length ? kopen4loadfrommod(NETSNAPSHOT_FILE, 0) : -1;
+        if (!out)
+        {
+            LOG_F(ERROR, "Cannot write %s: %s", temp, strerror(errno));
+            return -1;
+        }
+
+        size_t const written = fwrite(data, 1, length, out);
+        fclose(out);
+
+        fil = written == (size_t)length ? kopen4loadfrommod(NETSNAPSHOT_FILE, 0) : -1;
+    }
 
     if (fil == -1)
     {
-        unlink(temp);
+        if (temp[0])
+            unlink(temp);
         return -1;
     }
 
@@ -785,20 +933,25 @@ int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace)
         // 1: another version of the program or other scripts, -4: not a portable state
         // (or not the kind asked for: packed, not packed), 50: another level
         kclose(fil);
-        unlink(temp);
+        if (temp[0])
+            unlink(temp);
         if (inPlace)
             ready2send = wasReady;
         return status > 0 ? 100 + status : status;
     }
 
-    // The sounds of the state before: none of them is tied to what is loaded.
-    FX_StopAllSounds();
-    S_ClearSoundLocks();
-
     if (inPlace)
+    {
+        // What this computer hears goes on (its caller stops the sounds of
+        // objects that are not the same ones after the load).
         ready2send = wasReady;
+    }
     else
     {
+        // The sounds of the state before: none of them is tied to what is loaded.
+        FX_StopAllSounds();
+        S_ClearSoundLocks();
+
         ud.multimode = h.numplayers;
 
         ud.m_volume_number = h.volnum;
@@ -834,7 +987,8 @@ int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace)
 
     sv_postudload();
     kclose(fil);
-    unlink(temp);
+    if (temp[0])
+        unlink(temp);
 
     return status ? 200 + status : 0;
 }
@@ -1056,8 +1210,8 @@ static uint8_t *writespecdata(const dataspec_t *spec, FILE *fil, uint8_t *dump)
             void *const    port = size != spec->size ? ds_toportable(spec->flags, ptr, cnt) : NULL;
             void *const    data = port ? port : ptr;
 
-            if (sv_stored)
-                sv_mapadd(sv_mapPart, spec - first, ftell(fil), (long)size * cnt, size);
+            if (sv_stored && g_netSnapshotMap)
+                sv_mapadd(sv_mapPart, spec - first, sv_tell(fil), (long)size * cnt, size);
 
             if (sv_stored || (spec->flags & DS_CMP) || ((spec->flags & DS_CNTMASK) == 0 && size * cnt <= savegame_comprthres))
                 fwrite(data, size, cnt, fil);
@@ -2298,10 +2452,10 @@ static uint8_t *dosaveplayer2(FILE *fil, uint8_t *mem)
     sv_mapPart = "svgm_anmisc";
     mem=writespecdata(svgm_anmisc, fil, mem);  // animates, quotes & misc.
     PRINTSIZE("animisc");
-    long const varsAt = fil ? ftell(fil) : 0;
+    long const varsAt = fil && sv_stored && g_netSnapshotMap ? sv_tell(fil) : 0;
     Gv_WriteSave(fil, sv_portable ? (sv_stored ? GV_PORTABLE_STORED : GV_PORTABLE) : 0);  // gamevars
-    if (fil && sv_stored)
-        sv_mapadd("the game variables", 0, varsAt, ftell(fil) - varsAt, 1);
+    if (fil && sv_stored && g_netSnapshotMap)
+        sv_mapadd("the game variables", 0, varsAt, sv_tell(fil) - varsAt, 1);
     mem=writespecdata((const dataspec_t *)svgm_vars, 0, mem);
     PRINTSIZE("vars");
 
@@ -2469,15 +2623,20 @@ static void postloadplayer(int32_t savegamep)
     //3.5
     if (savegamep)
     {
-        for (SPRITES_OF(STAT_FX, i))
-            if (sprite[i].picnum == MUSICANDSFX)
-            {
-                T2(i) = ud.config.SoundToggle;
-                T1(i) = 0;
-            }
+        // (In place the sounds and the echo of this computer go on:
+        // S_ResyncStopStrayVoices puts back what these sprites held of them.)
+        if (!sv_inplace)
+            for (SPRITES_OF(STAT_FX, i))
+                if (sprite[i].picnum == MUSICANDSFX)
+                {
+                    T2(i) = ud.config.SoundToggle;
+                    T1(i) = 0;
+                }
 
         G_UpdateScreenArea();
-        FX_SetReverb(0);
+
+        if (!sv_inplace)
+            FX_SetReverb(0);
     }
 
     //4

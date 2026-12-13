@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "renderlayer.h" // for win_gethwnd()
 #include "al_midi.h"
 #include <atomic>
+#include <vector>
 
 #define DQSIZE 128
 
@@ -673,6 +674,11 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t *pos)
     if (!ud.config.SoundToggle) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
         return -1;
 
+    // NNBuild: a tick that is run again after the host's state was taken
+    // (state sync) was heard the first time it was run.
+    if (Net_ResyncQuiet())
+        return -1;
+
     int const sndNum = num;
     sound_t & snd    = g_sounds[sndNum];
 
@@ -805,6 +811,9 @@ int S_PlaySound(int num)
     if (!ud.config.SoundToggle) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
         return -1;
 
+    if (Net_ResyncQuiet())  // NNBuild: as in S_PlaySound3D
+        return -1;
+
     sound_t & snd = g_sounds[num];
 
     if (EDUKE32_PREDICT_FALSE((unsigned)num > (unsigned)g_highestSoundIdx || (!(snd.m & SF_REALITY_INTERNAL) && snd.filename == NULL) || snd.ptr == NULL))
@@ -903,6 +912,93 @@ void S_StopEnvSound(int32_t num, int32_t i)
         }
     }
     while (j < MAXSOUNDINSTANCES);
+}
+
+// NNBuild, state sync (net.cpp): a player takes the host's state in place and
+// what it hears goes on: its sounds are not stopped as a loaded game's are.
+// S_ResyncNoteVoices before the load, S_ResyncStopStrayVoices after it.
+//  - A sound whose sprite is not the same one after the load (the player's
+//    game had gone its own way: there the slot is free, or another sprite's)
+//    is stopped, or it would follow that other sprite about, and a looping
+//    one would never end.
+//  - The sprites that make the level's sounds (MUSICANDSFX) hold what is of
+//    the computer the sounds play on, and the state holds the host's: with
+//    which sound setting they last ran (T2), and for the echo of a place and
+//    the sounds of a place, which go by where this computer's player is
+//    (actors.cpp), whether it is on (T1) and the time to the next sound from
+//    afar (T5). What this computer had of these is put back: with the
+//    host's a sound of a place started a second time on top of itself, or
+//    never again. A sound the game itself starts (a door, A_CallSound) keeps
+//    the host's T1 and T6: they go with the door.
+struct ResyncVoice { int16_t sound, owner, picnum; };
+struct ResyncAmbience { int16_t sprite; int32_t on, setting, wait; };
+static std::vector<ResyncVoice> s_resyncVoices;
+static std::vector<ResyncAmbience> s_resyncAmbience;
+
+// Which of a MUSICANDSFX sprite's values are this computer's own: 1 for T1, 2 for T5.
+static int S_ResyncOwnAmbience(int const i)
+{
+    int const lotag = sprite[i].lotag;
+
+    if (lotag >= 1000 && lotag < 2000)
+        return 1;  // the echo of a place
+
+    if (lotag < 0 || lotag >= 999 || lotag > g_highestSoundIdx || (unsigned)sprite[i].sectnum >= (unsigned)numsectors
+        || (unsigned)sector[sprite[i].sectnum].lotag >= 9)
+        return 0;
+
+    return ((g_sounds[lotag].m & SF_MSFX) ? 1 : 0) | ((g_sounds[lotag].m & SF_GLOBAL) ? 2 : 0);
+}
+
+void S_ResyncNoteVoices(void)
+{
+    s_resyncVoices.clear();
+    s_resyncAmbience.clear();
+
+    for (int snd = 0; snd <= g_highestSoundIdx; snd++)
+    {
+        if (g_sounds[snd].num <= 0)
+            continue;
+
+        for (auto const &voice : g_sounds[snd].voices)
+            if (voice.id > FX_Ok && (unsigned)voice.owner < MAXSPRITES)
+                s_resyncVoices.push_back({ (int16_t)snd, voice.owner, sprite[voice.owner].picnum });
+    }
+
+    for (int i = headspritestat[STAT_FX]; i >= 0; i = nextspritestat[i])
+        if (sprite[i].picnum == MUSICANDSFX)
+            s_resyncAmbience.push_back({ (int16_t)i, T1(i), T2(i), T5(i) });
+}
+
+void S_ResyncStopStrayVoices(void)
+{
+    // (a sprite that was no such sprite before has nothing on here)
+    for (int i = headspritestat[STAT_FX]; i >= 0; i = nextspritestat[i])
+        if (sprite[i].picnum == MUSICANDSFX)
+        {
+            T2(i) = ud.config.SoundToggle;
+            if (S_ResyncOwnAmbience(i) & 1)
+                T1(i) = 0;
+        }
+
+    for (auto const &a : s_resyncAmbience)
+        if (sprite[a.sprite].statnum == STAT_FX && sprite[a.sprite].picnum == MUSICANDSFX)
+        {
+            int const own = S_ResyncOwnAmbience(a.sprite);
+
+            T2(a.sprite) = a.setting;
+            if (own & 1)
+                T1(a.sprite) = a.on;
+            if (own & 2)
+                T5(a.sprite) = a.wait;
+        }
+
+    for (auto const &v : s_resyncVoices)
+        if (sprite[v.owner].statnum == MAXSTATUS || sprite[v.owner].picnum != v.picnum)
+            S_StopEnvSound(v.sound, v.owner);
+
+    s_resyncVoices.clear();
+    s_resyncAmbience.clear();
 }
 
 // Do not remove this or make it inline.

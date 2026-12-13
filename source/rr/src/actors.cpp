@@ -1409,7 +1409,11 @@ ACTOR_STATIC void G_MoveFX(void)
                     }
 #endif
 
-                    if (playerDist < spriteHitag && T1(spriteNum) == 0 && FX_VoiceAvailable(g_sounds[pSprite->lotag].pr-1))
+                    // (NNBuild: not in a tick that is run again after the
+                    // host's state was taken, in which nothing is played:
+                    // the sound would count as playing and never start.)
+                    if (playerDist < spriteHitag && T1(spriteNum) == 0 && FX_VoiceAvailable(g_sounds[pSprite->lotag].pr-1)
+                        && !Net_ResyncQuiet())
                     {
                         // Start playing an ambience sound.
 

@@ -281,8 +281,9 @@ int     Net_PlayerLeaves(int playerNum);
 void    Net_SetPatience(int loading);
 
 // NNBuild: state sync (glue/nnbresync.h): the host's state of the match is the truth.
-void    Net_ResyncService(void);     // every frame of a match, between two ticks: the host's and the player's steps
+void    Net_ResyncService(void);     // between two ticks, every frame of a match (a player: before every tick too): the host's and the player's steps
 void    Net_ResyncBeforeTick(void);  // before every tick
+void    Net_ResyncTestSlowTick(void);   // after every tick a player runs: a test's computer too slow for the match
 bool    Net_ResyncQuiet(void);       // player: a tick is run again after a state was taken (no sound, nothing said)
 bool    Net_ResyncApplies(void);     // the match has a host whose state repairs a player's
 
@@ -477,6 +478,7 @@ void    faketimerhandler(void);
 #define Net_SetPatience(...) ((void)0)
 #define Net_ResyncService(...) ((void)0)
 #define Net_ResyncBeforeTick(...) ((void)0)
+#define Net_ResyncTestSlowTick(...) ((void)0)
 #define Net_ResyncQuiet(...) false
 #define Net_ResyncApplies(...) false
 #define initsynccrc(...) ((void)0)
