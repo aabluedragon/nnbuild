@@ -8812,6 +8812,10 @@ MAIN_LOOP_RESTART:
         // NNBuild: a player who joins the running match enters between two ticks
         Net_CheckLateJoin();
 
+        // NNBuild: state sync, between two ticks as well: the host's state
+        // repairs a player's whose game is not the host's any more
+        Net_ResyncService();
+
         // only allow binds to function if the player is actually in a game (not in a menu, typing, et cetera) or demo
         CONTROL_BindsEnabled = !!(g_player[myconnectindex].ps->gm & (MODE_GAME|MODE_DEMO));
 
@@ -8997,6 +9001,39 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
     Net_GetPackets();
 
     if (numplayers < 2) g_lag.jitter = 0;
+
+    // NNBuild, for the tests: RR_STALL_AT=<n> in a player's environment: once
+    // it has run n ticks its machine runs no more, as one that cannot keep
+    // up, until the host's state has brought it back to the match (state
+    // sync: "it fell behind") or 8 seconds have passed.
+    {
+        static int stallAt = -1;
+        static int32_t stallTick = -1;
+        static uint32_t stallSince;
+
+        if (stallAt == -1)
+        {
+            char const *const env = getenv("RR_STALL_AT");
+            stallAt = env ? Batoi(env) : 0;
+        }
+
+        if (stallAt > 0 && myconnectindex != connecthead && g_moveThingsCount >= (uint32_t)stallAt)
+        {
+            if (stallTick < 0)
+            {
+                stallTick = movefifoplc;
+                stallSince = timerGetTicks();
+                LOG_F(WARNING, "RR_STALL_AT: running no tick from tick %d on", stallTick);
+            }
+
+            if (movefifoplc == stallTick && timerGetTicks() - stallSince < 8000)
+                return 0;
+
+            LOG_F(WARNING, "RR_STALL_AT: running ticks again, from tick %d", (int)movefifoplc);
+            stallAt = 0;
+        }
+    }
+
     // The lockstep loop every game shares (glue/nnblockstep.h).
     while (NNB_LockstepDue(&g_lag, g_player[myconnectindex].movefifoend, movefifoplc))
     {
@@ -9024,6 +9061,8 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
 
 int G_DoMoveThings(void)
 {
+    Net_ResyncBeforeTick();  // NNBuild: state sync, the sound of a tick that is not run again
+
     if (DEER)
         sub_579A0();
     ud.camerasprite = -1;
@@ -9167,6 +9206,25 @@ int G_DoMoveThings(void)
         if (desyncAt > 0 && g_moveThingsCount == (uint32_t)desyncAt)
         {
             LOG_F(WARNING, "RR_DESYNC_AT: spoiling the random numbers at tick %d", desyncAt);
+            randomseed += 12345;
+        }
+
+        // NNB_DESYNC_EVERY=<n>: a player (not the host) spoils them again
+        // every n ticks: a game that keeps going its own way, which the
+        // host's state has to put right every time (state sync). Not in a
+        // tick that is run again after a state was taken.
+        static int desyncEvery = -1, desyncNext;
+
+        if (desyncEvery == -1)
+        {
+            desyncEvery = NNB_SyncTestFaultEvery();
+            desyncNext = desyncEvery;
+        }
+
+        if (desyncEvery > 0 && myconnectindex != connecthead && !Net_ResyncQuiet() && (int)g_moveThingsCount >= desyncNext)
+        {
+            desyncNext = g_moveThingsCount + desyncEvery;
+            LOG_F(WARNING, "NNB_DESYNC_EVERY: spoiling the random numbers at tick %d", (int)g_moveThingsCount);
             randomseed += 12345;
         }
 

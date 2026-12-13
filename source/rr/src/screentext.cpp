@@ -999,6 +999,11 @@ void G_AddUserQuote(const char *daquote)
 {
     int32_t i;
 
+    // NNBuild: a tick that is run again after the host's state was taken
+    // (state sync) said this the first time it was run.
+    if (Net_ResyncQuiet())
+        return;
+
     for (i=MAXUSERQUOTES-1; i>0; i--)
     {
         Bstrcpy(user_quote[i], user_quote[i-1]);

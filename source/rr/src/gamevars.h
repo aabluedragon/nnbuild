@@ -105,8 +105,11 @@ void Gv_RefreshPointers(void);
 void Gv_ResetVars(void);
 // portable: the form of the state sent to a player who joins a running match,
 // the same from a 32-bit and a 64-bit program (see Gv_WriteSave).
-int Gv_ReadSave(buildvfs_kfd kFile, bool portable = false);
-void Gv_WriteSave(buildvfs_FILE fil, bool portable = false);
+// GV_PORTABLE_STORED: that form with its blocks not packed, for a player who
+// is in the match already (state sync).
+enum { GV_PORTABLE = 1, GV_PORTABLE_STORED = 2 };
+int Gv_ReadSave(buildvfs_kfd kFile, int portable = 0);
+void Gv_WriteSave(buildvfs_FILE fil, int portable = 0);
 void Gv_Clear(void);
 
 void Gv_ResetSystemDefaults(void);

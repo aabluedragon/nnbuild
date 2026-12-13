@@ -343,6 +343,22 @@ static int sv_netsnapshot;
 // which form a file has (savehead_t::ptrsize 0: portable).
 static int sv_portable;
 
+// NNBuild: state sync (glue/nnbresync.h). A player whose state is not the
+// host's any more gets the host's state of the running match and takes it in
+// place. That state is the portable one, with two differences:
+//  - sv_stored: its blocks are stored as they are, not packed one by one
+//    (savehead_t::ptrsize 1). The network layer packs the whole state itself
+//    and sends the second one a player needs as its difference from the first;
+//    packed block by block, two states that differ in a few bytes share
+//    almost no bytes.
+//  - sv_inplace: the player loading it is in the match, at a tick near the
+//    state's. What is this computer's own stays (the view, the menu, the
+//    queues of inputs and their counts, the clocks), and nothing the level
+//    start worked out is set again: after the load the game holds what the
+//    host held at that tick, and its tick loop plays on from there.
+static int sv_stored;
+static int sv_inplace;
+
 // XXX: keyboard input 'blocked' after load fail? (at least ESC?)
 int32_t G_LoadPlayer(savebrief_t & sv)
 {
@@ -661,8 +677,10 @@ static int netsnapshot_path(char *temp, size_t size)
 
 // Host: returns the state in a buffer the caller frees, NULL on failure.
 // Nobody waits at the ready barrier and no clock is touched: the caller has
-// stopped the match at one tick on every machine already.
-char *G_SaveNetSnapshot(int32_t *length)
+// stopped the match at one tick on every machine already, or (forRepair, state
+// sync) writes it between two ticks of a match that goes on. Writing changes
+// nothing in the game. forRepair: the blocks are not packed (see sv_stored).
+char *G_SaveNetSnapshot(int32_t *length, bool forRepair)
 {
     char temp[BMAX_PATH];
 
@@ -690,8 +708,9 @@ char *G_SaveNetSnapshot(int32_t *length)
     intptr_t const saveshot = waloff[TILE_SAVESHOT];
     waloff[TILE_SAVESHOT] = 0;
     sv_portable = 1;
+    sv_stored = forRepair;
     int const failed = sv_saveandmakesnapshot(fil, "join", 0, 0, 0, 0, false);
-    sv_portable = 0;
+    sv_portable = sv_stored = 0;
     waloff[TILE_SAVESHOT] = saveshot;
 
     long const size = ftell(fil);
@@ -719,7 +738,10 @@ char *G_SaveNetSnapshot(int32_t *length)
 // Joining player: loads the state. Returns 0 on success. On return the game is
 // in the level at the host's tick, with the players the host had before this
 // one; the caller adds this player.
-int32_t G_LoadNetSnapshot(const char *data, int32_t length)
+// inPlace (state sync): a player in the match takes the host's state, written
+// with forRepair, in between two ticks (see sv_inplace). Below 200 nothing
+// was loaded and the game is as it was.
+int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace)
 {
     char temp[BMAX_PATH];
 
@@ -745,53 +767,69 @@ int32_t G_LoadNetSnapshot(const char *data, int32_t length)
         return -1;
     }
 
+    int const wasReady = ready2send;
     ready2send = 0;
 
     savehead_t h;
     sv_portable = 1;
+    sv_stored = inPlace;
     int status = sv_loadheader(fil, 0, &h);
-    sv_portable = 0;
+    sv_portable = sv_stored = 0;
+
+    // A state taken in place is of the level being played.
+    if (status == 0 && inPlace && (h.volnum != ud.volume_number || h.levnum != ud.level_number))
+        status = 50;
 
     if (status != 0)
     {
         // 1: another version of the program or other scripts, -4: not a portable state
+        // (or not the kind asked for: packed, not packed), 50: another level
         kclose(fil);
         unlink(temp);
+        if (inPlace)
+            ready2send = wasReady;
         return status > 0 ? 100 + status : status;
     }
 
-    ud.multimode = h.numplayers;
-
+    // The sounds of the state before: none of them is tied to what is loaded.
     FX_StopAllSounds();
     S_ClearSoundLocks();
 
-    ud.m_volume_number = h.volnum;
-    ud.m_level_number = h.levnum;
-    ud.m_player_skill = h.skill;
-
-    different_user_map = Bstrcmp(boardfilename, h.boardfn);
-    Bmemcpy(boardfilename, h.boardfn, sizeof(boardfilename));
-
-    int const mapIdx = h.volnum*MAXLEVELS + h.levnum;
-
-    if (boardfilename[0])
-        Bstrcpy(currentboardfilename, boardfilename);
-    else if (g_mapInfo[mapIdx].filename)
-        Bstrcpy(currentboardfilename, g_mapInfo[mapIdx].filename);
-
-    if (currentboardfilename[0])
+    if (inPlace)
+        ready2send = wasReady;
+    else
     {
-        artSetupMapArt(currentboardfilename);
-        append_ext_UNSAFE(currentboardfilename, ".mhk");
-        engineLoadMHK(currentboardfilename);
-    }
+        ud.multimode = h.numplayers;
 
-    Bmemcpy(currentboardfilename, boardfilename, BMAX_PATH);
+        ud.m_volume_number = h.volnum;
+        ud.m_level_number = h.levnum;
+        ud.m_player_skill = h.skill;
+
+        different_user_map = Bstrcmp(boardfilename, h.boardfn);
+        Bmemcpy(boardfilename, h.boardfn, sizeof(boardfilename));
+
+        int const mapIdx = h.volnum*MAXLEVELS + h.levnum;
+
+        if (boardfilename[0])
+            Bstrcpy(currentboardfilename, boardfilename);
+        else if (g_mapInfo[mapIdx].filename)
+            Bstrcpy(currentboardfilename, g_mapInfo[mapIdx].filename);
+
+        if (currentboardfilename[0])
+        {
+            artSetupMapArt(currentboardfilename);
+            append_ext_UNSAFE(currentboardfilename, ".mhk");
+            engineLoadMHK(currentboardfilename);
+        }
+
+        Bmemcpy(currentboardfilename, boardfilename, BMAX_PATH);
+    }
 
     sv_netsnapshot = 1;
     sv_portable = 1;
+    sv_stored = sv_inplace = inPlace;
     status = sv_loadsnapshot(fil, 0, &h);
-    sv_portable = 0;
+    sv_portable = sv_stored = sv_inplace = 0;
     sv_netsnapshot = 0;
 
     sv_postudload();
@@ -945,8 +983,42 @@ static inline void ds_get(const dataspec_t *spec, void **ptr, int32_t *cnt)
 }
 
 // write state to file and/or to dump
+// NNBuild, for the tests (RR_STATECHECK, net.cpp): where each block of the
+// state written last lies in it, so that what differs between two states can
+// be named: the part (the name of its list of blocks further down), the
+// number of the block in that list, the element and the byte in it.
+static struct { int32_t offset, bytes, each, index; const char *part; } sv_map[768];
+static int32_t     sv_mapCount;
+static const char *sv_mapPart;
+int32_t            g_netSnapshotMap;
+
+static void sv_mapadd(const char *part, int32_t index, long offset, long bytes, int32_t each)
+{
+    if (g_netSnapshotMap && sv_mapCount < (int32_t)ARRAY_SIZE(sv_map))
+        sv_map[sv_mapCount++] = { (int32_t)offset, (int32_t)bytes, each, index, part };
+}
+
+// Which block byte <offset> of that state is in (-1: none), with its name and
+// the element and byte there.
+int32_t G_NetSnapshotWhere(int32_t offset, const char **part, int32_t *index, int32_t *element, int32_t *byte)
+{
+    for (int i = 0; i < sv_mapCount; i++)
+    {
+        if (offset < sv_map[i].offset || offset >= sv_map[i].offset + sv_map[i].bytes)
+            continue;
+        *part = sv_map[i].part;
+        *index = sv_map[i].index;
+        *element = (offset - sv_map[i].offset) / sv_map[i].each;
+        *byte = (offset - sv_map[i].offset) % sv_map[i].each;
+        return i;
+    }
+    return -1;
+}
+
 static uint8_t *writespecdata(const dataspec_t *spec, FILE *fil, uint8_t *dump)
 {
+    const dataspec_t *const first = spec;
+
     for (; spec->flags != DS_END; spec++)
     {
         if (spec->flags & (DS_SAVEFN|DS_LOADFN))
@@ -984,7 +1056,10 @@ static uint8_t *writespecdata(const dataspec_t *spec, FILE *fil, uint8_t *dump)
             void *const    port = size != spec->size ? ds_toportable(spec->flags, ptr, cnt) : NULL;
             void *const    data = port ? port : ptr;
 
-            if ((spec->flags & DS_CMP) || ((spec->flags & DS_CNTMASK) == 0 && size * cnt <= savegame_comprthres))
+            if (sv_stored)
+                sv_mapadd(sv_mapPart, spec - first, ftell(fil), (long)size * cnt, size);
+
+            if (sv_stored || (spec->flags & DS_CMP) || ((spec->flags & DS_CNTMASK) == 0 && size * cnt <= savegame_comprthres))
                 fwrite(data, size, cnt, fil);
             else
                 dfwrite_LZ4(data, size, cnt, fil);
@@ -1063,7 +1138,14 @@ static int32_t readspecdata(const dataspec_t *spec, int32_t fil, uint8_t **dumpv
             auto const     port = size != spec->size ? (uint8_t *)Xmalloc(size * cnt) : NULL;
             bool const     comp = !((spec->flags & DS_CNTMASK) == 0 && size * cnt <= savegame_comprthres);
             int const      siz  = comp ? cnt : cnt * size;
-            int const      ksiz = comp ? kdfread_LZ4(port ? port : mem, size, siz, fil) : kread(fil, port ? port : mem, siz);
+            int            ksiz;
+
+            if (!comp)
+                ksiz = kread(fil, port ? port : mem, siz);
+            else if (sv_stored)  // (a block that would be packed, stored as it is)
+                ksiz = kread(fil, port ? port : mem, size * cnt) == (int)(size * cnt) ? cnt : -1;
+            else
+                ksiz = kdfread_LZ4(port ? port : mem, size, siz, fil);
 
             if (port)
             {
@@ -1708,7 +1790,11 @@ static void SV_AllocSnap(int32_t allocinit)
 // make snapshot only if spot < 0 (demo)
 int32_t sv_saveandmakesnapshot(FILE *fil, char const *name, int8_t spot, int8_t recdiffsp, int8_t diffcompress, int8_t synccompress, bool isAutoSave)
 {
+    // NNBuild: the header goes into the file whole, and as the state of a
+    // match to other computers: the parts that nothing sets are zeros, not
+    // what happened to be in this program's memory.
     savehead_t h;
+    Bmemset(&h, 0, sizeof(h));
 
     // set a few savegame system globals
     savegame_comprthres = SV_DEFAULTCOMPRTHRES;
@@ -1726,7 +1812,7 @@ int32_t sv_saveandmakesnapshot(FILE *fil, char const *name, int8_t spot, int8_t 
     Bmemcpy(h.headerstr, "E32SAVEGAME", 11);
     h.majorver = SV_MAJOR_VER;
     h.minorver = SV_MINOR_VER;
-    h.ptrsize  = sv_portable ? 0 : sizeof(intptr_t);
+    h.ptrsize  = sv_portable ? (sv_stored ? 1 : 0) : sizeof(intptr_t);
 
     if (isAutoSave)
         h.ptrsize |= 1u << 7u;
@@ -1870,13 +1956,15 @@ int32_t sv_loadheader(int32_t fil, int32_t spot, savehead_t *h)
     }
 
     // 0: the portable state for a player who joins a running match (sv_portable)
-    if (h->getPtrSize() != (sv_portable ? 0 : sizeof(intptr_t)))
+    // 1: the portable state with its blocks not packed (sv_stored)
+    uint8_t const wantPtrSize = sv_portable ? (sv_stored ? 1 : 0) : (int)sizeof(intptr_t);
+    if (h->getPtrSize() != wantPtrSize)
     {
 #ifndef DEBUGGINGAIDS
         if (havedemo)
 #endif
             OSD_Printf("File incompatible. Expected pointer size %d, found %d\n",
-                       sv_portable ? 0 : (int32_t)sizeof(intptr_t), h->getPtrSize());
+                       (int32_t)wantPtrSize, h->getPtrSize());
 
         Bmemset(h->headerstr, 0, sizeof(h->headerstr));
         return -4;
@@ -2172,7 +2260,9 @@ static void sv_restload()
     }
 #undef CPDAT
 
-    if (g_player[myconnectindex].ps)
+    // (A state taken in place holds what the host has for this player, as it
+    // does for the others: that is what the match runs on.)
+    if (g_player[myconnectindex].ps && !sv_inplace)
         g_player[myconnectindex].ps->auto_aim = ud.config.AutoAim;
 }
 
@@ -2189,20 +2279,29 @@ static uint8_t *dosaveplayer2(FILE *fil, uint8_t *mem)
     uint8_t *tmem = mem;
     int32_t t=timerGetTicks();
 #endif
+    sv_mapCount = 0;
+    sv_mapPart = "svgm_udnetw";
     mem=writespecdata(svgm_udnetw, fil, mem);  // user settings, players & net
     PRINTSIZE("ud");
+    sv_mapPart = "svgm_secwsp";
     mem=writespecdata(svgm_secwsp, fil, mem);  // sector, wall, sprite
     PRINTSIZE("sws");
     if (REALITY)
     {
+        sv_mapPart = "svgm_dn64";
         mem=writespecdata(svgm_dn64, fil, mem);  // dn64 vars
         PRINTSIZE("dn64");
     }
+    sv_mapPart = "svgm_script";
     mem=writespecdata(svgm_script, fil, mem);  // script
     PRINTSIZE("script");
+    sv_mapPart = "svgm_anmisc";
     mem=writespecdata(svgm_anmisc, fil, mem);  // animates, quotes & misc.
     PRINTSIZE("animisc");
-    Gv_WriteSave(fil, sv_portable);  // gamevars
+    long const varsAt = fil ? ftell(fil) : 0;
+    Gv_WriteSave(fil, sv_portable ? (sv_stored ? GV_PORTABLE_STORED : GV_PORTABLE) : 0);  // gamevars
+    if (fil && sv_stored)
+        sv_mapadd("the game variables", 0, varsAt, ftell(fil) - varsAt, 1);
     mem=writespecdata((const dataspec_t *)svgm_vars, 0, mem);
     PRINTSIZE("vars");
 
@@ -2232,7 +2331,7 @@ static int32_t doloadplayer2(int32_t fil, uint8_t **memptr)
 
     int i;
 
-    if ((i = Gv_ReadSave(fil, sv_portable))) return i;
+    if ((i = Gv_ReadSave(fil, sv_portable ? (sv_stored ? GV_PORTABLE_STORED : GV_PORTABLE) : 0))) return i;
 
     if (mem)
     {
@@ -2306,8 +2405,16 @@ static void postloadplayer(int32_t savegamep)
 {
     int32_t i;
 
+    // NNBuild: a state taken in place (sv_inplace, state sync) is of the level
+    // being played, loaded between two ticks of a match that goes on. Its
+    // caller (Net_ResyncLoad) keeps what is this computer's own: whose view
+    // this is, the menu, the list of who has quit. What a load otherwise sets
+    // again or clears is left as the state has it, because the host that
+    // wrote the state did not load it: the count of every other tick, the
+    // clocks, the queues of inputs.
+
     //1
-    if (g_player[myconnectindex].ps->over_shoulder_on != 0)
+    if (!sv_inplace && g_player[myconnectindex].ps->over_shoulder_on != 0)
     {
         CAMERADIST = 0;
         CAMERACLOCK = 0;
@@ -2315,10 +2422,11 @@ static void postloadplayer(int32_t savegamep)
     }
 
     //2
-    screenpeek = myconnectindex;
+    if (!sv_inplace)
+        screenpeek = myconnectindex;
 
     //2.5
-    if (savegamep)
+    if (savegamep && !sv_inplace)
     {
         int32_t musicIdx = (ud.music_episode*MAXLEVELS) + ud.music_level;
 
@@ -2350,8 +2458,13 @@ static void postloadplayer(int32_t savegamep)
     }
 
     //3
-    P_UpdateScreenPal(g_player[myconnectindex].ps);
-    g_restorePalette = -1;
+    if (sv_inplace)
+        g_restorePalette = 1;  // the palette of whose view this is, as the state has it
+    else
+    {
+        P_UpdateScreenPal(g_player[myconnectindex].ps);
+        g_restorePalette = -1;
+    }
 
     //3.5
     if (savegamep)
@@ -2395,21 +2508,28 @@ static void postloadplayer(int32_t savegamep)
     }
 
     //5
-    G_ResetInterpolations();
+    // (In place the list stays: it is of the doors and lifts that move now,
+    // which a load cannot know, and it holds nothing the game's logic reads.)
+    if (!sv_inplace)
+        G_ResetInterpolations();
 
     //6
-    g_showShareware = 0;
-    if (savegamep)
-        everyothertime = 0;
+    if (!sv_inplace)
+    {
+        g_showShareware = 0;
+        if (savegamep)
+            everyothertime = 0;
+    }
 
     //7
-    for (i=0; i<MAXPLAYERS; i++)
-        g_player[i].playerquitflag = 1;
+    if (!sv_inplace)
+        for (i=0; i<MAXPLAYERS; i++)
+            g_player[i].playerquitflag = 1;
 
     // ----------
 
     //7.5
-    if (savegamep)
+    if (savegamep && !sv_inplace)
     {
         ready2send = 1;
         G_ClearFIFO();
@@ -2419,7 +2539,8 @@ static void postloadplayer(int32_t savegamep)
 
     //8
     // if (savegamep)  ?
-    G_ResetTimers(0);
+    if (!sv_inplace)
+        G_ResetTimers(0);
 
 #ifdef USE_STRUCT_TRACKERS
     Bmemset(sectorchanged, 0, sizeof(sectorchanged));
@@ -2441,8 +2562,9 @@ static void postloadplayer(int32_t savegamep)
         actor[i].lightId = -1;
     }
 #endif
-    for (i=0; i<MAXPLAYERS; i++)
-        g_player[i].ps->drug_timer = 0;
+    if (!sv_inplace)
+        for (i=0; i<MAXPLAYERS; i++)
+            g_player[i].ps->drug_timer = 0;
 
     calc_sector_reachability();
 

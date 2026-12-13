@@ -7458,8 +7458,16 @@ void P_ProcessInput(int playerNum)
         P_DHProcessInput(playerNum);
         return;
     }
-    if (g_player[playerNum].playerquitflag == 0)
-        return;
+
+    // NNBuild: this returned at once for a player whose playerquitflag was 0.
+    // That flag is cleared when the host's packet with the player's "quit"
+    // comes (on the host: when it goes out), which is before the tick of the
+    // quit is run, by a number of ticks that is not the same on two machines,
+    // and is not the host's when ticks are run again after its state was
+    // taken (state sync): the player then stood still on some machines for
+    // its last ticks and moved or fired on others. A player is in the game
+    // until the tick it leaves at is run (Net_PlayerLeaves, which takes it
+    // off the list of players this is called for).
 
     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
     spritetype *const   pSprite = &sprite[pPlayer->i];
@@ -9508,8 +9516,7 @@ HORIZONLY:;
 
 void P_DHProcessInput(int playerNum)
 {
-    if (g_player[playerNum].playerquitflag == 0)
-        return;
+    // (NNBuild: not by playerquitflag, see P_ProcessInput.)
 
     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
     spritetype *const   pSprite = &sprite[pPlayer->i];
