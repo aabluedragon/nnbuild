@@ -36,10 +36,11 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // net packet specification/compatibility version
 // 2: NNBuild, joining a running match (larger sync records, the players of a
 //    new game named in its packet, a player's settings in the first packet)
-#define NETVERSION    7   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
+#define NETVERSION    8   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
                           // 5: that state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h
                           // 6: whether the host only watches, in the new game and in that state (g_netHostSpectates)
                           // 7: async netplay (glue/nnbasync.h): the host's choice in the new game and that state
+                          // 8: state sync (glue/nnbresync.h): three packets, and section MORE in that state
 
 extern ENetHost       *g_netClient;
 extern ENetHost       *g_netServer;

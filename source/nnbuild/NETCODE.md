@@ -731,6 +731,56 @@ Powerslave's and Blood's parts are in §10 and §11.
   (Duke's `STAT_MISC`) with no `Attrib`; the slot once held a Duke enemy, so
   the Duke AI bridge appears to act on it still.
 
+### State sync in Redneck Rampage (`source/rr/src/net.cpp`, `savegame.cpp`)
+
+- **The state is the newcomer's saved game with nothing packed.** RR packs
+  its blocks itself (`dfwrite_LZ4`), so `sv_stored` writes them raw (header
+  `ptrsize` 1) and the game variables have a stored form
+  (`GV_PORTABLE_STORED`); the engine's `g_dfStore` is not used. `sv_inplace`
+  makes the load reset nothing: a normal load resets interpolation, auto aim,
+  the palette, the screen peek, music and sound. 6.0 MB raw, about 136 KB the
+  first time, 0.4 to 4 KB as a difference; under 1 ms to write
+  (`G_SaveNetSnapshotInto`, into the state's block) and to load
+  (`G_LoadNetSnapshot(..., inPlace)` through `kopenmem`).
+- **Sections:** SAVE (first, written in place), PLYR (weapon choices), HOST,
+  ASYN, MORE (`g_chickenPlant`, which a saved game never held; network
+  version 8).
+- **A sync value is numbered one tick late** (`Net_GetSyncStat` runs behind
+  `movefifoplc++`): `NNB_SyncRewind(tick + 1)`, `NNB_SyncForgive(at + 1)`.
+- **Where the service runs:** in the main loop behind `Net_CheckLateJoin`,
+  and for a player also in `G_MoveLoop` before every tick: the host's reports
+  of late inputs keep moving a slow player's clock on, so it never left that
+  loop and never asked. It is skipped while a newcomer's "go" waits. In
+  lockstep the host hands out the pending ticks before it writes.
+- **A quit and a pause are input bits**, so ticks run again repeat them;
+  `Net_PlayerLeaves` says nothing the second time. `playerquitflag` is put
+  back to its value on receipt after a load (the host's delta-coded tick
+  packets are read by it), and the game logic no longer reads it: it is
+  cleared when the quit packet comes, not at the quit's tick, and a leaver
+  stood still in ticks run again (`P_ProcessInput`).
+- **Kept as the player's own:** `gm`, the view from behind, the map zoom, the
+  scream voice, auto run, god, music, the user map, the clouds' place, the
+  seen map, the board's file name. Of MUSICANDSFX sprites: T2 always; T1 and
+  T5 for the echo and the sounds of a place; a door's sound keeps the host's
+  T1 and T6.
+- **Silence in ticks run again** is `Net_ResyncQuiet()` in `S_PlaySound` and
+  `S_PlaySound3D`, not the sound setting: MUSICANDSFX sprites start again
+  when that setting changes.
+- **Only this computer's, and so in no comparison:** actor `dispicnum`,
+  `show2dsector`, player `visibility`, sprite `cstat` bit 32768 on UFOBEAM
+  (the drawing code sets it).
+- **Limits:** a host without glibc (Windows, macOS) writes the state through
+  the file `nnbjoin.tmp` (as Duke does through its own); players read from
+  memory everywhere. A computer too slow for the match shows no frame while
+  it is behind. Player option packets (aim mode, weapon order, colour, team)
+  apply on arrival, not at a tick: one that comes between a state's pieces
+  and its load can be undone until the next state. Demo recording records
+  ticks run again twice.
+- **Test aids:** `RR_STATECHECK=1|2` (the host's state loaded and written
+  again is compared byte by byte: 0 bytes differed in 88 loads),
+  `RR_RESYNC_HOLD=<n>` (the player takes its steps once in n ticks, so n
+  ticks are run again), `NNB_DESYNC_EVERY`, `NNB_SLOW_TICK`.
+
 ## 5. Game data, packs, and map cycles
 
 Use `-gamegrp /path/to/DUKE3D.GRP` to select Duke Nukem 3D 1.3D or Atomic
