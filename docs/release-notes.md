@@ -27,8 +27,7 @@ before 1.0.0, and every later release contains everything they had.
   there, where it used to play every missed moment first.
 - **The first repair is the big one.** The second time a player needs the
   match from the host it is sent only what changed since the first: a few
-  kilobytes, where a whole Duke Nukem 3D match is 200 KB and an Ion Fury one
-  2.4 MB.
+  kilobytes, where a whole match is 100 to 250 KB (an Ion Fury one 2.4 MB).
 
 **Fixed**
 
@@ -45,6 +44,13 @@ before 1.0.0, and every later release contains everything they had.
   dropped right after, because the match had stood still for them too.
 - **Powerslave: a player more than eight seconds behind stood still for
   good.** It now goes on from the match as it is.
+- **Redneck Rampage: a player who left could make the others lose sync** with
+  `--lockstep`: the game logic read a flag that each computer cleared when
+  the news reached it, not at the same moment of the match. And whether the
+  chicken plant of a level runs was not in what a joining player is sent.
+- **Shadow Warrior: a slow computer was dropped instead of helped.** A game
+  too slow for the match stopped sending and reading until the host took it
+  out after five seconds. It now keeps talking and is brought to the present.
 
 **Equal delay for everyone** is still there as the host's choice, and off
 unless asked for: `--lockstep` (short `-lck`) makes every moment wait for

@@ -397,6 +397,9 @@ leaving and coming back. This needs a host that lets players join a running
 match. If the restart fails, the game closes with
 `Reconnect after desync failed; please rejoin.`
 
+In the other games the `OUT OF SYNC` message of earlier versions shows in
+that case, and goes away when a later copy of the host's match can be used.
+
 [How multiplayer works](how-it-works.md#the-hosts-game-is-the-truth) explains
 more.
 

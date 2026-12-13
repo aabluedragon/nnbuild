@@ -69,7 +69,10 @@ alone it would grow until the player is no longer in the same match.
 NNBuild watches for this constantly. On every step each computer sums up its
 view of the game in a few short check values: the players' positions and
 state, the monsters and other objects, the projectiles, the map and the random
-numbers. Each player's values are compared with the host's.
+numbers. Each player's values are compared with the host's. (Blood and
+Powerslave compare on every eighth step. Blood's values cover the players and
+the random numbers, so a difference among its monsters alone is noticed when
+it reaches one of those.)
 
 When they differ, the host writes down the whole match as it stands, the same
 way a saved game is made, and sends it to that one player. The player's game
@@ -78,8 +81,8 @@ plays the few steps that happened since from the inputs it already has, and
 goes on. That takes one long frame. There is no loading screen, the match does
 not stop, and the other players notice nothing.
 
-The first time, the player is sent the whole match (about 200 KB in Duke
-Nukem 3D, 2.4 MB in Ion Fury). After that the host and the player both know
+The first time, the player is sent the whole match (100 to 250 KB; in Ion
+Fury 2.4 MB). After that the host and the player both know
 what the player was last given, so the next time only what changed since is
 sent: a few kilobytes.
 
