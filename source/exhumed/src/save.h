@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #define __save_h__
 
 #include "engine.h"
+#include <stdio.h>
 
 class LoadSave
 {
@@ -51,6 +52,11 @@ public:
     virtual void Load();
     void Read(void*, int);
     void Write(void*, int);
+    // A value that is this computer's own (its clocks, its view, its status
+    // bar, its map as far as seen): read like any other, except while the
+    // host's state is taken in place (LoadNetworkSnapshotInPlace), when it is
+    // stepped over and stays as it is.
+    void ReadMine(void*, int);
     // The path is exact, allowing independent campaign, test and network-state files.
     // A null or empty path retains the legacy save3.gam fallback.
     static void LoadGame(const char* path);
@@ -63,6 +69,21 @@ public:
     static void SaveNetworkSnapshot(const char* path);
     static int IsNetworkSnapshot();
     static uint32_t NetworkSnapshotFormat();
+    // State sync (nnbnet.cpp, glue/nnbresync.h): the same image written to
+    // memory, between two ticks of a running match, and taken in place by a
+    // player in the match: the world becomes the host's, and what is this
+    // computer's own stays (ReadMine). The first returns a malloc()ed block
+    // of *pCap bytes with the image's *pSize bytes behind nHead free ones
+    // (room for what the caller puts in front, so that the image is not
+    // copied again). The second returns NULL, or why the image could not be
+    // used.
+    static uint8_t* SaveNetworkSnapshotMemory(int32_t nHead, int32_t* pSize, int32_t* pCap);
+    static const char* LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize);
+    static int IsInPlace();
+    // Testing aid (NNB_EXNET_STATESUMS, nnbnet.cpp): a line for every value
+    // the image holds, with its checksum, to compare two computers' states of
+    // one tick: "<tick> <module>.<value> <bytes> <checksum>".
+    static void WriteStateSums(FILE* fp, uint32_t nTick);
 };
 
 void LoadSaveSetup();

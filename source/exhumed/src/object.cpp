@@ -3142,6 +3142,12 @@ void ObjectLoadSave::Load()
     Read(SectDamage, sizeof(SectDamage[0]) * kMaxSectors);
     Read(SectSpeed, sizeof(SectSpeed[0]) * kMaxSectors);
     Read(SectBelow, sizeof(SectBelow[0]) * kMaxSectors);
+
+    // The state of a network match also holds how often each trap fires. The
+    // level's loading works it out, and a player taken into a running match
+    // never loads the level: its traps fired at once, again and again.
+    if (LoadSave::IsNetworkSnapshot())
+        Read(nTrapInterval, sizeof(nTrapInterval));
 }
 
 void ObjectLoadSave::Save()
@@ -3193,6 +3199,9 @@ void ObjectLoadSave::Save()
     Write(SectDamage,    sizeof(SectDamage[0])    * kMaxSectors);
     Write(SectSpeed,     sizeof(SectSpeed[0])     * kMaxSectors);
     Write(SectBelow,     sizeof(SectBelow[0])     * kMaxSectors);
+
+    if (LoadSave::IsNetworkSnapshot())
+        Write(nTrapInterval, sizeof(nTrapInterval));
 }
 
 static ObjectLoadSave* myLoadSave;

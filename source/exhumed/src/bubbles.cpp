@@ -33,6 +33,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "init.h"
 #include "anims.h"
 #include "save.h"
+#include "nnbnet.h"   // NNBuild: ExNet_Enabled
 #include <assert.h>
 
 #define kMaxBubbles     200
@@ -123,7 +124,11 @@ int BuildBubble(int x, int y, int z, short nSector)
     sprite[nSprite].xoffset = 0;
     sprite[nSprite].yoffset = 0;
     sprite[nSprite].picnum = 1;
-    sprite[nSprite].ang = inita;
+    // NNBuild: inita is the way this computer's own player looks, another
+    // value on every computer of a network match. Nothing reads a bubble's
+    // angle (it always faces the view), but the state of the match must be
+    // the same everywhere: it is compared, and sent as a difference (state sync).
+    sprite[nSprite].ang = ExNet_Enabled() ? 0 : inita;
     sprite[nSprite].xvel = 0;
     sprite[nSprite].yvel = 0;
     sprite[nSprite].zvel = -1200;
