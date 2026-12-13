@@ -193,7 +193,7 @@ char gNetAddress[48];
 int gNetPort = kNetDefaultPort;
 int gNetPortLocal = -1;
 
-const short kNetVersion = 0x24c;   // 0x24c: async netplay (PKT_STARTGAME.bAsync, glue/nnbasync.h)
+const short kNetVersion = 0x24d;   // 0x24d: state sync (packets 236 to 238, glue/nnbresync.h); 0x24c: async netplay (PKT_STARTGAME.bAsync, glue/nnbasync.h)
                                      // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces;
                                    // 0x249: the state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h;
                                    // 0x24a: the state is the same for 32-bit and 64-bit programs;

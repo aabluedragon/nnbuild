@@ -643,8 +643,7 @@ some game on the way):
   the map as far as seen, the connection, the input FIFO **and its counts**.
   A normal load of a state resets several of these.
 - The inputs from the state's tick on must still be in the FIFO (the ring is
-  256 ticks in Duke, SW, RR and Exhumed, 1024 in Blood); if not, refuse, and
-  the player asks again.
+  256 ticks in every game); if not, refuse, and the player asks again.
 - Everything the game logic reads has to be in the state or restored beside
   it: the random numbers, per-tick counters (`everyothertime`), the game
   clock the logic reads (`lockclock`).
