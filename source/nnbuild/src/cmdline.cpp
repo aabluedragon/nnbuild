@@ -899,8 +899,8 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                 {
                     // The multiplayer flags every game reads the same way
                     // (glue/netargs.h): --advertise <lobby>, --noweb,
-                    // --lobbylist <lobby> and --clientport <port>, also as
-                    // --flag=value. The others it
+                    // --lobbylist <lobby>, --clientport <port> and
+                    // --staterate <n>, also as --flag=value. The others it
                     // shares have meanings of Duke's own here (--startnow
                     // also lets players join the running match, --dedicated
                     // reads console commands), so they stay below.
@@ -912,7 +912,7 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     name[n] = 0;
                     if (!Bstrcasecmp(name, "advertise") || !Bstrcasecmp(name, "ad") || !Bstrcasecmp(name, "noweb")
                         || !Bstrcasecmp(name, "no-web") || !Bstrcasecmp(name, "lobbylist") || !Bstrcasecmp(name, "ll")
-                        || !Bstrcasecmp(name, "clientport"))
+                        || !Bstrcasecmp(name, "clientport") || !Bstrcasecmp(name, "staterate"))
                     {
                         nnb_netarg_ctx cx = {};
                         cx.setAdvertise = Masterserver_SetAdvertise;

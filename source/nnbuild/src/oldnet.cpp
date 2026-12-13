@@ -9,6 +9,8 @@
 #include "nnbasync.h"      // NNBuild: async netplay, the host never waits (every game)
 #include "nnbstate.h"      // NNBuild: the state a joiner receives, one container for every game
 #include "nnbresync.h"     // NNBuild: state sync, the host's state repairs a player's (every game)
+#include "nnbstream.h"     // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
 #include "nnbpacket.h"     // NNBuild: the bytes of a message, one writer and reader for every game
 #include "masterserver.h"
 #include "netcontent.h"
@@ -3801,6 +3803,9 @@ static int Net_LateJoinStreamStep(int32_t slot)
 // ---------------------------------------------------------------------------
 static nnb_resynchost_t   resyncHost[MAXPLAYERS];
 static nnb_resyncplayer_t resyncPlayer;
+// The state stream (glue/nnbstream.h): the host's side and a player's.
+static nnb_streamhost_t   streamHost;
+static nnb_streamplayer_t streamPlayer;
 static int32_t            resyncSavedSound;
 static hostevent_t        resyncFired[64];      // player: world changes of the last ticks (run again after a state)
 static int32_t            resyncFiredCount;
@@ -3831,6 +3836,8 @@ static void Net_ResyncNewCount(void)
     if (NNB_ResyncPlayerNewCount(&resyncPlayer))
         ud.config.SoundToggle = resyncSavedSound;
     resyncFiredCount = 0;
+    NNB_StreamHostNewCount(&streamHost);
+    NNB_StreamPlayerNewCount(&streamPlayer);
 }
 
 static void Net_ResyncGotAsk(int32_t from, int why, int32_t tick, int32_t base)
@@ -3842,6 +3849,8 @@ static void Net_ResyncGotAsk(int32_t from, int why, int32_t tick, int32_t base)
 static void Net_ResyncGotDone(int32_t from, int32_t tick, int32_t at, bool ok)
 {
     if ((unsigned)from >= MAXPLAYERS || from == myconnectindex)
+        return;
+    if (NNB_StreamHostAck(&streamHost, from, at, ok))   // (the answer to a key of the state stream)
         return;
     char text[256];
     // Its values are compared again from the tick it plays on from.
@@ -3858,7 +3867,9 @@ static void Net_ResyncGotPiece(const uint8_t *piece, int len)
 
 // Player: loads the host's state (an unpacked container) in place and makes
 // its tick the next one to run. Returns NULL, or why it could not.
-static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick)
+// <stream>: one of the states that come all the time (the state stream): it
+// says nothing.
+static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick, bool stream = false)
 {
     double const t0 = timerGetFractionalTicks();
     nnb_state_t state;
@@ -3941,7 +3952,10 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     Bmemcpy(lateJoinGoRNG, rng, sizeof(lateJoinGoRNG));
     Net_ApplyLateJoinRNG();
     everyothertime = hostEveryOther;
-    Net_InitializePrediction();
+    if (stream)
+        Net_InitializePredictionKeepView();
+    else
+        Net_InitializePrediction();
 
     // Play on from the state's tick: the ticks since are run again from the
     // inputs in the FIFO, by the tick loop.
@@ -3957,7 +3971,8 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
             resyncFired[kept++] = resyncFired[i];
     resyncFiredCount = kept;
 
-    LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms", tick, timerGetFractionalTicks() - t0);
+    if (!stream)
+        LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms", tick, timerGetFractionalTicks() - t0);
     // Blocks the host's build keeps in another size than this one does (a
     // 64-bit host and a 32-bit player): said once, for whoever looks into a
     // difference between two such builds.
@@ -4040,6 +4055,7 @@ struct DukeResyncPlayer
         mmulti_sendpacket(connecthead, pkt, w.len);
     }
     const char *load(const uint8_t *container, int32_t size, int32_t *tick) { return Net_ResyncLoad(container, size, tick); }
+    const char *take(const uint8_t *container, int32_t size, int32_t *tick) { return Net_ResyncLoad(container, size, tick, true); }
     void quiet(bool on)
     {
         if (on)
@@ -4070,19 +4086,83 @@ struct DukeResyncPlayer
 
 void Net_ResyncTestSlowTick(void) { NNB_ResyncTestSlowTick(movefifoplc); }
 
+// The state stream's host (glue/nnbstream.h): as state sync's, and the lossy
+// lane.
+struct DukeStreamHost : DukeResyncHost
+{
+    uint8_t *write(int32_t *size, int32_t *tick)
+    {
+        *tick = movefifoplc;
+        return Net_BuildLateJoinState(size, true);
+    }
+    void stream(int p, const uint8_t *datagram, int len) { mmulti_sendstream(p, datagram, len); }
+};
+
+// What came on the lossy lane: on a player, the host's snapshots.
+static void Net_StreamRead(void)
+{
+    uint8_t buf[MMULTI_STREAM_MAX];
+    int other = -1, len;
+    while ((len = mmulti_getstream(&other, buf, sizeof(buf))) > 0)
+        if (other == connecthead && myconnectindex != connecthead)
+            NNB_StreamPlayerDatagram(&streamPlayer, buf, len);
+}
+
+// A player, before every tick it runs: the host's state of that tick, if it
+// is here, replaces what this game worked out.
+void Net_StreamTick(void)
+{
+    if (myconnectindex == connecthead || !Net_ResyncApplies() || ud.recstat == 2 || g_netReconnectPending)
+        return;
+    // (The inputs are read from more places than the main loop: a state that
+    // came with them has to be seen before the tick they allow is run.)
+    Net_StreamRead();
+    DukeResyncPlayer game;
+    NNB_StreamPlayerTick(&streamPlayer, &resyncPlayer, game, timerGetTicks(), &g_syncCheck);
+}
+
+// The host, right after every tick it has run (and before it sends the next
+// tick's inputs): the state of the match goes to the players when one is due.
+void Net_StreamAfterTick(void)
+{
+    if (myconnectindex != connecthead || !Net_ResyncApplies() || ud.recstat == 2 || g_netReconnectPending)
+        return;
+    DukeStreamHost game;
+    if (NNB_StreamHostState(&streamHost, MAXPLAYERS, game, timerGetTicks(), &g_syncCheck))
+        mmulti_flushpackets();   // on its way now, ahead of the next tick's inputs
+}
+
 void Net_ResyncService(void)
 {
+    Net_StreamRead();
     if (!Net_ResyncApplies() || ud.recstat == 2 || g_netReconnectPending)
         return;
+    uint32_t const now = timerGetTicks();
     if (myconnectindex == connecthead)
     {
-        DukeResyncHost game;
-        NNB_ResyncHostRun(resyncHost, MAXPLAYERS, game, timerGetTicks());
+        streamHost.hz = g_nnbStateRate;
+        if (NNB_StreamHz(&streamHost) > 0)
+        {
+            // The state goes to every player all the time: nothing is asked
+            // for and no check value is acted on.
+            DukeStreamHost game;
+            NNB_StreamHostPump(&streamHost, MAXPLAYERS, game, now);   // (the states themselves: Net_StreamAfterTick)
+            g_syncCheck.streamMask = ~(1u << myconnectindex);
+        }
+        else
+        {
+            DukeResyncHost game;
+            NNB_ResyncHostRun(resyncHost, MAXPLAYERS, game, now);
+            g_syncCheck.streamMask = 0;
+        }
     }
     else
     {
         DukeResyncPlayer game;
-        NNB_ResyncPlayerRun(&resyncPlayer, game, timerGetTicks());
+        NNB_StreamPlayerRun(&streamPlayer, &resyncPlayer, game, now);
+        NNB_ResyncPlayerRun(&resyncPlayer, game, now);
+        NNB_StreamPlayerTick(&streamPlayer, &resyncPlayer, game, now, &g_syncCheck);
+        g_syncCheck.streamMask = streamPlayer.key.have ? 1u << connecthead : 0;
     }
 }
 

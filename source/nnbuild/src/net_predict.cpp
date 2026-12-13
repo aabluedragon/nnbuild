@@ -410,6 +410,31 @@ void        Net_InitializePrediction(void)
     Net_ResetPredictionData();
 }
 
+// NNBuild: the same after a state of the host's was taken in place (the state
+// stream, several times a second): the copy starts again from the game, but
+// where the view was a tick ago stays, as after any tick (Net_CorrectPrediction),
+// so the view between two ticks goes on from where it was drawn last.
+void Net_InitializePredictionKeepView(void)
+{
+    if (Net_PredictionOff() || (g_player[myconnectindex].ps == NULL))
+        return;
+    auto const oq16ang      = predictedPlayer.oq16ang;
+    auto const oq16horiz    = predictedPlayer.oq16horiz;
+    auto const oq16horizoff = predictedPlayer.oq16horizoff;
+    auto const opos         = predictedPlayer.opos;
+    auto const orotscrnang  = predictedPlayer.orotscrnang;
+    auto const olook_ang    = predictedPlayer.olook_ang;
+    auto const scream_voice = predictedPlayer.scream_voice;
+    Net_InitializePrediction();
+    predictedPlayer.oq16ang      = oq16ang;
+    predictedPlayer.oq16horiz    = oq16horiz;
+    predictedPlayer.oq16horizoff = oq16horizoff;
+    predictedPlayer.opos         = opos;
+    predictedPlayer.orotscrnang  = orotscrnang;
+    predictedPlayer.olook_ang    = olook_ang;
+    predictedPlayer.scream_voice = scream_voice;
+}
+
 void Net_UsePredictedPointers(void)
 {
     if (Net_PredictionOff())

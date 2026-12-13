@@ -268,7 +268,7 @@ int natfree;   // -stun: a peer-to-peer player may come from another port than l
 // ---------------------------------------------------------------------------
 
 #define NET_PEERS     64     // enet peers: players, and connections still being let go
-#define NET_CHANNELS  1
+#define NET_CHANNELS  2     // 0: the games' messages, in order; 1: the state stream, which may lose some
 // The largest datagram enet builds. A datagram larger than the path's MTU is
 // cut into IP fragments, and many internet paths drop fragments altogether:
 // one measured path lost every datagram above about 1400 bytes over IPv4 and
@@ -319,6 +319,8 @@ static ENetPeer *slotpeer[MAXPLAYERS];                 // its connection (possib
 static char slotlive[MAXPLAYERS];                      // a player holds it (mmulti_slotconnected)
 static char slotgone[MAXPLAYERS];                      // its connection has ended (mmulti_slotgone)
 static std::deque<ENetPacket *> slotin[MAXPLAYERS];    // arrived, not yet taken by the game
+static std::deque<ENetPacket *> slotstream[MAXPLAYERS];   // ... on the lane that may lose some (mmulti_getstream)
+enum { NET_STREAM_MAX = 256 };                          // of them kept for a game that does not take them
 static std::deque<ENetPacket *> slotout[MAXPLAYERS];   // waiting for the connection to open
 static uint64_t slotconnecttry[MAXPLAYERS];            // when a connection to it was last started
 #define NET_SLOTOUT_MAX 8192
@@ -1059,6 +1061,17 @@ static void net_event(ENetEvent *ev)
             enet_packet_destroy(p);
             break;
         }
+        if (ev->channelID == 1)
+        {
+            // The lane that may lose some: whole datagrams, in any order.
+            if (slotstream[slot].size() >= NET_STREAM_MAX)
+            {
+                enet_packet_destroy(slotstream[slot].front());
+                slotstream[slot].pop_front();
+            }
+            slotstream[slot].push_back(p);
+            break;
+        }
         if (p->data[0] == MSG_GAME)
         {
             slotin[slot].push_back(p);
@@ -1248,6 +1261,7 @@ static void netuninit(void)
     for (int i = 0; i < MAXPLAYERS; i++)
     {
         net_clearqueue(slotin[i]);
+        net_clearqueue(slotstream[i]);
         net_clearqueue(slotout[i]);
         slotpeer[i] = NULL;
     }
@@ -1750,6 +1764,7 @@ void mmulti_dropslot(int slot)
     }
     slotpeer[slot] = NULL;
     net_clearqueue(slotin[slot]);
+    net_clearqueue(slotstream[slot]);
     net_clearqueue(slotout[slot]);
     slotlive[slot] = 0;
     slotgone[slot] = 0;
@@ -1841,6 +1856,59 @@ void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng)
     }
     else
         slotout[other].push_back(p);
+}
+
+// --staterate (glue/netargs.h), for every game: how many times a second a
+// host sends the state of the match (glue/nnbstream.h). 0: not given; < 0: none.
+int g_nnbStateRate = 0;
+
+// The second lane (enet's channel 1): a datagram that goes once and may get
+// lost, for what is sent again and again anyway (the state stream,
+// glue/nnbstream.h). Not kept in order, not sent again, not held back by a
+// message of the first lane that is waiting for its acknowledgement. At most
+// MMULTI_STREAM_MAX bytes: one datagram on every kind of connection (a
+// browser's carries 1099).
+void mmulti_sendstream(int other, const unsigned char *bufptr, int messleng)
+{
+    if (numplayers < 2 || !nethost) return;
+    if ((unsigned)other >= MAXPLAYERS || other == myconnectindex || messleng <= 0 || messleng > MMULTI_STREAM_MAX) return;
+
+    ENetPeer *const peer = slotpeer[other];
+    if (!peer || peer->state != ENET_PEER_STATE_CONNECTED || peerslot[peerindex(peer)] != other
+        || !(slotlive[other] || !net_imhost()))
+        return;
+    ENetPacket *const p = enet_packet_create(NULL, (size_t)messleng, ENET_PACKET_FLAG_UNSEQUENCED);
+    if (!p) return;
+    memcpy(p->data, bufptr, messleng);
+    if (enet_peer_send(peer, 1, p) < 0)
+        enet_packet_destroy(p);
+}
+
+// The next datagram of that lane, if any: its size, 0 when there is none.
+// One larger than <capacity> is dropped.
+int mmulti_getstream(int *retother, unsigned char *bufptr, int capacity)
+{
+    if (numplayers < 2 || !bufptr) return 0;
+    for (int i=connecthead;i>=0;i=connectpoint2[i])
+    {
+        if (i != myconnectindex)
+            while (!slotstream[i].empty())
+            {
+                ENetPacket *const p = slotstream[i].front();
+                slotstream[i].pop_front();
+                int const len = (int)p->dataLength;
+                if (len > 0 && len <= capacity)
+                {
+                    memcpy(bufptr, p->data, len);
+                    enet_packet_destroy(p);
+                    *retother = i;
+                    return len;
+                }
+                enet_packet_destroy(p);
+            }
+        if ((networkmode == MMULTI_MODE_MS) && (myconnectindex != connecthead)) break; //slaves in M/S mode only hear the master
+    }
+    return 0;
 }
 
 //passing bufptr == 0 enables receive&sending raw packets but does not return any received packets

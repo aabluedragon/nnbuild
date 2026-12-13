@@ -9,6 +9,9 @@
 #
 # This is the test of the check alone. What happens next (the player is given
 # the host's state and plays on) is tests/statesync/run.sh.
+# The host is told not to send its state all the time (--staterate=0): with
+# that state stream, the default since 1.0.40, the check reports nothing,
+# because a difference is gone with the next state (tests/statestream).
 #
 #   NNB_DATA=$HOME/dev/build247/data tests/desync/run.sh [duke] [sw] [blood] [rr] [exhumed]
 #
@@ -63,7 +66,7 @@ run() {   # <game> <spoil: 0|1>
     esac
     [ "$spoil" = 1 ] && env="NNB_DESYNC_AT=$AT"
     ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 60 \
-        "$B" -usecwd $ma "${host[@]}" < /dev/null > out.txt 2>&1 ) &
+        "$B" -usecwd $ma "${host[@]:0:2}" --staterate=0 "${host[@]:2}" < /dev/null > out.txt 2>&1 ) &
     sleep 8
     ( cd "$T/player" && HOME="$T/player/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 45 \
         env $env "$B" -usecwd $ma "${join[@]}" < /dev/null > out.txt 2>&1 ) &

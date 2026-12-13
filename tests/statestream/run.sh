@@ -1,0 +1,210 @@
+#!/usr/bin/env bash
+# The state stream (source/glue/nnbstream.h): the host sends the state of the
+# match to every player all the time, in every game, and a player's game takes
+# it at the tick it is of. For each game a host runs a match and a player
+# joins it, and then, one run per mode:
+#
+#   clean   nothing is wrong. The states must come and be taken several times
+#           a second, and none of them may change anything: every tick the
+#           player worked out must have been the host's already. This is the
+#           test of whether a state taken in place is the host's.
+#   once    the player spoils its own random numbers once (NNB_DESYNC_AT).
+#           Nobody may be told anything, and a few ticks later the player
+#           must be the host's again.
+#   every   it spoils them every few seconds (NNB_DESYNC_EVERY): a game that
+#           keeps going its own way. Each time it is put right within a few
+#           ticks, and it is still in the match at the end.
+#   behind  the player's computer is too slow for the match for a while
+#           (NNB_SLOW_TICK): it falls behind, jumps to the newest state, and
+#           is fed again when it is fast enough.
+#   off     the host was told --staterate=0: no state may be streamed (the
+#           match is as in 1.0.39: tests/statesync).
+#
+#   NNB_DATA=$HOME/dev/build247/data tests/statestream/run.sh [game...] [mode...]
+#
+# Games: duke sw blood rr exhumed (default: all), and ionfury when NNB_FURY
+# names a folder with fury.grp and fury.grpinfo. Modes: clean once every
+# behind off (default: all). Everything runs on this computer, with no window
+# and no sound.
+#
+# Environment:
+#   NNB_DATA  a folder with the free versions: duke3d-shareware/DUKE3D.GRP,
+#             sw-shareware/SW.GRP, blood-shareware/, rr-demo/, exhumed-demo/
+#   NNB_BIN   the program (default: nnbuild in this source tree)
+#   WORK      where runs go (default $TMPDIR/nnb-statestream)
+#   SECS      how long the player stays (default 30)
+#   HOSTOPT   more options for the host (--lockstep, --staterate 20, say)
+#   PORT_BASE the first UDP port used (default: a random one from 28000 on)
+#   OTHERS    how many more players are in the match, with nothing wrong
+#             (default 0). They must be fed too, and nothing may differ on
+#             them.
+#   LINK      "<delay ms each way> [loss percent] [jitter ms]": the player
+#             reaches the host through tests/sw/udp_delay.py, as over the
+#             internet (LINK="60 2 20", say), not in no time at all
+#   MINRATE   states a second the player must take on average, in tenths
+#             (default 50: five a second; lower it for a bad LINK)
+# Prints one line a run, PASS or FAIL, and exits 1 on a FAIL.
+HERE=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$HERE/../.." && pwd)
+B="${NNB_BIN:-$ROOT/nnbuild}"
+D="${NNB_DATA:?set NNB_DATA}"
+WORK="${WORK:-${TMPDIR:-/tmp}/nnb-statestream}"
+SECS="${SECS:-30}"
+games=""; modes=""
+for a in "$@"; do
+    case $a in
+        duke|sw|blood|rr|exhumed|ionfury) games="$games $a";;
+        clean|once|every|behind|off) modes="$modes $a";;
+        *) echo "unknown: $a"; exit 2;;
+    esac
+done
+games="${games:- duke sw blood rr exhumed}"
+modes="${modes:- clean once every behind off}"
+fail=0
+port=${PORT_BASE:-$((28000 + RANDOM % 2000))}
+# A line that says a player's state differs from the host's.
+SYNCRE='out of sync|desynchron|state differs'
+
+link_data() {   # <game> <dir>
+    case $1 in
+        duke) ln -sf "$D/duke3d-shareware/DUKE3D.GRP" "$2/";;
+        ionfury) ln -sf "${NNB_FURY:?set NNB_FURY}/fury.grp" "${NNB_FURY}/fury.grpinfo" "$2/";;
+        sw) ln -sf "$D/sw-shareware/SW.GRP" "$2/";;
+        blood) for f in "$D"/blood-shareware/*; do ln -sf "$f" "$2/"; done
+               [ -f "$ROOT/eduke32.dat" ] && ln -sf "$ROOT/eduke32.dat" "$2/";;
+        rr) for f in "$D"/rr-demo/*; do ln -sf "$f" "$2/"; done;;
+        exhumed) for f in "$D"/exhumed-demo/*; do ln -sf "$f" "$2/"; done;;
+    esac
+}
+
+# Lines of <file> after the last line matching <pattern> (all of it if none).
+after_last() { awk -v pat="$1" '{ l[NR] = $0 } $0 ~ pat { last = NR } END { for (i = last + 1; i <= NR; i++) print l[i] }' "$2"; }
+
+run() {   # <game> <mode>
+    local g=$1 mode=$2 T host join env=""
+    T="$WORK/$g-$mode-$(date +%H%M%S)"; rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
+    link_data $g "$T/host"; link_data $g "$T/player"
+    port=$((port + 12))
+    local jp=$port relay=""
+    if [ -n "$LINK" ]; then
+        set -- $LINK
+        jp=$((port + 2))
+        python3 "$ROOT/tests/sw/udp_delay.py" $jp $port "$1" $((SECS + 20)) "${2:-0}" "${3:-0}" > "$T/relay.txt" 2>&1 &
+        relay=$!
+    fi
+    local ma="-masteraddr 127.0.0.1:9"; [ $g = blood ] && ma=""
+    # join_cmd <name> <own port> <host port>: sets join
+    join_cmd() {
+        case $g in
+            duke)  join=(--game duke --skip-menu --skip-cinema -gamegrp DUKE3D.GRP -name $1 -net /p$2 /n0 127.0.0.1:$3);;
+            ionfury) join=(--game ionfury --skip-menu --skip-cinema -gamegrp fury.grp -name $1 -net /p$2 /n0 127.0.0.1:$3);;
+            sw)    join=(--game sw --gamegrp SW.GRP -nosetup -nologo -name $1 -net /p$2 /n0 127.0.0.1:$3);;
+            blood) join=(--game blood --skip-menu -quick -client 127.0.0.1 -port $3 -pname $1);;
+            rr)    join=(--game rr -nosetup -name $1 -connect 127.0.0.1:$3);;
+            exhumed) join=(--game exhumed --skip-menu -name $1 -net /p$2 /n0 127.0.0.1:$3);;
+        esac
+    }
+    case $g in
+        duke)  host=(--game duke --skip-menu --skip-cinema -gamegrp DUKE3D.GRP -name SERVER -dedicated -startnow -v1 -l1 -net /p$port /n0:4);;
+        ionfury) host=(--game ionfury --skip-menu --skip-cinema -gamegrp fury.grp -name SERVER -dedicated -startnow -v1 -l1 -net /p$port /n0:4);;
+        sw)    host=(--game sw --gamegrp SW.GRP -nosetup -nologo --headless --startnow -name HOST
+                     -autonet 0,0,0,1,0,0,0,3,0,1 -net /p$port /n0:4);;
+        blood) host=(--game blood --skip-menu -quick --headless --startnow -server 8 -port $port -pname host
+                     -mp_mode 1 -mp_level 1 1 -mp_dudes 0);;
+        rr)    host=(--game rr -nosetup --headless -name HOST -server -port $port --startnow --latejoin --volume 1 --level 1);;
+        exhumed) host=(--game exhumed --skip-menu --headless -name HOST --startnow --latejoin -net /p$port /n0:4);;
+    esac
+    local hostopt="$HOSTOPT"
+    case $mode in
+        once) env="NNB_DESYNC_AT=${AT:-300}";;
+        every) env="NNB_DESYNC_EVERY=${EVERY:-75}";;
+        behind) env="NNB_SLOW_TICK=${SLOW:-70,200,560}";;
+        off) hostopt="$hostopt --staterate=0";;
+    esac
+    env="$env NNB_STREAMLOG=1"
+    ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 15)) \
+        env NNB_STREAMLOG=1 "$B" -usecwd $ma "${host[@]:0:2}" $hostopt "${host[@]:2}" < /dev/null > out.txt 2>&1 ) &
+    local hostjob=$! jobs="" i
+    sleep 8
+    for i in $(seq 1 ${OTHERS:-0}); do
+        mkdir -p "$T/other$i/home"; link_data $g "$T/other$i"
+        join_cmd OTHER$i $((port + 3 + i)) $port
+        ( cd "$T/other$i" && HOME="$T/other$i/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 6)) \
+            env NNB_STREAMLOG=1 "$B" -usecwd $ma "${join[@]}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/other$i/status" ) &
+        jobs="$jobs $!"
+        sleep 6
+    done
+    join_cmd PLAYER $((port + 1)) $jp
+    ( cd "$T/player" && HOME="$T/player/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $SECS \
+        env $env "$B" -usecwd $ma "${join[@]}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/player/status" ) &
+    wait $hostjob $! $jobs
+    [ -n "$relay" ] && kill $relay 2>/dev/null
+    wait
+    local H="$T/host/out.txt" P="$T/player/out.txt"
+    # The last line of the player's and the host's counts (NNB_STREAMLOG).
+    local last hlast taken jumps again bad keys differP differH fed lines repairs spoiled status secs
+    last=$(grep -a 'State stream: [0-9]* states came' "$P" | tail -1)
+    hlast=$(grep -a 'State stream: [0-9]* states (' "$H" | tail -1)
+    num() { echo "$1" | sed -n "s/.*[ ,;]\([0-9][0-9]*\) $2.*/\1/p"; }
+    taken=$(num "$last" 'taken, [0-9]* late,'); jumps=$(num "$last" 'jumps'); again=$(num "$last" 'run again')
+    bad=$(num "$last" 'bad'); keys=$(num "$last" 'keys;')
+    differP=$(num "$last" "ticks differed from the host's"); differH=$(num "$hlast" 'ticks of players differed')
+    taken=${taken:-0}; jumps=${jumps:-0}; again=${again:-0}; bad=${bad:-0}; keys=${keys:-0}; differP=${differP:-0}; differH=${differH:-0}
+    fed=$(grep -ac 'State stream: PLAYER gets the state of the match' "$H")
+    lines=$(( $(grep -aciE "$SYNCRE" "$H") + $(grep -aciE "$SYNCRE" "$P") ))
+    repairs=$(grep -ac 'State sync: .* gets the state of tick' "$H")
+    bad=$(( bad + $(grep -aciE 'State stream: .*(could not be used|never answered)' "$H" "$P" | awk -F: '{ n += $NF } END { print n + 0 }') ))
+    spoiled=$(grep -ac 'NNB_DESYNC_AT\|NNB_DESYNC_EVERY\|DESYNC_AT' "$P")
+    status=$(cat "$T/player/status" 2>/dev/null)   # 124: it ran until the test ended it
+    # The seconds the player was in the match: from its first state to its last line.
+    secs=$(grep -a 'State stream: [0-9]* states came' "$P" | awk '$0 ~ /in all [1-9]/ { n++ } END { print n + 0 }')
+    local rate=0; [ "$secs" -gt 0 ] && rate=$((taken * 10 / secs))
+    local why="" what="$taken states taken in $secs s ($jumps jumps, $again with ticks run again, $keys keys); ticks that differed: host $differH, player $differP; told of it: $lines lines"
+    case $mode in
+        clean)
+            [ "$rate" -lt "${MINRATE:-50}" ] && why="the player took only $((rate / 10)).$((rate % 10)) states a second"
+            [ -z "$why" ] && [ $((differH + differP)) -ne 0 ] && why="a tick the player worked out was not the host's";;
+        once)
+            [ "$spoiled" -eq 0 ] && why="the player never spoiled its game"
+            [ -z "$why" ] && [ "$rate" -lt "${MINRATE:-50}" ] && why="the player took only $((rate / 10)).$((rate % 10)) states a second"
+            [ -z "$why" ] && [ "$differH" -gt 12 ] && why="the player stayed different for $differH ticks";;
+        every)
+            [ "$spoiled" -lt 3 ] && why="the player spoiled its game only $spoiled times"
+            [ -z "$why" ] && [ "$rate" -lt "${MINRATE:-50}" ] && why="the player took only $((rate / 10)).$((rate % 10)) states a second"
+            [ -z "$why" ] && [ "$differH" -gt $((spoiled * 12)) ] && why="the player stayed different for $differH ticks after $spoiled spoils";;
+        behind)
+            [ "$jumps" -lt 1 ] && why="the player never jumped to the host's state"
+            [ -z "$why" ] && [ "$taken" -lt $((SECS * 2)) ] && why="only $taken states were taken";;
+        off)
+            [ "$fed" -ne 0 -o "$taken" -ne 0 ] && why="states were streamed though the host was told not to"
+            [ -z "$why" ] && [ "$lines" -ne 0 ] && why="the match was not in sync";;
+    esac
+    [ -z "$why" ] && [ $mode != off ] && [ "$fed" -lt 1 ] && why="the host never fed the player"
+    [ -z "$why" ] && [ $mode != off ] && [ "$lines" -ne 0 ] && why="a player was told it was out of sync"
+    [ -z "$why" ] && [ $mode != off ] && [ "$repairs" -ne 0 ] && why="the host repaired a player it was feeding"
+    [ -z "$why" ] && [ "$bad" -ne 0 ] && why="a state could not be used ($bad)"
+    [ -z "$why" ] && [ "$status" != "exit 124" ] && why="the player left before the end ($status)"
+    # The others: fed, nothing differing on them, all there to the end.
+    local o otherBad=0 otherDiffer=0 otherFed=0
+    for i in $(seq 1 ${OTHERS:-0}); do
+        o=$(grep -aciE "$SYNCRE" "$T/other$i/out.txt"); otherDiffer=$((otherDiffer + o))
+        o=$(num "$(grep -a 'State stream: [0-9]* states came' "$T/other$i/out.txt" | tail -1)" 'taken, [0-9]* late,')
+        [ "${o:-0}" -ge $((SECS * 2)) ] && otherFed=$((otherFed + 1))
+        [ "$(cat "$T/other$i/status" 2>/dev/null)" != "exit 124" ] && otherBad=$((otherBad + 1))
+    done
+    if [ ${OTHERS:-0} -gt 0 ]; then
+        what="$what; others: $otherFed of ${OTHERS} fed, $otherDiffer lines"
+        [ -z "$why" ] && [ $mode != off ] && [ "$otherFed" -ne "${OTHERS}" ] && why="another player was not fed"
+        [ -z "$why" ] && [ "$otherDiffer" -ne 0 ] && why="another player was told it was out of sync"
+        [ -z "$why" ] && [ "$otherBad" -ne 0 ] && why="another player left before the end"
+    fi
+    if [ -n "$why" ]; then echo "FAIL $g $mode: $why; $what ($T)"; fail=1
+    else echo "PASS $g $mode: $what ($T)"; fi
+}
+
+for g in $games; do
+    for m in $modes; do
+        run $g $m
+    done
+done
+exit $fail

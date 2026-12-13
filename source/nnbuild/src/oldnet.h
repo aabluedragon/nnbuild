@@ -199,6 +199,8 @@ void Net_PeerCheckLateJoin(void);
 void Net_LateJoinCatchUp(void);   // joiner: simulate the ticks since the state, come in at the GO
 // State sync (glue/nnbresync.h): the host's state of the match is the truth.
 void Net_ResyncService(void);     // every frame of a match, between two ticks: the host's and the player's steps
+void Net_StreamTick(void);        // a player, before every tick: takes the host's state of that tick (the state stream)
+void Net_StreamAfterTick(void);   // the host, after every tick: the state goes to the players when one is due
 void Net_ResyncTestSlowTick(void);   // a test: this computer is too slow for the match
 bool Net_ResyncQuiet(void);       // player: running those ticks again (no sound, nothing said)
 bool Net_ResyncApplies(void);     // the match has a host whose state repairs a player's (not peer-to-peer)

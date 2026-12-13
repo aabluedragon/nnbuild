@@ -66,6 +66,7 @@ NET_PREDICT_EXTERN intptr_t  predicted_lValue[MAXGAMEVARS];
 void Net_InitializeStructPointers(void);
 void Net_CorrectPrediction(void);
 void Net_InitializePrediction(void);
+void Net_InitializePredictionKeepView(void);   // NNBuild: after a state taken in place (the state stream)
 void Net_SwapPredictedLinkedLists(void);
 void Net_DoPrediction(int state);
 void Net_UsePredictedPointers(void);

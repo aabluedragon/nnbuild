@@ -18,6 +18,10 @@
 #           it, and must be in sync when it is fast again.
 #   clean   nothing is wrong and nobody asks: no state may be sent.
 #
+# Since 1.0.40 a host sends its state to every player all the time (the state
+# stream, tests/statestream), and none of this happens. The host here is told
+# not to (--staterate=0), which is the match these runs are about.
+#
 #   NNB_DATA=$HOME/dev/build247/data tests/statesync/run.sh [game...] [mode...]
 #
 # Games: duke sw blood rr exhumed (default: all), and ionfury when NNB_FURY
@@ -118,7 +122,7 @@ run() {   # <game> <mode>
         behind) env="NNB_SLOW_TICK=${SLOW:-70,200,560}";;
     esac
     ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 15)) \
-        "$B" -usecwd $ma "${host[@]}" $HOSTOPT < /dev/null > out.txt 2>&1 ) &
+        "$B" -usecwd $ma "${host[@]:0:2}" --staterate=0 $HOSTOPT "${host[@]:2}" < /dev/null > out.txt 2>&1 ) &
     local hostjob=$! jobs="" i
     sleep 8
     for i in $(seq 1 ${OTHERS:-0}); do

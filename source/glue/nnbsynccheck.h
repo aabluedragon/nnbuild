@@ -57,6 +57,13 @@ typedef struct
     nnb_syncrec_t mine[NNB_SYNC_RING];
     nnb_syncrec_t early[NNB_SYNC_MAXPLAYERS][NNB_SYNC_EARLY];   // heard before this machine got there
 
+    // The state stream (nnbstream.h): players whose state the host's replaces
+    // all the time anyway (on a player: the host's bit). A difference with
+    // one of them is counted, not reported and not kept.
+    uint32_t streamMask;
+    uint32_t streamDiffs;     // ticks that differed with them
+    int32_t  streamDiffTick;  // the newest such tick
+
     uint32_t compared;        // ticks compared, all players together
     uint8_t  differs[NNB_SYNC_MAXCHECKS];    // the check has differed
     uint8_t  player[NNB_SYNC_MAXPLAYERS];    // the player has differed
@@ -121,6 +128,17 @@ static inline void NNB_SyncCompare(nnb_synccheck_t *sc, int player, const nnb_sy
                                    nnb_syncreport_t report)
 {
     sc->compared++;
+    if (player >= 0 && player < NNB_SYNC_MAXPLAYERS && ((sc->streamMask >> player) & 1))
+    {
+        for (int c = 0; c < sc->count; c++)
+            if (mine->v[c] != theirs[c])
+            {
+                sc->streamDiffs++;
+                sc->streamDiffTick = mine->tick;
+                break;
+            }
+        return;
+    }
     for (int c = 0; c < sc->count; c++)
     {
         if (mine->v[c] == theirs[c])

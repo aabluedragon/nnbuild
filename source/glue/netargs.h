@@ -19,6 +19,8 @@
 //   --clientport <port>      (player) the UDP port this computer joins from (as /p<port>)
 //   --async/-as              (host) async netplay, the default: the match never waits for a player (glue/nnbasync.h)
 //   --lockstep/-lck          (host) lockstep netplay: every tick waits for every player's input (glue/nnblockstep.h)
+//   --staterate <n>          (host) how many times a second the state of the match goes to every player
+//                            (glue/nnbstream.h; default 10, 0: only to a player whose game differs, as in 1.0.39)
 //
 // A game passes NULL for any hook/var it does not support; that flag is still
 // accepted (and consumed) but does nothing, so command lines stay portable.
@@ -27,6 +29,7 @@
 
 void mmulti_allowwebplayers(int allow);   // mmulti.h (not included: the games declare its globals their own way)
 void mmulti_setclientport(int port);      // mmulti.h: --clientport
+extern int g_nnbStateRate;                // mmulti.cpp: --staterate (0: not given; < 0: none)
 
 // One help blurb, printed by every game's -help so the flags are discoverable and
 // documented in exactly one place.
@@ -45,6 +48,7 @@ void mmulti_setclientport(int port);      // mmulti.h: --clientport
 "  --clientport <port>           (player) the UDP port this computer joins from\n" \
 "  --async / -as                 (host) async netplay, the default: the match never waits for a slow player\n" \
 "  --lockstep / -lck             (host) lockstep netplay: every tick waits for every player's input\n" \
+"  --staterate <n>               (host) send the state of the match n times a second (default 10; 0: only when a game differs)\n" \
 "  (options also accept --flag=value; old -long-name spellings remain compatible)\n"
 
 struct nnb_netarg_ctx
@@ -148,6 +152,13 @@ static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const ch
     {
         if (cx->async) *cx->async = 0;
         return 1;
+    }
+    if (!Bstrcasecmp(flag, "staterate"))
+    {
+        if (!val) return 1;
+        int const v = atoi(val);
+        g_nnbStateRate = v <= 0 ? -1 : v;
+        return valConsumed;
     }
     if (!Bstrcasecmp(flag, "noweb") || !Bstrcasecmp(flag, "no-web"))
     {

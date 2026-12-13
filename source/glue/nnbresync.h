@@ -990,6 +990,7 @@ typedef struct
     int      fails;                   // states in a row that could not be used
     int32_t  testEvery, testNext;     // NNB_RESYNC_TEST
     bool     set;
+    bool     streamed;                // the host's states come all the time (nnbstream.h): nothing to ask for
 } nnb_resyncplayer_t;
 
 static inline void NNB_ResyncPlayerDropPieces(nnb_resyncplayer_t *pl)
@@ -1180,6 +1181,13 @@ static inline void NNB_ResyncPlayerRun(nnb_resyncplayer_t *pl, Game &g, uint32_t
     }
     if (pl->catchUpTo >= 0)
         return;
+    // The host's states come by themselves (the state stream): a difference
+    // is gone with the next one, and one far behind jumps to it.
+    if (pl->streamed)
+    {
+        pl->in.behindSince = 0;
+        return;
+    }
 
     // Asking.
     int why = 0;

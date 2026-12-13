@@ -98,7 +98,10 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // 15: state sync (glue/nnbresync.h): the host's state of the match repairs a
 // player's in place. A 14 player would take the three new messages for
 // nothing and never be repaired, and a 14 host would not answer them.
-#define MMULTI_PROTOCOL 15
+// 16: the state stream (glue/nnbstream.h): the host sends the state of the
+// match all the time, on a second lane (enet's channel 1) that a 15 program
+// does not open.
+#define MMULTI_PROTOCOL 16
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in
@@ -137,6 +140,10 @@ int mmulti_getoutputcirclesize(void);
 int mmulti_slotwindow(int slot);
 void mmulti_logslotstate(int slot, const char *why);
 void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng);
+// The lane that may lose some (the state stream): one datagram, sent once.
+#define MMULTI_STREAM_MAX 1040
+void mmulti_sendstream(int other, const unsigned char *bufptr, int messleng);
+int mmulti_getstream(int *other, unsigned char *bufptr, int capacity);
 int mmulti_getpacket(int *other, unsigned char *bufptr);
 int mmulti_getpacket_sized(int *other, unsigned char *bufptr, int capacity);
 // Pumps the transport until at most <limit> reliable messages are still on

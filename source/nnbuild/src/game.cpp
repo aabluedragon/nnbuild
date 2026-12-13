@@ -11628,10 +11628,15 @@ static int G_MoveLoop()
                 return 0; // A player's input for the tick is not here yet.
         }
 
+        if (numplayers > 1 && !g_inTransferPump)
+            Net_StreamTick();   // the state stream: the host's state of this tick replaces what this game worked out
+
         int32_t doMoveReturn = G_DoMoveThings();
         Net_GetSyncStat();
         if (numplayers > 1 && myconnectindex != connecthead)
             Net_ResyncTestSlowTick();   // a test's slow machine (NNB_SLOW_TICK)
+        if (numplayers > 1 && !doMoveReturn && !g_inTransferPump)
+            Net_StreamAfterTick();      // the state stream: the host's state goes out before the next tick's inputs
 
         if (doMoveReturn)
             return 1;
