@@ -886,42 +886,44 @@ public:
 
 void StatusLoadSave::Load()
 {
-    Read(&nAnimsFree, sizeof(nAnimsFree));
-    Read(&message_timer, sizeof(message_timer));
-    Read(&message_text, sizeof(message_text));
-    Read(&magicperline, sizeof(magicperline));
-    Read(&airperline, sizeof(airperline));
-    Read(&healthperline, sizeof(healthperline));
-    Read(&nAirFrames, sizeof(nAirFrames));
-    Read(&nCounter, sizeof(nCounter));
-    Read(&nCounterDest, sizeof(nCounterDest));
-    Read(&nStatusSeqOffset, sizeof(nStatusSeqOffset));
-    Read(&nItemFrames, sizeof(nItemFrames));
-    Read(&laststatusx, sizeof(laststatusx));
-    Read(&laststatusy, sizeof(laststatusy));
-    Read(&nItemSeq, sizeof(nItemSeq));
-    Read(nDigit, sizeof(nDigit));
-    Read(&nMagicFrames, sizeof(nMagicFrames));
-    Read(&nHealthLevel, sizeof(nHealthLevel));
-    Read(&nItemFrame, sizeof(nItemFrame));
-    Read(&nMeterRange, sizeof(nMeterRange));
-    Read(&nMagicLevel, sizeof(nMagicLevel));
-    Read(&nHealthFrame, sizeof(nHealthFrame));
-    Read(&nMagicFrame, sizeof(nMagicFrame));
-    Read(&statusx, sizeof(statusx));
-    Read(&statusy, sizeof(statusy));
-    Read(&nHealthFrames, sizeof(nHealthFrames));
-    Read(&airframe, sizeof(airframe));
-    Read(&nFirstAnim, sizeof(nFirstAnim));
-    Read(&nLastAnim, sizeof(nLastAnim));
-    Read(&nItemAltSeq, sizeof(nItemAltSeq));
-    Read(&airpages, sizeof(airpages));
-    Read(&ammodelay, sizeof(ammodelay));
-    Read(&nCounterBullet, sizeof(nCounterBullet));
+    // The status bar is this computer's own: all of it stays when the host's
+    // state is taken in place (state sync).
+    ReadMine(&nAnimsFree, sizeof(nAnimsFree));
+    ReadMine(&message_timer, sizeof(message_timer));
+    ReadMine(&message_text, sizeof(message_text));
+    ReadMine(&magicperline, sizeof(magicperline));
+    ReadMine(&airperline, sizeof(airperline));
+    ReadMine(&healthperline, sizeof(healthperline));
+    ReadMine(&nAirFrames, sizeof(nAirFrames));
+    ReadMine(&nCounter, sizeof(nCounter));
+    ReadMine(&nCounterDest, sizeof(nCounterDest));
+    ReadMine(&nStatusSeqOffset, sizeof(nStatusSeqOffset));
+    ReadMine(&nItemFrames, sizeof(nItemFrames));
+    ReadMine(&laststatusx, sizeof(laststatusx));
+    ReadMine(&laststatusy, sizeof(laststatusy));
+    ReadMine(&nItemSeq, sizeof(nItemSeq));
+    ReadMine(nDigit, sizeof(nDigit));
+    ReadMine(&nMagicFrames, sizeof(nMagicFrames));
+    ReadMine(&nHealthLevel, sizeof(nHealthLevel));
+    ReadMine(&nItemFrame, sizeof(nItemFrame));
+    ReadMine(&nMeterRange, sizeof(nMeterRange));
+    ReadMine(&nMagicLevel, sizeof(nMagicLevel));
+    ReadMine(&nHealthFrame, sizeof(nHealthFrame));
+    ReadMine(&nMagicFrame, sizeof(nMagicFrame));
+    ReadMine(&statusx, sizeof(statusx));
+    ReadMine(&statusy, sizeof(statusy));
+    ReadMine(&nHealthFrames, sizeof(nHealthFrames));
+    ReadMine(&airframe, sizeof(airframe));
+    ReadMine(&nFirstAnim, sizeof(nFirstAnim));
+    ReadMine(&nLastAnim, sizeof(nLastAnim));
+    ReadMine(&nItemAltSeq, sizeof(nItemAltSeq));
+    ReadMine(&airpages, sizeof(airpages));
+    ReadMine(&ammodelay, sizeof(ammodelay));
+    ReadMine(&nCounterBullet, sizeof(nCounterBullet));
 
-    Read(StatusAnim, sizeof(StatusAnim));
-    Read(StatusAnimsFree, sizeof(StatusAnimsFree));
-    Read(StatusAnimFlags, sizeof(StatusAnimFlags));
+    ReadMine(StatusAnim, sizeof(StatusAnim));
+    ReadMine(StatusAnimsFree, sizeof(StatusAnimsFree));
+    ReadMine(StatusAnimFlags, sizeof(StatusAnimFlags));
 }
 
 void StatusLoadSave::Save()

@@ -1367,6 +1367,62 @@ guarded to `nLocalPlayer`) and the local machine's own `horizon` publish, so it
 cannot diverge; `PlayerList[p].q16horiz` and `Ra[p].nTarget` are both assigned
 straight from the synced input.
 
+### State sync (§4a) in Powerslave
+
+`ExNet_ResyncService` runs once a pass in `ExNet_Update`, never from packet
+parsing, and drives the shared sequencers; the packets are
+`EXNET_PT_RESYNC_ASK`, `_PIECE` and `_DONE`. The host writes the image
+straight into the state's block (`ExNet_ResyncWrite`,
+`LoadSave::SaveNetworkSnapshotMemory`): about 985 KB, 177 KB packed the first
+time, 2 to 3 KB as a difference; under 2 ms to write and 5 ms to pack. The
+player reads it where it lies (`ExNet_ResyncLoad`,
+`LoadNetworkSnapshotInPlace`) in well under a millisecond, and the ticks
+since are run again at once, 16 a pass, with the sound off
+(`ExNet_MoveFrames`).
+
+- **What stays this computer's own** on an in-place load is read with
+  `ReadMine` (a value is stepped over, not taken): the status bar, the map
+  and what was seen of it, `gotpic`/`gotsector`, the clocks (`tclocks`,
+  `totalclock`, `moveframes`), the camera and its target, the torch flag,
+  the creepy timer, the ambient channel, the local player's look while
+  alive. `initx…inita` are made again from the local player's sprite.
+- **Records tied to a tick.** `s_gone`/`s_goneTick` go back to "pending"
+  when the state is older than the drop. Lockstep's `s_ringHave` marks are
+  put back for the ticks run again and cleared for the ticks stepped over. A
+  state from before `s_levelTick` or `s_freeze.tick` is refused.
+- **The async ring is 256 ticks.** A player further behind keeps the newest
+  inputs and runs nothing until the state comes (`s_ringFrom`); before
+  1.0.39 it dropped them and stood still for good.
+- **The check is three values** every 8 ticks (`EXNET_PT_SYNC`): the players
+  (as before), every used sprite (index, place, angle, sector, statnum,
+  owner, speeds, tags, and the head of the free list) and the level (every
+  sector's floor and ceiling height, every wall's place). With a host, a
+  player's values go to the host only and are compared with the host's only.
+- **Pitfalls found on the way** (each one made two computers differ):
+  - Never put `initx/inity/inita` into the world: they are the local
+    player's. `BuildBubble` gave bubbles that angle, and a late joiner's
+    save point was each computer's own player's place.
+  - An idle `PlayerInput` needs `nItem = -1`; all zeros is "use the first
+    item". The ticks seeded at a level start used a heart for every player.
+  - In lockstep nobody publishes input for the first `EXNET_INPUT_DELAY`
+    ticks of a count (`ExNet_SeedIdleTicks`).
+  - A late joiner never runs `LoadLevel`, so what is built there has to be
+    in the image (`nTrapInterval[]`); every player's `nTemperature[]` and
+    manacle state is in it too, not only the local player's (snapshot
+    format 9).
+  - Lockstep: when a silent player is dropped, the others' silence clocks
+    start again; the match had stood still for them as well, and they were
+    dropped right after.
+- **Not covered:** Kex mode keeps state outside the image and seeds a random
+  number from the timer, and the finale's statics are not in the image
+  (neither was tested with a repair). During the silent re-run only sound is
+  held back: a status message or palette flash of those ticks can show
+  twice.
+- **Test aids:** `NNB_EXNET_STATESUMS=<n>` writes `exnet-statesums.txt` (every
+  value of the image and every sprite field) for a comparison of two
+  computers; `NNB_EXNET_RESYNC_HOLD=<ticks>` holds a state back so that ticks
+  really are run again.
+
 Test recipe and the full option list: `source/exhumed/EXHUMED_UNIFY.md`.
 
 ---

@@ -30,6 +30,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <assert.h>
 #include "exhumed.h"
 #include "kexbreak.h"
+#include "player.h"
+#include "view.h"
+#include "snake.h"
+#include "crc32.h"
 
 const char kSaveSig[] = "EXSV";
 const uint16_t kSaveVersion = 10008;   // NNBuild: all pitched, jointed KEX Cobra records are serialized
@@ -38,8 +42,22 @@ const uint16_t kSaveVersion = 10008;   // NNBuild: all pitched, jointed KEX Cobr
 // otherwise leak into a rejoin respawn. v7: the image travels in the state
 // container every game shares (glue/nnbstate.h), whose format is this
 // version; the image itself no longer starts with "EXSN" and the version.
-static uint16_t const kNetworkSnapshotVersion = 8;   // 8: the state of the match says whether it is async (ASYN, nnbnet.cpp)
+static uint16_t const kNetworkSnapshotVersion = 9;   // 9: every player's temperature and manacles, the traps' intervals (1.0.39, state sync); 8: the state of the match says whether it is async (ASYN, nnbnet.cpp)
 static int s_networkSnapshot;
+
+// State sync (nnbnet.cpp): the image written to memory and read from it, and
+// whether it is being taken in place by a player in the match.
+static uint8_t *s_memOut;
+static int32_t s_memOutSize, s_memOutCap;
+static int s_memOutOn, s_memOutFailed;
+static const uint8_t *s_memIn;
+static int32_t s_memInSize, s_memInPos;
+static int s_memInOn, s_memInShort;
+static int s_inPlace;
+// Testing aid (WriteStateSums): each value written is summed instead.
+static FILE *s_sumsFile;
+static uint32_t s_sumsTick;
+static int s_sumsModule, s_sumsValue;
 
 static char const *Exhumed_SaveTestFilename(void)
 {
@@ -76,6 +94,23 @@ void LoadSave::Load()
 
 void LoadSave::Read(void* pData, int nSize)
 {
+    if (s_memInOn)
+    {
+        // An image that ends early leaves zeros; its loader says so.
+        if (nSize < 0 || nSize > s_memInSize - s_memInPos)
+        {
+            s_memInShort = 1;
+            s_memInPos = s_memInSize;
+            if (pData && nSize > 0)
+                memset(pData, 0, nSize);
+            return;
+        }
+        if (pData)
+            memcpy(pData, s_memIn + s_memInPos, nSize);
+        s_memInPos += nSize;
+        return;
+    }
+
     assert(hLFile != buildvfs_fd_invalid);
 
     int nActualRead = buildvfs_read(hLFile, pData, nSize);
@@ -85,8 +120,50 @@ void LoadSave::Read(void* pData, int nSize)
    //     bail2dos("Error reading save file.");
 }
 
+void LoadSave::ReadMine(void* pData, int nSize)
+{
+    Read(s_inPlace ? NULL : pData, nSize);
+}
+
 void LoadSave::Write(void* pData, int nSize)
 {
+    if (s_sumsFile)
+    {
+        fprintf(s_sumsFile, "%u %d.%d %d %08x", s_sumsTick, s_sumsModule, s_sumsValue++, nSize,
+                (unsigned)Bcrc32(pData, nSize, 0));
+        // (A small value in full, after its checksum.)
+        if (nSize <= 96)
+        {
+            fputc(' ', s_sumsFile);
+            for (int i = 0; i < nSize; i++)
+                fprintf(s_sumsFile, "%02x", ((const uint8_t *)pData)[i]);
+        }
+        fputc('\n', s_sumsFile);
+        return;
+    }
+    if (s_memOutOn)
+    {
+        if (s_memOutFailed || nSize < 0)
+            return;
+        if (nSize > s_memOutCap - s_memOutSize)
+        {
+            int32_t nCap = s_memOutCap ? s_memOutCap : (1 << 20);
+            while (nSize > nCap - s_memOutSize)
+                nCap *= 2;
+            uint8_t *const pGrown = (uint8_t *)realloc(s_memOut, nCap);
+            if (!pGrown)
+            {
+                s_memOutFailed = 1;
+                return;
+            }
+            s_memOut = pGrown;
+            s_memOutCap = nCap;
+        }
+        memcpy(s_memOut + s_memOutSize, pData, nSize);
+        s_memOutSize += nSize;
+        return;
+    }
+
     assert(hSFile != buildvfs_fd_invalid);
 
     if (buildvfs_write(hSFile, pData, nSize) != nSize)
@@ -204,6 +281,11 @@ public:
 int LoadSave::IsNetworkSnapshot()
 {
     return s_networkSnapshot;
+}
+
+int LoadSave::IsInPlace()
+{
+    return s_inPlace;
 }
 
 static void Exhumed_LoadStateFile(const char *pzFile, char const *expectedSignature,
@@ -338,12 +420,176 @@ uint32_t LoadSave::NetworkSnapshotFormat()
     return kNetworkSnapshotVersion;
 }
 
+// The EXSN image in memory: what SaveNetworkSnapshot writes to a file. The
+// host writes it between two ticks while the match runs (state sync), so
+// nothing here may change the game.
+uint8_t* LoadSave::SaveNetworkSnapshotMemory(int32_t nHead, int32_t* pSize, int32_t* pCap)
+{
+    // (As big as the last one and a little more: the block is not grown
+    // again and again while it is written.)
+    static int32_t nLastCap;
+    *pSize = *pCap = 0;
+    if (nHead < 0)
+        return NULL;
+    s_networkSnapshot = 1;
+    KexWall_ClipEnd();
+    s_memOutCap = nLastCap > nHead ? nLastCap : nHead + (1 << 20);
+    s_memOut = (uint8_t *)malloc(s_memOutCap);
+    s_memOutSize = nHead;
+    s_memOutFailed = s_memOut == NULL;
+    s_memOutOn = 1;
+
+    for (LoadSave* rover = LoadSave::head.next; rover != &LoadSave::head; rover = rover->next)
+        rover->Save();
+
+    s_memOutOn = 0;
+    s_networkSnapshot = 0;
+    uint8_t *pImage = s_memOut;
+    s_memOut = NULL;
+    if (s_memOutFailed || s_memOutSize <= nHead)
+    {
+        free(pImage);
+        return NULL;
+    }
+    *pSize = s_memOutSize - nHead;
+    *pCap = s_memOutCap;
+    nLastCap = s_memOutSize + (64 << 10);
+    return pImage;
+}
+
+// A player in the match takes the host's image in place (state sync). The
+// world becomes the host's. What is this computer's own stays: every module
+// steps over those values (ReadMine), and what depends on who is looking is
+// put right below. Sounds and music go on playing and nothing is drawn or
+// reset: this runs between two frames of a running match.
+const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize)
+{
+    if (!pImage || nSize <= 0)
+        return "it holds no image of the world";
+
+    // Where this player looks is its own while it lives (the mouse and the
+    // look keys move it outside the match's ticks, and it travels in the
+    // player's input). While it is dead the match moves it, for every
+    // computer alike.
+    int const nMe = nLocalPlayer;
+    fix16_t const myPan = nVertPan[nMe], myDestPan = nDestVertPan[nMe];
+
+    s_networkSnapshot = 1;
+    s_inPlace = 1;
+    s_memIn = pImage;
+    s_memInSize = nSize;
+    s_memInPos = 0;
+    s_memInShort = 0;
+    s_memInOn = 1;
+
+    KexWall_ClipEnd();
+
+    // What this computer hears goes on (a loaded game's sounds are stopped):
+    // only a sound of a sprite that is not the same one after the load is.
+    SoundResyncNote();
+
+    for (LoadSave* rover = LoadSave::head.next; rover != &LoadSave::head; rover = rover->next)
+        rover->Load();
+
+    SoundResyncStopStray();
+
+    int const bad = s_memInShort || s_memInPos != s_memInSize;
+    s_memInOn = 0;
+    s_memIn = NULL;
+    s_inPlace = 0;
+    s_networkSnapshot = 0;
+
+#ifdef USE_STRUCT_TRACKERS
+    Bmemset(sectorchanged, 0, sizeof(sectorchanged));
+    Bmemset(spritechanged, 0, sizeof(spritechanged));
+    Bmemset(wallchanged, 0, sizeof(wallchanged));
+#endif
+#ifdef USE_OPENGL
+    Polymost_prepare_loadboard();
+#endif
+#ifdef POLYMER
+    if (videoGetRenderMode() == REND_POLYMER)
+        polymer_loadboard();
+#endif
+
+    // (The world is then part the host's and part not: the caller asks for
+    // another state.)
+    if (bad)
+        return "its image of the world does not fit this program";
+
+    if ((unsigned)nMe < (unsigned)kMaxPlayers)
+    {
+        if (PlayerList[nMe].nHealth > 0)
+        {
+            nVertPan[nMe] = myPan;
+            nDestVertPan[nMe] = myDestPan;
+        }
+        // The place sounds are heard from and the weapon is lit by: this
+        // player's, as its own tick leaves it (FuncPlayer).
+        int const nSprite = PlayerList[nMe].nSprite;
+        if ((unsigned)nSprite < (unsigned)kMaxSprites)
+        {
+            initx = sprite[nSprite].x;
+            inity = sprite[nSprite].y;
+            initz = sprite[nSprite].z;
+            initsect = sprite[nSprite].sectnum;
+            inita = sprite[nSprite].ang;
+        }
+    }
+    // The cobra this computer's view follows may not be in the host's world.
+    if (nSnakeCam >= 0)
+    {
+        int const nSprite = SnakeList[nSnakeCam].nSprites[0];
+        if ((unsigned)nSprite >= (unsigned)kMaxSprites || sprite[nSprite].statnum >= MAXSTATUS)
+            nSnakeCam = -1;
+    }
+    // The status bar shows this player's health, magic and air as they are now.
+    SetHealthFrame(0);
+    SetMagicFrame();
+    SetAirFrame();
+    return NULL;
+}
+
+void LoadSave::WriteStateSums(FILE* fp, uint32_t nTick)
+{
+    if (!fp)
+        return;
+    s_networkSnapshot = 1;
+    KexWall_ClipEnd();
+    s_sumsFile = fp;
+    s_sumsTick = nTick;
+    s_sumsModule = 0;
+    for (LoadSave* rover = LoadSave::head.next; rover != &LoadSave::head; rover = rover->next)
+    {
+        s_sumsValue = 0;
+        rover->Save();
+        s_sumsModule++;
+    }
+    s_sumsFile = NULL;
+    s_networkSnapshot = 0;
+
+    // Every sprite in the world, field by field: the one value above says
+    // only that some sprite differs.
+    for (int i = 0; i < kMaxSprites; i++)
+    {
+        spritetype const &spr = sprite[i];
+        if (spr.statnum >= MAXSTATUS)
+            continue;
+        fprintf(fp, "%u s%d %d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d 0\n", nTick, i,
+                spr.x, spr.y, spr.z, spr.cstat, spr.picnum, spr.shade, spr.pal, spr.clipdist, spr.blend,
+                spr.xrepeat, spr.yrepeat, spr.xoffset, spr.yoffset, spr.sectnum, spr.statnum, spr.ang, spr.owner,
+                spr.xvel, spr.yvel, spr.zvel, spr.lotag, spr.hitag, spr.extra);
+    }
+}
+
 void MyLoadSave::Load()
 {
     psky_t* pSky = tileSetupSky(0);
     int numsprites = 0;
 
-    Read(&GameStats, sizeof(GameStats));
+    // (ReadMine: this computer's own, kept when the host's state is taken in
+    // place, state sync.)
+    ReadMine(&GameStats, sizeof(GameStats));
 
     Read(&numsectors, sizeof(numsectors));
     Read(&numwalls,   sizeof(numwalls));
@@ -367,30 +613,32 @@ void MyLoadSave::Load()
     Read(prevspritestat, sizeof(prevspritestat));
     Read(nextspritesect, sizeof(nextspritesect));
     Read(nextspritestat, sizeof(nextspritestat));
-    Read(show2dsector, sizeof(show2dsector));
-    Read(show2dwall,   sizeof(show2dwall));
-    Read(show2dsprite, sizeof(show2dsprite));
-    Read(&automapping, sizeof(automapping));
-    Read(gotpic,    sizeof(gotpic));
-    Read(gotsector, sizeof(gotsector));
+    // The map as far as this player has seen it, and what its view drew.
+    ReadMine(show2dsector, sizeof(show2dsector));
+    ReadMine(show2dwall,   sizeof(show2dwall));
+    ReadMine(show2dsprite, sizeof(show2dsprite));
+    ReadMine(&automapping, sizeof(automapping));
+    ReadMine(gotpic,    sizeof(gotpic));
+    ReadMine(gotsector, sizeof(gotsector));
 
-    Read(&initx, sizeof(initx));
-    Read(&inity, sizeof(inity));
-    Read(&initz, sizeof(initz));
-    Read(&inita, sizeof(inita));
-    Read(&initsect, sizeof(initsect));
+    // Where the local player is (LoadNetworkSnapshotInPlace sets it).
+    ReadMine(&initx, sizeof(initx));
+    ReadMine(&inity, sizeof(inity));
+    ReadMine(&initz, sizeof(initz));
+    ReadMine(&inita, sizeof(inita));
+    ReadMine(&initsect, sizeof(initsect));
 
     Read(nBodyGunSprite, sizeof(nBodyGunSprite));
-    Read(&movefifoend, sizeof(movefifoend));
-    Read(&movefifopos, sizeof(movefifopos));
+    ReadMine(&movefifoend, sizeof(movefifoend));
+    ReadMine(&movefifopos, sizeof(movefifopos));
     Read(&nCurBodyGunNum, sizeof(nCurBodyGunNum));
 
-    Read(&nAmbientChannel, sizeof(nAmbientChannel));
+    ReadMine(&nAmbientChannel, sizeof(nAmbientChannel));   // a sound of this computer's
     Read(&nStopSound,  sizeof(nStopSound));
     Read(&nStoneSound, sizeof(nStoneSound));
     Read(&nSwitchSound, sizeof(nSwitchSound));
     Read(&nElevSound, sizeof(nElevSound));
-    Read(&nCreepyTimer, sizeof(nCreepyTimer));
+    ReadMine(&nCreepyTimer, sizeof(nCreepyTimer));   // starts again with every sound this computer plays
     Read(&nCreaturesLeft, sizeof(nCreaturesLeft));
 
     Read(&nClockVal, sizeof(nClockVal));
@@ -400,18 +648,19 @@ void MyLoadSave::Load()
     Read(&nEnergyChan,  sizeof(nEnergyChan));
     Read(&lCountDown,   sizeof(lCountDown));
     Read(&nEnergyTowers, sizeof(nEnergyTowers));
-    Read(&moveframes, sizeof(moveframes));
-    Read(&flash, sizeof(flash));
+    // This computer's clocks and the ticks its loop still owes; its view.
+    ReadMine(&moveframes, sizeof(moveframes));
+    ReadMine(&flash, sizeof(flash));
     //Read(&localclock, sizeof(localclock));
     Read(&totalmoves, sizeof(totalmoves));
-    Read(&tclocks,  sizeof(tclocks));
-    Read(&tclocks2, sizeof(tclocks2));
-    Read(&ototalclock, sizeof(ototalclock));
-    Read(&totalclock,  sizeof(totalclock));
+    ReadMine(&tclocks,  sizeof(tclocks));
+    ReadMine(&tclocks2, sizeof(tclocks2));
+    ReadMine(&ototalclock, sizeof(ototalclock));
+    ReadMine(&totalclock,  sizeof(totalclock));
 
-    Read(&nSnakeCam,  sizeof(nSnakeCam));
-    Read(&nBestLevel, sizeof(nBestLevel));
-    Read(&levelnew,   sizeof(levelnew));
+    ReadMine(&nSnakeCam,  sizeof(nSnakeCam));
+    ReadMine(&nBestLevel, sizeof(nBestLevel));
+    ReadMine(&levelnew,   sizeof(levelnew));
     Read(&levelnum,   sizeof(levelnum));
 
 #ifdef YAX_ENABLE

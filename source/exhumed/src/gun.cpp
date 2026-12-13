@@ -1529,13 +1529,31 @@ public:
 
 void GunLoadSave::Load()
 {
-    Read(&nTemperature[nLocalPlayer], sizeof(nTemperature[nLocalPlayer]));
-    Read(&word_96E26, sizeof(word_96E26));
+    // The state of a network match holds every player's (an ordinary save
+    // the local player's alone): how hot each flamethrower is decides when it
+    // stops firing, and the host's own value read into this computer's own
+    // player put the two apart.
+    if (LoadSave::IsNetworkSnapshot())
+    {
+        Read(nTemperature, sizeof(nTemperature));
+        Read(s_manacleTicks, sizeof(s_manacleTicks));
+        Read(s_manacleCharge, sizeof(s_manacleCharge));
+    }
+    else
+        Read(&nTemperature[nLocalPlayer], sizeof(nTemperature[nLocalPlayer]));
+    ReadMine(&word_96E26, sizeof(word_96E26));   // (drawing only: this computer's)
 }
 
 void GunLoadSave::Save()
 {
-    Write(&nTemperature[nLocalPlayer], sizeof(nTemperature[nLocalPlayer]));
+    if (LoadSave::IsNetworkSnapshot())
+    {
+        Write(nTemperature, sizeof(nTemperature));
+        Write(s_manacleTicks, sizeof(s_manacleTicks));
+        Write(s_manacleCharge, sizeof(s_manacleCharge));
+    }
+    else
+        Write(&nTemperature[nLocalPlayer], sizeof(nTemperature[nLocalPlayer]));
     Write(&word_96E26, sizeof(word_96E26));
 }
 
