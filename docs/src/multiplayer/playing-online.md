@@ -267,8 +267,7 @@ The 32-bit builds are the 32-bit Windows build and the ARMv7 Linux build.
 Joining a running match between those two has not been tried.
 
 The same holds whenever your game joins a running match by itself: when you
-come back after a lost connection, after it lost sync, and after the server
-changed its mod pack.
+come back after a lost connection and after the server changed its mod pack.
 
 ## Automatic downloads
 
@@ -310,7 +309,7 @@ your frags, suicides and deaths when it removes you for one of these reasons:
 - you started the game again and connected before the host had noticed that
   you were gone. The host then drops the old connection and lets you in;
 - you were removed by the lag countdown or vote;
-- your game restarted itself after losing sync;
+- your game restarted itself because it could not be brought back in sync;
 - you were kicked.
 
 To come back, join the same server again. If the match is still running, your
@@ -369,8 +368,22 @@ slow player.
 
 ## When your game loses sync
 
-Every copy of the game must stay exactly the same as the host's. NNBuild
-checks this all the time. If your copy has drifted away, you see:
+Every copy of the game must stay the same as the host's. NNBuild checks this
+all the time. If your copy has drifted away, the host sends your game the
+match as it really is, and your game takes it over while you play. You may see
+one long frame, and things may be in a slightly different place afterwards.
+There is no message and nothing for you to do.
+
+The same happens when your computer has fallen far behind the match: your
+game is sent the match as it is now and jumps to it.
+
+This works in every game, wherever the match has a host. In a
+[peer-to-peer match](hosting.md#peer-to-peer-mode) there is no host whose game
+could be taken over, and a game that loses sync there behaves as it did before
+1.0.39.
+
+In Duke Nukem 3D and Ion Fury there is one more step behind this. If the
+host's match cannot be used three times in a row, you see:
 
 ```text
 LOST SYNC WITH HOST (...)
@@ -380,12 +393,12 @@ Reconnecting...
 
 After about two seconds your game restarts itself with the same launch options
 and joins the match again. Your score is restored in the same way as after
-leaving and coming back. You do not need to do anything.
+leaving and coming back. This needs a host that lets players join a running
+match. If the restart fails, the game closes with
+`Reconnect after desync failed; please rejoin.`
 
-This also needs a host that lets players join a running match. If the restart
-fails, the game closes with `Reconnect after desync failed; please rejoin.`
-
-[How multiplayer works](how-it-works.md) explains why this can happen.
+[How multiplayer works](how-it-works.md#the-hosts-game-is-the-truth) explains
+more.
 
 ## When the server changes its mod pack
 
@@ -527,7 +540,7 @@ means the code of that runtime does not contain the feature.
 | Come back with your score | Yes, except after a normal quit | No. You can come back, as a new player. | No. You can come back, as a new player. | No | Yes, into the slot you left |
 | Files sent to you | Mod packs and custom maps, checked against what you have | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile` | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile`, and the custom map |
 | Lag countdown and F9 vote | Yes | No | No | No | No. A silent player is removed after 12 seconds. |
-| Automatic reconnect after losing sync | Yes | No | No. The game shows `OUT OF SYNC`. | No | No. The game shows `OUT OF SYNC`. |
+| Brought back in sync by the host, and to the present when far behind | Yes | Yes | Yes | Yes | Yes |
 | Enemy skins | Yes | No | No | No | No |
 | `--zeroping` | Yes | No | No | No | No |
 | [Player list](#the-player-list) on Backslash | Yes | Yes | Yes | Yes | Yes |

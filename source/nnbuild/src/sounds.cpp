@@ -1399,6 +1399,43 @@ void S_StopEnvSound(int soundNum, int spriteNum)
     S_StopEnvSoundVoices(soundNum, spriteNum);
 }
 
+static void S_StopEnvSoundVoices(int soundNum, int spriteNum);
+
+// NNBuild, state sync (oldnet.cpp): a player takes the host's state in place
+// and what it hears goes on: its sounds are not stopped as a loaded game's
+// are. Only a sound whose sprite is not the same one after the load (the
+// player's game had gone its own way: there the slot is free, or another
+// sprite's) is stopped, or it would follow that other sprite about, and a
+// looping one would never end.
+struct ResyncVoice { int16_t sound, owner, picnum; };
+static std::vector<ResyncVoice> s_resyncVoices;
+
+void S_ResyncNoteVoices(void)
+{
+    s_resyncVoices.clear();
+    for (int snd = 0; snd <= g_highestSoundIdx; snd++)
+    {
+        if (g_sounds[snd] == &nullsound || !g_sounds[snd]->playing)
+            continue;
+        for (int j = 0; j < MAXSOUNDINSTANCES; j++)
+        {
+            if (!bitmap_test(&g_sounds[snd]->playing, j))
+                continue;
+            int const owner = g_sounds[snd]->voices[j].owner;
+            if ((unsigned)owner < MAXSPRITES && !g_sounds[snd]->voices[j].detached)
+                s_resyncVoices.push_back({ (int16_t)snd, (int16_t)owner, sprite[owner].picnum });
+        }
+    }
+}
+
+void S_ResyncStopStrayVoices(void)
+{
+    for (auto const &v : s_resyncVoices)
+        if (sprite[v.owner].statnum == MAXSTATUS || sprite[v.owner].picnum != v.picnum)
+            S_StopEnvSoundVoices(v.sound, v.owner);
+    s_resyncVoices.clear();
+}
+
 // The sound's voices on this computer stop; the game logic's record is not
 // touched (S_PlaySound3D restarting a sound that still plays here: whether it
 // does is this computer's own, and stopping the record with it took out the
