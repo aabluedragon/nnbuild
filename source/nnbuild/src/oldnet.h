@@ -150,6 +150,8 @@ OLDNET_EXTERN int32_t g_netLateJoinerReady; // Joiner reached the main loop; saf
 OLDNET_EXTERN int32_t g_lateJoinFreeze; // Master: input flow paused for a state transfer.
 OLDNET_EXTERN int32_t g_netReconnectPending; // Client: desynced, reconnect from a fresh process.
 OLDNET_EXTERN int32_t g_netResyncLoading;    // Player: taking the host's state in place (G_LoadPlayer keeps the match's counts).
+OLDNET_EXTERN const uint8_t *g_netLoadMem;   // Player: G_LoadPlayer(LATEJOIN_SAVE_SPOT) reads these bytes, not the file.
+OLDNET_EXTERN int32_t g_netLoadMemSize;
 OLDNET_EXTERN int32_t g_netSaveMemHead;      // Host: G_SavePlayer(LATEJOIN_SAVE_SPOT) writes to memory, behind this many free bytes (0: to the file).
 uint8_t *G_TakeSaveMemory(int32_t *size, int32_t *cap);   // ... and this is that block (free()); NULL if there is none
 OLDNET_EXTERN char g_netDesyncReason[64];    // Client: which sync stream first diverged.

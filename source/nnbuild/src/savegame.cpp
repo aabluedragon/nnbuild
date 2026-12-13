@@ -493,7 +493,12 @@ int32_t G_LoadPlayer(int32_t spot)
         fn[4] = spot + '0';
     }
 
-    if ((fil = kopen4loadfrommod(fnptr,0)) == -1) return(-1);
+    // (A state taken in place is read where it lies in memory, not from a file.)
+    if (g_netLoadMem && spot == LATEJOIN_SAVE_SPOT)
+        fil = kopenmem(g_netLoadMem, g_netLoadMemSize);
+    else
+        fil = kopen4loadfrommod(fnptr,0);
+    if (fil == -1) return(-1);
 
     ready2send = 0;
 

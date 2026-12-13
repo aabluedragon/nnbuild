@@ -3862,7 +3862,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
 {
     double const t0 = timerGetFractionalTicks();
     nnb_state_t state;
-    if (!NNB_StateOpen(&state, container, size, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT))
+    if (!NNB_StateOpenEx(&state, container, size, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT, true))
         return state.error;
     int32_t saveLen = 0, rngLen = 0, tickLen = 0;
     uint8_t const *const save = NNB_StateFind(&state, "SAVE", &saveLen);
@@ -3899,20 +3899,6 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     for (int32_t i = 0; i < LATEJOIN_RNG_COUNT; i++)
         rng[i] = (int32_t)NNB_Get32(&rr);
 
-    char temp[BMAX_PATH];
-    if (g_modDir[0] != '/')
-        Bsnprintf(temp, sizeof(temp), "%s/egamlj.sav", g_modDir);
-    else
-        Bstrcpy(temp, "egamlj.sav");
-    buildvfs_FILE fil = buildvfs_fopen_write(temp);
-    if (fil == NULL)
-    {
-        NNB_StateFree(&state);
-        return "it could not be written to a file";
-    }
-    buildvfs_fwrite(save, 1, saveLen, fil);
-    buildvfs_fclose(fil);
-    NNB_StateFree(&state);
 
     // What is this computer's own and a saved game holds anyway: the menu,
     // the view, the map as far as seen, a few settings.
@@ -3926,12 +3912,18 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     Bmemcpy(myMap, show2dsector, sizeof(myMap));
     S_ResyncNoteVoices();   // what it hears goes on
 
+    // The savegame is read where it lies in the state, not from a file.
     g_netResyncLoading = 1;
     g_dfStore = 1;
+    g_netLoadMem = save;
+    g_netLoadMemSize = saveLen;
     multiflag = 0;
     int const failed = G_LoadPlayer(LATEJOIN_SAVE_SPOT);
+    g_netLoadMem = nullptr;
+    g_netLoadMemSize = 0;
     g_dfStore = 0;
     g_netResyncLoading = 0;
+    NNB_StateFree(&state);
     if (failed)
         return "the game could not load it";
 

@@ -178,22 +178,26 @@ static inline uint8_t *NNB_StateFinish(nnb_statewriter_t *w, int game, uint32_t 
 // ---------------------------------------------------------------------------
 typedef struct
 {
-    uint8_t *body;        // unpacked sections (owned)
+    uint8_t *body;        // unpacked sections (owned, unless <view>)
     int32_t  size;
     int      game, sections;
     uint32_t format, tick;
     const char *error;    // why it could not be opened
+    bool     view;        // the sections are read where the caller's block holds them
 } nnb_state_t;
 
 static inline void NNB_StateFree(nnb_state_t *s)
 {
-    free(s->body);
+    if (!s->view)
+        free(s->body);
     memset(s, 0, sizeof(*s));
 }
 
 // Opens <size> bytes at <data> written by game <game> in format <format>.
-// False, with s->error saying why, if anything is off.
-static inline bool NNB_StateOpen(nnb_state_t *s, const uint8_t *data, int32_t size, int game, uint32_t format)
+// False, with s->error saying why, if anything is off. <view>: a state that
+// is not packed is read where it lies (a big one is not copied); <data> then
+// has to stay until NNB_StateFree.
+static inline bool NNB_StateOpenEx(nnb_state_t *s, const uint8_t *data, int32_t size, int game, uint32_t format, bool view)
 {
     memset(s, 0, sizeof(*s));
     if (size < NNB_STATE_HEAD || memcmp(data, "NNBS", 4))
@@ -216,10 +220,18 @@ static inline bool NNB_StateOpen(nnb_state_t *s, const uint8_t *data, int32_t si
     if ((flags & (NNB_STATE_PACKED | NNB_STATE_NOCHECK)) != NNB_STATE_NOCHECK
         && Bcrc32(data + NNB_STATE_HEAD, packed, 0) != NNB_StateGet32(data + 28))
         return s->error = "it arrived damaged", false;
-    s->body = (uint8_t *)malloc(raw > 0 ? raw : 1);
+    if (view && !(flags & NNB_STATE_PACKED) && packed == raw)
+    {
+        s->body = (uint8_t *)data + NNB_STATE_HEAD;
+        s->view = true;
+    }
+    else
+        s->body = (uint8_t *)malloc(raw > 0 ? raw : 1);
     if (!s->body)
         return s->error = "there is not enough memory for it", false;
-    if (flags & NNB_STATE_PACKED)
+    if (s->view)
+        ;
+    else if (flags & NNB_STATE_PACKED)
     {
         if (LZ4_decompress_safe((const char *)data + NNB_STATE_HEAD, (char *)s->body, packed, raw) != raw)
         {
@@ -248,6 +260,11 @@ static inline bool NNB_StateOpen(nnb_state_t *s, const uint8_t *data, int32_t si
         pos += 8 + (int32_t)NNB_StateGet32(s->body + pos + 4);
     }
     return true;
+}
+
+static inline bool NNB_StateOpen(nnb_state_t *s, const uint8_t *data, int32_t size, int game, uint32_t format)
+{
+    return NNB_StateOpenEx(s, data, size, game, format, false);
 }
 
 // Section <tag>: its bytes and size; NULL if the state has none.
