@@ -33,6 +33,7 @@ enum
     NNB_STATE_VERSION = 1,
     NNB_STATE_HEAD = 32,
     NNB_STATE_PACKED = 1,             // flags: the body is LZ4
+    NNB_STATE_NOCHECK = 2,            // flags: not packed and with no CRC (it never leaves the program that made it)
     NNB_STATE_MAXSECTIONS = 32,
 };
 
@@ -54,7 +55,7 @@ static inline uint32_t NNB_StateGet16(const uint8_t *p) { return p[0] | ((uint32
 // ---------------------------------------------------------------------------
 typedef struct
 {
-    uint8_t *body;        // the sections, not packed yet
+    uint8_t *body;        // the sections, not packed yet (NNB_STATE_HEAD bytes into its block)
     int32_t  size, cap;
     int      sections;
     bool     ok;
@@ -64,6 +65,22 @@ static inline void NNB_StateBegin(nnb_statewriter_t *w)
 {
     memset(w, 0, sizeof(*w));
     w->ok = true;
+}
+
+// Begins in a block the caller wrote the first section's <size> bytes into
+// already, behind NNB_STATE_HEAD + 8 free bytes (a big state written straight
+// to memory is not copied again). <block> is malloc()ed, <cap> bytes in all,
+// and belongs to the writer from here on.
+static inline void NNB_StateBeginIn(nnb_statewriter_t *w, uint8_t *block, int32_t cap, const char *tag, int32_t size)
+{
+    memset(w, 0, sizeof(*w));
+    w->body = block + NNB_STATE_HEAD;
+    w->cap = cap - NNB_STATE_HEAD;
+    w->size = 8 + size;
+    w->sections = 1;
+    w->ok = size >= 0 && w->size <= w->cap;
+    NNB_StatePut32(w->body, NNB_StateTag(tag));
+    NNB_StatePut32(w->body + 4, (uint32_t)size);
 }
 
 // Adds section <tag> with <size> bytes from <data> (or room for them, filled
@@ -81,13 +98,15 @@ static inline uint8_t *NNB_StateAdd(nnb_statewriter_t *w, const char *tag, const
         int32_t cap = w->cap ? w->cap : 65536;
         while (cap < need)
             cap *= 2;
-        uint8_t *const grown = (uint8_t *)realloc(w->body, cap);
+        // Room for the header in front, so that a state that is not packed
+        // is finished in place.
+        uint8_t *const grown = (uint8_t *)realloc(w->body ? w->body - NNB_STATE_HEAD : nullptr, (size_t)NNB_STATE_HEAD + cap);
         if (!grown)
         {
             w->ok = false;
             return nullptr;
         }
-        w->body = grown;
+        w->body = grown + NNB_STATE_HEAD;
         w->cap = cap;
     }
     if (!w->body)
@@ -106,44 +125,50 @@ static inline uint8_t *NNB_StateAdd(nnb_statewriter_t *w, const char *tag, const
 }
 
 // The whole state, header and body, in one block the caller frees (free());
-// NULL if writing failed. <pack>: compress the body with LZ4.
+// NULL if writing failed. <pack>: compress the body with LZ4, for sending.
+// Not packed, it is for use in this program (NNB_STATE_NOCHECK: no CRC, and
+// the block it was written in is the one returned).
 static inline uint8_t *NNB_StateFinish(nnb_statewriter_t *w, int game, uint32_t format, uint32_t tick, bool pack, int32_t *outSize)
 {
     uint8_t *out = nullptr;
     *outSize = 0;
     if (w->ok)
     {
-        int32_t const bound = pack ? LZ4_compressBound(w->size) : w->size;
-        out = (uint8_t *)malloc(NNB_STATE_HEAD + (bound > 0 ? bound : 0));
-        if (out)
+        int32_t packed = w->size;
+        if (!pack && w->body)
         {
-            int32_t packed = w->size;
-            if (pack)
+            out = w->body - NNB_STATE_HEAD;
+            w->body = nullptr;
+        }
+        else
+        {
+            int32_t const bound = pack ? LZ4_compressBound(w->size) : 0;
+            out = (uint8_t *)malloc(NNB_STATE_HEAD + (bound > 0 ? bound : 0));
+            if (out && pack)
                 packed = LZ4_compress_default((const char *)w->body, (char *)out + NNB_STATE_HEAD, w->size, bound);
-            else if (w->size)
-                memcpy(out + NNB_STATE_HEAD, w->body, w->size);
-            if (packed <= 0 && w->size > 0)
+            if (out && packed <= 0 && w->size > 0)
             {
                 free(out);
                 out = nullptr;
             }
-            else
-            {
-                memcpy(out, "NNBS", 4);
-                NNB_StatePut16(out + 4, NNB_STATE_VERSION);
-                NNB_StatePut16(out + 6, (uint32_t)game);
-                NNB_StatePut32(out + 8, format);
-                NNB_StatePut32(out + 12, tick);
-                NNB_StatePut16(out + 16, (uint32_t)w->sections);
-                NNB_StatePut16(out + 18, pack ? NNB_STATE_PACKED : 0);
-                NNB_StatePut32(out + 20, (uint32_t)w->size);
-                NNB_StatePut32(out + 24, (uint32_t)packed);
-                NNB_StatePut32(out + 28, Bcrc32(out + NNB_STATE_HEAD, packed, 0));
-                *outSize = NNB_STATE_HEAD + packed;
-            }
+        }
+        if (out)
+        {
+            memcpy(out, "NNBS", 4);
+            NNB_StatePut16(out + 4, NNB_STATE_VERSION);
+            NNB_StatePut16(out + 6, (uint32_t)game);
+            NNB_StatePut32(out + 8, format);
+            NNB_StatePut32(out + 12, tick);
+            NNB_StatePut16(out + 16, (uint32_t)w->sections);
+            NNB_StatePut16(out + 18, pack ? NNB_STATE_PACKED : NNB_STATE_NOCHECK);
+            NNB_StatePut32(out + 20, (uint32_t)w->size);
+            NNB_StatePut32(out + 24, (uint32_t)packed);
+            NNB_StatePut32(out + 28, pack ? Bcrc32(out + NNB_STATE_HEAD, packed, 0) : 0);
+            *outSize = NNB_STATE_HEAD + packed;
         }
     }
-    free(w->body);
+    if (w->body)
+        free(w->body - NNB_STATE_HEAD);
     memset(w, 0, sizeof(*w));
     return out;
 }
@@ -188,7 +213,8 @@ static inline bool NNB_StateOpen(nnb_state_t *s, const uint8_t *data, int32_t si
         return s->error = "the host runs another build or other game data", false;
     if (packed < 0 || raw < 0 || NNB_STATE_HEAD + packed != size || raw > (256 << 20))
         return s->error = "it arrived incomplete", false;
-    if (Bcrc32(data + NNB_STATE_HEAD, packed, 0) != NNB_StateGet32(data + 28))
+    if ((flags & (NNB_STATE_PACKED | NNB_STATE_NOCHECK)) != NNB_STATE_NOCHECK
+        && Bcrc32(data + NNB_STATE_HEAD, packed, 0) != NNB_StateGet32(data + 28))
         return s->error = "it arrived damaged", false;
     s->body = (uint8_t *)malloc(raw > 0 ? raw : 1);
     if (!s->body)

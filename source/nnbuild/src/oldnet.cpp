@@ -3511,28 +3511,46 @@ static void Net_AnnounceLateJoin(int32_t slot)
 static uint8_t *Net_BuildLateJoinState(int32_t *outLen, bool forRepair)
 {
     *outLen = 0;
+    // A repair's state is written straight to memory where that can be done
+    // (savegame.cpp), with room in front for what goes before it here.
+    int32_t const memHead = NNB_STATE_HEAD + 8;
     g_dfStore = forRepair;
+    g_netSaveMemHead = forRepair ? memHead : 0;
     int const saved = G_SavePlayer(LATEJOIN_SAVE_SPOT);
     g_dfStore = 0;
+    g_netSaveMemHead = 0;
+    int32_t memSize = 0, memCap = 0;
+    uint8_t *const mem = G_TakeSaveMemory(&memSize, &memCap);
     if (saved)
     {
+        free(mem);
         LOG_F(ERROR, "Late join: failed to write the state snapshot");
         return nullptr;
     }
 
-    int32_t const fil = kopen4loadfrommod("egamlj.sav", 0);
-    if (fil == -1)
-    {
-        LOG_F(ERROR, "Late join: failed to read back the state snapshot");
-        return nullptr;
-    }
-
-    int32_t const saveLen = kfilelength(fil);
     nnb_statewriter_t sw;
-    NNB_StateBegin(&sw);
-    uint8_t *const save = saveLen > 0 ? NNB_StateAdd(&sw, "SAVE", nullptr, saveLen) : nullptr;
-    bool const haveSave = save && kread(fil, save, saveLen) == saveLen;
-    kclose(fil);
+    int32_t saveLen = 0;
+    bool haveSave = false;
+    if (mem)
+    {
+        saveLen = memSize - memHead;
+        NNB_StateBeginIn(&sw, mem, memCap, "SAVE", saveLen);
+        haveSave = saveLen > 0;
+    }
+    else
+    {
+        int32_t const fil = kopen4loadfrommod("egamlj.sav", 0);
+        if (fil == -1)
+        {
+            LOG_F(ERROR, "Late join: failed to read back the state snapshot");
+            return nullptr;
+        }
+        saveLen = kfilelength(fil);
+        NNB_StateBegin(&sw);
+        uint8_t *const save = saveLen > 0 ? NNB_StateAdd(&sw, "SAVE", nullptr, saveLen) : nullptr;
+        haveSave = save && kread(fil, save, saveLen) == saveLen;
+        kclose(fil);
+    }
 
     int32_t rng[LATEJOIN_RNG_COUNT];
     Net_TakeLateJoinRNG(rng);
@@ -4041,6 +4059,8 @@ struct DukeResyncPlayer
             LOG_F(INFO, "%s", text);
     }
 };
+
+void Net_ResyncTestSlowTick(void) { NNB_ResyncTestSlowTick(movefifoplc); }
 
 void Net_ResyncService(void)
 {

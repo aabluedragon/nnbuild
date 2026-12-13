@@ -1007,6 +1007,84 @@ corrupt:
     return -1;
 }
 
+// NNBuild: the state for a repair (state sync, oldnet.cpp) is written to
+// memory, not to a file, where the C library lets a FILE write to a function
+// (glibc: the servers). The file cost a write and a read of the whole state,
+// which is 80 MB in Ion Fury, with the match waiting. Elsewhere it goes
+// through the file, as a newcomer's state does.
+static struct
+{
+    uint8_t *data;
+    size_t   size, cap, last;
+    bool     failed;
+} saveMem;
+
+#ifdef __GLIBC__
+static ssize_t G_SaveMemWrite(void *, const char *buf, size_t n)
+{
+    if (saveMem.failed)
+        return 0;
+    if (saveMem.size + n > saveMem.cap)
+    {
+        size_t cap = saveMem.cap ? saveMem.cap : ((size_t)1 << 20);
+        while (cap < saveMem.size + n)
+            cap += cap / 2;
+        uint8_t *const grown = (uint8_t *)realloc(saveMem.data, cap);
+        if (!grown)
+        {
+            saveMem.failed = true;
+            return 0;
+        }
+        saveMem.data = grown;
+        saveMem.cap = cap;
+    }
+    memcpy(saveMem.data + saveMem.size, buf, n);
+    saveMem.size += n;
+    return (ssize_t)n;
+}
+
+static FILE *G_OpenSaveMemory(size_t head)
+{
+    free(saveMem.data);
+    saveMem.data = nullptr;
+    saveMem.failed = false;
+    // As big as the last one and a little more, so that it is not grown
+    // (growing copies it: the first Ion Fury state took 130 ms, not 35). The
+    // first time, more than any game's state: what is not written to is not
+    // taken from the system.
+    saveMem.cap = head + (saveMem.last ? saveMem.last + saveMem.last / 16 : ((size_t)128 << 20)) + 65536;
+    saveMem.size = head;
+    saveMem.data = (uint8_t *)malloc(saveMem.cap);
+    if (!saveMem.data)
+        return nullptr;
+    cookie_io_functions_t io = {};
+    io.write = G_SaveMemWrite;
+    FILE *const fil = fopencookie(nullptr, "wb", io);
+    if (!fil)
+    {
+        free(saveMem.data);
+        saveMem.data = nullptr;
+    }
+    return fil;
+}
+#endif
+
+uint8_t *G_TakeSaveMemory(int32_t *size, int32_t *cap)
+{
+    uint8_t *const data = saveMem.data;
+    *size = (int32_t)saveMem.size;
+    *cap = (int32_t)saveMem.cap;
+    saveMem.data = nullptr;
+    if (data && (saveMem.failed || saveMem.cap > 0x7fffffffu))
+    {
+        free(data);
+        return nullptr;
+    }
+    if (data)
+        saveMem.last = saveMem.size;
+    return data;
+}
+
 int32_t G_SavePlayer(int32_t spot)
 {
     bool const lateJoinSnapshot = (spot == LATEJOIN_SAVE_SPOT);
@@ -1062,6 +1140,13 @@ int32_t G_SavePlayer(int32_t spot)
         if (g_modDir[0] != '/')
             Bsnprintf(temp, sizeof(temp), "%s/%s", g_modDir,fnptr);
         else Bsnprintf(temp, sizeof(temp), "%s",fnptr);
+#ifdef __GLIBC__
+        if (lateJoinSnapshot && g_netSaveMemHead > 0)
+        {
+            if ((fil = G_OpenSaveMemory(g_netSaveMemHead)) == 0) return(-1);
+        }
+        else
+#endif
         if ((fil = fopen(temp,"wb")) == 0) return(-1);
     }
 

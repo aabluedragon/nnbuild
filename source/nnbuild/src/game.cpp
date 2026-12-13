@@ -11630,6 +11630,8 @@ static int G_MoveLoop()
 
         int32_t doMoveReturn = G_DoMoveThings();
         Net_GetSyncStat();
+        if (numplayers > 1 && myconnectindex != connecthead)
+            Net_ResyncTestSlowTick();   // a test's slow machine (NNB_SLOW_TICK)
 
         if (doMoveReturn)
             return 1;
