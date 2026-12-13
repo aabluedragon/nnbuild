@@ -234,13 +234,25 @@ EDUKE32_GENERATE_PRAGMAS EDUKE32_SCALER_PRAGMA(32)
 
 #ifdef __cplusplus
 }
-template <typename T>
-static FORCE_INLINE void swap(T * const a, T * const b)
+// NNBuild: an object, not a function template. A function named swap in the
+// global namespace is found by argument-dependent lookup from inside the C++
+// library, which swaps two pointers of its own with an unqualified
+// swap(a, b) after "using std::swap". For pointers to a type of the global
+// namespace this one was the better match, and it swaps what they point to:
+// with the web build's library (libc++ 22 and later) every std::vector of a
+// plain struct lost its contents and its memory the first time it grew. An
+// object is not found by that lookup; "swap(&a, &b)" reads as before.
+struct build_swap_t
 {
-    T const t = *a;
-    *a = *b;
-    *b = t;
-}
+    template <typename T>
+    FORCE_INLINE void operator()(T * const a, T * const b) const
+    {
+        T const t = *a;
+        *a = *b;
+        *b = t;
+    }
+};
+static constexpr build_swap_t swap {};
 #define swapptr swap
 extern "C" {
 #else
