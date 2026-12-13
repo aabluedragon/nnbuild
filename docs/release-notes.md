@@ -43,10 +43,8 @@ before 1.0.0, and every later release contains everything they had.
   `--lockstep`, every player used a heart it did not have in the first three
   moments of a level; and when a silent player was dropped, the others were
   dropped right after, because the match had stood still for them too.
-- **Powerslave: a player far behind stood still for good.** It now goes on
-  from the match as it is.
-- **Blood: a slow computer could never catch up** once it was far behind; it
-  now jumps to the present like the other games.
+- **Powerslave: a player more than eight seconds behind stood still for
+  good.** It now goes on from the match as it is.
 
 **Equal delay for everyone** is still there as the host's choice, and off
 unless asked for: `--lockstep` (short `-lck`) makes every moment wait for
