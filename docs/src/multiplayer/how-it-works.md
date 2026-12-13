@@ -18,14 +18,17 @@ send each other where things are. They only send what each player pressed.
 The game moves forward in small steps, about 30 each second. For each step the
 host collects the input of every player and sends the full set to everyone.
 Each computer then works out that step from the same starting point and the
-same inputs, and so arrives at the same result. This way of working is called
-**lockstep**.
+same inputs, and so arrives at the same result.
 
-Lockstep has one hard rule: nobody can work out a step until the input of
-every player for that step has arrived. That is why one slow connection can
-hold up the whole match. NNBuild softens this with a countdown and a vote, and
-with a no-wait mode in which the host fills in for a late player. Both are
-described in [Hosting a match](hosting.md#lockstep-and-no-wait-mode).
+Nobody can work out a step until they have its full set of inputs. The host
+decides what is in each set. In the normal **async** mode the host never
+waits: a player whose input is late keeps doing what it was doing for that
+step, and the late input is used in the next one. Your own game shows your own
+moves at once and corrects itself when the host's step comes out differently.
+In **lockstep** mode the host waits for every player's input, so one slow
+connection can hold up the whole match; NNBuild softens this with a countdown
+and a vote. Both are described in
+[Hosting a match](hosting.md#async-and-lockstep).
 
 ## Why everyone needs identical data
 

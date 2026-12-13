@@ -2226,6 +2226,14 @@ MNU_StartNetGame(void)
     gNet.MultiGameType      = gs.NetGameType+1;
     // NNBuild: a host with no window (--headless) only watches.
     gNet.HostSpectates      = g_forceHeadless && myconnectindex == connecthead;
+    // NNBuild: async netplay is the host's choice (the players are told with
+    // the rules); it needs master/slave and an input every tick.
+    if (myconnectindex == connecthead)
+    {
+        extern SWBOOL NetBroadcastMode;
+        extern int MovesPerPacket;
+        gNet.Async = g_swNetAsync && !NetBroadcastMode && MovesPerPacket == 1;
+    }
 
     if (gNet.MultiGameType == MULTI_GAME_COMMBAT_NO_RESPAWN)
     {
@@ -2240,7 +2248,7 @@ MNU_StartNetGame(void)
     if (CommEnabled)
     {
         // (layout: network.h)
-        uint8_t p[14];
+        uint8_t p[15];
         nnb_writer_t w = NNB_Writer(p, sizeof(p));
         NNB_Put8(&w, PACKET_TYPE_NEW_GAME);
         NNB_Put8(&w, 0);                    // first player (unused)
@@ -2256,6 +2264,7 @@ MNU_StartNetGame(void)
         NNB_Put8(&w, gs.NetTimeLimit);
         NNB_Put8(&w, gs.NetNuke);
         NNB_Put8(&w, gNet.HostSpectates);
+        NNB_Put8(&w, gNet.Async);
 
         netbroadcastpacket(p, w.len);            // TENSW
     }

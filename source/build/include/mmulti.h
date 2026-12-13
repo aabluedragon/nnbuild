@@ -90,7 +90,12 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // 13: Ion Fury: Aftershock's scripts replace the game's own states for every
 // call to them (prependstate; weapon key 0 chooses the Home Wrecker): the
 // world goes on differently from 12's.
-#define MMULTI_PROTOCOL 13
+// 14: async netplay is every game's default (glue/nnbasync.h): the host never
+// waits for a player, makes every tick with stand-ins for late inputs, and its
+// timing byte tells each player its lead, not its lag (a 13 player would run
+// its clock further ahead at every report). Exhumed's ticks come from the host
+// (EXNET_PT_TICK) and its roster says which mode the match is in.
+#define MMULTI_PROTOCOL 14
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

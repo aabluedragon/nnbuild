@@ -4808,6 +4808,8 @@ void StartNetGame(CGameMenuItemChain *pItem)
     if (gPacketStartGame.gameType == kGameTypeSinglePlayer)
         gPacketStartGame.gameType = kGameTypeBloodBath;
     gPacketStartGame.uNetGameFlags = kNetGameFlagNone;
+    // NNBuild: async netplay is the host's choice; it needs master/slave.
+    gPacketStartGame.bAsync = gNetAsyncChoice && gPacketMode == PACKETMODE_1;
     if (gPacketStartGame.gameType != kGameTypeCoop) // bloodbath/teams score and time limits
     {
         if (itemNetGameSliderScoreLimit.nValue > 0)

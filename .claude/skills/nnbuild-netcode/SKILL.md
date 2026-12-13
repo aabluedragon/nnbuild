@@ -10,9 +10,13 @@ non-trivial. This skill is the short, actionable version.
 
 ## The one rule that matters: determinism
 
-Multiplayer is **deterministic lockstep** — every machine runs the identical
-sim from the shared input stream. Desync = any state/RNG/spawn divergence
-between machines.
+Multiplayer is **deterministic** — every machine runs the identical sim from
+the shared input stream. Desync = any state/RNG/spawn divergence between
+machines. Since 1.0.38 every game is **async** by default (the host never
+waits; it makes each tick's input set, with stand-ins for late players, and
+players predict their own view; `source/glue/nnbasync.h`, NETCODE.md §4);
+`--lockstep` waits for every player. Either way, every machine runs exactly
+the host's tick inputs.
 
 Before writing code that changes the world mid-game, ask:
 

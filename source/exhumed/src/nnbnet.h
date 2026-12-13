@@ -34,6 +34,7 @@ void ExNet_SetStartNowPlayers(int n);          // --nplayers
 void ExNet_SetStartNow(int on);                // --startnow
 void ExNet_SetWait(int on);                    // --wait
 void ExNet_SetLateJoin(int on);                // --latejoin (host opt-in)
+void ExNet_SetAsync(int on);                   // host: --async (the default) / --lockstep
 
 // ---- lifecycle -------------------------------------------------------------
 // Runs the mmulti connect cycle from the -net arguments (or from --joinlobby).
@@ -54,6 +55,11 @@ void ExNet_Update(void);                       // once per game-loop pass: pump 
 int  ExNet_MoveFrames(int wallClockFrames);    // how many ticks may run right now
 void ExNet_LoadTickInputs(void);               // before each GameMove(): install tick inputs
 void ExNet_EndTick(void);                      // after each GameMove(): sync CRC
+// Async netplay, a player: our own input in our view at once. Nonzero when the
+// view is predicted: *ang and *horiz always; *x, *y (z is the match's eye
+// height), *viewSect and *feetSect when our walking is too.
+int  ExNet_PredictView(int32_t *x, int32_t *y, int32_t z, int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz);
+int  ExNet_MoveAngle(int ang);                 // the direction our walking goes (the view's, predicted)
 void ExNet_SendQuit(void);                     // announce a clean local quit
 int  ExNet_ChangeLevel(int level);             // console changelevel in a network game (host); 0: not networked
 void ExNet_Shutdown(void);

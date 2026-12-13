@@ -271,6 +271,7 @@ void LoadSave::LoadGame(char *pzFile)
     memset(gNetFifoHead, 0, sizeof(gNetFifoHead));
     viewResetPrediction();
     gNetFifoMasterTail = 0;
+    netAsyncReset();   // NNBuild: async inputs are numbered with the ticks
     memset(gFifoInput, 0, sizeof(gFifoInput));
     memset(gChecksum, 0, sizeof(gChecksum));
     netSyncReset();

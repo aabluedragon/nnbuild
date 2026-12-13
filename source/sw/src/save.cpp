@@ -1690,7 +1690,7 @@ uint32_t SW_NetSnapshotFormat(void)
         (uint32_t)sizeof(SPRITE), (uint32_t)sizeof(SECTOR), (uint32_t)sizeof(WALL),
         (uint32_t)sizeof(gs), (uint32_t)sizeof(gNet),
         (uint32_t)MAXSPRITES, (uint32_t)MAXSECTORS, (uint32_t)MAXWALLS, (uint32_t)MAXTILES,
-        5u,   // raise when the layout of a snapshot changes
+        6u,   // raise when the layout of a snapshot changes (6: gNET.Async)
     };
     for (uint32_t const part : parts)
         for (int b = 0; b < 4; b++)

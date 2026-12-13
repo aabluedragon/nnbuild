@@ -590,8 +590,12 @@ void PlayerInterruptKeys()
 
     inita &= kAngleMask;
 
-    lPlayerXVel += (fvel * Cos(inita) + svel * Sin(inita)) >> 8;
-    lPlayerYVel += (fvel * Sin(inita) - svel * Cos(inita)) >> 8;
+    // NNBuild: async netplay: the way our view looks, which runs ahead of the
+    // match's last tick (ExNet_MoveAngle); inita otherwise.
+    int const nMoveAng = ExNet_MoveAngle(inita);
+
+    lPlayerXVel += (fvel * Cos(nMoveAng) + svel * Sin(nMoveAng)) >> 8;
+    lPlayerYVel += (fvel * Sin(nMoveAng) - svel * Cos(nMoveAng)) >> 8;
 
     lPlayerXVel -= (lPlayerXVel >> 5) + (lPlayerXVel >> 6);
     lPlayerYVel -= (lPlayerYVel >> 5) + (lPlayerYVel >> 6);
@@ -668,15 +672,16 @@ void PlayerInterruptKeys()
         }
         else
         {
+            int const nMouseMoveAng = ExNet_MoveAngle(inita);   // NNBuild: as above
             if (BUTTON(gamefunc_Run))
             {
-                lPlayerXVel += Cos(inita) * ((-info.mousey) >> 7);
-                lPlayerYVel += Sin(inita) * ((-info.mousey) >> 7);
+                lPlayerXVel += Cos(nMouseMoveAng) * ((-info.mousey) >> 7);
+                lPlayerYVel += Sin(nMouseMoveAng) * ((-info.mousey) >> 7);
             }
             else
             {
-                lPlayerXVel += Cos(inita) * ((-info.mousey) >> 8);
-                lPlayerYVel += Sin(inita) * ((-info.mousey) >> 8);
+                lPlayerXVel += Cos(nMouseMoveAng) * ((-info.mousey) >> 8);
+                lPlayerYVel += Sin(nMouseMoveAng) * ((-info.mousey) >> 8);
             }
         }
     }

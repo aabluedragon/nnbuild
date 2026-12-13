@@ -469,13 +469,82 @@ several times a second and other players and the world were drawn a tick back
 and forward again (`tests/sw/prediction.sh duke` with `PR_JITTER=25`: from
 3.3% of frames to 0.0%).
 
-- **Lockstep** (default): every tick waits for all players' inputs. Sync-clean;
-  slow clients stall everyone.
-- **`-async`** (server-authoritative): the master substitutes late inputs so it
-  never blocks; the slave feeds the master's canonical echo back into its own
-  authoritative sim (feeding local input while the master substitutes desyncs
-  the whole world). Input FIFO: `inputfifo[MOVEFIFOSIZ][MAXPLAYERS]`,
+- **Lockstep** (`--lockstep`, `-lck`): every tick waits for all players'
+  inputs. Sync-clean; slow clients stall everyone.
+- **Async** (`--async`, `-as`; **every game's default since 1.0.38**, the
+  host's choice, sent to the players with the rules): the host never waits.
+  Input FIFO: `inputfifo[MOVEFIFOSIZ][MAXPLAYERS]`,
   `movefifoplc/movefifosendplc/movefifoend`.
+
+### Async in detail (`source/glue/nnbasync.h`, every game)
+
+The shared rules live in `nnbasync.h`; each game wires them into its own
+input FIFO (Duke `oldnet.cpp`, RR `net.cpp`, SW `network.cpp`, Blood
+`network.cpp`, Exhumed `nnbnet.cpp`).
+
+- **Numbering.** A player's inputs are numbered from the start of the count of
+  ticks (a level, a player taken in); input *n* is meant for tick *n*. The
+  host counts arrivals (`NNB_AsyncArrived`); the transport is reliable and in
+  order, so the count is the number. The count restarts with the FIFO
+  (`Net_ClearFIFO`, `InitNetVars`, `netResetState` and the state load in
+  Blood's `loadsave.cpp`, `ExNet_AsyncReset`), on every machine.
+- **Host.** Ticks go at the pace of the host's own input. A player whose input
+  for the tick is missing gets a **stand-in**: its newest input with the
+  per-tick deltas (turning, looking) and the one-off presses taken out, held
+  buttons and movement kept; after `NNB_ASYNC_HOLD_TICKS` (15) ticks without
+  input from it, a still one. A **late** input fills no later tick: what its
+  stand-in lacked (its turning, its presses, a weapon chosen if the next tick
+  chose none) is carried into the player's next tick. The host decodes each
+  player's input against that player's previous input (Duke, RR and SW send
+  changes), not against the FIFO row, which may hold a stand-in.
+- **Player.** Its own input goes into its own FIFO at once, so the prediction
+  plays it, and to the host. The host's tick inputs carry what the match used
+  for it, and that replaces it (a row already replaced is not written over
+  by a later local input). A tick waits only for the host's inputs: the
+  readiness check leaves the player's own slot out. The player's own
+  `movefifoend` stays its own count of inputs.
+- **Timing.** In the byte that lockstep uses for the lag, the host reports
+  each player's **lead**: by how many ticks its inputs arrived before the host
+  sent their ticks (the least of a report's stretch; when some came late, the
+  newest input's lead, or one short if that one came in time, because the
+  older ones were sent before the player's last move of its clock or in a
+  burst after a stall). The player moves its clock to keep the lead in
+  [`NNB_ASYNC_LEAD_LOW`, `NNB_ASYNC_LEAD_HIGH`] = [1, 2]: forward at once
+  when late, back a tick a report when early (half the excess when far off),
+  acting on a report as soon as it comes and letting the next one go by
+  after a move (`nnb_asyncclock_t`). The reports come every 32 ticks (Blood,
+  Exhumed: 16) and once early, at tick 8 of a count (`NNB_AsyncReportDue`, the
+  same rule on both sides), because at the start of a count a player's inputs
+  come late until its first move: at 60 ms each way that took the first
+  second (about 37 late inputs after each join in RR), now a quarter of one
+  (about 14). On one computer at 120 ms round trip and 25 ms jitter the lead
+  settles in three reports and no input is late after that (Duke, SW:
+  `tests/sw/prediction.sh` with `NNB_ASYNCLOG=1`, which logs each report on
+  the host).
+- **Exhumed** had no host-made ticks: in lockstep every machine publishes its
+  own input to all. In async a player sends its input to the host alone
+  (`EXNET_PT_INPUT`, numbered), at the pace of its own clock
+  (`ExNet_WantsInput`, `s_inputAt`), and the host sends every tick's inputs to
+  all (`EXNET_PT_TICK`, with the leads every 16 ticks). It had no prediction
+  either: `ExNet_PredictView` turns, looks and walks the view on from the
+  match's last tick with the player's own inputs the match has not run
+  (walking with `clipmove_old`/`pushmove_old` as `movesprite` does, the
+  player's own sprite not blocking), and `ExNet_MoveAngle` makes the walking
+  go where the view looks. With `NNB_ASYNCLOG=1` a player logs a line a
+  second ("predict: ... predicted places off") comparing where the view put it
+  after each input with where the match's tick put it;
+  `EX_DELAY=60 tests/exhumed/latejoin.sh stagger`: 22 of 4410 off, all in a
+  player's first second in the match. A player stops making inputs at a tick the match
+  stops at (a level change, a player taken in), and the host takes an input
+  only if it has the number it expects next, so an input of before a restart
+  of the count is not counted in the next one. A player who quits leaves at
+  the first tick the host has not made, named by the host (`EXNET_PT_DROP`).
+- **Where async is off.** Peer-to-peer (`/n1`), Blood's `-broadcast`, and SW's
+  `-f2/-f4/-f8` (several ticks a packet): lockstep whatever was asked.
+- **Versions.** `MMULTI_PROTOCOL` 14, RR `NETVERSION` 7, SW `GameVersion` 23,
+  Blood `kNetVersion` 0x24c, and the state formats a joiner receives, so an
+  older program is refused (a 1.0.37 Duke player read the lead as a lag and ran
+  its clock away).
 
 **The lag countdown (`Net_LagUpdate`, Duke and Ion Fury).** When the host's
 match has not moved for 500 ms it names the players it waits for and starts a
@@ -1105,6 +1174,10 @@ PCExhumed shipped with `network.cpp` stubbed out (empty function bodies), so the
 Exhumed netcode is written from scratch rather than ported. It reuses this
 document's transport (mmulti) and the shared glue in `source/glue/`, but **not**
 Duke's `oldnet.cpp` sim plumbing — Exhumed's simulation has a much simpler shape.
+
+Since 1.0.38 an Exhumed match is async by default (the host makes every tick,
+a player predicts its own view; see §4, "Async in detail"); what follows is
+the lockstep mode, `--lockstep`, and what both share.
 
 **Why fixed-delay lockstep and not Duke's FIFO.** Exhumed runs exactly one
 `GameMove()` per tick, and everything that tick consumes is in

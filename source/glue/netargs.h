@@ -17,6 +17,8 @@
 //   --headless/-hl or --dedicated/-dd   run a windowless dedicated server (auto-starts by default)
 //   --noweb/--no-web         (host) take no players from web browsers (NETCODE.md §7d)
 //   --clientport <port>      (player) the UDP port this computer joins from (as /p<port>)
+//   --async/-as              (host) async netplay, the default: the match never waits for a player (glue/nnbasync.h)
+//   --lockstep/-lck          (host) lockstep netplay: every tick waits for every player's input (glue/nnblockstep.h)
 //
 // A game passes NULL for any hook/var it does not support; that flag is still
 // accepted (and consumed) but does nothing, so command lines stay portable.
@@ -41,6 +43,8 @@ void mmulti_setclientport(int port);      // mmulti.h: --clientport
 "  --wait / -w                   dedicated: hold in the lobby instead of auto-starting\n" \
 "  --noweb                       (host) take no players from web browsers\n" \
 "  --clientport <port>           (player) the UDP port this computer joins from\n" \
+"  --async / -as                 (host) async netplay, the default: the match never waits for a slow player\n" \
+"  --lockstep / -lck             (host) lockstep netplay: every tick waits for every player's input\n" \
 "  (options also accept --flag=value; old -long-name spellings remain compatible)\n"
 
 struct nnb_netarg_ctx
@@ -57,6 +61,7 @@ struct nnb_netarg_ctx
     int  (*queryLobby)(const char *);
     int  (*joinLobby)(const char *);
     void (*addNetFile)(const char *);
+    int *async;                       // set to 1 for --async, 0 for --lockstep (NULL if the game has no choice)
 };
 
 // <arg> is an argv token that may carry its leading dashes and a "=value" suffix
@@ -133,6 +138,16 @@ static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const ch
         if (!val) return 1;
         mmulti_setclientport(atoi(val));
         return valConsumed;
+    }
+    if (!Bstrcasecmp(flag, "async") || !Bstrcasecmp(flag, "as"))
+    {
+        if (cx->async) *cx->async = 1;
+        return 1;
+    }
+    if (!Bstrcasecmp(flag, "lockstep") || !Bstrcasecmp(flag, "lck"))
+    {
+        if (cx->async) *cx->async = 0;
+        return 1;
     }
     if (!Bstrcasecmp(flag, "noweb") || !Bstrcasecmp(flag, "no-web"))
     {

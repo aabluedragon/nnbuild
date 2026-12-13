@@ -603,6 +603,10 @@ static int RunToTick(uint32_t tick)
         int i;
         TRAVERSE_CONNECT(i)
         {
+            // Async player: our own input for the tick is the host's, in its
+            // tick inputs; ours may have stopped short of the stop.
+            if (i == myconnectindex && gNet.Async && !NetBroadcastMode && myconnectindex != connecthead)
+                continue;
             if (Player[i].movefifoend <= movefifoplc)
             {
                 LOG_F(ERROR, "Late join: no input from player %d for tick %u (stop is at %u)", i, movefifoplc, tick);

@@ -31,6 +31,9 @@
 #   EX_WORK      where runs go (default: a folder under $TMPDIR or /tmp)
 #   EX_PORT      the host's UDP port (default 30500); players use the ports after it
 #   EX_HOST_OPTS more options for the host, for example --headless
+#   EX_DELAY     hold every packet between each player and the host this many
+#                milliseconds each way (tests/rr/udp_delay.py, a relay per
+#                player on the ports from EX_PORT+11)
 #
 # Prints one line per run and ends with PASS or FAIL (exit status 0 or 1). The
 # folder of a run holds one folder per copy; out.txt in it is that copy's log.
@@ -42,6 +45,7 @@ WORK="${EX_WORK:-${TMPDIR:-/tmp}/nnb-exhumed-latejoin}"
 what="${1:-stagger}"
 runs="${2:-1}"
 P="${EX_PORT:-30500}"
+DELAY="${EX_DELAY:-0}"
 
 [ -f "$DATA/STUFF.DAT" ] || { echo "no STUFF.DAT in $DATA"; exit 2; }
 [ -x "$B" ] || { echo "no program at $B"; exit 2; }
@@ -80,6 +84,21 @@ start() {
     pids+=("$last")
 }
 
+# With EX_DELAY, a relay for each player that holds its packets (a player who
+# comes back uses its relay again).
+relays() {
+    [ "$DELAY" -gt 0 ] || return 0
+    for n in 1 2 3; do
+        python3 "$ROOT/tests/rr/udp_delay.py" $((P + 10 + n)) "$P" "$DELAY" 220 > "$T/relay$n.txt" 2>&1 &
+        pids+=($!)
+    done
+    sleep 0.3
+}
+# addr <player number>: the address that player connects to.
+addr() {
+    if [ "$DELAY" -gt 0 ]; then echo "127.0.0.1:$((P + 10 + $1))"; else echo "127.0.0.1:$P"; fi
+}
+
 waitlog() { # <file> <text> <seconds>
     local n=0
     until grep -a -q -e "$2" "$1" 2>/dev/null; do
@@ -103,18 +122,19 @@ for run in $(seq 1 "$runs"); do
     # The host lives longest; everybody's last keys are the two screenshots.
     start host HOST 150 "$(keys 6 52)" $EX_HOST_OPTS --startnow --latejoin -net "/p$P" /n0:4
     waitlog "$T/host/out.txt" "waiting for players" 30 || fail="$fail host-did-not-start"
+    relays
     gap=1; [ "$what" = together ] && gap=0
-    start a ALPHA 150 "$(keys 4 48)" -color 2 -net "/p$((P + 1))" /n0 "127.0.0.1:$P"
+    start a ALPHA 150 "$(keys 4 48)" -color 2 -net "/p$((P + 1))" /n0 "$(addr 1)"
     sleep $gap
     if [ "$what" = crash ]; then
-        start b BRAVO 22 "$(keys 4 30)" -color 4 -net "/p$((P + 2))" /n0 "127.0.0.1:$P"
+        start b BRAVO 22 "$(keys 4 30)" -color 4 -net "/p$((P + 2))" /n0 "$(addr 2)"
     else
         # play, then quit from the console (Grave opens it)
         start b BRAVO 150 "$(walk 4 14) key:Grave s0.5 type:quit key:Enter s30" \
-            -color 4 -net "/p$((P + 2))" /n0 "127.0.0.1:$P"
+            -color 4 -net "/p$((P + 2))" /n0 "$(addr 2)"
     fi
     sleep $gap
-    start c CHARLIE 150 "$(keys 4 44)" -color 6 -net "/p$((P + 3))" /n0 "127.0.0.1:$P"
+    start c CHARLIE 150 "$(keys 4 44)" -color 6 -net "/p$((P + 3))" /n0 "$(addr 3)"
 
     # B comes back from the same port once it has left
     if [ "$what" = crash ]; then
@@ -123,7 +143,7 @@ for run in $(seq 1 "$runs"); do
         waitlog "$T/host/out.txt" "leaves at tick" 60
     fi
     sleep 2
-    start b BRAVO 150 "$(keys 4 24)" -color 4 -net "/p$((P + 2))" /n0 "127.0.0.1:$P"
+    start b BRAVO 150 "$(keys 4 24)" -color 4 -net "/p$((P + 2))" /n0 "$(addr 2)"
 
     # Everybody takes its two last screenshots; then the host goes first
     # (cleanup kills in starting order), so nobody is dropped for silence at

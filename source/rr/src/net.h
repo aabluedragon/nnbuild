@@ -36,9 +36,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // net packet specification/compatibility version
 // 2: NNBuild, joining a running match (larger sync records, the players of a
 //    new game named in its packet, a player's settings in the first packet)
-#define NETVERSION    6   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
+#define NETVERSION    7   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
                           // 5: that state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h
                           // 6: whether the host only watches, in the new game and in that state (g_netHostSpectates)
+                          // 7: async netplay (glue/nnbasync.h): the host's choice in the new game and that state
 
 extern ENetHost       *g_netClient;
 extern ENetHost       *g_netServer;
@@ -198,6 +199,7 @@ enum netmode_t
 
 #include "nnbsynccheck.h"
 #include "nnbpredict.h"
+#include "nnbasync.h"       // NNBuild: async netplay, the host never waits (every game)
 #include "nnblockstep.h"
 extern nnb_synccheck_t g_rrSync;
 extern nnb_predict_t g_rrPredict;
@@ -225,10 +227,15 @@ typedef struct
     int8_t coop;
     uint8_t roster[2];  // NNBuild: the slots of the players in this game, one bit each
     int8_t hostspectates;  // NNBuild: the host has no window and only watches (g_netHostSpectates)
+    int8_t async;          // NNBuild: async netplay (g_netAsyncMode, glue/nnbasync.h)
 } newgame_t;
 #pragma pack(pop)
 
 extern newgame_t pendingnewgame;
+
+// NNBuild: async netplay (glue/nnbasync.h), the default; --lockstep turns it
+// off on the host, and the players take the host's choice (newgame_t.async).
+extern int32_t g_netAsyncMode;
 
 #ifndef NETCODE_DISABLE
 

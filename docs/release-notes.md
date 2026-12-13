@@ -8,35 +8,30 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-**Fixed**
+**Changed**
 
-- **Ion Fury: Aftershock no longer crashes on the Disperser's alternate
-  fire.** With the Disperser in its shotgun or grenade launcher mode
-  (keys 3 and 7), alternate fire, which switches between them, crashed the
-  game, in the browser with "The game has ended". NNBuild compiled Ion
-  Fury's scripts wrongly where Aftershock replaces a part of them that a
-  `switch` uses: a later step wrote over the player's weapon code. Alternate
-  fire now switches the mode, alone and in multiplayer.
-- **In the browser, every game remembers your settings**: keys, mouse speed,
-  sound, screen and the other options, and the answers to first questions.
-  The games write their settings when they quit, and a browser tab is
-  closed, never quit, so changes could be lost; Duke Nukem 3D and Ion Fury
-  kept almost none of them. They are now written as you change them and
-  kept in the browser with your saved games.
+- **The host never waits for a slow player, in every game.** Async mode,
+  which Duke Nukem 3D had as an option (`--async`), is now the default for
+  Duke Nukem 3D, Ion Fury, NAM, World War II GI, Shadow Warrior, Blood,
+  Redneck Rampage and Powerslave. A player whose input comes late keeps doing
+  what it was doing for that moment, and the late input still counts: its
+  turning and key presses happen in the next moment. The others play on at
+  full pace. A host who wants the old way, where every moment waits for every
+  player, starts with `--lockstep` (short `-lck`). See
+  [Async and lockstep](https://nnb.nukemnet.com/multiplayer/hosting.html#async-and-lockstep).
+- **Your own moves show at once.** In async mode your game shows your own
+  turning, looking and walking the moment you press, and corrects itself if
+  the host's step came out differently. Each player's game times its input to
+  reach the host just before the host needs it, and no earlier, so nobody
+  waits longer than their own connection makes them. Duke Nukem 3D's async
+  mode did not do this before: your own moves came back from the host first.
+  In Powerslave it is new altogether: its multiplayer had no prediction, and
+  every moment waited for everyone's input.
+- **Shadow Warrior** sends an input every moment with more than four players
+  too (it sent one for every two).
 
-**New**
-
-- **In the browser, play from your own game files** with `?own=1` on a
-  game's page: the page asks for your files, for example a full version's
-  `DUKE3D.GRP`, rather than loading the shareware data next to it, and keeps
-  them apart from the shareware's, with their own settings and saved games.
-  build247.nukemnet.com lists every game for this at the bottom of its page,
-  under "Your own game files".
-- **NAM and World War II GI in the browser**, from your own files
-  (`?game=nam`, `?game=ww2gi` on Duke Nukem 3D's page). NAM asks for
-  `NAM.GRP` and `GAME.CON`.
-
-1.0.36 and 1.0.37 can play together: the network protocol is unchanged.
+1.0.38 does not play with earlier versions: an older program is refused when
+it connects.
 
 ## Downloads
 

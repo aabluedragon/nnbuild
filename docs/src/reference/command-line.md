@@ -206,7 +206,8 @@ The Duke, SW and Exhumed runtimes start network games with `-net`.
 | `--startnow` | `-sn` | | SW | Host: start at once and alone, with the rules given by `-autonet`. The other places stay open and players can join at any time. See [Shadow Warrior](../games/shadow-warrior.md#joining-a-running-match). |
 | `--latejoin` | `-lj` | | Duke, Exhumed | Host: let players join while the match is running. |
 | `--latejoin` | `-lj` | | SW | Host: start when one other player has connected; the other places stay open. |
-| `--async` | `-as` | | Duke | Host: never make everyone wait for one slow player. Only that player feels the delay. Without it, all players wait for each other. |
+| `--async` | `-as` | | Duke, SW, Blood, RR, Exhumed | Host: never make everyone wait for one slow player; each player sees its own moves at once. The default. See [Async and lockstep](../multiplayer/hosting.md#async-and-lockstep). |
+| `--lockstep` | `-lck` | | Duke, SW, Blood, RR, Exhumed | Host: every step waits for every player's input, as before 1.0.38. |
 | `--noweb` | `--no-web` | | Duke, SW, Blood, RR, Exhumed | Host: do not take players who join from a web browser. See [Players in a web browser](../multiplayer/web-players.md). |
 | `--clientport` | `-clientport` | port | Duke, SW, Blood, RR, Exhumed | Player: the UDP port this computer joins from, 1025 to 65534. In Duke, SW and Exhumed it is the same as `/p<port>` in the `-net` words and can stand before or after `-net`; a `/p` given there wins. Without it a player uses 23513 (Duke, SW, Exhumed; another free port when that one is taken) or any free port (Blood, RR). |
 | `--zeroping` | | | Duke | Shows where your own bullets hit (pistol, shotgun, chaingun) at once instead of waiting for the server. Each player sets this for themselves. |

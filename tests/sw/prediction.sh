@@ -26,6 +26,7 @@
 #   PR_BUSY     1: the host plays too and walks about (see script())
 #   PR_SCRIPT   keys (default) or roam (see script() below)
 #   PR_VERBOSE  1: also a line for every stretch of one key
+#   PR_HOSTOPT  more options for the host, e.g. --lockstep (Duke and SW)
 #   NNB_BIN     the program, default nnbuild in this source tree
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -80,7 +81,7 @@ script() { # first game
 SECONDS_RUN=$((14 + 3 * 31 + 4))
 
 run() { # game delay
-    local game="$1" delay="$2" who T="$WORK/$1-$ROLE-${PR_SCRIPT:-keys}-d$2-j$JITTER-l$LOSS-f$FPS"
+    local game="$1" delay="$2" who T="$WORK/$1-$ROLE-${PR_SCRIPT:-keys}-d$2-j$JITTER-l$LOSS-f$FPS${PR_HOSTOPT:+-${PR_HOSTOPT//[^a-z]/}}"
     rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
     local addr="127.0.0.1:$P"
     if [ "$delay" -gt 0 ] || [ "$JITTER" != 0 ] || [ "$LOSS" != 0 ]; then
@@ -112,7 +113,7 @@ run() { # game delay
         [ "$ROLE" = host ] || [ "${PR_BUSY:-0}" = 1 ] && hostopt=
         ( cd "$T/host" && HOME="$T/host/home" exec env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
             ${hostenv[@]+"${hostenv[@]}"} timeout $((SECONDS_RUN + 20)) env ${hostkeys[@]+"${hostkeys[@]}"} \
-            "$B" --game sw "${common[@]}" -gamegrp SW.GRP -name HOST $hostopt --startnow \
+            "$B" --game sw "${common[@]}" -gamegrp SW.GRP -name HOST $hostopt ${PR_HOSTOPT:-} --startnow \
             -autonet "$rules" -net "/p$P" /n0:4 < /dev/null > out.txt 2>&1 ) &
         pids+=($!)
         pause 4
@@ -129,7 +130,7 @@ run() { # game delay
         ( cd "$T/host" && HOME="$T/host/home" exec env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
             ${hostenv[@]+"${hostenv[@]}"} timeout $((SECONDS_RUN + 20)) env ${hostkeys[@]+"${hostkeys[@]}"} \
             "$B" --game duke "${common[@]}" --skip-menu --skip-cinema -gamegrp DUKE3D.GRP \
-            -masteraddr 127.0.0.1:9 -name SERVER $hostopt -startnow -monsters 0 -v1 -l1 -net "/p$P" /n0:4 < /dev/null > out.txt 2>&1 ) &
+            -masteraddr 127.0.0.1:9 -name SERVER $hostopt ${PR_HOSTOPT:-} -startnow -monsters 0 -v1 -l1 -net "/p$P" /n0:4 < /dev/null > out.txt 2>&1 ) &
         pids+=($!)
         pause 4
         ( cd "$T/player" && HOME="$T/player/home" exec env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \

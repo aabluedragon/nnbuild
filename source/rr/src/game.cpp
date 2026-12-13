@@ -9003,6 +9003,10 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
         uint32_t present = 0;
         for(TRAVERSE_CONNECT(i))
             present |= 1u << i;
+        // Async player: what the match used for our own player comes with the
+        // host's tick inputs (Net_GetInput), so a tick waits for those only.
+        if (g_netAsyncMode && g_netClient)
+            present &= ~(1u << myconnectindex);
         if (!NNB_LockstepReady(present, movefifoplc, [](int p) { return g_player[p].movefifoend; }))
             break;
         if (G_DoMoveThings()) return 1;

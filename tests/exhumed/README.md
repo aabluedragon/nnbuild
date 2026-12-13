@@ -20,12 +20,16 @@ tests/exhumed/latejoin.sh stagger 10     # players start 0, 1 and 2 seconds apar
 tests/exhumed/latejoin.sh together 10    # the three players start at the same moment
 tests/exhumed/latejoin.sh crash 5        # the leaving player is killed instead of quitting
 EX_HOST_OPTS=--headless tests/exhumed/latejoin.sh stagger   # a host with no window
+EX_HOST_OPTS=--lockstep tests/exhumed/latejoin.sh stagger   # lockstep, not async
+EX_DELAY=60 NNB_ASYNCLOG=1 tests/exhumed/latejoin.sh stagger # 60 ms each way; logs the prediction check
 ```
 
 `NNB_BIN` names the program (default: `nnbuild` in this source tree),
 `EX_WORK` the folder for the runs and `EX_PORT` the host's UDP port (the
-players use the next three). Two tests can run at the same time with
-different `EX_WORK` and `EX_PORT`.
+players use the next three). `EX_DELAY` holds every packet between each
+player and the host that many milliseconds each way, through a relay per
+player (`tests/rr/udp_delay.py`, on the ports from `EX_PORT`+11). Two tests can
+run at the same time with different `EX_WORK` and `EX_PORT`.
 
 ## What a run does
 

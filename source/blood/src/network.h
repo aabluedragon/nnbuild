@@ -50,6 +50,7 @@ extern int gNetFifoHead[8];
 extern int gNetFifoMasterTail;
 extern GINPUT gFifoInput[256][8];
 #include "nnblockstep.h"
+#include "nnbasync.h"   // NNBuild: async netplay, the host never waits (every game)
 extern nnb_lag_t gNetLag;
 extern unsigned int gChecksum[4];
 extern int gInitialNetPlayers;
@@ -72,6 +73,9 @@ extern bool gNetLateJoin;       // host: players may come into the running match
 extern bool gNetStartNow;       // host: do not wait for players, start the match alone (--startnow)
 extern int gNetMaxPlayers;      // host: the player slots given with -server; gNetPlayers counts who is in
 extern bool gNetJoining;        // player: the host's match is running, and we wait for its state
+extern int gNetAsyncChoice;     // host: async netplay (the default; 0 with --lockstep), sent in PKT_STARTGAME.bAsync
+bool netAsync(void);            // the match is async: the host never waits for a player (glue/nnbasync.h)
+void netAsyncReset(void);       // async: inputs are numbered from 0 again, with the count of ticks
 
 
 struct PKT_STARTGAME {
@@ -100,6 +104,7 @@ struct PKT_STARTGAME {
     char nSpawnWeapon;
     char szRandomizerSeed[9];
     unsigned int uSpriteBannedFlags;
+    bool bAsync;   // NNBuild: async netplay, the host's choice (gNetAsyncChoice, glue/nnbasync.h)
 };
 
 extern PKT_STARTGAME gPacketStartGame;

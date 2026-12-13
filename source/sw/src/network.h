@@ -68,6 +68,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //                [skill 1][game type 1][hurt teammate 1][spawn markers 1]
 //                [team play 1][kill limit 1][time limit 1][nuke 1]
 //                [host spectates 1 (NNBuild: gNET.HostSpectates)]
+//                [async 1 (NNBuild: gNET.Async)]
 //   PLAYER_OPTIONS [type][auto run 1][colour 1][name 32]
 //   NAME_CHANGE  [type][name 32]
 //   RTS          [type][sound 1]
@@ -78,6 +79,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define PACKET_NAME_LEN   32
 
 #include "nnblockstep.h"
+#include "nnbasync.h"   // NNBuild: async netplay, the host never waits (every game)
 extern nnb_lag_t g_lag;     // network.cpp: the lockstep loop's buffer and clock
 extern SWBOOL PredictionOn;
 extern PLAYER PredictPlayer;
@@ -141,9 +143,14 @@ typedef struct
     // player is in no one's way, can not be hurt and is not listed. Part of the
     // match's settings, so every machine knows it at the same time.
     SWBOOL HostSpectates;
+    // NNBuild: async netplay (glue/nnbasync.h): the host never waits for a
+    // player. The host's choice (g_swNetAsync, --lockstep turns it off), sent
+    // with the rules; master/slave only.
+    SWBOOL Async;
 } gNET,*gNETp;
 
 extern gNET gNet;
+extern int g_swNetAsync;   // this computer's choice as a host (1 unless --lockstep)
 
 typedef struct
 {

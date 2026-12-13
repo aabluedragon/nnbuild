@@ -1,0 +1,180 @@
+// Async netplay (server-authoritative), every game's default since 1.0.38:
+// the host runs the match's ticks at its own pace and never waits for a
+// player; each player feels its own connection only. --lockstep (-lck) gives
+// the old way, where every tick waits for every player's input
+// (glue/nnblockstep.h).
+//
+// A player's inputs are numbered like the ticks (0 at every start of the tick
+// numbering), and input n is meant for tick n.
+// - An input that reaches the host before its tick is sent fills that tick.
+// - A tick sent without the player's input gets a stand-in: the player's
+//   newest input without its turning (held buttons and movement go on), or a
+//   still input once nothing has come from the player for
+//   NNB_ASYNC_HOLD_TICKS (one who went away does not run on firing).
+// - An input that comes after its tick was sent fills no later tick: that
+//   pushed every later input back for good, so a match's input lag grew with
+//   each hitch. What it did that the stand-in did not (its turning, the
+//   buttons it pressed) goes into the player's next tick instead; each game
+//   has its own rule for that.
+// - With the tick inputs the host tells each player how early its inputs
+//   arrived at worst lately (its lead); the player moves its clock to keep
+//   them arriving NNB_ASYNC_LEAD_LOW to NNB_ASYNC_LEAD_HIGH ticks early.
+// - A player puts its own input in its game at once and predicts its own
+//   player from it; the host's tick inputs then replace it with the input the
+//   match used (the same, unless the stand-in took its place).
+//
+// Header-only, no engine headers needed.
+#pragma once
+#ifndef nnbasync_h_
+#define nnbasync_h_
+
+#include <stdint.h>
+
+enum
+{
+    NNB_ASYNC_LEAD_LOW = 1,      // ticks early an input should arrive, at worst
+    NNB_ASYNC_LEAD_HIGH = 2,     // earlier than this is input lag for nothing (others see us later)
+    NNB_ASYNC_HOLD_TICKS = 15,   // half a second of stand-ins keep the held buttons
+    NNB_ASYNC_NOREPORT = -128,   // the lead byte when no input came since the last report
+    NNB_ASYNC_NOLEAD = 0x7fffffff,
+    NNB_ASYNC_EARLY_REPORT = 8,  // an extra report this many ticks into a count
+};
+
+// Whether the host's tick <tick> (counted from the start of the count: a
+// level, a player let in) carries the leads, on the host and on the players:
+// every <every> ticks (a power of two), and in async also at tick
+// NNB_ASYNC_EARLY_REPORT. A player whose clock starts behind (all its inputs
+// come late, as they do at the start of a count over a slow connection) then
+// moves it after a quarter of a second, not after a second.
+static inline bool NNB_AsyncReportDue(int32_t tick, int32_t every, int async)
+{
+    return (tick & (every - 1)) == 0 || (async && tick == NNB_ASYNC_EARLY_REPORT);
+}
+
+// The host's account of one player's inputs.
+typedef struct
+{
+    int32_t next;      // the number of the player's next input
+    int32_t minlead;   // the least lead since the last report (NNB_ASYNC_NOLEAD: none)
+    int32_t lastlead;  // the lead of the newest input
+    int32_t missing;   // ticks sent since an input last came from the player
+    int32_t late, standins;   // since the last report, for NNB_ASYNCLOG
+} nnb_asyncin_t;
+
+// A new tick numbering (a level, a player taken in): inputs count from 0.
+static inline void NNB_AsyncInReset(nnb_asyncin_t *s)
+{
+    s->next = 0;
+    s->minlead = NNB_ASYNC_NOLEAD;
+    s->lastlead = 0;
+    s->missing = 0;
+    s->late = s->standins = 0;
+}
+
+// Host: the player's next input came while <tick> is the next tick to send.
+// Returns its number; it is late if its tick has an input already.
+static inline int32_t NNB_AsyncArrived(nnb_asyncin_t *s, int32_t tick)
+{
+    int32_t const n = s->next++;
+    if (n - tick < s->minlead)
+        s->minlead = n - tick;
+    s->lastlead = n - tick;
+    s->missing = 0;
+    return n;
+}
+
+// Host: a tick goes out without the player's input. Whether its stand-in
+// keeps the player's held buttons and movement (otherwise: a still input).
+static inline bool NNB_AsyncStandInHolds(nnb_asyncin_t *s)
+{
+    s->standins++;
+    return ++s->missing <= NNB_ASYNC_HOLD_TICKS;
+}
+
+// Host: the byte that tells the player its lead: the least of the report's
+// inputs. When some came late, the lead of the newest instead (or one short,
+// when that one came in time): the older ones may have been sent before the
+// player's last move of its clock, or in a burst after a stall of its game,
+// and moving the clock by them moved it too far (a player at 60 ms each way
+// came back from 17 ticks early over 10 seconds after a join).
+static inline int8_t NNB_AsyncLeadByte(nnb_asyncin_t const *s)
+{
+    int32_t v = s->minlead;
+    if (v == NNB_ASYNC_NOLEAD)
+        return NNB_ASYNC_NOREPORT;
+    if (v < NNB_ASYNC_LEAD_LOW)
+        v = s->lastlead < NNB_ASYNC_LEAD_LOW ? s->lastlead : NNB_ASYNC_LEAD_LOW - 1;
+    return (int8_t)(v < -127 ? -127 : v > 127 ? 127 : v);
+}
+
+// Host: the next report starts.
+static inline void NNB_AsyncNewReport(nnb_asyncin_t *s)
+{
+    s->minlead = NNB_ASYNC_NOLEAD;
+    s->late = s->standins = 0;
+}
+
+// Player, at a report: how many ticks to move its clock back (negative:
+// forward) so that its inputs arrive early enough and no earlier. Late, it
+// moves forward at once by as much as it is short; early, it comes back a tick
+// a report (half the difference when far off), so one hitch costs no more
+// than the report it shows in.
+static inline int32_t NNB_AsyncClockShift(int32_t lead)
+{
+    if (lead == NNB_ASYNC_NOREPORT)
+        return 0;
+    if (lead < NNB_ASYNC_LEAD_LOW)
+        return lead - NNB_ASYNC_LEAD_LOW;
+    if (lead > NNB_ASYNC_LEAD_HIGH)
+    {
+        int32_t const over = lead - NNB_ASYNC_LEAD_HIGH;
+        return over > 8 ? over >> 1 : 1;
+    }
+    return 0;
+}
+
+// A player's side of it: the host's newest report, and whether to let one go
+// by. A move of the clock shows in the host's reports only a report later (the
+// least lead of a stretch is that of its inputs sent before the move), so the
+// report after a move is not acted on: acting on it moved the clock twice for
+// one shortfall (from 5 ticks late to 7 early, in a test at 120 ms).
+typedef struct
+{
+    int32_t report;   // the host's newest report (NNB_ASYNC_NOREPORT: none)
+    bool fresh;       // not acted on yet
+    bool hold;        // the clock moved: let the next report go by
+} nnb_asyncclock_t;
+
+static inline void NNB_AsyncClockReset(nnb_asyncclock_t *c)
+{
+    c->report = NNB_ASYNC_NOREPORT;
+    c->fresh = c->hold = false;
+}
+
+// Player: the host's report came (the lead byte of the tick inputs).
+static inline void NNB_AsyncClockReport(nnb_asyncclock_t *c, int32_t lead)
+{
+    c->report = lead;
+    c->fresh = true;
+}
+
+// Player, at each of its inputs: ticks to move its clock back (negative:
+// forward); not 0 only for a report not acted on yet. (Acting on a report at
+// once, not at the player's next round tick, takes up to a report's worth of
+// ticks off coming in time at the start of a level.)
+static inline int32_t NNB_AsyncClockUpdate(nnb_asyncclock_t *c)
+{
+    if (!c->fresh)
+        return 0;
+    c->fresh = false;
+    if (c->hold)
+    {
+        c->hold = false;
+        return 0;
+    }
+    int32_t const shift = NNB_AsyncClockShift(c->report);
+    c->hold = shift != 0;
+    return shift;
+}
+
+#endif

@@ -2118,12 +2118,13 @@ int Exhumed_app_main(int argc, char const* const* argv)
     // --nplayers/--startnow/--wait/--latejoin). Exhumed takes its server role from the
     // mmulti args, so networkMode stays NULL; the auto-start knobs are collected
     // here and handed to the netcode once parsing is done.
-    int netDedicated = 0, netStartNow = 0, netWait = 0, netLateJoin = 0, netStartNowPlayers = 2;
+    int netDedicated = 0, netStartNow = 0, netWait = 0, netLateJoin = 0, netStartNowPlayers = 2, netAsync = 1;
     nnb_netarg_ctx const exNetArg = {
         &netDedicated, 1, 0,
         &g_noSetup, NULL,
         &netStartNow, &netStartNowPlayers, &netWait, kMaxPlayers,
-        ExNet_SetAdvertise, ExNet_QueryLobby, NULL, ExNet_AddNetFile
+        ExNet_SetAdvertise, ExNet_QueryLobby, NULL, ExNet_AddNetFile,
+        &netAsync
     };
 
     // Check for any command line arguments
@@ -2440,6 +2441,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
     ExNet_SetStartNow(netStartNow || (netDedicated && !netWait));
     ExNet_SetWait(netWait);
     ExNet_SetLateJoin(netLateJoin);
+    ExNet_SetAsync(netAsync);   // --async (the default) / --lockstep: the host's choice
 
     // This needs to happen afterwards, as G_CheckCommandLine() is where we set
     // up the command-line-provided search paths (duh).

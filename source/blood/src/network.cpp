@@ -65,6 +65,99 @@ int gNetFifoTail = 0;
 int gNetFifoHead[8];
 int gNetFifoMasterTail = 0;
 GINPUT gFifoInput[256][8];
+
+// ---------------------------------------------------------------------------
+// NNBuild: async netplay (glue/nnbasync.h): the host never waits for a player.
+// ---------------------------------------------------------------------------
+int gNetAsyncChoice = 1;
+// Host, for each player: its input numbering and lead, its newest input (what
+// a stand-in repeats), and what its late inputs did that no tick took yet.
+// (An input travels whole, not as a change, so nothing more is kept.)
+static nnb_asyncin_t s_asyncIn[8];
+static GINPUT s_asyncInLast[8], s_asyncInCarry[8];
+// Player: the host's reports of how early our inputs arrive, for our clock.
+static nnb_asyncclock_t s_asyncClock;
+
+bool netAsync(void)
+{
+    return gPacketStartGame.bAsync && gPacketMode == PACKETMODE_1 && numplayers > 1;
+}
+
+// Async host: what a late input did that its tick's stand-in did not, kept for
+// the player's next tick: its turning and looking add up, and its events (a
+// key, an item used, a weapon chosen) happen then. Held things (moving, the
+// buttons, running) come with the player's next input anyway.
+static void netAsyncCarry(GINPUT &carry, GINPUT const &late)
+{
+    carry.q16turn = fix16_sadd(carry.q16turn, late.q16turn);
+    carry.q16mlook = fix16_sadd(carry.q16mlook, late.q16mlook);
+    carry.keyFlags.word |= late.keyFlags.word;
+    carry.useFlags.byte |= late.useFlags.byte;
+    if (late.newWeapon)
+        carry.newWeapon = late.newWeapon;
+}
+
+static void netAsyncTakeCarry(GINPUT &in, GINPUT &carry)
+{
+    in.q16turn = fix16_sadd(in.q16turn, carry.q16turn);
+    in.q16mlook = fix16_sadd(in.q16mlook, carry.q16mlook);
+    in.keyFlags.word |= carry.keyFlags.word;
+    in.useFlags.byte |= carry.useFlags.byte;
+    if (!in.newWeapon)
+        in.newWeapon = carry.newWeapon;
+    carry = {};
+}
+
+// Async host: the input of a tick sent without the player's: its newest input
+// with what is held (moving, buttons, running, typing) and no turning or
+// events (those happened once, when it came), or a still one once nothing has
+// come from it for a while; and what its late inputs did.
+static void netAsyncStandIn(int p, GINPUT &in)
+{
+    GINPUT const &last = s_asyncInLast[p];
+    in = {};
+    if (NNB_AsyncStandInHolds(&s_asyncIn[p]))
+    {
+        in.syncFlags.run = last.syncFlags.run;
+        in.forward = last.forward;
+        in.strafe = last.strafe;
+        in.buttonFlags = last.buttonFlags;
+    }
+    in.keyFlags.isTyping = last.keyFlags.isTyping;
+    netAsyncTakeCarry(in, s_asyncInCarry[p]);
+}
+
+// Async host: a player's input came. It fills its own tick if that is still to
+// be sent (inputs come in order: the player's next one), and is otherwise
+// carried into the next.
+static void netAsyncReceive(int p, GINPUT const &in)
+{
+    s_asyncInLast[p] = in;
+    int32_t const n = NNB_AsyncArrived(&s_asyncIn[p], gNetFifoMasterTail);
+    if (n < gNetFifoHead[p])
+    {
+        s_asyncIn[p].late++;
+        netAsyncCarry(s_asyncInCarry[p], in);
+        return;
+    }
+    GINPUT &row = gFifoInput[gNetFifoHead[p]&255][p];
+    row = in;
+    netAsyncTakeCarry(row, s_asyncInCarry[p]);
+    gPlayerTyping[p] = row.keyFlags.isTyping;
+    gNetFifoHead[p]++;
+}
+
+// Inputs are numbered from 0 again (a new count of ticks: netResetState, and
+// the state of the match loaded when a player joins).
+void netAsyncReset(void)
+{
+    for (int p = 0; p < 8; p++)
+    {
+        NNB_AsyncInReset(&s_asyncIn[p]);
+        s_asyncInLast[p] = s_asyncInCarry[p] = {};
+    }
+    NNB_AsyncClockReset(&s_asyncClock);
+}
 nnb_lag_t gNetLag = { 1 };   // NNBuild: the buffer and clock of the lockstep loop every game shares (glue/nnblockstep.h)
 unsigned int gChecksum[4];
 nnb_synccheck_t gBloodSync;   // glue/nnbsynccheck.h
@@ -98,7 +191,8 @@ char gNetAddress[48];
 int gNetPort = kNetDefaultPort;
 int gNetPortLocal = -1;
 
-const short kNetVersion = 0x24b;   // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces;
+const short kNetVersion = 0x24c;   // 0x24c: async netplay (PKT_STARTGAME.bAsync, glue/nnbasync.h)
+                                     // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces;
                                    // 0x249: the state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h;
                                    // 0x24a: the state is the same for 32-bit and 64-bit programs;
                                    // 0x24b: a spectator's body is out of the world (playerHideSpectators), so the
@@ -371,6 +465,7 @@ void netResetState(void)
     netSyncReset();
     memset(gPlayerTyping, 0, sizeof(gPlayerTyping));
     memset(s_quitInjected, 0, sizeof(s_quitInjected)); // the input that removes a lost player went with the old inputs
+    netAsyncReset();   // async: inputs are numbered from 0 again
 }
 
 void CalcGameChecksum(void)
@@ -611,6 +706,8 @@ void netGetPackets(void)
         switch (NNB_Get8(&r))
         {
         case 0: // From master
+        {
+            int const nTick = gNetFifoHead[connecthead];   // the tick these inputs are for
             for (int p = connecthead; p >= 0; p = connectpoint2[p])
             {
                 if (p != myconnectindex)
@@ -622,23 +719,42 @@ void netGetPackets(void)
                 }
                 else
                 {
-                    GINPUT mine;    // our own, as the host passed it on: read past
+                    // Our own, as the host passed it on. Lockstep: the same as
+                    // ours, read past. Async: what the match used for the tick
+                    // (a stand-in when ours came late); it replaces the input
+                    // we put there and predicted with. Our count stays ours.
+                    GINPUT mine;
                     netGetInputFields(&r, &mine);
+                    if (netAsync())
+                        gFifoInput[nTick&255][p] = mine;
                 }
             }
-            if (((gNetFifoHead[connecthead]-1)&15)==0)
+            if (NNB_AsyncReportDue(gNetFifoHead[connecthead]-1, 16, netAsync()))
             {
                 for (int p = connectpoint2[connecthead]; p >= 0; p = connectpoint2[p])
                 {
                     int nLag = (int8_t)NNB_Get8(&r);
                     if (p == myconnectindex)
+                    {
                         gNetLag.hostminlag = nLag;
+                        NNB_AsyncClockReport(&s_asyncClock, nLag);   // async: how early our inputs arrive
+                    }
                 }
             }
             netGetChecksums(nPlayer, &r);
             break;
+        }
         case 1: // From slave
         {
+            if (netAsync() && myconnectindex == connecthead)
+            {
+                GINPUT in;
+                netGetInputFields(&r, &in);
+                netGetChecksums(nPlayer, &r);
+                if (r.ok && nPlayer != myconnectindex)
+                    netAsyncReceive(nPlayer, in);
+                break;
+            }
             GINPUT *pInput = &gFifoInput[gNetFifoHead[nPlayer]&255][nPlayer];
             netGetInputFields(&r, pInput);
             gPlayerTyping[nPlayer] = pInput->keyFlags.isTyping;
@@ -1206,6 +1322,17 @@ void netMasterUpdate(void)
     char v4 = 0;
     do
     {
+        // Async (glue/nnbasync.h): never wait for a player. The ticks go at
+        // the pace of our own input; a player whose input for a tick is not
+        // here gets a stand-in, and its input, when it comes, fills no later
+        // tick.
+        if (netAsync() && gNetFifoHead[myconnectindex] > gNetFifoMasterTail)
+            for (int p = connectpoint2[connecthead]; p >= 0; p = connectpoint2[p])
+                while (gNetFifoHead[p] <= gNetFifoMasterTail)
+                {
+                    netAsyncStandIn(p, gFifoInput[gNetFifoHead[p]&255][p]);
+                    gNetFifoHead[p]++;
+                }
         for (int p = connecthead; p >= 0; p = connectpoint2[p])
             if (gNetFifoMasterTail >= gNetFifoHead[p])
             {
@@ -1226,10 +1353,18 @@ void netMasterUpdate(void)
             netPutInput(&w, pInput);
             gPlayerTyping[p] = pInput->keyFlags.isTyping;
         }
-        if (NNB_LagUpdateDue(gNetFifoMasterTail, 16))
+        if (NNB_AsyncReportDue(gNetFifoMasterTail, 16, netAsync()))
         {
+            // Async: how early each player's inputs arrive (its lead), for its clock.
+            static int const asyncLog = getenv("NNB_ASYNCLOG") ? 1 : 0;   // testing aid
             for (int p = connectpoint2[connecthead]; p >= 0; p = connectpoint2[p])
-                NNB_Put8(&w, NNB_LagReport(&gNetLag, p));
+            {
+                if (asyncLog && netAsync())
+                    LOG_F(INFO, "async: tick %d player %d lead %d late %d stand-ins %d", gNetFifoMasterTail, p,
+                          (int)NNB_AsyncLeadByte(&s_asyncIn[p]), (int)s_asyncIn[p].late, (int)s_asyncIn[p].standins);
+                NNB_Put8(&w, netAsync() ? NNB_AsyncLeadByte(&s_asyncIn[p]) : NNB_LagReport(&gNetLag, p));
+                NNB_AsyncNewReport(&s_asyncIn[p]);
+            }
             NNB_LagClearMins(&gNetLag);
         }
         netPutChecksums(&w);
@@ -1247,7 +1382,14 @@ void netGetInput(void)
     for (int p = connecthead; p >= 0; p = connectpoint2[p])
         if (gNetFifoHead[myconnectindex]-200 > gNetFifoHead[p])
             return;
-    GINPUT &input = gFifoInput[gNetFifoHead[myconnectindex]&255][myconnectindex];
+    // Async player (glue/nnbasync.h): our input goes into our game at once,
+    // where the prediction plays it, and to the host; the host's tick inputs
+    // replace it with what the match used. When those are here already for
+    // this tick (our clock fell behind the host's), they stay.
+    bool const asyncPlayer = netAsync() && myconnectindex != connecthead;
+    GINPUT made = gNetInput;
+    GINPUT &input = asyncPlayer && gNetFifoHead[myconnectindex] < gNetFifoHead[connecthead] ? made
+                    : gFifoInput[gNetFifoHead[myconnectindex]&255][myconnectindex];
     input = gNetInput;
     gNetFifoHead[myconnectindex]++;
     if (gGameOptions.nGameType == kGameTypeSinglePlayer || numplayers == 1)
@@ -1298,9 +1440,14 @@ void netGetInput(void)
         gPlayerTyping[myconnectindex] = input.keyFlags.isTyping;
         if (NNB_LagUpdateDue(gNetFifoHead[myconnectindex]-1, 16))
         {
-            totalclock -= NNB_LagClockShift(&gNetLag, connecthead) * kTicsPerFrame;
+            if (!asyncPlayer)
+                totalclock -= NNB_LagClockShift(&gNetLag, connecthead) * kTicsPerFrame;
             NNB_LagClearMins(&gNetLag);
         }
+        // Async: keep our inputs arriving a little before the host sends
+        // their ticks; at once when the host's report comes.
+        if (asyncPlayer)
+            totalclock -= NNB_AsyncClockUpdate(&s_asyncClock) * kTicsPerFrame;
         netPutChecksums(&w);
         netSendPacket(connecthead, packet, w.len);
         return;
@@ -1533,6 +1680,10 @@ static bool netJoinDrain(int nFreezeTick)
     {
         for (int p = connecthead; p >= 0; p = connectpoint2[p])
         {
+            // Async player: our own input for the tick is the host's, in its
+            // tick inputs; ours may have stopped short of the stop.
+            if (p == myconnectindex && netAsync() && myconnectindex != connecthead)
+                continue;
             if (gNetFifoHead[p] <= gNetFifoTail)
             {
                 LOG_F(ERROR, "Blood net: no input of player %d for tick %d, though the host stops at %d", p, gNetFifoTail, nFreezeTick);

@@ -11617,6 +11617,12 @@ static int G_MoveLoop()
             uint32_t present = 0;
             TRAVERSE_CONNECT(i)
                 present |= 1u << i;
+            // Async player: what the match used for our own player comes with
+            // the host's tick inputs (Net_HandleInput), so a tick waits for
+            // those only, not for our own input too (our clock may be behind,
+            // or stopped while the match takes a player in).
+            if (g_netAsyncMode && myconnectindex != connecthead)
+                present &= ~(1u << myconnectindex);
             if (!NNB_LockstepReady(present, movefifoplc, [](int p) { return g_player[p].movefifoend; }))
                 return 0; // A player's input for the tick is not here yet.
         }

@@ -38,7 +38,7 @@ const uint16_t kSaveVersion = 10008;   // NNBuild: all pitched, jointed KEX Cobr
 // otherwise leak into a rejoin respawn. v7: the image travels in the state
 // container every game shares (glue/nnbstate.h), whose format is this
 // version; the image itself no longer starts with "EXSN" and the version.
-static uint16_t const kNetworkSnapshotVersion = 7;
+static uint16_t const kNetworkSnapshotVersion = 8;   // 8: the state of the match says whether it is async (ASYN, nnbnet.cpp)
 static int s_networkSnapshot;
 
 static char const *Exhumed_SaveTestFilename(void)

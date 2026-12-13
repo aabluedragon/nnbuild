@@ -206,7 +206,8 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
             &g_networkMode, NET_SERVER, NET_CLIENT,
             &g_noSetup, &g_noLogo,
             &g_netStartNow, &g_netStartNowPlayers, &g_netWait, MAXPLAYERS,
-            Net_SetAdvertise, Net_QueryLobby, Net_JoinLobby, Net_AddNetFile
+            Net_SetAdvertise, Net_QueryLobby, Net_JoinLobby, Net_AddNetFile,
+            &g_netAsyncMode
         };
 #endif
         i = 1;

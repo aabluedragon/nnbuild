@@ -136,7 +136,7 @@ SWBOOL Global_PLock = FALSE;
 // NNBuild: 21 since the player record lost its desync ring (glue/nnbsynccheck.h),
 // 22 since the match settings say whether the host only watches (gNET.HostSpectates):
 // saved games hold the record whole, and a game of another version does not join.
-int GameVersion = 22;
+int GameVersion = 23;   // 23: async netplay (gNET.Async, glue/nnbasync.h)
 
 char DemoText[3][64];
 int DemoTextYstart = 0;
@@ -19719,11 +19719,10 @@ InitGame(int32_t argc, char const * const * argv)
 
     initsynccrc();
 
-    // code to duplicate packets
-    if (numplayers > 4 && MovesPerPacket == 1)
-    {
-        MovesPerPacket = 2;
-    }
+    // NNBuild: one input a tick for any number of players (a match of more
+    // than 4 sent one for every two ticks, a saving no connection needs now);
+    // async netplay counts an input a tick. -f2/-f4/-f8 still ask for it,
+    // and a host asked turns async off.
 
     MultiSharewareCheck();
 
@@ -22221,10 +22220,14 @@ void MoveLoop(void)
     // The lockstep loop every game shares (glue/nnblockstep.h).
     while (NNB_LockstepDue(&g_lag, (int32_t)Player[myconnectindex].movefifoend, (int32_t)movefifoplc))
     {
-        // A tick runs once every player's input for it is here.
+        // A tick runs once every player's input for it is here. Async player:
+        // what the match used for our own player comes with the host's tick
+        // inputs, so a tick waits for those only.
         uint32_t present = 0;
         for (pnum=connecthead; pnum>=0; pnum=connectpoint2[pnum])
             present |= 1u << pnum;
+        if (gNet.Async && CommEnabled && !NetBroadcastMode && myconnectindex != connecthead)
+            present &= ~(1u << myconnectindex);
         if (!NNB_LockstepReady(present, (int32_t)movefifoplc, [](int p) { return (int32_t)Player[p].movefifoend; }))
         {
             // A network match that has stood still for 3 seconds says why, once
@@ -22733,7 +22736,8 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
         NULL, 0, 0,
         &g_noSetup, &g_noLogo,
         &netStartNow, NULL, NULL, 0,
-        Net_SetAdvertise, Net_QueryLobby, NULL, Net_AddNetFile
+        Net_SetAdvertise, Net_QueryLobby, NULL, Net_AddNetFile,
+        &g_swNetAsync
     };
     for (i=1; i<argc; i++)
     {

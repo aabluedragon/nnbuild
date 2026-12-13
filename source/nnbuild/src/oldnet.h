@@ -131,7 +131,7 @@ void Net_CancelVote();
 
 // Late joining (see Net_MasterCheckLateJoin in oldnet.cpp).
 #define LATEJOIN_SAVE_SPOT 100
-OLDNET_EXTERN int32_t g_netAsyncMode;   // Host: server-authoritative, never blocks on slow clients.
+extern int32_t g_netAsyncMode;          // Host: async (the default; glue/nnbasync.h), 0 with --lockstep. Players take the host's.
 OLDNET_EXTERN int32_t g_netZeroPing;    // Client-local shot prediction (make firing feel instant).
 OLDNET_EXTERN int32_t g_netLagActive;   // Everyone: a lockstep lag dialog is open right now.
 OLDNET_EXTERN uint16_t g_netLagMask;    // Everyone: which slots are lagging.

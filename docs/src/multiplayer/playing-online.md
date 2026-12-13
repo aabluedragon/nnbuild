@@ -329,9 +329,15 @@ started from the **HOST GAME** menu allow it.
 
 ## When a player lags
 
-The usual way to run a match is called **lockstep**: the game moves forward
-only when it has every player's input for the next moment. If one player's
-input stops arriving, everyone would wait. NNBuild limits that wait.
+Matches run in **async** mode unless the host chose otherwise: the host never
+waits for a slow player, so the match does not stop. A lagging player's own
+moves still show at once on its own screen, but reach the others late. See
+[Async and lockstep](hosting.md#async-and-lockstep).
+
+A host can run the match in **lockstep** instead (`--lockstep`): the game
+moves forward only when it has every player's input for the next moment. If
+one player's input stops arriving, everyone would wait. NNBuild limits that
+wait.
 
 After half a second without progress, every player sees:
 
@@ -358,9 +364,8 @@ seconds, without a vote.
 If the lagging player catches up, the message disappears and the match
 continues. A removed player can join again, as described above.
 
-A host can also run the match in a no-wait mode. In that mode there is no
-countdown, because the match never stops for a slow player. See
-[Lockstep and no-wait mode](hosting.md#lockstep-and-no-wait-mode).
+In async mode there is no countdown, because the match never stops for a
+slow player.
 
 ## When your game loses sync
 

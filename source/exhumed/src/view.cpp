@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "palette.h"
 #include "config.h"
 #include "names.h"
+#include "nnbnet.h"   // NNBuild: ExNet_PredictView
 #include "view.h"
 #include "status.h"
 #include "exhumed.h"
@@ -625,6 +626,11 @@ void DrawView(int smoothRatio)
 
     int nPlayerSprite = PlayerList[nLocalPlayer].nSprite;
     int nPlayerOldCstat = sprite[nPlayerSprite].cstat;
+    // NNBuild: async netplay, a player: our own input in our view at once
+    // (ExNet_PredictView): the angle and the look, and where our walking goes.
+    bool bPredicted = false;
+    int16_t nFeetSect = sprite[nPlayerSprite].sectnum;
+    fix16_t nPredictedPan = 0;
     int nDoppleOldCstat = sprite[nDoppleSprite[nLocalPlayer]].cstat;
 
     if (nSnakeCam >= 0)
@@ -660,6 +666,7 @@ void DrawView(int smoothRatio)
                 + interpolate16(oeyelevel[nLocalPlayer], eyelevel[nLocalPlayer], smoothRatio);
         nSector = nPlayerViewSect[nLocalPlayer];
         nAngle = q16angle_interpolate16(PlayerList[nLocalPlayer].q16oangle, PlayerList[nLocalPlayer].q16angle, smoothRatio);
+        bPredicted = ExNet_PredictView(&playerX, &playerY, playerZ, &nSector, &nFeetSect, &nAngle, &nPredictedPan) != 0;
 
         if (!bCamera)
         {
@@ -685,10 +692,11 @@ void DrawView(int smoothRatio)
         else
         {
             viewz = playerZ + nQuake[nLocalPlayer];
-            int floorZ = sector[sprite[nPlayerSprite].sectnum].floorz;
+            int floorZ = sector[bPredicted ? nFeetSect : sprite[nPlayerSprite].sectnum].floorz;
 
             // pan = nVertPan[nLocalPlayer];
-            pan = interpolate16(PlayerList[nLocalPlayer].q16ohoriz, PlayerList[nLocalPlayer].q16horiz, smoothRatio);
+            pan = bPredicted ? nPredictedPan
+                : interpolate16(PlayerList[nLocalPlayer].q16ohoriz, PlayerList[nLocalPlayer].q16horiz, smoothRatio);
 
             if (viewz > floorZ)
                 viewz = floorZ;
@@ -702,9 +710,10 @@ void DrawView(int smoothRatio)
     {
         // code from above
         viewz = playerZ + nQuake[nLocalPlayer];
-        int floorZ = sector[sprite[nPlayerSprite].sectnum].floorz;
+        int floorZ = sector[bPredicted ? nFeetSect : sprite[nPlayerSprite].sectnum].floorz;
 
-        pan = interpolate16(PlayerList[nLocalPlayer].q16ohoriz, PlayerList[nLocalPlayer].q16horiz, smoothRatio);
+        pan = bPredicted ? nPredictedPan
+            : interpolate16(PlayerList[nLocalPlayer].q16ohoriz, PlayerList[nLocalPlayer].q16horiz, smoothRatio);
 
         if (viewz > floorZ)
             viewz = floorZ;

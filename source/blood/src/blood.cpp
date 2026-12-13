@@ -1627,6 +1627,10 @@ SWITCH switches[] = {
     { "sn", 91, 0 },
     { "latejoin", 92, 0 },   // NNBuild: host lets players join while the match runs
     { "lj", 92, 0 },
+    { "async", 120, 0 },     // NNBuild: host: async netplay, the default (glue/nnbasync.h)
+    { "as", 120, 0 },
+    { "lockstep", 121, 0 },  // NNBuild: host: lockstep netplay, every tick waits for every player
+    { "lck", 121, 0 },
     { "headless", 84, 0 },   // NNBuild: windowless server (engine sets g_forceHeadless)
     { "dedicated", 84, 0 },
     { "console", 84, 0 },
@@ -1885,6 +1889,12 @@ void ParseOptions(void)
             break;
         case 92:  // NNBuild: --latejoin: players may join the running match
             gNetLateJoin = true;
+            break;
+        case 120: // NNBuild: --async (the default)
+            gNetAsyncChoice = 1;
+            break;
+        case 121: // NNBuild: --lockstep
+            gNetAsyncChoice = 0;
             break;
 
         case 21:
@@ -2665,6 +2675,10 @@ RESTART:
                             uint32_t present = 0;
                             for (int i = connecthead; i >= 0; i = connectpoint2[i])
                                 present |= 1u << i;
+                            // Async player: what the match used for our own
+                            // player comes with the host's tick inputs.
+                            if (netAsync() && myconnectindex != connecthead)
+                                present &= ~(1u << myconnectindex);
                             if (!NNB_LockstepReady(present, gNetFifoTail, [](int p) { return gNetFifoHead[p]; }))
                                 break;
                             faketimerhandler();

@@ -85,7 +85,9 @@ static uint8_t tempbuf[NET_PACKBUF_SIZE], packbuf[NET_PACKBUF_SIZE];
 int PlayClock;
 extern SWBOOL PauseKeySet;
 
-gNET gNet;
+// NNBuild: async netplay (gNET.Async) until the host says otherwise.
+gNET gNet = [] { gNET g = {}; g.Async = TRUE; return g; }();
+int g_swNetAsync = 1;
 extern short PlayerQuitMenuLevel;
 extern SWBOOL QuitFlag;
 
@@ -144,6 +146,111 @@ int save_totalclock;
 SWBOOL GamePaused = FALSE;
 SWBOOL NetBroadcastMode = TRUE;
 SWBOOL NetModeOverride = FALSE;
+
+// ---------------------------------------------------------------------------
+// Async netplay (glue/nnbasync.h): the host never waits for a player.
+// ---------------------------------------------------------------------------
+
+// A player's outgoing inputs, each sent as the change from the one before; the
+// host decodes it against the newest input it had from that player
+// (s_asyncInLast), since the row before in the tick inputs may hold a stand-in.
+static SW_PACKET s_asyncOutPrev, s_asyncOutCur;
+// Host, for each player: its input numbering and lead, its newest input (also
+// what a stand-in repeats), and what its late inputs did that no tick took yet.
+static nnb_asyncin_t s_asyncIn[MAX_SW_PLAYERS_REG];
+static SW_PACKET s_asyncInLast[MAX_SW_PLAYERS_REG], s_asyncInCarry[MAX_SW_PLAYERS_REG];
+// Player: the host's reports of how early our inputs arrive, for our clock.
+static nnb_asyncclock_t s_asyncClock;
+
+// The match is async (master/slave only).
+static inline bool Net_Async(void)
+{
+    return gNet.Async && CommEnabled && !NetBroadcastMode;
+}
+
+// Weapon and inventory keys are numbers in the bits, acted on when they change.
+#define SW_NUMBER_BITS (SK_WEAPON_MASK | SK_INV_HOTKEY_MASK)
+
+// Async host: what a late input did that its tick's stand-in did not, kept for
+// the player's next tick: its turning added up (vehicles and turrets; the view
+// is the input's own absolute angle, which the next input carries anyway) and
+// the buttons it pressed pressed then (a weapon or inventory key only if that
+// tick has none). The game acts on a press once while it is held (FLAG_KEY),
+// so a press kept for one more tick does nothing twice.
+static void Net_AsyncCarry(SW_PACKET &carry, SW_PACKET const &late)
+{
+    carry.q16angvel = fix16_sadd(carry.q16angvel, late.q16angvel);
+    carry.q16aimvel = fix16_sadd(carry.q16aimvel, late.q16aimvel);
+    int32_t bits = late.bits;
+    if (carry.bits & SW_NUMBER_BITS)
+        bits &= ~SW_NUMBER_BITS;
+    carry.bits |= bits;
+}
+
+static void Net_AsyncTakeCarry(SW_PACKET &in, SW_PACKET &carry)
+{
+    in.q16angvel = fix16_sadd(in.q16angvel, carry.q16angvel);
+    in.q16aimvel = fix16_sadd(in.q16aimvel, carry.q16aimvel);
+    int32_t bits = carry.bits;
+    if (in.bits & SK_WEAPON_MASK)
+        bits &= ~SK_WEAPON_MASK;
+    if (in.bits & SK_INV_HOTKEY_MASK)
+        bits &= ~SK_INV_HOTKEY_MASK;
+    in.bits |= bits;
+    carry = {};
+}
+
+// Async host: the input of a tick sent without the player's: its newest input
+// without the turning (it turned once already; its view angle stays), or a
+// still one, looking the same way, once nothing has come from it for a while;
+// and what its late inputs did.
+static void Net_AsyncStandIn(int slot, SW_PACKET &in)
+{
+    SW_PACKET const &last = s_asyncInLast[slot];
+    if (NNB_AsyncStandInHolds(&s_asyncIn[slot]))
+    {
+        in = last;
+        in.q16angvel = in.q16aimvel = 0;
+    }
+    else
+    {
+        in = {};
+        in.q16ang = last.q16ang;
+        in.q16horiz = last.q16horiz;
+    }
+    Net_AsyncTakeCarry(in, s_asyncInCarry[slot]);
+}
+
+// Async host: a player's input came. It fills its own tick if that is still to
+// be sent (inputs come in order: the player's next row), and is otherwise
+// carried into the next one.
+static void Net_AsyncReceive(int slot, SW_PACKET const &in)
+{
+    PLAYERp const pp = Player + slot;
+    s_asyncInLast[slot] = in;
+    int32_t const n = NNB_AsyncArrived(&s_asyncIn[slot], (int32_t)movefifosendplc);
+    if (n < (int32_t)pp->movefifoend)
+    {
+        s_asyncIn[slot].late++;
+        Net_AsyncCarry(s_asyncInCarry[slot], in);
+        return;
+    }
+    SW_PACKET &row = pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)];
+    row = in;
+    Net_AsyncTakeCarry(row, s_asyncInCarry[slot]);
+    pp->movefifoend++;
+}
+
+static void Net_AsyncReset(void)
+{
+    s_asyncOutPrev = s_asyncOutCur = {};
+    for (int p = 0; p < MAX_SW_PLAYERS_REG; p++)
+    {
+        NNB_AsyncInReset(&s_asyncIn[p]);
+        s_asyncInLast[p] = s_asyncInCarry[p] = {};
+    }
+    NNB_AsyncClockReset(&s_asyncClock);
+}
 
 
 void netsendpacket(int ind, uint8_t* buf, int len)
@@ -889,6 +996,9 @@ InitNetVars(void)
     SyncReset();
 
     NNB_LagReset(&g_lag);
+    // Async: inputs are numbered from 0 again, each player's first one
+    // encoded and decoded against the same zeroed base.
+    Net_AsyncReset();
 
     memset(&AveragePacket, 0, sizeof(AveragePacket));
     Net_StreamReset();
@@ -960,23 +1070,41 @@ void Net_MasterSendInputs(void)
                     Player[i].movefifoend = movefifosendplc + MovesPerPacket;
             }
 
+            // Async: the host never waits for a player (its own input sets
+            // the pace); a player whose input is not here gets a stand-in.
+            if (Net_Async() && i != myconnectindex)
+            {
+                while (Player[i].movefifoend <= movefifosendplc)
+                {
+                    Net_AsyncStandIn(i, Player[i].inputfifo[Player[i].movefifoend & (MOVEFIFOSIZ - 1)]);
+                    Player[i].movefifoend++;
+                }
+                continue;
+            }
+
             if (/* (!playerquitflag[i]) && */ (Player[i].movefifoend <= movefifosendplc))
                 return;
         }
 
-        // [type], every TIMERUPDATESIZ ticks [lag 1] of each player but the
-        // host, then the input of each player in the stream, then the check
-        // values.
+        // [type], every TIMERUPDATESIZ ticks (in async also at tick 8:
+        // NNB_AsyncReportDue) [lag 1] of each player but the host, then the
+        // input of each player in the stream, then the check values.
         nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
         NNB_Put8(&w, PACKET_TYPE_MASTER_TO_SLAVE);
 
         // Fix timers and buffer/jitter value
-        if (NNB_LagUpdateDue(movefifosendplc, TIMERUPDATESIZ))
+        // Async: how early each player's inputs arrive (its lead), for its clock.
+        if (NNB_AsyncReportDue(movefifosendplc, TIMERUPDATESIZ, Net_Async()))
         {
+            static int const asyncLog = getenv("NNB_ASYNCLOG") ? 1 : 0;   // testing aid
             TRAVERSE_STREAM(i)
             {
                 if (i == connecthead) continue;
-                NNB_Put8(&w, (uint8_t)NNB_LagReport(&g_lag, i));
+                if (asyncLog && Net_Async())
+                    LOG_F(INFO, "async: tick %u player %d lead %d late %d stand-ins %d", movefifosendplc, i,
+                          (int)NNB_AsyncLeadByte(&s_asyncIn[i]), (int)s_asyncIn[i].late, (int)s_asyncIn[i].standins);
+                NNB_Put8(&w, (uint8_t)(Net_Async() ? NNB_AsyncLeadByte(&s_asyncIn[i]) : NNB_LagReport(&g_lag, i)));
+                NNB_AsyncNewReport(&s_asyncIn[i]);
             }
 
             NNB_LagClearMins(&g_lag);
@@ -1128,7 +1256,14 @@ UpdateInputs(void)
 
     memset(&AveragePacket, 0, sizeof(AveragePacket));
 
-    pp->inputfifo[Player[myconnectindex].movefifoend & (MOVEFIFOSIZ - 1)] = loc;
+    // Async player (glue/nnbasync.h): our input goes into our game at once,
+    // where the prediction plays it, and to the host; the host's tick inputs
+    // replace it with what the match used. When those are here already for
+    // this tick (our clock fell behind the host's), they stay.
+    bool const asyncPlayer = Net_Async() && myconnectindex != connecthead;
+    SW_PACKET const made = loc;
+    if (!asyncPlayer || pp->movefifoend >= Player[connecthead].movefifoend)
+        pp->inputfifo[Player[myconnectindex].movefifoend & (MOVEFIFOSIZ - 1)] = loc;
     pp->movefifoend++;
     Bmemset(&loc, 0, sizeof(loc));
 
@@ -1234,13 +1369,27 @@ UpdateInputs(void)
     {
         if (((Player[myconnectindex].movefifoend - 1) & (TIMERUPDATESIZ - 1)) == 0)
         {
-            totalclock -= synctics * NNB_LagClockShift(&g_lag, connecthead);
+            if (!asyncPlayer)
+                totalclock -= synctics * NNB_LagClockShift(&g_lag, connecthead);
             NNB_LagClearMins(&g_lag);
         }
+        // Async: keep our inputs arriving a little before the host sends
+        // their ticks; at once when the host's report comes.
+        if (asyncPlayer)
+            totalclock -= synctics * NNB_AsyncClockUpdate(&s_asyncClock);
         nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
         NNB_Put8(&w, PACKET_TYPE_SLAVE_TO_MASTER);
 
         pp = Player + myconnectindex;
+        if (asyncPlayer)
+        {
+            // As the change from the input we sent before (the host keeps it).
+            s_asyncOutPrev = s_asyncOutCur;
+            s_asyncOutCur = made;
+            EncodeBits(&s_asyncOutCur, &s_asyncOutPrev, &w);
+        }
+        else
+        {
 #if !BIT_CODEC
         NNB_PutBytes(&w, &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
 #else
@@ -1248,6 +1397,7 @@ UpdateInputs(void)
                    &pp->inputfifo[(pp->movefifoend - 2) & (MOVEFIFOSIZ - 1)],
                    &w);
 #endif
+        }
 
 #if SYNC_TEST
         AddSyncInfoToPacket(&w);
@@ -1870,7 +2020,7 @@ getpackets(void)
             unsigned int const tick = Player[connecthead].movefifoend;
             SW_NetHeardInput(otherconnectindex);
 
-            if ((tick & (TIMERUPDATESIZ - 1)) == 0)
+            if (NNB_AsyncReportDue(tick, TIMERUPDATESIZ, Net_Async()))
             {
                 TRAVERSE_STREAM(i)
                 {
@@ -1878,7 +2028,10 @@ getpackets(void)
                     // if (playerquitflag[i]) continue;
                     int8_t const lag = (int8_t)NNB_Get8(&r);
                     if (i == myconnectindex)
+                    {
                         g_lag.hostminlag = lag;
+                        NNB_AsyncClockReport(&s_asyncClock, lag);   // async: how early our inputs arrive
+                    }
                 }
             }
 
@@ -1906,6 +2059,11 @@ getpackets(void)
                     if (TEST(tempinput.bits, BIT(SK_QUIT_GAME))
                         && !TEST(pp->inputfifo[tick & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)))
                         SW_NetDroppedByHost();
+                    // Async: what the match used for the tick (a stand-in when
+                    // ours came late) replaces the input we put there and
+                    // predicted with. Our count of inputs stays ours.
+                    if (Net_Async())
+                        pp->inputfifo[tick & (MOVEFIFOSIZ - 1)] = tempinput;
                 }
                 else
                 {
@@ -1949,6 +2107,19 @@ getpackets(void)
             // Here master is receiving
             pp = Player + otherconnectindex;
             nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+
+            if (Net_Async())
+            {
+                SW_PACKET in;
+                DecodeBits(&in, &s_asyncInLast[otherconnectindex], &r);
+                SW_NetHeardInput(otherconnectindex);
+#if SYNC_TEST
+                GetSyncInfoFromPacket(&r, otherconnectindex);
+#endif
+                if (r.ok && otherconnectindex != myconnectindex)
+                    Net_AsyncReceive(otherconnectindex, in);
+                break;
+            }
 
 #if !BIT_CODEC
             NNB_GetBytes(&r, &pp->inputfifo[Player[otherconnectindex].movefifoend & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
@@ -2033,8 +2204,12 @@ getpackets(void)
             SWBOOL const hurtTeammate = NNB_Get8(&r), spawnMarkers = NNB_Get8(&r), teamPlay = NNB_Get8(&r);
             uint8_t const killLimit = NNB_Get8(&r), timeLimit = NNB_Get8(&r);
             SWBOOL const nuke = NNB_Get8(&r), hostSpectates = NNB_Get8(&r);
+            SWBOOL const async = NNB_Get8(&r);
             if (!r.ok)
                 break;
+            // Async netplay is the host's choice.
+            if (otherconnectindex == connecthead)
+                gNet.Async = async;
 
             ready2send = 0;
 

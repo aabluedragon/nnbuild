@@ -300,9 +300,10 @@ static void G_ShowParameterHelp(void)
         APPBASENAME " -gm ionfury --game-dir /path/to/Ion\\ Fury -g /path/to/DUKE3D.GRP -map E3L6\n"
         "\t\tRun Duke3D Atomic's Rabid Transit map with Ion Fury as the main game.\n"
         "\n"
-        "-as, --async\tHost: server-authoritative netplay - never stall on a slow\n"
-        "\t\tclient (their own input gets more latency instead). Default\n"
-        "\t\tis lockstep (equal lag for all).\n"
+        "-as, --async\tHost: async netplay (the default) - the match never waits for\n"
+        "\t\ta slow player; each player feels only its own connection.\n"
+        "-lck, --lockstep\tHost: lockstep netplay - every tick waits for every\n"
+        "\t\tplayer's input (the delay of the slowest player for all).\n"
         "-lj, --latejoin\tHost: start with open slots that players may join mid-game.\n"
         "-sn, --startnow\tHost: begin immediately with whoever is present (even alone);\n"
         "\t\tremaining slots stay open to join anytime. Implies --latejoin.\n"
@@ -925,17 +926,22 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                 }
                 if (!Bstrcasecmp(c + 1, "async") || !Bstrcasecmp(c + 1, "as"))
                 {
-                    // Host: server-authoritative netplay - the master never
-                    // blocks on slow clients (vs lockstep's equal-lag model).
+                    // Host: async netplay (glue/nnbasync.h), the default since
+                    // 1.0.38: the match never waits for a slow player. The host
+                    // fills a tick a player's input missed with a stand-in, and
+                    // each player predicts its own moves from its input.
                     g_netAsyncMode = TRUE;
-                    // Server-authoritative: the master picks each tick's canonical
-                    // input (a slow client's is substituted, then applied when it
-                    // arrives) and every machine - including the client itself -
-                    // simulates from that, so the game never stalls on a laggard
-                    // and stays in sync. Trade-off vs lockstep: a client's own
-                    // input has a server round-trip of latency (no local
-                    // prediction yet) instead of everyone sharing the worst lag.
-                    LOG_F(INFO, "Asynchronous (server-authoritative) netplay enabled.");
+                    LOG_F(INFO, "Async netplay (the default).");
+                    i++;
+                    continue;
+                }
+                if (!Bstrcasecmp(c + 1, "lockstep") || !Bstrcasecmp(c + 1, "lck"))
+                {
+                    // Host: lockstep netplay, as before 1.0.38: every tick
+                    // waits for every player's input, so all of them play with
+                    // the delay of the slowest (glue/nnblockstep.h).
+                    g_netAsyncMode = FALSE;
+                    LOG_F(INFO, "Lockstep netplay.");
                     i++;
                     continue;
                 }
