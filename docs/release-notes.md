@@ -30,6 +30,24 @@ before 1.0.0, and every later release contains everything they had.
   kilobytes, where a whole Duke Nukem 3D match is 200 KB and an Ion Fury one
   2.4 MB.
 
+**Fixed**
+
+- **Browser players: lists that grew lost their contents.** In the browser
+  builds a list of the program's own that had to grow could come out empty
+  and damage memory next to it: the page crashed a moment later, or went on
+  with wrong data. Found with a browser player taking the host's state; a
+  browser crash at joining in 1.0.35 was the same fault.
+- **Powerslave: four ways two computers came apart.** A bubble took the
+  angle of each computer's own player. A player who joined a running match
+  was given a save point at each computer's own player's place. With
+  `--lockstep`, every player used a heart it did not have in the first three
+  moments of a level; and when a silent player was dropped, the others were
+  dropped right after, because the match had stood still for them too.
+- **Powerslave: a player far behind stood still for good.** It now goes on
+  from the match as it is.
+- **Blood: a slow computer could never catch up** once it was far behind; it
+  now jumps to the present like the other games.
+
 **Equal delay for everyone** is still there as the host's choice, and off
 unless asked for: `--lockstep` (short `-lck`) makes every moment wait for
 every player, so all players feel the slowest connection's delay. Without it
