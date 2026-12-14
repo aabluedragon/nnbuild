@@ -2248,7 +2248,13 @@ void P_GetInput(int snum, bool uncapped)
 
     {
         // Testing aid: NNB_TESTWALK=1 walks forward and turns, in circles; 2 walks
-        // back and forth.
+        // back and forth; 3 (with NNB_TESTFACE) walks to within sight of the
+        // player it faces and stays there; 4 runs in a small circle.
+        // NNB_TESTRESPAWN=1 presses the use key while this player is dead (a
+        // new life in a deathmatch).
+        static int const testRespawn = getenv("NNB_TESTRESPAWN") ? atoi(getenv("NNB_TESTRESPAWN")) : 0;
+        if (testRespawn && p->dead_flag && (movefifoplc & 15) < 2)
+            localInput.bits |= BIT(SK_OPEN);
         static int const testWalk = getenv("NNB_TESTWALK") ? atoi(getenv("NNB_TESTWALK")) : 0;
         if (testWalk == 2)   // back and forth, 1.5 seconds each way
         {
@@ -2256,16 +2262,26 @@ void P_GetInput(int snum, bool uncapped)
             tempInput.fvel = fwd ? NORMALKEYMOVE : -NORMALKEYMOVE;
             localInput.extbits |= fwd ? EXTBIT_MOVEFORWARD : EXTBIT_MOVEBACKWARD;
         }
-        else if (testWalk)
+        else if (testWalk == 4)   // runs in a small circle
+        {
+            tempInput.fvel = NORMALKEYMOVE * 2;
+            tempInput.q16avel = F16(24);
+            localInput.extbits |= EXTBIT_MOVEFORWARD;
+        }
+        else if (testWalk == 1)
         {
             tempInput.fvel = NORMALKEYMOVE * 2;
             tempInput.q16avel = F16(((movefifoplc / 120) & 1) ? 6 : -6);
             localInput.extbits |= EXTBIT_MOVEFORWARD;
         }
-        // NNB_TESTFACE=1 turns toward the nearest other living player.
+        // NNB_TESTFACE=1 turns toward the nearest other living player; 2 does
+        // it as somebody at the screen would: from where this player's own
+        // view is (the predicted one in a network game), towards where the
+        // other is drawn.
         static int const testFace = getenv("NNB_TESTFACE") ? atoi(getenv("NNB_TESTFACE")) : 0;
         if (testFace)
         {
+            auto const p = (testFace == 2 && snum == myconnectindex && numplayers > 1) ? &predictedPlayer : g_player[snum].ps;
             int best = -1, bestDist = INT32_MAX, o;
             for (ALL_PLAYERS(o))
             {
@@ -2283,6 +2299,16 @@ void P_GetInput(int snum, bool uncapped)
                 if (delta > 1023)
                     delta -= 2048;
                 tempInput.q16avel = F16(clamp(delta, -64, 64));
+                // NNB_TESTWALK=3: keeps some way from it.
+                if (testWalk == 3 && bestDist > 0)
+                {
+                    bool const fwd = bestDist > 4096;
+                    if (bestDist > 4096 || bestDist < 1536)
+                    {
+                        tempInput.fvel = fwd ? NORMALKEYMOVE * 2 : -NORMALKEYMOVE;
+                        localInput.extbits |= fwd ? EXTBIT_MOVEFORWARD : EXTBIT_MOVEBACKWARD;
+                    }
+                }
             }
         }
         // NNB_TESTWEAPON=<n> presses weapon key n every two seconds (held for

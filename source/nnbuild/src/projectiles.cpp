@@ -1864,11 +1864,84 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
             fprintf(g_nnbTickTrace, "Z shoot %d tile %d projflag %d workslike %x player %d pred %d\n", spriteNum, projecTile,
                     (int)A_CheckSpriteTileFlags(projecTile, SFLAG_PROJECTILE), (unsigned)Proj_GetProjectile(projecTile)->workslike, playerNum, (int)oldnet_predicting);
     }
+    // Lag compensation (glue/nnbrewind.h): for a player's shot that hits at
+    // once, the other players stand where that player saw them.
+    bool const custom = A_CheckSpriteTileFlags(projecTile, SFLAG_PROJECTILE);
+    net_rewound_t rewound[MAXPLAYERS];
+    int numRewound = 0;
+    if (playerNum >= 0 && !oldnet_predicting && ud.multimode > 1)
+    {
+        bool hitscan;
+        if (custom)
+            hitscan = (Proj_GetProjectile(projecTile)->workslike & PROJECTILE_HITSCAN) != 0;
+        else
 #ifdef EDUKE32_STANDALONE
-    return A_CheckSpriteTileFlags(projecTile, SFLAG_PROJECTILE) ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos) : -1;
+            hitscan = false;
 #else
-    return A_CheckSpriteTileFlags(projecTile, SFLAG_PROJECTILE)
-         ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos)
-         : !FURY ? A_ShootHardcoded(spriteNum, projecTile, shootAng, startPos, pSprite, playerNum, pPlayer) : -1;
+            hitscan = !FURY && (projecTile == SHOTSPARK1 || projecTile == SHOTGUN || projecTile == CHAINGUN);
 #endif
+        // Testing aid: NNB_REWINDLOG=1 says of every such shot whether it hurt
+        // another player, and how far the nearest one was and whether it
+        // could be seen (as they stand now, not as they were put back).
+        static int const rewindLog = getenv("NNB_REWINDLOG") ? atoi(getenv("NNB_REWINDLOG")) : 0;
+        int nearDist = -1, nearSeen = 0, nearSprite = -1, offNow = 0, offBack = 0;
+        auto const aimOff = [&](int i) {   // how far off the shot's direction is from sprite i, in units at that sprite
+            int d = (getangle(sprite[i].x - startPos.x, sprite[i].y - startPos.y) - shootAng) & 2047;
+            if (d > 1023)
+                d -= 2048;
+            return (int)(d * 3.14159265 / 1024.0 * FindDistance2D(sprite[i].x - startPos.x, sprite[i].y - startPos.y));
+        };
+        if (rewindLog && hitscan)
+            for (int ALL_PLAYERS(q))
+            {
+                int const i = g_player[q].ps->i;
+                if (q == playerNum || (unsigned)i >= MAXSPRITES || sprite[i].statnum == MAXSTATUS || sprite[i].extra <= 0
+                    || (sprite[i].cstat & CSTAT_SPRITE_INVISIBLE))
+                    continue;
+                int const d = FindDistance2D(sprite[i].x - pSprite->x, sprite[i].y - pSprite->y);
+                if (nearDist < 0 || d < nearDist)
+                {
+                    nearDist = d;
+                    nearSprite = i;
+                    offNow = aimOff(i);
+                    nearSeen = cansee(sprite[i].x, sprite[i].y, sprite[i].z - (32 << 8), sprite[i].sectnum, startPos.x, startPos.y, startPos.z,
+                                      pSprite->sectnum);
+                }
+            }
+        if (hitscan)
+            numRewound = Net_RewindOthers(playerNum, rewound);
+        if (rewindLog && hitscan)
+        {
+            if (nearSprite >= 0)
+                offBack = aimOff(nearSprite);
+            int32_t before[MAXPLAYERS];
+            for (int ALL_PLAYERS(q))
+                before[q] = (unsigned)g_player[q].ps->i < MAXSPRITES ? actor[g_player[q].ps->i].htextra : -1;
+            int const ret = custom ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos)
+#ifdef EDUKE32_STANDALONE
+                                   : -1;
+#else
+                                   : A_ShootHardcoded(spriteNum, projecTile, shootAng, startPos, pSprite, playerNum, pPlayer);
+#endif
+            int hurt = -1;
+            for (int ALL_PLAYERS(q))
+                if (q != playerNum && (unsigned)g_player[q].ps->i < MAXSPRITES && actor[g_player[q].ps->i].htextra != before[q]
+                    && actor[g_player[q].ps->i].htextra >= 0)
+                    hurt = q;
+            LOG_F(INFO, "Lag compensation: tick %d player %d shot tile %d, view %d ticks old, %d players put back, nearest %d away %s, aimed %d beside where it is and %d beside where it was tried: %s",
+                  (int)movefifoplc - 1, playerNum, projecTile,
+                  (int)((g_player[playerNum].inputBits->extbits & EXTBIT_REWIND_MASK) >> EXTBIT_REWIND_SHIFT), numRewound, nearDist,
+                  nearSeen ? "in sight" : "hidden", offNow, offBack, hurt >= 0 ? "hit" : "miss");
+            Net_RewindBack(rewound, numRewound);
+            return ret;
+        }
+    }
+#ifdef EDUKE32_STANDALONE
+    int const ret = custom ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos) : -1;
+#else
+    int const ret = custom ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos)
+                  : !FURY ? A_ShootHardcoded(spriteNum, projecTile, shootAng, startPos, pSprite, playerNum, pPlayer) : -1;
+#endif
+    Net_RewindBack(rewound, numRewound);
+    return ret;
 }

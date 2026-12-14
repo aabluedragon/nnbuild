@@ -1768,7 +1768,7 @@ int32_t __fastcall VM_GetPlayerInput(int const playerNum, int32_t labelNum)
         case INPUT_FVEL:    return i.fvel;
         case INPUT_SVEL:    return i.svel;
         case INPUT_BITS:    return i.bits;
-        case INPUT_EXTBITS: return i.extbits;
+        case INPUT_EXTBITS: return i.extbits & ~EXTBIT_REWIND_MASK;   // (NNBuild's own bits are not a script's)
         default: EDUKE32_UNREACHABLE_SECTION(return -1);
     }
 }

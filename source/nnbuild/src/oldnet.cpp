@@ -10,10 +10,11 @@
 #include "nnbstate.h"      // NNBuild: the state a joiner receives, one container for every game
 #include "nnbresync.h"     // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"     // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+#include "nnbrewind.h"     // NNBuild: lag compensation, a shot hits what the shooter saw (every game)
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
-#include "nnbpacket.h"     // NNBuild: the bytes of a message, one writer and reader for every game
 extern int g_nnbStateKb;   // mmulti.cpp: --statekb
 extern int g_nnbNoLagComp; // mmulti.cpp: --nolagcomp
+#include "nnbpacket.h"     // NNBuild: the bytes of a message, one writer and reader for every game
 #include "masterserver.h"
 #include "netcontent.h"
 #include "serverlevel.h"
@@ -456,6 +457,88 @@ static void Net_ReadInput(nnb_reader_t *r, input_t const &base, input_t &n)
 // Async host: what a late input did that its tick's stand-in did not, kept for
 // the player's next tick: its turning and looking add up, and the buttons it
 // pressed are pressed then (a weapon choice only if that tick makes none).
+// Lag compensation (glue/nnbrewind.h). Every input says in four bits of its
+// extbits how many ticks old the view was that it was made in; every machine
+// keeps where each player's sprite was at the start of the last ticks
+// (Net_RewindRecord, once a tick); and for the length of a player's hitscan
+// shot the other players stand where that player saw them (A_Shoot).
+// The places kept are not part of a state: a machine that takes one keeps its
+// own, which are the host's when it was in step, and after a few ticks in any
+// case.
+static nnb_rewind_t g_dukeRewind;
+static int32_t g_dukeRewindLead[MAXPLAYERS];   // host: how far ahead of its tick each player's last input came
+
+static inline uint32_t Net_RewindAge(input_t const &in) { return ((uint32_t)in.extbits & EXTBIT_REWIND_MASK) >> EXTBIT_REWIND_SHIFT; }
+
+// The host: what a player's input may claim (its round trip time bounds it).
+static void Net_RewindBound(int32_t slot, input_t &in)
+{
+    uint32_t const age = NNB_RewindAllowed(Net_RewindAge(in), mmulti_slotrtt(slot), REALGAMETICSPERSEC, g_dukeRewindLead[slot],
+                                           g_nnbNoLagComp != 0);
+    in.extbits = (in.extbits & ~EXTBIT_REWIND_MASK) | (age << EXTBIT_REWIND_SHIFT);
+}
+
+// At the start of a tick, before it is counted: where everybody is.
+void Net_RewindRecord(void)
+{
+    if (ud.multimode < 2)
+        return;
+    for (int ALL_PLAYERS(p))
+    {
+        int const i = g_player[p].ps->i;
+        if ((unsigned)i >= MAXSPRITES)
+            continue;
+        auto const &s = sprite[i];
+        bool const alive = s.statnum != MAXSTATUS && s.extra > 0 && !g_player[p].ps->dead_flag && (unsigned)s.sectnum < (unsigned)numsectors;
+        NNB_RewindRecord(&g_dukeRewind, p, movefifoplc, s.x, s.y, s.z, s.sectnum, alive, 1024);
+    }
+}
+
+// Player <playerNum> shoots: the others go where it saw them. Returns how
+// many were moved, listed in <out> for Net_RewindBack.
+int Net_RewindOthers(int playerNum, net_rewound_t *out)
+{
+    if (ud.multimode < 2 || oldnet_predicting || (unsigned)playerNum >= MAXPLAYERS)
+        return 0;
+    uint32_t const age = Net_RewindAge(*g_player[playerNum].inputBits);
+    if (!age)
+        return 0;
+    // The tick being run is movefifoplc-1 (it is counted at its start).
+    int32_t const tick = movefifoplc - 1 - (int32_t)age;
+    int n = 0;
+    for (int ALL_PLAYERS(q))
+    {
+        if (q == playerNum)
+            continue;
+        int const i = g_player[q].ps->i;
+        auto const at = NNB_RewindAt(&g_dukeRewind, q, tick);
+        if (!at || (unsigned)i >= MAXSPRITES || sprite[i].statnum == MAXSTATUS || sprite[i].extra <= 0
+            || (unsigned)at->sect >= (unsigned)numsectors)
+            continue;
+        out[n].spr = (int16_t)i;
+        out[n].sect = sprite[i].sectnum;
+        out[n].pos = sprite[i].xyz;
+        n++;
+        sprite[i].x = at->x;
+        sprite[i].y = at->y;
+        sprite[i].z = at->z;
+        if (at->sect != sprite[i].sectnum)
+            changespritesect(i, at->sect);
+    }
+    return n;
+}
+
+void Net_RewindBack(net_rewound_t const *list, int n)
+{
+    for (int k = n - 1; k >= 0; k--)
+    {
+        int const i = list[k].spr;
+        sprite[i].xyz = list[k].pos;
+        if (sprite[i].sectnum != list[k].sect)
+            changespritesect(i, list[k].sect);
+    }
+}
+
 // Duke's game acts on a press once while it is held (interface_toggle), so a
 // held button kept for one more tick does nothing twice.
 static void Net_AsyncCarry(input_t &carry, input_t const &late)
@@ -466,7 +549,7 @@ static void Net_AsyncCarry(input_t &carry, input_t const &late)
     if (carry.bits & SK_WEAPON_MASK)
         bits &= ~SK_WEAPON_MASK;
     carry.bits |= bits;
-    carry.extbits |= late.extbits;
+    carry.extbits |= late.extbits & ~EXTBIT_REWIND_MASK;   // (how old its view was is the next input's to say)
 }
 
 static void Net_AsyncTakeCarry(input_t &in, input_t &carry)
@@ -494,6 +577,7 @@ static void Net_AsyncStandIn(int32_t slot, input_t &in)
     else
         in = {};
     Net_AsyncTakeCarry(in, g_asyncInCarry[slot]);
+    Net_RewindBound(slot, in);
 }
 
 // Async host: a player's input came. It fills its own tick if that is still
@@ -503,6 +587,7 @@ static void Net_AsyncReceive(int32_t slot, input_t const &in)
 {
     g_asyncInLast[slot] = in;
     int32_t const n = NNB_AsyncArrived(&g_asyncIn[slot], movefifosendplc);
+    g_dukeRewindLead[slot] = n - movefifosendplc;
     if (n < g_player[slot].movefifoend)
     {
         g_asyncIn[slot].late++;
@@ -512,6 +597,7 @@ static void Net_AsyncReceive(int32_t slot, input_t const &in)
     input_t &row = inputfifo[g_player[slot].movefifoend & (MOVEFIFOSIZ - 1)][slot];
     row = in;
     Net_AsyncTakeCarry(row, g_asyncInCarry[slot]);
+    Net_RewindBound(slot, row);
     g_player[slot].movefifoend++;
 }
 
@@ -1628,6 +1714,13 @@ void Net_HandleInput(void)
     // Put our local input into the FIFO to be processed by P_ProcessInput and such.
     // Async: when the host's inputs for this tick are here already (our clock
     // fell behind the host's), they hold what the match used, which stays.
+    // Lag compensation (glue/nnbrewind.h): how many ticks old the view is that
+    // this input is made in: its number less the ticks this machine has run.
+    // (Not in lockstep, whose inputs are not the host's to bound.)
+    netInput.extbits &= ~EXTBIT_REWIND_MASK;
+    if (g_netAsyncMode && numplayers >= 2 && !g_nnbNoLagComp)
+        netInput.extbits |= NNB_RewindOwn(g_player[myconnectindex].movefifoend, movefifoplc) << EXTBIT_REWIND_SHIFT;
+
     nsyn = &inputfifo[g_player[myconnectindex].movefifoend&(MOVEFIFOSIZ-1)][myconnectindex];
     if (!asyncPlayer || g_player[myconnectindex].movefifoend >= g_player[connecthead].movefifoend)
         *nsyn = netInput;
@@ -4148,6 +4241,7 @@ void Net_ResyncService(void)
     if (myconnectindex == connecthead)
     {
         streamHost.hz = g_nnbStateRate;
+        streamHost.kb = g_nnbStateKb;
         if (NNB_StreamHz(&streamHost) > 0)
         {
             // The state goes to every player all the time: nothing is asked
@@ -4246,7 +4340,6 @@ struct DukeJoinHost
             }
             lateJoinPending = i;
             lateJoinJoinerReady = false;
-        streamHost.kb = g_nnbStateKb;
             // Heard from from now on: the place's last occupant does not count
             // (LATEJOIN_SILENCE_MS).
             NNB_SilenceForget(&g_slotHeard, i);
@@ -5122,6 +5215,7 @@ void Net_ClearFIFO(void)
     // never) after the restart.
     g_hostEventCount = 0;
     Net_ResyncNewCount();   // and any state on its way to a player (state sync)
+    NNB_RewindReset(&g_dukeRewind);   // and where everybody was (lag compensation)
 
     // Async: inputs are numbered from 0 again, each player's first one
     // encoded and decoded against the same zeroed base.

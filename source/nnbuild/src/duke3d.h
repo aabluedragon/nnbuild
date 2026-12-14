@@ -368,6 +368,10 @@ enum
     EXTBIT_ALTFIRE      = (1 << 6),
     EXTBIT_CHAT         = (1 << 7),
     EXTBIT_CHANGETEAM   = (1 << 8),
+    // NNBuild: how many ticks old the player's view was when it made this
+    // input (lag compensation, glue/nnbrewind.h).
+    EXTBIT_REWIND_SHIFT = 24,
+    EXTBIT_REWIND_MASK  = (0xf << 24),
 };
 
 typedef struct {

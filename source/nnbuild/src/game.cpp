@@ -11849,6 +11849,8 @@ static int G_DoMoveThings_(void)
         Net_CheckPlayerQuit(i);
     }
 
+    Net_RewindRecord();   // lag compensation: where everybody is at the start of this tick
+
     movefifoplc++;
 
     // Apply any host-scheduled world change (server-console spawn / monster
