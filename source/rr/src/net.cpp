@@ -6205,8 +6205,10 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
         Net_StateCheckAgainstOwn(tick, save, saveLength);
 
     // What this computer hears goes on: its sounds and music are not stopped
-    // as a loaded game's are.
+    // as a loaded game's are. So does what the code that draws keeps in the
+    // arrays of the sprites (savegame.cpp says what).
     S_ResyncNoteVoices();
+    G_NetSnapshotKeepOwn();
 
     int const failed = G_LoadNetSnapshot((const char *)save, saveLength, true);
 
@@ -6220,6 +6222,8 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
             Net_StateCheckCompare("the host's state loaded and written again", tick, (const uint8_t *)again, againLength, save, saveLength);
         Xfree(again);
     }
+
+    G_NetSnapshotOwnBack();
 
     if (failed && failed < 200)
     {
