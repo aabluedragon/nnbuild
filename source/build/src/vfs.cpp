@@ -1593,12 +1593,26 @@ int32_t kdfread_LZ4(void *buffer, int dasizeof, int count, buildvfs_kfd fil)
 }
 
 
+// NNBuild: while this is set, what dfwrite would write in the stored form
+// goes to it and nothing to the file (which may be NULL). A state that is
+// written many times a second (the state stream) goes straight to memory
+// this way on every system; a FILE that writes to memory is something only
+// some C libraries have, and a real file cost a Windows host a file made,
+// written and read back for every state.
+void (*g_dfSink)(const void *bytes, size_t count);
+
 void dfwrite(const void *buffer, int dasizeof, int count, buildvfs_FILE fil)
 {
     if (g_dfStore)
     {
         uint32_t const bytes = (uint32_t)(dasizeof * count);
         uint8_t const head[4] = { (uint8_t)bytes, (uint8_t)(bytes >> 8), (uint8_t)(bytes >> 16), (uint8_t)(bytes >> 24) };
+        if (g_dfSink)
+        {
+            g_dfSink(head, 4);
+            g_dfSink(buffer, bytes);
+            return;
+        }
         buildvfs_fwrite(head, 1, 4, fil);
         buildvfs_fwrite(buffer, dasizeof, count, fil);
         return;

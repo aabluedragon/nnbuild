@@ -1683,6 +1683,9 @@ SWITCH switches[] = {
     { "lockstep", 121, 0 },  // NNBuild: host: lockstep netplay, every tick waits for every player
     { "lck", 121, 0 },
     { "staterate", 122, 1 }, // NNBuild: host: how many times a second the state of the match goes to every player (glue/nnbstream.h)
+    { "statekb", 123, 1 },   // NNBuild: host: at most this many KB a second of it to each player
+    { "nolagcomp", 124, 0 }, // NNBuild: host: no lag compensation (glue/nnbrewind.h)
+    { "no-lagcomp", 124, 0 },
     { "headless", 84, 0 },   // NNBuild: windowless server (engine sets g_forceHeadless)
     { "dedicated", 84, 0 },
     { "console", 84, 0 },
@@ -1954,6 +1957,20 @@ void ParseOptions(void)
                 ThrowError("Missing argument");
             nnb_netarg_ctx const cx = {};
             NNB_NetArg(&cx, "--staterate", OptArgv[0]);
+            break;
+        }
+        case 123: // NNBuild: --statekb <n>
+        {
+            if (OptArgc < 1)
+                ThrowError("Missing argument");
+            nnb_netarg_ctx const cx = {};
+            NNB_NetArg(&cx, "--statekb", OptArgv[0]);
+            break;
+        }
+        case 124: // NNBuild: --nolagcomp
+        {
+            nnb_netarg_ctx const cx = {};
+            NNB_NetArg(&cx, "--nolagcomp", NULL);
             break;
         }
 

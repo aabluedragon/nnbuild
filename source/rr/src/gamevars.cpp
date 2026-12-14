@@ -114,7 +114,7 @@ static bool gv_stored;
 static void Gv_PutBlock(const void *data, int size, int count, buildvfs_FILE fil)
 {
     if (gv_stored)
-        buildvfs_fwrite(data, size, count, fil);
+        sv_fwrite(data, size, count, fil);
     else
         dfwrite_LZ4(data, size, count, fil);
 }
@@ -155,7 +155,7 @@ static int Gv_ReadPortableValues(buildvfs_kfd kFile, intptr_t *values, int count
 
 static void Gv_WriteSavePortable(buildvfs_FILE fil)
 {
-    buildvfs_fwrite("BEG: NNBport", 12, 1, fil);
+    sv_fwrite("BEG: NNBport", 12, 1, fil);
 
     int32_t const count = B_LITTLE32(g_gameVarCount);
     Gv_PutBlock(&count, sizeof(count), 1, fil);
@@ -178,7 +178,7 @@ static void Gv_WriteSavePortable(buildvfs_FILE fil)
             Gv_WritePortableValues(fil, var.pValues, MAXSPRITES);
     }
 
-    buildvfs_fwrite("EOF: NNBport", 12, 1, fil);
+    sv_fwrite("EOF: NNBport", 12, 1, fil);
 }
 
 static int Gv_ReadSavePortable(buildvfs_kfd kFile)

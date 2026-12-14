@@ -623,8 +623,9 @@ about 100 ms (its state is 83 MB unpacked). So: a state is written once a
 frame for every player that needs one; at least a second passes between two
 repairs of one player (`NNB_RESYNC_EVERY` on the host changes it); and not
 more than a tenth of the host's time goes into it, however many players ask.
-On Linux the state is written straight to memory (`fopencookie`,
-savegame.cpp), not through `egamlj.sav`.
+The state is written straight to memory on every system (`g_dfSink` in
+vfs.cpp: `dfwrite` hands its bytes to the game's block), not through
+`egamlj.sav`.
 
 **The two sequencers** are shared: `NNB_ResyncHostRun` and
 `NNB_ResyncPlayerRun`, called once a frame **between two ticks** (never from
@@ -678,11 +679,11 @@ a game's in-place load is its rejoin test with `NNB_RESYNC_TEST=45` set:
 players join, shoot and leave while everyone reloads the host's state all
 the time (Duke: 208 loads, Ion Fury with a map cycle: 73, no difference).
 
-**What it is not.** The players' computers still run the game logic; the
-host does not stream the world as snapshots to be drawn a moment late. That
-keeps the delay at zero and the data small, and leaves room for the next
-step: predicting a player's own shots and doors by running the logic ahead
-and rolling back, for which a fast in-place state is the first half.
+**What came next.** Since 1.0.40 the host does not wait to be asked: it
+sends its state to every player all the time (§4b), and state sync is what
+is left when a host turns that off (`--staterate 0`) and the piece of it that
+carries the stream's keys. The players' computers still run the game logic
+between two states, which keeps the delay at zero.
 
 Powerslave's and Blood's parts are in §10 and §11.
 
@@ -780,6 +781,260 @@ Powerslave's and Blood's parts are in §10 and §11.
   again is compared byte by byte: 0 bytes differed in 88 loads),
   `RR_RESYNC_HOLD=<n>` (the player takes its steps once in n ticks, so n
   ticks are run again), `NNB_DESYNC_EVERY`, `NNB_SLOW_TICK`.
+
+## 4b. The state stream: the host's state, all the time (`source/glue/nnbstream.h`, every game)
+
+Since 1.0.40. State sync (§4a) repaired a player **after** a difference was
+found. The state stream does not wait for one: about ten times a second the
+host writes its state down and every player gets what changed in it, whether
+anything is wrong or not. This is the "state model" of modern netcode (the
+host has the one true world and tells everybody what it is), built on top of
+what was there:
+
+- **The host's state is the match.** Whatever a player's computer worked out
+  is replaced by the host's state as soon as the next one arrives. A
+  difference lives for a tenth of a second at most, whatever caused it (other
+  game data, a mod, floating point on another processor, a bug), and nobody
+  is told "out of sync" for it: the check values are still compared, but only
+  to count how often it happened (`NNB_STREAMLOG`).
+- **The players' computers still run the game logic** from the inputs the
+  host sends, between two states. That is where a player's own sounds and
+  messages come from, it is what the prediction of its own moves runs on, and
+  it fills the ticks between two states exactly instead of blending two
+  pictures a moment late. So nothing got slower: the delay a player feels is
+  what it was.
+- **`--staterate <n>`** on the host: states a second (default 10, at most
+  60). `--staterate 0` turns the stream off; then §4a is what repairs a
+  player, on asking, as in 1.0.39. **`--statekb <n>`**: at most n KB a second
+  to each player (default 48); when a game's states are large, fewer are
+  sent.
+
+**Two lanes.**
+
+- **Keys** are whole states that both ends hold. A key goes on the reliable
+  lane, in the pieces of a state sync message (`NNBK`), a few pieces a round
+  so that the inputs on the same lane are not held up; whole the first time
+  and at every new count of ticks (a level, a newcomer taken in), otherwise
+  as its difference from the key before. The player answers with the game's
+  DONE packet.
+- **Snapshots** are the state of one tick as its difference from a key the
+  player has answered: XOR, runs of zeros as counts, LZ4, cut into datagrams
+  of 1000 bytes on a lane that may lose them (enet's unsequenced packets; a
+  channel of its own in Blood and Redneck Rampage). A lost one is not sent
+  again: the next says the same and more. No snapshot depends on another one
+  having arrived, only on the key.
+
+A new key is made when the snapshots against the old one have grown (the
+world has moved away from it), not sooner than a second after the last. Every
+key and snapshot carries the count's number (the **epoch**, one byte); a
+player takes no snapshot of a count it has no key of.
+
+**A player takes a snapshot at the tick it is of.** The host writes a state
+right after a tick, so in the usual case the player's game has just run to
+that tick: the state replaces what the game worked out and the tick loop goes
+on. One whose tick has gone by (up to 6 ticks) is taken all the same: the
+game goes back to it and runs the ticks since again, without sound, as state
+sync did. A player 8 ticks or more behind the newest snapshot it holds
+**jumps** to the newest one whose inputs it has: a computer too slow for the
+match no longer falls behind, it skips.
+
+**Every state carries a sum of its bytes** that can be brought up to date
+from the bytes that changed, so a player knows a difference put on its key
+came out as the host's state without reading megabytes for it. A snapshot
+that does not fit (another key, another epoch, damaged) is dropped as it
+comes, and a player that cannot use what it gets asks for a whole key.
+
+**What it costs.** Measured on one machine with two players who walk and
+fire, nothing wrong, at the default of ten states a second (the middle value
+of a 25 second run; the range of the bytes is second by second):
+
+| Game | State | Host, per state | To one player | Player, per state |
+|---|---|---|---|---|
+| Duke Nukem 3D (E1L1) | 5.9 MB | 1.8 ms | 9 KB/s (4 to 33) | 1.0 ms |
+| Redneck Rampage | 6.0 MB | 2.0 ms | 7 KB/s (6 to 8) | 0.8 ms |
+| Shadow Warrior | 1.8 MB | 1.1 ms | 12 KB/s (11 to 13) | 0.7 ms |
+| Blood | 5.3 MB | 1.9 ms | 6 KB/s; 48 KB/s in a fight with monsters | 0.9 ms |
+| Exhumed | 1.0 MB | 0.2 ms | 39 KB/s (20 to 41) | 0.2 ms |
+| Ion Fury | 20.6 MB | 11 ms | 47 KB/s (the budget), 2.5 states a second | 9 ms |
+
+Three budgets keep it there (`NNB_StreamHostState`, `NNB_StreamPlayerTick`):
+
+- **The host's time**: not more than 15% of it goes into writing states
+  (`NNB_STREAM_BUDGET`); a slow host sends fewer.
+- **Bytes**: `--statekb`. A state that took a second's share of bytes holds
+  up the next one. Ion Fury comes to about 2.5 states a second with the
+  default; a host on a fast line may raise it.
+- **The player's time**: taking a state may cost a player 5% of its time
+  when nothing is wrong (`NNB_STREAM_LOAD_PERCENT`); the states in between
+  are let go by ("let go by" in the test's result). As soon as one of its
+  check values differs from the host's, the next state is taken whatever it
+  costs, and one is taken every second in any case.
+
+**Duke and Ion Fury: the lean state.** The saved game Duke writes holds the
+compiled scripts and every script variable with its name and flags: 83 MB in
+Ion Fury, most of it the same on every machine for the whole match. A state
+for a player **in** the match (`g_dfStore`: state sync and the stream)
+leaves the scripts out and writes the variables as values only
+(`Gv_WriteLive` / `Gv_ReadLive`, gamevars.cpp: per-actor variables by the
+rows of the sprites in use, as 32-bit numbers, so a 32-bit player and a
+64-bit host agree). The reader keeps its own tables and refuses a state
+whose counts do not fit ("the host's state does not fit this game's script
+variables"). 83 MB became 20. A newcomer still gets the full saved game: it
+has nothing to keep.
+
+**What a game needs for it**, beyond §4a's in-place load:
+
+- The view must survive a state taken at its own tick: what the drawing code
+  blends from (the positions of the tick before, the interpolation notes)
+  and what is this computer's alone (lights made while drawing, a model's
+  animation clock) is kept or made again. Duke: `Net_InitializePredictionKeepView`;
+  Blood: `LoadSave::LoadNetRepair` keeps the sector lighting; Redneck
+  Rampage: the drawing values are kept across a state.
+- A tick that is run again says and plays nothing.
+- The key's pieces arrive around a new count of ticks: the game must tell
+  the stream of every new count exactly once (`NNB_StreamHostNewCount`,
+  `NNB_StreamPlayerNewCount`).
+- A lossy lane of datagrams of at least 1004 bytes to each player, and from
+  the host's point of view after the tick and before the next tick's inputs
+  leave.
+
+**Tests.** `tests/statestream/run.sh [game...] [mode...]`: `clean` (two
+players walk and fire; states must flow at the rate asked for and the
+**host's count of ticks a player had worked out differently must be 0**:
+that is the test that a state taken in place changes nothing), `once` and
+`every` (the player spoils its random numbers: the stream must repair it
+without anybody being told), `behind` (a computer too slow for the match:
+it must jump and stay in), `off` (`--staterate 0`: no state may flow).
+`LINK="80 5 30"` puts delay, loss and jitter between them, `OTHERS=2` adds
+players, `HOSTOPT=--lockstep` runs it in lockstep, `MINRATE` sets the
+percent of the asked rate that must arrive (Ion Fury: 15). Switches for
+looking: `NNB_STREAMLOG=1` (one line a second on both ends: states, bytes,
+costs, late ones, jumps), `NNB_STREAM_KB`, `NNB_STREAM_HZ`, and
+`NNB_STREAMDUMP=<folder>` (a player writes the states it could not use).
+
+**What it is not, yet.** A player's own inputs still travel on the reliable
+lane, so on a line that loses packets they arrive in bursts and the host
+plays that player a little late (the stand-in input, §4). And a player's own
+shots, doors and pickups are shown when the match has played them, one round
+trip after the key was pressed; only its own movement is predicted. Running
+the whole world ahead for that ("rollback") needs a state that can be taken
+in well under a millisecond, which the Duke family's is not.
+
+### The state stream in Redneck Rampage (`source/rr/src/net.cpp`, `savegame.cpp`, `sounds.cpp`)
+
+The host sends the state of the match to every player all the time
+(`source/glue/nnbstream.h`): ten times a second, `--staterate <n>` for
+another rate, `--staterate 0` for the match of 1.0.39 (state sync only).
+
+- **The state and the load are state sync's**: `Net_WriteMatchState(true)`,
+  6.0 MB not packed, and `Net_ResyncLoad` in place. About 3 ms to write a
+  state and make its difference on the host, about 1 ms to load it.
+- **Two ways to a player.** Keys go as the pieces of a state sync message
+  (`PACKET_RESYNC_STATE`, answered with `PACKET_RESYNC_DONE`, which
+  `NNB_StreamHostAck` reads first). Snapshots go on an enet channel of their
+  own, `CHAN_STREAM`: unsequenced packets of at most 1040 bytes, host to
+  player only, so a lost one is not sent again and holds nothing up. The
+  channel is counted in `CHAN_MAX`, which every enet host and connection is
+  made with. Network version 9.
+- **Where it runs.** Host: `Net_ResyncService` runs `NNB_StreamHostPump` in
+  place of `NNB_ResyncHostRun`; `Net_StreamAfterTick`, right behind every
+  tick in `G_MoveLoop`, writes the state when one is due and flushes enet.
+  Player: packets of `CHAN_STREAM` go to `NNB_StreamPlayerDatagram` as they
+  are read; `Net_StreamTick`, before every tick in `G_MoveLoop`, takes the
+  state of that tick, and the loop looks again whether the tick can be run.
+- **A host hands out a tick's inputs before it runs that tick** (its jitter
+  buffer), so the state of a tick leaves a few milliseconds behind that
+  tick's inputs. A player that has run the tick by then goes back to the
+  state and runs that one tick again, silent.
+- **No "out of sync" while a player is fed**: `g_rrSync.streamMask` (host:
+  every player; player: the host, while it holds a key). The values are
+  still compared and counted.
+- **The view.** A state of the stream leaves the prediction alone: the copy
+  the view is drawn from (`mypos`, `omypos`...), the records of the predicted
+  ticks and their count. `Net_CorrectPrediction` after the next tick starts
+  the copy again only if the state put the player somewhere else. (State
+  sync's load starts it again every time.)
+- **Kept as this computer's own across a state**, besides what state sync
+  keeps: of a player `visibility`, `orotscrnang`, `fta`, `ftq`, `pals` and
+  the `drug_*` fields; of a sprite `dispicnum`, the clock of its model's
+  animation (`mdanimcur`, `mdanimtims`) and its Polymer light, when the
+  sprite is the same one still (`G_NetSnapshotKeepOwn`,
+  `G_NetSnapshotOwnBack`). A load in place does not make Polymer build its
+  copy of the level again, and a host does not put its lights out when it
+  writes its state for a player. `level_end_timer`, which each computer
+  counts in its own player, is taken from the host's.
+- **Sounds.** A sound whose sprite was gone before the state plays to its
+  end. After a state of a tick gone by, the sounds are looked at once the
+  ticks since have been run again (`S_ResyncSettleVoices`): one is stopped
+  only when its sprite is not the same one any more. A tick that is run
+  again does not stop all sounds a second time (diving, the end of a level).
+- **A place that changes hands** is not "there" for the stream until the
+  host's next round (`s_streamLeft`), so the one who had it is forgotten
+  first.
+- **Tests:** `tests/statestream/run.sh rr`, and `RR_STATECHECK=2` with it or
+  with `tests/rr/latejoin.sh` (`RUN_ENV`): what differs between a player's
+  own state and the host's at every state taken, by block.
+
+## 4c. Lag compensation (`source/glue/nnbrewind.h`)
+
+Since 1.0.40, in async netplay. A player sees the others where they were a
+few ticks ago: the newest tick its own computer has run. The input it makes
+now is played by the match several ticks later (the round trip, and the
+little its inputs are sent ahead). Measured in Duke, 30 ticks a second: 4 to
+5 ticks at a round trip of 40 ms, 6 at 120 ms, 10 at 200 ms. So a shot that
+hits at once, aimed dead on at a running player, always missed: in the test
+below, **0%** of such shots hit at any delay.
+
+Now the match tries such a shot against where the others were **when the
+shooter saw them**:
+
+1. **The input says how old the view was.** Four spare bits of every input
+   hold the number of the input less the ticks the player's computer had run
+   (`NNB_RewindOwn`, at most 15).
+2. **The host bounds it** when it takes the input into the match: not more
+   than the player's round trip in ticks, plus how far ahead of its tick the
+   input arrived, plus 3 (`NNB_RewindAllowed`). A changed program cannot
+   claim half a second. What the host sends on is the bounded number, so
+   every computer has the same for the tick.
+3. **Every computer keeps where every player was** at the start of each of
+   the last 16 ticks (`NNB_RewindRecord`; cleared when a player dies or is
+   moved by a teleporter).
+4. **For the length of a player's hitscan shot** the other players are put
+   back to where they were that many ticks ago, the shot is tried, and they
+   are put back (`NNB_RewindAt`). Not for rockets and other things that fly
+   (they fly in the present), not for monsters' shots, not while predicting.
+
+All of that is part of the deterministic tick (the bits are in the input as
+the host sent it, the places are recorded at the same point of the tick on
+every computer), so it costs no sync. The places kept are not part of the
+state: a computer that takes a state keeps its own.
+
+`--nolagcomp` on the host turns it off: the bits are cleared there, so
+nobody's shot goes back in time. In lockstep (`--lockstep`) there is nothing
+to compensate: the bits are zero.
+
+**The price**, as in every game that does this: a player who has just run
+behind a corner can still be hit by someone who saw them in the open a
+moment ago, by as much as the shooter's lag (bounded as above, at most half a
+second at 30 ticks).
+
+**Test.** `tests/lagcomp/run.sh` (Duke; needs the full game for its own
+map): a host, a player that runs in a circle, and a shooter behind a delay
+that turns to where it **sees** the runner and fires the pistol, with the
+aiming help off. It counts the shots fired in sight at a middling distance
+and how many hit, with and without `--nolagcomp`:
+
+| Delay each way | Hit, with | Hit, without |
+|---|---|---|
+| 20 ms | 96% | 0% |
+| 60 ms | 79 to 86% | 0% |
+| 100 ms | 100% | 0% |
+| 150 ms | 77% | 0% |
+| 60 ms, 3% loss, 20 ms jitter | 57 to 82% | 0% |
+
+`NNB_REWINDLOG=1` logs every such shot: how old the view was, how many
+players were put back, how far beside the target it was aimed where the
+target **is** and where it **was tried**.
 
 ## 5. Game data, packs, and map cycles
 

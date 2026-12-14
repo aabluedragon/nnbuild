@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbresync.h"       // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"       // NNBuild: the state stream, the host's state goes to every player all the time (every game)
 extern int g_nnbStateRate;   // mmulti.cpp: --staterate (glue/netargs.h)
+extern int g_nnbStateKb;     // mmulti.cpp: --statekb
 
 #define TIMERUPDATESIZ 32
 
@@ -6621,6 +6622,8 @@ void Net_StreamAfterTick(void)
 
     s_streamHost.hz = g_nnbStateRate;
 
+    s_streamHost.kb = g_nnbStateKb;
+
     RrStreamHost game;
     if (NNB_StreamHostState(&s_streamHost, MAXPLAYERS, game, timerGetTicks(), &g_rrSync))
         enet_host_flush(g_netServer);  // on its way now, not with the next packet
@@ -6641,6 +6644,7 @@ void Net_ResyncService(void)
     if (myconnectindex == connecthead)
     {
         s_streamHost.hz = g_nnbStateRate;
+        s_streamHost.kb = g_nnbStateKb;
 
         if (NNB_StreamHz(&s_streamHost) > 0)
         {

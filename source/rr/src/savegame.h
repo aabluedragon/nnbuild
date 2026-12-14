@@ -115,6 +115,7 @@ extern uint16_t g_nummenusaves;
 int32_t sv_updatestate(int32_t frominit);
 int32_t sv_readdiff(int32_t fil);
 uint32_t sv_writediff(FILE *fil);
+size_t sv_fwrite(const void *data, size_t size, size_t count, FILE *fil);   // NNBuild: fwrite, or to memory (savegame.cpp)
 int32_t sv_loadheader(int32_t fil, int32_t spot, savehead_t *h);
 int32_t sv_loadsnapshot(int32_t fil, int32_t spot, savehead_t *h);
 int32_t sv_saveandmakesnapshot(FILE *fil, char const *name, int8_t spot, int8_t recdiffsp, int8_t diffcompress, int8_t synccompress, bool isAutoSave = false);

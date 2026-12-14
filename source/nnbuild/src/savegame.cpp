@@ -1038,11 +1038,14 @@ corrupt:
     return -1;
 }
 
-// NNBuild: the state for a repair (state sync, oldnet.cpp) is written to
-// memory, not to a file, where the C library lets a FILE write to a function
-// (glibc: the servers). The file cost a write and a read of the whole state,
-// which is 80 MB in Ion Fury, with the match waiting. Elsewhere it goes
-// through the file, as a newcomer's state does.
+// NNBuild: the state for a player in the match (state sync and the state
+// stream, oldnet.cpp) is written to memory, not to a file: the file cost a
+// write and a read of the whole state, megabytes of it, ten times a second.
+// Everything such a state holds is written with dfwrite, which hands its
+// bytes to G_SaveMemSink while it is being written (g_dfSink, vfs.cpp): no
+// file is opened. (It used to be a FILE that writes to a function, which only
+// glibc has: a host on Windows or macOS went through the file.) A newcomer's
+// state, written once, goes through the file as before.
 static struct
 {
     uint8_t *data;
@@ -1050,11 +1053,10 @@ static struct
     bool     failed;
 } saveMem;
 
-#ifdef __GLIBC__
-static ssize_t G_SaveMemWrite(void *, const char *buf, size_t n)
+static void G_SaveMemSink(const void *buf, size_t n)
 {
     if (saveMem.failed)
-        return 0;
+        return;
     if (saveMem.size + n > saveMem.cap)
     {
         size_t cap = saveMem.cap ? saveMem.cap : ((size_t)1 << 20);
@@ -1064,17 +1066,16 @@ static ssize_t G_SaveMemWrite(void *, const char *buf, size_t n)
         if (!grown)
         {
             saveMem.failed = true;
-            return 0;
+            return;
         }
         saveMem.data = grown;
         saveMem.cap = cap;
     }
     memcpy(saveMem.data + saveMem.size, buf, n);
     saveMem.size += n;
-    return (ssize_t)n;
 }
 
-static FILE *G_OpenSaveMemory(size_t head)
+static bool G_OpenSaveMemory(size_t head)
 {
     free(saveMem.data);
     saveMem.data = nullptr;
@@ -1086,19 +1087,8 @@ static FILE *G_OpenSaveMemory(size_t head)
     saveMem.cap = head + (saveMem.last ? saveMem.last + saveMem.last / 16 : ((size_t)128 << 20)) + 65536;
     saveMem.size = head;
     saveMem.data = (uint8_t *)malloc(saveMem.cap);
-    if (!saveMem.data)
-        return nullptr;
-    cookie_io_functions_t io = {};
-    io.write = G_SaveMemWrite;
-    FILE *const fil = fopencookie(nullptr, "wb", io);
-    if (!fil)
-    {
-        free(saveMem.data);
-        saveMem.data = nullptr;
-    }
-    return fil;
+    return saveMem.data != nullptr;
 }
-#endif
 
 uint8_t *G_TakeSaveMemory(int32_t *size, int32_t *cap)
 {
@@ -1171,14 +1161,14 @@ int32_t G_SavePlayer(int32_t spot)
         if (g_modDir[0] != '/')
             Bsnprintf(temp, sizeof(temp), "%s/%s", g_modDir,fnptr);
         else Bsnprintf(temp, sizeof(temp), "%s",fnptr);
-#ifdef __GLIBC__
-        if (lateJoinSnapshot && g_netSaveMemHead > 0)
+        if (lateJoinSnapshot && g_netSaveMemHead > 0 && g_dfStore)
         {
-            if ((fil = G_OpenSaveMemory(g_netSaveMemHead)) == 0) return(-1);
+            // To memory (see G_SaveMemSink): there is no file.
+            if (!G_OpenSaveMemory(g_netSaveMemHead)) return(-1);
+            fil = nullptr;
+            g_dfSink = G_SaveMemSink;
         }
-        else
-#endif
-        if ((fil = fopen(temp,"wb")) == 0) return(-1);
+        else if ((fil = fopen(temp,"wb")) == 0) return(-1);
     }
 
     ready2send = 0;
@@ -1464,7 +1454,10 @@ int32_t G_SavePlayer(int32_t spot)
     if (lateJoinSnapshot)
         S_SimSoundWrite(fil);   // NNBuild: the game logic's sounds
 
-    fclose(fil);
+    if (g_dfSink)
+        g_dfSink = nullptr;
+    else
+        fclose(fil);
 
     if (ud.multimode < 2)
     {

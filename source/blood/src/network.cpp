@@ -47,6 +47,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbresync.h"       // NNBuild: state sync, the host's state repairs a player's in place (every game)
 #include "nnbstream.h"       // NNBuild: the state stream, the host's state goes to every player all the time (every game)
 extern int g_nnbStateRate;   // mmulti.cpp: --staterate (glue/netargs.h)
+extern int g_nnbStateKb;     // mmulti.cpp: --statekb
 #include "nnbpacket.h"       // NNBuild: writing and reading the bytes of a message (every game)
 #include "ai.h"
 #include "blood.h"
@@ -2704,6 +2705,7 @@ void netStreamAfterTick(void)
     if (gNetMode != NETWORK_SERVER || myconnectindex != connecthead || !netResyncRuns())
         return;
     s_streamHost.hz = g_nnbStateRate;
+    s_streamHost.kb = g_nnbStateKb;
     BlStreamHost game;
     if (NNB_StreamHostState(&s_streamHost, kMaxPlayers, game, timerGetTicks(), &gBloodSync))
         enet_host_flush(gNetENetServer);   // on their way now
@@ -2734,6 +2736,7 @@ void netResyncUpdate(void)
     if (gNetMode == NETWORK_SERVER && myconnectindex == connecthead)
     {
         s_streamHost.hz = g_nnbStateRate;
+        s_streamHost.kb = g_nnbStateKb;
         if (NNB_StreamHz(&s_streamHost) > 0)
         {
             // The state goes to every player all the time: nothing is asked

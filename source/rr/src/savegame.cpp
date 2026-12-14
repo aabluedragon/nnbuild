@@ -761,11 +761,15 @@ static int netsnapshot_path(char *temp, size_t size)
     return G_ModDirSnprintf(temp, size, "%s", NETSNAPSHOT_FILE);
 }
 
-// A state for a repair (state sync) is written many times in a match, and a
-// player reads it from memory (kopenmem). Where the C library can write to
-// memory through a FILE (glibc), the host writes it there as well, into the
-// block the state it is a part of is finished in: nothing goes through a
-// file and nothing is copied. Elsewhere it is written to the file as before.
+// A state for a player in the match (state sync, the state stream) is
+// written many times a second, and a player reads it from memory (kopenmem).
+// The host writes it to memory as well, into the block the state it is a
+// part of is finished in: nothing goes through a file and nothing is copied.
+// The save code writes to a FILE; for this the "file" it is given is a mark
+// (s_netMem.fil), and everything such a state writes goes through sv_fwrite,
+// which puts it into the block when the file is that mark. (It used to be a
+// FILE that writes to a function, which only glibc has: a host on Windows or
+// macOS went through a real file for every state.)
 static struct
 {
     uint8_t *data;
@@ -774,8 +778,7 @@ static struct
     FILE *   fil;
 } s_netMem;
 
-#ifdef __GLIBC__
-static ssize_t netmem_write(void *, const char *buf, size_t n)
+static size_t netmem_write(const void *buf, size_t n)
 {
     if (s_netMem.failed)
         return 0;
@@ -800,18 +803,23 @@ static ssize_t netmem_write(void *, const char *buf, size_t n)
 
     Bmemcpy(s_netMem.data + s_netMem.size, buf, n);
     s_netMem.size += n;
-    return (ssize_t)n;
+    return n;
 }
-#endif
+
+// fwrite for everything a state of the match is made of (see s_netMem).
+size_t sv_fwrite(const void *data, size_t size, size_t count, FILE *fil)
+{
+    if (fil && fil == s_netMem.fil)
+        return size ? netmem_write(data, size * count) / size : 0;
+
+    return fwrite(data, size, count, fil);
+}
 
 // How many bytes of the saved game have been written to <fil>.
 static long sv_tell(FILE *fil)
 {
     if (fil && fil == s_netMem.fil)
-    {
-        fflush(fil);
         return (long)(s_netMem.size - s_netMem.head);
-    }
 
     return ftell(fil);
 }
@@ -845,13 +853,12 @@ static int netsnapshot_write(FILE *fil, bool forRepair)
 
 // Host, for a repair: the state as G_SaveNetSnapshot writes it for one, in a
 // block of memory of its own (malloc), <head> free bytes in front of it and
-// <slack> behind: <length> bytes of state, <cap> bytes of block. NULL where
-// the C library cannot write to memory (use G_SaveNetSnapshot), or on failure.
+// <slack> behind: <length> bytes of state, <cap> bytes of block. NULL on
+// failure.
 uint8_t *G_SaveNetSnapshotInto(int32_t head, int32_t slack, int32_t *length, int32_t *cap)
 {
     *length = *cap = 0;
 
-#ifdef __GLIBC__
     // As big as the last one and a little more, so that it is not grown
     // (growing copies it).
     s_netMem.head = s_netMem.size = head;
@@ -862,19 +869,9 @@ uint8_t *G_SaveNetSnapshotInto(int32_t head, int32_t slack, int32_t *length, int
     if (!s_netMem.data)
         return NULL;
 
-    cookie_io_functions_t io = {};
-    io.write = netmem_write;
-    FILE *const fil = fopencookie(NULL, "wb", io);
-
-    if (!fil)
-    {
-        DO_FREE_AND_NULL(s_netMem.data);
-        return NULL;
-    }
-
-    s_netMem.fil = fil;
-    int failed = netsnapshot_write(fil, true);
-    failed |= fclose(fil) != 0;
+    // (The mark that stands for the file: never read or written as one.)
+    s_netMem.fil = (FILE *)&s_netMem;
+    int const failed = netsnapshot_write(s_netMem.fil, true);
     s_netMem.fil = NULL;
 
     uint8_t *    data = s_netMem.data;
@@ -908,11 +905,6 @@ uint8_t *G_SaveNetSnapshotInto(int32_t head, int32_t slack, int32_t *length, int
     *length = (int32_t)size;
     *cap = (int32_t)s_netMem.cap;
     return data;
-#else
-    UNREFERENCED_PARAMETER(head);
-    UNREFERENCED_PARAMETER(slack);
-    return NULL;
-#endif
 }
 
 // Host: returns the state in a buffer the caller frees, NULL on failure.
@@ -1276,7 +1268,7 @@ static uint8_t *writespecdata(const dataspec_t *spec, FILE *fil, uint8_t *dump)
             continue;
         else if (spec->flags & DS_STRING)
         {
-            fwrite(spec->ptr, Bstrlen((const char *)spec->ptr), 1, fil);  // not null-terminated!
+            sv_fwrite(spec->ptr, Bstrlen((const char *)spec->ptr), 1, fil);  // not null-terminated!
             continue;
         }
 
@@ -1304,7 +1296,7 @@ static uint8_t *writespecdata(const dataspec_t *spec, FILE *fil, uint8_t *dump)
                 sv_mapadd(sv_mapPart, spec - first, sv_tell(fil), (long)size * cnt, size);
 
             if (sv_stored || (spec->flags & DS_CMP) || ((spec->flags & DS_CNTMASK) == 0 && size * cnt <= savegame_comprthres))
-                fwrite(data, size, cnt, fil);
+                sv_fwrite(data, size, cnt, fil);
             else
                 dfwrite_LZ4(data, size, cnt, fil);
 
@@ -2108,11 +2100,11 @@ int32_t sv_saveandmakesnapshot(FILE *fil, char const *name, int8_t spot, int8_t 
 
 
     // write header
-    fwrite(&h, sizeof(savehead_t), 1, fil);
+    sv_fwrite(&h, sizeof(savehead_t), 1, fil);
 
     // for savegames, the file offset after the screenshot goes here;
     // for demos, we keep it 0 to signify that we didn't save one
-    fwrite("\0\0\0\0", 4, 1, fil);
+    sv_fwrite("\0\0\0\0", 4, 1, fil);
     if (spot >= 0 && waloff[TILE_SAVESHOT])
     {
         int32_t ofs;

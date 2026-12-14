@@ -3615,6 +3615,7 @@ static uint8_t *Net_BuildLateJoinState(int32_t *outLen, bool forRepair)
     g_netSaveMemHead = forRepair ? memHead : 0;
     int const saved = G_SavePlayer(LATEJOIN_SAVE_SPOT);
     g_dfStore = 0;
+    g_dfSink = nullptr;
     g_netSaveMemHead = 0;
     int32_t memSize = 0, memCap = 0;
     uint8_t *const mem = G_TakeSaveMemory(&memSize, &memCap);
@@ -4022,6 +4023,13 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     static decltype(show2dsector) myMap;
     Bmemcpy(myMap, show2dsector, sizeof(myMap));
     S_ResyncNoteVoices();   // what it hears goes on
+    // A model's animation clock is the drawing code's, counted on this
+    // computer's clock: the host's, taken ten times a second, would start
+    // every model's animation again each time.
+    static struct { int16_t picnum, statnum, cur; uint32_t tims; } myModels[MAXSPRITES];
+    if (stream)
+        for (int32_t i = 0; i < MAXSPRITES; i++)
+            myModels[i] = { sprite[i].picnum, sprite[i].statnum, spriteext[i].mdanimcur, spriteext[i].mdanimtims };
 
     // The savegame is read where it lies in the state, not from a file.
     int32_t const oddBefore = g_dfStoreOdd;
@@ -4047,6 +4055,13 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     ud.music_level = myMusicLevel;
     Bmemcpy(show2dsector, myMap, sizeof(myMap));
     S_ResyncStopStrayVoices();
+    if (stream)
+        for (int32_t i = 0; i < MAXSPRITES; i++)
+            if (sprite[i].statnum != MAXSTATUS && myModels[i].statnum != MAXSTATUS && sprite[i].picnum == myModels[i].picnum)
+            {
+                spriteext[i].mdanimcur = myModels[i].cur;
+                spriteext[i].mdanimtims = myModels[i].tims;
+            }
 
     // What the savegame does not hold, as for a newcomer.
     Bmemcpy(lateJoinGoRNG, rng, sizeof(lateJoinGoRNG));
