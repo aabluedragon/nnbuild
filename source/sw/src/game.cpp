@@ -136,7 +136,8 @@ SWBOOL Global_PLock = FALSE;
 // NNBuild: 21 since the player record lost its desync ring (glue/nnbsynccheck.h),
 // 22 since the match settings say whether the host only watches (gNET.HostSpectates):
 // saved games hold the record whole, and a game of another version does not join.
-int GameVersion = 23;   // 23: async netplay (gNET.Async, glue/nnbasync.h)
+// 23: async netplay (gNET.Async, glue/nnbasync.h).
+int GameVersion = 24;   // 24: the state stream (glue/nnbstream.h): a host sends its state all the time
 
 char DemoText[3][64];
 int DemoTextYstart = 0;
@@ -22214,6 +22215,9 @@ void MoveLoop(void)
     // State sync (latejoin.cpp), between two ticks: the host writes its state
     // down for a player whose state is not the host's any more; that player
     // takes it here, and the loop below runs the ticks since again.
+    // With the state stream (the same file) the host's state goes to every
+    // player all the time instead: written after a tick, taken before one
+    // (SW_NetStreamAfterTick and SW_NetStreamTick below).
     SW_NetResyncService();
 
     PredictAdvance();
@@ -22257,6 +22261,14 @@ void MoveLoop(void)
             break;
         }
 
+        // The state stream: the host's state of this tick, if it is here,
+        // takes the place of what this game worked out. The state may also
+        // be of another tick (one gone by, to be run again, or a later one
+        // when this computer had fallen behind): the next tick is then that
+        // one, so look again at whether it is due and its input here.
+        if (CommEnabled && SW_NetStreamTick())
+            continue;
+
         // A tick that was run before and is run again from the host's state
         // (state sync) is silent, leaves this player's view alone, and is not
         // a tick on the clock things are drawn by.
@@ -22274,6 +22286,11 @@ void MoveLoop(void)
         // flags) would then differ too.
         if (CommEnabled && (ExitLevel || QuitFlag))
             break;
+
+        // The state stream: the host's state after this tick goes to the
+        // players when one is due.
+        if (CommEnabled)
+            SW_NetStreamAfterTick();
 
         // A computer too slow for the match never gets to the end of the
         // ticks that are due: while it runs them, more come. It used to stay

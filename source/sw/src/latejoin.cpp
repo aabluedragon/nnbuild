@@ -67,6 +67,10 @@ See the GNU General Public License for more details.
 // STATE SYNC.  A player whose state of the match is not the host's any more,
 // or who has fallen far behind, is sent the host's state and takes it in
 // place while the match runs on: see the end of this file.
+//
+// THE STATE STREAM.  The host also sends that state to every player ten
+// times a second, asked or not, and a player takes each one in place at the
+// tick it is of: also at the end of this file.
 
 #include "build.h"
 #include "baselayer.h"
@@ -82,6 +86,7 @@ See the GNU General Public License for more details.
 #include "nnblatejoin.h"   // taking players into a running match (every game)
 #include "nnbstate.h"      // the state a joiner receives, one container for every game
 #include "nnbresync.h"     // state sync: the host's state repairs a player's, in place (every game)
+#include "nnbstream.h"     // the state stream: the host's state goes to every player all the time (every game)
 #include "nnbsynccheck.h"  // the check of every tick, which finds a player whose state differs
 #include "nnbpacket.h"     // the bytes of a message, one writer and reader for every game
 #include "netshared.h"
@@ -1497,6 +1502,24 @@ int SW_NetLateJoinClient(void)
 //                         nothing is wrong: every load must leave it in sync
 //   NNB_RESYNC_EVERY=<ms> (host) least time between two states for a player
 //   NNB_DESYNC_AT / NNB_DESYNC_EVERY  (player) spoil the game on purpose (sync.cpp)
+//
+// The state stream (glue/nnbstream.h): the host does not wait to be
+// asked. Ten times a second (--staterate <n>; 0: only on asking, as above) it
+// writes that same state down right after a tick and every player gets what
+// changed in it: a whole state now and then through the pieces above (a key),
+// and in between the difference from the last key, in datagrams that go once
+// and may get lost (mmulti's second lane). A player takes each one in place
+// as above, before the tick it is of (SW_NetStreamTick), or goes back to it
+// and runs the tick or two since again. No check value is acted on while
+// that goes on: a difference is gone with the next state.
+//
+// A state taken ten times a second must not be seen or heard. What is kept
+// over such a load beyond the list above: the prediction of this player and
+// its record (PredictKeep in predict.cpp: the view is drawn on from where it
+// was), and where each weapon on screen was drawn (PredictWeaponsKeep). It
+// writes nothing to the log.
+//
+//   NNB_STREAMLOG=1       a line a second with the counts, on both ends
 // ---------------------------------------------------------------------------
 extern nnb_synccheck_t g_swSync;            // sync.cpp
 void SyncMessageForget(void);               // sync.cpp
@@ -1504,6 +1527,10 @@ void PauseMultiPlayHere(SWBOOL paused);     // player.cpp
 
 static nnb_resynchost_t   s_resyncHost[MAX_SW_PLAYERS_REG];
 static nnb_resyncplayer_t s_resyncPlayer;
+// The state stream (glue/nnbstream.h): the host's side and a player's.
+extern int g_nnbStateRate;      // mmulti.cpp: --staterate (glue/netargs.h)
+static nnb_streamhost_t   s_streamHost;
+static nnb_streamplayer_t s_streamPlayer;
 static int s_resyncRerun;       // the tick being run was run before (a player, after it took a state)
 static int s_resyncGaveUp;      // a player: the host's state could not be used, three times over
 
@@ -1594,6 +1621,10 @@ void SW_NetResyncTickEnd(void)
     // are gone then.)
     if (!ExitLevel && !QuitFlag)
         ResyncPutView(&s_resyncView);
+    // That was the last of them: a sound that waited for its sprite to be
+    // made again has it now (sounds.cpp).
+    if ((int32_t)movefifoplc >= s_resyncPlayer.catchUpTo)
+        Sounds3DKeepRerunDone();
 }
 
 // The count of ticks starts again (a level, a newcomer taken in): a state on
@@ -1604,6 +1635,11 @@ void SW_NetResyncNewCount(void)
 {
     NNB_ResyncHostNewCount(s_resyncHost, MAX_SW_PLAYERS_REG);
     NNB_ResyncPlayerNewCount(&s_resyncPlayer);
+    // The state stream: the next state is a key of the new count, and a
+    // player takes no snapshot before it holds that key.
+    NNB_StreamHostNewCount(&s_streamHost);
+    NNB_StreamPlayerNewCount(&s_streamPlayer);
+    Sounds3DKeepRerunDone();    // (no tick of the old count is run again now)
     s_resyncRerun = 0;
     s_resyncGaveUp = 0;
 }
@@ -1615,9 +1651,12 @@ void SW_NetResyncNewCount(void)
 // Player: reads the host's state (an unpacked container) in place of this
 // computer's and makes its tick the next one to run. Returns NULL, or why it
 // could not.
-static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick)
+// <stream>: one of the states that come all the time (the state stream). It
+// says nothing, and leaves the prediction of this player going.
+static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick, bool stream = false)
 {
     double const t0 = timerGetFractionalTicks();
+    int32_t const was = (int32_t)movefifoplc;   // the tick this computer was about to run
     nnb_state_t state;
     // (It is not packed and is read where it lies.)
     if (!NNB_StateOpenEx(&state, container, size, NNB_GAME_SW, SW_NetSnapshotFormat(), true))
@@ -1690,6 +1729,9 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     short bossWas[3];
     memcpy(bossWas, BossSpriteNum, sizeof(bossWas));
 
+    // The weapons on screen are made anew by the load: where each was drawn
+    // last goes with it to the new one (predict.cpp).
+    PredictWeaponsKeep();
     // What this computer hears goes on: its sounds are not stopped as a
     // loaded game's are (sounds.cpp).
     Sounds3DKeepBegin();
@@ -1698,7 +1740,7 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     int soundsEnded = 0;
     if (failed > 0)
     {
-        Sounds3DKeepEnd(TRUE, &soundsEnded);
+        Sounds3DKeepEnd(TRUE, &soundsEnded, FALSE);
         return "it does not fit this version of the game";
     }
 
@@ -1723,8 +1765,10 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     // report of that moves the clock the rest of the way.
     if (gNet.Async && myconnectindex != connecthead && (int32_t)Player[myconnectindex].movefifoend < tick)
         totalclock += synctics * ((int32_t)Player[connecthead].movefifoend - (int32_t)Player[myconnectindex].movefifoend);
-    // ... but for the sounds of sprites that are not there any more.
-    int const soundsOn = Sounds3DKeepEnd(!failed, &soundsEnded);
+    // ... but for the sounds of sprites that are not there any more. (When
+    // the state is of a tick gone by, such a sprite may be made again in the
+    // ticks that are run again now: its sound waits for that.)
+    int const soundsOn = Sounds3DKeepEnd(!failed, &soundsEnded, !failed && tick < was);
     // (A boss that was dead in this computer's game and lives in the host's
     // has not been seen yet: its music begins again when it is.)
     serpwasseen = bossSeen[0] && !(bossWas[0] == -2 && BossSpriteNum[0] != -2);
@@ -1792,7 +1836,15 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     // computer's from tick + 1 on are of the state it had, and are worked out
     // again as those ticks run.
     movefifoplc = (unsigned int)tick;
-    PredictRestart(tick);
+    PredictWeaponsPut();
+    // A state of the stream is, as a rule, the one this game had worked out
+    // itself: the prediction goes on as it is, and the view with it. Only a
+    // state of a tick this game had not got to yet (it had fallen behind
+    // and jumps) leaves the prediction nothing to go on from.
+    if (stream)
+        PredictKeep(tick, tick > was);
+    else
+        PredictRestart(tick);
     // (Whether this computer's own check had found its game differing: it
     // has said so then.)
     bool const foundHere = NNB_SyncPlayerDiffers(&g_swSync, connecthead);
@@ -1806,10 +1858,15 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     // which begins again at the state's tick, will not see them). This
     // computer's log gets its line as well, as when it finds the difference
     // itself (SyncReport).
-    if (!foundHere && !NNB_ResyncInWaiting(&s_resyncPlayer.in))
-        LOG_F(ERROR, "Game out of sync with the other players (the host found it first), before move %d", tick);
-    LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms (%d sounds go on, %d do not)", tick,
-          timerGetFractionalTicks() - t0, soundsOn, soundsEnded);
+    // (Not for a state of the stream: it comes whether anything differs or
+    // not, and nobody is told. It is taken ten times a second: no line.)
+    if (!stream)
+    {
+        if (!foundHere && !NNB_ResyncInWaiting(&s_resyncPlayer.in))
+            LOG_F(ERROR, "Game out of sync with the other players (the host found it first), before move %d", tick);
+        LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms (%d sounds go on, %d do not)", tick,
+              timerGetFractionalTicks() - t0, soundsOn, soundsEnded);
+    }
     *outTick = tick;
     return nullptr;
 }
@@ -1820,6 +1877,24 @@ static void ResyncSay(int level, const char *text)
         LOG_F(WARNING, "%s", text);
     else
         LOG_F(INFO, "%s", text);
+}
+
+// Host: the state of the match at the tick it has run to (the next one it
+// runs), in a container that is not packed (free() it); NULL if it could not
+// be written down now.
+static uint8_t *ResyncWrite(int32_t *size, int32_t *tick)
+{
+    // (Written behind the room the container needs in front of its one part,
+    // so that a block of this size is not copied again.)
+    size_t rawSize = 0;
+    size_t const head = NNB_STATE_HEAD + 8;
+    uint8_t *const raw = SW_SaveNetState(&rawSize, head);
+    if (!raw)
+        return nullptr;
+    nnb_statewriter_t sw;
+    NNB_StateBeginIn(&sw, raw, (int32_t)(head + rawSize), RESYNC_SECTION, (int32_t)rawSize);
+    *tick = (int32_t)movefifoplc;
+    return NNB_StateFinish(&sw, NNB_GAME_SW, SW_NetSnapshotFormat(), movefifoplc, false, size);
 }
 
 // What the two sequencers (glue/nnbresync.h) need of this game.
@@ -1836,24 +1911,12 @@ struct SwResyncHost
     uint8_t *write(int32_t *size, int32_t *tick)
     {
         double const t0 = timerGetFractionalTicks();
-        // (Written behind the room the container needs in front of its
-        // one part, so that a block of this size is not copied again.)
-        size_t rawSize = 0;
-        size_t const head = NNB_STATE_HEAD + 8;
-        uint8_t *const raw = SW_SaveNetState(&rawSize, head);
-        if (!raw)
-        {
-            // (A state the save tables do not know; it may be possible in a moment.)
-            LOG_F(WARNING, "State sync: the match could not be written down at tick %u", movefifoplc);
-            return nullptr;
-        }
-        nnb_statewriter_t sw;
-        NNB_StateBeginIn(&sw, raw, (int32_t)(head + rawSize), RESYNC_SECTION, (int32_t)rawSize);
-        *tick = (int32_t)movefifoplc;
-        uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_SW, SW_NetSnapshotFormat(), movefifoplc, false, size);
+        uint8_t *const state = ResyncWrite(size, tick);
         if (state)
             LOG_F(INFO, "State sync: the state of tick %u (%d bytes) written in %.1f ms", movefifoplc, *size,
                   timerGetFractionalTicks() - t0);
+        else    // (a state the save tables do not know; it may be possible in a moment)
+            LOG_F(WARNING, "State sync: the match could not be written down at tick %u", movefifoplc);
         return state;
     }
     int chunk() { return LJ_CHUNK_SIZE; }
@@ -1906,6 +1969,8 @@ struct SwResyncPlayer
         mmulti_sendpacket(connecthead, pkt, w.len);
     }
     const char *load(const uint8_t *container, int32_t size, int32_t *tick) { return ResyncLoad(container, size, tick); }
+    // (The state stream's: the same, saying nothing.)
+    const char *take(const uint8_t *container, int32_t size, int32_t *tick) { return ResyncLoad(container, size, tick, true); }
     // (Which ticks are run again, and so are silent, the game loop asks tick
     // by tick: SW_NetResyncTickBegin.)
     void quiet(bool) { }
@@ -1919,20 +1984,87 @@ struct SwResyncPlayer
     void say(int level, const char *text) { ResyncSay(level, text); }
 };
 
+// The state stream's host (glue/nnbstream.h): as state sync's, and the lane
+// that may lose some.
+struct SwStreamHost : SwResyncHost
+{
+    // (Ten times a second: it says nothing.)
+    uint8_t *write(int32_t *size, int32_t *tick) { return ResyncWrite(size, tick); }
+    void stream(int p, const uint8_t *datagram, int len) { mmulti_sendstream(p, datagram, len); }
+};
+
+// What came on that lane: on a player, the pieces of the host's snapshots.
+static void StreamRead(void)
+{
+    uint8_t buf[MMULTI_STREAM_MAX];
+    int other = -1, len;
+    while ((len = mmulti_getstream(&other, buf, sizeof(buf))) > 0)
+        if (other == connecthead && !IsHost() && SW_NetResyncRepairs())
+            NNB_StreamPlayerDatagram(&s_streamPlayer, buf, len);
+}
+
+// A player, before every tick the game loop runs: the host's state of that
+// tick, if it is here, takes the place of what this game worked out. Nonzero
+// when a state was taken: the next tick to run is then the state's (the same
+// one as a rule; an earlier one, to be run again; or a later one, when this
+// computer had fallen behind), and the loop looks again at whether the input
+// for it is here.
+int SW_NetStreamTick(void)
+{
+    if (IsHost() || !ResyncApplies())
+        return 0;
+    // (Input is read from more places than the game loop: a state that came
+    // with it has to be seen before the tick it allows is run.)
+    StreamRead();
+    SwResyncPlayer game;
+    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &g_swSync);
+}
+
+// The host, right after every tick it has run: the state of the match goes
+// to the players when one is due.
+void SW_NetStreamAfterTick(void)
+{
+    if (!IsHost() || !ResyncApplies())
+        return;
+    s_streamHost.hz = g_nnbStateRate;
+    SwStreamHost game;
+    if (NNB_StreamHostState(&s_streamHost, MAX_SW_PLAYERS_REG, game, timerGetTicks(), &g_swSync))
+        mmulti_flushpackets();      // on its way now, not with the next packet of input
+}
+
 // Once a frame, between two ticks of a running match (MoveLoop).
 void SW_NetResyncService(void)
 {
+    StreamRead();
     if (!ResyncApplies())
         return;
+    uint32_t const now = timerGetTicks();
     if (IsHost())
     {
-        SwResyncHost game;
-        NNB_ResyncHostRun(s_resyncHost, MAX_SW_PLAYERS_REG, game, timerGetTicks());
+        s_streamHost.hz = g_nnbStateRate;
+        if (NNB_StreamHz(&s_streamHost) > 0)
+        {
+            // The state goes to every player all the time: nothing is asked
+            // for, and no check value is acted on (they are counted).
+            SwStreamHost game;
+            NNB_StreamHostPump(&s_streamHost, MAX_SW_PLAYERS_REG, game, now);   // (the states themselves: SW_NetStreamAfterTick)
+            g_swSync.streamMask = ~(1u << myconnectindex);
+        }
+        else
+        {
+            SwResyncHost game;
+            NNB_ResyncHostRun(s_resyncHost, MAX_SW_PLAYERS_REG, game, now);
+            g_swSync.streamMask = 0;
+        }
     }
     else
     {
         SwResyncPlayer game;
-        NNB_ResyncPlayerRun(&s_resyncPlayer, game, timerGetTicks());
+        // (First the stream's: it takes a key out of the same pieces.)
+        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now);
+        NNB_ResyncPlayerRun(&s_resyncPlayer, game, now);
+        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now, &g_swSync);
+        g_swSync.streamMask = s_streamPlayer.key.have ? 1u << connecthead : 0;
     }
 }
 
@@ -1967,6 +2099,8 @@ void SW_NetResyncPacket(int from, const uint8_t *pkt, int len)
         int32_t const at = (int32_t)NNB_Get32(&r);
         int const ok = NNB_Get8(&r);
         if (!r.ok || !host || (unsigned)from >= MAX_SW_PLAYERS_REG || from == myconnectindex)
+            break;
+        if (NNB_StreamHostAck(&s_streamHost, from, at, ok != 0))    // (the answer to a key of the state stream)
             break;
         char text[256];
         // Its values are compared again from the tick it plays on from.

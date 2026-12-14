@@ -75,7 +75,8 @@ void Terminate3DSounds(void);
 // State sync: the sounds go on while the host's state takes the place of
 // this computer's (sounds.cpp).
 void Sounds3DKeepBegin(void);
-int  Sounds3DKeepEnd(SWBOOL levelThere, int *ended);
+int  Sounds3DKeepEnd(SWBOOL levelThere, int *ended, SWBOOL rerun);
+void Sounds3DKeepRerunDone(void);   // the ticks since that state have been run again
 
 void Set3DSoundOwner(short spritenum);
 void PlaySpriteSound(short spritenum, int attrib_ndx, Voc3D_Flags flags);
