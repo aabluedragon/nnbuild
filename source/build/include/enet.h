@@ -557,6 +557,8 @@ extern "C" {
         enet_uint32  fragmentOffset;
         enet_uint16  fragmentLength;
         enet_uint16  sendAttempts;
+        enet_uint32  copyTime;   /* NNBuild: when it, or the last early copy of it, was sent (enet_protocol_send_reliable_copies) */
+        enet_uint16  copies;     /* NNBuild: early copies sent of it */
         ENetProtocol command;
         ENetPacket * packet;
     } ENetOutgoingCommand;
@@ -683,6 +685,7 @@ extern "C" {
         enet_uint32       mtu;
         enet_uint32       windowSize;
         enet_uint32       reliableDataInTransit;
+        enet_uint32       copyEpoch, copyBytes;   /* NNBuild: bytes of early copies sent since copyEpoch (their budget) */
         enet_uint16       outgoingReliableSequenceNumber;
         ENetList          acknowledgements;
         ENetList          sentReliableCommands;
@@ -956,6 +959,7 @@ extern "C" {
     ENET_API int        enet_host_send_raw_ex(ENetHost *host, ENetAddress* address, enet_uint8* data, size_t skipBytes, size_t bytesToSend);
     ENET_API void       enet_host_set_intercept(ENetHost *, const ENetInterceptCallback);
     ENET_API void       enet_host_flush(ENetHost *);
+    extern unsigned     enet_nnb_copies_sent;   /* NNBuild: early copies of small reliable packets sent (see enet_protocol_send_reliable_copies) */
     ENET_API void       enet_host_broadcast(ENetHost *, enet_uint8, ENetPacket *);
     ENET_API void       enet_host_compress(ENetHost *, const ENetCompressor *);
     ENET_API void       enet_host_channel_limit(ENetHost *, size_t);
@@ -3006,6 +3010,7 @@ extern "C" {
             enet_list_insert(enet_list_end(&peer->sentReliableCommands), enet_list_remove(&outgoingCommand->outgoingCommandList));
 
             outgoingCommand->sentTime = host->serviceTime;
+            outgoingCommand->copyTime = host->serviceTime;
 
             buffer->data       = command;
             buffer->dataLength = commandSize;
@@ -3035,6 +3040,117 @@ extern "C" {
 
         return canPing;
     } /* enet_protocol_send_reliable_outgoing_commands */
+
+    /* NNBuild: early copies of small reliable packets.
+
+       A reliable packet that gets lost is sent again when its time-out runs
+       out: the round trip and four times its variance, 150 to 400 ms on an
+       ordinary line. Everything behind it on its channel waits that long. For
+       a game that sends each tick's inputs this way, one lost datagram was a
+       freeze of a quarter of a second, a second and more often on a line
+       that loses a few percent.
+
+       So a small reliable packet that has not been acknowledged is sent
+       again BEFORE anybody can know whether it was lost: with the next
+       datagram that goes to the peer anyway (ENET_NNB_COPY_RIDE_MS after it
+       at the earliest), or alone after ENET_NNB_COPY_ALONE_MS, and once more
+       the same way. A lost datagram then costs the time to the next one (a
+       tick), not a time-out. This is what sending the last few inputs with
+       every input does, done once for everything small that must arrive.
+
+       Only the sender changes. The receiver drops what it has already and
+       acknowledges it again, as it does for any packet sent twice, and the
+       round trip is measured per datagram, so a copy does not spoil it.
+       Large packets (a state, a file) are not copied: only what is at most
+       ENET_NNB_COPY_BYTES long, and at most ENET_NNB_COPY_BUDGET bytes a
+       second to one peer. On a line with a round trip under the delays,
+       acknowledgements come first and nothing is copied.
+
+       NNB_NET_COPIES in the environment: how many copies (default 2; 0:
+       none, enet as it was). */
+    enum {
+        ENET_NNB_COPIES        = 2,
+        ENET_NNB_COPY_BYTES    = 300,
+        ENET_NNB_COPY_RIDE_MS  = 15,
+        ENET_NNB_COPY_ALONE_MS = 40,
+        ENET_NNB_COPY_BUDGET   = 24000,
+    };
+
+    unsigned enet_nnb_copies_sent;   /* for logs: early copies sent by this program */
+
+    static int enet_nnb_copies(void) {
+        static int copies = -1;
+        if (copies < 0) {
+            const char *env = getenv("NNB_NET_COPIES");
+            copies = env && *env ? atoi(env) : ENET_NNB_COPIES;
+            if (copies < 0) copies = 0;
+            if (copies > 4) copies = 4;
+        }
+        return copies;
+    }
+
+    static void enet_protocol_send_reliable_copies(ENetHost *host, ENetPeer *peer) {
+        ENetProtocol *command = &host->commands[host->commandCount];
+        ENetBuffer *buffer    = &host->buffers[host->bufferCount];
+        ENetListIterator currentCommand;
+        int const copies = enet_nnb_copies();
+        /* (a datagram goes to the peer anyway when something is in it already or is about to be put in) */
+        enet_uint32 const wait = host->commandCount > 0 || !enet_list_empty(&peer->outgoingUnreliableCommands)
+                                 ? ENET_NNB_COPY_RIDE_MS : ENET_NNB_COPY_ALONE_MS;
+
+        if (copies <= 0 || peer->state != ENET_PEER_STATE_CONNECTED) {
+            return;
+        }
+
+        if (ENET_TIME_DIFFERENCE(host->serviceTime, peer->copyEpoch) >= 1000) {
+            peer->copyEpoch = host->serviceTime;
+            peer->copyBytes = 0;
+        }
+
+        for (currentCommand = enet_list_begin(&peer->sentReliableCommands);
+             currentCommand != enet_list_end(&peer->sentReliableCommands);
+             currentCommand = enet_list_next(currentCommand)) {
+            ENetOutgoingCommand *outgoingCommand = (ENetOutgoingCommand *) currentCommand;
+            size_t commandSize;
+
+            if (outgoingCommand->packet == NULL || outgoingCommand->sendAttempts != 1 || outgoingCommand->copies >= copies ||
+                outgoingCommand->fragmentLength > ENET_NNB_COPY_BYTES ||
+                (outgoingCommand->command.header.command & ENET_PROTOCOL_COMMAND_MASK) != ENET_PROTOCOL_COMMAND_SEND_RELIABLE ||
+                ENET_TIME_DIFFERENCE(host->serviceTime, outgoingCommand->copyTime) < wait) {
+                continue;
+            }
+
+            commandSize = commandSizes[outgoingCommand->command.header.command & ENET_PROTOCOL_COMMAND_MASK];
+            if (command >= &host->commands[sizeof(host->commands) / sizeof(ENetProtocol)] ||
+                buffer + 1 >= &host->buffers[sizeof(host->buffers) / sizeof(ENetBuffer)] ||
+                peer->mtu - host->packetSize < commandSize + outgoingCommand->fragmentLength ||
+                peer->copyBytes + commandSize + outgoingCommand->fragmentLength > ENET_NNB_COPY_BUDGET) {
+                break;
+            }
+
+            ++outgoingCommand->copies;
+            outgoingCommand->copyTime = host->serviceTime;
+            peer->copyBytes += (enet_uint32) (commandSize + outgoingCommand->fragmentLength);
+            ++enet_nnb_copies_sent;
+
+            buffer->data       = command;
+            buffer->dataLength = commandSize;
+            host->packetSize  += buffer->dataLength;
+            host->headerFlags |= ENET_PROTOCOL_HEADER_FLAG_SENT_TIME;
+            *command = outgoingCommand->command;
+
+            ++buffer;
+            buffer->data       = outgoingCommand->packet->data + outgoingCommand->fragmentOffset;
+            buffer->dataLength = outgoingCommand->fragmentLength;
+            host->packetSize  += outgoingCommand->fragmentLength;
+
+            ++command;
+            ++buffer;
+        }
+
+        host->commandCount = command - host->commands;
+        host->bufferCount  = buffer - host->buffers;
+    } /* enet_protocol_send_reliable_copies */
 
     static int enet_protocol_send_outgoing_commands(ENetHost *host, ENetEvent *event, int checkForTimeouts) {
         enet_uint8 headerData[sizeof(ENetProtocolHeader) + sizeof(enet_uint32)];
@@ -3079,6 +3195,10 @@ extern "C" {
                 ) {
                     enet_peer_ping(currentPeer);
                     enet_protocol_send_reliable_outgoing_commands(host, currentPeer);
+                }
+
+                if (!enet_list_empty(&currentPeer->sentReliableCommands)) {
+                    enet_protocol_send_reliable_copies(host, currentPeer);   /* NNBuild */
                 }
 
                 if (!enet_list_empty(&currentPeer->outgoingUnreliableCommands)) {
@@ -4017,6 +4137,8 @@ extern "C" {
         }
 
         outgoingCommand->sendAttempts          = 0;
+        outgoingCommand->copies                = 0;
+        outgoingCommand->copyTime              = 0;
         outgoingCommand->sentTime              = 0;
         outgoingCommand->roundTripTimeout      = 0;
         outgoingCommand->roundTripTimeoutLimit = 0;

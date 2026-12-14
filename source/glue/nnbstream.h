@@ -18,9 +18,10 @@
 //
 //   keys       A key is a whole state both ends hold. It travels in order and
 //              with acknowledgement, in the pieces of a state sync message
-//              (the game's reliable packets), whole the first time and as its
-//              difference from the key before after that. The player answers
-//              with DONE [tick][NNB_STREAM_ACK | epoch << 8 | id][ok].
+//              (the game's reliable packets), whole the first time and at
+//              a new count of ticks, and as its difference from the key
+//              before otherwise. The player answers with
+//              DONE [tick][NNB_STREAM_ACK | epoch << 8 | id][ok].
 //   snapshots  The state of a tick as its difference from a key the player
 //              has acknowledged: one to a few datagrams that go once and may
 //              get lost (the game's lossy lane: enet's channel 1). A lost one
@@ -74,7 +75,8 @@ enum
     NNB_STREAM_MAXHZ = 60,
     NNB_STREAM_BUDGET = 15,            // percent of the host's time that may go into it
     NNB_STREAM_KB = 48,                // KB a second to one player at most, unless the host says otherwise
-    NNB_STREAM_REKEY_BYTES = 1500,     // snapshots this much larger than twice the first one against a key: a new key
+    NNB_STREAM_REKEY_BYTES = 500,      // snapshots grown by this much at least (and by half) since their key: a new key,
+    NNB_STREAM_REKEY_PAYS_MS = 3000,   // ... if what it saves in this long is more than it costs,
     NNB_STREAM_REKEY_MS = 1000,        // ... but not sooner than this after the last
     NNB_STREAM_KEY_PATIENCE_MS = 5000, // a player that has not taken the last key for this long does not hold up the next
     NNB_STREAM_KEY_ANSWER_MS = 8000,   // a key sent and not answered for this long is sent again
@@ -89,6 +91,24 @@ enum
     NNB_STREAM_LOAD_GAP_MS = 1000,     // ... but one is taken at least this often
     NNB_STREAM_ACK = 0x4b000000,       // DONE's second number for a key: this | epoch << 8 | id
 };
+
+// For NNB_STREAMLOG, with the line of every second: how many small reliable
+// packets (the tick inputs, mostly) this program sent again before anybody
+// could know they were lost (enet.h: enet_protocol_send_reliable_copies).
+unsigned mmulti_netcopies(void);   // mmulti.cpp
+
+template <typename Game>
+static inline void NNB_StreamSayCopies(Game &g)
+{
+    static unsigned said;
+    unsigned const sent = mmulti_netcopies();
+    if (sent == said)
+        return;
+    char text[120];
+    snprintf(text, sizeof(text), "Net: %u small packets sent again early, in all %u", sent - said, sent);
+    said = sent;
+    g.say(NNB_RESYNC_SAY_INFO, text);
+}
 
 // ---------------------------------------------------------------------------
 // The sum of a state's bytes: every 8 bytes as a number times a weight of
@@ -347,6 +367,8 @@ typedef struct
     uint32_t lastMs, costMs;          // when the last state was written; what that round cost
     uint32_t lastBytes;               // the largest snapshot of the last round
     uint32_t firstBytes;              // ... and of the first round against the newest key (what a state costs anyway)
+    uint32_t lastKeyBytes;            // ... and of the last round against the newest key
+    uint32_t keyDiffBytes;            // what the last key cost to send as a difference (0: none was)
     uint16_t number;                  // the next snapshot's
     int      hz;                      // states a second the game was told (0: not told; < 0: none)
     int      kb;                      // KB a second to one player at most, as the game was told (0: not told)
@@ -603,7 +625,12 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
     int32_t size = 0, tick = 0;
     uint8_t *const state = g.write(&size, &tick);
     h->statWrite += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
-    h->lastMs = now ? now : 1;
+    // The next one is due counted from when this one was, not from now: a
+    // state is written at a tick, a little after it was due, and counted
+    // from then "10" came to nine a second at 30 ticks a second.
+    h->lastMs = h->lastMs && now - (h->lastMs + every) < every ? h->lastMs + every : now;
+    if (!h->lastMs)
+        h->lastMs = 1;
     if (!state || size <= NNB_STATE_HEAD || memcmp(state, "NNBS", 4) || (NNB_StateGet16(state + 18) & NNB_STATE_PACKED))
     {
         free(state);
@@ -686,16 +713,41 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
     // snapshots against the last one have grown and everyone holds it (or
     // has had long enough to).
     bool newKey = !h->key[0].have || h->mustKey;
-    // (Some of a state changes every tick, whatever the key: a snapshot is
-    // never smaller than the first one against a key. A new key pays when
-    // the snapshots have grown well beyond that.)
-    // (Where that first size is not known, because no player held the key
-    // soon enough: beyond a fixed size. And always when a snapshot has become
-    // too large to send in half the datagrams one may take.)
+    // Some of a state changes every tick, whatever the key: a snapshot is
+    // never smaller than the one right after a key (firstBytes, which the
+    // host measures itself in the round after it made the key). What has
+    // been added to that since is what a new key takes away again, from
+    // every snapshot after it, and a new key costs about what the last one
+    // did (a key goes as its difference from the one before). So: a new key
+    // when the snapshots have grown by half and by NNB_STREAM_REKEY_BYTES at
+    // least, and the bytes it saves in NNB_STREAM_REKEY_PAYS_MS are more
+    // than it costs. And always when a snapshot has become too large to send
+    // in half the datagrams one may take.
+    // (It used to be "twice the first one and 1500 bytes more", and the
+    // first one was the first a player was SENT, a second or two after the
+    // key: Duke's snapshots stayed at 5 KB each for the first six seconds of
+    // a level, where 0.9 KB is what they cost after a key; over a slow or
+    // lossy line, where the "first one" was one against the key before, no
+    // key was made for half a minute while they grew to seven datagrams.)
+    // All of this is about the snapshots against the NEWEST key: the ones
+    // that still go to a player who holds the key before do not count.
+    bool pays = false;
+    if (h->firstBytes && h->lastKeyBytes > h->firstBytes)
+    {
+        uint32_t const grown = h->lastKeyBytes - h->firstBytes;
+        uint32_t const least = h->firstBytes / 2 > (uint32_t)NNB_STREAM_REKEY_BYTES ? h->firstBytes / 2 : (uint32_t)NNB_STREAM_REKEY_BYTES;
+        // (how many states a second go out: fewer than asked for when they are large)
+        uint32_t rate10 = (uint32_t)hz * 10;
+        uint32_t const afford10 = (uint32_t)((uint64_t)NNB_StreamBytesASecond(h) * 10 / h->lastKeyBytes);
+        if (rate10 > afford10)
+            rate10 = afford10 > 10 ? afford10 : 10;
+        uint32_t const cost = h->keyDiffBytes ? h->keyDiffBytes : h->lastKeyBytes;
+        pays = grown >= least && (uint64_t)grown * rate10 * NNB_STREAM_REKEY_PAYS_MS / 10000 >= cost;
+    }
+    else if (!h->firstBytes)
+        pays = h->lastKeyBytes > 2 * (uint32_t)NNB_STREAM_REKEY_BYTES + 2000;
     if (!newKey && now - h->key[0].madeMs >= NNB_STREAM_REKEY_MS
-        && (h->lastBytes > (uint32_t)(NNB_STREAM_MAXFRAGS * NNB_STREAM_FRAG / 2)
-            || (h->firstBytes ? h->lastBytes > 2 * h->firstBytes + NNB_STREAM_REKEY_BYTES
-                              : h->lastBytes > 2 * (uint32_t)NNB_STREAM_REKEY_BYTES)))
+        && (pays || h->lastKeyBytes > (uint32_t)(NNB_STREAM_MAXFRAGS * NNB_STREAM_FRAG / 2)))
     {
         newKey = true;
         if (now - h->key[0].madeMs < NNB_STREAM_KEY_PATIENCE_MS)
@@ -704,7 +756,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
                     newKey = false;
     }
 
-    uint32_t largest = 0;
+    uint32_t largest = 0, largestNewest = 0;
     uint8_t datagram[NNB_STREAM_FRAG_HEAD + NNB_STREAM_FRAG];
     if (h->key[0].have && !h->mustKey)
     {
@@ -722,6 +774,8 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
             int32_t const pieces = (len + NNB_STREAM_FRAG - 1) / NNB_STREAM_FRAG;
             if ((uint32_t)len > largest)
                 largest = (uint32_t)len;
+            if (which == 0 && (uint32_t)len > largestNewest)
+                largestNewest = (uint32_t)len;
             if (pieces > NNB_STREAM_MAXFRAGS)
                 continue;
             for (int32_t i = 0; i < pieces; i++)
@@ -744,8 +798,16 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
             }
         }
         h->lastBytes = largest;
-        if (!h->firstBytes && now - h->key[0].madeMs < 500)
-            h->firstBytes = largest;
+        if (largestNewest)
+            h->lastKeyBytes = largestNewest;
+        // What a state costs anyway is measured by the host itself, in the
+        // round after the key was made, whether a player holds the key yet or
+        // not. (Taken from the first snapshot a player was sent, it was the
+        // size after the second or two a key takes to get there, several
+        // times the true one, and no new key was made after it: Duke's
+        // snapshots then stayed at 5 KB each, the byte budget.)
+        if (!h->firstBytes && !newKey && snapshot(0))
+            h->firstBytes = (uint32_t)snapLen[0] > 0 ? (uint32_t)snapLen[0] : 1;
     }
 
     if (newKey)
@@ -764,7 +826,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         if (NNB_StreamKeySet(&h->key[0], body, raw, tick, sum, h->nextId++, h->epoch, now ? now : 1))
         {
             h->mustKey = false;
-            h->lastBytes = h->firstBytes = 0;
+            h->lastBytes = h->firstBytes = h->lastKeyBytes = 0;
             h->statKeys++;
         }
         else
@@ -790,11 +852,16 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
             nnb_streampeer_t *const pe = &h->peer[p];
             if (!g.there(p) || pe->sending || (pe->holds && pe->heldId == h->key[0].id))
                 continue;
-            int const which = pe->holds && h->key[1].have && pe->heldId == h->key[1].id ? 1 : 0;
+            // (Not across a new count of ticks: the key before is of another
+            // level then, and the difference from it came to more than twice
+            // the whole key.)
+            int const which = pe->holds && h->key[1].have && pe->heldId == h->key[1].id && h->key[1].epoch == h->key[0].epoch ? 1 : 0;
             if (!made[which])
             {
                 made[which] = true;
                 shared[which] = NNB_StreamKeyMessage(h, which ? &h->key[1] : nullptr, game, format, sections, &sharedLen[which]);
+                if (which && shared[which])
+                    h->keyDiffBytes = (uint32_t)sharedLen[which];
             }
             if (!shared[which])
                 continue;
@@ -839,6 +906,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
                      (long long)h->statKeyBytes, (int)raw, sc ? (unsigned)sc->streamDiffs : 0u,
                      sc && sc->streamDiffs ? (int)sc->streamDiffTick : -1);
             g.say(NNB_RESYNC_SAY_INFO, text);
+            NNB_StreamSayCopies(g);
         }
         h->statMs = now ? now : 1;
         h->statStates = h->statKeys = h->statDatagrams = 0;
@@ -1255,6 +1323,7 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
                      (unsigned)pl->jumped, (unsigned)pl->again, (unsigned)pl->noKey, (unsigned)pl->bad, (unsigned)pl->keys,
                      sc ? (unsigned)sc->streamDiffs : 0u, sc && sc->streamDiffs ? (int)sc->streamDiffTick : -1);
             g.say(NNB_RESYNC_SAY_INFO, text);
+            NNB_StreamSayCopies(g);
         }
         pl->statMs = now ? now : 1;
         pl->statCame = pl->statTaken = pl->statLate = 0;

@@ -1655,6 +1655,12 @@ void mmulti_logslotstate(int slot, const char *why)
 // Largest number of messages queued and not yet acknowledged for any peer we
 // talk to (connected peers plus a pending late joiner). Callers streaming a
 // large payload use it to keep a bounded number in flight.
+// How many small reliable packets this program has sent again before their
+// time-out (enet.h: enet_protocol_send_reliable_copies), for logs. Every
+// game's connections count, also those of the games that talk to enet
+// themselves.
+unsigned mmulti_netcopies(void) { return enet_nnb_copies_sent; }
+
 // The round trip time to a player in milliseconds, as enet measures it (0 if
 // there is no connection to it).
 int mmulti_slotrtt(int slot)
