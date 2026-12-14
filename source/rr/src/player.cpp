@@ -591,7 +591,9 @@ static int Proj_CheckBlood(vec3_t const *const srcVect, hitdata_t const *const h
     return 0;
 }
 
-int A_Shoot(int const spriteNum, int projecTile)
+// (A_Shoot, further down, is what the game calls: it puts the other players
+// where the shooter saw them around this, when a player's shot hits at once.)
+static int A_ShootNow(int const spriteNum, int projecTile)
 {
     Bassert(projecTile >= 0);
     
@@ -1654,6 +1656,121 @@ growspark_rr:
     }
 
     return -1;
+}
+
+// NNBuild, lag compensation (glue/nnbrewind.h): whether what is shot hits at
+// once: a line through the level, tried against the sprites as they stand at
+// that moment. That is the crowbar and a kick, the pistol, the scattergun, the
+// rifle (and the gun of the motorcycle, which is the rifle's), the ripsaw up
+// close, and in Rides Again the sling blade. Everything else a player shoots
+// is a sprite that flies or lies (dynamite, the crossbow, the alien's gun, the
+// teat gun, a powder keg, a bowling ball), and it flies in the present.
+static bool A_ShotHitsAtOnce(int projecTile)
+{
+    switch (DYNAMICTILEMAP(projecTile))
+    {
+        case KNEE__STATIC:
+        case SHOTSPARK1__STATIC:
+        case SHOTGUN__STATIC:
+        case CHAINGUN__STATIC:
+        case GROWSPARK__STATIC:
+            return true;
+        case SLINGBLADE__STATICRR:
+            return RRRA;
+        case DN64TILE2596__STATIC:
+        case DN64TILE2597__STATIC:
+        case DN64TILE2598__STATIC:
+        case DN64TILE2599__STATIC:
+            return REALITY;
+        default:
+            return false;
+    }
+}
+
+// What the game calls to shoot. For a player's shot that hits at once, in a
+// match, the other players stand where that player saw them for the length of
+// the shot (Net_RewindOthers, net.cpp): the aim at the one in the crosshair,
+// the help with aiming and the line of the shot itself are all tried against
+// them there. Then they are where they were, and what the shot did stays.
+int A_Shoot(int const spriteNum, int projecTile)
+{
+    spritetype const *const pSprite   = &sprite[spriteNum];
+    int const               playerNum = (pSprite->picnum == APLAYER) ? P_GetP(pSprite) : -1;
+
+    if (ud.multimode < 2 || (unsigned)playerNum >= MAXPLAYERS || g_player[playerNum].ps->i != spriteNum || !A_ShotHitsAtOnce(projecTile))
+        return A_ShootNow(spriteNum, projecTile);
+
+    net_rewound_t rewound[MAXPLAYERS];
+
+    // Testing aid: NNB_REWINDLOG=1 says of every such shot whether it hurt
+    // another player, and how far the nearest one was and whether it could
+    // be seen (as they stand now, not as they were put back).
+    static int const rewindLog = getenv("NNB_REWINDLOG") ? atoi(getenv("NNB_REWINDLOG")) : 0;
+
+    if (!rewindLog)
+    {
+        int const numRewound = Net_RewindOthers(playerNum, rewound);
+        int const ret        = A_ShootNow(spriteNum, projecTile);
+        Net_RewindBack(rewound, numRewound);
+        return ret;
+    }
+
+    DukePlayer_t const *const pPlayer  = g_player[playerNum].ps;
+    vec3_t const              startPos = { pPlayer->pos.x, pPlayer->pos.y, pPlayer->pos.z + pPlayer->pyoff + ZOFFSET6 };
+    int const                 shootAng = fix16_to_int(pPlayer->q16ang);
+
+    auto const aimOff = [&](int i) {   // how far off the shot's direction is from sprite i, in units at that sprite
+        int d = (getangle(sprite[i].x - startPos.x, sprite[i].y - startPos.y) - shootAng) & 2047;
+        if (d > 1023)
+            d -= 2048;
+        return (int)(d * 3.14159265 / 1024.0 * FindDistance2D(sprite[i].x - startPos.x, sprite[i].y - startPos.y));
+    };
+
+    int nearDist = -1, nearSeen = 0, nearSprite = -1, offNow = 0, offBack = 0;
+
+    for (int TRAVERSE_CONNECT(q))
+    {
+        int const i = g_player[q].ps->i;
+
+        if (q == playerNum || (unsigned)i >= MAXSPRITES || sprite[i].statnum == MAXSTATUS || sprite[i].extra <= 0
+            || (sprite[i].cstat & CSTAT_SPRITE_INVISIBLE))
+            continue;
+
+        int const d = FindDistance2D(sprite[i].x - pSprite->x, sprite[i].y - pSprite->y);
+
+        if (nearDist < 0 || d < nearDist)
+        {
+            nearDist   = d;
+            nearSprite = i;
+            offNow     = aimOff(i);
+            nearSeen   = cansee(sprite[i].x, sprite[i].y, sprite[i].z - (32 << 8), sprite[i].sectnum, startPos.x, startPos.y, startPos.z,
+                                pSprite->sectnum);
+        }
+    }
+
+    int const numRewound = Net_RewindOthers(playerNum, rewound);
+
+    if (nearSprite >= 0)
+        offBack = aimOff(nearSprite);
+
+    int32_t before[MAXPLAYERS];
+    for (int TRAVERSE_CONNECT(q))
+        before[q] = (unsigned)g_player[q].ps->i < MAXSPRITES ? actor[g_player[q].ps->i].extra : -1;
+
+    int const ret = A_ShootNow(spriteNum, projecTile);
+
+    int hurt = -1;
+    for (int TRAVERSE_CONNECT(q))
+        if (q != playerNum && (unsigned)g_player[q].ps->i < MAXSPRITES && actor[g_player[q].ps->i].extra != before[q]
+            && actor[g_player[q].ps->i].extra >= 0)
+            hurt = q;
+
+    LOG_F(INFO, "Lag compensation: tick %d player %d shot tile %d, view %d ticks old, %d players put back, nearest %d away %s, aimed %d beside where it is and %d beside where it was tried: %s",
+          (int)movefifoplc - 1, playerNum, projecTile, Net_RewindAge(playerNum), numRewound, nearDist, nearSeen ? "in sight" : "hidden",
+          offNow, offBack, hurt >= 0 ? "hit" : "miss");
+
+    Net_RewindBack(rewound, numRewound);
+    return ret;
 }
 
 void A_DHShoot(int const playerNum)
@@ -3729,6 +3846,72 @@ void P_GetInput(int playerNum)
     }
     else if (BUTTON(gamefunc_Dpad_Aiming))
         input.fvel = 0;
+
+    {
+        // NNBuild, testing aids (tests/lagcomp/rr.sh): each does nothing
+        // without its environment variable.
+        // NNB_TESTRESPAWN=1 presses the use key while this player is dead (a
+        // new life in a deathmatch).
+        static int const testRespawn = getenv("NNB_TESTRESPAWN") ? atoi(getenv("NNB_TESTRESPAWN")) : 0;
+        if (testRespawn && pPlayer->dead_flag && (movefifoplc & 15) < 2)
+            localInput.bits |= 1u << SK_OPEN;
+
+        // NNB_TESTWALK=4 runs in a small circle; 3 (with NNB_TESTFACE) walks
+        // to within sight of the player it faces and stays there.
+        static int const testWalk = getenv("NNB_TESTWALK") ? atoi(getenv("NNB_TESTWALK")) : 0;
+        if (testWalk == 4)
+        {
+            input.fvel    = NORMALKEYMOVE * 2;
+            input.q16avel = F16(24);
+        }
+
+        // NNB_TESTFACE=1 turns towards the nearest other living player; 2 does
+        // it as somebody at the screen would: from where this player's own
+        // view is (the predicted one in a network game), towards where the
+        // other is drawn.
+        static int const testFace = getenv("NNB_TESTFACE") ? atoi(getenv("NNB_TESTFACE")) : 0;
+        if (testFace)
+        {
+            bool const   ownView = testFace == 2 && playerNum == myconnectindex && numplayers > 1;
+            vec3_t const from    = ownView ? mypos : pPlayer->pos;
+            int const    fromAng = fix16_to_int(ownView ? myang : pPlayer->q16ang);
+            int          best = -1, bestDist = INT32_MAX;
+
+            for (int TRAVERSE_CONNECT(o))
+            {
+                auto const op = g_player[o].ps;
+
+                if (o == playerNum || (unsigned)op->i >= MAXSPRITES || sprite[op->i].extra <= 0 || (sprite[op->i].cstat & CSTAT_SPRITE_INVISIBLE))
+                    continue;
+
+                int const d = FindDistance2D(sprite[op->i].x - from.x, sprite[op->i].y - from.y);
+
+                if (d < bestDist)
+                    best = o, bestDist = d;
+            }
+
+            if (best >= 0)
+            {
+                auto const &other = sprite[g_player[best].ps->i];
+                int        delta = (getangle(other.x - from.x, other.y - from.y) - fromAng) & 2047;
+
+                if (delta > 1023)
+                    delta -= 2048;
+
+                input.q16avel = F16(clamp(delta, -64, 64));
+
+                // NNB_TESTWALK=3: keeps some way from it.
+                if (testWalk == 3 && bestDist > 0 && (bestDist > 4096 || bestDist < 1536))
+                    input.fvel = bestDist > 4096 ? NORMALKEYMOVE * 2 : -NORMALKEYMOVE;
+            }
+        }
+
+        // NNB_TESTFIRE=1 holds the fire button for a second, then lets go for
+        // a second.
+        static int const testFire = getenv("NNB_TESTFIRE") ? atoi(getenv("NNB_TESTFIRE")) : 0;
+        if (testFire && ((movefifoplc / 30) & 1))
+            localInput.bits |= 1u << SK_FIRE;
+    }
 
     localInput.extbits = (BUTTON(gamefunc_Move_Forward) || (input.fvel > 0));
     localInput.extbits |= (BUTTON(gamefunc_Move_Backward) || (input.fvel < 0)) << 1;

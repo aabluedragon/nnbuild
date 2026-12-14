@@ -36,13 +36,15 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // net packet specification/compatibility version
 // 2: NNBuild, joining a running match (larger sync records, the players of a
 //    new game named in its packet, a player's settings in the first packet)
-#define NETVERSION    9   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
+#define NETVERSION   10   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
                           // 5: that state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h
                           // 6: whether the host only watches, in the new game and in that state (g_netHostSpectates)
                           // 7: async netplay (glue/nnbasync.h): the host's choice in the new game and that state
                           // 8: state sync (glue/nnbresync.h): three packets, and section MORE in that state
                           // 9: the state stream (glue/nnbstream.h): the host sends that state all the time, its keys in
                           //    the pieces of a state sync message and the rest on a channel of its own (CHAN_STREAM)
+                          // 10: lag compensation (glue/nnbrewind.h): an input says how old the view was it was made in,
+                          //    one more part of an input as it travels (Net_InputChanges, flag 512)
 
 extern ENetHost       *g_netClient;
 extern ENetHost       *g_netServer;
@@ -293,6 +295,12 @@ void    Net_ResyncService(void);     // between two ticks, every frame of a matc
 void    Net_ResyncBeforeTick(void);  // before every tick
 bool    Net_StreamTick(void);        // a player, before every tick: takes the host's state of that tick (the state stream); true: one was taken
 void    Net_StreamAfterTick(void);   // the host, after every tick: the state goes to the players when one is due
+// NNBuild: lag compensation (glue/nnbrewind.h, net.cpp): a shot that hits at once is tried against what the shooter saw.
+struct net_rewound_t { int16_t spr, sect; vec3_t pos; };
+void    Net_RewindRecord(void);      // at the start of every tick: where everybody is
+int     Net_RewindAge(int playerNum);   // how many ticks old the view was that the player's input of this tick was made in
+int     Net_RewindOthers(int playerNum, net_rewound_t *out);   // the player shoots: the others go where it saw them
+void    Net_RewindBack(net_rewound_t const *list, int n);      // and back, right after the shot
 void    Net_ResyncTestSlowTick(void);   // after every tick a player runs: a test's computer too slow for the match
 bool    Net_ResyncQuiet(void);       // player: a tick is run again after a state was taken (no sound, nothing said)
 bool    Net_ResyncApplies(void);     // the match has a host whose state repairs a player's
@@ -490,6 +498,11 @@ void    faketimerhandler(void);
 #define Net_ResyncBeforeTick(...) ((void)0)
 #define Net_StreamTick(...) false
 #define Net_StreamAfterTick(...) ((void)0)
+struct net_rewound_t { int16_t spr, sect; vec3_t pos; };
+#define Net_RewindRecord(...) ((void)0)
+#define Net_RewindAge(...) 0
+#define Net_RewindOthers(...) 0
+#define Net_RewindBack(...) ((void)0)
 #define Net_ResyncTestSlowTick(...) ((void)0)
 #define Net_ResyncQuiet(...) false
 #define Net_ResyncApplies(...) false

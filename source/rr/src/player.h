@@ -125,6 +125,11 @@ typedef struct {
     int16_t fvel, svel;
     fix16_t q16avel, q16horz;
     int8_t extbits;
+    // NNBuild: how many ticks old the player's view was when it made this
+    // input (lag compensation, glue/nnbrewind.h). The game's bits are all
+    // taken, so it has a byte of its own, where the structure had room: the
+    // size of an input is what it was.
+    uint8_t rewind;
 } input_t;
 
 #pragma pack(push,1)

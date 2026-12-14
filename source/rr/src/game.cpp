@@ -9164,6 +9164,8 @@ int G_DoMoveThings(void)
     if (P_Spectates(connecthead))
         Bmemset(g_player[connecthead].inputBits, 0, sizeof(input_t));
 
+    Net_RewindRecord();   // NNBuild, lag compensation: where everybody is at the start of this tick
+
     movefifoplc++;
 
     G_UpdateInterpolations();
