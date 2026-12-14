@@ -707,7 +707,7 @@ short netGetPacket(short *pSource, char *pMessage)
 // at a running player would be a step beside it.
 //
 // The places kept are not part of a state: a computer that takes one keeps
-// its own, which are the host's when it was in step, and after 16 ticks in
+// its own, which are the host's when it was in step, and after 32 ticks in
 // any case. The bits are read from the inputs of the last ticks (gFifoInput),
 // which every computer has as the host sent them; they are not kept in the
 // players' records.

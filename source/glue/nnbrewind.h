@@ -56,12 +56,15 @@ typedef struct
     int32_t tick;               // the tick at whose start the player was here (-1: none)
     int32_t x, y, z;
     int32_t sect;
-    int32_t ok;                 // alive, and not moved in one step since (a teleport, a new life)
+    int32_t ok;                 // alive
+    int32_t since;              // the first tick of the walk this place belongs to: the player has not died,
+                                // been moved in one step (a teleporter) or begun a new life from then to <tick>
 } nnb_rewindat_t;
 
 typedef struct
 {
     nnb_rewindat_t at[NNB_REWIND_PLAYERS][NNB_REWIND_TICKS];
+    int32_t now;                // the tick last recorded: the one being run (-1: none)
 } nnb_rewind_t;
 
 // Nothing kept (a new count of ticks: a level, a newcomer taken in; on every
@@ -72,39 +75,75 @@ static inline void NNB_RewindReset(nnb_rewind_t *rw)
     for (auto &player : rw->at)
         for (auto &at : player)
             at.tick = -1;
+    rw->now = -1;
 }
 
 // After tick <tick>-1 has run: where player <p> is at the start of tick
 // <tick>. <alive>: it can be hit. <jump>: a step longer than this in x or y
-// is not a walk (a teleport, a new life): what was kept before is forgotten,
-// so that nobody is shot at the place it has left that way.
+// is not a walk (a teleport, a new life): a shot is not tried against a place
+// the player has left that way, nor against one from before it last died.
+//
+// Nothing is rubbed out for that: each place says since which tick the player
+// has walked without a break (<since>), and NNB_RewindAt asks the newest one.
+// A machine that takes a state of an earlier tick runs the ticks since again
+// (the state stream, several times a second), and those ticks must find what
+// they found the first time, and what the host found: a death in a tick that
+// is about to be run again has not happened yet.
 static inline void NNB_RewindRecord(nnb_rewind_t *rw, int p, int32_t tick, int32_t x, int32_t y, int32_t z, int32_t sect, bool alive,
                                     int32_t jump)
 {
-    if ((unsigned)p >= NNB_REWIND_PLAYERS)
+    if ((unsigned)p >= NNB_REWIND_PLAYERS || tick < 0)
         return;
+    rw->now = tick;
     nnb_rewindat_t *const slot = &rw->at[p][tick & (NNB_REWIND_TICKS - 1)];
-    nnb_rewindat_t const *const prev = &rw->at[p][(tick - 1) & (NNB_REWIND_TICKS - 1)];
-    bool const jumped = prev->tick == tick - 1 && prev->ok && (abs(x - prev->x) > jump || abs(y - prev->y) > jump);
-    if (!alive || jumped)
-        for (auto &at : rw->at[p])
-            at.ok = 0;
+    // The place before this one: of the tick before, or of the last tick kept
+    // when ticks were left out (a machine that was behind and went straight to
+    // the host's state: it has no places of the ticks it never ran).
+    nnb_rewindat_t const *prev = nullptr;
+    int32_t steps = 1;
+    for (; steps < NNB_REWIND_TICKS && steps <= tick; steps++)
+    {
+        nnb_rewindat_t const *const at = &rw->at[p][(tick - steps) & (NNB_REWIND_TICKS - 1)];
+        if (at->tick == tick - steps)
+        {
+            prev = at;
+            break;
+        }
+    }
+    int64_t const far = (int64_t)jump * steps;
+    bool const walked = alive && prev && prev->ok && llabs((int64_t)x - prev->x) <= far && llabs((int64_t)y - prev->y) <= far;
+    int32_t const since = walked ? prev->since : tick;
     slot->tick = tick;
     slot->x = x;
     slot->y = y;
     slot->z = z;
     slot->sect = sect;
     slot->ok = alive ? 1 : 0;
+    slot->since = since;
 }
 
 // Where player <p> was at the start of tick <tick>, or NULL if that is not
-// kept (too long ago, or it has teleported or died since).
+// kept (too long ago, or it has teleported or died between then and the tick
+// being run).
 static inline const nnb_rewindat_t *NNB_RewindAt(const nnb_rewind_t *rw, int p, int32_t tick)
 {
-    if ((unsigned)p >= NNB_REWIND_PLAYERS || tick < 0)
+    if ((unsigned)p >= NNB_REWIND_PLAYERS || tick < 0 || tick > rw->now)
         return nullptr;
     nnb_rewindat_t const *const at = &rw->at[p][tick & (NNB_REWIND_TICKS - 1)];
-    return at->tick == tick && at->ok ? at : nullptr;
+    if (at->tick != tick || !at->ok)
+        return nullptr;
+    // The newest place of the player up to the tick being run says whether
+    // its walk reaches back as far as <tick>. (Places of later ticks, left
+    // from before a state of an earlier tick was taken, do not count.)
+    if (rw->now - tick >= NNB_REWIND_TICKS)
+        return nullptr;
+    for (int32_t t = rw->now; t > tick; t--)
+    {
+        nnb_rewindat_t const *const newest = &rw->at[p][t & (NNB_REWIND_TICKS - 1)];
+        if (newest->tick == t)
+            return newest->ok && newest->since <= tick ? at : nullptr;
+    }
+    return at;
 }
 
 // What a player's machine puts into the input numbered <input> when it has

@@ -185,19 +185,6 @@ static inline bool Net_Async(void)
 static nnb_rewind_t s_rewind;
 static int32_t s_rewindLead[MAX_SW_PLAYERS_REG];   // host: how far ahead of its tick each player's last input came
 
-// A player's machine takes a state of an earlier tick several times a second
-// (the state stream) and runs the ticks since again. What is kept is of the
-// later ticks by then: the oldest places a shot of those ticks asked for are
-// written over (as many ticks are kept as the oldest view is old, and one),
-// and whoever has died since is forgotten. A tick run again would then try
-// the shot against other places than its first run and the host did, and a
-// game that was right would be made wrong. So what was kept at the start of
-// each of the last ticks is kept as well, and a tick that is run again starts
-// from that. (It is this machine's own still, and no part of a state.)
-static nnb_rewind_t s_rewindWas[NNB_REWIND_TICKS];
-static int32_t s_rewindWasTick[NNB_REWIND_TICKS];
-static int32_t s_rewindLast = -1;   // the last tick recorded
-
 #define SW_TICKS_A_SECOND (120 / synctics)
 
 // The host: what a player's input may claim (its round trip time bounds it).
@@ -221,16 +208,9 @@ void Net_RewindRecord(void)
 {
     if (!Net_Async())
         return;
+    // (A tick run again after a state of an earlier tick was taken finds
+    // what it found the first time: nnbrewind.h rubs nothing out.)
     int32_t const tick = (int32_t)movefifoplc;
-    int const k = tick & (NNB_REWIND_TICKS - 1);
-    if (tick <= s_rewindLast && s_rewindWasTick[k] == tick)
-        s_rewind = s_rewindWas[k];      // this tick is run again: as it was the first time
-    else
-    {
-        s_rewindWas[k] = s_rewind;
-        s_rewindWasTick[k] = tick;
-    }
-    s_rewindLast = tick;
     short p;
     TRAVERSE_CONNECT(p)
     {
@@ -312,9 +292,6 @@ static void Net_RewindReset(void)
 {
     NNB_RewindReset(&s_rewind);
     memset(s_rewindLead, 0, sizeof(s_rewindLead));
-    for (auto &t : s_rewindWasTick)
-        t = -1;
-    s_rewindLast = -1;
 }
 
 // Weapon and inventory keys are numbers in the bits, acted on when they change.
