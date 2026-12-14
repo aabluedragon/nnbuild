@@ -3597,7 +3597,12 @@ static uint8_t *Net_BuildLateJoinState(int32_t *outLen, bool forRepair)
 // trip instead of the whole transfer.
 #define LATEJOIN_STREAM_WINDOW 192  // state pieces in flight; the ring holds 512
 #define LATEJOIN_INPUT_BATCH   8    // ticks in one LATEJOIN_INPUTS message
-#define LATEJOIN_NEAR_TICKS    6    // this close behind, the match stops for it
+// This close behind, the match stops for it. What the newcomer says it has
+// simulated is a round trip old when the host reads it (the inputs went out,
+// were simulated, and the word came back), so that many ticks are allowed on
+// top: without them a newcomer 200 ms away was never "near" except by luck
+// (it took 6 to 56 seconds to come in, and one further away never did).
+#define LATEJOIN_NEAR_TICKS    6
 // From the state being written: a newcomer that has not caught up by then is
 // given up (it can come again), so that one that can not keep up (a slow
 // phone that simulates slower than the match runs) does not keep the place
@@ -3779,7 +3784,7 @@ static int Net_LateJoinStreamStep(int32_t slot)
         Net_LateJoinForwardInputs(slot);
         if (ljs.snapNext < ljs.snapTotal || ljs.caughtUp < 0)
             return 0;
-        return movefifosendplc - ljs.caughtUp <= LATEJOIN_NEAR_TICKS;
+        return movefifosendplc - ljs.caughtUp <= LATEJOIN_NEAR_TICKS + (mmulti_slotrtt(slot) * REALGAMETICSPERSEC + 999) / 1000;
     }
 }
 
