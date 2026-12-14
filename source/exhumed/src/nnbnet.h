@@ -56,6 +56,7 @@ int  ExNet_MoveFrames(int wallClockFrames);    // how many ticks may run right n
 int  ExNet_StreamTick(int frames);             // a player, before each tick: takes the host's state of it (the state stream); ticks this pass runs now
 void ExNet_LoadTickInputs(void);               // before each GameMove(): install tick inputs
 void ExNet_EndTick(void);                      // after each GameMove(): sync CRC
+int32_t ExNet_PresentationTick(void);          // tick currently executing weapon effects
 // Async netplay, a player: our own input in our view at once. Nonzero when the
 // view is predicted: *ang and *horiz always; *x, *y (z is the match's eye
 // height), *viewSect and *feetSect when our walking is too.

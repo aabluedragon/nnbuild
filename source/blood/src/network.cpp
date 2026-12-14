@@ -37,6 +37,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "eventq.h"
 #include "globals.h"
 #include "network.h"
+#include "nnbfire.h"
+#include "weapon.h"
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
 #include "netshared_enet.h"  // shared enet-transport glue (NAT punch)
 #include "nnbscore.h"        // NNBuild: scoreboard ping
@@ -1628,6 +1630,8 @@ void netGetInput(void)
     GINPUT &input = asyncPlayer && gNetFifoHead[myconnectindex] < gNetFifoHead[connecthead] ? made
                     : gFifoInput[gNetFifoHead[myconnectindex]&255][myconnectindex];
     input = gNetInput;
+    if (asyncPlayer && !gNetJoining)
+        WeaponPreviewFire(gMe, gNetFifoHead[myconnectindex], input);
     // Lag compensation (glue/nnbrewind.h): how many ticks old the view is that
     // this input is made in: its number less the ticks this computer has
     // run. (Not in lockstep, whose inputs are not the host's to bound.)
@@ -2526,6 +2530,7 @@ bool netResyncTickAgain(void) { return s_resyncTickAgain; }
 // player says so and gets a whole one.
 void netResyncNewCount(void)
 {
+    NNB_FireFeedback() = {};
     NNB_ResyncHostNewCount(s_resyncHost, kMaxPlayers);
     NNB_ResyncPlayerNewCount(&s_resyncPlayer);
     if (s_resyncTickAgain) // (from inside such a tick: the new level has its sound)

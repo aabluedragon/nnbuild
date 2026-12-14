@@ -14,11 +14,22 @@ set -eu
 if ! command -v arm-linux-gnueabihf-g++ >/dev/null 2>&1; then
     export DEBIAN_FRONTEND=noninteractive
     dpkg --add-architecture armhf
-    # The standard package servers hold only x86 packages; ARM ones are on "ports".
-    sed -i 's/^deb http/deb [arch=amd64,i386] http/' /etc/apt/sources.list
-    for suite in jammy jammy-updates jammy-security; do
-        echo "deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports $suite main universe"
-    done > /etc/apt/sources.list.d/armhf.list
+    if [ -n "${NNB_UBUNTU_SNAPSHOT:-}" ]; then
+        # A snapshot serves both architectures at the same archive revision.
+        # The runner can supply its CA bundle to a minimal container.
+        for suite in jammy jammy-updates jammy-security; do
+            echo "deb [arch=amd64,armhf] https://snapshot.ubuntu.com/ubuntu/$NNB_UBUNTU_SNAPSHOT $suite main universe"
+        done > /etc/apt/sources.list
+        if [ -n "${NNB_UBUNTU_CA_BUNDLE:-}" ]; then
+            printf 'Acquire::https::CaInfo "%s";\n' "$NNB_UBUNTU_CA_BUNDLE" > /etc/apt/apt.conf.d/99nnb-ci-ca
+        fi
+    else
+        # The standard mirrors hold x86 packages. The ports mirrors hold ARM packages.
+        sed -i 's/^deb http/deb [arch=amd64,i386] http/' /etc/apt/sources.list
+        for suite in jammy jammy-updates jammy-security; do
+            echo "deb [arch=armhf] http://ports.ubuntu.com/ubuntu-ports $suite main universe"
+        done > /etc/apt/sources.list.d/armhf.list
+    fi
     apt-get update
     apt-get install -y --no-install-recommends \
         make git ca-certificates pkg-config g++-arm-linux-gnueabihf qemu-user \

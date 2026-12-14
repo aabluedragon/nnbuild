@@ -116,9 +116,9 @@ static inline void NNB_AsyncNewReport(nnb_asyncin_t *s)
 
 // Player, at a report: how many ticks to move its clock back (negative:
 // forward) so that its inputs arrive early enough and no earlier. Late, it
-// moves forward at once by as much as it is short; early, it comes back a tick
-// a report (half the difference when far off), so one hitch costs no more
-// than the report it shows in.
+// moves forward at once by as much as it is short. When early, trim half
+// the surplus above the target range. A hitch can leave several surplus
+// ticks, and draining them one at a time leaves input queued for seconds.
 static inline int32_t NNB_AsyncClockShift(int32_t lead)
 {
     if (lead == NNB_ASYNC_NOREPORT)
@@ -128,7 +128,7 @@ static inline int32_t NNB_AsyncClockShift(int32_t lead)
     if (lead > NNB_ASYNC_LEAD_HIGH)
     {
         int32_t const over = lead - NNB_ASYNC_LEAD_HIGH;
-        return over > 8 ? over >> 1 : 1;
+        return (over + 1) / 2;
     }
     return 0;
 }

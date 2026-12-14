@@ -93,6 +93,7 @@ int S_PlayViewerSound(bool audible, int soundNum, int recordSprite, int playSpri
 int S_PlayUnrecordedSound(int soundNum, int spriteNum);
 int S_PlaySound(int num);
 int S_PlaySound3D(int num, int spriteNum, const vec3_t& pos);
+int S_PreviewWeaponSound(int num, int spriteNum);
 int32_t S_PlaySoundXYZ(int32_t num, int32_t i, int32_t x, int32_t y, int32_t z);
 void S_MenuSound(void);
 void S_StopEnvSound(int soundNum, int spriteNum);

@@ -235,6 +235,7 @@ int P_FindOtherPlayer(int playerNum, int32_t* pDist);
 
 void P_DisplayScubaMask(int snum);
 void P_DisplayWeapon(int snum);
+void P_PreviewFire(int32_t tick, input_t const &input);
 void P_DropWeapon(DukePlayer_t* p);
 void P_UpdateScreenPal(DukePlayer_t* p);
 void P_QuickKill(DukePlayer_t* p);

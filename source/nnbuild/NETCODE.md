@@ -541,7 +541,7 @@ input FIFO (Duke `oldnet.cpp`, RR `net.cpp`, SW `network.cpp`, Blood
   older ones were sent before the player's last move of its clock or in a
   burst after a stall). The player moves its clock to keep the lead in
   [`NNB_ASYNC_LEAD_LOW`, `NNB_ASYNC_LEAD_HIGH`] = [1, 2]: forward at once
-  when late, back a tick a report when early (half the excess when far off),
+  when late and back by half the excess above two ticks when early,
   acting on a report as soon as it comes and letting the next one go by
   after a move (`nnb_asyncclock_t`). The reports come every 32 ticks (Blood,
   Exhumed: 16) and once early, at tick 8 of a count (`NNB_AsyncReportDue`, the

@@ -76,7 +76,13 @@ jobs:
         with:
           fetch-depth: 0
       - name: Build
-        run: docker run --rm -v "$PWD":/src -w /src ubuntu:22.04 sh platform/build-linux-armv7l.sh
+        # A matched archive supplies identical versions for both sides of
+        # Ubuntu's multiarch dependencies.
+        run: |
+          docker run --rm -v "$PWD":/src -w /src \
+            -v /etc/ssl/certs/ca-certificates.crt:/ci-ca.crt:ro \
+            -e NNB_UBUNTU_SNAPSHOT=20261213T214300Z -e NNB_UBUNTU_CA_BUNDLE=/ci-ca.crt \
+            ubuntu:22.04 sh platform/build-linux-armv7l.sh
       - name: Package
         run: |
           case "$GITHUB_REF" in refs/tags/[nv][0-9]*) export NNBUILD_VERSION="${GITHUB_REF_NAME#[nv]}" ;; esac

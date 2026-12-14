@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gamedef.h"
 #include "sounds.h"
 #include "nnbjs.h"
+#include "nnbfire.h"
 
 int g_currentweapon;
 int g_gun_pos;
@@ -1042,6 +1043,9 @@ void P_FireWeapon(DukePlayer_t *p)
     {
         if (p->weapon_pos != 0) return;
 
+        if (snum == myconnectindex && !oldnet_predicting && !Net_ResyncQuiet())
+            NNB_FireConfirm(NNB_FireFeedback(), p->curr_weapon, p->curr_weapon, movefifoplc - 1, timerGetTicks());
+
         if (aplWeaponWorksLike[p->curr_weapon][snum]!=KNEE_WEAPON)
             p->ammo_amount[p->curr_weapon]--;
 
@@ -1217,6 +1221,36 @@ static int P_DisplayAccess(int gs,int snum)
     return 1;
 }
 
+void P_PreviewFire(int32_t tick, input_t const &input)
+{
+    int const playerNum = myconnectindex;
+    auto const p = g_player[playerNum].ps;
+    int const weapon = p && (unsigned)p->i < MAXSPRITES && sprite[p->i].extra > 0 ? p->curr_weapon : -1;
+    auto &feedback = NNB_FireFeedback();
+    if (!NNB_FirePressed(feedback, tick, input.bits & BIT(SK_FIRE), weapon)
+        || (unsigned)weapon >= MAX_WEAPONS || p->newowner >= 0 || ud.pause_on || (ud.gm & MODE_MENU)
+        || ud.camerasprite >= 0 || p->over_shoulder_on || p->weapon_pos != 0 || p->last_weapon >= 0
+        || p->holster_weapon || p->kickback_pic || p->reloading || p->rapid_fire_hold || p->fist_incs
+        || p->tipincs || p->access_incs || sprite[p->i].yrepeat < 32 || (input.bits & SK_WEAPON_MASK))
+        return;
+
+    int const work = PWEAPON(playerNum, weapon, WorksLike);
+    if (work != KNEE_WEAPON && p->ammo_amount[weapon] <= 0)
+        return;
+
+    int frame = PWEAPON(playerNum, weapon, FireDelay);
+    int sound = PWEAPON(playerNum, weapon, FireSound);
+    if (frame > 8 || work == HANDBOMB_WEAPON || work == TRIPBOMB_WEAPON)
+    {
+        frame = 1;
+        sound = PWEAPON(playerNum, weapon, InitialSound);
+    }
+
+    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks(), max(1, frame))
+        && sound > 0 && S_PreviewWeaponSound(sound, p->i) >= 0)
+        NNB_FireSoundPlayed(feedback, sound);
+}
+
 void P_DisplayWeapon(int snum)
 {
     auto const pPlayer = g_player[snum].ps;
@@ -1236,6 +1270,30 @@ void P_DisplayWeapon(int snum)
         return;
 
     P_DisplayKneeAnim(weaponShade,snum);
+
+    auto &feedback = NNB_FireFeedback();
+    int const fireAge = snum == myconnectindex && pPlayer->last_weapon < 0 && pPlayer->weapon_pos == 0
+                        ? NNB_FireAge(feedback, pPlayer->curr_weapon, timerGetTicks()) : -1;
+    if (fireAge >= 0 && fireAge < NNB_FIRE_FLASH_MS)
+    {
+        weaponFrame = max(weaponFrame, feedback.frame);
+        NNB_FireDrawn(feedback, timerGetTicks());
+        if (!(PWEAPON(snum, pPlayer->curr_weapon, Flags) & WEAPON_NOVISIBLE))
+            weaponShade = min(weaponShade, 0);
+    }
+    else if (fireAge >= NNB_FIRE_FLASH_MS && feedback.confirmed >= 0
+             && movefifoplc - feedback.confirmed <= 2 && weaponFrame == feedback.frame)
+        ++weaponFrame;
+    weaponYOffset -= NNB_FireRecoil(fireAge);
+
+    auto const savedFrame = pPlayer->kickback_pic;
+    bool const scriptedFrame = FURY && weaponFrame != savedFrame;
+    if (scriptedFrame)
+        pPlayer->kickback_pic = weaponFrame;
+    auto const restoreFrame = finally([pPlayer, savedFrame, scriptedFrame] {
+        if (scriptedFrame)
+            pPlayer->kickback_pic = savedFrame;
+    });
 
     if (ud.weaponsway)
     {

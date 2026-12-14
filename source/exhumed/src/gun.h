@@ -69,6 +69,8 @@ void StopFiringWeapon(short nPlayer);
 void FireWeapon(short nPlayer);
 void CheckClip(short nPlayer);
 void MoveWeapons(short nPlayer);
+struct PlayerInput;
+void Gun_PreviewFire(int32_t tick, PlayerInput const &input);
 void DrawWeapons(int smooth);
 
 #endif

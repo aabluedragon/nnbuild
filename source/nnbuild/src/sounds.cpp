@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "al_midi.h"
 #include "compat.h"
 #include "duke3d.h"
+#include "nnbfire.h"
 #include "gameexec.h"
 #include "multivoc.h"
 #include "renderlayer.h"  // for win_gethwnd()
@@ -1121,20 +1122,37 @@ int32_t S_PlaySoundXYZ(int32_t num,int32_t i,int32_t x,int32_t y,int32_t z)
     return S_PlaySound3D(num, i, pos);
 }
 
-int S_PlaySound3D(int num, int spriteNum, const vec3_t& pos)
+static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, bool preview)
 {
     // The game logic's record first: a player's own computer skips the sound
     // below (its prediction played it already) and once skipped the record as
     // well, so "is this sound playing?" answered differently there than on the
     // other computers, and the game went differently (a lost sync).
-    S_SimSoundStarted(num, spriteNum);
+    if (!preview)
+        S_SimSoundStarted(num, spriteNum);
 
-    if (!Net_InPredictableState(spriteNum))
-        return -1;
+    bool const play = preview || Net_InPredictableState(spriteNum);
+    int sndNum = !preview && play ? X_OnEventWithReturn(EVENT_SOUND, spriteNum, screenpeek, num) : num;
+    if (!preview && oldnet_predicting != PREDICTSTATE_CORRECT && !Net_ResyncQuiet())
+    {
+        auto const local = g_player[myconnectindex].ps;
+        auto &feedback = NNB_FireFeedback();
+        if (local && spriteNum == local->i && feedback.sound >= 0)
+        {
+            int const weapon = local->curr_weapon;
+            // Ion Fury's scripts can choose a fresh variant of a gun's
+            // sound just before it fires.
+            int const sample = FURY && (unsigned)weapon < MAX_WEAPONS
+                               && num == PWEAPON(myconnectindex, weapon, FireSound) ? feedback.sound : num;
+            int const tick = oldnet_predicting ? g_dukePredict.cursor : movefifoplc - 1;
+            // Let the game run its sound event at the normal point and play
+            // any replacement sample chosen by the script.
+            if (NNB_FireConfirmSound(feedback, weapon, sample, tick, timerGetTicks(), oldnet_predicting) && sndNum == num)
+                return -1;
+        }
+    }
 
-    int sndNum = X_OnEventWithReturn(EVENT_SOUND, spriteNum, screenpeek, num);
-
-    if ((sndNum == -1 && num != -1) || !ud.config.SoundToggle || (unsigned)spriteNum >= MAXSPRITES) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
+    if (!play || (sndNum == -1 && num != -1) || !ud.config.SoundToggle || (unsigned)spriteNum >= MAXSPRITES)
         return -1;
 
     if (EDUKE32_PREDICT_FALSE(!S_SoundIsValid(sndNum)))
@@ -1260,6 +1278,21 @@ error:
     snd->voices[sndSlot].handle = voice;
 
     return voice;
+}
+
+int S_PlaySound3D(int num, int spriteNum, const vec3_t& pos)
+{
+    return S_PlaySound3DImpl(num, spriteNum, pos, false);
+}
+
+int S_PreviewWeaponSound(int num, int spriteNum)
+{
+    if ((unsigned)spriteNum >= MAXSPRITES || !S_SoundIsValid(num))
+        return -1;
+    auto const flags = g_sounds[num]->flags;
+    if ((flags & (SF_LOOP | SF_TALK)) || (flags & (SF_DTAG | SF_GLOBAL)) == SF_DTAG)
+        return -1;
+    return S_PlaySound3DImpl(num, spriteNum, sprite[spriteNum].xyz, true);
 }
 
 // NNBuild crossplay: when a foreign runtime hosts Duke's actors, that

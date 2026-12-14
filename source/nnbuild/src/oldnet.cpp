@@ -4,6 +4,7 @@
 #include "crc32.h"
 #include "grpscan.h"
 #include "oldnet.h"
+#include "nnbfire.h"
 #include "net_predict.h"
 #include "nnblatejoin.h"   // NNBuild: taking players into a running match, the waits (every game)
 #include "nnbasync.h"      // NNBuild: async netplay, the host never waits (every game)
@@ -1721,6 +1722,8 @@ void Net_HandleInput(void)
     if (g_netAsyncMode && numplayers >= 2 && !g_nnbNoLagComp)
         netInput.extbits |= NNB_RewindOwn(g_player[myconnectindex].movefifoend, movefifoplc) << EXTBIT_REWIND_SHIFT;
 
+    if (asyncPlayer)
+        P_PreviewFire(g_player[myconnectindex].movefifoend, netInput);
     nsyn = &inputfifo[g_player[myconnectindex].movefifoend&(MOVEFIFOSIZ-1)][myconnectindex];
     if (!asyncPlayer || g_player[myconnectindex].movefifoend >= g_player[connecthead].movefifoend)
         *nsyn = netInput;
@@ -3933,6 +3936,7 @@ static void Net_ResyncNoteHostEvent(hostevent_t const &ev)
 // gets a whole one.
 static void Net_ResyncNewCount(void)
 {
+    NNB_FireFeedback() = {};
     NNB_ResyncHostNewCount(resyncHost, MAXPLAYERS);
     if (NNB_ResyncPlayerNewCount(&resyncPlayer))
         ud.config.SoundToggle = resyncSavedSound;

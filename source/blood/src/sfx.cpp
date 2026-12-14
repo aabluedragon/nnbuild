@@ -29,6 +29,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "config.h"
 #include "gameutil.h"
 #include "player.h"
+#include "network.h"
+#include "nnbfire.h"
 #include "resource.h"
 #include "sfx.h"
 #include "sound.h"
@@ -308,6 +310,9 @@ void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
     if (!pSprite)
         return;
     if (soundId < 0)
+        return;
+    if (gMe && pSprite == gMe->pSprite
+        && NNB_FireConfirmSound(NNB_FireFeedback(), gMe->curWeapon, soundId, gNetFifoTail - 1, timerGetTicks()))
         return;
     if ((soundId == 3017) && gGameOptions.bQuadDamagePowerup && !VanillaMode()) // if quad damage is active, do not play quote about having two guns
         soundId = 3016;

@@ -34,6 +34,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "tags.h"
 #include "names2.h"
 #include "network.h"
+#include "panel.h"
 #include "netshared.h"   // NNBuild: shared masterserver-client + file-transfer glue
 #include "nnbscore.h"    // NNBuild: scoreboard ping
 #include "nnblatejoin.h" // NNBuild: taking players into a running match, the waits (every game)
@@ -1405,6 +1406,8 @@ UpdateInputs(void)
     // this tick (our clock fell behind the host's), they stay.
     bool const asyncPlayer = Net_Async() && myconnectindex != connecthead;
     SW_PACKET const made = loc;
+    if (asyncPlayer && numplayers > 1)
+        pPreviewFire(pp, pp->movefifoend, made.bits);
     if (!asyncPlayer || pp->movefifoend >= Player[connecthead].movefifoend)
         pp->inputfifo[Player[myconnectindex].movefifoend & (MOVEFIFOSIZ - 1)] = loc;
     pp->movefifoend++;

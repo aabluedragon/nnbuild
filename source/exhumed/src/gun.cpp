@@ -50,6 +50,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "kexbreak.h"
 #include "kexinv.h"
 #include "nnbnet.h"     // NNBuild: lag compensation (ExNet_RewindShotBegin)
+#include "nnbfire.h"
+#include "timer.h"
 #include <string.h>
 #include <assert.h>
 
@@ -485,6 +487,35 @@ uint8_t WeaponCanFire(short nPlayer)
     return kFalse;
 }
 
+void Gun_PreviewFire(int32_t tick, PlayerInput const &input)
+{
+    auto const &player = PlayerList[nLocalPlayer];
+    int const weapon = player.nHealth > 0 ? player.nCurrentWeapon : -1;
+    auto &feedback = NNB_FireFeedback();
+    if (!NNB_FirePressed(feedback, tick, input.buttons & kButtonFire, weapon)
+        || bCamera || bInDemo || weapon > kWeaponMummified || player.nWeaponState != 1
+        || player.nNewWeapon != -1 || !WeaponCanFire(nLocalPlayer)
+        || (weapon == kWeaponPistol && nPistolClip[nLocalPlayer] <= 0)
+        || (weapon == kWeaponRing && (!g_kexMode || !KexRaFire_Available()) && Ra[nLocalPlayer].nTarget == -1))
+        return;
+
+    int const sequence = SeqOffsets[WeaponInfo[weapon].nSeq] + WeaponInfo[weapon].b[2];
+    int frame = 0, sound = -1;
+    for (int i = 0; i < SeqSize[sequence]; ++i)
+    {
+        sound = seq_GetFrameSound(sequence, i);
+        if (sound >= 0 || (seq_GetFrameFlag(sequence, i) & 4))
+        {
+            frame = i;
+            break;
+        }
+    }
+
+    if (NNB_FirePreview(feedback, weapon, sequence, timerGetTicks(), frame)
+        && sound >= 0 && D3PlayFX(sound, player.nSprite) >= 0)
+        NNB_FireSoundPlayed(feedback, sound);
+}
+
 // UNUSED
 void ResetSwordSeqs()
 {
@@ -604,7 +635,19 @@ void MoveWeapons(short nPlayer)
 
     for (frames = var_1C; frames > 0; frames--)
     {
-        seq_MoveSequence(nPlayerSprite, var_3C, PlayerList[nPlayer].nWeaponFrame);
+        int const frame = PlayerList[nPlayer].nWeaponFrame;
+        auto &feedback = NNB_FireFeedback();
+        bool previewedSound = false;
+        if (nPlayer == nLocalPlayer && PlayerList[nPlayer].nWeaponState == 2 && feedback.effect == var_3C)
+        {
+            int const tick = ExNet_PresentationTick();
+            uint32_t const now = timerGetTicks();
+            if (frame == 0)
+                NNB_FireConfirm(feedback, nWeapon, var_3C, tick, now);
+            previewedSound = NNB_FireConfirmSound(feedback, nWeapon, seq_GetFrameSound(var_3C, frame), tick, now);
+        }
+        if (!previewedSound)
+            seq_MoveSequence(nPlayerSprite, var_3C, frame);
 
         PlayerList[nPlayer].nWeaponFrame++;
 
@@ -1390,7 +1433,26 @@ void DrawWeapons(int smooth)
         nShade = sprite[PlayerList[nLocalPlayer].nSprite].shade;
     }
 
-    seq_DrawGunSequence(var_28, PlayerList[nLocalPlayer].nWeaponFrame, xOffset, yOffset, nShade, nPal);
+    auto &feedback = NNB_FireFeedback();
+    int const age = NNB_FireAge(feedback, nWeapon, timerGetTicks());
+    int drawFrame = PlayerList[nLocalPlayer].nWeaponFrame;
+    if (age >= 0 && feedback.effect == var_30 + WeaponInfo[nWeapon].b[2])
+    {
+        int const framesPerTick = 1 + (nDouble > 0);
+        int const duration = (SeqSize[feedback.effect] + framesPerTick - 1) / framesPerTick;
+        int const previewFrame = feedback.frame + age * 30 * framesPerTick / 1000;
+        bool const pending = feedback.confirmed < 0 && var_34 == 1 && previewFrame < SeqSize[feedback.effect];
+        bool const confirming = feedback.confirmed >= 0 && var_34 == 2
+                                && (unsigned)(ExNet_PresentationTick() - feedback.confirmed) < (unsigned)duration;
+        if (pending || confirming)
+        {
+            var_28 = feedback.effect;
+            drawFrame = min(SeqSize[var_28] - 1, max(drawFrame, previewFrame));
+            yOffset += NNB_FireRecoil(age);
+            NNB_FireDrawn(feedback, timerGetTicks());
+        }
+    }
+    seq_DrawGunSequence(var_28, drawFrame, xOffset, yOffset, nShade, nPal);
 
     if (nWeapon != kWeaponM60)
         return;

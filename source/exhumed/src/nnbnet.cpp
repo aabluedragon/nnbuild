@@ -30,6 +30,7 @@
 #include "engine.h"
 #include "init.h"
 #include "input.h"
+#include "gun.h"
 #include "player.h"
 #include "network.h"
 #include "random.h"
@@ -53,6 +54,7 @@
 #include "nnbstate.h"     // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbpacket.h"    // NNBuild: writing and reading the bytes of a message (every game)
 #include "nnbasync.h"     // NNBuild: async netplay, the host never waits (every game)
+#include "nnbfire.h"
 #include "nnbresync.h"    // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"    // NNBuild: the state stream, the host's state goes to every player all the time (every game)
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
@@ -3001,6 +3003,7 @@ static int ExNet_ResyncTicksAgain(void)
 // come build on, whichever count it is of: its pieces stay.
 static void ExNet_ResyncNewCount(bool keepKey)
 {
+    NNB_FireFeedback() = {};
     NNB_ResyncHostNewCount(s_resyncHost, kMaxPlayers);
     nnb_resyncplayer_t const &rp = s_resyncPlayer;
     bool const key = keepKey && !ExNet_IsServer() && rp.set && rp.data && rp.seen && rp.total > 0 && rp.seen[0]
@@ -3435,6 +3438,8 @@ void ExNet_Update(void)
             ExNet_AsyncSendTick(n);
             return;
         }
+        if (s_activePlayers > 1 && !s_lateJoiner)
+            Gun_PreviewFire(n, local);
         s_mine[n & EXNET_RINGMASK] = local;
         uint8_t pkt[1 + 4 + EXNET_INPUT_BYTES];
         nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
@@ -3641,6 +3646,8 @@ static void ExNet_PredictCheck(uint32_t t)
         s_worst = 0;
     }
 }
+
+int32_t ExNet_PresentationTick(void) { return s_netTick; }
 
 void ExNet_EndTick(void)
 {

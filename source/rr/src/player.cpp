@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#include "nnbfire.h"
 #include "demo.h"
 
 #ifdef __ANDROID__
@@ -2255,13 +2256,46 @@ static int P_DisplayAccess(int accessShade)
     return 1;
 }
 
+void P_PreviewFire(int32_t tick, input_t const &input)
+{
+    auto const p = g_player[myconnectindex].ps;
+    int const weapon = p && (unsigned)p->i < MAXSPRITES && sprite[p->i].extra > 0 ? p->curr_weapon : -1;
+    auto &feedback = NNB_FireFeedback();
+    if (!NNB_FirePressed(feedback, tick, input.bits & BIT(SK_FIRE), weapon)
+        || (unsigned)weapon >= MAX_WEAPONS || p->newowner >= 0 || ud.pause_on || (p->gm & MODE_MENU)
+        || p->weapon_pos != 0 || p->last_weapon >= 0 || p->holster_weapon || p->kickback_pic
+        || p->fist_incs || p->access_incs || p->tipincs || p->rapid_fire_hold || (input.bits & (15u << SK_WEAPON_BITS))
+        || (p->ammo_amount[weapon] <= 0 && weapon != KNEE_WEAPON && weapon != SLINGBLADE_WEAPON))
+        return;
+
+    int frame = 1, sound = -1;
+    switch (DYNAMICWEAPONMAP(weapon))
+    {
+    case PISTOL_WEAPON__STATIC: sound = PISTOL_FIRE; break;
+    case SHOTGUN_WEAPON__STATIC: frame = 4; sound = SHOTGUN_FIRE; break;
+    case CHAINGUN_WEAPON__STATIC: frame = 3; sound = CHAINGUN_FIRE; break;
+    case MOTORCYCLE_WEAPON__STATIC: frame = 2; sound = CHAINGUN_FIRE; break;
+    case RPG_WEAPON__STATIC:
+    case CHICKEN_WEAPON__STATIC: frame = 4; sound = RPG_SHOOT; break;
+    case KNEE_WEAPON__STATIC: frame = 3; sound = 426; break;
+    case SLINGBLADE_WEAPON__STATIC: frame = 3; sound = 252; break;
+    case FREEZE_WEAPON__STATIC: frame = 5; sound = CAT_FIRE; break;
+    default: break;
+    }
+
+    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks(), frame)
+        && sound >= 0 && A_PlaySound(sound, p->i) >= 0)
+        NNB_FireSoundPlayed(feedback, sound);
+}
+
 void P_DisplayWeapon(void)
 {
     if (REALITY)
         return RT_P_DisplayWeapon();
 
     DukePlayer_t *const  pPlayer     = g_player[screenpeek].ps;
-    const int16_t *const weaponFrame = &pPlayer->kickback_pic;
+    int16_t displayFrame = pPlayer->kickback_pic;
+    const int16_t *const weaponFrame = &displayFrame;
 
     int currentWeapon, quickKickFrame;
 
@@ -2300,6 +2334,19 @@ void P_DisplayWeapon(void)
     int weaponY       = klabs(pPlayer->look_ang) / 9;
     int weaponYOffset = 80 - (pPlayer->weapon_pos * pPlayer->weapon_pos);
     int weaponShade   = (RR && pPlayer->cursectnum >= 0 && g_shadedSector[pPlayer->cursectnum]) ? 16 : (sprite[pPlayer->i].shade <= 24 ? sprite[pPlayer->i].shade : 24);
+    auto &feedback = NNB_FireFeedback();
+    int const fireAge = screenpeek == myconnectindex && pPlayer->last_weapon < 0 && pPlayer->weapon_pos == 0
+                        ? NNB_FireAge(feedback, pPlayer->curr_weapon, timerGetTicks()) : -1;
+    if (fireAge >= 0 && fireAge < NNB_FIRE_FLASH_MS)
+    {
+        displayFrame = max((int)displayFrame, feedback.frame);
+        NNB_FireDrawn(feedback, timerGetTicks());
+        weaponShade = min(weaponShade, 0);
+    }
+    else if (fireAge >= NNB_FIRE_FLASH_MS && feedback.confirmed >= 0
+             && movefifoplc - feedback.confirmed <= 6 && displayFrame == feedback.frame)
+        ++displayFrame;
+    weaponYOffset -= NNB_FireRecoil(fireAge);
 
     int32_t weaponBits = 0;
     UNREFERENCED_PARAMETER(weaponBits);
@@ -5811,6 +5858,9 @@ static void P_ProcessWeapon(int playerNum)
     int const           playerShrunk = (sprite[pPlayer->i].yrepeat < (RR ? 8 : 32));
     uint32_t            playerBits   = g_player[playerNum].inputBits->bits;
     int const           sectorLotag  = sector[pPlayer->cursectnum].lotag;
+
+    if (playerNum == myconnectindex && *weaponFrame > 0 && !Net_ResyncQuiet())
+        NNB_FireConfirm(NNB_FireFeedback(), pPlayer->curr_weapon, pPlayer->curr_weapon, movefifoplc - 1, timerGetTicks());
 
     if (REALITY)
         return RT_P_ProcessWeapon(playerNum);

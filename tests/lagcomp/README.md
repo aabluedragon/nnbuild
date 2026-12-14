@@ -1,5 +1,13 @@
 # Lag compensation tests
 
+The shared tests for firing feedback and input-clock recovery run without game
+data from the repository root.
+
+```sh
+c++ -std=c++14 -Isource/glue tests/lagcomp/feedback.cpp -o /tmp/nnb-feedback-test
+/tmp/nnb-feedback-test
+```
+
 Since 1.0.40 a shot that hits at once is tried against where the shooter saw
 the other players, not where they have got to since
 (`source/glue/nnbrewind.h`, `source/nnbuild/NETCODE.md` §4c).

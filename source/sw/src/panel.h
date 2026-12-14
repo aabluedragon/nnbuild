@@ -65,6 +65,8 @@ struct PANEL_STATEstruct
     uint8_t yvel;
 };
 
+void pPreviewFire(PLAYERp pp, int32_t tick, unsigned buttons);
+
 #define PANF_PRIMARY         (BIT(0)) // denotes primary weapon
 #define PANF_SECONDARY       (BIT(1)) // denotes secondary weapon
 #define PANF_BOB             (BIT(2))

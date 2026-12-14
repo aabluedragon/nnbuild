@@ -142,6 +142,10 @@ jumps to that message and goes on from there.
 
 ### What you aim at is what you hit
 
+In an async match, a ready weapon can show its firing animation, recoil and
+sound as you press fire. The host resolves the shot and the client matches
+that result to the feedback it already played.
+
 Your computer shows the other players where they were a moment ago: as long
 ago as the news takes to reach you. And what you press takes as long again to
 reach the host. On an ordinary connection that adds up to a fifth of a second,

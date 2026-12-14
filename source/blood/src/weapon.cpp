@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "levels.h"
 #include "loadsave.h"
 #include "network.h"
+#include "nnbfire.h"
 #include "player.h"
 #include "qav.h"
 #include "resource.h"
@@ -291,6 +292,24 @@ void WeaponDraw(PLAYER *pPlayer, int a2, int x, int y, int a5)
     }
     else
         v4 = pQAV->at10 - pPlayer->weaponTimer;
+
+    auto &feedback = NNB_FireFeedback();
+    int const age = pPlayer == gMe ? NNB_FireAge(feedback, pPlayer->curWeapon, timerGetTicks()) : -1;
+    if (age >= 0)
+    {
+        QAV *const attack = weaponQAV[feedback.effect];
+        int const previewTick = feedback.frame + age * 120 / 1000;
+        bool const pending = feedback.confirmed < 0 && pPlayer->weaponTimer <= 0 && previewTick < attack->at10;
+        bool const confirming = feedback.confirmed >= 0 && pPlayer->weaponQav == feedback.effect
+                                && gNetFifoTail - 1 - feedback.confirmed < (attack->at10 + kTicsPerFrame - 1) / kTicsPerFrame;
+        if (pending || confirming)
+        {
+            pQAV = attack;
+            v4 = ClipHigh(pending ? previewTick : ClipLow(previewTick, v4), attack->at10 - 1);
+            y += NNB_FireRecoil(age) << 16;
+            NNB_FireDrawn(feedback, timerGetTicks());
+        }
+    }
     pQAV->x = x;
     pQAV->y = y;
     int flags = 2 | kQavOrientationQ16 | RS_LERP;
@@ -331,6 +350,8 @@ void WeaponPlay(PLAYER *pPlayer)
 void StartQAV(PLAYER *pPlayer, int nWeaponQAV, int a3 = -1, char a4 = 0)
 {
     dassert(nWeaponQAV < kQAVEnd);
+    if (pPlayer == gMe)
+        NNB_FireConfirm(NNB_FireFeedback(), pPlayer->curWeapon, nWeaponQAV, gNetFifoTail - 1, timerGetTicks());
     pPlayer->weaponQav = nWeaponQAV;
     pPlayer->weaponTimer = weaponQAV[nWeaponQAV]->at10;
     pPlayer->qavCallback = a3;
@@ -2324,6 +2345,83 @@ char processTesla(PLAYER *pPlayer)
     return 0;
 }
 
+static int WeaponAttackQav(PLAYER *player, bool alternate)
+{
+    bool const twoGuns = powerupCheck(player, kPwUpTwoGuns);
+    bool const dual = twoGuns && (!gGameOptions.bQuadDamagePowerup || VanillaMode());
+    switch (player->curWeapon)
+    {
+    case kWeaponPitchfork:
+        return alternate || (player->weaponState >= 3 && WeaponsNotBlood() && !VanillaMode()) ? -1 : 2;
+    case kWeaponShotgun:
+        if (alternate && player->weaponState == 7) return 62;
+        if (!alternate && twoGuns && gGameOptions.bQuadDamagePowerup && WeaponsNotBlood() && !VanillaMode()) return 55;
+        if (player->weaponState == 7) return 61;
+        if (player->weaponState == 3) return alternate ? 56 : 54;
+        return player->weaponState == 2 ? 55 : -1;
+    case kWeaponTommy:
+        if (dual && checkAmmo2(player, 3, 2)) return alternate ? 73 : 71;
+        return alternate ? 67 : 66;
+    case kWeaponFlare:
+        return alternate ? -1 : dual && checkAmmo2(player, 1, 2) ? 48 : 43;
+    case kWeaponTesla:
+        if (!alternate && player->weaponState != 2 && player->weaponState != 5) return -1;
+        if (alternate && checkAmmo2(player, 7, 35)) return dual && checkAmmo2(player, 7, 70) ? 85 : 78;
+        return dual && checkAmmo2(player, 7, 10) ? 84 : 77;
+    case kWeaponNapalm:
+        return alternate ? -1 : dual && (VanillaMode() || gInfiniteAmmo || CheckAmmo(player, 4, 2)) ? 122 : 91;
+    case kWeaponSprayCan:
+        return !alternate && player->weaponState == 3 ? 10 : -1;
+    case kWeaponLifeLeech:
+        return alternate || (WeaponsNotBlood() && !VanillaMode() && player->weaponState == 3) ? -1 : 116;
+    default:
+        return -1;
+    }
+}
+
+void WeaponPreviewFire(PLAYER *player, int32_t tick, GINPUT const &input)
+{
+    auto &feedback = NNB_FireFeedback();
+    unsigned const buttons = input.buttonFlags.shoot | (input.buttonFlags.shoot2 << 1);
+    int const weapon = player && player->pSprite && player->pXSprite && player->pXSprite->health > 0 ? player->curWeapon : -1;
+    unsigned const pressed = NNB_FirePressed(feedback, tick, buttons, weapon);
+    if (!pressed || gPaused || gInputMode != INPUT_MODE_0 || !weapon
+        || input.newWeapon || player->nextWeapon || player->weaponTimer > 0
+        || (player->isUnderwater && BannedUnderwater(player->curWeapon))
+        || !CheckAmmo(player, player->weaponAmmo, 1))
+        return;
+#ifdef NOONE_EXTENSIONS
+    if (gPlayerCtrl[player->nPlayer].qavScene.index >= 0)
+        return;
+#endif
+
+    int const qav = WeaponAttackQav(player, !(buttons & 1));
+    if (qav < 0)
+        return;
+    QAV const &attack = *weaponQAV[qav];
+    int frame = 0, sound = -1;
+    for (int i = 0; i < attack.nFrames; ++i)
+    {
+        auto const &key = attack.frames[i];
+        if (key.sound.sound > 0 && key.sound.sndRange == 0)
+            sound = key.sound.sound;
+        if (key.nCallbackId <= 0)
+            continue;
+        frame = i * attack.ticksPerFrame;
+        if (sound < 0 && player->curWeapon == kWeaponShotgun)
+            sound = key.nCallbackId == 1 ? 411 : 412;
+        if (sound < 0 && player->curWeapon == kWeaponFlare)
+            sound = 420;
+        break;
+    }
+    if (NNB_FirePreview(feedback, player->curWeapon, qav, timerGetTicks(), frame)
+        && sound >= 0 && SoundToggle && gSoundRes.Lookup(sound, "SFX"))
+    {
+        sfxPlay3DSound(player->pSprite, sound, -1, 0);
+        NNB_FireSoundPlayed(feedback, sound);
+    }
+}
+
 void WeaponProcess(PLAYER *pPlayer) {
 
     pPlayer->flashEffect = ClipLow(pPlayer->flashEffect - 1, 0);
@@ -2796,16 +2894,10 @@ void WeaponProcess(PLAYER *pPlayer) {
             }
             break;
         case kWeaponTommy:
-            if (powerupCheck(pPlayer, kPwUpTwoGuns) && (!gGameOptions.bQuadDamagePowerup || VanillaMode()) && checkAmmo2(pPlayer, 3, 2))
-                StartQAV(pPlayer, 71, nClientFireTommy, 1);
-            else
-                StartQAV(pPlayer, 66, nClientFireTommy, 1);
+            StartQAV(pPlayer, WeaponAttackQav(pPlayer, false), nClientFireTommy, 1);
             return;
         case kWeaponFlare:
-            if (powerupCheck(pPlayer, kPwUpTwoGuns) && (!gGameOptions.bQuadDamagePowerup || VanillaMode()) && checkAmmo2(pPlayer, 1, 2))
-                StartQAV(pPlayer, 48, nClientFireFlare, 0);
-            else
-                StartQAV(pPlayer, 43, nClientFireFlare, 0);
+            StartQAV(pPlayer, WeaponAttackQav(pPlayer, false), nClientFireFlare, 0);
             return;
         case kWeaponVoodoo:
         {
@@ -2840,10 +2932,7 @@ void WeaponProcess(PLAYER *pPlayer) {
             }
             break;
         case kWeaponNapalm:
-            if (powerupCheck(pPlayer, kPwUpTwoGuns) && (!gGameOptions.bQuadDamagePowerup || VanillaMode()) && (VanillaMode() || (gInfiniteAmmo || CheckAmmo(pPlayer, 4, 2))))
-                StartQAV(pPlayer, 122, nClientFireNapalm, 0);
-            else
-                StartQAV(pPlayer, 91, nClientFireNapalm, 0);
+            StartQAV(pPlayer, WeaponAttackQav(pPlayer, false), nClientFireNapalm, 0);
             return;
         case kWeaponLifeLeech:
             if (WeaponsNotBlood() && !VanillaMode() && (pPlayer->weaponState == 3)) // if currently throwing lifeleech, don't allow lifeleech to be fired
@@ -2976,10 +3065,7 @@ void WeaponProcess(PLAYER *pPlayer) {
             }
             break;
         case kWeaponTommy:
-            if (powerupCheck(pPlayer, kPwUpTwoGuns) && (!gGameOptions.bQuadDamagePowerup || VanillaMode()) && checkAmmo2(pPlayer, 3, 2))
-                StartQAV(pPlayer, 73, nClientAltFireSpread2, 0);
-            else
-                StartQAV(pPlayer, 67, nClientAltFireSpread2, 0);
+            StartQAV(pPlayer, WeaponAttackQav(pPlayer, true), nClientAltFireSpread2, 0);
             return;
         case kWeaponVoodoo:
             sfxPlay3DSound(pPlayer->pSprite, 461, 2, 0);

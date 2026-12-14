@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "game.h"
 #include "gamedef.h"
 #include "net.h"
+#include "nnbfire.h"
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
 #include "netshared_enet.h"  // shared enet-transport glue (NAT punch)
 #include "nnbscore.h"        // NNBuild: scoreboard ping
@@ -2398,6 +2399,8 @@ void Net_GetInput(void)
     // replace it with what the match used. When those are here already for
     // this tick (our clock fell behind the host's), they stay.
     bool const asyncPlayer = Net_AsyncPlayer();
+    if (asyncPlayer)
+        P_PreviewFire(g_player[myconnectindex].movefifoend, made);
     if (!asyncPlayer || g_player[myconnectindex].movefifoend >= g_player[connecthead].movefifoend)
         inputfifo[g_player[myconnectindex].movefifoend&(MOVEFIFOSIZ-1)][myconnectindex] = made;
     g_player[myconnectindex].movefifoend++;
@@ -6136,6 +6139,7 @@ void Net_ResyncBeforeTick(void)
 // gets a whole one.
 static void Net_ResyncNewCount(void)
 {
+    NNB_FireFeedback() = {};
     NNB_ResyncHostNewCount(s_resyncHost, MAXPLAYERS);
     NNB_ResyncPlayerNewCount(&s_resyncPlayer);
     // The state stream: its next state is a key of the new count, and a

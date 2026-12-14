@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 
 #include "duke3d.h"
+#include "nnbfire.h"
 #include "renderlayer.h" // for win_gethwnd()
 #include "al_midi.h"
 #include <atomic>
@@ -689,6 +690,9 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t *pos)
     }
 
     const DukePlayer_t *const pPlayer = g_player[myconnectindex].ps;
+    if (pPlayer && spriteNum == pPlayer->i
+        && NNB_FireConfirmSound(NNB_FireFeedback(), pPlayer->curr_weapon, num, movefifoplc - 1, timerGetTicks()))
+        return -1;
 
     if (((snd.m & SF_ADULT) && ud.lockout) || (unsigned)spriteNum >= MAXSPRITES || (pPlayer->gm & MODE_MENU) || !FX_VoiceAvailable(snd.pr)
         || (pPlayer->timebeforeexit > 0 && pPlayer->timebeforeexit <= GAMETICSPERSEC * 3))

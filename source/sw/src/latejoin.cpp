@@ -79,6 +79,7 @@ See the GNU General Public License for more details.
 #include "keys.h"
 #include "names2.h"
 #include "panel.h"
+#include "nnbfire.h"
 #include "game.h"
 #include "tags.h"
 #include "lists.h"
@@ -1634,6 +1635,7 @@ void SW_NetResyncTickEnd(void)
 // gets a whole one.
 void SW_NetResyncNewCount(void)
 {
+    NNB_FireFeedback() = {};
     NNB_ResyncHostNewCount(s_resyncHost, MAX_SW_PLAYERS_REG);
     NNB_ResyncPlayerNewCount(&s_resyncPlayer);
     // The state stream: the next state is a key of the new count, and a

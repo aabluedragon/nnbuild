@@ -39,6 +39,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 
 #include "panel.h"
+#include "nnbfire.h"
 #include "game.h"
 #include "sounds.h"
 #include "ai.h"
@@ -962,6 +963,11 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
     // A tick run again from the host's state (state sync, latejoin.cpp): its
     // sounds were heard the first time.
     if (SW_NetResyncRerun())
+        return -1;
+
+    auto const local = Player + myconnectindex;
+    if (x == &local->posx && y == &local->posy && (unsigned)local->PlayerSprite < MAXSPRITES && User[local->PlayerSprite]
+        && NNB_FireConfirmSound(NNB_FireFeedback(), User[local->PlayerSprite]->WeaponNum, num, movefifoplc, timerGetTicks()))
         return -1;
 
     if (!gs.FxOn)
