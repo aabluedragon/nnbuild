@@ -368,7 +368,7 @@ typedef struct
     uint32_t lastBytes;               // the largest snapshot of the last round
     uint32_t firstBytes;              // ... and of the first round against the newest key (what a state costs anyway)
     uint32_t lastKeyBytes;            // ... and of the last round against the newest key
-    uint32_t keyDiffBytes;            // what the last key cost to send as a difference (0: none was)
+    uint32_t lastKeySent;             // bytes of key a player was sent in the last round (0: none)
     uint16_t number;                  // the next snapshot's
     int      hz;                      // states a second the game was told (0: not told; < 0: none)
     int      kb;                      // KB a second to one player at most, as the game was told (0: not told)
@@ -613,7 +613,10 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
     uint32_t every = (uint32_t)(1000 / hz);
     if (h->costMs * 100 / NNB_STREAM_BUDGET > every)
         every = h->costMs * 100 / NNB_STREAM_BUDGET;
-    uint32_t const forBytes = (uint32_t)((uint64_t)h->lastBytes * 1000 / (uint32_t)NNB_StreamBytesASecond(h));
+    // (A key that went to a player in the last round counts as well: the
+    // budget is for all of the state a player is sent, and in a fight in
+    // Blood the keys were a sixth more on top of it.)
+    uint32_t const forBytes = (uint32_t)((uint64_t)(h->lastBytes + h->lastKeySent) * 1000 / (uint32_t)NNB_StreamBytesASecond(h));
     if (forBytes > every)
         every = forBytes > 1000 ? 1000 : forBytes;   // (never fewer than one a second for this)
     if (h->lastMs && now - h->lastMs < every)
@@ -717,11 +720,11 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
     // never smaller than the one right after a key (firstBytes, which the
     // host measures itself in the round after it made the key). What has
     // been added to that since is what a new key takes away again, from
-    // every snapshot after it, and a new key costs about what the last one
-    // did (a key goes as its difference from the one before). So: a new key
-    // when the snapshots have grown by half and by NNB_STREAM_REKEY_BYTES at
-    // least, and the bytes it saves in NNB_STREAM_REKEY_PAYS_MS are more
-    // than it costs. And always when a snapshot has become too large to send
+    // every snapshot after it, and a new key costs what a snapshot does now
+    // (it goes as its difference from the key before, which is what a
+    // snapshot is). So: a new key when the snapshots have grown by half and
+    // by NNB_STREAM_REKEY_BYTES at least, and the bytes it saves in
+    // NNB_STREAM_REKEY_PAYS_MS are more than it costs. And always when a snapshot has become too large to send
     // in half the datagrams one may take.
     // (It used to be "twice the first one and 1500 bytes more", and the
     // first one was the first a player was SENT, a second or two after the
@@ -741,8 +744,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         uint32_t const afford10 = (uint32_t)((uint64_t)NNB_StreamBytesASecond(h) * 10 / h->lastKeyBytes);
         if (rate10 > afford10)
             rate10 = afford10 > 10 ? afford10 : 10;
-        uint32_t const cost = h->keyDiffBytes ? h->keyDiffBytes : h->lastKeyBytes;
-        pays = grown >= least && (uint64_t)grown * rate10 * NNB_STREAM_REKEY_PAYS_MS / 10000 >= cost;
+        pays = grown >= least && (uint64_t)grown * rate10 * NNB_STREAM_REKEY_PAYS_MS / 10000 >= h->lastKeyBytes;
     }
     else if (!h->firstBytes)
         pays = h->lastKeyBytes > 2 * (uint32_t)NNB_STREAM_REKEY_BYTES + 2000;
@@ -842,6 +844,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
 
     // Players that do not hold the newest key are sent it: as its difference
     // from the key they hold, when the host still has that one.
+    h->lastKeySent = 0;
     if (h->key[0].have)
     {
         uint8_t *shared[2] = { nullptr, nullptr };   // [0] whole, [1] from key[1]
@@ -860,8 +863,6 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
             {
                 made[which] = true;
                 shared[which] = NNB_StreamKeyMessage(h, which ? &h->key[1] : nullptr, game, format, sections, &sharedLen[which]);
-                if (which && shared[which])
-                    h->keyDiffBytes = (uint32_t)sharedLen[which];
             }
             if (!shared[which])
                 continue;
@@ -880,6 +881,8 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
             pe->sendId = h->key[0].id;
             pe->since = now ? now : 1;
             h->statKeyBytes += sharedLen[which];
+            if ((uint32_t)sharedLen[which] > h->lastKeySent)
+                h->lastKeySent = (uint32_t)sharedLen[which];
             if (logEvery)
             {
                 snprintf(text, sizeof(text), "State stream: %s is sent key %u of tick %d: %d bytes%s", g.name(p),
