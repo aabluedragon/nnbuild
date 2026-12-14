@@ -513,9 +513,10 @@ int LoadSound(const char *sound)
 
     strncat(buffer, szSoundName[i], kMaxSoundNameLen);
 
-    char *pzTail = buffer + strlen(buffer);
-    while (*pzTail == ' ' && pzTail != buffer)
-        *pzTail-- = '\0';
+    // (Spaces at the end of a name are not part of it. This began at the
+    // string's ending zero and so never cut anything.)
+    for (size_t nLen = strlen(buffer); nLen > 0 && buffer[nLen - 1] == ' '; nLen--)
+        buffer[nLen - 1] = '\0';
 
     static const char *soundfileformats[] = { ".ogg", ".wav", ".voc" };
     char sndfilename[BMAX_PATH];
@@ -556,6 +557,12 @@ int LoadSound(const char *sound)
     }
     else
     {
+        // Testing aid: NNB_SOUNDLOG=1 names every sound that was asked for and
+        // not found (the demo asks for sounds it does not have, and plays on;
+        // tests/exhumed/sounds.sh checks that none of them is in its data).
+        static int const soundLog = getenv("NNB_SOUNDLOG") ? atoi(getenv("NNB_SOUNDLOG")) : 0;
+        if (soundLog)
+            LOG_F(INFO, "Sound: '%s' was not found", buffer);
         if (!ISDEMOVER) {
             bail2dos("Unable to open sound '%s'!\n", buffer); // demo tries to load sound files it doesn't have
         }
@@ -592,6 +599,8 @@ void LoadFX(void)
         if (StaticSound[i] < 0)
             bail2dos("error loading static sound #%d ('%.8s')\n", i, SoundFiles[i]);
     }
+    if (getenv("NNB_SOUNDLOG") && atoi(getenv("NNB_SOUNDLOG")))   // (testing aid, see LoadSound)
+        LOG_F(INFO, "Sound: the game's own %d sounds are loaded", (int)kMaxSoundFiles);
 }
 
 void GetSpriteSoundPitch(short nSector, int *pVolume, int *pPitch)

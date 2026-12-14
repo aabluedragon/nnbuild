@@ -72,3 +72,22 @@ ends with `PASS` or `FAIL`.
   left one or two ticks for which nobody ever got its input, and the match
   stopped there (about one run in ten). It now names the first tick it has
   not sent input for.
+
+## The game's sounds
+
+`sounds.sh` starts the game alone with sound on (SDL's `dummy` audio driver,
+so no sound device is needed) and `NNB_SOUNDLOG=1`, which makes the game name
+every sound it asked for and did not find. It passes when none of those
+names is a file in the game's data.
+
+```sh
+NNB_DATA=$HOME/dev/build247/data tests/exhumed/sounds.sh
+```
+
+What it found: the sound names in an animation file (`.seq`) are eight
+characters with nothing to end them. A name of all eight ran on into the
+bytes after it, which held what was left of the file's own name
+(`GRN_BOOM.seq`) or of the stack (`RASPRIT2` and some odd characters). The
+full game ended at start with "Unable to open sound"; the demo, which may
+miss sounds, played on without them. The other tests here did not see it: a
+host without a window loads no sounds at all.

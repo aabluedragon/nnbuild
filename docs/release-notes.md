@@ -66,6 +66,12 @@ before 1.0.0, and every later release contains everything they had.
   seconds at "Receiving game state", or never get in: the host waited for
   the newcomer to be closer to the match than its connection allowed. It now
   takes half a second.
+- **Powerslave: "Unable to open sound 'RASPRIT2..."** The full game could end
+  at start with this message, the sound's name followed by odd characters.
+  Sounds whose names are a full eight letters were looked for under a name
+  with whatever followed it in memory. In the demo, which plays on without a
+  sound it cannot find, the same fault left some animations without their
+  sound (explosions among them). All of them are found now.
 - **Redneck Rampage: the body of a dead player left the place it died.** On
   every computer that drew it, the body was moved to a corner of the map, and
   a server without a window, which draws nothing, kept it where it fell: after

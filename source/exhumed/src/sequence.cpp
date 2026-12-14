@@ -365,9 +365,26 @@ int seq_ReadSequence(const char *seqName)
         var_20 = B_LITTLE16(var_20);
 #endif
 
+        // NNBuild: a name is eight characters in the file, with nothing to end
+        // it when it has all eight ("RASPRIT2"; shorter ones are filled up with
+        // zeros). They were read ten bytes apart into the buffer the file's
+        // name was made in, and the two bytes after each were whatever the stack
+        // held. That did no harm while a sound's name was cut at eight
+        // characters; since the remaster's longer names (kMaxSoundNameLen) such
+        // a name ran on into those bytes, and on a computer where they were not
+        // zero the game ended at start with "Unable to open sound 'RASPRIT2...'"
+        // and some odd characters. Each name has its own ending now.
+        enum { kMaxSeqSoundNames = 512 };   // (a frame names its sound in nine bits)
+        static char seqSoundName[kMaxSeqSoundNames][9];
+        int const nSoundNames = var_20 < 0 ? 0 : var_20 > kMaxSeqSoundNames ? kMaxSeqSoundNames : var_20;
+        memset(seqSoundName, 0, sizeof(seqSoundName));
+
         for (i = 0; i < var_20; i++)
         {
-            kread(hFile, &buffer[i * 10], 8);
+            char name[8] = {};
+            kread(hFile, name, 8);
+            if (i < nSoundNames)
+                memcpy(seqSoundName[i], name, 8);
         }
 
         short var_24;
@@ -386,7 +403,9 @@ int seq_ReadSequence(const char *seqName)
             var_2C = B_LITTLE16(var_2C);
 #endif
 
-            int hSound = LoadSound(&buffer[(var_2C&0x1FF)*10]);
+            // (A frame that names a sound the file does not list plays none.)
+            int const nName = var_2C & 0x1FF;
+            int hSound = nName < nSoundNames ? LoadSound(seqSoundName[nName]) : -1;
 
             FrameSound[vdi + var_28] = hSound | (var_2C & 0xFE00);
         }
