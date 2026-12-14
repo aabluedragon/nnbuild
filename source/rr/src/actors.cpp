@@ -3297,7 +3297,10 @@ static int P_Submerge(int const spriteNum, int const playerNum, DukePlayer_t * c
     {
         if (pPlayer->on_boat) return 0;
 
-        if (screenpeek == playerNum)
+        // (NNBuild: not when this tick is run again after a state was taken:
+        // the sounds were stopped the first time, and what has started since
+        // would be cut, the splash first of all.)
+        if (screenpeek == playerNum && !Net_ResyncQuiet())
         {
             FX_StopAllSounds();
             S_ClearSoundLocks();
@@ -3331,7 +3334,7 @@ static int P_Emerge(int const spriteNum, int const playerNum, DukePlayer_t * con
 //        if (onfloorz && sectlotag == 2 && ps->pos.z <= sector[sect].ceilingz /*&& ps->vel.z == 0*/)
     {
         if (RR && sprite[pPlayer->i].extra <= 0) return 1;
-        if (screenpeek == playerNum)
+        if (screenpeek == playerNum && !Net_ResyncQuiet())  // (NNBuild: as above)
         {
             FX_StopAllSounds();
             S_ClearSoundLocks();
