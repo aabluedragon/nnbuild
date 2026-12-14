@@ -131,6 +131,7 @@ void viewInitializePrediction(void);
 void viewUpdatePrediction(void);
 void viewResetPrediction(void);
 void viewRestartPrediction(int nTick);
+void viewDrawnFrom(int nFrac, int *pX, int *pY);   // NNBuild: where this player's own view is drawn from
 void sub_158B4(PLAYER *pPlayer);
 void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput);
 void fakePlayerProcess(PLAYER *pPlayer, GINPUT *pInput);

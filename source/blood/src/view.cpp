@@ -363,6 +363,24 @@ static void viewPredictTick(int32_t nTick, nnb_predictat_t *pAt)
     }
 }
 
+// NNBuild: where this player's own view is drawn from when the tick has got
+// <nFrac> of its way (65536: all of it), as viewDrawScreen works it out: the
+// predicted place in a network game, else the player's. For a testing aid
+// that aims as somebody at the screen would (controls.cpp).
+void viewDrawnFrom(int nFrac, int *pX, int *pY)
+{
+    if (numplayers > 1 && gPrediction && gViewInterpolate)
+    {
+        *pX = interpolate(predictOld.at50, predict.at50, nFrac);
+        *pY = interpolate(predictOld.at54, predict.at54, nFrac);
+    }
+    else
+    {
+        *pX = gMe->pSprite->x;
+        *pY = gMe->pSprite->y;
+    }
+}
+
 // Predicts this player's ticks as far as its own input goes.
 void viewUpdatePrediction(void)
 {

@@ -96,6 +96,7 @@ extern int gMultiWeapons;
 extern int gMultiItems;
 extern int gMultiSpawnLocation;
 extern int gMultiSpawnProtection;
+extern int gMultiSpawnWeapon;
 extern int gMultiSecondWind;
 extern bool gMultiChaseView;
 extern bool gMultiHolstering;

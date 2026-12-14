@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Writes a Blood map for tests/lagcomp/blood.sh: one large square room with
+nothing in it to hide behind, and eight places to start, in a ring.
+
+The map is of the old kind (version 6.3), which the game still reads and
+which is written as it is: the newer kind scrambles its parts. Nothing lies
+about in the room: the match is started with all weapons in hand
+(-mp_spawnweap 13).
+
+Usage: blood_room.py <file.map>
+"""
+import math, struct, sys, zlib
+
+HALF = 24000            # the room reaches this far from its middle each way
+RING = 3500             # the places to start are this far from the middle
+FLOOR, CEILING, TILE = 0, -(256 << 8), 0
+MPSTART = 2             # kMarkerMPStart
+
+def sector():
+    # wallptr, wallnum, ceilingz, floorz, ceilingstat, floorstat,
+    # ceilingpicnum, ceilingheinum, ceilingshade, ceilingpal, ceilingxpan, ceilingypan,
+    # floorpicnum, floorheinum, floorshade, floorpal, floorxpan, floorypan,
+    # visibility, filler, type, hitag, extra
+    return struct.pack("<hhiihhhhbBBBhhbBBBBBhhh", 0, 4, CEILING, FLOOR, 0, 0, TILE, 0, 0, 0, 0, 0, TILE, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1)
+
+def wall(x, y, point2):
+    # x, y, point2, nextwall, nextsector, cstat, picnum, overpicnum, shade, pal,
+    # xrepeat, yrepeat, xpanning, ypanning, type, hitag, extra
+    return struct.pack("<iihhhhhhbBBBBBhhh", x, y, point2, -1, -1, 0, TILE, 0, 0, 0, 8, 8, 0, 0, 0, 0, -1)
+
+def start(n, x, y, ang):
+    # x, y, z, cstat, picnum, shade, pal, clipdist, filler, xrepeat, yrepeat,
+    # xoffset, yoffset, sectnum, statnum, ang, owner, index, yvel, inittype, type, flags, extra
+    spr = struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, FLOOR, 0, TILE, 0, 0, 32, 0, 32, 32, 0, 0, 0, 0, ang, -1, 0, 0, 0, MPSTART, 0, 1)
+    # Its other record (56 bytes in this kind of map): all nothing but
+    # "data1", the number of the place, which is 16 bits from bit 128 on.
+    more = bytearray(56)
+    struct.pack_into("<h", more, 16, n)
+    return spr + bytes(more)
+
+corners = [(-HALF, -HALF), (HALF, -HALF), (HALF, HALF), (-HALF, HALF)]   # clockwise with y down: the room is on the right
+starts = []
+for n in range(8):
+    a = n * 256                                     # of 2048 a turn
+    x = int(RING * math.cos(a * math.pi / 1024)); y = int(RING * math.sin(a * math.pi / 1024))
+    starts.append(start(n, x, y, (a + 1024) & 2047))    # facing the middle
+
+out = b"BLM\x1a" + struct.pack("<h", 0x0603)
+# x, y, z, angle, sector of the single-player start; bits of the sky; visibility;
+# song (0: not scrambled); parallax type; revision; sectors, walls, sprites
+out += struct.pack("<iiihhhiibihhh", RING, 0, FLOOR, 1024, 0, 0, 0, 0, 0, 1, 1, 4, len(starts))
+out += struct.pack("<h", 0)                         # the sky's one offset
+out += sector()
+out += b"".join(wall(x, y, (i + 1) % 4) for i, (x, y) in enumerate(corners))
+out += b"".join(starts)
+out += struct.pack("<I", zlib.crc32(out) & 0xffffffff)
+open(sys.argv[1], "wb").write(out)

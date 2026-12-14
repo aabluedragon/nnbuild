@@ -243,6 +243,29 @@ void InsertSpriteSect(int nSprite, int nSector)
     sprite[nSprite].sectnum = nSector;
 }
 
+// NNBuild: into a sector's list in front of sprite <nNext>, which is in it
+// (at the end if there is none): the place a sprite had in its list before it
+// was taken out for a moment (lag compensation, network.cpp).
+void InsertSpriteSectBefore(int nSprite, int nSector, int nNext)
+{
+    dassert(nSprite >= 0 && nSprite < kMaxSprites);
+    dassert(nSector >= 0 && nSector < kMaxSectors);
+    if (nNext < 0 || nNext >= kMaxSprites || sprite[nNext].sectnum != nSector)
+    {
+        InsertSpriteSect(nSprite, nSector);
+        return;
+    }
+    // (The first one's "previous" is the last one, as InsertSpriteSect keeps it.)
+    prevspritesect[nSprite] = prevspritesect[nNext];
+    nextspritesect[nSprite] = nNext;
+    if (headspritesect[nSector] == nNext)
+        headspritesect[nSector] = nSprite;
+    else
+        nextspritesect[prevspritesect[nNext]] = nSprite;
+    prevspritesect[nNext] = nSprite;
+    sprite[nSprite].sectnum = nSector;
+}
+
 void RemoveSpriteSect(int nSprite)
 {
     dassert(nSprite >= 0 && nSprite < kMaxSprites);

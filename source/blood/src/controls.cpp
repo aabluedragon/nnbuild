@@ -41,6 +41,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "gamemenu.h"
 #include "view.h"
 #include "weapon.h"
+#include "network.h"   // NNBuild: the testing aids below
+#include "player.h"
 
 
 int32_t ctrlCheckAllInput(void)
@@ -162,6 +164,110 @@ int gViewLookRecenter;
 int gCrouchToggleState = 0;
 
 void ctrlRadialWeaponMenu(const ControlInfo *pInput, const bool bReset);
+
+// NNBuild: testing aids for the network tests (tests/lagcomp/blood.sh). Each
+// is switched on by an environment variable and does nothing without it. The
+// names are Duke's (nnbuild/src/player.cpp), and so is what they do:
+//   NNB_TESTWALK=4       runs in a small circle
+//   NNB_TESTFACE=2       turns to the nearest other living player as somebody
+//                        at the screen would: from where this player's own
+//                        view is (the predicted one in a network game) to
+//                        where the other is drawn (between its last two
+//                        places, by how far the tick has got)
+//   NNB_TESTWALK=3       with NNB_TESTFACE: walks up to the player it faces
+//                        and keeps some way from it
+//   NNB_TESTFIRE=1       holds the fire button for a second, lets go for one
+//                        (with NNB_TESTWEAPON: only with that weapon in hand;
+//                        with NNB_TESTFACE: only while there is somebody to
+//                        face, as nobody fires at a screen with nobody on it)
+//   NNB_TESTWEAPON=<n>   chooses weapon n whenever another one is in hand
+//   NNB_TESTRESPAWN=1    presses "use" while dead (a new life in a bloodbath)
+static void ctrlTestAids(GINPUT &input)
+{
+    static int const testWalk = getenv("NNB_TESTWALK") ? atoi(getenv("NNB_TESTWALK")) : 0;
+    static int const testFace = getenv("NNB_TESTFACE") ? atoi(getenv("NNB_TESTFACE")) : 0;
+    static int const testFire = getenv("NNB_TESTFIRE") ? atoi(getenv("NNB_TESTFIRE")) : 0;
+    static int const testWeapon = getenv("NNB_TESTWEAPON") ? atoi(getenv("NNB_TESTWEAPON")) : 0;
+    static int const testRespawn = getenv("NNB_TESTRESPAWN") ? atoi(getenv("NNB_TESTRESPAWN")) : 0;
+    if (!(testWalk | testFace | testFire | testWeapon | testRespawn) || !gMe || !gMe->pSprite || !gMe->pXSprite)
+        return;
+    int const nInput = gNetFifoHead[myconnectindex];   // the number of the input being made
+    if (gMe->pXSprite->health == 0)
+    {
+        if (testRespawn && (nInput & 15) < 2)
+            gInput.keyFlags.action = 1;
+        return;
+    }
+    // Like a key held: tops up what the tick already has (as the keys above).
+    auto const move = [&](int want) {
+        gInput.syncFlags.run |= klabs(want) > 1024;
+        if (want > 0 && gInput.forward + input.forward < want)
+            input.forward = want - gInput.forward;
+        else if (want < 0 && gInput.forward + input.forward > want)
+            input.forward = want - gInput.forward;
+    };
+    if (testWalk == 4)
+    {
+        move(2048);
+        // 24 a tick, however many frames the tick has.
+        static int nTurned = -1;
+        if (nTurned != nInput)
+            input.q16turn = fix16_sadd(input.q16turn, F16(24)), nTurned = nInput;
+    }
+    bool bFacing = false;
+    if (testFace)
+    {
+        // How far the tick has got, as a frame drawn now would have it
+        // (viewDrawScreen): 65536 when the next input is due.
+        int const nFrac = gViewInterpolate ? ClipRange(((totalclock-gNetFifoClock)+kTicsPerFrame).toScale16()/kTicsPerFrame, 0, 65536) : 65536;
+        bool const bDrawn = testFace == 2;
+        int x = gMe->pSprite->x, y = gMe->pSprite->y;
+        if (bDrawn)
+            viewDrawnFrom(nFrac, &x, &y);
+        int nBestDist = INT32_MAX, nBestX = 0, nBestY = 0;
+        for (int p = connecthead; p >= 0; p = connectpoint2[p])
+        {
+            PLAYER const *const pOther = &gPlayer[p];
+            if (p == myconnectindex || !pOther->pSprite || !pOther->pXSprite || pOther->pXSprite->health == 0
+                || pOther->pSprite->statnum != kStatDude || (pOther->pSprite->cstat & CSTAT_SPRITE_INVISIBLE))
+                continue;
+            int const nSprite = pOther->pSprite->index;
+            int ox = pOther->pSprite->x, oy = pOther->pSprite->y;
+            if (bDrawn && gViewInterpolate && TestBitString(gInterpolateSprite, nSprite))
+            {
+                ox = interpolate(gPrevSpriteLoc[nSprite].x, ox, nFrac);
+                oy = interpolate(gPrevSpriteLoc[nSprite].y, oy, nFrac);
+            }
+            int const d = approxDist(ox - x, oy - y);
+            if (d < nBestDist)
+                nBestDist = d, nBestX = ox, nBestY = oy;
+        }
+        if (nBestDist != INT32_MAX && nBestDist > 0)
+        {
+            // The view turns with every frame (gViewAngle, below): all the
+            // way to it at once.
+            bFacing = true;
+            int const nWant = (int)lrint(atan2((double)(nBestY - y), (double)(nBestX - x)) * (1024.0 / 3.14159265358979)) & 2047;   // (to the nearest whole angle: a shot goes by those)
+            fix16_t const q16Now = bDrawn ? gViewAngle + input.q16turn : gMe->q16ang + gInput.q16turn + input.q16turn;
+            fix16_t q16Turn = (fix16_from_int(nWant) - q16Now) & 0x7ffffff;
+            if (q16Turn > F16(1024))
+                q16Turn -= F16(2048);
+            input.q16turn = fix16_sadd(input.q16turn, q16Turn);
+            if (testWalk == 3)
+            {
+                if (nBestDist > 2560)
+                    move(2048);
+                else if (nBestDist < 1280)
+                    move(-1024);
+            }
+        }
+    }
+    bool const bWeapon = testWeapon > 0 && testWeapon < kWeaponMax;
+    if (bWeapon && gMe->curWeapon != testWeapon)
+        gInput.newWeapon = testWeapon;
+    if (testFire && ((nInput / 30) & 1) && (!bWeapon || gMe->curWeapon == testWeapon) && (!testFace || bFacing))
+        gInput.buttonFlags.shoot = 1;
+}
 
 void ctrlGetInput(void)
 {
@@ -708,6 +814,7 @@ void ctrlGetInput(void)
         input.forward = 0;
         input.strafe = 0;
     }
+    ctrlTestAids(input);   // NNBuild: testing aids (environment variables); nothing otherwise
     gInput.forward = clamp(gInput.forward + input.forward, -2048, 2048);
     gInput.strafe = clamp(gInput.strafe + input.strafe, -2048, 2048);
     gInput.q16turn = fix16_sadd(gInput.q16turn, input.q16turn);
