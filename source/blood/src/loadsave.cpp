@@ -487,6 +487,21 @@ void LoadSave::LoadNetRepair(const char *pData, int nSize)
     memcpy(myGotpic, gotpic, sizeof(gotpic));
     memcpy(myGotsector, gotsector, sizeof(gotsector));
     auto const myAutomapping = automapping;
+    // And two things its pictures keep in the map itself, where the host's
+    // state has the host's (or none, from a host with no window). The light
+    // on the sectors (sectorfx.cpp): with lights that flicker slowly the
+    // next pictures would be drawn with the host's. And how far each model's
+    // animation has run, which the renderer keeps with the sprite: it would
+    // start again. Since the state stream a state is taken ten times a
+    // second, and neither may show.
+    SectorLightingNote();
+    static uint32_t myAnimTims[kMaxSprites];
+    static int16_t myAnimCur[kMaxSprites];
+    for (int i = 0; i < kMaxSprites; i++)
+    {
+        myAnimTims[i] = spriteext[i].mdanimtims;
+        myAnimCur[i] = spriteext[i].mdanimcur;
+    }
 
     bNetSnapshot = bNetRepair = true;
     pMemLoad = pData;
@@ -510,6 +525,12 @@ void LoadSave::LoadNetRepair(const char *pData, int nSize)
     memcpy(gotpic, myGotpic, sizeof(gotpic));
     memcpy(gotsector, myGotsector, sizeof(gotsector));
     automapping = myAutomapping;
+    SectorLightingPutBack();
+    for (int i = 0; i < kMaxSprites; i++)
+    {
+        spriteext[i].mdanimtims = myAnimTims[i];
+        spriteext[i].mdanimcur = myAnimCur[i];
+    }
 
     // What the game keeps outside its saved game and makes from it. The
     // engine's count of sprites; and each player's own entry in the table of

@@ -1397,7 +1397,7 @@ static void netTestHooks(void)
     // player, not the host, spoils its random numbers again every n ticks.
     // Not in the ticks run again after the host's state was taken (state
     // sync): those are of the past.
-    if (nDesyncEvery > 0 && myconnectindex != connecthead && gLevelTime > 0 && (gLevelTime % nDesyncEvery) == 0 && !netResyncQuiet())
+    if (nDesyncEvery > 0 && myconnectindex != connecthead && gLevelTime > 0 && (gLevelTime % nDesyncEvery) == 0 && !netResyncTickAgain())
     {
         LOG_F(WARNING, "NNB_DESYNC_EVERY: spoiling the random numbers at level time %d", gLevelTime);
         wrandomseed ^= 0x55555555;
@@ -1488,6 +1488,14 @@ static void netTestHooks(void)
 void ProcessFrame(void)
 {
     char buffer[128];
+    // NNBuild: a tick a player runs again after it took a state of the host's
+    // makes no sound and says nothing (network.cpp). Whichever way this tick
+    // is left.
+    struct TickAgain
+    {
+        TickAgain() { netResyncTickBegin(); }
+        ~TickAgain() { netResyncTickEnd(); }
+    } tickAgain;
     VanillaModeUpdate();
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
@@ -1674,6 +1682,7 @@ SWITCH switches[] = {
     { "as", 120, 0 },
     { "lockstep", 121, 0 },  // NNBuild: host: lockstep netplay, every tick waits for every player
     { "lck", 121, 0 },
+    { "staterate", 122, 1 }, // NNBuild: host: how many times a second the state of the match goes to every player (glue/nnbstream.h)
     { "headless", 84, 0 },   // NNBuild: windowless server (engine sets g_forceHeadless)
     { "dedicated", 84, 0 },
     { "console", 84, 0 },
@@ -1939,6 +1948,14 @@ void ParseOptions(void)
         case 121: // NNBuild: --lockstep
             gNetAsyncChoice = 0;
             break;
+        case 122: // NNBuild: --staterate <n>, also as --staterate=<n>: what the number means is said in one place for every game
+        {
+            if (OptArgc < 1)
+                ThrowError("Missing argument");
+            nnb_netarg_ctx const cx = {};
+            NNB_NetArg(&cx, "--staterate", OptArgv[0]);
+            break;
+        }
 
         case 21:
             if (OptArgc < 1)
@@ -2725,7 +2742,18 @@ RESTART:
                             if (!NNB_LockstepReady(present, gNetFifoTail, [](int p) { return gNetFifoHead[p]; }))
                                 break;
                             faketimerhandler();
+                            // NNBuild: the state stream (network.cpp). A player
+                            // takes the host's state of this tick, if it is
+                            // here; the tick to run is then the state's, which
+                            // may be an earlier one (run again, at once) or,
+                            // for a computer far behind, a later one whose
+                            // inputs may not be here yet.
+                            if (netStreamTick()
+                                && !(NNB_LockstepDue(&gNetLag, gNetFifoHead[myconnectindex], gNetFifoTail)
+                                     && NNB_LockstepReady(present, gNetFifoTail, [](int p) { return gNetFifoHead[p]; })))
+                                break;
                             ProcessFrame();
+                            netStreamAfterTick(); // NNBuild: the host's state goes to the players when one is due
                             netResyncSlowTick(); // NNBuild: a test's slow machine (NNB_SLOW_TICK)
                         }
                         // NNBuild: a computer that does not keep up with the

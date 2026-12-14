@@ -45,6 +45,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnblatejoin.h"     // NNBuild: taking players into a running match, the waits (every game)
 #include "nnbstate.h"        // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbresync.h"       // NNBuild: state sync, the host's state repairs a player's in place (every game)
+#include "nnbstream.h"       // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+extern int g_nnbStateRate;   // mmulti.cpp: --staterate (glue/netargs.h)
 #include "nnbpacket.h"       // NNBuild: writing and reading the bytes of a message (every game)
 #include "ai.h"
 #include "blood.h"
@@ -193,7 +195,8 @@ char gNetAddress[48];
 int gNetPort = kNetDefaultPort;
 int gNetPortLocal = -1;
 
-const short kNetVersion = 0x24d;   // 0x24d: state sync (packets 236 to 238, glue/nnbresync.h); 0x24c: async netplay (PKT_STARTGAME.bAsync, glue/nnbasync.h)
+const short kNetVersion = 0x24e;   // 0x24e: the state stream (glue/nnbstream.h): a third enet channel, and DONE also answers a key;
+                                   // 0x24d: state sync (packets 236 to 238, glue/nnbresync.h); 0x24c: async netplay (PKT_STARTGAME.bAsync, glue/nnbasync.h)
                                      // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces;
                                    // 0x249: the state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h;
                                    // 0x24a: the state is the same for 32-bit and 64-bit programs;
@@ -326,8 +329,20 @@ int gNetPacketHead, gNetPacketTail;
 enum BLOOD_ENET_CHANNEL {
     BLOOD_ENET_SERVICE = 0,
     BLOOD_ENET_GAME,
+    // NNBuild: the lane that may lose some (the state stream, glue/nnbstream.h):
+    // the host's snapshots, each datagram sent once, in no order
+    // (ENET_PACKET_FLAG_UNSEQUENCED), and not held back by a message of the
+    // other two that waits for its acknowledgement.
+    BLOOD_ENET_STREAM,
     BLOOD_ENET_CHANNEL_MAX
 };
+
+// The most bytes of one datagram of that lane, as mmulti's MMULTI_STREAM_MAX
+// for the other games: with enet's own bytes it is one datagram on every kind
+// of connection (a browser's carries 1099; when enet puts other messages of
+// the same moment into the same datagram, a browser's is cut in two and put
+// together again, webnet_frag.h).
+enum { kNetStreamMax = 1040 };
 
 enum BLOOD_SERVICE {
     BLOOD_SERVICE_CONNECTINFO = 0,
@@ -341,8 +356,12 @@ static nnb_chunkin_t s_joinStateIn;   // joining player: the pieces of the state
 // State sync (netResyncUpdate): what the host keeps for each player, and what a player keeps.
 static nnb_resynchost_t s_resyncHost[kMaxPlayers];
 static nnb_resyncplayer_t s_resyncPlayer;
-static int s_resyncSavedSound;      // player: the sound setting while ticks are run again silently
+static int s_resyncSavedSound;      // player: the sound setting while a tick is run again silently
+static bool s_resyncTickAgain;      // player: the tick being run is one of those (netResyncTickBegin)
 static bool s_resyncStraySounds;    // player: sounds of sprites that may be other ones now wait to be looked at (sfxResyncNote)
+// The state stream (netStreamTick, netStreamAfterTick): the host's side and a player's.
+static nnb_streamhost_t s_streamHost;
+static nnb_streamplayer_t s_streamPlayer;
 
 // The state of the match goes in pieces of this size, and no more than
 // kNetJoinWindow bytes of them wait to be acknowledged at a time.
@@ -1544,6 +1563,13 @@ enum { kNetPatience = 5000 };
 static void netPeerSetTimeout(ENetPeer *pPeer)
 {
     enet_peer_timeout(pPeer, 0, kNetPatience, kNetPatience);
+    // NNBuild: enet slows a connection down when its round trip grows, and
+    // then it does not send a share of what need not arrive at all. Those are
+    // the datagrams of the state stream (BLOOD_ENET_STREAM): on a line whose
+    // delay goes up and down, some of the host's states would never leave
+    // the host. The game sends little: never slow down, as the other games
+    // of this program do (mmulti.cpp, net_peer_setup). The other end is told.
+    enet_peer_throttle_configure(pPeer, ENET_PEER_PACKET_THROTTLE_INTERVAL, ENET_PEER_PACKET_THROTTLE_ACCELERATION, 0);
 }
 
 // Host: a player whose connection is lost, or who has gone silent. pzHow is
@@ -2233,6 +2259,30 @@ bool netLateJoinClient(void)
 //                         nothing is wrong: every load must leave it in sync
 //   NNB_RESYNC_EVERY=<ms> (host) least time between two states for a player
 //   NNB_DESYNC_AT / NNB_DESYNC_EVERY  (player) spoil the game on purpose (blood.cpp)
+//
+// ===== The state stream (NNBuild) ============================================
+//
+// Unless the host was told --staterate 0, nobody asks and no check value is
+// acted on: ten times a second the host writes that same state down, right
+// after a tick, and every player gets what changed in it (glue/nnbstream.h
+// has all of it). A whole state both ends hold, a key, goes through the
+// pieces of a state sync message (kNetPktResyncState) and is answered with
+// kNetPktResyncDone; the states themselves go as their difference from a key,
+// in datagrams that are sent once (enet's channel BLOOD_ENET_STREAM).
+//
+// A player takes a state where it runs its ticks, right before the tick the
+// state is of (netStreamTick), or goes back to it and runs the ticks since
+// again, at once and silently. Never between two rounds of ticks: this game
+// runs its ticks only when it makes an input, and a state taken in between
+// would be drawn before the ticks that belong after it were run.
+//
+// The host sends a tick's inputs one round before it runs the tick (its
+// buffer, gNetLag), so its state of a tick leaves some milliseconds after
+// that tick's inputs, not before. A player that has run the tick already
+// when the state comes goes back that one tick.
+//
+//   NNB_STREAMLOG=1       both: a line a second with the counts
+//   NNB_STREAM_HZ=<n>     (host) states a second, when --staterate is not given
 
 // The pieces of a state: one datagram each. No more than a window of them
 // wait for a player to acknowledge.
@@ -2244,7 +2294,39 @@ static bool netResyncApplies(void)
         && gGameOptions.nGameType != kGameTypeSinglePlayer && gGameStarted && !gNetJoining;
 }
 
-bool netResyncQuiet(void) { return NNB_ResyncPlayerQuiet(&s_resyncPlayer); }
+// A tick this player runs again after it took a state of the host's (one of
+// the ticks between the state's and the one this game had got to) is of the
+// past: it starts no sound and says nothing (viewSetMessage). What is playing
+// goes on. It is told tick by tick from the record, so the silence ends with
+// the last of those ticks, and what the menu or the chat make heard between
+// two ticks is never lost. ProcessFrame calls the two around every tick.
+void netResyncTickBegin(void)
+{
+    s_resyncTickAgain = NNB_ResyncPlayerQuiet(&s_resyncPlayer) && gFrame < s_resyncPlayer.catchUpTo;
+    if (s_resyncTickAgain)
+    {
+        s_resyncSavedSound = SoundToggle;
+        SoundToggle = 0;
+    }
+}
+
+void netResyncTickEnd(void)
+{
+    if (!s_resyncTickAgain)
+        return;
+    s_resyncTickAgain = false;
+    SoundToggle = s_resyncSavedSound;
+    // That was the last of them: a sprite made in those ticks is there
+    // again, and a sound whose sprite is another one now is stopped before a
+    // new tick starts new ones.
+    if (s_resyncStraySounds && gFrame >= s_resyncPlayer.catchUpTo)
+    {
+        sfxResyncStopStray();
+        s_resyncStraySounds = false;
+    }
+}
+
+bool netResyncTickAgain(void) { return s_resyncTickAgain; }
 
 // The count of ticks starts again (a level, a newcomer taken in, a loaded
 // game): a state on its way is of the old count. What a player holds stays
@@ -2253,9 +2335,15 @@ bool netResyncQuiet(void) { return NNB_ResyncPlayerQuiet(&s_resyncPlayer); }
 void netResyncNewCount(void)
 {
     NNB_ResyncHostNewCount(s_resyncHost, kMaxPlayers);
-    if (NNB_ResyncPlayerNewCount(&s_resyncPlayer))
+    NNB_ResyncPlayerNewCount(&s_resyncPlayer);
+    if (s_resyncTickAgain) // (from inside such a tick: the new level has its sound)
+    {
+        s_resyncTickAgain = false;
         SoundToggle = s_resyncSavedSound;
+    }
     s_resyncStraySounds = false;
+    NNB_StreamHostNewCount(&s_streamHost);
+    NNB_StreamPlayerNewCount(&s_streamPlayer);
 }
 
 // A test's slow machine (NNB_SLOW_TICK): after each tick a player runs.
@@ -2288,6 +2376,8 @@ static void netResyncGotDone(int nPlayer, nnb_reader_t *r)
     bool const bOk = NNB_Get8(r) != 0;
     if (!r->ok || gNetMode != NETWORK_SERVER || nPlayer == myconnectindex || !netPlayerInGame(nPlayer))
         return;
+    if (NNB_StreamHostAck(&s_streamHost, nPlayer, nAt, bOk))   // (the answer to a key of the state stream)
+        return;
     char text[256];
     // Its values are compared again from the frame it plays on from.
     if (NNB_ResyncHostAnswered(&s_resyncHost[nPlayer], gProfile[nPlayer].name, nTick, nAt, bOk, timerGetTicks(), text, sizeof(text)))
@@ -2300,7 +2390,9 @@ enum { kNetResyncTickBytes = 4 + 4 + 2 + 2*kMaxPlayers + 2 + 4*kMaxPlayers };
 
 // Host: the state of the match at the tick it has run to (between two ticks),
 // as a container that is not packed. malloc()ed; NULL if it can not be written.
-static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick)
+// <bStream>: one of the states that go out all the time (the state stream):
+// it says nothing.
+static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick, bool bStream = false)
 {
     double const t0 = timerGetFractionalTicks();
     int nSaveSize = 0, nCap = 0;
@@ -2340,7 +2432,7 @@ static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick)
 
     uint8_t *const pState = NNB_StateFinish(&sw, NNB_GAME_BLOOD, netResyncFormat(), (uint32_t)gFrame, false, pnSize);
     *pnTick = gFrame;
-    if (pState)
+    if (pState && !bStream)
         LOG_F(INFO, "State sync: the state of tick %d (%d bytes) written in %.1f ms", (int)gFrame, (int)*pnSize,
               timerGetFractionalTicks() - t0);
     return pState;
@@ -2348,9 +2440,13 @@ static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick)
 
 // Player: takes the host's state (a container that is not packed) in place
 // and makes its tick the next one to run. NULL, or why it could not.
-static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32_t *pnTick)
+// <bStream>: one of the states that come all the time (the state stream),
+// taken in the tick loop right before a tick is run: it says nothing, and it
+// leaves the picture alone (below).
+static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32_t *pnTick, bool bStream = false)
 {
     double const t0 = timerGetFractionalTicks();
+    int32_t const nWasFrame = gFrame;
     nnb_state_t st;
     if (!NNB_StateOpenEx(&st, pContainer, nSize, NNB_GAME_BLOOD, netResyncFormat(), true)) // read where it lies
         return st.error;
@@ -2392,7 +2488,7 @@ static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32
             pzWhy = "it is missing a part";
         else if (nLevelStartCount != gLevelStartCount)
             pzWhy = "it is of another level";
-        else if (!bSamePlayers)
+        else if (!bSamePlayers) // (the state stream's next one is of after that)
             pzWhy = "the players of the match changed since its tick";
         else if (nFifoTick < 0 || nNewest - nFifoTick > (int)ARRAY_SIZE(gFifoInput) - 4)
             pzWhy = "the match's inputs since its tick are not here any more";
@@ -2434,11 +2530,26 @@ static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32
     // Play on from the state's tick: the tick loop runs the ticks since
     // again from the inputs in the FIFO. The picture starts from where the
     // state has everything, without a glide from where it was.
+    //
+    // Not so for a state of the stream that is of the tick this game is at,
+    // or of one gone by. The tick it is taken before, and the ticks run again
+    // first, are run at once, and every tick makes again all the picture
+    // glides from: where each player's view was (viewBackupView), the copy
+    // this player's own view is drawn from and where that was a tick ago
+    // (predict and predictOld, the view's angle: viewCorrectPrediction), what
+    // moved in the tick (viewClearInterpolations and the game's own notes).
+    // So they are left as they are: between the picture before and the one
+    // after there is one tick, as always, and where the game is paused and a
+    // tick makes none of it, the view stays where it was drawn. A state this
+    // game jumps ahead to is the other case: there the picture starts anew.
     gNetFifoTail = nFifoTick;
-    viewClearInterpolations();
-    for (int p = connecthead; p >= 0; p = connectpoint2[p])
-        viewBackupView(p);
-    viewRestartPrediction(gNetFifoTail);
+    if (!bStream || nFrame > nWasFrame)
+    {
+        viewClearInterpolations();
+        for (int p = connecthead; p >= 0; p = connectpoint2[p])
+            viewBackupView(p);
+        viewRestartPrediction(gNetFifoTail);
+    }
     NNB_SyncRewind(&gBloodSync, nFrame);
     if (bOutOfSync) // (said on the screen when three states in a row were of no use: giveUp)
     {
@@ -2446,7 +2557,18 @@ static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32
         viewSetErrorMessage("");
     }
 
-    LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms", (int)nFrame, timerGetFractionalTicks() - t0);
+    // No tick is run again after a state of this game's own tick or of one
+    // ahead: the sounds of sprites that are other ones now stop here, before
+    // the tick to come starts new ones. (After one of a tick gone by:
+    // netResyncTickEnd.)
+    if (bStream && nFrame >= nWasFrame)
+    {
+        sfxResyncStopStray();
+        s_resyncStraySounds = false;
+    }
+
+    if (!bStream)
+        LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms", (int)nFrame, timerGetFractionalTicks() - t0);
     *pnTick = nFrame;
     return NULL;
 }
@@ -2519,16 +2641,10 @@ struct BlResyncPlayer
         netSendPacket(connecthead, pkt, w.len);
     }
     const char *load(const uint8_t *container, int32_t size, int32_t *tick) { return netResyncLoad(container, size, tick); }
-    void quiet(bool on)
-    {
-        if (on)
-        {
-            s_resyncSavedSound = SoundToggle;
-            SoundToggle = 0;
-        }
-        else
-            SoundToggle = s_resyncSavedSound;
-    }
+    const char *take(const uint8_t *container, int32_t size, int32_t *tick) { return netResyncLoad(container, size, tick, true); }
+    // The ticks run again make no sound: each is told from the record as it
+    // is run (netResyncTickBegin), so there is nothing to switch here.
+    void quiet(bool) { }
     void giveUp(const char *)
     {
         // This game has no other way out of a lost sync than to say so, as
@@ -2540,15 +2656,100 @@ struct BlResyncPlayer
     void say(int level, const char *text) { netResyncSay(level, text); }
 };
 
+// The state stream's host (glue/nnbstream.h): as state sync's, and the lane
+// that may lose some.
+struct BlStreamHost : BlResyncHost
+{
+    uint8_t *write(int32_t *size, int32_t *tick) { return netResyncWrite(size, tick, true); }
+    void stream(int p, const uint8_t *datagram, int len)
+    {
+        if (gNetPlayerPeer[p] == NULL || len <= 0 || len > kNetStreamMax)
+            return;
+        // Sent once, in no order with the others. (More than enet puts in
+        // one datagram it would send as a message that has to arrive: none
+        // is that long, see kNetStreamMax.)
+        ENetPacket *const pNetPacket = enet_packet_create(NULL, len, ENET_PACKET_FLAG_UNSEQUENCED);
+        if (!pNetPacket)
+            return;
+        memcpy(pNetPacket->data, datagram, len);
+        if (enet_peer_send(gNetPlayerPeer[p], BLOOD_ENET_STREAM, pNetPacket) < 0)
+            enet_packet_destroy(pNetPacket);
+    }
+};
+
+// Whether the match is running its ticks: state sync and the state stream do
+// nothing at any other time (a level that starts or ends, the statistics).
+static bool netResyncRuns(void)
+{
+    return netResyncApplies() && ready2send && !gStartNewGame && !gQuitGame && !gRestartGame && !gEndGameMgr.at0;
+}
+
+// A player, in the tick loop, right before a tick is run (the datagrams that
+// came are with the stream already: netUpdate): the host's state of that
+// tick, if it is here, replaces what this game worked out. One of a tick gone
+// by is taken too, and one far ahead when this game is far behind. True: a
+// state was taken, and the tick to run next is the state's.
+bool netStreamTick(void)
+{
+    if (gNetMode != NETWORK_CLIENT || myconnectindex == connecthead || !netResyncRuns())
+        return false;
+    BlResyncPlayer game;
+    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &gBloodSync);
+}
+
+// The host, in the tick loop, right after a tick it has run: the state of the
+// match goes to the players when one is due.
+void netStreamAfterTick(void)
+{
+    if (gNetMode != NETWORK_SERVER || myconnectindex != connecthead || !netResyncRuns())
+        return;
+    s_streamHost.hz = g_nnbStateRate;
+    BlStreamHost game;
+    if (NNB_StreamHostState(&s_streamHost, kMaxPlayers, game, timerGetTicks(), &gBloodSync))
+        enet_host_flush(gNetENetServer);   // on their way now
+}
+
+// The host: a player left the match. What the stream kept for it goes: the
+// next player with that number holds no key.
+static void netStreamForget(int nPlayer)
+{
+    if (nPlayer >= 0 && nPlayer < NNB_RESYNC_MAXPLAYERS)
+        NNB_StreamPeerReset(&s_streamHost.peer[nPlayer]);
+}
+
+// This computer left the match, or the match is over: the keys were its.
+static void netStreamForgetAll(void)
+{
+    NNB_StreamHostReset(&s_streamHost);
+    NNB_StreamPlayerReset(&s_streamPlayer);
+    gBloodSync.streamMask = 0;
+}
+
 // Called from the main loop, between two rounds of the simulation.
 void netResyncUpdate(void)
 {
-    if (!netResyncApplies() || !ready2send || gStartNewGame || gQuitGame || gRestartGame || gEndGameMgr.at0)
+    if (!netResyncRuns())
         return;
+    uint32_t const nNow = timerGetTicks();
     if (gNetMode == NETWORK_SERVER && myconnectindex == connecthead)
     {
-        BlResyncHost game;
-        NNB_ResyncHostRun(s_resyncHost, kMaxPlayers, game, timerGetTicks());
+        s_streamHost.hz = g_nnbStateRate;
+        if (NNB_StreamHz(&s_streamHost) > 0)
+        {
+            // The state goes to every player all the time: nothing is asked
+            // for and no check value is acted on. Here the players that came
+            // and went and the pieces of the keys; the states themselves
+            // after a tick (netStreamAfterTick).
+            BlStreamHost game;
+            NNB_StreamHostPump(&s_streamHost, kMaxPlayers, game, nNow);
+            gBloodSync.streamMask = ~(1u << myconnectindex);
+        }
+        else
+        {
+            BlResyncHost game;
+            NNB_ResyncHostRun(s_resyncHost, kMaxPlayers, game, nNow);
+            gBloodSync.streamMask = 0;
+        }
     }
     else if (gNetMode == NETWORK_CLIENT && myconnectindex != connecthead)
     {
@@ -2557,10 +2758,15 @@ void netResyncUpdate(void)
         // the host sent before the state are in the FIFO when it is taken.
         if (s_resyncPlayer.total > 0 && s_resyncPlayer.got == s_resyncPlayer.total)
             netGetPackets();
-        if (!netResyncApplies() || !ready2send || gStartNewGame || gQuitGame || gRestartGame)
+        if (!netResyncRuns())
             return;
         BlResyncPlayer game;
-        NNB_ResyncPlayerRun(&s_resyncPlayer, game, timerGetTicks());
+        // A key of the stream comes in the same pieces as a state: it is
+        // taken out first. (The stream's states are taken in the tick loop,
+        // netStreamTick, not here: see the notes above.)
+        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, nNow);
+        NNB_ResyncPlayerRun(&s_resyncPlayer, game, nNow);
+        gBloodSync.streamMask = s_streamPlayer.key.have ? 1u << connecthead : 0;
         if (s_resyncStraySounds && !NNB_ResyncPlayerQuiet(&s_resyncPlayer))
         {
             sfxResyncStopStray();
@@ -2575,7 +2781,13 @@ bool netLateJoinClient(void) { return false; }
 void netResyncUpdate(void) { }
 void netResyncSlowTick(void) { }
 void netResyncNewCount(void) { }
-bool netResyncQuiet(void) { return false; }
+void netResyncTickBegin(void) { }
+void netResyncTickEnd(void) { }
+bool netResyncTickAgain(void) { return false; }
+bool netStreamTick(void) { return false; }
+void netStreamAfterTick(void) { }
+static void netStreamForget(int) { }
+static void netStreamForgetAll(void) { }
 #endif
 
 void netInitialize(bool bConsole)
@@ -2930,7 +3142,7 @@ void netInitialize(bool bConsole)
                             break;
                         }
                     }
-                    else  // NNBuild: mid-game file transfer arrives on the GAME channel during join
+                    else if (event.channelID == BLOOD_ENET_GAME)  // NNBuild: mid-game file transfer arrives on the GAME channel during join
                     {
                         const uint8_t *pkt = (const uint8_t *)event.packet->data + 1;  // skip prepended sender index
                         int const len = (int)event.packet->dataLength - 1;
@@ -2957,6 +3169,7 @@ void netInitialize(bool bConsole)
 
 void netDeinitialize(void)
 {
+    netStreamForgetAll();   // NNBuild: the state stream
 #ifndef NETCODE_DISABLE
     gNetENetInit = false;
     if (gNetMode != NETWORK_NONE)
@@ -3134,6 +3347,9 @@ void netUpdate(void)
                 case BLOOD_ENET_GAME:
                     netPostEPacket(event.packet);
                     break;
+                default: // NNBuild: (nothing comes to a host on the state stream's lane)
+                    enet_packet_destroy(event.packet);
+                    break;
                 }
             default:
                 break;
@@ -3185,13 +3401,30 @@ void netUpdate(void)
                     }
                     else if (pkt[0] == kNetPktResyncState) // state sync: a piece of the host's state, too large for the game's packet buffer: put together here
                     {
-                        if (netResyncApplies())
+                        // (Also while this computer is still on its way into
+                        // the match's first level: the host is through its
+                        // wait first, and a key of the state stream whose
+                        // piece was dropped here would not come again for a
+                        // long time. What is put together is used once the
+                        // match runs: netResyncUpdate.)
+                        if (!gNetJoining)
                             NNB_ResyncPlayerPiece(&s_resyncPlayer, pkt + 1, (int)event.packet->dataLength - 2);
                         enet_packet_destroy(event.packet);
                     }
                     else netPostEPacket(event.packet);
                     break;
                 }
+                case BLOOD_ENET_STREAM:
+                    // NNBuild: the state stream: a datagram of one of the
+                    // host's snapshots. The stream keeps it until the tick
+                    // loop gets to its tick (netStreamTick).
+                    if (netResyncApplies())
+                        NNB_StreamPlayerDatagram(&s_streamPlayer, event.packet->data, (int)event.packet->dataLength);
+                    enet_packet_destroy(event.packet);
+                    break;
+                default:
+                    enet_packet_destroy(event.packet);
+                    break;
                 }
             default:
                 break;
@@ -3253,6 +3486,7 @@ void netPlayerQuit(int nPlayer)
     gNetPlayers--;
     numplayers = ClipLow(numplayers-1, 1);
     s_playerGone[nPlayer] = s_quitInjected[nPlayer] = false;
+    netStreamForget(nPlayer);   // NNBuild: the state stream
     LOG_F(INFO, "Blood net: player %d (%s) left the game; %d player(s) now", nPlayer, gProfile[nPlayer].name, numplayers);
     // NNBuild: a host that lets players into a running match stays a host when
     // it is alone, and goes on with the level until somebody comes.

@@ -32,11 +32,25 @@
 #           it leaves the match at a tick, and a state from before that tick
 #           can not be played on from after it. Such a state may be refused
 #           (the next one is whole); the player must be the host's again
-#   all     all of them
+#   all     all of them, and the three below
 #
 # Three machines play: the host, ALICE, who gets the host's states, and BOB,
 # who gets none and must not notice: the host writes its state down while the
 # match runs, and BOB's whole state must stay the host's all the same.
+#
+# Since 1.0.40 a host sends its state to every player all the time (the state
+# stream, source/glue/nnbstream.h), and none of the above happens. For those
+# modes the host is told not to (--staterate=0). These are about the stream:
+#
+#   stream        nothing is wrong. ALICE and BOB must take the host's state
+#                 several times a second, and after every one of them the
+#                 whole state must be the host's at every tick: a state taken
+#                 in place ten times a second may change nothing
+#   streamevery   as "every": ALICE's game really goes another way every 2.5
+#                 seconds. The next state puts it right within a few ticks,
+#                 nobody is told, and BOB does not notice
+#   streambehind  as "behind": ALICE falls behind, jumps to the host's newest
+#                 state, and from there on her whole state must be the host's
 #
 # Environment:
 #   NNB_BIN     the program (default: nnbuild in this source tree)
@@ -60,8 +74,8 @@ LIMIT=$((SECS + 80))    # no game of a test lives longer than this many seconds,
 
 modes="$*"; modes="${modes:-reload}"
 if [ "$modes" = all ]; then
-    modes="reload every once behind clean leave"
-    case " $HOSTOPT " in *" --lockstep "*) modes="reload every once clean leave";; esac
+    modes="reload every once behind clean leave stream streamevery streambehind"
+    case " $HOSTOPT " in *" --lockstep "*) modes="reload every once clean leave stream streamevery";; esac
 fi
 
 # The list of AI states the state holds numbers of has to match the sources.
@@ -104,6 +118,11 @@ waitlog() {
     done
 }
 count() { local n; n=$(grep -a -c -i -E -e "$2" "$T/$1/out.txt" 2>/dev/null); echo "${n:-0}"; }
+# streamnum <folder> <text after the number>: a count from the player's last line of the stream's own (NNB_STREAMLOG)
+streamnum() {
+    local n; n=$(grep -a 'State stream: [0-9]* states came' "$T/$1/out.txt" 2>/dev/null | tail -1 | grep -o "[0-9]* $2" | head -1 | grep -o '^[0-9]*')
+    echo "${n:-0}"
+}
 expect() { # <what> <got> <test, e.g. -eq 0>
     local what="$1" got="$2"; shift 2
     if [ "$got" "$@" ] 2>/dev/null; then echo "  ok    $what: $got"; else echo "  FAIL  $what: $got (expected $*)"; fail=1; fi
@@ -118,17 +137,26 @@ for mode in $modes; do
         behind) env="NNB_SLOW_TICK=70,200,560";; # 70 ms more a tick, from tick 200 to tick 560
         clean)  env="";;
         leave)  env="NNB_RESYNC_TEST=45";;
+        stream) env="";;
+        streamevery)  env="NNB_DESYNC_EVERY=75";;
+        streambehind) env="NNB_SLOW_TICK=70,200,560";;
         *) echo "unknown mode: $mode"; exit 2;;
+    esac
+    # The state stream is the host's default; the modes about state sync alone
+    # tell it not to. With it, every machine logs the stream's counts.
+    case $mode in
+        stream*) rate=""; log="NNB_STREAMLOG=1";;
+        *)       rate="--staterate=0"; log="";;
     esac
     PORT=$((PORT + 1)); fail=0
     T="$WORK/statesync-$mode-$(date +%H%M%S)-$PORT"; mkdir -p "$T"
-    echo "== $mode: co-op with monsters ($OPTS $HOSTOPT), ${env:-nothing spoiled}; port $PORT"
-    start host "" -server 4 --startnow -port "$PORT" -pname HOST $OPTS $HOSTOPT
+    echo "== $mode: co-op with monsters ($OPTS $rate $HOSTOPT), ${env:-nothing spoiled}; port $PORT"
+    start host "$log" -server 4 --startnow -port "$PORT" -pname HOST $OPTS $rate $HOSTOPT
     waitlog host "level .* started" 20 || fail=1
     sleep 6                                     # the host plays alone: the monsters wake up
-    start a "$env" -client 127.0.0.1 -port "$PORT" -pname ALICE
+    start a "$log $env" -client 127.0.0.1 -port "$PORT" -pname ALICE
     waitlog host "player 1 (ALICE) is in the match" 30 || fail=1
-    start b "" -client 127.0.0.1 -port "$PORT" -pname BOB
+    start b "$log" -client 127.0.0.1 -port "$PORT" -pname BOB
     waitlog host "player 2 (BOB) is in the match" 30 || fail=1
     if [ $mode = leave ]; then
         sleep $((SECS / 3))
@@ -165,7 +193,7 @@ for mode in $modes; do
     expect "ticks host and ALICE wrote checksums of" "$common" -ge $((SECS * 20))
     expect "the whole state of BOB, who gets no state, against the host's (status of syncdiff.py; $outb)" $rcb -eq 0
     expect "loss-of-sync lines of BOB" "$(count b 'out of sync')" -eq 0
-    expect "states BOB took" "$(count b "State sync: took the host's state")" -eq 0
+    expect "states BOB took (state sync)" "$(count b "State sync: took the host's state")" -eq 0
     expect "monsters after somebody at once, at most" "$hunting" -ge 2
     expect "ticks with a monster after somebody" "$hunted" -ge $((SECS * 10))
     python3 "$HERE/syncdiff.py" --moved "$T/a/syncdump.txt" 1 > /dev/null || { echo "  FAIL  ALICE did not walk"; fail=1; }
@@ -195,6 +223,39 @@ for mode in $modes; do
             expect "states sent" "$sent" -eq 0
             expect "loss-of-sync lines" "$lost" -eq 0
             expect "ticks at which the whole state differs ($out)" "$differ" -eq 0;;
+        stream*)
+            # What the stream counted itself: the last line of each player's.
+            taken=$(grep -a 'State stream: [0-9]* states came' "$T/a/out.txt" | tail -1 | sed -n 's/.*in all \([0-9]*\) taken.*/\1/p'); taken=${taken:-0}
+            takenb=$(grep -a 'State stream: [0-9]* states came' "$T/b/out.txt" | tail -1 | sed -n 's/.*in all \([0-9]*\) taken.*/\1/p'); takenb=${takenb:-0}
+            expect "states of the stream ALICE took" "$taken" -ge $((SECS * 5))
+            expect "states of the stream BOB took" "$takenb" -ge $((SECS * 5))
+            expect "states of the stream that could not be used (ALICE, BOB)" $(( $(streamnum a bad) + $(streamnum b bad) )) -eq 0
+            expect "lines about a key that could not be used" \
+                $(( $(count host 'State stream: .*(could not be used|never answered)') + $(count a 'State stream: .*could not be used') + $(count b 'State stream: .*could not be used') )) -eq 0
+            expect "states sent on asking (state sync)" "$sent" -eq 0
+            expect "loss-of-sync lines" "$lost" -eq 0
+            expect "ticks of BOB's that differed from the host's (the game's own check)" "$(streamnum b "ticks differed from the host's")" -eq 0
+            case $mode in
+                stream)
+                    expect "ticks of ALICE's that differed from the host's (the game's own check)" "$(streamnum a "ticks differed from the host's")" -eq 0
+                    expect "ticks at which the whole state differs ($out)" "$differ" -eq 0;;
+                streamevery)
+                    expect "times the player spoiled its game" "$spoiled" -ge 3
+                    # It differs from each spoiling to the next state: a few ticks of 75.
+                    expect "ticks at which the whole state differs, percent of $common ($out)" $((differ * 100 / (common + 1))) -le 10;;
+                streambehind)
+                    expect "times ALICE jumped to the host's newest state" "$(streamnum a jumps)" -ge 1
+                    expect "ticks of ALICE's that differed from the host's (the game's own check)" "$(streamnum a "ticks differed from the host's")" -eq 0
+                    expect "ticks at which the whole state differs ($out)" "$differ" -eq 0;;
+            esac;;
+    esac
+    case $mode in
+        stream*)
+            sed 's/\x1b\[[0-9;]*m//g' "$T/a/out.txt" | grep -a "State stream: [0-9]* states came" | tail -1 | cut -c1-260 | sed 's/^/   ALICE /'
+            sed 's/\x1b\[[0-9;]*m//g' "$T/host/out.txt" | grep -a "State stream: [0-9]* states (" | tail -1 | cut -c1-260 | sed 's/^/   host  /'
+            if [ $fail -eq 0 ]; then echo "PASS blood statesync $mode: $taken states taken by ALICE, $takenb by BOB ($T)"
+            else echo "FAIL blood statesync $mode ($T)"; bad=1; fi
+            continue;;
     esac
     sed 's/\x1b\[[0-9;]*m//g' "$T/host/out.txt" | grep -a "State sync" | cut -c1-170 | sed -n '1,4p;$p' | sed 's/^/   /'
     if [ $fail -eq 0 ]; then echo "PASS blood statesync $mode: $sent states sent ($delta as differences), $took taken ($T)"

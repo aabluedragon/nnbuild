@@ -6,6 +6,7 @@
 #
 #   test:   join     a host starts alone; A joins, B joins, A is killed and joins again (default)
 #           desync   A spoils its random numbers after it joined: the loss of sync must be reported
+#                    (by a host that does not send its state all the time, --staterate=0)
 #           levels   a host with no window and nobody at it; the level ends every 3 seconds;
 #                    A joins on the statistics screen, B some levels later
 #           plain    a match that starts with both players present; nobody joins later
@@ -140,7 +141,10 @@ join)
     ;;
 desync)
     echo "== desync: A joins, then spoils its random numbers; the loss of sync must be reported; port $PORT"
-    start host "" -server 4 --startnow -port "$PORT" -pname HOST $HOSTOPTS
+    # (The host is told not to send its state all the time: with that state
+    # stream, the default since 1.0.40, a difference is gone with the next
+    # state and nothing is reported. See statesync.sh, "streamevery".)
+    start host "" -server 4 --startnow -port "$PORT" -pname HOST $HOSTOPTS --staterate=0
     waitlog host "level .* started" 20 || fail=1
     sleep 6
     start a "BLOOD_DESYNC_AT=480" -client 127.0.0.1 -port "$PORT" -pname ALICE      # level time 480: 16 s into the level

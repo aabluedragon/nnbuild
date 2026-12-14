@@ -113,6 +113,91 @@ int panCount = 0;
 short panList[kMaxXSectors];
 char gotsectorROR[bitmap_size(kMaxSectors)]; // this is the same as gotsector, except it includes any ROR drawn sectors
 
+// NNBuild: the two halves of DoSectorLighting, each on its own, so that a
+// state taken in place can keep this computer's lights (SectorLightingPutBack).
+// The light a sector has on it is taken off again: its shades, and its
+// palettes when the light is a coloured one, are the map's.
+static void SectorLightingOff(XSECTOR *pXSector, int nSector)
+{
+    if (pXSector->shade)
+    {
+        int nShade = pXSector->shade;
+        if (pXSector->shadeFloor)
+        {
+            sector[nSector].floorshade -= nShade;
+            if (pXSector->color)
+            {
+                int nTemp = pXSector->floorpal;
+                pXSector->floorpal = sector[nSector].floorpal;
+                sector[nSector].floorpal = nTemp;
+            }
+        }
+        if (pXSector->shadeCeiling)
+        {
+            sector[nSector].ceilingshade -= nShade;
+            if (pXSector->color)
+            {
+                int nTemp = pXSector->ceilpal;
+                pXSector->ceilpal = sector[nSector].ceilingpal;
+                sector[nSector].ceilingpal = nTemp;
+            }
+        }
+        if (pXSector->shadeWalls)
+        {
+            int nStartWall = sector[nSector].wallptr;
+            int nEndWall = nStartWall + sector[nSector].wallnum;
+            for (int j = nStartWall; j < nEndWall; j++)
+            {
+                wall[j].shade -= nShade;
+                if (pXSector->color)
+                {
+                    wall[j].pal = sector[nSector].floorpal;
+                }
+            }
+        }
+        pXSector->shade = 0;
+    }
+}
+
+// A light of this much is put on a sector that has none on it.
+static void SectorLightingOn(XSECTOR *pXSector, int nSector, int nShade)
+{
+    if (pXSector->shadeFloor)
+    {
+        sector[nSector].floorshade = ClipRange(sector[nSector].floorshade+nShade, -128, 127);
+        if (pXSector->color && nShade != 0)
+        {
+            int nTemp = pXSector->floorpal;
+            pXSector->floorpal = sector[nSector].floorpal;
+            sector[nSector].floorpal = nTemp;
+        }
+    }
+    if (pXSector->shadeCeiling)
+    {
+        sector[nSector].ceilingshade = ClipRange(sector[nSector].ceilingshade+nShade, -128, 127);
+        if (pXSector->color && nShade != 0)
+        {
+            int nTemp = pXSector->ceilpal;
+            pXSector->ceilpal = sector[nSector].ceilingpal;
+            sector[nSector].ceilingpal = nTemp;
+        }
+    }
+    if (pXSector->shadeWalls)
+    {
+        int nStartWall = sector[nSector].wallptr;
+        int nEndWall = nStartWall + sector[nSector].wallnum;
+        for (int j = nStartWall; j < nEndWall; j++)
+        {
+            wall[j].shade = ClipRange(wall[j].shade+nShade, -128, 127);
+            if (pXSector->color && nShade != 0)
+            {
+                wall[j].pal = sector[nSector].floorpal;
+            }
+        }
+    }
+    pXSector->shade = nShade;
+}
+
 void DoSectorLighting(void)
 {
     for (int i = 0; i < shadeCount; i++)
@@ -121,44 +206,7 @@ void DoSectorLighting(void)
         XSECTOR *pXSector = &xsector[nXSector];
         int nSector = pXSector->reference;
         dassert(sector[nSector].extra == nXSector);
-        if (pXSector->shade)
-        {
-            int nShade = pXSector->shade;
-            if (pXSector->shadeFloor)
-            {
-                sector[nSector].floorshade -= nShade;
-                if (pXSector->color)
-                {
-                    int nTemp = pXSector->floorpal;
-                    pXSector->floorpal = sector[nSector].floorpal;
-                    sector[nSector].floorpal = nTemp;
-                }
-            }
-            if (pXSector->shadeCeiling)
-            {
-                sector[nSector].ceilingshade -= nShade;
-                if (pXSector->color)
-                {
-                    int nTemp = pXSector->ceilpal;
-                    pXSector->ceilpal = sector[nSector].ceilingpal;
-                    sector[nSector].ceilingpal = nTemp;
-                }
-            }
-            if (pXSector->shadeWalls)
-            {
-                int nStartWall = sector[nSector].wallptr;
-                int nEndWall = nStartWall + sector[nSector].wallnum;
-                for (int j = nStartWall; j < nEndWall; j++)
-                {
-                    wall[j].shade -= nShade;
-                    if (pXSector->color)
-                    {
-                        wall[j].pal = sector[nSector].floorpal;
-                    }
-                }
-            }
-            pXSector->shade = 0;
-        }
+        SectorLightingOff(pXSector, nSector);
         if (pXSector->shadeAlways || pXSector->busy)
         {
             int nPhase = pXSector->wave;
@@ -169,41 +217,41 @@ void DoSectorLighting(void)
             }
             int nFreq = pXSector->freq;
             int nShade = GetWaveValue(nPhase, (pXSector->phase*8)+(nFreq*(int)totalclock), nAmp);
-            if (pXSector->shadeFloor)
-            {
-                sector[nSector].floorshade = ClipRange(sector[nSector].floorshade+nShade, -128, 127);
-                if (pXSector->color && nShade != 0)
-                {
-                    int nTemp = pXSector->floorpal;
-                    pXSector->floorpal = sector[nSector].floorpal;
-                    sector[nSector].floorpal = nTemp;
-                }
-            }
-            if (pXSector->shadeCeiling)
-            {
-                sector[nSector].ceilingshade = ClipRange(sector[nSector].ceilingshade+nShade, -128, 127);
-                if (pXSector->color && nShade != 0)
-                {
-                    int nTemp = pXSector->ceilpal;
-                    pXSector->ceilpal = sector[nSector].ceilingpal;
-                    sector[nSector].ceilingpal = nTemp;
-                }
-            }
-            if (pXSector->shadeWalls)
-            {
-                int nStartWall = sector[nSector].wallptr;
-                int nEndWall = nStartWall + sector[nSector].wallnum;
-                for (int j = nStartWall; j < nEndWall; j++)
-                {
-                    wall[j].shade = ClipRange(wall[j].shade+nShade, -128, 127);
-                    if (pXSector->color && nShade != 0)
-                    {
-                        wall[j].pal = sector[nSector].floorpal;
-                    }
-                }
-            }
-            pXSector->shade = nShade;
+            SectorLightingOn(pXSector, nSector, nShade);
         }
+    }
+}
+
+// NNBuild, state sync and the state stream (LoadSave::LoadNetRepair): the
+// light on the sectors is made while drawing, from this computer's clock, and
+// is written into the map itself (the shades and palettes of sectors and
+// walls, and in each sector's own record how much is on it). A state of the
+// host's taken in place brings the host's: what its last picture had, or none
+// at all from a host with no window. With lights that flicker slowly
+// (cl_slowroomflicker) the next pictures would be drawn with those, and the
+// stream brings a state ten times a second: the lights would blink. So this
+// computer's light is noted before the load and put back after it: the
+// host's is taken off and the same amount as before is put on.
+static signed char shadeMine[kMaxXSectors];
+
+void SectorLightingNote(void)
+{
+    for (int i = 0; i < shadeCount; i++)
+        shadeMine[i] = xsector[shadeList[i]].shade;
+}
+
+void SectorLightingPutBack(void)
+{
+    for (int i = 0; i < shadeCount; i++)
+    {
+        int nXSector = shadeList[i];
+        XSECTOR *pXSector = &xsector[nXSector];
+        int nSector = pXSector->reference;
+        if (nSector < 0 || nSector >= numsectors || sector[nSector].extra != nXSector)
+            continue;
+        SectorLightingOff(pXSector, nSector);
+        if (shadeMine[i])
+            SectorLightingOn(pXSector, nSector, shadeMine[i]);
     }
 }
 
