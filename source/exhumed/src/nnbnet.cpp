@@ -645,9 +645,9 @@ int ExNet_RewindOthers(int nPlayer, int since, exnet_rewound_t *out, int *player
     uint32_t const age = (uint32_t)ExNet_RewindAge(nPlayer, since);
     if (!age || !s_async || numplayers < 2)
         return 0;
-    // (The places of this tick and the fifteen before it are kept. A bullet
-    // traced the tick after its input can ask for one more: it is tried
-    // against the oldest, as a view older than can be said is.)
+    // (Not older than what is kept, NNB_REWIND_TICKS of them: more than the
+    // oldest view an input can name and the tick a bullet is traced after
+    // its input, so this does not cut anything short.)
     int32_t const tick = max((int32_t)s_netTick - since - (int32_t)age, (int32_t)s_netTick - (NNB_REWIND_TICKS - 1));
     int n = 0;
     for (int p = 0; p < numplayers && p < kMaxPlayers; p++)

@@ -43,7 +43,8 @@
 
 enum
 {
-    NNB_REWIND_TICKS = 16,      // ticks kept (a power of two)
+    NNB_REWIND_TICKS = 32,      // ticks kept (a power of two; more than NNB_REWIND_MAX and a few, for a game
+                                // whose shot is traced a tick or two after the input that fired it: Exhumed's bullets)
     NNB_REWIND_MAX = 15,        // the oldest view a shot is tried against, in ticks (all the bits hold)
     NNB_REWIND_BITS = 0xf,      // the bits of an input that carry it
     NNB_REWIND_PLAYERS = 16,

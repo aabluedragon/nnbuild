@@ -1872,13 +1872,16 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
     if (playerNum >= 0 && !oldnet_predicting && ud.multimode > 1)
     {
         bool hitscan;
+        // (Also what is struck from close by: the kick, and a custom weapon
+        // that works like it, are traces too, and so is the Expander's shot.)
         if (custom)
-            hitscan = (Proj_GetProjectile(projecTile)->workslike & PROJECTILE_HITSCAN) != 0;
+            hitscan = (Proj_GetProjectile(projecTile)->workslike & (PROJECTILE_HITSCAN | PROJECTILE_KNEE)) != 0;
         else
 #ifdef EDUKE32_STANDALONE
             hitscan = false;
 #else
-            hitscan = !FURY && (projecTile == SHOTSPARK1 || projecTile == SHOTGUN || projecTile == CHAINGUN);
+            hitscan = !FURY && (projecTile == SHOTSPARK1 || projecTile == SHOTGUN || projecTile == CHAINGUN || projecTile == KNEE
+                                || projecTile == GROWSPARK);
 #endif
         // Testing aid: NNB_REWINDLOG=1 says of every such shot whether it hurt
         // another player, and how far the nearest one was and whether it
