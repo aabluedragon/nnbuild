@@ -702,6 +702,15 @@ int32_t G_LoadPlayer(int32_t spot)
         if (sv_readPortableTiles(fil)) goto corrupt;
     }
     else if (kdfread(&g_tile[0], sizeof(tiledata_t), MAXTILES, fil) != MAXTILES) goto corrupt;
+    if (lateJoinSnapshot && g_dfStore)
+    {
+        // A state taken in place holds no scripts (see G_SavePlayer): this
+        // program's own stay, and the tiles point into them again.
+        if (sv_fixPortableTiles()) goto corrupt;
+        if (kdfread(&actor[0],sizeof(ActorData_t),MAXSPRITES,fil) != MAXSPRITES) goto corrupt;
+    }
+    else
+    {
     if (kdfread(&g_scriptSize,sizeof(g_scriptSize),1,fil) != 1) goto corrupt;
     if (!g_scriptSize) goto corrupt;
     scriptptrs = (char*)Xcalloc(1,g_scriptSize * sizeof(scriptptrs));
@@ -761,6 +770,7 @@ int32_t G_LoadPlayer(int32_t spot)
     }
     }
     Xfree(scriptptrs);
+    }
 
     // Projectiles
     if (kdfread(&savegame_projectiles[0],sizeof(savegame_projectiles),1,fil) != 1) goto corrupt;
@@ -826,10 +836,15 @@ int32_t G_LoadPlayer(int32_t spot)
 
     while (i != MAXQUOTES)
     {
+        // (A state taken in place, many times a second: the text goes into
+        // the block there is.)
+        if (!(g_netResyncLoading && apStrings[i] != NULL))
+        {
         if (apStrings[i] != NULL)
             Xfree(apStrings[i]);
 
         apStrings[i] = (char*)Xcalloc(MAXQUOTELEN,sizeof(uint8_t));
+        }
 
         if (kdfread((char *)apStrings[i],MAXQUOTELEN,1,fil) != 1) goto corrupt;
         if (kdfread(&i,sizeof(i),1,fil) != 1) goto corrupt;
@@ -839,10 +854,13 @@ int32_t G_LoadPlayer(int32_t spot)
 
     for (i=0; i<g_numXStrings; i++)
     {
+        if (!(g_netResyncLoading && apXStrings[i] != NULL))
+        {
         if (apXStrings[i] != NULL)
             Xfree(apXStrings[i]);
 
         apXStrings[i] = (char*)Xcalloc(MAXQUOTELEN,sizeof(uint8_t));
+        }
 
         if (kdfread((char *)apXStrings[i],MAXQUOTELEN,1,fil) != 1) goto corrupt;
     }
@@ -1271,9 +1289,16 @@ int32_t G_SavePlayer(int32_t spot)
     if (lateJoinSnapshot)
     {
         sv_writePortableTiles(fil);
-        dfwrite(&g_scriptSize,sizeof(g_scriptSize),1,fil);
-        dfwrite(&bitptr[0],sizeof(bitptr[0]),(g_scriptSize+7)>>3,fil);
-        sv_writePortableScript(fil);
+        // A state for players in the match (g_dfStore: state sync, the state
+        // stream) goes without the scripts: they run the same ones, and
+        // reading megabytes of script again for every state took most of
+        // the time of taking one.
+        if (!g_dfStore)
+        {
+            dfwrite(&g_scriptSize,sizeof(g_scriptSize),1,fil);
+            dfwrite(&bitptr[0],sizeof(bitptr[0]),(g_scriptSize+7)>>3,fil);
+            sv_writePortableScript(fil);
+        }
         dfwrite(&actor[0],sizeof(ActorData_t),MAXSPRITES,fil);
     }
     else

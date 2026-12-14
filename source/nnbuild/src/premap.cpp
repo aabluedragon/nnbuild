@@ -2182,6 +2182,7 @@ void G_UpdateWeaponStay(void)
 int G_EnterLevel(int g)
 {
     S_SimSoundReset();   // NNBuild: a new level starts with no sounds in the game logic's record
+    Gv_LiveRowsReset();  // NNBuild: ... and its sprites take their rows in a live state anew (gamevars.cpp)
 
     int i;
 

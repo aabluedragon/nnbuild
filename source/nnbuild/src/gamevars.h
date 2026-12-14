@@ -113,6 +113,7 @@ void Gv_RefreshPointers(void);
 void Gv_Init(void);
 void Gv_WriteSave(FILE* fil, bool lateJoinSnapshot = false);
 int Gv_ReadSave(int fil, bool lateJoinSnapshot = false);
+void Gv_LiveRowsReset(void);   // NNBuild: a new level: the rows of the per-actor variables in a live state start again
 
 size_t __fastcall Gv_GetArrayAllocSizeForCount(int const arrayIdx, size_t const count);
 size_t __fastcall Gv_GetArrayCountForAllocSize(int const arrayIdx, size_t const filelength);

@@ -12,6 +12,8 @@
 #include "nnbstream.h"     // NNBuild: the state stream, the host's state goes to every player all the time (every game)
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
 #include "nnbpacket.h"     // NNBuild: the bytes of a message, one writer and reader for every game
+extern int g_nnbStateKb;   // mmulti.cpp: --statekb
+extern int g_nnbNoLagComp; // mmulti.cpp: --nolagcomp
 #include "masterserver.h"
 #include "netcontent.h"
 #include "serverlevel.h"
@@ -4239,6 +4241,7 @@ struct DukeJoinHost
             }
             lateJoinPending = i;
             lateJoinJoinerReady = false;
+        streamHost.kb = g_nnbStateKb;
             // Heard from from now on: the place's last occupant does not count
             // (LATEJOIN_SILENCE_MS).
             NNB_SilenceForget(&g_slotHeard, i);

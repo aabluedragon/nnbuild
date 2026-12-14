@@ -21,6 +21,9 @@
 //   --lockstep/-lck          (host) lockstep netplay: every tick waits for every player's input (glue/nnblockstep.h)
 //   --staterate <n>          (host) how many times a second the state of the match goes to every player
 //                            (glue/nnbstream.h; default 10, 0: only to a player whose game differs, as in 1.0.39)
+//   --statekb <n>            (host) at most n KB a second of it to each player (default 48): fewer states when they are large
+//   --nolagcomp              (host) no lag compensation: a shot is tried against where the others are, not where
+//                            the shooter saw them (glue/nnbrewind.h)
 //
 // A game passes NULL for any hook/var it does not support; that flag is still
 // accepted (and consumed) but does nothing, so command lines stay portable.
@@ -30,6 +33,8 @@
 void mmulti_allowwebplayers(int allow);   // mmulti.h (not included: the games declare its globals their own way)
 void mmulti_setclientport(int port);      // mmulti.h: --clientport
 extern int g_nnbStateRate;                // mmulti.cpp: --staterate (0: not given; < 0: none)
+extern int g_nnbStateKb;                  // mmulti.cpp: --statekb (0: not given)
+extern int g_nnbNoLagComp;                // mmulti.cpp: --nolagcomp
 
 // One help blurb, printed by every game's -help so the flags are discoverable and
 // documented in exactly one place.
@@ -49,6 +54,8 @@ extern int g_nnbStateRate;                // mmulti.cpp: --staterate (0: not giv
 "  --async / -as                 (host) async netplay, the default: the match never waits for a slow player\n" \
 "  --lockstep / -lck             (host) lockstep netplay: every tick waits for every player's input\n" \
 "  --staterate <n>               (host) send the state of the match n times a second (default 10; 0: only when a game differs)\n" \
+"  --statekb <n>                 (host) at most n KB a second of it to each player (default 48)\n" \
+"  --nolagcomp                   (host) no lag compensation (shots are tried against where the others are now)\n" \
 "  (options also accept --flag=value; old -long-name spellings remain compatible)\n"
 
 struct nnb_netarg_ctx
@@ -158,6 +165,18 @@ static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const ch
         if (!val) return 1;
         int const v = atoi(val);
         g_nnbStateRate = v <= 0 ? -1 : v;
+        return valConsumed;
+    }
+    if (!Bstrcasecmp(flag, "nolagcomp") || !Bstrcasecmp(flag, "no-lagcomp"))
+    {
+        g_nnbNoLagComp = 1;
+        return 1;
+    }
+    if (!Bstrcasecmp(flag, "statekb"))
+    {
+        if (!val) return 1;
+        int const v = atoi(val);
+        g_nnbStateKb = v < 0 ? 0 : v;
         return valConsumed;
     }
     if (!Bstrcasecmp(flag, "noweb") || !Bstrcasecmp(flag, "no-web"))

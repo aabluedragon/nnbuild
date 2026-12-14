@@ -489,6 +489,268 @@ static int Gv_ReadPortable(int fil)
     return 0;
 }
 
+// NNBuild: the variables in a state that goes to players already in the
+// match (g_dfStore: state sync and the state stream, glue/nnbstream.h), which
+// they take several times a second.
+//
+// A late-join snapshot (above) writes every variable with its name and every
+// per-actor variable as an array of MAXSPRITES values. Ion Fury has some 2000
+// variables, 570 of them per-actor: 75 MB that every state carried, nearly all
+// of it for sprites that do not exist, and a reader that freed and made
+// every array and both name tables again for each state.
+//
+// A player in the match has the same variables in the same order (it runs
+// the same scripts), so such a state holds values only:
+//   rows, variables, per-player ones, per-actor ones, arrays  (5 x 32 bits)
+//   rowOf[MAXSPRITES]     which row a sprite's values are in (-1: none)
+//   every variable's own value (32 bits each; 0 for the other kinds)
+//   the per-player variables: MAXPLAYERS values each
+//   the per-actor variables: <rows> values each, by row
+//   the arrays the scripts made: size, then the values
+// all values as 32 bits (what a script's value is), the same for a 32-bit
+// and a 64-bit program.
+//
+// Per-actor values are kept for the sprites that exist only. A sprite keeps
+// its row for as long as it lives and a new one takes the lowest row free, so
+// between two states only the rows of sprites that changed differ (the states
+// go as differences). The values of sprites that do not exist stay as they
+// are on the reading side: a sprite is given its defaults when it is made
+// (A_ResetVars).
+extern int32_t g_dfStore;
+static int16_t gv_rowOf[MAXSPRITES];           // the writer's: sprite -> row, -1 none
+static uint8_t gv_rowUsed[MAXSPRITES];
+static int32_t gv_rowCount;                    // rows a state holds (it only grows until Gv_LiveRowsReset)
+static bool    gv_rowsSet;
+// The sprites that have a row and their rows, side by side: what every
+// variable's values are gathered and put back by.
+static int16_t gv_pairSprite[MAXSPRITES], gv_pairRow[MAXSPRITES];
+static int32_t gv_pairs;
+static int32_t *gv_liveBuf;                    // scratch
+static size_t   gv_liveBufCount;
+
+// A new level: the rows start again.
+void Gv_LiveRowsReset(void) { gv_rowsSet = false; }
+
+static void Gv_LiveRowsUpdate(void)
+{
+    if (!gv_rowsSet)
+    {
+        Bmemset(gv_rowOf, 0xff, sizeof(gv_rowOf));
+        Bmemset(gv_rowUsed, 0, sizeof(gv_rowUsed));
+        gv_rowCount = 0;
+        gv_rowsSet = true;
+    }
+    for (int i = 0; i < MAXSPRITES; i++)
+        if (sprite[i].statnum == MAXSTATUS && gv_rowOf[i] >= 0)
+        {
+            gv_rowUsed[gv_rowOf[i]] = 0;
+            gv_rowOf[i] = -1;
+        }
+    int next = 0, high = -1;
+    for (int i = 0; i < MAXSPRITES; i++)
+    {
+        if (sprite[i].statnum != MAXSTATUS && gv_rowOf[i] < 0)
+        {
+            while (gv_rowUsed[next])
+                next++;
+            gv_rowUsed[next] = 1;
+            gv_rowOf[i] = (int16_t)next;
+        }
+        if (gv_rowOf[i] > high)
+            high = gv_rowOf[i];
+    }
+    int32_t const need = (high + 1 + 255) & ~255;
+    if (need > gv_rowCount)
+        gv_rowCount = need;
+}
+
+static void Gv_LivePairs(int16_t const *rowOf)
+{
+    gv_pairs = 0;
+    for (int i = 0; i < MAXSPRITES; i++)
+        if (rowOf[i] >= 0)
+        {
+            gv_pairSprite[gv_pairs] = (int16_t)i;
+            gv_pairRow[gv_pairs++] = rowOf[i];
+        }
+}
+
+static int32_t *Gv_LiveBuf(size_t count)
+{
+    if (count > gv_liveBufCount)
+    {
+        gv_liveBufCount = count + count / 4 + 1024;
+        gv_liveBuf = (int32_t *)Xrealloc(gv_liveBuf, gv_liveBufCount * sizeof(int32_t));
+    }
+    return gv_liveBuf;
+}
+
+static void Gv_LiveCounts(int32_t &perPlayer, int32_t &perActor)
+{
+    perPlayer = perActor = 0;
+    for (int i = 0; i < g_gameVarCount; i++)
+    {
+        if (aGameVars[i].flags & GAMEVAR_PERPLAYER)
+            perPlayer++;
+        else if (aGameVars[i].flags & GAMEVAR_PERACTOR)
+            perActor++;
+    }
+}
+
+static void Gv_WriteLive(FILE *fil)
+{
+    Gv_LiveRowsUpdate();
+    Gv_LivePairs(gv_rowOf);
+    int32_t perPlayer, perActor;
+    Gv_LiveCounts(perPlayer, perActor);
+    int32_t const rows = gv_rowCount;
+    int32_t const head[5] = { B_LITTLE32(rows), B_LITTLE32(g_gameVarCount), B_LITTLE32(perPlayer), B_LITTLE32(perActor),
+                              B_LITTLE32(g_gameArrayCount) };
+    dfwrite(head, sizeof(int32_t), 5, fil);
+    dfwrite(gv_rowOf, sizeof(int16_t), MAXSPRITES, fil);
+
+    int32_t *buf = Gv_LiveBuf(g_gameVarCount);
+    for (int i = 0; i < g_gameVarCount; i++)
+        buf[i] = (aGameVars[i].flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK)) ? 0 : B_LITTLE32((int32_t)aGameVars[i].lValue);
+    dfwrite(buf, sizeof(int32_t), g_gameVarCount, fil);
+
+    buf = Gv_LiveBuf((size_t)perPlayer * MAXPLAYERS);
+    for (int i = 0, k = 0; i < g_gameVarCount; i++)
+        if (aGameVars[i].flags & GAMEVAR_PERPLAYER)
+        {
+            for (int p = 0; p < MAXPLAYERS; p++)
+                buf[k * MAXPLAYERS + p] = B_LITTLE32((int32_t)aGameVars[i].pValues[p]);
+            k++;
+        }
+    dfwrite(buf, sizeof(int32_t), perPlayer * MAXPLAYERS, fil);
+
+    size_t const cells = (size_t)perActor * rows;
+    buf = Gv_LiveBuf(cells);
+    Bmemset(buf, 0, cells * sizeof(int32_t));
+    for (int i = 0, k = 0; i < g_gameVarCount; i++)
+        if ((aGameVars[i].flags & GAMEVAR_USER_MASK) == GAMEVAR_PERACTOR)
+        {
+            int32_t *const col = buf + (size_t)k * rows;
+            intptr_t const *const values = aGameVars[i].pValues;
+            for (int n = 0; n < gv_pairs; n++)
+                col[gv_pairRow[n]] = B_LITTLE32((int32_t)values[gv_pairSprite[n]]);
+            k++;
+        }
+    dfwrite(buf, sizeof(int32_t), (int)cells, fil);
+
+    for (int i = 0; i < g_gameArrayCount; i++)
+    {
+        auto const &arr = aGameArrays[i];
+        if (arr.flags & GAMEARRAY_SYSTEM)
+            continue;   // its values live in the program
+        int32_t const size = B_LITTLE32((int32_t)arr.size);
+        dfwrite(&size, sizeof(size), 1, fil);
+        int32_t const bytes = (int32_t)Gv_GetArrayAllocSize(i);
+        if (bytes <= 0 || !arr.pValues)
+            continue;
+        if (Gv_ArrayHoldsIntptr(i))
+        {
+            int const n = bytes / (int)sizeof(intptr_t);
+            buf = Gv_LiveBuf(n);
+            for (int j = 0; j < n; j++)
+                buf[j] = B_LITTLE32((int32_t)arr.pValues[j]);
+            dfwrite(buf, sizeof(int32_t), n, fil);
+        }
+        else
+            dfwrite(arr.pValues, bytes, 1, fil);
+    }
+}
+
+// 1: the state does not fit this program's variables (another script, or a
+// state that is damaged).
+static int Gv_ReadLive(int fil)
+{
+    int32_t head[5];
+    if (kdfread(head, sizeof(int32_t), 5, fil) != 5) return 1;
+    int32_t const rows = B_LITTLE32(head[0]);
+    int32_t perPlayer, perActor;
+    Gv_LiveCounts(perPlayer, perActor);
+    if (rows < 0 || rows > MAXSPRITES || B_LITTLE32(head[1]) != g_gameVarCount || B_LITTLE32(head[2]) != perPlayer
+        || B_LITTLE32(head[3]) != perActor || B_LITTLE32(head[4]) != g_gameArrayCount)
+        return 1;
+    static int16_t rowOf[MAXSPRITES];
+    if (kdfread(rowOf, sizeof(int16_t), MAXSPRITES, fil) != MAXSPRITES) return 1;
+    for (int i = 0; i < MAXSPRITES; i++)
+    {
+        rowOf[i] = B_LITTLE16(rowOf[i]);
+        if (rowOf[i] >= rows) return 1;
+    }
+    Gv_LivePairs(rowOf);
+
+    int32_t *buf = Gv_LiveBuf(g_gameVarCount);
+    if (kdfread(buf, sizeof(int32_t), g_gameVarCount, fil) != g_gameVarCount) return 1;
+    for (int i = 0; i < g_gameVarCount; i++)
+        if (!(aGameVars[i].flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK)))
+            aGameVars[i].lValue = (intptr_t)(int32_t)B_LITTLE32(buf[i]);
+
+    buf = Gv_LiveBuf((size_t)perPlayer * MAXPLAYERS);
+    if (kdfread(buf, sizeof(int32_t), perPlayer * MAXPLAYERS, fil) != perPlayer * MAXPLAYERS) return 1;
+    for (int i = 0, k = 0; i < g_gameVarCount; i++)
+        if (aGameVars[i].flags & GAMEVAR_PERPLAYER)
+        {
+            if (aGameVars[i].pValues)
+                for (int p = 0; p < MAXPLAYERS; p++)
+                    aGameVars[i].pValues[p] = (intptr_t)(int32_t)B_LITTLE32(buf[k * MAXPLAYERS + p]);
+            k++;
+        }
+
+    size_t const cells = (size_t)perActor * rows;
+    buf = Gv_LiveBuf(cells);
+    if (kdfread(buf, sizeof(int32_t), (int)cells, fil) != (int)cells) return 1;
+    for (int i = 0, k = 0; i < g_gameVarCount; i++)
+        if ((aGameVars[i].flags & GAMEVAR_USER_MASK) == GAMEVAR_PERACTOR)
+        {
+            int32_t const *const col = buf + (size_t)k * rows;
+            intptr_t *const values = aGameVars[i].pValues;
+            if (values)
+                for (int n = 0; n < gv_pairs; n++)
+                    values[gv_pairSprite[n]] = (intptr_t)(int32_t)B_LITTLE32(col[gv_pairRow[n]]);
+            k++;
+        }
+
+    for (int i = 0; i < g_gameArrayCount; i++)
+    {
+        auto &arr = aGameArrays[i];
+        if (arr.flags & GAMEARRAY_SYSTEM)
+            continue;
+        int32_t size;
+        if (kdfread(&size, sizeof(size), 1, fil) != 1) return 1;
+        size = B_LITTLE32(size);
+        if (size < 0) return 1;
+        if ((intptr_t)size != arr.size)
+        {
+            // The host's scripts gave it another size since (resizearray).
+            if (arr.flags & GAMEARRAY_ALLOCATED)
+                ALIGNED_FREE_AND_NULL(arr.pValues);
+            arr.size = size;
+            size_t const bytes = Gv_GetArrayAllocSize(i);
+            arr.pValues = bytes ? (intptr_t *)Xaligned_alloc(ARRAY_ALIGNMENT, bytes) : nullptr;
+            if (bytes)
+                Bmemset(arr.pValues, 0, bytes);
+            arr.flags |= GAMEARRAY_ALLOCATED;
+        }
+        int32_t const bytes = (int32_t)Gv_GetArrayAllocSize(i);
+        if (bytes <= 0 || !arr.pValues)
+            continue;
+        if (Gv_ArrayHoldsIntptr(i))
+        {
+            int const n = bytes / (int)sizeof(intptr_t);
+            buf = Gv_LiveBuf(n);
+            if (kdfread(buf, sizeof(int32_t), n, fil) != n) return 1;
+            for (int j = 0; j < n; j++)
+                arr.pValues[j] = (intptr_t)(int32_t)B_LITTLE32(buf[j]);
+        }
+        else if (kdfread(arr.pValues, bytes, 1, fil) < 1)
+            return 1;
+    }
+    return 0;
+}
+
 int Gv_ReadSave(int fil, bool lateJoinSnapshot)
 {
     int i;
@@ -500,6 +762,15 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
     Bmemset(&savedstate,0,sizeof(savedstate));
 
     //     AddLog("Reading gamevars from savegame");
+
+    // A state for a player in the match: values only, the variables stay.
+    if (lateJoinSnapshot && g_dfStore)
+    {
+        if (!Gv_ReadLive(fil))
+            return 0;
+        LOG_F(ERROR, "State sync: the host's state does not fit this game's script variables");
+        return 1;
+    }
 
     int numOwnVars, numOwnArrays;
     gv_ownPointer *ownVars = Gv_KeepOwnPointers(numOwnVars, false);
@@ -645,6 +916,11 @@ void Gv_WriteSave(FILE *fil, bool lateJoinSnapshot)
     Bmemset(&savedstate,0,sizeof(savedstate));
 
     //   AddLog("Saving Game Vars to File");
+    if (lateJoinSnapshot && g_dfStore)
+    {
+        Gv_WriteLive(fil);   // for a player in the match: values only
+        return;
+    }
     if (lateJoinSnapshot)
         Gv_WritePortable(fil);
     else

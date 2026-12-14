@@ -42,7 +42,8 @@
 #             reaches the host through tests/sw/udp_delay.py, as over the
 #             internet (LINK="60 2 20", say), not in no time at all
 #   MINRATE   states a second the player must take on average, in tenths
-#             (default 50: five a second; lower it for a bad LINK)
+#             (default 50: five a second; lower it for a bad LINK, and for
+#             Ion Fury, whose states are large and cost more to take: 15)
 # Prints one line a run, PASS or FAIL, and exits 1 on a FAIL.
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -147,6 +148,7 @@ run() {   # <game> <mode>
     hlast=$(grep -a 'State stream: [0-9]* states (' "$H" | tail -1)
     num() { echo "$1" | sed -n "s/.*[ ,;]\([0-9][0-9]*\) $2.*/\1/p"; }
     taken=$(num "$last" 'taken, [0-9]* late,'); jumps=$(num "$last" 'jumps'); again=$(num "$last" 'run again')
+    local spared; spared=$(num "$last" 'spared'); spared=${spared:-0}
     bad=$(num "$last" 'bad'); keys=$(num "$last" 'keys;')
     differP=$(num "$last" "ticks differed from the host's"); differH=$(num "$hlast" 'ticks of players differed')
     taken=${taken:-0}; jumps=${jumps:-0}; again=${again:-0}; bad=${bad:-0}; keys=${keys:-0}; differP=${differP:-0}; differH=${differH:-0}
@@ -159,7 +161,7 @@ run() {   # <game> <mode>
     # The seconds the player was in the match: from its first state to its last line.
     secs=$(grep -a 'State stream: [0-9]* states came' "$P" | awk '$0 ~ /in all [1-9]/ { n++ } END { print n + 0 }')
     local rate=0; [ "$secs" -gt 0 ] && rate=$((taken * 10 / secs))
-    local why="" what="$taken states taken in $secs s ($jumps jumps, $again with ticks run again, $keys keys); ticks that differed: host $differH, player $differP; told of it: $lines lines"
+    local why="" what="$taken states taken in $secs s ($spared let go by, $jumps jumps, $again with ticks run again, $keys keys); ticks that differed: host $differH, player $differP; told of it: $lines lines"
     case $mode in
         clean)
             [ "$rate" -lt "${MINRATE:-50}" ] && why="the player took only $((rate / 10)).$((rate % 10)) states a second"
@@ -174,7 +176,7 @@ run() {   # <game> <mode>
             [ -z "$why" ] && [ "$differH" -gt $((spoiled * 12)) ] && why="the player stayed different for $differH ticks after $spoiled spoils";;
         behind)
             [ "$jumps" -lt 1 ] && why="the player never jumped to the host's state"
-            [ -z "$why" ] && [ "$taken" -lt $((SECS * 2)) ] && why="only $taken states were taken";;
+            [ -z "$why" ] && [ "$taken" -lt $((SECS * ${MINRATE:-50} / 25)) ] && why="only $taken states were taken";;
         off)
             [ "$fed" -ne 0 -o "$taken" -ne 0 ] && why="states were streamed though the host was told not to"
             [ -z "$why" ] && [ "$lines" -ne 0 ] && why="the match was not in sync";;

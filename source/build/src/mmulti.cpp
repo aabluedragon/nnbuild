@@ -1655,6 +1655,16 @@ void mmulti_logslotstate(int slot, const char *why)
 // Largest number of messages queued and not yet acknowledged for any peer we
 // talk to (connected peers plus a pending late joiner). Callers streaming a
 // large payload use it to keep a bounded number in flight.
+// The round trip time to a player in milliseconds, as enet measures it (0 if
+// there is no connection to it).
+int mmulti_slotrtt(int slot)
+{
+    if ((unsigned)slot >= MAXPLAYERS || !nethost)
+        return 0;
+    ENetPeer const *const peer = slotpeer[slot];
+    return peer && peer->state == ENET_PEER_STATE_CONNECTED ? (int)peer->roundTripTime : 0;
+}
+
 int mmulti_slotwindow(int slot)
 {
     return ((unsigned)slot < MAXMULTIPLAYERS && slot != myconnectindex) ? net_slotwindow(slot) : 0;
@@ -1861,6 +1871,8 @@ void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng)
 // --staterate (glue/netargs.h), for every game: how many times a second a
 // host sends the state of the match (glue/nnbstream.h). 0: not given; < 0: none.
 int g_nnbStateRate = 0;
+int g_nnbStateKb = 0;     // --statekb: KB a second to one player at most (0: not given)
+int g_nnbNoLagComp = 0;   // --nolagcomp: a host takes no player's shots back in time (glue/nnbrewind.h)
 
 // The second lane (enet's channel 1): a datagram that goes once and may get
 // lost, for what is sent again and again anyway (the state stream,
