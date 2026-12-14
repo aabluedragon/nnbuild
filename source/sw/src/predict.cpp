@@ -245,6 +245,49 @@ PredictRestart(int tick)
     InitPrediction(&Player[myconnectindex]);
 }
 
+// The game's state was replaced by the host's of tick <tick>, as it is ten
+// times a second in a match with a host (the state stream, latejoin.cpp).
+// As a rule nothing was wrong: the state is the one this game had worked out
+// itself. So the copy and the record of where each tick put the player stay
+// as they are, and the view is drawn on from where it was. Starting the copy
+// again every time (PredictRestart) would count as a wrong prediction ten
+// times a second and move the view by whatever the copy and the game differ
+// in between two ticks. Should the host's state have the player somewhere
+// else, the check after the next tick finds that (CorrectPrediction) and the
+// view slides over, as after any wrong prediction.
+//
+// <ahead>: the state is of a tick this game had not got to (it had fallen
+// behind the match and jumps): the copy has nothing to go on from and starts
+// again. The same when the player is another sprite in the host's state than
+// in the copy: a tick of prediction would then move the wrong one.
+void
+PredictKeep(int tick, SWBOOL ahead)
+{
+    PLAYERp const pp = &Player[myconnectindex];
+
+    if (!PredictionOn || !CommEnabled || ahead || tick > SwPredict.cursor
+        || ppp->PlayerSprite != pp->PlayerSprite || ppp->PlayerUnderSprite != pp->PlayerUnderSprite
+        || ppp->SpriteP != pp->SpriteP || ppp->UnderSpriteP != pp->UnderSpriteP)
+    {
+        PredictRestart(tick);
+        return;
+    }
+
+    // The load made the weapons and the numbers on screen anew: what the
+    // copy holds of them is the game's, as when the copy was made. (A tick of
+    // prediction does not touch them.)
+    ppp->PanelSpriteList = pp->PanelSpriteList;
+    ppp->CurWpn = pp->CurWpn;
+    memcpy(ppp->Wpn, pp->Wpn, sizeof(ppp->Wpn));
+    ppp->Chops = pp->Chops;
+    memcpy(ppp->InventorySprite, pp->InventorySprite, sizeof(ppp->InventorySprite));
+    ppp->InventorySelectionBox = pp->InventorySelectionBox;
+    ppp->MiniBarHealthBox = pp->MiniBarHealthBox;
+    ppp->MiniBarAmmo = pp->MiniBarAmmo;
+    memcpy(ppp->MiniBarHealthBoxDigit, pp->MiniBarHealthBoxDigit, sizeof(ppp->MiniBarHealthBoxDigit));
+    memcpy(ppp->MiniBarAmmoDigit, pp->MiniBarAmmoDigit, sizeof(ppp->MiniBarAmmoDigit));
+}
+
 unsigned int
 PredictCursor(void)
 {
@@ -478,6 +521,7 @@ PredictWeaponFrame(PLAYERp pp)
 typedef struct
 {
     PANEL_SPRITEp psp;
+    unsigned serial;    // which weapon it is, counted up (PredictWeaponTraceId)
     SWBOOL sway;        // drawn with the predicted sway last time
     double ox, oy;      // what is left of the difference
     int lx, ly;         // where it was drawn last time
@@ -488,6 +532,76 @@ typedef struct
 } WEAPON_DRAW;
 
 static WEAPON_DRAW WeaponDraw[8];
+static unsigned WeaponDrawSerial;
+
+// When the game's state is replaced by the host's (state sync and the state
+// stream, latejoin.cpp), the weapons on screen are made anew: other blocks of
+// memory, or the same ones in another order. WeaponDraw knows a weapon by
+// its block, so it would lose where each was drawn last, or take one
+// weapon's for another's, and the weapon in the hand would jump at every
+// state. Before the load each entry notes which sprite of this player's list
+// it is of (the n-th with that ID), and after it finds that sprite again.
+static struct
+{
+    short id, nth;      // nth < 0: not in the list
+} WeaponDrawWas[SIZ(WeaponDraw)];
+
+void
+PredictWeaponsKeep(void)
+{
+    PLAYERp const pp = Player + myconnectindex;
+    PANEL_SPRITEp psp, next;
+
+    for (unsigned i = 0; i < SIZ(WeaponDraw); i++)
+    {
+        WeaponDrawWas[i].nth = -1;
+        if (!WeaponDraw[i].psp)
+            continue;
+        TRAVERSE(&pp->PanelSpriteList, psp, next)
+        {
+            if (psp == WeaponDraw[i].psp)
+            {
+                PANEL_SPRITEp q, qnext;
+                short nth = 0;
+                TRAVERSE(&pp->PanelSpriteList, q, qnext)
+                {
+                    if (q == psp)
+                        break;
+                    if (q->ID == psp->ID)
+                        nth++;
+                }
+                WeaponDrawWas[i].id = psp->ID;
+                WeaponDrawWas[i].nth = nth;
+                break;
+            }
+        }
+    }
+}
+
+void
+PredictWeaponsPut(void)
+{
+    PLAYERp const pp = Player + myconnectindex;
+    PANEL_SPRITEp psp, next;
+
+    for (unsigned i = 0; i < SIZ(WeaponDraw); i++)
+    {
+        // (One that is not found is no weapon's any more: the next weapon
+        // that needs an entry starts a fresh one.)
+        WeaponDraw[i].psp = NULL;
+        short nth = WeaponDrawWas[i].nth;
+        if (nth < 0)
+            continue;
+        TRAVERSE(&pp->PanelSpriteList, psp, next)
+        {
+            if (psp->ID == WeaponDrawWas[i].id && nth-- == 0)
+            {
+                WeaponDraw[i].psp = psp;
+                break;
+            }
+        }
+    }
+}
 
 static WEAPON_DRAW *PredictWeaponEntry(PANEL_SPRITEp psp, double now, SWBOOL *fresh)
 {
@@ -504,7 +618,21 @@ static WEAPON_DRAW *PredictWeaponEntry(PANEL_SPRITEp psp, double now, SWBOOL *fr
     }
     *fresh = TRUE;
     oldest->psp = psp;
+    oldest->serial = ++WeaponDrawSerial;
     return oldest;
+}
+
+// For the view trace (NNB_VIEWTRACE): a number that stays the same for as
+// long as psp is the same weapon on screen. Its block of memory will not do:
+// it is another one after every state taken from the host.
+int
+PredictWeaponTraceId(PANEL_SPRITEp psp)
+{
+    const WEAPON_DRAW *is = NULL;
+    for (auto &e : WeaponDraw)
+        if (e.psp == psp && (!is || e.lastms > is->lastms))     // (the one it is drawn by)
+            is = &e;
+    return is ? (int)(is->serial & 0xffffff) : (int)(((intptr_t)psp >> 4) & 0xffffff);
 }
 
 // Where to draw the panel sprite psp of the local player: *x, *y are where

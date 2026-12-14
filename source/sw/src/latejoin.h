@@ -75,6 +75,10 @@ int  SW_NetResyncRerun(void);       // inside such a tick: no sound, no message 
 int  SW_NetResyncQuiet(void);       // a player: such ticks are still to run
 int  SW_NetResyncGaveUp(void);      // a player: the host's state could not be used; the game is out of sync
 int  SW_NetResyncRepairs(void);     // the match has a host whose state repairs a player's
+// The state stream (glue/nnbstream.h): the host's state goes to every player
+// all the time. Around each tick the game loop runs:
+int  SW_NetStreamTick(void);        // a player, before it: takes the host's state of that tick; nonzero if it took one
+void SW_NetStreamAfterTick(void);   // the host, after it: the state goes out when one is due
 
 // --- save.cpp: the match as a block of memory ------------------------------
 uint32_t SW_NetSnapshotFormat(void);

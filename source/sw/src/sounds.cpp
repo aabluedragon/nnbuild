@@ -1862,6 +1862,10 @@ DoUpdateSounds3D(void)
 
     if (UsingMenus) return;
 
+    // (No tick is being run again when this is called: a sound that waited
+    // for one, state sync, has its sprite by now or never will.)
+    Sounds3DKeepRerunDone();
+
     // This function is already only call 10x per sec, this widdles it down even more!
     MoveSkip8 = (MoveSkip8 + 1) & 15;
 
@@ -2130,6 +2134,15 @@ DoUpdateSounds3D(void)
 // player's game had gone its own way), is ended if it loops and stays where
 // it was heard last if it does not: it would follow that other sprite about,
 // and a looping one would never end.
+//
+// When the state taken is of a tick gone by, the ticks since are run again
+// without a sound (the state stream does that several times a minute, for a
+// tick or two). A sprite made in one of them is not in the state, and the
+// sound it made the first time is playing: the flames of a fire, a missile
+// on its way. That sound must not end here. It waits, tied to no sprite (a
+// sprite that had the number before, and goes in one of those ticks, would
+// take the sound with it), until those ticks have run, and is its sprite's
+// again if the sprite is there then (Sounds3DKeepRerunDone).
 //////////////////////////////////////////////////
 struct KeptSound
 {
@@ -2139,6 +2152,36 @@ struct KeptSound
 };
 static KeptSound *s_keptSounds;
 static int s_keptSoundCount;
+
+struct WaitingSound
+{
+    VOC3D_INFOp p;
+    int num;            // which sound (the block may be another sound's by then)
+    short spritenum;
+    int what;
+    short owner;        // as it was tied to the sprite
+    SWBOOL follow;
+};
+static WaitingSound *s_waitingSounds;
+static int s_waitingSoundCount;
+
+// A sound that is not its sprite's any more: it ends if it loops, and stays
+// where it was heard last if it does not.
+static void SoundLosesSprite(VOC3D_INFOp p)
+{
+    if ((p->vp && (p->vp->voc_flags & vf_loop)) || TEST(p->flags, v3df_ambient))
+    {
+        if (FX_SoundValidAndActive(p->handle))
+            FX_StopSound(p->handle);
+        p->handle = 0;
+        p->deleted = TRUE;
+    }
+    else
+    {
+        RESET(p->flags, v3df_follow);
+        p->owner = -1;
+    }
+}
 
 // What a sprite is, as far as a sound of it is concerned. (Not its picture:
 // that changes with every frame of its animation.)
@@ -2161,6 +2204,10 @@ Sounds3DKeepBegin(void)
 {
     VOC3D_INFOp p;
     int count = 0;
+
+    // (A state taken while the ticks after the last one are still being run
+    // again: what waits for those is settled as things are.)
+    Sounds3DKeepRerunDone();
 
     for (p = voc3dstart; p; p = p->next)
         count++;
@@ -2208,10 +2255,12 @@ Sounds3DKeepBegin(void)
 
 // <levelThere>: the state was taken (or nothing was changed). If not, the
 // level is gone, and the caller ends every sound.
+// <rerun>: the state is of a tick gone by, and the ticks since are run again
+// now: a sound whose sprite is not there waits for them (see above).
 // Returns how many sounds went on; <ended>: how many did not go on as they
 // were.
 int
-Sounds3DKeepEnd(SWBOOL levelThere, int *ended)
+Sounds3DKeepEnd(SWBOOL levelThere, int *ended, SWBOOL rerun)
 {
     *ended = 0;
     if (!s_soundsKept)
@@ -2219,6 +2268,8 @@ Sounds3DKeepEnd(SWBOOL levelThere, int *ended)
     s_soundsKept = FALSE;
 
     int const count = s_keptSoundCount;
+    if (rerun && levelThere)
+        s_waitingSounds = (WaitingSound *)Xrealloc(s_waitingSounds, sizeof(WaitingSound) * (count + 1));
     for (int i = 0; i < count && levelThere; i++)
     {
         KeptSound const &k = s_keptSounds[i];
@@ -2227,26 +2278,64 @@ Sounds3DKeepEnd(SWBOOL levelThere, int *ended)
         int const now = SoundSpriteIs(k.spritenum);
         if (now >= 0 && now == k.what)
             continue;
-        ++*ended;
 
         VOC3D_INFOp const p = k.p;
-        if ((p->vp && (p->vp->voc_flags & vf_loop)) || TEST(p->flags, v3df_ambient))
+        if (rerun)
         {
-            if (FX_SoundValidAndActive(p->handle))
-                FX_StopSound(p->handle);
-            p->handle = 0;
-            p->deleted = TRUE;
-        }
-        else
-        {
+            WaitingSound &w = s_waitingSounds[s_waitingSoundCount++];
+            w.p = p;
+            w.num = p->num;
+            w.spritenum = k.spritenum;
+            w.what = k.what;
+            w.owner = p->owner;
+            w.follow = !!TEST(p->flags, v3df_follow);
             RESET(p->flags, v3df_follow);
             p->owner = -1;
+            continue;
         }
+        ++*ended;
+        SoundLosesSprite(p);
     }
     s_keptSoundCount = 0;
 
     Delete3DSounds();
     return count - *ended;
+}
+
+// The ticks after a state of a tick gone by have been run again (or will not
+// be: a new level, another state). A sound that waited for its sprite is
+// that sprite's again if the sprite is there, and what it was.
+void
+Sounds3DKeepRerunDone(void)
+{
+    int const count = s_waitingSoundCount;
+    if (!count)
+        return;
+    s_waitingSoundCount = 0;
+
+    for (int i = 0; i < count; i++)
+    {
+        WaitingSound const &w = s_waitingSounds[i];
+
+        // (Only if it is on the list still: one that has ended is not.)
+        VOC3D_INFOp p = voc3dstart;
+        while (p && p != w.p)
+            p = p->next;
+        if (!p || p->deleted || p->num != w.num)
+            continue;
+
+        int const now = SoundSpriteIs(w.spritenum);
+        if (now >= 0 && now == w.what)
+        {
+            p->owner = w.owner;
+            if (w.follow)
+                SET(p->flags, v3df_follow);
+        }
+        else
+            SoundLosesSprite(p);
+    }
+
+    Delete3DSounds();
 }
 
 //////////////////////////////////////////////////
@@ -2259,6 +2348,8 @@ Terminate3DSounds(void)
 
     if (s_soundsKept)
         return;
+
+    s_waitingSoundCount = 0;            // (every sound goes: none waits for its sprite)
 
     vp = voc3dstart;
 

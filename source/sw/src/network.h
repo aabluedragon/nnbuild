@@ -98,6 +98,7 @@ void InitPrediction(PLAYERp pp);
 void PredictAdvance(void);
 void PredictReset(void);
 void PredictRestart(int tick);
+void PredictKeep(int tick, SWBOOL ahead);   // the same when a state of the state stream was taken: the prediction goes on
 unsigned int PredictCursor(void);
 void CorrectPrediction(int actualfifoplc);
 SWBOOL PredictionCanFollow(PLAYERp pp);
@@ -106,6 +107,11 @@ void SimTickRan(void);
 int SimSmoothRatio(void);
 void PredictWeaponFrame(PLAYERp pp);
 void PredictWeaponBob(struct PANEL_SPRITEstruct *psp, int *x, int *y);
+// Around a load that takes the place of the game's state (latejoin.cpp):
+// where each weapon on screen was drawn last stays with it.
+void PredictWeaponsKeep(void);
+void PredictWeaponsPut(void);
+int PredictWeaponTraceId(struct PANEL_SPRITEstruct *psp);
 
 // State sync (latejoin.cpp): the tick being run was run before and is run
 // again from the host's state. It plays no sound and says nothing twice.
