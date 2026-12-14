@@ -3937,6 +3937,7 @@ static void Net_ResyncNoteHostEvent(hostevent_t const &ev)
 static void Net_ResyncNewCount(void)
 {
     NNB_FireFeedback() = {};
+    S_ResetPredictedSounds();
     NNB_ResyncHostNewCount(resyncHost, MAXPLAYERS);
     if (NNB_ResyncPlayerNewCount(&resyncPlayer))
         ud.config.SoundToggle = resyncSavedSound;

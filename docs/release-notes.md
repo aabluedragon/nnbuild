@@ -8,16 +8,13 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- **Immediate weapon feedback in hosted multiplayer.** Pressing fire with a
-  ready weapon previews the first shot’s flash, sound and recoil on your
-  client. The client matches that feedback to the confirmed shot so the sound
-  plays once. The host resolves hits and damage. The change covers all five
-  multiplayer runtimes, including Ion Fury and Aftershock.
-- **Faster recovery from extra input buffering.** After a hitch, the client
-  trims excess queued input more quickly. This reduces the time the game
-  spends responding to inputs from several ticks ago.
+- **Fixed repeated weapon sounds in Duke Nukem 3D multiplayer.** When a
+  host state causes the client to replay a predicted tick, the audio mixer
+  skips one-shot effects it already played from the local player for that
+  tick. This fixes repeated rocket launches, shotgun pumps, and other
+  weapon sounds while keeping the sounds of subsequent shots.
 
-NNBuild 1.0.41 plays online with 1.0.40. Every player needs at least 1.0.40.
+NNBuild 1.0.42 plays online with 1.0.40 and 1.0.41. Every player needs at least 1.0.40.
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 
 ## Downloads

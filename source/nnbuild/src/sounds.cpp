@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "renderlayer.h"  // for win_gethwnd()
 #include "vfs.h"
 
+#include <algorithm>
 #include <atomic>
 #include <vector>
 
@@ -1122,6 +1123,24 @@ int32_t S_PlaySoundXYZ(int32_t num,int32_t i,int32_t x,int32_t y,int32_t z)
     return S_PlaySound3D(num, i, pos);
 }
 
+// A host state can rewind a tick whose predicted sound already played. Keep
+// successful one-shot playback for each tick until its input slot is reused.
+struct PredictedSounds
+{
+    int32_t tick = -1;
+    std::vector<uint32_t> played;
+};
+static PredictedSounds s_predictedSounds[MOVEFIFOSIZ];
+
+void S_ResetPredictedSounds(void)
+{
+    for (auto &entry : s_predictedSounds)
+    {
+        entry.tick = -1;
+        entry.played.clear();
+    }
+}
+
 static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, bool preview)
 {
     // The game logic's record first: a player's own computer skips the sound
@@ -1188,6 +1207,21 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, bool pre
     {
         S_PlaySound(sndNum);
         return 0;
+    }
+
+    PredictedSounds *predicted = nullptr;
+    uint32_t const soundKey = (uint32_t(spriteNum) << 16) | uint32_t(sndNum);
+    if (!preview && oldnet_predicting == PREDICTSTATE_PROCESS && spriteNum == pPlayer->i && !(snd->flags & SF_LOOP))
+    {
+        int32_t const tick = g_dukePredict.cursor;
+        predicted = &s_predictedSounds[tick & (MOVEFIFOSIZ - 1)];
+        if (predicted->tick != tick)
+        {
+            predicted->tick = tick;
+            predicted->played.clear();
+        }
+        if (std::find(predicted->played.begin(), predicted->played.end(), soundKey) != predicted->played.end())
+            return -1;
     }
 
     // Duke talk
@@ -1276,6 +1310,8 @@ error:
     }
 
     snd->voices[sndSlot].handle = voice;
+    if (predicted)
+        predicted->played.push_back(soundKey);
 
     return voice;
 }
