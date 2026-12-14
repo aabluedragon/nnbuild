@@ -3070,10 +3070,10 @@ extern "C" {
        none, enet as it was). */
     enum {
         ENET_NNB_COPIES        = 2,
-        ENET_NNB_COPY_BYTES    = 300,
+        ENET_NNB_COPY_BYTES    = 512,   /* (a tick's inputs of sixteen players are 300 and more) */
         ENET_NNB_COPY_RIDE_MS  = 15,
         ENET_NNB_COPY_ALONE_MS = 40,
-        ENET_NNB_COPY_BUDGET   = 24000,
+        ENET_NNB_COPY_BUDGET   = 32000,
     };
 
     unsigned enet_nnb_copies_sent;   /* for logs: early copies sent by this program */
