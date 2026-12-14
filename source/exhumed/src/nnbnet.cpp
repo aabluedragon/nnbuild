@@ -56,6 +56,7 @@
 #include "nnbresync.h"    // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"    // NNBuild: the state stream, the host's state goes to every player all the time (every game)
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
+extern int g_nnbStateKb;        // mmulti.cpp: --statekb
 #include "move.h"         // GetSpriteHeight (our own walking, run on ahead: ExNet_PredictView)
 #include "view.h"         // nVertPan (our look, ExNet_PredictView)
 
@@ -3024,6 +3025,7 @@ static void ExNet_StreamAfterTick(void)
     if (!ExNet_IsServer() || !ExNet_ResyncApplies() || levelnew >= 0)
         return;
     s_streamHost.hz = g_nnbStateRate;
+    s_streamHost.kb = g_nnbStateKb;
     ExStreamHost game;
     if (NNB_StreamHostState(&s_streamHost, kMaxPlayers, game, timerGetTicks(), &s_sync))
         mmulti_flushpackets();      // on its way now
@@ -3101,6 +3103,7 @@ static void ExNet_ResyncService(void)
     if (ExNet_IsServer())
     {
         s_streamHost.hz = g_nnbStateRate;
+        s_streamHost.kb = g_nnbStateKb;
         if (NNB_StreamHz(&s_streamHost) > 0)
         {
             // The state goes to every player all the time: nothing is asked

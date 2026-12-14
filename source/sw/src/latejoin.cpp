@@ -1529,6 +1529,7 @@ static nnb_resynchost_t   s_resyncHost[MAX_SW_PLAYERS_REG];
 static nnb_resyncplayer_t s_resyncPlayer;
 // The state stream (glue/nnbstream.h): the host's side and a player's.
 extern int g_nnbStateRate;      // mmulti.cpp: --staterate (glue/netargs.h)
+extern int g_nnbStateKb;        // mmulti.cpp: --statekb
 static nnb_streamhost_t   s_streamHost;
 static nnb_streamplayer_t s_streamPlayer;
 static int s_resyncRerun;       // the tick being run was run before (a player, after it took a state)
@@ -2027,6 +2028,7 @@ void SW_NetStreamAfterTick(void)
     if (!IsHost() || !ResyncApplies())
         return;
     s_streamHost.hz = g_nnbStateRate;
+    s_streamHost.kb = g_nnbStateKb;
     SwStreamHost game;
     if (NNB_StreamHostState(&s_streamHost, MAX_SW_PLAYERS_REG, game, timerGetTicks(), &g_swSync))
         mmulti_flushpackets();      // on its way now, not with the next packet of input
@@ -2042,6 +2044,7 @@ void SW_NetResyncService(void)
     if (IsHost())
     {
         s_streamHost.hz = g_nnbStateRate;
+        s_streamHost.kb = g_nnbStateKb;
         if (NNB_StreamHz(&s_streamHost) > 0)
         {
             // The state goes to every player all the time: nothing is asked
