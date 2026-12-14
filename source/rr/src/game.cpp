@@ -5211,8 +5211,15 @@ default_case1:
         case DUKELYINGDEAD__STATIC:
             if (RR)
             {
-                pSprite->x = 24;
-                pSprite->y = 17;
+                // NNBuild: a dead player's body is drawn in a player's size.
+                // (This set the place of the game's own sprite to 24, 17: the
+                // size was meant, as for a player above. So a body left the
+                // place of the death on every machine that drew it, and only
+                // there: a host without a window draws nothing, and counted
+                // every tick after a death as one that differed. Drawing
+                // changes the drawn copy only.)
+                t->xrepeat = 24;
+                t->yrepeat = 17;
                 if (pSprite->extra > 0)
                     t->z += (6<<8);
             }
