@@ -344,6 +344,16 @@ static void analyzesprites()
         }
     }
 
+    {
+        // Testing aid: NNB_TESTNOAIM=1 picks no target for this player's
+        // shots, so that the pistol and the M-60 go where the player looks
+        // and hit what is there (as they always do in KEX mode), and not what
+        // the aiming help above picked.
+        static int const testNoAim = Bgetenv("NNB_TESTNOAIM") ? Batoi(Bgetenv("NNB_TESTNOAIM")) : 0;
+        if (testNoAim)
+            besttarget = -1;
+    }
+
     if (s_kexSpriteInterpolationTest < 0)
         s_kexSpriteInterpolationTest = g_kexMode && Bgetenv("NNB_KEX_SPRITE_INTERP_TEST") ? 0 : -2;
 

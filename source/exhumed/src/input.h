@@ -35,6 +35,11 @@ enum {
     kButtonCheatGodMode = 0x40,
     kButtonCheatKeys = 0x80,
     kButtonCheatItems = 0x100,
+    // NNBuild: four bits no key uses say how many ticks old the player's view
+    // was when it made this input (lag compensation, glue/nnbrewind.h; set and
+    // read in nnbnet.cpp). The weapon keys are the three bits above them.
+    kButtonRewindShift = 9,
+    kButtonRewindMask = 0xF << 9,
 };
 
 // 32 bytes

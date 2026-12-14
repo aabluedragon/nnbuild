@@ -49,6 +49,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "save.h"
 #include "kexbreak.h"
 #include "kexinv.h"
+#include "nnbnet.h"     // NNBuild: lag compensation (ExNet_RewindShotBegin)
 #include <string.h>
 #include <assert.h>
 
@@ -1000,6 +1001,13 @@ loc_flag:
                     }
 
                     int cRange;
+                    // NNBuild, lag compensation (glue/nnbrewind.h): the swing
+                    // is a trace made at once, so the other players stand
+                    // where this player saw them for its length. They return
+                    // before anybody is hurt.
+                    exnet_rewindshot_t rewindShot;
+                    ExNet_RewindShotBegin(&rewindShot, nPlayer, 0, kWeaponSword, theX, theY,
+                                          theZ - (GetSpriteHeight(nPlayerSprite) >> 1), nSectorB, nAngle);
                     if (g_kexMode)
                     {
                         cRange = KexPlayerMacheteTrace(nPlayer, &theX, &theY,
@@ -1012,6 +1020,7 @@ loc_flag:
                         cRange = CheckCloseRange(nPlayer, &theX, &theY, &theZ,
                                                  &nSectorB);
                     }
+                    ExNet_RewindShotBack(&rewindShot);
 
                     if (cRange)
                     {
@@ -1070,6 +1079,8 @@ loc_flag:
                             }
                         }
                     }
+
+                    ExNet_RewindShotEnd(&rewindShot);
 
                     // loc_27399:
                     PlayerList[nPlayer].nWeaponState = var_28;

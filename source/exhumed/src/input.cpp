@@ -126,6 +126,37 @@ void GetLocalInput()
 
     lLocalButtons |= BUTTON(gamefunc_Open) << 2;
 
+    {
+        // Testing aids, each switched by an environment variable (the ones
+        // that walk and turn are PlayerTestAids, whose turn is made again
+        // here, from what is on the screen as this input is taken):
+        PlayerTestAids(NULL);
+        // NNB_TESTFIRE=1 holds the fire button for a second, then lets go for
+        // a second.
+        static int const testFire = Bgetenv("NNB_TESTFIRE") ? Batoi(Bgetenv("NNB_TESTFIRE")) : 0;
+        if (testFire && PlayerList[nLocalPlayer].nHealth && ((totalmoves / 30) & 1))
+            lLocalButtons |= kButtonFire;
+        // NNB_TESTRESPAWN=1 presses the use key while this player is dead (a
+        // new life in a network game).
+        static int const testRespawn = Bgetenv("NNB_TESTRESPAWN") ? Batoi(Bgetenv("NNB_TESTRESPAWN")) : 0;
+        if (testRespawn && !PlayerList[nLocalPlayer].nHealth && (totalmoves & 15) < 2)
+            lLocalButtons |= kButtonOpen;
+        // NNB_TESTWEAPON=<n> presses weapon key n every two seconds, while
+        // NNB_TESTFIRE has let go of the trigger (the player has to own the
+        // weapon: NNB_TESTGUNS).
+        static int const testWeapon = Bgetenv("NNB_TESTWEAPON") ? Batoi(Bgetenv("NNB_TESTWEAPON")) : 0;
+        if (testWeapon > 0 && testWeapon <= 7 && PlayerList[nLocalPlayer].nHealth && (totalmoves % 60) >= 10 && (totalmoves % 60) < 12)
+            lLocalButtons = (lLocalButtons & 0x1FFF) | (testWeapon << 13);
+        // NNB_TESTGUNS=1 types the cheat for every weapon and its ammunition
+        // every five seconds (a new life starts with the sword alone).
+        static int const testGuns = Bgetenv("NNB_TESTGUNS") ? Batoi(Bgetenv("NNB_TESTGUNS")) : 0;
+        if (testGuns && PlayerList[nLocalPlayer].nHealth && (totalmoves % 150) == 45)
+        {
+            extern int lLocalCodes;     // exhumed.cpp: the cheats typed, for the next input
+            lLocalCodes |= kButtonCheatGuns;
+        }
+    }
+
 // TODO	ExecRecord(&sPlayerInput[nLocalPlayer], sizeof(PlayerInput));
 }
 
