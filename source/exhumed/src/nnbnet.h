@@ -53,6 +53,7 @@ void ExNet_LevelStart(void);                   // ready barrier + tick reset, pe
 int  ExNet_WantsInput(void);                   // is a new tick's local input due? (gather gate)
 void ExNet_Update(void);                       // once per game-loop pass: pump + publish
 int  ExNet_MoveFrames(int wallClockFrames);    // how many ticks may run right now
+int  ExNet_StreamTick(int frames);             // a player, before each tick: takes the host's state of it (the state stream); ticks this pass runs now
 void ExNet_LoadTickInputs(void);               // before each GameMove(): install tick inputs
 void ExNet_EndTick(void);                      // after each GameMove(): sync CRC
 // Async netplay, a player: our own input in our view at once. Nonzero when the

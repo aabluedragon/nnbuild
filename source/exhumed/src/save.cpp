@@ -33,6 +33,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "player.h"
 #include "view.h"
 #include "snake.h"
+#include "lighting.h"
 #include "crc32.h"
 
 const char kSaveSig[] = "EXSV";
@@ -42,7 +43,7 @@ const uint16_t kSaveVersion = 10008;   // NNBuild: all pitched, jointed KEX Cobr
 // otherwise leak into a rejoin respawn. v7: the image travels in the state
 // container every game shares (glue/nnbstate.h), whose format is this
 // version; the image itself no longer starts with "EXSN" and the version.
-static uint16_t const kNetworkSnapshotVersion = 9;   // 9: every player's temperature and manacles, the traps' intervals (1.0.39, state sync); 8: the state of the match says whether it is async (ASYN, nnbnet.cpp)
+static uint16_t const kNetworkSnapshotVersion = 10;  // 10: the state stream (1.0.40, glue/nnbstream.h): the host sends this state all the time, which a 1.0.39 player would not take, and the lights of a torch are marked in it (lighting.cpp, kFlashTorch); 9: every player's temperature and manacles, the traps' intervals (1.0.39, state sync); 8: the state of the match says whether it is async (ASYN, nnbnet.cpp)
 static int s_networkSnapshot;
 
 // State sync (nnbnet.cpp): the image written to memory and read from it, and
@@ -462,7 +463,7 @@ uint8_t* LoadSave::SaveNetworkSnapshotMemory(int32_t nHead, int32_t* pSize, int3
 // steps over those values (ReadMine), and what depends on who is looking is
 // put right below. Sounds and music go on playing and nothing is drawn or
 // reset: this runs between two frames of a running match.
-const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize)
+const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize, int bStream, int bSoundsLater)
 {
     if (!pImage || nSize <= 0)
         return "it holds no image of the world";
@@ -486,14 +487,18 @@ const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t 
 
     // What this computer hears goes on (a loaded game's sounds are stopped):
     // only a sound of a sprite that is not the same one after the load is.
+    // (bSoundsLater: the state is of a tick gone by and the ticks since are
+    // run again at once. A sprite made in them is not there now and is there
+    // again after them: the caller looks then, or its sound would be cut.)
     SoundResyncNote();
 
     for (LoadSave* rover = LoadSave::head.next; rover != &LoadSave::head; rover = rover->next)
         rover->Load();
 
-    SoundResyncStopStray();
-
     int const bad = s_memInShort || s_memInPos != s_memInSize;
+    if (!bSoundsLater || bad)
+        SoundResyncStopStray();
+
     s_memInOn = 0;
     s_memIn = NULL;
     s_inPlace = 0;
@@ -508,7 +513,11 @@ const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t 
     Polymost_prepare_loadboard();
 #endif
 #ifdef POLYMER
-    if (videoGetRenderMode() == REND_POLYMER)
+    // (Not for a state of the state stream: this builds all of the map's
+    // buffers again, which is too much several times a second. Polymer looks
+    // at every sector and wall it draws for changes by itself, as it does
+    // for what a tick of the game changes.)
+    if (videoGetRenderMode() == REND_POLYMER && !bStream)
         polymer_loadboard();
 #endif
 
@@ -516,6 +525,10 @@ const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t 
     // another state.)
     if (bad)
         return "its image of the world does not fit this program";
+
+    // The torches of the other players light the walls around them, and
+    // which players these are is not the same on the host.
+    OwnTorchFlashes();
 
     if ((unsigned)nMe < (unsigned)kMaxPlayers)
     {
@@ -543,9 +556,12 @@ const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t 
         if ((unsigned)nSprite >= (unsigned)kMaxSprites || sprite[nSprite].statnum >= MAXSTATUS)
             nSnakeCam = -1;
     }
-    // The status bar shows this player's health, magic and air as they are now.
+    // The status bar shows this player's health, magic and air as they are
+    // now. The picture of its item goes on moving if it is still the right
+    // one: a state can come several times a second (the state stream), and
+    // SetMagicFrame would start it again every time.
     SetHealthFrame(0);
-    SetMagicFrame();
+    SetMagicFrameKeepItem();
     SetAirFrame();
     return NULL;
 }

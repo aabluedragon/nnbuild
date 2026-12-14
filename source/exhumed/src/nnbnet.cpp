@@ -54,6 +54,8 @@
 #include "nnbpacket.h"    // NNBuild: writing and reading the bytes of a message (every game)
 #include "nnbasync.h"     // NNBuild: async netplay, the host never waits (every game)
 #include "nnbresync.h"    // NNBuild: state sync, the host's state repairs a player's (every game)
+#include "nnbstream.h"    // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
 #include "move.h"         // GetSpriteHeight (our own walking, run on ahead: ExNet_PredictView)
 #include "view.h"         // nVertPan (our look, ExNet_PredictView)
 
@@ -238,7 +240,25 @@ static uint8_t            s_resyncHeld[2 + NNB_RESYNC_PIECE_HEAD + NNB_RESYNC_PI
 static int                s_resyncHeldLen;
 static uint32_t           s_resyncHeldUntil;
 static int ExNet_ResyncApplies(void);
-static void ExNet_ResyncNewCount(void);
+static void ExNet_ResyncNewCount(bool keepKey = false);
+
+// ---- the state stream (glue/nnbstream.h) -------------------------------------
+// The host sends its state of the match to every player all the time, and a
+// player's game takes each one at the tick it is of: nobody asks and no check
+// value is acted on (the code is below, at ExNet_StreamTick). State sync is
+// what a host told --staterate=0 does.
+static nnb_streamhost_t   s_streamHost;
+static nnb_streamplayer_t s_streamPlayer;
+// Player: a state was taken that lies before the tick this game had run to.
+// Which sounds it leaves without their sprite is looked at once the ticks
+// since have been run again (ExNet_StreamSoundsCheck).
+static int                s_streamSoundsDue;
+// Player: when this pass of the game loop began and how many ticks it has
+// run. A pass of slow ticks is cut short while the states come
+// (ExNet_StreamTick).
+static uint32_t           s_passMs;
+static int                s_passTicks;
+#define EXNET_STREAM_PASS_MS 100
 
 // The bits of the buttons that are a press, not a key held: the cheats.
 #define EXNET_ONESHOT_BUTTONS (kButtonCheatGuns | kButtonCheatGodMode | kButtonCheatKeys | kButtonCheatItems)
@@ -1124,6 +1144,8 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             int32_t const at = (int32_t)NNB_Get32(&r);
             int const ok = NNB_Get8(&r);
             if (!r.ok || !ExNet_IsServer() || from == myconnectindex || !ExNet_SlotActive(from))
+                break;
+            if (NNB_StreamHostAck(&s_streamHost, from, at, ok != 0))   // (the answer to a key of the state stream)
                 break;
             char text[256];
             int const player = ExNet_PlayerForSlot(from);
@@ -2420,7 +2442,7 @@ void ExNet_LevelStart(void)
     // of a state (state sync), and check values with that level's tick
     // numbers, which the same numbers of this level would be compared with.
     // Every player's "ready" came after all of them.
-    ExNet_ResyncNewCount();
+    ExNet_ResyncNewCount(true);
     ExNet_SyncReset();
 }
 
@@ -2669,6 +2691,31 @@ static int ExNet_ResyncApplies(void)
 
 static int ExNet_ResyncQuiet(void) { return NNB_ResyncPlayerQuiet(&s_resyncPlayer); }
 
+// What came on the lossy lane (mmulti's second one, whose datagrams go once):
+// on a player, the pieces of the host's snapshots (the state stream).
+// <keep> false: they are of a count of ticks that is over.
+static void ExNet_StreamRead(bool keep = true)
+{
+    uint8_t buf[MMULTI_STREAM_MAX];
+    int other = -1, len;
+    while ((len = mmulti_getstream(&other, buf, sizeof(buf))) > 0)
+        if (keep && other == connecthead && !ExNet_IsServer())
+            NNB_StreamPlayerDatagram(&s_streamPlayer, buf, len);
+}
+
+// Player: the ticks since a state of the stream have been run again (or the
+// count of ticks is over). A sound whose sprite is not the same thing now as
+// before that state is stopped; one of a sprite made in those ticks plays on,
+// which it would not if this were looked at right after the load, when the
+// sprite is not there yet (LoadSave::LoadNetworkSnapshotInPlace).
+static void ExNet_StreamSoundsCheck(void)
+{
+    if (!s_streamSoundsDue)
+        return;
+    s_streamSoundsDue = 0;
+    SoundResyncStopStray();
+}
+
 // Player: how many of the ticks since a state taken in place are still to be
 // run again (0: none). They run silently and at once, and no further: the
 // tick after them is a new one, with its sounds.
@@ -2684,17 +2731,49 @@ static int ExNet_ResyncTicksAgain(void)
 // its way is of the old count. What a player holds stays the base of its next
 // one; if the two ends do not agree on it any more, the player says so and
 // gets a whole one.
-static void ExNet_ResyncNewCount(void)
+//
+// <keepKey>: this count has begun already (the level start barrier is over).
+// The pieces of a state that came meanwhile are of the count before, but
+// those of a key of the state stream can be of this one: the host makes its
+// first key right after its first tick, and that can be here already, behind
+// the host's "ready". A key is not loaded, it is only what the snapshots to
+// come build on, whichever count it is of: its pieces stay.
+static void ExNet_ResyncNewCount(bool keepKey)
 {
     NNB_ResyncHostNewCount(s_resyncHost, kMaxPlayers);
-    if (NNB_ResyncPlayerNewCount(&s_resyncPlayer))
+    nnb_resyncplayer_t const &rp = s_resyncPlayer;
+    bool const key = keepKey && !ExNet_IsServer() && rp.set && rp.data && rp.seen && rp.total > 0 && rp.seen[0]
+                     && !memcmp(rp.data, "NNBK", 4);
+    bool quiet;
+    if (key)
+    {
+        // (All that NNB_ResyncPlayerNewCount does, but for the pieces.)
+        quiet = s_resyncPlayer.catchUpTo >= 0;
+        s_resyncPlayer.in.asked = 0;
+        s_resyncPlayer.in.behindSince = 0;
+        s_resyncPlayer.tookTick = -1;
+        s_resyncPlayer.catchUpTo = -1;
+    }
+    else
+        quiet = NNB_ResyncPlayerNewCount(&s_resyncPlayer);
+    if (quiet)
         SoundToggle = s_resyncSavedSound;
+    ExNet_StreamSoundsCheck();
     s_resyncHeldLen = 0;
+    // The state stream: the host's next state is a key of the new count, and
+    // a player takes no state before it holds that key. The snapshots still
+    // on their way are of the old count; kept, they would wait for this
+    // count to get to their ticks, in the places of its own.
+    ExNet_StreamRead(false);
+    NNB_StreamHostNewCount(&s_streamHost);
+    NNB_StreamPlayerNewCount(&s_streamPlayer);
 }
 
 // Host: the state of the match at the tick it has run to, as an unpacked
 // container (glue/nnbstate.h). Nothing here changes the match.
-static uint8_t *ExNet_ResyncWrite(int32_t *size, int32_t *tick)
+// <stream>: one of the states that go out all the time (the state stream): it
+// says nothing.
+static uint8_t *ExNet_ResyncWrite(int32_t *size, int32_t *tick, bool stream = false)
 {
     double const t0 = timerGetFractionalTicks();
     *size = 0;
@@ -2708,7 +2787,7 @@ static uint8_t *ExNet_ResyncWrite(int32_t *size, int32_t *tick)
     nnb_statewriter_t sw;
     NNB_StateBeginIn(&sw, block, cap, "SAVE", bytes);      // (the block is the writer's from here)
     uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_EXHUMED, LoadSave::NetworkSnapshotFormat(), s_netTick, false, size);
-    if (state)
+    if (state && !stream)
         LOG_F(INFO, "State sync: the state of tick %u (%d bytes) written in %.1f ms", s_netTick, (int)*size,
               timerGetFractionalTicks() - t0);
     return state;
@@ -2716,7 +2795,9 @@ static uint8_t *ExNet_ResyncWrite(int32_t *size, int32_t *tick)
 
 // Player: loads the host's state (an unpacked container) in place and makes
 // its tick the next one to run. Returns NULL, or why it could not.
-static const char *ExNet_ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick)
+// <stream>: one of the states that come all the time (the state stream): it
+// says nothing, and what this computer shows and plays goes on as it was.
+static const char *ExNet_ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick, bool stream = false)
 {
     double const t0 = timerGetFractionalTicks();
     // (Read where it lies: it is not packed, and the caller keeps it.)
@@ -2758,11 +2839,19 @@ static const char *ExNet_ResyncLoad(const uint8_t *container, int32_t size, int3
         else if (newest - tick > EXNET_RINGSIZ - 32)
             err = "the match's inputs since its tick are not here any more";
     }
+    // A state of the stream that lies before the tick this game has run to:
+    // the ticks since are run again at once, and only then is it known which
+    // sounds lost their sprite (ExNet_StreamSoundsCheck).
+    bool const soundsLater = stream && tick < was;
     if (!err)
-        err = LoadSave::LoadNetworkSnapshotInPlace(image, bytes);
+    {
+        ExNet_StreamSoundsCheck();
+        err = LoadSave::LoadNetworkSnapshotInPlace(image, bytes, stream, soundsLater);
+    }
     NNB_StateFree(&st);
     if (err)
         return err;
+    s_streamSoundsDue = soundsLater;
 
     for (int slot = 0; slot < numplayers; slot++)
     {
@@ -2802,7 +2891,8 @@ static const char *ExNet_ResyncLoad(const uint8_t *container, int32_t size, int3
     Bmemset(s_predHave, 0, sizeof(s_predHave));    // the view's own walking starts again from the state
     NNB_SyncRewind(&s_sync, (int32_t)tick);
 
-    LOG_F(INFO, "State sync: the state of tick %u loaded in %.1f ms", tick, timerGetFractionalTicks() - t0);
+    if (!stream)
+        LOG_F(INFO, "State sync: the state of tick %u loaded in %.1f ms", tick, timerGetFractionalTicks() - t0);
     *outTick = (int32_t)tick;
     return nullptr;
 }
@@ -2870,7 +2960,9 @@ struct ExResyncPlayer
         ExNet_SendDirect(connecthead, pkt, w.len);
     }
     const char *load(const uint8_t *container, int32_t size, int32_t *tick) { return ExNet_ResyncLoad(container, size, tick); }
-    // The ticks run again were heard the first time.
+    const char *take(const uint8_t *container, int32_t size, int32_t *tick) { return ExNet_ResyncLoad(container, size, tick, true); }
+    // The ticks run again were heard the first time. (No new sound starts
+    // in them; what is playing plays on.)
     void quiet(bool on)
     {
         if (on)
@@ -2879,7 +2971,10 @@ struct ExResyncPlayer
             SoundToggle = 0;
         }
         else
+        {
             SoundToggle = s_resyncSavedSound;
+            ExNet_StreamSoundsCheck();
+        }
     }
     void giveUp(const char *why)
     {
@@ -2897,16 +2992,130 @@ struct ExResyncPlayer
     }
 };
 
+// ---------------------------------------------------------------------------
+// The state stream (glue/nnbstream.h): the host sends its state of the match
+// to every player all the time.
+//
+// Ten times a second (--staterate <n>; 0: none, state sync above is what is
+// left then) the host writes its state down right after a tick and every
+// player gets what changed in it. A player takes each state at the tick it
+// is of: what its own game worked out for that tick is replaced by the
+// host's. So a difference between a player and the host is gone a few ticks
+// later, whatever caused it; nobody asks for anything, and the sync check
+// only counts (NNB_STREAMLOG=1: a line a second in the log).
+//
+// The state is the one state sync sends and it is taken the same way
+// (ExNet_ResyncWrite, ExNet_ResyncLoad). Whole states, the keys, travel as the
+// pieces of a state sync message and are answered with its DONE; what changed
+// since a key travels as datagrams on mmulti's second lane, which go once.
+// ---------------------------------------------------------------------------
+struct ExStreamHost : ExResyncHost
+{
+    uint8_t *write(int32_t *size, int32_t *tick) { return ExNet_ResyncWrite(size, tick, true); }
+    void stream(int p, const uint8_t *datagram, int len) { mmulti_sendstream(p, datagram, len); }
+};
+
+// The host, right after every tick it has run: the state of the match goes
+// to the players when one is due. (Before the next tick's inputs go out: a
+// player that has this state when it gets to the tick takes it there, and
+// has nothing to run again.)
+static void ExNet_StreamAfterTick(void)
+{
+    if (!ExNet_IsServer() || !ExNet_ResyncApplies() || levelnew >= 0)
+        return;
+    s_streamHost.hz = g_nnbStateRate;
+    ExStreamHost game;
+    if (NNB_StreamHostState(&s_streamHost, kMaxPlayers, game, timerGetTicks(), &s_sync))
+        mmulti_flushpackets();      // on its way now
+}
+
+// The most ticks of those since a state taken in place run again in one pass
+// of the game loop.
+#define EXNET_RESYNC_TICKS_A_PASS 16
+
+// How many ticks a pass runs when <again> of them are run again after a
+// state taken in place: those at once, not at the pace of the clock. After a
+// state of the stream the <due> ticks the clock asks for follow in the same
+// pass: such a state can come several times a second, and the match would
+// stop for a tick each time. They are new ticks, with their sounds
+// (ExNet_StreamTick ends the silence before the first). After a state sync's
+// they come a pass later, once the host has been told (ExNet_ResyncService).
+static int ExNet_TicksWithAgain(int again, int due)
+{
+    if (again >= EXNET_RESYNC_TICKS_A_PASS)
+        return EXNET_RESYNC_TICKS_A_PASS;
+    return s_resyncPlayer.tookTick >= 0 ? again : again + due;
+}
+
+// A player, before every tick it runs: the host's state of that tick, if it
+// is here, replaces what this game worked out. <frames> is how many ticks
+// this pass of the game loop still runs; returns how many it runs now, for
+// the state may be of another tick. One of a tick gone by takes the game
+// back to it, and the ticks since are run again in this same pass, before
+// anything is drawn; one far ahead (this computer fell behind) is where the
+// game goes on from.
+int ExNet_StreamTick(int frames)
+{
+    if (!s_enabled || frames <= 0 || ExNet_IsServer() || !ExNet_ResyncApplies() || levelnew >= 0)
+        return frames;
+    // A computer too slow for the match runs ticks as fast as it can, up to
+    // eight a pass, and falls behind all the same; the host's newest state is
+    // what brings it back (a jump). But the network is read once a pass: with
+    // passes of half a second the host's inputs were read late, and answered
+    // late, so that every packet lost on the way took a second or more to
+    // come again. The newest state was then always ahead of the inputs heard
+    // of and could not be taken: the player fell behind for good. So a pass
+    // that has taken long ends here, while the states come; the ticks left
+    // are run in the next one. (Not in the middle of ticks run again after a
+    // state: nothing is drawn from those.)
+    if (s_async && s_passTicks > 0 && s_streamPlayer.key.have && s_resyncPlayer.catchUpTo < 0
+        && timerGetTicks() - s_passMs >= EXNET_STREAM_PASS_MS)
+    {
+        tclocks -= frames * 4;
+        return 0;
+    }
+    // (A state that came since this pass began is seen before the tick it
+    // is of is run.)
+    ExNet_StreamRead();
+    uint32_t const was = s_netTick;
+    ExResyncPlayer game;
+    if (!NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &s_sync))
+        return frames;
+    // Back: the ticks since, then those this pass was going to run (their
+    // inputs are here: they were looked at when the pass began). On: only as
+    // many as have their inputs here.
+    int const now = s_netTick <= was ? frames + (int)(was - s_netTick) : ExNet_MoveFrames(frames);
+    // (The load moved the clock the view goes by to the state's tick; the
+    // pass has counted <frames> ticks on it already.)
+    tclocks += (now - frames) * 4;
+    return now;
+}
+
 // Once a pass of the game loop, between two ticks.
 static void ExNet_ResyncService(void)
 {
+    ExNet_StreamRead();
     if (!ExNet_ResyncApplies() || levelnew >= 0)
         return;
     uint32_t const now = timerGetTicks();
     if (ExNet_IsServer())
     {
-        ExResyncHost game;
-        NNB_ResyncHostRun(s_resyncHost, kMaxPlayers, game, now);
+        s_streamHost.hz = g_nnbStateRate;
+        if (NNB_StreamHz(&s_streamHost) > 0)
+        {
+            // The state goes to every player all the time: nothing is asked
+            // for and no check value is acted on. (The states themselves:
+            // ExNet_StreamAfterTick; here the pieces of the keys.)
+            ExStreamHost game;
+            NNB_StreamHostPump(&s_streamHost, kMaxPlayers, game, now);
+            s_sync.streamMask = ~(1u << myconnectindex);
+        }
+        else
+        {
+            ExResyncHost game;
+            NNB_ResyncHostRun(s_resyncHost, kMaxPlayers, game, now);
+            s_sync.streamMask = 0;
+        }
     }
     else
     {
@@ -2916,7 +3125,13 @@ static void ExNet_ResyncService(void)
             s_resyncHeldLen = 0;
         }
         ExResyncPlayer game;
+        // (A key of the stream comes in the pieces of a state sync message:
+        // it is taken out of them first.)
+        NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now);
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, now);
+        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now, &s_sync);
+        // While the host's states come, a difference from it is only counted.
+        s_sync.streamMask = s_streamPlayer.key.have ? 1u << connecthead : 0;
     }
 }
 
@@ -2925,6 +3140,8 @@ void ExNet_Update(void)
     if (!s_enabled)
         return;
 
+    s_passMs = timerGetTicks();
+    s_passTicks = 0;
     ExNet_Pump();
     ExNet_ScorePingPulse();
     ExNet_HostAdvertise();
@@ -2993,10 +3210,6 @@ void ExNet_Update(void)
     }
 }
 
-// The most ticks of those since a state taken in place run again in one pass
-// of the game loop (state sync).
-#define EXNET_RESYNC_TICKS_A_PASS 16
-
 // How many ticks may run right now: however many consecutive ticks from
 // s_netTick every live player has published, capped by the wall clock so a
 // machine that fell behind catches up smoothly instead of in one lurch.
@@ -3020,13 +3233,27 @@ int ExNet_MoveFrames(int wallClockFrames)
         // Async: a tick runs once the host has made it. A player that has
         // fallen behind the host's ticks (a burst after a slow moment on the
         // way) runs one more a pass until it is no more than two behind.
+        // (Behind: not counting the ticks that are only run again after a
+        // state taken in place.)
         int limit = wallClockFrames;
-        if (!ExNet_IsServer() && s_tickEnd - s_netTick > 2 && limit < 8)
+        int const again = ExNet_ResyncTicksAgain();
+        // The host runs a tick in the pass it made it (ExNet_Update: one a
+        // pass, at the pace of its input clock), whatever the loop's own
+        // clock says. That clock and the input clock are two: up to 1.0.39
+        // a tick could wait a whole tick's time after its inputs had gone
+        // out, and one more after every slow moment of the host, for the
+        // rest of the level. The players had then run a tick before the
+        // host had, and its state of the match (the state stream,
+        // ExNet_StreamAfterTick) came after the tick it was of. Now a state
+        // leaves a tick's time before the inputs of its tick do.
+        if (ExNet_IsServer())
+            limit = 8;
+        else if (s_tickEnd - (s_netTick + again) > 2 && limit < 8)
             limit++;
         // The ticks since a state taken in place are run again at once
-        // (state sync), not at the pace of the clock.
-        if (int const again = ExNet_ResyncTicksAgain())
-            limit = min(again, EXNET_RESYNC_TICKS_A_PASS);
+        // (state sync, the state stream), not at the pace of the clock.
+        if (again)
+            limit = ExNet_TicksWithAgain(again, limit);
         // Too far behind for the ring: no tick until the host's state comes.
         if (s_netTick < s_ringFrom)
             limit = 0;
@@ -3039,13 +3266,18 @@ int ExNet_MoveFrames(int wallClockFrames)
                 break;
             ready++;
         }
+        // (A host that plays: its view moves between two ticks by how long
+        // ago the last one was, counted on tclocks. The game loop adds these
+        // ticks to it; it is then the moment the newest of them was due.)
+        if (ExNet_IsServer() && ready > 0)
+            tclocks = (s_inputAt - 4) - ready * 4;
         return ready;
     }
     // (Lockstep too runs the ticks since a state taken in place at once: the
     // others wait for this machine's next input, which it makes only once it
     // is back where it was.)
     if (int const again = ExNet_ResyncTicksAgain())
-        wallClockFrames = min(again, EXNET_RESYNC_TICKS_A_PASS);
+        wallClockFrames = ExNet_TicksWithAgain(again, wallClockFrames);
     while (ready < wallClockFrames)
     {
         uint32_t const t = s_netTick + ready;
@@ -3147,6 +3379,7 @@ void ExNet_EndTick(void)
         return;
 
     ExNet_PredictCheck(s_netTick);
+    s_passTicks++;
     uint32_t const t = s_netTick++;
     uint32_t const crc = ExNet_StateCrc();
 
@@ -3254,6 +3487,8 @@ void ExNet_EndTick(void)
     // for the match, which falls behind and is given the state to jump to.
     if (!ExNet_IsServer())
         NNB_ResyncTestSlowTick((int32_t)t);
+
+    ExNet_StreamAfterTick();    // the state stream: the host's state goes out before the next tick's inputs
 }
 
 // ---------------------------------------------------------------------------
@@ -3422,6 +3657,9 @@ void ExNet_Shutdown(void)
     if (!s_enabled)
         return;
     ExNet_ResyncNewCount();     // (state sync: the sound back on, if it was off for ticks run again)
+    NNB_StreamHostReset(&s_streamHost);
+    NNB_StreamPlayerReset(&s_streamPlayer);
+    s_sync.streamMask = 0;
     s_enabled = 0;
     s_hostSpectates = 0;
     mmulti_uninitmultiplayers();
