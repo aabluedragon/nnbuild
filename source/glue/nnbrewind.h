@@ -110,8 +110,10 @@ static inline void NNB_RewindRecord(nnb_rewind_t *rw, int p, int32_t tick, int32
             break;
         }
     }
-    int64_t const far = (int64_t)jump * steps;
-    bool const walked = alive && prev && prev->ok && llabs((int64_t)x - prev->x) <= far && llabs((int64_t)y - prev->y) <= far;
+    int64_t const maxDisplacement = (int64_t)jump * steps;
+    bool const walked = alive && prev && prev->ok
+        && llabs((int64_t)x - prev->x) <= maxDisplacement
+        && llabs((int64_t)y - prev->y) <= maxDisplacement;
     int32_t const since = walked ? prev->since : tick;
     slot->tick = tick;
     slot->x = x;
