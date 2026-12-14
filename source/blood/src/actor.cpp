@@ -61,6 +61,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "globals.h"
 #include "levels.h"
 #include "loadsave.h"
+#include "network.h"
 #include "player.h"
 #include "seq.h"
 #include "sfx.h"
@@ -7459,7 +7460,87 @@ bool actCanSplatWall(int nWall, int nSector, int x, int y, int z, char *nSurf)
     return 1;
 }
 
+// NNBuild, a testing aid of lag compensation (network.cpp): NNB_REWINDLOG=1
+// says of every vector shot of a player whether it hurt another player, how
+// far the nearest one was and whether it could be seen (as they stand now,
+// not as they were put back), and how far beside it the weapon was aimed:
+// beside where it stands, and beside where the shot was tried against it.
+// (The weapon's aim: without the scatter each bullet adds of its own.) The
+// same words as Duke's line, so that one script reads both.
+static struct
+{
+    bool bOn;           // a shot is being followed
+    int nAge, nBack;    // how old the view was, how many players were put back
+    int nNear;          // the nearest other player's sprite (-1: none)
+    int dx, dy, x, y;   // the weapon's aim and where the shot starts
+    int nOffBack;       // how far beside that player the aim was, with it put back
+} s_rewindLog;
+
+// How far sprite <nSprite> is from the line of the aim, in units (to the same
+// side as the angle grows; behind the shooter: how far it is away).
+static int actRewindLogAimOff(int nSprite)
+{
+    double const dx = sprite[nSprite].x - s_rewindLog.x, dy = sprite[nSprite].y - s_rewindLog.y;
+    double const ax = s_rewindLog.dx, ay = s_rewindLog.dy, len = sqrt(ax * ax + ay * ay);
+    if (len == 0)
+        return 0;
+    double const off = (ax * dy - ay * dx) / len;
+    if (ax * dx + ay * dy < 0)
+        return (int)(off < 0 ? -sqrt(dx * dx + dy * dy) : sqrt(dx * dx + dy * dy));
+    return (int)lrint(off);
+}
+
+static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, int a5, int a6, VECTOR_TYPE vectorType);
+
 void actFireVector(spritetype *pShooter, int a2, int a3, int a4, int a5, int a6, VECTOR_TYPE vectorType)
+{
+    static int const bRewindLog = getenv("NNB_REWINDLOG") ? atoi(getenv("NNB_REWINDLOG")) : 0;
+    if (!bRewindLog || s_rewindLog.bOn || !IsPlayerSprite(pShooter) || gGameOptions.nGameType == kGameTypeSinglePlayer)
+    {
+        actFireVectorTraced(pShooter, a2, a3, a4, a5, a6, vectorType);
+        return;
+    }
+    int const nPlayer = pShooter->type-kDudePlayer1;
+    PLAYER const *const pPlayer = &gPlayer[nPlayer];
+    s_rewindLog = {};
+    s_rewindLog.bOn = true;
+    s_rewindLog.nNear = -1;
+    s_rewindLog.dx = pPlayer->aim.dx;
+    s_rewindLog.dy = pPlayer->aim.dy;
+    s_rewindLog.x = pShooter->x;
+    s_rewindLog.y = pShooter->y;
+    int nNearDist = -1, nOffNow = 0;
+    bool bSeen = false;
+    int nHealth[kMaxPlayers];
+    for (int q = connecthead; q >= 0; q = connectpoint2[q])
+    {
+        PLAYER const *const pOther = &gPlayer[q];
+        nHealth[q] = pOther->pXSprite ? (int)pOther->pXSprite->health : 0;
+        if (q == nPlayer || !pOther->pSprite || !pOther->pXSprite || pOther->pSprite->statnum != kStatDude || pOther->pXSprite->health == 0
+            || (unsigned)pOther->pSprite->sectnum >= (unsigned)numsectors)
+            continue;
+        spritetype const *const pOSprite = pOther->pSprite;
+        int const d = approxDist(pOSprite->x - pShooter->x, pOSprite->y - pShooter->y);
+        if (nNearDist < 0 || d < nNearDist)
+        {
+            nNearDist = d;
+            s_rewindLog.nNear = pOSprite->index;
+            nOffNow = actRewindLogAimOff(pOSprite->index);
+            bSeen = cansee(pShooter->x, pShooter->y, pShooter->z + a3, pShooter->sectnum, pOSprite->x, pOSprite->y, pOSprite->z, pOSprite->sectnum);
+        }
+    }
+    actFireVectorTraced(pShooter, a2, a3, a4, a5, a6, vectorType);
+    bool bHurt = false;
+    for (int q = connecthead; q >= 0; q = connectpoint2[q])
+        if (q != nPlayer && gPlayer[q].pXSprite && (int)gPlayer[q].pXSprite->health < nHealth[q])
+            bHurt = true;
+    LOG_F(INFO, "Lag compensation: tick %d player %d shot tile %d, view %d ticks old, %d players put back, nearest %d away %s, aimed %d beside where it is and %d beside where it was tried: %s",
+          (int)gNetFifoTail - 1, nPlayer, (int)vectorType, s_rewindLog.nAge, s_rewindLog.nBack, nNearDist, bSeen ? "in sight" : "hidden", nOffNow,
+          s_rewindLog.nOffBack, bHurt ? "hit" : "miss");
+    s_rewindLog.bOn = false;
+}
+
+static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, int a5, int a6, VECTOR_TYPE vectorType)
 {
     int nShooter = pShooter->index;
     dassert(vectorType >= 0 && vectorType < kVectorMax);
@@ -7467,6 +7548,20 @@ void actFireVector(spritetype *pShooter, int a2, int a3, int a4, int a5, int a6,
     int nRange = pVectorData->maxDist;
     int hit;
     vec3_t shooterPos;
+    // NNBuild, lag compensation (network.cpp): for the trace of a player's
+    // shot the other players stand where that player saw them. Only for the
+    // trace: what the shot then does, it does to them where they are. (Not
+    // for a bullet that flies, whose trace is its missile's, nor a monster's.)
+    NETREWOUND rewound[kMaxPlayers];
+    int nRewindAge = 0;
+    int const nRewound = IsPlayerSprite(pShooter) ? netRewindOthers(pShooter->type-kDudePlayer1, rewound, false, &nRewindAge) : 0;
+    if (s_rewindLog.bOn)
+    {
+        s_rewindLog.nAge = nRewindAge;
+        s_rewindLog.nBack = nRewound;
+        if (s_rewindLog.nNear >= 0)
+            s_rewindLog.nOffBack = actRewindLogAimOff(s_rewindLog.nNear);
+    }
     if (!VanillaMode())
     {
         hit = VectorScanROR(pShooter, a2, a3, a4, a5, a6, nRange, 1, &shooterPos);
@@ -7476,6 +7571,7 @@ void actFireVector(spritetype *pShooter, int a2, int a3, int a4, int a5, int a6,
         hit = VectorScan(pShooter, a2, a3, a4, a5, a6, nRange, 1);
         shooterPos = pShooter->xyz;
     }
+    netRewindBack(rewound, nRewound);
     bool returnedFire = false;
     if (hit == 3)
     {

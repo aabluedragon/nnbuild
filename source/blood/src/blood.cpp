@@ -211,6 +211,7 @@ int gMultiWeapons = -1;
 int gMultiItems = -1;
 int gMultiSpawnLocation = -1;
 int gMultiSpawnProtection = -1;
+int gMultiSpawnWeapon = -1;   // NNBuild: -mp_spawnweap
 int gMultiSecondWind = -1;
 bool gMultiChaseView = false;
 bool gMultiHolstering = false;
@@ -1497,6 +1498,7 @@ void ProcessFrame(void)
         ~TickAgain() { netResyncTickEnd(); }
     } tickAgain;
     VanillaModeUpdate();
+    netRewindRecord();   // NNBuild, lag compensation: where every player is at the start of this tick
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
         if (gDemo.bRecording) // quantize to demo formatted input
@@ -1513,7 +1515,7 @@ void ProcessFrame(void)
         gPlayer[i].input.buttonFlags = gFifoInput[gNetFifoTail&255][i].buttonFlags;
         gPlayer[i].input.syncFlags.run = gFifoInput[gNetFifoTail&255][i].syncFlags.run;
         gPlayer[i].input.keyFlags.word |= gFifoInput[gNetFifoTail&255][i].keyFlags.word;
-        gPlayer[i].input.useFlags.byte |= gFifoInput[gNetFifoTail&255][i].useFlags.byte;
+        gPlayer[i].input.useFlags.byte |= ctrlUseKeys(gFifoInput[gNetFifoTail&255][i].useFlags);   // NNBuild: (the byte's other bits are not keys: lag compensation, network.cpp)
         if (gFifoInput[gNetFifoTail&255][i].newWeapon)
             gPlayer[i].input.newWeapon = gFifoInput[gNetFifoTail&255][i].newWeapon;
         gPlayer[i].input.forward = gFifoInput[gNetFifoTail&255][i].forward;
@@ -1760,6 +1762,7 @@ SWITCH switches[] = {
     { "mp_items", 54, 1 },
     { "mp_spawn", 55, 1 },
     { "mp_protect", 56, 1 },
+    { "mp_spawnweap", 125, 1 },   // NNBuild: the weapon players start a life with (the menu's "spawn with weapon")
     { "mp_secwind", 57, 1 },
     { "mp_chaseview", 58, 0 },
     { "mp_holstering", 59, 0 },
@@ -1830,6 +1833,7 @@ void PrintHelp(void)
         "-mp_items [0-2]\tSet item settings for multiplayer (0: don't respawn, 1: respawn, 2: respawn with markers)\n"
         "-mp_spawn [0-2]\tSet the spawn location logic for multiplayer (0: random, 1: smart random, 2: distance)\n"
         "-mp_protect [0-3]\tSet the spawn protect length for multiplayer\n"
+        "-mp_spawnweap [0-13]\tSet the weapon players spawn with for multiplayer (0: pitchfork, 1: flare pistol, 2: sawed-off, 3: tommy gun ... 12: random, 13: all weapons)\n"
         "-mp_secwind [0-1]\tSet second wind logic for multiplayer\n"
         "-mp_chaseview\tEnable chase view mode for multiplayer\n"
         "-mp_holstering\tEnable holstering for multiplayer\n"
@@ -1973,6 +1977,11 @@ void ParseOptions(void)
             NNB_NetArg(&cx, "--nolagcomp", NULL);
             break;
         }
+        case 125: // NNBuild: -mp_spawnweap <n>: what the menu's "spawn with weapon" offers, for a host started without the menu
+            if (OptArgc < 1)
+                ThrowError("Missing argument");
+            gMultiSpawnWeapon = ClipRange(atoi(OptArgv[0]), 0, 13);
+            break;
 
         case 21:
             if (OptArgc < 1)

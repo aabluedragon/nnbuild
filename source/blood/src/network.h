@@ -133,6 +133,12 @@ bool netResyncTickAgain(void);  // ... and says nothing: the tick being run is o
 // NNBuild: the state stream, the host's state goes to every player all the time (network.cpp, glue/nnbstream.h).
 bool netStreamTick(void);       // a player, before a tick: takes the host's state of it; true: the tick to run is the state's now
 void netStreamAfterTick(void);  // the host, after a tick: the state goes to the players when one is due
+// NNBuild: lag compensation, a shot that hits at once is tried against what the shooter saw (network.cpp, glue/nnbrewind.h).
+struct NETREWOUND { short nSprite, nSector, nNext; int x, y, z; };   // a player's sprite put back, and where it belongs
+void netRewindRecord(void);     // the start of a tick: where every player's sprite is
+void netRewindAimOfLastTick(bool bLastTick);   // WeaponProcess: what is fired now was aimed in the tick before
+int netRewindOthers(int nPlayer, NETREWOUND *pOut, bool bAim = false, int *pnAge = NULL);   // the others go where the player saw them ...
+void netRewindBack(NETREWOUND const *pList, int nCount);                                    // ... and back
 bool netLateJoinClient(void);   // a joining player: wait for the state of the match and load it
 void netResetState(void);
 void netResetToSinglePlayer(void);

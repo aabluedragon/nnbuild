@@ -72,8 +72,20 @@ union USEFLAGS
         unsigned int useCrystalBall : 1;
         unsigned int useJumpBoots : 1;
         unsigned int useMedKit : 1;
+        // NNBuild: how many ticks old the player's view was when it made this
+        // input (lag compensation, glue/nnbrewind.h, network.cpp). The four
+        // bits the items' keys leave free: they travel with them, in the one
+        // byte, whenever any is set. Not a key: a tick's alone, where the
+        // keys above add up until the game has taken them.
+        unsigned int rewind : 4;
     };
 };
+// The items' keys of an input alone, as a byte: without those four bits.
+static inline uint8_t ctrlUseKeys(USEFLAGS flags)
+{
+    flags.rewind = 0;
+    return flags.byte;
+}
 
 union SYNCFLAGS
 {

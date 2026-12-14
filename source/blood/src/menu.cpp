@@ -1763,6 +1763,8 @@ void SetupNetStartMenu(void)
     itemNetGameCycleShowWeaponsOverride.SetTextIndex(1);
     itemNetGameCycleShowWeaponsOverrideTeams.SetTextIndex(1);
     itemNetGameCycleSpawnProtection.SetTextIndex(gMultiSpawnProtection != -1 ? gMultiSpawnProtection : 0);
+    if (gMultiSpawnWeapon != -1)   // NNBuild: -mp_spawnweap
+        itemNetGameCycleSpawnWeapon.SetTextIndex(ClipHigh(gMultiSpawnWeapon, ARRAY_SSIZE(zSpawnWeaponStrings)-1));
     SetNetGameMode(&itemNetGameMode); // hide friendly fire/keys menu items depending on game mode
 
     itemNetMonsterSettings.SetTextIndex(gMultiMonsters != -1 ? gMultiMonsters : 0);

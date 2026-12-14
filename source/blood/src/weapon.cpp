@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "globals.h"
 #include "levels.h"
 #include "loadsave.h"
+#include "network.h"
 #include "player.h"
 #include "qav.h"
 #include "resource.h"
@@ -393,6 +394,13 @@ void UpdateAimVector(PLAYER * pPlayer)
         if (bAutoAim)
             bOnlyTargetRatsEels = 0; // overrides rats/eels only targeting mode
     }
+    // NNBuild, lag compensation (network.cpp): a weapon that hits at once is
+    // aimed at the other players where this player saw them, as its shots are
+    // tried (the aiming help, and whom the voodoo doll hurts). Not a weapon
+    // whose shots fly: those are aimed, and fly, in the present.
+    NETREWOUND rewound[kMaxPlayers];
+    int const nRewound = (bAutoAim || bAutoAimWeapon || bOnlyTargetRatsEels) && !pWeaponTrack->bIsProjectile && !bPitchforkFireBallReady
+                         ? netRewindOthers(pPlayer->nPlayer, rewound, true) : 0;
     if (bAutoAim || bAutoAimWeapon || bOnlyTargetRatsEels)
     {
         if (!VanillaMode()) // check for ror so autoaim can work peering above water
@@ -517,6 +525,7 @@ void UpdateAimVector(PLAYER * pPlayer)
             }
         }
     }
+    netRewindBack(rewound, nRewound);   // NNBuild
     Aim aim2;
     aim2 = aim;
     RotateVector((int*)&aim2.dx, (int*)&aim2.dy, -pPSprite->ang);
@@ -2321,7 +2330,9 @@ void WeaponProcess(PLAYER *pPlayer) {
     
     #ifdef NOONE_EXTENSIONS
     if (gPlayerCtrl[pPlayer->nPlayer].qavScene.index >= 0 && pPlayer->pXSprite->health > 0) {
+        netRewindAimOfLastTick(true);   // NNBuild: as below
         playerQavSceneProcess(pPlayer, &gPlayerCtrl[pPlayer->nPlayer].qavScene);
+        netRewindAimOfLastTick(false);
         UpdateAimVector(pPlayer);
         return;
     }
@@ -2384,7 +2395,13 @@ void WeaponProcess(PLAYER *pPlayer) {
             bTNTRemoteProxyCycling = 0;
         }
     }
+    // NNBuild, lag compensation (network.cpp): what the running animation
+    // fires here goes where the tick before left the aim, so it is tried
+    // against what the player saw then; what is fired further down, after
+    // the aim of this tick is made, against what it sees now.
+    netRewindAimOfLastTick(true);
     WeaponPlay(pPlayer);
+    netRewindAimOfLastTick(false);
     UpdateAimVector(pPlayer);
     pPlayer->weaponTimer -= kTicsPerFrame;
     char bShoot = pPlayer->input.buttonFlags.shoot;

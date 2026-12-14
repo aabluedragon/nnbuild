@@ -351,6 +351,7 @@ void DeleteLight(int32_t s);
 
 void InsertSpriteSect(int nSprite, int nSector);
 void RemoveSpriteSect(int nSprite);
+void InsertSpriteSectBefore(int nSprite, int nSector, int nNext);   // NNBuild: back at the place it had in the list
 void InsertSpriteStat(int nSprite, int nStat);
 void RemoveSpriteStat(int nSprite);
 void qinitspritelists(void);
