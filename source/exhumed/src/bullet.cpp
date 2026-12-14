@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "object.h"
 #include "save.h"
 #include "kexbreak.h"   // NNBuild: KexSound_Get
+#include "nnbnet.h"     // NNBuild: lag compensation (ExNet_RewindShotBegin)
 
 static int KexBulletTile(int nType)
 {
@@ -1371,6 +1372,18 @@ int MoveBullet(short nBullet)
 
     int nVal;
 
+    // NNBuild, lag compensation (glue/nnbrewind.h): a player's bullet that
+    // hits at once (the pistol's and the M-60's: a short first step when it is
+    // fired, and a trace the tick after) is tried against the other players
+    // where that player saw them. Not what flies for several ticks, and not
+    // what an enemy shoots.
+    exnet_rewindshot_t rewindShot;
+    rewindShot.n = rewindShot.log = 0;
+    int rewindPlayer = -1;
+    if ((unsigned)pBulletInfo->field_4 > 30000 && (unsigned)pSprite->owner < kMaxSprites
+        && sprite[pSprite->owner].statnum == 100)
+        rewindPlayer = GetPlayerFromSprite(pSprite->owner);
+
     if (pBullet->field_10 < 30000)
     {
         short nEnemySprite = nBulletEnemy[nBullet];
@@ -1433,9 +1446,18 @@ int MoveBullet(short nBullet)
         else if (KexSpawnerProjectile(pBullet))
             nVal = KexMoveSpawnerProjectile(nBullet);
         else
+        {
+            // (Lag compensation: the first step, in the tick of the input
+            // that fired it.)
+            if (rewindPlayer >= 0)
+                ExNet_RewindShotBegin(&rewindShot, rewindPlayer, 0, nType, x, y, z, nStartSector, pSprite->ang);
             nVal = movesprite(nSprite, pBullet->x, pBullet->y, pBullet->z,
                               pSprite->clipdist >> 1, pSprite->clipdist >> 1,
                               clipMask);
+            ExNet_RewindShotBack(&rewindShot);
+            if (!nVal)
+                rewindShot.log = 0;     // (the testing aid's line comes with the trace)
+        }
 
 MOVEEND:
         if (g_kexMode && nType == kKexBoulderType)
@@ -1531,7 +1553,12 @@ MOVEEND:
                 dz = -Sin(pBullet->field_C) * 8;
             else
                 dz = -pBullet->field_C * 512;
+            // (Lag compensation: the trace, a tick after the input that
+            // fired the bullet. The others return before anybody is hurt.)
+            if (rewindPlayer >= 0)
+                ExNet_RewindShotBegin(&rewindShot, rewindPlayer, 1, nType, x, y, z, pSprite->sectnum, pSprite->ang);
             hitscan(&startPos, pSprite->sectnum, Cos(pSprite->ang), Sin(pSprite->ang), dz, &hitData, CLIPMASK1);
+            ExNet_RewindShotBack(&rewindShot);
             x2 = hitData.x;
             y2 = hitData.y;
             z2 = hitData.z;
@@ -1668,6 +1695,7 @@ HITWALL:
             }
         }
 
+        ExNet_RewindShotEnd(&rewindShot);
         DestroyBullet(nBullet);
     }
 

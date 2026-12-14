@@ -43,7 +43,7 @@ const uint16_t kSaveVersion = 10008;   // NNBuild: all pitched, jointed KEX Cobr
 // otherwise leak into a rejoin respawn. v7: the image travels in the state
 // container every game shares (glue/nnbstate.h), whose format is this
 // version; the image itself no longer starts with "EXSN" and the version.
-static uint16_t const kNetworkSnapshotVersion = 10;  // 10: the state stream (1.0.40, glue/nnbstream.h): the host sends this state all the time, which a 1.0.39 player would not take, and the lights of a torch are marked in it (lighting.cpp, kFlashTorch); 9: every player's temperature and manacles, the traps' intervals (1.0.39, state sync); 8: the state of the match says whether it is async (ASYN, nnbnet.cpp)
+static uint16_t const kNetworkSnapshotVersion = 11;  // 11: lag compensation (glue/nnbrewind.h, nnbnet.cpp): an input says how old its view was and a shot that hits at once is tried against that, which a build of before would not do, so the two would part; 10: the state stream (1.0.40, glue/nnbstream.h): the host sends this state all the time, which a 1.0.39 player would not take, and the lights of a torch are marked in it (lighting.cpp, kFlashTorch); 9: every player's temperature and manacles, the traps' intervals (1.0.39, state sync); 8: the state of the match says whether it is async (ASYN, nnbnet.cpp)
 static int s_networkSnapshot;
 
 // State sync (nnbnet.cpp): the image written to memory and read from it, and

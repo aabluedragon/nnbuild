@@ -57,6 +57,8 @@
 #include "nnbstream.h"    // NNBuild: the state stream, the host's state goes to every player all the time (every game)
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
 extern int g_nnbStateKb;        // mmulti.cpp: --statekb
+#include "nnbrewind.h"    // NNBuild: lag compensation, a shot hits what the shooter saw (every game)
+extern int g_nnbNoLagComp;      // mmulti.cpp: --nolagcomp
 #include "move.h"         // GetSpriteHeight (our own walking, run on ahead: ExNet_PredictView)
 #include "view.h"         // nVertPan (our look, ExNet_PredictView)
 
@@ -538,6 +540,259 @@ static void ExNet_AsyncReset(void)
     NNB_AsyncClockReset(&s_asyncClock);
 }
 
+// ---------------------------------------------------------------------------
+// Lag compensation (glue/nnbrewind.h). A player sees the others where they
+// were some ticks ago: the newest tick its machine has run, while the input
+// it makes now is played by the match later. So every input says, in four
+// bits of its buttons no key uses (kButtonRewindMask), how many ticks old the
+// view was that it was made in; every machine keeps where each player's body
+// was at the start of the last ticks (ExNet_RewindRecord, once a tick); and
+// for the length of a trace a player's weapon makes, the other players stand
+// where that player saw them (ExNet_RewindOthers: the sword in gun.cpp, the
+// pistol's and the M-60's bullet in bullet.cpp).
+// The places kept are not part of a state: a machine that takes one keeps its
+// own, which are the host's when it was in step, and after a few ticks in any
+// case.
+// ---------------------------------------------------------------------------
+#define EXNET_TICKS_A_SECOND 30
+static nnb_rewind_t s_rewind;                   // by player number
+static int32_t      s_rewindLead[kMaxPlayers];  // host, by slot: how far ahead of its tick each player's last input came
+// By player number: how old its view was in its input of each of the last
+// ticks (a tick's inputs are gone from sPlayerInput once the game has changed
+// them, and the pistol's bullet is traced a tick after the input fired it).
+static uint8_t      s_rewindAge[NNB_REWIND_TICKS][kMaxPlayers];
+static int32_t      s_rewindAgeTick[NNB_REWIND_TICKS];
+
+static inline uint32_t ExNet_RewindBits(PlayerInput const &in) { return (in.buttons & kButtonRewindMask) >> kButtonRewindShift; }
+
+static inline void ExNet_RewindSetBits(PlayerInput &in, uint32_t age)
+{
+    in.buttons = (uint16_t)((in.buttons & ~kButtonRewindMask) | (age << kButtonRewindShift));
+}
+
+// A new count of ticks (a level, a newcomer taken in): nothing kept, on every
+// machine at the same tick.
+static void ExNet_RewindNewCount(void)
+{
+    NNB_RewindReset(&s_rewind);
+    Bmemset(s_rewindLead, 0, sizeof(s_rewindLead));
+    Bmemset(s_rewindAge, 0, sizeof(s_rewindAge));
+    for (auto &tick : s_rewindAgeTick)
+        tick = -1;
+}
+
+// The host: what the input of the player in slot <p> may claim (its round
+// trip time bounds it, and nothing at all with --nolagcomp).
+static void ExNet_RewindBound(int p, PlayerInput &in)
+{
+    ExNet_RewindSetBits(in, NNB_RewindAllowed(ExNet_RewindBits(in), mmulti_slotrtt(p), EXNET_TICKS_A_SECOND, s_rewindLead[p],
+                                              g_nnbNoLagComp != 0));
+}
+
+// At the start of tick <t>, before it runs, with its inputs in sPlayerInput:
+// where everybody is, and how old everybody's view was. Where: the body, the
+// sprite the others are drawn from and a shot is tried against.
+static void ExNet_RewindRecord(uint32_t t)
+{
+    uint8_t *const ages = s_rewindAge[t & (NNB_REWIND_TICKS - 1)];
+    Bmemset(ages, 0, sizeof(s_rewindAge[0]));
+    s_rewindAgeTick[t & (NNB_REWIND_TICKS - 1)] = (int32_t)t;
+    for (int p = 0; p < numplayers && p < kMaxPlayers; p++)
+    {
+        if (!ExNet_SlotActive(p))
+            continue;
+        int const player = ExNet_PlayerForSlot(p);
+        if ((unsigned)player >= kMaxPlayers)
+            continue;
+        // A player who left is out of the match from its tick on, the same
+        // tick on every machine (s_gone alone is set when the news came,
+        // which is not the same moment everywhere).
+        bool const gone = s_gone[p] && t >= s_goneTick[p];
+        // (Not in lockstep, whose inputs are not the host's to bound.)
+        if (s_async && !gone)
+            ages[player] = (uint8_t)ExNet_RewindBits(sPlayerInput[player]);
+        int const i = PlayerList[player].nSprite;
+        if ((unsigned)i >= kMaxSprites)
+            continue;
+        spritetype const &spr = sprite[i];
+        bool const alive = !gone && !ExNet_PlayerSpectates(player) && PlayerList[player].nHealth > 0
+                           && spr.statnum == 100 && (unsigned)spr.sectnum < (unsigned)numsectors;
+        NNB_RewindRecord(&s_rewind, player, (int32_t)t, spr.x, spr.y, spr.z, spr.sectnum, alive, 1024);
+    }
+}
+
+// How old player <nPlayer>'s view was in its input of the tick <since> ticks
+// before the one being run (0: this tick's).
+int ExNet_RewindAge(int nPlayer, int since)
+{
+    int32_t const tick = (int32_t)s_netTick - since;
+    if (!s_enabled || (unsigned)nPlayer >= kMaxPlayers || tick < 0 || s_rewindAgeTick[tick & (NNB_REWIND_TICKS - 1)] != tick)
+        return 0;
+    return s_rewindAge[tick & (NNB_REWIND_TICKS - 1)][nPlayer];
+}
+
+// Player <nPlayer> makes a trace for a shot its input of <since> ticks ago
+// fired (0: this tick's): the others go where it saw them then. Returns how
+// many sprites were moved, listed in <out> for ExNet_RewindBack; *players:
+// how many players that is.
+// A player under water has a double in the sector above, which is what is hit
+// from there (FuncPlayer keeps it at the body's place): it goes with the body,
+// by the same rule.
+int ExNet_RewindOthers(int nPlayer, int since, exnet_rewound_t *out, int *players)
+{
+    if (players)
+        *players = 0;
+    uint32_t const age = (uint32_t)ExNet_RewindAge(nPlayer, since);
+    if (!age || !s_async || numplayers < 2)
+        return 0;
+    // (The places of this tick and the fifteen before it are kept. A bullet
+    // traced the tick after its input can ask for one more: it is tried
+    // against the oldest, as a view older than can be said is.)
+    int32_t const tick = max((int32_t)s_netTick - since - (int32_t)age, (int32_t)s_netTick - (NNB_REWIND_TICKS - 1));
+    int n = 0;
+    for (int p = 0; p < numplayers && p < kMaxPlayers; p++)
+    {
+        if (!ExNet_SlotActive(p) || (s_gone[p] && s_netTick >= s_goneTick[p]))    // (out of the match as of this tick)
+            continue;
+        int const q = ExNet_PlayerForSlot(p);
+        if (q == nPlayer || (unsigned)q >= kMaxPlayers || ExNet_PlayerSpectates(q) || PlayerList[q].nHealth <= 0)
+            continue;
+        int const i = PlayerList[q].nSprite;
+        auto const at = NNB_RewindAt(&s_rewind, q, tick);
+        if (!at || (unsigned)i >= kMaxSprites || sprite[i].statnum != 100 || (unsigned)sprite[i].sectnum >= (unsigned)numsectors
+            || (unsigned)at->sect >= (unsigned)numsectors)
+            continue;
+        out[n].spr = (int16_t)i;
+        out[n].sect = sprite[i].sectnum;
+        out[n].cstat = sprite[i].cstat;
+        out[n].pos = sprite[i].xyz;
+        n++;
+        if (players)
+            ++*players;
+        sprite[i].x = at->x;
+        sprite[i].y = at->y;
+        sprite[i].z = at->z;
+        if (at->sect != sprite[i].sectnum)
+            changespritesect(i, at->sect);
+
+        int const d = nDoppleSprite[q];
+        if ((unsigned)d >= kMaxSprites || sprite[d].statnum != 100 || (unsigned)sprite[d].sectnum >= (unsigned)numsectors)
+            continue;
+        out[n].spr = (int16_t)d;
+        out[n].sect = sprite[d].sectnum;
+        out[n].cstat = sprite[d].cstat;
+        out[n].pos = sprite[d].xyz;
+        n++;
+        sprite[d].x = at->x;
+        sprite[d].y = at->y;
+        sprite[d].z = at->z;
+        int const above = SectAbove[at->sect];
+        if (above > -1 && above < numsectors)
+        {
+            if (above != sprite[d].sectnum)
+                changespritesect(d, above);
+            sprite[d].cstat = 0x101;
+        }
+        else
+            sprite[d].cstat = 0x8000;
+    }
+    return n;
+}
+
+void ExNet_RewindBack(exnet_rewound_t const *list, int n)
+{
+    for (int k = n - 1; k >= 0; k--)
+    {
+        int const i = list[k].spr;
+        sprite[i].xyz = list[k].pos;
+        sprite[i].cstat = list[k].cstat;
+        if (sprite[i].sectnum != list[k].sect)
+            changespritesect(i, list[k].sect);
+    }
+}
+
+// A trace of player <nPlayer>'s weapon, from <x>, <y>, <z> in sector <sect>
+// towards <ang>: ExNet_RewindShotBegin right before it (the others go where
+// the player saw them), ExNet_RewindShotBack right after it (they return,
+// before anybody is hurt: a death acts on where the body is), and
+// ExNet_RewindShotEnd when the shot is over.
+// Testing aid: NNB_REWINDLOG=1 says of every such shot whether it hurt another
+// player, how far the nearest one was and whether it could be seen (as they
+// stand now, not as they were put back), and how far beside that player the
+// shot went, as it stands now and as it was tried. <what>: the weapon (0 the
+// sword, 1 the pistol, 2 the M-60).
+void ExNet_RewindShotBegin(exnet_rewindshot_t *shot, int nPlayer, int since, int what, int32_t x, int32_t y, int32_t z, int sect,
+                           int ang)
+{
+    static int const rewindLog = Bgetenv("NNB_REWINDLOG") ? Batoi(Bgetenv("NNB_REWINDLOG")) : 0;
+    shot->n = 0;
+    shot->log = 0;
+    if (!s_enabled || numplayers < 2 || (unsigned)nPlayer >= kMaxPlayers)
+        return;
+    int nearSprite = -1;
+    auto const aimOff = [&](int i) {   // how far beside sprite i the shot goes, in units at that sprite
+        int d = (getangle(sprite[i].x - x, sprite[i].y - y) - ang) & 2047;
+        if (d > 1023)
+            d -= 2048;
+        double const dx = sprite[i].x - x, dy = sprite[i].y - y;
+        return (int)(d * 3.14159265 / 1024.0 * sqrt(dx * dx + dy * dy));
+    };
+    if (rewindLog)
+    {
+        shot->log = 1;
+        shot->player = nPlayer;
+        shot->what = what;
+        shot->age = ExNet_RewindAge(nPlayer, since);
+        shot->nearDist = -1;
+        shot->nearSeen = shot->offNow = shot->offBack = 0;
+        for (int q = 0; q < kMaxPlayers; q++)
+        {
+            int const i = PlayerList[q].nSprite;
+            shot->health[q] = -1;
+            if (q >= nTotalPlayers || (unsigned)i >= kMaxSprites || sprite[i].statnum != 100)
+                continue;
+            shot->health[q] = PlayerList[q].nHealth;
+            if (q == nPlayer || PlayerList[q].nHealth <= 0 || ExNet_PlayerSpectates(q) || (sprite[i].cstat & 0x8000)
+                || (unsigned)sprite[i].sectnum >= (unsigned)numsectors)
+                continue;
+            double const dx = sprite[i].x - x, dy = sprite[i].y - y;
+            int const d = (int)sqrt(dx * dx + dy * dy);
+            if (shot->nearDist < 0 || d < shot->nearDist)
+            {
+                shot->nearDist = d;
+                nearSprite = i;
+                shot->offNow = aimOff(i);
+                shot->nearSeen = (unsigned)sect < (unsigned)numsectors
+                                 && cansee(sprite[i].x, sprite[i].y, sprite[i].z - (GetSpriteHeight(i) >> 1), sprite[i].sectnum, x, y, z, sect);
+            }
+        }
+    }
+    shot->n = ExNet_RewindOthers(nPlayer, since, shot->list, &shot->players);
+    if (rewindLog && nearSprite >= 0)
+        shot->offBack = aimOff(nearSprite);
+}
+
+void ExNet_RewindShotBack(exnet_rewindshot_t *shot)
+{
+    ExNet_RewindBack(shot->list, shot->n);
+    shot->n = 0;
+}
+
+void ExNet_RewindShotEnd(exnet_rewindshot_t *shot)
+{
+    ExNet_RewindShotBack(shot);     // (if the trace was never made)
+    if (!shot->log)
+        return;
+    shot->log = 0;
+    int hurt = -1;
+    for (int q = 0; q < kMaxPlayers; q++)
+        if (q != shot->player && shot->health[q] > 0 && PlayerList[q].nHealth < shot->health[q])
+            hurt = q;
+    LOG_F(INFO, "Lag compensation: tick %d player %d shot tile %d, view %d ticks old, %d players put back, nearest %d away %s, aimed %d beside where it is and %d beside where it was tried: %s",
+          (int)s_netTick, shot->player, shot->what, shot->age, shot->players, shot->nearDist,
+          shot->nearSeen ? "in sight" : "hidden", shot->offNow, shot->offBack, hurt >= 0 ? "hit" : "miss");
+}
+
 // Host: what a late input did that its tick's stand-in did not, kept for the
 // player's next tick: its turning adds up, and a cheat or an item used happens
 // then. What is held (walking, buttons, the look, the target) comes with the
@@ -577,6 +832,7 @@ static void ExNet_AsyncStandIn(int p, PlayerInput &in)
         in.buttons = 0;
     }
     ExNet_AsyncTakeCarry(in, s_asyncCarry[p]);
+    ExNet_RewindBound(p, in);
 }
 
 // Host: a player's input <n> came. It fills its own tick if that is still to
@@ -591,6 +847,7 @@ static void ExNet_AsyncReceive(int p, uint32_t n, PlayerInput const &in)
     NNB_SilenceHeard(&s_heard, p, timerGetTicks());
     s_asyncLast[p] = in;
     int32_t const k = NNB_AsyncArrived(&s_asyncIn[p], (int32_t)s_tickEnd);
+    s_rewindLead[p] = k - (int32_t)s_tickEnd;
     if ((uint32_t)k < s_asyncEnd[p])
     {
         s_asyncIn[p].late++;
@@ -602,6 +859,7 @@ static void ExNet_AsyncReceive(int p, uint32_t n, PlayerInput const &in)
     PlayerInput &row = s_ring[p][s_asyncEnd[p] & EXNET_RINGMASK];
     row = in;
     ExNet_AsyncTakeCarry(row, s_asyncCarry[p]);
+    ExNet_RewindBound(p, row);
     s_asyncEnd[p]++;
 }
 
@@ -1778,6 +2036,7 @@ static void ExNet_RebaseLateJoin(void)
     ExNet_SyncReset();
     ExNet_ResyncNewCount();     // a state on its way to a player is of the old count (state sync)
     s_netTick = 0;
+    ExNet_RewindNewCount();     // and where everybody was (lag compensation)
     if (s_async)
     {
         // Async: inputs are numbered from 0 again; the host makes the ticks.
@@ -2366,6 +2625,7 @@ void ExNet_LevelStart(void)
     ExNet_SyncReset();
     s_levelGen++;
     s_netTick   = 0;
+    ExNet_RewindNewCount();     // where everybody was is of the level left (lag compensation)
     // Lockstep: real input starts at tick EXNET_INPUT_DELAY on everyone, as
     // after a late join (ExNet_RebaseLateJoin). Up to 1.0.38 each machine
     // also published its input for the seeded ticks: it ran them with that
@@ -3162,9 +3422,13 @@ void ExNet_Update(void)
         if (!s_inputTaken)
             return;
         s_inputTaken = 0;
-        PlayerInput const local = sPlayerInput[nLocalPlayer];
+        PlayerInput local = sPlayerInput[nLocalPlayer];
         uint32_t const n = s_sendTick++;
         s_inputAt += 4;
+        // Lag compensation (glue/nnbrewind.h): how many ticks old the view is
+        // that this input was made in: its number less the ticks this machine
+        // has run. (Not in lockstep, whose inputs are not the host's to bound.)
+        ExNet_RewindSetBits(local, numplayers >= 2 && !g_nnbNoLagComp ? NNB_RewindOwn((int32_t)n, (int32_t)s_netTick) : 0);
         if (ExNet_IsServer())
         {
             s_ring[myconnectindex][n & EXNET_RINGMASK] = local;
@@ -3344,6 +3608,8 @@ void ExNet_LoadTickInputs(void)
             sPlayerInput[player].nItem = -1;
         }
     }
+
+    ExNet_RewindRecord(t);      // lag compensation: where everybody is at the start of this tick
 }
 
 // Testing aid (NNB_ASYNCLOG), an async player after each tick: how far the

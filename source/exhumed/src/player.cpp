@@ -381,6 +381,72 @@ fixed     droll;
 extern void testsave();
 extern void testload();
 
+// Testing aids, each switched by an environment variable (the ones that press
+// buttons are in GetLocalInput):
+// NNB_TESTWALK=4 runs in a circle; 3 (with NNB_TESTFACE) walks to within
+// sight of the player it faces and stays there.
+// NNB_TESTFACE=1 turns towards the nearest other living player; 2 does it as
+// somebody at the screen would: from where this player's own view is (the
+// predicted one in async netplay), towards where the other is drawn.
+// They set the turn of the next input outright (nPlayerDAng), and run both as
+// the keys are read (PlayerInterruptKeys, with <fvel>: the walking, in the
+// keys' steps) and once more when an input is taken (GetLocalInput), so that
+// every input turns by what is on the screen at that moment, however often
+// the keys were read before it. Returns nonzero if they turn this player.
+int PlayerTestAids(int *fvel)
+{
+    static int const testWalk = Bgetenv("NNB_TESTWALK") ? Batoi(Bgetenv("NNB_TESTWALK")) : 0;
+    static int const testFace = Bgetenv("NNB_TESTFACE") ? Batoi(Bgetenv("NNB_TESTFACE")) : 0;
+    int const nSprite = PlayerList[nLocalPlayer].nSprite;
+    if ((!testFace && testWalk != 4) || PlayerList[nLocalPlayer].nHealth <= 0 || (unsigned)nSprite >= kMaxSprites)
+        return 0;
+    if (testWalk == 4)
+    {
+        if (fvel)
+            *fvel = 12;
+        nPlayerDAng = F16(24);
+    }
+    if (testFace)
+    {
+        int32_t x = sprite[nSprite].x, y = sprite[nSprite].y;
+        fix16_t ang = PlayerList[nLocalPlayer].q16angle, horiz = 0;
+        int16_t viewSect = 0, feetSect = 0;
+        nPlayerDAng = 0;
+        if (testFace == 2)      // (nothing changes when the view is not predicted)
+            ExNet_PredictView(&x, &y, sprite[nSprite].z, &viewSect, &feetSect, &ang, &horiz);
+        int best = -1;
+        int64_t bestDist = INT64_MAX;
+        for (int o = 0; o < nTotalPlayers; o++)
+        {
+            int const i = PlayerList[o].nSprite;
+            if (o == nLocalPlayer || (unsigned)i >= kMaxSprites || PlayerList[o].nHealth <= 0 || ExNet_PlayerSpectates(o)
+                || sprite[i].statnum != 100)
+                continue;
+            int64_t const dx = sprite[i].x - x, dy = sprite[i].y - y;
+            if (dx * dx + dy * dy < bestDist)
+            {
+                bestDist = dx * dx + dy * dy;
+                best = i;
+            }
+        }
+        if (best >= 0)
+        {
+            fix16_t delta = (fix16_from_int(getangle(sprite[best].x - x, sprite[best].y - y)) - ang) & 0x7FFFFFF;
+            if (delta > F16(1024))
+                delta -= F16(2048);
+            nPlayerDAng = clamp(delta, -F16(64), F16(64));
+            if (testWalk == 3 && fvel)   // keeps some way from it
+            {
+                if (bestDist > (int64_t)4096 * 4096)
+                    *fvel = 12;
+                else if (bestDist < (int64_t)1536 * 1536)
+                    *fvel = -6;
+            }
+        }
+    }
+    return 1;
+}
+
 void PlayerInterruptKeys()
 {
     ControlInfo info;
@@ -569,6 +635,11 @@ void PlayerInterruptKeys()
 
     if (BUTTON(gamefunc_Move_Backward))
         fvel += -keyMove;
+
+    // Testing aids (NNB_TESTWALK, NNB_TESTFACE): they walk and turn for the
+    // keys.
+    if (PlayerTestAids(&fvel))
+        q16avel = 0;
 
     // In 1/256 of a step from here on, the keys' and the stick's together.
     fvel = clamp((fvel << 8) + stickF, -12 << 8, 12 << 8);

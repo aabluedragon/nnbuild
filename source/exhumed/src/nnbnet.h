@@ -61,6 +61,29 @@ void ExNet_EndTick(void);                      // after each GameMove(): sync CR
 // height), *viewSect and *feetSect when our walking is too.
 int  ExNet_PredictView(int32_t *x, int32_t *y, int32_t z, int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz);
 int  ExNet_MoveAngle(int ang);                 // the direction our walking goes (the view's, predicted)
+// Lag compensation (glue/nnbrewind.h, nnbnet.cpp): for the length of a trace
+// player <nPlayer>'s weapon makes, the other players stand where that player
+// saw them. <since>: how many ticks ago the input was that fired the shot (0:
+// this tick's). ExNet_RewindOthers returns how many sprites it moved (a body
+// and its double for each player at most), ExNet_RewindBack returns them.
+struct exnet_rewound_t { int16_t spr, sect; uint16_t cstat; vec3_t pos; };
+#define EXNET_REWOUND_MAX 16
+int  ExNet_RewindOthers(int nPlayer, int since, exnet_rewound_t *out, int *players);
+void ExNet_RewindBack(exnet_rewound_t const *list, int n);
+int  ExNet_RewindAge(int nPlayer, int since);  // how old the player's view was in that input, in ticks
+// The same around one trace of a weapon, with the testing aid NNB_REWINDLOG
+// (a line a shot): Begin right before the trace, Back right after it, End
+// when the shot is over (nnbnet.cpp).
+struct exnet_rewindshot_t
+{
+    exnet_rewound_t list[EXNET_REWOUND_MAX];
+    int n, players;
+    int log, player, what, age, nearDist, nearSeen, offNow, offBack;
+    int health[8];
+};
+void ExNet_RewindShotBegin(exnet_rewindshot_t *shot, int nPlayer, int since, int what, int32_t x, int32_t y, int32_t z, int sect, int ang);
+void ExNet_RewindShotBack(exnet_rewindshot_t *shot);
+void ExNet_RewindShotEnd(exnet_rewindshot_t *shot);
 void ExNet_SendQuit(void);                     // announce a clean local quit
 int  ExNet_ChangeLevel(int level);             // console changelevel in a network game (host); 0: not networked
 void ExNet_Shutdown(void);
