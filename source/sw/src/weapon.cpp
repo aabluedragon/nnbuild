@@ -13764,6 +13764,97 @@ InitEnemyMirv(short SpriteNum)
 }
 
 
+// Lag compensation (glue/nnbrewind.h, network.cpp): for the length of a
+// player's shot that hits at once, the other players' sprites stand where
+// that player saw them. One of these is made at the top of the function that
+// fires such a weapon, so that all it reads of the others (the aiming help,
+// the traces, how near they are) is of that moment, and they are returned
+// however the function is left.
+//
+// The weapons: the Uzi and the riot gun (traces), the sword and the fists
+// (whoever is within reach and in front). A player on foot aims with its own
+// view, which is ahead of the match it is shown. Not the rail gun and the
+// other missiles, which fly; and not the guns of a vehicle or a turret, which
+// aim with the vehicle: it turns in the match, as late on the player's screen
+// as the others are, so gun and target are of the same tick there already.
+struct RewindShot
+{
+    PLAYERp pp;
+    sw_rewound_t rewound[MAX_SW_PLAYERS_REG];
+    int numRewound;
+    // Testing aid: NNB_REWINDLOG=1 says of every such shot whether it hurt
+    // another player, how far the nearest one was and whether it could be
+    // seen (as they stand now, not as they were put back), and how far beside
+    // that player the shot was aimed, as it stands now and as it was tried.
+    // (The same words as Duke's, projectiles.cpp: tests/lagcomp reads both.)
+    bool log;
+    int tile, nearDist, nearSeen, nearSprite, offNow, offBack;
+    int before[MAX_SW_PLAYERS_REG];
+
+    // How far off the player's aim is from sprite <i>, in units at that sprite.
+    int aimOff(int i) const
+    {
+        int d = (getangle(sprite[i].x - pp->posx, sprite[i].y - pp->posy) - fix16_to_int(pp->q16ang)) & 2047;
+        if (d > 1023)
+            d -= 2048;
+        return (int)(d * 3.14159265 / 1024.0 * FindDistance2D(sprite[i].x - pp->posx, sprite[i].y - pp->posy));
+    }
+    static int health(PLAYERp qp)
+    {
+        USERp const u = (unsigned)qp->PlayerSprite < MAXSPRITES ? User[qp->PlayerSprite] : NULL;
+        return u && !TEST(qp->Flags, PF_DEAD) ? u->Health + qp->Armor : -1;
+    }
+
+    RewindShot(PLAYERp shooter, int shotTile)
+        : pp(shooter), numRewound(0), log(false), tile(shotTile), nearDist(-1), nearSeen(0), nearSprite(-1), offNow(0), offBack(0)
+    {
+        static int const rewindLog = getenv("NNB_REWINDLOG") ? atoi(getenv("NNB_REWINDLOG")) : 0;
+        short q;
+        log = rewindLog && CommEnabled && !Prediction && numplayers > 1;
+        if (log)
+            TRAVERSE_CONNECT(q)
+            {
+                PLAYERp const qp = Player + q;
+                int const i = qp->PlayerSprite;
+                if (qp == pp || (unsigned)i >= MAXSPRITES || sprite[i].statnum == MAXSTATUS || health(qp) <= 0 || PlayerSpectates(qp))
+                    continue;
+                SPRITEp const sp = &sprite[i];
+                int const d = FindDistance2D(sp->x - pp->posx, sp->y - pp->posy);
+                if (nearDist < 0 || d < nearDist)
+                {
+                    nearDist = d;
+                    nearSprite = i;
+                    offNow = aimOff(i);
+                    nearSeen = FAFcansee(sp->x, sp->y, SPRITEp_MID(sp), sp->sectnum, pp->posx, pp->posy, pp->posz, pp->cursectnum);
+                }
+            }
+        numRewound = Net_RewindOthers(pp, rewound);
+        if (log)
+        {
+            if (nearSprite >= 0)
+                offBack = aimOff(nearSprite);
+            TRAVERSE_CONNECT(q)
+                before[q] = health(Player + q);
+        }
+    }
+
+    ~RewindShot()
+    {
+        if (log)
+        {
+            int hurt = -1;
+            short q;
+            TRAVERSE_CONNECT(q)
+                if (Player + q != pp && before[q] >= 0 && health(Player + q) < before[q])
+                    hurt = q;
+            LOG_F(INFO, "Lag compensation: tick %d player %d shot tile %d, view %d ticks old, %d players put back, nearest %d away %s, aimed %d beside where it is and %d beside where it was tried: %s",
+                  (int)movefifoplc - 1, (int)(pp - Player), tile, Net_RewindAge(pp), numRewound, nearDist,
+                  nearSeen ? "in sight" : "hidden", offNow, offBack, hurt >= 0 ? "hit" : "miss");
+        }
+        Net_RewindBack(rewound, numRewound);
+    }
+};
+
 int
 InitSwordAttack(PLAYERp pp)
 {
@@ -13773,6 +13864,7 @@ InitSwordAttack(PLAYERp pp)
     unsigned stat;
     int dist;
     short reach,face;
+    RewindShot rewound(pp, SWORD_REST);   // lag compensation: the others stand where this player saw them
 
     PlaySound(DIGI_SWORDSWOOSH, &pp->posx, &pp->posy, &pp->posz, v3df_dontpan|v3df_doppler);
 
@@ -13960,6 +14052,7 @@ InitFistAttack(PLAYERp pp)
     unsigned stat;
     int dist;
     short reach,face;
+    RewindShot rewound(pp, FIST_REST);   // lag compensation: the others stand where this player saw them
 
     PlaySound(DIGI_STAR, &pp->posx, &pp->posy, &pp->posz, v3df_dontpan|v3df_doppler);
 
@@ -15054,6 +15147,7 @@ InitShotgun(PLAYERp pp)
     int xvect,yvect,zvect;
     short cstat = 0;
     SPRITEp sp;
+    RewindShot rewound(pp, ICON_SHOTGUN);   // lag compensation: the others stand where this player saw them
 
     PlayerUpdateAmmo(pp, u->WeaponNum, -1);
 
@@ -17953,6 +18047,7 @@ InitUzi(PLAYERp pp)
     int clockdiff=0;
     SWBOOL FireSnd = FALSE;
 #define UZIFIRE_WAIT 20
+    RewindShot rewound(pp, ICON_UZI);   // lag compensation: the others stand where this player saw them
 
     void InitUziShell(PLAYERp);
 

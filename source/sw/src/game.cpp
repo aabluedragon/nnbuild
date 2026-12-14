@@ -137,7 +137,8 @@ SWBOOL Global_PLock = FALSE;
 // 22 since the match settings say whether the host only watches (gNET.HostSpectates):
 // saved games hold the record whole, and a game of another version does not join.
 // 23: async netplay (gNET.Async, glue/nnbasync.h).
-int GameVersion = 24;   // 24: the state stream (glue/nnbstream.h): a host sends its state all the time
+// 24: the state stream (glue/nnbstream.h): a host sends its state all the time.
+int GameVersion = 25;   // 25: lag compensation (glue/nnbrewind.h): the top bits of an input's view angle say how old its view was
 
 char DemoText[3][64];
 int DemoTextYstart = 0;
@@ -24777,6 +24778,80 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     if (BUTTON(gamefunc_Move_Backward))
         vel += -keymove;
 
+    // Testing aids, switched by the environment and doing nothing otherwise
+    // (tests/lagcomp/sw.sh; the same names as Duke's):
+    //   NNB_TESTWALK=4     runs in a small circle;
+    //   NNB_TESTFACE=1     turns towards the nearest other living player as
+    //                      somebody at the screen would: from where this
+    //                      player's own view is (the predicted one in a
+    //                      network game), towards where the other is drawn;
+    //   NNB_TESTWALK=3     (with NNB_TESTFACE) walks to within sight of the
+    //                      player it faces and stays some way off;
+    //   NNB_TESTFIRE=1     holds the fire button for a second, then lets go
+    //                      for a second;
+    //   NNB_TESTWEAPON=<n> presses weapon key n now and then, while that
+    //                      weapon is owned, loaded and not in hand;
+    //   NNB_TESTRESPAWN=1  presses the space bar while this player is dead (a
+    //                      new life in a deathmatch).
+    fix16_t testTurn = 0;       // what the aids turn the view by in this call
+    {
+        static int const testWalk = getenv("NNB_TESTWALK") ? atoi(getenv("NNB_TESTWALK")) : 0;
+        static int const testFace = getenv("NNB_TESTFACE") ? atoi(getenv("NNB_TESTFACE")) : 0;
+        static int const testFire = getenv("NNB_TESTFIRE") ? atoi(getenv("NNB_TESTFIRE")) : 0;
+        static int const testWeapon = getenv("NNB_TESTWEAPON") ? atoi(getenv("NNB_TESTWEAPON")) : 0;
+        static int const testRespawn = getenv("NNB_TESTRESPAWN") ? atoi(getenv("NNB_TESTRESPAWN")) : 0;
+        bool const dead = TEST(pp->Flags, PF_DEAD) != 0;
+
+        if (testRespawn && dead && (movefifoplc & 15) < 2)
+            SET(loc->bits, BIT(SK_SPACE_BAR));
+        if (testWalk == 4 && !dead && !tied)
+        {
+            vel += NORMALKEYMOVE << 1;
+            SET(loc->bits, BIT(SK_RUN));
+            testTurn = fix16_from_int(48);    // (about a turn a second)
+        }
+        if (testFace && !dead)
+        {
+            int best = -1, bestDist = INT32_MAX;
+            short o;
+            TRAVERSE_CONNECT(o)
+            {
+                PLAYERp const op = Player + o;
+                int const spr = op->PlayerSprite;
+                if (o == myconnectindex || (unsigned)spr >= MAXSPRITES || sprite[spr].statnum == MAXSTATUS || !User[spr]
+                    || User[spr]->Health <= 0 || TEST(op->Flags, PF_DEAD) || PlayerSpectates(op))
+                    continue;
+                int const d = FindDistance2D(sprite[spr].x - newpp->posx, sprite[spr].y - newpp->posy);
+                if (d < bestDist)
+                    best = spr, bestDist = d;
+            }
+            if (best >= 0)
+            {
+                double const want = atan2((double)(sprite[best].y - newpp->posy), (double)(sprite[best].x - newpp->posx)) * (1024.0 / 3.14159265358979);
+                fix16_t delta = (fix16_from_float((float)want) - pp->camq16ang) & 0x7FFFFFF;
+                if (delta > fix16_from_int(1024))
+                    delta -= fix16_from_int(2048);
+                testTurn = fix16_clamp(delta, -fix16_from_int(64), fix16_from_int(64));
+                // NNB_TESTWALK=3: keeps some way from it.
+                if (testWalk == 3 && !tied && (bestDist > 4096 || bestDist < 1536))
+                {
+                    vel += bestDist > 4096 ? NORMALKEYMOVE << 1 : -NORMALKEYMOVE;
+                    if (bestDist > 4096)
+                        SET(loc->bits, BIT(SK_RUN));
+                }
+            }
+        }
+        if (testFire && !dead && ((movefifoplc / 40) & 1))
+            SET(loc->bits, BIT(SK_SHOOT));
+        if (testWeapon > 0 && testWeapon <= 10 && !dead && !(loc->bits & SK_WEAPON_MASK) && (movefifoplc % 40) < 4)
+        {
+            USERp const u = User[pp->PlayerSprite];
+            int const w = testWeapon - 1;
+            if (u && u->WeaponNum != w && TEST(pp->WpnFlags, BIT(w)) && pp->WpnAmmo[w] > 0)
+                SET(loc->bits, testWeapon);
+        }
+    }
+
     q16angvel = fix16_clamp(q16angvel, -fix16_from_int(MAXANGVEL), fix16_from_int(MAXANGVEL));
     q16aimvel = fix16_clamp(q16aimvel, -fix16_from_int(MAXHORIZVEL), fix16_from_int(MAXHORIZVEL));
 
@@ -24792,7 +24867,11 @@ getinput(SW_PACKET *loc, SWBOOL tied)
         void DoPlayerTurn(PLAYERp pp, fix16_t *pq16ang, fix16_t q16angvel);
         void DoPlayerHorizon(PLAYERp pp, fix16_t *pq16horiz, fix16_t q16aimvel);
         if (TEST(pp->Flags2, PF2_INPUT_CAN_TURN))
+        {
             DoPlayerTurn(pp, &pp->camq16ang, q16angvel);
+            if (testTurn)   // (the testing aids above)
+                pp->camq16ang = NORM_Q16ANGLE(pp->camq16ang + testTurn);
+        }
         if (TEST(pp->Flags2, PF2_INPUT_CAN_AIM))
             DoPlayerHorizon(pp, &pp->camq16horiz, q16aimvel);
         pp->oq16ang += pp->camq16ang - prevcamq16ang;

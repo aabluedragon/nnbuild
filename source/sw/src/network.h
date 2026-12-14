@@ -117,6 +117,15 @@ int PredictWeaponTraceId(struct PANEL_SPRITEstruct *psp);
 // again from the host's state. It plays no sound and says nothing twice.
 int SW_NetResyncRerun(void);
 
+// Lag compensation (glue/nnbrewind.h, network.cpp): for the length of a
+// player's shot that hits at once, the other players' sprites stand where
+// that player saw them.
+typedef struct { short spr, sect; int x, y, z; } sw_rewound_t;
+void Net_RewindRecord(void);
+int  Net_RewindOthers(PLAYERp pp, sw_rewound_t *out);
+void Net_RewindBack(const sw_rewound_t *list, int n);
+int  Net_RewindAge(PLAYERp pp);
+
 //TENSW: safe packet senders
 void netsendpacket(int ind, uint8_t* buf, int len);
 void netbroadcastpacket(uint8_t* buf, int len);

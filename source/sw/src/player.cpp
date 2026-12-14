@@ -1719,7 +1719,7 @@ DoPlayerTurn(PLAYERp pp, fix16_t *pq16ang, fix16_t q16angvel)
     if (!PedanticMode && (pq16ang == &pp->q16ang))
     {
         SET(pp->Flags2, PF2_INPUT_CAN_TURN);
-        pp->q16ang = pp->input.q16ang;
+        pp->q16ang = SW_InputAng(&pp->input);   // (its top bits are not the angle's: lag compensation, game.h)
         if ((pp == &Player[myconnectindex]) || (pp == ppp)) // No coop view?
             pp->oq16ang = pp->q16ang;
         sprite[pp->PlayerSprite].ang = fix16_to_int(*pq16ang);
@@ -8158,6 +8158,7 @@ domovethings(void)
             SET(pp->SpriteP->cstat, CSTAT_SPRITE_INVISIBLE);
         }
     }
+    Net_RewindRecord();     // lag compensation: where everybody is at the start of this tick
     movefifoplc++;
 
     if (MyCommPlayerQuit())
