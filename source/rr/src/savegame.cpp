@@ -25,6 +25,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "prlights.h"
 #include "savegame.h"
 
+#include <vector>
+
 static OutputFileCounter savecounter;
 
 // For storing pointers in files.
@@ -358,6 +360,88 @@ static int sv_portable;
 //    host held at that tick, and its tick loop plays on from there.
 static int sv_stored;
 static int sv_inplace;
+
+// NNBuild, state sync and the state stream: what the code that draws keeps,
+// for the computer it runs on, in arrays a saved game holds:
+//  - Polymer's light of a sprite (actor_t::lightptr, lightId, lightmaxrange).
+//    A saved game puts all lights out when it is written and builds
+//    Polymer's copy of the level again when it is loaded.
+//  - the picture a sprite was last drawn with (actor_t::dispicnum) and how
+//    far the animation of its model has run (spriteext_t::mdanimcur,
+//    mdanimtims): a host that draws nothing has none of these.
+// A host that writes its state for the players, and a player that takes it
+// in place, do so many times a second in a match that goes on, in the level
+// they have: these stay as they were. After a load they stay with a sprite
+// that is the same one still; the light of one that is not is put out.
+struct svownlight_t { int32_t sprite; int16_t id, maxrange, picnum; void *ptr; };
+struct svowndrawn_t { int16_t picnum, dispicnum, mdanimcur; uint32_t mdanimtims; };
+static std::vector<svownlight_t> sv_writeLights;  // while a state is written
+static std::vector<svownlight_t> sv_loadLights;   // while one is taken in place
+static std::vector<svowndrawn_t> sv_loadDrawn;
+
+static void sv_keeplights(std::vector<svownlight_t> &kept)
+{
+    kept.clear();
+
+    for (int i = 0; i < MAXSPRITES; i++)
+        if (actor[i].lightptr != NULL)
+            kept.push_back({ i, actor[i].lightId, actor[i].lightmaxrange, sprite[i].picnum, (void *)actor[i].lightptr });
+}
+
+static void sv_lightsback(std::vector<svownlight_t> &kept, bool loaded)
+{
+    for (auto const &l : kept)
+    {
+        actor_t &a = actor[l.sprite];
+
+        if ((void *)a.lightptr == l.ptr)
+            continue;  // (nothing was read over it)
+
+        if (!loaded || (sprite[l.sprite].statnum != MAXSTATUS && sprite[l.sprite].picnum == l.picnum))
+        {
+            a.lightptr = (decltype(a.lightptr))l.ptr;
+            a.lightId = l.id;
+            a.lightmaxrange = l.maxrange;
+        }
+#ifdef POLYMER
+        else if (l.id >= 0)
+            polymer_deletelight(l.id);
+#endif
+    }
+
+    kept.clear();
+}
+
+// A player, around G_LoadNetSnapshot in place: before it, and after it when
+// what is this computer's own is put back (Net_ResyncLoad).
+void G_NetSnapshotKeepOwn(void)
+{
+    sv_keeplights(sv_loadLights);
+    sv_loadDrawn.resize(MAXSPRITES);
+
+    for (int i = 0; i < MAXSPRITES; i++)
+        sv_loadDrawn[i] = { (int16_t)(sprite[i].statnum != MAXSTATUS ? sprite[i].picnum : -1), actor[i].dispicnum,
+                            spriteext[i].mdanimcur, spriteext[i].mdanimtims };
+}
+
+void G_NetSnapshotOwnBack(void)
+{
+    sv_lightsback(sv_loadLights, true);
+
+    for (size_t i = 0; i < sv_loadDrawn.size(); i++)
+    {
+        auto const &d = sv_loadDrawn[i];
+
+        if (d.picnum < 0 || sprite[i].statnum == MAXSTATUS || sprite[i].picnum != d.picnum)
+            continue;
+
+        actor[i].dispicnum = d.dispicnum;
+        spriteext[i].mdanimcur = d.mdanimcur;
+        spriteext[i].mdanimtims = d.mdanimtims;
+    }
+
+    sv_loadDrawn.clear();
+}
 
 // XXX: keyboard input 'blocked' after load fail? (at least ESC?)
 int32_t G_LoadPlayer(savebrief_t & sv)
@@ -736,8 +820,11 @@ static int netsnapshot_write(FILE *fil, bool forRepair)
 {
     ud.user_map = G_HaveUserMap();
 
+    // (For a player in the match the host's lights stay on: see sv_keeplights.)
+    if (forRepair)
+        sv_keeplights(sv_writeLights);
 #ifdef POLYMER
-    if (videoGetRenderMode() == REND_POLYMER)
+    else if (videoGetRenderMode() == REND_POLYMER)
         polymer_resetlights();
 #endif
 
@@ -749,6 +836,9 @@ static int netsnapshot_write(FILE *fil, bool forRepair)
     int const failed = sv_saveandmakesnapshot(fil, "join", 0, 0, 0, 0, false);
     sv_portable = sv_stored = 0;
     waloff[TILE_SAVESHOT] = saveshot;
+
+    if (forRepair)
+        sv_lightsback(sv_writeLights, false);
 
     return failed;
 }
@@ -2709,7 +2799,10 @@ static void postloadplayer(int32_t savegamep)
 
 #ifdef POLYMER
     //9
-    if (videoGetRenderMode() == REND_POLYMER)
+    // (In place the level is the one Polymer has: what the state changed in
+    // it, Polymer sees as it sees what a tick changes. Its lights of the
+    // sprites are put back by the caller, G_NetSnapshotOwnBack.)
+    if (videoGetRenderMode() == REND_POLYMER && !sv_inplace)
         polymer_loadboard();
 
     // this light pointer nulling needs to be outside the videoGetRenderMode check

@@ -8275,7 +8275,10 @@ check_enemy_sprite:
         }
         if (pPlayer->timebeforeexit == GAMETICSPERSEC*5)
         {
-            if (!REALITY)
+            // (NNBuild: not when this tick is run again after a state was
+            // taken: the sounds were stopped the first time, and the sound
+            // of the exit, started since, would be cut.)
+            if (!REALITY && !Net_ResyncQuiet())
             {
                 FX_StopAllSounds();
                 S_ClearSoundLocks();
@@ -8289,7 +8292,7 @@ check_enemy_sprite:
         }
         else if (pPlayer->timebeforeexit == 1)
         {
-            if (REALITY)
+            if (REALITY && !Net_ResyncQuiet())
             {
                 FX_StopAllSounds();
                 S_ClearSoundLocks();
@@ -9630,8 +9633,11 @@ void P_DHProcessInput(int playerNum)
     {
         if (--pPlayer->timebeforeexit == GAMETICSPERSEC*5)
         {
-            FX_StopAllSounds();
-            S_ClearSoundLocks();
+            if (!Net_ResyncQuiet())  // (NNBuild: as above)
+            {
+                FX_StopAllSounds();
+                S_ClearSoundLocks();
+            }
 
             if (pPlayer->customexitsound >= 0)
             {

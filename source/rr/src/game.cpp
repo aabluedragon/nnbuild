@@ -9022,7 +9022,22 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
             present &= ~(1u << myconnectindex);
         if (!NNB_LockstepReady(present, movefifoplc, [](int p) { return g_player[p].movefifoend; }))
             break;
+
+        // NNBuild, the state stream: a player takes the host's state of this
+        // tick, if it has come, in place of what its own game worked out.
+        // The tick to run next is the state's then: most times this one, at
+        // times an earlier one (the ticks since are run again) or a later
+        // one, so whether it is due and its inputs are here is looked at
+        // again.
+        if (numplayers > 1 && myconnectindex != connecthead && Net_StreamTick())
+            continue;
+
         if (G_DoMoveThings()) return 1;
+
+        // NNBuild, the state stream: the host's state right after a tick
+        // goes to the players at once, when one is due.
+        if (g_netServer)
+            Net_StreamAfterTick();
 
         // NNBuild, state sync: a test's slow machine (NNB_SLOW_TICK), which
         // falls behind the match and is given the host's state to jump to

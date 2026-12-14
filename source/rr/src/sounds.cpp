@@ -920,7 +920,18 @@ void S_StopEnvSound(int32_t num, int32_t i)
 //  - A sound whose sprite is not the same one after the load (the player's
 //    game had gone its own way: there the slot is free, or another sprite's)
 //    is stopped, or it would follow that other sprite about, and a looping
-//    one would never end.
+//    one would never end. Two things make "the same one" more than a look at
+//    the slot, now that a state is taken many times a second (the state
+//    stream):
+//     - A sound goes on after its sprite is gone (an explosion, a shot that
+//       hit, a scream). Its slot was free before the load and is free after
+//       it: nothing changed, and the sound plays to its end. Only a slot
+//       that was free and holds a sprite now, or the other way round, or
+//       holds another kind of sprite, is not the same.
+//     - When the state is of a tick gone by, the ticks since are run again,
+//       and a sprite made in one of them is missing until then. So the look
+//       is taken when they have been run (S_ResyncSettleVoices), not right
+//       after the load.
 //  - The sprites that make the level's sounds (MUSICANDSFX) hold what is of
 //    the computer the sounds play on, and the state holds the host's: with
 //    which sound setting they last ran (T2), and for the echo of a place and
@@ -930,10 +941,11 @@ void S_StopEnvSound(int32_t num, int32_t i)
 //    host's a sound of a place started a second time on top of itself, or
 //    never again. A sound the game itself starts (a door, A_CallSound) keeps
 //    the host's T1 and T6: they go with the door.
-struct ResyncVoice { int16_t sound, owner, picnum; };
+struct ResyncVoice { int16_t sound, owner, picnum; bool live; };
 struct ResyncAmbience { int16_t sprite; int32_t on, setting, wait; };
 static std::vector<ResyncVoice> s_resyncVoices;
 static std::vector<ResyncAmbience> s_resyncAmbience;
+static bool s_resyncVoicesWait;  // the voices noted wait for the ticks since the state to be run again
 
 // Which of a MUSICANDSFX sprite's values are this computer's own: 1 for T1, 2 for T5.
 static int S_ResyncOwnAmbience(int const i)
@@ -952,17 +964,25 @@ static int S_ResyncOwnAmbience(int const i)
 
 void S_ResyncNoteVoices(void)
 {
-    s_resyncVoices.clear();
     s_resyncAmbience.clear();
 
-    for (int snd = 0; snd <= g_highestSoundIdx; snd++)
+    // (Voices that still wait for the ticks of an earlier state stay as they
+    // were noted then: that was the game before any state was taken, and no
+    // sound has started since.)
+    if (!s_resyncVoicesWait)
     {
-        if (g_sounds[snd].num <= 0)
-            continue;
+        s_resyncVoices.clear();
 
-        for (auto const &voice : g_sounds[snd].voices)
-            if (voice.id > FX_Ok && (unsigned)voice.owner < MAXSPRITES)
-                s_resyncVoices.push_back({ (int16_t)snd, voice.owner, sprite[voice.owner].picnum });
+        for (int snd = 0; snd <= g_highestSoundIdx; snd++)
+        {
+            if (g_sounds[snd].num <= 0)
+                continue;
+
+            for (auto const &voice : g_sounds[snd].voices)
+                if (voice.id > FX_Ok && (unsigned)voice.owner < MAXSPRITES)
+                    s_resyncVoices.push_back({ (int16_t)snd, voice.owner, sprite[voice.owner].picnum,
+                                               sprite[voice.owner].statnum != MAXSTATUS });
+        }
     }
 
     for (int i = headspritestat[STAT_FX]; i >= 0; i = nextspritestat[i])
@@ -970,7 +990,9 @@ void S_ResyncNoteVoices(void)
             s_resyncAmbience.push_back({ (int16_t)i, T1(i), T2(i), T5(i) });
 }
 
-void S_ResyncStopStrayVoices(void)
+// <later>: the state is of a tick gone by and the ticks since are run again
+// now: the voices are looked at when that is done (S_ResyncSettleVoices).
+void S_ResyncStopStrayVoices(bool later)
 {
     // (a sprite that was no such sprite before has nothing on here)
     for (int i = headspritestat[STAT_FX]; i >= 0; i = nextspritestat[i])
@@ -993,12 +1015,31 @@ void S_ResyncStopStrayVoices(void)
                 T5(a.sprite) = a.wait;
         }
 
-    for (auto const &v : s_resyncVoices)
-        if (sprite[v.owner].statnum == MAXSTATUS || sprite[v.owner].picnum != v.picnum)
-            S_StopEnvSound(v.sound, v.owner);
+    s_resyncAmbience.clear();
+
+    // (Also when the ticks of an earlier state are still being run again.)
+    if (later || (s_resyncVoicesWait && Net_ResyncQuiet()))
+        s_resyncVoicesWait = true;
+    else
+        S_ResyncSettleVoices(true);
+}
+
+// The voices noted before a state was taken: one whose sprite is not the same
+// one now is stopped (<stop>; without it they are only forgotten: a new
+// level, the end of the match).
+void S_ResyncSettleVoices(bool stop)
+{
+    if (stop)
+        for (auto const &v : s_resyncVoices)
+        {
+            bool const live = sprite[v.owner].statnum != MAXSTATUS;
+
+            if (live != v.live || (live && sprite[v.owner].picnum != v.picnum))
+                S_StopEnvSound(v.sound, v.owner);
+        }
 
     s_resyncVoices.clear();
-    s_resyncAmbience.clear();
+    s_resyncVoicesWait = false;
 }
 
 // Do not remove this or make it inline.
