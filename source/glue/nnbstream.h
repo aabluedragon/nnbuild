@@ -77,7 +77,7 @@ enum
     NNB_STREAM_REKEY_BYTES = 1500,     // snapshots this much larger than twice the first one against a key: a new key
     NNB_STREAM_REKEY_MS = 1000,        // ... but not sooner than this after the last
     NNB_STREAM_KEY_PATIENCE_MS = 5000, // a player that has not taken the last key for this long does not hold up the next
-    NNB_STREAM_KEY_ANSWER_MS = 20000,  // a key sent and not answered for this long is sent again
+    NNB_STREAM_KEY_ANSWER_MS = 8000,   // a key sent and not answered for this long is sent again
     NNB_STREAM_KEY_PIECES = 4,         // pieces of a key a player is sent in one round (the inputs travel on the same lane)
     NNB_STREAM_QUEUE = 8,              // snapshots a player keeps until its game gets to their tick
     NNB_STREAM_JUMP_TICKS = 8,         // this far behind the newest snapshot a player jumps to it
@@ -911,7 +911,9 @@ static inline void NNB_StreamPlayerReset(nnb_streamplayer_t *pl)
 }
 
 // A new count of ticks on the player: snapshots of the old count are of no
-// use, and none is taken until a key of the new count is here.
+// use, and none is taken until a key of the new count is here. Once for each
+// count: called again after a key of the new count has come, it would wait
+// for another one.
 static inline void NNB_StreamPlayerNewCount(nnb_streamplayer_t *pl)
 {
     NNB_StreamPlayerDropQueue(pl);
@@ -979,6 +981,12 @@ static inline void NNB_StreamPlayerDatagram(nnb_streamplayer_t *pl, const uint8_
         return;
     pl->came++;
     pl->statCame++;
+    // The host makes a snapshot for a player against a key that player has
+    // said it holds, so one that is not against the key held here can never
+    // be opened: it is of a key replaced since, or (no key of the new count
+    // yet) of the count of ticks before, whose tick numbers mean other ticks.
+    if (!pl->key.have || pl->waitKey || pl->data[1] != pl->key.id || pl->data[2] != pl->key.epoch)
+        return;
     int32_t const tick = (int32_t)NNB_StateGet32(pl->data + 4);
     nnb_streamsnap_t *slot = nullptr;
     for (auto &q : pl->queue)
@@ -1263,6 +1271,12 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
     }
 
     int32_t const t = g.tick();
+    // (The tick run next after a jump is the state's own, so its inputs must
+    // be here: hostEnd() is one past the newest tick that has them. The
+    // newest state that has them, then: on a connection that loses packets
+    // the inputs, which are sent again until they arrive, are behind the
+    // states, which are not.)
+    int32_t const end = g.hostEnd();
     nnb_streamsnap_t *exact = nullptr, *newest = nullptr, *past = nullptr;
     for (auto &q : pl->queue)
     {
@@ -1275,14 +1289,12 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
             if (!past || q.tick > past->tick)
                 past = &q;
         }
-        else if (!newest || q.tick > newest->tick)
+        else if (q.tick < end && (!newest || q.tick > newest->tick))
             newest = &q;
     }
     nnb_streamsnap_t *use = exact;
     int how = 0;
-    // (The tick run next after a jump is the state's own, so its inputs must
-    // be here: hostEnd() is one past the newest tick that has them.)
-    if (!use && newest && newest->tick - t >= NNB_STREAM_JUMP_TICKS && g.hostEnd() > newest->tick)
+    if (!use && newest && newest->tick - t >= NNB_STREAM_JUMP_TICKS)
     {
         use = newest;   // far behind the match: on to its newest state
         how = 1;
