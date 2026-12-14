@@ -28,6 +28,8 @@ extern short nFlashDepth;
 
 void InitLights();
 void AddFlash(short nSector, int x, int y, int z, int val);
+void AddTorchFlash(short nSector, int x, int y, int z);   // NNBuild: the light of another player's torch, for one tick
+void OwnTorchFlashes(void);                               // NNBuild: after the host's state was taken in place
 void Kex_SpriteGlow(short nSector, int x, int y, int peak, int shift, int nDepth);
 void Kex_TransientGlow(short nSector, int x, int y, int peak, int radius);
 void SetTorch(int nPlayer, int bTorchOnOff);

@@ -133,13 +133,19 @@ int GrabFlash()
 // the surface but leaves the shade alone, which is what AddFlash's sprite pass
 // wants. Returns false when the flash list is full: there is nothing sensible
 // left to do at that point, so callers give up on the rest of the sector.
+//
+// NNBuild: kFlashTorch marks a record of another player's torch
+// (AddTorchFlash). UndoFlashes does not look at the mark.
+#define kFlashTorch 0x40
+static int s_flashMark;
+
 static bool AddFlashRec(int nType, int nIndex, int8_t *pShade, uint8_t *pPal, int add)
 {
     short const nFlash = GrabFlash();
     if (nFlash < 0)
         return false;
 
-    sFlash[nFlash].field_0 = nType;
+    sFlash[nFlash].field_0 = nType | s_flashMark;
     sFlash[nFlash].field_1 = nIndex;
     sFlash[nFlash].shade   = *pShade;
 
@@ -274,6 +280,101 @@ void AddFlash(short nSector, int x, int y, int z, int val)
                             &sprite[nSprite].pal, eax);
             }
         }
+    }
+}
+
+// NNBuild: the light of another player's torch on what is around that player,
+// for one tick (FuncPlayer). The one light that is not the same on every
+// computer: a player's own torch lights the whole view instead (SetTorch), so
+// each computer leaves its own player out. Its records are marked, to tell
+// them from the others in a state of the host's (OwnTorchFlashes).
+void AddTorchFlash(short nSector, int x, int y, int z)
+{
+    nFlashDepth = 5;
+    s_flashMark = kFlashTorch;
+    AddFlash(nSector, x, y, z, 0);
+    s_flashMark = 0;
+}
+
+// NNBuild: the host's state was taken in place (state sync, the state stream;
+// LoadSave::LoadNetworkSnapshotInPlace). Its torch lights are the host's:
+// around every player with a lit torch but the host's own. This computer's
+// are around every such player but its own. They are put right here, as this
+// computer's last tick would have left them. Without it the walls around a
+// player with a torch flashed bright on its own screen, and the light of the
+// host's torch went out on the others', every time a state came and a frame
+// was drawn before the next tick: several times a second.
+void OwnTorchFlashes(void)
+{
+    short nPrev = -1;
+    int nLeft = kMaxFlashes;
+    for (short nFlash = nFirstFlash; nFlash >= 0 && nFlash < kMaxFlashes && nLeft-- > 0;)
+    {
+        short const nNext = nNextFlash[nFlash];
+        if (!(sFlash[nFlash].field_0 & kFlashTorch))
+        {
+            nPrev = nFlash;
+            nFlash = nNext;
+            continue;
+        }
+
+        // The surface as it was before the torch lit it (as UndoFlashes).
+        int const nIndex = sFlash[nFlash].field_1;
+        switch (sFlash[nFlash].field_0 & 0x3F)
+        {
+            case 1:
+                if ((unsigned)nIndex < (unsigned)kMaxSectors && sector[nIndex].floorpal >= 7)
+                {
+                    sector[nIndex].floorpal -= 7;
+                    sector[nIndex].floorshade = sFlash[nFlash].shade;
+                }
+                break;
+            case 2:
+                if ((unsigned)nIndex < (unsigned)kMaxWalls && wall[nIndex].pal >= 7)
+                {
+                    wall[nIndex].pal -= 7;
+                    wall[nIndex].shade = sFlash[nFlash].shade;
+                }
+                break;
+            case 3:
+                if ((unsigned)nIndex < (unsigned)kMaxSectors && sector[nIndex].ceilingpal >= 7)
+                {
+                    sector[nIndex].ceilingpal -= 7;
+                    sector[nIndex].ceilingshade = sFlash[nFlash].shade;
+                }
+                break;
+            case 4:
+                if ((unsigned)nIndex < (unsigned)kMaxSprites && sprite[nIndex].pal >= 7)
+                {
+                    sprite[nIndex].pal -= 7;
+                    sprite[nIndex].shade = sFlash[nFlash].shade;
+                }
+                break;
+            default:
+                break;
+        }
+
+        // The record out of the list.
+        if (nFlashes > 0)
+            nFreeFlash[--nFlashes] = nFlash;
+        if (nPrev >= 0)
+            nNextFlash[nPrev] = nNext;
+        else
+            nFirstFlash = nNext;
+        if (nFlash == nLastFlash)
+            nLastFlash = nPrev;
+        nFlash = nNext;
+    }
+
+    for (int nPlayer = 0; nPlayer < kMaxPlayers && nPlayer < PlayerCount; nPlayer++)
+    {
+        if (nPlayer == nLocalPlayer || nPlayerTorch[nPlayer] <= 0)
+            continue;
+        int const nSprite = PlayerList[nPlayer].nSprite;
+        if ((unsigned)nSprite >= (unsigned)kMaxSprites || sprite[nSprite].statnum >= MAXSTATUS
+            || (unsigned)sprite[nSprite].sectnum >= (unsigned)numsectors)
+            continue;
+        AddTorchFlash(sprite[nSprite].sectnum, sprite[nSprite].x, sprite[nSprite].y, sprite[nSprite].z);
     }
 }
 

@@ -3200,6 +3200,13 @@ LATEJOIN_READY:
             tclocks += moveframes * 4;
             while (moveframes && levelnew < 0)
             {
+                // NNBuild, the state stream: the host's state of this tick, if
+                // it is here, replaces what this game worked out. It may be
+                // of another tick; then the count of ticks to run changes.
+                moveframes = ExNet_StreamTick(moveframes);
+                if (!moveframes)
+                    break;
+
                 // TEMP - try this here...
                 if (bRecord && !bInDemo) {
                     WritePlaybackInputs();

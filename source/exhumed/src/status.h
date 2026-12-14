@@ -35,6 +35,7 @@ void MaskStatus();
 void LoadStatus();
 void SetPlayerItem(short nPlayer, short nItem);
 void SetMagicFrame();
+void SetMagicFrameKeepItem();   // NNBuild: the same, but an item's picture that is still the right one goes on moving
 void SetHealthFrame(short nVal);
 void SetAirFrame();
 void MoveStatus();

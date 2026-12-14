@@ -76,9 +76,12 @@ public:
     // of *pCap bytes with the image's *pSize bytes behind nHead free ones
     // (room for what the caller puts in front, so that the image is not
     // copied again). The second returns NULL, or why the image could not be
-    // used.
+    // used. bStream: a state of the state stream, of which several come a
+    // second. bSoundsLater: the caller runs ticks again first and then calls
+    // SoundResyncStopStray itself (a state of the state stream that lies
+    // before the tick the game had run to).
     static uint8_t* SaveNetworkSnapshotMemory(int32_t nHead, int32_t* pSize, int32_t* pCap);
-    static const char* LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize);
+    static const char* LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize, int bStream = 0, int bSoundsLater = 0);
     static int IsInPlace();
     // Testing aid (NNB_EXNET_STATESUMS, nnbnet.cpp): a line for every value
     // the image holds, with its checksum, to compare two computers' states of

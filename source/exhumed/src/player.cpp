@@ -2477,11 +2477,11 @@ void FuncPlayer(int a, int nDamage, int nRun)
                 {
                     if (nPlayer != nLocalPlayer)
                     {
-                        nFlashDepth = 5;
-                        AddFlash(sprite[nPlayerSprite].sectnum,
+                        // (NNBuild: marked as a torch's, lighting.cpp.)
+                        AddTorchFlash(sprite[nPlayerSprite].sectnum,
                             sprite[nPlayerSprite].x,
                             sprite[nPlayerSprite].y,
-                            sprite[nPlayerSprite].z, 0);
+                            sprite[nPlayerSprite].z);
                     }
                 }
             }

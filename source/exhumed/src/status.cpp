@@ -304,6 +304,37 @@ void SetMagicFrame()
     SetItemSeq();
 }
 
+// NNBuild: the magic meter as it is now, as SetMagicFrame sets it; the
+// picture of the item beside it is started again only if it shows another
+// item than the player holds, or the wrong one of its two kinds (enough magic
+// to use it, or not). For a state taken in place (LoadSave::
+// LoadNetworkSnapshotInPlace): the state stream brings one several times a
+// second, and the item's picture would never get past its first frames.
+void SetMagicFrameKeepItem()
+{
+    short const nItem = nPlayerItem[nLocalPlayer];
+    bool keep = nItem < 0 && nItemSeq < 0;
+    if (nItem >= 0 && nItem < (short)ARRAY_SIZE(nItemSeqOffset) && nItemSeq >= 0)
+    {
+        // (MoveStatus shows the item's sequence, the next one for a blink,
+        // or the one two on while there is not magic enough: nItemAltSeq.)
+        bool const lacks = nItemMagic[nItem] > PlayerList[nLocalPlayer].nMagic;
+        keep = nItemSeq - nItemAltSeq == nItemSeqOffset[nItem] && (nItemAltSeq == 2) == lacks;
+    }
+    if (!keep)
+    {
+        SetMagicFrame();
+        return;
+    }
+    nMagicLevel = (kMaxMagic - PlayerList[nLocalPlayer].nMagic) / magicperline;
+    if (nMagicLevel >= nMeterRange) {
+        nMagicLevel = nMeterRange - 1;
+    }
+    if (nMagicLevel < 0) {
+        nMagicLevel = 0;
+    }
+}
+
 void SetHealthFrame(short nVal)
 {
     nHealthLevel = (kMaxHealth - PlayerList[nLocalPlayer].nHealth) / healthperline;
