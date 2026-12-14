@@ -127,7 +127,12 @@ void netLateJoinUpdate(void);   // main loop: let a waiting player in (host), or
 void netResyncUpdate(void);     // main loop: write and send the state (host), take it (player)
 void netResyncSlowTick(void);   // after a tick: a test's slow machine (NNB_SLOW_TICK)
 void netResyncNewCount(void);   // the count of ticks starts again: a state on its way is of the old one
-bool netResyncQuiet(void);      // player: the ticks since the state it took are being run again
+void netResyncTickBegin(void);  // player, around every tick (ProcessFrame): one run again after a state was taken makes no sound ...
+void netResyncTickEnd(void);
+bool netResyncTickAgain(void);  // ... and says nothing: the tick being run is one of those
+// NNBuild: the state stream, the host's state goes to every player all the time (network.cpp, glue/nnbstream.h).
+bool netStreamTick(void);       // a player, before a tick: takes the host's state of it; true: the tick to run is the state's now
+void netStreamAfterTick(void);  // the host, after a tick: the state goes to the players when one is due
 bool netLateJoinClient(void);   // a joining player: wait for the state of the match and load it
 void netResetState(void);
 void netResetToSinglePlayer(void);

@@ -30,6 +30,8 @@ extern short panList[kMaxXSectors];
 extern char gotsectorROR[bitmap_size(kMaxSectors)];
 
 void DoSectorLighting(void);
+void SectorLightingNote(void);      // NNBuild: before a state is taken in place ...
+void SectorLightingPutBack(void);   // ... and after: the light on the sectors is this computer's again
 void UndoSectorLighting(void);
 void DoSectorPanning(void);
 void InitSectorFX(void);

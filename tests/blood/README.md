@@ -8,7 +8,7 @@ coming back. Linux only. Nothing here runs as part of the build.
 | File | What it does |
 | --- | --- |
 | `latejoin.sh` | Starts the games of a test, waits for the log lines that mark each step, and prints what it found. |
-| `statesync.sh` | State sync in a co-op match with monsters: the player takes the host's state in place, and the whole state is compared tick by tick. |
+| `statesync.sh` | State sync and the state stream in a co-op match with monsters: the player takes the host's state in place (when its game differs; with the stream, ten times a second), and the whole state is compared tick by tick. Its header lists the modes. |
 | `syncdiff.py` | Compares the state checksums two machines of one match wrote. |
 | `udp_delay.py` | Sits between a player and the host and holds every packet for a while. |
 

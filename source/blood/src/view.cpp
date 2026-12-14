@@ -4668,6 +4668,8 @@ inline void viewAimReticle(PLAYER *pPlayer, int defaultHoriz, fix16_t q16slopeho
 
 // by NoOne: show warning msgs in game instead of throwing errors (in some cases)
 void viewSetSystemMessage(const char* pMessage, ...) {
+    if (netResyncTickAgain()) // NNBuild: a tick run again after a state of the host's was taken: it was said the first time
+        return;
     char buffer[1024]; va_list args; va_start(args, pMessage);
     vsprintf(buffer, pMessage, args);
     
@@ -4677,12 +4679,16 @@ void viewSetSystemMessage(const char* pMessage, ...) {
 
 void viewSetMessage(const char *pMessage, const int nPal, const MESSAGE_PRIORITY nPriority)
 {
+    if (netResyncTickAgain()) // NNBuild: a tick run again after a state of the host's was taken: it was said the first time
+        return;
     OSD_Printf("%s\n", pMessage);
     gGameMessageMgr.Add(pMessage, 15, nPal, nPriority);
 }
 
 void viewSetMessageColor(char *pMessage, const int nPal, const MESSAGE_PRIORITY nPriority, const int nPal1, const int nPal2)
 {
+    if (netResyncTickAgain()) // NNBuild: a tick run again after a state of the host's was taken: it was said the first time
+        return;
     int nColorPart = 0;
     int nColorOffsets[4] = {-1, -1, -1, -1}; // stores 4 points in string where color is to be set for player names/flags
     size_t nLength = strlen(pMessage);
