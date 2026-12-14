@@ -217,6 +217,31 @@ gone, and git history keeps it.
   sooner (a host drops a player after 5 s of silence); this is only longer than
   any wait they allow, so a connection is never lost under them while one side
   loads a level. `mmulti_setpackettimeout(ms, 0)` changes it.
+- **Early copies of small reliable packets** (1.0.40,
+  `enet_protocol_send_reliable_copies` in `enet.h`; every game, also the two
+  that talk to enet themselves). A reliable packet that gets lost was sent
+  again when its time-out ran out: the round trip plus four times its
+  variance, 150 to 400 ms on an ordinary line, and everything behind it on the
+  channel waited. The tick inputs travel this way, so one lost datagram was a
+  freeze of a quarter of a second for that player, and its inputs reached the
+  host in bursts. Now a reliable packet of at most 512 bytes that has not been
+  acknowledged goes out **again before anybody can know it was lost**: with the
+  next datagram to that peer (15 ms after it at the earliest), or alone after
+  40 ms, and once more the same way. A lost datagram costs the time to the
+  next one, a tick. It is what "send the last three inputs with every input"
+  does in other games, done once in the transport for everything small that
+  must arrive. Only the sender changed (the receiver drops and acknowledges a
+  packet it has, as enet always did; the round trip is measured per datagram),
+  so old and new programs talk to each other. Large packets (a state, a file)
+  are not copied, and at most 32 KB a second of copies go to one peer. On a
+  line with a round trip under 15 ms acknowledgements come first and nothing
+  is copied; otherwise it is about 60 small packets a second each way, 2 to
+  4 KB. `NNB_NET_COPIES=<n>` in the environment sets the number of copies (0:
+  enet as it was), and `NNB_STREAMLOG=1` counts them ("Net: ... sent again
+  early"). Measured with `tests/lagcomp/run.sh` at 60 ms each way: with 3%
+  loss and 20 ms jitter a shooter's view was 10.3 to 10.9 ticks old without
+  the copies and 8.4 to 8.5 with them (6 on a clean line); with 8% loss 12.1
+  and 8.6, and the share of its shots that hit went from 49% to 84%.
 
 **Joining (host and players, `/n0`).** The player connects with connect data
 `"NB"` (`CONNECT_MAGIC`), `MMULTI_PROTOCOL` and `0xff`. On enet's connect event
@@ -824,8 +849,17 @@ what was there:
   again: the next says the same and more. No snapshot depends on another one
   having arrived, only on the key.
 
-A new key is made when the snapshots against the old one have grown (the
-world has moved away from it), not sooner than a second after the last. Every
+A new key is made when it pays (`NNB_StreamHostState`). Some of a state
+changes every tick whatever the key, so a snapshot is never smaller than the
+one right after a key; the host measures that one itself in the round after
+it made the key (`firstBytes`). What has been added since is what a new key
+takes away from every snapshot after it, and a new key costs what a snapshot
+does now (it travels as its difference from the key before). So: a new key
+when the snapshots against the newest key have grown by half (and by 500
+bytes), and what that saves in three seconds is more than it costs; not
+sooner than a second after the last, and not before every player holds the
+last (or has had five seconds to). Duke makes one every second or two at the
+start of a level and every ten seconds once it has settled. Every
 key and snapshot carries the count's number (the **epoch**, one byte); a
 player takes no snapshot of a count it has no key of.
 
@@ -846,24 +880,28 @@ comes, and a player that cannot use what it gets asks for a whole key.
 
 **What it costs.** Measured on one machine with two players who walk and
 fire, nothing wrong, at the default of ten states a second (the middle value
-of a 25 second run; the range of the bytes is second by second):
+of a 25 second run after the first key):
 
-| Game | State | Host, per state | To one player | Player, per state |
-|---|---|---|---|---|
-| Duke Nukem 3D (E1L1) | 5.9 MB | 1.8 ms | 9 KB/s (4 to 33) | 1.0 ms |
-| Redneck Rampage | 6.0 MB | 2.0 ms | 7 KB/s (6 to 8) | 0.8 ms |
-| Shadow Warrior | 1.8 MB | 1.1 ms | 12 KB/s (11 to 13) | 0.7 ms |
-| Blood | 5.3 MB | 1.9 ms | 6 KB/s; 48 KB/s in a fight with monsters | 0.9 ms |
-| Exhumed | 1.0 MB | 0.2 ms | 39 KB/s (20 to 41) | 0.2 ms |
-| Ion Fury | 20.6 MB | 11 ms | 47 KB/s (the budget), 2.5 states a second | 9 ms |
+| Game | State | First key | Host, per state | To one player | Player, per state |
+|---|---|---|---|---|---|
+| Duke Nukem 3D (E1L1) | 5.9 MB | 115 KB | 1.8 ms | 10 KB/s (5 to 25) | 1.0 ms |
+| Redneck Rampage | 6.0 MB | 136 KB | 2.0 ms | 6 KB/s | 0.8 ms |
+| Shadow Warrior | 1.8 MB | 169 KB | 1.1 ms | 10 KB/s | 0.7 ms |
+| Blood | 5.3 MB | 94 KB | 1.9 ms | 5 KB/s; 41 KB/s in a co-op fight (9 states a second) | 0.9 ms |
+| Exhumed | 1.0 MB | 177 KB | 0.2 ms | 24 KB/s, a key about every second | 0.2 ms |
+| Ion Fury | 20.6 MB | 0.9 MB | 11 to 13 ms | 48 KB/s (the budget): 4 states a second | 10 ms |
+
+(The times are from an idle machine; with the machine busy they double.)
 
 Three budgets keep it there (`NNB_StreamHostState`, `NNB_StreamPlayerTick`):
 
 - **The host's time**: not more than 15% of it goes into writing states
   (`NNB_STREAM_BUDGET`); a slow host sends fewer.
 - **Bytes**: `--statekb`. A state that took a second's share of bytes holds
-  up the next one. Ion Fury comes to about 2.5 states a second with the
-  default; a host on a fast line may raise it.
+  up the next one, and so does a key (the budget is for everything of the
+  state a player is sent; only a whole key, the first of a level, is let
+  through at a second's worth). Ion Fury comes to about 4 states a second
+  with the default; a host on a fast line may raise it.
 - **The player's time**: taking a state may cost a player 5% of its time
   when nothing is wrong (`NNB_STREAM_LOAD_PERCENT`); the states in between
   are let go by ("let go by" in the test's result). As soon as one of its
@@ -912,13 +950,15 @@ looking: `NNB_STREAMLOG=1` (one line a second on both ends: states, bytes,
 costs, late ones, jumps), `NNB_STREAM_KB`, `NNB_STREAM_HZ`, and
 `NNB_STREAMDUMP=<folder>` (a player writes the states it could not use).
 
-**What it is not, yet.** A player's own inputs still travel on the reliable
-lane, so on a line that loses packets they arrive in bursts and the host
-plays that player a little late (the stand-in input, §4). And a player's own
-shots, doors and pickups are shown when the match has played them, one round
-trip after the key was pressed; only its own movement is predicted. Running
-the whole world ahead for that ("rollback") needs a state that can be taken
-in well under a millisecond, which the Duke family's is not.
+**What it is not.** A player's own shots, doors and pickups are shown when
+the match has played them, one round trip after the key was pressed; only its
+own movement is predicted (and its shots are tried against what it saw,
+§4c). Showing them at once means running the whole world ahead on the
+player's computer and taking it back when the host says otherwise
+("rollback"), which needs a state that can be taken in well under a
+millisecond; the Duke family's cannot be. The tick inputs still travel on the
+reliable lane, with the early copies of §1 against loss: a lost datagram
+costs a tick, not a time-out.
 
 ### The state stream in Redneck Rampage (`source/rr/src/net.cpp`, `savegame.cpp`, `sounds.cpp`)
 
@@ -997,12 +1037,15 @@ shooter saw them**:
    claim half a second. What the host sends on is the bounded number, so
    every computer has the same for the tick.
 3. **Every computer keeps where every player was** at the start of each of
-   the last 16 ticks (`NNB_RewindRecord`; cleared when a player dies or is
-   moved by a teleporter).
-4. **For the length of a player's hitscan shot** the other players are put
-   back to where they were that many ticks ago, the shot is tried, and they
-   are put back (`NNB_RewindAt`). Not for rockets and other things that fly
-   (they fly in the present), not for monsters' shots, not while predicting.
+   the last 32 ticks (`NNB_RewindRecord`; cleared when a player dies or is
+   moved by a teleporter). 32 and not 16, because a view can be 15 ticks old
+   and a game may trace the shot a tick after the input that fired it
+   (Exhumed's bullets).
+4. **For the length of a player's shot that hits at once** (a trace: bullets
+   and what is struck from close by) the other players are put back to where
+   they were that many ticks ago, the shot is tried, and they are put back
+   (`NNB_RewindAt`). Not for rockets and other things that fly (they fly in
+   the present), not for monsters' shots, not while predicting.
 
 All of that is part of the deterministic tick (the bits are in the input as
 the host sent it, the places are recorded at the same point of the tick on
@@ -1035,6 +1078,89 @@ and how many hit, with and without `--nolagcomp`:
 `NNB_REWINDLOG=1` logs every such shot: how old the view was, how many
 players were put back, how far beside the target it was aimed where the
 target **is** and where it **was tried**.
+
+### In each game
+
+The shared part (`nnbrewind.h`) is the record, the age and the host's bound.
+Each game says where the age travels, which place of a player is recorded,
+and which shots are traces.
+
+| Game | The age travels in | Compensated | Not compensated |
+|---|---|---|---|
+| Duke Nukem 3D (and what runs on it) | four spare bits of the input (`oldnet.cpp`) | pistol, shotgun, chaingun, the kick, the Expander; custom projectiles that work as a trace or as the kick (`A_Shoot` in `projectiles.cpp`) | RPG, pipebombs, Shrinker, Devastator, Freezer, tripbombs |
+| Ion Fury | the same | every weapon whose projectile is a trace or a melee strike in the game's scripts (Loverboy, Disperser shells, Penetrator, Chaingun, Electrifryer) | bowling bombs, grenades, the Ion Bow's bolts, cluster pucks |
+| Redneck Rampage | a byte of its own in the input, sent only when it changes (flag 512 of `Net_InputChanges`; all of `bits` and `extbits` are taken) | pistol, scattergun, rifle and the motorcycle's gun, crowbar, ripsaw, the sling blade of Rides Again (`A_ShotHitsAtOnce` in `player.cpp`) | dynamite, crossbow, alien gun, teat gun, powder keg, bowling ball |
+| Exhumed | bits 9 to 12 of the input's buttons (`kButtonRewindMask`) | the sword (`MoveWeapons`), pistol and M-60 (`MoveBullet`, traced the tick after the input) | flamethrower, grenade, cobra staff, manacle; the Ring of Ra has no trace |
+| Shadow Warrior | the four top bits of the input's view angle (`q16ang` uses 27; read through `SW_InputAng()`) | Uzi (`InitUzi`), riot gun (`InitShotgun`), sword, fists | everything that is a missile sprite, the rail gun among them; the guns of vehicles and turrets (they turn in the match and are seen as late as their targets) |
+| Blood | bits 4 to 7 of the item keys' byte (`USEFLAGS::rewind`) | every vector shot of a player (`actFireVector`): pitchfork, sawed-off, tommy gun, the beast's slash, the voodoo doll; and the search for what such a weapon is aimed at (`UpdateAimVector`) | flare, napalm, dynamite, spray can, Tesla, life leech |
+
+Notes:
+
+- **Redneck Rampage.** The byte lies in the padding of `input_t`, whose size
+  is what it was (demo files store inputs raw). The free demo takes no map of
+  its own and its one level's deathmatch starts are out of each other's
+  sight, so `tests/lagcomp/rr.sh` plays co-operative with friendly fire in
+  the start yard. Measured with the pistol: 88 to 97% of the shots hit at 60
+  and at 100 ms each way, none without.
+- **Exhumed.** In classic mode the pistol and the M-60 have an aiming help
+  that cannot be turned off: the player's own computer names the sprite
+  nearest the middle of its screen in the input, and the bullet hits it at
+  once. Those shots hit what the shooter saw before 1.0.40 too. Lag
+  compensation is for the sword always, and for bullets when no target was
+  named. `tests/lagcomp/exhumed.sh` therefore runs the shooter with the
+  testing aid `NNB_TESTNOAIM=1`: 90 to 97% at 60 and 100 ms each way, 0 to 1%
+  without. Not run: the remaster's mode (`KexPlayerMacheteTrace` is wired),
+  a player under water (its double in the sector above moves with the body).
+- **Shadow Warrior.** `tests/lagcomp/sw.sh` needs the full game
+  (`NNB_SW_FULL`): the free episode loads only its own levels and its players
+  start without a gun. Measured with the Uzi: 94 to 97% at 60 ms each way, 93
+  to 95% at 100 ms, 91% at 150 ms, against 10 to 16% without (not 0 as in
+  Duke: the runner's circle is small, and while it runs towards the shooter
+  or away a shot at where it was seen still hits). 15 ticks are 375 ms here
+  (40 ticks a second), which covers a round trip of about 300 ms.
+- **Blood.** A shot fired as the button is pressed uses the view of that
+  tick's input. A shot the running animation fires (the tommy gun's following
+  bullets, the shotgun's blast) goes where the tick before left the player's
+  aim, so it is tried against the view of the tick before
+  (`netRewindAimOfLastTick`). Putting a sprite back keeps its exact place in
+  its sector's list (`InsertSpriteSectBefore`). `tests/lagcomp/blood.sh`
+  (free data; the host needs `-mp_spawnweap`, and the shooter `cl_autoaim 0`,
+  because `-noaim` is overruled by the settings): 96% at 60 and at 100 ms
+  each way with the tommy gun, 92% with the shotgun, 94% at 150 ms, none
+  without.
+- **Only the weapon each test fires was measured** (a pistol, the Uzi, the
+  tommy gun and Blood's shotgun, Exhumed's M-60). The others go through the
+  same wrapper in each game.
+
+### A tick that is run again
+
+A player's computer takes a state of an earlier tick several times a second
+and runs the ticks since again (§4b). Those ticks must put the others back
+exactly where their first run did, and where the host did, or a game that
+was right comes out wrong. Two things in `nnbrewind.h` see to that:
+
+- **32 ticks are kept**, for views up to 15 ticks old: a tick run again, up
+  to 6 ticks back, still finds the oldest place it asked for.
+- **Nothing is rubbed out when a player dies or teleports.** Each place says
+  since which tick the player has walked without a break (`since`), and
+  `NNB_RewindAt` asks the newest place up to the tick being run. A death in a
+  tick that is about to be run again has, for that tick, not happened yet.
+  (The first build rubbed the history out at the death: in Shadow Warrior at
+  140 ms each way with 40 ms of jitter, 81 ticks a minute then differed on
+  the host's count. Now none do.)
+
+**Still open:** a player that was 8 ticks or more behind goes straight to the
+host's state and has no places of the ticks it never ran. For the next
+half second a shot on its computer may put nobody back where the host does;
+if that shot hits on the host, its game differs until the next state, a
+tenth of a second later.
+
+### Versions
+
+1.0.40 does not play with 1.0.39: `MMULTI_PROTOCOL` 16, Shadow Warrior
+`GameVersion` 25 (24: the stream; 25: the age in the angle), Blood
+`kNetVersion` 0x24f, Redneck Rampage `NETVERSION` 10, Exhumed
+`kNetworkSnapshotVersion` 11.
 
 ## 5. Game data, packs, and map cycles
 

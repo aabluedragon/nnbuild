@@ -56,6 +56,39 @@ of a change:
   load. Also once with a browser player:
   `MP_QUERY="bits=32&env=NNB_RESYNC_TEST=45"` with `tests/webnet/game/web_mp.sh`.
 
+## The state stream, lag compensation, early copies (1.0.40)
+
+- **The host streams its state** to every player about ten times a second
+  (`source/glue/nnbstream.h`, NETCODE.md §4b; `--staterate`, `--statekb`):
+  keys (whole states both ends hold) on the reliable lane, snapshots
+  (differences from a key) as datagrams that may get lost. A player takes a
+  snapshot at its tick, goes back a few ticks for a late one, jumps when far
+  behind. A divergence lasts a tenth of a second. That is a safety net, not
+  a licence: a game that diverges costs every player a load and re-run ticks
+  each time, and `tests/statestream/run.sh <game> clean` fails ("ticks that
+  differed" must be 0 on both ends).
+- Under the stream the in-place load runs ten times a second, so what is this
+  computer's own includes everything the **drawing** code keeps: the places
+  it blends from, lights made while drawing, a model's animation clock. And a
+  tick that is run again must say and play nothing.
+- **Lag compensation** (`source/glue/nnbrewind.h`, §4c; `--nolagcomp`): four
+  bits of every input say how old the shooter's view was, the host bounds
+  them, every machine records each player's place at the start of every tick
+  and tries a player's hitscan shot against where the others were. A new
+  hitscan weapon must go through the game's rewind bracket. Putting players
+  back and returning them must change nothing but their places for the length
+  of the trace (a sector's sprite list keeps its order), the same on every
+  machine. The record (32 ticks) is never rubbed out: a tick run again after
+  a state was taken must find the places its first run found (§4c, "A tick
+  that is run again"; `DELAY=140 JITTER=40 MODES=on tests/lagcomp/sw.sh` must
+  say 0 ticks differed).
+- **Early copies** (`enet_protocol_send_reliable_copies` in `enet.h`, §1): a
+  small reliable packet is sent again before it can be known lost, so
+  duplicates on the wire are normal. `NNB_NET_COPIES=0` turns it off.
+- Tests: `tests/statestream/run.sh [game] [clean|once|every|behind|off]`
+  (`LINK="80 5 30"` for a bad line), `tests/lagcomp/run.sh` (Duke; one script
+  a game beside it).
+
 ## JavaScript/TypeScript mod boundary
 
 The `nnb` API is an embedded local runtime, not a network replication layer.
@@ -199,5 +232,7 @@ Kill leftover instances with `pkill -9 -f nnbuild`.
 
 ## Definition of done for a netcode change
 
-Builds on both platforms, and the 2-instance test shows 0 desyncs through
-join + sustained play + rejoin. If it can't pass that, it isn't done.
+Builds on both platforms, the 2-instance test shows 0 desyncs through
+join + sustained play + rejoin, and `tests/statestream/run.sh <game> clean`
+says "ticks that differed: host 0, player 0". If it can't pass that, it
+isn't done.

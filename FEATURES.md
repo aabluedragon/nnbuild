@@ -74,9 +74,21 @@ This page lists what NNBuild adds on top of that, in plain language.
   countdown ends or enough of the others agree, the match carries on without
   them. Players who vanish completely are removed automatically after a few
   seconds.
-- **Automatic recovery.** If your game falls out of step with the host's, it
-  tells you, reconnects by itself and gives you your score back. Before, the
-  match simply broke.
+- **The host's match, ten times a second.** The host sends every player the
+  match as it really is, about ten times a second, and each player's game
+  takes it over while it plays. A game that has come out differently from the
+  host's is the host's again a moment later, with no message and no loading
+  screen, and a computer too slow for the match jumps to the present instead
+  of falling behind. Every game has it. Before, a match that had "lost sync"
+  simply broke. See
+  [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html#the-hosts-game-is-the-truth).
+- **What you aim at is what you hit.** Shots that hit at once are tried
+  against where the other players were when you saw them (lag compensation),
+  so you do not have to aim ahead of a running player by your connection's
+  delay. Every game has it, for bullets and for blows from close by.
+- **A lost packet costs a moment, not a freeze.** What must arrive is sent
+  again before anybody can know it was lost, so a connection that loses a few
+  percent of its packets plays nearly as well as a clean one.
 - **Instant-feeling shots (optional).** A "zero ping" option shows where your
   own bullets hit the moment you fire, instead of waiting for the server to
   answer. It covers the pistol, the shotgun and the chaingun.

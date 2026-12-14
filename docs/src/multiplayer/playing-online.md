@@ -368,19 +368,30 @@ slow player.
 
 ## When your game loses sync
 
-Every copy of the game must stay the same as the host's. NNBuild checks this
-all the time. If your copy has drifted away, the host sends your game the
-match as it really is, and your game takes it over while you play. You may see
-one long frame, and things may be in a slightly different place afterwards.
-There is no message and nothing for you to do.
+Every copy of the game must stay the same as the host's. Since 1.0.40 the host
+sends every player its match about ten times a second, and your game takes it
+over while you play, whether anything was wrong or not. If your copy had
+drifted away, it is the host's again a tenth of a second later. There is no
+message and nothing for you to do; at most a thing jumps to a slightly
+different place.
 
-The same happens when your computer has fallen far behind the match: your
-game is sent the match as it is now and jumps to it.
+The same happens when your computer cannot keep up with the match: your game
+jumps to the host's newest match instead of falling behind.
 
 This works in every game, wherever the match has a host. In a
 [peer-to-peer match](hosting.md#peer-to-peer-mode) there is no host whose game
 could be taken over, and a game that loses sync there behaves as it did before
-1.0.39.
+1.0.39. A host can also turn the stream off (`--staterate 0`): your game is
+then sent the host's match only when it is found to differ, as in 1.0.39. You
+may see one long frame when that happens.
+
+### Shots and your connection
+
+Weapons that hit at once are tried against where the other players were when
+**you** saw them, so aim at what you see: you no longer have to aim ahead of a
+running player by a distance that depends on your connection. Things that fly
+(rockets, grenades) still have to be led. See
+[What you aim at is what you hit](how-it-works.md#what-you-aim-at-is-what-you-hit).
 
 In Duke Nukem 3D and Ion Fury there is one more step behind this. If the
 host's match cannot be used three times in a row, you see:

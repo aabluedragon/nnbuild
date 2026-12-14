@@ -10,47 +10,70 @@ before 1.0.0, and every later release contains everything they had.
 
 **Changed**
 
-- **The host's game is the truth, in every game.** Until now every computer
-  worked the match out for itself from what the players pressed, and a
-  player's game that came out differently from the host's had "lost sync" for
-  good: Duke Nukem 3D and Ion Fury left the match and joined again, the other
-  games showed `OUT OF SYNC` and played on wrongly. Now the host sends that
-  player the match as it really is, and the player's game takes it over while
-  it plays: one long frame, no loading screen, and nobody else notices. This
-  holds for Duke Nukem 3D, Ion Fury, NAM, World War II GI, Shadow Warrior,
-  Blood, Redneck Rampage and Powerslave, on a server and in a match hosted
-  from the menu. See
+- **The host's match, ten times a second.** In 1.0.39 the host sent a player
+  the match as it really is after that player's game was found to differ.
+  Now nobody waits for a difference: about ten times a second the host
+  writes the match down and sends every player what changed in it, and each
+  player's game takes that over while it plays. A game that has come out
+  differently is the host's again a tenth of a second later, with no message,
+  and a computer too slow for the match jumps to the present instead of
+  falling behind. Every computer still runs the game itself between two of
+  these, so nothing is shown late and your own moves still show the moment
+  you press. This holds for Duke Nukem 3D, Ion Fury, NAM, World War II GI,
+  Shadow Warrior, Blood, Redneck Rampage and Powerslave, on a server and in a
+  match hosted from the menu. See
   [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html#the-hosts-game-is-the-truth).
-- **A computer that cannot keep up jumps to the present.** A player whose
-  computer fell far behind the match (a slow machine, a browser tab in the
-  background, a long hitch) is sent the match as it is now and goes on from
-  there, where it used to play every missed moment first.
-- **The first repair is the big one.** The second time a player needs the
-  match from the host it is sent only what changed since the first: a few
-  kilobytes, where a whole match is 100 to 250 KB (an Ion Fury one 2.4 MB).
+- **What it costs a host.** 5 to 25 KB a second of upload for each player in
+  most games, 48 in Ion Fury. `--statekb <n>` sets the most the host sends to
+  one player (default 48); a match larger than that is sent less often, not
+  later. `--staterate <n>` sets how often (default 10 times a second), and
+  `--staterate 0` turns it off: a player is then sent the match only when its
+  game differs, as in 1.0.39. See
+  [The state stream](https://nnb.nukemnet.com/multiplayer/hosting.html#the-state-stream).
+- **What you aim at is what you hit.** Your screen shows the other players
+  where they were a moment ago, and what you press takes as long again to
+  reach the host: on an ordinary connection a fifth of a second, in which a
+  running player covers more than a body's width. A shot aimed exactly at a
+  running player used to miss every time. Now a shot that hits at once is
+  tried against where the others were when **you** saw them. In a test with a
+  delay of 60 ms each way, 79 to 86 of 100 such shots hit, where none did
+  before. It works in every game, for bullets and for blows from close by
+  (Duke's pistol, shotgun, chaingun and kick; Shadow Warrior's Uzi, riot gun,
+  sword and fists; Blood's pitchfork, shotgun, tommy gun and voodoo doll; and
+  so on). Rockets and other things that fly are as before: they are in the
+  match when the host plays your shot. The price is the one every game with
+  lag compensation pays: you can be hit a moment after you got behind a
+  corner, by someone who still saw you in the open.
+  A host can turn it off with `--nolagcomp`. See
+  [What you aim at is what you hit](https://nnb.nukemnet.com/multiplayer/how-it-works.html#what-you-aim-at-is-what-you-hit).
+- **A lost packet costs a moment, not a freeze.** On a connection that loses
+  packets, each loss used to hold that player's game still for a quarter of a
+  second and more, until the packet was sent again. Small packets that must
+  arrive (what the players press) are now sent again at once, before anybody
+  can know whether they were lost. In a test with a delay of 60 ms each way
+  and 8 of 100 packets lost, a player's view of the others was 0.4 seconds
+  old before and 0.29 now, against 0.2 on a clean line.
+- **Ion Fury: a quarter of the size.** What the host sends of an Ion Fury
+  match shrank from 83 MB to 20 MB in memory (its scripts and the names of
+  its script variables are the same on every computer and are no longer
+  written each time), so taking the host's match costs a player a hundredth
+  of a second, where it was a fifth.
 
 **Fixed**
 
-- **Browser players: lists that grew lost their contents.** In the browser
-  builds a list of the program's own that had to grow could come out empty
-  and damage memory next to it: the page crashed a moment later, or went on
-  with wrong data. Found with a browser player taking the host's state; a
-  browser crash at joining in 1.0.35 was the same fault.
-- **Powerslave: four ways two computers came apart.** A bubble took the
-  angle of each computer's own player. A player who joined a running match
-  was given a save point at each computer's own player's place. With
-  `--lockstep`, every player used a heart it did not have in the first three
-  moments of a level; and when a silent player was dropped, the others were
-  dropped right after, because the match had stood still for them too.
-- **Powerslave: a player more than eight seconds behind stood still for
-  good.** It now goes on from the match as it is.
-- **Redneck Rampage: a player who left could make the others lose sync** with
-  `--lockstep`: the game logic read a flag that each computer cleared when
-  the news reached it, not at the same moment of the match. And whether the
-  chicken plant of a level runs was not in what a joining player is sent.
-- **Shadow Warrior: a slow computer was dropped instead of helped.** A game
-  too slow for the match stopped sending and reading until the host took it
-  out after five seconds. It now keeps talking and is brought to the present.
+- **Joining over a slow connection took up to a minute.** In Duke Nukem 3D
+  and Ion Fury a player 100 ms or more away from the host could wait 6 to 56
+  seconds at "Receiving game state", or never get in: the host waited for
+  the newcomer to be closer to the match than its connection allowed. It now
+  takes half a second.
+- **Redneck Rampage: the body of a dead player left the place it died.** On
+  every computer that drew it, the body was moved to a corner of the map, and
+  a server without a window, which draws nothing, kept it where it fell: after
+  any death the server's match and the players' were no longer the same.
+- **Blood: lights and models jumped when a player was sent the match.** Room
+  lights are made on each computer while it draws, and a model's animation
+  runs on each computer's own clock; taking the host's match replaced both
+  with the host's. They are kept now.
 
 **Equal delay for everyone** is still there as the host's choice, and off
 unless asked for: `--lockstep` (short `-lck`) makes every moment wait for
@@ -58,7 +81,7 @@ every player, so all players feel the slowest connection's delay. Without it
 each player feels only their own.
 See [Async and lockstep](https://nnb.nukemnet.com/multiplayer/hosting.html#async-and-lockstep).
 
-1.0.39 does not play with earlier versions: an older program is refused when
+1.0.40 does not play with earlier versions: an older program is refused when
 it connects.
 
 ## Downloads

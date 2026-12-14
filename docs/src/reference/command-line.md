@@ -208,6 +208,9 @@ The Duke, SW and Exhumed runtimes start network games with `-net`.
 | `--latejoin` | `-lj` | | SW | Host: start when one other player has connected; the other places stay open. |
 | `--async` | `-as` | | Duke, SW, Blood, RR, Exhumed | Host: never make everyone wait for one slow player; each player sees its own moves at once. The default. See [Async and lockstep](../multiplayer/hosting.md#async-and-lockstep). |
 | `--lockstep` | `-lck` | | Duke, SW, Blood, RR, Exhumed | Host: every step waits for every player's input, so all players feel the same delay (the slowest connection's). Off by default: each player then feels only their own. |
+| `--staterate` | | number | Duke, SW, Blood, RR, Exhumed | Host: how many times a second the host sends its match to every player (default 10, at most 60). `0` turns that off: a player is then sent the match only when its game differs from the host's. See [The state stream](../multiplayer/hosting.md#the-state-stream). |
+| `--statekb` | | number | Duke, SW, Blood, RR, Exhumed | Host: the most the host sends of its match to one player, in KB a second (default 48). A match larger than that is sent less often. |
+| `--nolagcomp` | `--no-lagcomp` | | Duke, SW, Blood, RR, Exhumed | Host: no lag compensation. Shots that hit at once are tried against where the other players are when the host plays the shot, not where the shooter saw them. See [Lag compensation](../multiplayer/hosting.md#lag-compensation). |
 | `--noweb` | `--no-web` | | Duke, SW, Blood, RR, Exhumed | Host: do not take players who join from a web browser. See [Players in a web browser](../multiplayer/web-players.md). |
 | `--clientport` | `-clientport` | port | Duke, SW, Blood, RR, Exhumed | Player: the UDP port this computer joins from, 1025 to 65534. In Duke, SW and Exhumed it is the same as `/p<port>` in the `-net` words and can stand before or after `-net`; a `/p` given there wins. Without it a player uses 23513 (Duke, SW, Exhumed; another free port when that one is taken) or any free port (Blood, RR). |
 | `--zeroping` | | | Duke | Shows where your own bullets hit (pistol, shotgun, chaingun) at once instead of waiting for the server. Each player sets this for themselves. |
@@ -308,6 +311,7 @@ These two games do not use `-net`.
 | `-mp_items` | 0 to 2 | Items: 0 do not respawn, 1 respawn, 2 respawn with markers. |
 | `-mp_spawn` | 0 to 2 | Spawn location: 0 random, 1 smart random, 2 by distance. |
 | `-mp_protect` | 0 to 3 | Length of spawn protection. |
+| `-mp_spawnweap` | 0 to 13 | The weapon a player starts each life with, as "Spawn with weapon" in the menu: 0 pitchfork, 1 flare pistol, 2 sawed-off, 3 tommy gun, and on through the weapons; 12 a random one, 13 all of them. Since 1.0.40. |
 | `-mp_secwind` | 0 or 1 | Second wind. |
 | `-mp_score` | 1 to 255 | Score or lives limit. |
 | `-mp_time` | 1 to 60 | Time limit. |

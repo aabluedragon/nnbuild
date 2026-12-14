@@ -233,10 +233,10 @@ sends the running match in a form both kinds read the same way. Host with the
 ## Async and lockstep
 
 NNBuild runs the same steps on every computer, and the host's game is the one
-that counts: a player's game that comes out differently, or falls far behind,
-is sent the host's match and takes it over while it plays
-([How multiplayer works](how-it-works.md#the-hosts-game-is-the-truth)). There
-are two ways to pace the steps. In the normal one each player feels only their
+that counts: the host sends every player its match about ten times a second,
+and each player's game takes it over while it plays
+([The state stream](#the-state-stream)). There are two ways to pace the
+steps. In the normal one each player feels only their
 own connection's delay; in the other, which the host has to ask for, everyone
 feels the same delay.
 
@@ -281,8 +281,77 @@ A match always runs in lockstep in [peer-to-peer mode](#peer-to-peer-mode), in
 Blood's `-broadcast` mode, and in Shadow Warrior when the host sends several
 steps in one packet (`-f2`, `-f4`, `-f8`).
 
-Every player needs the host's version, 1.0.39 or later: an older one is
+Every player needs the host's version, 1.0.40 or later: an older one is
 refused when it connects.
+
+## The state stream
+
+Since 1.0.40 a host sends every player the match as it stands, about ten times
+a second, and each player's game takes it over while it plays. Nothing has to
+be turned on, and players set nothing. What it does and why is in
+[How multiplayer works](how-it-works.md#the-hosts-game-is-the-truth). For a
+host it means three things.
+
+**It uses your upload.** For each player in the match the host sends about:
+
+| Game | To each player, in an ordinary match | The first time |
+| --- | --- | --- |
+| Duke Nukem 3D | about 10 KB a second (5 to 25) | 115 KB |
+| Redneck Rampage | about 6 KB a second | 135 KB |
+| Shadow Warrior | about 10 KB a second | 170 KB |
+| Blood | about 5 KB a second; 40 to 50 in a co-op fight with many monsters | 95 to 200 KB |
+| Powerslave | about 24 KB a second | 175 KB |
+| Ion Fury | 48 KB a second (the limit): its match is sent about four times a second | 0.9 MB |
+
+Measured with two players who walk and fire on the first level of each game.
+More players and more monsters in a fight mean more.
+
+Multiply by the number of players the host sends to. Seven other players in
+Duke Nukem 3D are about 70 KB a second of upload (0.6 Mbit/s), and up to
+three times that in a large fight; in Ion Fury seven players are 340 KB a
+second (2.7 Mbit/s).
+
+**It never sends more than you allow.** `--statekb <n>` is the most the host
+sends of its match to one player, in KB a second. The default is 48. When a
+match is larger than that (Ion Fury, or a very busy level with many players),
+the host sends its match less often, not later: Ion Fury with the default
+comes to two or three times a second. If your line has room, raise it:
+
+```sh
+nnbuild --game fury --name ARENA --startnow --statekb 200 --net /n0:8
+```
+
+On a small line, lower it. With `--statekb 16` and eight players the host
+sends 128 KB a second at most.
+
+**You can change how often, or turn it off.** `--staterate <n>` sets how many
+times a second the host writes its match down (default 10, at most 60).
+`--staterate 0` turns the stream off. The host then sends its match to a
+player only when that player's game is found to differ from it, or has fallen
+far behind, as 1.0.39 did; a match with nothing wrong then costs no upload
+beyond the players' inputs.
+
+```sh
+nnbuild --name ARENA --startnow --staterate 20 --net /n0:8
+nnbuild --name ARENA --startnow --staterate 0 --net /n0:8
+```
+
+The host's computer also does the work of writing the match down: 1 to 3
+milliseconds each time in most games, 11 to 13 in Ion Fury. It never spends
+more than a sixth of its time on it; a slow host sends its match less often.
+
+### Lag compensation
+
+A shot that hits at once is tried against where the other players were when
+the shooter saw them, so that aiming at a running player hits
+([What you aim at is what you hit](how-it-works.md#what-you-aim-at-is-what-you-hit)).
+It is on in async matches. `--nolagcomp` turns it off for the whole match:
+every shot is then tried against where the others are at the moment the host
+plays it, and players have to aim ahead by their own delay, as before 1.0.40.
+
+```sh
+nnbuild --name ARENA --startnow --nolagcomp --net /n0:8
+```
 
 ## Peer-to-peer mode
 

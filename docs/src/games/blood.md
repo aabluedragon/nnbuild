@@ -181,9 +181,12 @@ Rules and limits:
 - On the statistics screen at the end of a level every player presses a key.
   A host started with `--startnow` goes on by itself after 10 seconds, and it
   starts a new match by itself when an episode has ended.
-- If the machines lose sync, the game shows `OUT OF SYNC` and writes
-  `Game out of sync` to its log. It does not repair this; the players have to
-  leave and join again.
+- The host sends every player its match about ten times a second, and each
+  player's game takes it over while it plays, so a game that has come out
+  differently from the host's is the host's again a moment later
+  ([How multiplayer works](../multiplayer/how-it-works.md#the-hosts-game-is-the-truth)).
+  Only where a host has turned that off and the host's match cannot be used
+  does the game show `OUT OF SYNC` and write `Game out of sync` to its log.
 
 Lobby options:
 

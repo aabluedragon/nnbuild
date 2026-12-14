@@ -12,11 +12,16 @@ people who work on the code, is
 ## Every computer runs the whole game
 
 In many online games one server works out what happens and tells everyone the
-result many times a second. NNBuild sends far less. Every computer in the
-match runs the complete game: every monster, every door, every rocket. While
-all goes well the computers do not send each other where things are. They
-only send what each player pressed. The host's game is still the one that
-counts, as [described below](#the-hosts-game-is-the-truth).
+result many times a second. NNBuild does that too, since 1.0.40: the host's
+game is the one that counts, and the host sends every player what it looks
+like about ten times a second, as
+[described below](#the-hosts-game-is-the-truth).
+
+But NNBuild does not stop there. Every computer in the match also runs the
+complete game itself: every monster, every door, every rocket. For that the
+computers send each other what each player pressed. It is what lets your game
+show every step of the match exactly, also the ones between two messages from
+the host, and show your own moves the moment you press.
 
 The game moves forward in small steps, about 30 each second. For each step the
 host collects the input of every player and sends the full set to everyone.
@@ -59,48 +64,132 @@ restarts, fetches the pack and joins the new match.
 ## The host's game is the truth
 
 Every computer works the match out for itself, but only one of them decides
-what really happened: the host. If a player's game ever comes out differently
-from the host's, the host's game wins.
+what really happened: the host.
 
-A difference like that is called a **desync**. It may start small: a monster
-one step to the left. But every later step builds on the one before, so left
-alone it would grow until the player is no longer in the same match.
+About ten times a second the host writes down the whole match as it stands,
+the same way a saved game is made, and sends every player what has changed in
+it. Each player's game takes that over while it plays. Whatever a player's
+computer had worked out differently is gone a tenth of a second later. This is
+the **state stream**, new in 1.0.40, and every game has it: Duke Nukem 3D, Ion
+Fury, NAM, World War II GI, Shadow Warrior, Blood, Redneck Rampage and
+Powerslave.
 
-NNBuild watches for this constantly. On every step each computer sums up its
-view of the game in a few short check values: the players' positions and
-state, the monsters and other objects, the projectiles, the map and the random
-numbers. Each player's values are compared with the host's. (Blood and
-Powerslave compare on every eighth step. Blood's values cover the players and
-the random numbers, so a difference among its monsters alone is noticed when
-it reaches one of those.)
+Why would a player's game come out differently at all? Different game files, a
+mod that does something on one computer only, a processor that rounds a number
+the other way, a bug. Such a difference is called a **desync**. It may start
+small: a monster one step to the left. But every later step builds on the one
+before, so left alone it grows until the player is no longer in the same
+match.
 
-When they differ, the host writes down the whole match as it stands, the same
-way a saved game is made, and sends it to that one player. The player's game
-takes it over while it plays: it loads the host's match between two frames,
-plays the few steps that happened since from the inputs it already has, and
-goes on. That takes one long frame. There is no loading screen, the match does
-not stop, and the other players notice nothing.
+- Before 1.0.39 a game that had drifted could not be steered back. Duke Nukem
+  3D and Ion Fury restarted the player's game to join again; the other games
+  showed `OUT OF SYNC` and carried on wrongly.
+- In 1.0.39 the host sent its match to a player **after** a difference was
+  found, and the player's game took it over.
+- Since 1.0.40 nobody waits for a difference to be found. The host's match
+  arrives all the time, so a difference cannot last, and no message about it
+  is shown. The computers still compare short check values of their games on
+  every step, but only to count how often it happened.
 
-The first time, the player is sent the whole match (100 to 250 KB; in Ion
-Fury 2.4 MB). After that the host and the player both know
-what the player was last given, so the next time only what changed since is
-sent: a few kilobytes.
+### What is sent
 
-The same thing rescues a computer that **cannot keep up**. A player whose
-game has fallen more than three seconds behind the match, because the machine
-is too slow or was busy with something else, asks the host for the match as it
-is now and jumps to it, where it used to play every missed step first.
+The first time, a player is sent the whole match (100 to 200 KB packed; in
+Ion Fury 0.9 MB). The host and the player both keep that copy: it is their
+**key**.
 
-Before version 1.0.39 a copy of the game that had drifted could not be steered
-back. Duke Nukem 3D and Ion Fury restarted the player's game to join again;
-the other games showed `OUT OF SYNC` and carried on wrongly.
+After that the host sends only how the match now differs from the key. That
+is small, one to a few network packets, and it is sent like a radio
+broadcast: nobody confirms it, and one that gets lost is not sent again. The
+next one, a tenth of a second later, says the same and more.
 
-Why keep working the match out on every computer at all, if the host decides?
-Because it costs nothing to send and nothing to wait for. Your game does not
-have to be told where every monster is thirty times a second, and it does not
-show the world a moment late to smooth over missing news. It also means your
-own moves can be shown the instant you press, worked out by the same rules the
-host will use.
+As the match moves on it differs more and more from the key, and the messages
+grow. When a fresh key would make them enough smaller to be worth it, the host
+makes one (every one to ten seconds; it costs about as much as one of the
+messages) and sends it the careful way, confirmed.
+
+| Game | To each player, in an ordinary match | The first time |
+| --- | --- | --- |
+| Duke Nukem 3D | about 10 KB a second (5 to 25) | 115 KB |
+| Redneck Rampage | about 6 KB a second | 135 KB |
+| Shadow Warrior | about 10 KB a second | 170 KB |
+| Blood | about 5 KB a second; 40 to 50 in a co-op fight with many monsters | 95 to 200 KB |
+| Powerslave | about 24 KB a second | 175 KB |
+| Ion Fury | 48 KB a second (the limit): its match is sent about four times a second | 0.9 MB |
+
+Measured with two players who walk and fire on the first level of each game.
+More players and more monsters in a fight mean more.
+
+A host sends that much to each player. If a match is larger than the line can
+take, the host sends its match less often, not later: see
+[Hosting a match](hosting.md#the-state-stream).
+
+### Between two messages
+
+Your computer does not wait for the host to show you the match. It runs every
+step itself, from what the players pressed, and the host's match replaces the
+result when it arrives. While all is well the two are the same, and you could
+not tell that anything was replaced.
+
+That is the difference from most online games that send the world from a
+server. They show everything a tenth of a second late, so that they can blend
+from one message to the next. NNBuild has no need to: it knows what happens
+between two messages, because it runs the game.
+
+A computer that **cannot keep up** (too slow for the match, or busy with
+something else, or a browser tab in the background) no longer falls behind.
+When its game is a quarter of a second behind the host's newest message, it
+jumps to that message and goes on from there.
+
+### What you aim at is what you hit
+
+Your computer shows the other players where they were a moment ago: as long
+ago as the news takes to reach you. And what you press takes as long again to
+reach the host. On an ordinary connection that adds up to a fifth of a second,
+in which a running player covers more than a body's width. So a shot aimed
+exactly at a running player used to miss, every time, unless you aimed ahead
+by a distance that depended on your connection.
+
+Since 1.0.40 the match remembers where every player was during the last half
+second. When you fire a weapon that hits at once (a bullet, or a blow from close by;
+the list is below), your game
+tells the host how old the picture was that you aimed at, and the shot is
+tried against where the others were **then**. If the crosshair was on them on
+your screen, you hit. This is called **lag compensation**.
+
+- The host checks the age your game claims against your connection's real
+  delay, so a changed program cannot reach further back than its player
+  really saw.
+- Rockets, grenades and everything else that flies are not changed: they fly
+  through the match as it is now, and you lead them as you always did.
+- The price is the one every game with lag compensation pays: you can be hit a
+  moment after you got behind a corner, by someone who still saw you in the
+  open. The worse the shooter's connection, the longer that moment; it is
+  never more than half a second.
+- A host can turn it off with `--nolagcomp`.
+
+Which weapons hit at once differs from game to game:
+
+| Game | Tried against what you saw | Fly or burn in the present, as before |
+| --- | --- | --- |
+| Duke Nukem 3D | Pistol, shotgun, chaingun, Mighty Foot, Expander | RPG, pipe bombs, Shrinker, Devastator, Freezethrower, trip bombs |
+| Ion Fury | Loverboy, Disperser shells, Penetrator, Chaingun, Electrifryer | Disperser grenades, Bowling Bombs, Ion Bow, Clusterpucks |
+| Shadow Warrior | Uzi, riot gun, sword, fists | Shurikens, rail gun, grenades, rockets, sticky bombs, the guardian head, the ripper heart; the guns of vehicles and turrets |
+| Blood | Pitchfork, sawed-off shotgun, tommy gun, voodoo doll, the beast's claws | Flare gun, napalm launcher, dynamite, spray can, Tesla cannon, life leech |
+| Redneck Rampage | Pistol, scattergun, ranch rifle, crowbar, ripsaw; in Rides Again the motorcycle's gun and the sling blade | Dynamite, crossbow, alien arm gun, teat gun, powder keg, bowling ball |
+| Powerslave | Machete, pistol, M-60 | Flamethrower, grenades, cobra staff, sacred manacle, Ring of Ra |
+
+Mods of Duke Nukem 3D and the games built on it (NAM, World War II GI) get it
+for every weapon their scripts define as a shot that hits at once or as a
+blow from close by.
+
+In Powerslave the pistol and the M-60 already found the enemy nearest the
+middle of **your** screen before 1.0.40; lag compensation adds the shots that
+have no such target, and the machete.
+
+A thing that flies (a rocket, a grenade, a flame) is in the match at the
+moment the host plays your shot, and it meets the others where they are when
+it arrives. You still lead a running player with those, by the time the thing
+needs to get there, as in every game.
 
 ## How joining a running match works
 
