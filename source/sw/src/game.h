@@ -973,6 +973,22 @@ typedef struct
 } SW_PACKET;
 #pragma pack(pop)
 
+// NNBuild: lag compensation (glue/nnbrewind.h). An input says how many ticks
+// old the view was that it was made in. The key bits are all taken but one,
+// so the four bits are the top four of the input's view angle: an angle is 0
+// to 2047 with 16 bits after the point, which leaves them free. They travel
+// with the angle wherever an input goes (EncodeBits, the tick inputs, a
+// stand-in), and whatever reads the angle of an input reads it through
+// SW_InputAng().
+#define SW_INPUT_REWIND_SHIFT 28
+#define SW_INPUT_REWIND_MASK  (0xfu << SW_INPUT_REWIND_SHIFT)
+static inline fix16_t SW_InputAng(const SW_PACKET *in) { return (fix16_t)((uint32_t)in->q16ang & ~SW_INPUT_REWIND_MASK); }
+static inline unsigned SW_InputRewind(const SW_PACKET *in) { return (uint32_t)in->q16ang >> SW_INPUT_REWIND_SHIFT; }
+static inline void SW_InputSetRewind(SW_PACKET *in, unsigned ticks)
+{
+    in->q16ang = (fix16_t)(((uint32_t)in->q16ang & ~SW_INPUT_REWIND_MASK) | ((uint32_t)(ticks & 0xf) << SW_INPUT_REWIND_SHIFT));
+}
+
 extern SW_PACKET loc;
 
 #define PACK 1
