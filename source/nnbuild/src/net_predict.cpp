@@ -4,6 +4,7 @@
 #include "duke3d.h"
 #include "oldnet.h"
 #include "net_predict.h"
+#include "viewtrace.h"
 
 // Without initializing value as done here, menu sounds might be missing.
 int32_t oldnet_predictcontext = NOT_PREDICTABLE;
@@ -25,6 +26,67 @@ randomseed_t backupRandom;
 static inline bool Net_PredictionOff(void)
 {
     return numplayers < 2 || g_forceHeadless;
+}
+
+// Presentation lives on the local timeline. A host snapshot can replay any
+// input still in the FIFO, including a tick this client already predicted.
+struct PresentedEffects
+{
+    int32_t tick = -1;
+    std::vector<uint64_t> effects;
+};
+static PresentedEffects s_effects[MOVEFIFOSIZ];
+
+static PresentedEffects *Net_EffectsForTick(void)
+{
+    extern int g_nnbSimDepth, g_nnbLocalDepth;
+    int32_t const tick = oldnet_predicting == PREDICTSTATE_PROCESS ? g_dukePredict.cursor
+                         : numplayers > 1 && g_nnbSimDepth && !g_nnbLocalDepth ? movefifoplc - 1 : -1;
+    if (tick < 0)
+        return nullptr;
+
+    auto &entry = s_effects[tick & (MOVEFIFOSIZ - 1)];
+    if (entry.tick != tick)
+    {
+        entry.tick = tick;
+        entry.effects.clear();
+    }
+    return &entry;
+}
+
+static uint64_t Net_EffectKey(NetEffect effect, int source, int detail)
+{
+    return (uint64_t(effect) << 48) | (uint64_t(uint16_t(source)) << 32) | uint32_t(detail);
+}
+
+bool Net_CanPresentEffect(NetEffect effect, int source, int detail)
+{
+    extern int g_nnbSimDepth;
+    if (oldnet_predicting == PREDICTSTATE_CORRECT || (!oldnet_predicting && g_nnbSimDepth && Net_ResyncQuiet()))
+        return false;
+    auto const entry = Net_EffectsForTick();
+    return !entry || std::find(entry->effects.begin(), entry->effects.end(), Net_EffectKey(effect, source, detail)) == entry->effects.end();
+}
+
+void Net_EffectPresented(NetEffect effect, int source, int detail)
+{
+    auto const entry = Net_EffectsForTick();
+    if (entry)
+    {
+        entry->effects.push_back(Net_EffectKey(effect, source, detail));
+        static bool const trace = getenv("NNB_EFFECTLOG") != nullptr;
+        if (trace)
+            LOG_F(INFO, "Presentation effect %d: tick %d, sprite %d, value %d", (int)effect, entry->tick, source, detail);
+    }
+}
+
+void Net_ResetEffects(void)
+{
+    for (auto &entry : s_effects)
+    {
+        entry.tick = -1;
+        entry.effects.clear();
+    }
 }
 
 static void Net_PredictWhere(DukePlayer_t const *p, nnb_predictat_t *at)
@@ -285,6 +347,84 @@ static void Net_ResetPredictionData(void)
 
 double g_predictCorrectMs, g_predictProcessMs, g_predictResetMs;   // NNB_FPSLOG
 
+struct PredictionView
+{
+    vec3_t from, to;
+    int32_t tick;
+    int16_t sprite, owner, dead;
+};
+
+static nnb_predictease_t g_predictionEase;
+
+static PredictionView Net_PredictionView(void)
+{
+    auto const &p = predictedPlayer;
+    PredictionView view{ p.opos, p.pos, g_dukePredict.cursor, p.i, p.newowner, p.dead_flag };
+    if (ud.viewbob && !p.over_shoulder_on)
+    {
+        view.from.z += p.opyoff;
+        view.to.z += p.pyoff;
+    }
+    return view;
+}
+
+static void Net_EasePredictionChange(PredictionView const &before)
+{
+    auto const after = Net_PredictionView();
+    if (before.tick != after.tick || before.sprite != after.sprite || before.owner != after.owner || before.dead != after.dead)
+    {
+        NNB_PredictEaseStop(&g_predictionEase);
+        return;
+    }
+    vec3_t fromDelta = before.from - after.from;
+    vec3_t toDelta = before.to - after.to;
+    if (fromDelta == vec3_t{} && toDelta == vec3_t{})
+        return;
+
+    // Both paths describe the same input tick. Apply only their difference,
+    // so the player's new movement still appears immediately.
+    int const ratio = calc_smoothratio(totalclock, ototalclock);
+    vec3_t const change = toDelta - fromDelta;
+    vec3_t const delta = {
+        fromDelta.x + mulscale16(change.x, ratio),
+        fromDelta.y + mulscale16(change.y, ratio),
+        fromDelta.z + mulscale16(change.z, ratio),
+    };
+    int32_t const from[] = { delta.x, delta.y, delta.z };
+    int32_t const to[] = { 0, 0, 0 };
+    vec3_t unused{};
+    NNB_PredictEase(&g_predictionEase, timerGetFractionalTicks(), from, to, 1024, 64 << 8, &unused.x, &unused.y, &unused.z);
+    viewtrace_correction(after.tick);
+}
+
+void Net_EaseCamera(vec3_t &pos, int16_t &sectnum)
+{
+    if (g_predictionEase.ex == 0 && g_predictionEase.ey == 0 && g_predictionEase.ez == 0)
+        return;
+    vec3_t eased = pos;
+    NNB_PredictEase(&g_predictionEase, timerGetFractionalTicks(), nullptr, nullptr, 0, 0, &eased.x, &eased.y, &eased.z);
+    if (pos == eased)
+    {
+        NNB_PredictEaseStop(&g_predictionEase);
+        return;
+    }
+
+    // Interpolation can still be on the near side of a portal. Find the
+    // sectors of both points and keep the correction inside visible space.
+    int16_t fromSector = sectnum, toSector = sectnum;
+    updatesector(pos.x, pos.y, &fromSector);
+    updatesectorz(eased.x, eased.y, eased.z, &toSector);
+    if (fromSector < 0 || toSector < 0 ||
+        !cansee(pos.x, pos.y, pos.z, fromSector, eased.x, eased.y, eased.z, toSector))
+    {
+        NNB_PredictEaseStop(&g_predictionEase);
+        return;
+    }
+
+    pos = eased;
+    sectnum = toSector;
+}
+
 void Net_CorrectPrediction(void)
 {
     if (Net_PredictionOff())
@@ -305,10 +445,10 @@ void Net_CorrectPrediction(void)
     auto oq16ang      = predictedPlayer.oq16ang;
     auto oq16horiz    = predictedPlayer.oq16horiz;
     auto oq16horizoff = predictedPlayer.oq16horizoff;
-    auto opos         = predictedPlayer.opos;
     auto orotscrnang  = predictedPlayer.orotscrnang;
     auto olook_ang    = predictedPlayer.olook_ang;
     auto scream_voice = predictedPlayer.scream_voice;
+    auto const view   = Net_PredictionView();
 
     // The copy holds more than the player (sprites, game variables), so it
     // always starts again from the game.
@@ -344,11 +484,7 @@ void Net_CorrectPrediction(void)
     // If that's even possible given this mess. May just be the poison we need.
     predictedPlayer.scream_voice = scream_voice;
 
-    // Check if pos is different from opos, if so, restore predicted opos.
-    // This is to prevent jitter from moving sectors & corrected mispredictions,
-    // while preventing teleports from being interp'd.
-    if (p->opos != p->pos)
-        predictedPlayer.opos = opos;
+    Net_EasePredictionChange(view);
 
     if (p->oq16ang != p->q16ang)
         predictedPlayer.oq16ang = oq16ang;
@@ -394,7 +530,7 @@ static void Net_InitializeGameVarPointers(void)
 }
 
 static bool using_predicted_pointers;
-void        Net_InitializePrediction(void)
+static void Net_InitializePredictionData(void)
 {
     if (Net_PredictionOff() || (g_player[myconnectindex].ps == NULL))
         return;
@@ -410,29 +546,37 @@ void        Net_InitializePrediction(void)
     Net_ResetPredictionData();
 }
 
-// NNBuild: the same after a state of the host's was taken in place (the state
-// stream, several times a second): the copy starts again from the game, but
-// where the view was a tick ago stays, as after any tick (Net_CorrectPrediction),
-// so the view between two ticks goes on from where it was drawn last.
+void Net_InitializePrediction(void)
+{
+    NNB_PredictEaseStop(&g_predictionEase);
+    Net_InitializePredictionData();
+}
+
+// Re-predict the local input head before drawing a state received in place.
+// The old and new paths are compared at the same tick, even when a snapshot
+// arrived between simulation ticks or the client rewound to take it.
 void Net_InitializePredictionKeepView(void)
 {
+    auto const view = Net_PredictionView();
+    NNB_PredictReset(&g_dukePredict, movefifoplc);
     if (Net_PredictionOff() || (g_player[myconnectindex].ps == NULL))
         return;
     auto const oq16ang      = predictedPlayer.oq16ang;
     auto const oq16horiz    = predictedPlayer.oq16horiz;
     auto const oq16horizoff = predictedPlayer.oq16horizoff;
-    auto const opos         = predictedPlayer.opos;
     auto const orotscrnang  = predictedPlayer.orotscrnang;
     auto const olook_ang    = predictedPlayer.olook_ang;
     auto const scream_voice = predictedPlayer.scream_voice;
-    Net_InitializePrediction();
+    Net_InitializePredictionData();
     predictedPlayer.oq16ang      = oq16ang;
     predictedPlayer.oq16horiz    = oq16horiz;
     predictedPlayer.oq16horizoff = oq16horizoff;
-    predictedPlayer.opos         = opos;
     predictedPlayer.orotscrnang  = orotscrnang;
     predictedPlayer.olook_ang    = olook_ang;
     predictedPlayer.scream_voice = scream_voice;
+    if (view.tick > movefifoplc)
+        Net_DoPrediction(PREDICTSTATE_CORRECT, view.tick);
+    Net_EasePredictionChange(view);
 }
 
 void Net_UsePredictedPointers(void)
@@ -658,7 +802,7 @@ void Net_SwapPredictedLinkedLists(void)
     }
 }
 
-void Net_DoPrediction(int state)
+void Net_DoPrediction(int state, int32_t endTick)
 {
     if (Net_PredictionOff())
         return;
@@ -694,7 +838,7 @@ void Net_DoPrediction(int state)
     Net_SwapPredictedLinkedLists();
 
     // Process
-    NNB_PredictAdvance(&g_dukePredict, g_player[myconnectindex].movefifoend, Net_ProcessPrediction);
+    NNB_PredictAdvance(&g_dukePredict, min(endTick, g_player[myconnectindex].movefifoend), Net_ProcessPrediction);
     // -------
 
     Net_SwapPredictedLinkedLists();

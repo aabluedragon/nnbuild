@@ -19,6 +19,7 @@ struct nnb_firefeedback_t
     uint32_t started = 0;
     int32_t confirmed = -1;
     int32_t predictedSoundAt = -1;
+    int32_t predictedFireAt = -1;
     bool drawn = false;
 };
 
@@ -72,6 +73,7 @@ static inline bool NNB_FirePreview(nnb_firefeedback_t &f, int weapon, int effect
     f.started = now;
     f.confirmed = -1;
     f.predictedSoundAt = -1;
+    f.predictedFireAt = -1;
     f.drawn = false;
     NNB_FireLog(f, "preview", f.input, now);
     return true;

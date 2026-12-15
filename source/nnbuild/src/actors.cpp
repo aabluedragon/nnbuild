@@ -31,7 +31,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 ActorData_t actor[MAXSPRITES];
 
-extern int g_numEnvSoundsPlaying;
 extern int g_noEnemies;
 
 void G_BackupInterpolations(void)
@@ -2264,135 +2263,16 @@ static void G_MoveFX(void)
         auto const pSprite = &sprite[spriteNum];
         int const  nextSprite = nextspritestat[spriteNum];
 
-        switch (tileGetMapping(pSprite->picnum))
+        if (tileGetMapping(pSprite->picnum) == RESPAWN__)
         {
-        case RESPAWN__:
             if (pSprite->extra == 66)
             {
-                /*int32_t j =*/ A_Spawn(spriteNum, SHT(spriteNum));
-                //                    sprite[j].pal = sprite[spriteNum].pal;
-                KILLIT(spriteNum);
+                A_Spawn(spriteNum, SHT(spriteNum));
+                A_DeleteSprite(spriteNum);
             }
             else if (pSprite->extra > (66 - 13))
-                sprite[spriteNum].extra++;
-            break;
-
-        case MUSICANDSFX__:
-        {
-            // NNBuild: ambient sounds are this computer's (heard from its
-            // viewer, as its sound settings allow), and stay out of the game
-            // logic's record of sounds (sounds.cpp): one computer starting
-            // one and another not made the record differ between them.
-            extern int g_nnbLocalDepth;
-            struct LocalSounds { LocalSounds() { ++g_nnbLocalDepth; } ~LocalSounds() { --g_nnbLocalDepth; } } const localSounds;
-
-            int32_t const spriteHitag = (uint16_t)pSprite->hitag;
-            auto const    pPlayer = g_player[screenpeek].ps;
-
-            if (T2(spriteNum) != ud.config.SoundToggle)
-            {
-                // If sound playback was toggled, restart.
-                T2(spriteNum) = ud.config.SoundToggle;
-                T1(spriteNum) = 0;
-            }
-
-            // An echo for the room (Duke Nukem 3D's levels: lotag 1000 + its
-            // strength, hitag its reach); not when the lotag is one of the
-            // game's sounds. Ion Fury's sounds go past 1000: a door's sound
-            // sprite (lotag its opening sound, 1541, hitag its closing one)
-            // set the strongest echo, one that never fades, around the door
-            // (NNBuild 1.0.34 and earlier: a loud, growing stutter at every
-            // shot near the doors of the Ion Fury server's maps).
-            if (pSprite->lotag >= 1000 && pSprite->lotag < 2000 && !S_SoundIsDefined(pSprite->lotag))
-            {
-                int32_t playerDist = ldist(&sprite[pPlayer->i], pSprite);
-
-                if (playerDist < spriteHitag && T1(spriteNum) == 0)
-                {
-                    FX_SetReverb(pSprite->lotag - 1000);
-                    T1(spriteNum) = 1;
-                }
-                else if (playerDist >= spriteHitag && T1(spriteNum) == 1)
-                {
-                    FX_SetReverb(0);
-                    FX_SetReverbDelay(0);
-                    T1(spriteNum) = 0;
-                }
-            }
-            else if (pSprite->lotag < 999 && pSprite->lotag && S_SoundIsValid(pSprite->lotag) && (unsigned)sector[pSprite->sectnum].lotag < ST_9_SLIDING_ST_DOOR && ud.config.AmbienceToggle && sector[SECT(spriteNum)].floorz != sector[SECT(spriteNum)].ceilingz)
-            {
-                if (g_sounds[pSprite->lotag]->flags & SF_MSFX)
-                {
-                    const int soundPlaying = A_CheckSoundPlaying(spriteNum, pSprite->lotag);
-                    const int playerDist = dist(&sprite[pPlayer->i], pSprite);
-
-                    if (playerDist < spriteHitag && !soundPlaying && FX_VoiceAvailable(g_sounds[pSprite->lotag]->priority - 1))
-                    {
-                        // Start playing an ambience sound.
-                        auto oldFlags = g_sounds[pSprite->lotag]->flags;
-                        if (g_numEnvSoundsPlaying == ud.config.NumVoices)
-                        {
-                            int32_t j;
-
-                            for (SPRITES_OF(STAT_FX, j))
-                            {
-                                if (j != spriteNum && S_IsAmbientSFX(j) && A_CheckSoundPlaying(j, sprite[j].lotag) && dist(&sprite[j], &sprite[pPlayer->i]) > playerDist)
-                                {
-                                    S_StopEnvSound(sprite[j].lotag, j);
-                                    break;
-                                }
-                            }
-
-                            if (j == -1)
-                                goto BOLT;
-                        }
-
-                        g_sounds[pSprite->lotag]->flags |= SF_LOOP;
-                        A_PlaySound(pSprite->lotag, spriteNum);
-                        g_sounds[pSprite->lotag]->flags = oldFlags;
-                        T1(spriteNum) = 1;  // AMBIENT_SFX_PLAYING
-                    }
-                    else if (playerDist >= spriteHitag && soundPlaying)
-                    {
-                        // Stop playing ambience sound because we're out of its range.
-
-                        // T1 will be reset in sounds.c: CLEAR_SOUND_T0
-                        // T1 = 0;
-                        S_StopEnvSound(pSprite->lotag, spriteNum);
-                    }
-                }
-
-                if ((g_sounds[pSprite->lotag]->flags & (SF_GLOBAL | SF_DTAG)) == SF_GLOBAL)
-                {
-                    // Randomly playing global sounds (flyby of planes, screams, ...)
-
-                    if (T5(spriteNum) > 0)
-                        T5(spriteNum)--;
-                    else
-                    {
-                        // NNBuild: the timer starts again on every computer when a
-                        // player is in the sector (it did only where that player
-                        // was this computer's: the computers' actors then differed);
-                        // the sound is heard where this computer's player is there.
-                        bool anyIn = false, localIn = false;
-                        for (int32_t ALL_PLAYERS(playerNum))
-                            if (g_player[playerNum].ps->cursectnum == pSprite->sectnum)
-                            {
-                                anyIn = true;
-                                localIn |= playerNum == myconnectindex;
-                            }
-                        if (anyIn)
-                        {
-                            S_PlayViewerSound(localIn, pSprite->lotag + (unsigned)g_globalRandom % (pSprite->hitag + 1), -1, -1);
-                            T5(spriteNum) = GAMETICSPERSEC * 40 + g_globalRandom % (GAMETICSPERSEC * 40);
-                        }
-                    }
-                }
-            }
-            break;
+                pSprite->extra++;
         }
-        }
-    BOLT:
         spriteNum = nextSprite;
     }
 }

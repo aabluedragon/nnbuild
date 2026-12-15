@@ -931,7 +931,7 @@ int32_t G_LoadPlayer(int32_t spot)
         G_UpdateScreenArea();
 
         if (!g_netResyncLoading)
-            FX_SetReverb(0);
+            S_ResetAmbience();
 
         if (ud.lockout == 0)
         {

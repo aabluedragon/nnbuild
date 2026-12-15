@@ -243,7 +243,7 @@ int S_SimSoundRead(int fil)
 }
 
 
-int32_t g_numEnvSoundsPlaying, g_highestSoundIdx;
+int32_t g_highestSoundIdx;
 static bool g_dukeTalk;
 
 static char* MusicPtr;
@@ -263,7 +263,7 @@ static std::atomic<uint32_t> freeSlotReadIndex, freeSlotWriteIndex;
 
 sound_t** g_sounds;
 sound_t nullsound;
-voiceinfo_t nullvoice = { -1, FX_Ok, UINT16_MAX, 0, -1, { 0, 0, 0 } };
+voiceinfo_t nullvoice = { -1, FX_Ok, UINT16_MAX, 0, -1, 0, { 0, 0, 0 } };
 
 static int S_CrossplayGameFromSoundPrefix(char const *name, char const **entryName)
 {
@@ -339,6 +339,7 @@ static inline void S_FillVoiceInfo(voiceinfo_t* snd, int const owner, int const 
     snd->handle = voice;
     snd->dist = dist;
     snd->detached = 0;
+    snd->ambientTag = 0;
     //snd->last_sect = -1;
     //snd->last_pos = { 0, 0, 0 };
 }
@@ -764,15 +765,6 @@ void S_Cleanup(void)
         DVLOG_IF_F(LOG_DEBUG, !bitmap_test(&snd->playing, voiceindex), "Sound %d index %d is not playing", num, voiceindex);
         bitmap_clear(&snd->playing, voiceindex);
 
-#if 0
-        int const spriteNum = voice.owner;
-
-        // MUSICANDSFX uses t_data[0] to control restarting the sound
-        // CLEAR_SOUND_T0
-        if (spriteNum != -1 && S_IsAmbientSFX(spriteNum) && sector[SECT(spriteNum)].lotag < 3)  // ST_2_UNDERWATER
-            actor[spriteNum].t_data[0] = 0;
-#endif
-
         if (snd->flags & SF_TALK && g_dukeTalk)
             g_dukeTalk = false;
 
@@ -984,7 +976,7 @@ static void S_AllocVoiceInfo(sound_t* snd)
     }
 }
 
-static int S_GetSlot(int soundNum)
+static int S_GetSlot(int soundNum, bool replace = true)
 {
     auto& snd = g_sounds[soundNum];
 
@@ -1016,6 +1008,9 @@ static int S_GetSlot(int soundNum)
         } while (++slot < MAXSOUNDINSTANCES);
         slot = 0;
     }
+
+    if (!replace)
+        return MAXSOUNDINSTANCES;
 
     do
     {
@@ -1123,36 +1118,25 @@ int32_t S_PlaySoundXYZ(int32_t num,int32_t i,int32_t x,int32_t y,int32_t z)
     return S_PlaySound3D(num, i, pos);
 }
 
-// A host state can rewind a tick whose predicted sound already played. Keep
-// successful one-shot playback for each tick until its input slot is reused.
-struct PredictedSounds
-{
-    int32_t tick = -1;
-    std::vector<uint32_t> played;
-};
-static PredictedSounds s_predictedSounds[MOVEFIFOSIZ];
+enum class SoundPlayMode { Normal, Preview, AmbientLoop, AmbientOneShot };
 
-void S_ResetPredictedSounds(void)
-{
-    for (auto &entry : s_predictedSounds)
-    {
-        entry.tick = -1;
-        entry.played.clear();
-    }
-}
+static int S_PlaySoundImpl(int num, int source, int requestedSound, SoundPlayMode mode);
 
-static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, bool preview)
+static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPlayMode mode)
 {
+    bool const preview = mode == SoundPlayMode::Preview;
+    bool const ambience = mode == SoundPlayMode::AmbientLoop;
+
     // The game logic's record first: a player's own computer skips the sound
     // below (its prediction played it already) and once skipped the record as
     // well, so "is this sound playing?" answered differently there than on the
     // other computers, and the game went differently (a lost sync).
-    if (!preview)
+    if (mode == SoundPlayMode::Normal)
         S_SimSoundStarted(num, spriteNum);
 
-    bool const play = preview || Net_InPredictableState(spriteNum);
+    bool const play = preview || ambience || Net_InPredictableState(spriteNum);
     int sndNum = !preview && play ? X_OnEventWithReturn(EVENT_SOUND, spriteNum, screenpeek, num) : num;
-    if (!preview && oldnet_predicting != PREDICTSTATE_CORRECT && !Net_ResyncQuiet())
+    if (mode == SoundPlayMode::Normal && oldnet_predicting != PREDICTSTATE_CORRECT && !Net_ResyncQuiet())
     {
         auto const local = g_player[myconnectindex].ps;
         auto &feedback = NNB_FireFeedback();
@@ -1167,7 +1151,11 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, bool pre
             // Let the game run its sound event at the normal point and play
             // any replacement sample chosen by the script.
             if (NNB_FireConfirmSound(feedback, weapon, sample, tick, timerGetTicks(), oldnet_predicting) && sndNum == num)
+            {
+                if (Net_CanPresentEffect(NetEffect::Sound, spriteNum, num))
+                    Net_EffectPresented(NetEffect::Sound, spriteNum, num);
                 return -1;
+            }
         }
     }
 
@@ -1203,26 +1191,13 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, bool pre
         return -1;
 
     // Duke-Tag sound
-    if ((snd->flags & (SF_DTAG | SF_GLOBAL)) == SF_DTAG)
-    {
-        S_PlaySound(sndNum);
-        return 0;
-    }
+    if (!ambience && (snd->flags & (SF_DTAG | SF_GLOBAL)) == SF_DTAG)
+        return S_PlaySoundImpl(sndNum, spriteNum, num, mode);
 
-    PredictedSounds *predicted = nullptr;
-    uint32_t const soundKey = (uint32_t(spriteNum) << 16) | uint32_t(sndNum);
-    if (!preview && oldnet_predicting == PREDICTSTATE_PROCESS && spriteNum == pPlayer->i && !(snd->flags & SF_LOOP))
-    {
-        int32_t const tick = g_dukePredict.cursor;
-        predicted = &s_predictedSounds[tick & (MOVEFIFOSIZ - 1)];
-        if (predicted->tick != tick)
-        {
-            predicted->tick = tick;
-            predicted->played.clear();
-        }
-        if (std::find(predicted->played.begin(), predicted->played.end(), soundKey) != predicted->played.end())
-            return -1;
-    }
+    // Voice skins and EVENT_SOUND can choose another sample when a tick
+    // runs again. The requested sound still identifies the same effect.
+    if (mode == SoundPlayMode::Normal && !Net_CanPresentEffect(NetEffect::Sound, spriteNum, num))
+        return -1;
 
     // Duke talk
     if (snd->flags & SF_TALK)
@@ -1275,17 +1250,22 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, bool pre
             pitch = -768;
     }
 
-    if (snd->playing && PN(spriteNum) != MUSICANDSFX)
+    if (!ambience && snd->playing && PN(spriteNum) != MUSICANDSFX)
         S_StopEnvSoundVoices(sndNum, spriteNum);
 
-    int const repeatp = (snd->flags & SF_LOOP);
+    bool const loop = ambience || (snd->flags & SF_LOOP);
 
-    if ((snd->flags & (SF_LOOP | SF_ONEINST_INTERNAL)) == (SF_LOOP | SF_ONEINST_INTERNAL) && snd->playing)
+    if (loop && (snd->flags & SF_ONEINST_INTERNAL) && snd->playing)
         return -1;
 
-    int const sndSlot = S_GetSlot(sndNum);
+    // Reserve a slot only after checking mixer capacity. Ambient loops keep
+    // their voice when another emitter reaches the same priority or sample.
+    if (!FX_VoiceAvailable(snd->priority - ambience))
+        return -1;
 
-    if (sndSlot == MAXSOUNDINSTANCES || !FX_VoiceAvailable(snd->priority))
+    int const sndSlot = S_GetSlot(sndNum, !ambience);
+
+    if (sndSlot == MAXSOUNDINSTANCES)
     {
 error:
 #ifdef CACHING_DOESNT_SUCK
@@ -1299,7 +1279,7 @@ error:
     if (snd->flags & SF_TALK)
         g_dukeTalk = true;
 
-    int const voice = FX_Play3D(snd->ptr, snd->len, repeatp ? FX_LOOP : FX_ONESHOT, pitch, sndang >> 4, sndist >> 6,
+    int const voice = FX_Play3D(snd->ptr, snd->len, loop ? FX_LOOP : FX_ONESHOT, pitch, sndang >> 4, sndist >> 6,
         snd->priority, snd->volume, (sndNum * MAXSOUNDINSTANCES) + sndSlot);
 
     if (voice <= FX_Ok)
@@ -1310,15 +1290,17 @@ error:
     }
 
     snd->voices[sndSlot].handle = voice;
-    if (predicted)
-        predicted->played.push_back(soundKey);
+    if (ambience)
+        snd->voices[sndSlot].ambientTag = num;
+    if (mode == SoundPlayMode::Normal)
+        Net_EffectPresented(NetEffect::Sound, spriteNum, num);
 
     return voice;
 }
 
 int S_PlaySound3D(int num, int spriteNum, const vec3_t& pos)
 {
-    return S_PlaySound3DImpl(num, spriteNum, pos, false);
+    return S_PlaySound3DImpl(num, spriteNum, pos, SoundPlayMode::Normal);
 }
 
 int S_PreviewWeaponSound(int num, int spriteNum)
@@ -1328,7 +1310,7 @@ int S_PreviewWeaponSound(int num, int spriteNum)
     auto const flags = g_sounds[num]->flags;
     if ((flags & (SF_LOOP | SF_TALK)) || (flags & (SF_DTAG | SF_GLOBAL)) == SF_DTAG)
         return -1;
-    return S_PlaySound3DImpl(num, spriteNum, sprite[spriteNum].xyz, true);
+    return S_PlaySound3DImpl(num, spriteNum, sprite[spriteNum].xyz, SoundPlayMode::Preview);
 }
 
 // NNBuild crossplay: when a foreign runtime hosts Duke's actors, that
@@ -1355,17 +1337,19 @@ extern "C" void NNB_DukeAI_SetSoundHook(int (*hook)(int soundNum, int spriteNum)
     g_nnbDukeAISoundHook = hook;
 }
 
-int S_PlaySound(int num)
+static int S_PlaySoundImpl(int num, int source, int requestedSound, SoundPlayMode mode)
 {
     if (g_nnbDukeAISoundHook != NULL)
         return g_nnbDukeAISoundHook(num, -1);
 
-    S_SimSoundStarted(num, -1);   // before the prediction's check, as in S_PlaySound3D
+    if (mode == SoundPlayMode::Normal)
+    {
+        S_SimSoundStarted(num, -1);   // before the prediction's check, as in S_PlaySound3D
+        if (!Net_InPredictableState(source))
+            return -1;
+    }
 
-    if (!Net_InPredictableState())
-        return -1;
-
-    int sndnum = X_OnEventWithReturn(EVENT_SOUND, g_player[screenpeek].ps->i, screenpeek, num);
+    int sndnum = mode == SoundPlayMode::Preview ? num : X_OnEventWithReturn(EVENT_SOUND, g_player[screenpeek].ps->i, screenpeek, num);
 
     if ((sndnum == -1 && num != -1) || !ud.config.SoundToggle) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
         return -1;
@@ -1381,11 +1365,18 @@ int S_PlaySound(int num)
     if ((!(ud.config.VoiceToggle & 1) && (snd->flags & SF_TALK)) || ((snd->flags & SF_ADULT) && ud.lockout))
         return -1;
 
+    if (mode == SoundPlayMode::Normal && !Net_CanPresentEffect(NetEffect::Sound, source, requestedSound))
+        return -1;
+
     int const pitch = S_GetPitch(num);
 
-    sndnum = S_GetSlot(num);
+    bool const ambience = mode == SoundPlayMode::AmbientOneShot;
+    if (!FX_VoiceAvailable(snd->priority - ambience))
+        return -1;
 
-    if (sndnum == MAXSOUNDINSTANCES || !FX_VoiceAvailable(snd->priority))
+    sndnum = S_GetSlot(num, !ambience);
+
+    if (sndnum == MAXSOUNDINSTANCES)
     {
 error:
 #ifdef CACHING_DOESNT_SUCK
@@ -1397,7 +1388,7 @@ error:
     if (snd->flags & SF_TALK)
         g_dukeTalk = true;
 
-    int const voice = (snd->flags & SF_LOOP) ? FX_Play(snd->ptr, snd->len, 0, -1, pitch, LOUDESTVOLUME, LOUDESTVOLUME,
+    int const voice = !ambience && (snd->flags & SF_LOOP) ? FX_Play(snd->ptr, snd->len, 0, -1, pitch, LOUDESTVOLUME, LOUDESTVOLUME,
         LOUDESTVOLUME, snd->len, snd->volume, (num * MAXSOUNDINSTANCES) + sndnum)
         : FX_Play3D(snd->ptr, snd->len, FX_ONESHOT, pitch, 0, 255 - LOUDESTVOLUME, snd->priority, snd->volume,
             (num * MAXSOUNDINSTANCES) + sndnum);
@@ -1409,9 +1400,17 @@ error:
         goto error;
     }
 
-    snd->voices[sndnum].handle = voice;
+    S_FillVoiceInfo(&snd->voices[sndnum], -1, voice, 0);
+    snd->voices[sndnum].ambientTag = ambience ? -1 : 0;
+    if (mode == SoundPlayMode::Normal)
+        Net_EffectPresented(NetEffect::Sound, source, requestedSound);
 
     return voice;
+}
+
+int S_PlaySound(int num)
+{
+    return S_PlaySoundImpl(num, -1, num, SoundPlayMode::Normal);
 }
 
 // A sound of the game logic that not every computer plays: only the one whose
@@ -1490,8 +1489,9 @@ void S_ResyncNoteVoices(void)
         {
             if (!bitmap_test(&g_sounds[snd]->playing, j))
                 continue;
-            int const owner = g_sounds[snd]->voices[j].owner;
-            if ((unsigned)owner < MAXSPRITES && !g_sounds[snd]->voices[j].detached)
+            auto const &voice = g_sounds[snd]->voices[j];
+            int const owner = voice.owner;
+            if ((unsigned)owner < MAXSPRITES && !voice.detached && !voice.ambientTag)
                 s_resyncVoices.push_back({ (int16_t)snd, (int16_t)owner, sprite[owner].picnum });
         }
     }
@@ -1532,7 +1532,7 @@ static void S_StopEnvSoundVoices(int soundNum, int spriteNum)
 
             auto& voice = g_sounds[soundNum]->voices[j];
 
-            if ((spriteNum == -1 && voice.handle > FX_Ok) || (spriteNum != -1 && voice.owner == spriteNum))
+            if (!voice.ambientTag && ((spriteNum == -1 && voice.handle > FX_Ok) || (spriteNum != -1 && voice.owner == spriteNum)))
             {
                 Bassert(spriteNum == -1 || voice.handle > FX_Ok);
                 if (EDUKE32_PREDICT_FALSE(spriteNum >= 0 && voice.handle <= FX_Ok))
@@ -1608,12 +1608,128 @@ void S_ChangeAllSoundPitches(int pitchOffset)
     }
 }
 
+// Map ambience is updated after the frame. The mixer retains its voices and
+// cooldowns while the network replaces or replays world ticks.
+static struct
+{
+    uint32_t loopFrame;
+    uint32_t lastPlayMs, cooldownMs;
+    int16_t randomTag;
+} g_ambientEmitters[MAXSPRITES];
+static uint32_t g_ambientFrame;
+static int g_ambientReverb;
+
+void S_ResetAmbience(void)
+{
+    Bmemset(g_ambientEmitters, 0, sizeof(g_ambientEmitters));
+    g_ambientReverb = 0;
+    FX_SetReverb(0);
+}
+
+static bool S_TraceAmbience(void)
+{
+    static bool const trace = getenv("NNB_EFFECTLOG") != nullptr;
+    return trace;
+}
+
+static bool S_AmbientSector(int sectorNum)
+{
+    return (unsigned)sectorNum < (unsigned)numsectors &&
+           (unsigned)sector[sectorNum].lotag < ST_9_SLIDING_ST_DOOR &&
+           sector[sectorNum].floorz != sector[sectorNum].ceilingz;
+}
+
+static bool S_KeepAmbientLoop(int spriteNum, int lotag, spritetype const *listener)
+{
+    if ((unsigned)spriteNum >= MAXSPRITES)
+        return false;
+
+    auto const &emitter = sprite[spriteNum];
+    int const range = (uint16_t)emitter.hitag;
+    // Let a voice cross a small distance beyond the start radius before
+    // stopping it. Corrections near the boundary can straddle it repeatedly.
+    return emitter.statnum == STAT_FX && emitter.picnum == MUSICANDSFX &&
+           emitter.lotag == lotag && S_AmbientSector(emitter.sectnum) &&
+           dist(listener, &emitter) < range + min(128, range >> 4);
+}
+
+static void S_UpdateAmbientEmitters(spritetype const *listener, bool randomPlaying)
+{
+    int reverb = 0, closest = INT32_MAX;
+    if (listener)
+    {
+        extern int g_nnbLocalDepth;
+        ++g_nnbLocalDepth;
+        auto const local = finally([] { --g_nnbLocalDepth; });
+        uint32_t const now = timerGetTicks();
+
+        for (int SPRITES_OF(STAT_FX, i))
+        {
+            auto const &emitter = sprite[i];
+            if (emitter.picnum != MUSICANDSFX)
+                continue;
+
+            int const sound = emitter.lotag;
+            int const range = (uint16_t)emitter.hitag;
+            if (sound >= 1000 && sound < 2000 && !S_SoundIsDefined(sound))
+            {
+                int const distance = ldist(listener, &emitter);
+                if (distance < range && distance < closest)
+                {
+                    closest = distance;
+                    reverb = sound - 1000;
+                }
+                continue;
+            }
+            if (sound <= 0 || sound >= 999 || !S_SoundIsValid(sound) || !S_AmbientSector(emitter.sectnum))
+                continue;
+
+            auto &state = g_ambientEmitters[i];
+            int const flags = g_sounds[sound]->flags;
+            if ((flags & SF_MSFX) && state.loopFrame != g_ambientFrame && dist(listener, &emitter) < range)
+            {
+                int const voice = S_PlaySound3DImpl(sound, i, emitter.xyz, SoundPlayMode::AmbientLoop);
+                if (voice > FX_Ok && S_TraceAmbience())
+                    LOG_F(INFO, "Ambient loop started: sprite %d, sound %d", i, sound);
+            }
+
+            if (randomPlaying || emitter.sectnum != listener->sectnum || (flags & (SF_GLOBAL | SF_DTAG)) != SF_GLOBAL ||
+                (state.randomTag == sound && now - state.lastPlayMs < state.cooldownMs))
+                continue;
+
+            int const sample = sound + (unsigned)g_globalRandom % (max<int>(0, emitter.hitag) + 1);
+            int const delay = GAMETICSPERSEC * 40 + g_globalRandom % (GAMETICSPERSEC * 40);
+            state.randomTag = sound;
+            state.lastPlayMs = now;
+            state.cooldownMs = (delay + 1) * 1000 / REALGAMETICSPERSEC;
+            randomPlaying = S_PlaySoundImpl(sample, -1, sample, SoundPlayMode::AmbientOneShot) > FX_Ok;
+            if (randomPlaying && S_TraceAmbience())
+                LOG_F(INFO, "Random ambience: %u ms, sprite %d, sound %d, cooldown %d ticks", now, i, sample, delay);
+        }
+    }
+
+    if (g_ambientReverb != reverb)
+    {
+        g_ambientReverb = reverb;
+        FX_SetReverb(reverb);
+        if (!reverb)
+            FX_SetReverbDelay(0);
+        if (S_TraceAmbience())
+            LOG_F(INFO, "Ambient reverb: %d", reverb);
+    }
+}
+
 void S_Update(void)
 {
     if ((ud.gm & (MODE_GAME | MODE_DEMO)) == 0)
         return;
 
-    g_numEnvSoundsPlaying = 0;
+    bool const updateAmbience = !ud.pause_on && g_netLateJoiner != 3 && !Net_ResyncQuiet();
+    auto const viewer = g_player[screenpeek].ps;
+    auto const listener = ud.config.SoundToggle && ud.config.AmbienceToggle && viewer && (unsigned)viewer->i < MAXSPRITES
+                          ? &sprite[viewer->i] : nullptr;
+    bool randomPlaying = false;
+    ++g_ambientFrame;
 
     const vec3_t* c;
     int32_t ca, cs;
@@ -1658,6 +1774,22 @@ void S_Update(void)
             if (bitmap_test(&g_sounds[sndnum]->playing, j) == 0)
                 continue;
 
+            if (voice.ambientTag && updateAmbience)
+            {
+                bool const loop = voice.ambientTag > 0;
+                if (!listener || (loop && !S_KeepAmbientLoop(voice.owner, voice.ambientTag, listener)))
+                {
+                    FX_StopSound(voice.handle);
+                    if (loop && S_TraceAmbience())
+                        LOG_F(INFO, "Ambient loop stopped: sprite %d, sound %d", voice.owner, voice.ambientTag);
+                    continue;
+                }
+                if (loop)
+                    g_ambientEmitters[voice.owner].loopFrame = g_ambientFrame;
+                else
+                    randomPlaying = true;
+            }
+
             // this is incremented here as a way to track how long the sound has been playing for ownerless sounds
             if ((unsigned)(spriteNum = voice.owner) >= MAXSPRITES)
             {
@@ -1665,10 +1797,6 @@ void S_Update(void)
                     voice.dist++;
                 continue;
             }
-
-            // AMBIENT_SOUND
-            if (S_IsAmbientSFX(spriteNum))
-                g_numEnvSoundsPlaying++;
 
             if(voice.detached)
                 S_CalcDistAndAng(-1, sndnum, cs, ca, *c, voice.last_pos, voice.last_sect, &sndist, &sndang);
@@ -1678,6 +1806,9 @@ void S_Update(void)
             FX_Pan3D(voice.handle, sndang >> 4, (voice.dist = (sndist >> 6)));
         }
     } while (++sndnum <= g_highestSoundIdx);
+
+    if (updateAmbience)
+        S_UpdateAmbientEmitters(listener, randomPlaying);
 }
 
 // when playing back a new sound needs an existing sound to be stopped first
@@ -1796,7 +1927,7 @@ void S_DetachSoundsFromSprite(int spriteNum)
 
         for (int voice = 0; voice < MAXSOUNDINSTANCES; voice++)
         {
-            if (g_sounds[i]->voices[voice].detached)
+            if (g_sounds[i]->voices[voice].detached || g_sounds[i]->voices[voice].ambientTag)
                 continue;
 
             if (g_sounds[i]->voices[voice].owner == spriteNum)

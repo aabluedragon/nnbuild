@@ -199,6 +199,7 @@ static nnb_asyncin_t g_asyncIn[MAXPLAYERS];
 static input_t g_asyncInLast[MAXPLAYERS], g_asyncInCarry[MAXPLAYERS];
 // Player: the host's reports of how early our inputs arrive, for our clock.
 static nnb_asyncclock_t g_asyncClock;
+static int32_t g_asyncClockTrim;
 
 // Per-slot client identity (from PACKET_TYPE_PLAYER_NAME). The master uses these
 // plus the slot IP to restore a reconnecting player's score by identity.
@@ -1767,9 +1768,19 @@ void Net_HandleInput(void)
         }
         // Async: keep our inputs arriving at the host a little before it
         // sends their ticks: no later (they would miss them), no earlier (that
-        // is input lag for nothing). At once when the host's report comes.
+        // is input lag for nothing). Start adjusting when its report comes.
         if (asyncPlayer)
-            totalclock -= TICSPERFRAME * NNB_AsyncClockUpdate(&g_asyncClock);
+        {
+            if (int32_t const shift = NNB_AsyncClockUpdate(&g_asyncClock))
+                g_asyncClockTrim = shift * TICSPERFRAME;
+
+            // Apply the clock adjustment over several input ticks. A jump
+            // forward would predict several moves from the same key sample
+            // and draw them in a single frame. A jump backward pauses input.
+            int32_t const step = clamp(g_asyncClockTrim, -1, 1);
+            totalclock -= step;
+            g_asyncClockTrim -= step;
+        }
 
         nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
         NNB_Put8(&w, PACKET_TYPE_SLAVE_TO_MASTER);
@@ -3937,7 +3948,7 @@ static void Net_ResyncNoteHostEvent(hostevent_t const &ev)
 static void Net_ResyncNewCount(void)
 {
     NNB_FireFeedback() = {};
-    S_ResetPredictedSounds();
+    Net_ResetEffects();
     NNB_ResyncHostNewCount(resyncHost, MAXPLAYERS);
     if (NNB_ResyncPlayerNewCount(&resyncPlayer))
         ud.config.SoundToggle = resyncSavedSound;
@@ -4025,6 +4036,10 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     auto const myCrosshair = ud.crosshair;
     auto const myMusicEpisode = ud.music_episode;
     auto const myMusicLevel = ud.music_level;
+    extern int g_restorePalette;
+    int const restorePalette = g_restorePalette;
+    auto const viewer = g_player[myScreenpeek].ps;
+    int const viewPalette = viewer ? viewer->palette : -1;
     static decltype(show2dsector) myMap;
     Bmemcpy(myMap, show2dsector, sizeof(myMap));
     S_ResyncNoteVoices();   // what it hears goes on
@@ -4058,6 +4073,8 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     ud.crosshair = myCrosshair;
     ud.music_episode = myMusicEpisode;
     ud.music_level = myMusicLevel;
+    if (g_player[screenpeek].ps && viewPalette == g_player[screenpeek].ps->palette)
+        g_restorePalette = restorePalette;
     Bmemcpy(show2dsector, myMap, sizeof(myMap));
     S_ResyncStopStrayVoices();
     if (stream)
@@ -4072,15 +4089,10 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     Bmemcpy(lateJoinGoRNG, rng, sizeof(lateJoinGoRNG));
     Net_ApplyLateJoinRNG();
     everyothertime = hostEveryOther;
-    if (stream)
-        Net_InitializePredictionKeepView();
-    else
-        Net_InitializePrediction();
-
     // Play on from the state's tick: the ticks since are run again from the
     // inputs in the FIFO, by the tick loop.
     movefifoplc = tick;
-    NNB_PredictReset(&g_dukePredict, tick);
+    Net_InitializePredictionKeepView();
     NNB_SyncRewind(&g_syncCheck, tick);
     // World changes the host scheduled that had fired since.
     int32_t kept = 0;
@@ -5246,6 +5258,7 @@ void Net_ClearFIFO(void)
         g_asyncInLast[i] = g_asyncInCarry[i] = {};
     }
     NNB_AsyncClockReset(&g_asyncClock);
+    g_asyncClockTrim = 0;
 
     Net_InitializePrediction();
 

@@ -7,6 +7,7 @@ the logs. Linux only. Nothing here runs as part of the build.
 | File | What it does |
 | --- | --- |
 | `rejoin.sh` | A dedicated host runs a match; player after player joins it into the same slot, picks up weapons the host puts in front of it, walks, fires and is stopped. Counts the lines that report a loss of sync. |
+| `ambience.py` | Checks random ambience cooldowns on Hollywood Holocaust and Red Light District and continuous wind playback on the Hollywood Holocaust rooftop while a headless host streams snapshots. Run with the shareware `DUKE3D.GRP`. |
 
 ```sh
 make nnbuild

@@ -880,8 +880,10 @@ static int A_ShootCustom(int const spriteNum, int const projecTile, int shootAng
 
 #ifdef POLYMER
     // Flashes for non-players.
-    if (videoGetRenderMode() == REND_POLYMER && pProj->flashcolor && playerNum == -1)
+    if (videoGetRenderMode() == REND_POLYMER && pProj->flashcolor && playerNum == -1 &&
+        Net_CanPresentEffect(NetEffect::ProjectileFlash, spriteNum, projecTile))
     {
+        Net_EffectPresented(NetEffect::ProjectileFlash, spriteNum, projecTile);
         vec3_t const offset = { -((sintable[(pSprite->ang + 512) & 2047]) >> 7), -((sintable[(pSprite->ang) & 2047]) >> 7), PHEIGHT };
         G_AddGameLight(spriteNum, pSprite->sectnum, offset, 8192, 0, 100, pProj->flashcolor, PR_LIGHT_PRIO_MAX_GAME);
         practor[spriteNum].lightcount = 2;
@@ -1210,7 +1212,8 @@ static int32_t A_ShootHardcoded(int spriteNum, int projecTile, int shootAng, vec
 
 #ifdef POLYMER
     // Flashes for non-players.
-    if (videoGetRenderMode() == REND_POLYMER && (playerNum == -1))
+    if (videoGetRenderMode() == REND_POLYMER && playerNum == -1 &&
+        Net_CanPresentEffect(NetEffect::ProjectileFlash, spriteNum, projecTile))
     {
         switch (tileGetMapping(projecTile))
         {
@@ -1221,6 +1224,7 @@ static int32_t A_ShootHardcoded(int spriteNum, int projecTile, int shootAng, vec
             case RPG__:
             case MORTER__:
             {
+                Net_EffectPresented(NetEffect::ProjectileFlash, spriteNum, projecTile);
                 vec3_t const offset = { -((sintable[(pSprite->ang + 512) & 2047]) >> 7), -((sintable[(pSprite->ang) & 2047]) >> 7), PHEIGHT };
                 G_AddGameLight(spriteNum, pSprite->sectnum, offset, 8192, 0, 100, 255 + (95 << 8), PR_LIGHT_PRIO_MAX_GAME);
                 practor[spriteNum].lightcount = 2;

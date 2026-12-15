@@ -1043,8 +1043,16 @@ void P_FireWeapon(DukePlayer_t *p)
     {
         if (p->weapon_pos != 0) return;
 
-        if (snum == myconnectindex && !oldnet_predicting && !Net_ResyncQuiet())
-            NNB_FireConfirm(NNB_FireFeedback(), p->curr_weapon, p->curr_weapon, movefifoplc - 1, timerGetTicks());
+        if (snum == myconnectindex)
+        {
+            auto &feedback = NNB_FireFeedback();
+            uint32_t const now = timerGetTicks();
+            if (!oldnet_predicting && !Net_ResyncQuiet())
+                NNB_FireConfirm(feedback, p->curr_weapon, p->curr_weapon, movefifoplc - 1, now);
+            else if (oldnet_predicting == PREDICTSTATE_PROCESS && feedback.predictedFireAt < 0 &&
+                     NNB_FireMatches(feedback, p->curr_weapon, g_dukePredict.cursor, now))
+                feedback.predictedFireAt = g_dukePredict.cursor;
+        }
 
         if (aplWeaponWorksLike[p->curr_weapon][snum]!=KNEE_WEAPON)
             p->ammo_amount[p->curr_weapon]--;
@@ -1084,8 +1092,9 @@ void P_FireWeapon(DukePlayer_t *p)
 
         if (!(aplWeaponFlags[p->curr_weapon][snum] & WEAPON_NOVISIBLE))
         {
-            if (Net_InPredictableState())
+            if (Net_InPredictableState() && Net_CanPresentEffect(NetEffect::WeaponFlash, p->i, p->curr_weapon))
             {
+                Net_EffectPresented(NetEffect::WeaponFlash, p->i, p->curr_weapon);
 #ifdef POLYMER
                 auto s = (uspriteptr_t)&sprite[p->i];
                 vec3_t const offset = { -((sintable[(s->ang + 512) & 2047]) >> 7), -((sintable[(s->ang) & 2047]) >> 7), PHEIGHT };
@@ -1281,9 +1290,14 @@ void P_DisplayWeapon(int snum)
         if (!(PWEAPON(snum, pPlayer->curr_weapon, Flags) & WEAPON_NOVISIBLE))
             weaponShade = min(weaponShade, 0);
     }
-    else if (fireAge >= NNB_FIRE_FLASH_MS && feedback.confirmed >= 0
-             && movefifoplc - feedback.confirmed <= 2 && weaponFrame == feedback.frame)
-        ++weaponFrame;
+    else if (fireAge >= NNB_FIRE_FLASH_MS && feedback.drawn && weaponFrame == feedback.frame)
+    {
+        int32_t const viewTick = oldnet_predicting || (numplayers > 1 && snum == myconnectindex)
+                                 ? g_dukePredict.cursor - 1 : movefifoplc - 1;
+        int32_t const fireTick = feedback.predictedFireAt >= 0 ? feedback.predictedFireAt : feedback.confirmed;
+        if (fireTick >= 0 && viewTick >= fireTick && viewTick - fireTick <= 1)
+            ++weaponFrame;
+    }
     weaponYOffset -= NNB_FireRecoil(fireAge);
 
     auto const savedFrame = pPlayer->kickback_pic;
@@ -3046,8 +3060,11 @@ static void P_ProcessWeapon(int playerNum)
                 {
                     if (!(aplWeaponFlags[p->curr_weapon][playerNum] & WEAPON_NOVISIBLE))
                     {
-                        if (Net_InPredictableState())
+                        if (Net_InPredictableState() && Net_CanPresentEffect(NetEffect::WeaponFlash, p->i, p->curr_weapon))
+                        {
+                            Net_EffectPresented(NetEffect::WeaponFlash, p->i, p->curr_weapon);
                             g_player[playerNum].display.visibility = 0;
+                        }
                     }
 
                     P_SetWeaponGamevars(playerNum, p);
@@ -4224,7 +4241,11 @@ void P_ProcessInput(int snum)
                 {
                     p->falling_counter++;
                     if (p->falling_counter == 38)
-                        p->scream_voice = A_PlaySound(DUKE_SCREAM, playerSprite);
+                    {
+                        int const voice = A_PlaySound(DUKE_SCREAM, playerSprite);
+                        if (voice > FX_Ok)
+                            p->scream_voice = voice;
+                    }
                 }
 
                 if ((p->pos.z + p->vel.z) >= (floorZ - floorZOffset) && p->cursectnum >= 0)   // hit the ground

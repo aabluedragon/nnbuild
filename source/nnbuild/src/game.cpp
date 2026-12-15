@@ -3604,6 +3604,9 @@ static void G_CalculateCameraInterpolation(DukePlayer_t *p, vec3_t* pos, fix16_t
         if (ud.viewbob)
             pos->z += p->opyoff + mulscale16((int)(p->pyoff - p->opyoff), smoothratio);
     }
+
+    if (numplayers > 1 && screenpeek == myconnectindex && !ud.pause_on)
+        Net_EaseCamera(*pos, *sectnum);
 }
 
 #ifdef USE_OPENGL
@@ -11536,6 +11539,8 @@ RECHECK:
             }
 
             videoNextPage();
+            if (foundemo)
+                S_Update();
         }
 
         gameHandleEvents();

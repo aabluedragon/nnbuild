@@ -48,6 +48,7 @@ typedef struct
 
     int16_t detached;
     int16_t last_sect;
+    int16_t ambientTag;  // Loop emitter's lotag, -1 for random ambience.
     vec3_t last_pos;
 } voiceinfo_t;
 
@@ -72,7 +73,7 @@ extern voiceinfo_t nullvoice;
 extern sound_t nullsound;
 extern sound_t** g_sounds;
 extern int16_t g_skillSoundID; // [JM] Maybe remove in the future?
-extern int32_t g_numEnvSoundsPlaying,g_highestSoundIdx;
+extern int32_t g_highestSoundIdx;
 
 // Definitions
 int32_t S_DefineSound(int sndidx, const char* name, int minpitch, int maxpitch, int priority, int type, int distance, float volume);
@@ -94,7 +95,6 @@ int S_PlayUnrecordedSound(int soundNum, int spriteNum);
 int S_PlaySound(int num);
 int S_PlaySound3D(int num, int spriteNum, const vec3_t& pos);
 int S_PreviewWeaponSound(int num, int spriteNum);
-void S_ResetPredictedSounds(void);
 int32_t S_PlaySoundXYZ(int32_t num, int32_t i, int32_t x, int32_t y, int32_t z);
 void S_MenuSound(void);
 void S_StopEnvSound(int soundNum, int spriteNum);
@@ -110,6 +110,7 @@ void S_SoundShutdown(void);
 void S_Callback(intptr_t num);
 void S_Cleanup(void);
 void S_Update(void);
+void S_ResetAmbience(void);
 void S_DetachSoundsFromSprite(int spriteNum);
 
 // NNBuild: the game logic's own record of its sounds in a network game (sounds.cpp)

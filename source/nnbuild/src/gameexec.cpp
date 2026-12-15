@@ -3871,7 +3871,11 @@ static int X_DoExecute(void)
     case CON_FLASH:
         insptr++;
         sprite[vm.spriteNum].shade = -127;
-        g_player[vm.playerNum].display.visibility = -127;
+        if (Net_InPredictableState(vm.spriteNum) && Net_CanPresentEffect(NetEffect::ScriptFlash, vm.spriteNum, vm.playerNum))
+        {
+            Net_EffectPresented(NetEffect::ScriptFlash, vm.spriteNum, vm.playerNum);
+            g_player[vm.playerNum].display.visibility = -127;
+        }
         return 0;
 
     case CON_SAVEMAPSTATE:

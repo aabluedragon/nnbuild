@@ -67,17 +67,22 @@ void Net_InitializeStructPointers(void);
 void Net_CorrectPrediction(void);
 void Net_InitializePrediction(void);
 void Net_InitializePredictionKeepView(void);   // NNBuild: after a state taken in place (the state stream)
+void Net_EaseCamera(vec3_t &pos, int16_t &sectnum);
 void Net_SwapPredictedLinkedLists(void);
-void Net_DoPrediction(int state);
+void Net_DoPrediction(int state, int32_t endTick = INT32_MAX);
 void Net_UsePredictedPointers(void);
 void Net_UseOriginalPointers(void);
 void Net_BeginFuryDraw(void);
 void Net_EndFuryDraw(void);
 void Net_ForgetFuryDraw(void);
 
+enum class NetEffect : uint8_t { Sound, WeaponFlash, ScriptFlash, ProjectileFlash };
+bool Net_CanPresentEffect(NetEffect effect, int source, int detail);
+void Net_EffectPresented(NetEffect effect, int source, int detail);
+void Net_ResetEffects(void);
+
 // Returns true if we're in a valid predictable state and context for the local player.
-// Used to prevent sounds and display events from triggering outside of prediction if they are predictable.
-// Also prevents double-playing of one-shot events like light flashes and sound playback.
+// Predictable sounds and display events for the local player come from prediction.
 static inline bool Net_InPredictableState(int32_t spriteNum = -1)
 {
     if (numplayers > 1)
