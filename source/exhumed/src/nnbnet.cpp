@@ -2952,7 +2952,7 @@ static int ExNet_ResyncApplies(void)
     return s_enabled && !s_broadcastMode && !s_lateJoiner && s_activePlayers > 1 && ExNet_SlotActive(myconnectindex);
 }
 
-static int ExNet_ResyncQuiet(void) { return NNB_ResyncPlayerQuiet(&s_resyncPlayer); }
+bool ExNet_ResyncQuiet(void) { return NNB_ResyncPlayerQuiet(&s_resyncPlayer); }
 
 // What came on the lossy lane (mmulti's second one, whose datagrams go once):
 // on a player, the pieces of the host's snapshots (the state stream).

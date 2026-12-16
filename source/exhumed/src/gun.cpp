@@ -638,7 +638,7 @@ void MoveWeapons(short nPlayer)
         int const frame = PlayerList[nPlayer].nWeaponFrame;
         auto &feedback = NNB_FireFeedback();
         bool previewedSound = false;
-        if (nPlayer == nLocalPlayer && PlayerList[nPlayer].nWeaponState == 2 && feedback.effect == var_3C)
+        if (nPlayer == nLocalPlayer && PlayerList[nPlayer].nWeaponState == 2 && feedback.effect == var_3C && !ExNet_ResyncQuiet())
         {
             int const tick = ExNet_PresentationTick();
             uint32_t const now = timerGetTicks();
@@ -1434,22 +1434,26 @@ void DrawWeapons(int smooth)
     }
 
     auto &feedback = NNB_FireFeedback();
-    int const age = NNB_FireAge(feedback, nWeapon, timerGetTicks());
     int drawFrame = PlayerList[nLocalPlayer].nWeaponFrame;
-    if (age >= 0 && feedback.effect == var_30 + WeaponInfo[nWeapon].b[2])
+    if (feedback.shot >= 0 && !feedback.viewFinished)
     {
+        uint32_t const now = timerGetTicks();
+        int const age = NNB_FireAge(feedback, nWeapon, now);
+        int gameFrame = NNB_FIRE_VIEW_BLOCKED;
+        if (age >= 0 && PlayerList[nLocalPlayer].nNewWeapon == -1)
+        {
+            if (var_34 == 1)
+                gameFrame = NNB_FIRE_VIEW_READY;
+            else if (var_34 == 2 && var_28 == feedback.effect)
+                gameFrame = drawFrame;
+        }
         int const framesPerTick = 1 + (nDouble > 0);
-        int const duration = (SeqSize[feedback.effect] + framesPerTick - 1) / framesPerTick;
-        int const previewFrame = feedback.frame + age * 30 * framesPerTick / 1000;
-        bool const pending = feedback.confirmed < 0 && var_34 == 1 && previewFrame < SeqSize[feedback.effect];
-        bool const confirming = feedback.confirmed >= 0 && var_34 == 2
-                                && (unsigned)(ExNet_PresentationTick() - feedback.confirmed) < (unsigned)duration;
-        if (pending || confirming)
+        int const lead = min(feedback.previewLimit, age * 30 * framesPerTick / 1000);
+        int const preview = NNB_FireViewFrame(feedback, nWeapon, ExNet_PresentationTick() - 1, now, gameFrame, lead);
+        if (preview >= 0)
         {
             var_28 = feedback.effect;
-            drawFrame = min(SeqSize[var_28] - 1, max(drawFrame, previewFrame));
-            yOffset += NNB_FireRecoil(age);
-            NNB_FireDrawn(feedback, timerGetTicks());
+            drawFrame = min(SeqSize[var_28] - 1, preview);
         }
     }
     seq_DrawGunSequence(var_28, drawFrame, xOffset, yOffset, nShade, nPal);

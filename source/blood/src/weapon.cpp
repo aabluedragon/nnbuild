@@ -294,20 +294,24 @@ void WeaponDraw(PLAYER *pPlayer, int a2, int x, int y, int a5)
         v4 = pQAV->at10 - pPlayer->weaponTimer;
 
     auto &feedback = NNB_FireFeedback();
-    int const age = pPlayer == gMe ? NNB_FireAge(feedback, pPlayer->curWeapon, timerGetTicks()) : -1;
-    if (age >= 0)
+    if (pPlayer == gMe && feedback.shot >= 0 && !feedback.viewFinished)
     {
-        QAV *const attack = weaponQAV[feedback.effect];
-        int const previewTick = feedback.frame + age * 120 / 1000;
-        bool const pending = feedback.confirmed < 0 && pPlayer->weaponTimer <= 0 && previewTick < attack->at10;
-        bool const confirming = feedback.confirmed >= 0 && pPlayer->weaponQav == feedback.effect
-                                && gNetFifoTail - 1 - feedback.confirmed < (attack->at10 + kTicsPerFrame - 1) / kTicsPerFrame;
-        if (pending || confirming)
+        uint32_t const now = timerGetTicks();
+        int const age = NNB_FireAge(feedback, pPlayer->curWeapon, now);
+        int gameFrame = NNB_FIRE_VIEW_BLOCKED;
+        if (age >= 0 && !gPaused && gInputMode == INPUT_MODE_0 && !pPlayer->nextWeapon)
         {
-            pQAV = attack;
-            v4 = ClipHigh(pending ? previewTick : ClipLow(previewTick, v4), attack->at10 - 1);
-            y += NNB_FireRecoil(age) << 16;
-            NNB_FireDrawn(feedback, timerGetTicks());
+            if (pPlayer->weaponTimer <= 0)
+                gameFrame = NNB_FIRE_VIEW_READY;
+            else if (pPlayer->weaponQav == feedback.effect)
+                gameFrame = v4;
+        }
+        int const lead = ClipHigh(age * kTicsPerSec / 1000, feedback.previewLimit);
+        int const preview = NNB_FireViewFrame(feedback, pPlayer->curWeapon, gNetFifoTail - 1, now, gameFrame, lead);
+        if (preview >= 0)
+        {
+            pQAV = weaponQAV[feedback.effect];
+            v4 = ClipHigh(preview, pQAV->at10 - 1);
         }
     }
     pQAV->x = x;
@@ -350,7 +354,7 @@ void WeaponPlay(PLAYER *pPlayer)
 void StartQAV(PLAYER *pPlayer, int nWeaponQAV, int a3 = -1, char a4 = 0)
 {
     dassert(nWeaponQAV < kQAVEnd);
-    if (pPlayer == gMe)
+    if (pPlayer == gMe && !netResyncTickAgain())
         NNB_FireConfirm(NNB_FireFeedback(), pPlayer->curWeapon, nWeaponQAV, gNetFifoTail - 1, timerGetTicks());
     pPlayer->weaponQav = nWeaponQAV;
     pPlayer->weaponTimer = weaponQAV[nWeaponQAV]->at10;

@@ -1,6 +1,6 @@
-// Client-side presentation for the first shot of a trigger press. Each game
-// supplies the ready check, sound and weapon artwork. Match the real shot
-// against the input tick to present each effect once.
+// Client-side presentation for the first shot of a trigger press. Match the
+// real shot against the input tick and hand its artwork over once the game
+// reaches the pose already shown by the preview.
 #pragma once
 
 #include <stdint.h>
@@ -14,12 +14,13 @@ struct nnb_firefeedback_t
     int32_t shot = -1;
     int weapon = -1;
     int effect = -1;
-    int frame = 0;
+    int previewLimit = 0;
     int sound = -1;
     uint32_t started = 0;
     int32_t confirmed = -1;
     int32_t predictedSoundAt = -1;
-    int32_t predictedFireAt = -1;
+    int viewFrame = -1;
+    bool viewFinished = false;
     bool drawn = false;
 };
 
@@ -27,8 +28,8 @@ enum
 {
     NNB_FIRE_MATCH_TICKS = 24,
     NNB_FIRE_MATCH_MS = 850,
-    NNB_FIRE_FLASH_MS = 55,
-    NNB_FIRE_RECOIL_MS = 115,
+    NNB_FIRE_VIEW_BLOCKED = -2,
+    NNB_FIRE_VIEW_READY = -1,
 };
 
 inline nnb_firefeedback_t &NNB_FireFeedback()
@@ -59,7 +60,7 @@ static inline unsigned NNB_FirePressed(nnb_firefeedback_t &f, int32_t tick, unsi
     return weapon >= 0 ? pressed : 0;
 }
 
-static inline bool NNB_FirePreview(nnb_firefeedback_t &f, int weapon, int effect, uint32_t now, int frame = 0)
+static inline bool NNB_FirePreview(nnb_firefeedback_t &f, int weapon, int effect, uint32_t now, int previewLimit = 0)
 {
     // Keep an outstanding shot until its effects can be matched, even if a
     // second press races the first shot through the input queue.
@@ -68,12 +69,13 @@ static inline bool NNB_FirePreview(nnb_firefeedback_t &f, int weapon, int effect
     f.shot = f.input;
     f.weapon = weapon;
     f.effect = effect;
-    f.frame = frame;
+    f.previewLimit = previewLimit;
     f.sound = -1;
     f.started = now;
     f.confirmed = -1;
     f.predictedSoundAt = -1;
-    f.predictedFireAt = -1;
+    f.viewFrame = -1;
+    f.viewFinished = false;
     f.drawn = false;
     NNB_FireLog(f, "preview", f.input, now);
     return true;
@@ -133,9 +135,35 @@ static inline int NNB_FireAge(nnb_firefeedback_t const &f, int weapon, uint32_t 
     return f.shot >= 0 && f.weapon == weapon && age < NNB_FIRE_MATCH_MS ? (int)age : -1;
 }
 
-static inline int NNB_FireRecoil(int age)
+// A frame of the matching attack, or READY while the weapon is still idle.
+// Return the preview frame to draw, or -1 to draw the game's animation.
+// Once the game catches up, this press can never re-enter the preview.
+static inline int NNB_FireViewFrame(nnb_firefeedback_t &f, int weapon, int32_t tick, uint32_t now,
+                                  int gameFrame, int previewFrame)
 {
-    if (age < 0 || age >= NNB_FIRE_RECOIL_MS)
-        return 0;
-    return (4 * (NNB_FIRE_RECOIL_MS - age) + NNB_FIRE_RECOIL_MS - 1) / NNB_FIRE_RECOIL_MS;
+    if (f.shot < 0 || f.viewFinished)
+        return -1;
+
+    if (NNB_FireAge(f, weapon, now) < 0 || gameFrame == NNB_FIRE_VIEW_BLOCKED
+        || int64_t(tick) - f.shot > NNB_FIRE_MATCH_TICKS
+        || (gameFrame == NNB_FIRE_VIEW_READY && f.confirmed >= 0 && tick > f.confirmed))
+    {
+        f.viewFinished = true;
+        return -1;
+    }
+
+    if (gameFrame >= 0 && tick >= f.shot && gameFrame >= f.viewFrame)
+    {
+        f.viewFinished = true;
+        NNB_FireLog(f, "handoff", tick, now);
+        return -1;
+    }
+
+    // Keep the last preview pose while the game plays its earlier frames.
+    // An input backlog or a snapshot can delay the handoff.
+    if (gameFrame == NNB_FIRE_VIEW_READY && previewFrame > f.viewFrame)
+        f.viewFrame = previewFrame;
+    if (f.viewFrame >= 0)
+        NNB_FireDrawn(f, now);
+    return f.viewFrame;
 }

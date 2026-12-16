@@ -1043,16 +1043,8 @@ void P_FireWeapon(DukePlayer_t *p)
     {
         if (p->weapon_pos != 0) return;
 
-        if (snum == myconnectindex)
-        {
-            auto &feedback = NNB_FireFeedback();
-            uint32_t const now = timerGetTicks();
-            if (!oldnet_predicting && !Net_ResyncQuiet())
-                NNB_FireConfirm(feedback, p->curr_weapon, p->curr_weapon, movefifoplc - 1, now);
-            else if (oldnet_predicting == PREDICTSTATE_PROCESS && feedback.predictedFireAt < 0 &&
-                     NNB_FireMatches(feedback, p->curr_weapon, g_dukePredict.cursor, now))
-                feedback.predictedFireAt = g_dukePredict.cursor;
-        }
+        if (snum == myconnectindex && !oldnet_predicting && !Net_ResyncQuiet())
+            NNB_FireConfirm(NNB_FireFeedback(), p->curr_weapon, p->curr_weapon, movefifoplc - 1, timerGetTicks());
 
         if (aplWeaponWorksLike[p->curr_weapon][snum]!=KNEE_WEAPON)
             p->ammo_amount[p->curr_weapon]--;
@@ -1247,15 +1239,9 @@ void P_PreviewFire(int32_t tick, input_t const &input)
     if (work != KNEE_WEAPON && p->ammo_amount[weapon] <= 0)
         return;
 
-    int frame = PWEAPON(playerNum, weapon, FireDelay);
-    int sound = PWEAPON(playerNum, weapon, FireSound);
-    if (frame > 8 || work == HANDBOMB_WEAPON || work == TRIPBOMB_WEAPON)
-    {
-        frame = 1;
-        sound = PWEAPON(playerNum, weapon, InitialSound);
-    }
-
-    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks(), max(1, frame))
+    int const sound = PWEAPON(playerNum, weapon, FireDelay) > 8 || work == HANDBOMB_WEAPON || work == TRIPBOMB_WEAPON
+                          ? PWEAPON(playerNum, weapon, InitialSound) : PWEAPON(playerNum, weapon, FireSound);
+    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks())
         && sound > 0 && S_PreviewWeaponSound(sound, p->i) >= 0)
         NNB_FireSoundPlayed(feedback, sound);
 }
@@ -1280,26 +1266,27 @@ void P_DisplayWeapon(int snum)
 
     P_DisplayKneeAnim(weaponShade,snum);
 
-    auto &feedback = NNB_FireFeedback();
-    int const fireAge = snum == myconnectindex && pPlayer->last_weapon < 0 && pPlayer->weapon_pos == 0
-                        ? NNB_FireAge(feedback, pPlayer->curr_weapon, timerGetTicks()) : -1;
-    if (fireAge >= 0 && fireAge < NNB_FIRE_FLASH_MS)
+    if (snum == myconnectindex && numplayers > 1)
     {
-        weaponFrame = max(weaponFrame, feedback.frame);
-        NNB_FireDrawn(feedback, timerGetTicks());
-        if (!(PWEAPON(snum, pPlayer->curr_weapon, Flags) & WEAPON_NOVISIBLE))
-            weaponShade = min(weaponShade, 0);
-    }
-    else if (fireAge >= NNB_FIRE_FLASH_MS && feedback.drawn && weaponFrame == feedback.frame)
-    {
-        int32_t const viewTick = oldnet_predicting || (numplayers > 1 && snum == myconnectindex)
-                                 ? g_dukePredict.cursor - 1 : movefifoplc - 1;
-        int32_t const fireTick = feedback.predictedFireAt >= 0 ? feedback.predictedFireAt : feedback.confirmed;
-        if (fireTick >= 0 && viewTick >= fireTick && viewTick - fireTick <= 1)
-            ++weaponFrame;
-    }
-    weaponYOffset -= NNB_FireRecoil(fireAge);
+        auto &feedback = NNB_FireFeedback();
+        uint32_t const now = timerGetTicks();
+        int32_t const tick = g_dukePredict.cursor - 1;
+        int gameFrame = NNB_FIRE_VIEW_BLOCKED;
+        if (pPlayer->last_weapon < 0 && pPlayer->weapon_pos == 0 && !pPlayer->holster_weapon
+            && !ud.pause_on && !(ud.gm & MODE_MENU))
+            gameFrame = weaponFrame > 0 ? weaponFrame : NNB_FIRE_VIEW_READY;
 
+        // The predicted player normally supplies the full animation. A
+        // scripted weapon can still be waiting for its first simulation tick.
+        int const preview = NNB_FireViewFrame(feedback, pPlayer->curr_weapon, tick, now, gameFrame, 1);
+        if (preview >= 0)
+            weaponFrame = preview;
+        else if (weaponFrame > 0 && NNB_FireMatches(feedback, pPlayer->curr_weapon, tick, now))
+            NNB_FireDrawn(feedback, now);
+    }
+
+    // Ion Fury's drawing events also read the player's kickback counter.
+    // Supply the view's frame for those events, then restore the counter.
     auto const savedFrame = pPlayer->kickback_pic;
     bool const scriptedFrame = FURY && weaponFrame != savedFrame;
     if (scriptedFrame)

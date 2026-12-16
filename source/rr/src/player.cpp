@@ -2268,22 +2268,22 @@ void P_PreviewFire(int32_t tick, input_t const &input)
         || (p->ammo_amount[weapon] <= 0 && weapon != KNEE_WEAPON && weapon != SLINGBLADE_WEAPON))
         return;
 
-    int frame = 1, sound = -1;
+    int sound = -1;
     switch (DYNAMICWEAPONMAP(weapon))
     {
     case PISTOL_WEAPON__STATIC: sound = PISTOL_FIRE; break;
-    case SHOTGUN_WEAPON__STATIC: frame = 4; sound = SHOTGUN_FIRE; break;
-    case CHAINGUN_WEAPON__STATIC: frame = 3; sound = CHAINGUN_FIRE; break;
-    case MOTORCYCLE_WEAPON__STATIC: frame = 2; sound = CHAINGUN_FIRE; break;
+    case SHOTGUN_WEAPON__STATIC: sound = SHOTGUN_FIRE; break;
+    case CHAINGUN_WEAPON__STATIC:
+    case MOTORCYCLE_WEAPON__STATIC: sound = CHAINGUN_FIRE; break;
     case RPG_WEAPON__STATIC:
-    case CHICKEN_WEAPON__STATIC: frame = 4; sound = RPG_SHOOT; break;
-    case KNEE_WEAPON__STATIC: frame = 3; sound = 426; break;
-    case SLINGBLADE_WEAPON__STATIC: frame = 3; sound = 252; break;
-    case FREEZE_WEAPON__STATIC: frame = 5; sound = CAT_FIRE; break;
+    case CHICKEN_WEAPON__STATIC: sound = RPG_SHOOT; break;
+    case KNEE_WEAPON__STATIC: sound = 426; break;
+    case SLINGBLADE_WEAPON__STATIC: sound = 252; break;
+    case FREEZE_WEAPON__STATIC: sound = CAT_FIRE; break;
     default: break;
     }
 
-    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks(), frame)
+    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks())
         && sound >= 0 && A_PlaySound(sound, p->i) >= 0)
         NNB_FireSoundPlayed(feedback, sound);
 }
@@ -2334,19 +2334,17 @@ void P_DisplayWeapon(void)
     int weaponY       = klabs(pPlayer->look_ang) / 9;
     int weaponYOffset = 80 - (pPlayer->weapon_pos * pPlayer->weapon_pos);
     int weaponShade   = (RR && pPlayer->cursectnum >= 0 && g_shadedSector[pPlayer->cursectnum]) ? 16 : (sprite[pPlayer->i].shade <= 24 ? sprite[pPlayer->i].shade : 24);
-    auto &feedback = NNB_FireFeedback();
-    int const fireAge = screenpeek == myconnectindex && pPlayer->last_weapon < 0 && pPlayer->weapon_pos == 0
-                        ? NNB_FireAge(feedback, pPlayer->curr_weapon, timerGetTicks()) : -1;
-    if (fireAge >= 0 && fireAge < NNB_FIRE_FLASH_MS)
+    if (screenpeek == myconnectindex)
     {
-        displayFrame = max((int)displayFrame, feedback.frame);
-        NNB_FireDrawn(feedback, timerGetTicks());
-        weaponShade = min(weaponShade, 0);
+        int gameFrame = NNB_FIRE_VIEW_BLOCKED;
+        if (pPlayer->last_weapon < 0 && pPlayer->weapon_pos == 0 && !pPlayer->holster_weapon && !ud.pause_on
+            && !(pPlayer->gm & MODE_MENU))
+            gameFrame = displayFrame > 0 ? displayFrame : NNB_FIRE_VIEW_READY;
+        int const preview = NNB_FireViewFrame(NNB_FireFeedback(), pPlayer->curr_weapon,
+                                              movefifoplc - 1, timerGetTicks(), gameFrame, 1);
+        if (preview >= 0)
+            displayFrame = preview;
     }
-    else if (fireAge >= NNB_FIRE_FLASH_MS && feedback.confirmed >= 0
-             && movefifoplc - feedback.confirmed <= 6 && displayFrame == feedback.frame)
-        ++displayFrame;
-    weaponYOffset -= NNB_FireRecoil(fireAge);
 
     int32_t weaponBits = 0;
     UNREFERENCED_PARAMETER(weaponBits);

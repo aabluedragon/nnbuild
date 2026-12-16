@@ -72,6 +72,7 @@ void pNextState(PANEL_SPRITEp psp);
 void pStatePlusOne(PANEL_SPRITEp psp);
 void pSetState(PANEL_SPRITEp psp, PANEL_STATEp panel_state);
 void pStateControl(PANEL_SPRITEp psp);
+static PANEL_STATEp pWeaponAttackState(PANEL_SPRITE const *psp, int weapon);
 
 int DoPanelFall(PANEL_SPRITEp psp);
 int DoBeginPanelFall(PANEL_SPRITEp psp);
@@ -3470,10 +3471,7 @@ pShotgunRest(PANEL_SPRITEp psp)
                 psp->PlayerP->WpnShotgunLastShell = ammo-1;
 
             DoPlayerChooseYell(psp->PlayerP);
-            if (psp->PlayerP->WpnShotgunType==0)
-                pSetState(psp, ps_ShotgunFire);
-            else
-                pSetState(psp, ps_ShotgunAutoFire);
+            pSetState(psp, pWeaponAttackState(psp, WPN_SHOTGUN));
         }
         if (!WeaponOK(psp->PlayerP))
             return;
@@ -3876,10 +3874,7 @@ pRailRest(PANEL_SPRITEp psp)
             //PlaySound(DIGI_RAILPWRUP, &psp->PlayerP->posx, &psp->PlayerP->posy, &psp->PlayerP->posz, v3df_follow);
 
             DoPlayerChooseYell(psp->PlayerP);
-            if (psp->PlayerP->WpnRailType == 0)
-                pSetState(psp, ps_RailFire);
-            else
-                pSetState(psp, ps_RailFireEMP);
+            pSetState(psp, pWeaponAttackState(psp, WPN_RAIL));
         }
     }
     else
@@ -4305,8 +4300,7 @@ pHotheadRest(PANEL_SPRITEp psp)
             }
 
             DoPlayerChooseYell(psp->PlayerP);
-            //pSetState(psp, psp->ActionState);
-            pSetState(psp, HotheadAttackStates[psp->PlayerP->WpnFlameType]);
+            pSetState(psp, pWeaponAttackState(psp, WPN_HOTHEAD));
             psp->over[0].xoff = HOTHEAD_FINGER_XOFF-1;
             psp->over[0].yoff = HOTHEAD_FINGER_YOFF-10;
         }
@@ -4895,12 +4889,12 @@ pMicroRest(PANEL_SPRITEp psp)
             {
             case 0:
             case 1:
-                pSetState(psp, ps_MicroSingleFire);
+                pSetState(psp, pWeaponAttackState(psp, WPN_MICRO));
                 DoPlayerChooseYell(psp->PlayerP);
                 break;
             case 2:
                 if (psp->PlayerP->WpnRocketNuke > 0)
-                    pSetState(psp, ps_MicroSingleFire);
+                    pSetState(psp, pWeaponAttackState(psp, WPN_MICRO));
                 break;
             }
         }
@@ -6973,7 +6967,7 @@ pFistRest(PANEL_SPRITEp psp)
                 psp->PlayerP->WpnKungFuMove = 2;
             }
 #else
-            psp->ActionState = ps_FistSwing;
+            psp->ActionState = pWeaponAttackState(psp, WPN_FIST);
             psp->PlayerP->WpnKungFuMove = 0;
 #endif
 
@@ -7467,6 +7461,22 @@ static int SW_CrossplayIsNativePanelWeaponTile(short picnum)
     return FALSE;
 }
 
+// The first native attack pose, including weapon modes that select their own
+// panel states at the moment of firing.
+static PANEL_STATEp pWeaponAttackState(PANEL_SPRITE const *psp, int weapon)
+{
+    auto const pp = psp->PlayerP;
+    switch (weapon)
+    {
+    case WPN_FIST: return ps_FistSwing;
+    case WPN_SHOTGUN: return pp->WpnShotgunType == 0 ? ps_ShotgunFire : ps_ShotgunAutoFire;
+    case WPN_RAIL: return pp->WpnRailType == 0 ? ps_RailFire : ps_RailFireEMP;
+    case WPN_HOTHEAD: return HotheadAttackStates[pp->WpnAmmo[WPN_HOTHEAD] < 10 ? 0 : pp->WpnFlameType];
+    case WPN_MICRO: return ps_MicroSingleFire;
+    default: return psp->ActionState;
+    }
+}
+
 void pPreviewFire(PLAYERp pp, int32_t tick, unsigned buttons)
 {
     auto const panel = pp->CurWpn;
@@ -7495,19 +7505,7 @@ void pPreviewFire(PLAYERp pp, int32_t tick, unsigned buttons)
     default: break;
     }
 
-    // Locate the first visible attack frame in the panel's own animation.
-    // Some guns have a full-bright frame immediately after the fire callback.
-    auto state = panel->ActionState;
-    int pic = state->picndx;
-    for (int i = 0; i < 8 && state && state != panel->RestState; ++i, state = state->NextState)
-    {
-        if (TEST(state->flags, psf_ShadeNone) && !TEST(state->flags, psf_QuickCall))
-        {
-            pic = state->picndx;
-            break;
-        }
-    }
-    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks(), pic)
+    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks())
         && sound >= 0 && PlaySound(sound, &pp->posx, &pp->posy, &pp->posz, v3df_dontpan | v3df_doppler) >= 0)
         NNB_FireSoundPlayed(feedback, sound);
 }
@@ -7579,20 +7577,22 @@ pDisplaySprites(PLAYERp pp)
         else
             picnum = psp->picndx;
 
-        auto &feedback = NNB_FireFeedback();
-        int const age = pp == Player + myconnectindex && psp == pp->CurWpn && !DrawBeforeView
-                        ? NNB_FireAge(feedback, u->WeaponNum, timerGetTicks()) : -1;
-        bool const fireFlash = age >= 0 && age < NNB_FIRE_FLASH_MS;
-        if (fireFlash)
+        PANEL_STATE const *drawState = psp->State;
+        if (pp == Player + myconnectindex && psp == pp->CurWpn && !DrawBeforeView)
         {
-            picnum = feedback.frame;
-            NNB_FireDrawn(feedback, timerGetTicks());
+            PANEL_STATE const *const attack = pWeaponAttackState(psp, u->WeaponNum);
+            bool const canDraw = attack && psp->State && !TEST(attack->flags, psf_QuickCall)
+                && !UsingMenus && !GamePaused && !TEST(pp->Flags, PF_DEAD | PF_WEAPON_RETRACT | PF_VIEW_FROM_OUTSIDE)
+                && !TEST(psp->flags, PANF_RELOAD | PANF_WEAPON_HIDE);
+            int gameFrame = NNB_FIRE_VIEW_BLOCKED;
+            if (canDraw)
+                gameFrame = psp->State == psp->RestState ? NNB_FIRE_VIEW_READY : 0;
+            if (NNB_FireViewFrame(NNB_FireFeedback(), u->WeaponNum, movefifoplc - 1, timerGetTicks(), gameFrame, 0) >= 0)
+            {
+                drawState = attack;
+                picnum = drawState->picndx;
+            }
         }
-        else if (age >= NNB_FIRE_FLASH_MS && feedback.confirmed >= 0
-                 && movefifoplc - feedback.confirmed <= 2 && picnum == feedback.frame
-                 && psp->State && psp->State->NextState && !TEST(psp->State->NextState->flags, psf_QuickCall))
-            picnum = psp->State->NextState->picndx;
-        y += NNB_FireRecoil(age);
 
         // UK panzies have to have darts instead of shurikens.
         if (gs.Darts)
@@ -7790,7 +7790,7 @@ pDisplaySprites(PLAYERp pp)
             y2 = windowxy2.y;
         }
 
-        if ((psp->State && TEST(psp->State->flags, psf_Xflip)) || TEST(psp->flags, PANF_XFLIP))
+        if ((drawState && TEST(drawState->flags, psf_Xflip)) || TEST(psp->flags, PANF_XFLIP))
         {
             // this is what you have to do to x-flip
             ang = NORM_ANGLE(ang + 1024);
@@ -7798,15 +7798,13 @@ pDisplaySprites(PLAYERp pp)
         }
 
         // shading
-        if (psp->State && TEST(psp->State->flags, psf_ShadeHalf|psf_ShadeNone))
+        if (drawState && TEST(drawState->flags, psf_ShadeHalf|psf_ShadeNone))
         {
-            if (TEST(psp->State->flags, psf_ShadeNone))
+            if (TEST(drawState->flags, psf_ShadeNone))
                 shade = 0;
-            else if (TEST(psp->State->flags, psf_ShadeHalf))
+            else if (TEST(drawState->flags, psf_ShadeHalf))
                 shade /= 2;
         }
-        if (fireFlash)
-            shade = min<short>(shade, 0);
 
         if (pal == PALETTE_DEFAULT && !(crossplayForeignLevel && (isWeaponSprite || isNativePanelWeaponTile)))
         {
@@ -7951,11 +7949,12 @@ pSetState(PANEL_SPRITEp psp, PANEL_STATEp panel_state)
     PRODUCTION_ASSERT(psp);
     ASSERT(ValidPtr(psp));
     auto const pp = Player + myconnectindex;
-    if (psp == pp->CurWpn && panel_state && panel_state == psp->ActionState
+    if (psp == pp->CurWpn && panel_state && !SW_NetResyncRerun()
         && (unsigned)pp->PlayerSprite < MAXSPRITES && User[pp->PlayerSprite])
     {
         int const weapon = User[pp->PlayerSprite]->WeaponNum;
-        NNB_FireConfirm(NNB_FireFeedback(), weapon, weapon, movefifoplc, timerGetTicks());
+        if (panel_state == psp->ActionState || panel_state == pWeaponAttackState(psp, weapon))
+            NNB_FireConfirm(NNB_FireFeedback(), weapon, weapon, movefifoplc - 1, timerGetTicks());
     }
     psp->tics = 0;
     psp->State = panel_state;

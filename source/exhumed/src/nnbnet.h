@@ -113,6 +113,7 @@ int  ExNet_ScoreHostHeadless(void);        // the host has no window and does no
 // is then not in the world: invisible, intangible, not hurt, no target, and it
 // touches nothing (player.cpp). Nonzero for that player.
 int  ExNet_PlayerSpectates(int player);
+bool ExNet_ResyncQuiet(void);
 
 // ---- masterserver / lobby --------------------------------------------------
 void ExNet_HostAdvertise(void);                // host heartbeat + NAT punch service

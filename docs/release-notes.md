@@ -8,13 +8,15 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- **Fixed repeated weapon sounds in Duke Nukem 3D multiplayer.** When a
-  host state causes the client to replay a predicted tick, the audio mixer
-  skips one-shot effects it already played from the local player for that
-  tick. This fixes repeated rocket launches, shotgun pumps, and other
-  weapon sounds while keeping the sounds of subsequent shots.
+- **Fixed weapon animations briefly snapping back in online play.** The
+  local animation starts with the player's input and continues smoothly
+  when the server confirms the shot or swing. This applies to Shadow
+  Warrior, Duke Nukem 3D and games using its runtime, Blood, Redneck
+  Rampage, and Exhumed/PowerSlave.
+- **Fixed Duke Nukem 3D ambient sounds repeating online.** Ambient sound
+  emitters now advance only as the match plays forward.
 
-NNBuild 1.0.42 plays online with 1.0.40 and 1.0.41. Every player needs at least 1.0.40.
+NNBuild 1.0.43 plays online with 1.0.40 through 1.0.42. Every player needs at least 1.0.40.
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 
 ## Downloads
