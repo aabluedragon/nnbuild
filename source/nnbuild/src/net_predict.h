@@ -75,6 +75,8 @@ void Net_UseOriginalPointers(void);
 void Net_BeginFuryDraw(void);
 void Net_EndFuryDraw(void);
 void Net_ForgetFuryDraw(void);
+extern int g_furyRecoilVar;
+void Net_FuryRecoilWritten(void);
 
 enum class NetEffect : uint8_t { Sound, WeaponFlash, ScriptFlash, ProjectileFlash };
 bool Net_CanPresentEffect(NetEffect effect, int source, int detail);

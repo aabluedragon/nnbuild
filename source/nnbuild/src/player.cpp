@@ -1274,7 +1274,20 @@ void P_DisplayWeapon(int snum)
         int gameFrame = NNB_FIRE_VIEW_BLOCKED;
         if (pPlayer->last_weapon < 0 && pPlayer->weapon_pos == 0 && !pPlayer->holster_weapon
             && !ud.pause_on && !(ud.gm & MODE_MENU))
+        {
+            // Fury draws its HUD from the game's scripted player state. Use
+            // the already-predicted weapon clock for ordinary attacks, while
+            // leaving scripted alternate fire and reloads on their own path.
+            if (FURY && feedback.shot >= 0 && tick >= feedback.shot && feedback.weapon == pPlayer->curr_weapon
+                && predictedPlayer.curr_weapon == pPlayer->curr_weapon && predictedPlayer.last_weapon < 0
+                && predictedPlayer.weapon_pos == 0 && !predictedPlayer.holster_weapon
+                && !pPlayer->reloading && !predictedPlayer.reloading && !pPlayer->rapid_fire_hold
+                && !predictedPlayer.rapid_fire_hold && !Gv_GetVarByLabel("press_alt", 0, pPlayer->i, snum)
+                && !Gv_GetVarByLabel("w0alt", 0, pPlayer->i, snum)
+                && !Gv_GetVarByLabel("weapon1_alt", 0, pPlayer->i, snum))
+                weaponFrame = predictedPlayer.kickback_pic;
             gameFrame = weaponFrame > 0 ? weaponFrame : NNB_FIRE_VIEW_READY;
+        }
 
         // The predicted player normally supplies the full animation. A
         // scripted weapon can still be waiting for its first simulation tick.

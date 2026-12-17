@@ -530,6 +530,21 @@ static void Net_InitializeGameVarPointers(void)
 }
 
 static bool using_predicted_pointers;
+int g_furyRecoilVar = -1;
+static bool furyRecoilWritten;
+static int32_t furyRecoilTick = -1;
+
+void Net_FuryRecoilWritten(void)
+{
+    extern int g_nnbSimDepth;
+    int32_t const tick = movefifoplc - 1;
+    if (g_nnbSimDepth && !oldnet_predicting && tick > furyRecoilTick)
+    {
+        furyRecoilTick = tick;
+        furyRecoilWritten = true;
+    }
+}
+
 static void Net_InitializePredictionData(void)
 {
     if (Net_PredictionOff() || (g_player[myconnectindex].ps == NULL))
@@ -539,7 +554,7 @@ static void Net_InitializePredictionData(void)
         OSD_Printf("^02Prediction Code Error! Tried to init prediction while currently using predicted pointers!\n");
 
     originalPlayer        = g_player[myconnectindex].ps;
-    Net_ForgetFuryDraw();
+    g_furyRecoilVar        = FURY ? hash_find(&h_gamevars, "weapon_recoilamt") : -1;
     oldnet_predictcontext = NOT_PREDICTABLE;  // Must be initialized to NOT_PREDICTABLE.
     Net_InitializeGameVarPointers();
     Net_UseOriginalPointers();
@@ -548,6 +563,7 @@ static void Net_InitializePredictionData(void)
 
 void Net_InitializePrediction(void)
 {
+    Net_ForgetFuryDraw();
     NNB_PredictEaseStop(&g_predictionEase);
     Net_InitializePredictionData();
 }
@@ -576,6 +592,10 @@ void Net_InitializePredictionKeepView(void)
     predictedPlayer.scream_voice = scream_voice;
     if (view.tick > movefifoplc)
         Net_DoPrediction(PREDICTSTATE_CORRECT, view.tick);
+    // The local drawing variables have their own clock. Restarting them on
+    // every snapshot restarts the script's recoil decay with the host's value.
+    if (view.sprite != predictedPlayer.i || (view.dead == 0) != (predictedPlayer.dead_flag == 0))
+        Net_ForgetFuryDraw();
     Net_EasePredictionChange(view);
 }
 
@@ -624,10 +644,9 @@ void Net_UseOriginalPointers(void)
     using_predicted_pointers = false;
 }
 
-// NNBuild: Ion Fury draws from the game's own state, the prediction only moves the view.
-// Its player script (the APLAYER actor: most of the weapon logic, press_alt
-// and the like counting down) is not run by the prediction, so the predicted
-// weapon ran on without it (the baton held at frames 51/52 instead of 48/49).
+// Ion Fury's HUD needs the game's weapon script state (alternate fire, reloads,
+// and the player actor's counters). The view comes from prediction, and
+// P_DisplayWeapon uses the predicted animation clock for ordinary attacks.
 // And its drawing code keeps values of its own from frame to frame in game
 // variables (smooth_weaponcount, the baton's smoothed frame): in the predicted
 // copy, reset from the game every tick, those jumped back each tick, and the
@@ -676,7 +695,10 @@ void Net_BeginFuryDraw(void)
             for (int p = 0; p < MAXPLAYERS; p++)
             {
                 intptr_t const game = original_pValues[i][p];
-                if (!(furyDrawKeeps[i] & 2) || game != furyDrawLast_pValues[i][p])
+                // Consecutive shots can write the same recoil amount. A
+                // fresh write starts the decay again, even if the value agrees.
+                bool const recoil = furyRecoilWritten && i == g_furyRecoilVar && p == myconnectindex;
+                if (recoil || !(furyDrawKeeps[i] & 2) || game != furyDrawLast_pValues[i][p])
                     furyDraw_pValues[i][p] = game;
                 furyDrawLast_pValues[i][p] = game;
             }
@@ -694,6 +716,7 @@ void Net_BeginFuryDraw(void)
             var.lValue = furyDraw_lValue[i];
         }
     }
+    furyRecoilWritten = false;
 
     // The game's player, seen from where the prediction has it.
     DukePlayer_t const &v = predictedPlayer;
@@ -773,9 +796,11 @@ void Net_EndFuryDraw(void)
     g_player[myconnectindex].ps = &predictedPlayer;
 }
 
-// The variables are made again (a new game, a loaded game): start again.
+// A new game or player life starts with fresh local drawing state.
 void Net_ForgetFuryDraw(void)
 {
+    furyRecoilWritten = false;
+    furyRecoilTick = -1;
     Bmemset(furyDrawKeeps, 0, sizeof(furyDrawKeeps));
     for (int i = 0; i < MAXGAMEVARS; i++)
     {

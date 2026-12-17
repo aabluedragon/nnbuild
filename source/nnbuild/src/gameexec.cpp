@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "communityapi.h"
 #include "duke3d.h"
 #include "nnbjs.h"
+#include "net_predict.h"
 #include "gamedef.h"
 #include "scriplib.h"
 
@@ -1312,7 +1313,9 @@ static int X_DoExecute(void)
 
         case CON_SETVAR_PLAYER:
             insptr++;
-            if (Gv_ForEveryPlayer(aGameVars[*insptr], vm.playerNum))
+            if (*insptr == g_furyRecoilVar)
+                Gv_SetVarX(*insptr, insptr[1]);
+            else if (Gv_ForEveryPlayer(aGameVars[*insptr], vm.playerNum))
                 for (int p = 0; p < MAXPLAYERS; p++)
                     aGameVars[*insptr].pValues[p] = insptr[1];
             else

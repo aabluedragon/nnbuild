@@ -8,15 +8,13 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- **Fixed weapon animations briefly snapping back in online play.** The
-  local animation starts with the player's input and continues smoothly
-  when the server confirms the shot or swing. This applies to Shadow
-  Warrior, Duke Nukem 3D and games using its runtime, Blood, Redneck
-  Rampage, and Exhumed/PowerSlave.
-- **Fixed Duke Nukem 3D ambient sounds repeating online.** Ambient sound
-  emitters now advance only as the match plays forward.
+- **Fixed repeated camera shake in Ion Fury and Aftershock online.** Camera
+  recoil follows the local shot and settles as the animation finishes.
+- **Smoothed online firing animations in Ion Fury and Shadow Warrior.**
+  Firing and melee poses advance from local input while the server
+  confirms the action.
 
-NNBuild 1.0.43 plays online with 1.0.40 through 1.0.42. Every player needs at least 1.0.40.
+NNBuild 1.0.44 plays online with 1.0.40 through 1.0.43. Every player needs at least 1.0.40.
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 
 ## Downloads

@@ -1635,12 +1635,17 @@ static FORCE_INLINE void __fastcall setvar__(int const gameVar, int const newVal
     {
         default:                var.lValue = newValue; break;
         case GAMEVAR_PERPLAYER:
-            if (Gv_ForEveryPlayer(var, playerNum))
+        {
+            bool const everyone = Gv_ForEveryPlayer(var, playerNum);
+            if (everyone)
                 for (int p = 0; p < MAXPLAYERS; p++)
                     var.pValues[p] = newValue;
             else
                 var.pValues[playerNum & (MAXPLAYERS - 1)] = newValue;
+            if (gameVar == g_furyRecoilVar && (everyone || playerNum == myconnectindex))
+                Net_FuryRecoilWritten();
             break;
+        }
         case GAMEVAR_PERACTOR:  GV_ACTOR_WRITE(gameVar, spriteNum); var.pValues[spriteNum & (MAXSPRITES - 1)] = newValue; break;
         case GAMEVAR_RAWQ16PTR:
         case GAMEVAR_INT32PTR:
