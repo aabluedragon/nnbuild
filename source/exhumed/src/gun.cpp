@@ -500,18 +500,15 @@ void Gun_PreviewFire(int32_t tick, PlayerInput const &input)
         return;
 
     int const sequence = SeqOffsets[WeaponInfo[weapon].nSeq] + WeaponInfo[weapon].b[2];
-    int frame = 0, sound = -1;
+    int sound = -1;
     for (int i = 0; i < SeqSize[sequence]; ++i)
     {
         sound = seq_GetFrameSound(sequence, i);
         if (sound >= 0 || (seq_GetFrameFlag(sequence, i) & 4))
-        {
-            frame = i;
             break;
-        }
     }
 
-    if (NNB_FirePreview(feedback, weapon, sequence, timerGetTicks(), frame)
+    if (NNB_FirePreview(feedback, weapon, sequence, timerGetTicks(), SeqSize[sequence] - 1)
         && sound >= 0 && D3PlayFX(sound, player.nSprite) >= 0)
         NNB_FireSoundPlayed(feedback, sound);
 }
@@ -1396,11 +1393,7 @@ void DrawWeapons(int smooth)
         s_kexWeaponJumpBob = 0;
     }
 
-    if (nWeapon == 3 && var_34 == 1) {
-        // If the weapon is the flamer, draw the pilot light that sits at the muzzle.
-        seq_DrawPilotLightSeq(xOffset, yOffset);
-    }
-    else if ((nWeapon == 8 || nWeapon == 9) && windowxy2.y != 0)
+    if ((nWeapon == 8 || nWeapon == 9) && windowxy2.y != 0)
     {
         // If the current "weapon" is either the normal or explosive death arm (which are treated as "weapons"),
         // and the window's Y does not equal zero (to avoid inadvertent division by zero below), we determine
@@ -1435,6 +1428,7 @@ void DrawWeapons(int smooth)
 
     auto &feedback = NNB_FireFeedback();
     int drawFrame = PlayerList[nLocalPlayer].nWeaponFrame;
+    int drawState = var_34;
     if (feedback.shot >= 0 && !feedback.viewFinished)
     {
         uint32_t const now = timerGetTicks();
@@ -1452,16 +1446,21 @@ void DrawWeapons(int smooth)
         int const preview = NNB_FireViewFrame(feedback, nWeapon, ExNet_PresentationTick() - 1, now, gameFrame, lead);
         if (preview >= 0)
         {
+            drawState = 2;
             var_28 = feedback.effect;
             drawFrame = min(SeqSize[var_28] - 1, preview);
         }
+    }
+    if (nWeapon == 3 && drawState == 1) {
+        // If the weapon is the flamer, draw the pilot light that sits at the muzzle.
+        seq_DrawPilotLightSeq(xOffset, yOffset);
     }
     seq_DrawGunSequence(var_28, drawFrame, xOffset, yOffset, nShade, nPal);
 
     if (nWeapon != kWeaponM60)
         return;
 
-    switch (var_34)
+    switch (drawState)
     {
         default:
             return;
@@ -1492,7 +1491,7 @@ void DrawWeapons(int smooth)
                 nSeqOffset = var_30 + 4;
             }
 
-            seq_DrawGunSequence(nSeqOffset, PlayerList[nLocalPlayer].nWeaponFrame, xOffset, yOffset, nShade, nPal);
+            seq_DrawGunSequence(nSeqOffset, drawFrame, xOffset, yOffset, nShade, nPal);
             return;
         }
         case 1:
@@ -1530,7 +1529,7 @@ void DrawWeapons(int smooth)
         {
             int nClip = nPlayerClip[nLocalPlayer];
 
-            short dx = PlayerList[nLocalPlayer].nWeaponFrame;
+            short dx = drawFrame;
 
             if (nClip <= 0) {
                 return;

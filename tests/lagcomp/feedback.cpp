@@ -91,6 +91,18 @@ int main()
     assert(NNB_FireViewFrame(view, 13, 104, 1380, 6, 6) == -1);
     assert(NNB_FireViewFrame(view, 13, 105, 1390, 1, 6) == -1);
 
+    // The local clock can advance while the same attack is visible on the
+    // game clock. A same-frame confirmation must not stop that progress.
+    view = {};
+    assert(NNB_FirePressed(view, 100, 1, 3) == 1);
+    assert(NNB_FirePreview(view, 3, 5, 1500));
+    assert(NNB_FireViewFrame(view, 3, 97, 1500, NNB_FIRE_VIEW_READY, 0) == 0);
+    NNB_FireConfirm(view, 3, 5, 100, 1560);
+    assert(NNB_FireViewFrame(view, 3, 100, 1560, 0, 2) == 2);
+    assert(NNB_FireViewFrame(view, 3, 101, 1590, 1, 3) == 3);
+    assert(NNB_FireViewFrame(view, 3, 100, 1620, 0, 4) == 4);
+    assert(NNB_FireViewFrame(view, 3, 103, 1630, 4, 4) == -1);
+
     // A weapon put away during the input window ends its preview.
     view = {};
     assert(NNB_FirePressed(view, 32, 1, 3) == 1);

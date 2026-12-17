@@ -8,13 +8,15 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- **Fixed repeated camera shake in Ion Fury and Aftershock online.** Camera
-  recoil follows the local shot and settles as the animation finishes.
-- **Smoothed online firing animations in Ion Fury and Shadow Warrior.**
-  Firing and melee poses advance from local input while the server
-  confirms the action.
+- **Fixed Shadow Warrior sword and shuriken animations online.** Predicted
+  swings use one sword pose, and the shuriken hand returns to idle after the
+  throw when the player releases fire. Paired Uzis and weapon overlays use
+  the same local animation clock.
+- **Smoothed multiplayer firing animations.** Local poses keep advancing
+  while the host catches up. Blood, Exhumed/PowerSlave and Redneck Rampage
+  use longer previews based on their weapon sequences.
 
-NNBuild 1.0.44 plays online with 1.0.40 through 1.0.43. Every player needs at least 1.0.40.
+NNBuild 1.0.45 plays online with 1.0.40 through 1.0.44. Every player needs at least 1.0.40.
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 
 ## Downloads
@@ -27,7 +29,7 @@ See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.ht
 | Linux, ARM64 | `nnbuild-linux-arm64.tar.gz` | glibc 2.35 or later, SDL2 |
 | Linux, ARMv7 (32-bit ARM) | `nnbuild-linux-armv7l.tar.gz` | glibc 2.35 or later, SDL2 |
 | macOS, Apple silicon | `nnbuild-macos-arm64.zip` | macOS 15 or later |
-| macOS, Intel | `nnbuild-macos-x64.zip` | macOS 14 or later |
+| macOS, Intel | `nnbuild-macos-x64.zip` | macOS 15 or later |
 
 The downloads contain the program only. You also need the data files of each
 game you want to play, from your own copy of that game. See

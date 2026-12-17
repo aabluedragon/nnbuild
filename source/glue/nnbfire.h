@@ -152,6 +152,10 @@ static inline int NNB_FireViewFrame(nnb_firefeedback_t &f, int weapon, int32_t t
         return -1;
     }
 
+    // Keep progressing on the local clock while the matching game action is
+    // visible but behind. Consider the current local pose before handing off.
+    if (previewFrame > f.viewFrame)
+        f.viewFrame = previewFrame;
     if (gameFrame >= 0 && tick >= f.shot && gameFrame >= f.viewFrame)
     {
         f.viewFinished = true;
@@ -159,10 +163,6 @@ static inline int NNB_FireViewFrame(nnb_firefeedback_t &f, int weapon, int32_t t
         return -1;
     }
 
-    // Keep the last preview pose while the game plays its earlier frames.
-    // An input backlog or a snapshot can delay the handoff.
-    if (gameFrame == NNB_FIRE_VIEW_READY && previewFrame > f.viewFrame)
-        f.viewFrame = previewFrame;
     if (f.viewFrame >= 0)
         NNB_FireDrawn(f, now);
     return f.viewFrame;

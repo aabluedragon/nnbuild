@@ -2256,16 +2256,60 @@ static int P_DisplayAccess(int accessShade)
     return 1;
 }
 
+// The local clock can display the part of a Redneck Rampage fire cycle whose
+// timing is known at the trigger press. Reload and weapon selection use the
+// game's result, as do the throw/release decisions of dynamite.
+static int P_WeaponPreviewLimit(DukePlayer_t const *p)
+{
+    if (!RR)
+        return 1;
+
+    switch (DYNAMICWEAPONMAP(p->curr_weapon))
+    {
+    case PISTOL_WEAPON__STATIC:
+        return p->ammo_amount[PISTOL_WEAPON] == 1 ? 2 : 21;
+    case SHOTGUN_WEAPON__STATIC:
+        return 15;
+    case CHAINGUN_WEAPON__STATIC:
+        return 12;
+    case KNEE_WEAPON__STATIC:
+    case SLINGBLADE_WEAPON__STATIC:
+        return 15;
+    case RPG_WEAPON__STATIC:
+    case CHICKEN_WEAPON__STATIC:
+        return 33;
+    case SHRINKER_WEAPON__STATIC:
+    case FREEZE_WEAPON__STATIC:
+    case TRIPBOMB_WEAPON__STATIC:
+    case BOAT_WEAPON__STATIC:
+        return 20;
+    case BOWLINGBALL_WEAPON__STATIC:
+        return 40;
+    case GROW_WEAPON__STATIC:
+        return 3;
+    case DEVISTATOR_WEAPON__STATIC:
+    case MOTORCYCLE_WEAPON__STATIC:
+        return 4;
+    case HANDBOMB_WEAPON__STATIC:
+        return 6;
+    case HANDREMOTE_WEAPON__STATIC:
+        return 39;
+    default:
+        return 1;
+    }
+}
+
 void P_PreviewFire(int32_t tick, input_t const &input)
 {
     auto const p = g_player[myconnectindex].ps;
     int const weapon = p && (unsigned)p->i < MAXSPRITES && sprite[p->i].extra > 0 ? p->curr_weapon : -1;
+    int const ammoWeapon = RR && weapon == HANDREMOTE_WEAPON ? HANDBOMB_WEAPON : weapon;
     auto &feedback = NNB_FireFeedback();
     if (!NNB_FirePressed(feedback, tick, input.bits & BIT(SK_FIRE), weapon)
         || (unsigned)weapon >= MAX_WEAPONS || p->newowner >= 0 || ud.pause_on || (p->gm & MODE_MENU)
         || p->weapon_pos != 0 || p->last_weapon >= 0 || p->holster_weapon || p->kickback_pic
         || p->fist_incs || p->access_incs || p->tipincs || p->rapid_fire_hold || (input.bits & (15u << SK_WEAPON_BITS))
-        || (p->ammo_amount[weapon] <= 0 && weapon != KNEE_WEAPON && weapon != SLINGBLADE_WEAPON))
+        || (p->ammo_amount[ammoWeapon] <= 0 && weapon != KNEE_WEAPON && weapon != SLINGBLADE_WEAPON))
         return;
 
     int sound = -1;
@@ -2283,7 +2327,7 @@ void P_PreviewFire(int32_t tick, input_t const &input)
     default: break;
     }
 
-    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks())
+    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks(), P_WeaponPreviewLimit(p))
         && sound >= 0 && A_PlaySound(sound, p->i) >= 0)
         NNB_FireSoundPlayed(feedback, sound);
 }
@@ -2340,8 +2384,10 @@ void P_DisplayWeapon(void)
         if (pPlayer->last_weapon < 0 && pPlayer->weapon_pos == 0 && !pPlayer->holster_weapon && !ud.pause_on
             && !(pPlayer->gm & MODE_MENU))
             gameFrame = displayFrame > 0 ? displayFrame : NNB_FIRE_VIEW_READY;
-        int const preview = NNB_FireViewFrame(NNB_FireFeedback(), pPlayer->curr_weapon,
-                                              movefifoplc - 1, timerGetTicks(), gameFrame, 1);
+        auto &feedback = NNB_FireFeedback();
+        int const lead = min(feedback.previewLimit, feedback.input - feedback.shot + 1);
+        int const preview = NNB_FireViewFrame(feedback, pPlayer->curr_weapon,
+                                              movefifoplc - 1, timerGetTicks(), gameFrame, lead);
         if (preview >= 0)
             displayFrame = preview;
     }

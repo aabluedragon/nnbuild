@@ -2403,7 +2403,7 @@ void WeaponPreviewFire(PLAYER *player, int32_t tick, GINPUT const &input)
     if (qav < 0)
         return;
     QAV const &attack = *weaponQAV[qav];
-    int frame = 0, sound = -1;
+    int sound = -1;
     for (int i = 0; i < attack.nFrames; ++i)
     {
         auto const &key = attack.frames[i];
@@ -2411,14 +2411,13 @@ void WeaponPreviewFire(PLAYER *player, int32_t tick, GINPUT const &input)
             sound = key.sound.sound;
         if (key.nCallbackId <= 0)
             continue;
-        frame = i * attack.ticksPerFrame;
         if (sound < 0 && player->curWeapon == kWeaponShotgun)
             sound = key.nCallbackId == 1 ? 411 : 412;
         if (sound < 0 && player->curWeapon == kWeaponFlare)
             sound = 420;
         break;
     }
-    if (NNB_FirePreview(feedback, player->curWeapon, qav, timerGetTicks(), frame)
+    if (NNB_FirePreview(feedback, player->curWeapon, qav, timerGetTicks(), attack.at10 - 1)
         && sound >= 0 && SoundToggle && gSoundRes.Lookup(sound, "SFX"))
     {
         sfxPlay3DSound(player->pSprite, sound, -1, 0);
