@@ -214,6 +214,7 @@ static char const *const g_furyEachPlayerVars[] = {
     "dialog_display", "dialog_lineslow", "dialog_n1", "dialog_n2", "dialog_numlines", "dialog_portrait",
     "fallcount", "flash_keycards", "fly_z", "get_aaa_temp", "gfy", "gfy_f",
     "gun_pos2", "hitwall", "hlaugh_return", "hub_health_trans", "hud_shade_nextsector", "killplayer",
+    "lam_hit", "lam_hitsect", "lam_hitx", "lam_hity", "lam_hitz",
     "load_game", "main_smg_fired", "minigun_heat", "minigun_shell_temp", "nogrunting", "nosavespam",
     "other_smg", "other_smg_toggle", "p_crouch_z", "p_dead_count", "p_dead_count2", "p_drown_dmg",
     "p_face_angry", "p_face_grin", "p_face_idle", "p_footpal", "p_jump_sound", "p_keyflash_delay",

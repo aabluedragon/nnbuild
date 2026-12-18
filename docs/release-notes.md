@@ -8,12 +8,14 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- **Ion Fury and Aftershock show pickup respawn markers in multiplayer.**
-  The original Ion Fury icon spins at the pickup's location until it returns.
-- **Larger Ion Fury multiplayer messages.** Join notices, chat and server
-  messages wrap and stack with room for every line, including during fading.
+- **Change your name during an Ion Fury or Aftershock match.** Other players
+  see the change immediately. The browser remembers the name after a reload.
+- **Bowling Bombs and Clusterpucks work against other players.** Charged
+  Bowling Bombs track opponents. Clusterpucks use the thrower's mode and aim,
+  and planted pucks trigger when opponents approach.
 
-NNBuild 1.0.46 plays online with 1.0.40 through 1.0.45. Every player needs at least 1.0.40.
+Ion Fury and Aftershock matches require NNBuild 1.0.47 for the host and players.
+The other games can play online with NNBuild 1.0.40 through 1.0.46.
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 
 ## Downloads

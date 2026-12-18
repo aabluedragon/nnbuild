@@ -1288,7 +1288,8 @@ void CONFIG_WriteSetup(uint32_t flags)
     }
 
     SCRIPT_Save(ud.config.scripthandle, g_setupFileName);
-    SCRIPT_Free(ud.config.scripthandle);
+    if (!(flags & CONFIG_WRITE_AGAIN))
+        SCRIPT_Free(ud.config.scripthandle);
     OSD_Printf("Wrote %s\n",g_setupFileName);
     CONFIG_WriteSettings();
     Bfflush(NULL);

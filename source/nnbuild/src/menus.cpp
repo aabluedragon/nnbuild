@@ -2465,6 +2465,8 @@ void M_DisplayMenus(void)
         case 20002:
         case 20003:
         {
+            // Text entry spans several frames while network packets reuse buf.
+            static char nameBuffer[sizeof(szPlayerName)];
             Menu_DrawTopBarTitle(19, "PLAYER SETUP", 24);
             c = (320 >> 1) - 120;
             {
@@ -2531,8 +2533,8 @@ void M_DisplayMenus(void)
                         case 0:
                             if (x == io)
                             {
-                                strcpy(buf, szPlayerName);
-                                inputloc = strlen(buf);
+                                Bstrncpyz(nameBuffer, szPlayerName, sizeof(nameBuffer));
+                                inputloc = Bstrlen(nameBuffer);
                                 g_currentMenu = 20003;
 
                                 KB_ClearKeyDown(sc_Enter);
@@ -2687,11 +2689,11 @@ void M_DisplayMenus(void)
                 {
                     // because stripcolorcodes needs a valid target and tempbuf is used in G_EnterText()
                     char dummybuf[64];
-                    x = G_EnterText(d - 50, 37, buf, 30, 0);
+                    x = G_EnterText(d - 50, 37, nameBuffer, sizeof(nameBuffer) - 2, FURY ? 999 : 0);
 
-                    while (Bstrlen(OSD_StripColors(dummybuf, buf)) > 10)
+                    while (Bstrlen(OSD_StripColors(dummybuf, nameBuffer)) > 10)
                     {
-                        buf[Bstrlen(buf) - 1] = '\0';
+                        nameBuffer[Bstrlen(nameBuffer) - 1] = '\0';
                         inputloc--;
                     }
 
@@ -2699,9 +2701,9 @@ void M_DisplayMenus(void)
                     {
                         if (x == 1)
                         {
-                            if (buf[0] && Bstrcmp(szPlayerName, buf))
+                            if (nameBuffer[0] && Bstrcmp(szPlayerName, nameBuffer))
                             {
-                                Bstrcpy(szPlayerName, buf);
+                                Bstrcpy(szPlayerName, nameBuffer);
                                 Net_SendPlayerName();
                             }
                             // send name update
@@ -2730,6 +2732,12 @@ void M_DisplayMenus(void)
                             if (g_currentMenu == 20002)
                             {
                                 mgametext(d - 50, yy, szPlayerName, MENUHIGHLIGHT(io), 2 + 8 + 16);
+                            }
+                            else if (FURY)
+                            {
+                                char field[sizeof(nameBuffer) + 1];
+                                Bsnprintf(field, sizeof(field), "%s%s", nameBuffer, ((int32_t)totalclock & 32) ? "_" : "");
+                                mgametext(d - 50, yy, field, MENUHIGHLIGHT(io), 2 + 8 + 16);
                             }
                             break;
 

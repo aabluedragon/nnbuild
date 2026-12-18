@@ -133,6 +133,16 @@ void A_RadiusDamage(int i, int r, int hp1, int hp2, int hp3, int hp4);
 
 int A_MoveSprite(int spritenum, int xchange, int ychange, int zchange, unsigned int cliptype);
 int A_SetSprite(int i, unsigned int cliptype);
+int32_t A_PlayerDistance(DukePlayer_t const *player, spritetype const *source);
+
+enum
+{
+    FURY_BOWLINGBOMB = 6786,
+    FURY_PUCK_THROWN = 6953,
+    FURY_PUCK_PLACED = 6957,
+};
+
+int A_FuryGrenadeOwner(int spriteNum);
 
 void A_DeleteSprite(int s);
 void G_RemoveVisibleEnemies(void);

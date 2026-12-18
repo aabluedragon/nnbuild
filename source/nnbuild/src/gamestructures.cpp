@@ -1090,12 +1090,24 @@ void __fastcall VM_SetUserdef(int const labelNum, int const lParm2, int32_t cons
             return;
         }
         case USERDEFS_VM_PLAYER:
-            if ((unsigned)newValue < MAXPLAYERS)
+        {
+            int playerNum = newValue;
+            // Fury's Clusterpuck script uses the local player to look up its
+            // launch mode. In a match it needs the player who threw the puck.
+            if (FURY && ud.multimode > 1 && playerNum == myconnectindex && (unsigned)vm.spriteNum < MAXSPRITES
+                && sprite[vm.spriteNum].picnum == FURY_PUCK_THROWN)
             {
-                vm.playerNum = newValue;
-                vm.pPlayer = g_player[newValue].ps;
+                int const owner = A_FuryGrenadeOwner(vm.spriteNum);
+                if (owner >= 0)
+                    playerNum = owner;
+            }
+            if ((unsigned)playerNum < MAXPLAYERS)
+            {
+                vm.playerNum = playerNum;
+                vm.pPlayer = g_player[playerNum].ps;
             }
             return;
+        }
         case USERDEFS_VM_SPRITE:
             if ((unsigned)newValue < MAXSPRITES)
             {

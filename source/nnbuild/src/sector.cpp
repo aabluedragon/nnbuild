@@ -229,7 +229,7 @@ int CheckPlayerInSector(int sect)
     return -1;
 }
 
-static inline int32_t A_FP_ManhattanDist(const DukePlayer_t* pPlayer, const spritetype* pSprite)
+int32_t A_PlayerDistance(DukePlayer_t const *pPlayer, spritetype const *pSprite)
 {
     return klabs(pPlayer->opos.x - pSprite->x)
         + klabs(pPlayer->opos.y - pSprite->y)
@@ -243,7 +243,7 @@ int __fastcall A_FindPlayer(spritetype *s, int *d)
         auto const pPlayer = g_player[myconnectindex].ps;
 
         if(d)
-            *d = A_FP_ManhattanDist(pPlayer, s);
+            *d = A_PlayerDistance(pPlayer, s);
 
         return myconnectindex;
     }
@@ -260,7 +260,7 @@ int __fastcall A_FindPlayer(spritetype *s, int *d)
             if (g_netServerDedicated && j == connecthead)
                 continue;
             auto const pPlayer = g_player[j].ps;
-            x = A_FP_ManhattanDist(pPlayer, s);
+            x = A_PlayerDistance(pPlayer, s);
             if (x < closest && sprite[pPlayer->i].extra > 0)
             {
                 closest_player = j;

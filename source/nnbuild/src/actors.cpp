@@ -4453,6 +4453,92 @@ static short A_FindLocator(int n,int sn)
     return -1;
 }
 
+int A_FuryGrenadeOwner(int spriteNum)
+{
+    int const owner = sprite[spriteNum].owner;
+    if ((unsigned)owner >= MAXSPRITES || sprite[owner].statnum != STAT_PLAYER || sprite[owner].picnum != APLAYER)
+        return -1;
+
+    int const playerNum = sprite[owner].yvel;
+    if ((unsigned)playerNum >= MAXPLAYERS || (g_netServerDedicated && playerNum == connecthead))
+        return -1;
+
+    auto const &player = g_player[playerNum];
+    return player.connected && player.ps && player.ps->i == owner ? playerNum : -1;
+}
+
+static int A_FuryGrenadeTarget(int grenade, int owner, int range, bool homing)
+{
+    auto const &source = sprite[grenade];
+    int closest = -1;
+    for (int ALL_PLAYERS(playerNum))
+    {
+        if (playerNum == owner || (g_netServerDedicated && playerNum == connecthead))
+            continue;
+
+        auto const *player = g_player[playerNum].ps;
+        if (!player || (unsigned)player->i >= MAXSPRITES
+            || (GTFLAGS(GAMETYPE_TDM) && player->team == g_player[owner].ps->team))
+            continue;
+
+        auto const &target = sprite[player->i];
+        if (target.statnum != STAT_PLAYER || target.picnum != APLAYER || target.extra <= 0
+            || (target.cstat & CSTAT_SPRITE_INVISIBLE) || !(target.cstat & CSTAT_SPRITE_BLOCK_HITSCAN))
+            continue;
+
+        int const distance = homing ? ldist(&source, &target) : A_PlayerDistance(player, &source);
+        if (distance < range && cansee(source.x, source.y, source.z - (homing ? ZOFFSET2 : 0), source.sectnum,
+                                       target.x, target.y, target.z - ZOFFSET2, target.sectnum))
+        {
+            closest = player->i;
+            range = distance;
+        }
+    }
+    return closest;
+}
+
+static void A_FuryPrepareGrenade(int grenade, int &playerNum, int &distance)
+{
+    auto const &source = sprite[grenade];
+    if (!FURY || ud.multimode < 2 || GTFLAGS(GAMETYPE_COOP)
+        || (source.picnum != FURY_BOWLINGBOMB && source.picnum != FURY_PUCK_PLACED))
+        return;
+
+    int const owner = A_FuryGrenadeOwner(grenade);
+    if (owner < 0)
+        return;
+
+    playerNum = owner;
+    if (source.picnum == FURY_PUCK_PLACED)
+    {
+        // The script checks only its current player for proximity. The
+        // planter can stand close without shielding opponents from the puck.
+        int const target = A_FuryGrenadeTarget(grenade, owner, 1024, false);
+        if (target >= 0)
+            playerNum = sprite[target].yvel;
+    }
+    else if (actor[grenade].floorz - source.z <= (1 << 8)
+             && Gv_GetVarByLabel("counter", 0, grenade, owner) > 5
+             && Gv_GetVarByLabel("bbomb_move_v", 0, grenade, owner) > 5
+             && Gv_GetVarByLabel("bbomb_alt_mode", 0, grenade, owner) == 0
+             && Gv_GetVarByLabel("bbomb_target", 0, grenade, owner) == -1)
+    {
+        // Add players to the bowling bomb's target search. The stock actor
+        // handles steering, contact, and splash from this target onward.
+        int const target = A_FuryGrenadeTarget(grenade, owner, 6144, true);
+        if (target >= 0 && Gv_SetVarByLabel("bbomb_target", target, grenade, owner)
+            && Gv_GetVarByLabel("bbomb_fulllock", -1, grenade, owner) >= 0)
+        {
+            constexpr int lockSound = 66;  // S_BBOMB_LOCK
+            A_PlaySound(lockSound, grenade);
+        }
+    }
+
+    // Keep launch angles, fuse settings and pickup checks tied to the
+    // thrower. In single-player the actor always runs with that player.
+    distance = A_PlayerDistance(g_player[playerNum].ps, &source);
+}
+
 static void G_MoveActors(void)
 {
     int x, m, l;
@@ -5733,6 +5819,7 @@ DETONATEB:
         if (!G_TileHasActor(sprite[i].picnum))
             goto BOLT;
         p = A_FindPlayer(s,&x);
+        A_FuryPrepareGrenade(i, p, x);
         A_Execute(i,p,x);
 BOLT:
         i = nexti;
