@@ -8,15 +8,12 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- **Fixed Shadow Warrior sword and shuriken animations online.** Predicted
-  swings use one sword pose, and the shuriken hand returns to idle after the
-  throw when the player releases fire. Paired Uzis and weapon overlays use
-  the same local animation clock.
-- **Smoothed multiplayer firing animations.** Local poses keep advancing
-  while the host catches up. Blood, Exhumed/PowerSlave and Redneck Rampage
-  use longer previews based on their weapon sequences.
+- **Ion Fury and Aftershock show pickup respawn markers in multiplayer.**
+  The original Ion Fury icon spins at the pickup's location until it returns.
+- **Larger Ion Fury multiplayer messages.** Join notices, chat and server
+  messages wrap and stack with room for every line, including during fading.
 
-NNBuild 1.0.45 plays online with 1.0.40 through 1.0.44. Every player needs at least 1.0.40.
+NNBuild 1.0.46 plays online with 1.0.40 through 1.0.45. Every player needs at least 1.0.40.
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 
 ## Downloads

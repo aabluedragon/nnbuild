@@ -1419,16 +1419,24 @@ static inline int32_t G_FuryTextLineHeight(int32_t tile, int32_t z)
 // Ion Fury's medium font as G_PrintGameText draws it, placed to a 65536th of
 // a pixel: its letters, a quarter of their size, are 3.5 pixels wide, and
 // placed on whole pixels each lost half a pixel, so they overlapped. With
-// G_FuryLetterGap() between them. f, o and the return value as there.
-static int32_t G_PrintFuryGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const char *t,
-    int32_t s, int32_t p, int32_t o, int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t z)
+// G_FuryLetterGap() between them. For the multiplayer feed, also return
+// the next line's screen position after drawing all wrapped lines.
+static vec2_t G_PrintFuryGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const char *t,
+    int32_t s, int32_t p, int32_t o, int32_t x1, int32_t y1, int32_t x2, int32_t y2, int32_t z,
+    int32_t quoteLineHeight = 0)
 {
     bool const precise = (o & 256) != 0;   // x and y already in 65536ths
     int32_t const widthx = precise ? (320 << 16) : 320;
     int32_t const gap = scale(G_FuryLetterGap(tile), z, 65536);
     int32_t const space = 8 * z;
-    int32_t const lineHeight = G_FuryTextLineHeight(tile, z) << 16;
+    int32_t const lineHeight = quoteLineHeight ? quoteLineHeight : G_FuryTextLineHeight(tile, z) << 16;
+    int32_t const quoteRight = (x2 + 1 - USERQUOTE_RIGHTOFFSET) << 16;
+    int32_t const screenBottom = (y2 + 1) << 16;
     o &= ~256;
+
+    auto const colorEscape = [](char const *c) {
+        return *c == '^' && Bisdigit(static_cast<unsigned char>(c[1]));
+    };
 
     // The width of a letter and the room after it, or -1 past the font.
     auto const advance = [&](char const c) -> int32_t {
@@ -1448,7 +1456,7 @@ static int32_t G_PrintFuryGameText(int32_t f, int32_t tile, int32_t x, int32_t y
         for (char const *c = t; *c; ++c)
         {
             if (*c == ' ') { w += space; last = 0; continue; }
-            if (*c == '^' && isdigit(*(c + 1))) { c += 1 + isdigit(*(c + 2)); continue; }
+            if (colorEscape(c)) { c += Bisdigit(c[2]) ? 2 : 1; continue; }
             int32_t const a = advance(*c);
             if (a < 0) break;
             w += a; last = gap;
@@ -1459,23 +1467,77 @@ static int32_t G_PrintFuryGameText(int32_t f, int32_t tile, int32_t x, int32_t y
 
     for (; *t; ++t)
     {
-        if (*t == ' ')
+        if (quoteLineHeight && origy + textsc(fy - origy) >= screenBottom)
+            return {0, y2 + 1};
+        if (quoteLineHeight && *t == '\n')
         {
+            fx = origx;
+            fy += lineHeight;
+            continue;
+        }
+        if (*t == ' ' || (quoteLineHeight && *t == '\t'))
+        {
+            if (quoteLineHeight)
+            {
+                if (fx == origx)
+                    continue;
+
+                // Look ahead at a word before committing the space. Long
+                // words still wrap at a glyph when they reach the margin.
+                int32_t wordEnd = fx + space;
+                for (auto c = t + 1; *c && !isspace(static_cast<unsigned char>(*c)); ++c)
+                {
+                    if (colorEscape(c))
+                    {
+                        c += Bisdigit(c[2]) ? 2 : 1;
+                        continue;
+                    }
+                    auto const width = advance(*c);
+                    wordEnd += width < 0 ? advance('?') : width;
+                    if (textsc(wordEnd - gap) > quoteRight)
+                        break;
+                }
+                if (textsc(wordEnd - gap) > quoteRight)
+                {
+                    fx = origx;
+                    fy += lineHeight;
+                    continue;
+                }
+            }
             fx += space;
             continue;
         }
-        if (*t == '^' && isdigit(*(t + 1)))
+        if (colorEscape(t))
         {
             char smallbuf[3] = { *++t, 0, 0 };
-            if (isdigit(*(t + 1)))
+            if (Bisdigit(t[1]))
                 smallbuf[1] = *++t;
             p = atoi(smallbuf);
             continue;
         }
-        int32_t const a = advance(*t);
+        char ch = *t;
+        int32_t a = advance(ch);
         if (a < 0)
-            break;
-        int32_t const ac = *t - '!' + tile;
+        {
+            if (!quoteLineHeight)
+                break;
+            if (ch == '\r')
+                continue;
+            ch = '?';
+            a = advance(ch);
+        }
+        int32_t const ac = ch - '!' + tile;
+
+        if (quoteLineHeight)
+        {
+            if (fx != origx && textsc(fx + a - gap) > quoteRight)
+            {
+                fx = origx;
+                fy += lineHeight;
+            }
+            if (origy + textsc(fy - origy) >= screenBottom)
+                return {0, y2 + 1};
+        }
 
         if (f & 4)
             rotatesprite(textsc(fx), origy + textsc(fy - origy), textsc(z), 0, ac, s, p, (8 | 16 | (o & 1) | (o & 32)), x1, y1, x2, y2);
@@ -1491,11 +1553,12 @@ static int32_t G_PrintFuryGameText(int32_t f, int32_t tile, int32_t x, int32_t y
 
         fx += a;
 
-        if (!precise && (((f & 4) ? textsc(fx >> 16) : fx >> 16) > (ud.config.ScreenWidth - USERQUOTE_RIGHTOFFSET)))
+        if (!quoteLineHeight && !precise && (((f & 4) ? textsc(fx >> 16) : fx >> 16) > (ud.config.ScreenWidth - USERQUOTE_RIGHTOFFSET)))
             fx = origx, fy += lineHeight;
     }
 
-    return precise ? fx : fx >> 16;
+    int32_t const nextY = quoteLineHeight ? (origy + textsc(fy - origy + lineHeight) + 65535) >> 16 : 0;
+    return {precise ? fx : fx >> 16, nextY};
 }
 
 int32_t G_PrintGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const char *t,
@@ -1515,7 +1578,7 @@ int32_t G_PrintGameText(int32_t f, int32_t tile, int32_t x, int32_t y, const cha
     // and its own space (MEDFONT_XSPACE: 8).
     bool const fury = FURY && tile == STARTALPHANUM && !(o & 256);
     if (fury)
-        return G_PrintFuryGameText(f & ~(8 | 2), tile, x, y, t, s, p, o, x1, y1, x2, y2, G_FuryTextZoom(f, z));
+        return G_PrintFuryGameText(f & ~(8 | 2), tile, x, y, t, s, p, o, x1, y1, x2, y2, G_FuryTextZoom(f, z)).x;
     int32_t const spacew = (fury || (f & 8)) ? 8 : 5;
 
     if (o & 256)
@@ -1812,7 +1875,7 @@ void G_AddUserQuote(const char *daquote)
     int i;
 
     // Crash prevention.
-    if (Bstrlen(daquote) > MAXUSERQUOTELEN)
+    if (Bstrlen(daquote) >= sizeof(user_quote[0]))
         return;
 
     for (i=MAXUSERQUOTES-1;i>0;i--)
@@ -2125,7 +2188,9 @@ static void G_PrintGameQuotes(void)
 
     if (g_player[screenpeek].ps->fta > 1 && (g_player[screenpeek].ps->ftq < QUOTE_RESERVED || g_player[screenpeek].ps->ftq > QUOTE_RESERVED3))
     {
-        if (g_player[screenpeek].ps->fta > 6)
+        if (FURY)
+            k += G_FuryTextLineHeight(STARTALPHANUM, G_FuryTextZoom(0, 65536)) + 2;
+        else if (g_player[screenpeek].ps->fta > 6)
             k += 7;
         else k += g_player[screenpeek].ps->fta; /*if (g_player[screenpeek].ps->fta > 2)
             k += 3;
@@ -2143,32 +2208,41 @@ static void G_PrintGameQuotes(void)
     //quotebotgoal = j;
     //j = quotebot;
     j = scale(j,ydim,200);
-    // A message line's height on screen (Ion Fury's letters are taller).
-    int32_t const lineh = FURY ? max(textsc(8), textsc(G_FuryTextLineHeight(STARTALPHANUM, G_FuryTextZoom(4, 65536))))
-                               : textsc(8);
+    int32_t const lineh = textsc(8);
+    int32_t furyQuoteZoom = 0, furyQuoteLineHeight = 0;
+    if (FURY)
+    {
+        // Make the multiplayer feed larger than Fury's regular HUD text.
+        // Keep the same line pitch through wrapping and fading.
+        furyQuoteZoom = G_FuryTextZoom(4, scale(65536, 7 * ud.textscale, 4 * 200));
+        int32_t glyphHeight = 0;
+        for (int c = '!'; c <= '~'; ++c)
+            glyphHeight = max<int32_t>(glyphHeight, tilesiz[STARTALPHANUM + c - '!'].y);
+        furyQuoteLineHeight = (glyphHeight + 4) * furyQuoteZoom;
+    }
+
     for (i=MAXUSERQUOTES-1;i>=0;i--)
     {
         if (user_quote_time[i] <= 0) continue;
         k = user_quote_time[i];
-        if (hud_glowingquotes)
+        int const shade = hud_glowingquotes ? sintable[(((int32_t)totalclock + (i << 2)) << 5) & 2047] >> 11 : 0;
+        int const flags = 2 + 8 + 16 + (k > 4 ? 0 : k > 2 ? 1 : 1 + 32);
+        if (FURY)
         {
-            if (k > 4) { mpgametext(j,user_quote[i],(sintable[(((int32_t)totalclock+(i<<2))<<5)&2047]>>11),2+8+16); j += lineh; }
-            else if (k > 2) { mpgametext(j,user_quote[i],(sintable[(((int32_t)totalclock+(i<<2))<<5)&2047]>>11),2+8+16+1); j += ((lineh*k)>>2); }
-            else { mpgametext(j,user_quote[i],(sintable[(((int32_t)totalclock+(i<<2))<<5)&2047]>>11),2+8+16+1+32); j += ((lineh*k)>>2); }
+            if (j >= ydim)
+                break;
+            j = G_PrintFuryGameText(4, STARTALPHANUM, USERQUOTE_LEFTOFFSET, j, user_quote[i], shade, 0, flags,
+                                    0, 0, xdim - 1, ydim - 1, furyQuoteZoom, furyQuoteLineHeight).y;
+            continue;
         }
-        else
-        {
-            if (k > 4) { mpgametext(j,user_quote[i],0,2+8+16); j += lineh; }
-            else if (k > 2) { mpgametext(j,user_quote[i],0,2+8+16+1); j += ((lineh*k)>>2); }
-            else { mpgametext(j,user_quote[i],0,2+8+16+1+32); j += ((lineh*k)>>2); }
-        }
+        int const lineStep = k > 4 ? lineh : (lineh * k) >> 2;
+        mpgametext(j, user_quote[i], shade, flags);
+        j += lineStep;
         l = G_GameTextLen(USERQUOTE_LEFTOFFSET,OSD_StripColors(tempbuf,user_quote[i]));
         while (l > (ud.config.ScreenWidth - USERQUOTE_RIGHTOFFSET))
         {
             l -= (ud.config.ScreenWidth-USERQUOTE_RIGHTOFFSET);
-            if (k > 4) j += lineh;
-            else j += ((lineh*k)>>2);
-
+            j += lineStep;
         }
     }
 
@@ -6392,7 +6466,7 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
     int switchpic;
     int frameOffset;
 
-    if (!spritesortcnt) return;
+    if (!spritesortcnt && !FURY) return;
 
     ror_sprite = -1;
 
@@ -7346,6 +7420,7 @@ skip:
     }
 
     G_FuryAddLockIcons();
+    G_FuryDrawPickupRespawnMarkers();
 }
 #ifdef _MSC_VER
 //#pragma auto_inline()
