@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "config.h"
 #include "names.h"
 #include "nnbnet.h"   // NNBuild: ExNet_PredictView
+#include "viewtrace.h"
 #include "view.h"
 #include "status.h"
 #include "exhumed.h"
@@ -672,11 +673,11 @@ void DrawView(int smoothRatio)
     {
         playerX = interpolate16(PlayerList[nLocalPlayer].opos.x, sprite[nPlayerSprite].x, smoothRatio);
         playerY = interpolate16(PlayerList[nLocalPlayer].opos.y, sprite[nPlayerSprite].y, smoothRatio);
-        playerZ = interpolate16(PlayerList[nLocalPlayer].opos.z, sprite[nPlayerSprite].z, smoothRatio)
-                + interpolate16(oeyelevel[nLocalPlayer], eyelevel[nLocalPlayer], smoothRatio);
+        int32_t const eyeHeight = interpolate16(oeyelevel[nLocalPlayer], eyelevel[nLocalPlayer], smoothRatio);
+        playerZ = interpolate16(PlayerList[nLocalPlayer].opos.z, sprite[nPlayerSprite].z, smoothRatio) + eyeHeight;
         nSector = nPlayerViewSect[nLocalPlayer];
         nAngle = q16angle_interpolate16(PlayerList[nLocalPlayer].q16oangle, PlayerList[nLocalPlayer].q16angle, smoothRatio);
-        bPredicted = ExNet_PredictView(&playerX, &playerY, playerZ, &nSector, &nFeetSect, &nAngle, &nPredictedPan) != 0;
+        bPredicted = ExNet_PredictView(&playerX, &playerY, &playerZ, eyeHeight, &nSector, &nFeetSect, &nAngle, &nPredictedPan) != 0;
 
         if (!bCamera)
         {
@@ -761,6 +762,13 @@ void DrawView(int smoothRatio)
     }
 
     nCamerapan = pan;
+
+    viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
+                    (BUTTON(gamefunc_Strafe_Left) ? VIEWTRACE_STRAFELEFT : 0) |
+                    (BUTTON(gamefunc_Strafe_Right) ? VIEWTRACE_STRAFERIGHT : 0) |
+                    (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
+                    (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
+                    playerX, playerY, viewz, nCameraa, pan, ExNet_PresentationTick(), 0);
 
     if (nFreeze == 2 || nFreeze == 1)
     {

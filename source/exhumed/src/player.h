@@ -112,6 +112,7 @@ extern short nPlayerScore[];
 
 extern short nPlayerColor[];
 extern char  playerNames[kMaxPlayers][11];
+int PlayerJumpVelocity(int nPlayer, int velocity, bool underwater, bool grounded, bool crouched);
 
 extern short nPlayerClip[];
 

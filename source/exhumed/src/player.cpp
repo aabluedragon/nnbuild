@@ -2349,6 +2349,24 @@ void PlayerCheckItemPickup(int nPlayer, int nPickupSprite, int valueFlag)
     }
 }
 
+int PlayerJumpVelocity(int nPlayer, int velocity, bool underwater, bool grounded, bool crouched)
+{
+    if (underwater)
+        return -2048;
+    if (grounded)
+        return crouched ? velocity : (g_kexMode && KexInv_HasArtifact(nPlayer, kKexArtiSandals)) ? -4480 : -3584;
+    if (g_kexMode && KexInv_DollCount(nPlayer) >= KEX_DOLLS_VULTURE)
+        return -1536;
+    if (g_kexMode && velocity > 0)
+    {
+        if (KexInv_HasArtifact(nPlayer, kKexArtiFeather))
+            return min(velocity, 128);
+        if (KexInv_HasArtifact(nPlayer, kKexArtiShawl))
+            return min(velocity, 1024);
+    }
+    return velocity;
+}
+
 void FuncPlayer(int a, int nDamage, int nRun)
 {
     int var_48 = 0;
@@ -3324,38 +3342,13 @@ loc_1AB8E:
                     // Jumping
                     if (buttons & kButtonJump)
                     {
+                        bool const crouched = nAction >= 6 && nAction <= 8;
+                        auto &velocity = sprite[nPlayerSprite].zvel;
+                        velocity = PlayerJumpVelocity(nPlayer, velocity, bUnderwater, bTouchFloor, crouched);
                         if (bUnderwater)
-                        {
-                            sprite[nPlayerSprite].zvel = -2048;
                             nActionB = 10;
-                        }
-                        else if (bTouchFloor)
-                        {
-                            if (nAction < 6 || nAction > 8)
-                            {
-                                // The Sandals of Ikumptet: a quarter higher.
-                                sprite[nPlayerSprite].zvel =
-                                    (g_kexMode && KexInv_HasArtifact(nPlayer, kKexArtiSandals)) ? -4480 : -3584;
-                                nActionB = 3;
-                            }
-                        }
-                        else if (g_kexMode && KexInv_DollCount(nPlayer) >= KEX_DOLLS_VULTURE)
-                        {
-                            // The vulture: at twenty-eight team dolls, jump
-                            // held in the air is flight.
-                            sprite[nPlayerSprite].zvel = -1536;
-                        }
-                        else if (g_kexMode && sprite[nPlayerSprite].zvel > 0)
-                        {
-                            // Jump held while falling: the Feather of Horus
-                            // hovers, the Shawl of Isis floats down.
-                            if (KexInv_HasArtifact(nPlayer, kKexArtiFeather))
-                                sprite[nPlayerSprite].zvel = min<int>(sprite[nPlayerSprite].zvel, 128);
-                            else if (KexInv_HasArtifact(nPlayer, kKexArtiShawl))
-                                sprite[nPlayerSprite].zvel = min<int>(sprite[nPlayerSprite].zvel, 1024);
-                        }
-
-                        // goto loc_1BE70:
+                        else if (bTouchFloor && !crouched)
+                            nActionB = 3;
                     }
                     else if (buttons & kButtonCrouch)
                     {

@@ -977,14 +977,16 @@ void KexNoStanding_Test(void)
                marked, portals, samples, suppressed);
 }
 
-int movespritez(short nSprite, int z, int height, int UNUSED(flordist), int clipdist,
-                int kexWasAirborne)
+template <typename Sprite>
+static int movespritez(short nSprite, Sprite *pSprite, int z, int height, int clipdist,
+                       int kexWasAirborne, bool *predictedGround = nullptr)
 {
-    spritetype* pSprite = &sprite[nSprite];
+    bool const predicting = predictedGround != nullptr;
     short nSector = pSprite->sectnum;
     assert(nSector >= 0 && nSector < kMaxSectors);
 
-    overridesect = nSector;
+    if (!predicting)
+        overridesect = nSector;
     short edi = nSector;
 
     // backup cstat
@@ -1028,7 +1030,10 @@ int movespritez(short nSprite, int z, int height, int UNUSED(flordist), int clip
     {
         edi = lower;
 
-        mychangespritesect(nSprite, edi);
+        if (predicting)
+            pSprite->sectnum = edi;
+        else
+            mychangespritesect(nSprite, edi);
         floorSurface = g_kexMode
             ? getflorzofslope(pSprite->sectnum, pSprite->x, pSprite->y)
             : sector[pSprite->sectnum].floorz;
@@ -1046,7 +1051,7 @@ int movespritez(short nSprite, int z, int height, int UNUSED(flordist), int clip
     {
         pSprite->z = ebp;
 
-        if (SectFlag[edi] & kSectUnderwater)
+        if (!predicting && (SectFlag[edi] & kSectUnderwater))
         {
             if (nSprite == PlayerList[nLocalPlayer].nSprite) {
                 D3PlayFX(StaticSound[kSoundBubbleLow], nSprite);
@@ -1073,7 +1078,10 @@ int movespritez(short nSprite, int z, int height, int UNUSED(flordist), int clip
         {
             edi = upper;
 
-            mychangespritesect(nSprite, edi);
+            if (predicting)
+                pSprite->sectnum = edi;
+            else
+                mychangespritesect(nSprite, edi);
             ceilingSurface = g_kexMode
                 ? getceilzofslope(pSprite->sectnum, pSprite->x, pSprite->y)
                 : sector[pSprite->sectnum].ceilingz;
@@ -1091,12 +1099,20 @@ int movespritez(short nSprite, int z, int height, int UNUSED(flordist), int clip
     // This function will keep the player from falling off cliffs when you're too close to the edge.
     // This function finds the highest and lowest z coordinates that your clipping BOX can get to.
     vec3_t zrangePos = { pSprite->x, pSprite->y, pSprite->z - 256 };
+    int32_t ceiling, ceilingHit, floor, floorHit;
     KexGetZRange(&zrangePos, pSprite->sectnum,
-                 &sprceiling, &hihit, &sprfloor, &lohit, 128, CLIPMASK0);
+                 &ceiling, &ceilingHit, &floor, &floorHit, 128, CLIPMASK0);
+    if (!predicting)
+    {
+        sprceiling = ceiling;
+        hihit = ceilingHit;
+        sprfloor = floor;
+        lohit = floorHit;
+    }
 
-    int mySprfloor = sprfloor;
+    int mySprfloor = floor;
 
-    if ((lohit & 0xC000) != 0xC000) {
+    if ((floorHit & 0xC000) != 0xC000) {
         mySprfloor += SectDepth[pSprite->sectnum];
     }
 
@@ -1104,17 +1120,20 @@ int movespritez(short nSprite, int z, int height, int UNUSED(flordist), int clip
     {
         if (z > 0)
         {
-            bTouchFloor = kTrue;
+            if (predicting)
+                *predictedGround = true;
+            else
+                bTouchFloor = kTrue;
 
-            if ((lohit & 0xC000) == 0xC000)
+            if ((floorHit & 0xC000) == 0xC000)
             {
                 // Path A
-                short nFloorSprite = lohit & 0x3FFF;
+                short nFloorSprite = floorHit & 0x3FFF;
 
                 if (pSprite->statnum == 100 && sprite[nFloorSprite].statnum != 0 && sprite[nFloorSprite].statnum < 100)
                 {
                     short nDamage = (z >> 9);
-                    if (nDamage)
+                    if (nDamage && !predicting)
                     {
                         runlist_DamageEnemy(nFloorSprite, nSprite, nDamage << 1);
                     }
@@ -1129,7 +1148,7 @@ int movespritez(short nSprite, int z, int height, int UNUSED(flordist), int clip
                     }
                     else
                     {
-                        nRet |= lohit;
+                        nRet |= floorHit;
                     }
 
                     pSprite->zvel = 0;
@@ -1141,10 +1160,9 @@ int movespritez(short nSprite, int z, int height, int UNUSED(flordist), int clip
                 if (SectBelow[pSprite->sectnum] == -1)
                 {
                     nRet |= 0x20000;
-
                     uint8_t const kexHazards = KexHazard[pSprite->sectnum];
-                    short nSectDamage = SectDamage[pSprite->sectnum];
-                    if (g_kexMode && pSprite->statnum == 100)
+                    short nSectDamage = predicting ? 0 : SectDamage[pSprite->sectnum];
+                    if (!predicting && g_kexMode && pSprite->statnum == 100)
                     {
                         // GroundMove resets each timer when its floor lacks
                         // that flag. A first floor contact after falling
@@ -1188,14 +1206,14 @@ int movespritez(short nSprite, int z, int height, int UNUSED(flordist), int clip
     }
     else
     {
-        if ((ebp - height) < sprceiling && ((hihit & 0xC000) == 0xC000 || SectAbove[pSprite->sectnum] == -1))
+        if ((ebp - height) < ceiling && ((ceilingHit & 0xC000) == 0xC000 || SectAbove[pSprite->sectnum] == -1))
         {
-            ebp = sprceiling + height;
+            ebp = ceiling + height;
             nRet |= 0x10000;
         }
     }
 
-    if (spriteZ <= floorZ && ebp > floorZ)
+    if (!predicting && spriteZ <= floorZ && ebp > floorZ)
     {
         if ((SectDepth[nSector] != 0) || (edi != nSector && (SectFlag[edi] & kSectUnderwater)))
         {
@@ -1207,7 +1225,7 @@ int movespritez(short nSprite, int z, int height, int UNUSED(flordist), int clip
     pSprite->cstat = cstat; // restore cstat
     pSprite->z = ebp;
 
-    if (pSprite->statnum == 100)
+    if (!predicting && pSprite->statnum == 100)
     {
         BuildNear(pSprite->x, pSprite->y, clipdist + (clipdist / 2), pSprite->sectnum);
         nRet |= BelowNear(nSprite);
@@ -1252,7 +1270,7 @@ int movesprite(short nSprite, int dx, int dy, int dz, int UNUSED(ceildist), int 
         dy >>= 1;
     }
 
-    nRet |= movespritez(nSprite, dz, nSpriteHeight, flordist, nClipDist, kexWasAirborne);
+    nRet |= movespritez(nSprite, pSprite, dz, nSpriteHeight, nClipDist, kexWasAirborne);
 
     nSector = pSprite->sectnum; // modified in movespritez so re-grab this variable
 
@@ -1331,50 +1349,56 @@ int movesprite(short nSprite, int dx, int dy, int dz, int UNUSED(ceildist), int 
     return nRet;
 }
 
-void Gravity(short nSprite)
+template <typename Sprite>
+static void ApplyGravity(Sprite &moving)
 {
-    short nSector = sprite[nSprite].sectnum;
+    short nSector = moving.sectnum;
 
     if (SectFlag[nSector] & kSectUnderwater)
     {
-        if (sprite[nSprite].statnum != 100)
+        if (moving.statnum != 100)
         {
-            if (sprite[nSprite].zvel <= 1024)
+            if (moving.zvel <= 1024)
             {
-                if (sprite[nSprite].zvel < 2048) {
-                    sprite[nSprite].zvel += 512;
+                if (moving.zvel < 2048) {
+                    moving.zvel += 512;
                 }
             }
             else
             {
-                sprite[nSprite].zvel -= 64;
+                moving.zvel -= 64;
             }
         }
         else
         {
-            if (sprite[nSprite].zvel > 0)
-            {
-                sprite[nSprite].zvel -= 64;
-                if (sprite[nSprite].zvel < 0) {
-                    sprite[nSprite].zvel = 0;
-                }
-            }
-            else if (sprite[nSprite].zvel < 0)
-            {
-                sprite[nSprite].zvel += 64;
-                if (sprite[nSprite].zvel > 0) {
-                    sprite[nSprite].zvel = 0;
-                }
-            }
+            if (moving.zvel > 0)
+                moving.zvel = max<int>(moving.zvel - 64, 0);
+            else if (moving.zvel < 0)
+                moving.zvel = min<int>(moving.zvel + 64, 0);
         }
     }
     else
     {
-        sprite[nSprite].zvel += 512;
-        if (sprite[nSprite].zvel > 16384) {
-            sprite[nSprite].zvel = 16384;
+        moving.zvel += 512;
+        if (moving.zvel > 16384) {
+            moving.zvel = 16384;
         }
     }
+}
+
+void Gravity(short nSprite)
+{
+    ApplyGravity(sprite[nSprite]);
+}
+
+bool PredictMoveSpriteZ(int nSprite, uspritetype &moving, int height)
+{
+    ApplyGravity(moving);
+    int const deltaZ = moving.zvel;
+    moving.zvel = min<int>(moving.zvel, 8192);
+    bool grounded = false;
+    movespritez(nSprite, &moving, deltaZ, height, 0, false, &grounded);
+    return grounded;
 }
 
 int KexScaleCreatureMove(short nSprite, int nMove)

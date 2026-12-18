@@ -1030,10 +1030,14 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
         return 0;
     int const nPlayer = nLocalPlayer;
     int const nSprite = PlayerList[nPlayer].nSprite;
+    if ((unsigned)nSprite >= (unsigned)kMaxSprites)
+        return 0;
     spritetype *const pSprite = &sprite[nSprite];
     if ((unsigned)pSprite->sectnum >= (unsigned)numsectors)
         return 0;
-    ExNetPlace p = { pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum };
+    // Tracked fields use their address in the game's sprite array.
+    uspritetype p;
+    Bmemcpy(&p, pSprite, sizeof(p));
     int32_t const clipDist = (int8_t)pSprite->clipdist << 2;
     int32_t const height = GetSpriteHeight(nSprite);
     int32_t const step = -Kex_PlayerStep();
@@ -1044,27 +1048,43 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
     if ((unsigned)nDopple < kMaxSprites)
         sprite[nDopple].cstat &= ~(CSTAT_SPRITE_BLOCK | CSTAT_SPRITE_BLOCK_HITSCAN);
 
-    *prev = p;
+    int const action = PlayerList[nPlayer].nAction;
+    bool crouched = action >= 6 && action <= 8;
     for (int32_t k = 0; k < pending; k++)
     {
         if (k == pending - 1)
-            *prev = p;
+            *prev = { p.x, p.y, p.z, p.sectnum };
         PlayerInput const &in = s_mine[(s_netTick + k) & EXNET_RINGMASK];
         int32_t dx = in.xVel, dy = in.yVel;
-        if (g_kexMode && (SectFlag[p.sect] & kSectUnderwater) && KexInv_DollCount(nPlayer) >= KEX_DOLLS_DOLPHIN)
+        if (g_kexMode && (SectFlag[p.sectnum] & kSectUnderwater) && KexInv_DollCount(nPlayer) >= KEX_DOLLS_DOLPHIN)
             dx *= 2, dy *= 2;
         if (PlayerList[nPlayer].bIsMummified)
             dx /= 2, dy /= 2;
-        if ((SectFlag[p.sect] & kSectUnderwater) || sector[p.sect].floorz < p.z)
+        if ((SectFlag[p.sectnum] & kSectUnderwater) || sector[p.sectnum].floorz < p.z)
             dx >>= 1, dy >>= 1;
-        ExNetPlace const before = p;
+        bool const grounded = PredictMoveSpriteZ(nSprite, p, height);
+        uspritetype const beforeWalk = p;
         KexWall_ClipBegin(nSprite, CLIPMASK0);
-        clipmove_old(&p.x, &p.y, &p.z, &p.sect, dx, dy, clipDist, height, step, CLIPMASK0);
+        clipmove_old(&p.x, &p.y, &p.z, &p.sectnum, dx, dy, clipDist, height, step, CLIPMASK0);
         KexWall_ClipEnd();
-        if (p.sect >= 0)
-            pushmove_old(&p.x, &p.y, &p.z, &p.sect, clipDist, 5120, step, CLIPMASK0);
-        if (p.sect < 0 || inside(p.x, p.y, p.sect) != 1)
-            p = before;
+        if (p.sectnum >= 0)
+            pushmove_old(&p.x, &p.y, &p.z, &p.sectnum, clipDist, 5120, step, CLIPMASK0);
+        if (p.sectnum < 0 || inside(p.x, p.y, p.sectnum) != 1)
+            p = beforeWalk; // Keep the vertical step when horizontal movement is rejected.
+
+        if (!PlayerList[nPlayer].bIsMummified)
+        {
+            bool const underwater = SectFlag[p.sectnum] & kSectUnderwater;
+            if (in.buttons & kButtonJump)
+                p.zvel = PlayerJumpVelocity(nPlayer, p.zvel, underwater, grounded, crouched);
+            else
+            {
+                crouched = !underwater && ((in.buttons & kButtonCrouch) ||
+                    height > sector[p.sectnum].floorz - sector[p.sectnum].ceilingz);
+                if (underwater && (in.buttons & kButtonCrouch))
+                    p.zvel = 2048;
+            }
+        }
         if (s_predLog)
         {
             uint32_t const n = (s_netTick + k) & EXNET_RINGMASK;
@@ -1075,11 +1095,12 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
     pSprite->cstat = cstat;
     if ((unsigned)nDopple < kMaxSprites)
         sprite[nDopple].cstat = dcstat;
-    *cur = p;
+    *cur = { p.x, p.y, p.z, p.sectnum };
     return 1;
 }
 
-int ExNet_PredictView(int32_t *x, int32_t *y, int32_t z, int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz)
+int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t eyeHeight,
+                      int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz)
 {
     if (!ExNet_Predicting())
         return 0;
@@ -1095,9 +1116,10 @@ int ExNet_PredictView(int32_t *x, int32_t *y, int32_t z, int16_t *viewSect, int1
     int32_t const frac = clamp(since * 16384, 0, 65536);
     *x = prev.x + mulscale16(cur.x - prev.x, frac);
     *y = prev.y + mulscale16(cur.y - prev.y, frac);
+    *z = prev.z + mulscale16(cur.z - prev.z, frac) + eyeHeight;
     int16_t sect = frac >= 32768 ? cur.sect : prev.sect;
     *feetSect = sect;
-    updatesectorz(*x, *y, z, &sect);
+    updatesectorz(*x, *y, *z, &sect);
     *viewSect = sect >= 0 ? sect : *feetSect;
     return 1;
 }

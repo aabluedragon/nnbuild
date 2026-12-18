@@ -285,6 +285,7 @@ void    Net_SendGameFiles(ENetPeer *peer);
 
 // NNBuild: connecting after start-up, leaving and joining a running match
 void    Net_ConnectLater(const char *srvaddr);
+bool    Net_HasPendingConnection(void);
 void    Net_StartupDone(void);
 void    Net_CheckLateJoin(void);
 int     Net_PlayerLeaves(int playerNum);
@@ -490,6 +491,7 @@ void    faketimerhandler(void);
 
 #define Net_WaitForEverybody(...) ((void)0)
 #define Net_ConnectLater(...) ((void)0)
+#define Net_HasPendingConnection() false
 #define Net_StartupDone(...) ((void)0)
 #define Net_CheckLateJoin(...) ((void)0)
 #define Net_PlayerLeaves(...) 0

@@ -58,9 +58,10 @@ void ExNet_LoadTickInputs(void);               // before each GameMove(): instal
 void ExNet_EndTick(void);                      // after each GameMove(): sync CRC
 int32_t ExNet_PresentationTick(void);          // tick currently executing weapon effects
 // Async netplay, a player: our own input in our view at once. Nonzero when the
-// view is predicted: *ang and *horiz always; *x, *y (z is the match's eye
-// height), *viewSect and *feetSect when our walking is too.
-int  ExNet_PredictView(int32_t *x, int32_t *y, int32_t z, int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz);
+// view is predicted: *ang and *horiz always; *x, *y, *z and the view and feet
+// sectors when local movement inputs are pending.
+int  ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t eyeHeight,
+                       int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz);
 int  ExNet_MoveAngle(int ang);                 // the direction our walking goes (the view's, predicted)
 // Lag compensation (glue/nnbrewind.h, nnbnet.cpp): for the length of a trace
 // player <nPlayer>'s weapon makes, the other players stand where that player

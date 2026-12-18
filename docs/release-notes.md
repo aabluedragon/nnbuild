@@ -8,14 +8,19 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- **Change your name during an Ion Fury or Aftershock match.** Other players
-  see the change immediately. The browser remembers the name after a reload.
-- **Bowling Bombs and Clusterpucks work against other players.** Charged
-  Bowling Bombs track opponents. Clusterpucks use the thrower's mode and aim,
-  and planted pucks trigger when opponents approach.
+- **Blood hosts see the red damage tint.** The OpenGL renderer shows the tint
+  when either the host or a client takes damage.
+- **Redneck Rampage custom maps launch for the whole lobby.** The host waits
+  for the expected players and sends the map before clients load the level.
+- **PowerSlave and Exhumed predict jumps and falls locally.** The client
+  replays pending movement inputs with the game's gravity and collision rules.
+- **Ion Fury and Aftershock multiplayer improvements.** Players can change
+  their name during a match. Bowling Bombs and Clusterpucks work against
+  opponents, and respawning pickups show a spinning marker.
 
-Ion Fury and Aftershock matches require NNBuild 1.0.47 for the host and players.
-The other games can play online with NNBuild 1.0.40 through 1.0.46.
+Ion Fury and Aftershock use the network protocol introduced in NNBuild 1.0.47.
+The other games can play online with NNBuild 1.0.40 and later. Use 1.0.48 on
+the host and clients for Redneck Rampage custom-map matches.
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 
 ## Downloads

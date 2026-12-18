@@ -268,11 +268,10 @@ void Net_SyncPlayer(ENetEvent *event)
     Net_SendNewPlayer(i);
     Net_SendPlayerIndex(i, event->peer);
     Net_SendClientInfo();
-    Net_SendUserMapName();
-    // NNBuild: push the host's custom content (user map + -g mods) to this joiner
-    // now, while still in the lobby. These reliable CHAN_GAMESTATE packets are queued
-    // before the match-start NEW_GAME, so the client has the files before it enters.
+    // The client looks up the map when it gets its name. Send the files first
+    // on the same reliable channel as the map selection and match start.
     Net_SendGameFiles(event->peer);
+    Net_SendUserMapName();
    // Net_SendNewGame(0, event->peer);
 }
 
@@ -3160,6 +3159,11 @@ void Net_ConnectLater(const char *srvaddr)
     Bstrncpyz(s_netConnectAddr, srvaddr, sizeof(s_netConnectAddr));
 }
 
+bool Net_HasPendingConnection(void)
+{
+    return s_netConnectAddr[0] != '\0';
+}
+
 // A player who connected from the command line waits here for the host: for
 // the start of its match, or for the state of the match that is running. The
 // game enters the level from here, at a moment when nothing else is going on.
@@ -4248,9 +4252,22 @@ void Net_ReceiveUserMapName(uint8_t *pbuf, int32_t packbufleng)
     Bcorrectfilename(boardfilename,0);
     if (boardfilename[0] != 0)
     {
-        if ((i = kopen4loadfrommod(boardfilename,0)) < 0)
+        i = kopen4loadfrommod(boardfilename, 0);
+        if (i == buildvfs_kfd_invalid)
         {
-            Bmemset(boardfilename,0,sizeof(boardfilename));
+            // File offers carry the basename. A launcher may have put the
+            // host's map in a subdirectory the client does not share.
+            const char *const basename = NNB_XferBaseName(boardfilename);
+            if (basename != boardfilename && basename[0])
+            {
+                i = kopen4loadfrommod(basename, 0);
+                if (i != buildvfs_kfd_invalid)
+                    Bmemmove(boardfilename, basename, Bstrlen(basename) + 1);
+            }
+        }
+        if (i == buildvfs_kfd_invalid)
+        {
+            Bmemset(boardfilename, 0, sizeof(boardfilename));
             Net_SendUserMapName();
         }
         else kclose(i);

@@ -2,12 +2,13 @@
 # Redneck Rampage: joining a match that is already running, leaving it and
 # coming back. Everything runs on this computer, without a window.
 #
-#   NNB_RR_DATA=/path/to/the/game/folder tests/rr/latejoin.sh [join|together|solo]
+#   NNB_RR_DATA=/path/to/the/game/folder tests/rr/latejoin.sh [join|together|usermap|solo]
 #
 #   join      (the default) A host starts a match alone. Player A joins after
 #             12 seconds, player B 25 seconds later. A's process is killed and
 #             a new one joins. Everybody walks and fires on a script.
 #   together  A host waits for one player; both enter the level together.
+#   usermap   Start a custom map with one player who has it and one who needs it.
 #   solo      One player, no network: the level starts and runs.
 #   desync    A host starts alone and A joins, with RR_DESYNC_AT=300 in A's
 #             environment: A spoils its random numbers at its 300th tick. The
@@ -23,6 +24,7 @@
 #
 # Environment:
 #   NNB_RR_DATA  folder with REDNECK.GRP (the free demo of 1997 will do)
+#   NNB_RR_USER_MAP  a compatible .map file for 'usermap' (registered game data required)
 #   NNB_BIN      the program (default: nnbuild in this source tree)
 #   RR_PORT      UDP port of the host (default 32100); the relays use the next three
 #   RR_DELAY     hold every packet of the players this many milliseconds each
@@ -165,6 +167,31 @@ together)
     } | tee "$T/result.txt"
     ;;
 
+usermap)
+    map_source="${NNB_RR_USER_MAP:?set NNB_RR_USER_MAP to a compatible .map file}"
+    map="nnlinks/Room Test.map"
+    mkdir -p "$T/host/nnlinks" "$T/a/nnlinks"
+    cp -- "$map_source" "$T/host/$map" && cp -- "$map_source" "$T/a/$map" || exit 2
+
+    run host 50 "" -nologo -ns -nm -name HOST -server -port "$PORT" --startnow --nplayers 3 -map "$map"
+    sleep 3
+    address
+    run a 45 "" -nologo -ns -nm -name ALICE -connect "$ADDR" -map "$map"
+    address
+    run b 45 "" -nologo -ns -nm -name BOB -connect "$ADDR"
+
+    for player in host a b; do
+        wait_for "$T/$player/out.txt" 'User Map:' 10
+    done
+    {
+        check "the host started with all 3 players" "$(wait_for "$T/host/out.txt" 'Starting the match with 3 players' 1 && echo 1)"
+        for player in host a b; do
+            check "$player entered Room Test.map" "$(wait_for "$T/$player/out.txt" 'User Map: .*Room Test\.map' 1 && echo 1)"
+        done
+        check "the joining player received the host's map" "$(cmp -s "$map_source" "$T/b/Room Test.map" && echo 1)"
+    } | tee "$T/result.txt"
+    ;;
+
 join)
     hostkind="-server --startnow"
     [ "${RR_HEADLESS:-0}" = 1 ] && hostkind="--headless"
@@ -282,7 +309,7 @@ all)
     exit $st ;;
 
 *)
-    echo "usage: $0 [join|together|solo|desync|levels|all]"; exit 2 ;;
+    echo "usage: $0 [join|together|usermap|solo|desync|levels|all]"; exit 2 ;;
 esac
 
 if grep -q "FAIL" "$T/result.txt"; then echo "FAILED ($T)"; exit 1; fi

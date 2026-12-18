@@ -2432,8 +2432,7 @@ void videoShowFrame(int32_t w)
     {
         if (bpp > 8)
         {
-            if (palfadedelta)
-                fullscreen_tint_gl(palfadergb.r, palfadergb.g, palfadergb.b, palfadedelta);
+            videoApplyScreenTint();
 
 #ifdef __ANDROID__
             AndroidDrawControls();

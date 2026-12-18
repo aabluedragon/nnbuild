@@ -8511,11 +8511,19 @@ int RR_app_main(int argc, char const * const * argv)
     if (RRRA)
         tileDelete(13);
 
-    if (numplayers == 1 && boardfilename[0] != 0)
+    if (boardfilename[0])
     {
-        ud.m_level_number  = 7;
-        ud.m_volume_number = 0;
-        ud.warp_on         = 1;
+        // A joining client gets the map selection in the lobby from its host.
+        bool const joining = Net_HasPendingConnection();
+        if (!joining)
+        {
+            ud.m_level_number = 7;
+            ud.m_volume_number = 0;
+        }
+        if (g_netServer || joining)
+            ud.warp_on = 0;
+        else if (numplayers == 1)
+            ud.warp_on = 1;
     }
 
     // getnames();
@@ -8750,30 +8758,7 @@ MAIN_LOOP_RESTART:
     // (Net_StartupDone); the game is in the level then.
     if (ud.warp_on == 0 && !(g_player[myconnectindex].ps->gm & MODE_GAME))
     {
-        if ((g_netServer || ud.multimode > 1) && boardfilename[0] != 0)
-        {
-            ud.m_level_number = 7;
-            ud.m_volume_number = 0;
-
-            if (ud.m_player_skill == 4)
-                ud.m_respawn_monsters = 1;
-            else ud.m_respawn_monsters = 0;
-
-            for (bssize_t TRAVERSE_CONNECT(i))
-            {
-                P_ResetWeapons(i);
-                P_ResetInventory(i);
-            }
-
-            G_NewGame_EnterLevel();
-
-            // NNBuild: a server on a map file is in its match from here
-            if (g_netServer)
-                g_netMatchRunning = 1;
-
-            Net_WaitForEverybody();
-        }
-        else if (!g_netClient)  // NNBuild: no title while connected; the host's match can begin at any moment
+        if (!g_netClient)  // NNBuild: no title while connected; the host's match can begin at any moment
             G_DisplayLogo();
 
         //if (g_networkMode != NET_DEDICATED_SERVER)
