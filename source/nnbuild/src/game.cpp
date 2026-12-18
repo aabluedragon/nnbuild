@@ -2210,6 +2210,7 @@ static void G_PrintGameQuotes(void)
     j = scale(j,ydim,200);
     int32_t const lineh = textsc(8);
     int32_t furyQuoteZoom = 0, furyQuoteLineHeight = 0;
+    int32_t quoteRight = xdim - 1;
     if (FURY)
     {
         // Make the multiplayer feed larger than Fury's regular HUD text.
@@ -2219,6 +2220,13 @@ static void G_PrintGameQuotes(void)
         for (int c = '!'; c <= '~'; ++c)
             glyphHeight = max<int32_t>(glyphHeight, tilesiz[STARTALPHANUM + c - '!'].y);
         furyQuoteLineHeight = (glyphHeight + 4) * furyQuoteZoom;
+
+        if (hud_fragbarstyle == 2 && ud.multimode > 1 && ud.screen_size > 0 && GTFLAGS(GAMETYPE_FRAGBAR))
+        {
+            // The compact frag list occupies the rightmost 61 HUD units.
+            int const hudWidth = min(xdim, scale(ydim, 4, 3));
+            quoteRight -= scale(hudWidth, 61, 320);
+        }
     }
 
     for (i=MAXUSERQUOTES-1;i>=0;i--)
@@ -2232,7 +2240,7 @@ static void G_PrintGameQuotes(void)
             if (j >= ydim)
                 break;
             j = G_PrintFuryGameText(4, STARTALPHANUM, USERQUOTE_LEFTOFFSET, j, user_quote[i], shade, 0, flags,
-                                    0, 0, xdim - 1, ydim - 1, furyQuoteZoom, furyQuoteLineHeight).y;
+                                    0, 0, quoteRight, ydim - 1, furyQuoteZoom, furyQuoteLineHeight).y;
             continue;
         }
         int const lineStep = k > 4 ? lineh : (lineh * k) >> 2;
