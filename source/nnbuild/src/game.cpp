@@ -2215,7 +2215,7 @@ static void G_PrintGameQuotes(void)
     {
         // Make the multiplayer feed larger than Fury's regular HUD text.
         // Keep the same line pitch through wrapping and fading.
-        furyQuoteZoom = G_FuryTextZoom(4, scale(65536, 7 * ud.textscale, 4 * 200));
+        furyQuoteZoom = G_FuryTextZoom(4, scale(65536, 7 * ud.textscale, 5 * 200));
         int32_t glyphHeight = 0;
         for (int c = '!'; c <= '~'; ++c)
             glyphHeight = max<int32_t>(glyphHeight, tilesiz[STARTALPHANUM + c - '!'].y);
