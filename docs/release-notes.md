@@ -19,7 +19,7 @@ before 1.0.0, and every later release contains everything they had.
   opponents, and respawning pickups show a spinning marker.
 
 Ion Fury and Aftershock use the network protocol introduced in NNBuild 1.0.47.
-The other games can play online with NNBuild 1.0.40 and later. Use 1.0.48 on
+The other games can play online with NNBuild 1.0.40 and later. Use 1.0.49 on
 the host and clients for Redneck Rampage custom-map matches.
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 

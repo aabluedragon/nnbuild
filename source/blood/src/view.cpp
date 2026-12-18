@@ -4841,7 +4841,7 @@ void UpdateDacs(int nPalette, bool bNoTint)
         nBlue = ClipRange(nBlue, -255, 255);
 
         videoSetPalette(0, nPalette, 2);
-        videoTintBlood(nRed, nGreen, nBlue);
+        videoSetScreenTint(nRed, nGreen, nBlue);
     }
     else
 #endif

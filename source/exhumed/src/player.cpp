@@ -413,7 +413,11 @@ int PlayerTestAids(int *fvel)
         int16_t viewSect = 0, feetSect = 0;
         nPlayerDAng = 0;
         if (testFace == 2)      // (nothing changes when the view is not predicted)
-            ExNet_PredictView(&x, &y, sprite[nSprite].z, &viewSect, &feetSect, &ang, &horiz);
+        {
+            int32_t const eyeHeight = eyelevel[nLocalPlayer];
+            int32_t z = sprite[nSprite].z + eyeHeight;
+            ExNet_PredictView(&x, &y, &z, eyeHeight, &viewSect, &feetSect, &ang, &horiz);
+        }
         int best = -1;
         int64_t bestDist = INT64_MAX;
         for (int o = 0; o < nTotalPlayers; o++)
