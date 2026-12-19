@@ -548,6 +548,8 @@ void OperateSprite(int nSprite, XSPRITE *pXSprite, const EVENT &event)
         SetSpriteState(nSprite, pXSprite, 1, causerID);
         for (int p = connecthead; p >= 0; p = connectpoint2[p]) {
             spritetype *pPlayerSprite = gPlayer[p].pSprite;
+            if (!pPlayerSprite)
+                continue;
             int dx = (pSprite->x - pPlayerSprite->x)>>4;
             int dy = (pSprite->y - pPlayerSprite->y)>>4;
             int dz = (pSprite->z - pPlayerSprite->z)>>8;

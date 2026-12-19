@@ -52,7 +52,7 @@ static char Sync_PlayerPos(void)
 {
     unsigned short crc = 0;
 
-    for (int32_t ALL_PLAYERS(i))
+    for (int32_t PLAYING_PLAYERS(i))
     {
         auto pp = g_player[i].ps;
         updatecrc(crc, pp->pos.x);
@@ -73,7 +73,7 @@ static char Sync_PlayerData(void)
 {
     unsigned short crc = 0;
 
-    for(int32_t ALL_PLAYERS(i))
+    for(int32_t PLAYING_PLAYERS(i))
     {
         auto pp = g_player[i].ps;
         updatecrc(crc, pp->curr_weapon);
@@ -421,7 +421,7 @@ void Net_GetSyncStat(void)
                 (unsigned)g_random.playerweapon, Numsprites, acrc, g_lag.jitter, g_lag.hostminlag);
         for (int32_t ALL_PLAYERS(i))
             fprintf(syncDumpFile, " fd%d=%d", i, g_player[i].movefifoend - movefifoplc);
-        for (int32_t ALL_PLAYERS(i))
+        for (int32_t PLAYING_PLAYERS(i))
         {
             auto pp = g_player[i].ps;
             fprintf(syncDumpFile, " p%d=%d,%d,%d,%x,%d,o=%d,%d,%d,cs=%d", i, (int32_t)pp->pos.x,

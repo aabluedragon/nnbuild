@@ -644,7 +644,7 @@ void CheckAmbience(short nSector)
 
         if (nSector == nSector2)
         {
-            spritetype *pSprite = &sprite[PlayerList[0].nSprite];
+            spritetype const *pSprite = &sprite[PlayerList[nLocalPlayer].nSprite];
             pASound->x = pSprite->x;
             pASound->y = pSprite->y;
             pASound->z = pSprite->z;
@@ -925,7 +925,7 @@ void UpdateSounds()
 
 void UpdateCreepySounds()
 {
-    if (levelnum == 20 || nFreeze)
+    if (levelnum == 20 || nFreeze || PlayerList[nLocalPlayer].nSprite < 0)
         return;
 
     spritetype *pSprite = &sprite[PlayerList[nLocalPlayer].nSprite];

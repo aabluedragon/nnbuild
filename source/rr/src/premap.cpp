@@ -770,7 +770,7 @@ void P_RandomSpawnPoint(int playerNum)
 {
     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
 
-    int32_t i = playerNum;
+    int32_t i = playerNum - P_Spectates(connecthead);
 
     if ((g_netServer || ud.multimode > 1) && !(g_gametypeFlags[ud.coop] & GAMETYPE_FIXEDRESPAWN))
     {
@@ -779,7 +779,7 @@ void P_RandomSpawnPoint(int playerNum)
         if (g_gametypeFlags[ud.coop] & GAMETYPE_TDMSPAWN)
         {
             uint32_t pdist = -1;
-            for (bssize_t j=0; j<ud.multimode; j++)
+            for (bssize_t PLAYING_PLAYERS(j))
             {
                 if (j != playerNum && g_player[j].ps->team == pPlayer->team && sprite[g_player[j].ps->i].extra > 0)
                 {
@@ -797,6 +797,9 @@ void P_RandomSpawnPoint(int playerNum)
         }
     }
 
+    if (i >= g_playerSpawnCnt)
+        i = 0;
+
     pPlayer->pos        = g_playerSpawnPoints[i].pos;
     pPlayer->opos       = pPlayer->pos;
     pPlayer->bobpos     = *(vec2_t *)&pPlayer->pos;
@@ -804,7 +807,6 @@ void P_RandomSpawnPoint(int playerNum)
     pPlayer->cursectnum = g_playerSpawnPoints[i].sect;
 
     sprite[pPlayer->i].cstat = 1 + 256;
-    P_HideSpectator(playerNum);  // NNBuild: unless it is a host that only watches
 }
 
 static inline void P_ResetTintFade(DukePlayer_t *const pPlayer)
@@ -2164,7 +2166,13 @@ static void resetpspritevars(char gameMode)
     // at and its sprite is removed, as the original game does. (This code
     // used to keep such sprites, hidden; all of them then ran the player's
     // script every tick on behalf of the first player.)
-    j = connecthead;
+    if (P_Spectates(connecthead))
+    {
+        g_player[connecthead].ps->i = -1;
+        g_player[connecthead].ps->cursectnum = -1;
+    }
+
+    j = P_FirstPlayingPlayer();
     i = headspritestat[STAT_PLAYER];
     while (i >= 0)
     {
@@ -2274,13 +2282,12 @@ static void P_SetupPlayerSprite(int const j, int const i, char const gameMode)
 
     updatesector(s->x,s->y,&g_player[j].ps->cursectnum);
 
-    P_HideSpectator(j);  // NNBuild: a host that only watches is out of the world from the level's first tick
 }
 
 // A new APLAYER sprite for player `playerNum`, at one of the level's starts.
 static int P_InsertPlayerSprite(int const playerNum)
 {
-    auto const &spawn = g_playerSpawnPoints[playerNum % g_playerSpawnCnt];
+    auto const &spawn = g_playerSpawnPoints[(playerNum - P_Spectates(connecthead)) % g_playerSpawnCnt];
 
     return A_InsertSprite(spawn.sect, spawn.pos.x, spawn.pos.y, spawn.pos.z, APLAYER, 0, 0, 0, spawn.ang, 0, 0, 0, STAT_PLAYER);
 }
@@ -2292,7 +2299,7 @@ static int P_InsertPlayerSprite(int const playerNum)
 // random sequence when the game type lets players appear at a random start.
 void P_SpawnLateJoiner(int const playerNum)
 {
-    if (g_playerSpawnCnt <= 0)
+    if (g_playerSpawnCnt <= 0 || P_Spectates(playerNum))
         return;
 
     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
@@ -2736,7 +2743,7 @@ int G_EnterLevel(int gameMode)
         P_DoQuote(QUOTE_F1HELP,g_player[myconnectindex].ps);
 #endif
 
-    for (TRAVERSE_CONNECT(i))
+    for (PLAYING_PLAYERS(i))
     {
         switch (DYNAMICTILEMAP(sector[sprite[g_player[i].ps->i].sectnum].floorpicnum))
         {

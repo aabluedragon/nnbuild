@@ -602,7 +602,7 @@ void G_RevertUnconfirmedGameSettings()
 void P_RandomSpawnPoint(int snum)
 {
     DukePlayer_t *p = g_player[snum].ps;
-    int i = snum;
+    int i = snum - (g_netServerDedicated != 0);
     unsigned int dist,pdist = -1;
 
     if (ud.multimode > 1 && !(Gametypes[ud.coop].flags & GAMETYPE_FIXEDRESPAWN))
@@ -610,7 +610,7 @@ void P_RandomSpawnPoint(int snum)
         i = krand() % g_numPlayerSprites;
         if (Gametypes[ud.coop].flags & GAMETYPE_TDMSPAWN)
         {
-            for(int32_t ALL_PLAYERS(playerNum))
+            for(int32_t PLAYING_PLAYERS(playerNum))
             {
                 auto otherp = g_player[playerNum].ps;
                 if (playerNum != snum && otherp->team == p->team && sprite[otherp->i].extra > 0)
@@ -642,7 +642,7 @@ void P_RandomSpawnPoint(int snum)
         {
             int const k = (i + tries) % g_numPlayerSprites;
             bool taken = false;
-            for (int32_t ALL_PLAYERS(playerNum))
+            for (int32_t PLAYING_PLAYERS(playerNum))
             {
                 auto const otherp = g_player[playerNum].ps;
                 if (playerNum != snum && otherp && (unsigned)otherp->i < MAXSPRITES && sprite[otherp->i].extra > 0
@@ -788,7 +788,8 @@ static void P_ResetStatus(int snum)
     p->movement_lock     = 0;
 
     P_UpdateScreenPal(p);
-    X_OnEvent(EVENT_RESETPLAYER, p->i, snum, -1);
+    if (!g_netServerDedicated || snum != connecthead)
+        X_OnEvent(EVENT_RESETPLAYER, p->i, snum, -1);
 }
 
 void P_ResetWeapons(int snum)
@@ -1545,7 +1546,8 @@ void G_NewGame(uint32_t flags)
     {
         if (numplayers > 1 && boardfilename[0] && !Net_IsCachedMap(boardfilename) && G_CrossplayLevel(boardfilename))
             Net_SendUserMapName();   // every player has the other game's data
-        else if (numplayers > 1 && boardfilename[0] && !Net_IsCachedMap(boardfilename))
+        else if ((numplayers > 1 || (g_netStartNow && networkmode >= 0)) && boardfilename[0] &&
+                 !Net_IsCachedMap(boardfilename) && !G_CrossplayLevel(boardfilename))
         {
             std::string staged;
             if (!Net_StageUserMap(boardfilename, staged) || !Net_SendMap(staged.c_str(), -1))
@@ -1785,7 +1787,8 @@ static void prepare_spawns(void)
 
 static void insert_player_sprite(int pNum)
 {
-    auto const spawnPoint = &g_playerSpawnPoints[pNum % g_numPlayerSprites]; // Wrap spawn point index if more players than spawns.
+    int const spawnIndex = (pNum - (g_netServerDedicated != 0)) % g_numPlayerSprites;
+    auto const spawnPoint = &g_playerSpawnPoints[spawnIndex];
 
     int32_t spriteIndex = A_InsertSprite(spawnPoint->sectnum, spawnPoint->pos.x, spawnPoint->pos.y, spawnPoint->pos.z,
         APLAYER, 0, 0, 0, spawnPoint->ang, 0, 0, 0, 10);
@@ -1916,6 +1919,9 @@ static void resetpspritevars(char g)
     // joiner does (P_SpawnLateJoiner). The same on every machine.
     P_InheritPlayerCaps();
 
+    if (g_netServerDedicated)
+        g_player[connecthead].ps->i = -1;
+
     if (ud.recstat != 2)
     {
         for(ALL_PLAYERS(i))
@@ -1943,7 +1949,7 @@ static void resetpspritevars(char g)
     prepare_spawns();
     
     g_lastPlayerPal = 0;
-    for(ALL_PLAYERS(i))
+    for(PLAYING_PLAYERS(i))
     {
         insert_player_sprite(i);
     }
@@ -1958,15 +1964,15 @@ static void resetpspritevars(char g)
 // access is preserved so integrating a joiner doesn't re-lock doors for everyone.
 void P_SpawnLateJoiner(int snum)
 {
-    if (g_numPlayerSprites <= 0)
+    if (g_numPlayerSprites <= 0 || (g_netServerDedicated && snum == connecthead))
         return; // No player start in this map; nothing sane to spawn onto.
 
     int const savedAccess = ud.got_access;
 
     // This slot was never present when the level started, so the CON scripts
     // never initialized its health/ammo caps - they are zero, which would spawn
-    // a dead (0 HP) player. Inherit them from the master, which is always
-    // spawned and carries the same CON-defined caps on every machine.
+    // a dead (0 HP) player. The host's player record carries the CON-defined
+    // caps on every machine, including when hosting without a player sprite.
     auto const p = g_player[snum].ps;
     auto const refp = g_player[connecthead].ps;
     if (snum != connecthead)
@@ -2145,6 +2151,7 @@ void G_SetupFilenameBasedMusic(char* nameBuf, const char* fileName)
         {
             kclose(kFile);
             realloc_copy(&g_mapInfo[USERMAPMUSICFAKESLOT].musicfn, nameBuf);
+            LOG_F(INFO, "Map companion music: %s", nameBuf);
             return;
         }
     }
@@ -2369,7 +2376,7 @@ int G_EnterLevel(int g)
         if (ud.level_number == 0 && ud.recstat != 2) P_DoQuote(QUOTE_F1HELP,g_player[myconnectindex].ps);
     }
 
-    for (ALL_PLAYERS(i))
+    for (PLAYING_PLAYERS(i))
     switch (tileGetMapping(sector[sprite[g_player[i].ps->i].sectnum].floorpicnum))
     {
     case HURTRAIL__:
@@ -2443,7 +2450,9 @@ int G_EnterLevel(int g)
 
     Bmemcpy(&currentboardfilename[0],&boardfilename[0],BMAX_PATH);
 
-    for (int ALL_PLAYERS(i))
+    // Level scripts can initialize map state before a dedicated match has players.
+    int const firstPlayer = G_GetFirstPlayingPlayer();
+    for (int i = firstPlayer >= 0 ? firstPlayer : connecthead; i >= 0; i = G_GetNextPlayer(i))
     {
         if (!X_OnEventWithReturn(EVENT_ENTERLEVEL, g_player[i].ps->i, i, 0))
             break;

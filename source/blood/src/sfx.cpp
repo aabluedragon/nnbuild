@@ -757,6 +757,9 @@ void sfxPlayerDamageFeedback(void)
 
 void sfxUpdate3DSounds(void)
 {
+    if (!gMe || !gMe->pSprite)
+        return;
+
     sfxUpdateListenerPos();
     sfxUpdateListenerVel();
     sfxUpdateSpeedOfSound();

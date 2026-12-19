@@ -2968,6 +2968,9 @@ DoAutoTurretObject(SECTOR_OBJECTp sop)
         DoActorPickClosePlayer(SpriteNum);
     }
 
+    if (!u->tgt_sp)
+        return;
+
     if (MoveSkip2 == 0)
     {
         for (i = 0; sop->sp_num[i] != -1; i++)
@@ -3703,7 +3706,7 @@ ActorFollowTrack(short SpriteNum, short locktics)
             {
                 pp = &Player[pnum];
 
-                if (Distance(sp->x, sp->y, pp->posx, pp->posy) < u->Dist)
+                if (pp->SpriteP && Distance(sp->x, sp->y, pp->posx, pp->posy) < u->Dist)
                 {
                     u->tgt_sp = pp->SpriteP;
                     RESET(u->Flags, SPR_WAIT_FOR_PLAYER);

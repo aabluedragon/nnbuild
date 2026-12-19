@@ -70,7 +70,7 @@ extern vec4f_t g_glColorCorrection;
 float* multiplyMatrix4f(float m0[4*4], const float m1[4*4]);
 
 void polymost_initdrawpoly(void);
-void polymost_glinit(void);
+bool polymost_glinit(void);
 void polymost_glreset(void);
 
 void polymost_init(void);

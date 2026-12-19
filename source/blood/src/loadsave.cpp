@@ -285,7 +285,8 @@ void LoadSave::LoadGame(char *pzFile)
     netSyncReset();
     gNetLag.jitter = 0;
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) // NNBuild: the players in the game, whatever their numbers (they are not 0..n-1 after someone left)
-        playerSetRace(&gPlayer[i], gPlayer[i].lifeMode);
+        if (gPlayer[i].pSprite)
+            playerSetRace(&gPlayer[i], gPlayer[i].lifeMode);
     if (VanillaMode())
         viewSetMessage("");
     else
@@ -542,6 +543,9 @@ void LoadSave::LoadNetRepair(const char *pData, int nSize)
             Numsprites++;
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
+        if (!gPlayer[i].pSprite)
+            continue;
+
         auto const nClipDist = gPlayer[i].pSprite->clipdist;
         playerSetRace(&gPlayer[i], gPlayer[i].lifeMode);
         gPlayer[i].pSprite->clipdist = nClipDist;

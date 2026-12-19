@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "duke3d.h"
 #include "scriplib.h"
+#include "nnbwebrenderer.h"
 #include "osdcmds.h"
 #include "renderlayer.h"
 #include "cmdline.h"
@@ -327,13 +328,10 @@ void CONFIG_SetDefaults(void)
     ud.setup.noautoload = 1;
     ud.setup.fullscreen = 1;
 #ifdef __EMSCRIPTEN__
-    // The web build draws a small picture with the software renderer, which is
-    // all it has, and lets the page scale it up. A web page cannot open full
-    // screen by itself: the browser allows that only after a key or a click.
+    // The page scales the picture and opens fullscreen after user input.
     ud.setup.fullscreen = 0;
     ud.setup.xdim = 640;
     ud.setup.ydim = 480;
-    ud.setup.bpp = 8;
 #endif
     ud.setup.usemouse = 1;
 
@@ -854,7 +852,7 @@ int32_t CONFIG_ReadSetup(void)
     // See CONFIG_SetDefaults: the page does not start full screen, whatever
     // the last visit ended with.
     ud.setup.fullscreen = 0;
-    ud.setup.bpp = 8;
+    ud.setup.bpp = NNB_WebRendererBpp(ud.config.scripthandle, ud.setup.bpp);
 #endif
 
 #ifdef POLYMER
@@ -951,6 +949,9 @@ void CONFIG_WriteSetup(uint32_t flags)
     SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "Polymer",glrendmode == REND_POLYMER,FALSE,FALSE);
 #endif
 
+#ifdef __EMSCRIPTEN__
+    NNB_WriteWebRendererVersion(ud.config.scripthandle);
+#endif
     SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "ScreenBPP", ud.setup.bpp, FALSE, FALSE);
     SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "ScreenHeight", ud.setup.ydim, FALSE, FALSE);
     SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "ScreenMode", ud.setup.fullscreen, FALSE, FALSE);

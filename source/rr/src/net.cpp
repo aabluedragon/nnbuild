@@ -268,11 +268,10 @@ void Net_SyncPlayer(ENetEvent *event)
     Net_SendNewPlayer(i);
     Net_SendPlayerIndex(i, event->peer);
     Net_SendClientInfo();
-    Net_SendUserMapName();
-    // NNBuild: push the host's custom content (user map + -g mods) to this joiner
-    // now, while still in the lobby. These reliable CHAN_GAMESTATE packets are queued
-    // before the match-start NEW_GAME, so the client has the files before it enters.
+    // The client looks up the map when it gets its name. Send the files first
+    // on the same reliable channel as the map selection and match start.
     Net_SendGameFiles(event->peer);
+    Net_SendUserMapName();
    // Net_SendNewGame(0, event->peer);
 }
 
@@ -390,10 +389,28 @@ void Net_WaitForEverybody(void)
     P_SetGamePalette(g_player[myconnectindex].ps, BASEPAL, 8+2+1);
 }
 
+static nnb_predictease_t s_viewEase;
+static vec3_t s_previousViewStart, s_previousViewEnd;
+static bool s_viewCorrected;
+static struct
+{
+    int stepDistance;
+    int16_t phase, bob, previousBob, counter, sway;
+} s_walkView;
+
+static void Net_ResetWalkView(DukePlayer_t const *p)
+{
+    s_walkView = { sprite[p->i].xvel, p->pycount, p->pyoff, p->opyoff, p->bobcounter, p->weapon_sway };
+}
+
 void Net_ResetPrediction(void)
 {
-    mypos = omypos = g_player[myconnectindex].ps->pos;
-    myvel = { 0, 0, 0 };
+    auto const p = g_player[myconnectindex].ps;
+    mypos = omypos = p->pos;
+    myvel = p->vel;
+    Net_ResetWalkView(p);
+    s_viewCorrected = false;
+    NNB_PredictEaseStop(&s_viewEase);
     myang = omyang = g_player[myconnectindex].ps->q16ang;
     myhoriz = omyhoriz = g_player[myconnectindex].ps->q16horiz;
     myhorizoff = omyhorizoff = g_player[myconnectindex].ps->q16horizoff;
@@ -436,6 +453,7 @@ static void Net_PredictTick(int32_t tick, nnb_predictat_t *at)
 {
     DukePlayer_t *const pPlayer = g_player[myconnectindex].ps;
     spritetype *const   pSprite = &sprite[pPlayer->i];
+    vec3_t const startPos = mypos;
 
     input_t  *const pInput = &inputfifo[tick&(MOVEFIFOSIZ-1)][myconnectindex];
 
@@ -1525,6 +1543,28 @@ FAKEHORIZONLY:;
 
 ENDFAKEPROCESSINPUT:
 
+    s_walkView.previousBob = s_walkView.bob;
+    if (RR && !pPlayer->on_motorcycle && !pPlayer->on_boat && pPlayer->on_crane < 0 &&
+        !pPlayer->sea_sick_stat && (unsigned)mycursectnum < (unsigned)numsectors)
+    {
+        int const lotag = sector[mycursectnum].lotag;
+        s_walkView.sway = P_WalkSway(s_walkView.sway, s_walkView.stepDistance, myonground, s_walkView.counter);
+        int const distance = ksqrt(uhypsq(mypos.x - startPos.x, mypos.y - startPos.y));
+        if (myonground)
+            s_walkView.counter += distance >> 1;
+        if (lotag != ST_1_ABOVE_WATER && lotag != ST_2_UNDERWATER)
+        {
+            if (distance <= 16)
+                s_walkView.bob = 0;
+            else if (myonground)
+            {
+                s_walkView.phase = (s_walkView.phase + 52) & 2047;
+                s_walkView.bob = P_WalkBob(distance, s_walkView.phase);
+            }
+        }
+        s_walkView.stepDistance = distance;
+    }
+
     Net_PredictWhere(mypos, myang, myhoriz, at);
 
     pSprite->cstat = backcstat;
@@ -1533,12 +1573,14 @@ ENDFAKEPROCESSINPUT:
 // Predicts this player's ticks as far as its own input goes.
 void Net_DoPrediction(void)
 {
+    if (P_Spectates(myconnectindex))
+        return;
     NNB_PredictAdvance(&g_rrPredict, g_player[myconnectindex].movefifoend, Net_PredictTick);
 }
 
 void Net_CorrectPrediction(void)
 {
-    if (numplayers < 2)
+    if (numplayers < 2 || P_Spectates(myconnectindex))
         return;
 
     DukePlayer_t *p = g_player[myconnectindex].ps;
@@ -1548,6 +1590,14 @@ void Net_CorrectPrediction(void)
     if (!NNB_PredictCheck(&g_rrPredict, movefifoplc, &actual, false))
         return;
 
+    if (!s_viewCorrected)
+    {
+        s_previousViewStart = omypos;
+        s_previousViewEnd = mypos;
+        s_viewCorrected = true;
+    }
+
+    Net_ResetWalkView(p);
     mypos = p->pos; omypos = p->opos, myvel = p->vel;
     myang = p->q16ang; omyang = p->oq16ang;
     mycursectnum = p->cursectnum;
@@ -1571,6 +1621,44 @@ void Net_CorrectPrediction(void)
     my_stairs = p->stairs;
 
     Net_DoPrediction();
+}
+
+static bool Net_PredictWalkView(DukePlayer_t const *p)
+{
+    if (!RR || numplayers < 2 || p != g_player[myconnectindex].ps || p->newowner >= 0 ||
+        p->on_crane >= 0 || p->on_motorcycle || p->on_boat || p->sea_sick_stat || sprite[p->i].extra <= 0 ||
+        (unsigned)mycursectnum >= (unsigned)numsectors)
+        return false;
+    int const lotag = sector[mycursectnum].lotag;
+    return lotag != ST_1_ABOVE_WATER && lotag != ST_2_UNDERWATER;
+}
+
+int Net_PredictedWalkBob(int player, int ratio)
+{
+    auto const p = g_player[player].ps;
+    if (Net_PredictWalkView(p))
+        return s_walkView.previousBob + mulscale16(s_walkView.bob - s_walkView.previousBob, ratio);
+    return p->opyoff + mulscale16(p->pyoff - p->opyoff, ratio);
+}
+
+int Net_PredictedWeaponSway(int player)
+{
+    auto const p = g_player[player].ps;
+    return Net_PredictWalkView(p) ? s_walkView.sway : p->weapon_sway;
+}
+
+void Net_EaseCamera(vec3_t *pos, int ratio)
+{
+    vec3_t const old = {
+        s_previousViewStart.x + mulscale16(s_previousViewEnd.x - s_previousViewStart.x, ratio),
+        s_previousViewStart.y + mulscale16(s_previousViewEnd.y - s_previousViewStart.y, ratio),
+        s_previousViewStart.z + mulscale16(s_previousViewEnd.z - s_previousViewStart.z, ratio),
+    };
+    int32_t const from[] = { old.x, old.y, old.z };
+    int32_t const to[] = { pos->x, pos->y, pos->z };
+    NNB_PredictEase(&s_viewEase, timerGetFractionalTicks(), s_viewCorrected ? from : nullptr,
+                    s_viewCorrected ? to : nullptr, 1024, 64 << 8, &pos->x, &pos->y, &pos->z);
+    s_viewCorrected = false;
 }
 
 // NNBuild: one byte for each part of the state (see SyncNames), not one for
@@ -3160,6 +3248,11 @@ void Net_ConnectLater(const char *srvaddr)
     Bstrncpyz(s_netConnectAddr, srvaddr, sizeof(s_netConnectAddr));
 }
 
+bool Net_HasPendingConnection(void)
+{
+    return s_netConnectAddr[0] != '\0';
+}
+
 // A player who connected from the command line waits here for the host: for
 // the start of its match, or for the state of the match that is running. The
 // game enters the level from here, at a moment when nothing else is going on.
@@ -4248,9 +4341,22 @@ void Net_ReceiveUserMapName(uint8_t *pbuf, int32_t packbufleng)
     Bcorrectfilename(boardfilename,0);
     if (boardfilename[0] != 0)
     {
-        if ((i = kopen4loadfrommod(boardfilename,0)) < 0)
+        i = kopen4loadfrommod(boardfilename, 0);
+        if (i == buildvfs_kfd_invalid)
         {
-            Bmemset(boardfilename,0,sizeof(boardfilename));
+            // File offers carry the basename. A launcher may have put the
+            // host's map in a subdirectory the client does not share.
+            const char *const basename = NNB_XferBaseName(boardfilename);
+            if (basename != boardfilename && basename[0])
+            {
+                i = kopen4loadfrommod(basename, 0);
+                if (i != buildvfs_kfd_invalid)
+                    Bmemmove(boardfilename, basename, Bstrlen(basename) + 1);
+            }
+        }
+        if (i == buildvfs_kfd_invalid)
+        {
+            Bmemset(boardfilename, 0, sizeof(boardfilename));
             Net_SendUserMapName();
         }
         else kclose(i);

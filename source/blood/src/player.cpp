@@ -1118,6 +1118,15 @@ void playerStart(int nPlayer, int bNewLevel)
     if ((numplayers > 1) || (gGameOptions.nGameType != kGameTypeSinglePlayer))
         gProfile[nPlayer] = gProfileNet[nPlayer];
 
+    if (nPlayer == connecthead && (gGameOptions.uNetGameFlags & kNetGameFlagDedicatedHost))
+    {
+        pPlayer->nSprite = -1;
+        pPlayer->pSprite = nullptr;
+        pPlayer->pXSprite = nullptr;
+        pPlayer->pDudeInfo = nullptr;
+        return;
+    }
+
     playerResetTeamId(nPlayer, bNewLevel);
     if ((pPlayer == gMe) && (gGameOptions.uNetGameFlags&kNetGameFlagSpectatingAllow)) // force player out of spectating mode after respawning
     {
@@ -1128,7 +1137,7 @@ void playerStart(int nPlayer, int bNewLevel)
 
     // normal start position
     if (gGameOptions.nGameType <= kGameTypeCoop)
-        pStartZone = &gStartZone[nPlayer];
+        pStartZone = &gStartZone[nPlayer - !!(gGameOptions.uNetGameFlags & kNetGameFlagDedicatedHost)];
 
     #ifdef NOONE_EXTENSIONS
     // let's check if there is positions of teams is specified
@@ -2170,7 +2179,7 @@ void ProcessInput(PLAYER *pPlayer)
                 char bAllPlayersDead = 1;
                 for (int i = connecthead; i >= 0 && bAllPlayersDead; i = connectpoint2[i])
                 {
-                    if (gPlayerCoopLives[i] < gPlayerRoundScoreLimit)
+                    if (gPlayer[i].pSprite && gPlayerCoopLives[i] < gPlayerRoundScoreLimit)
                         bAllPlayersDead = 0;
                 }
                 if (bAllPlayersDead) // trigger level restart
@@ -2521,6 +2530,9 @@ void ProcessInput(PLAYER *pPlayer)
 
 bool playerIsSpectator(int nPlayer)
 {
+    if (nPlayer == connecthead && (gGameOptions.uNetGameFlags & kNetGameFlagDedicatedHost))
+        return true;
+
     return (unsigned)nPlayer < kMaxPlayers && (gGameOptions.uNetGameFlags & kNetGameFlagSpectatingAllow)
         && !strncmp(gProfile[nPlayer].name, "spectator", MAXPLAYERNAME);
 }
@@ -2948,13 +2960,15 @@ void playerProcessRoundCheck(PLAYER *pPlayer)
     {
         for (int p = connecthead; p >= 0; p = connectpoint2[p])
         {
+            if (!gPlayer[p].pSprite)
+                continue;
             nScore[p] = gPlayer[p].fragCount;
             if (nScoreMax < nScore[p])
                 nScoreMax = nScore[p], nWinner = p;
         }
         for (int p = connecthead; p >= 0; p = connectpoint2[p])
         {
-            if (nScoreMax == nScore[p])
+            if (gPlayer[p].pSprite && nScoreMax == nScore[p])
                 nWinners++;
         }
     }
@@ -3166,6 +3180,9 @@ int playerDamageSprite(int nSource, PLAYER *pPlayer, DAMAGE_TYPE nDamageType, in
     }
     else
     {
+        if (nDamage > 0 && gMe && nSource == gMe->nSprite && pPlayer != gMe &&
+            gGameOptions.nGameType >= kGameTypeBloodBath && !IsTargetTeammate(gMe, pSprite) && !netResyncTickAgain())
+            viewOpponentHit(nDamage);
         int nHealth = pXSprite->health-nDamage;
         pXSprite->health = ClipLow(nHealth, 0);
         if (pXSprite->health > 0 && pXSprite->health < 16)
@@ -3266,7 +3283,7 @@ int playerDamageSprite(int nSource, PLAYER *pPlayer, DAMAGE_TYPE nDamageType, in
             char bAllPlayersDead = 1;
             for (int i = connecthead; i >= 0 && bAllPlayersDead; i = connectpoint2[i])
             {
-                if (gPlayerCoopLives[i] < gPlayerRoundScoreLimit)
+                if (gPlayer[i].pSprite && gPlayerCoopLives[i] < gPlayerRoundScoreLimit)
                     bAllPlayersDead = 0;
             }
             const int nPal = gColorMsg && !VanillaMode() ? playerColorPalMessage(pPlayer->teamId) : 0;
@@ -3502,6 +3519,13 @@ void PlayerLoadSave::Load(void)
         Read(&gPlayerCtrl, sizeof(gPlayerCtrl));
     #endif
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) { // NNBuild: the players in the game, whatever their numbers (they are not 0..n-1 after someone left)
+        if (gPlayer[i].nSprite < 0)
+        {
+            gPlayer[i].pSprite = nullptr;
+            gPlayer[i].pXSprite = nullptr;
+            gPlayer[i].pDudeInfo = nullptr;
+            continue;
+        }
         gPlayer[i].pSprite = &sprite[gPlayer[i].nSprite];
         gPlayer[i].pXSprite = &xsprite[gPlayer[i].pSprite->extra];
         gPlayer[i].pDudeInfo = &dudeInfo[gPlayer[i].pSprite->type-kDudeBase];

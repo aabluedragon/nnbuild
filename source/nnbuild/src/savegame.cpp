@@ -586,7 +586,7 @@ int32_t G_LoadPlayer(int32_t spot)
     // disk, as G_EnterLevel does: load it, prepare the art, then read the saved
     // world over it. Without this a player joining a running match (or a saved
     // game) drew the level with Duke's tiles.
-    if (boardfilename[0] && G_CrossplayLevel(boardfilename))
+    if ((!g_netResyncLoading || different_user_map) && boardfilename[0] && G_CrossplayLevel(boardfilename))
     {
         vec3_t pos;
         int16_t ang, sect;
@@ -614,7 +614,8 @@ int32_t G_LoadPlayer(int32_t spot)
                 artSetupMapArt(currentboardfilename);
             }
 
-            sv_loadMhk(currentboardfilename);
+            if (!g_netResyncLoading || different_user_map)
+                sv_loadMhk(currentboardfilename);
         }
 
         Bmemcpy(currentboardfilename, boardfilename, BMAX_PATH);
@@ -926,9 +927,9 @@ int32_t G_LoadPlayer(int32_t spot)
         if (g_player[myconnectindex].ps->jetpack_on && !g_netResyncLoading)
             A_PlaySound(DUKE_JETPACK_IDLE, g_player[myconnectindex].ps->i);
 
-        g_restorePalette = 1;
         P_UpdateScreenPal(g_player[myconnectindex].ps);
-        G_UpdateScreenArea();
+        if (!g_netResyncLoading)
+            G_UpdateScreenArea();
 
         if (!g_netResyncLoading)
             S_ResetAmbience();

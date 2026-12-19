@@ -5299,7 +5299,7 @@ void Net_CheckPlayerQuit(int i)
     {
         screenpeek = G_GetNextPlayer(i);
         if (screenpeek < 0)
-            screenpeek = connecthead;
+            screenpeek = g_netServerDedicated ? myconnectindex : connecthead;
     }
 
     if (i == connecthead)

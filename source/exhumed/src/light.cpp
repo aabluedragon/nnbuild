@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "cd.h"
 #include "lighting.h"
 #include "baselayer.h"
+#include "nnbnet.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -515,7 +516,7 @@ void FadeIn()
 
 void FixPalette()
 {
-    if (!nPalDiff) {
+    if (!nPalDiff || ExNet_ResyncQuiet()) {
         return;
     }
 
@@ -609,7 +610,7 @@ void TintPalette(int r, int g, int b)
 {
     palette_t *pPal = curpalettefaded;
 
-    if (bCamera) {
+    if (bCamera || ExNet_ResyncQuiet()) {
         return;
     }
 

@@ -5,6 +5,7 @@
 #   NNB_BIN=/path/to/nnbuild BLOOD_DATA=/path/to/blood tests/blood/latejoin.sh [test] [delay]
 #
 #   test:   join     a host starts alone; A joins, B joins, A is killed and joins again (default)
+#           first    a headless host starts with A; B joins the running match
 #           desync   A spoils its random numbers after it joined: the loss of sync must be reported
 #                    (by a host that does not send its state all the time, --staterate=0)
 #           levels   a host with no window and nobody at it; the level ends every 3 seconds;
@@ -15,7 +16,7 @@
 #                    A joins and leaves with the menu's END GAME, B joins and QUITs
 #           rename   A and B in a match; A changes its name in the console (name RENAMED):
 #                    the host and B must show the new name at once, not at A's next spawn
-#           all      join, join with 100 ms delay, desync, levels, plain, single, quit, rename
+#           all      join, join with 100 ms delay, first, desync, levels, plain, single, quit, rename
 #   delay:  for "join": milliseconds each way between every player and the host (default 0)
 #
 # Environment:
@@ -37,7 +38,7 @@ LIMIT=240       # no game of a test lives longer than this many seconds, whateve
 test="${1:-join}"; delay="${2:-0}"
 if [ "$test" = all ]; then
     bad=0
-    for t in "join 0" "join 100" "desync" "levels" "plain" "single" "quit" "rename"; do
+    for t in "join 0" "join 100" "first" "desync" "levels" "plain" "single" "quit" "rename"; do
         "$0" $t || bad=1
     done
     exit $bad
@@ -108,6 +109,29 @@ moved() { # <folder> <player number>
 }
 
 case "$test" in
+first)
+    echo "== first: a headless host waits for A; B joins later; port $PORT"
+    start host "" --headless --latejoin -server 4 -port "$PORT" -pname SERVER -mp_mode 1 -mp_dudes 0
+    waitlog host "hosting 4 player slots" 15 || fail=1
+    expect "levels started before the first client" "$(grep -a -c 'Blood net: level .* started' "$T/host/out.txt")" -eq 0
+    start a "" -auto -client 127.0.0.1 -port "$PORT" -pname ALICE
+    waitlog host "Blood net: level .* started" 20 || fail=1
+    waitlog a "Blood net: level .* started" 20 || fail=1
+    start b "" -auto -client 127.0.0.1 -port "$PORT" -pname BOB
+    waitlog host "(BOB) is in the match" 30 || fail=1
+    for _ in {1..20}; do
+        [ "$(ticks b)" -gt 0 ] && break
+        sleep 0.25
+    done
+    stopall
+    for d in host a; do expect "levels started by $d" "$(grep -a -c 'Blood net: level .* started' "$T/$d/out.txt")" -eq 1; done
+    for d in host a b; do
+        expect "loss-of-sync lines of $d" "$(desyncs "$d")" -eq 0
+        expect "ticks simulated by $d" "$(ticks "$d")" -gt 0
+        expect "ticks with a server body on $d" "$(grep -ac ' p0=' "$T/$d/syncdump.txt" 2>/dev/null || true)" -eq 0
+        expect "ticks with a player body on $d" "$(grep -acE ' p[1-7]=' "$T/$d/syncdump.txt" 2>/dev/null || true)" -gt 0
+    done
+    ;;
 join)
     echo "== join: host alone, A joins, B joins, A is killed and joins again; delay $delay ms each way; port $PORT"
     if [ "$delay" -gt 0 ]; then

@@ -1769,8 +1769,7 @@ void videoShowFrame(int32_t w)
 #ifdef USE_OPENGL
     if (bpp > 8)
     {
-        if (palfadedelta)
-            fullscreen_tint_gl(palfadergb.r, palfadergb.g, palfadergb.b, palfadedelta);
+        videoApplyScreenTint();
 
         SwapBuffers(hDC);
 #ifdef USE_OPENGL

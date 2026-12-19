@@ -31,11 +31,7 @@ static GLuint compileShader(GLenum shaderType, const char* const source)
     if (shaderID == 0)
         return 0;
 
-    const char* const sources[1] = {source};
-    glShaderSource(shaderID,
-                   1,
-                   sources,
-                   NULL);
+    buildgl_shaderSource(shaderID, source);
     glCompileShader(shaderID);
 
     GLint compileStatus;
@@ -63,6 +59,16 @@ bool glsurface_initialize(vec2_t bufferResolution)
         glsurface_destroy();
 
     buildgl_resetStateAccounting();
+
+#ifdef __EMSCRIPTEN__
+    glDisableClientState(GL_VERTEX_ARRAY);
+    glDisableClientState(GL_COLOR_ARRAY);
+    for (int unit = 4; unit >= 0; --unit)
+    {
+        glClientActiveTexture(GL_TEXTURE0 + unit);
+        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+    }
+#endif
 
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 
@@ -105,7 +111,7 @@ bool glsurface_initialize(vec2_t bufferResolution)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, bufferRes.x, bufferRes.y, 0, GL_RED, GL_UNSIGNED_BYTE, 0);
+    glTexImage2D(GL_TEXTURE_2D, 0, indexedTextureFormat, bufferRes.x, bufferRes.y, 0, GL_RED, GL_UNSIGNED_BYTE, 0);
 
     glsurface_setPalette(curpalettefaded);
 

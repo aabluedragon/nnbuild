@@ -1381,7 +1381,7 @@ void aiThinkTarget(spritetype *pSprite, XSPRITE *pXSprite)
         for (int p = connecthead; p >= 0; p = connectpoint2[p])
         {
             PLAYER *pPlayer = &gPlayer[p];
-            if (pSprite->owner == pPlayer->nSprite || pPlayer->pXSprite->health == 0 || powerupCheck(pPlayer, kPwUpShadowCloak) > 0)
+            if (!pPlayer->pXSprite || pSprite->owner == pPlayer->nSprite || pPlayer->pXSprite->health == 0 || powerupCheck(pPlayer, kPwUpShadowCloak) > 0)
                 continue;
             int x = pPlayer->pSprite->x;
             int y = pPlayer->pSprite->y;
@@ -1420,7 +1420,7 @@ void aiLookForTarget(spritetype *pSprite, XSPRITE *pXSprite)
         for (int p = connecthead; p >= 0; p = connectpoint2[p])
         {
             PLAYER *pPlayer = &gPlayer[p];
-            if (pSprite->owner == pPlayer->nSprite || pPlayer->pXSprite->health == 0 || powerupCheck(pPlayer, kPwUpShadowCloak) > 0)
+            if (!pPlayer->pXSprite || pSprite->owner == pPlayer->nSprite || pPlayer->pXSprite->health == 0 || powerupCheck(pPlayer, kPwUpShadowCloak) > 0)
                 continue;
             int x = pPlayer->pSprite->x;
             int y = pPlayer->pSprite->y;

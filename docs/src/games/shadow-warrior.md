@@ -202,22 +202,23 @@ A newcomer needs the same game data as the host. 64-bit and 32-bit builds
 can join each other's matches (since 1.0.16), see
 [32-bit and 64-bit builds](../multiplayer/playing-online.md#32-bit-and-64-bit-builds).
 
-When Shadow Warrior runs as a network game, **New Game** opens the Network
-Game menu. Its **Browse Servers** entry shows the Shadow Warrior matches on a
-lobby server and joins the one you pick. It asks the lobby server named with
-`-masteraddr <address>`, or the public lobby `nnb.ms.nukemnet.com` if that
-option was not given.
+Open **Multiplayer** from the main menu. Choose **Browse Servers** to see
+advertised Shadow Warrior matches, or **Join by Address** to enter a host
+name or IP address and an optional port. It uses port 23513 by default.
+The server list uses `--masteraddr <address>` when supplied and
+`nnb.ms.nukemnet.com` by default.
 
-Each row shows the match's name, map, players and ping (the time its host took
-to answer on its game port; `...` while it is asked, `--` without an answer).
-Press Enter on a match for its details: the game, the kind of match, the map,
-the players, the ping, the mods and its addresses. Press Enter there to join it,
-or Esc to go back to the list. NNBuild first asks the server whether it
-is there, over its IPv4 and its IPv6 address at once, and shows the progress.
-IPv6 is used when it answers. Esc cancels, and after 25 seconds without an
-answer the list comes back with a message. Then NNBuild restarts itself as a
-player in that match.
-Joining from this list works on Linux and macOS.
+The list shows each server's name, map, player count and ping. Press Enter
+for match details and Enter again to join. Press R to refresh. On desktop
+NNBuild checks the listed IPv4 and IPv6 addresses before connecting.
+
+Choose **Host Game** on desktop to set the match rules and the port, then
+choose **Start Game**. Players can join while the match is running. The
+shareware edition hosts up to four players.
+
+Open **Player Setup** from **Multiplayer** or **Options** to change your
+skin or player name. Press Enter on the name to edit it. A name change takes
+effect for everyone during a match and is saved for future sessions.
 
 ### The player list
 
@@ -357,4 +358,3 @@ See [Web build](../building/web.md).
   including a `--headless` host's own). With more, the game ends at once and
   its log says why.
 - The video mode is not set from the command line.
-- Joining from **Browse Servers** is not available on Windows.

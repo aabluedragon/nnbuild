@@ -298,6 +298,9 @@ void viewToggle(int viewMode)
 
 void viewInitializePrediction(void)
 {
+    if (!gMe || !gMe->pSprite)
+        return;
+
     predict.at30 = gMe->q16ang;
     predict.at20 = gMe->q16look;
     predict.at24 = gMe->q16horiz;
@@ -384,6 +387,8 @@ void viewDrawnFrom(int nFrac, int *pX, int *pY)
 // Predicts this player's ticks as far as its own input goes.
 void viewUpdatePrediction(void)
 {
+    if (!gMe->pSprite)
+        return;
     NNB_PredictAdvance(&gBloodPredict, gNetFifoHead[myconnectindex], viewPredictTick);
 }
 
@@ -1000,6 +1005,9 @@ void fakeActProcessSprites(void)
 
 void viewCorrectPrediction(void)
 {
+    if (!gMe->pSprite)
+        return;
+
     if (numplayers == 1)
     {
         gViewLook = gMe->q16look;
@@ -1020,6 +1028,9 @@ void viewCorrectPrediction(void)
 void viewBackupView(int nPlayer)
 {
     PLAYER *pPlayer = &gPlayer[nPlayer];
+    if (!pPlayer->pSprite)
+        return;
+
     VIEW *pView = &gPrevView[nPlayer];
     pView->at30 = pPlayer->q16ang;
     pView->at50 = pPlayer->pSprite->x;
@@ -1379,7 +1390,7 @@ struct WEAPONICON {
 
 WEAPONICON gWeaponIcon[] = {
     { -1, 0 },
-    { -1, 0 }, // 1: pitchfork
+    { 3131, 4 }, // 1: pitchfork
     { 524, 4 }, // 2: flare gun
     { 559, 7 }, // 3: shotgun
     { 558, 5 }, // 4: tommy gun
@@ -2085,7 +2096,7 @@ void DrawPackItemInStatusBar2(PLAYER *pPlayer, int x, int y, int x2, int y2, int
 // (a server). The first player that plays is then the leftmost.
 static bool viewPlayerWatchesOnly(int p)
 {
-    if ((gGameOptions.uNetGameFlags & kNetGameFlagSpectatingAllow) && !strncmp(gProfile[p].name, "spectator", MAXPLAYERNAME))
+    if (playerIsSpectator(p))
         return true;
     return p == connecthead && netScoreHostHeadless();
 }
@@ -2847,7 +2858,7 @@ void viewDrawScoreboard(void)
         viewDrawText(kScoreFont, buffer, x0, y, -128, 0, 0, 1);
         viewDrawText(kScoreFont, viewScoreName(i, buffer), xName, y, -128, playerColorPalDefault(pPlayer->teamIdPal), 0, 1);
 
-        bool const bSpectator = (gGameOptions.uNetGameFlags & kNetGameFlagSpectatingAllow) && !strncmp(gProfile[i].name, "spectator", MAXPLAYERNAME);
+        bool const bSpectator = playerIsSpectator(i);
         if (bSpectator) // takes no part (-mp_spectating)
         {
             viewDrawText(kScoreFont, "SPECTATOR", xA, y, -128, 0, 0, 1);
@@ -3708,6 +3719,8 @@ tspritetype *viewAddEffect(int nTSprite, VIEW_EFFECT nViewEffect)
     {
         dassert(pTSprite->type >= kDudePlayer1 && pTSprite->type <= kDudePlayer8);
         PLAYER *pPlayer = &gPlayer[pTSprite->type-kDudePlayer1];
+        if ((unsigned)pPlayer->curWeapon >= ARRAY_SIZE(gWeaponIcon))
+            break;
         WEAPONICON weaponIcon = gWeaponIcon[pPlayer->curWeapon];
         const int nTile = weaponIcon.nTile;
         if (nTile < 0)
@@ -4770,6 +4783,16 @@ void DoLensEffect(void)
     tileInvalidate(LENSBUFFER, -1, -1);
 }
 
+static int s_hitTint;
+static uint32_t s_hitTintTime;
+static constexpr int kHitTintDuration = 150;
+
+void viewOpponentHit(int damage)
+{
+    s_hitTintTime = timerGetTicks();
+    s_hitTint = clamp(damage >> 4, 5, 18);
+}
+
 void UpdateDacs(int nPalette, bool bNoTint)
 {
     static RGB newDAC[256];
@@ -4780,14 +4803,23 @@ void UpdateDacs(int nPalette, bool bNoTint)
         oldPalette = nPalette;
     }
 
+    int nRed = 0, nGreen = 0, nBlue = 0;
+    if (!bNoTint && gView != nullptr)
+    {
+        uint32_t const hitAge = timerGetTicks() - s_hitTintTime;
+        int const hitTint = gView == gMe && hitAge < kHitTintDuration
+                          ? s_hitTint * (kHitTintDuration - int(hitAge)) / kHitTintDuration : 0;
+        int const pain = max(ClipHigh(gView->painEffect, 85), hitTint);
+        nRed = gView->pickupEffect + pain*2 - gView->blindEffect - (gView->chokeEffect >> 6);
+        nGreen = gView->pickupEffect - pain*3 - gView->blindEffect - (gView->chokeEffect >> 5);
+        nBlue = -gView->pickupEffect - pain*3 - gView->blindEffect - (gView->chokeEffect >> 6);
+    }
+
 #ifdef USE_OPENGL
     if (videoGetRenderMode() >= REND_POLYMOST)
     {
         gLastPal = 0;
         polytint_t *tint = &hictinting[MAXPALOOKUPS-1];
-        int nRed = 0;
-        int nGreen = 0;
-        int nBlue = 0;
         tint->f = 0;
         switch (nPalette)
         {
@@ -4818,28 +4850,6 @@ void UpdateDacs(int nPalette, bool bNoTint)
             tint->b = 255;
             break;
         }
-        if (!bNoTint && gView != nullptr)
-        {
-            nRed += gView->pickupEffect;
-            nGreen += gView->pickupEffect;
-            nBlue -= gView->pickupEffect;
-
-            nRed += ClipHigh(gView->painEffect, 85)*2;
-            nGreen -= ClipHigh(gView->painEffect, 85)*3;
-            nBlue -= ClipHigh(gView->painEffect, 85)*3;
-
-            nRed -= gView->blindEffect;
-            nGreen -= gView->blindEffect;
-            nBlue -= gView->blindEffect;
-
-            nRed -= gView->chokeEffect>>6;
-            nGreen -= gView->chokeEffect>>5;
-            nBlue -= gView->chokeEffect>>6;
-        }
-        nRed = ClipRange(nRed, -255, 255);
-        nGreen = ClipRange(nGreen, -255, 255);
-        nBlue = ClipRange(nBlue, -255, 255);
-
         videoSetPalette(0, nPalette, 2);
         videoTintBlood(nRed, nGreen, nBlue);
     }
@@ -4847,37 +4857,11 @@ void UpdateDacs(int nPalette, bool bNoTint)
 #endif
     {
         gLastPal = nPalette;
-        if (bNoTint || gView == nullptr)
+        for (int i = 0; i < 256; i++)
         {
-            memcpy(newDAC, baseDAC, sizeof(newDAC));
-        }
-        else
-        {
-            for (int i = 0; i < 256; i++)
-            {
-                int nRed = baseDAC[i].red;
-                int nGreen = baseDAC[i].green;
-                int nBlue = baseDAC[i].blue;
-                nRed += gView->pickupEffect;
-                nGreen += gView->pickupEffect;
-                nBlue -= gView->pickupEffect;
-
-                nRed += ClipHigh(gView->painEffect, 85)*2;
-                nGreen -= ClipHigh(gView->painEffect, 85)*3;
-                nBlue -= ClipHigh(gView->painEffect, 85)*3;
-
-                nRed -= gView->blindEffect;
-                nGreen -= gView->blindEffect;
-                nBlue -= gView->blindEffect;
-
-                nRed -= gView->chokeEffect>>6;
-                nGreen -= gView->chokeEffect>>5;
-                nBlue -= gView->chokeEffect>>6;
-
-                newDAC[i].red = ClipRange(nRed, 0, 255);
-                newDAC[i].green = ClipRange(nGreen, 0, 255);
-                newDAC[i].blue = ClipRange(nBlue, 0, 255);
-            }
+            newDAC[i].red = ClipRange(baseDAC[i].red + nRed, 0, 255);
+            newDAC[i].green = ClipRange(baseDAC[i].green + nGreen, 0, 255);
+            newDAC[i].blue = ClipRange(baseDAC[i].blue + nBlue, 0, 255);
         }
         if (memcmp(newDAC, curDAC, 768) != 0)
         {

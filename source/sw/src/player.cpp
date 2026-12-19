@@ -8148,15 +8148,6 @@ domovethings(void)
     {
         pp = Player + i;
         pp->input = pp->inputfifo[movefifoplc & (MOVEFIFOSIZ - 1)];
-
-        // NNBuild: a host that only watches is not in the match's world: not
-        // seen, nothing runs into it or hits it. Every tick, on every machine,
-        // since the game sets its sprite's bits again in many places.
-        if (PlayerSpectates(pp) && pp->SpriteP)
-        {
-            RESET(pp->SpriteP->cstat, CSTAT_SPRITE_BLOCK | CSTAT_SPRITE_BLOCK_HITSCAN | CSTAT_SPRITE_BLOCK_MISSILE);
-            SET(pp->SpriteP->cstat, CSTAT_SPRITE_INVISIBLE);
-        }
     }
     Net_RewindRecord();     // lag compensation: where everybody is at the start of this tick
     movefifoplc++;
@@ -8248,7 +8239,8 @@ domovethings(void)
     TRAVERSE_CONNECT(pnum)
     {
         pp = Player + pnum;
-        DoPlayerMenuKeys(pp);
+        if (pp->SpriteP)
+            DoPlayerMenuKeys(pp);
     }
 
     if (GamePaused)
@@ -8275,7 +8267,10 @@ domovethings(void)
         JS_ProcessEchoSpot();
     }
 
-    SpriteControl();
+    // The host can start the map before a client joins. AI in SpriteControl
+    // expects a player to target, so wait for a player sprite before running it.
+    if (!PlayerSpectates(Player + connecthead) || connectpoint2[connecthead] >= 0)
+        SpriteControl();
 
     TRAVERSE_CONNECT(pnum)
     {
@@ -8285,6 +8280,8 @@ domovethings(void)
         extern PLAYERp GlobPlayerP;
 
         pp = Player + pnum;
+        if (!pp->SpriteP)
+            continue;
         GlobPlayerP = pp;
 
         // auto tracking mode for single player multi-game
@@ -8469,7 +8466,7 @@ int SearchSpawnPosition(PLAYERp pp)
         {
             opp = &Player[pnum];
 
-            if (opp != pp)  // don't test for yourself
+            if (opp != pp && opp->SpriteP)  // don't test for yourself
             {
                 if (FindDistance3D(sp->x - opp->posx, sp->y - opp->posy, sp->z - opp->posz) < 1000)
                 {
@@ -8632,6 +8629,9 @@ InitMultiPlayerInfo(void)
     TRAVERSE_CONNECT(pnum)
     {
         pp = Player + pnum;
+        if (PlayerSpectates(pp))
+            continue;
+
         switch (gNet.MultiGameType)
         {
         case MULTI_GAME_NONE:

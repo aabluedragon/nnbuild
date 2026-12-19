@@ -1051,13 +1051,8 @@ void CON_Quit(void)
 
 void CON_MultiNameChange(void)
 {
-    char base[16],command[16];
-
-    // Format: swname [name]
-    if (sscanf(MessageInputString,"%6s %12s",base,command) < 2)
-        return;
-
-    SendMulitNameChange(command);
+    if (const char *name = Bstrchr(MessageInputString, ' '))
+        SW_SetPlayerName(name + 1);
 }
 
 void CON_LoadSetup(void)

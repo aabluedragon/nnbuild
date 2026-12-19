@@ -59,7 +59,7 @@ uint32_t gloadtex_indexed(const int32_t *picbuf, int32_t xsiz, int32_t ysiz)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.f);
 
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, ysiz, xsiz, 0, GL_RED, GL_UNSIGNED_BYTE, (char *) pic2);
+    glTexImage2D(GL_TEXTURE_2D, 0, indexedTextureFormat, ysiz, xsiz, 0, GL_RED, GL_UNSIGNED_BYTE, (char *) pic2);
 
     Xfree(pic2);
 
@@ -389,6 +389,12 @@ static FORCE_INLINE int isair(int const i)
     return !(vbit[i>>5] & (1<<SHIFTMOD32(i)));
 }
 
+#ifdef __EMSCRIPTEN__
+// Legacy GL emulation submits indexed draws as 16-bit. Each chunk has its
+// own vertex base so its indices fit in 16 bits.
+static constexpr int kWebVoxQuadsPerDraw = (UINT16_MAX + 1) / 4;
+#endif
+
 #ifdef USE_GLEXT
 void voxvboalloc(voxmodel_t *vm)
 {
@@ -398,7 +404,18 @@ void voxvboalloc(voxmodel_t *vm)
     GLint prevVBO = 0;
     glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &prevVBO);
     buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, vm->vboindex);
+#ifdef __EMSCRIPTEN__
+    size_t const indexCount = size_t(vm->qcnt) * 6;
+    auto *indices = static_cast<GLushort *>(Xmalloc(indexCount * sizeof(GLushort)));
+    // The chunk's base vertex is a multiple of 65,536, so narrowing the
+    // original index gives its offset within the chunk.
+    for (size_t i = 0; i < indexCount; ++i)
+        indices[i] = static_cast<GLushort>(vm->index[i]);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, indexCount * sizeof(GLushort), indices, GL_STATIC_DRAW);
+    Xfree(indices);
+#else
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof(GLuint) * 3 * 2 * vm->qcnt, vm->index, GL_STATIC_DRAW);
+#endif
     buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, prevVBO);
 
     prevVBO = 0;
@@ -1211,13 +1228,23 @@ int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr)
     buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, m->vboindex);
     buildgl_bindBuffer(GL_ARRAY_BUFFER, m->vbo);
 
-    glVertexPointer(3, GL_FLOAT, 5*sizeof(float), 0);
-
     glClientActiveTexture(GL_TEXTURE0);
     glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-    glTexCoordPointer(2, GL_FLOAT, 5*sizeof(float), (GLvoid*) (3*sizeof(float)));
-
-    glDrawElements(GL_TRIANGLES, m->qcnt*2*3, GL_UNSIGNED_INT, 0);
+#ifdef __EMSCRIPTEN__
+    for (int firstQuad = 0; firstQuad < m->qcnt; firstQuad += kWebVoxQuadsPerDraw)
+    {
+        int const quadCount = min(kWebVoxQuadsPerDraw, m->qcnt - firstQuad);
+        uintptr_t const vertexOffset = uintptr_t(firstQuad) * 4 * 5 * sizeof(float);
+        uintptr_t const indexOffset = uintptr_t(firstQuad) * 6 * sizeof(GLushort);
+        glVertexPointer(3, GL_FLOAT, 5 * sizeof(float), reinterpret_cast<void const *>(vertexOffset));
+        glTexCoordPointer(2, GL_FLOAT, 5 * sizeof(float), reinterpret_cast<void const *>(vertexOffset + 3 * sizeof(float)));
+        glDrawElements(GL_TRIANGLES, quadCount * 6, GL_UNSIGNED_SHORT, reinterpret_cast<void const *>(indexOffset));
+    }
+#else
+    glVertexPointer(3, GL_FLOAT, 5 * sizeof(float), nullptr);
+    glTexCoordPointer(2, GL_FLOAT, 5 * sizeof(float), reinterpret_cast<void const *>(3 * sizeof(float)));
+    glDrawElements(GL_TRIANGLES, m->qcnt * 6, GL_UNSIGNED_INT, nullptr);
+#endif
 
     buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
     buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);

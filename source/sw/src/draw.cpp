@@ -700,7 +700,7 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
 
         // On Duke maps the player's world sprite keeps Duke's scale so Duke's
         // enemies can aim at it; the drawn copy gets Lo Wang's own proportions.
-        if (crossplayForeignLevel && tu != NULL && tu->PlayerP != NULL &&
+        if (tu != NULL && tu->PlayerP != NULL &&
             (unsigned)SpriteNum < MAXSPRITES && SpriteNum == tu->PlayerP->PlayerSprite)
         {
             SW_CrossplayScalePlayerTSprite(tsp);

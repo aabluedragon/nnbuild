@@ -149,10 +149,10 @@ bool copyToCache(buildvfs_kfd handle, ContentFile const &file)
     return false;
 }
 
-bool readMapAsset(std::string const &path, std::vector<MapAsset> &assets)
+bool readMapAsset(std::string const &path, std::vector<MapAsset> &assets, const char *name = nullptr)
 {
     ContentFile file;
-    file.name = basenameOf(path.c_str());
+    file.name = name ? name : basenameOf(path.c_str());
     if (!validName(file.name))
         return false;
     auto const fd = openContent(path.c_str());
@@ -174,22 +174,127 @@ bool mapExtension(std::string const &name)
         [&name](const char *ext) { return hasExtension(name.c_str(), ext); });
 }
 
-std::vector<MapAsset> mapAssets(std::string const &path)
+// The first GRP is the selected game's data. An unpacked copy of one of
+// its ART banks can already be read by every client from that GRP.
+bool isBaseArt(ContentFile const &file, int bank)
+{
+    char name[16];
+    Bsnprintf(name, sizeof(name), "tiles%03d.art", bank);
+    auto const fd = kopen4load(name, 1);
+    if (fd == buildvfs_kfd_invalid)
+        return false;
+    ContentFile base;
+    bool const identical = kfilelength(fd) == file.size && identifyFile(fd, base) && base.crc == file.crc;
+    kclose(fd);
+    return identical;
+}
+
+int artBankNumber(std::string const &name, std::string const &prefix, bool requireThreeDigits = false)
+{
+    int const digits = int(name.size()) - int(prefix.size()) - 4;
+    if ((digits != 3 && (requireThreeDigits || digits != 2)) ||
+        Bstrncasecmp(name.c_str(), prefix.c_str(), prefix.size()) || !hasExtension(name.c_str(), ".art"))
+        return -1;
+    int bank = 0;
+    for (int digit = 0; digit < digits; ++digit)
+    {
+        char const c = name[prefix.size() + digit];
+        if (c < '0' || c > '9')
+            return -1;
+        bank = bank * 10 + c - '0';
+    }
+    return bank;
+}
+
+std::vector<MapAsset> mapAssets(std::string const &path, bool cached)
 {
     std::vector<MapAsset> assets;
     if (!hasExtension(path.c_str(), ".map") || !readMapAsset(path, assets))
         return assets;
 
     std::string const stem = path.substr(0, path.size() - 4);
-    for (auto ext : {".mhk", ".ogg", ".flac", ".mid", ".mod", ".xm", ".it", ".s3m", ".mtm"})
-        readMapAsset(stem + ext, assets);
+    std::string loosePath, folder;
+    std::vector<std::string> siblings;
+    if (!cached && Net_ResolveContentPath(path.c_str(), loosePath))
+    {
+        folder = loosePath.substr(0, loosePath.find_last_of('/') + 1);
+        if (auto const directory = opendir(folder.c_str()))
+        {
+            while (auto const entry = readdir(directory))
+                if (entry->d_name[0] != '.')
+                    siblings.emplace_back(entry->d_name);
+            closedir(directory);
+            std::sort(siblings.begin(), siblings.end());
+        }
+    }
 
-    for (int art = 0; art < 100; ++art)
+    std::string const mapStem = basenameOf(stem.c_str());
+    for (auto ext : {".mhk", ".ogg", ".flac", ".mid", ".mod", ".xm", ".it", ".s3m", ".mtm"})
+    {
+        std::string const name = mapStem + ext;
+        auto const found = std::find_if(siblings.begin(), siblings.end(), [&name](std::string const &file) {
+            return !Bstrcasecmp(file.c_str(), name.c_str());
+        });
+        if (found != siblings.end())
+            readMapAsset(folder + *found, assets, name.c_str());
+        else
+            readMapAsset(stem + ext, assets);
+    }
+
+    if (siblings.empty())
+    {
+        for (int art = 0; art < MAXMAPARTFILES; ++art)
+        {
+            char suffix[12];
+            Bsnprintf(suffix, sizeof(suffix), "_%02d.art", art);
+            if (!readMapAsset(stem + suffix, assets))
+                break;
+        }
+        return assets;
+    }
+
+    // Load loose TILESnnn first, game-named overrides next, and the map's
+    // own overrides last. The cache uses Build's contiguous map ART names.
+    std::string gameStem = basenameOf(G_GrpFile());
+    gameStem = gameStem.substr(0, gameStem.find_last_of('.'));
+    std::string const prefixes[] = { "tiles", gameStem + "_", mapStem + "_" };
+    struct ArtBank { int family, bank; std::string name; };
+    std::vector<ArtBank> banks;
+    for (auto const &name : siblings)
+    {
+        for (int family = ARRAY_SIZE(prefixes) - 1; family >= 0; --family)
+        {
+            int const bank = artBankNumber(name, prefixes[family], family == 0);
+            if (bank >= 0)
+            {
+                banks.push_back({family, bank, name});
+                break;
+            }
+        }
+    }
+    std::stable_sort(banks.begin(), banks.end(), [](ArtBank const &a, ArtBank const &b) {
+        return a.family != b.family ? a.family < b.family : a.bank < b.bank;
+    });
+
+    int art = 0;
+    for (auto const &bank : banks)
     {
         char suffix[12];
         Bsnprintf(suffix, sizeof(suffix), "_%02d.art", art);
-        if (!readMapAsset(stem + suffix, assets))
-            break;
+        std::string const name = mapStem + suffix;
+        if (!readMapAsset(folder + bank.name, assets, name.c_str()))
+            return {};
+        if (bank.family != 2 && isBaseArt(assets.back().file, bank.bank))
+        {
+            assets.pop_back();
+            continue;
+        }
+        if (++art > MAXMAPARTFILES)
+        {
+            LOG_F(ERROR, "User map %s uses more than %d ART banks", path.c_str(), MAXMAPARTFILES);
+            return {};
+        }
+        LOG_F(INFO, "Map companion art: %s as %s", bank.name.c_str(), name.c_str());
     }
     return assets;
 }
@@ -507,7 +612,7 @@ bool Net_ResolvePack(const char *name, std::string &path)
 
 bool Net_StageUserMap(const char *path, std::string &staged)
 {
-    auto assets = mapAssets(path);
+    auto assets = mapAssets(path, false);
     if (assets.empty())
         return false;
 
@@ -744,7 +849,7 @@ bool Net_SendMap(const char *map, int slot)
     int size;
     if (!readMapKey(map, bundle, size))
         return false;
-    auto const assets = mapAssets(map);
+    auto const assets = mapAssets(map, true);
     if (assets.empty())
         return false;
     for (int i = 1; i < numplayers; ++i)

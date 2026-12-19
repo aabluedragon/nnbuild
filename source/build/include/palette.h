@@ -46,6 +46,7 @@ extern palette_t curpalette[256], curpalettefaded[256], palfadergb;
 extern char palfadedelta;
 #ifdef USE_OPENGL
 extern void fullscreen_tint_gl(uint8_t r, uint8_t g, uint8_t b, uint8_t f);
+void videoApplyScreenTint(void);
 #endif
 extern void videoFadeToBlack(int32_t moreopaquep);
 void paletteMakeLookupTable(int32_t palnum, const char *remapbuf, uint8_t r, uint8_t g, uint8_t b, char noFloorPal);
@@ -83,7 +84,7 @@ extern char britable[16][256];
 #ifdef USE_OPENGL
 extern palette_t palookupfog[MAXPALOOKUPS];
 extern float palookupfogfactor[MAXPALOOKUPS];  // Blood (NotBlood) per-palookup fog; unused by our polymost
-void videoTintBlood(int32_t r, int32_t g, int32_t b);  // Blood (NotBlood) screen tint; stubbed no-op
+void videoTintBlood(int32_t r, int32_t g, int32_t b);
 
 static inline void bricolor(palette_t *wpptr, int32_t dacol)
 {

@@ -47,7 +47,16 @@ int32_t curbrightness = 0, gammabrightness = 0;
 static void paletteSetFade(uint8_t offset);
 
 #ifdef USE_OPENGL
-void fullscreen_tint_gl(uint8_t r, uint8_t g, uint8_t b, uint8_t f)
+static int32_t s_screenTint[3];
+
+void videoTintBlood(int32_t r, int32_t g, int32_t b)
+{
+    s_screenTint[0] = clamp(r, -255, 255);
+    s_screenTint[1] = clamp(g, -255, 255);
+    s_screenTint[2] = clamp(b, -255, 255);
+}
+
+static void drawFullscreenTint(uint8_t r, uint8_t g, uint8_t b, uint8_t f)
 {
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
@@ -60,7 +69,6 @@ void fullscreen_tint_gl(uint8_t r, uint8_t g, uint8_t b, uint8_t f)
     buildgl_setDisabled(GL_ALPHA_TEST);
     polymost_setFogEnabled(false);
 
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     buildgl_setEnabled(GL_BLEND);
     glColor4ub(r, g, b, f);
 
@@ -75,6 +83,34 @@ void fullscreen_tint_gl(uint8_t r, uint8_t g, uint8_t b, uint8_t f)
     glPopMatrix();
     glMatrixMode(GL_PROJECTION);
     glPopMatrix();
+}
+
+void fullscreen_tint_gl(uint8_t r, uint8_t g, uint8_t b, uint8_t f)
+{
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    drawFullscreenTint(r, g, b, f);
+}
+
+void videoApplyScreenTint(void)
+{
+    int32_t const r = s_screenTint[0], g = s_screenTint[1], b = s_screenTint[2];
+    if (r || g || b)
+    {
+        // Match the software renderer's signed RGB offsets. Positive and
+        // negative channels can be present in the same palette effect.
+        glBlendFunc(GL_ONE, GL_ONE);
+        if (min(r, min(g, b)) < 0)
+        {
+            glBlendEquation(GL_FUNC_REVERSE_SUBTRACT);
+            drawFullscreenTint(max(-r, 0), max(-g, 0), max(-b, 0), 255);
+            glBlendEquation(GL_FUNC_ADD);
+        }
+        if (max(r, max(g, b)) > 0)
+            drawFullscreenTint(max(r, 0), max(g, 0), max(b, 0), 255);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    }
+    if (palfadedelta)
+        fullscreen_tint_gl(palfadergb.r, palfadergb.g, palfadergb.b, palfadedelta);
 }
 #endif
 
@@ -748,6 +784,9 @@ void videoSetPalette(char dabrightness, uint8_t dapalid, uint8_t flags)
     {
         palfadergb.r = palfadergb.g = palfadergb.b = 0;
         palfadedelta = 0;
+#ifdef USE_OPENGL
+        videoTintBlood(0, 0, 0);
+#endif
     }
 }
 

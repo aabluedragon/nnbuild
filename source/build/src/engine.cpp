@@ -8831,12 +8831,11 @@ void videoMirrorDrawing(void) {}
 int32_t r_rortexture = 0, r_rortexturerange = 0, r_rorphase = 0;
 void polymer_setrorcallback(rorcallback) {}
 
-// Blood (NotBlood) voxel-from-buffer + GL-voxel callback + screen tint stubs.
+// Blood (NotBlood) voxel-from-buffer and GL-voxel callback stubs.
 void (*PolymostProcessVoxels_Callback)(void) = NULL;
 #ifdef USE_OPENGL
 voxmodel_t *loadkvxfrombuf(const char * /*buffer*/, int32_t /*length*/) { return NULL; }
 #endif
-void videoTintBlood(int32_t /*r*/, int32_t /*g*/, int32_t /*b*/) {}
 
 // Blood (NotBlood) engine override hooks (rest) + bloodhack flag. Default NULL/0.
 int32_t bloodhack = 0;
@@ -10956,13 +10955,37 @@ void calc_sector_reachability(void)
         return;
 
     static size_t tablesize = 0;
-    static uint16_t sectcrc = 0;
-    uint16_t crc = getcrc16(sector, sizeof(sectortype) * numsectors, 0x1337);
+    static int16_t oldSectors[MAXSECTORS][2];
+    static int16_t oldNextSector[MAXWALLS];
+    static int oldSectorCount, oldWallCount;
+    bool changed = numsectors != oldSectorCount || numwalls != oldWallCount;
+    oldSectorCount = numsectors;
+    oldWallCount = numwalls;
+    // Lighting, height and texture changes in a streamed board leave its
+    // links alone. Rebuild only when the sector ranges or portal links change.
+    for (int i = 0; i < numsectors; ++i)
+    {
+        changed |= oldSectors[i][0] != sector[i].wallptr || oldSectors[i][1] != sector[i].wallnum;
+        oldSectors[i][0] = sector[i].wallptr;
+        oldSectors[i][1] = sector[i].wallnum;
+    }
+    for (int i = 0; i < numwalls; ++i)
+    {
+        changed |= oldNextSector[i] != wall[i].nextsector;
+        oldNextSector[i] = wall[i].nextsector;
+#ifdef YAX_ENABLE
+        static int16_t oldVerticalLinks[MAXWALLS][2];
+        for (int cf = 0; cf < 2; ++cf)
+        {
+            int16_t const link = yax_getnextwall(i, cf);
+            changed |= oldVerticalLinks[i][cf] != link;
+            oldVerticalLinks[i][cf] = link;
+        }
+#endif
+    }
 
-    if (reachablesectors && sectcrc == crc && tablesize == getreachabilitybitmapsize())
+    if (reachablesectors && !changed)
         return;
-
-    sectcrc = crc;
 
     if (!reachablesectors || tablesize != getreachabilitybitmapsize())
     {
@@ -10970,6 +10993,8 @@ void calc_sector_reachability(void)
         DO_FREE_AND_NULL(reachablesectors);
         reachablesectors = (uint8_t *)Xcalloc(1, tablesize);
     }
+    else
+        Bmemset(reachablesectors, 0, tablesize);
 
     Bmemset(wallsect, -1, sizeof(wallsect));
     auto sectlist = (int16_t *)Balloca(sizeof(int16_t) * numsectors);
@@ -12509,7 +12534,14 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 #ifdef USE_OPENGL
     PolymostFreeVBOs();
 #endif
-    if (videoSetMode(daupscaledxdim,daupscaledydim,dabpp,davidoption) < 0) return -1;
+    if (videoSetMode(daupscaledxdim, daupscaledydim, dabpp, davidoption) < 0)
+    {
+#if defined(__EMSCRIPTEN__) && defined(USE_OPENGL)
+        if (dabpp > 8 && nogl)
+            return videoSetGameMode(davidoption, daupscaledxdim, daupscaledydim, 8, daupscalefactor);
+#endif
+        return -1;
+    }
 
     // Workaround possible bugs in the GL driver
     makeasmwriteable();
@@ -12555,7 +12587,11 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
     if (videoGetRenderMode() >= REND_POLYMOST)
     {
         polymost_glreset();
-        polymost_glinit();
+        if (!polymost_glinit())
+        {
+            LOG_F(WARNING, "Polymost shaders could not be linked. Using Classic.");
+            return videoSetGameMode(davidoption, daupscaledxdim, daupscaledydim, 8, daupscalefactor);
+        }
 
         if (videoGetRenderMode() == REND_POLYMOST)
             PolymostProcessVoxels();

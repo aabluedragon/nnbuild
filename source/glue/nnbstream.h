@@ -71,6 +71,10 @@ enum
     NNB_STREAM_FRAG = 1000,            // bytes of a snapshot in one datagram
     NNB_STREAM_FRAG_HEAD = 4,          // [number 2][piece 1][pieces 1]
     NNB_STREAM_MAXFRAGS = 48,          // a snapshot larger than these is not sent (a new key is due)
+    NNB_STREAM_SPARE = 0x80,           // this bit in a datagram's piece: a spare piece, of the group numbered by the rest
+    NNB_STREAM_SPARE_GROUP = 8,        // pieces a spare piece stands in for (any one of them that is lost)
+    NNB_STREAM_SPARE_FROM = 6,         // a snapshot of fewer pieces is sent without spares
+    NNB_STREAM_MAXSPARES = 6,          // (NNB_STREAM_MAXFRAGS in groups)
     NNB_STREAM_HZ = 10,                // states a second, unless the host says otherwise
     NNB_STREAM_MAXHZ = 60,
     NNB_STREAM_BUDGET = 15,            // percent of the host's time that may go into it
@@ -708,6 +712,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         NNB_StatePut32(msg + 12, (uint32_t)n);
         NNB_StatePut32(msg + 16, (uint32_t)zsize);
         NNB_StreamPut64(msg + 20, sum);
+        NNB_StatePut32(msg + 28, (uint32_t)snapLen[which]);   // (a last piece rebuilt from a spare is this long)
         snap[which] = msg;
         return true;
     };
@@ -774,8 +779,18 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
                 continue;
             int32_t const len = snapLen[which];
             int32_t const pieces = (len + NNB_STREAM_FRAG - 1) / NNB_STREAM_FRAG;
-            if ((uint32_t)len > largest)
-                largest = (uint32_t)len;
+            // A snapshot of many pieces is lost when any one of them is: at
+            // 5 of 100 datagrams lost, one of 25 pieces (Ion Fury) arrives
+            // whole 28 times in 100. So such a snapshot is sent with a spare
+            // piece for every NNB_STREAM_SPARE_GROUP pieces: all of them laid
+            // over one another (xor), from which the player rebuilds any one
+            // of them that did not come. An eighth more bytes, and 80 of 100
+            // arrive. (Not for a small one: it would cost a third or half
+            // as much again, and three pieces mostly arrive as they are.)
+            int32_t const spares = pieces >= NNB_STREAM_SPARE_FROM ? (pieces + NNB_STREAM_SPARE_GROUP - 1) / NNB_STREAM_SPARE_GROUP : 0;
+            uint32_t const sent = (uint32_t)len + (uint32_t)spares * NNB_STREAM_FRAG;   // (what it costs the line)
+            if (sent > largest)
+                largest = sent;
             if (which == 0 && (uint32_t)len > largestNewest)
                 largestNewest = (uint32_t)len;
             if (pieces > NNB_STREAM_MAXFRAGS)
@@ -791,6 +806,30 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
                 g.stream(p, datagram, NNB_STREAM_FRAG_HEAD + n);
                 h->statDatagrams++;
                 h->statBytes += NNB_STREAM_FRAG_HEAD + n;
+            }
+            for (int32_t s = 0; s < spares; s++)
+            {
+                int32_t const from = s * NNB_STREAM_SPARE_GROUP;
+                int32_t const to = from + NNB_STREAM_SPARE_GROUP < pieces ? from + NNB_STREAM_SPARE_GROUP : pieces;
+                uint8_t *const over = datagram + NNB_STREAM_FRAG_HEAD;
+                int32_t longest = 0;
+                memset(over, 0, NNB_STREAM_FRAG);
+                for (int32_t i = from; i < to; i++)
+                {
+                    int32_t const off = i * NNB_STREAM_FRAG;
+                    int32_t const n = len - off < NNB_STREAM_FRAG ? len - off : NNB_STREAM_FRAG;
+                    const uint8_t *const piece = snap[which] + off;
+                    for (int32_t k = 0; k < n; k++)
+                        over[k] ^= piece[k];
+                    if (n > longest)
+                        longest = n;
+                }
+                NNB_StatePut16(datagram, number);
+                datagram[2] = (uint8_t)(NNB_STREAM_SPARE | s);
+                datagram[3] = (uint8_t)pieces;
+                g.stream(p, datagram, NNB_STREAM_FRAG_HEAD + longest);
+                h->statDatagrams++;
+                h->statBytes += NNB_STREAM_FRAG_HEAD + longest;
             }
             if (!pe->said)
             {
@@ -944,9 +983,13 @@ typedef struct
     uint16_t number;
     uint8_t  pieces, got;
     bool     collecting;
+    bool     whole;                   // the snapshot numbered <number> came whole (its late pieces are not a new one)
     uint8_t  seen[NNB_STREAM_MAXFRAGS];
     uint16_t pieceLen[NNB_STREAM_MAXFRAGS];
-    uint8_t *data;                    // NNB_STREAM_MAXFRAGS * NNB_STREAM_FRAG bytes
+    uint8_t  spareSeen[NNB_STREAM_MAXSPARES];
+    uint16_t spareLen[NNB_STREAM_MAXSPARES];
+    uint8_t *data;                    // (NNB_STREAM_MAXFRAGS + NNB_STREAM_MAXSPARES) * NNB_STREAM_FRAG bytes: the pieces, then the spares
+    uint32_t mended;                  // snapshots that came whole only because a spare piece stood in for a lost one
 
     nnb_streamsnap_t queue[NNB_STREAM_QUEUE];   // whole ones, waiting for the game to get to their tick
 
@@ -1012,41 +1055,126 @@ static inline void NNB_StreamPlayerBare(nnb_streamplayer_t *pl)
     pl->on = false;
 }
 
+// Rebuilds the pieces that did not come, where a group lacks one piece only
+// and its spare is here: the spare is the group's pieces laid over one
+// another, so taking the others off it leaves the one. (The last piece of a
+// snapshot is shorter than the rest; how long, the snapshot's head says, and
+// the head is in the first piece, which is rebuilt first if it is the one.)
+// Returns whether any was rebuilt.
+static inline bool NNB_StreamPlayerMend(nnb_streamplayer_t *pl)
+{
+    bool any = false;
+    int const groups = (pl->pieces + NNB_STREAM_SPARE_GROUP - 1) / NNB_STREAM_SPARE_GROUP;
+    for (int s = 0; s < groups && s < NNB_STREAM_MAXSPARES; s++)
+    {
+        if (!pl->spareSeen[s])
+            continue;
+        int const from = s * NNB_STREAM_SPARE_GROUP;
+        int const to = from + NNB_STREAM_SPARE_GROUP < pl->pieces ? from + NNB_STREAM_SPARE_GROUP : pl->pieces;
+        int lost = -1, lacking = 0;
+        for (int i = from; i < to; i++)
+            if (!pl->seen[i])
+            {
+                lost = i;
+                lacking++;
+            }
+        if (lacking != 1)
+            continue;
+        int32_t bytes = NNB_STREAM_FRAG;
+        if (lost == pl->pieces - 1)
+        {
+            if (!pl->seen[0] || pl->pieceLen[0] < NNB_STREAM_SNAP_HEAD)
+                continue;   // (the head is not here yet)
+            int32_t const total = (int32_t)NNB_StateGet32(pl->data + 28);
+            bytes = total - (pl->pieces - 1) * NNB_STREAM_FRAG;
+            if (bytes <= 0 || bytes > NNB_STREAM_FRAG)
+                continue;   // (not a length this many pieces can have: a damaged or foreign datagram)
+        }
+        if (bytes > pl->spareLen[s])
+            continue;
+        uint8_t *const out = pl->data + (size_t)lost * NNB_STREAM_FRAG;
+        memcpy(out, pl->data + (size_t)(NNB_STREAM_MAXFRAGS + s) * NNB_STREAM_FRAG, bytes);
+        for (int i = from; i < to; i++)
+        {
+            if (i == lost)
+                continue;
+            const uint8_t *const other = pl->data + (size_t)i * NNB_STREAM_FRAG;
+            int32_t const n = pl->pieceLen[i] < bytes ? pl->pieceLen[i] : bytes;
+            for (int32_t k = 0; k < n; k++)
+                out[k] ^= other[k];
+        }
+        pl->seen[lost] = 1;
+        pl->pieceLen[lost] = (uint16_t)bytes;
+        pl->got++;
+        any = true;
+    }
+    return any;
+}
+
 // A datagram of the lossy lane came: [number 2][piece 1][pieces 1][bytes].
+// (A piece with NNB_STREAM_SPARE set is the spare piece of a group.)
 static inline void NNB_StreamPlayerDatagram(nnb_streamplayer_t *pl, const uint8_t *p, int len)
 {
     if (len <= NNB_STREAM_FRAG_HEAD || len > NNB_STREAM_FRAG_HEAD + NNB_STREAM_FRAG)
         return;
     uint16_t const number = (uint16_t)NNB_StateGet16(p);
-    int const piece = p[2], pieces = p[3];
+    bool const spare = (p[2] & NNB_STREAM_SPARE) != 0;
+    int const piece = p[2] & (NNB_STREAM_SPARE - 1), pieces = p[3];
     int const bytes = len - NNB_STREAM_FRAG_HEAD;
-    if (pieces <= 0 || pieces > NNB_STREAM_MAXFRAGS || piece >= pieces)
+    if (pieces <= 0 || pieces > NNB_STREAM_MAXFRAGS)
         return;
-    if (!pl->data && !(pl->data = (uint8_t *)malloc((size_t)NNB_STREAM_MAXFRAGS * NNB_STREAM_FRAG)))
+    if (spare ? piece >= NNB_STREAM_MAXSPARES || piece * NNB_STREAM_SPARE_GROUP >= pieces : piece >= pieces)
         return;
+    if (!pl->data && !(pl->data = (uint8_t *)malloc((size_t)(NNB_STREAM_MAXFRAGS + NNB_STREAM_MAXSPARES) * NNB_STREAM_FRAG)))
+        return;
+    if (!pl->collecting && pl->whole && number == pl->number)
+        return;   // (a late piece of the one that is whole already)
     if (!pl->collecting || (int16_t)(number - pl->number) > 0)
     {
         pl->collecting = true;
+        pl->whole = false;
         pl->number = number;
         pl->pieces = (uint8_t)pieces;
         pl->got = 0;
         memset(pl->seen, 0, sizeof(pl->seen));
+        memset(pl->spareSeen, 0, sizeof(pl->spareSeen));
     }
     else if (number != pl->number || pieces != pl->pieces)
         return;   // of an older one
-    if (pl->seen[piece])
+    bool rebuilt = false;
+    if (spare)
+    {
+        if (pl->spareSeen[piece])
+            return;
+        pl->spareSeen[piece] = 1;
+        pl->spareLen[piece] = (uint16_t)bytes;
+        memcpy(pl->data + (size_t)(NNB_STREAM_MAXFRAGS + piece) * NNB_STREAM_FRAG, p + NNB_STREAM_FRAG_HEAD, bytes);
+    }
+    else
+    {
+        if (pl->seen[piece])
+            return;
+        // Every piece but the last is full.
+        if (piece < pieces - 1 && bytes != NNB_STREAM_FRAG)
+            return;
+        pl->seen[piece] = 1;
+        pl->pieceLen[piece] = (uint16_t)bytes;
+        memcpy(pl->data + (size_t)piece * NNB_STREAM_FRAG, p + NNB_STREAM_FRAG_HEAD, bytes);
+        pl->got++;
+    }
+    // (Twice: the first piece, once rebuilt, says how long the last one is.)
+    if (pl->got < pl->pieces && NNB_StreamPlayerMend(pl))
+        rebuilt = true;
+    if (pl->got < pl->pieces && rebuilt)
+        NNB_StreamPlayerMend(pl);
+    if (pl->got < pl->pieces)
         return;
-    // Every piece but the last is full.
-    if (piece < pieces - 1 && bytes != NNB_STREAM_FRAG)
-        return;
-    pl->seen[piece] = 1;
-    pl->pieceLen[piece] = (uint16_t)bytes;
-    memcpy(pl->data + (size_t)piece * NNB_STREAM_FRAG, p + NNB_STREAM_FRAG_HEAD, bytes);
-    if (++pl->got < pl->pieces)
-        return;
+    if (rebuilt)
+        pl->mended++;
 
     // Whole: into the queue, in place of the oldest when it is full.
     pl->collecting = false;
+    pl->whole = true;
     int32_t const total = (pl->pieces - 1) * NNB_STREAM_FRAG + pl->pieceLen[pl->pieces - 1];
     if (total <= NNB_STREAM_SNAP_HEAD || pl->data[0] != NNB_STREAM_VERSION)
         return;

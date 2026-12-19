@@ -2268,6 +2268,9 @@ PlayerPanelSetup(void)
     {
         pp = Player + pnum;
 
+        if (pp->PlayerSprite < 0)
+            continue;
+
         u = User[pp->PlayerSprite];
 
         ASSERT(u != NULL);
@@ -2372,6 +2375,13 @@ InitPlayerSpriteOver(PLAYERp pp, short old)
 void
 InitPlayerSprite(PLAYERp pp)
 {
+    if (PlayerSpectates(pp))
+    {
+        pp->PlayerSprite = pp->PlayerUnderSprite = -1;
+        pp->SpriteP = pp->UnderSpriteP = nullptr;
+        return;
+    }
+
     short sp_num;
     SPRITE *sp;
     USERp u;

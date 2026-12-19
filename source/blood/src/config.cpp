@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "sndcards.h"
 #include "hash.h"
 #include "scriplib.h"
+#include "nnbwebrenderer.h"
 #include "renderlayer.h"
 #include "function.h"
 #include "music.h"
@@ -430,13 +431,10 @@ void CONFIG_SetDefaults(void)
     gSetup.quickstart       = 0;
     gSetup.fullscreen       = 1;
 #ifdef __EMSCRIPTEN__
-    // The web build draws a small picture with the software renderer, which is
-    // all it has, and lets the page scale it up. A web page cannot open full
-    // screen by itself: the browser allows that only after a key or a click.
+    // The page scales the picture and opens fullscreen after user input.
     gSetup.fullscreen       = 0;
     gSetup.xdim             = 640;
     gSetup.ydim             = 480;
-    gSetup.bpp              = 8;
 #endif
     gSetup.usemouse         = 1;
     gSetup.firstlaunch      = 1;
@@ -1137,7 +1135,7 @@ int CONFIG_ReadSetup(void)
     // See CONFIG_SetDefaults: the page does not start full screen, whatever
     // the last visit ended with.
     gSetup.fullscreen = 0;
-    gSetup.bpp = 8;
+    gSetup.bpp = NNB_WebRendererBpp(scripthandle, gSetup.bpp);
 #endif
 
 #ifdef POLYMER
@@ -1228,6 +1226,9 @@ void CONFIG_WriteSetup(uint32_t flags)
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "Polymer", glrendmode == REND_POLYMER, FALSE, FALSE);
 #endif
 
+#ifdef __EMSCRIPTEN__
+    NNB_WriteWebRendererVersion(scripthandle);
+#endif
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenBPP", gSetup.bpp, FALSE, FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenHeight", gSetup.ydim, FALSE, FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenMode", gSetup.fullscreen, FALSE, FALSE);

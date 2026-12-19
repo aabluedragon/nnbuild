@@ -369,7 +369,7 @@ The menu adds both for you when you join from **JOIN GAME**.
 | | Duke Nukem 3D family | Shadow Warrior | Blood | Redneck Rampage | Exhumed |
 | --- | --- | --- | --- | --- | --- |
 | Report a match with `--advertise <lobby>` | Yes | Yes | Yes | Yes | Yes |
-| Server list in the game | **JOIN GAME** | **Browse Servers** | No | No | No |
+| Server list in the game | **JOIN GAME** | **Browse Servers** | **Browse Servers** | No | No |
 | Print a lobby's list at startup with `--lobbylist <lobby>` | No | Yes | Yes | Yes | Yes |
 | Join the first listed match with `--joinlobby <lobby>` | No | Yes | Yes | Yes | Yes |
 | Hole punching when hosting | Yes | Yes | No | No | Yes |
@@ -377,11 +377,11 @@ The menu adds both for you when you join from **JOIN GAME**.
 
 Notes:
 
-- Shadow Warrior's **Browse Servers** screen asks the lobby given at launch
-  with `--masteraddr <lobby>`, or the public lobby without it. Press Enter to
-  join and R to refresh. Joining works as in the Duke Nukem 3D family: the
-  server is asked over its IPv4 and its IPv6 address at once, IPv6 is
-  preferred, the screen shows the progress, and Esc cancels.
+- In Blood and Shadow Warrior, **Multiplayer → Browse Servers** uses the
+  public lobby by default. Launch with `--masteraddr <lobby>` to use another
+  lobby. Press R to refresh. Shadow Warrior tests the listed IPv4 and IPv6
+  addresses on desktop and reports progress while connecting. Esc cancels
+  that check.
 - For a join by address in Shadow Warrior and Exhumed, `--punchto <server>`
   and `--masteraddr <lobby>` ask the lobby for help, as `--punchtarget` and
   `--masteraddr` do in the Duke Nukem 3D family.

@@ -4112,15 +4112,19 @@ static struct { int8_t known, isDuke; uint8_t value; } g_swCrossplayPlayerSkin[M
 static int32_t g_swCrossplaySkinSent = -1;
 static ClockTicks g_swCrossplaySkinSentClock;
 
+void SW_ResetPlayerSkins(void)
+{
+    Bmemset(g_swCrossplayPlayerSkin, 0, sizeof(g_swCrossplayPlayerSkin));
+    g_swCrossplaySkinSent = -1;
+}
+
 // Sent when the player picks another skin, and every few seconds besides, so a
 // player who joins later learns it too.
 void SW_CrossplaySendPlayerSkin(void)
 {
-    if (!SW_CrossplayUseDukePlayerDimensions())
-        return;
-
-    int const skin = gs.PlayerSkin;
-    int const isDuke = SW_CrossplaySkinIsDuke(skin);
+    bool const foreignLevel = SW_CrossplayUseDukePlayerDimensions();
+    int const skin = foreignLevel ? gs.PlayerSkin : clamp<int>(gs.NetColor, 0, NNB_CROSSPLAY_SW_SKIN_COUNT - 1);
+    int const isDuke = foreignLevel && SW_CrossplaySkinIsDuke(skin);
     int const value = isDuke ? g_swCrossplaySkinValue[skin] : SW_CrossplaySkinPalette(skin);
 
     if ((unsigned)myconnectindex < MAXPLAYERS)
@@ -4170,6 +4174,14 @@ void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu)
 
     int const isDuke = g_swCrossplayPlayerSkin[pnum].isDuke;
     int const value = g_swCrossplayPlayerSkin[pnum].value;
+
+    if (!SW_CrossplayUseDukePlayerDimensions())
+    {
+        // Keep the team uniform and any palette supplied by the sector.
+        if (!isDuke && !(CommEnabled && gNet.TeamPlay) && tsp->pal == tu->spal)
+            tsp->pal = (uint8_t)(PALETTE_PLAYER0 + value);
+        return;
+    }
 
     if (!isDuke)
     {
@@ -22765,6 +22777,7 @@ void CommandLineHelp(char const * const * /*argv*/)
 // dispatches here for Shadow Warrior.
 int32_t SW_app_main(int32_t argc, char const * const * argv)
 {
+    SW_CaptureMenuLaunch(argc, argv);
     int i;
     extern int MovesPerPacket;
     void DoSector(void);
@@ -24225,7 +24238,6 @@ void GetMessageInput(PLAYERp pp)
 {
     int pnum = myconnectindex;
     signed char MNU_InputSmallString(char *, short);
-    signed char MNU_InputString(char *, short);
     static SWBOOL TeamSendAll;
 #define TEAM_MENU "A - Send to ALL,  T - Send to TEAM"
     static char HoldMessageInputString[256];
@@ -24385,7 +24397,6 @@ SEND_MESSAGE:
 void GetConInput(void)
 {
     signed char MNU_InputSmallString(char *, short);
-    signed char MNU_InputString(char *, short);
 
     if (MessageInputMode || HelpInputMode)
         return;

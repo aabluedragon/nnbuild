@@ -774,6 +774,8 @@ static void P_IncurDamage(DukePlayer_t *p)
 void P_QuickKill(DukePlayer_t *p)
 {
     UNPREDICTABLE_FUNCTION;
+    if ((unsigned)p->i >= MAXSPRITES)
+        return;
     P_PalFrom(p, 48, 48, 48, 48);
 
     sprite[p->i].extra = 0;
@@ -788,7 +790,7 @@ int P_FindOtherPlayer(int playerNum, int32_t* pDist)
     int closestPlayer = playerNum;
     int closestPlayerDist = INT32_MAX;
 
-    for (int32_t ALL_PLAYERS(otherPlayer))
+    for (int32_t PLAYING_PLAYERS(otherPlayer))
     {
         if (playerNum != otherPlayer && sprite[g_player[otherPlayer].ps->i].extra > 0)
         {
@@ -3734,6 +3736,9 @@ static void P_DoJetpack(int const playerNum, int const playerBits, int const pla
 
 void P_ProcessInput(int snum)
 {
+    if (g_netServerDedicated && snum == connecthead)
+        return;
+
     SET_PREDICTION_CONTEXT(snum);
 
     DukePlayer_t* p = g_player[snum].ps;
@@ -3743,15 +3748,6 @@ void P_ProcessInput(int snum)
 
     int playerSprite = p->i;
     spritetype* s = &sprite[playerSprite];
-
-    // A dedicated host does not participate in the match. Every machine knows
-    // this deterministically via the broadcast g_netServerDedicated flag, so we
-    // can safely mark slot 0's avatar an invisible, intangible spectator here:
-    // it is never drawn, and shots, projectiles and other players pass straight
-    // through it, so it cannot be shot or fragged for points. (Kept in sync by
-    // reapplying every tick on all machines.)
-    if (g_netServerDedicated && snum == connecthead)
-        s->cstat = (s->cstat | CSTAT_SPRITE_INVISIBLE) & ~(CSTAT_SPRITE_BLOCK | CSTAT_SPRITE_BLOCK_HITSCAN);
 
     int shrunk = (s->yrepeat < 32);
     int floorZOffset;

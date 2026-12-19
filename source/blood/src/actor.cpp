@@ -2425,7 +2425,7 @@ int actSpriteOwnerToSpriteId(spritetype *pSprite)
         return -1;
     int nSprite = pSprite->owner & (kMaxSprites-1);
     if (pSprite->owner & kMaxSprites)
-        nSprite = gPlayer[nSprite].pSprite->index;
+        return gPlayer[nSprite].pSprite ? gPlayer[nSprite].pSprite->index : -1;
     return nSprite;
 }
 
@@ -6600,6 +6600,8 @@ void actProcessSprites(void)
         for (int p = connecthead; p >= 0; p = connectpoint2[p])
         {
             spritetype *pSprite2 = gPlayer[p].pSprite;
+            if (!pSprite2)
+                continue;
             int dx = (x - pSprite2->x)>>4;
             int dy = (y - pSprite2->y)>>4;
             int dz = (z - pSprite2->z)>>8;

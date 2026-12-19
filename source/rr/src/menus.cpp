@@ -639,7 +639,11 @@ static MenuEntry_t ME_VIDEOSETUP_RESOLUTION = MAKE_MENUENTRY( "Resolution:", &MF
 static char const *MEOSN_VIDEOSETUP_RENDERER[] = { "Classic", "Polymost", "Polymer", };
 static int32_t MEOSV_VIDEOSETUP_RENDERER[] = { REND_CLASSIC, REND_POLYMOST, REND_POLYMER, };
 #else
+# ifdef __EMSCRIPTEN__
+static char const *MEOSN_VIDEOSETUP_RENDERER[] = { "Software", "GPU (Polymost)", };
+# else
 static char const *MEOSN_VIDEOSETUP_RENDERER[] = { "Classic", "OpenGL", };
+# endif
 static int32_t MEOSV_VIDEOSETUP_RENDERER[] = { REND_CLASSIC, REND_POLYMOST, };
 #endif
 
@@ -4230,7 +4234,7 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
         {
             videoSetRenderMode(newrendermode);
             vsync = videoSetVsync(newvsync);
-            onvideomodechange(n.bppmax > 8);
+            onvideomodechange(bpp > 8);
         }
 
         g_restorePalette = -1;

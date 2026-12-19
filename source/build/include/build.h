@@ -1298,6 +1298,7 @@ int16_t artCrossplayRemapMapTile(int16_t tile);
 int32_t artCrossplayPrepareForeignMapArt(char const *mapName);
 int32_t artCrossplayMapArtPrepared(void);
 void    artCrossplayApplyMapTileRemap(void);
+constexpr int MAXMAPARTFILES = 20;
 void    artClearMapArt(void);
 void    artUnloadFiles(void);
 void    artSetupMapArt(const char *filename);

@@ -47,7 +47,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define PACKET_TYPE_LATEJOIN                        43  // entering a running match; second byte says what (latejoin.h)
 #define PACKET_TYPE_SERVER_COMMAND                  44  // player -> host: a "!command" for the host's script (scripting.cpp)
 #define PACKET_TYPE_SERVER_MESSAGE                  45  // host -> player: a line from the host's script, shown as "Server: ..."
-#define PACKET_TYPE_PLAYER_SKIN                     46  // a player's skin on Duke Nukem 3D's levels; how they are drawn, not game state
+#define PACKET_TYPE_PLAYER_SKIN                     46  // a player's display skin
 #define PACKET_TYPE_RESYNC_ASK                      47  // state sync, player -> host: send me the state of the match (latejoin.cpp)
 #define PACKET_TYPE_RESYNC_PIECE                    48  // state sync, host -> player: a piece of the state it takes in place
 #define PACKET_TYPE_RESYNC_DONE                     49  // state sync, player -> host: took it (or could not)
@@ -222,7 +222,9 @@ int   Net_QueryLobbyList(const char *masterAddr, struct sw_lobby_server *out, in
 int   Net_QueryLobbyListBegin(const char *masterAddr);
 int   Net_QueryLobbyListPoll(struct sw_lobby_server *out, int maxout, int *count);
 const char *Net_GetMasterAddr(void);          // masterserver for the browser (-masteraddr, else default)
-void  Net_JoinServerBrowser(const char *serverAddr);  // join a browser-picked server
+bool Net_JoinServerBrowser(const char *serverAddr);
+bool SW_HostFromMenu(int port);
+void SW_CaptureMenuLaunch(int argc, char const * const *argv);
 
 // Reaching a server picked in the browser. Its IPv4 and IPv6 address are asked
 // at the same time and the one that works is joined, IPv6 preferred; nothing
@@ -249,7 +251,7 @@ int  Net_ResolveAutoJoin(void);               // returns 1 + fills s_autoJoinSer
 void Net_AddNetFile(const char *path);        // host: offer this file to joiners (-netfile)
 void Net_SendFile(int slot, const char *name, int fileIndex, int fileTotal);
 void Net_SendGameFiles(int slot);             // host: stream all offered files + usermap to joiners
-void SendMulitNameChange(char *new_name);
+bool SW_SetPlayerName(const char *name);
 void InitNetVars(void);
 void InitTimingVars(void);
 void PauseAction(void);

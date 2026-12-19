@@ -494,6 +494,8 @@ char idListProcessPhysSprite(int32_t nSpr)
         for (int a = connecthead; a != -1; a = connectpoint2[a])
         {
             pPlayer = &gPlayer[a];
+            if (!pPlayer->pSprite)
+                continue;
             if ((gSpriteHit[pPlayer->pSprite->extra].hit & 0xc000) == 0xc000 && (gSpriteHit[pPlayer->pSprite->extra].hit & 0x3fff) == nSpr)
             {
                 int nSpeed = approxDist(xvel[pPlayer->pSprite->index], yvel[pPlayer->pSprite->index]);
@@ -6233,14 +6235,14 @@ PLAYER* getPlayerById(short id) {
     if (id >= 1 && id <= kMaxPlayers) {
         id = id - 1;
         for (int i = connecthead; i >= 0; i = connectpoint2[i]) {
-            if (id == gPlayer[i].nPlayer)
+            if (gPlayer[i].pSprite && id == gPlayer[i].nPlayer)
                 return &gPlayer[i];
         }
 
     // absolute sprite type
     } else if (id >= kDudePlayer1 && id <= kDudePlayer8) {
         for (int i = connecthead; i >= 0; i = connectpoint2[i]) {
-            if (id == gPlayer[i].pSprite->type)
+            if (gPlayer[i].pSprite && id == gPlayer[i].pSprite->type)
                 return &gPlayer[i];
         }
     }

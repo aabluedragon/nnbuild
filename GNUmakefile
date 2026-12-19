@@ -899,6 +899,12 @@ ifeq ($(PLATFORM),EMSCRIPTEN)
         --js-library platform/web/webnet-lib.js \
         $(foreach f,$(wildcard platform/web/webnet-rtc.js platform/web/webnet-wt.js),--pre-js $(f)) \
         $(WEB_LDFLAGS)
+    ifneq (0,$(USE_OPENGL))
+        web_game_ldflags += -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sLEGACY_GL_EMULATION -sGL_UNSAFE_OPTS=0
+        ifeq (1,$(WEB64))
+            web_game_ldflags += --js-library platform/web/webgl-memory64.js
+        endif
+    endif
     nnbuild_game_ldflags += $(web_game_ldflags)
     # Shadow Warrior is a web program of its own ("make voidsw.js"), linked
     # the same way.
@@ -1266,6 +1272,10 @@ blood_merge_srcs := \
 blood_game := nblood
 blood_game_proper := NBlood
 blood_game_objs := $(blood_merge_srcs) standalone.cpp
+ifeq ($(PLATFORM),EMSCRIPTEN)
+    blood_game_miscdeps += $(nnbuild_obj)/masterserver.$o
+    sw_game_miscdeps += $(nnbuild_obj)/masterserver.$o
+endif
 ifeq ($(RENDERTYPE),SDL)
     # NNBuild's window icon
     blood_rsrc := $(source)/nnbuild/rsrc

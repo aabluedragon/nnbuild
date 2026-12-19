@@ -273,7 +273,7 @@ void ctrlGetInput(void)
 {
     ControlInfo info;
 
-    if (!gGameStarted || gInputMode != INPUT_MODE_0)
+    if (!gGameStarted || gInputMode != INPUT_MODE_0 || !gMe || !gMe->pSprite)
     {
         gInput = {};
         gInput.keyFlags.isTyping = (gInputMode == INPUT_MODE_2) && gGameStarted && !VanillaMode(); // only show typing indicator for non-vanilla mode

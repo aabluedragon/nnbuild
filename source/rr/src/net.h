@@ -36,7 +36,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // net packet specification/compatibility version
 // 2: NNBuild, joining a running match (larger sync records, the players of a
 //    new game named in its packet, a player's settings in the first packet)
-#define NETVERSION   10   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
+#define NETVERSION   11   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
                           // 5: that state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h
                           // 6: whether the host only watches, in the new game and in that state (g_netHostSpectates)
                           // 7: async netplay (glue/nnbasync.h): the host's choice in the new game and that state
@@ -45,6 +45,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
                           //    the pieces of a state sync message and the rest on a channel of its own (CHAN_STREAM)
                           // 10: lag compensation (glue/nnbrewind.h): an input says how old the view was it was made in,
                           //    one more part of an input as it travels (Net_InputChanges, flag 512)
+                          // 11: dedicated hosts have a network slot without a player sprite
 
 extern ENetHost       *g_netClient;
 extern ENetHost       *g_netServer;
@@ -285,6 +286,7 @@ void    Net_SendGameFiles(ENetPeer *peer);
 
 // NNBuild: connecting after start-up, leaving and joining a running match
 void    Net_ConnectLater(const char *srvaddr);
+bool    Net_HasPendingConnection(void);
 void    Net_StartupDone(void);
 void    Net_CheckLateJoin(void);
 int     Net_PlayerLeaves(int playerNum);
@@ -395,6 +397,9 @@ void    Net_ReceiveMapVoteCancel(uint8_t *pbuf, int32_t packbufleng);
 void    Net_ResetPrediction(void);
 void    Net_DoPrediction(void);
 void    Net_CorrectPrediction(void);
+void    Net_EaseCamera(vec3_t *pos, int ratio);
+int     Net_PredictedWalkBob(int player, int ratio);
+int     Net_PredictedWeaponSway(int player);
 void    Net_SpawnPlayer(int32_t player);
 void    Net_SyncPlayer(ENetEvent *event);
 void    Net_WaitForEverybody(void);
@@ -476,6 +481,9 @@ void    faketimerhandler(void);
 #define Net_ResetPrediction(...) ((void)0)
 #define Net_DoPrediction(...) ((void)0)
 #define Net_CorrectPrediction(...) ((void)0)
+#define Net_EaseCamera(...) ((void)0)
+#define Net_PredictedWalkBob(player, ratio) (g_player[player].ps->opyoff + mulscale16(g_player[player].ps->pyoff - g_player[player].ps->opyoff, ratio))
+#define Net_PredictedWeaponSway(player) (g_player[player].ps->weapon_sway)
 #define Net_RestoreMapState(...) ((void)0)
 #define Net_SyncPlayer(...) ((void)0)
 #define Net_WaitForServer(...) ((void)0)
@@ -490,6 +498,7 @@ void    faketimerhandler(void);
 
 #define Net_WaitForEverybody(...) ((void)0)
 #define Net_ConnectLater(...) ((void)0)
+#define Net_HasPendingConnection() false
 #define Net_StartupDone(...) ((void)0)
 #define Net_CheckLateJoin(...) ((void)0)
 #define Net_PlayerLeaves(...) 0

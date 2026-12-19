@@ -49,11 +49,15 @@ extern int g_nnbNoLagComp;  // mmulti.cpp: --nolagcomp
 #include "weapon.h"
 #include "text.h"
 
-#if defined __APPLE__
-# include <mach-o/dyld.h>   // _NSGetExecutablePath (server-browser relaunch)
-#endif
-#if defined __APPLE__ || defined __linux__
-# include <unistd.h>        // execv, chdir, readlink
+#include <string>
+#include <vector>
+#if defined _WIN32
+# include <process.h>
+#elif defined __APPLE__
+# include <mach-o/dyld.h>
+# include <unistd.h>
+#elif !defined __EMSCRIPTEN__
+# include <unistd.h>
 #endif
 #include "menus.h"
 
@@ -697,6 +701,7 @@ SW_SendMessage(short pnum, const char *text)
 void
 InitNetPlayerOptions(void)
 {
+    SW_ResetPlayerSkins();
 //    short pnum;
     PLAYERp pp = Player + myconnectindex;
 
@@ -709,8 +714,11 @@ InitNetPlayerOptions(void)
 
     // myconnectindex palette
     pp->TeamColor = gs.NetColor;
-    pp->SpriteP->pal = PALETTE_PLAYER0 + pp->TeamColor;
-    User[pp->SpriteP - sprite]->spal = pp->SpriteP->pal;
+    if (pp->SpriteP)
+    {
+        pp->SpriteP->pal = PALETTE_PLAYER0 + pp->TeamColor;
+        User[pp->PlayerSprite]->spal = pp->SpriteP->pal;
+    }
 
     if (CommEnabled)
     {
@@ -724,25 +732,33 @@ InitNetPlayerOptions(void)
     }
 }
 
-void
-SendMulitNameChange(char *new_name)
+bool SW_SetPlayerName(const char *name)
 {
-//    short pnum;
-    PLAYERp pp = Player + myconnectindex;
+    char value[MAXPLAYERNAMELENGTH];
+    while (*name == ' ')
+        ++name;
+    Bstrncpyz(value, name, sizeof(value));
+    size_t length = Bstrlen(value);
+    while (length && value[length - 1] == ' ')
+        value[--length] = 0;
+    if (!length)
+        return false;
 
-    if (!CommEnabled)
-        return;
-
-    Bstrupr(new_name);
-    strcpy(pp->PlayerName, new_name);
-    strcpy(CommPlayerName, new_name);
-    SetRedrawScreen(pp);
-
-    uint8_t p[1 + PACKET_NAME_LEN];
-    nnb_writer_t w = NNB_Writer(p, sizeof(p));
-    NNB_Put8(&w, PACKET_TYPE_NAME_CHANGE);
-    NNB_PutText(&w, pp->PlayerName, PACKET_NAME_LEN);
-    netbroadcastpacket(p, w.len);
+    Bstrupr(value);
+    auto *player = &Player[myconnectindex];
+    Bstrncpyz(CommPlayerName, value, sizeof(CommPlayerName));
+    Bstrncpyz(player->PlayerName, value, sizeof(player->PlayerName));
+    SetRedrawScreen(player);
+    if (CommEnabled)
+    {
+        uint8_t packet[1 + PACKET_NAME_LEN];
+        nnb_writer_t writer = NNB_Writer(packet, sizeof(packet));
+        NNB_Put8(&writer, PACKET_TYPE_NAME_CHANGE);
+        NNB_PutText(&writer, value, PACKET_NAME_LEN);
+        netbroadcastpacket(packet, writer.len);
+    }
+    CONFIG_WriteSetup();
+    return true;
 }
 
 void
@@ -1686,6 +1702,10 @@ EDUKE32_STATIC_ASSERT(sizeof(sw_join_status) == sizeof(nnb_msjoin_t));
 
 int Net_BrowserJoinBegin(const sw_lobby_server *server)
 {
+#ifdef __EMSCRIPTEN__
+    (void)server;
+    return 0; // the page establishes the WebTransport or WebRTC connection
+#else
     if (!Masterserver_JoinBegin)
         return 0;
     nnb_msserver_t target;
@@ -1694,6 +1714,7 @@ int Net_BrowserJoinBegin(const sw_lobby_server *server)
     Bstrncpyz(target.addr6, server->addr6, sizeof(target.addr6));
     Bstrncpyz(target.name,  server->name,  sizeof(target.name));
     return Masterserver_JoinBegin(&target, Net_GetMasterAddr(), NNB_JOIN_PORT, 1);
+#endif
 }
 
 int Net_BrowserJoinPoll(sw_join_status *status)
@@ -1706,38 +1727,165 @@ void Net_BrowserJoinCancel(void)
     if (Masterserver_JoinCancel) Masterserver_JoinCancel();
 }
 
-// The SW mmulti connection is established at startup from -net args, not from the
-// menu; the cleanest way to join a browser-picked server is to relaunch into that
-// connection. Re-exec ourselves with -game sw -net <server>.
-void Net_JoinServerBrowser(const char *serverAddr)
+#ifndef __EMSCRIPTEN__
+static char const * const *s_menuLaunchArgs;
+static int s_menuLaunchArgc;
+static char s_menuLaunchDir[BMAX_PATH];
+
+void SW_CaptureMenuLaunch(int argc, char const * const *argv)
 {
-#if defined __APPLE__ || defined __linux__
-    char exe[BMAX_PATH] = "";
-# if defined __APPLE__
-    uint32_t sz = sizeof(exe);
-    if (_NSGetExecutablePath(exe, &sz) != 0) { LOG_F(ERROR, "browser: can't find exe path"); return; }
-# else
-    ssize_t const r = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-    if (r <= 0) { LOG_F(ERROR, "browser: can't find exe path"); return; }
-    exe[r] = 0;
-# endif
-    static char sarg[128];  Bstrncpyz(sarg,  serverAddr, sizeof(sarg));
-    static char maddr[136]; Bstrncpyz(maddr, Net_GetMasterAddr(), sizeof(maddr));
-    // The match uses the port the browser asked the server from, so a path that
-    // was opened through a router while asking is still open. -punchto lets the
-    // connection ask the lobby for that help again if it needs to.
-    static char parg[16];   Bsnprintf(parg, sizeof(parg), "/p%d", NNB_JOIN_PORT);
-    char const *args[] = { exe, (char*)"-game", (char*)"sw", (char*)"-nosetup",
-                           (char*)"-masteraddr", maddr, (char*)"-punchto", sarg,
-                           (char*)"-net", parg, (char*)"/n0", sarg, NULL };
-    // The selector chdir'd us into sw/; back out so the relaunch re-selects the game.
-    if (chdir("..") != 0) { /* best effort */ }
-    LOG_F(INFO, "Server browser: joining %s (relaunching)...", serverAddr);
-    execv(exe, (char * const *)args);
-    LOG_F(ERROR, "Server browser: relaunch failed (execv)");
+    if (s_menuLaunchArgs)
+        return;
+    s_menuLaunchArgs = argv;
+    s_menuLaunchArgc = argc;
+    buildvfs_getcwd(s_menuLaunchDir, sizeof(s_menuLaunchDir));
+}
+
+static bool SW_LaunchNetworkGame(const char *server, int port)
+{
+    if (CommEnabled || !s_menuLaunchArgs || !s_menuLaunchDir[0])
+        return false;
+
+    char exe[BMAX_PATH] = {};
+#ifdef _WIN32
+    DWORD const length = GetModuleFileNameA(nullptr, exe, sizeof(exe));
+    if (!length || length >= sizeof(exe))
+        return false;
+#elif defined __APPLE__
+    uint32_t size = sizeof(exe);
+    if (_NSGetExecutablePath(exe, &size) != 0)
+        return false;
+#elif defined __linux__
+    ssize_t const length = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (length <= 0 || (size_t)length == sizeof(exe) - 1)
+        return false;
 #else
-    (void)serverAddr;
-    LOG_F(WARNING, "Server browser join not supported on this platform");
+    char *dir = Bgetappdir();
+    if (!dir)
+        return false;
+    Bsnprintf(exe, sizeof(exe), "%s/%s", dir, NNB_XferBaseName(s_menuLaunchArgs[0]));
+    Xfree(dir);
+#endif
+
+    // Replay the data and mod options from the launch directory. Network
+    // arguments from a previous connection must not override this choice.
+    std::vector<char const *> args{ exe, "--game", "sw" };
+    for (int i = 1; i < s_menuLaunchArgc; ++i)
+    {
+        const char *arg = s_menuLaunchArgs[i];
+        const char *option = arg + (arg[0] == '-') + (arg[0] == '-' && arg[1] == '-');
+        size_t const length = strcspn(option, "=");
+        auto is = [option, length](const char *name) {
+            return Bstrlen(name) == length && !Bstrncasecmp(option, name, length);
+        };
+        if (is("net"))
+            break;
+        const bool advertise = is("advertise") || is("ad");
+        if (is("name") || is("pname") || is("masteraddr") || is("punchto") ||
+            is("joinlobby") || advertise)
+        {
+            const bool keep = advertise && !server;
+            if (keep)
+                args.push_back(arg);
+            if (!option[length] && i + 1 < s_menuLaunchArgc)
+            {
+                ++i;
+                if (keep)
+                    args.push_back(s_menuLaunchArgs[i]);
+            }
+            continue;
+        }
+        if (!is("menu") && !is("setup") && !is("startnow") && !is("latejoin") && !is("wait"))
+            args.push_back(arg);
+    }
+
+    args.insert(args.end(), { "-nosetup", "-nologo", "-masteraddr", Net_GetMasterAddr() });
+    if (server)
+        args.insert(args.end(), { "-punchto", server });
+    else
+        args.push_back("--startnow");
+
+    char portArg[16], slotArg[16];
+    Bsnprintf(portArg, sizeof(portArg), "/p%d", server ? NNB_JOIN_PORT : port);
+    Bsnprintf(slotArg, sizeof(slotArg), "/n0:%d", SW_SHAREWARE ? 4 : MAX_SW_PLAYERS_REG);
+    args.insert(args.end(), { "-net", portArg, server ? "/n0" : slotArg });
+    if (server)
+        args.push_back(server);
+    args.push_back(nullptr);
+
+    char currentDir[BMAX_PATH];
+    if (!buildvfs_getcwd(currentDir, sizeof(currentDir)))
+        return false;
+    CONFIG_WriteSetup();
+    if (buildvfs_chdir(s_menuLaunchDir))
+        return false;
+
+    LOG_F(INFO, server ? "Joining %s from the multiplayer menu" : "Hosting Shadow Warrior on port %s",
+          server ? server : portArg + 2);
+#ifdef _WIN32
+    // The Windows CRT passes a single command line to the replacement
+    // process. Quote its arguments so data paths with spaces survive.
+    std::vector<std::string> quoted;
+    quoted.reserve(args.size() - 1);
+    for (size_t i = 0; args[i]; ++i)
+    {
+        std::string text = "\"";
+        size_t slashes = 0;
+        for (const char *p = args[i]; *p; ++p)
+        {
+            if (*p == '\\')
+            {
+                ++slashes;
+                continue;
+            }
+            text.append(*p == '"' ? 2 * slashes + 1 : slashes, '\\');
+            text += *p;
+            slashes = 0;
+        }
+        text.append(2 * slashes, '\\');
+        text += '"';
+        quoted.push_back(std::move(text));
+    }
+    for (size_t i = 0; i < quoted.size(); ++i)
+        args[i] = quoted[i].c_str();
+    _execv(exe, args.data());
+#else
+    execv(exe, const_cast<char *const *>(args.data()));
+#endif
+    buildvfs_chdir(currentDir);
+    LOG_F(ERROR, "Could not restart Shadow Warrior for multiplayer");
+    return false;
+}
+#else
+void SW_CaptureMenuLaunch(int, char const * const *) {}
+#endif
+
+bool Net_JoinServerBrowser(const char *serverAddr)
+{
+    if (CommEnabled)
+        return false;
+
+    char host[128], endpoint[144];
+    int port = 23513;
+    if (!NNB_ParseEndpoint(serverAddr, host, sizeof(host), port))
+        return false;
+    Bsnprintf(endpoint, sizeof(endpoint), Bstrchr(host, ':') ? "[%s]:%d" : "%s:%d", host, port);
+#ifdef __EMSCRIPTEN__
+    CONFIG_WriteSetup();
+    mmulti_webrestart("join", endpoint);
+    return true;
+#else
+    return SW_LaunchNetworkGame(endpoint, 0);
+#endif
+}
+
+bool SW_HostFromMenu(int port)
+{
+#ifdef __EMSCRIPTEN__
+    (void)port;
+    return false;
+#else
+    return SW_LaunchNetworkGame(nullptr, port);
 #endif
 }
 
@@ -2441,8 +2589,11 @@ getpackets(void)
 
             // palette
             pp->TeamColor = color;
-            pp->SpriteP->pal = PALETTE_PLAYER0 + pp->TeamColor;
-            User[pp->SpriteP - sprite]->spal = pp->SpriteP->pal;
+            if (pp->SpriteP)
+            {
+                pp->SpriteP->pal = PALETTE_PLAYER0 + pp->TeamColor;
+                User[pp->PlayerSprite]->spal = pp->SpriteP->pal;
+            }
 
             // names
             strcpy(pp->PlayerName, name);
@@ -2469,14 +2620,12 @@ getpackets(void)
             if (!r.ok)
                 break;
 
-            // someone else has changed their name
-
-            DSPRINTF(ds,"Recieved name: %s",name);
-            MONO_PRINT(ds);
-
-            strcpy(pp->PlayerName, name);
-            //strcpy(CommPlayerName, p->PlayerName);
-            SetRedrawScreen(Player+myconnectindex);
+            if (name[0] && Bstrcmp(pp->PlayerName, name) != 0)
+            {
+                LOG_F(INFO, "Player %d changed their name to %s", otherconnectindex, name);
+                Bstrncpyz(pp->PlayerName, name, sizeof(pp->PlayerName));
+                SetRedrawScreen(Player + myconnectindex);
+            }
             break;
         }
 

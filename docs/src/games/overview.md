@@ -18,7 +18,7 @@ You need your own copy of each game's data files.
 | [NAPALM](nam-and-wwii-gi.md) | `napalm` | `NAPALM.GRP` | Runs on the Duke Nukem 3D runtime. |
 | [WWII GI](nam-and-wwii-gi.md) | `ww2gi` | `WW2GI.GRP` | Runs on the Duke Nukem 3D runtime. The Platoon Leader add-on is recognised. |
 | [Shadow Warrior](shadow-warrior.md) | `sw` | `SW.GRP` | Its own runtime. Single player, multiplayer with a server list, and a limited set of script features. |
-| [Blood](blood.md) | `blood` | `BLOOD.RFF` | Its own runtime. Single player, and multiplayer with lobby options on the command line. |
+| [Blood](blood.md) | `blood` | `BLOOD.RFF` | Its own runtime. Single player, multiplayer with a server browser, and lobby options on the command line. |
 | [Redneck Rampage](redneck-rampage.md) | `rr` | `REDNECK.GRP` | Its own runtime. Single player, and multiplayer with lobby options on the command line. |
 | [Exhumed / PowerSlave](exhumed-powerslave.md) | `exhumed` | `STUFF.DAT` | Its own runtime. Single player, multiplayer, and KEX mode for the remaster's data. |
 
@@ -58,7 +58,7 @@ of that runtime.
 | Feature | Duke Nukem 3D family | Shadow Warrior | Blood | Redneck Rampage | Exhumed |
 | --- | --- | --- | --- | --- | --- |
 | How a network game is started | `-net` | `-net` | `-server`, `-client` | `-server`, `-connect` | `-net` |
-| Host and join from the game's menus | Multiplayer menu | A server list only, see [Shadow Warrior](shadow-warrior.md#multiplayer) | - | - | - |
+| Host and join from the game's menus | Multiplayer menu | Multiplayer menu | Multiplayer menu | - | - |
 | List your game on a lobby server (`--advertise`) | Yes | Yes | Yes | Yes | Yes |
 | Join the first listed game (`--joinlobby`) | - | Yes | Yes | Yes | Yes |
 | Join a match that is already running | Yes | Yes | Yes (`--startnow`) | Yes (`--latejoin`) | Yes |

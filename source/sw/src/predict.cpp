@@ -90,7 +90,7 @@ void (*pred_last_func)(PLAYERp) = NULL;
 void
 InitPrediction(PLAYERp pp)
 {
-    if (!PredictionOn)
+    if (!PredictionOn || !pp->SpriteP)
         return;
 
 #if PREDICT_DEBUG
@@ -217,7 +217,7 @@ PredictTick(int tick, nnb_predictat_t *at)
 void
 PredictAdvance(void)
 {
-    if (!PredictionOn || !CommEnabled)
+    if (!PredictionOn || !CommEnabled || !Player[myconnectindex].SpriteP)
         return;
     NNB_PredictAdvance(&SwPredict, (int32_t)Player[myconnectindex].movefifoend, PredictTick);
 }
@@ -299,7 +299,7 @@ PredictCursor(void)
 void
 CorrectPrediction(int actualfifoplc)
 {
-    if (!PredictionOn || !CommEnabled)
+    if (!PredictionOn || !CommEnabled || !Player[myconnectindex].SpriteP)
         return;
 
     nnb_predictat_t actual;

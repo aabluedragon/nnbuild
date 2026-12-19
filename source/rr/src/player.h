@@ -329,8 +329,27 @@ extern int32_t          ticrandomseed;
 
 int A_Shoot(int spriteNum, int projecTile);
 
+static inline int P_WalkSway(int sway, int distance, bool grounded, int bobCounter)
+{
+    if (distance >= 32 && grounded && bobCounter != 1024)
+        return bobCounter;
+    int const phase = sway & 2047;
+    if (phase > 1024 + 96)
+        return sway - 96;
+    if (phase < 1024 - 96)
+        return sway + 96;
+    return 1024;
+}
+
+static inline int P_WalkBob(int distance, int phase)
+{
+    return klabs(distance * sintable[phase]) / 1596;
+}
+
 static inline void P_PalFrom(DukePlayer_t *pPlayer, uint8_t f, uint8_t r, uint8_t g, uint8_t b)
 {
+    if (Net_ResyncQuiet())
+        return;
     pPlayer->pals.f = f;
     pPlayer->pals.r = r;
     pPlayer->pals.g = g;
@@ -363,7 +382,8 @@ void    P_QuickKill(DukePlayer_t *pPlayer);
 // NNBuild: whether player <playerNum> is a host that only watches
 // (g_netHostSpectates), and taking its player out of the world (player.cpp).
 int     P_Spectates(int playerNum);
-void    P_HideSpectator(int playerNum);
+int     P_FirstPlayingPlayer(void);
+#define PLAYING_PLAYERS(i) i = P_FirstPlayingPlayer(); i >= 0; i = connectpoint2[i]
 void    P_SelectNextInvItem(DukePlayer_t *pPlayer);
 void    P_UpdateScreenPal(DukePlayer_t *pPlayer);
 void    P_EndLevel(void);

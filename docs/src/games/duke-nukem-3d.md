@@ -181,6 +181,19 @@ Shadow Warrior's data see it.
 `--game.items` and `--game.weapons` are explained in
 [Supported games](overview.md#playing-one-games-levels-in-another).
 
+## Multiplayer user map files
+
+Put a map's music next to the map and give both files the same basename, for
+example `Canyon.map` and `Canyon.ogg`. The host sends the music and any
+same-name map hack with the map. Players joining an ongoing match receive the
+same files.
+
+The host also looks beside the map for loose ART files. It applies
+`TILES000.ART`-style banks first, game-named banks such as `DUKE3D_001.ART`
+next, and map-named banks such as `Canyon_00.ART` last. The custom banks count
+toward Build's limit of 20 per-map ART files. Copies of numbered banks from the
+base GRP are supplied by each player's own game data.
+
 ## Known limits
 
 - **Shareware data.** With a shareware data file you cannot load map files

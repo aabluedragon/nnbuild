@@ -24,6 +24,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #ifndef __move_h__
 #define __move_h__
 
+#include "build.h"
+
 // 16 bytes
 struct BlockInfo
 {
@@ -44,6 +46,7 @@ void ResetMoveFifo();
 void InitChunks();
 void InitPushBlocks();
 void Gravity(short nSprite);
+bool PredictMoveSpriteZ(int nSprite, uspritetype &moving, int height);
 short UpdateEnemy(short *nEnemy);
 int MoveCreature(short nSprite);
 int MoveCreatureWithCaution(int nSprite);

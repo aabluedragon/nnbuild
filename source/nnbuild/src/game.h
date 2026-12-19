@@ -256,6 +256,9 @@ static inline int32_t G_GetNextPlayer(int32_t pNum)
 }
 #define ALL_PLAYERS(i) i = 0; i != -1; i = G_GetNextPlayer(i)
 
+int G_GetFirstPlayingPlayer(void);
+#define PLAYING_PLAYERS(i) i = G_GetFirstPlayingPlayer(); i != -1; i = G_GetNextPlayer(i)
+
 // NNBuild: the level is in the data of the game named with --game.levels
 // (a Shadow Warrior level in Duke's runtime), not in this game's. Every
 // player has that data, so a network match sends its name, not the file.

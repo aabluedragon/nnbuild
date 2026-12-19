@@ -43,6 +43,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "palette.h"
 #include "al_midi.h"
 #include "playmve.h"
+#include "viewtrace.h"
 
 #ifdef __ANDROID__
 #include "android.h"
@@ -965,6 +966,9 @@ static void G_ReadGLFrame(void)
 
 void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 {
+    if (P_Spectates(playerNum))
+        return;
+
     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
 
     int viewingRange = viewingrange;
@@ -1247,6 +1251,7 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
                                          omypos.z + mulscale16(mypos.z - omypos.z, smoothRatio) };
 
                 CAMERA(pos)      = camVect;
+                Net_EaseCamera(&CAMERA(pos), smoothRatio);
                 CAMERA(q16ang)   = omyang
                                  + mulscale16(((myang + F16(1024) - omyang) & 0x7FFFFFF) - F16(1024), smoothRatio)
                                  + fix16_from_int(pPlayer->look_ang);
@@ -1270,7 +1275,7 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 
             if (ud.viewbob)
             {
-                int zAdd = (pPlayer->opyoff + mulscale16(pPlayer->pyoff-pPlayer->opyoff, smoothRatio));
+                int zAdd = Net_PredictedWalkBob(playerNum, smoothRatio);
 
                 if (pPlayer->over_shoulder_on)
                     zAdd >>= 3;
@@ -1370,6 +1375,17 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
         }
 
         CAMERA(q16horiz) = fix16_clamp(CAMERA(q16horiz), F16(HORIZ_MIN), F16(HORIZ_MAX));
+
+#ifndef NETCODE_DISABLE
+        if (playerNum == myconnectindex)
+            viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
+                            (BUTTON(gamefunc_Strafe_Left) ? VIEWTRACE_STRAFELEFT : 0) |
+                            (BUTTON(gamefunc_Strafe_Right) ? VIEWTRACE_STRAFERIGHT : 0) |
+                            (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
+                            (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
+                            CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang), CAMERA(q16horiz),
+                            movefifoplc, g_rrPredict.cursor);
+#endif
 
         G_HandleMirror(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang), CAMERA(q16horiz), smoothRatio);
 #ifdef LEGACY_ROR
@@ -8511,11 +8527,19 @@ int RR_app_main(int argc, char const * const * argv)
     if (RRRA)
         tileDelete(13);
 
-    if (numplayers == 1 && boardfilename[0] != 0)
+    if (boardfilename[0])
     {
-        ud.m_level_number  = 7;
-        ud.m_volume_number = 0;
-        ud.warp_on         = 1;
+        // A joining client gets the map selection in the lobby from its host.
+        bool const joining = Net_HasPendingConnection();
+        if (!joining)
+        {
+            ud.m_level_number = 7;
+            ud.m_volume_number = 0;
+        }
+        if (g_netServer || joining)
+            ud.warp_on = 0;
+        else if (numplayers == 1)
+            ud.warp_on = 1;
     }
 
     // getnames();
@@ -8750,30 +8774,7 @@ MAIN_LOOP_RESTART:
     // (Net_StartupDone); the game is in the level then.
     if (ud.warp_on == 0 && !(g_player[myconnectindex].ps->gm & MODE_GAME))
     {
-        if ((g_netServer || ud.multimode > 1) && boardfilename[0] != 0)
-        {
-            ud.m_level_number = 7;
-            ud.m_volume_number = 0;
-
-            if (ud.m_player_skill == 4)
-                ud.m_respawn_monsters = 1;
-            else ud.m_respawn_monsters = 0;
-
-            for (bssize_t TRAVERSE_CONNECT(i))
-            {
-                P_ResetWeapons(i);
-                P_ResetInventory(i);
-            }
-
-            G_NewGame_EnterLevel();
-
-            // NNBuild: a server on a map file is in its match from here
-            if (g_netServer)
-                g_netMatchRunning = 1;
-
-            Net_WaitForEverybody();
-        }
-        else if (!g_netClient)  // NNBuild: no title while connected; the host's match can begin at any moment
+        if (!g_netClient)  // NNBuild: no title while connected; the host's match can begin at any moment
             G_DisplayLogo();
 
         //if (g_networkMode != NET_DEDICATED_SERVER)
@@ -9101,20 +9102,9 @@ int G_DoMoveThings(void)
             if (g_player[i].ps->holoduke_on != -1)
                 sprite[g_player[i].ps->holoduke_on].cstat ^= 256;
 
-        // NNBuild: this hitscan stops at a sprite with any bit of cstat set,
-        // invisible ones too, so a host that only watches is taken out of it:
-        // its name never shows, and a player behind it is named.
-        int const spectatorSprite = P_Spectates(connecthead) ? g_player[connecthead].ps->i : -1;
-        int16_t const spectatorCstat = spectatorSprite >= 0 ? sprite[spectatorSprite].cstat : 0;
-        if (spectatorSprite >= 0)
-            sprite[spectatorSprite].cstat = 0;
-
         hitscan((vec3_t *)pPlayer, pPlayer->cursectnum, sintable[(fix16_to_int(pPlayer->q16ang) + 512) & 2047],
                 sintable[fix16_to_int(pPlayer->q16ang) & 2047], fix16_to_int(F16(100) - pPlayer->q16horiz - pPlayer->q16horizoff) << 11, &hitData,
                 0xffff0030);
-
-        if (spectatorSprite >= 0)
-            sprite[spectatorSprite].cstat = spectatorCstat;
 
         for (bssize_t TRAVERSE_CONNECT(i))
             if (g_player[i].ps->holoduke_on != -1)
@@ -9233,10 +9223,8 @@ int G_DoMoveThings(void)
             randomseed += 12345;
         }
 
-        // RR_ENDLEVEL_AT=<n>: the level ends when the first player has been
-        // in it for n ticks, as if someone had reached the exit. That count is
-        // part of the state of the match, so every machine of a match that
-        // has this setting ends the level at the same tick.
+        // RR_ENDLEVEL_AT=<n>: simulate someone reaching the exit after n ticks.
+        // The level's tick count is shared by the host and all clients.
         static int endLevelAt = -1;
 
         if (endLevelAt == -1)
@@ -9245,7 +9233,7 @@ int G_DoMoveThings(void)
             endLevelAt = env ? Batoi(env) : 0;
         }
 
-        if (endLevelAt > 0 && g_player[connecthead].ps->player_par == endLevelAt
+        if (endLevelAt > 0 && g_moveThingsCount == (uint32_t)endLevelAt
             && !(g_player[myconnectindex].ps->gm & MODE_EOL))
         {
             LOG_F(INFO, "RR_ENDLEVEL_AT: ending the level at tick %d of it", endLevelAt);
@@ -9269,7 +9257,7 @@ int G_DoMoveThings(void)
             A_MoveDummyPlayers();//ST 13
     }
 
-    for (bssize_t TRAVERSE_CONNECT(i))
+    for (bssize_t PLAYING_PLAYERS(i))
     {
         if (g_player[i].inputBits->extbits&(1<<6))
         {
@@ -9292,12 +9280,12 @@ int G_DoMoveThings(void)
         if (ud.pause_on == 0)
         {
             P_ProcessInput(i);
-            if (!DEER && !P_Spectates(i))  // NNBuild: a host that only watches touches nothing
+            if (!DEER)
                 P_CheckSectors(i);
         }
     }
 
-    if (ud.pause_on == 0)
+    if (ud.pause_on == 0 && P_FirstPlayingPlayer() >= 0)
         G_MoveWorld();
 
     Net_CorrectPrediction();

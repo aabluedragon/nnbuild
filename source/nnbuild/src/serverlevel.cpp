@@ -606,7 +606,7 @@ bool Net_ApplyServerLaunchLevel(void)
         return true;
     }
 
-    if (numplayers > 1 && myconnectindex == connecthead && CommandMap)
+    if ((numplayers > 1 || (g_netStartNow && networkmode >= 0)) && myconnectindex == connecthead && CommandMap)
     {
         int volume, level;
         std::string map;

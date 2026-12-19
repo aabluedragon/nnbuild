@@ -846,8 +846,10 @@ void StartLevel(GAMEOPTIONS *pOpt)
     {
         for (int i = connecthead; i >= 0; i = connectpoint2[i])
         {
+            if (!gPlayer[i].pXSprite)
+                continue;
             memcpy(&gPlayerTemp[i],&gPlayer[i],sizeof(PLAYER));
-            gHealthTemp[i] = xsprite[gPlayer[i].pSprite->extra].health;
+            gHealthTemp[i] = gPlayer[i].pXSprite->health;
         }
     }
     drawLoadingScreen(gStatsPicnum);
@@ -1006,6 +1008,8 @@ void StartLevel(GAMEOPTIONS *pOpt)
         for (int i = connecthead; i >= 0; i = connectpoint2[i])
         {
             PLAYER *pPlayer = &gPlayer[i];
+            if (!pPlayer->pXSprite)
+                continue;
             if ((gHealthTemp[i] == 0) || pOpt->bPitchforkOnly) // if player is dead, or if pitchfork start mode is on, reset player between levels
             {
                 playerReset(pPlayer); // reset ammo, weapons, etc
@@ -1144,11 +1148,15 @@ void LocalKeys(void)
         CONTROL_ClearButton(gamefunc_See_Coop_View);
         if ((gGameOptions.nGameType == kGameTypeCoop) || ((gGameOptions.uNetGameFlags&kNetGameFlagSpectatingAllow) && gMe && !gMe->pXSprite->health)) // only allow spectating if co-op or spectating is allowed and player is dead
         {
-            gViewIndex = connectpoint2[gViewIndex];
-            if ((gGameOptions.nGameType != kGameTypeCoop) && (gViewIndex == myconnectindex)) // always skip over self if spectating match while dead
-                gViewIndex = connectpoint2[gViewIndex];
-            if (gViewIndex == -1)
-                gViewIndex = connecthead;
+            int nNext = gViewIndex;
+            do
+            {
+                nNext = connectpoint2[nNext];
+                if (nNext < 0)
+                    nNext = connecthead;
+            } while (nNext != gViewIndex &&
+                     (!gPlayer[nNext].pSprite || (nNext == myconnectindex && gGameOptions.nGameType != kGameTypeCoop)));
+            gViewIndex = nNext;
             gView = &gPlayer[gViewIndex];
             if (gGameOptions.nGameType != kGameTypeCoop) // inform other players we're spectating
                 netBroadcastNotifySpectating(gMe->nPlayer);
@@ -1160,7 +1168,8 @@ void LocalKeys(void)
                 gViewIndex = connectpoint2[gViewIndex];
                 if (gViewIndex == -1)
                     gViewIndex = connecthead;
-            } while ((gViewIndex != myconnectindex) && !IsTargetTeammate(gMe, gPlayer[gViewIndex].pSprite));
+            } while ((gViewIndex != myconnectindex) &&
+                     (!gPlayer[gViewIndex].pSprite || !IsTargetTeammate(gMe, gPlayer[gViewIndex].pSprite)));
             gView = &gPlayer[gViewIndex];
         }
     }
@@ -1481,7 +1490,8 @@ static void netTestHooks(void)
     fprintf(pDump, "L=%d level=%d.%d#%d rng=%08x players=%d ply=%08x sprites=%d spr=%08x xspr=%08x vel=%08x sec=%08x xsec=%08x wall=%08x xwall=%08x ai=%08x seq=%08x monsters=%d,%d",
             gLevelTime, gGameOptions.nEpisode+1, gGameOptions.nLevel+1, gLevelStartCount, (unsigned int)wrandomseed, numplayers, nPlayers, nSpriteCount, nSprites, nXSprites, nVel, nSectors, nXSectors, nWalls, nXWalls, nAI, seqSyncSum(), nMonsters, nHunting);
     for (int i = connecthead; i >= 0; i = connectpoint2[i]) // where each player is, its health and its frags, for a test to see them play
-        fprintf(pDump, " p%d=%d,%d,%d,%d", i, (int)gPlayer[i].pSprite->x, (int)gPlayer[i].pSprite->y, (int)(gPlayer[i].pXSprite->health>>4), gPlayer[i].fragCount);
+        if (gPlayer[i].pSprite)
+            fprintf(pDump, " p%d=%d,%d,%d,%d", i, (int)gPlayer[i].pSprite->x, (int)gPlayer[i].pSprite->y, (int)(gPlayer[i].pXSprite->health>>4), gPlayer[i].fragCount);
     fputc('\n', pDump);
     fflush(pDump);
 }
@@ -1599,6 +1609,8 @@ void ProcessFrame(void)
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
         PLAYER *pPlayer = &gPlayer[i];
+        if (!pPlayer->pSprite)
+            continue;
         viewBackupView(i);
         playerProcess(pPlayer);
         if (pPlayer->hand == 1)
@@ -1675,6 +1687,7 @@ SWITCH switches[] = {
     { "advertise", 80, 1 },  // NNBuild: advertise this server to a masterserver
     { "lobbylist", 81, 1 },  // NNBuild: query a masterserver's server list
     { "joinlobby", 82, 1 },  // NNBuild: query masterserver + join first server
+    { "masteraddr", 157, 1 }, // NNBuild: lobby for the server browser
     { "netfile", 83, 1 },    // NNBuild: host offers this file to joiners
     { "startnow", 91, 0 },   // NNBuild: host starts the match alone; players join while it runs
     { "sn", 91, 0 },
@@ -1937,6 +1950,9 @@ void ParseOptions(void)
             break;
         case 83:  // NNBuild: -netfile <path> (host offers file to joiners)
             if (OptArgc >= 1) Net_AddNetFile(OptArgv[0]);
+            break;
+        case 157:
+            Net_SetMasterAddr(OptArgv[0]);
             break;
         case 84:  // NNBuild: -headless/-dedicated/-console; engine already set
             break;  // g_forceHeadless from its early argv scan, so just accept it here
@@ -2679,7 +2695,7 @@ int Blood_app_main(int argc, char const * const * argv)
         credLogosDos();
     scrSetDac();
 RESTART:
-    if (gNetStartNow && gNetMode == NETWORK_SERVER) // NNBuild: this host starts its matches by itself, also the next one after an episode has ended
+    if (gNetStartNow && gNetMode == NETWORK_SERVER)
         bQuickNetStart = 1;
     netResetState();
     gViewIndex = myconnectindex;
@@ -2719,7 +2735,14 @@ RESTART:
         gDemo.Playback();
     if (gDemo.nDemosFound > 0)
         gGameMenuMgr.Deactivate();
-    if (!bAddUserMap && !bUseInternalMap && !gGameStarted)
+    if (g_forceHeadless && gNetMode == NETWORK_SERVER && !gGameStarted)
+    {
+        // The server's connection wait has finished. Start with the
+        // configured rules without asking a windowless host to use a menu.
+        bQuickNetStart = false;
+        StartNetGame(nullptr);
+    }
+    else if (!bAddUserMap && !bUseInternalMap && !gGameStarted)
     {
         gGameMenuMgr.Push(&menuMain, -1);
         if (gGameOptions.nGameType != kGameTypeSinglePlayer)
@@ -2879,13 +2902,11 @@ RESTART:
                     if (gGameStarted && gViewDim) // dim background
                         viewDimScreen();
                     gGameMenuMgr.Draw();
-                    if (bQuickNetStart)
+                    if (bQuickNetStart && gGameMenuMgr.pActiveMenu == &menuNetStart)
                     {
-                        if (gGameMenuMgr.pActiveMenu == &menuNetStart)
-                        {
+                        bQuickNetStart = false;
+                        if (myconnectindex == connecthead)
                             StartNetGame(NULL);
-                            bQuickNetStart = false;
-                        }
                     }
                 }
                 break;

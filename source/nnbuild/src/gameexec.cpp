@@ -3934,7 +3934,7 @@ static int X_DoExecute(void)
             {
                 // Make & change to p->lives later!
                 bool allDead = true;
-                for (int ALL_PLAYERS(i))
+                for (int PLAYING_PLAYERS(i))
                 {
                     if (g_player[i].ps->lives > 0)
                     {
@@ -6257,7 +6257,7 @@ void G_RestoreMapState(mapstate_t *save)
         intptr_t j;
         char phealth[MAXPLAYERS];
 
-        for (ALL_PLAYERS(i))
+        for (PLAYING_PLAYERS(i))
             phealth[i] = sprite[g_player[i].ps->i].extra;
 
         pub = NUMPAGES;
@@ -6335,7 +6335,7 @@ void G_RestoreMapState(mapstate_t *save)
 
         Gv_RefreshPointers();
 
-        for (ALL_PLAYERS(i))
+        for (PLAYING_PLAYERS(i))
             sprite[g_player[i].ps->i].extra = phealth[i];
 
         if (g_player[myconnectindex].ps->over_shoulder_on != 0)

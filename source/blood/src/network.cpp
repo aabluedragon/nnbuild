@@ -212,7 +212,8 @@ char gNetAddress[48];
 int gNetPort = kNetDefaultPort;
 int gNetPortLocal = -1;
 
-const short kNetVersion = 0x24f;   // 0x24f: lag compensation (glue/nnbrewind.h): four bits of every input say how old the view was, and every computer acts on them;
+const short kNetVersion = 0x250;   // 0x250: a dedicated host's slot has no player sprite
+                                   // 0x24f: lag compensation (glue/nnbrewind.h): four bits of every input say how old the view was, and every computer acts on them;
                                    // 0x24e: the state stream (glue/nnbstream.h): a third enet channel, and DONE also answers a key;
                                    // 0x24d: state sync (packets 236 to 238, glue/nnbresync.h); 0x24c: async netplay (PKT_STARTGAME.bAsync, glue/nnbasync.h)
                                      // 0x247: the shared file transfer (glue/nnbxfer.h); 0x248: the state of the match in pieces;
@@ -524,6 +525,9 @@ void CalcGameChecksum(void)
     gChecksum[0] = wrand();
     for (int p = connecthead; p >= 0; p = connectpoint2[p])
     {
+        if (!gPlayer[p].pSprite)
+            continue;
+
         gChecksum[1] ^= gPlayer[p].CalcNonSpriteChecksum();
 
         int *pBuffer = (int*)gPlayer[p].pSprite;
@@ -1131,6 +1135,8 @@ void netGetPackets(void)
             break;
         case 252:
         {
+            if (gPacketMode == PACKETMODE_1 && nPlayer != connecthead)
+                break;
             PKT_STARTGAME startGame;
             NNB_Get32(&r);  // the sender's number
             NNB_GetBytes(&r, &startGame, sizeof(startGame));
@@ -1341,6 +1347,9 @@ void netBroadcastPlayerInfoUpdate(int nPlayer)
 
 void netBroadcastNewGame(void)
 {
+    if (gNetMode == NETWORK_SERVER && g_forceHeadless)
+        gPacketStartGame.uNetGameFlags |= kNetGameFlagDedicatedHost;
+
     if (numplayers < 2)
         return;
     gPacketStartGame.version = kNetVersion;
@@ -2989,6 +2998,10 @@ static void netStreamForget(int) { }
 static void netStreamForgetAll(void) { }
 #endif
 
+#ifndef NETCODE_DISABLE
+static void netPostEPacket(ENetPacket *pEPacket);
+#endif
+
 void netInitialize(bool bConsole)
 {
     netDeinitialize();
@@ -3341,13 +3354,25 @@ void netInitialize(bool bConsole)
                             break;
                         }
                     }
-                    else if (event.channelID == BLOOD_ENET_GAME)  // NNBuild: mid-game file transfer arrives on the GAME channel during join
+                    else if (event.channelID == BLOOD_ENET_GAME)
                     {
                         const uint8_t *pkt = (const uint8_t *)event.packet->data + 1;  // skip prepended sender index
                         int const len = (int)event.packet->dataLength - 1;
-                        if (len < 1) {}
-                        else if (pkt[0] == NNB_FILE_HEADER) NNB_RecvFileHeader(&s_blRecv, pkt, len, "Blood");
-                        else if (pkt[0] == NNB_FILE_CHUNK)  NNB_RecvFileChunk(&s_blRecv, pkt, len, "Blood");
+                        if (len >= 1)
+                        {
+                            if (pkt[0] == NNB_FILE_HEADER)
+                                NNB_RecvFileHeader(&s_blRecv, pkt, len, "Blood");
+                            else if (pkt[0] == NNB_FILE_CHUNK)
+                                NNB_RecvFileChunk(&s_blRecv, pkt, len, "Blood");
+                            else
+                            {
+                                // The game and roster travel on separate
+                                // reliable channels. A ready or start can
+                                // arrive before the assigned player number.
+                                netPostEPacket(event.packet);
+                                break;
+                            }
+                        }
                     }
                     enet_packet_destroy(event.packet);
                     break;
@@ -3371,6 +3396,11 @@ void netDeinitialize(void)
     netStreamForgetAll();   // NNBuild: the state stream
 #ifndef NETCODE_DISABLE
     gNetENetInit = false;
+    while (gNetPacketTail != gNetPacketHead)
+    {
+        enet_packet_destroy(gNetPacketFifo[gNetPacketTail]);
+        gNetPacketTail = (gNetPacketTail + 1) % kENetFifoSize;
+    }
     if (gNetMode != NETWORK_NONE)
     {
         if (gNetENetServer)
@@ -3391,12 +3421,16 @@ void netDeinitialize(void)
 }
 
 #ifndef NETCODE_DISABLE
-void netPostEPacket(ENetPacket *pEPacket)
+static void netPostEPacket(ENetPacket *pEPacket)
 {
-    //static int number;
-    //LOG_F(INFO, "netPostEPacket %i", number++);
+    int const next = (gNetPacketHead + 1) % kENetFifoSize;
+    if (next == gNetPacketTail)
+    {
+        enet_packet_destroy(pEPacket);
+        return;
+    }
     gNetPacketFifo[gNetPacketHead] = pEPacket;
-    gNetPacketHead = (gNetPacketHead+1)%kENetFifoSize;
+    gNetPacketHead = next;
 }
 #endif
 
@@ -3404,7 +3438,18 @@ void netPostEPacket(ENetPacket *pEPacket)
 // Transport-independent (own UDP sockets), so they work with Blood's native enet
 // netcode. The shared masterserver-client API + record + crc/byte helpers live in
 // netshared.h; only Blood's thin glue is below. See source/sw for the SW port.
-static char s_blMasterAddr[128] = "";  // masterserver used for -joinlobby / NAT punch
+static char s_blMasterAddr[128];
+
+void Net_SetMasterAddr(const char *addr)
+{
+    if (addr != s_blMasterAddr)
+        Bstrncpyz(s_blMasterAddr, addr, sizeof(s_blMasterAddr));
+}
+
+const char *Net_GetMasterAddr(void)
+{
+    return s_blMasterAddr[0] ? s_blMasterAddr : NNB_DEFAULT_MASTERSERVER;
+}
 
 void Net_SetAdvertise(const char *addr) { NNB_SetAdvertise(addr); }  // -advertise <masteraddr> (shared)
 
@@ -3464,15 +3509,18 @@ int Net_QueryLobby(const char *masterAddr) { NNB_SetLobbyGame("blood"); return N
 // learns our real game endpoint - fire it via enet_socket_send on the client host.
 void Net_ClientPunch(void)
 {
+#ifndef __EMSCRIPTEN__
+    // The browser transport uses the game socket for the selected host.
     if (!s_blMasterAddr[0] || gNetMode != NETWORK_CLIENT || !gNetENetClient)
         return;
     char target[64]; Bsnprintf(target, sizeof(target), "%s:%d", gNetAddress, gNetPort);
     NNB_SendPunch(s_blMasterAddr, target, gNetENetClient->socket, "Blood");
+#endif
 }
 
 int Net_JoinLobby(const char *masterAddr)
 {
-    Bstrncpyz(s_blMasterAddr, masterAddr, sizeof(s_blMasterAddr));  // remember for NAT punch
+    Net_SetMasterAddr(masterAddr);
     NNB_SetLobbyGame("blood");   // the first listed server has to be a Blood one
     char ep[48], name[32];
     if (!NNB_QueryFirstServer(masterAddr, ep, sizeof(ep), name, sizeof(name))) return 0;
@@ -3653,8 +3701,11 @@ void netPlayerQuit(int nPlayer)
     viewSetMessageColor(buffer, 0, MESSAGE_PRIORITY_NORMAL, nPalette, 0);
     if (gGameStarted)
     {
-        seqKill(3, gPlayer[nPlayer].pSprite->extra);
-        actPostSprite(gPlayer[nPlayer].nSprite, kStatFree);
+        if (gPlayer[nPlayer].pSprite)
+        {
+            seqKill(3, gPlayer[nPlayer].pSprite->extra);
+            actPostSprite(gPlayer[nPlayer].nSprite, kStatFree);
+        }
         if (nPlayer == gViewIndex)
             gViewIndex = myconnectindex;
         gView = &gPlayer[gViewIndex];

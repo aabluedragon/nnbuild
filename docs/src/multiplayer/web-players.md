@@ -45,24 +45,17 @@ the desktop build takes ([Playing online](playing-online.md#join-from-the-menu))
 **PLAYER SETUP** in the same menu sets your name and colour, as in the desktop
 build.
 
-**Shadow Warrior** in the browser joins with `?join=<address>` only: its own
-menu has no address to type and its **Browse Servers** list does not work in
-the web build. Its matches start when all players are there, so the browser
-player must join before that, and a host started with `-autonet` needs the
-same settings from the page too: `?join=203.0.113.10:23513&args=-autonet
-0,0,0,1,0,0,2,3,0,1`. A host that starts the match from its Network Game menu
-needs nothing more.
+**Shadow Warrior** and **Blood** offer **Multiplayer → Browse Servers** and
+**Multiplayer → Join by Address**. A `?join=<address>` link opens a match
+directly. In Shadow Warrior, **Multiplayer → Player Setup** lets you change
+your name during a match.
 
-**Blood** and **Redneck Rampage** in the browser also join with
-`?join=<address>` only; their own multiplayer menus are not for the web
-build. Unlike Shadow Warrior, their matches can be joined while they run, when
-the host lets players in (`--startnow` or `--latejoin`, see
-[Blood](../games/blood.md#multiplayer) and
-[Redneck Rampage](../games/redneck-rampage.md#multiplayer)): the browser
-player gets the state of the match and is in it within a second, as a desktop
-player is. Blood takes the port with the address as the other games do
-(`?join=203.0.113.10:23513`); the page passes it to the game as `-client` and
-`-port`.
+**Redneck Rampage** joins using `?join=<address>`. For all three games, a
+browser player can join a running match when the host allows late joins.
+See the hosting options for
+[Shadow Warrior](../games/shadow-warrior.md#multiplayer),
+[Blood](../games/blood.md#multiplayer), and
+[Redneck Rampage](../games/redneck-rampage.md#multiplayer).
 
 The web build can only join; it cannot host a match. A match from the list
 can be joined when its host's game port can be reached directly (see below):

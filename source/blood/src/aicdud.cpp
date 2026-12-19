@@ -1399,7 +1399,7 @@ static void thinkTarget(spritetype* pSpr, XSPRITE* pXSpr)
         for (i = connecthead; i >= 0; i = connectpoint2[i])
         {
             PLAYER* pPlay = &gPlayer[i];
-            if (checkTarget(pDude, pPlay->pSprite, &tmp) > 0 && tmp.nDist < target.nDist)
+            if (pPlay->pSprite && checkTarget(pDude, pPlay->pSprite, &tmp) > 0 && tmp.nDist < target.nDist)
                 Bmemcpy(&target, &tmp, sizeof(tmp));
         }
 

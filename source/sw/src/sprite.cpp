@@ -5773,12 +5773,10 @@ DoGet(short SpriteNum)
     TRAVERSE_CONNECT(pnum)
     {
         pp = &Player[pnum];
-        //pu = User[pp->PlayerSprite];
-        pu = User[pp->SpriteP - sprite];
-
-        if (TEST(pp->Flags, PF_DEAD))
+        if (!pp->SpriteP || TEST(pp->Flags, PF_DEAD))
             continue;
 
+        pu = User[pp->PlayerSprite];
         DISTANCE(pp->posx, pp->posy, sp->x, sp->y, dist, a,b,c);
         if ((unsigned)dist > (pu->Radius + u->Radius))
         {
@@ -6977,6 +6975,8 @@ SpriteControl(void)
             TRAVERSE_CONNECT(pnum)
             {
                 pp = &Player[pnum];
+                if (!pp->SpriteP)
+                    continue;
 
                 // Only update the ones closest
                 DISTANCE(pp->posx, pp->posy, sp->x, sp->y, dist, tx, ty, tmin);

@@ -16,6 +16,9 @@
 //#include "compat.h"
 //#include "glad/glad.h"
 #include "glbuild.h"
+#ifdef __EMSCRIPTEN__
+# include <vector>
+#endif
 //#include "palette.h"
 //#include "pragmas.h"
 //#include "vfs.h"
@@ -1006,7 +1009,7 @@ prep_return:
         m->nframe = 0;
 }
 
-#ifdef USE_GLEXT
+#if defined(USE_GLEXT) && !defined(__EMSCRIPTEN__)
 // VBO generation and allocation
 static void mdloadvbos(md3model_t *m)
 {
@@ -1886,11 +1889,11 @@ void md3_vox_calcmat_common(tspriteptr_t tspr, const vec3f_t *a0, float f, float
 }
 
 static void md3draw_handle_triangles(const md3surf_t *s, uint16_t *indexhandle,
-                                            int32_t texunits, const md3model_t *M)
+                                            int32_t texunits, const md3model_t *M, bool useVertexArrays)
 {
     int32_t i;
 
-    if (r_vertexarrays)
+    if (useVertexArrays)
     {
         int32_t k = 0;
 
@@ -1988,6 +1991,15 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
     float f, g, k0, k1, k2=0, k3=0, mat[16];  // inits: compiler-happy
     GLfloat pc[4];
     int32_t texunits = GL_TEXTURE0;
+#ifdef __EMSCRIPTEN__
+    constexpr bool useVertexArrays = true;
+    constexpr bool mapBuffers = false;
+#else
+    const bool useVertexArrays = r_vertexarrays;
+# ifdef USE_GLEXT
+    const bool mapBuffers = useVertexArrays;
+# endif
+#endif
 
     const int32_t owner = tspr->owner;
     const spriteext_t *const sext = &spriteext[((unsigned)owner < MAXSPRITES+MAXUNIQHUDID) ? owner : MAXSPRITES+MAXUNIQHUDID-1];
@@ -1996,7 +2008,7 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
 
     buildgl_outputDebugMessage(3, "polymost_md3draw(m:%p, tspr:%p)", m, tspr);
 
-#ifdef USE_GLEXT
+#if defined(USE_GLEXT) && !defined(__EMSCRIPTEN__)
     if (m->vbos == NULL)
         mdloadvbos(m);
 #endif
@@ -2186,10 +2198,9 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
     {
         //PLAG : sorting stuff
 #ifdef USE_GLEXT
-        void               *vbotemp;
-        vec3f_t            *vertexhandle = NULL;
+        vec3f_t *mappedVertices = nullptr;
 #endif
-        uint16_t           *indexhandle;
+        uint16_t *indexhandle = m->vindexes;
         vec3f_t fp;
 
         const md3surf_t *const s = &m->head.surfs[surfi];
@@ -2198,14 +2209,13 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
         v1 = &s->xyzn[m->nframe*s->numverts];
 
 #ifdef USE_GLEXT
-        if (r_vertexarrays)
-        {
-            if (++curvbo >= r_vbocount)
-                curvbo = 0;
+        if (useVertexArrays && ++curvbo >= r_vbocount)
+            curvbo = 0;
 
+        if (mapBuffers)
+        {
             buildgl_bindBuffer(GL_ARRAY_BUFFER, vertvbos[curvbo]);
-            vbotemp = glMapBuffer(GL_ARRAY_BUFFER, GL_WRITE_ONLY);
-            vertexhandle = (vec3f_t *)vbotemp;
+            mappedVertices = static_cast<vec3f_t *>(glMapBuffer(GL_ARRAY_BUFFER, GL_WRITE_ONLY));
         }
 #endif
 
@@ -2235,8 +2245,8 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
                 fp.y = (fp1.y - a0.z)*m0.z + (fp2.y - a0.z)*m1.z;
 
 #ifdef USE_GLEXT
-                if (r_vertexarrays)
-                    vertexhandle[i] = fp;
+                if (mapBuffers)
+                    mappedVertices[i] = fp;
 #endif
 
                 vertlist[i] = fp;
@@ -2251,8 +2261,8 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
                 fp.x = v0[i].y*m0.y + v1[i].y*m1.y;
 
 #ifdef USE_GLEXT
-                if (r_vertexarrays)
-                    vertexhandle[i] = fp;
+                if (mapBuffers)
+                    mappedVertices[i] = fp;
 #endif
 
                 vertlist[i] = fp;
@@ -2260,7 +2270,7 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
         }
 
 #ifdef USE_GLEXT
-        if (r_vertexarrays)
+        if (mapBuffers)
         {
             glUnmapBuffer(GL_ARRAY_BUFFER);
             buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
@@ -2331,15 +2341,12 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
                 else VLOG_F(LOG_ENGINE, "polymost_md3draw: glow skin %d has no skinmap", skinNum);
             }
 
-            if (r_vertexarrays)
+            if (mapBuffers)
             {
                 buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexvbos[curvbo]);
-                vbotemp = glMapBuffer(GL_ELEMENT_ARRAY_BUFFER, GL_WRITE_ONLY);
-                indexhandle = (uint16_t *) vbotemp;
+                indexhandle = static_cast<uint16_t *>(glMapBuffer(GL_ELEMENT_ARRAY_BUFFER, GL_WRITE_ONLY));
             }
-            else
 #endif
-                indexhandle = m->vindexes;
 
             //PLAG: delayed polygon-level sorted rendering
 
@@ -2381,43 +2388,57 @@ static int32_t polymost_md3draw(md3model_t *m, tspriteptr_t tspr)
                 quicksort(m->indexes, m->maxdepths, 0, s->numtris - 1);
             }
 
-            md3draw_handle_triangles(s, indexhandle, texunits, m->usesalpha ? m : NULL);
+            md3draw_handle_triangles(s, indexhandle, texunits, m->usesalpha ? m : NULL, useVertexArrays);
         }
         else
         {
 #ifdef USE_GLEXT
-            if (r_vertexarrays)
+            if (mapBuffers)
             {
                 buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexvbos[curvbo]);
-                vbotemp = glMapBuffer(GL_ELEMENT_ARRAY_BUFFER, GL_WRITE_ONLY);
-                indexhandle = (uint16_t *) vbotemp;
+                indexhandle = static_cast<uint16_t *>(glMapBuffer(GL_ELEMENT_ARRAY_BUFFER, GL_WRITE_ONLY));
             }
-            else
 #endif
-                indexhandle = m->vindexes;
 
-            md3draw_handle_triangles(s, indexhandle, texunits, NULL);
+            md3draw_handle_triangles(s, indexhandle, texunits, NULL, useVertexArrays);
         }
 
-        if (r_vertexarrays)
+        if (useVertexArrays)
         {
 #ifdef USE_GLEXT
-            int32_t l;
+#ifdef __EMSCRIPTEN__
+            // WebGL buffers are uploaded from CPU memory. Emscripten's legacy
+            // vertex arrays require positions and texture coordinates in one buffer.
+            struct ModelVertex { vec3f_t position; md3uv_t uv; };
+            static std::vector<ModelVertex> vertices;
+            vertices.resize(s->numverts);
+            for (int vertex = 0; vertex < s->numverts; ++vertex)
+                vertices[vertex] = { vertlist[vertex], s->uv[vertex] };
 
+            buildgl_bindBuffer(GL_ARRAY_BUFFER, vertvbos[curvbo]);
+            glBufferData(GL_ARRAY_BUFFER, vertices.size() * sizeof(ModelVertex), vertices.data(), GL_STREAM_DRAW);
+            buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexvbos[curvbo]);
+            glBufferData(GL_ELEMENT_ARRAY_BUFFER, s->numtris * 3 * sizeof(uint16_t), indexhandle, GL_STREAM_DRAW);
+            const GLsizei stride = sizeof(ModelVertex);
+            const void *uvOffset = reinterpret_cast<const void *>(offsetof(ModelVertex, uv));
+#else
             glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
             buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
             buildgl_bindBuffer(GL_ARRAY_BUFFER, m->vbos[surfi]);
+            const GLsizei stride = 0;
+            const void *uvOffset = nullptr;
+#endif
 
-            l = GL_TEXTURE0;
+            int32_t l = GL_TEXTURE0;
             do
             {
                 glClientActiveTexture(l++);
                 glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-                glTexCoordPointer(2, GL_FLOAT, 0, 0);
+                glTexCoordPointer(2, GL_FLOAT, stride, uvOffset);
             } while (l <= texunits);
 
             buildgl_bindBuffer(GL_ARRAY_BUFFER, vertvbos[curvbo]);
-            glVertexPointer(3, GL_FLOAT, 0, 0);
+            glVertexPointer(3, GL_FLOAT, stride, nullptr);
 
             buildgl_bindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexvbos[curvbo]);
             glDrawElements(GL_TRIANGLES, s->numtris * 3, GL_UNSIGNED_SHORT, 0);

@@ -359,7 +359,7 @@ static inline int32_t A_FP_ManhattanDist(const DukePlayer_t *pPlayer, const spri
 
 int __fastcall A_FindPlayer(const spritetype *pSprite, int32_t *dist)
 {
-    if (!g_netServer && ud.multimode < 2)
+    if (!g_netServer && ud.multimode < 2 && !P_Spectates(connecthead))
     {
         DukePlayer_t *const pPlayer = g_player[myconnectindex].ps;
 
@@ -369,15 +369,15 @@ int __fastcall A_FindPlayer(const spritetype *pSprite, int32_t *dist)
         return myconnectindex;
     }
 
-    int     closestPlayer     = 0;
+    int     closestPlayer     = P_FirstPlayingPlayer();
     int32_t closestPlayerDist = INT32_MAX;
 
-    for (bssize_t TRAVERSE_CONNECT(j))
+    for (bssize_t PLAYING_PLAYERS(j))
     {
         DukePlayer_t *const pPlayer    = g_player[j].ps;
         int32_t             playerDist = A_FP_ManhattanDist(pPlayer, pSprite);
 
-        if (playerDist < closestPlayerDist && sprite[pPlayer->i].extra > 0 && !P_Spectates(j))  // NNBuild: never a host that only watches
+        if (playerDist < closestPlayerDist && (unsigned)pPlayer->i < MAXSPRITES && sprite[pPlayer->i].extra > 0)
         {
             closestPlayer     = j;
             closestPlayerDist = playerDist;
@@ -387,7 +387,7 @@ int __fastcall A_FindPlayer(const spritetype *pSprite, int32_t *dist)
     if (dist)
         *dist = closestPlayerDist;
 
-    return closestPlayer;
+    return closestPlayer >= 0 ? closestPlayer : connecthead;
 }
 
 void G_DoSectorAnimations(void)
@@ -424,7 +424,7 @@ void G_DoSectorAnimations(void)
 
         if (g_animatePtr[animNum] == &sector[g_animateSect[animNum]].floorz)
         {
-            for (bssize_t TRAVERSE_CONNECT(playerNum))
+            for (bssize_t PLAYING_PLAYERS(playerNum))
             {
                 if ((g_player[playerNum].ps->cursectnum == animSect)
                     && ((sector[animSect].floorz - g_player[playerNum].ps->pos.z) < (64 << 8))

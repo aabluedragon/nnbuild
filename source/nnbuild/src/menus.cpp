@@ -2465,6 +2465,8 @@ void M_DisplayMenus(void)
         case 20002:
         case 20003:
         {
+            // Text entry spans several frames while network packets reuse buf.
+            static char nameBuffer[sizeof(szPlayerName)];
             Menu_DrawTopBarTitle(19, "PLAYER SETUP", 24);
             c = (320 >> 1) - 120;
             {
@@ -2531,8 +2533,8 @@ void M_DisplayMenus(void)
                         case 0:
                             if (x == io)
                             {
-                                strcpy(buf, szPlayerName);
-                                inputloc = strlen(buf);
+                                Bstrncpyz(nameBuffer, szPlayerName, sizeof(nameBuffer));
+                                inputloc = Bstrlen(nameBuffer);
                                 g_currentMenu = 20003;
 
                                 KB_ClearKeyDown(sc_Enter);
@@ -2687,11 +2689,11 @@ void M_DisplayMenus(void)
                 {
                     // because stripcolorcodes needs a valid target and tempbuf is used in G_EnterText()
                     char dummybuf[64];
-                    x = G_EnterText(d - 50, 37, buf, 30, 0);
+                    x = G_EnterText(d - 50, 37, nameBuffer, sizeof(nameBuffer) - 2, FURY ? 999 : 0);
 
-                    while (Bstrlen(OSD_StripColors(dummybuf, buf)) > 10)
+                    while (Bstrlen(OSD_StripColors(dummybuf, nameBuffer)) > 10)
                     {
-                        buf[Bstrlen(buf) - 1] = '\0';
+                        nameBuffer[Bstrlen(nameBuffer) - 1] = '\0';
                         inputloc--;
                     }
 
@@ -2699,9 +2701,9 @@ void M_DisplayMenus(void)
                     {
                         if (x == 1)
                         {
-                            if (buf[0] && Bstrcmp(szPlayerName, buf))
+                            if (nameBuffer[0] && Bstrcmp(szPlayerName, nameBuffer))
                             {
-                                Bstrcpy(szPlayerName, buf);
+                                Bstrcpy(szPlayerName, nameBuffer);
                                 Net_SendPlayerName();
                             }
                             // send name update
@@ -2730,6 +2732,12 @@ void M_DisplayMenus(void)
                             if (g_currentMenu == 20002)
                             {
                                 mgametext(d - 50, yy, szPlayerName, MENUHIGHLIGHT(io), 2 + 8 + 16);
+                            }
+                            else if (FURY)
+                            {
+                                char field[sizeof(nameBuffer) + 1];
+                                Bsnprintf(field, sizeof(field), "%s%s", nameBuffer, ((int32_t)totalclock & 32) ? "_" : "");
+                                mgametext(d - 50, yy, field, MENUHIGHLIGHT(io), 2 + 8 + 16);
                             }
                             break;
 
@@ -5150,7 +5158,7 @@ cheat_for_port_credits2:
                         }
                         else onvideomodechange(pbpp > 8);
                     }
-                    else onvideomodechange(nbpp > 8);
+                    else onvideomodechange(bpp > 8);
 
                     g_restorePalette = 1;
                     G_UpdateScreenArea();
@@ -5200,8 +5208,13 @@ cheat_for_port_credits2:
             mgametext(c+168,50-8,tempbuf,MENUHIGHLIGHT(0),2+8+16);
 
             menutext(c,50+16,MENUHIGHLIGHT(1),0,"RENDERER");
+#ifdef __EMSCRIPTEN__
+            const char *renderer = (vidsets[newvidset] & 0x20000) ? "GPU (Polymost)" : "Software";
+#else
             Bsprintf(tempbuf,(vidsets[newvidset]&0x20000)?"%d-bit OpenGL":"Software", vidsets[newvidset]&0x0ffff);
-            mgametext(c+168,50+16-8,tempbuf,MENUHIGHLIGHT(1),2+8+16);
+            const char *renderer = tempbuf;
+#endif
+            mgametext(c+168,50+16-8,renderer,MENUHIGHLIGHT(1),2+8+16);
 
             menutext(c,50+16+16,MENUHIGHLIGHT(2),0,"FULLSCREEN");
             menutext(c+168,50+16+16,MENUHIGHLIGHT(2),0,newfullscreen?"YES":"NO");

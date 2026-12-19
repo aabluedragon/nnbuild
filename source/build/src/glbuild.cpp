@@ -131,6 +131,20 @@ void buildgl_setDisabled(GLenum key)
     inthash_add(&gl.state[0], key, GL_FALSE, 1);
 }
 
+void buildgl_shaderSource(GLuint shader, const char *source)
+{
+#ifdef __EMSCRIPTEN__
+    // Emscripten supplies its own GLSL ES declarations for legacy attributes.
+    source += strspn(source, " \t\r\n");
+    if (!Bstrncmp(source, "#version ", 9))
+    {
+        if (const char *end = Bstrchr(source, '\n'))
+            source = end + 1;
+    }
+#endif
+    glShaderSource(shader, 1, &source, nullptr);
+}
+
 void buildgl_useShaderProgram(uint32_t shaderID)
 {
     glUseProgram(shaderID);

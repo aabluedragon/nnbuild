@@ -34,6 +34,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "menu.h"
 #include "messages.h"
 #include "network.h"
+#include "netshared.h"
 #include "osdcmds.h"
 #include "sfx.h"
 #include "screen.h"
@@ -397,6 +398,7 @@ CGameMenu menuHelp;
 CGameMenu menuNetwork;
 CGameMenu menuNetworkHost;
 CGameMenu menuNetworkJoin;
+static CGameMenu menuServerBrowser;
 CGameMenu menuNetworkGameMode;
 CGameMenu menuNetworkGameMonsters;
 CGameMenu menuNetworkGameMutators;
@@ -835,8 +837,13 @@ CGameMenuItemZBool itemOptionsDisplayBoolShowOxygen("SHOW OXYGEN REMAINING:", 1,
 CGameMenuItemZBool itemOptionsDisplayBoolShowDivingSuit("SHOW DIVE SUIT USAGE:", 1, 18, 130, 280, gPowerupShowDivingSuit, SetDivingSuit, NULL, NULL);
 
 const char *pzRendererStrings[] = {
+#ifdef __EMSCRIPTEN__
+    "SOFTWARE",
+    "GPU (POLYMOST)"
+#else
     "CLASSIC",
     "POLYMOST"
+#endif
 };
 
 const int nRendererValues[] = {
@@ -1239,14 +1246,16 @@ void SetupNetworkHostMenu(CGameMenuItemChain *pItem);
 void SetupNetworkJoinMenu(CGameMenuItemChain *pItem);
 void NetworkHostGame(CGameMenuItemChain *pItem);
 void NetworkJoinGame(CGameMenuItemChain *pItem);
+static void ConnectNetworkGame(void);
 
 char zNetAddressBuffer[48] = "localhost";
 char zNetPortBuffer[6] = "23513";
 
 CGameMenuItemTitle itemNetworkTitle("MULTIPLAYER", 1, 160, 20, 2038);
-CGameMenuItemChain itemNetworkHost("HOST A GAME", 1, 0, 70, 320, 1, &menuNetworkHost, -1, SetupNetworkHostMenu, 0);
-CGameMenuItemChain itemNetworkJoin("JOIN A GAME", 1, 0, 90, 320, 1, &menuNetworkJoin, -1, SetupNetworkJoinMenu, 0);
-CGameMenuItemChain itemNetworkPlayer("PLAYER SETUP", 1, 0, 110, 320, 1, &menuOptionsPlayer, -1, NULL, 0);
+static CGameMenuItemChain itemNetworkBrowse("BROWSE SERVERS", 1, 0, 55, 320, 1, &menuServerBrowser, -1, NULL, 0);
+CGameMenuItemChain itemNetworkHost("HOST A GAME", 1, 0, 75, 320, 1, &menuNetworkHost, -1, SetupNetworkHostMenu, 0);
+CGameMenuItemChain itemNetworkJoin("JOIN BY ADDRESS", 1, 0, 95, 320, 1, &menuNetworkJoin, -1, SetupNetworkJoinMenu, 0);
+CGameMenuItemChain itemNetworkPlayer("PLAYER SETUP", 1, 0, 115, 320, 1, &menuOptionsPlayer, -1, NULL, 0);
 
 CGameMenuItemTitle itemNetworkHostTitle("HOST A GAME", 1, 160, 20, 2038);
 CGameMenuItemSlider itemNetworkHostPlayerNum("PLAYER NUMBER:", 3, 66, 70, 180, 1, 2, kMaxPlayers, 1, NULL, -1, -1, kMenuSliderValue);
@@ -3508,7 +3517,7 @@ void SetVideoMode(CGameMenuItemChain *pItem)
             vsync = videoSetVsync(pvsync);
         }
     }
-    else onvideomodechange(n.bppmax > 8);
+    else onvideomodechange(bpp > 8);
 
     viewResizeView(gViewSize);
     vsync = videoSetVsync(nvsync);
@@ -4457,16 +4466,178 @@ void SetupMouseButtonMenu(CGameMenuItemChain *pItem)
     }
 }
 
+class BloodServerList final : public CGameMenuItem
+{
+    static constexpr int kRows = 9;
+    static constexpr int kRowStart = 62;
+    static constexpr int kRowHeight = 11;
+    nnb_msserver_t servers[64];
+    int count = 0;
+    int selected = 0;
+    bool pending = false;
+    const char *notice = nullptr;
+
+    void Refresh()
+    {
+        count = selected = 0;
+        notice = nullptr;
+        pending = Masterserver_QueryListBegin && Masterserver_QueryListPoll;
+        if (pending)
+        {
+            NNB_SetLobbyGame("blood");
+            Masterserver_QueryListBegin(Net_GetMasterAddr());
+        }
+        else
+            count = -1;
+    }
+
+    void Join()
+    {
+        if (gNetMode != NETWORK_NONE || selected >= count)
+            return;
+        const auto &server = servers[selected];
+#ifdef __EMSCRIPTEN__
+        char web[8];
+        if (NNB_Info(&server, "web", web, sizeof(web))[0] == '0')
+        {
+            notice = "THIS SERVER REQUIRES THE DESKTOP GAME";
+            return;
+        }
+        mmulti_webrestart("join", server.addr[0] ? server.addr : server.addr6);
+#else
+        int port = kNetDefaultPort;
+        if (!NNB_ParseEndpoint(server.addr, gNetAddress, sizeof(gNetAddress), port))
+        {
+            notice = "NO USABLE ADDRESS FOR THIS SERVER";
+            return;
+        }
+        Net_SetMasterAddr(Net_GetMasterAddr());
+        gNetPort = port;
+        ConnectNetworkGame();
+        notice = "COULD NOT JOIN THE SERVER";
+#endif
+    }
+
+    static void DrawColumn(const char *text, int x, int y, int width, int shade)
+    {
+        char label[64];
+        Bstrncpyz(label, text, sizeof(label));
+        int size;
+        for (size_t length = Bstrlen(label); length > 0; --length)
+        {
+            gMenuTextMgr.GetFontInfo(3, label, &size, nullptr);
+            if (size <= width)
+                break;
+            label[length - 1] = 0;
+        }
+        gMenuTextMgr.DrawText(label, 3, x, y, shade, 0, true);
+    }
+
+public:
+    void Draw() override
+    {
+        if (pending && Masterserver_QueryListPoll(servers, ARRAY_SIZE(servers), &count))
+            pending = false;
+
+        DrawColumn("SERVER", 26, 48, 122, 18);
+        DrawColumn("MAP", 152, 48, 64, 18);
+        DrawColumn("PLAYERS", 220, 48, 46, 18);
+        DrawColumn("PING", 270, 48, 44, 18);
+        if (count <= 0)
+            DrawColumn(pending ? "LOOKING FOR SERVERS..." : count < 0 ?
+                "SERVER LIST UNAVAILABLE" : "NO BLOOD SERVERS FOUND", 26, kRowStart, 288, 0);
+
+        int const first = (selected / kRows) * kRows;
+        for (int i = first; i < min(first + kRows, count); ++i)
+        {
+            int const y = kRowStart + (i - first) * kRowHeight;
+            auto const &server = servers[i];
+            int const shade = i == selected ? 0 : 24;
+            if (i == selected)
+                DrawColumn(">", 16, y, 10, shade);
+            DrawColumn(server.name, 26, y, 122, shade);
+            DrawColumn(server.map, 152, y, 64, shade);
+            char text[32];
+            Bsnprintf(text, sizeof(text), "%d/%d", server.players, server.maxplayers);
+            DrawColumn(text, 220, y, 46, shade);
+            int const ping = Masterserver_Ping ? Masterserver_Ping(&server) : -2;
+            if (ping >= 0)
+                Bsnprintf(text, sizeof(text), "%d MS", ping);
+            else
+                Bstrncpyz(text, ping == -1 ? "..." : "--", sizeof(text));
+            DrawColumn(text, 270, y, 44, shade);
+
+            if (MOUSEACTIVECONDITION && !gGameMenuMgr.m_mousecaught &&
+                g_mouseClickState == MOUSE_RELEASED &&
+                !gGameMenuMgr.MouseOutsideBounds(&gGameMenuMgr.m_mousepos,
+                     16 << 16, y << 16, 286 << 16, kRowHeight << 16) &&
+                !gGameMenuMgr.MouseOutsideBounds(&gGameMenuMgr.m_mousedownpos,
+                     16 << 16, y << 16, 286 << 16, kRowHeight << 16))
+            {
+                selected = i;
+                gGameMenuMgr.m_mousecaught = 1;
+                Join();
+                return;
+            }
+        }
+        DrawColumn(notice ? notice : "ENTER JOIN   R REFRESH   ESC BACK", 26, 173, 288, 16);
+        if (count > kRows)
+        {
+            char page[60];
+            Bsnprintf(page, sizeof(page), "PAGE %d/%d   PGUP / PGDN", first / kRows + 1, (count + kRows - 1) / kRows);
+            DrawColumn(page, 26, 185, 288, 16);
+        }
+    }
+
+    bool Event(CGameMenuEvent &event) override
+    {
+        int step = 0;
+        switch (event.at0)
+        {
+        case kMenuEventInit: Refresh(); return false;
+        case kMenuEventEnter: Join(); return false;
+        case kMenuEventUp:
+        case kMenuEventScrollUp: step = -1; break;
+        case kMenuEventDown:
+        case kMenuEventScrollDown: step = 1; break;
+        case kMenuEventLeft:
+        case kMenuEventTop: step = -kRows; break;
+        case kMenuEventRight:
+        case kMenuEventBottom: step = kRows; break;
+        case kMenuEventKey:
+            if (event.at2 == sc_R)
+                Refresh();
+            return false;
+        default: return CGameMenuItem::Event(event);
+        }
+        if (count > 0)
+            selected = clamp(selected + step, 0, count - 1);
+        return false;
+    }
+};
+
+static CGameMenuItemTitle itemServerBrowserTitle("SERVER BROWSER", 1, 160, 20, 2038);
+static BloodServerList itemServerList;
+
 void SetupNetworkMenu(void)
 {
     if (strlen(gNetAddress) > 0)
         strncpy(zNetAddressBuffer, gNetAddress, sizeof(zNetAddressBuffer)-1);
 
     menuNetwork.Add(&itemNetworkTitle, false);
-    menuNetwork.Add(&itemNetworkHost, true);
+    menuNetwork.Add(&itemNetworkBrowse, true);
+    menuNetwork.Add(&itemNetworkHost, false);
+    itemNetworkBrowse.bDisableForNet = true;
+#ifdef __EMSCRIPTEN__
+    itemNetworkHost.bEnable = false;
+#endif
     menuNetwork.Add(&itemNetworkJoin, false);
     menuNetwork.Add(&itemNetworkPlayer, false);
     menuNetwork.Add(&itemBloodQAV, false);
+
+    menuServerBrowser.Add(&itemServerBrowserTitle, false);
+    menuServerBrowser.Add(&itemServerList, true);
+    menuServerBrowser.Add(&itemBloodQAV, false);
 
     menuNetworkHost.Add(&itemNetworkHostTitle, false);
     menuNetworkHost.Add(&itemNetworkHostPlayerNum, true);
@@ -4507,20 +4678,35 @@ void NetworkHostGame(CGameMenuItemChain *pItem)
     gQuitGame = gRestartGame = true;
 }
 
-void NetworkJoinGame(CGameMenuItemChain *pItem)
+static void ConnectNetworkGame(void)
 {
-    UNREFERENCED_PARAMETER(pItem);
+#ifdef __EMSCRIPTEN__
+    char endpoint[sizeof(gNetAddress) + 10];
+    const bool bracket = gNetAddress[0] != '[' && Bstrchr(gNetAddress, ':');
+    Bsnprintf(endpoint, sizeof(endpoint), bracket ? "[%s]:%d" : "%s:%d", gNetAddress, gNetPort);
+    mmulti_webrestart("join", endpoint);
+#else
     sndStopSong();
     FX_StopAllSounds();
     UpdateDacs(0, true);
-    strcpy(gNetAddress, zNetAddressBuffer);
+    gNetMode = NETWORK_CLIENT;
+    netInitialize(false);
+    if (gNetMode == NETWORK_CLIENT)
+    {
+        gGameMenuMgr.Deactivate();
+        gQuitGame = gRestartGame = true;
+    }
+#endif
+}
+
+void NetworkJoinGame(CGameMenuItemChain *pItem)
+{
+    UNREFERENCED_PARAMETER(pItem);
+    Bstrncpyz(gNetAddress, zNetAddressBuffer, sizeof(gNetAddress));
     gNetPort = strtoul(zNetPortBuffer, NULL, 10);
     if (!gNetPort)
         gNetPort = kNetDefaultPort;
-    gNetMode = NETWORK_CLIENT;
-    netInitialize(false);
-    gGameMenuMgr.Deactivate();
-    gQuitGame = gRestartGame = true;
+    ConnectNetworkGame();
 }
 
 void SaveGameProcess(CGameMenuItemChain *pItem)
@@ -4806,6 +4992,8 @@ void NetClearUserMap(CGameMenuItemZCycle *pItem)
 void StartNetGame(CGameMenuItemChain *pItem)
 {
     UNREFERENCED_PARAMETER(pItem);
+    if (gPacketMode == PACKETMODE_1 && myconnectindex != connecthead)
+        return;
     gPacketStartGame.gameType = itemNetGameMode.m_nFocus+1;
     if (gPacketStartGame.gameType == kGameTypeSinglePlayer)
         gPacketStartGame.gameType = kGameTypeBloodBath;

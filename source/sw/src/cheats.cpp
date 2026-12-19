@@ -29,6 +29,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "names2.h"
 #include "panel.h"
 #include "game.h"
+#include "menus.h"
 #include "mytypes.h"
 #include "text.h"
 
@@ -380,7 +381,6 @@ void CheatInput(void)
 void CheatInput(void)
     {
     static SWBOOL cur_show;
-    signed char MNU_InputString(char *, short);
     int ret;
     SWBOOL match = FALSE;
     short i;
@@ -402,7 +402,7 @@ void CheatInput(void)
     if (CheatInputMode)
         {
         // get new chars
-        ret = MNU_InputString(CheatInputString, 320-20);
+        ret = MNU_InputString(CheatInputString, sizeof(CheatInputString), 320-20);
 
         // quick check input
         switch (ret)

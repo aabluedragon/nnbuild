@@ -224,12 +224,12 @@ int isanearoperator(int lotag)
 
 int CheckPlayerInSector(int sect)
 {
-    for (int32_t ALL_PLAYERS(i))
+    for (int32_t PLAYING_PLAYERS(i))
         if (sprite[g_player[i].ps->i].sectnum == sect) return i;
     return -1;
 }
 
-static inline int32_t A_FP_ManhattanDist(const DukePlayer_t* pPlayer, const spritetype* pSprite)
+int32_t A_PlayerDistance(DukePlayer_t const *pPlayer, spritetype const *pSprite)
 {
     return klabs(pPlayer->opos.x - pSprite->x)
         + klabs(pPlayer->opos.y - pSprite->y)
@@ -238,30 +238,25 @@ static inline int32_t A_FP_ManhattanDist(const DukePlayer_t* pPlayer, const spri
 
 int __fastcall A_FindPlayer(spritetype *s, int *d)
 {
-    if (ud.multimode < 2)
+    if (ud.multimode < 2 && !g_netServerDedicated)
     {
         auto const pPlayer = g_player[myconnectindex].ps;
 
         if(d)
-            *d = A_FP_ManhattanDist(pPlayer, s);
+            *d = A_PlayerDistance(pPlayer, s);
 
         return myconnectindex;
     }
 
     {
-        int j, closest_player = 0;
+        int j, closest_player = G_GetFirstPlayingPlayer();
         int x, closest = 0x7fffffff;
 
-        for (ALL_PLAYERS(j))
+        for (PLAYING_PLAYERS(j))
         {
-            // NNBuild: a dedicated server's own player is not in the match: no
-            // monster goes for it (it stays, unseen, at a spawn point). Every
-            // machine knows g_netServerDedicated, so they all choose alike.
-            if (g_netServerDedicated && j == connecthead)
-                continue;
             auto const pPlayer = g_player[j].ps;
-            x = A_FP_ManhattanDist(pPlayer, s);
-            if (x < closest && sprite[pPlayer->i].extra > 0)
+            x = A_PlayerDistance(pPlayer, s);
+            if (x < closest && (unsigned)pPlayer->i < MAXSPRITES && sprite[pPlayer->i].extra > 0)
             {
                 closest_player = j;
                 closest = x;
@@ -271,7 +266,8 @@ int __fastcall A_FindPlayer(spritetype *s, int *d)
         if(d)
             *d = closest;
 
-        return closest_player;
+        // Map setup can ask for a player before anyone has entered the world.
+        return closest_player >= 0 ? closest_player : connecthead;
     }
 }
 
@@ -366,7 +362,7 @@ void G_DoSectorAnimations(void)
         {
             if (ptr == &sector[datarget].floorz)
             {
-                for (ALL_PLAYERS(p))
+                for (PLAYING_PLAYERS(p))
                     if (g_player[p].ps->cursectnum == datarget)
                         if ((sector[datarget].floorz - g_player[p].ps->pos.z) < (64 << 8))
                             if (sprite[g_player[p].ps->i].owner >= 0)

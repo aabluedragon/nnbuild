@@ -101,7 +101,8 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // 16: the state stream (glue/nnbstream.h): the host sends the state of the
 // match all the time, on a second lane (enet's channel 1) that a 15 program
 // does not open.
-#define MMULTI_PROTOCOL 16
+// 17: a dedicated host's slot has no player sprite in the simulation.
+#define MMULTI_PROTOCOL 17
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

@@ -572,14 +572,18 @@ static void controlUpdateAxisState(int index, ControlInfo *const info)
 static void controlPollDevices(ControlInfo *const info)
 {
     memset(info, 0, sizeof(ControlInfo));
-    handleevents();
-
 #ifdef __EMSCRIPTEN__
+    // Menus poll input in the middle of drawing over the game. A browser
+    // turn here can present the world before the menu has been drawn.
+    handleevents(false);
+
     // In the browser a controller is always used when there is one: the page's
     // touch controls are one (their stick is a gamepad's left stick,
     // platform/web/index.html), and a game's saved settings may have the
     // controller off.
     CONTROL_JoystickEnabled = CONTROL_JoyPresent;
+#else
+    handleevents();
 #endif
 
 #ifdef __ANDROID__

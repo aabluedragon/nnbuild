@@ -1213,15 +1213,6 @@ ACTOR_STATIC void G_MovePlayers(void)
                         pPlayer->inv_amount[GET_JETPACK] = 1599;
                 }
 
-                // NNBuild: a host that only watches stays out of the world
-                // whatever its script did, and loses no health to the level
-                // (a floor that hurts, water) either.
-                if (P_Spectates(P_GetP(pSprite)))
-                {
-                    pSprite->extra = pPlayer->max_player_health;
-                    P_HideSpectator(P_GetP(pSprite));
-                }
-
                 if (pSprite->extra > 0)
                 {
                     actor[spriteNum].owner = spriteNum;
@@ -7225,7 +7216,7 @@ static void HandleSE31(int spriteNum, int setFloorZ, int spriteZ, int SEdir, int
 // s: SE sprite
 static void MaybeTrainKillPlayer(const spritetype *pSprite, int const setOPos)
 {
-    for (bssize_t TRAVERSE_CONNECT(playerNum))
+    for (bssize_t PLAYING_PLAYERS(playerNum))
     {
         DukePlayer_t *const pPlayer = g_player[playerNum].ps;
 
@@ -7284,7 +7275,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
     int32_t q = 0, j, k, l, m, x;
     int spriteNum = headspritestat[STAT_EFFECTOR];
 
-    for (native_t TRAVERSE_CONNECT(playerNum))
+    for (native_t PLAYING_PLAYERS(playerNum))
     {
         vec2_t & fric = g_player[playerNum].ps->fric;
         fric.x = fric.y = 0;
@@ -7395,7 +7386,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
 
             if (l && (pSector->floorstat&64))
             {
-                for (TRAVERSE_CONNECT(playerNum))
+                for (PLAYING_PLAYERS(playerNum))
                 {
                     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
 
@@ -7635,7 +7626,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                 m = (pSprite->xvel*sintable[(pSprite->ang+512)&2047])>>14;
                 x = (pSprite->xvel*sintable[pSprite->ang&2047])>>14;
 
-                for (TRAVERSE_CONNECT(playerNum))
+                for (PLAYING_PLAYERS(playerNum))
                 {
                     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
 
@@ -7809,7 +7800,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                     if (ud.noclip == 0)
                         MaybeTrainKillPlayer(pSprite, 0);
 
-                for (int TRAVERSE_CONNECT(playerNum))
+                for (int PLAYING_PLAYERS(playerNum))
                 {
                     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
 
@@ -7912,7 +7903,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                 vec2_t const vect = { (pSprite->xvel * sintable[(pSprite->ang + 512) & 2047]) >> 14,
                                       (pSprite->xvel * sintable[pSprite->ang & 2047]) >> 14 };
 
-                for (TRAVERSE_CONNECT(playerNum))
+                for (PLAYING_PLAYERS(playerNum))
                 {
                     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
 
@@ -8199,7 +8190,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                 j = 1;
 
                 if ((pSector->lotag&0xff) != ST_27_STRETCH_BRIDGE)
-                    for (bssize_t TRAVERSE_CONNECT(playerNum))
+                    for (bssize_t PLAYING_PLAYERS(playerNum))
                         if (pSector->lotag != ST_30_ROTATE_RISE_BRIDGE && pSector->lotag != ST_31_TWO_WAY_TRAIN && pSector->lotag != 0
                             && pSprite->sectnum == sprite[g_player[playerNum].ps->i].sectnum)
                             j = 0;
@@ -8855,7 +8846,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                 dragpoint((int16_t)pData[1], wall[pData[1]].x + vect.x, wall[pData[1]].y + vect.y, 0);
                 dragpoint((int16_t)pData[2], wall[pData[2]].x + vect.x, wall[pData[2]].y + vect.y, 0);
 
-                for (bssize_t TRAVERSE_CONNECT(playerNum))
+                for (bssize_t PLAYING_PLAYERS(playerNum))
                 {
                     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
 
@@ -9004,7 +8995,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                 }
             }
 
-            for (bssize_t TRAVERSE_CONNECT(playerNum))
+            for (bssize_t PLAYING_PLAYERS(playerNum))
             {
                 DukePlayer_t *const pPlayer = g_player[playerNum].ps;
 
@@ -9127,7 +9118,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                 }
             }
 
-            for (TRAVERSE_CONNECT(p))
+            for (PLAYING_PLAYERS(p))
             {
                 DukePlayer_t *const pPlayer = g_player[p].ps;
 
@@ -9478,7 +9469,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
             // if (ud.multimode > 1 && ud.coop == 0 && dukematch_mode != 1)
             //     break;
             
-            for (int TRAVERSE_CONNECT(playerNum))
+            for (int PLAYING_PLAYERS(playerNum))
                 if (g_player[playerNum].ps->cursectnum == pSprite->sectnum && klabs(g_player[playerNum].ps->pos.z - pSprite->z) <= (24<<8)
                     && g_player[playerNum].ps->timebeforeexit == 0)
                 {

@@ -129,8 +129,9 @@ It starts level E3L6 of Duke Nukem 3D with Ion Fury as the game.
 ## Known limits
 
 - **No Map Editor entry in the title menu.**
-- **The software renderer** (no OpenGL, or a test run without a display)
-  draws Ion Fury's menus incompletely. Use the OpenGL renderer.
+- **GPU rendering** is available on desktop and in both WebAssembly builds.
+  In the browser, **Options → Video Setup → Renderer** shows **GPU (Polymost)**.
+  Ion Fury's menus display best with GPU rendering.
 - **The map editor has no Ion Fury target.** It can target Duke Nukem 3D,
   NAM, NAPALM and WWII GI.
 - **Two releases are built in:** the `fury.grp` files of Ion Fury and of Ion

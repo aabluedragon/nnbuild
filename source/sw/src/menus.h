@@ -327,6 +327,8 @@ SWBOOL MNU_LoadClassicDefaults(void);
 #define DefDisabled(key,text,child)    mt_layer,mf_disabled,sldr_none,btn_none,key,text,child
 #define DefNone mt_none,(MenuFlags)0,(SLDRType)0,(BTNType)0,0,NULL,NULL,0,0,0,0,0,NULL,NULL,NULL
 
+signed char MNU_InputString(char *name, size_t capacity, short pix_width);
+
 #define OPT_XS 30
 #define OPT_YS 30
 #define OPT_XSIDE (OPT_XS + 120)

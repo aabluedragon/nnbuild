@@ -413,7 +413,10 @@ int PlayerTestAids(int *fvel)
         int16_t viewSect = 0, feetSect = 0;
         nPlayerDAng = 0;
         if (testFace == 2)      // (nothing changes when the view is not predicted)
-            ExNet_PredictView(&x, &y, sprite[nSprite].z, &viewSect, &feetSect, &ang, &horiz);
+        {
+            int32_t z = sprite[nSprite].z + eyelevel[nLocalPlayer];
+            ExNet_PredictView(&x, &y, &z, eyelevel[nLocalPlayer], &viewSect, &feetSect, &ang, &horiz);
+        }
         int best = -1;
         int64_t bestDist = INT64_MAX;
         for (int o = 0; o < nTotalPlayers; o++)
@@ -1010,35 +1013,21 @@ short GetPlayerFromSprite(short nSprite)
     return RunData[sprite[nSprite].owner].nVal;
 }
 
-// NNBuild: a host without a window (--headless, a dedicated server) only
-// watches, but it has a player and a body like everybody else. Every machine
-// knows it does (ExNet_PlayerSpectates: the host said so at the start), so
-// every machine takes that player out of the world, at the same tick: its
-// body, its double (the copy shown above water) and its floor marker are
-// never drawn, nothing collides with them, shots, projectiles and explosions
-// pass them by, and the enemies, which look only for a player sprite with
-// those bits, never see it (FindPlayer). It is also not hurt (FuncPlayer),
-// picks nothing up and touches no floor trigger. Applied again at every tick,
-// as the game sets those bits itself (a restart, the double).
-static void PlayerHideSpectator(short nPlayer)
-{
-    if (!ExNet_PlayerSpectates(nPlayer))
-        return;
-
-    short const nSprite = PlayerList[nPlayer].nSprite;
-    short const nDopple = nDoppleSprite[nPlayer];
-    short const nFloor = nPlayerFloorSprite[nPlayer];
-
-    if ((unsigned)nSprite < kMaxSprites)
-        sprite[nSprite].cstat = (sprite[nSprite].cstat | 0x8000) & ~0x101;
-    if ((unsigned)nDopple < kMaxSprites)
-        sprite[nDopple].cstat = (sprite[nDopple].cstat | 0x8000) & ~0x101;
-    if ((unsigned)nFloor < kMaxSprites)
-        sprite[nFloor].cstat |= 0x8000;
-}
-
 void RestartPlayer(short nPlayer)
 {
+    // The dedicated server has an input slot, but no body or run-list entry.
+    if (ExNet_PlayerSpectates(nPlayer))
+    {
+        PlayerList[nPlayer].nSprite = -1;
+        PlayerList[nPlayer].nRun = -1;
+        PlayerList[nPlayer].nHealth = 0;
+        nDoppleSprite[nPlayer] = -1;
+        nPlayerFloorSprite[nPlayer] = -1;
+        if (nPlayer == nLocalPlayer)
+            nLocalSpr = -1;
+        return;
+    }
+
     int nSprite = PlayerList[nPlayer].nSprite;
     int nDopSprite = nDoppleSprite[nPlayer];
 
@@ -1237,8 +1226,6 @@ void RestartPlayer(short nPlayer)
     }
 
     BuildRa(nPlayer);
-
-    PlayerHideSpectator(nPlayer);   // NNBuild: unless it is a host that only watches
 
     if (nPlayer == nLocalPlayer)
     {
@@ -2349,6 +2336,24 @@ void PlayerCheckItemPickup(int nPlayer, int nPickupSprite, int valueFlag)
     }
 }
 
+int PlayerJumpVelocity(int nPlayer, int velocity, bool underwater, bool grounded, bool crouched)
+{
+    if (underwater)
+        return -2048;
+    if (grounded)
+        return crouched ? velocity : (g_kexMode && KexInv_HasArtifact(nPlayer, kKexArtiSandals)) ? -4480 : -3584;
+    if (g_kexMode && KexInv_DollCount(nPlayer) >= KEX_DOLLS_VULTURE)
+        return -1536;
+    if (g_kexMode && velocity > 0)
+    {
+        if (KexInv_HasArtifact(nPlayer, kKexArtiFeather))
+            return min(velocity, 128);
+        if (KexInv_HasArtifact(nPlayer, kKexArtiShawl))
+            return min(velocity, 1024);
+    }
+    return velocity;
+}
+
 void FuncPlayer(int a, int nDamage, int nRun)
 {
     int var_48 = 0;
@@ -2518,7 +2523,6 @@ void FuncPlayer(int a, int nDamage, int nRun)
 
         case 0x20000:
         {
-            PlayerHideSpectator(nPlayer);   // NNBuild: every tick, on every machine
 
             sprite[nPlayerSprite].xvel = sPlayerInput[nPlayer].xVel >> 14;
             sprite[nPlayerSprite].yvel = sPlayerInput[nPlayer].yVel >> 14;
@@ -3324,38 +3328,13 @@ loc_1AB8E:
                     // Jumping
                     if (buttons & kButtonJump)
                     {
+                        bool const crouched = nAction >= 6 && nAction <= 8;
+                        auto &velocity = sprite[nPlayerSprite].zvel;
+                        velocity = PlayerJumpVelocity(nPlayer, velocity, bUnderwater, bTouchFloor, crouched);
                         if (bUnderwater)
-                        {
-                            sprite[nPlayerSprite].zvel = -2048;
                             nActionB = 10;
-                        }
-                        else if (bTouchFloor)
-                        {
-                            if (nAction < 6 || nAction > 8)
-                            {
-                                // The Sandals of Ikumptet: a quarter higher.
-                                sprite[nPlayerSprite].zvel =
-                                    (g_kexMode && KexInv_HasArtifact(nPlayer, kKexArtiSandals)) ? -4480 : -3584;
-                                nActionB = 3;
-                            }
-                        }
-                        else if (g_kexMode && KexInv_DollCount(nPlayer) >= KEX_DOLLS_VULTURE)
-                        {
-                            // The vulture: at twenty-eight team dolls, jump
-                            // held in the air is flight.
-                            sprite[nPlayerSprite].zvel = -1536;
-                        }
-                        else if (g_kexMode && sprite[nPlayerSprite].zvel > 0)
-                        {
-                            // Jump held while falling: the Feather of Horus
-                            // hovers, the Shawl of Isis floats down.
-                            if (KexInv_HasArtifact(nPlayer, kKexArtiFeather))
-                                sprite[nPlayerSprite].zvel = min<int>(sprite[nPlayerSprite].zvel, 128);
-                            else if (KexInv_HasArtifact(nPlayer, kKexArtiShawl))
-                                sprite[nPlayerSprite].zvel = min<int>(sprite[nPlayerSprite].zvel, 1024);
-                        }
-
-                        // goto loc_1BE70:
+                        else if (bTouchFloor && !crouched)
+                            nActionB = 3;
                     }
                     else if (buttons & kButtonCrouch)
                     {
@@ -3749,7 +3728,6 @@ loc_1BD2E:
                 sprite[nDopple].cstat = 0x8000;
             }
 
-            PlayerHideSpectator(nPlayer);   // NNBuild: the double too, after the lines above
 
             MoveWeapons(nPlayer);
             return;

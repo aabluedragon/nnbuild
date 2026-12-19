@@ -8121,7 +8121,10 @@ static void G_HandleLocalKeys(void)
     {
         CONTROL_ClearButton(gamefunc_See_Coop_View);
         screenpeek = G_GetNextPlayer(screenpeek);
-        if (screenpeek == -1) screenpeek = connecthead;
+        if (screenpeek < 0)
+            screenpeek = G_GetFirstPlayingPlayer();
+        if (screenpeek < 0)
+            screenpeek = myconnectindex;
         g_restorePalette = 1;
     }
 
@@ -9566,11 +9569,7 @@ void G_UpdatePlayerFromMenu(void)
         return;
 
     if (numplayers > 1)
-    {
         Net_SendPlayerOptions();
-        if (sprite[g_player[myconnectindex].ps->i].picnum == APLAYER && sprite[g_player[myconnectindex].ps->i].pal != 1)
-            sprite[g_player[myconnectindex].ps->i].pal = g_player[myconnectindex].pcolor;
-    }
     else
     {
         g_player[myconnectindex].ps->auto_aim = ud.config.AutoAim;
@@ -9578,10 +9577,11 @@ void G_UpdatePlayerFromMenu(void)
         g_player[myconnectindex].ps->palookup = g_player[myconnectindex].pcolor = ud.color;
         g_player[myconnectindex].pteam = ud.team;
         g_player[myconnectindex].pskin = P_ValidateSkin(ud.skin);
-
-        if (sprite[g_player[myconnectindex].ps->i].picnum == APLAYER && sprite[g_player[myconnectindex].ps->i].pal != 1)
-            sprite[g_player[myconnectindex].ps->i].pal = g_player[myconnectindex].pcolor;
     }
+
+    int const playerSprite = g_player[myconnectindex].ps->i;
+    if ((unsigned)playerSprite < MAXSPRITES && sprite[playerSprite].picnum == APLAYER && sprite[playerSprite].pal != 1)
+        sprite[playerSprite].pal = g_player[myconnectindex].pcolor;
 }
 
 void G_BackToMenu(void)
@@ -10233,8 +10233,16 @@ static bool G_BeginMultiplayer()
     return true;
 }
 
+int G_GetFirstPlayingPlayer(void)
+{
+    return g_netServerDedicated ? G_GetNextPlayer(connecthead) : 0;
+}
+
 bool G_InitMultiplayer()
 {
+    if (myconnectindex == connecthead)
+        g_netServerDedicated = networkmode >= 0 && g_netServerConsole;
+
     botNameSeed = time(0);
     Net_SendPlayerName();
     if (numplayers > 1)
@@ -10969,11 +10977,8 @@ MAIN_LOOP_RESTART:
                 netInput = localInput;
                 localInput = {}; // Input has been processed, flush.
 
-                // A dedicated server operator drives admin commands from the
-                // console, not a live avatar; suppress its gameplay input so
-                // it stays put. (Deterministic: every machine sees empty input
-                // for the host, so this can't desync.)
-    if (g_netServerConsole)
+                // Every machine gets neutral input for the dedicated host's slot.
+                if (g_netServerConsole)
                     netInput = {};
                 
                 // The while condition in this loop is a duplicate of the if condition above. Why?
@@ -11935,8 +11940,8 @@ static int G_DoMoveThings_(void)
             g_simKb[i] = g_player[i].ps->kickback_pic;
     }
 
-    for (ALL_PLAYERS(i))
-    { 
+    for (PLAYING_PLAYERS(i))
+    {
         // P_HandleTeamChange
         if (g_player[i].inputBits->extbits&(EXTBIT_CHANGETEAM))
         {
@@ -11965,7 +11970,8 @@ static int G_DoMoveThings_(void)
         }
     }
 
-    if (ud.pause_on == 0)
+    // Keep serving network ticks even before the first player enters.
+    if (ud.pause_on == 0 && G_GetFirstPlayingPlayer() >= 0)
     {
         G_MoveWorld();
         NNBJS_RunFixedUpdate(double(TICSPERFRAME) / TICRATE);

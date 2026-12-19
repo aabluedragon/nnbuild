@@ -129,35 +129,21 @@ static void P_IncurDamage(DukePlayer_t * const pPlayer)
     sprite[pPlayer->i].extra = pPlayer->last_extra + playerDamage;
 }
 
-// NNBuild: a host without a window (--headless, a dedicated server) only
-// watches, but it has a player slot and a player sprite like everybody else.
-// Every machine knows it does from the match's settings (g_netHostSpectates),
-// so every machine treats that player the same way at the same tick: it is not
-// in the world. Its sprite is never drawn, nothing collides with it, shots,
-// projectiles and explosions pass it by (P_HideSpectator), it takes no damage
-// (A_IncurDamage, P_QuickKill, G_MovePlayers), enemies never choose it
-// (A_FindPlayer), it touches nothing (P_CheckSectors, G_CheckPlayerInSector),
-// and no screen shows it.
+// A dedicated host keeps its network slot for match settings and input routing.
 int P_Spectates(int const playerNum)
 {
     return g_netHostSpectates && playerNum == connecthead && (g_netServer || g_netClient);
 }
 
-void P_HideSpectator(int const playerNum)
+int P_FirstPlayingPlayer(void)
 {
-    if (!P_Spectates(playerNum))
-        return;
-
-    int const spriteNum = g_player[playerNum].ps->i;
-
-    if ((unsigned)spriteNum < MAXSPRITES)
-        sprite[spriteNum].cstat = (sprite[spriteNum].cstat | 32768) & ~(1 | 256);  // invisible; blocks neither movement nor shots
+    return P_Spectates(connecthead) ? connectpoint2[connecthead] : connecthead;
 }
 
 void P_QuickKill(DukePlayer_t * const pPlayer)
 {
-    if (P_Spectates(connecthead) && pPlayer == g_player[connecthead].ps)
-        return;  // NNBuild: a host that only watches is not killed
+    if ((unsigned)pPlayer->i >= MAXSPRITES)
+        return;
 
     P_PalFrom(pPlayer, 48, 48,48,48);
 
@@ -2058,6 +2044,15 @@ void P_SetWeaponGamevars(int playerNum, const DukePlayer_t * const pPlayer)
               pPlayer->i, playerNum);
 }
 
+static void P_FlashVisibility(DukePlayer_t *pPlayer)
+{
+    if (!Net_ResyncQuiet())
+    {
+        pPlayer->visibility = 0;
+        lastvisinc = (int32_t)totalclock + 32;
+    }
+}
+
 static void P_FireWeapon(int playerNum)
 {
     auto const pPlayer = g_player[playerNum].ps;
@@ -2082,7 +2077,7 @@ static void P_FireWeapon(int playerNum)
         }
     }
 
-    if (!(PWEAPON(playerNum, pPlayer->curr_weapon, Flags) & WEAPON_NOVISIBLE))
+    if (!(PWEAPON(playerNum, pPlayer->curr_weapon, Flags) & WEAPON_NOVISIBLE) && !Net_ResyncQuiet())
     {
 #ifdef POLYMER
         spritetype *s = &sprite[pPlayer->i];
@@ -2403,9 +2398,10 @@ void P_DisplayWeapon(void)
 
     if (ud.weaponsway)
     {
-        weaponX -= (sintable[((pPlayer->weapon_sway>>1)+512)&2047]/(1024+512));
-        weaponYOffset -= (sprite[pPlayer->i].xrepeat < (RR ? 8 : 32)) ? klabs(sintable[(pPlayer->weapon_sway << 2) & 2047] >> 9)
-                                                           : klabs(sintable[(pPlayer->weapon_sway >> 1) & 2047] >> 10);
+        int const sway = Net_PredictedWeaponSway(screenpeek);
+        weaponX -= sintable[((sway >> 1) + 512) & 2047] / (1024 + 512);
+        weaponYOffset -= (sprite[pPlayer->i].xrepeat < (RR ? 8 : 32)) ? klabs(sintable[(sway << 2) & 2047] >> 9)
+                                                           : klabs(sintable[(sway >> 1) & 2047] >> 10);
     }
     else weaponYOffset -= 16;
 
@@ -5753,9 +5749,9 @@ int P_FindOtherPlayer(int playerNum, int32_t *pDist)
     int closestPlayer     = playerNum;
     int closestPlayerDist = INT32_MAX;
 
-    for (bssize_t TRAVERSE_CONNECT(otherPlayer))
+    for (bssize_t PLAYING_PLAYERS(otherPlayer))
     {
-        if (playerNum != otherPlayer && sprite[g_player[otherPlayer].ps->i].extra > 0 && !P_Spectates(otherPlayer))
+        if (playerNum != otherPlayer && sprite[g_player[otherPlayer].ps->i].extra > 0)
         {
             int otherPlayerDist = klabs(g_player[otherPlayer].ps->opos.x - g_player[playerNum].ps->pos.x) +
                                   klabs(g_player[otherPlayer].ps->opos.y - g_player[playerNum].ps->pos.y) +
@@ -6321,8 +6317,7 @@ static void P_ProcessWeapon(int playerNum)
                     pPlayer->noise_radius = 8192;
                     P_MadeNoise(playerNum);
 
-                    lastvisinc = (int32_t) totalclock+32;
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 255+(95<<8);
                     if (sectorLotag != 857)
                     {
@@ -6391,8 +6386,7 @@ static void P_ProcessWeapon(int playerNum)
                     pPlayer->noise_radius = 8192;
                     P_MadeNoise(playerNum);
 
-                    lastvisinc = (int32_t) totalclock + 32;
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 255+(95<<8);
                 }
 
@@ -6499,8 +6493,7 @@ static void P_ProcessWeapon(int playerNum)
                         A_Shoot(pPlayer->i, CHAINGUN);
                         pPlayer->noise_radius = 8192;
                         P_MadeNoise(playerNum);
-                        lastvisinc = (int32_t) totalclock + 32;
-                        pPlayer->visibility = 0;
+                        P_FlashVisibility(pPlayer);
                         flashColor = 255+(95<<8);
                         if (sectorLotag != 857)
                         {
@@ -6567,9 +6560,8 @@ static void P_ProcessWeapon(int playerNum)
                 (*weaponFrame)++;
                 if ((*weaponFrame) == 2 || (*weaponFrame) == 4)
                 {
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 255 + (95 << 8);
-                    lastvisinc = (int32_t) totalclock + 32;
                     A_PlaySound(CHAINGUN_FIRE, pPlayer->i);
                     A_Shoot(pPlayer->i, SHOTSPARK1);
                     pPlayer->noise_radius = 16384;
@@ -6596,9 +6588,8 @@ static void P_ProcessWeapon(int playerNum)
                 (*weaponFrame)++;
                 if ((*weaponFrame) == 2 || (*weaponFrame) == 4)
                 {
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 255 + (95 << 8);
-                    lastvisinc = (int32_t) totalclock + 32;
                     A_PlaySound(CHAINGUN_FIRE, pPlayer->i);
                     A_Shoot(pPlayer->i, CHAINGUN);
                     pPlayer->noise_radius = 16384;
@@ -6657,9 +6648,8 @@ static void P_ProcessWeapon(int playerNum)
                 else if ((*weaponFrame) == 9)
                 {
                     pPlayer->ammo_amount[FREEZE_WEAPON]--;
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 72 + (88 << 8) + (140 << 16);
-                    lastvisinc = (int32_t) totalclock + 32;
                     P_CheckWeapon(pPlayer);
                 }
                 else if ((*weaponFrame) == 12)
@@ -6769,8 +6759,7 @@ static void P_ProcessWeapon(int playerNum)
                     pPlayer->ammo_amount[RPG_WEAPON]--;
                     if (pPlayer->ammo_amount[HANDBOMB_WEAPON])
                         pPlayer->ammo_amount[HANDBOMB_WEAPON]--;
-                    lastvisinc = (int32_t) totalclock + 32;
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 255+(95<<8);
                     A_Shoot(pPlayer->i, RPG);
                     pPlayer->noise_radius = 32768;
@@ -6788,8 +6777,7 @@ static void P_ProcessWeapon(int playerNum)
                 if (++(*weaponFrame) == 4)
                 {
                     pPlayer->ammo_amount[CHICKEN_WEAPON]--;
-                    lastvisinc = (int32_t) totalclock + 32;
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 255+(95<<8);
                     A_Shoot(pPlayer->i, RPG2);
                     pPlayer->noise_radius = 32768;
@@ -6878,8 +6866,7 @@ static void P_ProcessWeapon(int playerNum)
                     {
                         if (!(PWEAPON(playerNum, pPlayer->curr_weapon, Flags) & WEAPON_NOVISIBLE))
                         {
-                            lastvisinc = (int32_t) totalclock+32;
-                            pPlayer->visibility = 0;
+                            P_FlashVisibility(pPlayer);
                         }
 
                         P_SetWeaponGamevars(playerNum, pPlayer);
@@ -7085,8 +7072,7 @@ static void P_ProcessWeapon(int playerNum)
                 {
                     A_Shoot(pPlayer->i, SHOTSPARK1);
                     A_PlaySound(PISTOL_FIRE, pPlayer->i);
-                    lastvisinc = (int32_t) totalclock+32;
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 255+(95<<8);
                 }
                 else if ((*weaponFrame) == 2)
@@ -7137,8 +7123,7 @@ static void P_ProcessWeapon(int playerNum)
 
                     A_PlaySound(SHOTGUN_FIRE, pPlayer->i);
 
-                    lastvisinc = (int32_t) totalclock + 32;
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 255+(95<<8);
                 }
 
@@ -7187,8 +7172,7 @@ static void P_ProcessWeapon(int playerNum)
 
                         A_PlaySound(CHAINGUN_FIRE, pPlayer->i);
                         A_Shoot(pPlayer->i, CHAINGUN);
-                        lastvisinc = (int32_t) totalclock + 32;
-                        pPlayer->visibility = 0;
+                        P_FlashVisibility(pPlayer);
                         flashColor = 255+(95<<8);
                         P_CheckWeapon(pPlayer);
 
@@ -7233,9 +7217,8 @@ static void P_ProcessWeapon(int playerNum)
 
                     A_Shoot(pPlayer->i, GROWSPARK);
 
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 216+(52<<8)+(20<<16);
-                    lastvisinc = (int32_t) totalclock + 32;
                     P_CheckWeapon(pPlayer);
                 }
                 else if (!NAM)
@@ -7247,9 +7230,8 @@ static void P_ProcessWeapon(int playerNum)
                     // reload now...
                     (*weaponFrame) = 0;
 
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 216+(52<<8)+(20<<16);
-                    lastvisinc = (int32_t) totalclock + 32;
                     P_CheckWeapon(pPlayer);
                     P_CheckWeapon(pPlayer);
                 }
@@ -7272,18 +7254,16 @@ static void P_ProcessWeapon(int playerNum)
 
                     if (!NAM)
                     {
-                        pPlayer->visibility = 0;
+                        P_FlashVisibility(pPlayer);
                         flashColor = 176+(252<<8)+(120<<16);
-                        lastvisinc = (int32_t) totalclock + 32;
                         P_CheckWeapon(pPlayer);
                     }
                 }
                 else if (NAM && (*weaponFrame) > 30)
                 {
                     (*weaponFrame) = 0;
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 176+(252<<8)+(120<<16);
-                    lastvisinc = (int32_t) totalclock + 32;
                     P_CheckWeapon(pPlayer);
                 }
                 else
@@ -7297,9 +7277,8 @@ static void P_ProcessWeapon(int playerNum)
                 {
                     if (++(*weaponFrame) & 1)
                     {
-                        pPlayer->visibility = 0;
+                        P_FlashVisibility(pPlayer);
                         flashColor = 255+(95<<8);
-                        lastvisinc = (int32_t) totalclock + 32;
                         A_Shoot(pPlayer->i, RPG);
                         pPlayer->ammo_amount[DEVISTATOR_WEAPON]--;
                         P_CheckWeapon(pPlayer);
@@ -7317,9 +7296,8 @@ static void P_ProcessWeapon(int playerNum)
                     if (++(*weaponFrame) == 3)
                     {
                         pPlayer->ammo_amount[FREEZE_WEAPON]--;
-                        pPlayer->visibility = 0;
+                        P_FlashVisibility(pPlayer);
                         flashColor = 72+(88<<8)+(140<<16);
-                        lastvisinc = (int32_t) totalclock + 32;
                         A_Shoot(pPlayer->i, FREEZEBLAST);
                         P_CheckWeapon(pPlayer);
                     }
@@ -7391,8 +7369,7 @@ static void P_ProcessWeapon(int playerNum)
                 if (++(*weaponFrame) == 4)
                 {
                     pPlayer->ammo_amount[RPG_WEAPON]--;
-                    lastvisinc = (int32_t) totalclock + 32;
-                    pPlayer->visibility = 0;
+                    P_FlashVisibility(pPlayer);
                     flashColor = 255+(95<<8);
                     A_Shoot(pPlayer->i, RPG);
                     P_CheckWeapon(pPlayer);
@@ -7405,7 +7382,7 @@ static void P_ProcessWeapon(int playerNum)
             }
         }
 #ifdef POLYMER
-        if (flashColor)
+        if (flashColor && !Net_ResyncQuiet())
         {
             spritetype *s = &sprite[pPlayer->i];
             int32_t     x = ((sintable[(s->ang + 512) & 2047]) >> 7), y = ((sintable[(s->ang) & 2047]) >> 7);
@@ -7723,7 +7700,8 @@ static void P_Dead(int const playerNum, int const sectorLotag, int const floorZ,
 
 static void P_HandlePal(DukePlayer_t *const pPlayer)
 {
-    pPlayer->pals.f--;
+    if (!Net_ResyncQuiet())
+        pPlayer->pals.f--;
 }
 
 extern char g_demo_legacy;
@@ -7748,8 +7726,6 @@ void P_ProcessInput(int playerNum)
 
     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
     spritetype *const   pSprite = &sprite[pPlayer->i];
-
-    P_HideSpectator(playerNum);  // NNBuild: a host that only watches is not in the world (every tick, every machine)
 
     ++pPlayer->player_par;
 
@@ -8694,13 +8670,7 @@ check_enemy_sprite:
     if (pPlayer->on_crane >= 0)
         goto HORIZONLY;
 
-    pPlayer->weapon_sway = (pSprite->xvel < 32 || pPlayer->on_ground == 0 || pPlayer->bobcounter == 1024)
-                           ? (((pPlayer->weapon_sway & 2047) > (1024 + 96))
-                           ? (pPlayer->weapon_sway - 96)
-                           : (((pPlayer->weapon_sway & 2047) < (1024 - 96)))
-                           ? (pPlayer->weapon_sway + 96)
-                           : 1024)
-                           : pPlayer->bobcounter;
+    pPlayer->weapon_sway = P_WalkSway(pPlayer->weapon_sway, pSprite->xvel, pPlayer->on_ground, pPlayer->bobcounter);
 
     // NOTE: This silently wraps if the difference is too great, e.g. used to do
     // that when teleported by silent SE7s.
@@ -9529,7 +9499,7 @@ HORIZONLY:;
             {
                 pPlayer->pycount += 52;
                 pPlayer->pycount &= 2047;
-                pPlayer->pyoff   = klabs(pSprite->xvel * sintable[pPlayer->pycount]) / 1596;
+                pPlayer->pyoff   = P_WalkBob(pSprite->xvel, pPlayer->pycount);
             }
         }
         else if (sectorLotag != ST_2_UNDERWATER && sectorLotag != ST_1_ABOVE_WATER && (!RRRA || !pPlayer->sea_sick_stat))

@@ -82,6 +82,9 @@ PlayerSync2(void)
     {
         pp = Player + i;
 
+        if (pp->PlayerSprite < 0)
+            continue;
+
         updatecrc(crc, fix16_to_int(pp->q16horiz) & 255);
         updatecrc(crc, User[pp->PlayerSprite]->Health & 255);
         updatecrc(crc, pp->bcnt & 255);
