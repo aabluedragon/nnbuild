@@ -58,6 +58,12 @@
 
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
+# ifdef USE_OPENGL
+extern bool buildgl_webSetBackbuffer(int width, int height);
+extern void buildgl_webDestroyBackbuffer();
+extern void buildgl_webPresentBackbuffer();
+extern void *buildgl_webGetProcAddress(const char *);
+# endif
 
 // The web build. A browser delivers keys, mouse movement, timers and sound only
 // between two turns of the page's code, never during one. Showing a frame gives
@@ -1818,7 +1824,12 @@ static void destroy_window_resources()
     }
 
     if (sdl_context)
+    {
+#if defined(__EMSCRIPTEN__) && defined(USE_OPENGL)
+        buildgl_webDestroyBackbuffer();
+#endif
         SDL_GL_DeleteContext(sdl_context);
+    }
     sdl_context = NULL;
     if (sdl_window)
         SDL_DestroyWindow(sdl_window);
@@ -2079,6 +2090,20 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
     SDL_SetWindowSize(sdl_window, x, y);
 
 #ifdef __EMSCRIPTEN__
+# ifdef USE_OPENGL
+    if (!nogl && c > 8)
+    {
+        if (!buildgl_webSetBackbuffer(x, y))
+        {
+            LOG_F(ERROR, "Could not create the WebGL framebuffer.");
+            destroy_window_resources();
+            nogl = 1;
+            return -1;
+        }
+    }
+    else if (!nogl)
+        buildgl_webDestroyBackbuffer();
+# endif
     sdlayer_webSetFullscreen(fs);
     (void)borderless;
 #else
@@ -2241,7 +2266,6 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
         if (!nogl)
         {
 #if defined(__EMSCRIPTEN__)
-            extern void *buildgl_webGetProcAddress(const char *);
             int const loaded = gladLoadGLLoader(buildgl_webGetProcAddress);
 #elif !defined EDUKE32_GLES
             int const loaded = gladLoadGLLoader(SDL_GL_GetProcAddress);
@@ -2501,6 +2525,9 @@ void videoShowFrame(int32_t w)
 
         {
             MICROPROFILE_SCOPEI("Engine", "SDL_GL_SwapWindow", MP_GREEN3);
+#ifdef __EMSCRIPTEN__
+            buildgl_webPresentBackbuffer();
+#endif
 #if SDL_MAJOR_VERSION >= 2
             SDL_GL_SwapWindow(sdl_window);
 #else

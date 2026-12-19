@@ -8,6 +8,9 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- **OpenGL menus stay visible in the browser.** The renderer presents the scene
+  and menu together when a frame is complete, including during online play.
+  The fix applies to all supported games in both browser builds.
 - **Ion Fury and Aftershock render correctly with GPU on the web.** Voxel models
   draw with the correct geometry, and menu text stays visible while the game
   is paused. The fix is included in both browser builds.
