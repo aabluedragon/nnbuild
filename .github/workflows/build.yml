@@ -76,13 +76,14 @@ jobs:
         with:
           fetch-depth: 0
       - name: Build
-        # A matched archive supplies identical versions for both sides of
-        # Ubuntu's multiarch dependencies.
+        # The container and archive snapshot must agree on package versions
+        # for Ubuntu's amd64 and armhf dependencies.
         run: |
           docker run --rm -v "$PWD":/src -w /src \
             -v /etc/ssl/certs/ca-certificates.crt:/ci-ca.crt:ro \
             -e NNB_UBUNTU_SNAPSHOT=20261213T214300Z -e NNB_UBUNTU_CA_BUNDLE=/ci-ca.crt \
-            ubuntu:22.04 sh platform/build-linux-armv7l.sh
+            ubuntu@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb \
+            sh platform/build-linux-armv7l.sh
       - name: Package
         run: |
           case "$GITHUB_REF" in refs/tags/[nv][0-9]*) export NNBUILD_VERSION="${GITHUB_REF_NAME#[nv]}" ;; esac

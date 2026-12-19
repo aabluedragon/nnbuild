@@ -9117,6 +9117,40 @@ void G_FuryMarkRespawningItems(void)
         LOG_F(INFO, "%d pickups come back after they are taken.", count);
 }
 
+void G_FuryDrawPickupRespawnMarkers(void)
+{
+    // A_RESPAWNICON from Ion Fury and Aftershock. Use the stock appearance
+    // and add it only to the draw list, based on the synchronized pickup state.
+    constexpr int iconTile = 5610;
+    constexpr int iconRepeat = 10;
+
+    if (!G_FuryRespawnMatch() || !DMFLAGS_TEST(DMFLAG_MARKERS) || tilesiz[iconTile].x == 0)
+        return;
+
+    int const rotation = (static_cast<int>(totalclock) & 255) << 3;   // 32 units per game tick
+    for (int i = headspritestat[STAT_NNB_ITEMRESPAWN]; i >= 0 && spritesortcnt < maxspritesonscreen; i = nextspritestat[i])
+    {
+        auto const &spawn = sprite[i];
+        if (spawn.owner >= 0 || spawn.lotag <= 0 || !bitmap_test(gotsector, spawn.sectnum))
+            continue;
+
+        auto &icon = tsprite[spritesortcnt++];
+        icon = {};
+        icon.x = spawn.x;
+        icon.y = spawn.y;
+        icon.z = spawn.z;
+        icon.sectnum = spawn.sectnum;
+        icon.statnum = TSPR_TEMP;
+        icon.owner = i;
+        icon.picnum = iconTile;
+        icon.xrepeat = icon.yrepeat = iconRepeat;
+        icon.ang = (spawn.ang + rotation) & 2047;
+        icon.cstat = CSTAT_SPRITE_ALIGNMENT_WALL | CSTAT_SPRITE_TRANSLUCENT;
+        icon.blend = 129;
+        icon.pal = 7;
+    }
+}
+
 static void G_FuryRespawnItems(void)
 {
     if (oldnet_predicting || !FURY)

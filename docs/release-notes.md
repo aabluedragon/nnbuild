@@ -8,15 +8,27 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- **Fixed Shadow Warrior sword and shuriken animations online.** Predicted
-  swings use one sword pose, and the shuriken hand returns to idle after the
-  throw when the player releases fire. Paired Uzis and weapon overlays use
-  the same local animation clock.
-- **Smoothed multiplayer firing animations.** Local poses keep advancing
-  while the host catches up. Blood, Exhumed/PowerSlave and Redneck Rampage
-  use longer previews based on their weapon sequences.
+- **OpenGL menus stay visible in the browser.** The renderer presents the scene
+  and menu together when a frame is complete, including during online play.
+  The fix applies to all supported games in both browser builds.
+- **Ion Fury and Aftershock render correctly with GPU on the web.** Voxel models
+  draw with the correct geometry, and menu text stays visible while the game
+  is paused. The fix is included in both browser builds.
+- **GPU rendering on the web.** NNBuild uses WebGL 2 for Polymost by default
+  across the 32-bit and 64-bit browser builds, including Ion Fury and Aftershock.
+  Choose **GPU (Polymost)** or **Software** under **Renderer**. Software rendering
+  takes over if WebGL 2 is unavailable.
+  Blood’s full set of shade palettes fits the GPU texture.
+- **Blood has an in-game server browser.** Choose **Multiplayer → Browse
+  Servers** to see a match's map, player count, and ping, then join directly
+  from the list. This works on desktop and in the web build.
+- **Shadow Warrior has a Multiplayer menu.** Browse servers, join by address,
+  or host a match on desktop. **Player Setup** has an aligned Skin slider
+  and an editable name. Name changes are saved and shared during matches.
 
-NNBuild 1.0.45 plays online with 1.0.40 through 1.0.44. Every player needs at least 1.0.40.
+Ion Fury and Aftershock use the network protocol introduced in NNBuild 1.0.47.
+The other games can play online with NNBuild 1.0.40 and later. Use 1.0.49 on
+the host and clients for Redneck Rampage custom-map matches.
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 
 ## Downloads

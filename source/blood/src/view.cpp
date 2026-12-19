@@ -4851,7 +4851,7 @@ void UpdateDacs(int nPalette, bool bNoTint)
             break;
         }
         videoSetPalette(0, nPalette, 2);
-        videoTintBlood(nRed, nGreen, nBlue);
+        videoSetScreenTint(nRed, nGreen, nBlue);
     }
     else
 #endif

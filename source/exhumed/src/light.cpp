@@ -226,7 +226,7 @@ void GrabPalette()
     gtint = 0;
     btint = 0;
 #ifdef USE_OPENGL
-    videoTintBlood(0, 0, 0);
+    videoSetScreenTint(0, 0, 0);
 #endif
 }
 
@@ -241,7 +241,7 @@ void BlackOut()
     videoUpdatePalette(0, 256);
     g_lastpalettesum = -1;
 #ifdef USE_OPENGL
-    videoTintBlood(0, 0, 0);
+    videoSetScreenTint(0, 0, 0);
 #endif
 }
 
@@ -249,7 +249,7 @@ void RestorePalette()
 {
     videoSetPalette(0, BASEPAL, 2+8);
 #ifdef USE_OPENGL
-    videoTintBlood(0, 0, 0);
+    videoSetScreenTint(0, 0, 0);
 #endif
 }
 
@@ -275,7 +275,7 @@ void DoFadeToRed()
 #ifdef USE_OPENGL
     if (videoGetRenderMode() >= REND_POLYMOST)
     {
-        videoTintBlood(-255, -255, -255);
+        videoSetScreenTint(-255, -255, -255);
         videoNextPage();
         return;
     }
@@ -308,7 +308,7 @@ void FadeToWhite()
 #ifdef USE_OPENGL
     if (videoGetRenderMode() >= REND_POLYMOST)
     {
-        videoTintBlood(255, 255, 255);
+        videoSetScreenTint(255, 255, 255);
         videoNextPage();
         return;
     }
@@ -366,7 +366,7 @@ void FadeOut(int bFadeMusic)
 #ifdef USE_OPENGL
     if (videoGetRenderMode() >= REND_POLYMOST)
     {
-        videoTintBlood(-255, -255, -255);
+        videoSetScreenTint(-255, -255, -255);
         videoNextPage();
     }
     else
@@ -597,7 +597,7 @@ void FixPalette()
     }
 
 #ifdef USE_OPENGL
-    if (videoGetRenderMode() >= REND_POLYMOST) videoTintBlood(rtint, gtint, btint);
+    if (videoGetRenderMode() >= REND_POLYMOST) videoSetScreenTint(rtint, gtint, btint);
     else
 #endif
     {
@@ -668,7 +668,7 @@ void TintPalette(int r, int g, int b)
     nPalDiff += nVal;
 
 #ifdef USE_OPENGL
-    if (videoGetRenderMode() >= REND_POLYMOST) videoTintBlood(rtint, gtint, btint);
+    if (videoGetRenderMode() >= REND_POLYMOST) videoSetScreenTint(rtint, gtint, btint);
     else
 #endif
     for (int i = 0; i < 256; i++)

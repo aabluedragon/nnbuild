@@ -235,7 +235,9 @@ static uint16_t inputEpoch, lateJoinInputEpoch;
 // and wrote a layout that depended on it; LATEJOIN_STATE_PORTABLE is neither,
 // so those builds and this one refuse each other's snapshot.
 #define LATEJOIN_STATE_PORTABLE 0x11u
-#define LATEJOIN_STATE_FORMAT (LATEJOIN_STATE_PORTABLE | ((uint32_t)BYTEVERSION << 8))
+// Ion Fury snapshots now store a Clusterpuck aim trace for every player.
+#define LATEJOIN_STATE_FURY 0x12u
+#define LATEJOIN_STATE_FORMAT ((FURY ? LATEJOIN_STATE_FURY : LATEJOIN_STATE_PORTABLE) | ((uint32_t)BYTEVERSION << 8))
 enum
 {
     LATEJOIN_RNG_RANDOMSEED,

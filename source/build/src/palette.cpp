@@ -49,7 +49,7 @@ static void paletteSetFade(uint8_t offset);
 #ifdef USE_OPENGL
 static int32_t s_screenTint[3];
 
-void videoTintBlood(int32_t r, int32_t g, int32_t b)
+void videoSetScreenTint(int32_t r, int32_t g, int32_t b)
 {
     s_screenTint[0] = clamp(r, -255, 255);
     s_screenTint[1] = clamp(g, -255, 255);
@@ -785,7 +785,7 @@ void videoSetPalette(char dabrightness, uint8_t dapalid, uint8_t flags)
         palfadergb.r = palfadergb.g = palfadergb.b = 0;
         palfadedelta = 0;
 #ifdef USE_OPENGL
-        videoTintBlood(0, 0, 0);
+        videoSetScreenTint(0, 0, 0);
 #endif
     }
 }
