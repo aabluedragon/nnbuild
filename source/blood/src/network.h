@@ -175,6 +175,8 @@ void netUpdate(void);
 void Net_SetAdvertise(const char *addr);  // NNBuild masterserver/lobby advertise
 void Net_HostAdvertise(void);
 extern char gNetServerName[48];   // NNBuild: --servername, the name the lobby shows
+void Net_SetMasterAddr(const char *addr);
+const char *Net_GetMasterAddr(void);
 int  Net_QueryLobby(const char *masterAddr);
 int  Net_JoinLobby(const char *masterAddr);   // query+join first advertised server
 void Net_AddNetFile(const char *path);        // host: offer this file to joiners (-netfile)

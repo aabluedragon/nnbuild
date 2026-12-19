@@ -3404,7 +3404,18 @@ void netPostEPacket(ENetPacket *pEPacket)
 // Transport-independent (own UDP sockets), so they work with Blood's native enet
 // netcode. The shared masterserver-client API + record + crc/byte helpers live in
 // netshared.h; only Blood's thin glue is below. See source/sw for the SW port.
-static char s_blMasterAddr[128] = "";  // masterserver used for -joinlobby / NAT punch
+static char s_blMasterAddr[128];
+
+void Net_SetMasterAddr(const char *addr)
+{
+    if (addr != s_blMasterAddr)
+        Bstrncpyz(s_blMasterAddr, addr, sizeof(s_blMasterAddr));
+}
+
+const char *Net_GetMasterAddr(void)
+{
+    return s_blMasterAddr[0] ? s_blMasterAddr : NNB_DEFAULT_MASTERSERVER;
+}
 
 void Net_SetAdvertise(const char *addr) { NNB_SetAdvertise(addr); }  // -advertise <masteraddr> (shared)
 
@@ -3464,15 +3475,18 @@ int Net_QueryLobby(const char *masterAddr) { NNB_SetLobbyGame("blood"); return N
 // learns our real game endpoint - fire it via enet_socket_send on the client host.
 void Net_ClientPunch(void)
 {
+#ifndef __EMSCRIPTEN__
+    // The browser transport uses the game socket for the selected host.
     if (!s_blMasterAddr[0] || gNetMode != NETWORK_CLIENT || !gNetENetClient)
         return;
     char target[64]; Bsnprintf(target, sizeof(target), "%s:%d", gNetAddress, gNetPort);
     NNB_SendPunch(s_blMasterAddr, target, gNetENetClient->socket, "Blood");
+#endif
 }
 
 int Net_JoinLobby(const char *masterAddr)
 {
-    Bstrncpyz(s_blMasterAddr, masterAddr, sizeof(s_blMasterAddr));  // remember for NAT punch
+    Net_SetMasterAddr(masterAddr);
     NNB_SetLobbyGame("blood");   // the first listed server has to be a Blood one
     char ep[48], name[32];
     if (!NNB_QueryFirstServer(masterAddr, ep, sizeof(ep), name, sizeof(name))) return 0;

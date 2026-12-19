@@ -366,9 +366,14 @@ MenuItem inputsetup_i[] =
 };
 MenuGroup inputsetupgroup = {65, 5, "^Input Setup", inputsetup_i, pic_newgametitl, 0, m_defshade, NULL,NULL, 0};
 
+static SWBOOL MNU_EditPlayerName(void);
+
 MenuItem playersetup_i[] =
 {
-    {DefSlider(sldr_playerskin, 0, "Skin"), OPT_XS, OPT_LINE(0), 1, m_defshade, 0, NULL, NULL, NULL},
+    {DefOption(KEYSC_N, "Player Name"), OPT_XS, OPT_LINE(1), 1, m_defshade, 0, MNU_EditPlayerName, NULL, NULL},
+    {DefInert(0, CommPlayerName), OPT_XS + 12, OPT_LINE(2), 1, m_defshade, 0, NULL, NULL, NULL},
+    {DefSlider(sldr_playerskin, 0, "Skin"), OPT_XS, OPT_LINE(4), 1, m_defshade, 0, NULL, NULL, NULL},
+    {DefInert(0, NULL), OPT_XSIDE, OPT_LINE(4), 0, m_defshade, 0, NULL, NULL, NULL},
     {DefNone}
 };
 
@@ -376,7 +381,6 @@ MenuGroup playersetupgroup = {65, 5, "^Player Setup", playersetup_i, pic_newgame
 
 MenuItem options_i[] =
 {
-    {DefLayer(0, "Player Setup", &playersetupgroup),OPT_XS,      OPT_LINE(15), 1, m_defshade,0,NULL, NULL, NULL},
     {DefLayer(0, "Screen Menu", &screengroup),OPT_XS,            OPT_LINE(0), 1, m_defshade,0,NULL, NULL, NULL},
     {DefLayer(0, "Mouse Menu", &mousegroup),OPT_XS,              OPT_LINE(1), 1, m_defshade,0,NULL, MNU_MouseCheck, NULL},
     {DefLayer(0, "Sound Menu", &soundgroup),OPT_XS,              OPT_LINE(2), 1, m_defshade,0,MNU_TryMusicInit, MNU_MusicFxCheck, NULL},
@@ -395,6 +399,7 @@ MenuItem options_i[] =
     {DefButton(btn_darts, 0, "Use Darts"), OPT_XS,               OPT_LINE(12), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefButton(btn_autoswitch, 0, "Equip Pickups"), OPT_XS,      OPT_LINE(13), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefButton(btn_interpolate_so, 0, "Interpolate SO"), OPT_XS,          OPT_LINE(14), 1, m_defshade, 0, NULL, NULL, NULL},
+    {DefLayer(0, "Player Setup", &playersetupgroup),OPT_XS,      OPT_LINE(15), 1, m_defshade,0,NULL, NULL, NULL},
     {DefNone}
 };
 
@@ -552,8 +557,8 @@ static SWBOOL MNU_ServerBrowserConnecting(UserCall UNUSED(call), MenuItem_p UNUS
     cust_callback = NULL;
     if (state == SWJOIN_CONNECTED)
     {
-        Net_JoinServerBrowser(s_sbJoin.chosen);   // restarts as a player; comes back only if it could not
-        Bsnprintf(s_sbNote, sizeof(s_sbNote), "Joining from this list does not work on this system.");
+        if (!Net_JoinServerBrowser(s_sbJoin.chosen))
+            Bsnprintf(s_sbNote, sizeof(s_sbNote), "Could not join %.24s.", s_sbJoinName);
     }
     else if (state == SWJOIN_FULL)
         Bsnprintf(s_sbNote, sizeof(s_sbNote), "%.24s is full.", s_sbJoinName);
@@ -636,6 +641,14 @@ static void MNU_ServerBrowserJoin(void)
     sw_lobby_server const *server = &s_sbList[s_sbSel];
 
     s_sbNote[0] = 0;
+#ifdef __EMSCRIPTEN__
+    char web[8];
+    if (Net_LobbyInfo(server, "web", web, sizeof(web))[0] == '0')
+    {
+        Bstrncpyz(s_sbNote, "This server requires the desktop game.", sizeof(s_sbNote));
+        return;
+    }
+#endif
     if (Net_BrowserJoinBegin(server))
     {
         Bstrncpyz(s_sbJoinName, server->name[0] ? server->name : "the server", sizeof(s_sbJoinName));
@@ -646,8 +659,8 @@ static void MNU_ServerBrowserJoin(void)
         cust_callback_call = uc_setup;
         cust_callback_item = NULL;
     }
-    else
-        Net_JoinServerBrowser(server->addr[0] ? server->addr : server->addr6);
+    else if (!Net_JoinServerBrowser(server->addr[0] ? server->addr : server->addr6))
+        Bsnprintf(s_sbNote, sizeof(s_sbNote), "Could not join %.24s.", server->name);
 }
 
 SWBOOL MNU_ServerBrowserDraw(UserCall UNUSED(call), MenuItem *UNUSED(item))
@@ -685,21 +698,24 @@ SWBOOL MNU_ServerBrowserDraw(UserCall UNUSED(call), MenuItem *UNUSED(item))
     static char const *const colName[4] = { "NAME", "MAP", "PLAYERS", "PING" };
     for (int c = 0; c < 4; c++)
         MNU_DrawSmallString(colX[c], 66, colName[c], 1, 16);
-    for (int i = 0; i < s_sbCount; i++)
+    int const rows = 10;
+    int const first = (s_sbSel / rows) * rows;
+    for (int i = first; i < min(first + rows, s_sbCount); i++)
     {
+        int const y = 76 + (i - first) * 9;
         char col[4][40];
         int const shade = i == s_sbSel ? 0 : 12;
         Bsnprintf(col[0], sizeof(col[0]), "%.24s", s_sbList[i].name);
         Bsnprintf(col[1], sizeof(col[1]), "%.12s", s_sbList[i].map);
         Bsnprintf(col[2], sizeof(col[2]), "%d/%d", s_sbList[i].players, s_sbList[i].maxplayers);
         MNU_ServerBrowserPingText(&s_sbList[i], col[3], sizeof(col[3]));
-        if (i == s_sbSel) MNU_DrawSmallString(22, 76 + i * 9, ">", shade, 16);
+        if (i == s_sbSel) MNU_DrawSmallString(22, y, ">", shade, 16);
         for (int c = 0; c < 4; c++)
-            MNU_DrawSmallString(colX[c], 76 + i * 9, col[c], shade, 16);
+            MNU_DrawSmallString(colX[c], y, col[c], shade, 16);
     }
-    MNU_DrawString(20, 74 + s_sbCount * 9 + 8, "ENTER = details   R = refresh   ESC = back", 1, 16);
+    MNU_DrawSmallString(20, 174, "ENTER = details   R = refresh   ESC = back", 1, 16);
     if (s_sbNote[0])
-        MNU_DrawString(20, 74 + s_sbCount * 9 + 22, s_sbNote, 1, 16);
+        MNU_DrawSmallString(20, 187, s_sbNote, 1, 16);
     return TRUE;
 }
 
@@ -738,6 +754,145 @@ MenuItem serverbrowser_i[] =
 };
 MenuGroup serverbrowsergroup = {20, 5, "^Server Browser", serverbrowser_i, pic_newgametitl, 0, m_defshade, MNU_ServerBrowserDraw, MNU_ServerBrowserMove, 0};
 
+static char s_joinAddress[96] = "localhost";
+static char s_hostPort[6] = "23513";
+static const char *s_hostNotice;
+
+enum class MultiplayerField { Name, Address, Port };
+static MultiplayerField s_multiplayerField;
+static char s_multiplayerText[sizeof(s_joinAddress)];
+static const char *s_multiplayerNotice;
+
+static SWBOOL MNU_EditMultiplayerField(UserCall, MenuItem_p)
+{
+    size_t capacity = sizeof(s_multiplayerText);
+    const char *title = "^Join by Address";
+    if (s_multiplayerField == MultiplayerField::Name)
+    {
+        title = "^Player Name";
+        capacity = sizeof(CommPlayerName);
+    }
+    else if (s_multiplayerField == MultiplayerField::Port)
+    {
+        title = "^Host Port";
+        capacity = sizeof(s_hostPort);
+    }
+
+    MNU_DrawString(30, 38, title, 0, 16);
+    MNU_DrawString(30, 70, s_multiplayerText, 0, 16);
+    MNU_DrawSmallString(30, 94, "ENTER = accept   DEL = clear   ESC = cancel", 1, 16);
+    if (s_multiplayerNotice)
+        MNU_DrawSmallString(30, 110, s_multiplayerNotice, 1, 16);
+
+    if (KB_KeyPressed(sc_Delete))
+    {
+        s_multiplayerText[0] = 0;
+        s_multiplayerNotice = nullptr;
+        KB_ClearKeyDown(sc_Delete);
+        KB_FlushKeyboardQueue();
+    }
+
+    const int result = MNU_InputString(s_multiplayerText, capacity, 250);
+    if (result > 0)
+        return TRUE;
+    if (result == 0)
+    {
+        switch (s_multiplayerField)
+        {
+        case MultiplayerField::Name:
+            if (!SW_SetPlayerName(s_multiplayerText))
+            {
+                s_multiplayerNotice = "Enter a player name.";
+                return TRUE;
+            }
+            break;
+        case MultiplayerField::Address:
+            Bstrncpyz(s_joinAddress, s_multiplayerText, sizeof(s_joinAddress));
+            if (!Net_JoinServerBrowser(s_joinAddress))
+            {
+                s_multiplayerNotice = "Could not join that address.";
+                return TRUE;
+            }
+            break;
+        case MultiplayerField::Port:
+        {
+            int const port = Batoi(s_multiplayerText);
+            if (!s_multiplayerText[0] || s_multiplayerText[strspn(s_multiplayerText, "0123456789")] ||
+                port < 1 || port > 65535)
+            {
+                s_multiplayerNotice = "Enter a port from 1 to 65535.";
+                return TRUE;
+            }
+            Bstrncpyz(s_hostPort, s_multiplayerText, sizeof(s_hostPort));
+            break;
+        }
+        }
+    }
+
+    cust_callback = nullptr;
+    KB_ClearKeysDown();
+    KB_FlushKeyboardQueue();
+    return TRUE;
+}
+
+static SWBOOL MNU_BeginMultiplayerText(MultiplayerField field, const char *value)
+{
+    s_multiplayerField = field;
+    s_multiplayerNotice = nullptr;
+    Bstrncpyz(s_multiplayerText, value, sizeof(s_multiplayerText));
+    KB_ClearKeysDown();
+    KB_FlushKeyboardQueue();
+    cust_callback = MNU_EditMultiplayerField;
+    cust_callback_call = uc_setup;
+    cust_callback_item = nullptr;
+    return TRUE;
+}
+
+static SWBOOL MNU_EditPlayerName(void)
+{
+    return MNU_BeginMultiplayerText(MultiplayerField::Name, CommPlayerName);
+}
+
+static SWBOOL MNU_EditJoinAddress(void)
+{
+    return MNU_BeginMultiplayerText(MultiplayerField::Address, s_joinAddress);
+}
+
+static SWBOOL MNU_EditHostPort(void)
+{
+    return MNU_BeginMultiplayerText(MultiplayerField::Port, s_hostPort);
+}
+
+static SWBOOL MNU_OfflineMultiplayerItem(MenuItem_p item)
+{
+    if (CommEnabled)
+        SET(item->flags, mf_disabled);
+    else
+        RESET(item->flags, mf_disabled);
+    return TRUE;
+}
+
+static SWBOOL MNU_HostMenuCheck(MenuItem_p item)
+{
+    item->text = CommEnabled ? "Match Setup" : "Host Game";
+#ifdef __EMSCRIPTEN__
+    SET(item->flags, mf_disabled);
+#else
+    if (CommEnabled && myconnectindex != connecthead)
+        SET(item->flags, mf_disabled);
+    else
+        RESET(item->flags, mf_disabled);
+#endif
+    return TRUE;
+}
+
+static SWBOOL MNU_DrawNetworkSetup(UserCall, MenuItem_p)
+{
+    if (s_hostNotice)
+        MNU_DrawSmallString(OPT_XS, OPT_LINE(11), s_hostNotice, 1, 16);
+    return TRUE;
+}
+
 MenuItem network_i[] =
 {
     {DefSlider(sldr_gametype, 0, "Game Type"),   OPT_XS,         OPT_LINE(0), 1, m_defshade, 0, NULL, NULL, NULL},
@@ -763,13 +918,43 @@ MenuItem network_i[] =
     {DefInert(0, UserMapName),         OPT_XSIDE,                OPT_LINE(8), pic_episode1, m_defshade, 0, NULL, NULL, NULL},
     {DefOption(KEYSC_S, "Start Game"),   OPT_XS,                    OPT_LINE(8), pic_episode1, m_defshade, 0, MNU_StartNetGame, NULL, NULL},
 
-    {DefLayer(KEYSC_B, "Browse Servers", &serverbrowsergroup), OPT_XS, OPT_LINE(9), 1, m_defshade, 0, NULL, NULL, NULL},  // NNBuild: in-menu server browser
+    {DefOption(KEYSC_P, "Host Port"), OPT_XS, OPT_LINE(9), 1, m_defshade, 0, MNU_EditHostPort, MNU_OfflineMultiplayerItem, NULL},
+    {DefInert(0, s_hostPort), OPT_XSIDE, OPT_LINE(9), 1, m_defshade, 0, NULL, NULL, NULL},
 
     {DefNone}
 
 };
 
-MenuGroup networkgroup = {50, 5, "^Network Game", network_i, pic_newgametitl, 0, m_defshade, NULL, NULL, 0};
+MenuGroup networkgroup = {50, 5, "^Network Game", network_i, pic_newgametitl, 0, m_defshade, MNU_DrawNetworkSetup, NULL, 0};
+
+static SWBOOL MNU_RefreshServerBrowser(void)
+{
+    s_sbCount = -2;
+    s_sbNote[0] = 0;
+    return TRUE;
+}
+
+static MenuItem multiplayer_i[] =
+{
+    {DefLayer(KEYSC_B, "Browse Servers", &serverbrowsergroup), OPT_XS, OPT_LINE(2), 1, m_defshade, 0,
+        MNU_RefreshServerBrowser, MNU_OfflineMultiplayerItem, NULL},
+    {DefOption(KEYSC_J, "Join by Address"), OPT_XS, OPT_LINE(4), 1, m_defshade, 0,
+        MNU_EditJoinAddress, MNU_OfflineMultiplayerItem, NULL},
+    {DefLayer(KEYSC_H, "Host Game", &networkgroup), OPT_XS, OPT_LINE(6), 1, m_defshade, 0,
+        NULL, MNU_HostMenuCheck, NULL},
+    {DefLayer(KEYSC_P, "Player Setup", &playersetupgroup), OPT_XS, OPT_LINE(8), 1, m_defshade, 0,
+        NULL, NULL, NULL},
+    {DefNone}
+};
+
+static MenuGroup multiplayergroup = {50, 5, "^Multiplayer", multiplayer_i, pic_newgametitl, 0, m_defshade, NULL, NULL, 0};
+
+static SWBOOL MNU_OpenMultiplayer(void)
+{
+    multiplayergroup.cursor = CommEnabled ? 3 : 0;
+    s_hostNotice = nullptr;
+    return TRUE;
+}
 
 
 MenuItem load_i[] =
@@ -830,7 +1015,8 @@ MenuItem main_i[] =
     {DefLayer(KEYSC_S, "^Save Game", &SaveGameGroup),    MAIN_XSTART, MAIN_LINE(2), pic_save, m_defshade, 0, NULL, MNU_SaveGameCheck, NULL},
     {DefLayer(KEYSC_O, "^Options", &optiongroup),        MAIN_XSTART, MAIN_LINE(3), pic_options, m_defshade, 0, NULL, NULL, NULL},
     {DefLayer(KEYSC_H, "^Oh Dear", &ordergroup),         MAIN_XSTART, MAIN_LINE(4), pic_orderinfo, m_defshade, 0, NULL, NULL, NULL},
-    {DefLayer(KEYSC_Q, "^Quit", &quitgroup),             MAIN_XSTART, MAIN_LINE(5), pic_quit, m_defshade, 0, NULL, NULL, NULL},
+    {DefLayer(KEYSC_M, "^Multiplayer", &multiplayergroup), MAIN_XSTART, MAIN_LINE(5), 1, m_defshade, 0, MNU_OpenMultiplayer, NULL, NULL},
+    {DefLayer(KEYSC_Q, "^Quit", &quitgroup),             MAIN_XSTART, MAIN_LINE(6), pic_quit, m_defshade, 0, NULL, NULL, NULL},
     {DefNone}
 };
 
@@ -926,7 +1112,6 @@ SWBOOL
 MNU_DoParentalPassword(UserCall UNUSED(call), MenuItem_p UNUSED(item))
 {
     short w,h;
-    signed char MNU_InputString(char *, short);
     static SWBOOL cur_show;
     char TempString[80];
     const char *extra_text;
@@ -945,7 +1130,7 @@ MNU_DoParentalPassword(UserCall UNUSED(call), MenuItem_p UNUSED(item))
     // get input
     if (MenuInputMode)
     {
-        switch (MNU_InputString(MessageInputString, 80))
+        switch (MNU_InputString(MessageInputString, sizeof(MessageInputString), 80))
         {
         case -1: // Cancel Input (pressed ESC) or Err
             KB_ClearKeysDown();
@@ -2177,7 +2362,12 @@ MNU_StartNetGame(void)
     //extern int gTenActivated;
     // CTW REMOVED END
 
-    // always assumed that a demo is playing
+    if (!CommEnabled && !AutoNet && currentmenu == &networkgroup)
+    {
+        if (!SW_HostFromMenu(Batoi(s_hostPort)))
+            s_hostNotice = "Could not start the server.";
+        return TRUE;
+    }
 
     // In a match that takes players as it runs, only the host starts a game
     // (see PACKET_TYPE_NEW_GAME in network.cpp).
@@ -2892,10 +3082,10 @@ MNU_Dialog(void)
 ////////////////////////////////////////////////
 
 signed char
-MNU_InputString(char *name, short pix_width)
+MNU_InputString(char *name, size_t capacity, short pix_width)
 {
     char ch;
-    short w, h;
+    short w, h = 0;
 
 #define ascii_backspace 8
 #define ascii_esc 27
@@ -2924,7 +3114,9 @@ MNU_InputString(char *name, short pix_width)
 
         if (ch == ascii_backspace)
         {
-            name[strlen(name) - 1] = '\0';
+            size_t const length = Bstrlen(name);
+            if (length)
+                name[length - 1] = '\0';
             continue;
         }
         else if (ch == ascii_esc)
@@ -2935,13 +3127,13 @@ MNU_InputString(char *name, short pix_width)
         {
             return FALSE;
         }
-        else if (!isprint(ch))
+        else if (!isprint(static_cast<unsigned char>(ch)))
             continue;
 
+        size_t const namelen = Bstrlen(name);
         MNU_MeasureString(name, &w, &h);
-        if (w < pix_width)
+        if (namelen + 1 < capacity && w < pix_width)
         {
-            size_t const namelen = strlen(name);
             name[namelen] = ch;
             name[namelen+1] = '\0';
         }
@@ -3172,7 +3364,7 @@ MNU_LoadSaveMove(UserCall /*call*/, MenuItem_p /*item*/)
         }
         else
             // get input
-            switch (MNU_InputString(SaveGameDescr[game_num], 114))
+            switch (MNU_InputString(SaveGameDescr[game_num], sizeof(SaveGameDescr[game_num]), 114))
             {
             case -1:                        // Cancel Input (pressed ESC) or Err
                 strcpy(SaveGameDescr[game_num], BackupSaveGameDescr);
@@ -4362,7 +4554,7 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
         slidersettings[sldr_playerskin] = offset;
 
         extra_text = (char *)SW_CrossplaySkinName(offset);
-        MNU_DrawString(OPT_XSIDE + 40, item->y, extra_text, 1,
+        MNU_DrawString(OPT_XSIDE, item->y + OPT_YINC, extra_text, 1,
                        SW_CrossplaySkinIsDuke(offset) ? 16 : PALETTE_PLAYER0 + SW_CrossplaySkinPalette(offset));
         gs.PlayerSkin = (uint8_t)offset;
         break;

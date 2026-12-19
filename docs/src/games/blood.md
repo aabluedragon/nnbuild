@@ -94,6 +94,12 @@ Set the video mode in the game's own options menu.
 
 ## Multiplayer
 
+Choose **Multiplayer**, then **Browse Servers** to see advertised Blood
+matches. The list shows the map, player count and ping. Select a server
+to join, press R to refresh, or use Page Up and Page Down to move through
+a longer list. The browser uses `nnb.ms.nukemnet.com` by default. Use
+`--masteraddr <address>` to browse a different lobby.
+
 Blood uses its own network system. One player starts a server for a number of
 players, and the others connect to it.
 
@@ -195,6 +201,7 @@ Lobby options:
 | `--advertise <address>` | Server: list this game on the lobby server at `address`. |
 | `--servername <name>` | Server: the name the lobby shows, instead of the host's player name (useful for a `--headless` host named `spectator`). |
 | `--lobbylist <address>` | Write the games listed on that lobby server to the log. |
+| `--masteraddr <address>` | Use this lobby server in **Browse Servers**. |
 | `--joinlobby <address>` | Connect to the first game listed on that lobby server. `-client` is not needed. |
 | `--netfile <file>` | Server: send this file to players who connect. Can be given up to eight times. |
 

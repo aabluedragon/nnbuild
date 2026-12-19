@@ -8,15 +8,12 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- **Blood hosts see the red damage tint.** The OpenGL renderer shows the tint
-  when either the host or a client takes damage.
-- **Redneck Rampage custom maps launch for the whole lobby.** The host waits
-  for the expected players and sends the map before clients load the level.
-- **PowerSlave and Exhumed predict jumps and falls locally.** The client
-  replays pending movement inputs with the game's gravity and collision rules.
-- **Ion Fury and Aftershock multiplayer improvements.** Players can change
-  their name during a match. Bowling Bombs and Clusterpucks work against
-  opponents, and respawning pickups show a spinning marker.
+- **Blood has an in-game server browser.** Choose **Multiplayer → Browse
+  Servers** to see a match's map, player count, and ping, then join directly
+  from the list. This works on desktop and in the web build.
+- **Shadow Warrior has a Multiplayer menu.** Browse servers, join by address,
+  or host a match on desktop. **Player Setup** has an aligned Skin slider
+  and an editable name. Name changes are saved and shared during matches.
 
 Ion Fury and Aftershock use the network protocol introduced in NNBuild 1.0.47.
 The other games can play online with NNBuild 1.0.40 and later. Use 1.0.49 on

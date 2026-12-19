@@ -547,7 +547,7 @@ means the code of that runtime does not contain the feature.
 
 | Feature | Duke Nukem 3D family | Shadow Warrior | Blood | Redneck Rampage | Exhumed |
 | --- | --- | --- | --- | --- | --- |
-| Server list in the game | **JOIN GAME** | **Browse Servers** in the Network Game menu | No | No | No |
+| Server list in the game | **JOIN GAME** | **Multiplayer → Browse Servers** | **Multiplayer → Browse Servers** | No | No |
 | Join by address at launch | `--net /n0 <address>` | `--net /n0 <address>` | `--client <host>`, with `--port <port>` if needed | `--connect <address>` | `--net /n0 <address>` |
 | Join the first match on a lobby with `--joinlobby <lobby>` | No | Yes | Yes | Yes | Yes |
 | Join a running match | Yes | Yes, if the host allows it with `--latejoin` or `--startnow` and has a free slot | Yes, if the host allows it with `--latejoin` or `--startnow` and has a free slot | No | Yes, if the host allows it with `--latejoin` and has a free slot |
@@ -558,6 +558,3 @@ means the code of that runtime does not contain the feature.
 | Enemy skins | Yes | No | No | No | No |
 | `--zeroping` | Yes | No | No | No | No |
 | [Player list](#the-player-list) on Backslash | Yes | Yes | Yes | Yes | Yes |
-
-In Shadow Warrior, Blood and Redneck Rampage all players must be connected
-before the match starts.

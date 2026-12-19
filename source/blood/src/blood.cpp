@@ -1675,6 +1675,7 @@ SWITCH switches[] = {
     { "advertise", 80, 1 },  // NNBuild: advertise this server to a masterserver
     { "lobbylist", 81, 1 },  // NNBuild: query a masterserver's server list
     { "joinlobby", 82, 1 },  // NNBuild: query masterserver + join first server
+    { "masteraddr", 157, 1 }, // NNBuild: lobby for the server browser
     { "netfile", 83, 1 },    // NNBuild: host offers this file to joiners
     { "startnow", 91, 0 },   // NNBuild: host starts the match alone; players join while it runs
     { "sn", 91, 0 },
@@ -1937,6 +1938,9 @@ void ParseOptions(void)
             break;
         case 83:  // NNBuild: -netfile <path> (host offers file to joiners)
             if (OptArgc >= 1) Net_AddNetFile(OptArgv[0]);
+            break;
+        case 157:
+            Net_SetMasterAddr(OptArgv[0]);
             break;
         case 84:  // NNBuild: -headless/-dedicated/-console; engine already set
             break;  // g_forceHeadless from its early argv scan, so just accept it here

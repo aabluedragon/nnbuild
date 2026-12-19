@@ -78,6 +78,7 @@ extern const char *Duke_G_DefaultDefFile(void);
 extern void Duke_faketimerhandler(void);
 #ifdef WITH_SW
 extern int SW_app_main(int32_t argc, char const * const * argv);
+extern void SW_CaptureMenuLaunch(int argc, char const * const *argv);
 extern const char *SW_G_DefaultDefFile(void);
 extern void SW_faketimerhandler(void);
 #endif
@@ -2059,6 +2060,9 @@ int app_main(int32_t argc, char const * const * argv)
     }
     int launchArgc = argc;
     char const * const *launchArgv = gs_buildArgvWithDebugParams(argc, argv, &launchArgc);
+#ifdef WITH_SW
+    SW_CaptureMenuLaunch(launchArgc, launchArgv);
+#endif
     gs_parseCrossplayDomainArgs(launchArgc, launchArgv);
 
     // Parse launcher-owned script arguments before Duke's legacy parser. In

@@ -1266,6 +1266,10 @@ blood_merge_srcs := \
 blood_game := nblood
 blood_game_proper := NBlood
 blood_game_objs := $(blood_merge_srcs) standalone.cpp
+ifeq ($(PLATFORM),EMSCRIPTEN)
+    blood_game_miscdeps += $(nnbuild_obj)/masterserver.$o
+    sw_game_miscdeps += $(nnbuild_obj)/masterserver.$o
+endif
 ifeq ($(RENDERTYPE),SDL)
     # NNBuild's window icon
     blood_rsrc := $(source)/nnbuild/rsrc

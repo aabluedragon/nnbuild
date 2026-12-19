@@ -222,7 +222,9 @@ int   Net_QueryLobbyList(const char *masterAddr, struct sw_lobby_server *out, in
 int   Net_QueryLobbyListBegin(const char *masterAddr);
 int   Net_QueryLobbyListPoll(struct sw_lobby_server *out, int maxout, int *count);
 const char *Net_GetMasterAddr(void);          // masterserver for the browser (-masteraddr, else default)
-void  Net_JoinServerBrowser(const char *serverAddr);  // join a browser-picked server
+bool Net_JoinServerBrowser(const char *serverAddr);
+bool SW_HostFromMenu(int port);
+void SW_CaptureMenuLaunch(int argc, char const * const *argv);
 
 // Reaching a server picked in the browser. Its IPv4 and IPv6 address are asked
 // at the same time and the one that works is joined, IPv6 preferred; nothing
@@ -249,7 +251,7 @@ int  Net_ResolveAutoJoin(void);               // returns 1 + fills s_autoJoinSer
 void Net_AddNetFile(const char *path);        // host: offer this file to joiners (-netfile)
 void Net_SendFile(int slot, const char *name, int fileIndex, int fileTotal);
 void Net_SendGameFiles(int slot);             // host: stream all offered files + usermap to joiners
-void SendMulitNameChange(char *new_name);
+bool SW_SetPlayerName(const char *name);
 void InitNetVars(void);
 void InitTimingVars(void);
 void PauseAction(void);

@@ -30,16 +30,11 @@ experimental. It is not part of the releases; you build and host it yourself.
   walking, fighting, sound, settings, saved games, full screen, and joining a
   match, also one that is already running. The full versions have not been
   tried.
-- **Joining a multiplayer match** that a desktop build hosts, by the host's
-  address. See [Players in a web browser](../multiplayer/web-players.md).
-  A Shadow Warrior match can only be joined before it starts: the host waits
-  for its players (`-net /p<port> /n0:<players>`), and the web player is one of
-  them. Shadow Warrior's own **Browse Servers** list does not work in the web
-  build (it needs the desktop program's lobby code); join with
-  `?join=<address>`, which a site's list of matches can link to. Blood and
-  Redneck Rampage are joined the same way, with `?join=<address>`, and their
-  matches can be joined while they run when the host lets players in
-  (`--startnow` or `--latejoin`).
+- **Joining a multiplayer match** that a desktop build hosts. In Blood and
+  Shadow Warrior, choose **Browse Servers** or **Join by Address** from the
+  **Multiplayer** menu. Links using `?join=<address>` can open a match
+  directly, including in Redneck Rampage. See
+  [Players in a web browser](../multiplayer/web-players.md).
 - **Sound and music.**
 - **Saved games and settings.** They are kept in the browser (IndexedDB) and
   are there again on the next visit. The games write their settings when
@@ -75,8 +70,8 @@ experimental. It is not part of the releases; you build and host it yourself.
 | The OpenGL renderers (Polymost, Polymer) | They use desktop OpenGL calls that a browser's WebGL does not have. The picture is drawn by the software renderer and scaled by the page. |
 | The built-in map editor | It needs OpenGL. |
 | Exhumed (PowerSlave) | Merging several games into one program needs linker steps that the WebAssembly tools do not offer, so each game needs a web program of its own. Duke Nukem 3D, Shadow Warrior, Blood and Redneck Rampage have one. |
-| Shadow Warrior: joining a match that has already started, Browse Servers, Duke Nukem 3D levels and script mods | Joining late is not in Shadow Warrior's netcode yet. The server list, the Duke Nukem 3D levels and the script mods come from the Duke Nukem 3D runtime, which the Shadow Warrior program does not hold. |
-| Blood and Redneck Rampage: their own multiplayer menus, the lobby's list | The web build only joins, by `?join=<address>`: a web page cannot host, and the list of matches comes from the Duke Nukem 3D runtime. |
+| Duke Nukem 3D levels and script mods in the Shadow Warrior web build | These features use the Duke Nukem 3D runtime. |
+| Browse Servers in Redneck Rampage | The Redneck Rampage web build joins by address using `?join=<address>`. |
 | `fetch()` in script mods | The web build has no HTTP client of its own. The call reports an error to the script. |
 | FLAC sound and VP8 video | Their libraries are not built for the web yet. The original games do not need them; Ogg Vorbis and module music (Ion Fury's) are included. |
 

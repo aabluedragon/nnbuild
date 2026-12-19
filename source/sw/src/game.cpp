@@ -22765,6 +22765,7 @@ void CommandLineHelp(char const * const * /*argv*/)
 // dispatches here for Shadow Warrior.
 int32_t SW_app_main(int32_t argc, char const * const * argv)
 {
+    SW_CaptureMenuLaunch(argc, argv);
     int i;
     extern int MovesPerPacket;
     void DoSector(void);
@@ -24225,7 +24226,6 @@ void GetMessageInput(PLAYERp pp)
 {
     int pnum = myconnectindex;
     signed char MNU_InputSmallString(char *, short);
-    signed char MNU_InputString(char *, short);
     static SWBOOL TeamSendAll;
 #define TEAM_MENU "A - Send to ALL,  T - Send to TEAM"
     static char HoldMessageInputString[256];
@@ -24385,7 +24385,6 @@ SEND_MESSAGE:
 void GetConInput(void)
 {
     signed char MNU_InputSmallString(char *, short);
-    signed char MNU_InputString(char *, short);
 
     if (MessageInputMode || HelpInputMode)
         return;
