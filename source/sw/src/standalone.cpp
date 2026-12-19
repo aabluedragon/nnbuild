@@ -65,6 +65,7 @@ int NNB_DukeAI_ReadState(int (*)(void *, size_t, void *), void *) { return 0; }
 int NNB_DukeAI_SpawnMapActor(int) { return 0; }
 void NNB_DukeAI_RunTic(void) { }
 void NNB_DukeAI_SetPlayerCount(int) { }
+void NNB_DukeAI_ForgetPlayer(int) { }
 void NNB_DukeAI_SetPlayer(int, int, int32_t, int32_t, int32_t, int32_t, int16_t) { }
 void NNB_DukeAI_SetPlayerUseKey(int, int) { }
 void NNB_DukeAI_SetPlayerFireKey(int, int) { }

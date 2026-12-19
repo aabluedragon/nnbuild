@@ -27,9 +27,9 @@ before 1.0.0, and every later release contains everything they had.
   `STUFF.DAT`, and can join matches that a desktop program hosts.
 - **Dedicated servers have no player of their own in the level.** No idle body
   stands at a starting place any more, in any game.
-- **`--headless` opens no window on a Linux desktop.** A Blood, Shadow Warrior,
-  Redneck Rampage or PowerSlave server started there still had a window, and
-  took the keys pressed in it.
+- **`--headless` opens no window on a Linux desktop.** A Blood or Shadow
+  Warrior server started there still had a window. The Blood server also took
+  the keys pressed in it.
 - **Online play stands up better to lost data.** The host adds spare pieces to
   the larger updates it sends, from which a player rebuilds a lost piece.
 - **User maps bring their companion files.** A host also sends the music, the
