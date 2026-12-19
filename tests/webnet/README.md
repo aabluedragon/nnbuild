@@ -98,18 +98,19 @@ number of `putImageData` calls a second: wrap
 count, with `CDP_CHROME_FLAGS="--disable-frame-rate-limit --disable-gpu-vsync"`
 so that the headless browser does not hold the animation frames at 60.
 
-## Blood and Redneck Rampage
+## Blood, Redneck Rampage and PowerSlave
 
-Both play over enet; their web builds are `dist/web-blood` and `dist/web-rr`
-(`docs/src/building/web.md`). `web_run.sh` serves either (`WEB_GAME=blood`
+They play over enet; their web builds are `dist/web-blood`, `dist/web-rr` and
+`dist/web-exhumed` (`docs/src/building/web.md`). `web_run.sh` serves each (`WEB_GAME=blood`
 with `NNB_GRP` naming `BLOOD.RFF`: the Blood files beside it are served too;
-`WEB_GAME=rr` with `REDNECK.GRP`).
+`WEB_GAME=rr` with `REDNECK.GRP`; `WEB_GAME=exhumed` with `STUFF.DAT`).
 
 ```sh
 # Alone: menu, new game, a saved game, walking, firing, sound, the settings
 # and the saved game after a reload, full screen. Every line must say "ok".
 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_solo.sh
 WEB_GAME=rr NNB_GRP=/path/to/REDNECK.GRP tests/webnet/game/web_solo.sh
+WEB_GAME=exhumed NNB_GRP=/path/to/STUFF.DAT tests/webnet/game/web_solo.sh
 
 # A native host without a window starts the match alone (--headless
 # --startnow); a native player joins; the page joins while the match runs,
@@ -183,6 +184,8 @@ about 25 s more.
 | Page started as the 32-bit build, host 64-bit (`MP_QUERY=bits=32`), both games | the page loaded the 64-bit build by itself and joined; 0 out of sync lines (Blood: 774 ticks equal) |
 | Blood, the page spoils its random numbers (`BLOOD_DESYNC_AT`) | `Game out of sync` on the host and on the page, once each; the checksums differ from level time 1700 on, the tick it was spoiled at |
 | `web_solo.sh`, both games | all 10 checks ok |
+| `web_solo.sh`, PowerSlave (the demo), 32- and 64-bit | all 10 checks ok |
+| PowerSlave, WebTransport (steps by hand) | the page joins a match as it starts and one that is running; 0 out of sync lines on the host |
 | `tests/blood/latejoin.sh all`, `tests/rr/latejoin.sh all` (native only) | all pass |
 
 Every reload of a 64-bit page logs `Cannot mix BigInt and other types` from

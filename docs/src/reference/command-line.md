@@ -548,6 +548,7 @@ runtime uses it:
 | --- | --- | --- |
 | `-color` | 0 to 7 | Your player colour in a network game. |
 | `-t<n>` | attached number | Time setting for network games. |
+| `-cmd` | console command | Runs a console command once the settings are read. Can be given up to 16 times. |
 
 ## Developer options
 

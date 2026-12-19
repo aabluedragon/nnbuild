@@ -17,6 +17,8 @@
 #   dist/web-blood/  Blood: index.html, nblood.js + nblood.wasm, nblood64.js + nblood64.wasm
 #   dist/web-rr/   Redneck Rampage: index.html, rednukem.js + rednukem.wasm,
 #                  rednukem64.js + rednukem64.wasm
+#   dist/web-exhumed/  Exhumed / PowerSlave: index.html, kexhumed.js +
+#                  kexhumed.wasm, kexhumed64.js + kexhumed64.wasm
 #   dist/web-swinduke/  Shadow Warrior in Duke Nukem 3D (Lo Wang in Duke's
 #                  levels): index.html, nnbuildsw.js + nnbuildsw.wasm and the
 #                  64-bit pair. The one combined program: NNBuild with Shadow
@@ -25,13 +27,14 @@
 #                  unless asked for in WEB_GAMES.
 #
 # Put a folder's files on any web server. The page asks the player for the
-# game's data file (DUKE3D.GRP, SW.GRP, REDNECK.GRP; Blood's BLOOD.RFF and the
-# files that go with it), or uses what lies next to it on the server.
+# game's data file (DUKE3D.GRP, SW.GRP, REDNECK.GRP, STUFF.DAT; Blood's
+# BLOOD.RFF and the files that go with it), or uses what lies next to it on the
+# server.
 #
 # Environment:
-#   WEB_GAMES   the games to build: "duke sw blood rr" (the default), or some of
-#               them, and "swinduke" for the combined program
-#   WEB_64      the games that also get a 64-bit build (default: the same four);
+#   WEB_GAMES   the games to build: "duke sw blood rr exhumed" (the default), or
+#               some of them, and "swinduke" for the combined program
+#   WEB_64      the games that also get a 64-bit build (default: all of them);
 #               "duke" leaves out the others' 64-bit programs
 #   WEB_JOBS    how many compilers make runs at once (default: one for each processor)
 #   WEB_OBJ     where the object files go (default obj-web; those of the 64-bit
@@ -50,8 +53,8 @@ if ! command -v emcc >/dev/null 2>&1; then
 fi
 
 jobs=${WEB_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)}
-games=${WEB_GAMES:-duke sw blood rr}
-wide=${WEB_64:-duke sw blood rr swinduke}
+games=${WEB_GAMES:-duke sw blood rr exhumed}
+wide=${WEB_64:-duke sw blood rr exhumed swinduke}
 obj=${WEB_OBJ:-obj-web}
 
 # What each game is called: the page's name for it (the "games" list in
@@ -66,7 +69,8 @@ describe() {
         sw)   target=voidsw.js; program=voidsw;  folder=web-sw ;;
         blood) target=nblood.js; program=nblood; folder=web-blood ;;
         rr)   target=rednukem.js; program=rednukem; folder=web-rr ;;
-        *)    echo "build-web.sh: no such game: $1 (duke, sw, blood, rr, swinduke)" >&2; exit 1 ;;
+        exhumed) target=kexhumed.js; program=kexhumed; folder=web-exhumed ;;
+        *)    echo "build-web.sh: no such game: $1 (duke, sw, blood, rr, exhumed, swinduke)" >&2; exit 1 ;;
     esac
     # The name the program has in its folder: the combined program is renamed,
     # and its loader script is pointed at the renamed .wasm.

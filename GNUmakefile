@@ -909,9 +909,11 @@ ifeq ($(PLATFORM),EMSCRIPTEN)
     # Shadow Warrior is a web program of its own ("make voidsw.js"), linked
     # the same way.
     sw_game_ldflags += $(web_game_ldflags)
-    # So are Blood ("make nblood.js") and Redneck Rampage ("make rednukem.js").
+    # So are Blood ("make nblood.js"), Redneck Rampage ("make rednukem.js") and
+    # Exhumed/PowerSlave ("make kexhumed.js").
     blood_game_ldflags += $(web_game_ldflags)
     rr_game_ldflags += $(web_game_ldflags)
+    exhumed_game_ldflags += $(web_game_ldflags)
 endif
 
 nnbuild_game_stripflags :=
@@ -1341,14 +1343,13 @@ endif
 # runtime, so it is prelinked exactly like SW/Blood/RR and its internal symbol
 # collisions are localized against the games already linked into NNBuild.
 # Startup-window objects are excluded; the shared launcher/selector owns startup.
-ifeq ($(WITH_EXHUMED),1)
-nnbuild_cflags += -DWITH_EXHUMED
 exhumed := exhumed
 exhumed_root := $(source)/exhumed
 exhumed_src := $(exhumed_root)/src
 exhumed_obj := $(obj)/exhumed
 exhumed_cflags := -I$(source)/glue -I$(exhumed_src) -Wno-c++11-narrowing -Wno-narrowing
-exhumed_game_objs := \
+exhumed_game_deps := audiolib mact
+exhumed_merge_srcs := \
     aistuff.cpp anims.cpp anubis.cpp bubbles.cpp bullet.cpp cd.cpp \
     common.cpp config.cpp enginesubs.cpp exhumed.cpp exscript.cpp fish.cpp \
     grenade.cpp grpscan.cpp gun.cpp init.cpp input.cpp items.cpp lavadude.cpp \
@@ -1359,9 +1360,22 @@ exhumed_game_objs := \
     sound.cpp spider.cpp status.cpp stream.cpp switch.cpp text2.cpp timer.cpp \
     trigdat.cpp nnbnet.cpp version.cpp view.cpp wasp.cpp kexmenu.cpp kexbreak.cpp kexmovie.cpp kexinv.cpp kexvlight.cpp kextactile.cpp \
 
+# The program that holds Exhumed/PowerSlave alone ("make kexhumed", for the web
+# build "make kexhumed.js PLATFORM=EMSCRIPTEN"), as for Blood above.
+exhumed_game := kexhumed
+exhumed_game_proper := Kexhumed
+exhumed_game_objs := $(exhumed_merge_srcs) standalone.cpp
+ifeq ($(RENDERTYPE),SDL)
+    # NNBuild's window icon
+    exhumed_rsrc := $(source)/nnbuild/rsrc
+    exhumed_game_rsrc_objs := game_icon.c
+endif
 components += exhumed
+
+ifeq ($(WITH_EXHUMED),1)
+nnbuild_cflags += -DWITH_EXHUMED
 dukemerge_objs := $(addprefix $(nnbuild_obj)/,$(addsuffix .$o,$(basename $(nnbuild_game_objs))))
-exhumedmerge_objs := $(addprefix $(exhumed_obj)/,$(addsuffix .$o,$(basename $(exhumed_game_objs))))
+exhumedmerge_objs := $(addprefix $(exhumed_obj)/,$(addsuffix .$o,$(basename $(exhumed_merge_srcs))))
 
 $(eval $(call MERGE_RULE,exhumed,$(dukemerge_objs) $(swmerge_objs) $(bloodmerge_objs) $(rrmerge_objs)))
 
@@ -1393,9 +1407,11 @@ endif
 endef
 
 $(foreach i,$(games),$(foreach j,$(roles),$(eval $(call BUILDRULE,$i,$j))))
-# Blood and Redneck Rampage alone (nblood, rednukem): a game program only.
+# Blood, Redneck Rampage and Exhumed alone (nblood, rednukem, kexhumed): a game
+# program only.
 $(eval $(call BUILDRULE,blood,game))
 $(eval $(call BUILDRULE,rr,game))
+$(eval $(call BUILDRULE,exhumed,game))
 
 
 #### Rules

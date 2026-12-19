@@ -72,6 +72,7 @@ Useful options of this runtime:
 | `-color <0-7>` | Your player colour in a network game. |
 | `-cfg <file>` | Use another settings file. |
 | `-g <file>`, `-j <folder>` | Load an extra data file, or search an extra folder. |
+| `-cmd <command>` | Run a console command once the settings are read, for example `-cmd "snd_fxvolume 100"`. Can be given up to 16 times. |
 
 This runtime does not understand `--level`, `--volume`, `--monsters` or the
 video options. Use the options in the table, and set the video mode in the
@@ -171,6 +172,17 @@ To start one converted level directly, add `-map`:
 nnbuild --game exhumed --skip-menu \
     -j ~/games/powerslave -kex "/home/you/games/PowerSlave Exhumed" -map THOTH.MAP
 ```
+
+## In a web browser
+
+PowerSlave also runs in a web browser, with the demo's or your own
+`STUFF.DAT`, as a program of its own (`kexhumed`). Choose `Track02.ogg` to
+`Track19.ogg` and `BOOK.MOV` together with it for the music and the opening
+film. A player in the browser can join a match that a desktop build hosts,
+also one that is already running, over WebTransport or WebRTC on the host's
+usual port; the host needs nothing extra. KEX mode is not available there.
+See [Web build](../building/web.md) and
+[Players in a web browser](../multiplayer/web-players.md).
 
 ## Known limits
 

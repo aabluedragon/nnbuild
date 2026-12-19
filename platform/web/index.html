@@ -224,6 +224,15 @@ const kickTouch = touchControls(['Kick', 'KeyQ']);
 const furyTouch = touchControls(['Alt', 'Mouse2'], [['Baton', 'KeyQ']]);       // Aftershock
 const furyBaseTouch = touchControls(['Alt', 'Mouse2'], [['Fryer', 'KeyQ']]);
 const swTouch = touchControls(['Alt', 'KeyX'], [['Med', 'KeyM']]);
+// PowerSlave: its menus take keys only, so the arrow keys are in the place of
+// the numbers from 6 up, with 6 and 7 beside 1 to 5 (it has seven weapons). It
+// has no kick and no alternate fire; that place has its view from behind.
+const arrowTouch = multiplayer => {
+  const all = touchControls(['View', 'F7'])(multiplayer);
+  all.tl[1].push(['6', 'Digit6', { sm: true }], ['7', 'Digit7', { sm: true }]);
+  all.tr[1] = [['◀', 'ArrowLeft'], ['▲', 'ArrowUp'], ['▼', 'ArrowDown'], ['▶', 'ArrowRight']];
+  return all;
+};
 const furyKeys = `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> uses, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Shift</kbd> runs,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`;
@@ -400,6 +409,29 @@ const games = {
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches,
       <kbd>1</kbd> to <kbd>0</kbd> pick a weapon. The game's Options menu changes the keys.`,
     touch: kickTouch,
+  },
+  // PowerSlave, named Exhumed in Europe. Its music and the opening film are
+  // files beside STUFF.DAT, which the game does without where a player does
+  // not choose them. Its menus take keys only, so the touch controls have the
+  // arrow keys where the other games have the weapons it has not (9 and 0).
+  exhumed: {
+    name: 'PowerSlave',
+    program: 'kexhumed',
+    data: 'STUFF.DAT',
+    files: [...Array.from({ length: 18 }, (_, i) => 'TRACK' + String(i + 2).padStart(2, '0') + '.OGG'),
+            'BOOK.MOV', 'DEMO.VCR'],
+    accept: '.dat,.DAT,.ogg,.OGG,.mov,.MOV,.vcr,.VCR',
+    note: 'Choose STUFF.DAT from your PowerSlave (Exhumed) folder. For the music and the opening film, choose the Track .ogg files and BOOK.MOV together with it. The page keeps them in this browser.',
+    home: '/nnbuild-powerslave',
+    // -nosetup: no start-up window. -j <folder>: look for the data there.
+    start: grp => ['-usecwd', '-nosetup', '-j', grp.slice(0, grp.lastIndexOf('/'))],
+    // -nologo: straight to the match, without the logos.
+    join: (address, kind) => ['-nologo', '-net', '/w' + kind, '/n0', address],
+    command: text => ['-cmd', text],
+    keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
+      <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>1</kbd> to <kbd>7</kbd> pick a weapon,
+      <kbd>[</kbd> <kbd>]</kbd> and <kbd>Enter</kbd> pick and use an item. In the menus: the arrow keys and <kbd>Enter</kbd>.`,
+    touch: arrowTouch,
   },
   // NAM and World War II GI: Duke's program plays them (--game nam, ww2gi).
   // The site has no data of theirs: they are on the site's list of games for

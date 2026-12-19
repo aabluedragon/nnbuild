@@ -6,10 +6,11 @@
 #   WEB_GAME=sw NNB_GRP=/path/to/SW.GRP web_run.sh <tag> <steps...>
 #   WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF web_run.sh <tag> <steps...>
 #   WEB_GAME=rr NNB_GRP=/path/to/REDNECK.GRP web_run.sh <tag> <steps...>
+#   WEB_GAME=exhumed NNB_GRP=/path/to/STUFF.DAT web_run.sh <tag> <steps...>
 #
 # Environment:
 #   WEB_GAME   the game: duke (default), ionfury (NNB_GRP: Ion Fury: Aftershock's fury.grp), ionfury-base
-#              (the fury.grp of Ion Fury without Aftershock), sw, blood or rr. It decides the name the data file
+#              (the fury.grp of Ion Fury without Aftershock), sw, blood, rr or exhumed. It decides the name the data file
 #              is served under and where the web build is looked for
 #   NNB_GRP    the data file to serve next to the page (the shareware one will do); "none" serves none.
 #              For Blood, the files of its folder that the game uses are served with it
@@ -30,8 +31,9 @@ case "${WEB_GAME:-duke}" in
     sw)   dist=web-sw; data=SW.GRP ;;
     blood) dist=web-blood; data=BLOOD.RFF ;;
     rr)   dist=web-rr; data=REDNECK.GRP ;;
+    exhumed) dist=web-exhumed; data=STUFF.DAT ;;
     ionfury|ionfury-base) dist=web; data=fury.grp; WEB_QUERY="game=$WEB_GAME${WEB_QUERY:+&$WEB_QUERY}" ;;   # Duke's program, Ion Fury's page
-    *)    echo "WEB_GAME: duke, ionfury, ionfury-base, sw, blood or rr"; exit 1 ;;
+    *)    echo "WEB_GAME: duke, ionfury, ionfury-base, sw, blood, rr or exhumed"; exit 1 ;;
 esac
 WEB_DIR="${WEB_DIR:-$ROOT/dist/$dist}"
 GRP="${NNB_GRP:?set NNB_GRP to the game data file, $data (or to none)}"

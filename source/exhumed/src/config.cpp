@@ -629,6 +629,12 @@ void CONFIG_SetDefaults()
     gSetup.forcesetup = 1;
     gSetup.noautoload = 1;
     gSetup.fullscreen = 1;
+#ifdef __EMSCRIPTEN__
+    // The page scales the picture and opens fullscreen after user input.
+    gSetup.fullscreen = 0;
+    gSetup.xdim = 640;
+    gSetup.ydim = 480;
+#endif
     gSetup.usemouse = 1;
 
 	SoundToggle = 1;
@@ -737,6 +743,11 @@ int CONFIG_ReadSetup()
     }
 
     if (gSetup.bpp < 8) gSetup.bpp = 32;
+#ifdef __EMSCRIPTEN__
+    // See CONFIG_SetDefaults: the page does not start full screen, whatever
+    // the last visit ended with.
+    gSetup.fullscreen = 0;
+#endif
 
     setupread = 1;
     return 0;

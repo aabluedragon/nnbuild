@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Blood's or Redneck Rampage's web build played alone in a headless browser,
+# Blood's, Redneck Rampage's or PowerSlave's web build played alone in a headless browser,
 # from the page loading to a saved game that is still there on the next visit.
 #
 #   WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF web_solo.sh [tag]
 #   WEB_GAME=rr NNB_GRP=/path/to/REDNECK.GRP web_solo.sh [tag]
+#   WEB_GAME=exhumed NNB_GRP=/path/to/STUFF.DAT web_solo.sh [tag]
 #
 # What the browser does (the steps are ../cdp.mjs's):
 #   1. loads the page (Blood: its files are served beside BLOOD.RFF) and is at
 #      the game's menu;
 #   2. starts a new game on the first episode;
 #   3. saves the game (Blood: F6, the quick save; Redneck Rampage: F6, a new
-#      slot named "web"), before anything can kill the player;
+#      slot named "web"; PowerSlave has saved it under the name typed for the new
+#      game, and goes to the volume screen, which writes the settings), before
+#      anything can kill the player;
 #   4. walks and fires, while the page's sound output is measured, and opens
 #      and closes the menu, which writes the settings;
 #   5. loads the page again: the settings file and the saved game must be
@@ -22,7 +25,7 @@
 # the screenshots beside it. Every check must say "ok".
 HERE=$(cd "$(dirname "$0")" && pwd)
 export WORK="${WORK:-${TMPDIR:-/tmp}/nnb-webnet-game}"
-game="${WEB_GAME:?set WEB_GAME to blood or rr}"
+game="${WEB_GAME:?set WEB_GAME to blood, rr or exhumed}"
 tag="${1:-$game}"
 
 case "$game" in
@@ -44,7 +47,15 @@ rr)
     saving="hold:F6:0.3 s1.5 hold:Enter:0.3 s1 type:web s0.5 hold:Enter:0.3 s2"
     again="hold:Escape:0.3 s2"
     ;;
-*)  echo "WEB_GAME: blood or rr"; exit 1 ;;
+exhumed)
+    home=/nnbuild-powerslave; cfg=kexhumed_cvars.cfg; save=savgamea.sav
+    up="wait:started&&logLines.some(l=>l.includes('Initialized'))"
+    menu="s8 hold:Space:0.3 s2"       # the logos, the title, the menu
+    newgame="hold:Space:0.3 s1 type:WEB s0.5 hold:Enter:0.3 s4 hold:Space:0.3 s6"    # a name, the map screen
+    saving="hold:Escape:0.3 s1 hold:v:0.2 s0.3 hold:Space:0.3 s1 hold:ArrowLeft:0.5 s0.5 hold:Escape:0.3 s1 hold:Escape:0.3 s1"
+    again="s8 hold:Space:0.3 s2"
+    ;;
+*)  echo "WEB_GAME: blood, rr or exhumed"; exit 1 ;;
 esac
 export WEB_GAME="$game"
 

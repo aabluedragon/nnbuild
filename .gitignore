@@ -10,6 +10,8 @@ obj/
 /nblood.wasm
 /rednukem.js
 /rednukem.wasm
+/kexhumed.js
+/kexhumed.wasm
 
 /eduke32
 /mapster32
@@ -17,6 +19,7 @@ obj/
 /voidsw
 /nblood
 /rednukem
+/kexhumed
 /wangulator
 /ekenbuild
 /ekenbuild-editor

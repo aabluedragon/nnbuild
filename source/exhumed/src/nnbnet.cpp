@@ -2484,6 +2484,39 @@ static int ExNet_EnterLateJoin(void)
 }
 
 
+#ifdef __EMSCRIPTEN__
+extern "C" int nnb_webnet_state(void);   // platform/web/webnet-lib.js: 2 connected, 3 failed or closed
+
+// The web build joins the host named in its page's address (?join=). When the
+// join comes to nothing, the page loads again without that address, which
+// brings the game back at its menu, and says why (nnbRestart in
+// platform/web/index.html). Does not return.
+void ExNet_WebBackToMenu(const char *reason)
+{
+    LOG_F(INFO, "%s Returning to the menu.", reason);
+    mmulti_webrestart("menu", reason);
+}
+#endif
+
+// While connecting: nothing more to wait for, as the host runs another version
+// (mmulti_connecterror) or, in a web page, could not be reached. Does not
+// return when that is so.
+static void ExNet_CheckConnectError(void)
+{
+    if (myconnectindex == connecthead)
+        return;
+    char const *const why = mmulti_connecterror();
+#ifdef __EMSCRIPTEN__
+    if (why)
+        ExNet_WebBackToMenu(why);
+    if (nnb_webnet_state() == 3)
+        ExNet_WebBackToMenu("Could not connect to the server.");
+#else
+    if (why)
+        bail2dos("%s", why);
+#endif
+}
+
 void ExNet_Connect(int argc, char const * const *argv, int firstnet)
 {
     if (!s_playerName[0])
@@ -2513,8 +2546,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
             {
                 handleevents();
                 ExNet_ClientPunchAttempt();
-                if (mmulti_connecterror() && myconnectindex != connecthead)
-                    bail2dos("%s", mmulti_connecterror());
+                ExNet_CheckConnectError();
                 if (quitevent) return;
             }
         }
@@ -2543,8 +2575,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
             handleevents();
             ExNet_HostAdvertise();
             ExNet_ClientPunchAttempt();
-            if (mmulti_connecterror() && myconnectindex != connecthead)
-                bail2dos("%s", mmulti_connecterror());
+            ExNet_CheckConnectError();
             if (quitevent) return;
         }
     }

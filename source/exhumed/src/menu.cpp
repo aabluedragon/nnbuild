@@ -1889,6 +1889,9 @@ LABEL_21:
                 case kMenuVolume:
                 {
                     menu_AdjustVolume();
+#ifdef __EMSCRIPTEN__
+                    CONFIG_WriteSetup(2);   // a web page is closed, not quit
+#endif
                     menu_ResetZoom();
                     menu_ResetKeyTimer();
                     break;

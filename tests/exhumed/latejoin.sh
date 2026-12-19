@@ -23,7 +23,8 @@
 #     in the "crash" test, exactly once,
 #   - A, B and C got into the match, and B again after it left,
 #   - the match still runs at the end: two screenshots with a turn of the
-#     player between them differ, in the host and in every player.
+#     player between them differ, in the host and in every player (not in a
+#     host run with --headless, which sees nothing).
 #
 # Environment:
 #   NNB_EX_DATA  the folder that holds STUFF.DAT
@@ -177,7 +178,10 @@ for run in $(seq 1 "$runs"); do
     blast=$(awk '/Game selector: launching/{n++} n==2' "$T/b/out.txt")
     echo "$blast" | grep -a -q "lockstep rebased" || fail="$fail b:not-back"
     promoted=$(count "$T/host/out.txt" "promoted transport slot")
-    for c in host a b c; do moving "$T/$c" || fail="$fail $c:not-running"; done
+    # A host without a window has no body in the match, so nothing to look
+    # from: its pictures are black. The players' show that its match runs.
+    case " $EX_HOST_OPTS " in *" --headless "*) seers="a b c" ;; *) seers="host a b c" ;; esac
+    for c in $seers; do moving "$T/$c" || fail="$fail $c:not-running"; done
 
     if [ -z "$fail" ]; then
         echo "run $run: ok    ($promoted admissions, 0 out of sync)  $T"

@@ -628,6 +628,19 @@ int loaddefinitions_game(const char *fileName, int32_t firstPass)
 void CopyTileToBitmap(short nSrcTile, short nDestTile, int xPos, int yPos);
 void DoTitle();
 
+// In a browser the game holds the mouse only while a level is played, as the
+// other games do. The menus and the title screens leave it to the page, whose
+// buttons (full screen, touch controls) could not be clicked otherwise: the
+// first key pressed would take the pointer away.
+static void ExWeb_HoldMouse(bool hold)
+{
+#ifdef __EMSCRIPTEN__
+    mouseLockToWindow(hold);
+#else
+    UNREFERENCED_PARAMETER(hold);
+#endif
+}
+
 // void TestSaveLoad();
 void LoadStatus();
 int FindGString(const char *str);
@@ -2109,6 +2122,9 @@ int Exhumed_app_main(int argc, char const* const* argv)
     int nMenu = 0; // TEMP
     int lateJoinRestored = 0;
 
+    char const *startupCommands[16];    // NNBuild: -cmd
+    int numStartupCommands = 0;
+
     // NNBuild: argv index of the first mmulti token after -net (0 = no -net).
     // Everything from there on belongs to the transport, not to us.
     int firstnet = 0;
@@ -2189,6 +2205,14 @@ int Exhumed_app_main(int argc, char const* const* argv)
                 i += nc - 1;        // the for-loop does the other ++
             }
             // ------------------------------------------------------------------
+            else if (!Bstrcasecmp(pOpt, "cmd") && i + 1 < argc)
+            {
+                // NNBuild: -cmd <console command>, run once the settings are
+                // read (the web page's ?cmd= uses it)
+                ++i;
+                if (numStartupCommands < ARRAY_SSIZE(startupCommands))
+                    startupCommands[numStartupCommands++] = argv[i];
+            }
             else if (Bstrcasecmp(pOpt, "nocreatures") == 0) {
                 bNoCreatures = kTrue;
             }
@@ -2599,6 +2623,16 @@ int Exhumed_app_main(int argc, char const* const* argv)
     if (screenshotDir && screenshotDir[0])
         Bstrncpyz(screenshot_dir, screenshotDir, sizeof(screenshot_dir));
 
+    for (i = 0; i < numStartupCommands; i++)
+        OSD_Dispatch(startupCommands[i]);
+
+#ifdef __EMSCRIPTEN__
+    // The settings are written when the game is quit, and a web page is not
+    // quit: its tab is closed. The page has them written as it is hidden
+    // (platform/web/index.html); menu_Menu does after a change of the volume.
+    g_saveSettings = [] { CONFIG_WriteSetup(2); };
+#endif
+
     // Like the sibling games, command-line muting wins over every setup/cvar
     // source.  It must happen after OSD_Exec(), otherwise mus_enabled from a
     // profile turns the track loader back on.
@@ -2714,6 +2748,8 @@ int Exhumed_app_main(int argc, char const* const* argv)
         bail2dos("Unable to connect");
     }
 
+    ExWeb_HoldMouse(false);
+
     if (doTitle)
     {
         while (!stopTitle)
@@ -2735,6 +2771,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
     }
 MENU:
     SavePosition = -1;
+    ExWeb_HoldMouse(false);
     nMenu = menu_Menu(0);
 
     // NNBuild: in Kex mode a new game means the remaster's campaign, not
@@ -2809,7 +2846,12 @@ STARTGAME2:
     if (ExNet_IsLateJoiner())
     {
         if (!ExNet_LoadLateJoinSnapshot())
+        {
+#ifdef __EMSCRIPTEN__
+            ExNet_WebBackToMenu("Cannot join the running match.");
+#endif
             goto EXITGAME;
+        }
         lateJoinRestored = 1;
         goto LATEJOIN_READY;
     }
@@ -2974,6 +3016,7 @@ LATEJOIN_READY:
     mysetbrightness((uint8_t)nGamma);
     tclocks2 = totalclock;
     CONTROL_BindsEnabled = 1;
+    ExWeb_HoldMouse(!bPlayback);
 
     // Normal level loads meet at the startup barrier. A late-join world was
     // already frozen, promoted and rebased by ExNet_LoadLateJoinSnapshot(), so
@@ -3305,6 +3348,7 @@ LATEJOIN_READY:
 // MENU2:
                 CONTROL_BindsEnabled = 0;
                 bInMove = kTrue;
+                ExWeb_HoldMouse(false);
                 nMenu = menu_Menu(1);
 
                 switch (nMenu)
@@ -3357,6 +3401,7 @@ LATEJOIN_READY:
                 totalclock = ototalclock = tclocks;
                 bInMove = kFalse;
                 CONTROL_BindsEnabled = 1;
+                ExWeb_HoldMouse(true);
                 RefreshStatus();
             }
             else if (KB_UnBoundKeyPressed(sc_F12))

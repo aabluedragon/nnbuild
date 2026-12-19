@@ -48,6 +48,9 @@ void ExNet_ReceiveGameFiles(void);             // joiner: block until the host's
 // host's EXSN image. On success the current world is restored and normal
 // new-level construction must be skipped.
 int  ExNet_LoadLateJoinSnapshot(void);
+#ifdef __EMSCRIPTEN__
+void ExNet_WebBackToMenu(const char *reason);  // the join came to nothing: the page loads again, at the menu; does not return
+#endif
 int  ExNet_IsLateJoiner(void);
 void ExNet_LevelStart(void);                   // ready barrier + tick reset, per level
 int  ExNet_WantsInput(void);                   // is a new tick's local input due? (gather gate)
