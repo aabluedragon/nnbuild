@@ -777,16 +777,21 @@ static void polymost_setPalswap(uint32_t index)
     glUniform2f(polymost1PalswapPosLoc, polymost1PalswapPos.x, polymost1PalswapPos.y);
 }
 
-static void polymost_setPalswapSize(uint32_t width, uint32_t height)
+static int32_t polymost_palswapRowHeight()
+{
+    constexpr int32_t columns = PALSWAP_TEXTURE_SIZE / 256;
+    constexpr int32_t rows = (MAXPALOOKUPS + columns - 1) / columns;
+    return numshades + ((numshades + 1) * rows <= PALSWAP_TEXTURE_SIZE);
+}
+
+static void polymost_setPalswapSize()
 {
     if (gl.currentShaderProgramID != polymost1CurrentShaderProgramID)
         return;
 
-    polymost1PalswapSize = { width*(1.f/PALSWAP_TEXTURE_SIZE),
-                             height*(1.f/PALSWAP_TEXTURE_SIZE) };
-
-    polymost1PalswapInnerSize = { (width-1)*(1.f/PALSWAP_TEXTURE_SIZE),
-                                  (height-1)*(1.f/PALSWAP_TEXTURE_SIZE) };
+    constexpr float texel = 1.f / PALSWAP_TEXTURE_SIZE;
+    polymost1PalswapSize = { 256 * texel, polymost_palswapRowHeight() * texel };
+    polymost1PalswapInnerSize = { 255 * texel, numshades * texel };
 
     glUniform2f(polymost1PalswapSizeLoc, polymost1PalswapInnerSize.x, polymost1PalswapInnerSize.y);
 }
@@ -1245,7 +1250,7 @@ bool polymost_glinit()
     glUniform1i(polymost1PaletteSamplerLoc, 2);
     glUniform1i(polymost1DetailSamplerLoc, 3);
     glUniform1i(polymost1GlowSamplerLoc, 4);
-    polymost_setPalswapSize(256, numshades+1);
+    polymost_setPalswapSize();
     polymost_setCurrentShaderProgram(polymost1BasicShaderProgramID);
     glUniform1i(polymost1TexSamplerLoc, 0);
     glUniform1i(polymost1PalSwapSamplerLoc, 1);
@@ -2053,16 +2058,20 @@ void uploadpalswap(int32_t palookupnum)
 
     int32_t column = palookupnum%(PALSWAP_TEXTURE_SIZE/256);
     int32_t row = palookupnum/(PALSWAP_TEXTURE_SIZE/256);
-    int32_t rowOffset = (numshades+1)*row;
-    if (rowOffset > PALSWAP_TEXTURE_SIZE)
+    int32_t const rowHeight = polymost_palswapRowHeight();
+    int32_t const rowOffset = rowHeight * row;
+    if (rowOffset + numshades > PALSWAP_TEXTURE_SIZE)
     {
         LOG_F(ERROR, "palswap data too large for tilesheet!");
         return;
     }
     //POGO: There was a reason why having an extra row of black pixels was necessary along the edge of the palswap (I believe it affected a particular IHV/GPU).
     //      It may be worth investigating what this reason was again, but for now, make sure we properly initialize this row.
-    static char blackPixels256[256] = {0};
-    glTexSubImage2D(GL_TEXTURE_2D, 0, 256*column, rowOffset+numshades, 256, 1, GL_RED, GL_UNSIGNED_BYTE, blackPixels256);
+    if (rowHeight > numshades)
+    {
+        static char blackPixels256[256] = {0};
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 256*column, rowOffset+numshades, 256, 1, GL_RED, GL_UNSIGNED_BYTE, blackPixels256);
+    }
     glTexSubImage2D(GL_TEXTURE_2D, 0, 256*column, rowOffset, 256, numshades, GL_RED, GL_UNSIGNED_BYTE, palookup[palookupnum]);
 }
 

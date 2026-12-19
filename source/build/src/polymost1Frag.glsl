@@ -62,7 +62,8 @@ void main()
     float shade = clamp((u_shade+clamp(u_visFactor*v_distance-0.5*u_shadeInterpolate,c_zero,u_numShades.x)), c_zero, u_numShades.x-c_one);
     float shadeFrac = mod(shade, c_one);
     float colorIndex = texture2D(s_palswap, vec2(color.r, floor(shade)*u_numShades.y)*u_palswapSize+u_palswapPos).r * c_basepalScale + c_basepalOffset;
-    float colorIndexNext = texture2D(s_palswap, u_palswapSize*vec2(color.r, (floor(shade)+c_one)*u_numShades.y)+u_palswapPos).r * c_basepalScale + c_basepalOffset;
+    float nextShade = min(floor(shade)+c_one, u_numShades.x-c_one);
+    float colorIndexNext = texture2D(s_palswap, u_palswapSize*vec2(color.r, nextShade*u_numShades.y)+u_palswapPos).r * c_basepalScale + c_basepalOffset;
     vec4 palettedColor = texture2D(s_palette, vec2(colorIndex, c_zero));
     vec4 palettedColorNext = texture2D(s_palette, vec2(colorIndexNext, c_zero));
     palettedColor.rgb = mix(palettedColor.rgb, palettedColorNext.rgb, shadeFrac*u_shadeInterpolate);
