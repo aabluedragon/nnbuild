@@ -114,6 +114,8 @@ void WeaponCheat(PLAYERp UNUSED(pp), char *UNUSED(cheat_string))
     TRAVERSE_CONNECT(pnum)
     {
         p = &Player[pnum];
+        if (!p->SpriteP)
+            continue;
         u = User[p->PlayerSprite];
 
         if (!TEST(p->Flags, PF_TWO_UZI))

@@ -596,6 +596,12 @@ void DukeBot_GetInput(int snum, input_t* syn)
     if (pSpr->sectnum == -1) // If we're in void, there's nothing else we can do. Bail.
         return;
 
+    if ((unsigned)goalp->i >= MAXSPRITES) // NNBuild: a host that only watches has no body to go for
+    {
+        bot->goalPlayer = snum;
+        goalp = p;
+    }
+
     // If we can't see our target, or, given a small random chance, find someone else.
     if ((bot->cycleCount % 8) == 0)
     {
@@ -617,7 +623,8 @@ void DukeBot_GetInput(int snum, input_t* syn)
         for (int32_t ALL_PLAYERS(otherPlayer))
         {
             auto pOther = g_player[otherPlayer].ps;
-            if (otherPlayer != snum && !(GTFLAGS(GAMETYPE_TDM) && p->team == pOther->team) && !pOther->dead_flag)
+            if (otherPlayer != snum && (unsigned)pOther->i < MAXSPRITES
+                && !(GTFLAGS(GAMETYPE_TDM) && p->team == pOther->team) && !pOther->dead_flag)
             {
                 int32_t curDist = DukeBot_GetDistWithDummy(snum, &sprite[pOther->i].xyz);
 

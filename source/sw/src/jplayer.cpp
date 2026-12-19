@@ -468,7 +468,7 @@ void computergetinput(int snum, SW_PACKET *syn)
 
     // If bot can't see the goal enemy, set target to himself so that he
     // will pick a new target
-    if (TEST(Player[goalplayer[snum]].Flags, PF_DEAD) || STD_RANDOM_RANGE(1000) > 800)
+    if (!Player[goalplayer[snum]].SpriteP || TEST(Player[goalplayer[snum]].Flags, PF_DEAD) || STD_RANDOM_RANGE(1000) > 800)
         goalplayer[snum] = snum;
     else
     {
@@ -486,7 +486,7 @@ void computergetinput(int snum, SW_PACKET *syn)
         for (i=connecthead; i>=0; i=connectpoint2[i])
             if (i != snum)
             {
-                if (TEST(Player[i].Flags, PF_DEAD))
+                if (!Player[i].SpriteP || TEST(Player[i].Flags, PF_DEAD))
                     continue;
 
                 x2 = Player[i].posx;

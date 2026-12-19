@@ -1892,6 +1892,8 @@ PlayerPart:
     TRAVERSE_CONNECT(pnum)
     {
         pp = Player + pnum;
+        if (!pp->SpriteP)   // NNBuild: a host that only watches
+            continue;
 
         // if player was on a sector object
         if (pp->sop_riding)

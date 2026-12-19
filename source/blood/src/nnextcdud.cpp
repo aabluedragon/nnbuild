@@ -1114,6 +1114,8 @@ void CUSTOMDUDE::ProcessEffects(void)
     for (i = connecthead; i >= 0; i = connectpoint2[i])
     {
         pPlay = gPlayer[i].pSprite;
+        if (!pPlay) // NNBuild: a host that only watches
+            continue;
         if (!CheckProximity(pPlay, pSpr, 2048) && !CanSee(pSpr, pPlay))
             continue;
 
@@ -1661,7 +1663,7 @@ void CUSTOMDUDE::Kill(int nFrom, int nDmgType, int nDmg)
             if (pPlayer->deathTime > 0 && pPlayer->fraggerId == pSpr->index)
                 pPlayer->fraggerId = -1;
 
-            if (pOpt->nGameType == kGameTypeCoop && pFrom->type == pPlayer->pSprite->type)
+            if (pOpt->nGameType == kGameTypeCoop && pPlayer->pSprite && pFrom->type == pPlayer->pSprite->type)
                 pPlayer->fragCount++;
         }
     }

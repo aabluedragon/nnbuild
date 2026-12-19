@@ -5762,6 +5762,8 @@ PlayerCheckDeath(PLAYERp pp, short Weapon)
     USERp u = User[pp->PlayerSprite];
     int SpawnZombie(PLAYERp pp, short);
 
+    if (!sp)   // NNBuild: a host that only watches has no body
+        return FALSE;
 
     // Store off what player was struck by
     pp->HitBy = Weapon;

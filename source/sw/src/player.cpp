@@ -1634,7 +1634,7 @@ DoPlayerWarpTeleporter(PLAYERp pp)
                 PLAYERp npp = &Player[pnum];
 
                 // if someone already standing there
-                if (npp->cursectnum == pp->cursectnum)
+                if (npp->SpriteP && npp->cursectnum == pp->cursectnum)
                 {
                     PlayerUpdateHealth(npp, -User[npp->PlayerSprite]->Health);  // Make sure he dies!
                     // telefraged by teleporting player
@@ -2499,6 +2499,9 @@ DoPlayerZrange(PLAYERp pp)
 {
     int ceilhit, florhit;
     short bakcstat;
+
+    if (!pp->SpriteP)   // NNBuild: a host that only watches has no body
+        return;
 
     // Don't let you fall if you're just slightly over a cliff
     // This function returns the highest and lowest z's

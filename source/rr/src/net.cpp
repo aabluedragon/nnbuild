@@ -1914,7 +1914,7 @@ char Net_PlayerSync2(void)
         pp = g_player[i].ps;
 
         updatecrc(crc, pp->q16horiz & 255);
-        updatecrc(crc, sprite[pp->i].extra & 255);
+        updatecrc(crc, ((unsigned)pp->i < MAXSPRITES ? sprite[pp->i].extra : 0) & 255);   // a dedicated host has no sprite
         updatecrc(crc, pp->bobcounter & 255);
     }
 

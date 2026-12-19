@@ -78,6 +78,8 @@ int DoActorNoise(ANIMATORp Action,short SpriteNum);
 int CanSeePlayer(short SpriteNum);
 int CanHitPlayer(short SpriteNum);
 int DoActorPickClosePlayer(short SpriteNum);
+SPRITEp ActorFirstTarget(SPRITEp self);
+void ActorsTargetNewPlayer(PLAYERp pp);
 int CloseRangeDist(SPRITEp sp1,SPRITEp sp2);
 int InitActorDecide(short SpriteNum);
 int DoActorDecide(short SpriteNum);

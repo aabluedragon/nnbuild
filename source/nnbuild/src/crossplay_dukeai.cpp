@@ -78,6 +78,7 @@ int NNB_DukeAI_SpriteIsEnemy(int spriteNum);
 int NNB_DukeAI_PlayerStatnum(void);
 int NNB_DukeAI_PlayerTileNumber(void);
 void NNB_DukeAI_BeginPlayerSprite(int spriteNum);
+void NNB_DukeAI_ForgetPlayer(int playerNum);
 int NNB_DukeAI_SpriteHealth(int spriteNum);
 void NNB_DukeAI_DamageActor(int spriteNum, int damage, int hitKind, int impactAng, int ownerSprite);
 void NNB_DukeAI_MoveActorsOnly(void);   // actors.cpp
@@ -718,6 +719,13 @@ void NNB_DukeAI_SetPlayerCount(int count)
         g_player[i].connected = 0;
 
     ud.multimode = count;
+}
+
+// This player number stands for somebody else from now on, or for nobody.
+void NNB_DukeAI_ForgetPlayer(int playerNum)
+{
+    if ((unsigned)playerNum < MAXPLAYERS)
+        g_dukeAIPlayerFresh[playerNum] = 0;
 }
 
 void NNB_DukeAI_SetPlayer(int playerNum, int spriteNum, int32_t x, int32_t y, int32_t z, int32_t ang, int16_t sectnum)
@@ -1483,6 +1491,7 @@ extern "C" int NNB_DukeAI_ReadState(int (*read)(void *, size_t, void *), void *c
         DukePlayer_t incoming;
         if (!get(&incoming, sizeof(incoming)))
             return -1;
+        G_MaybeAllocPlayer(i);   // (a newcomer has not met the others yet)
         if (g_player[i].ps)
             *g_player[i].ps = incoming;
     }

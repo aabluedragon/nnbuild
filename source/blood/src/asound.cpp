@@ -50,7 +50,7 @@ int nAmbChannels = 0;
 
 void ambProcess(void)
 {
-    if (!SoundToggle)
+    if (!SoundToggle || !gMe || !gMe->pSprite) // NNBuild: a host that only watches has no body to hear with
         return;
     for (int nSprite = headspritestat[kStatAmbience]; nSprite >= 0; nSprite = nextspritestat[nSprite])
     {

@@ -63,6 +63,7 @@ Things required to make savegames work:
 #include "player.h"
 #include "lists.h"
 #include "network.h"
+#include "ai.h"
 #include "netargs.h"   // NNBuild: unified multiplayer command-line flags
 #include "latejoin.h"  // NNBuild: joining a match that is already running
 #include "nnbjs.h"
@@ -5548,7 +5549,8 @@ static int32_t SW_CrossplayDukePlayerCanInheritSectorMotion(PLAYERp const pp)
 
 static int32_t SW_CrossplayDukePlayerInMovingSector(PLAYERp const pp, int16_t sectnum)
 {
-    if (pp == NULL || (unsigned)sectnum >= (unsigned)numsectors)
+    // A host that only watches has a place in the match but no body: nothing carries it.
+    if (pp == NULL || pp->SpriteP == NULL || (unsigned)sectnum >= (unsigned)numsectors)
         return 0;
 
     // SW's view-sector, player-sprite sector, and low/floor sector can briefly
@@ -6022,7 +6024,7 @@ static void SW_CrossplayDamagePlayersNearDukeLightningSprite(int32_t lightningSp
     TRAVERSE_CONNECT(pnum)
     {
         PLAYERp const pp = Player + pnum;
-        if (FindDistance2D(pp->posx - sp->x, pp->posy - sp->y) >= 768 ||
+        if (pp->SpriteP == NULL || FindDistance2D(pp->posx - sp->x, pp->posy - sp->y) >= 768 ||
             klabs(pp->posz - sp->z) > Z(96))
             continue;
 
@@ -16800,6 +16802,7 @@ int NNB_DukeAI_SpriteIsEnemy(int spriteNum);
 int NNB_DukeAI_PlayerStatnum(void);
 int NNB_DukeAI_PlayerTileNumber(void);
 void NNB_DukeAI_BeginPlayerSprite(int spriteNum);
+void NNB_DukeAI_ForgetPlayer(int playerNum);
 int NNB_DukeAI_DisplayPicnum(int spriteNum, int32_t camX, int32_t camY, int32_t camAng, uint16_t *cstat,
                             int *viewtypeStep);
 }
@@ -16807,6 +16810,11 @@ int NNB_DukeAI_DisplayPicnum(int spriteNum, int32_t camX, int32_t camY, int32_t 
 // While Duke's code runs, the host's player sprite has to look like Duke's own
 // player sprite; these hold what it really is.
 static int16_t g_swCrossplayDukeAIPlayerSprite = -1;
+// Which player each of Duke's player numbers stood for in the last tic, plus
+// one (0: nobody).  Only players with a body have a number there, in player
+// order and with no gaps: Duke's code always takes its player 0 to be real,
+// and a host that only watches, or a place somebody has left, is not.
+static uint8_t g_swCrossplayDukeAIPlayerOf[MAX_SW_PLAYERS_REG];
 static int16_t g_swCrossplayDukeAIPlayerPicnum;
 static int16_t g_swCrossplayDukeAIPlayerStat;
 static int16_t g_swCrossplayDukeAIPlayerYvel;
@@ -17988,14 +17996,18 @@ static void SW_CrossplayDukeAITick(void)
         return;
 
     // The player Duke's actors know as theirs: the same on every computer in a
-    // network game -- the first in the match -- never the one at this keyboard.
+    // network game -- the first in the match with a body (a host that only
+    // watches has none) -- never the one at this keyboard.
     // Each computer used to put its own player there, so an actor chasing a
     // player saw Duke's player sprite on one computer and a plain sprite on the
     // next, took another branch of its code and drew another random number, and
     // the match came apart (first seen after a level change with a newcomer).
-    PLAYERp const localPlayer = Player + connecthead;
-    if ((unsigned)localPlayer->PlayerSprite >= MAXSPRITES)
+    int32_t first = connecthead;
+    while (first >= 0 && (unsigned)Player[first].PlayerSprite >= MAXSPRITES)
+        first = connectpoint2[first];
+    if (first < 0)
         return;
+    PLAYERp const localPlayer = Player + first;
 
     g_swCrossplayDukeAITicAccumulator += NNB_CROSSPLAY_DUKE_TICS_PER_SEC;
     if (g_swCrossplayDukeAITicAccumulator < NNB_CROSSPLAY_SW_TICS_PER_SEC)
@@ -18011,16 +18023,34 @@ static void SW_CrossplayDukeAITick(void)
     int32_t mirroredCount = 0;
     int32_t pnum;
 
+    int8_t dukePlayer[MAX_SW_PLAYERS_REG];   // the number each player has on Duke's side, or -1
+    Bmemset(dukePlayer, -1, sizeof(dukePlayer));
+
     TRAVERSE_CONNECT(pnum)
     {
-        if ((unsigned)pnum >= MAXPLAYERS)
+        if ((unsigned)pnum >= ARRAY_SIZE(dukePlayer) || (unsigned)Player[pnum].PlayerSprite >= MAXSPRITES)
             continue;
 
-        if (pnum + 1 > mirroredCount)
-            mirroredCount = pnum + 1;
+        dukePlayer[pnum] = (int8_t)mirroredCount++;
     }
 
-    NNB_DukeAI_SetPlayerCount(mirroredCount > 0 ? mirroredCount : 1);
+    NNB_DukeAI_SetPlayerCount(mirroredCount);
+
+    // A number that stands for somebody else now (a player joined or left)
+    // starts anew: what was on the old player's face is not on the new one's.
+    for (int32_t i = 0; i < MAX_SW_PLAYERS_REG; ++i)
+    {
+        uint8_t who = 0;
+        TRAVERSE_CONNECT(pnum)
+            if ((unsigned)pnum < ARRAY_SIZE(dukePlayer) && dukePlayer[pnum] == i)
+                who = (uint8_t)(pnum + 1);
+
+        if (who != g_swCrossplayDukeAIPlayerOf[i])
+        {
+            g_swCrossplayDukeAIPlayerOf[i] = who;
+            NNB_DukeAI_ForgetPlayer(i);
+        }
+    }
 
     // The player sprite swapped into Duke's own STAT_PLAYER list is that first
     // player's (Duke's player 0, as BeginPlayerSprite says); the rest are
@@ -18033,12 +18063,11 @@ static void SW_CrossplayDukeAITick(void)
 
     TRAVERSE_CONNECT(pnum)
     {
-        if ((unsigned)pnum >= MAXPLAYERS)
+        if ((unsigned)pnum >= ARRAY_SIZE(dukePlayer) || dukePlayer[pnum] < 0)
             continue;
 
         PLAYERp const other = Player + pnum;
-        if ((unsigned)other->PlayerSprite >= MAXSPRITES)
-            continue;
+        int32_t const dukeNum = dukePlayer[pnum];
 
         int32_t mirroredAng = fix16_to_int(other->q16ang);
 
@@ -18046,21 +18075,21 @@ static void SW_CrossplayDukeAITick(void)
             mirroredAng = getangle(sprite[g_swCrossplaySelfTestFaceSprite].x - other->posx,
                                    sprite[g_swCrossplaySelfTestFaceSprite].y - other->posy);
 
-        NNB_DukeAI_SetPlayer(pnum, other->PlayerSprite, other->posx, other->posy, other->posz, mirroredAng,
+        NNB_DukeAI_SetPlayer(dukeNum, other->PlayerSprite, other->posx, other->posy, other->posz, mirroredAng,
                             other->cursectnum);
 
         // The view pitch, in Build's own units on both sides.  A slimer on the
         // player's face is drawn where Duke's actor code puts it, and that
         // calculation is entirely `100 - horiz` -- leaving this unsynced pins
         // the thing in place while the player looks up and down.
-        NNB_DukeAI_SetPlayerHoriz(pnum, other->q16horiz + other->q16horizoff);
+        NNB_DukeAI_SetPlayerHoriz(dukeNum, other->q16horiz + other->q16horizoff);
 
         // Duke's props that answer to the use key do it through CON's
         // `ifhitspace`, which reads the player's input bits -- so the host's key
         // state has to reach them.  Drinking from a broken hydrant, a toilet or a
         // smashed fountain is entirely this: TOILETWATER heals a point at a time
         // while the key is held, rate-limited by its own action count.
-        NNB_DukeAI_SetPlayerUseKey(pnum, (TEST_SYNC_KEY(other, SK_OPERATE) || g_swCrossplaySelfTestForceUseKey) ? 1
+        NNB_DukeAI_SetPlayerUseKey(dukeNum, (TEST_SYNC_KEY(other, SK_OPERATE) || g_swCrossplaySelfTestForceUseKey) ? 1
                                                                                                                : 0);
 
         // The fire key, which one piece of Duke's actor code reads directly: a
@@ -18074,7 +18103,7 @@ static void SW_CrossplayDukeAITick(void)
             int32_t const bombInHand = otherUser != NULL &&
                                        (otherUser->WeaponNum == WPN_GRENADE || otherUser->WeaponNum == WPN_MINE);
 
-            NNB_DukeAI_SetPlayerFireKey(pnum, (!bombInHand && (TEST_SYNC_KEY(other, SK_SHOOT) ||
+            NNB_DukeAI_SetPlayerFireKey(dukeNum, (!bombInHand && (TEST_SYNC_KEY(other, SK_SHOOT) ||
                                                               g_swCrossplaySelfTestForceFireKey))
                                                  ? 1
                                                  : 0);
@@ -18083,7 +18112,7 @@ static void SW_CrossplayDukeAITick(void)
         // ...and the real health, so Duke's own health tests are about the player
         // the host is actually running.
         if ((unsigned)other->PlayerSprite < MAXSPRITES && User[other->PlayerSprite] != NULL)
-            NNB_DukeAI_SetPlayerHealth(pnum, User[other->PlayerSprite]->Health);
+            NNB_DukeAI_SetPlayerHealth(dukeNum, User[other->PlayerSprite]->Health);
     }
 
     {
@@ -18248,8 +18277,8 @@ static void SW_CrossplayDukeAITick(void)
     int32_t damageForPlayer[MAX_SW_PLAYERS_REG] = {};
     TRAVERSE_CONNECT(pnum)
     {
-        if ((unsigned)pnum < ARRAY_SIZE(damageForPlayer))
-            damageForPlayer[pnum] = NNB_DukeAI_TakePlayerDamageFor(pnum);
+        if ((unsigned)pnum < ARRAY_SIZE(damageForPlayer) && dukePlayer[pnum] >= 0)
+            damageForPlayer[pnum] = NNB_DukeAI_TakePlayerDamageFor(dukePlayer[pnum]);
     }
 
     SW_CrossplayDukeAILeaveDukeSpace();
@@ -23676,7 +23705,7 @@ ManualPlayerDelete(void)
         {
             u = User[i];
             if (u->tgt_sp == pp->SpriteP)
-                u->tgt_sp = Player[0].SpriteP;
+                u->tgt_sp = ActorFirstTarget(&sprite[i]);
         }
 
         if (myconnectindex >= numplayers)
@@ -23831,7 +23860,8 @@ SinglePlayInput(PLAYERp pp)
 
         TRAVERSE_CONNECT(pnum)
         {
-            User[Player[pnum].PlayerSprite]->Health = 100;
+            if (Player[pnum].SpriteP)
+                User[Player[pnum].PlayerSprite]->Health = 100;
         }
     }
 }
@@ -24356,7 +24386,8 @@ SEND_MESSAGE:
                         {
                             if (TeamSendAll)
                                 SW_SendMessage(pnum, ds);
-                            else if (User[pp->PlayerSprite]->spal == User[Player[pnum].PlayerSprite]->spal)
+                            else if (pp->SpriteP && Player[pnum].SpriteP
+                                     && User[pp->PlayerSprite]->spal == User[Player[pnum].PlayerSprite]->spal)
                                 SW_SendMessage(pnum, ds);
                         }
                     }
@@ -25816,6 +25847,7 @@ static sw_crossplay_state_block_t const s_swCrossplayState[] =
     { &g_swCrossplayDukeNukePresses, sizeof(g_swCrossplayDukeNukePresses) },
     { &g_swCrossplayMirrorEjections, sizeof(g_swCrossplayMirrorEjections) },
     { &g_swCrossplayDukeAIPlayerSprite, sizeof(g_swCrossplayDukeAIPlayerSprite) },
+    { &g_swCrossplayDukeAIPlayerOf, sizeof(g_swCrossplayDukeAIPlayerOf) },
     { &g_swCrossplayDukeAIPlayerPicnum, sizeof(g_swCrossplayDukeAIPlayerPicnum) },
     { &g_swCrossplayDukeAIPlayerStat, sizeof(g_swCrossplayDukeAIPlayerStat) },
     { &g_swCrossplayDukeAIPlayerYvel, sizeof(g_swCrossplayDukeAIPlayerYvel) },

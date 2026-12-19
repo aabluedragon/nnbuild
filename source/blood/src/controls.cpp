@@ -819,7 +819,7 @@ void ctrlGetInput(void)
     gInput.strafe = clamp(gInput.strafe + input.strafe, -2048, 2048);
     gInput.q16turn = fix16_sadd(gInput.q16turn, input.q16turn);
     gInput.q16mlook = fix16_clamp(fix16_sadd(gInput.q16mlook, input.q16mlook), F16(-127)>>2, F16(127)>>2);
-    if (gMe && gMe->pXSprite->health != 0 && !gPaused && ((osd->flags & OSD_DRAW) != OSD_DRAW))
+    if (gMe && gMe->pXSprite && gMe->pXSprite->health != 0 && !gPaused && ((osd->flags & OSD_DRAW) != OSD_DRAW))
     {
         CONSTEXPR int upAngle = 289;
         CONSTEXPR int downAngle = -347;
@@ -896,7 +896,7 @@ void ctrlRadialWeaponMenu(const ControlInfo *pInput, const bool bReset)
     static int nMenuCooldown = 0;
     static int nOldMouseX = 0, nOldMouseY = 0;
 
-    if (bReset || !gMe || (gMe->pXSprite->health == 0))
+    if (bReset || !gMe || !gMe->pXSprite || (gMe->pXSprite->health == 0))
     {
         gWeaponRadialMenuState = nMenuCooldown = 0;
         if (gTimeSlowed)

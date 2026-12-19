@@ -879,6 +879,8 @@ SpawnUser(short SpriteNum, short id, STATEp state)
     u->Attach = -1;
     u->track = -1;
     u->tgt_sp = Player[0].SpriteP;
+    if (PlayerSpectates(Player))   // NNBuild: he has no body to go for
+        u->tgt_sp = ActorFirstTarget(&sprite[SpriteNum]);
     u->Radius = 220;
     u->Sibling = -1;
     u->flame = -1;

@@ -369,6 +369,41 @@ CanHitPlayer(short SpriteNum)
   !AIC - Pick a nearby player to be the actors target
 */
 
+// NNBuild: who a monster goes for before it has picked anybody: the first
+// player with a body. Player 0 has none when he is a host that only watches
+// (PlayerSpectates). With nobody in the match it is the monster's own sprite,
+// since the game's code takes for granted that there is one to look at;
+// ActorsTargetNewPlayer() puts that right when a player comes.
+SPRITEp
+ActorFirstTarget(SPRITEp self)
+{
+    short pnum;
+
+    TRAVERSE_CONNECT(pnum)
+    {
+        if (Player[pnum].SpriteP)
+            return Player[pnum].SpriteP;
+    }
+
+    return self;
+}
+
+// <pp> has just got a body: whoever had nobody to go for goes for him.
+void
+ActorsTargetNewPlayer(PLAYERp pp)
+{
+    if (!PlayerSpectates(Player) || !pp->SpriteP)
+        return;
+
+    for (int i = 0; i < MAXSPRITES; i++)
+    {
+        USERp u = User[i];
+
+        if (u && sprite[i].statnum != MAXSTATUS && &sprite[i] != pp->SpriteP && (!u->tgt_sp || u->tgt_sp == &sprite[i]))
+            u->tgt_sp = pp->SpriteP;
+    }
+}
+
 int
 DoActorPickClosePlayer(short SpriteNum)
 {
@@ -392,16 +427,7 @@ DoActorPickClosePlayer(short SpriteNum)
     // monster goes for it.
     u->tgt_sp = Player->SpriteP;
     if (PlayerSpectates(Player))
-    {
-        TRAVERSE_CONNECT(pnum)
-        {
-            if (!PlayerSpectates(&Player[pnum]))
-            {
-                u->tgt_sp = Player[pnum].SpriteP;
-                break;
-            }
-        }
-    }
+        u->tgt_sp = ActorFirstTarget(sp);
 
     if (TEST(u->Flags2, SPR2_DONT_TARGET_OWNER))
     {

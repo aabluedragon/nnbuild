@@ -3445,7 +3445,8 @@ ACTOR_STATIC void G_MoveTransports(void)
                                 }
                                 for (int TRAVERSE_CONNECT(otherPlayer))
                                 {
-                                    if (g_player[otherPlayer].ps->cursectnum == sprite[OW(spriteNum)].sectnum)
+                                    if ((unsigned)g_player[otherPlayer].ps->i < MAXSPRITES
+                                        && g_player[otherPlayer].ps->cursectnum == sprite[OW(spriteNum)].sectnum)
                                     {
                                         g_player[otherPlayer].ps->frag_ps         = playerNum;
                                         sprite[g_player[otherPlayer].ps->i].extra = 0;

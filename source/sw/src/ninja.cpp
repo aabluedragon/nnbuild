@@ -2467,6 +2467,8 @@ InitPlayerSprite(PLAYERp pp)
     pp->FadeAmt = 0;
     pp->DeathType = 0;
     PlayerUpdatePanelInfo(pp);
+
+    ActorsTargetNewPlayer(pp);
 }
 
 void

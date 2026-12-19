@@ -753,6 +753,28 @@ int main(int argc, char *argv[])
     SDL_SetEventFilter(sdlayer_mobilefilter, NULL);
 #endif
 
+    // Detect headless/console/dedicated mode before any window is created. The
+    // game layer parses these again for its own setup (muting sound etc.), but
+    // the startup/setup window is opened here, before app_main() parses the
+    // command line, so we must recognize them up front to suppress that too.
+    // A dedicated server has no operator at a screen, so it never needs a window
+    // or an OpenGL/graphics context - run it fully headless.
+    // (Before SDL's video starts for GTK, just below: that connects to the desktop
+    // of whoever starts the server, and the "dummy" driver initsystem() asks for
+    // came too late. The server then had a window, and took keys pressed in it.)
+    for (int ha = 1; ha < argc; ha++)
+    {
+        if (!argv[ha] || argv[ha][0] != '-') continue;
+        const char *a = argv[ha];
+        while (*a == '-') a++;                          // accept --headless and -hl
+        if (!Bstrcasecmp(a, "headless") || !Bstrcasecmp(a, "hl") ||
+            !Bstrcasecmp(a, "console") || !Bstrcasecmp(a, "dedicated") || !Bstrcasecmp(a, "dd"))
+        {
+            g_forceHeadless = 1;
+            break;
+        }
+    }
+
 #ifdef _WIN32
     UNREFERENCED_PARAMETER(hInst);
     UNREFERENCED_PARAMETER(hPrevInst);
@@ -767,30 +789,14 @@ int main(int argc, char *argv[])
 #elif defined(HAVE_GTK2)
     // Pre-initialize SDL video system in order to make sure XInitThreads() is called
     // before GTK starts talking to X11.
-    if (SDL_WasInit(SDL_INIT_VIDEO) != SDL_INIT_VIDEO)
-        SDL_InitSubSystem(SDL_INIT_VIDEO);
-
-    gtkbuild_init(&argc, &argv);
-#endif
-
-    // Detect headless/console/dedicated mode before any window is created. The
-    // game layer parses these again for its own setup (muting sound etc.), but
-    // the startup/setup window is opened here, before app_main() parses the
-    // command line, so we must recognize them up front to suppress that too.
-    // A dedicated server has no operator at a screen, so it never needs a window
-    // or an OpenGL/graphics context - run it fully headless.
-    for (int ha = 1; ha < argc; ha++)
+    if (!g_forceHeadless)
     {
-        if (!argv[ha] || argv[ha][0] != '-') continue;
-        const char *a = argv[ha];
-        while (*a == '-') a++;                          // accept --headless and -hl
-        if (!Bstrcasecmp(a, "headless") || !Bstrcasecmp(a, "hl") ||
-            !Bstrcasecmp(a, "console") || !Bstrcasecmp(a, "dedicated") || !Bstrcasecmp(a, "dd"))
-        {
-            g_forceHeadless = 1;
-            break;
-        }
+        if (SDL_WasInit(SDL_INIT_VIDEO) != SDL_INIT_VIDEO)
+            SDL_InitSubSystem(SDL_INIT_VIDEO);
+
+        gtkbuild_init(&argc, &argv);
     }
+#endif
 
 #ifdef EDUKE32_OSX
     osx_preopen();
@@ -956,6 +962,8 @@ int32_t initsystem(void)
         // drawing in the game loop. The net effect is a terminal-only server.
         LOG_F(INFO, "Headless mode: no window or graphics (dedicated console server).");
         SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
+        if (SDL_WasInit(SDL_INIT_VIDEO) == SDL_INIT_VIDEO)   // with another driver, by something before this
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
 #ifdef USE_OPENGL
         nogl = 1;
 #endif

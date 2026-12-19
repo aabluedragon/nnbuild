@@ -310,10 +310,10 @@ PlayerUpdateHealth(PLAYERp pp, short value)
 #define PANEL_HEALTH_YOFF 4
 #define HEALTH_ERASE 2401
 
-    if (Prediction)
+    if (Prediction || !pp->SpriteP)   // NNBuild: a host that only watches has no body
         return;
 
-    if (GodMode || PlayerSpectates(pp))   // NNBuild: a host that only watches is not hurt
+    if (GodMode)
     {
         if (value < 0)
             return;
@@ -613,7 +613,7 @@ PlayerUpdateKills(PLAYERp pp, short value)
             opp = Player + pnum;
 
             // for everyone on the same team
-            if (opp != pp && User[opp->PlayerSprite]->spal == User[pp->PlayerSprite]->spal)
+            if (opp != pp && opp->SpriteP && User[opp->PlayerSprite]->spal == User[pp->PlayerSprite]->spal)
             {
                 opp->Kills += value;
                 if (opp->Kills > 999)

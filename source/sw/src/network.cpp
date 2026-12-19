@@ -996,13 +996,16 @@ SWBOOL MyCommPlayerQuit(void)
                     void DoPlayerStopOperate(PLAYERp pp);
                     DoPlayerStopOperate(qpp);
                 }
-                SET(qpp->SpriteP->cstat, CSTAT_SPRITE_INVISIBLE);
-                RESET(qpp->SpriteP->cstat, CSTAT_SPRITE_BLOCK|CSTAT_SPRITE_BLOCK_HITSCAN|CSTAT_SPRITE_BLOCK_MISSILE);
-                InitBloodSpray(qpp->PlayerSprite,TRUE,-2);
-                InitBloodSpray(qpp->PlayerSprite,FALSE,-2);
-                qpp->SpriteP->ang = NORM_ANGLE(qpp->SpriteP->ang + 1024);
-                InitBloodSpray(qpp->PlayerSprite,FALSE,-1);
-                InitBloodSpray(qpp->PlayerSprite,TRUE,-1);
+                if (qpp->SpriteP)   // NNBuild: not a host that only watched
+                {
+                    SET(qpp->SpriteP->cstat, CSTAT_SPRITE_INVISIBLE);
+                    RESET(qpp->SpriteP->cstat, CSTAT_SPRITE_BLOCK|CSTAT_SPRITE_BLOCK_HITSCAN|CSTAT_SPRITE_BLOCK_MISSILE);
+                    InitBloodSpray(qpp->PlayerSprite,TRUE,-2);
+                    InitBloodSpray(qpp->PlayerSprite,FALSE,-2);
+                    qpp->SpriteP->ang = NORM_ANGLE(qpp->SpriteP->ang + 1024);
+                    InitBloodSpray(qpp->PlayerSprite,FALSE,-1);
+                    InitBloodSpray(qpp->PlayerSprite,TRUE,-1);
+                }
             }
 
             // have to reorder the connect list

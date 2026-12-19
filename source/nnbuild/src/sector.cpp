@@ -240,12 +240,16 @@ int __fastcall A_FindPlayer(spritetype *s, int *d)
 {
     if (ud.multimode < 2 && !g_netServerDedicated)
     {
-        auto const pPlayer = g_player[myconnectindex].ps;
+        // The only one there is: player 0, not "the one at this computer". When
+        // Duke's actors run in a Shadow Warrior match, that number is Shadow
+        // Warrior's, and is not the same on every computer.
+        int const   playerNum = G_GetFirstPlayingPlayer();
+        auto const  pPlayer   = g_player[playerNum].ps;
 
         if(d)
             *d = A_PlayerDistance(pPlayer, s);
 
-        return myconnectindex;
+        return playerNum;
     }
 
     {
@@ -2052,7 +2056,10 @@ void Sect_DamageCeiling_Internal(int const spriteNum, int const sectNum)
         {
             // [JM] Will refactor when I backport EVENT_DAMAGEHPLANE.
         GLASSBREAK_CODE:
-            A_SpawnCeilingGlass(g_player[myconnectindex].ps->i, sectNum, 10);
+        {
+            int const playerNum = G_GetFirstPlayingPlayer();   // (the same on every computer)
+            A_SpawnCeilingGlass(playerNum >= 0 ? g_player[playerNum].ps->i : spriteNum, sectNum, 10);
+        }
             A_PlaySound(GLASS_BREAKING, spriteNum);
 
             if (sector[sectNum].hitag == 0)

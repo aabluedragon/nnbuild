@@ -5197,7 +5197,9 @@ void viewDrawScreen(void)
                     if (gViewIndex == j) // skip self
                         continue;
                     spritetype *pSprite = gPlayer[j].pSprite;
-                    if (pSprite && (IsTargetTeammate(gView, pSprite) || !sectRangeIsFine(pSprite->sectnum))) // skip teammates/player at invalid sector
+                    if (!pSprite) // NNBuild: a host that only watches
+                        continue;
+                    if ((IsTargetTeammate(gView, pSprite) || !sectRangeIsFine(pSprite->sectnum))) // skip teammates/player at invalid sector
                         continue;
                     const int nDistEnemy = approxDist(gView->pSprite->x-pSprite->x, gView->pSprite->y-pSprite->y);
                     if (nDist > nDistEnemy) // enemy is closer than last compared enemy, set to found player
@@ -5221,7 +5223,7 @@ void viewDrawScreen(void)
                 i = connectpoint2[i];
                 tmp--;
             }
-            if (!sectRangeIsFine(pOther->pSprite->sectnum)) // sector is invalid, use self for crystal ball target
+            if (!pOther->pSprite || !sectRangeIsFine(pOther->pSprite->sectnum)) // sector is invalid, use self for crystal ball target
                 pOther = &gPlayer[gViewIndex];
             if (!waloff[CRYSTALBALLBUFFER])
             {

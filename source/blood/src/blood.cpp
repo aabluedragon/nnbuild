@@ -1087,7 +1087,7 @@ void DoQuickLoad(const bool bIgnoreMenu)
 
 static void DoQuickSave(void)
 {
-    if (gGameStarted && !gGameMenuMgr.m_bActive && gPlayer[myconnectindex].pXSprite->health != 0)
+    if (gGameStarted && !gGameMenuMgr.m_bActive && gPlayer[myconnectindex].pXSprite && gPlayer[myconnectindex].pXSprite->health != 0)
     {
         if (gLockManualSaving || gGameOptions.bPermaDeath) // if manual saving is locked
         {
@@ -1249,7 +1249,7 @@ void LocalKeys(void)
             break;
         case sc_Escape:
             keyFlushScans();
-            if (gGameStarted && !gDemo.bRecording && (gPlayer[myconnectindex].pXSprite->health != 0 || gGameOptions.nGameType != kGameTypeSinglePlayer))
+            if (gGameStarted && !gDemo.bRecording && ((gPlayer[myconnectindex].pXSprite && gPlayer[myconnectindex].pXSprite->health != 0) || gGameOptions.nGameType != kGameTypeSinglePlayer))
             {
                 if (!gGameMenuMgr.m_bActive)
                     gGameMenuMgr.Push(&menuMainWithSave,-1);
@@ -1326,7 +1326,7 @@ void LocalKeys(void)
         if (joy && !joyold)
         {
             JOYSTICK_ClearAllButtons();
-            if (gGameStarted && !gDemo.bRecording && (gPlayer[myconnectindex].pXSprite->health != 0 || gGameOptions.nGameType != kGameTypeSinglePlayer))
+            if (gGameStarted && !gDemo.bRecording && ((gPlayer[myconnectindex].pXSprite && gPlayer[myconnectindex].pXSprite->health != 0) || gGameOptions.nGameType != kGameTypeSinglePlayer))
             {
                 if (!gGameMenuMgr.m_bActive)
                     gGameMenuMgr.Push(&menuMainWithSave,-1);
