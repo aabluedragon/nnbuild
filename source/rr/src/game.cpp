@@ -181,6 +181,18 @@ static void gameTimerHandler(void)
     G_HandleSpecialKeys();
 }
 
+// Alt+Enter, which the engine handles (sdlayer.cpp), changed the video mode.
+static void G_FullscreenToggled(void)
+{
+    ud.setup.fullscreen = fullscreen;
+    ud.setup.xdim       = xres;
+    ud.setup.ydim       = yres;
+
+    onvideomodechange(bpp > 8);
+    g_restorePalette = -1;
+    G_UpdateScreenArea();
+}
+
 void G_HandleSpecialKeys(void)
 {
     // we need CONTROL_GetInput in order to pick up joystick button presses
@@ -191,20 +203,6 @@ void G_HandleSpecialKeys(void)
     }
 
 //    CONTROL_ProcessBinds();
-
-    if (/*g_networkMode != NET_DEDICATED_SERVER && */ALT_IS_PRESSED && KB_KeyPressed(sc_Enter))
-    {
-        if (videoSetGameMode(!ud.setup.fullscreen,ud.setup.xdim,ud.setup.ydim,ud.setup.bpp,ud.detail))
-        {
-            OSD_Printf(OSD_ERROR "Failed setting fullscreen video mode.\n");
-            if (videoSetGameMode(ud.setup.fullscreen, ud.setup.xdim, ud.setup.ydim, ud.setup.bpp, ud.detail))
-                G_GameExit("Failed to recover from failure to set fullscreen video mode.\n");
-        }
-        else ud.setup.fullscreen = !ud.setup.fullscreen;
-        KB_ClearKeyDown(sc_Enter);
-        g_restorePalette = 1;
-        G_UpdateScreenArea();
-    }
 
     if (KB_UnBoundKeyPressed(sc_F12))
     {
@@ -8689,6 +8687,8 @@ int RR_app_main(int argc, char const * const * argv)
             ud.setup.ydim = validmode[resIdx].ydim;
             ud.setup.bpp  = bpp;
         }
+
+        g_fullscreenToggledCallback = G_FullscreenToggled;
 
         if (REALITY && ud.setup.bpp != 32)
             G_GameExit("Duke Nukem 64 requires GL mode");

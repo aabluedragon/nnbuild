@@ -31,6 +31,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "gfx.h"
 #include "resource.h"
 #include "screen.h"
+#include "osdcmds.h"
+#include "view.h"
 
 RGB StdPal[32] = {
     { 0, 0, 0 },
@@ -344,8 +346,22 @@ void scrUnInit(void)
 }
 
 
+// Alt+Enter, which the engine handles (sdlayer.cpp), changed the video mode.
+static void scrFullscreenToggled(void)
+{
+    gSetup.fullscreen = fullscreen;
+    gSetup.xdim       = xres;
+    gSetup.ydim       = yres;
+
+    onvideomodechange(bpp > 8);
+    gfxSetClip(0, 0, xdim, ydim);
+    viewResizeView(gViewSize);
+}
+
 void scrSetGameMode(int vidMode, int XRes, int YRes, int nBits)
 {
+    g_fullscreenToggledCallback = scrFullscreenToggled;
+
     videoResetMode();
     //videoSetGameMode(vidMode, XRes, YRes, nBits, 0);
     if (videoSetGameMode(vidMode, XRes, YRes, nBits, gUpscaleFactor) < 0)

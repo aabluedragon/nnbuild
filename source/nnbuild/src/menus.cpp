@@ -706,14 +706,12 @@ static int Menu_FirstRenderableAnimationTile(int const baseTile, int const start
         return baseTile + startFrame;
     if (Menu_IsRenderableTile(baseTile))
         return baseTile;
-    if (Menu_IsRenderableTile(1441))
-        return 1441;
     return Menu_IsRenderableTile(APLAYER) ? APLAYER : -1;
 }
 
 static int Menu_PlayerPreviewTile(void)
 {
-    int const previewFrame = ((4 - ((int32_t)totalclock >> 4)) & 3);
+    int const previewFrame = ((int32_t)totalclock >> 4) & 3;
 
     if (P_ValidateSkin(ud.skin) && P_SkinHasEnemySpriteArt(ud.skin))
     {
@@ -725,12 +723,11 @@ static int Menu_PlayerPreviewTile(void)
                                                  previewFrame % max(skinFrames, 1));
     }
 
-    int const dukeTile = 1441 - (previewFrame * 5);
-    if (Menu_IsRenderableTile(dukeTile))
-        return dukeTile;
-    if (Menu_IsRenderableTile(1441))
-        return 1441;
-    return Menu_IsRenderableTile(APLAYER) ? APLAYER : -1;
+    // The player's own walk, seen from its second angle. Where it starts
+    // depends on the game: Ion Fury's is five tiles before Duke's, and Duke's
+    // last frame (1441) is an empty tile there, so the small APLAYER tile was
+    // drawn in its place once in every round.
+    return Menu_FirstRenderableAnimationTile(APLAYER, P_SkinWalkAction() + 1, 4, 5, previewFrame);
 }
 
 static void Menu_DrawPlayerPreview(int const pal)

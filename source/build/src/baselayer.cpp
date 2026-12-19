@@ -444,6 +444,7 @@ void joyReadButtons(int32_t *pResult) { *pResult = appactive ? joystick.bits : 0
 bool joyHasButton(int button) { return !!(joystick.validButtons & (1 << button)); }
 
 void (*g_fileDropCallback)(char const *);
+void (*g_fullscreenToggledCallback)(void);
 
 #if defined __linux || defined EDUKE32_BSD || defined __APPLE__
 # include <sys/mman.h>
@@ -633,7 +634,7 @@ void fill_glinfo(void)
     glinfo.bgra             = !!Bstrstr(glinfo.extensions, "GL_EXT_bgra");
     glinfo.bufferstorage    = !!Bstrstr(glinfo.extensions, "GL_ARB_buffer_storage");
     glinfo.debugoutput      = !!Bstrstr(glinfo.extensions, "GL_ARB_debug_output");
-    glinfo.depthclamp       = !!Bstrstr(glinfo.extensions, "GL_ARB_depth_clamp");
+    glinfo.depthclamp       = !!Bstrstr(glinfo.extensions, "GL_ARB_depth_clamp") || !!Bstrstr(glinfo.extensions, "GL_EXT_depth_clamp");
     glinfo.glsl             = !!Bstrstr(glinfo.extensions, "GL_ARB_shader_objects");
     glinfo.multitex         = !!Bstrstr(glinfo.extensions, "GL_ARB_multitexture");
     glinfo.occlusionqueries = !!Bstrstr(glinfo.extensions, "GL_ARB_occlusion_query");

@@ -553,14 +553,21 @@ $('showlog').onclick = ev => {
 // Full screen: the part of the page that holds the game fills the screen, and
 // the picture is scaled to fit. The button here does it, and so does
 // FULLSCREEN in the game's VIDEO SETUP, through Module.nnbFullscreen below. A
-// browser grants it only shortly after a key or a click; when it does not,
-// nothing happens.
+// browser grants it only shortly after a key or a click; when it does not, the
+// game is told (Module.nnbFullscreenRefused) and keeps its window's size.
+let askedToLeave = -1e9;      // when the game or the button last left the full screen
 function setFullscreen(on) {
   const stage = $('stage');
-  if (!on) { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+  if (!on) {
+    if (document.fullscreenElement) { askedToLeave = performance.now(); document.exitFullscreen().catch(() => {}); }
+  }
   else if (!document.fullscreenElement && stage.requestFullscreen)
     stage.requestFullscreen().then(() => $('canvas').focus())
-         .catch(err => addLog('The browser did not go full screen: ' + (err && err.message ? err.message : err)));
+         .catch(err => {
+           Module.nnbFullscreenRefused = true;
+           addLog('The browser did not go full screen: ' + (err && err.message ? err.message : err));
+         });
+  else if (!document.fullscreenElement) Module.nnbFullscreenRefused = true;
 }
 $('fullscreen').onclick = () => setFullscreen(!document.fullscreenElement);
 // Esc is the game's key for its menu and the browser's key for leaving full
@@ -788,7 +795,9 @@ function programEnded(err) {
 // back, and the browser keeps that key press to itself. The game should get it
 // too (Esc opens its menu, which also pauses it), so the page passes one on
 // whenever the browser takes the mouse back. It does not when the game let go
-// of the mouse itself, or when this browser delivered the key after all.
+// of the mouse itself, or when this browser delivered the key after all. A
+// browser also takes the mouse as the full screen ends: when the game asked for
+// that (Alt+Enter), the page takes the mouse again and the game goes on.
 let hadMouse = false, releasedByGame = 0, realEscape = 0;
 if (document.exitPointerLock) {
   const release = document.exitPointerLock.bind(document);
@@ -802,8 +811,14 @@ document.addEventListener('pointerlockchange', () => {
     if (now - releasedByGame < 500 || now - realEscape < 500) return;
     const key = type => window.dispatchEvent(new KeyboardEvent(type,
       { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
-    key('keydown');
-    setTimeout(() => key('keyup'), 120);     // long enough for the game to see the key held
+    const escape = () => {
+      key('keydown');
+      setTimeout(() => key('keyup'), 120);   // long enough for the game to see the key held
+    };
+    if (now - askedToLeave < 2000) {
+      const again = $('canvas').requestPointerLock();
+      if (again && again.catch) again.catch(escape);
+    } else escape();
   }, 60);
   hadMouse = has;
 });

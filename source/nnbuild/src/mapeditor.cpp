@@ -132,6 +132,7 @@ ImFont *editorFont, *gameFont;
 float gameFontScale;
 int lastGuiFrame;
 void (*gameFileDrop)(char const *);
+void (*gameFullscreenToggled)();
 ImVec2 planOrigin, planMin, planMax, sceneMin, sceneMax;
 float planZoom = .1f;
 vec3_t camera;
@@ -903,6 +904,9 @@ bool beginEditor()
     FX_StopAllSounds();
     gameFileDrop = g_fileDropCallback;
     g_fileDropCallback = mapDropped;
+    // the editor has a video mode of its own, which is not the game's to store
+    gameFullscreenToggled = g_fullscreenToggledCallback;
+    g_fullscreenToggledCallback = nullptr;
     styleEditor();
     editorInput();
     rebuildTileFilter();
@@ -1068,6 +1072,7 @@ void leaveEditor()
     releaseThumbnails(styledContext == ImGui::GetCurrentContext());
     gameInput();
     g_fileDropCallback = gameFileDrop;
+    g_fullscreenToggledCallback = gameFullscreenToggled;
     mode = Mode::Menu;
     board = {};
     undo.clear();

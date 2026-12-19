@@ -31,6 +31,239 @@
 BuildGLState gl;
 GLuint samplerObjectIDs[NUM_SAMPLERS];
 
+#if defined RENDERTYPESDL && SDL_MAJOR_VERSION >= 2
+#ifdef __EMSCRIPTEN__
+extern void *buildgl_webGetProcAddress(const char *name);
+#endif
+
+// A framebuffer of the game's own to draw the picture into, where the picture
+// is not shown as it is drawn:
+// - full screen on a desktop: the window covers the screen and the picture has
+//   the size of the video mode, so it is scaled up when it is shown;
+// - in the browser, which may show the canvas between two calls of the engine
+//   and must only ever see finished pictures.
+// While it exists, whatever binds framebuffer 0 gets this one instead.
+static struct
+{
+    GLuint  framebuffer, color, depthStencil;
+    GLsizei width, height;
+} backbuffer;
+
+// Loaded here rather than by glad, which only knows these names from OpenGL
+// 3.0 on: macOS gives a 2.1 context that has them as an extension.
+static struct
+{
+    bool checked, usable;
+
+    PFNGLBINDFRAMEBUFFERPROC         BindFramebuffer;
+    PFNGLBINDRENDERBUFFERPROC        BindRenderbuffer;
+    PFNGLBLITFRAMEBUFFERPROC         BlitFramebuffer;
+    PFNGLCHECKFRAMEBUFFERSTATUSPROC  CheckFramebufferStatus;
+    PFNGLDELETEFRAMEBUFFERSPROC      DeleteFramebuffers;
+    PFNGLDELETERENDERBUFFERSPROC     DeleteRenderbuffers;
+    PFNGLFRAMEBUFFERRENDERBUFFERPROC FramebufferRenderbuffer;
+    PFNGLGENFRAMEBUFFERSPROC         GenFramebuffers;
+    PFNGLGENRENDERBUFFERSPROC        GenRenderbuffers;
+    PFNGLRENDERBUFFERSTORAGEPROC     RenderbufferStorage;
+} fbo;
+
+template <typename T> static bool buildgl_loadFramebufferProc(T &proc, char const *name)
+{
+    proc = (T)SDL_GL_GetProcAddress(name);
+
+    if (!proc)
+    {
+        char extName[64];
+        Bsnprintf(extName, sizeof(extName), "%sEXT", name);
+        proc = (T)SDL_GL_GetProcAddress(extName);
+    }
+
+    return proc != nullptr;
+}
+
+bool buildgl_canUseBackbuffer(void)
+{
+    if (fbo.checked)
+        return fbo.usable;
+
+    fbo.checked = true;
+
+    auto has = [](char const *name) { return glinfo.extensions && Bstrstr(glinfo.extensions, name); };
+
+#ifndef __EMSCRIPTEN__
+    // a driver may hand out an address for a function it does not support
+    if (GLVersion.major < 3 && !has("GL_ARB_framebuffer_object")
+        && !(has("GL_EXT_framebuffer_object") && has("GL_EXT_framebuffer_blit") && has("GL_EXT_packed_depth_stencil")))
+        return false;
+#endif
+
+    fbo.usable = buildgl_loadFramebufferProc(fbo.BindFramebuffer, "glBindFramebuffer")
+              && buildgl_loadFramebufferProc(fbo.BindRenderbuffer, "glBindRenderbuffer")
+              && buildgl_loadFramebufferProc(fbo.BlitFramebuffer, "glBlitFramebuffer")
+              && buildgl_loadFramebufferProc(fbo.CheckFramebufferStatus, "glCheckFramebufferStatus")
+              && buildgl_loadFramebufferProc(fbo.DeleteFramebuffers, "glDeleteFramebuffers")
+              && buildgl_loadFramebufferProc(fbo.DeleteRenderbuffers, "glDeleteRenderbuffers")
+              && buildgl_loadFramebufferProc(fbo.FramebufferRenderbuffer, "glFramebufferRenderbuffer")
+              && buildgl_loadFramebufferProc(fbo.GenFramebuffers, "glGenFramebuffers")
+              && buildgl_loadFramebufferProc(fbo.GenRenderbuffers, "glGenRenderbuffers")
+              && buildgl_loadFramebufferProc(fbo.RenderbufferStorage, "glRenderbufferStorage");
+
+    return fbo.usable;
+}
+
+void buildgl_destroyBackbuffer(void)
+{
+    if (backbuffer.framebuffer || backbuffer.color || backbuffer.depthStencil)
+    {
+        fbo.BindFramebuffer(GL_FRAMEBUFFER, 0);
+        fbo.DeleteFramebuffers(1, &backbuffer.framebuffer);
+        fbo.DeleteRenderbuffers(1, &backbuffer.color);
+        fbo.DeleteRenderbuffers(1, &backbuffer.depthStencil);
+    }
+
+    backbuffer = {};
+}
+
+bool buildgl_setBackbuffer(int const width, int const height)
+{
+    if (!buildgl_canUseBackbuffer())
+        return false;
+
+    if (backbuffer.framebuffer && backbuffer.width == width && backbuffer.height == height)
+    {
+        fbo.BindFramebuffer(GL_FRAMEBUFFER, backbuffer.framebuffer);
+        return true;
+    }
+
+    buildgl_destroyBackbuffer();
+
+    fbo.GenFramebuffers(1, &backbuffer.framebuffer);
+    fbo.GenRenderbuffers(1, &backbuffer.color);
+    fbo.GenRenderbuffers(1, &backbuffer.depthStencil);
+
+    if (backbuffer.framebuffer && backbuffer.color && backbuffer.depthStencil)
+    {
+        fbo.BindFramebuffer(GL_FRAMEBUFFER, backbuffer.framebuffer);
+
+        fbo.BindRenderbuffer(GL_RENDERBUFFER, backbuffer.color);
+        fbo.RenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, width, height);
+        fbo.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, backbuffer.color);
+
+        fbo.BindRenderbuffer(GL_RENDERBUFFER, backbuffer.depthStencil);
+        fbo.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+        fbo.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, backbuffer.depthStencil);
+        fbo.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, backbuffer.depthStencil);
+        fbo.BindRenderbuffer(GL_RENDERBUFFER, 0);
+
+        if (fbo.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+        {
+            backbuffer.width  = width;
+            backbuffer.height = height;
+            return true;
+        }
+    }
+
+    buildgl_destroyBackbuffer();
+    return false;
+}
+
+// Copies the picture to the window, whose size is outWidth by outHeight, into
+// the given rectangle (from the top left), and leaves the window's framebuffer
+// bound: buildgl_rebindBackbuffer() goes back to the picture's.
+bool buildgl_presentBackbuffer(int const x, int const y, int const width, int const height, int const outWidth, int const outHeight)
+{
+    if (!backbuffer.framebuffer)
+        return false;
+
+    GLboolean const scissor = glIsEnabled(GL_SCISSOR_TEST);
+    if (scissor)
+        glDisable(GL_SCISSOR_TEST);
+
+    fbo.BindFramebuffer(GL_READ_FRAMEBUFFER, backbuffer.framebuffer);
+    fbo.BindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+
+    if (width != outWidth || height != outHeight)
+    {
+        GLfloat   clearColor[4];
+        GLboolean colorMask[4];
+
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
+        glGetBooleanv(GL_COLOR_WRITEMASK, colorMask);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        glClearColor(0.f, 0.f, 0.f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
+        glColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
+    }
+
+    // whole multiples stay sharp
+    bool const sharp = width % backbuffer.width == 0 && height % backbuffer.height == 0;
+    int const  bottom = outHeight - (y + height);
+
+    fbo.BlitFramebuffer(0, 0, backbuffer.width, backbuffer.height, x, bottom, x + width, bottom + height,
+                        GL_COLOR_BUFFER_BIT, sharp ? GL_NEAREST : GL_LINEAR);
+
+    fbo.BindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    if (scissor)
+        glEnable(GL_SCISSOR_TEST);
+
+    return true;
+}
+
+void buildgl_rebindBackbuffer(void)
+{
+    if (backbuffer.framebuffer)
+        fbo.BindFramebuffer(GL_FRAMEBUFFER, backbuffer.framebuffer);
+}
+
+static PFNGLBINDFRAMEBUFFERPROC    driverBindFramebuffer;
+static PFNGLBINDFRAMEBUFFEREXTPROC driverBindFramebufferEXT;
+
+static void APIENTRY buildgl_bindFramebuffer(GLenum target, GLuint framebuffer)
+{
+    if (!framebuffer && backbuffer.framebuffer)
+        fbo.BindFramebuffer(target, backbuffer.framebuffer);
+    else
+        driverBindFramebuffer(target, framebuffer);
+}
+
+static void APIENTRY buildgl_bindFramebufferEXT(GLenum target, GLuint framebuffer)
+{
+    if (!framebuffer && backbuffer.framebuffer)
+        fbo.BindFramebuffer(target, backbuffer.framebuffer);
+    else
+        driverBindFramebufferEXT(target, framebuffer);
+}
+
+// What glad loads the OpenGL functions through. A new context: the functions
+// above are looked up again too.
+void *buildgl_getProcAddress(const char *name)
+{
+#ifdef __EMSCRIPTEN__
+    void *const proc = buildgl_webGetProcAddress(name);
+#else
+    void *const proc = SDL_GL_GetProcAddress(name);
+#endif
+
+    fbo.checked = fbo.usable = false;
+
+    if (proc && !Bstrcmp(name, "glBindFramebuffer"))
+    {
+        driverBindFramebuffer = (PFNGLBINDFRAMEBUFFERPROC)proc;
+        return (void *)buildgl_bindFramebuffer;
+    }
+
+    if (proc && !Bstrcmp(name, "glBindFramebufferEXT"))
+    {
+        driverBindFramebufferEXT = (PFNGLBINDFRAMEBUFFEREXTPROC)proc;
+        return (void *)buildgl_bindFramebufferEXT;
+    }
+
+    return proc;
+}
+#endif
+
 void buildgl_outputDebugMessage(uint8_t severity, const char* format, ...)
 {
     if (!glinfo.debugoutput || r_polymostDebug < severity)

@@ -313,6 +313,10 @@ extern void (*keypresscallback)(int32_t,int32_t);
 extern void (*g_mouseCallback)(int32_t,int32_t);
 extern void (*g_controllerHotplugCallback)(void);
 extern void (*g_fileDropCallback)(const char*);
+// Alt+Enter switches between a window and the full screen, in every game that
+// sets this: it is called after the switch, for the game to store the new video
+// mode (fullscreen, xres, yres) and to fit its view to it.
+extern void (*g_fullscreenToggledCallback)(void);
 extern char g_controllerSupportFlags;
 enum
 {

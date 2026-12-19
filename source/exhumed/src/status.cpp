@@ -153,6 +153,11 @@ int BuildStatusAnim(int val, int nFlags)
 
 void RefreshStatus()
 {
+    // Before InitStatus() there is no status bar to refresh. A video mode set
+    // that early (a startup command, Alt+Enter) went round for ever in here.
+    if (!nMeterRange)
+        return;
+
     short nLives = nPlayerLives[nLocalPlayer];
     if (nLives < 0 || nLives > kMaxPlayerLives) {
         bail2dos("illegal value for nPlayerLives #%d\n", nLocalPlayer);

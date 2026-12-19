@@ -1538,15 +1538,20 @@ static void resizeglcheck(void)
 
     float m[4][4];
     Bmemset(m,0,sizeof(m));
-    float const nearclip = 4.f / (gxyaspect * gyxscale * 512.f);
+    // The near plane is eight times as far away as where the walls themselves
+    // are cut off (SCISDIST). Depth clamping draws what lies between the two;
+    // without it (WebGL and OpenGL ES where the extension is missing) a player
+    // who stood against a wall and turned looked through it, so there the near
+    // plane has to be as close as the walls can come.
+    float const nearclip = (glinfo.depthclamp ? 4.f : 0.49f * SCISDIST) / (gxyaspect * gyxscale * 512.f);
     m[0][0] = 1.f;
     m[1][1] = fxdimen / (fydimen * ratio);
     m[2][0] = 2.f * ghoriz2 * gstang / fxdimen;
     m[2][1] = 2.f * (ghoriz2 * gctang + ghorizcorrect) / fydimen;
     m[2][3] = 1.f;
 #ifdef __EMSCRIPTEN__
-    // WebGL has no depth clamp. An infinite far plane keeps parallax skies
-    // visible beyond the desktop far plane while preserving the near plane.
+    // Not every browser can clamp depth (EXT_depth_clamp). An infinite far
+    // plane keeps parallax skies visible beyond the desktop far plane.
     m[2][2] = 1.f;
     m[3][2] = -2.f * nearclip;
 #else

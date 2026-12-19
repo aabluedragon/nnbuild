@@ -78,6 +78,14 @@ extern GLuint samplerObjectIDs[NUM_SAMPLERS];
 # define buildgl_debugMessageInsert glDebugMessageInsertKHR
 #endif
 
+// The game's picture in a framebuffer of its own, see glbuild.cpp.
+extern bool buildgl_canUseBackbuffer(void);
+extern bool buildgl_setBackbuffer(int width, int height);
+extern void buildgl_destroyBackbuffer(void);
+extern bool buildgl_presentBackbuffer(int x, int y, int width, int height, int outWidth, int outHeight);
+extern void buildgl_rebindBackbuffer(void);
+extern void *buildgl_getProcAddress(const char *name);
+
 extern void buildgl_activeTexture(GLenum texture);
 extern void buildgl_bindBuffer(GLenum target, uint32_t bufferID);
 extern void buildgl_bindSamplerObject(int texunit, int32_t pth_method);

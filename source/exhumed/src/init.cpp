@@ -51,6 +51,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "lighting.h"
 #include "anims.h"
 #include "input.h"
+#include "osdcmds.h"
 #include "util.h"
 #include <stdio.h>
 #include <string.h>
@@ -453,6 +454,17 @@ void ResetEngine()
     numframes = 0;
 }
 
+// Alt+Enter, which the engine handles (sdlayer.cpp), changed the video mode.
+static void FullscreenToggled()
+{
+    gSetup.fullscreen = fullscreen;
+    gSetup.xdim       = xres;
+    gSetup.ydim       = yres;
+
+    onvideomodechange(bpp > 8);
+    UpdateScreenSize();
+}
+
 void InstallEngine()
 {
     // initgroupfile("stuff.dat");
@@ -501,6 +513,8 @@ void InstallEngine()
         LOG_F(ERROR, "G_Startup: There was a problem initializing the engine: %s", engineerrstr);
         exit(6);
     }
+    g_fullscreenToggledCallback = FullscreenToggled;
+
     if (videoSetGameMode(gSetup.fullscreen, gSetup.xdim, gSetup.ydim, gSetup.bpp, 0) < 0)
     {
         LOG_F(ERROR, "Failure setting video mode %dx%dx%d %s! Trying next mode...", gSetup.xdim, gSetup.ydim,

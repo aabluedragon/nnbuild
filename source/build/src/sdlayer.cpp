@@ -58,12 +58,6 @@
 
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
-# ifdef USE_OPENGL
-extern bool buildgl_webSetBackbuffer(int width, int height);
-extern void buildgl_webDestroyBackbuffer();
-extern void buildgl_webPresentBackbuffer();
-extern void *buildgl_webGetProcAddress(const char *);
-# endif
 
 // The web build. A browser delivers keys, mouse movement, timers and sound only
 // between two turns of the page's code, never during one. Showing a frame gives
@@ -239,6 +233,12 @@ static int sdlayer_webIsFullscreen(void)
 {
     return EM_ASM_INT({ return document.fullscreenElement ? 1 : 0; });
 }
+
+// The browser refused since the last call.
+static int sdlayer_webFullscreenRefused(void)
+{
+    return EM_ASM_INT({ var refused = Module['nnbFullscreenRefused'] ? 1 : 0; Module['nnbFullscreenRefused'] = 0; return refused; });
+}
 #endif
 
 #if SDL_MAJOR_VERSION >= 2
@@ -274,6 +274,12 @@ char g_forceHeadless=0;
 static SDL_Surface *sdl_surface/*=NULL*/;
 
 static vec2_t sdl_resize;
+static bool   sdl_toggleFullscreen;   // Alt+Enter was pressed
+static vec2_t sdl_windowSize;         // the picture's size before that,
+static vec2_t sdl_fullscreenSize;     // and the one it got on the full screen
+#ifdef __EMSCRIPTEN__
+static bool   sdl_leftFullscreen;     // the page is no longer full screen, or the browser refused it
+#endif
 static int sdl_minimized;
 
 #if SDL_MAJOR_VERSION >= 2
@@ -1713,20 +1719,22 @@ void videoGetModes(int display)
         if (mode.x > dispmode.w || mode.y > dispmode.h || !SDL_CHECKMODE(mode.x, mode.y))
             continue;
 
-        // 8-bit == Software, 32-bit == OpenGL
 #ifdef __EMSCRIPTEN__
         // On a web page every size can be shown full screen: the page scales
         // the picture (sdlayer_webSetFullscreen).
-        SDL_ADDMODE(mode.x, mode.y, 8, 1);
+        int const canBeFullscreen = 1;
 #else
-        SDL_ADDMODE(mode.x, mode.y, 8, 0);
+        int const canBeFullscreen = 0;
 #endif
+
+        // 8-bit == Software, 32-bit == OpenGL
+        SDL_ADDMODE(mode.x, mode.y, 8, canBeFullscreen);
 
 #ifdef USE_OPENGL
         if (nogl)
             continue;
 
-        SDL_ADDMODE(mode.x, mode.y, 32, 0);
+        SDL_ADDMODE(mode.x, mode.y, 32, canBeFullscreen);
 #endif
     }
 
@@ -1780,7 +1788,8 @@ int32_t videoCheckMode(int32_t *x, int32_t *y, int32_t c, int32_t fs, int32_t fo
     }
 
 #ifdef ANY_WINDOWED_SIZE
-    if (!forced && (fs&1) == 0 && (nearest < 0 || (validmode[nearest].xdim!=*x || validmode[nearest].ydim!=*y)))
+    // Any size can be shown full screen as well: the picture is scaled to it.
+    if (!forced && (nearest < 0 || (validmode[nearest].xdim!=*x || validmode[nearest].ydim!=*y)))
         return 0x7fffffffl;
 #endif
 
@@ -1825,8 +1834,8 @@ static void destroy_window_resources()
 
     if (sdl_context)
     {
-#if defined(__EMSCRIPTEN__) && defined(USE_OPENGL)
-        buildgl_webDestroyBackbuffer();
+#ifdef USE_OPENGL
+        buildgl_destroyBackbuffer();
 #endif
         SDL_GL_DeleteContext(sdl_context);
     }
@@ -1922,6 +1931,70 @@ void sdlayer_setvideomode_opengl(void)
 }
 #endif  // defined USE_OPENGL
 
+#if SDL_MAJOR_VERSION >= 2
+// Where the picture goes on a window that does not have its size: in the
+// middle, as large as fits, in its own shape. Two classic modes, 320x200 and
+// 640x400, were made for a 4 by 3 screen.
+static SDL_Rect sdlayer_pictureRect(int const width, int const height)
+{
+    bool const   classic = (xres == 320 && yres == 200) || (xres == 640 && yres == 400);
+    double const aspect  = classic ? 4.0 / 3.0 : (double)xres / yres;
+
+    SDL_Rect r = { 0, 0, width, (int)lrint(width / aspect) };
+
+    if (r.h > height)
+    {
+        r.h = height;
+        r.w = (int)lrint(height * aspect);
+    }
+
+    // no thin bars for a picture that has the screen's shape but for rounding
+    if ((width - r.w) * 100 <= width)
+        r.w = width;
+    if ((height - r.h) * 100 <= height)
+        r.h = height;
+
+    r.x = (width - r.w) >> 1;
+    r.y = (height - r.h) >> 1;
+
+    return r;
+}
+
+// The mouse is somewhere on the window; g_mouseAbs is where that is on the picture.
+static vec2_t sdlayer_windowToPicture(int const x, int const y)
+{
+    int width, height;
+    SDL_GetWindowSize(sdl_window, &width, &height);
+
+    if (!fullscreen || xres <= 0 || yres <= 0 || (width == xres && height == yres))
+        return { x, y };
+
+    SDL_Rect const r = sdlayer_pictureRect(width, height);
+
+    return { clamp((int)((int64_t)(x - r.x) * xres / max(r.w, 1)), 0, xres - 1),
+             clamp((int)((int64_t)(y - r.y) * yres / max(r.h, 1)), 0, yres - 1) };
+}
+
+# if defined USE_OPENGL && !defined __EMSCRIPTEN__
+static bool sdlayer_canScalePicture(void) { return nogl || buildgl_canUseBackbuffer(); }
+
+// Full screen, the window covers the whole screen. A picture of another size is
+// drawn into a framebuffer of its own, and scaled to the window when it is
+// shown. Checked after every frame as well: a window manager can take its time.
+static void sdlayer_updateBackbuffer(void)
+{
+    if (nogl || !sdl_window)
+        return;
+
+    int width, height;
+    SDL_GL_GetDrawableSize(sdl_window, &width, &height);
+
+    if (!fullscreen || (width == xres && height == yres) || !buildgl_setBackbuffer(xres, yres))
+        buildgl_destroyBackbuffer();
+}
+# endif
+#endif
+
 //
 // setvideomode() -- set SDL video mode
 //
@@ -1941,11 +2014,17 @@ int32_t setvideomode_sdlcommon(int32_t *x, int32_t *y, int32_t c, int32_t fs, in
 
     startwin_close();
 
+#ifdef __EMSCRIPTEN__
+    // The web page keeps its window and the mouse in it: a mouse let go of here
+    // looks like the browser's Esc to the page, which opens the game's menu.
+    UNREFERENCED_PARAMETER(regrab);
+#else
     if (g_mouseGrabbed)
     {
         *regrab = 1;
         mouseGrabInput(0);
     }
+#endif
 
     while (lockcount) videoEndDrawing();
 
@@ -2057,7 +2136,13 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
     int const borderless = (r_borderless == 1 || (r_borderless == 2 && matchedResolution)) ? SDL_WINDOW_BORDERLESS : 0;
 
 #ifndef __EMSCRIPTEN__   // the web build's full screen is the page's, see sdlayer_webSetFullscreen
-    if (fs)
+# ifdef USE_OPENGL
+    bool const canScale = sdlayer_canScalePicture();
+# else
+    bool const canScale = true;
+# endif
+
+    if (fs && !canScale)
     {
         SDL_DisplayMode dispmode = { 0, x, y, maxrefreshfreq, nullptr }, newmode;
 
@@ -2093,7 +2178,7 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
 # ifdef USE_OPENGL
     if (!nogl && c > 8)
     {
-        if (!buildgl_webSetBackbuffer(x, y))
+        if (!buildgl_setBackbuffer(x, y))
         {
             LOG_F(ERROR, "Could not create the WebGL framebuffer.");
             destroy_window_resources();
@@ -2102,7 +2187,7 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
         }
     }
     else if (!nogl)
-        buildgl_webDestroyBackbuffer();
+        buildgl_destroyBackbuffer();
 # endif
     sdlayer_webSetFullscreen(fs);
     (void)borderless;
@@ -2112,8 +2197,9 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
         // NNBuild: use desktop (borderless) fullscreen rather than exclusive mode-changing
         // fullscreen. On macOS/retina, exclusive fullscreen switches to a physical mode that may
         // not match the requested resolution, leaving the framebuffer letterboxed in a corner.
-        // Desktop fullscreen always covers the whole screen; the render is scaled up to fill it.
-        if (SDL_SetWindowFullscreen(sdl_window, SDL_WINDOW_FULLSCREEN_DESKTOP))
+        // Desktop fullscreen always covers the whole screen; the render is scaled up to fill it
+        // (sdlayer_updateBackbuffer). Only a driver too old for that gets a physical mode.
+        if (SDL_SetWindowFullscreen(sdl_window, canScale ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_FULLSCREEN))
         {
             LOG_F(ERROR, "Unable to set window fullscreen: %s.", SDL_GetError());
             return -1;
@@ -2129,11 +2215,17 @@ int setvideomode_sdlcommonpost(int32_t x, int32_t y, int32_t c, int32_t fs, int3
         }
         else
         {
+            // The size set above is lost where the window was full screen until now.
+            SDL_SetWindowSize(sdl_window, x, y);
             SDL_SetWindowBordered(sdl_window, borderless ? SDL_FALSE : SDL_TRUE);
             SDL_SetWindowPosition(sdl_window, g_windowPosValid ? g_windowPos.x : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(newdisplayindex),
                                               g_windowPosValid ? g_windowPos.y : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(newdisplayindex));
         }
     }
+
+# ifdef USE_OPENGL
+    sdlayer_updateBackbuffer();
+# endif
 #endif
 
     SDL_FlushEvent(SDL_WINDOWEVENT);
@@ -2265,12 +2357,10 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
 
         if (!nogl)
         {
-#if defined(__EMSCRIPTEN__)
-            int const loaded = gladLoadGLLoader(buildgl_webGetProcAddress);
-#elif !defined EDUKE32_GLES
-            int const loaded = gladLoadGLLoader(SDL_GL_GetProcAddress);
+#if !defined EDUKE32_GLES
+            int const loaded = gladLoadGLLoader(buildgl_getProcAddress);
 #else
-            int const loaded = gladLoadGLES2Loader(SDL_GL_GetProcAddress);
+            int const loaded = gladLoadGLES2Loader(buildgl_getProcAddress);
 #endif
             if (!loaded || GLVersion.major < 2)
             {
@@ -2489,6 +2579,15 @@ void videoShowFrame(int32_t w)
         {
             glsurface_blitBuffer();
         }
+#if SDL_MAJOR_VERSION >= 2 && !defined __EMSCRIPTEN__
+        // before ImGui, which draws at the window's own size
+        {
+            int width, height;
+            SDL_GL_GetDrawableSize(sdl_window, &width, &height);
+            SDL_Rect const r = sdlayer_pictureRect(width, height);
+            buildgl_presentBackbuffer(r.x, r.y, r.w, r.h, width, height);
+        }
+#endif
 #if SDL_MAJOR_VERSION >= 2
         if (g_ImGuiFrameActive)
         {
@@ -2526,10 +2625,17 @@ void videoShowFrame(int32_t w)
         {
             MICROPROFILE_SCOPEI("Engine", "SDL_GL_SwapWindow", MP_GREEN3);
 #ifdef __EMSCRIPTEN__
-            buildgl_webPresentBackbuffer();
+            // The browser can show the canvas between two calls of the engine,
+            // for example when the game polls input between the scene and a
+            // menu: only the finished picture is copied to it.
+            buildgl_presentBackbuffer(0, 0, xres, yres, xres, yres);
 #endif
 #if SDL_MAJOR_VERSION >= 2
             SDL_GL_SwapWindow(sdl_window);
+            buildgl_rebindBackbuffer();
+# ifndef __EMSCRIPTEN__
+            sdlayer_updateBackbuffer();
+# endif
 #else
             SDL_GL_SwapBuffers();
 #endif
@@ -2620,6 +2726,30 @@ void videoShowFrame(int32_t w)
             SDL_Surface *const current = SDL_GetWindowSurface(sdl_window);
             if (current)
                 sdl_surface = current;
+        }
+
+        // Full screen the window covers the screen, and the picture is scaled to it.
+        if (fullscreen && (sdl_surface->w != need.x || sdl_surface->h != need.y))
+        {
+            static SDL_Surface *picture;
+
+            if (!picture || picture->w != need.x || picture->h != need.y || picture->format->format != sdl_surface->format->format)
+            {
+                SDL_FreeSurface(picture);
+                picture = SDL_CreateRGBSurfaceWithFormat(0, need.x, need.y, sdl_surface->format->BitsPerPixel, sdl_surface->format->format);
+            }
+
+            if (!picture || picture->pitch != need.x * picture->format->BytesPerPixel)
+                return;
+
+            softsurface_blitBuffer((uint32_t *)picture->pixels, picture->format->BitsPerPixel);
+
+            SDL_Rect r = sdlayer_pictureRect(sdl_surface->w, sdl_surface->h);
+            SDL_FillRect(sdl_surface, nullptr, 0);
+            SDL_SetSurfaceBlendMode(picture, SDL_BLENDMODE_NONE);
+            SDL_BlitScaled(picture, nullptr, sdl_surface, &r);
+            SDL_UpdateWindowSurface(sdl_window);
+            return;
         }
 
         int64_t const bytesNeeded = (int64_t)need.x * need.y * sdl_surface->format->BytesPerPixel;
@@ -2790,9 +2920,11 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
 #if !defined EDUKE32_IOS
         case SDL_MOUSEMOTION:
 #ifndef GEKKO
-            g_mouseAbs.x = ev->motion.x;
-            g_mouseAbs.y = ev->motion.y;
-# if SDL_MAJOR_VERSION >= 2
+# if SDL_MAJOR_VERSION < 2
+            g_mouseAbs = { ev->motion.x, ev->motion.y };
+# else
+            g_mouseAbs = sdlayer_windowToPicture(ev->motion.x, ev->motion.y);
+
             // A touch screen's finger, as SDL passes it on as the mouse. (In
             // the browser the page's own mouse events say nothing of where they
             // come from: it says so itself, nnb_web_pointer_touch.)
@@ -2867,7 +2999,7 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
                 // A finger's press is where the finger is (it may not have
                 // moved there first, as a mouse does).
                 if (ev->button.which == SDL_TOUCH_MOUSEID)
-                    mouseSetPointerTouch(true), g_mouseAbs.x = ev->button.x, g_mouseAbs.y = ev->button.y;
+                    mouseSetPointerTouch(true), g_mouseAbs = sdlayer_windowToPicture(ev->button.x, ev->button.y);
 # ifndef __EMSCRIPTEN__
                 else
                     mouseSetPointerTouch(false);
@@ -3079,6 +3211,17 @@ int32_t handleevents_pollsdl(void)
                 }
 #endif
                 auto const &sc = ev.key.keysym.scancode;
+
+                // Alt+Enter: a window or the full screen. The game does not get
+                // this Enter, which would choose the menu's entry as well.
+                if (g_fullscreenToggledCallback && ev.key.type == SDL_KEYDOWN && (ev.key.keysym.mod & KMOD_ALT)
+                    && (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER))
+                {
+                    if (!ev.key.repeat)
+                        sdl_toggleFullscreen = true;
+                    break;
+                }
+
                 code = keytranslation[sc];
 
                 // Modifiers that have to be held down to be effective
@@ -3308,6 +3451,71 @@ int32_t handleevents_pollsdl(void)
 }
 #endif
 
+#if SDL_MAJOR_VERSION >= 2
+// Alt+Enter. A window becomes a picture as large as the screen, so that it fills
+// it, and goes back to the size it had.
+static void sdlayer_toggleFullscreen(void)
+{
+    vec2_t const  oldSize       = { xres, yres };
+    int32_t const oldFullscreen = fullscreen;
+    vec2_t        size          = oldSize;
+    SDL_Rect      screen;
+
+    if (SDL_GetDisplayBounds(max(0, SDL_GetWindowDisplayIndex(sdl_window)), &screen))
+        screen = { 0, 0, oldSize.x, oldSize.y };
+
+    if (!oldFullscreen)
+    {
+        sdl_windowSize = oldSize;
+
+        // A screen that stands on its side keeps the picture as it is. The work
+        // of the software renderer grows with the size of the picture: it keeps
+        // the height and takes the shape of the screen, and is scaled.
+        if (screen.w > screen.h)
+        {
+            size.y = bpp > 8 ? screen.h : min(oldSize.y, screen.h);
+            size.x = scale(size.y, screen.w, screen.h);
+        }
+    }
+    else if (sdl_windowSize.x)
+        size = sdl_windowSize;
+    else if (oldSize.x >= screen.w || oldSize.y >= screen.h)
+        size = { (screen.w * 3) >> 2, (screen.h * 3) >> 2 };
+
+    if (videoSetGameMode(!oldFullscreen, size.x & ~1, size.y & ~1, bpp, upscalefactor))
+    {
+        LOG_F(ERROR, "Unable to switch to %s.", oldFullscreen ? "a window" : "full screen");
+
+        if (videoSetGameMode(oldFullscreen, oldSize.x, oldSize.y, bpp, upscalefactor))
+        {
+            LOG_F(ERROR, "Unable to go back to the last video mode; terminating.");
+            Bexit(EXIT_FAILURE);
+        }
+    }
+
+    sdl_fullscreenSize = fullscreen ? vec2_t { xres, yres } : vec2_t { 0, 0 };
+
+    g_fullscreenToggledCallback();
+}
+
+# ifdef __EMSCRIPTEN__
+// The player left the full screen by the browser's key or the page's button, or
+// the browser refused it: after Alt+Enter the picture still has the size of the
+// screen then, and takes that of the window again.
+static void sdlayer_webLeftFullscreen(void)
+{
+    if (!sdl_fullscreenSize.x || xres != sdl_fullscreenSize.x || yres != sdl_fullscreenSize.y)
+        return;
+
+    sdl_fullscreenSize = { 0, 0 };
+
+    if (g_fullscreenToggledCallback && sdl_windowSize.x && (xres != sdl_windowSize.x || yres != sdl_windowSize.y)
+        && videoSetGameMode(0, sdl_windowSize.x, sdl_windowSize.y, bpp, upscalefactor) >= 0)
+        g_fullscreenToggledCallback();
+}
+# endif
+#endif
+
 #ifdef __EMSCRIPTEN__
 int32_t handleevents(bool allowBrowserYield)
 #else
@@ -3330,8 +3538,14 @@ int32_t handleevents(void)
 
         if (sdl_window && now - lastLook >= 250.0)
         {
+            static bool wasFullscreen;
+            bool const  isFullscreen = sdlayer_webIsFullscreen();
+
+            if (sdlayer_webFullscreenRefused() || (wasFullscreen && !isFullscreen))
+                sdl_leftFullscreen = true;
+
             lastLook   = now;
-            fullscreen = sdlayer_webIsFullscreen();
+            fullscreen = wasFullscreen = isFullscreen;
         }
     }
 #endif
@@ -3414,6 +3628,28 @@ int32_t handleevents(void)
 
         sdl_resize = {};
     }
+
+#if SDL_MAJOR_VERSION >= 2
+    if (!frameplace && sdl_toggleFullscreen)
+    {
+        sdl_toggleFullscreen = false;
+
+        if (g_fullscreenToggledCallback && sdl_window && in3dmode())
+        {
+            sdl_resize = {};
+            sdlayer_toggleFullscreen();
+        }
+    }
+# ifdef __EMSCRIPTEN__
+    else if (!frameplace && sdl_leftFullscreen)
+    {
+        sdl_leftFullscreen = false;
+
+        if (sdl_window && in3dmode())
+            sdlayer_webLeftFullscreen();
+    }
+# endif
+#endif
 
 #ifndef _WIN32
     startwin_idle(NULL);

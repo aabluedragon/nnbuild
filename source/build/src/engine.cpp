@@ -12543,6 +12543,15 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
         return -1;
     }
 
+    // The mode that was set can be another than the one asked for, the nearest
+    // the screen has. The picture has to have its size: drawn at the size asked
+    // for, it filled only the bottom left corner of the screen.
+    if (xres > 0 && yres > 0)
+    {
+        daupscaledxdim = xres;
+        daupscaledydim = yres;
+    }
+
     // Workaround possible bugs in the GL driver
     makeasmwriteable();
 

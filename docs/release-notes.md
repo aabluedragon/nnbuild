@@ -8,6 +8,29 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+**Update to play online.** 1.0.55 has a new network version: it plays with
+1.0.55 only, in every game. Hosts and players have to update together.
+
+- **Alt+Enter fills the screen, in every game.** It switches between a window
+  and the full screen at the screen's own resolution, and goes back to the size
+  the window had. Before, the game could end up as a small picture in the bottom
+  left corner of a black screen. A resolution chosen by hand is scaled to the
+  screen and keeps its shape. Shadow Warrior, Blood and PowerSlave now have this
+  key too.
+- **No more looking through walls.** In the browser, a player who stood against
+  a wall and looked around could see through its edge, in every game.
+- **Ion Fury's Player Setup shows Shelly at one size.** One picture of her
+  walk was far too small.
+- **PowerSlave starts with a video mode set on the command line** or in its
+  startup file. It froze before.
+- **Exhumed / PowerSlave runs in the browser.** The web page asks for your own
+  `STUFF.DAT`, and can join matches that a desktop program hosts.
+- **Dedicated servers have no player of their own in the level.** No idle body
+  stands at a starting place any more, in any game.
+- **Online play stands up better to lost data.** The host adds spare pieces to
+  the larger updates it sends, from which a player rebuilds a lost piece.
+- **User maps bring their companion files.** A host also sends the music, the
+  map hack and the loose art files that lie beside its map.
 - **OpenGL menus stay visible in the browser.** The renderer presents the scene
   and menu together when a frame is complete, including during online play.
   The fix applies to all supported games in both browser builds.
@@ -26,9 +49,6 @@ before 1.0.0, and every later release contains everything they had.
   or host a match on desktop. **Player Setup** has an aligned Skin slider
   and an editable name. Name changes are saved and shared during matches.
 
-Ion Fury and Aftershock use the network protocol introduced in NNBuild 1.0.47.
-The other games can play online with NNBuild 1.0.40 and later. Use 1.0.49 on
-the host and clients for Redneck Rampage custom-map matches.
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 
 ## Downloads

@@ -196,26 +196,21 @@ static void gameTimerHandler(void)
 }
 
 
+// Alt+Enter, which the engine handles (sdlayer.cpp), changed the video mode.
+static void G_FullscreenToggled(void)
+{
+    ud.setup.fullscreen = fullscreen;
+    ud.setup.xdim       = xres;
+    ud.setup.ydim       = yres;
+
+    onvideomodechange(bpp > 8);
+    g_restorePalette = -1;
+    G_UpdateScreenArea();
+}
+
 void G_HandleSpecialKeys(void)
 {
     auto &myplayer = *g_player[myconnectindex].ps;
-
-    if (g_networkMode != NET_DEDICATED_SERVER && ALT_IS_PRESSED && KB_KeyPressed(sc_Enter))
-    {
-        if (videoSetGameMode(!ud.setup.fullscreen, ud.setup.xdim, ud.setup.ydim, ud.setup.bpp, ud.detail))
-        {
-            LOG_F(ERROR, "Failed setting video mode!");
-
-            if (videoSetGameMode(ud.setup.fullscreen, ud.setup.xdim, ud.setup.ydim, ud.setup.bpp, ud.detail))
-                G_GameExit("Fatal error: unable to recover from failure setting video mode!");
-        }
-        else
-            ud.setup.fullscreen = !ud.setup.fullscreen;
-
-        KB_ClearKeyDown(sc_Enter);
-        g_restorePalette = 1;
-        G_UpdateScreenArea();
-    }
 
     if (KB_UnBoundKeyPressed(sc_F12))
     {
@@ -6958,6 +6953,8 @@ int app_main(int argc, char const* const* argv)
             ud.setup.ydim = validmode[resIdx].ydim;
             ud.setup.bpp  = bpp;
         }
+
+        g_fullscreenToggledCallback = G_FullscreenToggled;
 
         videoSetPalette(ud.brightness>>2, myplayer.palette, 0);
         S_SoundStartup();

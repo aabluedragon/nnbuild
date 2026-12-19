@@ -29,11 +29,12 @@ WORK="${WORK:-${TMPDIR:-/tmp}/nnb-webnet-game}"
 case "${WEB_GAME:-duke}" in
     duke) dist=web;    data=DUKE3D.GRP ;;
     sw)   dist=web-sw; data=SW.GRP ;;
+    swinduke) dist=web-swinduke; data=SW.GRP ;;      # with DUKE3D.GRP in the same folder
     blood) dist=web-blood; data=BLOOD.RFF ;;
     rr)   dist=web-rr; data=REDNECK.GRP ;;
     exhumed) dist=web-exhumed; data=STUFF.DAT ;;
     ionfury|ionfury-base) dist=web; data=fury.grp; WEB_QUERY="game=$WEB_GAME${WEB_QUERY:+&$WEB_QUERY}" ;;   # Duke's program, Ion Fury's page
-    *)    echo "WEB_GAME: duke, ionfury, ionfury-base, sw, blood, rr or exhumed"; exit 1 ;;
+    *)    echo "WEB_GAME: duke, ionfury, ionfury-base, sw, swinduke, blood, rr or exhumed"; exit 1 ;;
 esac
 WEB_DIR="${WEB_DIR:-$ROOT/dist/$dist}"
 GRP="${NNB_GRP:?set NNB_GRP to the game data file, $data (or to none)}"
@@ -50,6 +51,7 @@ if [ "$GRP" != none ] && [ "${WEB_GAME:-duke}" = blood ]; then
         esac
     done
 fi
+[ "$GRP" != none ] && [ "${WEB_GAME:-duke}" = swinduke ] && ln -sf "$(dirname "$GRP")/DUKE3D.GRP" "$T/site/DUKE3D.GRP"
 PORT=${WEB_PORT:-$((8400 + RANDOM % 400))}
 WEB_HOST="${WEB_HOST:-127.0.0.1}"
 ( cd "$T/site" && exec python3 -I -m http.server "$PORT" --bind "$WEB_HOST" > "$T/server.txt" 2>&1 ) &

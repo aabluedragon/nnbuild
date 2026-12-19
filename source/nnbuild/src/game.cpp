@@ -1890,6 +1890,18 @@ void G_AddUserQuote(const char *daquote)
     pub = NUMPAGES;
 }
 
+// Alt+Enter, which the engine handles (sdlayer.cpp), changed the video mode.
+static void G_FullscreenToggled(void)
+{
+    ud.config.ScreenMode   = fullscreen;
+    ud.config.ScreenWidth  = xres;
+    ud.config.ScreenHeight = yres;
+
+    onvideomodechange(bpp > 8);
+    g_restorePalette = 1;
+    G_UpdateScreenArea();
+}
+
 void G_HandleSpecialKeys(void)
 {
     DukePlayer_t *myplayer = g_player[myconnectindex].ps;
@@ -1897,20 +1909,6 @@ void G_HandleSpecialKeys(void)
         return;
 
     CONTROL_ProcessBinds();
-
-    if (ALT_IS_PRESSED && KB_KeyPressed(sc_Enter))
-    {
-        if (videoSetGameMode(!ud.config.ScreenMode,ud.config.ScreenWidth,ud.config.ScreenHeight,ud.config.ScreenBPP, ud.detail))
-        {
-            OSD_Printf(OSD_ERROR "Failed setting fullscreen video mode.\n");
-            if (videoSetGameMode(ud.config.ScreenMode, ud.config.ScreenWidth, ud.config.ScreenHeight, ud.config.ScreenBPP, ud.detail))
-                G_GameExit("Failed to recover from failure to set fullscreen video mode.\n");
-        }
-        else ud.config.ScreenMode = !ud.config.ScreenMode;
-        KB_ClearKeyDown(sc_Enter);
-        g_restorePalette = 1;
-        G_UpdateScreenArea();
-    }
 
     // Same debug aid the SW crossplay bridge uses: NNB_CP_CAPTURE=<frames> saves
     // one screenshot that many frames in, so a Duke level under the Duke runtime
@@ -10821,6 +10819,8 @@ int Duke_app_main(int32_t argc, char const* const* argv)
         ud.config.ScreenHeight = yres[i];
         ud.config.ScreenBPP = bpp[i];
     }
+
+    g_fullscreenToggledCallback = G_FullscreenToggled;
 
     videoSetPalette(ud.brightness >> 2, g_player[myconnectindex].ps->palette, 0);
 

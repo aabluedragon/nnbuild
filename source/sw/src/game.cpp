@@ -19441,9 +19441,22 @@ void DisplayDemoText(void)
 }
 
 
+// Alt+Enter, which the engine handles (sdlayer.cpp), changed the video mode.
+static void FullscreenToggled(void)
+{
+    ud_setup.ScreenMode   = fullscreen;
+    ud_setup.ScreenWidth  = xres;
+    ud_setup.ScreenHeight = yres;
+
+    SetupAspectRatio();
+    SetRedrawScreen(Player + myconnectindex);
+}
+
 void Set_GameMode(void)
 {
     int result;
+
+    g_fullscreenToggledCallback = FullscreenToggled;
 
     //DSPRINTF(ds,"ScreenMode %d, ScreenWidth %d, ScreenHeight %d", ud_setup.ScreenMode, ud_setup.ScreenWidth, ud_setup.ScreenHeight);
     //MONO_PRINT(ds);
