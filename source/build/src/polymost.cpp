@@ -153,7 +153,9 @@ int32_t glusetexcache = 0, glusememcache = 0;
 #else
 int32_t glusetexcompr = 1;
 int32_t glusetexcache = 2, glusememcache = 1;
+#ifndef __EMSCRIPTEN__
 static int32_t lastglpolygonmode = 0; //FUK
+#endif
 #endif
 
 int polymost2d;
@@ -464,7 +466,7 @@ static void calcmat(vec3f_t a0, const vec2f_t *offset, float f, float mat[16], i
 }
 #endif // POLYMOST2
 
-static GLuint polymost2_compileShader(GLenum shaderType, const char* const source, int * pLength = nullptr)
+static GLuint polymost_compileShader(GLenum shaderType, GLsizei count, const char *const *sources)
 {
     GLuint shaderID = glCreateShader(shaderType);
     if (shaderID == 0)
@@ -473,10 +475,10 @@ static GLuint polymost2_compileShader(GLenum shaderType, const char* const sourc
         return 0;
     }
 
-    glShaderSource(shaderID,
-                   1,
-                   &source,
-                   pLength);
+    if (count == 1)
+        buildgl_shaderSource(shaderID, sources[0]);
+    else
+        glShaderSource(shaderID, count, sources, nullptr);
     glCompileShader(shaderID);
 
     GLint compileStatus;
@@ -498,9 +500,53 @@ static GLuint polymost2_compileShader(GLenum shaderType, const char* const sourc
     return shaderID;
 }
 
-static GLuint polymost2_compileShader(GLenum shaderType, const char* const source, int length)
+static GLuint polymost2_compileShader(GLenum shaderType, const char *source)
 {
-    return polymost2_compileShader(shaderType, source, &length);
+    return polymost_compileShader(shaderType, 1, &source);
+}
+
+static GLuint polymost_compileFragment(bool extended)
+{
+#ifdef __EMSCRIPTEN__
+    // The legacy GL translator prepends its declarations, so the browser
+    // shader uses GLSL ES 1.00 and implicit derivatives for tile sampling.
+    constexpr char preamble[] = "";
+#else
+    constexpr char preamble[] = "#version 120\n#extension GL_ARB_shader_texture_lod : enable\n";
+#endif
+
+    constexpr char sample[] = R"shader(
+vec4 sampleTile(vec2 coord)
+{
+    vec2 wrapped = fract(coord);
+)shader"
+#ifndef __EMSCRIPTEN__
+    R"shader(
+#ifndef GL_ARB_shader_texture_lod
+    vec2 transitionBlend = fwidth(floor(coord));
+    transitionBlend += fwidth(transitionBlend);
+    wrapped = mix(wrapped, abs(c_one - mod(coord + c_one, c_two)), transitionBlend);
+#endif
+)shader"
+#endif
+    R"shader(
+    vec2 uv = mix(wrapped, clamp(coord, c_zero, c_one), u_clamp);
+    uv = u_texturePosSize.xy + clamp(u_texturePosSize.zw * uv, u_halfTexelSize, u_texturePosSize.zw - u_halfTexelSize);
+)shader"
+#ifndef __EMSCRIPTEN__
+    R"shader(
+#ifdef GL_ARB_shader_texture_lod
+    return texture2DGradARB(s_texture, uv, dFdx(gl_TexCoord[0].xy), dFdy(gl_TexCoord[0].xy));
+#endif
+)shader"
+#endif
+    R"shader(
+    return texture2D(s_texture, uv);
+}
+)shader";
+
+    const char *const sources[] = { preamble, extended ? "#define POLYMOST1_EXTENDED\n" : "", polymost1Frag, sample };
+    return polymost_compileShader(GL_FRAGMENT_SHADER, ARRAY_SIZE(sources), sources);
 }
 
 void polymost_glreset()
@@ -928,9 +974,10 @@ void polymost_initdrawpoly(void)
     glGenBuffers(1, &drawpolyVertsID);
 
     // reset the sync objects, as old ones we had from any last GL context are gone now
-    for (int i=0; i<ARRAY_SSIZE(drawpolyVertsSync); i++)
-        if (glIsSync(drawpolyVertsSync[i]))
-            glDeleteSync(drawpolyVertsSync[i]);
+    if (glinfo.sync)
+        for (auto sync : drawpolyVertsSync)
+            if (sync && glIsSync(sync))
+                glDeleteSync(sync);
 
     Bmemset(drawpolyVertsSync, 0, sizeof(drawpolyVertsSync));
 
@@ -953,11 +1000,23 @@ void polymost_initdrawpoly(void)
     buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
-void polymost_glinit()
+bool polymost_glinit()
 {
     buildgl_resetStateAccounting();
 
+#ifdef __EMSCRIPTEN__
+    // The emulated texture matrices start at revision zero. Load identity
+    // explicitly so their initial values reach the shader on its first draw.
+    for (GLenum unit : { GL_TEXTURE4, GL_TEXTURE3, GL_TEXTURE0 })
+    {
+        buildgl_activeTexture(unit);
+        glMatrixMode(GL_TEXTURE);
+        glLoadIdentity();
+    }
+    glMatrixMode(GL_MODELVIEW);
+#else
     glHint(GL_FOG_HINT, GL_NICEST);
+#endif
     glFogi(GL_FOG_MODE, (r_usenewshading < 2) ? GL_EXP2 : GL_LINEAR);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
@@ -975,7 +1034,9 @@ void polymost_glinit()
     //POGOTODO: require a max texture size >= 2048
     tilesheetSize = glinfo.maxTextureSize;
 
-#if (defined _MSC_VER) || (!defined BITNESS64)
+#if defined __EMSCRIPTEN__
+    tilesheetSize = min(tilesheetSize, 4096);
+#elif (defined _MSC_VER) || (!defined BITNESS64)
     if (tilesheetSize > 8192)
         tilesheetSize = 8192;
 #endif
@@ -1129,52 +1190,53 @@ void polymost_glinit()
         polymost1ExtendedShaderProgramID = glCreateProgram();
 
         polymost1BasicVertexShaderID = polymost2_compileShader(GL_VERTEX_SHADER, polymost1Vert);
-        polymost1ExtendedFragmentShaderID = polymost2_compileShader(GL_FRAGMENT_SHADER, polymost1Frag);
+        polymost1ExtendedFragmentShaderID = polymost_compileFragment(true);
 
         glAttachShader(polymost1ExtendedShaderProgramID, polymost1BasicVertexShaderID);
         glAttachShader(polymost1ExtendedShaderProgramID, polymost1ExtendedFragmentShaderID);
 
         glLinkProgram(polymost1ExtendedShaderProgramID);
 
+#ifndef __EMSCRIPTEN__
+        // Emscripten inspects the attached shader stages when setting up vertex data.
         glDetachShader(polymost1ExtendedShaderProgramID, polymost1BasicVertexShaderID);
         glDetachShader(polymost1ExtendedShaderProgramID, polymost1ExtendedFragmentShaderID);
+#endif
     }
 
     if (!glIsProgram(polymost1BasicShaderProgramID))
     {
-        int const polymost1BasicFragLen = Bstrlen(polymost1Frag);
-        auto      polymost1BasicFrag    = (char *)Xmalloc(polymost1BasicFragLen);
-
-        Bmemcpy(polymost1BasicFrag, polymost1Frag, polymost1BasicFragLen);
-
-        char *extDefineSubstr = Bstrstr(polymost1BasicFrag, " #define POLYMOST1_EXTENDED");
-
-        if (extDefineSubstr)
-        {
-            //Disable extensions for basic fragment shader
-            extDefineSubstr[0] = '/';
-            extDefineSubstr[1] = '/';
-        }
-
         polymost1BasicShaderProgramID = glCreateProgram();
 
-        polymost1BasicFragmentShaderID = polymost2_compileShader(GL_FRAGMENT_SHADER, polymost1BasicFrag, polymost1BasicFragLen);
+        polymost1BasicFragmentShaderID = polymost_compileFragment(false);
 
         glAttachShader(polymost1BasicShaderProgramID, polymost1BasicVertexShaderID);
         glAttachShader(polymost1BasicShaderProgramID, polymost1BasicFragmentShaderID);
 
         glLinkProgram(polymost1BasicShaderProgramID);
 
+#ifndef __EMSCRIPTEN__
         glDetachShader(polymost1BasicShaderProgramID, polymost1BasicVertexShaderID);
         glDetachShader(polymost1BasicShaderProgramID, polymost1BasicFragmentShaderID);
+#endif
 
-        DO_FREE_AND_NULL(polymost1BasicFrag);
     }
 
     // GL spec says glDeleteShader() on a shader attached to a program or on a value of 0 are both fine.
     glDeleteShader(polymost1BasicVertexShaderID);
     glDeleteShader(polymost1ExtendedFragmentShaderID);
     glDeleteShader(polymost1BasicFragmentShaderID);
+
+    GLint basicLinked = GL_FALSE, extendedLinked = GL_FALSE;
+    glGetProgramiv(polymost1BasicShaderProgramID, GL_LINK_STATUS, &basicLinked);
+    glGetProgramiv(polymost1ExtendedShaderProgramID, GL_LINK_STATUS, &extendedLinked);
+    if (!basicLinked || !extendedLinked)
+    {
+        glDeleteProgram(polymost1BasicShaderProgramID);
+        glDeleteProgram(polymost1ExtendedShaderProgramID);
+        polymost1BasicShaderProgramID = polymost1ExtendedShaderProgramID = 0;
+        return false;
+    }
 
     // set defaults
     polymost_setCurrentShaderProgram(polymost1ExtendedShaderProgramID);
@@ -1214,6 +1276,7 @@ void polymost_glinit()
 #if defined EDUKE32_GLES
     Polymost_DetermineTextureFormatSupport();
 #endif
+    return true;
 }
 
 void polymost_init()
@@ -1428,6 +1491,7 @@ static float get_projhack_ratio(void)
 
 static void resizeglcheck(void)
 {
+#if !defined(__EMSCRIPTEN__)
 #ifndef EDUKE32_GLES
     //FUK
     if (lastglpolygonmode != r_polygonmode)
@@ -1452,6 +1516,7 @@ static void resizeglcheck(void)
 #else
     glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
 #endif
+#endif
 
     const int32_t ourxdimen = (windowxy2.x-windowxy1.x+1);
     float ratio = get_projhack_ratio();
@@ -1469,15 +1534,21 @@ static void resizeglcheck(void)
     float m[4][4];
     Bmemset(m,0,sizeof(m));
     float const nearclip = 4.f / (gxyaspect * gyxscale * 512.f);
-    float const farclip = 8.f;
-
     m[0][0] = 1.f;
     m[1][1] = fxdimen / (fydimen * ratio);
     m[2][0] = 2.f * ghoriz2 * gstang / fxdimen;
     m[2][1] = 2.f * (ghoriz2 * gctang + ghorizcorrect) / fydimen;
-    m[2][2] = (farclip + nearclip) / (farclip - nearclip);
     m[2][3] = 1.f;
+#ifdef __EMSCRIPTEN__
+    // WebGL has no depth clamp. An infinite far plane keeps parallax skies
+    // visible beyond the desktop far plane while preserving the near plane.
+    m[2][2] = 1.f;
+    m[3][2] = -2.f * nearclip;
+#else
+    float const farclip = 8.f;
+    m[2][2] = (farclip + nearclip) / (farclip - nearclip);
     m[3][2] = -(2.f * farclip * nearclip) / (farclip - nearclip);
+#endif
     glLoadMatrixf(&m[0][0]);
 
     glMatrixMode(GL_MODELVIEW);
@@ -1732,7 +1803,9 @@ static void Polymost_SendTexToDriver(int32_t const doalloc,
     }
 #endif
 
-#if B_BIG_ENDIAN
+#if defined(__EMSCRIPTEN__)
+    GLenum type = GL_UNSIGNED_BYTE;
+#elif B_BIG_ENDIAN
     GLenum type = GL_UNSIGNED_INT_8_8_8_8;
 #else
     GLenum type = GL_UNSIGNED_INT_8_8_8_8_REV;
@@ -1895,7 +1968,7 @@ void uploadtextureindexed(int32_t doalloc, vec2_t offset, vec2_t siz, intptr_t t
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
         glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.f);
 
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, siz.y, siz.x, 0, GL_RED, GL_UNSIGNED_BYTE, (void*) tile);
+        glTexImage2D(GL_TEXTURE_2D, 0, indexedTextureFormat, siz.y, siz.x, 0, GL_RED, GL_UNSIGNED_BYTE, (void*) tile);
     }
     else
     {
@@ -1975,7 +2048,7 @@ void uploadpalswap(int32_t palookupnum)
         glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.f);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RED, PALSWAP_TEXTURE_SIZE, PALSWAP_TEXTURE_SIZE, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+        glTexImage2D(GL_TEXTURE_2D, 0, indexedTextureFormat, PALSWAP_TEXTURE_SIZE, PALSWAP_TEXTURE_SIZE, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
     }
 
     int32_t column = palookupnum%(PALSWAP_TEXTURE_SIZE/256);
@@ -2215,10 +2288,8 @@ void gloadtile_art(int32_t dapic, int32_t dapal, int32_t tintpalnum, int32_t das
                         hictinting_applypixcolor(wpptr, tintpalnum, true);
                     }
 
-                    //swap r & b so that we deal with the data as BGRA
-                    uint8_t tmpR = wpptr->r;
-                    wpptr->r = wpptr->b;
-                    wpptr->b = tmpR;
+                    if (glinfo.bgra)
+                        swapchar(&wpptr->r, &wpptr->b);
                 }
             }
         }
@@ -2271,7 +2342,7 @@ void gloadtile_art(int32_t dapic, int32_t dapal, int32_t tintpalnum, int32_t das
                 doalloc = true;
             }
         }
-        uploadtexture(doalloc, siz, GL_BGRA, pic, tsiz,
+        uploadtexture(doalloc, siz, glinfo.bgra ? GL_BGRA : GL_RGBA, pic, tsiz,
                       dameth | DAMETH_ARTIMMUNITY |
                       ((dapic >= MAXUSERTILES) * (DAMETH_NOTEXCOMPRESS|DAMETH_NODOWNSIZE)) | /* never process these short-lived tiles */
                       (hasfullbright * DAMETH_HASFULLBRIGHT) |
@@ -10516,10 +10587,12 @@ int32_t polymost_printtext256(int32_t xpos, int32_t ypos, int16_t col, int16_t b
 //    glPushAttrib(GL_POLYGON_BIT|GL_ENABLE_BIT);
     // XXX: Don't fogify the OSD text in Mapster32 with r_usenewshading >= 2.
     polymost_setFogEnabled(false);
+#ifndef __EMSCRIPTEN__
     // We want to have readable text in wireframe mode, too:
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
-#ifndef EDUKE32_GLES
+# ifndef EDUKE32_GLES
     lastglpolygonmode = 0;
+# endif
 #endif
 
     if (backcol >= 0)
@@ -10726,7 +10799,9 @@ void polymost_initosdfuncs(void)
 #endif
 #ifndef EDUKE32_GLES
         { "r_memcache","enable/disable texture cache memory cache",(void *) &glusememcache, CVAR_BOOL, 0, 1 },
+#ifndef __EMSCRIPTEN__
         { "r_polygonmode","debugging feature",(void *) &r_polygonmode, CVAR_INT | CVAR_NOSAVE, 0, 3 },
+#endif
         { "r_texcache","enable/disable OpenGL compressed texture cache",(void *) &glusetexcache, CVAR_INT, 0, 2 },
 #endif
         { "r_animsmoothing","enable/disable model animation smoothing",(void *) &r_animsmoothing, CVAR_BOOL, 0, 1 },

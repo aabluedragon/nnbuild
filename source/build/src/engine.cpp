@@ -12509,7 +12509,14 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 #ifdef USE_OPENGL
     PolymostFreeVBOs();
 #endif
-    if (videoSetMode(daupscaledxdim,daupscaledydim,dabpp,davidoption) < 0) return -1;
+    if (videoSetMode(daupscaledxdim, daupscaledydim, dabpp, davidoption) < 0)
+    {
+#if defined(__EMSCRIPTEN__) && defined(USE_OPENGL)
+        if (dabpp > 8 && nogl)
+            return videoSetGameMode(davidoption, daupscaledxdim, daupscaledydim, 8, daupscalefactor);
+#endif
+        return -1;
+    }
 
     // Workaround possible bugs in the GL driver
     makeasmwriteable();
@@ -12555,7 +12562,11 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
     if (videoGetRenderMode() >= REND_POLYMOST)
     {
         polymost_glreset();
-        polymost_glinit();
+        if (!polymost_glinit())
+        {
+            LOG_F(WARNING, "Polymost shaders could not be linked. Using Classic.");
+            return videoSetGameMode(davidoption, daupscaledxdim, daupscaledydim, 8, daupscalefactor);
+        }
 
         if (videoGetRenderMode() == REND_POLYMOST)
             PolymostProcessVoxels();

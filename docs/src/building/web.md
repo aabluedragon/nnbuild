@@ -35,6 +35,12 @@ experimental. It is not part of the releases; you build and host it yourself.
   **Multiplayer** menu. Links using `?join=<address>` can open a match
   directly, including in Redneck Rampage. See
   [Players in a web browser](../multiplayer/web-players.md).
+- **GPU rendering with Polymost.** The 32-bit and 64-bit web builds use
+  WebGL 2 by default. Software rendering takes over if WebGL 2 cannot start.
+  The **Renderer** setting offers **GPU (Polymost)** and **Software**. In
+  Ion Fury and Duke Nukem 3D, it is under **Options → Video Setup**. In
+  Shadow Warrior it is under **Options → Screen Menu**. Blood and Redneck
+  Rampage list it under **Video Mode**. The browser saves your choice.
 - **Sound and music.**
 - **Saved games and settings.** They are kept in the browser (IndexedDB) and
   are there again on the next visit. The games write their settings when
@@ -67,8 +73,8 @@ experimental. It is not part of the releases; you build and host it yourself.
 | Left out | Why |
 | --- | --- |
 | Hosting a match | A web page cannot listen for connections. The web build joins a match from the lobby's list or by address. |
-| The OpenGL renderers (Polymost, Polymer) | They use desktop OpenGL calls that a browser's WebGL does not have. The picture is drawn by the software renderer and scaled by the page. |
-| The built-in map editor | It needs OpenGL. |
+| Polymer | Its desktop OpenGL features are unavailable in WebGL 2. |
+| The built-in map editor | The web build is packaged for playing games. |
 | Exhumed (PowerSlave) | Merging several games into one program needs linker steps that the WebAssembly tools do not offer, so each game needs a web program of its own. Duke Nukem 3D, Shadow Warrior, Blood and Redneck Rampage have one. |
 | Duke Nukem 3D levels and script mods in the Shadow Warrior web build | These features use the Duke Nukem 3D runtime. |
 | Browse Servers in Redneck Rampage | The Redneck Rampage web build joins by address using `?join=<address>`. |

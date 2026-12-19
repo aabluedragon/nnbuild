@@ -33,6 +33,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "renderlayer.h"
 #include "duke3d.h"
 #include "scriplib.h"
+#include "nnbwebrenderer.h"
 #include "osd.h"
 #include "osdcmds.h"
 #include "nnbwebkeys.h"
@@ -958,6 +959,9 @@ int32_t CONFIG_ReadSetup(void)
         {
             SCRIPT_GetNumber(ud.config.scripthandle, "Screen Setup", "ScreenBPP", &ud.config.ScreenBPP);
             if (ud.config.ScreenBPP < 8) ud.config.ScreenBPP = 8;
+#ifdef __EMSCRIPTEN__
+            ud.config.ScreenBPP = NNB_WebRendererBpp(ud.config.scripthandle, ud.config.ScreenBPP);
+#endif
         }
 
         {
@@ -1107,6 +1111,9 @@ void CONFIG_WriteSetup(uint32_t flags)
     SCRIPT_PutNumber(ud.config.scripthandle, "Setup", "ConfigVersion", BYTEVERSION_NETDUKE32, false, false);
     SCRIPT_PutNumber(ud.config.scripthandle, "Setup", "ForceSetup", ud.config.ForceSetup, false, false);
 
+#ifdef __EMSCRIPTEN__
+    NNB_WriteWebRendererVersion(ud.config.scripthandle);
+#endif
     SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "ScreenBPP", ud.config.ScreenBPP, false, false);  // JBF 20040523
     SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "ScreenWidth", ud.config.ScreenWidth, false, false);  // JBF 20031206
     SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "ScreenHeight", ud.config.ScreenHeight, false, false);    // JBF 20031206

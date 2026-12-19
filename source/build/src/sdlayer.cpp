@@ -1876,8 +1876,12 @@ void engineSetupImGui(void)
 
 #ifdef USE_OPENGL
     ImGui_ImplSDL2_InitForOpenGL(sdl_window, sdl_context);
+#ifdef __EMSCRIPTEN__
+    ImGui_ImplOpenGL3_Init("#version 300 es");
+#else
     // Keep the engine and detached NNBuild DevTools compatible with OpenGL 2.1.
     ImGui_ImplOpenGL3_Init("#version 120");
+#endif
 #endif
 
     g_ImGui_IO->Fonts->AddFontDefault();
@@ -1891,9 +1895,11 @@ void sdlayer_setvideomode_opengl(void)
 {
     glsurface_destroy();
 
-    glShadeModel(GL_SMOOTH);  // GL_FLAT
     glClearColor(0, 0, 0, 1.0);  // Black Background
+#ifndef __EMSCRIPTEN__
+    glShadeModel(GL_SMOOTH);  // GL_FLAT
     glHint(GL_PERSPECTIVE_CORRECTION_HINT, GL_NICEST);  // Use FASTEST for ortho!
+#endif
 //    glHint(GL_LINE_SMOOTH_HINT, GL_NICEST);
     glViewport(0,0,xres,yres);
 
@@ -2196,6 +2202,11 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
               { SDL_GL_STENCIL_SIZE, 1 },
               { SDL_GL_ACCELERATED_VISUAL, 1 },
               { SDL_GL_DEPTH_SIZE, 24 },
+#ifdef __EMSCRIPTEN__
+              { SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES },
+              { SDL_GL_CONTEXT_MAJOR_VERSION, 3 },
+              { SDL_GL_CONTEXT_MINOR_VERSION, 0 },
+#endif
           };
 
         SDL_GL_ATTRIBUTES(i, sdlayer_gl_attributes);
@@ -2206,7 +2217,11 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
 
         sdl_window = SDL_CreateWindow("", g_windowPosValid ? g_windowPos.x : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(display),
                                           g_windowPosValid ? g_windowPos.y : (int)SDL_WINDOWPOS_CENTERED_DISPLAY(display), x, y,
-                                        SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | borderless);
+                                        SDL_WINDOW_OPENGL | borderless
+#ifndef __EMSCRIPTEN__
+                                        | SDL_WINDOW_RESIZABLE
+#endif
+                                        );
 
         if (sdl_window)
             sdl_context = SDL_GL_CreateContext(sdl_window);
@@ -2223,15 +2238,21 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
             nogl = 1;
         }
 
-#ifndef EDUKE32_GLES
-        gladLoadGLLoader(SDL_GL_GetProcAddress);
-#else
-        gladLoadGLES2Loader(SDL_GL_GetProcAddress);
-#endif
-        if (GLVersion.major < 2)
+        if (!nogl)
         {
-            LOG_F(ERROR, "Video driver does not support OpenGL version 2 or greater; all OpenGL modes are unavailable.");
-            nogl = 1;
+#if defined(__EMSCRIPTEN__)
+            extern void *buildgl_webGetProcAddress(const char *);
+            int const loaded = gladLoadGLLoader(buildgl_webGetProcAddress);
+#elif !defined EDUKE32_GLES
+            int const loaded = gladLoadGLLoader(SDL_GL_GetProcAddress);
+#else
+            int const loaded = gladLoadGLES2Loader(SDL_GL_GetProcAddress);
+#endif
+            if (!loaded || GLVersion.major < 2)
+            {
+                LOG_F(ERROR, "Video driver does not support OpenGL version 2 or greater; all OpenGL modes are unavailable.");
+                nogl = 1;
+            }
         }
 
         if (nogl)
@@ -2241,8 +2262,10 @@ int32_t videoSetMode(int32_t x, int32_t y, int32_t c, int32_t fs)
             return videoSetMode(x, y, c, fs);
         }
 
+#ifndef __EMSCRIPTEN__
         SDL_GL_SetSwapInterval(sdlayer_getswapinterval(vsync_renderlayer));
         vsync_renderlayer = sdlayer_checkvsync(vsync_renderlayer);
+#endif
 
         engineSetupImGui();
     }
@@ -2430,6 +2453,9 @@ void videoShowFrame(int32_t w)
 #ifdef USE_OPENGL
     if (!nogl)
     {
+#ifdef __EMSCRIPTEN__
+        sdlayer_webPaceFrame();
+#endif
         if (bpp > 8)
         {
             videoApplyScreenTint();

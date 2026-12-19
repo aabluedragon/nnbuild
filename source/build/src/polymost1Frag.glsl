@@ -1,9 +1,3 @@
-#version 120
-#extension GL_ARB_shader_texture_lod : enable
-
-//include an additional space here so that we can programmatically search for and disable this preprocessor definition easily
- #define POLYMOST1_EXTENDED
-
 //s_texture points to an indexed color texture
 uniform sampler2D s_texture;
 //s_palswap is the palette swap texture where u is the color index and v is the shade
@@ -55,23 +49,15 @@ uniform vec4 u_colorCorrection;
 const vec2 c_vec2_zero_one = vec2(c_zero, c_one);
 const vec4 c_vec4_luma_709 = vec4(0.2126, 0.7152, 0.0722, 0.0);
 
+vec4 sampleTile(vec2 coord);
+
 void main()
 {
     vec2 coord = mix(gl_TexCoord[0].xy,gl_TexCoord[0].yx,u_usePalette);
     float modCoordYnpotEmulationFactor = mod(coord.y,u_npotEmulation.y);
     coord.xy = vec2(floor(modCoordYnpotEmulationFactor)*u_npotEmulation.x+coord.x, floor(coord.y*u_npotEmulation.w)+modCoordYnpotEmulationFactor);
     vec2 newCoord = mix(gl_TexCoord[0].xy,mix(coord.xy,coord.yx,u_usePalette),u_npotEmulation.z);
-#ifdef GL_ARB_shader_texture_lod
-    vec2 texCoord = mix(fract(newCoord.xy), clamp(newCoord.xy, c_zero, c_one), u_clamp);
-    texCoord = clamp(u_texturePosSize.zw*texCoord, u_halfTexelSize, u_texturePosSize.zw-u_halfTexelSize);
-    vec4 color = texture2DGradARB(s_texture, u_texturePosSize.xy+texCoord, dFdx(gl_TexCoord[0].xy), dFdy(gl_TexCoord[0].xy));
-#else
-    vec2 transitionBlend = fwidth(floor(newCoord.xy));
-    transitionBlend = fwidth(transitionBlend)+transitionBlend;
-    vec2 texCoord = mix(mix(fract(newCoord.xy), abs(c_one-mod(newCoord.xy+c_one, c_two)), transitionBlend), clamp(newCoord.xy, c_zero, c_one), u_clamp);
-    texCoord = clamp(u_texturePosSize.zw*texCoord, u_halfTexelSize, u_texturePosSize.zw-u_halfTexelSize);
-    vec4 color = texture2D(s_texture, u_texturePosSize.xy+texCoord);
-#endif
+    vec4 color = sampleTile(newCoord);
 
     float shade = clamp((u_shade+clamp(u_visFactor*v_distance-0.5*u_shadeInterpolate,c_zero,u_numShades.x)), c_zero, u_numShades.x-c_one);
     float shadeFrac = mod(shade, c_one);
@@ -110,9 +96,13 @@ void main()
 #endif
 
     color.a *= v_color.a;
+#ifdef GL_ES
+    if (color.a <= c_zero)
+        discard;
+#endif
 
     vec4 v_cc = vec4(u_colorCorrection.x - c_one, 0.5 * -(u_colorCorrection.y-c_one), -(u_colorCorrection.z-c_one), 1.0);
-    gl_FragData[0] = mat4(c_vec2_zero_one.yxxx, c_vec2_zero_one.xyxx, c_vec2_zero_one.xxyx, v_cc.xxxw)
+    gl_FragColor = mat4(c_vec2_zero_one.yxxx, c_vec2_zero_one.xyxx, c_vec2_zero_one.xxyx, v_cc.xxxw)
                    * mat4(u_colorCorrection.ywww, u_colorCorrection.wyww, u_colorCorrection.wwyw, v_cc.yyyw)
                    * mat4((c_vec4_luma_709.xxxw * v_cc.z) + u_colorCorrection.zwww,
                           (c_vec4_luma_709.yyyw * v_cc.z) + u_colorCorrection.wzww,

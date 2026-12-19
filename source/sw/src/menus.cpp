@@ -177,7 +177,7 @@ static SWBOOL ApplyModeSettings(void)
         ud_setup.ScreenMode = newfs;
         ud_setup.ScreenWidth = newx;
         ud_setup.ScreenHeight = newy;
-        ud_setup.ScreenBPP = newbpp;
+        ud_setup.ScreenBPP = bpp;
 
         SetupAspectRatio();
         SetRedrawScreen(Player + myconnectindex);
@@ -232,7 +232,11 @@ MenuItem screen_i[] =
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(3), 0, m_defshade, 0, NULL, NULL, NULL},
 
     {DefButton(btn_videofs, 0, "Fullscreen"), OPT_XS,            OPT_LINE(5), 1, m_defshade, 0, NULL, NULL, NULL},
+#ifdef __EMSCRIPTEN__
+    {DefSlider(sldr_videobpp, 0, "Renderer"), OPT_XS,            OPT_LINE(6), 1, m_defshade, 0, NULL, NULL, NULL},
+#else
     {DefSlider(sldr_videobpp, 0, "Colour"), OPT_XS,              OPT_LINE(6), 1, m_defshade, 0, NULL, NULL, NULL},
+#endif
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(6), 0, m_defshade, 0, NULL, NULL, NULL},
     {DefSlider(sldr_videores, 0, "Resolution"), OPT_XS,          OPT_LINE(7), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(7), 0, m_defshade, 0, NULL, NULL, NULL},
@@ -4618,8 +4622,13 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
             slidersettings[sldr_videores] = newoffset;
         }
 
+#ifdef __EMSCRIPTEN__
+        const char *renderer = validbpps[offset] > 8 ? "GPU (Polymost)" : "Software";
+#else
         sprintf(tmp_text, "%d bpp", validbpps[offset]);
-        MNU_DrawString(OPT_XSIDE+tilesiz[pic_slidelend].x+tilesiz[pic_sliderend].x+(barwidth+1)*tilesiz[pic_slidebar].x, item->y, tmp_text, 1, 16);
+        const char *renderer = tmp_text;
+#endif
+        MNU_DrawString(OPT_XSIDE+tilesiz[pic_slidelend].x+tilesiz[pic_sliderend].x+(barwidth+1)*tilesiz[pic_slidebar].x, item->y, renderer, 1, 16);
     } break;
 
     case sldr_fov:

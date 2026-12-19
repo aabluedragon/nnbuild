@@ -417,11 +417,7 @@ else ifeq ($(PLATFORM),$(filter $(PLATFORM),DINGOO GCW))
 else ifeq ($(PLATFORM),$(filter $(PLATFORM),BEOS))
     override NOASM := 1
 else ifeq ($(PLATFORM),EMSCRIPTEN)
-    # The web build draws with the software renderer: the OpenGL renderers use
-    # desktop OpenGL calls that a browser's WebGL does not have. There is no
-    # startup window, and the FLAC and VP8 video libraries are left out.
-    # Module music (libxmp-lite, bundled) is kept: Ion Fury's music is XM.
-    override USE_OPENGL := 0
+    override POLYMER := 0
     override HAVE_GTK2 := 0
     override STARTUP_WINDOW := 0
     override USE_LIBVPX := 0

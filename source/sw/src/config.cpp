@@ -30,6 +30,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "settings.h"
 #include "mytypes.h"
 #include "scriplib.h"
+#include "nnbwebrenderer.h"
 #include "gamedefs.h"
 #include "keyboard.h"
 #include "function.h"
@@ -383,14 +384,14 @@ void CONFIG_SetDefaults(void)
     }
 
     ud_setup.ScreenBPP = 32;
+#ifndef USE_OPENGL
+    ud_setup.ScreenBPP = 8;
+#endif
 #ifdef __EMSCRIPTEN__
-    // The web build draws a small picture with the software renderer, which is
-    // all it has, and lets the page scale it up. A web page cannot open full
-    // screen by itself: the browser allows that only after a key or a click.
+    // The page scales the picture and opens fullscreen after user input.
     ud_setup.ScreenMode = 0;
     ud_setup.ScreenWidth = 640;
     ud_setup.ScreenHeight = 480;
-    ud_setup.ScreenBPP = 8;
 #endif
     FXToggle = 1;
     MusicToggle = 1;
@@ -746,7 +747,7 @@ int32_t CONFIG_ReadSetup(void)
     // See CONFIG_SetDefaults: the page does not start full screen, whatever
     // the last visit ended with.
     ud_setup.ScreenMode = 0;
-    ud_setup.ScreenBPP = 8;
+    ud_setup.ScreenBPP = NNB_WebRendererBpp(scripthandle, ud_setup.ScreenBPP);
 #endif
 
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "MaxRefreshFreq", (int32_t *)&maxrefreshfreq);
@@ -844,6 +845,9 @@ void CONFIG_WriteSetup(void)
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenWidth", ud_setup.ScreenWidth,FALSE,FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenHeight",ud_setup.ScreenHeight,FALSE,FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenMode",ud_setup.ScreenMode,FALSE,FALSE);
+#ifdef __EMSCRIPTEN__
+    NNB_WriteWebRendererVersion(scripthandle);
+#endif
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenBPP",ud_setup.ScreenBPP,FALSE,FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "MaxRefreshFreq",maxrefreshfreq,FALSE,FALSE);
 

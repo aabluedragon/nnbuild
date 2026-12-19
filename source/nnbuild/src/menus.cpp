@@ -5158,7 +5158,7 @@ cheat_for_port_credits2:
                         }
                         else onvideomodechange(pbpp > 8);
                     }
-                    else onvideomodechange(nbpp > 8);
+                    else onvideomodechange(bpp > 8);
 
                     g_restorePalette = 1;
                     G_UpdateScreenArea();
@@ -5208,8 +5208,13 @@ cheat_for_port_credits2:
             mgametext(c+168,50-8,tempbuf,MENUHIGHLIGHT(0),2+8+16);
 
             menutext(c,50+16,MENUHIGHLIGHT(1),0,"RENDERER");
+#ifdef __EMSCRIPTEN__
+            const char *renderer = (vidsets[newvidset] & 0x20000) ? "GPU (Polymost)" : "Software";
+#else
             Bsprintf(tempbuf,(vidsets[newvidset]&0x20000)?"%d-bit OpenGL":"Software", vidsets[newvidset]&0x0ffff);
-            mgametext(c+168,50+16-8,tempbuf,MENUHIGHLIGHT(1),2+8+16);
+            const char *renderer = tempbuf;
+#endif
+            mgametext(c+168,50+16-8,renderer,MENUHIGHLIGHT(1),2+8+16);
 
             menutext(c,50+16+16,MENUHIGHLIGHT(2),0,"FULLSCREEN");
             menutext(c+168,50+16+16,MENUHIGHLIGHT(2),0,newfullscreen?"YES":"NO");

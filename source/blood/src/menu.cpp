@@ -837,8 +837,13 @@ CGameMenuItemZBool itemOptionsDisplayBoolShowOxygen("SHOW OXYGEN REMAINING:", 1,
 CGameMenuItemZBool itemOptionsDisplayBoolShowDivingSuit("SHOW DIVE SUIT USAGE:", 1, 18, 130, 280, gPowerupShowDivingSuit, SetDivingSuit, NULL, NULL);
 
 const char *pzRendererStrings[] = {
+#ifdef __EMSCRIPTEN__
+    "SOFTWARE",
+    "GPU (POLYMOST)"
+#else
     "CLASSIC",
     "POLYMOST"
+#endif
 };
 
 const int nRendererValues[] = {
@@ -3512,7 +3517,7 @@ void SetVideoMode(CGameMenuItemChain *pItem)
             vsync = videoSetVsync(pvsync);
         }
     }
-    else onvideomodechange(n.bppmax > 8);
+    else onvideomodechange(bpp > 8);
 
     viewResizeView(gViewSize);
     vsync = videoSetVsync(nvsync);

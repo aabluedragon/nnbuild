@@ -645,6 +645,13 @@ void fill_glinfo(void)
     glinfo.texcompr         = !!Bstrstr(glinfo.extensions, "GL_ARB_texture_compression") && Bstrcmp(glinfo.vendor, "ATI Technologies Inc");
     glinfo.vsync            = !!Bstrstr(glinfo.extensions, "WGL_EXT_swap_control") || !!Bstrstr(glinfo.extensions, "GLX_EXT_swap_control");
 
+#ifdef __EMSCRIPTEN__
+    // WebGL 2 provides these as core features. Desktop BGRA uploads and
+    // compressed texture readback are unavailable.
+    glinfo.depthtex = glinfo.fbos = glinfo.texnpot = glinfo.glsl = glinfo.multitex = 1;
+    glinfo.bgra = glinfo.texcompr = 0;
+#endif
+
 # ifdef DYNAMIC_GLEXT
     if (glinfo.texcompr && (!glCompressedTexImage2D || !glGetCompressedTexImage))
     {

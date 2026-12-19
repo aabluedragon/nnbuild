@@ -8,6 +8,10 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- **GPU rendering on the web.** NNBuild uses WebGL 2 for Polymost by default
+  across the 32-bit and 64-bit browser builds, including Ion Fury and Aftershock.
+  Choose **GPU (Polymost)** or **Software** under **Renderer**. Software rendering
+  takes over if WebGL 2 is unavailable.
 - **Blood has an in-game server browser.** Choose **Multiplayer → Browse
   Servers** to see a match's map, player count, and ping, then join directly
   from the list. This works on desktop and in the web build.
