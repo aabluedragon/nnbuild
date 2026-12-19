@@ -2453,9 +2453,6 @@ void videoShowFrame(int32_t w)
 #ifdef USE_OPENGL
     if (!nogl)
     {
-#ifdef __EMSCRIPTEN__
-        sdlayer_webPaceFrame();
-#endif
         if (bpp > 8)
         {
             videoApplyScreenTint();
@@ -2562,6 +2559,11 @@ void videoShowFrame(int32_t w)
                 glsurface_refresh();
         }
 
+#ifdef __EMSCRIPTEN__
+        // A browser turn can present the canvas. Finish the GPU frame,
+        // including its tint and overlays, before giving the page that turn.
+        sdlayer_webPaceFrame();
+#endif
         return;
     }
 #endif
@@ -3279,14 +3281,18 @@ int32_t handleevents_pollsdl(void)
 }
 #endif
 
+#ifdef __EMSCRIPTEN__
+int32_t handleevents(bool allowBrowserYield)
+#else
 int32_t handleevents(void)
+#endif
 {
 #ifdef __ANDROID__
     if (mobile_halted) return 0;
 #endif
 
 #ifdef __EMSCRIPTEN__
-    if (emscripten_get_now() - sdlayer_lastBrowserTurn >= 4.0)
+    if (allowBrowserYield && emscripten_get_now() - sdlayer_lastBrowserTurn >= 4.0)
         sdlayer_giveBrowserATurn();
 
     // Whether the page shows the game full screen is the page's to say: the

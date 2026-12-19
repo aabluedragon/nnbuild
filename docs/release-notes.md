@@ -8,6 +8,9 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- **Ion Fury and Aftershock render correctly with GPU on the web.** Voxel models
+  draw with the correct geometry, and menu text stays visible while the game
+  is paused. The fix is included in both browser builds.
 - **GPU rendering on the web.** NNBuild uses WebGL 2 for Polymost by default
   across the 32-bit and 64-bit browser builds, including Ion Fury and Aftershock.
   Choose **GPU (Polymost)** or **Software** under **Renderer**. Software rendering

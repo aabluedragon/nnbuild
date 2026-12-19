@@ -302,7 +302,11 @@ int initprintf(const char *, ...) ATTRIBUTE((format(printf,1,2)));
 #define buildprintf initprintf
 int debugprintf(const char *,...) ATTRIBUTE((format(printf,1,2)));
 
+#ifdef __EMSCRIPTEN__
+int32_t handleevents(bool allowBrowserYield = true);
+#else
 int32_t handleevents(void);
+#endif
 int32_t handleevents_peekkeys(void);
 
 extern void (*keypresscallback)(int32_t,int32_t);
