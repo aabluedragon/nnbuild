@@ -1,0 +1,74 @@
+name: Recover NNBuild release packages
+
+on:
+  push:
+    branches: [release-recovery-n1.0.51]
+
+permissions:
+  contents: read
+
+jobs:
+  macos-x64:
+    runs-on: macos-26-intel
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cdf0d44aa88367aff1cbd4706e69186bffc2d4cd
+          fetch-depth: 0
+      - name: Install build tools and headers
+        run: brew install flac libogg libvpx dylibbundler
+      - name: Compile with the verified macOS 15 dependency binaries
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = cdf0d44aa88367aff1cbd4706e69186bffc2d4cd
+          stage=$(mktemp -d /tmp/nnb51.XXXXXX)
+          curl --fail --silent --show-error --location \
+            'https://github.com/aabluedragon/nnbuild/releases/download/n1.0.42/nnbuild-macos-x64.zip' \
+            --output "$stage/prior.zip"
+          printf '%s  %s\n' 8f2a467fc12427ef97876e2e8009bae567239e0e716efca501ebcb6f41a255be \
+            "$stage/prior.zip" | shasum -a 256 -c -
+          for name in libFLAC.14.dylib libogg.0.8.6.dylib libvpx.12.dylib; do
+            unzip -p "$stage/prior.zip" "nnbuild-macos-x64/NNBuild.app/Contents/Frameworks/$name" > "$stage/$name"
+            test "$(lipo -archs "$stage/$name")" = x86_64
+            install_name_tool -id "$stage/$name" "$stage/$name"
+          done
+          install_name_tool -change '@executable_path/../Frameworks/libogg.0.8.6.dylib' \
+            "$stage/libogg.0.8.6.dylib" "$stage/libFLAC.14.dylib"
+          curl --fail --silent --show-error --location \
+            'https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.dmg' \
+            --output "$stage/sdl.dmg"
+          printf '%s  %s\n' 4a7ac31640d70214e848f994be8a12849c0f97918a7e6c2e27a40036166d1a7f \
+            "$stage/sdl.dmg" | shasum -a 256 -c -
+          mkdir -p "$stage/sdl-volume" "$stage/include/SDL2"
+          hdiutil attach -nobrowse -readonly -mountpoint "$stage/sdl-volume" "$stage/sdl.dmg"
+          sdl_framework="$stage/sdl-volume/SDL2.framework"
+          lipo "$sdl_framework/SDL2" -thin x86_64 -output "$stage/libSDL2-2.0.0.dylib"
+          cp -RL "$sdl_framework/Headers/." "$stage/include/SDL2/"
+          hdiutil detach "$stage/sdl-volume"
+          chmod u+w "$stage/libSDL2-2.0.0.dylib"
+          install_name_tool -id "$stage/libSDL2-2.0.0.dylib" "$stage/libSDL2-2.0.0.dylib"
+          ln -s libSDL2-2.0.0.dylib "$stage/libSDL2.dylib"
+          for dylib in "$stage"/*.dylib; do codesign --force --sign - "$dylib"; done
+          ln -s libFLAC.14.dylib "$stage/libFLAC.dylib"
+          brew_prefix=$(brew --prefix)
+          includes="-I$stage/include -I$stage/include/SDL2 -I$brew_prefix/include"
+          make -k -j"$(sysctl -n hw.ncpu)" nnbuild PRETTY_OUTPUT=0 \
+            LIBDIRS="-L$stage -L$brew_prefix/lib" \
+            VPX_LIBS="$stage/libvpx.12.dylib" \
+            SDLCONFIG= CFLAGS="$includes"
+          sh platform/package.sh macos-x64
+          app=dist/nnbuild-macos-x64/NNBuild.app
+          test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 15.0
+          test "$(lipo -archs "$app/Contents/MacOS/nnbuild")" = x86_64
+          codesign --verify --deep --strict "$app"
+          test -f "$app/Contents/Frameworks/libSDL2-2.0.0.dylib"
+          SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy "$app/Contents/MacOS/nnbuild" --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nnbuild-macos-x64
+          path: dist/nnbuild-macos-x64.zip
+          if-no-files-found: error
