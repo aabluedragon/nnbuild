@@ -1544,51 +1544,6 @@ int menu_SaveSlotUsed(int nSlot)
     return used;
 }
 
-void menu_DemoGameSave(FILE* fp)
-{
-    demo_header dh;
-    memset(&dh, 0, sizeof(dh));
-
-    Player* pPlayer = &PlayerList[nLocalPlayer];
-
-    dh.nMap = (uint8_t)levelnew;
-    dh.nWeapons = B_LITTLE16(nPlayerWeapons[nLocalPlayer]);
-    dh.nCurrentWeapon = B_LITTLE16(pPlayer->nCurrentWeapon);
-    dh.clip   = B_LITTLE16(nPlayerClip[nLocalPlayer]);
-    dh.items  = B_LITTLE16(nPlayerItem[nLocalPlayer]);
-    dh.nLives = B_LITTLE16(nPlayerLives[nLocalPlayer]);
-
-    dh.nHealth = B_LITTLE16(pPlayer->nHealth);
-    dh.nFrame = B_LITTLE16(pPlayer->nFrame);
-    dh.nAction = B_LITTLE16(pPlayer->nAction);
-    dh.nSprite = B_LITTLE16(pPlayer->nSprite);
-    dh.bIsMummified = B_LITTLE16(pPlayer->bIsMummified);
-    dh.someNetVal = B_LITTLE16(pPlayer->someNetVal);
-    dh.invincibility = B_LITTLE16(pPlayer->invincibility);
-    dh.nAir = B_LITTLE16(pPlayer->nAir);
-    dh.nSeq = B_LITTLE16(pPlayer->nSeq);
-    dh.nMaskAmount = B_LITTLE16(pPlayer->nMaskAmount);
-    dh.keys = B_LITTLE16(pPlayer->keys);
-    dh.nMagic = B_LITTLE16(pPlayer->nMagic);
-
-    Bmemcpy(dh.item, pPlayer->items, sizeof(pPlayer->items));
-    for (int i = 0; i < 7; i++)
-    {
-        dh.nAmmo[i] = B_LITTLE16(pPlayer->nAmmo[i]);
-    }
-    Bmemcpy(dh.pad, pPlayer->pad, sizeof(pPlayer->pad));
-
-    dh.nCurrentWeapon2 = B_LITTLE16(pPlayer->nCurrentWeapon);
-    dh.nWeaponFrame = B_LITTLE16(pPlayer->nWeaponFrame);
-    dh.bIsFiring = B_LITTLE16(pPlayer->bIsFiring);
-    dh.nNewWeapon  = B_LITTLE16(pPlayer->nNewWeapon);
-    dh.nWeaponState  = B_LITTLE16(pPlayer->nWeaponState);
-    dh.nLastWeapon  = B_LITTLE16(pPlayer->nLastWeapon);
-    dh.nRun = B_LITTLE16(pPlayer->nRun);
-
-    fwrite(&dh, sizeof(dh), 1, fp);
-}
-
 void menu_GameSave2(FILE *fp)
 {
     memset(&GameStats, 0, sizeof(GameStats));

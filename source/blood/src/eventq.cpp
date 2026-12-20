@@ -34,6 +34,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "pqueue.h"
 #include "triggers.h"
 #include "view.h"
+#include "weapon.h"
 #ifdef NOONE_EXTENSIONS
 #include "nnexts.h"
 #endif
@@ -389,6 +390,8 @@ char evGetSourceState(int nType, int nIndex)
 
 void evSend(int nIndex, int nType, int rxId, COMMAND_ID command, int causerID)
 {
+    if (gWeaponAhead)   // NNBuild: nothing of the game is changed (weapon.cpp)
+        return;
     switch (command) {
         case kCmdState:
             command = evGetSourceState(nType, nIndex) ? kCmdOn : kCmdOff;
@@ -567,6 +570,8 @@ void evSend(int nIndex, int nType, int rxId, COMMAND_ID command, int causerID)
 }
 
 void evPost(int nIndex, int nType, unsigned int nDelta, COMMAND_ID command, int causerID) {
+    if (gWeaponAhead)   // NNBuild
+        return;
     dassert(command != kCmdCallback);
     if (command == kCmdState) command = evGetSourceState(nType, nIndex) ? kCmdOn : kCmdOff;
     else if (command == kCmdNotState) command = evGetSourceState(nType, nIndex) ? kCmdOff : kCmdOn;
@@ -584,6 +589,8 @@ void evPost(int nIndex, int nType, unsigned int nDelta, COMMAND_ID command, int 
 }
 
 void evPost(int nIndex, int nType, unsigned int nDelta, CALLBACK_ID callback) {
+    if (gWeaponAhead)   // NNBuild
+        return;
     EVENT evn = {};
     evn.index = nIndex;
     evn.type = nType;

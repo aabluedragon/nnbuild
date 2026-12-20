@@ -14,6 +14,20 @@
 enum { MMULTI_MODE_MS = 0, MMULTI_MODE_P2P };
 
 extern int myconnectindex, numplayers, networkmode;
+
+// Demos (glue/nnbdemo.h): what goes on, and what is wished for.
+enum { NNB_DEMOMODE_NONE, NNB_DEMOMODE_RECORD, NNB_DEMOMODE_PLAY };
+extern int  g_nnbDemoMode;
+extern char g_nnbDemoRecord[1024];   // record the match: to this file, or "auto" for the next free name; "": do not
+extern char g_nnbDemoPlay[1024];     // a demo to be played as soon as nothing else runs
+
+// Whether the game logic has to keep to what every computer does alike: in a
+// network game, and in a demo, which another computer runs again later.
+static inline int NNB_SharedRules(void) { return networkmode >= 0 || numplayers > 1 || g_nnbDemoMode != NNB_DEMOMODE_NONE; }
+
+// Whether a demo is watched, or about to be: it begins as soon as it can, so no
+// pictures and sounds are loaded ahead of their use.
+static inline int NNB_DemoWatched(void) { return g_nnbDemoMode == NNB_DEMOMODE_PLAY || g_nnbDemoPlay[0]; }
 extern int connecthead, connectpoint2[MAXMULTIPLAYERS];
 extern char syncstate;
 extern int natfree; //Addfaz NatFree

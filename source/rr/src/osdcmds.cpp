@@ -505,6 +505,8 @@ static int osdcmd_spawn(osdcmdptr_t parm)
         return OSDCMD_OK;
     }
 
+    RR_DemoCut();
+
     switch (parm->numparms)
     {
     case 7: // x,y,z

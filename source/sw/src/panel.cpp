@@ -32,7 +32,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "keys.h"
 #include "names2.h"
 #include "panel.h"
-#include "nnbfire.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "lists.h"
 #include "game.h"
 #include "common_game.h"
@@ -74,24 +74,59 @@ void pSetState(PANEL_SPRITEp psp, PANEL_STATEp panel_state);
 void pStateControl(PANEL_SPRITEp psp);
 static PANEL_STATEp pWeaponAttackState(PANEL_SPRITE const *psp, int weapon);
 
-// A local copy of the panel animation. Its state pointers refer to the same
-// animation tables as the game's panel, but it never enters the sprite list.
+// This player's weapon run ahead of the match (--zeroping, glue/nnbzeroping.h):
+// a copy of the panel sprite and the player, made anew from the game after
+// every tick of the match and run through the inputs the match has not played
+// yet. Its state pointers refer to the same animation tables as the game's
+// panel, but it never enters the sprite list.
 static struct
 {
     PANEL_SPRITE panel, second;
     PLAYER player;
     vec2_t lastPos, lastSecondPos;
-    int32_t shot = -1, tick = -1, restTick = -1;
-    uint32_t updated;
+    int32_t base = -1;          // the tick the copy was made for: the first one the match has not run
+    int32_t tick = -1;          // the next tick to run
+    int32_t shown = -1;         // the newest tick that was run so far,
+    uint32_t updated;           // and when
     int weapon;
-    int random;
+    bool valid;                 // false: the weapon is doing something that is not run ahead
+    bool attacking;
     SWBOOL uziChamberPhase;
 } attackView;
+
+// The weapon the game's own panel is making an attack with (-1: none), and the
+// tick its last swing of the sword or the fists began.
+static int matchAttack = -1;
+static int32_t matchSwing = -1;
 
 static bool pIsAttackView(PANEL_SPRITE const *psp)
 {
     return psp->PlayerP == &attackView.player;
 }
+
+bool Net_Async(void);      // network.cpp
+
+static bool pZeroPing(void)
+{
+    return g_nnbZeroPing && CommEnabled && numplayers > 1 && Net_Async();
+}
+
+// The angle of a swing. The one the match draws from its random numbers cannot
+// be known ahead; what this player sees of its own swing goes by the tick.
+static short pSwingAngle(PANEL_SPRITE const *psp, short const *table, unsigned num)
+{
+    if (pIsAttackView(psp))
+        return table[(uint32_t)NNB_ZpSeed(attackView.tick) % num];
+    if (psp->PlayerP == Player + myconnectindex)
+        matchSwing = movefifoplc - 1;
+    return table[RANDOM_RANGE(num)];
+}
+
+// A shot of the weapon run ahead: heard and seen now.
+static void pShotAhead(PLAYERp vp, int weapon, int sound);
+static void pSoundAhead(int sound, int flags);
+// The same shot, played by the match. True: it was shown before.
+static bool pShotMatch(PLAYERp pp, int weapon);
 
 int DoPanelFall(PANEL_SPRITEp psp);
 int DoBeginPanelFall(PANEL_SPRITEp psp);
@@ -1457,7 +1492,7 @@ pSwordSlideDown(PANEL_SPRITEp psp)
                 psp->y = SWORD_YOFF;
                 psp->yorig = psp->y;
                 psp->ang = 1024;
-                psp->PlayerP->SwordAng = SwordAngTable[RANDOM_RANGE(SIZ(SwordAngTable))];
+                psp->PlayerP->SwordAng = pSwingAngle(psp, SwordAngTable, SIZ(SwordAngTable));
                 psp->vel = vel;
                 if (!pIsAttackView(psp))
                     DoPlayerSpriteThrow(psp->PlayerP);
@@ -1537,7 +1572,7 @@ pSwordSlideDownR(PANEL_SPRITEp psp)
                 psp->x = SWORD_XOFF + 80;
                 psp->y = SWORD_YOFF;
                 psp->yorig = psp->y;
-                psp->PlayerP->SwordAng = SwordAngTable[RANDOM_RANGE(SIZ(SwordAngTable))];
+                psp->PlayerP->SwordAng = pSwingAngle(psp, SwordAngTable, SIZ(SwordAngTable));
                 psp->ang = 1024;
                 psp->vel = vel;
                 if (!pIsAttackView(psp))
@@ -1590,7 +1625,7 @@ static void pStartSwordSwing(PANEL_SPRITEp psp)
     pSetState(psp, psp->ActionState);
     psp->vel = 2500;
     psp->ang = 1024;
-    psp->PlayerP->SwordAng = SwordAngTable[RANDOM_RANGE(SIZ(SwordAngTable))];
+    psp->PlayerP->SwordAng = pSwingAngle(psp, SwordAngTable, SIZ(SwordAngTable));
     if (!pIsAttackView(psp))
         DoPlayerSpriteThrow(psp->PlayerP);
 }
@@ -1659,6 +1694,12 @@ pSwordAttack(PANEL_SPRITEp psp)
 {
     int InitSwordAttack(PLAYERp pp);
 
+    if (pIsAttackView(psp))
+    {
+        pShotAhead(psp->PlayerP, WPN_SWORD, DIGI_SWORDSWOOSH);
+        return;
+    }
+    pShotMatch(psp->PlayerP, WPN_SWORD);
     InitSwordAttack(psp->PlayerP);
 }
 
@@ -1956,9 +1997,13 @@ void
 pStarThrow(PANEL_SPRITEp psp)
 {
     if (pIsAttackView(psp))
+    {
         psp->PlayerP->WpnAmmo[WPN_STAR] -= DamageData[WPN_STAR].min_ammo;
-    else
-        InitStar(psp->PlayerP);
+        pShotAhead(psp->PlayerP, WPN_STAR, DIGI_STAR);
+        return;
+    }
+    pShotMatch(psp->PlayerP, WPN_STAR);
+    InitStar(psp->PlayerP);
 }
 
 void
@@ -2812,6 +2857,7 @@ pUziFire(PANEL_SPRITEp psp)
     {
         int const clip = TEST(pp->Flags, PF_TWO_UZI) && psp->sibling ? 100 : 50;
         int const ammo = --pp->WpnAmmo[WPN_UZI];
+        pShotAhead(pp, WPN_UZI, DIGI_UZIFIRE);
         if (ammo % clip == 0)
         {
             if (TEST(psp->flags, PANF_SECONDARY))
@@ -2822,6 +2868,7 @@ pUziFire(PANEL_SPRITEp psp)
         return;
     }
 
+    pShotMatch(pp, WPN_UZI);
     InitUzi(psp->PlayerP);
     SpawnUziShell(psp);
 
@@ -3349,7 +3396,9 @@ pShotgunReloadDown(PANEL_SPRITEp psp)
 
     if (psp->y >= SHOTGUN_YOFF + (tilesiz[picnum].y/2))
     {
-        if (!pIsAttackView(psp))
+        if (pIsAttackView(psp))
+            pSoundAhead(DIGI_ROCKET_UP, v3df_follow|v3df_dontpan|v3df_doppler);
+        else
             PlaySound(DIGI_ROCKET_UP, &psp->PlayerP->posx, &psp->PlayerP->posy,
                       &psp->PlayerP->posz,v3df_follow|v3df_dontpan|v3df_doppler);
 
@@ -3368,7 +3417,9 @@ pShotgunReloadUp(PANEL_SPRITEp psp)
 
     if (psp->y < SHOTGUN_YOFF)
     {
-        if (!pIsAttackView(psp))
+        if (pIsAttackView(psp))
+            pSoundAhead(DIGI_SHOTGUN_UP, v3df_follow|v3df_dontpan|v3df_doppler);
+        else
             PlaySound(DIGI_SHOTGUN_UP, &psp->PlayerP->posx, &psp->PlayerP->posy,
                       &psp->PlayerP->posz,v3df_follow|v3df_dontpan|v3df_doppler);
 
@@ -3590,8 +3641,12 @@ pShotgunFire(PANEL_SPRITEp psp)
     if (pIsAttackView(psp))
     {
         --psp->PlayerP->WpnAmmo[WPN_SHOTGUN];
+        if (psp->PlayerP->WpnShotgunType == 1 && psp->PlayerP->WpnShotgunAuto)
+            psp->PlayerP->WpnShotgunAuto--;
+        pShotAhead(psp->PlayerP, WPN_SHOTGUN, DIGI_RIOTFIRE2);
         return;
     }
+    pShotMatch(psp->PlayerP, WPN_SHOTGUN);
     SpawnVis(psp->PlayerP->PlayerSprite, -1, -1, -1, -1, 32);
     InitShotgun(psp->PlayerP);
     //SpawnShotgunShell(psp);
@@ -3988,6 +4043,13 @@ pRailFire(PANEL_SPRITEp psp)
     int InitRail(PLAYERp pp);
     int InitEMP(PLAYERp pp);
 
+    if (pIsAttackView(psp))
+    {
+        --psp->PlayerP->WpnAmmo[WPN_RAIL];
+        pShotAhead(psp->PlayerP, WPN_RAIL, DIGI_RAILFIRE);
+        return;
+    }
+    pShotMatch(psp->PlayerP, WPN_RAIL);
     SpawnVis(psp->PlayerP->PlayerSprite, -1, -1, -1, -1, 16);
     if (psp->PlayerP->WpnRailType == 0)
         InitRail(psp->PlayerP);
@@ -4399,8 +4461,10 @@ pHotheadAttack(PANEL_SPRITEp psp)
     {
         auto const pp = psp->PlayerP;
         pp->WpnAmmo[WPN_HOTHEAD] -= pp->WpnFlameType == 0 ? 1 : NAPALM_MIN_AMMO;
+        pShotAhead(pp, WPN_HOTHEAD, pp->WpnFlameType == 0 ? DIGI_HEADFIRE : pp->WpnFlameType == 1 ? DIGI_RFWIZ : DIGI_NAPFIRE);
         return;
     }
+    pShotMatch(psp->PlayerP, WPN_HOTHEAD);
 
     switch (psp->PlayerP->WpnFlameType)
     {
@@ -4994,6 +5058,18 @@ pMicroFire(PANEL_SPRITEp psp)
     int InitRocket(PLAYERp pp);
     int InitNuke(PLAYERp pp);
 
+    if (pIsAttackView(psp))
+    {
+        auto const pp = psp->PlayerP;
+        bool const nuke = pp->WpnRocketType == 2;
+        if (nuke)
+            pp->WpnRocketNuke = 0;
+        else
+            --pp->WpnAmmo[WPN_MICRO];
+        pShotAhead(pp, WPN_MICRO, !nuke && pp->BunnyMode ? DIGI_BUNNYATTACK : DIGI_RIOTFIRE);
+        return;
+    }
+    pShotMatch(psp->PlayerP, WPN_MICRO);
     SpawnVis(psp->PlayerP->PlayerSprite, -1, -1, -1, -1, 20);
     switch (psp->PlayerP->WpnRocketType)
     {
@@ -5330,6 +5406,13 @@ pHeartAttack(PANEL_SPRITEp psp)
     void InitHeartAttack(PLAYERp pp);
     // CTW MODIFICATION END
 
+    if (pIsAttackView(psp))
+    {
+        --pp->WpnAmmo[WPN_HEART];
+        pShotAhead(pp, WPN_HEART, DIGI_HEARTFIRE);
+        return;
+    }
+    pShotMatch(pp, WPN_HEART);
     PlaySound(DIGI_HEARTFIRE,&pp->posx,&pp->posy,&pp->posz,v3df_follow|v3df_dontpan);
     if (RANDOM_RANGE(1000) > 800)
         PlayerSound(DIGI_JG9009,&pp->posx,&pp->posy,&pp->posz,v3df_follow|v3df_dontpan,pp);
@@ -5864,7 +5947,14 @@ pGrenadeFire(PANEL_SPRITEp psp)
 {
     int InitGrenade(PLAYERp pp);
 
+    if (pIsAttackView(psp))
+    {
+        --psp->PlayerP->WpnAmmo[WPN_GRENADE];
+        pShotAhead(psp->PlayerP, WPN_GRENADE, DIGI_30MMFIRE);
+        return;
+    }
     SpawnVis(psp->PlayerP->PlayerSprite, -1, -1, -1, -1, 32);
+    pShotMatch(psp->PlayerP, WPN_GRENADE);
     InitGrenade(psp->PlayerP);
 }
 
@@ -6110,6 +6200,13 @@ pMineThrow(PANEL_SPRITEp psp)
 {
     int InitMine(PLAYERp pp);
 
+    if (pIsAttackView(psp))
+    {
+        --psp->PlayerP->WpnAmmo[WPN_MINE];
+        pShotAhead(psp->PlayerP, WPN_MINE, DIGI_MINETHROW);
+        return;
+    }
+    pShotMatch(psp->PlayerP, WPN_MINE);
     InitMine(psp->PlayerP);
 }
 
@@ -6778,7 +6875,7 @@ pFistSlideDown(PANEL_SPRITEp psp)
                     psp->x = FIST_XOFF;
                     psp->y = FIST_YOFF;
                     psp->yorig = psp->y;
-                    psp->PlayerP->FistAng = FistAngTable[RANDOM_RANGE(SIZ(FistAngTable))];
+                    psp->PlayerP->FistAng = pSwingAngle(psp, FistAngTable, SIZ(FistAngTable));
                     psp->ang = 1024;
                     psp->vel = vel;
                     if (!pIsAttackView(psp))
@@ -6813,7 +6910,7 @@ pFistSlideDown(PANEL_SPRITEp psp)
                 psp->y = FIST_YOFF;
                 psp->yorig = psp->y;
                 psp->ang = 1024;
-                psp->PlayerP->FistAng = FistAngTable[RANDOM_RANGE(SIZ(FistAngTable))];
+                psp->PlayerP->FistAng = pSwingAngle(psp, FistAngTable, SIZ(FistAngTable));
                 psp->vel = vel;
                 if (!pIsAttackView(psp))
                     DoPlayerSpriteThrow(psp->PlayerP);
@@ -6912,7 +7009,7 @@ pFistSlideDownR(PANEL_SPRITEp psp)
                     psp->y = FIST_YOFF;
                     psp->yorig = psp->y;
                     psp->ang = 1024;
-                    psp->PlayerP->FistAng = FistAngTable[RANDOM_RANGE(SIZ(FistAngTable))];
+                    psp->PlayerP->FistAng = pSwingAngle(psp, FistAngTable, SIZ(FistAngTable));
                     psp->vel = vel;
                     if (!pIsAttackView(psp))
                         DoPlayerSpriteThrow(psp->PlayerP);
@@ -6943,7 +7040,7 @@ pFistSlideDownR(PANEL_SPRITEp psp)
                 psp->x = FIST_XOFF;
                 psp->y = FIST_YOFF;
                 psp->yorig = psp->y;
-                psp->PlayerP->FistAng = FistAngTable[RANDOM_RANGE(SIZ(FistAngTable))];
+                psp->PlayerP->FistAng = pSwingAngle(psp, FistAngTable, SIZ(FistAngTable));
                 psp->ang = 1024;
                 psp->vel = vel;
                 if (!pIsAttackView(psp))
@@ -6995,7 +7092,7 @@ static void pStartFistSwing(PANEL_SPRITEp psp)
     pSetState(psp, psp->ActionState);
     psp->vel = 5500;
     psp->ang = 1024;
-    psp->PlayerP->FistAng = FistAngTable[RANDOM_RANGE(SIZ(FistAngTable))];
+    psp->PlayerP->FistAng = pSwingAngle(psp, FistAngTable, SIZ(FistAngTable));
     if (!pIsAttackView(psp))
         DoPlayerSpriteThrow(psp->PlayerP);
 }
@@ -7083,6 +7180,12 @@ pFistAttack(PANEL_SPRITEp psp)
 {
     int InitFistAttack(PLAYERp pp);
 
+    if (pIsAttackView(psp))
+    {
+        pShotAhead(psp->PlayerP, WPN_FIST, DIGI_STAR);
+        return;
+    }
+    pShotMatch(psp->PlayerP, WPN_FIST);
     InitFistAttack(psp->PlayerP);
 }
 
@@ -7568,22 +7671,32 @@ static PANEL_STATEp pWeaponAttackState(PANEL_SPRITE const *psp, int weapon)
 static bool pViewAnimator(PANEL_SPRITE_FUNCp animator)
 {
     // State transitions are part of the animation, including QuickCalls that
-    // test for another shot. Attack callbacks allowed here debit private ammo
-    // or change pose only.
+    // test for another shot. The attack callbacks know the copy: they take
+    // from its own ammunition and show the shot (pShotAhead).
     static PANEL_SPRITE_FUNCp const animators[] = {
-        pSwordSlide, pSwordSlideDown, pSwordSlideR, pSwordSlideDownR, pSwordPresent, pSwordRest,
-        pFistSlide, pFistSlideDown, pFistSlideR, pFistSlideDownR, pFistPresent, pFistRest,
+        pSwordSlide, pSwordSlideDown, pSwordSlideR, pSwordSlideDownR, pSwordPresent, pSwordRest, pSwordAttack,
+        pFistSlide, pFistSlideDown, pFistSlideR, pFistSlideDownR, pFistPresent, pFistRest, pFistAttack,
         pStarThrow, pStarRestTest, pStarRest,
         pShotgunAction, pShotgunRecoilDown, pShotgunRecoilUp, pShotgunPresent,
         pShotgunFire, pShotgunRest, pShotgunRestTest, pShotgunReloadDown, pShotgunReloadUp,
-        pRailAction, pRailRecoilDown, pRailRecoilUp, pRailRestTest, pRailRest,
-        pMicroAction, pMicroRecoilDown, pMicroRecoilUp, pMicroRest,
-        pGrenadeAction, pGrenadeRecoilDown, pGrenadeRecoilUp, pGrenadeRest,
-        pHeartAction, pHeartActionBlood, pHeartRest, pHotheadAction, pHotheadAttack, pHotheadRestTest, pHotheadRest,
-        pUziAction, pUziRest, pUziFire, pMineAction, pMineLower, pMineRaise, pMineRest,
+        pRailAction, pRailRecoilDown, pRailRecoilUp, pRailRestTest, pRailRest, pRailOkTest, pRailFire,
+        pMicroAction, pMicroRecoilDown, pMicroRecoilUp, pMicroRest, pMicroFire,
+        pGrenadeAction, pGrenadeRecoilDown, pGrenadeRecoilUp, pGrenadeRest, pGrenadeFire,
+        pHeartAction, pHeartActionBlood, pHeartRest, pHeartAttack, pHotheadAction, pHotheadAttack, pHotheadRestTest, pHotheadRest,
+        pUziAction, pUziRest, pUziFire, pMineAction, pMineLower, pMineRaise, pMineRest, pMineThrow, pNullAnimator,
+        // raising the weapon: a trigger held meanwhile fires as soon as it is up
+        pStarPresent, pUziPresent, pUziPresentReload, pRailPresent, pHotheadPresent, pMicroPresent, pHeartPresent, pGrenadePresent, pMinePresent,
     };
     auto const end = animators + ARRAY_SIZE(animators);
     return std::find(animators, end, animator) != end;
+}
+
+// A state the copy can be in: one whose animator it runs, or one that has
+// nothing to do with the pose and is left out (the light of a shot fading).
+static bool pCanRunAhead(PANEL_SPRITE const *psp)
+{
+    return psp->State && psp->State->Animator && (psp->State->Animator == pSetVisNorm || psp->State->Animator == pMineUpSound
+                                                  || pViewAnimator(psp->State->Animator));
 }
 
 static void pRunPanelAnimator(PANEL_SPRITEp psp)
@@ -7599,25 +7712,56 @@ static bool pPanelAtRest(PANEL_SPRITE const *psp)
         && psp->State->Animator == psp->RestState->Animator;
 }
 
-static void pBeginAttackView(PLAYERp pp, PANEL_SPRITE const *panel, int weapon, int32_t tick, unsigned buttons)
+static bool pWeaponViewBlocked(PLAYER const *pp)
 {
+    auto const panel = pp->CurWpn;
+    return !panel || !panel->State || TEST(pp->Flags, PF_DEAD | PF_WEAPON_DOWN | PF_WEAPON_RETRACT)
+        || TEST(panel->flags, PANF_WEAPON_HIDE | PANF_DEATH_HIDE);
+}
+
+// Whether the panel sprite is making an attack: from the state that starts it
+// to the rest after it.
+static bool pPanelAttacks(PANEL_SPRITE const *psp, bool started)
+{
+    return started && psp && (!pPanelAtRest(psp) || (psp->sibling && !pPanelAtRest(psp->sibling)));
+}
+
+static bool pMatchAttacks(PLAYER const *pp, int weapon)
+{
+    if (!pPanelAttacks(pp->CurWpn, matchAttack == weapon))
+        matchAttack = -1;
+    return matchAttack >= 0;
+}
+
+// The copy, from where the match is now.
+static void pBeginAhead(PLAYERp pp)
+{
+    auto const panel = pp->CurWpn;
+    auto const user = (unsigned)pp->PlayerSprite < MAXSPRITES ? User[pp->PlayerSprite] : nullptr;
+
+    NNB_ZpBegin(movefifoplc);
+    attackView.base = attackView.tick = movefifoplc;
+    attackView.valid = user && !pWeaponViewBlocked(pp) && pCanRunAhead(panel);
+    if (!attackView.valid)
+        return;
+
+    attackView.weapon = user->WeaponNum;
+    attackView.attacking = pMatchAttacks(pp, attackView.weapon);
     attackView.player = *pp;
-    attackView.player.input.bits = buttons;
-    SET(attackView.player.KeyPressFlags, BIT(SK_SHOOT));
+    attackView.player.CurWpn = &attackView.panel;
+    if (matchSwing >= 0)
+    {
+        attackView.player.SwordAng = SwordAngTable[(uint32_t)NNB_ZpSeed(matchSwing) % SIZ(SwordAngTable)];
+        attackView.player.FistAng = FistAngTable[(uint32_t)NNB_ZpSeed(matchSwing) % SIZ(FistAngTable)];
+    }
     attackView.panel = *panel;
     attackView.panel.Next = attackView.panel.Prev = attackView.panel.sibling = nullptr;
     attackView.panel.PlayerP = &attackView.player;
-    attackView.player.CurWpn = &attackView.panel;
-    attackView.weapon = weapon;
-    attackView.shot = attackView.tick = tick;
-    attackView.restTick = -1;
     attackView.lastPos = { panel->x, panel->y };
-    attackView.updated = timerGetTicks();
 
-    int const seed = randomseed;
     // The second Uzi belongs to the same action and the same input clock.
     auto const second = panel->sibling;
-    if (weapon == WPN_UZI && pp->WpnUziType == 0 && second && pPanelAtRest(second))
+    if (attackView.weapon == WPN_UZI && second && pCanRunAhead(second))
     {
         attackView.second = *second;
         attackView.second.Next = attackView.second.Prev = nullptr;
@@ -7627,42 +7771,63 @@ static void pBeginAttackView(PLAYERp pp, PANEL_SPRITE const *panel, int weapon, 
         attackView.lastSecondPos = { second->x, second->y };
         attackView.uziChamberPhase = 0;
     }
-    // Enter through the same rest callback as the game so that fire mode,
-    // pose, and overlays agree with the equipped weapon.
-    pRunPanelAnimator(&attackView.panel);
-    if (attackView.panel.sibling)
-        pRunPanelAnimator(&attackView.second);
-    if (pPanelAtRest(&attackView.panel))
-    {
-        attackView.shot = -1;
-        NNB_FireFeedback().shot = -1;
-    }
-    attackView.random = randomseed;
-    randomseed = seed;
 }
 
-static void pUpdateAttackView(PLAYERp pp, int32_t tick, unsigned buttons)
+// What a tick of the match does with the weapon (WeaponOperate, pSpriteControl).
+static void pAheadTick(PLAYERp pp, int32_t tick)
 {
-    if (!attackView.panel.State || attackView.restTick >= 0 || tick <= attackView.tick)
+    extern PLAYERp ppp;
+    auto &vp = attackView.player;
+
+    vp.input = pp->inputfifo[tick & (MOVEFIFOSIZ - 1)];
+    if (TEST(vp.input.bits, SK_WEAPON_MASK))
+    {
+        if (FLAG_KEY_PRESSED((&vp), SK_WEAPON_BIT0))
+        {
+            // Another weapon, or another way to use this one. (The key of a
+            // weapon in hand that has only one way does nothing, the shotgun
+            // changes the way it fires.)
+            FLAG_KEY_RELEASE((&vp), SK_WEAPON_BIT0);
+            int const weapon = attackView.weapon;
+            attackView.valid = TEST(vp.input.bits, SK_WEAPON_MASK) == weapon + 1
+                               && (weapon == WPN_STAR || weapon == WPN_GRENADE || weapon == WPN_MINE || weapon == WPN_RAIL || weapon == WPN_HEART
+                                   || weapon == WPN_SHOTGUN || (weapon == WPN_UZI && !TEST(vp.Flags, PF_TWO_UZI)));
+            if (attackView.valid && weapon == WPN_SHOTGUN)
+                vp.WpnShotgunType = vp.WpnShotgunType == 0;
+        }
+    }
+    else
+        FLAG_KEY_RESET((&vp), SK_WEAPON_BIT0);
+    if (TEST_SYNC_KEY(&vp, SK_HIDE_WEAPON))
+        attackView.valid = false;
+    if (!attackView.valid)
         return;
 
-    attackView.player.input.bits = buttons;
-    attackView.player.xvect = pp->xvect;
-    attackView.player.yvect = pp->yvect;
+    // Where the prediction has the player.
+    auto const from = PredictionOn && ppp->PlayerSprite == pp->PlayerSprite ? ppp : pp;
+    vp.posx = from->posx;
+    vp.posy = from->posy;
+    vp.posz = from->posz;
+    vp.bob_z = from->bob_z;
+    vp.cursectnum = from->cursectnum;
+    vp.q16ang = from->q16ang;
+    vp.q16horiz = from->q16horiz;
+    vp.xvect = from->xvect;
+    vp.yvect = from->yvect;
+
     attackView.lastPos = { attackView.panel.x, attackView.panel.y };
     attackView.lastSecondPos = { attackView.second.x, attackView.second.y };
-    attackView.tick = tick;
-    attackView.updated = timerGetTicks();
-
-    int const seed = randomseed;
-    auto const recoilOffset = UziRecoilYadj;
-    randomseed = attackView.random;
     auto const state = attackView.panel.State;
     auto const secondState = attackView.second.State;
-    if (!pPanelAtRest(&attackView.panel))
-        pStateControl(&attackView.panel);
-    if (attackView.panel.sibling && !pPanelAtRest(&attackView.second))
+    int const seed = randomseed;
+    auto const recoilOffset = UziRecoilYadj;
+
+    randomseed = NNB_ZpSeed(tick);
+    pStateControl(&attackView.panel);
+    if (attackView.panel.sibling)
         pStateControl(&attackView.second);
+    randomseed = seed;
+    UziRecoilYadj = recoilOffset;
 
     // State changes can reposition the weapon, such as a sword starting a
     // swing from the other side. Interpolate movement within a pose.
@@ -7670,94 +7835,116 @@ static void pUpdateAttackView(PLAYERp pp, int32_t tick, unsigned buttons)
         attackView.lastPos = { attackView.panel.x, attackView.panel.y };
     if (secondState != attackView.second.State)
         attackView.lastSecondPos = { attackView.second.x, attackView.second.y };
-    attackView.random = randomseed;
-    randomseed = seed;
-    UziRecoilYadj = recoilOffset;
 
-    if (pPanelAtRest(&attackView.panel) && (!attackView.panel.sibling || pPanelAtRest(&attackView.second)))
-        attackView.restTick = tick;
+    // Something that is not run ahead begins (a new clip, the weapon put away).
+    if (!pCanRunAhead(&attackView.panel) || TEST(attackView.panel.flags, PANF_WEAPON_HIDE | PANF_DEATH_HIDE))
+        attackView.valid = false;
 }
 
-static bool pWeaponViewBlocked(PLAYER const *pp)
+// Every frame, once this player's own movement is predicted (PredictAdvance).
+void pWeaponAhead(void)
 {
-    auto const panel = pp->CurWpn;
-    return UsingMenus || GamePaused || !panel || !panel->State
-        || TEST(pp->Flags, PF_DEAD | PF_WEAPON_DOWN | PF_WEAPON_RETRACT | PF_VIEW_FROM_OUTSIDE | PF_VIEW_FROM_CAMERA)
-        || TEST(panel->flags, PANF_RELOAD | PANF_WEAPON_HIDE | PANF_DEATH_HIDE);
+    auto const pp = Player + myconnectindex;
+    if (!pZeroPing() || myconnectindex == connecthead || !pp->SpriteP)
+    {
+        pWeaponAheadReset();
+        return;
+    }
+
+    int32_t const end = pp->movefifoend;
+    if (attackView.base != (int32_t)movefifoplc)
+        pBeginAhead(pp);
+    for (; attackView.tick < end; attackView.tick++)
+        if (attackView.valid)
+            pAheadTick(pp, attackView.tick);
+    static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 1;
+    if (log && end != attackView.shown)
+        LOG_F(INFO, "Weapon ahead: from %d to %d, %s, weapon %d, %s, state %d of it, buttons %x", attackView.base, end, attackView.valid ? "run" : "not run",
+              attackView.weapon, attackView.attacking ? "attacking" : "at rest", attackView.panel.State && attackView.panel.ActionState ? (int)(attackView.panel.State - attackView.panel.ActionState) : -99,
+              (unsigned)attackView.player.input.bits);
+    if (end != attackView.shown)
+    {
+        attackView.shown = end;
+        attackView.updated = timerGetTicks();
+    }
 }
 
-void pPreviewFire(PLAYERp pp, int32_t tick, unsigned buttons)
+// The game's state was replaced (or the match is another one): the panel
+// sprites the copy was made from are gone.
+void pWeaponAheadReset(void)
 {
-    auto const panel = pp->CurWpn;
-    auto const user = (unsigned)pp->PlayerSprite < MAXSPRITES ? User[pp->PlayerSprite] : nullptr;
-    int const weapon = user && !TEST(pp->Flags, PF_DEAD) ? user->WeaponNum : -1;
-    auto &feedback = NNB_FireFeedback();
-    bool const pressed = NNB_FirePressed(feedback, tick, buttons & BIT(SK_SHOOT), weapon);
-    if (pWeaponViewBlocked(pp) || (buttons & (SK_WEAPON_MASK | BIT(SK_HIDE_WEAPON))))
+    attackView.base = attackView.tick = -1;
+    attackView.valid = false;
+}
+
+static bool soundAhead;
+
+bool pSoundIsAhead(void)
+{
+    return soundAhead;
+}
+
+static void pPlayAhead(int sound, int flags)
+{
+    auto const pp = Player + myconnectindex;
+    soundAhead = true;
+    if (PlaySound(sound, &pp->posx, &pp->posy, &pp->posz, (Voc3D_Flags)flags) >= 0)
+        NNB_ZpNote(attackView.tick, NNB_ZP_SOUND | sound);
+    soundAhead = false;
+}
+
+static void pSoundAhead(int sound, int flags)
+{
+    auto const pp = Player + myconnectindex;
+    if (!NNB_ZpAhead(attackView.tick, NNB_ZP_SOUND | sound))
+        return;
+    soundAhead = true;
+    PlaySound(sound, &pp->posx, &pp->posy, &pp->posz, (Voc3D_Flags)flags);
+    soundAhead = false;
+}
+
+static void pShotAhead(PLAYERp vp, int weapon, int sound)
+{
+    void ShowShotAhead(PLAYERp vp, int weapon, int32_t tick);   // weapon.cpp
+
+    if (!NNB_ZpAhead(attackView.tick, NNB_ZP_SHOT | weapon))
+        return;
+
+    // The Uzi fires faster than its sound is started (InitUzi).
+    static int32_t uziClock;
+    bool heard = true;
+    if (weapon == WPN_UZI)
     {
-        attackView.shot = -1;
-        return;
+        int32_t const now = (int32_t)totalclock;
+        heard = now < uziClock || now - uziClock > 20;
+        if (heard)
+            uziClock = now;
     }
-    if (attackView.shot >= 0 && attackView.shot == feedback.shot && !feedback.viewFinished)
-        pUpdateAttackView(pp, tick, buttons);
+    if (heard)
+        pPlayAhead(sound, weapon == WPN_HOTHEAD ? v3df_none : weapon == WPN_HEART ? v3df_follow | v3df_dontpan : v3df_dontpan | v3df_doppler);
+    ShowShotAhead(vp, weapon, attackView.tick);
+}
 
-    if (!pressed || !pPanelAtRest(panel) || !panel->ActionState
-        || (attackView.shot >= 0 && attackView.shot == feedback.shot && !feedback.viewFinished && attackView.restTick < 0))
-        return;
+static bool shotShown;
 
-    if ((unsigned)weapon >= ARRAY_SIZE(pp->WpnAmmo))
-        return;
-    bool const noAmmo = weapon == WPN_MICRO && pp->WpnRocketType == 2
-                          ? pp->WpnRocketNuke <= 0
-                          : DamageData[weapon].max_ammo >= 0 && pp->WpnAmmo[weapon] < DamageData[weapon].min_ammo;
-    if (noAmmo)
-        return;
+static bool pShotMatch(PLAYERp pp, int weapon)
+{
+    shotShown = pp == Player + myconnectindex && pZeroPing() && NNB_ZpMatch(movefifoplc - 1, NNB_ZP_SHOT | weapon);
+    return shotShown;
+}
 
-    int sound = -1;
-    switch (weapon)
-    {
-    case WPN_SWORD: sound = DIGI_SWORDSWOOSH; break;
-    case WPN_UZI: sound = DIGI_UZIFIRE; break;
-    case WPN_SHOTGUN: sound = DIGI_RIOTFIRE2; break;
-    case WPN_RAIL: sound = DIGI_RAILFIRE; break;
-    case WPN_GRENADE: sound = DIGI_30MMFIRE; break;
-    case WPN_MINE: sound = DIGI_MINETHROW; break;
-    case WPN_HEART: sound = DIGI_HEARTFIRE; break;
-    default: break;
-    }
-
-    if (!NNB_FirePreview(feedback, weapon, weapon, timerGetTicks()))
-        return;
-
-    pBeginAttackView(pp, panel, weapon, tick, buttons);
-    if (attackView.shot >= 0 && sound >= 0 && PlaySound(sound, &pp->posx, &pp->posy, &pp->posz, v3df_dontpan | v3df_doppler) >= 0)
-        NNB_FireSoundPlayed(feedback, sound);
+// Whether the shot the match is playing now was shown by this computer before.
+bool pShotShown(void)
+{
+    return shotShown;
 }
 
 static bool pAttackViewActive(PLAYERp pp, int weapon)
 {
-    auto &feedback = NNB_FireFeedback();
-    if (attackView.shot < 0 || attackView.shot != feedback.shot || feedback.viewFinished)
+    if (!pZeroPing() || !attackView.valid || attackView.tick <= attackView.base || weapon != attackView.weapon
+        || UsingMenus || GamePaused || pWeaponViewBlocked(pp) || TEST(pp->Flags, PF_VIEW_FROM_OUTSIDE | PF_VIEW_FROM_CAMERA))
         return false;
-
-    auto const panel = pp->CurWpn;
-    uint32_t const now = timerGetTicks();
-    int32_t const tick = movefifoplc - 1;
-    bool const finished = attackView.restTick >= 0 && tick >= attackView.restTick
-                       && (panel && pPanelAtRest(panel));
-    if (finished || !CommEnabled || numplayers < 2 || pWeaponViewBlocked(pp)
-        || !attackView.panel.State || feedback.weapon != weapon
-        || (feedback.confirmed < 0 && now - feedback.started >= NNB_FIRE_MATCH_MS)
-        || now - attackView.updated >= NNB_FIRE_MATCH_MS
-        || (attackView.restTick >= 0 && tick - attackView.restTick > NNB_FIRE_MATCH_TICKS))
-    {
-        feedback.viewFinished = true;
-        NNB_FireLog(feedback, "handoff", tick, now);
-        return false;
-    }
-
-    NNB_FireDrawn(feedback, now);
-    return true;
+    return pPanelAttacks(&attackView.panel, attackView.attacking) || pMatchAttacks(pp, weapon);
 }
 
 void
@@ -8208,13 +8395,22 @@ pSetState(PANEL_SPRITEp psp, PANEL_STATEp panel_state)
 {
     PRODUCTION_ASSERT(psp);
     ASSERT(ValidPtr(psp));
+    // An attack of this player's begins or is over (pPanelAttacks).
     auto const pp = Player + myconnectindex;
-    if (psp == pp->CurWpn && panel_state && !SW_NetResyncRerun()
-        && (unsigned)pp->PlayerSprite < MAXSPRITES && User[pp->PlayerSprite])
+    if (panel_state && psp == pp->CurWpn && (unsigned)pp->PlayerSprite < MAXSPRITES && User[pp->PlayerSprite])
     {
         int const weapon = User[pp->PlayerSprite]->WeaponNum;
         if (panel_state == psp->ActionState || panel_state == pWeaponAttackState(psp, weapon))
-            NNB_FireConfirm(NNB_FireFeedback(), weapon, weapon, movefifoplc - 1, timerGetTicks());
+            matchAttack = weapon;
+        else if (panel_state == psp->RestState)
+            matchAttack = -1;
+    }
+    else if (panel_state && psp == &attackView.panel)
+    {
+        if (panel_state == psp->ActionState || panel_state == pWeaponAttackState(psp, attackView.weapon))
+            attackView.attacking = true;
+        else if (panel_state == psp->RestState)
+            attackView.attacking = false;
     }
     psp->tics = 0;
     psp->State = panel_state;

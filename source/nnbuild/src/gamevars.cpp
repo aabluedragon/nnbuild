@@ -560,9 +560,11 @@ static void Gv_LiveRowsUpdate(void)
         if (gv_rowOf[i] > high)
             high = gv_rowOf[i];
     }
-    int32_t const need = (high + 1 + 255) & ~255;
-    if (need > gv_rowCount)
-        gv_rowCount = need;
+    // With rows to spare (zeros, which take next to nothing in a packed state):
+    // one row more moves all that is behind it, and nothing of a difference from
+    // the state before is left.
+    if (high + 1 > gv_rowCount)
+        gv_rowCount = min((high + 1 + 512 + 1023) & ~1023, MAXSPRITES);
 }
 
 static void Gv_LivePairs(int16_t const *rowOf)
@@ -682,6 +684,13 @@ static int Gv_ReadLive(int fil)
         if (rowOf[i] >= rows) return 1;
     }
     Gv_LivePairs(rowOf);
+    // A state this computer writes after it has the same rows.
+    Bmemcpy(gv_rowOf, rowOf, sizeof(gv_rowOf));
+    Bmemset(gv_rowUsed, 0, sizeof(gv_rowUsed));
+    for (int n = 0; n < gv_pairs; n++)
+        gv_rowUsed[gv_pairRow[n]] = 1;
+    gv_rowCount = rows;
+    gv_rowsSet = true;
 
     int32_t *buf = Gv_LiveBuf(g_gameVarCount);
     if (kdfread(buf, sizeof(int32_t), g_gameVarCount, fil) != g_gameVarCount) return 1;
@@ -1515,7 +1524,7 @@ int g_simKb[MAXPLAYERS];
 
 int Gv_SimValue(gamevar_t const &var, int const value)
 {
-    if (networkmode < 0 && numplayers < 2)
+    if (!NNB_SharedRules())
         return value;
 
     void const *const a = (void const *)var.lValue;
@@ -1626,7 +1635,7 @@ int __fastcall Gv_GetVar(int id, int iActor, int iPlayer)
 
 bool Gv_SimPointerVar(gamevar_t const &var)
 {
-    return var.lValue == (intptr_t)&g_kb && !(networkmode < 0 && numplayers < 2) && VM_InGameLogic();
+    return var.lValue == (intptr_t)&g_kb && NNB_SharedRules() && VM_InGameLogic();
 }
 
 static FORCE_INLINE void __fastcall setvar__(int const gameVar, int const newValue, int const spriteNum, int const playerNum)

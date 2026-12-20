@@ -384,7 +384,7 @@ char idListProcessSightSprite(int32_t nSpr)
         return kListSKIP; // just time out
 
     // sprite is drawn for one of players
-    if ((pXSpr->unused3 & kTriggerSpriteScreen) && gGameOptions.nGameType == kGameTypeSinglePlayer && TestBitString(show2dsprite, nSpr))
+    if ((pXSpr->unused3 & kTriggerSpriteScreen) && gGameOptions.nGameType == kGameTypeSinglePlayer && !NNB_SharedRules() && TestBitString(show2dsprite, nSpr)) // NNBuild: (what was drawn is this computer's own: a match and a demo go by who can see it, below)
     {
         pPlayer = gMe;
         if (xsprIsFine(pPlayer->pSprite) && pPlayer->pXSprite->health)

@@ -81,6 +81,8 @@ public:
     // SoundResyncStopStray itself (a state of the state stream that lies
     // before the tick the game had run to).
     static uint8_t* SaveNetworkSnapshotMemory(int32_t nHead, int32_t* pSize, int32_t* pCap);
+    // A demo's state (matchdemo.cpp) of another level than the one loaded.
+    static const char* LoadDemoSnapshot(const uint8_t* pImage, int32_t nSize);
     static const char* LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize, int bStream = 0, int bSoundsLater = 0);
     static int IsInPlace();
     // Testing aid (NNB_EXNET_STATESUMS, nnbnet.cpp): a line for every value

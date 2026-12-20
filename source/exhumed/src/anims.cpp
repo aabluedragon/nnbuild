@@ -34,6 +34,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "player.h"
 #include "save.h"
 #include "kexbreak.h"
+#include "nnbzeroping.h"
 #include <assert.h>
 
 #define kMaxAnims	400
@@ -574,7 +575,8 @@ void FuncAnim(int a, int UNUSED(b), int nRun)
         {
             short nFrame = AnimList[nAnim].nFrame;
 
-            if (!(sprite[nSprite].cstat & 0x8000))
+            // (--zeroping: what is not drawn because it was shown before was heard then, too)
+            if (!(sprite[nSprite].cstat & 0x8000) && !NNB_ZpIsHidden(nSprite))
             {
                 seq_MoveSequence(nSprite, nSeq, nFrame);
             }

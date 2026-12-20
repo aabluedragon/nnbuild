@@ -313,6 +313,8 @@ void OSD_DispatchQueued(void);
 
 // executes a string
 void OSD_Dispatch(const char *cmd, bool silent = false);
+extern void (*g_osdBeforeQueued)(void);     // called where the commands typed are run (a test's: build/src/nnbdemofiles.cpp)
+extern int32_t g_osdDispatched;        // how many were: any of them may have changed the world (glue/nnbdemo.h)
 
 static FORCE_INLINE char const *OSD_GetErrorFmt(void) { return osd->draw.errorfmt; }
 static FORCE_INLINE char const *OSD_GetWarningFmt(void) { return osd->draw.warnfmt; }

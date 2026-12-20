@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <string.h>
 #include "compat.h"
 #include "getopt.h"
+#include "netargs.h"   // NNBuild: NNB_OnOff
 
 int margc;
 char const * const *margv;
@@ -75,6 +76,17 @@ int GetOptions(SWITCH *switches)
     }
     nID = switches[i].nID;
     OptArgc = 0;
+    // NNBuild: an option that may be followed by on or off (kOptOnOff) and by
+    // nothing: the next word is its value only when it is one of those.
+    if (switches[i].nArgs == kOptOnOff)
+    {
+        if (!pChar && OptIndex < margc && NNB_OnOff(margv[OptIndex]) >= 0)
+            pChar = margv[OptIndex++];
+        if (pChar)
+            OptArgv[OptArgc++] = pChar;
+        pChar = NULL;
+        return nID;
+    }
     while (OptArgc < switches[i].nArgs)
     {
         if (!pChar)

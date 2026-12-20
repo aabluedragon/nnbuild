@@ -1034,6 +1034,8 @@ int32_t G_LoadPlayer(int32_t spot)
     return(0);
 corrupt:
     kclose(fil);
+    if (g_nnbDemoMode == NNB_DEMOMODE_PLAY)   // (the demo player says it)
+        return -1;
     Bsprintf(tempbuf,"Save game file \"%s\" is corrupt or of the wrong version.",fnptr);
     G_GameExit(tempbuf);
     return -1;
@@ -1460,7 +1462,7 @@ int32_t G_SavePlayer(int32_t spot)
     else
         fclose(fil);
 
-    if (ud.multimode < 2)
+    if (ud.multimode < 2 && !lateJoinSnapshot)   // (not a demo's state: the player saved nothing)
     {
         strcpy(apStrings[QUOTE_RESERVED4],"GAME SAVED");
         P_DoQuote(QUOTE_RESERVED4,g_player[myconnectindex].ps);

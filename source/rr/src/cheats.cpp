@@ -271,6 +271,7 @@ static void G_CheatGetInv(DukePlayer_t *pPlayer)
 
 static void end_cheat(DukePlayer_t * const pPlayer)
 {
+    RR_DemoCut();
     pPlayer->cheat_phase = 0;
     KB_FlushKeyboardQueue();
 }
@@ -312,6 +313,7 @@ void G_DoCheats(void)
         // JBF 20030914
         osdcmd_cheatsinfo_stat.cheatnum = -1;
         consoleCheat = 1;
+        RR_DemoCut();
     }
 
     static int volumeOne = 0;

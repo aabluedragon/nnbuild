@@ -40,6 +40,7 @@
 #include "control.h"
 #include "names.h"
 #include "nnbnet.h"
+#include "matchdemo.h"
 #include "save.h"
 #include "kexinv.h"
 #include "kexbreak.h"
@@ -54,7 +55,7 @@
 #include "nnbstate.h"     // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbpacket.h"    // NNBuild: writing and reading the bytes of a message (every game)
 #include "nnbasync.h"     // NNBuild: async netplay, the host never waits (every game)
-#include "nnbfire.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbresync.h"    // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"    // NNBuild: the state stream, the host's state goes to every player all the time (every game)
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
@@ -644,13 +645,17 @@ int ExNet_RewindOthers(int nPlayer, int since, exnet_rewound_t *out, int *player
 {
     if (players)
         *players = 0;
-    uint32_t const age = (uint32_t)ExNet_RewindAge(nPlayer, since);
+    // (Or our own weapon is run ahead of the match, gun.cpp: the tick and the
+    // input are those.)
+    uint32_t const age = g_gunAhead ? ExNet_RewindBits(sPlayerInput[nPlayer]) : (uint32_t)ExNet_RewindAge(nPlayer, since);
     if (!age || !s_async || numplayers < 2)
         return 0;
     // (Not older than what is kept, NNB_REWIND_TICKS of them: more than the
     // oldest view an input can name and the tick a bullet is traced after
     // its input, so this does not cut anything short.)
-    int32_t const tick = max((int32_t)s_netTick - since - (int32_t)age, (int32_t)s_netTick - (NNB_REWIND_TICKS - 1));
+    int32_t const tick = max((g_gunAhead ? Gun_AheadNow() : (int32_t)s_netTick) - since - (int32_t)age, (int32_t)s_netTick - (NNB_REWIND_TICKS - 1));
+    if (g_gunAhead && tick >= (int32_t)s_netTick)
+        return 0;
     int n = 0;
     for (int p = 0; p < numplayers && p < kMaxPlayers; p++)
     {
@@ -731,6 +736,11 @@ void ExNet_RewindShotBegin(exnet_rewindshot_t *shot, int nPlayer, int since, int
     shot->log = 0;
     if (!s_enabled || numplayers < 2 || (unsigned)nPlayer >= kMaxPlayers)
         return;
+    if (g_gunAhead)
+    {
+        shot->n = ExNet_RewindOthers(nPlayer, since, shot->list, NULL);
+        return;
+    }
     int nearSprite = -1;
     auto const aimOff = [&](int i) {   // how far beside sprite i the shot goes, in units at that sprite
         int d = (getangle(sprite[i].x - x, sprite[i].y - y) - ang) & 2047;
@@ -1006,11 +1016,21 @@ int ExNet_MoveAngle(int ang)
     return fix16_to_int(ExNet_PredictedAngle()) & kAngleMask;
 }
 
+bool ExNet_AsyncPlayer(void)
+{
+    return s_enabled && s_async && !ExNet_IsServer() && s_activePlayers > 1;
+}
+
 struct ExNetPlace
 {
     int32_t x, y, z;
     int16_t sect;
 };
+
+// Where the view's walking put us after each of our inputs the match has not
+// run (ExNet_PredictWalk), for our weapon run ahead of the match.
+static ExNetPlace s_ownPlace[EXNET_RINGSIZ];
+static uint32_t s_ownPlaceFrom, s_ownPlaceEnd;
 
 // Testing aid (NNB_ASYNCLOG): where the view put us after each of our inputs,
 // to compare with where the match's tick for it put us (ExNet_PredictCheck).
@@ -1025,6 +1045,7 @@ static int const s_predLog = Bgetenv("NNB_ASYNCLOG") ? 1 : 0;
 // step it can climb does not. Our own body does not stand in the way.
 static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
 {
+    s_ownPlaceFrom = s_ownPlaceEnd = s_netTick;
     int32_t const pending = (int32_t)(s_sendTick - s_netTick);
     if (pending <= 0 || pending > 64 || bSlipMode)
         return 0;
@@ -1085,6 +1106,8 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
                     p.zvel = 2048;
             }
         }
+        s_ownPlace[(s_netTick + k) & EXNET_RINGMASK] = { p.x, p.y, p.z, p.sectnum };
+        s_ownPlaceEnd = s_netTick + k + 1;
         if (s_predLog)
         {
             uint32_t const n = (s_netTick + k) & EXNET_RINGMASK;
@@ -1097,6 +1120,35 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
         sprite[nDopple].cstat = dcstat;
     *cur = { p.x, p.y, p.z, p.sectnum };
     return 1;
+}
+
+// --zeroping: our weapon with the inputs the match has not played yet, from
+// where the match has it (gun.cpp).
+void ExNet_RunWeaponAhead(void)
+{
+    if (ExNet_ResyncQuiet())    // ticks are run again up to where the match was: what was drawn last stays
+        return;
+    int32_t const pending = (int32_t)(s_sendTick - s_netTick);
+    int const nSprite = PlayerList[nLocalPlayer].nSprite;
+    bool const run = g_nnbZeroPing && ExNet_Predicting() && s_activePlayers > 1 && pending >= 0 && pending <= 64
+                     && (unsigned)nSprite < (unsigned)kMaxSprites && (unsigned)sprite[nSprite].sectnum < (unsigned)numsectors;
+    Gun_AheadBegin();
+    if (run)
+    {
+        NNB_ZpBegin((int32_t)s_netTick);
+        fix16_t ang = PlayerList[nLocalPlayer].q16angle;
+        for (int32_t k = 0; k < pending; k++)
+        {
+            uint32_t const n = s_netTick + k;
+            PlayerInput const &in = s_mine[n & EXNET_RINGMASK];
+            bool const walked = s_ownPlaceFrom == s_netTick && n < s_ownPlaceEnd;
+            ExNetPlace const &at = s_ownPlace[n & EXNET_RINGMASK];
+            vec3_t const pos = walked ? vec3_t{ at.x, at.y, at.z } : vec3_t(sprite[nSprite].xyz);
+            ang = (ang + in.nAngle) & 0x7FFFFFF;
+            Gun_AheadTick((int32_t)n, totalmoves + k, in, pos, walked ? at.sect : sprite[nSprite].sectnum, fix16_to_int(ang));
+        }
+    }
+    Gun_AheadEnd(run);
 }
 
 int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t eyeHeight,
@@ -3004,7 +3056,8 @@ static int ExNet_ResyncApplies(void)
     return s_enabled && !s_broadcastMode && !s_lateJoiner && s_activePlayers > 1 && ExNet_SlotActive(myconnectindex);
 }
 
-bool ExNet_ResyncQuiet(void) { return NNB_ResyncPlayerQuiet(&s_resyncPlayer); }
+// (Or of a demo, on the way to another moment of it.)
+bool ExNet_ResyncQuiet(void) { return NNB_ResyncPlayerQuiet(&s_resyncPlayer) || ExDemo_Quiet(); }
 
 // What came on the lossy lane (mmulti's second one, whose datagrams go once):
 // on a player, the pieces of the host's snapshots (the state stream).
@@ -3055,7 +3108,8 @@ static int ExNet_ResyncTicksAgain(void)
 // come build on, whichever count it is of: its pieces stay.
 static void ExNet_ResyncNewCount(bool keepKey)
 {
-    NNB_FireFeedback() = {};
+    ExDemo_NewCount();
+    Gun_AheadReset();
     NNB_ResyncHostNewCount(s_resyncHost, kMaxPlayers);
     nnb_resyncplayer_t const &rp = s_resyncPlayer;
     bool const key = keepKey && !ExNet_IsServer() && rp.set && rp.data && rp.seen && rp.total > 0 && rp.seen[0]
@@ -3453,6 +3507,165 @@ static void ExNet_ResyncService(void)
     }
 }
 
+// ---------------------------------------------------------------------------
+// Demos (matchdemo.cpp, glue/nnbdemo.h): the whole state of the match, the one
+// state sync sends, and what it does not hold: where everybody was in the last
+// ticks (lag compensation), and who is who.
+// ---------------------------------------------------------------------------
+int32_t ExNet_DemoTickNumber(void) { return s_enabled ? (int32_t)s_netTick : totalmoves; }
+
+uint32_t ExNet_DemoCheck(void)
+{
+    return ExNet_Mix(ExNet_Mix(ExNet_StateCrc(), ExNet_SpriteSum()), ExNet_SectorSum());
+}
+
+#define EXNET_DEMO_REWIND (int32_t)(sizeof(s_rewind) + sizeof(s_rewindAge) + sizeof(s_rewindAgeTick))
+
+uint8_t *ExNet_DemoState(int32_t *size)
+{
+    int32_t length = 0, tick;
+    uint8_t *const state = ExNet_ResyncWrite(&length, &tick, true);
+    if (!state)
+        return nullptr;
+    int32_t const rewind = s_enabled ? EXNET_DEMO_REWIND : 0;
+    uint8_t *const out = (uint8_t *)malloc((size_t)(4 + rewind + length));
+    if (out)
+    {
+        NNB_StatePut32(out, (uint32_t)rewind);
+        if (rewind)
+        {
+            memcpy(out + 4, &s_rewind, sizeof(s_rewind));
+            memcpy(out + 4 + sizeof(s_rewind), s_rewindAge, sizeof(s_rewindAge));
+            memcpy(out + 4 + sizeof(s_rewind) + sizeof(s_rewindAge), s_rewindAgeTick, sizeof(s_rewindAgeTick));
+        }
+        memcpy(out + 4 + rewind, state, (size_t)length);
+        *size = 4 + rewind + length;
+    }
+    free(state);
+    return out;
+}
+
+const char *ExNet_DemoLoad(const uint8_t *data, int32_t size, bool newLevel)
+{
+    int32_t const rewind = size >= 4 ? (int32_t)NNB_StateGet32(data) : -1;
+    if (rewind < 0 || rewind > size - 4 || (rewind && rewind != EXNET_DEMO_REWIND))
+        return "its states are of another version of NNBuild";
+    nnb_state_t st;
+    if (!NNB_StateOpenEx(&st, data + 4 + rewind, size - 4 - rewind, NNB_GAME_EXHUMED, LoadSave::NetworkSnapshotFormat(), true))
+        return st.error;
+    int32_t bytes = 0;
+    const uint8_t *const image = NNB_StateFind(&st, "SAVE", &bytes);
+    const char *const why = newLevel ? LoadSave::LoadDemoSnapshot(image, bytes) : LoadSave::LoadNetworkSnapshotInPlace(image, bytes, 1, 0);
+    s_netTick = st.tick;
+    NNB_StateFree(&st);
+    if (why)
+        return why;
+    if (rewind)
+    {
+        memcpy(&s_rewind, data + 4, sizeof(s_rewind));
+        memcpy(s_rewindAge, data + 4 + sizeof(s_rewind), sizeof(s_rewindAge));
+        memcpy(s_rewindAgeTick, data + 4 + sizeof(s_rewind) + sizeof(s_rewindAge), sizeof(s_rewindAgeTick));
+    }
+    Gun_AheadReset();
+    return nullptr;
+}
+
+static struct
+{
+    int enabled, async, hostSpectates, slots, host, netPlayers;
+} s_demo;
+
+int ExNet_DemoRosterWrite(uint8_t *out, int size)
+{
+    nnb_writer_t w = NNB_Writer(out, size);
+    NNB_Put8(&w, s_enabled != 0);
+    NNB_Put8(&w, s_async != 0);
+    NNB_Put8(&w, s_hostSpectates != 0);
+    NNB_Put8(&w, numplayers);
+    NNB_Put8(&w, connecthead);
+    NNB_Put8(&w, (uint8_t)nNetPlayerCount);
+    NNB_Put8(&w, nTotalPlayers);
+    for (int slot = 0; slot < kMaxPlayers; slot++)
+    {
+        NNB_Put8(&w, s_enabled && s_activeSlot[slot]);
+        NNB_Put8(&w, (uint8_t)s_slotToPlayer[slot]);
+        NNB_Put8(&w, s_enabled && s_gone[slot] && s_netTick >= s_goneTick[slot]);
+    }
+    NNB_Put8(&w, bSlipMode != 0);      // (a cheat the game logic reads)
+    return w.len;
+}
+
+// Who plays in the demo being watched. <data> nullptr: it is over.
+void ExNet_DemoRosterRead(const uint8_t *data, int size)
+{
+    s_demo = {};
+    s_enabled = 0;
+    nNetPlayerCount = 0;
+    nTotalPlayers = 1;
+    Bmemset(s_activeSlot, 0, sizeof(s_activeSlot));
+    Bmemset(s_gone, 0, sizeof(s_gone));
+    if (!data)
+    {
+        numplayers = 1;
+        myconnectindex = connecthead = 0;
+        s_async = s_hostSpectates = 0;
+        s_netTick = 0;
+        bSlipMode = kFalse;
+        ExNet_RewindNewCount();
+        return;
+    }
+    nnb_reader_t r = NNB_Reader(data, size);
+    s_demo.enabled = NNB_Get8(&r);
+    s_demo.async = NNB_Get8(&r);
+    s_demo.hostSpectates = NNB_Get8(&r);
+    s_demo.slots = min<int>(NNB_Get8(&r), kMaxPlayers);
+    s_demo.host = NNB_Get8(&r) % kMaxPlayers;
+    s_demo.netPlayers = (int8_t)NNB_Get8(&r);
+    nTotalPlayers = clamp<int>(NNB_Get8(&r), 1, kMaxPlayers);
+    for (int slot = 0; slot < kMaxPlayers; slot++)
+    {
+        s_activeSlot[slot] = NNB_Get8(&r);
+        s_slotToPlayer[slot] = (int8_t)NNB_Get8(&r);
+        s_gone[slot] = NNB_Get8(&r) ? 2 : 0;
+        s_goneTick[slot] = 0;
+    }
+    bSlipMode = NNB_Get8(&r) != 0;
+}
+
+bool ExNet_DemoSpectates(int nPlayer)
+{
+    if (!s_demo.enabled)
+        return false;
+    for (int slot = 0; slot < s_demo.slots; slot++)
+        if (s_activeSlot[slot] && s_slotToPlayer[slot] == nPlayer)
+            return s_gone[slot] || (s_demo.hostSpectates && slot == s_demo.host);
+    return true;
+}
+
+void ExNet_DemoEnter(void)
+{
+    if (!s_demo.enabled)
+        return;
+    s_enabled = 1;
+    s_async = s_demo.async;
+    s_hostSpectates = s_demo.hostSpectates;
+    numplayers = s_demo.slots;
+    connecthead = s_demo.host;
+    nNetPlayerCount = s_demo.netPlayers;
+    ExNet_RewindRecord(s_netTick);
+}
+
+void ExNet_DemoLeave(void)
+{
+    if (!s_enabled)
+        return;
+    s_netTick++;
+    s_enabled = 0;
+    numplayers = 1;
+    myconnectindex = connecthead = 0;
+    nNetPlayerCount = 0;
+}
+
 void ExNet_Update(void)
 {
     if (!s_enabled)
@@ -3490,8 +3703,6 @@ void ExNet_Update(void)
             ExNet_AsyncSendTick(n);
             return;
         }
-        if (s_activePlayers > 1 && !s_lateJoiner)
-            Gun_PreviewFire(n, local);
         s_mine[n & EXNET_RINGMASK] = local;
         uint8_t pkt[1 + 4 + EXNET_INPUT_BYTES];
         nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
@@ -3667,6 +3878,7 @@ void ExNet_LoadTickInputs(void)
     }
 
     ExNet_RewindRecord(t);      // lag compensation: where everybody is at the start of this tick
+    NNB_ZpTick();
 }
 
 // Testing aid (NNB_ASYNCLOG), an async player after each tick: how far the

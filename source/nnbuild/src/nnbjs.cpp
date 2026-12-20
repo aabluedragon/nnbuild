@@ -26,7 +26,6 @@
 # include <winsock2.h>
 # include <ws2tcpip.h>
 # include <windows.h>
-# include <winhttp.h>
 # include <direct.h>
 #else
 # include <fcntl.h>
@@ -35,14 +34,9 @@
 # include <netinet/in.h>
 # include <netinet/tcp.h>
 # include <arpa/inet.h>
-# ifndef __EMSCRIPTEN__
-#  include <curl/curl.h>
-#  ifndef __APPLE__
-#   include <dlfcn.h>
-#  endif
-# endif
 #endif
 #include <pthread.h>
+#include "nnbhttp.h"
 #include <atomic>
 #include <deque>
 #include <unordered_map>
@@ -821,195 +815,33 @@ static void nnbjs_net_poll(JSContext *ctx)
     for (auto *socket : s_netSockets) { if (socket->closed) continue; if (socket->connecting) { fd_set writeSet; FD_ZERO(&writeSet); FD_SET(NNBJS_FD(socket->fd), &writeSet); timeval timeout {}; int const ready = select(socket->fd + 1, nullptr, &writeSet, nullptr, &timeout); if (ready > 0) { int error = 0; socklen_t length = sizeof(error); getsockopt(socket->fd, SOL_SOCKET, SO_ERROR, (char *)&error, &length); if (!error) { socket->connecting = 0; js_net_emit(ctx, socket, "connect", 0, nullptr); } else { JSValue value = JS_NewError(ctx); js_net_emit(ctx, socket, "error", 1, &value); JS_FreeValue(ctx, value); js_net_close(ctx, socket, 1); } } } if (socket->connecting) continue; for (;;) { uint8_t data[65536]; int const received = (int)recv(socket->fd, (char *)data, sizeof(data), 0); if (received > 0) { JSValue value = JS_NewUint8ArrayCopy(ctx, data, (size_t)received); js_net_emit(ctx, socket, "data", 1, &value); JS_FreeValue(ctx, value); continue; } if (!received) { js_net_emit(ctx, socket, "end", 0, nullptr); js_net_close(ctx, socket, 0); } else if (!nnbjs_sock_would_block()) { JSValue value = JS_NewError(ctx); js_net_emit(ctx, socket, "error", 1, &value); JS_FreeValue(ctx, value); js_net_close(ctx, socket, 1); } break; } }
 }
 
-// ------------------------------------- fetch (libcurl, or WinHTTP on Windows) ---
+// ------------------------------------- fetch (build/include/nnbhttp.h) ---
 
-static size_t nnbjs_fetch_header(char *data, size_t size, size_t count, void *opaque)
-{
-    auto *result = (nnbjs_fetch_result_t *)opaque; std::string line(data, size * count); size_t const colon = line.find(':');
-    if (colon != std::string::npos) { std::string name = line.substr(0, colon), value = line.substr(colon + 1); while (!value.empty() && isspace((unsigned char)value.front())) value.erase(value.begin()); while (!value.empty() && isspace((unsigned char)value.back())) value.pop_back(); for (char &c : name) c = (char)tolower((unsigned char)c); result->headers[name] = value; }
-    return size * count;
-}
-
-#ifdef _WIN32
-static std::wstring nnbjs_widen(const std::string &text)
-{
-    int const n = MultiByteToWideChar(CP_UTF8, 0, text.c_str(), (int)text.size(), nullptr, 0);
-    std::wstring out((size_t)n, L'\0');
-    if (n) MultiByteToWideChar(CP_UTF8, 0, text.c_str(), (int)text.size(), &out[0], n);
-    return out;
-}
-static std::string nnbjs_narrow(const wchar_t *text, int length)
-{
-    int const n = WideCharToMultiByte(CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
-    std::string out((size_t)n, '\0');
-    if (n) WideCharToMultiByte(CP_UTF8, 0, text, length, &out[0], n, nullptr, nullptr);
-    return out;
-}
-
-// Windows ships an HTTP client, so fetch needs no extra library there.
-static void nnbjs_fetch_perform(nnbjs_fetch_request_t *request)
-{
-    nnbjs_fetch_result_t *result = request->result;
-    std::wstring const url = nnbjs_widen(request->url);
-    wchar_t host[256] = L"", path[4096] = L"", extra[4096] = L"";
-    URL_COMPONENTS parts {};
-    parts.dwStructSize = sizeof(parts);
-    parts.lpszHostName = host;   parts.dwHostNameLength = ARRAYSIZE(host);
-    parts.lpszUrlPath = path;    parts.dwUrlPathLength = ARRAYSIZE(path);
-    parts.lpszExtraInfo = extra; parts.dwExtraInfoLength = ARRAYSIZE(extra);
-    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts)) { result->error = "fetch: invalid URL"; return; }
-
-    std::wstring const target = std::wstring(path[0] ? path : L"/") + extra;
-    std::wstring const method = nnbjs_widen(request->method ? request->method : "GET");
-    HINTERNET session = WinHttpOpen(L"NNBuild", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    HINTERNET connection = session ? WinHttpConnect(session, host, parts.nPort, 0) : nullptr;
-    HINTERNET handle = connection ? WinHttpOpenRequest(connection, method.c_str(), target.c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-                                                       parts.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0) : nullptr;
-    if (!handle)
-        result->error = "fetch: unable to create HTTP client";
-    else
-    {
-        WinHttpSetTimeouts(handle, 10000, 10000, 30000, 30000);
-        std::wstring headers;
-        for (auto const &header : request->headers) { headers += nnbjs_widen(header); headers += L"\r\n"; }
-        DWORD const bodySize = (DWORD)request->body.size();
-        BOOL const sent = WinHttpSendRequest(handle, headers.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : headers.c_str(), headers.empty() ? 0 : (DWORD)-1L,
-                                             bodySize ? (LPVOID)request->body.data() : WINHTTP_NO_REQUEST_DATA, bodySize, bodySize, 0);
-        if (!sent || !WinHttpReceiveResponse(handle, nullptr))
-        {
-            char message[64]; snprintf(message, sizeof(message), "fetch: request failed (error %lu)", (unsigned long)GetLastError());
-            result->error = message;
-        }
-        else
-        {
-            DWORD status = 0, size = sizeof(status);
-            WinHttpQueryHeaders(handle, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status, &size, WINHTTP_NO_HEADER_INDEX);
-            result->status = (long)status;
-
-            DWORD rawSize = 0;
-            WinHttpQueryHeaders(handle, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, WINHTTP_NO_OUTPUT_BUFFER, &rawSize, WINHTTP_NO_HEADER_INDEX);
-            if (rawSize)
-            {
-                std::wstring raw(rawSize / sizeof(wchar_t) + 1, L'\0');
-                if (WinHttpQueryHeaders(handle, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_HEADER_NAME_BY_INDEX, &raw[0], &rawSize, WINHTTP_NO_HEADER_INDEX))
-                {
-                    std::string const text = nnbjs_narrow(raw.c_str(), (int)(rawSize / sizeof(wchar_t)));
-                    for (size_t start = 0; start < text.size(); )
-                    {
-                        size_t end = text.find("\r\n", start);
-                        if (end == std::string::npos) end = text.size();
-                        std::string line = text.substr(start, end - start);
-                        if (!line.empty()) nnbjs_fetch_header(&line[0], 1, line.size(), result);
-                        start = end + 2;
-                    }
-                }
-            }
-
-            for (;;)
-            {
-                DWORD available = 0, received = 0;
-                if (!WinHttpQueryDataAvailable(handle, &available) || !available) break;
-                std::string chunk(available, '\0');
-                if (!WinHttpReadData(handle, &chunk[0], available, &received) || !received) break;
-                result->body.append(chunk.data(), received);
-            }
-
-            wchar_t finalUrl[4096]; DWORD finalSize = sizeof(finalUrl);
-            if (WinHttpQueryOption(handle, WINHTTP_OPTION_URL, finalUrl, &finalSize)) result->url = nnbjs_narrow(finalUrl, (int)wcslen(finalUrl));
-            else result->url = request->url;
-        }
-    }
-    if (handle) WinHttpCloseHandle(handle);
-    if (connection) WinHttpCloseHandle(connection);
-    if (session) WinHttpCloseHandle(session);
-}
-#elif defined __EMSCRIPTEN__
-// The web build has no HTTP client of its own yet, so fetch() reports an error
-// to the script. (A browser can only make such requests through the page.)
+#ifdef __EMSCRIPTEN__
+// The web build's fetch() reports an error to the script: scripts run on
+// desktop hosts.
 static void nnbjs_fetch_perform(nnbjs_fetch_request_t *request)
 {
     request->result->error = "fetch: not available in the web build";
 }
 #else
-static size_t nnbjs_fetch_write(char *data, size_t size, size_t count, void *opaque)
-{
-    auto *result = (nnbjs_fetch_result_t *)opaque; result->body.append(data, size * count); return size * count;
-}
-
-// libcurl entry points. macOS always has libcurl, so it is linked normally.
-// Elsewhere it is loaded on first use: a binary linked against one
-// distribution's libcurl does not start on another, and only fetch() needs it.
-namespace nnbcurl {
-#ifdef __APPLE__
-static bool load(void) { static bool ready; if (!ready) { curl_global_init(CURL_GLOBAL_DEFAULT); ready = true; } return true; }
-static CURL *(*const easy_init)(void) = curl_easy_init;
-static CURLcode (*const easy_setopt)(CURL *, CURLoption, ...) = curl_easy_setopt;
-static CURLcode (*const easy_perform)(CURL *) = curl_easy_perform;
-static CURLcode (*const easy_getinfo)(CURL *, CURLINFO, ...) = curl_easy_getinfo;
-static void (*const easy_cleanup)(CURL *) = curl_easy_cleanup;
-static const char *(*const easy_strerror)(CURLcode) = curl_easy_strerror;
-static curl_slist *(*const slist_append)(curl_slist *, const char *) = curl_slist_append;
-static void (*const slist_free_all)(curl_slist *) = curl_slist_free_all;
-#else
-static CURL *(*easy_init)(void);
-static CURLcode (*easy_setopt)(CURL *, CURLoption, ...);
-static CURLcode (*easy_perform)(CURL *);
-static CURLcode (*easy_getinfo)(CURL *, CURLINFO, ...);
-static void (*easy_cleanup)(CURL *);
-static const char *(*easy_strerror)(CURLcode);
-static curl_slist *(*slist_append)(curl_slist *, const char *);
-static void (*slist_free_all)(curl_slist *);
-
-static bool load(void)
-{
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    static int state;   // 0 = not tried, 1 = ready, -1 = unavailable
-    pthread_mutex_lock(&lock);
-    if (!state)
-    {
-        state = -1;
-        for (const char *name : { "libcurl.so.4", "libcurl-gnutls.so.4", "libcurl.so" })
-        {
-            void *const lib = dlopen(name, RTLD_NOW | RTLD_GLOBAL);
-            if (!lib) continue;
-            auto const global_init = (CURLcode (*)(long))dlsym(lib, "curl_global_init");
-            easy_init = (CURL *(*)(void))dlsym(lib, "curl_easy_init");
-            easy_setopt = (CURLcode (*)(CURL *, CURLoption, ...))dlsym(lib, "curl_easy_setopt");
-            easy_perform = (CURLcode (*)(CURL *))dlsym(lib, "curl_easy_perform");
-            easy_getinfo = (CURLcode (*)(CURL *, CURLINFO, ...))dlsym(lib, "curl_easy_getinfo");
-            easy_cleanup = (void (*)(CURL *))dlsym(lib, "curl_easy_cleanup");
-            easy_strerror = (const char *(*)(CURLcode))dlsym(lib, "curl_easy_strerror");
-            slist_append = (curl_slist *(*)(curl_slist *, const char *))dlsym(lib, "curl_slist_append");
-            slist_free_all = (void (*)(curl_slist *))dlsym(lib, "curl_slist_free_all");
-            if (global_init && easy_init && easy_setopt && easy_perform && easy_getinfo && easy_cleanup && easy_strerror && slist_append && slist_free_all)
-            {
-                global_init(CURL_GLOBAL_DEFAULT);
-                state = 1;
-                break;
-            }
-            dlclose(lib);
-        }
-    }
-    bool const ready = state > 0;
-    pthread_mutex_unlock(&lock);
-    return ready;
-}
-#endif
-}
-
 static void nnbjs_fetch_perform(nnbjs_fetch_request_t *request)
 {
-    if (!nnbcurl::load()) { request->result->error = "fetch: libcurl is not installed on this system"; return; }
-    CURL *curl = nnbcurl::easy_init();
-    if (!curl) request->result->error = "fetch: unable to create HTTP client";
-    else
-    {
-        curl_slist *headers = nullptr; for (auto const &header : request->headers) headers = nnbcurl::slist_append(headers, header.c_str()); if (headers) nnbcurl::easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-        nnbcurl::easy_setopt(curl, CURLOPT_URL, request->url); nnbcurl::easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L); nnbcurl::easy_setopt(curl, CURLOPT_NOSIGNAL, 1L); nnbcurl::easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L); nnbcurl::easy_setopt(curl, CURLOPT_WRITEFUNCTION, nnbjs_fetch_write); nnbcurl::easy_setopt(curl, CURLOPT_WRITEDATA, request->result); nnbcurl::easy_setopt(curl, CURLOPT_HEADERFUNCTION, nnbjs_fetch_header); nnbcurl::easy_setopt(curl, CURLOPT_HEADERDATA, request->result);
-        if (request->method && strcmp(request->method, "GET")) nnbcurl::easy_setopt(curl, CURLOPT_CUSTOMREQUEST, request->method);
-        if (!request->body.empty()) { nnbcurl::easy_setopt(curl, CURLOPT_POSTFIELDS, request->body.data()); nnbcurl::easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)request->body.size()); }
-        CURLcode const code = nnbcurl::easy_perform(curl); if (code != CURLE_OK) request->result->error = nnbcurl::easy_strerror(code); else { char *effectiveUrl = nullptr; nnbcurl::easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &request->result->status); nnbcurl::easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &effectiveUrl); if (effectiveUrl) request->result->url = effectiveUrl; } nnbcurl::slist_free_all(headers); nnbcurl::easy_cleanup(curl);
-    }
+    nnb_httprequest_t r;
+    r.url = request->url;
+    r.method = request->method ? request->method : "GET";
+    r.headers = request->headers;
+    r.body.assign(request->body.begin(), request->body.end());
+    nnb_httpanswer_t answer;
+    NNB_HttpRun(r, answer);
+    nnbjs_fetch_result_t *const result = request->result;
+    result->status = answer.status;
+    result->url = answer.url;
+    result->body.swap(answer.body);
+    for (auto const &header : answer.headers)
+        result->headers[header.first] = header.second;
+    if (!answer.error.empty())
+        result->error = "fetch: " + answer.error;
 }
 #endif
 

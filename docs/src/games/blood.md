@@ -80,7 +80,7 @@ Useful options of this runtime:
 | `-nodudes` | No monsters. |
 | `-s <n>` | Difficulty, 0 to 4. |
 | `-name <name>` or `-pname <name>` | Your player name. |
-| `-nodemo` | Do not play demos. |
+| `-nodemo` | Do not play the old demos (`.DEM`) at the title screen. |
 | `-quick` | Skip the intro screens. `--skip-cinema` does the same. |
 | `-cfg <file>` | Use another settings file. |
 | `-g <file>`, `-j <folder>` | Load an extra data file, or search an extra folder. |

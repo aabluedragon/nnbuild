@@ -12,6 +12,7 @@
 
 #include "build.h"
 #include "baselayer.h"
+#include "nnbstandalone.h"
 
 int Exhumed_app_main(int argc, char const * const * argv);  // exhumed.cpp
 const char *Exhumed_G_DefaultDefFile(void);                  // common.cpp
@@ -19,7 +20,7 @@ void Exhumed_faketimerhandler(void);                         // exhumed.cpp
 
 int app_main(int argc, char const * const * argv)
 {
-    return Exhumed_app_main(argc, argv);
+    return NNB_StandaloneMain(argc, argv, "exhumed", Exhumed_app_main);
 }
 
 const char *G_DefaultDefFile(void)

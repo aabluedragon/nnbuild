@@ -28,6 +28,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #include "keys.h"
 #include "names2.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "panel.h"
 #include "game.h"
 #include "interp.h"
@@ -4112,6 +4113,16 @@ DoShrapDamage(short SpriteNum)
     return 0;
 }
 
+// The blood the match is making now was shown to this player before (BloodShown).
+static bool HideBlood;
+
+// The shot the match is playing is this player's own and was shown before
+// (ShowShotAhead).
+static bool ShotMine(short shooter)
+{
+    return shooter == Player[myconnectindex].PlayerSprite && pShotShown();
+}
+
 int
 SpawnBlood(short SpriteNum, short Weapon, short hit_ang, int hit_x, int hit_y, int hit_z)
 {
@@ -4357,6 +4368,9 @@ SpawnBlood(short SpriteNum, short Weapon, short hit_ang, int hit_x, int hit_y, i
             SET(u->Flags, SPR_BOUNCE);
 
             DoBeginJump(New);
+
+            if (HideBlood)
+                NNB_ZpHide(New);
         }
     }
 
@@ -13927,7 +13941,11 @@ InitSwordAttack(PLAYERp pp)
                 if (SpriteOverlapZ(pp->PlayerSprite, i, Z(20)))
                 {
                     if (FAFcansee(sp->x,sp->y,SPRITEp_MID(sp),sp->sectnum,pp->SpriteP->x,pp->SpriteP->y,SPRITEp_MID(pp->SpriteP),pp->SpriteP->sectnum))
+                    {
+                        HideBlood = ShotMine(pp->PlayerSprite) && NNB_ZpMatchHit(movefifoplc - 1, true);
                         DoDamage(i, pp->PlayerSprite);
+                        HideBlood = false;
+                    }
                 }
             }
         }
@@ -14682,6 +14700,10 @@ AimHitscanToTarget(SPRITEp sp, int *z, short *ang, int z_ratio)
     return hit_sprite;
 }
 
+// A shot is being shown ahead of the match (ShowShotAhead): the game stays as
+// it is.
+static bool ShotAhead;
+
 int
 WeaponAutoAimHitscan(SPRITEp sp, int *z, short *ang, SWBOOL test)
 {
@@ -14705,8 +14727,11 @@ WeaponAutoAimHitscan(SPRITEp sp, int *z, short *ang, SWBOOL test)
         SPRITEp hp = &sprite[hit_sprite];
         USERp hu = User[hit_sprite];
 
-        SET(hu->Flags, SPR_TARGETED);
-        SET(hu->Flags, SPR_ATTACKED);
+        if (!ShotAhead)
+        {
+            SET(hu->Flags, SPR_TARGETED);
+            SET(hu->Flags, SPR_ATTACKED);
+        }
 
         // Global set by DoPickTarget
         //*ang = target_ang;
@@ -17863,6 +17888,17 @@ InitTracerAutoTurret(short SpriteNum, short Operator, int xchange, int ychange, 
 }
 #endif
 
+// This player's own shots are shown before the match plays them (ShowShotAhead).
+// What the match makes of such a shot is then not drawn: the spark and the
+// smoke (the sprites <a> and <b>), the blood.
+static void HideShownPuff(short shooter, short a, short b)
+{
+    if (!ShotMine(shooter) || !NNB_ZpMatchHit(movefifoplc - 1, false))
+        return;
+    NNB_ZpHide(a);
+    NNB_ZpHide(b);
+}
+
 int
 BulletHitSprite(SPRITEp sp, short hit_sprite, int hit_x, int hit_y, int hit_z, short ID)
 {
@@ -17929,6 +17965,7 @@ BulletHitSprite(SPRITEp sp, short hit_sprite, int hit_x, int hit_y, int hit_z, s
         SET(wp->cstat, CSTAT_SPRITE_YCENTER);
         RESET(wp->cstat, CSTAT_SPRITE_BLOCK | CSTAT_SPRITE_BLOCK_HITSCAN);
 
+        HideBlood = ShotMine(sp - sprite) && NNB_ZpMatchHit(movefifoplc - 1, true);
         if ((RANDOM_P2(1024<<5)>>5) < 512+128)
         {
             if (!hu->PlayerP)
@@ -17945,6 +17982,7 @@ BulletHitSprite(SPRITEp sp, short hit_sprite, int hit_x, int hit_y, int hit_z, s
                     QueueWallBlood(hit_sprite, sp->ang);  //QueueWallBlood needs bullet angle.
             }
         }
+        HideBlood = false;
 
         DoHitscanDamage(New, hit_sprite);
 
@@ -18069,7 +18107,7 @@ InitUzi(PLAYERp pp)
         FireSnd = TRUE;
     }
 
-    if (FireSnd)
+    if (FireSnd && !(pp == Player + myconnectindex && pShotShown()))     // (heard already: pShotAhead, panel.cpp)
         PlaySound(DIGI_UZIFIRE, &pp->posx, &pp->posy, &pp->posz, v3df_dontpan|v3df_doppler);
 
     // Make sprite shade brighter
@@ -18233,6 +18271,7 @@ InitUzi(PLAYERp pp)
     HitscanSpriteAdjust(j, hitinfo.wall);
     DoHitscanDamage(j, hitinfo.sprite);
 
+    short const smoke = j;
     j = SpawnSprite(STAT_MISSILE, UZI_SPARK, s_UziSpark, hitinfo.sect, hitinfo.x, hitinfo.y, hitinfo.z, daang, 0);
     wp = &sprite[j];
     wu = User[j];
@@ -18245,6 +18284,7 @@ InitUzi(PLAYERp pp)
     wp->clipdist = 8 >> 2;
 
     HitscanSpriteAdjust(j, hitinfo.wall);
+    HideShownPuff(pp->PlayerSprite, smoke, j);
 
     if (RANDOM_P2(1024) < 100)
     {
@@ -19111,6 +19151,7 @@ SpawnSwordSparks(PLAYERp pp, short hit_sect, short hit_wall, int hit_x, int hit_
     if (hit_wall != -1)
         HitscanSpriteAdjust(j, hit_wall);
 
+    short const smoke = j;
     j = SpawnSprite(STAT_MISSILE, UZI_SPARK, s_UziSpark, hit_sect, hit_x, hit_y, hit_z, hit_ang, 0);
     wp = &sprite[j];
     wu = User[j];
@@ -19126,6 +19167,7 @@ SpawnSwordSparks(PLAYERp pp, short hit_sect, short hit_wall, int hit_x, int hit_
 
     if (hit_wall != -1)
         HitscanSpriteAdjust(j, hit_wall);
+    HideShownPuff(pp->PlayerSprite, smoke, j);
 
     return 0;
 }
@@ -19191,6 +19233,7 @@ SpawnShotgunSparks(PLAYERp pp, short hit_sect, short hit_wall, int hit_x, int hi
 
     HitscanSpriteAdjust(j, hit_wall);
 
+    short const spark = j;
     j = SpawnSprite(STAT_MISSILE, SHOTGUN_SMOKE, s_ShotgunSmoke, hit_sect, hit_x, hit_y, hit_z, hit_ang, 0);
     wp = &sprite[j];
     wp->shade = -40;
@@ -19206,8 +19249,221 @@ SpawnShotgunSparks(PLAYERp pp, short hit_sect, short hit_wall, int hit_x, int hi
     wp->clipdist = 32 >> 2;
 
     HitscanSpriteAdjust(j, hit_wall);
+    HideShownPuff(pp->PlayerSprite, spark, j);
 
     return j;
+}
+
+// The place of a puff on a wall: moved out a little, as HitscanSpriteAdjust does
+// with the game's sprite.
+static void PuffAdjust(vec3_t *pos, short *sectnum, short hit_wall, short ang)
+{
+    if (hit_wall >= 0)
+        ang = NORM_ANGLE(getangle(wall[wall[hit_wall].point2].x - wall[hit_wall].x, wall[wall[hit_wall].point2].y - wall[hit_wall].y) + 512);
+
+    auto const clipBoxes = clipmoveboxtracenum;
+    clipmoveboxtracenum = 1;
+    clipmove(pos, sectnum, sintable[(512 + ang) & 2047] << 4, sintable[ang] << 4, 4L, 4L<<8, 4L<<8, CLIPMASK_MISSILE);
+    clipmoveboxtracenum = clipBoxes;
+}
+
+static void ShowPuff(int32_t tick, hitdata_t const &hit, short ang, int weapon)
+{
+    bool const melee = weapon == WPN_SWORD || weapon == WPN_FIST;
+    bool const shotgun = weapon == WPN_SHOTGUN;
+    vec3_t pos = { hit.x, hit.y, hit.z };
+    short sectnum = hit.sect;
+
+    NNB_ZpNote(tick, NNB_ZP_PUFF);
+    if (!melee || hit.wall >= 0)
+        PuffAdjust(&pos, &sectnum, hit.wall, ang);
+    if (sectnum < 0)
+        return;
+
+    nnb_zpimpact_t i = {};
+    i.x = pos.x;
+    i.y = pos.y;
+    i.z = pos.z;
+    i.sect = sectnum;
+    i.ang = ang;
+    i.shade = -40;
+    i.cstat = CSTAT_SPRITE_YCENTER;
+
+    i.picnum = UZI_SMOKE;
+    i.frames = 4;
+    i.msPerFrame = (shotgun ? SHOTGUN_SMOKE_RATE : UZI_SMOKE_RATE) * 1000 / 120;
+    i.xrepeat = i.yrepeat = melee ? 20 : shotgun ? SHOTGUN_SMOKE_REPEAT : UZI_SMOKE_REPEAT;
+    i.zvel = -200 * 40;     // DoUziSmoke: up by 200 every tick
+    if (melee || shotgun)
+        i.cstat |= CSTAT_SPRITE_TRANSLUCENT;
+    NNB_ZpImpact(i);
+
+    if (weapon == WPN_FIST)
+        return;
+    i.picnum = UZI_SPARK;
+    i.frames = 5;
+    i.msPerFrame = UZI_SPARK_RATE * 1000 / 120;
+    i.xrepeat = i.yrepeat = melee ? 20 : UZI_SPARK_REPEAT;
+    i.zvel = 0;
+    i.cstat = CSTAT_SPRITE_YCENTER;
+    NNB_ZpImpact(i);
+}
+
+// A drop of blood jumps up and falls (SpawnBlood, DoShrapJumpFall).
+static void ShowBlood(int32_t tick, hitdata_t const &hit, int zofs, int num)
+{
+    NNB_ZpNote(tick, NNB_ZP_BLOOD);
+    for (int n = 0; n < num; n++)
+    {
+        nnb_zpimpact_t i = {};
+        i.x = hit.x + (n ? (wrand() & 255) - 128 : 0);
+        i.y = hit.y + (n ? (wrand() & 255) - 128 : 0);
+        i.z = hit.z + zofs;
+        i.sect = hit.sect;
+        i.picnum = GORE_Drip;
+        i.frames = 4;
+        i.msPerFrame = GORE_Drip_RATE * 1000 / 120;
+        i.lifeMs = 2000;
+        i.cstat = CSTAT_SPRITE_YCENTER;
+        i.xrepeat = i.yrepeat = 20;
+        i.shade = -15;
+        i.zvel = -(100 + (wrand() % 150)) * 120;
+        i.zacc = 3 * 4 * 120 * 120 / 4;
+        i.floorz = sector[hit.sect].floorz;
+        NNB_ZpImpact(i);
+    }
+}
+
+static bool ShotBleeds(short hit_sprite)
+{
+    USERp const hu = User[hit_sprite];
+    if (!hu || !TEST(sprite[hit_sprite].extra, SPRX_PLAYER_OR_ENEMY))
+        return false;
+    switch (hu->ID)
+    {
+    case TRASHCAN:
+    case PACHINKO1:
+    case PACHINKO2:
+    case PACHINKO3:
+    case PACHINKO4:
+    case 623:
+    case ZILLA_RUN_R0:
+        return false;
+    }
+    return true;
+}
+
+static void ShowTrace(PLAYERp vp, int weapon, int32_t tick, short ang, int zvect)
+{
+    bool const melee = weapon == WPN_SWORD || weapon == WPN_FIST;
+    hitdata_t hit;
+
+    FAFhitscan(vp->posx, vp->posy, melee ? vp->posz : vp->posz + vp->bob_z, vp->cursectnum,
+               sintable[NORM_ANGLE(ang + 512)], sintable[NORM_ANGLE(ang)], zvect, &hit, CLIPMASK_MISSILE);
+    if (hit.sect < 0 || (melee && FindDistance3D(vp->posx - hit.x, vp->posy - hit.y, vp->posz - hit.z) >= 700))
+        return;
+
+    if (hit.sprite >= 0)
+    {
+        // Only what is sure to be so in the match: anything else that can be
+        // shot (a switch, glass, what comes from another game) is the match's
+        // to show.
+        if (ShotBleeds(hit.sprite) && !melee)
+            ShowBlood(tick, hit, User[hit.sprite]->PlayerP ? Z(20) : 0, 1);
+        return;
+    }
+
+    if (hit.wall >= 0)
+    {
+        auto const &w = wall[hit.wall];
+        if (w.lotag == TAG_WALL_BREAK
+            || (w.nextsector >= 0 && TEST(sector[w.nextsector].ceilingstat, CEILING_STAT_PLAX) && hit.z < sector[w.nextsector].ceilingz))
+            return;
+    }
+    else if (melee)
+        return;
+    else if (labs(hit.z - sector[hit.sect].ceilingz) <= Z(1))
+    {
+        if (TEST(sector[hit.sect].ceilingstat, CEILING_STAT_PLAX) || SectorIsUnderwaterArea(hit.sect))
+            return;
+        hit.z += Z(16);
+    }
+    else if (labs(hit.z - sector[hit.sect].floorz) <= Z(1) && TEST(sector[hit.sect].extra, SECTFX_LIQUID_MASK) != SECTFX_LIQUID_NONE)
+        return;
+    ShowPuff(tick, hit, ang, weapon);
+}
+
+// --zeroping: a shot of this player's that hits at once, run ahead of the match
+// (pShotAhead, panel.cpp). <vp> is the copy of the player, where the
+// prediction has it; the others stand where this player sees them. Nothing of
+// the game is changed. (InitUzi, InitShotgun, InitSwordAttack, InitFistAttack.)
+void
+ShowShotAhead(PLAYERp vp, int weapon, int32_t tick)
+{
+    if ((weapon != WPN_UZI && weapon != WPN_SHOTGUN && weapon != WPN_SWORD && weapon != WPN_FIST) || vp->cursectnum < 0)
+        return;
+
+    short const own = vp->PlayerSprite;
+    SPRITE const spr = sprite[own];
+    int const posz = Player[myconnectindex].posz;
+    sprite[own].x = vp->posx;
+    sprite[own].y = vp->posy;
+    sprite[own].z += vp->posz - posz;
+    sprite[own].ang = fix16_to_int(vp->q16ang);
+    sprite[own].cstat = 0;
+    ShotAhead = true;
+
+    short ang = fix16_to_int(vp->q16ang);
+    int zvect = (100 - fix16_to_int(vp->q16horiz)) * 2000;
+    if (weapon == WPN_UZI || weapon == WPN_SHOTGUN)
+    {
+        short aimAng = weapon == WPN_UZI ? 32 : 64;
+        int aimZ = vp->posz + vp->bob_z;
+        bool const aimed = WeaponAutoAimHitscan(&sprite[own], &aimZ, &aimAng, FALSE) != -1;
+        if (aimed)
+        {
+            ang = aimAng;
+            zvect = aimZ;
+        }
+        if (weapon == WPN_UZI)
+            ShowTrace(vp, weapon, tick, NORM_ANGLE(ang + RANDOM_RANGE(24) - 12), zvect + (aimed ? RANDOM_RANGE(10000) - 5000 : RANDOM_RANGE(24000) - 12000));
+        else
+            for (int i = 0; i < 12; i++)
+            {
+                bool const single = vp->WpnShotgunType == 0;
+                int const z = zvect + (single ? RANDOM_RANGE(Z(120)) - Z(45) : RANDOM_RANGE(Z(200)) - Z(65));
+                ShowTrace(vp, weapon, tick, NORM_ANGLE(ang + (single ? RANDOM_RANGE(30) - 15 : RANDOM_RANGE(70) - 30)), z);
+            }
+    }
+    else
+    {
+        // Who is within reach of the blow (the sword draws blood: SpawnBlood).
+        for (unsigned stat = 0; stat < SIZ(StatDamageList) && weapon == WPN_SWORD; stat++)
+        {
+            short i, nexti;
+            TRAVERSE_SPRITE_STAT(headspritestat[StatDamageList[stat]], i, nexti)
+            {
+                SPRITEp const sp = &sprite[i];
+                if (i == own || !ShotBleeds(i) || (User[i]->PlayerP && TEST(User[i]->PlayerP->Flags, PF_DEAD)))
+                    continue;
+                if (Distance(vp->posx, vp->posy, sp->x, sp->y) < CLOSE_RANGE_DIST_FUDGE(sp, &sprite[own], 1000)
+                    && PLAYER_FACING_RANGE(vp, sp, 200) && SpriteOverlapZ(own, i, Z(20))
+                    && FAFcansee(sp->x, sp->y, SPRITEp_MID(sp), sp->sectnum, vp->posx, vp->posy, SPRITEp_MID(&sprite[own]), vp->cursectnum))
+                {
+                    hitdata_t hit = {};
+                    hit.x = sp->x;
+                    hit.y = sp->y;
+                    hit.z = SPRITEp_TOS(sp) + DIV4(SPRITEp_SIZE_Z(sp));
+                    hit.sect = sp->sectnum;
+                    ShowBlood(tick, hit, 0, 4);
+                }
+            }
+        }
+        ShowTrace(vp, weapon, tick, ang, zvect + RANDOM_RANGE(24000) - 12000);
+    }
+
+    ShotAhead = false;
+    sprite[own] = spr;
 }
 
 int

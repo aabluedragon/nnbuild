@@ -170,7 +170,7 @@ static SW_PACKET s_asyncInLast[MAX_SW_PLAYERS_REG], s_asyncInCarry[MAX_SW_PLAYER
 static nnb_asyncclock_t s_asyncClock;
 
 // The match is async (master/slave only).
-static inline bool Net_Async(void)
+bool Net_Async(void)
 {
     return gNet.Async && CommEnabled && !NetBroadcastMode;
 }
@@ -291,6 +291,14 @@ void Net_RewindBack(const sw_rewound_t *list, int n)
 int Net_RewindAge(PLAYERp pp)
 {
     return (int)SW_InputRewind(&pp->input);
+}
+
+// For demos, whose states hold it (latejoin.cpp): a shot in the first ticks
+// after a state is tried against where the others were before it.
+void *Net_RewindKept(size_t *size)
+{
+    *size = Net_Async() ? sizeof(s_rewind) : 0;
+    return &s_rewind;
 }
 
 static void Net_RewindReset(void)
@@ -647,9 +655,6 @@ PauseGame(void)
     if (PauseKeySet)
         return;
 
-    if (DemoPlaying || DemoRecording)
-        return;
-
     if (GamePaused)
         return;
 
@@ -661,9 +666,6 @@ void
 ResumeGame(void)
 {
     if (PauseKeySet)
-        return;
-
-    if (DemoPlaying || DemoRecording)
         return;
 
     if (numplayers < 2)
@@ -961,7 +963,9 @@ SWBOOL MyCommPlayerQuit(void)
             {
                 // If it's the master, it should first send quit message to the slaves.
                 // Each slave should automatically quit after receiving the message.
-                if (i == myconnectindex)
+                // (In a demo the host is whoever it was: the match ended with
+                // this tick for the others, and went on for the host.)
+                if (i == myconnectindex || SW_DemoWatching())
                     continue;
                 QuitFlag = TRUE;
                 ready2send = 0;
@@ -1016,7 +1020,7 @@ SWBOOL MyCommPlayerQuit(void)
             }
 
             // if I get my own messages get out to DOS QUICKLY!!!
-            if (i == myconnectindex)
+            if (i == myconnectindex && !SW_DemoWatching())
             {
                 QuitFlag = TRUE;
                 ready2send = 0;
@@ -1156,6 +1160,7 @@ InitNetVars(void)
     SW_NetInputEpochStarted();
     SW_NetResyncNewCount();     // a state on its way to a player is of the old count (state sync)
     Net_RewindReset();          // and where everybody was (lag compensation)
+    SW_DemoNewCount();
 }
 
 // ---------------------------------------------------------------------------
@@ -1425,8 +1430,6 @@ UpdateInputs(void)
     // this tick (our clock fell behind the host's), they stay.
     bool const asyncPlayer = Net_Async() && myconnectindex != connecthead;
     SW_PACKET const made = loc;
-    if (asyncPlayer && numplayers > 1)
-        pPreviewFire(pp, pp->movefifoend, made.bits);
     if (!asyncPlayer || pp->movefifoend >= Player[connecthead].movefifoend)
         pp->inputfifo[Player[myconnectindex].movefifoend & (MOVEFIFOSIZ - 1)] = loc;
     pp->movefifoend++;
@@ -2476,7 +2479,7 @@ getpackets(void)
 
         case PACKET_TYPE_NEW_GAME:
         {
-            extern SWBOOL NewGame, ShortGameMode, DemoInitOnce;
+            extern SWBOOL NewGame, ShortGameMode;
             extern short TimeLimitTable[];
 
             // In a match that takes players as it runs, the rules are the
@@ -2544,8 +2547,6 @@ getpackets(void)
 
             ExitLevel = TRUE;
             NewGame = TRUE;
-            // restart demo for multi-play mode
-            DemoInitOnce = FALSE;
             ResetMenuInput();
 
             // send a dummy packet to see when it arrives

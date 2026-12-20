@@ -65,7 +65,11 @@ struct PANEL_STATEstruct
     uint8_t yvel;
 };
 
-void pPreviewFire(PLAYERp pp, int32_t tick, unsigned buttons);
+// This player's weapon run ahead of the match (--zeroping, panel.cpp).
+void pWeaponAhead(void);
+void pWeaponAheadReset(void);
+bool pSoundIsAhead(void);
+bool pShotShown(void);
 
 #define PANF_PRIMARY         (BIT(0)) // denotes primary weapon
 #define PANF_SECONDARY       (BIT(1)) // denotes secondary weapon

@@ -36,6 +36,10 @@ enum {
     kOptEnd     = -1
 };
 
+enum {
+    kOptOnOff   = -1    // NNBuild: SWITCH::nArgs of an option that takes on or off, or nothing
+};
+
 struct SWITCH {
     const char *name;
     int nID, nArgs;

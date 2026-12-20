@@ -1879,6 +1879,9 @@ void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng)
 int g_nnbStateRate = 0;
 int g_nnbStateKb = 0;     // --statekb: KB a second to one player at most (0: not given)
 int g_nnbNoLagComp = 0;   // --nolagcomp: a host takes no player's shots back in time (glue/nnbrewind.h)
+int  g_nnbDemoMode = NNB_DEMOMODE_NONE;   // demos (glue/nnbdemo.h)
+char g_nnbDemoRecord[1024], g_nnbDemoPlay[1024];
+int g_nnbZeroPing = 1;    // --zeroping: this player's own shots are shown at once (glue/nnbzeroping.h); 0: --zeroping=off
 
 // The second lane (enet's channel 1): a datagram that goes once and may get
 // lost, for what is sent again and again anyway (the state stream,

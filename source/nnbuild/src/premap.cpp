@@ -462,7 +462,7 @@ void G_CacheMapData(void)
 {
     // NNBuild: a headless server draws nothing; loading the level's art up
     // front took about 200 MB of an Ion Fury server's memory.
-    if (ud.recstat == 2 || !ud.config.useprecache || g_forceHeadless)
+    if (ud.recstat == 2 || !ud.config.useprecache || g_forceHeadless || NNB_DemoWatched())
         return;
 
     g_precacheCount = 0;
@@ -2205,7 +2205,7 @@ int G_EnterLevel(int g)
 
     if ((g & MODE_DEMO) != MODE_DEMO)
     {
-        ud.recstat = (ud.m_recstat == 2) ? 0 : ud.m_recstat;
+        ud.recstat = 0;
     }
 
     ud.coop = ud.m_coop;
@@ -2367,9 +2367,6 @@ int G_EnterLevel(int g)
             ud.gm = MODE_DEMO;
         else ud.gm = MODE_GAME;
     }
-
-    if ((ud.recstat == 1) && (g&MODE_RESTART) != MODE_RESTART)
-        G_OpenDemoWrite();
 
     if (VOLUMEONE)
     {

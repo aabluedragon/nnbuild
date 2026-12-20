@@ -41,7 +41,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "levels.h"
 #include "loadsave.h"
 #include "network.h"
-#include "nnbfire.h"
+#include "endgame.h"
+#include "nnbzeroping.h"
+#include "weapon.h"
 #include "player.h"
 #include "qav.h"
 #include "resource.h"
@@ -212,6 +214,8 @@ char checkAmmo2(PLAYER *pPlayer, int ammotype, int amount)
 
 void SpawnBulletEject(PLAYER *pPlayer, int a2, int a3)
 {
+    if (gWeaponAhead)   // NNBuild
+        return;
     if ((MIRRORMODE & 1) && !VanillaMode(true)) // mirror mode enabled, invert position for bullet ejection
         a2 = -a2, a3 = -a3;
     POSTURE *pPosture = &pPlayer->pPosture[pPlayer->lifeMode][pPlayer->posture];
@@ -228,6 +232,8 @@ void SpawnBulletEject(PLAYER *pPlayer, int a2, int a3)
 
 void SpawnShellEject(PLAYER *pPlayer, int a2, int a3)
 {
+    if (gWeaponAhead)   // NNBuild
+        return;
     if ((MIRRORMODE & 1) && !VanillaMode(true)) // mirror mode enabled, invert position for shell ejection
         a2 = -a2, a3 = -a3;
     POSTURE *pPosture = &pPlayer->pPosture[pPlayer->lifeMode][pPlayer->posture];
@@ -276,9 +282,278 @@ void WeaponPrecache(void)
     }
 }
 
+// ---------------------------------------------------------------------------
+// NNBuild, --zeroping (glue/nnbzeroping.h): this player's own weapon, run ahead
+// of the match.
+//
+// The match plays an input a round trip after it was made (network.cpp). So
+// the weapon as it will be then is worked out at once: a copy of this player
+// as the match has it goes through WeaponProcess with all of this player's
+// inputs the match has not played yet, standing where the prediction has it
+// (WeaponAheadPlace, view.cpp), and the copy is what is drawn. The match goes
+// on, or its state is taken, and the copy is made anew.
+//
+// While that runs (gWeaponAhead) nothing of the game is changed. The few
+// functions through which a weapon reaches the world do nothing then, or show
+// what would come of it: a shot that hits at once its spark or blood
+// (actFireVector), a sound is heard (sfxPlay3DSound). Things that fly or are
+// thrown are the match's to make. When the match comes to the same shot, what
+// was shown already is not heard or seen again (WeaponShot, WeaponSoundHeard).
+struct WEAPONPLACE
+{
+    int nTick;
+    int x, y, z, zWeapon, slope;
+    fix16_t q16look;
+    short sectnum, ang;
+    bool isUnderwater;
+};
+
+static struct
+{
+    PLAYER player;
+    bool bValid;
+    int nBase;          // the first tick the match had not run when the copy was made (-1: no copy)
+    int nTick;          // the next tick to run on the copy
+    WEAPONPLACE place[256];
+} s_ahead = { {}, false, -1, -1, {} };
+
+bool gWeaponAhead;
+
+static int s_nShotCallback = -1;    // what the animation being played fires with
+static bool s_bShotNew;             // run ahead: this shot was not shown before, show what it hits
+static bool s_bShotShown;           // the match: this shot is our own and was shown before
+static bool s_bShotMine;            // the match: ... is our own
+
+static bool weaponZeroPing(void)
+{
+    return g_nnbZeroPing && numplayers > 1 && myconnectindex != connecthead && gGameOptions.nGameType != kGameTypeSinglePlayer
+        && gMe && gMe->pSprite && gMe->pXSprite;
+}
+
+static bool WeaponAheadShown(void)
+{
+    return s_ahead.bValid && s_ahead.nTick > s_ahead.nBase && weaponZeroPing() && !gPaused;
+}
+
+// How the picture shakes and lights up with this player's shots: at once, too.
+PLAYER const *WeaponView(PLAYER const *pPlayer)
+{
+    return pPlayer == gMe && WeaponAheadShown() ? &s_ahead.player : pPlayer;
+}
+
+// Voodoo doll and beast: which way they strike is chosen by chance, by the
+// match's own numbers, so the run ahead cannot know. The one it showed goes on
+// being drawn when the match starts the other.
+static struct { int nReal, nShown; } s_picked = { -1, -1 };
+
+static void WeaponAheadPicked(PLAYER *pPlayer, int nQAV)
+{
+    static struct { int nTick, nQAV; } shown[16];
+    static unsigned nNext;
+    int const nGroup = nQAV >= 103 && nQAV <= 107 ? 1 : nQAV >= 95 && nQAV <= 98 ? 2 : 0;
+    if (gWeaponAhead)
+    {
+        if (!nGroup)
+            return;
+        for (auto const &pick : shown)
+            if (pick.nQAV && pick.nTick == s_ahead.nTick)
+                return;
+        shown[nNext++ & 15] = { s_ahead.nTick, nQAV };
+        return;
+    }
+    if (pPlayer != gMe)
+        return;
+    s_picked = { -1, -1 };
+    if (!nGroup || !weaponZeroPing())
+        return;
+    int nBest = NNB_ZP_NEAR + 1;
+    for (auto const &pick : shown)
+    {
+        int const nOff = klabs(pick.nTick - (gNetFifoTail - 1));
+        if (pick.nQAV && nOff < nBest && (pick.nQAV >= 103) == (nGroup == 1))
+        {
+            nBest = nOff;
+            s_picked = { nQAV, pick.nQAV };
+        }
+    }
+}
+
+void WeaponAheadReset(void)
+{
+    s_ahead.nBase = s_ahead.nTick = -1;
+    s_ahead.bValid = false;
+}
+
+// Where the prediction has this player in tick <nTick> when its weapon's turn
+// comes: turned already, not yet moved (playerProcess).
+void WeaponAheadPlace(int nTick, vec3_t const &pos, int nSector, int nAng, int nSlope, fix16_t q16look, int zWeapon, bool isUnderwater)
+{
+    s_ahead.place[nTick&255] = { nTick, pos.x, pos.y, pos.z, zWeapon, nSlope, q16look, (short)nSector, (short)nAng, isUnderwater };
+}
+
+static void WeaponAheadTick(int nTick)
+{
+    auto &player = s_ahead.player;
+    GINPUT const &input = gFifoInput[nTick&255][myconnectindex];
+    player.input.buttonFlags = input.buttonFlags;
+    player.input.keyFlags.word |= input.keyFlags.word;
+    if (input.newWeapon)
+        player.input.newWeapon = input.newWeapon;
+
+    auto const &place = s_ahead.place[nTick&255];
+    if (place.nTick == nTick && (unsigned)place.sectnum < (unsigned)numsectors)
+    {
+        spritetype *const pSprite = player.pSprite;
+        pSprite->x = place.x;
+        pSprite->y = place.y;
+        pSprite->z = place.z;
+        pSprite->ang = place.ang;
+        pSprite->sectnum = place.sectnum;
+        player.zWeapon = place.zWeapon;
+        player.slope = place.slope;
+        player.q16look = place.q16look;
+        player.isUnderwater = place.isUnderwater;
+    }
+    wrandomseed = NNB_ZpSeed(nTick);
+    WeaponProcess(&player);
+    player.tiltEffect = ClipLow(player.tiltEffect-kTicsPerFrame, 0);
+    player.visibility = ClipLow(player.visibility-kTicsPerFrame, 0);
+}
+
+void WeaponRunAhead(void)
+{
+    if (!weaponZeroPing())
+    {
+        WeaponAheadReset();
+        return;
+    }
+    int const nEnd = gNetFifoHead[myconnectindex];
+    if (s_ahead.nBase != gNetFifoTail)
+    {
+        s_ahead.nBase = s_ahead.nTick = gNetFifoTail;
+        s_ahead.bValid = gMe->pXSprite->health > 0 && !gPaused && !gEndGameMgr.at0
+#ifdef NOONE_EXTENSIONS
+                      && gPlayerCtrl[gMe->nPlayer].qavScene.index < 0 && gMe->sceneQav < 0
+#endif
+                      ;
+        if (s_ahead.bValid)
+            s_ahead.player = *gMe;
+        NNB_ZpBegin(gNetFifoTail);
+    }
+    if (!s_ahead.bValid || s_ahead.nTick >= nEnd)
+    {
+        s_ahead.nTick = nEnd;
+        return;
+    }
+
+    spritetype *const pSprite = gMe->pSprite;
+    spritetype const sprWas = *pSprite;
+    XSPRITE const spare = xsprite[0];       // (a thing that is not made: playerFireThing)
+    HITINFO const hitWas = gHitInfo;
+    int const nSeed = wrandomseed;
+    ClockTicks const nClock = gFrameClock;
+    gWeaponAhead = true;
+    for (; s_ahead.nTick < nEnd; s_ahead.nTick++)
+    {
+        gFrameClock = nClock + (s_ahead.nTick - s_ahead.nBase) * kTicsPerFrame;
+        WeaponAheadTick(s_ahead.nTick);
+    }
+    gWeaponAhead = false;
+    gFrameClock = nClock;
+    wrandomseed = nSeed;
+    gHitInfo = hitWas;
+    xsprite[0] = spare;
+    *pSprite = sprWas;
+}
+
+static bool WeaponIsVoodoo(int nCallback);
+static void VoodooAhead(int nCallback, int nTrigger, PLAYER *pPlayer);
+
+// A shot (or a throw, or a shell that is ejected) of the weapon.
+static void WeaponFire(int nCallback, int nTrigger, PLAYER *pPlayer)
+{
+    bool const bVoodoo = WeaponIsVoodoo(nCallback);
+    int const nKey = NNB_ZP_SHOT | (nCallback << 8) | (bVoodoo ? 0 : nTrigger & 255);
+    if (gWeaponAhead)
+    {
+        s_bShotNew = NNB_ZpAhead(s_ahead.nTick, nKey);
+        if (bVoodoo)
+            VoodooAhead(nCallback, nTrigger, pPlayer);
+        else
+            qavCallClient(nCallback, nTrigger, pPlayer);
+        s_bShotNew = false;
+        return;
+    }
+    s_bShotMine = pPlayer == gMe && weaponZeroPing();
+    s_bShotShown = s_bShotMine && NNB_ZpMatch(gNetFifoTail - 1, nKey);
+    qavCallClient(nCallback, nTrigger, pPlayer);
+    s_bShotMine = s_bShotShown = false;
+}
+
+void WeaponShot(int nTrigger, void *pPlayer)
+{
+    WeaponFire(s_nShotCallback, nTrigger, (PLAYER *)pPlayer);
+}
+
+// Run ahead: show what the shot hits?
+bool WeaponShotNew(void)
+{
+    return s_bShotNew;
+}
+
+int WeaponAheadTickNow(void)
+{
+    return s_ahead.nTick;
+}
+
+// The match: was what this shot hits shown before?
+bool WeaponShotShown(void)
+{
+    return s_bShotShown;
+}
+
+// A sound is being started at a player. Run ahead: whether it is to be heard
+// (it was not heard before). <nKey>: which sound it is, whatever the number
+// that chance gave it (QAV::Play).
+int gWeaponSoundKey = -1;
+
+static int weaponSoundKey(int soundId)
+{
+    if (gWeaponSoundKey >= 0)
+        soundId = gWeaponSoundKey;
+    return NNB_ZP_SOUND | (soundId == 463 ? 460 : soundId);     // (the voodoo doll's, by chance one or the other)
+}
+
+bool WeaponSoundAhead(int soundId)
+{
+    return NNB_ZpAhead(s_ahead.nTick, weaponSoundKey(soundId));
+}
+
+// The match starts a sound: is it one of this player's weapon that was heard
+// already?
+bool WeaponSoundHeard(spritetype const *pSprite, int soundId)
+{
+    return weaponZeroPing() && (pSprite == gMe->pSprite || s_bShotMine) && NNB_ZpMatch(gNetFifoTail - 1, weaponSoundKey(soundId));
+}
+
+// The same for a sound that is stopped. True: leave it.
+static bool s_bWeaponMine;      // the match: our own weapon's turn
+
+bool WeaponSoundStopped(spritetype const *pSprite, int chanId, int soundId)
+{
+    int const nKey = NNB_ZP_SOUND | (1 << 20) | (soundId < 0 ? 0xf000 | (chanId & 255) : soundId);
+    if (gWeaponAhead)
+        return !NNB_ZpAhead(s_ahead.nTick, nKey);
+    return s_bWeaponMine && pSprite == gMe->pSprite && NNB_ZpMatch(gNetFifoTail - 1, nKey);
+}
+
 void WeaponDraw(PLAYER *pPlayer, int a2, int x, int y, int a5)
 {
     dassert(pPlayer != NULL);
+    // NNBuild: this player's own weapon, run ahead of the match (WeaponRunAhead).
+    bool const bAhead = pPlayer == gMe && WeaponAheadShown();
+    if (bAhead)
+        pPlayer = &s_ahead.player;
     if (pPlayer->weaponQav == -1)
         return;
     QAV * pQAV = weaponQAV[pPlayer->weaponQav];
@@ -293,27 +568,10 @@ void WeaponDraw(PLAYER *pPlayer, int a2, int x, int y, int a5)
     else
         v4 = pQAV->at10 - pPlayer->weaponTimer;
 
-    auto &feedback = NNB_FireFeedback();
-    if (pPlayer == gMe && feedback.shot >= 0 && !feedback.viewFinished)
-    {
-        uint32_t const now = timerGetTicks();
-        int const age = NNB_FireAge(feedback, pPlayer->curWeapon, now);
-        int gameFrame = NNB_FIRE_VIEW_BLOCKED;
-        if (age >= 0 && !gPaused && gInputMode == INPUT_MODE_0 && !pPlayer->nextWeapon)
-        {
-            if (pPlayer->weaponTimer <= 0)
-                gameFrame = NNB_FIRE_VIEW_READY;
-            else if (pPlayer->weaponQav == feedback.effect)
-                gameFrame = v4;
-        }
-        int const lead = ClipHigh(age * kTicsPerSec / 1000, feedback.previewLimit);
-        int const preview = NNB_FireViewFrame(feedback, pPlayer->curWeapon, gNetFifoTail - 1, now, gameFrame, lead);
-        if (preview >= 0)
-        {
-            pQAV = weaponQAV[feedback.effect];
-            v4 = ClipHigh(preview, pQAV->at10 - 1);
-        }
-    }
+    // NNBuild: of animations the game chooses from by chance, the one that was
+    // shown first stays (WeaponAheadPicked).
+    if (bAhead && pPlayer->weaponTimer > 0 && pPlayer->weaponQav == s_picked.nReal && v4 < weaponQAV[s_picked.nShown]->at10)
+        pQAV = weaponQAV[s_picked.nShown];
     pQAV->x = x;
     pQAV->y = y;
     int flags = 2 | kQavOrientationQ16 | RS_LERP;
@@ -348,14 +606,17 @@ void WeaponPlay(PLAYER *pPlayer)
     QAV *pQAV = weaponQAV[pPlayer->weaponQav];
     pQAV->nSprite = pPlayer->pSprite->index;
     int nTicks = pQAV->at10 - pPlayer->weaponTimer;
-    pQAV->Play(nTicks-kTicsPerFrame, nTicks, pPlayer->qavCallback, pPlayer);
+    // NNBuild: the shots of the animation go through WeaponShot.
+    int const nCallback = s_nShotCallback;
+    s_nShotCallback = pPlayer->qavCallback;
+    pQAV->Play(nTicks-kTicsPerFrame, nTicks, s_nShotCallback != -1 ? kQavWeaponShot : -1, pPlayer);
+    s_nShotCallback = nCallback;
 }
 
-void StartQAV(PLAYER *pPlayer, int nWeaponQAV, int a3 = -1, char a4 = 0)
+void StartQAV(PLAYER *pPlayer, int nWeaponQAV, int a3, char a4)
 {
     dassert(nWeaponQAV < kQAVEnd);
-    if (pPlayer == gMe && !netResyncTickAgain())
-        NNB_FireConfirm(NNB_FireFeedback(), pPlayer->curWeapon, nWeaponQAV, gNetFifoTail - 1, timerGetTicks());
+    WeaponAheadPicked(pPlayer, nWeaponQAV);   // NNBuild
     pPlayer->weaponQav = nWeaponQAV;
     pPlayer->weaponTimer = weaponQAV[nWeaponQAV]->at10;
     pPlayer->qavCallback = a3;
@@ -1643,7 +1904,9 @@ void FireVoodoo(int nTrigger, PLAYER *pPlayer)
     case 0:
     {
         sfxPlay3DSound(pSprite, 460, 2, 0);
+        gFxShown = s_bShotShown && NNB_ZpMatchHit(gNetFifoTail - 1, true);   // NNBuild
         fxSpawnBlood(pTarget, 17<<4);
+        gFxShown = false;
         int nDamage = actDamageSprite(nSprite, pTarget, kDamageSpirit, 17<<4);
         UseAmmo(pPlayer, 9, nDamage/4);
         break;
@@ -1651,7 +1914,9 @@ void FireVoodoo(int nTrigger, PLAYER *pPlayer)
     case 1:
     {
         sfxPlay3DSound(pSprite, 460, 2, 0);
+        gFxShown = s_bShotShown && NNB_ZpMatchHit(gNetFifoTail - 1, true);   // NNBuild
         fxSpawnBlood(pTarget, 17<<4);
+        gFxShown = false;
         int nDamage = actDamageSprite(nSprite, pTarget, kDamageSpirit, 9<<4);
         if (IsPlayerSprite(pTarget))
             WeaponLower(&gPlayer[pTarget->type-kDudePlayer1]);
@@ -1661,7 +1926,9 @@ void FireVoodoo(int nTrigger, PLAYER *pPlayer)
     case 3:
     {
         sfxPlay3DSound(pSprite, 463, 2, 0);
+        gFxShown = s_bShotShown && NNB_ZpMatchHit(gNetFifoTail - 1, true);   // NNBuild
         fxSpawnBlood(pTarget, 17<<4);
+        gFxShown = false;
         int nDamage = actDamageSprite(nSprite, pTarget, kDamageSpirit, 49<<4);
         UseAmmo(pPlayer, 9, nDamage/4);
         break;
@@ -1669,7 +1936,9 @@ void FireVoodoo(int nTrigger, PLAYER *pPlayer)
     case 2:
     {
         sfxPlay3DSound(pSprite, 460, 2, 0);
+        gFxShown = s_bShotShown && NNB_ZpMatchHit(gNetFifoTail - 1, true);   // NNBuild
         fxSpawnBlood(pTarget, 17<<4);
+        gFxShown = false;
         int nDamage = actDamageSprite(nSprite, pTarget, kDamageSpirit, 11<<4);
         if (IsPlayerSprite(pTarget))
         {
@@ -1778,6 +2047,44 @@ void AltFireVoodoo(int nTrigger, PLAYER *pPlayer)
         pPlayer->hasWeapon[kWeaponVoodoo] = 0;
         pPlayer->weaponState = -1;
     }
+}
+
+static bool WeaponIsVoodoo(int nCallback)
+{
+    return nCallback == nClientFireVoodoo || nCallback == nClientAltFireVoodoo;
+}
+
+// NNBuild: FireVoodoo and AltFireVoodoo, run ahead of the match. What they do
+// to somebody is the match's.
+static void VoodooAhead(int nCallback, int nTrigger, PLAYER *pPlayer)
+{
+    if (nCallback == nClientAltFireVoodoo)
+    {
+        if (nTrigger != 2)
+            return;
+        if ((WeaponsV10x() || (gGameOptions.nGameType == kGameTypeSinglePlayer && WeaponsNotBlood())) && !VanillaMode() && !WeaponsNotBlood())
+            UseAmmo(pPlayer, 9, 20);
+        else
+            UseAmmo(pPlayer, 9, pPlayer->ammoCount[9]);
+        if (gInfiniteAmmo || pPlayer->ammoCount[9] > 0)
+            pPlayer->weaponState = 0;
+        else
+        {
+            pPlayer->hasWeapon[kWeaponVoodoo] = 0;
+            pPlayer->weaponState = -1;
+        }
+        return;
+    }
+    if (nTrigger == 5 || (unsigned)pPlayer->voodooTarget >= (unsigned)kMaxSprites)
+        return;
+    spritetype *const pTarget = &sprite[pPlayer->voodooTarget];
+    if (!gGameOptions.bFriendlyFire && IsTargetTeammate(pPlayer, pTarget))
+        return;
+    sfxPlay3DSound(pPlayer->pSprite, 460, 2, 0);
+    if (!s_bShotNew)
+        return;
+    NNB_ZpNote(s_ahead.nTick, NNB_ZP_BLOOD);
+    fxShowBlood(pTarget);
 }
 
 void DropVoodoo(int nTrigger, PLAYER *pPlayer)
@@ -1993,7 +2300,7 @@ void FireBeast(int nTrigger, PLAYER * pPlayer)
     actFireVector(pPlayer->pSprite, 0, pPlayer->zWeapon-pPlayer->pSprite->z, pPlayer->aim.dx+r1, pPlayer->aim.dy+r2, pPlayer->aim.dz+r3, kVectorBeastSlash);
 }
 
-char WeaponIsEquipable(PLAYER *pPlayer, int nWeapon, char checkUnderwater = true)
+char WeaponIsEquipable(PLAYER *pPlayer, int nWeapon, char checkUnderwater)
 {
     if (!(nWeapon >= kWeaponPitchfork && nWeapon <= kWeaponRemoteTNT)) // invalid weapon
         return 0;
@@ -2259,7 +2566,7 @@ void processPitchfork(PLAYER *pPlayer)
     if (!pPlayer->input.buttonFlags.shoot2)
     {
         StartQAV(pPlayer, 2, -1, 0);
-        FirePitchfork(1, pPlayer);
+        WeaponFire(nClientFirePitchfork, 1, pPlayer);
         pPlayer->weaponState = 0;
         pPlayer->throwPower = 0;
     }
@@ -2383,49 +2690,14 @@ static int WeaponAttackQav(PLAYER *player, bool alternate)
     }
 }
 
-void WeaponPreviewFire(PLAYER *player, int32_t tick, GINPUT const &input)
-{
-    auto &feedback = NNB_FireFeedback();
-    unsigned const buttons = input.buttonFlags.shoot | (input.buttonFlags.shoot2 << 1);
-    int const weapon = player && player->pSprite && player->pXSprite && player->pXSprite->health > 0 ? player->curWeapon : -1;
-    unsigned const pressed = NNB_FirePressed(feedback, tick, buttons, weapon);
-    if (!pressed || gPaused || gInputMode != INPUT_MODE_0 || !weapon
-        || input.newWeapon || player->nextWeapon || player->weaponTimer > 0
-        || (player->isUnderwater && BannedUnderwater(player->curWeapon))
-        || !CheckAmmo(player, player->weaponAmmo, 1))
-        return;
-#ifdef NOONE_EXTENSIONS
-    if (gPlayerCtrl[player->nPlayer].qavScene.index >= 0)
-        return;
-#endif
-
-    int const qav = WeaponAttackQav(player, !(buttons & 1));
-    if (qav < 0)
-        return;
-    QAV const &attack = *weaponQAV[qav];
-    int sound = -1;
-    for (int i = 0; i < attack.nFrames; ++i)
-    {
-        auto const &key = attack.frames[i];
-        if (key.sound.sound > 0 && key.sound.sndRange == 0)
-            sound = key.sound.sound;
-        if (key.nCallbackId <= 0)
-            continue;
-        if (sound < 0 && player->curWeapon == kWeaponShotgun)
-            sound = key.nCallbackId == 1 ? 411 : 412;
-        if (sound < 0 && player->curWeapon == kWeaponFlare)
-            sound = 420;
-        break;
-    }
-    if (NNB_FirePreview(feedback, player->curWeapon, qav, timerGetTicks(), attack.at10 - 1)
-        && sound >= 0 && SoundToggle && gSoundRes.Lookup(sound, "SFX"))
-    {
-        sfxPlay3DSound(player->pSprite, sound, -1, 0);
-        NNB_FireSoundPlayed(feedback, sound);
-    }
-}
-
 void WeaponProcess(PLAYER *pPlayer) {
+
+    // NNBuild: for the length of this function (WeaponSoundStopped).
+    struct Mine
+    {
+        Mine(bool bMine) { s_bWeaponMine = bMine; }
+        ~Mine() { s_bWeaponMine = false; }
+    } const mine(!gWeaponAhead && pPlayer == gMe && weaponZeroPing());
 
     pPlayer->flashEffect = ClipLow(pPlayer->flashEffect - 1, 0);
     

@@ -26,6 +26,9 @@
 #                  level code and Shadow Warrior's game together. Not built
 #                  unless asked for in WEB_GAMES.
 #
+#   dist/watch.html  opens a demo or a live stream in the page of its game; it
+#                  belongs one folder above the games' (docs/src/building/web-demos.md)
+#
 # Put a folder's files on any web server. The page asks the player for the
 # game's data file (DUKE3D.GRP, SW.GRP, REDNECK.GRP, STUFF.DAT; Blood's
 # BLOOD.RFF and the files that go with it), or uses what lies next to it on the
@@ -103,6 +106,7 @@ for game in $games; do
     sed "s/<html lang=\"en\" data-game=\"duke\">/<html lang=\"en\" data-game=\"$game\">/" platform/web/index.html > "dist/$folder/index.html"
     install_program ""
 done
+cp platform/web/watch.html dist/watch.html
 
 # The 64-bit builds: a player can only join a running match on a host of the
 # same kind, and nearly every host is a 64-bit program. Both builds come out

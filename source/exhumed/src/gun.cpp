@@ -50,7 +50,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "kexbreak.h"
 #include "kexinv.h"
 #include "nnbnet.h"     // NNBuild: lag compensation (ExNet_RewindShotBegin)
-#include "nnbfire.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "timer.h"
 #include <string.h>
 #include <assert.h>
@@ -81,6 +81,82 @@ short word_96E26 = 0;
 // are render-only, so they deliberately do not enter the player/net state.
 static int s_kexTurnSway;
 static int s_kexWeaponJumpBob;
+
+bool g_gunAhead;
+
+static struct
+{
+    int32_t tick, moves;        // the tick being run ahead, and what totalmoves is in it
+    bool shown;                 // the weapon is drawn from <view>
+} s_ahead;
+
+int g_chosenWeapon;
+
+bool Gun_IsShown(int nPlayer)
+{
+    return !g_gunAhead && g_nnbZeroPing && nPlayer == nLocalPlayer && ExNet_AsyncPlayer();
+}
+
+int32_t Gun_AheadNow(void)
+{
+    return s_ahead.tick;
+}
+
+// A sound of player <nPlayer>'s weapon.
+static void GunSound(int nPlayer, int nSound)
+{
+    if (nSound == -1)
+        return;
+    if (g_gunAhead ? !NNB_ZpAhead(s_ahead.tick, NNB_ZP_SOUND | (nSound & 0xffff))
+                   : Gun_IsShown(nPlayer) && NNB_ZpMatch(ExNet_PresentationTick(), NNB_ZP_SOUND | (nSound & 0xffff)))
+        return;
+    D3PlayFX(nSound, PlayerList[nPlayer].nSprite);
+}
+
+void Gun_HideShown(int nPlayer, int nAnim, bool blood)
+{
+    if (Gun_IsShown(nPlayer) && NNB_ZpMatchHit(ExNet_PresentationTick(), blood) && nAnim >= 0)
+        NNB_ZpHide(GetAnimSprite(nAnim));
+}
+
+static void GunImpactFrame(nnb_zpimpact_t const &i, int nFrame, tspriteptr_t t)
+{
+    seq_DressSprite(t, (int)(intptr_t)i.what, nFrame);
+    int const nShade = t->shade + ((sector[i.sect].ceilingstat & 1) ? sector[i.sect].ceilingshade : sector[i.sect].floorshade) + 6;
+    t->shade = clamp(nShade, -128, 127);
+}
+
+// As BuildAnim, in the picture alone.
+void Gun_ShowImpact(int nSeq, int nFlags, int nRepeat, int x, int y, int z, int nSector, bool blood)
+{
+    NNB_ZpNote(s_ahead.tick, blood ? NNB_ZP_BLOOD : NNB_ZP_PUFF);
+    if (nSeq < 0 || (unsigned)nSector >= (unsigned)numsectors)
+        return;
+    int const nFirst = SeqOffsets[nSeq];
+    nnb_zpimpact_t i = {};
+    i.x = x;
+    i.y = y;
+    i.z = z;
+    i.sect = nSector;
+    i.frames = SeqSize[nFirst];
+    i.msPerFrame = 33;
+    i.xrepeat = i.yrepeat = nRepeat;
+    i.pal = RemapPLU((nFlags & 4) ? 4 : 0);
+    i.shade = (nFlags & 4) ? -64 : -12;
+    i.cstat = (nFlags & 0x80) ? 2 : 0;
+    i.dress = GunImpactFrame;
+    i.what = (void const *)(intptr_t)nFirst;
+    NNB_ZpImpact(i);
+    for (int f = 0; f < i.frames; f++)
+    {
+        int const nSound = seq_GetFrameSound(nFirst, f);
+        if (nSound != -1)
+        {
+            PlayFXAtXYZ(nSound, x, y, z, nSector);
+            break;
+        }
+    }
+}
 
 static int KexWeaponSpring(int value, int target, int divisor)
 {
@@ -323,7 +399,7 @@ void SetNewWeapon(short nPlayer, short nWeapon)
 
     PlayerList[nPlayer].nNewWeapon = nWeapon;
 
-    if (nPlayer == nLocalPlayer)
+    if (nPlayer == nLocalPlayer && !g_gunAhead)
     {
         int nCounter;
 
@@ -355,12 +431,32 @@ void SetNewWeaponIfBetter(short nPlayer, short nWeapon)
     }
 }
 
+// NNBuild: the mouse wheel and the weapon menu set the weapon on this computer
+// alone, which a network game knew nothing of (and took back). There it goes
+// with the next input, as a weapon key does (GetLocalInput).
+void ChooseWeapon(int nWeapon)
+{
+    if (ExNet_Enabled())
+    {
+        g_chosenWeapon = nWeapon + 1;
+        return;
+    }
+    StopFiringWeapon(nLocalPlayer);
+    SetNewWeapon(nLocalPlayer, nWeapon);
+}
+
+// The weapon the next one is counted from: the last one chosen.
+static int WeaponToStepFrom(void)
+{
+    return g_chosenWeapon ? g_chosenWeapon - 1 : ExNet_Enabled() ? Gun_WeaponInHand() : PlayerList[nLocalPlayer].nCurrentWeapon;
+}
+
 void SelectNextWeapon()
 {
     if (PlayerList[nLocalPlayer].bIsFiring)
         return;
 
-    int nCurrentWeapon = PlayerList[nLocalPlayer].nCurrentWeapon;
+    int nCurrentWeapon = WeaponToStepFrom();
     if (nCurrentWeapon == kWeaponMummified)
         return; // can't change weapon when mummified
 
@@ -377,8 +473,7 @@ void SelectNextWeapon()
             int nAmmoType = WeaponInfo[nCurrentWeapon].nAmmoType;
             if (!WeaponInfo[nCurrentWeapon].bUsesAmmo || PlayerList[nLocalPlayer].nAmmo[nAmmoType])
             {
-                StopFiringWeapon(nLocalPlayer);
-                SetNewWeapon(nLocalPlayer, nCurrentWeapon);
+                ChooseWeapon(nCurrentWeapon);
                 return;
             }
         }
@@ -391,7 +486,7 @@ void SelectPreviousWeapon()
     if (PlayerList[nLocalPlayer].bIsFiring)
         return;
 
-    int nCurrentWeapon = PlayerList[nLocalPlayer].nCurrentWeapon;
+    int nCurrentWeapon = WeaponToStepFrom();
     if (nCurrentWeapon == kWeaponMummified)
         return; // can't change weapon when mummified
 
@@ -408,8 +503,7 @@ void SelectPreviousWeapon()
             int nAmmoType = WeaponInfo[nCurrentWeapon].nAmmoType;
             if (!WeaponInfo[nCurrentWeapon].bUsesAmmo || PlayerList[nLocalPlayer].nAmmo[nAmmoType])
             {
-                StopFiringWeapon(nLocalPlayer);
-                SetNewWeapon(nLocalPlayer, nCurrentWeapon);
+                ChooseWeapon(nCurrentWeapon);
                 return;
             }
         }
@@ -453,7 +547,7 @@ void FireWeapon(short nPlayer)
 
 void SetWeaponStatus(short nPlayer)
 {
-    if (nPlayer != nLocalPlayer)
+    if (nPlayer != nLocalPlayer || g_gunAhead)
         return;
 
     short nWeapon = PlayerList[nPlayer].nCurrentWeapon;
@@ -485,32 +579,6 @@ uint8_t WeaponCanFire(short nPlayer)
     }
 
     return kFalse;
-}
-
-void Gun_PreviewFire(int32_t tick, PlayerInput const &input)
-{
-    auto const &player = PlayerList[nLocalPlayer];
-    int const weapon = player.nHealth > 0 ? player.nCurrentWeapon : -1;
-    auto &feedback = NNB_FireFeedback();
-    if (!NNB_FirePressed(feedback, tick, input.buttons & kButtonFire, weapon)
-        || bCamera || bInDemo || weapon > kWeaponMummified || player.nWeaponState != 1
-        || player.nNewWeapon != -1 || !WeaponCanFire(nLocalPlayer)
-        || (weapon == kWeaponPistol && nPistolClip[nLocalPlayer] <= 0)
-        || (weapon == kWeaponRing && (!g_kexMode || !KexRaFire_Available()) && Ra[nLocalPlayer].nTarget == -1))
-        return;
-
-    int const sequence = SeqOffsets[WeaponInfo[weapon].nSeq] + WeaponInfo[weapon].b[2];
-    int sound = -1;
-    for (int i = 0; i < SeqSize[sequence]; ++i)
-    {
-        sound = seq_GetFrameSound(sequence, i);
-        if (sound >= 0 || (seq_GetFrameFlag(sequence, i) & 4))
-            break;
-    }
-
-    if (NNB_FirePreview(feedback, weapon, sequence, timerGetTicks(), SeqSize[sequence] - 1)
-        && sound >= 0 && D3PlayFX(sound, player.nSprite) >= 0)
-        NNB_FireSoundPlayed(feedback, sound);
 }
 
 // UNUSED
@@ -583,20 +651,36 @@ void CheckClip(short nPlayer)
     }
 }
 
+// The sword on something hard.
+static void GunSwordSpark(int nPlayer, int x, int y, int z, int nSector)
+{
+    if (g_gunAhead)
+    {
+        if (NNB_ZpAhead(s_ahead.tick, NNB_ZP_SHOT | 0x1000))
+            Gun_ShowImpact(12, 0, 30, x, y, z, nSector, false);
+        return;
+    }
+    if (Gun_IsShown(nPlayer))
+        NNB_ZpMatch(ExNet_PresentationTick(), NNB_ZP_SHOT | 0x1000);
+    Gun_HideShown(nPlayer, BuildAnim(-1, 12, 0, x, y, z, nSector, 30, 0), false);
+}
+
 void MoveWeapons(short nPlayer)
 {
     static int dword_96E22 = 0;
 
-    if (nPlayer == nLocalPlayer)
+    if (nPlayer == nLocalPlayer && !g_gunAhead)
         KexWeapon_RunSelftest(PlayerList[nPlayer].nSprite);
+    int const nMoves = g_gunAhead ? s_ahead.moves : totalmoves;
 
     short nSectFlag = SectFlag[nPlayerViewSect[nPlayer]];
 
-    if ((nSectFlag & kSectUnderwater) && (totalmoves & 1)) {
+    if ((nSectFlag & kSectUnderwater) && (nMoves & 1)) {
         return;
     }
 
-    nPilotLightFrame++;
+    if (!g_gunAhead)
+        nPilotLightFrame++;
 
     if (nPilotLightFrame >= nPilotLightCount)
         nPilotLightFrame = 0;
@@ -632,24 +716,11 @@ void MoveWeapons(short nPlayer)
 
     for (frames = var_1C; frames > 0; frames--)
     {
-        int const frame = PlayerList[nPlayer].nWeaponFrame;
-        auto &feedback = NNB_FireFeedback();
-        bool previewedSound = false;
-        if (nPlayer == nLocalPlayer && PlayerList[nPlayer].nWeaponState == 2 && feedback.effect == var_3C && !ExNet_ResyncQuiet())
-        {
-            int const tick = ExNet_PresentationTick();
-            uint32_t const now = timerGetTicks();
-            if (frame == 0)
-                NNB_FireConfirm(feedback, nWeapon, var_3C, tick, now);
-            previewedSound = NNB_FireConfirmSound(feedback, nWeapon, seq_GetFrameSound(var_3C, frame), tick, now);
-        }
-        if (!previewedSound)
-            seq_MoveSequence(nPlayerSprite, var_3C, frame);
+        GunSound(nPlayer, seq_GetFrameSound(var_3C, PlayerList[nPlayer].nWeaponFrame));
 
         PlayerList[nPlayer].nWeaponFrame++;
 
-        dword_96E22++;
-        if (dword_96E22 >= 15) {
+        if (!g_gunAhead && ++dword_96E22 >= 15) {
             dword_96E22 = 0;
         }
 
@@ -674,7 +745,7 @@ void MoveWeapons(short nPlayer)
                         {
                             if (!WeaponCanFire(nPlayer))
                             {
-                                if (!dword_96E22) {
+                                if (!dword_96E22 && !g_gunAhead) {
                                     D3PlayFX(StaticSound[4], PlayerList[nPlayer].nSprite);
                                 }
                             }
@@ -706,13 +777,14 @@ void MoveWeapons(short nPlayer)
 
                                 if (nWeapon == kWeaponGrenade)
                                 {
-                                    BuildGrenade(nPlayer);
+                                    if (!g_gunAhead)
+                                        BuildGrenade(nPlayer);
                                     // Retail Amun bombs consume their ammo in
                                     // bomb_throw, not when bomb_fire begins.
                                     if (!g_kexMode)
                                         AddAmmo(nPlayer, kWeaponGrenade, -1);
                                 }
-                                else if (nWeapon == kWeaponMummified)
+                                else if (nWeapon == kWeaponMummified && !g_gunAhead)
                                 {
                                     ShootStaff(nPlayer);
                                 }
@@ -743,7 +815,8 @@ void MoveWeapons(short nPlayer)
                             }
                             else
                             {
-                                KexGrenade_Charge(nPlayer);
+                                if (!g_gunAhead)
+                                    KexGrenade_Charge(nPlayer);
                                 PlayerList[nPlayer].nWeaponFrame = SeqSize[var_3C] - 1;
                                 continue;
                             }
@@ -947,13 +1020,18 @@ loc_flag:
 
         if (((!(nSectFlag & kSectUnderwater)) || nWeapon == kWeaponRing) && (nFrameFlag & 4))
         {
-            BuildFlash(nPlayer, sprite[nPlayerSprite].sectnum, 512);
-            AddFlash(
-                sprite[nPlayerSprite].sectnum,
-                sprite[nPlayerSprite].x,
-                sprite[nPlayerSprite].y,
-                sprite[nPlayerSprite].z,
-                0);
+            // (The light is this computer's own: it comes with the shot that is shown.)
+            if (g_gunAhead ? NNB_ZpAhead(s_ahead.tick, NNB_ZP_FLASH)
+                           : !Gun_IsShown(nPlayer) || !NNB_ZpMatch(ExNet_PresentationTick(), NNB_ZP_FLASH))
+            {
+                BuildFlash(nPlayer, sprite[nPlayerSprite].sectnum, 512);
+                AddFlash(
+                    sprite[nPlayerSprite].sectnum,
+                    sprite[nPlayerSprite].x,
+                    sprite[nPlayerSprite].y,
+                    sprite[nPlayerSprite].z,
+                    0);
+            }
         }
 
         if (nFrameFlag & 0x80)
@@ -966,7 +1044,7 @@ loc_flag:
                 var_38 = 0;
             }
 
-            if (nPlayer == nLocalPlayer) {
+            if (nPlayer == nLocalPlayer && !Gun_IsShown(nPlayer)) {
                 obobangle = bobangle = 512;
             }
 
@@ -996,7 +1074,7 @@ loc_flag:
             {
                 int ecx;
 
-                int theVal = (totalmoves + 101) & (WeaponInfo[nWeapon].c - 1);
+                int theVal = (nMoves + 101) & (WeaponInfo[nWeapon].c - 1);
                 if (theVal & 1)
                     ecx = -theVal;
                 else
@@ -1062,6 +1140,11 @@ loc_flag:
                     }
                     ExNet_RewindShotBack(&rewindShot);
 
+                    if (g_gunAhead)
+                        NNB_ZpAhead(s_ahead.tick, NNB_ZP_SHOT | kWeaponSword);
+                    else if (Gun_IsShown(nPlayer))
+                        NNB_ZpMatch(ExNet_PresentationTick(), NNB_ZP_SHOT | kWeaponSword);
+
                     if (cRange)
                     {
                         short nDamage = g_kexMode ? kKexMacheteDamage
@@ -1089,12 +1172,14 @@ loc_flag:
                                 else if (KexBreak_IsProp(nSprite2))
                                 {
                                     // the remaster's machete breaks the vases too
-                                    runlist_DamageEnemy(nSprite2, nPlayerSprite, nDamage);
+                                    if (!g_gunAhead)
+                                        runlist_DamageEnemy(nSprite2, nPlayerSprite, nDamage);
                                     var_28++;
                                 }
                                 else if (sprite[nSprite2].statnum > 90 && sprite[nSprite2].statnum <= 199)
                                 {
-                                    runlist_DamageEnemy(nSprite2, nPlayerSprite, nDamage);
+                                    if (!g_gunAhead)
+                                        runlist_DamageEnemy(nSprite2, nPlayerSprite, nDamage);
 
                                     if (sprite[nSprite2].statnum < 102) {
                                         var_28++;
@@ -1102,7 +1187,7 @@ loc_flag:
                                     else if (sprite[nSprite2].statnum == 102)
                                     {
                                         // loc_27370:
-                                        BuildAnim(-1, 12, 0, theX, theY, theZ, nSectorB, 30, 0);
+                                        GunSwordSpark(nPlayer, theX, theY, theZ, nSectorB);
                                     }
                                     else if (sprite[nSprite2].statnum == kStatExplodeTrigger) {
                                         var_28 += 2;
@@ -1114,7 +1199,7 @@ loc_flag:
                                 else
                                 {
                                     // loc_27370:
-                                    BuildAnim(-1, 12, 0, theX, theY, theZ, nSectorB, 30, 0);
+                                    GunSwordSpark(nPlayer, theX, theY, theZ, nSectorB);
                                 }
                             }
                         }
@@ -1131,10 +1216,13 @@ loc_flag:
                 {
                     if (nSectFlag & kSectUnderwater)
                     {
-                        DoBubbles(nPlayer);
+                        if (!g_gunAhead)
+                        {
+                            DoBubbles(nPlayer);
+                            StopSpriteSound(nPlayerSprite);
+                        }
                         PlayerList[nPlayer].nWeaponState = 1;
                         PlayerList[nPlayer].nWeaponFrame = 0;
-                        StopSpriteSound(nPlayerSprite);
                         break;
                     }
                     else
@@ -1148,8 +1236,9 @@ loc_flag:
                             // authored -48 radius offset and 80-unit height.
                             int const nPitch = (fix16_to_int(
                                 sPlayerInput[nPlayer].horizon) - 92) << 2;
-                            BuildKexPlayerFlameProjectile(nPlayerSprite,
-                                                          nPitch);
+                            if (!g_gunAhead)
+                                BuildKexPlayerFlameProjectile(nPlayerSprite,
+                                                              nPitch);
                             break;
                         }
                         if (var_38) {
@@ -1198,6 +1287,15 @@ loc_flag:
                         var_50 = sPlayerInput[nPlayer].nTarget + 10000;
                     }
 
+                    if (g_gunAhead)
+                    {
+                        // (The flame flies: it is the match's.)
+                        if (BulletHitsAtOnce(nAmmoType) && NNB_ZpAhead(s_ahead.tick, NNB_ZP_SHOT | nAmmoType))
+                            ShowBulletAhead(nPlayer, nAmmoType, nHeight, nShotAngle, var_50);
+                        break;
+                    }
+                    if (BulletHitsAtOnce(nAmmoType) && Gun_IsShown(nPlayer))
+                        NNB_ZpMatch(ExNet_PresentationTick(), NNB_ZP_SHOT | nAmmoType);
                     BuildBullet(nPlayerSprite, nAmmoType, ebp, ebx, nHeight,
                                 nShotAngle, var_50, var_1C);
                     break;
@@ -1205,7 +1303,10 @@ loc_flag:
 
                 case kWeaponGrenade:
                 {
-                    ThrowGrenade(nPlayer, ebp, ebx, nHeight - 2560, fix16_to_int(sPlayerInput[nPlayer].horizon) - 92);
+                    if (!g_gunAhead)
+                        ThrowGrenade(nPlayer, ebp, ebx, nHeight - 2560, fix16_to_int(sPlayerInput[nPlayer].horizon) - 92);
+                    else if (g_kexMode)
+                        AddAmmo(nPlayer, kWeaponGrenade, -1);   // (ThrowGrenade takes it)
                     break;
                 }
                 case kWeaponStaff:
@@ -1218,11 +1319,14 @@ loc_flag:
                         // that controller's quake/recoil side effects.
                         int const nPitch = (fix16_to_int(
                             sPlayerInput[nPlayer].horizon) - 92) << 2;
-                        KexCobraStaff_PlayerFire(nPlayerSprite, nPitch);
+                        if (!g_gunAhead)
+                            KexCobraStaff_PlayerFire(nPlayerSprite, nPitch);
                         break;
                     }
-                    BuildSnake(nPlayer, nHeight);
                     nQuake[nPlayer] = 512;
+                    if (g_gunAhead)
+                        break;
+                    BuildSnake(nPlayer, nHeight);
 
                     nXDamage[nPlayer] -= Sin(sprite[nPlayerSprite].ang + 512) << 9;
                     nYDamage[nPlayer] -= Sin(sprite[nPlayerSprite].ang) << 9;
@@ -1236,7 +1340,8 @@ loc_flag:
                         // and a small, authored eight-tick aim wave.
                         int const nPitch = (fix16_to_int(
                             sPlayerInput[nPlayer].horizon) - 92) << 2;
-                        KexRaFire_PlayerFire(nPlayerSprite, nPitch);
+                        if (!g_gunAhead)
+                            KexRaFire_PlayerFire(nPlayerSprite, nPitch);
                     }
                     break;
 
@@ -1252,9 +1357,10 @@ loc_flag:
                     // DOS arrow, it never locks onto the renderer's target.
                     if (!g_kexMode && sPlayerInput[nPlayer].nTarget >= 0)
                         var_50 = sPlayerInput[nPlayer].nTarget + 10000;
-                    for (int i = 0; i < nBolts; i++)
+                    for (int i = 0; i < nBolts && !g_gunAhead; i++)
                         BuildBullet(nPlayerSprite, 18, ebp, ebx, nHeight, nAngle, var_50, var_1C);
-                    KexManacle_LastShot = nBolts;
+                    if (!g_gunAhead)
+                        KexManacle_LastShot = nBolts;
                     s_manacleCharge[nPlayer] = 0;
                     s_manacleTicks[nPlayer] = 0;
                     break;
@@ -1267,7 +1373,8 @@ loc_flag:
                         nDamage *= 2;
                     }
 
-                    runlist_RadialDamageEnemy(nPlayerSprite, nDamage, BulletInfo[kWeaponMummified].nRadius);
+                    if (!g_gunAhead)
+                        runlist_RadialDamageEnemy(nPlayerSprite, nDamage, BulletInfo[kWeaponMummified].nRadius);
                     break;
                 }
             }
@@ -1315,7 +1422,144 @@ loc_flag:
     }
 }
 
+// ---- --zeroping (glue/nnbzeroping.h): this player's own weapon, run ahead of the match ----
+//
+// What a weapon is and does is in the player and a few arrays beside it. They
+// are put aside, the weapon's own code (MoveWeapons) runs the inputs the match
+// has not played yet on them, what came out is kept for drawing, and they are
+// put back: the match knows nothing of it. While it runs (g_gunAhead) nothing
+// is made and nobody is hurt; its sounds and where its shots land are shown.
+// It is done anew for every picture (ExNet_RunWeaponAhead, nnbnet.cpp).
+struct GunMine
+{
+    Player player;
+    short nClip, nPistol, nTemp, nOldWeapon, nGrenade, nQuakes;
+    uint16_t nWeapons;
+    uint8_t manacleTicks, manacleCharge;
+    RA ra;
+};
+
+static GunMine s_aheadSaved, s_aheadView;
+static int32_t s_aheadSeed;
+static int s_aheadFrames;
+
+static void GunTake(GunMine *m)
+{
+    int const p = nLocalPlayer;
+    *m = { PlayerList[p], nPlayerClip[p], nPistolClip[p], nTemperature[p], nPlayerOldWeapon[p], nPlayerGrenade[p], nQuake[p],
+           nPlayerWeapons[p], s_manacleTicks[p], s_manacleCharge[p], Ra[p] };
+}
+
+static void GunPut(GunMine const &m)
+{
+    int const p = nLocalPlayer;
+    PlayerList[p] = m.player;
+    nPlayerClip[p] = m.nClip;
+    nPistolClip[p] = m.nPistol;
+    nTemperature[p] = m.nTemp;
+    nPlayerOldWeapon[p] = m.nOldWeapon;
+    nPlayerGrenade[p] = m.nGrenade;
+    nQuake[p] = m.nQuakes;
+    nPlayerWeapons[p] = m.nWeapons;
+    s_manacleTicks[p] = m.manacleTicks;
+    s_manacleCharge[p] = m.manacleCharge;
+    Ra[p] = m.ra;
+}
+
+void Gun_AheadReset(void)
+{
+    s_ahead.shown = false;
+    NNB_ZpReset();
+}
+
+void Gun_AheadBegin(void)
+{
+    GunTake(&s_aheadSaved);
+    s_aheadSeed = RandomGetSeed();
+    s_aheadFrames = frames;
+}
+
+void Gun_AheadEnd(bool shown)
+{
+    GunTake(&s_aheadView);
+    GunPut(s_aheadSaved);
+    RandomSetSeed(s_aheadSeed);
+    frames = s_aheadFrames;
+    s_ahead.shown = shown;
+}
+
+// One tick of it: what FuncPlayer does to a weapon, and MoveWeapons. <pos>,
+// <sect>, <ang>: where the prediction has the player.
+void Gun_AheadTick(int32_t tick, int32_t moves, PlayerInput const &input, vec3_t const &pos, int sect, int ang)
+{
+    int const nPlayer = nLocalPlayer;
+    auto &player = PlayerList[nPlayer];
+    if (player.nHealth <= 0 || player.bIsMummified || player.nCurrentWeapon >= kWeaponMummified || (unsigned)sect >= (unsigned)numsectors)
+        return;
+
+    spritetype *const pSprite = &sprite[player.nSprite];
+    vec3_t const oldPos = pSprite->xyz;
+    int16_t const oldAng = pSprite->ang, oldSect = pSprite->sectnum;
+    auto const oldInput = sPlayerInput[nPlayer];
+
+    pSprite->xyz = pos;
+    pSprite->ang = ang & kAngleMask;
+    pSprite->sectnum = sect;    // (not its place in the sector's list: that is the match's)
+    sPlayerInput[nPlayer] = input;
+    if ((unsigned)input.nTarget >= (unsigned)kMaxSprites || sprite[input.nTarget].statnum >= MAXSTATUS)
+        sPlayerInput[nPlayer].nTarget = -1;
+    RandomSetSeed(NNB_ZpSeed(tick) | 1);
+    s_ahead.tick = tick;
+    s_ahead.moves = moves;
+    g_gunAhead = true;
+
+    if (nQuake[nPlayer])
+    {
+        nQuake[nPlayer] = -nQuake[nPlayer];
+        if (nQuake[nPlayer] > 0)
+            nQuake[nPlayer] = max(nQuake[nPlayer] - 512, 0);
+    }
+    if (input.buttons & kButtonFire)
+        FireWeapon(nPlayer);
+    else
+        StopFiringWeapon(nPlayer);
+    int const nKey = (input.buttons >> 13) & 0xF;
+    if (nKey && (nPlayerWeapons[nPlayer] & (1 << (nKey - 1))))
+        SetNewWeapon(nPlayer, nKey - 1);
+    MoveWeapons(nPlayer);
+
+    g_gunAhead = false;
+    sPlayerInput[nPlayer] = oldInput;
+    pSprite->xyz = oldPos;
+    pSprite->ang = oldAng;
+    pSprite->sectnum = oldSect;
+}
+
+int Gun_ViewQuake(void)
+{
+    return s_ahead.shown ? s_aheadView.nQuakes : nQuake[nLocalPlayer];
+}
+
+int Gun_WeaponInHand(void)
+{
+    auto const &player = s_ahead.shown ? s_aheadView.player : PlayerList[nLocalPlayer];
+    return player.nNewWeapon >= 0 ? player.nNewWeapon : player.nCurrentWeapon;
+}
+
+static void DrawWeaponsNow(int smooth);
+
 void DrawWeapons(int smooth)
+{
+    if (!s_ahead.shown || PlayerList[nLocalPlayer].nHealth <= 0 || PlayerList[nLocalPlayer].nCurrentWeapon >= kWeaponMummified)
+        return DrawWeaponsNow(smooth);
+    GunMine match;
+    GunTake(&match);
+    GunPut(s_aheadView);
+    DrawWeaponsNow(smooth);
+    GunPut(match);
+}
+
+static void DrawWeaponsNow(int smooth)
 {
     if (bCamera) {
         return;
@@ -1426,31 +1670,8 @@ void DrawWeapons(int smooth)
         nShade = sprite[PlayerList[nLocalPlayer].nSprite].shade;
     }
 
-    auto &feedback = NNB_FireFeedback();
-    int drawFrame = PlayerList[nLocalPlayer].nWeaponFrame;
-    int drawState = var_34;
-    if (feedback.shot >= 0 && !feedback.viewFinished)
-    {
-        uint32_t const now = timerGetTicks();
-        int const age = NNB_FireAge(feedback, nWeapon, now);
-        int gameFrame = NNB_FIRE_VIEW_BLOCKED;
-        if (age >= 0 && PlayerList[nLocalPlayer].nNewWeapon == -1)
-        {
-            if (var_34 == 1)
-                gameFrame = NNB_FIRE_VIEW_READY;
-            else if (var_34 == 2 && var_28 == feedback.effect)
-                gameFrame = drawFrame;
-        }
-        int const framesPerTick = 1 + (nDouble > 0);
-        int const lead = min(feedback.previewLimit, age * 30 * framesPerTick / 1000);
-        int const preview = NNB_FireViewFrame(feedback, nWeapon, ExNet_PresentationTick() - 1, now, gameFrame, lead);
-        if (preview >= 0)
-        {
-            drawState = 2;
-            var_28 = feedback.effect;
-            drawFrame = min(SeqSize[var_28] - 1, preview);
-        }
-    }
+    int const drawFrame = PlayerList[nLocalPlayer].nWeaponFrame;
+    int const drawState = var_34;
     if (nWeapon == 3 && drawState == 1) {
         // If the weapon is the flamer, draw the pilot light that sits at the muzzle.
         seq_DrawPilotLightSeq(xOffset, yOffset);

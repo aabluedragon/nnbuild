@@ -142,7 +142,6 @@ void Net_RewindRecord(void);
 int  Net_RewindOthers(int playerNum, net_rewound_t *out);
 void Net_RewindBack(net_rewound_t const *list, int n);
 
-OLDNET_EXTERN int32_t g_netZeroPing;    // Client-local shot prediction (make firing feel instant).
 OLDNET_EXTERN int32_t g_netLagActive;   // Everyone: a lockstep lag dialog is open right now.
 OLDNET_EXTERN uint16_t g_netLagMask;    // Everyone: which slots are lagging.
 OLDNET_EXTERN int32_t g_netLagSecsLeft; // Everyone: countdown shown in the dialog.
@@ -259,6 +258,8 @@ void Net_PollPrivateCommands(void);
 void Net_SendServerCommand(const char *text);
 
 void Net_ClearFIFO(void);
+uint8_t *Net_DemoState(int32_t *size);
+const char *Net_DemoLoad(const uint8_t *bytes, int32_t size, bool newLevel);
 void Net_CheckPlayerQuit(int i);
 void Net_Disconnect(bool showScores);
 void Net_WaitForPlayers();

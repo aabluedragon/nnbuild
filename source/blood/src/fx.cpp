@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "actor.h"
 #include "blood.h"
+#include "globals.h"
 #include "callback.h"
 #include "config.h"
 #include "db.h"
@@ -38,6 +39,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "tile.h"
 #include "trig.h"
 #include "view.h"
+#include "nnbzeroping.h"
+#include "resource.h"
 #include "warp.h"
 
 CFX gFX;
@@ -234,7 +237,87 @@ spritetype * CFX::fxSpawn(FX_ID nFx, int nSector, int x, int y, int z, unsigned 
         duration = pFX->duration;
     if (duration)
         evPost((int)pSprite->index, 3, duration+Random2(duration>>1), kCallbackRemove);
+    if (gFxShown)   // NNBuild: seen already (fxShow)
+        NNB_ZpHide(pSprite->index);
     return pSprite;
+}
+
+bool gFxShown;
+
+// The frame <nFrame> of the sequence an effect is, as UpdateSprite (seq.cpp)
+// puts it on the game's sprite.
+static void fxShowFrame(nnb_zpimpact_t const &fx, int nFrame, tspriteptr_t pTSprite)
+{
+    auto const pSeq = (Seq *)fx.what;
+    SEQFRAME *const pFrame = &pSeq->frames[nFrame];
+    pTSprite->picnum = seqGetTile(pFrame);
+    if (pFrame->pal)
+        pTSprite->pal = seqGetPal(pFrame);
+    pTSprite->shade = pFrame->shade;
+    if (pFrame->xrepeat)
+        pTSprite->xrepeat = pFrame->xrepeat;
+    if (pFrame->yrepeat)
+        pTSprite->yrepeat = pFrame->yrepeat;
+    if (pFrame->transparent)
+        pTSprite->cstat |= CSTAT_SPRITE_TRANSLUCENT;
+    if (pFrame->transparent2)
+        pTSprite->cstat |= CSTAT_SPRITE_TRANSLUCENT_INVERT;
+    if (pFrame->invisible)
+        pTSprite->cstat |= CSTAT_SPRITE_INVISIBLE;
+}
+
+// Run ahead of the match (gWeaponAhead): the same effect fxSpawn would make,
+// in the picture of this computer alone (glue/nnbzeroping.h).
+void fxShow(FX_ID nFx, int nSector, int x, int y, int z, int nXvel, int nYvel, int nZvel)
+{
+    if (nFx < 0 || nFx >= kFXMax || (unsigned)nSector >= (unsigned)numsectors || !FindSector(x, y, z, &nSector))
+        return;
+    FXDATA const &fx = gFXData[nFx];
+    if (fx.detail > gDetail)
+        return;
+    int const kTicksPerSec = kTicsPerSec / kTicsPerFrame;
+    nnb_zpimpact_t i = {};
+    i.x = x;
+    i.y = y;
+    i.z = z;
+    i.sect = nSector;
+    i.cstat = 128 | fx.cstat;
+    i.shade = fx.shade;
+    i.pal = fx.pal;
+    i.xrepeat = fx.xrepeat ? fx.xrepeat : 64;
+    i.yrepeat = fx.yrepeat ? fx.yrepeat : 64;
+    if ((fx.flags & 1) && Chance(0x8000))
+        i.cstat ^= 4;
+    if ((fx.flags & 2) && Chance(0x8000))
+        i.cstat ^= 8;
+    i.xvel = (nXvel >> 12) * kTicksPerSec;      // (as fxProcess moves the game's)
+    i.yvel = (nYvel >> 12) * kTicksPerSec;
+    i.zvel = (nZvel >> 8) * kTicksPerSec;
+    i.zacc = (fx.gravity >> 8) * kTicksPerSec * kTicksPerSec;
+    i.floorz = getflorzofslope(nSector, x, y);
+    if (fx.seq)
+    {
+        DICTNODE *const hSeq = gSysRes.Lookup(fx.seq, "SEQ");
+        auto const pSeq = hSeq ? (Seq *)gSysRes.Lock(hSeq) : NULL;
+        if (!pSeq || pSeq->nFrames < 1 || pSeq->ticksPerFrame < 1)
+            return;
+        i.what = pSeq;
+        i.frames = pSeq->nFrames;
+        i.msPerFrame = pSeq->ticksPerFrame * 1000 / kTicsPerSec;
+        i.dress = fxShowFrame;
+    }
+    else
+    {
+        i.picnum = fx.picnum;
+        i.frames = 1;
+        i.msPerFrame = i.lifeMs = ClipHigh(fx.duration ? fx.duration : kTicsPerSec, 4 * kTicsPerSec) * 1000 / kTicsPerSec;
+    }
+    NNB_ZpImpact(i);
+}
+
+void fxShowBlood(spritetype const *pSprite)
+{
+    fxShow(FX_27, pSprite->sectnum, pSprite->x, pSprite->y, pSprite->z, Random2(0x6aaaa), Random2(0x6aaaa), -((int)Random(0x10aaaa)) - 100);
 }
 
 inline void fxCallback(int nSprite, FXDATA *pFXData)

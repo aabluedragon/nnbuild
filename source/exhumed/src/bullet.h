@@ -53,6 +53,10 @@ short GrabBullet();
 void DestroyBullet(short nRun);
 int MoveBullet(short nBullet);
 void SetBulletEnemy(short nBullet, short nEnemy);
+// --zeroping (gun.cpp): a bullet whose whole way is one trace, and where this
+// player's own, run ahead of the match, lands.
+bool BulletHitsAtOnce(int nType);
+void ShowBulletAhead(int nPlayer, int nType, int nHeight, int nAngle, int nAim);
 int BuildBullet(short nSprite, int nType, int ebx, int ecx, int val1, int nAngle, int val2, int val3);
 // KEX A_FireProjectile: callback distance is added to the source actor's
 // authored radius; height and speed are in retail KEX units.  Homing thrust

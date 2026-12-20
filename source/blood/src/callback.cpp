@@ -45,6 +45,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "trig.h"
 #include "triggers.h"
 #include "view.h"
+#include "nnbzeroping.h"
 #ifdef NOONE_EXTENSIONS
 #include "nnexts.h"
 #endif
@@ -187,6 +188,8 @@ void fxBloodSpurt(int nSprite) // 6
         xvel[pFX->index] = xvel[nSprite]>>8;
         yvel[pFX->index] = yvel[nSprite]>>8;
         zvel[pFX->index] = zvel[nSprite]>>8;
+        if (NNB_ZpIsHidden(nSprite))    // NNBuild: the trail of blood that was shown before
+            NNB_ZpHide(pFX->index);
     }
     evPost(nSprite, 3, 6, kCallbackFXBloodSpurt);
 }

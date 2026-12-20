@@ -31,9 +31,11 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #include "keys.h"
 #include "names2.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "panel.h"
 #include "game.h"
 #include "latejoin.h"
+#include "demo.h"
 #include "quake.h"
 #include "vis.h"
 
@@ -687,6 +689,10 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
     int const crossplayForeignLevel = artCrossplayMapArtPrepared();
 
 
+    // This player's own shots were shown at once: the match's sprites for the
+    // same shots are left out (glue/nnbzeroping.h).
+    NNB_ZpHideTsprites();
+
     ang = NORM_ANGLE(ang + 12);
 
     smr4 = smoothratio + (((int) MoveSkip4) << 16);
@@ -1060,7 +1066,7 @@ crossplay_shade_done:
     }
 
     WarpCopySprite();
-
+    NNB_ZpAddTsprites();
 }
 
 #if 1
@@ -1882,12 +1888,12 @@ void DrawConInput(void)
 
 void DrawCrosshair(PLAYERp pp)
 {
-    extern SWBOOL DemoMode,CameraTestMode;
+    extern SWBOOL CameraTestMode;
 
     if (!gs.Crosshair)
         return;
 
-    if (DemoMode || CameraTestMode)
+    if (CameraTestMode)
         return;
 
     if (TEST(pp->Flags, PF_VIEW_FROM_OUTSIDE))
@@ -2346,7 +2352,7 @@ short ScreenSavePic = FALSE;
 void
 drawscreen(PLAYERp pp)
 {
-    extern SWBOOL DemoMode,CameraTestMode;
+    extern SWBOOL CameraTestMode;
     int tx, ty, tz;
     fix16_t tq16horiz, tq16ang;
     short tsectnum;
@@ -2415,7 +2421,9 @@ drawscreen(PLAYERp pp)
     // clock, whose ticks are the prediction's; what the game moves is drawn
     // by a count from the game's own ticks instead (SimSmoothRatio).
     int camsmoothratio = smoothratio;
-    if (CommEnabled && !PedanticMode)
+    if (SW_DemoWatching())
+        smoothratio = camsmoothratio = SW_DemoSmooth();
+    else if (CommEnabled && !PedanticMode)
         smoothratio = SimSmoothRatio();
     if (GamePaused && !ReloadPrompt) // The checks were brought over from domovethings
         smoothratio = camsmoothratio = 65536;
@@ -2448,7 +2456,7 @@ drawscreen(PLAYERp pp)
         PredictSmoothView(camerapp, camsmoothratio, smoothratio, &tx, &ty, &tz);
     // TODO: It'd be better to check pp->input.q16angvel instead, problem is that
     // it's been repurposed for the q16ang diff while tying input to framerate
-    if (PedanticMode || (pp != Player+myconnectindex) ||
+    if (PedanticMode || (pp != Player+myconnectindex) || SW_DemoWatching() ||
         (TEST(pp->Flags, PF_DEAD) && (loc.q16angvel == 0)))
     {
         tq16ang = camerapp->oq16ang + mulscale16(((camerapp->q16ang + fix16_from_int(1024) - camerapp->oq16ang) & 0x7FFFFFF) - fix16_from_int(1024), viewsmoothratio);
@@ -2516,7 +2524,7 @@ drawscreen(PLAYERp pp)
     {
         bob_amt = camerapp->bob_amt;
 
-        if (DemoMode || CameraTestMode)
+        if (CameraTestMode)
         {
             CameraView(camerapp, &tx, &ty, &tz, &tsectnum, &tq16ang, &tq16horiz);
         }
@@ -2764,14 +2772,17 @@ drawscreen(PLAYERp pp)
     else
         SecretInfo(pp);
 
-    videoNextPage();
+    // (The demo player's panel goes over the picture before it is shown.)
+    if (!SW_DemoWatching())
+        videoNextPage();
 
 #if SYNC_TEST
     SyncStatMessage();
 #endif
 
     // certain input is done here - probably shouldn't be
-    DrawCheckKeys(pp);
+    if (!SW_DemoWatching())
+        DrawCheckKeys(pp);
 
     restoreinterpolations();                 // Stick at end of drawscreen
     short_restoreinterpolations();                 // Stick at end of drawscreen

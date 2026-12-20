@@ -24,6 +24,19 @@
 #include "common_game.h"
 #include "crc32.h"
 #include "nnbjs.h"
+#include "mmulti.h"
+#include "common.h"
+#include "nnbdemofeed.h"
+#include "nnbdemolive.h"
+#include "update.h"
+#include "../../glue/nnbdefaults.h"
+#include "timer.h"
+#if defined RENDERTYPESDL && !defined __EMSCRIPTEN__
+# include "sdl_inc.h"
+#endif
+
+#include <string>
+#include <vector>
 
 #ifdef _WIN32
 # include <io.h>
@@ -2034,6 +2047,434 @@ static char const **gs_filterArgv(int argc, char const * const * argv, int *outA
     return out;
 }
 
+// --- demos (glue/nnbdemo.h) ---------------------------------------------------
+// A demo names its game and holds the maps and mods it was recorded with, so
+//   nnbuild match.dmo        (or --playback match.dmo, -pb, -d)
+// is all it takes to watch it: the files in it are unpacked into a folder of
+// their own, which the game then looks into first.
+static char const * const gs_gameIds[GS_GAME_COUNT] = { "duke", "worldtour", "sw", "blood", "rr", "nam", "napalm", "ww2gi", "exhumed", "ionfury" };
+static std::vector<std::string> gs_startArgs;   // what the program was started with
+static std::string gs_startDir;
+static std::string gs_demoStarted;              // the demo it was started with
+
+// The options that say what is played (everything else of a command line is
+// the user's own business), and whether the value is a file's name.
+static int gs_contentOption(char const *arg, char const **inlineValue, int *isFile)
+{
+    static struct { char const *longName, *shortName, *legacyName; int file; } const options[] = {
+        { "--con", "-x", "-con", 1 }, { "--def", "-h", "-def", 1 }, { "-mx", NULL, NULL, 1 }, { "-mh", NULL, NULL, 1 },
+        { "--ini", "-ini", NULL, 1 }, { "--rff", "-rff", NULL, 1 }, { "-art", NULL, NULL, 1 }, { "-snd", NULL, NULL, 1 },
+        { "-addon", NULL, NULL, 0 } };
+    for (auto const &o : options)
+        if (gs_option(arg, o.longName, o.shortName, o.legacyName, inlineValue))
+        {
+            *isFile = o.file;
+            return 1;
+        }
+    return 0;
+}
+
+const char *G_DemoGameId(void) { return gs_gameIds[g_activeGame]; }
+
+// What the head of a demo says of how the game was started.
+void G_DemoHead(std::string &text)
+{
+    text += std::string("program=") + AppProperName + " " + s_buildRev + "\n";
+    int const argc = (int)gs_startArgs.size();
+    std::vector<char const *> argv;
+    for (auto const &a : gs_startArgs)
+        argv.push_back(a.c_str());
+    for (int i = 1; i < argc; ++i)
+    {
+        char const *inlineValue = NULL;
+        int isFile = 0;
+        if (gs_option(argv[i], "--net", "-net", NULL, &inlineValue))
+            break;
+        int domain = -1;
+        if (gs_crossplayDomainOption(argv[i], &domain, &inlineValue))
+        {
+            char const *const value = gs_takeDomainOptionValue(&i, argc, argv.data(), inlineValue);
+            if (value && value[0])
+                text += std::string("arg=--game.") + gs_crossplayDomainName(domain) + "\narg=" + value + "\n";
+            continue;
+        }
+        // A part of a game that was loaded as a mod is: an add-on.
+        if (gs_option(argv[i], "--grp", "-g", "-grp", &inlineValue))
+        {
+            char const *const value = gs_takeOptionValue(&i, argc, argv.data(), inlineValue);
+            if (value && NNB_DemoIsGameData(value, value))
+                text += std::string("group=") + NNB_DemoBaseName(value) + "\n";
+            continue;
+        }
+        // (-xMOD.CON and -hMOD.DEF, the name right behind the letter)
+        char const letter = argv[i][0] == '-' ? (char)tolower(argv[i][1]) : 0;
+        if (letter && argv[i][2] && ((letter == 'x' && NNB_DemoEndsWith(argv[i], ".con")) || (letter == 'h' && NNB_DemoEndsWith(argv[i], ".def"))))
+        {
+            text += std::string("arg=-") + letter + "\narg=" + NNB_DemoSafeName(argv[i] + 2) + "\n";
+            continue;
+        }
+        if (!gs_contentOption(argv[i], &inlineValue, &isFile))
+            continue;
+        std::string const name = std::string(argv[i]).substr(0, std::string(argv[i]).find('='));
+        char const *const value = gs_takeOptionValue(&i, argc, argv.data(), inlineValue);
+        if (value && value[0])
+            text += "arg=" + name + "\narg=" + (isFile ? NNB_DemoSafeName(value) : std::string(value)) + "\n";
+    }
+}
+
+static std::string gs_absolute(std::string const &path)
+{
+    if (path.empty() || path[0] == '/' || path[0] == '\\' || (path.size() > 1 && path[1] == ':'))
+        return path;
+    char cwd[BMAX_PATH];
+    return getcwd(cwd, sizeof(cwd)) ? std::string(cwd) + "/" + path : path;
+}
+
+// What is being downloaded for a demo, in a small window of its own: the game's
+// is not there yet. Closing it gives up. <what> NULL: all is here.
+static bool gs_demoTell(char const *what, int64_t got, int64_t all)
+{
+    static double since, shown;
+    double const now = timerGetFractionalTicks();
+    bool go = true;
+#if defined RENDERTYPESDL && !defined __EMSCRIPTEN__
+    static SDL_Window *window;
+    if (!what)
+    {
+        if (window)
+            SDL_DestroyWindow(window);
+        window = NULL;
+        since = 0;
+        return true;
+    }
+    if (since <= 0)
+        since = now;
+    if (now - since < 700 || now - shown < 100)
+        return true;
+    shown = now;
+    char text[200];
+    if (got < 0)
+        Bsnprintf(text, sizeof(text), "NNBuild - opening %s", what);
+    else if (all > 0)
+        Bsnprintf(text, sizeof(text), "NNBuild - downloading %s: %d%% of %.1f MB", what, (int)(got * 100 / all), (double)all / 1048576.0);
+    else
+        Bsnprintf(text, sizeof(text), "NNBuild - downloading %s: %.1f MB", what, (double)got / 1048576.0);
+    int const width = 560, height = 60;
+    if (!window && !SDL_InitSubSystem(SDL_INIT_VIDEO))
+        window = SDL_CreateWindow(text, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, 0);
+    if (!window)
+        return true;
+    SDL_SetWindowTitle(window, text);
+    if (SDL_Surface *const s = SDL_GetWindowSurface(window))
+    {
+        SDL_Rect const bar = { 20, 20, width - 40, 20 };
+        SDL_Rect part = bar;
+        part.w = all > 0 && got >= 0 ? (int)(bar.w * min(got, all) / all) : bar.w / 4;
+        if (all <= 0 || got < 0)
+            part.x += (int)((int64_t)(now / 5) % (bar.w - part.w));
+        SDL_FillRect(s, NULL, SDL_MapRGB(s->format, 24, 26, 32));
+        SDL_FillRect(s, &bar, SDL_MapRGB(s->format, 52, 56, 66));
+        SDL_FillRect(s, &part, SDL_MapRGB(s->format, 232, 176, 64));
+        SDL_UpdateWindowSurface(window);
+    }
+    for (SDL_Event ev; SDL_PollEvent(&ev);)
+        go &= ev.type != SDL_QUIT && !(ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_CLOSE);
+#else
+    (void)now; (void)since; (void)shown;
+    go = NNB_DemoPageTell(what, got, all);
+#endif
+    return go;
+}
+
+// The user's command line without the demo, and with what the demo says.
+static char const * const *gs_demoArgs(int argc, char const * const *argv, int *outArgc)
+{
+    std::string path;
+    std::vector<std::string> args;
+    bool haveGame = false, net = false;
+    for (int i = 0; i < argc; ++i)
+    {
+        char const *inlineValue = NULL;
+        if (!i || path.size())
+        {
+            args.push_back(argv[i]);
+            continue;
+        }
+        if (gs_option(argv[i], "--net", "-net", NULL, &inlineValue))
+            net = true;                // (what follows it is the network code's)
+        if (gs_option(argv[i], "--update", "-update", NULL, NULL))
+            continue;                  // (has been done: gs_updateArgs)
+        if (NNB_DemoOption(argc, argv, &i, &path, net))
+            continue;
+        haveGame |= gs_gameOption(argv[i], &inlineValue) != 0;
+        args.push_back(argv[i]);
+    }
+    if (!path.empty())
+    {
+        // As named; else beside the game it was recorded in.
+        bool const online = NNB_DemoIsUrl(path.c_str());
+        std::string found = online ? path : gs_absolute(path);
+        std::vector<std::string> dirs;
+        for (int game = 0; game < GS_GAME_COUNT; ++game)
+        {
+            char dir[BMAX_PATH] = "", matched[BMAX_PATH] = "";
+            if (!gs_gameAvail(game, dir, sizeof(dir), matched, sizeof(matched)))
+                continue;
+            dirs.push_back(gs_absolute(dir[0] ? std::string(dir) : std::string(".")));
+            std::string const there = dirs.back() + "/" + path;
+            if (!online && !gs_fileExists(found.c_str()) && gs_fileExists(there.c_str()))
+                found = there;
+        }
+        g_nnbDemoRecord[0] = 0;
+        nnb_demostart_t start;
+        start.path = NNB_DemoIsUrl(path.c_str()) ? path : found;
+        gs_demoStarted = start.path;
+        dirs.push_back(gs_absolute("."));
+        if (found.find_last_of("/\\") != std::string::npos)
+            dirs.push_back(found.substr(0, found.find_last_of("/\\")));
+        bool const ok = NNB_DemoPrepare(&start, dirs, gs_demoTell);
+        gs_demoTell(NULL, 0, 0);
+        if (ok)
+            Bstrncpyz(g_nnbDemoPlay, start.path.c_str(), sizeof(g_nnbDemoPlay));
+        else
+        {
+            std::string const text = "The demo " + start.path + " cannot be played: " + start.error + ".";
+            LOG_F(ERROR, "%s", text.c_str());
+#ifdef __EMSCRIPTEN__
+            NNB_DemoPageState("error", start.error.c_str());
+#else
+            if (!getenv("NNB_DEMOTEST"))
+                wm_msgbox("NNBuild", "%s", text.c_str());
+#endif
+            exit(EXIT_FAILURE);
+        }
+        if (!haveGame && gs_gameFromName(start.game.c_str()) >= 0)
+            args.push_back("--game"), args.push_back(start.game);
+        args.insert(args.end(), start.args.begin(), start.args.end());
+    }
+
+    static std::vector<std::string> kept;
+    static std::vector<char const *> out;
+    kept = args;
+    out.clear();
+    for (auto const &a : kept)
+        out.push_back(a.c_str());
+    out.push_back(NULL);
+    *outArgc = (int)out.size() - 1;
+    return out.data();
+}
+
+// Whether what a demo was recorded with is what this program has loaded.
+static bool gs_demoFits(nnb_demoread_t const &demo)
+{
+    if (NNB_DemoHeadGet(demo.head, "game") != G_DemoGameId())
+        return false;
+    vfsusedfile_t const *used;
+    int const n = vfsUsedFiles(&used);
+    size_t groups = 0, wanted = 0;
+    for (int i = 0; i < n; ++i)
+        groups += used[i].group && !NNB_DemoIsGameData(used[i].name, used[i].path);
+    for (auto const &e : demo.files)
+    {
+        if (e.flags & NNB_DEMOFILE_GAME)
+            continue;
+        wanted += (e.flags & NNB_DEMOFILE_GROUP) != 0;
+        // (A map is in the demo's states; only a level of another game is
+        // looked into, for its art.)
+        if (NNB_DemoEndsWith(e.name.c_str(), ".map") && NNB_DemoHeadGet(demo.head, "arg").empty())
+            continue;
+        bool same = false;
+        for (int i = 0; i < n && !same; ++i)
+        {
+            uint32_t size;
+            uint8_t md5[16];
+            same = NNB_DemoSameText(NNB_DemoBaseName(used[i].name), NNB_DemoBaseName(e.name.c_str()))
+                   && NNB_DemoIdentify(used[i].path, &size, md5) && size == e.size && !memcmp(md5, e.md5, 16);
+        }
+        if (!same)
+            return false;
+    }
+    return groups == wanted;
+}
+
+// Asks for a demo from within a running game (a menu, the console). One that
+// was recorded with other mods, or in another game, has the program started
+// again with them. Returns NULL, or why it can not be played.
+const char *G_DemoAsk(const char *name);
+extern char const *Net_ProcessExecutable(void);
+#ifdef _WIN32
+extern intptr_t Net_StartContentProcess(const char *const *args, const char *workingDirectory);
+#endif
+static int const s_demoAsk = (g_nnbDemoAsk = G_DemoAsk, 1);
+const char *G_DemoAsk(const char *name)
+{
+    (void)s_demoAsk;
+    static std::string why;
+    if (numplayers > 1)
+        return "leave the match first";
+    std::string path = name;
+    bool fits = false;
+    if (!NNB_DemoIsUrl(name))
+    {
+        if (!NNB_DemoEndsWith(name, ".dmo"))
+            path += ".dmo";
+        path = gs_absolute(path);
+        nnb_demoread_t demo;
+        if (char const *const error = NNB_DemoOpen(&demo, path.c_str()))
+            return (why = error).c_str();
+        fits = gs_demoFits(demo);
+        NNB_DemoClose(&demo);
+    }
+    if (fits)
+    {
+        Bstrncpyz(g_nnbDemoPlay, path.c_str(), sizeof(g_nnbDemoPlay));
+        return NULL;
+    }
+#ifdef __EMSCRIPTEN__
+    return "it was recorded with other files than the ones loaded";
+#else
+    // What says where the game's files are and how the window looks stays; what
+    // is played comes from the demo.
+    std::vector<std::string> args;
+    char const *const exe = Net_ProcessExecutable();
+    args.push_back(exe ? exe : "");
+    int const argc = (int)gs_startArgs.size();
+    std::vector<char const *> argv;
+    for (auto const &a : gs_startArgs)
+        argv.push_back(a.c_str());
+    for (int i = 1; i < argc; ++i)
+    {
+        static struct { char const *longName, *shortName, *legacyName; int value; } const keep[] = {
+            { "--game-grp", "-gamegrp", NULL, 1 }, { "--game-dir", "-game_dir", NULL, 1 }, { "--resolution", "-res", "-resolution", 1 }, { "--name", "-name", NULL, 1 },
+            { "--window", "-wnd", "-window", 0 }, { "--fullscreen", "-fscr", "-fullscreen", 0 }, { "-usecwd", NULL, NULL, 0 }, { "-ns", NULL, NULL, 0 }, { "-nm", NULL, NULL, 0 },
+            { "-noinstancechecking", NULL, NULL, 0 }, { "-cfg", NULL, NULL, 1 }, { "-cachesize", NULL, NULL, 1 } };
+        char const *inlineValue = NULL;
+        if (gs_option(argv[i], "--net", "-net", NULL, &inlineValue))
+            break;
+        for (auto const &k : keep)
+            if (gs_option(argv[i], k.longName, k.shortName, k.legacyName, &inlineValue))
+            {
+                args.push_back(argv[i]);
+                if (k.value && !inlineValue && i + 1 < argc)
+                    args.push_back(argv[++i]);
+                break;
+            }
+    }
+#ifdef _WIN32
+    args.push_back("-noinstancechecking");
+#endif
+    args.push_back("--playback");
+    args.push_back(path);
+    std::vector<char const *> out;
+    for (auto const &a : args)
+        out.push_back(a.c_str());
+    out.push_back(NULL);
+    LOG_F(INFO, "Starting again to play %s: it was recorded with other files than the ones loaded", path.c_str());
+    if (gs_chdir(gs_startDir.c_str()) != 0)
+        return "the program could not be started again";
+    // (After the demo it goes to the menu it was asked for in, if there was one.)
+    if (!NNB_DemoStarted())
+#ifdef _WIN32
+        _putenv("NNB_DEMO_BACK=1");
+#else
+        setenv("NNB_DEMO_BACK", "1", 1);
+#endif
+#ifdef _WIN32
+    if (Net_StartContentProcess(out.data(), NULL) != -1)
+        Bexit(EXIT_SUCCESS);
+#else
+    execv(out[0], const_cast<char * const *>(out.data()));
+#endif
+    return "the program could not be started again";
+#endif
+}
+
+// --- --version and --update ---------------------------------------------------
+// Says something in the terminal the program was started from; on Windows, where
+// it may have been started without one, in a box.
+static void gs_tell(char const *text, bool box)
+{
+#ifdef _WIN32
+    if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_UNKNOWN && AttachConsole(ATTACH_PARENT_PROCESS))
+    {
+        freopen("CONOUT$", "w", stdout);
+        printf("\n");
+    }
+    if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_UNKNOWN)
+    {
+        if (box)
+            wm_msgbox("NNBuild", "%s", text);
+        return;
+    }
+#else
+    UNREFERENCED_PARAMETER(box);
+#endif
+    printf("%s\n", text);
+    fflush(stdout);
+}
+
+static bool gs_updateTell(char const *what, int64_t got, int64_t all)
+{
+#ifndef _WIN32
+    if (!isatty(1))
+        return true;
+    static int last = -1;
+    int const part = all > 0 ? (int)(min(got, all) * 100 / all) : 0;
+    if (part != last)
+        printf("\rDownloading %s: %d%%%s", what, last = part, part == 100 ? "\n" : ""), fflush(stdout);
+    return true;
+#else
+    return gs_demoTell(what, got, all);
+#endif
+}
+
+// Does what --version or --update asks for. --update with other options goes on
+// to start the program with them: the new one, if there was one to get.
+static void gs_updateArgs(int argc, char const * const *argv)
+{
+    NNB_UpdateTidy();
+    bool update = false, version = false;
+    std::vector<std::string> args;
+    auto const tellVersion = []() { gs_tell("NNBuild " NNB_VERSION, true); exit(EXIT_SUCCESS); };
+    for (int i = 1; i < argc; ++i)
+    {
+        version |= gs_option(argv[i], "--version", "-version", NULL, NULL) != 0;
+        if (gs_option(argv[i], "--update", "-update", NULL, NULL))
+            update = true;
+        else
+            args.push_back(argv[i]);
+    }
+    if (!update && version)
+        tellVersion();
+    if (!update)
+        return;
+    nnb_update_t const u = NNB_Update(gs_updateTell);
+#ifdef _WIN32
+    gs_demoTell(NULL, 0, 0);
+#endif
+    LOG_F(INFO, "%s", u.text.c_str());
+    gs_tell(u.text.c_str(), args.empty());
+    if (args.empty())
+        exit(u.result == nnb_update_t::FAILED ? EXIT_FAILURE : EXIT_SUCCESS);
+    if (u.result != nnb_update_t::UPDATED && version)
+        tellVersion();
+    if (u.result != nnb_update_t::UPDATED)
+        return;                                // (--update itself is dropped: gs_demoArgs)
+#ifndef __EMSCRIPTEN__
+    std::vector<char const *> out = { u.program.c_str() };
+    for (auto const &a : args)
+        out.push_back(a.c_str());
+    out.push_back(NULL);
+# ifdef _WIN32
+    if (Net_StartContentProcess(out.data(), NULL) != -1)
+        exit(EXIT_SUCCESS);
+# else
+    execv(out[0], const_cast<char * const *>(out.data()));
+# endif
+    gs_tell("The new NNBuild could not be started; this is the old one.", false);
+#endif
+}
+
 // --- the engine entry point --------------------------------------------------
 int app_main(int32_t argc, char const * const * argv)
 {
@@ -2047,6 +2488,7 @@ int app_main(int32_t argc, char const * const * argv)
     for (int i = 1; i < argc; ++i)
         if (!Bstrcmp(argv[i], "--editor-mcp") || !Bstrcasecmp(argv[i], "-masterserver"))
             return Duke_app_main(argc, argv);
+    gs_updateArgs(argc, argv);
 
     if (gs_debugModeRequested(argc, argv))
     {
@@ -2063,6 +2505,9 @@ int app_main(int32_t argc, char const * const * argv)
 #ifdef WITH_SW
     SW_CaptureMenuLaunch(launchArgc, launchArgv);
 #endif
+    gs_startDir = gs_absolute(".");
+    launchArgv = gs_demoArgs(launchArgc, launchArgv, &launchArgc);
+    gs_startArgs.assign(launchArgv, launchArgv + launchArgc);
     gs_parseCrossplayDomainArgs(launchArgc, launchArgv);
 
     // Parse launcher-owned script arguments before Duke's legacy parser. In

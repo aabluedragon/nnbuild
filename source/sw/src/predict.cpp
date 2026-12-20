@@ -30,6 +30,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "nnbsimclock.h"
 #include "nnbpredict.h"
 #include "viewtrace.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "common.h"
 
 #include "keys.h"
@@ -217,9 +218,9 @@ PredictTick(int tick, nnb_predictat_t *at)
 void
 PredictAdvance(void)
 {
-    if (!PredictionOn || !CommEnabled || !Player[myconnectindex].SpriteP)
-        return;
-    NNB_PredictAdvance(&SwPredict, (int32_t)Player[myconnectindex].movefifoend, PredictTick);
+    if (PredictionOn && CommEnabled && Player[myconnectindex].SpriteP)
+        NNB_PredictAdvance(&SwPredict, (int32_t)Player[myconnectindex].movefifoend, PredictTick);
+    pWeaponAhead();
 }
 
 // The tick count starts again (InitNetVars).
@@ -227,6 +228,8 @@ void
 PredictReset(void)
 {
     NNB_PredictReset(&SwPredict, 0);
+    pWeaponAheadReset();
+    NNB_ZpReset();
 }
 
 // The game's state was replaced by the host's of tick <tick> (state sync,
@@ -236,6 +239,7 @@ PredictReset(void)
 void
 PredictRestart(int tick)
 {
+    pWeaponAheadReset();
     if (PredictionOn && CommEnabled && !PredictCorrected)
     {
         PredictGetCourse(ppp, &PredictOldCourse);
@@ -265,6 +269,7 @@ PredictKeep(int tick, SWBOOL ahead)
 {
     PLAYERp const pp = &Player[myconnectindex];
 
+    pWeaponAheadReset();
     if (!PredictionOn || !CommEnabled || ahead || tick > SwPredict.cursor
         || ppp->PlayerSprite != pp->PlayerSprite || ppp->PlayerUnderSprite != pp->PlayerUnderSprite
         || ppp->SpriteP != pp->SpriteP || ppp->UnderSpriteP != pp->UnderSpriteP)

@@ -8,49 +8,39 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-**Update to play online.** 1.0.55 has a new network version: it plays with
-1.0.55 only, in every game. Hosts and players have to update together.
+It plays online with 1.0.55: the network version is the same.
 
-- **Alt+Enter fills the screen, in every game.** It switches between a window
-  and the full screen at the screen's own resolution, and goes back to the size
-  the window had. Before, the game could end up as a small picture in the bottom
-  left corner of a black screen. A resolution chosen by hand is scaled to the
-  screen and keeps its shape. Shadow Warrior, Blood and PowerSlave now have this
-  key too.
-- **No more looking through walls.** In the browser, a player who stood against
-  a wall and looked around could see through its edge, in every game.
-- **Ion Fury's Player Setup shows Shelly at one size.** One picture of her
-  walk was far too small.
-- **PowerSlave starts with a video mode set on the command line** or in its
-  startup file. It froze before.
-- **Exhumed / PowerSlave runs in the browser.** The web page asks for your own
-  `STUFF.DAT`, and can join matches that a desktop program hosts.
-- **Dedicated servers have no player of their own in the level.** No idle body
-  stands at a starting place any more, in any game.
-- **`--headless` opens no window on a Linux desktop.** A Blood or Shadow
-  Warrior server started there still had a window. The Blood server also took
-  the keys pressed in it.
-- **Online play stands up better to lost data.** The host adds spare pieces to
-  the larger updates it sends, from which a player rebuilds a lost piece.
-- **User maps bring their companion files.** A host also sends the music, the
-  map hack and the loose art files that lie beside its map.
-- **OpenGL menus stay visible in the browser.** The renderer presents the scene
-  and menu together when a frame is complete, including during online play.
-  The fix applies to all supported games in both browser builds.
-- **Ion Fury and Aftershock render correctly with GPU on the web.** Voxel models
-  draw with the correct geometry, and menu text stays visible while the game
-  is paused. The fix is included in both browser builds.
-- **GPU rendering on the web.** NNBuild uses WebGL 2 for Polymost by default
-  across the 32-bit and 64-bit browser builds, including Ion Fury and Aftershock.
-  Choose **GPU (Polymost)** or **Software** under **Renderer**. Software rendering
-  takes over if WebGL 2 is unavailable.
-  Blood’s full set of shade palettes fits the GPU texture.
-- **Blood has an in-game server browser.** Choose **Multiplayer → Browse
-  Servers** to see a match's map, player count, and ping, then join directly
-  from the list. This works on desktop and in the web build.
-- **Shadow Warrior has a Multiplayer menu.** Browse servers, join by address,
-  or host a match on desktop. **Player Setup** has an aligned Skin slider
-  and an editable name. Name changes are saved and shared during matches.
+- **Your shots show at once, in every game.** Your weapon fires, sounds and moves
+  the moment you press the key, and the sparks or blood of a bullet show right
+  away, also with a slow connection and in the browser. This "zero ping" is now
+  on by default; `--zeroping=off` turns it off. The host still decides what was
+  hit, so damage and kills are as fair as before.
+- **New demos, the same in every game.** `--record`, or `record` in the console,
+  records matches as small `.dmo` files. The new player has a timeline you can
+  drag to any moment, forwards or backwards, speeds from 1/8 to 16 times, every
+  player's view, map marks and **SAVE MAP**. A demo plays back exactly as the
+  match was.
+- **Demos bring their maps and mods.** Each demo names the files it was recorded
+  with, with size and MD5. What you do not have is taken from the demo or
+  downloaded from NukemNet's database. Every map, and every change of mods, is
+  a file of its own.
+- **Watch matches live.** `--stream-demo <address>` puts the demo on a web server
+  while the match is played. Viewers open the same `.dmo` file in NNBuild, or in
+  a web page, see the match a few seconds later and can go back to any moment.
+  It takes a small part of what video needs.
+- **Demos in web pages.** The web build starts a demo right at its first picture,
+  like a video player. See
+  [Demos on a web site](https://nnb.nukemnet.com/building/web-demos.html).
+- **`--update`** replaces the program with the newest release. `--version` says
+  which one you have.
+- **Ion Fury needs less data online** in matches where many things are in the
+  level.
+- **Fixed online:** Shadow Warrior no longer presses a weapon key again and again
+  after a pickup. PowerSlave's mouse wheel and weapon menu change the weapon. A
+  Blood server takes its map from `-map` too. Watching a dead co-op partner in
+  Ion Fury no longer changes your game.
+- **Changed:** demos of earlier releases do not play any more, and Shadow
+  Warrior's title screen shows no demos. Blood's old `.DEM` files still play.
 
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 

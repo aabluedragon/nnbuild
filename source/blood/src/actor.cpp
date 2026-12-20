@@ -72,6 +72,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "view.h"
 #include "warp.h"
 #include "weapon.h"
+#include "nnbzeroping.h"
 #ifdef NOONE_EXTENSIONS
 #include "aicdud.h"
 #include "nnexts.h"
@@ -3501,6 +3502,9 @@ void actKillDude(int nKillerSprite, spritetype *pSprite, DAMAGE_TYPE damageType,
 }
 
 int actDamageSprite(int nSource, spritetype *pSprite, DAMAGE_TYPE damageType, int damage) {
+
+    if (gWeaponAhead)   // NNBuild: what a shot does is the match's (weapon.cpp)
+        return 0;
     dassert(nSource < kMaxSprites);
 
     if (pSprite->flags&32 || pSprite->extra <= 0 || pSprite->extra >= kMaxXSprites || xsprite[pSprite->extra].reference != pSprite->index) 
@@ -7494,8 +7498,91 @@ static int actRewindLogAimOff(int nSprite)
 
 static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, int a5, int a6, VECTOR_TYPE vectorType);
 
+// NNBuild, --zeroping (weapon.cpp): a shot of this player's, run ahead of the
+// match. What can be seen and heard of it where it lands (actFireVectorTraced)
+// is shown; nothing of the game is changed.
+static void actShowVector(spritetype *pShooter, int a2, int a3, int a4, int a5, int a6, VECTOR_TYPE vectorType)
+{
+    if (!WeaponShotNew())
+        return;
+    dassert(vectorType >= 0 && vectorType < kVectorMax);
+    VECTORDATA const *const pVectorData = &gVectorData[vectorType];
+    int const nRange = pVectorData->maxDist;
+    vec3_t shooterPos = pShooter->xyz;
+    NETREWOUND rewound[kMaxPlayers];
+    int const nRewound = netRewindOthers(pShooter->type-kDudePlayer1, rewound, false);
+    int const hit = VanillaMode() ? VectorScan(pShooter, a2, a3, a4, a5, a6, nRange, 1)
+                                  : VectorScanROR(pShooter, a2, a3, a4, a5, a6, nRange, 1, &shooterPos);
+    netRewindBack(rewound, nRewound);
+    if (hit < 0 || (nRange != 0 && approxDist(gHitInfo.hitx-shooterPos.x, gHitInfo.hity-shooterPos.y) >= nRange))
+        return;
+
+    int x = gHitInfo.hitx-mulscale14(a4, 16);
+    int y = gHitInfo.hity-mulscale14(a5, 16);
+    int z = gHitInfo.hitz-mulscale14(a6, 256);
+    int const nSector = gHitInfo.hitsect;
+    char nSurf = kSurfNone;
+    bool bBleeds = false;
+    switch (hit)
+    {
+    case 1:
+        if (!(sector[nSector].ceilingstat&1))
+            nSurf = surfType[sector[nSector].ceilingpicnum];
+        break;
+    case 2:
+        if (!(sector[nSector].floorstat&1))
+            nSurf = surfType[sector[nSector].floorpicnum];
+        break;
+    case 0:
+        nSurf = surfType[wall[gHitInfo.hitwall].picnum];
+        actCanSplatWall(gHitInfo.hitwall, nSector, gHitInfo.hitx, gHitInfo.hity, gHitInfo.hitz, &nSurf);
+        break;
+    case 4:
+        nSurf = surfType[wall[gHitInfo.hitwall].overpicnum];
+        break;
+    case 3:
+    {
+        spritetype *const pSprite = &sprite[gHitInfo.hitsprite];
+        if (!gGameOptions.bFriendlyFire && IsTargetTeammate(pShooter, pSprite))
+            return;
+        if (IsPlayerSprite(pSprite) && powerupCheck(&gPlayer[pSprite->type-kDudePlayer1], kPwUpReflectShots))
+            return;
+        nSurf = surfType[pSprite->picnum];
+        x -= mulscale14(a4, 112);
+        y -= mulscale14(a5, 112);
+        z -= mulscale14(a6, 112<<4);
+        bBleeds = pSprite->statnum == kStatDude;
+        if (bBleeds)
+            for (int i = 0; i < pVectorData->bloodSplats; i++)
+                if (Chance(pVectorData->splatChance))
+                    fxShowBlood(pSprite);
+        break;
+    }
+    }
+    dassert(nSurf < kSurfMax);
+    auto const &surface = pVectorData->surfHit[(int)nSurf];
+    if (!bBleeds && surface.fx2 < 0 && surface.fx3 < 0 && surface.fxSnd < 0)
+        return;
+    int const nTick = WeaponAheadTickNow();
+    NNB_ZpNote(nTick, bBleeds ? NNB_ZP_BLOOD : NNB_ZP_PUFF);
+    if (surface.fx2 >= 0)
+        fxShow(surface.fx2, nSector, x, y, z);
+    if (surface.fx3 >= 0)
+        fxShow(surface.fx3, nSector, x, y, z);
+    if (surface.fxSnd >= 0)
+    {
+        NNB_ZpNote(nTick, NNB_ZP_SOUND | surface.fxSnd);
+        sfxPlay3DSound(x, y, z, surface.fxSnd, nSector);
+    }
+}
+
 void actFireVector(spritetype *pShooter, int a2, int a3, int a4, int a5, int a6, VECTOR_TYPE vectorType)
 {
+    if (gWeaponAhead)
+    {
+        actShowVector(pShooter, a2, a3, a4, a5, a6, vectorType);
+        return;
+    }
     static int const bRewindLog = getenv("NNB_REWINDLOG") ? atoi(getenv("NNB_REWINDLOG")) : 0;
     if (!bRewindLog || s_rewindLog.bOn || !IsPlayerSprite(pShooter) || gGameOptions.nGameType == kGameTypeSinglePlayer)
     {
@@ -7599,6 +7686,10 @@ static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, in
     int z = gHitInfo.hitz-mulscale14(a6, 256);
     short nSector = gHitInfo.hitsect;
     char nSurf = kSurfNone;
+    // NNBuild: this player has seen its own shot land already (actShowVector).
+    bool const bShotShown = WeaponShotShown();
+    bool bBleeds = false;
+    bool bShown = false;
     if (nRange == 0 || approxDist(gHitInfo.hitx-shooterPos.x, gHitInfo.hity-shooterPos.y) < nRange)
     {
         switch (hit)
@@ -7673,6 +7764,8 @@ static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, in
             int boostz = 1;
             int invertVal = returnedFire ? -1 : 1; // if shot player with reflective sphere, invert impulse direction
             DAMAGE_TYPE dmgType = pVectorData->dmgType;
+            bBleeds = pSprite->statnum == kStatDude;
+            bShown = bShotShown && bBleeds && NNB_ZpMatchHit(gNetFifoTail-1, true);
             if (vectorType == kVectorTine && !IsPlayerSprite(pSprite))
                 shift = 3;
             if (pShooter && IsPlayerSprite(pShooter) && gGameOptions.bQuadDamagePowerup && !VanillaMode())
@@ -7795,6 +7888,7 @@ static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, in
                         }
                     }
                 }
+                gFxShown = bShown;   // NNBuild
                 if ((gGameOptions.nGoreBehavior > 1) && !VanillaMode()) // splatIncrement for default
                 {
                     switch (pSprite->type)
@@ -7861,6 +7955,7 @@ static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, in
                         if (Chance(pVectorData->splatChance))
                             fxSpawnBlood(pSprite, pVectorData->dmg<<4);
                 }
+                gFxShown = false;
             }
             #ifdef NOONE_EXTENSIONS
             // add impulse for sprites from physics list
@@ -7896,6 +7991,9 @@ static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, in
         }
     }
     dassert(nSurf < kSurfMax);
+    if (bShotShown && !bBleeds && (pVectorData->surfHit[nSurf].fx2 >= 0 || pVectorData->surfHit[nSurf].fx3 >= 0 || pVectorData->surfHit[nSurf].fxSnd >= 0))
+        bShown = NNB_ZpMatchHit(gNetFifoTail-1, false);
+    gFxShown = bShown;   // NNBuild
 #ifdef NOONE_EXTENSIONS
     
     // let the patrol enemies hear surface hit sounds!
@@ -7922,7 +8020,9 @@ static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, in
         gFX.fxSpawn(pVectorData->surfHit[nSurf].fx3, nSector, x, y, z);
 #endif
 
-    if (pVectorData->surfHit[nSurf].fxSnd >= 0)
+    gFxShown = false;
+    if (pVectorData->surfHit[nSurf].fxSnd >= 0
+        && !(bShotShown && NNB_ZpMatch(gNetFifoTail-1, NNB_ZP_SOUND | pVectorData->surfHit[nSurf].fxSnd)))   // NNBuild: heard already
         sfxPlay3DSound(x, y, z, pVectorData->surfHit[nSurf].fxSnd, nSector);
 }
 

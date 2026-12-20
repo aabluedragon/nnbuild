@@ -5,6 +5,10 @@
 # include "windows_inc.h"
 #endif
 
+#include <string>
+#include <unordered_set>
+#include <vector>
+
 #include "baselayer.h"
 #include "cache1d.h"
 #include "compat.h"
@@ -485,6 +489,25 @@ static int32_t kread_grp(int32_t handle, void *buffer, int32_t leng);
 static int32_t klseek_grp(int32_t handle, int32_t offset, int32_t whence);
 static void kclose_grp(int32_t handle);
 
+// NNBuild: the files of the file system that were read since the program
+// started, in the order they were first opened: a demo names the maps and mods
+// it was played with and carries them (glue/nnbdemo.h).
+static std::vector<vfsusedfile_t> g_usedFiles;
+static std::unordered_set<std::string> g_usedPaths;
+
+static void vfsNoteUsed(const char *name, const char *path, bool group)
+{
+    if (!name || !path || !*path || !g_usedPaths.insert(path).second)
+        return;
+    g_usedFiles.push_back({ Xstrdup(name), Xstrdup(path), group });
+}
+
+int vfsUsedFiles(vfsusedfile_t const **list)
+{
+    *list = g_usedFiles.data();
+    return (int)g_usedFiles.size();
+}
+
 int initgroupfile(const char *filename)
 {
     char buf[70] = {};
@@ -524,11 +547,14 @@ int initgroupfile(const char *filename)
             kclose_grp(numgroupfiles);
 
             int const result = kzaddstack(zfn);
+            if (result == 0)
+                vfsNoteUsed(filename, zfn, true);
             Xfree(zfn);
             return result == 0 ? MAXGROUPFILES : -1;
         }
         klseek_grp(numgroupfiles,0,BSEEK_SET);
 
+        vfsNoteUsed(filename, zfn, true);
         Xfree(zfn);
     }
 #else
@@ -904,6 +930,8 @@ buildvfs_kfd kopen4load(const char *filename, char searchfirst)
     if (h < 0)
         h = kopen_internal(filename, &lastpfn, searchfirst, 1, 1, newhandle, filegrp, filehan, filepos);
 
+    if (h >= 0 && filegrp[h] == GRP_FILESYSTEM)
+        vfsNoteUsed(filename, lastpfn, false);
     Xfree(lastpfn);
 
     return h;

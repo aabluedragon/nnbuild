@@ -1,74 +1,30 @@
 //-------------------------------------------------------------------------
-/*
-Copyright (C) 1997, 2005 - 3D Realms Entertainment
-
-This file is part of Shadow Warrior version 1.2
-
-Shadow Warrior is free software; you can redistribute it and/or
-modify it under the terms of the GNU General Public License
-as published by the Free Software Foundation; either version 2
-of the License, or (at your option) any later version.
-
-This program is distributed in the hope that it will be useful,
-but WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
-
-See the GNU General Public License for more details.
-
-You should have received a copy of the GNU General Public License
-along with this program; if not, write to the Free Software
-Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
-
-Original Source: 1997 - Frank Maddin and Jim Norwood
-Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
-*/
+// Demos of Shadow Warrior: recording a match and watching it again, with the
+// recorder, the player and the panel every game shares (glue/nnbdemo.h).
 //-------------------------------------------------------------------------
 
-extern FILE *DemoFile;
-extern SWBOOL DemoPlaying;
-extern SWBOOL DemoRecording;
-extern SWBOOL DemoEdit;
-extern SWBOOL DemoMode;
-extern char DemoFileName[16];
-extern char DemoLevelName[16];
+#ifndef sw_demo_h_
+#define sw_demo_h_
 
-extern FILE *DemoSyncFile;
-extern SWBOOL DemoSyncTest;
-extern SWBOOL DemoSyncRecord;
-extern char DemoTmpName[16];
+#include "mmulti.h"     // g_nnbDemoMode, g_nnbDemoRecord, g_nnbDemoPlay
 
-extern SWBOOL DemoDebugMode;
-extern SWBOOL DemoInitOnce;
-extern short DemoDebugBufferMax;
+// Around every tick (domovethings, player.cpp), and in it once its inputs are there.
+void SW_DemoTickBegin(void);
+void SW_DemoTickInputs(void);
+void SW_DemoTickEnd(void);
+void SW_DemoCut(void);          // something other than the players' inputs changes the world
+void SW_DemoNewCount(void);     // the count of ticks starts again
+void SW_DemoStop(void);         // the recording ends
 
-#define DEMO_BUFFER_MAX 2048
-extern SW_PACKET DemoBuffer[DEMO_BUFFER_MAX];
-extern int DemoRecCnt;                    // Can only record 1-player game
+// Plays the demo asked for (g_nnbDemoPlay). Whether one was.
+bool SW_PlayDemoFile(void);
 
-#define DEMO_FILE_GROUP 0
-#define DEMO_FILE_STD   1
-#define DEMO_FILE_TYPE DEMO_FILE_GROUP
+static inline bool SW_DemoWatching(void) { return g_nnbDemoMode == NNB_DEMOMODE_PLAY; }
+int SW_DemoQuiet(void);         // ticks are run on the way to another moment: no sound, no words
+int SW_DemoSmooth(void);        // how far the picture is between two ticks, of 65536
 
-// Demo File - reading from group
-#if DEMO_FILE_TYPE == DEMO_FILE_GROUP
-typedef buildvfs_kfd DFILE;
-#define DREAD(ptr, size, num, handle) kread((handle),(ptr),(size)*(num))
-#define DOPEN_READ(name) kopen4load(name,0)
-#define DCLOSE(handle) kclose(handle)
-#define DF_ERR buildvfs_kfd_invalid
-#else
-typedef FILE *DFILE;
-#define DREAD(ptr, size, num,handle) fread((ptr),(size),(num),(handle))
-#define DWRITE(ptr, size, num,handle) fwrite((ptr),(size),(num),(handle))
-#define DOPEN_WRITE(name) fopen(name,"wb")
-#define DOPEN_READ(name) fopen(name,"rb")
-#define DCLOSE(handle) fclose(handle)
-#define DF_ERR NULL
+// latejoin.cpp: the whole state of the match, and back.
+uint8_t *SW_DemoState(int32_t *size);
+const char *SW_DemoLoad(const uint8_t *bytes, int32_t size, bool newLevel);
+
 #endif
-
-void DemoTerm(void);
-void DemoPlaySetup(void);
-void DemoPlayBack(void);
-void DemoRecordSetup(void);
-void DemoDebugWrite(void);
-void DemoWriteBuffer(void);

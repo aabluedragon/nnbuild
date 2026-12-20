@@ -34,7 +34,6 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include <sys/stat.h>
 
 extern char inputloc;
-extern int recfilep;
 //extern char vgacompatible;
 short g_skillSoundID=-1;
 int probey=0;
@@ -4663,15 +4662,9 @@ cheat_for_port_credits2:
                         mgametextpal(d,yy, ud.showfps ? "Yes" : "No", MENUHIGHLIGHT(io), 0);
                         break;
                     case 11:
-                        if (x==io)
-                        {
-                            enabled = !((ud.gm&MODE_GAME) && ud.m_recstat != 1);
-                            if ((ud.gm&MODE_GAME)) G_CloseDemoWrite();
-                            else ud.m_recstat = !ud.m_recstat;
-                        }
-                        if ((ud.gm&MODE_GAME) && ud.m_recstat != 1)
-                            enabled = 0;
-                        mgametextpal(d,yy,ud.m_recstat?((ud.m_recstat && enabled && ud.gm&MODE_GAME)?"Running":"On"):"Off",enabled?MENUHIGHLIGHT(io):DISABLEDMENUSHADE,enabled?0:1);
+                        // (Recorded from the next tick on, or no more: demo.cpp.)
+                        if (x==io) Bstrcpy(g_nnbDemoRecord, g_nnbDemoRecord[0] ? "" : "auto");
+                        mgametextpal(d,yy,g_nnbDemoMode == NNB_DEMOMODE_RECORD ? "Running" : g_nnbDemoRecord[0] ? "On" : "Off",MENUHIGHLIGHT(io),0);
                         break;
                     case 12:
                         if (x==io) ChangeToMenu(201);
@@ -7034,8 +7027,7 @@ VOLUME_ALL_40x:
             {
                 KB_FlushKeyboardQueue();
                 ud.gm = MODE_DEMO;
-                if (ud.recstat == 1)
-                    G_CloseDemoWrite();
+                G_CloseDemoWrite();
                 ChangeToMenu(0);
             }
 
@@ -7143,7 +7135,6 @@ VOLUME_ALL_40x:
             switch (x)
             {
             case -1:
-                ud.m_recstat = 0;
                 if (ud.gm&MODE_GAME) ChangeToMenu(50);
                 else ChangeToMenu(0);
                 break;

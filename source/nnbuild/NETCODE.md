@@ -1162,6 +1162,70 @@ tenth of a second later.
 `kNetVersion` 0x24f, Redneck Rampage `NETVERSION` 10, Exhumed
 `kNetworkSnapshotVersion` 11.
 
+## 4d. Zero ping: one's own shots at once (`source/glue/nnbzeroping.h`, every game)
+
+On by default (`g_nnbZeroPing`, `--zeroping=off`). Async prediction runs the
+player's own movement ahead of the match; this runs their **weapon** ahead too
+and shows what comes out: the gun's animation, its sounds, and the spark or
+blood of a shot that hits at once. Nothing of it is part of the match: no
+sprite is added, `krand()` is put back, damage, switches, glass and bullet
+holes stay the match's. So it is no protocol matter and each player decides for
+themselves.
+
+- **The ledger** (`NNB_ZpAhead`, `NNB_ZpNote`, `NNB_ZpMatch`): the same shot
+  comes by many times (run ahead, run ahead again after every tick or state,
+  then played by the match). Each thing shown is written down under its tick
+  and what it is, so it is shown once. A tick that runs again must come to the
+  same entries, or a sound is heard twice.
+- **The impacts** are drawn as `tsprite`s on this computer's clock; the match's
+  own spark for that shot is left out of the picture.
+- What flies (rockets, grenades) is shown when the match has it.
+- A new weapon that hits at once needs the same two calls as the others of its
+  game: look for `NNB_Zp` in its source.
+
+## 4e. Demos (`source/glue/nnbdemo.h`, every game)
+
+A demo (`.dmo`) is the inputs of every tick, a check value of the world at the
+start of every tick, and the state of the match every 4 seconds: the same state a
+late joiner is sent (§2, `glue/nnbstate.h`). Playing it is running the same
+ticks; going to a moment is loading the nearest state before it and running the
+ticks from there without a picture. What that asks of a change:
+
+- **Anything that changes the world and is not an input** (a player who joins or
+  leaves, a saved game, a cheat, a repair by the host's state) must tell the
+  recorder: `NNB_DemoRecCut`. It then writes a state, which the player takes at
+  that tick. The recorder finds most of these by itself, because the world at
+  the start of a tick is not the one the last tick left; a game tells it
+  when it knows.
+- **A player's recording holds the last 45 ticks back**, because a state from
+  the host may have them run again (§4b).
+- The check value is the game's own sync check and, for every game alike, each
+  sprite, wall point and sector height whole (`NNB_DemoCheck`).
+- The player puts the world right at the next state when a check value differs,
+  and says at the end how many ticks did. **It must say 0.**
+- **A picture must change nothing in the game.** In a match the local player is
+  drawn from the prediction's copy, which is thrown away. The player of a demo,
+  and a view of somebody else in a match, draw the game itself: in Duke's family
+  `Net_BeginWatchDraw` and `Net_EndWatchDraw` (`net_predict.cpp`) put back the
+  players, sprites and game variables that the scripts' drawing events wrote.
+- Each state is a difference from the one before it, every eighth one from the
+  last whole state, and a whole one comes after 40. A part of a state that grows
+  in its middle moves all that is behind it and makes such a difference as large
+  as the state (Duke's per-actor variables have spare rows for that reason).
+- The level, its map and the mods are named with size and MD5
+  (`vfsUsedFiles`). A change of level or mods begins another file.
+- A live stream is the same file, read while it grows. It is only ever added to.
+  Every key state (a whole one, or a difference from one) begins with an index of
+  the states so far, and every block of ticks points back to the last one, so a
+  viewer who comes late reads the beginning, the last 64 KB and what those point
+  to (`glue/nnbdemofeed.h`). `--stream-demo` adds to the file on a web server
+  (`glue/nnbdemolive.h`); the last chunk of a file names the part the match goes
+  on in, also across a server's restart with another mod (`NNB_DemoCarryArg`).
+- The container and the list of its chunks: `glue/nnbdemofile.h`.
+- **Tests:** `tests/demo/run.sh [game...] [play|jumps|live|endless|file|late]`, and a match with
+  two players and a bad line recorded at both ends. `NNB_DEMOVERIFY=1` compares
+  the player's world with every state, byte by byte (`tests/demo/README.md`).
+
 ## 5. Game data, packs, and map cycles
 
 Use `-gamegrp /path/to/DUKE3D.GRP` to select Duke Nukem 3D 1.3D or Atomic
@@ -1730,11 +1794,8 @@ tagged with its tick.
    sprites that is thrown away after every pass, and on nothing else: it must
    not change walls, sectors, other actors' data, queues or scores.
    `A_InsertSprite` refuses to add a sprite while predicting and returns -1,
-   so a caller that gets there has to stop before it. The one exception is the
-   `--zeroping` bullet in `A_ShootHardcoded` (pistol, shotgun, chaingun), which
-   sets `oldnet_predictspawn` for the length of the call so that its spark
-   shows at once; everything that shot changes outside the copy is left to
-   the real shot (`P_PostFireHitscan` returns early).
+   so a caller that gets there has to stop before it. There is no exception:
+   what zero ping shows of a shot (§4d) is drawn into the picture only.
 6. Shadow Warrior predicts differently (`source/sw/src/predict.cpp`): a copy
    of the local player (`ppp`) runs only its movement action with
    `Prediction` set, against the real world, and its sprite, `User` and

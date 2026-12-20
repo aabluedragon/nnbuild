@@ -102,6 +102,7 @@ extern int gViewIndex;
 extern int gScreenTilt;
 extern int deliriumTilt, deliriumTurn, deliriumPitch;
 extern int gScreenTiltO, deliriumTurnO, deliriumPitchO;
+extern bool gPrediction;
 extern int gShowFrameRate;
 extern int gInterpolate;
 extern char gInterpolateSprite[];

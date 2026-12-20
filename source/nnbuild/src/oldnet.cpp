@@ -11,6 +11,8 @@
 #include "nnbstate.h"      // NNBuild: the state a joiner receives, one container for every game
 #include "nnbresync.h"     // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"     // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
+#include "nnbdemofeed.h"   // NNBuild: demos, the options to record them
 #include "nnbrewind.h"     // NNBuild: lag compensation, a shot hits what the shooter saw (every game)
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
 extern int g_nnbStateKb;   // mmulti.cpp: --statekb
@@ -1982,6 +1984,7 @@ void Net_RunHostEvents(void)
         {
             Net_ResyncNoteHostEvent(g_hostEvents[i]);
             Net_ApplyHostEvent(g_hostEvents[i]);
+            G_DemoCut();
         }
         else
             g_hostEvents[kept++] = g_hostEvents[i];
@@ -3949,7 +3952,9 @@ static void Net_ResyncNoteHostEvent(hostevent_t const &ev)
 // gets a whole one.
 static void Net_ResyncNewCount(void)
 {
+    G_DemoNewCount();
     NNB_FireFeedback() = {};
+    NNB_ZpReset();
     Net_ResetEffects();
     NNB_ResyncHostNewCount(resyncHost, MAXPLAYERS);
     if (NNB_ResyncPlayerNewCount(&resyncPlayer))
@@ -4012,7 +4017,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     for (int32_t p = 0; p < MAXPLAYERS; p++)
         if (g_player[p].connected)
             newest = max<int32_t>(newest, g_player[p].movefifoend);
-    if (tick > g_player[connecthead].movefifoend || newest - tick > MOVEFIFOSIZ - 4)
+    if (g_nnbDemoMode != NNB_DEMOMODE_PLAY && (tick > g_player[connecthead].movefifoend || newest - tick > MOVEFIFOSIZ - 4))
     {
         NNB_StateFree(&state);
         return "the match's inputs since its tick are not here any more";
@@ -4117,6 +4122,97 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
         LOG_F(INFO, "State sync: %d blocks of the host's state are of another size in this build", g_dfStoreOdd - oddBefore);
     }
     *outTick = tick;
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// Demos (demo.cpp, glue/nnbdemo.h): the state a demo holds is the one a player
+// of the match is sent, and where everybody was in the ticks before (lag
+// compensation), which a player of the match knows by itself.
+// ---------------------------------------------------------------------------
+uint8_t *Net_DemoState(int32_t *size)
+{
+    int32_t len;
+    uint8_t *const state = Net_BuildLateJoinState(&len, true);
+    if (!state)
+        return nullptr;
+    int32_t const rewind = ud.multimode > 1 ? (int32_t)sizeof(g_dukeRewind) : 0;
+    auto const out = (uint8_t *)malloc((size_t)(4 + rewind + len));
+    if (out)
+    {
+        NNB_StatePut32(out, (uint32_t)rewind);
+        memcpy(out + 4, &g_dukeRewind, (size_t)rewind);
+        memcpy(out + 4 + rewind, state, (size_t)len);
+        *size = 4 + rewind + len;
+    }
+    free(state);
+    return out;
+}
+
+// The world becomes a demo's state. <newLevel>: it is not of the level that is
+// loaded; the state is then taken as a newcomer takes the match's.
+// Returns NULL, or why it could not be.
+const char *Net_DemoLoad(const uint8_t *bytes, int32_t size, bool newLevel)
+{
+    int32_t const rewind = size >= 4 ? (int32_t)NNB_StateGet32(bytes) : -1;
+    if (rewind < 0 || rewind > size - 4 || (rewind && rewind != (int32_t)sizeof(g_dukeRewind)))
+        return "its states are of another version of NNBuild";
+    const uint8_t *const container = bytes + 4 + rewind;
+    size -= 4 + rewind;
+    resyncFiredCount = 0;
+    int32_t tick = 0;
+    if (!newLevel)
+    {
+        if (const char *const why = Net_ResyncLoad(container, size, &tick, true))
+            return why;
+    }
+    else
+    {
+        nnb_state_t state;
+        if (!NNB_StateOpenEx(&state, container, size, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT, true))
+            return state.error;
+        int32_t saveLen = 0, rngLen = 0, tickLen = 0;
+        uint8_t const *const save = NNB_StateFind(&state, "SAVE", &saveLen);
+        uint8_t const *const rngBytes = NNB_StateFind(&state, "RNG ", &rngLen);
+        uint8_t const *const tickBytes = NNB_StateFind(&state, "TICK", &tickLen);
+        if (!save || !saveLen || !rngBytes || rngLen != LATEJOIN_RNG_COUNT * 4)
+        {
+            NNB_StateFree(&state);
+            return "a state in it is missing a part";
+        }
+        nnb_reader_t rr = NNB_Reader(rngBytes, rngLen);
+        for (int32_t i = 0; i < LATEJOIN_RNG_COUNT; i++)
+            lateJoinGoRNG[i] = (int32_t)NNB_Get32(&rr);
+        int32_t hostEveryOther = 0;
+        if (tickBytes && tickLen >= 4)
+        {
+            nnb_reader_t tr = NNB_Reader(tickBytes, tickLen);
+            hostEveryOther = (int32_t)NNB_Get32(&tr);
+        }
+        tick = (int32_t)state.tick;
+
+        g_netLateJoiner = 3;
+        g_dfStore = 1;
+        g_netLoadMem = save;
+        g_netLoadMemSize = saveLen;
+        multiflag = 0;
+        int const failed = G_LoadPlayer(LATEJOIN_SAVE_SPOT);
+        g_netLoadMem = nullptr;
+        g_netLoadMemSize = 0;
+        g_dfStore = 0;
+        g_netLateJoiner = 0;
+        NNB_StateFree(&state);
+        if (failed)
+            return "the game could not load a state of it";
+        Net_ApplyLateJoinRNG();
+        everyothertime = hostEveryOther;
+    }
+    if (rewind)
+        memcpy(&g_dukeRewind, bytes + 4, sizeof(g_dukeRewind));
+    movefifoplc = movefifosendplc = tick;
+    for (int32_t p = 0; p < MAXPLAYERS; p++)
+        g_player[p].movefifoend = tick;
+    g_hostEventCount = 0;
     return nullptr;
 }
 
@@ -4841,8 +4937,15 @@ void Net_StoreProcessArgs(int32_t argc, char const * const *argv)
     // executable path here via Bgetappdir() would spin up NSBundle/CoreFoundation
     // too early and corrupt the later SDL/Cocoa init (a headless server crashed
     // in CoreFoundation). The path is resolved lazily instead, at reconnect time.
-    g_procArgc = argc;
-    g_procArgv = argv;
+    // (The launcher has taken the options about recording demos out of them.)
+    static std::vector<char const *> all;
+    all.assign(argv, argv + min(argc, 1));
+    for (auto const &a : NNB_DemoRestartArgs())
+        all.push_back(a.c_str());
+    all.insert(all.end(), argv + min(argc, 1), argv + argc);
+    g_procArgc = (int32_t)all.size();
+    all.push_back(nullptr);
+    g_procArgv = all.data();
     if (!buildvfs_getcwd(g_procLaunchDir, sizeof(g_procLaunchDir)))
         Bstrcpy(g_procLaunchDir, ".");
 }
@@ -4922,6 +5025,10 @@ static void Net_ExecContent(const char *statePath)
     auto const exe = Net_ProcessExecutable();
     if (!exe || !g_procArgv)
         return;
+    // (With the other pack another demo begins, the next part of the match.)
+    g_nnbDemoCarry.goesOn = true;
+    G_CloseDemoWrite();
+    std::string const demoCarry = NNB_DemoCarryArg();
 
     std::vector<char const *> args;
     for (int i = 0; i < g_procArgc; ++i)
@@ -4942,6 +5049,8 @@ static void Net_ExecContent(const char *statePath)
     }
     else
         args.push_back("--content-rejoin");
+    if (!demoCarry.empty() && !args.empty())
+        args.insert(args.begin() + 1, demoCarry.c_str());
 #ifdef _WIN32
     // Keep the executable path explicit even if the original argv[0] was relative.
     args[0] = exe;
@@ -5285,17 +5394,19 @@ void Net_CheckPlayerQuit(int i)
     // deadlock against the leftover sequence state (its ocnt-0 packets look
     // "already seen"). Dropping the slot clears otherip and zeroes the counters
     // so a rejoin - however quick - starts from a clean transport.
-    if (myconnectindex == connecthead && i != connecthead)
+    bool const watching = g_nnbDemoMode == NNB_DEMOMODE_PLAY;   // (a demo: nobody is there)
+    if (myconnectindex == connecthead && i != connecthead && !watching)
         mmulti_dropslot(i);
-
-    G_CloseDemoWrite();
 
     // If we're the master, keep executing until all slaves can get the packet.
     if (i == connecthead)
         return;
 
-    if (i == myconnectindex)
+    if (i == myconnectindex && !watching)
+    {
+        G_CloseDemoWrite();
         G_GameExit(" ");
+    }
 
     if (screenpeek == i)
     {

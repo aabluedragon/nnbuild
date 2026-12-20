@@ -35,6 +35,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #include "control.h"
 #include "function.h"
+#include "demo.h"
 //#include "inv.h"
 
 
@@ -359,6 +360,7 @@ void CheatInput(void)
 
                 if (ci[i].CheatInputFunc)
                     (*ci[i].CheatInputFunc)(Player, CheatInputString);
+                SW_DemoCut();
 
                 return;
             }

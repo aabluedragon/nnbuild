@@ -568,7 +568,7 @@ void G_CacheMapData(void)
     int32_t tc;
     uint32_t starttime, endtime;
 
-    if (ud.recstat == 2)
+    if (ud.recstat == 2 || NNB_DemoWatched())
         return;
 
     S_TryPlaySpecialMusic(MUS_LOADING);
@@ -1110,7 +1110,18 @@ void P_ResetWeapons(int playerNum)
     pPlayer->last_pissed_time           = 0;
     pPlayer->holster_weapon             = 0;
     pPlayer->last_used_weapon           = -1;
-    
+
+    // NNBuild, testing aid: NNB_TESTGIVE=1 (for the host and every player alike)
+    // starts everybody with every weapon.
+    static int const testGive = getenv("NNB_TESTGIVE") ? atoi(getenv("NNB_TESTGIVE")) : 0;
+    if (testGive)
+        for (int weaponNum = PISTOL_WEAPON; weaponNum < MAX_WEAPONS; weaponNum++)
+            if (weaponNum != HANDREMOTE_WEAPON && weaponNum != MOTORCYCLE_WEAPON && weaponNum != BOAT_WEAPON)
+            {
+                pPlayer->gotweapon |= 1 << weaponNum;
+                pPlayer->ammo_amount[weaponNum] = pPlayer->max_ammo_amount[weaponNum];
+            }
+
     VM_OnEvent(EVENT_RESETWEAPONS, pPlayer->i, playerNum);
 }
 
@@ -1972,7 +1983,7 @@ void G_NewGame(int volumeNum, int levelNum, int skillNum)
 
     ready2send = 0;
 
-    if (ud.m_recstat != 2 && ud.last_level >= 0 &&
+    if (ud.last_level >= 0 &&
         (g_netServer || ud.multimode > 1) && (ud.coop&GAMETYPE_SCORESHEET))
     {
         if (!RRRA || g_mostConcurrentPlayers > 1 || g_netServer || numplayers > 1)
@@ -2531,7 +2542,7 @@ int G_EnterLevel(int gameMode)
     }
 
     if ((gameMode & MODE_DEMO) != MODE_DEMO)
-        ud.recstat = ud.m_recstat;
+        ud.recstat = 0;
     if ((gameMode & MODE_DEMO) == 0 && ud.recstat == 2)
         ud.recstat = 0;
 
@@ -2734,9 +2745,6 @@ int G_EnterLevel(int gameMode)
             g_player[myconnectindex].ps->gm = MODE_DEMO;
         else g_player[myconnectindex].ps->gm = MODE_GAME;
     }
-
-    if ((ud.recstat == 1) && (gameMode&MODE_RESTART) != MODE_RESTART)
-        G_OpenDemoWrite();
 
 #ifndef EDUKE32_TOUCH_DEVICES
     if (VOLUMEONE && ud.level_number == 0 && ud.recstat != 2)

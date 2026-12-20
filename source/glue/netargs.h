@@ -24,17 +24,22 @@
 //   --statekb <n>            (host) at most n KB a second of it to each player (default 48): fewer states when they are large
 //   --nolagcomp              (host) no lag compensation: a shot is tried against where the others are, not where
 //                            the shooter saw them (glue/nnbrewind.h)
+//   --zeroping/-zp <on|off>  (player) show this player's own shots at once: the gun, its sound and where the
+//                            shot lands, before the host has played it (glue/nnbzeroping.h). On unless turned
+//                            off; --zeroping alone turns it on. Also true/false, yes/no, in any letter case.
 //
 // A game passes NULL for any hook/var it does not support; that flag is still
 // accepted (and consumed) but does nothing, so command lines stay portable.
 //
 #include "compat.h"
+#include "baselayer.h"   // initprintf
 
 void mmulti_allowwebplayers(int allow);   // mmulti.h (not included: the games declare its globals their own way)
 void mmulti_setclientport(int port);      // mmulti.h: --clientport
 extern int g_nnbStateRate;                // mmulti.cpp: --staterate (0: not given; < 0: none)
 extern int g_nnbStateKb;                  // mmulti.cpp: --statekb (0: not given)
 extern int g_nnbNoLagComp;                // mmulti.cpp: --nolagcomp
+extern int g_nnbZeroPing;                 // mmulti.cpp: --zeroping (1 unless turned off)
 
 // One help blurb, printed by every game's -help so the flags are discoverable and
 // documented in exactly one place.
@@ -56,6 +61,14 @@ extern int g_nnbNoLagComp;                // mmulti.cpp: --nolagcomp
 "  --staterate <n>               (host) send the state of the match n times a second (default 10; 0: only when a game differs)\n" \
 "  --statekb <n>                 (host) at most n KB a second of it to each player (default 48)\n" \
 "  --nolagcomp                   (host) no lag compensation (shots are tried against where the others are now)\n" \
+"  --zeroping / -zp <on|off>     (player) show your own shots at once, before the host has played them (default on)\n" \
+"\nDemos and the program (NNBuild):\n" \
+"  --record [file]               record the matches played, one .dmo file per map\n" \
+"  --playback / -pb <file|url>   watch a demo or a live stream (so does naming it alone)\n" \
+"  --stream-demo <url|folder>    stream the matches live while they are played\n" \
+"  --stream-delay <seconds>      ... that much later\n" \
+"  --update                      replace the program with the newest release\n" \
+"  --version                     say which release this is\n" \
 "  (options also accept --flag=value; old -long-name spellings remain compatible)\n"
 
 struct nnb_netarg_ctx
@@ -74,6 +87,16 @@ struct nnb_netarg_ctx
     void (*addNetFile)(const char *);
     int *async;                       // set to 1 for --async, 0 for --lockstep (NULL if the game has no choice)
 };
+
+// The word of an on/off option: 1 for true, yes, on; 0 for false, no, off (any
+// letter case); -1 for anything else.
+static inline int NNB_OnOff(const char *word)
+{
+    if (!word) return -1;
+    if (!Bstrcasecmp(word, "true") || !Bstrcasecmp(word, "yes") || !Bstrcasecmp(word, "on")) return 1;
+    if (!Bstrcasecmp(word, "false") || !Bstrcasecmp(word, "no") || !Bstrcasecmp(word, "off")) return 0;
+    return -1;
+}
 
 // <arg> is an argv token that may carry its leading dashes and a "=value" suffix
 // (canonical forms: --long-name, --long-name=value, -short-name; old -long-name
@@ -171,6 +194,20 @@ static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const ch
     {
         g_nnbNoLagComp = 1;
         return 1;
+    }
+    if (!Bstrcasecmp(flag, "zeroping") || !Bstrcasecmp(flag, "zp"))
+    {
+        // --zeroping alone is "on", as it was when it had to be asked for, so
+        // the next token is its value only when it is one of the words.
+        int const v = NNB_OnOff(val);
+        if (inlineVal && v < 0)
+            LOG_F(WARNING, "--zeroping=%s: not one of on, off, true, false, yes, no; it stays %s.", inlineVal, g_nnbZeroPing ? "on" : "off");
+        else
+        {
+            g_nnbZeroPing = v != 0;
+            LOG_F(INFO, "Zero ping is %s.", g_nnbZeroPing ? "on" : "off");
+        }
+        return v >= 0 ? valConsumed : 1;
     }
     if (!Bstrcasecmp(flag, "statekb"))
     {

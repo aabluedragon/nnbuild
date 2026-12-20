@@ -82,6 +82,7 @@ Things required to make savegames work:
 #include "config.h"
 
 #include "demo.h"
+#include <string>
 #include "cache.h"
 //#include "exports.h"
 
@@ -123,7 +124,6 @@ char setupfilename[BMAX_PATH] = SETUPFILENAME;
 #define TITLE_ROT_FLAGS (ROTATE_SPRITE_CORNER|ROTATE_SPRITE_SCREEN_CLIP|ROTATE_SPRITE_NON_MASK)
 #define PAL_SIZE (256*3)
 
-char DemoName[15][16];
 
 // Stupid WallMart version!
 //#define PLOCK_VERSION TRUE
@@ -141,9 +141,6 @@ SWBOOL Global_PLock = FALSE;
 // 24: the state stream (glue/nnbstream.h): a host sends its state all the time.
 int GameVersion = 25;   // 25: lag compensation (glue/nnbrewind.h): the top bits of an input's view angle say how old its view was
 
-char DemoText[3][64];
-int DemoTextYstart = 0;
-
 int Follow_posx=0,Follow_posy=0;
 
 SWBOOL NoMeters = FALSE;
@@ -152,14 +149,12 @@ short PlayingLevel = -1;
 SWBOOL GraphicsMode = FALSE;
 char CacheLastLevel[32] = "";
 SWBOOL CleanExit = FALSE;
-SWBOOL DemoModeMenuInit = FALSE;
 SWBOOL FinishAnim = 0;
 SWBOOL ShortGameMode = FALSE;
 SWBOOL ReloadPrompt = FALSE;
 SWBOOL NewGame = TRUE;
 SWBOOL InMenuLevel = FALSE;
 SWBOOL LoadGameOutsideMoveLoop = FALSE;
-SWBOOL LoadGameFromDemo = FALSE;
 SWBOOL ArgCheat = FALSE;
 extern SWBOOL NetBroadcastMode, NetModeOverride;
 SWBOOL MultiPlayQuitFlag = FALSE;
@@ -177,11 +172,10 @@ short HelpPagePic[] = { 5115, 5116, 5117 };
 SWBOOL InputMode = FALSE;
 SWBOOL MessageInput = FALSE;
 short screenpeek = 0;
-SWBOOL NoDemoStartup = FALSE;
 SWBOOL FirstTimeIntoGame;
 extern uint8_t RedBookSong[40];
 
-SWBOOL PedanticMode;
+SWBOOL PedanticMode;    // the player moves as in 1997 (the demos of then needed it; nothing sets it now)
 
 SWBOOL BorderAdjust = TRUE;
 SWBOOL LocationInfo = 0;
@@ -626,7 +620,7 @@ setup2dscreen(void)
 void
 TerminateGame(void)
 {
-    DemoTerm();
+    SW_DemoStop();
 
     ErrorCorrectionQuit();
 
@@ -4238,6 +4232,18 @@ void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu)
 // The tile the drawn player should use for this skin, or -1 to leave Lo Wang's
 // own art alone.  The host's animation state is worked out from the player's
 // USER state rather than guessed from the tile.
+// A player's skin in one number, for a demo (demo.cpp).
+int SW_CrossplayPlayerSkinGet(int pnum)
+{
+    auto const &skin = g_swCrossplayPlayerSkin[pnum & (MAXPLAYERS - 1)];
+    return skin.known ? 0x200 | (skin.isDuke ? 0x100 : 0) | skin.value : 0;
+}
+
+void SW_CrossplayPlayerSkinPut(int pnum, int value)
+{
+    g_swCrossplayPlayerSkin[pnum & (MAXPLAYERS - 1)] = { (int8_t)((value >> 9) & 1), (int8_t)((value >> 8) & 1), (uint8_t)value };
+}
+
 int SW_CrossplayPlayerSkinTile(int index, int state, int frame, int direction)
 {
     SW_CrossplaySkinCount();
@@ -19419,57 +19425,6 @@ static int SW_AddGroupFileFromArg(char const *grpFile)
     return status;
 }
 
-void LoadDemoRun(void)
-{
-    short i;
-    FILE *fin;
-
-    fin = fopen("demos.run","r");
-    if (fin)
-    {
-        memset(DemoName,'\0',sizeof(DemoName));
-        for (i = 0; i < ARRAY_SSIZE(DemoName); i++)
-        {
-            if (fscanf(fin, "%s", DemoName[i]) == EOF)
-                break;
-        }
-        if (i == ARRAY_SSIZE(DemoName))
-            LOG_F(WARNING, "demos.run is too long, ignoring remaining files");
-
-        fclose(fin);
-    }
-
-    memset(DemoText,'\0',sizeof(DemoText));
-    fin = fopen("demotxt.run","r");
-    if (fin)
-    {
-        fgets(ds, 6, fin);
-        sscanf(ds,"%d",&DemoTextYstart);
-        for (i = 0; i < ARRAY_SSIZE(DemoText); i++)
-        {
-            if (fgets(DemoText[i], SIZ(DemoText[0])-1, fin) == NULL)
-                break;
-        }
-        if (i == ARRAY_SSIZE(DemoText))
-            LOG_F(WARNING, "demotxt.run is too long, trimming the text");
-
-        fclose(fin);
-    }
-}
-
-void DisplayDemoText(void)
-{
-    short w,h;
-    short i;
-
-    for (i = 0; i < 3; i++)
-    {
-        MNU_MeasureString(DemoText[i], &w, &h);
-        PutStringTimer(Player, TEXT_TEST_COL(w), DemoTextYstart+(i*12), DemoText[i], 999);
-    }
-}
-
-
 // Alt+Enter, which the engine handles (sdlayer.cpp), changed the video mode.
 static void FullscreenToggled(void)
 {
@@ -19803,7 +19758,6 @@ InitGame(int32_t argc, char const * const * argv)
 #endif
     }
 
-    LoadDemoRun();
     LoadImages("tiles000.art");
 
     Connect();
@@ -19844,7 +19798,6 @@ InitGame(int32_t argc, char const * const * argv)
 
     palettePostLoadLookups();
 
-    DemoModeMenuInit = TRUE;
     // precache as much stuff as you can
     if (UserMapName[0] == '\0')
     {
@@ -20428,7 +20381,7 @@ void InitLevelGlobals(void)
     zillawasseen = FALSE;
     memset(BossSpriteNum,-1,sizeof(BossSpriteNum));
 
-    PedanticMode = (DemoPlaying || DemoRecording || DemoEdit || DemoMode);
+    PedanticMode = FALSE;
 }
 
 void InitLevelGlobals2(void)
@@ -20450,16 +20403,13 @@ void InitLevelGlobals2(void)
 void
 InitLevel(void)
 {
-    static int DemoNumber = 0;
-
     MONO_PRINT("InitLevel");
     Terminate3DSounds();
 
     // A few IMPORTANT GLOBAL RESETS
     InitLevelGlobals();
     MONO_PRINT("InitLevelGlobals");
-    if (!DemoMode)
-        StopSong();
+    StopSong();
 
     if (LoadGameOutsideMoveLoop)
     {
@@ -20469,36 +20419,6 @@ InitLevel(void)
 
     InitLevelGlobals2();
     MONO_PRINT("InitLevelGlobals2");
-    if (DemoMode)
-    {
-        Level = 0;
-        NewGame = TRUE;
-        DemoInitOnce = FALSE;
-        strcpy(DemoFileName, DemoName[DemoNumber]);
-        DemoNumber++;
-        if (!DemoName[DemoNumber][0])
-            DemoNumber = 0;
-
-        // read header and such
-        DemoPlaySetup();
-
-        strcpy(LevelName, DemoLevelName);
-
-        FindLevelInfo(LevelName, &Level);
-        if (Level > 0)
-        {
-            strcpy(LevelSong, LevelInfo[Level].SongName);
-            strcpy(LevelName, LevelInfo[Level].LevelName);
-            UserMapName[0] = '\0';
-        }
-        else
-        {
-            strcpy(UserMapName, DemoLevelName);
-            Level = 0;
-        }
-
-    }
-    else
     {
         if (Level < 0)
             Level = 0;
@@ -20510,10 +20430,6 @@ InitLevel(void)
         if (NewGame)
         {
             //Level = 1;
-            //DemoPlaying = FALSE;
-            DemoMode = FALSE;
-            //DemoRecording = FALSE;
-            //DemoEdit = FALSE;
         }
 
         if (UserMapName[0])
@@ -20548,14 +20464,12 @@ InitLevel(void)
 
     LoadingLevelScreen();
     MONO_PRINT("LoadintLevelScreen");
-    if (!DemoMode && !DemoInitOnce)
-        DemoPlaySetup();
 
     artCrossplayResetLevel();
     {
         // UserMapName is emptied above when the map turned out to be one of
         // the game's own levels.
-        const char *const levelFile = (!DemoMode && UserMapName[0]) ? UserMapName : LevelName;
+        const char *const levelFile = UserMapName[0] ? UserMapName : LevelName;
         LOG_F(INFO, "Loading level %s%s", levelFile, CommEnabled ? " (network game)" : "");
         LoadLevel(levelFile);
     }
@@ -20698,12 +20612,6 @@ InitLevel(void)
 
     SongLevelNum = Level;
 
-    if (DemoMode)
-    {
-        DisplayDemoText();
-    }
-
-
     if (ArgCheat)
     {
         SWBOOL bak = gs.Messages;
@@ -20739,8 +20647,6 @@ TerminateLevel(void)
     void pClearSpriteList(PLAYERp pp);
     int i, nexti, stat, pnum, ndx;
     SECT_USERp *sectu;
-
-    DemoTerm();
 
     // Free any track points
     for (ndx = 0; ndx < MAX_TRACKS; ndx++)
@@ -20805,9 +20711,10 @@ TerminateLevel(void)
 
     // (Players who left the match during the level are not in the list below;
     // what they had on screen is freed here.)
-    if (SW_NetLateJoinEnabled() && CommEnabled)
+    // (And of a demo that is watched: the next state may have other players.)
+    if ((SW_NetLateJoinEnabled() && CommEnabled) || SW_DemoWatching())
     {
-        for (pnum = 0; pnum < numplayers && pnum < MAX_SW_PLAYERS; pnum++)
+        for (pnum = 0; (pnum < numplayers || SW_DemoWatching()) && pnum < MAX_SW_PLAYERS; pnum++)
         {
             pClearSpriteList(Player + pnum);
             INITLIST(&Player[pnum].PanelSpriteList);
@@ -20853,30 +20760,21 @@ NewLevel(void)
     DSPRINTF(ds,"NewLevel");
     MONO_PRINT(ds);
 
-    if (DemoPlaying)
+    // A demo asked for, on the command line or from a menu.
+    if (g_nnbDemoPlay[0])
     {
-        FX_SetVolume(0); // Shut the hell up while game is loading!
-        InitLevel();
-        InitRunLevel();
-
-        DemoInitOnce = FALSE;
-        if (DemoMode)
+        SW_PlayDemoFile();
+        InGame = FALSE;
+        if (quitevent)
+            QuitFlag = TRUE;
+        if (!QuitFlag && !g_nnbDemoPlay[0])
         {
-            if (DemoModeMenuInit)
-            {
-                DemoModeMenuInit = FALSE;
-                KEY_PRESSED(KEYSC_ESC) = TRUE;
-            }
+            PlayTheme();
+            MenuLevel();
         }
-
-        DemoPlayBack();
-
-        if (DemoRecording && DemoEdit)
-        {
-            RunLevel();
-        }
+        return;
     }
-    else
+
     {
         DSPRINTF(ds,"Calling FX_SetVolume");
         MONO_PRINT(ds);
@@ -20909,13 +20807,11 @@ NewLevel(void)
             waitforeverybody();
         }
 
-        StatScreen(&Player[myconnectindex]);
+        if (!g_nnbDemoPlay[0])
+            StatScreen(&Player[myconnectindex]);
     }
 
-    if (LoadGameFromDemo)
-        LoadGameFromDemo = FALSE;
-    else
-        TerminateLevel();
+    TerminateLevel();
 
     InGame = FALSE;
 
@@ -21376,21 +21272,6 @@ MenuLevel(void)
         return;
     }
 
-    // do demos only if not playing multi play
-    if (!CommEnabled && numplayers <= 1 && !FinishAnim && !NoDemoStartup)
-    {
-        // demos exist - do demo instead
-        if (DemoName[0][0] != '\0')
-        {
-            DemoMode = TRUE;
-            DemoPlaying = TRUE;
-            return;
-        }
-    }
-
-    DemoMode = FALSE;
-    DemoPlaying = FALSE;
-
     videoClearViewableArea(0L);
     videoNextPage();
 
@@ -21425,7 +21306,6 @@ MenuLevel(void)
     // menus (see NewLevel).
     if (SW_NetIsLateJoiner())
     {
-        DemoPlaying = FALSE;
         ExitLevel = FALSE;
         FinishedLevel = FALSE;
         UsingMenus = FALSE;
@@ -21461,6 +21341,7 @@ MenuLevel(void)
         NNBJS_DispatchCommands();
 
         if (quitevent) CON_Quit();
+        if (g_nnbDemoPlay[0]) break;        // a demo was chosen (NewLevel plays it)
 
         // taken from top of faketimerhandler
         // limits checks to max of 40 times a second
@@ -21542,13 +21423,9 @@ void
 LoadingLevelScreen(void)
 {
     short w,h;
-    extern SWBOOL DemoMode;
     DrawLoadLevelScreen();
 
-    if (DemoMode)
-        sprintf(ds,"DEMO");
-    else
-        sprintf(ds,"ENTERING");
+    sprintf(ds, SW_DemoWatching() ? "DEMO" : "ENTERING");
 
     MNU_MeasureString(ds, &w, &h);
     MNU_DrawString(TEXT_TEST_COL(w), 170, ds,1,16);
@@ -22099,7 +21976,7 @@ GameIntro(void)
     DSPRINTF(ds,"GameIntro...");
     MONO_PRINT(ds);
 
-    if (DemoPlaying)
+    if (g_nnbDemoPlay[0])
         return;
 
     // this could probably be taken out and you could select skill level
@@ -22358,11 +22235,6 @@ void MoveLoop(void)
         // state.
         if (CommEnabled && timerGetTicks() - loopBegan >= 100)
             break;
-
-#if DEBUG
-        //if (DemoSyncRecord)
-        //    demosync_record();
-#endif
     }
 
     // Get input again to update q16ang/q16horiz.
@@ -22377,11 +22249,6 @@ void MoveLoop(void)
 void InitPlayerGameSettings(void)
 {
     int pnum;
-
-    // don't jack with auto aim settings if DemoMode is going
-    // what the hell did I do this for?????????
-    //if (DemoMode)
-    //    return;
 
     if (CommEnabled)
     {
@@ -22438,10 +22305,9 @@ void PlayLevelSong(void)
     {
         // A mod names its tracks with a path -- every one of StrikerDM's is
         // "music/<name>.mid" -- and `LevelSong` is a sixteen-character field whose
-        // width is part of the demo header, so a name that long was cut in half on
+        // width is part of a saved game, so a name that long was cut in half on
         // the way to the player and nothing was found.  The full name is kept here
-        // instead; LevelSong still gets what fits, for the demo and for anything
-        // else reading it.
+        // instead; LevelSong still gets what fits, for anything else reading it.
         static char dukeSongPath[BMAX_PATH];
 
         if (Bstrcasecmp(dukeSongPath, dukeLevelSong))
@@ -22471,9 +22337,6 @@ void PlayLevelSong(void)
 
 void InitRunLevel(void)
 {
-    if (DemoEdit)
-        return;
-
     if (SW_NetEnteredLate())
     {
         // Entered a match that was already running: the level, the players and
@@ -22482,7 +22345,6 @@ void InitRunLevel(void)
         LoadGameOutsideMoveLoop = FALSE;
         SetCrosshair();
         SetRedrawScreen(Player + myconnectindex);
-        DemoInitOnce = TRUE;
         SW_NetLevelStarted();
         return;
     }
@@ -22535,12 +22397,6 @@ void InitRunLevel(void)
     PlayLevelSong();
 
     InitPrediction(&Player[myconnectindex]);
-
-    if (!DemoInitOnce)
-        DemoRecordSetup();
-
-    // everything has been inited at least once for RECORD
-    DemoInitOnce = TRUE;
 
 //DebugWriteLoc(__FILE__, __LINE__);
     waitforeverybody();
@@ -22685,8 +22541,6 @@ typedef struct
 #if DEBUG
 CLI_ARG cli_dbg_arg[] =
 {
-    {0, "/demosyncrecord",     13,     "-demosyncrecord",      "Demo sync record"                      },
-    {0, "/demosynctest",       13,     "-demosynctest",        "Demo sync test"                        },
     {0, "/cam",                4,      "-cam",                 "Camera test mode"                      },
     {0, "/debugactor",         11,     "-debugactor",          "No Actors"                             },
     {0, "/debuganim",          10,     "-debuganim",           "No Anims"                              },
@@ -22713,10 +22567,9 @@ CLI_ARG cli_arg[] =
     {0, "/f#",                 3,      "-f#",                  "Packet Duplication - 2, 4, 8"          },
     {0, "/nopredict",          7,      "-nopred<ict>",         "Disable Net Prediction Method"         },
     {0, "/level#",             5,      "-level#",              "Start at level# (Shareware: 1-4, full version 1-28)"      },
-    {0, "/dr",                 3,      "-dr[filename.dmo]",    "Demo record. NOTE: Must use -level# with this option."           },
-    {0, "/dp",                 3,      "-dp[filename.dmo]",    "Demo playback. NOTE: Must use -level# with this option."         },
+    {0, "/dr",                 3,      "-dr[filename.dmo]",    "Record a demo (--record [file])"      },
+    {0, "/dp",                 3,      "-dp[filename.dmo]",    "Watch a demo (--playback <file>)"     },
     {0, "/m",                  6,      "-monst<ers>",          "No Monsters"                           },
-    {0, "/nodemo",             6,      "-nodemo",              "No demos on game startup"              },
     {0, "/nometers",           9,      "-nometers",            "Don't show air or boss meter bars in game"},
     {0, "/movescale #",        9,      "-movescale",           "Adjust movement scale: 256 = 1 unit"},
     {0, "/turnscale #",        9,      "-turnscale",           "Adjust turning scale: 256 = 1 unit"},
@@ -23099,17 +22952,6 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
 
     //LocationInfo = TRUE;
 
-#if 0
-    //#if DEBUG && SYNC_TEST
-    // automatically record a demo
-    DemoRecording = TRUE;
-    DemoPlaying = FALSE;
-    PreCaching = TRUE;
-    DemoRecCnt = 0;
-    strcpy(DemoFileName, "DMOTEST.DMO");
-    //DemoSyncRecord = TRUE;
-#endif
-
 #if DEBUG
     {
         FILE *fout;
@@ -23236,10 +23078,6 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
         {
             ShortGameMode = TRUE;
         }
-        else if (Bstrncasecmp(arg, "nodemo",6) == 0)
-        {
-            NoDemoStartup = TRUE;
-        }
         else if (Bstrncasecmp(arg, "allsync",7) == 0)
         {
             NumSyncBytes = 8;
@@ -23347,67 +23185,20 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
                 gNet.MultiGameType = MULTI_GAME_COOPERATIVE;
             }
         }
-        else if (Bstrncasecmp(arg, "ddr", 3) == 0)
+        else if (Bstrncasecmp(arg, "nodemo",6) == 0)
+            ;       // (there are no demos at the start any more)
+        // The old names of --record and --playback, which the launcher has
+        // taken out of the line already (gameselect.cpp).
+        else if (Bstrncasecmp(arg, "dr", 2) == 0 || Bstrncasecmp(arg, "dp", 2) == 0)
         {
-            //NumSyncBytes = 8;
-            DemoRecording = TRUE;
-            DemoPlaying = FALSE;
-            DemoRecCnt = 0;
-            DemoDebugMode = TRUE;
-
-            if (strlen(arg) > 3)
-            {
-                strcpy(DemoFileName, &arg[3]);
-                if (strchr(DemoFileName, '.') == 0)
-                    strcat(DemoFileName, ".dmo");
-            }
-        }
-        else if (Bstrncasecmp(arg, "dr", 2) == 0)
-        {
-            //NumSyncBytes = 8;
-            DemoRecording = TRUE;
-            DemoPlaying = FALSE;
-            DemoRecCnt = 0;
-
-            if (strlen(arg) > 2)
-            {
-                strcpy(DemoFileName, &arg[2]);
-                if (strchr(DemoFileName, '.') == 0)
-                    strcat(DemoFileName, ".dmo");
-            }
-        }
-        else if (Bstrncasecmp(arg, "dp", 2) == 0)
-        {
-            DemoPlaying = TRUE;
-            DemoRecording = FALSE;
-            PreCaching = TRUE;
-
-            if (strlen(arg) > 2)
-            {
-                strcpy(DemoFileName, &arg[2]);
-                if (strchr(DemoFileName, '.') == 0)
-                    strcat(DemoFileName, ".dmo");
-            }
-        }
-        // NNBuild canonical demo flags: --record / --playback [file] (cross-game names for -dr/-dp).
-        else if (Bstrncasecmp(arg, "record", 6) == 0)
-        {
-            DemoRecording = TRUE;
-            DemoPlaying = FALSE;
-            DemoRecCnt = 0;
-        }
-        else if (Bstrncasecmp(arg, "playback", 8) == 0)
-        {
-            DemoPlaying = TRUE;
-            DemoRecording = FALSE;
-            PreCaching = TRUE;
-
-            if (cnt + 1 < argc && argv[cnt + 1][0] != '-')
-            {
-                strcpy(DemoFileName, argv[++cnt]);
-                if (strchr(DemoFileName, '.') == 0)
-                    strcat(DemoFileName, ".dmo");
-            }
+            bool const play = (arg[1] | 32) == 'p';
+            std::string name = &arg[2];
+            if (!name.empty() && name.find('.') == std::string::npos)
+                name += ".dmo";
+            if (play && !name.empty())
+                Bstrncpyz(g_nnbDemoPlay, name.c_str(), sizeof(g_nnbDemoPlay));
+            else if (!play)
+                Bstrncpyz(g_nnbDemoRecord, name.empty() ? "auto" : name.c_str(), sizeof(g_nnbDemoRecord));
         }
 
 #if 0 //def NET_MODE_MASTER_SLAVE
@@ -23427,49 +23218,12 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
         {
             ArgCheat = TRUE;
         }
-        else if (Bstrncasecmp(arg, "demosynctest",12) == 0)
-        {
-            NumSyncBytes = 8;
-            DemoSyncTest = TRUE;
-            DemoSyncRecord = FALSE;
-        }
-        else if (Bstrncasecmp(arg, "demosyncrecord",14) == 0)
-        {
-            NumSyncBytes = 8;
-            DemoSyncTest = FALSE;
-            DemoSyncRecord = TRUE;
-        }
         else if (Bstrncasecmp(arg, "cam",3) == 0)
         {
             CameraTestMode = TRUE;
         }
 
 #if DEBUG
-        else if (Bstrncasecmp(arg, "de", 2) == 0)
-        {
-#if DEMO_FILE_TYPE == DEMO_FILE_GROUP
-            DemoPlaying = TRUE;
-            DemoRecording = FALSE;
-
-            if (strlen(arg) > 2)
-            {
-                strcpy(DemoFileName, &arg[2]);
-                if (strchr(DemoFileName, '.') == 0)
-                    strcat(DemoFileName, ".dmo");
-            }
-#else
-            DemoEdit = TRUE;
-            DemoPlaying = TRUE;
-            DemoRecording = FALSE;
-
-            if (strlen(arg) > 2)
-            {
-                strcpy(DemoFileName, &arg[2]);
-                if (strchr(DemoFileName, '.') == 0)
-                    strcat(DemoFileName, ".dmo");
-            }
-#endif
-        }
         else if (Bstrncasecmp(arg, "randprint",9) == 0)
         {
             RandomPrint = TRUE;
@@ -23515,26 +23269,6 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
         {
             DebugPanel = TRUE;
         }
-        else if (Bstrncasecmp(arg, "dt", 2) == 0)
-        {
-            if (strlen(arg) > 2)
-            {
-                strcpy(DemoTmpName, &arg[2]);
-                if (strchr(DemoFileName, '.') == 0)
-                    strcat(DemoFileName, ".dmo");
-            }
-        }
-        else if (Bstrncasecmp(arg, "nodemo", 6) == 0)
-        {
-            DemoRecording = FALSE;
-            DemoPlaying = FALSE;
-            PreCaching = TRUE;
-            DemoRecCnt = 0;
-
-            DemoSyncTest = FALSE;
-            DemoSyncRecord = FALSE;
-        }
-
 #endif
 
         else if (Bstrncasecmp(arg, "map", 3) == 0 && !SW_SHAREWARE && cnt+1 < argc)
@@ -24991,8 +24725,10 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     SET_LOC_KEY(loc->bits, SK_LOOK_UP, BUTTON(gamefunc_Look_Up));
     SET_LOC_KEY(loc->bits, SK_LOOK_DOWN, BUTTON(gamefunc_Look_Down));
 
-    SET(loc->bits, (pp->Flags2&PF2_INPUT_WEAPON_MASK) / PF2_INPUT_WEAPON_BIT0);
-    RESET(pp->Flags2, PF2_INPUT_WEAPON_MASK);
+    // a weapon just picked up (HandleWeaponAutoSwitch, sprite.cpp)
+    extern int WeaponKeyWanted;
+    SET(loc->bits, WeaponKeyWanted & SK_WEAPON_MASK);
+    WeaponKeyWanted = 0;
 
     if (!(loc->bits & SK_WEAPON_MASK))
         for (i = 0; i < MAX_WEAPONS_KEYS; i++)

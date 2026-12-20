@@ -11,6 +11,10 @@
 #include "a.h"
 #include "baselayer.h"
 #include "build.h"
+#ifdef __EMSCRIPTEN__
+# include <emscripten.h>
+#endif
+#include "../../glue/nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "cache1d.h"
 #include "colmatch.h"
 #include "common.h"
@@ -8861,6 +8865,7 @@ int32_t insertsprite(int16_t sectnum, int16_t statnum)
 
         do_insertsprite_at_headofsect(newspritenum, sectnum);
         Numsprites++;
+        NNB_ZpSpawn(newspritenum);      // (a sprite that was not drawn may have been there)
         if (insertsprite_callback)
             insertsprite_callback((int16_t)newspritenum);
     }
@@ -12513,6 +12518,14 @@ static void PolymostFreeVBOs(void)
 extern char videomodereset;
 int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daupscaledydim, int32_t dabpp, int32_t daupscalefactor)
 {
+#ifdef __EMSCRIPTEN__
+    // A page that shows a demo (index.html?dmo=) says how large a picture it has
+    // room for: it is of that size, whatever the settings say.
+    int const wide = EM_ASM_INT({ return Module['nnbPicture'] ? Module['nnbPicture'][0] : 0; });
+    int const high = EM_ASM_INT({ return Module['nnbPicture'] ? Module['nnbPicture'][1] : 0; });
+    if (wide >= 320 && high >= 200)
+        daupscaledxdim = wide, daupscaledydim = high;
+#endif
 #ifdef USE_OPENGL
     if (nogl) dabpp = 8;
 #endif

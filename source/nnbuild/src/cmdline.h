@@ -51,7 +51,6 @@ extern int32_t CommandWeaponChoice;
 extern int32_t netparamcount;
 extern char** netparam;
 
-extern char firstdemofile[80];
 extern int32_t userconfiles;
 
 #endif // cmdline_h__

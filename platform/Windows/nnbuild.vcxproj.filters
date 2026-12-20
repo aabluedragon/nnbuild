@@ -147,6 +147,9 @@
     <ClInclude Include="..\..\source\nnbuild\src\chatpipe.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\source\nnbuild\src\update.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\source\nnbuild\src\utils.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -248,6 +251,9 @@
     <ClCompile Include="..\..\source\nnbuild\src\gametypes.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\source\nnbuild\src\demo.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\source\nnbuild\src\dukebot.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -261,6 +267,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\..\source\nnbuild\src\chatpipe.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\source\nnbuild\src\update.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="..\..\source\nnbuild\src\utils.cpp">

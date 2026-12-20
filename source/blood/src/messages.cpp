@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "config.h"
 #include "chatpipe.h"
 #include "demo.h"
+#include "matchdemo.h"
 #include "eventq.h"
 #include "globals.h"
 #include "levels.h"
@@ -808,7 +809,8 @@ void CCheatMgr::Process(CCheatMgr::CHEATCODE nCheatCode, char* pzArgs)
 {
     dassert(nCheatCode > kCheatNone && nCheatCode < kCheatMax);
 
-    if (gDemo.bRecording) return;
+    if (gDemo.bRecording || BL_DemoWatching()) return;
+    BL_DemoCut();   // (the world is another one now)
     if (nCheatCode == kCheatRate)
     {
         gShowFps = !gShowFps;

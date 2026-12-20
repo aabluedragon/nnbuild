@@ -92,7 +92,9 @@ public:
     // into the block, for what the caller puts in front of it without
     // copying it (the block has room for *pnCap bytes in all).
     static char *SaveNetRepair(int *pnSize, int nHead = 0, int *pnCap = NULL);
-    static void LoadNetRepair(const char *pData, int nSize);
+    // <bNewLevel>: it is of a level this game is not in (a demo, netDemoLoad):
+    // there is nothing of this computer's own to keep.
+    static void LoadNetRepair(const char *pData, int nSize, bool bNewLevel = false);
     static bool bNetRepairFailed;       // writing: something has no place in such a state
     // A 32-bit and a 64-bit program read each other's state of a network
     // match: of structures that hold pointers (PLAYER, XSPRITE, SEQINST) it

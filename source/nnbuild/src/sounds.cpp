@@ -61,7 +61,7 @@ std::vector<int32_t> g_simSoundLength;   // per sound, in clocks; -1 not known y
 
 static bool S_SimSoundsOn(void)
 {
-    return networkmode >= 0 || numplayers > 1;
+    return NNB_SharedRules();
 }
 
 // Whether the code now running is the game logic (see VM_InGameLogic), and not

@@ -73,6 +73,13 @@ the help of a particular runtime.
 What these do step by step is described in
 [First launch](../getting-started/first-launch.md).
 
+## The program itself
+
+| Option | Other spellings | Argument | Runtime | What it does |
+| --- | --- | --- | --- | --- |
+| `--update` | `-update` | | All | Replaces the program with the newest release, if there is one. With other options beside it, the program then starts with those. See [Updating](../getting-started/installing.md#updating). |
+| `--version` | `-version` | | All | Says which release this is. |
+
 ## Game data and mods
 
 | Option | Other spellings | Argument | Runtime | What it does |
@@ -186,13 +193,18 @@ Console commands are listed in [Console commands](console-commands.md).
 
 ## Recording and playing demos
 
+These work in every game. [Demos and live streaming](../multiplayer/demos.md)
+explains them.
+
 | Option | Other spellings | Argument | Runtime | What it does |
 | --- | --- | --- | --- | --- |
-| `--record` | `-r` | | Duke, RR | Records a demo. |
-| `--playback` | `-pb` | file, optional | Duke | Plays a demo file. `.dmo` is added when the name has no extension. |
-| `-d<file>` | `--demo` | file | Duke, RR | Plays a demo file. |
-| `--record`, `--playback` | | file for playback | SW | Records or plays a demo. `-dr<file>` and `-dp<file>` do the same with the file name attached. |
-| `-record`, `-playback` | | | Exhumed | Records to or plays from the file `DATA.VCR`. |
+| `--record` | `-record`, `-r` | file, optional | All | Records every match as a demo (`.dmo`), one file per map. |
+| `--playback` | `-playback`, `-pb`, `-d<file>` | file or web address | All | Plays a demo. If the match is still being played, you watch it live. Naming a `.dmo` file or the address of one alone does the same. |
+| `--stream-demo` | | web address, file or folder | All | Streams every match live while it is played, as one `.dmo` file that grows. Records it too. |
+| `--stream-delay` | | seconds | All | Sends the stream that much later, up to 3600. |
+
+The short forms with one dash cannot be used together with a network game's
+options; write `--record` there.
 
 ## Multiplayer with `-net`
 
@@ -213,7 +225,7 @@ The Duke, SW and Exhumed runtimes start network games with `-net`.
 | `--nolagcomp` | `--no-lagcomp` | | Duke, SW, Blood, RR, Exhumed | Host: no lag compensation. Shots that hit at once are tried against where the other players are when the host plays the shot, not where the shooter saw them. See [Lag compensation](../multiplayer/hosting.md#lag-compensation). |
 | `--noweb` | `--no-web` | | Duke, SW, Blood, RR, Exhumed | Host: do not take players who join from a web browser. See [Players in a web browser](../multiplayer/web-players.md). |
 | `--clientport` | `-clientport` | port | Duke, SW, Blood, RR, Exhumed | Player: the UDP port this computer joins from, 1025 to 65534. In Duke, SW and Exhumed it is the same as `/p<port>` in the `-net` words and can stand before or after `-net`; a `/p` given there wins. Without it a player uses 23513 (Duke, SW, Exhumed; another free port when that one is taken) or any free port (Blood, RR). |
-| `--zeroping` | | | Duke | Shows where your own bullets hit (pistol, shotgun, chaingun) at once instead of waiting for the server. Each player sets this for themselves. |
+| `--zeroping` | `-zeroping`, `-zp` | `on` or `off` | Duke, SW, Blood, RR, Exhumed | Your own shots are shown and heard the moment you fire, not when the host has answered. On by default; `--zeroping=off` or `-zp=off` turns it off. `false` and `no`, `true` and `yes` work too, in capital letters as well. Each player sets this for themselves. See [Zero ping](../multiplayer/playing-online.md#optional-settings-for-your-own-game). |
 | `--nplayers` | `-np` | number | Exhumed, RR | Number of players to wait for before the match starts. The default is 2. |
 | `--netfile` | `-nf` | file | Exhumed, RR | Host: send this file to players who join. Blood accepts `--netfile` only. |
 

@@ -126,7 +126,7 @@ uint16_t G_CountOldSaves(void);
 int32_t G_SavePlayer(savebrief_t & sv, bool isAutoSave);
 char *G_SaveNetSnapshot(int32_t *length, bool forRepair = false);
 uint8_t *G_SaveNetSnapshotInto(int32_t head, int32_t slack, int32_t *length, int32_t *cap);
-int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace = false);
+int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace = false, bool demo = false);
 // NNBuild: around a load in place, what the drawing code keeps in the arrays it reads (savegame.cpp)
 void G_NetSnapshotKeepOwn(void);
 void G_NetSnapshotOwnBack(void);

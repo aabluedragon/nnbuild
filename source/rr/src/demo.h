@@ -50,9 +50,7 @@ extern int32_t g_demo_totalCnt;
 
 int32_t G_PlaybackDemo(void);
 void Demo_PrepareWarp(void);
-void G_CloseDemoWrite(void);
-void G_DemoRecord(void);
-void G_OpenDemoWrite(void);
+// (Recording a match, and watching it again: matchdemo.cpp.)
 
 void Demo_PlayFirst(int32_t prof, int32_t exitafter);
 void Demo_SetFirst(const char *demostr);

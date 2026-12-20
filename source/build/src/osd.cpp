@@ -1900,8 +1900,11 @@ void OSD_WritePendingLines(void)
 //
 // OSD_DispatchQueued() -- Executes any commands queued in the buffer
 //
+void (*g_osdBeforeQueued)(void);
 void OSD_DispatchQueued(void)
 {
+    if (g_osdBeforeQueued)
+        g_osdBeforeQueued();
     if (!osd->history.exec)
         return;
 
@@ -2010,8 +2013,10 @@ static char *osd_strtoken(char *s, char **ptrptr, int *restart)
 }
 
 #define MAXPARMS 256
+int32_t g_osdDispatched;
 void OSD_Dispatch(const char *cmd, bool silent)
 {
+    g_osdDispatched++;
     char *workbuf = Xstrdup(cmd);
     char *state   = workbuf;
     char *wtp;

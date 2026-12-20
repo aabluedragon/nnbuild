@@ -18,6 +18,8 @@ This page lists what NNBuild adds on top of that, in plain language.
 - Play as one of the enemies
 - Build maps in a built-in editor that several people can use at the same time
 - Write mods in JavaScript or TypeScript and debug them in VS Code
+- Record matches as small demo files, go to any moment of them, and stream a
+  match live to viewers in NNBuild or a web browser
 
 ---
 
@@ -67,6 +69,11 @@ This page lists what NNBuild adds on top of that, in plain language.
   browser players come in on the same port as everyone else. See
   [Players in a web browser](https://nnb.nukemnet.com/multiplayer/web-players.html).
 
+- **Your shots show at once.** However slow your connection is, your weapon
+  fires, sounds and moves the moment you press the key, and the sparks or blood
+  of a bullet show right away, in every game. The host still decides what was
+  hit.
+
 ### While you play
 
 - **No more frozen matches.** If one player's connection stalls, everyone sees
@@ -89,9 +96,6 @@ This page lists what NNBuild adds on top of that, in plain language.
 - **A lost packet costs a moment, not a freeze.** What must arrive is sent
   again before anybody can know it was lost, so a connection that loses a few
   percent of its packets plays nearly as well as a clean one.
-- **Instant-feeling shots (optional).** A "zero ping" option shows where your
-  own bullets hit the moment you fire, instead of waiting for the server to
-  answer. It covers the pistol, the shotgun and the chaingun.
 - **No-wait mode (optional).** A host can choose a mode where the match never
   waits for a slow player. Only the slow player feels the delay.
 - **Mixed computers.** Windows, Linux and Mac players can share a match.
@@ -130,6 +134,22 @@ This page lists what NNBuild adds on top of that, in plain language.
   online, changing maps, removing players.
 
 ---
+
+## Demos and live streams
+
+- **Record any match.** `--record`, or `record` in the console, writes a small
+  `.dmo` file for every map, in every game.
+- **Watch it like a video.** Drag the timeline to any moment, forwards or
+  backwards, play it from 1/8 to 16 times the speed, and look through the eyes
+  of any player. Save the map you are watching with one key.
+- **Maps and mods come along.** A demo knows which maps and mods it was recorded
+  with. What you do not have is taken out of the demo or downloaded from
+  NukemNet's database, and checked.
+- **Stream a match live.** `--stream-demo` puts the demo on a web server while
+  the match is played. Viewers open it in NNBuild or a web browser, a few seconds
+  behind, and can go back at any time. It takes a small part of what video needs.
+- **In a web page.** A site can show demos and live streams of NNBuild in a
+  frame that starts right with the first picture.
 
 ## Several games in one program
 

@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "tile.h"
 #include "sfx.h"
 #include "sound.h"
+#include "weapon.h"
 
 #define kMaxClients 64
 static void (*clientCallback[kMaxClients])(int, void *);
@@ -39,6 +40,12 @@ int qavRegisterClient(void(*pClient)(int, void *))
     clientCallback[nClients] = pClient;
 
     return nClients++;
+}
+
+void qavCallClient(int nCallback, int nTrigger, void *pData)
+{
+    dassert(nCallback >= 0 && nCallback < nClients);
+    clientCallback[nCallback](nTrigger, pData);
 }
 
 static void DrawFrame(int x, int y, TILE_FRAME *pTile, int stat, int shade, int palnum, int uniqid = 0)
@@ -131,11 +138,16 @@ void QAV::Play(int start, int end, int nCallback, void *pData)
                 if (pSound->sndRange > 0 && !VanillaMode()) 
                     sound += Random((pSound->sndRange == 1) ? 2 : pSound->sndRange);
                 
+                gWeaponSoundKey = pSound->sound;    // NNBuild
                 if (nSprite == -1) PlaySound(sound);
                 else PlaySound3D(&sprite[nSprite], sound, 16+pSound->priority, 6);
+                gWeaponSoundKey = -1;
             }
             
             if (pFrame->nCallbackId > 0 && nCallback != -1) {
+                if (nCallback == kQavWeaponShot)    // NNBuild
+                    WeaponShot(pFrame->nCallbackId, pData);
+                else
                 clientCallback[nCallback](pFrame->nCallbackId, pData);
             }
         }

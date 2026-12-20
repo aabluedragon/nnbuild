@@ -475,7 +475,7 @@ char *LoadSave::SaveNetRepair(int *pnSize, int nHead, int *pnCap)
 // saved game is wanted here: the sounds play on, the view, the menu, the
 // clock and the input of this computer stay, and the tick counts are the
 // caller's to set (netResyncLoad, network.cpp).
-void LoadSave::LoadNetRepair(const char *pData, int nSize)
+void LoadSave::LoadNetRepair(const char *pData, int nSize, bool bNewLevel)
 {
     // This computer's own, though a saved game holds it: its clock, the map
     // as far as this player has seen it, what its last picture drew.
@@ -495,7 +495,8 @@ void LoadSave::LoadNetRepair(const char *pData, int nSize)
     // animation has run, which the renderer keeps with the sprite: it would
     // start again. Since the state stream a state is taken ten times a
     // second, and neither may show.
-    SectorLightingNote();
+    if (!bNewLevel)
+        SectorLightingNote();
     static uint32_t myAnimTims[kMaxSprites];
     static int16_t myAnimCur[kMaxSprites];
     for (int i = 0; i < kMaxSprites; i++)
@@ -520,6 +521,8 @@ void LoadSave::LoadNetRepair(const char *pData, int nSize)
     bNetSnapshot = bNetRepair = false;
 
     totalclock = nMyClock;
+    if (!bNewLevel)
+    {
     memcpy(show2dsector, myShow2dSector, sizeof(show2dsector));
     memcpy(show2dwall, myShow2dWall, sizeof(show2dwall));
     memcpy(show2dsprite, myShow2dSprite, sizeof(show2dsprite));
@@ -531,6 +534,7 @@ void LoadSave::LoadNetRepair(const char *pData, int nSize)
     {
         spriteext[i].mdanimtims = myAnimTims[i];
         spriteext[i].mdanimcur = myAnimCur[i];
+    }
     }
 
     // What the game keeps outside its saved game and makes from it. The

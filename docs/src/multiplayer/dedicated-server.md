@@ -111,6 +111,12 @@ nnbuild --headless --startnow --name ARENA --coop 1 --volume 1 --level 1 \
 Scripts run on the servers of the other games too; the command lines are in
 [In the other games](../modding/server-scripts.md#in-the-other-games).
 
+## Record and stream the matches
+
+Add `--record` to keep every match as a demo, or `--stream-demo <address>` to let
+people watch it live in NNBuild or in a browser. A server records while somebody
+plays. See [Demos and live streaming](demos.md).
+
 ## Control through MCP
 
 MCP is an open standard that lets an AI assistant operate a program. A server

@@ -63,6 +63,26 @@ Multiplayer menu uses.
 | [`cl_joysmoothing`](#cl_joysmoothing) | Each player | Smooth the controller. |
 | [`cl_swapjoysticks`](#cl_swapjoysticks) | Each player | Swap the two controller sticks. |
 | [`wt_commentary`](#wt_commentary) | Each player | World Tour developer commentary. |
+| [`record`, `stoprecord`](#demos) | Anyone, in every game | Record the matches as demos. |
+| [`demos`, `playdemo`](#demos) | Anyone, in every game | List the demos, and watch one. |
+
+## Demos
+
+These work in every game. [Demos and live streaming](../multiplayer/demos.md)
+has the details.
+
+```text
+record [file]
+stoprecord
+demos
+playdemo <number, file or web address>
+```
+
+- `record` records every match from now on, one `.dmo` file per map.
+- `stoprecord` ends the recording.
+- `demos` lists the demos in the game's folder, the newest last.
+- `playdemo` plays one: its number in that list, a file, or a web address. If the
+  match is still being played, you watch it live.
 
 ## Players
 

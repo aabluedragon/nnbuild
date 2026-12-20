@@ -79,7 +79,7 @@ See the GNU General Public License for more details.
 #include "keys.h"
 #include "names2.h"
 #include "panel.h"
-#include "nnbfire.h"
+#include "nnbzeroping.h"
 #include "game.h"
 #include "tags.h"
 #include "lists.h"
@@ -101,6 +101,8 @@ See the GNU General Public License for more details.
 #include "text.h"
 #include "sounds.h"
 #include "latejoin.h"
+#include "demo.h"
+#include "nnbdemofile.h"
 
 // What the second byte of a PACKET_TYPE_LATEJOIN packet says.
 enum
@@ -1597,7 +1599,7 @@ void SW_NetResyncTestSlowTick(void)
         NNB_ResyncTestSlowTick((int32_t)movefifoplc);
 }
 
-int SW_NetResyncRerun(void) { return s_resyncRerun; }
+int SW_NetResyncRerun(void) { return s_resyncRerun || SW_DemoQuiet(); }
 int SW_NetResyncQuiet(void) { return s_resyncRerun || NNB_ResyncPlayerQuiet(&s_resyncPlayer); }
 int SW_NetResyncGaveUp(void) { return s_resyncGaveUp; }
 
@@ -1635,7 +1637,8 @@ void SW_NetResyncTickEnd(void)
 // gets a whole one.
 void SW_NetResyncNewCount(void)
 {
-    NNB_FireFeedback() = {};
+    pWeaponAheadReset();
+    NNB_ZpReset();
     NNB_ResyncHostNewCount(s_resyncHost, MAX_SW_PLAYERS_REG);
     NNB_ResyncPlayerNewCount(&s_resyncPlayer);
     // The state stream: the next state is a key of the new count, and a
@@ -2116,4 +2119,112 @@ void SW_NetResyncPacket(int from, const uint8_t *pkt, int len)
         break;
     }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Demos (demo.cpp): the state of state sync, with what loads the level it is
+// of in front: the level, the skill, the rules, the user map, and where
+// everybody was (lag compensation).
+// ---------------------------------------------------------------------------
+extern char UserMapName[80];
+extern short PlayingLevel;
+void *Net_RewindKept(size_t *size);     // network.cpp
+
+uint8_t *SW_DemoState(int32_t *size)
+{
+    int32_t len = 0, tick = 0;
+    uint8_t *const state = ResyncWrite(&len, &tick);
+    if (!state)
+        return nullptr;
+    size_t rewindSize = 0;
+    void const *const rewind = Net_RewindKept(&rewindSize);
+    size_t const head = 4 + 2 + 1 + sizeof(gNET) + sizeof(UserMapName) + 4 + rewindSize;
+    auto const out = (uint8_t *)malloc(head + (size_t)len);
+    if (out)
+    {
+        nnb_writer_t w = NNB_Writer(out, (int)head);
+        NNB_Put32(&w, (uint32_t)sizeof(gNET));
+        NNB_Put16(&w, (uint16_t)PlayingLevel);
+        NNB_Put8(&w, (uint8_t)(int8_t)Skill);
+        NNB_PutBytes(&w, &gNet, sizeof(gNET));
+        NNB_PutText(&w, UserMapName[0] ? NNB_DemoSafeName(UserMapName).c_str() : "", sizeof(UserMapName));
+        NNB_Put32(&w, (uint32_t)rewindSize);
+        NNB_PutBytes(&w, rewind, (int)rewindSize);
+        memcpy(out + head, state, (size_t)len);
+        *size = (int32_t)head + len;
+    }
+    free(state);
+    return out;
+}
+
+// The world becomes the state's; <newLevel>: the level it is of is not loaded.
+// NULL, or why it could not.
+const char *SW_DemoLoad(const uint8_t *bytes, int32_t size, bool newLevel)
+{
+    static char const other[] = "its states are of another version of NNBuild";
+    int const fixed = 4 + 2 + 1 + (int)sizeof(gNET) + (int)sizeof(UserMapName) + 4;
+    if (size < fixed)
+        return other;
+    nnb_reader_t r = NNB_Reader(bytes, size);
+    if (NNB_Get32(&r) != sizeof(gNET))
+        return other;
+    int const level = (int16_t)NNB_Get16(&r), skill = (int8_t)NNB_Get8(&r);
+    gNET rules;
+    NNB_GetBytes(&r, &rules, sizeof(rules));
+    char map[sizeof(UserMapName)];
+    NNB_GetText(&r, map, sizeof(map));
+    gNet = rules;
+    size_t mine = 0;
+    void *const rewind = Net_RewindKept(&mine);
+    uint32_t const rewindSize = NNB_Get32(&r);
+    if (rewindSize != mine || (uint32_t)(size - fixed) < rewindSize)
+        return other;
+
+    nnb_state_t state;
+    if (!NNB_StateOpenEx(&state, bytes + fixed + rewindSize, size - fixed - (int32_t)rewindSize, NNB_GAME_SW, SW_NetSnapshotFormat(), true))
+        return state.error;
+    int32_t saveSize = 0;
+    const uint8_t *const save = NNB_StateFind(&state, RESYNC_SECTION, &saveSize);
+    int32_t const tick = (int32_t)state.tick;
+    if (!save || saveSize <= 0)
+    {
+        NNB_StateFree(&state);
+        return "a state in it is missing a part";
+    }
+
+    if (newLevel)
+    {
+        // As a newcomer to a match does (SW_NetLateJoinClient).
+        static bool loaded;
+        if (loaded)
+            TerminateLevel();
+        loaded = true;
+        Level = (short)level;
+        Skill = (short)skill;
+        gNet = rules;
+        Bstrncpyz(UserMapName, map, sizeof(UserMapName));
+        NewGame = TRUE;
+        InitLevel();
+        if (Bstrcasecmp(CacheLastLevel, LevelName) != 0)
+            DoTheCache();
+    }
+    int soundsEnded = 0;
+    if (!newLevel)
+        Sounds3DKeepBegin();
+    int const failed = SW_LoadNetStateInPlace(save, (size_t)saveSize, newLevel);
+    if (!newLevel)
+        Sounds3DKeepEnd(TRUE, &soundsEnded, FALSE);
+    NNB_StateFree(&state);
+    if (failed)
+        return "the game could not load a state of it";
+
+    memcpy(rewind, bytes + fixed, rewindSize);
+    movefifoplc = (unsigned int)tick;
+    for (int i = 0; i < MAX_SW_PLAYERS_REG; i++)
+        Player[i].movefifoend = (unsigned int)tick;
+    CommPlayers = 0;
+    int i;
+    TRAVERSE_CONNECT(i)
+        CommPlayers++;
+    return nullptr;
 }

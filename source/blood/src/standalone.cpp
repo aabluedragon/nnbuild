@@ -12,6 +12,7 @@
 
 #include "build.h"
 #include "baselayer.h"
+#include "nnbstandalone.h"
 
 int Blood_app_main(int argc, char const * const * argv);   // blood.cpp
 const char *Blood_G_DefaultDefFile(void);                   // common.cpp
@@ -19,7 +20,7 @@ void Blood_faketimerhandler(void);                          // network.cpp
 
 int app_main(int argc, char const * const * argv)
 {
-    return Blood_app_main(argc, argv);
+    return NNB_StandaloneMain(argc, argv, "blood", Blood_app_main);
 }
 
 const char *G_DefaultDefFile(void)

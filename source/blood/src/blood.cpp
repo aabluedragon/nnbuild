@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "controls.h"
 #include "credits.h"
 #include "demo.h"
+#include "matchdemo.h"
 #include "dude.h"
 #include "endgame.h"
 #include "eventq.h"
@@ -71,6 +72,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "trig.h"
 #include "triggers.h"
 #include "view.h"
+#include "nnbzeroping.h"
 #include "warp.h"
 #include "weapon.h"
 #include "weather.h"
@@ -171,6 +173,22 @@ static int BloodCrossplayLoadPlainBuildMap(char const *mapName, vec3_t *startPos
     }
 
     return loadStatus;
+}
+
+// The art a map of another game is drawn with. For a demo of one: the state it
+// begins with has the numbers the tiles get here.
+void G_LoadLevelArt(const char *pzLevel)
+{
+    char zMap[BMAX_PATH];
+    vec3_t pos;
+    int16_t nAng, nSector;
+    artCrossplayResetLevel();
+    dbInit();
+    if (BloodCrossplayLoadPlainBuildMap(pzLevel, &pos, &nAng, &nSector, zMap, sizeof(zMap)) < 0)
+        return;
+    artCrossplayCaptureMapSprites();
+    artCrossplayPrepareForeignMapArt(zMap);
+    artCrossplayApplyMapTileRemap();
 }
 
 double g_gameUpdateTime, g_gameUpdateAndDrawTime;
@@ -588,7 +606,7 @@ void PrecacheExtraTextureMaps(int nTile)
 void PreloadCache(void)
 {
     char tempbuf[128];
-    if (gDemo.bPlaying)
+    if (gDemo.bPlaying || NNB_DemoWatched())
         return;
     gSysRes.PurgeCache();
     gSoundRes.PurgeCache();
@@ -1507,8 +1525,14 @@ void ProcessFrame(void)
         TickAgain() { netResyncTickBegin(); }
         ~TickAgain() { netResyncTickEnd(); }
     } tickAgain;
+    struct DemoTick     // and the demo being recorded (matchdemo.cpp) has every tick that was run
+    {
+        DemoTick() { BL_DemoTickBegin(); }
+        ~DemoTick() { BL_DemoTickEnd(); }
+    } demoTick;
     VanillaModeUpdate();
     netRewindRecord();   // NNBuild, lag compensation: where every player is at the start of this tick
+    NNB_ZpTick();
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
         if (gDemo.bRecording) // quantize to demo formatted input
@@ -1549,7 +1573,7 @@ void ProcessFrame(void)
             // remained went on as if somebody else had left: no quit, and a
             // view of its own removed player (sector -1, a weather.cpp or
             // gameutil.cpp assertion on the way out).
-            const bool bMe = i == myconnectindex;
+            const bool bMe = i == myconnectindex && !BL_DemoWatching();
             netBroadcastPlayerLogoff(i);
             if (bMe)
             {
@@ -1565,6 +1589,8 @@ void ProcessFrame(void)
         {
             const char bSinglePlayer = (gGameOptions.nGameType == kGameTypeSinglePlayer) && (numplayers == 1);
             gPlayer[i].input.keyFlags.restart = 0;
+            if (BL_DemoWatching())  // (the level that starts now, or the game that is loaded, is in the demo)
+                return;
             if (gGameOptions.bPermaDeath && bSinglePlayer) // quit to main menu
             {
                 gQuitGame = true;
@@ -1594,17 +1620,12 @@ void ProcessFrame(void)
     viewClearInterpolations();
     if (!gDemo.bPlaying)
     {
-        if (gPaused || gEndGameMgr.at0 || (gGameOptions.nGameType == kGameTypeSinglePlayer && (gGameMenuMgr.m_bActive || (!gDemo.bRecording && ((osd->flags & OSD_DRAW) == OSD_DRAW)))))
+        if (gPaused || gEndGameMgr.at0 || (!BL_DemoWatching() && gGameOptions.nGameType == kGameTypeSinglePlayer && (gGameMenuMgr.m_bActive || (!gDemo.bRecording && ((osd->flags & OSD_DRAW) == OSD_DRAW)))))
             return;
         if (gDemo.bRecording)
             gDemo.Write(gFifoInput[(gNetFifoTail-1)&255]);
-        else if ((gGameOptions.nGameType == kGameTypeSinglePlayer) && (numplayers == 1)) // always use current global settings for player while in single-player
-        {
-            gProfile[myconnectindex].nAutoAim = gAutoAim;
-            gProfile[myconnectindex].nWeaponSwitch = gWeaponSwitch;
-            gProfile[myconnectindex].bWeaponFastSwitch = gWeaponFastSwitch;
-            gProfile[myconnectindex].nWeaponHBobbing = gWeaponHBobbing;
-        }
+        else if ((gGameOptions.nGameType == kGameTypeSinglePlayer) && (numplayers == 1) && !BL_DemoWatching()) // always use current global settings for player while in single-player
+            playerTakeSettings(&gProfile[myconnectindex]);
     }
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
@@ -1643,7 +1664,7 @@ void ProcessFrame(void)
     gFrame++;
     gFrameClock += kTicsPerFrame;
     netTestHooks();
-    if ((gGameOptions.uGameFlags&kGameFlagContinuing) && !gStartNewGame)
+    if ((gGameOptions.uGameFlags&kGameFlagContinuing) && !gStartNewGame && !BL_DemoWatching())
     {
         ready2send = 0;
         if (gNetPlayers > 1 && gNetMode == NETWORK_SERVER && gPacketMode == PACKETMODE_1 && myconnectindex == connecthead)
@@ -1701,6 +1722,8 @@ SWITCH switches[] = {
     { "statekb", 123, 1 },   // NNBuild: host: at most this many KB a second of it to each player
     { "nolagcomp", 124, 0 }, // NNBuild: host: no lag compensation (glue/nnbrewind.h)
     { "no-lagcomp", 124, 0 },
+    { "zeroping", 126, kOptOnOff }, // NNBuild: this player's own shots are shown at once, the default (glue/nnbzeroping.h)
+    { "zp", 126, kOptOnOff },
     { "headless", 84, 0 },   // NNBuild: windowless server (engine sets g_forceHeadless)
     { "dedicated", 84, 0 },
     { "console", 84, 0 },
@@ -1815,9 +1838,7 @@ void PrintHelp(void)
         "-noautoload\tDisable loading from autoload directory\n"
         "-nodemo\t\tNo Demos\n"
         "-nodudes\tNo monsters\n"
-        //"-playback\tPlay back a demo\n"
         "-pname\t\tOverride player name setting from config file\n"
-        //"-record\t\tRecord demo\n"
         "-validate\t\tRun DOS 1.21 compatibility unit test\n"
         "-rff\t\tSpecify an RFF file for Blood game resources\n"
         "-server [players]\tStart a multiplayer server\n"
@@ -1886,8 +1907,6 @@ void PrintHelp(void)
     puts("-quick        Skip Intro screens and get right to the game");
     puts("-pname        Override player name setting from config file");
     puts("-map          Specify a user map");
-    puts("-playback     Play back a demo");
-    puts("-record       Record a demo");
     puts("-validate     Run DOS 1.21 compatibility unit test");
     puts("-art          Specify an art base file name");
     puts("-snd          Specify an RFF Sound file name");
@@ -1991,6 +2010,14 @@ void ParseOptions(void)
         {
             nnb_netarg_ctx const cx = {};
             NNB_NetArg(&cx, "--nolagcomp", NULL);
+            break;
+        }
+        case 126: // NNBuild: --zeroping [on|off], also as --zeroping=<on|off>
+        {
+            nnb_netarg_ctx const cx = {};
+            char arg[64];
+            Bsnprintf(arg, sizeof(arg), OptArgc ? "--zeroping=%s" : "--zeroping", OptArgc ? OptArgv[0] : "");
+            NNB_NetArg(&cx, arg, NULL);
             break;
         }
         case 125: // NNBuild: -mp_spawnweap <n>: what the menu's "spawn with weapon" offers, for a host started without the menu
@@ -2350,6 +2377,15 @@ void ParseOptions(void)
 #endif
             break;
         }
+    }
+    // NNBuild: -map starts a game of one's own on a map. A host means the map of
+    // its match with it, as -mp_map (its match ran as a single-player game,
+    // and the players who joined were dropped); a player gets the host's.
+    if (bAddUserMap && gNetMode != NETWORK_NONE)
+    {
+        if (gNetMode == NETWORK_SERVER && !zUserMapName[0])
+            Bstrncpyz(zUserMapName, gUserMapFilename, sizeof(zUserMapName));
+        bAddUserMap = 0;
     }
 #if 0
     if (bAddUserMap)
@@ -2719,6 +2755,8 @@ RESTART:
         goto RESTART;
     }
     UpdateNetworkMenus();
+    if (gNetMode == NETWORK_NONE)
+        BL_PlayDemoFile();      // the demo asked for, if one is (matchdemo.cpp)
     if (!gDemo.bRecording && gDemo.nDemosFound > 0 && gGameOptions.nGameType == kGameTypeSinglePlayer && !bNoDemo)
         gDemo.SetupPlayback(NULL);
     viewSetCrosshairColor(CrosshairColors.r, CrosshairColors.g, CrosshairColors.b);
@@ -2960,12 +2998,19 @@ RESTART:
         //    gStartNewGame = 0;
         //    gQuitGame = 1;
         //}
+        if (g_nnbDemoPlay[0] && gNetMode == NETWORK_NONE)   // a demo is asked for in the running game: from the start (RESTART, above)
+        {
+            gGameMenuMgr.Deactivate();
+            gQuitGame = gRestartGame = true;
+            break;
+        }
         if (gStartNewGame)
             StartLevel(&gGameOptions);
         netLateJoinUpdate(); // NNBuild: a player comes into the running match
         netResyncUpdate();   // NNBuild: state sync, the host's state repairs a player's in place
     }
     ready2send = 0;
+    BL_DemoStop();
     if (gDemo.bRecording)
         gDemo.Close();
     if (gRestartGame)

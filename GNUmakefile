@@ -763,7 +763,6 @@ endif
 
 ifeq ($(PLATFORM),DARWIN)
     LIBS += -lFLAC \
-            -lcurl \
             -Wl,-framework,Cocoa -Wl,-framework,Carbon \
             -Wl,-framework,CoreMIDI -Wl,-framework,AudioUnit \
             -Wl,-framework,AudioToolbox -Wl,-framework,IOKit
@@ -897,6 +896,7 @@ ifeq ($(PLATFORM),EMSCRIPTEN)
         -sFORCE_FILESYSTEM=1 -lidbfs.js \
         -sEXPORTED_RUNTIME_METHODS=FS,callMain,IDBFS,ENV \
         --js-library platform/web/webnet-lib.js \
+        --js-library platform/web/nnbhttp-lib.js \
         $(foreach f,$(wildcard platform/web/webnet-rtc.js platform/web/webnet-wt.js),--pre-js $(f)) \
         $(WEB_LDFLAGS)
     ifneq (0,$(USE_OPENGL))
@@ -942,6 +942,7 @@ nnbuild_game_proper := NNBuild
 
 nnbuild_game_objs := \
     gameselect.cpp \
+    update.cpp \
     actors.cpp \
     anim.cpp \
     chatpipe.cpp \
@@ -949,6 +950,7 @@ nnbuild_game_objs := \
     config.cpp \
     common.cpp \
     crossplay_dukeai.cpp \
+    demo.cpp \
     discord.cpp \
     dnames.cpp \
     dukebot.cpp \
@@ -1259,7 +1261,7 @@ blood_merge_srcs := \
     aicaleb.cpp aicerber.cpp aicult.cpp aigarg.cpp aighost.cpp aigilbst.cpp \
     aihand.cpp aihound.cpp aiinnoc.cpp aipod.cpp airat.cpp aispid.cpp \
     aitchern.cpp aizomba.cpp aizombf.cpp asound.cpp barf.cpp callback.cpp \
-    chatpipe.cpp choke.cpp common.cpp config.cpp controls.cpp db.cpp demo.cpp \
+    chatpipe.cpp choke.cpp common.cpp config.cpp controls.cpp db.cpp demo.cpp matchdemo.cpp \
     dude.cpp endgame.cpp eventq.cpp fire.cpp fx.cpp gamemenu.cpp gameutil.cpp \
     getopt.cpp gfx.cpp gib.cpp globals.cpp gui.cpp inifile.cpp iob.cpp \
     levels.cpp loadsave.cpp map2d.cpp menu.cpp messages.cpp mirrors.cpp \
@@ -1309,7 +1311,7 @@ rr_obj := $(obj)/rr
 rr_cflags := -I$(source)/glue -I$(rr_src) -Wno-c++11-narrowing -Wno-narrowing
 rr_game_deps := audiolib mact
 rr_merge_srcs := \
-    actors.cpp anim.cpp cheats.cpp cmdline.cpp common.cpp config.cpp demo.cpp \
+    actors.cpp anim.cpp cheats.cpp cmdline.cpp common.cpp config.cpp demo.cpp matchdemo.cpp \
     filestream.cpp game.cpp gamedef.cpp gameexec.cpp gamestructures.cpp gamevars.cpp \
     global.cpp grpscan.cpp input.cpp menus.cpp namesdyn.cpp net.cpp osdcmds.cpp \
     osdfuncs.cpp player.cpp playmve.cpp premap.cpp rrdh.cpp rts.cpp savegame.cpp \
@@ -1358,7 +1360,7 @@ exhumed_merge_srcs := \
     queen.cpp ra.cpp ramses.cpp random.cpp rat.cpp record.cpp rex.cpp roach.cpp \
     runlist.cpp save.cpp scorp.cpp sequence.cpp serial.cpp set.cpp snake.cpp \
     sound.cpp spider.cpp status.cpp stream.cpp switch.cpp text2.cpp timer.cpp \
-    trigdat.cpp nnbnet.cpp version.cpp view.cpp wasp.cpp kexmenu.cpp kexbreak.cpp kexmovie.cpp kexinv.cpp kexvlight.cpp kextactile.cpp \
+    trigdat.cpp nnbnet.cpp matchdemo.cpp version.cpp view.cpp wasp.cpp kexmenu.cpp kexbreak.cpp kexmovie.cpp kexinv.cpp kexvlight.cpp kextactile.cpp \
 
 # The program that holds Exhumed/PowerSlave alone ("make kexhumed", for the web
 # build "make kexhumed.js PLATFORM=EMSCRIPTEN"), as for Blood above.

@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 #include "player.h"
 #include "nnbnet.h"
+#include "matchdemo.h"
 #include "runlist.h"
 #include "exhumed.h"
 #include "names.h"
@@ -1405,7 +1406,7 @@ int AddAmmo(int nPlayer, int nWeapon, int nAmmoAmount)
 
     PlayerList[nPlayer].nAmmo[nWeapon] = nAmmoAmount;
 
-    if (nPlayer == nLocalPlayer)
+    if (nPlayer == nLocalPlayer && !g_gunAhead)
     {
         if (nWeapon == nCounterBullet) {
             SetCounter(nAmmoAmount);
@@ -2311,7 +2312,9 @@ void PlayerCheckItemPickup(int nPlayer, int nPickupSprite, int valueFlag)
                     levelnew = 100;
                     menu_GameSave(SavePosition);
                 }
-                if (!bInDemo) {
+                if (ExDemo_Watching())
+                    levelnew = 100;     // (what came after is in the demo)
+                else if (!bInDemo) {
                     FinishLevel();
                 }
                 else {
@@ -3596,11 +3599,15 @@ loc_1BD2E:
                         }
                         else
                         {
-                            if (CDplaying()) {
+                            if (ExDemo_Watching())
+                                ;       // (the demo goes on with what came after, or ends)
+                            else if (CDplaying()) {
                                 fadecdaudio();
                             }
 
-                            if (levelnum == 20) {
+                            if (ExDemo_Watching())
+                                ;
+                            else if (levelnum == 20) {
                                 DoFailedFinalScene();
                             }
                             else {

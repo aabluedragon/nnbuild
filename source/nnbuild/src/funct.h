@@ -114,7 +114,12 @@ extern int A_InsertSprite(int whatsect,int s_x,int s_y,int s_z,int s_pn,int s_s,
 extern int A_Spawn(int j,int pn);
 extern void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t smoothratio);
 extern int main(int argc,char **argv);
-extern void G_OpenDemoWrite(void);
+extern void G_DemoTickBegin(void);     // demos: demo.cpp
+extern void G_DemoTickInputs(void);
+extern void G_DemoTickEnd(void);
+extern void G_DemoCut(void);
+extern void G_DemoNewCount(void);
+extern bool G_PlayDemoFile(void);
 extern void G_CloseDemoWrite(void);
 extern void A_SpawnWallGlass(int i,int wallnum,int n);
 extern void A_SpawnGlass(int i,int n);

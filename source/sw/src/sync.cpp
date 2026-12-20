@@ -130,33 +130,6 @@ EnemySync(void)
         updatecrc(crc, (spr->ang) & 255);
     }
 
-#if 0
-    extern char DemoTmpName[];
-    //DSPRINTF(ds, "Demo Tmp Name %s", DemoTmpName);
-    MONO_PRINT(ds);
-
-    {
-        if (Once < 1 && DemoTmpName[0] != '\0')
-        {
-            FILE *fout;
-
-            Once++;
-            fout = fopen(DemoTmpName, "wb");
-
-            //DSPRINTF(ds, "Demo Tmp Name %s", DemoTmpName);
-            MONO_PRINT(ds);
-
-            TRAVERSE_SPRITE_STAT(headspritestat[STAT_ENEMY], j, nextj)
-            {
-                spr = &sprite[j];
-
-                fprintf(fout, "num %d, spr->x %d, spr->y %d, spr->z %d, spr->ang %d, spr->picnum %d\n", j, spr->x, spr->y, spr->z, spr->ang, spr->picnum);
-            }
-            fclose(fout);
-        }
-    }
-#endif
-
     return (uint8_t) crc & 255;
 }
 
@@ -332,6 +305,24 @@ void SyncReset(void)
     NNB_SyncSetup(&g_swSync, count, 1, 4, 1, SyncNames);
     memset(sync_first, 0, sizeof(sync_first));
     sync_found = FALSE;
+}
+
+// The same values now, in one number: what a demo holds of every tick
+// (demo.cpp).
+uint32_t SW_SyncCheckNow(void)
+{
+    uint32_t h = 2166136261u ^ (uint32_t)randomseed;
+    for (int i = 0; SyncFunc[i]; i++)
+        h = (h ^ (*SyncFunc[i])()) * 16777619u;
+    short p;
+    TRAVERSE_CONNECT(p)
+    {
+        PLAYERp const pp = Player + p;
+        int const health = pp->PlayerSprite >= 0 && User[pp->PlayerSprite] ? User[pp->PlayerSprite]->Health : 0;
+        for (int v : { (int)pp->posx, (int)pp->posy, (int)pp->posz, health })
+            h = (h ^ (uint32_t)v) * 16777619u;
+    }
+    return h;
 }
 
 unsigned int SyncChecksDone(void)
@@ -625,47 +616,6 @@ void SyncTraceMove(void)
           (int)Level, MoveThingsCount, (unsigned)randomseed, players, nsprites, sprites, users, world, (int)AnimCnt,
           [] { int j; unsigned m = 0; TRAVERSE_CONNECT(j) m |= 1u << j; return m; } (), flags, SyncChecksDone());
 }
-
-
-////////////////////////////////////////////////////////////////////////
-//
-// Demo Sync recording and testing
-//
-////////////////////////////////////////////////////////////////////////
-
-extern FILE *DemoSyncFile;
-
-void
-demosync_record(void)
-{
-    int i;
-    uint8_t sync_val;
-
-    for (i = 0; SyncFunc[i]; i++)
-    {
-        sync_val = (*SyncFunc[i])();
-        fwrite(&sync_val, sizeof(sync_val), 1, DemoSyncFile);
-    }
-}
-
-void
-demosync_test(int cnt)
-{
-    int i;
-    uint8_t sync_val;
-
-    for (i = 0; SyncFunc[i]; i++)
-    {
-        fread(&sync_val, sizeof(sync_val), 1, DemoSyncFile);
-
-        if (sync_val != (*SyncFunc[i])())
-        {
-            TerminateLevel();
-            TerminateWithMsg(0, "Demo out of sync - Sync Byte Number %d - Iteration %d.", i, cnt);
-        }
-    }
-}
-
 
 
 /*

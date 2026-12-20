@@ -925,10 +925,13 @@ void BulletHitsSprite(Bullet *pBullet, short nBulletSprite, short nHitSprite, in
     runlist_DamageEnemy(nHitSprite, nBulletSprite, nDamage);
     nKexDamageType = previousDamageType;
 
+    // (--zeroping: what this player's own shot hits was shown before, gun.cpp.)
+    int const nShooter = BulletHitsAtOnce(pBullet->nType) && nBulletSprite == PlayerList[nLocalPlayer].nSprite ? nLocalPlayer : -1;
+
     if (nStat <= 90 || nStat >= 199)
     {
         if (!suppressClassicPuff)
-            BuildAnim(-1, pBulletInfo->field_C, 0, x, y, z, nSector, 40, pBulletInfo->nFlags);
+            Gun_HideShown(nShooter, BuildAnim(-1, pBulletInfo->field_C, 0, x, y, z, nSector, 40, pBulletInfo->nFlags), false);
         return;
     }
 
@@ -941,12 +944,12 @@ void BulletHitsSprite(Bullet *pBullet, short nBulletSprite, short nHitSprite, in
         case kStatExplodeTrigger:
         case kStatExplodeTarget:
             if (!suppressClassicPuff)
-                BuildAnim(-1, 12, 0, x, y, z, nSector, 40, 0);
+                Gun_HideShown(nShooter, BuildAnim(-1, 12, 0, x, y, z, nSector, 40, 0), false);
             break;
         default:
             if (!suppressClassicPuff)
             {
-                BuildAnim(-1, 39, 0, x, y, z, nSector, 40, 0);
+                Gun_HideShown(nShooter, BuildAnim(-1, 39, 0, x, y, z, nSector, 40, 0), true);
                 if (pBullet->nType > 2)
                     BuildAnim(-1, pBulletInfo->field_C, 0, x, y, z,
                               nSector, 40, pBulletInfo->nFlags);
@@ -955,6 +958,90 @@ void BulletHitsSprite(Bullet *pBullet, short nBulletSprite, short nHitSprite, in
     }
 }
 
+
+bool BulletHitsAtOnce(int nType)
+{
+    return (unsigned)BulletInfo[nType].field_4 > 30000;
+}
+
+void BackUpBullet(int *x, int *y, short nAngle);
+
+// This player's bullet, run ahead of the match (Gun_AheadTick: the body is where
+// the prediction has it): the way BuildBullet and MoveBullet find what it hits,
+// and what they and BulletHitsSprite show there. Nothing else is done.
+void ShowBulletAhead(int nPlayer, int nType, int nHeight, int nAngle, int nAim)
+{
+    auto const &info = BulletInfo[nType];
+    int const nBody = PlayerList[nPlayer].nSprite;
+    int const nDopple = nDoppleSprite[nPlayer];
+    spritetype *const pBody = &sprite[nBody];
+    int x = pBody->x, y = pBody->y, z = pBody->z + nHeight;
+    int nSector = pBody->sectnum, nHitSprite = -1, nHitWall = -1;
+    int const nTarget = nAim - 10000;
+
+    if (nTarget >= 0 && (sprite[nTarget].cstat & 0x101) && (unsigned)sprite[nTarget].sectnum < (unsigned)numsectors)
+    {
+        nHitSprite = nTarget;
+        x = sprite[nTarget].x;
+        y = sprite[nTarget].y;
+        z = sprite[nTarget].z - (GetSpriteHeight(nTarget) >> 1);
+        nSector = sprite[nTarget].sectnum;
+    }
+    else
+    {
+        if (nTarget >= 0)
+            nAim = 0;
+        while (z < sector[nSector].ceilingz && SectAbove[nSector] > -1)
+            nSector = SectAbove[nSector];
+        z = max(z, (int)sector[nSector].ceilingz);
+
+        uint16_t const nBodyStat = pBody->cstat;
+        uint16_t const nDoppleStat = (unsigned)nDopple < kMaxSprites ? sprite[nDopple].cstat : 0;
+        pBody->cstat &= ~0x101;
+        if ((unsigned)nDopple < kMaxSprites)
+            sprite[nDopple].cstat &= ~0x101;
+        exnet_rewound_t rewound[EXNET_REWOUND_MAX];
+        int const nRewound = ExNet_RewindOthers(nPlayer, 0, rewound, NULL);
+        vec3_t const start = { x, y, z };
+        hitdata_t hit;
+        hitscan(&start, nSector, Cos(nAngle), Sin(nAngle), bVanilla ? -Sin(nAim) * 8 : -nAim * 512, &hit, CLIPMASK1);
+        ExNet_RewindBack(rewound, nRewound);
+        pBody->cstat = nBodyStat;
+        if ((unsigned)nDopple < kMaxSprites)
+            sprite[nDopple].cstat = nDoppleStat;
+
+        if (hit.sect < 0 || !KexHitScanInRange(nType, x, y, z, hit.x, hit.y, hit.z))
+            return;
+        x = hit.x;
+        y = hit.y;
+        z = hit.z;
+        nSector = hit.sect;
+        nHitSprite = hit.sprite;
+        nHitWall = hit.wall;
+    }
+
+    int nSeq = info.field_C, nFlags = info.nFlags;
+    bool bBlood = false;
+    if (nHitSprite >= 0)
+    {
+        int const nStat = sprite[nHitSprite].statnum;
+        if (nStat == kStatDestructibleSprite)
+            return;
+        if (nStat == kStatAnubisDrum || nStat == 102 || nStat == kStatExplodeTrigger || nStat == kStatExplodeTarget)
+            nSeq = 12, nFlags = 0;
+        else if (nStat > 90 && nStat < 199)
+            nSeq = 39, nFlags = 0, bBlood = true;
+    }
+    else if (nHitWall >= 0)
+    {
+        BackUpBullet(&x, &y, nAngle);
+        int const nUp = RandomSize(8) << 3;
+        z += RandomBit() ? nUp : -nUp;
+    }
+    else if ((SectBelow[nSector] >= 0 && (SectFlag[SectBelow[nSector]] & kSectUnderwater)) || SectDepth[nSector])
+        return;     // (the splash is the match's)
+    Gun_ShowImpact(nSeq, nFlags, 40, x, y, z, nSector, bBlood);
+}
 
 void BackUpBullet(int *x, int *y, short nAngle)
 {
@@ -1383,6 +1470,7 @@ int MoveBullet(short nBullet)
     if ((unsigned)pBulletInfo->field_4 > 30000 && (unsigned)pSprite->owner < kMaxSprites
         && sprite[pSprite->owner].statnum == 100)
         rewindPlayer = GetPlayerFromSprite(pSprite->owner);
+    int const nShooter = rewindPlayer;  // (--zeroping: its own player has seen what it hits, gun.cpp)
 
     if (pBullet->field_10 < 30000)
     {
@@ -1648,7 +1736,7 @@ HITWALL:
                 }
                 else if (!kexExactImpact)
                 {
-                    BuildAnim(-1, pBulletInfo->field_C, 0, x2, y2, z2, hitsect, 40, pBulletInfo->nFlags);
+                    Gun_HideShown(nShooter, BuildAnim(-1, pBulletInfo->field_C, 0, x2, y2, z2, hitsect, 40, pBulletInfo->nFlags), false);
                 }
             }
             else
@@ -1668,7 +1756,7 @@ HITWALL:
                             }
 
                             // draws bullet puff on walls when they're shot
-                            BuildAnim(-1, pBulletInfo->field_C, 0, x2, y2, z2 + zOffset, hitsect, 40, pBulletInfo->nFlags);
+                            Gun_HideShown(nShooter, BuildAnim(-1, pBulletInfo->field_C, 0, x2, y2, z2 + zOffset, hitsect, 40, pBulletInfo->nFlags), false);
                         }
                     }
                 }

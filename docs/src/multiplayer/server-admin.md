@@ -484,6 +484,14 @@ Sends one file to every connected player. Each player's game stores it in its
 download cache, unless it already has an identical file. The game does not
 load the file by itself. Base game data is refused.
 
+## Record or stream the match
+
+`record` starts a demo of the running match and `stoprecord` ends it; `demos`
+lists those in the server's folder. To record or stream every match, start the
+server with `--record` or `--stream-demo <address>`. Each map, and each mod pack
+the server changes to, becomes a demo of its own. See
+[Demos and live streaming](demos.md).
+
 ## Other commands
 
 | Command | Meaning |

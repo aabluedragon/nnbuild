@@ -195,6 +195,28 @@ settings.
 - `autojs` holds script mods. It lives in the folder you start NNBuild from.
   See [Modding quick start](../modding/quick-start.md).
 
+- `demofiles` holds the maps and mods that [demos](../multiplayer/demos.md)
+  needed. It is safe to delete.
+
+## Updating
+
+```sh
+nnbuild --update
+```
+
+This asks GitHub for the newest release. If it is newer than yours, NNBuild
+downloads the file for your system, checks it, and replaces the program. Your
+settings, saved games and game data are not touched, and if anything goes wrong
+the old program stays as it is.
+
+- `nnbuild --version` says which release you have.
+- With other options beside it, NNBuild updates first and then starts the game:
+  `nnbuild --update --game duke`.
+- The folder the program is in must be writable. If it is not, NNBuild says so;
+  run the command with the rights that folder needs, or update with the tool you
+  installed NNBuild with.
+- NNBuild never updates by itself.
+
 ## Next step
 
 Continue with [First launch](first-launch.md).

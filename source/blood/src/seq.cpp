@@ -38,6 +38,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "actor.h"
 #include "tile.h"
 #include "view.h"
+#include "weapon.h"
 
 #define kMaxClients 256
 #define kMaxSequences (1024*4)
@@ -406,6 +407,8 @@ void UnlockInstance(SEQINST *pInst)
 
 void seqSpawn(int nSeq, int nType, int nXIndex, int nCallbackID)
 {
+    if (gWeaponAhead)   // NNBuild: nothing of the game is changed (weapon.cpp)
+        return;
     SEQINST *pInst = GetInstance(nType, nXIndex);
     if (!pInst) return;
     

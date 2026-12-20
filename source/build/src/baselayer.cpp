@@ -8,6 +8,7 @@
 #include "osd.h"
 #include "polymost.h"
 #include "renderlayer.h"
+#include "../../glue/nnbdemofeed.h"
 
 #ifdef __EMSCRIPTEN__
 void engineBrowserWait(unsigned milliseconds);  // sdlayer.cpp
@@ -931,6 +932,8 @@ int32_t baselayer_init(void)
     for (native_t i = 0; i < NUMKEYS; i++)
         if (g_keyRemapTable[i] == 0)
             g_keyRemapTable[i] = i;
+
+    NNB_DemoCommands();
 
     return 0;
 }

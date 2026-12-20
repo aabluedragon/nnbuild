@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #define __sequence_h__
 
 #include "compat.h"
+#include "build.h"
 
 enum {
     kSeqRothands = 0,
@@ -155,6 +156,8 @@ extern int laststatusy;
 
 void seq_LoadSequences();
 int seq_GetFrameSound(int val, int edx);
+// The picture of frame <nFrame> of sequence <nSeq>, in a sprite of the view (--zeroping, gun.cpp).
+void seq_DressSprite(tspriteptr_t tsp, int nSeq, int nFrame);
 void seq_MoveSequence(short nSprite, short nSeq, short bx);
 int seq_GetSeqPicnum2(short nSeq, short nFrame);
 int seq_GetSeqPicnum(short nSeq, short edx, short ebx);

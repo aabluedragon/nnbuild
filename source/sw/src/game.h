@@ -894,19 +894,6 @@ extern void (*InitWeapon[MAX_WEAPONS]) (PLAYERp);
 #define MAX_SW_PLAYERS_REG (8)
 #define MAX_SW_PLAYERS (SW_SHAREWARE ? MAX_SW_PLAYERS_SW : MAX_SW_PLAYERS_REG)
 
-typedef struct
-{
-    char map_name[16];
-    char numplayers;
-    char Episode,Level;
-    char LevelSong[16];
-} DEMO_HEADER, *DEMO_HEADERp;
-
-typedef struct
-{
-    int x,y,z;
-} DEMO_START_POS, *DEMO_START_POSp;
-
 #define MAX_LEVELS_REG 29
 #define MAX_LEVELS_SW 4
 #define MAX_LEVELS (SW_SHAREWARE ? MAX_LEVELS_SW : MAX_LEVELS_REG)
@@ -951,15 +938,6 @@ extern const char *KeyMsg[MAX_KEYS];
 extern const char *KeyDoorMessage[MAX_KEYS];
 
 #pragma pack(push,1)
-typedef struct
-{
-    int16_t vel;
-    int16_t svel;
-    int8_t angvel;
-    int8_t aimvel;
-    int32_t bits;
-} OLD_SW_PACKET;
-
 // TODO: Support compatible read/write of struct for big-endian
 typedef struct
 {

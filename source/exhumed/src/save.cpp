@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "save.h"
+#include "matchdemo.h"
 #include "sound.h"
 #include "status.h"
 #include "init.h"
@@ -97,8 +98,11 @@ void LoadSave::Read(void* pData, int nSize)
 {
     if (s_memInOn)
     {
+        // (As many of something as a count of -1 says: none was written.)
+        if (nSize < 0)
+            return;
         // An image that ends early leaves zeros; its loader says so.
-        if (nSize < 0 || nSize > s_memInSize - s_memInPos)
+        if (nSize > s_memInSize - s_memInPos)
         {
             s_memInShort = 1;
             s_memInPos = s_memInSize;
@@ -289,6 +293,36 @@ int LoadSave::IsInPlace()
     return s_inPlace;
 }
 
+// The world was read anew: what draws it looks at it from the start.
+static void Exhumed_StateLoaded(void)
+{
+#ifdef USE_STRUCT_TRACKERS
+    Bmemset(sectorchanged, 0, sizeof(sectorchanged));
+    Bmemset(spritechanged, 0, sizeof(spritechanged));
+    Bmemset(wallchanged, 0, sizeof(wallchanged));
+#endif
+
+#ifdef USE_OPENGL
+    Polymost_prepare_loadboard();
+#endif
+
+#ifdef POLYMER
+    if (videoGetRenderMode() == REND_POLYMER)
+        polymer_loadboard();
+
+    // this light pointer nulling needs to be outside the videoGetRenderMode check
+    // because we might be loading the savegame using another renderer but
+    // change to Polymer later
+    /*
+    for (int i = 0; i < kMaxSprites; i++)
+    {
+        gPolymerLight[i].lightptr = NULL;
+        gPolymerLight[i].lightId = -1;
+    }
+    */
+#endif
+}
+
 static void Exhumed_LoadStateFile(const char *pzFile, char const *expectedSignature,
                                   uint16_t versionExpected, int networkSnapshot)
 {
@@ -335,32 +369,35 @@ static void Exhumed_LoadStateFile(const char *pzFile, char const *expectedSignat
     buildvfs_close(LoadSave::hLFile);
     LoadSave::hLFile = buildvfs_fd_invalid;
     s_networkSnapshot = 0;
+    Exhumed_StateLoaded();
+}
 
-#ifdef USE_STRUCT_TRACKERS
-    Bmemset(sectorchanged, 0, sizeof(sectorchanged));
-    Bmemset(spritechanged, 0, sizeof(spritechanged));
-    Bmemset(wallchanged, 0, sizeof(wallchanged));
-#endif
+const char* LoadSave::LoadDemoSnapshot(const uint8_t* pImage, int32_t nSize)
+{
+    if (!pImage || nSize <= 0)
+        return "it holds no image of the world";
 
-#ifdef USE_OPENGL
-    Polymost_prepare_loadboard();
-#endif
+    s_networkSnapshot = 1;
+    s_memIn = pImage;
+    s_memInSize = nSize;
+    s_memInPos = 0;
+    s_memInShort = 0;
+    s_memInOn = 1;
 
-#ifdef POLYMER
-    if (videoGetRenderMode() == REND_POLYMER)
-        polymer_loadboard();
+    StopAllSounds();
+    KexWall_ClipEnd();
+    memset(sprite, 0, sizeof(spritetype) * kMaxSprites);
+    ClearStatusMessage();
 
-    // this light pointer nulling needs to be outside the videoGetRenderMode check
-    // because we might be loading the savegame using another renderer but
-    // change to Polymer later
-    /*
-    for (int i = 0; i < kMaxSprites; i++)
-    {
-        gPolymerLight[i].lightptr = NULL;
-        gPolymerLight[i].lightId = -1;
-    }
-    */
-#endif
+    for (LoadSave* rover = LoadSave::head.next; rover != &LoadSave::head; rover = rover->next)
+        rover->Load();
+
+    int const bad = s_memInShort || s_memInPos != s_memInSize;
+    s_memInOn = 0;
+    s_memIn = NULL;
+    s_networkSnapshot = 0;
+    Exhumed_StateLoaded();
+    return bad ? "a state in it does not fit this program" : NULL;
 }
 
 void LoadSave::LoadGame(const char* pzFile)
@@ -532,7 +569,7 @@ const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t 
 
     if ((unsigned)nMe < (unsigned)kMaxPlayers)
     {
-        if (PlayerList[nMe].nHealth > 0)
+        if (PlayerList[nMe].nHealth > 0 && !ExDemo_Watching())
         {
             nVertPan[nMe] = myPan;
             nDestVertPan[nMe] = myDestPan;

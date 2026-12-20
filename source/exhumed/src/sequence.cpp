@@ -584,6 +584,29 @@ int seq_DrawGunSequence(int nSeqOffset, short dx, int xOffs, int yOffs, int nSha
     return frameFlag;
 }
 
+void seq_DressSprite(tspriteptr_t tsp, int nSeq, int nFrame)
+{
+    int const nAt = SeqBase[nSeq] + nFrame;
+    if (FrameSize[nAt] <= 0)
+    {
+        tsp->xrepeat = tsp->yrepeat = 0;
+        return;
+    }
+    int const nChunk = FrameBase[nAt];
+    tsp->cstat |= 0x80;
+    if (ChunkFlag[nChunk] & 1)
+    {
+        tsp->xoffset = ChunkXpos[nChunk];
+        tsp->cstat |= 4;
+    }
+    else
+        tsp->xoffset = -ChunkXpos[nChunk];
+    tsp->yoffset = -ChunkYpos[nChunk];
+    tsp->picnum = ChunkPict[nChunk];
+    if (FrameFlag[nAt] & 4)
+        tsp->shade = max(tsp->shade - 100, -128);
+}
+
 int seq_GetFrameSound(int val, int edx)
 {
     return FrameSound[SeqBase[val] + edx];

@@ -359,7 +359,20 @@ static inline void P_PalFrom(DukePlayer_t *pPlayer, uint8_t f, uint8_t r, uint8_
 void    P_AddKills(DukePlayer_t * pPlayer, uint16_t kills);
 int32_t A_GetHitscanRange(int spriteNum);
 void    P_GetInput(int playerNum);
-void    P_PreviewFire(int32_t tick, input_t const &input);
+
+// --zeroping (player.cpp): this player's own weapon is run ahead of the match.
+extern bool g_weaponAhead;              // it is being run: nothing of the match may change
+void    P_WeaponAheadStart(void);
+void    P_WeaponAheadReset(void);
+bool    P_WeaponAheadStale(void);
+DukePlayer_t *P_WeaponAhead(void);      // the player it is run on, or nullptr
+int32_t P_WeaponAheadTick(void);
+bool    P_WeaponSoundHeard(int num);
+void    P_WeaponTickAhead(int32_t tick, vec3_t const &pos, int sect, int pyoff, int onGround, fix16_t horizoff, vec3_t *vel, fix16_t *ang, fix16_t *horiz);
+bool    P_HandleWeaponKeys(int playerNum, uint32_t &playerBits);
+bool    P_SelectWeapon(int playerNum, uint32_t &playerBits);    // sector.cpp
+void    P_WeaponKeysAhead(int playerNum);                       // sector.cpp
+
 void    P_GetInputMotorcycle(int playerNum);
 void    P_GetInputBoat(int playerNum);
 void    sub_299C0(void);

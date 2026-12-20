@@ -44,5 +44,6 @@ int KexRandomMax(int max);
 // already desynced, even if nothing has visibly moved apart yet.
 int RandomGetSeed();
 void RandomTestSpoil();
+void RandomSetSeed(int nSeed);
 
 #endif

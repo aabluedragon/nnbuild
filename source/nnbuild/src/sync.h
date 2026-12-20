@@ -17,6 +17,7 @@ void Net_SyncReset(int32_t start);
 
 void initsynccrc(void);
 void Net_GetSyncStat(void);
+uint32_t Net_SyncCheckNow(void);
 void Net_DisplaySyncMsg(void);
 void Net_AddSyncInfoToPacket(nnb_writer_t *w);
 void Net_GetSyncInfoFromPacket(nnb_reader_t *r, int otherconnectindex);

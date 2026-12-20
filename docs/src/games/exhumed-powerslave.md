@@ -67,7 +67,7 @@ Useful options of this runtime:
 | `-quick` | Skip the intro screens and movie. `--skip-cinema` also skips them. |
 | `-nocreatures` | No enemies. |
 | `-nosound`, `-nomusic` | No sound effects, no music. |
-| `-record`, `-playback` | Record a demo to `DATA.VCR`, or play that file back. |
+| `--record`, `--playback <file>` | Record or play a [demo](../multiplayer/demos.md). |
 | `-name <name>` | Your player name in a network game. |
 | `-color <0-7>` | Your player colour in a network game. |
 | `-cfg <file>` | Use another settings file. |

@@ -55,6 +55,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "util.h"
 #include <stdio.h>
 #include <string.h>
+#include "mmulti.h"
 
 enum
 {
@@ -140,6 +141,24 @@ static Wall_6   wall_6[8192];
 static Sprite_6 sprite_6[4096];
 #endif
 
+
+// The art a map of another game is drawn with. For a demo of one: the state it
+// begins with has the numbers the tiles get here.
+void LoadLevelArt(const char *fileName)
+{
+    vec3_t pos;
+    int16_t nAngle, nSector;
+    artCrossplayResetLevel();
+    initspritelists();
+    int status = engineLoadBoard(fileName, 0, &pos, &nAngle, &nSector);
+    if (status == -2)
+        status = engineLoadBoardV5V6(fileName, 0, &pos, &nAngle, &nSector);
+    if (status < 0)
+        return;
+    artCrossplayCaptureMapSprites();
+    artCrossplayPrepareForeignMapArt(fileName);
+    artCrossplayApplyMapTileRemap();
+}
 
 bool LoadLevel(int nMap)
 {
@@ -430,7 +449,8 @@ bool LoadLevel(int nMap)
     parallaxtype = 2;
     g_visibility = Kex_BaseVisibility();
     flash = 0;
-    precache();
+    if (!NNB_DemoWatched())
+        precache();
 
     LoadObjects();
 

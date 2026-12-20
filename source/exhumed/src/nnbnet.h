@@ -60,6 +60,8 @@ int  ExNet_StreamTick(int frames);             // a player, before each tick: ta
 void ExNet_LoadTickInputs(void);               // before each GameMove(): install tick inputs
 void ExNet_EndTick(void);                      // after each GameMove(): sync CRC
 int32_t ExNet_PresentationTick(void);          // tick currently executing weapon effects
+bool ExNet_AsyncPlayer(void);                  // a player of an async match (not its host)
+void ExNet_RunWeaponAhead(void);               // --zeroping: our own weapon ahead of the match (gun.cpp), for this picture
 // Async netplay, a player: our own input in our view at once. Nonzero when the
 // view is predicted: *ang and *horiz always; *x, *y, *z and the view and feet
 // sectors when local movement inputs are pending.

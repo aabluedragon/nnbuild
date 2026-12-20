@@ -172,7 +172,7 @@ typedef struct {
     int32_t playerai,angleinterpolation,obituaries;
 
     int32_t respawn_monsters,respawn_items,respawn_inventory,recstat,monsters_off,brightness;
-    int32_t m_respawn_items,m_respawn_monsters,m_respawn_inventory,m_recstat,m_monsters_off,detail;
+    int32_t m_respawn_items,m_respawn_monsters,m_respawn_inventory,m_monsters_off,detail;
     int32_t m_ffire,ffire,m_player_skill,m_level_number,m_volume_number,multimode;
     int32_t player_skill,level_number,volume_number,m_marker,marker,mouseflip;
     int32_t music_episode, music_level;
@@ -402,6 +402,8 @@ extern int G_StartRTS(int lumpNum, int localPlayer);
 
 extern void G_MaybeAllocPlayer(int32_t pnum);
 
+#include "matchdemo.h"
+
 static inline void G_HandleAsync(void)
 {
     handleevents();
@@ -421,6 +423,9 @@ static inline int32_t calc_smoothratio_demo(ClockTicks totalclk, ClockTicks otot
 
 static inline int32_t calc_smoothratio(ClockTicks totalclk, ClockTicks ototalclk)
 {
+    if (RR_DemoWatching())
+        return RR_DemoSmooth();
+
     if (!((ud.show_help == 0 && (!g_netServer && ud.multimode < 2) && ((g_player[myconnectindex].ps->gm & MODE_MENU) == 0)) ||
           (g_netServer || ud.multimode > 1) ||
           ud.recstat == 2) ||

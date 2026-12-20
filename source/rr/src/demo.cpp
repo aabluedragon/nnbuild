@@ -258,78 +258,6 @@ extern void krd_enable(int32_t which);
 extern int32_t krd_print(const char *filename);
 #endif
 
-void G_OpenDemoWrite(void)
-{
-    char demofn[BMAX_PATH];
-    int32_t i, demonum=1;
-
-    if (ud.recstat == 2)
-    {
-        kclose(g_demo_recFilePtr);
-        g_demo_recFilePtr = -1;
-    }
-
-    if ((g_player[myconnectindex].ps->gm&MODE_GAME) && g_player[myconnectindex].ps->dead_flag)
-    {
-        Bstrcpy(apStrings[QUOTE_RESERVED4], "CANNOT START DEMO RECORDING WHEN DEAD!");
-        P_DoQuote(QUOTE_RESERVED4, g_player[myconnectindex].ps);
-        ud.recstat = ud.m_recstat = 0;
-        return;
-    }
-    do
-    {
-        if (demonum == MAXDEMOS)
-            return;
-
-        if (G_ModDirSnprintf(demofn, sizeof(demofn), DEMOFN_FMT, demonum))
-        {
-            initprintf("Couldn't start demo writing: INTERNAL ERROR: file name too long\n");
-            goto error_wopen_demo;
-        }
-
-        demonum++;
-
-        g_demo_filePtr = Bfopen(demofn, "rb");
-        if (g_demo_filePtr == NULL)
-            break;
-
-        MAYBE_FCLOSE_AND_NULL(g_demo_filePtr);
-    }
-    while (1);
-
-    g_demo_filePtr = Bfopen(demofn,"wb");
-    if (g_demo_filePtr == NULL)
-        return;
-
-    i=sv_saveandmakesnapshot(g_demo_filePtr, nullptr, -1, demorec_diffs_cvar, demorec_diffcompress_cvar,
-                             demorec_synccompress_cvar|(demorec_seeds_cvar<<1));
-    if (i)
-    {
-        MAYBE_FCLOSE_AND_NULL(g_demo_filePtr);
-error_wopen_demo:
-        Bstrcpy(apStrings[QUOTE_RESERVED4], "FAILED STARTING DEMO RECORDING. SEE OSD FOR DETAILS.");
-        P_DoQuote(QUOTE_RESERVED4, g_player[myconnectindex].ps);
-        ud.recstat = ud.m_recstat = 0;
-        return;
-    }
-
-    demorec_seeds = demorec_seeds_cvar;
-    demorec_diffs = demorec_diffs_cvar;
-    demo_synccompress = demorec_synccompress_cvar;
-    demorec_difftics = demorec_difftics_cvar;
-
-    Bsprintf(apStrings[QUOTE_RESERVED4], "DEMO %d RECORDING STARTED", demonum-1);
-    P_DoQuote(QUOTE_RESERVED4, g_player[myconnectindex].ps);
-
-    ud.reccnt = 0;
-    ud.recstat = ud.m_recstat = 1;  //
-
-# if KRANDDEBUG
-    krd_enable(1);
-# endif
-    g_demo_cnt = 1;
-}
-
 // demo_profile: < 0: prepare
 static int32_t g_demo_playFirstFlag, g_demo_profile, g_demo_stopProfile;
 static int32_t g_demo_exitAfter;
@@ -360,77 +288,6 @@ void Demo_SetFirst(const char *demostr)
 
 
 static uint8_t g_demo_seedbuf[RECSYNCBUFSIZ];
-
-static void Demo_WriteSync()
-{
-    int16_t tmpreccnt;
-
-    fwrite("sYnC", 4, 1, g_demo_filePtr);
-    tmpreccnt = (int16_t)ud.reccnt;
-    fwrite(&tmpreccnt, sizeof(int16_t), 1, g_demo_filePtr);
-    if (demorec_seeds)
-        fwrite(g_demo_seedbuf, 1, ud.reccnt, g_demo_filePtr);
-
-    if (demo_synccompress)
-        dfwrite_LZ4(recsync, sizeof(input_t), ud.reccnt, g_demo_filePtr);
-    else //if (demo_synccompress==0)
-        fwrite(recsync, sizeof(input_t), ud.reccnt, g_demo_filePtr);
-
-    ud.reccnt = 0;
-}
-
-void G_DemoRecord(void)
-{
-    int16_t i;
-
-    g_demo_cnt++;
-
-    if (demorec_diffs && (g_demo_cnt%demorec_difftics == 1))
-    {
-        sv_writediff(g_demo_filePtr);
-        demorec_difftics = demorec_difftics_cvar;
-    }
-
-    if (demorec_seeds)
-        g_demo_seedbuf[ud.reccnt] = (uint8_t)(randomseed>>24);
-
-    for (TRAVERSE_CONNECT(i))
-    {
-        Bmemcpy(&recsync[ud.reccnt], g_player[i].inputBits, sizeof(input_t));
-        ud.reccnt++;
-    }
-
-    if (ud.reccnt > RECSYNCBUFSIZ-MAXPLAYERS || (demorec_diffs && (g_demo_cnt%demorec_difftics == 0)))
-        Demo_WriteSync();
-}
-
-void G_CloseDemoWrite(void)
-{
-    if (ud.recstat == 1)
-    {
-        if (ud.reccnt > 0)
-            Demo_WriteSync();
-
-        fwrite("EnD!", 4, 1, g_demo_filePtr);
-
-        // lastly, we need to write the number of written recsyncs to the demo file
-        if (fseek(g_demo_filePtr, offsetof(savehead_t, reccnt), SEEK_SET))
-            perror("G_CloseDemoWrite: final fseek");
-        else
-            fwrite(&g_demo_cnt, sizeof(g_demo_cnt), 1, g_demo_filePtr);
-
-        ud.recstat = ud.m_recstat = 0;
-        MAYBE_FCLOSE_AND_NULL(g_demo_filePtr);
-
-        sv_freemem();
-
-        Bstrcpy(apStrings[QUOTE_RESERVED4], "DEMO RECORDING STOPPED");
-        P_DoQuote(QUOTE_RESERVED4, g_player[myconnectindex].ps);
-    }
-#if KRANDDEBUG
-    krd_print("krandrec.log");
-#endif
-}
 
 static int32_t g_whichDemo = 1;
 
@@ -622,6 +479,13 @@ int32_t G_PlaybackDemo(void)
         g_demo_profile = 0;
 
 RECHECK:
+    // NNBuild: a demo of a match, if one is asked for (matchdemo.cpp).
+    if (g_nnbDemoPlay[0] && !g_netServer && !g_netClient && numplayers < 2)
+    {
+        RR_PlayDemoFile();
+        totalclock = ototalclock = lockclock = 0;
+    }
+
     if (g_demo_playFirstFlag)
         g_demo_playFirstFlag = 0;
     else if (g_demo_exitAfter)
@@ -708,6 +572,13 @@ RECHECK:
         // Main loop here. It also runs when there's no demo to show,
         // so maybe a better name for this function would be
         // G_MainLoopWhenNotInGame()?
+
+        if (g_nnbDemoPlay[0])
+        {
+            if (foundemo)
+                goto nextdemo_nomenu;
+            goto RECHECK;
+        }
 
         // Demo requested from the OSD, its name is in g_firstDemoFile[]
         if (g_demo_playFirstFlag)

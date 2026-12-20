@@ -61,6 +61,10 @@
   #log.show { display: block; }
   #notice { margin: 10px 16px 0; padding: 6px 14px; border-radius: 6px; background: #3a2a12; color: #ffd28a; }
   #notice[hidden] { display: none; }
+  /* A demo being watched (?dmo=): the page is the player and nothing else. */
+  html.watch header, html.watch footer { display: none; }
+  html.watch #stage { width: min(100vw, calc(100vh * var(--w, 4) / var(--h, 3))); margin: auto; }
+  html.watch #log.show { position: fixed; inset: auto 0 0 0; z-index: 20; max-width: none; width: auto; }
   /* Touch controls: buttons over the picture, for playing on a phone or a
      tablet without a keyboard or a mouse (see "Touch controls" below). */
   #touch { position: absolute; inset: 0; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none;
@@ -111,6 +115,7 @@
     <div id="choices" hidden>
       <label class="pick"><span id="picklabel">Choose your game data file</span><input id="file" type="file" accept=".grp,.GRP" multiple></label>
     </div>
+    <button id="again" hidden>Watch again</button>
   </div>
   <div id="touch" hidden></div>
   <input id="touchtype" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -145,6 +150,37 @@
 // folder the program works in.
 const params = new URLSearchParams(location.search);
 const $ = id => document.getElementById(id);
+
+// ---- Watching a demo -----------------------------------------------------------
+// ?dmo=<address>: the page plays that demo (.dmo), also one of a match that is
+// still being played, and nothing else: no title, no menu, no settings kept. "#t=90" at the end of the
+// address begins at 1:30. With ?size=<bytes> the game data it was recorded with
+// has that size, and no other will do. Another site shows it in an <iframe>;
+// watch.html finds the right game's page for a demo. The page tells the one
+// around it how it goes, as messages { nnbDemo: 'playing' | 'ended' | 'exit' |
+// 'error', text }.
+const demoUrl = params.get('dmo');
+const demoSize = Number(params.get('size')) || 0;
+const demoTell = (state, text) => { if (parent !== window) parent.postMessage({ nnbDemo: state, text: text || '' }, '*'); };
+const early = {};             // requests begun before the program is here, which goes on with them (nnbhttp-lib.js)
+if (demoUrl) {
+  document.documentElement.classList.add('watch');
+  const url = demoUrl.split('#')[0];
+  const q = early[url] = { status: 0, size: -1, done: 0, parts: [], have: 0, error: '', abort: new AbortController() };
+  (async () => {
+    const a = await fetch(url, { signal: q.abort.signal, cache: 'no-cache' });     // (it may have grown since the last time)
+    if (a.headers.has('Content-Length') && !a.headers.has('Content-Encoding')) q.size = Number(a.headers.get('Content-Length'));
+    q.headers = a.headers;
+    q.status = a.status;
+    for (const reader = a.body.getReader(); ;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      q.parts.push(value);
+      q.have += value.length;
+    }
+    q.done = 1;
+  })().catch(error => { q.error = String(error && error.message || error); q.done = -1; });
+}
 
 // ---- The games ---------------------------------------------------------------
 // Every game is a program of its own, served from a folder of its own together
@@ -601,11 +637,12 @@ let persistent = false;   // the kept folder really is kept (IndexedDB works her
 let started = false;
 
 // Download with progress. Resolves to null when the file is not there.
-async function download(url, onProgress) {
+async function download(url, onProgress, size) {
   let response;
   try { response = await fetch(url); } catch { return null; }
   if (!response.ok) return null;
   const total = Number(response.headers.get('Content-Length')) || 0;
+  if (size && total && total !== size && !response.headers.has('Content-Encoding')) { response.body.cancel().catch(() => {}); return null; }
   if (!response.body || !total) return new Uint8Array(await response.arrayBuffer());
   const data = new Uint8Array(total);
   const reader = response.body.getReader();
@@ -641,6 +678,7 @@ function keptReader(path) {
 // the game, so it never sees a file half written by one write call.
 let saving = false, saveAgain = false;
 function keep(done) {
+  if (demoUrl && started) { if (done) done(); return; }     // (nothing of a demo's is kept)
   if (!persistent) { if (done) done(); return; }
   if (saving) { saveAgain = true; if (done) done(); return; }
   saving = true;
@@ -661,6 +699,7 @@ $('file').onchange = async ev => {
   if (!looksLikeGrp(data)) { ask('That is not the game\'s data. Choose ' + game.data + (GAME_FILES.length ? ' and the files that go with it.' : '.')); return; }
   const wrong = game.check ? game.check({ size: data.length, at: (o, n) => data.subarray(o, o + n) }) : '';
   if (wrong) { ask(wrong, true); return; }
+  if (demoSize && data.length !== demoSize) { ask('That is another version of ' + game.data + '. ' + demoNeeds()); return; }
   const missing = (game.need || []).filter(name => !files.some(f => f.name.toUpperCase() === name));
   if (missing.length) { ask('Choose ' + missing.join(' and ') + ' too, together with ' + game.data + '.'); return; }
   chosenFiles = [];
@@ -679,6 +718,9 @@ $('forget').onclick = ev => {
     try { Module.FS.unlink(HOME + '/data/' + name); } catch { /* there was none */ }
   keep(() => location.reload());
 };
+
+// What a demo needs that the page does not have.
+const demoNeeds = () => 'This demo was recorded with a ' + game.data + ' of ' + demoSize.toLocaleString('en-US') + ' bytes. Choose your copy of it; it stays in this browser.';
 
 // <html>: the message has a link in it (only messages written here).
 function ask(message, html) {
@@ -710,7 +752,7 @@ function maybeStart() {
     servedFiles = [];
     $('datanote').textContent = 'The game data comes with this site. Your settings and saved games stay in this browser on your computer.';
     grp = SERVED_GRP;
-  } else if (exists(KEPT_GRP)) {
+  } else if (exists(KEPT_GRP) && (!demoSize || FS.stat(KEPT_GRP).size === demoSize)) {
     const wrong = game.check ? game.check(keptReader(KEPT_GRP)) : '';
     if (wrong) {   // kept from an earlier visit: the page can forget it
       ask(wrong, true);
@@ -719,7 +761,7 @@ function maybeStart() {
     }
     grp = KEPT_GRP;
   } else {
-    ask(game.note || 'Choose your ' + game.data + ' to play. The file of the shareware episode works too.');
+    ask(demoSize ? demoNeeds() : game.note || 'Choose your ' + game.data + ' to play. The file of the shareware episode works too.');
     return;
   }
 
@@ -734,6 +776,7 @@ function maybeStart() {
   overlay.hidden = true;
   $('canvas').focus();
   showTouch();
+  if (demoUrl) { setStatus('Loading the demo…'); choices.hidden = true; overlay.hidden = false; }     // (until its first picture: nnbDemoState)
   setInterval(keep, 4000);
   // The settings. The games write them on quitting, and a tab is closed,
   // never quit; their menus write them too as the player leaves each screen.
@@ -775,18 +818,55 @@ function maybeStart() {
     Module.nnbNetKind = kind;      // for a game that has no /w<n> (Blood, Redneck Rampage)
     args.push(...game.join(joinAddress, kind));
   }
+  if (demoUrl) {
+    // A picture as sharp as the place it has.
+    const box = $('stage').parentElement.getBoundingClientRect(), dots = Math.min(devicePixelRatio || 1, 1.5);
+    const high = Math.max(400, Math.min(1080, Math.round(box.height * dots / 8) * 8)), wide = Math.max(640, Math.min(1920, Math.round(box.width * dots / 8) * 8));
+    Module.nnbPicture = [Math.min(wide, Math.round(high * 16 / 9 / 8) * 8), high];
+    args.push('--playback', demoUrl);
+  }
   try { Module.callMain(args); }
   catch (err) { programEnded(err); }
 }
+
+// How the demo goes (nnbdemofiles.cpp: NNB_DemoPageState).
+let demoError = '';
+function demoState(state, text) {
+  if (state === 'recorded') {       // a demo recorded in this browser: to the player's downloads
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([Module.FS.readFile(text)], { type: 'application/octet-stream' }));
+    a.download = game.name + ' ' + new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-') + ' ' + text.split('/').pop();
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    return;
+  }
+  if (state === 'loading') { overlay.hidden = false; setStatus(text); return; }       // (a map or a mod it needs)
+  if (state === 'again') {                   // (the match went on with another mod, in the demo <text>)
+    const to = new URL(location.href);
+    to.searchParams.set('dmo', text);
+    if (to.href === location.href) location.reload(); else location.replace(to.href);
+    return;
+  }
+  if (state === 'playing') overlay.hidden = true;
+  if (state === 'error') demoError = text;
+  demoTell(state, text);
+}
+$('again').onclick = () => location.reload();
+// (The mouse stays the visitor's: the demo's buttons need its pointer only.)
+if (demoUrl) $('canvas').requestPointerLock = () => Promise.resolve();
 
 function programEnded(err) {
   if (document.fullscreenElement) document.exitFullscreen();
   overlay.hidden = false;
   choices.hidden = true;
   progress(null);
-  const text = err && err.name === 'ExitStatus' ? 'The game has ended. Reload the page to play again.'
-             : 'The game stopped: ' + (err && err.message ? err.message : err);
+  const ended = err && err.name === 'ExitStatus';
+  const why = err && err.message ? err.message : err;
+  const text = demoUrl ? (demoError || !ended ? 'This demo cannot be played: ' + (demoError || why) + '.' : '')
+             : ended ? 'The game has ended. Reload the page to play again.' : 'The game stopped: ' + why;
   setStatus(text);
+  if (demoUrl) $('again').hidden = false;
+  if (demoUrl && !ended) demoTell('error', String(why));
   addLog(text);
   keep();
 }
@@ -875,7 +955,8 @@ let animationFrames = 0, refreshRate = 0;
 // The buttons press the game's keys (key events, as the keyboard sends them).
 // A finger dragged over the picture turns and aims: the program's
 // nnb_web_look(), since a phone has no mouse pointer for the game to capture.
-const touchLayout = game.touch ? game.touch(!!joinAddress) : null;
+// (A demo has buttons of its own in the picture, which a finger presses.)
+const touchLayout = game.touch && !demoUrl ? game.touch(!!joinAddress) : null;
 const touchScreen = (navigator.maxTouchPoints || 0) > 0 || matchMedia('(pointer: coarse)').matches;
 let touchOn = !!touchLayout && (localStorage.getItem('nnb-touch') ?? (touchScreen ? 'on' : 'off')) === 'on';
 
@@ -1445,6 +1526,8 @@ showTouch();
 
 var Module = {
   canvas: $('canvas'),
+  nnbHttpEarly: early,
+  nnbDemoState: demoState,
   nnbAnimationFrames: () => animationFrames,
   nnbRefreshRate: () => refreshRate,
   nnbRestart: restart,
@@ -1502,7 +1585,7 @@ window.addEventListener('unhandledrejection', ev => {
   }
   setStatus('Looking for the game data…');
   progress(0);
-  const data = await download(params.get('grp') || game.data, progress);
+  const data = await download(params.get('grp') || game.data, progress, demoSize);
   const found = looksLikeGrp(data) ? data : null;
   // The game's other files: those that are there. Blood's shareware version
   // has one picture file, the full version others (game.moreFiles).

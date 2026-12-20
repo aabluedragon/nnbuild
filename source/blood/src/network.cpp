@@ -37,7 +37,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "eventq.h"
 #include "globals.h"
 #include "network.h"
-#include "nnbfire.h"
+#include "nnbzeroping.h"
+#include "weapon.h"
 #include "weapon.h"
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
 #include "netshared_enet.h"  // shared enet-transport glue (NAT punch)
@@ -58,8 +59,14 @@ extern int g_nnbNoLagComp;   // mmulti.cpp: --nolagcomp
 #include "endgame.h"
 #include "levels.h"
 #include "loadsave.h"
+#include "matchdemo.h"
 #include "menu.h"
+#include "mirrors.h"
 #include "player.h"
+#include "sectorfx.h"
+#include "screen.h"
+#include "asound.h"
+#include "weather.h"
 #include "db.h"
 #include "seq.h"
 #include "sfx.h"
@@ -439,6 +446,7 @@ void netClientDisconnect(void)
 
 void netResetToSinglePlayer(void)
 {
+    BL_DemoCut();
     myconnectindex = connecthead = 0;
     gInitialNetPlayers = gNetPlayers = numplayers = 1;
     connectpoint2[0] = -1;
@@ -793,12 +801,14 @@ int netRewindOthers(int nPlayer, NETREWOUND *pOut, bool bAim, int *pnAge)
         *pnAge = 0;
     if ((unsigned)nPlayer >= kMaxPlayers || gGameOptions.nGameType == kGameTypeSinglePlayer)
         return 0;
-    // The tick being run is gNetFifoTail-1 (it is counted at its start).
-    int const nTick = gNetFifoTail - 1 - ((s_rewindLastTick && !bAim) ? 1 : 0);
+    // The tick being run is gNetFifoTail-1 (it is counted at its start); or,
+    // for this player's own weapon run ahead of the match (weapon.cpp), that
+    // of its input.
+    int const nTick = (gWeaponAhead ? WeaponAheadTickNow() : gNetFifoTail - 1) - ((s_rewindLastTick && !bAim) ? 1 : 0);
     int const nAge = netRewindAge(nTick, nPlayer);
     if (pnAge)
         *pnAge = nAge;
-    if (nAge <= 0)
+    if (nAge <= 0 || nTick - nAge >= gNetFifoTail)
         return 0;
     int n = 0;
     for (int q = connecthead; q >= 0; q = connectpoint2[q])
@@ -1490,7 +1500,7 @@ struct BloodBarrier
 
 void netWaitForEveryone(char a1)
 {
-    if (numplayers < 2)
+    if (numplayers < 2 || BL_DemoWatching())
         return;
     BloodBarrier game;
     nnb_barrier_t barrier;
@@ -1639,8 +1649,6 @@ void netGetInput(void)
     GINPUT &input = asyncPlayer && gNetFifoHead[myconnectindex] < gNetFifoHead[connecthead] ? made
                     : gFifoInput[gNetFifoHead[myconnectindex]&255][myconnectindex];
     input = gNetInput;
-    if (asyncPlayer && !gNetJoining)
-        WeaponPreviewFire(gMe, gNetFifoHead[myconnectindex], input);
     // Lag compensation (glue/nnbrewind.h): how many ticks old the view is that
     // this input is made in: its number less the ticks this computer has
     // run. (Not in lockstep, whose inputs are not the host's to bound.)
@@ -2507,7 +2515,8 @@ static bool netResyncApplies(void)
 // two ticks is never lost. ProcessFrame calls the two around every tick.
 void netResyncTickBegin(void)
 {
-    s_resyncTickAgain = NNB_ResyncPlayerQuiet(&s_resyncPlayer) && gFrame < s_resyncPlayer.catchUpTo;
+    // (and so does a tick on the way to another moment of a demo: matchdemo.cpp)
+    s_resyncTickAgain = BL_DemoQuiet() || (NNB_ResyncPlayerQuiet(&s_resyncPlayer) && gFrame < s_resyncPlayer.catchUpTo);
     if (s_resyncTickAgain)
     {
         s_resyncSavedSound = SoundToggle;
@@ -2539,7 +2548,9 @@ bool netResyncTickAgain(void) { return s_resyncTickAgain; }
 // player says so and gets a whole one.
 void netResyncNewCount(void)
 {
-    NNB_FireFeedback() = {};
+    BL_DemoNewCount();
+    WeaponAheadReset();
+    NNB_ZpReset();
     NNB_ResyncHostNewCount(s_resyncHost, kMaxPlayers);
     NNB_ResyncPlayerNewCount(&s_resyncPlayer);
     if (s_resyncTickAgain) // (from inside such a tick: the new level has its sound)
@@ -2593,6 +2604,20 @@ static void netResyncGotDone(int nPlayer, nnb_reader_t *r)
 }
 
 enum { kNetResyncTickBytes = 4 + 4 + 2 + 2*kMaxPlayers + 2 + 4*kMaxPlayers };
+
+// What the simulation reads and the saved game does not hold.
+static void netStateRest(const uint8_t *pRng, int32_t nRng, const uint8_t *pPlayerState, const int *pChokeCounter)
+{
+    nnb_reader_t r = NNB_Reader(pRng, nRng);
+    wrandomseed = NNB_Get32(&r);
+    randSeed = NNB_Get32(&r);
+    unsigned int randomizerSeeds[3];
+    for (int i = 0; i < 3; i++)
+        randomizerSeeds[i] = NNB_Get32(&r);
+    dbRandomizerSeeds(randomizerSeeds, true);
+    memcpy(gChokeCounter, pChokeCounter, sizeof(gChokeCounter));
+    playerNetStateRead((const char *)pPlayerState);
+}
 
 // Host: the state of the match at the tick it has run to (between two ticks),
 // as a container that is not packed. malloc()ed; NULL if it can not be written.
@@ -2713,17 +2738,9 @@ static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32
     s_resyncStraySounds = true;
 
     LoadSave::LoadNetRepair((const char *)pSave, nSave);
+    WeaponAheadReset();
 
-    // What the simulation reads and the saved game does not hold.
-    nnb_reader_t r = NNB_Reader(pRng, nRng);
-    wrandomseed = NNB_Get32(&r);
-    randSeed = NNB_Get32(&r);
-    unsigned int randomizerSeeds[3];
-    for (int i = 0; i < 3; i++)
-        randomizerSeeds[i] = NNB_Get32(&r);
-    dbRandomizerSeeds(randomizerSeeds, true);
-    memcpy(gChokeCounter, chokeCounter, sizeof(gChokeCounter));
-    playerNetStateRead((const char *)pPlayerState);
+    netStateRest(pRng, nRng, pPlayerState, chokeCounter);
     int32_t const nFrame = (int32_t)st.tick;
     NNB_StateFree(&st);
 
@@ -2861,6 +2878,149 @@ struct BlResyncPlayer
     }
     void say(int level, const char *text) { netResyncSay(level, text); }
 };
+
+// ===== Demos (NNBuild, matchdemo.cpp) =========================================
+//
+// The state of state sync, with what it leaves to each computer in front:
+// where everybody was (lag compensation), what the last tick's inputs said of
+// it, and the name the level has on the screen.
+enum { kNetDemoTitle = 64, kNetDemoHead = 4 + (int)sizeof(s_rewind) + kMaxPlayers + kNetDemoTitle };
+
+uint8_t *netDemoState(int32_t *pnSize)
+{
+    int32_t nLen = 0, nTick = 0;
+    uint8_t *const pState = netResyncWrite(&nLen, &nTick, true);
+    if (!pState)
+        return NULL;
+    uint8_t *const pOut = (uint8_t *)malloc((size_t)kNetDemoHead + (size_t)nLen);
+    if (pOut)
+    {
+        nnb_writer_t w = NNB_Writer(pOut, kNetDemoHead);
+        NNB_Put32(&w, (uint32_t)sizeof(s_rewind));
+        NNB_PutBytes(&w, &s_rewind, (int)sizeof(s_rewind));
+        for (int p = 0; p < kMaxPlayers; p++)
+            NNB_Put8(&w, gFifoInput[(gNetFifoTail-1)&255][p].useFlags.byte);
+        const char *const pzTitle = levelGetTitle();
+        NNB_PutText(&w, pzTitle ? pzTitle : "", kNetDemoTitle);
+        memcpy(pOut + kNetDemoHead, pState, (size_t)nLen);
+        *pnSize = kNetDemoHead + nLen;
+    }
+    Xfree(pState);
+    return pOut;
+}
+
+// The world becomes the state's; <bNewLevel>: the level it is of is not the
+// one this game is in. NULL, or why it could not.
+const char *netDemoLoad(const uint8_t *pData, int32_t nSize, bool bNewLevel)
+{
+    nnb_reader_t head = NNB_Reader(pData, nSize);
+    if (nSize < kNetDemoHead || NNB_Get32(&head) != sizeof(s_rewind))
+        return "its states are of another version of NNBuild";
+    nnb_state_t st;
+    if (!NNB_StateOpenEx(&st, pData + kNetDemoHead, nSize - kNetDemoHead, NNB_GAME_BLOOD, netResyncFormat(), true))
+        return st.error;
+    int32_t nTick = 0, nRng = 0, nPlayerState = 0, nSave = 0;
+    const uint8_t *const pTick = NNB_StateFind(&st, "TICK", &nTick);
+    const uint8_t *const pRng = NNB_StateFind(&st, "RNG ", &nRng);
+    const uint8_t *const pPlayerState = NNB_StateFind(&st, "PNET", &nPlayerState);
+    const uint8_t *const pSave = NNB_StateFind(&st, "SAVE", &nSave);
+    if (!pTick || nTick != kNetResyncTickBytes || !pRng || nRng != 20 || !pPlayerState || nPlayerState != playerNetStateSize()
+        || !pSave || nSave <= 0)
+    {
+        NNB_StateFree(&st);
+        return "a state in it is missing a part";
+    }
+
+    if (bNewLevel)
+        EndLevel();
+    LoadSave::LoadNetRepair((const char *)pSave, nSave, bNewLevel);
+
+    nnb_reader_t r = NNB_Reader(pTick, nTick);
+    gNetFifoTail = (int)NNB_Get32(&r);
+    gLevelStartCount = (int)NNB_Get32(&r);
+    for (int i = 0; i < 2 + kMaxPlayers; i++)   // (who plays is in the demo itself)
+        NNB_Get16(&r);
+    int chokeCounter[kMaxPlayers];
+    for (int i = 0; i < kMaxPlayers; i++)
+        chokeCounter[i] = (int)NNB_Get32(&r);
+    netStateRest(pRng, nRng, pPlayerState, chokeCounter);
+    NNB_StateFree(&st);
+
+    NNB_GetBytes(&head, &s_rewind, (int)sizeof(s_rewind));
+    s_rewindLastTick = false;
+    for (int p = 0; p < kMaxPlayers; p++)
+    {
+        gFifoInput[(gNetFifoTail-1)&255][p].useFlags.byte = NNB_Get8(&head);
+        gNetFifoHead[p] = gNetFifoTail;
+    }
+    char zTitle[kNetDemoTitle];
+    NNB_GetText(&head, zTitle, sizeof(zTitle));
+    gStartNewGame = 0;
+    netSyncReset();
+    NNB_ZpReset();
+
+    if (bNewLevel)
+    {
+        // What a level's start and a loaded game make of it (LoadSave::LoadGame).
+        // A user map has the place behind the episode's own levels there.
+        int const nEpisode = gGameOptions.nEpisode, nLevel = gGameOptions.nLevel;
+        if (nEpisode < 0 || nEpisode >= kMaxEpisodes || nLevel < 0 || nLevel >= kMaxLevels)
+            return "a state in it is of a level that cannot be";
+        gEpisodeCount = max(gEpisodeCount, nEpisode + 1);
+        gEpisodeInfo[nEpisode].nLevels = max(gEpisodeInfo[nEpisode].nLevels, nLevel + 1);
+        LEVELINFO *const pLevel = &gEpisodeInfo[nEpisode].levelsInfo[nLevel];
+        if (Bstrcasecmp(pLevel->Filename, gGameOptions.zLevelName) != 0)    // (a user map: this game does not know it)
+        {
+            Bstrncpyz(pLevel->Filename, gGameOptions.zLevelName, sizeof(pLevel->Filename));
+            Bstrncpyz(pLevel->Song, gGameOptions.zLevelSong, sizeof(pLevel->Song));
+            pLevel->Author[0] = 0;
+        }
+        Bstrncpyz(pLevel->Title, zTitle, sizeof(pLevel->Title));
+        VanillaModeUpdate();
+        scrLoadPLUs();
+        InitSectorFX();
+        char zMapHack[BMAX_PATH];
+        G_LoadMapHack(zMapHack, gGameOptions.zLevelName);
+        PreloadCache();
+#ifdef YAX_ENABLE
+        yax_update(numyaxbunches > 0 ? 2 : 1);
+#endif
+        calc_sector_reachability();
+        gWeather.Restart();
+        gWeather.LoadPreset(gGameOptions.uMapCRC);
+#ifdef USE_OPENGL
+        Polymost_prepare_loadboard();
+#endif
+        if (gMusicPrevLoadedEpisode != gGameOptions.nEpisode || gMusicPrevLoadedLevel != gGameOptions.nLevel || !MusicToggle)
+            levelTryPlayMusicOrNothing(gGameOptions.nEpisode, gGameOptions.nLevel);
+        gMusicPrevLoadedEpisode = gGameOptions.nEpisode;
+        gMusicPrevLoadedLevel = gGameOptions.nLevel;
+        viewResizeView(gViewSize);
+        ambInit();
+    }
+    return NULL;
+}
+
+// The check value of the world: the random numbers, all of every player, and
+// what every player and monster is and where. (Not the checksum of the match's
+// own check, CalcGameChecksum: that one takes a random number.)
+uint32_t netDemoCheck(void)
+{
+    uint32_t n = Bcrc32(&wrandomseed, sizeof(wrandomseed), (uint32_t)gFrame);
+    for (int p = connecthead; p >= 0; p = connectpoint2[p])
+        if (gPlayer[p].pSprite)
+            n = Bcrc32((char *)&gPlayer[p] + offsetof(PLAYER, input), LoadSave::NetPlayerSize(), n);
+    for (int nSprite = headspritestat[kStatDude]; nSprite >= 0; nSprite = nextspritestat[nSprite])
+    {
+        spritetype const &s = sprite[nSprite];
+        int const nXSprite = s.extra;
+        int32_t const what[10] = { nSprite, s.x, s.y, s.z, s.ang, s.sectnum, s.type,
+                                   xspriRangeIsFine(nXSprite) ? (int32_t)xsprite[nXSprite].health : -1,
+                                   xvel[nSprite], yvel[nSprite] };
+        n = Bcrc32(what, sizeof(what), n);
+    }
+    return n;
+}
 
 // The state stream's host (glue/nnbstream.h): as state sync's, and the lane
 // that may lose some.
@@ -3713,6 +3873,7 @@ void netPlayerQuit(int nPlayer)
     if (nPlayer == connecthead)
     {
         connecthead = connectpoint2[connecthead];
+        if (!BL_DemoWatching())
         //if (gPacketMode == PACKETMODE_1)
         {
             //byte_27B2CC = 1;
@@ -3737,6 +3898,8 @@ void netPlayerQuit(int nPlayer)
     numplayers = ClipLow(numplayers-1, 1);
     s_playerGone[nPlayer] = s_quitInjected[nPlayer] = false;
     netStreamForget(nPlayer);   // NNBuild: the state stream
+    if (BL_DemoWatching())      // (what else becomes of the match, the demo says)
+        return;
     LOG_F(INFO, "Blood net: player %d (%s) left the game; %d player(s) now", nPlayer, gProfile[nPlayer].name, numplayers);
     // NNBuild: a host that lets players into a running match stays a host when
     // it is alone, and goes on with the level until somebody comes.

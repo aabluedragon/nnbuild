@@ -23,7 +23,6 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 
 #include "duke3d.h"
-#include "nnbfire.h"
 #include "renderlayer.h" // for win_gethwnd()
 #include "al_midi.h"
 #include <atomic>
@@ -680,6 +679,10 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t *pos)
     if (Net_ResyncQuiet())
         return -1;
 
+    // This player's own weapon is heard at once (--zeroping, player.cpp).
+    if (P_WeaponSoundHeard(num))
+        return -1;
+
     int const sndNum = num;
     sound_t & snd    = g_sounds[sndNum];
 
@@ -690,9 +693,6 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t *pos)
     }
 
     const DukePlayer_t *const pPlayer = g_player[myconnectindex].ps;
-    if (pPlayer && spriteNum == pPlayer->i
-        && NNB_FireConfirmSound(NNB_FireFeedback(), pPlayer->curr_weapon, num, movefifoplc - 1, timerGetTicks()))
-        return -1;
 
     if (((snd.m & SF_ADULT) && ud.lockout) || (unsigned)spriteNum >= MAXSPRITES || (pPlayer->gm & MODE_MENU) || !FX_VoiceAvailable(snd.pr)
         || (pPlayer->timebeforeexit > 0 && pPlayer->timebeforeexit <= GAMETICSPERSEC * 3))
@@ -815,7 +815,7 @@ int S_PlaySound(int num)
     if (!ud.config.SoundToggle) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
         return -1;
 
-    if (Net_ResyncQuiet())  // NNBuild: as in S_PlaySound3D
+    if (Net_ResyncQuiet() || P_WeaponSoundHeard(num))  // NNBuild: as in S_PlaySound3D
         return -1;
 
     sound_t & snd = g_sounds[num];

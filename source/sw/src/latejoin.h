@@ -89,6 +89,6 @@ int      SW_LoadNetSnapshot(const uint8_t *data, size_t size);
 // 0, 1 (it does not fit, nothing changed) or -1 (it could not be read to its
 // end; the level is gone).
 uint8_t *SW_SaveNetState(size_t *size, size_t head);
-int      SW_LoadNetStateInPlace(const uint8_t *data, size_t size);
+int      SW_LoadNetStateInPlace(const uint8_t *data, size_t size, bool fresh = false);
 
 #endif

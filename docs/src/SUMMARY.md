@@ -24,6 +24,7 @@
 
 - [Playing online](multiplayer/playing-online.md)
 - [Players in a web browser](multiplayer/web-players.md)
+- [Demos and live streaming](multiplayer/demos.md)
 - [Hosting a match](multiplayer/hosting.md)
 - [Dedicated server](multiplayer/dedicated-server.md)
 - [Server administration](multiplayer/server-admin.md)
@@ -65,3 +66,4 @@
 
 - [Building from source](building/from-source.md)
 - [Web build](building/web.md)
+- [Demos on a web site](building/web-demos.md)

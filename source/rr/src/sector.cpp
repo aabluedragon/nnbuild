@@ -4083,6 +4083,310 @@ CHECKINV1:
 
 }
 
+// The keys that do something once each time they are pressed.
+static uint32_t const s_toggleKeys = (15u<<SK_WEAPON_BITS)|BIT(SK_STEROIDS)|BIT(SK_NIGHTVISION)|BIT(SK_MEDKIT)|BIT(SK_QUICK_KICK)|
+                   BIT(SK_HOLSTER)|BIT(SK_INV_LEFT)|BIT(SK_PAUSE)|BIT(SK_HOLODUKE)|BIT(SK_JETPACK)|BIT(SK_INV_RIGHT)|
+                   BIT(SK_TURNAROUND)|BIT(SK_OPEN)|BIT(SK_INVENTORY)|BIT(SK_ESCAPE);
+
+// The part of P_HandleSharedKeys that chooses the weapon and puts it away.
+// False: the rest of P_HandleSharedKeys is not done.
+bool P_SelectWeapon(int playerNum, uint32_t &playerBits)
+{
+    DukePlayer_t *const pPlayer = g_player[playerNum].ps;
+
+    int32_t weaponNum = ((playerBits&(15<<SK_WEAPON_BITS))>>SK_WEAPON_BITS) - 1;
+    if (weaponNum > 0 && pPlayer->kickback_pic > 0)
+    {
+        pPlayer->wantweaponfire = weaponNum;
+    }
+
+    if (pPlayer->last_pissed_time <= (GAMETICSPERSEC * 218) && pPlayer->show_empty_weapon == 0 &&
+        pPlayer->kickback_pic == 0 && pPlayer->quick_kick == 0 && sprite[pPlayer->i].xrepeat > (RR ? 8 :32) && pPlayer->access_incs == 0 &&
+        pPlayer->knee_incs == 0)
+    {
+        if(  (pPlayer->weapon_pos == 0 || (pPlayer->holster_weapon && pPlayer->weapon_pos == WEAPON_POS_LOWER ) ))
+        {
+            if (weaponNum == 10 || weaponNum == 11)
+            {
+                int currentWeapon = pPlayer->curr_weapon;
+
+                if (RRRA)
+                {
+                    if (currentWeapon == CHICKEN_WEAPON) currentWeapon = RPG_WEAPON;
+                    else if (currentWeapon == GROW_WEAPON) currentWeapon = SHRINKER_WEAPON;
+                    else if (currentWeapon == SLINGBLADE_WEAPON) currentWeapon = KNEE_WEAPON;
+                }
+
+                weaponNum = (weaponNum == 10 ? -1 : 1);  // JBF: prev (-1) or next (1) weapon choice
+                int i = 0;
+
+                while ((currentWeapon >= 0 && currentWeapon < 10) || (!RR && currentWeapon == GROW_WEAPON && (pPlayer->subweapon&(1 << GROW_WEAPON))))
+                {
+                    if (!RR)
+                    {
+                        if (currentWeapon == GROW_WEAPON)
+                        {
+                            if (weaponNum == -1)
+                                currentWeapon = HANDBOMB_WEAPON;
+                            else currentWeapon = DEVISTATOR_WEAPON;
+
+                        }
+                        else
+                        {
+                            currentWeapon += weaponNum;
+                            if (currentWeapon == SHRINKER_WEAPON && pPlayer->subweapon&(1 << GROW_WEAPON))
+                                currentWeapon = GROW_WEAPON;
+                        }
+                    }
+                    else
+                        currentWeapon += weaponNum;
+
+                    if (currentWeapon == -1) currentWeapon = 9;
+                    else if (currentWeapon == 10) currentWeapon = 0;
+
+                    if ((pPlayer->gotweapon & (1<<currentWeapon)) && pPlayer->ammo_amount[currentWeapon] > 0)
+                    {
+                        if (!RR && currentWeapon == SHRINKER_WEAPON && pPlayer->subweapon&(1<<GROW_WEAPON))
+                            currentWeapon = GROW_WEAPON;
+                        weaponNum = currentWeapon;
+                        break;
+                    }
+                    else if (!RR && currentWeapon == GROW_WEAPON && pPlayer->ammo_amount[GROW_WEAPON] == 0
+                        && (pPlayer->gotweapon & (1<<SHRINKER_WEAPON)) && pPlayer->ammo_amount[SHRINKER_WEAPON] > 0)
+                    {
+                        weaponNum = SHRINKER_WEAPON;
+                        pPlayer->subweapon &= ~(1<<GROW_WEAPON);
+                        break;
+                    }
+                    else if (!RR && currentWeapon == SHRINKER_WEAPON && pPlayer->ammo_amount[SHRINKER_WEAPON] == 0
+                        && (pPlayer->gotweapon & (1<<SHRINKER_WEAPON)) && pPlayer->ammo_amount[GROW_WEAPON] > 0)
+                    {
+                        weaponNum = GROW_WEAPON;
+                        pPlayer->subweapon |= (1<<GROW_WEAPON);
+                        break;
+                    }
+
+                    i++;
+
+                    if (i == currentWeapon) // absolutely no weapons, so use foot
+                    {
+                        weaponNum = KNEE_WEAPON;
+                        break;
+                    }
+                }
+            }
+
+            if (weaponNum == HANDBOMB_WEAPON && pPlayer->ammo_amount[HANDBOMB_WEAPON] == 0)
+            {
+                int spriteNum = headspritestat[1];
+                while (spriteNum >= 0)
+                {
+                    if (sprite[spriteNum].picnum == HEAVYHBOMB && sprite[spriteNum].owner == pPlayer->i)
+                    {
+                        pPlayer->gotweapon |= 1<<HANDREMOTE_WEAPON;
+                        weaponNum = HANDREMOTE_WEAPON;
+                        break;
+                    }
+                    spriteNum = nextspritestat[spriteNum];
+                }
+            }
+            else if (RRRA)
+            {
+                if (weaponNum == KNEE_WEAPON)
+                {
+                    if(screenpeek == playerNum) pus = NUMPAGES;
+
+                    if (pPlayer->curr_weapon == KNEE_WEAPON)
+                    {
+                        pPlayer->subweapon = 2;
+                        weaponNum = SLINGBLADE_WEAPON;
+                    }
+                    else if(pPlayer->subweapon&2)
+                    {
+                        pPlayer->subweapon = 0;
+                        weaponNum = KNEE_WEAPON;
+                    }
+                }
+                else if (weaponNum == RPG_WEAPON)
+                {
+                    if(screenpeek == playerNum) pus = NUMPAGES;
+
+                    if (pPlayer->curr_weapon == RPG_WEAPON || pPlayer->ammo_amount[RPG_WEAPON] == 0)
+                    {
+                        if (pPlayer->ammo_amount[CHICKEN_WEAPON] == 0)
+                            return false;
+                        pPlayer->subweapon = 4;
+                        weaponNum = CHICKEN_WEAPON;
+                    }
+                    else if((pPlayer->subweapon&4) || pPlayer->ammo_amount[CHICKEN_WEAPON] == 0)
+                    {
+                        pPlayer->subweapon = 0;
+                        weaponNum = RPG_WEAPON;
+                    }
+                }
+            }
+            if (RR)
+            {
+                if(weaponNum == SHRINKER_WEAPON)
+                {
+                    if(screenpeek == playerNum) pus = NUMPAGES;
+
+                    if (pPlayer->curr_weapon == SHRINKER_WEAPON || pPlayer->ammo_amount[SHRINKER_WEAPON] == 0)
+                    {
+                        pPlayer->subweapon = (1<<GROW_WEAPON);
+                        weaponNum = GROW_WEAPON;
+                    }
+                    else if((pPlayer->subweapon&(1<<GROW_WEAPON)) || pPlayer->ammo_amount[GROW_WEAPON] == 0)
+                    {
+                        pPlayer->subweapon = 0;
+                        weaponNum = SHRINKER_WEAPON;
+                    }
+                }
+                else if(weaponNum == TRIPBOMB_WEAPON)
+                {
+                    if(screenpeek == playerNum) pus = NUMPAGES;
+
+                    if (pPlayer->curr_weapon == TRIPBOMB_WEAPON || pPlayer->ammo_amount[TRIPBOMB_WEAPON] == 0)
+                    {
+                        pPlayer->subweapon = (1<<BOWLINGBALL_WEAPON);
+                        weaponNum = BOWLINGBALL_WEAPON;
+                    }
+                    else if((pPlayer->subweapon&(1<<BOWLINGBALL_WEAPON)) || pPlayer->ammo_amount[BOWLINGBALL_WEAPON] == 0)
+                    {
+                        pPlayer->subweapon = 0;
+                        weaponNum = TRIPBOMB_WEAPON;
+                    }
+                }
+            }
+
+            if (!RR && weaponNum == SHRINKER_WEAPON)
+            {
+                if (screenpeek == playerNum) pus = NUMPAGES;
+
+                if (pPlayer->curr_weapon != GROW_WEAPON && pPlayer->curr_weapon != SHRINKER_WEAPON)
+                {
+                    if (pPlayer->ammo_amount[GROW_WEAPON] > 0)
+                    {
+                        if ((pPlayer->subweapon&(1 << GROW_WEAPON)) == (1 << GROW_WEAPON))
+                            weaponNum = GROW_WEAPON;
+                        else if (pPlayer->ammo_amount[SHRINKER_WEAPON] == 0)
+                        {
+                            weaponNum = GROW_WEAPON;
+                            pPlayer->subweapon |= (1 << GROW_WEAPON);
+                        }
+                    }
+                    else if (pPlayer->ammo_amount[SHRINKER_WEAPON] > 0)
+                        pPlayer->subweapon &= ~(1 << GROW_WEAPON);
+                }
+                else if (pPlayer->curr_weapon == SHRINKER_WEAPON)
+                {
+                    pPlayer->subweapon |= (1 << GROW_WEAPON);
+                    weaponNum = GROW_WEAPON;
+                }
+                else
+                    pPlayer->subweapon &= ~(1 << GROW_WEAPON);
+            }
+
+            if (pPlayer->holster_weapon)
+            {
+                playerBits |= BIT(SK_HOLSTER);
+                pPlayer->weapon_pos = WEAPON_POS_LOWER;
+            }
+            else if ((uint32_t)weaponNum < MAX_WEAPONS && (pPlayer->gotweapon & (1<<weaponNum)) && pPlayer->curr_weapon != weaponNum)
+                switch (DYNAMICWEAPONMAP(weaponNum))
+                {
+                case SLINGBLADE_WEAPON__STATIC:
+                    if (!RRRA) break;
+                    A_PlaySound(496,g_player[screenpeek].ps->i);
+                    P_AddWeapon(pPlayer, weaponNum);
+                    break;
+                case CHICKEN_WEAPON__STATIC:
+                    if (!RRRA) break;
+                    fallthrough__;
+                case BOWLINGBALL_WEAPON__STATIC:
+                    if (!RR) break;
+                    fallthrough__;
+                case PISTOL_WEAPON__STATIC:
+                case SHOTGUN_WEAPON__STATIC:
+                case CHAINGUN_WEAPON__STATIC:
+                case RPG_WEAPON__STATIC:
+                case DEVISTATOR_WEAPON__STATIC:
+                case FREEZE_WEAPON__STATIC:
+                case GROW_WEAPON__STATIC:
+                case SHRINKER_WEAPON__STATIC:
+rrtripbomb_case:
+                    if (pPlayer->ammo_amount[weaponNum] == 0 && pPlayer->show_empty_weapon == 0)
+                    {
+                        pPlayer->last_full_weapon = pPlayer->curr_weapon;
+                        pPlayer->show_empty_weapon = 32;
+                    }
+                    fallthrough__;
+                case KNEE_WEAPON__STATIC:
+                    P_AddWeapon(pPlayer, weaponNum);
+                    break;
+                case HANDREMOTE_WEAPON__STATIC:
+                    pPlayer->curr_weapon = HANDREMOTE_WEAPON;
+                    pPlayer->last_weapon = -1;
+                    pPlayer->weapon_pos = WEAPON_POS_RAISE;
+                    break;
+                case HANDBOMB_WEAPON__STATIC:
+                case TRIPBOMB_WEAPON__STATIC:
+                    if (RR && weaponNum == TRIPBOMB) goto rrtripbomb_case;
+                    if (pPlayer->ammo_amount[weaponNum] > 0 && (pPlayer->gotweapon & (1<<weaponNum)))
+                        P_AddWeapon(pPlayer, weaponNum);
+                    break;
+                case MOTORCYCLE_WEAPON__STATIC:
+                case BOAT_WEAPON__STATIC:
+                    if (!RRRA) break;
+                    if (pPlayer->ammo_amount[weaponNum] == 0 && pPlayer->show_empty_weapon == 0)
+                        pPlayer->show_empty_weapon = 32;
+                    P_AddWeapon(pPlayer, weaponNum);
+                    break;
+                }
+        }
+
+        if (TEST_SYNC_KEY(playerBits, SK_HOLSTER))
+        {
+            if (pPlayer->curr_weapon > KNEE_WEAPON)
+            {
+                if (pPlayer->holster_weapon == 0 && pPlayer->weapon_pos == 0)
+                {
+                    pPlayer->holster_weapon = 1;
+                    pPlayer->weapon_pos = -1;
+                    P_DoQuote(QUOTE_WEAPON_LOWERED, pPlayer);
+                }
+                else if (pPlayer->holster_weapon == 1 && pPlayer->weapon_pos == WEAPON_POS_LOWER)
+                {
+                    pPlayer->holster_weapon = 0;
+                    pPlayer->weapon_pos = WEAPON_POS_RAISE;
+                    P_DoQuote(QUOTE_WEAPON_RAISED, pPlayer);
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+// The same for this player's weapon run ahead of the match (player.cpp).
+void P_WeaponKeysAhead(int playerNum)
+{
+    DukePlayer_t *const pPlayer = g_player[playerNum].ps;
+    uint32_t playerBits = g_player[playerNum].inputBits->bits;
+
+    if (pPlayer->cheat_phase == 1)
+        return;
+
+    if (!(playerBits & s_toggleKeys))
+        pPlayer->interface_toggle_flag = 0;
+    else if (pPlayer->interface_toggle_flag == 0)
+    {
+        pPlayer->interface_toggle_flag = 1;
+        if (!TEST_SYNC_KEY(playerBits, SK_PAUSE) && !TEST_SYNC_KEY(playerBits, SK_STEROIDS))
+            P_SelectWeapon(playerNum, playerBits);
+    }
+}
+
 void P_HandleSharedKeys(int playerNum)
 {
     if (REALITY)
@@ -4092,7 +4396,6 @@ void P_HandleSharedKeys(int playerNum)
     if (pPlayer->cheat_phase == 1) return;
 
     uint32_t playerBits = g_player[playerNum].inputBits->bits;
-    int32_t weaponNum;
 
     // 1<<0  =  jump
     // 1<<1  =  crouch
@@ -4162,9 +4465,7 @@ void P_HandleSharedKeys(int playerNum)
             }
     }
 
-    if (!(playerBits & ((15u<<SK_WEAPON_BITS)|BIT(SK_STEROIDS)|BIT(SK_NIGHTVISION)|BIT(SK_MEDKIT)|BIT(SK_QUICK_KICK)| \
-                   BIT(SK_HOLSTER)|BIT(SK_INV_LEFT)|BIT(SK_PAUSE)|BIT(SK_HOLODUKE)|BIT(SK_JETPACK)|BIT(SK_INV_RIGHT)| \
-                   BIT(SK_TURNAROUND)|BIT(SK_OPEN)|BIT(SK_INVENTORY)|BIT(SK_ESCAPE))))
+    if (!(playerBits & s_toggleKeys))
         pPlayer->interface_toggle_flag = 0;
     else if (pPlayer->interface_toggle_flag == 0)
     {
@@ -4312,276 +4613,8 @@ CHECKINV1:
             }
         }
 
-        weaponNum = ((playerBits&(15<<SK_WEAPON_BITS))>>SK_WEAPON_BITS) - 1;
-        if (weaponNum > 0 && pPlayer->kickback_pic > 0)
-        {
-            pPlayer->wantweaponfire = weaponNum;
-        }
-
-        if (pPlayer->last_pissed_time <= (GAMETICSPERSEC * 218) && pPlayer->show_empty_weapon == 0 &&
-            pPlayer->kickback_pic == 0 && pPlayer->quick_kick == 0 && sprite[pPlayer->i].xrepeat > (RR ? 8 :32) && pPlayer->access_incs == 0 &&
-            pPlayer->knee_incs == 0)
-        {
-            if(  (pPlayer->weapon_pos == 0 || (pPlayer->holster_weapon && pPlayer->weapon_pos == WEAPON_POS_LOWER ) ))
-            {
-                if (weaponNum == 10 || weaponNum == 11)
-                {
-                    int currentWeapon = pPlayer->curr_weapon;
-
-                    if (RRRA)
-                    {
-                        if (currentWeapon == CHICKEN_WEAPON) currentWeapon = RPG_WEAPON;
-                        else if (currentWeapon == GROW_WEAPON) currentWeapon = SHRINKER_WEAPON;
-                        else if (currentWeapon == SLINGBLADE_WEAPON) currentWeapon = KNEE_WEAPON;
-                    }
-
-                    weaponNum = (weaponNum == 10 ? -1 : 1);  // JBF: prev (-1) or next (1) weapon choice
-                    int i = 0;
-
-                    while ((currentWeapon >= 0 && currentWeapon < 10) || (!RR && currentWeapon == GROW_WEAPON && (pPlayer->subweapon&(1 << GROW_WEAPON))))
-                    {
-                        if (!RR)
-                        {
-                            if (currentWeapon == GROW_WEAPON)
-                            {
-                                if (weaponNum == -1)
-                                    currentWeapon = HANDBOMB_WEAPON;
-                                else currentWeapon = DEVISTATOR_WEAPON;
-
-                            }
-                            else
-                            {
-                                currentWeapon += weaponNum;
-                                if (currentWeapon == SHRINKER_WEAPON && pPlayer->subweapon&(1 << GROW_WEAPON))
-                                    currentWeapon = GROW_WEAPON;
-                            }
-                        }
-                        else
-                            currentWeapon += weaponNum;
-
-                        if (currentWeapon == -1) currentWeapon = 9;
-                        else if (currentWeapon == 10) currentWeapon = 0;
-
-                        if ((pPlayer->gotweapon & (1<<currentWeapon)) && pPlayer->ammo_amount[currentWeapon] > 0)
-                        {
-                            if (!RR && currentWeapon == SHRINKER_WEAPON && pPlayer->subweapon&(1<<GROW_WEAPON))
-                                currentWeapon = GROW_WEAPON;
-                            weaponNum = currentWeapon;
-                            break;
-                        }
-                        else if (!RR && currentWeapon == GROW_WEAPON && pPlayer->ammo_amount[GROW_WEAPON] == 0
-                            && (pPlayer->gotweapon & (1<<SHRINKER_WEAPON)) && pPlayer->ammo_amount[SHRINKER_WEAPON] > 0)
-                        {
-                            weaponNum = SHRINKER_WEAPON;
-                            pPlayer->subweapon &= ~(1<<GROW_WEAPON);
-                            break;
-                        }
-                        else if (!RR && currentWeapon == SHRINKER_WEAPON && pPlayer->ammo_amount[SHRINKER_WEAPON] == 0
-                            && (pPlayer->gotweapon & (1<<SHRINKER_WEAPON)) && pPlayer->ammo_amount[GROW_WEAPON] > 0)
-                        {
-                            weaponNum = GROW_WEAPON;
-                            pPlayer->subweapon |= (1<<GROW_WEAPON);
-                            break;
-                        }
-
-                        i++;
-
-                        if (i == currentWeapon) // absolutely no weapons, so use foot
-                        {
-                            weaponNum = KNEE_WEAPON;
-                            break;
-                        }
-                    }
-                }
-
-                if (weaponNum == HANDBOMB_WEAPON && pPlayer->ammo_amount[HANDBOMB_WEAPON] == 0)
-                {
-                    int spriteNum = headspritestat[1];
-                    while (spriteNum >= 0)
-                    {
-                        if (sprite[spriteNum].picnum == HEAVYHBOMB && sprite[spriteNum].owner == pPlayer->i)
-                        {
-                            pPlayer->gotweapon |= 1<<HANDREMOTE_WEAPON;
-                            weaponNum = HANDREMOTE_WEAPON;
-                            break;
-                        }
-                        spriteNum = nextspritestat[spriteNum];
-                    }
-                }
-                else if (RRRA)
-                {
-                    if (weaponNum == KNEE_WEAPON)
-                    {
-                        if(screenpeek == playerNum) pus = NUMPAGES;
-
-                        if (pPlayer->curr_weapon == KNEE_WEAPON)
-                        {
-                            pPlayer->subweapon = 2;
-                            weaponNum = SLINGBLADE_WEAPON;
-                        }
-                        else if(pPlayer->subweapon&2)
-                        {
-                            pPlayer->subweapon = 0;
-                            weaponNum = KNEE_WEAPON;
-                        }
-                    }
-                    else if (weaponNum == RPG_WEAPON)
-                    {
-                        if(screenpeek == playerNum) pus = NUMPAGES;
-
-                        if (pPlayer->curr_weapon == RPG_WEAPON || pPlayer->ammo_amount[RPG_WEAPON] == 0)
-                        {
-                            if (pPlayer->ammo_amount[CHICKEN_WEAPON] == 0)
-                                return;
-                            pPlayer->subweapon = 4;
-                            weaponNum = CHICKEN_WEAPON;
-                        }
-                        else if((pPlayer->subweapon&4) || pPlayer->ammo_amount[CHICKEN_WEAPON] == 0)
-                        {
-                            pPlayer->subweapon = 0;
-                            weaponNum = RPG_WEAPON;
-                        }
-                    }
-                }
-                if (RR)
-                {
-                    if(weaponNum == SHRINKER_WEAPON)
-                    {
-                        if(screenpeek == playerNum) pus = NUMPAGES;
-
-                        if (pPlayer->curr_weapon == SHRINKER_WEAPON || pPlayer->ammo_amount[SHRINKER_WEAPON] == 0)
-                        {
-                            pPlayer->subweapon = (1<<GROW_WEAPON);
-                            weaponNum = GROW_WEAPON;
-                        }
-                        else if((pPlayer->subweapon&(1<<GROW_WEAPON)) || pPlayer->ammo_amount[GROW_WEAPON] == 0)
-                        {
-                            pPlayer->subweapon = 0;
-                            weaponNum = SHRINKER_WEAPON;
-                        }
-                    }
-                    else if(weaponNum == TRIPBOMB_WEAPON)
-                    {
-                        if(screenpeek == playerNum) pus = NUMPAGES;
-
-                        if (pPlayer->curr_weapon == TRIPBOMB_WEAPON || pPlayer->ammo_amount[TRIPBOMB_WEAPON] == 0)
-                        {
-                            pPlayer->subweapon = (1<<BOWLINGBALL_WEAPON);
-                            weaponNum = BOWLINGBALL_WEAPON;
-                        }
-                        else if((pPlayer->subweapon&(1<<BOWLINGBALL_WEAPON)) || pPlayer->ammo_amount[BOWLINGBALL_WEAPON] == 0)
-                        {
-                            pPlayer->subweapon = 0;
-                            weaponNum = TRIPBOMB_WEAPON;
-                        }
-                    }
-                }
-
-                if (!RR && weaponNum == SHRINKER_WEAPON)
-                {
-                    if (screenpeek == playerNum) pus = NUMPAGES;
-
-                    if (pPlayer->curr_weapon != GROW_WEAPON && pPlayer->curr_weapon != SHRINKER_WEAPON)
-                    {
-                        if (pPlayer->ammo_amount[GROW_WEAPON] > 0)
-                        {
-                            if ((pPlayer->subweapon&(1 << GROW_WEAPON)) == (1 << GROW_WEAPON))
-                                weaponNum = GROW_WEAPON;
-                            else if (pPlayer->ammo_amount[SHRINKER_WEAPON] == 0)
-                            {
-                                weaponNum = GROW_WEAPON;
-                                pPlayer->subweapon |= (1 << GROW_WEAPON);
-                            }
-                        }
-                        else if (pPlayer->ammo_amount[SHRINKER_WEAPON] > 0)
-                            pPlayer->subweapon &= ~(1 << GROW_WEAPON);
-                    }
-                    else if (pPlayer->curr_weapon == SHRINKER_WEAPON)
-                    {
-                        pPlayer->subweapon |= (1 << GROW_WEAPON);
-                        weaponNum = GROW_WEAPON;
-                    }
-                    else
-                        pPlayer->subweapon &= ~(1 << GROW_WEAPON);
-                }
-
-                if (pPlayer->holster_weapon)
-                {
-                    playerBits |= BIT(SK_HOLSTER);
-                    pPlayer->weapon_pos = WEAPON_POS_LOWER;
-                }
-                else if ((uint32_t)weaponNum < MAX_WEAPONS && (pPlayer->gotweapon & (1<<weaponNum)) && pPlayer->curr_weapon != weaponNum)
-                    switch (DYNAMICWEAPONMAP(weaponNum))
-                    {
-                    case SLINGBLADE_WEAPON__STATIC:
-                        if (!RRRA) break;
-                        A_PlaySound(496,g_player[screenpeek].ps->i);
-                        P_AddWeapon(pPlayer, weaponNum);
-                        break;
-                    case CHICKEN_WEAPON__STATIC:
-                        if (!RRRA) break;
-                        fallthrough__;
-                    case BOWLINGBALL_WEAPON__STATIC:
-                        if (!RR) break;
-                        fallthrough__;
-                    case PISTOL_WEAPON__STATIC:
-                    case SHOTGUN_WEAPON__STATIC:
-                    case CHAINGUN_WEAPON__STATIC:
-                    case RPG_WEAPON__STATIC:
-                    case DEVISTATOR_WEAPON__STATIC:
-                    case FREEZE_WEAPON__STATIC:
-                    case GROW_WEAPON__STATIC:
-                    case SHRINKER_WEAPON__STATIC:
-rrtripbomb_case:
-                        if (pPlayer->ammo_amount[weaponNum] == 0 && pPlayer->show_empty_weapon == 0)
-                        {
-                            pPlayer->last_full_weapon = pPlayer->curr_weapon;
-                            pPlayer->show_empty_weapon = 32;
-                        }
-                        fallthrough__;
-                    case KNEE_WEAPON__STATIC:
-                        P_AddWeapon(pPlayer, weaponNum);
-                        break;
-                    case HANDREMOTE_WEAPON__STATIC:
-                        pPlayer->curr_weapon = HANDREMOTE_WEAPON;
-                        pPlayer->last_weapon = -1;
-                        pPlayer->weapon_pos = WEAPON_POS_RAISE;
-                        break;
-                    case HANDBOMB_WEAPON__STATIC:
-                    case TRIPBOMB_WEAPON__STATIC:
-                        if (RR && weaponNum == TRIPBOMB) goto rrtripbomb_case;
-                        if (pPlayer->ammo_amount[weaponNum] > 0 && (pPlayer->gotweapon & (1<<weaponNum)))
-                            P_AddWeapon(pPlayer, weaponNum);
-                        break;
-                    case MOTORCYCLE_WEAPON__STATIC:
-                    case BOAT_WEAPON__STATIC:
-                        if (!RRRA) break;
-                        if (pPlayer->ammo_amount[weaponNum] == 0 && pPlayer->show_empty_weapon == 0)
-                            pPlayer->show_empty_weapon = 32;
-                        P_AddWeapon(pPlayer, weaponNum);
-                        break;
-                    }
-            }
-
-            if (TEST_SYNC_KEY(playerBits, SK_HOLSTER))
-            {
-                if (pPlayer->curr_weapon > KNEE_WEAPON)
-                {
-                    if (pPlayer->holster_weapon == 0 && pPlayer->weapon_pos == 0)
-                    {
-                        pPlayer->holster_weapon = 1;
-                        pPlayer->weapon_pos = -1;
-                        P_DoQuote(QUOTE_WEAPON_LOWERED, pPlayer);
-                    }
-                    else if (pPlayer->holster_weapon == 1 && pPlayer->weapon_pos == WEAPON_POS_LOWER)
-                    {
-                        pPlayer->holster_weapon = 0;
-                        pPlayer->weapon_pos = WEAPON_POS_RAISE;
-                        P_DoQuote(QUOTE_WEAPON_RAISED, pPlayer);
-                    }
-                }
-            }
-        }
+        if (!P_HandleWeaponKeys(playerNum, playerBits))
+            return;
 
         if (TEST_SYNC_KEY(playerBits, SK_HOLODUKE) && (RR || pPlayer->newowner == -1))
         {
@@ -5780,6 +5813,11 @@ void G_MoveMineCart(void)
 }
 
 
+// NNBuild: the thunder is for the eye alone, and whether there is any goes by
+// what the last pictures showed. So where a demo is recorded or watched it
+// leaves the match's random numbers alone.
+static int32_t G_ThunderRandom(void) { return NNB_SharedRules() ? wrand() : krand2(); }
+
 void G_Thunder(void)
 {
     static int32_t brightness;
@@ -5795,7 +5833,7 @@ void G_Thunder(void)
             if (waloff[RRTILE2577] != 0)
             {
                 g_visibility = 256;
-                if (krand2() > 65000)
+                if (G_ThunderRandom() > 65000)
                 {
                     g_thunderTime = 256;
                     g_thunderFlash = 1;
@@ -5827,7 +5865,7 @@ void G_Thunder(void)
             gotpic[RRTILE2562>>3] &= ~(1<<(RRTILE2562&7));
             if (waloff[RRTILE2562] != 0)
             {
-                if (krand2() > 65000)
+                if (G_ThunderRandom() > 65000)
                 {
                     g_winderTime = 128;
                     g_winderFlash = 1;
@@ -5855,7 +5893,7 @@ void G_Thunder(void)
     }
     if (g_thunderFlash == 1)
     {
-        brightness += krand2()&4;
+        brightness += G_ThunderRandom()&4;
         g_visibility = 2048;
         if (brightness > 8)
             brightness = 0;
@@ -5865,7 +5903,7 @@ void G_Thunder(void)
     {
         if (i >= MAXTORCHSECTORS)
             i = MAXTORCHSECTORS - 1;
-        shade = g_torchSectorShade[i]+(krand2()&8);
+        shade = g_torchSectorShade[i]+(G_ThunderRandom()&8);
         for (i = 0; i < g_lightninCnt; i++)
         {
             sector[g_lightninSector[i]].floorshade = g_lightninSectorShade[i] - shade;

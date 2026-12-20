@@ -2027,7 +2027,7 @@ uint8_t *SW_SaveNetState(size_t *size, size_t head)
 // Returns 0 when it worked, 1 when the state does not fit this program
 // (nothing was changed), -1 when it could not be read to its end: the level
 // this computer had is gone then.
-int SW_LoadNetStateInPlace(const uint8_t *data, size_t size)
+int SW_LoadNetStateInPlace(const uint8_t *data, size_t size, bool fresh)
 {
     size_t streamSize = 0;
     uint8_t *const stream = SnapGather(data, size, &streamSize);
@@ -2044,7 +2044,8 @@ int SW_LoadNetStateInPlace(const uint8_t *data, size_t size)
 
     MFILE_READ fil = MF_OpenMemRead(stream, streamSize);
 
-    s_netSnap = s_netRepair = TRUE;
+    s_netSnap = TRUE;
+    s_netRepair = !fresh;       // (fresh: as a newcomer reads it, and spread out all the same)
     int const failed = LoadGameFrom(fil, 0);
     s_netSnap = s_netRepair = FALSE;
 

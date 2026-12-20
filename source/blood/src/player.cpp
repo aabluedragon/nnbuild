@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "config.h"
 #include "controls.h"
 #include "demo.h"
+#include "matchdemo.h"
 #include "eventq.h"
 #include "fx.h"
 #include "gib.h"
@@ -1106,6 +1107,15 @@ const int nZoneRandList[kMaxPlayers][kMaxPlayers] = {
     {7, 4, 1, 3, 2, 5, 0, 6}
 };
 
+// A game of one player plays by the settings as they are now.
+void playerTakeSettings(PROFILE *pProfile)
+{
+    pProfile->nAutoAim = gAutoAim;
+    pProfile->nWeaponSwitch = gWeaponSwitch;
+    pProfile->bWeaponFastSwitch = gWeaponFastSwitch;
+    pProfile->nWeaponHBobbing = gWeaponHBobbing;
+}
+
 void playerStart(int nPlayer, int bNewLevel)
 {
     PLAYER* pPlayer = &gPlayer[nPlayer];
@@ -1754,7 +1764,7 @@ char PickupItem(PLAYER *pPlayer, spritetype *pItem) {
             if (pPlayer->hasKey[pItem->type-99]) return 0;
             pPlayer->hasKey[pItem->type-99] = 1;
             pickupSnd = 781;
-            if ((gAutosave > 1) && (gGameOptions.nGameType == kGameTypeSinglePlayer) && !gDemo.bPlaying && !gDemo.bRecording) // if autosave is on and not currently in multiplayer/demo playback, autosave on key pickup
+            if ((gAutosave > 1) && (gGameOptions.nGameType == kGameTypeSinglePlayer) && !gDemo.bPlaying && !gDemo.bRecording && !BL_DemoWatching()) // if autosave is on and not currently in multiplayer/demo playback, autosave on key pickup
                 gDoQuickSave = 3;
             if ((gGameOptions.nGameType == kGameTypeCoop) && (gGameOptions.nKeySettings == 2)) { // if co-op and global key collection is on, also give key to all players
                 for (int i = connecthead; i >= 0; i = connectpoint2[i]) {
@@ -2689,6 +2699,8 @@ void playerProcess(PLAYER *pPlayer)
 
 spritetype *playerFireMissile(PLAYER *pPlayer, int a2, int a3, int a4, int a5, int a6)
 {
+    if (gWeaponAhead)   // NNBuild: what flies is the match's to make (weapon.cpp)
+        return NULL;
     int zAimOffset = pPlayer->zWeapon-pPlayer->pSprite->z;
     if (WeaponsNotBlood() && !VanillaMode()) // adjust z height offset for pitch angle
     {
@@ -2701,6 +2713,14 @@ spritetype *playerFireMissile(PLAYER *pPlayer, int a2, int a3, int a4, int a5, i
 
 spritetype * playerFireThing(PLAYER *pPlayer, int a2, int a3, int thingType, int a5)
 {
+    if (gWeaponAhead)   // NNBuild: and what is thrown. (Its spare xsprite is put back: WeaponRunAhead.)
+    {
+        static spritetype notMade;
+        notMade = *pPlayer->pSprite;
+        notMade.index = notMade.extra = 0;
+        xsprite[0] = {};
+        return &notMade;
+    }
     dassert(thingType >= kThingBase && thingType < kThingMax);
     return actFireThing(pPlayer->pSprite, a2, pPlayer->zWeapon-pPlayer->pSprite->z, pPlayer->slope+a3, thingType, a5);
 }

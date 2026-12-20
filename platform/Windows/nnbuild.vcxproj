@@ -181,6 +181,7 @@
   <ItemGroup>
     <ClInclude Include="..\..\source\nnbuild\src\actors.h" />
     <ClInclude Include="..\..\source\nnbuild\src\chatpipe.h" />
+    <ClInclude Include="..\..\source\nnbuild\src\update.h" />
     <ClInclude Include="..\..\source\nnbuild\src\cmdline.h" />
     <ClInclude Include="..\..\source\nnbuild\src\common_game.h" />
     <ClInclude Include="..\..\source\nnbuild\src\config.h" />
@@ -232,11 +233,13 @@
     <ClCompile Include="..\..\source\nnbuild\src\actors.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\anim.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\chatpipe.cpp" />
+    <ClCompile Include="..\..\source\nnbuild\src\update.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\cmdline.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\common.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\config.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\discord.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\dnames.cpp" />
+    <ClCompile Include="..\..\source\nnbuild\src\demo.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\dukebot.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\game.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\gamedef.cpp" />

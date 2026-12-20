@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "config.h"
 #include "status.h"
 #include <string.h>
+#include "gun.h"
 
 int nNetMoves = 0;
 
@@ -113,6 +114,11 @@ void GetLocalInput()
             }
         }
     }
+
+    // The mouse wheel or the weapon menu, in a network game (ChooseWeapon).
+    if (!weapon)
+        weapon = g_chosenWeapon;
+    g_chosenWeapon = 0;
 
     if (PlayerList[nLocalPlayer].nHealth)
     {

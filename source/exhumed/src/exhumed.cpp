@@ -76,6 +76,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "items.h"
 #include "trigdat.h"
 #include "record.h"
+#include "matchdemo.h"
 #include "light.h"
 #include "lighting.h"
 #include "grpscan.h"
@@ -682,7 +683,6 @@ short nEnergyTowers = 0;
 
 
 short nCfgNetPlayers = 0;
-FILE *vcrfpwrite = NULL;
 buildvfs_kfd hVCRRead = buildvfs_kfd_invalid;
 
 short forcelevel = -1;
@@ -734,7 +734,6 @@ int32_t nGamma = 0;
 int32_t screensize = 0;
 int32_t bFullScreen = 0;
 short bSnakeCam = kFalse;
-short bRecord = kFalse;
 short bPlayback = kFalse;
 short bPause = kFalse;
 short bInDemo = kFalse;
@@ -914,6 +913,7 @@ void DoPassword(int nPassword)
         return;
     }
 
+    ExDemo_Cut();
     const char *str = gString[nFirstPassInfo + nPassword];
 
     if (str[0] != '\0') {
@@ -1538,29 +1538,6 @@ EDUKE32_STATIC_ASSERT(sizeof(demo_header) == 75);
 EDUKE32_STATIC_ASSERT(sizeof(demo_input) == 36);
 
 
-void WritePlaybackInputs()
-{
-    demo_input output;
-    output.moveframes = B_LITTLE32(moveframes);
-    output.xVel = B_LITTLE32(sPlayerInput[nLocalPlayer].xVel);
-    output.yVel = B_LITTLE32(sPlayerInput[nLocalPlayer].yVel);
-    output.nAngle  = B_LITTLE16(fix16_to_int(sPlayerInput[nLocalPlayer].nAngle >> 2));
-    output.buttons = B_LITTLE16(sPlayerInput[nLocalPlayer].buttons);
-    output.nTarget = B_LITTLE16(sPlayerInput[nLocalPlayer].nTarget);
-    output.horizon = fix16_to_int(sPlayerInput[nLocalPlayer].horizon);
-    output.nItem = sPlayerInput[nLocalPlayer].nItem;
-    output.h = B_LITTLE32(sPlayerInput[nLocalPlayer].h);
-    output.i = sPlayerInput[nLocalPlayer].i;
-
-    if (!fwrite(&output, 1, sizeof(output), vcrfpwrite))
-    {
-        fclose(vcrfpwrite);
-        vcrfpwrite = NULL;
-        bRecord = kFalse;
-        return;
-    }
-}
-
 uint8_t ReadPlaybackInputs()
 {
     demo_input input;
@@ -1682,7 +1659,7 @@ static inline int32_t calc_smoothratio(ClockTicks totalclk, ClockTicks ototalclk
     // {
     //     return 65536;
     // }
-    if (bRecord || bPlayback || nFreeze != 0 || bCamera || bPause)
+    if (bPlayback || nFreeze != 0 || bCamera || bPause)
         return 65536;
 
     return calc_smoothratio(totalclk, ototalclk, REALGAMETICSPERSEC);
@@ -1738,6 +1715,25 @@ static void G_PrintFPS(void)
         frameCount++;
     }
     lastFrameTime = frameTime;
+}
+
+static void GameMove(void);
+
+// A demo being watched (matchdemo.cpp): one tick, and one picture without the
+// page turned.
+void GameMoveForDemo(void) { GameMove(); }
+
+void GameDrawForDemo(int smoothRatio)
+{
+    SetView1();
+
+    if (levelnum == kMap20)
+    {
+        DoEnergyTile();
+        DrawClock();
+    }
+
+    DrawView(smoothRatio);
 }
 
 static void GameDisplay(void)
@@ -1928,7 +1924,8 @@ static void GameMove(void)
                 nPlayerLives[i] = 0;
             }
 
-            DoFailedFinalScene();
+            if (!ExDemo_Watching())
+                DoFailedFinalScene();
             levelnew = 100;
 
             return;
@@ -2014,9 +2011,7 @@ void PatchDemoStrings()
 
 void ExitGame()
 {
-    if (bRecord) {
-        fclose(vcrfpwrite);
-    }
+    ExDemo_Stop();
 
     FadeSong();
     if (CDplaying()) {
@@ -2222,32 +2217,18 @@ int Exhumed_app_main(int argc, char const* const* argv)
             else if (Bstrcasecmp(pOpt, "nomusic") == 0) {
                 noMusic = 1;
             }
-            else if (Bstrcasecmp(pChar, "record") == 0)
-            {
-                if (!bPlayback)
-                {
-                    G_ModDirSnprintfLite(buffer, sizeof(buffer), "DATA.VCR");
-                    vcrfpwrite = fopen(buffer, "wb+");
-                    if (vcrfpwrite != NULL) {
-                        bRecord = kTrue;
-                    }
-                    else {
-                        LOG_F(ERROR, "Can't open demo file DATA.VCR for recording");
-                    }
-                }
-            }
+            else if (Bstrcasecmp(pOpt, "record") == 0)
+                Bstrcpy(g_nnbDemoRecord, "auto");   // (matchdemo.cpp; NNBuild's launcher has taken it already)
             else if (Bstrcasecmp(pChar, "playback") == 0)
             {
-                if (!bRecord)
-                {
-                    hVCRRead = kopen4loadfrommod("DATA.VCR", 0);
-                    if (hVCRRead >= 0) {
-                        bPlayback = kTrue;
-                        doTitle = kFalse;
-                    }
-                    else {
-                        LOG_F(ERROR, "Can't open demo file DATA.VCR for playback");
-                    }
+                // (A recording of the original game.)
+                hVCRRead = kopen4loadfrommod("DATA.VCR", 0);
+                if (hVCRRead >= 0) {
+                    bPlayback = kTrue;
+                    doTitle = kFalse;
+                }
+                else {
+                    LOG_F(ERROR, "Can't open demo file DATA.VCR for playback");
                 }
             }
             else if (Bstrncasecmp(pOpt, "map", 3) == 0 && (pOpt[3] || i + 1 < argc))
@@ -2750,7 +2731,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
 
     ExWeb_HoldMouse(false);
 
-    if (doTitle)
+    if (doTitle && !g_nnbDemoPlay[0])       // (a demo begins at once)
     {
         while (!stopTitle)
         {
@@ -2759,7 +2740,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
         }
     }
     // loc_11811:
-    if (forcelevel > -1)
+    if (forcelevel > -1 && !g_nnbDemoPlay[0])
     {
         levelnew = forcelevel;
         goto STARTGAME1;
@@ -2770,6 +2751,12 @@ int Exhumed_app_main(int argc, char const* const* argv)
         goto STARTGAME1;
     }
 MENU:
+    ExDemo_Stop();
+    if (g_nnbDemoPlay[0] && !ExNet_Enabled())
+    {
+        ExDemo_PlayFile();
+        goto MENU;
+    }
     SavePosition = -1;
     ExWeb_HoldMouse(false);
     nMenu = menu_Menu(0);
@@ -2893,9 +2880,6 @@ STARTGAME2:
         UpdateInputs();
         forcelevel = -1;
 
-        if (bRecord && !bInDemo) {
-            menu_DemoGameSave(vcrfpwrite);
-        }
         goto LOOP3;
     }
 
@@ -2909,10 +2893,6 @@ STARTGAME2:
         levelnum = 1;
         levelnew = menu_GameLoad(SavePosition);
         lastlevel = -1;
-    }
-
-    if (bRecord && !bInDemo) {
-        menu_DemoGameSave(vcrfpwrite);
     }
 
     nBestLevel = levelnew - 1;
@@ -2986,6 +2966,7 @@ LOOP3:
     }
 
 LATEJOIN_READY:
+    ExDemo_LevelLoaded();
     UpdateScreenSize();
     fps = 0;
     lastfps = 0;
@@ -3038,6 +3019,11 @@ LATEJOIN_READY:
 
         HandleAsync();
         OSD_DispatchQueued();
+        if (g_nnbDemoPlay[0] && !ExNet_Enabled())
+        {
+            CONTROL_BindsEnabled = 0;
+            goto MENU;              // NNBuild: a demo is asked for in the running game
+        }
         NNBJS_RunFrame(!bPause);    // NNBuild: scripts' timers, events, player commands
         NNBJS_DispatchCommands();   // and the console commands they asked for
 
@@ -3122,7 +3108,7 @@ LATEJOIN_READY:
         CheckKeys();
         UpdateSounds();
 
-        if (bRecord || bPlayback || ExNet_Enabled())
+        if (bPlayback || ExNet_Enabled())
         {
             if (ExNet_Enabled())
             {
@@ -3176,7 +3162,7 @@ LATEJOIN_READY:
             // the rate the input is actually consumed downstream -- a tick
             // boundary -- not on every pass of a loop that spins orders of
             // magnitude faster. See ExNet_WantsInput().
-            else if (ExNet_Enabled() ? ExNet_WantsInput() : (bRecord || moveframes))
+            else if (ExNet_Enabled() ? ExNet_WantsInput() : moveframes != 0)
             {
                 GetLocalInput();
 
@@ -3201,13 +3187,6 @@ LATEJOIN_READY:
                 lLocalCodes = 0;
                 nPlayerDAng = 0;
             }
-
-            // loc_11F72:
-            /*
-            if (bRecord && !bInDemo) {
-                WritePlaybackInputs();
-            }
-            */
 
             if (ExNet_Enabled())
             {
@@ -3250,16 +3229,13 @@ LATEJOIN_READY:
                 if (!moveframes)
                     break;
 
-                // TEMP - try this here...
-                if (bRecord && !bInDemo) {
-                    WritePlaybackInputs();
-                }
-
                 ExNet_LoadTickInputs();     // install every player's input for this tick
 
+                ExDemo_TickBegin();
                 GameMove();
 
                 ExNet_EndTick();            // stamp the tick's state CRC, publish it periodically
+                ExDemo_TickEnd();
                 // if (nNetTime > 0)
                 // {
                 //     nNetTime--;
@@ -3325,7 +3301,9 @@ LATEJOIN_READY:
                     {
                         // timerUpdate();
                         tclocks += 4;
+                        ExDemo_TickBegin();
                         GameMove();
+                        ExDemo_TickEnd();
                         // timerUpdate();
                     } while (levelnew < 0 && totalclock >= tclocks + 4);
                 } while (0);
@@ -4026,8 +4004,13 @@ void PrintHelp()
         "-nocreatures\tNo enemy creatures\n"
         "-nosound\tNo sound\n"
         "-nomusic\tNo music (sound effects remain enabled)\n"
-        "-record\t\tRecord demo to file data.vcr\n"
-        "-playback\tPlay back a demo from file data.vcr\n"
+        "--record [file]\tRecord the matches played as demos (.dmo)\n"
+        "--playback <file|address>\tWatch a demo or a live stream (so does naming it alone)\n"
+        "--stream-demo <address|folder>\tStream the matches live while they are played\n"
+        "--stream-delay <seconds>\tSend the stream that much later\n"
+        "--update\t\tReplace the program with the newest release\n"
+        "--version\tSay which release this is\n"
+        "--zeroping <on|off>\tYour own shots show at once in network games (default on)\n"
         "-quick\t\tSkip intro splash screens and movie\n"
         "-#\t\tImmediately jump to level number specified\n"
 

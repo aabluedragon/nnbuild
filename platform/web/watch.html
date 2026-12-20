@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NNBuild demo</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { height: 100%; margin: 0; background: #0b0d10; color: #d8dde3; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color-scheme: dark; }
+  body { display: flex; align-items: center; justify-content: center; text-align: center; }
+</style>
+</head>
+<body>
+<div id="status">Loading the demo…</div>
+<script>
+'use strict';
+// Opens a demo (.dmo), also one of a match that is still being played, in the page
+// of the game it was recorded in:
+//
+//   watch.html?dmo=<address>[#t=<seconds>]
+//
+// Made to be shown in an <iframe> of another site. It reads only the first bytes
+// of the demo, which name the game and its data file; the game's page (index.html
+// in that game's folder) then plays it. The web server of the demo has to allow
+// that: "Access-Control-Allow-Origin".
+//
+// For a site: where each game's page is, seen from this file, and the data file
+// the demo names. <own> is added when the site does not have the data a demo was
+// recorded with, but another version of it (a shareware episode): the page then
+// asks the visitor for theirs.
+const pages = {
+  duke:     { page: 'duke/', data: 'DUKE3D.GRP' },
+  ionfury:  { page: 'ionfury/', data: 'fury.grp', base: 'ionfury-base/' },
+  nam:      { page: 'duke/?game=nam', data: 'NAM.GRP' },
+  ww2gi:    { page: 'duke/?game=ww2gi', data: 'WW2GI.GRP' },
+  sw:       { page: 'sw/', data: 'SW.GRP', duke: 'swinduke/' },
+  blood:    { page: 'blood/', data: 'BLOOD.RFF' },
+  rr:       { page: 'rr/', data: 'REDNECK.GRP' },
+  exhumed:  { page: 'powerslave/', data: 'STUFF.DAT' },
+};
+
+const fail = text => {
+  document.getElementById('status').textContent = text;
+  if (parent !== window) parent.postMessage({ nnbDemo: 'error', text }, '*');
+};
+
+// The first chunks of a demo (source/glue/nnbdemofile.h): its head and the list
+// of the files it was recorded with. null: more bytes are needed.
+function readHead(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.length), text = (from, to) => new TextDecoder('latin1').decode(bytes.subarray(from, to));
+  if (bytes.length < 12) return null;
+  if (text(0, 7) !== 'NNBDEMO') throw new Error('this is not a demo of NNBuild');
+  const out = { head: {}, args: [], files: [] };
+  for (let at = 12; ;) {
+    if (at + 16 > bytes.length) return null;
+    const type = text(at, at + 4), size = v.getUint32(at + 4, true), from = at + 16, to = from + size;
+    if (['INDX', 'MAPS', 'PLAY', 'STAT', 'TICK', 'DONE'].includes(type)) return out;
+    if (to > bytes.length && type !== 'FDAT') return null;
+    if (type === 'HEAD')
+      for (const line of text(from, to).split('\n')) {
+        const eq = line.indexOf('=');
+        if (line.startsWith('arg=')) out.args.push(line.slice(4)); else if (eq > 0) out.head[line.slice(0, eq)] = line.slice(eq + 1);
+      }
+    if (type === 'FILE') out.files.push({ game: !!(bytes[from] & 2), size: v.getUint32(from + 1, true), name: text(from + 23, to) });
+    at = to;
+  }
+}
+
+async function headOf(url) {
+  const stop = new AbortController(), answer = await fetch(url, { signal: stop.signal, cache: 'no-cache' });
+  if (!answer.ok) throw new Error(answer.status === 404 ? 'there is nothing at this address' : 'the web server answered ' + answer.status);
+  let bytes = new Uint8Array(0);
+  for (const reader = answer.body.getReader(); ;) {
+    const { done, value } = await reader.read();
+    if (value) { const all = new Uint8Array(bytes.length + value.length); all.set(bytes); all.set(value, bytes.length); bytes = all; }
+    const head = readHead(bytes);
+    if (head || done) { stop.abort(); if (!head) throw new Error('there is nothing in it yet'); return head; }
+  }
+}
+
+(async () => {
+  const given = new URLSearchParams(location.search), demo = given.get('dmo');
+  if (!demo) return fail('No demo was given: watch.html?dmo=<address>');
+  const url = new URL(demo, location.href).href;
+  const { head, args, files } = await headOf(url.split('#')[0]);
+  const game = pages[head.game];
+  if (!game) throw new Error('its game (' + head.game + ') is not on this site');
+  const levels = args.indexOf('--game.levels');
+  let page = game.page;
+  if (game.duke && levels >= 0 && args[levels + 1] === 'duke') page = game.duke;
+  const data = files.find(f => f.game && f.name.split('/').pop().toUpperCase() === game.data.toUpperCase());
+  if (game.base && data && data.size < 100e6) page = game.base;
+  const to = new URL(page, location.href);
+  // Does the site have that very data? Its size says so.
+  if (data) {
+    to.searchParams.set('size', data.size);
+    const there = await fetch(new URL(game.data, new URL(page.split('?')[0], location.href)), { method: 'HEAD' }).catch(() => null);
+    if (!there || !there.ok || Number(there.headers.get('Content-Length')) !== data.size) to.searchParams.set('own', '1');
+  }
+  for (const [k, v] of given) if (k !== 'dmo') to.searchParams.append(k, v);
+  to.searchParams.set('dmo', url);
+  location.replace(to.href);
+})().catch(error => fail('This demo cannot be shown: ' + (error && error.message || error) + '.'));
+</script>
+</body>
+</html>

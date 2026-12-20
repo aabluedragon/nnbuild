@@ -21,10 +21,11 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#include <vector>
 #include "game.h"
 #include "gamedef.h"
 #include "net.h"
-#include "nnbfire.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
 #include "netshared_enet.h"  // shared enet-transport glue (NAT punch)
 #include "nnbscore.h"        // NNBuild: scoreboard ping
@@ -405,6 +406,7 @@ static void Net_ResetWalkView(DukePlayer_t const *p)
 
 void Net_ResetPrediction(void)
 {
+    P_WeaponAheadStart();
     auto const p = g_player[myconnectindex].ps;
     mypos = omypos = p->pos;
     myvel = p->vel;
@@ -456,6 +458,10 @@ static void Net_PredictTick(int32_t tick, nnb_predictat_t *at)
     vec3_t const startPos = mypos;
 
     input_t  *const pInput = &inputfifo[tick&(MOVEFIFOSIZ-1)][myconnectindex];
+
+    // (--zeroping: the kick of the weapon run ahead of the match, player.cpp)
+    DukePlayer_t *const ahead  = P_WeaponAhead();
+    DukePlayer_t *const kicked = ahead ? ahead : pPlayer;
 
     int16_t backcstat = pSprite->cstat;
     pSprite->cstat &= ~257;
@@ -1508,13 +1514,15 @@ FAKEHORIZONLY:;
         centerHoriz++;
     }
 
-    if (RR && pPlayer->recoil && pPlayer->kickback_pic == 0)
+    if (RR && kicked->recoil && kicked->kickback_pic == 0)
     {
-        int delta = pPlayer->recoil >> 1;
+        int delta = kicked->recoil >> 1;
         if (!delta) delta++;
+        if (ahead)
+            ahead->recoil -= delta;
         myhoriz -= F16(delta);
     }
-    if (myreturntocenter > 0 && !TEST_SYNC_KEY(playerBits, SK_LOOK_UP) && !TEST_SYNC_KEY(playerBits, SK_LOOK_DOWN))
+    else if (myreturntocenter > 0 && !TEST_SYNC_KEY(playerBits, SK_LOOK_UP) && !TEST_SYNC_KEY(playerBits, SK_LOOK_DOWN))
     {
         myreturntocenter--;
         myhoriz += F16(33)-fix16_div(myhoriz, F16(3));
@@ -1528,7 +1536,7 @@ FAKEHORIZONLY:;
 
     myhoriz = fix16_clamp(myhoriz + pInput->q16horz, F16(HORIZ_MIN), F16(HORIZ_MAX));
 
-    if (centerHoriz)
+    if (centerHoriz && (!ahead || !ahead->recoil))
     {
         if (myhoriz > F16(95) && myhoriz < F16(105)) myhoriz = F16(100);
         if (myhorizoff > F16(-5) && myhorizoff < F16(5)) myhorizoff = 0;
@@ -1565,30 +1573,49 @@ ENDFAKEPROCESSINPUT:
         s_walkView.stepDistance = distance;
     }
 
+    P_WeaponTickAhead(tick, mypos, mycursectnum, s_walkView.bob, myonground, myhorizoff, &myvel, &myang, &myhoriz);
+
     Net_PredictWhere(mypos, myang, myhoriz, at);
 
     pSprite->cstat = backcstat;
 }
+
+static void Net_RestartPrediction(void);
 
 // Predicts this player's ticks as far as its own input goes.
 void Net_DoPrediction(void)
 {
     if (P_Spectates(myconnectindex))
         return;
+    if (P_WeaponAheadStale())
+    {
+        g_rrPredict.cursor = movefifoplc;
+        Net_RestartPrediction();
+    }
     NNB_PredictAdvance(&g_rrPredict, g_player[myconnectindex].movefifoend, Net_PredictTick);
 }
 
 void Net_CorrectPrediction(void)
 {
-    if (numplayers < 2 || P_Spectates(myconnectindex))
+    if (numplayers < 2 || RR_DemoWatching() || P_Spectates(myconnectindex))
         return;
 
     DukePlayer_t *p = g_player[myconnectindex].ps;
 
     nnb_predictat_t actual;
     Net_PredictWhere(p->pos, p->q16ang, p->q16horiz, &actual);
-    if (!NNB_PredictCheck(&g_rrPredict, movefifoplc, &actual, false))
+    // (Always with --zeroping: the weapon is run ahead from what the match made of it.)
+    if (!NNB_PredictCheck(&g_rrPredict, movefifoplc, &actual, g_nnbZeroPing && Net_AsyncPlayer()))
         return;
+
+    Net_RestartPrediction();
+    Net_DoPrediction();
+}
+
+// From where the game has the player.
+static void Net_RestartPrediction(void)
+{
+    DukePlayer_t *const p = g_player[myconnectindex].ps;
 
     if (!s_viewCorrected)
     {
@@ -1620,7 +1647,7 @@ void Net_CorrectPrediction(void)
     my_moto_turb = p->moto_turb;
     my_stairs = p->stairs;
 
-    Net_DoPrediction();
+    P_WeaponAheadStart();
 }
 
 static bool Net_PredictWalkView(DukePlayer_t const *p)
@@ -1683,7 +1710,7 @@ static input_t s_asyncInLast[MAXPLAYERS], s_asyncInCarry[MAXPLAYERS];
 static nnb_asyncclock_t s_asyncClock;
 
 // Whether this machine is a player in an async match (not the host).
-static inline bool Net_AsyncPlayer(void)
+bool Net_AsyncPlayer(void)
 {
     return g_netAsyncMode && g_netClient && numplayers > 1 && myconnectindex != connecthead;
 }
@@ -1766,9 +1793,13 @@ int Net_RewindOthers(int playerNum, net_rewound_t *out)
     if (!age)
         return 0;
 
-    // The tick being run is movefifoplc-1 (it is counted at its start).
-    int32_t const tick = movefifoplc - 1 - age;
+    // The tick being run is movefifoplc-1 (it is counted at its start), or
+    // that of this player's own weapon ahead of the match (player.cpp).
+    int32_t const tick = (g_weaponAhead ? P_WeaponAheadTick() : movefifoplc - 1) - age;
     int n = 0;
+
+    if (tick >= movefifoplc)
+        return 0;
 
     for (int TRAVERSE_CONNECT(q))
     {
@@ -2104,7 +2135,7 @@ static void Net_SyncValuesNow(uint32_t *values)
 
 void Net_GetSyncStat(void)
 {
-    if (numplayers < 2)
+    if (numplayers < 2 || RR_DemoWatching())
         return;
     if (!g_rrSync.count)
         Net_SyncReset();
@@ -2487,8 +2518,6 @@ void Net_GetInput(void)
     // replace it with what the match used. When those are here already for
     // this tick (our clock fell behind the host's), they stay.
     bool const asyncPlayer = Net_AsyncPlayer();
-    if (asyncPlayer)
-        P_PreviewFire(g_player[myconnectindex].movefifoend, made);
     if (!asyncPlayer || g_player[myconnectindex].movefifoend >= g_player[connecthead].movefifoend)
         inputfifo[g_player[myconnectindex].movefifoend&(MOVEFIFOSIZ-1)][myconnectindex] = made;
     g_player[myconnectindex].movefifoend++;
@@ -5358,7 +5387,15 @@ int Net_PlayerLeaves(int playerNum)
 
     // (Said once: not when the tick is run again after a state was taken,
     // state sync.)
-    if (!Net_ResyncQuiet())
+    if (RR_DemoWatching())
+    {
+        if (!RR_DemoQuiet())
+        {
+            Bsprintf(recbuf, "%s^00 is history!", g_player[playerNum].user_name);
+            G_AddUserQuote(recbuf);
+        }
+    }
+    else if (!Net_ResyncQuiet())
     {
         Bsprintf(recbuf, "%s^00 is history!", g_player[playerNum].user_name);
         G_AddUserQuote(recbuf);
@@ -6086,7 +6123,8 @@ static void Net_ResyncSilence(bool on)
 
 // Player: a tick is being run again after a state was taken. What it says was
 // said the first time (a sound, a line on the screen or in the log).
-bool Net_ResyncQuiet(void) { return s_resyncSilenced; }
+// (Or of a demo, on the way to another moment of it.)
+bool Net_ResyncQuiet(void) { return s_resyncSilenced || RR_DemoQuiet(); }
 
 // For the tests: RR_STATECHECK in a player's environment compares states
 // byte by byte and writes what differs to the log ("State check: ..."), block
@@ -6245,7 +6283,8 @@ void Net_ResyncBeforeTick(void)
 // gets a whole one.
 static void Net_ResyncNewCount(void)
 {
-    NNB_FireFeedback() = {};
+    RR_DemoNewCount();
+    P_WeaponAheadReset();
     NNB_ResyncHostNewCount(s_resyncHost, MAXPLAYERS);
     NNB_ResyncPlayerNewCount(&s_resyncPlayer);
     // The state stream: its next state is a key of the new count, and a
@@ -6363,7 +6402,9 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     for (int TRAVERSE_CONNECT(i))
         newest = max<int32_t>(newest, g_player[i].movefifoend);
 
-    if (tick < 0 || tick > g_player[connecthead].movefifoend || newest - tick > MOVEFIFOSIZ - 4)
+    bool const demo = RR_DemoWatching();   // (there is nothing of this computer's in the match then)
+
+    if (!demo && (tick < 0 || tick > g_player[connecthead].movefifoend || newest - tick > MOVEFIFOSIZ - 4))
     {
         NNB_StateFree(&opened);
         return "the match's inputs since its tick are not here any more";
@@ -6510,19 +6551,22 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     // The time to the end of the last level of Rides Again (CON_MAMAEND) is
     // counted in the record of the player of the computer it runs on: the
     // host's state has it in the host's, and this computer counts in its own.
-    g_player[myconnectindex].ps->level_end_timer = g_player[connecthead].ps->level_end_timer;
+    if (!demo)
+        g_player[myconnectindex].ps->level_end_timer = g_player[connecthead].ps->level_end_timer;
 
     if (g_player[viewer].ps->palette == paletteBefore)
         g_restorePalette = restoreBefore;
 
     ud.auto_run = myAutoRun;
-    ud.god = myGod;
+    if (!demo)
+        ud.god = myGod;
     ud.music_episode = myMusicEpisode;
     ud.music_level = myMusicLevel;
     ud.user_map = myUserMap;
     g_cloudX = myCloudX;
     g_cloudY = myCloudY;
-    Bmemcpy(&show2dsector[0], mySeen, sizeof(mySeen));
+    if (!demo)
+        Bmemcpy(&show2dsector[0], mySeen, sizeof(mySeen));
     Bmemcpy(currentboardfilename, myBoard, BMAX_PATH);
     // (A state of a tick gone by: a sprite made since is here again once the
     // ticks since have been run again, and the sounds are looked at then.)
@@ -6573,7 +6617,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     // machine's own of the same tick: taken a moment ago if it was at that
     // tick, on record (numbered one later, see above) if it had run it. Not
     // when a player left in between: the two then count different players.
-    if (g_rrSync.count && count == playersBefore && was >= tick)
+    if (g_rrSync.count && count == playersBefore && was >= tick && !demo)
     {
         nnb_syncrec_t mine;
         mine.tick = -1;
@@ -6951,6 +6995,163 @@ void Net_ResyncService(void)
         // host is counted and nothing else: the next state takes it away.
         g_rrSync.streamMask = s_streamPlayer.key.have ? 1u << connecthead : 0;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Demos (matchdemo.cpp, glue/nnbdemo.h): the whole state of the match, the one
+// state sync sends, and what it does not hold: where everybody was in the last
+// ticks (lag compensation).
+// ---------------------------------------------------------------------------
+uint8_t *Net_DemoState(int32_t *size)
+{
+    char *save = NULL;
+    int32_t saveLength = 0, length = 0;
+    uint8_t *const state = Net_WriteMatchState(true, &length, &save, &saveLength);
+    Xfree(save);
+
+    if (!state)
+        return NULL;
+
+    int32_t const rewind = ud.multimode > 1 ? (int32_t)sizeof(s_rewind) : 0;
+    uint8_t *const out = (uint8_t *)malloc((size_t)(4 + rewind + length));
+
+    if (out)
+    {
+        NNB_StatePut32(out, (uint32_t)rewind);
+        Bmemcpy(out + 4, &s_rewind, (size_t)rewind);
+        Bmemcpy(out + 4 + rewind, state, (size_t)length);
+        *size = 4 + rewind + length;
+    }
+
+    free(state);
+    return out;
+}
+
+// The world becomes the state's. <newLevel>: it is not of the level this game
+// is in; the state is then taken as a newcomer takes the match's. NULL, or why
+// it could not.
+const char *Net_DemoLoad(const uint8_t *data, int32_t size, bool newLevel)
+{
+    int32_t const rewind = size >= 4 ? (int32_t)NNB_StateGet32(data) : -1;
+
+    if (rewind < 0 || rewind > size - 4 || (rewind && rewind != (int32_t)sizeof(s_rewind)))
+        return "its states are of another version of NNBuild";
+
+    const uint8_t *const container = data + 4 + rewind;
+    size -= 4 + rewind;
+
+    int32_t tick = 0;
+
+    if (!newLevel)
+    {
+        if (const char *const why = Net_ResyncLoad(container, size, &tick, true))
+            return why;
+    }
+    else
+    {
+        nnb_state_t opened;
+
+        if (!NNB_StateOpenEx(&opened, container, size, NNB_GAME_RR, Net_StateFormat(), true))
+            return opened.error;
+
+        int32_t saveLength = 0, choiceLength = 0, moreLength = 0;
+        const uint8_t *const save = NNB_StateFind(&opened, "SAVE", &saveLength);
+        const uint8_t *const choices = NNB_StateFind(&opened, "PLYR", &choiceLength);
+        const uint8_t *const more = NNB_StateFind(&opened, "MORE", &moreLength);
+
+        if (!save || saveLength <= 0 || !choices || choiceLength != MAXPLAYERS*MAX_WEAPONS || moreLength < NET_STATE_MORE_SIZE)
+        {
+            NNB_StateFree(&opened);
+            return "a state in it is missing a part";
+        }
+
+        tick = (int32_t)opened.tick;
+
+        int const failed = G_LoadNetSnapshot((const char *)save, saveLength, false, true);
+
+        if (!failed)
+        {
+            for (int i = 0; i < MAXPLAYERS; i++)
+                Bmemcpy(g_player[i].wchoice, choices + i*MAX_WEAPONS, MAX_WEAPONS);
+            Net_TakeMatchMore(more, moreLength);
+        }
+
+        NNB_StateFree(&opened);
+
+        if (failed)
+            return failed > 100 && failed < 200 ? "it is of another version of the program, or of other game data or scripts"
+                                                : "the game could not load a state of it";
+    }
+
+    if (rewind)
+        Bmemcpy(&s_rewind, data + 4, sizeof(s_rewind));
+
+    movefifoplc = movefifosendplc = tick;
+
+    for (int i = 0; i < MAXPLAYERS; i++)
+        g_player[i].movefifoend = tick;
+
+    NNB_ZpReset();
+    pub = pus = NUMPAGES;
+    return NULL;
+}
+
+// The check value of the world: the random numbers, what every player has and
+// is, and what and where every object is. (The sounds' own values in it, t_data
+// of the sprites that make the level's, are this computer's.)
+uint32_t Net_DemoCheck(void)
+{
+    static std::vector<int32_t> v;
+    v.clear();
+    v.push_back(randomseed);
+    v.push_back(g_globalRandom);
+    v.push_back(ud.pause_on);
+
+    for (int TRAVERSE_CONNECT(i))
+    {
+        DukePlayer_t const &p = *g_player[i].ps;
+        int32_t const what[] = { i, p.pos.x, p.pos.y, p.pos.z, p.q16ang, p.q16horiz, p.q16horizoff, p.vel.x, p.vel.y, p.vel.z,
+                                 p.cursectnum, p.i, p.curr_weapon, p.last_weapon, p.weapon_pos, p.kickback_pic, (int32_t)p.gotweapon,
+                                 p.got_access, p.inven_icon, p.jumping_counter, p.on_ground, p.dead_flag, p.frag, p.fraggedself,
+                                 p.jetpack_on, p.scuba_on, p.last_extra, p.newowner, p.holoduke_on, p.on_crane, p.team };
+        v.insert(v.end(), what, what + ARRAY_SIZE(what));
+        for (int w = 0; w < MAX_WEAPONS; w++)
+            v.push_back(p.ammo_amount[w]);
+        for (int n = 0; n < GET_MAX; n++)
+            v.push_back(p.inv_amount[n]);
+        for (int q = 0; q < MAXPLAYERS; q++)
+            v.push_back(g_player[i].frags[q]);
+    }
+
+    for (int stat = 0; stat < MAXSTATUS; stat++)
+        for (int i = headspritestat[stat]; i >= 0; i = nextspritestat[i])
+        {
+            auto const &s = sprite[i];
+            int32_t const what[] = { i | (stat << 16), s.x, s.y, s.z, (uint16_t)s.ang | (s.sectnum << 16), (uint16_t)s.extra | (s.picnum << 16),
+                                     (uint16_t)s.xvel | (s.zvel << 16), s.xrepeat | (s.yrepeat << 8) };
+            v.insert(v.end(), what, what + ARRAY_SIZE(what));
+        }
+
+    for (int i = 0; i < numsectors; i++)
+    {
+        v.push_back(sector[i].floorz);
+        v.push_back(sector[i].ceilingz);
+    }
+
+    return Bcrc32(v.data(), (int)(v.size() * 4), 0);
+}
+
+// A demo of a match with a host is watched by the rules of one: the game's
+// logic asks whether there is a server (g_netServer). This one has no
+// connection, and is there only while a tick is run.
+void Net_DemoHost(bool on)
+{
+    static ENetHost *nobody;
+
+    if (!nobody)
+        nobody = (ENetHost *)Xcalloc(1, sizeof(ENetHost));
+
+    g_netServer = on ? nobody : NULL;
 }
 
 #endif  // !defined NETCODE_DISABLE

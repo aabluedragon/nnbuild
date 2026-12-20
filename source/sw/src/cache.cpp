@@ -164,7 +164,7 @@ void PreCacheGhost(void);
 void
 SetupPreCache(void)
 {
-    if (PreCaching)
+    if (PreCaching && !NNB_DemoWatched())
     {
         precache();
 
@@ -621,6 +621,8 @@ void DoTheCache(void)
     extern char CacheLastLevel[32],LevelName[20];
     int i, cnt=0;
 
+    if (NNB_DemoWatched())
+        return;
     PreCacheAmbient();
     PreCacheSoundSpot();
     PreCacheActor();

@@ -4143,8 +4143,7 @@ void KexMenu_Status(bool weaponWheel)
                     int const weapon = s_kexWeaponOfIcon[sel];
                     if (nPlayerWeapons[nLocalPlayer] & (1 << weapon))
                     {
-                        StopFiringWeapon(nLocalPlayer);
-                        SetNewWeapon(nLocalPlayer, weapon);
+                        ChooseWeapon(weapon);
                         KexMenu_Beep();
                         return;
                     }

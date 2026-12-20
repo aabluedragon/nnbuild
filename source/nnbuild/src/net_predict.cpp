@@ -5,6 +5,7 @@
 #include "oldnet.h"
 #include "net_predict.h"
 #include "viewtrace.h"
+#include "nnbzeroping.h"
 
 // Without initializing value as done here, menu sounds might be missing.
 int32_t oldnet_predictcontext = NOT_PREDICTABLE;
@@ -25,7 +26,7 @@ randomseed_t backupRandom;
 // copy's game logic ran every tick on a server's one core.
 static inline bool Net_PredictionOff(void)
 {
-    return numplayers < 2 || g_forceHeadless;
+    return numplayers < 2 || g_forceHeadless || g_nnbDemoMode == NNB_DEMOMODE_PLAY;
 }
 
 // Presentation lives on the local timeline. A host snapshot can replay any
@@ -273,13 +274,18 @@ static intptr_t *s_actorCopy[MAXGAMEVARS];      // the prediction's copy of a va
 static uint8_t   s_actorCopyLive[MAXGAMEVARS];  // that copy holds this tick's prediction
 static std::vector<int16_t> s_actorCopied;      // variables copied this tick
 
+static bool g_gvWatchJournal;                   // the picture of a player not predicted here is drawn
+static void Net_WatchJournal(int id);
+
 void Gv_JournalActor(int const id, int const)
 {
-    if ((unsigned)id >= MAXGAMEVARS || s_actorCopyLive[id])
+    if ((unsigned)id >= MAXGAMEVARS || (s_actorCopyLive[id] && !g_gvWatchJournal))
         return;
     auto &var = aGameVars[id];
     if (var.flags & (GAMEVAR_SPECIAL | GAMEVAR_NOMULTI | GAMEVAR_PTR_MASK))
         return;   // never kept apart from the game (Net_UsePredictedPointers)
+    if (g_gvWatchJournal)
+        return Net_WatchJournal(id);
     if (!s_actorCopy[id])
         s_actorCopy[id] = (intptr_t *)Xmalloc(sizeof(intptr_t) * MAXSPRITES);
     Bmemcpy(s_actorCopy[id], var.pValues, sizeof(intptr_t) * MAXSPRITES);
@@ -314,6 +320,7 @@ static void Net_ActorJournalReset(void)
 static void Net_ResetPredictionData(void)
 {
     DukePlayer_t *p  = g_player[myconnectindex].ps;
+    NNB_ZpBegin(movefifoplc);
     predictedPlayer  = *p;
     predicted_pActor = actor[p->i];
 
@@ -669,13 +676,11 @@ static bool Net_FuryDrawVar(int i)
     return !(aGameVars[i].flags & (GAMEVAR_SPECIAL | GAMEVAR_NOMULTI | GAMEVAR_PTR_MASK));
 }
 
-// After Net_SwapPredictedLinkedLists and Net_UsePredictedPointers.
-void Net_BeginFuryDraw(void)
+// The game variables become the drawing code's copy. <predicted>: the
+// prediction's pointers are in use, and the game's own values are beside them.
+static intptr_t *furySaved_pValues[MAXGAMEVARS];
+static void Net_DrawVarsBegin(bool const predicted)
 {
-    if (!FURY || Net_PredictionOff() || furyDrawing || !originalPlayer)
-        return;
-    furyDrawing = true;
-
     for (int i = g_gameVarCount - 1; i >= 0; i--)
     {
         if (!Net_FuryDrawVar(i))
@@ -694,7 +699,7 @@ void Net_BeginFuryDraw(void)
             }
             for (int p = 0; p < MAXPLAYERS; p++)
             {
-                intptr_t const game = original_pValues[i][p];
+                intptr_t const game = predicted ? original_pValues[i][p] : var.pValues[p];
                 // Consecutive shots can write the same recoil amount. A
                 // fresh write starts the decay again, even if the value agrees.
                 bool const recoil = furyRecoilWritten && i == g_furyRecoilVar && p == myconnectindex;
@@ -703,11 +708,12 @@ void Net_BeginFuryDraw(void)
                 furyDrawLast_pValues[i][p] = game;
             }
             Bmemcpy(furyDrawStart_pValues[i], furyDraw_pValues[i], sizeof(intptr_t) * MAXPLAYERS);
+            furySaved_pValues[i] = var.pValues;
             var.pValues = furyDraw_pValues[i];
         }
         else
         {
-            intptr_t const game = predicted_lValue[i];  // swapped: the game's value is there now
+            intptr_t const game = predicted ? predicted_lValue[i] : var.lValue;  // swapped: the game's value is there now
             if (!(furyDrawKeeps[i] & 1) || game != furyDrawLast_lValue[i])
                 furyDraw_lValue[i] = game;
             furyDrawLast_lValue[i] = game;
@@ -717,6 +723,80 @@ void Net_BeginFuryDraw(void)
         }
     }
     furyRecoilWritten = false;
+}
+
+static void Net_DrawVarsEnd(void)
+{
+    for (int i = g_gameVarCount - 1; i >= 0; i--)
+    {
+        if (!Net_FuryDrawVar(i))
+            continue;
+        auto &var = aGameVars[i];
+        if (var.flags & GAMEVAR_PERACTOR)
+            continue;
+        if (var.flags & GAMEVAR_PERPLAYER)
+        {
+            if (var.pValues != furyDraw_pValues[i])
+                continue;
+            if (Bmemcmp(furyDrawStart_pValues[i], furyDraw_pValues[i], sizeof(intptr_t) * MAXPLAYERS))
+                furyDrawKeeps[i] |= 2;
+            var.pValues = furySaved_pValues[i];
+        }
+        else
+        {
+            furyDraw_lValue[i] = var.lValue;
+            if (furyDraw_lValue[i] != furyDrawStart_lValue[i])
+                furyDrawKeeps[i] |= 1;
+            var.lValue = furySaved_lValue[i];
+        }
+    }
+}
+
+// The quote on screen (ftq, fta) as the drawing code left it, while the
+// game has not changed it since: Ion Fury's EVENT_DISPLAYSTART turns the
+// keycard quotes into its own ("DOOR UNLOCKED") and echoes it once. On a
+// fresh copy every frame it saw the old quote again and echoed it again,
+// every frame.
+// The game counts fta down every tick: the quote is known by ftq alone,
+// and fta is kept only where the drawing code changed it (it clears some
+// quotes: ftq and fta 0).
+static void Net_DrawQuoteBegin(DukePlayer_t &drawn, DukePlayer_t const &game)
+{
+    if (furyDrawQuoteKept && game.ftq == furyDrawQuoteGameFtq)
+    {
+        drawn.ftq = furyDrawQuoteFtq;
+        if (furyDrawQuoteFta != furyDrawQuoteGameFta)
+            drawn.fta = furyDrawQuoteFta;
+    }
+    else
+        furyDrawQuoteKept = false;
+    furyDrawQuoteStartFtq = drawn.ftq;
+    furyDrawQuoteStartFta = drawn.fta;
+}
+
+static void Net_DrawQuoteEnd(DukePlayer_t const &drawn, DukePlayer_t const &game)
+{
+    if (drawn.ftq == furyDrawQuoteStartFtq && drawn.fta == furyDrawQuoteStartFta)
+        return;
+    furyDrawQuoteKept = true;
+    furyDrawQuoteFtq = drawn.ftq;
+    furyDrawQuoteFta = drawn.fta;
+    furyDrawQuoteGameFtq = game.ftq;
+    furyDrawQuoteGameFta = game.fta;
+}
+
+static int furyDrawView = -1;       // the player whose picture the kept values are of
+
+// After Net_SwapPredictedLinkedLists and Net_UsePredictedPointers.
+void Net_BeginFuryDraw(void)
+{
+    if (!FURY || Net_PredictionOff() || furyDrawing || !originalPlayer)
+        return;
+    if (furyDrawView != myconnectindex)
+        Net_ForgetFuryDraw();
+    furyDrawView = myconnectindex;
+    furyDrawing = true;
+    Net_DrawVarsBegin(true);
 
     // The game's player, seen from where the prediction has it.
     DukePlayer_t const &v = predictedPlayer;
@@ -734,24 +814,7 @@ void Net_BeginFuryDraw(void)
     furyDrawPlayer.on_ground = v.on_ground; furyDrawPlayer.spritebridge = v.spritebridge; furyDrawPlayer.sbs = v.sbs;
     furyDrawPlayer.jumping_counter = v.jumping_counter; furyDrawPlayer.jumping_toggle = v.jumping_toggle;
     furyDrawPlayer.falling_counter = v.falling_counter; furyDrawPlayer.hard_landing = v.hard_landing;
-    // The quote on screen (ftq, fta) as the drawing code left it, while the
-    // game has not changed it since: Ion Fury's EVENT_DISPLAYSTART turns the
-    // keycard quotes into its own ("DOOR UNLOCKED") and echoes it once. On a
-    // fresh copy every frame it saw the old quote again and echoed it again,
-    // every frame.
-    // The game counts fta down every tick: the quote is known by ftq alone,
-    // and fta is kept only where the drawing code changed it (it clears some
-    // quotes: ftq and fta 0).
-    if (furyDrawQuoteKept && originalPlayer->ftq == furyDrawQuoteGameFtq)
-    {
-        furyDrawPlayer.ftq = furyDrawQuoteFtq;
-        if (furyDrawQuoteFta != furyDrawQuoteGameFta)
-            furyDrawPlayer.fta = furyDrawQuoteFta;
-    }
-    else
-        furyDrawQuoteKept = false;
-    furyDrawQuoteStartFtq = furyDrawPlayer.ftq;
-    furyDrawQuoteStartFta = furyDrawPlayer.fta;
+    Net_DrawQuoteBegin(furyDrawPlayer, *originalPlayer);
     g_player[myconnectindex].ps = &furyDrawPlayer;
 }
 
@@ -761,39 +824,81 @@ void Net_EndFuryDraw(void)
     if (!furyDrawing)
         return;
     furyDrawing = false;
-
-    for (int i = g_gameVarCount - 1; i >= 0; i--)
-    {
-        if (!Net_FuryDrawVar(i))
-            continue;
-        auto &var = aGameVars[i];
-        if (var.flags & GAMEVAR_PERACTOR)
-            continue;
-        if (var.flags & GAMEVAR_PERPLAYER)
-        {
-            if (var.pValues != furyDraw_pValues[i])
-                continue;
-            if (Bmemcmp(furyDrawStart_pValues[i], furyDraw_pValues[i], sizeof(intptr_t) * MAXPLAYERS))
-                furyDrawKeeps[i] |= 2;
-            var.pValues = predicted_pValues[i];
-        }
-        else
-        {
-            furyDraw_lValue[i] = var.lValue;
-            if (furyDraw_lValue[i] != furyDrawStart_lValue[i])
-                furyDrawKeeps[i] |= 1;
-            var.lValue = furySaved_lValue[i];
-        }
-    }
-    if (furyDrawPlayer.ftq != furyDrawQuoteStartFtq || furyDrawPlayer.fta != furyDrawQuoteStartFta)
-    {
-        furyDrawQuoteKept = true;
-        furyDrawQuoteFtq = furyDrawPlayer.ftq;
-        furyDrawQuoteFta = furyDrawPlayer.fta;
-        furyDrawQuoteGameFtq = originalPlayer->ftq;
-        furyDrawQuoteGameFta = originalPlayer->fta;
-    }
+    Net_DrawVarsEnd();
+    Net_DrawQuoteEnd(furyDrawPlayer, *originalPlayer);
     g_player[myconnectindex].ps = &predictedPlayer;
+}
+
+// The picture of a player who is not predicted here: one watched in the match
+// (K), or any in a demo. What the drawing code and the scripts' drawing events
+// write (Ion Fury moves a dead player's eye, player.con) must not reach the
+// game: the other computers do not draw this picture, and the demo was not
+// recorded with it. The players, the sprites and the game variables are put
+// back after it; what the drawing code keeps for itself stays in its copy, as
+// above.
+static bool watchDrawing;
+static int watchView;
+static DukePlayer_t watchPlayers[MAXPLAYERS];
+static ActorData_t watchActors[MAXPLAYERS];
+static spritetype watchSprites[MAXSPRITES];
+static std::vector<std::pair<int16_t, intptr_t *>> watchActorVars;
+
+void Net_BeginWatchDraw(int const view)
+{
+    if (furyDrawing || watchDrawing || (unsigned)view >= MAXPLAYERS || !g_player[view].ps)
+        return;
+    if (furyDrawView != view)
+        Net_ForgetFuryDraw();
+    furyDrawView = watchView = view;
+    watchDrawing = true;
+    for (int p = 0; p < MAXPLAYERS; p++)
+        if (g_player[p].ps)
+        {
+            watchPlayers[p] = *g_player[p].ps;
+            if ((unsigned)g_player[p].ps->i < MAXSPRITES)
+                watchActors[p] = actor[g_player[p].ps->i];
+        }
+    Bmemcpy(watchSprites, sprite, sizeof(watchSprites));
+    Net_DrawVarsBegin(false);
+    Net_DrawQuoteBegin(*g_player[view].ps, watchPlayers[view]);
+    g_gvWatchJournal = g_gvActorJournal = true;
+}
+
+void Net_EndWatchDraw(void)
+{
+    if (!watchDrawing)
+        return;
+    watchDrawing = false;
+    g_gvWatchJournal = g_gvActorJournal = false;
+    for (auto const &v : watchActorVars)
+    {
+        Bfree(aGameVars[v.first].pValues);
+        aGameVars[v.first].pValues = v.second;
+    }
+    watchActorVars.clear();
+    Net_DrawVarsEnd();
+    Net_DrawQuoteEnd(*g_player[watchView].ps, watchPlayers[watchView]);
+    Bmemcpy(sprite, watchSprites, sizeof(watchSprites));
+    for (int p = 0; p < MAXPLAYERS; p++)
+        if (g_player[p].ps)
+        {
+            *g_player[p].ps = watchPlayers[p];
+            if ((unsigned)g_player[p].ps->i < MAXSPRITES)
+                actor[g_player[p].ps->i] = watchActors[p];
+        }
+}
+
+// A per-actor variable the drawing code is about to write: it gets a copy.
+static void Net_WatchJournal(int const id)
+{
+    for (auto const &v : watchActorVars)
+        if (v.first == id)
+            return;
+    auto &var = aGameVars[id];
+    auto const copy = (intptr_t *)Xmalloc(sizeof(intptr_t) * MAXSPRITES);
+    Bmemcpy(copy, var.pValues, sizeof(intptr_t) * MAXSPRITES);
+    watchActorVars.emplace_back((int16_t)id, var.pValues);
+    var.pValues = copy;
 }
 
 // A new game or player life starts with fresh local drawing state.

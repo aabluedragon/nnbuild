@@ -12,6 +12,7 @@
 
 #include "build.h"
 #include "baselayer.h"
+#include "nnbstandalone.h"
 
 int RR_app_main(int argc, char const * const * argv);      // game.cpp
 const char *RR_G_DefaultDefFile(void);                      // common.cpp
@@ -19,7 +20,7 @@ void RR_faketimerhandler(void);                             // net.cpp
 
 int app_main(int argc, char const * const * argv)
 {
-    return RR_app_main(argc, argv);
+    return NNB_StandaloneMain(argc, argv, "rr", RR_app_main);
 }
 
 const char *G_DefaultDefFile(void)

@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "config.h"
 #include "db.h"
 #include "demo.h"
+#include "matchdemo.h"
 #include "endgame.h"
 #include "gamemenu.h"
 #include "gameutil.h"
@@ -60,6 +61,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "view.h"
 #include "warp.h"
 #include "weapon.h"
+#include "nnbzeroping.h"
 #include "weather.h"
 #include "nnbpredict.h"   // NNBuild: the prediction every game shares
 #ifdef NOONE_EXTENSIONS
@@ -354,6 +356,8 @@ static void viewPredictTick(int32_t nTick, nnb_predictat_t *pAt)
     fakePlayerProcess(gMe, pInput);
     fakeActProcessSprites();
     gMe->pSprite->cstat = bakCstat;
+    WeaponAheadPlace(nTick, { predictOld.at50, predictOld.at54, predictOld.at58 }, predictOld.at68, fix16_to_int(predict.at30), predict.at2c,
+                     predict.at20, predictOld.at40, predictOld.at72);
     pAt->x = predict.at50;
     pAt->y = predict.at54;
     pAt->z = predict.at58;
@@ -390,10 +394,13 @@ void viewUpdatePrediction(void)
     if (!gMe->pSprite)
         return;
     NNB_PredictAdvance(&gBloodPredict, gNetFifoHead[myconnectindex], viewPredictTick);
+    WeaponRunAhead();
 }
 
 void viewResetPrediction(void)
 {
+    WeaponAheadReset();
+    NNB_ZpReset();
     NNB_PredictReset(&gBloodPredict, 0);
 }
 
@@ -402,6 +409,7 @@ void viewResetPrediction(void)
 // player's ticks from there on are predicted again.
 void viewRestartPrediction(int nTick)
 {
+    WeaponAheadReset();
     NNB_PredictReset(&gBloodPredict, nTick);
     viewInitializePrediction();
     predictOld = predict;
@@ -3910,6 +3918,7 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
 {
     UNREFERENCED_PARAMETER(smooth);
     dassert(spritesortcnt <= kMaxViewSprites);
+    NNB_ZpHideTsprites();   // NNBuild: what the match makes of a shot of this player's that was shown before
     gCameraAng = cA;
     int nViewSprites = spritesortcnt;
     for (int nTSprite = spritesortcnt-1; nTSprite >= 0; nTSprite--)
@@ -4376,7 +4385,7 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
                         viewAddEffect(nTSprite, kViewEffectShowWeapon);
                 }
 
-                if (pPlayer->flashEffect && (gView != pPlayer || gViewPos != VIEWPOS_0)) {
+                if (WeaponView(pPlayer)->flashEffect && (gView != pPlayer || gViewPos != VIEWPOS_0)) {
                     const char bTwoGuns = powerupCheck(pPlayer, kPwUpTwoGuns) && !gGameOptions.bQuadDamagePowerup && !VanillaMode();
                     auto pNTSprite = viewAddEffect(nTSprite, kViewEffectShoot);
                     if (pNTSprite) {
@@ -4529,6 +4538,7 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
     if (gModernMap) lasersProcessView3D(cX, cY, cZ, cA, -1, 0);
 #endif
 
+    NNB_ZpAddTsprites();    // NNBuild: what this player's own shots hit
 }
 
 int othercameradist = 1280;
@@ -4631,7 +4641,7 @@ void CalcPosition(spritetype *pSprite, int *pX, int *pY, int *pZ, int *vsectnum,
 
 inline bool viewPaused(void)
 {
-    if (gDemo.bPlaying)
+    if (gDemo.bPlaying || BL_DemoWatching())
         return false;
     return gPaused || gEndGameMgr.at0 || (gGameOptions.nGameType == kGameTypeSinglePlayer && (gGameMenuMgr.m_bActive || ((osd->flags & OSD_DRAW) == OSD_DRAW)));
 }
@@ -4977,7 +4987,9 @@ void viewDrawScreen(void)
     if (delta < 0)
         delta = 0;
     lastUpdate = totalclock;
-    if (!viewPaused())
+    if (BL_DemoWatching())
+        gInterpolate = BL_DemoSmooth();
+    else if (!viewPaused())
     {
         gInterpolate = ((totalclock-gNetFifoClock)+kTicsPerFrame).toScale16()/kTicsPerFrame;
     }
@@ -5067,13 +5079,15 @@ void viewDrawScreen(void)
                 gViewSpritePredictLoc.z = interpolate(pView->at58, gViewSpritePredictLoc.z, gInterpolate);
             }
         }
-        if (gView == gMe && (numplayers <= 1 || gPrediction) && gView->pXSprite->health != 0 && !gDemo.bPlaying && !VanillaMode())
+        if (gView == gMe && (numplayers <= 1 || gPrediction) && gView->pXSprite->health != 0 && !gDemo.bPlaying && !BL_DemoWatching() && !VanillaMode())
         {
             fix16_t q16look;
             cA = gViewAngle;
             q16look = gViewLook;
             q16horiz = fix16_from_float(100.f * tanf(fix16_to_float(q16look) * fPI / 1024.f));
         }
+        if (BL_DemoWatching())
+            gViewAngle = cA;
         gViewSpritePredictLoc.x = cX, gViewSpritePredictLoc.y = cY, gViewSpritePredictLoc.ang = cA;
         viewUpdateShake();
         q16horiz += fix16_from_int(shakeHoriz);
@@ -5083,9 +5097,10 @@ void viewDrawScreen(void)
         cZ += shakeZ;
         v4c += shakeBobX;
         v48 += shakeBobY;
-        const fix16_t q16tilt = fix16_from_int(mulscale30(0x40000000-Cos(gView->tiltEffect<<2), 30));
-        if (gViewInterpolate && (gView->tiltEffect > 0) && !VanillaMode())
-            q16horiz += interpolate(fix16_from_int(mulscale30(0x40000000-Cos((gView->tiltEffect+4)<<2), 30)), q16tilt, gInterpolate);
+        int const nShotTilt = WeaponView(gView)->tiltEffect;
+        const fix16_t q16tilt = fix16_from_int(mulscale30(0x40000000-Cos(nShotTilt<<2), 30));
+        if (gViewInterpolate && (nShotTilt > 0) && !VanillaMode())
+            q16horiz += interpolate(fix16_from_int(mulscale30(0x40000000-Cos((nShotTilt+4)<<2), 30)), q16tilt, gInterpolate);
         else
             q16horiz += q16tilt;
         if (gViewPos == VIEWPOS_0)
@@ -5346,7 +5361,7 @@ RORHACKOTHER:
             }
             nSprite = nextspritestat[nSprite];
         }
-        g_visibility = (int32_t)(ClipLow(gVisibility - 32 * gView->visibility - unk, 0) * (numplayers > 1 ? 1.f : r_ambientlightrecip));
+        g_visibility = (int32_t)(ClipLow(gVisibility - 32 * WeaponView(gView)->visibility - unk, 0) * (numplayers > 1 ? 1.f : r_ambientlightrecip));
         if (!gViewInterpolate) 
         {
             cA += fix16_from_int(deliriumTurn);
@@ -5596,7 +5611,7 @@ RORHACK:
                         cA = interpolateangfix16(pView->at30, cA, gInterpolate);
                     }
                 }
-                if (gView == gMe && (numplayers <= 1 || gPrediction) && gView->pXSprite->health != 0)
+                if (gView == gMe && (numplayers <= 1 || gPrediction) && gView->pXSprite->health != 0 && !BL_DemoWatching())
                     cA = gViewAngle;
                 nAng = fix16_to_int(cA);
             }

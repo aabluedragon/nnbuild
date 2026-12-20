@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "duke3d.h"
 #include "viewtrace.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 //#include "types.h"
 #include "scriplib.h"
 //#include "file_lib.h"
@@ -94,12 +95,10 @@ int g_cameraDistance = 0, g_cameraClock = 0;
 char boardfilename[BMAX_PATH] = {0}, currentboardfilename[BMAX_PATH] = {0};
 char root[BMAX_PATH];
 
-int recfilep,totalreccnt;
 int debug_on = 0,g_noEnemies = 0;
 
 char *rtsptr;
 
-static FILE *frecfilep = (FILE *)NULL;
 
 int g_restorePalette,g_screenCapture;
 
@@ -139,7 +138,7 @@ bool G_CrossplayLevel(char const *filename)
 }
 static int G_DoMoveThings(void);
 int g_nnbSimDepth; // NNBuild: >0 while the synchronised game tick runs (G_DoMoveThings)
-static int G_PlaybackDemo(void);
+static int G_TitleLoop(void);
 
 enum
 {
@@ -2403,11 +2402,7 @@ void G_GameExit(const char *t)
     if (*t != 0 && g_player[myconnectindex].ps != NULL)
         g_player[myconnectindex].ps->palette = BASEPAL;
 
-    if (ud.recstat == 1) G_CloseDemoWrite();
-    else if (ud.recstat == 2)
-    {
-        if (frecfilep) fclose(frecfilep);
-    } // JBF: fixes crash on demo playback
+    G_CloseDemoWrite();
 
     if (numplayers > 1)
         Net_Disconnect((*t == ' '));
@@ -4208,7 +4203,7 @@ int A_InsertSprite(int whatsect,int s_x,int s_y,int s_z,int s_pn,int s_s,int s_x
 {
     // Refused before anything is taken from the sprite lists: the check used
     // to come after, and left the predicted lists one sprite short.
-    if (oldnet_predicting && !oldnet_predictspawn)
+    if (oldnet_predicting)
     {
         OSD_Printf("^08A_InsertSprite^12: ^02ATTEMPTING TO SPAWN ACTOR FROM PREDICTING STATE! FAIL.\n");
         if ((unsigned)s_ow < MAXSPRITES)
@@ -4281,11 +4276,8 @@ int A_InsertSprite(int whatsect,int s_x,int s_y,int s_z,int s_pn,int s_s,int s_x
     G_InitActor(i, s_pn, 1);
     A_ResetVars(i);
 
-    // (The map's own record of what has been seen is not part of the
-    // predicted copy; a predicted sprite leaves it alone.)
-    if (!oldnet_predicting)
-        bitmap_test(show2dsector, SECT(i)) ? bitmap_set(show2dsprite, i)
-                                           : bitmap_clear(show2dsprite, i);
+    bitmap_test(show2dsector, SECT(i)) ? bitmap_set(show2dsprite, i)
+                                       : bitmap_clear(show2dsprite, i);
 
     if (s_ss == STAT_PROJECTILE) // Moved from PROJECTILE_RPG to here, so we can maniuplate these in EVENT_EGS.
     {
@@ -4298,9 +4290,12 @@ int A_InsertSprite(int whatsect,int s_x,int s_y,int s_z,int s_pn,int s_s,int s_x
         actor[i].projectile = *pProj;
     }
 
-    // A predicted sprite is not a spawn the scripts should hear of: it is
-    // gone again in a moment, and the real one follows.
-    if (VM_HaveEvent(EVENT_EGS) && !oldnet_predicting)
+    // Ion Fury's bullet (A_SPARK1) makes the blood itself, a tick later: shown
+    // already, as the bullet was (glue/nnbzeroping.h).
+    if (FURY && s_pn == FURY_BLOODSPLAT && NNB_ZpIsHidden(s_ow))
+        NNB_ZpHide(i);
+
+    if (VM_HaveEvent(EVENT_EGS))
     {
         extern int block_deletesprite;
         int pl=A_FindPlayer(&sprite[i],&p);
@@ -6472,7 +6467,15 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
     int switchpic;
     int frameOffset;
 
-    if (!spritesortcnt && !FURY) return;
+    // This player's own shots were shown at once: the match's sprites for the
+    // same shots are left out (glue/nnbzeroping.h).
+    NNB_ZpHideTsprites();
+
+    if (!spritesortcnt && !FURY)
+    {
+        NNB_ZpAddTsprites();
+        return;
+    }
 
     ror_sprite = -1;
 
@@ -7427,6 +7430,7 @@ skip:
 
     G_FuryAddLockIcons();
     G_FuryDrawPickupRespawnMarkers();
+    NNB_ZpAddTsprites();
 }
 #ifdef _MSC_VER
 //#pragma auto_inline()
@@ -7594,6 +7598,7 @@ static void G_DoCheats(void)
 
 FOUNDCHEAT:
             {
+                G_DemoCut();
                 k = X_OnEventWithReturn(EVENT_ACTIVATECHEAT, g_player[myconnectindex].ps->i, myconnectindex, k);
 
                 if ((unsigned)k >= NUMCHEATCODES)
@@ -9672,8 +9677,7 @@ void G_BackToMenu(void)
     NNBJS_ClearAttachments();
     boardfilename[0] = 0;
 
-    if (ud.recstat == 1)
-        G_CloseDemoWrite();
+    G_CloseDemoWrite();
 
     ud.warp_on = 0;
     ud.gm = MODE_MENU;
@@ -9718,7 +9722,6 @@ static int G_EndOfLevel(void)
     if (ud.gm & MODE_EOL)
     {
         NNBJS_FireSimple("levelFinished");
-        G_CloseDemoWrite();
 
         if (p.player_par > 0 && (p.player_par < ud.playerbest || ud.playerbest < 0) && ud.display_bonus_screen == 1)
             CONFIG_SetMapBestTime(g_loadedMapHack.md4, p.player_par);
@@ -9967,7 +9970,7 @@ static void G_DrawFrame()
     G_StateLeakCheck(false, 1, "draw");
     G_DrawFrame_();
     G_StateLeakCheck(true, 1, "draw");
-    if (networkmode >= 0 || numplayers > 1)
+    if (NNB_SharedRules())
     {
         randomseed = seed;
         g_random = random;
@@ -10038,6 +10041,8 @@ static void G_DrawFrame_()
     }
     else
     {
+        if (numplayers > 1)
+            Net_BeginWatchDraw(screenpeek);
         G_DrawRooms(screenpeek, smoothRatio);
     }
 
@@ -10052,6 +10057,7 @@ static void G_DrawFrame_()
         Net_SwapPredictedLinkedLists();
         Net_UseOriginalPointers();
     }
+    Net_EndWatchDraw();
 
     // Moved out of G_DisplayRest, since menu code can *ROYALLY* fuck up the predicted pointers.
     if (ud.gm & MODE_TYPE)
@@ -10964,7 +10970,7 @@ MAIN_LOOP_RESTART:
     }
     else G_UpdateScreenArea();
 
-    if (!MapEditor_Requested() && !g_netLateJoiner && ud.warp_on == 0 && G_PlaybackDemo())
+    if (!MapEditor_Requested() && !g_netLateJoiner && ud.warp_on == 0 && G_TitleLoop())
     {
         FX_StopAllSounds();
 
@@ -11247,6 +11253,12 @@ MAIN_LOOP_RESTART:
         if (g_forceHeadless)
             idle(2);
 
+        if (g_nnbDemoPlay[0] && numplayers < 2)
+        {
+            G_BackToMenu();
+            goto MAIN_LOOP_RESTART;
+        }
+
         // KEEP THIS AT THE END OF THIS WHILE LOOP
         if (ud.gm & MODE_DEMO)
             goto MAIN_LOOP_RESTART;
@@ -11257,311 +11269,61 @@ MAIN_LOOP_RESTART:
     return 0;
 }
 
-static int demo_version;
-
-static int G_OpenDemoRead(int g_whichDemo) // 0 = mine
+// The title screen and its menu, until a match starts (0) or the main loop
+// has to begin again (1). A demo asked for (g_nnbDemoPlay, demo.cpp) is played
+// from here.
+static int G_TitleLoop(void)
 {
-    char d[13];
-    char ver;
-    int i;
-
-    Bstrcpy(d, "demo_.dmo");
-
-    if (g_whichDemo == 10)
-        d[4] = 'x';
-    else
-        d[4] = '0' + g_whichDemo;
-
-    ud.reccnt = 0;
-
-    if (g_whichDemo == 1 && firstdemofile[0] != 0)
-    {
-        if ((recfilep = kopen4loadfrommod(firstdemofile,g_loadFromGroupOnly)) == -1) return(0);
-    }
-    else
-        if ((recfilep = kopen4loadfrommod(d,g_loadFromGroupOnly)) == -1) return(0);
-
-    if (kread(recfilep,&ud.reccnt,sizeof(int)) != sizeof(int)) goto corrupt;
-    if (kread(recfilep,&ver,sizeof(char)) != sizeof(char)) goto corrupt;
-
-    if (ver != BYTEVERSION /*&& ver != 116 && ver != 117*/)
-    {
-        /* old demo playback */
-        if (ver == BYTEVERSION_NETDUKE32)   LOG_F(ERROR, "Demo %s is for Regular edition.", d);
-        else if (ver == BYTEVERSION_NETDUKE32+1) LOG_F(ERROR, "Demo %s is for Atomic edition.", d);
-        else if (ver == BYTEVERSION_NETDUKE32+2) LOG_F(ERROR, "Demo %s is for Shareware version.", d);
-//        else OSD_Printf("Demo %s is of an incompatible version (%d).\n", d, ver);
-        kclose(recfilep);
-        ud.reccnt=0;
-        demo_version = 0;
-        return 0;
-    }
-    else
-    {
-        demo_version = ver;
-        OSD_Printf("Demo %s is of version %d.\n", d, ver);
-    }
-
-    if (kread(recfilep,(char *)&ud.volume_number,sizeof(char)) != sizeof(char)) goto corrupt;
-    OSD_Printf("ud.volume_number: %d\n",ud.volume_number);
-    if (kread(recfilep,(char *)&ud.level_number,sizeof(char)) != sizeof(char)) goto corrupt;
-    OSD_Printf("ud.level_number: %d\n",ud.level_number);
-    if (kread(recfilep,(char *)&ud.player_skill,sizeof(char)) != sizeof(char)) goto corrupt;
-    OSD_Printf("ud.player_skill: %d\n",ud.player_skill);
-    if (kread(recfilep,(char *)&ud.m_coop,sizeof(char)) != sizeof(char)) goto corrupt;
-    OSD_Printf("ud.m_coop: %d\n",ud.m_coop);
-    if (kread(recfilep,(short *)&ud.multimode,sizeof(short)) != sizeof(short)) goto corrupt;
-    OSD_Printf("ud.multimode: %d\n",ud.multimode);
-    if (kread(recfilep,(int *)&ud.m_dmflags,sizeof(int)) != sizeof(int)) goto corrupt;
-    OSD_Printf("ud.m_dmflags: %d\n",ud.m_dmflags);
-    if (kread(recfilep,(int *)&ud.playerai,sizeof(int)) != sizeof(int)) goto corrupt;
-    OSD_Printf("ud.playerai: %d\n",ud.playerai);
-    if (kread(recfilep,(int *)&i,sizeof(int)) != sizeof(int)) goto corrupt;
-
-    if (kread(recfilep,(char *)boardfilename,sizeof(boardfilename)) != sizeof(boardfilename)) goto corrupt;
-
-    if (boardfilename[0] != 0)
-    {
-        ud.m_level_number = 7;
-        ud.m_volume_number = 0;
-    }
-
-    for (i=0;i<ud.multimode;i++)
-    {
-        if (!g_player[i].ps)
-            g_player[i].ps = (DukePlayer_t *) Xcalloc(1,sizeof(DukePlayer_t));
-        if (!g_player[i].inputBits)
-            g_player[i].inputBits = (input_t *) Xcalloc(1,sizeof(input_t));
-
-        if (kread(recfilep,(char *)g_player[i].user_name,sizeof(g_player[i].user_name)) != sizeof(g_player[i].user_name)) goto corrupt;
-        OSD_Printf("ud.user_name: %s\n",g_player[i].user_name);
-        if (kread(recfilep,(int *)&g_player[i].ps->aim_mode,sizeof(int)) != sizeof(int)) goto corrupt;
-        if (kread(recfilep,(int *)&g_player[i].ps->auto_aim,sizeof(int)) != sizeof(int)) goto corrupt;  // JBF 20031126
-        if (kread(recfilep,(int *)&g_player[i].ps->weaponswitch,sizeof(int)) != sizeof(int)) goto corrupt;
-        if (kread(recfilep,(int *)&g_player[i].pcolor,sizeof(int)) != sizeof(int)) goto corrupt;
-        g_player[i].ps->palookup = g_player[i].pcolor;
-        if (kread(recfilep,(int *)&g_player[i].pteam,sizeof(int)) != sizeof(int)) goto corrupt;
-        g_player[i].ps->team = g_player[i].pteam;
-    }
-    i = ud.reccnt/((TICRATE/TICSPERFRAME)*ud.multimode);
-    OSD_Printf("demo duration: %d min %d sec\n", i/60, i%60);
-
-    ud.god = ud.cashman = ud.eog = ud.showallmap = 0;
-    ud.noclip = ud.scrollmode = ud.overhead_on = ud.pause_on = 0;
-
-    G_MakeNewGamePreparations(ud.volume_number,ud.level_number,ud.player_skill);
-    return(1);
-corrupt:
-    OSD_Printf(OSD_ERROR "Demo %d header is corrupt.\n",g_whichDemo);
-    ud.reccnt = 0;
-    kclose(recfilep);
-    return 0;
-}
-
-void G_OpenDemoWrite(void)
-{
-    char d[13];
-    int dummylong = 0, demonum=1;
-    char ver;
-    short i;
-
-    if (ud.recstat == 2) kclose(recfilep);
-
-    ver = BYTEVERSION;
-
-    while (1)
-    {
-        if (demonum == 10000) return;
-        Bsprintf(d, "demo%d.dmo", demonum++);
-        frecfilep = fopen(d, "rb");
-        if (frecfilep == NULL) break;
-        Bfclose(frecfilep);
-    }
-
-    if ((frecfilep = fopen(d,"wb")) == NULL) return;
-    fwrite(&dummylong,4,1,frecfilep);
-    fwrite(&ver,sizeof(char),1,frecfilep);
-    fwrite((char *)&ud.volume_number,sizeof(char),1,frecfilep);
-    fwrite((char *)&ud.level_number,sizeof(char),1,frecfilep);
-    fwrite((char *)&ud.player_skill,sizeof(char),1,frecfilep);
-    fwrite((char *)&ud.m_coop,sizeof(char),1,frecfilep);
-    fwrite((short *)&ud.multimode,sizeof(short),1,frecfilep);
-    fwrite((int *)&ud.m_dmflags,sizeof(int),1,frecfilep);
-    fwrite((int *)&ud.playerai,sizeof(int),1,frecfilep);
-    fwrite((int *)&ud.auto_run,sizeof(int),1,frecfilep);
-    fwrite((char *)boardfilename,sizeof(boardfilename),1,frecfilep);
-
-    for (i=0;i<ud.multimode;i++)
-    {
-        fwrite((char *)&g_player[i].user_name,sizeof(g_player[i].user_name),1,frecfilep);
-        fwrite((int *)&g_player[i].ps->aim_mode,sizeof(int),1,frecfilep);
-        fwrite((int *)&g_player[i].ps->auto_aim,sizeof(int),1,frecfilep);       // JBF 20031126
-        fwrite(&g_player[i].ps->weaponswitch,sizeof(int),1,frecfilep);
-        fwrite(&g_player[i].pcolor,sizeof(int),1,frecfilep);
-        fwrite(&g_player[i].pteam,sizeof(int),1,frecfilep);
-    }
-
-    totalreccnt = 0;
-    ud.reccnt = 0;
-}
-
-static void G_DemoRecord(void)
-{
-    for (int16_t ALL_PLAYERS(i))
-    {
-        copybufbyte(g_player[i].inputBits,&recsync[ud.reccnt],sizeof(input_t));
-        ud.reccnt++;
-        totalreccnt++;
-        if (ud.reccnt >= RECSYNCBUFSIZ)
-        {
-            dfwrite(recsync,sizeof(input_t)*ud.multimode,ud.reccnt/ud.multimode,frecfilep);
-            ud.reccnt = 0;
-        }
-    }
-}
-
-void G_CloseDemoWrite(void)
-{
-    if (ud.recstat == 1)
-    {
-        if (ud.reccnt > 0)
-        {
-            dfwrite(recsync,sizeof(input_t)*ud.multimode,ud.reccnt/ud.multimode,frecfilep);
-
-            fseek(frecfilep,SEEK_SET,0L);
-            fwrite(&totalreccnt,sizeof(int),1,frecfilep);
-            ud.recstat = ud.m_recstat = 0;
-        }
-        fclose(frecfilep);
-    }
-}
-
-static int g_whichDemo = 1;
-
-// extern int syncs[];
-static int G_PlaybackDemo(void)
-{
-    int i,j,l;
-    int foundemo = 0;
-    static int in_menu = 0;
-
     if (ready2send) return 0;
 
 RECHECK:
 
-    in_menu = ud.gm&MODE_MENU;
+    if (ud.multimode < 2 && numplayers < 2)
+        G_PlayDemoFile();
 
     pub = NUMPAGES;
     pus = NUMPAGES;
 
     renderFlushPerms();
 
-    if (ud.multimode < 2)
-        foundemo = G_OpenDemoRead(g_whichDemo);
+    fadepal(0,0,0, 0,63,7);
+    P_SetGamePalette(g_player[myconnectindex].ps, BASEPAL, 1);    // JBF 20040308
 
-    if (foundemo == 0)
-    {
-        if (g_whichDemo > 1)
-        {
-            g_whichDemo = 1;
-            goto RECHECK;
-        }
+    G_DrawBackground();
+    M_DisplayMenus();
 
-        fadepal(0,0,0, 0,63,7);
-        P_SetGamePalette(g_player[myconnectindex].ps, BASEPAL, 1);    // JBF 20040308
+    //g_player[myconnectindex].ps->palette = palette;
+    videoNextPage();
+    fadepal(0,0,0, 63,0,-7);
 
-        G_DrawBackground();
-        M_DisplayMenus();
+    FX_StopAllSounds();
 
-        //g_player[myconnectindex].ps->palette = palette;
-        videoNextPage();
-        fadepal(0,0,0, 63,0,-7);
-        ud.reccnt = 0;
-    }
-    else
-    {
-        ud.recstat = 2;
-        g_whichDemo++;
-
-        if (g_whichDemo == 10)
-            g_whichDemo = 1;
-
-        if (G_EnterLevel(MODE_DEMO))
-            ud.recstat = foundemo = 0;
-    }
-
-    if (foundemo == 0 || in_menu || KB_KeyWaiting() || numplayers > 1)
-    {
-        FX_StopAllSounds();
-
-        ud.gm |= MODE_MENU;
-    }
-
+    ud.gm |= MODE_MENU;
     ready2send = 0;
-    i = 0;
 
     KB_FlushKeyboardQueue();
 
-    while (ud.reccnt > 0 || foundemo == 0)
+    while (1)
     {
+        if (g_nnbDemoPlay[0] && ud.multimode < 2 && numplayers < 2)
+            goto RECHECK;
+
         bool in_vote = (g_player[myconnectindex].gotvote == 0 && vote.starter != -1 && vote.starter != myconnectindex);
-
-        if (foundemo)
-            while (totalclock >= (lockclock+TICSPERFRAME))
-            {
-                if ((i == 0) || (i >= RECSYNCBUFSIZ))
-                {
-                    i = 0;
-                    l = min(ud.reccnt,RECSYNCBUFSIZ);
-                    if (kdfread(recsync,sizeof(input_t)*ud.multimode,l/ud.multimode,recfilep) != l/ud.multimode)
-                    {
-                        OSD_Printf(OSD_ERROR "Demo %d is corrupt.\n", g_whichDemo-1);
-                        foundemo = 0;
-                        ud.reccnt = 0;
-                        kclose(recfilep);
-                        ud.gm |= MODE_MENU;
-                        goto RECHECK;
-                    }
-                }
-
-                for (ALL_PLAYERS(j))
-                {
-                    copybufbyte(&recsync[i],&inputfifo[g_player[j].movefifoend&(MOVEFIFOSIZ-1)][j],sizeof(input_t));
-                    g_player[j].movefifoend++;
-                    i++;
-                    ud.reccnt--;
-                }
-                G_DoMoveThings();
-            }
 
         if (engineFPSLimit())
         {
-            // The title menu and demo playback run in this loop rather than the
+            // The title menu runs in this loop rather than the
             // main one, so scripts and the debugger are serviced here as well.
             NNBJS_RunFrame(0);
             NNBJS_DispatchCommands();
 
-            if (foundemo == 0)
-            {
-                videoClearScreen(0);
-                G_DrawBackground();
+            videoClearScreen(0);
+            G_DrawBackground();
 
-                if (numplayers > 1) // [JM] Handle F1/F2 keys in menu.
-                    G_HandleVoteKeys();
-            }
-            else
-            {
-                G_HandleLocalKeys();
+            if (numplayers > 1) // [JM] Handle F1/F2 keys in menu.
+                G_HandleVoteKeys();
 
-                int smoothRatio = calc_smoothratio(totalclock, lockclock);
-                G_DrawRooms(screenpeek, smoothRatio);
-                G_DisplayRest(smoothRatio);
-
-                if (ud.multimode > 1 && ud.gm)
-                    Net_GetPackets();
-            }
-
-            // Loop back and re-check for a demo if we're just coming out of a level.
+            // Begin again if we're just coming out of a level.
             if ((ud.gm & MODE_MENU) && (ud.gm & MODE_EOL))
                 goto RECHECK;
 
@@ -11589,7 +11351,7 @@ RECHECK:
             }
             else
             {
-                if (ud.recstat != 2 && !in_vote)
+                if (!in_vote)
                 {
                     M_DisplayMenus();
                     if(numplayers > 1)
@@ -11627,38 +11389,13 @@ RECHECK:
             }
 
             videoNextPage();
-            if (foundemo)
-                S_Update();
         }
 
         gameHandleEvents();
 
         if (ud.gm==MODE_END || ud.gm==MODE_GAME)
-        {
-            if (foundemo)
-                kclose(recfilep);
             return 0;
-        }
     }
-    ud.multimode = numplayers;  // fixes 2 infinite loops after watching demo
-    kclose(recfilep);
-
-#if 0
-    {
-        unsigned int crcv;
-        // sync checker
-        +       initcrc32table();
-        crc32init(&crcv);
-        crc32block(&crcv, (unsigned char *)wall, sizeof(wall));
-        crc32block(&crcv, (unsigned char *)sector, sizeof(sector));
-        crc32block(&crcv, (unsigned char *)sprite, sizeof(sprite));
-        crc32finish(&crcv);
-        LOG_F(INFO, "Checksum = %08X",crcv);
-    }
-#endif
-
-    if (ud.gm&MODE_MENU) goto RECHECK;
-    return 1;
 }
 
 static int G_DoMoveThings(void);
@@ -11843,9 +11580,11 @@ void G_TickTraceRingDump(void)
 static int G_DoMoveThings_(void);
 static int G_DoMoveThings(void)
 {
+    G_DemoTickBegin();
     ++g_nnbSimDepth;
     int const r = G_DoMoveThings_();
     --g_nnbSimDepth;
+    G_DemoTickEnd();
     return r;
 }
 
@@ -11856,7 +11595,9 @@ static int G_DoMoveThings_(void)
 
     TRAVERSE_CONNECT(i)
     {
-        if (TEST_SYNC_KEY(g_player[i].inputBits->bits, SK_MULTIFLAG))
+        // (In a demo: the recording computer saved its game; what it loaded
+        // is in the demo.)
+        if (g_nnbDemoMode != NNB_DEMOMODE_PLAY && TEST_SYNC_KEY(g_player[i].inputBits->bits, SK_MULTIFLAG))
         {
             multiflag = 2;
             multiwhat = (g_player[i].inputBits->bits >> (SK_MULTIFLAG + 1)) & 1;
@@ -11935,14 +11676,17 @@ static int G_DoMoveThings_(void)
     for (ALL_PLAYERS(i))
     {
         auto newInputs = &inputfifo[INPUTFIFO_CURTICK][i];
-        if (g_player[i].isBot)
+        if (g_player[i].isBot && g_nnbDemoMode != NNB_DEMOMODE_PLAY)
             DukeBot_GetInput(i, newInputs);
 
         *g_player[i].inputBits = *newInputs;
-        Net_CheckPlayerQuit(i);
     }
+    G_DemoTickInputs();
+    for (ALL_PLAYERS(i))
+        Net_CheckPlayerQuit(i);
 
     Net_RewindRecord();   // lag compensation: where everybody is at the start of this tick
+    NNB_ZpTick();
 
     movefifoplc++;
 
@@ -12000,8 +11744,6 @@ static int G_DoMoveThings_(void)
         extern void Net_DebugStateDump(const char *tag);
         Net_DebugStateDump("before-first-tick");
     }
-
-    if (ud.recstat == 1) G_DemoRecord();
 
     // G_DoWorldSim() -------------------------
     if (ud.pause_on == 0)

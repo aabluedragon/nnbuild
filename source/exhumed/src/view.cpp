@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "config.h"
 #include "names.h"
 #include "nnbnet.h"   // NNBuild: ExNet_PredictView
+#include "nnbzeroping.h"
 #include "viewtrace.h"
 #include "view.h"
 #include "status.h"
@@ -215,6 +216,10 @@ static void ExhumedYaxSpriteAnim(int32_t, int32_t, int32_t, int32_t, int32_t)
 // NOTE - not to be confused with Ken's analyzesprites()
 static void analyzesprites()
 {
+    // NNBuild: this player's own shots were shown at once: the match's sprites
+    // for the same shots are left out (glue/nnbzeroping.h).
+    NNB_ZpHideTsprites();
+
     short nPlayerSprite = PlayerList[nLocalPlayer].nSprite;
 
     int var_38 = 20;
@@ -408,6 +413,8 @@ static void analyzesprites()
             s_kexSpriteInterpolationTest = 1;
         }
     }
+
+    NNB_ZpAddTsprites();
 }
 
 void ResetView()
@@ -681,6 +688,7 @@ void DrawView(int smoothRatio)
         nSector = nPlayerViewSect[nLocalPlayer];
         nAngle = q16angle_interpolate16(PlayerList[nLocalPlayer].q16oangle, PlayerList[nLocalPlayer].q16angle, smoothRatio);
         bPredicted = ExNet_PredictView(&playerX, &playerY, &playerZ, eyeHeight, &nSector, &nFeetSect, &nAngle, &nPredictedPan) != 0;
+        ExNet_RunWeaponAhead();     // --zeroping (gun.cpp)
 
         if (!bCamera)
         {
@@ -705,7 +713,7 @@ void DrawView(int smoothRatio)
         }
         else
         {
-            viewz = playerZ + nQuake[nLocalPlayer];
+            viewz = playerZ + Gun_ViewQuake();
             int floorZ = sector[bPredicted ? nFeetSect : sprite[nPlayerSprite].sectnum].floorz;
 
             // pan = nVertPan[nLocalPlayer];
@@ -715,7 +723,7 @@ void DrawView(int smoothRatio)
             if (viewz > floorZ)
                 viewz = floorZ;
 
-            nCameraa += fix16_from_int((nQuake[nLocalPlayer] >> 7) % 31);
+            nCameraa += fix16_from_int((Gun_ViewQuake() >> 7) % 31);
             nCameraa += fix16_from_int(KexQuakeYaw());
             nCameraa &= 0x7FFFFFF;
         }
@@ -723,7 +731,7 @@ void DrawView(int smoothRatio)
     else
     {
         // code from above
-        viewz = playerZ + nQuake[nLocalPlayer];
+        viewz = playerZ + Gun_ViewQuake();
         int floorZ = sector[bPredicted ? nFeetSect : sprite[nPlayerSprite].sectnum].floorz;
 
         pan = bPredicted ? nPredictedPan
@@ -732,7 +740,7 @@ void DrawView(int smoothRatio)
         if (viewz > floorZ)
             viewz = floorZ;
 
-        nCameraa += fix16_from_int((nQuake[nLocalPlayer] >> 7) % 31);
+        nCameraa += fix16_from_int((Gun_ViewQuake() >> 7) % 31);
         nCameraa += fix16_from_int(KexQuakeYaw());
         nCameraa &= 0x7FFFFFF;
 

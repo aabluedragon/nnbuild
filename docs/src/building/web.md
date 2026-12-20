@@ -206,6 +206,12 @@ So a site can serve Duke Nukem 3D at `/duke/` and Shadow Warrior at `/sw/`,
 each folder with its own files. Another game is added with a line in that
 description and a case in `platform/build-web.sh`.
 
+## Demos
+
+With `?dmo=<address>` a game's page plays a demo or a live stream instead of
+starting the game, and `watch.html`, which lies beside the game folders, finds
+the right page by itself. See [Demos on a web site](web-demos.md).
+
 ## Hosting it
 
 Copy a game folder's five files to a folder of a web site. Serve the page over `https`

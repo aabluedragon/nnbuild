@@ -302,6 +302,10 @@
     <ClCompile Include="..\..\source\build\src\miniz_tdef.c" />
     <ClCompile Include="..\..\source\build\src\miniz_tinfl.c" />
     <ClCompile Include="..\..\source\build\src\mmulti.cpp" />
+    <ClCompile Include="..\..\source\build\src\nnbhttp.cpp" />
+    <ClCompile Include="..\..\source\build\src\nnbdemofeed.cpp" />
+    <ClCompile Include="..\..\source\build\src\nnbdemofiles.cpp" />
+    <ClCompile Include="..\..\source\build\src\nnbdemolive.cpp" />
     <ClCompile Include="..\..\source\build\src\mutex.cpp" />
     <ClCompile Include="..\..\source\build\src\osd.cpp" />
     <ClCompile Include="..\..\source\build\src\palette.cpp" />
@@ -399,6 +403,7 @@
     <ClInclude Include="..\..\source\build\include\miniz_tinfl.h" />
     <ClInclude Include="..\..\source\build\include\mio.hpp" />
     <ClInclude Include="..\..\source\build\include\mmulti.h" />
+    <ClInclude Include="..\..\source\build\include\nnbhttp.h" />
     <ClInclude Include="..\..\source\build\include\mutex.h" />
     <ClInclude Include="..\..\source\build\include\osd.h" />
     <ClInclude Include="..\..\source\build\include\osxbits.h" />

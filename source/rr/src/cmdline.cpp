@@ -58,7 +58,8 @@ void G_ShowParameterHelp(void)
 #endif
         "--connect <host>\tConnect to a multiplayer game\n"
         "--coop, -c<#>\t\tMultiplayer mode #, 1 = DM, 2 = Co-op, 3 = DM(no spawn)\n"
-        "--demo, -d <file.edm|#>\tPlay a demo\n"
+        "--playback, -pb <file.dmo>\tPlay a demo (so does naming the file alone)\n"
+        "--demo, -d <file.edm|#>\tPlay a demo of Rednukem, or one of 1997\n"
         "--grp, -g <file.grp>\tLoad additional game data\n"
         "--def <file.def>\tLoad an alternate definitions file\n"
         "--path, -j <dir>\tAdd a directory to " APPNAME "'s search list\n"
@@ -68,7 +69,7 @@ void G_ShowParameterHelp(void)
         "-mx <file.con>\t\tInclude an additional CON script module\n"
         "-m\t\t\tDisable enemies\n"
         "--rts <file.rts>\tLoad a custom Remote Ridicule sound bank\n"
-        "--record, -r\t\tRecord demo\n"
+        "--record, -r [file]\tRecord the matches played as demos (.dmo)\n"
         "--skill, -s <#>\t\tStart game on skill level #\n"
         "--server\t\tStart a multiplayer server\n"
 #ifdef STARTUP_SETUP_WINDOW
@@ -789,7 +790,7 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                     ud.m_respawn_inventory = ud.respawn_inventory = 1;
                     break;
                 case 'r':
-                    ud.m_recstat = 1;
+                    Bstrcpy(g_nnbDemoRecord, "auto");   // (matchdemo.cpp; NNBuild's launcher has taken it already)
                     initprintf("Demo record mode on.\n");
                     break;
                 case 's':

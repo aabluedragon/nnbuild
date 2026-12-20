@@ -2327,10 +2327,8 @@ MNU_StartGame(void)
         Level = 1;
 
     ExitMenus();
-    DemoPlaying = FALSE;
     ExitLevel = TRUE;
     NewGame = TRUE;
-    DemoMode = FALSE;
     CameraTestMode = FALSE;
 
     //InitNewGame();
@@ -2360,7 +2358,7 @@ void ResetMenuInput(void)
 SWBOOL
 MNU_StartNetGame(void)
 {
-    extern SWBOOL ExitLevel, ShortGameMode, DemoInitOnce, FirstTimeIntoGame;
+    extern SWBOOL ExitLevel, ShortGameMode, FirstTimeIntoGame;
     extern short Level, Skill;
     // CTW REMOVED
     //extern int gTenActivated;
@@ -2389,11 +2387,8 @@ MNU_StartNetGame(void)
     Level = gs.NetLevel + 1;
     if (!AutoNet)
         ExitMenus();
-    DemoPlaying = FALSE;
     ExitLevel = TRUE;
     NewGame = TRUE;
-    // restart demo for multi-play mode
-    DemoInitOnce = FALSE;
     ResetMenuInput();
 
     // TENSW: return if a joiner
@@ -3183,7 +3178,7 @@ MNU_GetLoadCustom(void)
     if (SaveGameDescr[load_num][0] == '\0')
         return FALSE;
 
-    if (InMenuLevel || DemoMode || DemoPlaying)
+    if (InMenuLevel)
     {
         LoadSaveMsg("Loading...");
 
@@ -3197,8 +3192,6 @@ MNU_GetLoadCustom(void)
         ExitMenus();
         ExitLevel = TRUE;
         LoadGameOutsideMoveLoop = TRUE;
-        if (DemoMode || DemoPlaying)
-            LoadGameFromDemo = TRUE;
 
         return TRUE;
     }
@@ -3220,12 +3213,6 @@ MNU_GetLoadCustom(void)
     ready2send = 1;
     LastSaveNum = -1;
     ExitMenus();
-
-    if (DemoMode)
-    {
-        ExitLevel = TRUE;
-        DemoPlaying = FALSE;
-    }
 
     return TRUE;
 }
@@ -3530,7 +3517,6 @@ SWBOOL
 MNU_SaveGameCheck(MenuItem *item)
 {
     extern SWBOOL InMenuLevel;
-    extern SWBOOL DemoMode;
 
     if (0)      // JBF: Until we fix the symbol table dilemma, saving is off limits
     {
@@ -3538,7 +3524,7 @@ MNU_SaveGameCheck(MenuItem *item)
         return TRUE;
     }
 
-    if (CommEnabled || numplayers > 1 || DemoMode)
+    if (CommEnabled || numplayers > 1)
     {
         SET(item->flags, mf_disabled);
         return TRUE;
@@ -3860,19 +3846,13 @@ MNU_DoButton(MenuItem_p item, SWBOOL draw)
             gs.MusicOn = state = buttonsettings[item->button];
             if (gs.MusicOn != last_value)
             {
-                SWBOOL bak;
-
                 if (gs.MusicOn)
                 {
-                    bak = DemoMode;
                     PlaySong(LevelSong, RedBookSong[Level], TRUE, TRUE);
-                    DemoMode = bak;
                 }
                 else
                 {
-                    bak = DemoMode;
                     StopSong();
-                    DemoMode = bak;
 
                     if (SW_SHAREWARE)
                     {

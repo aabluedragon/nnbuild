@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "osdcmds.h"
 #include "crc32.h"
 #include "nnbjs.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "net.h"
 #include "menus.h"
 #include "savegame.h"
@@ -396,12 +397,7 @@ void G_GameExit(const char *msg)
 {
     if (*msg != 0) g_player[myconnectindex].ps->palette = BASEPAL;
 
-    if (ud.recstat == 1)
-        G_CloseDemoWrite();
-    else if (ud.recstat == 2)
-        MAYBE_FCLOSE_AND_NULL(g_demo_filePtr);
-    // JBF: fixes crash on demo playback
-    // PK: modified from original
+    RR_DemoStop();
 
     if (!g_quickExit)
     {
@@ -4977,8 +4973,13 @@ void G_DoSpriteAnimations(int32_t ourx, int32_t oury, int32_t ourz, int32_t oura
     int32_t j, frameOffset, playerNum;
     intptr_t l;
 
+    // NNBuild: this player's own shots were shown at once: the match's sprites
+    // for the same shots are left out (glue/nnbzeroping.h).
+    NNB_ZpHideTsprites();
+
     if (spritesortcnt == 0)
     {
+        NNB_ZpAddTsprites();
 #ifdef DEBUGGINGAIDS
         g_spriteStat.numonscreen = 0;
 #endif
@@ -6320,6 +6321,8 @@ rrcoolexplosion1:
 #endif
     }
 
+    NNB_ZpAddTsprites();
+
 #ifdef DEBUGGINGAIDS
     g_spriteStat.numonscreen = spritesortcnt;
 #endif
@@ -6537,16 +6540,8 @@ void G_HandleLocalKeys(void)
     {
         KB_ClearKeyDown(sc_ScrollLock);
 
-        switch (ud.recstat)
-        {
-        case 0:
-            if (SHIFTS_IS_PRESSED)
-                G_OpenDemoWrite();
-            break;
-        case 1:
-            G_CloseDemoWrite();
-            break;
-        }
+        if (ud.recstat == 0 && (SHIFTS_IS_PRESSED || g_nnbDemoRecord[0]))
+            RR_DemoToggle();
     }
 
     if (ud.recstat == 2)
@@ -6615,7 +6610,7 @@ void G_HandleLocalKeys(void)
         if (KB_KeyPressed(sc_Return) && ud.multimode==1)
         {
             KB_ClearKeyDown(sc_Return);
-            g_demo_cnt = g_demo_goalCnt = ud.reccnt = ud.pause_on = ud.recstat = ud.m_recstat = 0;
+            g_demo_cnt = g_demo_goalCnt = ud.reccnt = ud.pause_on = ud.recstat = 0;
             // XXX: probably redundant; this stuff needs an API anyway:
             kclose(g_demo_recFilePtr); g_demo_recFilePtr = -1;
             g_player[myconnectindex].ps->gm = MODE_GAME;
@@ -8071,7 +8066,7 @@ void G_BackToMenu(void)
 {
     g_netMatchRunning = 0;
     boardfilename[0] = 0;
-    if (ud.recstat == 1) G_CloseDemoWrite();
+    RR_DemoStop();
     ud.warp_on = 0;
     g_player[myconnectindex].ps->gm = 0;
     Menu_Open(myconnectindex);
@@ -8087,8 +8082,6 @@ static int G_EndOfLevel(void)
 
     if (g_player[myconnectindex].ps->gm&MODE_EOL)
     {
-        G_CloseDemoWrite();
-
         ready2send = 0;
 
         if (g_player[myconnectindex].ps->player_par > 0 && (g_player[myconnectindex].ps->player_par < ud.playerbest || ud.playerbest < 0) &&
@@ -8162,7 +8155,7 @@ static int G_EndOfLevel(void)
 
 void app_crashhandler(void)
 {
-    G_CloseDemoWrite();
+    RR_DemoStop();
     G_GameQuit();
 }
 
@@ -8706,7 +8699,8 @@ int RR_app_main(int argc, char const * const * argv)
     for (bssize_t i = MINIFONT + ('a'-'!'); minitext_lowercase && i < MINIFONT + ('z'-'!') + 1; ++i)
         minitext_lowercase &= (int)tileLoad(i);
 
-    if (RRRA)
+    // (Not where nobody sees it or can press a key, and not before a demo.)
+    if (RRRA && !g_noLogo && !g_forceHeadless && !g_nnbDemoPlay[0])
         playmve("REDINT.MVE");
 
     //if (g_networkMode != NET_DEDICATED_SERVER)
@@ -8774,7 +8768,9 @@ MAIN_LOOP_RESTART:
     // (Net_StartupDone); the game is in the level then.
     if (ud.warp_on == 0 && !(g_player[myconnectindex].ps->gm & MODE_GAME))
     {
-        if (!g_netClient)  // NNBuild: no title while connected; the host's match can begin at any moment
+        // NNBuild: no title while connected; the host's match can begin at any moment.
+        // And none before a demo that is asked for.
+        if (!g_netClient && !g_nnbDemoPlay[0])
             G_DisplayLogo();
 
         //if (g_networkMode != NET_DEDICATED_SERVER)
@@ -8991,6 +8987,13 @@ MAIN_LOOP_RESTART:
             g_saveRequested = false;
         }
 
+        // NNBuild: a demo is asked for in the running game: from the title on (G_PlaybackDemo)
+        if (g_nnbDemoPlay[0] && numplayers < 2 && !g_netServer && !g_netClient)
+        {
+            G_BackToMenu();
+            goto MAIN_LOOP_RESTART;
+        }
+
         if (g_player[myconnectindex].ps->gm&MODE_DEMO)
             goto MAIN_LOOP_RESTART;
     }
@@ -9063,7 +9066,18 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
     return 0;
 }
 
+static int G_DoMoveThings_(void);
+
+// NNBuild: the demo being recorded (matchdemo.cpp) has every tick that was run.
 int G_DoMoveThings(void)
+{
+    RR_DemoTickBegin();
+    int const ended = G_DoMoveThings_();
+    RR_DemoTickEnd();
+    return ended;
+}
+
+static int G_DoMoveThings_(void)
 {
     Net_ResyncBeforeTick();  // NNBuild: state sync, the sound of a tick that is not run again
 
@@ -9154,7 +9168,10 @@ int G_DoMoveThings(void)
     if (P_Spectates(connecthead))
         Bmemset(g_player[connecthead].inputBits, 0, sizeof(input_t));
 
+    RR_DemoTickInputs();
+
     Net_RewindRecord();   // NNBuild, lag compensation: where everybody is at the start of this tick
+    NNB_ZpTick();
 
     movefifoplc++;
 
@@ -9244,8 +9261,6 @@ int G_DoMoveThings(void)
     Net_GetSyncStat();
 
     g_moveThingsCount++;
-
-    if (ud.recstat == 1) G_DemoRecord();
 
     everyothertime++;
     if (g_earthquakeTime > 0) g_earthquakeTime--;

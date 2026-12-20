@@ -74,6 +74,7 @@ extern short SectSoundSect[];
 extern int SectAbove[];
 
 bool LoadLevel(int nMap);
+void LoadLevelArt(const char *fileName);
 void InstallEngine();
 void ResetEngine();
 void RemoveEngine();

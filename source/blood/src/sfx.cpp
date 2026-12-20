@@ -30,7 +30,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "gameutil.h"
 #include "player.h"
 #include "network.h"
-#include "nnbfire.h"
+#include "nnbzeroping.h"
+#include "weapon.h"
 #include "resource.h"
 #include "sfx.h"
 #include "sound.h"
@@ -305,15 +306,25 @@ void sfxPlay3DSound(int x, int y, int z, int soundId, int nSector)
 
 void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
 {
+    // NNBuild: the sounds of this player's own weapon are heard when the
+    // trigger is pressed, and then not again when the match plays the shot
+    // (weapon.cpp).
+    if (!gWeaponAhead && pSprite && soundId >= 0 && WeaponSoundHeard(pSprite, soundId))
+        return;
     if (!SoundToggle)
         return;
     if (!pSprite)
         return;
     if (soundId < 0)
         return;
-    if (gMe && pSprite == gMe->pSprite
-        && NNB_FireConfirmSound(NNB_FireFeedback(), gMe->curWeapon, soundId, gNetFifoTail - 1, timerGetTicks()))
-        return;
+    if (gWeaponAhead)
+    {
+        if (pSprite != gMe->pSprite && soundId == 441)  // (the hiss of a can that is thrown goes with the can)
+            return;
+        if (!WeaponSoundAhead(soundId))
+            return;
+        pSprite = gMe->pSprite;
+    }
     if ((soundId == 3017) && gGameOptions.bQuadDamagePowerup && !VanillaMode()) // if quad damage is active, do not play quote about having two guns
         soundId = 3016;
     DICTNODE *hRes = gSoundRes.Lookup(soundId, "SFX");
@@ -575,6 +586,8 @@ EXTERN_INLINE void sfxKillSoundInternal(int i)
 void sfxKill3DSound(spritetype *pSprite, int chanId, int soundId)
 {
     if (!pSprite)
+        return;
+    if (WeaponSoundStopped(pSprite, chanId, soundId))   // NNBuild
         return;
     for (int i = nBonkles - 1; i >= 0; i--)
     {

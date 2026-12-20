@@ -122,6 +122,11 @@ signalling server and nothing to install on either side.
 To force one kind for testing, add `?net=wt` or `?net=rtc` to the page's
 address.
 
+## Only watch
+
+A browser can also play demos and show a match that is streamed, without
+joining it: see [Demos and live streaming](demos.md).
+
 ## Limits
 
 | Limit | Why |

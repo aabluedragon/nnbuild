@@ -264,6 +264,9 @@ buildvfs_FILE fopenfrompath(const char *fn, const char *mode);
 extern char g_modDir[BMAX_PATH];
 extern int32_t numgroupfiles;
 int initgroupfile(const char *filename);
+// The files of the file system read since the program started (NNBuild: glue/nnbdemo.h).
+struct vfsusedfile_t { char *name, *path; bool group; };
+int vfsUsedFiles(vfsusedfile_t const **list);
 void	uninitgroupfile(void);
 buildvfs_kfd	kopen4load(const char *filename, char searchfirst);	// searchfirst: 0 = anywhere, 1 = first group, 2 = any group
 buildvfs_kfd	kopen4loadfrommod(const char* filename, char searchfirst);

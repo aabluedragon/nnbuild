@@ -34,8 +34,20 @@ char checkLitSprayOrTNT(PLAYER *pPlayer);
 char BannedUnderwater(int nWeapon);
 void WeaponInit(void);
 void WeaponDraw(PLAYER *pPlayer, int a2, int a3, int a4, int a5);
-struct GINPUT;
-void WeaponPreviewFire(PLAYER *pPlayer, int32_t tick, GINPUT const &input);
+// NNBuild: this player's own weapon, run ahead of the match (weapon.cpp).
+extern bool gWeaponAhead;       // it is being run ahead: the game is left as it is
+extern int gWeaponSoundKey;
+void WeaponRunAhead(void);
+void WeaponAheadReset(void);
+void WeaponAheadPlace(int nTick, vec3_t const &pos, int nSector, int nAng, int nSlope, fix16_t q16look, int zWeapon, bool isUnderwater);
+PLAYER const *WeaponView(PLAYER const *pPlayer);
+void WeaponShot(int nTrigger, void *pPlayer);
+bool WeaponShotNew(void);
+bool WeaponShotShown(void);
+int WeaponAheadTickNow(void);
+bool WeaponSoundAhead(int soundId);
+bool WeaponSoundHeard(spritetype const *pSprite, int soundId);
+bool WeaponSoundStopped(spritetype const *pSprite, int chanId, int soundId);
 void WeaponRaise(PLAYER *pPlayer);
 void WeaponLower(PLAYER *pPlayer);
 char WeaponIsEquipable(PLAYER *pPlayer, int nWeapon, char checkUnderwater = true);

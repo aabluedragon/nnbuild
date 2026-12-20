@@ -12,6 +12,7 @@
 
 #include "build.h"
 #include "baselayer.h"
+#include "nnbstandalone.h"
 
 int32_t SW_app_main(int32_t argc, char const * const * argv);   // game.cpp
 const char *SW_G_DefaultDefFile(void);                           // common.cpp
@@ -19,7 +20,7 @@ void SW_faketimerhandler(void);                                  // network.cpp
 
 int app_main(int argc, char const * const * argv)
 {
-    return SW_app_main(argc, argv);
+    return NNB_StandaloneMain(argc, argv, "sw", SW_app_main);
 }
 
 const char *G_DefaultDefFile(void)

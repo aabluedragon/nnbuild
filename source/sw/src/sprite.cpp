@@ -27,6 +27,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #include "keys.h"
 #include "names2.h"
+#include "latejoin.h"
 #include "panel.h"
 #include "game.h"
 #include "tags.h"
@@ -5712,6 +5713,8 @@ struct InventoryDecl_t InventoryDecls[InvDecl_TOTAL] =
     { "Smoke Bomb",               100 },
 };
 
+int WeaponKeyWanted;
+
 // Helper function ensuring use of gs.WeaponAutoSwitch is safe in multiplayer.
 // Note that gs.WeaponAutoSwitch is totally ignored if PedanticMode is true.
 static void
@@ -5720,8 +5723,17 @@ HandleWeaponAutoSwitch(PLAYERp pp, int Weapon)
     if (!gs.WeaponAutoSwitch && !PedanticMode)
         return;
 
-    if (CommEnabled && !PedanticMode)
-        SET(pp->Flags2, (Weapon + 1) * PF2_INPUT_WEAPON_BIT0);
+    // This player's next input presses the weapon's key (getinput, game.cpp).
+    // Not kept in the player, as it was: that is part of the state a host
+    // sends ten times a second, where nobody took the request back, so the key
+    // was pressed again and again and no other weapon could be chosen.
+    // (In a recorded game of one player too: what the player set must not be
+    // asked for where the demo is watched.)
+    if ((CommEnabled || NNB_SharedRules()) && !PedanticMode)
+    {
+        if (pp == Player + myconnectindex && !SW_NetResyncRerun())
+            WeaponKeyWanted = Weapon + 1;
+    }
     else
         DamageData[Weapon].Init(pp);
 }
@@ -6180,7 +6192,7 @@ KeyMain:
             // gs.WeaponAutoSwitch is not preventing switch from a single uzi to
             // the double uzi. These checks aim to prevent a case of the second
             // uzi coming up and then being brought down in multiplayer games.
-            if (PedanticMode || !CommEnabled ||
+            if (PedanticMode || !(CommEnabled || NNB_SharedRules()) ||
                 (gs.WeaponAutoSwitch && User[pp->PlayerSprite]->WeaponNum != WPN_UZI))
                 HandleWeaponAutoSwitch(pp, WPN_UZI);
             break;

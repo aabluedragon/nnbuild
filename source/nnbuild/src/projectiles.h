@@ -22,6 +22,9 @@ typedef struct {
     int32_t userdata; // 4b
 } projectile_t;
 typedef projectile_t defaultprojectile_t;
+// Ion Fury's blood where a bullet hits flesh (scripts/names.con: A_GENERIC_BLOODSPLAT).
+enum { FURY_BLOODSPLAT = 6715 };
+
 extern defaultprojectile_t DefaultProjectile;
 
 // Enums

@@ -37,6 +37,11 @@ int RandomGetSeed()
     return randseed;
 }
 
+void RandomSetSeed(int nSeed)
+{
+    randseed = nSeed;
+}
+
 // NNBuild, for the tests (NNB_DESYNC_AT): this machine's random numbers part
 // from everybody else's.
 void RandomTestSpoil()

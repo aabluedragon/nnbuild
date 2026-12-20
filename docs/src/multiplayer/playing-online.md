@@ -489,14 +489,19 @@ nnbuild --skin "Assault Commander" --net /n0 203.0.113.10:23513
 
 ## Optional settings for your own game
 
-- `--zeroping` shows where your own bullets hit the moment you fire, instead
-  of waiting for the shot to come back from the host. This covers the pistol,
-  the shotgun and the chaingun; other weapons are shown as usual. It changes
-  only what you see. Each player decides this for themselves.
+- **Zero ping** is on by default, in every game. Your weapon fires, sounds and
+  moves the moment you press the key, and the sparks or the blood of a shot that
+  hits at once (a pistol, a shotgun, a chaingun) show right away, however slow
+  your connection is. The host still decides what was hit, so damage and kills
+  follow a moment later. Rockets and other things that fly are shown when the
+  host has sent them. To turn it off:
 
   ```sh
-  nnbuild --zeroping --net /n0 203.0.113.10:23513
+  nnbuild --zeroping=off --net /n0 203.0.113.10:23513
   ```
+
+  `-zp=off` does the same. It changes only what you see and hear. Each player
+  decides this for themselves.
 
 - `cl_preferipv6` decides which address wins when a listed server answers
   over both IPv6 and IPv4. With `1`, the default, IPv6 wins and is given a
@@ -556,5 +561,5 @@ means the code of that runtime does not contain the feature.
 | Lag countdown and F9 vote | Yes | No | No | No | No. A silent player is removed after 12 seconds. |
 | Brought back in sync by the host, and to the present when far behind | Yes | Yes | Yes | Yes | Yes |
 | Enemy skins | Yes | No | No | No | No |
-| `--zeroping` | Yes | No | No | No | No |
+| Own shots shown at once (`--zeroping`) | Yes | Yes | Yes | Yes | Yes |
 | [Player list](#the-player-list) on Backslash | Yes | Yes | Yes | Yes | Yes |

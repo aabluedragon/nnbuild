@@ -1,6 +1,9 @@
 #include "duke3d.h"
 #include "projectiles.h"
 #include "gamestructures.h"
+#include "oldnet.h"
+#include "net_predict.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 
 defaultprojectile_t DefaultProjectile;
 EDUKE32_STATIC_ASSERT(sizeof(projectile_t) == sizeof(DefaultProjectile));
@@ -338,7 +341,7 @@ static int Proj_DoHitscan(int spriteNum, int32_t const cstatmask, const vec3_t* 
     return (hitData->sect < 0);
 }
 
-static void Proj_MaybeSpawn(int spriteNum, int projecTile, const hitdata_t* hitData)
+static int Proj_MaybeSpawn(int spriteNum, int projecTile, const hitdata_t* hitData)
 {
     // projecTile < 0 is for hard-coded projectiles
     projectile_t* const pProj = Proj_GetProjectile(projecTile);
@@ -358,6 +361,137 @@ static void Proj_MaybeSpawn(int spriteNum, int projecTile, const hitdata_t* hitD
         }
 
         A_SetHitData(spawned, hitData);
+        return spawned;
+    }
+
+    return -1;
+}
+
+// ---- --zeroping (glue/nnbzeroping.h): where this player's shots land is shown at once ----
+
+// A thing that bleeds. Ion Fury's scripts say which tiles are flesh
+// (scripts/surfaces.con); Duke's machines are known by name.
+static bool Proj_Bleeds(int const spriteNum)
+{
+    auto const &s = sprite[spriteNum];
+    if (s.picnum == APLAYER)
+        return true;
+    if (FURY)
+    {
+        static int const surfaces = hash_find(&h_arrays, "pre_surface_type");
+        return surfaces >= 0 && s.picnum < aGameArrays[surfaces].size && Gv_GetArrayValue(surfaces, s.picnum) == 16;   // SURFACE_FLESH
+    }
+    if (!A_CheckEnemySprite(&s) || s.pal == 1)
+        return false;
+    switch (tileGetMapping(s.picnum))
+    {
+        case DRONE__:
+        case RECON__:
+        case TANK__:
+        case ROTATEGUN__:
+        case GREENSLIME__:
+            return false;
+    }
+    return true;
+}
+
+// The picture of an impact sprite: the tile with its script's first action, which
+// is what the sprite the match spawns begins with.
+static nnb_zpimpact_t Proj_ImpactOf(hitdata_t const &hit, int const tile, int const size)
+{
+    nnb_zpimpact_t i = {};
+    i.x = hit.x;
+    i.y = hit.y;
+    i.z = hit.z;
+    i.sect = hit.sect;
+    i.picnum = tile;
+    i.frames = 4;
+    i.msPerFrame = 100;
+    i.cstat = CSTAT_SPRITE_YCENTER | (wrand() & 4);
+    i.xrepeat = i.yrepeat = size;
+    if (g_tile[tile].execPtr)
+    {
+        intptr_t const *const action = &apScript[g_tile[tile].execPtr[1]];
+        if (action[ACTION_NUMFRAMES] > 0 && action[ACTION_VIEWTYPE] <= 1)
+        {
+            i.picnum += action[ACTION_STARTFRAME];
+            i.frames = action[ACTION_NUMFRAMES];
+            i.msPerFrame = max<int>(1, (action[ACTION_DELAY] + TICSPERFRAME - 1) / TICSPERFRAME) * 1000 / REALGAMETICSPERSEC;
+        }
+    }
+    return i;
+}
+
+// What the player's own shot, run ahead of the match, does where it hits. The
+// trace was made in the predicted copy of the game; nothing is changed in it.
+static void Proj_ShowHit(hitdata_t const &hit, int const projecTile, int const zvel, int const puffTile, int const puffSize)
+{
+    bool const blood = hit.sprite >= 0 && Proj_Bleeds(hit.sprite);
+
+    NNB_ZpNote(g_dukePredict.cursor, blood ? NNB_ZP_BLOOD : NNB_ZP_PUFF);
+
+    // Into the sky.
+    if (hit.wall < 0 && hit.sprite < 0 && zvel < 0 && (sector[hit.sect].ceilingstat & 1))
+        return;
+
+    int32_t const floorz = yax_getflorzofslope(hit.sect, hit.xy);
+
+    if (blood && FURY)
+    {
+        auto i = Proj_ImpactOf(hit, FURY_BLOODSPLAT, 64);
+        i.frames = 5;
+        i.msPerFrame = 66;
+        NNB_ZpImpact(i);
+        return;
+    }
+    if (blood)
+    {
+        auto i = Proj_ImpactOf(hit, JIBS6, 24);
+        i.z += ZOFFSET6;
+        i.frames = 4;
+        i.zacc = (g_spriteGravity - 50) * REALGAMETICSPERSEC * REALGAMETICSPERSEC;
+        i.floorz = floorz;
+        i.lifeMs = 2000;
+        if (!ud.lockout)
+            NNB_ZpImpact(i);
+        if (sprite[hit.sprite].picnum == APLAYER)
+            return;
+    }
+    if (puffTile >= 0)
+    {
+        auto i = Proj_ImpactOf(hit, puffTile, puffSize);
+        if (FURY)
+        {
+            i.cstat = 2 | CSTAT_SPRITE_YCENTER | (wrand() & 4);     // as EVENT_SPAWN has A_SPARK1
+            i.blend = 255;
+            i.shade = -127;
+        }
+        else
+        {
+            i.shade = -64;
+            i.z = min(i.z, floorz - (12 << 8));
+        }
+        NNB_ZpImpact(i);
+    }
+    if (!FURY && projecTile != KNEE)
+    {
+        auto i = Proj_ImpactOf(hit, SHOTSPARK1, 10);
+        i.cstat = 0;
+        i.shade = -15;
+        NNB_ZpImpact(i);
+    }
+}
+
+// The match plays this player's shot: what it hit was shown before, so its
+// sprites <a> and <b> are left out of the picture.
+static void Proj_HideShown(int const playerNum, int const hitSprite, int const a, int const b = -1)
+{
+    if (playerNum != myconnectindex || numplayers < 2 || !g_nnbZeroPing || oldnet_predicting)
+        return;
+    if (NNB_ZpMatchHit(movefifoplc - 1, hitSprite >= 0 && Proj_Bleeds(hitSprite)))
+    {
+        NNB_ZpHide(a);
+        NNB_ZpHide(b);
     }
 }
 
@@ -401,6 +535,7 @@ static void Proj_HandleKnee(hitdata_t* const hitData, int const spriteNum, int c
             int k = A_Spawn(kneeSprite, spawnTile);
             sprite[k].z -= ZOFFSET3;
             A_SetHitData(k, hitData);
+            Proj_HideShown(playerNum, hitData->sprite, k);
         }
 
         if (soundNum >= 0)
@@ -675,22 +810,6 @@ static int P_PostFireHitscan(int playerNum, int const spriteNum, hitdata_t* cons
     int const projecTile, int const zvel, int const spawnTile, int const decalTile, int const wallDamage,
     int const decalFlags)
 {
-    // ZeroPing prediction: the visible feedback (muzzle flash, tracer and the
-    // impact spark) is already spawned by the caller before we get here. This
-    // function only performs authoritative-world changes - damage, frag counts,
-    // switch activation, wall/ceiling damage, and decals that enqueue into the
-    // global deletion queue. None of that state is part of the discarded
-    // predicted sprite copy, so running it during prediction would permanently
-    // corrupt the real game and desync. Draw nothing here while predicting.
-    if (oldnet_predicting)
-    {
-        // A bullet into the sky leaves no spark, and nor does a predicted one.
-        if (hitData->wall == -1 && hitData->sprite == -1 && zvel < 0 && (sector[hitData->sect].ceilingstat & 1))
-            sprite[spriteNum].xrepeat = sprite[spriteNum].yrepeat = 0;
-
-        return 0;
-    }
-
     if (hitData->wall == -1 && hitData->sprite == -1)
     {
         if (Proj_MaybeDamageCF2(spriteNum, zvel, hitData->sect))
@@ -700,7 +819,7 @@ static int P_PostFireHitscan(int playerNum, int const spriteNum, hitdata_t* cons
             return -1;
         }
 
-        Proj_MaybeSpawn(spriteNum, spawnTile, hitData);
+        Proj_HideShown(playerNum, -1, spriteNum, Proj_MaybeSpawn(spriteNum, spawnTile, hitData));
     }
     else if (hitData->sprite >= 0)
     {
@@ -714,10 +833,11 @@ static int P_PostFireHitscan(int playerNum, int const spriteNum, hitdata_t* cons
             sprite[jibSprite].xvel = 16;
             sprite[jibSprite].xrepeat = sprite[jibSprite].yrepeat = 24;
             sprite[jibSprite].ang += 64 - (krand() & 127);
+            Proj_HideShown(playerNum, hitData->sprite, jibSprite);
         }
         else
         {
-            Proj_MaybeSpawn(spriteNum, spawnTile, hitData);
+            Proj_HideShown(playerNum, hitData->sprite, spriteNum, Proj_MaybeSpawn(spriteNum, spawnTile, hitData));
         }
 
         if (playerNum >= 0 && CheckShootSwitchTile(sprite[hitData->sprite].picnum))
@@ -730,7 +850,7 @@ static int P_PostFireHitscan(int playerNum, int const spriteNum, hitdata_t* cons
     {
         auto const hitWall = (uwallptr_t)&wall[hitData->wall];
 
-        Proj_MaybeSpawn(spriteNum, spawnTile, hitData);
+        Proj_HideShown(playerNum, -1, spriteNum, Proj_MaybeSpawn(spriteNum, spawnTile, hitData));
 
         if (CheckDoorTile(hitWall->picnum) == 1)
             goto SKIPBULLETHOLE;
@@ -870,11 +990,8 @@ static int A_ShootCustom(int const spriteNum, int const projecTile, int shootAng
             A_PlaySound(pProj->sound, spriteNum);
     }
 
-    // Stop here if we're predicting. Projectiles that scripts define are not
-    // predicted, with or without ZeroPing: what they do when fired has not
-    // been gone through for changes to anything outside the predicted copy
-    // (see oldnet_predictspawn), and A_InsertSprite would refuse their
-    // sprites, which the code here does not expect.
+    // Stop here if we're predicting: the match plays the shot. What it hits is
+    // shown at once (A_ShowShotAhead).
     if (oldnet_predicting)
         return -1;
 
@@ -1195,19 +1312,9 @@ static int32_t A_ShootHardcoded(int spriteNum, int projecTile, int shootAng, vec
         }
     }
 
-    // Stop here if we're predicting. With ZeroPing a bullet is the exception
-    // (pistol, shotgun, chaingun): its spark is added to the predicted copy of
-    // the sprites, which is drawn and then thrown away, so the hit shows at
-    // once, and the real shot follows a few ticks later. Everything a bullet
-    // changes outside that copy (damage, decals, switches) is left to the
-    // real shot: see P_PostFireHitscan. No other weapon is predicted. Before
-    // this was narrowed to bullets, ZeroPing let every weapon run on while
-    // predicting, and the first shot was refused by A_InsertSprite, whose
-    // "no sprite" answer the shooting code then used as a sprite.
-    int const mappedTile = tileGetMapping(projecTile);
-    bool const predictedBullet = oldnet_predicting && g_netZeroPing && playerNum >= 0
-                                 && (mappedTile == SHOTSPARK1__ || mappedTile == SHOTGUN__ || mappedTile == CHAINGUN__);
-    if (oldnet_predicting && !predictedBullet)
+    // Stop here if we're predicting: the match plays the shot. What it hits is
+    // shown at once (A_ShowShotAhead).
+    if (oldnet_predicting)
         return -1;
 
 #ifdef POLYMER
@@ -1314,21 +1421,8 @@ static int32_t A_ShootHardcoded(int spriteNum, int projecTile, int shootAng, vec
 
             int const hitNothing = Proj_DoHitscan(spriteNum, 256 + 1, &startPos, Zvel, shootAng, &hitData);
 
-            // Looking for the hit leaves the shooter's sprite solid. The
-            // predicted player's is kept not solid (Net_DoPrediction), so that
-            // the player's own predicted steps do not bump into it.
-            if (predictedBullet)
-                sprite[spriteNum].cstat &= ~257;
-
             if (hitNothing)
                 return -1;
-
-            // From here to the end of this case the bullet's own sprites (the
-            // underwater tracer, the spark) may be added while predicting.
-            // Not earlier: aiming runs script events, and what a script adds
-            // is still refused.
-            oldnet_predictspawn = predictedBullet;
-            auto const endPredictedSpawn = finally([] { oldnet_predictspawn = 0; });
 
             if ((krand() & 15) == 0 && sector[hitData.sect].lotag == ST_2_UNDERWATER)
                 Proj_DoWaterTracers(hitData.xyz, &startPos, 8 - (ud.multimode >> 1), spriteNum);
@@ -1348,9 +1442,7 @@ static int32_t A_ShootHardcoded(int spriteNum, int projecTile, int shootAng, vec
                     SHOTSPARK1);
             }
 
-            // (The number is drawn while predicting too, so that what follows
-            // it sees the same ones; the sound is the real shot's.)
-            if ((krand() & 255) < 4 && !oldnet_predicting)
+            if ((krand() & 255) < 4)
                 S_PlaySound3D(PISTOL_RICOCHET, spawnedSprite, hitData.xyz);
 
             return -1;
@@ -1374,13 +1466,7 @@ static int32_t A_ShootHardcoded(int spriteNum, int projecTile, int shootAng, vec
             sprite[otherSprite].xrepeat = sprite[otherSprite].yrepeat = 1;
             A_SetHitData(otherSprite, &hitData);
 
-            // Damage mutates authoritative world state (outside the discarded
-            // predicted copy); skip it while doing ZeroPing shot prediction.
-            if (oldnet_predicting)
-            {
-                /* draw the spark only */
-            }
-            else if (hitData.wall == -1 && hitData.sprite == -1 && hitData.sect >= 0)
+            if (hitData.wall == -1 && hitData.sprite == -1 && hitData.sect >= 0)
             {
                 Proj_MaybeDamageCF2(otherSprite, Zvel, hitData.sect);
             }
@@ -1815,6 +1901,87 @@ extern "C" int NNB_DukeAI_ShotCount(void)
     return g_nnbDukeAIShotCount;
 }
 
+// A bullet or a blow from close by: what it does is done in the moment it is
+// made. (Not the Expander: nothing of its shot is to be seen.)
+static void Proj_HitsAtOnce(int const projecTile, bool const custom, bool &bullet, bool &knee)
+{
+    int const works = custom ? Proj_GetProjectile(projecTile)->workslike & PROJECTILE_TYPE_MASK : 0;
+
+    bullet = works == PROJECTILE_HITSCAN;
+    knee   = works == PROJECTILE_KNEE;
+#ifndef EDUKE32_STANDALONE
+    if (!custom && !FURY)
+    {
+        bullet = projecTile == SHOTSPARK1 || projecTile == SHOTGUN || projecTile == CHAINGUN;
+        knee   = projecTile == KNEE;
+    }
+#endif
+}
+
+// --zeroping: this player's shot, run ahead of the match. The trace is the one
+// the match will make, in the predicted copy of the game: the aim of the
+// prediction, the others where this player sees them.
+static void A_ShowShotAhead(int const spriteNum, int const playerNum, int const projecTile, bool const custom, bool const knee, int shootAng, vec3_t startPos)
+{
+    auto const pProj = custom ? Proj_GetProjectile(projecTile) : nullptr;
+    auto const     pPlayer = g_player[playerNum].ps;
+    auto &         cstat = sprite[spriteNum].cstat;
+    uint16_t const oldCstat = cstat;
+    int32_t        zvel;
+    int            range = custom ? pProj->range : 0;
+    int            puffTile = custom ? pProj->spawns : SMALLSMOKE;
+    int            puffSize = FURY ? 10 : 24;
+
+    if (custom && pProj->sxrepeat > 4)
+        puffSize = pProj->sxrepeat;
+
+    if (knee)
+    {
+        zvel = fix16_to_int(F16(100) - pPlayer->q16horiz - pPlayer->q16horizoff) << 5;
+        startPos.z += ZOFFSET6;
+        shootAng += 15;
+        if (range == 0)
+            range = 1024;
+    }
+    else if (custom)
+        P_PreFireHitscan(spriteNum, playerNum, projecTile, &startPos, &zvel, &shootAng, pProj->workslike & PROJECTILE_ACCURATE_AUTOAIM,
+            !(pProj->workslike & PROJECTILE_ACCURATE));
+    else
+        P_PreFireHitscan(spriteNum, playerNum, projecTile, &startPos, &zvel, &shootAng, projecTile == SHOTSPARK1 && !WW2GI, 1);
+
+    hitdata_t hits[16];
+    uint16_t  hitCstat[ARRAY_SIZE(hits)];
+    int       numHits = 0;
+    vec3_t    from = startPos;
+    while (numHits < ARRAY_SSIZE(hits))
+    {
+        auto &hit = hits[numHits];
+        if (Proj_DoHitscan(spriteNum, knee ? 0 : custom && pProj->cstat >= 0 ? pProj->cstat : 256 + 1, &from, zvel, shootAng, &hit))
+            break;
+        numHits++;
+        if (hit.sprite < 0)
+            break;
+        auto &hitSprite = sprite[hit.sprite];
+        hitCstat[numHits - 1] = hitSprite.cstat;
+        hitSprite.cstat &= ~CSTAT_SPRITE_BLOCK_HITSCAN;
+        if (knee || !custom || !(pProj->workslike & PROJECTILE_PENETRATE)
+            || (hitSprite.cstat & (CSTAT_SPRITE_ALIGNMENT_FLOOR | CSTAT_SPRITE_ALIGNMENT_WALL)))
+            break;
+        from = hit.xyz;
+    }
+    for (int i = 0; i < numHits; i++)
+        if (hits[i].sprite >= 0)
+            sprite[hits[i].sprite].cstat = hitCstat[i];
+    // Looking for the hit leaves the shooter's sprite solid. The predicted
+    // player's is kept not solid (Net_DoPrediction), so that the player's own
+    // predicted steps do not bump into it.
+    cstat = oldCstat;
+
+    for (int i = 0; i < numHits; i++)
+        if (range <= 0 || klabs(startPos.x - hits[i].x) + klabs(startPos.y - hits[i].y) <= range)
+            Proj_ShowHit(hits[i], projecTile, zvel, puffTile, puffSize);
+}
+
 int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
 {
     if ((unsigned)spriteNum < MAXSPRITES && sprite[spriteNum].picnum != APLAYER)
@@ -1871,6 +2038,16 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
     // Lag compensation (glue/nnbrewind.h): for a player's shot that hits at
     // once, the other players stand where that player saw them.
     bool const custom = A_CheckSpriteTileFlags(projecTile, SFLAG_PROJECTILE);
+    if (g_nnbZeroPing && numplayers > 1 && playerNum == myconnectindex)
+    {
+        bool bullet, knee;
+        Proj_HitsAtOnce(projecTile, custom, bullet, knee);
+        if ((bullet || knee) && !oldnet_predicting)
+            NNB_ZpMatch(movefifoplc - 1, NNB_ZP_SHOT | projecTile);
+        else if ((bullet || knee) && NNB_ZpAhead(g_dukePredict.cursor, NNB_ZP_SHOT | projecTile))
+            A_ShowShotAhead(spriteNum, playerNum, projecTile, custom, knee, shootAng, startPos);
+    }
+
     net_rewound_t rewound[MAXPLAYERS];
     int numRewound = 0;
     if (playerNum >= 0 && !oldnet_predicting && ud.multimode > 1)

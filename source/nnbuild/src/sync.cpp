@@ -276,6 +276,15 @@ void Net_SyncReset(int32_t start)
     NNB_SyncReset(&g_syncCheck, start);
 }
 
+// All the checks of the world as it is now in one value (demos, demo.cpp).
+uint32_t Net_SyncCheckNow(void)
+{
+    uint32_t h = 2166136261u;
+    for (int32_t i = 0; i < NUM_SYNC_TYPES; i++)
+        h = (h ^ (uint8_t)syncType[i].func()) * 16777619u;
+    return h;
+}
+
 // Debug: NNB_SYNCLOG=1 logs every sync value this machine computes (W) and
 // every one it checks from another (R), to synclog-<pid>.txt.
 static FILE *Net_SyncLog(void)

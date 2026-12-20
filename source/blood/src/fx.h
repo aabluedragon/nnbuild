@@ -99,6 +99,12 @@ void fxSpawnPodBlood(spritetype *pSprite, int a2);
 void fxSpawnEjectingBrass(spritetype *pSprite, int z, int a3, int a4);
 void fxSpawnEjectingShell(spritetype *pSprite, int z, int a3, int a4);
 
+// NNBuild, --zeroping (weapon.cpp): an effect of this player's own shot, shown
+// in the picture alone, before the match makes it ...
+void fxShow(FX_ID nFx, int nSector, int x, int y, int z, int nXvel = 0, int nYvel = 0, int nZvel = 0);
+void fxShowBlood(spritetype const *pSprite);
+extern bool gFxShown;   // ... and the match's own, made while this is set, are not drawn
+
 void fxPrecache(void);
 
 extern CFX gFX;

@@ -1433,7 +1433,7 @@ int32_t __fastcall VM_GetPlayer(int const playerNum, int32_t labelNum, int const
             // computer, or a script that pauses while the menu is open (Ion
             // Fury's weapon bob) plays differently on the computer in the menu.
             extern bool VM_InGameLogic(void);
-            if ((networkmode >= 0 || numplayers > 1) && VM_InGameLogic())
+            if (NNB_SharedRules() && VM_InGameLogic())
                 return ud.gm & ~(MODE_MENU | MODE_TYPE);
             return ud.gm;
         }
@@ -2056,7 +2056,7 @@ int32_t __fastcall VM_GetSprite(int const spriteNum, int32_t labelNum, int const
             // network game reads the sprite's own tile instead, the same on
             // every computer (Ion Fury's scripts read it during the tick).
             extern bool VM_InGameLogic(void);
-            if ((networkmode >= 0 || numplayers > 1) && VM_InGameLogic())
+            if (NNB_SharedRules() && VM_InGameLogic())
                 return spr.picnum;
             return act.dispicnum;
         }

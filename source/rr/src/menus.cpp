@@ -546,7 +546,8 @@ static MenuEntry_t ME_GAMESETUP_WEAPSWITCH_PICKUP = MAKE_MENUENTRY( "Equip picku
 
 static char const *MEOSN_DemoRec[] = { "Off", "Running", };
 static MenuOptionSet_t MEOS_DemoRec = MAKE_MENUOPTIONSET( MEOSN_DemoRec, NULL, 0x3 );
-static MenuOption_t MEO_GAMESETUP_DEMOREC = MAKE_MENUOPTION( &MF_Redfont, &MEOS_OffOn, &ud.m_recstat );
+static int32_t s_menuRecordDemo;   // NNBuild: g_nnbDemoRecord (matchdemo.cpp)
+static MenuOption_t MEO_GAMESETUP_DEMOREC = MAKE_MENUOPTION( &MF_Redfont, &MEOS_OffOn, &s_menuRecordDemo );
 static MenuEntry_t ME_GAMESETUP_DEMOREC = MAKE_MENUENTRY( "Record demo:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_GAMESETUP_DEMOREC, Option );
 
 #ifdef _WIN32
@@ -2275,7 +2276,7 @@ static void Menu_Pre(MenuID_t cm)
 
     case MENU_GAMESETUP:
         MEO_GAMESETUP_DEMOREC.options = (ps->gm&MODE_GAME) ? &MEOS_DemoRec : &MEOS_OffOn;
-        MenuEntry_DisableOnCondition(&ME_GAMESETUP_DEMOREC, (ps->gm&MODE_GAME) && ud.m_recstat != 1);
+        s_menuRecordDemo = g_nnbDemoRecord[0] != 0;
         break;
 
 #ifdef USE_OPENGL
@@ -4320,10 +4321,7 @@ static int32_t Menu_EntryOptionModify(MenuEntry_t *entry, int32_t newOption)
     DukePlayer_t *ps = g_player[myconnectindex].ps;
 
     if (entry == &ME_GAMESETUP_DEMOREC)
-    {
-        if ((ps->gm&MODE_GAME))
-            G_CloseDemoWrite();
-    }
+        Bstrcpy(g_nnbDemoRecord, newOption ? "auto" : "");   // (from the next tick on, or no more)
 #ifdef _WIN32
     else if (entry == &ME_GAMESETUP_UPDATES)
         ud.config.LastUpdateCheck = 0;
@@ -4787,8 +4785,7 @@ static void Menu_Verify(int32_t input)
         if (input)
         {
             g_player[myconnectindex].ps->gm = MODE_DEMO;
-            if (ud.recstat == 1)
-                G_CloseDemoWrite();
+            RR_DemoStop();
             artClearMapArt();
         }
         break;

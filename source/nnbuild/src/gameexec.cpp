@@ -235,7 +235,7 @@ void X_OnEvent(int iEventID, int iActor, int iPlayer, int lDist)
 
         // NNBuild: an event that runs on this computer alone (drawing, menus,
         // sound; VM_EventIsLocal) must not move the game's random numbers.
-        bool const localEvent = VM_EventIsLocal(iEventID) && (networkmode >= 0 || numplayers > 1);
+        bool const localEvent = VM_EventIsLocal(iEventID) && NNB_SharedRules();
         randomseed_t const randomBefore = g_random;
         short const globalRandomBefore = g_globalRandom;
 
@@ -3620,7 +3620,7 @@ static int X_DoExecute(void)
             // autosave at every level start; in a network game that made every
             // computer save the match (a multiplayer save each, several MB) and
             // drew a frame inside the game tick on each.
-            if (networkmode >= 0 || numplayers > 1)
+            if (networkmode >= 0 || numplayers > 1 || g_nnbDemoMode == NNB_DEMOMODE_PLAY)
                 break;
             if ((tw == CON_SAVE) || !(ud.savegame[g_lastSaveSlot][0]))
             {
@@ -3671,7 +3671,7 @@ static int X_DoExecute(void)
         //AddLog("resetplayer");
         if (ud.multimode < 2)
         {
-            if (g_lastSaveSlot >= 0 && ud.recstat != 2 && !(resetFlags & 8))
+            if (g_lastSaveSlot >= 0 && g_nnbDemoMode != NNB_DEMOMODE_PLAY && !(resetFlags & 8))
             {
                 ud.gm = MODE_MENU;
                 KB_ClearKeyDown(sc_Space);

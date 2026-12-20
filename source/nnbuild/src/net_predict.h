@@ -42,14 +42,6 @@ NET_PREDICT_EXTERN int32_t oldnet_predicting;  // Check if oldnet_predicting is 
 #include "nnbpredict.h"
 NET_PREDICT_EXTERN nnb_predict_t g_dukePredict;
 
-// Set while predicted code may add sprites. Predicting swaps in a copy of the
-// sprites that is thrown away afterwards, so a sprite added then harms
-// nothing as long as the code adding it changes nothing else. Only the
-// --zeroping bullet (A_ShootHardcoded: its spark and underwater tracer) has
-// been gone through for that; every other attempt to add a sprite while
-// predicting is refused by A_InsertSprite.
-NET_PREDICT_EXTERN int32_t oldnet_predictspawn;
-
 NET_PREDICT_EXTERN DukePlayer_t *originalPlayer;
 NET_PREDICT_EXTERN DukePlayer_t  predictedPlayer;
 
@@ -75,6 +67,8 @@ void Net_UseOriginalPointers(void);
 void Net_BeginFuryDraw(void);
 void Net_EndFuryDraw(void);
 void Net_ForgetFuryDraw(void);
+void Net_BeginWatchDraw(int view);             // NNBuild: a picture of a player not predicted here: it changes nothing
+void Net_EndWatchDraw(void);
 extern int g_furyRecoilVar;
 void Net_FuryRecoilWritten(void);
 

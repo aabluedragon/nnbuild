@@ -29,6 +29,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "mytypes.h"
 #include "keys.h"
 #include "names2.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "panel.h"
 #include "game.h"
 #include "tags.h"
@@ -1720,7 +1721,7 @@ DoPlayerTurn(PLAYERp pp, fix16_t *pq16ang, fix16_t q16angvel)
     {
         SET(pp->Flags2, PF2_INPUT_CAN_TURN);
         pp->q16ang = SW_InputAng(&pp->input);   // (its top bits are not the angle's: lag compensation, game.h)
-        if ((pp == &Player[myconnectindex]) || (pp == ppp)) // No coop view?
+        if (((pp == &Player[myconnectindex]) || (pp == ppp)) && !SW_DemoWatching()) // No coop view?
             pp->oq16ang = pp->q16ang;
         sprite[pp->PlayerSprite].ang = fix16_to_int(*pq16ang);
         if (!Prediction)
@@ -2093,7 +2094,7 @@ DoPlayerHorizon(PLAYERp pp, fix16_t *pq16horiz, fix16_t q16aimvel)
     {
         SET(pp->Flags2, PF2_INPUT_CAN_AIM);
         pp->q16horiz = pp->input.q16horiz;
-        if ((pp == &Player[myconnectindex]) || (pp == ppp)) // No coop view?
+        if (((pp == &Player[myconnectindex]) || (pp == ppp)) && !SW_DemoWatching()) // No coop view?
             pp->oq16horiz = pp->q16horiz;
         return;
     }
@@ -6747,7 +6748,7 @@ DoPlayerBeginDie(PLAYERp pp)
     PlayerSound(PlayerLowHealthPainVocs[choosesnd],&pp->posx,
                 &pp->posy,&pp->posy,v3df_dontpan|v3df_doppler|v3df_follow,pp);
 
-    if (!CommEnabled && numplayers <= 1 && QuickLoadNum >= 0)
+    if (!CommEnabled && numplayers <= 1 && QuickLoadNum >= 0 && !SW_DemoWatching())
     {
         ReloadPrompt = TRUE;
     }
@@ -7076,7 +7077,6 @@ void DoPlayerDeathCheckKeys(PLAYERp pp)
 {
     SPRITEp sp = pp->SpriteP;
     USERp u = User[pp->PlayerSprite];
-    extern SWBOOL DemoMode,DemoDone;
 
     //if (TEST_SYNC_KEY(pp, SK_OPERATE))
     if (TEST_SYNC_KEY(pp, SK_SPACE_BAR))
@@ -7157,10 +7157,7 @@ void DoPlayerDeathCheckKeys(PLAYERp pp)
         else
         {
             // restart the level in single play
-            if (DemoMode)
-                DemoDone = TRUE;
-            else
-                ExitLevel = TRUE;
+            ExitLevel = TRUE;
         }
 
         DoPlayerFireOutDeath(pp);
@@ -8126,8 +8123,9 @@ void PauseMultiPlay(void)
     }
 }
 
-void
-domovethings(void)
+// One tick of the game.
+static void
+MoveThings(void)
 {
     extern SWBOOL DebugAnim;
 #if DEBUG
@@ -8152,7 +8150,9 @@ domovethings(void)
         pp = Player + i;
         pp->input = pp->inputfifo[movefifoplc & (MOVEFIFOSIZ - 1)];
     }
+    SW_DemoTickInputs();
     Net_RewindRecord();     // lag compensation: where everybody is at the start of this tick
+    NNB_ZpTick();
     movefifoplc++;
 
     if (MyCommPlayerQuit())
@@ -8173,36 +8173,6 @@ domovethings(void)
     MoveThingsCount++;
 
     //RTS_Keys();
-
-    // recording is done here
-    if (DemoRecording)
-    {
-        TRAVERSE_CONNECT(i)
-        {
-            pp = Player + i;
-
-            DemoBuffer[DemoRecCnt] = pp->input;
-
-            if (DemoDebugMode)
-            {
-                DemoRecCnt++;
-                if (DemoRecCnt > DemoDebugBufferMax-1)
-                {
-                    DemoDebugWrite();
-                    DemoRecCnt = 0;
-                }
-            }
-            else
-            {
-                DemoRecCnt++;
-                if (DemoRecCnt > DEMO_BUFFER_MAX-1)
-                {
-                    DemoWriteBuffer();
-                    DemoRecCnt = 0;
-                }
-            }
-        }
-    }
 
     totalsynctics += synctics;
 
@@ -8370,9 +8340,14 @@ domovethings(void)
 
     SyncTraceMove();    // tests only (sync.cpp)
     SyncTestFault();
+}
 
-    //if (DemoSyncRecord && !DemoPlaying)
-    //    demosync_record();
+void
+domovethings(void)
+{
+    SW_DemoTickBegin();
+    MoveThings();
+    SW_DemoTickEnd();
 }
 
 

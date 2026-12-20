@@ -304,6 +304,7 @@ int     Net_RewindAge(int playerNum);   // how many ticks old the view was that 
 int     Net_RewindOthers(int playerNum, net_rewound_t *out);   // the player shoots: the others go where it saw them
 void    Net_RewindBack(net_rewound_t const *list, int n);      // and back, right after the shot
 void    Net_ResyncTestSlowTick(void);   // after every tick a player runs: a test's computer too slow for the match
+bool    Net_AsyncPlayer(void);       // a player of an async match (not its host)
 bool    Net_ResyncQuiet(void);       // player: a tick is run again after a state was taken (no sound, nothing said)
 bool    Net_ResyncApplies(void);     // the match has a host whose state repairs a player's
 
@@ -514,6 +515,7 @@ struct net_rewound_t { int16_t spr, sect; vec3_t pos; };
 #define Net_RewindBack(...) ((void)0)
 #define Net_ResyncTestSlowTick(...) ((void)0)
 #define Net_ResyncQuiet(...) false
+#define Net_AsyncPlayer(...) false
 #define Net_ResyncApplies(...) false
 #define initsynccrc(...) ((void)0)
 #define Net_GetSyncStat(...) ((void)0)

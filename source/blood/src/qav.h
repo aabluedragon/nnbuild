@@ -102,3 +102,5 @@ struct QAV
 #pragma pack(pop)
 
 int qavRegisterClient(void(*pClient)(int, void *));
+void qavCallClient(int nCallback, int nTrigger, void *pData);
+enum { kQavWeaponShot = -2 };   // NNBuild: a weapon's animation: its shots go through WeaponShot (weapon.cpp)

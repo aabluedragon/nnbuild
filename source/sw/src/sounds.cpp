@@ -39,7 +39,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 
 #include "panel.h"
-#include "nnbfire.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "game.h"
 #include "sounds.h"
 #include "ai.h"
@@ -131,7 +131,6 @@ char *SongName = NULL;
 int8_t SongTrack = 0;
 SongType_t SongType = SongTypeNone;
 int SongVoice = -1;
-extern SWBOOL DemoMode;
 
 //
 // Includes digi.h to build the table
@@ -513,9 +512,6 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
         return FALSE;
     }
 
-    if (DemoMode)
-        return FALSE;
-
     if (!restart)
     {
         if (SongType == SongTypeWave)
@@ -631,9 +627,6 @@ StopFX(void)
 void
 StopSong(void)
 {
-    if (DemoMode)
-        return;
-
     if (SongType == SongTypeWave && SongVoice > 0)
     {
         FX_StopSound(SongVoice);
@@ -965,9 +958,11 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
     if (SW_NetResyncRerun())
         return -1;
 
+    // A sound of this player's own weapon that was heard already, when the
+    // trigger was pressed (pWeaponAhead, panel.cpp).
     auto const local = Player + myconnectindex;
-    if (x == &local->posx && y == &local->posy && (unsigned)local->PlayerSprite < MAXSPRITES && User[local->PlayerSprite]
-        && NNB_FireConfirmSound(NNB_FireFeedback(), User[local->PlayerSprite]->WeaponNum, num, movefifoplc, timerGetTicks()))
+    if (g_nnbZeroPing && numplayers > 1 && x == &local->posx && y == &local->posy && !pSoundIsAhead()
+        && NNB_ZpMatch(movefifoplc - 1, NNB_ZP_SOUND | num))
         return -1;
 
     if (!gs.FxOn)

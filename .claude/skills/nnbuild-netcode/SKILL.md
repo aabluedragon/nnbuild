@@ -150,9 +150,14 @@ per-game compatibility boundary.
   weapon-stay bit in `Gametypes[]`; without it a joiner desyncs on its first
   weapon pickup).
 - **No sprites while predicting**: `A_InsertSprite` returns -1 when
-  `oldnet_predicting` is set. Only the `--zeroping` bullet in
-  `A_ShootHardcoded` may add one (`oldnet_predictspawn`), into the discarded
-  copy; it must change nothing outside that copy.
+  `oldnet_predicting` is set. There is no exception: what zero ping shows of
+  one's own shots (`glue/nnbzeroping.h`, NETCODE.md §4d, every game, on by
+  default) is drawn into the picture only, with `krand()` put back.
+- **Demos** (`glue/nnbdemo.h`, §4e) play the recorded inputs again. A change of
+  the world that is not an input must be told to the recorder
+  (`NNB_DemoRecCut`), and nothing may write to the game while a picture is
+  drawn. After a netcode change run `tests/demo/run.sh <game>`, and record a
+  match at both ends and play it: "0 ticks did not start in the recorded world".
 - **Shadow Warrior user map**: sending the map file is not enough; the host
   also names the match's user map (`PACKET_TYPE_USER_MAP`), and joiners load
   that, whatever their own `-map` says.

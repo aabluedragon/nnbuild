@@ -3308,9 +3308,6 @@ static int P_HandleFist(int playerNum)
         p->fist_incs++;
         if (p->fist_incs == 28)
         {
-            if (ud.recstat == 1)
-                G_CloseDemoWrite();
-
             S_PlaySound(PIPEBOMB_EXPLODE);
             P_PalFrom(p, 48, 64, 64, 64);
         }
@@ -3469,9 +3466,6 @@ static void P_HandleDeath(int snum)
             if((s->cstat & 32768) == 0)
                 s->cstat = 0;
         }
-
-        if (ud.recstat == 1 && ud.multimode < 2)
-            G_CloseDemoWrite();
 
         p->jetpack_on = 0;
         p->holoduke_on = -1;

@@ -361,6 +361,12 @@ static int sv_portable;
 static int sv_stored;
 static int sv_inplace;
 
+// NNBuild: a demo's state of another level than the one loaded (matchdemo.cpp).
+// It is not packed, like a state taken in place, and the level is set up for it
+// as for a newcomer. But the ticks after it are run as they were in the match,
+// so nothing of it that the logic reads is changed.
+static int sv_demo;
+
 // NNBuild, state sync and the state stream: what the code that draws keeps,
 // for the computer it runs on, in arrays a saved game holds:
 //  - Polymer's light of a sprite (actor_t::lightptr, lightId, lightmaxrange).
@@ -959,12 +965,13 @@ char *G_SaveNetSnapshot(int32_t *length, bool forRepair)
 // inPlace (state sync): a player in the match takes the host's state, written
 // with forRepair, in between two ticks (see sv_inplace). Below 200 nothing
 // was loaded and the game is as it was.
-int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace)
+// <demo>: the state is a demo's, of another level than the one loaded (sv_demo).
+int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace, bool demo)
 {
     char temp[BMAX_PATH];
     int  fil;
 
-    if (inPlace)
+    if (inPlace || demo)
     {
         // read where it lies in memory, with no file in between (<data> stays
         // until this returns)
@@ -1002,7 +1009,7 @@ int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace)
 
     savehead_t h;
     sv_portable = 1;
-    sv_stored = inPlace;
+    sv_stored = inPlace || demo;
     int status = sv_loadheader(fil, 0, &h);
     sv_portable = sv_stored = 0;
 
@@ -1058,13 +1065,34 @@ int32_t G_LoadNetSnapshot(const char *data, int32_t length, bool inPlace)
         }
 
         Bmemcpy(currentboardfilename, boardfilename, BMAX_PATH);
+
+        // A level of the game named with --game.levels has its art prepared
+        // from the level as it is on disk, as G_EnterLevel does; the state is
+        // read over it.
+        if (!REALITY && artCrossplayForeignDataCount() > 0)
+        {
+            char const *const level = boardfilename[0] ? boardfilename : g_mapInfo[mapIdx].filename;
+            vec3_t  pos;
+            int16_t ang, sect;
+
+            artCrossplayResetLevel();
+
+            if (level && engineLoadBoard(level, 0, &pos, &ang, &sect) >= 0)
+            {
+                artCrossplayCaptureMapSprites();
+                artCrossplayPrepareForeignMapArt(level);
+                artCrossplayApplyMapTileRemap();
+            }
+        }
     }
 
     sv_netsnapshot = 1;
     sv_portable = 1;
-    sv_stored = sv_inplace = inPlace;
+    sv_inplace = inPlace;
+    sv_demo = demo;
+    sv_stored = inPlace || demo;
     status = sv_loadsnapshot(fil, 0, &h);
-    sv_portable = sv_stored = sv_inplace = 0;
+    sv_portable = sv_stored = sv_inplace = sv_demo = 0;
     sv_netsnapshot = 0;
 
     sv_postudload();
@@ -2498,7 +2526,7 @@ static void sv_restload()
 
     // (A state taken in place holds what the host has for this player, as it
     // does for the others: that is what the match runs on.)
-    if (g_player[myconnectindex].ps && !sv_inplace)
+    if (g_player[myconnectindex].ps && !sv_inplace && !sv_demo)
         g_player[myconnectindex].ps->auto_aim = ud.config.AutoAim;
 }
 
@@ -2758,7 +2786,7 @@ static void postloadplayer(int32_t savegamep)
     if (!sv_inplace)
     {
         g_showShareware = 0;
-        if (savegamep)
+        if (savegamep && !sv_demo)
             everyothertime = 0;
     }
 

@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnexts.h"
 #include "view.h"
 #endif
+#include "nnbzeroping.h"
 
 #define kMapHeaderNew 0x7474614D // 'ttaM' signature
 #define kMapHeaderOld 0x4D617474 // 'Matt' signature
@@ -385,6 +386,7 @@ int InsertSprite(int nSector, int nStat)
 #endif
 
     Numsprites++;
+    NNB_ZpSpawn(nSprite);   // NNBuild: (a sprite that was not drawn may have been there)
 
     return nSprite;
 }

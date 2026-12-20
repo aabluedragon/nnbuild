@@ -21,7 +21,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
-#include "nnbfire.h"
+#include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "demo.h"
 
 #ifdef __ANDROID__
@@ -132,7 +132,7 @@ static void P_IncurDamage(DukePlayer_t * const pPlayer)
 // A dedicated host keeps its network slot for match settings and input routing.
 int P_Spectates(int const playerNum)
 {
-    return g_netHostSpectates && playerNum == connecthead && (g_netServer || g_netClient);
+    return g_netHostSpectates && playerNum == connecthead && (g_netServer || g_netClient || RR_DemoWatching());
 }
 
 int P_FirstPlayingPlayer(void)
@@ -367,11 +367,18 @@ static int GetAutoAimAng(int spriteNum, int playerNum, int projecTile, int zAdju
         aimang = 192;
     else
     {
-        Gv_SetVar(g_aimAngleVarID, (g_player[playerNum].ps->auto_aim == 3 && (!RRRA || projecTile != RPG2)) ? AUTO_AIM_ANGLE<<1 : AUTO_AIM_ANGLE, spriteNum, playerNum);
+        int const usual = (g_player[playerNum].ps->auto_aim == 3 && (!RRRA || projecTile != RPG2)) ? AUTO_AIM_ANGLE<<1 : AUTO_AIM_ANGLE;
 
-        VM_OnEvent(EVENT_GETAUTOAIMANGLE, spriteNum, playerNum);
+        if (g_weaponAhead)
+            aimang = usual;
+        else
+        {
+            Gv_SetVar(g_aimAngleVarID, usual, spriteNum, playerNum);
 
-        aimang = Gv_GetVar(g_aimAngleVarID, spriteNum, playerNum);
+            VM_OnEvent(EVENT_GETAUTOAIMANGLE, spriteNum, playerNum);
+
+            aimang = Gv_GetVar(g_aimAngleVarID, spriteNum, playerNum);
+        }
     }
     if (aimang > 0)
         returnSprite = A_FindTargetSprite(&sprite[spriteNum], aimang, projecTile);
@@ -431,13 +438,16 @@ static void P_PreFireHitscan(int spriteNum, int playerNum, int projecTile, vec3_
 
     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
     
-    Gv_SetVar(g_angRangeVarID, angRange, spriteNum, playerNum);
-    Gv_SetVar(g_zRangeVarID, zRange, spriteNum, playerNum);
+    if (!g_weaponAhead)
+    {
+        Gv_SetVar(g_angRangeVarID, angRange, spriteNum, playerNum);
+        Gv_SetVar(g_zRangeVarID, zRange, spriteNum, playerNum);
 
-    VM_OnEvent(EVENT_GETSHOTRANGE, spriteNum, playerNum);
+        VM_OnEvent(EVENT_GETSHOTRANGE, spriteNum, playerNum);
 
-    angRange = Gv_GetVar(g_angRangeVarID, spriteNum, playerNum);
-    zRange   = Gv_GetVar(g_zRangeVarID, spriteNum, playerNum);
+        angRange = Gv_GetVar(g_angRangeVarID, spriteNum, playerNum);
+        zRange   = Gv_GetVar(g_zRangeVarID, spriteNum, playerNum);
+    }
 
     if (accurateAim)
     {
@@ -577,6 +587,8 @@ static int Proj_CheckBlood(vec3_t const *const srcVect, hitdata_t const *const h
 
     return 0;
 }
+
+static void Proj_HideShown(int const playerNum, bool const blood, int const a, int const b = -1);
 
 // (A_Shoot, further down, is what the game calls: it puts the other players
 // where the shooter saw them around this, when a player's shot hits at once.)
@@ -732,6 +744,7 @@ growspark_rr:
                     {
                         int k = A_Spawn(kneeSprite, SMALLSMOKE);
                         sprite[k].z -= ZOFFSET3;
+                        Proj_HideShown(playerNum, false, k);
                         if (!RR || projecTile == KNEE)
                             A_PlaySound(REALITY ? 0 : KICK_HIT, kneeSprite);
                         else if (RRRA && projecTile == SLINGBLADE)
@@ -854,8 +867,8 @@ growspark_rr:
                         }
                     }
 
-                    if (!REALITY && (!RR || sector[hitData.sect].lotag != ST_1_ABOVE_WATER))
-                        A_Spawn(spawnedSprite, SMALLSMOKE);
+                    Proj_HideShown(playerNum, false, spawnedSprite,
+                                   !REALITY && (!RR || sector[hitData.sect].lotag != ST_1_ABOVE_WATER) ? A_Spawn(spawnedSprite, SMALLSMOKE) : -1);
                 }
 
                 if (REALITY && projecTile == DN64TILE2599)
@@ -893,10 +906,11 @@ growspark_rr:
                             sprite[jibSprite].xvel    = 16;
                             sprite[jibSprite].xrepeat = sprite[jibSprite].yrepeat = 24;
                             sprite[jibSprite].ang += 64 - (krand2() & 127);
+                            Proj_HideShown(playerNum, true, jibSprite);
                         }
                         else
                         {
-                            A_Spawn(spawnedSprite, SMALLSMOKE);
+                            Proj_HideShown(playerNum, false, spawnedSprite, A_Spawn(spawnedSprite, SMALLSMOKE));
                         }
                     }
 
@@ -910,8 +924,7 @@ growspark_rr:
                 {
                     uwalltype const * const hitWall = (uwalltype *)&wall[hitData.wall];
 
-                    if (!REALITY)
-                        A_Spawn(spawnedSprite, SMALLSMOKE);
+                    Proj_HideShown(playerNum, false, spawnedSprite, !REALITY ? A_Spawn(spawnedSprite, SMALLSMOKE) : -1);
 
                     if (CheckDoorTile(hitWall->picnum) == 1)
                         goto SKIPBULLETHOLE;
@@ -1674,6 +1687,203 @@ static bool A_ShotHitsAtOnce(int projecTile)
     }
 }
 
+// ---- --zeroping (glue/nnbzeroping.h): this player's own weapon, run ahead of the match ----
+//
+// The weapon is run on a copy of the player (s_ahead.p), made anew from the game
+// after every tick of the match (P_WeaponAheadStart) and run through the own
+// inputs the match has not played yet, as the last step of every predicted tick
+// (P_WeaponTickAhead, from Net_PredictTick): the same weapon code as the
+// match's, with the predicted place and view. What it does to them (the kick of
+// the rifle and the pistol) goes back into the prediction. While it runs
+// (g_weaponAhead) nothing of the match may change: no sprite is made, nobody is
+// hurt, no script is asked; its sounds and where its shots land are shown.
+bool g_weaponAhead;
+
+static struct
+{
+    DukePlayer_t p;
+    DukePlayer_t *real;
+    int32_t tick;       // the tick being run ahead
+    bool ok;            // the copy is of the last tick of the match
+    bool shown;         // there is a copy to draw the weapon from
+} s_ahead;
+
+// The match is running this player's weapon: its sounds may have been heard.
+static bool s_weaponOfMatch;
+// A flash made now lights the room (Polymer): not when it was seen before.
+static bool s_flashLights;
+
+static bool P_WeaponAheadWanted(void)
+{
+    auto const p = g_player[myconnectindex].ps;
+    return g_nnbZeroPing && RR && !DEER && Net_AsyncPlayer() && !P_Spectates(myconnectindex) && !ud.pause_on && p && p->newowner < 0
+           && (unsigned)p->i < MAXSPRITES && sprite[p->i].extra > 0 && (p->gm & MODE_GAME);
+}
+
+// The prediction starts again from where the match has the player.
+void P_WeaponAheadStart(void)
+{
+    s_ahead.ok = false;
+    if (Net_ResyncQuiet())      // ticks are run again up to where the match was: the copy of then stays in the picture
+        return;
+    s_ahead.shown = s_ahead.ok = P_WeaponAheadWanted();
+    if (!s_ahead.ok)
+        return;
+    s_ahead.p = *g_player[myconnectindex].ps;
+    NNB_ZpBegin(movefifoplc);
+}
+
+void P_WeaponAheadReset(void)
+{
+    s_ahead.ok = s_ahead.shown = false;
+    NNB_ZpReset();
+}
+
+// The prediction has to be made again: the weapon is to be run ahead, and is not.
+bool P_WeaponAheadStale(void)
+{
+    return !s_ahead.ok && !Net_ResyncQuiet() && P_WeaponAheadWanted();
+}
+
+DukePlayer_t *P_WeaponAhead(void)
+{
+    return s_ahead.ok ? &s_ahead.p : nullptr;
+}
+
+int32_t P_WeaponAheadTick(void)
+{
+    return s_ahead.tick;
+}
+
+// The player as the weapon on the screen is drawn.
+static DukePlayer_t *P_WeaponView(int const playerNum)
+{
+    return playerNum == myconnectindex && s_ahead.shown && numplayers > 1 && s_ahead.p.i == g_player[playerNum].ps->i ? &s_ahead.p
+                                                                                                                     : g_player[playerNum].ps;
+}
+
+// The match's side: is what player <playerNum>'s weapon does now this player's own,
+// which may have been shown before?
+static inline bool P_WeaponIsShown(int const playerNum)
+{
+    return !g_weaponAhead && playerNum == myconnectindex && g_nnbZeroPing && Net_AsyncPlayer();
+}
+
+// A sound: true if it is not to be played (the weapon run ahead has played it,
+// now or before).
+bool P_WeaponSoundHeard(int const num)
+{
+    if (g_weaponAhead)
+        return !NNB_ZpAhead(s_ahead.tick, NNB_ZP_SOUND | num);
+    return s_weaponOfMatch && NNB_ZpMatch(movefifoplc - 1, NNB_ZP_SOUND | num);
+}
+
+static bool Proj_Bleeds(int const spriteNum)
+{
+    return sprite[spriteNum].picnum == APLAYER
+           && (ud.ffire == 1 || (!GTFLAGS(GAMETYPE_PLAYERSFRIENDLY) && GTFLAGS(GAMETYPE_TDM)
+                                 && g_player[P_Get(spriteNum)].ps->team != g_player[myconnectindex].ps->team));
+}
+
+// The picture of an impact sprite: the tile with its script's first action, which
+// is what the sprite the match spawns begins with.
+static nnb_zpimpact_t Proj_ImpactOf(hitdata_t const &hit, int const tile, int const size)
+{
+    nnb_zpimpact_t i = {};
+    i.x = hit.x;
+    i.y = hit.y;
+    i.z = hit.z;
+    i.sect = hit.sect;
+    i.picnum = tile;
+    i.frames = 4;
+    i.msPerFrame = 100;
+    i.cstat = 128 | (wrand() & 4);
+    i.xrepeat = i.yrepeat = size;
+    if (g_tile[tile].execPtr)
+    {
+        intptr_t const *const action = apScript + g_tile[tile].execPtr[1];
+        if (g_tile[tile].execPtr[1] > 0 && action[ACTION_NUMFRAMES] > 0 && action[ACTION_VIEWTYPE] <= 1)
+        {
+            i.picnum += action[ACTION_STARTFRAME];
+            i.frames = action[ACTION_NUMFRAMES];
+            i.msPerFrame = max<int>(1, (action[ACTION_DELAY] + TICSPERFRAME - 1) / TICSPERFRAME) * 1000 / REALGAMETICSPERSEC;
+        }
+    }
+    return i;
+}
+
+// This player's own shot, run ahead of the match, with the others where this
+// player sees them (A_Shoot): what it hits is shown. Nothing else is done.
+static void A_ShowShotAhead(int const spriteNum, int const playerNum, int const projecTile)
+{
+    auto const pPlayer  = g_player[playerNum].ps;
+    bool const blow     = projecTile != SHOTSPARK1 && projecTile != SHOTGUN && projecTile != CHAINGUN;
+    vec3_t     startPos = { pPlayer->pos.x, pPlayer->pos.y, pPlayer->pos.z + pPlayer->pyoff + ZOFFSET6 };
+    int        shootAng = fix16_to_int(pPlayer->q16ang);
+    int32_t    zvel     = 0;
+    hitdata_t  hit;
+
+    if (blow)
+    {
+        zvel = fix16_to_int(F16(100) - pPlayer->q16horiz - pPlayer->q16horizoff) << 5;
+        startPos.z += 6 << 8;
+        shootAng += 15;
+    }
+    else
+        P_PreFireHitscan(spriteNum, playerNum, projecTile, &startPos, &zvel, &shootAng, projecTile == SHOTSPARK1, 1);
+
+    if (Proj_DoHitscan(spriteNum, blow ? 0 : 256 + 1, &startPos, zvel, shootAng, &hit))
+        return;
+
+    bool const solid = hit.wall >= 0 || hit.sprite >= 0;
+    bool const blood = !blow && hit.sprite >= 0 && Proj_Bleeds(hit.sprite);
+    bool const water = sector[hit.sect].lotag == ST_1_ABOVE_WATER;
+
+    if (blow ? !solid || klabs(startPos.x - hit.x) + klabs(startPos.y - hit.y) >= 1024
+             : (projecTile == SHOTGUN && water && (krand2() & 1))
+               || (!solid && zvel < 0 && (sector[hit.sect].ceilingstat & 1))
+               || (hit.sprite >= 0 && sprite[hit.sprite].picnum == TORNADO))
+        return;
+
+    NNB_ZpNote(s_ahead.tick, blood ? NNB_ZP_BLOOD : NNB_ZP_PUFF);
+
+    if (blood)
+    {
+        auto i = Proj_ImpactOf(hit, JIBS6, 24);
+        i.z += ZOFFSET6;
+        i.zacc = (g_spriteGravity - 50) * REALGAMETICSPERSEC * REALGAMETICSPERSEC;
+        i.floorz = getflorzofslope(hit.sect, hit.x, hit.y);
+        i.lifeMs = 2000;
+        NNB_ZpImpact(i);
+        return;
+    }
+    if (solid || !water)
+    {
+        auto i = Proj_ImpactOf(hit, SMALLSMOKE, 12);
+        i.shade = -64;
+        if (blow)
+            i.z -= ZOFFSET3;
+        NNB_ZpImpact(i);
+    }
+    if (!blow)
+    {
+        auto i = Proj_ImpactOf(hit, SHOTSPARK1, 10);
+        i.cstat = 0;
+        i.shade = -15;
+        NNB_ZpImpact(i);
+    }
+}
+
+// The match plays a shot: if it is this player's own and what it hit was shown
+// before, its sprites <a> and <b> are left out of the picture.
+static void Proj_HideShown(int const playerNum, bool const blood, int const a, int const b)
+{
+    if ((unsigned)playerNum >= MAXPLAYERS || !P_WeaponIsShown(playerNum) || !NNB_ZpMatchHit(movefifoplc - 1, blood))
+        return;
+    NNB_ZpHide(a);
+    NNB_ZpHide(b);
+}
+
 // What the game calls to shoot. For a player's shot that hits at once, in a
 // match, the other players stand where that player saw them for the length of
 // the shot (Net_RewindOthers, net.cpp): the aim at the one in the crosshair,
@@ -1685,9 +1895,24 @@ int A_Shoot(int const spriteNum, int projecTile)
     int const               playerNum = (pSprite->picnum == APLAYER) ? P_GetP(pSprite) : -1;
 
     if (ud.multimode < 2 || (unsigned)playerNum >= MAXPLAYERS || g_player[playerNum].ps->i != spriteNum || !A_ShotHitsAtOnce(projecTile))
-        return A_ShootNow(spriteNum, projecTile);
+        return g_weaponAhead ? -1 : A_ShootNow(spriteNum, projecTile);
 
     net_rewound_t rewound[MAXPLAYERS];
+
+    // --zeroping: run ahead of the match the shot is shown, and then it is not
+    // news when the match plays it.
+    if (g_weaponAhead)
+    {
+        if (NNB_ZpAhead(s_ahead.tick, NNB_ZP_SHOT | projecTile))
+        {
+            int const numRewound = Net_RewindOthers(playerNum, rewound);
+            A_ShowShotAhead(spriteNum, playerNum, projecTile);
+            Net_RewindBack(rewound, numRewound);
+        }
+        return -1;
+    }
+    if (P_WeaponIsShown(playerNum))
+        NNB_ZpMatch(movefifoplc - 1, NNB_ZP_SHOT | projecTile);
 
     // Testing aid: NNB_REWINDLOG=1 says of every such shot whether it hurt
     // another player, and how far the nearest one was and whether it could
@@ -2046,9 +2271,17 @@ void P_SetWeaponGamevars(int playerNum, const DukePlayer_t * const pPlayer)
 
 static void P_FlashVisibility(DukePlayer_t *pPlayer)
 {
-    if (!Net_ResyncQuiet())
+    // (How dark it is belongs to this computer: it is no part of the match.)
+    bool const own = pPlayer == g_player[myconnectindex].ps;
+
+    if (g_weaponAhead)
+        s_flashLights = NNB_ZpAhead(s_ahead.tick, NNB_ZP_FLASH);
+    else if (own && s_weaponOfMatch)
+        s_flashLights = !NNB_ZpMatch(movefifoplc - 1, NNB_ZP_FLASH);
+
+    if (!Net_ResyncQuiet() && s_flashLights)
     {
-        pPlayer->visibility = 0;
+        (g_weaponAhead ? s_ahead.real : pPlayer)->visibility = 0;
         lastvisinc = (int32_t)totalclock + 32;
     }
 }
@@ -2251,90 +2484,13 @@ static int P_DisplayAccess(int accessShade)
     return 1;
 }
 
-// The local clock can display the part of a Redneck Rampage fire cycle whose
-// timing is known at the trigger press. Reload and weapon selection use the
-// game's result, as do the throw/release decisions of dynamite.
-static int P_WeaponPreviewLimit(DukePlayer_t const *p)
-{
-    if (!RR)
-        return 1;
-
-    switch (DYNAMICWEAPONMAP(p->curr_weapon))
-    {
-    case PISTOL_WEAPON__STATIC:
-        return p->ammo_amount[PISTOL_WEAPON] == 1 ? 2 : 21;
-    case SHOTGUN_WEAPON__STATIC:
-        return 15;
-    case CHAINGUN_WEAPON__STATIC:
-        return 12;
-    case KNEE_WEAPON__STATIC:
-    case SLINGBLADE_WEAPON__STATIC:
-        return 15;
-    case RPG_WEAPON__STATIC:
-    case CHICKEN_WEAPON__STATIC:
-        return 33;
-    case SHRINKER_WEAPON__STATIC:
-    case FREEZE_WEAPON__STATIC:
-    case TRIPBOMB_WEAPON__STATIC:
-    case BOAT_WEAPON__STATIC:
-        return 20;
-    case BOWLINGBALL_WEAPON__STATIC:
-        return 40;
-    case GROW_WEAPON__STATIC:
-        return 3;
-    case DEVISTATOR_WEAPON__STATIC:
-    case MOTORCYCLE_WEAPON__STATIC:
-        return 4;
-    case HANDBOMB_WEAPON__STATIC:
-        return 6;
-    case HANDREMOTE_WEAPON__STATIC:
-        return 39;
-    default:
-        return 1;
-    }
-}
-
-void P_PreviewFire(int32_t tick, input_t const &input)
-{
-    auto const p = g_player[myconnectindex].ps;
-    int const weapon = p && (unsigned)p->i < MAXSPRITES && sprite[p->i].extra > 0 ? p->curr_weapon : -1;
-    int const ammoWeapon = RR && weapon == HANDREMOTE_WEAPON ? HANDBOMB_WEAPON : weapon;
-    auto &feedback = NNB_FireFeedback();
-    if (!NNB_FirePressed(feedback, tick, input.bits & BIT(SK_FIRE), weapon)
-        || (unsigned)weapon >= MAX_WEAPONS || p->newowner >= 0 || ud.pause_on || (p->gm & MODE_MENU)
-        || p->weapon_pos != 0 || p->last_weapon >= 0 || p->holster_weapon || p->kickback_pic
-        || p->fist_incs || p->access_incs || p->tipincs || p->rapid_fire_hold || (input.bits & (15u << SK_WEAPON_BITS))
-        || (p->ammo_amount[ammoWeapon] <= 0 && weapon != KNEE_WEAPON && weapon != SLINGBLADE_WEAPON))
-        return;
-
-    int sound = -1;
-    switch (DYNAMICWEAPONMAP(weapon))
-    {
-    case PISTOL_WEAPON__STATIC: sound = PISTOL_FIRE; break;
-    case SHOTGUN_WEAPON__STATIC: sound = SHOTGUN_FIRE; break;
-    case CHAINGUN_WEAPON__STATIC:
-    case MOTORCYCLE_WEAPON__STATIC: sound = CHAINGUN_FIRE; break;
-    case RPG_WEAPON__STATIC:
-    case CHICKEN_WEAPON__STATIC: sound = RPG_SHOOT; break;
-    case KNEE_WEAPON__STATIC: sound = 426; break;
-    case SLINGBLADE_WEAPON__STATIC: sound = 252; break;
-    case FREEZE_WEAPON__STATIC: sound = CAT_FIRE; break;
-    default: break;
-    }
-
-    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks(), P_WeaponPreviewLimit(p))
-        && sound >= 0 && A_PlaySound(sound, p->i) >= 0)
-        NNB_FireSoundPlayed(feedback, sound);
-}
-
 void P_DisplayWeapon(void)
 {
     if (REALITY)
         return RT_P_DisplayWeapon();
 
-    DukePlayer_t *const  pPlayer     = g_player[screenpeek].ps;
-    int16_t displayFrame = pPlayer->kickback_pic;
-    const int16_t *const weaponFrame = &displayFrame;
+    DukePlayer_t *const  pPlayer     = P_WeaponView(screenpeek);   // NNBuild: this player's own runs ahead of the match
+    const int16_t *const weaponFrame = &pPlayer->kickback_pic;
 
     int currentWeapon, quickKickFrame;
 
@@ -2373,19 +2529,6 @@ void P_DisplayWeapon(void)
     int weaponY       = klabs(pPlayer->look_ang) / 9;
     int weaponYOffset = 80 - (pPlayer->weapon_pos * pPlayer->weapon_pos);
     int weaponShade   = (RR && pPlayer->cursectnum >= 0 && g_shadedSector[pPlayer->cursectnum]) ? 16 : (sprite[pPlayer->i].shade <= 24 ? sprite[pPlayer->i].shade : 24);
-    if (screenpeek == myconnectindex)
-    {
-        int gameFrame = NNB_FIRE_VIEW_BLOCKED;
-        if (pPlayer->last_weapon < 0 && pPlayer->weapon_pos == 0 && !pPlayer->holster_weapon && !ud.pause_on
-            && !(pPlayer->gm & MODE_MENU))
-            gameFrame = displayFrame > 0 ? displayFrame : NNB_FIRE_VIEW_READY;
-        auto &feedback = NNB_FireFeedback();
-        int const lead = min(feedback.previewLimit, feedback.input - feedback.shot + 1);
-        int const preview = NNB_FireViewFrame(feedback, pPlayer->curr_weapon,
-                                              movefifoplc - 1, timerGetTicks(), gameFrame, lead);
-        if (preview >= 0)
-            displayFrame = preview;
-    }
 
     int32_t weaponBits = 0;
     UNREFERENCED_PARAMETER(weaponBits);
@@ -3998,6 +4141,11 @@ void P_GetInput(int playerNum)
         static int const testFire = getenv("NNB_TESTFIRE") ? atoi(getenv("NNB_TESTFIRE")) : 0;
         if (testFire && ((movefifoplc / 30) & 1))
             localInput.bits |= 1u << SK_FIRE;
+
+        // NNB_TESTWEAPON=<n> presses weapon key n every two seconds.
+        static int const testWeapon = getenv("NNB_TESTWEAPON") ? atoi(getenv("NNB_TESTWEAPON")) : 0;
+        if (testWeapon && pPlayer->curr_weapon != testWeapon - 1 && (movefifoplc % 60) < 2)
+            localInput.bits |= (uint32_t)(testWeapon & 15) << SK_WEAPON_BITS;
     }
 
     localInput.extbits = (BUTTON(gamefunc_Move_Forward) || (input.fvel > 0));
@@ -5556,7 +5704,8 @@ void P_CheckWeapon(DukePlayer_t *pPlayer)
     if (REALITY)
         pPlayer->dn64_372 = weaponNum;
     P_SetWeaponGamevars(playerNum, pPlayer);
-    VM_OnEvent(EVENT_CHANGEWEAPON, pPlayer->i, playerNum);
+    if (!g_weaponAhead)
+        VM_OnEvent(EVENT_CHANGEWEAPON, pPlayer->i, playerNum);
     pPlayer->kickback_pic = 0;
     if (pPlayer->holster_weapon == 1)
     {
@@ -5891,16 +6040,13 @@ void P_FragPlayer(int playerNum)
 
 # define PIPEBOMB_CONTROL(playerNum) (Gv_GetVarByLabel("PIPEBOMB_CONTROL", PIPEBOMB_REMOTE, -1, playerNum))
 
-static void P_ProcessWeapon(int playerNum)
+static void P_WeaponTick(int playerNum)
 {
     DukePlayer_t *const pPlayer      = g_player[playerNum].ps;
     int16_t *const      weaponFrame  = &pPlayer->kickback_pic;
     int const           playerShrunk = (sprite[pPlayer->i].yrepeat < (RR ? 8 : 32));
     uint32_t            playerBits   = g_player[playerNum].inputBits->bits;
     int const           sectorLotag  = sector[pPlayer->cursectnum].lotag;
-
-    if (playerNum == myconnectindex && *weaponFrame > 0 && !Net_ResyncQuiet())
-        NNB_FireConfirm(NNB_FireFeedback(), pPlayer->curr_weapon, pPlayer->curr_weapon, movefifoplc - 1, timerGetTicks());
 
     if (REALITY)
         return RT_P_ProcessWeapon(playerNum);
@@ -5914,7 +6060,7 @@ static void P_ProcessWeapon(int playerNum)
                 pPlayer->hbomb_time = 45;
                 pPlayer->hbomb_offset = 0;
             }
-            else if (pPlayer->hbomb_time <= 0 && (*weaponFrame) < 5)
+            else if (pPlayer->hbomb_time <= 0 && (*weaponFrame) < 5 && !g_weaponAhead)
             {
                 S_PlaySound(PIPEBOMB_EXPLODE);
                 P_QuickKill(pPlayer);
@@ -6016,7 +6162,7 @@ static void P_ProcessWeapon(int playerNum)
         else
         {
             P_SetWeaponGamevars(playerNum, pPlayer);
-            if (VM_OnEvent(EVENT_FIRE, pPlayer->i, playerNum) == 0)
+            if (g_weaponAhead || VM_OnEvent(EVENT_FIRE, pPlayer->i, playerNum) == 0)
             {
                 switch (DYNAMICWEAPONMAP(WW2GI ? PWEAPON(playerNum, pPlayer->curr_weapon, WorksLike) : pPlayer->curr_weapon))
                 {
@@ -6251,7 +6397,7 @@ static void P_ProcessWeapon(int playerNum)
                     if (pPlayer->ammo_amount[RPG_WEAPON])
                         pPlayer->ammo_amount[RPG_WEAPON]--;
 
-                    //if (numplayers < 2 || g_netServer)
+                    if (!g_weaponAhead)     // (what flies is the match's)
                     {
                         int pipeBombZvel;
                         int pipeBombFwdVel;
@@ -6478,7 +6624,7 @@ static void P_ProcessWeapon(int playerNum)
                     {
                         pPlayer->ammo_amount[CHAINGUN_WEAPON]--;
 
-                        if (((*weaponFrame) % 3) == 0)
+                        if (((*weaponFrame) % 3) == 0 && !g_weaponAhead)
                         {
                             spriteNum = A_Spawn(pPlayer->i, SHELL);
 
@@ -6684,7 +6830,8 @@ static void P_ProcessWeapon(int playerNum)
                         Zvel = -512 - (fix16_to_int(pPlayer->q16horiz + pPlayer->q16horizoff - F16(100)) * 20);
                     }
 
-                    A_InsertSprite(pPlayer->cursectnum,
+                    if (!g_weaponAhead)
+                        A_InsertSprite(pPlayer->cursectnum,
                                    pPlayer->pos.x+(sintable[(fix16_to_int(pPlayer->q16ang)+512)&2047]>>6),
                                    pPlayer->pos.y+(sintable[fix16_to_int(pPlayer->q16ang)&2047]>>6),
                                    pPlayer->pos.z,TRIPBOMBSPRITE,-16,9,9,
@@ -6985,7 +7132,7 @@ static void P_ProcessWeapon(int playerNum)
                 {
                     pPlayer->ammo_amount[pPlayer->curr_weapon]--;
 
-                    //if (numplayers < 2 || g_netServer)
+                    if (!g_weaponAhead)     // (what flies is the match's)
                     {
                         int pipeBombZvel;
                         int pipeBombFwdVel;
@@ -7159,7 +7306,7 @@ static void P_ProcessWeapon(int playerNum)
                     {
                         pPlayer->ammo_amount[CHAINGUN_WEAPON]--;
 
-                        if (((*weaponFrame) % 3) == 0)
+                        if (((*weaponFrame) % 3) == 0 && !g_weaponAhead)
                         {
                             spriteNum = A_Spawn(pPlayer->i, SHELL);
 
@@ -7382,7 +7529,7 @@ static void P_ProcessWeapon(int playerNum)
             }
         }
 #ifdef POLYMER
-        if (flashColor && !Net_ResyncQuiet())
+        if (flashColor && s_flashLights && !Net_ResyncQuiet())
         {
             spritetype *s = &sprite[pPlayer->i];
             int32_t     x = ((sintable[(s->ang + 512) & 2047]) >> 7), y = ((sintable[(s->ang) & 2047]) >> 7);
@@ -7396,6 +7543,141 @@ static void P_ProcessWeapon(int playerNum)
         }
 #endif  // POLYMER
     }
+}
+
+static void P_ProcessWeapon(int playerNum)
+{
+    s_weaponOfMatch = P_WeaponIsShown(playerNum);
+    s_flashLights   = !g_weaponAhead;
+    P_WeaponTick(playerNum);
+    s_weaponOfMatch = false;
+}
+
+// The weapon goes down and comes up.
+static void P_MoveWeapon(DukePlayer_t *const pPlayer)
+{
+    switch (pPlayer->weapon_pos)
+    {
+        case WEAPON_POS_LOWER:
+            if (pPlayer->last_weapon >= 0)
+            {
+                pPlayer->weapon_pos  = WEAPON_POS_RAISE;
+                pPlayer->last_weapon = -1;
+            }
+            else if (pPlayer->holster_weapon == 0)
+                pPlayer->weapon_pos = WEAPON_POS_RAISE;
+            break;
+        case 0: break;
+        default: pPlayer->weapon_pos--; break;
+    }
+}
+
+// The keys that choose a weapon (P_SelectWeapon, sector.cpp), in the match.
+// False: P_HandleSharedKeys ends there.
+bool P_HandleWeaponKeys(int playerNum, uint32_t &playerBits)
+{
+    s_weaponOfMatch = P_WeaponIsShown(playerNum);
+    bool const ret = P_SelectWeapon(playerNum, playerBits);
+    s_weaponOfMatch = false;
+    return ret;
+}
+
+// One tick of this player's weapon ahead of the match: the last step of predicted
+// tick <tick> (Net_PredictTick), after the move and the turn. <pos>, <sect>,
+// <pyoff>, <onGround>: where the prediction has the player; <vel>, <ang>,
+// <horiz>: what the weapon may change.
+void P_WeaponTickAhead(int32_t tick, vec3_t const &pos, int sect, int pyoff, int onGround, fix16_t horizoff, vec3_t *vel, fix16_t *ang, fix16_t *horiz)
+{
+    if (!s_ahead.ok || (unsigned)sect >= (unsigned)numsectors)
+        return;
+
+    auto &      player = g_player[myconnectindex];
+    auto &      p      = s_ahead.p;
+    auto &      spr    = sprite[p.i];
+    auto const  oldSprite = spr;
+    auto const  oldInput  = *player.inputBits;
+    auto const  oldSeed   = randomseed;
+
+    if (spr.extra <= 0)
+        return;
+
+    s_ahead.real = player.ps;
+    s_ahead.tick = tick;
+    player.ps    = &p;
+    *player.inputBits = inputfifo[tick & (MOVEFIFOSIZ - 1)][myconnectindex];
+    randomseed    = NNB_ZpSeed(tick);
+    g_weaponAhead = true;
+
+    p.pos         = pos;
+    p.cursectnum  = sect;
+    p.pyoff       = pyoff;
+    p.on_ground   = onGround;
+    p.vel         = *vel;
+    p.q16ang      = *ang;
+    p.q16horiz    = *horiz;
+    p.q16horizoff = horizoff;
+
+    spr.x = pos.x;
+    spr.y = pos.y;
+    spr.z = pos.z + (oldSprite.z - s_ahead.real->pos.z);
+    spr.ang = fix16_to_int(*ang);
+    spr.sectnum = sect;     // (not its place in the sector's list: that is the match's)
+
+    P_WeaponKeysAhead(myconnectindex);
+
+    // What P_ProcessInput and P_DoCounters do to a weapon before its tick.
+    bool ready = true;
+
+    if (p.show_empty_weapon > 0 && --p.show_empty_weapon == 1)
+    {
+        P_AddWeapon(&p, p.last_full_weapon);
+        ready = false;
+    }
+    if (ready)
+    {
+        if (p.hbomb_offset > 0)
+        {
+            p.hbomb_offset++;
+            p.hbomb_time--;
+        }
+        if (p.last_pissed_time > 0 && --p.last_pissed_time == 5668)
+        {
+            p.holster_weapon = 0;
+            p.weapon_pos     = WEAPON_POS_RAISE;
+        }
+        if (p.crack_time > 0 && --p.crack_time == 0)
+        {
+            p.knuckle_incs = 1;
+            p.crack_time   = 777;
+        }
+        if (p.access_incs && spr.pal != 1 && ++p.access_incs > 20)
+        {
+            p.access_incs  = 0;
+            p.weapon_pos   = WEAPON_POS_RAISE;
+            p.kickback_pic = 0;
+        }
+        if (p.knuckle_incs)
+        {
+            if (++p.knuckle_incs != 10 && (p.knuckle_incs == 22 || TEST_SYNC_KEY(player.inputBits->bits, SK_FIRE)))
+                p.knuckle_incs = 0;
+            ready = false;
+        }
+    }
+    if (ready)
+    {
+        P_MoveWeapon(&p);
+        P_ProcessWeapon(myconnectindex);
+    }
+
+    *vel   = p.vel;
+    *ang   = p.q16ang;
+    *horiz = p.q16horiz;
+
+    g_weaponAhead = false;
+    randomseed    = oldSeed;
+    *player.inputBits = oldInput;
+    player.ps     = s_ahead.real;
+    spr           = oldSprite;
 }
 
 void P_EndLevel(void)
@@ -7427,9 +7709,6 @@ static int P_DoFist(DukePlayer_t *pPlayer)
 
     if (++(pPlayer->fist_incs) == 28)
     {
-        if (ud.recstat == 1)
-            G_CloseDemoWrite();
-
         S_PlaySound(REALITY ? 12 : PIPEBOMB_EXPLODE);
         P_PalFrom(pPlayer, 48, 64, 64, 64);
     }
@@ -7635,9 +7914,6 @@ static void P_Dead(int const playerNum, int const sectorLotag, int const floorZ,
 {
     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
     spritetype *const   pSprite = &sprite[pPlayer->i];
-
-    if (ud.recstat == 1 && (!g_netServer && ud.multimode < 2))
-        G_CloseDemoWrite();
 
     if (REALITY)
     {
@@ -9677,7 +9953,9 @@ HORIZONLY:;
 
     if (RR && pPlayer->show_empty_weapon == 1)
     {
+        s_weaponOfMatch = P_WeaponIsShown(playerNum);
         P_AddWeapon(pPlayer, pPlayer->last_full_weapon);
+        s_weaponOfMatch = false;
         return;
     }
 
@@ -9746,21 +10024,7 @@ HORIZONLY:;
     if (P_DoCounters(playerNum))
         return;
 
-    switch (pPlayer->weapon_pos)
-    {
-        case WEAPON_POS_LOWER:
-            if (pPlayer->last_weapon >= 0)
-            {
-                pPlayer->weapon_pos  = WEAPON_POS_RAISE;
-                pPlayer->last_weapon = -1;
-            }
-            else if (pPlayer->holster_weapon == 0)
-                pPlayer->weapon_pos = WEAPON_POS_RAISE;
-            break;
-        case 0: break;
-        default: pPlayer->weapon_pos--; break;
-    }
-
+    P_MoveWeapon(pPlayer);
     P_ProcessWeapon(playerNum);
 }
 

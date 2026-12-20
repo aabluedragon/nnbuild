@@ -73,7 +73,6 @@ int32_t CommandWeaponChoice = 0;
 int32_t netparamcount = 0;
 char** netparam = NULL;
 
-char firstdemofile[80] = { '\0' };
 int32_t userconfiles = 0;
 
 static std::vector<std::string> startupCommands;
@@ -259,7 +258,6 @@ static void G_ShowParameterHelp(void)
         "-c, --cmd <text>\tRun startup console commands, one per line (repeatable)\n"
         "-cf, --cmd-file <path>\tRead startup console commands, one per line (repeatable)\n"
         "-js, --js <path>\tLoad a JavaScript or TypeScript mod; a bare path also works\n"
-        "-d[file.dmo]\tPlay a demo\n"
         "-g, --grp [file.grp]\tUse a group/data file; also infers game if -gm is omitted\n"
         "-h[file.def]\tUse an alternate def\n"
         "-j[dir]\t\tAdds a directory to EDuke32's search list\n"
@@ -284,8 +282,12 @@ static void G_ShowParameterHelp(void)
         "-e, --episode <n>\tAlias for -v, --volume <n>\n"
         "-nosound\t\tDisable sound effects\n"
         "-nomusic\t\tDisable music\n"
-        "-r, --record\t\tRecord a demo\n"
-        "-pb, --playback [file]\tPlay a demo\n"
+        "-r, --record [file]\tRecord the matches played as demos (.dmo)\n"
+        "-pb, --playback [file|address]\tWatch a demo or a live stream (so does naming it alone)\n"
+        "--stream-demo <address|folder>\tStream the matches live while they are played\n"
+        "--stream-delay <seconds>\tSend the stream that much later\n"
+        "--update\t\tReplace the program with the newest release\n"
+        "--version\tSay which release this is\n"
         "-l#\t\tWarp to level #, see -v\n"
         "--level [#]\tWarp to level #\n"
         "-map [file.map]\tLoads a map\n"
@@ -307,6 +309,7 @@ static void G_ShowParameterHelp(void)
         "-lj, --latejoin\tHost: start with open slots that players may join mid-game.\n"
         "-sn, --startnow\tHost: begin immediately with whoever is present (even alone);\n"
         "\t\tremaining slots stay open to join anytime. Implies --latejoin.\n"
+        "-zp, --zeroping <on|off>\tYour own shots show at once (default on)\n"
         "-dd, --dedicated\tHost: read admin commands from stdin (kick/ban/etc).\n"
         "\t\tConsole commands include map, mod, mapcycle, nextmap, kick and ban.\n"
         "-hl, --headless\tHost: dedicated server with no window, graphics or sound -\n"
@@ -314,7 +317,6 @@ static void G_ShowParameterHelp(void)
         "\n"
         "-noffire\t\tDisable friendly fire\n"
         "-rts [file.rts]\tLoad a custom Remote Ridicule sound bank\n"
-        "-r\t\tRecord demo\n"
         "-s#\t\tSet skill level (1-4)\n"
 #if STARTUP_WINDOW
         "-setup/nosetup\tEnables/disables startup window\n"
@@ -570,27 +572,6 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     i++;
                     continue;
                 }
-                // NNBuild canonical demo flags: --record/-r and --playback/-pb [file] (cross-game).
-                if (!Bstrcasecmp(c + 1, "record") || !Bstrcasecmp(c + 1, "-record"))
-                {
-                    ud.m_recstat = 1;
-                    LOG_F(INFO, "Demo record mode on.");
-                    i++;
-                    continue;
-                }
-                if (!Bstrcasecmp(c + 1, "playback") || !Bstrcasecmp(c + 1, "-playback") || !Bstrcasecmp(c + 1, "pb"))
-                {
-                    if (argc > i + 1 && argv[i + 1][0] != '-')
-                    {
-                        Bstrncpyz(firstdemofile, argv[i + 1], sizeof(firstdemofile));
-                        if (strchr(firstdemofile, '.') == 0)
-                            Bstrcat(firstdemofile, ".dmo");
-                        LOG_F(INFO, "Play demo %s.", firstdemofile);
-                        i++;
-                    }
-                    i++;
-                    continue;
-                }
                 if (!Bstrcasecmp(c + 1, "cfg"))
                 {
                     if (argc > i + 1)
@@ -806,16 +787,6 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     i++;
                     continue;
                 }
-                // --zeroping (also accepts -zeroping): client-side shot
-                // prediction so hitscan/projectile fire feels instant in
-                // multiplayer. Purely local; each player sets it independently.
-                if (!Bstrcasecmp(c + 1, "zeroping") || !Bstrcasecmp(c + 1, "-zeroping"))
-                {
-                    g_netZeroPing = 1;
-                    LOG_F(INFO, "ZeroPing shot prediction enabled.");
-                    i++;
-                    continue;
-                }
                 if (!Bstrcasecmp(c + 1, "x") || !Bstrcasecmp(c + 1, "con"))   // NNBuild canonical: --con
                 {
                     if (argc > i + 1)
@@ -900,7 +871,8 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     // The multiplayer flags every game reads the same way
                     // (glue/netargs.h): --advertise <lobby>, --noweb,
                     // --lobbylist <lobby>, --clientport <port> and
-                    // --staterate <n>, --statekb <n>, --nolagcomp, also as --flag=value. The others it
+                    // --staterate <n>, --statekb <n>, --nolagcomp, --zeroping,
+                    // also as --flag=value. The others it
                     // shares have meanings of Duke's own here (--startnow
                     // also lets players join the running match, --dedicated
                     // reads console commands), so they stay below.
@@ -913,7 +885,7 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     if (!Bstrcasecmp(name, "advertise") || !Bstrcasecmp(name, "ad") || !Bstrcasecmp(name, "noweb")
                         || !Bstrcasecmp(name, "no-web") || !Bstrcasecmp(name, "lobbylist") || !Bstrcasecmp(name, "ll")
                         || !Bstrcasecmp(name, "clientport") || !Bstrcasecmp(name, "staterate") || !Bstrcasecmp(name, "statekb") || !Bstrcasecmp(name, "nolagcomp")
-                        || !Bstrcasecmp(name, "no-lagcomp"))
+                        || !Bstrcasecmp(name, "no-lagcomp") || !Bstrcasecmp(name, "zeroping") || !Bstrcasecmp(name, "zp"))
                     {
                         nnb_netarg_ctx cx = {};
                         cx.setAdvertise = Masterserver_SetAdvertise;
@@ -1112,11 +1084,7 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                         break;
                     case 'd':
                     case 'D':
-                        c++;
-                        if (strchr(c, '.') == 0)
-                            Bstrcat(c, ".dmo");
-                        LOG_F(INFO, "Play demo %s.", c);
-                        Bstrcpy(firstdemofile, c);
+                        // (A demo to play is the launcher's to open: gameselect.cpp.)
                         break;
                     case 'g':
                     case 'G':
@@ -1195,9 +1163,7 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                     }
                     case 'r':
                     case 'R':
-                        ud.m_recstat = 1;
-                        LOG_F(INFO, "Demo record mode on.");
-                        break;
+                        break;   // (recording a demo: gameselect.cpp)
                     case 's':
                     case 'S':
                         c++;
