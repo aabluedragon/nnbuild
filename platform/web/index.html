@@ -819,9 +819,13 @@ function maybeStart() {
     args.push(...game.join(joinAddress, kind));
   }
   if (demoUrl) {
-    // A picture as sharp as the place it has.
+    // A picture as sharp as the place it has, in a shape the games draw right:
+    // from 4 by 3 to 16 by 9. They stretch their view in a taller video mode,
+    // so a tall place (a phone held upright) gets a 4 by 3 picture across its
+    // width, which the page shows whole in the middle (html.watch #stage).
     const box = $('stage').parentElement.getBoundingClientRect(), dots = Math.min(devicePixelRatio || 1, 1.5);
-    const high = Math.max(400, Math.min(1080, Math.round(box.height * dots / 8) * 8)), wide = Math.max(640, Math.min(1920, Math.round(box.width * dots / 8) * 8));
+    const wide = Math.max(640, Math.min(1920, Math.round(box.width * dots / 8) * 8));
+    const high = Math.max(400, Math.min(1080, Math.round(box.height * dots / 8) * 8, Math.floor(wide * 3 / 4 / 8) * 8));
     Module.nnbPicture = [Math.min(wide, Math.round(high * 16 / 9 / 8) * 8), high];
     args.push('--playback', demoUrl);
   }
