@@ -1307,6 +1307,14 @@ ticks from there without a picture. What that asks of a change:
   as the state (Duke's per-actor variables have spare rows for that reason).
 - The level, its map and the mods are named with size and MD5
   (`vfsUsedFiles`). A change of level or mods begins another file.
+- **A recording ends as it should at any end of the program but a crash**: at
+  exit (`atexit` in `NNB_DemoRecStart`), and on SIGINT or SIGTERM, which only
+  ask for it (`NNB_DemoOnSignal`): the next recorded tick exits, and an alarm
+  ends the program 10 s later if none comes. A demo without its `DONE` is
+  played as a match that is still going on.
+- **A demo that cannot begin** (another version of the game's data, every state
+  damaged) goes back to the menu: a game's `end()` must take down only what its
+  `load()` set up (Shadow Warrior: `SW_DemoEndLevel`).
 - A live stream is the same file, read while it grows. It is only ever added to.
   Every key state (a whole one, or a difference from one) begins with an index of
   the states so far, and every block of ticks points back to the last one, so a

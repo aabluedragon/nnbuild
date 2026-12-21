@@ -365,7 +365,7 @@ struct SwDemoWatch
     {
         s_demoQuiet = false;
         hush();
-        TerminateLevel();
+        SW_DemoEndLevel();
         PredictionOn = predictionOn;
         NetBroadcastMode = broadcast;
         g_nnbZeroPing = zeroPing;

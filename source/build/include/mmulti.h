@@ -20,6 +20,7 @@ enum { NNB_DEMOMODE_NONE, NNB_DEMOMODE_RECORD, NNB_DEMOMODE_PLAY };
 extern int  g_nnbDemoMode;
 extern char g_nnbDemoRecord[1024];   // record the match: to this file, or "auto" for the next free name; "": do not
 extern char g_nnbDemoPlay[1024];     // a demo to be played as soon as nothing else runs
+extern volatile int g_nnbDemoStopSignal;   // SIGINT or SIGTERM came while a demo was recorded: end at the next tick, the demo closed
 
 // Whether the game logic has to keep to what every computer does alike: in a
 // network game, and in a demo, which another computer runs again later.

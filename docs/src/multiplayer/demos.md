@@ -29,6 +29,12 @@ in `demo0001-02.dmo`, `demo0001-03.dmo` and on. When a server changes its mod
 pack, a new demo begins as well. Keep the parts of one match beside each other:
 the player shows them as one timeline.
 
+**Stopping the program ends the demo properly**, also when a server is stopped
+with Ctrl+C or by a service manager (PM2, systemd: SIGINT or SIGTERM). The
+program then closes the demo and quits within a moment. Only a crash or a forced
+kill (SIGKILL) leaves a demo without its end; it still plays up to where it
+stops.
+
 ### What is in the file
 
 - The inputs of all players, and the state of the match every four seconds.

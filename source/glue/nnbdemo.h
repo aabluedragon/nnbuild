@@ -62,6 +62,10 @@
 #include <deque>
 #include <map>
 #include <time.h>
+#include <signal.h>
+#if !defined _WIN32 && !defined __EMSCRIPTEN__
+# include <unistd.h>
+#endif
 
 enum
 {
@@ -442,6 +446,58 @@ static inline uint32_t NNB_DemoCheck(Game &g)
 
 template <typename Game> static inline void NNB_DemoRecStop(nnb_demorec_t *r, Game &g, bool goesOn = false);
 
+// A program that is told to stop while it records (Ctrl+C, SIGTERM from a
+// service manager such as PM2 or systemd) closes the demo as at any other end:
+// the signal only asks for it, the next tick ends the program
+// (NNB_DemoRecTick), and the demo is closed at exit. Were it cut off, the file
+// would have no end, and a player would wait at it for more, as at a live
+// match. If no tick comes, an alarm ends the program 10 s later anyway (on
+// Windows, another Ctrl+C). Without a recording, and at another signal more
+// than 2 s after the first, the signal does what it did before. (One stop can
+// come as two signals: to the program and to its process group, as from
+// timeout(1), or SIGINT and then SIGTERM.)
+static void (*g_nnbDemoSignalBefore[2])(int) = { SIG_DFL, SIG_DFL };
+static volatile time_t g_nnbDemoSignalAt;
+
+static inline void NNB_DemoOnSignal(int sig)
+{
+    int const k = sig == SIGTERM ? 1 : 0;
+    if (g_nnbDemoMode == NNB_DEMOMODE_RECORD && g_nnbDemoStopSignal && time(nullptr) - g_nnbDemoSignalAt < 2)
+    {
+        signal(sig, NNB_DemoOnSignal);   // (the same stop)
+        return;
+    }
+    if (g_nnbDemoMode == NNB_DEMOMODE_RECORD && !g_nnbDemoStopSignal)
+    {
+        g_nnbDemoStopSignal = sig;
+        g_nnbDemoSignalAt = time(nullptr);
+#if !defined _WIN32 && !defined __EMSCRIPTEN__
+        static char const text[] = "\nStopping: the demo being recorded is closed first.\n";
+        ssize_t const wrote = write(2, text, sizeof(text) - 1);
+        (void)wrote;
+        alarm(10);
+#endif
+        signal(sig, NNB_DemoOnSignal);   // (Windows puts back the default before it calls)
+        return;
+    }
+    signal(sig, g_nnbDemoSignalBefore[k]);
+    raise(sig);
+}
+
+static inline void NNB_DemoCatchSignals(void)
+{
+    static bool done;
+    if (done)
+        return;
+    done = true;
+    int const sigs[2] = { SIGINT, SIGTERM };
+    for (int k = 0; k < 2; k++)
+    {
+        auto const before = signal(sigs[k], NNB_DemoOnSignal);
+        g_nnbDemoSignalBefore[k] = before == SIG_ERR ? SIG_DFL : before;
+    }
+}
+
 template <typename Game>
 static inline bool NNB_DemoRecStart(nnb_demorec_t *r, Game &g, const char *path, int rate, const nnb_demorec_t *before = nullptr)
 {
@@ -498,6 +554,7 @@ static inline bool NNB_DemoRecStart(nnb_demorec_t *r, Game &g, const char *path,
         NNB_DemoRecStop(open, game);
     });
     (void)atEnd;
+    NNB_DemoCatchSignals();
     uint8_t h[NNB_DEMO_HEAD];
     memcpy(h, NNB_DEMO_MAGIC, 8);
     NNB_StatePut32(h + 8, NNB_DEMO_VERSION);
@@ -542,6 +599,11 @@ static inline void NNB_DemoRecNewCount(nnb_demorec_t *r)
 template <typename Game>
 static inline void NNB_DemoRecTick(nnb_demorec_t *r, Game &g, int rate)
 {
+    if (g_nnbDemoStopSignal && g_nnbDemoMode == NNB_DEMOMODE_RECORD)
+    {
+        g.say(g_nnbDemoStopSignal == SIGINT ? "Stopped (SIGINT): the demo is closed." : "Stopped (SIGTERM): the demo is closed.");
+        exit(EXIT_SUCCESS);            // (the demo is closed at exit: NNB_DemoRecStart)
+    }
     if (g_nnbDemoMode == NNB_DEMOMODE_PLAY)
         return;
     NNB_DemoLivePoll();

@@ -26,5 +26,6 @@ int SW_DemoSmooth(void);        // how far the picture is between two ticks, of 
 // latejoin.cpp: the whole state of the match, and back.
 uint8_t *SW_DemoState(int32_t *size);
 const char *SW_DemoLoad(const uint8_t *bytes, int32_t size, bool newLevel);
+void SW_DemoEndLevel(void);       // the demo's level is taken down, if it has one (latejoin.cpp)
 
 #endif

@@ -2263,6 +2263,20 @@ uint8_t *SW_DemoState(int32_t *size)
     return out;
 }
 
+// Whether a demo's state has set up a level (InitLevel): the one thing to take
+// down before another, or at the demo's end. A demo that could not begin (it
+// is of other game data, say) has none, and TerminateLevel on nothing set up
+// goes through lists that were never made.
+static bool s_demoLevelUp;
+
+void SW_DemoEndLevel(void)
+{
+    if (!s_demoLevelUp)
+        return;
+    s_demoLevelUp = false;
+    TerminateLevel();
+}
+
 // The world becomes the state's; <newLevel>: the level it is of is not loaded.
 // NULL, or why it could not.
 const char *SW_DemoLoad(const uint8_t *bytes, int32_t size, bool newLevel)
@@ -2301,10 +2315,8 @@ const char *SW_DemoLoad(const uint8_t *bytes, int32_t size, bool newLevel)
     if (newLevel)
     {
         // As a newcomer to a match does (SW_NetLateJoinClient).
-        static bool loaded;
-        if (loaded)
-            TerminateLevel();
-        loaded = true;
+        SW_DemoEndLevel();
+        s_demoLevelUp = true;
         Level = (short)level;
         Skill = (short)skill;
         gNet = rules;

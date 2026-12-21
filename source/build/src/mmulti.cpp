@@ -1881,6 +1881,7 @@ int g_nnbStateKb = 0;     // --statekb: KB a second to one player at most (0: no
 int g_nnbNoLagComp = 0;   // --nolagcomp: a host takes no player's shots back in time (glue/nnbrewind.h)
 int  g_nnbDemoMode = NNB_DEMOMODE_NONE;   // demos (glue/nnbdemo.h)
 char g_nnbDemoRecord[1024], g_nnbDemoPlay[1024];
+volatile int g_nnbDemoStopSignal = 0;   // (NNB_DemoOnSignal)
 int g_nnbZeroPing = 1;    // --zeroping: what of this player's own doing is shown at once (NNB_ZPF_*, glue/nnbzpfields.h); 0: off
 int g_nnbZpMatch = 0;     // the match's projectiles and environment (NNB_ZPF_MATCH), as the host stamps them in the inputs
 // Set while the match is run ahead of itself on this computer, to show what
