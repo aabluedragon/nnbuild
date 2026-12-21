@@ -94,7 +94,9 @@ int g_chosenWeapon;
 
 bool Gun_IsShown(int nPlayer)
 {
-    return !g_gunAhead && g_nnbZeroPing && nPlayer == nLocalPlayer && ExNet_AsyncPlayer();
+    // (Not in the match run ahead, net_ahead.cpp: what that shows is not on
+    // the gun's record.)
+    return !g_gunAhead && !g_nnbAhead && g_nnbZeroPing && nPlayer == nLocalPlayer && ExNet_AsyncPlayer();
 }
 
 int32_t Gun_AheadNow(void)
@@ -720,7 +722,7 @@ void MoveWeapons(short nPlayer)
 
         PlayerList[nPlayer].nWeaponFrame++;
 
-        if (!g_gunAhead && ++dword_96E22 >= 15) {
+        if (!g_gunAhead && !g_nnbAhead && ++dword_96E22 >= 15) {
             dword_96E22 = 0;
         }
 
@@ -1022,7 +1024,7 @@ loc_flag:
         {
             // (The light is this computer's own: it comes with the shot that is shown.)
             if (g_gunAhead ? NNB_ZpAhead(s_ahead.tick, NNB_ZP_FLASH)
-                           : !Gun_IsShown(nPlayer) || !NNB_ZpMatch(ExNet_PresentationTick(), NNB_ZP_FLASH))
+                           : !g_nnbAhead && (!Gun_IsShown(nPlayer) || !NNB_ZpMatch(ExNet_PresentationTick(), NNB_ZP_FLASH)))
             {
                 BuildFlash(nPlayer, sprite[nPlayerSprite].sectnum, 512);
                 AddFlash(
@@ -1237,8 +1239,8 @@ loc_flag:
                             int const nPitch = (fix16_to_int(
                                 sPlayerInput[nPlayer].horizon) - 92) << 2;
                             if (!g_gunAhead)
-                                BuildKexPlayerFlameProjectile(nPlayerSprite,
-                                                              nPitch);
+                                Bullet_CatchUp(BuildKexPlayerFlameProjectile(nPlayerSprite, nPitch),
+                                               nPlayer);   // NNBuild: on by the shooter's lag (--zeroping projectiles)
                             break;
                         }
                         if (var_38) {
@@ -1296,8 +1298,12 @@ loc_flag:
                     }
                     if (BulletHitsAtOnce(nAmmoType) && Gun_IsShown(nPlayer))
                         NNB_ZpMatch(ExNet_PresentationTick(), NNB_ZP_SHOT | nAmmoType);
-                    BuildBullet(nPlayerSprite, nAmmoType, ebp, ebx, nHeight,
-                                nShotAngle, var_50, var_1C);
+                    {
+                        int const nBullet = BuildBullet(nPlayerSprite, nAmmoType, ebp, ebx, nHeight,
+                                                        nShotAngle, var_50, var_1C);
+                        if (!BulletHitsAtOnce(nAmmoType))
+                            Bullet_CatchUp(nBullet, nPlayer);   // a projectile: on by the shooter's lag (--zeroping projectiles)
+                    }
                     break;
                 }
 
@@ -1358,7 +1364,7 @@ loc_flag:
                     if (!g_kexMode && sPlayerInput[nPlayer].nTarget >= 0)
                         var_50 = sPlayerInput[nPlayer].nTarget + 10000;
                     for (int i = 0; i < nBolts && !g_gunAhead; i++)
-                        BuildBullet(nPlayerSprite, 18, ebp, ebx, nHeight, nAngle, var_50, var_1C);
+                        Bullet_CatchUp(BuildBullet(nPlayerSprite, 18, ebp, ebx, nHeight, nAngle, var_50, var_1C), nPlayer);
                     if (!g_gunAhead)
                         KexManacle_LastShot = nBolts;
                     s_manacleCharge[nPlayer] = 0;
@@ -1548,14 +1554,19 @@ int Gun_WeaponInHand(void)
 
 static void DrawWeaponsNow(int smooth);
 
+static bool s_drawingAhead;  // testing aid (NNB_WEAPONLOG)
+
 void DrawWeapons(int smooth)
 {
+    s_drawingAhead = false;
     if (!s_ahead.shown || PlayerList[nLocalPlayer].nHealth <= 0 || PlayerList[nLocalPlayer].nCurrentWeapon >= kWeaponMummified)
         return DrawWeaponsNow(smooth);
     GunMine match;
     GunTake(&match);
     GunPut(s_aheadView);
+    s_drawingAhead = true;
     DrawWeaponsNow(smooth);
+    s_drawingAhead = false;
     GunPut(match);
 }
 
@@ -1672,6 +1683,7 @@ static void DrawWeaponsNow(int smooth)
 
     int const drawFrame = PlayerList[nLocalPlayer].nWeaponFrame;
     int const drawState = var_34;
+    NNB_ZpDrawnLog(nWeapon, drawState, drawFrame, s_drawingAhead);   // testing aid
     if (nWeapon == 3 && drawState == 1) {
         // If the weapon is the flamer, draw the pilot light that sits at the muzzle.
         seq_DrawPilotLightSeq(xOffset, yOffset);

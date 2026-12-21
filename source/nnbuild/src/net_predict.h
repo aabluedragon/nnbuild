@@ -79,8 +79,11 @@ void Net_ResetEffects(void);
 
 // Returns true if we're in a valid predictable state and context for the local player.
 // Predictable sounds and display events for the local player come from prediction.
+extern int g_nnbAhead;   // the match run ahead (glue/nnbahead.h): nothing of it is heard or seen as it runs
 static inline bool Net_InPredictableState(int32_t spriteNum = -1)
 {
+    if (g_nnbAhead)
+        return false;
     if (numplayers > 1)
     {
         auto const p = g_player[myconnectindex].ps;

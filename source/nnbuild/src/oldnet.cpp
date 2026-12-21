@@ -272,6 +272,7 @@ static void Net_LoadLateJoinState(void);
 static void Net_DropLaggard(int32_t slot);
 static nnb_chunkin_t snapshotIn;   // the pieces of the state, put together (glue/nnblatejoin.h)
 static uint8_t *Net_BuildLateJoinState(int32_t *outLen, bool forRepair = false);
+static int32_t lateJoinStateCap;   // of the block Net_BuildLateJoinState returned, when written in place (else 0)
 static void Net_ResyncNewCount(void);
 static void Net_ResyncGotAsk(int32_t from, int why, int32_t tick, int32_t base);
 static void Net_ResyncGotPiece(const uint8_t *piece, int len);
@@ -481,8 +482,12 @@ static void Net_RewindBound(int32_t slot, input_t &in)
 {
     uint32_t const age = NNB_RewindAllowed(Net_RewindAge(in), mmulti_slotrtt(slot), REALGAMETICSPERSEC, g_dukeRewindLead[slot],
                                            g_nnbNoLagComp != 0);
-    in.extbits = (in.extbits & ~EXTBIT_REWIND_MASK) | (age << EXTBIT_REWIND_SHIFT);
+    in.extbits = (in.extbits & ~(EXTBIT_REWIND_MASK | EXTBIT_ZPMATCH_MASK)) | (age << EXTBIT_REWIND_SHIFT)
+                 | (NNB_ZpMatchStamp() << EXTBIT_ZPMATCH_SHIFT);
 }
+
+// The fields of --zeroping the host stamped on an input (glue/nnbzpfields.h).
+int Net_ZpMatchOf(input_t const &in) { return NNB_ZpMatchOf(((uint32_t)in.extbits & EXTBIT_ZPMATCH_MASK) >> EXTBIT_ZPMATCH_SHIFT); }
 
 // At the start of a tick, before it is counted: where everybody is.
 void Net_RewindRecord(void)
@@ -510,7 +515,15 @@ int Net_RewindOthers(int playerNum, net_rewound_t *out)
     if (!age)
         return 0;
     // The tick being run is movefifoplc-1 (it is counted at its start).
-    int32_t const tick = movefifoplc - 1 - (int32_t)age;
+    return Net_RewindOthersAt(playerNum, movefifoplc - 1 - (int32_t)age, out);
+}
+
+// The same, to where they stood at the start of <tick>.
+int Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out)
+{
+    // (In the match run ahead the others stand where this player sees them.)
+    if (ud.multimode < 2 || oldnet_predicting || g_nnbAhead || (unsigned)playerNum >= MAXPLAYERS)
+        return 0;
     int n = 0;
     for (int ALL_PLAYERS(q))
     {
@@ -555,7 +568,7 @@ static void Net_AsyncCarry(input_t &carry, input_t const &late)
     if (carry.bits & SK_WEAPON_MASK)
         bits &= ~SK_WEAPON_MASK;
     carry.bits |= bits;
-    carry.extbits |= late.extbits & ~EXTBIT_REWIND_MASK;   // (how old its view was is the next input's to say)
+    carry.extbits |= late.extbits & ~(EXTBIT_REWIND_MASK | EXTBIT_ZPMATCH_MASK);   // (how old its view was is the next input's to say)
 }
 
 static void Net_AsyncTakeCarry(input_t &in, input_t &carry)
@@ -1723,7 +1736,7 @@ void Net_HandleInput(void)
     // Lag compensation (glue/nnbrewind.h): how many ticks old the view is that
     // this input is made in: its number less the ticks this machine has run.
     // (Not in lockstep, whose inputs are not the host's to bound.)
-    netInput.extbits &= ~EXTBIT_REWIND_MASK;
+    netInput.extbits &= ~(EXTBIT_REWIND_MASK | EXTBIT_ZPMATCH_MASK);
     if (g_netAsyncMode && numplayers >= 2 && !g_nnbNoLagComp)
         netInput.extbits |= NNB_RewindOwn(g_player[myconnectindex].movefifoend, movefifoplc) << EXTBIT_REWIND_SHIFT;
 
@@ -3685,6 +3698,7 @@ static uint8_t *Net_BuildLateJoinState(int32_t *outLen, bool forRepair)
     NNB_StateAdd(&sw, "TICK", tickBytes, tw.len);
 
     uint8_t *snap = NNB_StateFinish(&sw, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT, (uint32_t)movefifoplc, !forRepair, outLen);
+    lateJoinStateCap = (snap && snap == mem) ? memCap : 0;
     if (!haveSave)
     {
         free(snap);
@@ -3993,7 +4007,7 @@ static void Net_ResyncGotPiece(const uint8_t *piece, int len)
 // its tick the next one to run. Returns NULL, or why it could not.
 // <stream>: one of the states that come all the time (the state stream): it
 // says nothing.
-static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick, bool stream = false)
+static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick, bool stream = false, bool ahead = false)
 {
     double const t0 = timerGetFractionalTicks();
     nnb_state_t state;
@@ -4049,7 +4063,8 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     int const viewPalette = viewer ? viewer->palette : -1;
     static decltype(show2dsector) myMap;
     Bmemcpy(myMap, show2dsector, sizeof(myMap));
-    S_ResyncNoteVoices();   // what it hears goes on
+    if (!ahead)
+        S_ResyncNoteVoices();   // what it hears goes on
     // A model's animation clock is the drawing code's, counted on this
     // computer's clock: the host's, taken ten times a second, would start
     // every model's animation again each time.
@@ -4083,7 +4098,8 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     if (g_player[screenpeek].ps && viewPalette == g_player[screenpeek].ps->palette)
         g_restorePalette = restorePalette;
     Bmemcpy(show2dsector, myMap, sizeof(myMap));
-    S_ResyncStopStrayVoices();
+    if (!ahead)
+        S_ResyncStopStrayVoices();
     if (stream)
         for (int32_t i = 0; i < MAXSPRITES; i++)
             if (sprite[i].statnum != MAXSTATUS && myModels[i].statnum != MAXSTATUS && sprite[i].picnum == myModels[i].picnum)
@@ -4099,6 +4115,13 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     // Play on from the state's tick: the ticks since are run again from the
     // inputs in the FIFO, by the tick loop.
     movefifoplc = tick;
+    // (The match run ahead is taken back to where it was: the prediction and
+    // the sync check go on as they were.)
+    if (ahead)
+    {
+        *outTick = tick;
+        return nullptr;
+    }
     Net_InitializePredictionKeepView();
     NNB_SyncRewind(&g_syncCheck, tick);
     // World changes the host scheduled that had fired since.
@@ -4123,6 +4146,100 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     }
     *outTick = tick;
     return nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// The match run ahead of itself (zero ping, glue/nnbahead.h, net_ahead.cpp):
+// its state is written as for the state stream and taken back in place after
+// each run. Kept beside it: what of this computer's own a tick changes and a
+// load does not put back.
+// ---------------------------------------------------------------------------
+extern int user_quote_time[MAXUSERQUOTES];
+static uint8_t *aheadState;
+static int32_t aheadLen, aheadCap;
+static struct
+{
+    interp_int32_t interps[MAXINTERPOLATIONS];
+    int32_t interpolationCnt;
+    int startOfDynamic;
+    unsigned int moveThingsCount;
+    int userQuoteTime[MAXUSERQUOTES];
+    int pub, pus, showShareware;
+    char rtsPlaying, earthquakeTime;
+    int16_t cameraSprite;
+    int32_t eog;
+    short globalRandom;
+    randomseed_t random;
+    int32_t randomSeed;
+    struct { int16_t cur; uint32_t tims; } models[MAXSPRITES];
+} aheadKeep;
+
+bool Net_AheadSave(void)
+{
+    // The last state's block is written over (G_GiveSaveMemory).
+    if (aheadState && aheadCap)
+        G_GiveSaveMemory(aheadState, aheadCap);
+    else
+        free(aheadState);
+    aheadState = Net_BuildLateJoinState(&aheadLen, true);
+    aheadCap = lateJoinStateCap;
+    if (!aheadState)
+        return false;
+    auto &k = aheadKeep;
+    k.interpolationCnt = g_interpolationCnt;
+    Bmemcpy(k.interps, interps, sizeof(interps[0]) * g_interpolationCnt);
+    k.startOfDynamic = startofdynamicinterpolations;
+    k.moveThingsCount = g_moveThingsCount;
+    Bmemcpy(k.userQuoteTime, user_quote_time, sizeof(k.userQuoteTime));
+    k.pub = pub, k.pus = pus, k.showShareware = g_showShareware;
+    k.rtsPlaying = g_RTSPlaying, k.earthquakeTime = g_earthquakeTime;
+    k.cameraSprite = ud.camerasprite;
+    k.eog = ud.eog;
+    k.globalRandom = g_globalRandom, k.random = g_random, k.randomSeed = randomseed;
+    for (int32_t i = 0; i < MAXSPRITES; i++)
+        k.models[i] = { spriteext[i].mdanimcur, spriteext[i].mdanimtims };
+    return true;
+}
+
+bool Net_AheadRestore(void)
+{
+    int32_t tick = 0;
+    const char *const err = aheadState ? Net_ResyncLoad(aheadState, aheadLen, &tick, false, true) : "nothing was kept";
+    auto const &k = aheadKeep;
+    g_interpolationCnt = k.interpolationCnt;
+    Bmemcpy(interps, k.interps, sizeof(interps[0]) * k.interpolationCnt);
+    startofdynamicinterpolations = k.startOfDynamic;
+    g_moveThingsCount = k.moveThingsCount;
+    Bmemcpy(user_quote_time, k.userQuoteTime, sizeof(k.userQuoteTime));
+    pub = k.pub, pus = k.pus, g_showShareware = k.showShareware;
+    g_RTSPlaying = k.rtsPlaying, g_earthquakeTime = k.earthquakeTime;
+    ud.camerasprite = k.cameraSprite;
+    ud.eog = k.eog;
+    g_globalRandom = k.globalRandom, g_random = k.random, randomseed = k.randomSeed;
+    for (int32_t i = 0; i < MAXSPRITES; i++)
+        spriteext[i].mdanimcur = k.models[i].cur, spriteext[i].mdanimtims = k.models[i].tims;
+    if (err)
+        LOG_F(WARNING, "Zero ping: the match run ahead could not be taken back (%s)", err);
+    return !err;
+}
+
+// A player's input in the tick being run ahead: as far as this computer has
+// the player's inputs (this player's own in the run, not in the run without
+// it), none after them. Nothing in it that is not the game's: pausing, saving.
+void Net_AheadInput(int playerNum, input_t *out)
+{
+    int32_t const tick = movefifoplc;
+    auto const &pl = g_player[playerNum];
+    bool const own = playerNum == myconnectindex;
+    if ((own && g_nnbAhead != 1) || tick >= pl.movefifoend || pl.isBot)
+    {
+        *out = {};
+        return;
+    }
+    *out = inputfifo[tick & (MOVEFIFOSIZ - 1)][playerNum];
+    out->bits &= ~(BIT(SK_PAUSE) | BIT(SK_MULTIFLAG));
+    if (own)
+        out->extbits &= ~(EXTBIT_REWIND_MASK | EXTBIT_ZPMATCH_MASK);
 }
 
 // ---------------------------------------------------------------------------

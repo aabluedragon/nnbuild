@@ -363,8 +363,13 @@ static void analyzesprites()
     if (s_kexSpriteInterpolationTest < 0)
         s_kexSpriteInterpolationTest = g_kexMode && Bgetenv("NNB_KEX_SPRITE_INTERP_TEST") ? 0 : -2;
 
+    // What this player's own shots hit (glue/nnbzeroping.h) is added last,
+    // smoothed or not.
     if (!g_kexMode || s_kexSpriteSmoothRatio >= 65536)
+    {
+        NNB_ZpAddTsprites();
         return;
+    }
 
     for (int i = 0; i < spritesortcnt; i++)
     {
@@ -602,7 +607,29 @@ void viewDo3rdPerson(int nSprite, vec3_t* v, short* nSector, short nAngle, int h
     sp->cstat = bakcstat;
 }
 
+static void DrawView_(int smoothRatio);
+
+// NNBuild: what this player did is drawn as the match will have it (zero
+// ping: the match run ahead, glue/nnbahead.h, net_ahead.cpp).
 void DrawView(int smoothRatio)
+{
+    NNB_AheadDrawBegin(smoothRatio);
+    DrawView_(smoothRatio);
+    NNB_AheadDrawEnd();
+}
+
+// NNBuild: the sprite pass on the run ahead's tsprites (net_ahead.cpp). What
+// it picks to aim at, and the creepy sounds' timer it sets, stay the match's.
+void View_AheadAnalyze(void)
+{
+    short const keepTarget = besttarget;
+    short const keepCreepy = nCreepyTimer;
+    analyzesprites();
+    besttarget = keepTarget;
+    nCreepyTimer = keepCreepy;
+}
+
+static void DrawView_(int smoothRatio)
 {
     if (PlayerList[nLocalPlayer].nSprite < 0)
         return;

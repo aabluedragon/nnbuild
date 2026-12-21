@@ -1599,7 +1599,9 @@ void SW_NetResyncTestSlowTick(void)
         NNB_ResyncTestSlowTick((int32_t)movefifoplc);
 }
 
-int SW_NetResyncRerun(void) { return s_resyncRerun || SW_DemoQuiet(); }
+// (And a tick of the match run ahead, glue/nnbahead.h: nothing of it is heard,
+// said or kept but the state, which is taken back.)
+int SW_NetResyncRerun(void) { return s_resyncRerun || SW_DemoQuiet() || g_nnbAhead; }
 int SW_NetResyncQuiet(void) { return s_resyncRerun || NNB_ResyncPlayerQuiet(&s_resyncPlayer); }
 int SW_NetResyncGaveUp(void) { return s_resyncGaveUp; }
 
@@ -1659,6 +1661,176 @@ void SW_NetResyncNewCount(void)
 // could not.
 // <stream>: one of the states that come all the time (the state stream). It
 // says nothing, and leaves the prediction of this player going.
+// What is this computer's own and is inside the structures a saved game
+// holds, kept over an in-place load (ResyncLoad; the match run ahead,
+// SW_NetAheadRestore): every player's input and how much of it is here, and
+// how many barriers each has been to (what has come over the network, which
+// the host's copy of is the host's); this player's view; the fade of the
+// screen, which each computer works out for the player it shows.
+struct ResyncOwn
+{
+    struct
+    {
+        SW_PACKET fifo[MOVEFIFOSIZ];
+        unsigned int end;
+        int ready;
+        // The voices of this computer's sound that a player's words and the
+        // nuke's countdown are heard on.
+        SWBOOL talking;
+        int talkNum, talkHandle, nukeHandle;
+    } kept[MAX_SW_PLAYERS_REG];
+    ResyncView view;
+    short fadeAmt, fadeTics;
+    unsigned char startColor;
+    SWBOOL nightVision;
+    unsigned char tempPal[sizeof(Player[0].temp_pal)];
+    SWBOOL wasPaused;
+    // The music of a boss is this computer's own as well: it begins when this
+    // player first sees the boss, as the screen is drawn (BossHealthMeter),
+    // and a saved game holds that it did.
+    SWBOOL bossSeen[3];
+    short bossWas[3];
+
+    // Before the load: Values() and Begin(). (<inputs>: the input queues
+    // too; the run ahead leaves them alone. The run ahead keeps the values
+    // before it runs, and they are this computer's of that moment.)
+    void Keep(bool inputs = true)
+    {
+        Values(inputs);
+        Begin();
+    }
+
+    void Values(bool inputs = true)
+    {
+        for (int i = 0; i < MAX_SW_PLAYERS_REG && inputs; i++)
+        {
+            memcpy(kept[i].fifo, Player[i].inputfifo, sizeof(kept[i].fifo));
+            kept[i].end = Player[i].movefifoend;
+            kept[i].ready = Player[i].playerreadyflag;
+        }
+        for (int i = 0; i < MAX_SW_PLAYERS_REG; i++)
+        {
+            kept[i].talking = Player[i].PlayerTalking;
+            kept[i].talkNum = Player[i].TalkVocnum;
+            kept[i].talkHandle = Player[i].TalkVocHandle;
+            kept[i].nukeHandle = Player[i].nukevochandle;
+        }
+        ResyncKeepView(&view);
+        PLAYERp const shown = Player + screenpeek;
+        fadeAmt = shown->FadeAmt, fadeTics = shown->FadeTics;
+        startColor = shown->StartColor;
+        nightVision = shown->NightVision;
+        memcpy(tempPal, shown->temp_pal, sizeof(tempPal));
+        wasPaused = GamePaused;
+        extern SWBOOL serpwasseen, sumowasseen, zillawasseen;
+        extern short BossSpriteNum[3];
+        bossSeen[0] = serpwasseen, bossSeen[1] = sumowasseen, bossSeen[2] = zillawasseen;
+        memcpy(bossWas, BossSpriteNum, sizeof(bossWas));
+    }
+
+    // (<sounds>: their sprites are looked at after the load; the run ahead
+    // has the same sprites again, and holds the sounds as they are.)
+    void Begin(bool sounds = true)
+    {
+        // The weapons on screen are made anew by the load: where each was
+        // drawn last goes with it to the new one (predict.cpp).
+        PredictWeaponsKeep();
+        // What this computer hears goes on: its sounds are not stopped as a
+        // loaded game's are (sounds.cpp).
+        if (sounds)
+            Sounds3DKeepBegin();
+        else
+            Sounds3DHold(TRUE);
+    }
+
+    // After it.
+    void PutInputs(bool inputs = true)
+    {
+        for (int i = 0; i < MAX_SW_PLAYERS_REG && inputs; i++)
+        {
+            memcpy(Player[i].inputfifo, kept[i].fifo, sizeof(kept[i].fifo));
+            Player[i].movefifoend = kept[i].end;
+            Player[i].playerreadyflag = kept[i].ready;
+        }
+        for (int i = 0; i < MAX_SW_PLAYERS_REG; i++)
+        {
+            Player[i].PlayerTalking = kept[i].talking;
+            Player[i].TalkVocnum = kept[i].talkNum;
+            Player[i].TalkVocHandle = kept[i].talkHandle;
+            Player[i].nukevochandle = kept[i].nukeHandle;
+        }
+    }
+
+    // (<palettes>: the two fades that stay are looked at again; not after the
+    // run ahead, which leaves the palette as it was.)
+    void PutView(bool palettes = true)
+    {
+        ResyncPutView(&view);
+        // The screen is faded as it was; the two fades that stay for as long
+        // as their cause does (under water, night vision) are looked at again.
+        PLAYERp const pp = Player + screenpeek;
+        pp->FadeAmt = fadeAmt;
+        pp->FadeTics = fadeTics;
+        pp->StartColor = startColor;
+        pp->NightVision = nightVision;
+        memcpy(pp->temp_pal, tempPal, sizeof(tempPal));
+        if (palettes)
+        {
+            DoPlayerDivePalette(pp);
+            DoPlayerNightVisionPalette(pp);
+        }
+        // The numbers on the status bar are drawn once and stay until they
+        // change; they are this computer's own (the host draws none for this
+        // player) and went with the state it had. They are drawn again.
+        SetRedrawScreen(Player + myconnectindex);
+        if (GamePaused != wasPaused)
+            PauseMultiPlayHere(GamePaused);
+    }
+};
+
+// The match run ahead (glue/nnbahead.h, net_ahead.cpp): the match's state,
+// kept, and taken back after the run as it was. All of it is this computer's
+// own of a moment ago: nothing in it is the host's.
+static uint8_t *s_aheadImage;
+static size_t s_aheadBytes, s_aheadCap;
+static int32_t s_aheadTick;
+static ResyncOwn s_aheadOwn;
+static bool s_aheadKept;
+
+bool SW_NetAheadSave(void)
+{
+    s_aheadKept = SW_SaveNetAhead(&s_aheadImage, &s_aheadCap, &s_aheadBytes);
+    s_aheadTick = (int32_t)movefifoplc;
+    s_aheadOwn.Values(false);
+    return s_aheadKept;
+}
+
+bool SW_NetAheadRestore(void)
+{
+    if (!s_aheadKept)
+        return false;
+    s_aheadOwn.Begin(false);
+    int const failed = SW_LoadNetStreamInPlace(s_aheadImage, s_aheadBytes);
+    Sounds3DHold(FALSE);
+    s_aheadOwn.PutInputs(false);
+    if (failed)
+    {
+        LOG_F(ERROR, "Zero ping: the match run ahead could not be taken back; leaving the match");
+        QuitFlag = TRUE;
+        ready2send = 0;
+        return false;
+    }
+    CommPlayers = 0;
+    int i;
+    TRAVERSE_CONNECT(i)
+        CommPlayers++;
+    s_aheadOwn.PutView(false);
+    movefifoplc = (unsigned int)s_aheadTick;
+    PredictWeaponsPut();
+    PredictKeep(s_aheadTick, FALSE);
+    return true;
+}
+
 static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick, bool stream = false)
 {
     double const t0 = timerGetFractionalTicks();
@@ -1695,52 +1867,13 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     // barriers each has been to (what has come over the network, which the
     // host's copy of is the host's); this player's view; the fade of the
     // screen, which each computer works out for the player it shows.
-    struct KeptInput
-    {
-        SW_PACKET fifo[MOVEFIFOSIZ];
-        unsigned int end;
-        int ready;
-        // The voices of this computer's sound that a player's words and the
-        // nuke's countdown are heard on.
-        SWBOOL talking;
-        int talkNum, talkHandle, nukeHandle;
-    };
-    static KeptInput kept[MAX_SW_PLAYERS_REG];
-    for (i = 0; i < MAX_SW_PLAYERS_REG; i++)
-    {
-        memcpy(kept[i].fifo, Player[i].inputfifo, sizeof(kept[i].fifo));
-        kept[i].end = Player[i].movefifoend;
-        kept[i].ready = Player[i].playerreadyflag;
-        kept[i].talking = Player[i].PlayerTalking;
-        kept[i].talkNum = Player[i].TalkVocnum;
-        kept[i].talkHandle = Player[i].TalkVocHandle;
-        kept[i].nukeHandle = Player[i].nukevochandle;
-    }
-    ResyncView view;
-    ResyncKeepView(&view);
-    PLAYERp const shown = Player + screenpeek;
-    short const fadeAmt = shown->FadeAmt, fadeTics = shown->FadeTics;
-    unsigned char const startColor = shown->StartColor;
-    SWBOOL const nightVision = shown->NightVision;
-    static unsigned char tempPal[sizeof(shown->temp_pal)];
-    memcpy(tempPal, shown->temp_pal, sizeof(tempPal));
-    SWBOOL const wasPaused = GamePaused;
-    // The music of a boss is this computer's own as well: it begins when this
-    // player first sees the boss, as the screen is drawn (BossHealthMeter),
-    // and a saved game holds that it did.
+    static ResyncOwn own;
+    own.Keep();
     extern SWBOOL serpwasseen, sumowasseen, zillawasseen;
     extern short BossSpriteNum[3];
     extern uint8_t RedBookSong[40];
-    SWBOOL const bossSeen[3] = { serpwasseen, sumowasseen, zillawasseen };
-    short bossWas[3];
-    memcpy(bossWas, BossSpriteNum, sizeof(bossWas));
-
-    // The weapons on screen are made anew by the load: where each was drawn
-    // last goes with it to the new one (predict.cpp).
-    PredictWeaponsKeep();
-    // What this computer hears goes on: its sounds are not stopped as a
-    // loaded game's are (sounds.cpp).
-    Sounds3DKeepBegin();
+    auto const &bossSeen = own.bossSeen;
+    auto const &bossWas = own.bossWas;
     int const failed = SW_LoadNetStateInPlace(save, (size_t)saveSize);
     NNB_StateFree(&state);
     int soundsEnded = 0;
@@ -1750,16 +1883,7 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
         return "it does not fit this version of the game";
     }
 
-    for (i = 0; i < MAX_SW_PLAYERS_REG; i++)
-    {
-        memcpy(Player[i].inputfifo, kept[i].fifo, sizeof(kept[i].fifo));
-        Player[i].movefifoend = kept[i].end;
-        Player[i].playerreadyflag = kept[i].ready;
-        Player[i].PlayerTalking = kept[i].talking;
-        Player[i].TalkVocnum = kept[i].talkNum;
-        Player[i].TalkVocHandle = kept[i].talkHandle;
-        Player[i].nukevochandle = kept[i].nukeHandle;
-    }
+    own.PutInputs();
     // A state ahead of this computer's own input (async: it had fallen far
     // behind the match and made no input meanwhile, UpdateInputs()): the
     // game runs no tick until its own input is ahead of the game again. Its
@@ -1816,25 +1940,7 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
 
     if (!InPlayerList(screenpeek))
         screenpeek = myconnectindex;
-    ResyncPutView(&view);
-    {
-        // The screen is faded as it was; the two fades that stay for as long
-        // as their cause does (under water, night vision) are looked at again.
-        PLAYERp const pp = Player + screenpeek;
-        pp->FadeAmt = fadeAmt;
-        pp->FadeTics = fadeTics;
-        pp->StartColor = startColor;
-        pp->NightVision = nightVision;
-        memcpy(pp->temp_pal, tempPal, sizeof(tempPal));
-        DoPlayerDivePalette(pp);
-        DoPlayerNightVisionPalette(pp);
-    }
-    // The numbers on the status bar are drawn once and stay until they
-    // change; they are this computer's own (the host draws none for this
-    // player) and went with the state it had. They are drawn again.
-    SetRedrawScreen(Player + myconnectindex);
-    if (GamePaused != wasPaused)
-        PauseMultiPlayHere(GamePaused);
+    own.PutView();
 
     // Play on from the state's tick: the tick loop runs the ticks since again
     // from the input in the queues. The check values of a tick are worked out

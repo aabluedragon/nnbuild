@@ -18,6 +18,12 @@
 
 #include "vfs.h"
 
+// NNBuild: 1 while the match is run ahead on this computer (mmulti.cpp,
+// glue/nnbahead.h). The run is put back after it and its ticks are run again
+// for real: what the screen looks like is not changed by it (a death, a dive,
+// night vision or a flash would stay on screen after the run).
+extern int g_nnbAhead;
+
 uint8_t *basepaltable[MAXBASEPALS] = { palette };
 uint8_t basepalreset=1;
 uint8_t curbasepal;
@@ -664,6 +670,9 @@ void paletteMakeLookupTable(int32_t palnum, const char *remapbuf, uint8_t r, uin
 //
 void paletteSetColorTable(int32_t id, uint8_t const * const table)
 {
+    if (g_nnbAhead)
+        return;
+
     if (basepaltable[id] == NULL)
         basepaltable[id] = (uint8_t *) Xmalloc(768);
 
@@ -698,6 +707,9 @@ void videoSetPalette(char dabrightness, uint8_t dapalid, uint8_t flags)
 {
     int32_t i, j;
     const uint8_t *dapal;
+
+    if (g_nnbAhead)
+        return;
 
 #ifdef USE_OPENGL
     int32_t paldidchange;
@@ -822,6 +834,9 @@ static void paletteSetFade(uint8_t offset)
 //
 void videoFadePalette(uint8_t r, uint8_t g, uint8_t b, uint8_t offset)
 {
+    if (g_nnbAhead)
+        return;
+
     palfadergb.r = r;
     palfadergb.g = g;
     palfadergb.b = b;

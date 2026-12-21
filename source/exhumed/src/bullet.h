@@ -58,6 +58,9 @@ void SetBulletEnemy(short nBullet, short nEnemy);
 bool BulletHitsAtOnce(int nType);
 void ShowBulletAhead(int nPlayer, int nType, int nHeight, int nAngle, int nAim);
 int BuildBullet(short nSprite, int nType, int ebx, int ecx, int val1, int nAngle, int val2, int val3);
+// NNBuild: bullet <nBullet>, just fired by player <nPlayer>, is moved on by
+// that player's lag (--zeroping projectiles; glue/nnbrewind.h).
+void Bullet_CatchUp(int nBullet, int nPlayer);
 // KEX A_FireProjectile: callback distance is added to the source actor's
 // authored radius; height and speed are in retail KEX units.  Homing thrust
 // means the projectile curves its velocity rather than merely facing a target.

@@ -89,6 +89,28 @@ of a change:
   (`LINK="80 5 30"` for a bad line), `tests/lagcomp/run.sh` (Duke; one script
   a game beside it).
 
+## Zero ping's projectiles and environment (1.0.57)
+
+`--zeroping` has three fields (NETCODE.md §4d): hitscan (this computer's own),
+projectiles (the host's choice rides in two bits of every input; a new
+projectile is moved forward by the shooter's lag on every machine with the
+others rewound) and environment (the match is **run ahead** on this computer,
+`glue/nnbahead.h`, and what this player's keys change is drawn from the run).
+What that asks of a change to a game:
+
+- **A run must change nothing of this computer's own.** While `g_nnbAhead` is
+  set the game plays no sound, shows no message, touches no palette, sends
+  nothing, records nothing (lag compensation, sync check, demo, interpolation,
+  the ledger). New code that does any of that in a tick needs a gate. Check
+  with `NNB_AHEADLEAK=1` (prints what changed in memory across a run).
+- **A tick of a run is a tick of the match**: anything the match reads must be
+  in the state the game's `save`/`restore` keep (its stream state), or the run
+  and the match part ways.
+- **A new projectile weapon** goes through the game's catch-up (`NNB_FfMove`)
+  like the others; `NNB_FIRELOG=2` prints "projectile made" and "caught up".
+- Tests: `tests/statestream/run.sh <game> clean` with
+  `HOSTOPT="--zeroping=all"` must still say 0 ticks differed.
+
 ## JavaScript/TypeScript mod boundary
 
 The `nnb` API is an embedded local runtime, not a network replication layer.

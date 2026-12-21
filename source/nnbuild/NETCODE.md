@@ -1162,15 +1162,29 @@ tenth of a second later.
 `kNetVersion` 0x24f, Redneck Rampage `NETVERSION` 10, Exhumed
 `kNetworkSnapshotVersion` 11.
 
-## 4d. Zero ping: one's own shots at once (`source/glue/nnbzeroping.h`, every game)
+## 4d. Zero ping: one's own doing at once (`source/glue/nnbzeroping.h`, `nnbzpfields.h`, `nnbahead.h`, every game)
 
-On by default (`g_nnbZeroPing`, `--zeroping=off`). Async prediction runs the
-player's own movement ahead of the match; this runs their **weapon** ahead too
-and shows what comes out: the gun's animation, its sounds, and the spark or
-blood of a shot that hits at once. Nothing of it is part of the match: no
-sprite is added, `krand()` is put back, damage, switches, glass and bullet
-holes stay the match's. So it is no protocol matter and each player decides for
-themselves.
+`--zeroping` has three fields (`nnbzpfields.h`): **hitscan** (the default),
+**projectiles** and **environment**, joined with `,` or `+`, or `all`, or `off`.
+Hitscan is this computer's own: it changes nothing in the match, and each
+player decides for themselves. Projectiles change the match (below), so the
+host decides for everybody: its choice rides in two bits of every input
+(`NNB_ZpMatchStamp` where the host bounds the view's age; Duke and Ion Fury
+`EXTBIT_ZPMATCH_*`, RR `NET_ZPMATCH_SHIFT`, SW `SW_INPUT_ZP_*BIT`, Blood
+`SYNCFLAGS::zpMatch`, Exhumed the input's low byte; none in lockstep), and
+every computer takes them as the match plays the tick (`NNB_ZpMatchPlayed`).
+Environment is drawn only: the host's turns it on for everybody in its match,
+a player's own for itself. A player's `off` turns all of it off for that
+player. What is shown: `NNB_ZpShown()`. `MMULTI_PROTOCOL` 18, Blood
+`kNetVersion` 0x251.
+
+### Hitscan
+
+Async prediction runs the player's own movement ahead of the match; this runs
+their **weapon** ahead too and shows what comes out: the gun's animation, its
+sounds, and the spark or blood of a shot that hits at once. Nothing of it is
+part of the match: no sprite is added, `krand()` is put back, damage,
+switches, glass and bullet holes stay the match's.
 
 - **The ledger** (`NNB_ZpAhead`, `NNB_ZpNote`, `NNB_ZpMatch`): the same shot
   comes by many times (run ahead, run ahead again after every tick or state,
@@ -1178,10 +1192,89 @@ themselves.
   and what it is, so it is shown once. A tick that runs again must come to the
   same entries, or a sound is heard twice.
 - **The impacts** are drawn as `tsprite`s on this computer's clock; the match's
-  own spark for that shot is left out of the picture.
-- What flies (rockets, grenades) is shown when the match has it.
+  own spark for that shot is left out of the picture (`NNB_ZpHide`; a child of
+  a sprite left out may be left out too: Blood's trail of blood, Ion Fury's
+  blood splat).
+- **The ledger's kinds** (`NNB_ZpKind`, `NNB_ZpIsKind`): the tiles of the
+  impacts it drew and of the match's sprites it left out, and what a game
+  names (Ion Fury's trail). The run ahead (below) shows what else a shot
+  makes (Ion Fury's spark throws bits; Duke's bullet hole), and never a sprite
+  of these kinds, which would be drawn twice.
 - A new weapon that hits at once needs the same two calls as the others of its
   game: look for `NNB_Zp` in its source.
+
+### Projectiles (as UT99's NewNet does it)
+
+The match moves a player's new projectile (a rocket, a grenade, a fireball, a
+thrown bomb) forward by that player's lag the tick it is fired, on every
+machine: `NNB_FfSteps(age, ticksASecond)` steps of the game's own move function
+(`NNB_FfMove` in `nnbrewind.h`), age the input's four bits of view age
+(§4c), at most `NNB_FF_CAP_MS` (120 ms). Each step puts the others back where
+the shooter saw them (the lag compensation's record), so what it hits is what
+the shooter saw; if it hits something on the way, it explodes there.
+`NNB_FfMoved` (`nnbahead.h`) logs "projectile caught up" with
+`NNB_FIRELOG=1`. Per game: Duke and Ion Fury `A_ProjectileCatchUp`
+(`actors.cpp`), RR the same in its `actors.cpp`, SW `SW_MissilesCatchUp`
+(`weapon.cpp`, the sprites a weapon made: `NNB_ZpWatch`), Blood
+`WeaponCatchUp` (`weapon.cpp`; `actProcessMissileMove` and
+`actProcessThingMove` are one sprite's step of `actProcessSprites`), Exhumed
+`Bullet_CatchUp` (`bullet.cpp`).
+
+On the shooter's screen the projectile leaves the gun at once: the run ahead
+draws it. On the others' screens the match's projectile first shows up that far
+from the gun; it is drawn from where it left and goes twice as fast until it is
+where it is (`NNB_ZpCatchUpBy`), so it is never seen to jump.
+
+### Environment: the match run ahead (`nnbahead.h`)
+
+What a player does to the world (a door, a switch, a lift, an item picked up,
+a turret turned, an enemy hit or killed, a projectile on its way) is shown
+before the host has played it. Once for each new input of this player's, the
+game keeps the match's state (`save`), runs the match's next ticks on this
+computer, quietly, and takes the state back (`restore`): once with the inputs
+it has of the others (none after those) and none of this player's newer than
+the match, and once with them too. What differs between the two, and is this
+player's doing (its owners lead to the player, to something it touched, or to
+something shown before), is drawn from the run instead of the match: sprites
+(`tsprite`s as the game's own sprite pass makes them), sectors (doors, lifts),
+walls; its sounds and messages play now, and the match leaves them out when it
+gets there (ledger keys `NNB_ZP_SOUND` for the player's own sprite,
+`NNB_ZP_ENV`, `NNB_ZP_QUOTE`, `NNB_ZP_SPRITE`). A sprite the run showed is
+held on the screen as the run had it until the match's copy is there, then
+slides over (`NNB_AHEAD_HANDOVER_MS`). Another player alive stood still in the
+run, so it is never drawn from it (`mayShow`).
+
+- **What a game passes** (`nnb_aheadgame_t`): save, restore, the next tick,
+  the end of this player's inputs, one tick of the run, the player's sprite,
+  whether there is something to run for (a use or fire key, an item or enemy
+  near, a turret it is on), its sprite pass, a sound and a message played now,
+  and optionally the owner of a sprite, `mayShow`, `isProjectile`, a hash of
+  its own sprite data. Duke, Ion Fury and RR share `glue/nnbahead_eduke.h`;
+  each game has a `net_ahead.cpp`.
+- **In a run** (`g_nnbAhead` 1, or 2 for the run without the player's
+  inputs) the game must do nothing that is not part of its state: no sound
+  (`NNB_AheadHeard`), no message (`NNB_AheadQuote`), no palette change (the
+  engine's palette functions return), no network, no demo, no record of ticks
+  (lag compensation, sync check, ledger), no interpolation record. The match
+  then asks `NNB_AheadPlayedBefore` / `NNB_AheadQuotedBefore` before a sound or
+  a message.
+- **Restore leaves this computer's own as it was**: prediction, sync check,
+  sounds heard, the picture's glides, the map as seen, input FIFO, what the
+  view adds to the next input. Test with `NNB_AHEADLEAK=1`: it compares the
+  program's memory before and after a run and prints "aheadleak:" lines with
+  the offsets that changed (map them to symbols with the program's symbol
+  table). Expected: the engine's changed-flags, the run's own buffers.
+- **Cost**: at most `NNB_AHEAD_MAXTICKS` (16) ticks, within
+  `NNB_AHEAD_BUDGET_PCT` (15%) of the time. Measured with two players on one
+  computer and 120 ms round trip: SW 1.6–3 ms a run, Duke 3, RR 2.4, Blood
+  2.7, Exhumed 0.8, Ion Fury 7–9 (its scripts); Ion Fury then runs for about
+  every second input.
+- **Test aids**: `NNB_AHEADLOG=1` (each run: ticks, times, what differed),
+  `NNB_AHEADLEAK=1`, `NNB_AHEADOFF=1` (no run), `NNB_AHEADBUDGET=<percent>`,
+  `NNB_FIRELOG=1/2/3` (the ledger; 2 "projectile made"; 3 in Blood every
+  sprite a weapon made), SW `NNB_TESTSO=<player>` (puts that player on the
+  first turret at tick 80) and `NNB_TESTGIVE=1` (every player gets every
+  weapon and its ammo).
 
 ## 4e. Demos (`source/glue/nnbdemo.h`, every game)
 

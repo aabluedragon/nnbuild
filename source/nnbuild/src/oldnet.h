@@ -140,6 +140,8 @@ extern int32_t g_netAsyncMode;          // Host: async (the default; glue/nnbasy
 struct net_rewound_t { int16_t spr, sect; vec3_t pos; };
 void Net_RewindRecord(void);
 int  Net_RewindOthers(int playerNum, net_rewound_t *out);
+int  Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out);
+int  Net_ZpMatchOf(input_t const &in);
 void Net_RewindBack(net_rewound_t const *list, int n);
 
 OLDNET_EXTERN int32_t g_netLagActive;   // Everyone: a lockstep lag dialog is open right now.
@@ -159,6 +161,7 @@ OLDNET_EXTERN const uint8_t *g_netLoadMem;   // Player: G_LoadPlayer(LATEJOIN_SA
 OLDNET_EXTERN int32_t g_netLoadMemSize;
 OLDNET_EXTERN int32_t g_netSaveMemHead;      // Host: G_SavePlayer(LATEJOIN_SAVE_SPOT) writes to memory, behind this many free bytes (0: to the file).
 uint8_t *G_TakeSaveMemory(int32_t *size, int32_t *cap);   // ... and this is that block (free()); NULL if there is none
+void G_GiveSaveMemory(uint8_t *block, int32_t cap);   // a block of that kind for the next one (it is no longer the caller's)
 OLDNET_EXTERN char g_netDesyncReason[64];    // Client: which sync stream first diverged.
 void Net_StoreProcessArgs(int32_t argc, char const * const *argv);
 void Net_ClientReconnect(void);
@@ -210,6 +213,14 @@ void Net_ResyncTestSlowTick(void);   // a test: this computer is too slow for th
 bool Net_ResyncQuiet(void);       // player: running those ticks again (no sound, nothing said)
 bool Net_ResyncApplies(void);     // the match has a host whose state repairs a player's (not peer-to-peer)
 int G_LateJoinSimTick(void);      // game.cpp: one game tick, for the joiner catching up
+// The match run ahead of itself to show what this player does to the world at
+// once (zero ping, glue/nnbahead.h, net_ahead.cpp).
+bool Net_AheadSave(void);         // the match's state, kept to be taken back
+bool Net_AheadRestore(void);      // ... taken back in place, all of this computer's own as before the save
+void Net_AheadInput(int playerNum, input_t *out);   // a player's input of the tick run (movefifoplc)
+void Net_AheadFrame(void);
+void Net_AheadQuoteOver(int32_t *fta, int32_t *ftq);        // net_ahead.cpp: once a picture, before it is drawn
+bool G_AheadTick(void);           // game.cpp: one tick of the run
 void G_PumpMatchDuringTransfer(void); // game.cpp: host keeps the match going while it waits on a transfer
 OLDNET_EXTERN bool g_pumpMatchDuringTransfer;  // set around the host's join transfers that may pump the match
 void Net_MasterCheckDrop(void);

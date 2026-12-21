@@ -38,6 +38,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "nnbzpfields.h"
+
 extern int g_nnbZeroPing;   // mmulti.cpp: --zeroping (glue/netargs.h)
 
 enum
@@ -45,8 +47,10 @@ enum
     NNB_ZP_SHOWN = 512,         // things shown that are remembered (a shotgun alone makes some 20 at once)
     NNB_ZP_NEAR = 8,            // the match may play what was shown this many ticks before or after
     NNB_ZP_LATE = 3,
-    NNB_ZP_IMPACTS = 96,        // impacts in the picture at once
+    NNB_ZP_IMPACTS = 192,       // impacts in the picture at once (a bullet's trail is several)
+    NNB_ZP_KINDS = 32,          // kinds of sprite this module stands for
     NNB_ZP_HIDE_MS = 4000,      // no spark of the match lives longer than this
+    NNB_ZP_CATCH = 64,          // projectiles drawn catching up at once
 };
 
 // What was shown. The low 24 bits are the game's own (a sound's number, a tile).
@@ -85,8 +89,24 @@ typedef struct nnb_zpimpact
     // frame on the sprite itself.
     void (*dress)(struct nnb_zpimpact const &i, int frame, tspriteptr_t t);
     void const *what;
+    int32_t data[3];            // the game's own, for dress
     uint32_t start;             // 0: free
 } nnb_zpimpact_t;
+
+// A projectile the match moved on by its shooter's lag (glue/nnbrewind.h)
+// first shows up that far from the gun. It is drawn from where it left
+// instead, and goes twice as fast until it is where it is (as NewNet, Unreal
+// Tournament's netcode, draws it): a place it is drawn off by, going to
+// nothing.
+typedef struct
+{
+    int32_t  tick;              // the tick it was made in
+    int16_t  sprite, picnum;
+    uint16_t made;              // which sprite of that number it is (nnb_zeroping_t::made)
+    int32_t  dx, dy, dz;
+    uint32_t start;             // 0: free
+    uint32_t ms;
+} nnb_zpcatch_t;
 
 typedef struct
 {
@@ -99,15 +119,38 @@ typedef struct
     bool hidden[MAXSPRITES];            // the match's sprite is not drawn
     uint32_t hiddenAt[MAXSPRITES];
     int numHidden;
+    nnb_zpcatch_t catchup[NNB_ZP_CATCH];
+    int numCatch;
+    bool made;
+    // The sprites made while watched (NNB_ZpWatch): what a weapon made, in a
+    // game whose weapons do not say (Shadow Warrior's missiles).
+    int16_t watched[64];
+    int numWatched;
+    bool watching;
+    // The kinds of sprite this module stands for: the tiles of the impacts it
+    // drew and of the match's sprites it left out. What else a shot of this
+    // player's makes (Ion Fury's spark throws bits and leaves a mark) is
+    // shown from the run ahead (nnbahead.h, NNB_AheadOrigin).
+    struct { int16_t first, count; } kind[NNB_ZP_KINDS];
+    int numKinds;
+    // How many sprites the match has made under each number (NNB_ZpSpawn): a
+    // projectile drawn as catching up is the same while this is (its tile
+    // may change, as it is animated).
+    uint16_t madeAs[MAXSPRITES];
 } nnb_zeroping_t;
 
-inline nnb_zeroping_t &NNB_Zp()
+// One for the whole program, in the engine (engine.cpp): the engine's sprite
+// hook (NNB_ZpSpawn) and the game being played have to see the same one. (A
+// game's own copy, which a function-local static of an inline function is in
+// a game linked in beside Duke, is not the engine's.)
+extern nnb_zeroping_t g_nnbZp;
+
+static inline nnb_zeroping_t &NNB_Zp()
 {
-    static nnb_zeroping_t z;
-    static bool made;
-    if (!made)
+    auto &z = g_nnbZp;
+    if (!z.made)
     {
-        made = true;
+        z.made = true;
         for (auto &s : z.shown)
             s.tick = -1;
     }
@@ -123,6 +166,90 @@ static inline void NNB_ZpReset(void)
     memset(z.impact, 0, sizeof(z.impact));
     memset(z.hidden, 0, sizeof(z.hidden));
     z.numHidden = 0;
+    memset(z.catchup, 0, sizeof(z.catchup));
+    z.numCatch = 0;
+}
+
+// The match has just moved projectile <i>, made in tick <tick>, on from
+// <from> by the shooter's lag, in <ms> of the match's time: it is drawn
+// leaving from there. (A tick run again finds it drawn already.) <ms> 0: it
+// is drawn where it is from now on.
+// Sprite <i> is drawn <dx, dy, dz> away from where it is, coming nearer
+// over <ms>; again for the same tick and tile: no change.
+static inline void NNB_ZpCatchUpBy(int i, int32_t tick, int32_t dx, int32_t dy, int32_t dz, uint32_t ms)
+{
+    auto &z = NNB_Zp();
+    if ((unsigned)i >= MAXSPRITES)
+        return;
+    nnb_zpcatch_t *free = nullptr;
+    uint32_t const now = timerGetTicks();
+    for (auto &c : z.catchup)
+    {
+        if (c.start && c.sprite == i)
+        {
+            if (c.tick == tick)   // (the same projectile: its tick run again made it again)
+            {
+                c.made = z.madeAs[i];
+                return;
+            }
+            free = &c;   // (a sprite of the same number before it)
+            break;
+        }
+        if (!free && (!c.start || now - c.start >= c.ms))
+            free = &c;
+    }
+    if (!free || !ms)
+        return;
+    if (!free->start)
+        z.numCatch++;
+    free->tick = tick;
+    free->sprite = (int16_t)i;
+    free->picnum = sprite[i].picnum;
+    free->made = z.madeAs[i];
+    free->dx = dx;
+    free->dy = dy;
+    free->dz = dz;
+    free->start = now ? now : 1;
+    free->ms = ms;
+}
+
+static inline void NNB_ZpCatchUp(int i, int32_t tick, int32_t fromX, int32_t fromY, int32_t fromZ, uint32_t ms)
+{
+    if ((unsigned)i < MAXSPRITES)
+        NNB_ZpCatchUpBy(i, tick, fromX - sprite[i].x, fromY - sprite[i].y, fromZ - sprite[i].z, ms);
+}
+
+// For the picture: the projectiles catching up drawn where they are on their
+// way (after the game has put its sprites in the tsprites, smoothed).
+static inline void NNB_ZpCatchTsprites(uint32_t now)
+{
+    auto &z = NNB_Zp();
+    if (z.numCatch <= 0)
+        return;
+    for (auto &c : z.catchup)
+    {
+        if (!c.start)
+            continue;
+        uint32_t const age = now - c.start;
+        if (age >= c.ms || sprite[c.sprite].statnum == MAXSTATUS || z.madeAs[c.sprite] != c.made)
+        {
+            static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) >= 2;   // testing aid
+            if (log)
+                fprintf(stderr, "projectile drawn as caught up: sprite %d tile %d for %u of %u ms (%s)\n", c.sprite, c.picnum, age, c.ms,
+                        age >= c.ms ? "done" : sprite[c.sprite].statnum == MAXSTATUS ? "gone" : "another sprite");
+            c.start = 0;
+            z.numCatch--;
+            continue;
+        }
+        int64_t const left = c.ms - age;   // of c.ms
+        for (int j = 0; j < spritesortcnt; j++)
+            if (tsprite[j].owner == c.sprite)
+            {
+                tsprite[j].x += (int32_t)(c.dx * left / c.ms);
+                tsprite[j].y += (int32_t)(c.dy * left / c.ms);
+                tsprite[j].z += (int32_t)(c.dz * left / c.ms);
+            }
+    }
 }
 
 // The weapon is about to be run ahead from where the match is now: <tick> is
@@ -159,6 +286,25 @@ static inline void NNB_ZpLog(char const *what, int32_t tick, int32_t key, int32_
     if (on && atoi(on) > 0)
         fprintf(stderr, "zeroping %s: tick %d key %d:%d shown for %d at %u ms\n", what, (int)tick, (int)(key >> 24),
                 (int)(key & 0xffffff), (int)shownTick, (unsigned)timerGetTicks());
+}
+
+// Testing aid (NNB_WEAPONLOG=1): the frame of this player's weapon that is
+// drawn, each time it changes, and whether it is the run ahead's. How long a
+// frame stays and whether one comes back is what shows a weapon that stops
+// for the ping.
+static inline void NNB_ZpDrawnLog(int weapon, int state, int frame, bool ahead)
+{
+    static bool const on = getenv("NNB_WEAPONLOG") && atoi(getenv("NNB_WEAPONLOG")) > 0;
+    static int last[4] = { -1, -1, -1, -1 };
+    static unsigned pictures;   // drawn since the last change: many means the weapon stood still on the screen
+    if (!on)
+        return;
+    pictures++;
+    if (last[0] == weapon && last[1] == state && last[2] == frame && last[3] == (int)ahead)
+        return;
+    last[0] = weapon, last[1] = state, last[2] = frame, last[3] = ahead;
+    fprintf(stderr, "weapon drawn: %d %d %d %s at %u ms after %u pictures\n", weapon, state, frame, ahead ? "ahead" : "match", (unsigned)timerGetTicks(), pictures);
+    pictures = 0;
 }
 
 // <key> has just been shown for <tick>.
@@ -236,11 +382,34 @@ static inline bool NNB_ZpMatchHit(int32_t tick, bool blood)
     return NNB_ZpMatch(tick, blood ? NNB_ZP_BLOOD : NNB_ZP_PUFF) || (!blood && NNB_ZpMatch(tick, NNB_ZP_BLOOD));
 }
 
+// A kind of sprite this module stands for: <count> tiles from <first>.
+static inline void NNB_ZpKind(int first, int count)
+{
+    auto &z = NNB_Zp();
+    if (first < 0 || first >= MAXTILES || count < 1)
+        return;
+    for (int k = 0; k < z.numKinds; k++)
+        if (first >= z.kind[k].first && first + count <= z.kind[k].first + z.kind[k].count)
+            return;
+    auto &k = z.kind[z.numKinds < NNB_ZP_KINDS ? z.numKinds++ : NNB_ZP_KINDS - 1];
+    k.first = (int16_t)first, k.count = (int16_t)count;
+}
+
+static inline bool NNB_ZpIsKind(int pic)
+{
+    auto const &z = NNB_Zp();
+    for (int k = 0; k < z.numKinds; k++)
+        if (pic >= z.kind[k].first && pic < z.kind[k].first + z.kind[k].count)
+            return true;
+    return false;
+}
+
 // Show an impact: a short animation at a place, from now on.
 static inline void NNB_ZpImpact(nnb_zpimpact_t const &what)
 {
     if (what.sect < 0 || what.frames < 1)
         return;
+    NNB_ZpKind(what.picnum, what.dress ? 1 : what.frames);
     auto &z = NNB_Zp();
     auto &i = z.impact[z.nextImpact];
     z.nextImpact = (z.nextImpact + 1) % NNB_ZP_IMPACTS;
@@ -248,11 +417,19 @@ static inline void NNB_ZpImpact(nnb_zpimpact_t const &what)
     i.start = timerGetTicks() | 1;
 }
 
+// The run ahead of what this player does to the world (nnbahead.h, included
+// at the end).
+extern int g_nnbAhead;
+static inline void NNB_AheadSpawned(int i);
+static inline void NNB_AheadHideTsprites(void);
+static inline void NNB_AheadAddTsprites(void);
+
 // The match's own sprite <i> shows what this computer has shown already.
 static inline void NNB_ZpHide(int i)
 {
     if ((unsigned)i >= MAXSPRITES)
         return;
+    NNB_ZpKind(sprite[i].picnum, 1);
     auto &z = NNB_Zp();
     if (!z.hidden[i])
         z.numHidden++;
@@ -264,11 +441,37 @@ static inline void NNB_ZpHide(int i)
 // drawn. (In the one function of each game that makes sprites.)
 static inline void NNB_ZpSpawn(int i)
 {
+    NNB_AheadSpawned(i);
     auto &z = NNB_Zp();
+    if (!g_nnbAhead && (unsigned)i < MAXSPRITES)
+        z.madeAs[i]++;
+    if (z.watching && z.numWatched < (int)(sizeof(z.watched) / sizeof(z.watched[0])))
+        z.watched[z.numWatched++] = (int16_t)i;
     if (z.numHidden <= 0 || (unsigned)i >= MAXSPRITES || !z.hidden[i])
         return;
     z.hidden[i] = false;
     z.numHidden--;
+}
+
+// The sprites made between NNB_ZpWatch() and NNB_ZpWatched(): what one call
+// of the game made (a player's weapon firing), however it made them. Up to
+// <max> of them in <out>; returns how many.
+static inline void NNB_ZpWatch(void)
+{
+    auto &z = NNB_Zp();
+    z.watching = true;
+    z.numWatched = 0;
+}
+
+static inline int NNB_ZpWatched(int16_t *out, int max)
+{
+    auto &z = NNB_Zp();
+    z.watching = false;
+    int const n = z.numWatched < max ? z.numWatched : max;
+    for (int k = 0; k < n; k++)
+        out[k] = z.watched[k];
+    z.numWatched = 0;
+    return n;
 }
 
 static inline bool NNB_ZpIsHidden(int i)
@@ -290,6 +493,9 @@ static inline bool NNB_ZpHidden(nnb_zeroping_t &z, int i, uint32_t now)
 // tsprites (between renderDrawRoomsQ16 and renderDrawMasks).
 static inline void NNB_ZpHideTsprites(void)
 {
+    if (g_nnbAhead)   // (the game's sprite pass on a run's sprites)
+        return;
+    NNB_AheadHideTsprites();
     auto &z = NNB_Zp();
     if (z.numHidden <= 0)
         return;
@@ -299,11 +505,16 @@ static inline void NNB_ZpHideTsprites(void)
             tsprite[j] = tsprite[--spritesortcnt];
 }
 
-// And last thing in it: the impacts are added, finished as they are.
+// And last thing in it: the projectiles catching up are put on their way, and
+// the impacts are added, finished as they are.
 static inline void NNB_ZpAddTsprites(void)
 {
     auto &z = NNB_Zp();
+    if (g_nnbAhead)
+        return;
     uint32_t const now = timerGetTicks();
+    NNB_AheadAddTsprites();
+    NNB_ZpCatchTsprites(now);
     int owner = -1;
     for (auto &i : z.impact)
     {
@@ -350,5 +561,7 @@ static inline void NNB_ZpAddTsprites(void)
             i.dress(i, frame % i.frames, &t);
     }
 }
+
+#include "nnbahead.h"
 
 #endif

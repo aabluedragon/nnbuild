@@ -975,6 +975,7 @@ nnbuild_game_objs := \
     masterserver.cpp \
     menus.cpp \
     netcontent.cpp \
+    net_ahead.cpp \
     net_predict.cpp \
     oldnet.cpp \
     osdcmds.cpp \
@@ -1265,7 +1266,7 @@ blood_merge_srcs := \
     dude.cpp endgame.cpp eventq.cpp fire.cpp fx.cpp gamemenu.cpp gameutil.cpp \
     getopt.cpp gfx.cpp gib.cpp globals.cpp gui.cpp inifile.cpp iob.cpp \
     levels.cpp loadsave.cpp map2d.cpp menu.cpp messages.cpp mirrors.cpp \
-    misc.cpp network.cpp osdcmd.cpp player.cpp qav.cpp qheap.cpp replace.cpp \
+    misc.cpp network.cpp net_ahead.cpp osdcmd.cpp player.cpp qav.cpp qheap.cpp replace.cpp \
     resource.cpp screen.cpp sectorfx.cpp seq.cpp sfx.cpp sound.cpp tile.cpp \
     trig.cpp triggers.cpp view.cpp warp.cpp weapon.cpp weather.cpp \
     nnb_compat.cpp scripting.cpp \
@@ -1313,7 +1314,7 @@ rr_game_deps := audiolib mact
 rr_merge_srcs := \
     actors.cpp anim.cpp cheats.cpp cmdline.cpp common.cpp config.cpp demo.cpp matchdemo.cpp \
     filestream.cpp game.cpp gamedef.cpp gameexec.cpp gamestructures.cpp gamevars.cpp \
-    global.cpp grpscan.cpp input.cpp menus.cpp namesdyn.cpp net.cpp osdcmds.cpp \
+    global.cpp grpscan.cpp input.cpp menus.cpp namesdyn.cpp net.cpp net_ahead.cpp osdcmds.cpp \
     osdfuncs.cpp player.cpp playmve.cpp premap.cpp rrdh.cpp rts.cpp savegame.cpp \
     sbar.cpp screens.cpp screentext.cpp sector.cpp sounds.cpp soundsdyn.cpp \
     n64/reality_stubs.cpp scripting.cpp \
@@ -1360,7 +1361,7 @@ exhumed_merge_srcs := \
     queen.cpp ra.cpp ramses.cpp random.cpp rat.cpp record.cpp rex.cpp roach.cpp \
     runlist.cpp save.cpp scorp.cpp sequence.cpp serial.cpp set.cpp snake.cpp \
     sound.cpp spider.cpp status.cpp stream.cpp switch.cpp text2.cpp timer.cpp \
-    trigdat.cpp nnbnet.cpp matchdemo.cpp version.cpp view.cpp wasp.cpp kexmenu.cpp kexbreak.cpp kexmovie.cpp kexinv.cpp kexvlight.cpp kextactile.cpp \
+    trigdat.cpp nnbnet.cpp net_ahead.cpp matchdemo.cpp version.cpp view.cpp wasp.cpp kexmenu.cpp kexbreak.cpp kexmovie.cpp kexinv.cpp kexvlight.cpp kextactile.cpp \
 
 # The program that holds Exhumed/PowerSlave alone ("make kexhumed", for the web
 # build "make kexhumed.js PLATFORM=EMSCRIPTEN"), as for Blood above.

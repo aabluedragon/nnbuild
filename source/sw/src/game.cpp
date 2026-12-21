@@ -24641,6 +24641,8 @@ getinput(SW_PACKET *loc, SWBOOL tied)
         }
     }
 
+    if (testTurn && !TEST(pp->Flags2, PF2_INPUT_CAN_TURN))   // (on a turret: what turns is the turret,
+        q16angvel += testTurn >> 4;                          // by what every frame's call adds up to)
     q16angvel = fix16_clamp(q16angvel, -fix16_from_int(MAXANGVEL), fix16_from_int(MAXANGVEL));
     q16aimvel = fix16_clamp(q16aimvel, -fix16_from_int(MAXHORIZVEL), fix16_from_int(MAXHORIZVEL));
 

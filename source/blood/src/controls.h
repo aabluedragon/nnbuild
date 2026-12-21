@@ -98,6 +98,10 @@ union SYNCFLAGS
         unsigned int weaponChange : 1;
         unsigned int mlookChange : 1;
         unsigned int run : 1;
+        // NNBuild: the match's --zeroping fields (glue/nnbzpfields.h), as the
+        // host stamps them into every input of a tick (network.cpp): every
+        // computer moves a projectile on by its shooter's lag, or none does.
+        unsigned int zpMatch : 2;
     };
 };
 struct GINPUT

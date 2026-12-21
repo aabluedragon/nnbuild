@@ -163,8 +163,9 @@ your screen, you hit. This is called **lag compensation**.
 - The host checks the age your game claims against your connection's real
   delay, so a changed program cannot reach further back than its player
   really saw.
-- Rockets, grenades and everything else that flies are not changed: they fly
-  through the match as it is now, and you lead them as you always did.
+- Rockets, grenades and everything else that flies fly through the match as it
+  is now, and you lead them as you always did, unless the host turns on
+  zero ping's projectiles (below).
 - The price is the one every game with lag compensation pays: you can be hit a
   moment after you got behind a corner, by someone who still saw you in the
   open. The worse the shooter's connection, the longer that moment; it is
@@ -194,6 +195,26 @@ A thing that flies (a rocket, a grenade, a flame) is in the match at the
 moment the host plays your shot, and it meets the others where they are when
 it arrives. You still lead a running player with those, by the time the thing
 needs to get there, as in every game.
+
+### Zero ping: projectiles and what you do to the world
+
+A host started with `--zeroping=all` (or `--zeroping=hitscan,projectiles`) also
+takes your lag out of what flies, as the NewNet mod of Unreal Tournament does.
+The moment the host plays your shot, it moves your new rocket or grenade forward
+by as far as it would have flown while your shot was on its way, up to 120
+milliseconds; on the way, the others are where you saw them. So it is where
+you saw it leave, and you lead a running player by the thing's own travel time
+only, not by your connection's. On your screen it leaves the gun at once. The
+other players see it start a little ahead of the gun and catch up, never jump.
+
+With `environment` on, your computer runs the match a little ahead on its own to
+see what your keys will do, and draws that until the host's answer arrives:
+the door or the lift you opened moves at once, the item you picked up is gone,
+the switch is pressed, the enemy you shot flinches or falls. Nothing of it is
+sent anywhere; the host's match still decides. If it decided otherwise (another
+player took the item first), the picture goes over to the host's within a
+moment. The host's `environment` turns it on for everybody in its match;
+a player can also turn it on just for themselves.
 
 ## How joining a running match works
 

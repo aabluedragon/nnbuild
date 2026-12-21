@@ -960,7 +960,24 @@ typedef struct
 // SW_InputAng().
 #define SW_INPUT_REWIND_SHIFT 28
 #define SW_INPUT_REWIND_MASK  (0xfu << SW_INPUT_REWIND_SHIFT)
-static inline fix16_t SW_InputAng(const SW_PACKET *in) { return (fix16_t)((uint32_t)in->q16ang & ~SW_INPUT_REWIND_MASK); }
+// And the match's --zeroping fields (glue/nnbzpfields.h), which the host
+// stamps on every input it plays: projectiles in the key bit no key uses (28),
+// environment in the angle's bit 27 (free as the four above it).
+#define SW_INPUT_ZP_ANGBIT 27
+#define SW_INPUT_ZP_KEYBIT 28
+static inline fix16_t SW_InputAng(const SW_PACKET *in)
+{
+    return (fix16_t)((uint32_t)in->q16ang & ~(SW_INPUT_REWIND_MASK | (1u << SW_INPUT_ZP_ANGBIT)));
+}
+static inline unsigned SW_InputZp(const SW_PACKET *in)
+{
+    return (((uint32_t)in->bits >> SW_INPUT_ZP_KEYBIT) & 1) | ((((uint32_t)in->q16ang >> SW_INPUT_ZP_ANGBIT) & 1) << 1);
+}
+static inline void SW_InputSetZp(SW_PACKET *in, unsigned twoBits)
+{
+    in->bits = (int32_t)(((uint32_t)in->bits & ~(1u << SW_INPUT_ZP_KEYBIT)) | ((twoBits & 1u) << SW_INPUT_ZP_KEYBIT));
+    in->q16ang = (fix16_t)(((uint32_t)in->q16ang & ~(1u << SW_INPUT_ZP_ANGBIT)) | (((twoBits >> 1) & 1u) << SW_INPUT_ZP_ANGBIT));
+}
 static inline unsigned SW_InputRewind(const SW_PACKET *in) { return (uint32_t)in->q16ang >> SW_INPUT_REWIND_SHIFT; }
 static inline void SW_InputSetRewind(SW_PACKET *in, unsigned ticks)
 {

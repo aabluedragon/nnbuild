@@ -72,6 +72,8 @@ int  SW_NetResyncTickBegin(int32_t tick);
 void SW_NetResyncTickEnd(void);
 void SW_NetResyncTestSlowTick(void);        // a test: this computer is too slow for the match (NNB_SLOW_TICK)
 int  SW_NetResyncRerun(void);       // inside such a tick: no sound, no message twice
+bool SW_NetAheadSave(void);         // the match run ahead (net_ahead.cpp): the state kept
+bool SW_NetAheadRestore(void);      // ... and taken back after a run
 int  SW_NetResyncQuiet(void);       // a player: such ticks are still to run
 int  SW_NetResyncGaveUp(void);      // a player: the host's state could not be used; the game is out of sync
 int  SW_NetResyncRepairs(void);     // the match has a host whose state repairs a player's
@@ -90,5 +92,7 @@ int      SW_LoadNetSnapshot(const uint8_t *data, size_t size);
 // end; the level is gone).
 uint8_t *SW_SaveNetState(size_t *size, size_t head);
 int      SW_LoadNetStateInPlace(const uint8_t *data, size_t size, bool fresh = false);
+int      SW_LoadNetStreamInPlace(const uint8_t *stream, size_t size, bool fresh = false);
+SWBOOL   SW_SaveNetAhead(uint8_t **block, size_t *cap, size_t *size);   // the match run ahead's
 
 #endif

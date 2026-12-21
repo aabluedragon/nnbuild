@@ -93,6 +93,13 @@ This page lists what NNBuild adds on top of that, in plain language.
   against where the other players were when you saw them (lag compensation),
   so you do not have to aim ahead of a running player by your connection's
   delay. Every game has it, for bullets and for blows from close by.
+- **Zero ping for everything you do.** Your gun, its sound and where a bullet
+  lands show the moment you fire (on by default). With `--zeroping=all` a
+  rocket or grenade leaves your gun at once too, moved forward by your lag the
+  way UT99's NewNet does it, and what you do to the world shows at once: doors,
+  lifts, switches, items you pick up, enemies you hit or kill. Every game has
+  it. See
+  [Optional settings](https://nnb.nukemnet.com/multiplayer/playing-online.html#optional-settings-for-your-own-game).
 - **A lost packet costs a moment, not a freeze.** What must arrive is sent
   again before anybody can know it was lost, so a connection that loses a few
   percent of its packets plays nearly as well as a clean one.

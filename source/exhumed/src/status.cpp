@@ -707,6 +707,9 @@ void ClearStatusMessage()
 
 void StatusMessage(int messageTime, const char *fmt, ...)
 {
+    if (g_nnbAhead)   // NNBuild: the match run ahead (zero ping, net_ahead.cpp) says nothing
+        return;
+
     message_timer = messageTime;
 
     va_list args;

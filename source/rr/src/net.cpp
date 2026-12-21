@@ -1740,9 +1740,13 @@ static void Net_RewindBound(int32_t slot, input_t &in)
 {
     ENetPeer const *const peer = (unsigned)slot < MAXPLAYERS ? g_netPlayerPeer[slot] : NULL;
 
-    in.rewind = (uint8_t)NNB_RewindAllowed(in.rewind, peer ? (int)peer->roundTripTime : 0, REALGAMETICSPERSEC,
-                                           s_rewindLead[slot], g_nnbNoLagComp != 0);
+    in.rewind = (uint8_t)(NNB_RewindAllowed(in.rewind & NNB_REWIND_BITS, peer ? (int)peer->roundTripTime : 0, REALGAMETICSPERSEC,
+                                            s_rewindLead[slot], g_nnbNoLagComp != 0)
+                          | (NNB_ZpMatchStamp() << NET_ZPMATCH_SHIFT));
 }
+
+// The fields of --zeroping the host stamped on an input (glue/nnbzpfields.h).
+int Net_ZpMatchOf(input_t const &in) { return NNB_ZpMatchOf((uint32_t)in.rewind >> NET_ZPMATCH_SHIFT); }
 
 // Whether player <p> can be hit now.
 static bool Net_RewindAlive(int p)
@@ -1795,7 +1799,17 @@ int Net_RewindOthers(int playerNum, net_rewound_t *out)
 
     // The tick being run is movefifoplc-1 (it is counted at its start), or
     // that of this player's own weapon ahead of the match (player.cpp).
-    int32_t const tick = (g_weaponAhead ? P_WeaponAheadTick() : movefifoplc - 1) - age;
+    return Net_RewindOthersAt(playerNum, (g_weaponAhead ? P_WeaponAheadTick() : movefifoplc - 1) - age, out);
+}
+
+// The others where they stood at the start of tick <tick> (a projectile
+// moved on by the shooter's lag takes each of its steps so, A_Shoot). Not in
+// the match run ahead (net_ahead.cpp), whose places are not on record.
+int Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out)
+{
+    if (ud.multimode < 2 || (unsigned)playerNum >= MAXPLAYERS || g_nnbAhead)
+        return 0;
+
     int n = 0;
 
     if (tick >= movefifoplc)
@@ -2513,6 +2527,10 @@ void Net_GetInput(void)
     // (Not in lockstep, whose inputs are not the host's to bound.)
     if (g_netAsyncMode && numplayers >= 2 && !g_nnbNoLagComp)
         made.rewind = (uint8_t)NNB_RewindOwn(g_player[myconnectindex].movefifoend, movefifoplc);
+    // The host's --zeroping fields go in its own inputs too (Net_RewindBound
+    // does the others').
+    if (g_netAsyncMode && numplayers >= 2 && myconnectindex == connecthead)
+        made.rewind = (uint8_t)((made.rewind & NNB_REWIND_BITS) | (NNB_ZpMatchStamp() << NET_ZPMATCH_SHIFT));
     // Async player (glue/nnbasync.h): our input goes into our game at once,
     // where the prediction plays it, and to the host; the host's tick inputs
     // replace it with what the match used. When those are here already for
@@ -6371,7 +6389,75 @@ static void Net_ResyncGotPiece(const uint8_t *pbuf, int32_t length)
 // <stream>: one of the states that come all the time (the state stream). It
 // says nothing, and it leaves the prediction of this player's view alone
 // (see "The view" at the state stream further down).
-static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick, bool stream = false)
+// What a player's record holds of how its view is drawn (Net_ResyncLoad says
+// why it is this computer's own).
+struct net_own_t
+{
+    uint8_t gm, overShoulder;
+    uint16_t zoom;
+    int8_t scream;
+    int16_t visibility, orotscrnang, fta, ftq, drugStat[3];
+    int32_t drugAspect, drugTimer;
+    uint8_t drugMode;
+    palette_t pals;
+};
+
+static void Net_OwnTake(net_own_t *own)
+{
+    for (int i = 0; i < MAXPLAYERS; i++)
+    {
+        if (DukePlayer_t const *const ps = g_player[i].ps)
+        {
+            auto &o = own[i];
+            o.gm = ps->gm;
+            o.overShoulder = ps->over_shoulder_on;
+            o.zoom = ps->zoom;
+            o.scream = ps->scream_voice;
+            o.visibility = ps->visibility;
+            o.orotscrnang = ps->orotscrnang;
+            o.fta = ps->fta;
+            o.ftq = ps->ftq;
+            Bmemcpy(o.drugStat, ps->drug_stat, sizeof(o.drugStat));
+            o.drugAspect = ps->drug_aspect;
+            o.drugTimer = ps->drug_timer;
+            o.drugMode = ps->drug_mode;
+            o.pals = ps->pals;
+        }
+    }
+}
+
+static void Net_OwnBack(net_own_t const *own)
+{
+    for (int i = 0; i < MAXPLAYERS; i++)
+    {
+        if (DukePlayer_t *const ps = g_player[i].ps)
+        {
+            auto const &o = own[i];
+            ps->gm = o.gm;
+            ps->over_shoulder_on = o.overShoulder;
+            ps->zoom = o.zoom;
+            ps->scream_voice = o.scream;  // (the number of a sound that plays here, or does not)
+            ps->visibility = o.visibility;
+            ps->orotscrnang = o.orotscrnang;
+            ps->fta = o.fta;
+            ps->ftq = o.ftq;
+            Bmemcpy(ps->drug_stat, o.drugStat, sizeof(o.drugStat));
+            ps->drug_aspect = o.drugAspect;
+            ps->drug_timer = o.drugTimer;
+            ps->drug_mode = o.drugMode;
+            ps->pals = o.pals;
+        }
+    }
+}
+
+// The match run ahead (net_ahead.cpp): what is this computer's own, as it was
+// when the match's state was kept (a run changes it as the match would).
+static net_own_t s_aheadOwn[MAXPLAYERS];
+
+// <ahead>: the match's own state taken back after the match was run ahead
+// (net_ahead.cpp): what was this computer's own then is put back, and the
+// prediction, the sync check and the sounds go on as they were.
+static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick, bool stream = false, bool ahead = false)
 {
     double const t0 = timerGetFractionalTicks();
 
@@ -6404,7 +6490,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
 
     bool const demo = RR_DemoWatching();   // (there is nothing of this computer's in the match then)
 
-    if (!demo && (tick < 0 || tick > g_player[connecthead].movefifoend || newest - tick > MOVEFIFOSIZ - 4))
+    if (!demo && !ahead && (tick < 0 || tick > g_player[connecthead].movefifoend || newest - tick > MOVEFIFOSIZ - 4))
     {
         NNB_StateFree(&opened);
         return "the match's inputs since its tick are not here any more";
@@ -6429,39 +6515,15 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     // key of its own did), and the flash of the screen, which one effect
     // gives to the player of the computer it runs on. None of these is read
     // by the game's logic.
-    struct
-    {
-        uint8_t gm, overShoulder;
-        uint16_t zoom;
-        int8_t scream;
-        int16_t visibility, orotscrnang, fta, ftq, drugStat[3];
-        int32_t drugAspect, drugTimer;
-        uint8_t drugMode;
-        palette_t pals;
-    } own[MAXPLAYERS];
+    static net_own_t own[MAXPLAYERS];
     uint8_t inMatch[MAXPLAYERS];
 
     for (int i = 0; i < MAXPLAYERS; i++)
-    {
         inMatch[i] = g_player[i].playerquitflag;
-        if (DukePlayer_t const *const ps = g_player[i].ps)
-        {
-            auto &o = own[i];
-            o.gm = ps->gm;
-            o.overShoulder = ps->over_shoulder_on;
-            o.zoom = ps->zoom;
-            o.scream = ps->scream_voice;
-            o.visibility = ps->visibility;
-            o.orotscrnang = ps->orotscrnang;
-            o.fta = ps->fta;
-            o.ftq = ps->ftq;
-            Bmemcpy(o.drugStat, ps->drug_stat, sizeof(o.drugStat));
-            o.drugAspect = ps->drug_aspect;
-            o.drugTimer = ps->drug_timer;
-            o.drugMode = ps->drug_mode;
-            o.pals = ps->pals;
-        }
-    }
+    if (ahead)
+        Bmemcpy(own, s_aheadOwn, sizeof(own));
+    else
+        Net_OwnTake(own);
 
     // The palette of whose view this is: a load sets it again at the next
     // frame. When the state has the same one, what was asked for before (a
@@ -6475,7 +6537,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     int32_t const was = movefifoplc;
     uint32_t ownValues[NNB_SYNC_MAXCHECKS] = {};
     int playersBefore = 0;
-    if (g_rrSync.count)
+    if (g_rrSync.count && !ahead)
         Net_SyncValuesNow(ownValues);
     for (int TRAVERSE_CONNECT(i))
         playersBefore++;
@@ -6493,18 +6555,19 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     Bmemcpy(mySeen, &show2dsector[0], sizeof(mySeen));
     Bmemcpy(myBoard, currentboardfilename, BMAX_PATH);
 
-    if (Net_StateCheck() >= 2)
+    if (Net_StateCheck() >= 2 && !ahead)
         Net_StateCheckAgainstOwn(tick, save, saveLength);
 
     // What this computer hears goes on: its sounds and music are not stopped
     // as a loaded game's are. So does what the code that draws keeps in the
     // arrays of the sprites (savegame.cpp says what).
-    S_ResyncNoteVoices();
+    if (!ahead)
+        S_ResyncNoteVoices();
     G_NetSnapshotKeepOwn();
 
     int const failed = G_LoadNetSnapshot((const char *)save, saveLength, true);
 
-    if (!failed && Net_StateCheck() >= 1)
+    if (!failed && Net_StateCheck() >= 1 && !ahead)
     {
         // What the load gave back, before anything that is this computer's own
         // is put back.
@@ -6520,38 +6583,20 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     if (failed && failed < 200)
     {
         // nothing of it was loaded
-        S_ResyncStopStrayVoices();
+        if (!ahead)
+            S_ResyncStopStrayVoices();
         g_restorePalette = restoreBefore;
         NNB_StateFree(&opened);
         return failed > 100 ? "it is of another version of the program, other game data or another level"
                             : "the game could not read it";
     }
 
-    for (int i = 0; i < MAXPLAYERS; i++)
-    {
-        if (DukePlayer_t *const ps = g_player[i].ps)
-        {
-            auto const &o = own[i];
-            ps->gm = o.gm;
-            ps->over_shoulder_on = o.overShoulder;
-            ps->zoom = o.zoom;
-            ps->scream_voice = o.scream;  // (the number of a sound that plays here, or does not)
-            ps->visibility = o.visibility;
-            ps->orotscrnang = o.orotscrnang;
-            ps->fta = o.fta;
-            ps->ftq = o.ftq;
-            Bmemcpy(ps->drug_stat, o.drugStat, sizeof(o.drugStat));
-            ps->drug_aspect = o.drugAspect;
-            ps->drug_timer = o.drugTimer;
-            ps->drug_mode = o.drugMode;
-            ps->pals = o.pals;
-        }
-    }
+    Net_OwnBack(own);
 
     // The time to the end of the last level of Rides Again (CON_MAMAEND) is
     // counted in the record of the player of the computer it runs on: the
     // host's state has it in the host's, and this computer counts in its own.
-    if (!demo)
+    if (!demo && !ahead)
         g_player[myconnectindex].ps->level_end_timer = g_player[connecthead].ps->level_end_timer;
 
     if (g_player[viewer].ps->palette == paletteBefore)
@@ -6570,7 +6615,8 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     Bmemcpy(currentboardfilename, myBoard, BMAX_PATH);
     // (A state of a tick gone by: a sprite made since is here again once the
     // ticks since have been run again, and the sounds are looked at then.)
-    S_ResyncStopStrayVoices(!failed && was > tick);
+    if (!ahead)
+        S_ResyncStopStrayVoices(!failed && was > tick);
 
     if (failed)
     {
@@ -6601,6 +6647,15 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
         g_player[i].playerquitflag = inList[i] && inMatch[i];
     if ((unsigned)screenpeek >= MAXPLAYERS || !inList[screenpeek])
         screenpeek = myconnectindex;
+
+    // The match run ahead: back where it was, the prediction, the sync check
+    // and the rest as they were.
+    if (ahead)
+    {
+        movefifoplc = tick;
+        *outTick = tick;
+        return NULL;
+    }
 
     // A pause that began or ended in between.
     if ((ud.pause_on != 0) != (wasPaused != 0))
@@ -6657,6 +6712,91 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
         LOG_F(INFO, "State sync: the state of tick %d loaded in %.1f ms", tick, timerGetFractionalTicks() - t0);
     *outTick = tick;
     return NULL;
+}
+
+// ---------------------------------------------------------------------------
+// The match run ahead (zero ping, glue/nnbahead.h, net_ahead.cpp): the
+// match's state is kept and, after the run, taken back in place, as the
+// state stream's is (Net_WriteMatchState, Net_ResyncLoad). What the state
+// does not hold and a tick changes is kept beside it.
+// ---------------------------------------------------------------------------
+static uint8_t *s_aheadState;
+static int32_t s_aheadLength;
+static struct
+{
+    int32_t interpolationCnt;
+    int32_t oldipos[MAXINTERPOLATIONS], bakipos[MAXINTERPOLATIONS];
+    int32_t *curipos[MAXINTERPOLATIONS];
+    uint32_t moveThingsCount;
+    int32_t userQuoteTime[MAXUSERQUOTES];
+    int32_t pub, pus, showShareware;
+    int32_t cameraSprite, lockclock;
+    int32_t restorePalette;
+} s_aheadKeep;
+
+bool Net_AheadSave(void)
+{
+    Xfree(s_aheadState);
+    char *save = NULL;
+    int32_t saveLength = 0;
+    s_aheadState = Net_WriteMatchState(true, &s_aheadLength, &save, &saveLength);
+    Xfree(save);
+    if (!s_aheadState)
+        return false;
+    Net_OwnTake(s_aheadOwn);
+    auto &k = s_aheadKeep;
+    k.interpolationCnt = g_interpolationCnt;
+    Bmemcpy(k.oldipos, oldipos, sizeof(oldipos[0]) * g_interpolationCnt);
+    Bmemcpy(k.bakipos, bakipos, sizeof(bakipos[0]) * g_interpolationCnt);
+    Bmemcpy(k.curipos, curipos, sizeof(curipos[0]) * g_interpolationCnt);
+    k.moveThingsCount = g_moveThingsCount;
+    Bmemcpy(k.userQuoteTime, user_quote_time, sizeof(k.userQuoteTime));
+    k.pub = pub, k.pus = pus, k.showShareware = g_showShareware;
+    k.cameraSprite = ud.camerasprite;
+    k.lockclock = (int32_t)lockclock;
+    k.restorePalette = g_restorePalette;
+    return true;
+}
+
+bool Net_AheadRestore(void)
+{
+    int32_t tick = 0;
+    const char *const err = s_aheadState ? Net_ResyncLoad(s_aheadState, s_aheadLength, &tick, false, true) : "nothing was kept";
+    if (err)
+    {
+        LOG_F(ERROR, "Zero ping: the match's state could not be taken back (%s)", err);
+        return false;
+    }
+    auto const &k = s_aheadKeep;
+    g_interpolationCnt = k.interpolationCnt;
+    Bmemcpy(oldipos, k.oldipos, sizeof(oldipos[0]) * k.interpolationCnt);
+    Bmemcpy(bakipos, k.bakipos, sizeof(bakipos[0]) * k.interpolationCnt);
+    Bmemcpy(curipos, k.curipos, sizeof(curipos[0]) * k.interpolationCnt);
+    g_moveThingsCount = k.moveThingsCount;
+    Bmemcpy(user_quote_time, k.userQuoteTime, sizeof(k.userQuoteTime));
+    pub = k.pub, pus = k.pus, g_showShareware = k.showShareware;
+    ud.camerasprite = k.cameraSprite;
+    lockclock = k.lockclock;
+    g_restorePalette = k.restorePalette;
+    return true;
+}
+
+// A run's input of player <p> for the tick being run: what this computer
+// has; this player's own only in the run with them (g_nnbAhead 1); nothing
+// after what it has. Nothing that leaves, pauses or saves.
+void Net_AheadInput(int p, input_t *out)
+{
+    int32_t const tick = movefifoplc;
+    bool const own = p == myconnectindex;
+    if ((own && g_nnbAhead != 1) || tick >= g_player[p].movefifoend)
+    {
+        *out = {};
+        return;
+    }
+    *out = inputfifo[tick & (MOVEFIFOSIZ - 1)][p];
+    out->bits &= ~(BIT(SK_PAUSE) | BIT(SK_MULTIFLAG) | BIT(SK_GAMEQUIT));
+    if (own)
+        out->rewind = 0;   // (nothing to put back, and the match's fields are the match's)
 }
 
 static void Net_ResyncSay(int level, const char *text)

@@ -493,8 +493,7 @@ nnbuild --skin "Assault Commander" --net /n0 203.0.113.10:23513
   moves the moment you press the key, and the sparks or the blood of a shot that
   hits at once (a pistol, a shotgun, a chaingun) show right away, however slow
   your connection is. The host still decides what was hit, so damage and kills
-  follow a moment later. Rockets and other things that fly are shown when the
-  host has sent them. To turn it off:
+  follow a moment later. To turn it off:
 
   ```sh
   nnbuild --zeroping=off --net /n0 203.0.113.10:23513
@@ -502,6 +501,29 @@ nnbuild --skin "Assault Commander" --net /n0 203.0.113.10:23513
 
   `-zp=off` does the same. It changes only what you see and hear. Each player
   decides this for themselves.
+
+  Zero ping can show two more things at once. Name them after `--zeroping=`,
+  joined with a comma, or write `all` for every one:
+
+  - **`projectiles`**: a rocket, a grenade, a fireball or a thrown bomb leaves
+    your gun the moment you fire. The host moves each new projectile forward by
+    your lag, so it is where you saw it, and it hits what you aimed at. This
+    changes the match, so the **host** decides it for everybody, with
+    `--zeroping=all` or `--zeroping=hitscan,projectiles`.
+  - **`environment`**: what you do to the world shows at once: a door or a lift
+    you open, a switch, an item, ammo or a weapon you pick up, a turret you
+    turn, an enemy you hit or kill. Your computer runs the match a little
+    ahead to see what your keys will do, and draws that until the host's
+    answer arrives. It changes only what you see and hear. When the host turns
+    it on, everybody in its match has it; you can also turn it on just for
+    yourself:
+
+    ```sh
+    nnbuild --zeroping=hitscan,environment --net /n0 203.0.113.10:23513
+    ```
+
+  Running ahead takes some of your computer's time (at most 15%), more in Ion
+  Fury, whose scripts are slow to run.
 
 - `cl_preferipv6` decides which address wins when a listed server answers
   over both IPv6 and IPv4. With `1`, the default, IPv6 wins and is given a
@@ -562,4 +584,5 @@ means the code of that runtime does not contain the feature.
 | Brought back in sync by the host, and to the present when far behind | Yes | Yes | Yes | Yes | Yes |
 | Enemy skins | Yes | No | No | No | No |
 | Own shots shown at once (`--zeroping`) | Yes | Yes | Yes | Yes | Yes |
+| Projectiles and what you do to the world shown at once (`--zeroping=all`) | Yes | Yes | Yes | Yes | Yes |
 | [Player list](#the-player-list) on Backslash | Yes | Yes | Yes | Yes | Yes |

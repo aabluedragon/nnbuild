@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "renderlayer.h" // for win_gethwnd()
 #include "al_midi.h"
+#include "nnbzeroping.h"   // NNBuild: the match run ahead (zero ping, glue/nnbahead.h)
 #include <atomic>
 #include <vector>
 
@@ -674,6 +675,14 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t *pos)
     if (!ud.config.SoundToggle) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
         return -1;
 
+    // NNBuild, the match run ahead (glue/nnbahead.h, net_ahead.cpp): a sound
+    // of its ticks is played after the run if it is of this player's doing.
+    if (g_nnbAhead)
+    {
+        NNB_AheadHeard(num, spriteNum, pos->x, pos->y, pos->z, (unsigned)spriteNum < MAXSPRITES ? sprite[spriteNum].sectnum : -1);
+        return -1;
+    }
+
     // NNBuild: a tick that is run again after the host's state was taken
     // (state sync) was heard the first time it was run.
     if (Net_ResyncQuiet())
@@ -681,6 +690,10 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t *pos)
 
     // This player's own weapon is heard at once (--zeroping, player.cpp).
     if (P_WeaponSoundHeard(num))
+        return -1;
+
+    // ... and what it did to the world, by the match run ahead.
+    if (g_nnbSimDepth && NNB_AheadPlayedBefore(num, spriteNum, movefifoplc - 1))
         return -1;
 
     int const sndNum = num;
@@ -815,7 +828,12 @@ int S_PlaySound(int num)
     if (!ud.config.SoundToggle) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
         return -1;
 
-    if (Net_ResyncQuiet() || P_WeaponSoundHeard(num))  // NNBuild: as in S_PlaySound3D
+    if (g_nnbAhead)   // NNBuild: as in S_PlaySound3D
+    {
+        NNB_AheadHeard(num, -1, 0, 0, 0, -1);
+        return -1;
+    }
+    if (Net_ResyncQuiet() || P_WeaponSoundHeard(num) || (g_nnbSimDepth && NNB_AheadPlayedBefore(num, -1, movefifoplc - 1)))
         return -1;
 
     sound_t & snd = g_sounds[num];
@@ -880,6 +898,68 @@ int S_PlaySound(int num)
     return voice;
 }
 
+// NNBuild: a sound of this player's doing that the match run ahead made (zero
+// ping, net_ahead.cpp): from sprite <spriteNum> while the match has it, else
+// from where it was made (a sprite the match has not made yet), or from
+// nowhere (<sect> -1). Only this computer's.
+int S_PlayAheadSound(int num, int spriteNum, vec3_t const &pos, int sect)
+{
+    if (!ud.config.SoundToggle || (unsigned)num > (unsigned)g_highestSoundIdx)
+        return -1;
+
+    sound_t &snd = g_sounds[num];
+
+    if (snd.ptr == NULL || (snd.m & (SF_LOOP | SF_TALK | SF_REALITY_INTERNAL)) || ((snd.m & SF_ADULT) && ud.lockout)
+        || (g_player[myconnectindex].ps->gm & MODE_MENU) || !FX_VoiceAvailable(snd.pr))
+        return -1;
+
+    bool const live = (unsigned)spriteNum < MAXSPRITES && sprite[spriteNum].statnum != MAXSTATUS;
+    int32_t sndist = (255 - LOUDESTVOLUME) << 6, sndang = 0;
+
+    if (live)
+        S_CalcDistAndAng(spriteNum, num, CAMERA(sect), fix16_to_int(CAMERA(q16ang)), &CAMERA(pos), &pos, &sndist, &sndang);
+    else if ((unsigned)sect < (unsigned)numsectors)
+    {
+        sndang = S_GetAngle(fix16_to_int(CAMERA(q16ang)), &CAMERA(pos), &pos);
+        sndist = FindDistance3D(CAMERA(pos.x) - pos.x, CAMERA(pos.y) - pos.y, CAMERA(pos.z) - pos.z) + snd.vo;
+        if (sndist < ((255 - LOUDESTVOLUME) << 6) || (snd.m & SF_GLOBAL))
+            sndist = (255 - LOUDESTVOLUME) << 6;
+    }
+
+    if (sndist > 32767 && !(snd.m & SF_MSFX))
+        return -1;
+
+    int pitch = S_GetPitch(num) + g_player[screenpeek].ps->sound_pitch;
+
+    if (++g_soundlocks[num] < 200)
+        g_soundlocks[num] = 200;
+
+    int const sndSlot = S_GetSlot(num);
+
+    if (sndSlot >= MAXSOUNDINSTANCES)
+    {
+        g_soundlocks[num]--;
+        return -1;
+    }
+
+    int const voice = FX_Play3D(snd.ptr, snd.siz, FX_ONESHOT, pitch, sndang >> 4, sndist >> 6, snd.pr, snd.volume,
+                                (num * MAXSOUNDINSTANCES) + sndSlot);
+
+    if (voice <= FX_Ok)
+    {
+        g_soundlocks[num]--;
+        return -1;
+    }
+
+    snd.num++;
+    snd.voices[sndSlot].owner = live ? spriteNum : -1;
+    snd.voices[sndSlot].id    = voice;
+    snd.voices[sndSlot].dist  = sndist >> 6;
+    snd.voices[sndSlot].clock = 0;
+
+    return voice;
+}
+
 int A_PlaySound(int soundNum, int spriteNum)
 {
     if (EDUKE32_PREDICT_FALSE((unsigned)soundNum > (unsigned)g_highestSoundIdx)) return -1;
@@ -890,7 +970,8 @@ int A_PlaySound(int soundNum, int spriteNum)
 
 void S_StopEnvSound(int32_t num, int32_t i)
 {
-    if (EDUKE32_PREDICT_FALSE((unsigned)num > (unsigned)g_highestSoundIdx) || g_sounds[num].num <= 0)
+    // NNBuild: (the match run ahead, net_ahead.cpp, stops nothing that plays)
+    if (EDUKE32_PREDICT_FALSE((unsigned)num > (unsigned)g_highestSoundIdx) || g_sounds[num].num <= 0 || g_nnbAhead)
         return;
 
     int32_t j;
@@ -1054,7 +1135,7 @@ void S_StopAllSounds(void)
 
 void S_ChangeSoundPitch(int soundNum, int spriteNum, int pitchoffset)
 {
-    if ((unsigned)soundNum > (unsigned)g_highestSoundIdx || g_sounds[soundNum].num <= 0)
+    if ((unsigned)soundNum > (unsigned)g_highestSoundIdx || g_sounds[soundNum].num <= 0 || g_nnbAhead)   // NNBuild: (as S_StopEnvSound)
         return;
 
     for (auto &voice : g_sounds[soundNum].voices)

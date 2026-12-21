@@ -1036,7 +1036,7 @@ void viewCorrectPrediction(void)
 void viewBackupView(int nPlayer)
 {
     PLAYER *pPlayer = &gPlayer[nPlayer];
-    if (!pPlayer->pSprite)
+    if (!pPlayer->pSprite || g_nnbAhead)   // NNBuild: (the match run ahead: view.h)
         return;
 
     VIEW *pView = &gPrevView[nPlayer];
@@ -1060,6 +1060,8 @@ void viewBackupView(int nPlayer)
 
 void viewCorrectViewOffsets(int nPlayer, vec3_t const *oldpos)
 {
+    if (g_nnbAhead)   // NNBuild
+        return;
     PLAYER *pPlayer = &gPlayer[nPlayer];
     VIEW *pView = &gPrevView[nPlayer];
     pView->at50 += pPlayer->pSprite->x-oldpos->x;
@@ -1073,6 +1075,8 @@ static char bInterpWarnVanilla = 0;
 
 void viewClearInterpolations(void)
 {
+    if (g_nnbAhead)   // NNBuild
+        return;
     nInterpolations = 0;
     nInterpolationsPanning = 0;
     memset(gInterpolateSprite, 0, sizeof(gInterpolateSprite));
@@ -1086,6 +1090,8 @@ void viewClearInterpolations(void)
 
 void viewAddInterpolation(void *data, INTERPOLATE_TYPE type)
 {
+    if (g_nnbAhead)   // NNBuild
+        return;
     if (nInterpolations == kMaxInterpolations)
     {
         ThrowError("Too many interpolations");
@@ -4718,8 +4724,64 @@ void viewSetSystemMessage(const char* pMessage, ...) {
     gGameMessageMgr.Add(buffer, 15, 7, MESSAGE_PRIORITY_NORMAL);
 }
 
+// NNBuild: a message of the match run ahead (glue/nnbahead.h). It is kept
+// under a number its words make; the ones this player's own doing gave are
+// said at once (viewAheadMessageShow, net_ahead.cpp), and not again when the
+// match says them.
+static struct
+{
+    uint32_t nId;
+    char text[256];
+    int nPal, nPriority, nPal1, nPal2;
+    bool bColor;
+} s_aheadMessage[8];
+static unsigned s_nAheadMessage;
+
+static uint32_t viewMessageId(const char *pMessage)
+{
+    uint32_t h = 2166136261u;
+    for (; *pMessage; pMessage++)
+        h = (h ^ (uint8_t)*pMessage) * 16777619u;
+    return h & 0xffffff;
+}
+
+// True: the message is not to be said now.
+static bool viewAheadMessage(const char *pMessage, int nPal, int nPriority, int nPal1, int nPal2, bool bColor)
+{
+    if (g_nnbAhead)
+    {
+        auto &m = s_aheadMessage[s_nAheadMessage++ % ARRAY_SIZE(s_aheadMessage)];
+        m.nId = viewMessageId(pMessage);
+        Bstrncpyz(m.text, pMessage, sizeof(m.text));
+        m.nPal = nPal, m.nPriority = nPriority, m.nPal1 = nPal1, m.nPal2 = nPal2, m.bColor = bColor;
+        NNB_AheadQuote((int)m.nId);
+        return true;
+    }
+    return gBloodSimDepth && NNB_AheadQuotedBefore((int)viewMessageId(pMessage), gNetFifoTail - 1);
+}
+
+void viewAheadMessageShow(int nId)
+{
+    for (auto const &m : s_aheadMessage)
+        if (m.nId == (uint32_t)nId && m.text[0])
+        {
+            char text[256];
+            Bstrncpyz(text, m.text, sizeof(text));
+            int const nDepth = gBloodSimDepth;
+            gBloodSimDepth = 0;
+            if (m.bColor)
+                viewSetMessageColor(text, m.nPal, (MESSAGE_PRIORITY)m.nPriority, m.nPal1, m.nPal2);
+            else
+                viewSetMessage(text, m.nPal, (MESSAGE_PRIORITY)m.nPriority);
+            gBloodSimDepth = nDepth;
+            return;
+        }
+}
+
 void viewSetMessage(const char *pMessage, const int nPal, const MESSAGE_PRIORITY nPriority)
 {
+    if (viewAheadMessage(pMessage, nPal, nPriority, 0, 0, false))   // NNBuild
+        return;
     if (netResyncTickAgain()) // NNBuild: a tick run again after a state of the host's was taken: it was said the first time
         return;
     OSD_Printf("%s\n", pMessage);
@@ -4728,6 +4790,8 @@ void viewSetMessage(const char *pMessage, const int nPal, const MESSAGE_PRIORITY
 
 void viewSetMessageColor(char *pMessage, const int nPal, const MESSAGE_PRIORITY nPriority, const int nPal1, const int nPal2)
 {
+    if (viewAheadMessage(pMessage, nPal, nPriority, nPal1, nPal2, true))   // NNBuild
+        return;
     if (netResyncTickAgain()) // NNBuild: a tick run again after a state of the host's was taken: it was said the first time
         return;
     int nColorPart = 0;
@@ -4974,11 +5038,18 @@ int32_t g_frameRate;
 
 static char bRenderScaleRefresh = 0;
 
+void netAheadFrame(void);   // NNBuild: net_ahead.cpp
+
 void viewDrawScreen(void)
 {
     int nPalette = 0;
     static ClockTicks lastUpdate;
     int defaultHoriz = gCenterHoriz ? 100 : 90;
+
+    // NNBuild: what this player did, as the match will have it (zero ping: the
+    // match run ahead, glue/nnbahead.h). Before the picture glides anything:
+    // the run starts from the match's state as it is.
+    netAheadFrame();
 
 #ifdef USE_OPENGL
     polymostcenterhoriz = defaultHoriz;
@@ -5001,6 +5072,7 @@ void viewDrawScreen(void)
     {
         CalcInterpolations();
     }
+    NNB_AheadDrawBegin(gInterpolate);   // NNBuild: (and back right before the glides are: NNB_AheadDrawEnd)
 
     rotatespritesmoothratio = !viewPaused() ? gInterpolate : 65536;
 
@@ -5693,6 +5765,7 @@ RORHACK:
     {
         viewDrawText(0, errMsg, 160, 20, 0, 0, 1, 0);
     }
+    NNB_AheadDrawEnd();   // NNBuild
     if (gViewInterpolate)
     {
         RestoreInterpolations();

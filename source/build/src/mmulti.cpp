@@ -1881,7 +1881,13 @@ int g_nnbStateKb = 0;     // --statekb: KB a second to one player at most (0: no
 int g_nnbNoLagComp = 0;   // --nolagcomp: a host takes no player's shots back in time (glue/nnbrewind.h)
 int  g_nnbDemoMode = NNB_DEMOMODE_NONE;   // demos (glue/nnbdemo.h)
 char g_nnbDemoRecord[1024], g_nnbDemoPlay[1024];
-int g_nnbZeroPing = 1;    // --zeroping: this player's own shots are shown at once (glue/nnbzeroping.h); 0: --zeroping=off
+int g_nnbZeroPing = 1;    // --zeroping: what of this player's own doing is shown at once (NNB_ZPF_*, glue/nnbzpfields.h); 0: off
+int g_nnbZpMatch = 0;     // the match's projectiles and environment (NNB_ZPF_MATCH), as the host stamps them in the inputs
+// Set while the match is run ahead of itself on this computer, to show what
+// this player does to the world at once (glue/nnbahead.h): 1 the run, 2 the
+// run without this player's inputs. Nothing the game does then may leave the
+// game's state: no sound, no message, no network, no records.
+int g_nnbAhead = 0;
 
 // The second lane (enet's channel 1): a datagram that goes once and may get
 // lost, for what is sent again and again anyway (the state stream,

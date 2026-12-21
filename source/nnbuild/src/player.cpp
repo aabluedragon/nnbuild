@@ -1045,7 +1045,7 @@ void P_FireWeapon(DukePlayer_t *p)
     {
         if (p->weapon_pos != 0) return;
 
-        if (snum == myconnectindex && !oldnet_predicting && !Net_ResyncQuiet())
+        if (snum == myconnectindex && !oldnet_predicting && !g_nnbAhead && !Net_ResyncQuiet())
             NNB_FireConfirm(NNB_FireFeedback(), p->curr_weapon, p->curr_weapon, movefifoplc - 1, timerGetTicks());
 
         if (aplWeaponWorksLike[p->curr_weapon][snum]!=KNEE_WEAPON)
@@ -2273,6 +2273,13 @@ void P_GetInput(int snum, bool uncapped)
 
     localInput.bits |=   BUTTON(gamefunc_Jump)            << SK_JUMP;
     {
+        // Testing aid: NNB_TESTUSE=<ticks> holds the use key for 2 ticks of
+        // every <ticks>.
+        static int const testUse = getenv("NNB_TESTUSE") ? atoi(getenv("NNB_TESTUSE")) : 0;
+        if (testUse > 0 && (int)(movefifoplc % testUse) < 2)
+            localInput.bits |= 1 << SK_OPEN;
+    }
+    {
         // Testing aid: NNB_TESTJUMP=<ticks> holds jump for 6 ticks of every <ticks>.
         static int const testJump = getenv("NNB_TESTJUMP") ? atoi(getenv("NNB_TESTJUMP")) : 0;
         if (testJump > 0 && (int)(movefifoplc % testJump) < 6)
@@ -3290,7 +3297,7 @@ static int P_HandleSpecialTimers(int playerNum) // Ret: 0 = Pass, 1 = Halt Proce
         }
     }
 
-    if (g_levelTextTime > 0)
+    if (g_levelTextTime > 0 && !g_nnbAhead)   // NNBuild: (this computer's display, not the run ahead's)
         g_levelTextTime--;
 
     return 0;

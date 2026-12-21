@@ -116,7 +116,10 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // match all the time, on a second lane (enet's channel 1) that a 15 program
 // does not open.
 // 17: a dedicated host's slot has no player sprite in the simulation.
-#define MMULTI_PROTOCOL 17
+// 18: --zeroping's projectiles and environment (glue/nnbzpfields.h): the host's
+// choice rides in every input, and a projectile is moved on by the shooter's
+// lag on every machine, which a 17 program does not do.
+#define MMULTI_PROTOCOL 18
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

@@ -26,6 +26,9 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "compat.h"
 #include "colmatch.h"
 #include "nnbjs.h"
+#include "oldnet.h"
+#include "nnbrewind.h"     // NNBuild: lag compensation, also for projectiles (every game)
+#include "nnbzeroping.h"   // NNBuild: what one does is shown at once (every game)
 
 #define KILLIT(KX) {A_DeleteSprite(KX);goto BOLT;}
 
@@ -3525,603 +3528,639 @@ static void A_DoProjectileEffects(int spriteNum, const vec3_t* davect, int radiu
     A_RadiusDamage(spriteNum, pProj->hitradius, dmg >> 2, dmg >> 1, dmg - (dmg >> 2), dmg);
 }
 
-static void G_MoveWeapons(void)
+// One projectile's tick (G_MoveWeapons, and a projectile moved on by the
+// shooter's lag: A_ProjectileCatchUp).
+static void G_MoveWeapon(int const spriteNum)
 {
-    int spriteNum = headspritestat[STAT_PROJECTILE], j=0, nexti;
-    spritetype *s;
+    int j = 0;
+    spritetype *const s = &sprite[spriteNum];
 
     vec3_t davect;
 
-    while (spriteNum >= 0)
+
+    if ((unsigned)s->sectnum >= MAXSECTORS) KILLIT(spriteNum);
+
+    actor[spriteNum].bpos = s->xyz;
+    // here
+
+    if (A_CheckSpriteFlags(spriteNum,SFLAG_PROJECTILE))
     {
-        nexti = nextspritestat[spriteNum];
-        s = &sprite[spriteNum];
+        auto pProj = &actor[spriteNum].projectile;
+        /* Custom projectiles.  This is a big hack. */
 
-        if ((unsigned)s->sectnum >= MAXSECTORS) KILLIT(spriteNum);
+        if (pProj->pal >= 0)
+            s->pal = pProj->pal;
 
-        actor[spriteNum].bpos = s->xyz;
-        // here
+        if (pProj->workslike & PROJECTILE_KNEE)
+            KILLIT(spriteNum);
 
-        if (A_CheckSpriteFlags(spriteNum,SFLAG_PROJECTILE))
+        if (pProj->workslike & PROJECTILE_RPG)
         {
-            auto pProj = &actor[spriteNum].projectile;
-            /* Custom projectiles.  This is a big hack. */
+            VM_UpdateAnim(spriteNum, &actor[spriteNum].t_data[0]);
 
-            if (pProj->pal >= 0)
-                s->pal = pProj->pal;
+            if (pProj->flashcolor)
+                G_AddGameLight(spriteNum, s->sectnum, { 0, 0, LIGHTZOFF(spriteNum) }, LIGHTRAD4(spriteNum),
+                    0, 100,
+                    pProj->flashcolor, PR_LIGHT_PRIO_LOW_GAME);
 
-            if (pProj->workslike & PROJECTILE_KNEE)
-                KILLIT(spriteNum);
-
-            if (pProj->workslike & PROJECTILE_RPG)
+            if (pProj->workslike & PROJECTILE_COOLEXPLOSION1)
             {
-                VM_UpdateAnim(spriteNum, &actor[spriteNum].t_data[0]);
+                s->shade++;
+                if (s->shade >= 40)
+                    KILLIT(spriteNum);
+            }
 
-                if (pProj->flashcolor)
-                    G_AddGameLight(spriteNum, s->sectnum, { 0, 0, LIGHTZOFF(spriteNum) }, LIGHTRAD4(spriteNum),
-                        0, 100,
-                        pProj->flashcolor, PR_LIGHT_PRIO_LOW_GAME);
+            if (pProj->drop)
+                s->zvel -= pProj->drop;
 
-                if (pProj->workslike & PROJECTILE_COOLEXPLOSION1)
+            if (pProj->workslike & PROJECTILE_SPIT)
+                if (s->zvel < ACTOR_MAXFALLINGZVEL)
+                    s->zvel += g_spriteGravity-112;
+
+            int32_t projVel = s->xvel;
+            int32_t projZvel = s->zvel;
+
+            if (sector[s->sectnum].lotag == ST_2_UNDERWATER)
+            {
+                projVel = s->xvel>>1;
+                projZvel = s->zvel>>1;
+            }
+
+            if (pProj->trail >= 0)
+            {
+                for (int32_t f = 0; f <= pProj->tnum; f++)
                 {
-                    s->shade++;
-                    if (s->shade >= 40)
-                        KILLIT(spriteNum);
+                    j = A_Spawn(spriteNum, pProj->trail);
+                    if (pProj->toffset != 0)
+                        sprite[j].z += (pProj->toffset << 8);
+                    if (pProj->txrepeat >= 0)
+                        sprite[j].xrepeat = pProj->txrepeat;
+                    if (pProj->tyrepeat >= 0)
+                        sprite[j].yrepeat = pProj->tyrepeat;
                 }
+            }
 
-                if (pProj->drop)
-                    s->zvel -= pProj->drop;
+            for (int32_t projMoveCnt = 1; projMoveCnt <= pProj->movecnt; projMoveCnt++)
+            {
+                davect = s->xyz;
+                A_GetZLimits(spriteNum);
 
-                if (pProj->workslike & PROJECTILE_SPIT)
-                    if (s->zvel < ACTOR_MAXFALLINGZVEL)
-                        s->zvel += g_spriteGravity-112;
+                j = A_MoveSprite(spriteNum,
+                                 (projVel * (sintable[(s->ang + 512) & 2047])) >> 14,
+                                 (projVel * (sintable[s->ang & 2047])) >> 14, projZvel, CLIPMASK1);
 
-                int32_t projVel = s->xvel;
-                int32_t projZvel = s->zvel;
+                if (j)
+                    break;
+            }
 
-                if (sector[s->sectnum].lotag == ST_2_UNDERWATER)
+            if (!(pProj->workslike & PROJECTILE_BOUNCESOFFWALLS) &&
+                    s->yvel >= 0 && sprite[s->yvel].sectnum < MAXSECTORS)
+                if (FindDistance2D(s->x-sprite[s->yvel].x,s->y-sprite[s->yvel].y) < 256)
+                    j = 49152|s->yvel;
+
+            actor[spriteNum].movflag = j;
+
+            if ((unsigned)s->sectnum >= MAXSECTORS)
+            {
+                KILLIT(spriteNum);
+            }
+
+            if (pProj->workslike & PROJECTILE_TIMED && pProj->range > 0)
+            {
+                if (!(actor[spriteNum].t_data[8]))
+                    actor[spriteNum].t_data[8] = 1;
+                else
+                    actor[spriteNum].t_data[8]++;
+
+                if (actor[spriteNum].t_data[8] > pProj->range)
                 {
-                    projVel = s->xvel>>1;
-                    projZvel = s->zvel>>1;
-                }
+                    if (pProj->workslike & PROJECTILE_EXPLODEONTIMER)
+                        A_DoProjectileEffects(spriteNum, &davect, 1);
 
-                if (pProj->trail >= 0)
-                {
-                    for (int32_t f = 0; f <= pProj->tnum; f++)
-                    {
-                        j = A_Spawn(spriteNum, pProj->trail);
-                        if (pProj->toffset != 0)
-                            sprite[j].z += (pProj->toffset << 8);
-                        if (pProj->txrepeat >= 0)
-                            sprite[j].xrepeat = pProj->txrepeat;
-                        if (pProj->tyrepeat >= 0)
-                            sprite[j].yrepeat = pProj->tyrepeat;
-                    }
-                }
-
-                for (int32_t projMoveCnt = 1; projMoveCnt <= pProj->movecnt; projMoveCnt++)
-                {
-                    davect = s->xyz;
-                    A_GetZLimits(spriteNum);
-
-                    j = A_MoveSprite(spriteNum,
-                                     (projVel * (sintable[(s->ang + 512) & 2047])) >> 14,
-                                     (projVel * (sintable[s->ang & 2047])) >> 14, projZvel, CLIPMASK1);
-
-                    if (j)
-                        break;
-                }
-
-                if (!(pProj->workslike & PROJECTILE_BOUNCESOFFWALLS) &&
-                        s->yvel >= 0 && sprite[s->yvel].sectnum < MAXSECTORS)
-                    if (FindDistance2D(s->x-sprite[s->yvel].x,s->y-sprite[s->yvel].y) < 256)
-                        j = 49152|s->yvel;
-
-                actor[spriteNum].movflag = j;
-
-                if ((unsigned)s->sectnum >= MAXSECTORS)
-                {
                     KILLIT(spriteNum);
                 }
+            }
 
-                if (pProj->workslike & PROJECTILE_TIMED && pProj->range > 0)
+            if (pProj->workslike & PROJECTILE_BOUNCESOFFWALLS)
+            {
+                /*                    if(s->yvel < 1 || s->extra < 2 || (s->xvel|s->zvel) == 0)
+                            Did this cause the bug with prematurely exploding projectiles? */
+                if (s->yvel < 1)
                 {
-                    if (!(actor[spriteNum].t_data[8]))
-                        actor[spriteNum].t_data[8] = 1;
-                    else
-                        actor[spriteNum].t_data[8]++;
-
-                    if (actor[spriteNum].t_data[8] > pProj->range)
-                    {
-                        if (pProj->workslike & PROJECTILE_EXPLODEONTIMER)
-                            A_DoProjectileEffects(spriteNum, &davect, 1);
-
-                        KILLIT(spriteNum);
-                    }
-                }
-
-                if (pProj->workslike & PROJECTILE_BOUNCESOFFWALLS)
-                {
-                    /*                    if(s->yvel < 1 || s->extra < 2 || (s->xvel|s->zvel) == 0)
-                                Did this cause the bug with prematurely exploding projectiles? */
-                    if (s->yvel < 1)
-                    {
-                        A_DoProjectileEffects(spriteNum, &davect, 1);
-                        KILLIT(spriteNum);
-                    }
-
-                }
-
-                if ((j & 49152) != 49152 && !(pProj->workslike & PROJECTILE_BOUNCESOFFWALLS))
-                    G_WeaponHitCeilingOrFloor(spriteNum, s, &j);
-
-                if (pProj->workslike & PROJECTILE_WATERBUBBLES &&
-                        sector[s->sectnum].lotag == ST_2_UNDERWATER && rnd(140))
-                    A_Spawn(spriteNum,WATERBUBBLE);
-
-                if (j != 0)
-                {
-                    if (pProj->workslike & PROJECTILE_COOLEXPLOSION1)
-                    {
-                        s->xvel = 0;
-                        s->zvel = 0;
-                    }
-
-                    if ((j&49152) == 49152)
-                    {
-                        j &= (MAXSPRITES-1);
-
-                        if (pProj->workslike & PROJECTILE_BOUNCESOFFSPRITES)
-                        {
-                            s->yvel--;
-
-                            int32_t const projAngle = getangle(sprite[j].x-s->x,sprite[j].y-s->y)+(sprite[j].cstat&16?0:512);
-                            s->ang = ((projAngle << 1) - s->ang)&2047;
-
-                            if (pProj->bsound >= 0)
-                                A_PlaySound(pProj->bsound,spriteNum);
-
-                            if (pProj->workslike & PROJECTILE_LOSESVELOCITY)
-                            {
-                                s->xvel=s->xvel>>1;
-                                s->zvel=s->zvel>>1;
-                            }
-                            if (!(pProj->workslike & PROJECTILE_FORCEIMPACT))
-                                goto BOLT;
-                        }
-
-                        A_DamageObject(j,spriteNum);
-
-                        if (sprite[j].picnum == APLAYER)
-                        {
-                            int32_t playerNum = sprite[j].yvel;
-                            A_PlaySound(PISTOL_BODYHIT,j);
-
-                            if (pProj->workslike & PROJECTILE_SPIT)
-                                P_HandleBeingSpitOn(g_player[playerNum].ps);
-                        }
-
-                        if (pProj->workslike & PROJECTILE_RPG_IMPACT)
-                        {
-                            // [JM] Commented out because the A_DamageObject above does this now, allowing it to be modified by EVENT_DAMAGESPRITE.
-                            //actor[j].htowner = s->owner;
-                            //actor[j].htpicnum = s->picnum;
-                            //actor[j].htextra += pProj->extra;
-
-                            if (pProj->workslike & PROJECTILE_RPG_IMPACT_DAMAGE)
-                                actor[j].htextra += pProj->extra;
-
-                            A_DoProjectileEffects(spriteNum, &davect, 0);
-
-                            if (!(pProj->workslike & PROJECTILE_FORCEIMPACT))
-                                KILLIT(spriteNum);
-                        }
-
-                        if (pProj->workslike & PROJECTILE_FORCEIMPACT)
-                            goto BOLT;
-
-                    }
-                    else if ((j&49152) == 32768)
-                    {
-                        j &= (MAXWALLS-1);
-
-                        if (pProj->workslike & PROJECTILE_BOUNCESOFFMIRRORS &&
-                                (wall[j].overpicnum == MIRROR || wall[j].picnum == MIRROR))
-                        {
-                            int32_t const projAngle = getangle(wall[wall[j].point2].x-wall[j].x,
-                                                               wall[wall[j].point2].y-wall[j].y);
-                            
-                            s->ang = ((projAngle << 1) - s->ang) & 2047;
-                            s->owner = spriteNum;
-                            A_Spawn(spriteNum,TRANSPORTERSTAR);
-                            goto BOLT;
-                        }
-                        else
-                        {
-                            setspritez(spriteNum,&davect);
-                            A_DamageWall(spriteNum,j,s->xyz,s->picnum);
-
-                            if (pProj->workslike & PROJECTILE_BOUNCESOFFWALLS)
-                            {
-                                if (wall[j].overpicnum != MIRROR && wall[j].picnum != MIRROR)
-                                    s->yvel--;
-
-                                int32_t const projAngle = getangle(wall[wall[j].point2].x - wall[j].x,
-                                                                   wall[wall[j].point2].y - wall[j].y);
-
-                                s->ang = ((projAngle << 1) - s->ang) & 2047;
-
-                                if (pProj->bsound >= 0)
-                                    A_PlaySound(pProj->bsound,spriteNum);
-
-                                if (pProj->workslike & PROJECTILE_LOSESVELOCITY)
-                                {
-                                    s->xvel=s->xvel>>1;
-                                    s->zvel=s->zvel>>1;
-                                }
-                                goto BOLT;
-                            }
-                        }
-                    }
-                    else if ((j&49152) == 16384)
-                    {
-                        setspritez(spriteNum,&davect);
-
-                        if (s->zvel < 0)
-                        {
-                            if (sector[s->sectnum].ceilingstat&1 && sector[s->sectnum].ceilingpal == 0)
-                                KILLIT(spriteNum);
-
-                            Sect_DamageCeiling(spriteNum, s->sectnum);
-                        }
-
-                        if (pProj->workslike & PROJECTILE_BOUNCESOFFWALLS)
-                        {
-                            A_DoProjectileBounce(spriteNum);
-                            A_SetSprite(spriteNum, CLIPMASK1);
-
-                            s->yvel--;
-
-                            if (pProj->bsound >= 0)
-                                A_PlaySound(pProj->bsound,spriteNum);
-
-                            if (pProj->workslike & PROJECTILE_LOSESVELOCITY)
-                            {
-                                s->xvel=s->xvel>>1;
-                                s->zvel=s->zvel>>1;
-                            }
-
-                            goto BOLT;
-                        }
-                    }
-
-                    if (pProj->workslike & PROJECTILE_HITSCAN)
-                    {
-                        if (!G_TileHasActor(sprite[spriteNum].picnum))
-                            goto BOLT;
-
-                        int32_t playerDist;
-                        int32_t playerNum = A_FindPlayer(s,&playerDist);
-                        A_Execute(spriteNum, playerNum, playerDist);
-                        goto BOLT;
-                    }
-
                     A_DoProjectileEffects(spriteNum, &davect, 1);
                     KILLIT(spriteNum);
                 }
-                goto BOLT;
+
             }
-        }
-        else
-        {
 
-            // here
-            switch (tileGetMapping(s->picnum))
+            if ((j & 49152) != 49152 && !(pProj->workslike & PROJECTILE_BOUNCESOFFWALLS))
+                G_WeaponHitCeilingOrFloor(spriteNum, s, &j);
+
+            if (pProj->workslike & PROJECTILE_WATERBUBBLES &&
+                    sector[s->sectnum].lotag == ST_2_UNDERWATER && rnd(140))
+                A_Spawn(spriteNum,WATERBUBBLE);
+
+            if (j != 0)
             {
-            case RADIUSEXPLOSION__:
-            case KNEE__:
-                KILLIT(spriteNum);
-            case TONGUE__:
-            {
-                T1(spriteNum) = sintable[(T2(spriteNum)) & 2047] >> 9;
-                T2(spriteNum) += 32;
-                if (T2(spriteNum) > 2047) KILLIT(spriteNum);
-
-                if (sprite[s->owner].statnum == MAXSTATUS)
-                    if (A_CheckEnemySprite(&sprite[s->owner]) == 0)
-                        KILLIT(spriteNum);
-
-                s->ang = sprite[s->owner].ang;
-                s->x = sprite[s->owner].x;
-                s->y = sprite[s->owner].y;
-                if (sprite[s->owner].picnum == APLAYER)
-                    s->z = sprite[s->owner].z - (34 << 8);
-
-                int32_t segmentCnt;
-                for (segmentCnt = 0; segmentCnt < T1(spriteNum); segmentCnt++)
+                if (pProj->workslike & PROJECTILE_COOLEXPLOSION1)
                 {
-                    int32_t const newSprite = A_InsertSprite(s->sectnum,
-                                              s->x + ((segmentCnt * sintable[(s->ang + 512) & 2047]) >> 9),
-                                              s->y + ((segmentCnt * sintable[s->ang & 2047]) >> 9),
-                                              s->z + ((segmentCnt * ksgn(s->zvel)) * klabs(s->zvel / 12)), TONGUE, -40 + (segmentCnt << 1),
-                                              8, 8, 0, 0, 0, spriteNum, STAT_MISC);
-
-                    sprite[newSprite].cstat = 128;
-                    sprite[newSprite].pal = 8;
-                }
-                int32_t const newSprite = A_InsertSprite(s->sectnum,
-                                          s->x + ((segmentCnt * sintable[(s->ang + 512) & 2047]) >> 9),
-                                          s->y + ((segmentCnt * sintable[s->ang & 2047]) >> 9),
-                                          s->z + ((segmentCnt * ksgn(s->zvel)) * klabs(s->zvel / 12)), INNERJAW, -40,
-                                          32, 32, 0, 0, 0, spriteNum, STAT_MISC);
-
-                sprite[newSprite].cstat = 128;
-                if (T2(spriteNum) > 512 && T2(spriteNum) < (1024))
-                    sprite[newSprite].picnum = INNERJAW + 1;
-
-                goto BOLT;
-            }
-            case FREEZEBLAST__:
-                if (s->yvel < 1 || s->extra < 2 || (s->xvel|s->zvel) == 0)
-                {
-                    j = A_Spawn(spriteNum,TRANSPORTERSTAR);
-                    sprite[j].pal = 1;
-                    sprite[j].xrepeat = 32;
-                    sprite[j].yrepeat = 32;
-                    KILLIT(spriteNum);
-                }
-                fallthrough__;
-            case SHRINKSPARK__:
-            case RPG__:
-            case FIRELASER__:
-            case SPIT__:
-            case COOLEXPLOSION1__:
-            {
-
-                if (s->picnum == COOLEXPLOSION1)
-                    if (!S_CheckSoundPlaying(WIERDSHOT_FLY))
-                        A_PlaySound(WIERDSHOT_FLY, spriteNum);
-
-                int32_t projVel = s->xvel;
-                int32_t projZvel = s->zvel;
-
-                if (s->picnum == RPG && sector[s->sectnum].lotag == ST_2_UNDERWATER)
-                {
-                    projVel = s->xvel >> 1;
-                    projZvel = s->zvel >> 1;
+                    s->xvel = 0;
+                    s->zvel = 0;
                 }
 
-                davect = s->xyz;
-
-                A_GetZLimits(spriteNum);
-
-                switch (tileGetMapping(s->picnum))
+                if ((j&49152) == 49152)
                 {
-                    case RPG__:
-                        if (actor[spriteNum].htpicnum != BOSS2 && s->xrepeat >= 10 && sector[s->sectnum].lotag != ST_2_UNDERWATER)
+                    j &= (MAXSPRITES-1);
+
+                    if (pProj->workslike & PROJECTILE_BOUNCESOFFSPRITES)
+                    {
+                        s->yvel--;
+
+                        int32_t const projAngle = getangle(sprite[j].x-s->x,sprite[j].y-s->y)+(sprite[j].cstat&16?0:512);
+                        s->ang = ((projAngle << 1) - s->ang)&2047;
+
+                        if (pProj->bsound >= 0)
+                            A_PlaySound(pProj->bsound,spriteNum);
+
+                        if (pProj->workslike & PROJECTILE_LOSESVELOCITY)
                         {
-                            j = A_Spawn(spriteNum, SMALLSMOKE);
-                            sprite[j].z += (1 << 8);
+                            s->xvel=s->xvel>>1;
+                            s->zvel=s->zvel>>1;
                         }
-                        break;
-                }
-
-                j = A_MoveSprite(spriteNum, (projVel * (sintable[(s->ang + 512) & 2047])) >> 14, (projVel * (sintable[s->ang & 2047])) >> 14, projZvel, CLIPMASK1);
-
-                if (s->picnum == RPG && s->yvel >= 0 && sprite[s->yvel].sectnum < MAXSECTORS)
-                    if (FindDistance2D(s->x - sprite[s->yvel].x, s->y - sprite[s->yvel].y) < 256)
-                        j = 49152 | s->yvel;
-
-                actor[spriteNum].movflag = j;
-
-                if ((unsigned)s->sectnum >= MAXSECTORS)
-                    KILLIT(spriteNum);
-
-                if ((j & 49152) != 49152 && (s->picnum != FREEZEBLAST))
-                    G_WeaponHitCeilingOrFloor(spriteNum, s, &j);
-
-                if (s->picnum == FIRELASER)
-                {
-                    for (int32_t segmentCnt = -3; segmentCnt < 2; segmentCnt++)
-                    {
-                        vec3_t const offset = { (segmentCnt * sintable[(s->ang + 512) & 2047]) >> 9,
-                                                (segmentCnt * sintable[s->ang & 2047]) >> 9,
-                                                (segmentCnt * ksgn(s->zvel)) * klabs(s->zvel / 24) };
-
-                        int32_t const newSprite = A_InsertSprite(s->sectnum,
-                                                  s->x + offset.x,
-                                                  s->y + offset.y,
-                                                  s->z + offset.z, FIRELASER, -40 + (segmentCnt << 2),
-                                                  s->xrepeat, s->yrepeat, 0, 0, 0, s->owner, STAT_MISC);
-
-                        actor[newSprite].bpos = actor[spriteNum].bpos + offset;
-                        sprite[newSprite].cstat |= 128;
-                        sprite[newSprite].pal = s->pal;
-                    }
-                }
-                else if (s->picnum == SPIT) if (s->zvel < ACTOR_MAXFALLINGZVEL)
-                    s->zvel += g_spriteGravity - 112;
-
-                if (j != 0)
-                {
-                    if (s->picnum == COOLEXPLOSION1)
-                    {
-                        if ((j & 49152) == 49152 && sprite[j & (MAXSPRITES - 1)].picnum != APLAYER)
+                        if (!(pProj->workslike & PROJECTILE_FORCEIMPACT))
                             goto BOLT;
-                        s->xvel = 0;
-                        s->zvel = 0;
                     }
 
-                    if ((j & 49152) == 49152)
+                    A_DamageObject(j,spriteNum);
+
+                    if (sprite[j].picnum == APLAYER)
                     {
-                        j &= (MAXSPRITES - 1);
+                        int32_t playerNum = sprite[j].yvel;
+                        A_PlaySound(PISTOL_BODYHIT,j);
 
-                        if (s->picnum == FREEZEBLAST && sprite[j].pal == 1)
-                            if (A_CheckEnemySprite(&sprite[j]) || sprite[j].picnum == APLAYER)
-                            {
-                                j = A_Spawn(spriteNum, TRANSPORTERSTAR);
-                                sprite[j].pal = 1;
-                                sprite[j].xrepeat = 32;
-                                sprite[j].yrepeat = 32;
-
-                                KILLIT(spriteNum);
-                            }
-
-                        A_DamageObject(j, spriteNum);
-
-                        if (sprite[j].picnum == APLAYER)
-                        {
-                            int32_t playerNum = sprite[j].yvel;
-                            A_PlaySound(PISTOL_BODYHIT, j);
-
-                            if (s->picnum == SPIT)
-                                P_HandleBeingSpitOn(g_player[playerNum].ps);
-                        }
+                        if (pProj->workslike & PROJECTILE_SPIT)
+                            P_HandleBeingSpitOn(g_player[playerNum].ps);
                     }
-                    else if ((j & 49152) == 32768)
-                    {
-                        j &= (MAXWALLS - 1);
 
-                        if (s->picnum != RPG && s->picnum != FREEZEBLAST && s->picnum != SPIT && (wall[j].overpicnum == MIRROR || wall[j].picnum == MIRROR))
+                    if (pProj->workslike & PROJECTILE_RPG_IMPACT)
+                    {
+                        // [JM] Commented out because the A_DamageObject above does this now, allowing it to be modified by EVENT_DAMAGESPRITE.
+                        //actor[j].htowner = s->owner;
+                        //actor[j].htpicnum = s->picnum;
+                        //actor[j].htextra += pProj->extra;
+
+                        if (pProj->workslike & PROJECTILE_RPG_IMPACT_DAMAGE)
+                            actor[j].htextra += pProj->extra;
+
+                        A_DoProjectileEffects(spriteNum, &davect, 0);
+
+                        if (!(pProj->workslike & PROJECTILE_FORCEIMPACT))
+                            KILLIT(spriteNum);
+                    }
+
+                    if (pProj->workslike & PROJECTILE_FORCEIMPACT)
+                        goto BOLT;
+
+                }
+                else if ((j&49152) == 32768)
+                {
+                    j &= (MAXWALLS-1);
+
+                    if (pProj->workslike & PROJECTILE_BOUNCESOFFMIRRORS &&
+                            (wall[j].overpicnum == MIRROR || wall[j].picnum == MIRROR))
+                    {
+                        int32_t const projAngle = getangle(wall[wall[j].point2].x-wall[j].x,
+                                                           wall[wall[j].point2].y-wall[j].y);
+                        
+                        s->ang = ((projAngle << 1) - s->ang) & 2047;
+                        s->owner = spriteNum;
+                        A_Spawn(spriteNum,TRANSPORTERSTAR);
+                        goto BOLT;
+                    }
+                    else
+                    {
+                        setspritez(spriteNum,&davect);
+                        A_DamageWall(spriteNum,j,s->xyz,s->picnum);
+
+                        if (pProj->workslike & PROJECTILE_BOUNCESOFFWALLS)
                         {
+                            if (wall[j].overpicnum != MIRROR && wall[j].picnum != MIRROR)
+                                s->yvel--;
+
                             int32_t const projAngle = getangle(wall[wall[j].point2].x - wall[j].x,
                                                                wall[wall[j].point2].y - wall[j].y);
 
                             s->ang = ((projAngle << 1) - s->ang) & 2047;
-                            s->owner = spriteNum;
-                            A_Spawn(spriteNum, TRANSPORTERSTAR);
+
+                            if (pProj->bsound >= 0)
+                                A_PlaySound(pProj->bsound,spriteNum);
+
+                            if (pProj->workslike & PROJECTILE_LOSESVELOCITY)
+                            {
+                                s->xvel=s->xvel>>1;
+                                s->zvel=s->zvel>>1;
+                            }
                             goto BOLT;
                         }
-                        else
-                        {
-                            setspritez(spriteNum, &davect);
-                            A_DamageWall(spriteNum, j, s->xyz, s->picnum);
-
-                            if (s->picnum == FREEZEBLAST)
-                            {
-                                if (wall[j].overpicnum != MIRROR && wall[j].picnum != MIRROR)
-                                {
-                                    s->extra >>= 1;
-                                    s->yvel--;
-                                }
-
-                                int32_t const projAngle = getangle(wall[wall[j].point2].x - wall[j].x,
-                                                                   wall[wall[j].point2].y - wall[j].y);
-
-                                s->ang = ((projAngle << 1) - s->ang) & 2047;
-                                goto BOLT;
-                            }
-                        }
                     }
-                    else if ((j & 49152) == 16384)
+                }
+                else if ((j&49152) == 16384)
+                {
+                    setspritez(spriteNum,&davect);
+
+                    if (s->zvel < 0)
+                    {
+                        if (sector[s->sectnum].ceilingstat&1 && sector[s->sectnum].ceilingpal == 0)
+                            KILLIT(spriteNum);
+
+                        Sect_DamageCeiling(spriteNum, s->sectnum);
+                    }
+
+                    if (pProj->workslike & PROJECTILE_BOUNCESOFFWALLS)
+                    {
+                        A_DoProjectileBounce(spriteNum);
+                        A_SetSprite(spriteNum, CLIPMASK1);
+
+                        s->yvel--;
+
+                        if (pProj->bsound >= 0)
+                            A_PlaySound(pProj->bsound,spriteNum);
+
+                        if (pProj->workslike & PROJECTILE_LOSESVELOCITY)
+                        {
+                            s->xvel=s->xvel>>1;
+                            s->zvel=s->zvel>>1;
+                        }
+
+                        goto BOLT;
+                    }
+                }
+
+                if (pProj->workslike & PROJECTILE_HITSCAN)
+                {
+                    if (!G_TileHasActor(sprite[spriteNum].picnum))
+                        goto BOLT;
+
+                    int32_t playerDist;
+                    int32_t playerNum = A_FindPlayer(s,&playerDist);
+                    A_Execute(spriteNum, playerNum, playerDist);
+                    goto BOLT;
+                }
+
+                A_DoProjectileEffects(spriteNum, &davect, 1);
+                KILLIT(spriteNum);
+            }
+            goto BOLT;
+        }
+    }
+    else
+    {
+
+        // here
+        switch (tileGetMapping(s->picnum))
+        {
+        case RADIUSEXPLOSION__:
+        case KNEE__:
+            KILLIT(spriteNum);
+        case TONGUE__:
+        {
+            T1(spriteNum) = sintable[(T2(spriteNum)) & 2047] >> 9;
+            T2(spriteNum) += 32;
+            if (T2(spriteNum) > 2047) KILLIT(spriteNum);
+
+            if (sprite[s->owner].statnum == MAXSTATUS)
+                if (A_CheckEnemySprite(&sprite[s->owner]) == 0)
+                    KILLIT(spriteNum);
+
+            s->ang = sprite[s->owner].ang;
+            s->x = sprite[s->owner].x;
+            s->y = sprite[s->owner].y;
+            if (sprite[s->owner].picnum == APLAYER)
+                s->z = sprite[s->owner].z - (34 << 8);
+
+            int32_t segmentCnt;
+            for (segmentCnt = 0; segmentCnt < T1(spriteNum); segmentCnt++)
+            {
+                int32_t const newSprite = A_InsertSprite(s->sectnum,
+                                          s->x + ((segmentCnt * sintable[(s->ang + 512) & 2047]) >> 9),
+                                          s->y + ((segmentCnt * sintable[s->ang & 2047]) >> 9),
+                                          s->z + ((segmentCnt * ksgn(s->zvel)) * klabs(s->zvel / 12)), TONGUE, -40 + (segmentCnt << 1),
+                                          8, 8, 0, 0, 0, spriteNum, STAT_MISC);
+
+                sprite[newSprite].cstat = 128;
+                sprite[newSprite].pal = 8;
+            }
+            int32_t const newSprite = A_InsertSprite(s->sectnum,
+                                      s->x + ((segmentCnt * sintable[(s->ang + 512) & 2047]) >> 9),
+                                      s->y + ((segmentCnt * sintable[s->ang & 2047]) >> 9),
+                                      s->z + ((segmentCnt * ksgn(s->zvel)) * klabs(s->zvel / 12)), INNERJAW, -40,
+                                      32, 32, 0, 0, 0, spriteNum, STAT_MISC);
+
+            sprite[newSprite].cstat = 128;
+            if (T2(spriteNum) > 512 && T2(spriteNum) < (1024))
+                sprite[newSprite].picnum = INNERJAW + 1;
+
+            goto BOLT;
+        }
+        case FREEZEBLAST__:
+            if (s->yvel < 1 || s->extra < 2 || (s->xvel|s->zvel) == 0)
+            {
+                j = A_Spawn(spriteNum,TRANSPORTERSTAR);
+                sprite[j].pal = 1;
+                sprite[j].xrepeat = 32;
+                sprite[j].yrepeat = 32;
+                KILLIT(spriteNum);
+            }
+            fallthrough__;
+        case SHRINKSPARK__:
+        case RPG__:
+        case FIRELASER__:
+        case SPIT__:
+        case COOLEXPLOSION1__:
+        {
+
+            if (s->picnum == COOLEXPLOSION1)
+                if (!S_CheckSoundPlaying(WIERDSHOT_FLY))
+                    A_PlaySound(WIERDSHOT_FLY, spriteNum);
+
+            int32_t projVel = s->xvel;
+            int32_t projZvel = s->zvel;
+
+            if (s->picnum == RPG && sector[s->sectnum].lotag == ST_2_UNDERWATER)
+            {
+                projVel = s->xvel >> 1;
+                projZvel = s->zvel >> 1;
+            }
+
+            davect = s->xyz;
+
+            A_GetZLimits(spriteNum);
+
+            switch (tileGetMapping(s->picnum))
+            {
+                case RPG__:
+                    if (actor[spriteNum].htpicnum != BOSS2 && s->xrepeat >= 10 && sector[s->sectnum].lotag != ST_2_UNDERWATER)
+                    {
+                        j = A_Spawn(spriteNum, SMALLSMOKE);
+                        sprite[j].z += (1 << 8);
+                    }
+                    break;
+            }
+
+            j = A_MoveSprite(spriteNum, (projVel * (sintable[(s->ang + 512) & 2047])) >> 14, (projVel * (sintable[s->ang & 2047])) >> 14, projZvel, CLIPMASK1);
+
+            if (s->picnum == RPG && s->yvel >= 0 && sprite[s->yvel].sectnum < MAXSECTORS)
+                if (FindDistance2D(s->x - sprite[s->yvel].x, s->y - sprite[s->yvel].y) < 256)
+                    j = 49152 | s->yvel;
+
+            actor[spriteNum].movflag = j;
+
+            if ((unsigned)s->sectnum >= MAXSECTORS)
+                KILLIT(spriteNum);
+
+            if ((j & 49152) != 49152 && (s->picnum != FREEZEBLAST))
+                G_WeaponHitCeilingOrFloor(spriteNum, s, &j);
+
+            if (s->picnum == FIRELASER)
+            {
+                for (int32_t segmentCnt = -3; segmentCnt < 2; segmentCnt++)
+                {
+                    vec3_t const offset = { (segmentCnt * sintable[(s->ang + 512) & 2047]) >> 9,
+                                            (segmentCnt * sintable[s->ang & 2047]) >> 9,
+                                            (segmentCnt * ksgn(s->zvel)) * klabs(s->zvel / 24) };
+
+                    int32_t const newSprite = A_InsertSprite(s->sectnum,
+                                              s->x + offset.x,
+                                              s->y + offset.y,
+                                              s->z + offset.z, FIRELASER, -40 + (segmentCnt << 2),
+                                              s->xrepeat, s->yrepeat, 0, 0, 0, s->owner, STAT_MISC);
+
+                    actor[newSprite].bpos = actor[spriteNum].bpos + offset;
+                    sprite[newSprite].cstat |= 128;
+                    sprite[newSprite].pal = s->pal;
+                }
+            }
+            else if (s->picnum == SPIT) if (s->zvel < ACTOR_MAXFALLINGZVEL)
+                s->zvel += g_spriteGravity - 112;
+
+            if (j != 0)
+            {
+                if (s->picnum == COOLEXPLOSION1)
+                {
+                    if ((j & 49152) == 49152 && sprite[j & (MAXSPRITES - 1)].picnum != APLAYER)
+                        goto BOLT;
+                    s->xvel = 0;
+                    s->zvel = 0;
+                }
+
+                if ((j & 49152) == 49152)
+                {
+                    j &= (MAXSPRITES - 1);
+
+                    if (s->picnum == FREEZEBLAST && sprite[j].pal == 1)
+                        if (A_CheckEnemySprite(&sprite[j]) || sprite[j].picnum == APLAYER)
+                        {
+                            j = A_Spawn(spriteNum, TRANSPORTERSTAR);
+                            sprite[j].pal = 1;
+                            sprite[j].xrepeat = 32;
+                            sprite[j].yrepeat = 32;
+
+                            KILLIT(spriteNum);
+                        }
+
+                    A_DamageObject(j, spriteNum);
+
+                    if (sprite[j].picnum == APLAYER)
+                    {
+                        int32_t playerNum = sprite[j].yvel;
+                        A_PlaySound(PISTOL_BODYHIT, j);
+
+                        if (s->picnum == SPIT)
+                            P_HandleBeingSpitOn(g_player[playerNum].ps);
+                    }
+                }
+                else if ((j & 49152) == 32768)
+                {
+                    j &= (MAXWALLS - 1);
+
+                    if (s->picnum != RPG && s->picnum != FREEZEBLAST && s->picnum != SPIT && (wall[j].overpicnum == MIRROR || wall[j].picnum == MIRROR))
+                    {
+                        int32_t const projAngle = getangle(wall[wall[j].point2].x - wall[j].x,
+                                                           wall[wall[j].point2].y - wall[j].y);
+
+                        s->ang = ((projAngle << 1) - s->ang) & 2047;
+                        s->owner = spriteNum;
+                        A_Spawn(spriteNum, TRANSPORTERSTAR);
+                        goto BOLT;
+                    }
+                    else
                     {
                         setspritez(spriteNum, &davect);
-
-                        if (s->zvel < 0)
-                        {
-                            if (sector[s->sectnum].ceilingstat & 1)
-                                if (sector[s->sectnum].ceilingpal == 0)
-                                    KILLIT(spriteNum);
-
-                            Sect_DamageCeiling(spriteNum, s->sectnum);
-                        }
+                        A_DamageWall(spriteNum, j, s->xyz, s->picnum);
 
                         if (s->picnum == FREEZEBLAST)
                         {
-                            A_DoProjectileBounce(spriteNum);
-                            A_SetSprite(spriteNum, CLIPMASK1);
-                            s->extra >>= 1;
-                            if (s->xrepeat > 8)
-                                s->xrepeat -= 2;
-                            if (s->yrepeat > 8)
-                                s->yrepeat -= 2;
-                            s->yvel--;
+                            if (wall[j].overpicnum != MIRROR && wall[j].picnum != MIRROR)
+                            {
+                                s->extra >>= 1;
+                                s->yvel--;
+                            }
+
+                            int32_t const projAngle = getangle(wall[wall[j].point2].x - wall[j].x,
+                                                               wall[wall[j].point2].y - wall[j].y);
+
+                            s->ang = ((projAngle << 1) - s->ang) & 2047;
                             goto BOLT;
                         }
                     }
+                }
+                else if ((j & 49152) == 16384)
+                {
+                    setspritez(spriteNum, &davect);
 
-                    if (s->picnum != SPIT)
+                    if (s->zvel < 0)
                     {
-                        if (s->picnum == RPG)
+                        if (sector[s->sectnum].ceilingstat & 1)
+                            if (sector[s->sectnum].ceilingpal == 0)
+                                KILLIT(spriteNum);
+
+                        Sect_DamageCeiling(spriteNum, s->sectnum);
+                    }
+
+                    if (s->picnum == FREEZEBLAST)
+                    {
+                        A_DoProjectileBounce(spriteNum);
+                        A_SetSprite(spriteNum, CLIPMASK1);
+                        s->extra >>= 1;
+                        if (s->xrepeat > 8)
+                            s->xrepeat -= 2;
+                        if (s->yrepeat > 8)
+                            s->yrepeat -= 2;
+                        s->yvel--;
+                        goto BOLT;
+                    }
+                }
+
+                if (s->picnum != SPIT)
+                {
+                    if (s->picnum == RPG)
+                    {
+                        int32_t const newSprite = A_Spawn(spriteNum, EXPLOSION2);
+                        sprite[newSprite].xyz = davect;
+
+                        if (s->xrepeat < 10)
                         {
-                            int32_t const newSprite = A_Spawn(spriteNum, EXPLOSION2);
-                            sprite[newSprite].xyz = davect;
-
-                            if (s->xrepeat < 10)
-                            {
-                                sprite[newSprite].xrepeat = 6;
-                                sprite[newSprite].yrepeat = 6;
-                            }
-                            else if ((j & 49152) == 16384)
-                            {
-                                if (s->zvel > 0)
-                                    A_Spawn(spriteNum, EXPLOSION2BOT);
-                                else
-                                {
-                                    sprite[newSprite].cstat |= 8;
-                                    sprite[newSprite].z += (48 << 8);
-                                }
-
-                            }
-                            A_PlaySound(RPG_EXPLODE, spriteNum);
-
-                            if (s->xrepeat >= 10)
-                            {
-                                int16_t const x = s->extra;
-                                A_RadiusDamage(spriteNum, g_rpgBlastRadius, x >> 2, x >> 1, x - (x >> 2), x);
-                            }
+                            sprite[newSprite].xrepeat = 6;
+                            sprite[newSprite].yrepeat = 6;
+                        }
+                        else if ((j & 49152) == 16384)
+                        {
+                            if (s->zvel > 0)
+                                A_Spawn(spriteNum, EXPLOSION2BOT);
                             else
                             {
-                                int16_t const x = s->extra + (g_globalRandom & 3);
-                                A_RadiusDamage(spriteNum, (g_rpgBlastRadius >> 1), x >> 2, x >> 1, x - (x >> 2), x);
+                                sprite[newSprite].cstat |= 8;
+                                sprite[newSprite].z += (48 << 8);
                             }
-                        }
-                        else if (s->picnum == SHRINKSPARK)
-                        {
-                            A_Spawn(spriteNum, SHRINKEREXPLOSION);
-                            A_PlaySound(SHRINKER_HIT, spriteNum);
-                            A_RadiusDamage(spriteNum, g_shrinkerBlastRadius, 0, 0, 0, 0);
-                        }
-                        else if (s->picnum != COOLEXPLOSION1 && s->picnum != FREEZEBLAST && s->picnum != FIRELASER)
-                        {
-                            int32_t const newSprite = A_Spawn(spriteNum, EXPLOSION2);
-                            sprite[newSprite].xrepeat = sprite[newSprite].yrepeat = s->xrepeat >> 1;
-                            if ((j & 49152) == 16384)
-                            {
-                                if (s->zvel < 0)
-                                {
-                                    sprite[newSprite].cstat |= 8;
-                                    sprite[newSprite].z += (72 << 8);
-                                }
 
-                            }
+                        }
+                        A_PlaySound(RPG_EXPLODE, spriteNum);
+
+                        if (s->xrepeat >= 10)
+                        {
+                            int16_t const x = s->extra;
+                            A_RadiusDamage(spriteNum, g_rpgBlastRadius, x >> 2, x >> 1, x - (x >> 2), x);
+                        }
+                        else
+                        {
+                            int16_t const x = s->extra + (g_globalRandom & 3);
+                            A_RadiusDamage(spriteNum, (g_rpgBlastRadius >> 1), x >> 2, x >> 1, x - (x >> 2), x);
                         }
                     }
-                    if (s->picnum != COOLEXPLOSION1) KILLIT(spriteNum);
-                }
-                if (s->picnum == COOLEXPLOSION1)
-                {
-                    s->shade++;
-                    if (s->shade >= 40) KILLIT(spriteNum);
-                }
-                else if (s->picnum == RPG && sector[s->sectnum].lotag == ST_2_UNDERWATER && s->xrepeat >= 10 && rnd(140))
-                    A_Spawn(spriteNum, WATERBUBBLE);
+                    else if (s->picnum == SHRINKSPARK)
+                    {
+                        A_Spawn(spriteNum, SHRINKEREXPLOSION);
+                        A_PlaySound(SHRINKER_HIT, spriteNum);
+                        A_RadiusDamage(spriteNum, g_shrinkerBlastRadius, 0, 0, 0, 0);
+                    }
+                    else if (s->picnum != COOLEXPLOSION1 && s->picnum != FREEZEBLAST && s->picnum != FIRELASER)
+                    {
+                        int32_t const newSprite = A_Spawn(spriteNum, EXPLOSION2);
+                        sprite[newSprite].xrepeat = sprite[newSprite].yrepeat = s->xrepeat >> 1;
+                        if ((j & 49152) == 16384)
+                        {
+                            if (s->zvel < 0)
+                            {
+                                sprite[newSprite].cstat |= 8;
+                                sprite[newSprite].z += (72 << 8);
+                            }
 
-                goto BOLT;
+                        }
+                    }
+                }
+                if (s->picnum != COOLEXPLOSION1) KILLIT(spriteNum);
             }
-            case SHOTSPARK1__:
-                if (!G_TileHasActor(sprite[spriteNum].picnum))
-                    goto BOLT;
+            if (s->picnum == COOLEXPLOSION1)
+            {
+                s->shade++;
+                if (s->shade >= 40) KILLIT(spriteNum);
+            }
+            else if (s->picnum == RPG && sector[s->sectnum].lotag == ST_2_UNDERWATER && s->xrepeat >= 10 && rnd(140))
+                A_Spawn(spriteNum, WATERBUBBLE);
 
-                int32_t playerDist;
-                int32_t playerNum = A_FindPlayer(s,&playerDist);
-                A_Execute(spriteNum, playerNum, playerDist);
-                goto BOLT;
-            }
+            goto BOLT;
         }
-BOLT:
+        case SHOTSPARK1__:
+            if (!G_TileHasActor(sprite[spriteNum].picnum))
+                goto BOLT;
+
+            int32_t playerDist;
+            int32_t playerNum = A_FindPlayer(s,&playerDist);
+            A_Execute(spriteNum, playerNum, playerDist);
+            goto BOLT;
+        }
+    }
+BOLT:;
+}
+
+static void G_MoveWeapons(void)
+{
+    int spriteNum = headspritestat[STAT_PROJECTILE];
+
+    while (spriteNum >= 0)
+    {
+        int const nexti = nextspritestat[spriteNum];
+        G_MoveWeapon(spriteNum);
         spriteNum = nexti;
     }
+}
+
+// Projectile <spriteNum> has just been fired by player <playerNum>: the
+// match moves it on by that player's lag, if the host asked for it
+// (--zeroping projectiles; glue/nnbrewind.h). The same on every machine, from
+// the input.
+void A_ProjectileCatchUp(int const spriteNum, int const playerNum)
+{
+    if (ud.multimode < 2 || oldnet_predicting || g_nnbAhead || (unsigned)playerNum >= MAXPLAYERS || (unsigned)spriteNum >= MAXSPRITES
+        || sprite[spriteNum].statnum != STAT_PROJECTILE)
+        return;
+    input_t const &in = *g_player[playerNum].inputBits;
+    if (!(Net_ZpMatchOf(in) & NNB_ZPF_PROJECTILES))
+        return;
+    int const steps = NNB_FfSteps(((uint32_t)in.extbits & EXTBIT_REWIND_MASK) >> EXTBIT_REWIND_SHIFT, REALGAMETICSPERSEC);
+    if (steps <= 0)
+        return;
+    int32_t const tick = movefifoplc - 1;   // the tick being run
+    vec3_t const from = sprite[spriteNum].xyz;
+    int16_t const picnum = sprite[spriteNum].picnum;
+    net_rewound_t rewound[MAXPLAYERS];
+    int numRewound = 0;
+    int const hitAt = NNB_FfMove(
+        tick, steps, [&](int32_t at) { numRewound = Net_RewindOthersAt(playerNum, at, rewound); }, [&] { G_MoveWeapon(spriteNum); },
+        [&] { Net_RewindBack(rewound, numRewound); },
+        [&] { return sprite[spriteNum].statnum == STAT_PROJECTILE && sprite[spriteNum].picnum == picnum; });
+    // (Its last step is what the picture blends from, G_MoveWeapon's bpos.)
+    NNB_FfMoved(spriteNum, picnum, playerNum, playerNum == myconnectindex, tick, from.x, from.y, from.z, steps, hitAt, REALGAMETICSPERSEC);
 }
 
 // Check prevention of teleportation *when alive*. For example, commanders and

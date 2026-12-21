@@ -40,6 +40,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "nnblatejoin.h" // NNBuild: taking players into a running match, the waits (every game)
 #include "nnbpacket.h"   // NNBuild: the bytes of a message, one writer and reader for every game
 #include "nnbrewind.h"   // NNBuild: lag compensation, a shot hits what the shooter saw (every game)
+#include "nnbzeroping.h"  // NNBuild: the match's --zeroping fields, the match run ahead
 extern int g_nnbNoLagComp;  // mmulti.cpp: --nolagcomp
 #include "pal.h"
 #include "demo.h"
@@ -199,6 +200,7 @@ static void Net_RewindBound(int slot, SW_PACKET &in)
     int const rtt = mmulti_slotrtt(slot);
     unsigned const age = NNB_RewindAllowed(claimed, rtt, SW_TICKS_A_SECOND, s_rewindLead[slot], g_nnbNoLagComp != 0);
     SW_InputSetRewind(&in, age);
+    SW_InputSetZp(&in, NNB_ZpMatchStamp());   // and the match's --zeroping fields (glue/nnbzpfields.h)
 
     // Testing aid: NNB_REWINDLOG=2 says once a second what each player claims
     // and what it is allowed.
@@ -241,7 +243,15 @@ int Net_RewindOthers(PLAYERp pp, sw_rewound_t *out)
     if (!age)
         return 0;
     // The tick being run is movefifoplc-1 (it is counted at its start).
-    int32_t const tick = (int32_t)movefifoplc - 1 - (int32_t)age;
+    return Net_RewindOthersAt(pp, (int32_t)movefifoplc - 1 - (int32_t)age, out);
+}
+
+// ... where they were at the start of tick <tick> (a missile moved on by its
+// shooter's lag, --zeroping projectiles: weapon.cpp).
+int Net_RewindOthersAt(PLAYERp pp, int32_t tick, sw_rewound_t *out)
+{
+    if (!Net_Async() || Prediction || g_nnbAhead || pp < Player || pp >= Player + MAX_SW_PLAYERS_REG)
+        return 0;
     int n = 0;
     short q;
     TRAVERSE_CONNECT(q)
@@ -1421,6 +1431,9 @@ UpdateInputs(void)
     SW_InputSetRewind(&loc, 0);
     if (Net_Async() && numplayers >= 2 && !g_nnbNoLagComp)
         SW_InputSetRewind(&loc, NNB_RewindOwn((int32_t)pp->movefifoend, (int32_t)movefifoplc));
+    // The match's --zeroping fields (glue/nnbzpfields.h): the host stamps its
+    // own input, and every other one it plays (Net_RewindBound).
+    SW_InputSetZp(&loc, Net_Async() && numplayers >= 2 && myconnectindex == connecthead ? NNB_ZpMatchStamp() : 0);
 
     memset(&AveragePacket, 0, sizeof(AveragePacket));
 

@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "player.h"
 #include "network.h"
 #include "nnbzeroping.h"
+#include "nnbahead.h"        // NNBuild: the match run ahead (zero ping)
 #include "weapon.h"
 #include "resource.h"
 #include "sfx.h"
@@ -251,9 +252,55 @@ void Calc3DValues(BONKLE *pBonkle)
     }
 }
 
+// NNBuild: the match run ahead (glue/nnbahead.h, net_ahead.cpp). In a run no
+// sound is heard and none is stopped: the sounds that start go to
+// NNB_AheadHeard, and the ones this player's doing started are heard at once
+// (sfxPlayAhead); when the match gets to them they are not started again. A
+// sound that goes on and on (a channel's that loops) is not of those: the
+// match starts it as ever.
+static bool sfxLoops(int soundId, int chanId)
+{
+    if (chanId < 0)
+        return false;
+    DICTNODE *const hRes = gSoundRes.Lookup(soundId, "SFX");
+    return hRes && ((SFX *)gSoundRes.Load(hRes))->loopStart >= 0;
+}
+
+static bool s_bSfxAhead;   // sfxPlayAhead is playing a sound of the run
+
+// True: the sound is not to be started now (<nSprite>: the sprite it is at, or -1).
+static bool sfxAheadHeard(int soundId, int chanId, int nSprite, int x, int y, int z, int nSector)
+{
+    if (soundId < 0 || s_bSfxAhead || sfxLoops(soundId, chanId))
+        return false;
+    if (g_nnbAhead)
+    {
+        NNB_AheadHeard(soundId, nSprite, x, y, z, nSector);
+        return true;
+    }
+    return gBloodSimDepth && NNB_AheadPlayedBefore(soundId, nSprite, gNetFifoTail - 1);
+}
+
+void sfxPlayAhead(int soundId, int nSprite, int x, int y, int z, int nSector)
+{
+    s_bSfxAhead = true;
+    if ((unsigned)nSprite < kMaxSprites && sprite[nSprite].statnum < kMaxStatus)
+        sfxPlay3DSound(&sprite[nSprite], soundId, -1, 0);
+    else
+        sfxPlay3DSound(x, y, z, soundId, nSector);
+    s_bSfxAhead = false;
+}
+
 void sfxPlay3DSound(int x, int y, int z, int soundId, int nSector)
 {
+    if (g_nnbAhead && soundId >= 0)
+    {
+        NNB_AheadHeard(soundId, -1, x, y, z, nSector);
+        return;
+    }
     if (!SoundToggle || soundId < 0) return;
+    if (sfxAheadHeard(soundId, -1, -1, x, y, z, nSector))   // NNBuild
+        return;
 
     if ((soundId == 3017) && gGameOptions.bQuadDamagePowerup && !VanillaMode()) // if quad damage is active, do not play quote about having two guns
         soundId = 3016;
@@ -309,9 +356,17 @@ void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
     // NNBuild: the sounds of this player's own weapon are heard when the
     // trigger is pressed, and then not again when the match plays the shot
     // (weapon.cpp).
-    if (!gWeaponAhead && pSprite && soundId >= 0 && WeaponSoundHeard(pSprite, soundId))
+    if (g_nnbAhead)
+    {
+        if (pSprite)
+            sfxAheadHeard(soundId, chanId, pSprite->index, pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum);
+        return;
+    }
+    if (!gWeaponAhead && !s_bSfxAhead && pSprite && soundId >= 0 && WeaponSoundHeard(pSprite, soundId))
         return;
     if (!SoundToggle)
+        return;
+    if (!gWeaponAhead && pSprite && sfxAheadHeard(soundId, chanId, pSprite->index, pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum))   // NNBuild
         return;
     if (!pSprite)
         return;
@@ -436,7 +491,15 @@ void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
 // by NoOne: same as previous, but allows to set custom pitch for sound AND volume.
 void sfxPlay3DSoundCP(spritetype* pSprite, int soundId, int chanId, int nFlags, int pitch, int volume, const char *pzSound)
 {
+    if (g_nnbAhead)   // NNBuild
+    {
+        if (pSprite && !pzSound)
+            sfxAheadHeard(soundId, chanId, pSprite->index, pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum);
+        return;
+    }
     if (!SoundToggle || !pSprite || soundId < 0) return;
+    if (!pzSound && sfxAheadHeard(soundId, chanId, pSprite->index, pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum))   // NNBuild
+        return;
     if ((soundId == 3017) && gGameOptions.bQuadDamagePowerup && !VanillaMode()) // if quad damage is active, do not play quote about having two guns
         soundId = 3016;
     DICTNODE* hRes = gSoundRes.Lookup(soundId, "SFX");
@@ -585,7 +648,7 @@ EXTERN_INLINE void sfxKillSoundInternal(int i)
 
 void sfxKill3DSound(spritetype *pSprite, int chanId, int soundId)
 {
-    if (!pSprite)
+    if (!pSprite || g_nnbAhead)   // NNBuild: (a run stops none)
         return;
     if (WeaponSoundStopped(pSprite, chanId, soundId))   // NNBuild
         return;
@@ -602,6 +665,8 @@ void sfxKill3DSound(spritetype *pSprite, int chanId, int soundId)
 
 void sfxKillAllSounds(void)
 {
+    if (g_nnbAhead)   // NNBuild
+        return;
     for (int i = nBonkles - 1; i >= 0; i--)
     {
         sfxKillSoundInternal(i);
@@ -613,7 +678,7 @@ void sfxKillAllSounds(void)
 
 void sfxKillSpriteSounds(spritetype *pSprite)
 {
-    if (!pSprite)
+    if (!pSprite || g_nnbAhead)   // NNBuild
         return;
     for (int i = nBonkles - 1; i >= 0; i--)
     {
@@ -658,6 +723,8 @@ void sfxResyncStopStray(void)
 void sfxUpdateSpritePos(spritetype *pSprite, vec3_t const *pOldPos)
 {
     dassert(pSprite != NULL);
+    if (g_nnbAhead)   // NNBuild
+        return;
     for (int i = nBonkles - 1; i >= 0; i--) // update all attached sprite sfx to new position
     {
         BONKLE *pBonkle = BonkleCache[i];

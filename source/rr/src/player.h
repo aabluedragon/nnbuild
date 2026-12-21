@@ -132,6 +132,10 @@ typedef struct {
     uint8_t rewind;
 } input_t;
 
+// NNBuild (net.cpp; declared in net.h but for input_t):
+int  Net_ZpMatchOf(input_t const &in);         // --zeroping's fields the host stamped on an input (glue/nnbzpfields.h)
+void Net_AheadInput(int p, input_t *out);      // a run's input of a player for the tick being run (zero ping, glue/nnbahead.h)
+
 #pragma pack(push,1)
 // XXX: r1625 changed a lot types here, among others
 //  * int32_t --> int16_t

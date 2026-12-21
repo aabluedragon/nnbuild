@@ -282,6 +282,11 @@ void addconquote(char *daquote)
 {
     int i;
 
+    // (Not from a tick that is run again, or run ahead: said the first time,
+    // or when the match gets there.)
+    if (SW_NetResyncRerun())
+        return;
+
     for (i=MAXCONQUOTES-1; i>0; i--)
     {
         strcpy(con_quote[i],con_quote[i-1]);

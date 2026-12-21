@@ -23,6 +23,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #define actors_c_
 
 #include "duke3d.h"
+#include "nnbrewind.h"     // NNBuild: --zeroping projectiles (A_ProjectileCatchUp)
+#include "nnbzeroping.h"
 
 #if KRANDDEBUG
 # define ACTOR_STATIC
@@ -2713,569 +2715,603 @@ static int getanglediff(int a1, int a2)
     return -v1;
 }
 
+// NNBuild: one projectile's tick (G_MoveWeapons, and a projectile moved on
+// by the shooter's lag: A_ProjectileCatchUp).
+ACTOR_STATIC void G_MoveWeapon(int const spriteNum)
+{
+    spritetype *const pSprite    = &sprite[spriteNum];
+
+    if (pSprite->sectnum < 0)
+        DELETE_SPRITE_AND_CONTINUE(spriteNum);
+
+    actor[spriteNum].bpos = *(vec3_t *)pSprite;
+
+    // hard coded projectiles
+    switch (DYNAMICTILEMAP(pSprite->picnum))
+    {
+        case KNEE__STATIC:
+            if (RR) goto next_sprite;
+            fallthrough__;
+        case RADIUSEXPLOSION__STATIC: DELETE_SPRITE_AND_CONTINUE(spriteNum);
+        case TONGUE__STATIC:
+            T1(spriteNum) = sintable[T2(spriteNum)&2047] >> 9;
+            T2(spriteNum) += 32;
+            if (T2(spriteNum) > 2047)
+                DELETE_SPRITE_AND_CONTINUE(spriteNum);
+
+            if (sprite[pSprite->owner].statnum == MAXSTATUS && !A_CheckEnemySprite(&sprite[pSprite->owner]))
+                DELETE_SPRITE_AND_CONTINUE(spriteNum);
+
+            pSprite->ang = sprite[pSprite->owner].ang;
+            pSprite->x = sprite[pSprite->owner].x;
+            pSprite->y = sprite[pSprite->owner].y;
+
+            if (sprite[pSprite->owner].picnum == APLAYER)
+                pSprite->z = sprite[pSprite->owner].z - (34<<8);
+
+            for (int i = 0; i < T1(spriteNum); i++) {
+                int const newSprite = A_InsertSprite(pSprite->sectnum,
+                    pSprite->x+((i*sintable[(pSprite->ang+512)&2047])>>9),
+                    pSprite->y+((i*sintable[pSprite->ang])>>9),
+                    pSprite->z+((i*ksgn(pSprite->zvel))*klabs(pSprite->zvel/12)), TONGUE, -40+i*2,
+                    8, 8, 0, 0, 0, spriteNum, STAT_MISC);
+
+                sprite[newSprite].cstat = 128;
+                sprite[newSprite].pal = 8;
+            }
+
+            {
+                int const i = max(T1(spriteNum), 0);
+                int const newSprite = A_InsertSprite(pSprite->sectnum,
+                    pSprite->x+((i*sintable[(pSprite->ang+512)&2047])>>9),
+                    pSprite->y+((i*sintable[pSprite->ang])>>9),
+                    pSprite->z+((i*ksgn(pSprite->zvel))*klabs(pSprite->zvel/12)), INNERJAW, -40,
+                    32, 32, 0, 0, 0, spriteNum, STAT_MISC);
+
+                sprite[newSprite].cstat = 128;
+                if (T2(spriteNum) > 512 && T2(spriteNum) < 1024)
+                    sprite[newSprite].picnum = INNERJAW+1;
+            }
+            goto next_sprite;
+
+        case FREEZEBLAST__STATIC:
+            if (REALITY) goto next_sprite;
+            if (pSprite->yvel < 1 || pSprite->extra < 2 || (pSprite->xvel | pSprite->zvel) == 0)
+            {
+                int const newSprite       = A_Spawn(spriteNum, TRANSPORTERSTAR);
+                sprite[newSprite].pal     = 1;
+                sprite[newSprite].xrepeat = 32;
+                sprite[newSprite].yrepeat = 32;
+                DELETE_SPRITE_AND_CONTINUE(spriteNum);
+            }
+            fallthrough__;
+        case RPG2__STATICRR:
+        case RRTILE1790__STATICRR:
+            if (!RRRA && pSprite->picnum != FREEZEBLAST) goto next_sprite;
+            fallthrough__;
+        case SHRINKSPARK__STATIC:
+        case RPG__STATIC:
+        case FIRELASER__STATIC:
+        case SPIT__STATIC:
+        case COOLEXPLOSION1__STATIC:
+        case OWHIP__STATICRR:
+        case UWHIP__STATICRR:
+        case DN64TILE3841__STATIC:
+        {
+            if (!RR && pSprite->picnum == COOLEXPLOSION1)
+                if (!S_CheckSoundPlaying(spriteNum, REALITY ? 126 : WIERDSHOT_FLY))
+                    A_PlaySound(REALITY ? 126 : WIERDSHOT_FLY, spriteNum);
+
+            if (!REALITY && pSprite->picnum == DN64TILE3841)
+                goto next_sprite;
+
+            int spriteXvel = pSprite->xvel;
+            int spriteZvel = pSprite->zvel;
+
+            if ((pSprite->picnum == RPG || (RRRA && pSprite->picnum == RPG2)) && sector[pSprite->sectnum].lotag == ST_2_UNDERWATER)
+            {
+                spriteXvel >>= 1;
+                spriteZvel >>= 1;
+            }
+
+            vec3_t davect = *(vec3_t *) pSprite;
+
+            A_GetZLimits(spriteNum);
+
+            if (pSprite->picnum == RPG && actor[spriteNum].picnum != BOSS2 && (REALITY || pSprite->xrepeat >= 10)
+                && sector[pSprite->sectnum].lotag != ST_2_UNDERWATER && (!REALITY || numplayers == 1))
+            {
+                int const newSprite = A_Spawn(spriteNum, SMALLSMOKE);
+                sprite[newSprite].z += (1 << 8);
+            }
+
+            if (RRRA)
+            {
+                if (pSprite->picnum == RPG2)
+                {
+                    pSprite->hitag++;
+                    if (actor[spriteNum].picnum != BOSS2 && pSprite->xrepeat >= 10
+                        && sector[pSprite->sectnum].lotag != ST_2_UNDERWATER)
+                    {
+                        int const newSprite = A_Spawn(spriteNum, SMALLSMOKE);
+                        sprite[newSprite].z += (1 << 8);
+                        if ((krand2() & 15) == 2)
+                            A_Spawn(spriteNum, MONEY);
+                    }
+                    if (sprite[pSprite->lotag].extra <= 0)
+                        pSprite->lotag = 0;
+                    else if (pSprite->lotag != 0 && pSprite->hitag > 5)
+                    {
+                        spritetype *pTarget = &sprite[pSprite->lotag];
+                        int const angle = getangle(pTarget->x - pSprite->x, pTarget->y - pSprite->y);
+                        int const angleDiff = angle - pSprite->ang;
+                        int const angleDiffAbs = klabs(angleDiff);
+                        if (angleDiff < 100)
+                        {
+                            if (angleDiffAbs > 1023)
+                                pSprite->ang += 51;
+                            else
+                                pSprite->ang -= 51;
+                        }
+                        else if (angleDiff > 100)
+                        {
+                            if (angleDiffAbs > 1023)
+                                pSprite->ang -= 51;
+                            else
+                                pSprite->ang += 51;
+                        }
+                        else
+                            pSprite->ang = angle;
+
+                        if (pSprite->hitag > 180 && pSprite->zvel <= 0)
+                            pSprite->zvel += 200;
+                    }
+                }
+                else if (pSprite->picnum == RRTILE1790)
+                {
+                    if (pSprite->extra)
+                    {
+                        pSprite->zvel = -(pSprite->extra * 250);
+                        pSprite->extra--;
+                    }
+                    else
+                        A_Fall(spriteNum);
+                    if (pSprite->xrepeat >= 10 && sector[pSprite->sectnum].lotag != ST_2_UNDERWATER)
+                    {
+                        int const newSprite = A_Spawn(spriteNum, SMALLSMOKE);
+                        sprite[newSprite].z += (1 << 8);
+                    }
+                }
+            }
+
+            int ang = pSprite->ang;
+
+            if (REALITY && pSprite->picnum == RPG && pSprite->xvel < 640)
+            {
+                if (pSprite->xvel == 512)
+                {
+                    ang += sintable[((int)totalclock * 32 + 512) & 2047] >> 9;
+                    spriteZvel += sintable[((int)totalclock * 32) & 2047] >> 4;
+                }
+                else
+                {
+                    ang += sintable[((int)totalclock * 32 + 5) & 2047] >> 9;
+                    spriteZvel += sintable[((int)totalclock * 32 + 512) & 2047] >> 4;
+                }
+            }
+
+            vec3_t const tmpvect = { (spriteXvel * (sintable[(ang + 512) & 2047])) >> 14,
+                                     (spriteXvel * (sintable[ang & 2047])) >> 14, spriteZvel };
+
+            int moveSprite = A_MoveSprite(spriteNum, &tmpvect, CLIPMASK1);
+
+            if ((pSprite->picnum == RPG || (RRRA && (pSprite->picnum == RPG2 || pSprite->picnum == RRTILE1790)))
+                && (unsigned) pSprite->yvel < MAXSPRITES)  // RPG_YVEL
+            {
+                if (REALITY && pSprite->xvel < 640)
+                {
+                    int ta = getangle(sprite[pSprite->yvel].x - pSprite->x, sprite[pSprite->yvel].y - pSprite->y);
+                    int td = clamp(getanglediff(pSprite->ang, ta), -20, 20);
+                    pSprite->ang += td;
+                    pSprite->z += clamp(sprite[pSprite->yvel].z - pSprite->z - (32 << 8), -1024, 1024);
+                    
+                }
+                if (FindDistance2D(pSprite->x - sprite[pSprite->yvel].x, pSprite->y - sprite[pSprite->yvel].y) < 256)
+                    moveSprite = 49152 | pSprite->yvel;
+            }
+
+            //actor[spriteNum].movflag = moveSprite;
+
+            if (pSprite->sectnum < 0)
+                DELETE_SPRITE_AND_CONTINUE(spriteNum);
+
+            //if (RR && g_sectorExtra[pSprite->sectnum] == 800)
+            //    DELETE_SPRITE_AND_CONTINUE(spriteNum);
+
+            if ((moveSprite & 49152) != 49152 && (REALITY || pSprite->picnum != FREEZEBLAST))
+                G_WeaponHitCeilingOrFloor(spriteNum, pSprite, &moveSprite);
+
+            if (REALITY && pSprite->picnum == RPG)
+            {
+                int const newSprite = A_InsertSprite(pSprite->sectnum, pSprite->x, pSprite->y, pSprite->z, DN64TILE3845,
+                                                     0, 64, 32, 0, 0, 0, pSprite->owner, 5);
+                sprite[newSprite].cstat = 128;
+            }
+
+            if (pSprite->picnum == FIRELASER)
+            {
+                for (bssize_t k = -3; k < 2; k++)
+                {
+                    int const newSprite
+                        = A_InsertSprite(pSprite->sectnum, pSprite->x + ((k * sintable[(pSprite->ang + 512) & 2047]) >> 9),
+                            pSprite->y + ((k * sintable[pSprite->ang & 2047]) >> 9),
+                            pSprite->z + ((k * ksgn(pSprite->zvel)) * klabs(pSprite->zvel / 24)), FIRELASER, -40 + (k << 2),
+                            pSprite->xrepeat, pSprite->yrepeat, 0, 0, 0, pSprite->owner, 5);
+
+                    sprite[newSprite].cstat = 128;
+                    sprite[newSprite].pal   = pSprite->pal;
+                }
+            }
+            else if (pSprite->picnum == SPIT)
+                if (pSprite->zvel < 6144)
+                    pSprite->zvel += g_spriteGravity - 112;
+
+            if (moveSprite != 0)
+            {
+                if (!RR && pSprite->picnum == COOLEXPLOSION1)
+                {
+                    if ((moveSprite & 49152) == 49152 && sprite[moveSprite & (MAXSPRITES - 1)].picnum != APLAYER)
+                        goto COOLEXPLOSION;
+                    pSprite->xvel = 0;
+                    pSprite->zvel = 0;
+                }
+
+                switch (moveSprite & 49152)
+                {
+                    case 49152:
+                        moveSprite &= (MAXSPRITES - 1);
+
+                        if (RRRA && sprite[moveSprite].picnum == MINION && (pSprite->picnum == RPG || pSprite->picnum == RPG2)
+                            && sprite[moveSprite].pal == 19)
+                        {
+                            int const newSprite = A_Spawn(spriteNum, EXPLOSION2);
+                            A_PlaySound(RPG_EXPLODE, newSprite);
+                            sprite[newSprite].x = davect.x;
+                            sprite[newSprite].y = davect.y;
+                            sprite[newSprite].z = davect.z;
+                            goto next_sprite;
+                        }
+
+                        if (!RRRA && !REALITY && pSprite->picnum == FREEZEBLAST && sprite[moveSprite].pal == 1)
+                            if (A_CheckEnemySprite(&sprite[moveSprite]) || sprite[moveSprite].picnum == APLAYER)
+                            {
+                                int const newSprite       = A_Spawn(spriteNum, TRANSPORTERSTAR);
+                                sprite[newSprite].pal     = 1;
+                                sprite[newSprite].xrepeat = 32;
+                                sprite[newSprite].yrepeat = 32;
+
+                                DELETE_SPRITE_AND_CONTINUE(spriteNum);
+                            }
+
+                        A_DamageObject(moveSprite, spriteNum);
+
+                        if (sprite[moveSprite].picnum == APLAYER)
+                        {
+                            int const playerNum = P_Get(moveSprite);
+                            A_PlaySound(REALITY ? 1 : PISTOL_BODYHIT, moveSprite);
+
+                            if (pSprite->picnum == SPIT)
+                            {
+                                if (RRRA && sprite[pSprite->owner].picnum == MAMA)
+                                {
+                                    A_DoGuts(spriteNum, RABBITJIBA, 2);
+                                    A_DoGuts(spriteNum, RABBITJIBB, 2);
+                                    A_DoGuts(spriteNum, RABBITJIBC, 2);
+                                }
+                                P_HandleBeingSpitOn(g_player[playerNum].ps);
+                            }
+                        }
+                        break;
+
+                    case 32768:
+                        moveSprite &= (MAXWALLS - 1);
+
+                        if (RRRA && sprite[pSprite->owner].picnum == MAMA)
+                        {
+                            A_DoGuts(spriteNum, RABBITJIBA, 2);
+                            A_DoGuts(spriteNum, RABBITJIBB, 2);
+                            A_DoGuts(spriteNum, RABBITJIBC, 2);
+                        }
+
+                        if (pSprite->picnum != RPG && (!REALITY || pSprite->picnum != DN64TILE3841) && (!RRRA || pSprite->picnum != RPG2) && (REALITY || pSprite->picnum != FREEZEBLAST) && pSprite->picnum != SPIT
+                            && (!RR || pSprite->picnum != SHRINKSPARK) && (wall[moveSprite].overpicnum == MIRROR || wall[moveSprite].picnum == MIRROR))
+                        {
+                            Proj_BounceOffWall(pSprite, moveSprite);
+                            pSprite->owner = spriteNum;
+                            A_Spawn(spriteNum, TRANSPORTERSTAR);
+                            goto next_sprite;
+                        }
+                        else
+                        {
+                            setsprite(spriteNum, &davect);
+                            A_DamageWall(spriteNum, moveSprite, (vec3_t *)pSprite, pSprite->picnum);
+
+                            if (!RRRA && !REALITY && pSprite->picnum == FREEZEBLAST)
+                            {
+                                if (wall[moveSprite].overpicnum != MIRROR && wall[moveSprite].picnum != MIRROR)
+                                {
+                                    pSprite->extra >>= 1;
+                                    if (RR)
+                                    {
+                                        if (pSprite->xrepeat > 8)
+                                            pSprite->xrepeat--;
+                                        if (pSprite->yrepeat > 8)
+                                            pSprite->yrepeat--;
+                                    }
+                                    pSprite->yvel--;
+                                }
+
+                                Proj_BounceOffWall(pSprite, moveSprite);
+                                goto next_sprite;
+                            }
+
+                            if (RR && pSprite->picnum == SHRINKSPARK)
+                            {
+                                if (wall[moveSprite].picnum >= RRTILE3643 && wall[moveSprite].picnum < RRTILE3643+3)
+                                    DELETE_SPRITE_AND_CONTINUE(spriteNum);
+                                if (pSprite->extra <= 0)
+                                {
+                                    pSprite->x += sintable[(pSprite->ang+512)&2047]>>7;
+                                    pSprite->y += sintable[pSprite->ang&2047]>>7;
+                                    
+                                    if (!RRRA || (sprite[pSprite->owner].picnum != CHEER && sprite[pSprite->owner].picnum != CHEERSTAYPUT))
+                                    {
+                                        int const newSprite = A_Spawn(spriteNum, CIRCLESTUCK);
+                                        sprite[newSprite].xrepeat = 8;
+                                        sprite[newSprite].yrepeat = 8;
+                                        sprite[newSprite].cstat = 16;
+                                        sprite[newSprite].ang = (sprite[newSprite].ang+512)&2047;
+                                        sprite[newSprite].clipdist = mulscale7(pSprite->xrepeat, tilesiz[pSprite->picnum].x);
+                                    }
+                                    DELETE_SPRITE_AND_CONTINUE(spriteNum);
+                                }
+                                if (wall[moveSprite].overpicnum != MIRROR && wall[moveSprite].picnum != MIRROR)
+                                {
+                                    pSprite->extra -= 20;
+                                    pSprite->yvel--;
+                                }
+
+                                Proj_BounceOffWall(pSprite, moveSprite);
+                                goto next_sprite;
+                            }
+                        }
+                        break;
+
+                    case 16384:
+                        setsprite(spriteNum, &davect);
+
+                        if (RRRA && sprite[pSprite->owner].picnum == MAMA)
+                        {
+                            A_DoGuts(spriteNum, RABBITJIBA, 2);
+                            A_DoGuts(spriteNum, RABBITJIBB, 2);
+                            A_DoGuts(spriteNum, RABBITJIBC, 2);
+                        }
+
+                        if (Proj_MaybeDamageCF(spriteNum))
+                            DELETE_SPRITE_AND_CONTINUE(spriteNum);
+
+                        if (!RRRA && !REALITY && pSprite->picnum == FREEZEBLAST)
+                        {
+                            A_DoProjectileBounce(spriteNum);
+                            A_SetSprite(spriteNum, CLIPMASK1);
+
+                            pSprite->extra >>= 1;
+
+                            if (pSprite->xrepeat > 8)
+                                pSprite->xrepeat -= 2;
+
+                            if (pSprite->yrepeat > 8)
+                                pSprite->yrepeat -= 2;
+
+                            pSprite->yvel--;
+                            goto next_sprite;
+                        }
+                        break;
+                    default: break;
+                }
+
+                switch (DYNAMICTILEMAP(pSprite->picnum))
+                {
+                    case COOLEXPLOSION1__STATIC:
+                        if (RR) goto default_case;
+                        fallthrough__;
+                    case SPIT__STATIC:
+                    case FREEZEBLAST__STATIC:
+                    case FIRELASER__STATIC: break;
+
+                    case RPG__STATIC:
+                    case RPG2__STATICRR:
+                    case RRTILE1790__STATICRR:
+                    {
+                        if (!RRRA && (pSprite->picnum == RPG2 || pSprite->picnum == RRTILE1790))
+                            break;
+                        int const newSprite = A_Spawn(spriteNum, EXPLOSION2);
+                        if (pSprite->picnum == RPG2)
+                        {
+                            pSprite->extra = 150;
+                            A_PlaySound(247, newSprite);
+                        }
+                        else if (pSprite->picnum == RRTILE1790)
+                        {
+                            pSprite->extra = 160;
+                            A_PlaySound(RPG_EXPLODE, newSprite);
+                        }
+                        else
+                            A_PlaySound(REALITY ? 8 : RPG_EXPLODE, newSprite);
+                        Bmemcpy(&sprite[newSprite], &davect, sizeof(vec3_t));
+
+                        if (!REALITY && pSprite->xrepeat < 10)
+                        {
+                            sprite[newSprite].xrepeat = 6;
+                            sprite[newSprite].yrepeat = 6;
+                        }
+                        else if ((moveSprite & 49152) == 16384)
+                        {
+                            if (!RR && !REALITY && pSprite->zvel > 0)
+                                A_Spawn(spriteNum, EXPLOSION2BOT);
+                            else
+                            {
+                                sprite[newSprite].cstat |= 8;
+                                sprite[newSprite].z += (48 << 8);
+                            }
+                        }
+
+                        if (REALITY || pSprite->xrepeat >= 10)
+                        {
+                            int const x = pSprite->extra;
+                            A_RadiusDamage(spriteNum, g_rpgRadius, x >> 2, x >> 1, x - (x >> 2), x);
+                        }
+                        else
+                        {
+                            int const x = pSprite->extra + (g_globalRandom & 3);
+                            A_RadiusDamage(spriteNum, (g_rpgRadius >> 1), x >> 2, x >> 1, x - (x >> 2), x);
+                        }
+                        break;
+                    }
+
+                    case SHRINKSPARK__STATIC:
+                        if (RR)
+                            break;
+                        A_Spawn(spriteNum, SHRINKEREXPLOSION);
+                        A_PlaySound(REALITY ? 197 : SHRINKER_HIT, spriteNum);
+                        A_RadiusDamage(spriteNum, g_shrinkerRadius, 0, 0, 0, 0);
+                        break;
+
+                    case DN64TILE3841__STATIC:
+                    {
+                        if (!REALITY)
+                            goto default_case;
+                        int const newSprite = A_InsertSprite(pSprite->sectnum, pSprite->x, pSprite->y, pSprite->z,
+                            FORCERIPPLE, -127, 64, 64, 0, 0, 0, spriteNum, 5);
+                        sprite[newSprite].cstat = 128;
+                        if (pSprite->yvel > 88)
+                        {
+                            A_PlaySound(271, newSprite);
+                            for (int TRAVERSE_CONNECT(pn))
+                            {
+                                DukePlayer_t *ps = g_player[pn].ps;
+                                if (ps->last_extra > 0
+                                    && cansee(pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum,
+                                        ps->pos.x, ps->pos.y, ps->pos.z, ps->cursectnum))
+                                {
+                                    P_PalFrom(ps, pSprite->yvel - 32, 64, 96, 96);
+                                }
+                            }
+                            g_earthquakeTime = 15;
+                            RT_AddExplosion(pSprite->x >> 1, pSprite->y >> 1, pSprite->z >> 5, 4);
+                        }
+                        else
+                        {
+                            A_PlaySound(8, newSprite);
+                            RT_AddExplosion(pSprite->x >> 1, pSprite->y >> 1, pSprite->z >> 5, 6);
+                        }
+                        int const x = pSprite->extra;
+                        A_RadiusDamage(spriteNum, g_rpgRadius + pSprite->yvel * 30, x >> 2, x >> 1, x - (x >> 2), x);
+                        break;
+                    }
+
+                    default:
+default_case:
+                    {
+                        if (REALITY)
+                            break;
+                        int const newSprite       = A_Spawn(spriteNum, EXPLOSION2);
+                        sprite[newSprite].xrepeat = sprite[newSprite].yrepeat = pSprite->xrepeat >> 1;
+                        if ((moveSprite & 49152) == 16384)
+                        {
+                            if (pSprite->zvel < 0)
+                            {
+                                sprite[newSprite].cstat |= 8;
+                                sprite[newSprite].z += (72 << 8);
+                            }
+                        }
+                        break;
+                    }
+                }
+
+                if (RR || pSprite->picnum != COOLEXPLOSION1)
+                    DELETE_SPRITE_AND_CONTINUE(spriteNum);
+            }
+
+            if (!RR && pSprite->picnum == COOLEXPLOSION1)
+            {
+            COOLEXPLOSION:
+                pSprite->shade++;
+                if (pSprite->shade >= 40)
+                    DELETE_SPRITE_AND_CONTINUE(spriteNum);
+            }
+            else if ((pSprite->picnum == RPG || (RRRA && pSprite->picnum == RPG2)) && sector[pSprite->sectnum].lotag == ST_2_UNDERWATER && (REALITY || pSprite->xrepeat >= 10) && rnd(140))
+                A_Spawn(spriteNum, WATERBUBBLE);
+
+            goto next_sprite;
+        }
+
+        case DN64TILE2596__STATIC:
+        case DN64TILE2597__STATIC:
+        case DN64TILE2598__STATIC:
+        case DN64TILE2599__STATIC:
+            if (!REALITY)
+                goto next_sprite;
+        case SHOTSPARK1__STATIC:
+        {
+            if (!G_HaveActor(sprite[spriteNum].picnum))
+                goto next_sprite;
+            int32_t   playerDist;
+            int const playerNum = A_FindPlayer(pSprite, &playerDist);
+            A_Execute(spriteNum, playerNum, playerDist);
+            goto next_sprite;
+        }
+    }
+next_sprite:;
+}
+
 ACTOR_STATIC void G_MoveWeapons(void)
 {
     int spriteNum = headspritestat[STAT_PROJECTILE];
 
     while (spriteNum >= 0)
     {
-        int const         nextSprite = nextspritestat[spriteNum];
-        spritetype *const pSprite    = &sprite[spriteNum];
-
-        if (pSprite->sectnum < 0)
-            DELETE_SPRITE_AND_CONTINUE(spriteNum);
-
-        actor[spriteNum].bpos = *(vec3_t *)pSprite;
-
-        // hard coded projectiles
-        switch (DYNAMICTILEMAP(pSprite->picnum))
-        {
-            case KNEE__STATIC:
-                if (RR) goto next_sprite;
-                fallthrough__;
-            case RADIUSEXPLOSION__STATIC: DELETE_SPRITE_AND_CONTINUE(spriteNum);
-            case TONGUE__STATIC:
-                T1(spriteNum) = sintable[T2(spriteNum)&2047] >> 9;
-                T2(spriteNum) += 32;
-                if (T2(spriteNum) > 2047)
-                    DELETE_SPRITE_AND_CONTINUE(spriteNum);
-
-                if (sprite[pSprite->owner].statnum == MAXSTATUS && !A_CheckEnemySprite(&sprite[pSprite->owner]))
-                    DELETE_SPRITE_AND_CONTINUE(spriteNum);
-
-                pSprite->ang = sprite[pSprite->owner].ang;
-                pSprite->x = sprite[pSprite->owner].x;
-                pSprite->y = sprite[pSprite->owner].y;
-
-                if (sprite[pSprite->owner].picnum == APLAYER)
-                    pSprite->z = sprite[pSprite->owner].z - (34<<8);
-
-                for (int i = 0; i < T1(spriteNum); i++) {
-                    int const newSprite = A_InsertSprite(pSprite->sectnum,
-                        pSprite->x+((i*sintable[(pSprite->ang+512)&2047])>>9),
-                        pSprite->y+((i*sintable[pSprite->ang])>>9),
-                        pSprite->z+((i*ksgn(pSprite->zvel))*klabs(pSprite->zvel/12)), TONGUE, -40+i*2,
-                        8, 8, 0, 0, 0, spriteNum, STAT_MISC);
-
-                    sprite[newSprite].cstat = 128;
-                    sprite[newSprite].pal = 8;
-                }
-
-                {
-                    int const i = max(T1(spriteNum), 0);
-                    int const newSprite = A_InsertSprite(pSprite->sectnum,
-                        pSprite->x+((i*sintable[(pSprite->ang+512)&2047])>>9),
-                        pSprite->y+((i*sintable[pSprite->ang])>>9),
-                        pSprite->z+((i*ksgn(pSprite->zvel))*klabs(pSprite->zvel/12)), INNERJAW, -40,
-                        32, 32, 0, 0, 0, spriteNum, STAT_MISC);
-
-                    sprite[newSprite].cstat = 128;
-                    if (T2(spriteNum) > 512 && T2(spriteNum) < 1024)
-                        sprite[newSprite].picnum = INNERJAW+1;
-                }
-                goto next_sprite;
-
-            case FREEZEBLAST__STATIC:
-                if (REALITY) goto next_sprite;
-                if (pSprite->yvel < 1 || pSprite->extra < 2 || (pSprite->xvel | pSprite->zvel) == 0)
-                {
-                    int const newSprite       = A_Spawn(spriteNum, TRANSPORTERSTAR);
-                    sprite[newSprite].pal     = 1;
-                    sprite[newSprite].xrepeat = 32;
-                    sprite[newSprite].yrepeat = 32;
-                    DELETE_SPRITE_AND_CONTINUE(spriteNum);
-                }
-                fallthrough__;
-            case RPG2__STATICRR:
-            case RRTILE1790__STATICRR:
-                if (!RRRA && pSprite->picnum != FREEZEBLAST) goto next_sprite;
-                fallthrough__;
-            case SHRINKSPARK__STATIC:
-            case RPG__STATIC:
-            case FIRELASER__STATIC:
-            case SPIT__STATIC:
-            case COOLEXPLOSION1__STATIC:
-            case OWHIP__STATICRR:
-            case UWHIP__STATICRR:
-            case DN64TILE3841__STATIC:
-            {
-                if (!RR && pSprite->picnum == COOLEXPLOSION1)
-                    if (!S_CheckSoundPlaying(spriteNum, REALITY ? 126 : WIERDSHOT_FLY))
-                        A_PlaySound(REALITY ? 126 : WIERDSHOT_FLY, spriteNum);
-
-                if (!REALITY && pSprite->picnum == DN64TILE3841)
-                    goto next_sprite;
-
-                int spriteXvel = pSprite->xvel;
-                int spriteZvel = pSprite->zvel;
-
-                if ((pSprite->picnum == RPG || (RRRA && pSprite->picnum == RPG2)) && sector[pSprite->sectnum].lotag == ST_2_UNDERWATER)
-                {
-                    spriteXvel >>= 1;
-                    spriteZvel >>= 1;
-                }
-
-                vec3_t davect = *(vec3_t *) pSprite;
-
-                A_GetZLimits(spriteNum);
-
-                if (pSprite->picnum == RPG && actor[spriteNum].picnum != BOSS2 && (REALITY || pSprite->xrepeat >= 10)
-                    && sector[pSprite->sectnum].lotag != ST_2_UNDERWATER && (!REALITY || numplayers == 1))
-                {
-                    int const newSprite = A_Spawn(spriteNum, SMALLSMOKE);
-                    sprite[newSprite].z += (1 << 8);
-                }
-
-                if (RRRA)
-                {
-                    if (pSprite->picnum == RPG2)
-                    {
-                        pSprite->hitag++;
-                        if (actor[spriteNum].picnum != BOSS2 && pSprite->xrepeat >= 10
-                            && sector[pSprite->sectnum].lotag != ST_2_UNDERWATER)
-                        {
-                            int const newSprite = A_Spawn(spriteNum, SMALLSMOKE);
-                            sprite[newSprite].z += (1 << 8);
-                            if ((krand2() & 15) == 2)
-                                A_Spawn(spriteNum, MONEY);
-                        }
-                        if (sprite[pSprite->lotag].extra <= 0)
-                            pSprite->lotag = 0;
-                        else if (pSprite->lotag != 0 && pSprite->hitag > 5)
-                        {
-                            spritetype *pTarget = &sprite[pSprite->lotag];
-                            int const angle = getangle(pTarget->x - pSprite->x, pTarget->y - pSprite->y);
-                            int const angleDiff = angle - pSprite->ang;
-                            int const angleDiffAbs = klabs(angleDiff);
-                            if (angleDiff < 100)
-                            {
-                                if (angleDiffAbs > 1023)
-                                    pSprite->ang += 51;
-                                else
-                                    pSprite->ang -= 51;
-                            }
-                            else if (angleDiff > 100)
-                            {
-                                if (angleDiffAbs > 1023)
-                                    pSprite->ang -= 51;
-                                else
-                                    pSprite->ang += 51;
-                            }
-                            else
-                                pSprite->ang = angle;
-
-                            if (pSprite->hitag > 180 && pSprite->zvel <= 0)
-                                pSprite->zvel += 200;
-                        }
-                    }
-                    else if (pSprite->picnum == RRTILE1790)
-                    {
-                        if (pSprite->extra)
-                        {
-                            pSprite->zvel = -(pSprite->extra * 250);
-                            pSprite->extra--;
-                        }
-                        else
-                            A_Fall(spriteNum);
-                        if (pSprite->xrepeat >= 10 && sector[pSprite->sectnum].lotag != ST_2_UNDERWATER)
-                        {
-                            int const newSprite = A_Spawn(spriteNum, SMALLSMOKE);
-                            sprite[newSprite].z += (1 << 8);
-                        }
-                    }
-                }
-
-                int ang = pSprite->ang;
-
-                if (REALITY && pSprite->picnum == RPG && pSprite->xvel < 640)
-                {
-                    if (pSprite->xvel == 512)
-                    {
-                        ang += sintable[((int)totalclock * 32 + 512) & 2047] >> 9;
-                        spriteZvel += sintable[((int)totalclock * 32) & 2047] >> 4;
-                    }
-                    else
-                    {
-                        ang += sintable[((int)totalclock * 32 + 5) & 2047] >> 9;
-                        spriteZvel += sintable[((int)totalclock * 32 + 512) & 2047] >> 4;
-                    }
-                }
-
-                vec3_t const tmpvect = { (spriteXvel * (sintable[(ang + 512) & 2047])) >> 14,
-                                         (spriteXvel * (sintable[ang & 2047])) >> 14, spriteZvel };
-
-                int moveSprite = A_MoveSprite(spriteNum, &tmpvect, CLIPMASK1);
-
-                if ((pSprite->picnum == RPG || (RRRA && (pSprite->picnum == RPG2 || pSprite->picnum == RRTILE1790)))
-                    && (unsigned) pSprite->yvel < MAXSPRITES)  // RPG_YVEL
-                {
-                    if (REALITY && pSprite->xvel < 640)
-                    {
-                        int ta = getangle(sprite[pSprite->yvel].x - pSprite->x, sprite[pSprite->yvel].y - pSprite->y);
-                        int td = clamp(getanglediff(pSprite->ang, ta), -20, 20);
-                        pSprite->ang += td;
-                        pSprite->z += clamp(sprite[pSprite->yvel].z - pSprite->z - (32 << 8), -1024, 1024);
-                        
-                    }
-                    if (FindDistance2D(pSprite->x - sprite[pSprite->yvel].x, pSprite->y - sprite[pSprite->yvel].y) < 256)
-                        moveSprite = 49152 | pSprite->yvel;
-                }
-
-                //actor[spriteNum].movflag = moveSprite;
-
-                if (pSprite->sectnum < 0)
-                    DELETE_SPRITE_AND_CONTINUE(spriteNum);
-
-                //if (RR && g_sectorExtra[pSprite->sectnum] == 800)
-                //    DELETE_SPRITE_AND_CONTINUE(spriteNum);
-
-                if ((moveSprite & 49152) != 49152 && (REALITY || pSprite->picnum != FREEZEBLAST))
-                    G_WeaponHitCeilingOrFloor(spriteNum, pSprite, &moveSprite);
-
-                if (REALITY && pSprite->picnum == RPG)
-                {
-                    int const newSprite = A_InsertSprite(pSprite->sectnum, pSprite->x, pSprite->y, pSprite->z, DN64TILE3845,
-                                                         0, 64, 32, 0, 0, 0, pSprite->owner, 5);
-                    sprite[newSprite].cstat = 128;
-                }
-
-                if (pSprite->picnum == FIRELASER)
-                {
-                    for (bssize_t k = -3; k < 2; k++)
-                    {
-                        int const newSprite
-                            = A_InsertSprite(pSprite->sectnum, pSprite->x + ((k * sintable[(pSprite->ang + 512) & 2047]) >> 9),
-                                pSprite->y + ((k * sintable[pSprite->ang & 2047]) >> 9),
-                                pSprite->z + ((k * ksgn(pSprite->zvel)) * klabs(pSprite->zvel / 24)), FIRELASER, -40 + (k << 2),
-                                pSprite->xrepeat, pSprite->yrepeat, 0, 0, 0, pSprite->owner, 5);
-
-                        sprite[newSprite].cstat = 128;
-                        sprite[newSprite].pal   = pSprite->pal;
-                    }
-                }
-                else if (pSprite->picnum == SPIT)
-                    if (pSprite->zvel < 6144)
-                        pSprite->zvel += g_spriteGravity - 112;
-
-                if (moveSprite != 0)
-                {
-                    if (!RR && pSprite->picnum == COOLEXPLOSION1)
-                    {
-                        if ((moveSprite & 49152) == 49152 && sprite[moveSprite & (MAXSPRITES - 1)].picnum != APLAYER)
-                            goto COOLEXPLOSION;
-                        pSprite->xvel = 0;
-                        pSprite->zvel = 0;
-                    }
-
-                    switch (moveSprite & 49152)
-                    {
-                        case 49152:
-                            moveSprite &= (MAXSPRITES - 1);
-
-                            if (RRRA && sprite[moveSprite].picnum == MINION && (pSprite->picnum == RPG || pSprite->picnum == RPG2)
-                                && sprite[moveSprite].pal == 19)
-                            {
-                                int const newSprite = A_Spawn(spriteNum, EXPLOSION2);
-                                A_PlaySound(RPG_EXPLODE, newSprite);
-                                sprite[newSprite].x = davect.x;
-                                sprite[newSprite].y = davect.y;
-                                sprite[newSprite].z = davect.z;
-                                goto next_sprite;
-                            }
-
-                            if (!RRRA && !REALITY && pSprite->picnum == FREEZEBLAST && sprite[moveSprite].pal == 1)
-                                if (A_CheckEnemySprite(&sprite[moveSprite]) || sprite[moveSprite].picnum == APLAYER)
-                                {
-                                    int const newSprite       = A_Spawn(spriteNum, TRANSPORTERSTAR);
-                                    sprite[newSprite].pal     = 1;
-                                    sprite[newSprite].xrepeat = 32;
-                                    sprite[newSprite].yrepeat = 32;
-
-                                    DELETE_SPRITE_AND_CONTINUE(spriteNum);
-                                }
-
-                            A_DamageObject(moveSprite, spriteNum);
-
-                            if (sprite[moveSprite].picnum == APLAYER)
-                            {
-                                int const playerNum = P_Get(moveSprite);
-                                A_PlaySound(REALITY ? 1 : PISTOL_BODYHIT, moveSprite);
-
-                                if (pSprite->picnum == SPIT)
-                                {
-                                    if (RRRA && sprite[pSprite->owner].picnum == MAMA)
-                                    {
-                                        A_DoGuts(spriteNum, RABBITJIBA, 2);
-                                        A_DoGuts(spriteNum, RABBITJIBB, 2);
-                                        A_DoGuts(spriteNum, RABBITJIBC, 2);
-                                    }
-                                    P_HandleBeingSpitOn(g_player[playerNum].ps);
-                                }
-                            }
-                            break;
-
-                        case 32768:
-                            moveSprite &= (MAXWALLS - 1);
-
-                            if (RRRA && sprite[pSprite->owner].picnum == MAMA)
-                            {
-                                A_DoGuts(spriteNum, RABBITJIBA, 2);
-                                A_DoGuts(spriteNum, RABBITJIBB, 2);
-                                A_DoGuts(spriteNum, RABBITJIBC, 2);
-                            }
-
-                            if (pSprite->picnum != RPG && (!REALITY || pSprite->picnum != DN64TILE3841) && (!RRRA || pSprite->picnum != RPG2) && (REALITY || pSprite->picnum != FREEZEBLAST) && pSprite->picnum != SPIT
-                                && (!RR || pSprite->picnum != SHRINKSPARK) && (wall[moveSprite].overpicnum == MIRROR || wall[moveSprite].picnum == MIRROR))
-                            {
-                                Proj_BounceOffWall(pSprite, moveSprite);
-                                pSprite->owner = spriteNum;
-                                A_Spawn(spriteNum, TRANSPORTERSTAR);
-                                goto next_sprite;
-                            }
-                            else
-                            {
-                                setsprite(spriteNum, &davect);
-                                A_DamageWall(spriteNum, moveSprite, (vec3_t *)pSprite, pSprite->picnum);
-
-                                if (!RRRA && !REALITY && pSprite->picnum == FREEZEBLAST)
-                                {
-                                    if (wall[moveSprite].overpicnum != MIRROR && wall[moveSprite].picnum != MIRROR)
-                                    {
-                                        pSprite->extra >>= 1;
-                                        if (RR)
-                                        {
-                                            if (pSprite->xrepeat > 8)
-                                                pSprite->xrepeat--;
-                                            if (pSprite->yrepeat > 8)
-                                                pSprite->yrepeat--;
-                                        }
-                                        pSprite->yvel--;
-                                    }
-
-                                    Proj_BounceOffWall(pSprite, moveSprite);
-                                    goto next_sprite;
-                                }
-
-                                if (RR && pSprite->picnum == SHRINKSPARK)
-                                {
-                                    if (wall[moveSprite].picnum >= RRTILE3643 && wall[moveSprite].picnum < RRTILE3643+3)
-                                        DELETE_SPRITE_AND_CONTINUE(spriteNum);
-                                    if (pSprite->extra <= 0)
-                                    {
-                                        pSprite->x += sintable[(pSprite->ang+512)&2047]>>7;
-                                        pSprite->y += sintable[pSprite->ang&2047]>>7;
-                                        
-                                        if (!RRRA || (sprite[pSprite->owner].picnum != CHEER && sprite[pSprite->owner].picnum != CHEERSTAYPUT))
-                                        {
-                                            int const newSprite = A_Spawn(spriteNum, CIRCLESTUCK);
-                                            sprite[newSprite].xrepeat = 8;
-                                            sprite[newSprite].yrepeat = 8;
-                                            sprite[newSprite].cstat = 16;
-                                            sprite[newSprite].ang = (sprite[newSprite].ang+512)&2047;
-                                            sprite[newSprite].clipdist = mulscale7(pSprite->xrepeat, tilesiz[pSprite->picnum].x);
-                                        }
-                                        DELETE_SPRITE_AND_CONTINUE(spriteNum);
-                                    }
-                                    if (wall[moveSprite].overpicnum != MIRROR && wall[moveSprite].picnum != MIRROR)
-                                    {
-                                        pSprite->extra -= 20;
-                                        pSprite->yvel--;
-                                    }
-
-                                    Proj_BounceOffWall(pSprite, moveSprite);
-                                    goto next_sprite;
-                                }
-                            }
-                            break;
-
-                        case 16384:
-                            setsprite(spriteNum, &davect);
-
-                            if (RRRA && sprite[pSprite->owner].picnum == MAMA)
-                            {
-                                A_DoGuts(spriteNum, RABBITJIBA, 2);
-                                A_DoGuts(spriteNum, RABBITJIBB, 2);
-                                A_DoGuts(spriteNum, RABBITJIBC, 2);
-                            }
-
-                            if (Proj_MaybeDamageCF(spriteNum))
-                                DELETE_SPRITE_AND_CONTINUE(spriteNum);
-
-                            if (!RRRA && !REALITY && pSprite->picnum == FREEZEBLAST)
-                            {
-                                A_DoProjectileBounce(spriteNum);
-                                A_SetSprite(spriteNum, CLIPMASK1);
-
-                                pSprite->extra >>= 1;
-
-                                if (pSprite->xrepeat > 8)
-                                    pSprite->xrepeat -= 2;
-
-                                if (pSprite->yrepeat > 8)
-                                    pSprite->yrepeat -= 2;
-
-                                pSprite->yvel--;
-                                goto next_sprite;
-                            }
-                            break;
-                        default: break;
-                    }
-
-                    switch (DYNAMICTILEMAP(pSprite->picnum))
-                    {
-                        case COOLEXPLOSION1__STATIC:
-                            if (RR) goto default_case;
-                            fallthrough__;
-                        case SPIT__STATIC:
-                        case FREEZEBLAST__STATIC:
-                        case FIRELASER__STATIC: break;
-
-                        case RPG__STATIC:
-                        case RPG2__STATICRR:
-                        case RRTILE1790__STATICRR:
-                        {
-                            if (!RRRA && (pSprite->picnum == RPG2 || pSprite->picnum == RRTILE1790))
-                                break;
-                            int const newSprite = A_Spawn(spriteNum, EXPLOSION2);
-                            if (pSprite->picnum == RPG2)
-                            {
-                                pSprite->extra = 150;
-                                A_PlaySound(247, newSprite);
-                            }
-                            else if (pSprite->picnum == RRTILE1790)
-                            {
-                                pSprite->extra = 160;
-                                A_PlaySound(RPG_EXPLODE, newSprite);
-                            }
-                            else
-                                A_PlaySound(REALITY ? 8 : RPG_EXPLODE, newSprite);
-                            Bmemcpy(&sprite[newSprite], &davect, sizeof(vec3_t));
-
-                            if (!REALITY && pSprite->xrepeat < 10)
-                            {
-                                sprite[newSprite].xrepeat = 6;
-                                sprite[newSprite].yrepeat = 6;
-                            }
-                            else if ((moveSprite & 49152) == 16384)
-                            {
-                                if (!RR && !REALITY && pSprite->zvel > 0)
-                                    A_Spawn(spriteNum, EXPLOSION2BOT);
-                                else
-                                {
-                                    sprite[newSprite].cstat |= 8;
-                                    sprite[newSprite].z += (48 << 8);
-                                }
-                            }
-
-                            if (REALITY || pSprite->xrepeat >= 10)
-                            {
-                                int const x = pSprite->extra;
-                                A_RadiusDamage(spriteNum, g_rpgRadius, x >> 2, x >> 1, x - (x >> 2), x);
-                            }
-                            else
-                            {
-                                int const x = pSprite->extra + (g_globalRandom & 3);
-                                A_RadiusDamage(spriteNum, (g_rpgRadius >> 1), x >> 2, x >> 1, x - (x >> 2), x);
-                            }
-                            break;
-                        }
-
-                        case SHRINKSPARK__STATIC:
-                            if (RR)
-                                break;
-                            A_Spawn(spriteNum, SHRINKEREXPLOSION);
-                            A_PlaySound(REALITY ? 197 : SHRINKER_HIT, spriteNum);
-                            A_RadiusDamage(spriteNum, g_shrinkerRadius, 0, 0, 0, 0);
-                            break;
-
-                        case DN64TILE3841__STATIC:
-                        {
-                            if (!REALITY)
-                                goto default_case;
-                            int const newSprite = A_InsertSprite(pSprite->sectnum, pSprite->x, pSprite->y, pSprite->z,
-                                FORCERIPPLE, -127, 64, 64, 0, 0, 0, spriteNum, 5);
-                            sprite[newSprite].cstat = 128;
-                            if (pSprite->yvel > 88)
-                            {
-                                A_PlaySound(271, newSprite);
-                                for (int TRAVERSE_CONNECT(pn))
-                                {
-                                    DukePlayer_t *ps = g_player[pn].ps;
-                                    if (ps->last_extra > 0
-                                        && cansee(pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum,
-                                            ps->pos.x, ps->pos.y, ps->pos.z, ps->cursectnum))
-                                    {
-                                        P_PalFrom(ps, pSprite->yvel - 32, 64, 96, 96);
-                                    }
-                                }
-                                g_earthquakeTime = 15;
-                                RT_AddExplosion(pSprite->x >> 1, pSprite->y >> 1, pSprite->z >> 5, 4);
-                            }
-                            else
-                            {
-                                A_PlaySound(8, newSprite);
-                                RT_AddExplosion(pSprite->x >> 1, pSprite->y >> 1, pSprite->z >> 5, 6);
-                            }
-                            int const x = pSprite->extra;
-                            A_RadiusDamage(spriteNum, g_rpgRadius + pSprite->yvel * 30, x >> 2, x >> 1, x - (x >> 2), x);
-                            break;
-                        }
-
-                        default:
-default_case:
-                        {
-                            if (REALITY)
-                                break;
-                            int const newSprite       = A_Spawn(spriteNum, EXPLOSION2);
-                            sprite[newSprite].xrepeat = sprite[newSprite].yrepeat = pSprite->xrepeat >> 1;
-                            if ((moveSprite & 49152) == 16384)
-                            {
-                                if (pSprite->zvel < 0)
-                                {
-                                    sprite[newSprite].cstat |= 8;
-                                    sprite[newSprite].z += (72 << 8);
-                                }
-                            }
-                            break;
-                        }
-                    }
-
-                    if (RR || pSprite->picnum != COOLEXPLOSION1)
-                        DELETE_SPRITE_AND_CONTINUE(spriteNum);
-                }
-
-                if (!RR && pSprite->picnum == COOLEXPLOSION1)
-                {
-                COOLEXPLOSION:
-                    pSprite->shade++;
-                    if (pSprite->shade >= 40)
-                        DELETE_SPRITE_AND_CONTINUE(spriteNum);
-                }
-                else if ((pSprite->picnum == RPG || (RRRA && pSprite->picnum == RPG2)) && sector[pSprite->sectnum].lotag == ST_2_UNDERWATER && (REALITY || pSprite->xrepeat >= 10) && rnd(140))
-                    A_Spawn(spriteNum, WATERBUBBLE);
-
-                goto next_sprite;
-            }
-
-            case DN64TILE2596__STATIC:
-            case DN64TILE2597__STATIC:
-            case DN64TILE2598__STATIC:
-            case DN64TILE2599__STATIC:
-                if (!REALITY)
-                    goto next_sprite;
-            case SHOTSPARK1__STATIC:
-            {
-                if (!G_HaveActor(sprite[spriteNum].picnum))
-                    goto next_sprite;
-                int32_t   playerDist;
-                int const playerNum = A_FindPlayer(pSprite, &playerDist);
-                A_Execute(spriteNum, playerNum, playerDist);
-                goto next_sprite;
-            }
-        }
-    next_sprite:
+        int const nextSprite = nextspritestat[spriteNum];
+        G_MoveWeapon(spriteNum);
         spriteNum = nextSprite;
     }
+}
+
+// NNBuild: projectile <spriteNum> has just been fired by player <playerNum>:
+// the match moves it on by that player's lag, if the host asked for it
+// (--zeroping projectiles; glue/nnbrewind.h). The same on every machine, from
+// the input. (As Duke's, source/nnbuild/src/actors.cpp.)
+void A_ProjectileCatchUp(int const spriteNum, int const playerNum)
+{
+    if (ud.multimode < 2 || g_nnbAhead || (unsigned)playerNum >= MAXPLAYERS || (unsigned)spriteNum >= MAXSPRITES
+        || sprite[spriteNum].statnum != STAT_PROJECTILE)
+        return;
+    input_t const &in = *g_player[playerNum].inputBits;
+    if (!(Net_ZpMatchOf(in) & NNB_ZPF_PROJECTILES))
+        return;
+    int const steps = NNB_FfSteps(in.rewind & NNB_REWIND_BITS, REALGAMETICSPERSEC);
+    if (steps <= 0)
+        return;
+    int32_t const tick = movefifoplc - 1;   // the tick being run
+    vec3_t const from = *(vec3_t const *)&sprite[spriteNum];
+    int16_t const picnum = sprite[spriteNum].picnum;
+    net_rewound_t rewound[MAXPLAYERS];
+    int numRewound = 0;
+    int const hitAt = NNB_FfMove(
+        tick, steps, [&](int32_t at) { numRewound = Net_RewindOthersAt(playerNum, at, rewound); }, [&] { G_MoveWeapon(spriteNum); },
+        [&] { Net_RewindBack(rewound, numRewound); },
+        [&] { return sprite[spriteNum].statnum == STAT_PROJECTILE && sprite[spriteNum].picnum == picnum; });
+    NNB_FfMoved(spriteNum, picnum, playerNum, playerNum == myconnectindex, tick, from.x, from.y, from.z, steps, hitAt, REALGAMETICSPERSEC);
 }
 
 

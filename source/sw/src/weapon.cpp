@@ -29,6 +29,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "keys.h"
 #include "names2.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
+#include "nnbrewind.h"    // NNBuild: --zeroping projectiles (SW_MissilesCatchUp)
 #include "panel.h"
 #include "game.h"
 #include "interp.h"
@@ -13779,6 +13780,65 @@ InitEnemyMirv(short SpriteNum)
     return 0;
 }
 
+
+// --zeroping projectiles (glue/nnbzpfields.h, nnbrewind.h): a missile a player
+// fired is moved on, the moment it is made, by as many ticks as that player's
+// view was behind the match (what the host allowed of it), the others standing
+// where that player saw them at each of those ticks; it is then where it would
+// be had it left when the player fired. The same on every machine, from the
+// tick's input. Missiles move every other tick (every fourth, STAT_MISSILE_SKIP4;
+// SpriteControl): a step is a tick of those ticks that moved them.
+// The sprites the player's part of the tick made are the ones looked at
+// (NNB_ZpWatch, player.cpp): this player's missiles of them.
+bool Net_Async(void);      // network.cpp
+int StateControl(int16_t SpriteNum);   // sprite.cpp
+
+static void SW_MissileCatchUp(PLAYERp pp, short w)
+{
+    SPRITEp const sp = &sprite[w];
+    USERp const u = User[w];
+    short const stat = sp->statnum;
+    // (Of what the player's part of the tick made, what flies: not the puffs
+    // and sparks of a shot that hit at once, which stand.)
+    if (!u || (stat != STAT_MISSILE && stat != STAT_MISSILE_SKIP4) || sp->owner != pp->PlayerSprite || sp->xvel <= 0)
+        return;
+    static int const fireLog = getenv("NNB_FIRELOG") ? atoi(getenv("NNB_FIRELOG")) : 0;   // testing aid
+    if (fireLog >= 2)
+        fprintf(stderr, "projectile made: tile %d stat %d xvel %d zvel %d radius %d\n", sp->picnum, stat, sp->xvel, sp->zvel, u->Radius);
+    int const steps = NNB_FfSteps(SW_InputRewind(&pp->input), 120 / synctics);
+    if (steps <= 0)
+        return;
+    int32_t const tick = (int32_t)movefifoplc - 1;   // the tick being run (it is counted at its start)
+    int32_t const fx = sp->x, fy = sp->y, fz = sp->z;
+    int16_t const picnum = sp->picnum;
+    sw_rewound_t rewound[MAX_SW_PLAYERS_REG];
+    int numRewound = 0, k = 0;
+    int const hitAt = NNB_FfMove(
+        tick, steps, [&](int32_t at) { numRewound = Net_RewindOthersAt(pp, at, rewound); },
+        [&] {
+            // Step k is tick tick-steps+k, before this one: did it move such a missile?
+            int const ago = steps - ++k;
+            bool const due = stat == STAT_MISSILE_SKIP4 ? ((MoveSkip4 - ago) & 3) == 0 : (MoveSkip2 ^ (ago & 1)) == 0;
+            if (due)
+                StateControl(w);
+        },
+        [&] { Net_RewindBack(rewound, numRewound); },
+        [&] { return sprite[w].statnum == stat && User[w] == u; });
+    NNB_FfMoved(w, picnum, (int)(pp - Player), pp == Player + myconnectindex, tick, fx, fy, fz, steps, hitAt, 120 / synctics);
+}
+
+// The sprites made since NNB_ZpWatch(): what the player's weapons made.
+void SW_MissilesCatchUp(PLAYERp pp)
+{
+    int16_t made[64];
+    int const numMade = NNB_ZpWatched(made, 64);
+    if (!numMade || !Net_Async() || numplayers < 2 || Prediction || g_nnbAhead
+        || !(NNB_ZpMatchOf(SW_InputZp(&pp->input)) & NNB_ZPF_PROJECTILES))
+        return;
+    for (int n = 0; n < numMade; n++)
+        if ((unsigned)made[n] < MAXSPRITES)
+            SW_MissileCatchUp(pp, made[n]);
+}
 
 // Lag compensation (glue/nnbrewind.h, network.cpp): for the length of a
 // player's shot that hits at once, the other players' sprites stand where

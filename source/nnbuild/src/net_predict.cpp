@@ -63,7 +63,7 @@ static uint64_t Net_EffectKey(NetEffect effect, int source, int detail)
 bool Net_CanPresentEffect(NetEffect effect, int source, int detail)
 {
     extern int g_nnbSimDepth;
-    if (oldnet_predicting == PREDICTSTATE_CORRECT || (!oldnet_predicting && g_nnbSimDepth && Net_ResyncQuiet()))
+    if (g_nnbAhead || oldnet_predicting == PREDICTSTATE_CORRECT || (!oldnet_predicting && g_nnbSimDepth && Net_ResyncQuiet()))
         return false;
     auto const entry = Net_EffectsForTick();
     return !entry || std::find(entry->effects.begin(), entry->effects.end(), Net_EffectKey(effect, source, detail)) == entry->effects.end();

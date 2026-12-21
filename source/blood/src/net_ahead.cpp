@@ -1,0 +1,112 @@
+// NNBuild: what this player does to the world, shown at once (zero ping):
+// Blood's part of the match run ahead (glue/nnbahead.h, which says how it
+// works). The runs themselves are in network.cpp: the state kept and taken
+// back (netAheadSave / netAheadRestore), a run's inputs and its ticks
+// (netAheadTick: ProcessFrame, blood.cpp). In a run nothing is heard or said:
+// the sounds the game starts go to NNB_AheadHeard (sfx.cpp), its messages to
+// NNB_AheadQuote (view.cpp), and the picture's own records are left alone
+// (view.h).
+
+#include "build.h"
+#include "compat.h"
+#include "common_game.h"
+#include "actor.h"
+#include "blood.h"
+#include "db.h"
+#include "globals.h"
+#include "network.h"
+#include "player.h"
+#include "sfx.h"
+#include "view.h"
+#include "nnbzeroping.h"
+
+void viewAheadMessageShow(int nId);   // view.cpp
+
+static bool Ahead_Save(void) { return netAheadSave(); }
+static bool Ahead_Restore(void) { return netAheadRestore(); }
+static int32_t Ahead_Tick(void) { return netAheadTickNow(); }
+static int32_t Ahead_InputEnd(void) { return netAheadInputEnd(); }
+static bool Ahead_RunTick(bool bMine) { return netAheadTick(bMine); }
+
+static int Ahead_Me(void)
+{
+    return gMe && gMe->pSprite ? gMe->pSprite->index : -1;
+}
+
+// A key that does something to the world (fire, use, an item, a weapon) in
+// this player's inputs not played yet; or a thing about where it stands (an
+// item to take, an enemy to hurt, a thing to push).
+static bool Ahead_Triggered(int32_t nFrom, int32_t nTo)
+{
+    if (netAheadMine(nFrom, nTo))
+        return true;
+    int const nMe = Ahead_Me();
+    if (nMe < 0)
+        return false;
+    spritetype const &at = sprite[nMe];
+    for (int nStat : { kStatItem, kStatDude, kStatThing })
+        for (int i = headspritestat[nStat]; i >= 0; i = nextspritestat[i])
+            if (i != nMe && klabs(sprite[i].x - at.x) < 1280 && klabs(sprite[i].y - at.y) < 1280)
+                return true;
+    return false;
+}
+
+// The game's sprite pass, from where this player stands, the tick finished.
+// (The angle it keeps for the picture stays the picture's.)
+static void Ahead_Analyze(void)
+{
+    spritetype const *const pSprite = gMe->pSprite;
+    fix16_t const nCameraAng = gCameraAng;
+    viewProcessSprites(pSprite->x, pSprite->y, gMe->zView, fix16_to_int(gMe->q16ang), 65536);
+    gCameraAng = nCameraAng;
+}
+
+static void Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int sect) { sfxPlayAhead(num, i, x, y, z, sect); }
+
+static void Ahead_ShowQuote(int num) { viewAheadMessageShow(num); }
+
+// Blood's owner of a sprite (a player's own is its slot).
+static int Ahead_OwnerOf(int i) { return actSpriteOwnerToSpriteId(&sprite[i]); }
+
+// Another player stood still in the run: only its death is shown from it.
+static bool Ahead_MayShow(int i)
+{
+    if (!IsPlayerSprite(&sprite[i]))
+        return true;
+    for (int p = connecthead; p >= 0; p = connectpoint2[p])
+        if (gPlayer[p].pSprite == &sprite[i])
+            return gPlayer[p].pXSprite && gPlayer[p].pXSprite->health == 0;
+    return true;
+}
+
+// What flies: a missile, or a thing thrown, as the match moves it on by the
+// shooter's lag (weapon.cpp, WeaponCatchUp).
+static bool Ahead_IsProjectile(int i)
+{
+    return sprite[i].statnum == kStatProjectile || (sprite[i].statnum == kStatThing && (xvel[i] | yvel[i] | zvel[i]));
+}
+
+// The game's own data of a sprite: its xsprite (health, state, what it does).
+static uint64_t Ahead_SpriteHash(int i, uint64_t h)
+{
+    int const nXSprite = sprite[i].extra;
+    if (nXSprite > 0 && nXSprite < kMaxXSprites)
+        h = NNB_AheadHashBytes(&xsprite[nXSprite], sizeof(XSPRITE), h);
+    return NNB_AheadHashBytes(&xvel[i], sizeof(xvel[i]), NNB_AheadHashBytes(&yvel[i], sizeof(yvel[i]), NNB_AheadHashBytes(&zvel[i], sizeof(zvel[i]), h)));
+}
+
+static nnb_aheadgame_t const g_blAhead = {
+    Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
+    Ahead_ShowQuote, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, nullptr,
+};
+
+// Once a picture, before it is drawn (viewDrawScreen).
+void netAheadFrame(void)
+{
+    if (netAheadNotNow())
+    {
+        NNB_AheadReset();
+        return;
+    }
+    NNB_AheadFrame(g_blAhead);
+}

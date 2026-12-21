@@ -277,6 +277,7 @@ void A_MoveSector(int spriteNum);
 void A_PlayAlertSound(int spriteNum);
 void A_RadiusDamage(int spriteNum, int blastRadius, int dmg1, int dmg2, int dmg3, int dmg4);
 void A_SpawnMultiple(int spriteNum, int tileNum, int spawnCnt);
+void A_ProjectileCatchUp(int spriteNum, int playerNum);   // NNBuild: --zeroping projectiles (actors.cpp)
 void A_ResetLanePics(void);
 
 int  G_SetInterpolation(int32_t *posptr);

@@ -264,6 +264,8 @@ int MoveMissile(spritetype *pSprite);
 void actExplodeSprite(spritetype *pSprite);
 void actActivateGibObject(spritetype *pSprite, XSPRITE *pXSprite);
 bool IsUnderWater(spritetype *pSprite);
+void actProcessThingMove(int nSprite);     // NNBuild: one tick of a thing that moves, and ...
+void actProcessMissileMove(int nSprite);   // ... of a missile (actProcessSprites; weapon.cpp: --zeroping projectiles)
 void actProcessSprites(void);
 spritetype * actSpawnSprite(int nSector, int x, int y, int z, int nStat, char a6);
 spritetype *actSpawnDude(spritetype *pSource, short nType, int a3, int a4);

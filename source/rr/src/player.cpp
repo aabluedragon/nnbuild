@@ -1766,7 +1766,9 @@ static DukePlayer_t *P_WeaponView(int const playerNum)
 // which may have been shown before?
 static inline bool P_WeaponIsShown(int const playerNum)
 {
-    return !g_weaponAhead && playerNum == myconnectindex && g_nnbZeroPing && Net_AsyncPlayer();
+    // (Not in the match run ahead, net_ahead.cpp: what that shows is not on
+    // the gun's record.)
+    return !g_weaponAhead && !g_nnbAhead && playerNum == myconnectindex && g_nnbZeroPing && Net_AsyncPlayer();
 }
 
 // A sound: true if it is not to be played (the weapon run ahead has played it,
@@ -1895,7 +1897,14 @@ int A_Shoot(int const spriteNum, int projecTile)
     int const               playerNum = (pSprite->picnum == APLAYER) ? P_GetP(pSprite) : -1;
 
     if (ud.multimode < 2 || (unsigned)playerNum >= MAXPLAYERS || g_player[playerNum].ps->i != spriteNum || !A_ShotHitsAtOnce(projecTile))
-        return g_weaponAhead ? -1 : A_ShootNow(spriteNum, projecTile);
+    {
+        if (g_weaponAhead)
+            return -1;
+        int const ret = A_ShootNow(spriteNum, projecTile);
+        if (playerNum >= 0 && ret >= 0)
+            A_ProjectileCatchUp(ret, playerNum);   // a projectile: on by the shooter's lag (--zeroping projectiles)
+        return ret;
+    }
 
     net_rewound_t rewound[MAXPLAYERS];
 
@@ -2279,7 +2288,7 @@ static void P_FlashVisibility(DukePlayer_t *pPlayer)
     else if (own && s_weaponOfMatch)
         s_flashLights = !NNB_ZpMatch(movefifoplc - 1, NNB_ZP_FLASH);
 
-    if (!Net_ResyncQuiet() && s_flashLights)
+    if (!Net_ResyncQuiet() && !g_nnbAhead && s_flashLights)
     {
         (g_weaponAhead ? s_ahead.real : pPlayer)->visibility = 0;
         lastvisinc = (int32_t)totalclock + 32;
@@ -2491,6 +2500,8 @@ void P_DisplayWeapon(void)
 
     DukePlayer_t *const  pPlayer     = P_WeaponView(screenpeek);   // NNBuild: this player's own runs ahead of the match
     const int16_t *const weaponFrame = &pPlayer->kickback_pic;
+    if (screenpeek == myconnectindex)   // testing aid
+        NNB_ZpDrawnLog(pPlayer->curr_weapon, 0, *weaponFrame, pPlayer != g_player[screenpeek].ps);
 
     int currentWeapon, quickKickFrame;
 
@@ -8862,7 +8873,7 @@ check_enemy_sprite:
         pPlayer->ftq = 0;
     }
 
-    if (g_levelTextTime > 0)
+    if (g_levelTextTime > 0 && !g_nnbAhead)   // NNBuild: (this computer's display, not the run ahead's)
         g_levelTextTime--;
 
     if (pSprite->extra <= 0)
@@ -10176,7 +10187,7 @@ void P_DHProcessInput(int playerNum)
         pPlayer->ftq = 0;
     }
 
-    if (g_levelTextTime > 0)
+    if (g_levelTextTime > 0 && !g_nnbAhead)   // NNBuild: (this computer's display, not the run ahead's)
         g_levelTextTime--;
 
     if (pPlayer->newowner >= 0)

@@ -653,6 +653,14 @@ void G_OperateSectors(int sn,int ii)
     int j=0, l, q, startwall, endwall;
     int i;
     sectortype *sptr = &sector[sn];
+    {
+        // Testing aid (NNB_FIRELOG): when the match (not a run ahead of it)
+        // operates a sector for this computer's player.
+        extern int g_nnbAhead;
+        static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;
+        if (log && !g_nnbAhead && ii >= 0 && ii == g_player[myconnectindex].ps->i)
+            fprintf(stderr, "match operates sector %d (lotag %d) at tick %d, %u ms\n", sn, sptr->lotag, (int)movefifoplc - 1, (unsigned)timerGetTicks());
+    }
 
     switch (sptr->lotag & (uint16_t)~49152u)
     {
@@ -1239,6 +1247,12 @@ int P_ActivateSwitch(int snum,int w,int switchtype)
     int sx,sy;
 
     if (w < 0) return 0;
+    {
+        extern int g_nnbAhead;   // testing aid, as in G_OperateSectors
+        static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;
+        if (log && !g_nnbAhead && snum == myconnectindex)
+            fprintf(stderr, "match turns switch %d (%s) at tick %d, %u ms\n", w, switchtype == 1 ? "sprite" : "wall", (int)movefifoplc - 1, (unsigned)timerGetTicks());
+    }
 
     if (switchtype == 1) // A sprite
     {

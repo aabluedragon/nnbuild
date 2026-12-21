@@ -144,6 +144,20 @@ MFILE *MF_OpenMemWrite(void)
     return f;
 }
 
+// ... into a block of <cap> bytes the caller had (MF_TakeMem gives it back,
+// or a bigger one).
+static MFILE *MF_OpenMemWriteInto(uint8_t *block, size_t cap)
+{
+    if (!block || cap < 1024)
+        return MF_OpenMemWrite();
+    MFILE *f = (MFILE *)Xcalloc(1, sizeof(MFILE));
+    f->rfd = buildvfs_kfd_invalid;
+    f->ismem = 1;
+    f->cap = cap;
+    f->mem = block;
+    return f;
+}
+
 MFILE *MF_OpenMemRead(const uint8_t *data, size_t size)
 {
     MFILE *f = (MFILE *)Xcalloc(1, sizeof(MFILE));
@@ -1791,6 +1805,22 @@ uint8_t *SW_SaveNetSnapshot(size_t *size)
     return mem;
 }
 
+// The match run ahead (glue/nnbahead.h, latejoin.cpp): the same stream, into
+// the block <*block> of <*cap> bytes the last one was written to (it may
+// become another, bigger one; Xfree it). False if it could not be written.
+SWBOOL SW_SaveNetAhead(uint8_t **block, size_t *cap, size_t *size)
+{
+    MFILE_WRITE fil = MF_OpenMemWriteInto(*block, *cap);
+    *block = NULL;
+    s_netSnap = TRUE;
+    int const saveisshot = SaveGameTo(fil, 0);
+    s_netSnap = FALSE;
+    *cap = fil->cap;
+    *block = MF_TakeMem(fil, size);
+    MF_Close(fil);
+    return !saveisshot && *block;
+}
+
 // Replaces the level in memory by the state in <data>.  The level the state
 // was taken on must be loaded.  Returns 0 when it worked.
 int SW_LoadNetSnapshot(const uint8_t *data, size_t size)
@@ -2027,29 +2057,34 @@ uint8_t *SW_SaveNetState(size_t *size, size_t head)
 // Returns 0 when it worked, 1 when the state does not fit this program
 // (nothing was changed), -1 when it could not be read to its end: the level
 // this computer had is gone then.
+int SW_LoadNetStreamInPlace(const uint8_t *stream, size_t streamSize, bool fresh);
+
 int SW_LoadNetStateInPlace(const uint8_t *data, size_t size, bool fresh)
 {
     size_t streamSize = 0;
     uint8_t *const stream = SnapGather(data, size, &streamSize);
     if (!stream)
         return 1;
+    int const failed = SW_LoadNetStreamInPlace(stream, streamSize, fresh);
+    Xfree(stream);
+    return failed;
+}
+
+// ... from the stream it is spread out from (SW_SaveNetAhead's).
+int SW_LoadNetStreamInPlace(const uint8_t *stream, size_t streamSize, bool fresh)
+{
     int version = 0;
     if (streamSize >= sizeof(version))
         memcpy(&version, stream, sizeof(version));
     if (streamSize < sizeof(version) || version != GameVersion)
-    {
-        Xfree(stream);
         return 1;
-    }
 
     MFILE_READ fil = MF_OpenMemRead(stream, streamSize);
 
     s_netSnap = TRUE;
     s_netRepair = !fresh;       // (fresh: as a newcomer reads it, and spread out all the same)
-    int const failed = LoadGameFrom(fil, 0);
+    int const failed = LoadGameFrom(fil, 0);   // (which closes <fil>)
     s_netSnap = s_netRepair = FALSE;
-
-    Xfree(stream);
     return failed ? -1 : 0;
 }
 

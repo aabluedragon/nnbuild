@@ -2413,6 +2413,14 @@ drawscreen(PLAYERp pp)
         SetBorder(pp,gs.BorderNum);
     }
 
+    // NNBuild: what this player did to the world, as the match will have it
+    // (the match run ahead, net_ahead.cpp; --zeroping environment, projectiles).
+    if (pp == Player + myconnectindex)
+    {
+        void SW_NetAheadFrame(void);
+        SW_NetAheadFrame();
+    }
+
     PreUpdatePanel();
 
 
@@ -2435,6 +2443,10 @@ drawscreen(PLAYERp pp)
         if (gs.InterpolateSO)
             so_dointerpolations(smoothratio);                           // Stick at beginning of drawscreen
     }
+    // (The run's sectors and walls, in the place of the match's, until the
+    // scene is drawn: NNB_AheadDrawEnd below.)
+    if (!ScreenSavePic)
+        NNB_AheadDrawBegin(smoothratio);
 
     // TENSW: when rendering with prediction, the only thing that counts should
     // be the predicted player.
@@ -2492,6 +2504,11 @@ drawscreen(PLAYERp pp)
         }
         tsectnum = pp->cursectnum;
         updatesectorz(tx, ty, tz, &tsectnum);
+        // NNBuild: the view the match run ahead has, when this player's
+        // newest inputs move what it is on (net_ahead.cpp).
+        SWBOOL SW_AheadView(int *x, int *y, int *z, fix16_t *q16ang, fix16_t *q16horiz, short *sect);
+        if (pp == Player + myconnectindex)
+            SW_AheadView(&tx, &ty, &tz, &tq16ang, &tq16horiz, &tsectnum);
     }
 
     pp->six = tx;
@@ -2623,9 +2640,14 @@ drawscreen(PLAYERp pp)
     if (!FAF_DebugView)
         FAF_DrawRooms(tx, ty, tz, tq16ang, tq16horiz, tsectnum);
 
+    {
+        void SW_AheadViewDrawn(int x, int y, int z);   // net_ahead.cpp
+        SW_AheadViewDrawn(tx, ty, tz);
+    }
     analyzesprites(tx, ty, tz, FALSE);
     post_analyzesprites();
     renderDrawMasks();
+    NNB_AheadDrawEnd();
 
     if (r_usenewaspect)
     {

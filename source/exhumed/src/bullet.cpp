@@ -40,6 +40,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "save.h"
 #include "kexbreak.h"   // NNBuild: KexSound_Get
 #include "nnbnet.h"     // NNBuild: lag compensation (ExNet_RewindShotBegin)
+#include "input.h"
+#include "nnbrewind.h"   // NNBuild: --zeroping projectiles (Bullet_CatchUp)
+#include "nnbzeroping.h"
 
 static int KexBulletTile(int nType)
 {
@@ -2890,6 +2893,80 @@ void KexBullet_TestTick()
     s_kexBulletTest = -2;
 }
 
+// NNBuild: one tick of bullet <nBullet> (FuncBullet's; and a player's
+// projectile moved on by its shooter's lag, Bullet_CatchUp).
+static void BulletTick(short nBullet)
+{
+    short nSeq = SeqOffsets[BulletList[nBullet].nSeq];
+    short nSprite = BulletList[nBullet].nSprite;
+
+    short nFlag = FrameFlag[SeqBase[nSeq] + BulletList[nBullet].nFrame];
+
+    seq_MoveSequence(nSprite, nSeq, BulletList[nBullet].nFrame);
+
+    int const kexTile = KexBulletTile(BulletList[nBullet].nType);
+    if (kexTile >= 0)
+        sprite[nSprite].picnum = kexTile;
+    if (BulletList[nBullet].nType == kKexFlameType)
+        KexFlameUpdateVisual(&BulletList[nBullet]);
+
+    if (nFlag & 0x80)
+    {
+        BuildAnim(-1, 45, 0, sprite[nSprite].x, sprite[nSprite].y, sprite[nSprite].z, sprite[nSprite].sectnum, sprite[nSprite].xrepeat, 0);
+    }
+
+    BulletList[nBullet].nFrame++;
+    if (BulletList[nBullet].nFrame >= SeqSize[nSeq])
+    {
+        if (!BulletList[nBullet].field_12)
+        {
+            BulletList[nBullet].nSeq = BulletInfo[BulletList[nBullet].nType].nSeq;
+            BulletList[nBullet].field_12++;
+        }
+
+        BulletList[nBullet].nFrame = 0;
+    }
+
+    if (!(g_kexMode && BulletList[nBullet].nType == kKexBoulderType)
+        && BulletList[nBullet].field_E != -1
+        && --BulletList[nBullet].field_E == 0)
+    {
+        DestroyBullet(nBullet);
+    }
+    else
+    {
+        MoveBullet(nBullet);
+    }
+}
+
+// NNBuild: bullet <nBullet> has just been fired by player <nPlayer>: the
+// match moves it on by that player's lag, if the host asked for it
+// (--zeroping projectiles; glue/nnbrewind.h), with the others where they were
+// at each step's tick. The same on every machine, from the input.
+void Bullet_CatchUp(int nBullet, int nPlayer)
+{
+    if (!ExNet_Enabled() || g_nnbAhead || g_gunAhead || (unsigned)nBullet >= kMaxBullets || (unsigned)nPlayer >= kMaxPlayers)
+        return;
+    short const nSprite = BulletList[nBullet].nSprite;
+    if ((unsigned)nSprite >= kMaxSprites || sprite[nSprite].statnum != 200)
+        return;
+    if (!(ExNet_ZpMatchOf(sPlayerInput[nPlayer]) & NNB_ZPF_PROJECTILES))
+        return;
+    int const steps = NNB_FfSteps(ExNet_RewindAge(nPlayer, 0), 30);
+    if (steps <= 0)
+        return;
+    int32_t const tick = ExNet_PresentationTick();   // the tick being run
+    vec3_t const from = sprite[nSprite].xyz;
+    int16_t const picnum = sprite[nSprite].picnum;
+    exnet_rewound_t rewound[EXNET_REWOUND_MAX];
+    int numRewound = 0;
+    int const hitAt = NNB_FfMove(
+        tick, steps, [&](int32_t at) { numRewound = ExNet_RewindOthersAt(nPlayer, at, rewound); }, [&] { BulletTick(nBullet); },
+        [&] { ExNet_RewindBack(rewound, numRewound); },
+        [&] { return BulletList[nBullet].nSprite == nSprite && sprite[nSprite].statnum == 200; });
+    NNB_FfMoved(nSprite, picnum, nPlayer, nPlayer == nLocalPlayer, tick, from.x, from.y, from.z, steps, hitAt, 30);
+}
+
 void FuncBullet(int a, int UNUSED(b), int nRun)
 {
     short nBullet = RunData[nRun].nVal;
@@ -2903,46 +2980,8 @@ void FuncBullet(int a, int UNUSED(b), int nRun)
     switch (nMessage)
     {
         case 0x20000:
-        {
-            short nFlag = FrameFlag[SeqBase[nSeq] + BulletList[nBullet].nFrame];
-
-            seq_MoveSequence(nSprite, nSeq, BulletList[nBullet].nFrame);
-
-            int const kexTile = KexBulletTile(BulletList[nBullet].nType);
-            if (kexTile >= 0)
-                sprite[nSprite].picnum = kexTile;
-            if (BulletList[nBullet].nType == kKexFlameType)
-                KexFlameUpdateVisual(&BulletList[nBullet]);
-
-            if (nFlag & 0x80)
-            {
-                BuildAnim(-1, 45, 0, sprite[nSprite].x, sprite[nSprite].y, sprite[nSprite].z, sprite[nSprite].sectnum, sprite[nSprite].xrepeat, 0);
-            }
-
-            BulletList[nBullet].nFrame++;
-            if (BulletList[nBullet].nFrame >= SeqSize[nSeq])
-            {
-                if (!BulletList[nBullet].field_12)
-                {
-                    BulletList[nBullet].nSeq = BulletInfo[BulletList[nBullet].nType].nSeq;
-                    BulletList[nBullet].field_12++;
-                }
-
-                BulletList[nBullet].nFrame = 0;
-            }
-
-            if (!(g_kexMode && BulletList[nBullet].nType == kKexBoulderType)
-                && BulletList[nBullet].field_E != -1
-                && --BulletList[nBullet].field_E == 0)
-            {
-                DestroyBullet(nBullet);
-            }
-            else
-            {
-                MoveBullet(nBullet);
-            }
+            BulletTick(nBullet);
             break;
-        }
 
         case 0x90000:
         {

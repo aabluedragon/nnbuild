@@ -224,9 +224,13 @@ template<typename T> tspritetype* viewInsertTSprite(int nSector, int nStatnum, T
     return pTSprite;
 }
 
+// NNBuild: what the picture glides from between two ticks is this computer's
+// own, and the match run ahead (glue/nnbahead.h) leaves it as it is.
+extern int g_nnbAhead;   // mmulti.cpp
+
 inline void viewInterpolateSector(int nSector, sectortype *pSector)
 {
-    if (gViewInterpolate && !TestBitString(gInterpolateSector, nSector))
+    if (gViewInterpolate && !g_nnbAhead && !TestBitString(gInterpolateSector, nSector))
     {
         viewAddInterpolation(&pSector->floorz, INTERPOLATE_TYPE_INT);
         viewAddInterpolation(&pSector->ceilingz, INTERPOLATE_TYPE_INT);
@@ -237,7 +241,7 @@ inline void viewInterpolateSector(int nSector, sectortype *pSector)
 
 inline void viewInterpolateWall(int nWall, walltype *pWall)
 {
-    if (gViewInterpolate && !TestBitString(gInterpolateWall, nWall))
+    if (gViewInterpolate && !g_nnbAhead && !TestBitString(gInterpolateWall, nWall))
     {
         viewAddInterpolation(&pWall->x, INTERPOLATE_TYPE_INT);
         viewAddInterpolation(&pWall->y, INTERPOLATE_TYPE_INT);
@@ -247,7 +251,7 @@ inline void viewInterpolateWall(int nWall, walltype *pWall)
 
 inline void viewInterpolatePanningWall(int nWall, walltype *pWall)
 {
-    if (gViewInterpolate && !TestBitString(gInterpolatePanningWall, nWall))
+    if (gViewInterpolate && !g_nnbAhead && !TestBitString(gInterpolatePanningWall, nWall))
     {
         viewAddInterpolation(&pWall->xpanning, INTERPOLATE_TYPE_CHAR_PANNING);
         viewAddInterpolation(&pWall->ypanning, INTERPOLATE_TYPE_CHAR_PANNING);
@@ -257,7 +261,7 @@ inline void viewInterpolatePanningWall(int nWall, walltype *pWall)
 
 inline void viewInterpolatePanningCeiling(int nSector, sectortype *pSector)
 {
-    if (gViewInterpolate && !TestBitString(gInterpolatePanningCeiling, nSector))
+    if (gViewInterpolate && !g_nnbAhead && !TestBitString(gInterpolatePanningCeiling, nSector))
     {
         viewAddInterpolation(&pSector->ceilingxpanning, INTERPOLATE_TYPE_CHAR_PANNING);
         viewAddInterpolation(&pSector->ceilingypanning, INTERPOLATE_TYPE_CHAR_PANNING);
@@ -267,7 +271,7 @@ inline void viewInterpolatePanningCeiling(int nSector, sectortype *pSector)
 
 inline void viewInterpolatePanningFloor(int nSector, sectortype *pSector)
 {
-    if (gViewInterpolate && !TestBitString(gInterpolatePanningFloor, nSector))
+    if (gViewInterpolate && !g_nnbAhead && !TestBitString(gInterpolatePanningFloor, nSector))
     {
         viewAddInterpolation(&pSector->floorxpanning, INTERPOLATE_TYPE_CHAR_PANNING);
         viewAddInterpolation(&pSector->floorypanning, INTERPOLATE_TYPE_CHAR_PANNING);
@@ -277,7 +281,7 @@ inline void viewInterpolatePanningFloor(int nSector, sectortype *pSector)
 
 inline void viewBackupSpriteLoc(int nSprite, spritetype *pSprite)
 {
-    if (gViewInterpolate && !TestBitString(gInterpolateSprite, nSprite))
+    if (gViewInterpolate && !g_nnbAhead && !TestBitString(gInterpolateSprite, nSprite))
     {
         LOCATION *pPrevLoc = &gPrevSpriteLoc[nSprite];
         pPrevLoc->x = pSprite->x;
@@ -290,7 +294,7 @@ inline void viewBackupSpriteLoc(int nSprite, spritetype *pSprite)
 
 inline void viewCorrectSpriteInterpolateOffsets(int nSprite, spritetype *pSprite, vec3_t const *oldpos)
 {
-    if (TestBitString(gInterpolateSprite, nSprite))
+    if (!g_nnbAhead && TestBitString(gInterpolateSprite, nSprite))
     {
         if (!gViewInterpolate) // view interpolation is off, clear interpolation flag
         {

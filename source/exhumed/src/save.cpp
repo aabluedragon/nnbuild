@@ -56,6 +56,7 @@ static const uint8_t *s_memIn;
 static int32_t s_memInSize, s_memInPos;
 static int s_memInOn, s_memInShort;
 static int s_inPlace;
+static int s_aheadLoad;   // NNBuild: LoadNetworkSnapshotInPlace's bAhead
 // Testing aid (WriteStateSums): each value written is summed instead.
 static FILE *s_sumsFile;
 static uint32_t s_sumsTick;
@@ -127,7 +128,9 @@ void LoadSave::Read(void* pData, int nSize)
 
 void LoadSave::ReadMine(void* pData, int nSize)
 {
-    Read(s_inPlace ? NULL : pData, nSize);
+    // (After the match run ahead the image is this computer's own of a moment
+    // ago: its own values are taken back too.)
+    Read(s_inPlace && !s_aheadLoad ? NULL : pData, nSize);
 }
 
 void LoadSave::Write(void* pData, int nSize)
@@ -461,6 +464,25 @@ uint32_t LoadSave::NetworkSnapshotFormat()
 // The EXSN image in memory: what SaveNetworkSnapshot writes to a file. The
 // host writes it between two ticks while the match runs (state sync), so
 // nothing here may change the game.
+// A block SaveNetworkSnapshotMemory made, given back to be used again (the
+// match run ahead's, nnbnet.cpp: one is written several times a second).
+static uint8_t* s_memSpare;
+static int32_t s_memSpareCap;
+
+void LoadSave::GiveNetworkSnapshotMemory(uint8_t* pBlock, int32_t nCap)
+{
+    if (!pBlock)
+        return;
+    if (s_memSpare && s_memSpareCap >= nCap)
+    {
+        free(pBlock);
+        return;
+    }
+    free(s_memSpare);
+    s_memSpare = pBlock;
+    s_memSpareCap = nCap;
+}
+
 uint8_t* LoadSave::SaveNetworkSnapshotMemory(int32_t nHead, int32_t* pSize, int32_t* pCap)
 {
     // (As big as the last one and a little more: the block is not grown
@@ -472,7 +494,16 @@ uint8_t* LoadSave::SaveNetworkSnapshotMemory(int32_t nHead, int32_t* pSize, int3
     s_networkSnapshot = 1;
     KexWall_ClipEnd();
     s_memOutCap = nLastCap > nHead ? nLastCap : nHead + (1 << 20);
-    s_memOut = (uint8_t *)malloc(s_memOutCap);
+    // (A block given back, if it is big enough: a new one costs the pages'
+    // first touch, every time.)
+    if (s_memSpare && s_memSpareCap >= s_memOutCap)
+    {
+        s_memOut = s_memSpare;
+        s_memOutCap = s_memSpareCap;
+        s_memSpare = NULL;
+    }
+    else
+        s_memOut = (uint8_t *)malloc(s_memOutCap);
     s_memOutSize = nHead;
     s_memOutFailed = s_memOut == NULL;
     s_memOutOn = 1;
@@ -500,7 +531,7 @@ uint8_t* LoadSave::SaveNetworkSnapshotMemory(int32_t nHead, int32_t* pSize, int3
 // steps over those values (ReadMine), and what depends on who is looking is
 // put right below. Sounds and music go on playing and nothing is drawn or
 // reset: this runs between two frames of a running match.
-const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize, int bStream, int bSoundsLater)
+const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t nSize, int bStream, int bSoundsLater, int bAhead)
 {
     if (!pImage || nSize <= 0)
         return "it holds no image of the world";
@@ -514,6 +545,7 @@ const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t 
 
     s_networkSnapshot = 1;
     s_inPlace = 1;
+    s_aheadLoad = bAhead;
     s_memIn = pImage;
     s_memInSize = nSize;
     s_memInPos = 0;
@@ -527,19 +559,29 @@ const char* LoadSave::LoadNetworkSnapshotInPlace(const uint8_t* pImage, int32_t 
     // (bSoundsLater: the state is of a tick gone by and the ticks since are
     // run again at once. A sprite made in them is not there now and is there
     // again after them: the caller looks then, or its sound would be cut.)
-    SoundResyncNote();
+    // (bAhead: this computer's own state of a moment ago, after the match run
+    // ahead, glue/nnbahead.h: it played and stopped nothing.)
+    if (!bAhead)
+        SoundResyncNote();
 
     for (LoadSave* rover = LoadSave::head.next; rover != &LoadSave::head; rover = rover->next)
         rover->Load();
 
     int const bad = s_memInShort || s_memInPos != s_memInSize;
-    if (!bSoundsLater || bad)
+    if (!bAhead && (!bSoundsLater || bad))
         SoundResyncStopStray();
 
     s_memInOn = 0;
     s_memIn = NULL;
     s_inPlace = 0;
+    s_aheadLoad = 0;
     s_networkSnapshot = 0;
+
+    // The match run ahead: all that was this computer's is as it was (the
+    // map as drawn, the view, the status bar); what follows is for a state of
+    // the host's.
+    if (bAhead)
+        return (s_memInShort || s_memInPos != s_memInSize) ? "its image of the world does not fit this program" : NULL;
 
 #ifdef USE_STRUCT_TRACKERS
     Bmemset(sectorchanged, 0, sizeof(sectorchanged));

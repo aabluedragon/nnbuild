@@ -171,4 +171,57 @@ static inline uint32_t NNB_RewindAllowed(uint32_t claimed, int rttMs, int ticksA
     return claimed > (uint32_t)most ? (uint32_t)most : claimed;
 }
 
+// ---------------------------------------------------------------------------
+// Projectiles (--zeroping projectiles on the host: glue/nnbzpfields.h).
+//
+// A rocket, a grenade, a fireball is not tried against the past like a
+// bullet: it flies. What a player saw when it fired is that player's view, a
+// few ticks old (above); the match makes the projectile those ticks later. So
+// the match makes it and at once moves it on by that many ticks (the game's
+// own move of one tick, again and again), each step with the others put back
+// where they stood at that step's tick (NNB_RewindAt), and returned after it.
+// It then is where the shooter's own copy of it is (glue/nnbahead.h), and it
+// hits what the shooter saw it hit, also one standing right in front.
+//
+// As QuakeWorld's KTX (2026) and the Unreal Tournament 4 netcode mods do, it is
+// moved on by at most NNB_FF_CAP_MS: a projectile from far ahead would hit
+// players who could not see it coming, and others see it leave the gun late.
+// Beyond that the shooter leads its shots by the rest, as without it. The
+// shooter is not put back (the projectile flies from where it stands), and
+// what it hits during those steps is hit at once.
+// ---------------------------------------------------------------------------
+enum { NNB_FF_CAP_MS = 120 };
+
+// How many ticks a projectile fired by an input whose view was <age> ticks old
+// is moved on (0: none).
+static inline int NNB_FfSteps(uint32_t age, int ticksASecond)
+{
+    int const cap = (NNB_FF_CAP_MS * ticksASecond + 500) / 1000;
+    return (int)age < cap ? (int)age : cap;
+}
+
+// The tick at whose start the others stand for step <k> (1..steps) of a
+// projectile made in tick <tick>: the step the projectile would have made in
+// tick tick-steps+k-1 of the shooter's view.
+static inline int32_t NNB_FfStepTick(int32_t tick, int steps, int k) { return tick - steps + k - 1; }
+
+// The steps, the same in every game: for each, <rewind>(tick) puts the others
+// where they stood at that tick, <move>() is one tick of the projectile,
+// <back>() puts the others where they are; <flying>() false after a step: it
+// hit something. Returns the step it hit something at, 0 when it made all of
+// them.
+template <class Rewind, class Move, class Back, class Flying>
+static inline int NNB_FfMove(int32_t tick, int steps, Rewind rewind, Move move, Back back, Flying flying)
+{
+    for (int k = 1; k <= steps; k++)
+    {
+        rewind(NNB_FfStepTick(tick, steps, k));
+        move();
+        back();
+        if (!flying())
+            return k;
+    }
+    return 0;
+}
+
 #endif

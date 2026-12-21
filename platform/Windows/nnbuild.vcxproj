@@ -251,6 +251,7 @@
     <ClCompile Include="..\..\source\nnbuild\src\grpscan.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\mdump.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\menus.cpp" />
+    <ClCompile Include="..\..\source\nnbuild\src\net_ahead.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\net_predict.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\oldnet.cpp" />
     <ClCompile Include="..\..\source\nnbuild\src\osdcmds.cpp" />

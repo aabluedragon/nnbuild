@@ -1873,6 +1873,10 @@ void G_AddUserQuote(const char *daquote)
 {
     int i;
 
+    // The match run ahead (glue/nnbahead.h) says nothing.
+    if (g_nnbAhead)
+        return;
+
     // Crash prevention.
     if (Bstrlen(daquote) >= sizeof(user_quote[0]))
         return;
@@ -2178,18 +2182,21 @@ static void G_PrintCoords(int snum)
 static void G_PrintGameQuotes(void)
 {
     int i, j, k, l;
+    int32_t fta = g_player[screenpeek].ps->fta, ftq = g_player[screenpeek].ps->ftq;
+    if (screenpeek == myconnectindex)
+        Net_AheadQuoteOver(&fta, &ftq);   // a message given at once (zero ping)
 
     
     k = 1;
     k += G_GetFragbarOffset();
 
-    if (g_player[screenpeek].ps->fta > 1 && (g_player[screenpeek].ps->ftq < QUOTE_RESERVED || g_player[screenpeek].ps->ftq > QUOTE_RESERVED3))
+    if (fta > 1 && (ftq < QUOTE_RESERVED || ftq > QUOTE_RESERVED3))
     {
         if (FURY)
             k += G_FuryTextLineHeight(STARTALPHANUM, G_FuryTextZoom(0, 65536)) + 2;
-        else if (g_player[screenpeek].ps->fta > 6)
+        else if (fta > 6)
             k += 7;
-        else k += g_player[screenpeek].ps->fta; /*if (g_player[screenpeek].ps->fta > 2)
+        else k += fta; /*if (fta > 2)
             k += 3;
         else k += 1; */
     }
@@ -2256,11 +2263,11 @@ static void G_PrintGameQuotes(void)
     else
         quotebot = quotebotgoal;
 
-    if (g_player[screenpeek].ps->fta <= 1) return;
+    if (fta <= 1) return;
 
-    if (apStrings[g_player[screenpeek].ps->ftq] == NULL)
+    if (apStrings[ftq] == NULL)
     {
-        OSD_Printf(OSD_ERROR "%s %d null quote %d\n",__FILE__,__LINE__,g_player[screenpeek].ps->ftq);
+        OSD_Printf(OSD_ERROR "%s %d null quote %d\n",__FILE__,__LINE__,ftq);
         return;
     }
 
@@ -2268,22 +2275,22 @@ static void G_PrintGameQuotes(void)
 
     k += G_GetFragbarOffset();
 
-    if (g_player[screenpeek].ps->ftq == QUOTE_RESERVED || g_player[screenpeek].ps->ftq == QUOTE_RESERVED2)
+    if (ftq == QUOTE_RESERVED || ftq == QUOTE_RESERVED2)
     {
         k = 140;//quotebot-8-4;
     }
 
-    j = g_player[screenpeek].ps->fta;
+    j = fta;
     if (!hud_glowingquotes)
     {
-        if (j > 4) gametext(320>>1,k,apStrings[g_player[screenpeek].ps->ftq],0,2+8+16);
-        else if (j > 2) gametext(320>>1,k,apStrings[g_player[screenpeek].ps->ftq],0,2+8+16+1);
-        else gametext(320>>1,k,apStrings[g_player[screenpeek].ps->ftq],0,2+8+16+1+32);
+        if (j > 4) gametext(320>>1,k,apStrings[ftq],0,2+8+16);
+        else if (j > 2) gametext(320>>1,k,apStrings[ftq],0,2+8+16+1);
+        else gametext(320>>1,k,apStrings[ftq],0,2+8+16+1+32);
         return;
     }
-    if (j > 4) gametext(320>>1,k,apStrings[g_player[screenpeek].ps->ftq],(sintable[((int32_t)totalclock<<5)&2047]>>11),2+8+16);
-    else if (j > 2) gametext(320>>1,k,apStrings[g_player[screenpeek].ps->ftq],(sintable[((int32_t)totalclock<<5)&2047]>>11),2+8+16+1);
-    else gametext(320>>1,k,apStrings[g_player[screenpeek].ps->ftq],(sintable[((int32_t)totalclock<<5)&2047]>>11),2+8+16+1+32);
+    if (j > 4) gametext(320>>1,k,apStrings[ftq],(sintable[((int32_t)totalclock<<5)&2047]>>11),2+8+16);
+    else if (j > 2) gametext(320>>1,k,apStrings[ftq],(sintable[((int32_t)totalclock<<5)&2047]>>11),2+8+16+1);
+    else gametext(320>>1,k,apStrings[ftq],(sintable[((int32_t)totalclock<<5)&2047]>>11),2+8+16+1+32);
 }
 
 void P_DoQuote(int q, DukePlayer_t *p)
@@ -2311,12 +2318,23 @@ void P_DoQuote(int q, DukePlayer_t *p)
     if (p->fta > 0 && q != QUOTE_RESERVED && q != QUOTE_RESERVED2)
         if (p->ftq == QUOTE_RESERVED || p->ftq == QUOTE_RESERVED2) return;
 
+    // The match run ahead (glue/nnbahead.h): a message to this player is
+    // shown after the run if it is of this player's doing.
+    if (g_nnbAhead && p == g_player[myconnectindex].ps)
+        NNB_AheadQuote(q);
+    {
+        // Testing aid (NNB_FIRELOG): when the match gives this player a message.
+        static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;
+        if (log && !g_nnbAhead && p == g_player[myconnectindex].ps)
+            fprintf(stderr, "match message %d at %u ms\n", q, (unsigned)timerGetTicks());
+    }
+
     p->fta = 100;
 
     //            if(p->ftq != q || q == 26)
     // || q == 26 || q == 115 || q ==116 || q == 117 || q == 122)
     {
-        if (p->ftq != q)
+        if (p->ftq != q && !g_nnbAhead)
             if (p == g_player[screenpeek].ps)
             {
                 if (cq) OSD_Printf(OSDTEXT_BLUE "%s\n",apStrings[q]);
@@ -3764,6 +3782,7 @@ void G_DrawRooms(int snum,int smoothratio)
     G_AnimateCamSprite(smoothratio);
     G_DoConveyorInterp(smoothratio);
     G_InterpolateLights(smoothratio);
+    NNB_AheadDrawBegin(smoothratio);   // what this player did, as the match will have it (zero ping)
 
     if (ud.camerasprite >= 0)
     {
@@ -4066,6 +4085,7 @@ void G_DrawRooms(int snum,int smoothratio)
         }
     }
 
+    NNB_AheadDrawEnd();
     G_RestoreInterpolations();
     G_ResetConveyorInterp();
 
@@ -4292,7 +4312,7 @@ int A_InsertSprite(int whatsect,int s_x,int s_y,int s_z,int s_pn,int s_s,int s_x
 
     // Ion Fury's bullet (A_SPARK1) makes the blood itself, a tick later: shown
     // already, as the bullet was (glue/nnbzeroping.h).
-    if (FURY && s_pn == FURY_BLOODSPLAT && NNB_ZpIsHidden(s_ow))
+    if (FURY && !g_nnbAhead && s_pn == FURY_BLOODSPLAT && NNB_ZpIsHidden(s_ow))
         NNB_ZpHide(i);
 
     if (VM_HaveEvent(EVENT_EGS))
@@ -9989,6 +10009,10 @@ static void G_DrawFrame_()
 
     int smoothRatio = calc_smoothratio(totalclock, ototalclock);
 
+    // What this player does to the world, run ahead of the match (zero ping,
+    // net_ahead.cpp): before the picture, with the game as it is.
+    Net_AheadFrame();
+
     // Necessary anymore?
     if (ud.statusbarmode == 1 && (ud.statusbarscale == 100 || !videoGetRenderMode()))
     {
@@ -11399,12 +11423,24 @@ RECHECK:
 }
 
 static int G_DoMoveThings(void);
+static int G_DoMoveThings_(void);
 static bool g_inTransferPump;
 
 // The joiner catching up on the ticks played since the state it loaded.
 int G_LateJoinSimTick(void)
 {
     return G_DoMoveThings();
+}
+
+// One tick of the match run ahead (glue/nnbahead.h, net_ahead.cpp): false
+// when the run is to stop (the level ends).
+bool G_AheadTick(void)
+{
+    auto const gm = ud.gm;
+    ++g_nnbSimDepth;
+    int const r = G_DoMoveThings_();
+    --g_nnbSimDepth;
+    return r == 0 && ud.gm == gm && !ud.eog;
 }
 
 static int G_MoveLoop()
@@ -11597,7 +11633,7 @@ static int G_DoMoveThings_(void)
     {
         // (In a demo: the recording computer saved its game; what it loaded
         // is in the demo.)
-        if (g_nnbDemoMode != NNB_DEMOMODE_PLAY && TEST_SYNC_KEY(g_player[i].inputBits->bits, SK_MULTIFLAG))
+        if (g_nnbDemoMode != NNB_DEMOMODE_PLAY && !g_nnbAhead && TEST_SYNC_KEY(g_player[i].inputBits->bits, SK_MULTIFLAG))
         {
             multiflag = 2;
             multiwhat = (g_player[i].inputBits->bits >> (SK_MULTIFLAG + 1)) & 1;
@@ -11675,25 +11711,38 @@ static int G_DoMoveThings_(void)
     // Copy input FIFO bits into player's own inputBits struct, and advance our place in the FIFO.
     for (ALL_PLAYERS(i))
     {
+        // The match run ahead (glue/nnbahead.h): what inputs this computer
+        // has, and none after them.
+        if (g_nnbAhead)
+        {
+            Net_AheadInput(i, g_player[i].inputBits);
+            continue;
+        }
         auto newInputs = &inputfifo[INPUTFIFO_CURTICK][i];
         if (g_player[i].isBot && g_nnbDemoMode != NNB_DEMOMODE_PLAY)
             DukeBot_GetInput(i, newInputs);
 
         *g_player[i].inputBits = *newInputs;
     }
-    G_DemoTickInputs();
-    for (ALL_PLAYERS(i))
-        Net_CheckPlayerQuit(i);
+    if (!g_nnbAhead)
+    {
+        G_DemoTickInputs();
+        for (ALL_PLAYERS(i))
+            Net_CheckPlayerQuit(i);
 
-    Net_RewindRecord();   // lag compensation: where everybody is at the start of this tick
-    NNB_ZpTick();
+        Net_RewindRecord();   // lag compensation: where everybody is at the start of this tick
+        if (ud.multimode > 1)
+            g_nnbZpMatch = Net_ZpMatchOf(*g_player[myconnectindex].inputBits);   // the host's --zeroping projectiles, environment
+        NNB_ZpTick();
+    }
 
     movefifoplc++;
 
     // Apply any host-scheduled world change (server-console spawn / monster
     // control) due this tick. Runs on every machine at the identical tick, so
     // the mutation stays in lockstep (see Net_RunHostEvents / NETCODE.md).
-    Net_RunHostEvents();
+    if (!g_nnbAhead)
+        Net_RunHostEvents();
 
     G_UpdateInterpolations();
 
@@ -11705,7 +11754,9 @@ static int G_DoMoveThings_(void)
         static int traceTick = -2;
         if (traceTick == -2) { char const *e = getenv("NNB_TICKTRACE"); traceTick = e ? atoi(e) : -1; }
         static FILE *allTicks;
-        if (G_TickTraceRingStart())
+        if (g_nnbAhead)
+            ;
+        else if (G_TickTraceRingStart())
             ;
         else if (traceTick == 0)   // every tick, one file
         {
@@ -11799,12 +11850,14 @@ static int G_DoMoveThings_(void)
     if (ud.pause_on == 0 && G_GetFirstPlayingPlayer() >= 0)
     {
         G_MoveWorld();
-        NNBJS_RunFixedUpdate(double(TICSPERFRAME) / TICRATE);
+        if (!g_nnbAhead)   // (a script mod's own state is not in the game's)
+            NNBJS_RunFixedUpdate(double(TICSPERFRAME) / TICRATE);
     }
 
     // G_DoWorldSim() -------------------------
 
-    Net_CorrectPrediction();
+    if (!g_nnbAhead)
+        Net_CorrectPrediction();
 
     if ((everyothertime&1) == 0)
     {

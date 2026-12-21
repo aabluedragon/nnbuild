@@ -8145,19 +8145,79 @@ MoveThings(void)
 
 
     // grab values stored in the fifo and put them in the players vars
+    // (The match run ahead, glue/nnbahead.h: the inputs this computer has,
+    // and none after them, net_ahead.cpp.)
     TRAVERSE_CONNECT(i)
     {
         pp = Player + i;
-        pp->input = pp->inputfifo[movefifoplc & (MOVEFIFOSIZ - 1)];
+        if (g_nnbAhead)
+            SW_NetAheadInput(i, &pp->input);
+        else
+            pp->input = pp->inputfifo[movefifoplc & (MOVEFIFOSIZ - 1)];
     }
-    SW_DemoTickInputs();
-    Net_RewindRecord();     // lag compensation: where everybody is at the start of this tick
-    NNB_ZpTick();
+    if (!g_nnbAhead)
+    {
+        bool Net_Async(void);   // network.cpp
+        SW_DemoTickInputs();
+        Net_RewindRecord();     // lag compensation: where everybody is at the start of this tick
+        NNB_ZpTick();
+        if (Net_Async() && numplayers >= 2)
+            NNB_ZpMatchPlayed(SW_InputZp(&Player[myconnectindex].input));   // the host's --zeroping projectiles, environment
+    }
+    {
+        // Testing aid, the same on every computer of the match or it falls out
+        // of step: NNB_TESTGIVE=1 gives every player every weapon and its ammo
+        // (the cheat's) once a second.
+        static int const testGive = getenv("NNB_TESTGIVE") ? atoi(getenv("NNB_TESTGIVE")) : 0;
+        if (testGive && !(movefifoplc % 40))
+        {
+            void WeaponCheat(PLAYERp pp, char *cheat_string);   // cheats.cpp
+            WeaponCheat(Player + myconnectindex, nullptr);
+        }
+        // NNB_TESTSO=<n>: player <n> is put on the level's first sector object
+        // that a player can work at tick 80 (a turret before a boat or a tank),
+        // and takes it over as with the Operate key.
+        static int const testSo = getenv("NNB_TESTSO") ? atoi(getenv("NNB_TESTSO")) : -1;
+        if (testSo >= 0 && testSo < numplayers && movefifoplc == 80 && Player[testSo].SpriteP)
+        {
+            SECTOR_OBJECTp PlayerOnObject(short sectnum_match);   // track.cpp
+            PLAYERp const tp = Player + testSo;
+            for (int k = 0; k < 2 * MAX_SECTOR_OBJECTS; k++)
+            {
+                SECTOR_OBJECTp const sop = &SectorObject[k % MAX_SECTOR_OBJECTS];
+                bool const turret = sop->track == SO_TURRET || sop->track == SO_TURRET_MGUN;
+                if (sop->track < SO_OPERATE_TRACK_START || sop->controller || (k < MAX_SECTOR_OBJECTS && !turret))
+                    continue;
+                int sect = -1;
+                for (int j = 0; j < sop->num_sectors && sect < 0; j++)
+                    if (TEST(sector[sop->sector[j]].extra, SECTFX_OPERATIONAL))
+                        sect = sop->sector[j];
+                if (sect < 0)
+                    continue;
+                tp->posx = tp->oposx = sop->xmid;
+                tp->posy = tp->oposy = sop->ymid;
+                tp->cursectnum = sect;
+                COVERupdatesector(tp->posx, tp->posy, &tp->cursectnum);
+                if (tp->cursectnum < 0 || PlayerOnObject(tp->cursectnum) != sop)
+                    tp->cursectnum = sect;
+                tp->posz = tp->oposz = sector[tp->cursectnum].floorz - PLAYER_HEIGHT;
+                tp->SpriteP->x = tp->posx;
+                tp->SpriteP->y = tp->posy;
+                tp->SpriteP->z = sector[tp->cursectnum].floorz;
+                changespritesect(tp->PlayerSprite, tp->cursectnum);
+                LOG_F(INFO, "Testing aid: player %d onto sector object %d (track %d) at %d,%d", testSo, k % MAX_SECTOR_OBJECTS, sop->track, tp->posx, tp->posy);
+                DoPlayerBeginOperate(tp);
+                break;
+            }
+        }
+    }
     movefifoplc++;
 
     if (MyCommPlayerQuit())
         return;
 
+    if (!g_nnbAhead)    // (this computer's own: not in a run ahead)
+    {
     UpdateScrollingMessages();  // Update the multiplayer type messages
     UpdateConMessages();    // Update the console messages
 
@@ -8167,6 +8227,7 @@ MoveThings(void)
 #endif
         getsyncstat();
 #endif
+    }
 
     // count the number of times this loop is called and use
     // for things like sync testing
@@ -8263,6 +8324,11 @@ MoveThings(void)
             Player[screenpeek].camq16ang = Player[screenpeek].q16ang = fix16_from_int(getangle(Player[myconnectindex].posx - Player[screenpeek].posx, Player[myconnectindex].posy - Player[screenpeek].posy));
         }
 
+        // (--zeroping projectiles: the missiles this player's weapons make in
+        // its part of the tick are moved on by its lag, weapon.cpp.)
+        void SW_MissilesCatchUp(PLAYERp pp);   // weapon.cpp
+        NNB_ZpWatch();
+
         if (!TEST(pp->Flags, PF_DEAD))
         {
 #if DEBUG
@@ -8275,6 +8341,7 @@ MoveThings(void)
             PlayerOperateEnv(pp);
 #endif
         }
+        SW_MissilesCatchUp(pp);
 
         // do for moving sectors
         DoPlayerSectorUpdatePreMove(pp);
@@ -8305,7 +8372,9 @@ MoveThings(void)
 #if DEBUG
         if (!DebugPanel)
 #endif
+        NNB_ZpWatch();
         pSpriteControl(pp);
+        SW_MissilesCatchUp(pp);
 
         PlayerStateControl(pp->PlayerSprite);
 
@@ -8326,7 +8395,8 @@ MoveThings(void)
     if (MoveSkip8 == 0 && !SW_NetResyncRerun())     // 8=5x 4=10x, 2=20x, 0=40x per second
         DoUpdateSounds3D();
 
-    CorrectPrediction(movefifoplc - 1);
+    if (!g_nnbAhead)
+        CorrectPrediction(movefifoplc - 1);
 
     if (FinishTimer)
     {
@@ -8338,16 +8408,34 @@ MoveThings(void)
         }
     }
 
-    SyncTraceMove();    // tests only (sync.cpp)
-    SyncTestFault();
+    if (!g_nnbAhead)
+    {
+        SyncTraceMove();    // tests only (sync.cpp)
+        SyncTestFault();
+    }
 }
+
+int g_swSimDepth;   // inside a tick of the match (or of the match run ahead)
 
 void
 domovethings(void)
 {
     SW_DemoTickBegin();
+    ++g_swSimDepth;
     MoveThings();
+    --g_swSimDepth;
     SW_DemoTickEnd();
+}
+
+// A tick of the match run ahead (glue/nnbahead.h, net_ahead.cpp). False:
+// the run stops here (the level or the game ends).
+bool SW_AheadMoveThings(void)
+{
+    extern SWBOOL QuitFlag;   // game.cpp
+    ++g_swSimDepth;
+    MoveThings();
+    --g_swSimDepth;
+    return !ExitLevel && !QuitFlag && !FinishedLevel;
 }
 
 

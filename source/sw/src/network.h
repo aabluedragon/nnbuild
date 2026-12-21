@@ -123,6 +123,12 @@ int SW_NetResyncRerun(void);
 typedef struct { short spr, sect; int x, y, z; } sw_rewound_t;
 void Net_RewindRecord(void);
 int  Net_RewindOthers(PLAYERp pp, sw_rewound_t *out);
+int  Net_RewindOthersAt(PLAYERp pp, int32_t tick, sw_rewound_t *out);   // ... where they were at the start of a tick
+
+// The match run ahead (glue/nnbahead.h, net_ahead.cpp).
+void SW_NetAheadInput(int pnum, SW_PACKET *out);
+bool SW_AheadMoveThings(void);      // player.cpp: a tick of a run
+extern int g_swSimDepth;            // player.cpp: inside a tick of the match or of a run
 void Net_RewindBack(const sw_rewound_t *list, int n);
 int  Net_RewindAge(PLAYERp pp);
 

@@ -43,6 +43,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "network.h"
 #include "endgame.h"
 #include "nnbzeroping.h"
+#include "nnbrewind.h"       // NNBuild: --zeroping projectiles: NNB_FfMove
+#include "nnbahead.h"        // and NNB_FfMoved
 #include "weapon.h"
 #include "player.h"
 #include "qav.h"
@@ -326,7 +328,9 @@ static bool s_bShotMine;            // the match: ... is our own
 
 static bool weaponZeroPing(void)
 {
-    return g_nnbZeroPing && numplayers > 1 && myconnectindex != connecthead && gGameOptions.nGameType != kGameTypeSinglePlayer
+    // (Not in the match run ahead, glue/nnbahead.h: nothing of it is shown
+    // or heard as the match's, and the ledger is the match's.)
+    return g_nnbZeroPing && !g_nnbAhead && numplayers > 1 && myconnectindex != connecthead && gGameOptions.nGameType != kGameTypeSinglePlayer
         && gMe && gMe->pSprite && gMe->pXSprite;
 }
 
@@ -551,7 +555,8 @@ void WeaponDraw(PLAYER *pPlayer, int a2, int x, int y, int a5)
 {
     dassert(pPlayer != NULL);
     // NNBuild: this player's own weapon, run ahead of the match (WeaponRunAhead).
-    bool const bAhead = pPlayer == gMe && WeaponAheadShown();
+    bool const bMine = pPlayer == gMe;
+    bool const bAhead = bMine && WeaponAheadShown();
     if (bAhead)
         pPlayer = &s_ahead.player;
     if (pPlayer->weaponQav == -1)
@@ -567,6 +572,8 @@ void WeaponDraw(PLAYER *pPlayer, int a2, int x, int y, int a5)
     }
     else
         v4 = pQAV->at10 - pPlayer->weaponTimer;
+    if (bMine)
+        NNB_ZpDrawnLog(pPlayer->weaponQav, pPlayer->weaponState, v4, bAhead);   // testing aid
 
     // NNBuild: of animations the game chooses from by chance, the one that was
     // shown first stays (WeaponAheadPicked).
@@ -2690,7 +2697,73 @@ static int WeaponAttackQav(PLAYER *player, bool alternate)
     }
 }
 
-void WeaponProcess(PLAYER *pPlayer) {
+// --zeroping projectiles (glue/nnbzpfields.h, nnbrewind.h): a missile a player
+// fired, or a thing it threw, is moved on the moment it is made by as many
+// ticks as that player's view was behind the match (what the host allowed of
+// it), the others standing where that player saw them at each of those ticks;
+// it is then where it would be had it left when the player fired. The same on
+// every computer, from the tick's input. A step is what a tick does to it
+// (actProcessSprites). Of the sprites the player's weapon made in this tick
+// (NNB_ZpWatch), the player's own that fly.
+static void WeaponCatchUp(PLAYER *pPlayer, int nSprite)
+{
+    spritetype *const pSprite = &sprite[nSprite];
+    int const nStat = pSprite->statnum;
+    static int const nFireLog = getenv("NNB_FIRELOG") ? atoi(getenv("NNB_FIRELOG")) : 0;   // testing aid
+    if (nFireLog >= 3)
+        fprintf(stderr, "weapon made: sprite %d tile %d stat %d type %d owner %d (player's %d) velocity %d %d %d\n", nSprite, pSprite->picnum, nStat, pSprite->type,
+                actSpriteOwnerToSpriteId(pSprite), pPlayer->nSprite, xvel[nSprite], yvel[nSprite], zvel[nSprite]);
+    if ((nStat != kStatProjectile && nStat != kStatThing) || (pSprite->flags & 32) || actSpriteOwnerToSpriteId(pSprite) != pPlayer->nSprite
+        || !(xvel[nSprite] | yvel[nSprite] | zvel[nSprite]))
+        return;
+    int const nTicksASecond = kTicsPerSec;   // (game ticks a second)
+    int32_t const nTick = gNetFifoTail - 1;   // the tick being run (it is counted at its start)
+    int const nAge = netRewindAge(nTick, pPlayer->nPlayer);
+    if (nFireLog >= 2)
+        fprintf(stderr, "projectile made: tick %d tile %d stat %d type %d velocity %d %d %d, the view %d ticks old\n", (int)nTick, pSprite->picnum, nStat,
+                pSprite->type, xvel[nSprite], yvel[nSprite], zvel[nSprite], nAge);
+    int const nSteps = NNB_FfSteps(nAge, nTicksASecond);
+    if (nSteps <= 0)
+        return;
+    int32_t const fx = pSprite->x, fy = pSprite->y, fz = pSprite->z;
+    int const nPicnum = pSprite->picnum;
+    NETREWOUND rewound[kMaxPlayers];
+    int nRewound = 0;
+    int const nHitAt = NNB_FfMove(
+        nTick, nSteps, [&](int32_t nAt) { nRewound = netRewindOthersAt(pPlayer->nPlayer, nAt, rewound); },
+        [&] {
+            if (nStat == kStatProjectile)
+                actProcessMissileMove(nSprite);
+            else
+                actProcessThingMove(nSprite);
+        },
+        [&] { netRewindBack(rewound, nRewound); }, [&] { return sprite[nSprite].statnum == nStat; });
+    NNB_FfMoved(nSprite, nPicnum, pPlayer->nPlayer, pPlayer->nPlayer == myconnectindex, nTick, fx, fy, fz, nSteps, nHitAt, nTicksASecond);
+}
+
+static void WeaponProcessTick(PLAYER *pPlayer);
+
+// A player's weapon in a tick of the match; what it fires is caught up with
+// the player's lag when the host's --zeroping has projectiles.
+void WeaponProcess(PLAYER *pPlayer)
+{
+    bool const bCatchUp = !gWeaponAhead && !g_nnbAhead && netAsync() && numplayers >= 2 && gNetFifoTail > 0
+                          && (NNB_ZpMatchOf(gFifoInput[(gNetFifoTail - 1) & 255][pPlayer->nPlayer].syncFlags.zpMatch) & NNB_ZPF_PROJECTILES);
+    if (!bCatchUp)
+    {
+        WeaponProcessTick(pPlayer);
+        return;
+    }
+    NNB_ZpWatch();
+    WeaponProcessTick(pPlayer);
+    int16_t made[64];
+    int const nMade = NNB_ZpWatched(made, 64);
+    for (int n = 0; n < nMade; n++)
+        if ((unsigned)made[n] < kMaxSprites)
+            WeaponCatchUp(pPlayer, made[n]);
+}
+
+static void WeaponProcessTick(PLAYER *pPlayer) {
 
     // NNBuild: for the length of this function (WeaponSoundStopped).
     struct Mine

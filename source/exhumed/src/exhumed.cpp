@@ -1723,6 +1723,19 @@ static void GameMove(void);
 // page turned.
 void GameMoveForDemo(void) { GameMove(); }
 
+int g_exSimDepth;   // NNBuild: >0 while a tick of the match runs (GameMove; not the match run ahead's)
+
+// NNBuild: one of the game's ticks as the match run ahead has it (nnbnet.cpp,
+// glue/nnbahead.h): the world's part of GameMove. What is this computer's own
+// (the palette, the view's bob, the remaster's poses that the picture blends
+// from, the creepy sounds' timer) is left as it is; moveframes counts this
+// computer's ticks. (Not on the last level: ExNet_AheadNotNow.)
+void GameMoveAhead(void)
+{
+    MoveThings();
+    totalmoves++;
+}
+
 void GameDrawForDemo(int smoothRatio)
 {
     SetView1();
@@ -1751,6 +1764,7 @@ static void GameDisplay(void)
 
     auto smoothRatio = calc_smoothratio(totalclock, tclocks);
 
+    ExNet_AheadFrame();   // NNBuild: what this player did, as the match will have it (zero ping, net_ahead.cpp)
     DrawView(smoothRatio);
 
     if (bPause)
@@ -1904,6 +1918,7 @@ void Exhumed_CaptureFrame(void)
 
 static void GameMove(void)
 {
+    struct depth_t { depth_t() { ++g_exSimDepth; } ~depth_t() { --g_exSimDepth; } } const depth;
     FixPalette();
 
     // KEX presents actors between the old and newly simulated 30 Hz poses.

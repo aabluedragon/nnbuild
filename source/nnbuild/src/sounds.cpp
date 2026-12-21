@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 #include "duke3d.h"
 #include "nnbfire.h"
+#include "nnbahead.h"   // NNBuild: the match run ahead (zero ping)
 #include "gameexec.h"
 #include "multivoc.h"
 #include "renderlayer.h"  // for win_gethwnd()
@@ -1134,6 +1135,21 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
     if (mode == SoundPlayMode::Normal)
         S_SimSoundStarted(num, spriteNum);
 
+    // The match run ahead (glue/nnbahead.h): the sound is played after the run
+    // if it is of this player's doing; in the match, such a sound played
+    // already is not played again.
+    if (g_nnbAhead)
+    {
+        if (mode == SoundPlayMode::Normal)
+            NNB_AheadHeard(num, spriteNum, pos.x, pos.y, pos.z, (unsigned)spriteNum < MAXSPRITES ? sprite[spriteNum].sectnum : -1);
+        return -1;
+    }
+    {
+        extern int g_nnbSimDepth;
+        if (mode == SoundPlayMode::Normal && g_nnbSimDepth && !oldnet_predicting && NNB_AheadPlayedBefore(num, spriteNum, movefifoplc - 1))
+            return -1;
+    }
+
     bool const play = preview || ambience || Net_InPredictableState(spriteNum);
     int sndNum = !preview && play ? X_OnEventWithReturn(EVENT_SOUND, spriteNum, screenpeek, num) : num;
     if (mode == SoundPlayMode::Normal && oldnet_predicting != PREDICTSTATE_CORRECT && !Net_ResyncQuiet())
@@ -1345,6 +1361,14 @@ static int S_PlaySoundImpl(int num, int source, int requestedSound, SoundPlayMod
     if (mode == SoundPlayMode::Normal)
     {
         S_SimSoundStarted(num, -1);   // before the prediction's check, as in S_PlaySound3D
+        if (g_nnbAhead)   // (as in S_PlaySound3DImpl)
+        {
+            NNB_AheadHeard(num, -1, 0, 0, 0, -1);
+            return -1;
+        }
+        extern int g_nnbSimDepth;
+        if (g_nnbSimDepth && !oldnet_predicting && NNB_AheadPlayedBefore(num, -1, movefifoplc - 1))
+            return -1;
         if (!Net_InPredictableState(source))
             return -1;
     }
@@ -1411,6 +1435,40 @@ error:
 int S_PlaySound(int num)
 {
     return S_PlaySoundImpl(num, -1, num, SoundPlayMode::Normal);
+}
+
+// A sound of this player's doing that the match run ahead made (zero ping,
+// net_ahead.cpp): from sprite <spriteNum> while the match has it, else from
+// where it was made (a sprite the match has not made yet), or from nowhere
+// (<sect> -1). Only this computer's: the game logic's record does not take it.
+int S_PlayAheadSound(int num, int spriteNum, vec3_t const &pos, int sect)
+{
+    if (!S_SoundIsValid(num) || !ud.config.SoundToggle || (ud.gm & MODE_MENU))
+        return -1;
+    auto &snd = g_sounds[num];
+    if ((snd->flags & (SF_LOOP | SF_TALK)) || ((snd->flags & SF_ADULT) && ud.lockout))
+        return -1;
+    if ((unsigned)spriteNum < MAXSPRITES && sprite[spriteNum].statnum != MAXSTATUS)
+        return S_PlaySound3DImpl(num, spriteNum, pos, SoundPlayMode::Preview);
+    if ((unsigned)sect >= (unsigned)numsectors)
+        return S_PlaySoundImpl(num, -1, num, SoundPlayMode::Preview);
+    int32_t sndist, sndang;
+    S_CalcDistAndAng(-1, num, CAMERA(sect), fix16_to_int(CAMERA(q16ang)), CAMERA(pos), pos, sect, &sndist, &sndang);
+    if (!FX_VoiceAvailable(snd->priority))
+        return -1;
+    int const slot = S_GetSlot(num, true);
+    if (slot == MAXSOUNDINSTANCES)
+        return -1;
+    S_FillVoiceInfo(&snd->voices[slot], -1, -1, sndist >> 6);
+    int const voice = FX_Play3D(snd->ptr, snd->len, FX_ONESHOT, S_GetPitch(num), sndang >> 4, sndist >> 6, snd->priority, snd->volume,
+                                (num * MAXSOUNDINSTANCES) + slot);
+    if (voice <= FX_Ok)
+    {
+        bitmap_clear(&snd->playing, slot);
+        return -1;
+    }
+    snd->voices[slot].handle = voice;
+    return voice;
 }
 
 // A sound of the game logic that not every computer plays: only the one whose
@@ -1919,6 +1977,9 @@ void S_DetachSoundsFromSprite(int spriteNum)
     for (auto &e : g_simSounds)   // the sound plays on, but no longer on this actor
         if (e.sprite == spriteNum)
             e.sprite = -1;
+
+    if (g_nnbAhead)   // (the match run ahead, glue/nnbahead.h: what plays is the match's, and its sprite is there again after the run)
+        return;
 
     for (int i = 0; i <= g_highestSoundIdx; ++i)
     {

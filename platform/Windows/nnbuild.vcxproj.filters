@@ -278,6 +278,9 @@
     <ClCompile Include="..\..\source\nnbuild\src\net_predict.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\source\nnbuild\src\net_ahead.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ResourceCompile Include="..\..\source\nnbuild\rsrc\gameres.rc">

@@ -1724,8 +1724,18 @@ void __fastcall VM_SetPlayer(int const playerNum, int const labelNum, int const 
 
         case PLAYER_SOUND_PITCH:
             ps.sound_pitch = newValue;
-            if (playerNum == screenpeek)
-                S_ChangeAllSoundPitches(newValue);
+            // The sounds playing are this computer's: changed when the pitch
+            // does (Ion Fury sets it every tick; new sounds take it
+            // themselves), never by the match run ahead (net_ahead.cpp).
+            if (playerNum == screenpeek && !g_nnbAhead)
+            {
+                static int applied;
+                if (newValue != applied)
+                {
+                    applied = newValue;
+                    S_ChangeAllSoundPitches(newValue);
+                }
+            }
             return;
 
         case PLAYER_WEAPONSWITCH:           ps.weaponswitch             = newValue; return;

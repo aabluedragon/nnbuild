@@ -507,7 +507,7 @@ static inline SWBOOL LoadSongUpgrade(char const * fn)
 SWBOOL
 PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
 {
-    if (!gs.MusicOn)
+    if (!gs.MusicOn || g_nnbAhead)   // (the music is this computer's: not of the match run ahead)
     {
         return FALSE;
     }
@@ -615,11 +615,14 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
 }
 
 static SWBOOL s_soundsKept;      // state sync: see Sounds3DKeepBegin
+// The last PlaySound put no sound on the list (Set3DSoundOwner: the last one
+// on it is another's).
+static SWBOOL s_soundNotListed;
 
 void
 StopFX(void)
 {
-    if (s_soundsKept)
+    if (s_soundsKept || g_nnbAhead)   // (nor in the match run ahead, glue/nnbahead.h: its sprites are there again after it)
         return;
     FX_StopAllSounds();
 }
@@ -762,6 +765,37 @@ SoundAngle(int x, int y)
 
     // convert 2048 degree angle to 128 degree angle
     return delta_angle >> 4;
+}
+
+// The sprite a sound's place is of: <x> points into it, or into a player
+// (its sprite); -1 if neither.
+static int SoundSpriteOf(const int *x)
+{
+    if ((uintptr_t)x >= (uintptr_t)&sprite[0] && (uintptr_t)x < (uintptr_t)&sprite[MAXSPRITES])
+        return (int)(((uintptr_t)x - (uintptr_t)&sprite[0]) / sizeof(sprite[0]));
+    if ((uintptr_t)x >= (uintptr_t)&Player[0] && (uintptr_t)x < (uintptr_t)&Player[MAX_SW_PLAYERS])
+        return Player[((uintptr_t)x - (uintptr_t)&Player[0]) / sizeof(Player[0])].PlayerSprite;
+    return -1;
+}
+
+// A sound of the match run ahead, now (glue/nnbahead.h): at sprite <i> if it
+// is there, else where it was heard.
+void SW_PlayAheadSound(int num, int i, int x, int y, int z)
+{
+    if (num < 0 || num >= DIGI_MAX)
+        return;
+    if ((unsigned)i < MAXSPRITES && sprite[i].statnum != MAXSTATUS)
+    {
+        PlaySound(num, &sprite[i].x, &sprite[i].y, &sprite[i].z, v3df_none);
+        return;
+    }
+    // (Where it was: a place of its own, which the sound list points at, for
+    // as long as it can be heard.)
+    static int places[16][3];
+    static int next;
+    int *const at = places[next++ & 15];
+    at[0] = x, at[1] = y, at[2] = z;
+    PlaySound(num, &at[0], &at[1], &at[2], v3df_none);
 }
 
 int _PlayerSound(const char *file, int line, int num, int *x, int *y, int *z, Voc3D_Flags flags, PLAYERp pp)
@@ -950,12 +984,34 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
         }
     }
 
+    s_soundNotListed = TRUE;
+
     if (Prediction)
         return -1;
+
+    // The match run ahead (glue/nnbahead.h): nothing is heard; what would be
+    // is noted, and played when the run shows it (SW_PlayAheadSound). Not a
+    // sound that goes on and on: those are of the match.
+    if (g_nnbAhead)
+    {
+        if (num >= 0 && num < DIGI_MAX && !(voc[num].voc_flags & vf_loop) && !TEST(flags, v3df_ambient) && x && y && z)
+        {
+            int const i = SoundSpriteOf(x);
+            NNB_AheadHeard(num, i, *x, *y, *z, i >= 0 ? sprite[i].sectnum : -1);
+        }
+        return -1;
+    }
 
     // A tick run again from the host's state (state sync, latejoin.cpp): its
     // sounds were heard the first time.
     if (SW_NetResyncRerun())
+        return -1;
+
+    // ... and one the run ahead played already, when it showed what made it.
+    // (Not one that goes on and on, nor one the list of sounds starts again:
+    // the run gave none of those.)
+    if (g_swSimDepth && x && !Use_SoundSpriteNum && num >= 0 && num < DIGI_MAX && !(voc[num].voc_flags & vf_loop)
+        && !TEST(flags, v3df_ambient) && NNB_AheadPlayedBefore(num, SoundSpriteOf(x), movefifoplc - 1))
         return -1;
 
     // A sound of this player's own weapon that was heard already, when the
@@ -996,6 +1052,7 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
     // the sound ends, at which time it is removed from both the 3D
     // sound list as well as the actual cache.
     v3p = Insert3DSound();
+    s_soundNotListed = FALSE;
 
     // If the ambient flag is set, do a name conversion to point to actual
     // digital sound entry.
@@ -1523,7 +1580,7 @@ DeleteNoSoundOwner(short spritenum)
 {
     VOC3D_INFOp vp, dp;
 
-    if (s_soundsKept)
+    if (s_soundsKept || g_nnbAhead)   // (nor in the match run ahead, glue/nnbahead.h: its sprites are there again after it)
         return;
 
     vp = voc3dstart;
@@ -1590,7 +1647,7 @@ void DeleteNoFollowSoundOwner(short spritenum)
     VOC3D_INFOp vp, dp;
     SPRITEp sp = &sprite[spritenum];
 
-    if (s_soundsKept)
+    if (s_soundsKept || g_nnbAhead)   // (nor in the match run ahead, glue/nnbahead.h: its sprites are there again after it)
         return;
 
     vp = voc3dstart;
@@ -2106,7 +2163,8 @@ DoUpdateSounds3D(void)
 
             /*handle = */PlaySound(p->num, &p->fx, &p->fy, &p->fz, p->flags);
             //if(handle >= 0 || TEST(p->flags,v3df_ambient))
-            voc3dend->owner = p->owner; // Transfer the owner
+            if (!s_soundNotListed)          // NNBuild: (the last one on the list is that sound)
+                voc3dend->owner = p->owner; // Transfer the owner
             p->deleted = TRUE;
 
             Use_SoundSpriteNum = FALSE;
@@ -2198,6 +2256,15 @@ static int SoundSpriteIs(short spritenum)
 template <typename T> static SWBOOL SoundPointsInto(const int *x, const T *first, size_t count)
 {
     return (uintptr_t)x >= (uintptr_t)first && (uintptr_t)x < (uintptr_t)(first + count);
+}
+
+// The match run ahead (glue/nnbahead.h) took nothing from the list and put
+// nothing on it, and its sprites are the same again after the load: the list
+// is only kept from the load (<on>), as it is.
+void
+Sounds3DHold(SWBOOL on)
+{
+    s_soundsKept = on;
 }
 
 void
@@ -2347,7 +2414,7 @@ Terminate3DSounds(void)
 {
     VOC3D_INFOp vp;
 
-    if (s_soundsKept)
+    if (s_soundsKept || g_nnbAhead)   // (nor in the match run ahead, glue/nnbahead.h: its sprites are there again after it)
         return;
 
     s_waitingSoundCount = 0;            // (every sound goes: none waits for its sprite)
@@ -2408,9 +2475,9 @@ Set3DSoundOwner(short spritenum)
     p = voc3dend;
     if (!p) return;
 
-    // (No sound was put on the list by a tick that is run again, state sync:
-    // the last one on it is some other sound.)
-    if (SW_NetResyncRerun())
+    // (No sound was put on the list by a tick that is run again, state sync,
+    // or by the last PlaySound: the last one on it is some other sound.)
+    if (SW_NetResyncRerun() || s_soundNotListed)
         return;
 
     // Queue up sounds with ambient flag even if they didn't play right away!

@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 #include "sbar.h"
 #include "menus.h"
+#include "nnbzeroping.h"   // NNBuild: what one does is shown at once (every game)
 
 // get the string length until the next '\n'
 int32_t G_GetStringLineLength(const char *text, const char *end, const int32_t iter)
@@ -1000,8 +1001,9 @@ void G_AddUserQuote(const char *daquote)
     int32_t i;
 
     // NNBuild: a tick that is run again after the host's state was taken
-    // (state sync) said this the first time it was run.
-    if (Net_ResyncQuiet())
+    // (state sync) said this the first time it was run; the match run ahead
+    // (net_ahead.cpp) says nothing.
+    if (Net_ResyncQuiet() || g_nnbAhead)
         return;
 
     for (i=MAXUSERQUOTES-1; i>0; i--)
@@ -1072,12 +1074,17 @@ static FORCE_INLINE int32_t text_ypos(void)
 void G_PrintGameQuotes(int32_t snum)
 {
     const DukePlayer_t *const ps = g_player[snum].ps;
-    const int32_t reserved_quote = (ps->ftq >= QUOTE_RESERVED && ps->ftq <= QUOTE_RESERVED3);
+    // NNBuild, zero ping: a message given at once (net_ahead.cpp), until the
+    // match's own comes.
+    int32_t fta = ps->fta, ftq = ps->ftq;
+    if (snum == myconnectindex)
+        Net_AheadQuoteOver(&fta, &ftq);
+    const int32_t reserved_quote = (ftq >= QUOTE_RESERVED && ftq <= QUOTE_RESERVED3);
     // NOTE: QUOTE_RESERVED4 is not included.
 
     int32_t const ybase = (fragbarheight()<<16) + text_ypos();
     int32_t height = 0;
-    int32_t k = ps->fta;
+    int32_t k = fta;
 
     if (REALITY)
         RT_DisablePolymost(0);
@@ -1090,9 +1097,9 @@ void G_PrintGameQuotes(int32_t snum)
         if (k <= 1)
             break;
 
-        if (EDUKE32_PREDICT_FALSE(apStrings[ps->ftq] == NULL))
+        if (EDUKE32_PREDICT_FALSE(apStrings[ftq] == NULL))
         {
-            OSD_Printf(OSD_ERROR "%s %d null quote %d\n", __FILE__, __LINE__, ps->ftq);
+            OSD_Printf(OSD_ERROR "%s %d null quote %d\n", __FILE__, __LINE__, ftq);
             break;
         }
 
@@ -1126,7 +1133,7 @@ void G_PrintGameQuotes(int32_t snum)
 #endif
         if (REALITY)
             RT_RotateSpriteSetColor(64, 200, 200, 256 - texta(k));
-        height = gametext_(x, y, apStrings[ps->ftq], textsh(k), pal, texto(k), texta(k), TEXT_XCENTER | (REALITY ? TEXT_N64NOPAL : 0)).y + (1<<16);
+        height = gametext_(x, y, apStrings[ftq], textsh(k), pal, texto(k), texta(k), TEXT_XCENTER | (REALITY ? TEXT_N64NOPAL : 0)).y + (1<<16);
     }
     while (0);
 
@@ -1179,11 +1186,16 @@ void P_DoQuote(int32_t q, DukePlayer_t *p)
     if (p->fta > 0 && q != QUOTE_RESERVED && q != QUOTE_RESERVED2)
         if (p->ftq == QUOTE_RESERVED || p->ftq == QUOTE_RESERVED2) return;
 
+    // NNBuild, zero ping: in the match run ahead (net_ahead.cpp), a message
+    // to this computer's player is shown after the run if it is of its doing.
+    if (g_nnbAhead && p == g_player[myconnectindex].ps)
+        NNB_AheadQuote(q);
+
     p->fta = 100;
 
     if (p->ftq != q)
     {
-        if (p == g_player[screenpeek].ps && apStrings[q][0] != '\0')
+        if (p == g_player[screenpeek].ps && apStrings[q][0] != '\0' && !g_nnbAhead)
             OSD_Printf(cq ? OSDTEXT_DEFAULT "%s\n" : "%s\n", apStrings[q]);
 
         p->ftq = q;

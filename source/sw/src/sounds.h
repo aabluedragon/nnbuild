@@ -74,6 +74,7 @@ void DoUpdateSounds3D(void);
 void Terminate3DSounds(void);
 // State sync: the sounds go on while the host's state takes the place of
 // this computer's (sounds.cpp).
+void Sounds3DHold(SWBOOL on);   // NNBuild: the match run ahead's load leaves the sounds alone
 void Sounds3DKeepBegin(void);
 int  Sounds3DKeepEnd(SWBOOL levelThere, int *ended, SWBOOL rerun);
 void Sounds3DKeepRerunDone(void);   // the ticks since that state have been run again

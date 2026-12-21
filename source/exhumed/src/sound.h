@@ -137,6 +137,7 @@ void BendAmbientSound();
 void CheckAmbience(short nSector);
 
 short PlayFX2(unsigned short nSound, short nSprite);
+void ExSound_PlayAhead(int num, int i, int32_t x, int32_t y, int32_t z, int sect);   // NNBuild: a sound the match run ahead gives (net_ahead.cpp)
 short PlayFXAtXYZ(unsigned short nSound, int x, int y, int z, int nSector);
 short D3PlayFX(unsigned short nSound, short nSprite);
 void StopSpriteSound(short nSprite);

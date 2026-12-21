@@ -8,39 +8,32 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-It plays online with 1.0.55: the network version is the same.
+It does not play online with 1.0.56: the network version is new. Update every
+computer of a match, the server too.
 
-- **Your shots show at once, in every game.** Your weapon fires, sounds and moves
-  the moment you press the key, and the sparks or blood of a bullet show right
-  away, also with a slow connection and in the browser. This "zero ping" is now
-  on by default; `--zeroping=off` turns it off. The host still decides what was
-  hit, so damage and kills are as fair as before.
-- **New demos, the same in every game.** `--record`, or `record` in the console,
-  records matches as small `.dmo` files. The new player has a timeline you can
-  drag to any moment, forwards or backwards, speeds from 1/8 to 16 times, every
-  player's view, map marks and **SAVE MAP**. A demo plays back exactly as the
-  match was.
-- **Demos bring their maps and mods.** Each demo names the files it was recorded
-  with, with size and MD5. What you do not have is taken from the demo or
-  downloaded from NukemNet's database. Every map, and every change of mods, is
-  a file of its own.
-- **Watch matches live.** `--stream-demo <address>` puts the demo on a web server
-  while the match is played. Viewers open the same `.dmo` file in NNBuild, or in
-  a web page, see the match a few seconds later and can go back to any moment.
-  It takes a small part of what video needs.
-- **Demos in web pages.** The web build starts a demo right at its first picture,
-  like a video player. See
-  [Demos on a web site](https://nnb.nukemnet.com/building/web-demos.html).
-- **`--update`** replaces the program with the newest release. `--version` says
-  which one you have.
-- **Ion Fury needs less data online** in matches where many things are in the
-  level.
-- **Fixed online:** Shadow Warrior no longer presses a weapon key again and again
-  after a pickup. PowerSlave's mouse wheel and weapon menu change the weapon. A
-  Blood server takes its map from `-map` too. Watching a dead co-op partner in
-  Ion Fury no longer changes your game.
-- **Changed:** demos of earlier releases do not play any more, and Shadow
-  Warrior's title screen shows no demos. Blood's old `.DEM` files still play.
+- **Zero ping for rockets, grenades and the world.** `--zeroping` names what is
+  shown the moment you do it: `hitscan` (your gun, its sound and where a bullet
+  lands; the default, as before), `projectiles` and `environment`, joined with
+  a comma, or `all`.
+  - With **projectiles**, a rocket, a grenade, a fireball or a thrown bomb
+    leaves your gun at once. The host moves it forward by your lag (at most 120
+    milliseconds), with the others where you saw them, the way UT99's NewNet
+    does it: it flies from where you saw it leave, and hits what you aimed at.
+    The other players see it start a little ahead and catch up smoothly. The
+    host decides this for its whole match.
+  - With **environment**, what you do to the world shows at once: a door or a
+    lift you open, a switch, an item, ammo or a weapon you pick up, a turret you
+    turn (Shadow Warrior's first level has one), an enemy you hit or kill. Your
+    computer runs the match a little ahead to see it, and the host still
+    decides. The host turns it on for everybody, or you for yourself.
+  - It works in every game: Duke Nukem 3D and its mods, Ion Fury, Shadow
+    Warrior, Blood, Redneck Rampage and PowerSlave, also in the browser.
+    Running ahead takes up to 15% of your computer's time.
+  - build247's servers now play with `--zeroping=all`.
+- **Ion Fury's bullet trail** shows at once with your shot.
+- **Fixed online:** in Shadow Warrior, Redneck Rampage and PowerSlave, something
+  new in the level (a projectile, an item, an effect) could stay invisible for
+  up to four seconds after one of your shots hit.
 
 See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
 

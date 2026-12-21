@@ -1078,6 +1078,13 @@ static void G_SaveMemSink(const void *buf, size_t n)
     saveMem.size += n;
 }
 
+// A block given back for the next state (G_GiveSaveMemory).
+static struct
+{
+    uint8_t *data;
+    size_t   cap;
+} saveSpare;
+
 static bool G_OpenSaveMemory(size_t head)
 {
     free(saveMem.data);
@@ -1089,8 +1096,31 @@ static bool G_OpenSaveMemory(size_t head)
     // taken from the system.
     saveMem.cap = head + (saveMem.last ? saveMem.last + saveMem.last / 16 : ((size_t)128 << 20)) + 65536;
     saveMem.size = head;
+    if (saveSpare.data && saveSpare.cap >= saveMem.cap)
+    {
+        // Written to before: no page of it is new to the system (a new block
+        // each time cost Ion Fury's match run ahead a third of a state's time).
+        saveMem.data = saveSpare.data;
+        saveMem.cap = saveSpare.cap;
+        saveSpare.data = nullptr;
+        return true;
+    }
     saveMem.data = (uint8_t *)malloc(saveMem.cap);
     return saveMem.data != nullptr;
+}
+
+void G_GiveSaveMemory(uint8_t *block, int32_t cap)
+{
+    if (!block)
+        return;
+    if (saveSpare.data && saveSpare.cap >= (size_t)cap)
+    {
+        free(block);
+        return;
+    }
+    free(saveSpare.data);
+    saveSpare.data = block;
+    saveSpare.cap = (size_t)cap;
 }
 
 uint8_t *G_TakeSaveMemory(int32_t *size, int32_t *cap)
@@ -1473,7 +1503,13 @@ int32_t G_SavePlayer(int32_t spot)
     if (spot != LATEJOIN_SAVE_SPOT)
         Net_WaitForPlayers();
 
-    ototalclock = (int32_t)totalclock;
+    // A state written to memory (state sync, the state stream, a demo's
+    // states, the match run ahead) took no time worth leaving out: the time
+    // this computer has gathered towards its next input stays. Thrown away,
+    // a player that wrote one every frame made fewer inputs than ticks, and
+    // its inputs came later and later to the host.
+    if (!(lateJoinSnapshot && g_dfStore))
+        ototalclock = (int32_t)totalclock;
 
     return(0);
 }

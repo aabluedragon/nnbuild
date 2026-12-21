@@ -36,7 +36,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // net packet specification/compatibility version
 // 2: NNBuild, joining a running match (larger sync records, the players of a
 //    new game named in its packet, a player's settings in the first packet)
-#define NETVERSION   11   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
+#define NETVERSION   12   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
                           // 5: that state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h
                           // 6: whether the host only watches, in the new game and in that state (g_netHostSpectates)
                           // 7: async netplay (glue/nnbasync.h): the host's choice in the new game and that state
@@ -46,6 +46,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
                           // 10: lag compensation (glue/nnbrewind.h): an input says how old the view was it was made in,
                           //    one more part of an input as it travels (Net_InputChanges, flag 512)
                           // 11: dedicated hosts have a network slot without a player sprite
+                          // 12: --zeroping's projectiles and environment (glue/nnbzpfields.h): the host's choice in
+                          //    every input (the high half of the byte of lag compensation), and a projectile moved
+                          //    on by the shooter's lag on every machine
 
 extern ENetHost       *g_netClient;
 extern ENetHost       *g_netServer;
@@ -302,6 +305,16 @@ struct net_rewound_t { int16_t spr, sect; vec3_t pos; };
 void    Net_RewindRecord(void);      // at the start of every tick: where everybody is
 int     Net_RewindAge(int playerNum);   // how many ticks old the view was that the player's input of this tick was made in
 int     Net_RewindOthers(int playerNum, net_rewound_t *out);   // the player shoots: the others go where it saw them
+int     Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out);   // ... where they were at the start of a tick
+// NNBuild: the match run ahead (zero ping, glue/nnbahead.h, net_ahead.cpp).
+extern int g_nnbAhead;          // 1: a run with this player's inputs, 2: one without (mmulti.cpp)
+bool    Net_AheadSave(void);         // the match's state kept
+bool    Net_AheadRestore(void);      // ... and taken back in place
+void    Net_AheadFrame(void);        // once a picture, before it is drawn
+void    Net_AheadQuoteOver(int32_t *fta, int32_t *ftq);   // the message the display shows
+bool    G_AheadTick(void);           // one of the game's ticks, as a run has it (game.cpp)
+extern int g_nnbSimDepth;            // >0 while a tick of the match runs (game.cpp)
+#define NET_ZPMATCH_SHIFT 4                  // (where in its byte of lag compensation)
 void    Net_RewindBack(net_rewound_t const *list, int n);      // and back, right after the shot
 void    Net_ResyncTestSlowTick(void);   // after every tick a player runs: a test's computer too slow for the match
 bool    Net_AsyncPlayer(void);       // a player of an async match (not its host)

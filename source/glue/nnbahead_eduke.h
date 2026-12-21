@@ -1,0 +1,121 @@
+// NNBuild: the match run ahead (glue/nnbahead.h, which says how it works), the
+// part Duke Nukem 3D, Ion Fury and Redneck Rampage share: their code comes
+// from the same EDuke32, with the same players, inputs, sprites and messages.
+//
+// Included once, by the game's own file (Duke Nukem 3D and Ion Fury:
+// nnbuild/src/net_ahead.cpp; Redneck Rampage: rr/src/net_ahead.cpp), after its
+// headers and after it has these:
+//
+//   bool G_AheadTick(void)              one of the game's own ticks, as a run
+//                                       has it (game.cpp)
+//   bool Net_AheadSave(void)            the match's state kept, and taken back
+//   bool Net_AheadRestore(void)         in place (the game's net code)
+//   void Ahead_Analyze(void)            the game's sprite pass for the picture
+//   void Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int sect)
+//   vec3_t Ahead_ViewPos(void)          where this player's view is
+//   bool Ahead_NotNow(void)             the game's own reasons for no run now
+//   bool Ahead_IsBomb(int i)            a thrown thing that flies as a
+//                                       projectile does
+//   NNB_AHEAD_KEYS                      the input bits that do something to
+//                                       the world (bits), and
+//   NNB_AHEAD_EXTKEYS                   those of extbits (0: none)
+//
+// It has the rest: the callbacks, Net_AheadQuoteOver (the message the HUD
+// shows) and Net_AheadFrame (once a frame, before the picture).
+#pragma once
+#ifndef nnbahead_eduke_h_
+#define nnbahead_eduke_h_
+
+#include "nnbahead.h"
+
+static bool Ahead_Save(void) { return Net_AheadSave(); }
+static bool Ahead_Restore(void) { return Net_AheadRestore(); }
+static int32_t Ahead_Tick(void) { return movefifoplc; }
+static int32_t Ahead_InputEnd(void) { return g_player[myconnectindex].movefifoend; }
+static bool Ahead_RunTick(bool) { return G_AheadTick(); }
+
+static int Ahead_Me(void)
+{
+    auto const p = g_player[myconnectindex].ps;
+    return p && (unsigned)p->i < MAXSPRITES ? p->i : -1;
+}
+
+// A key that does something to the world, in this player's inputs not
+// played yet; or something it may take or hurt near where its view is.
+static bool Ahead_Triggered(int32_t from, int32_t to)
+{
+    for (int32_t t = from; t < to; t++)
+    {
+        auto const &in = inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex];
+        if ((in.bits & (NNB_AHEAD_KEYS)) || (in.extbits & (NNB_AHEAD_EXTKEYS)))
+            return true;
+    }
+    int const me = Ahead_Me();
+    if (me < 0)
+        return false;
+    vec3_t const at = Ahead_ViewPos();
+    for (int stat : { STAT_ACTOR, STAT_ZOMBIEACTOR })
+        for (int i = headspritestat[stat]; i >= 0; i = nextspritestat[i])
+            if (i != me && sprite[i].picnum != APLAYER && klabs(sprite[i].x - at.x) < 1280 && klabs(sprite[i].y - at.y) < 1280)
+                return true;
+    return false;
+}
+
+// Another player stood still in the run: only its death is shown from it.
+static bool Ahead_MayShow(int i)
+{
+    return sprite[i].picnum != APLAYER || sprite[i].extra <= 0;
+}
+
+static bool Ahead_IsProjectile(int i)
+{
+    return sprite[i].statnum == STAT_PROJECTILE || Ahead_IsBomb(i);
+}
+
+static uint64_t Ahead_SpriteHash(int i, uint64_t h)
+{
+    return NNB_AheadHashBytes(&actor[i], sizeof(actor[i]), h);
+}
+
+// The game's message is its player's state (fta, ftq): the match gives its
+// own too. Until it does, the display shows this one (Net_AheadQuoteOver).
+static void Ahead_ShowQuote(int q)
+{
+    NNB_AheadKeepQuote(q, Ahead_InputEnd(), g_player[myconnectindex].ps->fta);
+}
+
+void Net_AheadQuoteOver(int32_t *fta, int32_t *ftq)
+{
+    int num, left;
+    if (NNB_AheadQuoteOver(*ftq, *fta, Ahead_InputEnd(), 100, &num, &left))
+        *fta = left, *ftq = num;
+}
+
+static nnb_aheadgame_t const g_edukeAhead = {
+    Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
+    Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash,
+};
+
+void Net_AheadFrame(void)
+{
+    bool const notNow = numplayers < 2 || ud.multimode < 2 || myconnectindex == connecthead || ud.pause_on || Net_ResyncQuiet() || Ahead_NotNow();
+    if (NNB_Ahead().log >= 2)   // testing aid: why it runs or not, once a second
+    {
+        static uint32_t last;
+        if (timerGetTicks() - last >= 1000)
+        {
+            last = timerGetTicks();
+            fprintf(stderr, "ahead: numplayers %d me %d host %d pause %d quiet %d not now %d fields %d match %d tick %d end %d\n", numplayers,
+                    myconnectindex, connecthead, ud.pause_on, (int)Net_ResyncQuiet(), (int)notNow, NNB_ZpShown(), g_nnbZpMatch, movefifoplc,
+                    g_player[myconnectindex].movefifoend);
+        }
+    }
+    if (notNow)
+    {
+        NNB_AheadReset();
+        return;
+    }
+    NNB_AheadFrame(g_edukeAhead);
+}
+
+#endif

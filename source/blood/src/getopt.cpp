@@ -77,10 +77,12 @@ int GetOptions(SWITCH *switches)
     nID = switches[i].nID;
     OptArgc = 0;
     // NNBuild: an option that may be followed by on or off (kOptOnOff) and by
-    // nothing: the next word is its value only when it is one of those.
+    // nothing: the next word is its value only when it is one of those (for
+    // --zeroping, also its fields: glue/nnbzpfields.h).
     if (switches[i].nArgs == kOptOnOff)
     {
-        if (!pChar && OptIndex < margc && NNB_OnOff(margv[OptIndex]) >= 0)
+        bool const fields = !Bstrcasecmp(switches[i].name, "zeroping") || !Bstrcasecmp(switches[i].name, "zp");
+        if (!pChar && OptIndex < margc && (NNB_OnOff(margv[OptIndex]) >= 0 || (fields && NNB_ZpFieldsParse(margv[OptIndex]) >= 0)))
             pChar = margv[OptIndex++];
         if (pChar)
             OptArgv[OptArgc++] = pChar;

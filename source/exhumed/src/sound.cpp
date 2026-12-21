@@ -43,6 +43,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "trigdat.h"
 #include "sequence.h"
 #include "cd.h"
+#include "nnbnet.h"
+#include "nnbzeroping.h"   // NNBuild: the match run ahead (zero ping, glue/nnbahead.h)
 
 #define kMaxFXVolume   255
 
@@ -617,7 +619,7 @@ void GetSpriteSoundPitch(short nSector, int *pVolume, int *pPitch)
 
 void BendAmbientSound(void)
 {
-    if (nAmbientChannel < 0)
+    if (nAmbientChannel < 0 || g_nnbAhead)   // NNBuild: (the match run ahead changes nothing that plays)
         return;
 
     ActiveSound *pASound = &sActiveSound[nAmbientChannel];
@@ -629,6 +631,9 @@ void BendAmbientSound(void)
 
 void CheckAmbience(short nSector)
 {
+    if (g_nnbAhead)   // NNBuild: (as BendAmbientSound)
+        return;
+
     if (SectSound[nSector] != -1)
     {
         short nSector2 = SectSoundSect[nSector];
@@ -983,7 +988,7 @@ void UpdateLocalSound(void)
 
 void StopLocalSound(void)
 {
-    if (!dig)
+    if (!dig || g_nnbAhead)   // NNBuild: (as BendAmbientSound)
         return;
 
     if (nLocalChan == nAmbientChannel)
@@ -1000,7 +1005,7 @@ void SetLocalChan(int nChannel)
 
 void PlaySound(int nSound)
 {
-    if (!dig)
+    if (!dig || g_nnbAhead)   // NNBuild: (as BendAmbientSound)
         return;
 
     if (nSound < 0 || nSound >= kMaxSounds || !SoundBuf[nSound])
@@ -1038,6 +1043,19 @@ void SetMasterFXVolume(int nVolume)
     FX_SetVolume(nVolume);
 }
 
+// NNBuild: what the match run ahead (glue/nnbahead.h) calls a sound: the
+// sound with its flags, and those of its sprite; or a local one, on its
+// channel (ExSound_PlayAhead plays them).
+static int SoundAheadKey(unsigned short nSound, short nSprite)
+{
+    return (int)nSound | (nSprite >= 0 ? (nSprite & 0x6000) << 4 : 0);
+}
+
+static int SoundAheadLocalKey(int nSound)
+{
+    return 0x100000 | ((nLocalChan & 0xf) << 16) | (nSound & 0xffff);
+}
+
 void PlayLocalSound(int nSound, int nRate)
 {
     if (!SoundToggle)
@@ -1049,6 +1067,22 @@ void PlayLocalSound(int nSound, int nRate)
     if (nSound < 0 || nSound >= kMaxSounds || !SoundBuf[nSound])
     {
         LOG_F(ERROR, "PlayLocalSound: Invalid sound nSound == %i, nRate == %i", nSound, nRate);
+        return;
+    }
+
+    // NNBuild, the match run ahead (glue/nnbahead.h): the sound is given after
+    // the run if it is of this player's doing (on its channel, at its own
+    // rate); the match's later is then not played again.
+    int const aheadKey = SoundAheadLocalKey(nSound);
+    if (g_nnbAhead)
+    {
+        NNB_AheadHeard(aheadKey, -1, 0, 0, 0, -1);
+        SetLocalChan(0);
+        return;
+    }
+    if (g_exSimDepth && NNB_AheadPlayedBefore(aheadKey, -1, ExNet_PresentationTick()))
+    {
+        SetLocalChan(0);
         return;
     }
 
@@ -1120,6 +1154,23 @@ short PlayFX2(unsigned short nSound, short nSprite)
 {
     if (!SoundToggle)
         return -1;
+
+    // NNBuild, the match run ahead (glue/nnbahead.h, net_ahead.cpp): a sound
+    // of its ticks is given after the run if it is of this player's doing;
+    // the match's own of a tick that had it is then not played again.
+    {
+        int const i = nSprite >= 0 ? (nSprite & 0xfff) : -1;
+        if (g_nnbAhead)
+        {
+            if (i >= 0)
+                NNB_AheadHeard(SoundAheadKey(nSound, nSprite), i, sprite[i].x, sprite[i].y, sprite[i].z, sprite[i].sectnum);
+            else
+                NNB_AheadHeard(SoundAheadKey(nSound, nSprite), -1, soundx, soundy, soundz, soundsect);
+            return -1;
+        }
+        if (g_exSimDepth && NNB_AheadPlayedBefore(SoundAheadKey(nSound, nSprite), i, ExNet_PresentationTick()))
+            return -1;
+    }
 
     if (!dig)
         return -1;
@@ -1348,13 +1399,15 @@ short PlayFXAtXYZ(unsigned short nSound, int x, int y, int z, int nSector)
 short D3PlayFX(unsigned short nSound, short nSprite)
 {
     int const index = nSound & 0x1ff;
-    if ((unsigned)index < (unsigned)nSoundCount)
+    if ((unsigned)index < (unsigned)nSoundCount && !g_nnbAhead)
         KexTactile_OnSound(szSoundName[index], nSprite);
     return PlayFX2(nSound, nSprite);
 }
 
 void StopSpriteSound(short nSprite)
 {
+    if (g_nnbAhead)   // NNBuild: (the match run ahead stops nothing that plays: its sprite is there again after the run)
+        return;
     KexTactile_StopSprite(nSprite & 0x0fff);
     if (!dig)
         return;
@@ -1402,8 +1455,28 @@ void SoundResyncStopStray(void)
     }
 }
 
+// NNBuild: a sound of this player's doing that the match run ahead made
+// (net_ahead.cpp; its key, SoundAheadKey or SoundAheadLocalKey): from sprite
+// <i> while the match has it, else from where it was made.
+void ExSound_PlayAhead(int num, int i, int32_t x, int32_t y, int32_t z, int sect)
+{
+    if (num & 0x100000)
+    {
+        SetLocalChan((num >> 16) & 0xf);
+        PlayLocalSound(num & 0xffff, 0);
+        return;
+    }
+    unsigned short const nSound = (unsigned short)(num & 0xffff);
+    if ((unsigned)i < (unsigned)kMaxSprites && sprite[i].statnum < MAXSTATUS)
+        D3PlayFX(nSound, (short)(i | ((num >> 4) & 0x6000)));
+    else if ((unsigned)sect < (unsigned)numsectors)
+        PlayFXAtXYZ(nSound, x, y, z, sect);
+}
+
 void StopAllSounds(void)
 {
+    if (g_nnbAhead)   // NNBuild: (as StopSpriteSound)
+        return;
     KexTactile_StopAll();
     if (!dig)
         return;

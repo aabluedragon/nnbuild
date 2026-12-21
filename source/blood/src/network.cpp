@@ -60,6 +60,7 @@ extern int g_nnbNoLagComp;   // mmulti.cpp: --nolagcomp
 #include "levels.h"
 #include "loadsave.h"
 #include "matchdemo.h"
+#include "demo.h"
 #include "menu.h"
 #include "mirrors.h"
 #include "player.h"
@@ -219,7 +220,8 @@ char gNetAddress[48];
 int gNetPort = kNetDefaultPort;
 int gNetPortLocal = -1;
 
-const short kNetVersion = 0x250;   // 0x250: a dedicated host's slot has no player sprite
+const short kNetVersion = 0x251;   // 0x251: --zeroping's projectiles and environment (glue/nnbzpfields.h): the host's choice rides in every input (SYNCFLAGS::zpMatch)
+                                   // 0x250: a dedicated host's slot has no player sprite
                                    // 0x24f: lag compensation (glue/nnbrewind.h): four bits of every input say how old the view was, and every computer acts on them;
                                    // 0x24e: the state stream (glue/nnbstream.h): a third enet channel, and DONE also answers a key;
                                    // 0x24d: state sync (packets 236 to 238, glue/nnbresync.h); 0x24c: async netplay (PKT_STARTGAME.bAsync, glue/nnbasync.h)
@@ -749,6 +751,7 @@ static void netRewindBound(int p, GINPUT &in)
     int const nClaimed = in.useFlags.rewind;
     in.useFlags.rewind = NNB_RewindAllowed(in.useFlags.rewind, pPeer ? (int)pPeer->roundTripTime : 0, kTicsPerSec, s_rewindLead[p],
                                            g_nnbNoLagComp != 0);
+    in.syncFlags.zpMatch = NNB_ZpMatchStamp();   // and the match's --zeroping fields (glue/nnbzpfields.h)
     // Testing aid: NNB_REWINDLOG=2 also says, once a second for each player,
     // what its input claimed and what it was allowed.
     static int const bLog = getenv("NNB_REWINDLOG") ? atoi(getenv("NNB_REWINDLOG")) : 0;
@@ -761,7 +764,7 @@ static void netRewindBound(int p, GINPUT &in)
 // How old player <p>'s view was in its input of tick <nTick>, as the match
 // has it. Lockstep has none (its players send none, and what a changed
 // program sends is not acted on).
-static int netRewindAge(int nTick, int p)
+int netRewindAge(int nTick, int p)
 {
     return netAsync() && nTick >= 0 ? (int)gFifoInput[nTick&255][p].useFlags.rewind : 0;
 }
@@ -795,6 +798,7 @@ void netRewindAimOfLastTick(bool bLastTick)
 // aim of this tick is being made: the other players go where it saw them.
 // Returns how many were moved, listed in <pOut> (room for kMaxPlayers) for
 // netRewindBack. <pnAge>, if given: how old the view was that counts.
+static int netRewindOthersTo(int nPlayer, int nAt, NETREWOUND *pOut);
 int netRewindOthers(int nPlayer, NETREWOUND *pOut, bool bAim, int *pnAge)
 {
     if (pnAge)
@@ -808,7 +812,25 @@ int netRewindOthers(int nPlayer, NETREWOUND *pOut, bool bAim, int *pnAge)
     int const nAge = netRewindAge(nTick, nPlayer);
     if (pnAge)
         *pnAge = nAge;
-    if (nAge <= 0 || nTick - nAge >= gNetFifoTail)
+    if (nAge <= 0)
+        return 0;
+    return netRewindOthersTo(nPlayer, nTick - nAge, pOut);
+}
+
+// The others go where they stood at the start of tick <nAt> (for one step of
+// a projectile player <nPlayer> fired, moved on by its lag: weapon.cpp). Not
+// in the match run ahead, nor in this player's weapon run ahead: the inputs
+// those play were made with no lag.
+int netRewindOthersAt(int nPlayer, int nAt, NETREWOUND *pOut)
+{
+    if ((unsigned)nPlayer >= kMaxPlayers || !netAsync() || gWeaponAhead || g_nnbAhead)
+        return 0;
+    return netRewindOthersTo(nPlayer, nAt, pOut);
+}
+
+static int netRewindOthersTo(int nPlayer, int nAt, NETREWOUND *pOut)
+{
+    if (nAt >= gNetFifoTail)
         return 0;
     int n = 0;
     for (int q = connecthead; q >= 0; q = connectpoint2[q])
@@ -817,7 +839,7 @@ int netRewindOthers(int nPlayer, NETREWOUND *pOut, bool bAim, int *pnAge)
             continue;
         PLAYER const *const pOther = &gPlayer[q];
         int const nSprite = pOther->nSprite;
-        nnb_rewindat_t const *const pAt = NNB_RewindAt(&s_rewind, q, nTick - nAge);
+        nnb_rewindat_t const *const pAt = NNB_RewindAt(&s_rewind, q, nAt);
         if (!pAt || (unsigned)nSprite >= kMaxSprites || pOther->pSprite != &sprite[nSprite] || !pOther->pXSprite)
             continue;
         spritetype *const pSprite = &sprite[nSprite];
@@ -1653,6 +1675,9 @@ void netGetInput(void)
     // this input is made in: its number less the ticks this computer has
     // run. (Not in lockstep, whose inputs are not the host's to bound.)
     input.useFlags.rewind = netAsync() && !g_nnbNoLagComp ? NNB_RewindOwn(gNetFifoHead[myconnectindex], gNetFifoTail) : 0;
+    // (The host's own input of the tick carries the match's --zeroping fields
+    // as the others' do: netRewindBound.)
+    input.syncFlags.zpMatch = netAsync() && numplayers >= 2 && myconnectindex == connecthead ? NNB_ZpMatchStamp() : 0;
     gNetFifoHead[myconnectindex]++;
     if (gGameOptions.nGameType == kGameTypeSinglePlayer || numplayers == 1)
     {
@@ -2540,7 +2565,7 @@ void netResyncTickEnd(void)
     }
 }
 
-bool netResyncTickAgain(void) { return s_resyncTickAgain; }
+bool netResyncTickAgain(void) { return s_resyncTickAgain || g_nnbAhead; }   // (and a tick of the match run ahead: glue/nnbahead.h)
 
 // The count of ticks starts again (a level, a newcomer taken in, a loaded
 // game): a state on its way is of the old count. What a player holds stays
@@ -3143,7 +3168,151 @@ void netResyncUpdate(void)
     }
 }
 
+// ---------------------------------------------------------------------------
+// The match run ahead (zero ping: glue/nnbahead.h, which says how it works;
+// this game's callbacks are in net_ahead.cpp). A run starts from the match's
+// state, written as for the state stream and taken back in place; its ticks
+// are ProcessFrame's, with the others' inputs as far as the host's ticks have
+// come and none after that, and this player's own when it is the run with
+// them. Nothing of the match's records (the lag compensation's places, the
+// sync check, the demo, the ledger) is touched by it (ProcessFrame).
+// ---------------------------------------------------------------------------
+static uint8_t *s_pAheadImage;
+static int32_t s_nAheadBytes;
+static int s_nAheadTail;
+static int s_nAheadFrame;
+// What the ticks change that is in no state: the inputs of the FIFO (a run
+// writes those it plays), what this player's view adds to its next input,
+// its speed on the screen, the sprites its map has seen (a missile is seen as
+// it is made), and the words on the screen about who killed whom.
+static GINPUT s_aheadFifo[ARRAY_SIZE(gFifoInput)][ARRAY_SIZE(gFifoInput[0])];
+extern int gPlayerSpeed;   // player.cpp
+static struct
+{
+    float fAngleAdjust, fLookAdjust;
+    int nLookRecenter, nSpeed;
+    char seen[sizeof(show2dsprite)];
+    int nLastKiller, nLastVictim, nSpreePlayer;
+    ClockTicks nKillMsgTicks, nSpreeTicks;
+} s_aheadKeep;
+
+bool netAheadSave(void)
+{
+    Xfree(s_pAheadImage);
+    int32_t nTick = 0;
+    s_pAheadImage = netResyncWrite(&s_nAheadBytes, &nTick, true);
+    if (!s_pAheadImage)
+        return false;
+    s_nAheadTail = gNetFifoTail;
+    s_nAheadFrame = gFrame;
+    memcpy(s_aheadFifo, gFifoInput, sizeof(s_aheadFifo));
+    s_aheadKeep.fAngleAdjust = gViewAngleAdjust, s_aheadKeep.fLookAdjust = gViewLookAdjust;
+    s_aheadKeep.nLookRecenter = gViewLookRecenter, s_aheadKeep.nSpeed = gPlayerSpeed;
+    memcpy(s_aheadKeep.seen, show2dsprite, sizeof(show2dsprite));
+    s_aheadKeep.nLastKiller = gPlayerLastKiller, s_aheadKeep.nLastVictim = gPlayerLastVictim, s_aheadKeep.nSpreePlayer = gAnnounceKillingSpreePlayer;
+    s_aheadKeep.nKillMsgTicks = gPlayerKillMsgTicks, s_aheadKeep.nSpreeTicks = gAnnounceKillingSpreeTicks;
+    return true;
+}
+
+bool netAheadRestore(void)
+{
+    const char *pzWhy = s_pAheadImage ? NULL : "nothing was kept";
+    nnb_state_t st;
+    if (!pzWhy && !NNB_StateOpenEx(&st, s_pAheadImage, s_nAheadBytes, NNB_GAME_BLOOD, netResyncFormat(), true))
+        pzWhy = st.error;
+    if (!pzWhy)
+    {
+        int32_t nTick = 0, nRng = 0, nPlayerState = 0, nSave = 0;
+        const uint8_t *const pTick = NNB_StateFind(&st, "TICK", &nTick);
+        const uint8_t *const pRng = NNB_StateFind(&st, "RNG ", &nRng);
+        const uint8_t *const pPlayerState = NNB_StateFind(&st, "PNET", &nPlayerState);
+        const uint8_t *const pSave = NNB_StateFind(&st, "SAVE", &nSave);
+        if (!pTick || nTick != kNetResyncTickBytes || !pRng || nRng != 20 || !pPlayerState || nPlayerState != playerNetStateSize() || !pSave || nSave <= 0)
+            pzWhy = "it is missing a part";
+        else
+        {
+            int chokeCounter[kMaxPlayers];
+            nnb_reader_t r = NNB_Reader(pTick, nTick);
+            uint8_t skip[4 + 4 + 2 + 2 * kMaxPlayers + 2];   // (its tick, level and players: this computer's own)
+            NNB_GetBytes(&r, skip, sizeof(skip));
+            for (int i = 0; i < kMaxPlayers; i++)
+                chokeCounter[i] = (int)NNB_Get32(&r);
+            LoadSave::LoadNetRepair((const char *)pSave, nSave);
+            netStateRest(pRng, nRng, pPlayerState, chokeCounter);
+        }
+        NNB_StateFree(&st);
+    }
+    memcpy(gFifoInput, s_aheadFifo, sizeof(s_aheadFifo));
+    gNetFifoTail = s_nAheadTail;
+    gViewAngleAdjust = s_aheadKeep.fAngleAdjust, gViewLookAdjust = s_aheadKeep.fLookAdjust;
+    gViewLookRecenter = s_aheadKeep.nLookRecenter, gPlayerSpeed = s_aheadKeep.nSpeed;
+    memcpy(show2dsprite, s_aheadKeep.seen, sizeof(show2dsprite));
+    gPlayerLastKiller = s_aheadKeep.nLastKiller, gPlayerLastVictim = s_aheadKeep.nLastVictim, gAnnounceKillingSpreePlayer = s_aheadKeep.nSpreePlayer;
+    gPlayerKillMsgTicks = s_aheadKeep.nKillMsgTicks, gAnnounceKillingSpreeTicks = s_aheadKeep.nSpreeTicks;
+    if (pzWhy)
+        LOG_F(ERROR, "Zero ping: the match's state could not be taken back (%s)", pzWhy);
+    else if (gFrame != s_nAheadFrame)
+    {
+        LOG_F(ERROR, "Zero ping: the match's state taken back is of tick %d, not %d", (int)gFrame, s_nAheadFrame);
+        pzWhy = "another tick";
+    }
+    return pzWhy == NULL;
+}
+
+// One tick of a run: this player's input when <bMine> and it has one, the
+// others' as far as they came, none after that (standing, looking the way
+// they looked); nothing in them that is not the game's (pausing, quitting).
+bool netAheadTick(bool bMine)
+{
+    int const t = gNetFifoTail;
+    for (int p = connecthead; p >= 0; p = connectpoint2[p])
+    {
+        GINPUT &in = gFifoInput[t & 255][p];
+        bool const bHave = t < gNetFifoHead[p] && (p != myconnectindex || bMine) && !s_playerGone[p];
+        if (!bHave)
+            in = {};
+        in.keyFlags.quit = in.keyFlags.restart = in.keyFlags.pause = 0;
+        if (p == myconnectindex)
+            in.useFlags.rewind = 0;   // (played the moment it is made)
+    }
+    ProcessFrame();
+    return gNetFifoTail == t + 1 && !(gGameOptions.uGameFlags & kGameFlagContinuing) && !gQuitGame && !gRestartGame && !gStartNewGame;
+}
+
+int netAheadTickNow(void) { return gNetFifoTail; }
+int netAheadInputEnd(void) { return gNetFifoHead[myconnectindex]; }
+
+// Whether this player's inputs of ticks [nFrom, nTo) press a key that does
+// something to the world: fire, use, an item, another weapon.
+bool netAheadMine(int nFrom, int nTo)
+{
+    for (int t = nFrom; t < nTo && t < gNetFifoHead[myconnectindex]; t++)
+    {
+        GINPUT const &in = gFifoInput[t & 255][myconnectindex];
+        if (in.buttonFlags.shoot || in.buttonFlags.shoot2 || in.keyFlags.action || in.keyFlags.useItem || ctrlUseKeys(in.useFlags) || in.newWeapon)
+            return true;
+    }
+    return false;
+}
+
+// No run now: not a player of an async match with a host, or the match is
+// not going on as ticks (paused, between levels, a state being taken).
+bool netAheadNotNow(void)
+{
+    return gNetMode != NETWORK_CLIENT || numplayers < 2 || myconnectindex == connecthead || !netAsync() || gGameOptions.nGameType == kGameTypeSinglePlayer
+           || gPaused || gEndGameMgr.at0 || gDemo.bRecording || gDemo.bPlaying || BL_DemoWatching() || gQuitGame || gRestartGame || gStartNewGame
+           || (gGameOptions.uGameFlags & kGameFlagContinuing) || !gMe || !gMe->pSprite || !gMe->pXSprite || g_forceHeadless
+           || NNB_ResyncPlayerQuiet(&s_resyncPlayer) || s_resyncStraySounds;
+}
+
 #else
+bool netAheadSave(void) { return false; }
+bool netAheadRestore(void) { return false; }
+bool netAheadTick(bool) { return false; }
+int netAheadTickNow(void) { return gNetFifoTail; }
+int netAheadInputEnd(void) { return gNetFifoHead[myconnectindex]; }
+bool netAheadMine(int, int) { return false; }
+bool netAheadNotNow(void) { return true; }
 void netLateJoinUpdate(void) { }
 bool netLateJoinClient(void) { return false; }
 void netResyncUpdate(void) { }

@@ -24,15 +24,18 @@
 //   --statekb <n>            (host) at most n KB a second of it to each player (default 48): fewer states when they are large
 //   --nolagcomp              (host) no lag compensation: a shot is tried against where the others are, not where
 //                            the shooter saw them (glue/nnbrewind.h)
-//   --zeroping/-zp <on|off>  (player) show this player's own shots at once: the gun, its sound and where the
-//                            shot lands, before the host has played it (glue/nnbzeroping.h). On unless turned
-//                            off; --zeroping alone turns it on. Also true/false, yes/no, in any letter case.
+//   --zeroping/-zp <fields>  show this player's own doing at once, before the host has played it
+//                            (glue/nnbzpfields.h): hitscan (the default; also on, true, yes), projectiles,
+//                            environment, joined with "," or "+"; all; off (also false, no, none). Any
+//                            letter case; --zeroping alone is hitscan. A host's projectiles and environment
+//                            decide for everybody in its match.
 //
 // A game passes NULL for any hook/var it does not support; that flag is still
 // accepted (and consumed) but does nothing, so command lines stay portable.
 //
 #include "compat.h"
 #include "baselayer.h"   // initprintf
+#include "nnbzpfields.h"
 
 void mmulti_allowwebplayers(int allow);   // mmulti.h (not included: the games declare its globals their own way)
 void mmulti_setclientport(int port);      // mmulti.h: --clientport
@@ -61,7 +64,8 @@ extern int g_nnbZeroPing;                 // mmulti.cpp: --zeroping (1 unless tu
 "  --staterate <n>               (host) send the state of the match n times a second (default 10; 0: only when a game differs)\n" \
 "  --statekb <n>                 (host) at most n KB a second of it to each player (default 48)\n" \
 "  --nolagcomp                   (host) no lag compensation (shots are tried against where the others are now)\n" \
-"  --zeroping / -zp <on|off>     (player) show your own shots at once, before the host has played them (default on)\n" \
+"  --zeroping / -zp <fields>     show what you do at once, before the host has played it: hitscan (the default),\n" \
+"                                projectiles, environment (doors, switches, items, enemies), all, or off\n" \
 "\nDemos and the program (NNBuild):\n" \
 "  --record [file]               record the matches played, one .dmo file per map\n" \
 "  --playback / -pb <file|url>   watch a demo or a live stream (so does naming it alone)\n" \
@@ -197,15 +201,16 @@ static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const ch
     }
     if (!Bstrcasecmp(flag, "zeroping") || !Bstrcasecmp(flag, "zp"))
     {
-        // --zeroping alone is "on", as it was when it had to be asked for, so
-        // the next token is its value only when it is one of the words.
-        int const v = NNB_OnOff(val);
+        // --zeroping alone is "on" (hitscan), as it was when it had to be
+        // asked for, so the next token is its value only when it names fields.
+        int const v = NNB_ZpFieldsParse(val);
         if (inlineVal && v < 0)
-            LOG_F(WARNING, "--zeroping=%s: not one of on, off, true, false, yes, no; it stays %s.", inlineVal, g_nnbZeroPing ? "on" : "off");
+            LOG_F(WARNING, "--zeroping=%s: not on, off, all, or hitscan, projectiles, environment joined with \",\"; it stays %s.",
+                  inlineVal, NNB_ZpFieldsName(g_nnbZeroPing));
         else
         {
-            g_nnbZeroPing = v != 0;
-            LOG_F(INFO, "Zero ping is %s.", g_nnbZeroPing ? "on" : "off");
+            g_nnbZeroPing = v < 0 ? NNB_ZPF_HITSCAN : v;
+            LOG_F(INFO, "Zero ping: %s.", NNB_ZpFieldsName(g_nnbZeroPing));
         }
         return v >= 0 ? valConsumed : 1;
     }

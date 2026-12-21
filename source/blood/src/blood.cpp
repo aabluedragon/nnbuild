@@ -1514,25 +1514,38 @@ static void netTestHooks(void)
     fflush(pDump);
 }
 
+int gBloodSimDepth;   // NNBuild (network.h)
+
 void ProcessFrame(void)
 {
     char buffer[128];
     // NNBuild: a tick a player runs again after it took a state of the host's
     // makes no sound and says nothing (network.cpp). Whichever way this tick
-    // is left.
+    // is left. A tick of the match run ahead (glue/nnbahead.h, net_ahead.cpp)
+    // is none of the match's: it leaves the records alone (lag compensation,
+    // the demo, the sync check, the ledger of what was shown), and the
+    // picture's and the sounds' own.
+    bool const bAhead = g_nnbAhead != 0;
     struct TickAgain
     {
-        TickAgain() { netResyncTickBegin(); }
-        ~TickAgain() { netResyncTickEnd(); }
-    } tickAgain;
+        bool b;
+        TickAgain(bool bAhead) : b(!bAhead) { if (b) netResyncTickBegin(); gBloodSimDepth++; }
+        ~TickAgain() { gBloodSimDepth--; if (b) netResyncTickEnd(); }
+    } tickAgain(bAhead);
     struct DemoTick     // and the demo being recorded (matchdemo.cpp) has every tick that was run
     {
-        DemoTick() { BL_DemoTickBegin(); }
-        ~DemoTick() { BL_DemoTickEnd(); }
-    } demoTick;
+        bool b;
+        DemoTick(bool bAhead) : b(!bAhead) { if (b) BL_DemoTickBegin(); }
+        ~DemoTick() { if (b) BL_DemoTickEnd(); }
+    } demoTick(bAhead);
     VanillaModeUpdate();
-    netRewindRecord();   // NNBuild, lag compensation: where every player is at the start of this tick
-    NNB_ZpTick();
+    if (!bAhead)
+    {
+        netRewindRecord();   // NNBuild, lag compensation: where every player is at the start of this tick
+        NNB_ZpTick();
+        if (netAsync() && numplayers >= 2)
+            NNB_ZpMatchPlayed(gFifoInput[gNetFifoTail&255][myconnectindex].syncFlags.zpMatch);   // the host's --zeroping projectiles, environment
+    }
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
         if (gDemo.bRecording) // quantize to demo formatted input
@@ -1558,7 +1571,7 @@ void ProcessFrame(void)
         gPlayer[i].input.q16mlook = gFifoInput[gNetFifoTail&255][i].q16mlook;
     }
     gNetFifoTail++;
-    if (!(gFrame&7))
+    if (!(gFrame&7) && !bAhead)
     {
         netRecordChecksum(gFrame);
     }
@@ -1651,20 +1664,24 @@ void ProcessFrame(void)
     actProcessSprites();
     actPostProcess();
     playerHideSpectators();
+    if (!bAhead)
+    {
 #ifdef POLYMER
-    G_RefreshLights();
+        G_RefreshLights();
 #endif
-    viewCorrectPrediction();
-    sndProcess();
-    ambProcess();
-    viewUpdateDelirium();
-    viewUpdateShake();
-    sfxUpdate3DSounds();
+        viewCorrectPrediction();
+        sndProcess();
+        ambProcess();
+        viewUpdateDelirium();
+        viewUpdateShake();
+        sfxUpdate3DSounds();
+    }
     gLevelTime++;
     gFrame++;
     gFrameClock += kTicsPerFrame;
-    netTestHooks();
-    if ((gGameOptions.uGameFlags&kGameFlagContinuing) && !gStartNewGame && !BL_DemoWatching())
+    if (!bAhead)
+        netTestHooks();
+    if ((gGameOptions.uGameFlags&kGameFlagContinuing) && !gStartNewGame && !BL_DemoWatching() && !bAhead)
     {
         ready2send = 0;
         if (gNetPlayers > 1 && gNetMode == NETWORK_SERVER && gPacketMode == PACKETMODE_1 && myconnectindex == connecthead)
@@ -2012,7 +2029,7 @@ void ParseOptions(void)
             NNB_NetArg(&cx, "--nolagcomp", NULL);
             break;
         }
-        case 126: // NNBuild: --zeroping [on|off], also as --zeroping=<on|off>
+        case 126: // NNBuild: --zeroping [<fields>], also as --zeroping=<fields> (glue/nnbzpfields.h)
         {
             nnb_netarg_ctx const cx = {};
             char arg[64];

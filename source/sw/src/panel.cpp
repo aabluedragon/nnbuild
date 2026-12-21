@@ -117,7 +117,7 @@ static short pSwingAngle(PANEL_SPRITE const *psp, short const *table, unsigned n
 {
     if (pIsAttackView(psp))
         return table[(uint32_t)NNB_ZpSeed(attackView.tick) % num];
-    if (psp->PlayerP == Player + myconnectindex)
+    if (psp->PlayerP == Player + myconnectindex && !g_nnbAhead)
         matchSwing = movefifoplc - 1;
     return table[RANDOM_RANGE(num)];
 }
@@ -7929,6 +7929,10 @@ static bool shotShown;
 
 static bool pShotMatch(PLAYERp pp, int weapon)
 {
+    // (The match run ahead, glue/nnbahead.h: nothing of it is heard or
+    // shown as the match's, and the ledger is the match's.)
+    if (g_nnbAhead)
+        return false;
     shotShown = pp == Player + myconnectindex && pZeroPing() && NNB_ZpMatch(movefifoplc - 1, NNB_ZP_SHOT | weapon);
     return shotShown;
 }
@@ -7936,7 +7940,7 @@ static bool pShotMatch(PLAYERp pp, int weapon)
 // Whether the shot the match is playing now was shown by this computer before.
 bool pShotShown(void)
 {
-    return shotShown;
+    return shotShown && !g_nnbAhead;
 }
 
 static bool pAttackViewActive(PLAYERp pp, int weapon)
@@ -8397,7 +8401,7 @@ pSetState(PANEL_SPRITEp psp, PANEL_STATEp panel_state)
     ASSERT(ValidPtr(psp));
     // An attack of this player's begins or is over (pPanelAttacks).
     auto const pp = Player + myconnectindex;
-    if (panel_state && psp == pp->CurWpn && (unsigned)pp->PlayerSprite < MAXSPRITES && User[pp->PlayerSprite])
+    if (panel_state && psp == pp->CurWpn && (unsigned)pp->PlayerSprite < MAXSPRITES && User[pp->PlayerSprite] && !g_nnbAhead)
     {
         int const weapon = User[pp->PlayerSprite]->WeaponNum;
         if (panel_state == psp->ActionState || panel_state == pWeaponAttackState(psp, weapon))

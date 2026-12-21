@@ -20,6 +20,7 @@
 #define __nnbnet_h__
 
 #include "compat.h"
+struct PlayerInput;
 
 // ---- command line / setup (called from Exhumed_app_main's arg parser) -------
 void ExNet_SetPunchTarget(const char *addr);   // -punchto:   client NAT punch target
@@ -78,6 +79,9 @@ struct exnet_rewound_t { int16_t spr, sect; uint16_t cstat; vec3_t pos; };
 int  ExNet_RewindOthers(int nPlayer, int since, exnet_rewound_t *out, int *players);
 void ExNet_RewindBack(exnet_rewound_t const *list, int n);
 int  ExNet_RewindAge(int nPlayer, int since);  // how old the player's view was in that input, in ticks
+int  ExNet_RewindOthersAt(int nPlayer, int32_t tick, exnet_rewound_t *out);   // ... where they were at the start of a tick
+int  ExNet_ZpMatchOf(PlayerInput const &in);   // the match's --zeroping fields an input says (glue/nnbzpfields.h)
+int  ExNet_RewindBitsOf(PlayerInput const &in);   // how old the player's view was when it made the input, in ticks
 // The same around one trace of a weapon, with the testing aid NNB_REWINDLOG
 // (a line a shot): Begin right before the trace, Back right after it, End
 // when the shot is over (nnbnet.cpp).
@@ -91,6 +95,19 @@ struct exnet_rewindshot_t
 void ExNet_RewindShotBegin(exnet_rewindshot_t *shot, int nPlayer, int since, int what, int32_t x, int32_t y, int32_t z, int sect, int ang);
 void ExNet_RewindShotBack(exnet_rewindshot_t *shot);
 void ExNet_RewindShotEnd(exnet_rewindshot_t *shot);
+// The match run ahead (zero ping: glue/nnbahead.h; nnbnet.cpp, net_ahead.cpp).
+extern int g_nnbAhead;                         // 1: a run with this player's inputs, 2: one without (mmulti.cpp)
+extern int g_exSimDepth;                       // >0 while a tick of the match runs (exhumed.cpp)
+bool ExNet_AheadSave(void);                    // the match's state kept
+bool ExNet_AheadRestore(void);                 // ... and taken back in place
+int32_t ExNet_AheadTickNow(void);              // the next tick the match runs
+int32_t ExNet_AheadInputEnd(void);             // one past this player's newest input
+bool ExNet_AheadTick(bool mine);               // one tick of a run
+bool ExNet_AheadMine(int32_t from, int32_t to, uint16_t buttons);   // this player's inputs of those ticks have one of <buttons>
+bool ExNet_AheadNotNow(void);                  // the match's reasons for no run now
+void ExNet_AheadFrame(void);                   // once a picture, before it is drawn (net_ahead.cpp)
+void GameMoveAhead(void);                      // a run's tick (exhumed.cpp)
+void View_AheadAnalyze(void);                  // the sprite pass on a run's tsprites (view.cpp)
 void ExNet_SendQuit(void);                     // announce a clean local quit
 int  ExNet_ChangeLevel(int level);             // console changelevel in a network game (host); 0: not networked
 void ExNet_Shutdown(void);

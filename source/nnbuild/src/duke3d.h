@@ -372,6 +372,10 @@ enum
     // input (lag compensation, glue/nnbrewind.h).
     EXTBIT_REWIND_SHIFT = 24,
     EXTBIT_REWIND_MASK  = (0xf << 24),
+    // NNBuild: the host's --zeroping projectiles and environment
+    // (glue/nnbzpfields.h), stamped on every input.
+    EXTBIT_ZPMATCH_SHIFT = 28,
+    EXTBIT_ZPMATCH_MASK  = (0x3 << 28),
 };
 
 typedef struct {

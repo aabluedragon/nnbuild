@@ -3100,7 +3100,7 @@ void actKillDude(int nKillerSprite, spritetype *pSprite, DAMAGE_TYPE damageType,
                     break;
             }
     }
-    if (gSoundDingKill && gMe && (pKillerSprite == gMe->pSprite) && (pSprite->statnum == kStatDude)) // if we killed an AI enemy
+    if (gSoundDingKill && !g_nnbAhead && gMe && (pKillerSprite == gMe->pSprite) && (pSprite->statnum == kStatDude)) // if we killed an AI enemy (NNBuild: not in the match run ahead)
     {
         static int nLastDinged = 0;
         if (klabs(nLastDinged - gLevelTime) > (kTicsPerSec>>2)) // only allow one ding every 1/4 second
@@ -3583,7 +3583,7 @@ int actDamageSprite(int nSource, spritetype *pSprite, DAMAGE_TYPE damageType, in
             }
 
             if ((damage > 0) && bWasAlive) {
-                if (gSoundDing && (pSourcePlayer == gMe) && gMe && (pSprite != gMe->pSprite))
+                if (gSoundDing && !g_nnbAhead && (pSourcePlayer == gMe) && gMe && (pSprite != gMe->pSprite))   // NNBuild: (not in the match run ahead)
                 {
                     for (int i = 0; i < 4; i++) {
                         DMGFEEDBACK* pSoundDmgSprite = &gSoundDingSprite[i];
@@ -6156,6 +6156,206 @@ bool IsUnderWater(spritetype *pSprite)
 
 void MakeSplash(spritetype *pSprite, XSPRITE *pXSprite);
 
+// One tick of a thing that moves (actProcessSprites); also what moves a thing
+// a player threw on by that player's lag (NNBuild, --zeroping projectiles:
+// weapon.cpp).
+void actProcessThingMove(int nSprite)
+{
+    spritetype *pSprite = &sprite[nSprite];
+
+    if (pSprite->flags & 32)
+        return;
+    int nSector = pSprite->sectnum;
+    int nXSprite = pSprite->extra;
+    dassert(nXSprite > 0 && nXSprite < kMaxXSprites);
+    int nXSector = sector[nSector].extra;
+    XSECTOR *pXSector = NULL;
+    if (nXSector > 0)
+    {
+        dassert(nXSector > 0 && nXSector < kMaxXSectors);
+        dassert(xsector[nXSector].reference == nSector);
+        pXSector = &xsector[nXSector];
+    }
+    if (pXSector && pXSector->panVel && (pXSector->panAlways || pXSector->state || pXSector->busy))
+    {
+        int nType = pSprite->type - kThingBase;
+        THINGINFO *pThingInfo = &thingInfo[nType];
+        if (pThingInfo->flags & 1)
+
+            pSprite->flags |= 1;
+        if (pThingInfo->flags & 2)
+
+            pSprite->flags |= 4;
+    }
+
+    if (pSprite->flags&3)
+    {
+        viewBackupSpriteLoc(nSprite, pSprite);
+        if (pXSector && pXSector->panVel)
+        {
+            int top, bottom;
+            GetSpriteExtents(pSprite, &top, &bottom);
+            if (getflorzofslope(nSector, pSprite->x, pSprite->y) <= bottom)
+            {
+                int angle = pXSector->panAngle;
+                int speed = 0;
+                if (pXSector->panAlways || pXSector->state || pXSector->busy)
+                {
+                    speed = pXSector->panVel << 9;
+                    if (!pXSector->panAlways && pXSector->busy)
+                        speed = mulscale16(speed, pXSector->busy);
+                }
+                if (sector[nSector].floorstat&64)
+                    angle = (angle+GetWallAngle(sector[nSector].wallptr)+512)&2047;
+                int dx = mulscale30(speed, Cos(angle));
+                int dy = mulscale30(speed, Sin(angle));
+                xvel[nSprite] += dx;
+                yvel[nSprite] += dy;
+            }
+        }
+        actAirDrag(pSprite, 128);
+
+        if (((pSprite->index>>8)&15) == (gFrame&15) && (pSprite->flags&2))
+            pSprite->flags |= 4;
+        if ((pSprite->flags&4) || xvel[nSprite] || yvel[nSprite] || zvel[nSprite] ||
+            velFloor[pSprite->sectnum] || velCeil[pSprite->sectnum])
+        {
+            int hit = MoveThing(pSprite);
+            if (hit)
+            {
+                int nXSprite = pSprite->extra;
+                if (nXSprite)
+                {
+                    XSPRITE *pXSprite = &xsprite[nXSprite];
+                    if (pXSprite->Impact)
+                        trTriggerSprite(nSprite, pXSprite, kCmdOff, ((hit & 0xc000) == 0xc000) ? (hit & 0x3fff) : kCauserGame);
+                    switch (pSprite->type) {
+                    case kThingDripWater:
+                    case kThingDripBlood:
+                        MakeSplash(pSprite, pXSprite);
+                        break;
+                    #ifdef NOONE_EXTENSIONS
+                    case kModernThingThrowableRock:
+                        seqSpawn(24, 3, nXSprite, -1);
+                        if ((hit & 0xc000) == 0xc000)
+                        {
+                            pSprite->xrepeat = 32;
+                            pSprite->yrepeat = 32;
+                            int nObject = hit & 0x3fff;
+                            dassert(nObject >= 0 && nObject < kMaxSprites);
+                            spritetype * pObject = &sprite[nObject];
+                            actDamageSprite(actSpriteOwnerToSpriteId(pSprite), pObject, kDamageFall, pXSprite->data1);
+                        }
+                        break;
+                    #endif
+                    case kThingBone:
+                        seqSpawn(24, 3, nXSprite, -1);
+                        if ((hit&0xc000) == 0xc000)
+                        {
+                            int nObject = hit & 0x3fff;
+                            dassert(nObject >= 0 && nObject < kMaxSprites);
+                            spritetype *pObject = &sprite[nObject];
+                            actDamageSprite(actSpriteOwnerToSpriteId(pSprite), pObject, kDamageFall, 12);
+                        }
+                        break;
+                    case kThingPodGreenBall:
+                        if ((hit&0xc000) == 0x4000)
+                        {
+                            actRadiusDamage(actSpriteOwnerToSpriteId(pSprite), pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum, 200, 1, 20, kDamageExplode, 6, 0);
+                        }
+                        else
+                        {
+                            int nObject = hit & 0x3fff;
+                            if (((hit&0xc000) == 0xc000) || (VanillaMode() && (nObject >= 0 && nObject < 4096)))
+                            {
+                                dassert(nObject >= 0 && nObject < kMaxSprites);
+                                spritetype *pObject = &sprite[nObject];
+                                actDamageSprite(actSpriteOwnerToSpriteId(pSprite), pObject, kDamageFall, 12);
+                            }
+                        }
+                        evPost(pSprite->index, 3, 0, kCallbackFXPodBloodSplat);
+                        break;
+                    case kThingPodFireBall:
+                        actExplodeSprite(pSprite);
+                        break;
+                    case kThingDroppedLifeLeech: // allow player to kill enemies with thrown lifeleech
+                    {
+                        if (!WeaponsNotBlood() || VanillaMode())
+                            break;
+                        int nObject = hit & 0x3fff;
+                        if (((hit & 0xc000) != 0xc000) || !spriRangeIsFine(nObject))
+                            break;
+                        spritetype *pObject = &sprite[nObject];
+                        const int nOwner = actSpriteOwnerToSpriteId(pSprite);
+                        int speed = approxDist(xvel[pSprite->index], yvel[pSprite->index]);
+                        speed = min(mulscale30r(speed, 0x10000), 125); // clamp values to a reasonable value
+                        if (nOwner == nObject) // stop hitting yourself
+                        {
+                            xvel[pObject->index] = xvel[pSprite->index] >> 2; // push player back
+                            yvel[pObject->index] = yvel[pSprite->index] >> 2;
+                            xvel[pSprite->index] = -xvel[pSprite->index] >> 2; // invert direction and slow down
+                            yvel[pSprite->index] = -yvel[pSprite->index] >> 2;
+                            if (speed > 30)
+                                sfxPlay3DSound(pSprite, 357, 0, 0); // zombie head sfx
+                            break;
+                        }
+                        if ((speed < 5) || !IsDudeSprite(pObject)) // if too slow or hit a non-dude sprite, break
+                        {
+                            xvel[pSprite->index] = -xvel[pSprite->index] >> 1; // invert direction and slow down
+                            yvel[pSprite->index] = -yvel[pSprite->index] >> 1;
+                            if (pObject->type >= kThingBase && pObject->type < kThingMax) // do damage to thing sprite
+                                actDamageSprite(nOwner, pObject, kDamageFall, speed * 3);
+                            break;
+                        }
+                        actDamageSprite(nOwner, pObject, (speed < 110) ? kDamageFall : kDamageExplode, speed * 12);
+                        xvel[pObject->index] = xvel[pSprite->index] >> 2; // push enemy back
+                        yvel[pObject->index] = yvel[pSprite->index] >> 2;
+                        yvel[pObject->index] += 58254;
+                        xvel[pSprite->index] = -xvel[pSprite->index] >> 2; // invert direction and slow down
+                        yvel[pSprite->index] = -yvel[pSprite->index] >> 2;
+                        bool playKickSfx = true;
+                        if (pObject->extra > 0) // if object has extra
+                        {
+                            XSPRITE *pXObject = &xsprite[pObject->extra];
+                            if (pXObject->health <= 0) // if killed enemy, play meaty sfx
+                            {
+                                sfxPlay3DSound(pSprite, 318 + Random(1), 0, 0);
+                                playKickSfx = false; // don't play two sounds at once
+                            }
+                        }
+                        if (playKickSfx && (speed > 30))
+                            sfxPlay3DSound(pSprite, 357, 0, 0); // zombie head sfx
+                        break;
+                    }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One tick of a missile (actProcessSprites); also what moves a missile a
+// player fired on by that player's lag (NNBuild, --zeroping projectiles:
+// weapon.cpp).
+void actProcessMissileMove(int nSprite)
+{
+    spritetype *pSprite = &sprite[nSprite];
+
+    if (pSprite->flags & 32)
+        return;
+    viewBackupSpriteLoc(nSprite, pSprite);
+    if ((pSprite->type != kMissileShell) && (pSprite->type != kMissileBullet)) // if regular missile sprites
+    {
+        int hit = MoveMissile(pSprite);
+        if (hit >= 0)
+            actImpactMissile(pSprite, hit);
+    }
+    else // bullet projectile sprites
+    {
+        MoveMissileBullet(pSprite);
+    }
+}
+
 void actProcessSprites(void)
 {
     int nSprite;
@@ -6267,195 +6467,11 @@ void actProcessSprites(void)
     }
     for (nSprite = headspritestat[kStatThing]; nSprite >= 0; nSprite = nextspritestat[nSprite])
     {
-        spritetype *pSprite = &sprite[nSprite];
-
-        if (pSprite->flags & 32)
-            continue;
-        int nSector = pSprite->sectnum;
-        int nXSprite = pSprite->extra;
-        dassert(nXSprite > 0 && nXSprite < kMaxXSprites);
-        int nXSector = sector[nSector].extra;
-        XSECTOR *pXSector = NULL;
-        if (nXSector > 0)
-        {
-            dassert(nXSector > 0 && nXSector < kMaxXSectors);
-            dassert(xsector[nXSector].reference == nSector);
-            pXSector = &xsector[nXSector];
-        }
-        if (pXSector && pXSector->panVel && (pXSector->panAlways || pXSector->state || pXSector->busy))
-        {
-            int nType = pSprite->type - kThingBase;
-            THINGINFO *pThingInfo = &thingInfo[nType];
-            if (pThingInfo->flags & 1)
-
-                pSprite->flags |= 1;
-            if (pThingInfo->flags & 2)
-
-                pSprite->flags |= 4;
-        }
-
-        if (pSprite->flags&3)
-        {
-            viewBackupSpriteLoc(nSprite, pSprite);
-            if (pXSector && pXSector->panVel)
-            {
-                int top, bottom;
-                GetSpriteExtents(pSprite, &top, &bottom);
-                if (getflorzofslope(nSector, pSprite->x, pSprite->y) <= bottom)
-                {
-                    int angle = pXSector->panAngle;
-                    int speed = 0;
-                    if (pXSector->panAlways || pXSector->state || pXSector->busy)
-                    {
-                        speed = pXSector->panVel << 9;
-                        if (!pXSector->panAlways && pXSector->busy)
-                            speed = mulscale16(speed, pXSector->busy);
-                    }
-                    if (sector[nSector].floorstat&64)
-                        angle = (angle+GetWallAngle(sector[nSector].wallptr)+512)&2047;
-                    int dx = mulscale30(speed, Cos(angle));
-                    int dy = mulscale30(speed, Sin(angle));
-                    xvel[nSprite] += dx;
-                    yvel[nSprite] += dy;
-                }
-            }
-            actAirDrag(pSprite, 128);
-
-            if (((pSprite->index>>8)&15) == (gFrame&15) && (pSprite->flags&2))
-                pSprite->flags |= 4;
-            if ((pSprite->flags&4) || xvel[nSprite] || yvel[nSprite] || zvel[nSprite] ||
-                velFloor[pSprite->sectnum] || velCeil[pSprite->sectnum])
-            {
-                int hit = MoveThing(pSprite);
-                if (hit)
-                {
-                    int nXSprite = pSprite->extra;
-                    if (nXSprite)
-                    {
-                        XSPRITE *pXSprite = &xsprite[nXSprite];
-                        if (pXSprite->Impact)
-                            trTriggerSprite(nSprite, pXSprite, kCmdOff, ((hit & 0xc000) == 0xc000) ? (hit & 0x3fff) : kCauserGame);
-                        switch (pSprite->type) {
-                        case kThingDripWater:
-                        case kThingDripBlood:
-                            MakeSplash(pSprite, pXSprite);
-                            break;
-                        #ifdef NOONE_EXTENSIONS
-                        case kModernThingThrowableRock:
-                            seqSpawn(24, 3, nXSprite, -1);
-                            if ((hit & 0xc000) == 0xc000)
-                            {
-                                pSprite->xrepeat = 32;
-                                pSprite->yrepeat = 32;
-                                int nObject = hit & 0x3fff;
-                                dassert(nObject >= 0 && nObject < kMaxSprites);
-                                spritetype * pObject = &sprite[nObject];
-                                actDamageSprite(actSpriteOwnerToSpriteId(pSprite), pObject, kDamageFall, pXSprite->data1);
-                            }
-                            break;
-                        #endif
-                        case kThingBone:
-                            seqSpawn(24, 3, nXSprite, -1);
-                            if ((hit&0xc000) == 0xc000)
-                            {
-                                int nObject = hit & 0x3fff;
-                                dassert(nObject >= 0 && nObject < kMaxSprites);
-                                spritetype *pObject = &sprite[nObject];
-                                actDamageSprite(actSpriteOwnerToSpriteId(pSprite), pObject, kDamageFall, 12);
-                            }
-                            break;
-                        case kThingPodGreenBall:
-                            if ((hit&0xc000) == 0x4000)
-                            {
-                                actRadiusDamage(actSpriteOwnerToSpriteId(pSprite), pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum, 200, 1, 20, kDamageExplode, 6, 0);
-                            }
-                            else
-                            {
-                                int nObject = hit & 0x3fff;
-                                if (((hit&0xc000) == 0xc000) || (VanillaMode() && (nObject >= 0 && nObject < 4096)))
-                                {
-                                    dassert(nObject >= 0 && nObject < kMaxSprites);
-                                    spritetype *pObject = &sprite[nObject];
-                                    actDamageSprite(actSpriteOwnerToSpriteId(pSprite), pObject, kDamageFall, 12);
-                                }
-                            }
-                            evPost(pSprite->index, 3, 0, kCallbackFXPodBloodSplat);
-                            break;
-                        case kThingPodFireBall:
-                            actExplodeSprite(pSprite);
-                            break;
-                        case kThingDroppedLifeLeech: // allow player to kill enemies with thrown lifeleech
-                        {
-                            if (!WeaponsNotBlood() || VanillaMode())
-                                break;
-                            int nObject = hit & 0x3fff;
-                            if (((hit & 0xc000) != 0xc000) || !spriRangeIsFine(nObject))
-                                break;
-                            spritetype *pObject = &sprite[nObject];
-                            const int nOwner = actSpriteOwnerToSpriteId(pSprite);
-                            int speed = approxDist(xvel[pSprite->index], yvel[pSprite->index]);
-                            speed = min(mulscale30r(speed, 0x10000), 125); // clamp values to a reasonable value
-                            if (nOwner == nObject) // stop hitting yourself
-                            {
-                                xvel[pObject->index] = xvel[pSprite->index] >> 2; // push player back
-                                yvel[pObject->index] = yvel[pSprite->index] >> 2;
-                                xvel[pSprite->index] = -xvel[pSprite->index] >> 2; // invert direction and slow down
-                                yvel[pSprite->index] = -yvel[pSprite->index] >> 2;
-                                if (speed > 30)
-                                    sfxPlay3DSound(pSprite, 357, 0, 0); // zombie head sfx
-                                break;
-                            }
-                            if ((speed < 5) || !IsDudeSprite(pObject)) // if too slow or hit a non-dude sprite, break
-                            {
-                                xvel[pSprite->index] = -xvel[pSprite->index] >> 1; // invert direction and slow down
-                                yvel[pSprite->index] = -yvel[pSprite->index] >> 1;
-                                if (pObject->type >= kThingBase && pObject->type < kThingMax) // do damage to thing sprite
-                                    actDamageSprite(nOwner, pObject, kDamageFall, speed * 3);
-                                break;
-                            }
-                            actDamageSprite(nOwner, pObject, (speed < 110) ? kDamageFall : kDamageExplode, speed * 12);
-                            xvel[pObject->index] = xvel[pSprite->index] >> 2; // push enemy back
-                            yvel[pObject->index] = yvel[pSprite->index] >> 2;
-                            yvel[pObject->index] += 58254;
-                            xvel[pSprite->index] = -xvel[pSprite->index] >> 2; // invert direction and slow down
-                            yvel[pSprite->index] = -yvel[pSprite->index] >> 2;
-                            bool playKickSfx = true;
-                            if (pObject->extra > 0) // if object has extra
-                            {
-                                XSPRITE *pXObject = &xsprite[pObject->extra];
-                                if (pXObject->health <= 0) // if killed enemy, play meaty sfx
-                                {
-                                    sfxPlay3DSound(pSprite, 318 + Random(1), 0, 0);
-                                    playKickSfx = false; // don't play two sounds at once
-                                }
-                            }
-                            if (playKickSfx && (speed > 30))
-                                sfxPlay3DSound(pSprite, 357, 0, 0); // zombie head sfx
-                            break;
-                        }
-                        }
-                    }
-                }
-            }
-        }
+        actProcessThingMove(nSprite);
     }
     for (nSprite = headspritestat[kStatProjectile]; nSprite >= 0; nSprite = nextspritestat[nSprite])
     {
-        spritetype *pSprite = &sprite[nSprite];
-
-        if (pSprite->flags & 32)
-            continue;
-        viewBackupSpriteLoc(nSprite, pSprite);
-        if ((pSprite->type != kMissileShell) && (pSprite->type != kMissileBullet)) // if regular missile sprites
-        {
-            int hit = MoveMissile(pSprite);
-            if (hit >= 0)
-                actImpactMissile(pSprite, hit);
-        }
-        else // bullet projectile sprites
-        {
-            MoveMissileBullet(pSprite);
-        }
+        actProcessMissileMove(nSprite);
     }
     for (nSprite = headspritestat[kStatExplosion]; nSprite >= 0; nSprite = nextspritestat[nSprite])
     {

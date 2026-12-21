@@ -1004,6 +1004,7 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 
     G_DoInterpolations(smoothRatio);
     G_AnimateCamSprite(smoothRatio);
+    NNB_AheadDrawBegin(smoothRatio);   // NNBuild: what this player did, as the match will have it (zero ping)
 
     if (ud.camerasprite >= 0)
     {
@@ -1577,6 +1578,7 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
         }
     }
 
+    NNB_AheadDrawEnd();
     G_RestoreInterpolations();
 
     if (!RRRA || !g_fogType)
@@ -6388,7 +6390,7 @@ static int32_t g_RTSPlaying;
 // Returns: started playing?
 extern int G_StartRTS(int lumpNum, int localPlayer)
 {
-    if (!ud.lockout && ud.config.SoundToggle &&
+    if (!ud.lockout && ud.config.SoundToggle && !g_nnbAhead &&
         RTS_IsInitialized() && g_RTSPlaying == 0 && (ud.config.VoiceToggle & (localPlayer ? 1 : 4)))
     {
         char *const pData = (char *)RTS_GetSound(lumpNum - 1);
@@ -8952,6 +8954,7 @@ MAIN_LOOP_RESTART:
         {
             int const smoothRatio = calc_smoothratio(totalclock, ototalclock);
 
+            Net_AheadFrame();   // NNBuild, zero ping: the match run ahead (net_ahead.cpp)
             G_DrawRooms(screenpeek, smoothRatio);
             if (videoGetRenderMode() >= REND_POLYMOST)
                 G_DrawBackground();
@@ -9068,18 +9071,33 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
 
 static int G_DoMoveThings_(void);
 
+int g_nnbSimDepth;   // NNBuild: >0 while a tick of the match runs (not the match run ahead's, net_ahead.cpp)
+
 // NNBuild: the demo being recorded (matchdemo.cpp) has every tick that was run.
 int G_DoMoveThings(void)
 {
     RR_DemoTickBegin();
+    ++g_nnbSimDepth;
     int const ended = G_DoMoveThings_();
+    --g_nnbSimDepth;
     RR_DemoTickEnd();
     return ended;
 }
 
+// NNBuild, zero ping: one of the game's ticks as the match run ahead has it
+// (glue/nnbahead.h, net_ahead.cpp). False: the run is to stop (the level
+// ended in it).
+bool G_AheadTick(void)
+{
+    uint8_t const gm = g_player[myconnectindex].ps->gm;
+    int const r = G_DoMoveThings_();
+    return r == 0 && g_player[myconnectindex].ps->gm == gm;
+}
+
 static int G_DoMoveThings_(void)
 {
-    Net_ResyncBeforeTick();  // NNBuild: state sync, the sound of a tick that is not run again
+    if (!g_nnbAhead)
+        Net_ResyncBeforeTick();  // NNBuild: state sync, the sound of a tick that is not run again
 
     if (DEER)
         sub_579A0();
@@ -9089,7 +9107,7 @@ static int G_DoMoveThings_(void)
     // Moved lower so it is restored correctly by demo diffs:
     //if (g_earthquakeTime > 0) g_earthquakeTime--;
 
-    if (g_RTSPlaying > 0)
+    if (g_RTSPlaying > 0 && !g_nnbAhead)   // NNBuild: (this computer's, not the run ahead's: net_ahead.cpp)
         g_RTSPlaying--;
 
     for (int & i : user_quote_time)
@@ -9161,24 +9179,36 @@ static int G_DoMoveThings_(void)
     //    randomseed = ticrandomseed;
 
     for (bssize_t TRAVERSE_CONNECT(i))
-        Bmemcpy(g_player[i].inputBits, &inputfifo[movefifoplc&(MOVEFIFOSIZ-1)][i], sizeof(input_t));
+    {
+        // NNBuild, the match run ahead (glue/nnbahead.h): what inputs this
+        // computer has, and none after them.
+        if (g_nnbAhead)
+            Net_AheadInput(i, g_player[i].inputBits);
+        else
+            Bmemcpy(g_player[i].inputBits, &inputfifo[movefifoplc&(MOVEFIFOSIZ-1)][i], sizeof(input_t));
+    }
 
     // NNBuild: a host that only watches does nothing in the world, whatever
     // reaches its program (on every machine, so all run the same).
     if (P_Spectates(connecthead))
         Bmemset(g_player[connecthead].inputBits, 0, sizeof(input_t));
 
-    RR_DemoTickInputs();
+    if (!g_nnbAhead)
+    {
+        RR_DemoTickInputs();
 
-    Net_RewindRecord();   // NNBuild, lag compensation: where everybody is at the start of this tick
-    NNB_ZpTick();
+        Net_RewindRecord();   // NNBuild, lag compensation: where everybody is at the start of this tick
+        if (ud.multimode > 1)
+            g_nnbZpMatch = Net_ZpMatchOf(*g_player[myconnectindex].inputBits);   // the host's --zeroping projectiles, environment
+        NNB_ZpTick();
+    }
 
     movefifoplc++;
 
     G_UpdateInterpolations();
 
     // NNBuild: players who leave the match at this tick (their input says so)
-    for (int i = connecthead; i >= 0; )
+    for (int i = g_nnbAhead ? -1 : connecthead; i >= 0; )
     {
         int const next = connectpoint2[i];
 
@@ -9215,7 +9245,7 @@ static int G_DoMoveThings_(void)
             desyncAt = NNB_SyncTestFaultTick("RR_DESYNC_AT");   // glue/nnbsynccheck.h
         }
 
-        if (desyncAt > 0 && g_moveThingsCount == (uint32_t)desyncAt)
+        if (desyncAt > 0 && g_moveThingsCount == (uint32_t)desyncAt && !g_nnbAhead)
         {
             LOG_F(WARNING, "RR_DESYNC_AT: spoiling the random numbers at tick %d", desyncAt);
             randomseed += 12345;
@@ -9233,7 +9263,7 @@ static int G_DoMoveThings_(void)
             desyncNext = desyncEvery;
         }
 
-        if (desyncEvery > 0 && myconnectindex != connecthead && !Net_ResyncQuiet() && (int)g_moveThingsCount >= desyncNext)
+        if (desyncEvery > 0 && myconnectindex != connecthead && !Net_ResyncQuiet() && !g_nnbAhead && (int)g_moveThingsCount >= desyncNext)
         {
             desyncNext = g_moveThingsCount + desyncEvery;
             LOG_F(WARNING, "NNB_DESYNC_EVERY: spoiling the random numbers at tick %d", (int)g_moveThingsCount);
@@ -9250,7 +9280,7 @@ static int G_DoMoveThings_(void)
             endLevelAt = env ? Batoi(env) : 0;
         }
 
-        if (endLevelAt > 0 && g_moveThingsCount == (uint32_t)endLevelAt
+        if (endLevelAt > 0 && g_moveThingsCount == (uint32_t)endLevelAt && !g_nnbAhead
             && !(g_player[myconnectindex].ps->gm & MODE_EOL))
         {
             LOG_F(INFO, "RR_ENDLEVEL_AT: ending the level at tick %d of it", endLevelAt);
@@ -9258,7 +9288,8 @@ static int G_DoMoveThings_(void)
         }
     }
 
-    Net_GetSyncStat();
+    if (!g_nnbAhead)
+        Net_GetSyncStat();
 
     g_moveThingsCount++;
 
@@ -9303,7 +9334,8 @@ static int G_DoMoveThings_(void)
     if (ud.pause_on == 0 && P_FirstPlayingPlayer() >= 0)
         G_MoveWorld();
 
-    Net_CorrectPrediction();
+    if (!g_nnbAhead)
+        Net_CorrectPrediction();
 
     //if (g_netServer)
     //    Net_SendServerUpdates();

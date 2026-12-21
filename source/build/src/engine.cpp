@@ -15,6 +15,12 @@
 # include <emscripten.h>
 #endif
 #include "../../glue/nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
+
+// NNBuild: zero ping's state and the match run ahead's, one for every game
+// (glue/nnbzeroping.h, glue/nnbahead.h): this file's sprite hook and the game
+// being played see the same.
+nnb_zeroping_t g_nnbZp;
+nnb_ahead_t *g_nnbAheadState;
 #include "cache1d.h"
 #include "colmatch.h"
 #include "common.h"

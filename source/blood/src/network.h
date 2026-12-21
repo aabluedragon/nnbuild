@@ -139,6 +139,17 @@ void netRewindRecord(void);     // the start of a tick: where every player's spr
 void netRewindAimOfLastTick(bool bLastTick);   // WeaponProcess: what is fired now was aimed in the tick before
 int netRewindOthers(int nPlayer, NETREWOUND *pOut, bool bAim = false, int *pnAge = NULL);   // the others go where the player saw them ...
 void netRewindBack(NETREWOUND const *pList, int nCount);                                    // ... and back
+int netRewindOthersAt(int nPlayer, int nAt, NETREWOUND *pOut);
+extern int gBloodSimDepth;      // in a tick of the match (ProcessFrame, blood.cpp) or of a run of it ahead
+// The match run ahead (zero ping: glue/nnbahead.h; net_ahead.cpp).
+bool netAheadSave(void);
+bool netAheadRestore(void);
+bool netAheadTick(bool bMine);
+int netAheadTickNow(void);
+int netAheadInputEnd(void);
+bool netAheadMine(int nFrom, int nTo);
+bool netAheadNotNow(void);   // the others go where they stood at tick <nAt>
+int netRewindAge(int nTick, int p);    // how old player <p>'s view was in its input of tick <nTick> (0 in lockstep)
 bool netLateJoinClient(void);   // a joining player: wait for the state of the match and load it
 void netResetState(void);
 void netResetToSinglePlayer(void);

@@ -33,6 +33,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "sound.h"
 #include "renderlayer.h"
 
+extern int g_nnbAhead;   // NNBuild, mmulti.cpp: the match is run ahead (glue/nnbahead.h): nothing is heard
+
 
 int32_t SoundToggle;
 int32_t MusicToggle;
@@ -271,7 +273,7 @@ void sndKillSound(SAMPLE2D *pChannel);
 
 void sndStartSample(const char *pzSound, int nVolume, int nChannel, int nRate)
 {
-    if (!SoundToggle)
+    if (!SoundToggle || g_nnbAhead)
         return;
     if (!strlen(pzSound))
         return;
@@ -298,7 +300,7 @@ void sndStartSample(const char *pzSound, int nVolume, int nChannel, int nRate)
 
 void sndStartSample(unsigned int nSound, int nVolume, int nChannel, bool bLoop)
 {
-    if (!SoundToggle)
+    if (!SoundToggle || g_nnbAhead)
         return;
     dassert(nChannel >= -1 && nChannel < kChannelMax);
     if ((nSound == 3017) && gGameOptions.bQuadDamagePowerup && !VanillaMode()) // if quad damage is active, do not play quote about having two guns
@@ -346,7 +348,7 @@ void sndStartSample(unsigned int nSound, int nVolume, int nChannel, bool bLoop)
 
 void sndStartWavID(unsigned int nSound, int nVolume, int nChannel)
 {
-    if (!SoundToggle)
+    if (!SoundToggle || g_nnbAhead)
         return;
     dassert(nChannel >= -1 && nChannel < kChannelMax);
     if ((nSound == 3017) && gGameOptions.bQuadDamagePowerup && !VanillaMode()) // if quad damage is active, do not play quote about having two guns

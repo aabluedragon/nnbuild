@@ -422,6 +422,232 @@ static nnb_zpimpact_t Proj_ImpactOf(hitdata_t const &hit, int const tile, int co
     return i;
 }
 
+// Ion Fury: Aftershock draws a bullet's trail, from the gun to where the bullet
+// hit, when the bullet's spark is made (its scripts: EVENT_EGS of BULLET, the
+// states S_Spawn_SlopedTrail and S_SlopedTrail; base Ion Fury has none). Run
+// ahead, no spark is made: the same trail is worked out here the way those
+// scripts do it, with their numbers, and drawn at once (Proj_ShowFuryTrail).
+// The match's trail of that shot is then left out of the picture
+// (Proj_HideShown).
+typedef struct
+{
+    bool    have;
+    int32_t tile[3], offset, toffset, xrepeat, overlap, lifetime, dist, endGradient, endGap, startGap, startGradient, minZ, maxSprites, minigun;
+} furytrail_t;
+
+static furytrail_t const &Proj_FuryTrail(void)
+{
+    static furytrail_t t;
+    static int32_t labelsSeen = -1;
+    if (labelsSeen == g_labelCnt)
+        return t;
+    labelsSeen = g_labelCnt;
+    auto const value = [](char const *name, int32_t fallback, int type) -> int32_t {
+        for (int i = 0; i < g_labelCnt && label && labeltype; i++)
+            if ((labeltype[i] & type) && !Bstrcmp(label + (i << 6), name))
+                return type == LABEL_STATE ? 1 : labelcode[i];
+        return fallback;
+    };
+    auto const define = [&](char const *name, int32_t fallback) { return value(name, fallback, LABEL_DEFINE); };
+    t.have = FURY && value("S_Spawn_SlopedTrail", 0, LABEL_STATE) && define("A_SLOPEDTRAIL_1", -1) > 0;
+    t.tile[0]       = define("A_SLOPEDTRAIL_1", 5290);
+    t.tile[1]       = define("A_SLOPEDTRAIL_2", 5294);
+    t.tile[2]       = define("A_SLOPEDTRAIL_3", 5302);
+    t.offset        = define("SLOPEDTRAIL_OFFSET", 224);
+    t.toffset       = define("SLOPEDTRAIL_TOFFSET", -256);
+    t.xrepeat       = define("SLOPEDTRAIL_XREPEAT", 6);
+    t.overlap       = max(1, define("SLOPEDTRAIL_OVERLAP_FACTOR", 16));
+    t.lifetime      = max(1, define("SLOPEDTRAIL_LIFETIME", 6));
+    t.dist          = max(64, define("SLOPEDTRAIL_DIST", 4096));
+    t.endGradient   = define("SLOPEDTRAIL_END_GRADIENT_DIST", -2048);
+    t.endGap        = define("SLOPEDTRAIL_END_GAP_DIST", -256);
+    t.startGap      = define("SLOPEDTRAIL_START_GAP_DIST", 256);
+    t.startGradient = define("SLOPEDTRAIL_START_GRADIENT_DIST", 2048);
+    t.minZ          = define("SLOPEDTRAIL_MIN_Z_DIST", 256);
+    t.maxSprites    = define("SLOPEDTRAIL_MAXSPRITES", 32);
+    t.minigun       = define("WEAPON_MINIGUN", 4);
+    if (t.have)   // (the trail's pieces are the zero ping ledger's to show, not the run ahead's)
+    {
+        NNB_ZpKind(t.tile[0], 4);
+        NNB_ZpKind(t.tile[1], 8);
+        NNB_ZpKind(t.tile[2], 8);
+    }
+    return t;
+}
+
+// A piece of the trail, each tick of its life (S_SlopedTrail; <counter> is its tick).
+static void Proj_FuryTrailDress(nnb_zpimpact_t const &i, int const counter, tspriteptr_t t)
+{
+    auto const &ft    = Proj_FuryTrail();
+    int const   piece = i.data[0];    // 0: the middle, 1: where it begins (A_SLOPEDTRAIL_2), 2: near the eyes (_3)
+    int const   v     = counter + i.data[1];
+
+    t->xrepeat = clamp((ft.lifetime - counter) * ft.xrepeat / ft.lifetime, 0, 255);
+    t->shade   = clamp((counter << 5) / ft.lifetime, -128, 127);
+    if (piece == 1)
+    {
+        if (v > 7)
+            t->xrepeat = 0;
+        else
+            t->picnum = v < 0 ? ft.tile[0] + (v & 3) : ft.tile[1] + v;
+    }
+    else if (piece == 2)
+    {
+        if (v < 0)
+            t->cstat |= CSTAT_SPRITE_INVISIBLE;
+        else
+            t->picnum = v > 7 ? ft.tile[0] + (v & 3) : ft.tile[2] + v;
+    }
+    else
+        t->picnum = ft.tile[0] + (v & 3);
+    t->xoffset = (int8_t)i.data[2];   // a sloped sprite's slope
+    t->yoffset = (int8_t)(i.data[2] >> 8);
+}
+
+// This player's shot, run ahead, hit <hit>: its trail (S_Spawn_SlopedTrail).
+static void Proj_ShowFuryTrail(hitdata_t const &hit, int const playerNum, int const shootAng)
+{
+    auto const &ft = Proj_FuryTrail();
+    if (!ft.have || hit.sect < 0)
+        return;
+    auto const pPlayer = g_player[playerNum].ps;
+    auto const hyp     = [](int32_t a, int32_t b) {
+        int64_t const sq = (int64_t)a * a + (int64_t)b * b;
+        return sq > (int64_t)INT32_MAX ? (int32_t)std::sqrt((double)sq) : (int32_t)ksqrt((uint32_t)sq);
+    };
+
+    // From the gun...
+    int32_t x = pPlayer->pos.x, y = pPlayer->pos.y, z = pPlayer->pos.z + pPlayer->pyoff + 1024;
+    int32_t offset = ft.offset;
+    if (pPlayer->curr_weapon == ft.minigun)
+    {
+        int32_t const r = mulscale16(wrand() & 0xffff, 31);
+        offset = 320 + r * r;
+    }
+    x += sintable[(shootAng + 860) & 2047] / offset;
+    y += sintable[(shootAng + 348) & 2047] / offset;
+    z += ft.toffset;
+
+    // ...to the hit, along the angle between the two.
+    int32_t   dx = hit.x - x, dy = hit.y - y;
+    int const ang = getangle(dx, dy);
+    int32_t   dist2 = hyp(dx, dy);
+    int32_t   hitZ  = hit.z;
+    dx = mulscale14(sintable[(ang + 512) & 2047], dist2);
+    dy = mulscale14(sintable[ang & 2047], dist2);
+    int32_t const dz = hitZ - z;
+    dist2 = hyp(dx, dy);
+    if (dist2 <= 0)
+        return;
+    int32_t const dist3 = clamp(hyp(dist2, dz >> 4), 0, 102400);
+    int32_t slope = (-dz << 8) / dist2;
+    if (!slope)
+        slope = 1;
+
+    // Kept above or below the eyes of the player nearest to the hit, and
+    // faded out before them (the scripts' "player[]" in the spark's EVENT_EGS:
+    // A_FindPlayer of the spark, with A_PlayerDistance; a spritetype of our own
+    // cannot be made for it: its fields note every write for the prediction).
+    int nearNum = G_GetFirstPlayingPlayer(), nearDist = INT32_MAX;
+    if (ud.multimode > 1 || g_netServerDedicated)
+        for (int PLAYING_PLAYERS(j))
+        {
+            auto const p = g_player[j].ps;
+            int const  d = klabs(p->opos.x - hit.x) + klabs(p->opos.y - hit.y) + (klabs(p->opos.z - hit.z + (28 << 8)) >> 4);
+            if (d < nearDist && (unsigned)p->i < MAXSPRITES && sprite[p->i].extra > 0)
+                nearNum = j, nearDist = d;
+        }
+    auto const pNear = g_player[nearNum >= 0 ? nearNum : playerNum].ps;
+    int32_t const eyeZ  = pNear->pos.z + pNear->pyoff;
+    int32_t const pdx   = pNear->pos.x - x, pdy = pNear->pos.y - y, pdz = eyeZ - z;
+    int32_t const pdist2 = hyp(pdx, pdy);
+    int32_t const pdist3 = hyp(pdist2, pdz >> 4);
+    int32_t const cross  = (int32_t)((int64_t)(hitZ - z) * pdist2 / dist2) + z - eyeZ;
+    if (cross < ft.minZ && cross > -ft.minZ)
+    {
+        int32_t const shift = (cross < 0 ? -ft.minZ : ft.minZ) - cross;
+        z += shift;
+        hitZ += shift;
+    }
+
+    int32_t curr = 0;
+    int     count = 0;
+    for (int rounds = 0; curr < dist3 && count < ft.maxSprites && rounds < 4 * ft.maxSprites; rounds++)
+    {
+        int     piece = 0;      // -1: a gap
+        int32_t len   = ft.dist;
+        int32_t const start = curr - pdist3;
+        if (start < ft.endGradient && curr + len > ft.endGradient)
+            len = pdist3 + ft.endGradient - curr;
+        else if (start < ft.endGap)
+            piece = 2, len = pdist3 + ft.endGap - curr;
+        else if (start < 0)
+            piece = -1, len = pdist3 - curr;
+        else if (start < ft.startGap)
+            piece = -1, len = pdist3 + ft.startGap - curr;
+        else if (start < ft.startGradient)
+            piece = 1, len = pdist3 + ft.startGradient - curr;
+        if (len <= 0)
+            break;
+        if (piece >= 0)
+        {
+            int32_t s = curr, e = curr + len;
+            int32_t const o = (e - s) / ft.overlap;
+            s = max(s - o, 0);
+            e = min(e + o, dist3);
+            int32_t const mid = (s + e) >> 1;
+
+            nnb_zpimpact_t i = {};
+            i.x    = scale(mid, dx, dist3) + x;
+            i.y    = scale(mid, dy, dist3) + y;
+            i.z    = scale(mid, dz, dist3) + z;
+            i.sect = hit.sect;
+            updatesector(i.x, i.y, &i.sect);
+            i.ang        = ang;
+            i.picnum     = ft.tile[piece];
+            i.frames     = ft.lifetime;
+            i.msPerFrame = 1000 / REALGAMETICSPERSEC;
+            i.cstat      = (wrand() & 1) ? 54 : 50;
+            i.xrepeat    = ft.xrepeat;
+            i.yrepeat    = clamp((e - s) >> 6, 1, 255);
+            i.blend      = 129;
+            i.data[0]    = piece;
+            i.data[1]    = mulscale16(wrand() & 0xffff, 3) + (piece == 1 ? 2 : piece == 2 ? -2 : 0);
+            i.data[2]    = slope;
+            i.dress      = Proj_FuryTrailDress;
+            NNB_ZpImpact(i);
+            count++;
+        }
+        curr += len;
+    }
+    static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;   // testing aid
+    if (log)
+        fprintf(stderr, "zeroping trail: shown, %d pieces, at %u ms (near %d at %d of %d)\n", count, (unsigned)timerGetTicks(), nearNum, pdist3, dist3);
+}
+
+// The match's trail of spark <spark> (S_Spawn_SlopedTrail): its pieces.
+static void Proj_HideFuryTrail(int const spark)
+{
+    auto const &ft = Proj_FuryTrail();
+    if (!ft.have || (unsigned)spark >= MAXSPRITES)
+        return;
+    int hidden = 0;
+    for (int i = 0; i < MAXSPRITES; i++)
+    {
+        auto const &s = sprite[i];
+        if (s.statnum < MAXSTATUS && s.owner == spark && i != spark
+            && ((s.picnum >= ft.tile[0] && s.picnum < ft.tile[0] + 4) || (s.picnum >= ft.tile[1] && s.picnum < ft.tile[1] + 8)
+                || (s.picnum >= ft.tile[2] && s.picnum < ft.tile[2] + 8)))
+        {
+            NNB_ZpHide(i);
+            hidden++;
+        }
+    }
+    static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;   // testing aid
+    if (log)
+        fprintf(stderr, "zeroping trail: the match's left out, %d pieces, at %u ms\n", hidden, (unsigned)timerGetTicks());
+}
+
 // What the player's own shot, run ahead of the match, does where it hits. The
 // trace was made in the predicted copy of the game; nothing is changed in it.
 static void Proj_ShowHit(hitdata_t const &hit, int const projecTile, int const zvel, int const puffTile, int const puffSize)
@@ -483,15 +709,18 @@ static void Proj_ShowHit(hitdata_t const &hit, int const projecTile, int const z
 }
 
 // The match plays this player's shot: what it hit was shown before, so its
-// sprites <a> and <b> are left out of the picture.
-static void Proj_HideShown(int const playerNum, int const hitSprite, int const a, int const b = -1)
+// sprites <a> and <b> are left out of the picture, and the trail of its spark
+// <spark> (Ion Fury: Aftershock).
+static void Proj_HideShown(int const playerNum, int const hitSprite, int const a, int const b = -1, int const spark = -1)
 {
-    if (playerNum != myconnectindex || numplayers < 2 || !g_nnbZeroPing || oldnet_predicting)
+    if (playerNum != myconnectindex || numplayers < 2 || !g_nnbZeroPing || oldnet_predicting || g_nnbAhead)
         return;
     if (NNB_ZpMatchHit(movefifoplc - 1, hitSprite >= 0 && Proj_Bleeds(hitSprite)))
     {
         NNB_ZpHide(a);
         NNB_ZpHide(b);
+        if (FURY)
+            Proj_HideFuryTrail(spark);
     }
 }
 
@@ -816,10 +1045,11 @@ static int P_PostFireHitscan(int playerNum, int const spriteNum, hitdata_t* cons
         {
             sprite[spriteNum].xrepeat = 0;
             sprite[spriteNum].yrepeat = 0;
+            Proj_HideShown(playerNum, -1, spriteNum, -1, spriteNum);   // NNBuild: its trail (into the sky)
             return -1;
         }
 
-        Proj_HideShown(playerNum, -1, spriteNum, Proj_MaybeSpawn(spriteNum, spawnTile, hitData));
+        Proj_HideShown(playerNum, -1, spriteNum, Proj_MaybeSpawn(spriteNum, spawnTile, hitData), spriteNum);
     }
     else if (hitData->sprite >= 0)
     {
@@ -833,11 +1063,11 @@ static int P_PostFireHitscan(int playerNum, int const spriteNum, hitdata_t* cons
             sprite[jibSprite].xvel = 16;
             sprite[jibSprite].xrepeat = sprite[jibSprite].yrepeat = 24;
             sprite[jibSprite].ang += 64 - (krand() & 127);
-            Proj_HideShown(playerNum, hitData->sprite, jibSprite);
+            Proj_HideShown(playerNum, hitData->sprite, jibSprite, -1, spriteNum);
         }
         else
         {
-            Proj_HideShown(playerNum, hitData->sprite, spriteNum, Proj_MaybeSpawn(spriteNum, spawnTile, hitData));
+            Proj_HideShown(playerNum, hitData->sprite, spriteNum, Proj_MaybeSpawn(spriteNum, spawnTile, hitData), spriteNum);
         }
 
         if (playerNum >= 0 && CheckShootSwitchTile(sprite[hitData->sprite].picnum))
@@ -850,7 +1080,7 @@ static int P_PostFireHitscan(int playerNum, int const spriteNum, hitdata_t* cons
     {
         auto const hitWall = (uwallptr_t)&wall[hitData->wall];
 
-        Proj_HideShown(playerNum, -1, spriteNum, Proj_MaybeSpawn(spriteNum, spawnTile, hitData));
+        Proj_HideShown(playerNum, -1, spriteNum, Proj_MaybeSpawn(spriteNum, spawnTile, hitData), spriteNum);
 
         if (CheckDoorTile(hitWall->picnum) == 1)
             goto SKIPBULLETHOLE;
@@ -1979,7 +2209,11 @@ static void A_ShowShotAhead(int const spriteNum, int const playerNum, int const 
 
     for (int i = 0; i < numHits; i++)
         if (range <= 0 || klabs(startPos.x - hits[i].x) + klabs(startPos.y - hits[i].y) <= range)
+        {
             Proj_ShowHit(hits[i], projecTile, zvel, puffTile, puffSize);
+            if (FURY && !knee)
+                Proj_ShowFuryTrail(hits[i], playerNum, shootAng);
+        }
 }
 
 int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
@@ -2038,7 +2272,7 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
     // Lag compensation (glue/nnbrewind.h): for a player's shot that hits at
     // once, the other players stand where that player saw them.
     bool const custom = A_CheckSpriteTileFlags(projecTile, SFLAG_PROJECTILE);
-    if (g_nnbZeroPing && numplayers > 1 && playerNum == myconnectindex)
+    if (g_nnbZeroPing && numplayers > 1 && playerNum == myconnectindex && !g_nnbAhead)
     {
         bool bullet, knee;
         Proj_HitsAtOnce(projecTile, custom, bullet, knee);
@@ -2127,5 +2361,7 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
                   : !FURY ? A_ShootHardcoded(spriteNum, projecTile, shootAng, startPos, pSprite, playerNum, pPlayer) : -1;
 #endif
     Net_RewindBack(rewound, numRewound);
+    if (playerNum >= 0 && ret >= 0)
+        A_ProjectileCatchUp(ret, playerNum);   // a projectile: on by the shooter's lag (--zeroping projectiles)
     return ret;
 }

@@ -55,6 +55,9 @@ struct PlayerInput // TODO consider adjusting this for demo compatibility
     fix16_t horizon;
     int8_t nItem;
     int h;
+    // NNBuild: the match's --zeroping fields (glue/nnbzpfields.h), which the
+    // host stamps on every input it plays (nnbnet.cpp). (In the original, a
+    // byte of its own demos that nothing read.)
     char i;
     char field_15[11];
 };
