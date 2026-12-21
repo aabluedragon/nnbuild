@@ -1322,6 +1322,14 @@ ticks from there without a picture. What that asks of a change:
   to (`glue/nnbdemofeed.h`). `--stream-demo` adds to the file on a web server
   (`glue/nnbdemolive.h`); the last chunk of a file names the part the match goes
   on in, also across a server's restart with another mod (`NNB_DemoCarryArg`).
+- One timeline for a match on a web site: a finished part ends with its `DONE`
+  (24 bytes: its ticks, the part it goes on in), so the feed asks for each other
+  part's last 24 bytes alone (`Range: bytes=-24`; a server that gives no part of
+  a file sends all of it, which also works) and `outline()` gives the lengths of
+  all of them. A part still being recorded has no `DONE` yet: its length when it
+  was left, grown with the time since. A moment in another part is gone to with
+  `goTo()` and then the moment in it (`jumpTo`, `jumpAt` in the player);
+  `stay()` takes such a jump back while it is still loading.
 - The container and the list of its chunks: `glue/nnbdemofile.h`.
 - **Tests:** `tests/demo/run.sh [game...] [play|jumps|live|endless|file|late]`, and a match with
   two players and a bad line recorded at both ends. `NNB_DEMOVERIFY=1` compares

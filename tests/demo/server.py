@@ -8,7 +8,8 @@ It shows what a server of live demos has to do:
 PUT <file>: the file begins again. PUT with "Content-Range: bytes <a>-<b>/*": these
 bytes are added to it.
 
-GET <file>: the file as it is, or the part of it that a Range asks for.
+GET <file>: the file as it is, or the part of it that a Range asks for (also its last
+<n> bytes, "bytes=-<n>").
 
 GET /stream/<file>: one answer without an end. The demo's beginning, its last whole
 state, all from its last INDX on, then what is added to it, and after its DONE the
@@ -79,8 +80,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.head(404, 0)
         data = open(p, 'rb').read()
         status, extra, all_ = 200, [], len(data)
-        m = not o.noranges and re.match(r'bytes=(\d+)-(\d*)$', self.headers.get('Range', ''))
-        if m:
+        m = not o.noranges and re.match(r'bytes=(\d*)-(\d*)$', self.headers.get('Range', ''))
+        if m and not m[1] and m[2]:
+            m = (None, str(max(all_ - int(m[2]), 0)), '')       # (its last bytes: "bytes=-<n>")
+        if m and m[1]:
             first, last = int(m[1]), int(m[2]) if m[2] else all_ - 1
             if first >= all_:
                 return self.head(416, 0, [('Content-Range', 'bytes */%d' % all_)])

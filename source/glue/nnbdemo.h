@@ -942,7 +942,7 @@ static inline void NNB_DemoPanelSetup(nnb_demopanel_t *p)
         p->screenH = ydim;
         p->scale = max(1, min((ydim + 240) / 480, xdim / 400));
         p->small = xdim / p->scale < 540;
-        p->height = (p->small ? 52 : 66) * p->scale;
+        p->height = (p->small ? 60 : 66) * p->scale;
         p->shown.clear();
         p->dots.assign((size_t)p->width * (size_t)p->height, 255);
     }
@@ -1039,8 +1039,18 @@ static inline void NNB_DemoPanelDraw(nnb_demopanel_t *p, nnb_demoshow_t const &d
             p->at[b.id] = { x, y, w, h };
         x += w;
     }
-    if (!p->small)
-        NNB_DemoText(p, (p->width - NNB_DemoTextWidth(p, d.hint)) / 2, y + 18 * s, d.hint, p->dim);
+    // The keys, or what goes on. (In a narrow picture shorter: "K:POV M:SAVE MAP", and cut off if need be.)
+    std::string hint = d.hint;
+    auto const shorten = [&](const char *from, const char *to) {
+        if (NNB_DemoTextWidth(p, hint) > barW)
+            for (size_t at = 0; (at = hint.find(from, at)) != std::string::npos; at += strlen(to))
+                hint.replace(at, strlen(from), to);
+    };
+    shorten(": ", ":");
+    shorten(" | ", " ");
+    while (!hint.empty() && NNB_DemoTextWidth(p, hint) > barW)
+        hint.pop_back();
+    NNB_DemoText(p, (p->width - NNB_DemoTextWidth(p, hint)) / 2, y + (p->small ? 16 : 18) * s, hint, p->dim);
 
     if (tilesiz[NNB_DEMO_TILE].x != p->width || tilesiz[NNB_DEMO_TILE].y != p->height || !waloff[NNB_DEMO_TILE])
     {
@@ -1789,6 +1799,14 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
     int pointerX = -1, pointerY = -1;  // the pointer goes away when it has not moved for a while
     double pointerMoved = 0;
 
+    // A match on a web site whose parts' lengths are all known is one timeline,
+    // as are files beside each other. A moment in another part than the one
+    // here is gone to by going to that part first: <jumpTo> (from 0), and there
+    // to <jumpAt>.
+    int jumpTo = -1;
+    int32_t jumpAt = 0;
+    bool outlined = false;
+
     // Another demo of the match, on a web site: p->feed is its feed already.
     auto const otherFeed = [&](bool atEnd) {
         g.hush();
@@ -1796,6 +1814,12 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
         p->level = -2;                 // (something is loaded, but another level)
         following = atEnd && p->feed->live;
         goal = following ? NNB_DemoLiveAt(p) : p->feed->from;
+        if (jumpTo >= 0 && p->feed->partNumber() == jumpTo + 1)
+        {
+            goal = clamp(jumpAt, p->feed->from, NNB_DemoEnd(p));
+            following = p->feed->live && goal >= NNB_DemoLiveAt(p);
+        }
+        jumpTo = -1;
         part = 0;
         if (const char *const why = NNB_DemoEnter(p->in))
             p->error = why;
@@ -1836,6 +1860,8 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
             }
             p->parts[0].ticks = p->feed->ticks;
         }
+        if (jumpTo >= 0 && (!p->feed || p->feed->goingTo() != jumpTo + 1))
+            jumpTo = -1;               // (that part could not be loaded)
         int32_t const end = NNB_DemoEnd(p);
         bool const live = p->feed && p->feed->live;
         int const levelNow = goal >= 0 ? NNB_DemoPartAt(p, goal) : p->part;
@@ -1846,7 +1872,56 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
             if (ended && goal < end)
                 playing = true, ended = false;
         };
-        auto const seekBy = [&](int seconds) { go((goal >= 0 ? goal : NNB_DemoNow(p)) + seconds * p->rate); };
+        // The whole match (<all> ticks, 0: only this part is known), where each part begins, and the moment it is at.
+        std::vector<int32_t> lengths, starts;
+        int32_t all = 0;
+        int const mine = p->feed ? p->feed->partNumber() - 1 : 0;
+        if (p->feed && p->feed->outline(lengths) && mine < (int)lengths.size())
+            for (size_t i = 0; i < lengths.size(); i++)
+            {
+                starts.push_back(all);
+                all += (int)i == mine ? end : lengths[i];
+            }
+        if (all && !outlined)
+        {
+            outlined = true;
+            g.say(("Demo: the match has " + std::to_string(starts.size()) + " maps, " + NNB_DemoClock(all / p->rate) + (live ? " so far." : " in all.")).c_str());
+        }
+        if (jumpTo >= (int)starts.size())
+            jumpTo = -1;
+        int32_t const nowAll = !all ? 0 : jumpTo >= 0 ? starts[(size_t)jumpTo] + jumpAt : starts[(size_t)mine] + (goal >= 0 ? goal : NNB_DemoNow(p));
+        auto const goAll = [&](int32_t to) {
+            if (!all)
+            {
+                go(to);
+                return;
+            }
+            to = clamp(to, 0, all);
+            int i = (int)starts.size() - 1;
+            while (i > 0 && to < starts[(size_t)i])
+                i--;
+            if (i == mine)
+            {
+                if (jumpTo >= 0)
+                    p->feed->stay();
+                jumpTo = -1;
+                if (to - starts[(size_t)i] != NNB_DemoNow(p) || goal >= 0)
+                    go(to - starts[(size_t)i]);
+            }
+            else if (i == jumpTo || p->feed->goTo(i + 1))
+            {
+                jumpTo = i;
+                jumpAt = to - starts[(size_t)i];
+                if (ended)
+                    playing = true, ended = false;
+            }
+        };
+        auto const seekBy = [&](int seconds) {
+            if (all)
+                goAll(nowAll + seconds * p->rate);
+            else
+                go((goal >= 0 ? goal : NNB_DemoNow(p)) + seconds * p->rate);
+        };
         auto const changeSpeed = [&](int by) { speed = clamp(speed + by, 0, (int)ARRAY_SIZE(speeds) - 1); };
         if (!console)
         {
@@ -1861,8 +1936,8 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
             if (NNB_DemoKey(sc_PgDn)) action = NNB_DEMOBUTTON_NEXTMAP;
             if (NNB_DemoKey(sc_UpArrow) || NNB_DemoKey(sc_kpad_8) || NNB_DemoKey(sc_Equals) || NNB_DemoKey(sc_kpad_Plus)) action = NNB_DEMOBUTTON_FASTER;
             if (NNB_DemoKey(sc_DownArrow) || NNB_DemoKey(sc_kpad_2) || NNB_DemoKey(sc_Minus) || NNB_DemoKey(sc_kpad_Minus)) action = NNB_DEMOBUTTON_SLOWER;
-            if (NNB_DemoKey(sc_Home)) go(0);
-            if (NNB_DemoKey(sc_End)) go(end);
+            if (NNB_DemoKey(sc_Home)) goAll(0);
+            if (NNB_DemoKey(sc_End)) goAll(all ? all : end);
             if (NNB_DemoKey(sc_Period) && !playing && goal < 0) go(NNB_DemoNow(p) + 1);
             if (NNB_DemoKey(sc_Comma) && !playing && goal < 0) go(NNB_DemoNow(p) - 1);
         }
@@ -1895,8 +1970,10 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
         if (panel.dragging)
         {
             auto const &bar = panel.at[NNB_DEMOBAR];
-            int32_t const want = (int32_t)((int64_t)end * clamp(px - bar.x, 0, bar.w) / max(bar.w, 1));
-            if (want != NNB_DemoNow(p))
+            int32_t const want = (int32_t)((int64_t)(all ? all : end) * clamp(px - bar.x, 0, bar.w) / max(bar.w, 1));
+            if (all)
+                goAll(want);
+            else if (want != NNB_DemoNow(p))
                 go(want);
             playing = false;
             if (!down)
@@ -1915,7 +1992,7 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
             std::string const what = s.substr(0, colon), arg = colon == std::string::npos ? "" : s.substr(colon + 1);
             bool done = true;
             if (what == "wait") testWait = now + atof(arg.c_str());
-            else if (what == "seek") go((int32_t)(atof(arg.c_str()) * p->rate));
+            else if (what == "seek") goAll((int32_t)(atof(arg.c_str()) * p->rate));
             else if (what == "speed") { for (int i = 0; i < (int)ARRAY_SIZE(speeds); i++) if (speeds[i] == atoi(arg.c_str())) speed = i; }
             else if (what == "pov") action = NNB_DEMOBUTTON_NEXTPOV;
             else if (what == "pause") action = NNB_DEMOBUTTON_PLAY;
@@ -1945,12 +2022,14 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
         {
             // The beginning of this level, or of the one before if this one has only just begun.
             int32_t const at = goal >= 0 ? goal : NNB_DemoNow(p), begin = p->parts[(size_t)levelNow].at;
+            jumpTo = -1;
             if (p->feed && at <= 2 * p->rate && p->feed->goTo(p->feed->partNumber() - 1))
                 break;
             go(at - begin > 2 * p->rate || !levelNow ? begin : p->parts[(size_t)levelNow - 1].at);
             break;
         }
         case NNB_DEMOBUTTON_NEXTMAP:
+            jumpTo = -1;
             if (levelNow + 1 < (int)p->parts.size())
                 go(p->parts[(size_t)levelNow + 1].at);
             else if (p->feed && !p->feed->goTo(p->feed->partNumber() + 1))
@@ -1987,7 +2066,7 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
             else
                 buffering = p->feed && !NNB_DemoHas(p->in, goal - p->parts[(size_t)p->part].at);
         }
-        else if (playing)
+        else if (playing && jumpTo < 0)        // (on the way to another part, this one stands still)
         {
             double pace = p->rate * speeds[speed] / 8000.0;
             if (following && speed == 3)
@@ -2043,6 +2122,8 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
             goal = -1;
             part = 0;
         }
+        if (jumpTo >= 0)
+            buffering = true;
         if (!buffering)
             waiting = 0;
         else if (waiting <= 0)
@@ -2072,8 +2153,8 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
                 show.pov = who[i].name;
                 show.povColour = NNB_DemoColour(who[i].r, who[i].g, who[i].b);
             }
-        show.tick = goal >= 0 ? goal : NNB_DemoNow(p);
-        show.ticks = end;
+        show.tick = all ? nowAll : goal >= 0 ? goal : NNB_DemoNow(p);
+        show.ticks = all ? all : end;
         show.rate = p->rate;
         show.level = goal >= 0 ? NNB_DemoPartAt(p, goal) : p->part;
         show.levels = (int)p->parts.size();
@@ -2087,8 +2168,11 @@ static inline const char *NNB_DemoPlay(const char *path, Game &g)
             show.canSave |= (e.flags & NNB_DEMOFILE_INSIDE) && NNB_DemoSameText(NNB_DemoBaseName(e.name.c_str()), NNB_DemoBaseName(level.file.c_str()));
         show.speed = speedNames[speed];
         show.playing = panel.dragging ? wasPlaying : playing;
-        for (auto const &l : p->parts)
-            show.marks.push_back(l.at);
+        if (all)
+            show.marks = starts, show.levels = (int)starts.size();
+        else
+            for (auto const &l : p->parts)
+                show.marks.push_back(l.at);
         show.hint = now < toastUntil ? NNB_DemoUpper(toast) : waiting > 0 && now - waiting > 700 ? live && following ? "WAITING FOR THE MATCH TO GO ON" : "LOADING..." : "DRAG: SCRUB | TAB: HIDE | SPACE: PAUSE | K: POV | M: SAVE MAP | ESC";
         if (!hidden)
         {

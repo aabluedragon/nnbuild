@@ -95,8 +95,16 @@ Move the mouse to show the panel at the bottom.
 | | Tab | Hides the panel and shows it again |
 | | `,` `.` | While paused: one step back or on |
 
-A match on a web site is one file for each map. `|<` and `>|` go from one to the
-other there too, and after the end of a map the next one starts by itself.
+A match on a web site is one file for each map. When those files lie side by
+side (a live stream and its recording do), the player asks for the last bytes
+of each, which say how long it is. It then shows the whole match on one timeline,
+with a mark at every map change; going to a moment in another map loads that
+map. `|<` and `>|` go from one map to the other there too, and after the end of a
+map the next one starts by itself. A demo whose maps are not beside each other
+(on NukemNet's demo page, every upload is a file of its own) shows its one map.
+
+In a narrow picture, like the player in a web page, the panel uses shorter words:
+`SAVE` for `SAVE MAP`, and a shorter line of keys.
 
 If a file was damaged on its way, the player says so in the console and goes on
 at the next whole moment, a few seconds later.

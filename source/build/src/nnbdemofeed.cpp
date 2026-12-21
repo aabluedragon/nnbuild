@@ -7,6 +7,7 @@
 #include "../../glue/nnbdemofeed.h"
 
 #include <map>
+#include <set>
 #include <sys/stat.h>
 #include <time.h>
 
@@ -57,6 +58,7 @@ struct filefeed_t final : nnb_demofeed_t
         IDLE = 400,                    // ms without anything new: that is all there is so far
         NEXT_FROM = 20,                // seconds before the end from which on the next one is looked for
         NEXT_WAIT = 60000,             // ms it may take to begin
+        MOST_PARTS = 999,              // of one match, whose lengths are asked for
     };
 
     // What is read on and on: from the beginning, or of a live demo from near its
@@ -100,6 +102,15 @@ struct filefeed_t final : nnb_demofeed_t
     double nextAt = 0, nextSince = 0;
     int32_t wanted = 0;
 
+    // The lengths of the match's other parts (outline): a finished part ends
+    // with its DONE, which says how many ticks it has and which part it goes on
+    // in. Those last bytes are asked for alone ("Range: bytes=-24").
+    std::map<int, int32_t> lengths;    // of parts (from 1), as far as known
+    std::map<int, int> nexts;          // the part each of those goes on in (0: none)
+    std::map<int, nnb_http_t *> probes;
+    std::set<int> noLength;            // not to be known: not there, or not finished
+    std::map<int, std::pair<int32_t, double>> growing;     // parts being recorded: ticks when last watched, and when (ms)
+
     ~filefeed_t() override
     {
         for (nnb_http_t *h : { run, tail })
@@ -108,6 +119,8 @@ struct filefeed_t final : nnb_demofeed_t
         for (auto &g : gets)
             if (g.second.http)
                 NNB_HttpFree(g.second.http);
+        for (auto &g : probes)
+            NNB_HttpFree(g.second);
         delete after;
     }
 
@@ -191,6 +204,7 @@ struct filefeed_t final : nnb_demofeed_t
             fail(in.wrong);
         ticks = max(in.ticks, ends);
         lookForNext(now);
+        lookAtParts();
     }
 
     // ---- what is read on and on ----
@@ -543,7 +557,110 @@ struct filefeed_t final : nnb_demofeed_t
 
     // ---- the demo it goes on in ----
     int partNumber(void) const override { return max(1, atoi(NNB_DemoHeadGet(in.head, "part").c_str())); }
-    int parts(void) const override { return streamed ? partNumber() : max(partNumber(), goesOn); }
+    int parts(void) const override
+    {
+        int n = max(partNumber(), goesOn);
+        for (auto const &l : lengths)
+            n = max(n, l.first);
+        return streamed ? partNumber() : n;
+    }
+
+    int goingTo(void) const override { return jumps && after ? after->part : 0; }
+
+    void stay(void) override
+    {
+        if (!jumps)
+            return;
+        delete after;
+        after = nullptr;
+        jumps = later = false;
+        next = NONE;
+    }
+
+    // ---- the other parts' lengths ----
+    void probe(int other)
+    {
+        if (other < 1 || other > MOST_PARTS || other == partNumber() || lengths.count(other) || probes.count(other) || noLength.count(other))
+            return;
+        nnb_httprequest_t r;
+        r.url = NNB_DemoPartAddress(url, partNumber(), other);
+        if (r.url.empty())
+        {
+            noLength.insert(other);
+            return;
+        }
+        r.headers.push_back("Range: bytes=-" + std::to_string(NNB_DEMO_CHUNK + NNB_DEMODONE_SIZE));
+        probes[other] = NNB_HttpStart(r);
+    }
+
+    void lookAtParts(void)
+    {
+        // (Only of the one that is watched, once its own end is known.)
+        if (s_feed != this || streamed || !known || in.head.empty() || !error.empty())
+            return;
+        int const mine = partNumber();
+        for (int k = 1; k < mine; k++)
+            probe(k);
+        for (int k = live ? 0 : goesOn; k > 0 && k <= MOST_PARTS; k = nexts.count(k) ? nexts[k] : 0)
+        {
+            probe(k);
+            if (nexts.count(k) && nexts[k] <= k)
+                break;
+        }
+        for (auto at = probes.begin(); at != probes.end();)
+        {
+            nnb_http_t *const h = at->second;
+            int const status = NNB_HttpStatus(h);
+            if (!NNB_HttpDone(h) && (!status || feed_ok(status)))
+            {
+                ++at;
+                continue;
+            }
+            nnb_bytes b;
+            if (feed_ok(status))
+                NNB_HttpTake(h, b);
+            NNB_HttpFree(h);
+            // (A server that gives no part of a file sends all of it.)
+            size_t const n = NNB_DEMO_CHUNK + NNB_DEMODONE_SIZE;
+            const uint8_t *const c = b.size() >= n ? &b[b.size() - n] : nullptr;
+            if (c && !memcmp(c, "DONE", 4) && NNB_StateGet32(c + 4) == NNB_DEMODONE_SIZE
+                && Bcrc32(c + NNB_DEMO_CHUNK, NNB_DEMODONE_SIZE, 0) == NNB_StateGet32(c + 12))
+            {
+                lengths[at->first] = (int32_t)NNB_StateGet32(c + 8);
+                nexts[at->first] = (int)NNB_StateGet32(c + NNB_DEMO_CHUNK + 4);
+            }
+            else
+                noLength.insert(at->first);
+            at = probes.erase(at);
+        }
+    }
+
+    bool outline(std::vector<int32_t> &out) const override
+    {
+        out.clear();
+        if (streamed || !known)
+            return false;
+        int const mine = partNumber();
+        for (int k = 1; k <= MOST_PARTS; k++)
+        {
+            auto const l = lengths.find(k);
+            auto const g = growing.find(k);
+            if (k != mine && l == lengths.end() && g != growing.end())
+            {
+                // (Still being recorded when it was left: it has grown since, as time went by.)
+                int const rate = max(1, atoi(NNB_DemoHeadGet(in.head, "rate").c_str()));
+                out.push_back(g->second.first + (int32_t)((timerGetFractionalTicks() - g->second.second) * rate / 1000));
+                return k > 1;
+            }
+            if (k != mine && l == lengths.end())
+                return false;          // (not known yet, or not to be known)
+            out.push_back(k == mine ? ticks : l->second);
+            int const n = k == mine ? live ? 0 : goesOn : nexts.at(k);
+            if (n != k + 1)
+                return k >= mine && k > 1;     // (a match of one part needs no more)
+        }
+        return false;
+    }
 
     bool goTo(int other) override
     {
@@ -676,6 +793,15 @@ struct filefeed_t final : nnb_demofeed_t
     {
         filefeed_t *const to = after;
         to->wasLive |= wasLive;
+        // (What is known of the parts' lengths stays known.)
+        to->lengths = lengths;
+        to->nexts = nexts;
+        to->growing = growing;
+        if (known && !live)
+            to->lengths[partNumber()] = ticks, to->nexts[partNumber()] = goesOn;
+        else if (known)
+            to->growing[partNumber()] = { ticks, timerGetFractionalTicks() };
+        to->growing.erase(to->partNumber());
         to->later = false;
         after = nullptr;
         if (s_feed == this)

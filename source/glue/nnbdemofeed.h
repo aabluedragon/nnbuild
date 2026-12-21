@@ -55,8 +55,16 @@ struct nnb_demofeed_t
     // False: it can not be gone to. Once it has begun, NNB_DemoFeedUpdate returns its
     // feed.
     virtual bool goTo(int part) = 0;
+    // Not to the one asked for with goTo after all: this one goes on.
+    virtual void stay(void) = 0;
+    // The part asked for with goTo that is being loaded, or 0.
+    virtual int goingTo(void) const = 0;
     virtual int partNumber(void) const = 0;
     virtual int parts(void) const = 0;
+    // How long each part of the match is (<ticks>[0] the first one), when that is
+    // known of all of them: then the player shows the whole match on one
+    // timeline. The other parts' lengths are read from their last bytes alone.
+    virtual bool outline(std::vector<int32_t> &ticks) const = 0;
     // The beginning is here: what it was recorded with is known, and it can be
     // watched from some moment on.
     virtual bool begun(void) const = 0;
