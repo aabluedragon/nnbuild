@@ -9224,12 +9224,12 @@ static void G_FuryRespawnItems(void)
                 ms->extra = s->picnum;   // the same pickup, of another tile
                 continue;
             }
-            bool near = false;
-            for (int j = headspritestat[STAT_PLAYER]; j >= 0 && !near; j = nextspritestat[j])
-                near = sprite[j].picnum == APLAYER && klabs(sprite[j].x - ms->x) + klabs(sprite[j].y - ms->y) < NNB_ITEMRESPAWN_NEAR;
+            bool someoneNear = false;   // (not "near": a macro on Windows)
+            for (int j = headspritestat[STAT_PLAYER]; j >= 0 && !someoneNear; j = nextspritestat[j])
+                someoneNear = sprite[j].picnum == APLAYER && klabs(sprite[j].x - ms->x) + klabs(sprite[j].y - ms->y) < NNB_ITEMRESPAWN_NEAR;
             if (log)
-                fprintf(stderr, "respawn: pickup %d of tile %d %s (tick %d)\n", ms->owner, ms->hitag, near ? "taken" : "removed with nobody near", (int)movefifoplc);
-            if (!near)
+                fprintf(stderr, "respawn: pickup %d of tile %d %s (tick %d)\n", ms->owner, ms->hitag, someoneNear ? "taken" : "removed with nobody near", (int)movefifoplc);
+            if (!someoneNear)
             {
                 A_DeleteSprite(m);   // removed by the game, not taken
                 continue;
