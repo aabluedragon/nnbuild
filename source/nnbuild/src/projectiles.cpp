@@ -513,7 +513,14 @@ static void Proj_ShowFuryTrail(hitdata_t const &hit, int const playerNum, int co
     auto const pPlayer = g_player[playerNum].ps;
     auto const hyp     = [](int32_t a, int32_t b) {
         int64_t const sq = (int64_t)a * a + (int64_t)b * b;
-        return sq > (int64_t)INT32_MAX ? (int32_t)std::sqrt((double)sq) : (int32_t)ksqrt((uint32_t)sq);
+        if (sq <= (int64_t)INT32_MAX)
+            return (int32_t)ksqrt((uint32_t)sq);
+        // (beyond ksqrt: from a sixteenth of it, one Newton step; whole numbers, as the web build has no std::sqrt here)
+        int64_t const q = sq >> 8;
+        int64_t r = (int64_t)ksqrt((uint32_t)(q > (int64_t)UINT32_MAX ? UINT32_MAX : q)) << 4;
+        if (r > 0)
+            r = (r + sq / r) >> 1;
+        return (int32_t)r;
     };
 
     // From the gun...
