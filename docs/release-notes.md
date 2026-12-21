@@ -8,34 +8,24 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-It does not play online with 1.0.56: the network version is new. Update every
-computer of a match, the server too.
+It plays online with 1.0.57: the network version is the same.
 
-- **Zero ping for rockets, grenades and the world.** `--zeroping` names what is
-  shown the moment you do it: `hitscan` (your gun, its sound and where a bullet
-  lands; the default, as before), `projectiles` and `environment`, joined with
-  a comma, or `all`.
-  - With **projectiles**, a rocket, a grenade, a fireball or a thrown bomb
-    leaves your gun at once. The host moves it forward by your lag (at most 120
-    milliseconds), with the others where you saw them, the way UT99's NewNet
-    does it: it flies from where you saw it leave, and hits what you aimed at.
-    The other players see it start a little ahead and catch up smoothly. The
-    host decides this for its whole match.
-  - With **environment**, what you do to the world shows at once: a door or a
-    lift you open, a switch, an item, ammo or a weapon you pick up, a turret you
-    turn (Shadow Warrior's first level has one), an enemy you hit or kill. Your
-    computer runs the match a little ahead to see it, and the host still
-    decides. The host turns it on for everybody, or you for yourself.
-  - It works in every game: Duke Nukem 3D and its mods, Ion Fury, Shadow
-    Warrior, Blood, Redneck Rampage and PowerSlave, also in the browser.
-    Running ahead takes up to 15% of your computer's time.
-  - build247's servers now play with `--zeroping=all`.
-- **Ion Fury's bullet trail** shows at once with your shot.
-- **Fixed online:** in Shadow Warrior, Redneck Rampage and PowerSlave, something
-  new in the level (a projectile, an item, an effect) could stay invisible for
-  up to four seconds after one of your shots hit.
+- **A demo on a web site shows the whole match.** Watching a match inside
+  nukemnet.com or build247, a recorded one or a live one, the timeline covers
+  every map of the match: the time of the whole match, and a mark where each
+  map begins. Dragging, -10S/+10S, Home and End go into another map, which is
+  then loaded. Someone watching live can go back a map and come back to the
+  live end. (A match uploaded to NukemNet's demo list one file at a time still
+  shows one map in each.)
+- **The line of keys under the timeline** shows in a small window too, such as
+  the player inside nukemnet.com, shortened to fit.
+- **Stopping the program closes its demo.** Ctrl+C, or a service stopping a
+  server, used to cut the demo being recorded short; it then played as a live
+  demo that never ended. Now the demo is closed first, then the program stops.
+- **Fixed:** Shadow Warrior crashed when a demo could not begin (recorded with
+  another version of SW.GRP, or damaged).
 
-See [How multiplayer works](https://nnb.nukemnet.com/multiplayer/how-it-works.html).
+See [Demos](https://nnb.nukemnet.com/multiplayer/demos.html).
 
 ## Downloads
 
