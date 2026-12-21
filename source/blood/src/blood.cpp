@@ -2874,6 +2874,13 @@ RESTART:
             }
             if (gameUpdate)
             {
+                // NNBuild, zero ping: the match run ahead with this new input
+                // (net_ahead.cpp), now, right after a picture: in the time
+                // before the next one. Run as the picture was due, it put that
+                // picture off by as long as it took. (viewDrawScreen asks
+                // again: nothing is run twice.)
+                void netAheadFrame(void);   // net_ahead.cpp
+                netAheadFrame();
                 g_gameUpdateTime = timerGetFractionalTicks() - gameUpdateStartTime;
                 if (g_gameUpdateAvgTime < 0.f)
                     g_gameUpdateAvgTime = g_gameUpdateTime;

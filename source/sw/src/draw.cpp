@@ -2444,9 +2444,12 @@ drawscreen(PLAYERp pp)
             so_dointerpolations(smoothratio);                           // Stick at beginning of drawscreen
     }
     // (The run's sectors and walls, in the place of the match's, until the
-    // scene is drawn: NNB_AheadDrawEnd below.)
+    // scene is drawn: NNB_AheadDrawEnd below. The run's ticks are this
+    // player's newest inputs: they are blended by this computer's clock, as
+    // the player's own view is. By the game's, a turret's view stood still
+    // while the match waited for a tick and then went back.)
     if (!ScreenSavePic)
-        NNB_AheadDrawBegin(smoothratio);
+        NNB_AheadDrawBegin(camsmoothratio);
 
     // TENSW: when rendering with prediction, the only thing that counts should
     // be the predicted player.
@@ -2507,8 +2510,18 @@ drawscreen(PLAYERp pp)
         // NNBuild: the view the match run ahead has, when this player's
         // newest inputs move what it is on (net_ahead.cpp).
         SWBOOL SW_AheadView(int *x, int *y, int *z, fix16_t *q16ang, fix16_t *q16horiz, short *sect);
-        if (pp == Player + myconnectindex)
-            SW_AheadView(&tx, &ty, &tz, &tq16ang, &tq16horiz, &tsectnum);
+        // On a lift this player has started, the view rides it as it is drawn
+        // (zero ping, NNB_AheadFloorMoved).
+        bool const runView = pp == Player + myconnectindex && SW_AheadView(&tx, &ty, &tz, &tq16ang, &tq16horiz, &tsectnum);
+        if (pp == Player + myconnectindex && !runView)
+            tz += NNB_AheadViewFloorMoved(tsectnum, tx, ty, tz);
+        // Testing aid: NNB_VIEWLOG=1 prints this player's view, picture by
+        // picture (a turret that turns in fits).
+        static bool const viewLog = getenv("NNB_VIEWLOG") != nullptr;
+        if (viewLog && pp == Player + myconnectindex)
+            fprintf(stderr, "viewlog: at %.1f ms view %d %d %d ang %.3f horiz %.3f %s (tick %d, on object %d, blend %d, inputs %d, run to %d)\n", timerGetFractionalTicks(), tx, ty, tz,
+                    fix16_to_float(tq16ang), fix16_to_float(tq16horiz), runView ? "run" : "own", (int)movefifoplc, pp->sop_control ? 1 : 0,
+                    NNB_Ahead().smooth, (int)Player[myconnectindex].movefifoend, NNB_Ahead().runInputEnd);
     }
 
     pp->six = tx;

@@ -1,5 +1,6 @@
 #include "duke3d.h"
 #include "projectiles.h"
+#include "nnbconmove.h"
 #include "gamestructures.h"
 #include "oldnet.h"
 #include "net_predict.h"
@@ -655,6 +656,20 @@ static void Proj_HideFuryTrail(int const spark)
         fprintf(stderr, "zeroping trail: the match's left out, %d pieces, at %u ms\n", hidden, (unsigned)timerGetTicks());
 }
 
+// How fast, in z units a second, the puff of smoke a bullet leaves on a wall
+// rises: as the match's puff (SMALLSMOKE), an actor of the game's script that
+// moves by SMOKEVEL (glue/nnbconmove.h). The puff shown at once stood still
+// on the wall while the match's, left out of the picture, went up.
+static int32_t Proj_SmokeRise(void)
+{
+    static int32_t const perSecond = NNB_ConMoveZPerSecond("SMOKEVEL");
+    static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;   // testing aid
+    static bool logged;
+    if (log && !logged)
+        logged = true, fprintf(stderr, "zeroping puff: rises %d a second (SMOKEVEL)\n", perSecond);
+    return perSecond;
+}
+
 // What the player's own shot, run ahead of the match, does where it hits. The
 // trace was made in the predicted copy of the game; nothing is changed in it.
 static void Proj_ShowHit(hitdata_t const &hit, int const projecTile, int const zvel, int const puffTile, int const puffSize)
@@ -703,6 +718,8 @@ static void Proj_ShowHit(hitdata_t const &hit, int const projecTile, int const z
         {
             i.shade = -64;
             i.z = min(i.z, floorz - (12 << 8));
+            if (puffTile == SMALLSMOKE)
+                i.zvel = Proj_SmokeRise();
         }
         NNB_ZpImpact(i);
     }

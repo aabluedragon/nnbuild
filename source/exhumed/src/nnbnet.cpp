@@ -1176,6 +1176,17 @@ void ExNet_RunWeaponAhead(void)
     Gun_AheadEnd(run);
 }
 
+// How far the time since this player's newest input was made is through a
+// tick (0..65536; an input a tick): the view, and what the match run ahead
+// shows, are between the input before the newest and the newest by that.
+// (smoothRatio counts the match's ticks, which come a round trip later.)
+int ExNet_OwnSmooth(int smoothRatio)
+{
+    if (!ExNet_Predicting())
+        return smoothRatio;
+    return clamp(((int32_t)totalclock - (s_inputAt - 4)) * 16384, 0, 65536);
+}
+
 int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t eyeHeight,
                       int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz)
 {
@@ -1189,8 +1200,7 @@ int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t eyeHeight,
     // Between where the input before the newest and the newest took us, as
     // far as the time since the newest was made (an input a tick), so the
     // view moves on smoothly and is where the match will be as its ticks come.
-    int32_t const since = (int32_t)totalclock - (s_inputAt - 4);
-    int32_t const frac = clamp(since * 16384, 0, 65536);
+    int32_t const frac = ExNet_OwnSmooth(65536);
     *x = prev.x + mulscale16(cur.x - prev.x, frac);
     *y = prev.y + mulscale16(cur.y - prev.y, frac);
     *z = prev.z + mulscale16(cur.z - prev.z, frac) + eyeHeight;
@@ -4165,9 +4175,16 @@ bool ExNet_AheadTick(bool mine)
 bool ExNet_AheadNotNow(void)
 {
     extern short bPause;   // exhumed.cpp
-    return !s_enabled || !s_async || numplayers < 2 || ExNet_IsServer() || ExNet_ResyncQuiet() || s_freeze.on || levelnew >= 0
-           || levelnum == 20 /* kMap20: the countdown */ || levelnum < 0 || nFreeze || bPause || ExDemo_Watching() || ExNet_PlayerSpectates(nLocalPlayer)
+    return !s_enabled || !s_async || numplayers < 2 || ExNet_IsServer() || s_freeze.on || levelnew >= 0
+           || levelnum == 20 /* kMap20: the countdown */ || levelnum < 0 || nFreeze || ExDemo_Watching() || ExNet_PlayerSpectates(nLocalPlayer)
            || (unsigned)PlayerList[nLocalPlayer].nSprite >= kMaxSprites;
+}
+
+// Not for a moment: what the last run showed stays (NNB_AheadHold).
+bool ExNet_AheadHold(void)
+{
+    extern short bPause;   // exhumed.cpp
+    return ExNet_ResyncQuiet() || bPause;
 }
 
 // ---------------------------------------------------------------------------

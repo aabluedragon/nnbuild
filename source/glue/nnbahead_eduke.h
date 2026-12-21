@@ -98,7 +98,7 @@ static nnb_aheadgame_t const g_edukeAhead = {
 
 void Net_AheadFrame(void)
 {
-    bool const notNow = numplayers < 2 || ud.multimode < 2 || myconnectindex == connecthead || ud.pause_on || Net_ResyncQuiet() || Ahead_NotNow();
+    bool const notNow = numplayers < 2 || ud.multimode < 2 || myconnectindex == connecthead || Ahead_NotNow();
     if (NNB_Ahead().log >= 2)   // testing aid: why it runs or not, once a second
     {
         static uint32_t last;
@@ -113,6 +113,11 @@ void Net_AheadFrame(void)
     if (notNow)
     {
         NNB_AheadReset();
+        return;
+    }
+    if (ud.pause_on || Net_ResyncQuiet())
+    {
+        NNB_AheadHold();
         return;
     }
     NNB_AheadFrame(g_edukeAhead);

@@ -120,7 +120,11 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // 18: --zeroping's projectiles and environment (glue/nnbzpfields.h): the host's
 // choice rides in every input, and a projectile is moved on by the shooter's
 // lag on every machine, which a 17 program does not do.
-#define MMULTI_PROTOCOL 18
+// 19: Ion Fury's pickups that come back (actors.cpp, STAT_NNB_ITEMRESPAWN): one
+// the scripts remove with nobody near is not brought back, and one that turns
+// into another tile where it lies is not taken for taken. An 18 program brings
+// both back after 26 seconds, which a 19 one does not.
+#define MMULTI_PROTOCOL 19
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

@@ -663,37 +663,34 @@ static FORCE_INLINE void yax_setnextwall(int16_t wal, int16_t cf, int16_t thenex
 #endif
 
 #ifdef USE_STRUCT_TRACKERS
+// NNBuild: a change is counted only for a sector, wall or sprite of the map's
+// own arrays. A field of a copy (a sprite kept on the stack, a stand-in that is
+// shown but not made: Blood's playerFireThing ahead of the match) is tracked
+// too, and its "number", worked out from its address, was far outside the
+// array: the native programs wrote into some other memory, the web build
+// stopped ("memory access out of bounds", throwing Blood's dynamite).
 static FORCE_INLINE void sector_tracker_hook__(intptr_t const address)
 {
-    intptr_t const sectnum = (address - (intptr_t)sector) / sizeof(sectortype);
+    uintptr_t const sectnum = (uintptr_t)(address - (intptr_t)sector) / sizeof(sectortype);
 
-#if DEBUGGINGAIDS>=2
-    Bassert((unsigned)sectnum < ((MAXSECTORS + M32_FIXME_SECTORS)));
-#endif
-
-    ++sectorchanged[sectnum];
+    if (sectnum < (MAXSECTORS + M32_FIXME_SECTORS))
+        ++sectorchanged[sectnum];
 }
 
 static FORCE_INLINE void wall_tracker_hook__(intptr_t const address)
 {
-    intptr_t const wallnum = (address - (intptr_t)wall) / sizeof(walltype);
+    uintptr_t const wallnum = (uintptr_t)(address - (intptr_t)wall) / sizeof(walltype);
 
-#if DEBUGGINGAIDS>=2
-    Bassert((unsigned)wallnum < ((MAXWALLS + M32_FIXME_WALLS)));
-#endif
-
-    ++wallchanged[wallnum];
+    if (wallnum < (MAXWALLS + M32_FIXME_WALLS))
+        ++wallchanged[wallnum];
 }
 
 static FORCE_INLINE void sprite_tracker_hook__(intptr_t const address)
 {
-    intptr_t const spritenum = (address - (intptr_t)sprite) / sizeof(spritetype);
+    uintptr_t const spritenum = (uintptr_t)(address - (intptr_t)sprite) / sizeof(spritetype);
 
-#if DEBUGGINGAIDS>=2
-    Bassert((unsigned)spritenum < MAXSPRITES);
-#endif
-
-    ++spritechanged[spritenum];
+    if (spritenum < MAXSPRITES)
+        ++spritechanged[spritenum];
 }
 #endif
 

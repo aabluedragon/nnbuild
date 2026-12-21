@@ -124,6 +124,77 @@ static inline uint8_t *NNB_StateAdd(nnb_statewriter_t *w, const char *tag, const
     return p + 8;
 }
 
+// A state's block given back to be written over by the next state of its kind
+// (NNB_SpareGive, NNB_SpareTake). The match run ahead (glue/nnbahead.h)
+// writes the match's state many times a second: a new block each time costs
+// pages new to the system (a third of a state's time in Ion Fury), and where
+// freed memory does not go back to the system (the web build's heap) small
+// things take pieces of the old blocks in between, and the heap grows until
+// the page runs out of memory.
+typedef struct
+{
+    uint8_t *data;
+    size_t   cap;
+} nnb_spare_t;
+
+// <block> (<cap> bytes, from malloc()) is no longer the caller's: kept for the
+// next state, or freed.
+static inline void NNB_SpareGive(nnb_spare_t *s, void *block, size_t cap)
+{
+    if (!block)
+        return;
+    if (s->data && s->cap >= cap)
+    {
+        free(block);
+        return;
+    }
+    free(s->data);
+    s->data = (uint8_t *)block;
+    s->cap = cap;
+}
+
+// A block of at least <need> bytes, from malloc() (<cap>: how big it is): the
+// one given back, when it is big enough.
+static inline uint8_t *NNB_SpareTake(nnb_spare_t *s, size_t need, size_t *cap)
+{
+    if (s->data && s->cap >= need)
+    {
+        uint8_t *const d = s->data;
+        *cap = s->cap;
+        s->data = nullptr;
+        s->cap = 0;
+        return d;
+    }
+    uint8_t *const d = (uint8_t *)malloc(need);
+    *cap = d ? need : 0;
+    return d;
+}
+
+// Memory for a copy made while a state is written or read (structures in the
+// form of the file, for 32-bit and 64-bit programs alike), kept for the next
+// state: a new block each time left the web build's heap in pieces, as above.
+// NULL when there is no memory.
+typedef struct
+{
+    uint8_t *data;
+    size_t   cap;
+} nnb_scratch_t;
+
+static inline uint8_t *NNB_Scratch(nnb_scratch_t *s, size_t n)
+{
+    if (n > s->cap || !s->data)
+    {
+        free(s->data);
+        s->data = (uint8_t *)malloc(n ? n : 1);
+        s->cap = s->data ? n : 0;
+    }
+    return s->data;
+}
+
+// The size of the block NNB_StateFinish will return when it is not packed
+// (the block written in): for NNB_SpareGive.
+static inline int32_t NNB_StateBlockCap(const nnb_statewriter_t *w) { return w->body ? NNB_STATE_HEAD + w->cap : 0; }
+
 // The whole state, header and body, in one block the caller frees (free());
 // NULL if writing failed. <pack>: compress the body with LZ4, for sending.
 // Not packed, it is for use in this program (NNB_STATE_NOCHECK: no CRC, and

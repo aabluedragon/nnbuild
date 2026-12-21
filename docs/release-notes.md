@@ -8,24 +8,48 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-It plays online with 1.0.57: the network version is the same.
+Zero ping (`--zeroping`) fixes, in every game. The network version is now 19:
+it plays online with 1.0.59 only (Ion Fury's pickups that come back changed
+in the match itself).
 
-- **A demo on a web site shows the whole match.** Watching a match inside
-  nukemnet.com or build247, a recorded one or a live one, the timeline covers
-  every map of the match: the time of the whole match, and a mark where each
-  map begins. Dragging, -10S/+10S, Home and End go into another map, which is
-  then loaded. Someone watching live can go back a map and come back to the
-  live end. (A match uploaded to NukemNet's demo list one file at a time still
-  shows one map in each.)
-- **The line of keys under the timeline** shows in a small window too, such as
-  the player inside nukemnet.com, shortened to fit.
-- **Stopping the program closes its demo.** Ctrl+C, or a service stopping a
-  server, used to cut the demo being recorded short; it then played as a live
-  demo that never ended. Now the demo is closed first, then the program stops.
-- **Fixed:** Shadow Warrior crashed when a demo could not begin (recorded with
-  another version of SW.GRP, or damaged).
+- **Ion Fury no longer stutters online.** The match run ahead on this computer
+  took several milliseconds right before a picture, and the picture was then
+  drawn for a moment already gone: the view moved in fits. The run now comes
+  right after a new input, in the time between pictures, and the clock is
+  read again after it. On DWANGO over a link like Vienna's, view leaps went
+  from 125 in 838 pictures to none.
+- **Shadow Warrior's turret aims smoothly.** What the run shows was blended by
+  the match's ticks, which come unevenly, instead of by this player's own
+  inputs; the turret stood still and jumped. The same for PowerSlave.
+- **No second animation of a weapon** (Shadow Warrior's sword): the state the
+  host streams no longer resets the weapon drawn ahead of the match.
+- **Lifts:** riding a lift you started, your view no longer sinks into the
+  floor; the lift is drawn ahead and what stands on it rides it.
+- **Doors and lifts move smoothly** instead of dropping back now and then when
+  the host's state came in.
+- **Rockets no longer leap forward mid-air:** your own projectile slides over
+  to where the match has it, eased, and keeps its slide when ticks are run
+  again.
+- **Sounds:** a shot is heard once (Duke's shotgun was heard twice on a real
+  network); a sound the script plays only once is not started again over
+  itself (Duke's broken toilets gurgled several times at once); a voice that
+  could not be played ahead is left to the match (Duke's dancers).
+- **Duke and Redneck Rampage:** the puff of smoke a bullet leaves on a wall
+  rises, as in the game.
+- **Ion Fury:** one skull spins over a pickup that comes back, not two; a
+  pickup the level's scripts remove (an armour vest at a level's start) and
+  the bowling bomb pickup no longer get a skull and a new copy every 26
+  seconds.
+- **Blood:** the shotgun's holes in a wall animate at the game's speed; throwing
+  dynamite online no longer crashes the game.
+- **Web build:** a zero ping match no longer runs out of memory (Redneck
+  Rampage did after half a minute): the web build freed some blocks of memory
+  wrongly, and Redneck Rampage and Blood now write the states of the match
+  into the same memory each time.
+- Testing aids: `NNB_VIEWLOG` (Duke and Shadow Warrior), `NNB_PANELLOG`,
+  `NNB_SOUNDLOG`, `NNB_RESPAWNLOG`, `NNB_TSWATCH`.
 
-See [Demos](https://nnb.nukemnet.com/multiplayer/demos.html).
+See [Playing online](https://nnb.nukemnet.com/multiplayer/playing-online.html).
 
 ## Downloads
 

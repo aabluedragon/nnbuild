@@ -26,7 +26,7 @@
 #include "demo.h"
 
 bool Net_Async(void);                               // network.cpp
-void SW_PlayAheadSound(int num, int i, int x, int y, int z);   // sounds.cpp
+bool SW_PlayAheadSound(int num, int i, int x, int y, int z);   // sounds.cpp
 extern SWBOOL QuitFlag;                              // game.cpp
 void analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror);   // draw.cpp
 
@@ -151,15 +151,15 @@ static bool Ahead_Triggered(int32_t from, int32_t to)
     return false;
 }
 
-static void Ahead_Analyze(void)
+static void Ahead_Analyze(int ratio)
 {
     int const keep = smoothratio;
-    smoothratio = 65536;
+    smoothratio = ratio;
     analyzesprites(s_viewX, s_viewY, s_viewZ, FALSE);
     smoothratio = keep;
 }
 
-static void Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int) { SW_PlayAheadSound(num, i, x, y, z); }
+static bool Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int) { return SW_PlayAheadSound(num, i, x, y, z); }
 
 // Another player stood still in the run: only its death is shown from it.
 static bool Ahead_MayShow(int i)
@@ -204,11 +204,16 @@ static nnb_aheadgame_t const g_swAhead = {
 void SW_NetAheadFrame(void)
 {
     PLAYERp const pp = Player + myconnectindex;
-    if (!CommEnabled || numplayers < 2 || myconnectindex == connecthead || !Net_Async() || GamePaused || SW_NetResyncQuiet()
+    if (!CommEnabled || numplayers < 2 || myconnectindex == connecthead || !Net_Async()
         || SW_DemoWatching() || ExitLevel || QuitFlag || PedanticMode || PlayerSpectates(pp) || Ahead_Me() < 0)
     {
         NNB_AheadReset();
         s_view[0][0].have = s_view[0][1].have = false;
+        return;
+    }
+    if (GamePaused || SW_NetResyncQuiet())
+    {
+        NNB_AheadHold();
         return;
     }
     NNB_AheadFrame(g_swAhead);

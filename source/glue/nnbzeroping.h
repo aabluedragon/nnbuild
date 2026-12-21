@@ -106,6 +106,7 @@ typedef struct
     int32_t  dx, dy, dz;
     uint32_t start;             // 0: free
     uint32_t ms;
+    bool     ease;              // slower at the start and the end (else as fast all the way)
 } nnb_zpcatch_t;
 
 typedef struct
@@ -176,7 +177,7 @@ static inline void NNB_ZpReset(void)
 // is drawn where it is from now on.
 // Sprite <i> is drawn <dx, dy, dz> away from where it is, coming nearer
 // over <ms>; again for the same tick and tile: no change.
-static inline void NNB_ZpCatchUpBy(int i, int32_t tick, int32_t dx, int32_t dy, int32_t dz, uint32_t ms)
+static inline void NNB_ZpCatchUpBy(int i, int32_t tick, int32_t dx, int32_t dy, int32_t dz, uint32_t ms, bool ease = false)
 {
     auto &z = NNB_Zp();
     if ((unsigned)i >= MAXSPRITES)
@@ -211,6 +212,21 @@ static inline void NNB_ZpCatchUpBy(int i, int32_t tick, int32_t dx, int32_t dy, 
     free->dz = dz;
     free->start = now ? now : 1;
     free->ms = ms;
+    free->ease = ease;
+}
+
+// Projectile <i> made again by the tick that made it, <tick> (run again
+// after the host's state was taken, nnbstream.h): the slide it has goes on.
+// (Else it ended there, as for another sprite of that number, and the
+// projectile leapt the rest of the way.)
+static inline void NNB_ZpCatchUpMadeAgain(int i, int32_t tick)
+{
+    auto &z = NNB_Zp();
+    if ((unsigned)i >= MAXSPRITES || z.numCatch <= 0)
+        return;
+    for (auto &c : z.catchup)
+        if (c.start && c.sprite == i && c.tick == tick)
+            c.made = z.madeAs[i];
 }
 
 static inline void NNB_ZpCatchUp(int i, int32_t tick, int32_t fromX, int32_t fromY, int32_t fromZ, uint32_t ms)
@@ -241,13 +257,18 @@ static inline void NNB_ZpCatchTsprites(uint32_t now)
             z.numCatch--;
             continue;
         }
-        int64_t const left = c.ms - age;   // of c.ms
+        // What is left of the way, of 65536: as much as the time left, or
+        // eased (smoothstep: no change of speed to see where it starts or
+        // ends).
+        int64_t left = ((int64_t)(c.ms - age) << 16) / c.ms;
+        if (c.ease)
+            left = (left * left >> 16) * (3 * 65536 - 2 * left) >> 16;
         for (int j = 0; j < spritesortcnt; j++)
             if (tsprite[j].owner == c.sprite)
             {
-                tsprite[j].x += (int32_t)(c.dx * left / c.ms);
-                tsprite[j].y += (int32_t)(c.dy * left / c.ms);
-                tsprite[j].z += (int32_t)(c.dz * left / c.ms);
+                tsprite[j].x += (int32_t)(c.dx * left >> 16);
+                tsprite[j].y += (int32_t)(c.dy * left >> 16);
+                tsprite[j].z += (int32_t)(c.dz * left >> 16);
             }
     }
 }
@@ -316,30 +337,68 @@ static inline void NNB_ZpNote(int32_t tick, int32_t key)
     NNB_ZpLog("shown", tick, key, tick);
 }
 
-// The weapon run ahead did <key> in <tick>. True: for the first time, show it.
-static inline bool NNB_ZpAhead(int32_t tick, int32_t key)
+// Whether <key> of <tick> was shown before (by an earlier run): taken as
+// this run's, without noting anything new.
+static inline bool NNB_ZpShownBefore(int32_t tick, int32_t key)
 {
     auto &z = NNB_Zp();
     nnb_zpshown_t *best = nullptr;
     for (auto &s : z.shown)
     {
-        // What the match has done already is not done again. Something shown
-        // for a tick the match has gone past without doing it is either a
-        // little late or will never come; only then is this a new one.
+        if (s.tick < 0 || s.key != key || s.pass == z.pass)
+            continue;
+        // The match did it in a tick it is to run again: it took the host's
+        // state, a few ticks back (nnbstream.h, ten times a second), and the
+        // run starts before it. What the run hears there is that one, which
+        // the match's second run finds as well (NNB_ZpMatch); taken for a new
+        // one, every gun's shot was heard twice on a real network.
+        if (s.match >= 0)
+        {
+            if (s.match >= z.from && abs(s.match - tick) <= NNB_ZP_LATE && NNB_ZpBetter(s, best, tick))
+                best = &s;
+            continue;
+        }
+        // Otherwise, what the match has done already is not done again.
+        // Something shown for a tick the match has gone past without doing it
+        // is either a little late or will never come; only then is this a new
+        // one.
         int const closest = s.tick < z.from ? NNB_ZP_LATE : NNB_ZP_NEAR;
-        if (s.tick < 0 || s.key != key || s.match >= 0 || s.pass == z.pass || abs(s.tick - tick) > closest)
+        if (abs(s.tick - tick) > closest)
             continue;
         if (NNB_ZpBetter(s, best, tick))
             best = &s;
     }
-    if (best)
-    {
-        best->pass = z.pass;
-        best->tick = tick;
+    if (!best)
         return false;
-    }
+    best->pass = z.pass;
+    if (best->match < 0)
+        best->tick = tick;
+    return true;
+}
+
+// The weapon run ahead did <key> in <tick>. True: for the first time, show it.
+static inline bool NNB_ZpAhead(int32_t tick, int32_t key)
+{
+    if (NNB_ZpShownBefore(tick, key))
+        return false;
     NNB_ZpNote(tick, key);
     return true;
+}
+
+// For a game whose prediction of this player plays the player's own sounds
+// itself (Duke Nukem 3D, Ion Fury), beside the match run ahead (nnbahead.h),
+// which hears the same shot in its run: whether <key> was shown for <tick>
+// itself and the match has not done it yet. The prediction notes what it
+// plays (NNB_ZpNote), so the run ahead does not give it again, and asks this
+// before it plays, for what the run ahead gave first. Each of its ticks comes
+// once, in a pass of its own: the near ticks of NNB_ZpShownBefore would take
+// a pistol's next shot for the one before it.
+static inline bool NNB_ZpShownAt(int32_t tick, int32_t key)
+{
+    for (auto const &s : NNB_Zp().shown)
+        if (s.tick == tick && s.key == key && s.match < 0)
+            return true;
+    return false;
 }
 
 // The match does <key> in <tick> for this player. True: it was shown before.
@@ -560,6 +619,24 @@ static inline void NNB_ZpAddTsprites(void)
         if (i.dress)
             i.dress(i, frame % i.frames, &t);
     }
+
+    // Testing aid: NNB_TSWATCH=<tile>[,<tiles>] prints where each sprite of
+    // that tile (or of the seven after it, or of <tiles> from it: the views of
+    // one that turns, the frames of an animation) is drawn, picture by
+    // picture (a projectile that stops or jumps on its way).
+    static int tsWatch = -2, tsTiles = 8;
+    if (tsWatch == -2)
+    {
+        char const *const w = getenv("NNB_TSWATCH");
+        tsWatch = w ? atoi(w) : -1;
+        if (w && strchr(w, ','))
+            tsTiles = max(atoi(strchr(w, ',') + 1), 1);
+    }
+    if (tsWatch >= 0)
+        for (int j = 0; j < spritesortcnt; j++)
+            if ((unsigned)(tsprite[j].picnum - tsWatch) < (unsigned)tsTiles)
+                fprintf(stderr, "tswatch: at %.1f ms sprite %d at %d %d %d tile %d\n", timerGetFractionalTicks(), tsprite[j].owner, tsprite[j].x,
+                        tsprite[j].y, tsprite[j].z, tsprite[j].picnum);
 }
 
 #include "nnbahead.h"

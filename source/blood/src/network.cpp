@@ -2648,8 +2648,10 @@ static void netStateRest(const uint8_t *pRng, int32_t nRng, const uint8_t *pPlay
 // as a container that is not packed. malloc()ed; NULL if it can not be written.
 // <bStream>: one of the states that go out all the time (the state stream):
 // it says nothing.
-static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick, bool bStream = false)
+static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick, bool bStream = false, int32_t *pnCap = NULL)
 {
+    if (pnCap)
+        *pnCap = 0;
     double const t0 = timerGetFractionalTicks();
     int nSaveSize = 0, nCap = 0;
     char *const pSave = LoadSave::SaveNetRepair(&nSaveSize, NNB_STATE_HEAD + 8, &nCap);
@@ -2686,7 +2688,10 @@ static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick, bool bStream = 
     if (pPlayerState)
         playerNetStateWrite((char *)pPlayerState);
 
+    int32_t const nBlockCap = NNB_StateBlockCap(&sw);   // (not packed: the block written in is the state)
     uint8_t *const pState = NNB_StateFinish(&sw, NNB_GAME_BLOOD, netResyncFormat(), (uint32_t)gFrame, false, pnSize);
+    if (pnCap && pState)
+        *pnCap = nBlockCap;
     *pnTick = gFrame;
     if (pState && !bStream)
         LOG_F(INFO, "State sync: the state of tick %d (%d bytes) written in %.1f ms", (int)gFrame, (int)*pnSize,
@@ -3178,7 +3183,7 @@ void netResyncUpdate(void)
 // sync check, the demo, the ledger) is touched by it (ProcessFrame).
 // ---------------------------------------------------------------------------
 static uint8_t *s_pAheadImage;
-static int32_t s_nAheadBytes;
+static int32_t s_nAheadBytes, s_nAheadCap;
 static int s_nAheadTail;
 static int s_nAheadFrame;
 // What the ticks change that is in no state: the inputs of the FIFO (a run
@@ -3198,9 +3203,13 @@ static struct
 
 bool netAheadSave(void)
 {
-    Xfree(s_pAheadImage);
+    // The last state's block is written over (LoadSave::GiveNetRepairMemory).
+    if (s_pAheadImage && s_nAheadCap)
+        LoadSave::GiveNetRepairMemory(s_pAheadImage, s_nAheadCap);
+    else
+        Xfree(s_pAheadImage);
     int32_t nTick = 0;
-    s_pAheadImage = netResyncWrite(&s_nAheadBytes, &nTick, true);
+    s_pAheadImage = netResyncWrite(&s_nAheadBytes, &nTick, true, &s_nAheadCap);
     if (!s_pAheadImage)
         return false;
     s_nAheadTail = gNetFifoTail;
@@ -3300,10 +3309,12 @@ bool netAheadMine(int nFrom, int nTo)
 bool netAheadNotNow(void)
 {
     return gNetMode != NETWORK_CLIENT || numplayers < 2 || myconnectindex == connecthead || !netAsync() || gGameOptions.nGameType == kGameTypeSinglePlayer
-           || gPaused || gEndGameMgr.at0 || gDemo.bRecording || gDemo.bPlaying || BL_DemoWatching() || gQuitGame || gRestartGame || gStartNewGame
-           || (gGameOptions.uGameFlags & kGameFlagContinuing) || !gMe || !gMe->pSprite || !gMe->pXSprite || g_forceHeadless
-           || NNB_ResyncPlayerQuiet(&s_resyncPlayer) || s_resyncStraySounds;
+           || gEndGameMgr.at0 || gDemo.bRecording || gDemo.bPlaying || BL_DemoWatching() || gQuitGame || gRestartGame || gStartNewGame
+           || (gGameOptions.uGameFlags & kGameFlagContinuing) || !gMe || !gMe->pSprite || !gMe->pXSprite || g_forceHeadless;
 }
+
+// Not for a moment: what the last run showed stays (NNB_AheadHold).
+bool netAheadHold(void) { return NNB_ResyncPlayerQuiet(&s_resyncPlayer) || s_resyncStraySounds; }
 
 #else
 bool netAheadSave(void) { return false; }
@@ -3313,6 +3324,7 @@ int netAheadTickNow(void) { return gNetFifoTail; }
 int netAheadInputEnd(void) { return gNetFifoHead[myconnectindex]; }
 bool netAheadMine(int, int) { return false; }
 bool netAheadNotNow(void) { return true; }
+bool netAheadHold(void) { return false; }
 void netLateJoinUpdate(void) { }
 bool netLateJoinClient(void) { return false; }
 void netResyncUpdate(void) { }

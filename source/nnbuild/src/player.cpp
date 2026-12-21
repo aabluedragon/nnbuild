@@ -3519,7 +3519,7 @@ static void P_HandleDamagingFloors(int snum)
         else
         {
             if (!A_CheckSoundPlaying(playerSprite, DUKE_LONGTERM_PAIN))
-                A_PlaySound(DUKE_LONGTERM_PAIN, playerSprite);
+                A_PlaySoundOnce(DUKE_LONGTERM_PAIN, playerSprite);
 
             P_PalFrom(p, 32, 0, 8, 0);
             s->extra--;
@@ -3538,12 +3538,12 @@ static void P_HandleDamagingFloors(int snum)
                 else
                 {
                     if (!A_CheckSoundPlaying(playerSprite, DUKE_LONGTERM_PAIN))
-                        A_PlaySound(DUKE_LONGTERM_PAIN, playerSprite);
+                        A_PlaySoundOnce(DUKE_LONGTERM_PAIN, playerSprite);
 
                     P_PalFrom(p, 32, 64, 64, 64);
                     s->extra -= 1 + (krand() & 3);
                     if (!A_CheckSoundPlaying(playerSprite, SHORT_CIRCUIT))
-                        A_PlaySound(SHORT_CIRCUIT, playerSprite);
+                        A_PlaySoundOnce(SHORT_CIRCUIT, playerSprite);
                 }
             }
             break;
@@ -3555,7 +3555,7 @@ static void P_HandleDamagingFloors(int snum)
                 else
                 {
                     if (!A_CheckSoundPlaying(playerSprite, DUKE_LONGTERM_PAIN))
-                        A_PlaySound(DUKE_LONGTERM_PAIN, playerSprite);
+                        A_PlaySoundOnce(DUKE_LONGTERM_PAIN, playerSprite);
 
                     P_PalFrom(p, 32, 0, 8, 0);
                     s->extra -= 1 + (krand() & 3);
@@ -3570,7 +3570,7 @@ static void P_HandleDamagingFloors(int snum)
                 else
                 {
                     if (!A_CheckSoundPlaying(playerSprite, DUKE_LONGTERM_PAIN))
-                        A_PlaySound(DUKE_LONGTERM_PAIN, playerSprite);
+                        A_PlaySoundOnce(DUKE_LONGTERM_PAIN, playerSprite);
 
                     P_PalFrom(p, 32, 8, 0, 0);
                     s->extra -= 1 + (krand() & 3);
@@ -4064,7 +4064,7 @@ void P_ProcessInput(int snum)
         doFloatbob = true;
 
         if (!A_CheckSoundPlaying(playerSprite, DUKE_UNDERWATER))
-            A_PlaySound(DUKE_UNDERWATER, playerSprite);
+            A_PlaySoundOnce(DUKE_UNDERWATER, playerSprite);
 
         if (TEST_SYNC_KEY(playerBits, SK_JUMP))
         {
@@ -4609,7 +4609,7 @@ HORIZONLY:
 
     if (p->cursectnum >= 0 && trueFloorDist < PHEIGHT && p->on_ground && sectorLotag != 1 && shrunk == 0 && sector[p->cursectnum].lotag == ST_1_ABOVE_WATER)
         if (!A_CheckSoundPlaying(playerSprite, DUKE_ONWATER))
-            A_PlaySound(DUKE_ONWATER, playerSprite);
+            A_PlaySoundOnce(DUKE_ONWATER, playerSprite);
 
     p->on_warping_sector = 0;
 

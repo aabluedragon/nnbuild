@@ -816,6 +816,18 @@ void P_ResetWeapons(int snum)
     p->last_pissed_time = 0;
     p->holster_weapon = 0;
 
+    // NNBuild, testing aid: NNB_TESTGIVE=1 (for the host and every player
+    // alike, or they go out of step) starts everybody with every weapon and
+    // its ammunition, as in Redneck Rampage (rr/src/premap.cpp).
+    static int const testGive = getenv("NNB_TESTGIVE") ? atoi(getenv("NNB_TESTGIVE")) : 0;
+    if (testGive)
+        for (weapon = PISTOL_WEAPON; weapon < MAX_WEAPONS; weapon++)
+            if (weapon != HANDREMOTE_WEAPON)
+            {
+                p->gotweapon[weapon] = 1;
+                p->ammo_amount[weapon] = p->max_ammo_amount[weapon];
+            }
+
     Gv_SetVar(sysVarIDs.WEAPON, p->curr_weapon, p->i, snum);
     X_OnEvent(EVENT_RESETWEAPONS, p->i, snum, -1);
 }

@@ -7877,6 +7877,16 @@ void pWeaponAheadReset(void)
     attackView.valid = false;
 }
 
+// The game's state was taken again from the host's (the state stream, ten
+// times a second): the copy is made anew from it at the next pWeaponAhead,
+// and the one there is is drawn until then. (Dropped there, the picture
+// before that showed the match's own weapon, a round trip behind: a swing of
+// the sword was seen twice, its late frames flashing into the early ones.)
+void pWeaponAheadAgain(void)
+{
+    attackView.base = -1;
+}
+
 static bool soundAhead;
 
 bool pSoundIsAhead(void)
@@ -8046,6 +8056,15 @@ pDisplaySprites(PLAYERp pp)
         {
             picnum = drawState->picndx;
             ang = drawPanel->rotate_ang;
+        }
+        {
+            // Testing aid: NNB_PANELLOG=1 prints the weapon's panel sprites as
+            // drawn, picture by picture (an attack shown twice).
+            static bool const panelLog = getenv("NNB_PANELLOG") != nullptr;
+            if (panelLog && localView && (psp == pp->CurWpn || (pp->CurWpn && psp == pp->CurWpn->sibling)))
+                fprintf(stderr, "panel: at %.1f ms %s %s tile %d at %d %d (ahead %d to %d, match tick %d)\n", timerGetFractionalTicks(),
+                        psp == pp->CurWpn ? "weapon" : "second", attackPanel ? "early" : "match", picnum, x, y, attackView.base, attackView.tick,
+                        (int)movefifoplc);
         }
 
         // UK panzies have to have darts instead of shurikens.

@@ -780,22 +780,19 @@ static int SoundSpriteOf(const int *x)
 
 // A sound of the match run ahead, now (glue/nnbahead.h): at sprite <i> if it
 // is there, else where it was heard.
-void SW_PlayAheadSound(int num, int i, int x, int y, int z)
+bool SW_PlayAheadSound(int num, int i, int x, int y, int z)
 {
     if (num < 0 || num >= DIGI_MAX)
-        return;
+        return false;
     if ((unsigned)i < MAXSPRITES && sprite[i].statnum != MAXSTATUS)
-    {
-        PlaySound(num, &sprite[i].x, &sprite[i].y, &sprite[i].z, v3df_none);
-        return;
-    }
+        return PlaySound(num, &sprite[i].x, &sprite[i].y, &sprite[i].z, v3df_none) > FX_Ok;
     // (Where it was: a place of its own, which the sound list points at, for
     // as long as it can be heard.)
     static int places[16][3];
     static int next;
     int *const at = places[next++ & 15];
     at[0] = x, at[1] = y, at[2] = z;
-    PlaySound(num, &at[0], &at[1], &at[2], v3df_none);
+    return PlaySound(num, &at[0], &at[1], &at[2], v3df_none) > FX_Ok;
 }
 
 int _PlayerSound(const char *file, int line, int num, int *x, int *y, int *z, Voc3D_Flags flags, PLAYERp pp)

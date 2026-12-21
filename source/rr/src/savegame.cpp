@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "premap.h"
 #include "prlights.h"
 #include "savegame.h"
+#include "nnbstate.h"   // nnb_spare_t
 
 #include <vector>
 
@@ -861,16 +862,19 @@ static int netsnapshot_write(FILE *fil, bool forRepair)
 // block of memory of its own (malloc), <head> free bytes in front of it and
 // <slack> behind: <length> bytes of state, <cap> bytes of block. NULL on
 // failure.
+static nnb_spare_t s_netSpare;   // a block given back (G_GiveSaveMemory)
+
 uint8_t *G_SaveNetSnapshotInto(int32_t head, int32_t slack, int32_t *length, int32_t *cap)
 {
     *length = *cap = 0;
 
     // As big as the last one and a little more, so that it is not grown
-    // (growing copies it).
+    // (growing copies it); the block of an earlier state when there is one
+    // (the match run ahead writes one many times a second).
     s_netMem.head = s_netMem.size = head;
-    s_netMem.cap = head + (s_netMem.last ? s_netMem.last + 65536 : (size_t)8 << 20) + slack;
+    s_netMem.cap = head + (s_netMem.last ? s_netMem.last + s_netMem.last / 16 + 65536 : (size_t)8 << 20) + slack;
     s_netMem.failed = false;
-    s_netMem.data = (uint8_t *)malloc(s_netMem.cap);
+    s_netMem.data = NNB_SpareTake(&s_netSpare, s_netMem.cap, &s_netMem.cap);
 
     if (!s_netMem.data)
         return NULL;
@@ -912,6 +916,8 @@ uint8_t *G_SaveNetSnapshotInto(int32_t head, int32_t slack, int32_t *length, int
     *cap = (int32_t)s_netMem.cap;
     return data;
 }
+
+void G_GiveSaveMemory(uint8_t *block, int32_t cap) { NNB_SpareGive(&s_netSpare, block, (size_t)cap); }
 
 // Host: returns the state in a buffer the caller frees, NULL on failure.
 // Nobody waits at the ready barrier and no clock is touched: the caller has
@@ -1172,14 +1178,30 @@ static uint32_t ds_filesize(uint32_t flags, uint32_t size)
     return size;
 }
 
+// The memory of the portable copies, kept from one state to the next (<which>
+// 0: writing, 1: reading): a state of the match is written and read many
+// times a second (the match run ahead, the state stream), and on a 32-bit
+// build every one made a copy of the actors (about 7 MB). A new block each
+// time left the web build's heap in pieces that small things took between
+// two states, and it grew until the page ran out of memory (half a minute of
+// zero ping, NNBuild 1.0.58).
+static uint8_t *ds_portbuffer(int which, size_t n)
+{
+    static nnb_scratch_t scratch[2];
+    uint8_t *const p = NNB_Scratch(&scratch[which], n);
+    if (!p)
+        G_GameExit("Out of memory for a state of the match.");
+    return p;
+}
+
 // Portable state: <cnt> elements at <ptr> in the form of the file, in a buffer
-// the caller frees.
+// of its own (ds_portbuffer: not the caller's, and good until the next one).
 static void *ds_toportable(uint32_t flags, const void *ptr, int32_t cnt)
 {
     if (flags & DS_PTRSIZED)
     {
         auto const src = (const intptr_t *)ptr;
-        auto const dst = (int64_t *)Xmalloc(cnt * sizeof(int64_t));
+        auto const dst = (int64_t *)ds_portbuffer(0, cnt * sizeof(int64_t));
 
         for (int32_t i = 0; i < cnt; i++)
             dst[i] = src[i];
@@ -1188,7 +1210,7 @@ static void *ds_toportable(uint32_t flags, const void *ptr, int32_t cnt)
     }
 
     auto const src = (const actor_t *)ptr;
-    auto const dst = (actorportable_t *)Xmalloc(cnt * sizeof(actorportable_t));
+    auto const dst = (actorportable_t *)ds_portbuffer(0, cnt * sizeof(actorportable_t));
 
     for (int32_t i = 0; i < cnt; i++)
     {
@@ -1327,8 +1349,6 @@ static uint8_t *writespecdata(const dataspec_t *spec, FILE *fil, uint8_t *dump)
                 sv_fwrite(data, size, cnt, fil);
             else
                 dfwrite_LZ4(data, size, cnt, fil);
-
-            Xfree(port);
         }
 
         if (dump && (spec->flags & (DS_NOCHK|DS_CMP)) == 0)
@@ -1399,7 +1419,7 @@ static int32_t readspecdata(const dataspec_t *spec, int32_t fil, uint8_t **dumpv
         {
             auto const     mem  = (dump && (spec->flags & DS_NOCHK) == 0) ? dump : (uint8_t *)ptr;
             uint32_t const size = ds_filesize(spec->flags, spec->size);
-            auto const     port = size != spec->size ? (uint8_t *)Xmalloc(size * cnt) : NULL;
+            auto const     port = size != spec->size ? ds_portbuffer(1, (size_t)size * cnt) : NULL;
             bool const     comp = !((spec->flags & DS_CNTMASK) == 0 && size * cnt <= savegame_comprthres);
             int const      siz  = comp ? cnt : cnt * size;
             int            ksiz;
@@ -1411,12 +1431,8 @@ static int32_t readspecdata(const dataspec_t *spec, int32_t fil, uint8_t **dumpv
             else
                 ksiz = kdfread_LZ4(port ? port : mem, size, siz, fil);
 
-            if (port)
-            {
-                if (ksiz == siz)
-                    ds_fromportable(spec->flags, mem, port, cnt);
-                Xfree(port);
-            }
+            if (port && ksiz == siz)
+                ds_fromportable(spec->flags, mem, port, cnt);
 
             if (ksiz != siz)
             {

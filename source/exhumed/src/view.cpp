@@ -613,18 +613,21 @@ static void DrawView_(int smoothRatio);
 // ping: the match run ahead, glue/nnbahead.h, net_ahead.cpp).
 void DrawView(int smoothRatio)
 {
-    NNB_AheadDrawBegin(smoothRatio);
+    NNB_AheadDrawBegin(ExNet_OwnSmooth(smoothRatio));
     DrawView_(smoothRatio);
     NNB_AheadDrawEnd();
 }
 
 // NNBuild: the sprite pass on the run ahead's tsprites (net_ahead.cpp). What
 // it picks to aim at, and the creepy sounds' timer it sets, stay the match's.
-void View_AheadAnalyze(void)
+void View_AheadAnalyze(int smoothratio)
 {
     short const keepTarget = besttarget;
     short const keepCreepy = nCreepyTimer;
+    int const keepRatio = s_kexSpriteSmoothRatio;
+    s_kexSpriteSmoothRatio = smoothratio;
     analyzesprites();
+    s_kexSpriteSmoothRatio = keepRatio;
     besttarget = keepTarget;
     nCreepyTimer = keepCreepy;
 }
@@ -730,6 +733,11 @@ static void DrawView_(int smoothRatio)
     }
 
     nCameraa = nAngle;
+
+    // NNBuild: on a lift this player has started, the view rides it as it is
+    // drawn (zero ping, NNB_AheadFloorMoved).
+    if (nSnakeCam < 0)
+        playerZ += NNB_AheadViewFloorMoved(bPredicted ? nFeetSect : sprite[nPlayerSprite].sectnum, playerX, playerY, playerZ);
 
     if (!bCamera || nFreeze)
     {

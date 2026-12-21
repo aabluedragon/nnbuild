@@ -17,6 +17,13 @@
 //                     Useful where the installed Chrome is not allowed WebRTC:
 //                     a Chrome with the policy WebRtcIPHandling set to
 //                     disable_non_proxied_udp gathers no ICE candidates at all.
+//   CDP_BROWSER_LOG=<file>  Electron's own error output (a page's process
+//                     that dies says why there)
+//   CDP_HANGSTACK=N   a page that stops answering for N seconds (a loop that
+//                     never gives the browser a turn) is paused and its call
+//                     stack logged ("[hang]" lines; function names when the
+//                     program was linked with --profiling-funcs), then the
+//                     run ends with exit code 3
 //
 // Steps:
 //   sN            wait N seconds (may be fractional)
@@ -39,7 +46,7 @@
 //   drag:x1,y1,x2,y2[,secs]       a finger lands, slides over secs (default 0.6), lifts
 // The page's console output and errors go to <outdir>/console.txt.
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, rmSync, openSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -57,7 +64,8 @@ const chrome = electron ? spawn(process.env.CDP_ELECTRON, [
     '--no-sandbox', '--ozone-platform=headless', '--disable-gpu',
     ...(process.env.CDP_CHROME_FLAGS || '').split(' ').filter(Boolean),
     ...(process.env.CDP_HOST_RULES ? [`--host-resolver-rules=${process.env.CDP_HOST_RULES}`] : []),
-], { stdio: 'ignore', env: { ...process.env, CDP_PROFILE: profile } }) : spawn(process.env.CDP_CHROME || 'google-chrome', [
+], { stdio: ['ignore', 'ignore', process.env.CDP_BROWSER_LOG ? openSync(process.env.CDP_BROWSER_LOG, 'w') : 'ignore'],
+    env: { ...process.env, CDP_PROFILE: profile } }) : spawn(process.env.CDP_CHROME || 'google-chrome', [
     '--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--use-angle=swiftshader',
     '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required',
@@ -90,13 +98,16 @@ const keyInfo = name => {
         F1: [112, 'F1'], F2: [113, 'F2'], F3: [114, 'F3'], F5: [116, 'F5'], F6: [117, 'F6'], F9: [120, 'F9'], F10: [121, 'F10'],
     };
     if (table[name]) { const [vk, code, text] = table[name]; return { vk, code, key: text === undefined ? code.replace(/(Left|Right)$/, '') : (code === 'Enter' ? 'Enter' : text), text }; }
-    const ch = name.length === 1 ? name : '?';
+    // A letter or a digit: w, or as a browser names its key, KeyW (Digit1: 1).
+    const named = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(name);
+    const ch = named ? (named[1] || named[2]).toLowerCase() : name.length === 1 ? name : '?';
     const upper = ch.toUpperCase();
     const isDigit = /[0-9]/.test(ch);
     return { vk: upper.charCodeAt(0), code: isDigit ? `Digit${ch}` : `Key${upper}`, key: ch, text: ch };
 };
 
 let ws, nextId = 1;
+const hang = { secs: parseFloat(process.env.CDP_HANGSTACK || '0'), paused: false };
 const pending = new Map();
 function send(method, params = {}) {
     const id = nextId++;
@@ -117,11 +128,37 @@ try {
         } else if (msg.method === 'Runtime.exceptionThrown') {
             const d = msg.params.exceptionDetails;
             log(`[exception] ${d.text} ${d.exception?.description ?? ''} @${d.url ?? ''}:${d.lineNumber ?? ''}`);
+        } else if (msg.method === 'Inspector.targetCrashed' || msg.method === 'Inspector.detached') {
+            log(`[crashed] ${msg.method} ${JSON.stringify(msg.params || {})}`);
+        } else if (msg.method === 'Debugger.paused' && hang.paused) {
+            for (const f of msg.params.callFrames)
+                log(`[hang]   ${f.functionName || '(anonymous)'} ${(f.url || '').split('/').pop()}:${f.location.lineNumber}:${f.location.columnNumber ?? ''}`);
+            process.exit(3);
         } else if (msg.method === 'Log.entryAdded') {
             log(`[log:${msg.params.entry.level}] ${msg.params.entry.text} ${msg.params.entry.url ?? ''}`);
         }
     };
     await send('Runtime.enable'); await send('Log.enable'); await send('Page.enable');
+    // The page's process gone (a crash, out of memory) or the browser closed:
+    // said, and the run ends (the steps waiting for an answer would wait for ever).
+    send('Inspector.enable').catch(() => {});
+    ws.onclose = () => { log('[closed] the browser closed the DevTools connection'); process.exit(4); };
+    if (hang.secs > 0) {
+        await send('Debugger.enable');
+        let lastAnswer = Date.now(), asking = false;
+        setInterval(() => {
+            if (hang.paused) return;
+            if (!asking) {
+                asking = true;
+                send('Runtime.evaluate', { expression: '1' }).then(() => { lastAnswer = Date.now(); asking = false; }, () => { asking = false; });
+            }
+            if (Date.now() - lastAnswer > hang.secs * 1000) {
+                hang.paused = true;
+                log(`[hang] the page has not answered for ${hang.secs} s: where it is`);
+                ws.send(JSON.stringify({ id: nextId++, method: 'Debugger.pause' }));
+            }
+        }, 500).unref();
+    }
     // A fixed page size, so that click positions and screenshots are the same
     // everywhere. CDP_REAL_SIZE=1 leaves the size to the browser's window: a
     // page that goes full screen is then really resized, which a fixed size hides.
@@ -269,6 +306,7 @@ try {
 } catch (err) {
     log(`[driver] ${err.stack || err}`);
 } finally {
+    if (ws) ws.onclose = null;   // (the steps are done: this close is the driver's own)
     try { ws?.close(); } catch { /* closing */ }
     chrome.kill('SIGKILL');
     await sleep(300);

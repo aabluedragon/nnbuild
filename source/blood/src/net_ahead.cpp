@@ -53,15 +53,15 @@ static bool Ahead_Triggered(int32_t nFrom, int32_t nTo)
 
 // The game's sprite pass, from where this player stands, the tick finished.
 // (The angle it keeps for the picture stays the picture's.)
-static void Ahead_Analyze(void)
+static void Ahead_Analyze(int smoothratio)
 {
     spritetype const *const pSprite = gMe->pSprite;
     fix16_t const nCameraAng = gCameraAng;
-    viewProcessSprites(pSprite->x, pSprite->y, gMe->zView, fix16_to_int(gMe->q16ang), 65536);
+    viewProcessSprites(pSprite->x, pSprite->y, gMe->zView, fix16_to_int(gMe->q16ang), smoothratio);
     gCameraAng = nCameraAng;
 }
 
-static void Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int sect) { sfxPlayAhead(num, i, x, y, z, sect); }
+static bool Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int sect) { return sfxPlayAhead(num, i, x, y, z, sect); }
 
 static void Ahead_ShowQuote(int num) { viewAheadMessageShow(num); }
 
@@ -106,6 +106,12 @@ void netAheadFrame(void)
     if (netAheadNotNow())
     {
         NNB_AheadReset();
+        return;
+    }
+    bool netAheadHold(void);   // network.cpp
+    if (gPaused || netAheadHold())
+    {
+        NNB_AheadHold();
         return;
     }
     NNB_AheadFrame(g_blAhead);

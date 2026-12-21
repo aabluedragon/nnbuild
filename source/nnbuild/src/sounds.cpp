@@ -341,6 +341,7 @@ static inline void S_FillVoiceInfo(voiceinfo_t* snd, int const owner, int const 
     snd->dist = dist;
     snd->detached = 0;
     snd->ambientTag = 0;
+    snd->started = timerGetTicks();
     //snd->last_sect = -1;
     //snd->last_pos = { 0, 0, 0 };
 }
@@ -1150,6 +1151,21 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
             return -1;
     }
 
+    // This player's own sound in its prediction: the match run ahead hears the
+    // same shot in its run and gives it too (glue/nnbahead.h). The zero ping
+    // ledger is the one record of both: what the run gave in this tick is not
+    // played again here, and what is played (or was, by the preview of the
+    // first shot) is noted there for the run.
+    bool const zpOwn = mode == SoundPlayMode::Normal && oldnet_predicting == PREDICTSTATE_PROCESS
+                       && g_player[myconnectindex].ps && spriteNum == g_player[myconnectindex].ps->i;
+    int32_t const zpKey = NNB_ZP_SOUND | (num & 0xffffff);
+    if (zpOwn && NNB_ZpShownAt(g_dukePredict.cursor, zpKey))
+    {
+        if (Net_CanPresentEffect(NetEffect::Sound, spriteNum, num))
+            Net_EffectPresented(NetEffect::Sound, spriteNum, num);
+        return -1;
+    }
+
     bool const play = preview || ambience || Net_InPredictableState(spriteNum);
     int sndNum = !preview && play ? X_OnEventWithReturn(EVENT_SOUND, spriteNum, screenpeek, num) : num;
     if (mode == SoundPlayMode::Normal && oldnet_predicting != PREDICTSTATE_CORRECT && !Net_ResyncQuiet())
@@ -1169,7 +1185,11 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
             if (NNB_FireConfirmSound(feedback, weapon, sample, tick, timerGetTicks(), oldnet_predicting) && sndNum == num)
             {
                 if (Net_CanPresentEffect(NetEffect::Sound, spriteNum, num))
+                {
                     Net_EffectPresented(NetEffect::Sound, spriteNum, num);
+                    if (zpOwn)
+                        NNB_ZpNote(g_dukePredict.cursor, zpKey);
+                }
                 return -1;
             }
         }
@@ -1295,6 +1315,18 @@ error:
     if (snd->flags & SF_TALK)
         g_dukeTalk = true;
 
+    {
+        // Testing aid: NNB_SOUNDLOG=1 names every sound that starts (with no
+        // sound device too), who started it and in which tick: the
+        // prediction, the match, or what the match run ahead heard (given
+        // after it, glue/nnbahead.h). A sound heard twice shows as two lines.
+        static bool const soundLog = getenv("NNB_SOUNDLOG") && atoi(getenv("NNB_SOUNDLOG"));
+        if (soundLog)
+            fprintf(stderr, "sound started: %d (asked %d) sprite %d by %s tick %d at %u ms\n", sndNum, num, spriteNum,
+                    preview ? "early" : oldnet_predicting ? "prediction" : "match",
+                    oldnet_predicting ? (int)g_dukePredict.cursor : (int)movefifoplc - 1, (unsigned)timerGetTicks());
+    }
+
     int const voice = FX_Play3D(snd->ptr, snd->len, loop ? FX_LOOP : FX_ONESHOT, pitch, sndang >> 4, sndist >> 6,
         snd->priority, snd->volume, (sndNum * MAXSOUNDINSTANCES) + sndSlot);
 
@@ -1310,6 +1342,8 @@ error:
         snd->voices[sndSlot].ambientTag = num;
     if (mode == SoundPlayMode::Normal)
         Net_EffectPresented(NetEffect::Sound, spriteNum, num);
+    if (zpOwn)
+        NNB_ZpNote(g_dukePredict.cursor, zpKey);
 
     return voice;
 }
@@ -1446,9 +1480,13 @@ int S_PlayAheadSound(int num, int spriteNum, vec3_t const &pos, int sect)
     if (!S_SoundIsValid(num) || !ud.config.SoundToggle || (ud.gm & MODE_MENU))
         return -1;
     auto &snd = g_sounds[num];
-    if ((snd->flags & (SF_LOOP | SF_TALK)) || ((snd->flags & SF_ADULT) && ud.lockout))
+    // A loop is the match's (it goes on with the match's sprite). Talk is
+    // played by the game's own rules (one voice at a time, the voice
+    // settings), from a sprite the match has: a dancer's "Shake it, baby".
+    bool const live = (unsigned)spriteNum < MAXSPRITES && sprite[spriteNum].statnum != MAXSTATUS;
+    if ((snd->flags & SF_LOOP) || ((snd->flags & SF_TALK) && !live) || ((snd->flags & SF_ADULT) && ud.lockout))
         return -1;
-    if ((unsigned)spriteNum < MAXSPRITES && sprite[spriteNum].statnum != MAXSTATUS)
+    if (live)
         return S_PlaySound3DImpl(num, spriteNum, pos, SoundPlayMode::Preview);
     if ((unsigned)sect >= (unsigned)numsectors)
         return S_PlaySoundImpl(num, -1, num, SoundPlayMode::Preview);
@@ -1506,6 +1544,36 @@ int A_PlaySound(int soundNum, int spriteNum)
 
     return (unsigned)spriteNum >= MAXSPRITES ? S_PlaySound(soundNum) :
         S_PlaySound3D(soundNum, spriteNum, sprite[spriteNum].xyz);
+}
+
+// The script's soundonce: a sound the actor starts only when it is not
+// playing it. In a match the game logic asks its record (the same on every
+// computer), which ends a sound by the match's clock; but what is heard goes
+// by this computer's. The match runs ticks faster than they are heard when it
+// catches up, or jumps to the host's state, and the record's sound ended while
+// this computer still played it: another began on top of it, and again (Duke
+// Nukem 3D's broken toilets, the water gurgling twice and more at once). The
+// record has it started all the same; only a second one is not heard. (One
+// that is about to end is not counted: the record ends it a few milliseconds
+// before this computer's mixer says so, and the actor would then be silent
+// for a whole round.)
+int A_PlaySoundOnce(int soundNum, int spriteNum)
+{
+    if (S_SimSoundContext() && (unsigned)spriteNum < MAXSPRITES && (unsigned)soundNum <= (unsigned)g_highestSoundIdx
+        && g_nnbDukeAISoundHook == NULL)
+    {
+        auto &snd = g_sounds[soundNum];
+        uint32_t const lengthMs = (uint32_t)S_SimSoundLength(soundNum) * 1000 / 120;
+        uint32_t const now = timerGetTicks();
+        for (int j = 0; snd->playing && j < MAXSOUNDINSTANCES; ++j)
+            if (bitmap_test(&snd->playing, j) && snd->voices[j].owner == spriteNum && !snd->voices[j].detached
+                && now - snd->voices[j].started + 250 < lengthMs)
+            {
+                S_SimSoundStarted(soundNum, spriteNum);
+                return -1;
+            }
+    }
+    return A_PlaySound(soundNum, spriteNum);
 }
 
 void S_StopEnvSound(int soundNum, int spriteNum)

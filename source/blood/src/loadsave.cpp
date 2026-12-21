@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "crc32.h"
 #include "lz4.h"
 #include "mmulti.h"
+#include "nnbstate.h"   // nnb_scratch_t, nnb_spare_t
 #include "common_game.h"
 #include "config.h"
 #include "ai.h"
@@ -178,22 +179,32 @@ void LoadSave::Write(void const *pData, int nSize)
     RawWrite(pData, nSize);
 }
 
+// The copies' memory is kept from one state to the next (nnb_scratch_t): the
+// state of a network match is written and read many times a second (the
+// match run ahead, the state stream).
+static char *PartsBuffer(int nWhich, int nSize)
+{
+    static nnb_scratch_t scratch[2];
+    char *const p = (char *)NNB_Scratch(&scratch[nWhich], (size_t)max(nSize, 1));
+    if (!p)
+        ThrowError("Out of memory for a state of the match.");
+    return p;
+}
+
 void LoadSave::WriteParts(void const *pArray, int nCount, int nStride, int nFrom, int nBytes)
 {
-    char *pBuffer = (char *)Xmalloc(max(nCount * nBytes, 1));
+    char *pBuffer = PartsBuffer(0, nCount * nBytes);
     for (int i = 0; i < nCount; i++)
         memcpy(pBuffer + i * nBytes, (char const *)pArray + i * nStride + nFrom, nBytes);
     Write(pBuffer, nCount * nBytes);
-    Xfree(pBuffer);
 }
 
 void LoadSave::ReadParts(void *pArray, int nCount, int nStride, int nFrom, int nBytes)
 {
-    char *pBuffer = (char *)Xmalloc(max(nCount * nBytes, 1));
+    char *pBuffer = PartsBuffer(1, nCount * nBytes);
     Read(pBuffer, nCount * nBytes);
     for (int i = 0; i < nCount; i++)
         memcpy((char *)pArray + i * nStride + nFrom, pBuffer + i * nBytes, nBytes);
-    Xfree(pBuffer);
 }
 
 // The parts of the structures with pointers that the state of a network match
@@ -436,6 +447,12 @@ void LoadSave::LoadNetSnapshot(const char *pData, int nSize)
 // to, for one player to take in place (bNetRepair in loadsave.h says what is
 // different about it). Writing it changes nothing in the game: the host plays
 // on from where it is. NULL if it could not be written.
+// A state's block given back (GiveNetRepairMemory) for the next one: the
+// match run ahead writes one many times a second (nnb_spare_t).
+static nnb_spare_t s_netSpare;
+
+void LoadSave::GiveNetRepairMemory(void *pBlock, int nCap) { NNB_SpareGive(&s_netSpare, pBlock, (size_t)nCap); }
+
 char *LoadSave::SaveNetRepair(int *pnSize, int nHead, int *pnCap)
 {
     dassert(hSFile == NULL);
@@ -445,8 +462,15 @@ char *LoadSave::SaveNetRepair(int *pnSize, int nHead, int *pnCap)
     // level runs), with some to spare: megabytes are not copied again and
     // again as it grows.
     static int nLastSize;
-    nMemSaveCap = nHead + nLastSize + 0x10000;
-    pMemSave = (char *)Xmalloc(nMemSaveCap);
+    size_t nCap = 0;
+    pMemSave = (char *)NNB_SpareTake(&s_netSpare, (size_t)nHead + nLastSize + nLastSize / 16 + 0x10000, &nCap);
+    if (!pMemSave)
+    {
+        bNetSnapshot = bNetRepair = false;
+        *pnSize = 0;
+        return NULL;
+    }
+    nMemSaveCap = (int)nCap;
     nMemSaveSize = nHead;
     LoadSave *rover = head.next;
     while (rover != &head)

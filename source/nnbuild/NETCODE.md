@@ -1269,12 +1269,33 @@ run, so it is never drawn from it (`mayShow`).
   computer and 120 ms round trip: SW 1.6–3 ms a run, Duke 3, RR 2.4, Blood
   2.7, Exhumed 0.8, Ion Fury 7–9 (its scripts); Ion Fury then runs for about
   every second input.
+- **Timing** (1.0.59; every game): the run is drawn blended by this
+  player's own input clock, the one its predicted view uses (Duke and RR
+  `ototalclock`, Blood `gNetFifoClock`, SW `camsmoothratio`, PowerSlave
+  `ExNet_OwnSmooth`), never the match's ticks, which come a round trip later
+  and unevenly (SW's turret stood still and jumped). A run takes milliseconds:
+  `NNB_AheadFrame` reads the clock again after it, and the game reads its
+  picture's clock after the run, never before (else the first picture after a
+  run is drawn for a moment gone and the next one leaps). Duke, Ion Fury, RR,
+  Blood and PowerSlave run right after a new input, just after a picture, so
+  the run fills the time to the next one (Ion Fury on DWANGO: no more view
+  leaps). A copy of the weapon drawn ahead (SW's panel) is made again at the
+  next run after a state load, not dropped: dropped, the match's weapon was
+  drawn for one picture (`pWeaponAheadAgain`).
+- **Floors drawn ahead carry what stands on them** (`NNB_AheadFloorMoved`,
+  `NNB_AheadViewFloorMoved`): the player's view on a lift it started, and the
+  match's sprites on it.
+- **A state load is not a reset** (`NNB_AheadHold`): when the match goes back
+  a few ticks to take the host's state, what the run showed stays and the next
+  run goes on from it; only a new level or game resets it.
 - **Test aids**: `NNB_AHEADLOG=1` (each run: ticks, times, what differed),
   `NNB_AHEADLEAK=1`, `NNB_AHEADOFF=1` (no run), `NNB_AHEADBUDGET=<percent>`,
   `NNB_FIRELOG=1/2/3` (the ledger; 2 "projectile made"; 3 in Blood every
   sprite a weapon made), SW `NNB_TESTSO=<player>` (puts that player on the
   first turret at tick 80) and `NNB_TESTGIVE=1` (every player gets every
-  weapon and its ammo).
+  weapon and its ammo), `NNB_VIEWLOG=1` (Duke and SW: the view, picture by
+  picture, with the blend), SW `NNB_PANELLOG=1`, `NNB_SOUNDLOG=1`,
+  `NNB_TSWATCH=<tile>`, Ion Fury `NNB_RESPAWNLOG=1`.
 
 ## 4e. Demos (`source/glue/nnbdemo.h`, every game)
 

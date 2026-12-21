@@ -3590,7 +3590,7 @@ void P_CheckSectors(int snum)
                             sprite[p->i].extra = p->max_player_health;
                     }
                     else if (!A_CheckSoundPlaying(neartagsprite,FLUSH_TOILET))
-                        A_PlaySound(FLUSH_TOILET,neartagsprite);
+                        A_PlaySoundOnce(FLUSH_TOILET,neartagsprite);
                     return;
 
                 case NUKEBUTTON__:

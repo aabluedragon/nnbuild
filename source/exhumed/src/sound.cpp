@@ -1458,19 +1458,22 @@ void SoundResyncStopStray(void)
 // NNBuild: a sound of this player's doing that the match run ahead made
 // (net_ahead.cpp; its key, SoundAheadKey or SoundAheadLocalKey): from sprite
 // <i> while the match has it, else from where it was made.
-void ExSound_PlayAhead(int num, int i, int32_t x, int32_t y, int32_t z, int sect)
+bool ExSound_PlayAhead(int num, int i, int32_t x, int32_t y, int32_t z, int sect)
 {
     if (num & 0x100000)
     {
+        if (!SoundToggle)
+            return false;
         SetLocalChan((num >> 16) & 0xf);
         PlayLocalSound(num & 0xffff, 0);
-        return;
+        return true;
     }
     unsigned short const nSound = (unsigned short)(num & 0xffff);
     if ((unsigned)i < (unsigned)kMaxSprites && sprite[i].statnum < MAXSTATUS)
-        D3PlayFX(nSound, (short)(i | ((num >> 4) & 0x6000)));
-    else if ((unsigned)sect < (unsigned)numsectors)
-        PlayFXAtXYZ(nSound, x, y, z, sect);
+        return D3PlayFX(nSound, (short)(i | ((num >> 4) & 0x6000))) >= 0;
+    if ((unsigned)sect < (unsigned)numsectors)
+        return PlayFXAtXYZ(nSound, x, y, z, sect) >= 0;
+    return false;
 }
 
 void StopAllSounds(void)

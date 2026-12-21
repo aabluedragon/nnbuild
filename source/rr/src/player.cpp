@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "duke3d.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
+#include "nnbconmove.h"    // NNBuild: and move as the match's would
 #include "demo.h"
 
 #ifdef __ANDROID__
@@ -1865,6 +1866,10 @@ static void A_ShowShotAhead(int const spriteNum, int const playerNum, int const 
         i.shade = -64;
         if (blow)
             i.z -= ZOFFSET3;
+        // It rises, as the match's (left out of the picture) does: the
+        // script's SMALLSMOKE moves by SMOKEVEL (glue/nnbconmove.h).
+        static int32_t const rise = NNB_ConMoveZPerSecond("SMOKEVEL");
+        i.zvel = rise;
         NNB_ZpImpact(i);
     }
     if (!blow)

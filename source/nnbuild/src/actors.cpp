@@ -3487,7 +3487,7 @@ static void P_HandleBeingSpitOn(DukePlayer_t* const ps)
         return;
 
     if (!A_CheckSoundPlaying(ps->i, DUKE_LONGTERM_PAIN))
-        A_PlaySound(DUKE_LONGTERM_PAIN, ps->i);
+        A_PlaySoundOnce(DUKE_LONGTERM_PAIN, ps->i);
 
     int j = 3 + (krand() & 3);
     ps->numloogs = j;
@@ -5016,7 +5016,7 @@ static void G_MoveActors(void)
             }
 
             if (!A_CheckSoundPlaying(i,RECO_ROAM))
-                A_PlaySound(RECO_ROAM,i);
+                A_PlaySoundOnce(RECO_ROAM,i);
 
             A_SetSprite(i,CLIPMASK0);
 
@@ -5728,7 +5728,7 @@ DETONATEB:
                 if ((krand()&255) < 16)
                 {
                     if (!A_CheckSoundPlaying(g_player[p].ps->i, DUKE_LONGTERM_PAIN))
-                        A_PlaySound(DUKE_LONGTERM_PAIN,g_player[p].ps->i);
+                        A_PlaySoundOnce(DUKE_LONGTERM_PAIN,g_player[p].ps->i);
 
                     A_PlaySound(SHORT_CIRCUIT,i);
 
@@ -6256,7 +6256,7 @@ static void G_MoveMisc(void)  // STATNUM 5
                         else
                         {
                             if (!A_CheckSoundPlaying(g_player[p].ps->i,DUKE_LONGTERM_PAIN))
-                                A_PlaySound(DUKE_LONGTERM_PAIN,g_player[p].ps->i);
+                                A_PlaySoundOnce(DUKE_LONGTERM_PAIN,g_player[p].ps->i);
                             sprite[g_player[p].ps->i].extra --;
                             P_PalFrom(g_player[p].ps, 32, 16, 0, 0);
                         }
@@ -6787,7 +6787,7 @@ static void G_MoveEffectors(void)   //STATNUM 3
                     if ((pSector->floorstat&1) == 0 && (pSector->ceilingstat&1) == 0)
                     {
                         if (!A_CheckSoundPlaying(spriteNum,actor[spriteNum].lastvx))
-                            A_PlaySound(actor[spriteNum].lastvx, spriteNum);
+                            A_PlaySoundOnce(actor[spriteNum].lastvx, spriteNum);
                     }
                     else if (!DMFLAGS_TEST(DMFLAG_NOMONSTERS) && pSector->floorpal == 0 && (pSector->floorstat & 1) && rnd(8))
                     {
@@ -8409,7 +8409,7 @@ static void G_MoveEffectors(void)   //STATNUM 3
                                 if (x < 768)
                                 {
                                     if (!A_CheckSoundPlaying(g_player[p].ps->i,DUKE_LONGTERM_PAIN))
-                                        A_PlaySound(DUKE_LONGTERM_PAIN,g_player[p].ps->i);
+                                        A_PlaySoundOnce(DUKE_LONGTERM_PAIN,g_player[p].ps->i);
                                     A_PlaySound(SHORT_CIRCUIT,g_player[p].ps->i);
                                     sprite[g_player[p].ps->i].extra -= 8+(krand()&7);
                                     P_PalFrom(g_player[p].ps, 32, 16, 0, 0);
@@ -9096,8 +9096,17 @@ void G_RemoveVisibleEnemies(void)
 // when the pickup is gone the marker counts down and puts a new one in its
 // place. Markers are sprites, so a player who joins late gets them in the
 // snapshot. Runs in the synchronised tick on every machine.
+//
+// A pickup is taken when its sprite is gone, or is no longer of its tile, with
+// a player near. Its scripts may make it another tile where it lies (the
+// bowling bomb pickup, 232, becomes the bowling bomb, 6800, on its first
+// ticks): the marker learns that tile (its <extra>). One its scripts remove
+// with nobody near (an armour vest at the level's start) was not taken: it
+// has no marker. (Both had a spinning skull from the start, before anybody
+// took anything, and a new pickup every 26 seconds.)
 #define STAT_NNB_ITEMRESPAWN 1000
 #define NNB_ITEMRESPAWN_TICS 768   // as Duke's RESPAWNITEMTIME (about 26 seconds)
+#define NNB_ITEMRESPAWN_NEAR 2048  // a player as near as this took it (the scripts' RETRIEVEDISTANCE is 724)
 
 static int G_FuryRespawnKind(int const tile)
 {
@@ -9194,6 +9203,10 @@ static void G_FuryRespawnItems(void)
 {
     if (oldnet_predicting || !FURY)
         return;
+    // Testing aid: NNB_RESPAWNLOG=1 prints what the markers find (in the
+    // match's ticks, not those run ahead).
+    static bool const respawnLog = getenv("NNB_RESPAWNLOG") != nullptr;
+    bool const log = respawnLog && !g_nnbAhead;
     for (int m = headspritestat[STAT_NNB_ITEMRESPAWN], next; m >= 0; m = next)
     {
         next = nextspritestat[m];
@@ -9201,9 +9214,28 @@ static void G_FuryRespawnItems(void)
         if (ms->owner >= 0)
         {
             spritetype const *const s = &sprite[ms->owner];
-            if (s->statnum < MAXSTATUS && s->picnum == ms->hitag)
+            bool const alive = s->statnum < MAXSTATUS;
+            if (alive && (s->picnum == ms->hitag || s->picnum == ms->extra))
                 continue;
+            if (alive && s->x == ms->x && s->y == ms->y && ms->extra < 0)
+            {
+                if (log)
+                    fprintf(stderr, "respawn: pickup %d of tile %d is now tile %d (tick %d)\n", ms->owner, ms->hitag, s->picnum, (int)movefifoplc);
+                ms->extra = s->picnum;   // the same pickup, of another tile
+                continue;
+            }
+            bool near = false;
+            for (int j = headspritestat[STAT_PLAYER]; j >= 0 && !near; j = nextspritestat[j])
+                near = sprite[j].picnum == APLAYER && klabs(sprite[j].x - ms->x) + klabs(sprite[j].y - ms->y) < NNB_ITEMRESPAWN_NEAR;
+            if (log)
+                fprintf(stderr, "respawn: pickup %d of tile %d %s (tick %d)\n", ms->owner, ms->hitag, near ? "taken" : "removed with nobody near", (int)movefifoplc);
+            if (!near)
+            {
+                A_DeleteSprite(m);   // removed by the game, not taken
+                continue;
+            }
             ms->owner = -1;   // taken
+            ms->extra = -1;
             ms->lotag = NNB_ITEMRESPAWN_TICS;
             continue;
         }

@@ -50,6 +50,7 @@ typedef struct
     int16_t last_sect;
     int16_t ambientTag;  // Loop emitter's lotag, -1 for random ambience.
     vec3_t last_pos;
+    uint32_t started;    // timerGetTicks() when it began (A_PlaySoundOnce)
 } voiceinfo_t;
 
 typedef struct
@@ -90,6 +91,7 @@ int S_CheckSoundPlaying(int soundNum);
 
 // Sound Playback
 int A_PlaySound(int soundNum, int spriteNum);
+int A_PlaySoundOnce(int soundNum, int spriteNum);   // the script's soundonce (sounds.cpp)
 int S_PlayViewerSound(bool audible, int soundNum, int recordSprite, int playSprite);
 int S_PlayUnrecordedSound(int soundNum, int spriteNum);
 int S_PlaySound(int num);

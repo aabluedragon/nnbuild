@@ -3963,6 +3963,11 @@ void G_DrawRooms(int snum,int smoothratio)
             else if (ud.camerapos.z > (p->truefz - (4<<8))) ud.camerapos.z = floorZ - (4<<8);
         }
 
+        // NNBuild: on a lift this player has started, the view rides it as it
+        // is drawn (zero ping, NNB_AheadFloorMoved).
+        if (p->newowner < 0)
+            ud.camerapos.z += NNB_AheadViewFloorMoved(ud.camerasect, ud.camerapos.x, ud.camerapos.y, ud.camerapos.z);
+
         while (ud.camerasect >= 0)
         {
             getzsofslope(ud.camerasect,ud.camerapos.x,ud.camerapos.y,&ceilZ,&floorZ);
@@ -4037,6 +4042,17 @@ void G_DrawRooms(int snum,int smoothratio)
 #endif
 
             yax_preparedrawrooms();
+            {
+                // Testing aid: NNB_VIEWLOG=1 prints the view's height and the
+                // floor under it as drawn, picture by picture (a lift that
+                // pulls the view down or up), its place, angle and blend (a
+                // view that moves in fits).
+                static bool const viewLog = getenv("NNB_VIEWLOG") != nullptr;
+                if (viewLog && (unsigned)ud.camerasect < (unsigned)numsectors)
+                    fprintf(stderr, "viewlog: at %.1f ms view z %d sector %d floor %d (%d above it) xy %d %d ang %.3f blend %d\n", timerGetFractionalTicks(), ud.camerapos.z,
+                            ud.camerasect, sector[ud.camerasect].floorz, sector[ud.camerasect].floorz - ud.camerapos.z, ud.camerapos.x, ud.camerapos.y,
+                            fix16_to_float(ud.cameraq16ang), smoothratio);
+            }
             renderDrawRoomsQ16(ud.camerapos.x,ud.camerapos.y,ud.camerapos.z,ud.cameraq16ang,ud.cameraq16horiz,ud.camerasect);
             yax_drawrooms(G_DoSpriteAnimations, ud.camerasect, 0, smoothratio);
 
@@ -10007,11 +10023,12 @@ static void G_DrawFrame_()
    
     //P_GetInput(myconnectindex, true); // [JM] We're not ready for uncapped input yet.
 
-    int smoothRatio = calc_smoothratio(totalclock, ototalclock);
-
     // What this player does to the world, run ahead of the match (zero ping,
-    // net_ahead.cpp): before the picture, with the game as it is.
+    // net_ahead.cpp): before the picture, with the game as it is. (Before
+    // the picture's place between two ticks is worked out: a run takes time.)
     Net_AheadFrame();
+
+    int smoothRatio = calc_smoothratio(totalclock, ototalclock);
 
     // Necessary anymore?
     if (ud.statusbarmode == 1 && (ud.statusbarscale == 100 || !videoGetRenderMode()))
@@ -11119,6 +11136,14 @@ MAIN_LOOP_RESTART:
                 //    g_gameUpdateAvgTime = g_gameUpdateTime;
 
                 //g_gameUpdateAvgTime = ((GAMEUPDATEAVGTIMENUMSAMPLES - 1.f) * g_gameUpdateAvgTime + g_gameUpdateTime) / ((float)GAMEUPDATEAVGTIMENUMSAMPLES);
+
+                // NNBuild, zero ping: the match run ahead with this new input
+                // (net_ahead.cpp), now, right after a picture: in the time
+                // before the next one. Run as the picture was due, it put that
+                // picture off by as long as it took, a few times a second
+                // (Ion Fury moved in fits). (G_DrawRooms asks again: nothing
+                // is run twice.)
+                Net_AheadFrame();
             } while (0);
         }
 

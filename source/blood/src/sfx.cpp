@@ -281,14 +281,17 @@ static bool sfxAheadHeard(int soundId, int chanId, int nSprite, int x, int y, in
     return gBloodSimDepth && NNB_AheadPlayedBefore(soundId, nSprite, gNetFifoTail - 1);
 }
 
-void sfxPlayAhead(int soundId, int nSprite, int x, int y, int z, int nSector)
+bool sfxPlayAhead(int soundId, int nSprite, int x, int y, int z, int nSector)
 {
+    if (!SoundToggle || soundId < 0 || !gSoundRes.Lookup(soundId, "SFX"))
+        return false;
     s_bSfxAhead = true;
     if ((unsigned)nSprite < kMaxSprites && sprite[nSprite].statnum < kMaxStatus)
         sfxPlay3DSound(&sprite[nSprite], soundId, -1, 0);
     else
         sfxPlay3DSound(x, y, z, soundId, nSector);
     s_bSfxAhead = false;
+    return true;
 }
 
 void sfxPlay3DSound(int x, int y, int z, int soundId, int nSector)

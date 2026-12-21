@@ -1762,9 +1762,9 @@ static void GameDisplay(void)
         DrawClock();
     }
 
-    auto smoothRatio = calc_smoothratio(totalclock, tclocks);
+    ExNet_AheadFrame();   // NNBuild: what this player did, as the match will have it (zero ping, net_ahead.cpp; first: a run takes time)
 
-    ExNet_AheadFrame();   // NNBuild: what this player did, as the match will have it (zero ping, net_ahead.cpp)
+    auto smoothRatio = calc_smoothratio(totalclock, tclocks);
     DrawView(smoothRatio);
 
     if (bPause)
@@ -3270,6 +3270,14 @@ LATEJOIN_READY:
             }
 
             bInMove = kFalse;
+
+            // NNBuild, zero ping: the match run ahead with a new input of this
+            // player's (net_ahead.cpp), now: in the time before the next
+            // picture, if there is any. Run as the picture was due, it put
+            // that picture off by as long as it took. (GameDraw asks again:
+            // nothing is run twice.)
+            if (ExNet_Enabled())
+                ExNet_AheadFrame();
 
             // END YELLOW SECTION
 

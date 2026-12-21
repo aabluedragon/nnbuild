@@ -36,7 +36,20 @@
 #include <cstdlib>
 #include <stdlib.h>
 
-#ifndef MIMALLOC_OVERRIDE_H
+// NNBuild: the web build has no mimalloc. Its big blocks are malloc()'s own
+// there, as mimalloc's are on the desktop (posix_memalign, no header in front):
+// code that frees with free() a block the X functions gave (glue/nnbstate.h's
+// states, written in a block of the game's), or with Xfree() one of malloc(),
+// frees that block. With a header, free() freed a pointer inside a block and
+// Xfree() whatever word lay in front of malloc()'s block: the web build's heap
+// was broken, and memory lost, at random (Redneck Rampage ran out of it in
+// half a minute of zero ping, NNBuild 1.0.58).
+#if !defined(MIMALLOC_OVERRIDE_H) && defined(__EMSCRIPTEN__)
+# define SM_PLAIN_MALLOC
+# include <malloc.h>   // malloc_usable_size
+#endif
+
+#if !defined(MIMALLOC_OVERRIDE_H) && !defined(SM_PLAIN_MALLOC)
 struct Header
 {
     void* p;
@@ -61,6 +74,11 @@ void* sm::GenericAllocator::Alloc(sm::GenericAllocator::TInstance instance, size
     SMMALLOC_UNUSED(instance);
 #ifdef MIMALLOC_OVERRIDE_H
     return mi_malloc_aligned(bytesCount, alignment);
+#elif defined(SM_PLAIN_MALLOC)
+    if (alignment < sm::Allocator::kMinValidAlignment)
+        alignment = sm::Allocator::kMinValidAlignment;
+    void* p = nullptr;
+    return posix_memalign(&p, alignment, bytesCount ? bytesCount : 1) == 0 ? p : nullptr;
 #else
     if (alignment < sm::Allocator::kMinValidAlignment)
     {
@@ -87,6 +105,8 @@ void sm::GenericAllocator::Free(sm::GenericAllocator::TInstance instance, void* 
     SMMALLOC_UNUSED(instance);
 #ifdef MIMALLOC_OVERRIDE_H
     mi_free(p);
+#elif defined(SM_PLAIN_MALLOC)
+    std::free(p);
 #else
     if (!p)
     {
@@ -129,6 +149,8 @@ size_t sm::GenericAllocator::GetUsableSpace(sm::GenericAllocator::TInstance inst
 
 #ifdef MIMALLOC_OVERRIDE_H
     return mi_usable_size(p);
+#elif defined(SM_PLAIN_MALLOC)
+    return p ? malloc_usable_size(p) : 0;
 #else
     if (!p)
     {

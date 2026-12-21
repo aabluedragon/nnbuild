@@ -1665,7 +1665,7 @@ static int X_DoExecute(void)
             break;
         }
         if (!A_CheckSoundPlaying(vm.spriteNum,*insptr++))
-            A_PlaySound(*(insptr-1),vm.spriteNum);
+            A_PlaySoundOnce(*(insptr-1),vm.spriteNum);
         break;
 
     case CON_IFACTORSOUND:
@@ -3036,7 +3036,7 @@ static int X_DoExecute(void)
         {
         case CON_SOUNDONCEVAR:
             if (!A_CheckSoundPlaying(vm.spriteNum,j))
-                A_PlaySound((short)j,vm.spriteNum);
+                A_PlaySoundOnce((short)j,vm.spriteNum);
             break;
         case CON_STOPSOUNDVAR:
             if (A_CheckSoundPlaying(vm.spriteNum,j))

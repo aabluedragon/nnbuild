@@ -269,7 +269,7 @@ PredictKeep(int tick, SWBOOL ahead)
 {
     PLAYERp const pp = &Player[myconnectindex];
 
-    pWeaponAheadReset();
+    pWeaponAheadAgain();
     if (!PredictionOn || !CommEnabled || ahead || tick > SwPredict.cursor
         || ppp->PlayerSprite != pp->PlayerSprite || ppp->PlayerUnderSprite != pp->PlayerUnderSprite
         || ppp->SpriteP != pp->SpriteP || ppp->UnderSpriteP != pp->UnderSpriteP)

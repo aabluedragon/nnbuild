@@ -66,6 +66,7 @@ void ExNet_RunWeaponAhead(void);               // --zeroping: our own weapon ahe
 // Async netplay, a player: our own input in our view at once. Nonzero when the
 // view is predicted: *ang and *horiz always; *x, *y, *z and the view and feet
 // sectors when local movement inputs are pending.
+int  ExNet_OwnSmooth(int smoothRatio);         // the picture between this player's two newest inputs (0..65536)
 int  ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t eyeHeight,
                        int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz);
 int  ExNet_MoveAngle(int ang);                 // the direction our walking goes (the view's, predicted)
@@ -105,9 +106,10 @@ int32_t ExNet_AheadInputEnd(void);             // one past this player's newest 
 bool ExNet_AheadTick(bool mine);               // one tick of a run
 bool ExNet_AheadMine(int32_t from, int32_t to, uint16_t buttons);   // this player's inputs of those ticks have one of <buttons>
 bool ExNet_AheadNotNow(void);                  // the match's reasons for no run now
+bool ExNet_AheadHold(void);                    // the reasons for none for a moment (what was shown stays)
 void ExNet_AheadFrame(void);                   // once a picture, before it is drawn (net_ahead.cpp)
 void GameMoveAhead(void);                      // a run's tick (exhumed.cpp)
-void View_AheadAnalyze(void);                  // the sprite pass on a run's tsprites (view.cpp)
+void View_AheadAnalyze(int smoothratio);       // the sprite pass on a run's tsprites (view.cpp)
 void ExNet_SendQuit(void);                     // announce a clean local quit
 int  ExNet_ChangeLevel(int level);             // console changelevel in a network game (host); 0: not networked
 void ExNet_Shutdown(void);

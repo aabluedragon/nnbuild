@@ -5170,9 +5170,11 @@ static void Net_TakeMatchMore(const uint8_t *more, int32_t length)
 // match (state sync): nothing is packed, neither the saved game's blocks nor
 // the container, so that the next state the player needs can go as its
 // difference from this one. Writing changes nothing in the game.
-static uint8_t *Net_WriteMatchState(bool forRepair, int32_t *size, char **save, int32_t *saveLength)
+static uint8_t *Net_WriteMatchState(bool forRepair, int32_t *size, char **save, int32_t *saveLength, int32_t *blockCap = NULL)
 {
     *size = 0;
+    if (blockCap)
+        *blockCap = 0;
     *save = NULL;
     *saveLength = 0;
 
@@ -5211,7 +5213,10 @@ static uint8_t *Net_WriteMatchState(bool forRepair, int32_t *size, char **save, 
     NNB_StateAdd(&sw, "HOST", &hostSpectates, 1);
     NNB_StateAdd(&sw, "ASYN", &async, 1);
     NNB_StateAdd(&sw, "MORE", more, sizeof(more));
+    int32_t const cap = forRepair ? NNB_StateBlockCap(&sw) : 0;   // (not packed: the block written in is the state)
     uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_RR, Net_StateFormat(), movefifoplc, !forRepair, size);
+    if (blockCap && state)
+        *blockCap = cap;
 
     if (!state)
         DO_FREE_AND_NULL(*save);
@@ -6721,7 +6726,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
 // does not hold and a tick changes is kept beside it.
 // ---------------------------------------------------------------------------
 static uint8_t *s_aheadState;
-static int32_t s_aheadLength;
+static int32_t s_aheadLength, s_aheadCap;
 static struct
 {
     int32_t interpolationCnt;
@@ -6736,10 +6741,14 @@ static struct
 
 bool Net_AheadSave(void)
 {
-    Xfree(s_aheadState);
+    // The last state's block is written over (G_GiveSaveMemory).
+    if (s_aheadState && s_aheadCap)
+        G_GiveSaveMemory(s_aheadState, s_aheadCap);
+    else
+        free(s_aheadState);   // (malloc()'s, as every state)
     char *save = NULL;
     int32_t saveLength = 0;
-    s_aheadState = Net_WriteMatchState(true, &s_aheadLength, &save, &saveLength);
+    s_aheadState = Net_WriteMatchState(true, &s_aheadLength, &save, &saveLength, &s_aheadCap);
     Xfree(save);
     if (!s_aheadState)
         return false;

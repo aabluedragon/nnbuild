@@ -1336,6 +1336,11 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
                 CAMERA(pos.z) = floorZ - ZOFFSET6;
         }
 
+        // NNBuild: on a lift this player has started, the view rides it as it
+        // is drawn (zero ping, NNB_AheadFloorMoved).
+        if (pPlayer->newowner < 0)
+            CAMERA(pos.z) += NNB_AheadViewFloorMoved(CAMERA(sect), CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z));
+
         while (CAMERA(sect) >= 0)  // if, really
         {
             getzsofslope(CAMERA(sect),CAMERA(pos.x),CAMERA(pos.y),&ceilZ,&floorZ);
@@ -8924,6 +8929,13 @@ MAIN_LOOP_RESTART:
                 if (g_gameUpdateAvgTime < 0.f)
                     g_gameUpdateAvgTime = g_gameUpdateTime;
                 g_gameUpdateAvgTime = ((GAMEUPDATEAVGTIMENUMSAMPLES-1.f)*g_gameUpdateAvgTime+g_gameUpdateTime)/((float) GAMEUPDATEAVGTIMENUMSAMPLES);
+
+                // NNBuild, zero ping: the match run ahead with this new input
+                // (net_ahead.cpp), now, right after a picture: in the time
+                // before the next one. Run as the picture was due, it put that
+                // picture off by as long as it took. (Asked again before the
+                // picture: nothing is run twice.)
+                Net_AheadFrame();
             } while(0);
         }
 
@@ -8952,9 +8964,9 @@ MAIN_LOOP_RESTART:
         }
         else if (engineFPSLimit() || g_saveRequested)
         {
-            int const smoothRatio = calc_smoothratio(totalclock, ototalclock);
+            Net_AheadFrame();   // NNBuild, zero ping: the match run ahead (net_ahead.cpp; first: a run takes time)
 
-            Net_AheadFrame();   // NNBuild, zero ping: the match run ahead (net_ahead.cpp)
+            int const smoothRatio = calc_smoothratio(totalclock, ototalclock);
             G_DrawRooms(screenpeek, smoothRatio);
             if (videoGetRenderMode() >= REND_POLYMOST)
                 G_DrawBackground();

@@ -47,9 +47,9 @@ static bool Ahead_Triggered(int32_t from, int32_t to)
     return false;
 }
 
-static void Ahead_Analyze(void) { View_AheadAnalyze(); }
+static void Ahead_Analyze(int smoothratio) { View_AheadAnalyze(smoothratio); }
 
-static void Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int sect) { ExSound_PlayAhead(num, i, x, y, z, sect); }
+static bool Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int sect) { return ExSound_PlayAhead(num, i, x, y, z, sect); }
 
 // Another player stood still in the run: only its death is shown from it.
 // (Players are of list 100; a player's double under water too.)
@@ -77,6 +77,11 @@ void ExNet_AheadFrame(void)
     if (ExNet_AheadNotNow())
     {
         NNB_AheadReset();
+        return;
+    }
+    if (ExNet_AheadHold())
+    {
+        NNB_AheadHold();
         return;
     }
     NNB_AheadFrame(g_exAhead);

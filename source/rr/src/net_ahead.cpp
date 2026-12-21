@@ -15,15 +15,15 @@
 
 int S_PlayAheadSound(int num, int spriteNum, vec3_t const &pos, int sect);   // sounds.cpp
 
-static void Ahead_Analyze(void)
+static void Ahead_Analyze(int smoothratio)
 {
-    G_DoSpriteAnimations(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), fix16_to_int(CAMERA(q16ang)), 65536);
+    G_DoSpriteAnimations(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), fix16_to_int(CAMERA(q16ang)), smoothratio);
 }
 
-static void Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int sect)
+static bool Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int sect)
 {
     vec3_t const pos = { x, y, z };
-    S_PlayAheadSound(num, i, pos, sect);
+    return S_PlayAheadSound(num, i, pos, sect) >= 0;
 }
 
 // Its view: the predicted place.

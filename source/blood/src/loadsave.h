@@ -92,6 +92,8 @@ public:
     // into the block, for what the caller puts in front of it without
     // copying it (the block has room for *pnCap bytes in all).
     static char *SaveNetRepair(int *pnSize, int nHead = 0, int *pnCap = NULL);
+    // A block of such a state (*pnCap bytes) for the next one: no longer the caller's.
+    static void GiveNetRepairMemory(void *pBlock, int nCap);
     // <bNewLevel>: it is of a level this game is not in (a demo, netDemoLoad):
     // there is nothing of this computer's own to keep.
     static void LoadNetRepair(const char *pData, int nSize, bool bNewLevel = false);

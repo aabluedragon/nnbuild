@@ -5160,6 +5160,10 @@ void viewDrawScreen(void)
         }
         if (BL_DemoWatching())
             gViewAngle = cA;
+        // NNBuild: on a lift this player has started, the view rides it as it
+        // is drawn (zero ping, NNB_AheadFloorMoved).
+        if (gView == gMe)
+            cZ += NNB_AheadViewFloorMoved(nSectnum, cX, cY, cZ);
         gViewSpritePredictLoc.x = cX, gViewSpritePredictLoc.y = cY, gViewSpritePredictLoc.ang = cA;
         viewUpdateShake();
         q16horiz += fix16_from_int(shakeHoriz);

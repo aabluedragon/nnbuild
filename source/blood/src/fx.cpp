@@ -275,7 +275,11 @@ void fxShow(FX_ID nFx, int nSector, int x, int y, int z, int nXvel, int nYvel, i
     FXDATA const &fx = gFXData[nFx];
     if (fx.detail > gDetail)
         return;
-    int const kTicksPerSec = kTicsPerSec / kTicsPerFrame;
+    // (kTicsPerSec is the game's frames a second, 30, each of which moves an
+    // effect once, fxProcess; sequences and events count kTicRate, 120, a
+    // second. Taken as 120, every frame of an effect shown at once lasted
+    // four times as long as the match's, and it moved four times too slowly.)
+    int const kFramesPerSec = kTicsPerSec;
     nnb_zpimpact_t i = {};
     i.x = x;
     i.y = y;
@@ -290,10 +294,10 @@ void fxShow(FX_ID nFx, int nSector, int x, int y, int z, int nXvel, int nYvel, i
         i.cstat ^= 4;
     if ((fx.flags & 2) && Chance(0x8000))
         i.cstat ^= 8;
-    i.xvel = (nXvel >> 12) * kTicksPerSec;      // (as fxProcess moves the game's)
-    i.yvel = (nYvel >> 12) * kTicksPerSec;
-    i.zvel = (nZvel >> 8) * kTicksPerSec;
-    i.zacc = (fx.gravity >> 8) * kTicksPerSec * kTicksPerSec;
+    i.xvel = (nXvel >> 12) * kFramesPerSec;      // (as fxProcess moves the game's)
+    i.yvel = (nYvel >> 12) * kFramesPerSec;
+    i.zvel = (nZvel >> 8) * kFramesPerSec;
+    i.zacc = (fx.gravity >> 8) * kFramesPerSec * kFramesPerSec;
     i.floorz = getflorzofslope(nSector, x, y);
     if (fx.seq)
     {
@@ -303,14 +307,18 @@ void fxShow(FX_ID nFx, int nSector, int x, int y, int z, int nXvel, int nYvel, i
             return;
         i.what = pSeq;
         i.frames = pSeq->nFrames;
-        i.msPerFrame = pSeq->ticksPerFrame * 1000 / kTicsPerSec;
+        i.msPerFrame = pSeq->ticksPerFrame * 1000 / kTicRate;
         i.dress = fxShowFrame;
+        static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) >= 2;   // testing aid
+        if (log)
+            fprintf(stderr, "impact shown: effect %d sequence %d of %d frames, %d ms each, tiles %d..%d\n", (int)nFx, fx.seq, pSeq->nFrames,
+                    i.msPerFrame, seqGetTile(&pSeq->frames[0]), seqGetTile(&pSeq->frames[pSeq->nFrames - 1]));
     }
     else
     {
         i.picnum = fx.picnum;
         i.frames = 1;
-        i.msPerFrame = i.lifeMs = ClipHigh(fx.duration ? fx.duration : kTicsPerSec, 4 * kTicsPerSec) * 1000 / kTicsPerSec;
+        i.msPerFrame = i.lifeMs = ClipHigh(fx.duration ? fx.duration : kTicRate, 4 * kTicRate) * 1000 / kTicRate;
     }
     NNB_ZpImpact(i);
 }
