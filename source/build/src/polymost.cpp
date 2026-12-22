@@ -8933,6 +8933,15 @@ void polymost_drawsprite(int32_t snum)
 
     buildgl_outputDebugMessage(3, "polymost_drawsprite(snum:%d)", snum);
 
+    // A voxel with no model, or one this sprite may not use, would fall through to the flat drawing below with the
+    // voxel's number for a tile.
+    if ((tspr->clipdist & TSPR_FLAGS_SLAB) && ((unsigned)tspr->picnum >= MAXVOXELS || !voxmodels[tspr->picnum]
+        || ((unsigned)spritenum < MAXSPRITES+MAXUNIQHUDID && (spriteext[spritenum].flags & SPREXT_NOTMD))))
+    {
+        if (!tspriteVoxelFallback(tspr))
+            return;
+    }
+
     auto const tsprflags = tspr->clipdist;
 
     if (!(tsprflags & TSPR_FLAGS_SLAB))

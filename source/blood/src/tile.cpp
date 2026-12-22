@@ -165,7 +165,14 @@ void tileProcessGLVoxels(void)
             continue;
         char *pVox = (char*)gSysRes.Load(hVox);
         voxmodels[i] = loadkvxfrombuf(pVox, hVox->size);
+        if (!voxmodels[i])
+        {
+            LOG_F(WARNING, "Voxel %d (%s.KVX) could not be read", i, hVox->name);
+            continue;
+        }
+#ifdef USE_GLEXT
         voxvboalloc(voxmodels[i]);
+#endif
     }
 }
 #endif

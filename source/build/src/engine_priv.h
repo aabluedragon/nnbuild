@@ -226,6 +226,11 @@ void set_globalang(fix16_t const ang);
 
 int32_t animateoffs(int tilenum);
 
+// NNBuild: a game turns a sprite into a voxel by giving it TSPR_FLAGS_SLAB and a voxel number for a picnum (Blood,
+// Shadow Warrior). A renderer that has no such voxel to draw calls this: the sprite goes back to its own tile, never
+// a tile of the voxel's number. False when it has none, and then it is not drawn.
+bool tspriteVoxelFallback(tspriteptr_t tspr);
+
 static FORCE_INLINE int32_t bad_tspr(tspriteptr_t tspr)
 {
     // NOTE: tspr->owner >= MAXSPRITES (could be model) has to be handled by

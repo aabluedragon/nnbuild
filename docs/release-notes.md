@@ -39,7 +39,9 @@ online with 1.0.60 only (joining a match that runs changed).
 - **Blood:** no more crashes after a rocket or shotgun kill; one scream per hit
   (also Lo Wang's hurt sounds); dynamite and spray cans animate in the air, and
   sprites have their sides again (an engine fix that also brings back
-  PowerSlave's turning pickups).
+  PowerSlave's turning pickups). With OpenGL, weapons, ammo and items show as
+  their 3D voxel models again, instead of walls and doors (dynamite showed as
+  a door, in single player too).
 - **Skins:** a player with a monster skin shows its firing frames and lies
   down as a corpse when dead (Pig Cop, Octabrain and the others).
 - **Names, colours and skins** change at once for everyone, in every game.

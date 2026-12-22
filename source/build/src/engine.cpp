@@ -5489,6 +5489,27 @@ static FORCE_INLINE int32_t mulscale_triple30(int32_t a, int32_t b, int32_t c)
     return ((int64_t)a * b * c)>>30;
 }
 
+// The low tile numbers a voxel's number lands on are walls and doors in every game (Blood's TNT bundle, voxel 23,
+// was drawn as a door, its napalm launcher's ammo as ivy).
+bool tspriteVoxelFallback(tspriteptr_t tspr)
+{
+    static int said;
+    int const nOwner = tspr->owner;
+    int const nPic = (unsigned)nOwner < MAXSPRITES ? sprite[nOwner].picnum : -1;
+    bool const fHave = (unsigned)nPic < MAXTILES && tilesiz[nPic].x > 0 && tilesiz[nPic].y > 0;
+    if (said < 8)
+    {
+        said++;
+        LOG_F(WARNING, "Voxel %d has nothing to draw: sprite %d %s", tspr->picnum, nOwner,
+              fHave ? "is drawn with its own tile" : "is not drawn");
+    }
+    tspr->clipdist &= ~TSPR_FLAGS_SLAB;
+    if (!fHave)
+        return false;
+    tspr->picnum = nPic;
+    return true;
+}
+
 static void classicDrawSprite(int32_t snum)
 {
     auto const tspr = tspriteptr[snum];
@@ -5513,6 +5534,14 @@ static void classicDrawSprite(int32_t snum)
     auto const sec = (usectorptr_t)&sector[sectnum];
 
     int32_t cstat=tspr->cstat, tilenum;
+
+    if ((tspr->clipdist & TSPR_FLAGS_SLAB) && ((unsigned)tspr->picnum >= MAXVOXELS || !voxoff[tspr->picnum][0]))
+    {
+        if (!tspriteVoxelFallback(tspr))
+            return;
+        cstat = tspr->cstat;
+    }
+
     auto tsprflags = tspr->clipdist;
 
     if (!(tsprflags & TSPR_FLAGS_SLAB))
@@ -8844,11 +8873,9 @@ void videoMirrorDrawing(void) {}
 int32_t r_rortexture = 0, r_rortexturerange = 0, r_rorphase = 0;
 void polymer_setrorcallback(rorcallback) {}
 
-// Blood (NotBlood) voxel-from-buffer and GL-voxel callback stubs.
+// Blood (NotBlood): makes the GL models of the voxels the game keeps itself (its RFF's KVX entries); called by
+// PolymostProcessVoxels.
 void (*PolymostProcessVoxels_Callback)(void) = NULL;
-#ifdef USE_OPENGL
-voxmodel_t *loadkvxfrombuf(const char * /*buffer*/, int32_t /*length*/) { return NULL; }
-#endif
 
 // Blood (NotBlood) engine override hooks (rest) + bloodhack flag. Default NULL/0.
 int32_t bloodhack = 0;
@@ -12473,6 +12500,11 @@ static void PolymostProcessVoxels(void)
         }
     }
 # endif
+
+    // NNBuild: the voxels a game keeps outside the engine's tables (Blood). The callback makes their models once;
+    // after a reset of the GL state the loop above makes their buffers again.
+    if (PolymostProcessVoxels_Callback)
+        PolymostProcessVoxels_Callback();
 
     if (g_haveVoxels != 1)
         return;

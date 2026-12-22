@@ -798,42 +798,48 @@ static int32_t loadvox(const char *filnam)
     return 0;
 }
 
-static int32_t loadkvx(const char *filnam)
+// A KVX file read whole into memory (NNBuild: Blood keeps its voxels in BLOOD.RFF, not in files of their own, and
+// hands them over as buffers; the file loader below reads the file and comes here too, so both share one parser).
+static int32_t loadkvx_mem(const char *buf, int32_t len)
 {
-    const buildvfs_kfd fil = kopen4load(filnam, 0);
-    if (fil == buildvfs_kfd_invalid)
+    int32_t hdr[7];
+    if (buf == NULL || len < (int32_t)sizeof(hdr) + 768)
+        return -1;
+    memcpy(hdr, buf, sizeof(hdr));
+
+    int32_t const mip1leng = B_LITTLE32(hdr[0]);
+    voxsiz.x = B_LITTLE32(hdr[1]);
+    voxsiz.y = B_LITTLE32(hdr[2]);
+    voxsiz.z = B_LITTLE32(hdr[3]);
+    if (voxsiz.x <= 0 || voxsiz.y <= 0 || voxsiz.z <= 0 || voxsiz.x > 1024 || voxsiz.y > 1024 || voxsiz.z > 1024)
         return -1;
 
-    int32_t mip1leng;
-    kread(fil, &mip1leng, sizeof(int32_t));
-    kread(fil, &voxsiz, sizeof(vec3_t));
-#if B_BIG_ENDIAN != 0
-    mip1leng = B_LITTLE32(mip1leng);
-    voxsiz.x = B_LITTLE32(voxsiz.x);
-    voxsiz.y = B_LITTLE32(voxsiz.y);
-    voxsiz.z = B_LITTLE32(voxsiz.z);
-#endif
-
-    vec3_t v;
-    kread(fil, &v, sizeof(vec3_t));
-    voxpiv.x = (float)B_LITTLE32(v.x)*(1.f/256.f);
-    voxpiv.y = (float)B_LITTLE32(v.y)*(1.f/256.f);
-    voxpiv.z = (float)B_LITTLE32(v.z)*(1.f/256.f);
-    klseek(fil, (voxsiz.x+1)<<2, SEEK_CUR);
+    voxpiv.x = (float)B_LITTLE32(hdr[4])*(1.f/256.f);
+    voxpiv.y = (float)B_LITTLE32(hdr[5])*(1.f/256.f);
+    voxpiv.z = (float)B_LITTLE32(hdr[6])*(1.f/256.f);
 
     const int32_t ysizp1 = voxsiz.y+1;
     int32_t const xyoffscnt = voxsiz.x * ysizp1;
     int32_t const xyoffssiz = xyoffscnt * sizeof(uint16_t);
+    int32_t const xyoffspos = (int32_t)sizeof(hdr) + ((voxsiz.x+1)<<2);
+    int32_t const datapos = xyoffspos + xyoffssiz;
+    if (datapos > len - 768)
+        return -1;
 
     uint16_t *xyoffs = (uint16_t *)Xmalloc(xyoffssiz);
-    kread(fil, xyoffs, xyoffssiz);
+    memcpy(xyoffs, buf + xyoffspos, xyoffssiz);
 #if B_BIG_ENDIAN != 0
     for (int32_t i = 0; i < xyoffscnt; ++i)
         xyoffs[i] = B_LITTLE16(xyoffs[i]);
 #endif
 
     int32_t pal[256];
-    read_pal(fil, pal);
+    char const *const palbuf = buf + len - 768;
+    for (int i=0; i<256; i++)
+    {
+        char const *const c = palbuf + i*3;
+        pal[i] = B_LITTLE32((c[0]<<18) + (c[1]<<10) + (c[2]<<2) + (i<<24));
+    }
 
     alloc_vbit();
 
@@ -844,15 +850,8 @@ static int32_t loadkvx(const char *filnam)
     vcolhashsizm1--; //approx to numvoxs!
     alloc_vcolhashead();
 
-    klseek(fil, (7 * sizeof(int32_t)) + ((voxsiz.x+1)<<2) + ((ysizp1*voxsiz.x)<<1), SEEK_SET);
-
-    int32_t const tbufsiz = kfilelength(fil)-ktell(fil);
-    char *const tbuf = (char *)Xmalloc(tbufsiz);
-
-    kread(fil, tbuf, tbufsiz);
-    kclose(fil);
-
-    char *cptr = tbuf;
+    char const *cptr = buf + datapos;
+    char const *const end = buf + len;
 
     for (int x=0; x<voxsiz.x; x++) //Set surface voxels to 1 else 0
     {
@@ -863,11 +862,17 @@ static int32_t loadkvx(const char *filnam)
             int32_t i = xyoffs[idx+1] - xyoffs[idx];
             int32_t z1 = 0;
 
-            while (i)
+            while (i > 0 && cptr + 3 <= end)
             {
-                const int32_t z0 = cptr[0];
-                const int32_t k = cptr[1];
+                const int32_t z0 = (uint8_t)cptr[0];
+                const int32_t k = (uint8_t)cptr[1];
                 cptr += 3;
+
+                if (z0 + k > voxsiz.z || cptr + k > end)
+                {
+                    i = 0;
+                    break;
+                }
 
                 if (!(cptr[-1]&16))
                     setzrange1(vbit, j+z1, j+z0);
@@ -878,17 +883,32 @@ static int32_t loadkvx(const char *filnam)
                 setzrange1(vbit, j+z0, j+z1);  // PK: oob in AMC TC dev if vbit alloc'd w/o +1
 
                 for (int z=z0; z<z1; z++)
-                    putvox(x, y, z, pal[*cptr++]);
+                    putvox(x, y, z, pal[(uint8_t)*cptr++]);
             }
 
             j += voxsiz.z;
         }
     }
 
-    Xfree(tbuf);
     Xfree(xyoffs);
 
     return 0;
+}
+
+static int32_t loadkvx(const char *filnam)
+{
+    const buildvfs_kfd fil = kopen4load(filnam, 0);
+    if (fil == buildvfs_kfd_invalid)
+        return -1;
+
+    int32_t const len = kfilelength(fil);
+    char *const buf = len > 0 ? (char *)Xmalloc(len) : NULL;
+    int32_t const got = buf ? kread(fil, buf, len) : 0;
+    kclose(fil);
+
+    int32_t const ret = got == len ? loadkvx_mem(buf, len) : -1;
+    Xfree(buf);
+    return ret;
 }
 
 static int32_t loadkv6(const char *filnam)
@@ -998,6 +1018,29 @@ void voxfree(voxmodel_t *m)
     Xfree(m);
 }
 
+static void voxsetupmodel(voxmodel_t *vm, int32_t is8bit)
+{
+    if (!vm)
+        return;
+
+    vm->mdnum = 1; //VOXel model id
+    vm->scale = vm->bscale = 1.f;
+    vm->siz = voxsiz;
+    vm->piv = voxpiv;
+    vm->is8bit = is8bit;
+
+    vm->texid = (uint32_t*)Xcalloc(MAXPALOOKUPS, sizeof(uint32_t));
+}
+
+static void voxfreework(void)
+{
+    DO_FREE_AND_NULL(shcntmal);
+    DO_FREE_AND_NULL(vbit);
+    DO_FREE_AND_NULL(vcol);
+    vnum = vmax = 0;
+    DO_FREE_AND_NULL(vcolhashead);
+}
+
 voxmodel_t *voxload(const char *filnam)
 {
     int32_t is8bit, ret;
@@ -1030,23 +1073,28 @@ voxmodel_t *voxload(const char *filnam)
             voxcache_writevoxmodel(voxcacheid, vm);
         }
 
-        if (vm)
-        {
-            vm->mdnum = 1; //VOXel model id
-            vm->scale = vm->bscale = 1.f;
-            vm->siz = voxsiz;
-            vm->piv = voxpiv;
-            vm->is8bit = is8bit;
-
-            vm->texid = (uint32_t*)Xcalloc(MAXPALOOKUPS, sizeof(uint32_t));
-        }
+        voxsetupmodel(vm, is8bit);
     }
 
-    DO_FREE_AND_NULL(shcntmal);
-    DO_FREE_AND_NULL(vbit);
-    DO_FREE_AND_NULL(vcol);
-    vnum = vmax = 0;
-    DO_FREE_AND_NULL(vcolhashead);
+    voxfreework();
+
+    return vm;
+}
+
+// NNBuild: a voxel model from a KVX file the game holds in memory (Blood: its RFF's KVX entries, given by the game's
+// PolymostProcessVoxels_Callback). This was a stub that made nothing, so that under OpenGL every Blood pickup the
+// game turns into a voxel was drawn as a flat tile with the voxel's number: walls and doors.
+voxmodel_t *loadkvxfrombuf(const char *buffer, int32_t length)
+{
+    voxmodel_t *vm = NULL;
+
+    if (loadkvx_mem(buffer, length) >= 0)
+    {
+        vm = vox2poly();
+        voxsetupmodel(vm, 1);
+    }
+
+    voxfreework();
 
     return vm;
 }
