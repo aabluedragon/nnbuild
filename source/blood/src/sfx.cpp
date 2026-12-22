@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "network.h"
 #include "nnbzeroping.h"
 #include "nnbahead.h"        // NNBuild: the match run ahead (zero ping)
+#include "nnbsimloops.h"     // NNBuild: the loops the game logic has on, in the state
 #include "weapon.h"
 #include "resource.h"
 #include "sfx.h"
@@ -379,6 +380,25 @@ void sfxPlay3DSound(int x, int y, int z, int soundId, int nSector)
     }
 }
 
+// NNBuild: the loops the game logic has on (glue/nnbsimloops.h): a sector's
+// sound sprite plays its moving sound on channel 0 when a door or lift starts
+// (SectorStartSound) and its stop sound on the same channel, which ends the
+// loop, when it stops (SectorEndSound). A player that jumped over the stop
+// heard the loop for ever. Noted for every sound a sprite's channel is given
+// by the game logic, on every computer (sound or no sound).
+nnb_simloops_t gSfxLoops;
+static bool s_bSfxSettling;   // sfxSettleLoops starts one: not the game logic's
+
+static void sfxNoteLoop(spritetype const *pSprite, int soundId, int chanId, int nFlags)
+{
+    if (!pSprite || chanId < 0 || soundId < 0 || gWeaponAhead || s_bSfxAhead || s_bSfxSettling)
+        return;
+    if (sfxLoops(soundId, chanId))
+        NNB_SimLoopOn(&gSfxLoops, pSprite->index, soundId, chanId, nFlags & 0x7fff);
+    else
+        NNB_SimLoopOff(&gSfxLoops, pSprite->index, chanId);
+}
+
 void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
 {
     // NNBuild: the sounds of this player's own weapon are heard when the
@@ -392,6 +412,7 @@ void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
             s_aheadChan[soundId] = (uint16_t)(((unsigned)(chanId + 1) & 0xff) | (unsigned)(nFlags & 0xff) << 8);
         return;
     }
+    sfxNoteLoop(pSprite, soundId, chanId, nFlags);
     if (!gWeaponAhead && !s_bSfxAhead && pSprite && soundId >= 0 && WeaponSoundHeard(pSprite, soundId))
         return;
     if (!SoundToggle)
@@ -527,6 +548,8 @@ void sfxPlay3DSoundCP(spritetype* pSprite, int soundId, int chanId, int nFlags, 
             sfxAheadHeard(soundId, chanId, pSprite->index, pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum);
         return;
     }
+    if (!pzSound)
+        sfxNoteLoop(pSprite, soundId, chanId, nFlags);
     if (!SoundToggle || !pSprite || soundId < 0) return;
     if (!pzSound && sfxAheadHeard(soundId, chanId, pSprite->index, pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum))   // NNBuild
         return;
@@ -680,6 +703,8 @@ void sfxKill3DSound(spritetype *pSprite, int chanId, int soundId)
 {
     if (!pSprite || g_nnbAhead)   // NNBuild: (a run stops none)
         return;
+    if (!gWeaponAhead && !s_bSfxSettling && (soundId < 0 || NNB_SimLoopIs(&gSfxLoops, pSprite->index, soundId, chanId)))
+        NNB_SimLoopOff(&gSfxLoops, pSprite->index, chanId);
     if (WeaponSoundStopped(pSprite, chanId, soundId))   // NNBuild
         return;
     for (int i = nBonkles - 1; i >= 0; i--)
@@ -697,6 +722,7 @@ void sfxKillAllSounds(void)
 {
     if (g_nnbAhead)   // NNBuild
         return;
+    NNB_SimLoopsReset(&gSfxLoops);   // (a level's end, a game loaded: what loops is the new level's or the state's)
     for (int i = nBonkles - 1; i >= 0; i--)
     {
         sfxKillSoundInternal(i);
@@ -710,6 +736,8 @@ void sfxKillSpriteSounds(spritetype *pSprite)
 {
     if (!pSprite || g_nnbAhead)   // NNBuild
         return;
+    if (!gWeaponAhead)
+        NNB_SimLoopOff(&gSfxLoops, pSprite->index, -1);
     for (int i = nBonkles - 1; i >= 0; i--)
     {
         BONKLE *pBonkle = BonkleCache[i];
@@ -748,6 +776,59 @@ void sfxResyncStopStray(void)
         if (pSprite && (pSprite->statnum >= kMaxStatus || pSprite->type != gBonkleResyncType[pBonkle - Bonkle]))
             sfxKillSoundInternal(i);
     }
+}
+
+// NNBuild: the state is the present's again (glue/nnbresync.h,
+// NNB_ResyncSettled): the loops sprites play are the game logic's
+// (glue/nnbsimloops.h, gSfxLoops), not those of ticks this computer jumped
+// over. This player's own sprite is left alone (its sounds are its doing).
+struct SfxLoopsGame
+{
+    template <typename F> void eachPlaying(F f)
+    {
+        for (int i = 0; i < nBonkles; i++)
+        {
+            BONKLE const *const pBonkle = BonkleCache[i];
+            spritetype const *const pSprite = pBonkle->pSndSpr;
+            if (pSprite && pBonkle->chanId >= 0 && (!gMe || pSprite != gMe->pSprite) && sfxLoops(pBonkle->sfxId, pBonkle->chanId))
+                f(pSprite->index, pBonkle->sfxId, pBonkle->chanId);
+        }
+    }
+    void stop(int owner, int sound, int chan)
+    {
+        for (int i = nBonkles - 1; i >= 0; i--)
+            if (BonkleCache[i]->pSndSpr == &sprite[owner] && BonkleCache[i]->sfxId == sound && BonkleCache[i]->chanId == chan)
+                sfxKillSoundInternal(i);
+        if (NNB_SimLoopsLog())
+            fprintf(stderr, "sound loop stopped after a state: %d sprite %d chan %d\n", sound, owner, chan);
+    }
+    void start(nnb_simloop_t const &e)
+    {
+        int const owner = e.owner, sound = e.sound, chan = e.chan;
+        if (gMe && &sprite[owner] == gMe->pSprite)
+            return;
+        s_bSfxSettling = true;
+        sfxPlay3DSound(&sprite[owner], sound, chan, e.extra);
+        s_bSfxSettling = false;
+        if (NNB_SimLoopsLog())
+            fprintf(stderr, "sound loop started after a state: %d sprite %d chan %d\n", sound, owner, chan);
+    }
+    bool there(int owner) { return (unsigned)owner < kMaxSprites && sprite[owner].statnum < kMaxStatus; }
+};
+
+// A sprite is deleted: what it played is not the game logic's loop any more
+// (its number may be another thing's next).
+void sfxSpriteGone(int nSprite)
+{
+    NNB_SimLoopOff(&gSfxLoops, nSprite, -1);
+}
+
+void sfxSettleLoops(void)
+{
+    SfxLoopsGame game;
+    if (!SoundToggle || g_nnbAhead)
+        return;
+    NNB_SimLoopsSettle(&gSfxLoops, game);
 }
 
 void sfxUpdateSpritePos(spritetype *pSprite, vec3_t const *pOldPos)

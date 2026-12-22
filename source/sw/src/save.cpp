@@ -399,6 +399,7 @@ static void NetExtrasWrite(MFILE_WRITE fil)
     MWRITE(&alreadythrew, sizeof(alreadythrew), 1, fil);
     MWRITE(&MoveThingsCount, sizeof(MoveThingsCount), 1, fil);
     MWRITE(&alreadythrew2, sizeof(alreadythrew2), 1, fil);
+    MWRITE(&g_swSimLoops, sizeof(g_swSimLoops), 1, fil);   // the loops the game logic has on (glue/nnbsimloops.h)
 }
 
 static void NetExtrasRead(MFILE_READ fil)
@@ -415,6 +416,9 @@ static void NetExtrasRead(MFILE_READ fil)
     MREAD(&alreadythrew, sizeof(alreadythrew), 1, fil);
     MREAD(&MoveThingsCount, sizeof(MoveThingsCount), 1, fil);
     MREAD(&alreadythrew2, sizeof(alreadythrew2), 1, fil);
+    MREAD(&g_swSimLoops, sizeof(g_swSimLoops), 1, fil);
+    if (g_swSimLoops.count < 0 || g_swSimLoops.count > NNB_SIMLOOPS_MAX)
+        NNB_SimLoopsReset(&g_swSimLoops);
 }
 
 int

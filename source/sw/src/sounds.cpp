@@ -615,6 +615,10 @@ PlaySong(char *song_file_name, int cdaudio_track, SWBOOL loop, SWBOOL restart)
 }
 
 static SWBOOL s_soundsKept;      // state sync: see Sounds3DKeepBegin
+nnb_simloops_t g_swSimLoops;     // NNBuild: the loops the game logic has on (glue/nnbsimloops.h)
+static int s_simLoopAsked = -1;  // the loop the last PlaySound of a tick asked for, for Set3DSoundOwner
+static int s_simLoopFlags;       // ... and how
+static SWBOOL s_simLoopsSettling;   // Sounds3DSettleLoops plays and stops: not the game logic's
 // The last PlaySound put no sound on the list (Set3DSoundOwner: the last one
 // on it is another's).
 static SWBOOL s_soundNotListed;
@@ -987,6 +991,15 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
     int tx, ty, tz;
     uint8_t priority;
     SPRITEp sp=NULL;
+
+    // The loops the game logic has on (glue/nnbsimloops.h): a loop a tick
+    // asks for, for Set3DSoundOwner to note on its sprite (also in a tick run
+    // again, and with no sound: the record is the match's).
+    // (Not an ambience: its number is one of the ambience table's, and the
+    // game starts it once, at the level's start, StartAmbientSound.)
+    s_simLoopAsked = (g_swSimDepth && !Prediction && !s_simLoopsSettling && !TEST(flags, v3df_ambient) && num >= 0 && num < DIGI_MAX
+                      && (voc[num].voc_flags & vf_loop)) ? num : -1;
+    s_simLoopFlags = flags;
 
     // DEBUG
     //extern SWBOOL Pachinko_Win_Cheat;
@@ -1610,6 +1623,9 @@ void
 DeleteNoSoundOwner(short spritenum)
 {
     VOC3D_INFOp vp, dp;
+
+    if (g_swSimDepth && !g_nnbAhead && !s_simLoopsSettling)
+        NNB_SimLoopOff(&g_swSimLoops, spritenum, -1);
 
     if (s_soundsKept || g_nnbAhead)   // (nor in the match run ahead, glue/nnbahead.h: its sprites are there again after it)
         return;
@@ -2289,6 +2305,52 @@ template <typename T> static SWBOOL SoundPointsInto(const int *x, const T *first
     return (uintptr_t)x >= (uintptr_t)first && (uintptr_t)x < (uintptr_t)(first + count);
 }
 
+// NNBuild: the state is the present's again (glue/nnbresync.h,
+// NNB_ResyncSettled): the loops sprites play are the game logic's
+// (glue/nnbsimloops.h, g_swSimLoops), not those of ticks this computer jumped
+// over. This player's own sprite is left alone.
+struct SwLoopsGame
+{
+    template <typename F> void eachPlaying(F f)
+    {
+        short const own = Player[myconnectindex].PlayerSprite;
+        for (VOC3D_INFOp p = voc3dstart; p; p = p->next)
+            if (!p->deleted && p->owner >= 0 && p->owner < MAXSPRITES && p->owner != own && p->vp && (p->vp->voc_flags & vf_loop)
+                && !TEST(p->flags, v3df_ambient))   // (an ambience is the level's, StartAmbientSound)
+                f(p->owner, p->num, 0);
+    }
+    void stop(int owner, int sound, int)
+    {
+        s_simLoopsSettling = TRUE;
+        DeleteNoSoundOwner((short)owner);
+        s_simLoopsSettling = FALSE;
+        if (NNB_SimLoopsLog())
+            fprintf(stderr, "sound loop stopped after a state: %d sprite %d tick %d\n", sound, owner, (int)movefifoplc);
+    }
+    void start(nnb_simloop_t const &e)
+    {
+        int const owner = e.owner, sound = e.sound;
+        if (owner == Player[myconnectindex].PlayerSprite)
+            return;
+        s_simLoopsSettling = TRUE;
+        PlaySound(sound, &sprite[owner].x, &sprite[owner].y, &sprite[owner].z, (Voc3D_Flags)((e.extra & ~v3df_kill) | v3df_follow));
+        Set3DSoundOwner((short)owner);   // (as the game does: it lets go of one that did not start)
+        s_simLoopsSettling = FALSE;
+        if (NNB_SimLoopsLog())
+            fprintf(stderr, "sound loop started after a state: %d sprite %d tick %d\n", sound, owner, (int)movefifoplc);
+    }
+    bool there(int owner) { return (unsigned)owner < MAXSPRITES && sprite[owner].statnum < MAXSTATUS; }
+};
+
+void
+Sounds3DSettleLoops(void)
+{
+    if (!gs.FxOn || g_nnbAhead || s_soundsKept)
+        return;
+    SwLoopsGame game;
+    NNB_SimLoopsSettle(&g_swSimLoops, game);
+}
+
 // The match run ahead (glue/nnbahead.h) took nothing from the list and put
 // nothing on it, and its sprites are the same again after the load: the list
 // is only kept from the load (<on>), as it is.
@@ -2502,6 +2564,10 @@ Set3DSoundOwner(short spritenum)
     VOC3D_INFOp p;
 
 //  ASSERT(p->handle != -1); // Check for bogus sounds
+
+    if (s_simLoopAsked >= 0 && !g_nnbAhead)
+        NNB_SimLoopOn(&g_swSimLoops, spritenum, s_simLoopAsked, 0, (int)(s_simLoopFlags & 0x7fff));
+    s_simLoopAsked = -1;
 
     p = voc3dend;
     if (!p) return;

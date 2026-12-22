@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnexts.h"
 #include "view.h"
 #endif
+#include "sfx.h"
 #include "nnbzeroping.h"
 
 #define kMapHeaderNew 0x7474614D // 'ttaM' signature
@@ -398,6 +399,7 @@ int qinsertsprite(short nSector, short nStat) // Replace
 
 int DeleteSprite(int nSprite)
 {
+    sfxSpriteGone(nSprite);   // NNBuild: its loops leave the record of the game logic's (sfx.cpp)
 #ifdef POLYMER
     if (gPolymerLight[nSprite].lightptr != NULL && videoGetRenderMode() == REND_POLYMER)
         DeleteLight(nSprite);

@@ -77,6 +77,10 @@ void sfxKillAllSounds(void);
 void sfxKillSpriteSounds(spritetype *pSprite);
 void sfxResyncNote(void);         // NNBuild, state sync: before a state is taken in place ...
 void sfxResyncStopStray(void);    // ... and after: sounds whose sprite is another one now stop
+void sfxSettleLoops(void);
+void sfxSpriteGone(int nSprite);        // NNBuild: the loops played agree with the game logic's (glue/nnbsimloops.h)
+struct nnb_simloops_t;
+extern nnb_simloops_t gSfxLoops;  // the loops the game logic has on (a part of the state)
 void sfxUpdateSpritePos(spritetype *pSprite, vec3_t const *pOldPos = NULL);
 void sfxCorrectListenerPos(void);
 void sfxResetListener(void);

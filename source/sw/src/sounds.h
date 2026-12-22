@@ -75,6 +75,9 @@ void Terminate3DSounds(void);
 // State sync: the sounds go on while the host's state takes the place of
 // this computer's (sounds.cpp).
 void Sounds3DHold(SWBOOL on);   // NNBuild: the match run ahead's load leaves the sounds alone
+#include "nnbsimloops.h"
+extern nnb_simloops_t g_swSimLoops;   // NNBuild: the loops the game logic has on (a part of the network state)
+void Sounds3DSettleLoops(void);       // ... and what plays agrees with it (after a state, glue/nnbresync.h)
 void Sounds3DKeepBegin(void);
 int  Sounds3DKeepEnd(SWBOOL levelThere, int *ended, SWBOOL rerun);
 void Sounds3DKeepRerunDone(void);   // the ticks since that state have been run again

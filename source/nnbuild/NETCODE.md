@@ -899,6 +899,23 @@ sync did. A player 8 ticks or more behind the newest snapshot it holds
 **jumps** to the newest one whose inputs it has: a computer too slow for the
 match no longer falls behind, it skips.
 
+**A jump skips ticks, and with them the starts and stops of looping sounds**
+(a door's grind, a lift's hum): one that jumped over a door's last tick heard
+the grind for the rest of the match. Once the state is the present's again
+(right after a jump, or once the ticks after a late one are run again) the
+game's optional `settled()` makes what plays agree with the state
+(`NNB_ResyncSettled`, `glue/nnbresync.h`): loops the state has off stop, those
+it has on start. Where the state says which loops are on differs by game:
+Duke, Ion Fury and Redneck Rampage keep a record of the sounds their game
+logic plays (`g_simSounds`, `S_ResyncSettleLoops`); Blood and Shadow Warrior
+note each loop their game logic starts and stops on a sprite
+(`glue/nnbsimloops.h`), on every computer whether it plays sound or not, and
+the record travels in the state (Blood: section `LOOP`; Shadow Warrior: the
+saved game's network part); PowerSlave's loops are its lifts' and sliding
+doors', and whether each one moves is in the state already
+(`ObjectLoopsOfState`). `NNB_LOOPLOG=1` tells each change of the record and
+each loop stopped or started after a state.
+
 **Every state carries a sum of its bytes** that can be brought up to date
 from the bytes that changed, so a player knows a difference put on its key
 came out as the host's state without reading megabytes for it. A snapshot

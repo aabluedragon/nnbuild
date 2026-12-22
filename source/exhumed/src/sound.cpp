@@ -45,6 +45,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "cd.h"
 #include "nnbnet.h"
 #include "nnbzeroping.h"   // NNBuild: the match run ahead (zero ping, glue/nnbahead.h)
+#include "nnbsimloops.h"   // NNBuild: SoundSettleLoops
 
 #define kMaxFXVolume   255
 
@@ -1402,6 +1403,49 @@ short D3PlayFX(unsigned short nSound, short nSprite)
     if ((unsigned)index < (unsigned)nSoundCount && !g_nnbAhead)
         KexTactile_OnSound(szSoundName[index], nSprite);
     return PlayFX2(nSound, nSprite);
+}
+
+// NNBuild: the state is the present's again (glue/nnbresync.h,
+// NNB_ResyncSettled): the lifts and sliding doors that grind are those that
+// move in it (object.cpp, ObjectLoopsOfState; glue/nnbsimloops.h). Their loops
+// are told apart by their sprites, sound 0: which sound a lift plays is the
+// game's (StartElevSound).
+struct ExLoopsGame
+{
+    template <typename F> void eachPlaying(F f)
+    {
+        for (int i = 1; i < kMaxActiveSounds; i++)
+        {
+            ActiveSound const &a = sActiveSound[i];
+            if (FX_SoundValidAndActive(a.hFX) && a.nSprite >= 0 && a.nSound >= 0 && a.nSound < kMaxSounds && SoundIsLoop(a.nSound)
+                && ObjectLoopSprite(a.nSprite))
+                f(a.nSprite, 0, 0);
+        }
+    }
+    void stop(int owner, int, int)
+    {
+        StopSpriteSound((short)owner);
+        if (NNB_SimLoopsLog())
+            fprintf(stderr, "sound loop stopped after a state: sprite %d\n", owner);
+    }
+    void start(nnb_simloop_t const &e)
+    {
+        int const owner = e.owner;
+        ObjectLoopStart(owner);
+        if (NNB_SimLoopsLog())
+            fprintf(stderr, "sound loop started after a state: sprite %d\n", owner);
+    }
+    bool there(int owner) { return (unsigned)owner < kMaxSprites && sprite[owner].statnum < MAXSTATUS; }
+};
+
+void SoundSettleLoops(void)
+{
+    if (!SoundToggle || !dig || g_nnbAhead)
+        return;
+    nnb_simloops_t loops;
+    ObjectLoopsOfState(&loops);
+    ExLoopsGame game;
+    NNB_SimLoopsSettle(&loops, game);
 }
 
 void StopSpriteSound(short nSprite)

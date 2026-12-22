@@ -51,6 +51,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbstate.h"        // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbresync.h"       // NNBuild: state sync, the host's state repairs a player's in place (every game)
 #include "nnbstream.h"       // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+#include "nnbsimloops.h"     // NNBuild: the loops the game logic has on, in the state
 extern int g_nnbStateRate;   // mmulti.cpp: --staterate (glue/netargs.h)
 extern int g_nnbStateKb;     // mmulti.cpp: --statekb
 #include "nnbrewind.h"       // NNBuild: lag compensation, a shot hits what the shooter saw (every game)
@@ -3050,6 +3051,7 @@ static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick, bool bStream = 
     uint8_t *const pPlayerState = NNB_StateAdd(&sw, "PNET", NULL, playerNetStateSize());
     if (pPlayerState)
         playerNetStateWrite((char *)pPlayerState);
+    NNB_SimLoopsWrite(&sw, &gSfxLoops);   // the loops the game logic has on (glue/nnbsimloops.h)
 
     int32_t const nBlockCap = NNB_StateBlockCap(&sw);   // (not packed: the block written in is the state)
     uint8_t *const pState = NNB_StateFinish(&sw, NNB_GAME_BLOOD, netResyncFormat(), (uint32_t)gFrame, false, pnSize);
@@ -3079,6 +3081,8 @@ static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32
     const uint8_t *const pRng = NNB_StateFind(&st, "RNG ", &nRng);
     const uint8_t *const pPlayerState = NNB_StateFind(&st, "PNET", &nPlayerState);
     const uint8_t *const pSave = NNB_StateFind(&st, "SAVE", &nSave);
+    int32_t nLoops = 0;
+    const uint8_t *const pLoops = NNB_StateFind(&st, "LOOP", &nLoops);
     const char *pzWhy = NULL;
     if (!pTick || nTick != kNetResyncTickBytes || !pRng || nRng != 20 || !pPlayerState || nPlayerState != playerNetStateSize()
         || !pSave || nSave <= 0)
@@ -3134,6 +3138,8 @@ static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32
     WeaponAheadReset();
 
     netStateRest(pRng, nRng, pPlayerState, chokeCounter);
+    if (!NNB_SimLoopsRead(&gSfxLoops, pLoops, nLoops))
+        NNB_SimLoopsReset(&gSfxLoops);
     int32_t const nFrame = (int32_t)st.tick;
     NNB_StateFree(&st);
 
@@ -3261,6 +3267,9 @@ struct BlResyncPlayer
     // The ticks run again make no sound: each is told from the record as it
     // is run (netResyncTickBegin), so there is nothing to switch here.
     void quiet(bool) { }
+    // The state is the present's again: the loops played are the game
+    // logic's, not those of ticks this computer jumped over (a door's grind).
+    void settled() { sfxSettleLoops(); }
     void giveUp(const char *)
     {
         // This game has no other way out of a lost sync than to say so, as

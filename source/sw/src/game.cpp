@@ -20348,6 +20348,7 @@ void FindLevelInfo(char *map_name, short *level)
 int ChopTics;
 void InitLevelGlobals(void)
 {
+    NNB_SimLoopsReset(&g_swSimLoops);   // NNBuild: no loop of the game logic's is on at a level's start
     extern char PlayerGravity;
     extern short wait_active_check_offset;
     //extern short Zombies;

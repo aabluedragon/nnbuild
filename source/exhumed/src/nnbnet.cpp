@@ -3771,6 +3771,9 @@ struct ExResyncPlayer
             ExNet_StreamSoundsCheck();
         }
     }
+    // The state is the present's again: the lifts and doors that grind are
+    // those that move in it (sound.cpp).
+    void settled() { SoundSettleLoops(); }
     void giveUp(const char *why)
     {
         // Three states in a row were of no use: the player is told, as every

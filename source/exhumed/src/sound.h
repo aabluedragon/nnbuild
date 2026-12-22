@@ -144,6 +144,14 @@ void StopSpriteSound(short nSprite);
 // NNBuild, state sync: around a state taken in place (save.cpp).
 void SoundResyncNote(void);
 void SoundResyncStopStray(void);
+// NNBuild: the state is the present's again (nnbnet.cpp, glue/nnbresync.h's
+// NNB_ResyncSettled): the loops of lifts and sliding doors played are those
+// the state has moving (glue/nnbsimloops.h).
+void SoundSettleLoops(void);
+struct nnb_simloops_t;
+void ObjectLoopsOfState(nnb_simloops_t *r);   // object.cpp: the lifts' and doors' sprites that move, sound 0
+bool ObjectLoopSprite(int nSprite);           // ... a lift's or a door's sprite
+void ObjectLoopStart(int nSprite);            // ... and its loop played again
 
 void StartSwirlies();
 void UpdateSwirlies();

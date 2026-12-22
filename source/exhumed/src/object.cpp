@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "save.h"
 #include "status.h"
 #include "kexbreak.h"   // NNBuild
+#include "nnbsimloops.h"   // NNBuild: the loops that should play after a state (ObjectLoopsOfState)
 #include <string.h>
 #include <assert.h>
 
@@ -602,6 +603,53 @@ static bool KexElevSound(short nSprite, int nVal, bool bStop)
         return false;
     D3PlayFX(sound, nSprite);
     return true;
+}
+
+// NNBuild (glue/nnbsimloops.h, sound.cpp's SoundSettleLoops): a lift or a
+// sliding door grinds while it moves, from the tick it starts (StartElevSound,
+// FuncSlide's kSoundAmbientStone) to the tick it stops. A player that took
+// the host's state of a later tick without running the ticks between missed
+// a start or a stop; whether each one moves is in the state, so what should
+// grind is read from there: its run record (Elevator's field_32, a slide's
+// field_4) is there while it moves.
+void StartElevSound(short nSprite, int nVal);
+
+void ObjectLoopsOfState(nnb_simloops_t *r)
+{
+    NNB_SimLoopsReset(r);
+    for (int i = 0; i < ElevCount && i < kMaxElevs; i++)
+        if (Elevator[i].field_32 >= 0 && Elevator[i].nSprite >= 0)
+            NNB_SimLoopOn(r, Elevator[i].nSprite, 0, 0);
+    for (int i = 0; i < SlideCount && i < kMaxSlides; i++)
+        if (SlideData2[i].field_4 >= 0 && SlideData2[i].field_6 >= 0)
+            NNB_SimLoopOn(r, SlideData2[i].field_6, 0, 0);
+}
+
+bool ObjectLoopSprite(int nSprite)
+{
+    for (int i = 0; i < ElevCount && i < kMaxElevs; i++)
+        if (Elevator[i].nSprite == nSprite)
+            return true;
+    for (int i = 0; i < SlideCount && i < kMaxSlides; i++)
+        if (SlideData2[i].field_6 == nSprite)
+            return true;
+    return false;
+}
+
+void ObjectLoopStart(int nSprite)
+{
+    for (int i = 0; i < ElevCount && i < kMaxElevs; i++)
+        if (Elevator[i].nSprite == nSprite && Elevator[i].field_32 >= 0)
+        {
+            StartElevSound(nSprite, Elevator[i].field_0);
+            return;
+        }
+    for (int i = 0; i < SlideCount && i < kMaxSlides; i++)
+        if (SlideData2[i].field_6 == nSprite && SlideData2[i].field_4 >= 0)
+        {
+            D3PlayFX(StaticSound[kSoundAmbientStone], nSprite);
+            return;
+        }
 }
 
 void StartElevSound(short nSprite, int nVal)

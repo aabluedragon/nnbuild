@@ -2298,6 +2298,9 @@ struct SwResyncPlayer
     // (Which ticks are run again, and so are silent, the game loop asks tick
     // by tick: SW_NetResyncTickBegin.)
     void quiet(bool) { }
+    // The state is the present's again: the loops played are the game
+    // logic's, not those of ticks this computer jumped over (a door's grind).
+    void settled() { Sounds3DSettleLoops(); }
     void giveUp(const char *)
     {
         // Shadow Warrior had no way out of a lost sync but to say so, and it
