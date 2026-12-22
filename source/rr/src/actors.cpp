@@ -3293,6 +3293,7 @@ ACTOR_STATIC void G_MoveWeapons(void)
 // the input. (As Duke's, source/nnbuild/src/actors.cpp.)
 void A_ProjectileCatchUp(int const spriteNum, int const playerNum)
 {
+    NNB_AheadFired(spriteNum);   // (in a run ahead too)
     if (ud.multimode < 2 || g_nnbAhead || (unsigned)playerNum >= MAXPLAYERS || (unsigned)spriteNum >= MAXSPRITES
         || sprite[spriteNum].statnum != STAT_PROJECTILE)
         return;

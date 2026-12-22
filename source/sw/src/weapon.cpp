@@ -13795,6 +13795,7 @@ int StateControl(int16_t SpriteNum);   // sprite.cpp
 
 static void SW_MissileCatchUp(PLAYERp pp, short w)
 {
+    NNB_AheadFired(w);   // (in a run ahead too)
     SPRITEp const sp = &sprite[w];
     USERp const u = User[w];
     short const stat = sp->statnum;
@@ -13832,6 +13833,9 @@ void SW_MissilesCatchUp(PLAYERp pp)
 {
     int16_t made[64];
     int const numMade = NNB_ZpWatched(made, 64);
+    if (!Prediction)
+        for (int n = 0; n < numMade; n++)
+            NNB_AheadFired(made[n]);   // (in a run ahead, and when not moved on, too)
     if (!numMade || !Net_Async() || numplayers < 2 || Prediction || g_nnbAhead
         || !(NNB_ZpMatchOf(SW_InputZp(&pp->input)) & NNB_ZPF_PROJECTILES))
         return;

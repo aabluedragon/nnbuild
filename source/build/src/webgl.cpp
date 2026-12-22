@@ -37,6 +37,14 @@ void end()
         glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(previousArrayBuffer));
 }
 
+// WebGL has no accumulation buffer, and the GL emulation no glAccum: the
+// pointer was null, and Blood's blur of a dizzy view (the Delirium Shroom,
+// which a player also gets on a kneeling death in a bloodbath) called it and
+// stopped the game in the browser. Nothing is accumulated: no blur.
+void accum(GLenum, GLfloat)
+{
+}
+
 void rect(GLint x1, GLint y1, GLint x2, GLint y2)
 {
     begin(GL_TRIANGLE_FAN);
@@ -61,6 +69,7 @@ void *buildgl_webGetProcAddress(const char *name)
     if (!std::strcmp(name, "glBegin")) return reinterpret_cast<void *>(begin);
     if (!std::strcmp(name, "glEnd")) return reinterpret_cast<void *>(end);
     if (!std::strcmp(name, "glRecti")) return reinterpret_cast<void *>(rect);
+    if (!std::strcmp(name, "glAccum")) return reinterpret_cast<void *>(accum);
     if (!std::strcmp(name, "glBindFramebufferEXT")) return SDL_GL_GetProcAddress("glBindFramebuffer");
     return SDL_GL_GetProcAddress(name);
 }

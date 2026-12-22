@@ -532,6 +532,28 @@ int seqGetStatus(int nType, int nXIndex)
     return -1;
 }
 
+// NNBuild: the picture and the height (yrepeat, 0: unchanged) sequence <nSeq>
+// shows first, as seqSpawn would put them on a sprite, without starting it.
+// For the prediction of a player's body (view.cpp). False: no such sequence.
+bool seqFirstFrame(int nSeq, int *pTile, int *pYrepeat)
+{
+    DICTNODE *hSeq = gSysRes.Lookup(nSeq, "SEQ");
+    if (!hSeq)
+        return false;
+    Seq const *pSeq = (Seq const *)gSysRes.Lock(hSeq);
+    bool const bOk = pSeq && !memcmp(pSeq->signature, "SEQ\x1a", 4) && (pSeq->version & 0xff00) == 0x300 && pSeq->nFrames > 0;
+    if (bOk)
+    {
+        SEQFRAME const &frame = pSeq->frames[0];
+        // (A sequence of the first version has no high bits of the picture:
+        // seqSpawn clears them.)
+        *pTile = (pSeq->version & 0xff) == 0x00 ? (int)frame.tile : (int)frame.tile + ((int)frame.tile2 << 12);
+        *pYrepeat = frame.yrepeat;
+    }
+    gSysRes.Unlock(hSeq);
+    return bOk;
+}
+
 int seqGetID(int nType, int nXIndex)
 {
     SEQINST *pInst = GetInstance(nType, nXIndex);

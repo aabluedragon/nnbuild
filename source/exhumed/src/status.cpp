@@ -1037,13 +1037,16 @@ static void ScoreText(int x, int y, const char *str, int shade, int maxchars = 6
 
 void DrawScoreboard(void)
 {
-    if (!nNetPlayerCount || nTotalPlayers < 2)
+    // (Not nNetPlayerCount: the players still in the match. With the others
+    // gone it was 0, and the list of who left was not drawn.)
+    if (nTotalPlayers < 2)
         return;
 
-    int rows[kMaxPlayers], nrows = 0;
-    for (int i = 0; i < nTotalPlayers && i < kMaxPlayers; i++)
-        if (ExNet_ScorePlayerState(i) != EXNET_SCORE_NONE)
-            rows[nrows++] = i;
+    // Those in the match, then those who left (glue/nnbscore.h).
+    int rows[kMaxPlayers], playing;
+    int const nrows = NNB_ScoreOrder(
+        min<int>(nTotalPlayers, kMaxPlayers), [](int i) { return ExNet_ScorePlayerState(i) != EXNET_SCORE_NONE; },
+        [](int i) { return ExNet_ScorePlayerState(i) != EXNET_SCORE_LEFT; }, rows, &playing);
 
     int const x0 = 32;
     int const xName = x0 + 18;     // a colour mark, then the name
@@ -1053,8 +1056,9 @@ void DrawScoreboard(void)
     int y = 44;
     int const nRowH = 9;
     int const shadeHead = 12, shadeRow = 0;
+    int const leftGap = nrows > playing ? 13 : 0;
 
-    NNB_ScoreBackdrop(kTile3571, x0 - 6, y - 4, xPing + 36, y + 12 + nRowH * nrows);
+    NNB_ScoreBackdrop(kTile3571, x0 - 6, y - 4, xPing + 36, y + 12 + nRowH * nrows + leftGap);
 
     // (the font has no "#": the numbers have no heading)
     ScoreText(xName, y, "NAME", shadeHead);
@@ -1067,6 +1071,12 @@ void DrawScoreboard(void)
     for (int r = 0; r < nrows; r++, y += nRowH)
     {
         int const i = rows[r];
+        if (r == playing)
+        {
+            NNB_ScoreRule(x0 - 4, xPing + 34, y);
+            ScoreText(x0, y + 3, NNB_SCORE_LEFT_TITLE, shadeHead);
+            y += leftGap;
+        }
         int const state = ExNet_ScorePlayerState(i);
 
         sprintf(buf, "%d", r + 1);

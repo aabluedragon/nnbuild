@@ -120,6 +120,7 @@ void S_SimSoundReset(void);
 void S_SimSoundWrite(FILE *fil);
 void S_ResyncNoteVoices(void);        // state sync: before a state is taken in place ...
 void S_ResyncStopStrayVoices(void);   // ... and after: sounds whose sprite is another one now stop
+void S_ResyncSettleLoops(void);      // the state is the present's again: loops agree with the game logic's record
 int  S_SimSoundRead(int fil);
 
 // Music Playback

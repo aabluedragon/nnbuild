@@ -72,10 +72,13 @@ void Net_EndWatchDraw(void);
 extern int g_furyRecoilVar;
 void Net_FuryRecoilWritten(void);
 
-enum class NetEffect : uint8_t { Sound, WeaponFlash, ScriptFlash, ProjectileFlash };
+enum class NetEffect : uint8_t { Sound, WeaponFlash, ScriptFlash, ProjectileFlash, WaterChange };
 bool Net_CanPresentEffect(NetEffect effect, int source, int detail);
 void Net_EffectPresented(NetEffect effect, int source, int detail);
 void Net_ResetEffects(void);
+// The player as this computer's status bar shows it (net_predict.cpp): for
+// this player, the match's with its choice of item as the prediction has it.
+DukePlayer_t *Net_HudPlayer(int snum, DukePlayer_t *buf);
 
 // Returns true if we're in a valid predictable state and context for the local player.
 // Predictable sounds and display events for the local player come from prediction.

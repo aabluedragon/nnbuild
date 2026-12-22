@@ -780,19 +780,45 @@ static int SoundSpriteOf(const int *x)
 
 // A sound of the match run ahead, now (glue/nnbahead.h): at sprite <i> if it
 // is there, else where it was heard.
+static bool s_swAheadGiving;   // SW_PlayAheadSound is playing it (NNB_SOUNDLOG)
+
 bool SW_PlayAheadSound(int num, int i, int x, int y, int z)
 {
     if (num < 0 || num >= DIGI_MAX)
         return false;
+    // A player's voice is that player's voice (PlayerSound): one at a time.
+    // Played as a sound of its own, it did not keep the match's cries of the
+    // same hit from starting, nor the next run's: two or three screams at
+    // once for an Uzi's bullets. One that comes while the player talks is
+    // dropped, as PlayerSound drops it.
+    VOC_INFOp const vp = &voc[num];
+    if ((vp->priority == PRI_PLAYERVOICE || vp->priority == PRI_PLAYERDEATH) && (unsigned)i < MAXSPRITES && sprite[i].statnum != MAXSTATUS
+        && User[i] && User[i]->PlayerP && User[i]->PlayerP->PlayerSprite == i)
+    {
+        PLAYERp const pp = User[i]->PlayerP;
+        if (pp->PlayerTalking || TEST(pp->Flags, PF_DEAD))
+            return true;
+        s_swAheadGiving = true;
+        PlayerSound(num, &sprite[i].x, &sprite[i].y, &sprite[i].z, v3df_dontpan|v3df_doppler|v3df_follow, pp);
+        s_swAheadGiving = false;
+        return pp->PlayerTalking && pp->TalkVocnum == num;
+    }
+    s_swAheadGiving = true;
+    bool played;
     if ((unsigned)i < MAXSPRITES && sprite[i].statnum != MAXSTATUS)
-        return PlaySound(num, &sprite[i].x, &sprite[i].y, &sprite[i].z, v3df_none) > FX_Ok;
-    // (Where it was: a place of its own, which the sound list points at, for
-    // as long as it can be heard.)
-    static int places[16][3];
-    static int next;
-    int *const at = places[next++ & 15];
-    at[0] = x, at[1] = y, at[2] = z;
-    return PlaySound(num, &at[0], &at[1], &at[2], v3df_none) > FX_Ok;
+        played = PlaySound(num, &sprite[i].x, &sprite[i].y, &sprite[i].z, v3df_none) > FX_Ok;
+    else
+    {
+        // (Where it was: a place of its own, which the sound list points at,
+        // for as long as it can be heard.)
+        static int places[16][3];
+        static int next;
+        int *const at = places[next++ & 15];
+        at[0] = x, at[1] = y, at[2] = z;
+        played = PlaySound(num, &at[0], &at[1], &at[2], v3df_none) > FX_Ok;
+    }
+    s_swAheadGiving = false;
+    return played;
 }
 
 int _PlayerSound(const char *file, int line, int num, int *x, int *y, int *z, Voc3D_Flags flags, PLAYERp pp)
@@ -1017,6 +1043,14 @@ PlaySound(int num, int *x, int *y, int *z, Voc3D_Flags flags)
     if (g_nnbZeroPing && numplayers > 1 && x == &local->posx && y == &local->posy && !pSoundIsAhead()
         && NNB_ZpMatch(movefifoplc - 1, NNB_ZP_SOUND | num))
         return -1;
+
+    // Testing aid: NNB_SOUNDLOG=1 names every sound that starts, who started
+    // it and in which tick: the match, or what the match run ahead heard
+    // (given early, glue/nnbahead.h). A sound heard twice shows as two lines.
+    static bool const soundLog = getenv("NNB_SOUNDLOG") && atoi(getenv("NNB_SOUNDLOG"));
+    if (soundLog)
+        fprintf(stderr, "sound started: %d sprite %d by %s tick %d at %u ms\n", num, x ? SoundSpriteOf(x) : -1,
+                s_swAheadGiving ? "early" : g_swSimDepth ? "match" : "other", (int)movefifoplc - 1, (unsigned)timerGetTicks());
 
     if (!gs.FxOn)
         return -1;

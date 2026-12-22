@@ -307,6 +307,15 @@ void SyncReset(void)
     sync_found = FALSE;
 }
 
+// The checks of every tick start again at tick <start> (a player taken in
+// while the match runs, latejoin.cpp).
+void SW_SyncResetAt(int32_t start)
+{
+    NNB_SyncReset(&g_swSync, start);
+    memset(sync_first, 0, sizeof(sync_first));
+    sync_found = FALSE;
+}
+
 // The same values now, in one number: what a demo holds of every tick
 // (demo.cpp).
 uint32_t SW_SyncCheckNow(void)

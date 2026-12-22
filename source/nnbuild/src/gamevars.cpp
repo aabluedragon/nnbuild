@@ -367,6 +367,55 @@ static bool Gv_ArrayHoldsIntptr(int const arrayIdx)
     return !(aGameArrays[arrayIdx].flags & (GAMEARRAY_SIZE_MASK | GAMEARRAY_BITMAP));
 }
 
+// A per-actor variable in a newcomer's state: the sprites whose value is not
+// the variable's default, and those values; every other sprite has the
+// default. All of it, the same as the host's: a variable that a new sprite
+// does not reset (GAMEVAR_NODEFAULT) keeps what the last one there left, and
+// the newcomer must have that too. (It was all MAXSPRITES values of each:
+// some 570 such variables in Ion Fury, 75 MB to pack, a quarter of a second
+// that the host stood still for every newcomer.)
+static void Gv_WriteActorValues(gamevar_t const &var, FILE *fil)
+{
+    static uint16_t which[MAXSPRITES];
+    static int64_t values[MAXSPRITES];
+    int32_t n = 0;
+    if (var.pValues)
+        for (int i = 0; i < MAXSPRITES; i++)
+            if (var.pValues[i] != var.defaultValue)
+            {
+                which[n] = B_LITTLE16((uint16_t)i);
+                values[n++] = B_LITTLE64((int64_t)var.pValues[i]);
+            }
+    int32_t const count = B_LITTLE32(n);
+    dfwrite(&count, sizeof(count), 1, fil);
+    if (n > 0)
+    {
+        dfwrite(which, sizeof(which[0]), n, fil);
+        dfwrite(values, sizeof(values[0]), n, fil);
+    }
+}
+
+static int Gv_ReadActorValues(gamevar_t &var, int fil)
+{
+    for (int i = 0; i < MAXSPRITES; i++)
+        var.pValues[i] = var.defaultValue;
+    int32_t n;
+    if (kdfread(&n, sizeof(n), 1, fil) != 1) return 1;
+    n = B_LITTLE32(n);
+    if (n < 0 || n > MAXSPRITES) return 1;
+    if (n == 0) return 0;
+    static uint16_t which[MAXSPRITES];
+    static int64_t values[MAXSPRITES];
+    if (kdfread(which, sizeof(which[0]), n, fil) != n || kdfread(values, sizeof(values[0]), n, fil) != n) return 1;
+    for (int k = 0; k < n; k++)
+    {
+        uint16_t const i = B_LITTLE16(which[k]);
+        if (i >= MAXSPRITES) return 1;
+        var.pValues[i] = (intptr_t)(int64_t)B_LITTLE64(values[k]);
+    }
+    return 0;
+}
+
 #pragma pack(push, 1)
 struct gv_portableVar { int64_t value, defaultValue; uint32_t flags; char label[MAXVARLABEL]; };
 struct gv_portableArray { int64_t size, flags; char label[MAXARRAYLABEL]; };
@@ -389,7 +438,7 @@ static void Gv_WritePortable(FILE *fil)
         if (var.flags & GAMEVAR_PERPLAYER)
             Gv_WriteInt64s(var.pValues, MAXPLAYERS, fil);
         else if (var.flags & GAMEVAR_PERACTOR)
-            Gv_WriteInt64s(var.pValues, MAXSPRITES, fil);
+            Gv_WriteActorValues(var, fil);
     }
 
     dfwrite(&g_gameArrayCount, sizeof(g_gameArrayCount), 1, fil);
@@ -440,7 +489,7 @@ static int Gv_ReadPortable(int fil)
         else if (var.flags & GAMEVAR_PERACTOR)
         {
             var.pValues = (intptr_t *)Xaligned_alloc(ACTOR_VAR_ALIGNMENT, MAXSPRITES * sizeof(intptr_t));
-            if (Gv_ReadInt64s(var.pValues, MAXSPRITES, fil)) return 1;
+            if (Gv_ReadActorValues(var, fil)) return 1;
         }
     }
 
@@ -774,7 +823,7 @@ int Gv_ReadSave(int fil, bool lateJoinSnapshot)
     //     AddLog("Reading gamevars from savegame");
 
     // A state for a player in the match: values only, the variables stay.
-    if (lateJoinSnapshot && g_dfStore)
+    if (lateJoinSnapshot && g_dfStore && !g_netStateWhole)
     {
         if (!Gv_ReadLive(fil))
             return 0;
@@ -926,7 +975,7 @@ void Gv_WriteSave(FILE *fil, bool lateJoinSnapshot)
     Bmemset(&savedstate,0,sizeof(savedstate));
 
     //   AddLog("Saving Game Vars to File");
-    if (lateJoinSnapshot && g_dfStore)
+    if (lateJoinSnapshot && g_dfStore && !g_netStateWhole)
     {
         Gv_WriteLive(fil);   // for a player in the match: values only
         return;

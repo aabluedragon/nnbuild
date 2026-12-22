@@ -2945,6 +2945,8 @@ static void BulletTick(short nBullet)
 // at each step's tick. The same on every machine, from the input.
 void Bullet_CatchUp(int nBullet, int nPlayer)
 {
+    if ((unsigned)nBullet < kMaxBullets)
+        NNB_AheadFired(BulletList[nBullet].nSprite);   // (in a run ahead too)
     if (!ExNet_Enabled() || g_nnbAhead || g_gunAhead || (unsigned)nBullet >= kMaxBullets || (unsigned)nPlayer >= kMaxPlayers)
         return;
     short const nSprite = BulletList[nBullet].nSprite;

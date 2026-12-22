@@ -36,6 +36,8 @@ void ExNet_SetStartNow(int on);                // --startnow
 void ExNet_SetWait(int on);                    // --wait
 void ExNet_SetLateJoin(int on);                // --latejoin (host opt-in)
 void ExNet_SetAsync(int on);                   // host: --async (the default) / --lockstep
+void ExNet_SetRespawn(int on);                 // host: --respawn <n>: picked up items come back on every level
+extern int g_exItemsRespawn;                   // the match's choice (the host's --respawn)
 
 // ---- lifecycle -------------------------------------------------------------
 // Runs the mmulti connect cycle from the -net arguments (or from --joinlobby).
@@ -67,6 +69,8 @@ void ExNet_RunWeaponAhead(void);               // --zeroping: our own weapon ahe
 // view is predicted: *ang and *horiz always; *x, *y, *z and the view and feet
 // sectors when local movement inputs are pending.
 int  ExNet_OwnSmooth(int smoothRatio);         // the picture between this player's two newest inputs (0..65536)
+int  ExNet_OwnBob(int *vel, int *angle);       // this player's weapon sway from its own walking (0: the match's)
+void ExNet_OwnBobSet(int angle);               // the sway put to <angle> (a weapon that does not sway)
 int  ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t eyeHeight,
                        int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz);
 int  ExNet_MoveAngle(int ang);                 // the direction our walking goes (the view's, predicted)

@@ -268,8 +268,17 @@ static bool sfxLoops(int soundId, int chanId)
 
 static bool s_bSfxAhead;   // sfxPlayAhead is playing a sound of the run
 
+// The channel and flags of a sprite's sound in the run, by its number:
+// (chanId + 1) | nFlags << 8, 0 for none. Given early, a sound goes on the
+// same channel of its sprite as the game plays it. A player's cry of pain
+// (channel 0, not while the channel plays) given on a channel of its own was
+// not there for the match's cries of the same hit to find: the napalm's
+// blast and burn cried out over it, two screams for one hit; and a death
+// scream (channel 0) did not cut it short.
+static uint16_t s_aheadChan[65536];
+
 // True: the sound is not to be started now (<nSprite>: the sprite it is at, or -1).
-static bool sfxAheadHeard(int soundId, int chanId, int nSprite, int x, int y, int z, int nSector)
+static bool sfxAheadHeardNow(int soundId, int chanId, int nSprite, int x, int y, int z, int nSector)
 {
     if (soundId < 0 || s_bSfxAhead || sfxLoops(soundId, chanId))
         return false;
@@ -281,13 +290,29 @@ static bool sfxAheadHeard(int soundId, int chanId, int nSprite, int x, int y, in
     return gBloodSimDepth && NNB_AheadPlayedBefore(soundId, nSprite, gNetFifoTail - 1);
 }
 
+static bool sfxAheadHeard(int soundId, int chanId, int nSprite, int x, int y, int z, int nSector)
+{
+    bool const bHeard = sfxAheadHeardNow(soundId, chanId, nSprite, x, y, z, nSector);
+    // Testing aid: NNB_SOUNDLOG=1 names every sound that starts, who started
+    // it and in which tick: the match, or what the match run ahead heard
+    // (given early, glue/nnbahead.h). A sound heard twice shows as two lines.
+    static bool const bLog = getenv("NNB_SOUNDLOG") && atoi(getenv("NNB_SOUNDLOG"));
+    if (bLog && !bHeard && soundId >= 0)
+        fprintf(stderr, "sound started: %d sprite %d by %s tick %d at %u ms\n", soundId, nSprite, s_bSfxAhead ? "early" : gBloodSimDepth ? "match" : "other",
+                gNetFifoTail - 1, (unsigned)timerGetTicks());
+    return bHeard;
+}
+
 bool sfxPlayAhead(int soundId, int nSprite, int x, int y, int z, int nSector)
 {
     if (!SoundToggle || soundId < 0 || !gSoundRes.Lookup(soundId, "SFX"))
         return false;
     s_bSfxAhead = true;
     if ((unsigned)nSprite < kMaxSprites && sprite[nSprite].statnum < kMaxStatus)
-        sfxPlay3DSound(&sprite[nSprite], soundId, -1, 0);
+    {
+        unsigned const c = (unsigned)soundId < ARRAY_SIZE(s_aheadChan) ? s_aheadChan[soundId] : 0;
+        sfxPlay3DSound(&sprite[nSprite], soundId, c ? (int)(c & 0xff) - 1 : -1, c ? (int)(c >> 8) : 0);
+    }
     else
         sfxPlay3DSound(x, y, z, soundId, nSector);
     s_bSfxAhead = false;
@@ -363,6 +388,8 @@ void sfxPlay3DSound(spritetype *pSprite, int soundId, int chanId, int nFlags)
     {
         if (pSprite)
             sfxAheadHeard(soundId, chanId, pSprite->index, pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum);
+        if ((unsigned)soundId < ARRAY_SIZE(s_aheadChan))
+            s_aheadChan[soundId] = (uint16_t)(((unsigned)(chanId + 1) & 0xff) | (unsigned)(nFlags & 0xff) << 8);
         return;
     }
     if (!gWeaponAhead && !s_bSfxAhead && pSprite && soundId >= 0 && WeaponSoundHeard(pSprite, soundId))

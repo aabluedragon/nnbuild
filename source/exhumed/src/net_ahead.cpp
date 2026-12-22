@@ -15,7 +15,10 @@
 #include "sound.h"
 #include "status.h"
 #include "nnbnet.h"
+#include "runlist.h"
 #include "nnbzeroping.h"
+
+extern short nSnakePlayer[];   // snake.cpp
 
 static bool Ahead_Save(void) { return ExNet_AheadSave(); }
 static bool Ahead_Restore(void) { return ExNet_AheadRestore(); }
@@ -64,12 +67,27 @@ static bool Ahead_MayShow(int i)
 }
 
 // What flies: a bullet (list 200), as the match moves it on by the shooter's
-// lag (bullet.cpp, Bullet_CatchUp).
-static bool Ahead_IsProjectile(int i) { return sprite[i].statnum == 200; }
+// lag (bullet.cpp, Bullet_CatchUp); a thrown grenade (201, grenade.cpp) and
+// the cobra staff's snake (202, snake.cpp). (Those two were left to the
+// match: drawn a round trip late, and a step a tick, as the match draws.)
+static bool Ahead_IsProjectile(int i) { return sprite[i].statnum >= 200 && sprite[i].statnum <= 202; }
+// Whose a sprite is: its owner, but for the snake's sprites, whose owner is a
+// record of the run list (snake.cpp, BuildSnake): the player who fired it.
+static int Ahead_OwnerOf(int i)
+{
+    int const o = sprite[i].owner;
+    if (sprite[i].statnum == 202 && (unsigned)o < kMaxRuns && RunData[o].nRef == kRunSnake)
+    {
+        int const nSnake = RunData[o].nVal >> 8;
+        if (nSnake >= 0 && nSnake < 50 /* kMaxSnakes */ && (unsigned)nSnakePlayer[nSnake] < kMaxPlayers)
+            return PlayerList[nSnakePlayer[nSnake]].nSprite;
+    }
+    return o;
+}
 
 static nnb_aheadgame_t const g_exAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
-    nullptr, nullptr, Ahead_MayShow, Ahead_IsProjectile, nullptr,
+    nullptr, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, nullptr,
 };
 
 void ExNet_AheadFrame(void)

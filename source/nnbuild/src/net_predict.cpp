@@ -81,6 +81,24 @@ void Net_EffectPresented(NetEffect effect, int source, int detail)
     }
 }
 
+// The status bar of this player: the item it chose (inventory left and right)
+// and the time the row of items stays up, as the prediction has them
+// (P_HandleSharedKeys runs on the predicted player), at once; the match has
+// them the round trip later. The rest is the match's. <buf>: room for the
+// copy; else the match's own player.
+DukePlayer_t *Net_HudPlayer(int snum, DukePlayer_t *buf)
+{
+    DukePlayer_t *const p = g_player[snum].ps;
+    if (snum != myconnectindex || !p || Net_PredictionOff() || predictedPlayer.i != p->i
+        || (unsigned)predictedPlayer.inven_icon >= ICON_MAX
+        || (predictedPlayer.inven_icon == p->inven_icon && predictedPlayer.invdisptime == p->invdisptime))
+        return p;
+    *buf = *p;
+    buf->inven_icon = predictedPlayer.inven_icon;
+    buf->invdisptime = predictedPlayer.invdisptime;
+    return buf;
+}
+
 void Net_ResetEffects(void)
 {
     for (auto &entry : s_effects)
@@ -229,6 +247,56 @@ static void Net_PredictFuryPlayerScript(DukePlayer_t *const p)
         p->autostep = p->autostep_sbw;
     else
         p->autostep = p->vel.z < 0 ? 5120 : 6144;
+
+    // How fast the player runs (player_weapon_mods, weapons.con, then the
+    // slope rule of player.con): the script works it out again every tick.
+    // The prediction kept the last tick's for all the ticks it runs ahead,
+    // and every change (the Electrifryer's swing, health over the maximum
+    // going down, running up or down a slope) moved those ticks when the
+    // game's came, by up to 200 units. Pulling an object and the minigun's
+    // spin have rules of their own: the game's value stays then.
+    {
+        int32_t const kRunningSpeed = 51200, kMaxHealth = 100, kWeaponShocker = 0, kWeaponMinigun = 4;
+        if (Gv_GetVarByLabel("p_dragobj", -1, p->i, playerNum) < 0 && p->curr_weapon != kWeaponMinigun
+            && (unsigned)p->i < MAXSPRITES)
+        {
+            auto const &s = sprite[p->i];
+            int32_t speed = kRunningSpeed;
+            if (s.extra > kMaxHealth)
+                speed += (s.extra - kMaxHealth) << 4;
+            if (int32_t const loose = Gv_GetVarByLabel("footloose", 0, p->i, playerNum))
+                if (loose > 0)
+                    speed += min(loose, 5) << 11;
+            if (p->curr_weapon == kWeaponShocker && !ducking)
+            {
+                int32_t kick = p->kickback_pic;
+                if (Gv_GetVarByLabel("weapon_fire", 0, p->i, playerNum) > 0 && kick > 63)
+                    kick = 8;
+                if (kick > 10)
+                    speed += 8192;
+            }
+            int const sect = s.sectnum;
+            if (Gv_GetVarByLabel("slope_run", 1, p->i, playerNum) == 1 && (unsigned)sect < (unsigned)numsectors
+                && (sector[sect].floorstat & 2) && p->pos.z > getflorzofslope(sect, s.x, s.y) - 9216 - 480)
+            {
+                auto const &w = wall[sector[sect].wallptr];
+                int up = getangle(w.x - wall[w.point2].x, w.y - wall[w.point2].y) + 1536;
+                if (sector[sect].floorheinum < 0)
+                    up += 1024;
+                up &= 2047;
+                int att = getangle(p->vel.x, p->vel.y) - up;
+                if (att > 1023)
+                    att -= 2048;
+                if (att < -1023)
+                    att += 2048;
+                int32_t t = klabs(sector[sect].floorheinum) * klabs(att);
+                if (t == 0)
+                    t = 1;
+                speed -= t / (Gv_GetVarByLabel("akira", 0, p->i, playerNum) ? 2048 : 512);
+            }
+            p->runspeed = speed;
+        }
+    }
 }
 
 static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
@@ -248,6 +316,8 @@ static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
         //X_OnEvent(EVENT_FAKEDOMOVETHINGS, g_player[myconnectindex].ps->i, myconnectindex, -1);
         P_ProcessInput(myconnectindex);
         G_MovePlayerSprite(myconnectindex);
+        if (NNB_ZpShown() & NNB_ZPF_ENVIRONMENT)
+            G_PredictWaterTransport(myconnectindex);   // under water and out at once (--zeroping environment)
         if (FURY)
             Net_PredictFuryPlayerScript(&predictedPlayer);
     }

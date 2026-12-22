@@ -823,7 +823,16 @@ PlayerUpdatePanelInfo(PLAYERp pp)
         return;
 
     PlayerUpdateHealth(pp, 0);
-    PlayerUpdateInventory(pp, pp->InventoryNum);
+    {
+        // NNBuild: this player's own choice of item at once (the status bar
+        // is drawn again every picture; PredictInventoryNum).
+        short const inv = pp->InventoryNum, shown = PredictInventoryNum(pp);
+        PlayerUpdateInventory(pp, shown);
+        pp->InventoryNum = inv;
+        static bool const invLog = getenv("NNB_INVLOG") != nullptr;   // testing aid: the item shown, picture by picture
+        if (invLog && pp == Player + myconnectindex)
+            fprintf(stderr, "invlog: at %.1f ms tick %d item %d shown %d\n", timerGetFractionalTicks(), (int)movefifoplc, inv, shown);
+    }
     PlayerUpdateAmmo(pp, u->WeaponNum, 0);
     PlayerUpdateWeapon(pp, u->WeaponNum);
     PlayerUpdateKeys(pp);
@@ -7961,6 +7970,8 @@ static bool pAttackViewActive(PLAYERp pp, int weapon)
     return pPanelAttacks(&attackView.panel, attackView.attacking) || pMatchAttacks(pp, weapon);
 }
 
+void InventoryBarUpdatePosition(PLAYERp pp);   // inv.cpp
+
 void
 pDisplaySprites(PLAYERp pp)
 {
@@ -7980,6 +7991,20 @@ pDisplaySprites(PLAYERp pp)
     bool const localView = pp == Player + myconnectindex && !DrawBeforeView;
     if (localView)
         PredictWeaponFrame(pp);
+
+    // NNBuild: the row of items marks this player's own choice at once
+    // (PredictInventoryNum); the match's place of the mark is put back after.
+    struct InvMark
+    {
+        PLAYERp pp; short keep; bool moved;
+        InvMark(PLAYERp p) : pp(p), keep(p->InventoryNum), moved(false)
+        {
+            short const shown = PredictInventoryNum(p);
+            if (shown != keep && p->InventorySelectionBox && p->InventoryBarTics)
+                p->InventoryNum = shown, InventoryBarUpdatePosition(p), moved = true;
+        }
+        ~InvMark() { if (moved) pp->InventoryNum = keep, InventoryBarUpdatePosition(pp); }
+    } const invMark(pp);
     bool const attack = localView && u && pAttackViewActive(pp, u->WeaponNum);
 
     TRAVERSE(&pp->PanelSpriteList, psp, next)

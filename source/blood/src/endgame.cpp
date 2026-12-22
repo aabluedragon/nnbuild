@@ -222,9 +222,9 @@ void CKillMgr::Draw(void)
         // NNBuild: the players only, filling the table from its first row: a
         // host without a window and spectators, which do not play, and places
         // nobody took are left out (as on the scoreboard in the match).
-        extern int viewScoreRows(int *nRows);
+        extern int viewScoreRows(int *nRows, int *pPlaying);
         int nRows[kMaxPlayers];
-        int const nCount = viewScoreRows(nRows);
+        int const nCount = viewScoreRows(nRows, nullptr);
         for (int r = 0; r < nCount; r++)
         {
             int const i = nRows[r];

@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "loadsave.h"
 #include "map2d.h"
 #include "network.h"
+#include "nnbahead.h"        // NNBuild: NNB_AheadKillTold
 #include "player.h"
 #include "seq.h"
 #include "sfx.h"
@@ -2727,6 +2728,9 @@ spritetype * playerFireThing(PLAYER *pPlayer, int a2, int a3, int thingType, int
 
 void playerFrag(PLAYER *pKiller, PLAYER *pVictim)
 {
+    // NNBuild: a kill is the match's to tell (its obituary and announcer are
+    // never given early from the match run ahead: glue/nnbahead.h).
+    NNB_AheadKillTold const told;
     dassert(pKiller != NULL);
     dassert(pVictim != NULL);
     
@@ -3226,6 +3230,10 @@ int playerDamageSprite(int nSource, PLAYER *pPlayer, DAMAGE_TYPE nDamageType, in
             sfxPlay3DSound(pSprite, nSound, 0, 6);
             return nDamage;
         }
+        // NNBuild: a death is the match's to tell, its scream as well: never
+        // given early from the match run ahead, for a death the match may not
+        // have (glue/nnbahead.h).
+        NNB_AheadKillTold const told;
         sfxKill3DSound(pPlayer->pSprite, -1, 441);
         if (gGameOptions.nGameType == kGameTypeTeams && pPlayer->hasFlag) {
             if (pPlayer->hasFlag&1) playerDropFlag(pPlayer, kItemFlagA);

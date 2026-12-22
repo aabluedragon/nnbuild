@@ -110,6 +110,7 @@ SWBOOL SW_AheadView(int *x, int *y, int *z, fix16_t *q16ang, fix16_t *q16horiz, 
     updatesectorz(*x, *y, *z, sect);
     if (*sect < 0)
         *sect = v1.sect;
+    NNB_AheadViewFromRun();
     return TRUE;
 }
 
@@ -127,6 +128,15 @@ static int Ahead_Me(void)
 {
     int const i = Player[myconnectindex].PlayerSprite;
     return (unsigned)i < MAXSPRITES && sprite[i].statnum != MAXSTATUS ? i : -1;
+}
+
+// The player whose body sprite <i> is.
+static int Ahead_PlayerOf(int i)
+{
+    if ((unsigned)i >= MAXSPRITES || !User[i] || !User[i]->PlayerP)
+        return -1;
+    int const p = (int)(User[i]->PlayerP - Player);
+    return (unsigned)p < MAX_SW_PLAYERS && Player[p].PlayerSprite == i ? p : -1;
 }
 
 // A key that does something to the world (fire, use, an item) in this
@@ -198,7 +208,7 @@ static uint64_t Ahead_SpriteHash(int i, uint64_t h)
 
 static nnb_aheadgame_t const g_swAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
-    nullptr, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record,
+    nullptr, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf,
 };
 
 void SW_NetAheadFrame(void)

@@ -8,46 +8,51 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Zero ping (`--zeroping`) fixes, in every game. The network version is now 19:
-it plays online with 1.0.59 only (Ion Fury's pickups that come back changed
-in the match itself).
+Multiplayer fixes in every game. The network version is now 20: it plays
+online with 1.0.60 only (joining a match that runs changed).
 
-- **Ion Fury no longer stutters online.** The match run ahead on this computer
-  took several milliseconds right before a picture, and the picture was then
-  drawn for a moment already gone: the view moved in fits. The run now comes
-  right after a new input, in the time between pictures, and the clock is
-  read again after it. On DWANGO over a link like Vienna's, view leaps went
-  from 125 in 838 pictures to none.
-- **Shadow Warrior's turret aims smoothly.** What the run shows was blended by
-  the match's ticks, which come unevenly, instead of by this player's own
-  inputs; the turret stood still and jumped. The same for PowerSlave.
-- **No second animation of a weapon** (Shadow Warrior's sword): the state the
-  host streams no longer resets the weapon drawn ahead of the match.
-- **Lifts:** riding a lift you started, your view no longer sinks into the
-  floor; the lift is drawn ahead and what stands on it rides it.
-- **Doors and lifts move smoothly** instead of dropping back now and then when
-  the host's state came in.
-- **Rockets no longer leap forward mid-air:** your own projectile slides over
-  to where the match has it, eased, and keeps its slide when ticks are run
-  again.
-- **Sounds:** a shot is heard once (Duke's shotgun was heard twice on a real
-  network); a sound the script plays only once is not started again over
-  itself (Duke's broken toilets gurgled several times at once); a voice that
-  could not be played ahead is left to the match (Duke's dancers).
-- **Duke and Redneck Rampage:** the puff of smoke a bullet leaves on a wall
-  rises, as in the game.
-- **Ion Fury:** one skull spins over a pickup that comes back, not two; a
-  pickup the level's scripts remove (an armour vest at a level's start) and
-  the bowling bomb pickup no longer get a skull and a new copy every 26
-  seconds.
-- **Blood:** the shotgun's holes in a wall animate at the game's speed; throwing
-  dynamite online no longer crashes the game.
-- **Web build:** a zero ping match no longer runs out of memory (Redneck
-  Rampage did after half a minute): the web build freed some blocks of memory
-  wrongly, and Redneck Rampage and Blood now write the states of the match
-  into the same memory each time.
-- Testing aids: `NNB_VIEWLOG` (Duke and Shadow Warrior), `NNB_PANELLOG`,
-  `NNB_SOUNDLOG`, `NNB_RESPAWNLOG`, `NNB_TSWATCH`.
+- **Joining and leaving no longer stop the match.** When someone joins a
+  match that is running, everyone else plays on without a halt: the newcomer
+  is taken in between two ticks while the match goes on, in all six games
+  (with the default async netplay; `--lockstep` keeps the old pause). A player
+  who leaves no longer causes a short stutter either.
+- **Your projectiles fly smoothly from the moment you fire,** in every game:
+  Ion Fury's grenades, Shadow Warrior's throwing stars, Blood's rockets and
+  napalm, PowerSlave's flames, grenades and cobra staff, Redneck Rampage's
+  dynamite and crossbow, Duke's rockets. A shot that ended and a new one made
+  in its place are no longer blended into each other, and the hand-over from
+  your early copy to the match's own no longer jumps.
+- **Movement and aim:** Shadow Warrior's turret (E1L2) aims smoothly (the
+  view no longer stands still and then leaps every few seconds); Redneck
+  Rampage walks the way you look at once (no more cart-like drift); Ion Fury
+  runs at the speed the match will, and a late input no longer jerks the view;
+  Blood's crouch no longer makes the view jump; PowerSlave crouches at once and
+  its weapon sways smoothly online.
+- **Water:** going under water and coming up are shown at once (with
+  `--zeroping=environment`) in Duke, Ion Fury, Redneck Rampage, Blood,
+  Shadow Warrior and PowerSlave.
+- **Duke:** security cameras switch at once; the third-person view (F7) stays
+  on in every game; the secret door in E1L2's store no longer grinds forever.
+- **Shadow Warrior:** inventory left/right shows at once; one kill message per
+  kill (grenades flooded the chat); no hang after the next-level switch with a
+  late joiner.
+- **Blood:** no more crashes after a rocket or shotgun kill; one scream per hit
+  (also Lo Wang's hurt sounds); dynamite and spray cans animate in the air, and
+  sprites have their sides again (an engine fix that also brings back
+  PowerSlave's turning pickups).
+- **Skins:** a player with a monster skin shows its firing frames and lies
+  down as a corpse when dead (Pig Cop, Octabrain and the others).
+- **Names, colours and skins** change at once for everyone, in every game.
+- **Scoreboards** list players who left under a line, titled DISCONNECTED
+  PLAYERS. "You killed X" and "X killed you" show only for real kills.
+- **HUD:** no overlapping text (Duke shareware's status bar, Redneck Rampage's
+  messages after someone leaves).
+- **Ion Fury:** the DWANGO map's skyline looks like Ion Fury's own.
+- **Servers:** PowerSlave has `--respawn` (items come back); the shareware
+  Duke 3D game plays user maps with their own music.
+- Testing aids: `NNB_TESTAT` (Duke, Ion Fury, Redneck Rampage, Blood),
+  `NNB_TESTCROUCH` (Redneck Rampage too), `NNB_LINKLOG` (Blood),
+  `NNB_TESTFACE=3` (Shadow Warrior), `UDP_STALL` in `tests/sw/udp_delay.py`.
 
 See [Playing online](https://nnb.nukemnet.com/multiplayer/playing-online.html).
 

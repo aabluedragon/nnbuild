@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "crc32.h"
 #include "nnbjs.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
+#include "nnbtestat_eduke.h"
 #include "net.h"
 #include "menus.h"
 #include "savegame.h"
@@ -1237,7 +1238,11 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 #endif
         }
 
-        if (pPlayer->newowner < 0)
+        // NNBuild: the camera this player switched to (or left) is drawn at
+        // once, from the match run ahead (zero ping environment).
+        int const camera = playerNum == myconnectindex ? Net_AheadCamera(pPlayer->newowner) : pPlayer->newowner;
+
+        if (camera < 0)
         {
             if (playerNum == myconnectindex && numplayers > 1)
             {
@@ -1291,10 +1296,10 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
         }
         else
         {
-            vec3_t const camVect = G_GetCameraPosition(pPlayer->newowner, smoothRatio);
+            vec3_t const camVect = G_GetCameraPosition(camera, smoothRatio);
             if (REALITY)
             {
-                auto pCamSprite = &sprite[pPlayer->newowner];
+                auto pCamSprite = &sprite[camera];
                 CAMERA(pos) = camVect;
                 CAMERA(q16ang) = fix16_from_int(pCamSprite->ang);
                 CAMERA(q16horiz) = fix16_from_int(100 + pCamSprite->shade);
@@ -1305,8 +1310,8 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
                 // looking through viewscreen
                 CAMERA(pos)      = camVect;
                 CAMERA(q16ang)   = pPlayer->q16ang + fix16_from_int(pPlayer->look_ang);
-                CAMERA(q16horiz) = fix16_from_int(100 + sprite[pPlayer->newowner].shade);
-                CAMERA(sect)     = sprite[pPlayer->newowner].sectnum;
+                CAMERA(q16horiz) = fix16_from_int(100 + sprite[camera].shade);
+                CAMERA(sect)     = sprite[camera].sectnum;
             }
         }
 
@@ -1322,10 +1327,14 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
         if (sprite[pPlayer->i].pal == 1)
             CAMERA(pos.z) -= (18<<8);
 
-        if (REALITY && pPlayer->newowner < 0)
+        if (REALITY && camera < 0)
             CAMERA(q16horiz) += fix16_from_int(pPlayer->dn64_370);
 
-        if (pPlayer->newowner < 0 && pPlayer->spritebridge == 0)
+        // NNBuild: not this player's predicted view (mypos): the floor and
+        // ceiling here are those of where the match has it, a round trip
+        // behind, and pulled the view back to them after a predicted dive or
+        // drop. The loop below keeps it inside the sector it is drawn from.
+        if (camera < 0 && pPlayer->spritebridge == 0 && !(playerNum == myconnectindex && numplayers > 1))
         {
             // NOTE: when shrunk, p->pos.z can be below the floor.  This puts the
             // camera into the sector again then.
@@ -1338,7 +1347,7 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 
         // NNBuild: on a lift this player has started, the view rides it as it
         // is drawn (zero ping, NNB_AheadFloorMoved).
-        if (pPlayer->newowner < 0)
+        if (camera < 0)
             CAMERA(pos.z) += NNB_AheadViewFloorMoved(CAMERA(sect), CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z));
 
         while (CAMERA(sect) >= 0)  // if, really
@@ -1507,6 +1516,13 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
         else
         {
             yax_preparedrawrooms();
+            // Testing aid: NNB_VIEWLOG=1 prints the view's place and angle,
+            // picture by picture (a view that moves in fits).
+            static bool const viewLog = getenv("NNB_VIEWLOG") != nullptr;
+            if (viewLog)
+                fprintf(stderr, "viewlog: at %.1f ms view z %d xy %d %d ang %.3f blend %d tick %d made %d own %d\n", timerGetFractionalTicks(), CAMERA(pos.z),
+                        CAMERA(pos.x), CAMERA(pos.y), fix16_to_float(CAMERA(q16ang)), smoothRatio, movefifoplc, movefifosendplc,
+                        g_player[myconnectindex].movefifoend);
             renderDrawRoomsQ16(CAMERA(pos.x),CAMERA(pos.y),CAMERA(pos.z),CAMERA(q16ang),CAMERA(q16horiz),CAMERA(sect));
             yax_drawrooms(G_DoSpriteAnimations, CAMERA(sect), 0, smoothRatio);
 #ifdef LEGACY_ROR
@@ -9034,7 +9050,14 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
     if (numplayers > 1 && myconnectindex != connecthead)
         Net_ResyncService();
 
-    if (numplayers < 2) g_lag.jitter = 0;
+    // A host that never waits for anybody (async) runs a tick in the pass it
+    // makes it, as a host alone does: the buffer is for waiting for the
+    // others' inputs. (With one, a host drew its own player a tick ahead of
+    // its match, from the prediction, while others were in it, and from the
+    // match once nobody was: its view stood still for a tick when the last
+    // player left, and skipped one when somebody came.)
+    if (numplayers < 2 || (g_netAsyncMode && g_netServer))
+        g_lag.jitter = 0;
 
     // The lockstep loop every game shares (glue/nnblockstep.h).
     while (NNB_LockstepDue(&g_lag, g_player[myconnectindex].movefifoend, movefifoplc))
@@ -9057,6 +9080,8 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
         // again.
         if (numplayers > 1 && myconnectindex != connecthead && Net_StreamTick())
             continue;
+
+        Net_LateJoinBeforeTick();   // NNBuild: a newcomer comes in right before the tick it was named for
 
         if (G_DoMoveThings()) return 1;
 
@@ -9218,6 +9243,8 @@ static int G_DoMoveThings_(void)
     movefifoplc++;
 
     G_UpdateInterpolations();
+
+    NNB_EdukeTestAt((int32_t)movefifoplc);   // (testing aid, glue/nnbtestat_eduke.h)
 
     // NNBuild: players who leave the match at this tick (their input says so)
     for (int i = g_nnbAhead ? -1 : connecthead; i >= 0; )

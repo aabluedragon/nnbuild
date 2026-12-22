@@ -590,25 +590,20 @@ static SWBOOL ScoreInMatch(int pnum)
     return FALSE;
 }
 
-// The players a score table lists, in slot order, into rows[] (room for
-// MAX_SW_PLAYERS_REG); returns how many. Players in the match, and players who
-// have left (their name stays, so their last score shows). Places nobody has
-// taken, and a host without a window, which does not play, are left out. Used
-// by the scoreboard during the match and by the table at its end (StatScreen).
-int SW_ScoreRows(int *rows)
+// The players a score table lists into rows[] (room for MAX_SW_PLAYERS_REG);
+// returns how many. Players in the match, then players who have left (their
+// name stays, so their last score shows), each part in slot order; *playing:
+// how many are in the match (glue/nnbscore.h). Places nobody has taken, and a
+// host without a window, which does not play, are left out. Used by the
+// scoreboard during the match and by the table at its end (StatScreen).
+int SW_ScoreRows(int *rows, int *playing)
 {
     int const nslots = min<int>(numplayers, MAX_SW_PLAYERS_REG);
     SWBOOL const hideHost = SW_ScoreHostHeadless();
-    int nrows = 0;
-    for (int i = 0; i < nslots; i++)
-    {
-        if (hideHost && i == connecthead)
-            continue;
-        if (!ScoreInMatch(i) && Player[i].PlayerName[0] == 0)
-            continue;
-        rows[nrows++] = i;
-    }
-    return nrows;
+    int dummy;
+    return NNB_ScoreOrder(
+        nslots, [hideHost](int i) { return !(hideHost && i == connecthead) && (ScoreInMatch(i) || Player[i].PlayerName[0] != 0); },
+        [](int i) { return ScoreInMatch(i) != FALSE; }, rows, playing ? playing : &dummy);
 }
 
 void SW_ShowScores(void)
@@ -620,8 +615,9 @@ void SW_ShowScores(void)
 
     SWBOOL const coop = gNet.MultiGameType == MULTI_GAME_COOPERATIVE;
     int const nslots = min<int>(numplayers, MAX_SW_PLAYERS_REG);
-    int rows[MAX_SW_PLAYERS_REG];
-    int const nrows = SW_ScoreRows(rows);
+    int rows[MAX_SW_PLAYERS_REG], playing;
+    int const nrows = SW_ScoreRows(rows, &playing);
+    int const leftGap = nrows > playing ? 12 : 0;
 
     int const x0 = 36;           // #
     int const xname = x0 + 10;   // 13 letters
@@ -638,7 +634,7 @@ void SW_ShowScores(void)
         MNU_DrawString(TEXT_XCENTER(w), y - 16, LevelInfo[Level].Description, 1, 16);
     }
 
-    NNB_ScoreBackdrop(FRAG_FIRST_TILE, x0 - 6, y - 4, xping + 26, y + 10 + 8 * nrows + (coop ? 10 : 2));
+    NNB_ScoreBackdrop(FRAG_FIRST_TILE, x0 - 6, y - 4, xping + 26, y + 10 + 8 * nrows + leftGap + (coop ? 10 : 2));
 
     ScoreString(x0, y, PAL_XLAT_BROWN, "#");
     ScoreString(xname, y, PAL_XLAT_BROWN, "NAME");
@@ -652,6 +648,12 @@ void SW_ShowScores(void)
     for (int r = 0; r < nrows; r++, y += 8)
     {
         int const i = rows[r];
+        if (r == playing)
+        {
+            NNB_ScoreRule(x0 - 4, xping + 24, y);
+            ScoreString(x0, y + 3, PAL_XLAT_BROWN, NNB_SCORE_LEFT_TITLE);
+            y += leftGap;
+        }
         PLAYERp pp = Player + i;
         SWBOOL const present = ScoreInMatch(i);
 

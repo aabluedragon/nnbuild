@@ -52,6 +52,7 @@ extern int g_nnbNoLagComp;  // mmulti.cpp: --nolagcomp
 
 #include <string>
 #include <vector>
+#include <deque>
 #if defined _WIN32
 # include <process.h>
 #elif defined __APPLE__
@@ -169,6 +170,11 @@ static nnb_asyncin_t s_asyncIn[MAX_SW_PLAYERS_REG];
 static SW_PACKET s_asyncInLast[MAX_SW_PLAYERS_REG], s_asyncInCarry[MAX_SW_PLAYERS_REG];
 // Player: the host's reports of how early our inputs arrive, for our clock.
 static nnb_asyncclock_t s_asyncClock;
+// Player: its turning the match has yet to use (glue/nnbasync.h). Walking
+// turns by the input's angle, which a stand-in keeps; a turret and a vehicle
+// turn by its turning, which the host carries.
+static nnb_asyncowed_t s_asyncOwed;
+static fix16_t *Net_OwedField(SW_PACKET &in, int k) { return k ? &in.q16aimvel : &in.q16angvel; }
 
 // The match is async (master/slave only).
 bool Net_Async(void)
@@ -404,6 +410,7 @@ static void Net_AsyncReset(void)
         s_asyncInLast[p] = s_asyncInCarry[p] = {};
     }
     NNB_AsyncClockReset(&s_asyncClock);
+    NNB_AsyncOwedReset(&s_asyncOwed);
 }
 
 
@@ -701,6 +708,13 @@ SW_SendMessage(short pnum, const char *text)
 {
     if (!CommEnabled)
         return;
+    // NNBuild: what a tick says to the others, it says once. The match run
+    // ahead (glue/nnbahead.h) runs a tick again at every picture, and a tick
+    // is run again after the host's state was taken: the killer told the
+    // others of a kill from each (a chat full of the same kill, and kills
+    // the match never had).
+    if (SW_NetResyncRerun())
+        return;
 
     nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
     NNB_Put8(&w, PACKET_TYPE_MESSAGE);
@@ -732,6 +746,11 @@ InitNetPlayerOptions(void)
         User[pp->PlayerSprite]->spal = pp->SpriteP->pal;
     }
 
+    SW_SendPlayerOptions();
+}
+
+void SW_SendPlayerOptions(void)
+{
     if (CommEnabled)
     {
         uint8_t p[3 + PACKET_NAME_LEN];
@@ -742,6 +761,30 @@ InitNetPlayerOptions(void)
         NNB_PutText(&w, CommPlayerName, PACKET_NAME_LEN);
         netbroadcastpacket(p, w.len);
     }
+}
+
+// NNBuild: a colour picked in the menu during a match is this player's at
+// once, on its body and on every computer (it was used only from the next
+// match on). Once a picture (drawscreen).
+void SW_PlayerColorFrame(void)
+{
+    static int s_sent = -1;
+    PLAYERp const pp = Player + myconnectindex;
+    if (!CommEnabled || numplayers < 2 || !pp->SpriteP || NNB_DemoWatched())
+    {
+        s_sent = -1;
+        return;
+    }
+    if (s_sent < 0)
+        s_sent = pp->TeamColor;     // what the match started with
+    if (gs.NetColor == s_sent || gs.NetColor >= 8)
+        return;
+    s_sent = gs.NetColor;
+    pp->TeamColor = gs.NetColor;
+    pp->SpriteP->pal = PALETTE_PLAYER0 + pp->TeamColor;
+    if (User[pp->PlayerSprite])
+        User[pp->PlayerSprite]->spal = pp->SpriteP->pal;
+    SW_SendPlayerOptions();
 }
 
 bool SW_SetPlayerName(const char *name)
@@ -1191,6 +1234,7 @@ InitNetVars(void)
 // in the stream of packets for everybody, whatever tick each one is running.
 // ---------------------------------------------------------------------------
 static uint32_t s_stream;
+static std::deque<std::vector<uint8_t>> s_heldTicks;   // a newcomer's, until it is in (SW_NetReadHeldTicks)
 
 void Net_StreamReset(void)
 {
@@ -1445,6 +1489,8 @@ UpdateInputs(void)
     SW_PACKET const made = loc;
     if (!asyncPlayer || pp->movefifoend >= Player[connecthead].movefifoend)
         pp->inputfifo[Player[myconnectindex].movefifoend & (MOVEFIFOSIZ - 1)] = loc;
+    if (asyncPlayer)
+        NNB_AsyncOwedMade(&s_asyncOwed, 2, &pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)], pp->movefifoend < Player[connecthead].movefifoend, made, Net_OwedField);
     pp->movefifoend++;
     Bmemset(&loc, 0, sizeof(loc));
 
@@ -2244,6 +2290,161 @@ static nnb_filerecv_t s_swRecv;   // incoming file reassembly (shared receiver, 
 // The file receiver (NNB_RecvFileHeader/Chunk) reads SW's global packbuf; see the
 // dispatch below. Reassembly/CRC/write/mount are shared in netshared.h.
 
+// A player: the host's inputs of a tick (PACKET_TYPE_MASTER_TO_SLAVE, in
+// packbuf).
+static void Net_ReadHostTick(int otherconnectindex, int packbufleng)
+{
+    int i, j;
+    PLAYERp pp;
+    SW_PACKET tempinput;
+    nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+
+    // The tick this packet is for.  Every other player's input comes
+    // from these packets alone, so the host's count is the tick.
+    unsigned int const tick = Player[connecthead].movefifoend;
+    SW_NetHeardInput(otherconnectindex);
+
+    if (NNB_AsyncReportDue(tick, TIMERUPDATESIZ, Net_Async()))
+    {
+        TRAVERSE_STREAM(i)
+        {
+            if (i == connecthead) continue;
+            // if (playerquitflag[i]) continue;
+            int8_t const lag = (int8_t)NNB_Get8(&r);
+            if (i == myconnectindex)
+            {
+                g_lag.hostminlag = lag;
+                NNB_AsyncClockReport(&s_asyncClock, lag);   // async: how early our inputs arrive
+            }
+        }
+    }
+
+    uint32_t quitters = 0;
+
+    TRAVERSE_STREAM(i)
+    {
+        /* if (playerquitflag[i]) continue;) */
+        pp = Player + i;
+
+#if !BIT_CODEC
+        if (i != myconnectindex)
+            NNB_GetBytes(&r, &pp->inputfifo[pp->movefifoend++ & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
+        else
+            NNB_GetBytes(&r, NULL, sizeof(SW_PACKET));
+#else
+        if (i == myconnectindex)
+        {
+            // The host's copy of this player's own input for the tick.
+            // It is the input this player sent, unless the host gave
+            // up waiting and wrote a "quit" in its place.
+            DecodeBits(&tempinput,
+                       &pp->inputfifo[(tick - 1) & (MOVEFIFOSIZ - 1)],
+                       &r);
+            if (TEST(tempinput.bits, BIT(SK_QUIT_GAME))
+                && !TEST(pp->inputfifo[tick & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)))
+                SW_NetDroppedByHost();
+            // Async: what the match used for the tick (a stand-in when
+            // ours came late) replaces the input we put there and
+            // predicted with. Our count of inputs stays ours.
+            // What it lacks of our turning goes into our next input, as the
+            // host puts it into our next tick.
+            if (Net_Async())
+            {
+                NNB_AsyncOwedHostRow(&s_asyncOwed, 2, tick < pp->movefifoend ? &pp->inputfifo[tick & (MOVEFIFOSIZ - 1)] : nullptr, tempinput,
+                                     tick + 1 < pp->movefifoend ? &pp->inputfifo[(tick + 1) & (MOVEFIFOSIZ - 1)] : nullptr, Net_OwedField);
+                pp->inputfifo[tick & (MOVEFIFOSIZ - 1)] = tempinput;
+            }
+        }
+        else
+        {
+            DecodeBits(&pp->inputfifo[(pp->movefifoend) & (MOVEFIFOSIZ - 1)],
+                       &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
+                       &r);
+            if (TEST(pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)) && i != connecthead)
+                quitters |= 1u << i;
+            pp->movefifoend++;
+        }
+#endif
+    }
+
+    // The rest is the host's check values (glue/nnbsynccheck.h).
+#if SYNC_TEST
+    GetSyncInfoFromPacket(&r, otherconnectindex);
+#endif
+
+    TRAVERSE_STREAM(i)
+        if (i != myconnectindex)
+            for (j=1; j<MovesPerPacket; j++)
+            {
+                pp = Player + i;
+
+                memcpy(
+                    &pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)],
+                    &pp->inputfifo[(pp->movefifoend-1) & (MOVEFIFOSIZ - 1)],
+                    sizeof(SW_PACKET));
+
+                pp->movefifoend++;
+            }
+
+    // Whoever quits in this tick is not in the packets after it.
+    s_stream &= ~quitters;
+
+}
+
+// A newcomer the match took in without stopping (latejoin.cpp): the host's
+// tick inputs that came while it waited for the state of the match, read once
+// it has loaded it (they start at the tick it came in at).
+void SW_NetReadHeldTicks(void)
+{
+    while (!s_heldTicks.empty())
+    {
+        std::vector<uint8_t> const &t = s_heldTicks.front();
+        int const len = min((int)t.size(), (int)sizeof(packbuf));
+        memcpy(packbuf, t.data(), len);
+        Net_ReadHostTick(connecthead, len);
+        s_heldTicks.pop_front();
+    }
+}
+
+void SW_NetForgetHeldTicks(void) { s_heldTicks.clear(); }
+
+// A player taken in while the match runs (latejoin.cpp): from tick <tick> on
+// its input is in the host's tick inputs, on every computer alike. They carry
+// each input as the change from the one of the tick before, so that one is
+// zero for it everywhere; the host numbers its inputs from <tick>.
+void SW_NetStartSlotInputs(int slot, uint32_t tick)
+{
+    PLAYERp const pp = Player + slot;
+    s_stream |= 1u << slot;
+    memset(&pp->inputfifo[(tick - 1) & (MOVEFIFOSIZ - 1)], 0, sizeof(SW_PACKET));
+    pp->movefifoend = tick;
+    NNB_AsyncInReset(&s_asyncIn[slot]);
+    s_asyncIn[slot].next = (int32_t)tick;
+    s_asyncInLast[slot] = s_asyncInCarry[slot] = {};
+}
+
+// The newcomer, once in at <tick> (latejoin.cpp): its own counts start there,
+// with nothing of the tick before; the players of the match are the list's.
+void SW_NetInputsAt(uint32_t tick)
+{
+    short pnum;
+    memset(&loc, 0, sizeof(loc));
+    for (pnum = 0; pnum < MAX_SW_PLAYERS_REG; pnum++)
+    {
+        Player[pnum].movefifoend = tick;
+        memset(Player[pnum].inputfifo, 0, sizeof(Player[pnum].inputfifo));
+    }
+    movefifoplc = tick;
+    movefifosendplc = tick;
+    PredictStartAt((int)tick);
+    syncstate = 0;
+    NNB_LagReset(&g_lag);
+    Net_AsyncReset();
+    memset(&AveragePacket, 0, sizeof(AveragePacket));
+    Net_StreamReset();
+    SW_NetInputEpochStarted();
+}
+
 void
 getpackets(void)
 {
@@ -2325,93 +2526,15 @@ getpackets(void)
 
         case PACKET_TYPE_MASTER_TO_SLAVE:
         {
-            // Here slave is receiving
-            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
-
-            // The tick this packet is for.  Every other player's input comes
-            // from these packets alone, so the host's count is the tick.
-            unsigned int const tick = Player[connecthead].movefifoend;
-            SW_NetHeardInput(otherconnectindex);
-
-            if (NNB_AsyncReportDue(tick, TIMERUPDATESIZ, Net_Async()))
+            // A newcomer that the match took in without stopping, still
+            // waiting for the state of the match: kept until it is in
+            // (latejoin.cpp, SW_NetReadHeldTicks).
+            if (SW_NetIsLateJoiner())
             {
-                TRAVERSE_STREAM(i)
-                {
-                    if (i == connecthead) continue;
-                    // if (playerquitflag[i]) continue;
-                    int8_t const lag = (int8_t)NNB_Get8(&r);
-                    if (i == myconnectindex)
-                    {
-                        g_lag.hostminlag = lag;
-                        NNB_AsyncClockReport(&s_asyncClock, lag);   // async: how early our inputs arrive
-                    }
-                }
+                s_heldTicks.emplace_back(packbuf, packbuf + packbufleng);
+                break;
             }
-
-            uint32_t quitters = 0;
-
-            TRAVERSE_STREAM(i)
-            {
-                /* if (playerquitflag[i]) continue;) */
-                pp = Player + i;
-
-#if !BIT_CODEC
-                if (i != myconnectindex)
-                    NNB_GetBytes(&r, &pp->inputfifo[pp->movefifoend++ & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
-                else
-                    NNB_GetBytes(&r, NULL, sizeof(SW_PACKET));
-#else
-                if (i == myconnectindex)
-                {
-                    // The host's copy of this player's own input for the tick.
-                    // It is the input this player sent, unless the host gave
-                    // up waiting and wrote a "quit" in its place.
-                    DecodeBits(&tempinput,
-                               &pp->inputfifo[(tick - 1) & (MOVEFIFOSIZ - 1)],
-                               &r);
-                    if (TEST(tempinput.bits, BIT(SK_QUIT_GAME))
-                        && !TEST(pp->inputfifo[tick & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)))
-                        SW_NetDroppedByHost();
-                    // Async: what the match used for the tick (a stand-in when
-                    // ours came late) replaces the input we put there and
-                    // predicted with. Our count of inputs stays ours.
-                    if (Net_Async())
-                        pp->inputfifo[tick & (MOVEFIFOSIZ - 1)] = tempinput;
-                }
-                else
-                {
-                    DecodeBits(&pp->inputfifo[(pp->movefifoend) & (MOVEFIFOSIZ - 1)],
-                               &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
-                               &r);
-                    if (TEST(pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)].bits, BIT(SK_QUIT_GAME)) && i != connecthead)
-                        quitters |= 1u << i;
-                    pp->movefifoend++;
-                }
-#endif
-            }
-
-            // The rest is the host's check values (glue/nnbsynccheck.h).
-#if SYNC_TEST
-            GetSyncInfoFromPacket(&r, otherconnectindex);
-#endif
-
-            TRAVERSE_STREAM(i)
-                if (i != myconnectindex)
-                    for (j=1; j<MovesPerPacket; j++)
-                    {
-                        pp = Player + i;
-
-                        memcpy(
-                            &pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)],
-                            &pp->inputfifo[(pp->movefifoend-1) & (MOVEFIFOSIZ - 1)],
-                            sizeof(SW_PACKET));
-
-                        pp->movefifoend++;
-                    }
-
-            // Whoever quits in this tick is not in the packets after it.
-            s_stream &= ~quitters;
-
+            Net_ReadHostTick(otherconnectindex, packbufleng);
             break;
         }
 
@@ -2605,6 +2728,8 @@ getpackets(void)
                 RESET(pp->Flags, PF_LOCK_RUN);
 
             // palette
+            if (pp->TeamColor != color)
+                LOG_F(INFO, "Player %d's colour is now %d", otherconnectindex, color);
             pp->TeamColor = color;
             if (pp->SpriteP)
             {

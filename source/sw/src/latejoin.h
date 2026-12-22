@@ -43,6 +43,15 @@ int  SW_NetScreenTimeUp(uint32_t startMs);
 
 // --- a player entering a running match -------------------------------------
 int  SW_NetIsLateJoiner(void);      // the host said so, and this player is not in yet
+void SW_NetBeforeTick(void);        // right before every tick: a newcomer the match takes in without stopping
+// network.cpp: a newcomer's inputs in the host's tick inputs from a tick on (no-stop late join)
+void SW_NetStartSlotInputs(int slot, uint32_t tick);
+void SW_NetInputsAt(uint32_t tick);
+void SW_NetReadHeldTicks(void);
+void SW_NetForgetHeldTicks(void);
+void SW_SyncResetAt(int32_t start);   // sync.cpp
+bool Net_Async(void);                 // network.cpp: async netplay (master/slave, not --lockstep)
+void *Net_RewindKept(size_t *size);   // network.cpp: the lag compensation record (size 0: none kept)
 int  SW_NetLateJoinClient(void);    // fetch the match and enter it; 0 when that failed
 int  SW_NetEnteredLate(void);       // nonzero once, right after entering that way
 

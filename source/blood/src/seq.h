@@ -105,4 +105,5 @@ void seqKillAll(void);
 unsigned int seqSyncSum(void);
 int seqGetStatus(int nType, int nXIndex);
 int seqGetID(int nType, int nXIndex);
+bool seqFirstFrame(int nSeq, int *pTile, int *pYrepeat);   // NNBuild: the picture a sequence starts with (seq.cpp)
 void seqProcess(int nTicks);

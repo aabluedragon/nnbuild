@@ -358,7 +358,11 @@ static void G_DrawWeapNum(short ind, int x, int y, int num1, int num2, char ha)
 
     if (VOLUMEONE && (ind > HANDBOMB_WEAPON || ind < 0))
     {
-        minitextshade(x + 1, y - 4, "ORDER", 20, 11, 2 + 8 + 16 + 256);
+        // In the status bar's own place and size (ROTATESPRITE_MAX: minitext_
+        // goes through sbarx/sbary). 256 was that flag once; it is
+        // RS_ALIGN_L now, which put the word at the screen's left edge on a
+        // wide screen, over the other weapons' numbers.
+        minitextshade(x + 1, y - 4, "ORDER", 20, 11, 2 + 8 + 16 + ROTATESPRITE_MAX);
         return;
     }
 
@@ -572,7 +576,8 @@ static inline void rotatesprite_althudr(int32_t sx, int32_t sy, int32_t z, int16
 
 void G_DrawStatusBar(int snum)
 {
-    auto const p = g_player[snum].ps;
+    DukePlayer_t shown;   // (this player's own choice of item at once: Net_HudPlayer)
+    auto const p = Net_HudPlayer(snum, &shown);
     int32_t i, j, o;
     int32_t permbit = 0;
 
@@ -1254,6 +1259,20 @@ void G_DisplayPlayerId(void)
 
 void G_AddKillToFeed(int victim, int attacker)
 {
+    // NNBuild: a kill is the match's to tell (glue/nnbahead.h,
+    // NNB_AheadKillTold). This record of who killed whom lives outside the
+    // game's state: set in the match run ahead, it was never taken back, and
+    // a kill the match never had stayed on the screen as KILLED X (or KILLED
+    // BY X, a death by the others' stand-in inputs). A tick run again after
+    // the host's state was taken set it the first time.
+    if (g_nnbAhead || Net_ResyncQuiet())
+        return;
+
+    // Testing aid: NNB_QUOTELOG=1 prints each kill noted.
+    static bool const quoteLog = getenv("NNB_QUOTELOG") != nullptr;
+    if (quoteLog)
+        fprintf(stderr, "quotelog: at %u ms tick %d: kill feed %d killed %d\n", (unsigned)timerGetTicks(), (int)g_moveThingsCount, attacker, victim);
+
     g_player[victim].fraggedby_id = attacker;
     g_player[victim].fraggedby_time = g_player[attacker].fragged_time = (int32_t)totalclock + KILLID_TIME;
     g_player[attacker].fragged_id = victim;

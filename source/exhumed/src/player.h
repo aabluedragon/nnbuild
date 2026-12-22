@@ -117,6 +117,7 @@ int PlayerJumpVelocity(int nPlayer, int velocity, bool underwater, bool grounded
 extern short nPlayerClip[];
 
 extern short obobangle, bobangle;
+int PlayerBobStep(void);   // exhumed.cpp
 
 extern int totalvel[];
 extern int16_t eyelevel[], oeyelevel[];

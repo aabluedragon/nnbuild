@@ -448,23 +448,35 @@ void G_DrawInventory(const DukePlayer_t *p)
     }
 }
 
+// NNBuild: the rows of the frag bar, four places in each, up to the highest
+// place taken. The space the messages leave above them (fragbarheight) is
+// this many rows: it was worked out another way, which had none when the
+// first place was the only one left (a player gone, the message of it was
+// written over the bar) and one too few for a fifth, ninth or thirteenth.
+int32_t G_FragBarRows(void)
+{
+    // A host without a window does not play: it has no place on the bar (it
+    // is the first slot), and everybody else moves up one place.
+    int const skip = RR_ScoreHostHeadless() ? 1 : 0;
+    int32_t i, j = 0;
+    for (TRAVERSE_CONNECT(i))
+        if (i - skip > j)
+            j = i - skip;
+    return (j >> 2) + 1;
+}
+
 void G_DrawFrags(void)
 {
     if (ud.statusbarflags & STATUSBAR_NOFRAGBAR)
         return;
 
-    int32_t i, j = 0;
+    int32_t i;
     const int32_t orient = 2+8+16+64;
 
-    // NNBuild: a host without a window does not play: it has no place on the
-    // bar (it is the first slot), and everybody else moves up one place.
     int const skip = RR_ScoreHostHeadless() ? 1 : 0;
+    int32_t const rows = G_FragBarRows();
 
-    for (TRAVERSE_CONNECT(i))
-        if (i - skip > j)
-            j = i - skip;
-
-    for (i=0; i<=(j>>2); i++)
+    for (i=0; i<rows; i++)
         rotatesprite_fs(0, (8*i)<<16, RR ? 32800 : 65600, 0, FRAGBAR, 0, 0, orient);
 
     for (TRAVERSE_CONNECT(i))

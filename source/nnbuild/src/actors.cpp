@@ -1937,16 +1937,25 @@ BOLT:
     }
 }
 
+// The sounds heard above water stop as the viewed player goes under or comes
+// out. Once for that tick: the prediction (net_predict.cpp) makes the change
+// at once, again in each picture until the match has it, and the match then
+// makes it once more; each time all sounds stopped, the one of the change too.
+static void P_WaterChangeSilence(int const playerNum, int const sectNum)
+{
+    if (screenpeek != playerNum || !Net_CanPresentEffect(NetEffect::WaterChange, g_player[playerNum].ps->i, sectNum))
+        return;
+    FX_StopAllSounds();
+    Net_EffectPresented(NetEffect::WaterChange, g_player[playerNum].ps->i, sectNum);
+}
+
 static int P_Submerge(int const playerNum, DukePlayer_t* const pPlayer, int const sectNum, int const otherSect)
 {
     if (pPlayer->on_ground && pPlayer->pos.z >= sector[sectNum].floorz
         && (TEST_SYNC_KEY(g_player[playerNum].inputBits->bits, SK_CROUCH) || pPlayer->vel.z > 2048))
         //        if( onfloorz && sectlotag == 1 && ps->pos.z > (sector[sect].floorz-(6<<8)) )
     {
-        if (screenpeek == playerNum)
-        {
-            FX_StopAllSounds();
-        }
+        P_WaterChangeSilence(playerNum, sectNum);
 
 #ifndef EDUKE32_STANDALONE
         if (!FURY && sprite[pPlayer->i].extra > 0)
@@ -1972,10 +1981,7 @@ static int P_Emerge(int const playerNum, DukePlayer_t* const pPlayer, int const 
 //        if (onfloorz && sectlotag == 2 && ps->pos.z <= sector[sect].ceilingz /*&& ps->vel.z == 0*/)
     {
         //        if( sprite[j].extra <= 0) break;
-        if (screenpeek == playerNum)
-        {
-            FX_StopAllSounds();
-        }
+        P_WaterChangeSilence(playerNum, sectNum);
 
 #ifndef EDUKE32_STANDALONE
         if (!FURY)
@@ -4139,28 +4145,91 @@ static void G_MoveWeapons(void)
 // match moves it on by that player's lag, if the host asked for it
 // (--zeroping projectiles; glue/nnbrewind.h). The same on every machine, from
 // the input.
+//
+// At the end of the tick (G_MoveProjectilesOn), not here: the scripts look at
+// a projectile in the tick it is fired in (EVENT_WORLD, EVENT_GAME) and change
+// it there, Ion Fury's grenade is thrown up and on. Moved on here, before
+// that, a grenade fell for those ticks first and was thrown up from there:
+// its arc was another than the one the shooter's computer showed, and it
+// dropped from that one to this one in the air.
+//
+// Not at all when the scripts have an event for every tick of the world
+// (EVENT_WORLD): Ion Fury's gives each projectile its flight there, once a
+// tick for all of them (its grenade is lifted for four ticks after it is
+// thrown), which no step can do for one alone. Moved on without it, the
+// grenade fell on another arc than the one the shooter's computer had shown,
+// and slid from one to the other in the air. Left where it is fired, the
+// match's grenade flies the arc that was shown (the shooter sees it at once
+// all the same: the run ahead, glue/nnbahead.h); the others see it leave the
+// hand.
+static struct
+{
+    int16_t sprite, player, picnum, steps;
+    uint16_t made;
+} g_projOn[64];
+static int g_numProjOn;
+
 void A_ProjectileCatchUp(int const spriteNum, int const playerNum)
 {
+    NNB_AheadFired(spriteNum);   // (in a run ahead too)
     if (ud.multimode < 2 || oldnet_predicting || g_nnbAhead || (unsigned)playerNum >= MAXPLAYERS || (unsigned)spriteNum >= MAXSPRITES
         || sprite[spriteNum].statnum != STAT_PROJECTILE)
         return;
     input_t const &in = *g_player[playerNum].inputBits;
     if (!(Net_ZpMatchOf(in) & NNB_ZPF_PROJECTILES))
         return;
-    int const steps = NNB_FfSteps(((uint32_t)in.extbits & EXTBIT_REWIND_MASK) >> EXTBIT_REWIND_SHIFT, REALGAMETICSPERSEC);
-    if (steps <= 0)
+    if (VM_HaveEvent(EVENT_WORLD))
         return;
-    int32_t const tick = movefifoplc - 1;   // the tick being run
-    vec3_t const from = sprite[spriteNum].xyz;
-    int16_t const picnum = sprite[spriteNum].picnum;
-    net_rewound_t rewound[MAXPLAYERS];
-    int numRewound = 0;
-    int const hitAt = NNB_FfMove(
-        tick, steps, [&](int32_t at) { numRewound = Net_RewindOthersAt(playerNum, at, rewound); }, [&] { G_MoveWeapon(spriteNum); },
-        [&] { Net_RewindBack(rewound, numRewound); },
-        [&] { return sprite[spriteNum].statnum == STAT_PROJECTILE && sprite[spriteNum].picnum == picnum; });
-    // (Its last step is what the picture blends from, G_MoveWeapon's bpos.)
-    NNB_FfMoved(spriteNum, picnum, playerNum, playerNum == myconnectindex, tick, from.x, from.y, from.z, steps, hitAt, REALGAMETICSPERSEC);
+    int const steps = NNB_FfSteps(((uint32_t)in.extbits & EXTBIT_REWIND_MASK) >> EXTBIT_REWIND_SHIFT, REALGAMETICSPERSEC);
+    if (steps <= 0 || g_numProjOn >= ARRAY_SSIZE(g_projOn))
+        return;
+    g_projOn[g_numProjOn++] = { (int16_t)spriteNum, (int16_t)playerNum, sprite[spriteNum].picnum, (int16_t)steps, NNB_Zp().madeAs[spriteNum] };
+}
+
+// The projectiles fired in this tick, moved on (at the end of G_MoveWorld).
+static void G_MoveProjectilesOn(void)
+{
+    int const count = g_numProjOn;
+    g_numProjOn = 0;
+    for (int q = 0; q < count; q++)
+    {
+        auto const &o = g_projOn[q];
+        int const spriteNum = o.sprite, playerNum = o.player, steps = o.steps;
+        int16_t const picnum = o.picnum;
+        // (Gone, or another sprite of that number, since it was fired. Fired
+        // in the player's part of the tick, P_ProcessInput, before the world's.)
+        if (sprite[spriteNum].statnum != STAT_PROJECTILE || sprite[spriteNum].picnum != picnum || NNB_Zp().madeAs[spriteNum] != o.made)
+            continue;
+        int32_t const tick = movefifoplc - 1;   // the tick being run
+        vec3_t const from = sprite[spriteNum].xyz;
+        net_rewound_t rewound[MAXPLAYERS];
+        int numRewound = 0;
+        // A step is the whole of what a tick does to it of its own, as to one
+        // fired that many ticks before: the scripts' event at the start of the
+        // tick (EVENT_PREGAME), its move, and the event at its end
+        // (EVENT_GAME). (Not what the scripts do for every projectile at once,
+        // EVENT_WORLD, which would do it for all.)
+        bool const events = !A_CheckSpriteFlags(spriteNum, SFLAG_NOEVENTCODE);
+        auto const flying = [&] { return sprite[spriteNum].statnum == STAT_PROJECTILE && sprite[spriteNum].picnum == picnum; };
+        auto const event = [&](int const eventNum) {
+            if (!events || !VM_HaveEvent(eventNum) || !flying())
+                return;
+            int32_t playerDist;
+            int const nearest = A_FindPlayer(&sprite[spriteNum], &playerDist);
+            X_OnEvent(eventNum, spriteNum, nearest, playerDist);
+        };
+        int const hitAt = NNB_FfMove(
+            tick, steps, [&](int32_t at) { numRewound = Net_RewindOthersAt(playerNum, at, rewound); },
+            [&] {
+                event(EVENT_PREGAME);
+                if (flying())
+                    G_MoveWeapon(spriteNum);
+                event(EVENT_GAME);
+            },
+            [&] { Net_RewindBack(rewound, numRewound); }, flying);
+        // (Its last step is what the picture blends from, G_MoveWeapon's bpos.)
+        NNB_FfMoved(spriteNum, picnum, playerNum, playerNum == myconnectindex, tick, from.x, from.y, from.z, steps, hitAt, REALGAMETICSPERSEC);
+    }
 }
 
 // Check prevention of teleportation *when alive*. For example, commanders and
@@ -4170,6 +4239,48 @@ static int A_CheckNonTeleporting(int const spriteNum)
     int const tileNum = sprite[spriteNum].picnum;
     return !!(A_CheckSpriteFlags(spriteNum, SFLAG_NOTELEPORT) || tileNum == SHARK || tileNum == COMMANDER || tileNum == OCTABRAIN
         || (tileNum >= GREENSLIME && tileNum <= GREENSLIME + 7));
+}
+
+// NNBuild: going under water or out of it in the prediction (net_predict.cpp),
+// which runs this player's input and its sprite's move but not the world: the
+// water's transports (an SE 7 in a sector of lotag 1 or 2) are the world's
+// (G_MoveTransports), so the view went on above the water, or under it, until
+// the match got there, and then jumped. The same steps as the player's part of
+// G_MoveTransports, for the first of the transports in the player's sector, in
+// their list's order; what is not the player's (a splash, bubbles) is left to
+// the match (P_FinishWaterChange spawns nothing while predicting).
+void G_PredictWaterTransport(int const playerNum)
+{
+    auto const pPlayer = g_player[playerNum].ps;
+    int const j = pPlayer ? pPlayer->i : -1;
+    if ((unsigned)j >= MAXSPRITES || sprite[j].owner == -1 || (unsigned)sprite[j].sectnum >= (unsigned)numsectors)
+        return;
+    int const sect = sprite[j].sectnum;
+    int const sectlotag = sector[sect].lotag;
+    if (sectlotag != ST_1_ABOVE_WATER && sectlotag != ST_2_UNDERWATER)
+        return;
+    for (int i = headspritestat[STAT_TRANSPORT]; i >= 0; i = nextspritestat[i])
+    {
+        if (SECT(i) != sect || OW(i) == i || (unsigned)OW(i) >= MAXSPRITES)
+            continue;
+        pPlayer->on_warping_sector = 1;
+        if (pPlayer->transporter_hold != 0 || pPlayer->jumping_counter != 0 || !T5(i))
+            return;
+        int const doWater = sectlotag == ST_1_ABOVE_WATER ? P_Submerge(playerNum, pPlayer, sect, sprite[OW(i)].sectnum)
+                                                          : P_Emerge(playerNum, pPlayer, sect, sprite[OW(i)].sectnum);
+        if (doWater == 1)
+        {
+            pPlayer->pos.x += sprite[OW(i)].x - SX(i);
+            pPlayer->pos.y += sprite[OW(i)].y - SY(i);
+            P_FinishWaterChange(j, pPlayer, sectlotag, OW(i), sprite[OW(i)].sectnum);
+            // The view keeps its height between the player's floor and
+            // ceiling (G_DrawRooms): those of the sector it is in now, not
+            // the ones P_ProcessInput found before the change (a picture at
+            // the pool's bottom for a tick otherwise).
+            getzsofslope(pPlayer->cursectnum, pPlayer->pos.x, pPlayer->pos.y, &pPlayer->truecz, &pPlayer->truefz);
+        }
+        return;
+    }
 }
 
 static void G_MoveTransports(void)
@@ -9472,6 +9583,8 @@ void G_MoveWorld(void)
     G_RefreshLights();
     G_DoSectorAnimations();
     G_MoveFX();               //ST 11
+
+    G_MoveProjectilesOn();    // NNBuild: what players fired, on by their lag (A_ProjectileCatchUp)
 }
 
 // NNBuild crossplay: run only the actor-side half of Duke's world tic.

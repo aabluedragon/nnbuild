@@ -1631,6 +1631,78 @@ void S_ResyncStopStrayVoices(void)
     s_resyncVoices.clear();
 }
 
+// NNBuild, state sync and the state stream: the game's state is the present's
+// again after the host's was taken (NNB_ResyncSettled, glue/nnbresync.h). A
+// looping sound is the game logic's to start and to stop, and its record says
+// which play: a player whose computer jumped over the tick that stopped one
+// heard it for the rest of the match (E1L2's turning shelf, its grind), and
+// one that jumped over a start heard nothing. The record has no ambience (it
+// goes by this computer's viewer), and the loops of this computer's own
+// player are its prediction's. A loop the record keeps at a player is started
+// by nobody here: the game logic records some at the player and plays them
+// only for that player's own viewer.
+void S_ResyncSettleLoops(void)
+{
+    if (!S_SimSoundsOn())
+        return;
+    int const own = g_player[myconnectindex].ps ? g_player[myconnectindex].ps->i : -1;
+    auto const recorded = [](int const num, int const spriteNum) {
+        for (auto const &e : g_simSounds)
+            if (e.sound == num && e.sprite == spriteNum && e.endClock == INT32_MAX)
+                return true;
+        return false;
+    };
+    auto const playingOn = [](int const num, int const spriteNum) {
+        if (g_sounds[num] == &nullsound || !g_sounds[num]->playing)
+            return false;
+        for (int j = 0; j < MAXSOUNDINSTANCES; j++)
+            if (bitmap_test(&g_sounds[num]->playing, j) && g_sounds[num]->voices[j].owner == spriteNum)
+                return true;
+        return false;
+    };
+
+    for (int num = 0; num <= g_highestSoundIdx; num++)
+    {
+        if (g_sounds[num] == &nullsound || !g_sounds[num]->playing || !(g_sounds[num]->flags & SF_LOOP))
+            continue;
+        for (int j = 0; j < MAXSOUNDINSTANCES; j++)
+        {
+            if (!bitmap_test(&g_sounds[num]->playing, j))
+                continue;
+            auto const &voice = g_sounds[num]->voices[j];
+            int const owner = voice.owner;
+            if ((unsigned)owner >= MAXSPRITES || owner == own || voice.detached || voice.ambientTag || recorded(num, owner))
+                continue;
+            S_StopEnvSoundVoices(num, owner);
+            static bool const loopLog = getenv("NNB_SOUNDLOG") && atoi(getenv("NNB_SOUNDLOG"));
+            if (loopLog)
+                fprintf(stderr, "sound loop stopped after a state: %d sprite %d tick %d\n", num, owner, (int)movefifoplc);
+        }
+    }
+
+    if (!ud.config.SoundToggle)
+        return;
+    auto const loops = g_simSounds;   // (playing one adds nothing to it, but it is walked in a copy all the same)
+    for (auto const &e : loops)
+    {
+        int const spriteNum = e.sprite, num = e.sound;
+        if (e.endClock != INT32_MAX || (unsigned)spriteNum >= MAXSPRITES || spriteNum == own || sprite[spriteNum].statnum == MAXSTATUS
+            || sprite[spriteNum].picnum == APLAYER || !S_SoundIsValid(num) || g_sounds[num] == &nullsound
+            || !(g_sounds[num]->flags & SF_LOOP) || playingOn(num, spriteNum))
+            continue;
+        bool isPlayer = false;
+        for (int p = 0; p < MAXPLAYERS; p++)
+            if (g_player[p].ps && g_player[p].ps->i == spriteNum)
+                isPlayer = true;
+        if (isPlayer)
+            continue;
+        S_PlayUnrecordedSound(num, spriteNum);
+        static bool const loopLog = getenv("NNB_SOUNDLOG") && atoi(getenv("NNB_SOUNDLOG"));
+        if (loopLog)
+            fprintf(stderr, "sound loop started after a state: %d sprite %d tick %d\n", num, spriteNum, (int)movefifoplc);
+    }
+}
+
 // The sound's voices on this computer stop; the game logic's record is not
 // touched (S_PlaySound3D restarting a sound that still plays here: whether it
 // does is this computer's own, and stopping the record with it took out the

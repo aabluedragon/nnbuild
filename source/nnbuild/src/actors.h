@@ -173,6 +173,7 @@ int A_CheckSwitchTileNum(int tileNum);
 int A_CheckNoSE7Water(uspriteptr_t const pSprite, int sectNum, int sectLotag, int32_t* pOther);
 
 void G_MovePlayerSprite(int playerNum);
+void G_PredictWaterTransport(int playerNum);   // NNBuild: the prediction's going under water and out (actors.cpp)
 void G_MoveWorld(void);
 
 enum

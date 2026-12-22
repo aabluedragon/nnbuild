@@ -1607,7 +1607,17 @@ static void DrawWeaponsNow(int smooth)
 
     // CHECKME - not & 0x7FF?
     int nBobAngle = angle_interpolate16(obobangle, bobangle, smooth);
+    {
+        int ownVel, ownAngle;   // NNBuild: our own sway in a match (ExNet_OwnBob)
+        if (ExNet_OwnBob(&ownVel, &ownAngle))
+            nVal = ownVel >> 1, nBobAngle = ownAngle;
+    }
     int	yOffset = (nVal * (sintable[nBobAngle & 0x3FF] >> 8)) >> 9;
+    {
+        static bool const bobLog = Bgetenv("NNB_BOBLOG") != nullptr;   // testing aid: the weapon's sway, picture by picture
+        if (bobLog)
+            fprintf(stderr, "boblog: at %.1f ms angle %d vel %d y %d\n", timerGetFractionalTicks(), nBobAngle, nVal, yOffset);
+    }
     if (g_kexMode)
         yOffset = (int)(yOffset * clamp(kex_view_bob_height, .5f, 10.f));
 
@@ -1621,6 +1631,7 @@ static void DrawWeaponsNow(int smooth)
     {
         xOffset = 0;
         obobangle = bobangle = 512;
+        ExNet_OwnBobSet(512);
     }
 
     if (g_kexMode && var_34 == 1)

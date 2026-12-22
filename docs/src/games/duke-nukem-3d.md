@@ -196,10 +196,13 @@ base GRP are supplied by each player's own game data.
 
 ## Known limits
 
-- **Shareware data.** With a shareware data file you cannot load map files
-  (`-map`), use the `map` and `changemap` console commands, or open the map
-  editor. Levels of another game named with `--game.levels` are the
-  exception.
+- **Shareware data.** With a shareware data file you cannot open the map
+  editor. User maps do play (`-map`, the `map` and `changemap` console
+  commands, a server's map rotation; since 1.0.60: the original shareware
+  refused them), but only with the shareware's pictures and enemies: a map
+  made for the full game shows what the shareware lacks as missing pictures.
+  The Vienna Duke server plays three Dukematch maps adjusted to the
+  shareware.
 - **Shadow Warrior skies.** Some outdoor skies of Shadow Warrior levels are
   drawn with the wrong picture in Duke's runtime (`$SHRINE.MAP` shows Duke's
   "FLOOR MIRROR" sign).

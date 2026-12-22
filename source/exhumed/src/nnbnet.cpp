@@ -58,6 +58,8 @@
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbresync.h"    // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"    // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+#include <deque>
+#include <vector>
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
 extern int g_nnbStateKb;        // mmulti.cpp: --statekb
 #include "nnbrewind.h"    // NNBuild: lag compensation, a shot hits what the shooter saw (every game)
@@ -212,6 +214,7 @@ static void ExNet_SeedIdleTicks(int slot)
 // turning, its looking up and down, and its walking, run on from the match's
 // last tick.
 static int         s_asyncChoice = 1;   // host: async (the default), 0 with --lockstep
+static int         s_respawnChoice;     // host: --respawn, items come back on every level (g_exItemsRespawn)
 static int         s_async;             // this match is async: the host's choice (roster, state of the match)
 static uint32_t    s_tickEnd;           // async: every input of the ticks before this one is here
 static int32_t     s_inputAt;           // async: the totalclock our next input is due at
@@ -226,6 +229,10 @@ static uint32_t    s_asyncEnd[kMaxPlayers];
 // inputs by number, for the view.
 static nnb_asyncclock_t s_asyncClock;
 static PlayerInput s_mine[EXNET_RINGSIZ];
+// Player: its turning the match has yet to use (glue/nnbasync.h). The look
+// is not carried: it is what the input holds.
+static nnb_asyncowed_t s_asyncOwed;
+static fix16_t *ExNet_OwedField(PlayerInput &in, int) { return &in.nAngle; }
 // Player, async: the inputs of the ticks before this one are not in the ring
 // any more. This machine stood still for so long that newer ticks took their
 // places; it runs no tick until the host's state brings it to the ticks it
@@ -313,6 +320,14 @@ static int         s_lateGoReady;
 // read while the old tick is 124 is thrown away as already run, and the
 // rebase would wipe it anyway, leaving every machine waiting for it.
 static int         s_lateGoHold;
+// Async: the match does not stop for a newcomer. The GO names the tick it
+// comes in at (the next one the host makes); it is in the tick inputs from
+// that tick on, and every machine takes it in right before running it
+// (ExNet_NoStopAdmit). The newcomer keeps the tick inputs that come before
+// the state does, and runs them once it is in (s_heldTicks).
+static int         s_lateGoNoStop;
+static uint32_t    s_lateGoTick;
+static std::deque<std::vector<uint8_t>> s_heldTicks;
 static char        s_lateName[11];
 static int         s_lateColor;
 static nnb_chunkin_t s_lateSnapshot;   // the pieces of the EXSN image, put together (glue/nnblatejoin.h)
@@ -341,6 +356,7 @@ static char s_chatBuf[72];
 static int  s_chatLen;
 
 static int ExNet_OSDCmd_Say(osdcmdptr_t parm);   // defined with the rest of the chat code
+static int ExNet_OSDCmd_Name(osdcmdptr_t parm);  // (with it)
 
 // ---- player list (Show_Scoreboard) -----------------------------------------
 // The host probes every player once a second and passes on the round trips it
@@ -371,6 +387,26 @@ int ExNet_IsLateJoiner(void) { return s_lateJoiner; }
 static int ExNet_SlotActive(int slot)
 {
     return (unsigned)slot < kMaxPlayers && s_activeSlot[slot];
+}
+
+// The newcomer a match that does not stop has named and not taken in yet
+// (-1: none), on the host and on the players.
+static int ExNet_AdmitSlot(void)
+{
+    return s_lateGoReady && s_lateGoNoStop && !s_lateJoiner ? s_lateGoSlot : -1;
+}
+
+// Whether a player's input is in the host's inputs of tick <t>: the players
+// of the match, and a newcomer from the tick it comes in at.
+static bool ExNet_InTick(int p, uint32_t t)
+{
+    return ExNet_SlotActive(p) || (p == ExNet_AdmitSlot() && t >= s_lateGoTick);
+}
+
+// A player gone by tick <t> (a player coming back is not, from its tick).
+static bool ExNet_GoneAt(int p, uint32_t t)
+{
+    return s_gone[p] && !(p == ExNet_AdmitSlot() && t >= s_lateGoTick);
 }
 
 static int ExNet_PlayerForSlot(int slot)
@@ -430,9 +466,16 @@ static void ExNet_Broadcast(void *buf, int len)
         mmulti_sendpacket(connecthead, relay, w.len);
         return;
     }
+    int const admit = ExNet_AdmitSlot();   // (the newcomer named: what the match does from its tick on)
+    bool admitSent = admit < 0 || admit == myconnectindex;
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
-        if (i != myconnectindex && ExNet_SlotActive(i) && !s_gone[i])
+        if (i != myconnectindex && ((ExNet_SlotActive(i) && !s_gone[i]) || i == admit))
+        {
             mmulti_sendpacket(i, (unsigned char *)buf, len);
+            admitSent |= i == admit;
+        }
+    if (!admitSent && mmulti_slotconnected(admit))
+        mmulti_sendpacket(admit, (unsigned char *)buf, len);
 }
 
 // Unlike a normal game packet, the staged late-join slot is not in the active
@@ -527,6 +570,13 @@ static void ExNet_UnpackInput(nnb_reader_t *r, PlayerInput *in)
 // Async netplay: the host's side and the player's (the state is above).
 // ---------------------------------------------------------------------------
 void ExNet_SetAsync(int on) { s_asyncChoice = on; }
+void ExNet_SetRespawn(int on) { s_respawnChoice = on; }
+
+// A picked up item comes back after a while on every level, not only on the
+// multiplayer levels (PlayerCheckItemRespawnOrDelete): the host's choice
+// (--respawn), the same on every machine (the roster, the state a newcomer
+// gets, a demo's roster). 0 outside a network game.
+int g_exItemsRespawn;
 
 // The count of ticks starts again at 0 (a level, a player taken in).
 static void ExNet_AsyncReset(void)
@@ -543,6 +593,7 @@ static void ExNet_AsyncReset(void)
         s_asyncEnd[p] = 0;
     }
     NNB_AsyncClockReset(&s_asyncClock);
+    NNB_AsyncOwedReset(&s_asyncOwed);
 }
 
 // ---------------------------------------------------------------------------
@@ -879,7 +930,7 @@ static void ExNet_AsyncStandIn(int p, PlayerInput &in)
 // way then: not this count's.
 static void ExNet_AsyncReceive(int p, uint32_t n, PlayerInput const &in)
 {
-    if (s_gone[p] || n != (uint32_t)s_asyncIn[p].next)
+    if ((s_gone[p] && p != ExNet_AdmitSlot()) || n != (uint32_t)s_asyncIn[p].next)
         return;
     NNB_SilenceHeard(&s_heard, p, timerGetTicks());
     s_asyncLast[p] = in;
@@ -909,7 +960,7 @@ static void ExNet_AsyncSendTick(uint32_t t)
 {
     uint8_t mask = 0;
     for (int p = 0; p < numplayers && p < kMaxPlayers; p++)
-        if (ExNet_SlotActive(p))
+        if (ExNet_InTick(p, t))
             mask |= 1u << p;
 
     for (int p = 0; p < kMaxPlayers; p++)
@@ -919,7 +970,7 @@ static void ExNet_AsyncSendTick(uint32_t t)
         while (s_asyncEnd[p] <= t)
         {
             PlayerInput &row = s_ring[p][s_asyncEnd[p] & EXNET_RINGMASK];
-            if (s_gone[p])
+            if (ExNet_GoneAt(p, s_asyncEnd[p]))
             {
                 row = {};
                 row.nItem = -1;
@@ -995,8 +1046,20 @@ static void ExNet_AsyncGetTick(nnb_reader_t *r)
     if (!r->ok)
         return;
     for (int p = 0; p < kMaxPlayers; p++)
-        if ((mask & (1u << p)) && ExNet_SlotActive(p))
+        if ((mask & (1u << p)) && ExNet_InTick(p, t))
         {
+            // Ours: what the match runs takes the place of what we predicted
+            // with (the prediction adds up our rows from the match's tick on),
+            // and what it lacks of our turning (a stand-in) goes into our
+            // next input, as the host puts it into our next tick.
+            if (p == myconnectindex && !ExNet_IsServer())
+            {
+                bool const made = (int32_t)(s_sendTick - t) > 0, nextMade = (int32_t)(s_sendTick - (t + 1)) > 0;
+                NNB_AsyncOwedHostRow(&s_asyncOwed, 1, made ? &s_mine[t & EXNET_RINGMASK] : nullptr, in[p],
+                                     nextMade ? &s_mine[(t + 1) & EXNET_RINGMASK] : nullptr, ExNet_OwedField);
+                if (made)
+                    s_mine[t & EXNET_RINGMASK] = in[p];
+            }
             Bmemcpy(&s_ring[p][t & EXNET_RINGMASK], &in[p], sizeof(in[p]));
             s_ringHave[p][t & EXNET_RINGMASK] = 1;
         }
@@ -1050,7 +1113,9 @@ struct ExNetPlace
 {
     int32_t x, y, z;
     int16_t sect;
+    int32_t eye;    // the eyes' height above the feet (eyelevel; crouching lowers it)
 };
+extern short nActionEyeLevel[];
 
 // Where the view's walking put us after each of our inputs the match has not
 // run (ExNet_PredictWalk), for our weapon run ahead of the match.
@@ -1068,9 +1133,11 @@ static int const s_predLog = Bgetenv("NNB_ASYNCLOG") ? 1 : 0;
 // (*prev). As the game moves a player (FuncPlayer, movesprite): halved in
 // water, doubled for the dolphin, halved for a mummy; the walls stop it, a
 // step it can climb does not. Our own body does not stand in the way.
+static int32_t s_ownStep;   // how far the newest input moved us (as totalvel)
 static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
 {
     s_ownPlaceFrom = s_ownPlaceEnd = s_netTick;
+    s_ownStep = (unsigned)nLocalPlayer < kMaxPlayers ? totalvel[nLocalPlayer] : 0;
     int32_t const pending = (int32_t)(s_sendTick - s_netTick);
     if (pending <= 0 || pending > 64 || bSlipMode)
         return 0;
@@ -1096,10 +1163,18 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
 
     int const action = PlayerList[nPlayer].nAction;
     bool crouched = action >= 6 && action <= 8;
+    // The eyes' height, as FuncPlayer moves it: half the way down to a
+    // crouch's a tick while crouch is held, half the way back to the height of
+    // what the player was doing (nActionEyeLevel) once it is let go. The view
+    // was at the match's height, so crouching and standing up came the round
+    // trip late.
+    int32_t eye = eyelevel[nPlayer];
+    int32_t eyeAim = nActionEyeLevel[clamp(action, 0, 20)];
+    bool const alive = PlayerList[nPlayer].nHealth > 0;
     for (int32_t k = 0; k < pending; k++)
     {
         if (k == pending - 1)
-            *prev = { p.x, p.y, p.z, p.sectnum };
+            *prev = { p.x, p.y, p.z, p.sectnum, eye };
         PlayerInput const &in = s_mine[(s_netTick + k) & EXNET_RINGMASK];
         int32_t dx = in.xVel, dy = in.yVel;
         if (g_kexMode && (SectFlag[p.sectnum] & kSectUnderwater) && KexInv_DollCount(nPlayer) >= KEX_DOLLS_DOLPHIN)
@@ -1122,16 +1197,33 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
         {
             bool const underwater = SectFlag[p.sectnum] & kSectUnderwater;
             if (in.buttons & kButtonJump)
+            {
                 p.zvel = PlayerJumpVelocity(nPlayer, p.zvel, underwater, grounded, crouched);
+                if (underwater)
+                    eyeAim = nActionEyeLevel[10];
+                else if (grounded && !crouched)
+                    eyeAim = nActionEyeLevel[3];
+            }
             else
             {
-                crouched = !underwater && ((in.buttons & kButtonCrouch) ||
-                    height > sector[p.sectnum].floorz - sector[p.sectnum].ceilingz);
+                bool const lowCeiling = height > sector[p.sectnum].floorz - sector[p.sectnum].ceilingz;
+                crouched = !underwater && ((in.buttons & kButtonCrouch) || lowCeiling);
                 if (underwater && (in.buttons & kButtonCrouch))
-                    p.zvel = 2048;
+                    p.zvel = 2048, eyeAim = nActionEyeLevel[10];
+                else if (in.buttons & kButtonCrouch)
+                {
+                    if (eye < nActionEyeLevel[6])
+                        eye += (nActionEyeLevel[6] - eye) >> 1;
+                    eyeAim = nActionEyeLevel[6];
+                }
+                else if (alive)
+                {
+                    eye += (eyeAim - eye) >> 1;
+                    eyeAim = nActionEyeLevel[underwater ? 9 : lowCeiling ? 6 : 0];
+                }
             }
         }
-        s_ownPlace[(s_netTick + k) & EXNET_RINGMASK] = { p.x, p.y, p.z, p.sectnum };
+        s_ownPlace[(s_netTick + k) & EXNET_RINGMASK] = { p.x, p.y, p.z, p.sectnum, eye };
         s_ownPlaceEnd = s_netTick + k + 1;
         if (s_predLog)
         {
@@ -1143,8 +1235,52 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
     pSprite->cstat = cstat;
     if ((unsigned)nDopple < kMaxSprites)
         sprite[nDopple].cstat = dcstat;
-    *cur = { p.x, p.y, p.z, p.sectnum };
+    *cur = { p.x, p.y, p.z, p.sectnum, eye };
+    {
+        uint32_t const dx = cur->x - prev->x, dy = cur->y - prev->y;
+        s_ownStep = ksqrt(min<uint32_t>(dx * dx + dy * dy, INT_MAX));
+    }
     return 1;
+}
+
+// The weapon's sway (DrawWeapons) of this player: as the match moves it
+// (bobangle a step on in each tick the player moves, totalvel its size), but on
+// this player's own inputs and walking, which come evenly on this computer's
+// clock. The match's came a round trip later and in steps as its ticks came,
+// unevenly over a network: the weapon jerked.
+static struct
+{
+    bool valid;
+    uint32_t tick;
+    int phase, ophase;
+} s_ownBob;
+
+int ExNet_OwnBob(int *vel, int *angle)
+{
+    if (!ExNet_Predicting())
+    {
+        s_ownBob.valid = false;
+        return 0;
+    }
+    if (!s_ownBob.valid)
+        s_ownBob = { true, s_sendTick, bobangle, obobangle };
+    int32_t n = (int32_t)(s_sendTick - s_ownBob.tick);
+    if (n < 0 || n > 64)
+        n = 1;
+    for (; n > 0; n--)
+    {
+        s_ownBob.ophase = s_ownBob.phase;
+        s_ownBob.phase = s_ownStep ? (s_ownBob.phase + PlayerBobStep()) & kAngleMask : 0;
+    }
+    s_ownBob.tick = s_sendTick;
+    *vel = s_ownStep;
+    *angle = angle_interpolate16(s_ownBob.ophase, s_ownBob.phase, ExNet_OwnSmooth(65536));
+    return 1;
+}
+
+void ExNet_OwnBobSet(int angle)
+{
+    s_ownBob.phase = s_ownBob.ophase = angle;
 }
 
 // --zeroping: our weapon with the inputs the match has not played yet, from
@@ -1187,7 +1323,7 @@ int ExNet_OwnSmooth(int smoothRatio)
     return clamp(((int32_t)totalclock - (s_inputAt - 4)) * 16384, 0, 65536);
 }
 
-int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t eyeHeight,
+int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t /*eyeHeight*/,
                       int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz)
 {
     if (!ExNet_Predicting())
@@ -1203,7 +1339,7 @@ int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t eyeHeight,
     int32_t const frac = ExNet_OwnSmooth(65536);
     *x = prev.x + mulscale16(cur.x - prev.x, frac);
     *y = prev.y + mulscale16(cur.y - prev.y, frac);
-    *z = prev.z + mulscale16(cur.z - prev.z, frac) + eyeHeight;
+    *z = prev.z + mulscale16(cur.z - prev.z, frac) + prev.eye + mulscale16(cur.eye - prev.eye, frac);   // (eyeHeight: the match's)
     int16_t sect = frac >= 32768 ? cur.sect : prev.sect;
     *feetSect = sect;
     updatesectorz(*x, *y, *z, &sect);
@@ -1403,14 +1539,18 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             int const hostSpectates = NNB_Get8(&r);
             // Async netplay, the host's choice (a host before 1.0.38 says nothing: lockstep).
             int const async = NNB_ReadLeft(&r) ? NNB_Get8(&r) : 0;
+            int const respawn = NNB_ReadLeft(&r) ? NNB_Get8(&r) : 0;   // items come back on every level (--respawn)
             if (!r.ok || NNB_ReadLeft(&r) || from != connecthead || ExNet_IsServer() || s_rosterReady || hostSpectates > 1
-                || async > 1)
+                || async > 1 || respawn > 1)
                 break;
             for (int slot = 0; slot < kMaxPlayers; slot++)
                 if (slots[slot] > 1)
                     return;
             s_hostSpectates = hostSpectates;
             s_async = async;
+            g_exItemsRespawn = respawn;
+            if (g_exItemsRespawn)
+                LOG_F(INFO, "Exhumed net: picked up items come back on every level");
             if (ExNet_ApplyRoster(slots))
                 LOG_F(INFO, "Exhumed net: received initial roster (%d active player(s))%s; %s netplay", s_activePlayers,
                       s_hostSpectates ? "; the host has no window and only watches" : "",
@@ -1446,7 +1586,11 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
         }
 
         case EXNET_PT_TICK:
-            if (s_async && from == connecthead && !ExNet_IsServer())
+            // (A newcomer to a match that does not stop: they are of the
+            // match it is about to be in, run once it is.)
+            if (s_lateJoiner && s_lateGoNoStop && from == connecthead)
+                s_heldTicks.emplace_back(pkt, pkt + len);
+            else if (s_async && from == connecthead && !ExNet_IsServer())
                 ExNet_AsyncGetTick(&r);
             break;
 
@@ -1537,6 +1681,8 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             {
                 int const player = ExNet_PlayerForSlot(from);
                 nPlayerColor[player] = clamp(color, 0, 7);
+                if (Bstrncmp(playerNames[player], name, 10))
+                    LOG_F(INFO, "Player %d's name is now %.10s", player, name);
                 Bmemcpy(playerNames[player], name, 10);
                 playerNames[player][10] = 0;
             }
@@ -1725,6 +1871,11 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             int n = 0;
             const uint8_t *const piece = NNB_GetRest(&r, &n);
             NNB_ChunkIn(&s_lateSnapshot, piece, n, EXNET_LATE_CHUNK_SIZE, EXNET_LATE_MAX_BYTES / EXNET_LATE_CHUNK_SIZE);
+            // A match that does not stop: what comes behind the state (the
+            // state stream's key, the host's states) is for the newcomer it
+            // makes of this machine; nothing more is read until then.
+            if (s_lateGoNoStop && s_lateGoReady && NNB_ChunkInComplete(&s_lateSnapshot))
+                s_lateGoHold = 1;
             break;
         }
 
@@ -1738,7 +1889,9 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             NNB_GetText(&r, name, sizeof(name));
             NNB_GetBytes(&r, slots, sizeof(slots));
             NNB_GetBytes(&r, gone, sizeof(gone));
-            if (r.ok && !NNB_ReadLeft(&r) && from == connecthead)
+            int const noStop = NNB_Get8(&r);
+            uint32_t const tick = NNB_Get32(&r);
+            if (r.ok && !NNB_ReadLeft(&r) && from == connecthead && noStop <= 1)
             {
                 if ((unsigned)slot >= (unsigned)numplayers || rejoin > 1)
                     break;
@@ -1752,7 +1905,14 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
                 Bmemcpy(s_lateGoSlots, slots, sizeof(s_lateGoSlots));
                 Bmemcpy(s_lateGoGone, gone, sizeof(s_lateGoGone));
                 s_lateGoReady = 1;
-                s_lateGoHold = 1;
+                s_lateGoNoStop = noStop;
+                s_lateGoTick = tick;
+                // (A match that does not stop: nothing waits for the GO. The
+                // newcomer goes on reading for its state; a player in the
+                // match takes it in right before that tick.)
+                s_lateGoHold = !noStop;
+                if (noStop && !s_lateJoiner)
+                    LOG_F(INFO, "Exhumed net: %s comes in at tick %u", s_lateName, tick);
             }
         }
             break;
@@ -1773,12 +1933,13 @@ static void ExNet_Pump(void)
 
 static void ExNet_SendRoster(void)
 {
-    uint8_t pkt[1 + kMaxPlayers + 2];
+    uint8_t pkt[1 + kMaxPlayers + 3];   // slots, host watches, async, items come back
     nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
     NNB_Put8(&w, EXNET_PT_ROSTER);
     NNB_PutBytes(&w, s_activeSlot, sizeof(s_activeSlot));
     NNB_Put8(&w, s_hostSpectates);
     NNB_Put8(&w, s_async);
+    NNB_Put8(&w, g_exItemsRespawn);
     ExNet_Broadcast(pkt, w.len);
 }
 
@@ -2076,6 +2237,10 @@ static int ExNet_ApplyLateRoster(void)
 
     for (int slot = 0; slot < numplayers; slot++)
     {
+        // (A match that did not stop: who left since the GO went is in this
+        // machine's own record, not in the GO; only the newcomer's changes.)
+        if (s_lateGoNoStop && !s_lateJoiner && slot != s_lateGoSlot)
+            continue;
         s_gone[slot] = s_lateGoGone[slot];
         s_goneTick[slot] = 0;
     }
@@ -2139,6 +2304,22 @@ static int ExNet_SpawnLatePlayer(int player)
     return 1;
 }
 
+// A GO acted on (or given up): this machine is no newcomer and expects none.
+static void ExNet_LateGoDone(void)
+{
+    NNB_FreezeStop(&s_freeze);
+    s_lateGoReady = 0;
+    s_lateGoHold = 0;
+    s_lateGoSlot = -1;
+    s_lateGoRejoin = 0;
+    s_lateGoNoStop = 0;
+    s_latePendingRejoin = 0;
+    s_lateJoiner = 0;
+    s_heldTicks.clear();
+    if (ExNet_IsServer())
+        mmulti_setextraslot(-1);
+}
+
 static void ExNet_RebaseLateJoin(void)
 {
     Bmemset(s_ring, 0, sizeof(s_ring));
@@ -2167,15 +2348,7 @@ static void ExNet_RebaseLateJoin(void)
             ExNet_SeedIdleTicks(slot);
     }
 
-    NNB_FreezeStop(&s_freeze);
-    s_lateGoReady = 0;
-    s_lateGoHold = 0;
-    s_lateGoSlot = -1;
-    s_lateGoRejoin = 0;
-    s_latePendingRejoin = 0;
-    s_lateJoiner = 0;
-    if (ExNet_IsServer())
-        mmulti_setextraslot(-1);
+    ExNet_LateGoDone();
 }
 
 static int ExNet_FinishLatePromotion(int player)
@@ -2231,7 +2404,30 @@ static void ExNet_AbortLateJoin(char const *reason)
     s_lateSnapshotReady = 0;
 }
 
-static int ExNet_SendLateSnapshot(void)
+// The GO (EXNET_PT_LATE_GO): who comes in, the players then, and for a
+// match that does not stop the tick it comes in at.
+#define EXNET_LATE_GO_BYTES (1 + 1 + 1 + 1 + 11 + kMaxPlayers + kMaxPlayers + 1 + 4)
+static int ExNet_PackLateGo(uint8_t *go, const uint8_t *roster, const uint8_t *gone, bool noStop, uint32_t tick)
+{
+    nnb_writer_t w = NNB_Writer(go, EXNET_LATE_GO_BYTES);
+    NNB_Put8(&w, EXNET_PT_LATE_GO);
+    NNB_Put8(&w, s_latePendingSlot);
+    NNB_Put8(&w, s_lateColor);
+    NNB_Put8(&w, s_latePendingRejoin);
+    NNB_PutText(&w, s_lateName[0] ? s_lateName : "PLAYER", 11);
+    NNB_PutBytes(&w, roster, kMaxPlayers);
+    NNB_PutBytes(&w, gone, kMaxPlayers);
+    NNB_Put8(&w, noStop);
+    NNB_Put32(&w, tick);
+    return w.len;
+}
+
+// Host: the state of the match for a newcomer, of tick <tick>, packed
+// (malloc'd; NULL: it could not be made, <why> says why).
+// <rewind>: with where everybody was in the last ticks (lag compensation), for
+// a match that did not stop: the newcomer runs the same ticks as everybody
+// from that tick on, and a shot of one of them is tried against those places.
+static uint8_t *ExNet_WriteLateState(uint32_t tick, bool rewind, int32_t *stateBytes, long *imageBytes, const char **why)
 {
     char path[BMAX_PATH];
     ExNet_LateSnapshotPath(path, sizeof(path));
@@ -2240,18 +2436,19 @@ static int ExNet_SendLateSnapshot(void)
     FILE *const fp = Bfopen(path, "rb");
     if (!fp)
     {
-        ExNet_AbortLateJoin("could not read the EXSN image");
-        return 0;
+        *why = "could not read the EXSN image";
+        return NULL;
     }
     Bfseek(fp, 0, SEEK_END);
     long const fileBytes = Bftell(fp);
     Bfseek(fp, 0, SEEK_SET);
+    *imageBytes = fileBytes;
     if (fileBytes <= 0 || fileBytes > EXNET_LATE_MAX_BYTES)
     {
         Bfclose(fp);
         remove(path);
-        ExNet_AbortLateJoin("EXSN image is outside the transfer limit");
-        return 0;
+        *why = "EXSN image is outside the transfer limit";
+        return NULL;
     }
 
     // The image goes in the state container every game shares
@@ -2264,17 +2461,43 @@ static int ExNet_SendLateSnapshot(void)
     NNB_StateBegin(&sw);
     NNB_StateAdd(&sw, "HOST", &hostSpectates, 1);
     NNB_StateAdd(&sw, "ASYN", &async, 1);   // async netplay (the host's choice)
+    uint8_t const respawn = g_exItemsRespawn != 0;
+    NNB_StateAdd(&sw, "RSPN", &respawn, 1); // items come back on every level (--respawn)
+    if (rewind)
+        NNB_StateAdd(&sw, "RWND", &s_rewind, sizeof(s_rewind));
     uint8_t *const image = NNB_StateAdd(&sw, "SAVE", NULL, (int32_t)fileBytes);
     bool const readOk = image && Bfread(image, 1, fileBytes, fp) == (size_t)fileBytes;
     Bfclose(fp);
     remove(path);
-    int32_t stateBytes = 0;
-    uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_EXHUMED, LoadSave::NetworkSnapshotFormat(),
-                                           (uint32_t)s_freeze.tick, true, &stateBytes);
+    uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_EXHUMED, LoadSave::NetworkSnapshotFormat(), tick, true, stateBytes);
     if (!readOk || !state)
     {
         free(state);
-        ExNet_AbortLateJoin("could not read the EXSN image");
+        *why = "could not read the EXSN image";
+        return NULL;
+    }
+    return state;
+}
+
+// Host: the players with the newcomer, and who of them has gone.
+static void ExNet_LateRosterNow(uint8_t *roster, uint8_t *gone)
+{
+    Bmemcpy(roster, s_activeSlot, kMaxPlayers);
+    roster[s_latePendingSlot] = 1;
+    for (int slot = 0; slot < kMaxPlayers; slot++)
+        gone[slot] = s_gone[slot] != 0;
+    gone[s_latePendingSlot] = 0;  // this is the player being admitted/rejoined
+}
+
+static int ExNet_SendLateSnapshot(void)
+{
+    int32_t stateBytes = 0;
+    long fileBytes = 0;
+    const char *why = NULL;
+    uint8_t *const state = ExNet_WriteLateState((uint32_t)s_freeze.tick, false, &stateBytes, &fileBytes, &why);
+    if (!state)
+    {
+        ExNet_AbortLateJoin(why);
         return 0;
     }
 
@@ -2292,30 +2515,16 @@ static int ExNet_SendLateSnapshot(void)
         return 0;
     }
 
-    uint8_t roster[kMaxPlayers];
-    Bmemcpy(roster, s_activeSlot, sizeof(roster));
-    roster[s_latePendingSlot] = 1;
-
-    uint8_t gone[kMaxPlayers];
-    for (int slot = 0; slot < kMaxPlayers; slot++)
-        gone[slot] = s_gone[slot] != 0;
-    gone[s_latePendingSlot] = 0;  // this is the player being admitted/rejoined
-
-    uint8_t go[1 + 1 + 1 + 1 + 11 + kMaxPlayers + kMaxPlayers];
-    nnb_writer_t w = NNB_Writer(go, sizeof(go));
-    NNB_Put8(&w, EXNET_PT_LATE_GO);
-    NNB_Put8(&w, s_latePendingSlot);
-    NNB_Put8(&w, s_lateColor);
-    NNB_Put8(&w, s_latePendingRejoin);
-    NNB_PutText(&w, s_lateName[0] ? s_lateName : "PLAYER", 11);
-    NNB_PutBytes(&w, roster, sizeof(roster));
-    NNB_PutBytes(&w, gone, sizeof(gone));
+    uint8_t roster[kMaxPlayers], gone[kMaxPlayers];
+    ExNet_LateRosterNow(roster, gone);
+    uint8_t go[EXNET_LATE_GO_BYTES];
+    int const goBytes = ExNet_PackLateGo(go, roster, gone, false, (uint32_t)s_freeze.tick);
 
     // Reliable ordering guarantees the joiner processes every preceding EXSN
     // chunk before this GO command. Existing peers are frozen, so they cannot
     // simulate a changed roster before they receive the same command.
-    ExNet_SendDirect(s_latePendingSlot, go, w.len);
-    ExNet_Broadcast(go, w.len);
+    ExNet_SendDirect(s_latePendingSlot, go, goBytes);
+    ExNet_Broadcast(go, goBytes);
     s_lateGoSlot = s_latePendingSlot;
     s_lateColor = clamp(s_lateColor, 0, 7);
     s_lateGoRejoin = s_latePendingRejoin;
@@ -2331,6 +2540,115 @@ static int ExNet_SendLateSnapshot(void)
     }
     s_latePendingSlot = -1;
     return 1;
+}
+
+// ---------------------------------------------------------------------------
+// Async: a newcomer comes in and the match goes on (as in every game since
+// 1.0.60). The host names the next tick it makes (ExNet_NoStopName) and
+// tells everybody, the newcomer first; from that tick on the newcomer is in
+// the host's tick inputs. Right before that tick every machine takes it in
+// (ExNet_NoStopAdmit), as the old way did at its frozen tick: the roster,
+// then its player. The host first writes the state of that tick, the
+// world before the newcomer, and sends it without waiting for it to arrive.
+// The newcomer loads it and takes itself in the same way
+// (ExNet_NoStopEnter), then runs the host's ticks since.
+// ---------------------------------------------------------------------------
+static int ExNet_NoStopName(void)
+{
+    int const slot = s_latePendingSlot;
+    uint32_t const tick = s_tickEnd;    // the next tick the host makes
+    uint8_t roster[kMaxPlayers], gone[kMaxPlayers];
+    ExNet_LateRosterNow(roster, gone);
+    s_lateColor = clamp(s_lateColor, 0, 7);
+    uint8_t go[EXNET_LATE_GO_BYTES];
+    int const goBytes = ExNet_PackLateGo(go, roster, gone, true, tick);
+    ExNet_SendDirect(slot, go, goBytes);
+    ExNet_Broadcast(go, goBytes);       // (before it is named here: it has its own)
+
+    s_lateGoSlot = slot;
+    s_lateGoRejoin = s_latePendingRejoin;
+    Bmemcpy(s_lateGoSlots, roster, sizeof(roster));
+    Bmemcpy(s_lateGoGone, gone, sizeof(gone));
+    s_lateGoNoStop = 1;
+    s_lateGoTick = tick;
+    s_lateGoReady = 1;
+
+    // Its inputs, numbered from that tick (the first one it makes).
+    NNB_AsyncInReset(&s_asyncIn[slot]);
+    s_asyncIn[slot].next = (int32_t)tick;
+    s_asyncEnd[slot] = tick;
+    s_asyncLast[slot] = s_asyncCarry[slot] = {};
+    s_asyncLast[slot].nItem = s_asyncCarry[slot].nItem = -1;
+    s_rewindLead[slot] = 0;
+    NNB_SilenceHeard(&s_heard, slot, timerGetTicks());
+    LOG_F(INFO, "Exhumed net: %s comes in at tick %u; the match does not stop", s_lateName, tick);
+    return 1;
+}
+
+// Host: the state of the tick the newcomer comes in at, to it, at once.
+static void ExNet_NoStopSendState(int slot)
+{
+    double const t0 = timerGetFractionalTicks();
+    int32_t stateBytes = 0;
+    long fileBytes = 0;
+    const char *why = NULL;
+    uint8_t *const state = ExNet_WriteLateState(s_lateGoTick, true, &stateBytes, &fileBytes, &why);
+    if (!state)
+    {
+        // It comes in all the same (everybody has been told); it never gets
+        // the state, and its silence takes it out again.
+        LOG_F(ERROR, "Exhumed net: no state of the match for the newcomer: %s", why);
+        return;
+    }
+    // (Not waiting for the pieces to arrive: the transport queues them.)
+    uint8_t const head = EXNET_PT_LATE_SNAPSHOT;
+    int pieces = 0;
+    NNB_ChunkSend(&head, 1, state, stateBytes, EXNET_LATE_CHUNK_SIZE,
+                  [slot, &pieces](const uint8_t *pkt, int len) { ExNet_SendDirect(slot, (void *)pkt, len); pieces++; },
+                  [] { return true; });
+    free(state);
+    mmulti_flushpackets();
+    LOG_F(INFO, "Exhumed net: sent the state of tick %u to slot %d (%ld bytes, %d packed, %d pieces, %.1f ms)", s_lateGoTick,
+          slot, fileBytes, (int)stateBytes, pieces, timerGetFractionalTicks() - t0);
+}
+
+// Every machine, the newcomer too: it is in the match from tick <tick>.
+static void ExNet_NoStopCameIn(int slot, uint32_t tick)
+{
+    NNB_SyncReset(&s_sync, (int32_t)(tick + 2 * EXNET_SYNC_INTERVAL));  // (the newcomer's values from here)
+    NNB_StreamPlayerFloor(&s_streamPlayer, (int32_t)tick);   // no state of before it, which has no newcomer
+    ExDemo_Cut();
+    NNB_SilenceHeard(&s_heard, slot, timerGetTicks());
+    if (ExNet_IsServer())
+        s_latePendingSlot = -1;
+    ExNet_LateGoDone();
+}
+
+// Right before tick <t> (on the host and the players): the newcomer named
+// for it comes in.
+static void ExNet_NoStopAdmit(uint32_t t)
+{
+    int const slot = ExNet_AdmitSlot();
+    if (slot < 0 || t < s_lateGoTick)
+        return;
+    // This game took the host's state of a later tick (it was far behind),
+    // which holds the newcomer's player already: only the roster changes.
+    bool const past = t > s_lateGoTick;
+    if (ExNet_IsServer() && !past)
+        ExNet_NoStopSendState(slot);
+    uint32_t const tick = s_lateGoTick;
+    int const player = ExNet_ApplyLateRoster();
+    if (player < 0 || (!past && !ExNet_SpawnLatePlayer(player)))
+    {
+        LOG_F(ERROR, "Exhumed net: could not take %s in at tick %u", s_lateName, tick);
+        ExNet_NoStopCameIn(slot, tick);
+        return;
+    }
+    if (past)
+        LOG_F(WARNING, "Exhumed net: %s came in at tick %u, which this game went past (now %u)", s_lateName, tick, t);
+    LOG_F(INFO, "Exhumed net: %s is in the match from tick %u as player %d; %d players now", s_lateName, tick, player,
+          (int)nTotalPlayers);
+    ExNet_NoStopCameIn(slot, tick);
 }
 
 static void ExNet_SendLateAnnounce(int slot)
@@ -2357,6 +2675,8 @@ struct ExJoinHost
 
     int pick(uint32_t)
     {
+        if (s_lateGoReady)
+            return -1;      // (one named and not in yet: ExNet_NoStopAdmit)
         for (int slot = 0; slot < numplayers; slot++)
         {
             if (slot == myconnectindex || !mmulti_slotconnected(slot))
@@ -2409,6 +2729,8 @@ struct ExJoinHost
     // Not a drain: every machine stops at a tick a little ahead.
     void freeze()
     {
+        if (s_async)
+            return;     // the match does not stop (finish)
         // Every player in the match answers, except a rejoiner: it still has
         // an active compact roster entry, but it was already LogoffPlayer()'d
         // and is deliberately outside normal traffic until GO, so it cannot
@@ -2429,6 +2751,8 @@ struct ExJoinHost
     int frozen(uint32_t)
     {
         if (s_latePendingSlot >= 0 && ExNet_NewcomerGone(s_latePendingSlot)) { gone = "it went away"; return -1; }
+        if (s_async)
+            return 1;
         if (s_netTick != (uint32_t)s_freeze.tick)
             return 0;
         for (int slot = 0; slot < numplayers; slot++)
@@ -2438,7 +2762,12 @@ struct ExJoinHost
     }
 
     // (ExNet_SendLateSnapshot gives up itself, saying why.)
-    int finish(int) { return ExNet_SendLateSnapshot() ? NNB_FINISH_IN : NNB_FINISH_FAILED; }
+    int finish(int)
+    {
+        if (s_async)
+            return ExNet_NoStopName() ? NNB_FINISH_IN : NNB_FINISH_FAILED;
+        return ExNet_SendLateSnapshot() ? NNB_FINISH_IN : NNB_FINISH_FAILED;
+    }
 
     void forget(int, const char *why)
     {
@@ -2479,6 +2808,7 @@ int ExNet_LoadLateJoinSnapshot(void)
         {
             LOG_F(WARNING, "Exhumed net: timed out waiting for the late-join EXSN image (%s)", why);
             ExNet_ClearLateSnapshot();
+            s_heldTicks.clear();
         }
     } game;
 
@@ -2505,6 +2835,44 @@ int ExNet_LoadLateJoinSnapshot(void)
         if (r <= 0)
             return r == 0;
     }
+}
+
+// The newcomer to a match that did not stop: the state of the tick it comes
+// in at is loaded; it takes itself in as everybody did, and the count of
+// ticks goes on from that tick. The host's ticks since are kept: they are run
+// now, as fast as the loop lets a player behind run.
+static int ExNet_NoStopEnter(int player, const uint8_t *rewind)
+{
+    uint32_t const tick = s_lateGoTick;
+    int const slot = s_lateGoSlot;
+    if (!ExNet_SpawnLatePlayer(player))
+    {
+        LOG_F(ERROR, "Exhumed net: could not create the staged player from EXSN");
+        return 0;
+    }
+    Bmemset(s_ring, 0, sizeof(s_ring));
+    Bmemset(s_ringHave, 0, sizeof(s_ringHave));
+    ExNet_SyncReset();
+    ExNet_ResyncNewCount();
+    s_netTick = tick;
+    ExNet_RewindNewCount();
+    if (rewind)
+        memcpy(&s_rewind, rewind, sizeof(s_rewind));   // (where everybody was in the last ticks, as the host has it)
+    ExNet_AsyncReset();
+    s_tickEnd = tick;
+    s_sendTick = tick;
+
+    std::deque<std::vector<uint8_t>> held;
+    held.swap(s_heldTicks);
+    ExNet_NoStopCameIn(slot, tick);     // (no newcomer any more: the ticks are read now)
+    for (auto const &pkt : held)
+        ExNet_HandlePacket(connecthead, pkt.data(), (int)pkt.size());
+    // Our inputs from that tick on; those of the ticks since at once (they come
+    // late to the host and are put in its next tick: no input is lost).
+    s_inputAt = (int32_t)totalclock - 4 * (int32_t)(s_tickEnd - tick);
+    LOG_F(INFO, "Exhumed net: in the match at tick %u without it stopping, as player %d of %d (%u of its ticks to run)", tick,
+          player, (int)nTotalPlayers, s_tickEnd - tick);
+    return 1;
 }
 
 // The state of the match and the host's GO are here: step in.
@@ -2544,6 +2912,11 @@ static int ExNet_EnterLateJoin(void)
     int32_t asyncBytes = 0;
     const uint8_t *const async = NNB_StateFind(&st, "ASYN", &asyncBytes);
     s_async = async && asyncBytes == 1 && async[0] == 1;
+    int32_t respawnBytes = 0;
+    const uint8_t *const respawn = NNB_StateFind(&st, "RSPN", &respawnBytes);
+    g_exItemsRespawn = respawn && respawnBytes == 1 && respawn[0] == 1;
+    if (g_exItemsRespawn)
+        LOG_F(INFO, "Exhumed net: picked up items come back on every level");
     LOG_F(INFO, "Exhumed net: %s netplay", s_async ? "async" : "lockstep");
 
     char path[BMAX_PATH];
@@ -2558,10 +2931,22 @@ static int ExNet_EnterLateJoin(void)
         return 0;
     }
     Bfclose(fp);
+    int32_t rewindBytes = 0;
+    const uint8_t *const rewind = NNB_StateFind(&st, "RWND", &rewindBytes);
+    uint8_t *const rewindKept = rewind && rewindBytes == (int32_t)sizeof(s_rewind) ? (uint8_t *)Xmalloc(rewindBytes) : NULL;
+    if (rewindKept)
+        memcpy(rewindKept, rewind, rewindBytes);
     NNB_StateFree(&st);
     LoadSave::LoadNetworkSnapshot(path);
     remove(path);
 
+    if (s_lateGoNoStop)
+    {
+        int const ok = ExNet_NoStopEnter(player, rewindKept);
+        Xfree(rewindKept);
+        return ok;
+    }
+    Xfree(rewindKept);
     if (!ExNet_FinishLatePromotion(player))
     {
         LOG_F(ERROR, "Exhumed net: could not create the staged player from EXSN");
@@ -2697,6 +3082,9 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
         // Async netplay (the default; --lockstep turns it off) needs master/slave.
         s_async = s_asyncChoice && !s_broadcastMode;
         LOG_F(INFO, "Exhumed net: %s netplay", s_async ? "async" : "lockstep");
+        g_exItemsRespawn = s_respawnChoice != 0;
+        if (g_exItemsRespawn)
+            LOG_F(INFO, "Exhumed net: picked up items come back on every level");
         ExNet_SendRoster();
     }
     else if (!ExNet_WaitForRoster())
@@ -2721,6 +3109,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
         ExNet_SendLateReady(0);
         LOG_F(INFO, "Exhumed: late-join client staged in transport slot %d", myconnectindex);
         OSD_RegisterFunction("say", "say <text>: send a chat message to the other players", ExNet_OSDCmd_Say);
+        OSD_RegisterFunction("name", "name <new name>: change your multiplayer nickname (the others see it at once)", ExNet_OSDCmd_Name);
         return;
     }
 
@@ -2746,6 +3135,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
     // the same line over the console. OSD_Init() has already run by now (it is
     // part of the pre-InstallEngine startup).
     OSD_RegisterFunction("say", "say <text>: send a chat message to the other players", ExNet_OSDCmd_Say);
+    OSD_RegisterFunction("name", "name <new name>: change your multiplayer nickname (the others see it at once)", ExNet_OSDCmd_Name);
 }
 
 // ---------------------------------------------------------------------------
@@ -3627,6 +4017,7 @@ int ExNet_DemoRosterWrite(uint8_t *out, int size)
         NNB_Put8(&w, s_enabled && s_gone[slot] && s_netTick >= s_goneTick[slot]);
     }
     NNB_Put8(&w, bSlipMode != 0);      // (a cheat the game logic reads)
+    NNB_Put8(&w, g_exItemsRespawn != 0);   // (so does this: --respawn)
     return w.len;
 }
 
@@ -3646,6 +4037,7 @@ void ExNet_DemoRosterRead(const uint8_t *data, int size)
         s_async = s_hostSpectates = 0;
         s_netTick = 0;
         bSlipMode = kFalse;
+        g_exItemsRespawn = 0;
         ExNet_RewindNewCount();
         return;
     }
@@ -3665,6 +4057,7 @@ void ExNet_DemoRosterRead(const uint8_t *data, int size)
         s_goneTick[slot] = 0;
     }
     bSlipMode = NNB_Get8(&r) != 0;
+    g_exItemsRespawn = NNB_ReadLeft(&r) ? NNB_Get8(&r) != 0 : 0;   // (a demo before 1.0.60: no)
 }
 
 bool ExNet_DemoSpectates(int nPlayer)
@@ -3739,7 +4132,10 @@ void ExNet_Update(void)
             ExNet_AsyncSendTick(n);
             return;
         }
-        s_mine[n & EXNET_RINGMASK] = local;
+        // (When the host's tick of it came first, what the match runs stays.)
+        bool const hostHere = (int32_t)(n - s_tickEnd) < 0;
+        s_mine[n & EXNET_RINGMASK] = hostHere ? s_ring[myconnectindex][n & EXNET_RINGMASK] : local;
+        NNB_AsyncOwedMade(&s_asyncOwed, 1, &s_mine[n & EXNET_RINGMASK], hostHere, local, ExNet_OwedField);
         uint8_t pkt[1 + 4 + EXNET_INPUT_BYTES];
         nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
         NNB_Put8(&w, EXNET_PT_INPUT);
@@ -3839,9 +4235,15 @@ int ExNet_MoveFrames(int wallClockFrames)
         }
         // (A host that plays: its view moves between two ticks by how long
         // ago the last one was, counted on tclocks. The game loop adds these
-        // ticks to it; it is then the moment the newest of them was due.)
-        if (ExNet_IsServer() && ready > 0)
-            tclocks = (s_inputAt - 4) - ready * 4;
+        // ticks to it; it is then the moment the newest of them was due.
+        // A player: the moment the newest of them is run, now. Counted on
+        // by the ticks run alone, its tclocks fell behind the wall clock by
+        // every tick that came late, for good: everything of the match was
+        // drawn where its last tick left it, 30 steps a second, other players,
+        // enemies, projectiles, doors and lifts under this player's own
+        // smoothly moving view.)
+        if (ready > 0)
+            tclocks = (ExNet_IsServer() ? s_inputAt - 4 : (int32_t)totalclock) - ready * 4;
         return ready;
     }
     // (Lockstep too runs the ticks since a state taken in place at once: the
@@ -3877,6 +4279,7 @@ void ExNet_LoadTickInputs(void)
         return;
 
     uint32_t const t = s_netTick;
+    ExNet_NoStopAdmit(t);       // a newcomer to a match that does not stop, right before its tick
 
     for (int p = 0; p < numplayers; p++)
     {
@@ -4092,6 +4495,7 @@ static struct
     PlayerInput input[kMaxPlayers];
     short bobangle, obobangle, lockPan, playerPan, eyeSect;
     int32_t cameraDist, cameraClock, mapPic;
+    short levelNew;   // (the level to go to: not in the state; FinishLevel)
 } s_aheadKeep;
 
 bool ExNet_AheadSave(void)
@@ -4103,6 +4507,7 @@ bool ExNet_AheadSave(void)
     auto &k = s_aheadKeep;
     k.bobangle = bobangle, k.obobangle = obobangle, k.lockPan = bLockPan, k.playerPan = bPlayerPan, k.eyeSect = nLocalEyeSect;
     k.cameraDist = nCameraDist, k.cameraClock = nCameraClock, k.mapPic = nMapPic;
+    k.levelNew = levelnew;
     return s_aheadImage != nullptr;
 }
 
@@ -4114,6 +4519,7 @@ bool ExNet_AheadRestore(void)
     auto const &k = s_aheadKeep;
     bobangle = k.bobangle, obobangle = k.obobangle, bLockPan = k.lockPan, bPlayerPan = k.playerPan, nLocalEyeSect = k.eyeSect;
     nCameraDist = k.cameraDist, nCameraClock = k.cameraClock, nMapPic = k.mapPic;
+    levelnew = k.levelNew;
     if (err)
         LOG_F(ERROR, "Zero ping: the match's state could not be taken back (%s)", err);
     return err == nullptr;
@@ -4230,6 +4636,37 @@ static void ExNet_ChatSend(void)
     if (s_chatLen > 0 && !ExNet_ScriptChatCommand(s_chatBuf))
         ExNet_ChatSendText(s_chatBuf);
     ExNet_ChatClose();
+}
+
+// NNBuild: name <new name> changes this player's name during a match, on every
+// computer at once (the options packet a player sends at the start). There
+// was no way to change it but the command line.
+static int ExNet_OSDCmd_Name(osdcmdptr_t parm)
+{
+    if (parm->numparms < 1)
+    {
+        OSD_Printf("\"name\" is \"%s\"\n", s_playerName);
+        return OSDCMD_OK;
+    }
+    char name[sizeof(s_playerName)] = {};
+    for (int i = 0; i < parm->numparms; i++)
+    {
+        if (i)
+            Bstrncat(name, " ", sizeof(name) - Bstrlen(name) - 1);
+        Bstrncat(name, parm->parms[i], sizeof(name) - Bstrlen(name) - 1);
+    }
+    while (name[0] == ' ')
+        memmove(name, name + 1, Bstrlen(name));
+    for (size_t n = Bstrlen(name); n && name[n - 1] == ' ';)
+        name[--n] = 0;
+    if (!name[0])
+        return OSDCMD_OK;
+    Bstrncpyz(s_playerName, name, sizeof(s_playerName));
+    if ((unsigned)nLocalPlayer < kMaxPlayers)
+        Bstrncpyz(playerNames[nLocalPlayer], name, sizeof(playerNames[0]));
+    OSD_Printf("name %s\n", s_playerName);
+    ExNet_SendOptions();
+    return OSDCMD_OK;
 }
 
 static int ExNet_OSDCmd_Say(osdcmdptr_t parm)
@@ -4358,6 +4795,7 @@ void ExNet_Shutdown(void)
     s_sync.streamMask = 0;
     s_enabled = 0;
     s_hostSpectates = 0;
+    g_exItemsRespawn = 0;
     mmulti_uninitmultiplayers();
 }
 

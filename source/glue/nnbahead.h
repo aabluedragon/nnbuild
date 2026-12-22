@@ -90,6 +90,12 @@ enum
     NNB_ZP_QUOTE  = 6 << 24,   // a message to this player
     NNB_ZP_ENV    = 7 << 24,   // a sound of something this player did
     NNB_ZP_SPRITE = 8 << 24,   // a sprite made by this player's doing
+    // A sound of another player's body (a cry of pain, a scream) by this
+    // player's doing: the low bits are that player's number, not the sound's.
+    // The game picks a cry by chance, and the run's pick (its random numbers
+    // a little ahead of the match's) is often another than the match's: the
+    // two did not pair up and both were heard, a cry twice for one hit.
+    NNB_ZP_VOICE  = 9 << 24,
 };
 
 typedef struct
@@ -130,6 +136,7 @@ typedef struct
     // last, 1: after it), in the run without this player's inputs or not:
     // the view of a player on a vehicle (Shadow Warrior's turrets).
     void (*record)(int stage, bool without);
+    int (*playerOf)(int i);      // the player whose body sprite <i> is (-1: none); NULL: no voices (NNB_ZP_VOICE)
 } nnb_aheadgame_t;
 
 typedef struct
@@ -176,6 +183,8 @@ typedef struct
     // The match's sprites that are copies of what a run showed (made later by
     // the match): the tick it was made, -1: none.
     int32_t held[MAXSPRITES];
+    int32_t matchTickNow;         // the tick the match runs now (NNB_AheadMatchTick)
+    uint32_t viewFromRunAt;       // when the player's own view was last drawn as the run has it (NNB_AheadViewFromRun)
     int     numHeld;
 
     // The runs.
@@ -185,6 +194,20 @@ typedef struct
     uint32_t runId;
     uint32_t newIn[MAXSPRITES];   // runId (in the run) or runId|1<<31 (the run without): made in it
     int32_t  born[MAXSPRITES];    // the tick it was made in
+    // Its tile at the end of the tick it was made in (-1: that tick has not
+    // ended), in the run and in the match alike: what a run showed and the
+    // match's copy of it are known by it. (By the tile they have when they
+    // are compared, an animated one, Shadow Warrior's star, was another
+    // tile in the match, a picture or more after it was made, than at the
+    // end of a run's tick: never taken for the one shown, it was drawn
+    // again from the hand, and the run's beside it.)
+    int16_t  bornPic[MAXSPRITES];
+    // Where a projectile of the run was fired from (NNB_AheadFired), in run
+    // <run>: where it is drawn leaving from in the tick it was made, when the
+    // game draws it in that tick where it ends (Shadow Warrior does not blend
+    // a missile between ticks: a star stood still for a tick in the hand's
+    // place, then flew on).
+    struct firedat_t { int32_t x, y, z; uint32_t run; } firedAt[MAXSPRITES];
     int16_t  made[NNB_AHEAD_SPAWNS];   // made in the run, in the tick being run
     int      numMade;
     spritetype endSprite[MAXSPRITES];  // a touched sprite at the end of the last run
@@ -202,7 +225,12 @@ typedef struct
 
     // The last run, as it is drawn.
     // <pic>: its sprite's own tile (the drawn one can be a view of it).
-    struct ts_t { int16_t owner; bool made; int16_t pic; tspritetype t; } ts[2][NNB_AHEAD_TSPRITES];
+    // <born>: the tick the run made it in (-1: the match's): a projectile
+    // that ends in a tick and one made in the same tick get the same sprite
+    // (PowerSlave's flames, one after another), and the picture of the new
+    // one is not blended from where the old one was (it swept back along the
+    // whole stream from the far end).
+    struct ts_t { int16_t owner; bool made; int16_t pic; tspritetype t; int32_t born; } ts[2][NNB_AHEAD_TSPRITES];
     int      numTs[2];
     // The match's own projectiles that take over from a stand-in: where the
     // stand-in was drawn last, and when (in ticks of this player's, 65536 a
@@ -226,6 +254,8 @@ typedef struct
     bool     shown;               // there is something to draw
     int      smooth;              // of the picture being drawn (0..65536)
     bool     drawing;
+    bool     putOff;              // the next NNB_AheadFrame runs nothing (NNB_AheadPutOff)
+    int      killTelling;         // inside a game's account of a kill (NNB_AheadKillTold)
 
     // Time spent, for the budget.
     double   spentMs;
@@ -252,6 +282,7 @@ static inline nnb_ahead_t &NNB_Ahead()
         for (auto &t : a->touchedSect) t = -1;
         for (auto &t : a->touchedWall) t = -1;
         for (auto &t : a->held) t = -1;
+        for (auto &t : a->bornPic) t = -1;
         a->runFrom = a->runTo = a->runInputEnd = -1;
         a->quoteNum = -1;
         a->log = getenv("NNB_AHEADLOG") ? atoi(getenv("NNB_AHEADLOG")) : 0;
@@ -309,12 +340,24 @@ static inline void NNB_AheadSpawned(int i)
     {
         if (a.runFrom < 0)
             return;
+        a.bornPic[i] = -1;
+        // Held, and made after: the one held has gone, and this is another
+        // in its place (PowerSlave's flames, one after another: the new
+        // one's hand-over from its stand-in was left out, and it leapt on by
+        // the shooter's lag, 1000 units). Made again by its own tick, run
+        // again after the host's state was taken, it is still the one held.
+        if (a.held[i] >= 0 && a.matchTickNow > a.held[i])
+        {
+            a.held[i] = -1;
+            a.numHeld--;
+        }
         if (a.numMatchMade < NNB_AHEAD_SPAWNS)
             a.matchMade[a.numMatchMade++] = (int16_t)i;
         else
             a.matchMadeLost = true;
         return;
     }
+    a.bornPic[i] = -1;
     a.newIn[i] = a.runId | (g_nnbAhead == 2 ? 1u << 31 : 0);
     a.born[i] = a.runTick;
     if (g_nnbAhead == 1 && a.numMade < NNB_AHEAD_SPAWNS)
@@ -322,6 +365,46 @@ static inline void NNB_AheadSpawned(int i)
 }
 
 static inline bool NNB_AheadMade(nnb_ahead_t const &a, int i) { return a.newIn[i] == a.runId; }
+
+// Two pictures of a run (the tick before last, the last) are of the same
+// thing: the same sprite, made in the same tick (or the match's).
+static inline bool NNB_AheadSameTs(nnb_ahead_t::ts_t const &x, nnb_ahead_t::ts_t const &y) { return x.owner == y.owner && x.born == y.born; }
+
+// The tile sprite <i> is known by (bornPic): the one it had at the end of
+// the tick it was made in, else (one made before the run, or the match's
+// when its list was full) the one it has.
+static inline int NNB_AheadPic(nnb_ahead_t const &a, int i) { return a.bornPic[i] >= 0 ? a.bornPic[i] : sprite[i].picnum; }
+
+// A player's projectile <i> has just been made, before the match moves it on
+// by that player's lag (the game's catch-up, nnbrewind.h, which runs it on
+// several ticks at once and so animates it): it is known by the tile it has
+// now. In the run and in the match alike, whether it is moved on or not.
+static inline void NNB_AheadFired(int i)
+{
+    if ((unsigned)i >= MAXSPRITES || !g_nnbAheadState || sprite[i].statnum == MAXSTATUS)
+        return;
+    auto &a = *g_nnbAheadState;
+    if (a.bornPic[i] < 0)
+        a.bornPic[i] = sprite[i].picnum;
+    if (g_nnbAhead == 1)
+        a.firedAt[i] = { sprite[i].x, sprite[i].y, sprite[i].z, a.runId };
+}
+
+// The match is about to run a tick (NNB_ZpTick): what it made in the one
+// before has its tile of then.
+static inline void NNB_AheadMatchTick(void)
+{
+    if (g_nnbAhead || !g_nnbAheadState)
+        return;
+    auto &a = *g_nnbAheadState;
+    a.matchTickNow = a.game ? a.game->tick() : -1;   // (every game counts the tick on after it)
+    for (int k = 0; k < a.numMatchMade; k++)
+    {
+        int const i = a.matchMade[k];
+        if (a.bornPic[i] < 0 && sprite[i].statnum != MAXSTATUS)
+            a.bornPic[i] = sprite[i].picnum;
+    }
+}
 
 static inline int NNB_AheadOwner(nnb_ahead_t const &a, int i)
 {
@@ -379,12 +462,43 @@ static inline int NNB_AheadOrigin(nnb_ahead_t const &a, int i, int me, int field
     return 0;
 }
 
+// The key in the ledger of a sound <num> made by sprite <i>: this player's own,
+// another player's voice, or a sound of the world.
+static inline int32_t NNB_AheadSoundKey(nnb_ahead_t const &a, int num, int i)
+{
+    if (i >= 0 && i == a.game->me())
+        return NNB_ZP_SOUND | num;
+    int const p = i >= 0 && a.game->playerOf ? a.game->playerOf(i) : -1;
+    return p >= 0 ? (int32_t)NNB_ZP_VOICE | p : (int32_t)NNB_ZP_ENV | num;
+}
+
+// A kill is the match's to tell. In a run, this player's shot may kill a
+// player the match will not see killed (that player had moved, or had more
+// health than the run knew), and a player may die by the others' stand-in
+// inputs; a message or a sound given early from the run is then a lie ("You
+// killed X", "X killed you") that cannot be taken back. While a game tells of
+// a kill (its obituary, its kill notice, its announcer), it holds one of
+// these: the run's messages and sounds are left out, and the match's own are
+// given when the match has the kill. A game also keeps its kill notices that
+// live outside its saved state (Duke's KILLED / KILLED BY) out of runs and
+// out of ticks run again, and sends no message about a kill to the others
+// from either (Shadow Warrior's killer told everyone, in every run).
+struct NNB_AheadKillTold
+{
+    NNB_AheadKillTold() { NNB_Ahead().killTelling++; }
+    ~NNB_AheadKillTold() { NNB_Ahead().killTelling--; }
+    NNB_AheadKillTold(NNB_AheadKillTold const &) = delete;
+    NNB_AheadKillTold &operator=(NNB_AheadKillTold const &) = delete;
+};
+
 // A sound the game would start in a run: <num>, made by sprite <i> (-1: by a
 // place) at <x, y, z> in sector <sect>. The game plays nothing itself while
 // g_nnbAhead is set.
 static inline void NNB_AheadHeard(int num, int i, int32_t x, int32_t y, int32_t z, int sect)
 {
     auto &a = NNB_Ahead();
+    if (a.killTelling)
+        return;
     if (!g_nnbAhead || !a.game || num < 0 || num > 0xffffff)
         return;
     int const r = g_nnbAhead == 2;
@@ -400,7 +514,7 @@ static inline void NNB_AheadHeard(int num, int i, int32_t x, int32_t y, int32_t 
 static inline void NNB_AheadQuote(int num)
 {
     auto &a = NNB_Ahead();
-    if (!g_nnbAhead || num < 0 || num > 0xffffff)
+    if (!g_nnbAhead || num < 0 || num > 0xffffff || a.killTelling)
         return;
     int const r = g_nnbAhead == 2;
     if (a.numHeard[r] < NNB_AHEAD_SOUNDS)
@@ -445,15 +559,16 @@ static inline bool NNB_AheadPlayedBefore(int num, int i, int32_t tick)
     if (g_nnbAhead || num < 0 || num > 0xffffff || !(NNB_ZpShown() & (NNB_ZPF_ENVIRONMENT | NNB_ZPF_PROJECTILES)))
         return false;
     auto &a = NNB_Ahead();
+    if (a.killTelling)
+        return false;
     if (!a.game || a.runFrom < 0)
         return false;
-    bool const own = (unsigned)i < MAXSPRITES && i == a.game->me();
-    return NNB_ZpMatch(tick, (own ? (int)NNB_ZP_SOUND : (int)NNB_ZP_ENV) | num);
+    return NNB_ZpMatch(tick, NNB_AheadSoundKey(a, num, (unsigned)i < MAXSPRITES ? i : -1));
 }
 
 static inline bool NNB_AheadQuotedBefore(int num, int32_t tick)
 {
-    if (g_nnbAhead || num < 0 || num > 0xffffff || !(NNB_ZpShown() & NNB_ZPF_ENVIRONMENT))
+    if (g_nnbAhead || num < 0 || num > 0xffffff || !(NNB_ZpShown() & NNB_ZPF_ENVIRONMENT) || NNB_Ahead().killTelling)
         return false;
     return NNB_Ahead().runFrom >= 0 && NNB_ZpMatch(tick, NNB_ZP_QUOTE | num);
 }
@@ -529,7 +644,7 @@ static inline void NNB_AheadNoteBorn(nnb_ahead_t &a)
             continue;
         bool before = false;
         for (int m = 0; m < a.numTs[0] && !before; m++)
-            before = a.ts[0][m].owner == o;
+            before = NNB_AheadSameTs(a.ts[0][m], a.ts[1][k]);
         for (int b = 0; b < numBorn && !before; b++)
             before = born[b] == o;
         if (!before)
@@ -548,8 +663,22 @@ static inline void NNB_AheadNoteBorn(nnb_ahead_t &a)
         for (int b = 0; b < numBorn; b++)
             if (born[b] == o)
                 first = true, born[b] = -1;
-        if (first)
-            a.start[a.numStart++] = { (int16_t)o, tsprite[j].x, tsprite[j].y, tsprite[j].z };
+        if (!first)
+            continue;
+        int32_t x = tsprite[j].x, y = tsprite[j].y, z = tsprite[j].z;
+        // Drawn where it ends: from where it was fired, as far from there as
+        // the game draws it from its sprite.
+        auto const &f = a.firedAt[o];
+        if (f.run == a.runId)
+            for (int k = 0; k < a.numTs[1]; k++)
+                if (a.ts[1][k].owner == o)
+                {
+                    auto const &t1 = a.ts[1][k].t;
+                    if (t1.x == x && t1.y == y && t1.z == z)
+                        x = f.x + (x - sprite[o].x), y = f.y + (y - sprite[o].y), z = f.z + (z - sprite[o].z);
+                    break;
+                }
+        a.start[a.numStart++] = { (int16_t)o, x, y, z };
     }
 }
 
@@ -603,8 +732,8 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
         // (Two skulls spun over a pickup this player had taken.)
         if ((unsigned)o >= MAXSPRITES || !NNB_AheadBit(a.ours, o))
             continue;
-        a.ts[s][a.numTs[s]++] = { (int16_t)o, (unsigned)o < MAXSPRITES && NNB_AheadMade(a, o),
-                                  (int16_t)((unsigned)o < MAXSPRITES ? sprite[o].picnum : tsprite[j].picnum), tsprite[j] };
+        bool const made = NNB_AheadMade(a, o);
+        a.ts[s][a.numTs[s]++] = { (int16_t)o, made, (int16_t)NNB_AheadPic(a, o), tsprite[j], made ? a.born[o] : -1 };
     }
     if (s == 1)
         NNB_AheadNoteBorn(a);
@@ -705,10 +834,21 @@ static inline void NNB_AheadNoteMade(nnb_ahead_t &a, int fields)
     for (int k = 0; k < a.numMade; k++)
     {
         int const i = a.made[k];
-        if (sprite[i].statnum != MAXSTATUS && NNB_AheadMade(a, i) && NNB_AheadOrigin(a, i, me, fields))
+        if (sprite[i].statnum == MAXSTATUS || !NNB_AheadMade(a, i))
+            continue;
+        a.bornPic[i] = sprite[i].picnum;
+        if (NNB_AheadOrigin(a, i, me, fields))
             NNB_ZpAhead(a.born[i], NNB_ZP_SPRITE | (sprite[i].picnum & 0xffff));
     }
     a.numMade = 0;
+}
+
+// The game draws this player's own view as the run has it (a turret it
+// works, Shadow Warrior): the runs are not left out for time as readily.
+static inline void NNB_AheadViewFromRun(void)
+{
+    if (g_nnbAheadState)
+        g_nnbAheadState->viewFromRunAt = timerGetTicks() | 1;
 }
 
 // <smooth>: from the run's tick before last (0) to its last (65536), and on
@@ -720,7 +860,10 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
 {
     if (sprite[i].statnum == MAXSTATUS || a.held[i] >= 0)
         return;
-    int const pic = sprite[i].picnum;
+    // Made in a tick that has ended: its tile then.
+    if (a.bornPic[i] < 0)
+        a.bornPic[i] = sprite[i].picnum;
+    int const pic = a.bornPic[i];
     // Of this player's doing: its owners lead to it, or to something touched
     // or held. As a run has it (NNB_AheadOrigin): not what the player makes
     // itself (the gun's), but a projectile it fires; not what the ledger
@@ -753,21 +896,25 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
     // From now on the run has the match's own, moved on by the shooter's lag
     // (nnbrewind.h) and on to this player's time: the slide is from where the
     // stand-in was last drawn to where the next run has it at that moment.
+    // (The run's of the same number first: it is the same one as a rule, the
+    // match making it as the run did. Of eight of the cobra snake's parts,
+    // one tile all, the nearest was another part: seven slid by 400 units.)
     int best = -1;
     int64_t bestD = INT64_MAX;
     for (int k = 0; k < a.numTs[1]; k++)
         if (a.ts[1][k].made && a.ts[1][k].pic == pic)
         {
             int64_t const dx = a.ts[1][k].t.x - sprite[i].x, dy = a.ts[1][k].t.y - sprite[i].y;
-            if (dx * dx + dy * dy < bestD)
-                bestD = dx * dx + dy * dy, best = k;
+            int64_t const d = a.ts[1][k].owner == i ? -1 : dx * dx + dy * dy;
+            if (d < bestD)
+                bestD = d, best = k;
         }
     if (best >= 0 && NNB_AheadIsProjectile(a, i) && a.numHandover < NNB_AHEAD_HANDOVERS)
     {
         auto const &t1 = a.ts[1][best];
         int32_t x = t1.t.x, y = t1.t.y, z = t1.t.z;
         for (int m = 0; m < a.numTs[0]; m++)   // as it was drawn: blended (NNB_AheadAddTsprites)
-            if (a.ts[0][m].owner == t1.owner)
+            if (NNB_AheadSameTs(a.ts[0][m], t1))
             {
                 x = NNB_AheadBlend(a.ts[0][m].t.x, x, a.smooth);
                 y = NNB_AheadBlend(a.ts[0][m].t.y, y, a.smooth);
@@ -797,6 +944,11 @@ static inline void NNB_AheadSeeMatch(nnb_ahead_t &a, int32_t tick)
             NNB_AheadSeeMade(a, a.matchMade[k], tick, me);
     a.numMatchMade = 0;
     a.matchMadeLost = false;
+}
+
+// Held too long, or gone: let go (at a run).
+static inline void NNB_AheadForgetHeld(nnb_ahead_t &a, int32_t tick)
+{
     if (a.numHeld)
         for (int i = 0; i < MAXSPRITES; i++)
             if (a.held[i] >= 0 && (sprite[i].statnum == MAXSTATUS || tick - a.held[i] > NNB_AHEAD_KEEP_TICKS))
@@ -961,7 +1113,6 @@ static inline bool NNB_AheadRun(nnb_ahead_t &a, int32_t from, int32_t to, bool w
 static inline void NNB_AheadGive(nnb_ahead_t &a, int fields)
 {
     auto const &g = *a.game;
-    int const me = g.me();
     bool used[NNB_AHEAD_SOUNDS] = {};
     for (int k = 0; k < a.numHeard[0]; k++)
     {
@@ -993,7 +1144,7 @@ static inline void NNB_AheadGive(nnb_ahead_t &a, int fields)
         // (Duke's talk, a loop, no channel free) is the match's to play. Noted
         // all the same, the match left it out and it was never heard (the
         // dancers' "Shake it, baby" in Duke Nukem 3D).
-        int const key = (h.i >= 0 && h.i == me ? (int)NNB_ZP_SOUND : (int)NNB_ZP_ENV) | h.num;
+        int const key = NNB_AheadSoundKey(a, h.num, h.i);
         if (!NNB_ZpShownBefore(h.tick, key) && g.playSound(h.num, h.i, h.x, h.y, h.z, h.sect))
         {
             NNB_ZpNote(h.tick, key);
@@ -1087,7 +1238,7 @@ static inline void NNB_AheadHandOver(nnb_ahead_t &a)
         if (k1 < 0)   // (not drawn in this run: it hit something)
             continue;
         for (int k = 0; k < a.numTs[0] && k0 < 0; k++)
-            if (a.ts[0][k].owner == o.sprite)
+            if (NNB_AheadSameTs(a.ts[0][k], a.ts[1][k1]))
                 k0 = k;
         auto const &t1 = a.ts[1][k1].t;
         int32_t x = t1.x, y = t1.y, z = t1.z;
@@ -1113,6 +1264,18 @@ static inline void NNB_AheadHandOver(nnb_ahead_t &a)
 // (Let go there, every rocket, door and lift of this player's dropped back to
 // the match's, a round trip behind, as often as the state stream ran ticks
 // again: a rocket leapt back mid-air and flew on a round trip late.)
+// A run ahead the game has just had done took so long that this player's
+// next input fell due meanwhile: the game makes it now, before the picture,
+// and the run for it waits until after the picture (the next call of
+// NNB_AheadFrame runs nothing; what was run is drawn on a tick further,
+// NNB_AheadDrawBegin). Left until after the picture, the input was not there
+// for it: the picture was drawn at the end of the tick its clock had passed,
+// the view and what moves held still, and the next picture leapt (Ion Fury,
+// whose run takes 10 to 20 ms, a third of the pictures after one).
+static inline bool NNB_AheadRanSince(uint32_t runs) { return NNB_Ahead().runs != runs; }
+static inline uint32_t NNB_AheadRuns(void) { return NNB_Ahead().runs; }
+static inline void NNB_AheadPutOff(void) { NNB_Ahead().putOff = true; }
+
 static inline void NNB_AheadHold(void)
 {
     // (Nothing to do: the hand-overs the match made meanwhile are seen in the
@@ -1147,11 +1310,22 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g)
     // Once for each new input of this player's (as its own view moves on),
     // or when the match has moved on a few ticks without one: the picture of
     // the last run stays meanwhile.
+    // The match's copies of what a run showed are left out of the picture
+    // the moment the match makes them, run or not. (Looked at only at the
+    // next run, a star the match had just thrown was drawn beside the run's
+    // for up to a tick, from the hand.)
+    NNB_AheadSeeMatch(a, from - 1);
+    if (a.putOff)
+    {
+        a.putOff = false;
+        if (a.runInputEnd >= 0 && from >= a.runFrom && from - a.runFrom < 3)
+            return;
+    }
     int32_t const inputEnd = g.inputEnd();
     if (inputEnd == a.runInputEnd && from - a.runFrom < 3 && from >= a.runFrom)
         return;
 
-    NNB_AheadSeeMatch(a, from - 1);
+    NNB_AheadForgetHeld(a, from - 1);
     NNB_AheadLetGo(a, from);
     bool const want = to > from && (a.numTouched || a.numHeld || g.triggered(from, to));
     if (!want)
@@ -1173,7 +1347,13 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g)
         a.spentSince = now;
     }
     static int const budgetPct = getenv("NNB_AHEADBUDGET") ? atoi(getenv("NNB_AHEADBUDGET")) : NNB_AHEAD_BUDGET_PCT;   // testing aid: another share
-    if (a.spentMs > budgetPct * 10.0)
+    // While this player's own view is the run's (Shadow Warrior's turret,
+    // net_ahead.cpp), a run left out is the view standing still: a larger
+    // share. (At 3.4 ms a run, 40 a second, a turret's runs came to the
+    // share and every few seconds one was left out for 80 ms: the aim stood
+    // still and then leapt on by 28 degrees.)
+    bool const viewIsRuns = a.viewFromRunAt && now - a.viewFromRunAt < 250;
+    if (a.spentMs > budgetPct * (viewIsRuns ? 4 : 1) * 10.0)
     {
         a.skipped++;
         return;
@@ -1331,6 +1511,8 @@ static inline void NNB_AheadDrawBegin(int smoothratio)
     auto &a = NNB_Ahead();
     int32_t const since = a.game && a.runInputEnd >= 0 ? clamp(a.game->inputEnd() - a.runInputEnd, 0, NNB_AHEAD_CARRY + 1) : 0;
     a.smooth = min<int32_t>(clamp(smoothratio, 0, 65536) + since * 65536, (NNB_AHEAD_CARRY + 1) * 65536);
+    if (a.log >= 2 && !g_nnbAhead)   // testing aid: the blend of each picture
+        fprintf(stderr, "ahead: picture at %.1f ms blends %d (%d ticks since the run and %d)\n", timerGetFractionalTicks(), a.smooth, since, smoothratio);
     if (!a.shown || a.drawing || g_nnbAhead)
     {
         NNB_AheadWatch(a);
@@ -1393,7 +1575,10 @@ static inline int32_t NNB_AheadFloorMoved(int sect, int32_t x, int32_t y, int32_
 enum { NNB_AHEAD_VIEWREACH = 72 << 8 };
 static inline int32_t NNB_AheadViewFloorMoved(int sect, int32_t x, int32_t y, int32_t z)
 {
-    return NNB_AheadFloorMoved(sect, x, y, z, NNB_AHEAD_VIEWREACH);
+    int32_t const dz = NNB_AheadFloorMoved(sect, x, y, z, NNB_AHEAD_VIEWREACH);
+    if (dz)
+        NNB_AheadViewFromRun();   // (the view rides a lift as the run has it: a run left out, it stood still)
+    return dz;
 }
 
 // After the picture: the match's sectors and walls back.
@@ -1456,7 +1641,7 @@ static inline void NNB_AheadAddTsprites(void)
         // order), or where one made in it starts.
         bool before = false;
         for (int m = from; m < a.numTs[0]; m++)
-            if (a.ts[0][m].owner == e.owner)
+            if (NNB_AheadSameTs(a.ts[0][m], e))
             {
                 auto const &p = a.ts[0][m].t;
                 t.x = NNB_AheadBlend(p.x, e.t.x, a.smooth);

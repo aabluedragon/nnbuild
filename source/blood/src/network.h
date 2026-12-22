@@ -123,6 +123,7 @@ inline bool netPlayerInGame(int nPlayer)
 }
 
 void netLateJoinUpdate(void);   // main loop: let a waiting player in (host), or stop for one (players)
+void netLateJoinBeforeTick(void); // right before every tick: a newcomer the match takes in without stopping
 // NNBuild: state sync, the host's state repairs a player's in place (network.cpp, glue/nnbresync.h).
 void netResyncUpdate(void);     // main loop: write and send the state (host), take it (player)
 void netResyncSlowTick(void);   // after a tick: a test's slow machine (NNB_SLOW_TICK)

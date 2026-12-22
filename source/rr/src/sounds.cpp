@@ -1127,6 +1127,45 @@ void S_ResyncSettleVoices(bool stop)
     s_resyncVoicesWait = false;
 }
 
+// NNBuild, state sync and the state stream: the game's state is the present's
+// again after the host's was taken (NNB_ResyncSettled, glue/nnbresync.h). A
+// door's looping sound is started and stopped by the game logic, and the
+// door's sound sprite says whether it plays (T1) and from which sprite (T6):
+// a player whose computer jumped over the tick that stopped one heard it for
+// the rest of the match, and one that jumped over a start heard nothing.
+// (Not an ambient sound sprite's: that goes by this computer's viewer.)
+void S_ResyncSettleLoops(void)
+{
+    for (int i = headspritestat[STAT_FX]; i >= 0; i = nextspritestat[i])
+    {
+        if (sprite[i].picnum != MUSICANDSFX)
+            continue;
+        int const num = sprite[i].lotag, sect = sprite[i].sectnum;
+        if ((unsigned)num > (unsigned)g_highestSoundIdx || !g_sounds[num].filename || !(g_sounds[num].m & SF_LOOP)
+            || (unsigned)sect >= (unsigned)numsectors
+            || ((unsigned)sector[sect].lotag < 9 && sector[sect].floorz != sector[sect].ceilingz))
+            continue;
+        int const owner = T6(i);
+        if ((unsigned)owner >= MAXSPRITES)
+            continue;
+        bool playing = false;
+        for (auto const &voice : g_sounds[num].voices)
+            if (voice.id > FX_Ok && voice.owner == owner)
+                playing = true;
+        bool const on = T1(i) == 1 && sprite[owner].statnum != MAXSTATUS;
+        if (playing == on)
+            continue;
+        if (playing)
+            S_StopEnvSound(num, owner);
+        else if (ud.config.SoundToggle)
+            A_PlaySound(num, owner);
+        static bool const loopLog = getenv("NNB_SOUNDLOG") && atoi(getenv("NNB_SOUNDLOG"));
+        if (loopLog)
+            fprintf(stderr, "sound loop %s after a state: %d sprite %d tick %d\n", playing ? "stopped" : "started", num, owner,
+                    (int)g_moveThingsCount);
+    }
+}
+
 // Do not remove this or make it inline.
 void S_StopAllSounds(void)
 {

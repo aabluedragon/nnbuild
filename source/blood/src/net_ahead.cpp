@@ -33,6 +33,15 @@ static int Ahead_Me(void)
     return gMe && gMe->pSprite ? gMe->pSprite->index : -1;
 }
 
+// The player whose body sprite <i> is.
+static int Ahead_PlayerOf(int i)
+{
+    if ((unsigned)i >= kMaxSprites || !IsPlayerSprite(&sprite[i]))
+        return -1;
+    int const p = sprite[i].type - kDudePlayer1;
+    return (unsigned)p < kMaxPlayers && gPlayer[p].pSprite == &sprite[i] ? p : -1;
+}
+
 // A key that does something to the world (fire, use, an item, a weapon) in
 // this player's inputs not played yet; or a thing about where it stands (an
 // item to take, an enemy to hurt, a thing to push).
@@ -97,7 +106,7 @@ static uint64_t Ahead_SpriteHash(int i, uint64_t h)
 
 static nnb_aheadgame_t const g_blAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
-    Ahead_ShowQuote, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, nullptr,
+    Ahead_ShowQuote, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, nullptr, Ahead_PlayerOf,
 };
 
 // Once a picture, before it is drawn (viewDrawScreen).

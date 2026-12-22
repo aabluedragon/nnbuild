@@ -182,6 +182,7 @@ void ctrlRadialWeaponMenu(const ControlInfo *pInput, const bool bReset);
 //                        face, as nobody fires at a screen with nobody on it)
 //   NNB_TESTWEAPON=<n>   chooses weapon n whenever another one is in hand
 //   NNB_TESTRESPAWN=1    presses "use" while dead (a new life in a bloodbath)
+//   NNB_TESTCROUCH=<n>   crouches for the first half of every <n> inputs
 static void ctrlTestAids(GINPUT &input)
 {
     static int const testWalk = getenv("NNB_TESTWALK") ? atoi(getenv("NNB_TESTWALK")) : 0;
@@ -189,9 +190,12 @@ static void ctrlTestAids(GINPUT &input)
     static int const testFire = getenv("NNB_TESTFIRE") ? atoi(getenv("NNB_TESTFIRE")) : 0;
     static int const testWeapon = getenv("NNB_TESTWEAPON") ? atoi(getenv("NNB_TESTWEAPON")) : 0;
     static int const testRespawn = getenv("NNB_TESTRESPAWN") ? atoi(getenv("NNB_TESTRESPAWN")) : 0;
-    if (!(testWalk | testFace | testFire | testWeapon | testRespawn) || !gMe || !gMe->pSprite || !gMe->pXSprite)
+    static int const testCrouch = getenv("NNB_TESTCROUCH") ? atoi(getenv("NNB_TESTCROUCH")) : 0;
+    if (!(testWalk | testFace | testFire | testWeapon | testRespawn | testCrouch) || !gMe || !gMe->pSprite || !gMe->pXSprite)
         return;
     int const nInput = gNetFifoHead[myconnectindex];   // the number of the input being made
+    if (testCrouch > 1 && gMe->pXSprite->health && nInput % testCrouch < testCrouch / 2)
+        gInput.buttonFlags.crouch = 1;
     if (gMe->pXSprite->health == 0)
     {
         if (testRespawn && (nInput & 15) < 2)
@@ -263,7 +267,10 @@ static void ctrlTestAids(GINPUT &input)
         }
     }
     bool const bWeapon = testWeapon > 0 && testWeapon < kWeaponMax;
-    if (bWeapon && gMe->curWeapon != testWeapon)
+    // (Once in two seconds: the state read here is the match's, behind this
+    // player's inputs, and in Blood a weapon's key pressed again with it in
+    // hand changes it: the TNT to the proximity bombs.)
+    if (bWeapon && gMe->curWeapon != testWeapon && gMe->nextWeapon != testWeapon && (nInput % 60) == 0)
         gInput.newWeapon = testWeapon;
     if (testFire && ((nInput / 30) & 1) && (!bWeapon || gMe->curWeapon == testWeapon) && (!testFace || bFacing))
         gInput.buttonFlags.shoot = 1;

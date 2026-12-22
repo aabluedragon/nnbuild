@@ -6728,6 +6728,11 @@ DoPlayerBeginDie(PLAYERp pp)
     if (GodMode)
         return;
 
+    // NNBuild: a death is the match's to tell, its scream as well: never
+    // given early from the match run ahead, for a death the match may not
+    // have (glue/nnbahead.h).
+    NNB_AheadKillTold const told;
+
     // Ensure these are initially locked
     pp->camq16ang = pp->q16ang;
     pp->camq16horiz = pp->q16horiz;
@@ -8175,11 +8180,15 @@ MoveThings(void)
             WeaponCheat(Player + myconnectindex, nullptr);
         }
         // NNB_TESTSO=<n>: player <n> is put on the level's first sector object
-        // that a player can work at tick 80 (a turret before a boat or a tank),
-        // and takes it over as with the Operate key.
+        // that a player can work (a turret before a boat or a tank), and takes
+        // it over as with the Operate key: at tick 80, or at the first tick
+        // after it that it is in the match (one that came in later: every
+        // machine runs that tick with it in the list first).
         static int const testSo = getenv("NNB_TESTSO") ? atoi(getenv("NNB_TESTSO")) : -1;
-        if (testSo >= 0 && testSo < numplayers && movefifoplc == 80 && Player[testSo].SpriteP)
+        static bool testSoDone;
+        if (testSo >= 0 && !testSoDone && testSo < numplayers && movefifoplc >= 80 && Player[testSo].SpriteP)
         {
+            testSoDone = true;
             SECTOR_OBJECTp PlayerOnObject(short sectnum_match);   // track.cpp
             PLAYERp const tp = Player + testSo;
             for (int k = 0; k < 2 * MAX_SECTOR_OBJECTS; k++)
@@ -8386,6 +8395,26 @@ MoveThings(void)
     // bridge in the same phase so train/sector carry does not fight SW's
     // player clipmove and create visible jitter while riding Duke geometry.
     SW_CrossplayMoveForeignMapEffectors();
+
+    // Testing aid: NNB_TESTEXITUSE=1, on every computer of the match (it is
+    // part of the game), makes a player's use key the level's exit switch
+    // (TAG_LEVEL_EXIT_SWITCH, sector.cpp).
+    static int const testExitUse = getenv("NNB_TESTEXITUSE") ? atoi(getenv("NNB_TESTEXITUSE")) : 0;
+    if (testExitUse && !ExitLevel)
+    {
+        extern short Level;
+        short pnum;
+        TRAVERSE_CONNECT(pnum)
+        {
+            if (TEST_SYNC_KEY(Player + pnum, SK_OPERATE))
+            {
+                Level++;
+                ExitLevel = TRUE;
+                FinishedLevel = TRUE;
+                break;
+            }
+        }
+    }
 
     MultiPlayLimits();
 

@@ -2707,6 +2707,7 @@ static int WeaponAttackQav(PLAYER *player, bool alternate)
 // (NNB_ZpWatch), the player's own that fly.
 static void WeaponCatchUp(PLAYER *pPlayer, int nSprite)
 {
+    NNB_AheadFired(nSprite);   // (in a run ahead too)
     spritetype *const pSprite = &sprite[nSprite];
     int const nStat = pSprite->statnum;
     static int const nFireLog = getenv("NNB_FIRELOG") ? atoi(getenv("NNB_FIRELOG")) : 0;   // testing aid
@@ -2749,7 +2750,9 @@ void WeaponProcess(PLAYER *pPlayer)
 {
     bool const bCatchUp = !gWeaponAhead && !g_nnbAhead && netAsync() && numplayers >= 2 && gNetFifoTail > 0
                           && (NNB_ZpMatchOf(gFifoInput[(gNetFifoTail - 1) & 255][pPlayer->nPlayer].syncFlags.zpMatch) & NNB_ZPF_PROJECTILES);
-    if (!bCatchUp)
+    // (What it made is looked at in a run ahead too, and when it is not
+    // moved on: the tile each is known by, NNB_AheadFired.)
+    if (gWeaponAhead || numplayers < 2)
     {
         WeaponProcessTick(pPlayer);
         return;
@@ -2760,7 +2763,12 @@ void WeaponProcess(PLAYER *pPlayer)
     int const nMade = NNB_ZpWatched(made, 64);
     for (int n = 0; n < nMade; n++)
         if ((unsigned)made[n] < kMaxSprites)
-            WeaponCatchUp(pPlayer, made[n]);
+        {
+            if (bCatchUp)
+                WeaponCatchUp(pPlayer, made[n]);
+            else
+                NNB_AheadFired(made[n]);
+        }
 }
 
 static void WeaponProcessTick(PLAYER *pPlayer) {

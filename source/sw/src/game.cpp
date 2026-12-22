@@ -21852,9 +21852,9 @@ StatScreen(PLAYERp mpp)
     // The players only: a host without a window, which does not play, and
     // places nobody took are not listed, and the players fill the table from
     // its first row and column (SW_ScoreRows, as the scoreboard in the match).
-    extern int SW_ScoreRows(int *rows);
+    extern int SW_ScoreRows(int *rows, int *playing);
     int shown[MAX_SW_PLAYERS_REG];
-    int const nshown = SW_ScoreRows(shown);
+    int const nshown = SW_ScoreRows(shown, nullptr);
     rows = cols = nshown;
     mpp = Player + myconnectindex;
 
@@ -22155,7 +22155,13 @@ void MoveLoop(void)
     PredictAdvance();
 
     //While you have new input packets to process...
-    if (!CommEnabled)
+    // A host that never waits for anybody (async) runs a tick in the pass it
+    // makes it, as a host alone does: the buffer is for waiting for the
+    // others' inputs. (With one, a host drew its own player a tick ahead of
+    // its match, from the prediction, while others were in it, and from the
+    // match once nobody was: its view stood still for a tick when the last
+    // player left, and skipped one when somebody came.)
+    if (!CommEnabled || (Net_Async() && myconnectindex == connecthead))
         g_lag.jitter = 0;
 
     // The lockstep loop every game shares (glue/nnblockstep.h).
@@ -22200,6 +22206,8 @@ void MoveLoop(void)
         // one, so look again at whether it is due and its input here.
         if (CommEnabled && SW_NetStreamTick())
             continue;
+        if (CommEnabled)
+            SW_NetBeforeTick();     // a newcomer comes in right before the tick it was named for (latejoin.cpp)
 
         // A tick that was run before and is run again from the host's state
         // (state sync) is silent, leaves this player's view alone, and is not
@@ -23895,6 +23903,14 @@ FunctionKeys(PLAYERp pp)
 
 
     // F7 VIEW control
+    // Testing aid: NNB_TESTF7=<seconds> presses it that long into the level.
+    static int const testF7 = getenv("NNB_TESTF7") ? atoi(getenv("NNB_TESTF7")) : 0;
+    static bool testF7Done;
+    if (testF7 > 0 && !testF7Done && (int)movefifoplc > testF7 * 40)
+    {
+        testF7Done = true;
+        KEY_PRESSED(KEYSC_F7) = 1;
+    }
     if (KEY_PRESSED(KEYSC_F7))
     {
         KEY_PRESSED(KEYSC_F7) = 0;
@@ -24574,6 +24590,7 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     //                      somebody at the screen would: from where this
     //                      player's own view is (the predicted one in a
     //                      network game), towards where the other is drawn;
+    //   NNB_TESTFACE=3     turns steadily, the other way every 60 ticks;
     //   NNB_TESTWALK=3     (with NNB_TESTFACE) walks to within sight of the
     //                      player it faces and stays some way off;
     //   NNB_TESTFIRE=1     holds the fire button for a second, then lets go
@@ -24593,13 +24610,25 @@ getinput(SW_PACKET *loc, SWBOOL tied)
 
         if (testRespawn && dead && (movefifoplc & 15) < 2)
             SET(loc->bits, BIT(SK_SPACE_BAR));
+        // NNB_TESTUSE=<seconds>: presses the use key that long into the level.
+        static int const testUse = getenv("NNB_TESTUSE") ? atoi(getenv("NNB_TESTUSE")) : 0;
+        if (testUse > 0 && (int)movefifoplc >= testUse * 40 && (int)movefifoplc < testUse * 40 + 6)
+            SET(loc->bits, BIT(SK_OPERATE));
+        // NNB_TESTINVKEY=<ticks>: the inventory-right key for 2 ticks of every <ticks>.
+        static int const testInvKey = getenv("NNB_TESTINVKEY") ? atoi(getenv("NNB_TESTINVKEY")) : 0;
+        if (testInvKey > 2 && (int)(movefifoplc % testInvKey) < 2)
+            SET(loc->bits, BIT(SK_INV_RIGHT));
         if (testWalk == 4 && !dead && !tied)
         {
             vel += NORMALKEYMOVE << 1;
             SET(loc->bits, BIT(SK_RUN));
             testTurn = fix16_from_int(48);    // (about a turn a second)
         }
-        if (testFace && !dead)
+        // NNB_TESTFACE=3: turns steadily, 24 a tick, the other way every 60
+        // ticks (a turret's view, which must turn as evenly as the keys do).
+        if (testFace == 3 && !dead)
+            testTurn = ((movefifoplc / 60) & 1) ? -fix16_from_int(24) : fix16_from_int(24);
+        else if (testFace && !dead)
         {
             int best = -1, bestDist = INT32_MAX;
             short o;

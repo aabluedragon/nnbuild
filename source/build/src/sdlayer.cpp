@@ -3534,6 +3534,24 @@ int32_t handleevents(void)
     if (mobile_halted) return 0;
 #endif
 
+    {
+        // Testing aid, every game: NNB_TESTOSD=<seconds>:<command> runs that
+        // console command once, that long after the program started
+        // (a name or colour change in a match, say). A + is a space.
+        static char const *testOsd = getenv("NNB_TESTOSD");
+        static double const testOsdAt = testOsd ? timerGetTicks() + atof(testOsd) * 1000.0 : 0.0;
+        if (testOsd && timerGetTicks() >= testOsdAt && strchr(testOsd, ':'))
+        {
+            char command[256];
+            Bstrncpyz(command, strchr(testOsd, ':') + 1, sizeof(command));
+            for (char *c = command; *c; c++)
+                if (*c == '+')
+                    *c = ' ';
+            testOsd = nullptr;
+            OSD_Dispatch(command);
+        }
+    }
+
 #ifdef __EMSCRIPTEN__
     if (allowBrowserYield && emscripten_get_now() - sdlayer_lastBrowserTurn >= 4.0)
         sdlayer_giveBrowserATurn();

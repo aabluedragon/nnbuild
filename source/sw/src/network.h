@@ -98,6 +98,7 @@ void InitPrediction(PLAYERp pp);
 void PredictAdvance(void);
 void PredictReset(void);
 void PredictRestart(int tick);
+void PredictStartAt(int tick);
 void PredictKeep(int tick, SWBOOL ahead);   // the same when a state of the state stream was taken: the prediction goes on
 unsigned int PredictCursor(void);
 void CorrectPrediction(int actualfifoplc);
@@ -111,6 +112,7 @@ void PredictWeaponBob(struct PANEL_SPRITEstruct *psp, int *x, int *y);
 // where each weapon on screen was drawn last stays with it.
 void PredictWeaponsKeep(void);
 void PredictWeaponsPut(void);
+short PredictInventoryNum(PLAYERp pp);   // the item this player has chosen, with its inputs the match has not run
 int PredictWeaponTraceId(struct PANEL_SPRITEstruct *psp);
 
 // State sync (latejoin.cpp): the tick being run was run before and is run
@@ -268,6 +270,7 @@ void waitforeverybody(void);
 SWBOOL MenuCommPlayerQuit(short quit_player);
 void SendVersion(int version);
 void InitNetPlayerOptions(void);
+void SW_SendPlayerOptions(void);
 void CheckVersion(int GameVersion);
 void SW_SendMessage(short pnum,const char *text);
 void PauseGame(void);

@@ -293,8 +293,7 @@ static int32_t P_SkinStateForAPlayerAction(int32_t aplayerStartFrame, int32_t ap
     }
 }
 
-void P_GetSkinFrame(int32_t skin, int32_t aplayerStartFrame, int32_t aplayerNumFrames,
-                    int32_t *startFrame, int32_t *numFrames, int32_t *viewType)
+static void P_GetSkinStateFrame(int32_t skin, int32_t state, int32_t *startFrame, int32_t *numFrames, int32_t *viewType)
 {
     struct frameinfo { int16_t start, frames, viewtype; };
 
@@ -337,15 +336,21 @@ void P_GetSkinFrame(int32_t skin, int32_t aplayerStartFrame, int32_t aplayerNumF
         { {0,1,5}, {5,1,5}, {10,1,5}, {25,4,5}, {0,1,5}, {0,1,5}, {45,1,5}, {58,5,1}, {62,1,1} },
     };
 
-    int const state = P_SkinStateForAPlayerAction(aplayerStartFrame, aplayerNumFrames);
-
     if ((unsigned)skin >= MAXPLAYERSKINS || skin <= 0 || !P_SkinHasEnemySpriteArt(skin))
         skin = 1;
+    if ((unsigned)state >= SKIN_STATE_COUNT)
+        state = SKIN_STATE_STAND;
 
     frameinfo const f = FURY ? fury[skin < 5 ? skin : 1][state] : tbl[skin][state];
     *startFrame = f.start;
     *numFrames  = f.frames;
     *viewType   = f.viewtype;
+}
+
+void P_GetSkinFrame(int32_t skin, int32_t aplayerStartFrame, int32_t aplayerNumFrames,
+                    int32_t *startFrame, int32_t *numFrames, int32_t *viewType)
+{
+    P_GetSkinStateFrame(skin, P_SkinStateForAPlayerAction(aplayerStartFrame, aplayerNumFrames), startFrame, numFrames, viewType);
 }
 
 static int32_t P_LoWangSourceTile(int32_t state, int32_t curframe, int32_t direction)
@@ -400,23 +405,48 @@ int32_t P_SkinRenderTile(int32_t skin, int32_t aplayerStartFrame, int32_t aplaye
 {
     if (P_SkinHasEnemySpriteArt(skin))
     {
+        int32_t const state = P_SkinStateForAPlayerAction(aplayerStartFrame, aplayerNumFrames);
         int32_t skinStart, skinFrames, skinViewtype;
-        P_GetSkinFrame(skin, aplayerStartFrame, aplayerNumFrames, &skinStart, &skinFrames, &skinViewtype);
+        P_GetSkinStateFrame(skin, state, &skinStart, &skinFrames, &skinViewtype);
         int32_t const skinBase = P_SkinBaseTile(skin);
         int32_t const skinOffset = skinViewtype == 5 ? clamp(direction, 0, 4) : 0;
-        int32_t const tile = skinBase + skinStart + skinOffset + skinViewtype * (klabs(curframe) % skinFrames);
+        int32_t const frame = klabs(curframe) % skinFrames;
+        auto const hasArt = [](int32_t t) { return (unsigned)t < MAXTILES && tilesiz[t].x > 0; };
 
-        // An enemy faces whoever it shoots, so its firing frames were drawn
-        // from the front and the sides only (the Trooper's and the Pig Cop's
-        // have no art from behind). A skinned player kicking seen from behind
-        // had no picture and vanished. Where a frame has no art from this side,
-        // the skin's standing frame from the same side is drawn instead.
-        if ((unsigned)tile < MAXTILES && tilesiz[tile].x > 0)
+        int32_t const tile = skinBase + skinStart + skinOffset + skinViewtype * frame;
+        if (hasArt(tile))
             return tile;
+
+        // The game's own actions name frames it has no picture for: the
+        // Octabrain's and the Commander's float shows frames 1 and 2 from the
+        // front only, the Trooper walks backwards on two of four, and the
+        // Octabrain's and the Commander's dead frame (AOCTADEAD, ACOMMDEAD) is
+        // an empty tile. Drawn as the standing frame, a dead Octabrain stood
+        // up over its blood. So a frame without art is the last earlier frame
+        // of the same action from the same side that has some;
+        for (int32_t f = frame - 1; f >= 0; --f)
+            if (hasArt(skinBase + skinStart + skinOffset + skinViewtype * f))
+                return skinBase + skinStart + skinOffset + skinViewtype * f;
+
+        // a corpse without art is the last picture of the dying that has one
+        // (lying on the ground);
+        if (state == SKIN_STATE_DEAD)
+        {
+            int32_t dyStart, dyFrames, dyViewtype;
+            P_GetSkinStateFrame(skin, SKIN_STATE_DYING, &dyStart, &dyFrames, &dyViewtype);
+            int32_t const dyOffset = dyViewtype == 5 ? clamp(direction, 0, 4) : 0;
+            for (int32_t f = dyFrames - 1; f >= 0; --f)
+                if (hasArt(skinBase + dyStart + dyOffset + dyViewtype * f))
+                    return skinBase + dyStart + dyOffset + dyViewtype * f;
+        }
+
+        // and a firing frame with no art from behind (an enemy faces whoever
+        // it shoots: the Trooper's and the Pig Cop's were drawn from the front
+        // and the sides only) is the standing frame from the same side.
         int32_t standStart, standFrames, standViewtype;
-        P_GetSkinFrame(skin, 0, 1, &standStart, &standFrames, &standViewtype);
+        P_GetSkinStateFrame(skin, SKIN_STATE_STAND, &standStart, &standFrames, &standViewtype);
         int32_t const stand = skinBase + standStart + (standViewtype == 5 ? clamp(direction, 0, 4) : 0);
-        return ((unsigned)stand < MAXTILES && tilesiz[stand].x > 0) ? stand : skinBase + standStart;
+        return hasArt(stand) ? stand : skinBase + standStart;
     }
 
     if (skin == 8)
@@ -435,10 +465,40 @@ int32_t P_SkinWalkAction(void)
     return FURY ? 15 : 20;
 }
 
+// The player's action lying dead (PLYINGDEAD; Ion Fury's PLAYER_DEAD).
+int32_t P_SkinDeadAction(void)
+{
+    return FURY ? 176 : 113;
+}
+
 // Whether the player's action is lying dead (the body rests on the floor).
 int32_t P_SkinActionIsDead(int32_t aplayerStartFrame)
 {
-    return aplayerStartFrame == (FURY ? 176 : 113);
+    return aplayerStartFrame == P_SkinDeadAction();
+}
+
+// The player's sprite has no action for firing a weapon (Duke's APLAYER
+// stands or walks while he shoots: only the kick, PAKICKING, is one), so a
+// skin showed its firing frames for the kick alone. While the weapon in hand
+// goes through its firing (kickback_pic counts on from the shot) and the
+// player stands or walks, the skin is drawn with its attack frames: the
+// action's start frame and the frame in it, in place of <*start>, <*frame>.
+void P_SkinFiringAction(DukePlayer_t const *ps, int32_t *start, int32_t *numFrames, int32_t *frame)
+{
+    if (!ps || ps->kickback_pic == 0 || ps->curr_weapon == KNEE_WEAPON || (unsigned)ps->i >= MAXSPRITES || sprite[ps->i].extra <= 0)
+        return;
+    switch (P_SkinStateForAPlayerAction(*start, *numFrames))
+    {
+        case SKIN_STATE_STAND:
+        case SKIN_STATE_WALK:
+        case SKIN_STATE_WALKBACK:
+            *start = FURY ? 85 : 40;          // PLAYER_BATON, PAKICKING: the attack state
+            *numFrames = 2;
+            *frame = ps->kickback_pic >> 2;   // a frame of the attack every four tics
+            break;
+        default:
+            break;
+    }
 }
 
 int32_t P_SkinReferenceTile(int32_t skin)
@@ -1253,7 +1313,7 @@ void P_DisplayWeapon(int snum)
     auto const pPlayer = g_player[snum].ps;
     auto const pSprite = ((snum == myconnectindex) && (numplayers > 1)) ? &predicted_sprite[pPlayer->i] : &sprite[pPlayer->i];
 
-    if (pPlayer->newowner >= 0 || ud.camerasprite >= 0 || pPlayer->over_shoulder_on > 0 || (sprite[pPlayer->i].pal != 1 && sprite[pPlayer->i].extra <= 0))
+    if ((snum == myconnectindex ? Net_AheadCamera(pPlayer->newowner) : pPlayer->newowner) >= 0 || ud.camerasprite >= 0 || pPlayer->over_shoulder_on > 0 || (sprite[pPlayer->i].pal != 1 && sprite[pPlayer->i].extra <= 0))
         return;
 
     int32_t weaponX = (160) - 90;
@@ -2284,6 +2344,15 @@ void P_GetInput(int snum, bool uncapped)
         static int const testJump = getenv("NNB_TESTJUMP") ? atoi(getenv("NNB_TESTJUMP")) : 0;
         if (testJump > 0 && (int)(movefifoplc % testJump) < 6)
             localInput.bits |= 1 << SK_JUMP;
+        // NNB_TESTCROUCH=<ticks>: crouch for the first half of every <ticks>,
+        // jump for the second (into water and under it, then up and out).
+        // NNB_TESTINVKEY=<ticks>: the inventory-right key for 2 ticks of every <ticks>.
+        static int const testInvKey = getenv("NNB_TESTINVKEY") ? atoi(getenv("NNB_TESTINVKEY")) : 0;
+        if (testInvKey > 2 && (int)(movefifoplc % testInvKey) < 2)
+            localInput.bits |= 1 << SK_INV_RIGHT;
+        static int const testCrouch = getenv("NNB_TESTCROUCH") ? atoi(getenv("NNB_TESTCROUCH")) : 0;
+        if (testCrouch > 1)
+            localInput.bits |= 1 << ((int)(movefifoplc % testCrouch) < testCrouch / 2 ? SK_CROUCH : SK_JUMP);
     }
     localInput.bits |=   BUTTON(gamefunc_Steroids)        << SK_STEROIDS;
     localInput.bits |=   BUTTON(gamefunc_Look_Up)         << SK_LOOK_UP;

@@ -1301,7 +1301,9 @@ static int osdcmd_cvar_set_game(osdcmdptr_t parm)
     else if (!Bstrcasecmp(parm->name, "color"))
     {
         ud.color = G_CheckPlayerColor(ud.color);
-        g_player[0].ps->palookup = g_player[0].pcolor = ud.color;
+        // NNBuild: this player's colour, and in a match the others' view of it
+        // at once (it set player 0's, and told nobody).
+        G_UpdatePlayerFromMenu();
     }
     else if (!Bstrcasecmp(parm->name, "osdscale"))
     {

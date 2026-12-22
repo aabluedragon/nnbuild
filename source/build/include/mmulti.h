@@ -124,7 +124,13 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // the scripts remove with nobody near is not brought back, and one that turns
 // into another tile where it lies is not taken for taken. An 18 program brings
 // both back after 26 seconds, which a 19 one does not.
-#define MMULTI_PROTOCOL 19
+// 20: no-stop joins (a newcomer is taken in while the match runs, its inputs
+// numbered from the tick it comes in at, glue/nnbasync.h), the turning a
+// player has yet to see used (the owed ledger), PowerSlave's --respawn
+// (RSPN) and its grenades and snakes drawn ahead. A 19 program numbers a
+// newcomer's inputs from the tick the host's state was taken and stops the
+// match for it.
+#define MMULTI_PROTOCOL 20
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

@@ -187,26 +187,22 @@ static void G_ScoreIcon(int32_t x, int32_t y, int32_t picnum, int32_t have)
     rotatesprite_(x << 16, y << 16, z, 0, picnum, have ? 0 : 4, 0, RS_AUTO | RS_TOPLEFT, have ? 0 : 128, 0, 0, 0, xdim - 1, ydim - 1);
 }
 
-// The players a score table lists, in slot order, into rows[] (room for
-// MAXPLAYERS); returns how many. Players in the match, and players who have
-// left (their name stays, so their last score shows). Places nobody has taken,
-// and a host without a window, which does not play, are left out. Used by the
-// scoreboard during the match and by the totals at the end of a level
+// The players a score table lists into rows[] (room for MAXPLAYERS); returns
+// how many. Players in the match, then players who have left (their name
+// stays, so their last score shows), each part in slot order; *playing: how
+// many are in the match (glue/nnbscore.h). Places nobody has taken, and a host
+// without a window, which does not play, are left out. Used by the scoreboard
+// during the match and by the totals at the end of a level
 // (G_DisplayMPResultsScreen).
-static int G_ScoreRows(int *rows)
+static int G_ScoreRows(int *rows, int *playing)
 {
     int const bHideHost = RR_ScoreHostHeadless();
     int const nslots = min(g_mostConcurrentPlayers, MAXPLAYERS);
-    int nrows = 0;
-    for (int i = 0; i < nslots; i++)
-    {
-        if (bHideHost && i == connecthead)
-            continue;
-        if (!g_player[i].ps || (!g_player[i].playerquitflag && g_player[i].user_name[0] == 0))
-            continue;
-        rows[nrows++] = i;
-    }
-    return nrows;
+    int dummy;
+    return NNB_ScoreOrder(
+        nslots,
+        [bHideHost](int i) { return !(bHideHost && i == connecthead) && g_player[i].ps && (g_player[i].playerquitflag || g_player[i].user_name[0] != 0); },
+        [](int i) { return g_player[i].playerquitflag != 0; }, rows, playing ? playing : &dummy);
 }
 
 static void G_ShowScores(void)
@@ -216,8 +212,9 @@ static void G_ShowScores(void)
 
     int const bCoop = (g_gametypeFlags[ud.coop] & GAMETYPE_COOP) != 0;
     int const nslots = min(g_mostConcurrentPlayers, MAXPLAYERS);
-    int rows[MAXPLAYERS];
-    int const nrows = G_ScoreRows(rows);
+    int rows[MAXPLAYERS], playing;
+    int const nrows = G_ScoreRows(rows, &playing);
+    int const leftGap = nrows > playing ? 11 : 0;
 
     int yoff = 34;
     if (nrows >= 14)
@@ -237,7 +234,7 @@ static void G_ShowScores(void)
 
     yoff += 10;
 
-    NNB_ScoreBackdrop(BETASCREEN, start_x - 6, score_start_y - 2, ping_x + 21, yoff + 7 * nrows);
+    NNB_ScoreBackdrop(BETASCREEN, start_x - 6, score_start_y - 2, ping_x + 21, yoff + 7 * nrows + leftGap);
 
     minitext(start_x, score_start_y, "#", 8, flags);
     minitext(name_x, score_start_y, "NAME", 8, flags);
@@ -249,6 +246,12 @@ static void G_ShowScores(void)
     for (int r = 0; r < nrows; r++, yoff += 7)
     {
         int const i = rows[r];
+        if (r == playing)
+        {
+            NNB_ScoreRule(start_x - 4, ping_x + 19, yoff + 1);
+            minitext(start_x, yoff + 3, NNB_SCORE_LEFT_TITLE, 8, flags);
+            yoff += leftGap;
+        }
         DukePlayer_t *const p = g_player[i].ps;
         int const present = g_player[i].playerquitflag;
         // A death by another player counts in frags[i][i], one by itself, a
@@ -2453,7 +2456,7 @@ static void G_DisplayMPResultsScreen(void)
     // column: a host without a window, which does not play, and places nobody
     // took are left out (G_ScoreRows, as on the scoreboard in the match).
     int shown[MAXPLAYERS];
-    int const nshown = G_ScoreRows(shown);
+    int const nshown = G_ScoreRows(shown, nullptr);
 
     for (i=0; i<nshown; i++)
     {

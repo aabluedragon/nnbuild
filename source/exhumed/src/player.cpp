@@ -1489,7 +1489,9 @@ void DoKenTest()
 static void PlayerCheckItemRespawnOrDelete(int nItemSprite, int nVal)
 {
     // CHECKME - is order of evaluation correct?
-    if (levelnum <= 20 || nVal >= 25 && (nVal <= 25 || nVal == 50))
+    // NNBuild: on the game's own levels too in a network game whose host
+    // asked for it (--respawn: g_exItemsRespawn).
+    if ((levelnum <= 20 && !g_exItemsRespawn) || nVal >= 25 && (nVal <= 25 || nVal == 50))
     {
         DestroyItemAnim(nItemSprite);
         mydeletesprite(nItemSprite);

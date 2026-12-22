@@ -232,6 +232,17 @@ PredictReset(void)
     NNB_ZpReset();
 }
 
+// A player who came into a running match at tick <tick> without it stopping
+// (latejoin.cpp): its prediction starts there, from its player as it is.
+void
+PredictStartAt(int tick)
+{
+    NNB_PredictReset(&SwPredict, tick);
+    pWeaponAheadReset();
+    NNB_ZpReset();
+    InitPrediction(&Player[myconnectindex]);
+}
+
 // The game's state was replaced by the host's of tick <tick> (state sync,
 // latejoin.cpp): the copy starts again from the game's player as it is now,
 // and predicts from that tick. The view leaves the course it was on gently,
@@ -455,6 +466,36 @@ static short PredictBobVel(PLAYERp pp)
     short bobvel = FindDistance2D(pp->xvect, pp->yvect) >> 15;
     bobvel = bobvel + DIV4(bobvel);
     return min(bobvel, short(128));
+}
+
+// The item this player has chosen (inventory left and right, InventoryKeys),
+// with its inputs the match has not run yet: its status bar and the row of
+// items show it at once; the match has it the round trip later. (A key held
+// counts once, as InventoryKeys counts it.)
+short
+PredictInventoryNum(PLAYERp pp)
+{
+    short num = pp->InventoryNum;
+    if (!PredictionOn || !CommEnabled || pp != Player + myconnectindex || TEST(pp->Flags, PF_DEAD))
+        return num;
+    bool left = FLAG_KEY_PRESSED(pp, SK_INV_LEFT), right = FLAG_KEY_PRESSED(pp, SK_INV_RIGHT);
+    for (int t = (int)movefifoplc; t < pp->movefifoend; t++)
+    {
+        int const bits = pp->inputfifo[t & (MOVEFIFOSIZ - 1)].bits;
+        if (!(bits & BIT(SK_INV_LEFT)))
+            left = true;
+        else if (left)
+            left = false, num--;
+        if (!(bits & BIT(SK_INV_RIGHT)))
+            right = true;
+        else if (right)
+            right = false, num++;
+        if (num < 0)
+            num = MAX_INVENTORY - 1;
+        if (num >= MAX_INVENTORY)
+            num = 0;
+    }
+    return num;
 }
 
 // Once a frame, before the player's panel sprites are drawn.

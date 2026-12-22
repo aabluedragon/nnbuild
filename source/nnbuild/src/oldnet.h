@@ -160,6 +160,7 @@ OLDNET_EXTERN int32_t g_netResyncLoading;    // Player: taking the host's state 
 OLDNET_EXTERN const uint8_t *g_netLoadMem;   // Player: G_LoadPlayer(LATEJOIN_SAVE_SPOT) reads these bytes, not the file.
 OLDNET_EXTERN int32_t g_netLoadMemSize;
 OLDNET_EXTERN int32_t g_netSaveMemHead;      // Host: G_SavePlayer(LATEJOIN_SAVE_SPOT) writes to memory, behind this many free bytes (0: to the file).
+OLDNET_EXTERN int32_t g_netStateWhole;       // With g_dfStore: a newcomer's state (scripts, every variable), not one for a player in the match.
 uint8_t *G_TakeSaveMemory(int32_t *size, int32_t *cap);   // ... and this is that block (free()); NULL if there is none
 void G_GiveSaveMemory(uint8_t *block, int32_t cap);   // a block of that kind for the next one (it is no longer the caller's)
 OLDNET_EXTERN char g_netDesyncReason[64];    // Client: which sync stream first diverged.
@@ -220,6 +221,7 @@ bool Net_AheadRestore(void);      // ... taken back in place, all of this comput
 void Net_AheadInput(int playerNum, input_t *out);   // a player's input of the tick run (movefifoplc)
 void Net_AheadFrame(void);
 void Net_AheadQuoteOver(int32_t *fta, int32_t *ftq);        // net_ahead.cpp: once a picture, before it is drawn
+int Net_AheadCamera(int match);   // net_ahead.cpp: the camera this player's view is drawn from (zero ping)
 bool G_AheadTick(void);           // game.cpp: one tick of the run
 void G_PumpMatchDuringTransfer(void); // game.cpp: host keeps the match going while it waits on a transfer
 OLDNET_EXTERN bool g_pumpMatchDuringTransfer;  // set around the host's join transfers that may pump the match

@@ -263,12 +263,20 @@ static inline void NNB_ZpCatchTsprites(uint32_t now)
         int64_t left = ((int64_t)(c.ms - age) << 16) / c.ms;
         if (c.ease)
             left = (left * left >> 16) * (3 * 65536 - 2 * left) >> 16;
+        // The first of its tsprites is the sprite. One the game adds for it
+        // that lies on the floor (Duke's and Ion Fury's shadow under a
+        // projectile) stays there: lifted with the sprite, a grenade's
+        // shadow hung in the air beside it.
+        bool first = true;
         for (int j = 0; j < spritesortcnt; j++)
             if (tsprite[j].owner == c.sprite)
             {
                 tsprite[j].x += (int32_t)(c.dx * left >> 16);
                 tsprite[j].y += (int32_t)(c.dy * left >> 16);
-                tsprite[j].z += (int32_t)(c.dz * left >> 16);
+                if (first || (unsigned)tsprite[j].sectnum >= (unsigned)numsectors
+                    || tsprite[j].z < getflorzofslope(tsprite[j].sectnum, tsprite[j].x, tsprite[j].y) - 256)
+                    tsprite[j].z += (int32_t)(c.dz * left >> 16);
+                first = false;
             }
     }
 }
@@ -281,10 +289,13 @@ static inline void NNB_ZpBegin(int32_t tick)
     NNB_Zp().from = tick;
 }
 
+static inline void NNB_AheadMatchTick(void);   // nnbahead.h
+
 // The match is about to run a tick (for the first time, or again).
 static inline void NNB_ZpTick(void)
 {
     NNB_Zp().run++;
+    NNB_AheadMatchTick();
 }
 
 // A seed for a tick of the weapon run ahead: the same each time that tick is
@@ -635,8 +646,8 @@ static inline void NNB_ZpAddTsprites(void)
     if (tsWatch >= 0)
         for (int j = 0; j < spritesortcnt; j++)
             if ((unsigned)(tsprite[j].picnum - tsWatch) < (unsigned)tsTiles)
-                fprintf(stderr, "tswatch: at %.1f ms sprite %d at %d %d %d tile %d\n", timerGetFractionalTicks(), tsprite[j].owner, tsprite[j].x,
-                        tsprite[j].y, tsprite[j].z, tsprite[j].picnum);
+                fprintf(stderr, "tswatch: at %.1f ms sprite %d at %d %d %d tile %d (%d)\n", timerGetFractionalTicks(), tsprite[j].owner, tsprite[j].x,
+                        tsprite[j].y, tsprite[j].z, tsprite[j].picnum, j);
 }
 
 #include "nnbahead.h"

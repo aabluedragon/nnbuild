@@ -703,7 +703,7 @@ int32_t G_LoadPlayer(int32_t spot)
         if (sv_readPortableTiles(fil)) goto corrupt;
     }
     else if (kdfread(&g_tile[0], sizeof(tiledata_t), MAXTILES, fil) != MAXTILES) goto corrupt;
-    if (lateJoinSnapshot && g_dfStore)
+    if (lateJoinSnapshot && g_dfStore && !g_netStateWhole)
     {
         // A state taken in place holds no scripts (see G_SavePlayer): this
         // program's own stay, and the tiles point into them again.
@@ -873,7 +873,10 @@ int32_t G_LoadPlayer(int32_t spot)
 
     kclose(fil);
 
-    if (g_player[myconnectindex].ps->over_shoulder_on != 0)
+    // (A state taken in place: the view from behind is this computer's, as
+    // far back as its camera has gone; oldnet.cpp keeps it. Started again
+    // here, ten times a second and at every run ahead, it stayed at the head.)
+    if (g_player[myconnectindex].ps->over_shoulder_on != 0 && !g_netResyncLoading)
     {
         g_cameraDistance = 0;
         g_cameraClock = 0;
@@ -1315,8 +1318,8 @@ int32_t G_SavePlayer(int32_t spot)
         // A state for players in the match (g_dfStore: state sync, the state
         // stream) goes without the scripts: they run the same ones, and
         // reading megabytes of script again for every state took most of
-        // the time of taking one.
-        if (!g_dfStore)
+        // the time of taking one. (A newcomer's has them: g_netStateWhole.)
+        if (!g_dfStore || g_netStateWhole)
         {
             dfwrite(&g_scriptSize,sizeof(g_scriptSize),1,fil);
             dfwrite(&bitptr[0],sizeof(bitptr[0]),(g_scriptSize+7)>>3,fil);

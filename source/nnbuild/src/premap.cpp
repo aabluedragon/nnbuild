@@ -2284,9 +2284,10 @@ int G_EnterLevel(int g)
 
     auto& m = g_mapInfo[mapidx];
 
-    // Shareware plays no user level, but does play one of the game named
-    // with --game.levels (G_CrossplayLevel).
-    bool const userMapAllowed = !VOLUMEONE || G_CrossplayLevel(boardfilename);
+    // NNBuild: shareware plays user levels too (the original refused them):
+    // a server's map rotation has user maps made for the shareware's art
+    // (the owner's request, 2026-12-22).
+    bool const userMapAllowed = true;
 
     if (!userMapAllowed || !Menu_HaveUserMap())
     {

@@ -1539,6 +1539,61 @@ void ProcessFrame(void)
         ~DemoTick() { if (b) BL_DemoTickEnd(); }
     } demoTick(bAhead);
     VanillaModeUpdate();
+    {
+        // Testing aid: NNB_TESTDELIRIUM=<frame> gives every player the
+        // Delirium Shroom at that frame (the dizzy view, with its blur in the
+        // GL renderer). On every computer of a match, in the simulation.
+        static int const testDelirium = getenv("NNB_TESTDELIRIUM") ? atoi(getenv("NNB_TESTDELIRIUM")) : 0;
+        if (testDelirium > 0 && gFrame == testDelirium)
+        {
+            for (int p = connecthead; p >= 0; p = connectpoint2[p])
+                powerupActivate(&gPlayer[p], kPwUpDeliriumShroom);
+            LOG_F(INFO, "Testing aid: every player has the Delirium Shroom (frame %d)", gFrame);
+        }
+        // NNB_TESTAT=<player>,<frame>,<x>,<y>,<z>,<angle> puts that player
+        // there, facing that way, at that frame (as in Duke Nukem 3D and
+        // Redneck Rampage, glue/nnbtestat_eduke.h). On every computer of the
+        // match. NNB_LINKLOG=1 lists the level's links once, by type (9: water
+        // under the floor; where to put a player for a dive).
+        static int ats[4][6], haveAt = -1;
+        if (haveAt < 0)
+        {
+            haveAt = 0;
+            for (char const *e = getenv("NNB_TESTAT"); e && *e && haveAt < 4; e = strchr(e, ';') ? strchr(e, ';') + 1 : "")
+                if (sscanf(e, "%d,%d,%d,%d,%d,%d", &ats[haveAt][0], &ats[haveAt][1], &ats[haveAt][2], &ats[haveAt][3], &ats[haveAt][4], &ats[haveAt][5]) == 6)
+                    haveAt++;
+        }
+        for (int n = 0; n < haveAt; n++)
+        {
+            int const *const at = ats[n];
+            if (gFrame != at[1] || (unsigned)at[0] >= (unsigned)kMaxPlayers || !gPlayer[at[0]].pSprite)
+                continue;
+            PLAYER *const pPlayer = &gPlayer[at[0]];
+            spritetype *const pSprite = pPlayer->pSprite;
+            int16_t nSect = pSprite->sectnum;
+            updatesector(at[2], at[3], &nSect);
+            if (nSect < 0)
+                continue;
+            pSprite->x = at[2], pSprite->y = at[3], pSprite->z = at[4], pSprite->ang = at[5] & 2047;
+            if (nSect != pSprite->sectnum)
+                ChangeSpriteSect(pSprite->index, nSect);
+            xvel[pSprite->index] = yvel[pSprite->index] = 0;
+            zvel[pSprite->index] = 1;   // (a dude that does not move is not moved: it falls from there)
+            pPlayer->q16ang = fix16_from_int(at[5] & 2047);
+        }
+        static bool const linkLog = getenv("NNB_LINKLOG") != nullptr;
+        static int linkLogged = -1;
+        if (linkLog && !bAhead && linkLogged != gGameOptions.nLevel)
+        {
+            linkLogged = gGameOptions.nLevel;
+            fprintf(stderr, "linklog: level %d, %d sectors\n", gGameOptions.nLevel, numsectors);
+            for (int i = 0; i < numsectors; i++)
+                if (gUpperLink[i] >= 0)
+                    fprintf(stderr, "linklog: sector %d link %d under it: marker %d at %d %d %d, floor %d, wall %d at %d %d\n", i, sprite[gUpperLink[i]].type, gUpperLink[i],
+                            sprite[gUpperLink[i]].x, sprite[gUpperLink[i]].y, sprite[gUpperLink[i]].z, sector[i].floorz,
+                            sector[i].wallptr, wall[sector[i].wallptr].x, wall[sector[i].wallptr].y);
+        }
+    }
     if (!bAhead)
     {
         netRewindRecord();   // NNBuild, lag compensation: where every player is at the start of this tick
@@ -2856,6 +2911,7 @@ RESTART:
                                 && !(NNB_LockstepDue(&gNetLag, gNetFifoHead[myconnectindex], gNetFifoTail)
                                      && NNB_LockstepReady(present, gNetFifoTail, [](int p) { return gNetFifoHead[p]; })))
                                 break;
+                            netLateJoinBeforeTick(); // NNBuild: a newcomer comes in right before the tick it was named for
                             ProcessFrame();
                             netStreamAfterTick(); // NNBuild: the host's state goes to the players when one is due
                             netResyncSlowTick(); // NNBuild: a test's slow machine (NNB_SLOW_TICK)

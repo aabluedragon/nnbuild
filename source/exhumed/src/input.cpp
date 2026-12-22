@@ -139,6 +139,10 @@ void GetLocalInput()
         PlayerTestAids(NULL);
         // NNB_TESTFIRE=1 holds the fire button for a second, then lets go for
         // a second.
+        // NNB_TESTCROUCH=<ticks> crouches for the first half of every <ticks>.
+        static int const testCrouch = Bgetenv("NNB_TESTCROUCH") ? Batoi(Bgetenv("NNB_TESTCROUCH")) : 0;
+        if (testCrouch > 1 && PlayerList[nLocalPlayer].nHealth && (int)(totalmoves % testCrouch) < testCrouch / 2)
+            lLocalButtons |= kButtonCrouch;
         static int const testFire = Bgetenv("NNB_TESTFIRE") ? Batoi(Bgetenv("NNB_TESTFIRE")) : 0;
         if (testFire && PlayerList[nLocalPlayer].nHealth && ((totalmoves / 30) & 1))
             lLocalButtons |= kButtonFire;

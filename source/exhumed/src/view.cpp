@@ -101,6 +101,10 @@ struct KexSpritePose
 // KEX renders actor movement smoothly between its 30 Hz game updates. Keep a
 // private previous pose per Build slot and apply it only to tsprite copies in
 // analyzesprites(), so physics, AI, savegames and net state remain exact.
+// NNBuild: in classic sessions too since 1.0.60. Without it everything that
+// moves stepped 30 times a second at 60 pictures a second: other players,
+// enemies, everybody's projectiles (a grenade thrown by another player
+// juddered beside this player's own, which the match run ahead blends).
 static KexSpritePose s_kexSpritePose[MAXSPRITES];
 static int s_kexSpriteSmoothRatio = 65536;
 static constexpr int kKexSpriteInterpolationMaxDelta = 8192;
@@ -122,9 +126,6 @@ void KexView_SpriteDeleted(int16_t nSprite)
 
 void KexView_SnapshotSprites(void)
 {
-    if (!g_kexMode)
-        return;
-
     for (int nSprite = 0; nSprite < MAXSPRITES; nSprite++)
     {
         KexSpritePose &pose = s_kexSpritePose[nSprite];
@@ -365,7 +366,7 @@ static void analyzesprites()
 
     // What this player's own shots hit (glue/nnbzeroping.h) is added last,
     // smoothed or not.
-    if (!g_kexMode || s_kexSpriteSmoothRatio >= 65536)
+    if (s_kexSpriteSmoothRatio >= 65536)
     {
         NNB_ZpAddTsprites();
         return;
@@ -637,7 +638,7 @@ static void DrawView_(int smoothRatio)
     if (PlayerList[nLocalPlayer].nSprite < 0)
         return;
 
-    s_kexSpriteSmoothRatio = g_kexMode ? clamp(smoothRatio, 0, 65536) : 65536;
+    s_kexSpriteSmoothRatio = clamp(smoothRatio, 0, 65536);
     int playerX;
     int playerY;
     int playerZ;
@@ -719,6 +720,11 @@ static void DrawView_(int smoothRatio)
         nAngle = q16angle_interpolate16(PlayerList[nLocalPlayer].q16oangle, PlayerList[nLocalPlayer].q16angle, smoothRatio);
         bPredicted = ExNet_PredictView(&playerX, &playerY, &playerZ, eyeHeight, &nSector, &nFeetSect, &nAngle, &nPredictedPan) != 0;
         ExNet_RunWeaponAhead();     // --zeroping (gun.cpp)
+        // Testing aid: NNB_VIEWLOG=1 prints this player's view, picture by picture.
+        static bool const viewLog = Bgetenv("NNB_VIEWLOG") != nullptr;
+        if (viewLog)
+            fprintf(stderr, "viewlog: at %.1f ms view z %d xy %d %d sector %d predicted %d eye %d (match %d) tick %d\n", timerGetFractionalTicks(), playerZ,
+                    playerX, playerY, nSector, (int)bPredicted, eyeHeight, eyelevel[nLocalPlayer], (int)totalmoves);
 
         if (!bCamera)
         {

@@ -7303,6 +7303,10 @@ static void Menu_RunInput_EntryString_Submit(/*MenuEntry_t *entry, */MenuString_
     {
         if (object->variable)
             strncpy(object->variable, object->editfield, object->bufsize);
+        // NNBuild: a new name goes to the other players at once (it went
+        // only with the next colour or option change).
+        if (object == &MEO_PLAYER_NAME)
+            G_UpdatePlayerFromMenu();
     }
 
     object->editfield = NULL;

@@ -56,6 +56,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "replace.h"
 #include "screen.h"
 #include "sectorfx.h"
+#include "seq.h"
 #include "tile.h"
 #include "trig.h"
 #include "view.h"
@@ -104,6 +105,12 @@ struct VIEW {
     char at72; // underwater
     short at73; // sprite flags
     SPRITEHIT at75;
+    // NNBuild: the player's body as the prediction has it: the sequence its
+    // posture and speed give it (the last step of playerProcess), and the
+    // picture and height that sequence put on it (fakePlayerProcess).
+    int nBodySeq;
+    int nBodyTile;
+    int nBodyYrepeat;
 };
 
 VIEW gPrevView[kMaxPlayers];
@@ -338,6 +345,9 @@ void viewInitializePrediction(void)
     predict.at3c = gMe->zViewVel;
     predict.at40 = gMe->zWeapon;
     predict.at44 = gMe->zWeaponVel;
+    predict.nBodySeq = seqGetID(3, gMe->pSprite->extra);
+    predict.nBodyTile = gMe->pSprite->picnum;
+    predict.nBodyYrepeat = gMe->pSprite->yrepeat;
     predictOld = predict;
     if (numplayers != 1)
     {
@@ -353,9 +363,19 @@ static void viewPredictTick(int32_t nTick, nnb_predictat_t *pAt)
     predictOld = predict;
     short bakCstat = gMe->pSprite->cstat;
     gMe->pSprite->cstat = 0;
+    // NNBuild: the body measured with the picture the prediction has on it
+    // (its top and bottom: GetSpriteExtents), not the match's, for the tick.
+    short const bakPicnum = gMe->pSprite->picnum;
+    uint8_t const bakYrepeat = gMe->pSprite->yrepeat;
+    gMe->pSprite->picnum = predict.nBodyTile;
+    gMe->pSprite->yrepeat = predict.nBodyYrepeat;
     fakePlayerProcess(gMe, pInput);
+    gMe->pSprite->picnum = predict.nBodyTile;
+    gMe->pSprite->yrepeat = predict.nBodyYrepeat;
     fakeActProcessSprites();
     gMe->pSprite->cstat = bakCstat;
+    gMe->pSprite->picnum = bakPicnum;
+    gMe->pSprite->yrepeat = bakYrepeat;
     WeaponAheadPlace(nTick, { predictOld.at50, predictOld.at54, predictOld.at58 }, predictOld.at68, fix16_to_int(predict.at30), predict.at2c,
                      predict.at20, predictOld.at40, predictOld.at72);
     pAt->x = predict.at50;
@@ -707,6 +727,77 @@ void fakePlayerProcess(PLAYER *pPlayer, GINPUT *pInput)
                 predict.at72 = 0;
         }
     }
+    // NNBuild: the sequence the match gives the body for this posture and
+    // speed (the last step of playerProcess), whose first picture it shows at
+    // once (seqSpawn, UpdateSprite). A crouching body's picture stands lower
+    // than a standing one's: the match lets the body fall to the floor (a
+    // picture of another height sets kPhysFalling), 21 pixels in a sixth of a
+    // second, and the eye with it. The prediction kept the standing picture
+    // until the match's tick came, then took the fall from it at once: the
+    // view jumped by half of it at every crouch and every stand.
+    int const nType = kDudePlayer1 - kDudeBase;
+    int const nSeq = dudeInfo[nType].seqStartID
+                   + (predict.at48 == kPostureSwim ? 9 : predict.at48 == kPostureCrouch ? 10 : nSpeed ? 8 : 0);
+    if (nSeq != predict.nBodySeq)
+    {
+        int nTile, nYrepeat;
+        if (seqFirstFrame(nSeq, &nTile, &nYrepeat) && (unsigned)nTile < MAXTILES)
+        {
+            int const nScale = xsprite[pSprite->extra].scale;
+            if (nYrepeat && nScale)
+                nYrepeat = ClipRange(mulscale8(nYrepeat, nScale), 0, 255);
+            if ((predict.at73 & kPhysGravity)
+                && (tilesiz[predict.nBodyTile].y != tilesiz[nTile].y || picanm[predict.nBodyTile].yofs != picanm[nTile].yofs
+                    || (nYrepeat && nYrepeat != predict.nBodyYrepeat)))
+                predict.at73 |= kPhysFalling;
+            predict.nBodyTile = nTile;
+            if (nYrepeat)
+                predict.nBodyYrepeat = nYrepeat;
+        }
+        predict.nBodySeq = nSeq;
+    }
+}
+
+// CheckLink(spritetype *) (warp.cpp) for the prediction's copy of the player:
+// the copy's place and sector only (the sprite is the player's own, put back
+// whole after the predicted move: no sector list, sound or blend is touched).
+static int fakeCheckLink(spritetype *pSprite)
+{
+    int const nSector = pSprite->sectnum;
+    if ((unsigned)nSector >= (unsigned)numsectors)
+        return 0;
+    int const nUpper = gUpperLink[nSector], nLower = gLowerLink[nSector];
+    if (nUpper >= 0)
+    {
+        spritetype const *pUpper = &sprite[nUpper];
+        int const z = pUpper->type == kMarkerUpLink ? pUpper->z : getflorzofslope(nSector, pSprite->x, pSprite->y);
+        if (z <= pSprite->z && (unsigned)pUpper->owner < kMaxSprites && (unsigned)sprite[pUpper->owner].sectnum < (unsigned)numsectors)
+        {
+            spritetype const *pOther = &sprite[pUpper->owner];
+            pSprite->sectnum = pOther->sectnum;
+            pSprite->x += pOther->x - pUpper->x;
+            pSprite->y += pOther->y - pUpper->y;
+            int const z2 = pOther->type == kMarkerLowLink ? pOther->z : getceilzofslope(pSprite->sectnum, pSprite->x, pSprite->y);
+            pSprite->z += z2 - z;
+            return pUpper->type;
+        }
+    }
+    if (nLower >= 0)
+    {
+        spritetype const *pLower = &sprite[nLower];
+        int const z = pLower->type == kMarkerLowLink ? pLower->z : getceilzofslope(nSector, pSprite->x, pSprite->y);
+        if (z >= pSprite->z && (unsigned)pLower->owner < kMaxSprites && (unsigned)sprite[pLower->owner].sectnum < (unsigned)numsectors)
+        {
+            spritetype const *pOther = &sprite[pLower->owner];
+            pSprite->sectnum = pOther->sectnum;
+            pSprite->x += pOther->x - pLower->x;
+            pSprite->y += pOther->y - pLower->y;
+            int const z2 = pOther->type == kMarkerUpLink ? pOther->z : getflorzofslope(pSprite->sectnum, pSprite->x, pSprite->y);
+            pSprite->z += z2 - z;
+            return pLower->type;
+        }
+    }
+    return 0;
 }
 
 void fakeMoveDude(spritetype *pSprite)
@@ -854,6 +945,38 @@ void fakeMoveDude(spritetype *pSprite)
         {
             predict.at58 += ((vc*4)/2)>>8;
             predict.at64 += vc;
+        }
+    }
+    // NNBuild: through a link at once (--zeroping environment): under the
+    // water and out of it, down or up a stacked sector. The match's MoveDude
+    // crosses one here (CheckLink); the prediction did not, so the view stayed
+    // at the surface (the floor of the sector above) until the match took the
+    // player through, and then jumped. The same steps on the prediction's copy;
+    // what else the crossing does (bubbles, the listener's place) is the match's.
+    if (NNB_ZpShown() & NNB_ZPF_ENVIRONMENT)
+    {
+        pTempSprite->z = predict.at58;
+        if (fakeCheckLink(pTempSprite))
+        {
+            // As the match's playerCorrectInertia and viewCorrectViewOffsets:
+            // the eye's and the weapon's heights go with the player (they
+            // follow it on a spring: the eye stayed at the surface, then
+            // fell 12000 units), and so does the place the picture blends
+            // from (the view slid across the map from the link to its other end).
+            int const dx = pTempSprite->x - predict.at50, dy = pTempSprite->y - predict.at54, dz = pTempSprite->z - predict.at58;
+            predict.at38 += dz;
+            predict.at40 += dz;
+            predictOld.at50 += dx;
+            predictOld.at54 += dy;
+            predictOld.at58 += dz;
+            predictOld.at38 += dz;
+            predictOld.at40 += dz;
+            predictOld.at68 = pTempSprite->sectnum;
+            predict.at50 = pTempSprite->x;
+            predict.at54 = pTempSprite->y;
+            predict.at58 = pTempSprite->z;
+            predict.at68 = pTempSprite->sectnum;
+            GetZRange(pTempSprite, &ceilZ, &ceilHit, &floorZ, &floorHit, wd, CLIPMASK0, PARALLAXCLIP_CEILING|PARALLAXCLIP_FLOOR);
         }
     }
     GetSpriteExtents(pTempSprite, &top, &bottom);
@@ -2799,24 +2922,19 @@ static bool viewScoreInMatch(int nPlayer)
     return false;
 }
 
-// NNBuild: the players a score table lists, in slot order, into nRows[] (room
-// for kMaxPlayers); returns how many. Players in the match, and players who
-// have left (their name stays, so their last score shows). Places nobody has
-// taken, spectators and a host without a window, which do not play, are left
-// out. Used by the scoreboard during the match and by the table at its end
-// (CKillMgr::Draw, endgame.cpp).
-int viewScoreRows(int *nRows)
+// NNBuild: the players a score table lists into nRows[] (room for
+// kMaxPlayers); returns how many. Players in the match, then players who have
+// left (their name stays, so their last score shows), each part in slot
+// order; *pPlaying: how many are in the match (glue/nnbscore.h). Places nobody
+// has taken, spectators and a host without a window, which do not play, are
+// left out. Used by the scoreboard during the match and by the table at its
+// end (CKillMgr::Draw, endgame.cpp).
+int viewScoreRows(int *nRows, int *pPlaying)
 {
-    int nCount = 0;
-    for (int i = 0; i < kMaxPlayers; i++)
-    {
-        if (viewPlayerWatchesOnly(i))
-            continue;
-        if (!viewScoreInMatch(i) && gProfile[i].name[0] == 0)
-            continue;
-        nRows[nCount++] = i;
-    }
-    return nCount;
+    int nDummy;
+    return NNB_ScoreOrder(
+        kMaxPlayers, [](int i) { return !viewPlayerWatchesOnly(i) && (viewScoreInMatch(i) || gProfile[i].name[0] != 0); },
+        [](int i) { return viewScoreInMatch(i); }, nRows, pPlaying ? pPlaying : &nDummy);
 }
 
 // A name in the list: at most 14 letters, in capitals as on the frag bar.
@@ -2829,13 +2947,18 @@ static const char *viewScoreName(int nPlayer, char *pBuf)
 
 void viewDrawScoreboard(void)
 {
-    if (gGameOptions.nGameType == kGameTypeSinglePlayer || gNetPlayers < 2 && numplayers < 2)
+    if (gGameOptions.nGameType == kGameTypeSinglePlayer)
         return;
 
     int const kScoreFont = 4;   // the font of the frag bar, which takes the player colours
     bool const bCoop = gGameOptions.nGameType == kGameTypeCoop;
-    int nRows[kMaxPlayers];
-    int const nCount = viewScoreRows(nRows);
+    int nRows[kMaxPlayers], nPlaying;
+    int const nCount = viewScoreRows(nRows, &nPlaying);
+    // (A list of one. Alone in the match after the others left, a player still
+    // sees them, below the line.)
+    if (nCount < 2)
+        return;
+    int const nLeftGap = nCount > nPlaying ? 13 : 0;
 
     int const x0 = 28;            // #
     int const xName = x0 + 12;
@@ -2849,7 +2972,7 @@ void viewDrawScoreboard(void)
 
     viewDrawText(1, levelGetTitle(), 160, y - 22, -128, 0, 1, 1);
 
-    NNB_ScoreBackdrop(2229, x0 - 6, y - 4, xPing + 28, y + 11 + nRowH * nCount + ((bCoop || bTeams) ? 11 : 1));
+    NNB_ScoreBackdrop(2229, x0 - 6, y - 4, xPing + 28, y + 11 + nRowH * nCount + nLeftGap + ((bCoop || bTeams) ? 11 : 1));
 
     int const nHead = 5;   // pal of the headings
     // (this font has no "#": the numbers have no heading)
@@ -2865,6 +2988,12 @@ void viewDrawScoreboard(void)
     for (int r = 0; r < nCount; r++, y += nRowH)
     {
         int const i = nRows[r];
+        if (r == nPlaying)
+        {
+            NNB_ScoreRule(x0 - 4, xPing + 26, y);
+            viewDrawText(kScoreFont, NNB_SCORE_LEFT_TITLE, x0, y + 3, -128, nHead, 0, 1);
+            y += nLeftGap;
+        }
         PLAYER *pPlayer = &gPlayer[i];
         bool const bPresent = viewScoreInMatch(i);
 
@@ -5479,6 +5608,12 @@ RORHACK:
             polymer_setanimatesprites(viewProcessSprites, cX, cY, cZ, fix16_to_int(cA), gInterpolate);
 #endif
         yax_preparedrawrooms();
+        // Testing aid: NNB_VIEWLOG=1 prints the view's place and angle,
+        // picture by picture (a view that moves in fits).
+        static bool const viewLog = getenv("NNB_VIEWLOG") != nullptr;
+        if (viewLog)
+            fprintf(stderr, "viewlog: at %.1f ms view z %d xy %d %d ang %.3f blend %d\n", timerGetFractionalTicks(), cZ, cX, cY,
+                    fix16_to_float(cA), (int)gInterpolate);
         renderDrawRoomsQ16(cX, cY, cZ, cA, q16horiz + fix16_from_int(defaultHoriz) + deliriumPitchI, nSectnum);
         UpdateGotSectorSectorFX();
         yax_drawrooms(viewProcessSprites, nSectnum, 0, gInterpolate);
@@ -5530,7 +5665,9 @@ RORHACK:
 #ifdef USE_OPENGL
             else
             {
-                if (videoGetRenderMode() == REND_POLYMOST && gDeliriumBlur)
+                // (NNBuild: only where there is an accumulation buffer; a GL
+                // without one, as a core profile, has no glAccum.)
+                if (videoGetRenderMode() == REND_POLYMOST && gDeliriumBlur && glAccum)
                 {
                     if (!bDeliriumOld)
                     {

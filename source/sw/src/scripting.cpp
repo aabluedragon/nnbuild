@@ -33,6 +33,7 @@ See the GNU General Public License for more details.
 #include "names2.h"
 #include "panel.h"
 #include "game.h"
+#include "config.h"   // CommPlayerName
 #include "network.h"
 #include "menus.h"
 #include "sounds.h"
@@ -263,10 +264,42 @@ static const nnbjs_services_t s_swServices = {
     nullptr,
 };
 
+// name <new name>: this player's name, on every computer at once (as the "name"
+// line of the message console, SW_SetPlayerName).
+static int osdcmd_name(osdcmdptr_t parm)
+{
+    bool SW_SetPlayerName(const char *name);
+    if (parm->numparms < 1)
+    {
+        OSD_Printf("\"name\" is \"%s\"\n", CommPlayerName);
+        return OSDCMD_OK;
+    }
+    char name[64] = {};
+    for (int i = 0; i < parm->numparms; i++)
+    {
+        if (i)
+            Bstrncat(name, " ", sizeof(name) - Bstrlen(name) - 1);
+        Bstrncat(name, parm->parms[i], sizeof(name) - Bstrlen(name) - 1);
+    }
+    if (SW_SetPlayerName(name))
+        OSD_Printf("name %s\n", CommPlayerName);
+    return OSDCMD_OK;
+}
+
+// "quit": leaves as the game's own console's quit does (a network game: the
+// others see this player leave), as in every other game.
+static int osdcmd_quit(osdcmdptr_t)
+{
+    CON_Quit();
+    return OSDCMD_OK;
+}
+
 void SW_ScriptInit(void)
 {
     OSD_RegisterFunction("changelevel", "changelevel <level>: goes to level 1-28 (1-4 in the shareware episode);"
                          " in a network game the host changes it for everybody", osdcmd_changelevel);
+    OSD_RegisterFunction("name", "name <new name>: change your multiplayer nickname (the others see it at once)", osdcmd_name);
+    OSD_RegisterFunction("quit", "quit: leaves the game (a network game: the match goes on without you)", osdcmd_quit);
     NNBJS_SetGenericMode(1);
     NNBJS_SetServices(&s_swServices);
     NNBJS_Init();

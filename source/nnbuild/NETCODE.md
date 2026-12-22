@@ -384,6 +384,28 @@ Vienna Ion Fury server, most of it the joiner loading the game.)
 7. All meet at the `Net_WaitForPlayers` ready barrier (`playerreadyflag`).
    The host logs how long the match stopped ("the match stopped for N ms").
 
+**No stop at all (1.0.60, protocol 20, async matches; `--lockstep` keeps the
+stop above).** Steps 6 and 7 are gone: nobody waits for the newcomer. The host
+writes the state at a tick and names the tick at which the newcomer comes in,
+one it has not yet sent (Duke and Ion Fury `movefifosendplc`); every machine
+takes the newcomer into the match right before it runs that tick (Duke
+`oldnet.cpp`, RR `net.cpp`, SW `latejoin.cpp` `HostTakeInNoStop` /
+`SW_NetBeforeTick`, Blood `network.cpp`, PowerSlave `nnbnet.cpp`
+`ExNet_NoStopAdmit` / `ExNet_NoStopEnter`). The newcomer holds the host's tick
+packets that come while it loads (`s_heldTicks`, and its state stream packets,
+`s_heldStream`, in RR and Blood; Blood reads no packet while `gNetJoining`) and
+plays them after the load. Its inputs are numbered from the come-in tick, on
+the host (`NNB_AsyncArrived` from there) and on the newcomer alike (RR and Duke
+step the input clock back by the held ticks): numbered from the tick the state
+was taken, every later input of the newcomer's was filed a few ticks wrong and
+played before its own prediction did (Blood's crouch jumped). An async host
+keeps no buffer of ticks in Duke, RR and SW (it drew its own player from the
+prediction a tick ahead, and lost a tick of view at every leave). PowerSlave's
+late-join state has `RWND` (lag compensation's record) and `RSPN`
+(`--respawn`); test with `jl-exhumed.sh`-style runs: host and a first player,
+that player quits, a second joins into the freed slot. `tests/sw/udp_delay.py`
+`UDP_STALL=<every ms>:<ms>` holds the line now and then.
+
 **What the catch-up needs that the old join did not.** The joiner now runs
 game ticks on the loaded state, so anything those ticks read that a load does
 not restore has to match the host's (each of these desynced or crashed it):
@@ -528,6 +550,11 @@ input FIFO (Duke `oldnet.cpp`, RR `net.cpp`, SW `network.cpp`, Blood
   chose none) is carried into the player's next tick. The host decodes each
   player's input against that player's previous input (Duke, RR and SW send
   changes), not against the FIFO row, which may hold a stand-in.
+- **What the player owes the match** (`nnb_asyncowed_t`, 1.0.60): the turning
+  and looking of an input the host played as a stand-in is carried into the
+  player's next tick by the host; the player keeps the same ledger of its own
+  inputs so that its prediction plays that turn where the host will, not
+  twice and not never (a late input jerked Ion Fury's view back and forth).
 - **Player.** Its own input goes into its own FIFO at once, so the prediction
   plays it, and to the host. The host's tick inputs carry what the match used
   for it, and that replaces it (a row already replaced is not written over
@@ -1288,14 +1315,42 @@ run, so it is never drawn from it (`mayShow`).
 - **A state load is not a reset** (`NNB_AheadHold`): when the match goes back
   a few ticks to take the host's state, what the run showed stays and the next
   run goes on from it; only a new level or game resets it.
+- **Projectiles drawn from the run** (1.0.60): a run's two pictures are
+  blended only between the same object, the same sprite number made at the
+  same tick (`ts_t::born`, `NNB_AheadSameTs`): a projectile that ended in a
+  tick and a new one made in its slot in that tick were blended into each
+  other (PowerSlave's flames swept back 1700 units). The hand-over to the
+  match's copy prefers the run's sprite of the same number before the nearest
+  (the cobra staff's eight parts slid 400 units), and a slot held for a
+  hand-over is let go when the match makes a new sprite in it at a later tick
+  (`matchTickNow`; a new flame in an old flame's slot skipped its hand-over and
+  leapt). PowerSlave draws its grenades and snakes from the run (statnum
+  200–202; a snake's owner is a run record: `Ahead_OwnerOf`), and blends every
+  sprite between ticks in classic sessions too (the KEX bridge,
+  `KexView_SnapshotSprites`); a player's `tclocks` is set from the wall clock
+  when ticks run, so the blend is not pinned at the newest tick.
+- **The view is the run's** (`NNB_AheadViewFromRun`, 1.0.60): while this
+  player's view comes from the run (SW on a turret, `SW_AheadView`; a lift it
+  rides, `NNB_AheadViewFloorMoved`) the budget is four times as large. Left out
+  for lack of time, the turret's aim coasted on the last turn for 80 ms and
+  then leapt 28 degrees.
 - **Test aids**: `NNB_AHEADLOG=1` (each run: ticks, times, what differed),
   `NNB_AHEADLEAK=1`, `NNB_AHEADOFF=1` (no run), `NNB_AHEADBUDGET=<percent>`,
   `NNB_FIRELOG=1/2/3` (the ledger; 2 "projectile made"; 3 in Blood every
   sprite a weapon made), SW `NNB_TESTSO=<player>` (puts that player on the
   first turret at tick 80) and `NNB_TESTGIVE=1` (every player gets every
   weapon and its ammo), `NNB_VIEWLOG=1` (Duke and SW: the view, picture by
-  picture, with the blend), SW `NNB_PANELLOG=1`, `NNB_SOUNDLOG=1`,
-  `NNB_TSWATCH=<tile>`, Ion Fury `NNB_RESPAWNLOG=1`.
+  picture, with the blend; RR and Blood too), SW `NNB_PANELLOG=1`,
+  `NNB_SOUNDLOG=1`, `NNB_TSWATCH=<tile>`, Ion Fury `NNB_RESPAWNLOG=1`, SW
+  `NNB_TESTFACE=3` (a steady turn, the other way every 60 ticks),
+  `NNB_TESTAT=<player>,<tick>,<x>,<y>,<z>,<angle>` (Duke, Ion Fury, RR:
+  `glue/nnbtestat_eduke.h`; Blood by frame, with `NNB_LINKLOG=1` listing the
+  level's links), `NNB_TESTCROUCH=<ticks>` (Duke, RR, Blood: into water and
+  out). Going under water and out is predicted in every game: Duke and RR
+  copy the water's transports on the prediction's copy, Blood its links
+  (`fakeCheckLink`, moving the eye's spring and the picture's blend with the
+  player, as `playerCorrectInertia` does), SW and PowerSlave run their own
+  code on the copy.
 
 ## 4e. Demos (`source/glue/nnbdemo.h`, every game)
 

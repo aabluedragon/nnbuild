@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "duke3d.h"
 #include "viewtrace.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
+#include "nnbtestat_eduke.h"
 //#include "types.h"
 #include "scriplib.h"
 //#include "file_lib.h"
@@ -1873,8 +1874,9 @@ void G_AddUserQuote(const char *daquote)
 {
     int i;
 
-    // The match run ahead (glue/nnbahead.h) says nothing.
-    if (g_nnbAhead)
+    // The match run ahead (glue/nnbahead.h) says nothing; a tick run again
+    // after the host's state was taken said this the first time.
+    if (g_nnbAhead || Net_ResyncQuiet())
         return;
 
     // Crash prevention.
@@ -2993,8 +2995,9 @@ void G_DisplayRest(int smoothratio)
     {
         if (ud.overhead_on != 2)
         {
-            if (pp->newowner >= 0)
-                G_DrawCameraText(pp->newowner);
+            int const camera = screenpeek == myconnectindex ? Net_AheadCamera(pp->newowner) : pp->newowner;   // (as the view: G_DrawRooms)
+            if (camera >= 0)
+                G_DrawCameraText(camera);
             else
             {
                 P_DisplayWeapon(screenpeek);
@@ -3064,8 +3067,12 @@ void G_DisplayRest(int smoothratio)
         }
     }
 
-    if (pp->invdisptime > 0)
-        G_DrawInventory(pp);
+    {
+        DukePlayer_t shown;   // (this player's own choice of item at once: Net_HudPlayer)
+        DukePlayer_t *const hp = Net_HudPlayer(screenpeek, &shown);
+        if (hp->invdisptime > 0)
+            G_DrawInventory(hp);
+    }
 
     G_DrawFrags();
 
@@ -3926,7 +3933,11 @@ void G_DrawRooms(int snum,int smoothratio)
         }
 #endif
 
-        if (p->newowner < 0)
+        // NNBuild: the camera this player switched to (or left) is drawn at
+        // once, from the match run ahead (zero ping environment).
+        int const camera = snum == myconnectindex ? Net_AheadCamera(p->newowner) : p->newowner;
+
+        if (camera < 0)
         {
             G_CalculateCameraInterpolation(p, &ud.camerapos, &ud.cameraq16ang, &ud.cameraq16horiz, &ud.camerasect, smoothratio);
 
@@ -3935,13 +3946,13 @@ void G_DrawRooms(int snum,int smoothratio)
         } 
         else
         {
-            vec3_t const camVect = G_GetCameraPosition(p->newowner, smoothratio);
+            vec3_t const camVect = G_GetCameraPosition(camera, smoothratio);
 
             // Looking through viewscreen
             ud.camerapos = camVect;
-            ud.cameraq16ang = fix16_from_int(sprite[p->newowner].ang) + fix16_from_int(p->look_ang);
-            ud.cameraq16horiz = fix16_from_int(100 + sprite[p->newowner].shade);
-            ud.camerasect = sprite[p->newowner].sectnum;
+            ud.cameraq16ang = fix16_from_int(sprite[camera].ang) + fix16_from_int(p->look_ang);
+            ud.cameraq16horiz = fix16_from_int(100 + sprite[camera].shade);
+            ud.camerasect = sprite[camera].sectnum;
         }
         
         ceilZ = actor[p->i].ceilingz;
@@ -3955,8 +3966,8 @@ void G_DrawRooms(int snum,int smoothratio)
 
         if (sprite[p->i].pal == 1) ud.camerapos.z -= (18<<8);
 
-        if (p->newowner >= 0)
-            ud.cameraq16horiz = fix16_from_int(100+sprite[p->newowner].shade);
+        if (camera >= 0)
+            ud.cameraq16horiz = fix16_from_int(100+sprite[camera].shade);
         else if (p->spritebridge == 0)
         {
             if (ud.camerapos.z < (p->truecz + (4<<8))) ud.camerapos.z = ceilZ + (4<<8);
@@ -3965,7 +3976,7 @@ void G_DrawRooms(int snum,int smoothratio)
 
         // NNBuild: on a lift this player has started, the view rides it as it
         // is drawn (zero ping, NNB_AheadFloorMoved).
-        if (p->newowner < 0)
+        if (camera < 0)
             ud.camerapos.z += NNB_AheadViewFloorMoved(ud.camerasect, ud.camerapos.x, ud.camerapos.y, ud.camerapos.z);
 
         while (ud.camerasect >= 0)
@@ -4049,9 +4060,13 @@ void G_DrawRooms(int snum,int smoothratio)
                 // view that moves in fits).
                 static bool const viewLog = getenv("NNB_VIEWLOG") != nullptr;
                 if (viewLog && (unsigned)ud.camerasect < (unsigned)numsectors)
-                    fprintf(stderr, "viewlog: at %.1f ms view z %d sector %d floor %d (%d above it) xy %d %d ang %.3f blend %d\n", timerGetFractionalTicks(), ud.camerapos.z,
+                {
+                    DukePlayer_t hudBuf;
+                    fprintf(stderr, "viewlog: at %.1f ms view z %d sector %d floor %d (%d above it) xy %d %d ang %.3f blend %d behind %d %d inv %d\n", timerGetFractionalTicks(), ud.camerapos.z,
                             ud.camerasect, sector[ud.camerasect].floorz, sector[ud.camerasect].floorz - ud.camerapos.z, ud.camerapos.x, ud.camerapos.y,
-                            fix16_to_float(ud.cameraq16ang), smoothratio);
+                            fix16_to_float(ud.cameraq16ang), smoothratio, g_player[myconnectindex].ps->over_shoulder_on, g_cameraDistance,
+                            Net_HudPlayer(myconnectindex, &hudBuf)->inven_icon);
+                }
             }
             renderDrawRoomsQ16(ud.camerapos.x,ud.camerapos.y,ud.camerapos.z,ud.cameraq16ang,ud.cameraq16horiz,ud.camerasect);
             yax_drawrooms(G_DoSpriteAnimations, ud.camerasect, 0, smoothratio);
@@ -6781,7 +6796,7 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
                 if ((unsigned)dp < MAXPLAYERS && t->pal != 1 && P_ValidateSkin(g_player[dp].pskin)
                     && P_SkinHasRenderableArt(g_player[dp].pskin))
                 {
-                    int32_t const renderTile = P_SkinRenderTile(g_player[dp].pskin, 113, 1, 0, 0);
+                    int32_t const renderTile = P_SkinRenderTile(g_player[dp].pskin, P_SkinDeadAction(), 1, 0, 0);
                     if (renderTile < 0)
                     {
                         t->z += (24 << 8);
@@ -7082,6 +7097,8 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
                     && apScript[scrofs_action + ACTION_PARAM_COUNT] == CON_END)
                 {
                     int32_t const aplayerStart = apScript[scrofs_action + ACTION_STARTFRAME];
+                    int32_t skinStart = aplayerStart, skinNumFrames = apScript[scrofs_action + ACTION_NUMFRAMES], skinFrame = curframe;
+                    P_SkinFiringAction(g_player[p].ps, &skinStart, &skinNumFrames, &skinFrame);
 
                     // Remember the player's ground position (its sprite origin,
                     // ignoring the player tile's own art yoffset) so we can plant
@@ -7090,9 +7107,7 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
                     int32_t const origFootOfs  = P_SkinFootOffset(origPicnum, t->yrepeat, t->cstat, 0);
 
                     int32_t const skinDirection = getofs_viewtype_mirrored<5>(t->cstat, s->ang - a);
-                    int32_t const renderTile = P_SkinRenderTile(g_player[p].pskin, aplayerStart,
-                                                                apScript[scrofs_action + ACTION_NUMFRAMES],
-                                                                curframe, skinDirection);
+                    int32_t const renderTile = P_SkinRenderTile(g_player[p].pskin, skinStart, skinNumFrames, skinFrame, skinDirection);
                     if (renderTile < 0)
                         goto PALONLY;
 
@@ -8495,6 +8510,15 @@ FAKE_F3:
             }
         }
 
+        // Testing aid: NNB_TESTF7=<seconds> presses the key of the view from
+        // behind that long into the level.
+        static int const testF7 = getenv("NNB_TESTF7") ? atoi(getenv("NNB_TESTF7")) : 0;
+        static bool testF7Done;
+        if (testF7 > 0 && !testF7Done && (ud.gm & MODE_GAME) && movefifoplc > testF7 * REALGAMETICSPERSEC)
+        {
+            testF7Done = true;
+            CONTROL_ButtonState |= (uint64_t)1 << gamefunc_Third_Person_View;
+        }
         if (BUTTON(gamefunc_Third_Person_View))
         {
             CONTROL_ClearButton(gamefunc_Third_Person_View);
@@ -9614,14 +9638,7 @@ static void G_Startup(void)
             Bstrncpyz(boardfilename, CommandMap, sizeof(boardfilename));
             LOG_F(INFO, "Using project level: '%s'.", boardfilename);
         }
-        // NNBuild: shareware Duke still plays a level of another game named
-        // with --game.levels (Shadow Warrior's shareware levels, say); only
-        // Duke's own and user levels need the registered version.
-        else if (VOLUMEONE && artCrossplayForeignDataCount() <= 0)
-        {
-            LOG_F(ERROR, "The -map option is available in the registered version only!");
-            boardfilename[0] = 0;
-        }
+        // (Shareware plays user levels too: premap.cpp, userMapAllowed.)
         else
         {
             char *dot, *slash;
@@ -9829,6 +9846,7 @@ static int G_EndOfLevel(void)
 }
 
 static void G_DrawFrame_();
+static bool s_drawFromPump;   // a picture while the host waits on a newcomer (G_PumpMatchDuringTransfer)
 // NNBuild: drawing a frame belongs to this computer alone, and computers draw
 // different numbers of frames. Scripts and effects that pick random numbers
 // while drawing (Ion Fury's do) must not move the game's random numbers, or
@@ -10018,8 +10036,11 @@ static void G_DrawFrame_()
 {
     // only allow binds to function if the player is actually in a game (not in a menu, typing, et cetera) or demo
     CONTROL_BindsEnabled = (ud.gm == MODE_GAME || ud.gm == MODE_DEMO);
-    G_HandleLocalKeys();
-    OSD_DispatchQueued();
+    if (!s_drawFromPump)
+    {
+        G_HandleLocalKeys();
+        OSD_DispatchQueued();
+    }
    
     //P_GetInput(myconnectindex, true); // [JM] We're not ready for uncapped input yet.
 
@@ -11095,14 +11116,8 @@ MAIN_LOOP_RESTART:
         //bool gameUpdate = false;
         //double gameUpdateStartTime = timerGetHiTicks();
 
-        if (((ud.multimode > 1) || (ud.gm & (MODE_MENU | MODE_DEMO)) == 0) && (int32_t)(totalclock - ototalclock) >= TICSPERFRAME)
-        {
-            do
-            {
-                if (!frameJustDrawn)
-                    break;
-
-                frameJustDrawn = false;
+        // This player's input of a tick, and the ticks it lets run.
+        auto const makeInput = [&] {
                 P_GetInput(myconnectindex, false);
                 netInput = localInput;
                 localInput = {}; // Input has been processed, flush.
@@ -11128,6 +11143,17 @@ MAIN_LOOP_RESTART:
                         G_MoveLoop();
                     }
                 } while (((ud.multimode > 1) || (ud.gm & (MODE_MENU | MODE_DEMO)) == 0) && (int32_t)(totalclock - ototalclock) >= TICSPERFRAME);
+            };
+
+        if (((ud.multimode > 1) || (ud.gm & (MODE_MENU | MODE_DEMO)) == 0) && (int32_t)(totalclock - ototalclock) >= TICSPERFRAME)
+        {
+            do
+            {
+                if (!frameJustDrawn)
+                    break;
+
+                frameJustDrawn = false;
+                makeInput();
 
                 //gameUpdate = true;
                 //g_gameUpdateTime = timerGetHiTicks() - gameUpdateStartTime;
@@ -11286,7 +11312,25 @@ MAIN_LOOP_RESTART:
                 Net_DrawServerScreen();
             }
             else
+            {
+                // A network game whose next input fell due since the last
+                // one, while the match was run ahead (zero ping, 10 to 20 ms
+                // in Ion Fury) or the picture waited for its time: it is made
+                // now, before the picture, and its run waits until after it
+                // (glue/nnbahead.h, NNB_AheadPutOff). Else the picture was
+                // drawn at the end of the tick its clock had passed: the view
+                // held still, and the next picture leapt.
+                timerUpdateClock();   // (as the picture will read it)
+                bool const putOff = ud.multimode > 1 && (ud.gm & MODE_GAME) && (int32_t)(totalclock - ototalclock) >= TICSPERFRAME;
+                if (putOff)
+                {
+                    makeInput();
+                    NNB_AheadPutOff();
+                }
                 G_DrawFrame();
+                if (putOff)
+                    Net_AheadFrame();   // (its run, right after the picture)
+            }
 
             //if (gameUpdate)
             //    g_gameUpdateAndDrawTime = timerGetHiTicks() - gameUpdateStartTime;
@@ -11498,12 +11542,24 @@ static int G_MoveLoop()
     }
     else
         g_lag.jitter = 0;
+    // A host that never waits for anybody (async) runs a tick in the pass it
+    // makes it, as a host alone does: the buffer is for waiting for the
+    // others' inputs. (With one, a host drew its own player a tick ahead of
+    // its match, from the prediction, while others were in it, and from the
+    // match once nobody was: its view stood still for a tick when the last
+    // player left, and skipped one when somebody came.)
+    if (g_netAsyncMode && myconnectindex == connecthead)
+        g_lag.jitter = 0;
 
     // While a late-join transfer is pending, consume exactly the ticks that
     // were broadcast (movefifosendplc) so all machines pause on one state.
     while (g_lateJoinFreeze ? (movefifoplc < movefifosendplc)
                             : NNB_LockstepDue(&g_lag, g_player[myconnectindex].movefifoend, movefifoplc))
     {
+        // A newcomer the match took in without stopping comes in right
+        // before the tick it was taken in at (oldnet.cpp, lateJoinGoNoStop).
+        if (!g_inTransferPump)
+            Net_PeerCheckLateJoin();
         if (numplayers > 1 && !g_gameQuit)
         {
             uint32_t present = 0;
@@ -11563,6 +11619,18 @@ void G_PumpMatchDuringTransfer(void)
     }
     g_nnbLocalDepth = localDepth;
     g_inTransferPump = false;
+
+    // And the host's own picture: a host that plays saw the match stand still
+    // for as long as the newcomer took to answer (a file offer: one round
+    // trip, a tenth of a second over the internet; a whole user map: seconds)
+    // and then leap. Only the world and its screen: no keys and no console
+    // commands, which send messages, and this may be inside packet reading.
+    if (!g_forceHeadless && !g_netServerConsole && !(ud.gm & MODE_MENU) && engineFPSLimit())
+    {
+        s_drawFromPump = true;
+        G_DrawFrame();
+        s_drawFromPump = false;
+    }
 }
 
 // Debug: NNB_TICKRING=<n> keeps the tick trace (see NNB_TICKTRACE=0) of the
@@ -11770,6 +11838,8 @@ static int G_DoMoveThings_(void)
         Net_RunHostEvents();
 
     G_UpdateInterpolations();
+
+    NNB_EdukeTestAt((int32_t)movefifoplc);   // (testing aid, glue/nnbtestat_eduke.h)
 
     everyothertime++;
     g_moveThingsCount++;

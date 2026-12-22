@@ -1091,6 +1091,28 @@ static inline bool NNB_ResyncPlayerNewCount(nnb_resyncplayer_t *pl)
 
 static inline bool NNB_ResyncPlayerQuiet(const nnb_resyncplayer_t *pl) { return pl->set && pl->catchUpTo >= 0; }
 
+// The game's state is the present's again after the host's was taken: at once
+// when no tick is run again (the state was of the tick to come, or one far
+// ahead that the player jumps to), else when those ticks have been run. The
+// game's optional "void settled()" makes what this computer plays agree with
+// that state: a looping sound is the game logic's to start and to stop, and a
+// player that jumped over the tick that stopped one (a door's grind) heard it
+// for the rest of the match; one that jumped over a start heard nothing.
+template <typename Game>
+static inline auto NNB_ResyncSettledCall(Game &g, int) -> decltype(g.settled(), void())
+{
+    g.settled();
+}
+template <typename Game>
+static inline void NNB_ResyncSettledCall(Game &, long)
+{
+}
+template <typename Game>
+static inline void NNB_ResyncSettled(Game &g)
+{
+    NNB_ResyncSettledCall(g, 0);
+}
+
 // The player's side, once a frame between two ticks. The game:
 //   int32_t tick()               the next tick this machine runs
 //   int32_t hostEnd()            one past the newest tick whose inputs the
@@ -1122,6 +1144,7 @@ static inline void NNB_ResyncPlayerRun(nnb_resyncplayer_t *pl, Game &g, uint32_t
     {
         pl->catchUpTo = -1;
         g.quiet(false);
+        NNB_ResyncSettled(g);
     }
     if (pl->catchUpTo < 0 && pl->tookTick >= 0)
     {
@@ -1177,6 +1200,8 @@ static inline void NNB_ResyncPlayerRun(nnb_resyncplayer_t *pl, Game &g, uint32_t
             pl->catchUpTo = was;
             g.quiet(true);
         }
+        else
+            NNB_ResyncSettled(g);
         return;
     }
     if (pl->catchUpTo >= 0)

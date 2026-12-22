@@ -190,3 +190,46 @@ static inline void NNB_ScoreBackdrop(int16_t picnum, int32_t x1, int32_t y1, int
                               max(0, cx1), max(0, cy1), min(xdim - 1, cx2), min(ydim - 1, cy2));
     picanm[picnum].sf = animbak;
 }
+
+// 3. The players who left. Their rows stay (their score is part of the
+//    match), below those still playing, under a thin line and a small title
+//    (NNB_SCORE_LEFT_TITLE, in the game's own small font).
+#define NNB_SCORE_LEFT_TITLE "DISCONNECTED PLAYERS"
+
+// The order of the rows: the <n> slots for which <shown> is true, those for
+// which <connected> is true first, each part in slot order. Returns how many
+// are in <order>; <*playing> is how many of them come first.
+template <typename Shown, typename Connected>
+static inline int NNB_ScoreOrder(int n, Shown shown, Connected connected, int *order, int *playing)
+{
+    int k = 0;
+    for (int pass = 0; pass < 2; pass++)
+    {
+        for (int i = 0; i < n; i++)
+            if (shown(i) && (connected(i) ? 0 : 1) == pass)
+                order[k++] = i;
+        if (pass == 0)
+            *playing = k;
+    }
+    return k;
+}
+
+extern "C" int32_t paletteGetClosestColorWithBlacklist(int32_t r, int32_t g, int32_t b, int32_t lastokcol, uint8_t const *blacklist);
+
+// A thin, light line from x1 to x2 at y, in the same 320x200 space.
+static inline void NNB_ScoreRule(int32_t x1, int32_t x2, int32_t y)
+{
+    int32_t const screenwidth = scale(240 << 16, xdim, ydim);
+    int32_t const cx1 = scale((x1 << 16) + (screenwidth >> 1) - (160 << 16), xdim, screenwidth);
+    int32_t const cx2 = scale((x2 << 16) + (screenwidth >> 1) - (160 << 16), xdim, screenwidth);
+    int32_t const ya = mulscale16((y << 16) + rotatesprite_y_offset - (200 << 15), rotatesprite_yxaspect) + (200 << 15);
+    int32_t const cy = clamp(scale(ya, ydim, 200 << 16), 0, ydim - 1);
+    static int s_col = -1;
+    if (s_col < 0)
+        s_col = paletteGetClosestColorWithBlacklist(160, 160, 160, 255, NULL);   // (colmatch.h)
+    // (renderDrawLine's place is in twelve bits of a pixel.)
+    int const thick = max(1, ydim / 400);
+    for (int t = 0; t < thick && cy + t < ydim; t++)
+        renderDrawLine(max(0, cx1) << 12, (cy + t) << 12, min(xdim - 1, cx2) << 12, (cy + t) << 12, (char)s_col);
+}
+

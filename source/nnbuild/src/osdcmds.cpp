@@ -259,24 +259,7 @@ static int osdcmd_map(const osdfuncparm_t *parm)
     BUILDVFS_FIND_REC *r;
     char filename[256];
 
-    // Shareware plays its own levels and those of the game named with
-    // --game.levels (a Shadow Warrior level in Duke's runtime), nothing else.
-    if (VOLUMEONE && parm->numparms >= 1)
-    {
-        char name[BMAX_PATH];
-        Bstrncpyz(name, parm->parms[0], sizeof(name) - 4);
-        if (!strchr(name, '.'))
-            Bstrcat(name, ".map");
-        unsigned vol, lev;
-        char extra[8];
-        bool const ownLevel = (name[0] == 'e' || name[0] == 'E')   // E1L3, e1l3.map
-            && sscanf(name + 1, "%u%*[lL]%u%7s", &vol, &lev, extra) == 3 && !Bstrcasecmp(extra, ".map");
-        if (!ownLevel && !G_CrossplayLevel(name))
-        {
-            OSD_Printf(OSD_ERROR "map: other levels than the game's own need the registered version.\n");
-            return OSDCMD_OK;
-        }
-    }
+    // (Shareware plays user levels too: premap.cpp, userMapAllowed.)
 
     if ((parm->numparms == 1 || parm->numparms == 2) && numplayers > 1 &&
         myconnectindex == connecthead && g_networkBroadcastMode == NETMODE_MASTERSLAVE)

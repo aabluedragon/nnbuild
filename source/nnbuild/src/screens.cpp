@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "mdsprite.h"
 //#include "sbar.h"
 #include "screens.h"
+#include "nnbscore.h"   // NNBuild: the rows of the players who left
 
 void P_SetGamePalette(DukePlayer_t* player, uint32_t palid, int32_t set)
 {
@@ -113,9 +114,22 @@ void G_ShowScores(bool bonus)
 
     yoff += 10;
 
-    // Background - one row per shown player (the dedicated host row is omitted).
-    int32_t const shownRows = playerswhenstarted - ((g_netServerDedicated && connecthead >= 0) ? 1 : 0);
-    rotatesprite_(0, 0, 65536L, 0, BETASCREEN, 0, 4, RS_AUTO | RS_TOPLEFT, 128, 0, get_xdim(start_x - 6), get_ydim(score_start_y-2), get_xdim(ping_x + 21), get_ydim(yoff+(7*shownRows)));
+    // The rows: those still playing, then those who left (under a line and
+    // a title: glue/nnbscore.h). A dedicated host is a non-participating
+    // spectator, not a competitor, so its row is left out (every machine
+    // keys this off the broadcast dedicated flag). So are reserved slots
+    // never occupied: a late-join host keeps empty slots open for mid-game
+    // joiners, and those carry no name; a slot a real player has held keeps
+    // its name, so a disconnected player's final score still shows.
+    int order[MAXPLAYERS], playing = 0;
+    int const shownRows = NNB_ScoreOrder(
+        playerswhenstarted < MAXPLAYERS ? playerswhenstarted : MAXPLAYERS,
+        [](int i) { return !(g_netServerDedicated && i == connecthead) && (g_player[i].connected || g_player[i].user_name[0] != 0); },
+        [](int i) { return g_player[i].connected != 0; }, order, &playing);
+    int const leftGap = shownRows > playing ? 11 : 0;
+
+    // Background - one row per shown player.
+    rotatesprite_(0, 0, 65536L, 0, BETASCREEN, 0, 4, RS_AUTO | RS_TOPLEFT, 128, 0, get_xdim(start_x - 6), get_ydim(score_start_y-2), get_xdim(ping_x + 21), get_ydim(yoff+(7*shownRows)+leftGap));
 
     // Headers
     minitext(start_x, score_start_y, "#", 8, 2 + 8 + 16 + 128);
@@ -130,22 +144,15 @@ void G_ShowScores(bool bonus)
     // and regardless of any skipped empty slots - not the raw connect index.
     int32_t rank = 0;
 
-    for (i = 0; i < playerswhenstarted; i++)
+    for (int row = 0; row < shownRows; row++)
     {
-        // A dedicated host is a non-participating spectator, not a competitor,
-        // so omit its row entirely from the scoreboard (no yoff advance -> no
-        // blank gap). Every machine keys this off the broadcast dedicated flag.
-        if (g_netServerDedicated && i == connecthead)
-            continue;
-
-        // Skip reserved-but-never-occupied slots. A late-join host keeps empty
-        // slots open for mid-game joiners, so playerswhenstarted counts more
-        // slots than have ever held a player; those slots aren't connected and
-        // carry no name, and would otherwise draw as blank "NOBODY" rows. A slot
-        // a real player has held keeps its name, so a disconnected player's
-        // final score still shows.
-        if (!g_player[i].connected && g_player[i].user_name[0] == 0)
-            continue;
+        i = order[row];
+        if (row == playing)
+        {
+            NNB_ScoreRule(start_x - 4, ping_x + 19, yoff + 1);
+            minitext(start_x, yoff + 3, NNB_SCORE_LEFT_TITLE, 8, 2 + 8 + 16 + 128);
+            yoff += leftGap;
+        }
 
         DukePlayer_t* p = g_player[i].ps;
 

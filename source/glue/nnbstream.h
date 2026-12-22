@@ -995,6 +995,7 @@ typedef struct
 
     uint32_t lastTakenMs;             // when a snapshot was last taken (0: never)
     int32_t  lastTakenTick;
+    int32_t  floor;                   // no state of a tick before this one is taken (NNB_StreamPlayerFloor)
     double   takeMs;                  // what taking one costs here (a running mean)
     uint32_t seenDiffs;               // the sync check's count of differing ticks when the last one was taken
     uint32_t spared;                  // snapshots let go by because taking one costs too much to do it every time
@@ -1038,6 +1039,17 @@ static inline void NNB_StreamPlayerNewCount(nnb_streamplayer_t *pl)
     }
     pl->waitKey = true;
     pl->lastTakenMs = 0;   // (the ticks count from the start again)
+    pl->floor = 0;
+}
+
+// A player came into the match at tick <tick> without the match stopping
+// (every game's no-stop late join): a state of a tick before it, one that came
+// late, is of a match without that player, and the ticks run again from it
+// would be run without it. None is taken.
+static inline void NNB_StreamPlayerFloor(nnb_streamplayer_t *pl, int32_t tick)
+{
+    if (tick > pl->floor)
+        pl->floor = tick;
 }
 
 // Whether the host's states reach this player: its check values are not
@@ -1468,6 +1480,7 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
             return false;
         rp->catchUpTo = -1;   // they have been run again: the tick to come is a new one, with its sounds
         g.quiet(false);
+        NNB_ResyncSettled(g);
     }
 
     int32_t const t = g.tick();
@@ -1482,6 +1495,14 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
     {
         if (!q.msg)
             continue;
+        if (q.tick < pl->floor)
+        {
+            free(q.msg);    // (NNB_StreamPlayerFloor)
+            q.msg = nullptr;
+            pl->late++;
+            pl->statLate++;
+            continue;
+        }
         if (q.tick == t)
             exact = &q;
         else if (q.tick < t)
@@ -1592,6 +1613,8 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
         rp->catchUpTo = t;
         g.quiet(true);
     }
+    else
+        NNB_ResyncSettled(g);
     return true;
 }
 

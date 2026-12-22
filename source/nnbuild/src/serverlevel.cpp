@@ -129,7 +129,7 @@ bool selectLevel(std::string const &name, int &volume, int &level, std::string &
         level = 7;
         return true;
     }
-    if (!VOLUMEONE && Net_StageUserMap(path.c_str(), userMap))
+    if (Net_StageUserMap(path.c_str(), userMap))   // (shareware too: premap.cpp, userMapAllowed)
     {
         volume = 0;
         level = 7;

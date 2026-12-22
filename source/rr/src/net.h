@@ -292,6 +292,7 @@ void    Net_ConnectLater(const char *srvaddr);
 bool    Net_HasPendingConnection(void);
 void    Net_StartupDone(void);
 void    Net_CheckLateJoin(void);
+void    Net_LateJoinBeforeTick(void);  // right before every tick: a newcomer the match takes in without stopping
 int     Net_PlayerLeaves(int playerNum);
 void    Net_SetPatience(int loading);
 
@@ -312,6 +313,7 @@ bool    Net_AheadSave(void);         // the match's state kept
 bool    Net_AheadRestore(void);      // ... and taken back in place
 void    Net_AheadFrame(void);        // once a picture, before it is drawn
 void    Net_AheadQuoteOver(int32_t *fta, int32_t *ftq);   // the message the display shows
+int Net_AheadCamera(int match);   // net_ahead.cpp: the camera this player's view is drawn from (zero ping)
 bool    G_AheadTick(void);           // one of the game's ticks, as a run has it (game.cpp)
 extern int g_nnbSimDepth;            // >0 while a tick of the match runs (game.cpp)
 #define NET_ZPMATCH_SHIFT 4                  // (where in its byte of lag compensation)
@@ -515,6 +517,7 @@ void    faketimerhandler(void);
 #define Net_HasPendingConnection() false
 #define Net_StartupDone(...) ((void)0)
 #define Net_CheckLateJoin(...) ((void)0)
+#define Net_LateJoinBeforeTick(...) ((void)0)
 #define Net_PlayerLeaves(...) 0
 #define Net_SetPatience(...) ((void)0)
 #define Net_ResyncService(...) ((void)0)

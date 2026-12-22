@@ -2368,6 +2368,8 @@ drawscreen(PLAYERp pp)
     int const viewingRange = viewingrange;
 
     SW_CrossplaySendPlayerSkin();
+    void SW_PlayerColorFrame(void);
+    SW_PlayerColorFrame();
 
     if (HelpInputMode)
     {
@@ -2519,9 +2521,10 @@ drawscreen(PLAYERp pp)
         // picture (a turret that turns in fits).
         static bool const viewLog = getenv("NNB_VIEWLOG") != nullptr;
         if (viewLog && pp == Player + myconnectindex)
-            fprintf(stderr, "viewlog: at %.1f ms view %d %d %d ang %.3f horiz %.3f %s (tick %d, on object %d, blend %d, inputs %d, run to %d)\n", timerGetFractionalTicks(), tx, ty, tz,
+            fprintf(stderr, "viewlog: at %.1f ms view %d %d %d ang %.3f horiz %.3f %s (tick %d, on object %d, blend %d, inputs %d, run to %d, behind %d %d)\n", timerGetFractionalTicks(), tx, ty, tz,
                     fix16_to_float(tq16ang), fix16_to_float(tq16horiz), runView ? "run" : "own", (int)movefifoplc, pp->sop_control ? 1 : 0,
-                    NNB_Ahead().smooth, (int)Player[myconnectindex].movefifoend, NNB_Ahead().runInputEnd);
+                    NNB_Ahead().smooth, (int)Player[myconnectindex].movefifoend, NNB_Ahead().runInputEnd,
+                    TEST(pp->Flags, PF_VIEW_FROM_OUTSIDE) ? 1 : 0, pp->camera_dist);
     }
 
     pp->six = tx;
@@ -2546,6 +2549,11 @@ drawscreen(PLAYERp pp)
     }
 
     //if (TEST(camerapp->Flags, PF_VIEW_FROM_OUTSIDE))
+    // Testing aid: NNB_VIEWLOG=2 prints whether the view is from behind, and
+    // how far back, picture by picture.
+    static int const viewLogBehind = getenv("NNB_VIEWLOG") ? atoi(getenv("NNB_VIEWLOG")) : 0;
+    if (viewLogBehind >= 2 && pp == Player + myconnectindex)
+        fprintf(stderr, "viewlog: at %.1f ms behind %d %d\n", timerGetFractionalTicks(), TEST(pp->Flags, PF_VIEW_FROM_OUTSIDE) ? 1 : 0, pp->camera_dist);
     if (TEST(pp->Flags, PF_VIEW_FROM_OUTSIDE))
     {
         BackView(&tx, &ty, &tz, &tsectnum, &tq16ang, fix16_to_int(tq16horiz));
@@ -2652,6 +2660,14 @@ drawscreen(PLAYERp pp)
     // HUD elements should be properly outputted with hardware rendering first.
     if (!FAF_DebugView)
         FAF_DrawRooms(tx, ty, tz, tq16ang, tq16horiz, tsectnum);
+    {
+        // Testing aid: NNB_VIEWLOG=3 prints every picture's view (a view that
+        // moves in fits), not only one on a turret or vehicle (above).
+        static int const viewLogAll = getenv("NNB_VIEWLOG") ? atoi(getenv("NNB_VIEWLOG")) : 0;
+        if (viewLogAll == 3)
+            fprintf(stderr, "viewlog: at %.1f ms view z %d xy %d %d ang %.3f blend %d\n", timerGetFractionalTicks(), tz, tx, ty,
+                    fix16_to_float(tq16ang), NNB_Ahead().smooth);
+    }
 
     {
         void SW_AheadViewDrawn(int x, int y, int z);   // net_ahead.cpp

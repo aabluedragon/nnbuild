@@ -53,6 +53,8 @@ static bool Ahead_Triggered(int32_t from, int32_t to)
     int const me = Ahead_Me();
     if (me < 0)
         return false;
+    if (g_player[myconnectindex].ps->newowner >= 0)   // (looking through a camera: a step leaves it)
+        return true;
     vec3_t const at = Ahead_ViewPos();
     for (int stat : { STAT_ACTOR, STAT_ZOMBIEACTOR })
         for (int i = headspritestat[stat]; i >= 0; i = nextspritestat[i])
@@ -91,9 +93,41 @@ void Net_AheadQuoteOver(int32_t *fta, int32_t *ftq)
         *fta = left, *ftq = num;
 }
 
+// The player whose body sprite <i> is (its number is in the sprite's yvel).
+static int Ahead_PlayerOf(int i)
+{
+    if ((unsigned)i >= MAXSPRITES || sprite[i].picnum != APLAYER || (unsigned)sprite[i].yvel >= MAXPLAYERS)
+        return -1;
+    int const p = sprite[i].yvel;
+    return g_player[p].ps && g_player[p].ps->i == i ? p : -1;
+}
+
+// The camera this player looks through (a viewscreen's, its newowner) at the
+// end of the run (0) and of the run without its inputs (1); -2: none recorded
+// (a run that did not get to its end).
+static int s_aheadCamera[2] = { -2, -2 };
+static void Ahead_Record(int stage, bool without)
+{
+    auto const ps = g_player[myconnectindex].ps;
+    s_aheadCamera[without] = stage == 1 && ps ? ps->newowner : -2;
+}
+
+// The camera the view of this player is drawn from: the run's when its inputs
+// the match has not run yet switch it (a use at a viewscreen, the next camera,
+// a step away from it), else <match>. A switch of cameras was seen the round
+// trip later.
+int Net_AheadCamera(int match)
+{
+    auto const &a = NNB_Ahead();
+    int const c = s_aheadCamera[0], w = s_aheadCamera[1];
+    if (!a.shown || g_nnbAhead || c == -2 || w == -2 || c == w)
+        return match;
+    return c == -1 || ((unsigned)c < MAXSPRITES && sprite[c].statnum != MAXSTATUS) ? c : match;
+}
+
 static nnb_aheadgame_t const g_edukeAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
-    Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash,
+    Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf,
 };
 
 void Net_AheadFrame(void)

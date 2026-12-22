@@ -1462,6 +1462,13 @@ void DoCredits()
 
 void FinishLevel()
 {
+    // NNBuild: the match run ahead (zero ping, glue/nnbahead.h) ends no level:
+    // the match does. What this sets is not in the state the run is taken
+    // back to: the level ended here alone (and every sound stopped), while
+    // the others played on.
+    if (g_nnbAhead)
+        return;
+
     if (levelnum > nBestLevel) {
         nBestLevel = levelnum - 1;
     }
@@ -1916,20 +1923,27 @@ void Exhumed_CaptureFrame(void)
         videoCaptureScreen("cpshot0000.png", 0);
 }
 
+// How far the weapon's sway goes on in a tick the player moves (bobangle).
+// The remaster exposes g_viewBobSpeed as a 0.5..10.0 multiplier; outside KEX
+// mode the original phase step byte-for-byte.
+int PlayerBobStep(void)
+{
+    return g_kexMode ? max(1, (int)(56.f * clamp(kex_view_bob_speed, .5f, 10.f) + .5f)) : 56;
+}
+
+
 static void GameMove(void)
 {
     struct depth_t { depth_t() { ++g_exSimDepth; } ~depth_t() { --g_exSimDepth; } } const depth;
     FixPalette();
 
-    // KEX presents actors between the old and newly simulated 30 Hz poses.
-    // Slot lifecycle callbacks keep a newly spawned sprite from borrowing a
-    // removed sprite's pose. Classic sessions do not enter this bridge.
-    if (g_kexMode)
-    {
-        insertsprite_callback = KexView_SpriteInserted;
-        deletesprite_callback = KexView_SpriteDeleted;
-        KexView_SnapshotSprites();
-    }
+    // Actors are drawn between the old and newly simulated 30 Hz poses (as
+    // KEX does; NNBuild: classic sessions too, view.cpp). Slot lifecycle
+    // callbacks keep a newly spawned sprite from borrowing a removed sprite's
+    // pose.
+    insertsprite_callback = KexView_SpriteInserted;
+    deletesprite_callback = KexView_SpriteDeleted;
+    KexView_SnapshotSprites();
 
     if (levelnum == kMap20)
     {
@@ -1969,6 +1983,7 @@ static void GameMove(void)
     // YELLOW SECTION
     MoveThings();
 
+
     obobangle = bobangle;
 
     if (totalvel[nLocalPlayer] == 0)
@@ -1977,12 +1992,7 @@ static void GameMove(void)
     }
     else
     {
-        // The remaster exposes g_viewBobSpeed as a 0.5..10.0 multiplier.
-        // Keep the original phase step byte-for-byte outside KEX mode.
-        int const bobStep = g_kexMode
-            ? max(1, (int)(56.f * clamp(kex_view_bob_speed, .5f, 10.f) + .5f))
-            : 56;
-        bobangle += bobStep;
+        bobangle += PlayerBobStep();
         bobangle &= kAngleMask;
     }
 
@@ -2188,6 +2198,13 @@ int Exhumed_app_main(int argc, char const* const* argv)
             else if (!Bstrcasecmp(pOpt, "name") && i + 1 < argc)
             {
                 ExNet_SetPlayerName(argv[++i]);
+            }
+            // --respawn <n>, as in the other games (2: items, 3: inventory;
+            // anything but 0 here): a network game's picked up items come
+            // back on every level, not only on the multiplayer levels.
+            else if (!Bstrcasecmp(pOpt, "respawn") && i + 1 < argc)
+            {
+                ExNet_SetRespawn(Batoi(argv[++i]) != 0 || strpbrk(argv[i], "23x") != nullptr);
             }
             else if (!Bstrcasecmp(pOpt, "color") && i + 1 < argc)
             {

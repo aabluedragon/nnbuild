@@ -401,6 +401,12 @@ void tileConvertAnimFormat(int32_t const picnum, uint32_t const picanmdisk)
     thispicanm->xofs = (picanmdisk>>8)&255;
     thispicanm->yofs = (picanmdisk>>16)&255;
     thispicanm->sf = ((picanmdisk>>24)&15) | (picanmdisk&192);
+    // Bits 28 to 30: how a sprite of the tile is drawn, in Blood's and
+    // PowerSlave's art (1: eight sides, 2: five, 3: other frames while in the
+    // air, 6 and 7: a voxel, 7 turning); 0 in Duke's and Shadow Warrior's.
+    // Never read in: every Blood enemy was drawn from the front only, a
+    // thrown TNT was its lying frame, and no pickup was its voxel.
+    thispicanm->extra = (picanmdisk>>28)&15;
 }
 
 void artReadManifest(buildvfs_kfd const fil, artheader_t * const local)

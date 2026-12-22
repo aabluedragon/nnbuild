@@ -225,6 +225,11 @@ void adduserquote(const char *daquote)
     if (SW_NetResyncRerun())
         return;
 
+    // Testing aid: NNB_QUOTELOG=1 prints each message shown.
+    static bool const quoteLog = getenv("NNB_QUOTELOG") != nullptr;
+    if (quoteLog)
+        fprintf(stderr, "quotelog: at %u ms tick %d: %s\n", (unsigned)timerGetTicks(), (int)movefifoplc, daquote);
+
     SetRedrawScreen(Player+myconnectindex);
 
     for (i=MAXUSERQUOTES-1; i>0; i--)

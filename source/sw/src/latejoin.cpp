@@ -217,8 +217,25 @@ struct LjGo
     uint32_t mask;                  // the players of the match after that
     int      color, autoRun;
     char     name[32];
+    // [no stop 1], and to the newcomer then every other player's input of
+    // the tick before <tick> [SW_PACKET each, in the order of the places].
+    int      noStop;                // the match does not stop: see HostTakeInNoStop
+    SW_PACKET base[MAX_SW_PLAYERS_REG];
 };
 static LjGo s_go;
+
+// Taking a newcomer in while the match runs (async, since 1.0.60): the host
+// names the tick it makes next and says GO at once; from that tick on its
+// tick inputs carry the newcomer's (SW_NetStartSlotInputs). Right before that
+// tick runs, the host writes the match down and sends it to the newcomer,
+// and every computer takes the newcomer in (SW_NetBeforeTick). Nobody waits:
+// up to 1.0.59 every player stopped, answered, and met the others at a
+// barrier, and the count of ticks began again, a quarter of a second or more
+// that the match stood still for everybody. The newcomer loads the match of
+// that tick and runs the ticks since from the host's tick inputs, which it
+// kept meanwhile. (A lockstep match still stops.)
+static LjGo s_admit = { LJ_NOBODY };
+static void StreamFloor(int32_t tick);
 
 // --- the newcomer ----------------------------------------------------------
 static int      s_joiner;           // announced, and not in the match yet
@@ -710,7 +727,7 @@ static void HostSendLevel(void)
 
 static void HostSendGo(const LjGo &go, int toNewcomer)
 {
-    uint8_t pkt[64];
+    uint8_t pkt[64 + MAX_SW_PLAYERS_REG * sizeof(SW_PACKET)];
     nnb_writer_t w = LjBegin(pkt, sizeof(pkt), LJ_GO);
     NNB_Put8(&w, go.slot);
     NNB_Put32(&w, go.tick);
@@ -718,6 +735,11 @@ static void HostSendGo(const LjGo &go, int toNewcomer)
     NNB_Put8(&w, go.color);
     NNB_Put8(&w, go.autoRun);
     NNB_PutBytes(&w, go.name, 32);
+    NNB_Put8(&w, go.noStop);
+    if (toNewcomer && go.noStop)
+        for (int p = 0; p < MAX_SW_PLAYERS_REG; p++)
+            if ((go.mask & (1u << p)) && p != go.slot)
+                NNB_PutBytes(&w, &Player[p].inputfifo[(go.tick - 1) & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
 
     if (toNewcomer)
         mmulti_sendpacket(go.slot, pkt, w.len);
@@ -729,7 +751,7 @@ static void HostSendGo(const LjGo &go, int toNewcomer)
 // (glue/nnbstate.h) of the game's format, at the stop's tick, packed, its one
 // section SAVE the saved game in memory. Returns 1 when it was sent, 0 when
 // the newcomer stopped taking it, -1 when the match could not be written down.
-static int HostSendMatch(LjGo &go)
+static int HostSendMatch(const LjGo &go, bool waitAll = true)
 {
     size_t rawSize = 0;
     uint8_t *const raw = SW_SaveNetSnapshot(&rawSize);
@@ -743,6 +765,16 @@ static int HostSendMatch(LjGo &go)
     NNB_StateBegin(&sw);
     NNB_StateAdd(&sw, "SAVE", raw, (int32_t)rawSize);
     Xfree(raw);
+    // Where every player was in the ticks before (lag compensation), for a
+    // newcomer that comes in without the match stopping: a shot in its first
+    // ticks is tried against those places on every machine, its own as well.
+    if (go.noStop)
+    {
+        size_t rewindSize = 0;
+        void const *const rewind = Net_RewindKept(&rewindSize);
+        if (rewindSize)
+            NNB_StateAdd(&sw, "RWND", rewind, (int32_t)rewindSize);
+    }
     int32_t stateSize = 0;
     uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_SW, SW_NetSnapshotFormat(), go.tick, true, &stateSize);
     if (!state)
@@ -758,7 +790,8 @@ static int HostSendMatch(LjGo &go)
     // Wait until the newcomer has all of it.  The others are told to take the
     // new player in only then: a newcomer that went away while the match was
     // on its way must not become a player they then stand waiting for.
-    if (ok)
+    // (Not when the match does not stop: nobody waits for it then.)
+    if (ok && waitAll)
         ok = mmulti_drainoutput(0, LJ_STREAM_TIMEOUT, NULL);
 
     if (ok)
@@ -881,6 +914,81 @@ static int HostFinishFreeze(void)
     return NNB_FINISH_IN;
 }
 
+// Async: the newcomer comes in at the next tick the host makes, and nobody
+// stops (s_admit). Returns NNB_FINISH_*.
+static int HostTakeInNoStop(void)
+{
+    int const slot = s_hSlot;
+    LjGo go = {};
+    go.slot = slot;
+    go.tick = movefifosendplc;      // (a whole packet's ticks are sent at a time: the next packet's first)
+    go.mask = PlayerListMask() | (1u << slot);
+    go.color = s_hColor;
+    go.autoRun = s_hAutoRun;
+    go.noStop = 1;
+    Bstrncpyz(go.name, s_hName, sizeof(go.name));
+
+    HostSendGo(go, 1);      // with every player's input of the tick before
+    HostSendGo(go, 0);      // to the players (the newcomer is not in the list yet)
+    SW_NetStartSlotInputs(slot, go.tick);
+    s_admit = go;
+    s_dead[slot] = s_left[slot] = 0;
+    // Its first input comes once it has the match and has loaded it: the
+    // time to wait for a player that has gone quiet starts then.
+    NNB_SilenceHeard(&s_heard, slot, timerGetTicks());
+    LOG_F(INFO, "Late join: slot %d comes in at tick %u; the match does not stop", slot, go.tick);
+    return NNB_FINISH_IN;
+}
+
+// Every computer of the match, right before it runs a tick: a newcomer the
+// match takes in without stopping comes in before the tick it was named for.
+// (Again when that tick is run again from a state of before it: the state
+// stream, state sync.) The host first writes the match down for it, as it
+// stands before it is in, and sends it.
+void SW_NetBeforeTick(void)
+{
+    if (s_admit.slot == LJ_NOBODY)
+        return;
+    if (movefifoplc > s_admit.tick + 64)
+    {
+        s_admit.slot = LJ_NOBODY;   // long in (a tick that far back is not run again)
+        return;
+    }
+    if (movefifoplc < s_admit.tick || InPlayerList(s_admit.slot))
+        return;
+    if (movefifoplc > s_admit.tick)
+    {
+        // This game took the host's state of a later tick (it was far behind),
+        // which holds the newcomer: it only goes into the list of players.
+        LOG_F(WARNING, "Late join: player %d came in at tick %u, which this game went past (now %u)", s_admit.slot,
+              s_admit.tick, (uint32_t)movefifoplc);
+        SetPlayerList(PlayerListMask() | (1u << s_admit.slot));
+        StreamFloor((int32_t)s_admit.tick);
+        s_admit.slot = LJ_NOBODY;
+        return;
+    }
+    int const slot = s_admit.slot;
+    LjGo const admit = s_admit;
+    if (IsHost())
+    {
+        // (No newcomer waits on this: it is sent, not waited for. One that
+        // never gets it goes quiet and is let go as any player who does.)
+        if (HostSendMatch(admit, false) <= 0)
+            LOG_F(WARNING, "Late join: the match could not be sent to slot %d", slot);
+        s_admit.slot = LJ_NOBODY;   // (the host runs no tick again)
+    }
+    SW_NetAdmitPlayer(slot, admit.name, admit.color, admit.autoRun);
+    SW_SyncResetAt((int32_t)movefifoplc + MOVEFIFOSIZ);   // the checks of the match start again a while on, as after a restart
+    StreamFloor((int32_t)admit.tick);   // no late state of before it (it has no newcomer in it)
+    SW_DemoCut();       // (a demo being recorded: a key at this tick, the newcomer in it)
+    if (IsHost())
+    {
+        mmulti_setextraslot(-1);    // in the list now: mmulti serves it like the others
+        s_seenMs[slot] = s_turnMs[slot] = 0;
+        NNB_SilenceHeard(&s_heard, slot, timerGetTicks());
+    }
+}
+
 // Host, every pass of the game loop.
 // Times in this file are milliseconds of a clock that started when the
 // computer did (timerGetTicks), cut to 32 bits.  Only the time between two
@@ -924,6 +1032,8 @@ struct SwJoinHost
     // turn is longest ago.
     int pick(uint32_t now)
     {
+        if (s_admit.slot != LJ_NOBODY)
+            return -1;      // one is on its way in (SW_NetBeforeTick)
         int pick = -1;
         for (int i = 1; i < numplayers && i < MAX_SW_PLAYERS_REG; i++)
         {
@@ -1012,10 +1122,18 @@ struct SwJoinHost
     // Still wanted.  (Between two levels the host says nothing.)
     void keepAlive(int slot) { HostAnnounce(slot); }
 
-    void freeze() { s_hRefuse = 0; HostBeginFreeze(); }
+    // Async: the match does not stop (HostTakeInNoStop).
+    void freeze()
+    {
+        s_hRefuse = 0;
+        if (!Net_Async())
+            HostBeginFreeze();
+    }
 
     int frozen(uint32_t ms)
     {
+        if (Net_Async())
+            return 1;
         int i, waiting = 0;
         TRAVERSE_CONNECT(i)
         {
@@ -1034,7 +1152,7 @@ struct SwJoinHost
         return !waiting && NNB_FreezeAllAnswered(&s_freeze);
     }
 
-    int finish(int) { return HostFinishFreeze(); }
+    int finish(int) { return Net_Async() ? HostTakeInNoStop() : HostFinishFreeze(); }
 
     void forget(int slot, const char *why)
     {
@@ -1250,6 +1368,11 @@ int SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len)
         const uint8_t *const piece = NNB_GetRest(&r, &n);
         NNB_ChunkIn(&s_jIn, piece, n, LJ_CHUNK_SIZE, 65535);
         s_jStatus = "Receiving the match";
+        // A match that did not stop: its last piece. What follows (the
+        // state stream's first key, ...) is for the player this one is once
+        // it is in: read it after that.
+        if (s_goPending && s_go.noStop && NNB_ChunkInComplete(&s_jIn))
+            return 1;
         break;
     }
 
@@ -1262,7 +1385,26 @@ int SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len)
         go.color = NNB_Get8(&r);
         go.autoRun = NNB_Get8(&r);
         NNB_GetText(&r, go.name, sizeof(go.name));
+        go.noStop = NNB_Get8(&r);
         if (host || from != connecthead || !r.ok)
+            break;
+        if (go.noStop && !s_joiner)
+        {
+            // A player of the match: the newcomer's input is in the host's
+            // tick inputs from <tick> on, which come right behind this; it is
+            // taken in right before that tick runs (SW_NetBeforeTick).
+            if (go.slot == LJ_NOBODY || go.slot >= MAX_SW_PLAYERS_REG)
+                break;
+            SW_NetStartSlotInputs(go.slot, go.tick);
+            s_admit = go;
+            LOG_F(INFO, "Late join: player %d comes in at tick %u; the match does not stop", go.slot, go.tick);
+            break;
+        }
+        if (go.noStop)
+            for (int p = 0; p < MAX_SW_PLAYERS_REG; p++)
+                if ((go.mask & (1u << p)) && p != go.slot)
+                    NNB_GetBytes(&r, &go.base[p], sizeof(SW_PACKET));
+        if (!r.ok)
             break;
         s_go = go;
         s_goPending = 1;
@@ -1321,6 +1463,7 @@ static int JoinerFail(const char *why)
     int other;
     mmulti_getpacket(&other, NULL);
     NNB_ChunkInFree(&s_jIn);
+    SW_NetForgetHeldTicks();
     s_joiner = 0;
     return 0;
 }
@@ -1352,6 +1495,15 @@ static int JoinerEnter(void)
 
     // The level is loaded; what is read now takes the place of all of it.
     int const failed = SW_LoadNetSnapshot(save, (size_t)saveSize);
+    if (!failed && s_go.noStop)
+    {
+        int32_t rewindSize = 0;
+        uint8_t const *const rewind = NNB_StateFind(&state, "RWND", &rewindSize);
+        size_t mine = 0;
+        void *const record = Net_RewindKept(&mine);
+        if (rewind && mine && (size_t)rewindSize == mine)
+            memcpy(record, rewind, mine);
+    }
     NNB_StateFree(&state);
     if (failed)
         return JoinerFail("the match could not be read");
@@ -1370,6 +1522,43 @@ static int JoinerEnter(void)
     SetRedrawScreen(pp);
     DoPlayerDivePalette(pp);
     DoPlayerNightVisionPalette(pp);
+
+    if (s_go.noStop)
+    {
+        // In at the tick the host named, as everybody else: the host's tick
+        // inputs go on from there (those that came meanwhile are read now),
+        // each player's against its input of the tick before, which came
+        // with the GO; ours against zero. Our own inputs are numbered from
+        // that tick too: the host files the n-th that comes from us in tick
+        // tick+n (HostTakeInNoStop, NNB_AsyncArrived). Up to 1.0.59 our count
+        // was set to the host's, and every input of ours went into the
+        // match's ticks that many before its number, the one the prediction
+        // played it in: every start, stop and turn ran early in the match.
+        // The ticks since are run as our inputs come to them; the host's
+        // report of how early those arrive moves our clock on
+        // (NNB_AsyncClockUpdate). (Not by moving the input clock back here,
+        // as the other games do: a player whose clock was moved so worked out
+        // ticks of its own some seconds later, its random seed apart from the
+        // host's, tests/statestream "sw clean". Shadow Warrior's drawing reads
+        // that clock: it turns the security cameras by it, sprite tags of the
+        // match, jsector.cpp; most likely that.)
+        uint32_t const tick = s_go.tick;
+        SW_NetInputsAt(tick);
+        for (int p = 0; p < MAX_SW_PLAYERS_REG; p++)
+            if ((s_go.mask & (1u << p)) && p != myconnectindex)
+                Player[p].inputfifo[(tick - 1) & (MOVEFIFOSIZ - 1)] = s_go.base[p];
+        SW_SyncResetAt((int32_t)tick + MOVEFIFOSIZ);
+        StreamFloor((int32_t)tick);
+        s_joiner = 0;       // one of the players from here on (the tick inputs are read, not kept)
+        SW_NetReadHeldTicks();
+        s_enteredLate = 1;
+        s_frozen = 0;
+        ready2send = 1;
+        ototalclock = (int32_t)totalclock;
+        LOG_F(INFO, "Late join: in the match as player %d at tick %u, level %d, %d player(s); the match did not stop (%u of its ticks to run)",
+              myconnectindex, tick, (int)Level, (int)CommPlayers, Player[connecthead].movefifoend - tick);
+        return 1;
+    }
 
     StartInputAgain();
     s_joiner = 0;       // one of the players from here on
@@ -1390,7 +1579,8 @@ int SW_NetLateJoinClient(void)
     {
         bool offered() { return s_joiner != 0; }
         void answer() { JoinerSay(LJ_STAGE_LISTENING); }
-        bool here() { return s_goPending != 0; }
+        // (A match that did not stop says GO first; the match follows.)
+        bool here() { return s_goPending != 0 && (!s_go.noStop || NNB_ChunkInComplete(&s_jIn)); }
         bool enter() { return JoinerEnter() != 0; }
         uint32_t heard() { return s_jHeardMs; }
         void fail(const char *why) { JoinerFail(why); }
@@ -1535,6 +1725,7 @@ extern int g_nnbStateRate;      // mmulti.cpp: --staterate (glue/netargs.h)
 extern int g_nnbStateKb;        // mmulti.cpp: --statekb
 static nnb_streamhost_t   s_streamHost;
 static nnb_streamplayer_t s_streamPlayer;
+static void StreamFloor(int32_t tick) { NNB_StreamPlayerFloor(&s_streamPlayer, tick); }
 static int s_resyncRerun;       // the tick being run was run before (a player, after it took a state)
 static int s_resyncGaveUp;      // a player: the host's state could not be used, three times over
 
@@ -1546,8 +1737,14 @@ struct ResyncView
 {
     fix16_t camq16ang, camq16horiz, q16horizbase, q16horizoff, oq16ang, oq16horiz;
     int flags;
+    // The view from behind (F7, game.cpp): a key of this computer's, set in
+    // its own copy of its player alone; how far the camera has drawn back
+    // and from which side. (Taken from the host's state, ten times a second,
+    // the view went back to the eyes at once.)
+    int cameraDist;
+    short outsideAng;
 };
-#define RESYNC_VIEW_FLAGS (PF_MOUSE_AIMING_ON | PF_LOOKING | PF_LOCK_HORIZ)
+#define RESYNC_VIEW_FLAGS (PF_MOUSE_AIMING_ON | PF_LOOKING | PF_LOCK_HORIZ | PF_VIEW_FROM_OUTSIDE)
 static ResyncView s_resyncView;
 
 static void ResyncKeepView(ResyncView *v)
@@ -1560,6 +1757,8 @@ static void ResyncKeepView(ResyncView *v)
     v->oq16ang = pp->oq16ang;
     v->oq16horiz = pp->oq16horiz;
     v->flags = pp->Flags & RESYNC_VIEW_FLAGS;
+    v->cameraDist = pp->camera_dist;
+    v->outsideAng = pp->view_outside_dang;
 }
 
 static void ResyncPutView(const ResyncView *v)
@@ -1574,6 +1773,8 @@ static void ResyncPutView(const ResyncView *v)
     pp->oq16ang = v->oq16ang;
     pp->oq16horiz = v->oq16horiz;
     pp->Flags = (pp->Flags & ~RESYNC_VIEW_FLAGS) | v->flags;
+    pp->camera_dist = v->cameraDist;
+    pp->view_outside_dang = v->outsideAng;
 }
 
 // The match has a host whose state repairs a player's.
@@ -1796,12 +1997,21 @@ static size_t s_aheadBytes, s_aheadCap;
 static int32_t s_aheadTick;
 static ResyncOwn s_aheadOwn;
 static bool s_aheadKept;
+// The end of the level, which is not in the state: a run in which this player
+// works the exit switch (zero ping, environment) sets them, and the level
+// number with them, which the state puts back. Left set, the level ended
+// here alone, into the level it had been (the number put back), while the
+// match went on to the next: this player was then on another map than the
+// others, and the host took it out of the match.
+static SWBOOL s_aheadExitLevel, s_aheadFinishedLevel;
 
 bool SW_NetAheadSave(void)
 {
     s_aheadKept = SW_SaveNetAhead(&s_aheadImage, &s_aheadCap, &s_aheadBytes);
     s_aheadTick = (int32_t)movefifoplc;
     s_aheadOwn.Values(false);
+    s_aheadExitLevel = ExitLevel;
+    s_aheadFinishedLevel = FinishedLevel;
     return s_aheadKept;
 }
 
@@ -1809,6 +2019,8 @@ bool SW_NetAheadRestore(void)
 {
     if (!s_aheadKept)
         return false;
+    ExitLevel = s_aheadExitLevel;
+    FinishedLevel = s_aheadFinishedLevel;
     s_aheadOwn.Begin(false);
     int const failed = SW_LoadNetStreamInPlace(s_aheadImage, s_aheadBytes);
     Sounds3DHold(FALSE);
@@ -2019,7 +2231,7 @@ struct SwResyncHost
     const char *name(int p) { return Player[p].PlayerName; }
     bool differs(int p) { return NNB_SyncPlayerDiffers(&g_swSync, p); }
     int32_t firstTick() { return g_swSync.firstTick; }
-    bool mayWrite() { return !s_frozen; }
+    bool mayWrite() { return !s_frozen && s_admit.slot == LJ_NOBODY; }   // (not while a newcomer is named and not in: SW_NetBeforeTick)
     uint8_t *write(int32_t *size, int32_t *tick)
     {
         double const t0 = timerGetFractionalTicks();
@@ -2234,7 +2446,6 @@ void SW_NetResyncPacket(int from, const uint8_t *pkt, int len)
 // ---------------------------------------------------------------------------
 extern char UserMapName[80];
 extern short PlayingLevel;
-void *Net_RewindKept(size_t *size);     // network.cpp
 
 uint8_t *SW_DemoState(int32_t *size)
 {

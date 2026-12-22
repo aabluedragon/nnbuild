@@ -710,15 +710,7 @@ extern int32_t fragbarheight(void)
         && !g_fakeMultiMode
 #endif
         && (g_netServer || ud.multimode > 1) && GTFLAGS(GAMETYPE_FRAGBAR))
-    {
-        int32_t i, j = 0;
-
-        for (TRAVERSE_CONNECT(i))
-            if (i > j)
-                j = i;
-
-        return ((j + 3) >> 2) << 3;
-    }
+        return G_FragBarRows() << 3;   // (sbar.cpp)
 
     return 0;
 }

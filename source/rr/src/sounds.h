@@ -94,6 +94,7 @@ void S_StopAllSounds(void);
 void S_ResyncNoteVoices(void);        // NNBuild, state sync: before a state is taken in place ...
 void S_ResyncStopStrayVoices(bool later = false);   // ... and after: this computer's sounds go on, those of sprites that are others now stop
 void S_ResyncSettleVoices(bool stop); // ... (when the ticks since the state have been run again, if it was of a tick gone by)
+void S_ResyncSettleLoops(void);      // the state is the present's again: a door's loop as its sound sprite says
 void S_StopMusic(void);
 void S_Update(void);
 void S_ChangeSoundPitch(int soundNum, int spriteNum, int pitchoffset);

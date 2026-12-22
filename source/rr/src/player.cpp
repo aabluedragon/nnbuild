@@ -3807,6 +3807,16 @@ enddisplayweapon:
         P_DisplaySpit();
 }
 
+// NNBuild: the angle this player's walking (and driving) input is turned by.
+// In a match, the one its view has (the prediction's, myang): the match's
+// comes a round trip later, so while turning one walked where one had faced a
+// moment ago, like a cart behind the view. Duke uses its predicted player.
+static inline int16_t P_InputAngle(DukePlayer_t const *pPlayer)
+{
+    return fix16_to_int(numplayers > 1 && !P_Spectates(myconnectindex) ? myang : pPlayer->q16ang);
+}
+
+
 #define TURBOTURNTIME (TICRATE/8) // 7
 #define NORMALTURN   15
 #define PREAMBLETURN 5
@@ -4102,6 +4112,13 @@ void P_GetInput(int playerNum)
         if (testRespawn && pPlayer->dead_flag && (movefifoplc & 15) < 2)
             localInput.bits |= 1u << SK_OPEN;
 
+        // NNB_TESTCROUCH=<ticks>: crouch for the first half of every <ticks>,
+        // jump for the second (into water and under it, then up and out), as
+        // in Duke Nukem 3D (nnbuild/src/player.cpp).
+        static int const testCrouch = getenv("NNB_TESTCROUCH") ? atoi(getenv("NNB_TESTCROUCH")) : 0;
+        if (testCrouch > 1)
+            localInput.bits |= 1u << ((int)(movefifoplc % testCrouch) < testCrouch / 2 ? SK_CROUCH : SK_JUMP);
+
         // NNB_TESTWALK=4 runs in a small circle; 3 (with NNB_TESTFACE) walks
         // to within sight of the player it faces and stays there.
         static int const testWalk = getenv("NNB_TESTWALK") ? atoi(getenv("NNB_TESTWALK")) : 0;
@@ -4185,7 +4202,7 @@ void P_GetInput(int playerNum)
         return;
     }
 
-    int16_t const q16ang = fix16_to_int(pPlayer->q16ang);
+    int16_t const q16ang = P_InputAngle(pPlayer);
 
     localInput.fvel = mulscale9(input.fvel, sintable[(q16ang + 2560) & 2047]) +
                       mulscale9(input.svel, sintable[(q16ang + 2048) & 2047]) +
@@ -4482,7 +4499,7 @@ void P_GetInputMotorcycle(int playerNum)
         return;
     }
 
-    int16_t const q16ang = fix16_to_int(pPlayer->q16ang);
+    int16_t const q16ang = P_InputAngle(pPlayer);
 
     localInput.fvel = mulscale9(input.fvel, sintable[(q16ang + 2560) & 2047]) +
                       mulscale9(input.svel, sintable[(q16ang + 2048) & 2047]) +
@@ -4776,7 +4793,7 @@ void P_GetInputBoat(int playerNum)
         return;
     }
 
-    int16_t const q16ang = fix16_to_int(pPlayer->q16ang);
+    int16_t const q16ang = P_InputAngle(pPlayer);
 
     localInput.fvel = mulscale9(input.fvel, sintable[(q16ang + 2560) & 2047]) +
                       mulscale9(input.svel, sintable[(q16ang + 2048) & 2047]) +
@@ -4988,7 +5005,7 @@ void P_DHGetInput(int const playerNum)
     if (pPlayer->cursectnum >= 0 && sector[pPlayer->cursectnum].hitag == 2003)
         input.fvel >>= 1;
 
-    int16_t const q16ang = fix16_to_int(pPlayer->q16ang);
+    int16_t const q16ang = P_InputAngle(pPlayer);
 
     localInput.fvel = mulscale9(input.fvel, sintable[(q16ang + 2560) & 2047]) +
                       mulscale9(input.svel, sintable[(q16ang + 2048) & 2047]) +
