@@ -223,6 +223,9 @@ void Net_AheadFrame(void);
 void Net_AheadAfterPicture(void);   // right after a picture (net_ahead.cpp)
 double Net_AheadTotalMs(void);      // all the time runs took (testing aid)
 void Net_AheadQuoteOver(int32_t *fta, int32_t *ftq);        // net_ahead.cpp: once a picture, before it is drawn
+int Net_AheadQuoteForList(void);                            // net_ahead.cpp: Ion Fury, a run's message for its list
+void Net_AheadMatchQuote(int q);                            // net_ahead.cpp: the match gives this player a message
+bool Net_AheadMatchQuoteEarly(int num);                     // net_ahead.cpp: ...which a run gave first
 int Net_AheadCamera(int match);   // net_ahead.cpp: the camera this player's view is drawn from (zero ping)
 bool G_AheadTick(void);           // game.cpp: one tick of the run
 void G_PumpMatchDuringTransfer(void); // game.cpp: host keeps the match going while it waits on a transfer

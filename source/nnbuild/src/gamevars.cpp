@@ -36,6 +36,8 @@ gamevar_t aGameVars[MAXGAMEVARS];
 gamearray_t aGameArrays[MAXGAMEARRAYS];
 int g_gameVarCount = 0;
 int g_gameArrayCount = 0;
+bool g_gvDrawWrites;
+uint8_t g_gameArrayDrawn[MAXGAMEARRAYS];
 
 void Gv_RefreshPointers(void);
 extern void G_FreeMapState(int mapnum);
@@ -1336,6 +1338,16 @@ static int Gv_GetArrayIndex(const char* szArrayLabel)
         return -1;
 
     return arrayIdx;
+}
+
+// An element of a script's array by its name, or <def> when there is no such
+// array or element.
+int Gv_GetArrayValueByLabel(const char *label, int index, int def)
+{
+    int const id = Gv_GetArrayIndex(label);
+    if (id < 0 || !aGameArrays[id].pValues || (unsigned)index >= (unsigned)Gv_ArrayScriptSize(id))
+        return def;
+    return Gv_GetArrayValue(id, index);
 }
 
 size_t __fastcall Gv_GetArrayAllocSizeForCount(int const arrayIdx, size_t const count)

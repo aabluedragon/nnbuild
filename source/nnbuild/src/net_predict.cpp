@@ -859,6 +859,28 @@ static bool Net_FuryDrawVar(int i)
     return !(aGameVars[i].flags & (GAMEVAR_SPECIAL | GAMEVAR_NOMULTI | GAMEVAR_PTR_MASK));
 }
 
+// The arrays are not copied: a script's drawing events write a few of them,
+// which also its tick events change (Ion Fury queues the messages it shows in
+// display_quote while drawing, and counts them down in EVENT_WORLD). Those are
+// marked (Gv_NoteArrayWrite), and the host's states leave them as they are on
+// this computer (Net_ResyncLoad). Each is named once in the log.
+static void Net_DrawWritesBegin(void)
+{
+    g_gvDrawWrites = true;
+}
+
+static void Net_DrawWritesEnd(void)
+{
+    g_gvDrawWrites = false;
+    static uint8_t said[MAXGAMEARRAYS];
+    for (int i = 0; i < g_gameArrayCount; i++)
+        if (g_gameArrayDrawn[i] && !said[i])
+        {
+            said[i] = 1;
+            LOG_F(INFO, "Net: the drawing code writes the array %s: it is this computer's own", aGameArrays[i].szLabel);
+        }
+}
+
 // The game variables become the drawing code's copy. <predicted>: the
 // prediction's pointers are in use, and the game's own values are beside them.
 static intptr_t *furySaved_pValues[MAXGAMEVARS];
@@ -970,6 +992,49 @@ static void Net_DrawQuoteEnd(DukePlayer_t const &drawn, DukePlayer_t const &game
 
 static int furyDrawView = -1;       // the player whose picture the kept values are of
 
+// Ion Fury's script puts a message in its list of messages on screen only
+// when it sees it with 99 ticks or more left (sectors.con, EVENT_DISPLAYSTART),
+// and clears it either way. A picture after two ticks or more saw 98 or less,
+// and the message was lost: a match often runs a few ticks in one frame. A
+// message new to this computer's drawing (another one, or the same one again
+// with more time left than a frame ago: a second pickup of the same thing) is
+// given with 99 at least.
+// Zero ping (glue/nnbahead.h): the message a run gives this player goes into
+// the list at once (Net_AheadQuoteForList), and the match's own, when it
+// comes, does not go in again (Net_AheadMatchQuoteEarly). (Drawn at the top
+// in Duke's way, beside the list, it was shown twice.)
+static int16_t furySeenQuoteFtq, furySeenQuoteFta;
+static bool const s_fireLogOn = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;   // testing aid
+static bool Net_FuryQuoteFresh(DukePlayer_t const &game)
+{
+    bool const fresh = game.ftq > 0 && game.fta > 1 && (game.ftq != furySeenQuoteFtq || game.fta > furySeenQuoteFta);
+    furySeenQuoteFtq = game.ftq, furySeenQuoteFta = game.fta;
+    return fresh;
+}
+
+static void Net_FuryQuoteForList(DukePlayer_t &drawn, bool const fresh)
+{
+    if (fresh && drawn.ftq > 0)
+    {
+        if (Net_AheadMatchQuoteEarly(drawn.ftq))
+        {
+            if (s_fireLogOn)
+                fprintf(stderr, "list message %d: the match's, in the list already, at %u ms\n", drawn.ftq, (unsigned)timerGetTicks());
+            drawn.ftq = drawn.fta = 0;
+        }
+        else
+            drawn.fta = max<int16_t>(drawn.fta, 99);
+        return;
+    }
+    int const q = Net_AheadQuoteForList();
+    if (q > 0)
+    {
+        if (s_fireLogOn)
+            fprintf(stderr, "list message %d: the run's, at %u ms\n", q, (unsigned)timerGetTicks());
+        drawn.ftq = q, drawn.fta = 100;
+    }
+}
+
 // After Net_SwapPredictedLinkedLists and Net_UsePredictedPointers.
 void Net_BeginFuryDraw(void)
 {
@@ -979,6 +1044,7 @@ void Net_BeginFuryDraw(void)
         Net_ForgetFuryDraw();
     furyDrawView = myconnectindex;
     furyDrawing = true;
+    Net_DrawWritesBegin();
     Net_DrawVarsBegin(true);
 
     // The game's player, seen from where the prediction has it.
@@ -997,7 +1063,11 @@ void Net_BeginFuryDraw(void)
     furyDrawPlayer.on_ground = v.on_ground; furyDrawPlayer.spritebridge = v.spritebridge; furyDrawPlayer.sbs = v.sbs;
     furyDrawPlayer.jumping_counter = v.jumping_counter; furyDrawPlayer.jumping_toggle = v.jumping_toggle;
     furyDrawPlayer.falling_counter = v.falling_counter; furyDrawPlayer.hard_landing = v.hard_landing;
+    bool const freshQuote = Net_FuryQuoteFresh(*originalPlayer);
+    if (freshQuote)
+        furyDrawQuoteKept = false;
     Net_DrawQuoteBegin(furyDrawPlayer, *originalPlayer);
+    Net_FuryQuoteForList(furyDrawPlayer, freshQuote);
     g_player[myconnectindex].ps = &furyDrawPlayer;
 }
 
@@ -1007,6 +1077,7 @@ void Net_EndFuryDraw(void)
     if (!furyDrawing)
         return;
     furyDrawing = false;
+    Net_DrawWritesEnd();
     Net_DrawVarsEnd();
     Net_DrawQuoteEnd(furyDrawPlayer, *originalPlayer);
     g_player[myconnectindex].ps = &predictedPlayer;
@@ -1042,6 +1113,7 @@ void Net_BeginWatchDraw(int const view)
                 watchActors[p] = actor[g_player[p].ps->i];
         }
     Bmemcpy(watchSprites, sprite, sizeof(watchSprites));
+    Net_DrawWritesBegin();
     Net_DrawVarsBegin(false);
     Net_DrawQuoteBegin(*g_player[view].ps, watchPlayers[view]);
     g_gvWatchJournal = g_gvActorJournal = true;
@@ -1059,6 +1131,7 @@ void Net_EndWatchDraw(void)
         aGameVars[v.first].pValues = v.second;
     }
     watchActorVars.clear();
+    Net_DrawWritesEnd();
     Net_DrawVarsEnd();
     Net_DrawQuoteEnd(*g_player[watchView].ps, watchPlayers[watchView]);
     Bmemcpy(sprite, watchSprites, sizeof(watchSprites));

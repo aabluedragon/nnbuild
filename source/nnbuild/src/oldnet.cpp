@@ -4330,6 +4330,20 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     if (stream)
         for (int32_t i = 0; i < MAXSPRITES; i++)
             myModels[i] = { sprite[i].picnum, sprite[i].statnum, spriteext[i].mdanimcur, spriteext[i].mdanimtims };
+    // The arrays a script's drawing events write (Ion Fury's messages on
+    // screen, display_quote): the host's are of its own picture, or none
+    // (a server draws nothing). Taken from it ten times a second, a message
+    // was gone a tenth of a second after it came. (A run ahead puts back
+    // this computer's own, as they were before it.)
+    static std::vector<std::pair<int, std::vector<uint8_t>>> myDrawn;
+    myDrawn.clear();
+    if (!ahead)
+        for (int i = 0; i < g_gameArrayCount; i++)
+            if (g_gameArrayDrawn[i] && aGameArrays[i].pValues)
+            {
+                auto const *const from = (uint8_t const *)aGameArrays[i].pValues;
+                myDrawn.emplace_back(i, std::vector<uint8_t>(from, from + Gv_GetArrayAllocSize(i)));
+            }
 
     // The savegame is read where it lies in the state, not from a file.
     int32_t const oddBefore = g_dfStoreOdd;
@@ -4360,6 +4374,9 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     Bmemcpy(show2dsector, myMap, sizeof(myMap));
     if (!ahead)
         S_ResyncStopStrayVoices();
+    for (auto const &d : myDrawn)
+        if (aGameArrays[d.first].pValues && Gv_GetArrayAllocSize(d.first) == d.second.size())
+            Bmemcpy(aGameArrays[d.first].pValues, d.second.data(), d.second.size());
     if (stream)
         for (int32_t i = 0; i < MAXSPRITES; i++)
             if (sprite[i].statnum != MAXSTATUS && myModels[i].statnum != MAXSTATUS && sprite[i].picnum == myModels[i].picnum)

@@ -573,7 +573,9 @@ screen or window that is wider than that. `1` turns it on, `0` (the default)
 off. It works in every game of NNBuild, in full screen, in a window (which
 takes the 4:3 shape) and in a web browser, and it is saved with the other
 settings. Each game's video settings menu has it too, as **Pillarbox 4:3**.
-The picture keeps the height it has; only its width changes.
+The picture keeps the height it has; only its width changes. The change shows
+at once: setting it restarts the video of the game that is running, as
+`restartvid` does in that game.
 
 ```text
 r_pillarbox 1

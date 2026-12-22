@@ -93,6 +93,19 @@ extern int g_gameVarCount;
 extern gamearray_t aGameArrays[MAXGAMEARRAYS];
 extern int g_gameArrayCount;
 
+// The arrays a script's drawing events write (Ion Fury's list of messages on
+// screen, display_quote): set while this computer draws its picture in a
+// match (net_predict.cpp), marked by every script write. What is in them is
+// this computer's own, and the host's states leave it alone (oldnet.cpp,
+// Net_ResyncLoad).
+extern bool g_gvDrawWrites;
+extern uint8_t g_gameArrayDrawn[MAXGAMEARRAYS];
+static FORCE_INLINE void Gv_NoteArrayWrite(int const arrayIdx)
+{
+    if (g_gvDrawWrites)
+        g_gameArrayDrawn[arrayIdx] = 1;
+}
+
 // Function Declarations
 int __fastcall Gv_GetVar(int id, int iActor, int iPlayer);
 void __fastcall Gv_SetVar(int id, int lValue, int iActor, int iPlayer);
@@ -105,6 +118,7 @@ void Gv_NewVar(const char* pszLabel, intptr_t lValue, uint32_t dwFlags);
 void Gv_NewArray(const char* pszLabel, void* arrayptr, intptr_t asize, uint32_t flags);
 
 int Gv_GetVarByLabel(const char* szGameLabel, int lDefault, int iActor, int iPlayer);
+int Gv_GetArrayValueByLabel(const char *label, int index, int def);
 int Gv_SetVarByLabel(const char* szGameLabel, int lValue, int iActor, int iPlayer);
 void Gv_DumpValues(void);
 void Gv_ResetSystemDefaults(void);

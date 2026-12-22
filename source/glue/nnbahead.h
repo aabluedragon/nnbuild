@@ -694,7 +694,7 @@ static inline bool NNB_AheadQuotedBefore(int num, int32_t tick)
 {
     if (g_nnbAhead || num < 0 || num > 0xffffff || !(NNB_ZpShown() & NNB_ZPF_ENVIRONMENT) || NNB_Ahead().killTelling)
         return false;
-    return NNB_Ahead().runFrom >= 0 && NNB_ZpMatch(tick, NNB_ZP_QUOTE | num);
+    return NNB_Ahead().runFrom >= 0 && NNB_ZpMatchOrOwn(tick, NNB_ZP_QUOTE | num);
 }
 
 // ---------------------------------------------------------------------------

@@ -1181,6 +1181,7 @@ static void Screen_Play(void)
 static inline void SetArray(int const arrayNum, int const arrayIndex, int const newValue)
 {
     auto& arr = aGameArrays[arrayNum];
+    Gv_NoteArrayWrite(arrayNum);
 
 #if 0 // this needs to be a compile time check, not something done at runtime...
     if (EDUKE32_PREDICT_FALSE(arr.flags & GAMEARRAY_READONLY))
@@ -4942,6 +4943,7 @@ static int X_DoExecute(void)
             if ((src.flags & GAMEARRAY_SIZE_MASK) == (dest.flags & GAMEARRAY_SIZE_MASK)
                 && !((src.flags | dest.flags) & GAMEARRAY_BITMAP) && srcInc == 1 && destInc == 1)
             {
+                Gv_NoteArrayWrite(destArray);
                 Bmemcpy((uint8_t*)dest.pValues + (destArrayIndex * Gv_GetArrayElementSize(destArray)),
                         (uint8_t*)src.pValues + (srcArrayIndex * Gv_GetArrayElementSize(srcArray)),
                         numElements * Gv_GetArrayElementSize(srcArray));
@@ -4976,7 +4978,9 @@ static int X_DoExecute(void)
     case CON_SWAPARRAYS:
         insptr++;
         {
+            Gv_NoteArrayWrite(*insptr);
             auto &array1 = aGameArrays[*insptr++];
+            Gv_NoteArrayWrite(*insptr);
             auto &array2 = aGameArrays[*insptr++];
 
             swap(&array1.size, &array2.size);

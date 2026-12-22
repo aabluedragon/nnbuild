@@ -512,6 +512,22 @@ static inline bool NNB_ZpMatchHit(int32_t tick, bool blood)
     return NNB_ZpMatch(tick, blood ? NNB_ZP_BLOOD : NNB_ZP_PUFF) || (!blood && NNB_ZpMatch(tick, NNB_ZP_BLOOD));
 }
 
+// As NNB_ZpMatch; and when no run showed it first, it is noted as the
+// match's own: a run behind the match (one in two parts, a frame apart, that
+// started before the match ran <tick>) does not show it again when it gets
+// to <tick> (NNB_ZpShownBefore, s.match). For messages, shown twice in plain
+// sight (Ion Fury's list counted a pickup "x2"). (Not for sounds: the near
+// ticks would take a pistol's next shot for this one.)
+static inline bool NNB_ZpMatchOrOwn(int32_t tick, int32_t key)
+{
+    if (NNB_ZpMatch(tick, key))
+        return true;
+    auto &z = NNB_Zp();
+    z.shown[z.nextShown] = { tick, key, tick, UINT32_MAX, z.run };   // (no run ahead's pass)
+    z.nextShown = (z.nextShown + 1) & (NNB_ZP_SHOWN - 1);
+    return false;
+}
+
 // A kind of sprite this module stands for: <count> tiles from <first>.
 static inline void NNB_ZpKind(int first, int count)
 {

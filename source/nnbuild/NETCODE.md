@@ -103,7 +103,25 @@ drawing, menu, sound and prediction ones, `VM_EventIsLocal`):
   logic is, and its drawing code keeps values from frame to frame in game
   variables, which the prediction's copy reset every tick (the baton shook).
   The drawing gets a copy of the game variables that keeps what the drawing
-  changed until the game changes it, and nothing it writes reaches the game;
+  changed until the game changes it, and nothing it writes reaches the game.
+  Arrays are not copied: the few the drawing events write are marked
+  (`Gv_NoteArrayWrite`, "Net: the drawing code writes the array ..." once in
+  the log) and are this computer's own; the host's states leave them as they
+  are (`Net_ResyncLoad`). Ion Fury's list of messages on screen,
+  `display_quote`, is filled by a drawing event and counted down by
+  `EVENT_WORLD`, a tick of the match: taken from a host that draws nothing,
+  ten times a second, every message was gone a tenth of a second after it
+  came (1.0.61). `gamestate` (its progress file) is the other;
+- Ion Fury's messages: the script puts a message in its list only when it
+  sees it with 99 ticks or more left, so one new to this computer's drawing
+  is given with 99 at least (a frame after two ticks lost it). The zero-ping
+  message of a run goes into the list at once, and the match's own, when a
+  run gave it first, does not go in again (`Net_FuryQuoteForList`;
+  `NNB_TESTQUOTE=<quote>` on every computer of the match gives a player that
+  message as it starts a jump; with `NNB_TESTJUMP` and `NNB_FIRELOG=1`, "list
+  message" lines say which went in). The multiplayer messages start below the list
+  (`G_FuryMessageListBottom`): drawn in the same corner, a player who joined
+  read neither;
 - per-actor game variables are copied for the prediction only when it writes
   them (1.0.21): copying Ion Fury's ~550 of them for every sprite slot each
   tick cost 30-60 MB a tick. While the predicted pointers are in use
@@ -1341,7 +1359,10 @@ something shown before), is drawn from the run instead of the match: sprites
 (`tsprite`s as the game's own sprite pass makes them), sectors (doors, lifts),
 walls; its sounds and messages play now, and the match leaves them out when it
 gets there (ledger keys `NNB_ZP_SOUND` for the player's own sprite,
-`NNB_ZP_ENV`, `NNB_ZP_QUOTE`, `NNB_ZP_SPRITE`). A sprite the run showed is
+`NNB_ZP_ENV`, `NNB_ZP_QUOTE`, `NNB_ZP_SPRITE`). A message the match gives
+first is noted as its own (`NNB_ZpMatchOrOwn`, through
+`NNB_AheadQuotedBefore`): a run behind the match, one in two parts a frame
+apart, gave it again when it got to that tick. A sprite the run showed is
 held on the screen as the run had it until the match's copy is there, then
 slides over (`NNB_AHEAD_HANDOVER_MS`). Another player alive stood still in the
 run, so it is never drawn from it (`mayShow`).

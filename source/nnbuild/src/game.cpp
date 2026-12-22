@@ -2181,11 +2181,40 @@ static void G_PrintCoords(int snum)
 // this handles both multiplayer and item pickup message type text
 // both are passed on to gametext
 
+// Ion Fury's own messages (pickups, keys, secrets) are a list its script
+// keeps and draws at the top left (sectors.con, EVENT_DISPLAYREST): a line
+// for each display_quote[i] not 0 whose time, display_quote[i + 30], is above
+// 10, from y 6 (90 above a dialog or in the Horde episode), 14 apart, in its
+// 640x480 units: half that on the 320x200 screen of rotatesprite, its text
+// centred on it (draw.con, DrawText640x480Screen). Returns the screen's
+// pixel below its last line, or 0. The multiplayer messages start there:
+// drawn in the same corner, a player who joined read neither ("JOINER
+// joined" over "shells for Disperser").
+extern "C" void dorotspr_handle_bit2(int32_t *sxptr, int32_t *syptr, int32_t *z, int32_t dastat, int32_t cx1_plus_cx2,
+                                     int32_t cy1_plus_cy2, int32_t *ret_yxaspect, int32_t *ret_xyaspect);   // engine.cpp
+static int32_t G_FuryMessageListBottom(void)
+{
+    int lines = 0;
+    for (int i = 0; i < 30; i++)
+        if (Gv_GetArrayValueByLabel("display_quote", i, 0) != 0 && Gv_GetArrayValueByLabel("display_quote", i + 30, 0) > 10)
+            lines++;
+    if (!lines)
+        return 0;
+    int32_t top = 6;
+    if (ud.screen_size > 0 && (Gv_GetVarByLabel("dialog_padding", 0, -1, -1) != 0 || ud.volume_number == 5 /* EP_HORDE */))
+        top += 84;
+    // Where the next line would be centred, less a third of a line: below the
+    // last one's letters.
+    int32_t x = 10 << 15, y = (top + 14 * lines - 5) << 15, z = 65536, yxaspect, xyaspect;
+    dorotspr_handle_bit2(&x, &y, &z, RS_AUTO | RS_NOCLIP | RS_ALIGN_L | ROTATESPRITE_FULL16, 0, 0, &yxaspect, &xyaspect);
+    return y >> 16;
+}
+
 static void G_PrintGameQuotes(void)
 {
     int i, j, k, l;
     int32_t fta = g_player[screenpeek].ps->fta, ftq = g_player[screenpeek].ps->ftq;
-    if (screenpeek == myconnectindex)
+    if (screenpeek == myconnectindex && !FURY)   // (Ion Fury's goes into its own list: Net_FuryQuoteForList)
         Net_AheadQuoteOver(&fta, &ftq);   // a message given at once (zero ping)
 
     
@@ -2214,6 +2243,8 @@ static void G_PrintGameQuotes(void)
     //quotebotgoal = j;
     //j = quotebot;
     j = scale(j,ydim,200);
+    if (FURY)
+        j = max(j, G_FuryMessageListBottom());
     int32_t const lineh = textsc(8);
     int32_t furyQuoteZoom = 0, furyQuoteLineHeight = 0;
     int32_t quoteRight = xdim - 1;
@@ -2324,6 +2355,11 @@ void P_DoQuote(int q, DukePlayer_t *p)
     // shown after the run if it is of this player's doing.
     if (g_nnbAhead && p == g_player[myconnectindex].ps)
         NNB_AheadQuote(q);
+    // In the match: whether a run gave it first (noted besides as the match's
+    // own: a run behind the match does not give it again).
+    extern int g_nnbSimDepth;
+    if (!g_nnbAhead && g_nnbSimDepth && p == g_player[myconnectindex].ps)
+        Net_AheadMatchQuote(q);
     {
         // Testing aid (NNB_FIRELOG): when the match gives this player a message.
         static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;

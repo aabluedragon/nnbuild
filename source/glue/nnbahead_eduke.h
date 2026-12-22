@@ -94,6 +94,40 @@ void Net_AheadQuoteOver(int32_t *fta, int32_t *ftq)
         *fta = left, *ftq = num;
 }
 
+// Ion Fury shows its messages in a list its script keeps (it takes a new one
+// from ftq when a picture starts): the run's message goes into the list once,
+// as soon as it is given, and the match's own, when it comes, does not go in
+// again.
+static int s_listQuoteTaken = -1;
+static int32_t s_listQuoteTakenAt;
+
+// The run's message not yet put in the list (noted as put in), or -1.
+int Net_AheadQuoteForList(void)
+{
+    auto const &a = NNB_Ahead();
+    if (a.quoteNum < 0 || (a.quoteNum == s_listQuoteTaken && a.quoteTick == s_listQuoteTakenAt))
+        return -1;
+    s_listQuoteTaken = a.quoteNum, s_listQuoteTakenAt = a.quoteTick;
+    return a.quoteNum;
+}
+
+// The match gives this player message <q> in its tick (P_DoQuote): whether a
+// run gave it first (NNB_AheadQuotedBefore, which also notes the match's own,
+// so that a run behind the match does not give it again).
+static struct { int num; bool early; } s_matchQuote = { -1, false };
+void Net_AheadMatchQuote(int q)
+{
+    s_matchQuote.num = q;
+    s_matchQuote.early = NNB_AheadQuotedBefore(q, movefifoplc - 1);
+}
+
+// The player's message <num> from the match is the last one it gave, and a
+// run gave that first.
+bool Net_AheadMatchQuoteEarly(int num)
+{
+    return s_matchQuote.num == num && s_matchQuote.early;
+}
+
 // The player whose body sprite <i> is (its number is in the sprite's yvel).
 static int Ahead_PlayerOf(int i)
 {

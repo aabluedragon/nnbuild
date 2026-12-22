@@ -3837,6 +3837,15 @@ void P_ProcessInput(int snum)
 
     p->orotscrnang = p->rotscrnang;
 
+    {
+        // Testing aid: NNB_TESTQUOTE=<quote> gives a player that message as it
+        // starts a jump (with NNB_TESTJUMP, a message of the player's own
+        // doing). It is part of the match: set it on every computer in it.
+        static int const testQuote = getenv("NNB_TESTQUOTE") ? atoi(getenv("NNB_TESTQUOTE")) : 0;
+        if (testQuote > 0 && TEST_SYNC_KEY(playerBits, SK_JUMP) && p->jumping_toggle == 0 && p->on_ground)
+            P_DoQuote(testQuote, p);
+    }
+
     X_OnEvent(EVENT_PROCESSINPUT, playerSprite, snum, -1);
 
     if (p->cheat_phase > 0)
