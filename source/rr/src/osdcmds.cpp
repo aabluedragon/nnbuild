@@ -223,8 +223,12 @@ static int osdcmd_map(osdcmdptr_t parm)
     boardfilename[1] = 0;
     strcat(boardfilename, filename);
 
-    if (numplayers > 1)
+    // NNBuild: a network game, a server alone included: changing to a user map is not built online (upstream's code
+    // for it is below, switched off), and the single-player path under this block made a lone server a single-player
+    // game (ud.multimode 1), ending its match.
+    if (numplayers > 1 || g_netServer || g_netClient)
     {
+        OSD_Printf("map: a user map can't be started in a network game; changelevel changes the level\n");
         /*
         if (g_netServer)
         {
