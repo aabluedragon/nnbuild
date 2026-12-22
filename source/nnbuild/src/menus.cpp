@@ -4932,9 +4932,9 @@ cheat_for_port_credits2:
             c = (320>>1)-120;
 
 #if defined(USE_OPENGL)
-            x = (8/*+(videoGetRenderMode() >= 3)*/);
+            x = (9/*+(videoGetRenderMode() >= 3)*/);
 #else
-            x = 8;
+            x = 9;
 #endif
             onbar = (!videoGetRenderMode() && probey == 6); // (probey == 4);
             if (probey == 0 || probey == 1 || probey == 2)
@@ -5239,6 +5239,19 @@ cheat_for_port_credits2:
                 else Bsprintf(tempbuf, "%d", r_maxfps);
                 menutext(c+168,50+62+16+16+16+16,MENUHIGHLIGHT(7),0,tempbuf);
             }
+
+            // PILLARBOX: a 4:3 picture, with black bars beside it on a wider
+            // screen (the engine's r_pillarbox, which sets the mode again).
+            if (x == 8 || (probey == 8 && (KB_KeyPressed(sc_LeftArrow) || KB_KeyPressed(sc_RightArrow))))
+            {
+                KB_ClearKeyDown(sc_LeftArrow);
+                KB_ClearKeyDown(sc_RightArrow);
+                r_pillarbox = !r_pillarbox;
+                osdcmd_restartvid(NULL);   // (the mode again, with the game's own follow-up)
+                S_PlaySound(PISTOL_BODYHIT);
+            }
+            menutext(c,50+62+16*5,MENUHIGHLIGHT(8),0,"PILLARBOX 4:3");
+            menutext(c+168,50+62+16*5,MENUHIGHLIGHT(8),0,r_pillarbox?"ON":"OFF");
 
             menutext(c,50+62+16,MENUHIGHLIGHT(4),PHX(-6),"COLOR CORRECTION");
             /*        {

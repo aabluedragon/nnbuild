@@ -36,7 +36,13 @@ int S_FindMusicSFX(int sectNum, int* sndptr)
         const int32_t snd = sprite[spriteNum].lotag;
         EDUKE32_STATIC_ASSERT(MAXSOUNDS >= 1000);
 
-        if (PN(spriteNum) == MUSICANDSFX && snd && (unsigned)snd < 1000 && S_SoundIsValid(snd))  // XXX: in other places, 999
+        // NNBuild: a sound the game defines, loaded or not. Whether this
+        // computer loaded it (a server without sound loads none) must not
+        // decide what the match does: a door's sprite keeps whether its
+        // sound is on (T1), and a server that never set it sent that to its
+        // players ten times a second, so their doors played their sound
+        // again at the end of each move (E1L2's magazine store door).
+        if (PN(spriteNum) == MUSICANDSFX && snd && (unsigned)snd < 1000 && S_SoundIsDefined(snd))  // XXX: in other places, 999
         {
             *sndptr = snd;
             return spriteNum;

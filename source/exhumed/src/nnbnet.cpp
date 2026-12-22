@@ -55,6 +55,8 @@
 #include "nnbstate.h"     // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbpacket.h"    // NNBuild: writing and reading the bytes of a message (every game)
 #include "nnbasync.h"     // NNBuild: async netplay, the host never waits (every game)
+#include "nnbpredict.h"   // NNBuild: easing a correction of the predicted view (every game)
+#include "viewtrace.h"    // NNBuild: the view drawn, for tests (NNB_VIEWTRACE)
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbresync.h"    // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"    // NNBuild: the state stream, the host's state goes to every player all the time (every game)
@@ -224,15 +226,28 @@ static int         s_inputTaken;        // async: ExNet_WantsInput said yes; the
 // next tick its input fills.
 static nnb_asyncin_t s_asyncIn[kMaxPlayers];
 static PlayerInput s_asyncLast[kMaxPlayers], s_asyncCarry[kMaxPlayers];
+static nnb_asyncbase_t s_asyncBase[kMaxPlayers];   // what each tick's stand-in had (glue/nnbasync.h)
 static uint32_t    s_asyncEnd[kMaxPlayers];
 // Player: the host's reports of how early our inputs arrive, and our own
 // inputs by number, for the view.
 static nnb_asyncclock_t s_asyncClock;
 static PlayerInput s_mine[EXNET_RINGSIZ];
-// Player: its turning the match has yet to use (glue/nnbasync.h). The look
-// is not carried: it is what the input holds.
+// Player: its turning and walking the match has yet to use
+// (glue/nnbasync.h). The look is not carried: it is what the input holds.
 static nnb_asyncowed_t s_asyncOwed;
-static fix16_t *ExNet_OwedField(PlayerInput &in, int) { return &in.nAngle; }
+// What a late input carries (glue/nnbasync.h): its turning and its way for
+// the tick (xVel, yVel: how far it walks, as the world goes).
+enum { EXNET_OWED_N = 3 };
+struct ExNet_Owed
+{
+    static int32_t get(PlayerInput const &in, int k) { return k == 0 ? in.nAngle : k == 1 ? in.xVel : in.yVel; }
+    static void set(PlayerInput &in, int k, int32_t v)
+    {
+        if (k == 0) in.nAngle = v;
+        else if (k == 1) in.xVel = v;
+        else in.yVel = v;
+    }
+};
 // Player, async: the inputs of the ticks before this one are not in the ring
 // any more. This machine stood still for so long that newer ticks took their
 // places; it runs no tick until the host's state brings it to the ticks it
@@ -590,9 +605,11 @@ static void ExNet_AsyncReset(void)
         NNB_AsyncInReset(&s_asyncIn[p]);
         s_asyncLast[p] = s_asyncCarry[p] = {};
         s_asyncLast[p].nItem = s_asyncCarry[p].nItem = -1;
+        NNB_AsyncBaseReset(&s_asyncBase[p]);
         s_asyncEnd[p] = 0;
     }
     NNB_AsyncClockReset(&s_asyncClock);
+    timerSlewClockStop();   // and a move of the input clock still being made
     NNB_AsyncOwedReset(&s_asyncOwed);
 }
 
@@ -885,9 +902,9 @@ void ExNet_RewindShotEnd(exnet_rewindshot_t *shot)
 // player's next tick: its turning adds up, and a cheat or an item used happens
 // then. What is held (walking, buttons, the look, the target) comes with the
 // player's next input anyway.
-static void ExNet_AsyncCarry(PlayerInput &carry, PlayerInput const &late)
+static void ExNet_AsyncCarry(int p, PlayerInput &carry, PlayerInput const &late, int32_t tick)
 {
-    carry.nAngle = fix16_sadd(carry.nAngle, late.nAngle);
+    NNB_AsyncCarryLate(&s_asyncBase[p], tick, EXNET_OWED_N, carry, late, ExNet_Owed{});   // (its way less its stand-in's)
     carry.buttons |= late.buttons & EXNET_ONESHOT_BUTTONS;
     if (late.nItem > -1)
         carry.nItem = late.nItem;
@@ -895,7 +912,7 @@ static void ExNet_AsyncCarry(PlayerInput &carry, PlayerInput const &late)
 
 static void ExNet_AsyncTakeCarry(PlayerInput &in, PlayerInput &carry)
 {
-    in.nAngle = fix16_sadd(in.nAngle, carry.nAngle);
+    NNB_AsyncTakeCarry(EXNET_OWED_N, in, carry, ExNet_Owed{});
     in.buttons |= carry.buttons;
     if (in.nItem < 0)
         in.nItem = carry.nItem;
@@ -907,7 +924,7 @@ static void ExNet_AsyncTakeCarry(PlayerInput &in, PlayerInput &carry)
 // without the turning and the presses (they happened once, when it came), or
 // a still one, looking the same way, once nothing has come from it for a
 // while; and what its late inputs did.
-static void ExNet_AsyncStandIn(int p, PlayerInput &in)
+static void ExNet_AsyncStandIn(int p, PlayerInput &in, int32_t tick)
 {
     PlayerInput const &last = s_asyncLast[p];
     in = last;
@@ -919,6 +936,7 @@ static void ExNet_AsyncStandIn(int p, PlayerInput &in)
         in.xVel = in.yVel = 0;
         in.buttons = 0;
     }
+    NNB_AsyncStandInMade(&s_asyncBase[p], tick, EXNET_OWED_N, in, ExNet_Owed{});
     ExNet_AsyncTakeCarry(in, s_asyncCarry[p]);
     ExNet_RewindBound(p, in);
 }
@@ -933,13 +951,14 @@ static void ExNet_AsyncReceive(int p, uint32_t n, PlayerInput const &in)
     if ((s_gone[p] && p != ExNet_AdmitSlot()) || n != (uint32_t)s_asyncIn[p].next)
         return;
     NNB_SilenceHeard(&s_heard, p, timerGetTicks());
+    NNB_StreamHostHeard(&s_streamHost, p);   // (the state stream: a newcomer is in)
     s_asyncLast[p] = in;
     int32_t const k = NNB_AsyncArrived(&s_asyncIn[p], (int32_t)s_tickEnd);
     s_rewindLead[p] = k - (int32_t)s_tickEnd;
     if ((uint32_t)k < s_asyncEnd[p])
     {
         s_asyncIn[p].late++;
-        ExNet_AsyncCarry(s_asyncCarry[p], in);
+        ExNet_AsyncCarry(p, s_asyncCarry[p], in, k);
         return;
     }
     if (s_asyncEnd[p] - s_netTick >= EXNET_RINGSIZ - 8)
@@ -976,7 +995,7 @@ static void ExNet_AsyncSendTick(uint32_t t)
                 row.nItem = -1;
             }
             else
-                ExNet_AsyncStandIn(p, row);
+                ExNet_AsyncStandIn(p, row, (int32_t)s_asyncEnd[p]);
             s_asyncEnd[p]++;
         }
     }
@@ -1055,8 +1074,8 @@ static void ExNet_AsyncGetTick(nnb_reader_t *r)
             if (p == myconnectindex && !ExNet_IsServer())
             {
                 bool const made = (int32_t)(s_sendTick - t) > 0, nextMade = (int32_t)(s_sendTick - (t + 1)) > 0;
-                NNB_AsyncOwedHostRow(&s_asyncOwed, 1, made ? &s_mine[t & EXNET_RINGMASK] : nullptr, in[p],
-                                     nextMade ? &s_mine[(t + 1) & EXNET_RINGMASK] : nullptr, ExNet_OwedField);
+                NNB_AsyncOwedHostRow(&s_asyncOwed, EXNET_OWED_N, made ? &s_mine[t & EXNET_RINGMASK] : nullptr, in[p],
+                                     nextMade ? &s_mine[(t + 1) & EXNET_RINGMASK] : nullptr, ExNet_Owed{});
                 if (made)
                     s_mine[t & EXNET_RINGMASK] = in[p];
             }
@@ -1320,19 +1339,38 @@ int ExNet_OwnSmooth(int smoothRatio)
 {
     if (!ExNet_Predicting())
         return smoothRatio;
-    return clamp(((int32_t)totalclock - (s_inputAt - 4)) * 16384, 0, 65536);
+    // (With the clock's fraction: whole units of it moved the view in
+    // quarters of a tick.)
+    int64_t const since = totalclock.toScale16() - ((int64_t)(s_inputAt - 4) << 16);
+    return (int)clamp<int64_t>(since >> 2, 0, 65536);
 }
+
+// A correction of the view fading out (glue/nnbpredict.h), and the view as
+// the last frame had it. The walk is worked out again from the match's last
+// tick for each frame: when the match's tick put us elsewhere than the view
+// had us, the places of the same ticks differ from the last frame's, and the
+// view slides over instead of leaping.
+static nnb_predictease_t s_viewEase;
+static nnb_predictview_t s_viewLast;
+static bool s_viewLastValid;
 
 int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t /*eyeHeight*/,
                       int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz)
 {
     if (!ExNet_Predicting())
+    {
+        s_viewLastValid = false;
+        NNB_PredictEaseStop(&s_viewEase);
         return 0;
+    }
     *ang = ExNet_PredictedAngle();
     *horiz = nVertPan[nLocalPlayer];
     ExNetPlace prev, cur;
     if (!ExNet_PredictWalk(&prev, &cur))
+    {
+        s_viewLastValid = false;
         return 1;
+    }
     // Between where the input before the newest and the newest took us, as
     // far as the time since the newest was made (an input a tick), so the
     // view moves on smoothly and is where the match will be as its ticks come.
@@ -1342,6 +1380,13 @@ int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t /*eyeHeight*/,
     *z = prev.z + mulscale16(cur.z - prev.z, frac) + prev.eye + mulscale16(cur.eye - prev.eye, frac);   // (eyeHeight: the match's)
     int16_t sect = frac >= 32768 ? cur.sect : prev.sect;
     *feetSect = sect;
+    nnb_predictview_t const now = { (int32_t)s_sendTick, { prev.x, prev.y, prev.z + prev.eye }, { cur.x, cur.y, cur.z + cur.eye } };
+    double const ms = timerGetFractionalTicks();
+    if (s_viewLastValid && NNB_PredictEaseChange(&s_viewEase, ms, &s_viewLast, &now, frac, 1024, 64 << 8))
+        viewtrace_correction(now.tick);
+    s_viewLast = now;
+    s_viewLastValid = true;
+    NNB_PredictEaseCamera(&s_viewEase, ms, x, y, z, &sect);
     updatesectorz(*x, *y, *z, &sect);
     *viewSect = sect >= 0 ? sect : *feetSect;
     return 1;
@@ -2579,8 +2624,10 @@ static int ExNet_NoStopName(void)
     s_asyncEnd[slot] = tick;
     s_asyncLast[slot] = s_asyncCarry[slot] = {};
     s_asyncLast[slot].nItem = s_asyncCarry[slot].nItem = -1;
+    NNB_AsyncBaseReset(&s_asyncBase[slot]);
     s_rewindLead[slot] = 0;
     NNB_SilenceHeard(&s_heard, slot, timerGetTicks());
+    NNB_StreamHostNewcomer(&s_streamHost, slot);   // (nothing streamed to it before its own input: glue/nnbstream.h)
     LOG_F(INFO, "Exhumed net: %s comes in at tick %u; the match does not stop", s_lateName, tick);
     return 1;
 }
@@ -4138,7 +4185,7 @@ void ExNet_Update(void)
         // (When the host's tick of it came first, what the match runs stays.)
         bool const hostHere = (int32_t)(n - s_tickEnd) < 0;
         s_mine[n & EXNET_RINGMASK] = hostHere ? s_ring[myconnectindex][n & EXNET_RINGMASK] : local;
-        NNB_AsyncOwedMade(&s_asyncOwed, 1, &s_mine[n & EXNET_RINGMASK], hostHere, local, ExNet_OwedField);
+        NNB_AsyncOwedMade(&s_asyncOwed, EXNET_OWED_N, &s_mine[n & EXNET_RINGMASK], hostHere, local, ExNet_Owed{});
         uint8_t pkt[1 + 4 + EXNET_INPUT_BYTES];
         nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
         NNB_Put8(&w, EXNET_PT_INPUT);
@@ -4147,8 +4194,10 @@ void ExNet_Update(void)
         ExNet_SendDirect(connecthead, pkt, w.len);
         // Keep our inputs arriving a little before the host makes their
         // ticks: no later (they would miss them), no earlier (that is input
-        // lag for nothing). At once when the host's report comes.
-        s_inputAt += 4 * NNB_AsyncClockUpdate(&s_asyncClock);
+        // lag for nothing). From when the host's report comes, over a few
+        // ticks: the clock moves (timerSlewClock), not s_inputAt at once,
+        // which made the predicted view jump.
+        timerSlewClock(4 * NNB_AsyncClockUpdate(&s_asyncClock, timerClockSlewing()));
         return;
     }
 
@@ -4530,6 +4579,7 @@ bool ExNet_AheadRestore(void)
 
 int32_t ExNet_AheadTickNow(void) { return (int32_t)s_netTick; }
 int32_t ExNet_AheadInputEnd(void) { return (int32_t)s_sendTick; }
+uint32_t ExNet_AheadSeen(void) { return s_tickEnd; }
 
 // This player's input of tick <t> as far as it is known: the host's, if its
 // tick has come, else the one sent.

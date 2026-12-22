@@ -190,6 +190,18 @@ void Gv_JournalActor(int id, int spriteNum);
 #define GV_ACTOR_WRITE(id, spriteNum) \
     do { if (EDUKE32_PREDICT_FALSE(g_gvActorJournal)) Gv_JournalActor((id), (spriteNum) & (MAXSPRITES - 1)); } while (0)
 
+// The match run ahead (zero ping, net_ahead.cpp) takes the per-actor values
+// back from a log of what its ticks wrote (net_predict.cpp), not from its
+// copy of the match: Ion Fury's are 4.5 MB, and copying them out and back in
+// was a third of a run's time. While g_gvAheadLog is on (the run's ticks),
+// the hook above logs each value before it is written; g_gvLiveNoActors
+// leaves them out of the state the run writes and loads (Gv_WriteLive,
+// Gv_ReadLive), where Gv_AheadUndo puts the logged ones back.
+extern bool g_gvAheadLog, g_gvLiveNoActors;
+void Gv_AheadLogArray(int id, intptr_t const *values);   // before all of a variable's values are written
+void Gv_AheadUndo(void);
+void Gv_AheadForget(void);
+
 // NNBuild: weaponcount in a network game's logic is its player's
 // kickback_pic (Gv_SimValue, setvar__); the in-place operators then go
 // through Gv_GetVar/Gv_SetVar instead of the raw global.

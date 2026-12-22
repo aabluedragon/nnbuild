@@ -138,6 +138,12 @@ typedef struct
     // projectile drawn as catching up is the same while this is (its tile
     // may change, as it is animated).
     uint16_t madeAs[MAXSPRITES];
+    // What made each of the match's sprites, plus one, where its owner names
+    // nothing (0: not known): Blood's effects, which a missile's own
+    // callbacks make, own nothing. Set by NNB_AheadCause, or while the game
+    // runs something of a sprite's own (NNB_ZpCauseBegin).
+    int16_t cause1[MAXSPRITES];
+    int causeNow1;
 } nnb_zeroping_t;
 
 // One for the whole program, in the engine (engine.cpp): the engine's sprite
@@ -229,19 +235,43 @@ static inline void NNB_ZpCatchUpMadeAgain(int i, int32_t tick)
             c.made = z.madeAs[i];
 }
 
+// Whether sprite <i> is drawn sliding in now.
+static inline bool NNB_ZpCatching(int i)
+{
+    auto &z = NNB_Zp();
+    if (z.numCatch <= 0)
+        return false;
+    for (auto const &c : z.catchup)
+        if (c.start && c.sprite == i)
+            return true;
+    return false;
+}
+
 static inline void NNB_ZpCatchUp(int i, int32_t tick, int32_t fromX, int32_t fromY, int32_t fromZ, uint32_t ms)
 {
     if ((unsigned)i < MAXSPRITES)
         NNB_ZpCatchUpBy(i, tick, fromX - sprite[i].x, fromY - sprite[i].y, fromZ - sprite[i].z, ms);
 }
 
+static inline int NNB_AheadTsMaker(int j);   // nnbahead.h
+static inline bool NNB_AheadTsMade(int j);   // nnbahead.h
+
 // For the picture: the projectiles catching up drawn where they are on their
 // way (after the game has put its sprites in the tsprites, smoothed).
+// What such a projectile made (a rocket's smoke, a fireball's flames) is
+// where the projectile is, not where it is drawn: the smoke the match made
+// as it moved the rocket on by its shooter's lag, or the run made as it ran
+// the match's rocket on to this player's time, lay ahead of the rocket drawn
+// sliding in (Duke's rocket: its smoke up to 1284 units ahead of it, and
+// the rocket caught up with it). It is left out of the picture until the
+// projectile drawn has passed it: it shows behind it, where it stays.
 static inline void NNB_ZpCatchTsprites(uint32_t now)
 {
     auto &z = NNB_Zp();
     if (z.numCatch <= 0)
         return;
+    static uint8_t hide[MAXSPRITESONSCREEN];
+    bool anyHidden = false;
     for (auto &c : z.catchup)
     {
         if (!c.start)
@@ -263,22 +293,52 @@ static inline void NNB_ZpCatchTsprites(uint32_t now)
         int64_t left = ((int64_t)(c.ms - age) << 16) / c.ms;
         if (c.ease)
             left = (left * left >> 16) * (3 * 65536 - 2 * left) >> 16;
+        int32_t const ox = (int32_t)(c.dx * left >> 16), oy = (int32_t)(c.dy * left >> 16), oz = (int32_t)(c.dz * left >> 16);
+        // Where it is drawn: its first tsprite, or (not in the picture) the
+        // sprite where it is, as far off.
+        int32_t dx = sprite[c.sprite].x + ox, dy = sprite[c.sprite].y + oy, dz = sprite[c.sprite].z + oz;
         // The first of its tsprites is the sprite. One the game adds for it
         // that lies on the floor (Duke's and Ion Fury's shadow under a
         // projectile) stays there: lifted with the sprite, a grenade's
         // shadow hung in the air beside it.
+        // (Not one the run ahead made of that number: another projectile.
+        // A star thrown just now was drawn with the slide of the one before
+        // it, stuck in a wall, and leapt 1150 units when that ended.)
         bool first = true;
         for (int j = 0; j < spritesortcnt; j++)
-            if (tsprite[j].owner == c.sprite)
+            if (tsprite[j].owner == c.sprite && !NNB_AheadTsMade(j))
             {
-                tsprite[j].x += (int32_t)(c.dx * left >> 16);
-                tsprite[j].y += (int32_t)(c.dy * left >> 16);
+                tsprite[j].x += ox;
+                tsprite[j].y += oy;
                 if (first || (unsigned)tsprite[j].sectnum >= (unsigned)numsectors
                     || tsprite[j].z < getflorzofslope(tsprite[j].sectnum, tsprite[j].x, tsprite[j].y) - 256)
-                    tsprite[j].z += (int32_t)(c.dz * left >> 16);
+                    tsprite[j].z += oz;
+                if (first)
+                    dx = tsprite[j].x, dy = tsprite[j].y, dz = tsprite[j].z;
                 first = false;
             }
+        // The way still to go, from where it is drawn (z as x and y).
+        int64_t const wx = -ox, wy = -oy, wz = -oz >> 4;
+        if (wx * wx + wy * wy + wz * wz < 32 * 32)
+            continue;
+        for (int j = 0; j < spritesortcnt; j++)
+        {
+            if (tsprite[j].owner == c.sprite || NNB_AheadTsMaker(j) != c.sprite)
+                continue;
+            int64_t const ahead = (tsprite[j].x - dx) * wx + (tsprite[j].y - dy) * wy + ((tsprite[j].z - dz) >> 4) * wz;
+            if (ahead > 0)
+            {
+                if (!anyHidden)
+                    memset(hide, 0, sizeof(hide));
+                anyHidden = true;
+                hide[j] = 1;
+            }
+        }
     }
+    if (anyHidden)
+        for (int j = spritesortcnt - 1; j >= 0; j--)
+            if (hide[j])
+                tsprite[j] = tsprite[--spritesortcnt];
 }
 
 // The weapon is about to be run ahead from where the match is now: <tick> is
@@ -491,6 +551,7 @@ static inline void NNB_ZpImpact(nnb_zpimpact_t const &what)
 // at the end).
 extern int g_nnbAhead;
 static inline void NNB_AheadSpawned(int i);
+static inline void NNB_AheadCause(int i, int cause);
 static inline void NNB_AheadHideTsprites(void);
 static inline void NNB_AheadAddTsprites(void);
 
@@ -514,7 +575,12 @@ static inline void NNB_ZpSpawn(int i)
     NNB_AheadSpawned(i);
     auto &z = NNB_Zp();
     if (!g_nnbAhead && (unsigned)i < MAXSPRITES)
+    {
         z.madeAs[i]++;
+        z.cause1[i] = 0;
+    }
+    if (z.causeNow1 > 0)
+        NNB_AheadCause(i, z.causeNow1 - 1);
     if (z.watching && z.numWatched < (int)(sizeof(z.watched) / sizeof(z.watched[0])))
         z.watched[z.numWatched++] = (int16_t)i;
     if (z.numHidden <= 0 || (unsigned)i >= MAXSPRITES || !z.hidden[i])
@@ -522,6 +588,18 @@ static inline void NNB_ZpSpawn(int i)
     z.hidden[i] = false;
     z.numHidden--;
 }
+
+// The game is about to run something of sprite <i>'s own (a callback of
+// Blood's for it): what that makes is of <i>'s making, where its owner names
+// nothing (NNB_AheadOwner). Returns what to give NNB_ZpCauseEnd after it.
+static inline int NNB_ZpCauseBegin(int i)
+{
+    auto &z = NNB_Zp();
+    int const was = z.causeNow1;
+    z.causeNow1 = (unsigned)i < MAXSPRITES ? i + 1 : 0;
+    return was;
+}
+static inline void NNB_ZpCauseEnd(int was) { NNB_Zp().causeNow1 = was; }
 
 // The sprites made between NNB_ZpWatch() and NNB_ZpWatched(): what one call
 // of the game made (a player's weapon firing), however it made them. Up to

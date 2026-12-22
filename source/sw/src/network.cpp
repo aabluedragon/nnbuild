@@ -168,13 +168,25 @@ static SW_PACKET s_asyncOutPrev, s_asyncOutCur;
 // what a stand-in repeats), and what its late inputs did that no tick took yet.
 static nnb_asyncin_t s_asyncIn[MAX_SW_PLAYERS_REG];
 static SW_PACKET s_asyncInLast[MAX_SW_PLAYERS_REG], s_asyncInCarry[MAX_SW_PLAYERS_REG];
+static nnb_asyncbase_t s_asyncBase[MAX_SW_PLAYERS_REG];   // what each tick's stand-in had (glue/nnbasync.h)
 // Player: the host's reports of how early our inputs arrive, for our clock.
 static nnb_asyncclock_t s_asyncClock;
-// Player: its turning the match has yet to use (glue/nnbasync.h). Walking
-// turns by the input's angle, which a stand-in keeps; a turret and a vehicle
-// turn by its turning, which the host carries.
+// Player: its turning and walking the match has yet to use (glue/nnbasync.h).
+// Walking turns by the input's angle, which a stand-in keeps; a turret and a
+// vehicle turn by its turning, which the host carries.
 static nnb_asyncowed_t s_asyncOwed;
-static fix16_t *Net_OwedField(SW_PACKET &in, int k) { return k ? &in.q16aimvel : &in.q16angvel; }
+// What a late input carries (glue/nnbasync.h): turning, aiming, walking.
+struct Net_Owed
+{
+    static int32_t get(SW_PACKET const &in, int k) { return k == 0 ? in.q16angvel : k == 1 ? in.q16aimvel : k == 2 ? in.vel : in.svel; }
+    static void set(SW_PACKET &in, int k, int32_t v)
+    {
+        if (k == 0) in.q16angvel = v;
+        else if (k == 1) in.q16aimvel = v;
+        else if (k == 2) in.vel = NNB_AsyncClamp16(v);
+        else in.svel = NNB_AsyncClamp16(v);
+    }
+};
 
 // The match is async (master/slave only).
 bool Net_Async(void)
@@ -332,10 +344,9 @@ static void Net_RewindReset(void)
 // the buttons it pressed pressed then (a weapon or inventory key only if that
 // tick has none). The game acts on a press once while it is held (FLAG_KEY),
 // so a press kept for one more tick does nothing twice.
-static void Net_AsyncCarry(SW_PACKET &carry, SW_PACKET const &late)
+static void Net_AsyncCarry(int slot, SW_PACKET &carry, SW_PACKET const &late, int32_t tick)
 {
-    carry.q16angvel = fix16_sadd(carry.q16angvel, late.q16angvel);
-    carry.q16aimvel = fix16_sadd(carry.q16aimvel, late.q16aimvel);
+    NNB_AsyncCarryLate(&s_asyncBase[slot], tick, NNB_ASYNC_OWED_N, carry, late, Net_Owed{});   // (less what its stand-in walked)
     int32_t bits = late.bits;
     if (carry.bits & SW_NUMBER_BITS)
         bits &= ~SW_NUMBER_BITS;
@@ -344,8 +355,7 @@ static void Net_AsyncCarry(SW_PACKET &carry, SW_PACKET const &late)
 
 static void Net_AsyncTakeCarry(SW_PACKET &in, SW_PACKET &carry)
 {
-    in.q16angvel = fix16_sadd(in.q16angvel, carry.q16angvel);
-    in.q16aimvel = fix16_sadd(in.q16aimvel, carry.q16aimvel);
+    NNB_AsyncTakeCarry(NNB_ASYNC_OWED_N, in, carry, Net_Owed{});
     int32_t bits = carry.bits;
     if (in.bits & SK_WEAPON_MASK)
         bits &= ~SK_WEAPON_MASK;
@@ -359,7 +369,7 @@ static void Net_AsyncTakeCarry(SW_PACKET &in, SW_PACKET &carry)
 // without the turning (it turned once already; its view angle stays), or a
 // still one, looking the same way, once nothing has come from it for a while;
 // and what its late inputs did.
-static void Net_AsyncStandIn(int slot, SW_PACKET &in)
+static void Net_AsyncStandIn(int slot, SW_PACKET &in, int32_t tick)
 {
     SW_PACKET const &last = s_asyncInLast[slot];
     if (NNB_AsyncStandInHolds(&s_asyncIn[slot]))
@@ -373,6 +383,7 @@ static void Net_AsyncStandIn(int slot, SW_PACKET &in)
         in.q16ang = last.q16ang;
         in.q16horiz = last.q16horiz;
     }
+    NNB_AsyncStandInMade(&s_asyncBase[slot], tick, NNB_ASYNC_OWED_N, in, Net_Owed{});
     Net_AsyncTakeCarry(in, s_asyncInCarry[slot]);
     Net_RewindBound(slot, in);
 }
@@ -383,6 +394,7 @@ static void Net_AsyncStandIn(int slot, SW_PACKET &in)
 static void Net_AsyncReceive(int slot, SW_PACKET const &in)
 {
     PLAYERp const pp = Player + slot;
+    SW_StreamHeard(slot, 0);   // (the state stream: a newcomer is in)
     s_asyncInLast[slot] = in;
     int32_t const n = NNB_AsyncArrived(&s_asyncIn[slot], (int32_t)movefifosendplc);
     s_rewindLead[slot] = n - (int32_t)movefifosendplc;
@@ -391,7 +403,7 @@ static void Net_AsyncReceive(int slot, SW_PACKET const &in)
         // (How old its view was is not carried: that is the next input's to
         // say, and the carry does not touch the view angle that holds it.)
         s_asyncIn[slot].late++;
-        Net_AsyncCarry(s_asyncInCarry[slot], in);
+        Net_AsyncCarry(slot, s_asyncInCarry[slot], in, n);
         return;
     }
     SW_PACKET &row = pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)];
@@ -408,8 +420,10 @@ static void Net_AsyncReset(void)
     {
         NNB_AsyncInReset(&s_asyncIn[p]);
         s_asyncInLast[p] = s_asyncInCarry[p] = {};
+        NNB_AsyncBaseReset(&s_asyncBase[p]);
     }
     NNB_AsyncClockReset(&s_asyncClock);
+    timerSlewClockStop();   // and a move of the input clock still being made
     NNB_AsyncOwedReset(&s_asyncOwed);
 }
 
@@ -1288,7 +1302,7 @@ void Net_MasterSendInputs(void)
             {
                 while (Player[i].movefifoend <= movefifosendplc)
                 {
-                    Net_AsyncStandIn(i, Player[i].inputfifo[Player[i].movefifoend & (MOVEFIFOSIZ - 1)]);
+                    Net_AsyncStandIn(i, Player[i].inputfifo[Player[i].movefifoend & (MOVEFIFOSIZ - 1)], (int32_t)Player[i].movefifoend);
                     Player[i].movefifoend++;
                 }
                 continue;
@@ -1490,7 +1504,7 @@ UpdateInputs(void)
     if (!asyncPlayer || pp->movefifoend >= Player[connecthead].movefifoend)
         pp->inputfifo[Player[myconnectindex].movefifoend & (MOVEFIFOSIZ - 1)] = loc;
     if (asyncPlayer)
-        NNB_AsyncOwedMade(&s_asyncOwed, 2, &pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)], pp->movefifoend < Player[connecthead].movefifoend, made, Net_OwedField);
+        NNB_AsyncOwedMade(&s_asyncOwed, NNB_ASYNC_OWED_N, &pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)], pp->movefifoend < Player[connecthead].movefifoend, made, Net_Owed{});
     pp->movefifoend++;
     Bmemset(&loc, 0, sizeof(loc));
 
@@ -1601,9 +1615,10 @@ UpdateInputs(void)
             NNB_LagClearMins(&g_lag);
         }
         // Async: keep our inputs arriving a little before the host sends
-        // their ticks; at once when the host's report comes.
+        // their ticks; from when the host's report comes, over a few ticks
+        // (timerSlewClock: moved at once, the predicted view jumped).
         if (asyncPlayer)
-            totalclock -= synctics * NNB_AsyncClockUpdate(&s_asyncClock);
+            timerSlewClock(synctics * NNB_AsyncClockUpdate(&s_asyncClock, timerClockSlewing()));
         nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
         NNB_Put8(&w, PACKET_TYPE_SLAVE_TO_MASTER);
 
@@ -2350,8 +2365,8 @@ static void Net_ReadHostTick(int otherconnectindex, int packbufleng)
             // host puts it into our next tick.
             if (Net_Async())
             {
-                NNB_AsyncOwedHostRow(&s_asyncOwed, 2, tick < pp->movefifoend ? &pp->inputfifo[tick & (MOVEFIFOSIZ - 1)] : nullptr, tempinput,
-                                     tick + 1 < pp->movefifoend ? &pp->inputfifo[(tick + 1) & (MOVEFIFOSIZ - 1)] : nullptr, Net_OwedField);
+                NNB_AsyncOwedHostRow(&s_asyncOwed, NNB_ASYNC_OWED_N, tick < pp->movefifoend ? &pp->inputfifo[tick & (MOVEFIFOSIZ - 1)] : nullptr, tempinput,
+                                     tick + 1 < pp->movefifoend ? &pp->inputfifo[(tick + 1) & (MOVEFIFOSIZ - 1)] : nullptr, Net_Owed{});
                 pp->inputfifo[tick & (MOVEFIFOSIZ - 1)] = tempinput;
             }
         }
@@ -2421,6 +2436,7 @@ void SW_NetStartSlotInputs(int slot, uint32_t tick)
     NNB_AsyncInReset(&s_asyncIn[slot]);
     s_asyncIn[slot].next = (int32_t)tick;
     s_asyncInLast[slot] = s_asyncInCarry[slot] = {};
+    NNB_AsyncBaseReset(&s_asyncBase[slot]);
 }
 
 // The newcomer, once in at <tick> (latejoin.cpp): its own counts start there,

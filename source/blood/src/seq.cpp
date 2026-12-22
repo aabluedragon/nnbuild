@@ -368,7 +368,15 @@ void SEQINST::Update(ACTIVE *pActive)
         break;
     }
     if (pFrame->trigger && nCallbackID != -1)
+    {
+        // NNBuild: what a sprite's callback makes is of its making (a
+        // fireball's flames; net_ahead.cpp).
+        int netAheadCauseBegin(int nSprite);
+        void netAheadCauseEnd(int nWas);
+        int const nWas = netAheadCauseBegin(pActive->type == 3 && (unsigned)pActive->xindex < kMaxXSprites ? xsprite[pActive->xindex].reference : -1);
         clientCallback[nCallbackID](pActive->type, pActive->xindex);
+        netAheadCauseEnd(nWas);
+    }
 }
 
 SEQINST * GetInstance(int nType, int nXIndex)

@@ -676,10 +676,10 @@ static void Gv_WriteLive(FILE *fil)
         }
     dfwrite(buf, sizeof(int32_t), perPlayer * MAXPLAYERS, fil);
 
-    size_t const cells = (size_t)perActor * rows;
+    size_t const cells = g_gvLiveNoActors ? 0 : (size_t)perActor * rows;   // (a run ahead's: gamevars.h)
     buf = Gv_LiveBuf(cells);
     Bmemset(buf, 0, cells * sizeof(int32_t));
-    for (int i = 0, k = 0; i < g_gameVarCount; i++)
+    for (int i = 0, k = 0; cells && i < g_gameVarCount; i++)
         if ((aGameVars[i].flags & GAMEVAR_USER_MASK) == GAMEVAR_PERACTOR)
         {
             int32_t *const col = buf + (size_t)k * rows;
@@ -688,7 +688,8 @@ static void Gv_WriteLive(FILE *fil)
                 col[gv_pairRow[n]] = B_LITTLE32((int32_t)values[gv_pairSprite[n]]);
             k++;
         }
-    dfwrite(buf, sizeof(int32_t), (int)cells, fil);
+    if (cells)
+        dfwrite(buf, sizeof(int32_t), (int)cells, fil);
 
     for (int i = 0; i < g_gameArrayCount; i++)
     {
@@ -758,10 +759,13 @@ static int Gv_ReadLive(int fil)
             k++;
         }
 
-    size_t const cells = (size_t)perActor * rows;
+    // A run ahead's state (gamevars.h): its ticks' writes taken back instead.
+    size_t const cells = g_gvLiveNoActors ? 0 : (size_t)perActor * rows;
+    if (!cells)
+        Gv_AheadUndo();
     buf = Gv_LiveBuf(cells);
-    if (kdfread(buf, sizeof(int32_t), (int)cells, fil) != (int)cells) return 1;
-    for (int i = 0, k = 0; i < g_gameVarCount; i++)
+    if (cells && kdfread(buf, sizeof(int32_t), (int)cells, fil) != (int)cells) return 1;
+    for (int i = 0, k = 0; cells && i < g_gameVarCount; i++)
         if ((aGameVars[i].flags & GAMEVAR_USER_MASK) == GAMEVAR_PERACTOR)
         {
             int32_t const *const col = buf + (size_t)k * rows;

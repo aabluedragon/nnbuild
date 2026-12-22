@@ -125,6 +125,7 @@ static void Net_PredictWhere(DukePlayer_t const *p, nnb_predictat_t *at)
 // landing did not dip, and the view was pulled back at every tick of a jump.
 // These are its rules for the jump, applied at the same point of the tick
 // to the predicted player and its own copy of the per-player variable.
+static bool const s_predLogOn = getenv("NNB_PREDLOG") != nullptr;   // testing aid (below)
 static void Net_PredictFuryPlayerScript(DukePlayer_t *const p)
 {
     int const playerNum = myconnectindex;
@@ -248,6 +249,37 @@ static void Net_PredictFuryPlayerScript(DukePlayer_t *const p)
     else
         p->autostep = p->vel.z < 0 ? 5120 : 6144;
 
+    // The drag of player.con (actor APLAYER, after the cyclone's): on a tick
+    // its p_lastxv/p_lastyv (one pair for each player in a network game,
+    // gamevars.cpp, g_furyEachPlayerVars) is 0, it takes the player's
+    // velocity in; on the next ticks it shifts the pair down by 4 bits and
+    // takes that off the velocity: a sixteenth of it, a 256th, ... and then
+    // again from the start (a negative pair stays at -1, as there). Left
+    // out, the predicted velocity was up to 6% too high every few ticks while
+    // the player sped up, and the view was put back by up to 170 units when
+    // the match's came (Ion Fury moved in fits).
+    if (Gv_GetVarByLabel("p_eol", 0, -1, -1) == 0)
+    {
+        int32_t lastX = Gv_GetVarByLabel("p_lastxv", INT32_MIN, p->i, playerNum);
+        int32_t lastY = Gv_GetVarByLabel("p_lastyv", INT32_MIN, p->i, playerNum);
+        if (lastX != INT32_MIN && lastY != INT32_MIN)   // (a script without the pair: nothing)
+        {
+            auto const drag = [](int32_t &last, int32_t &v) {
+                if (last == 0)
+                    last = v;
+                else
+                {
+                    last >>= 4;
+                    v -= last;
+                }
+            };
+            drag(lastX, p->vel.x);
+            drag(lastY, p->vel.y);
+            Gv_SetVarByLabel("p_lastxv", lastX, p->i, playerNum);
+            Gv_SetVarByLabel("p_lastyv", lastY, p->i, playerNum);
+        }
+    }
+
     // How fast the player runs (player_weapon_mods, weapons.con, then the
     // slope rule of player.con): the script works it out again every tick.
     // The prediction kept the last tick's for all the ticks it runs ahead,
@@ -299,6 +331,57 @@ static void Net_PredictFuryPlayerScript(DukePlayer_t *const p)
     }
 }
 
+// Testing aid (NNB_PREDLOG): what the prediction had of each tick, to say
+// which of it the match had otherwise when its place differs.
+struct PredLogTick { int32_t tick, runspeed, kick, velx, vely, velz, x, y, z, ang, jump, fall, autostep; int16_t weapon, sect; int32_t ground; };
+static PredLogTick s_predLog[NNB_PREDICT_RING];
+// And the place each tick was given the first time it was predicted (the
+// furthest ahead: what the view showed of it), against the match's.
+static struct { int32_t tick, base, x, y, z; } s_predFirst[NNB_PREDICT_RING];
+static struct { int n, wrong, wide; double sum, lead; int32_t most; } s_predSum;
+
+static PredLogTick Net_PredLogOf(DukePlayer_t const *p, int32_t tick)
+{
+    return { tick, p->runspeed, p->kickback_pic, p->vel.x, p->vel.y, p->vel.z, p->pos.x, p->pos.y, p->pos.z, fix16_to_int(p->q16ang),
+             p->jumping_counter, p->falling_counter, p->autostep, p->curr_weapon, p->cursectnum, (int32_t)p->on_ground };
+}
+
+static void Net_PredLogCheck(DukePlayer_t const *p, int32_t last)
+{
+    {
+        auto const &f = s_predFirst[last & (NNB_PREDICT_RING - 1)];
+        if (f.tick == last)
+        {
+            int32_t const d = (int32_t)sqrt((double)(f.x - p->pos.x) * (f.x - p->pos.x) + (double)(f.y - p->pos.y) * (f.y - p->pos.y));
+            s_predSum.n++;
+            s_predSum.lead += last - f.base;
+            s_predSum.wrong += d > 0;
+            s_predSum.wide += d >= 16;
+            s_predSum.sum += d;
+            s_predSum.most = max(s_predSum.most, d);
+
+            if (s_predSum.n == 300)
+            {
+                LOG_F(INFO, "predlog: summary: of %d ticks predicted %.1f ahead, %d were off (%d by 16 or more), %.1f units on average, %d at most",
+                      s_predSum.n, s_predSum.lead / s_predSum.n, s_predSum.wrong, s_predSum.wide, s_predSum.sum / s_predSum.n, s_predSum.most);
+                s_predSum = {};
+            }
+        }
+    }
+    auto const &w = s_predLog[last & (NNB_PREDICT_RING - 1)];
+    if (w.tick != last)
+        return;
+    auto const m = Net_PredLogOf(p, last);
+    if (!memcmp(&w, &m, sizeof(w)))
+        return;
+    char buf[512];
+    int n = snprintf(buf, sizeof(buf), "predlog: tick %d differs:", last);
+#define PL(f) if (w.f != m.f && n < (int)sizeof(buf) - 40) n += snprintf(buf + n, sizeof(buf) - n, " " #f " %d/%d", (int)w.f, (int)m.f)
+    PL(x); PL(y); PL(z); PL(velx); PL(vely); PL(velz); PL(runspeed); PL(ang); PL(weapon); PL(kick); PL(jump); PL(fall); PL(autostep); PL(sect); PL(ground);
+#undef PL
+    LOG_F(INFO, "%s (predicted/match)", buf);
+}
+
 static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
 {
     input_t backupInput = *g_player[myconnectindex].inputBits;
@@ -325,6 +408,13 @@ static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
     *g_player[myconnectindex].inputBits = backupInput;
 
     Net_PredictWhere(&predictedPlayer, at);
+    if (s_predLogOn)
+    {
+        s_predLog[tick & (NNB_PREDICT_RING - 1)] = Net_PredLogOf(&predictedPlayer, tick);
+        auto &f = s_predFirst[tick & (NNB_PREDICT_RING - 1)];
+        if (f.tick != tick)
+            f = { tick, movefifoplc, predictedPlayer.pos.x, predictedPlayer.pos.y, predictedPlayer.pos.z };
+    }
 }
 
 // ---- Per-actor variables: copied only when the prediction writes them -----
@@ -347,8 +437,46 @@ static std::vector<int16_t> s_actorCopied;      // variables copied this tick
 static bool g_gvWatchJournal;                   // the picture of a player not predicted here is drawn
 static void Net_WatchJournal(int id);
 
-void Gv_JournalActor(int const id, int const)
+// The match run ahead's log (gamevars.h): every write, the first value of a
+// cell last in, taken back last.
+bool g_gvAheadLog, g_gvLiveNoActors;
+struct AheadUndo
 {
+    int32_t id, sprite;
+    intptr_t value;
+};
+static std::vector<AheadUndo> s_aheadUndo;
+
+void Gv_AheadLogArray(int const id, intptr_t const *const values)
+{
+    if (!g_gvAheadLog || (unsigned)id >= MAXGAMEVARS || !aGameVars[id].pValues)
+        return;
+    intptr_t const *const was = aGameVars[id].pValues;
+    for (int i = 0; i < MAXSPRITES; i++)
+        if (was[i] != values[i])
+            s_aheadUndo.push_back({ id, i, was[i] });
+}
+
+void Gv_AheadUndo(void)
+{
+    for (size_t n = s_aheadUndo.size(); n-- > 0;)
+    {
+        auto const &u = s_aheadUndo[n];
+        aGameVars[u.id].pValues[u.sprite] = u.value;
+    }
+    s_aheadUndo.clear();
+}
+
+void Gv_AheadForget(void) { s_aheadUndo.clear(); }
+
+void Gv_JournalActor(int const id, int const spriteNum)
+{
+    if (g_gvAheadLog)
+    {
+        if ((unsigned)id < MAXGAMEVARS && aGameVars[id].pValues)
+            s_aheadUndo.push_back({ id, spriteNum, aGameVars[id].pValues[spriteNum] });
+        return;
+    }
     if ((unsigned)id >= MAXGAMEVARS || (s_actorCopyLive[id] && !g_gvWatchJournal))
         return;
     auto &var = aGameVars[id];
@@ -448,58 +576,41 @@ static PredictionView Net_PredictionView(void)
 static void Net_EasePredictionChange(PredictionView const &before)
 {
     auto const after = Net_PredictionView();
-    if (before.tick != after.tick || before.sprite != after.sprite || before.owner != after.owner || before.dead != after.dead)
+    if (before.sprite != after.sprite || before.owner != after.owner || before.dead != after.dead)
     {
         NNB_PredictEaseStop(&g_predictionEase);
         return;
     }
-    vec3_t fromDelta = before.from - after.from;
-    vec3_t toDelta = before.to - after.to;
-    if (fromDelta == vec3_t{} && toDelta == vec3_t{})
-        return;
-
-    // Both paths describe the same input tick. Apply only their difference,
-    // so the player's new movement still appears immediately.
-    int const ratio = calc_smoothratio(totalclock, ototalclock);
-    vec3_t const change = toDelta - fromDelta;
-    vec3_t const delta = {
-        fromDelta.x + mulscale16(change.x, ratio),
-        fromDelta.y + mulscale16(change.y, ratio),
-        fromDelta.z + mulscale16(change.z, ratio),
-    };
-    int32_t const from[] = { delta.x, delta.y, delta.z };
-    int32_t const to[] = { 0, 0, 0 };
-    vec3_t unused{};
-    NNB_PredictEase(&g_predictionEase, timerGetFractionalTicks(), from, to, 1024, 64 << 8, &unused.x, &unused.y, &unused.z);
-    viewtrace_correction(after.tick);
+    // What the correction moved of the view (glue/nnbpredict.h), so the
+    // player's new movement still appears at once.
+    nnb_predictview_t const b = { before.tick, { before.from.x, before.from.y, before.from.z }, { before.to.x, before.to.y, before.to.z } };
+    nnb_predictview_t const a = { after.tick, { after.from.x, after.from.y, after.from.z }, { after.to.x, after.to.y, after.to.z } };
+    if (NNB_PredictEaseChange(&g_predictionEase, timerGetFractionalTicks(), &b, &a, calc_smoothratio(totalclock, ototalclock), 1024, 64 << 8))
+    {
+        viewtrace_correction(after.tick);
+        // Testing aid: NNB_PREDLOG=1 says what each correction moved, where
+        // the player was (its sector's lotag: a lift, a door) and how far the
+        // nearest other player was.
+        static bool const predLog = getenv("NNB_PREDLOG") != nullptr;
+        if (predLog)
+        {
+            auto const &pp = predictedPlayer;
+            int nearest = INT32_MAX;
+            int i;
+            TRAVERSE_CONNECT(i)
+                if (i != myconnectindex)
+                    nearest = min<int>(nearest, ldist(&sprite[g_player[i].ps->i], &sprite[pp.i]));
+            int const sect = pp.cursectnum;
+            LOG_F(INFO, "predlog: tick %d moved %d %d %d (to %d %d %d), sector %d lotag %d, on ground %d, nearest player %d, at %u ms",
+                  after.tick, before.to.x - after.to.x, before.to.y - after.to.y, before.to.z - after.to.z, after.to.x, after.to.y, after.to.z,
+                  sect, (unsigned)sect < MAXSECTORS ? sector[sect].lotag : -1, pp.on_ground, nearest, (unsigned)timerGetTicks());
+        }
+    }
 }
 
 void Net_EaseCamera(vec3_t &pos, int16_t &sectnum)
 {
-    if (g_predictionEase.ex == 0 && g_predictionEase.ey == 0 && g_predictionEase.ez == 0)
-        return;
-    vec3_t eased = pos;
-    NNB_PredictEase(&g_predictionEase, timerGetFractionalTicks(), nullptr, nullptr, 0, 0, &eased.x, &eased.y, &eased.z);
-    if (pos == eased)
-    {
-        NNB_PredictEaseStop(&g_predictionEase);
-        return;
-    }
-
-    // Interpolation can still be on the near side of a portal. Find the
-    // sectors of both points and keep the correction inside visible space.
-    int16_t fromSector = sectnum, toSector = sectnum;
-    updatesector(pos.x, pos.y, &fromSector);
-    updatesectorz(eased.x, eased.y, eased.z, &toSector);
-    if (fromSector < 0 || toSector < 0 ||
-        !cansee(pos.x, pos.y, pos.z, fromSector, eased.x, eased.y, eased.z, toSector))
-    {
-        NNB_PredictEaseStop(&g_predictionEase);
-        return;
-    }
-
-    pos = eased;
-    sectnum = toSector;
+    NNB_PredictEaseCamera(&g_predictionEase, timerGetFractionalTicks(), &pos.x, &pos.y, &pos.z, &sectnum);
 }
 
 void Net_CorrectPrediction(void)
@@ -531,6 +642,8 @@ void Net_CorrectPrediction(void)
     // always starts again from the game.
     nnb_predictat_t actual;
     Net_PredictWhere(p, &actual);
+    if (s_predLogOn)
+        Net_PredLogCheck(p, movefifoplc - 1);
     NNB_PredictCheck(&g_dukePredict, movefifoplc, &actual, true);
     { double const r0 = timerGetFractionalTicks(); Net_ResetPredictionData(); g_predictResetMs += timerGetFractionalTicks() - r0; }
     // Testing aid (NNB_FPSLOG): how far this correction moved the view of the

@@ -413,7 +413,7 @@ static inline void G_HandleAsync(void)
 
 static inline int32_t calc_smoothratio_demo(ClockTicks totalclk, ClockTicks ototalclk)
 {
-    int32_t rfreq = (refreshfreq != -1 ? refreshfreq : 60);
+    int32_t rfreq = (refreshfreq > 0 ? refreshfreq : 60);   // NNBuild: (a display that tells no rate says 0)
     uint64_t elapsedFrames = tabledivide64(((uint64_t) (totalclk - ototalclk).toScale16()) * rfreq, 65536*TICRATE);
 #if 0
     //POGO: additional debug info for testing purposes

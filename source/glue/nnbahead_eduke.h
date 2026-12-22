@@ -21,7 +21,8 @@
 //   NNB_AHEAD_EXTKEYS                   those of extbits (0: none)
 //
 // It has the rest: the callbacks, Net_AheadQuoteOver (the message the HUD
-// shows) and Net_AheadFrame (once a frame, before the picture).
+// shows), Net_AheadFrame (once a frame, before the picture) and
+// Net_AheadAfterPicture (right after it).
 #pragma once
 #ifndef nnbahead_eduke_h_
 #define nnbahead_eduke_h_
@@ -42,25 +43,25 @@ static int Ahead_Me(void)
 
 // A key that does something to the world, in this player's inputs not
 // played yet; or something it may take or hurt near where its view is.
-static bool Ahead_Triggered(int32_t from, int32_t to)
+static int Ahead_Triggered(int32_t from, int32_t to)
 {
     for (int32_t t = from; t < to; t++)
     {
         auto const &in = inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex];
         if ((in.bits & (NNB_AHEAD_KEYS)) || (in.extbits & (NNB_AHEAD_EXTKEYS)))
-            return true;
+            return NNB_AHEAD_WHY_KEYS;
     }
     int const me = Ahead_Me();
     if (me < 0)
-        return false;
+        return 0;
     if (g_player[myconnectindex].ps->newowner >= 0)   // (looking through a camera: a step leaves it)
-        return true;
+        return NNB_AHEAD_WHY_KEYS;
     vec3_t const at = Ahead_ViewPos();
     for (int stat : { STAT_ACTOR, STAT_ZOMBIEACTOR })
         for (int i = headspritestat[stat]; i >= 0; i = nextspritestat[i])
             if (i != me && sprite[i].picnum != APLAYER && klabs(sprite[i].x - at.x) < 1280 && klabs(sprite[i].y - at.y) < 1280)
-                return true;
-    return false;
+                return NNB_AHEAD_WHY_NEAR;
+    return 0;
 }
 
 // Another player stood still in the run: only its death is shown from it.
@@ -125,10 +126,24 @@ int Net_AheadCamera(int match)
     return c == -1 || ((unsigned)c < MAXSPRITES && sprite[c].statnum != MAXSTATUS) ? c : match;
 }
 
+// The others' inputs come with the host's ticks: the sum of their counts.
+static uint32_t Ahead_InputsSeen(void)
+{
+    uint32_t n = 0;
+    for (int p = 0; p < MAXPLAYERS; p++)
+        if (p != myconnectindex)
+            n += (uint32_t)g_player[p].movefifoend;
+    return n;
+}
+
 static nnb_aheadgame_t const g_edukeAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
-    Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf,
+    Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen,
 };
+
+// Right after a picture (the main loop): the second part of a run.
+void Net_AheadAfterPicture(void) { NNB_AheadAfterPicture(g_edukeAhead); }
+double Net_AheadTotalMs(void) { return NNB_AheadTotalMs(); }   // testing aid (NNB_FRAMELOG)
 
 void Net_AheadFrame(void)
 {

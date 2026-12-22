@@ -64,6 +64,7 @@ static nnb_predict_t SwPredict;
 typedef struct
 {
     int ox, oy, oz, x, y, z;
+    int32_t tick;   // the prediction's: the tick after the one that put it at x, y, z (-1: the game's player)
 } PREDICT_COURSE;
 
 static SWBOOL PredictCorrected;
@@ -77,6 +78,7 @@ static void PredictGetCourse(PLAYERp pp, PREDICT_COURSE *c)
     c->x = pp->posx;
     c->y = pp->posy;
     c->z = pp->posz + pp->bob_z;
+    c->tick = pp == ppp ? SwPredict.cursor : -1;
 }
 
 void DoPlayerSectorUpdatePreMove(PLAYERp);
@@ -330,6 +332,7 @@ CorrectPrediction(int actualfifoplc)
     if (!PredictCorrected)
     {
         PredictGetCourse(ppp, &PredictOldCourse);
+        PredictOldCourse.tick = SwPredict.shown;   // (the check put the cursor back to the game's tick)
         PredictCorrected = TRUE;
     }
 
@@ -410,8 +413,15 @@ PredictSmoothView(PLAYERp camerapp, int predratio, int gameratio, int *x, int *y
     }
     else if (PredictCorrected && camerapp == ppp && lastsrc == ppp)
     {
-        PredictCourseAt(&PredictOldCourse, predratio, &from[0], &from[1], &from[2]);
-        jumped = TRUE;
+        // What the correction moved (glue/nnbpredict.h): at the same tick,
+        // or, when the prediction has taken a tick more since, at the tick
+        // both have (else a tick of the player's own walking was taken for a
+        // correction, and held back).
+        PredictGetCourse(ppp, &c);
+        nnb_predictview_t const b = { PredictOldCourse.tick, { PredictOldCourse.ox, PredictOldCourse.oy, PredictOldCourse.oz },
+                                      { PredictOldCourse.x, PredictOldCourse.y, PredictOldCourse.z } };
+        nnb_predictview_t const a = { c.tick, { c.ox, c.oy, c.oz }, { c.x, c.y, c.z } };
+        NNB_PredictEaseChange(&ease, now, &b, &a, predratio, 1024, Z(64));
     }
 
     if (jumped)

@@ -6138,7 +6138,14 @@ void actActivateGibObject(spritetype *pSprite, XSPRITE *pXSprite)
     if (vbp > 0)
         sfxPlay3DSound(pSprite->x, pSprite->y, pSprite->z, vbp, pSprite->sectnum);
     if (v8 > 0)
-        actDropObject(pSprite, v8);
+    {
+        spritetype *pDrop = actDropObject(pSprite, v8);
+        if (pDrop)
+        {
+            void netAheadCause(int nSprite, int nFrom);   // NNBuild: net_ahead.cpp
+            netAheadCause(pDrop->index, pSprite->index); // (shown with what broke, zero ping)
+        }
+    }
 
     if (!(pSprite->cstat&32768) && !(pSprite->flags&kHitagRespawn))
         actPostSprite(pSprite->index, kStatFree);

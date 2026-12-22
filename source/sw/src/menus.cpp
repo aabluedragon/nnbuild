@@ -231,6 +231,8 @@ MenuItem screen_i[] =
     {DefSlider(sldr_fov, 0, "FOV"), OPT_XS,                      OPT_LINE(3), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE,                               OPT_LINE(3), 0, m_defshade, 0, NULL, NULL, NULL},
 
+    // NNBuild: a 4:3 picture, with black bars beside it on a wider screen.
+    {DefButton(btn_pillarbox, 0, "Pillarbox 4:3"), OPT_XS,       OPT_LINE(4), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefButton(btn_videofs, 0, "Fullscreen"), OPT_XS,            OPT_LINE(5), 1, m_defshade, 0, NULL, NULL, NULL},
 #ifdef __EMSCRIPTEN__
     {DefSlider(sldr_videobpp, 0, "Renderer"), OPT_XS,            OPT_LINE(6), 1, m_defshade, 0, NULL, NULL, NULL},
@@ -2631,6 +2633,7 @@ MNU_InitMenus(void)
         int i,newx=xdim,newy=ydim;
 
         buttonsettings[btn_videofs] = fullscreen;
+        buttonsettings[btn_pillarbox] = r_pillarbox != 0;
 
         UpdateValidModes(bpp,fullscreen);
         for (i=0; i<numvalidbpps; i++)
@@ -3784,6 +3787,14 @@ MNU_DoButton(MenuItem_p item, SWBOOL draw)
             break;
         case btn_interpolate_so:
             gs.InterpolateSO = state = buttonsettings[item->button];
+            break;
+        case btn_pillarbox:
+            state = buttonsettings[item->button];
+            if (r_pillarbox != state)
+            {
+                r_pillarbox = state;
+                osdcmd_restartvid(NULL);   // (the mode again, with the game's own follow-up)
+            }
             break;
         case btn_markers:
             gs.NetSpawnMarkers = state = buttonsettings[item->button];

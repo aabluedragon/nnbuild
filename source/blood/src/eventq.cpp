@@ -621,7 +621,13 @@ void evProcess(unsigned int nTime)
         {
             dassert(event.funcID < kCallbackMax);
             dassert(gCallback[event.funcID] != NULL);
+            // NNBuild: what a sprite's callback makes is of its making
+            // (net_ahead.cpp).
+            int netAheadCauseBegin(int nSprite);
+            void netAheadCauseEnd(int nWas);
+            int const nWas = netAheadCauseBegin(event.type == 3 ? event.index : -1);
             gCallback[event.funcID](event.index);
+            netAheadCauseEnd(nWas);
         }
         else
         {

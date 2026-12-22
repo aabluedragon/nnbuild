@@ -95,11 +95,23 @@ int gNetAsyncChoice = 1;
 // (An input travels whole, not as a change, so nothing more is kept.)
 static nnb_asyncin_t s_asyncIn[8];
 static GINPUT s_asyncInLast[8], s_asyncInCarry[8];
+static nnb_asyncbase_t s_asyncBase[8];   // what each tick's stand-in had (glue/nnbasync.h)
 // Player: the host's reports of how early our inputs arrive, for our clock.
 static nnb_asyncclock_t s_asyncClock;
-// Player: its turning the match has yet to use (glue/nnbasync.h).
+// Player: its turning and walking the match has yet to use (glue/nnbasync.h).
 static nnb_asyncowed_t s_asyncOwed;
-static fix16_t *netOwedField(GINPUT &in, int k) { return k ? &in.q16mlook : &in.q16turn; }
+// What a late input carries (glue/nnbasync.h): turning, looking, walking.
+struct netOwed
+{
+    static int32_t get(GINPUT const &in, int k) { return k == 0 ? in.q16turn : k == 1 ? in.q16mlook : k == 2 ? in.forward : in.strafe; }
+    static void set(GINPUT &in, int k, int32_t v)
+    {
+        if (k == 0) in.q16turn = v;
+        else if (k == 1) in.q16mlook = v;
+        else if (k == 2) in.forward = NNB_AsyncClamp16(v);
+        else in.strafe = NNB_AsyncClamp16(v);
+    }
+};
 
 bool netAsync(void)
 {
@@ -114,13 +126,13 @@ static bool netAsyncMatch(void)
 }
 
 // Async host: what a late input did that its tick's stand-in did not, kept for
-// the player's next tick: its turning and looking add up, and its events (a
-// key, an item used, a weapon chosen) happen then. Held things (moving, the
-// buttons, running) come with the player's next input anyway.
-static void netAsyncCarry(GINPUT &carry, GINPUT const &late)
+// the player's next tick: its turning and looking add up, its walking less
+// what the stand-in walked (glue/nnbasync.h), and its events (a key, an item
+// used, a weapon chosen) happen then. Held buttons and running come with the
+// player's next input anyway.
+static void netAsyncCarry(int p, GINPUT &carry, GINPUT const &late, int32_t tick)
 {
-    carry.q16turn = fix16_sadd(carry.q16turn, late.q16turn);
-    carry.q16mlook = fix16_sadd(carry.q16mlook, late.q16mlook);
+    NNB_AsyncCarryLate(&s_asyncBase[p], tick, NNB_ASYNC_OWED_N, carry, late, netOwed{});
     carry.keyFlags.word |= late.keyFlags.word;
     carry.useFlags.byte |= ctrlUseKeys(late.useFlags);   // (how old its view was is the next input's to say)
     if (late.newWeapon)
@@ -129,8 +141,7 @@ static void netAsyncCarry(GINPUT &carry, GINPUT const &late)
 
 static void netAsyncTakeCarry(GINPUT &in, GINPUT &carry)
 {
-    in.q16turn = fix16_sadd(in.q16turn, carry.q16turn);
-    in.q16mlook = fix16_sadd(in.q16mlook, carry.q16mlook);
+    NNB_AsyncTakeCarry(NNB_ASYNC_OWED_N, in, carry, netOwed{});
     in.keyFlags.word |= carry.keyFlags.word;
     in.useFlags.byte |= ctrlUseKeys(carry.useFlags);
     if (!in.newWeapon)
@@ -147,7 +158,7 @@ static void netRewindBound(int p, GINPUT &in);
 // with what is held (moving, buttons, running, typing) and no turning or
 // events (those happened once, when it came), or a still one once nothing has
 // come from it for a while; and what its late inputs did.
-static void netAsyncStandIn(int p, GINPUT &in)
+static void netAsyncStandIn(int p, GINPUT &in, int32_t tick)
 {
     GINPUT const &last = s_asyncInLast[p];
     in = {};
@@ -160,6 +171,7 @@ static void netAsyncStandIn(int p, GINPUT &in)
         in.useFlags.rewind = last.useFlags.rewind;   // (the fire button it holds is held in the view it was pressed in)
     }
     in.keyFlags.isTyping = last.keyFlags.isTyping;
+    NNB_AsyncStandInMade(&s_asyncBase[p], tick, NNB_ASYNC_OWED_N, in, netOwed{});
     netAsyncTakeCarry(in, s_asyncInCarry[p]);
     netRewindBound(p, in);
 }
@@ -167,15 +179,17 @@ static void netAsyncStandIn(int p, GINPUT &in)
 // Async host: a player's input came. It fills its own tick if that is still to
 // be sent (inputs come in order: the player's next one), and is otherwise
 // carried into the next.
+static void netStreamHeard(int p, bool bNewcomer);
 static void netAsyncReceive(int p, GINPUT const &in)
 {
+    netStreamHeard(p, false);   // (the state stream: a newcomer is in)
     s_asyncInLast[p] = in;
     int32_t const n = NNB_AsyncArrived(&s_asyncIn[p], gNetFifoMasterTail);
     s_rewindLead[p] = n - gNetFifoMasterTail;
     if (n < gNetFifoHead[p])
     {
         s_asyncIn[p].late++;
-        netAsyncCarry(s_asyncInCarry[p], in);
+        netAsyncCarry(p, s_asyncInCarry[p], in, n);
         return;
     }
     GINPUT &row = gFifoInput[gNetFifoHead[p]&255][p];
@@ -196,8 +210,10 @@ void netAsyncReset(void)
     {
         NNB_AsyncInReset(&s_asyncIn[p]);
         s_asyncInLast[p] = s_asyncInCarry[p] = {};
+        NNB_AsyncBaseReset(&s_asyncBase[p]);
     }
     NNB_AsyncClockReset(&s_asyncClock);
+    timerSlewClockStop();   // and a move of the input clock still being made
     NNB_AsyncOwedReset(&s_asyncOwed);
     netRewindReset();   // and where everybody was (lag compensation) is of the old count
 }
@@ -212,6 +228,7 @@ static void netStartSlotInputs(int p, int nTick)
     NNB_AsyncInReset(&s_asyncIn[p]);
     s_asyncIn[p].next = nTick;
     s_asyncInLast[p] = s_asyncInCarry[p] = {};
+    NNB_AsyncBaseReset(&s_asyncBase[p]);
     s_rewindLead[p] = 0;
 }
 nnb_lag_t gNetLag = { 1 };   // NNBuild: the buffer and clock of the lockstep loop every game shares (glue/nnblockstep.h)
@@ -447,6 +464,15 @@ static bool s_resyncTickAgain;      // player: the tick being run is one of thos
 static bool s_resyncStraySounds;    // player: sounds of sprites that may be other ones now wait to be looked at (sfxResyncNote)
 // The state stream (netStreamTick, netStreamAfterTick): the host's side and a player's.
 static nnb_streamhost_t s_streamHost;
+// The state stream waits for a newcomer's own input (glue/nnbstream.h,
+// NNB_StreamHostNewcomer).
+static void netStreamHeard(int p, bool bNewcomer)
+{
+    if (bNewcomer)
+        NNB_StreamHostNewcomer(&s_streamHost, p);
+    else
+        NNB_StreamHostHeard(&s_streamHost, p);
+}
 static nnb_streamplayer_t s_streamPlayer;
 // A newcomer's state stream packets that came before it was in (BLOOD_ENET_STREAM).
 static std::deque<std::vector<uint8_t>> s_heldStream;
@@ -1078,8 +1104,8 @@ void netGetPackets(void)
                     if (netAsync())
                     {
                         int const nMade = gNetFifoHead[myconnectindex];
-                        NNB_AsyncOwedHostRow(&s_asyncOwed, 2, nTick < nMade ? &gFifoInput[nTick&255][p] : nullptr, mine,
-                                             nTick + 1 < nMade ? &gFifoInput[(nTick+1)&255][p] : nullptr, netOwedField);
+                        NNB_AsyncOwedHostRow(&s_asyncOwed, NNB_ASYNC_OWED_N, nTick < nMade ? &gFifoInput[nTick&255][p] : nullptr, mine,
+                                             nTick + 1 < nMade ? &gFifoInput[(nTick+1)&255][p] : nullptr, netOwed{});
                         gFifoInput[nTick&255][p] = mine;
                     }
                 }
@@ -1751,7 +1777,7 @@ void netMasterUpdate(void)
                 if (p != connecthead)
                     while (gNetFifoHead[p] <= gNetFifoMasterTail)
                     {
-                        netAsyncStandIn(p, gFifoInput[gNetFifoHead[p]&255][p]);
+                        netAsyncStandIn(p, gFifoInput[gNetFifoHead[p]&255][p], gNetFifoHead[p]);
                         gNetFifoHead[p]++;
                     }
             }
@@ -1831,8 +1857,8 @@ void netGetInput(void)
     // computer's own (glue/nnbasync.h).
     GINPUT sent = input;   // (netPutInput takes it as it is)
     if (asyncPlayer)
-        NNB_AsyncOwedMade(&s_asyncOwed, 2, &gFifoInput[gNetFifoHead[myconnectindex]&255][myconnectindex],
-                          gNetFifoHead[myconnectindex] < gNetFifoHead[connecthead], sent, netOwedField);
+        NNB_AsyncOwedMade(&s_asyncOwed, NNB_ASYNC_OWED_N, &gFifoInput[gNetFifoHead[myconnectindex]&255][myconnectindex],
+                          gNetFifoHead[myconnectindex] < gNetFifoHead[connecthead], sent, netOwed{});
     gNetFifoHead[myconnectindex]++;
     if (gGameOptions.nGameType == kGameTypeSinglePlayer || numplayers == 1)
     {
@@ -1887,9 +1913,10 @@ void netGetInput(void)
             NNB_LagClearMins(&gNetLag);
         }
         // Async: keep our inputs arriving a little before the host sends
-        // their ticks; at once when the host's report comes.
+        // their ticks; from when the host's report comes, over a few ticks
+        // (timerSlewClock: moved at once, the predicted view jumped).
         if (asyncPlayer)
-            totalclock -= NNB_AsyncClockUpdate(&s_asyncClock) * kTicsPerFrame;
+            timerSlewClock(kTicsPerFrame * NNB_AsyncClockUpdate(&s_asyncClock, timerClockSlewing()));
         netPutChecksums(&w);
         netSendPacket(connecthead, packet, w.len);
         return;
@@ -2404,6 +2431,7 @@ struct BlJoinHost
         s_admitSlot = slot;
         s_admitTick = nTick;
         NNB_SilenceHeard(&s_heard, slot, timerGetTicks());   // (its first input comes once it has loaded the match)
+        netStreamHeard(slot, true);                           // (nor is it streamed to before that)
         LOG_F(INFO, "Blood net: player %d (%s) comes in at tick %d; the match does not stop", slot, s_admitProfile.name, nTick);
         return NNB_FINISH_IN;
     }

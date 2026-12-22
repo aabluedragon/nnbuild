@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "mmulti.h"
 #include "osd.h"
 #include "nnbscore.h"   // NNBuild: scoreboard helpers
+#include "viewtrace.h"  // NNBuild: the view drawn, for tests (NNB_VIEWTRACE)
 #include "common_game.h"
 
 #include "aihand.h"
@@ -134,6 +135,7 @@ VIEW predict, predictOld;
 // The count of predicted ticks, the record of where each put the player and the
 // check are the ones every game shares (glue/nnbpredict.h).
 nnb_predict_t gBloodPredict;
+static nnb_predictease_t gBloodPredictEase;   // NNBuild: a correction of the predicted view, fading out
 
 int gInterpolate;
 int nInterpolations;
@@ -419,6 +421,7 @@ void viewUpdatePrediction(void)
 
 void viewResetPrediction(void)
 {
+    NNB_PredictEaseStop(&gBloodPredictEase);
     WeaponAheadReset();
     NNB_ZpReset();
     NNB_PredictReset(&gBloodPredict, 0);
@@ -429,6 +432,7 @@ void viewResetPrediction(void)
 // player's ticks from there on are predicted again.
 void viewRestartPrediction(int nTick)
 {
+    NNB_PredictEaseStop(&gBloodPredictEase);
     WeaponAheadReset();
     NNB_PredictReset(&gBloodPredict, nTick);
     viewInitializePrediction();
@@ -1134,6 +1138,12 @@ void fakeActProcessSprites(void)
     }
 }
 
+// NNBuild: the view as the prediction has it (glue/nnbpredict.h).
+static nnb_predictview_t viewPredictedView(void)
+{
+    return { gBloodPredict.cursor, { predictOld.at50, predictOld.at54, predictOld.at38 }, { predict.at50, predict.at54, predict.at38 } };
+}
+
 void viewCorrectPrediction(void)
 {
     if (!gMe->pSprite)
@@ -1147,12 +1157,23 @@ void viewCorrectPrediction(void)
     }
     spritetype *pSprite = gMe->pSprite;
     nnb_predictat_t actual = { pSprite->x, pSprite->y, pSprite->z, gMe->q16ang, gMe->q16horiz };
+    // What a new prediction moves of the view is eased, not drawn at once (a
+    // walking input that came late to the host moved the player less there,
+    // and the view leapt back to it). Where the view was going is taken
+    // before the check, which puts the copy's tick back to the game's: taken
+    // after, it had that tick and the places of the newest, and no change
+    // was ever eased (a slope the copy does not slide down, 80 units a tick).
+    nnb_predictview_t const before = viewPredictedView();
     // Outside vanilla mode the copy always starts again from the game.
     if (NNB_PredictCheck(&gBloodPredict, gNetFifoTail, &actual, !VanillaMode()))
     {
         viewInitializePrediction();
         predictOld = gPrevView[myconnectindex];
         viewUpdatePrediction();
+        nnb_predictview_t const after = viewPredictedView();
+        int const nRatio = ClipRange(((totalclock-gNetFifoClock)+kTicsPerFrame).toScale16()/kTicsPerFrame, 0, 65536);
+        if (NNB_PredictEaseChange(&gBloodPredictEase, timerGetFractionalTicks(), &before, &after, nRatio, 1024, 64<<8))
+            viewtrace_correction(after.tick);
     }
 }
 
@@ -3248,8 +3269,23 @@ void viewUpdateWeatherRatio(void)
     gWeather.SetViewport(xdim, ydim, gViewX0, gViewX1, gViewY0, gViewY1, fix16_from_float(tanf(gFov * (PI / 360.f))), yxaspect);
 }
 
+// NNBuild: the rows of the bar of players at the top that the view (and the
+// messages, which start at its top) was last sized for. The view was sized at
+// a level start, a load or a change of screen size only: a player who came or
+// went later changed the rows, and a player who joined a running match sized
+// it before it knew the match was not a single-player game (no bar). The
+// messages were then written over the bar.
+static int s_viewBarRows = -1;
+
+static int viewBarRows(void)
+{
+    const char bDrawFragsBg = (gGameOptions.nGameType != kGameTypeSinglePlayer) && (!VanillaMode() || gGameOptions.nGameType != kGameTypeTeams);
+    return bDrawFragsBg ? (viewPlayersInBar() + 3) / 4 : 0;
+}
+
 void viewResizeView(int size)
 {
+    s_viewBarRows = viewBarRows();
     const char bDrawFragsBg = (gGameOptions.nGameType != kGameTypeSinglePlayer) && (!VanillaMode() || gGameOptions.nGameType != kGameTypeTeams);
     int xdimcorrect = ClipHigh(scale(ydim, 4, 3), xdim);
     gViewXCenter = xdim-xdim/2;
@@ -5180,6 +5216,10 @@ void viewDrawScreen(void)
     // the run starts from the match's state as it is.
     netAheadFrame();
 
+    // NNBuild: the view and the messages under the bar of players as it is now.
+    if (s_viewBarRows != viewBarRows())
+        viewResizeView(gViewSize);
+
 #ifdef USE_OPENGL
     polymostcenterhoriz = defaultHoriz;
 #endif
@@ -5262,6 +5302,7 @@ void viewDrawScreen(void)
                 v4c = interpolate(predictOld.at1c, predict.at1c, gInterpolate);
                 v48 = interpolate(predictOld.at18, predict.at18, gInterpolate);
                 gViewSpritePredictLoc.z = interpolate(predictOld.at58, predict.at58, gInterpolate);
+                NNB_PredictEaseCamera(&gBloodPredictEase, timerGetFractionalTicks(), &cX, &cY, &cZ, &nSectnum);   // (a correction fading out)
             }
             else
             {
@@ -5294,6 +5335,13 @@ void viewDrawScreen(void)
         if (gView == gMe)
             cZ += NNB_AheadViewFloorMoved(nSectnum, cX, cY, cZ);
         gViewSpritePredictLoc.x = cX, gViewSpritePredictLoc.y = cY, gViewSpritePredictLoc.ang = cA;
+        if (gView == gMe)   // (NNBuild, tests: NNB_VIEWTRACE)
+            viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
+                            (BUTTON(gamefunc_Strafe_Left) ? VIEWTRACE_STRAFELEFT : 0) |
+                            (BUTTON(gamefunc_Strafe_Right) ? VIEWTRACE_STRAFERIGHT : 0) |
+                            (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
+                            (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
+                            cX, cY, cZ, cA, q16horiz, gNetFifoTail, gBloodPredict.cursor);
         viewUpdateShake();
         q16horiz += fix16_from_int(shakeHoriz);
         cA += fix16_from_int(shakeAngle);

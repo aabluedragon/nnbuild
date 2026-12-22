@@ -887,7 +887,10 @@ CGameMenuItemChain itemOptionsDisplayModePolymost("POLYMOST SETUP", 3, 66, 80, 1
 CGameMenuItemZBool itemOptionsDisplayModeFullscreen("FULLSCREEN:", 3, 66, 90, 180, 0, NULL, NULL, NULL);
 CGameMenuItemZCycle itemOptionsDisplayModeVSync("VSYNC:", 3, 66, 100, 180, 0, NULL, pzVSyncStrings, ARRAY_SSIZE(pzVSyncStrings), 0);
 CGameMenuItemSlider itemOptionsDisplayModeFrameLimit("FRAMERATE LIMIT:", 3, 66, 110, 180, 0, 30, 500, 1, NULL, -1, -1, kMenuSliderValue);
-CGameMenuItemChain itemOptionsDisplayModeApply("APPLY CHANGES", 3, 66, 125, 180, 0, NULL, 0, SetVideoMode, 0);
+// NNBuild: a 4:3 picture, with black bars beside it on a wider screen (the engine's r_pillarbox).
+void SetPillarbox(CGameMenuItemZBool *pItem);
+CGameMenuItemZBool itemOptionsDisplayModePillarbox("PILLARBOX 4:3:", 3, 66, 120, 180, 0, SetPillarbox, NULL, NULL);
+CGameMenuItemChain itemOptionsDisplayModeApply("APPLY CHANGES", 3, 66, 135, 180, 0, NULL, 0, SetVideoMode, 0);
 
 void PreDrawDisplayColor(CGameMenuItem *);
 
@@ -2135,6 +2138,7 @@ void SetupOptionsMenu(void)
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModeVSync, false);
 #endif
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModeFrameLimit, false);
+    menuOptionsDisplayMode.Add(&itemOptionsDisplayModePillarbox, false);
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModeApply, false);
     menuOptionsDisplayMode.Add(&itemBloodQAV, false);
 
@@ -3488,6 +3492,12 @@ void SetFirstLaunchOptions(CGameMenuItemChain *pItem)
     gGameMenuMgr.Pop(); // close menu
 }
 
+void SetPillarbox(CGameMenuItemZBool *pItem)
+{
+    r_pillarbox = pItem->at20;
+    osdcmd_restartvid(NULL);   // (the mode again, with the game's own follow-up)
+}
+
 void SetVideoMode(CGameMenuItemChain *pItem)
 {
     UNREFERENCED_PARAMETER(pItem);
@@ -3577,6 +3587,7 @@ void SetupVideoModeMenu(CGameMenuItemChain *pItem)
         }
     }
     itemOptionsDisplayModeFullscreen.at20 = gSetup.fullscreen;
+    itemOptionsDisplayModePillarbox.at20 = r_pillarbox != 0;
 #ifdef USE_OPENGL
     for (int i = 0; i < 2; i++)
     {

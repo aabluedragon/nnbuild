@@ -360,6 +360,7 @@ typedef struct
     int32_t  msgLen, msgNext, msgTotal, chunk;
     uint32_t since;                   // ms: when its last piece went
     bool     said;                    // the log has said that this player is fed
+    bool     unheard;                 // a newcomer whose own input has not come yet (NNB_StreamHostNewcomer)
 } nnb_streampeer_t;
 
 typedef struct
@@ -396,6 +397,36 @@ static inline void NNB_StreamPeerReset(nnb_streampeer_t *pe)
 {
     NNB_StreamPeerDrop(pe);
     memset(pe, 0, sizeof(*pe));
+}
+
+// A player taken into a running match (every game's no-stop late join, on the
+// host, when it is named): nothing is streamed to it until its own input
+// comes (NNB_StreamHostHeard), the sign that it has loaded the state it came
+// in with. That load drops whatever pieces of a key had come before it
+// (NNB_ResyncPlayerNewCount): a key sent as the newcomer was named, which
+// over a line that loses packets was still on its way then, never came
+// whole, and the player went without the stream until the host gave up
+// waiting for its answer, eight seconds later (Blood, 1.0.60).
+static inline void NNB_StreamHostNewcomer(nnb_streamhost_t *h, int p)
+{
+    if (p < 0 || p >= NNB_RESYNC_MAXPLAYERS)
+        return;
+    NNB_StreamPeerReset(&h->peer[p]);
+    h->peer[p].unheard = true;
+}
+
+// Host: an input of player <p> came.
+static inline void NNB_StreamHostHeard(nnb_streamhost_t *h, int p)
+{
+    if (p >= 0 && p < NNB_RESYNC_MAXPLAYERS)
+        h->peer[p].unheard = false;
+}
+
+// Whether the host streams to player <p> now.
+template <typename Game>
+static inline bool NNB_StreamHostFeeds(nnb_streamhost_t const *h, Game &g, int p)
+{
+    return g.there(p) && !h->peer[p].unheard;
 }
 
 static inline void NNB_StreamHostReset(nnb_streamhost_t *h)
@@ -553,6 +584,8 @@ static inline bool NNB_StreamHostPump(nnb_streamhost_t *h, int count, Game &g, u
                 NNB_StreamPeerReset(pe);
             continue;
         }
+        if (pe->unheard)
+            continue;
         anyone = true;
         if (pe->sent && now - pe->since > NNB_STREAM_KEY_ANSWER_MS)
         {
@@ -608,7 +641,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         return false;
     bool anyone = false;
     for (int p = 0; p < count; p++)
-        anyone = anyone || g.there(p);
+        anyone = anyone || NNB_StreamHostFeeds(h, g, p);
     if (!anyone)
         return false;
 
@@ -759,7 +792,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         newKey = true;
         if (now - h->key[0].madeMs < NNB_STREAM_KEY_PATIENCE_MS)
             for (int p = 0; p < count; p++)
-                if (g.there(p) && !(h->peer[p].holds && h->peer[p].heldId == h->key[0].id))
+                if (NNB_StreamHostFeeds(h, g, p) && !(h->peer[p].holds && h->peer[p].heldId == h->key[0].id))
                     newKey = false;
     }
 
@@ -771,7 +804,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         for (int p = 0; p < count; p++)
         {
             nnb_streampeer_t *const pe = &h->peer[p];
-            if (!g.there(p) || !pe->holds)
+            if (!NNB_StreamHostFeeds(h, g, p) || !pe->holds)
                 continue;
             int const which = pe->heldId == h->key[0].id ? 0
                               : (h->key[1].have && pe->heldId == h->key[1].id && h->key[1].epoch == h->epoch) ? 1 : -1;
@@ -892,7 +925,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         for (int p = 0; p < count; p++)
         {
             nnb_streampeer_t *const pe = &h->peer[p];
-            if (!g.there(p) || pe->sending || (pe->holds && pe->heldId == h->key[0].id))
+            if (!NNB_StreamHostFeeds(h, g, p) || pe->sending || (pe->holds && pe->heldId == h->key[0].id))
                 continue;
             // (Not across a new count of ticks: the key before is of another
             // level then, and the difference from it came to more than twice
@@ -1577,6 +1610,7 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
     }
     auto const t1 = std::chrono::steady_clock::now();
     why = g.take(container, size, &tick);
+    g_nnbStateLoads++;
     pl->statTakeMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
     if (why != nullptr)
     {

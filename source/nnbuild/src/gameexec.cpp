@@ -6329,7 +6329,10 @@ void G_RestoreMapState(mapstate_t *save)
             if (aGameVars[i].flags & GAMEVAR_PERPLAYER)
                 Bmemcpy(&aGameVars[i].pValues[0],&save->vars[i][0],sizeof(intptr_t) * MAXPLAYERS);
             else if (aGameVars[i].flags & GAMEVAR_PERACTOR)
+            {
+                Gv_AheadLogArray(i, &save->vars[i][0]);   // NNBuild: (a run ahead takes it back: gamevars.h)
                 Bmemcpy(&aGameVars[i].pValues[0],&save->vars[i][0],sizeof(intptr_t) * MAXSPRITES);
+            }
             else aGameVars[i].lValue = (intptr_t)save->vars[i];
         }
 

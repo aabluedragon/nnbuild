@@ -8988,6 +8988,7 @@ MAIN_LOOP_RESTART:
                 G_DrawBackground();
             G_DisplayRest(smoothRatio);
             videoNextPage();
+            Net_AheadAfterPicture();   // NNBuild: a run in two parts: the second (net_ahead.cpp)
 
             if (gameUpdate)
             {

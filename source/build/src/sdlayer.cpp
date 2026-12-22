@@ -3537,17 +3537,23 @@ int32_t handleevents(void)
     {
         // Testing aid, every game: NNB_TESTOSD=<seconds>:<command> runs that
         // console command once, that long after the program started
-        // (a name or colour change in a match, say). A + is a space.
+        // (a name or colour change in a match, say). A + is a space. Several
+        // go apart by ";" (12:changelevel+2;30:map+x.map).
         static char const *testOsd = getenv("NNB_TESTOSD");
-        static double const testOsdAt = testOsd ? timerGetTicks() + atof(testOsd) * 1000.0 : 0.0;
-        if (testOsd && timerGetTicks() >= testOsdAt && strchr(testOsd, ':'))
+        static uint32_t const testOsdStart = timerGetTicks();
+        while (testOsd && *testOsd)
         {
+            char const *const colon = strchr(testOsd, ':');
+            if (!colon || timerGetTicks() < testOsdStart + atof(testOsd) * 1000.0)
+                break;
             char command[256];
-            Bstrncpyz(command, strchr(testOsd, ':') + 1, sizeof(command));
+            char const *const end = strchr(colon, ';');
+            size_t const len = end ? (size_t)(end - colon - 1) : strlen(colon + 1);
+            Bstrncpyz(command, colon + 1, min(sizeof(command), len + 1));
             for (char *c = command; *c; c++)
                 if (*c == '+')
                     *c = ' ';
-            testOsd = nullptr;
+            testOsd = end ? end + 1 : nullptr;
             OSD_Dispatch(command);
         }
     }

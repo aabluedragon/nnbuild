@@ -214,6 +214,7 @@ typedef enum
     btn_darts,
     btn_autoswitch,
     btn_interpolate_so,
+    btn_pillarbox,      // NNBuild: the engine's r_pillarbox
     btn_max
 } BTNType;
 

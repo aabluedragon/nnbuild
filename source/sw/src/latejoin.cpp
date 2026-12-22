@@ -936,6 +936,7 @@ static int HostTakeInNoStop(void)
     // Its first input comes once it has the match and has loaded it: the
     // time to wait for a player that has gone quiet starts then.
     NNB_SilenceHeard(&s_heard, slot, timerGetTicks());
+    SW_StreamHeard(slot, 1);   // (nothing streamed to it before its own input)
     LOG_F(INFO, "Late join: slot %d comes in at tick %u; the match does not stop", slot, go.tick);
     return NNB_FINISH_IN;
 }
@@ -1726,6 +1727,15 @@ extern int g_nnbStateKb;        // mmulti.cpp: --statekb
 static nnb_streamhost_t   s_streamHost;
 static nnb_streamplayer_t s_streamPlayer;
 static void StreamFloor(int32_t tick) { NNB_StreamPlayerFloor(&s_streamPlayer, tick); }
+// The state stream waits for a newcomer's own input (glue/nnbstream.h,
+// NNB_StreamHostNewcomer).
+void SW_StreamHeard(int slot, int newcomer)
+{
+    if (newcomer)
+        NNB_StreamHostNewcomer(&s_streamHost, slot);
+    else
+        NNB_StreamHostHeard(&s_streamHost, slot);
+}
 static int s_resyncRerun;       // the tick being run was run before (a player, after it took a state)
 static int s_resyncGaveUp;      // a player: the host's state could not be used, three times over
 

@@ -2825,7 +2825,11 @@ drawscreen(PLAYERp pp)
 
     // (The demo player's panel goes over the picture before it is shown.)
     if (!SW_DemoWatching())
+    {
         videoNextPage();
+        void SW_NetAheadAfterPicture(void);   // NNBuild: a run in two parts: the second (net_ahead.cpp)
+        SW_NetAheadAfterPicture();
+    }
 
 #if SYNC_TEST
     SyncStatMessage();

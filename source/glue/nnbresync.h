@@ -49,6 +49,11 @@
 
 #include "nnbstate.h"
 
+// States loaded in place on this computer (a repair, the state stream), each
+// one tried counted: what was kept of the match before it is not the match
+// any more (engine.cpp; the match run ahead, nnbahead.h, looks at it).
+extern uint32_t g_nnbStateLoads;
+
 #include <chrono>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1166,7 +1171,7 @@ static inline void NNB_ResyncPlayerRun(nnb_resyncplayer_t *pl, Game &g, uint32_t
         const char *err = NNB_ResyncRead(msg, bytes, &pl->in.have, &container, &size, &tick);
         free(msg);
         if (!err)
-            err = g.load(container, size, &tick);
+            err = g.load(container, size, &tick), g_nnbStateLoads++;
         free(container);
         if (err)
         {

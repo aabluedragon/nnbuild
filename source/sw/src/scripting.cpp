@@ -300,6 +300,9 @@ void SW_ScriptInit(void)
                          " in a network game the host changes it for everybody", osdcmd_changelevel);
     OSD_RegisterFunction("name", "name <new name>: change your multiplayer nickname (the others see it at once)", osdcmd_name);
     OSD_RegisterFunction("quit", "quit: leaves the game (a network game: the match goes on without you)", osdcmd_quit);
+    // (The engine sets the mode again through this command: r_pillarbox,
+    // r_borderless, r_displayindex. game.cpp)
+    OSD_RegisterFunction("restartvid", "restartvid: reinitializes the video mode", osdcmd_restartvid);
     NNBJS_SetGenericMode(1);
     NNBJS_SetServices(&s_swServices);
     NNBJS_Init();

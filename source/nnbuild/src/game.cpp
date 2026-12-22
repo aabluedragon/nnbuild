@@ -11113,6 +11113,13 @@ MAIN_LOOP_RESTART:
         }
 
         static bool frameJustDrawn;
+
+        // Testing aid: NNB_FRAMELOG=<ms> says where the time went whenever
+        // two pictures are further apart than that (ticks run, the run
+        // ahead, the picture, the rest of the loop).
+        static int const frameLogMs = getenv("NNB_FRAMELOG") ? atoi(getenv("NNB_FRAMELOG")) : 0;
+        static struct { double ticks, ahead, draw, lastDraw, runs; int nTicks, nLoops; } fl;
+        fl.nLoops++;
         //bool gameUpdate = false;
         //double gameUpdateStartTime = timerGetHiTicks();
 
@@ -11140,7 +11147,10 @@ MAIN_LOOP_RESTART:
                     if (((ud.show_help == 0 && (ud.gm & MODE_MENU) != MODE_MENU) || ud.recstat == 2 || (ud.multimode > 1))
                         && (ud.gm & MODE_GAME))
                     {
+                        double const t0 = frameLogMs ? timerGetFractionalTicks() : 0;
                         G_MoveLoop();
+                        if (frameLogMs)
+                            fl.ticks += timerGetFractionalTicks() - t0, fl.nTicks++;
                     }
                 } while (((ud.multimode > 1) || (ud.gm & (MODE_MENU | MODE_DEMO)) == 0) && (int32_t)(totalclock - ototalclock) >= TICSPERFRAME);
             };
@@ -11169,7 +11179,10 @@ MAIN_LOOP_RESTART:
                 // picture off by as long as it took, a few times a second
                 // (Ion Fury moved in fits). (G_DrawRooms asks again: nothing
                 // is run twice.)
+                double const t0 = frameLogMs ? timerGetFractionalTicks() : 0;
                 Net_AheadFrame();
+                if (frameLogMs)
+                    fl.ahead += timerGetFractionalTicks() - t0;
             } while (0);
         }
 
@@ -11327,9 +11340,18 @@ MAIN_LOOP_RESTART:
                     makeInput();
                     NNB_AheadPutOff();
                 }
+                double const tDraw = frameLogMs ? timerGetFractionalTicks() : 0;
+                if (frameLogMs && fl.lastDraw > 0 && tDraw - fl.lastDraw > frameLogMs)
+                    LOG_F(INFO, "framelog: %.1f ms since the last picture: ticks %.1f (%d), ahead %.1f, picture %.1f, the rest %.1f (%d loops); runs ahead in all %.1f",
+                          tDraw - fl.lastDraw, fl.ticks, fl.nTicks, fl.ahead, fl.draw, tDraw - fl.lastDraw - fl.ticks - fl.ahead - fl.draw, fl.nLoops,
+                          Net_AheadTotalMs() - fl.runs);
+                fl.ticks = fl.ahead = 0, fl.nTicks = fl.nLoops = 0, fl.lastDraw = tDraw, fl.runs = frameLogMs ? Net_AheadTotalMs() : 0;
                 G_DrawFrame();
+                Net_AheadAfterPicture();   // (a run in two parts: the second)
                 if (putOff)
                     Net_AheadFrame();   // (its run, right after the picture)
+                if (frameLogMs)
+                    fl.draw = timerGetFractionalTicks() - tDraw;
             }
 
             //if (gameUpdate)
@@ -11507,7 +11529,11 @@ bool G_AheadTick(void)
 {
     auto const gm = ud.gm;
     ++g_nnbSimDepth;
+    // Its writes to per-actor variables are logged, to be taken back
+    // (gamevars.h). (Never while drawing, the prediction's time to use the hook.)
+    g_gvAheadLog = g_gvActorJournal = true;
     int const r = G_DoMoveThings_();
+    g_gvAheadLog = g_gvActorJournal = false;
     --g_nnbSimDepth;
     return r == 0 && ud.gm == gm && !ud.eog;
 }

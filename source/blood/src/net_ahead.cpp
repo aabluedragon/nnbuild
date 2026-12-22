@@ -45,19 +45,19 @@ static int Ahead_PlayerOf(int i)
 // A key that does something to the world (fire, use, an item, a weapon) in
 // this player's inputs not played yet; or a thing about where it stands (an
 // item to take, an enemy to hurt, a thing to push).
-static bool Ahead_Triggered(int32_t nFrom, int32_t nTo)
+static int Ahead_Triggered(int32_t nFrom, int32_t nTo)
 {
     if (netAheadMine(nFrom, nTo))
-        return true;
+        return NNB_AHEAD_WHY_KEYS;
     int const nMe = Ahead_Me();
     if (nMe < 0)
-        return false;
+        return 0;
     spritetype const &at = sprite[nMe];
     for (int nStat : { kStatItem, kStatDude, kStatThing })
         for (int i = headspritestat[nStat]; i >= 0; i = nextspritestat[i])
             if (i != nMe && klabs(sprite[i].x - at.x) < 1280 && klabs(sprite[i].y - at.y) < 1280)
-                return true;
-    return false;
+                return NNB_AHEAD_WHY_NEAR;
+    return 0;
 }
 
 // The game's sprite pass, from where this player stands, the tick finished.
@@ -104,10 +104,30 @@ static uint64_t Ahead_SpriteHash(int i, uint64_t h)
     return NNB_AheadHashBytes(&xvel[i], sizeof(xvel[i]), NNB_AheadHashBytes(&yvel[i], sizeof(yvel[i]), NNB_AheadHashBytes(&zvel[i], sizeof(zvel[i]), h)));
 }
 
+// The others' inputs come with the host's ticks: the sum of their counts.
+static uint32_t Ahead_InputsSeen(void)
+{
+    uint32_t n = 0;
+    for (int p = 0; p < kMaxPlayers; p++)
+        if (p != myconnectindex)
+            n += (uint32_t)gNetFifoHead[p];
+    return n;
+}
+
 static nnb_aheadgame_t const g_blAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
-    Ahead_ShowQuote, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, nullptr, Ahead_PlayerOf,
+    Ahead_ShowQuote, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, nullptr, Ahead_PlayerOf, Ahead_InputsSeen,
 };
+
+// Right after a picture (the main loop): the second part of a run.
+void netAheadAfterPicture(void) { NNB_AheadAfterPicture(g_blAhead); }
+
+// gib.cpp: sprite <nSprite> is a piece of <nFrom> (glue/nnbahead.h, NNB_AheadCause).
+void netAheadCause(int nSprite, int nFrom) { NNB_AheadCause(nSprite, nFrom); }
+// Around a callback of sprite <nSprite>'s own (eventq.cpp, seq.cpp): what it
+// makes is of that sprite's making (a fireball's flames, glue/nnbzeroping.h).
+int netAheadCauseBegin(int nSprite) { return NNB_ZpCauseBegin(nSprite); }
+void netAheadCauseEnd(int nWas) { NNB_ZpCauseEnd(nWas); }
 
 // Once a picture, before it is drawn (viewDrawScreen).
 void netAheadFrame(void)

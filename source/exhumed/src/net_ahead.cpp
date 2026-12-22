@@ -15,6 +15,7 @@
 #include "sound.h"
 #include "status.h"
 #include "nnbnet.h"
+#include "light.h"
 #include "runlist.h"
 #include "nnbzeroping.h"
 
@@ -35,19 +36,19 @@ static int Ahead_Me(void)
 // A key that does something to the world (use, fire, an item) in this
 // player's inputs not played yet; or a thing that lives near it (an item to
 // take, an enemy to hurt).
-static bool Ahead_Triggered(int32_t from, int32_t to)
+static int Ahead_Triggered(int32_t from, int32_t to)
 {
     if (ExNet_AheadMine(from, to, kButtonOpen | kButtonFire))
-        return true;
+        return NNB_AHEAD_WHY_KEYS;
     int const me = Ahead_Me();
     if (me < 0)
-        return false;
+        return 0;
     spritetype const &at = sprite[me];
     for (int i = 0; i < kMaxSprites; i++)
         if (i != me && sprite[i].statnum > 0 && sprite[i].statnum < MAXSTATUS && sprite[i].statnum != 100 && sprite[i].lotag > 0
             && klabs(sprite[i].x - at.x) < 1280 && klabs(sprite[i].y - at.y) < 1280)
-            return true;
-    return false;
+            return NNB_AHEAD_WHY_NEAR;
+    return 0;
 }
 
 static void Ahead_Analyze(int smoothratio) { View_AheadAnalyze(smoothratio); }
@@ -85,10 +86,29 @@ static int Ahead_OwnerOf(int i)
     return o;
 }
 
+static uint32_t Ahead_InputsSeen(void) { return ExNet_AheadSeen(); }
+static void Ahead_ShowTint(int r, int g, int b) { TintPalette(r, g, b); }
+
+// A tint of the screen (TintPalette, light.cpp), which is no part of the
+// state of the match: in a run, kept to be given once (NNB_AheadTint); in a
+// tick of the match, true when a run gave it already.
+bool ExNet_AheadTint(int r, int g, int b)
+{
+    if (g_nnbAhead)
+    {
+        NNB_AheadTint(r, g, b);
+        return true;
+    }
+    return g_exSimDepth && NNB_AheadTintedBefore(r, g, b, ExNet_PresentationTick());
+}
+
 static nnb_aheadgame_t const g_exAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
-    nullptr, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, nullptr,
+    nullptr, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, nullptr, nullptr, nullptr, Ahead_InputsSeen, Ahead_ShowTint,
 };
+
+// Right after a picture (the main loop): the second part of a run.
+void ExNet_AheadAfterPicture(void) { NNB_AheadAfterPicture(g_exAhead); }
 
 void ExNet_AheadFrame(void)
 {

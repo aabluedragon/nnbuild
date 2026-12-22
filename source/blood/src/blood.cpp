@@ -2930,6 +2930,13 @@ RESTART:
             }
             if (gameUpdate)
             {
+                // NNBuild: this player's new input predicted before a picture
+                // is drawn. The blend starts again from the tick before at
+                // once (gNetFifoClock went on), and a picture drawn in this
+                // round of the loop, before the prediction at its top, showed
+                // the view a tick back and then leapt on (80-120 units).
+                if (!gPaused)
+                    viewUpdatePrediction();
                 // NNBuild, zero ping: the match run ahead with this new input
                 // (net_ahead.cpp), now, right after a picture: in the time
                 // before the next one. Run as the picture was due, it put that
@@ -3065,7 +3072,11 @@ RESTART:
             }
             frameJustDrawn = true;
             if (!g_forceHeadless)
+            {
                 videoNextPage();
+                void netAheadAfterPicture(void);   // NNBuild: a run in two parts: the second (net_ahead.cpp)
+                netAheadAfterPicture();
+            }
         }
         //scrNextPage();
         if (TestBitString(gotpic, 2342))

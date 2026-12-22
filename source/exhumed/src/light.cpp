@@ -614,6 +614,12 @@ void TintPalette(int r, int g, int b)
         return;
     }
 
+    // NNBuild: a run ahead (zero ping) gives a tint once, not with each run
+    // of the tick again; the match's tick then leaves it out.
+    if (ExNet_AheadTint(r, g, b)) {
+        return;
+    }
+
     // range limit R between 20 and 255 if positive
     if (r > 255) {
         r = 255;

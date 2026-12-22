@@ -125,7 +125,21 @@ drawing, menu, sound and prediction ones, `VM_EventIsLocal`):
   variables; jumps were shown too high and pulled back every tick. Measure
   with `NNB_FPSLOG=1` ("re-predicted z up to": how far a correction moved the
   view) and the test hooks `NNB_TESTJUMP=<ticks>` and `NNB_TESTWALK=1`
-  (player.cpp), over a delayed link (tests/sw/udp_delay.py);
+  (player.cpp), over a delayed link (tests/sw/udp_delay.py). Also its drag
+  (1.0.61): `p_lastxv`/`p_lastyv` (one pair for each player, as the variables
+  of `g_furyEachPlayerVars` are) take the velocity in when 0, then take a
+  sixteenth of it off, a 256th, ... and start again; left out, the predicted
+  velocity was up to 6% too high every few ticks while the player sped up,
+  and the view was put back by up to 170 units each time (Ion Fury moved in
+  fits). Not predicted: the weapons' own counting in the scripts (the
+  revolver's `kickback_pic` goes up four a tick while it reloads, the
+  prediction one), so the weapon drawn from the prediction runs a little
+  behind the match's. `NNB_PREDLOG=1` (Duke and Ion Fury) lists every value of
+  the player the prediction had otherwise than the match after one tick
+  ("differs"), each correction of the view with where it was ("moved"), and
+  every 300 ticks how far the place first predicted for a tick (eight or so
+  ahead: what was shown) was from the match's ("summary";
+  `goal-1220/pred/predsum.py` adds them up);
 - a sound a packet sets off as it arrives (chat, a server line) stays out of
   the sound record, even when packets are read during a tick
   (`g_nnbLocalDepth`, `Net_ParsePackets`).
@@ -406,6 +420,17 @@ late-join state has `RWND` (lag compensation's record) and `RSPN`
 that player quits, a second joins into the freed slot. `tests/sw/udp_delay.py`
 `UDP_STALL=<every ms>:<ms>` holds the line now and then.
 
+The state stream (§4b) waits for the newcomer's own first input
+(`NNB_StreamHostNewcomer` when the host names it, `NNB_StreamHostHeard` at
+every input that comes, in all six games). In 1.0.60 the host sent it the
+stream's key as soon as it was in the host's list, while the newcomer was
+still loading the state it came in with; that load drops the pieces of a key
+that came before it (`NNB_ResyncPlayerNewCount`), so over a line that loses
+packets, where the key was still on its way then, it never came whole and the
+newcomer had no stream until the host sent the key again eight seconds later
+(Blood: "never answered the key it was sent", `tests/statestream/run.sh blood
+clean` with `LINK="60 2 20"`).
+
 **What the catch-up needs that the old join did not.** The joiner now runs
 game ticks on the loaded state, so anything those ticks read that a load does
 not restore has to match the host's (each of these desynced or crashed it):
@@ -547,14 +572,27 @@ input FIFO (Duke `oldnet.cpp`, RR `net.cpp`, SW `network.cpp`, Blood
   buttons and movement kept; after `NNB_ASYNC_HOLD_TICKS` (15) ticks without
   input from it, a still one. A **late** input fills no later tick: what its
   stand-in lacked (its turning, its presses, a weapon chosen if the next tick
-  chose none) is carried into the player's next tick. The host decodes each
+  chose none) is carried into the player's next tick, and since 1.0.61 its
+  walking too: what it walked more or less than its stand-in (the host keeps
+  what each stand-in had, `NNB_AsyncStandInMade`, `NNB_AsyncCarryLate`;
+  each game names its values through an accessor: Duke, RR `fvel`/`svel`,
+  SW `vel`/`svel`, Blood `forward`/`strafe`, PowerSlave `xVel`/`yVel`).
+  Before, a player that started, stopped or turned its way while its inputs
+  were late (a line that stalls a moment, a few times a minute on a home
+  connection) was somewhere else in the match than on its own screen, and
+  its view was pulled there: Duke corrections of about 110 units three ticks
+  running at a 220 ms stall, against 74 at most with the walking carried
+  (`PR_SCRIPT=toggle` with `UDP_STALL` in the prediction test). Walking is
+  speed given to the player (PowerSlave: its way for the tick), so given a
+  few ticks later it takes it about as far. The host decodes each
   player's input against that player's previous input (Duke, RR and SW send
   changes), not against the FIFO row, which may hold a stand-in.
 - **What the player owes the match** (`nnb_asyncowed_t`, 1.0.60): the turning
-  and looking of an input the host played as a stand-in is carried into the
-  player's next tick by the host; the player keeps the same ledger of its own
-  inputs so that its prediction plays that turn where the host will, not
-  twice and not never (a late input jerked Ion Fury's view back and forth).
+  and looking (since 1.0.61 also the walking) of an input the host played as
+  a stand-in is carried into the player's next tick by the host; the player
+  keeps the same ledger of its own inputs so that its prediction plays it
+  where the host will, not twice and not never (a late input jerked Ion
+  Fury's view back and forth).
 - **Player.** Its own input goes into its own FIFO at once, so the prediction
   plays it, and to the host. The host's tick inputs carry what the match used
   for it, and that replaces it (a row already replaced is not written over
@@ -567,10 +605,19 @@ input FIFO (Duke `oldnet.cpp`, RR `net.cpp`, SW `network.cpp`, Blood
   newest input's lead, or one short if that one came in time, because the
   older ones were sent before the player's last move of its clock or in a
   burst after a stall). The player moves its clock to keep the lead in
-  [`NNB_ASYNC_LEAD_LOW`, `NNB_ASYNC_LEAD_HIGH`] = [1, 2]: forward at once
-  when late and back by half the excess above two ticks when early,
-  acting on a report as soon as it comes and letting the next one go by
-  after a move (`nnb_asyncclock_t`). The reports come every 32 ticks (Blood,
+  [`NNB_ASYNC_LEAD_LOW`, `NNB_ASYNC_LEAD_HIGH`] = [1, 2]: forward when late
+  and back by half the excess above two ticks when early, acting on a report
+  as soon as it comes, and not on the reports while a move is being made nor
+  on the one after (`nnb_asyncclock_t`). Since 1.0.61 a move is not made at
+  once but a little at each update of the engine's clock (`timerSlewClock`,
+  timer.cpp): back at most an eighth of the time that passes, forward at most
+  a quarter; more than `TIMER_SLEW_ATONCE` (16 units, four ticks), as after a
+  stall, at once. The input clock is the clock the player's own view is
+  predicted and drawn by: moved at once, by whole ticks (Blood, SW, RR,
+  PowerSlave's `s_inputAt`) or a quarter of a tick each input (Duke), it made
+  the view leap. PowerSlave's own view ratio (`ExNet_OwnSmooth`) now also
+  reads the clock's fraction, not its whole units (it moved the view in
+  quarters of a tick). The reports come every 32 ticks (Blood,
   Exhumed: 16) and once early, at tick 8 of a count (`NNB_AsyncReportDue`, the
   same rule on both sides), because at the start of a count a player's inputs
   come late until its first move: at 60 ms each way that took the first
@@ -907,7 +954,18 @@ game's optional `settled()` makes what plays agree with the state
 (`NNB_ResyncSettled`, `glue/nnbresync.h`): loops the state has off stop, those
 it has on start. Where the state says which loops are on differs by game:
 Duke, Ion Fury and Redneck Rampage keep a record of the sounds their game
-logic plays (`g_simSounds`, `S_ResyncSettleLoops`); Blood and Shadow Warrior
+logic plays (`g_simSounds`, `S_ResyncSettleLoops`). What the game logic does
+must not hang on whether this computer loaded a sound, which a server without
+sound never does: Duke's search for a sector's sound sprite (`S_FindMusicSFX`,
+which a door's `T1`, whether its sound is on, goes by) asked for a loaded
+sound until 1.0.61, so on a server without sound that state never changed,
+and ten times a second the stream put it back on its players: their doors
+played their sound again at the end of each move (E1L2's magazine store door
+on Vienna). It asks whether the game defines the sound now
+(`S_SoundIsDefined`). For the same reason a Lo Wang or Shelly skin's cry is
+picked from the tick, not from `krand()`: the pick is made while a sound is
+played, and a draw there put a server without sound out of step with its
+players at every cry. Blood and Shadow Warrior
 note each loop their game logic starts and stops on a sprite
 (`glue/nnbsimloops.h`), on every computer whether it plays sound or not, and
 the record travels in the state (Blood: section `LOOP`; Shadow Warrior: the
@@ -1313,6 +1371,32 @@ run, so it is never drawn from it (`mayShow`).
   computer and 120 ms round trip: SW 1.6–3 ms a run, Duke 3, RR 2.4, Blood
   2.7, Exhumed 0.8, Ion Fury 7–9 (its scripts); Ion Fury then runs for about
   every second input.
+- **A picture waits for half a run** (1.0.61, every game): a run with the
+  environment field is made in two parts (`NNB_AheadRunPart`), the run
+  without after one picture and the run after the next
+  (`NNB_AheadAfterPicture`, right after each game's page flip), each from its
+  own copy of the match. The second part is run only if the match is where it
+  was at the first: the same tick, no state taken in place since
+  (`g_nnbStateLoads`, counted by `nnbresync.h` and `nnbstream.h`), none of the
+  others' inputs come since (the game's `inputsSeen`); else the first part is
+  left and the next run starts again. Not while this player's own view is the
+  run's (it would be a picture behind), and only for a game whose runs take
+  `NNB_AHEAD_SPLIT_MS` (4 ms) or more on average (Ion Fury, Duke on a busy
+  map): Shadow Warrior's took 1.7 ms, and in two parts its match was copied
+  twice and two pictures waited instead of one. A run is made at every other input
+  of this player's, unless the newest pressed a key that does something to
+  the world (the game's `triggered` says `NNB_AHEAD_WHY_KEYS`, or
+  `NNB_AHEAD_WHY_NEAR` for only something near). In Duke and Ion Fury the
+  per-actor script variables are left out of the run's copy
+  (`g_gvLiveNoActors`): the run's ticks log every write to them through
+  `GV_ACTOR_WRITE` (and `loadmapstate`'s through `Gv_AheadLogArray`), and the
+  restore takes the log back (`Gv_AheadUndo`, gamevars.h). Ion Fury's are
+  4.5 MB of its 11.5 MB. Measured roaming on hollywood.map, 120 ms round
+  trip, at 240 pictures a second: a run of Ion Fury's took 10.8 ms in one go
+  (copy 1.7, each restore 1.5), and nearly every run made a picture late;
+  turning, the view's step from picture to picture varied by 0.32 to 0.42
+  degrees (0.01 with no run). In two parts, 4.2 ms each (copy 0.6, ticks
+  3, restore 0.7); the turn varies by 0.01 degrees, as with no run.
 - **Timing** (1.0.59; every game): the run is drawn blended by this
   player's own input clock, the one its predicted view uses (Duke and RR
   `ototalclock`, Blood `gNetFifoClock`, SW `camsmoothratio`, PowerSlave
@@ -1326,6 +1410,12 @@ run, so it is never drawn from it (`mayShow`).
   leaps). A copy of the weapon drawn ahead (SW's panel) is made again at the
   next run after a state load, not dropped: dropped, the match's weapon was
   drawn for one picture (`pWeaponAheadAgain`).
+- **A display that tells no refresh rate** (1.0.61): Duke, Ion Fury and
+  RR's `calc_smoothratio` (baselayer.h) worked out the picture's place
+  between two ticks through the display's refresh rate, and a display that
+  says 0 (Xvfb, some virtual machines and Wayland set-ups) made it 0: every
+  picture was drawn at the tick, and everything moved in steps of a tick. It
+  needs no refresh rate now. (Tests on Xvfb before this measured steps.)
 - **Floors drawn ahead carry what stands on them** (`NNB_AheadFloorMoved`,
   `NNB_AheadViewFloorMoved`): the player's view on a lift it started, and the
   match's sprites on it.
@@ -1346,13 +1436,61 @@ run, so it is never drawn from it (`mayShow`).
   sprite between ticks in classic sessions too (the KEX bridge,
   `KexView_SnapshotSprites`); a player's `tclocks` is set from the wall clock
   when ticks run, so the blend is not pinned at the newest tick.
+- **Pieces of what this player broke** (1.0.61): a sprite made in a run is
+  shown when its owner chain leads to this player or to something it touched
+  (`NNB_AheadOrigin`). The pieces a thing throws when it breaks have no owner
+  (Blood's gibs: `GibFX`, `GibThing`, and what `actActivateGibObject` drops),
+  so a vase went at once and its shards came a round trip later (234 ms at
+  60 ms each way). The code that makes them names what they are pieces of
+  (`NNB_AheadCause`, run only), `NNB_AheadOwner` follows that where the owner
+  says nothing, and the run marks what it changed of the match's sprites
+  before it looks at what it made (a vase can come after its pieces in the
+  sprite list). Test: `bloodvase.py`/`vase.sh`/`vasecheck.py` (goal-1220
+  folder): the shards are drawn in the picture the vase goes in.
+- **What the match makes later is the cause's too** (1.0.61): pieces and
+  trails a thing makes in the match at a later tick (Blood's burning
+  napalm, its gibs from a timed event or an animation's callback) name what
+  they come from (`NNB_ZpCauseBegin`/`End` around Blood's `evProcess` and
+  `seqProcess` callbacks; `nnb_zeroping_t::cause1`), so `NNB_AheadOwner`
+  finds this player through them in the match as in a run.
+- **A projectile's trail is not drawn ahead of it** (`NNB_ZpCatchTsprites`,
+  1.0.61): while a projectile is drawn sliding over from where it was to where
+  the match has it, what it left behind (Duke's rocket smoke, made at the
+  match's place) was drawn ahead of it, and the rocket flew into its own
+  smoke. A tsprite made by the sliding projectile (`NNB_AheadTsMaker`) that
+  lies ahead of the drawn projectile on the rest of the slide is left out of
+  that picture. Test: `goal-1220/rpg/rpg.sh` and `smoke3.py` (smoke more than
+  64 units ahead of its rocket: 21 of 21 rockets before, none after).
+- **A projectile keeps its way between runs** (`NNB_AheadKeepWay`, 1.0.61):
+  each projectile drawn from the run is followed from picture to picture
+  (`drawn_t`: place, speed per millisecond, which run). When a new run puts it
+  more than 24 units off the way it was going, the difference is eased out
+  over 120 ms (`NNB_AHEAD_EASE_MS`) instead of shown at once (Ion Fury's
+  grenades, which a run every third tick put 300 units further on). The
+  hand-over to the match's copy starts from where the last picture drew the
+  stand-in, worked out at the next picture (`pend_t`), so it does not leap
+  back to a place of an older picture. A slide of the match's copy of an
+  object of the run (`NNB_ZpCatchTsprites`) moves only the match's tsprites
+  of that number, not the run's (a star thrown just after another took that
+  one's slide and leapt 1150 units). Projectiles go into a run's picture
+  before anything else, and a picture holds 1024 tsprites
+  (`NNB_AHEAD_TSPRITES`; a room of smoke filled the 512 and the rockets went
+  missing for a picture). Test: `goal-1220/projsteps2.py <out> <tiles>`
+  (each projectile's first tsprite only, so not its floor shadow): steps
+  over 1.8 times the usual, steps that stand or go back, in flight only, and
+  apart from pictures where several do at once (a late picture). Ion Fury's
+  grenade 4 leaps a run before, none after; SW's stars, Blood's napalm and
+  flares, RR's and PowerSlave's shots none but bounces.
 - **The view is the run's** (`NNB_AheadViewFromRun`, 1.0.60): while this
   player's view comes from the run (SW on a turret, `SW_AheadView`; a lift it
   rides, `NNB_AheadViewFloorMoved`) the budget is four times as large. Left out
   for lack of time, the turret's aim coasted on the last turn for 80 ms and
   then leapt 28 degrees.
-- **Test aids**: `NNB_AHEADLOG=1` (each run: ticks, times, what differed),
+- **Test aids**: `NNB_FRAMELOG=<ms>` (Duke, Ion Fury: where the time between
+  two pictures further apart than that went: ticks, runs ahead, the picture,
+  the rest), `NNB_AHEADLOG=1` (each run: ticks, times, what differed),
   `NNB_AHEADLEAK=1`, `NNB_AHEADOFF=1` (no run), `NNB_AHEADBUDGET=<percent>`,
+  `NNB_AHEADONEPART=1` (every run in one go, not in two parts),
   `NNB_FIRELOG=1/2/3` (the ledger; 2 "projectile made"; 3 in Blood every
   sprite a weapon made), SW `NNB_TESTSO=<player>` (puts that player on the
   first turret at tick 80) and `NNB_TESTGIVE=1` (every player gets every
@@ -1911,10 +2049,29 @@ Predicting the local player (`glue/nnbpredict.h`) keeps, for every game that
 predicts (Duke/Ion Fury, Shadow Warrior, Blood, Redneck Rampage), the count of
 predicted ticks, where each tick put the player, the check against the game
 when the game runs that tick, and the running again from the game's player;
-`NNB_PredictEase` slides the view over a correction (Shadow Warrior). What a
+`NNB_PredictEase` slides the view over a correction. Since 1.0.61 every game
+does: `NNB_PredictEaseChange` takes the view before and after a correction
+(the same tick, or a tick on: a correction often comes as the copy takes its
+next input, and Duke then drew the whole correction at once) and
+`NNB_PredictEaseCamera` adds what is still to fade to the camera, where it
+can be seen from there; Blood (`viewCorrectPrediction`) and PowerSlave
+(`ExNet_PredictView`, whose walk is predicted again every frame: the places
+of the same ticks against the last frame's) drew a correction at once
+before. A correction fades to a third in `NNB_PREDICT_EASE_MS` (70 ms; it was
+40, and a hundred-unit correction still showed as a leap). What a
 tick of prediction does stays each game's movement code. Duke, and Blood
 outside vanilla mode, start the copy again every tick (their copy holds more
 than the player); the others only when it had the player wrong.
+The view before a correction is of the tick the copy had reached then:
+`NNB_PredictCheck` puts the copy's tick back to the game's, and keeps the one
+it replaced in `nnb_predict_t::shown` (also `NNB_PredictRestartFrom`, a
+game's own restart). Blood, Redneck Rampage and Shadow Warrior read the tick
+after the check, so the two views seemed several ticks apart and nothing was
+eased: Blood's view leapt 80 units a tick on a slope its copy does not slide
+down. Blood also predicts this player's new input before the picture that
+follows it (the main loop predicted only at the top of a round, and a
+picture drawn in the round that made the input showed the view a tick back,
+then leapt on).
 
 The lockstep loop's timing (`glue/nnblockstep.h`) was the same 3D Realms code
 in Duke, Shadow Warrior, Blood and Redneck Rampage, each copy with its own

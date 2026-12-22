@@ -2349,8 +2349,13 @@ int osdcmd_cvar_set(osdcmdptr_t parm)
         case CVAR_RESTARTVID:
             {
                 int const pr = Bstrncmp(pData.name, "r_pr", 4);
+                // NNBuild: the running game's own command. Every game has an
+                // osdcmd_restartvid, and in the one program that holds them
+                // all only Duke's is known to the engine by that name: the
+                // others' are their own (GNUmakefile, MERGE_RULE). Called by
+                // name, PowerSlave ran Duke's and crashed.
                 if ((!pr && videoGetRenderMode() == REND_POLYMER) || pr)
-                    osdcmd_restartvid(NULL);
+                    OSD_Dispatch("restartvid");
             }
             break;
         case CVAR_INVALIDATEALL:

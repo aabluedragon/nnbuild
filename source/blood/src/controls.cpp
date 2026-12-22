@@ -168,7 +168,8 @@ void ctrlRadialWeaponMenu(const ControlInfo *pInput, const bool bReset);
 // NNBuild: testing aids for the network tests (tests/lagcomp/blood.sh). Each
 // is switched on by an environment variable and does nothing without it. The
 // names are Duke's (nnbuild/src/player.cpp), and so is what they do:
-//   NNB_TESTWALK=4       runs in a small circle
+//   NNB_TESTWALK=4       runs in a small circle (NNB_TESTTURN=<n>: turns n a
+//                        tick, 24 by default; less is a wider circle)
 //   NNB_TESTFACE=2       turns to the nearest other living player as somebody
 //                        at the screen would: from where this player's own
 //                        view is (the predicted one in a network game) to
@@ -213,10 +214,12 @@ static void ctrlTestAids(GINPUT &input)
     if (testWalk == 4)
     {
         move(2048);
-        // 24 a tick, however many frames the tick has.
+        // 24 a tick, however many frames the tick has (NNB_TESTTURN=<n>: n,
+        // a wider circle).
+        static int const nTurn = getenv("NNB_TESTTURN") ? atoi(getenv("NNB_TESTTURN")) : 24;
         static int nTurned = -1;
         if (nTurned != nInput)
-            input.q16turn = fix16_sadd(input.q16turn, F16(24)), nTurned = nInput;
+            input.q16turn = fix16_sadd(input.q16turn, F16(nTurn)), nTurned = nInput;
     }
     bool bFacing = false;
     if (testFace)

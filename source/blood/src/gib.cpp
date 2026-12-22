@@ -37,6 +37,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "tile.h"
 #include "trig.h"
 
+void netAheadCause(int nSprite, int nFrom);   // NNBuild: net_ahead.cpp
+
 struct GIBFX
 {
     FX_ID at0;
@@ -318,6 +320,7 @@ void GibFX(spritetype *pSprite, GIBFX *pGFX, CGibPosition *pPos, CGibVelocity *p
         spritetype *pFX = gFX.fxSpawn(pGFX->at0, nSector, gPos.x, gPos.y, gPos.z);
         if (pFX)
         {
+            netAheadCause(pFX->index, pSprite->index);   // NNBuild: shown with what broke, zero ping
             if (pGFX->at1 < 0)
                 pFX->pal = pSprite->pal;
             if (pVel)
@@ -394,6 +397,7 @@ void GibThing(spritetype *pSprite, GIBTHING *pGThing, CGibPosition *pPos, CGibVe
         int dz2 = z-ceilZ;
         spritetype *pGib = actSpawnThing(nSector, x, y, z, pGThing->at0);
         dassert(pGib != NULL);
+        netAheadCause(pGib->index, pSprite->index);   // NNBuild: shown with what broke, zero ping
         if (pGThing->at4 > -1)
             pGib->picnum = pGThing->at4;
         if (gGibNoClip && (gGameOptions.nGameType == kGameTypeSinglePlayer) && !VanillaMode() && (pGThing->at0 == kThingBloodBits)) // disable collisions for small blood chunks

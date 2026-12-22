@@ -1276,7 +1276,7 @@ static int KexMenu_ApplyVideo(KexVideoConfig const &config)
 static void KexMenu_Video(void)
 {
     enum { kKexVideoResolution = 0, kKexVideoWindowMode, kKexVideoVsync,
-           kKexVideoMaxFps, kKexVideoApply, kKexVideoBack, kKexVideoItems };
+           kKexVideoMaxFps, kKexVideoPillarbox, kKexVideoApply, kKexVideoBack, kKexVideoItems };
     vec2_t modes[64];
     int const modeCount = KexMenu_CollectVideoModes(modes, (int)ARRAY_SIZE(modes));
     KexVideoConfig pending = { gSetup.xdim, gSetup.ydim, gSetup.bpp, gSetup.fullscreen,
@@ -1314,13 +1314,16 @@ static void KexMenu_Video(void)
               KexMenu_InvText("m_windowmode", "WINDOW MODE"),
               KexMenu_InvText("m_verticalSync", "VERTICAL SYNC"),
               KexMenu_InvText("m_maxFrameRate", "MAX FRAME RATE"),
+              KexMenu_InvText("m_pillarbox", "PILLARBOX 4:3"),
               KexMenu_InvText("m_applychanges", "APPLY CHANGES"),
               KexMenu_InvText("m_go_back", "GO BACK") };
         char const * const values[] =
             { videoResolution, windowValue,
               KexMenu_InvText(pending.vsync ? "m_on" : "m_off",
                               pending.vsync ? "ON" : "OFF"),
-              maxFpsValue, NULL, NULL };
+              maxFpsValue,
+              KexMenu_InvText(r_pillarbox ? "m_on" : "m_off", r_pillarbox ? "ON" : "OFF"),
+              NULL, NULL };
         for (int i = 0; i < kKexVideoItems; i++)
         {
             if (values[i])
@@ -1356,6 +1359,13 @@ static void KexMenu_Video(void)
                 pending.vsync ^= 1;
             else if (sel == kKexVideoMaxFps)
                 pending.maxfps = KexMenu_NextFps(pending.maxfps, direction);
+            else if (sel == kKexVideoPillarbox)
+            {
+                // NNBuild: a 4:3 picture, with black bars beside it on a
+                // wider screen (the engine's r_pillarbox), at once.
+                r_pillarbox = !r_pillarbox;
+                osdcmd_restartvid(NULL);
+            }
             else
                 continue;
             KexMenu_Highlight();

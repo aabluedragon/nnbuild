@@ -535,7 +535,13 @@ static int32_t P_CrossplayVoiceSound(crossplay_voice_sound_t const *sounds, int3
     if (count <= 0)
         return -1;
 
-    int32_t const pick = count == 1 ? 0 : (krand() % count);
+    // NNBuild: not krand(), the match's random numbers. This is called while
+    // a sound is played, which a computer without sound (a server) never
+    // does: a pick from them put that computer's numbers out of step with
+    // its players' at every pain or death cry of a Lo Wang or Shelly skin.
+    // From the tick and the list instead: the same cry on every computer.
+    uint32_t const mix = (uint32_t)(int32_t)lockclock * 2654435761u ^ (uint32_t)sounds[0].id * 40503u;
+    int32_t const pick = count == 1 ? 0 : (int32_t)((mix >> 16) % (uint32_t)count);
     int32_t const soundNum = sounds[pick].id;
 
     if (S_SoundIsValid(soundNum))

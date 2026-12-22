@@ -21,6 +21,7 @@
 // being played see the same.
 nnb_zeroping_t g_nnbZp;
 nnb_ahead_t *g_nnbAheadState;
+uint32_t g_nnbStateLoads;   // glue/nnbresync.h: states loaded in place (counted at every one tried)
 #include "cache1d.h"
 #include "colmatch.h"
 #include "common.h"
@@ -143,6 +144,8 @@ int32_t r_rotatespriteinterp = 1;
 int32_t r_fpgrouscan = 1;
 int32_t r_displayindex = 0;
 int32_t r_borderless = 2;
+// NNBuild: the picture is 4 by 3 on a wider screen (videoSetGameMode).
+int32_t r_pillarbox = 0;
 int32_t r_windowpositioning = 1;
 int32_t globalflags;
 
@@ -12537,6 +12540,33 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 #endif
     daupscaledxdim = max(640, daupscaledxdim);
     daupscaledydim = max(400, daupscaledydim);
+
+    // NNBuild, the pillarbox (r_pillarbox, every game): a picture wider than 4
+    // by 3 is made 4 by 3, as high as asked. The screen shows it in its middle
+    // with black bars beside it (full screen: the picture's own framebuffer,
+    // sdlayer_pictureRect; the web page: fitPicture); a window takes its shape.
+    // A game that sets its mode again asks for the size it has (restartvid):
+    // that size, asked for with the pillarbox off, is the one asked for before.
+    {
+        static vec2_t asked, made;
+        if (made.x && daupscaledxdim == made.x && daupscaledydim == made.y)
+        {
+            if (!r_pillarbox)
+            {
+                daupscaledxdim = asked.x, daupscaledydim = asked.y;
+                made = {};
+            }
+        }
+        else if (r_pillarbox && (int64_t)daupscaledxdim * 3 > (int64_t)daupscaledydim * 4)
+        {
+            asked = { daupscaledxdim, daupscaledydim };
+            daupscaledydim = max(480, daupscaledydim);
+            daupscaledxdim = (daupscaledydim * 4 / 3) & ~3;
+            made = { daupscaledxdim, daupscaledydim };
+        }
+        else
+            made = {};
+    }
 
     if (in3dmode() && videomodereset == 0 && (davidoption == fullscreen) && (r_displayindex == g_displayindex)
         && (xres == daupscaledxdim) && (yres == daupscaledydim) && (bpp == dabpp) && (upscalefactor == daupscalefactor))

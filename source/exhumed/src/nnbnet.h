@@ -112,6 +112,9 @@ bool ExNet_AheadMine(int32_t from, int32_t to, uint16_t buttons);   // this play
 bool ExNet_AheadNotNow(void);                  // the match's reasons for no run now
 bool ExNet_AheadHold(void);                    // the reasons for none for a moment (what was shown stays)
 void ExNet_AheadFrame(void);                   // once a picture, before it is drawn (net_ahead.cpp)
+void ExNet_AheadAfterPicture(void);            // right after it
+bool ExNet_AheadTint(int r, int g, int b);      // a tint of the screen: true, not now (a run's, given once)
+uint32_t ExNet_AheadSeen(void);                // the host's ticks come (a run in two parts sees whether more came)
 void GameMoveAhead(void);                      // a run's tick (exhumed.cpp)
 void View_AheadAnalyze(int smoothratio);       // the sprite pass on a run's tsprites (view.cpp)
 void ExNet_SendQuit(void);                     // announce a clean local quit

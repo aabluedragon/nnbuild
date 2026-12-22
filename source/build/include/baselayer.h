@@ -44,6 +44,7 @@ extern int32_t r_finishbeforeswap;
 extern int32_t r_glfinish;
 extern int32_t r_borderless;
 extern int32_t r_displayindex;
+extern int32_t r_pillarbox;
 
 extern void app_crashhandler(void);
 
@@ -394,15 +395,20 @@ extern int engineFPSLimit(bool const throttle = false);
 
 static inline int32_t calc_smoothratio(ClockTicks const totalclk, ClockTicks const ototalclk, int gameTicRate)
 {
-    int const   tfreq = (int)floorf(refreshfreq * 120 / timerGetClockRate());
-    int const   clk   = (totalclk - ototalclk).toScale16();
-    float const tics  = ((1.f / 65536.f) * (1.f / 120.f)) * tfreq * clk;
-    int const   ratio = tabledivide32_noinline((int)(65536 * tics * gameTicRate), tfreq);
+    // NNBuild: how far the clock is into the game tick after <ototalclk>
+    // (0..65536; the clock counts 120 a second). It was worked out through
+    // the display's refresh rate, which it multiplied by and then divided by
+    // again: a display that tells no rate (0 Hz: a virtual display such as
+    // Xvfb, some virtual machines and Wayland set-ups) made it 0 every time,
+    // and nothing drawn between two ticks (views, sprites, the match run
+    // ahead) moved between them.
+    int64_t const clk   = (totalclk - ototalclk).toScale16();
+    int64_t const ratio = clk * gameTicRate / 120;
 
-    if ((unsigned)ratio > 66048)
-        DVLOG_F(LOG_DEBUG+1, "calc_smoothratio: ratio: %d", ratio);
+    if (ratio > 66048)
+        DVLOG_F(LOG_DEBUG+1, "calc_smoothratio: ratio: %d", (int)min<int64_t>(ratio, INT32_MAX));
 
-    return clamp(ratio, 0, 65536);
+    return (int32_t)clamp<int64_t>(ratio, 0, 65536);
 }
 
 static inline void debugThreadName(char const *name)

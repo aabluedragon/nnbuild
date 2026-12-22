@@ -560,6 +560,25 @@ Swaps the left and right sticks of a game controller.
 cl_swapjoysticks 1
 ```
 
+## Picture
+
+### `r_pillarbox`
+
+```text
+r_pillarbox <0|1>
+```
+
+Shows the game as a 4:3 picture, with black bars to its left and right, on a
+screen or window that is wider than that. `1` turns it on, `0` (the default)
+off. It works in every game of NNBuild, in full screen, in a window (which
+takes the 4:3 shape) and in a web browser, and it is saved with the other
+settings. Each game's video settings menu has it too, as **Pillarbox 4:3**.
+The picture keeps the height it has; only its width changes.
+
+```text
+r_pillarbox 1
+```
+
 ## World Tour
 
 ### `wt_commentary`

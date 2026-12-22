@@ -1789,6 +1789,7 @@ static void GameDisplay(void)
     ExNet_ChatDraw();
 
     videoNextPage();
+    ExNet_AheadAfterPicture();   // NNBuild: a run in two parts: the second (net_ahead.cpp)
 
     Exhumed_CaptureFrame();
 }

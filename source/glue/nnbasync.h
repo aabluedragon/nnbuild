@@ -161,15 +161,18 @@ static inline void NNB_AsyncClockReport(nnb_asyncclock_t *c, int32_t lead)
 // Player, at each of its inputs: ticks to move its clock back (negative:
 // forward); not 0 only for a report not acted on yet. (Acting on a report at
 // once, not at the player's next round tick, takes up to a report's worth of
-// ticks off coming in time at the start of a level.)
-static inline int32_t NNB_AsyncClockUpdate(nnb_asyncclock_t *c)
+// ticks off coming in time at the start of a level.) The games move the
+// clock over a few ticks (timerSlewClock, so their predicted view does not
+// jump); <moving>: the last move is not made yet. A report then, and the
+// first after it, is not acted on (it tells of inputs sent before the move).
+static inline int32_t NNB_AsyncClockUpdate(nnb_asyncclock_t *c, bool moving)
 {
     if (!c->fresh)
         return 0;
     c->fresh = false;
-    if (c->hold)
+    if (moving || c->hold)
     {
-        c->hold = false;
+        c->hold = moving;
         return 0;
     }
     int32_t const shift = NNB_AsyncClockShift(c->report);
@@ -177,23 +180,98 @@ static inline int32_t NNB_AsyncClockUpdate(nnb_asyncclock_t *c)
     return shift;
 }
 
-// Player: the turning of its own that the match has not used yet. A stand-in
-// has no turning, and the host puts a late input's turning into the player's
-// next tick it fills (every game's Net_AsyncCarry), so the match turns the
-// player as far, a tick later. Its prediction must do the same: from the
-// host's tick that lacks the turn, run on with its own next input alone, it
-// turned back by one tick's turning, and on again when the host's next tick
-// came with it (a mouse turn jumped up to 17 degrees each time an input came
-// late, as one does now and then over a line that varies). So the player
-// moves what the host's tick lacks into its own next input at once, as the
-// host will. The values (up to NNB_ASYNC_OWED_N a game: its turn, its look)
-// are 16.16 increments, as the games' inputs carry them; <field(row, k)>
-// gives a pointer to value k of an input row.
-enum { NNB_ASYNC_OWED_N = 2 };
+// What a late input carries into the player's next tick, and what the
+// player's prediction must know of it: up to NNB_ASYNC_OWED_N values of an
+// input, each game's own (Duke: its turning, its looking, its walking forward
+// and sideways). A game reads and writes them through an accessor <acc>, an
+// object with
+//   static int32_t get(Row const &row, int k)
+//   static void    set(Row &row, int k, int32_t v)   (v clamped to the field)
+//
+// The host. A stand-in has no turning (the late input turned once already, a
+// tick later) and repeats the last input's walking. Both used to lose what a
+// late input did that its stand-in did not: its turning was carried into the
+// player's next tick, but not its walking, so a player that started, stopped
+// or changed its way while its inputs were late (a line that stalls a moment)
+// was somewhere else in the match than on its own screen, and its view was
+// pulled there: back or forward by a few hundred units at once. So the host
+// keeps what each tick's stand-in had of the values (NNB_AsyncStandInMade),
+// and the late input carries the difference (NNB_AsyncCarryLate) into the
+// player's next tick (NNB_AsyncTakeCarry). Walking is speed given to the
+// player (or, in PowerSlave, its way for the tick), so given a few ticks
+// later it takes the player about as far: the match ends up where the player
+// saw itself go.
+enum { NNB_ASYNC_OWED_N = 4, NNB_ASYNC_BASE_RING = 64 };
+
+static inline int32_t NNB_AsyncOwedAdd(int32_t a, int32_t b)
+{
+    int64_t const v = (int64_t)a + b;
+    return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (int32_t)v;
+}
+
+// For an accessor's set: a value into a 16-bit field.
+static inline int16_t NNB_AsyncClamp16(int32_t v)
+{
+    return (int16_t)(v > INT16_MAX ? INT16_MAX : v < INT16_MIN ? INT16_MIN : v);
+}
 
 typedef struct
 {
-    int32_t v[NNB_ASYNC_OWED_N];   // turning used by no row of the player's yet
+    int32_t tick[NNB_ASYNC_BASE_RING];                       // (-1: none)
+    int32_t v[NNB_ASYNC_BASE_RING][NNB_ASYNC_OWED_N];
+} nnb_asyncbase_t;
+
+static inline void NNB_AsyncBaseReset(nnb_asyncbase_t *b)
+{
+    for (int i = 0; i < NNB_ASYNC_BASE_RING; i++)
+        b->tick[i] = -1;
+}
+
+// Host: the stand-in <in> of the player's tick <tick> is made; before what is
+// carried into it is added.
+template <typename Row, typename Acc>
+static inline void NNB_AsyncStandInMade(nnb_asyncbase_t *b, int32_t tick, int n, Row const &in, Acc)
+{
+    int const i = tick & (NNB_ASYNC_BASE_RING - 1);
+    b->tick[i] = tick;
+    for (int k = 0; k < n; k++)
+        b->v[i][k] = Acc::get(in, k);
+}
+
+// Host: the player's input <late> of tick <tick> came after its stand-in
+// went out: what it has more or less than that stand-in goes into <carry>.
+// (A stand-in no longer known, of more than NNB_ASYNC_BASE_RING ticks ago, was
+// a still one: no player's stand-in holds that long.)
+template <typename Row, typename Acc>
+static inline void NNB_AsyncCarryLate(nnb_asyncbase_t const *b, int32_t tick, int n, Row &carry, Row const &late, Acc)
+{
+    int const i = tick & (NNB_ASYNC_BASE_RING - 1);
+    bool const known = b->tick[i] == tick;
+    for (int k = 0; k < n; k++)
+        Acc::set(carry, k, NNB_AsyncOwedAdd(Acc::get(carry, k), NNB_AsyncOwedAdd(Acc::get(late, k), known ? -b->v[i][k] : 0)));
+}
+
+// Host: a tick's input <in> (the player's own or a stand-in) takes what was
+// carried; the carry's values are then 0.
+template <typename Row, typename Acc>
+static inline void NNB_AsyncTakeCarry(int n, Row &in, Row &carry, Acc)
+{
+    for (int k = 0; k < n; k++)
+    {
+        Acc::set(in, k, NNB_AsyncOwedAdd(Acc::get(in, k), Acc::get(carry, k)));
+        Acc::set(carry, k, 0);
+    }
+}
+
+// The player. Its prediction must do as the host does: from the host's tick
+// that lacks a turn or a step, run on with its own next input alone, it went
+// back by what was lacked, and on again when the host's next tick came with
+// it (a mouse turn jumped up to 17 degrees each time an input came late, as
+// one does now and then over a line that varies). So the player moves what
+// the host's tick lacks into its own next input at once, as the host will.
+typedef struct
+{
+    int32_t v[NNB_ASYNC_OWED_N];   // what no row of the player's took yet
 } nnb_asyncowed_t;
 
 static inline void NNB_AsyncOwedReset(nnb_asyncowed_t *o)
@@ -202,30 +280,23 @@ static inline void NNB_AsyncOwedReset(nnb_asyncowed_t *o)
         o->v[k] = 0;
 }
 
-static inline int32_t NNB_AsyncOwedAdd(int32_t a, int32_t b)
-{
-    int64_t const v = (int64_t)a + b;
-    return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (int32_t)v;
-}
-
 // Player, before the host's input of tick T for this player takes the place
 // of its own in its ring: <mine> is its own row of tick T as it predicted
 // with it (null when it has not made input T yet), <host> the host's, <next>
 // its row of tick T+1 when it has made that input (else null).
-template <typename Row, typename Field>
-static inline void NNB_AsyncOwedHostRow(nnb_asyncowed_t *o, int n, Row const *mine, Row const &host, Row *next, Field field)
+template <typename Row, typename Acc>
+static inline void NNB_AsyncOwedHostRow(nnb_asyncowed_t *o, int n, Row const *mine, Row const &host, Row *next, Acc)
 {
-    Row h = host, m = mine ? *mine : host;
     for (int k = 0; k < n; k++)
     {
         if (!mine)
         {
-            o->v[k] = NNB_AsyncOwedAdd(o->v[k], -*field(h, k));   // (some of what it was owed)
+            o->v[k] = NNB_AsyncOwedAdd(o->v[k], -Acc::get(host, k));   // (some of what it was owed)
             continue;
         }
-        int32_t const lacks = NNB_AsyncOwedAdd(*field(m, k), -*field(h, k));
+        int32_t const lacks = NNB_AsyncOwedAdd(Acc::get(*mine, k), -Acc::get(host, k));
         if (next)
-            *field(*next, k) = NNB_AsyncOwedAdd(*field(*next, k), lacks);
+            Acc::set(*next, k, NNB_AsyncOwedAdd(Acc::get(*next, k), lacks));
         else
             o->v[k] = NNB_AsyncOwedAdd(o->v[k], lacks);
     }
@@ -233,19 +304,18 @@ static inline void NNB_AsyncOwedHostRow(nnb_asyncowed_t *o, int n, Row const *mi
 
 // Player, when it puts its own new input <own> in its ring at <row>: when
 // <hostHere> (the host's input of that tick came first, and stays), the host
-// will carry its turning into a later tick; otherwise the row gets what is
+// will carry what it has into a later tick; otherwise the row gets what is
 // owed.
-template <typename Row, typename Field>
-static inline void NNB_AsyncOwedMade(nnb_asyncowed_t *o, int n, Row *row, bool hostHere, Row const &own, Field field)
+template <typename Row, typename Acc>
+static inline void NNB_AsyncOwedMade(nnb_asyncowed_t *o, int n, Row *row, bool hostHere, Row const &own, Acc)
 {
-    Row mine = own;
     for (int k = 0; k < n; k++)
     {
         if (hostHere)
-            o->v[k] = NNB_AsyncOwedAdd(o->v[k], *field(mine, k));
+            o->v[k] = NNB_AsyncOwedAdd(o->v[k], Acc::get(own, k));
         else
         {
-            *field(*row, k) = NNB_AsyncOwedAdd(*field(*row, k), o->v[k]);
+            Acc::set(*row, k, NNB_AsyncOwedAdd(Acc::get(*row, k), o->v[k]));
             o->v[k] = 0;
         }
     }

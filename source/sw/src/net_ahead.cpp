@@ -142,23 +142,23 @@ static int Ahead_PlayerOf(int i)
 // A key that does something to the world (fire, use, an item) in this
 // player's inputs not played yet; or a thing that lives near it (an item to
 // take, an enemy to hurt); or it is on a vehicle or a turret.
-static bool Ahead_Triggered(int32_t from, int32_t to)
+static int Ahead_Triggered(int32_t from, int32_t to)
 {
     PLAYERp const pp = Player + myconnectindex;
     if (pp->sop_riding || pp->sop_control)
-        return true;
+        return NNB_AHEAD_WHY_KEYS;
     uint32_t const keys = BIT(SK_SHOOT) | BIT(SK_OPERATE) | BIT(SK_SPACE_BAR) | BIT(SK_INV_USE) | SK_INV_HOTKEY_MASK;
     for (int32_t t = from; t < to; t++)
         if ((uint32_t)pp->inputfifo[t & (MOVEFIFOSIZ - 1)].bits & keys)
-            return true;
+            return NNB_AHEAD_WHY_KEYS;
     int const me = Ahead_Me();
     if (me < 0)
-        return false;
+        return 0;
     for (int stat : { STAT_ITEM, STAT_ENEMY, STAT_ENEMY_SKIP4 })
         for (int i = headspritestat[stat]; i >= 0; i = nextspritestat[i])
             if (klabs(sprite[i].x - pp->posx) < 1280 && klabs(sprite[i].y - pp->posy) < 1280)
-                return true;
-    return false;
+                return NNB_AHEAD_WHY_NEAR;
+    return 0;
 }
 
 static void Ahead_Analyze(int ratio)
@@ -206,10 +206,23 @@ static uint64_t Ahead_SpriteHash(int i, uint64_t h)
     return NNB_AheadHashBytes(&own, sizeof(own), h);
 }
 
+// The others' inputs come with the host's ticks: the sum of their counts.
+static uint32_t Ahead_InputsSeen(void)
+{
+    uint32_t n = 0;
+    for (int p = 0; p < MAX_SW_PLAYERS; p++)
+        if (p != myconnectindex)
+            n += Player[p].movefifoend;
+    return n;
+}
+
 static nnb_aheadgame_t const g_swAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
-    nullptr, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf,
+    nullptr, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen,
 };
+
+// Right after a picture (the main loop): the second part of a run.
+void SW_NetAheadAfterPicture(void) { NNB_AheadAfterPicture(g_swAhead); }
 
 void SW_NetAheadFrame(void)
 {

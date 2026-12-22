@@ -312,6 +312,7 @@ extern int g_nnbAhead;          // 1: a run with this player's inputs, 2: one wi
 bool    Net_AheadSave(void);         // the match's state kept
 bool    Net_AheadRestore(void);      // ... and taken back in place
 void    Net_AheadFrame(void);        // once a picture, before it is drawn
+void    Net_AheadAfterPicture(void); // right after it
 void    Net_AheadQuoteOver(int32_t *fta, int32_t *ftq);   // the message the display shows
 int Net_AheadCamera(int match);   // net_ahead.cpp: the camera this player's view is drawn from (zero ping)
 bool    G_AheadTick(void);           // one of the game's ticks, as a run has it (game.cpp)

@@ -121,11 +121,51 @@ uint32_t timer120(void) { return timerGetTicks<uint32_t>(120); }
 uint32_t timerGetTicks(void) { return timerGetTicks<uint32_t>(1000); }
 double   timerGetFractionalTicks(void) { return timerGetTicks<double>(1000.0); }
 
+// NNBuild (timerSlewClock): what is still to move the clock back, in its
+// sample time's units (negative: forward), and when the clock last updated.
+static int64_t  clockSlewOwed;
+static uint64_t clockSlewLast;
+
+void timerSlewClock(int32_t const units)
+{
+    if (!units || !clockTicksPerSecond)
+        return;
+    int64_t const unit  = (int64_t)tabledivide64_noinline(timerGetNanoTickRate(), clockTicksPerSecond);
+    int64_t const owed  = clockSlewOwed + units * unit;
+    if (owed > TIMER_SLEW_ATONCE * unit || owed < -TIMER_SLEW_ATONCE * unit)
+    {
+        // A long way: the view jumps at once (it has after the stall that
+        // made it so far), rather than running fast or slow for seconds.
+        int64_t const whole = owed / unit;
+        totalclock -= (int32_t)whole;
+        clockSlewOwed = owed - whole * unit;
+        return;
+    }
+    clockSlewOwed = owed;
+}
+
+void timerSlewClockStop(void) { clockSlewOwed = 0; }
+int  timerClockSlewing(void) { return clockSlewOwed != 0; }
+
 ATTRIBUTE((flatten)) void timerUpdateClock(void)
 {
     if (!clockTicksPerSecond) return;
 
     auto time = timerGetNanoTicks();
+
+    // NNBuild: a part of the move timerSlewClock asked for, by the time that
+    // passed: the clock runs a little slow (or fast) instead of jumping.
+    // (Back by no more than an eighth of the time since the last update
+    // keeps the sample time behind <time>.)
+    if (clockSlewOwed && clockSlewLast && time > clockSlewLast)
+    {
+        int64_t const dt   = (int64_t)(time - clockSlewLast);
+        int64_t const most = clockSlewOwed > 0 ? dt / 8 : dt / 4;
+        int64_t const take = clockSlewOwed > most ? most : clockSlewOwed < -most ? -most : clockSlewOwed;
+        clockLastSampleTime += take;
+        clockSlewOwed -= take;
+    }
+    clockSlewLast = time;
     auto ld   = lldiv((time - clockLastSampleTime) * clockTicksPerSecond, timerGetNanoTickRate());
 
     totalclock.setFraction((ld.rem * 65536) / timerGetNanoTickRate());

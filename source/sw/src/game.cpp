@@ -25435,6 +25435,9 @@ int osdcmd_restartvid(const osdfuncparm_t *parm)
     videoResetMode();
     if (videoSetGameMode(fullscreen, xdim, ydim, bpp, upscalefactor))
         LOG_F(WARNING, "restartvid: Reset failed...");
+    // NNBuild: the picture's shape can change (the pillarbox, r_pillarbox).
+    SetupAspectRatio();
+    SetRedrawScreen(Player + myconnectindex);
 
     return OSDCMD_OK;
 }

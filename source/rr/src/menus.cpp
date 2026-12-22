@@ -690,6 +690,10 @@ static MenuEntry_t ME_VIDEOSETUP_FRAMELIMIT = MAKE_MENUENTRY("Framerate limit:",
 // static MenuRangeInt32_t MEO_VIDEOSETUP_FRAMELIMITOFFSET = MAKE_MENURANGE( &r_maxfpsoffset, &MF_Redfont, -10, 10, 0, 21, 1 );
 // static MenuEntry_t ME_VIDEOSETUP_FRAMELIMITOFFSET = MAKE_MENUENTRY( "FPS offset:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_VIDEOSETUP_FRAMELIMITOFFSET, RangeInt32 );
 
+// NNBuild: a 4:3 picture, with black bars beside it on a wider screen (the engine's r_pillarbox).
+static MenuOption_t MEO_VIDEOSETUP_PILLARBOX = MAKE_MENUOPTION(&MF_Redfont, &MEOS_OffOn, &r_pillarbox);
+static MenuEntry_t ME_VIDEOSETUP_PILLARBOX = MAKE_MENUENTRY("Pillarbox 4:3:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_VIDEOSETUP_PILLARBOX, Option);
+
 static MenuEntry_t ME_VIDEOSETUP_APPLY = MAKE_MENUENTRY( "Apply Changes", &MF_Redfont, &MEF_BigOptions_Apply, &MEO_NULL, Link );
 
 
@@ -869,6 +873,7 @@ static MenuEntry_t *MEL_VIDEOSETUP[] = {
     &ME_VIDEOSETUP_FULLSCREEN,
     &ME_VIDEOSETUP_VSYNC,
     &ME_VIDEOSETUP_FRAMELIMIT,
+    &ME_VIDEOSETUP_PILLARBOX,
     &ME_Space6_Redfont,
     &ME_VIDEOSETUP_APPLY,
 };
@@ -4468,6 +4473,8 @@ static void Menu_EntryOptionDidModify(MenuEntry_t *entry)
             videoSetGameMode(fullscreen, xres, yres, bpp, ud.detail);
         }
     }
+    else if (entry == &ME_VIDEOSETUP_PILLARBOX)
+        osdcmd_restartvid(NULL);   // (the mode again, with the game's own follow-up)
 #ifdef USE_OPENGL
     else if (entry == &ME_DISPLAYSETUP_ANISOTROPY || entry == &ME_DISPLAYSETUP_TEXFILTER)
         gltexapplyprops();
