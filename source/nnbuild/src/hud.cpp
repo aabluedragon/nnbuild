@@ -99,10 +99,10 @@ void G_DrawFrags(void)
         }
 
         int32_t const xpos = (320 << 15) - (tilesiz[FRAGBAR].x << 15);
-        int32_t const numFragbarRows = (playerswhenstarted - 1) >> 2;
+        int32_t const numFragbarRows = G_FragBarRows();   // (hud.h)
         int32_t pNum = 0;
 
-        for (int32_t row = 0; row <= numFragbarRows; row++)
+        for (int32_t row = 0; row < numFragbarRows; row++)
         {
             rotatesprite_fs(xpos, (8 * row) << 16, 65600, 0, FRAGBAR, 0, 0, RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_NOMASK);
 

@@ -1356,7 +1356,9 @@ run, so it is never drawn from it (`mayShow`).
   `NNB_FIRELOG=1/2/3` (the ledger; 2 "projectile made"; 3 in Blood every
   sprite a weapon made), SW `NNB_TESTSO=<player>` (puts that player on the
   first turret at tick 80) and `NNB_TESTGIVE=1` (every player gets every
-  weapon and its ammo), `NNB_VIEWLOG=1` (Duke and SW: the view, picture by
+  weapon and its ammo; also Duke, Ion Fury and Redneck Rampage, where Ion
+  Fury's Disperser comes loaded with grenades, tile `P_BOMBETTE` 6806, and
+  its key switches to shells), `NNB_VIEWLOG=1` (Duke and SW: the view, picture by
   picture, with the blend; RR and Blood too), SW `NNB_PANELLOG=1`,
   `NNB_SOUNDLOG=1`, `NNB_TSWATCH=<tile>`, Ion Fury `NNB_RESPAWNLOG=1`, SW
   `NNB_TESTFACE=3` (a steady turn, the other way every 60 ticks),

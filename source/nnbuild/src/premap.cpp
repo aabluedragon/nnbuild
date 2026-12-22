@@ -830,6 +830,19 @@ void P_ResetWeapons(int snum)
 
     Gv_SetVar(sysVarIDs.WEAPON, p->curr_weapon, p->i, snum);
     X_OnEvent(EVENT_RESETWEAPONS, p->i, snum, -1);
+
+    // (Ion Fury's script sets its weapons' most ammunition later, and keeps
+    // the Disperser's grenades in a variable of its own: the Disperser is
+    // given loaded with grenades, its key pressed again switches to shells.)
+    if (testGive && FURY)
+    {
+        p->ammo_amount[2] = 50;
+        Gv_SetVarByLabel("p_cluster_ammo_amount", 50, p->i, snum);
+        Gv_SetVarByLabel("p_curr_subweapon_2", 1, p->i, snum);
+        for (weapon = 3; weapon < MAX_WEAPONS; weapon++)
+            if (weapon != HANDREMOTE_WEAPON && p->ammo_amount[weapon] <= 0)
+                p->ammo_amount[weapon] = 50;
+    }
 }
 
 void P_ResetInventory(int snum)

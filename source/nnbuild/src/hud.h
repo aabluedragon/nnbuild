@@ -87,12 +87,26 @@ static inline int32_t textsc(int sc)
     return scale(sc, ud.textscale, 100);
 }
 
+// NNBuild: the rows of the classic frag bar, four places in each, up to the
+// highest place taken (as Redneck Rampage's G_FragBarRows). It was the count
+// of players when the match started: a player who came into a running match
+// in a higher place had no place on the bar (a dedicated server starts with
+// one), and the messages under it were placed for those rows.
+static inline int32_t G_FragBarRows(void)
+{
+    int32_t i, j = 0;
+    TRAVERSE_CONNECT(i)
+        if (i > j)
+            j = i;
+    return (j >> 2) + 1;
+}
+
 static inline int32_t G_GetFragbarOffset()
 {
     if (!GTFLAGS(GAMETYPE_FRAGBAR) || hud_fragbarstyle != 1 || ud.screen_size <= 0 || ud.multimode <= 1)
         return 0;
 
-    return 8 + (8 * ((playerswhenstarted - 1) >> 2));
+    return 8 * G_FragBarRows();
 }
 
 #endif // HUD_H
