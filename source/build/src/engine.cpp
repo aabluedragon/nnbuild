@@ -12520,6 +12520,12 @@ static void PolymostProcessVoxels(void)
         if (voxfilenames[i])
         {
             voxmodels[i] = voxload(voxfilenames[i]);
+            if (!voxmodels[i])   // (NNBuild: a voxel that can't be read is drawn as its sprite, not a crash)
+            {
+                LOG_F(WARNING, "Voxel %d (%s) could not be read", (int)i, voxfilenames[i]);
+                DO_FREE_AND_NULL(voxfilenames[i]);
+                continue;
+            }
             voxmodels[i]->scale = voxscale[i]*(1.f/65536.f);
 # ifdef USE_GLEXT
             voxvboalloc(voxmodels[i]);
