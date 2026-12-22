@@ -149,10 +149,14 @@ drawing, menu, sound and prediction ones, `VM_EventIsLocal`):
   sixteenth of it off, a 256th, ... and start again; left out, the predicted
   velocity was up to 6% too high every few ticks while the player sped up,
   and the view was put back by up to 170 units each time (Ion Fury moved in
-  fits). Not predicted: the weapons' own counting in the scripts (the
-  revolver's `kickback_pic` goes up four a tick while it reloads, the
-  prediction one), so the weapon drawn from the prediction runs a little
-  behind the match's. `NNB_PREDLOG=1` (Duke and Ion Fury) lists every value of
+  fits). The Electrifryer's swing too (1.0.61): under 16 its script adds
+  2 or 3 to `kickback_pic` a tick besides the game's 1 (`baton_next`, 8 or
+  15 while it swings); the prediction's 1 a tick gave the run boost over 10
+  six ticks late, and the view was put back at every swing while running
+  (ticks off 45 of 300 → 10, 9 units on average → 1). Not predicted: the
+  other counting in the weapon scripts (the revolver's goes up four a tick
+  while it reloads, the swing's later jumps to 54 and 25), none of which
+  moves the player. `NNB_PREDLOG=1` (Duke and Ion Fury) lists every value of
   the player the prediction had otherwise than the match after one tick
   ("differs"), each correction of the view with where it was ("moved"), and
   every 300 ticks how far the place first predicted for a tick (eight or so

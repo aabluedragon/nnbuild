@@ -328,6 +328,58 @@ static void Net_PredictFuryPlayerScript(DukePlayer_t *const p)
             }
             p->runspeed = speed;
         }
+
+        // The Electrifryer's swing (player_weapon_shocker, weapons.con), after
+        // the run speed, which reads the count first: while the count
+        // (kickback_pic, after the game's own step of 1) is under 16, the
+        // script adds 2 more a tick (3 under 8) once baton_next is not 0, then
+        // 1 more; it leaves baton_next at 15 after two strikes, else at 8 (an
+        // early swing keeps it), and counts it down while the weapon rests.
+        // Fire held past 63 swings again from 8. Stepped by 1 alone, the
+        // prediction went 1, 2, 3 where the game went 2, 7, 11, 15: the run
+        // boost over 10 came 6 ticks late, and the game's put the view back
+        // at every swing while running.
+        if (p->curr_weapon == kWeaponShocker && (unsigned)p->i < MAXSPRITES && sprite[p->i].extra > 0)
+        {
+            int32_t const fire = Gv_GetVarByLabel("weapon_fire", INT32_MIN, p->i, playerNum);
+            int32_t next = Gv_GetVarByLabel("baton_next", INT32_MIN, p->i, playerNum);
+            int32_t strikes = Gv_GetVarByLabel("baton_strikes", INT32_MIN, p->i, playerNum);
+            int32_t early = Gv_GetVarByLabel("baton_early", INT32_MIN, p->i, playerNum);
+            if (fire != INT32_MIN && next != INT32_MIN && strikes != INT32_MIN && early != INT32_MIN)   // (a script without them: nothing)
+            {
+                int32_t kick = p->kickback_pic;
+                if (fire > 0 && kick > 63)
+                {
+                    kick = 8, strikes = early = 0;
+                    Gv_SetVarByLabel("release_fire", 0, p->i, playerNum);
+                    Gv_SetVarByLabel("baton_strikes", 0, p->i, playerNum);
+                    Gv_SetVarByLabel("baton_early", 0, p->i, playerNum);
+                }
+                if (kick == 0)
+                {
+                    if (next > 0)
+                        next--;
+                }
+                else
+                {
+                    if (kick < 16)
+                    {
+                        if (next != 0)
+                            next = -1, kick += (kick < 8) + 2;
+                    }
+                    else
+                        next = 0;
+                    if (strikes >= 2)
+                        next = 15;
+                    else if (early != 1)
+                        next = 8;
+                    if (kick < 16)
+                        kick++;
+                }
+                p->kickback_pic = kick;
+                Gv_SetVarByLabel("baton_next", next, p->i, playerNum);
+            }
+        }
     }
 }
 
