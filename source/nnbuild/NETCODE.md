@@ -1507,7 +1507,9 @@ run, so it is never drawn from it (`mayShow`).
   rides, `NNB_AheadViewFloorMoved`) the budget is four times as large. Left out
   for lack of time, the turret's aim coasted on the last turn for 80 ms and
   then leapt 28 degrees.
-- **Test aids**: `NNB_FRAMELOG=<ms>` (Duke, Ion Fury: where the time between
+- **Test aids**: `NNB_SKINLOG=1` (Duke, Ion Fury: each change of the action
+  a player in a skin is drawn with, such as its attack while it fires),
+  `NNB_FRAMELOG=<ms>` (Duke, Ion Fury: where the time between
   two pictures further apart than that went: ticks, runs ahead, the picture,
   the rest), `NNB_AHEADLOG=1` (each run: ticks, times, what differed),
   `NNB_AHEADLEAK=1`, `NNB_AHEADOFF=1` (no run), `NNB_AHEADBUDGET=<percent>`,

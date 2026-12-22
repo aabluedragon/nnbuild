@@ -7135,6 +7135,19 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
                     int32_t const aplayerStart = apScript[scrofs_action + ACTION_STARTFRAME];
                     int32_t skinStart = aplayerStart, skinNumFrames = apScript[scrofs_action + ACTION_NUMFRAMES], skinFrame = curframe;
                     P_SkinFiringAction(g_player[p].ps, &skinStart, &skinNumFrames, &skinFrame);
+                    {
+                        // Testing aid: NNB_SKINLOG=1 logs each change of the
+                        // action a player in a skin is drawn with (its attack
+                        // while it fires: P_SkinFiringAction).
+                        static bool const skinLog = getenv("NNB_SKINLOG") != nullptr;
+                        static int32_t skinLogStart[MAXPLAYERS];
+                        if (skinLog && skinStart != skinLogStart[p])
+                        {
+                            skinLogStart[p] = skinStart;
+                            LOG_F(INFO, "skin: player %d (skin %d) drawn with action %d (APLAYER's %d, frame %d, kickback %d) at %u ms",
+                                  p, g_player[p].pskin, skinStart, aplayerStart, skinFrame, g_player[p].ps->kickback_pic, (unsigned)timerGetTicks());
+                        }
+                    }
 
                     // Remember the player's ground position (its sprite origin,
                     // ignoring the player tile's own art yoffset) so we can plant
