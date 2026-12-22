@@ -8,54 +8,39 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Multiplayer fixes in every game. The network version is now 20: it plays
-online with 1.0.60 only (joining a match that runs changed).
+Multiplayer fixes after 1.0.60. The network version is now 21: it plays
+online with 1.0.61 only.
 
-- **Joining and leaving no longer stop the match.** When someone joins a
-  match that is running, everyone else plays on without a halt: the newcomer
-  is taken in between two ticks while the match goes on, in all six games
-  (with the default async netplay; `--lockstep` keeps the old pause). A player
-  who leaves no longer causes a short stutter either.
-- **Your projectiles fly smoothly from the moment you fire,** in every game:
-  Ion Fury's grenades, Shadow Warrior's throwing stars, Blood's rockets and
-  napalm, PowerSlave's flames, grenades and cobra staff, Redneck Rampage's
-  dynamite and crossbow, Duke's rockets. A shot that ended and a new one made
-  in its place are no longer blended into each other, and the hand-over from
-  your early copy to the match's own no longer jumps.
-- **Movement and aim:** Shadow Warrior's turret (E1L2) aims smoothly (the
-  view no longer stands still and then leaps every few seconds); Redneck
-  Rampage walks the way you look at once (no more cart-like drift); Ion Fury
-  runs at the speed the match will, and a late input no longer jerks the view;
-  Blood's crouch no longer makes the view jump; PowerSlave crouches at once and
-  its weapon sways smoothly online.
-- **Water:** going under water and coming up are shown at once (with
-  `--zeroping=environment`) in Duke, Ion Fury, Redneck Rampage, Blood,
-  Shadow Warrior and PowerSlave.
-- **Duke:** security cameras switch at once; the third-person view (F7) stays
-  on in every game; the secret door in E1L2's store no longer grinds forever.
-- **Shadow Warrior:** inventory left/right shows at once; one kill message per
-  kill (grenades flooded the chat); no hang after the next-level switch with a
-  late joiner.
-- **Blood:** no more crashes after a rocket or shotgun kill; one scream per hit
-  (also Lo Wang's hurt sounds); dynamite and spray cans animate in the air, and
-  sprites have their sides again (an engine fix that also brings back
-  PowerSlave's turning pickups). With OpenGL, weapons, ammo and items show as
-  their 3D voxel models again, instead of walls and doors (dynamite showed as
-  a door, in single player too). A host's `map <file>` sends the map to
-  every player and to later joiners, and loads it even with nobody in.
-- **Skins:** a player with a monster skin shows its firing frames and lies
-  down as a corpse when dead (Pig Cop, Octabrain and the others).
-- **Names, colours and skins** change at once for everyone, in every game.
-- **Scoreboards** list players who left under a line, titled DISCONNECTED
-  PLAYERS. "You killed X" and "X killed you" show only for real kills.
-- **HUD:** no overlapping text (Duke shareware's status bar, Redneck Rampage's
-  messages after someone leaves).
-- **Ion Fury:** the DWANGO map's skyline looks like Ion Fury's own.
-- **Servers:** PowerSlave has `--respawn` (items come back); the shareware
-  Duke 3D game plays user maps with their own music.
-- Testing aids: `NNB_TESTAT` (Duke, Ion Fury, Redneck Rampage, Blood),
-  `NNB_TESTCROUCH` (Redneck Rampage too), `NNB_LINKLOG` (Blood),
-  `NNB_TESTFACE=3` (Shadow Warrior), `UDP_STALL` in `tests/sw/udp_delay.py`.
+- **Projectiles fly smoothly in every game:** a rocket, grenade or star no
+  longer leaps from one early picture to the next (Ion Fury's grenades did
+  every third tick), Duke's rocket no longer flies into its own smoke, a
+  star thrown just after another no longer jumps, and pieces and trails a
+  shot sets off (Blood's vase fragments) show at once with zero ping.
+- **The view no longer jumps now and then:** corrections are eased in every
+  game, the clock glides instead of jumping, and Ion Fury predicts its
+  drag and the Electrifryer's swing (running while swinging put the view
+  back).
+- **4:3 pillarbox** (`r_pillarbox`) in every game's video options.
+- **Blood:** weapons, ammo and items show as their 3D models again with
+  OpenGL, instead of walls and doors (dynamite showed as a door, also in
+  single player); messages go below the players' bar; a host's
+  `map <file>` sends the map to every player and to later joiners, and
+  works with nobody in.
+- **Ion Fury:** pickup and key messages stay on screen in multiplayer and
+  show once, under Ion Fury's own list (they covered "X joined"); the
+  classic frag bar has a row for every player, late joiners included (Duke
+  too).
+- **Duke:** the three-switch door in E1L2's store sounds once against a
+  server without a screen (Vienna's played its sounds again).
+- **PowerSlave:** being hit tints the screen as in single player, not deep
+  red.
+- **A grinding door or lift** no longer plays for ever, or stays silent,
+  after a player's game catches up with a jump: now in Blood, Shadow
+  Warrior and PowerSlave too.
+- **Servers:** `!map` with a level number works; Redneck Rampage's `map`
+  on a server alone no longer ends its match.
+- Testing aids: `NNB_FRAMELOG`, `NNB_PREDLOG`, `NNB_TESTQUOTE`,
+  `NNB_SKINLOG`, `NNB_LOOPLOG`.
 
 See [Playing online](https://nnb.nukemnet.com/multiplayer/playing-online.html).
 

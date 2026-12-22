@@ -130,7 +130,7 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // (RSPN) and its grenades and snakes drawn ahead. A 19 program numbers a
 // newcomer's inputs from the tick the host's state was taken and stops the
 // match for it.
-#define MMULTI_PROTOCOL 20
+#define MMULTI_PROTOCOL 21
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in
