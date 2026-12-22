@@ -2056,6 +2056,12 @@ and its chunks at once through `NNB_SendFile`/`NNB_RecvFile*` in
 with it. `tests/netfile/run.sh` checks a `--netfile` arriving intact for a
 late joiner in Shadow Warrior, Blood, Redneck Rampage and Exhumed;
 `DUKE_LEVEL="-map ..." tests/duke/rejoin.sh` does it for Duke's user maps.
+Blood also sends the user map the match plays (`netSendUserMap`): to every
+player when the host's `map <file>` changes level, and to each joiner after
+the `--netfile` files. Its `map` and `changelevel` share one network path
+(`netChangeLevel` in osdcmd.cpp), taken by a server even alone, which keeps
+the start packet's level and user map right (both used to keep the user map
+of the match's start).
 
 The desync check is one implementation for every game,
 `glue/nnbsynccheck.h`. Each machine records a few check values per tick (the

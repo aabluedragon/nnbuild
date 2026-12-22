@@ -80,6 +80,22 @@ static int osdcmd_automap_peek(osdcmdptr_t parm)
     return OSDCMD_OK;
 }
 
+// NNBuild: a level change in a network game. The start packet names the level every machine loads: a user map by
+// its file (sent to every player first: theirs may lack it), else the episode's level. Both commands kept the user map
+// of the match's start, so after a start on a user map every change loaded that map again, and "map <file>" sent the
+// players to the level the slot had before.
+static void netChangeLevel(int nEpisode, int nLevel, const char *pzUserMap)
+{
+    gPacketStartGame.episodeId = nEpisode;
+    gPacketStartGame.levelId = nLevel;
+    gPacketStartGame.userMap = pzUserMap != NULL;
+    Bstrncpyz(gPacketStartGame.userMapName, pzUserMap ? pzUserMap : "", sizeof(gPacketStartGame.userMapName));
+    netSendUserMap(-1);
+    netBroadcastNewGame();
+    gStartNewGame = 1;
+    gGameMenuMgr.Deactivate();
+}
+
 static int osdcmd_changelevel(osdcmdptr_t parm)
 {
     int32_t volume,level;
@@ -112,13 +128,9 @@ static int osdcmd_changelevel(osdcmdptr_t parm)
     else if (gDemo.bRecording)
         gDemo.Close();
 
-    if (numplayers > 1)
+    if (numplayers > 1 || gNetMode == NETWORK_SERVER)   // (a server alone too: its level start reads the packet)
     {
-        gPacketStartGame.episodeId = volume;
-        gPacketStartGame.levelId = level;
-        netBroadcastNewGame();
-        gStartNewGame = 1;
-        gGameMenuMgr.Deactivate();
+        netChangeLevel(volume, level, NULL);
         return OSDCMD_OK;
     }
     else if (gGameStarted && !gDemo.bPlaying && !gDemo.bRecording) // keep items while changing level
@@ -210,18 +222,20 @@ static int osdcmd_map(osdcmdptr_t parm)
             }
         }
     }
-    if (!bFound)
-        levelAddUserMap(filename);
-
-    if (numplayers > 1)
+    if (numplayers > 1 || gNetMode == NETWORK_SERVER)
     {
-        gPacketStartGame.episodeId = gGameOptions.nEpisode;
-        gPacketStartGame.levelId = gGameOptions.nLevel;
-        netBroadcastNewGame();
-        gStartNewGame = 1;
-        gGameMenuMgr.Deactivate();
+        // (every machine adds the user map at the new game, the host too: levelAddUserMap here as well gave it a
+        // second slot)
+        char mapfile[BMAX_PATH];
+        Bstrncpyz(mapfile, parm->parms[0], sizeof(mapfile));
+        if (!Bstrrchr(mapfile, '.') && strlen(mapfile) + 4 < sizeof(mapfile))
+            strcat(mapfile, ".map");
+        netChangeLevel(gGameOptions.nEpisode, gGameOptions.nLevel, bFound ? NULL : mapfile);
         return OSDCMD_OK;
     }
+
+    if (!bFound)
+        levelAddUserMap(filename);
     levelSetupOptions(gGameOptions.nEpisode, gGameOptions.nLevel);
     StartLevel(&gGameOptions);
     viewResizeView(gViewSize);

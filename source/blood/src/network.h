@@ -195,4 +195,5 @@ void Net_AddNetFile(const char *path);        // host: offer this file to joiner
 void Net_SendGameFiles(int nDest);            // host: stream offered files to a joiner
 void Net_ClientPunch(void);                   // client: NAT hole-punch toward the server
 void netDeinitialize(void);
+void netSendUserMap(int nDest);
 void netBroadcastNewGame(void);

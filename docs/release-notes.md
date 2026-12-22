@@ -41,7 +41,8 @@ online with 1.0.60 only (joining a match that runs changed).
   sprites have their sides again (an engine fix that also brings back
   PowerSlave's turning pickups). With OpenGL, weapons, ammo and items show as
   their 3D voxel models again, instead of walls and doors (dynamite showed as
-  a door, in single player too).
+  a door, in single player too). A host's `map <file>` sends the map to
+  every player and to later joiners, and loads it even with nobody in.
 - **Skins:** a player with a monster skin shows its firing frames and lies
   down as a corpse when dead (Pig Cop, Octabrain and the others).
 - **Names, colours and skins** change at once for everyone, in every game.

@@ -994,9 +994,35 @@ static void Net_SendFileBlood(int nDest, const char *name, int fileIndex, int fi
 
 void Net_SendGameFiles(int nDest)  // host: send offered files to a joiner
 {
-    if (gNetMode != NETWORK_SERVER || s_blNetFiles.count == 0) return;
+    if (gNetMode != NETWORK_SERVER) return;
     for (int i = 0; i < s_blNetFiles.count; i++)
         Net_SendFileBlood(nDest, s_blNetFiles.path[i], i + 1, s_blNetFiles.count);
+    netSendUserMap(nDest);
+}
+
+// NNBuild: the user map the match plays (gPacketStartGame) to one player, or to every player (-1): their computer may
+// not have it. Before, only --netfile files went, so a joiner lacked a map the host had loaded with "map <file>" and
+// players already in loaded the wrong level. One who has it (same size and CRC) skips it. Sent before the message that
+// names it, on the same ordered lane.
+void netSendUserMap(int nDest)
+{
+    if (gNetMode != NETWORK_SERVER || !gPacketStartGame.userMap || !gPacketStartGame.userMapName[0])
+        return;
+    char name[BMAX_PATH];
+    Bstrncpyz(name, gPacketStartGame.userMapName, sizeof(name));
+    if (!Bstrrchr(NNB_XferBaseName(name), '.') && strlen(name) + 4 < sizeof(name))
+        strcat(name, ".map");
+    for (int i = 0; i < s_blNetFiles.count; i++)
+        if (!Bstrcasecmp(NNB_XferBaseName(s_blNetFiles.path[i]), NNB_XferBaseName(name)))
+            return;   // (it goes with the --netfile files)
+    if (nDest >= 0)
+    {
+        Net_SendFileBlood(nDest, name, 1, 1);
+        return;
+    }
+    for (int p = connecthead; p >= 0; p = connectpoint2[p])
+        if (p != myconnectindex)
+            Net_SendFileBlood(p, name, 1, 1);
 }
 
 // The file receiver (NNB_RecvFileHeader/Chunk) + dedup check live in netshared.h.
