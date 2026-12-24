@@ -26,6 +26,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "baselayer.h"
 #include "cd.h"
 #include "fx_man.h"
+#include "music.h"
+#include "nnbmapmusic.h"
 #include "sound.h"
 #include "exhumed.h"
 #include "config.h"
@@ -35,6 +37,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 static char *pTrack = NULL;
 static int trackhandle = -1;
 static bool s_trackIsMusic = false;
+static bool s_midiReady = false;
+static bool s_midiPlaying = false;
 int nLastVolumeSet = 0;
 
 /* TODO
@@ -45,15 +49,24 @@ Currently playing music must keep playing on return to map screen or exit from t
 
 void setCDaudiovolume(int val)
 {
+    if (s_midiPlaying)
+        MUSIC_SetVolume(val);
     if (trackhandle > 0) {
         FX_SetPan(trackhandle, val, val, val);
     }
 }
 
-// NNBuild: play a music file named outright, rather than by track number.
-// The Kex remaster gives every level its own track in defs/mapInfo.txt, so the
-// converted levels need to ask for one by name. Everything below the file open
-// is what playCDtrack() already does.
+// Loose maps use their own name. A network map pack replaces numbered
+// LEVn.MAP entries, so it can ship the matching LEVn.MID alongside each one.
+bool playMapMusic(char const *map, int level)
+{
+    char name[32], track[BMAX_PATH];
+    Bsnprintf(name, sizeof(name), "LEV%d.MAP", level);
+    if (!NNB_FindMapMusic(track, map && *map ? map : name) || !playMusicFile(track, true))
+        return false;
+    LOG_F(INFO, "Map music: %s", track);
+    return true;
+}
 
 bool playMusicFile(const char *name, bool bLoop, bool honorMusicToggle)
 {
@@ -72,6 +85,7 @@ bool playMusicFile(const char *name, bool bLoop, bool honorMusicToggle)
     }
 
     int32_t const nFileLen = kfilelength(hFile);
+    if (nFileLen < 4) { kclose(hFile); return false; }
     pTrack = (char *)Xaligned_alloc(16, nFileLen);
     if (pTrack == NULL) { kclose(hFile); return false; }
 
@@ -81,6 +95,27 @@ bool playMusicFile(const char *name, bool bLoop, bool honorMusicToggle)
     {
         Xaligned_free(pTrack); pTrack = NULL;
         return false;
+    }
+
+    if (honorMusicToggle && !Bmemcmp(pTrack, "MThd", 4))
+    {
+        // The DOS demo has no CD tracks. Use the same MIDI driver as Duke
+        // for supplied map soundtracks, keeping the data alive until StopCD.
+        if (!s_midiReady)
+            s_midiReady = MUSIC_Init(ASS_AutoDetect) == MUSIC_Ok;
+        if (s_midiReady)
+        {
+            MUSIC_SetVolume(MusicVolume);
+            s_midiPlaying = MUSIC_PlaySong(pTrack, nRead, bLoop, name) == MUSIC_Ok;
+        }
+        if (!s_midiPlaying)
+        {
+            Xaligned_free(pTrack);
+            pTrack = nullptr;
+            return false;
+        }
+        s_trackIsMusic = true;
+        return true;
     }
 
     trackhandle = FX_Play(pTrack, nRead, bLoop ? 0 : -1, 0, 0, MusicVolume, MusicVolume,
@@ -195,6 +230,8 @@ int StepFadeCDaudio()
 
 bool CDplaying()
 {
+    if (s_midiPlaying)
+        return true;
     if (trackhandle <= 0) {
         return false;
     }
@@ -205,6 +242,11 @@ bool CDplaying()
 
 void StopCD()
 {
+    if (s_midiPlaying)
+    {
+        MUSIC_StopSong();
+        s_midiPlaying = false;
+    }
     if (trackhandle > 0) {
         FX_StopSound(trackhandle);
         trackhandle = -1;
@@ -222,6 +264,16 @@ void StopCDMusic()
 {
     if (s_trackIsMusic)
         StopCD();
+}
+
+void ShutdownCD()
+{
+    StopCD();
+    if (s_midiReady)
+    {
+        MUSIC_Shutdown();
+        s_midiReady = false;
+    }
 }
 
 int fadecdaudio()

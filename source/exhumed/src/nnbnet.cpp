@@ -47,6 +47,7 @@
 #include "kexbreak.h"
 
 #include "netshared.h"   // NNBuild: shared masterserver client + file transfer
+#include "nnbmapfiles.h"
 #include "nnbjs.h"       // NNBuild: server scripts (--js)
 #include "config.h"      // KeyboardKeys, gamefunc_SendMessage
 #include "nnbscore.h"    // NNBuild: scoreboard ping
@@ -2254,15 +2255,11 @@ void ExNet_SendGameFiles(int slot)
     if (!ExNet_IsServer())
         return;
 
-    int const total = s_netFiles.count + (gUserMapFilename[0] ? 1 : 0);
-
     s_sendAbort = 0;
 
-    int idx = 0;
-    for (int i = 0; i < s_netFiles.count; i++)
-        ExNet_SendFile(slot, s_netFiles.path[i], ++idx, total);
-    if (gUserMapFilename[0])
-        ExNet_SendFile(slot, gUserMapFilename, ++idx, total);
+    nnb_mapfiles_t const files(gUserMapFilename, &s_netFiles);
+    for (int i = 0; i < files.count; ++i)
+        ExNet_SendFile(slot, files.path[i], i + 1, files.count);
 
     // Always terminate the stream, even when there was nothing to send or the
     // send aborted: joiners block on this marker, so withholding it would turn

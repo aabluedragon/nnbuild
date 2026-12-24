@@ -124,12 +124,11 @@ int MUSIC_StopSong(void)
 
 int MUSIC_PlaySong(char *song, int songsize, int loopflag, const char *fn /*= nullptr*/)
 {
-    UNREFERENCED_PARAMETER(songsize);
     UNREFERENCED_PARAMETER(fn);
 
     MUSIC_SetErrorCode(MUSIC_Ok)
 
-    if (MIDI_PlaySong(song, loopflag) != MIDI_Ok)
+    if (!MIDI_ValidateSong(song, songsize) || MIDI_PlaySong(song, loopflag) != MIDI_Ok)
     {
         MUSIC_SetErrorCode(MUSIC_MidiError);
         return MUSIC_Warning;

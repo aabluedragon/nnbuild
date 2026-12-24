@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "net.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
+#include "nnbmapfiles.h"
 #include "netshared_enet.h"  // shared enet-transport glue (NAT punch)
 #include "nnbscore.h"        // NNBuild: scoreboard ping
 #include "viewtrace.h"       // NNBuild: the view drawn, for tests (NNB_VIEWTRACE)
@@ -3856,13 +3857,9 @@ static void rr_SendFile(ENetPeer *peer, const char *name, int fileIndex, int fil
 void Net_SendGameFiles(ENetPeer *peer)  // host: push custom content to a joining client
 {
     if (!g_netServer || !peer) return;
-    char offer[NNB_MAX_NETFILES + 1][BMAX_PATH]; int n = 0;
-    for (int i = 0; i < s_rrNetFiles.count && n < NNB_MAX_NETFILES; i++)
-        Bstrncpyz(offer[n++], s_rrNetFiles.path[i], BMAX_PATH);
-    if (boardfilename[0] && n <= NNB_MAX_NETFILES)      // the current user map, if any
-        Bstrncpyz(offer[n++], boardfilename, BMAX_PATH);
-    if (n == 0) return;
-    for (int i = 0; i < n; i++) rr_SendFile(peer, offer[i], i + 1, n);
+    nnb_mapfiles_t const files(boardfilename, &s_rrNetFiles);
+    for (int i = 0; i < files.count; ++i)
+        rr_SendFile(peer, files.path[i], i + 1, files.count);
 }
 
 // The file receiver (NNB_RecvFileHeader/Chunk) + dedup check live in netshared.h.
@@ -4930,11 +4927,13 @@ void Net_ServerChangeUserMap(const char *filename)
     // Files, the selected filename and NEW_GAME use the same reliable ENet
     // channel. Each client therefore finishes writing the map before loading.
     Bstrncpyz(boardfilename, filename, sizeof(boardfilename));
+    nnb_mapfiles_t const files(boardfilename);
     for (size_t i = 0; i < g_netServer->peerCount; ++i)
     {
         auto &peer = g_netServer->peers[i];
         if (peer.state == ENET_PEER_STATE_CONNECTED && peer.data)
-            rr_SendFile(&peer, boardfilename, 1, 1);
+            for (int j = 0; j < files.count; ++j)
+                rr_SendFile(&peer, files.path[j], j + 1, files.count);
     }
     Net_SendUserMapName();
     ud.m_volume_number = 0;

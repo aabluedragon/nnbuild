@@ -62,6 +62,7 @@ void MIDI_ContinueSong(void);
 void MIDI_PauseSong(void);
 void MIDI_StopSong(void);
 int  MIDI_PlaySong(char *song, int loopflag);
+bool MIDI_ValidateSong(char const *song, int size);
 void MIDI_SetTempo(int tempo);
 void MIDI_Restart(void);
 void MIDI_ServiceRoutine(void);

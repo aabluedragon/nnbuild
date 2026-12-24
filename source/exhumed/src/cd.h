@@ -26,6 +26,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 void setCDaudiovolume(int val);
 bool playCDtrack(int nTrack, bool bLoop);
+bool playMapMusic(char const *map, int level);
+void ShutdownCD();
 // Ramses dialogue shares the streamed-track mixer but is a sound effect, not
 // soundtrack music.  Its call opts out of the music preference explicitly.
 bool playMusicFile(const char *name, bool bLoop, bool honorMusicToggle = true);

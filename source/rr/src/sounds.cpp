@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 
 #include "duke3d.h"
+#include "game.h"
 #include "renderlayer.h" // for win_gethwnd()
 #include "al_midi.h"
 #include "nnbzeroping.h"   // NNBuild: the match run ahead (zero ping, glue/nnbahead.h)
@@ -316,7 +317,7 @@ static void S_SetMusicIndex(unsigned int m)
 
 bool S_TryPlayLevelMusic(unsigned int m)
 {
-    if (RR)
+    if (RR && !G_HaveUserMap())
         return 1;
     char const * musicfn = g_mapInfo[m].musicfn;
 
@@ -324,6 +325,8 @@ bool S_TryPlayLevelMusic(unsigned int m)
     {
         if (!S_PlayMusic(musicfn, 1))
         {
+            if (RR && ud.config.MusicToggle)
+                LOG_F(INFO, "Map music: %s", musicfn);
             S_SetMusicIndex(m);
             return false;
         }
@@ -1202,7 +1205,7 @@ void S_Update(void)
     if ((g_player[myconnectindex].ps->gm & (MODE_GAME|MODE_DEMO)) == 0)
         return;
 
-    if (RR && MusicIsWaveform && MusicVoice >= 0 && !FX_SoundActive(MusicVoice))
+    if (RR && !G_HaveUserMap() && MusicIsWaveform && MusicVoice >= 0 && !FX_SoundActive(MusicVoice))
         S_PlayRRMusic();
 
     g_numEnvSoundsPlaying = 0;

@@ -788,7 +788,7 @@ void DebugOut(const char *fmt, ...)
 void ShutDown(void)
 {
     CONFIG_WriteSetup(0);
-    StopCD();
+    ShutdownCD();
     if (bSerialPlay)
     {
         if (bModemPlay) {
@@ -3150,6 +3150,10 @@ LATEJOIN_READY:
         ExNet_LevelStart();
     tclocks = tclocks2 = totalclock;
 
+    // Drop the previous map's loop when changing directly to another level.
+    // Kex keeps its own transition logic and Ramses speech is a separate stream.
+    if (!g_kexMode)
+        StopCDMusic();
     cdSuccess = true;
     lateJoinRestored = 0;
     // Game Loop
@@ -3220,7 +3224,8 @@ LATEJOIN_READY:
                     nTrack--;
                 }
 
-                cdSuccess = playCDtrack((nTrack % 8) + 11, true);
+                cdSuccess = (!g_kexMode && playMapMusic(bUserMap ? gUserMapFilename : nullptr, levelnum))
+                            || playCDtrack((nTrack % 8) + 11, true);
             }
         }
 
@@ -3357,7 +3362,12 @@ LATEJOIN_READY:
                 tclocks = totalclock;
             }
 
-            if (engineFPSLimit())
+            // Dedicated servers have no view to present. Waiting briefly
+            // between packet polls leaves CPU time for the next 30 Hz tick
+            // and for other matches sharing a server CPU quota.
+            if (g_forceHeadless && ExNet_Enabled())
+                idle(2);
+            else if (engineFPSLimit())
             {
                 GameDisplay();
             }

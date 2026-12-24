@@ -2716,8 +2716,7 @@ static void postloadplayer(int32_t savegamep)
 
         if (boardfilename[0] != 0 && ud.level_number == 7 && ud.volume_number == 0 && ud.music_level == 7 && ud.music_episode == 0)
         {
-            char levname[BMAX_PATH];
-            G_SetupFilenameBasedMusic(levname, boardfilename, ud.level_number);
+            G_SetupFilenameBasedMusic(boardfilename, ud.level_number);
         }
 
         if (g_mapInfo[musicIdx].musicfn != NULL && (musicIdx != g_musicIndex || different_user_map))

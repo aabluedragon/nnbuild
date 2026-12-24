@@ -105,13 +105,13 @@ void MIDI_Restart(void)
     }
 }
 
-static int _MIDI_ReadNumber(void *from, size_t size)
+static int _MIDI_ReadNumber(void const *from, size_t size)
 {
     if (size > 4)
         size = 4;
 
-    char *FromPtr = (char *)from;
-    int value = 0;
+    auto FromPtr = static_cast<uint8_t const *>(from);
+    uint32_t value = 0;
 
     while (size--)
     {
@@ -206,7 +206,7 @@ static void _MIDI_MetaEvent(track *Track)
     int   length;
 
     GET_NEXT_EVENT(Track, command);
-    GET_NEXT_EVENT(Track, length);
+    length = _MIDI_ReadDelta(Track);
 
     switch (command)
     {
@@ -415,6 +415,7 @@ void MIDI_ServiceRoutine(void)
     int TimeSet = FALSE;
     int c1 = 0;
     int c2 = 0;
+    bool restarted = false;
 
     while (tracknum < _MIDI_NumTracks)
     {
@@ -504,8 +505,9 @@ void MIDI_ServiceRoutine(void)
         if (_MIDI_ActiveTracks == 0)
         {
             _MIDI_ResetTracks();
-            if (_MIDI_Loop)
+            if (_MIDI_Loop && !restarted)
             {
+                restarted = true;
                 tracknum = 0;
                 Track = _MIDI_TrackPtr;
             }
@@ -693,6 +695,95 @@ void MIDI_StopSong(void)
 }
 
 static void _MIDI_InitEMIDI(void);
+
+// Downloaded map music reaches both the EMIDI scanner and the realtime
+// mixer. Neither can recover from a partial event. Check once before either
+// pass and keep the mixer free of per-byte bounds checks.
+bool MIDI_ValidateSong(char const *song, int size)
+{
+    if (!song || size < 14 || Bmemcmp(song, "MThd", 4))
+        return false;
+    auto p = reinterpret_cast<uint8_t const *>(song);
+    auto const end = p + size;
+    int const header = _MIDI_ReadNumber(p+4, 4);
+    int const tracks = _MIDI_ReadNumber(p+10, 2);
+    int const division = _MIDI_ReadNumber(p+12, 2);
+    if (header < 6 || header > size-8 || !tracks || !division)
+        return false;
+    p += header + 8;
+    int64_t ticks = 0;
+    for (int i = 0; i < tracks; ++i)
+    {
+        if (end-p < 8 || Bmemcmp(p, "MTrk", 4))
+            return false;
+        int const bytes = _MIDI_ReadNumber(p+4, 4);
+        p += 8;
+        if (bytes <= 0 || bytes > end-p)
+            return false;
+        auto const limit = p + bytes;
+        auto readLength = [&]() {
+            int n = 0;
+            for (int j = 0; j < 4 && p < limit; ++j)
+            {
+                uint8_t const b = *p++;
+                n = (n << 7) + (b & 127);
+                if (!(b & 128)) return n;
+            }
+            return -1;
+        };
+        int command = 0;
+        for (;;)
+        {
+            int const delta = readLength();
+            // EMIDI advances once per tick during startup.
+            if (delta < 0 || p == limit)
+                return false;
+            ticks += delta;
+            if (ticks > 100000000)
+                return false;
+            if (*p >= 0xf0)
+            {
+                int const status = *p++;
+                if (p == limit || (status != MIDI_SYSEX && status != MIDI_SYSEX_CONTINUE && status != MIDI_META_EVENT))
+                    return false;
+                int const meta = status == MIDI_META_EVENT ? *p++ : -1;
+                int const length = readLength();
+                if (length < 0 || length > limit-p)
+                    return false;
+                if (meta == MIDI_END_OF_TRACK)
+                {
+                    p = limit;
+                    break;
+                }
+                if (meta == MIDI_TEMPO_CHANGE)
+                {
+                    if (length != 3 || !_MIDI_ReadNumber(p, 3))
+                        return false;
+                    int64_t const tempo = 60000000 / _MIDI_ReadNumber(p, 3);
+                    if (tempo * division < 60 || tempo * division > INT32_MAX)
+                        return false;
+                }
+                if (meta == MIDI_TIME_SIGNATURE &&
+                    (length < 2 || !p[0] || p[1] > 16 || (1 << p[1]) > division * 4))
+                    return false;
+                p += length;
+                continue;
+            }
+            if (*p & MIDI_RUNNING_STATUS)
+                command = GET_MIDI_COMMAND(*p++);
+            int length = _MIDI_CommandLengths[command];
+            if (!length || p == limit)
+                return false;
+            if (command == MIDI_CONTROL_CHANGE && *p == MIDI_MONO_MODE_ON)
+                ++length;
+            if (length > limit-p)
+                return false;
+            while (length--)
+                if (*p++ & 128) return false;
+        }
+    }
+    return ticks > 0;
+}
 
 int MIDI_PlaySong(char *song, int loopflag)
 {

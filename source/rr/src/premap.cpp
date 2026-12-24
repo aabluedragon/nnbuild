@@ -23,6 +23,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "nnbspawn_eduke.h"
 #include "nnbloadprogress.h"
+#include "nnbmapmusic.h"
+#include "nnbxfer.h"
 #include "anim.h"
 #include "menus.h"
 #include "demo.h"
@@ -2086,10 +2088,11 @@ static void resetpspritevars(char gameMode)
     uint8_t aimmode[MAXPLAYERS],autoaim[MAXPLAYERS],weaponswitch[MAXPLAYERS];
     DukeStatus_t tsbar[MAXPLAYERS];
 
+    int mapStart = -1;
     if (g_player[0].ps->cursectnum >= 0)  // < 0 may happen if we start a map in void space (e.g. testing it)
     {
-        A_InsertSprite(g_player[0].ps->cursectnum,g_player[0].ps->pos.x,g_player[0].ps->pos.y,g_player[0].ps->pos.z,
-                       APLAYER,0,0,0,fix16_to_int(g_player[0].ps->q16ang),0,0,0,10);
+        mapStart = A_InsertSprite(g_player[0].ps->cursectnum,g_player[0].ps->pos.x,g_player[0].ps->pos.y,g_player[0].ps->pos.z,
+                                  APLAYER,0,0,0,fix16_to_int(g_player[0].ps->q16ang),0,0,0,STAT_PLAYER);
     }
 
     if (ud.recstat != 2)
@@ -2155,16 +2158,35 @@ static void resetpspritevars(char gameMode)
         g_player[connecthead].ps->cursectnum = -1;
     }
 
-    j = P_FirstPlayingPlayer();
-    i = headspritestat[STAT_PLAYER];
-    while (i >= 0)
+    // On dedicated co-op servers the first human used to get the synthetic
+    // solo start. In Taylor Town this puts one player across town from the
+    // entire team. Use the authored co-op starts first and keep the solo
+    // position as a fallback for full teams and maps without co-op starts.
+    bool const coopStarts = P_Spectates(connecthead) && (g_gametypeFlags[ud.coop] & GAMETYPE_COOPSPAWN);
+    int16_t starts[MAXPLAYERS];
+    int count = 0;
+    for (i = headspritestat[STAT_PLAYER]; i >= 0; i = nextspritestat[i])
     {
-        const int32_t nexti = nextspritestat[i];
-        spritetype *const s = &sprite[i];
-
-        if (g_playerSpawnCnt == MAXPLAYERS)
+        if (coopStarts && i == mapStart)
+            continue;
+        if (count < MAXPLAYERS)
+            starts[count++] = i;
+        else
             G_GameExit("\nToo many player sprites (max 16.)");
+    }
+    if (coopStarts && mapStart >= 0)
+    {
+        if (count < MAXPLAYERS)
+            starts[count++] = (int16_t)mapStart;
+        else
+            A_DeleteSprite(mapStart);
+    }
 
+    j = P_FirstPlayingPlayer();
+    for (int n = 0; n < count; ++n)
+    {
+        i = starts[n];
+        spritetype *const s = &sprite[i];
         g_playerSpawnPoints[g_playerSpawnCnt].pos.x = s->x;
         g_playerSpawnPoints[g_playerSpawnCnt].pos.y = s->y;
         g_playerSpawnPoints[g_playerSpawnCnt].pos.z = s->z;
@@ -2179,8 +2201,6 @@ static void resetpspritevars(char gameMode)
             j = connectpoint2[j];
         }
         else A_DeleteSprite(i);
-
-        i = nexti;
     }
 
     // More players than the level has starts: the others share the starts.
@@ -2443,45 +2463,16 @@ static void G_LoadMapHack(char *outbuf, const char *filename)
     }
 }
 
-// levnamebuf should have at least size BMAX_PATH
-void G_SetupFilenameBasedMusic(char *nameBuf, const char *fileName, int levelNum)
+void G_SetupFilenameBasedMusic(const char *fileName, int levelNum)
 {
-    char *p;
-    char const *exts[] = {
-#ifdef HAVE_FLAC
-        "flac",
+    // A snapshot retains the host's /maps/foo.map. Network downloads live
+    // beside the client under their basename, including the music file.
+#ifndef NETCODE_DISABLE
+    if (g_netClient)
+        fileName = NNB_XferBaseName(fileName);
 #endif
-#ifdef HAVE_VORBIS
-        "ogg",
-#endif
-        "mid"
-    };
-
-    Bstrncpy(nameBuf, fileName, BMAX_PATH);
-
-    Bcorrectfilename(nameBuf, 0);
-
-    if (NULL == (p = Bstrrchr(nameBuf, '.')))
-    {
-        p = nameBuf + Bstrlen(nameBuf);
-        p[0] = '.';
-    }
-
-    for (auto & ext : exts)
-    {
-        int32_t kFile;
-
-        Bmemcpy(p+1, ext, Bstrlen(ext) + 1);
-
-        if ((kFile = kopen4loadfrommod(nameBuf, 0)) != -1)
-        {
-            kclose(kFile);
-            realloc_copy(&g_mapInfo[levelNum].musicfn, nameBuf);
-            return;
-        }
-    }
-
-    realloc_copy(&g_mapInfo[levelNum].musicfn, "dethtoll.mid");
+    char track[BMAX_PATH];
+    realloc_copy(&g_mapInfo[levelNum].musicfn, NNB_FindMapMusic(track, fileName) ? track : "dethtoll.mid");
 }
 
 int G_EnterLevel(int gameMode)
@@ -2612,7 +2603,7 @@ int G_EnterLevel(int gameMode)
         }
 
         G_LoadMapHack(levelName, "endgame.map");
-        G_SetupFilenameBasedMusic(levelName, "endgame.map", ud.m_level_number);
+        G_SetupFilenameBasedMusic("endgame.map", ud.m_level_number);
         crossplayMapName = "endgame.map";
     }
     // User maps are valid in the shareware build as well; the multiplayer
@@ -2626,7 +2617,7 @@ int G_EnterLevel(int gameMode)
         }
 
         G_LoadMapHack(levelName, boardfilename);
-        G_SetupFilenameBasedMusic(levelName, boardfilename, ud.m_level_number);
+        G_SetupFilenameBasedMusic(boardfilename, ud.m_level_number);
         crossplayMapName = boardfilename;
     }
     else if (REALITY)
@@ -2692,7 +2683,8 @@ int G_EnterLevel(int gameMode)
 
     if (ud.recstat != 2)
     {
-        if (g_mapInfo[g_musicIndex].musicfn == NULL ||
+        // All user maps share slot 7, whose filename was already replaced.
+        if (Menu_HaveUserMap() || g_mapInfo[g_musicIndex].musicfn == NULL ||
             g_mapInfo[mii].musicfn == NULL || // intentional, to pass control further while avoiding the strcmp on null
             strcmp(g_mapInfo[g_musicIndex].musicfn, g_mapInfo[mii].musicfn) ||
             g_musicSize == 0 ||
