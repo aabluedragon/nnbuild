@@ -8,30 +8,14 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Multiplayer fixes and performance work across the supported Build games.
-The network protocol is now 22; online matches require 1.0.62 on both the
-server and clients.
+Fix TROR projectile prediction when a fast rocket crosses multiple stacked
+rooms in one game tick. Catch-up now follows the linked YAX sector chain, so
+the projectile stays on its simulated route instead of interpolating through
+an unrelated room. This shared fix covers every supported game using the
+portal-aware projectile path, including Blood's RPG in E1L1.
 
-- **Movement and aiming:** make prediction follow the actual input clock,
-  smooth late state corrections, and avoid returning the view to an earlier
-  angle after menus, stalls, or delayed packets. Ion Fury and Aftershock use
-  the same shared prediction fixes as the other games.
-- **Weapons and projectiles:** smooth Blood rockets and napalm, make Shadow
-  Warrior weapon animations finish once, keep hitscan marks and wall effects
-  from duplicating, and restore the correct damage tint to the player who was
-  hit.
-- **Menus and messages:** block pausing online, clear Shadow Warrior message
-  history, keep pickup notifications and tints visible, and align map-change
-  status and message layout across the games.
-- **Items and maps:** show respawn markers while pickups are unavailable, add
-  Danzig, IOD2 and DWANGO 5 rotations for Redneck Rampage and PowerSlave, and
-  show the destination map and transfer progress while a map is changing.
-- **Browser and server compatibility:** PowerSlave WASM32 clients can join
-  64-bit hosts without restarting as WASM64. Existing WebAssembly clients
-  retain their game-specific video mode controls.
-- **Blood, Duke and Redneck fixes:** correct host damage feedback, avoid
-  duplicate Duke wall effects, make user-map joins work in Redneck, and fix
-  its typing caret and death message.
+The network protocol remains version 22, so 1.0.62 and 1.0.63 can play
+together.
 
 See [Playing online](https://nnb.nukemnet.com/multiplayer/playing-online.html).
 

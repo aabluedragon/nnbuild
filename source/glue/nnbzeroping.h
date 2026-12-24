@@ -245,15 +245,30 @@ static inline void NNB_ZpCatchUp(int i, int32_t tick, int32_t fromX, int32_t fro
 // projectile. Its coordinates can remain close across that boundary, so a
 // distance-only portal test can mistakenly draw a straight interpolation
 // through the neighboring room. Ask the engine whether the two sampled
-// sectors are actual ceiling/floor neighbors at either sample position.
+// sectors are connected through ceiling/floor neighbors at either sample
+// position, including intermediate stacked rooms crossed in one tick.
 static inline bool NNB_ZpTrorTransition(nnb_zppoint_t const &a, nnb_zppoint_t const &b)
 {
     if ((unsigned)a.sect >= (unsigned)numsectors || (unsigned)b.sect >= (unsigned)numsectors || a.sect == b.sect)
         return false;
-    return yax_getneighborsect(a.x, a.y, a.sect, YAX_CEILING) == b.sect
-        || yax_getneighborsect(a.x, a.y, a.sect, YAX_FLOOR) == b.sect
-        || yax_getneighborsect(b.x, b.y, b.sect, YAX_CEILING) == a.sect
-        || yax_getneighborsect(b.x, b.y, b.sect, YAX_FLOOR) == a.sect;
+    // A fast projectile can pass through more than one stacked room during
+    // one game tick, so its consecutive samples need not be direct YAX
+    // neighbors. Walk the vertical chain from both sampled XY positions.
+    int32_t const xy[2][2] = { { a.x, a.y }, { b.x, b.y } };
+    for (auto const &point : xy)
+        for (int cf = YAX_CEILING; cf <= YAX_FLOOR; ++cf)
+        {
+            int32_t sect = a.sect;
+            for (int n = 0; n < numsectors; ++n)
+            {
+                sect = yax_getneighborsect(point[0], point[1], sect, cf);
+                if (sect < 0)
+                    break;
+                if (sect == b.sect)
+                    return true;
+            }
+        }
+    return false;
 }
 
 // Sample the simulated route. A portal transition changes the coordinate
