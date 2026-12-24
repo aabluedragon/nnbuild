@@ -11619,6 +11619,14 @@ RECHECK:
 
     while (1)
     {
+        // The title loop normally does not run the gameplay packet pump. A
+        // browser joining while the menu is open would therefore miss the
+        // snapshot after answering the host's first READY request.
+        if (numplayers > 1)
+            Net_GetPackets();
+        if (g_netLateJoiner)
+            return 1;
+
         if (g_nnbDemoPlay[0] && ud.multimode < 2 && numplayers < 2)
             goto RECHECK;
 
@@ -11630,11 +11638,6 @@ RECHECK:
             // main one, so scripts and the debugger are serviced here as well.
             NNBJS_RunFrame(0);
             NNBJS_DispatchCommands();
-
-            // A late-join announce can arrive while the title menu is open.
-            // Restart through MAIN_LOOP_RESTART so late-join setup runs.
-            if (g_netLateJoiner)
-                return 1;
 
             videoClearScreen(0);
             G_DrawBackground();
