@@ -7613,6 +7613,10 @@ void polymost_drawrooms()
 {
     MICROPROFILE_SCOPEI("Engine", EDUKE32_FUNCTION, MP_AUTO);
 
+    static int const polymostDetailLogMs = getenv("NNB_POLYMOSTDETAILLOG") ? atoi(getenv("NNB_POLYMOSTDETAILLOG")) : 0;
+    double const polymostDetailStart = polymostDetailLogMs ? timerGetFractionalTicks() : 0.0;
+    double polymostDetailScanMs = 0.0, polymostDetailDrawMs = 0.0;
+
     if (videoGetRenderMode() == REND_CLASSIC) return;
 
     buildgl_outputDebugMessage(3, "polymost_drawrooms()");
@@ -7836,6 +7840,7 @@ void polymost_drawrooms()
 
     // NOTE: globalcursectnum has been already adjusted in ADJUST_GLOBALCURSECTNUM.
     Bassert((unsigned)globalcursectnum < MAXSECTORS);
+    double scanStart = polymostDetailLogMs ? timerGetFractionalTicks() : 0.0;
 #ifdef YAX_ENABLE
     if (yax_globallev != YAX_MAXDRAWS)
     {
@@ -7848,6 +7853,7 @@ void polymost_drawrooms()
     else
 #endif
     polymost_scansector(globalcursectnum);
+    if (polymostDetailLogMs) polymostDetailScanMs = timerGetFractionalTicks() - scanStart;
 
 #ifdef YAX_ENABLE
     int startbunches = numbunches;
@@ -7862,6 +7868,8 @@ void polymost_drawrooms()
 #endif
 
     grhalfxdown10x = grhalfxdown10;
+    int const polymostDetailBunchCount = numbunches;
+    double orderStart = polymostDetailLogMs ? timerGetFractionalTicks() : 0.0;
 
     if (inpreparemirror)
     {
@@ -7869,7 +7877,9 @@ void polymost_drawrooms()
         if (numbunches > 0)
         {
             grhalfxdown10x = -grhalfxdown10;
+            double drawStart = polymostDetailLogMs ? timerGetFractionalTicks() : 0.0;
             polymost_drawalls(0);
+            if (polymostDetailLogMs) polymostDetailDrawMs += timerGetFractionalTicks() - drawStart;
             numbunches--;
             bunchfirst[0] = bunchfirst[numbunches];
             bunchlast[0] = bunchlast[numbunches];
@@ -7924,7 +7934,11 @@ void polymost_drawrooms()
 
         if (!bunchnodraw)
 #endif
-        polymost_drawalls(closest);
+        {
+            double drawStart = polymostDetailLogMs ? timerGetFractionalTicks() : 0.0;
+            polymost_drawalls(closest);
+            if (polymostDetailLogMs) polymostDetailDrawMs += timerGetFractionalTicks() - drawStart;
+        }
 
         if (automapping)
         {
@@ -7935,6 +7949,17 @@ void polymost_drawrooms()
         numbunches--;
         bunchfirst[closest] = bunchfirst[numbunches];
         bunchlast[closest] = bunchlast[numbunches];
+    }
+
+    if (polymostDetailLogMs)
+    {
+        double const elapsed = timerGetFractionalTicks() - polymostDetailStart;
+        double const orderMs = timerGetFractionalTicks() - orderStart - polymostDetailDrawMs;
+        if (elapsed >= polymostDetailLogMs)
+            LOG_F(INFO, "polymostdetail: %.2f ms total; nodraw %d, lev %d, bunches %d, scans %d; scan %.2f, draw %.2f, order %.2f, setup %.2f ms",
+                  elapsed, g_nodraw, yax_globallev, polymostDetailBunchCount, numscans,
+                  polymostDetailScanMs, polymostDetailDrawMs, orderMs,
+                  elapsed - polymostDetailScanMs - polymostDetailDrawMs - orderMs);
     }
 
     buildgl_setDepthFunc(GL_LEQUAL); //NEVER,LESS,(,L)EQUAL,GREATER,(NOT,G)EQUAL,ALWAYS
