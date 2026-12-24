@@ -3791,6 +3791,10 @@ static nnb_spritemotion_t s_netMotion;
 
 void G_DrawRooms(int snum,int smoothratio)
 {
+    static int const roomDetailLogMs = getenv("NNB_ROOMDETAILLOG") ? atoi(getenv("NNB_ROOMDETAILLOG")) : 0;
+    double const roomDetailStart = roomDetailLogMs ? timerGetFractionalTicks() : 0.0;
+    double roomDetailMirrorMs = 0.0, roomDetailWorldMs = 0.0, roomDetailPortalMs = 0.0;
+    double roomDetailSpritesMs = 0.0, roomDetailMasksMs = 0.0;
     int floorZ, ceilZ;
     int i;
     DukePlayer_t *p = g_player[snum].ps;
@@ -3856,10 +3860,18 @@ void G_DrawRooms(int snum,int smoothratio)
 #endif
 
         yax_preparedrawrooms();
+        double detailStart = roomDetailLogMs ? timerGetFractionalTicks() : 0.0;
         renderDrawRoomsQ16(pSprite->x, pSprite->y, pSprite->z - ZOFFSET6, ud.cameraq16ang, pSprite->yvel, pSprite->sectnum);
+        if (roomDetailLogMs) roomDetailWorldMs += timerGetFractionalTicks() - detailStart;
+        detailStart = roomDetailLogMs ? timerGetFractionalTicks() : 0.0;
         yax_drawrooms(G_DoSpriteAnimations, pSprite->sectnum, 0, smoothratio);
+        if (roomDetailLogMs) roomDetailPortalMs += timerGetFractionalTicks() - detailStart;
+        detailStart = roomDetailLogMs ? timerGetFractionalTicks() : 0.0;
         G_DoSpriteAnimations(pSprite->x, pSprite->y, pSprite->z, fix16_to_int(ud.cameraq16ang),smoothratio);
+        if (roomDetailLogMs) roomDetailSpritesMs += timerGetFractionalTicks() - detailStart;
+        detailStart = roomDetailLogMs ? timerGetFractionalTicks() : 0.0;
         renderDrawMasks();
+        if (roomDetailLogMs) roomDetailMasksMs += timerGetFractionalTicks() - detailStart;
     }
     else
     {
@@ -4091,7 +4103,9 @@ void G_DrawRooms(int snum,int smoothratio)
 
         if (noDraw != 1)
         {
+            double detailStart = roomDetailLogMs ? timerGetFractionalTicks() : 0.0;
             G_HandleMirror(ud.camerapos.x, ud.camerapos.y, ud.camerapos.z, ud.cameraq16ang, ud.cameraq16horiz, smoothratio);
+            if (roomDetailLogMs) roomDetailMirrorMs += timerGetFractionalTicks() - detailStart;
             G_ClearGotMirror();
 
             G_SE40(smoothratio);
@@ -4117,16 +4131,24 @@ void G_DrawRooms(int snum,int smoothratio)
                             Net_HudPlayer(myconnectindex, &hudBuf)->inven_icon);
                 }
             }
+            detailStart = roomDetailLogMs ? timerGetFractionalTicks() : 0.0;
             renderDrawRoomsQ16(ud.camerapos.x,ud.camerapos.y,ud.camerapos.z,ud.cameraq16ang,ud.cameraq16horiz,ud.camerasect);
+            if (roomDetailLogMs) roomDetailWorldMs += timerGetFractionalTicks() - detailStart;
+            detailStart = roomDetailLogMs ? timerGetFractionalTicks() : 0.0;
             yax_drawrooms(G_DoSpriteAnimations, ud.camerasect, 0, smoothratio);
+            if (roomDetailLogMs) roomDetailPortalMs += timerGetFractionalTicks() - detailStart;
 
             // dupe the sprites touching the portal to the other sector
             if ((unsigned)ror_sprite < MAXSPRITES && drawing_ror == 1)
                 G_OROR_DupeSprites(&sprite[ror_sprite]);
 
+            detailStart = roomDetailLogMs ? timerGetFractionalTicks() : 0.0;
             G_DoSpriteAnimations(ud.camerapos.x,ud.camerapos.y,ud.camerapos.z,fix16_to_int(ud.cameraq16ang),smoothratio);
+            if (roomDetailLogMs) roomDetailSpritesMs += timerGetFractionalTicks() - detailStart;
             drawing_ror = 0;
+            detailStart = roomDetailLogMs ? timerGetFractionalTicks() : 0.0;
             renderDrawMasks();
+            if (roomDetailLogMs) roomDetailMasksMs += timerGetFractionalTicks() - detailStart;
         }
 
         if (g_screenCapture == 1)
@@ -4204,6 +4226,15 @@ void G_DrawRooms(int snum,int smoothratio)
     }
 
     X_OnEvent(EVENT_DISPLAYROOMSEND, g_player[screenpeek].ps->i, screenpeek, -1);
+
+    if (roomDetailLogMs)
+    {
+        double const total = timerGetFractionalTicks() - roomDetailStart;
+        if (total >= roomDetailLogMs)
+            LOG_F(INFO, "roomdetail: %.2f ms total; mirror %.2f, world %.2f, portals %.2f, sprites %.2f, masks %.2f, other %.2f ms",
+                  total, roomDetailMirrorMs, roomDetailWorldMs, roomDetailPortalMs, roomDetailSpritesMs, roomDetailMasksMs,
+                  total - roomDetailMirrorMs - roomDetailWorldMs - roomDetailPortalMs - roomDetailSpritesMs - roomDetailMasksMs);
+    }
 }
 
 static void G_DumpDebugInfo(void)
