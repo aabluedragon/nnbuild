@@ -11389,7 +11389,15 @@ MAIN_LOOP_RESTART:
         // arrives; the main loop still pumps the network there, so do not gate
         // the ready packet on MODE_GAME.
         if (g_netLateJoiner == 1)
+        {
+            static int32_t lateJoinLoopReported;
+            if (!lateJoinLoopReported)
+            {
+                LOG_F(INFO, "Late-join main loop is active (game mode %d)", !!(ud.gm & MODE_GAME));
+                lateJoinLoopReported = 1;
+            }
             Net_SendLateJoinReady();
+        }
 
         if (g_netServerConsole && !Mcp_UsesStdin())
             Net_PollStdin();
