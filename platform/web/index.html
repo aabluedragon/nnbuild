@@ -544,14 +544,9 @@ const logLines = [];
 // Joining a host: ?join=<address>, set by the game's own menu (or by a link).
 const joinAddress = params.get('join');
 
-// A program comes as a 32-bit build (nnbuild) and, for joining, a 64-bit one
-// (nnbuild64). Playing alone uses the 32-bit build, which every browser runs.
-// A player can only join a running match on a host of the same kind, and
-// nearly every host is a 64-bit program, so joining starts with the 64-bit
-// build where the browser can run it. If the host turns out to be the other
-// kind, the game asks for the other build (?bits=) and joins again. A game's
-// folder that holds no 64-bit build gets the 32-bit one (see the end of this
-// file), which can join a match that has not started yet.
+// Use the 32-bit build for browser joins. It interoperates with 64-bit hosts
+// and avoids a MEMORY64+Asyncify BigInt conversion failure during startup on
+// current browsers. ?bits=64 remains available for testing that build.
 const has64 = (() => {
   try {
     // Some browsers can compile a memory64 program but reject the BigInt
@@ -564,7 +559,7 @@ const has64 = (() => {
     return memory.grow(BigInt(1)) === BigInt(1);
   } catch { return false; }
 })();
-const wantBits = params.get('bits') || (joinAddress && has64 ? '64' : '32');
+const wantBits = params.get('bits') || '32';
 let program = wantBits === '64' && has64 ? game.program + '64' : game.program;
 let no64 = false;                                 // this game's folder turned out to hold no 64-bit build
 
