@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "osd.h"
 #include "osdcmds.h"
 #include "nnbvideomode.h"
+#include "nnblobby.h"
 #include "config.h"
 #include "nnbjs.h"
 #include "communityapi.h"
@@ -3225,7 +3226,7 @@ void M_DisplayMenus(void)
                 Menu_DrawTopBarTitle(19, "SAVE GAME");
 
                 rotatesprite(101 << 16, 97 << 16, 65536L >> 1, 512, TILE_LOADSHOT, -32, 0, 4 + 10 + 64, 0, 0, xdim - 1, ydim - 1);
-                sprintf(tempbuf, "PLAYERS: %-2d                      ", ud.multimode);
+                sprintf(tempbuf, "PLAYERS: %-2d                      ", NNB_PlayersPresent(connecthead, connectpoint2, g_netServerDedicated));
                 mgametext(160, 156, tempbuf, 0, 2 + 8 + 16);
 
                 sprintf(tempbuf, "EPISODE: %-2d / LEVEL: %-2d / SKILL: %-2d", 1 + ud.volume_number, 1 + ud.level_number, ud.player_skill);
@@ -6422,7 +6423,7 @@ cheat_for_port_credits2:
             {
                 if (!FURY)
                 {
-                    sprintf(tempbuf,"PLAYERS: %-2d                      ",ud.multimode);
+                    sprintf(tempbuf,"PLAYERS: %-2d                      ", NNB_PlayersPresent(connecthead, connectpoint2, g_netServerDedicated));
                     mgametext(160,156,tempbuf,0,2+8+16);
                     sprintf(tempbuf,"EPISODE: %-2d / LEVEL: %-2d / SKILL: %-2d",1+ud.volume_number,1+ud.level_number,ud.player_skill);
                     mgametext(160,168,tempbuf,0,2+8+16);
@@ -6520,7 +6521,7 @@ cheat_for_port_credits2:
                 else if (!FURY) menutext(69,70,0,0,"EMPTY");
                 if (!FURY)
                 {
-                    sprintf(tempbuf,"PLAYERS: %-2d                      ",ud.multimode);
+                    sprintf(tempbuf,"PLAYERS: %-2d                      ", NNB_PlayersPresent(connecthead, connectpoint2, g_netServerDedicated));
                     mgametext(160,156,tempbuf,0,2+8+16);
                     sprintf(tempbuf,"EPISODE: %-2d / LEVEL: %-2d / SKILL: %-2d",1+ud.volume_number,1+ud.level_number,ud.player_skill);
                     mgametext(160,168,tempbuf,0,2+8+16);

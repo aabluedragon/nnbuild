@@ -4339,7 +4339,7 @@ void Net_HostAdvertise(void)  // pulse this server to the masterserver (host onl
     Bstrncpyz(map, gGameOptions.zLevelName[0] ? gGameOptions.zLevelName : "Blood", sizeof(map));
     NNB_HostAdvertisePulse(gNetMode == NETWORK_SERVER,
                           gNetServerName[0] ? gNetServerName : szPlayerName[0] ? szPlayerName : "NNBuild Blood server",
-                          gNetPort, numplayers, max(gNetMaxPlayers, gNetPlayers), map);
+                          gNetPort, numplayers, max(gNetMaxPlayers, gNetPlayers), map, g_forceHeadless);
 }
 
 int Net_QueryLobby(const char *masterAddr) { NNB_SetLobbyGame("blood"); return NNB_QueryLobby(masterAddr, "Blood"); }  // -lobbylist (shared)

@@ -1185,14 +1185,12 @@ void Net_HostAdvertise(void)
     // can be joined while it runs, numplayers is the number of slots, so the
     // players present are counted from the connect list. A dedicated host takes
     // a slot but does not play.
-    int32_t present = 0;
-    for (int32_t i = connecthead; i >= 0; i = connectpoint2[i])
-        present++;
+    int32_t const present = NNB_PlayersPresent(connecthead, connectpoint2, dedic);
 
     Masterserver_SetGame(Net_LobbyGameName());
     Net_SetLobbyInfo();
     Masterserver_AdvertisePulse(name && name[0] ? name : "NNBuild server",
-                                mmulti_getport(), present - dedic,
+                                mmulti_getport(), present,
                                 numplayers - dedic, map);
 }
 

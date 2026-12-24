@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "osdcmds.h"
 #include "nnbvideomode.h"
+#include "nnblobby.h"
 #include "savegame.h"
 #include "demo.h"
 #include "xxhash.h"
@@ -2859,7 +2860,7 @@ static void Menu_PreDraw(MenuID_t cm, MenuEntry_t *entry, const vec2_t origin)
 
         if (ud.multimode > 1)
         {
-            Bsprintf(tempbuf, "Players: %-2d                      ", ud.multimode);
+            Bsprintf(tempbuf, "Players: %-2d                      ", NNB_PlayersPresent(connecthead, connectpoint2, P_Spectates(connecthead)));
             mgametextcenter(origin.x, origin.y + (156<<16), tempbuf);
         }
 

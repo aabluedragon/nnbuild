@@ -264,10 +264,18 @@ static inline int NNB_QueryLobby(const char *masterAddr, const char *tag)
 
 // Host advertise heartbeat: pulse this listen server to the masterserver. The game
 // supplies isServer + its name/port/player-count/map; the guards are shared.
-static inline void NNB_HostAdvertisePulse(int isServer, const char *name, int port, int players, int maxplayers, const char *map)
+static inline void NNB_HostAdvertisePulse(int isServer, const char *name, int port, int players, int maxplayers,
+                                          const char *map, bool hostSpectates)
 {
     if (!Masterserver_IsAdvertising || !Masterserver_IsAdvertising()) return;
     if (!isServer) return;  // only the listen host advertises
+    // Transport slot zero stays connected to run a dedicated match. Neither
+    // the player count nor the number of playable slots includes it.
+    if (hostSpectates)
+    {
+        if (players > 0) --players;
+        if (maxplayers > 0) --maxplayers;
+    }
     // What every game says the same way: which program hosts the match, and
     // which kind of program it is. The game adds its own facts with
     // NNB_SetInfo before calling this (edition, mode, monsters, map type, ...).

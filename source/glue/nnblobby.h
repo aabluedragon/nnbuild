@@ -8,6 +8,19 @@
 #include <stdio.h>
 #include "nnbdefaults.h"   // NNB_SOURCE_PORT, NNB_VERSION
 
+#ifdef __cplusplus
+// Late-join matches allocate the maximum roster up front. Count the
+// occupied places when showing the current game in the lobby or save menu.
+template <typename Slot, size_t N>
+static inline int NNB_PlayersPresent(int head, Slot const (&next)[N], bool hostSpectates)
+{
+    int count = 0;
+    for (int i = head; (size_t)i < N && (size_t)count < N; i = next[i])
+        ++count;
+    return count - (count && hostSpectates);
+}
+#endif
+
 // The games' own names are written for their menu fonts, all in capitals:
 // "RED LIGHT DISTRICT" becomes "Red Light District" for the list.
 static inline const char *NNB_LobbyTitleCase(const char *name, char *out, size_t size)

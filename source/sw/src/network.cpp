@@ -2050,7 +2050,7 @@ void Net_HostAdvertise(void)
     // for players, numplayers is the number of slots, so count the ones in use.
     int present = 0;
     for (int i = 0; i < numplayers; i++)
-        if (mmulti_slotconnected(i)) present++;
+        if (mmulti_slotconnected(i) && !mmulti_slotgone(i)) present++;
 
     Net_LobbyIdentify();
     Net_SetLobbyInfo();
@@ -2058,7 +2058,7 @@ void Net_HostAdvertise(void)
     // (with the facts every game reports alike: the program, its version, and
     // whether it is a 32- or 64-bit build, which a newcomer must match)
     NNB_HostAdvertisePulse(1, name && name[0] ? name : "NNBuild SW server",
-                           mmulti_getport(), present, numplayers, map);
+                           mmulti_getport(), present, numplayers, map, g_forceHeadless);
 }
 
 // ===== Mid-game file transfer (ported from Duke oldnet.cpp) ==================

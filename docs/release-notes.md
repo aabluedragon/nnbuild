@@ -16,6 +16,9 @@ before 1.0.0, and every later release contains everything they had.
 - Redneck Rampage puts the first real co-op players together on a dedicated
   host. Redneck Rampage and PowerSlave load custom level music from the map
   download. PowerSlave dedicated servers skip rendering and idle between ticks.
+- The server browser counts playable slots and excludes dedicated hosts.
+  Redneck Rampage and PowerSlave demos find matches for their own editions.
+  PowerSlave frees a disconnected player's slot when the connection closes.
 - Web builds start in Software. The optional GPU renderer has a faster WebGL
   path, and browsers with WebAssembly stack switching use it automatically
   for the game runtime. Ion Fury and Aftershock also get faster script

@@ -18,6 +18,12 @@ One lobby serves every game NNBuild runs. Each match is listed with the game
 it is for, and a player is only shown the matches of the game they are
 running. See [Games on one lobby](#games-on-one-lobby).
 
+A single address normally has room for eight matches. To run more editions
+on one dedicated machine, set `NNB_LOBBY_MULTIHOST` in the lobby's environment
+to that machine's public numeric IP address. That address can list up to 16
+matches. Other machines keep their usual limits. The packet rate limit
+applies to every host.
+
 Most of this page describes the Duke Nukem 3D family.
 [Other games](#other-games) lists what the other runtimes do.
 
@@ -248,7 +254,10 @@ different names:
 | `duke+swlevels`, `duke-shareware+swlevels` (and so on) | The Duke Nukem 3D runtime playing Shadow Warrior's levels (`--game.levels sw`) |
 | `blood` | Blood |
 | `rr` | Redneck Rampage and Rides Again |
+| `rr-demo` | Redneck Rampage demo |
 | `exhumed` | Exhumed / PowerSlave |
+| `powerslave-demo` | PowerSlave demo |
+| `exhumed-demo` | Exhumed demo |
 
 - The same goes for `--lobbylist` and `--joinlobby`: they see only matches of
   the game being started.

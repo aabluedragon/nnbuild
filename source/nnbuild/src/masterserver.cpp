@@ -75,6 +75,9 @@ enum
 #define MS_RATE_MAX       60
 #define MS_RATE_SLOTS     2048
 #define MS_MAX_PER_ADDR   8
+// One explicitly configured host may operate multiple game editions.
+// The ordinary address and packet limits still apply to every other host.
+static struct sockaddr_storage g_multiHost;
 
 // ---------------------------------------------------------------------------
 // small helpers
@@ -434,13 +437,13 @@ static int ms_putstr16(uint8_t *buf, int *pos, int cap, const char *s)
 
 // Same machine, whatever the port? IPv6 compares the first 64 bits, the part a
 // single site is given.
-static int ms_sameip(const struct sockaddr_storage *a, const struct sockaddr_storage *b)
+static int ms_sameip(const struct sockaddr_storage *a, const struct sockaddr_storage *b, bool exact = false)
 {
     if (a->ss_family != b->ss_family) return 0;
     if (a->ss_family == AF_INET6)
     {
         const struct sockaddr_in6 *x = (const struct sockaddr_in6 *)a, *y = (const struct sockaddr_in6 *)b;
-        return !Bmemcmp(&x->sin6_addr, &y->sin6_addr, 8);
+        return !Bmemcmp(&x->sin6_addr, &y->sin6_addr, exact ? sizeof(x->sin6_addr) : 8);
     }
     const struct sockaddr_in *x = (const struct sockaddr_in *)a, *y = (const struct sockaddr_in *)b;
     return x->sin_addr.s_addr == y->sin_addr.s_addr;
@@ -537,7 +540,8 @@ static void ms_process(MS_SOCKET s, const uint8_t *buf, int n, const struct sock
             }
             else if (freeSlot < 0) freeSlot = i;
         }
-        if (slot < 0 && fromThisAddr >= MS_MAX_PER_ADDR)
+        int const limit = ms_sameip(&g_multiHost, from, true) ? 2 * MS_MAX_PER_ADDR : MS_MAX_PER_ADDR;
+        if (slot < 0 && fromThisAddr >= limit)
             return;   // this address already lists as many servers as one address may
         if (slot < 0) slot = freeSlot;
         if (slot >= 0)
@@ -1017,6 +1021,15 @@ static void ms_http_read(ms_http_t *c, uint32_t now)
 void Masterserver_Run(int32_t port)
 {
     if (port <= 0) port = MASTERSERVER_DEFAULT_PORT;
+    g_multiHost = {};
+    char const *const multi = getenv("NNB_LOBBY_MULTIHOST");
+    if (multi && *multi)
+    {
+        if (ms_resolve_ex(multi, port, &g_multiHost, AI_NUMERICHOST))
+            LOG_F(INFO, "Lobby accepts up to %d matches from %s", 2 * MS_MAX_PER_ADDR, multi);
+        else
+            LOG_F(WARNING, "Ignoring invalid NNB_LOBBY_MULTIHOST address");
+    }
 
     // Separate IPv4 and IPv6 sockets (a dual-stack socket can't reliably reply to
     // IPv4-mapped peers on macOS).

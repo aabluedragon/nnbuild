@@ -401,7 +401,12 @@ void ExNet_SetPunchTarget(const char *addr) { Bstrncpyz(s_punchTarget, addr, siz
 void ExNet_SetMasterAddr(const char *addr)  { Bstrncpyz(s_masterAddr,  addr, sizeof(s_masterAddr)); }
 void ExNet_SetAutoJoin(const char *addr)    { Bstrncpyz(s_autoJoinMaster, addr, sizeof(s_autoJoinMaster)); }
 void ExNet_SetAdvertise(const char *addr)   { NNB_SetAdvertise(addr); }
-int  ExNet_QueryLobby(const char *addr)     { NNB_SetLobbyGame("exhumed"); return NNB_QueryLobby(addr, "Exhumed"); }
+static const char *ExNet_LobbyGame()
+{
+    return ISDEMOVER ? (EXHUMED ? "exhumed-demo" : "powerslave-demo") : "exhumed";
+}
+
+int  ExNet_QueryLobby(const char *addr)     { NNB_SetLobbyGame(ExNet_LobbyGame()); return NNB_QueryLobby(addr, "Exhumed"); }
 void ExNet_SetPlayerName(const char *name)  { Bstrncpyz(s_playerName, name, sizeof(s_playerName)); }
 const char *ExNet_PlayerName() { return s_playerName; }
 void ExNet_SetPlayerColor(int color)        { s_playerColor = clamp(color, 0, 7); }
@@ -2115,7 +2120,7 @@ bool ExNet_MenuLaunch(const char *server)
 }
 
 static nnb_menubrowser_t menuBrowser;
-void ExNet_MenuRefresh() { menuBrowser.refresh("exhumed", ExNet_MasterAddr()); }
+void ExNet_MenuRefresh() { menuBrowser.refresh(ExNet_LobbyGame(), ExNet_MasterAddr()); }
 int ExNet_MenuPoll() { return menuBrowser.poll(); }
 const char *ExNet_MenuServer(int row, bool address) { return menuBrowser.entry(row, address); }
 
@@ -2142,9 +2147,15 @@ void ExNet_HostAdvertise(void)
         Bsnprintf(map, sizeof(map), "LEV%d", (int)levelnum);
 
     int const hostPlayer = ExNet_PlayerForSlot(connecthead);
-    char const *name = hostPlayer >= 0 ? playerNames[hostPlayer] : "";
-    int const advertisedPlayers = s_rosterReady ? s_activePlayers : 1;
-    NNB_SetLobbyGame("exhumed");
+    char const *name = hostPlayer >= 0 ? playerNames[hostPlayer] : s_playerName;
+    // Player indices are stable across a disconnect. The allocated roster
+    // keeps those slots so a rejoin can take over, even on the next map.
+    int advertisedPlayers = 0;
+    for (int slot = 0; slot < numplayers; ++slot)
+        if (mmulti_slotconnected(slot) && !mmulti_slotgone(slot)
+            && (!s_rosterReady || (ExNet_SlotActive(slot) && !s_gone[slot])))
+            ++advertisedPlayers;
+    NNB_SetLobbyGame(ExNet_LobbyGame());
     // What the list shows about the match (masterserver.h has the keys): the
     // game data, that the map is one of the game's levels, and whether players
     // in a web browser are taken.
@@ -2152,7 +2163,7 @@ void ExNet_HostAdvertise(void)
     NNB_SetInfo("maptype", levelnum < 0 ? "" : "level");
     NNB_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
     NNB_HostAdvertisePulse(1, name && name[0] ? name : "NNBuild Powerslave server",
-                          mmulti_getport(), advertisedPlayers, kMaxPlayers, map);
+                          mmulti_getport(), advertisedPlayers, kMaxPlayers, map, s_hostSpectates || g_forceHeadless);
 }
 
 void ExNet_ClientPunchAttempt(void)
@@ -2186,7 +2197,7 @@ int ExNet_ResolveAutoJoin(void)
         return 0;
 
     char name[32] = "";
-    NNB_SetLobbyGame("exhumed");   // the first listed server has to be an Exhumed one
+    NNB_SetLobbyGame(ExNet_LobbyGame());
     if (!NNB_QueryFirstServer(s_autoJoinMaster, ExNet_autoJoinServer, sizeof(ExNet_autoJoinServer),
                              name, sizeof(name)))
         return 0;
@@ -3566,12 +3577,13 @@ static void ExNet_CheckTimeouts(void)
     {
         if (!ExNet_SlotActive(p) || p == myconnectindex || s_gone[p])
             continue;
-        if (!s_heard.heard[p])                    // never heard from yet: start the clock
+        bool const disconnected = mmulti_slotgone(p);
+        if (!disconnected && !s_heard.heard[p])    // never heard from yet: start the clock
         {
             NNB_SilenceHeard(&s_heard, p, now);
             continue;
         }
-        if (NNB_SilenceFor(&s_heard, p, now) < EXNET_INPUT_TIMEOUT_MS)
+        if (!disconnected && NNB_SilenceFor(&s_heard, p, now) < EXNET_INPUT_TIMEOUT_MS)
             continue;
 
         // Everyone is stalled on the same first missing tick, so naming the
@@ -3588,7 +3600,8 @@ static void ExNet_CheckTimeouts(void)
         NNB_Put32(&w, s_goneTick[p]);
         ExNet_Broadcast(pkt, w.len);
 
-        LOG_F(WARNING, "Exhumed net: player %d timed out, dropping at tick %u", p, s_goneTick[p]);
+        LOG_F(INFO, "Exhumed net: player %d %s, dropping at tick %u", p,
+              disconnected ? "disconnected" : "timed out", s_goneTick[p]);
         mmulti_dropslot(p);
 
         // Lockstep: the match stood still for that player, and nobody makes
