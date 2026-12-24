@@ -974,6 +974,11 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
 {
     MICROPROFILE_SCOPEI("Engine", EDUKE32_FUNCTION, MP_AUTO);
 
+    static int const yaxDetailLogMs = getenv("NNB_YAXDETAILLOG") ? atoi(getenv("NNB_YAXDETAILLOG")) : 0;
+    double const yaxDetailStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
+    double yaxDetailScanMs = 0.0, yaxDetailFakeMs = 0.0;
+    double yaxDetailPortalMs = 0.0, yaxDetailMasksMs = 0.0;
+
     static uint8_t havebunch[bitmap_size(YAX_MAXBUNCHES)];
 
     const fix16_t horiz = global100horiz;
@@ -1024,6 +1029,7 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
             bbeg = bnchbeg[lev][cf] = bnchend[lev][cf] = bnchnum[cf];
             numhere = 0;
 
+            double scanStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
             for (i=0; i<numsectors; i++)
             {
                 if (!bitmap_test(gotsector, i))
@@ -1049,6 +1055,7 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
                     }
                 }
             }
+            if (yaxDetailLogMs) yaxDetailScanMs += timerGetFractionalTicks() - scanStart;
 
             if (numhere > 0)
             {
@@ -1082,7 +1089,9 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
                         int32_t odsprcnt = yax_spritesortcnt[yax_globallev];
 #endif
                         // +MAXSECTORS: force
+                        double drawStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
                         renderDrawRoomsQ16(globalposx,globalposy,globalposz,qglobalang,horiz,k+MAXSECTORS);
+                        if (yaxDetailLogMs) yaxDetailFakeMs += timerGetFractionalTicks() - drawStart;
                         if (numhere > 1)
                             for (i=0; i<bitmap_size(numsectors); i++)
                                 lgotsector[i] |= gotsector[i];
@@ -1170,7 +1179,9 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
                 for (nmp=r_tror_nomaskpass; nmp>=0; nmp--)
                 {
                     yax_nomaskpass = nmp;
+                    double drawStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
                     renderDrawRoomsQ16(globalposx,globalposy,globalposz,qglobalang,horiz,k+MAXSECTORS);  // +MAXSECTORS: force
+                    if (yaxDetailLogMs) yaxDetailPortalMs += timerGetFractionalTicks() - drawStart;
 
                     if (nmp==1)
                     {
@@ -1195,7 +1206,9 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
                          (double)(1000*(timerGetPerformanceCounter()-t))/u64tickspersec);
 
                 SpriteAnimFunc(globalposx, globalposy, globalposz, globalang, smoothr);
+                double maskStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
                 renderDrawMasks();
+                if (yaxDetailLogMs) yaxDetailMasksMs += timerGetFractionalTicks() - maskStart;
             }
 
             if (lev < maxlev[cf])
@@ -1218,6 +1231,14 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
 //    if (scansector_collectsprites)
 //        spritesortcnt = 0;
     yax_copytsprites();
+
+    if (yaxDetailLogMs)
+    {
+        double const elapsed = timerGetFractionalTicks() - yaxDetailStart;
+        if (elapsed >= yaxDetailLogMs)
+            initprintf("yaxdetail: %.2f ms total; scans %.2f, fake %.2f, portal draws %.2f, masks %.2f ms\n",
+                       elapsed, yaxDetailScanMs, yaxDetailFakeMs, yaxDetailPortalMs, yaxDetailMasksMs);
+    }
     yaxdebug("DRAWN base level sec %d,%3d tspr, %.3f ms", osectnum,
              spritesortcnt, (double)(1000*(timerGetPerformanceCounter()-t))/u64tickspersec);
     scansector_collectsprites = 1;
