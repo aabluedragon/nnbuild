@@ -2467,6 +2467,7 @@ static void Net_ParsePackets_(void)
                 Net_NoteLateJoinProgress();
                 g_netLateJoiner = 1;
                 g_noLogo = 1;  // Straight into the game once the snapshot lands.
+                LOG_F(INFO, "Late join: announcement received (game mode %d)", !!(ud.gm & MODE_GAME));
                 // The announcement itself is proof that the client is
                 // receiving packets. Reply now instead of waiting for the
                 // game loop: a browser can still be in startup/logo code,
@@ -2482,7 +2483,10 @@ static void Net_ParsePackets_(void)
                 if (!NNB_ChunkIn(&snapshotIn, (const uint8_t *)packbuf + 1, packbufleng - 1, SNAPSHOT_CHUNK_SIZE, 65535))
                     break;
                 if (first)
+                {
+                    LOG_F(INFO, "Late join: first snapshot chunk received");
                     Bstrncpyz(g_lateJoinStatus, "Receiving game state", sizeof(g_lateJoinStatus));
+                }
                 Net_NoteLateJoinProgress();
                 g_lateJoinPercent = NNB_ChunkInPercent(&snapshotIn);
                 break;

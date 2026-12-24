@@ -9344,7 +9344,10 @@ static void G_DisplayLogo(void)
                 // animation with the host already waiting for our snapshot
                 // reader.
                 if (g_netLateJoiner)
+                {
+                    LOG_F(INFO, "Late join: leaving logo startup for snapshot init");
                     return;
+                }
                 G_PlayAnim("logo.anm",5);
                 IFISSOFTMODE G_FadePalette(0,0,0,63);
                 KB_FlushKeyboardQueue();
@@ -11154,6 +11157,7 @@ MAIN_LOOP_RESTART:
     }
     else if (g_netLateJoiner)
     {
+        LOG_F(INFO, "Late join: entering startup init (game mode %d)", !!(ud.gm & MODE_GAME));
         // Joining a game in progress: the state arrives over the network.
         // Skip the logo/new-game startup, set up the prediction pointers the
         // normal game-start path would have initialized, and idle in the
@@ -11198,7 +11202,10 @@ MAIN_LOOP_RESTART:
     // loop. Leave that loop and restart through the late-join initialization
     // path before acknowledging that the client can receive a snapshot.
     if (g_netLateJoiner && !g_netLateJoinerReady)
+    {
+        LOG_F(INFO, "Late join: restarting through snapshot init");
         goto MAIN_LOOP_RESTART;
+    }
 
     myplayer.auto_aim = ud.config.AutoAim;
     myplayer.weaponswitch = ud.weaponswitch;
@@ -11409,6 +11416,12 @@ MAIN_LOOP_RESTART:
         // the ready packet on MODE_GAME.
         if (g_netLateJoiner == 1)
         {
+            static int32_t lateJoinPumpReported;
+            if (!lateJoinPumpReported)
+            {
+                LOG_F(INFO, "Late join: snapshot packet pump is active");
+                lateJoinPumpReported = 1;
+            }
             // Startup clears ready2send. In that state makeInput can return
             // before Net_HandleInput gets to Net_GetPackets, so keep pumping
             // the reliable snapshot channel explicitly while we wait.
