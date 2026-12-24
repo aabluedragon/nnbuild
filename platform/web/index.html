@@ -587,6 +587,21 @@ function addLog(line) {
   if (logLines.length > 2000) logLines.shift();
   if (logEl.classList.contains('show')) { logEl.textContent = logLines.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
 }
+
+function showJoinProgress(line) {
+  // A joining game has no level to draw until the host answers. Without an
+  // explicit status the canvas is therefore black while WebTransport or
+  // WebRTC is being negotiated, which looks like the page has crashed. Keep
+  // the page's loading overlay up until the network handshake completes.
+  if (!joinAddress || !started) return;
+  if (line.includes('Waiting for the server - retrying')) {
+    overlay.hidden = false;
+    choices.hidden = true;
+    setStatus('Connecting to ' + joinAddress + '…');
+  } else if (line.includes('Multiplayer initialized.')) {
+    overlay.hidden = true;
+  }
+}
 $('showlog').onclick = ev => {
   ev.preventDefault();
   logEl.classList.toggle('show');
@@ -1561,21 +1576,9 @@ var Module = {
   print: line => {
     addLog(line);
     console.log(line);
-    // A joining game has no level to draw until the host answers. Without an
-    // explicit status the canvas is therefore black while WebTransport or
-    // WebRTC is being negotiated, which looks like the page has crashed. Keep
-    // the page's loading overlay up until the network handshake completes.
-    if (joinAddress && started) {
-      if (line.includes('Waiting for the server - retrying')) {
-        overlay.hidden = false;
-        choices.hidden = true;
-        setStatus('Connecting to ' + joinAddress + '…');
-      } else if (line.includes('Multiplayer initialized.')) {
-        overlay.hidden = true;
-      }
-    }
+    showJoinProgress(line);
   },
-  printErr: line => { addLog(line); console.warn(line); },
+  printErr: line => { addLog(line); console.warn(line); showJoinProgress(line); },
   setStatus: text => { if (!started && !storeReady && text) setStatus(loading); },
   onRuntimeInitialized: () => {
     const FS = Module.FS;
