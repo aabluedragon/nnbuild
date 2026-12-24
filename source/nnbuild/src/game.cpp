@@ -10109,6 +10109,13 @@ static void G_PrepareFrame()
 
 static void G_DrawFrame()
 {
+    // Opt-in timings for the laptop GPU performance pass. Keep the normal
+    // render loop untouched unless a developer asks for a stage breakdown.
+    static int const drawDetailLogMs = getenv("NNB_DRAWDETAILLOG") ? atoi(getenv("NNB_DRAWDETAILLOG")) : 0;
+    double const drawDetailFrameStart = drawDetailLogMs ? timerGetFractionalTicks() : 0.0;
+    double drawDetailStageStart = drawDetailFrameStart;
+    double drawDetailRoomsMs = 0.0, drawDetailBackgroundMs = 0.0, drawDetailRestMs = 0.0;
+    double drawDetailOverlayMs = 0.0, drawDetailPresentMs = 0.0;
     int smoothRatio = calc_smoothratio(totalclock, ototalclock);
 
     // Necessary anymore?
@@ -10167,11 +10174,29 @@ static void G_DrawFrame()
             Net_BeginWatchDraw(screenpeek);
         G_DrawRooms(screenpeek, smoothRatio);
     }
+    if (drawDetailLogMs)
+    {
+        double const now = timerGetFractionalTicks();
+        drawDetailRoomsMs = now - drawDetailStageStart;
+        drawDetailStageStart = now;
+    }
 
     if (videoGetRenderMode() >= REND_POLYMOST)
         G_DrawBackground();
+    if (drawDetailLogMs)
+    {
+        double const now = timerGetFractionalTicks();
+        drawDetailBackgroundMs = now - drawDetailStageStart;
+        drawDetailStageStart = now;
+    }
 
     G_DisplayRest(smoothRatio);
+    if (drawDetailLogMs)
+    {
+        double const now = timerGetFractionalTicks();
+        drawDetailRestMs = now - drawDetailStageStart;
+        drawDetailStageStart = now;
+    }
 
     if (numplayers > 1 && (screenpeek == myconnectindex))
     {
@@ -10204,10 +10229,25 @@ static void G_DrawFrame()
         if (ud.show_help == 0 && g_showShareware > 0 && (ud.gm & MODE_MENU) == 0)
             rotatesprite((320 - 50) << 16, 9 << 16, 65536L, 0, BETAVERSION, 0, 0, 2 + 8 + 16 + 128, 0, 0, xdim - 1, ydim - 1);
     }
+    if (drawDetailLogMs)
+    {
+        double const now = timerGetFractionalTicks();
+        drawDetailOverlayMs = now - drawDetailStageStart;
+        drawDetailStageStart = now;
+    }
     // ---------
 
     videoNextPage();
     S_Update();
+    if (drawDetailLogMs)
+    {
+        double const now = timerGetFractionalTicks();
+        drawDetailPresentMs = now - drawDetailStageStart;
+        double const total = now - drawDetailFrameStart;
+        if (total >= drawDetailLogMs)
+            LOG_F(INFO, "drawdetail: %.2f ms total; rooms %.2f, background %.2f, rest %.2f, overlays %.2f, present/audio %.2f ms",
+                  total, drawDetailRoomsMs, drawDetailBackgroundMs, drawDetailRestMs, drawDetailOverlayMs, drawDetailPresentMs);
+    }
 }
 
 static void G_CheckGametype(void)
