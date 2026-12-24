@@ -5432,6 +5432,12 @@ static char g_procExePath[BMAX_PATH], g_procLaunchDir[BMAX_PATH];
 
 void Net_StoreProcessArgs(int32_t argc, char const * const *argv)
 {
+    // The launcher stores its unfiltered argv before dispatch. A game entry
+    // point may call us again with game-specific argv; keep the original game
+    // selection and launcher options for an exact server restart.
+    if (g_procArgv)
+        return;
+
     // Keep this trivial: it runs at the very top of app_main, before the engine
     // (and, on macOS, the Cocoa/CoreFoundation app) is initialized. Resolving the
     // executable path here via Bgetappdir() would spin up NSBundle/CoreFoundation
@@ -5602,6 +5608,46 @@ void Net_RestartForContent(const char *statePath)
         handleevents();
     }
     Net_ExecContent(statePath);
+}
+
+void Net_RestartForUpdate(void)
+{
+    char const *const exe = Net_ProcessExecutable();
+    if (!exe || !g_procArgv || g_procArgc < 1)
+    {
+        LOG_F(ERROR, "Could not restart the dedicated server: its launch arguments are unavailable.");
+        return;
+    }
+
+    std::vector<char const *> args(g_procArgv, g_procArgv + g_procArgc);
+    args[0] = exe;
+#ifdef _WIN32
+    if (!G_CheckCmdSwitch(g_procArgc, g_procArgv, "-noinstancechecking"))
+        args.insert(args.begin() + 1, "-noinstancechecking");
+#endif
+    args.push_back(nullptr);
+
+    NNBJS_Shutdown();
+    Masterserver_AdvertiseStop();
+    mmulti_uninitmultiplayers();
+    if (buildvfs_chdir(g_procLaunchDir) != 0)
+    {
+        LOG_F(ERROR, "Could not return to the dedicated server launch folder before restarting.");
+        Bexit(EXIT_FAILURE);
+    }
+#ifdef _WIN32
+    loguru::remove_callback(APPBASENAME ".log");
+    intptr_t const process = Net_StartContentProcess(args.data(), g_procLaunchDir);
+    if (process != -1)
+    {
+        CloseHandle(reinterpret_cast<HANDLE>(process));
+        Bexit(EXIT_SUCCESS);
+    }
+#else
+    execv(exe, const_cast<char * const *>(args.data()));
+#endif
+    LOG_F(ERROR, "Could not restart the dedicated server after updating NNBuild.");
+    Bexit(EXIT_FAILURE);
 }
 
 bool Net_PollContentReconnect(void)

@@ -2338,14 +2338,17 @@ int  SW_CrossplayMirrorEjections(void);
 SWBOOL SW_CrossplaySetupConvertedDukePickup(int16_t SpriteNum); // sprite.c
 int  SW_CrossplayDukeDropsConverted(void);
 int  SW_CrossplaySkinCount(void);
+int  SW_CrossplayLocalSkinCount(void);
 char const *SW_CrossplaySkinName(int index);
 int  SW_CrossplaySkinIsDuke(int index);
+int  SW_CrossplaySkinIsCustom(int index);
 int  SW_CrossplaySkinPalette(int index);
 int  SW_CrossplayPlayerSkinTile(int index, int state, int frame, int direction);
 void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu);
 void SW_CrossplaySendPlayerSkin(void);
 void SW_ResetPlayerSkins(void);
-void SW_CrossplayReceivePlayerSkin(int pnum, int isDuke, int value);
+void SW_CrossplayReceivePlayerSkin(int pnum, int kind, int value, uint32_t skinKey);
+void SW_CrossplaySetSkinPolicy(int allowCustomSkins);
 int  SW_CrossplayDukeNukeButtonPresses(void);
 int  SW_CrossplayDukeNukeButtonRunning(void);
 int SW_CrossplayDukeMapBridgeActive(void); // game.c

@@ -167,6 +167,7 @@ uint8_t *G_TakeSaveMemory(int32_t *size, int32_t *cap);   // ... and this is tha
 void G_GiveSaveMemory(uint8_t *block, int32_t cap);   // a block of that kind for the next one (it is no longer the caller's)
 OLDNET_EXTERN char g_netDesyncReason[64];    // Client: which sync stream first diverged.
 void Net_StoreProcessArgs(int32_t argc, char const * const *argv);
+void Net_RestartForUpdate(void);
 void Net_ClientReconnect(void);
 void Net_LaunchAddress(const char *hostport);   // relaunch as a client joining hostport
 void Net_LaunchHost(int32_t advertise);         // relaunch as a listen host (optionally advertised)

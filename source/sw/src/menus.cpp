@@ -4513,10 +4513,11 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
     case sldr_playerskin:
     {
         bool const foreignLevel = SW_CrossplayUseDukePlayerDimensions();
-        int const skins = foreignLevel ? SW_CrossplaySkinCount() : SLDR_PLAYERCOLORMAX;
+        int const skins = foreignLevel ? SW_CrossplaySkinCount() : SW_CrossplayLocalSkinCount();
+        int const currentSkin = foreignLevel || gs.PlayerSkin >= SLDR_PLAYERCOLORMAX ? gs.PlayerSkin : gs.NetColor;
 
         barwidth = skins;
-        offset = clamp<int>((foreignLevel ? gs.PlayerSkin : gs.NetColor) + dir, 0, skins - 1);
+        offset = clamp<int>(currentSkin + dir, 0, skins - 1);
 
         if (TEST(item->flags, mf_disabled))
             break;
@@ -4525,10 +4526,10 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
 
         extra_text = (char *)SW_CrossplaySkinName(offset);
         MNU_DrawString(OPT_XSIDE, item->y + OPT_YINC, extra_text, 1,
-                       SW_CrossplaySkinIsDuke(offset) ? 16 : PALETTE_PLAYER0 + SW_CrossplaySkinPalette(offset));
-        if (foreignLevel)
-            gs.PlayerSkin = (uint8_t)offset;
-        else
+                       (SW_CrossplaySkinIsDuke(offset) || SW_CrossplaySkinIsCustom(offset))
+                       ? 16 : PALETTE_PLAYER0 + SW_CrossplaySkinPalette(offset));
+        gs.PlayerSkin = (uint8_t)offset;
+        if (offset < SLDR_PLAYERCOLORMAX)
             gs.NetColor = slidersettings[sldr_playercolor] = offset;
         break;
     }
@@ -4547,6 +4548,7 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
         extra_text = playercolors[offset];
         MNU_DrawString(OPT_XSIDE+78, item->y, extra_text, 1, PALETTE_PLAYER0+offset);
         gs.NetColor = offset;
+        gs.PlayerSkin = offset;
         break;
 
     case sldr_videores:

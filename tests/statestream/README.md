@@ -131,6 +131,8 @@ c++ -std=c++14 -Isource/glue tests/statestream/video.cpp -o /tmp/nnb-video
 /tmp/nnb-video
 c++ -std=c++14 -funsigned-char -Isource/glue -Isource/build/include tests/statestream/transfer.cpp -o /tmp/nnb-transfer
 /tmp/nnb-transfer
+c++ -std=c++14 -funsigned-char -DRENDERTYPESDL=1 $(sdl2-config --cflags) -Isource/glue -Isource/build/include -Isource/glad/include tests/statestream/trorpath.cpp -o /tmp/nnb-trorpath
+/tmp/nnb-trorpath
 ```
 
 For a live match, `LINK="60 1 20" UDP_RETURN_STALL=13500:1600` adds a

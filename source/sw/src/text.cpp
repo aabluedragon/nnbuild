@@ -477,10 +477,9 @@ void PutStringInfo(PLAYERp pp, const char *string)
         return;
 
     CON_ConMessage("%s", string); // Put it in the console too
-    if (CommEnabled)
-        adduserquote(string);
-    else
-        PutStringInfoLine(pp, string);
+    // Chat uses the multiplayer quote stack near the bottom of the view.
+    // Pickup and status notices belong in the top info line in every mode.
+    PutStringInfoLine(pp, string);
 }
 
 void PutStringInfoLine(PLAYERp pp, const char *string)

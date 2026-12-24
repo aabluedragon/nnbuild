@@ -1946,6 +1946,13 @@ int mmulti_getpacket(int *retother, unsigned char *bufptr)
     return mmulti_getpacket_sized(retother, bufptr, MAXPAKSIZ);
 }
 
+static void (*mmulti_idlecallback)(void);
+
+void mmulti_setidlecallback(void (*callback)(void))
+{
+    mmulti_idlecallback = callback;
+}
+
 // The next message of a slot, if any. Returns its size, -1 when it was larger
 // than capacity (it is then dropped), 0 when there is none.
 static int net_take(int slot, unsigned char *bufptr, int capacity)
@@ -1967,9 +1974,17 @@ static int net_take(int slot, unsigned char *bufptr, int capacity)
 
 int mmulti_getpacket_sized(int *retother, unsigned char *bufptr, int capacity)
 {
-    if (numplayers < 2) return(0);
-
     net_service();
+
+    // Let idle host work see the transport's current connected-slot state, so
+    // a player arriving in this pump prevents an update from starting.
+    if (mmulti_idlecallback && nethost)
+        mmulti_idlecallback();
+
+    // A dedicated host with no remote clients still needs the idle callback
+    // (for example, its zero-player update check). There is no game packet to
+    // return unless at least one remote player is connected.
+    if (numplayers < 2) return(0);
 
     if (!bufptr) return(0);
 

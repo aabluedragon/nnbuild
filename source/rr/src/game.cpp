@@ -7949,39 +7949,33 @@ static void G_Startup(void)
 
     if (CommandMap)
     {
-        if (VOLUMEONE)
+        // NNBuild servers and players may use user maps with shareware data.
+        // This is needed for the Danzig/IOD2/DWANGO rotation too.
+        char *dot, *slash;
+
+        boardfilename[0] = '/';
+        boardfilename[1] = 0;
+        Bstrcat(boardfilename, CommandMap);
+
+        dot = Bstrrchr(boardfilename,'.');
+        slash = Bstrrchr(boardfilename,'/');
+        if (!slash) slash = Bstrrchr(boardfilename,'\\');
+
+        if ((!slash && !dot) || (slash && dot < slash))
+            Bstrcat(boardfilename,".map");
+
+        Bcorrectfilename(boardfilename,0);
+
+        i = kopen4loadfrommod(boardfilename,0);
+        if (i!=-1)
         {
-            initprintf("The -map option is available in the registered version only!\n");
-            boardfilename[0] = 0;
+            initprintf("Using level: \"%s\".\n",boardfilename);
+            kclose(i);
         }
         else
         {
-            char *dot, *slash;
-
-            boardfilename[0] = '/';
-            boardfilename[1] = 0;
-            Bstrcat(boardfilename, CommandMap);
-
-            dot = Bstrrchr(boardfilename,'.');
-            slash = Bstrrchr(boardfilename,'/');
-            if (!slash) slash = Bstrrchr(boardfilename,'\\');
-
-            if ((!slash && !dot) || (slash && dot < slash))
-                Bstrcat(boardfilename,".map");
-
-            Bcorrectfilename(boardfilename,0);
-
-            i = kopen4loadfrommod(boardfilename,0);
-            if (i!=-1)
-            {
-                initprintf("Using level: \"%s\".\n",boardfilename);
-                kclose(i);
-            }
-            else
-            {
-                initprintf("Level \"%s\" not found.\n",boardfilename);
-                boardfilename[0] = 0;
-            }
+            initprintf("Level \"%s\" not found.\n",boardfilename);
+            boardfilename[0] = 0;
         }
     }
 

@@ -39,6 +39,7 @@ extern "C"
 
 int32_t g_numdisplays = 1;
 int32_t g_displayindex;
+int32_t build_allowCustomPlayerSkins = 1;
 
 // input
 char    inputdevices = 0;
@@ -919,6 +920,8 @@ int32_t baselayer_init(void)
         { "r_maxspritesonscreen","maximum number of sprites to draw per frame",(void *) &maxspritesonscreen, CVAR_INT, 0, MAXSPRITESONSCREEN },
         { "r_novoxmips","turn off/on the use of mipmaps when rendering 8-bit voxels",(void *) &novoxmips, CVAR_BOOL, 0, 1 },
         { "r_rotatespriteinterp", "interpolate repeated rotatesprite calls", (void *)&r_rotatespriteinterp, CVAR_BOOL, 0, 1 },
+        { "sv_allow_custom_skins", "allow custom player skins in multiplayer (dedicated server: 0 disables, 1 allows)",
+          (void *)&build_allowCustomPlayerSkins, CVAR_BOOL, 0, 1 },
         { "r_voxels","enable/disable automatic sprite->voxel rendering",(void *) &usevoxels, CVAR_BOOL, 0, 1 },
         { "r_maxfps", "limit the frame rate", (void *)&r_maxfps, CVAR_INT | CVAR_FUNCPTR, -2, 1000 },
 #ifdef YAX_ENABLE
@@ -974,7 +977,7 @@ int32_t baselayer_init(void)
 
 void maybe_redirect_outputs(void)
 {
-#if !(defined __APPLE__ && defined __BIG_ENDIAN__)
+#if !defined(__EMSCRIPTEN__) && !(defined __APPLE__ && defined __BIG_ENDIAN__)
     char *argp;
 
     // pipe standard outputs to files

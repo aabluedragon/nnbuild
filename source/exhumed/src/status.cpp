@@ -855,14 +855,20 @@ void DrawStatus()
         // here; the others share the width.
         int nShown = 0;
         for (int i = 0; i < nTotalPlayers; i++)
-            nShown += ExNet_ScorePlayerState(i) != EXNET_SCORE_NONE;
+        {
+            int const state = ExNet_ScorePlayerState(i);
+            // Keep departed players in the held scoreboard, but remove their
+            // live HUD badge as soon as the roster marks them as left.
+            nShown += state != EXNET_SCORE_NONE && state != EXNET_SCORE_LEFT;
+        }
 
         int const spacing = 320 / (nShown + 1);
         int x = spacing;
 
         for (int i = 0; i < nTotalPlayers; i++, nTile++)
         {
-            if (ExNet_ScorePlayerState(i) == EXNET_SCORE_NONE)
+            int const state = ExNet_ScorePlayerState(i);
+            if (state == EXNET_SCORE_NONE || state == EXNET_SCORE_LEFT)
                 continue;
 
             int nScore = nPlayerScore[i];
@@ -889,6 +895,20 @@ void DrawStatus()
             int nStringLen = MyGetStringWidth(stringBuf);
 
             myprintext(x - (nStringLen / 2), 4, stringBuf, shade);
+
+            // Exhumed's badges used to show only a number, which made it
+            // difficult to tell whose score was whose. Keep the compact top
+            // row, with each active player's nickname beneath their badge.
+            // Trim long names to the player's slot to avoid overlap.
+            char name[sizeof(playerNames[0])];
+            Bstrncpyz(name, playerNames[i][0] ? playerNames[i] : "PLAYER", sizeof(name));
+            while (name[0] && MyGetStringWidth(name) > spacing - 8)
+                name[strlen(name) - 1] = '\0';
+            if (name[0])
+            {
+                int const nameWidth = MyGetStringWidth(name);
+                myprintext(x - (nameWidth / 2), 20, name, shade);
+            }
 
             x += spacing;
         }

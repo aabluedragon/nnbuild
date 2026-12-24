@@ -3178,7 +3178,9 @@ LATEJOIN_READY:
             StopCDMusic();
 
         // Section B
-        if (cdSuccess && !CDplaying() && !nFreeze && !nNetPlayerCount
+        // Music is cosmetic and each peer chooses the same level track. The
+        // old multiplayer guard left every networked user map silent.
+        if (cdSuccess && !CDplaying() && !nFreeze
             && !bNoSound && MusicToggle)
         {
             // NNBuild: in Kex mode every level names its own track in the

@@ -68,7 +68,7 @@ url="http://$WEB_HOST:$PORT/index.html"
 # wait:match waits for the game's own confirmation that play has started.
 steps=()
 required_joins=0
-match_expr="logLines.some(l=>/in the match (as player|at tick)|joined the match on |Blood net: level.*started|You joined the game|Exhumed net: all players ready, starting level/i.test(l))"
+match_expr="logLines.some(l=>/in the match (as player|at tick)|joined the match on |Blood net: level.*started|You joined the game|Exhumed: multiplayer up|Exhumed net: all players ready, starting level/i.test(l))"
 # Redneck can enter the first level directly with the host. A transport
 # connection or the headless host's spectator announcement alone is too early.
 if [[ ${WEB_GAME:-duke} == rr ]]; then

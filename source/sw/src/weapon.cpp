@@ -13812,6 +13812,13 @@ static void SW_MissileCatchUp(PLAYERp pp, short w)
     int32_t const tick = (int32_t)movefifoplc - 1;   // the tick being run (it is counted at its start)
     int32_t const fx = sp->x, fy = sp->y, fz = sp->z;
     int16_t const picnum = sp->picnum;
+    nnb_zppoint_t path[NNB_ZP_PATH] = {};
+    int pathCount = 0;
+    auto record = [&] {
+        if (pathCount < NNB_ZP_PATH)
+            path[pathCount++] = { sprite[w].x, sprite[w].y, sprite[w].z, sprite[w].sectnum, 0 };
+    };
+    record();
     sw_rewound_t rewound[MAX_SW_PLAYERS_REG];
     int numRewound = 0, k = 0;
     int const hitAt = NNB_FfMove(
@@ -13822,10 +13829,12 @@ static void SW_MissileCatchUp(PLAYERp pp, short w)
             bool const due = stat == STAT_MISSILE_SKIP4 ? ((MoveSkip4 - ago) & 3) == 0 : (MoveSkip2 ^ (ago & 1)) == 0;
             if (due)
                 StateControl(w);
+            record();
         },
         [&] { Net_RewindBack(rewound, numRewound); },
         [&] { return sprite[w].statnum == stat && User[w] == u; });
-    NNB_FfMoved(w, picnum, (int)(pp - Player), pp == Player + myconnectindex, tick, fx, fy, fz, steps, hitAt, 120 / synctics);
+    NNB_FfMoved(w, picnum, (int)(pp - Player), pp == Player + myconnectindex, tick, fx, fy, fz, steps, hitAt,
+                120 / synctics, path, pathCount);
 }
 
 // The sprites made since NNB_ZpWatch(): what the player's weapons made.

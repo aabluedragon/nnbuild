@@ -4202,6 +4202,13 @@ static void G_MoveProjectilesOn(void)
             continue;
         int32_t const tick = movefifoplc - 1;   // the tick being run
         vec3_t const from = sprite[spriteNum].xyz;
+        nnb_zppoint_t path[NNB_ZP_PATH] = {};
+        int pathCount = 0;
+        auto record = [&] {
+            if (pathCount < NNB_ZP_PATH)
+                path[pathCount++] = { sprite[spriteNum].x, sprite[spriteNum].y, sprite[spriteNum].z, sprite[spriteNum].sectnum, 0 };
+        };
+        record();
         net_rewound_t rewound[MAXPLAYERS];
         int numRewound = 0;
         // A step is the whole of what a tick does to it of its own, as to one
@@ -4225,10 +4232,12 @@ static void G_MoveProjectilesOn(void)
                 if (flying())
                     G_MoveWeapon(spriteNum);
                 event(EVENT_GAME);
+                record();
             },
             [&] { Net_RewindBack(rewound, numRewound); }, flying);
         // (Its last step is what the picture blends from, G_MoveWeapon's bpos.)
-        NNB_FfMoved(spriteNum, picnum, playerNum, playerNum == myconnectindex, tick, from.x, from.y, from.z, steps, hitAt, REALGAMETICSPERSEC);
+        NNB_FfMoved(spriteNum, picnum, playerNum, playerNum == myconnectindex, tick, from.x, from.y, from.z, steps, hitAt,
+                    REALGAMETICSPERSEC, path, pathCount);
     }
 }
 
@@ -9498,6 +9507,21 @@ static void G_FuryLockOnPlayers(void)
 
 void G_MoveWorld(void)
 {
+    static int const tickPerf = getenv("NNB_TICKPERF") != nullptr;
+    auto const timed = [&](char const *name, auto &&fn)
+    {
+        if (!tickPerf)
+        {
+            fn();
+            return;
+        }
+        double const start = timerGetFractionalTicks();
+        fn();
+        double const elapsed = timerGetFractionalTicks() - start;
+        if (elapsed >= 1.)
+            LOG_F(INFO, "worldperf: %-16s %.1f ms; sprites %d", name, elapsed, Numsprites);
+    };
+
     NNB_DukeWatchTick();
     G_RemoveVisibleEnemies();
     G_FuryRespawnItems();
@@ -9505,6 +9529,7 @@ void G_MoveWorld(void)
 
     X_OnEvent(EVENT_PREWORLD, -1, -1, 0);
 
+    double const pregameStart = tickPerf ? timerGetFractionalTicks() : 0;
     if (VM_HaveEvent(EVENT_PREGAME))
     {
         int i, p, j, k = MAXSTATUS - 1, pl;
@@ -9529,6 +9554,11 @@ void G_MoveWorld(void)
             }
         } while (k--);
     }
+    if (tickPerf)
+    {
+        double const elapsed = timerGetFractionalTicks() - pregameStart;
+        if (elapsed >= 1.) LOG_F(INFO, "worldperf: %-16s %.1f ms; sprites %d", "pregame events", elapsed, Numsprites);
+    }
 
     G_RecordOldSpritePos();
 
@@ -9536,24 +9566,25 @@ void G_MoveWorld(void)
     G_DoEffectorLights();
 #endif
 
-    G_MoveZombieActors();     //ST 2
-    G_MoveWeapons();          //ST 4
+    timed("zombies", [] { G_MoveZombieActors(); });     //ST 2
+    timed("weapons", [] { G_MoveWeapons(); });          //ST 4
 
-    G_MovePlayers();          //ST 10
+    timed("players", [] { G_MovePlayers(); });          //ST 10
 
-    G_MoveFallers();          //ST 12
-    G_MoveMisc();             //ST 5
+    timed("fallers", [] { G_MoveFallers(); });          //ST 12
+    timed("misc", [] { G_MoveMisc(); });                //ST 5
 
-    G_MoveActors();           //ST 1
-    G_MoveEffectors();        //ST 3
+    timed("actors", [] { G_MoveActors(); });            //ST 1
+    timed("effectors", [] { G_MoveEffectors(); });      //ST 3
 
     // [JM] Ideally, anything that moves another object should be after everything else
     // to prevent rubber-banding BS and jitter, so that's why these have been moved.
-    G_MoveStandables();       //ST 6
-    G_MoveTransports();       //ST 9
+    timed("standables", [] { G_MoveStandables(); });    //ST 6
+    timed("transports", [] { G_MoveTransports(); });    //ST 9
 
-    X_OnEvent(EVENT_WORLD, -1, -1, 0);
+    timed("world event", [] { X_OnEvent(EVENT_WORLD, -1, -1, 0); });
 
+    double const gameEventStart = tickPerf ? timerGetFractionalTicks() : 0;
     if (VM_HaveEvent(EVENT_GAME))
     {
         int i, p, j, k = MAXSTATUS-1, pl;
@@ -9579,12 +9610,17 @@ void G_MoveWorld(void)
         }
         while (k--);
     }
+    if (tickPerf)
+    {
+        double const elapsed = timerGetFractionalTicks() - gameEventStart;
+        if (elapsed >= 1.) LOG_F(INFO, "worldperf: %-16s %.1f ms; sprites %d", "game events", elapsed, Numsprites);
+    }
 
-    G_RefreshLights();
-    G_DoSectorAnimations();
-    G_MoveFX();               //ST 11
+    timed("lights", [] { G_RefreshLights(); });
+    timed("sectors", [] { G_DoSectorAnimations(); });
+    timed("effects", [] { G_MoveFX(); });               //ST 11
 
-    G_MoveProjectilesOn();    // NNBuild: what players fired, on by their lag (A_ProjectileCatchUp)
+    timed("projectiles", [] { G_MoveProjectilesOn(); }); // NNBuild: what players fired, on by their lag (A_ProjectileCatchUp)
 }
 
 // NNBuild crossplay: run only the actor-side half of Duke's world tic.

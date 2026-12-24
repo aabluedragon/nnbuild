@@ -2960,13 +2960,22 @@ void Bullet_CatchUp(int nBullet, int nPlayer)
     int32_t const tick = ExNet_PresentationTick();   // the tick being run
     vec3_t const from = sprite[nSprite].xyz;
     int16_t const picnum = sprite[nSprite].picnum;
+    nnb_zppoint_t path[NNB_ZP_PATH] = {};
+    int pathCount = 0;
+    auto record = [&] {
+        if (pathCount < NNB_ZP_PATH)
+            path[pathCount++] = { sprite[nSprite].x, sprite[nSprite].y, sprite[nSprite].z, sprite[nSprite].sectnum, 0 };
+    };
+    record();
     exnet_rewound_t rewound[EXNET_REWOUND_MAX];
     int numRewound = 0;
     int const hitAt = NNB_FfMove(
-        tick, steps, [&](int32_t at) { numRewound = ExNet_RewindOthersAt(nPlayer, at, rewound); }, [&] { BulletTick(nBullet); },
+        tick, steps, [&](int32_t at) { numRewound = ExNet_RewindOthersAt(nPlayer, at, rewound); },
+        [&] { BulletTick(nBullet); record(); },
         [&] { ExNet_RewindBack(rewound, numRewound); },
         [&] { return BulletList[nBullet].nSprite == nSprite && sprite[nSprite].statnum == 200; });
-    NNB_FfMoved(nSprite, picnum, nPlayer, nPlayer == nLocalPlayer, tick, from.x, from.y, from.z, steps, hitAt, 30);
+    NNB_FfMoved(nSprite, picnum, nPlayer, nPlayer == nLocalPlayer, tick, from.x, from.y, from.z, steps, hitAt,
+                30, path, pathCount);
 }
 
 void FuncBullet(int a, int UNUSED(b), int nRun)

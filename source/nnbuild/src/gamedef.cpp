@@ -30,9 +30,17 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "osd.h"
 
 #include "gamestructures.h"
+#include "microprofile.h"
 
 #include <string>
 #include <unordered_map>
+
+#if MICROPROFILE_ENABLED != 0
+MicroProfileToken g_eventTokens[MAXEVENTS];
+MicroProfileToken g_eventCounterTokens[MAXEVENTS];
+MicroProfileToken g_actorTokens[MAXTILES];
+MicroProfileToken g_statnumTokens[MAXSTATUS];
+#endif
 
 #define LINE_NUMBER (g_lineNumber << 12)
 

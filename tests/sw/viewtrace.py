@@ -376,6 +376,19 @@ def motion(fr, turn, cut=True):
 
 def analyse(frames, verbose=False, label="", keys=None, snap_counts=None):
     res = {"walk": [], "strafe": [], "turn": [], "mouse": [], "jump": [], "crouch": []}
+    # A deliberate mouse turn can be several degrees in one presentation
+    # interval at the game's input-tick rate. It is measured for smoothness
+    # above; don't also report those intentional steps as prediction snaps.
+    mouse_ranges = []
+    mouse_start = None
+    for t, action in (keys[1] if keys else []):
+        if action == "start":
+            mouse_start = t
+        elif action == "stop" and mouse_start is not None:
+            mouse_ranges.append((mouse_start, t))
+            mouse_start = None
+    if mouse_start is not None and frames:
+        mouse_ranges.append((mouse_start, frames[-1][0]))
     # stretches of one key
     i, n = 0, len(frames)
     segs = []
@@ -472,6 +485,8 @@ def analyse(frames, verbose=False, label="", keys=None, snap_counts=None):
     for q in range(len(steps)):
         lo, hi = max(0, q - 6), min(len(steps), q + 7)
         if any(not (0.5 * mdt <= dts[r] <= 1.5 * mdt) for r in range(max(0, q - 1), min(len(steps), q + 2))):
+            continue
+        if any(frames[q][0] < stop and frames[q + 1][0] > start for start, stop in mouse_ranges):
             continue
         around = [steps[r] for r in range(lo, hi) if r != q]
         if not around:

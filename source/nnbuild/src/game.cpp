@@ -11936,6 +11936,9 @@ static int G_DoMoveThings(void)
 static int G_DoMoveThings_(void)
 {
     int i, j;
+    static int const tickPerf = getenv("NNB_TICKPERF") != nullptr;
+    double const tickStart = tickPerf ? timerGetFractionalTicks() : 0;
+    double playerMs = 0, worldMs = 0;
 //    char ch;
 
     TRAVERSE_CONNECT(i)
@@ -12127,6 +12130,7 @@ static int G_DoMoveThings_(void)
             g_simKb[i] = g_player[i].ps->kickback_pic;
     }
 
+    double const playerStart = tickPerf ? timerGetFractionalTicks() : 0;
     for (PLAYING_PLAYERS(i))
     {
         // P_HandleTeamChange
@@ -12156,11 +12160,16 @@ static int G_DoMoveThings_(void)
             P_CheckSectors(i);
         }
     }
+    if (tickPerf)
+        playerMs = timerGetFractionalTicks() - playerStart;
 
     // Keep serving network ticks even before the first player enters.
     if (ud.pause_on == 0 && G_GetFirstPlayingPlayer() >= 0)
     {
+        double const worldStart = tickPerf ? timerGetFractionalTicks() : 0;
         G_MoveWorld();
+        if (tickPerf)
+            worldMs = timerGetFractionalTicks() - worldStart;
         if (!g_nnbAhead)   // (a script mod's own state is not in the game's)
             NNBJS_RunFixedUpdate(double(TICSPERFRAME) / TICRATE);
     }
@@ -12174,6 +12183,14 @@ static int G_DoMoveThings_(void)
     {
         G_AnimateWalls();
         A_MoveCyclers();
+    }
+
+    if (tickPerf)
+    {
+        double const elapsed = timerGetFractionalTicks() - tickStart;
+        if (elapsed >= 20.)
+            LOG_F(INFO, "tickperf: %.1f ms; player input %.1f ms; world %.1f ms; sprites %d",
+                  elapsed, playerMs, worldMs, Numsprites);
     }
 
 #if 0//POLYMER

@@ -287,6 +287,7 @@ static void G_ShowParameterHelp(void)
         "--stream-demo <address|folder>\tStream the matches live while they are played\n"
         "--stream-delay <seconds>\tSend the stream that much later\n"
         "--update\t\tReplace the program with the newest release\n"
+        "--server-auto-update\tDedicated server: update and restart when no players are connected\n"
         "--version\tSay which release this is\n"
         "-l#\t\tWarp to level #, see -v\n"
         "--level [#]\tWarp to level #\n"

@@ -52,6 +52,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define PACKET_TYPE_RESYNC_PIECE                    48  // state sync, host -> player: a piece of the state it takes in place
 #define PACKET_TYPE_RESYNC_DONE                     49  // state sync, player -> host: took it (or could not)
 #define PACKET_TYPE_SCORE_PING                      60  // scoreboard ping probe/echo (glue/nnbscore.h); not game state
+#define PACKET_TYPE_SKIN_POLICY                     50  // host's custom player skin policy
 
 #define PACKET_TYPE_NULL_PACKET                     127
 #define PACKET_TYPE_PLAYER_READY                    250

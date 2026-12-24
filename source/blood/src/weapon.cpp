@@ -2728,6 +2728,13 @@ static void WeaponCatchUp(PLAYER *pPlayer, int nSprite)
         return;
     int32_t const fx = pSprite->x, fy = pSprite->y, fz = pSprite->z;
     int const nPicnum = pSprite->picnum;
+    nnb_zppoint_t path[NNB_ZP_PATH] = {};
+    int pathCount = 0;
+    auto record = [&] {
+        if (pathCount < NNB_ZP_PATH)
+            path[pathCount++] = { pSprite->x, pSprite->y, pSprite->z, pSprite->sectnum, 0 };
+    };
+    record();
     NETREWOUND rewound[kMaxPlayers];
     int nRewound = 0;
     int const nHitAt = NNB_FfMove(
@@ -2737,9 +2744,18 @@ static void WeaponCatchUp(PLAYER *pPlayer, int nSprite)
                 actProcessMissileMove(nSprite);
             else
                 actProcessThingMove(nSprite);
+            record();
         },
         [&] { netRewindBack(rewound, nRewound); }, [&] { return sprite[nSprite].statnum == nStat; });
-    NNB_FfMoved(nSprite, nPicnum, pPlayer->nPlayer, pPlayer->nPlayer == myconnectindex, nTick, fx, fy, fz, nSteps, nHitAt, nTicksASecond);
+    NNB_FfMoved(nSprite, nPicnum, pPlayer->nPlayer, pPlayer->nPlayer == myconnectindex, nTick, fx, fy, fz, nSteps, nHitAt,
+                nTicksASecond, path, pathCount);
+    if (nFireLog >= 3 && pathCount > 1)
+    {
+        fprintf(stderr, "projectile route: sprite %d tick %d", nSprite, (int)nTick);
+        for (int n = 0; n < pathCount; n++)
+            fprintf(stderr, " %d:%d,%d,%d", path[n].sect, path[n].x, path[n].y, path[n].z);
+        fputc('\n', stderr);
+    }
 }
 
 static void WeaponProcessTick(PLAYER *pPlayer);

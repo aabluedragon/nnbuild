@@ -2615,7 +2615,9 @@ int G_EnterLevel(int gameMode)
         G_SetupFilenameBasedMusic(levelName, "endgame.map", ud.m_level_number);
         crossplayMapName = "endgame.map";
     }
-    else if (!VOLUMEONE && Menu_HaveUserMap())
+    // User maps are valid in the shareware build as well; the multiplayer
+    // rotation supplies maps made for its art set.
+    else if (Menu_HaveUserMap())
     {
         if (engineLoadBoard(boardfilename, 0, &pPlayer->pos, &lbang, &pPlayer->cursectnum) < 0)
         {
@@ -2700,7 +2702,10 @@ int G_EnterLevel(int gameMode)
         }
     }
 
-    if (RR && !(gameMode & MODE_DEMO))
+    // User maps may supply their own same-basename soundtrack, selected by
+    // G_SetupFilenameBasedMusic() above. The rotating RR CD playlist used to
+    // stop that track immediately after it started.
+    if (RR && !(gameMode & MODE_DEMO) && !Menu_HaveUserMap())
         S_PlayRRMusic();
 
     if (gameMode & (MODE_GAME|MODE_EOL))

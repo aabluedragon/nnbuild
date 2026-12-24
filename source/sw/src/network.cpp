@@ -554,6 +554,17 @@ int netgetpacket(int *ind, uint8_t* buf)
     {
         // I am the master
 
+        // A server owns this policy. Filter a player's proxy before forwarding
+        // it, so a client cannot bypass sv_allow_custom_skins by changing its
+        // local setting or sending a forged skin message.
+        if (len >= PACKET_PROXY_HEAD + 7 && buf[PACKET_PROXY_HEAD] == PACKET_TYPE_PLAYER_SKIN &&
+            buf[PACKET_PROXY_HEAD + 1] == 2 && !build_allowCustomPlayerSkins)
+        {
+            buf[PACKET_PROXY_HEAD + 1] = 0;
+            buf[PACKET_PROXY_HEAD + 2] = 0;
+            Bmemset(buf + PACKET_PROXY_HEAD + 3, 0, 4);
+        }
+
         // Rewrite the player index to be the sender's connection number
         nnb_writer_t sender = NNB_WriterAt(buf, len, 1);
         NNB_Put8(&sender, *ind);
@@ -2403,6 +2414,18 @@ getpackets(void)
 
     SW_ScorePingPulse();
 
+    static int32_t lastSkinPolicy = -1;
+    static ClockTicks lastSkinPolicyClock;
+    if (myconnectindex == connecthead && numplayers > 1 &&
+        (lastSkinPolicy != !!build_allowCustomPlayerSkins || totalclock - lastSkinPolicyClock >= 120 * 4))
+    {
+        lastSkinPolicy = !!build_allowCustomPlayerSkins;
+        lastSkinPolicyClock = totalclock;
+        SW_CrossplaySetSkinPolicy(lastSkinPolicy);
+        uint8_t policy[2] = { PACKET_TYPE_SKIN_POLICY, (uint8_t)lastSkinPolicy };
+        netbroadcastpacket(policy, sizeof(policy));
+    }
+
     while ((packbufleng = netgetpacket(&otherconnectindex, packbuf)) > 0)
     {
         switch (packbuf[0])
@@ -2687,10 +2710,20 @@ getpackets(void)
         case PACKET_TYPE_PLAYER_SKIN:
         {
             nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
-            int const isDuke = NNB_Get8(&r);
+            int const kind = NNB_Get8(&r);
             int const value = NNB_Get8(&r);
+            uint32_t const skinKey = packbufleng >= 7 ? NNB_Get32(&r) : 0;
             if (r.ok)
-                SW_CrossplayReceivePlayerSkin(otherconnectindex, isDuke, value);
+                SW_CrossplayReceivePlayerSkin(otherconnectindex, kind, value, skinKey);
+            break;
+        }
+
+        case PACKET_TYPE_SKIN_POLICY:
+        {
+            nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
+            int const allowCustomSkins = NNB_Get8(&r);
+            if (r.ok && otherconnectindex == connecthead)
+                SW_CrossplaySetSkinPolicy(allowCustomSkins);
             break;
         }
 

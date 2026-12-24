@@ -191,6 +191,8 @@ static void ctrlTestAids(GINPUT &input)
     static int const testFace = getenv("NNB_TESTFACE") ? atoi(getenv("NNB_TESTFACE")) : 0;
     static int const testFire = getenv("NNB_TESTFIRE") ? atoi(getenv("NNB_TESTFIRE")) : 0;
     static int const testWeapon = getenv("NNB_TESTWEAPON") ? atoi(getenv("NNB_TESTWEAPON")) : 0;
+    static int const testFireLog = getenv("NNB_FIRELOG") ? atoi(getenv("NNB_FIRELOG")) : 0;
+    static int lastFireLogInput = -1;
     static int const testRespawn = getenv("NNB_TESTRESPAWN") ? atoi(getenv("NNB_TESTRESPAWN")) : 0;
     static int const testCrouch = getenv("NNB_TESTCROUCH") ? atoi(getenv("NNB_TESTCROUCH")) : 0;
     if (!(testWalk | testFace | testFire | testWeapon | testRespawn | testCrouch) || !gMe || !gMe->pSprite || !gMe->pXSprite)
@@ -278,6 +280,15 @@ static void ctrlTestAids(GINPUT &input)
         gInput.newWeapon = testWeapon;
     if (testFire && ((nInput / 30) & 1) && (!bWeapon || gMe->curWeapon == testWeapon) && (!testFace || bFacing))
         gInput.buttonFlags.shoot = 1;
+    if (testFire && testFireLog >= 3 && (nInput % 30) == 0 && lastFireLogInput != nInput)
+    {
+        lastFireLogInput = nInput;
+        fprintf(stderr, "test fire: input %d weapon %d next %d has %d ammo", nInput, gMe->curWeapon, gMe->nextWeapon,
+                (unsigned)testWeapon < kWeaponMax ? gMe->hasWeapon[testWeapon] : 0);
+        for (int ammo = 0; ammo < 12; ammo++)
+            fprintf(stderr, " %d", gMe->ammoCount[ammo]);
+        fprintf(stderr, " facing %d shoot %d\n", bFacing, gInput.buttonFlags.shoot);
+    }
 }
 
 static nnb_liveinputclock_t s_inputClock;

@@ -78,7 +78,7 @@ enum
     NNB_AHEAD_WALLS       = 1024,
     NNB_AHEAD_SOUNDS      = 96,     // sounds and messages of one run
     NNB_AHEAD_KEEP_TICKS  = 120,    // what differed is shown from the run at most this many ticks after
-    NNB_AHEAD_BUDGET_PCT  = 15,     // of the time
+    NNB_AHEAD_BUDGET_PCT  = 10,     // of the time
     NNB_AHEAD_OWNERS      = 6,      // how far back a sprite's owners are followed
     NNB_AHEAD_HANDOVER_MS = 150,    // a sprite let go slides back to the match's in this time
     NNB_AHEAD_SPAWNS      = 1024,   // sprites made in one run, or by the match between two pictures
@@ -269,6 +269,7 @@ typedef struct
     struct drawn_t
     {
         int16_t owner, tile;
+        int16_t sect;
         int32_t born, x, y, z;
         float vx, vy, vz;
         double at;
@@ -292,9 +293,9 @@ typedef struct
     // went (<v> a ms, from <ms>): the slide is worked out at the next
     // picture (pend), from where it would be then.
     // <born>: the stand-in's (its record in drawn[]).
-    struct handover_t { int16_t sprite; int32_t tick; int32_t x, y, z; int64_t at; bool drawn; float vx, vy, vz; double ms; int32_t born; } handover[NNB_AHEAD_HANDOVERS];
+    struct handover_t { int16_t sprite, sect; int32_t tick; int32_t x, y, z; int64_t at; bool drawn; float vx, vy, vz; double ms; int32_t born; } handover[NNB_AHEAD_HANDOVERS];
     int      numHandover;
-    struct pend_t { int16_t sprite; int32_t tick; int32_t x, y, z; float vx, vy, vz; double at; uint32_t ms; int32_t born; } pend[NNB_AHEAD_HANDOVERS];
+    struct pend_t { int16_t sprite, sect; int32_t tick; int32_t x, y, z; float vx, vy, vz; double at; uint32_t ms; int32_t born; } pend[NNB_AHEAD_HANDOVERS];
     int      numPend;
     // Made in the run's last tick (not in ts[0]): where the game draws them
     // at the start of that tick, blended from as from ts[0].
@@ -1071,6 +1072,7 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
     {
         auto const &t1 = a.ts[1][best];
         int32_t x = t1.t.x, y = t1.t.y, z = t1.t.z;
+        int16_t sect = t1.t.sectnum;
         // Where the last picture drew it (NNB_AheadKeepWay): one made in
         // the run's last tick and drawn past it was further on than the
         // run's two ticks have it, and the match's rocket, slid over from
@@ -1084,7 +1086,7 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
         {
             auto const &d = a.drawn[a.drawnNow][m];
             if (d.owner == t1.owner && d.born == t1.born)
-                x = d.x, y = d.y, z = d.z, at = d.when, drawn = true, dr = &d;
+                x = d.x, y = d.y, z = d.z, sect = d.sect, at = d.when, drawn = true, dr = &d;
         }
         for (int m = 0; m < a.numTs[0] && !drawn; m++)   // as it was drawn: blended (NNB_AheadAddTsprites)
             if (NNB_AheadSameTs(a.ts[0][m], t1))
@@ -1092,9 +1094,10 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
                 x = NNB_AheadBlend(a.ts[0][m].t.x, x, a.smooth);
                 y = NNB_AheadBlend(a.ts[0][m].t.y, y, a.smooth);
                 z = NNB_AheadBlend(a.ts[0][m].t.z, z, a.smooth);
+                sect = a.ts[0][m].t.sectnum;
                 break;
             }
-        a.handover[a.numHandover++] = { (int16_t)i, tick, x, y, z, at, dr && dr->moving, dr ? dr->vx : 0.f, dr ? dr->vy : 0.f, dr ? dr->vz : 0.f, dr ? dr->at : 0.0,
+        a.handover[a.numHandover++] = { (int16_t)i, sect, tick, x, y, z, at, dr && dr->moving, dr ? dr->vx : 0.f, dr ? dr->vy : 0.f, dr ? dr->vz : 0.f, dr ? dr->at : 0.0,
                                         t1.born };
     }
     else
@@ -1457,13 +1460,22 @@ static inline void NNB_AheadHandOver(nnb_ahead_t &a)
         // ticks carried on fell 220 units in one picture.)
         if (o.drawn && a.numPend < NNB_AHEAD_HANDOVERS)
         {
-            a.pend[a.numPend++] = { o.sprite, o.tick, o.x, o.y, o.z, o.vx, o.vy, o.vz, o.ms, ms, o.born };
+            a.pend[a.numPend++] = { o.sprite, o.sect, o.tick, o.x, o.y, o.z, o.vx, o.vy, o.vz, o.ms, ms, o.born };
             if (a.log)
                 fprintf(stderr, "ahead: sprite %d slides over from the stand-in in %u ms, from the next picture at %u ms\n", o.sprite, ms,
                         (unsigned)timerGetTicks());
             continue;
         }
-        NNB_ZpCatchUpBy(o.sprite, o.tick, o.x - x, o.y - y, o.z - z, ms, true);
+        if (o.sect != t1.sectnum && (unsigned)o.sect < (unsigned)numsectors && (unsigned)t1.sectnum < (unsigned)numsectors)
+        {
+            nnb_zppoint_t path[2] = {
+                { o.x, o.y, o.z, o.sect, 0 },
+                { x, y, z, t1.sectnum, 0 },
+            };
+            NNB_ZpCatchUpPath(o.sprite, o.tick, path, 2, ms);
+        }
+        else
+            NNB_ZpCatchUpBy(o.sprite, o.tick, o.x - x, o.y - y, o.z - z, ms, true);
         if (a.log)
             fprintf(stderr, "ahead: sprite %d slides over from the stand-in by %d %d %d in %u ms at %u ms\n", o.sprite, o.x - x, o.y - y, o.z - z,
                     ms, (unsigned)timerGetTicks());
@@ -1782,7 +1794,7 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, bool afterPicture)
 // (glue/nnbzeroping.h); this player's own the run showed is slid over by the
 // run (NNB_AheadSeeMatch).
 static inline void NNB_FfMoved(int i, int picnum, int player, bool mine, int32_t tick, int32_t fx, int32_t fy, int32_t fz, int steps, int hitAt,
-                               int ticksASecond)
+                               int ticksASecond, nnb_zppoint_t const *path = nullptr, int pathCount = 0)
 {
     static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;   // testing aid
     if (hitAt)
@@ -1792,7 +1804,13 @@ static inline void NNB_FfMoved(int i, int picnum, int player, bool mine, int32_t
         return;
     }
     if (!mine || !(NNB_ZpShown() & NNB_ZPF_PROJECTILES))
-        NNB_ZpCatchUp(i, tick, fx, fy, fz, steps * 1000 / ticksASecond);
+    {
+        uint32_t const ms = steps * 1000 / ticksASecond;
+        if (pathCount > 1)
+            NNB_ZpCatchUpPath(i, tick, path, pathCount, ms);
+        else
+            NNB_ZpCatchUp(i, tick, fx, fy, fz, ms);
+    }
     else if ((unsigned)i < MAXSPRITES)
     {
         NNB_Ahead().movedOnMs[i] = (uint16_t)min(steps * 1000 / max(ticksASecond, 1), 65535);
@@ -1919,9 +1937,16 @@ static inline int32_t NNB_AheadFloorMoved(int sect, int32_t x, int32_t y, int32_
         if (a.sect[k].sect == sect)
         {
             int32_t const match = getflorzofslopeptr((usectorptr_t)&a.sect[k].match, x, y);
-            if (z > match + 256 || match - z > reach)
+            int32_t const drawn = getflorzofslope(sect, x, y);
+            // A player can ride a fast lift farther than <reach> from the
+            // match's floor in one prediction run. Accept the drawn floor as
+            // well: otherwise the camera alternates between riding the lift
+            // and staying behind as the lift crosses that threshold.
+            bool const nearMatch = z <= match + 256 && match - z <= reach;
+            bool const nearDrawn = z <= drawn + 256 && drawn - z <= reach;
+            if (!nearMatch && !nearDrawn)
                 return 0;
-            return getflorzofslope(sect, x, y) - match;
+            return drawn - match;
         }
     return 0;
 }
@@ -2027,13 +2052,22 @@ static inline void NNB_AheadKeepWay(nnb_ahead_t &a)
                 for (int m = 0; m < numPrev; m++)
                     if (prev[m].owner == owner && prev[m].born == o.born && prev[m].moving)
                     {
-                        o.x = prev[m].x, o.y = prev[m].y, o.z = prev[m].z;
+                        o.x = prev[m].x, o.y = prev[m].y, o.z = prev[m].z, o.sect = prev[m].sect;
                         o.vx = prev[m].vx, o.vy = prev[m].vy, o.vz = prev[m].vz, o.at = prev[m].at;
                         break;
                     }
                 double const dt = clamp(now - o.at, 0.0, 250.0);
                 int32_t const ex = o.x + (int32_t)(o.vx * dt), ey = o.y + (int32_t)(o.vy * dt), ez = o.z + (int32_t)(o.vz * dt);
-                NNB_ZpCatchUpBy(owner, o.tick, ex - tsprite[j].x, ey - tsprite[j].y, ez - tsprite[j].z, o.ms, true);
+                if (o.sect != tsprite[j].sectnum && (unsigned)o.sect < (unsigned)numsectors && (unsigned)tsprite[j].sectnum < (unsigned)numsectors)
+                {
+                    nnb_zppoint_t path[2] = {
+                        { ex, ey, ez, o.sect, 0 },
+                        { tsprite[j].x, tsprite[j].y, tsprite[j].z, tsprite[j].sectnum, 0 },
+                    };
+                    NNB_ZpCatchUpPath(owner, o.tick, path, 2, o.ms);
+                }
+                else
+                    NNB_ZpCatchUpBy(owner, o.tick, ex - tsprite[j].x, ey - tsprite[j].y, ez - tsprite[j].z, o.ms, true);
                 if (a.log)
                     fprintf(stderr, "ahead: sprite %d slides over from the stand-in by %d %d %d in %u ms at %.1f ms\n", owner, ex - tsprite[j].x,
                             ey - tsprite[j].y, ez - tsprite[j].z, o.ms, now);
@@ -2064,7 +2098,7 @@ static inline void NNB_AheadKeepWay(nnb_ahead_t &a)
                         tsprite[k].z += dz;
                 }
         auto &c = cur[numCur++];
-        c = { (int16_t)owner, entry.pic, born, tsprite[j].x, tsprite[j].y, tsprite[j].z, 0, 0, 0,
+        c = { (int16_t)owner, entry.pic, tsprite[j].sectnum, born, tsprite[j].x, tsprite[j].y, tsprite[j].z, 0, 0, 0,
               now, a.runs, false, (int64_t)(a.runInputEnd - 2) * 65536 + a.smooth, offset };
         if (p && dt > 0.5 && dt < 200)
         {

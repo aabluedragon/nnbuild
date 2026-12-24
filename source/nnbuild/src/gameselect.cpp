@@ -37,6 +37,7 @@
 
 #include <string>
 #include <vector>
+#include <chrono>
 
 #ifdef _WIN32
 # include <io.h>
@@ -48,6 +49,9 @@
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+extern void Net_StoreProcessArgs(int32_t argc, char const * const *argv);
+extern void Net_RestartForUpdate(void);
 
 #ifdef _WIN32
 # include <direct.h>
@@ -1784,6 +1788,10 @@ static char const **gs_filterArgv(int argc, char const * const * argv, int *outA
     int forceMenu = 0;
     for (int i = 0; i < argc; i++)
     {
+        // This launcher-only flag has already been consumed by app_main and is
+        // retained in the original argv for a dedicated server restart.
+        if (!Bstrcasecmp(argv[i], "--server-auto-update"))
+            continue;
         const char *inlineValue = NULL;
         // Duke's legacy -l/-v parser only understands attached numbers.
         // Present a single canonical form for every public spelling:
@@ -2040,7 +2048,8 @@ static char const **gs_filterArgv(int argc, char const * const * argv, int *outA
         if (netInlineValue && netInlineValue[0])
             out[n++] = netInlineValue;
         for (int i = netArgStart + 1; i < argc; ++i)
-            out[n++] = argv[i];
+            if (Bstrcasecmp(argv[i], "--server-auto-update"))
+                out[n++] = argv[i];
     }
     out[n] = NULL;
     *outArgc = n;
@@ -2415,6 +2424,38 @@ static void gs_tell(char const *text, bool box)
 
 static bool gs_updateTell(char const *what, int64_t got, int64_t all)
 {
+    extern bool gs_serverAutoUpdateEnabled;
+    if (gs_serverAutoUpdateEnabled)
+    {
+        using clock = std::chrono::steady_clock;
+        static clock::time_point last = clock::now();
+        static int64_t lastGot = -1;
+        static int lastPart = -1;
+        auto const now = clock::now();
+        int const part = all > 0 ? (int)(min(got, all) * 100 / all) : -1;
+        if (part != lastPart || now - last >= std::chrono::seconds(1))
+        {
+            double const seconds = std::chrono::duration<double>(now - last).count();
+            double const speed = seconds > 0 && lastGot >= 0 ? max<int64_t>(0, got - lastGot) / seconds : 0;
+            double const eta = speed > 0 && all > got ? (all - got) / speed : 0;
+            char bar[21];
+            int const filled = all > 0 ? clamp((int)(20 * min(got, all) / all), 0, 20) : 0;
+            for (int i = 0; i < 20; ++i) bar[i] = i < filled ? '#' : '-';
+            bar[20] = 0;
+            char line[256];
+            if (all > 0)
+                Bsnprintf(line, sizeof(line), "%s [%s] %3d%% %.1f/%.1f MB %.2f MB/s ETA %02d:%02d",
+                          what, bar, part, (double)got / 1048576.0, (double)all / 1048576.0,
+                          speed / 1048576.0, (int)eta / 60, (int)eta % 60);
+            else
+                Bsnprintf(line, sizeof(line), "%s [%s] %.1f MB downloaded", what, bar, (double)max<int64_t>(0, got) / 1048576.0);
+            LOG_F(INFO, "Dedicated server update: %s", line);
+            last = now;
+            lastGot = got;
+            lastPart = part;
+        }
+        return true;
+    }
 #ifndef _WIN32
     if (!isatty(1))
         return true;
@@ -2425,6 +2466,43 @@ static bool gs_updateTell(char const *what, int64_t got, int64_t all)
     return true;
 #else
     return gs_demoTell(what, got, all);
+#endif
+}
+
+bool gs_serverAutoUpdateEnabled;
+static void gs_serverAutoUpdateTick(void)
+{
+#ifdef __EMSCRIPTEN__
+    return;
+#else
+    if (!gs_serverAutoUpdateEnabled || networkmode != MMULTI_MODE_MS || myconnectindex != connecthead)
+        return;
+
+    int remotePlayers = 0;
+    for (int i = 0; i < numplayers && i < MAXPLAYERS; ++i)
+        if (i != myconnectindex && mmulti_slotconnected(i))
+            ++remotePlayers;
+    if (remotePlayers)
+        return;
+
+    static bool checked;
+    static uint32_t nextCheck;
+    uint32_t const now = timerGetTicks();
+    if (checked && (int32_t)(now - nextCheck) < 0)
+        return;
+
+    checked = true;
+    nextCheck = now + (uint32_t)(timerGetClockRate() * 60 * 15);
+    LOG_F(INFO, "Dedicated server auto-update: checking for NNBuild updates; no players are connected.");
+    nnb_update_t const u = NNB_Update(gs_updateTell);
+    LOG_F(INFO, "Dedicated server auto-update: %s", u.text.c_str());
+    if (u.result == nnb_update_t::UPDATED)
+    {
+        LOG_F(INFO, "Dedicated server auto-update: restarting with the updated executable and the same server configuration.");
+        Net_RestartForUpdate();
+    }
+    else if (u.result == nnb_update_t::LATEST)
+        nextCheck = now + (uint32_t)(timerGetClockRate() * 60 * 60);
 #endif
 }
 
@@ -2488,6 +2566,24 @@ int app_main(int32_t argc, char const * const * argv)
     for (int i = 1; i < argc; ++i)
         if (!Bstrcmp(argv[i], "--editor-mcp") || !Bstrcasecmp(argv[i], "-masterserver"))
             return Duke_app_main(argc, argv);
+    Net_StoreProcessArgs(argc, argv);
+
+    bool autoUpdateRequested = false, dedicatedRequested = false;
+    for (int i = 1; i < argc; ++i)
+    {
+        autoUpdateRequested |= !Bstrcasecmp(argv[i], "--server-auto-update");
+        dedicatedRequested |= !Bstrcasecmp(argv[i], "--dedicated") || !Bstrcasecmp(argv[i], "-dd") ||
+                              !Bstrcasecmp(argv[i], "--headless") || !Bstrcasecmp(argv[i], "-hl") ||
+                              !Bstrcasecmp(argv[i], "-console");
+    }
+    if (autoUpdateRequested && dedicatedRequested)
+    {
+        gs_serverAutoUpdateEnabled = true;
+        mmulti_setidlecallback(gs_serverAutoUpdateTick);
+        LOG_F(INFO, "Dedicated server auto-update is enabled; updates run only when no remote players are connected.");
+    }
+    else if (autoUpdateRequested)
+        LOG_F(WARNING, "--server-auto-update requires --dedicated or --headless; automatic updates are disabled.");
     gs_updateArgs(argc, argv);
 
     if (gs_debugModeRequested(argc, argv))

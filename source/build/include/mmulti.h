@@ -177,6 +177,9 @@ void mmulti_sendstream(int other, const unsigned char *bufptr, int messleng);
 int mmulti_getstream(int *other, unsigned char *bufptr, int capacity);
 int mmulti_getpacket(int *other, unsigned char *bufptr);
 int mmulti_getpacket_sized(int *other, unsigned char *bufptr, int capacity);
+// Called from the shared packet pump so host services can run while no remote
+// player is connected.
+void mmulti_setidlecallback(void (*callback)(void));
 // Pumps the transport until at most <limit> reliable messages are still on
 // their way (0: until all are delivered). pump (NULL: handleevents) runs each
 // time round, to keep the window alive. Returns 0 if nothing was acknowledged

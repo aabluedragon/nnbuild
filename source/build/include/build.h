@@ -1276,11 +1276,19 @@ int32_t artCrossplayForeignDataCount(void);
 int32_t artCrossplayReadForeignDataEntry(char const *entryName, char **data, int32_t *size, char *sourcePath, size_t sourcePathSize);
 int32_t artCrossplayReadForeignGameDataEntry(int32_t game, char const *entryName, char **data, int32_t *size, char *sourcePath, size_t sourcePathSize);
 int32_t artCrossplayHasForeignGameData(int32_t game);
+// Dedicated server policy: allow clients to select custom player skins.
+extern int32_t build_allowCustomPlayerSkins;
 int16_t artCrossplayLoadForeignGameTile(int32_t game, int16_t sourceTile);
 int16_t artCrossplayReserveTile(int32_t xsize, int32_t ysize);
 // As above, but recoloured through the source game's own alternate palette, for
 // art the source game draws at a non-zero pal (Duke's assault troopers are 22).
 int16_t artCrossplayLoadForeignGameTilePal(int32_t game, int16_t sourceTile, int32_t sourcePal);
+// Load one tile from a player's local skin ART package. Skin tiles are cached
+// separately per skin key, so two players can use different art for the same
+// source tile without changing the map's or another player's tile mapping.
+int16_t artCrossplayLoadCustomPlayerTile(uint32_t skinKey, char const *containerPath, char const *artFile,
+                                         int16_t sourceTile);
+uint32_t artCrossplayCustomPlayerArtKey(char const *containerPath, char const *artFile, int16_t sourceTile);
 int32_t artCrossplayForeignTileLoaded(int32_t index, int32_t *game, int16_t *sourceTile, int16_t *sourcePal,
                                       int16_t *destTile);
 void    artCrossplayResetLevel(void);

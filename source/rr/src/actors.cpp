@@ -3306,13 +3306,22 @@ void A_ProjectileCatchUp(int const spriteNum, int const playerNum)
     int32_t const tick = movefifoplc - 1;   // the tick being run
     vec3_t const from = *(vec3_t const *)&sprite[spriteNum];
     int16_t const picnum = sprite[spriteNum].picnum;
+    nnb_zppoint_t path[NNB_ZP_PATH] = {};
+    int pathCount = 0;
+    auto record = [&] {
+        if (pathCount < NNB_ZP_PATH)
+            path[pathCount++] = { sprite[spriteNum].x, sprite[spriteNum].y, sprite[spriteNum].z, sprite[spriteNum].sectnum, 0 };
+    };
+    record();
     net_rewound_t rewound[MAXPLAYERS];
     int numRewound = 0;
     int const hitAt = NNB_FfMove(
-        tick, steps, [&](int32_t at) { numRewound = Net_RewindOthersAt(playerNum, at, rewound); }, [&] { G_MoveWeapon(spriteNum); },
+        tick, steps, [&](int32_t at) { numRewound = Net_RewindOthersAt(playerNum, at, rewound); },
+        [&] { G_MoveWeapon(spriteNum); record(); },
         [&] { Net_RewindBack(rewound, numRewound); },
         [&] { return sprite[spriteNum].statnum == STAT_PROJECTILE && sprite[spriteNum].picnum == picnum; });
-    NNB_FfMoved(spriteNum, picnum, playerNum, playerNum == myconnectindex, tick, from.x, from.y, from.z, steps, hitAt, REALGAMETICSPERSEC);
+    NNB_FfMoved(spriteNum, picnum, playerNum, playerNum == myconnectindex, tick, from.x, from.y, from.z, steps, hitAt,
+                REALGAMETICSPERSEC, path, pathCount);
 }
 
 

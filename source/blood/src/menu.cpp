@@ -5016,7 +5016,11 @@ void StartNetGame(CGameMenuItemChain *pItem)
     gPacketStartGame.itemWeaponSettings = itemNetGameCycleItemWeapon.m_nFocus;
     gPacketStartGame.bAutoTeams = itemNetGameBoolAutoTeams.at20;
     gPacketStartGame.nSpawnProtection = itemNetGameCycleSpawnProtection.m_nFocus;
-    gPacketStartGame.nSpawnWeapon = itemNetGameCycleSpawnWeapon.m_nFocus;
+    // The command-line setting seeds this menu control when a user opens the
+    // multiplayer screen. A dedicated --startnow host calls StartNetGame
+    // directly, before that menu control is initialized, so apply it here as
+    // well instead of silently falling back to the control's default value.
+    gPacketStartGame.nSpawnWeapon = gMultiSpawnWeapon >= 0 ? gMultiSpawnWeapon : itemNetGameCycleSpawnWeapon.m_nFocus;
 
     gPacketStartGame.monsterSettings = itemNetMonsterSettings.m_nFocus;
     gPacketStartGame.monsterQuantity = ClipRange(itemNetMonsterQuantity.nValue, 0, 4);

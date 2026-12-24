@@ -726,6 +726,35 @@ struct artCrossplayForeignTileRemap
 static artCrossplayForeignTileRemap g_crossplayForeignTileRemap[MAXTILES];
 static int32_t g_crossplayForeignTileRemapCount;
 
+// Skin art is a visual override, not part of map art. Keep a separate source
+// tile mapping for each package so two players can use different artwork for
+// the same player-frame tile. ART payloads are cached by package and are
+// discarded at map changes; copied tiles live in the regular generated-tile
+// list and are discarded there too.
+static constexpr int ART_CROSSPLAY_CUSTOM_SKIN_DATA_SLOTS = 32;
+static constexpr int ART_CROSSPLAY_CUSTOM_SKIN_TILE_SLOTS = 16384;
+
+struct artCrossplayCustomSkinData
+{
+    uint32_t key;
+    uint64_t lastUse;
+    char path[BMAX_PATH];
+    char artFile[BMAX_PATH];
+    char *data;
+    int32_t size;
+};
+
+struct artCrossplayCustomSkinTile
+{
+    uint32_t key;
+    int16_t sourceTile;
+    int16_t destTile;
+};
+
+static artCrossplayCustomSkinData g_crossplayCustomSkinData[ART_CROSSPLAY_CUSTOM_SKIN_DATA_SLOTS];
+static artCrossplayCustomSkinTile g_crossplayCustomSkinTiles[ART_CROSSPLAY_CUSTOM_SKIN_TILE_SLOTS];
+static uint64_t g_crossplayCustomSkinUseClock;
+
 static int16_t artCrossplayRemapTile(int16_t tile);
 
 static void artCrossplayEnsureLevelStateInitialized(void)
@@ -2923,6 +2952,157 @@ int16_t artCrossplayLoadForeignGameTile(int32_t game, int16_t sourceTile)
     return artCrossplayLoadForeignGameTilePal(game, sourceTile, 0);
 }
 
+int16_t artCrossplayLoadCustomPlayerTile(uint32_t skinKey, char const *containerPath, char const *artFile,
+                                         int16_t sourceTile)
+{
+    if (!skinKey || !containerPath || !containerPath[0] || !artFile || !artFile[0] ||
+        (unsigned)sourceTile >= MAXUSERTILES)
+        return -1;
+
+    artCrossplayEnsureLevelStateInitialized();
+
+    // The table size is a power of two. A short probe keeps the per-sprite,
+    // per-frame lookup cheap, even when a match uses many distinct packages.
+    uint32_t const first = (skinKey ^ ((uint32_t)(uint16_t)sourceTile * 0x9e3779b9u)) &
+                           (ART_CROSSPLAY_CUSTOM_SKIN_TILE_SLOTS - 1);
+    artCrossplayCustomSkinTile *tileEntry = NULL;
+    for (uint32_t probe = 0; probe < ART_CROSSPLAY_CUSTOM_SKIN_TILE_SLOTS; ++probe)
+    {
+        auto &entry = g_crossplayCustomSkinTiles[(first + probe) & (ART_CROSSPLAY_CUSTOM_SKIN_TILE_SLOTS - 1)];
+        if (!entry.key)
+        {
+            tileEntry = &entry;
+            break;
+        }
+        if (entry.key == skinKey && entry.sourceTile == sourceTile)
+            return entry.destTile;
+    }
+
+    if (!tileEntry)
+        return -1;
+
+    artCrossplayCustomSkinData *dataSlot = NULL;
+    artCrossplayCustomSkinData *oldestSlot = NULL;
+    for (auto &entry : g_crossplayCustomSkinData)
+    {
+        if (entry.key == skinKey && !Bstrcasecmp(entry.path, containerPath) && !Bstrcasecmp(entry.artFile, artFile))
+        {
+            dataSlot = &entry;
+            break;
+        }
+        if (!entry.key && !dataSlot)
+            dataSlot = &entry;
+        if (!oldestSlot || entry.lastUse < oldestSlot->lastUse)
+            oldestSlot = &entry;
+    }
+
+    if (!dataSlot)
+        dataSlot = oldestSlot;
+
+    if (dataSlot->key != skinKey || Bstrcasecmp(dataSlot->path, containerPath) || Bstrcasecmp(dataSlot->artFile, artFile))
+    {
+        DO_FREE_AND_NULL(dataSlot->data);
+        dataSlot->key = 0;
+        dataSlot->size = 0;
+        if (!artCrossplayReadContainerEntryStrict(containerPath, artFile, &dataSlot->data, &dataSlot->size) ||
+            !dataSlot->data || dataSlot->size <= 0)
+        {
+            DO_FREE_AND_NULL(dataSlot->data);
+            dataSlot->path[0] = dataSlot->artFile[0] = 0;
+            return -1;
+        }
+        dataSlot->key = skinKey;
+        Bstrncpyz(dataSlot->path, containerPath, sizeof(dataSlot->path));
+        Bstrncpyz(dataSlot->artFile, artFile, sizeof(dataSlot->artFile));
+    }
+    dataSlot->lastUse = ++g_crossplayCustomSkinUseClock;
+
+    uint32_t diskPicanm = 0;
+    if (!artCrossplayReadDiskPicanmFromArtBuffer(dataSlot->data, dataSlot->size, sourceTile, &diskPicanm))
+        return -1;
+
+    int32_t startOffset = 0, endOffset = 0;
+    artCrossplayAnimOffsetsFromDiskPicanm(diskPicanm, &startOffset, &endOffset);
+    int32_t const frameCount = endOffset - startOffset + 1;
+    if (frameCount <= 0 || frameCount > (int32_t)ARRAY_SIZE(g_crossplayGeneratedTiles) - g_crossplayGeneratedTileCount ||
+        frameCount > (int32_t)ARRAY_SIZE(g_crossplayCustomSkinTiles))
+        return -1;
+
+    for (int32_t offset = startOffset; offset <= endOffset; ++offset)
+        if ((unsigned)(sourceTile + offset) >= MAXUSERTILES)
+            return -1;
+
+    int16_t const destBase = artCrossplayFindFreeTileRange(startOffset, endOffset);
+    if (destBase < 0)
+        return -1;
+
+    int32_t copiedCount = 0;
+    for (int32_t offset = startOffset; offset <= endOffset; ++offset)
+    {
+        int16_t const destTile = (int16_t)(destBase + offset);
+        if (!artCrossplayCopyTileFromArtBuffer(dataSlot->data, dataSlot->size, (int16_t)(sourceTile + offset),
+                                               destTile, NULL))
+            break;
+
+        g_crossplayGeneratedTiles[g_crossplayGeneratedTileCount++] = destTile;
+        ++copiedCount;
+    }
+
+    if (copiedCount != frameCount)
+    {
+        for (int32_t copied = copiedCount - 1; copied >= 0; --copied)
+            tileDelete((int16_t)(destBase + startOffset + copied));
+        g_crossplayGeneratedTileCount -= copiedCount;
+        return -1;
+    }
+
+    // Record every frame in the source tile's animation range. A later call
+    // for a neighbouring animation frame can then use the same copied range.
+    for (int32_t offset = startOffset; offset <= endOffset; ++offset)
+    {
+        uint32_t const hash = (skinKey ^ ((uint32_t)(uint16_t)(sourceTile + offset) * 0x9e3779b9u)) &
+                              (ART_CROSSPLAY_CUSTOM_SKIN_TILE_SLOTS - 1);
+        for (uint32_t probe = 0; probe < ART_CROSSPLAY_CUSTOM_SKIN_TILE_SLOTS; ++probe)
+        {
+            auto &entry = g_crossplayCustomSkinTiles[(hash + probe) & (ART_CROSSPLAY_CUSTOM_SKIN_TILE_SLOTS - 1)];
+            if (!entry.key || (entry.key == skinKey && entry.sourceTile == sourceTile + offset))
+            {
+                entry = { skinKey, (int16_t)(sourceTile + offset), (int16_t)(destBase + offset) };
+                break;
+            }
+        }
+    }
+
+    return destBase;
+}
+
+uint32_t artCrossplayCustomPlayerArtKey(char const *containerPath, char const *artFile, int16_t sourceTile)
+{
+    if (!containerPath || !containerPath[0] || !artFile || !artFile[0] || (unsigned)sourceTile >= MAXUSERTILES)
+        return 0;
+
+    char *data = NULL;
+    int32_t size = 0;
+    if (!artCrossplayReadContainerEntryStrict(containerPath, artFile, &data, &size) || !data || size <= 0)
+    {
+        DO_FREE_AND_NULL(data);
+        return 0;
+    }
+
+    uint32_t diskPicanm = 0;
+    if (!artCrossplayReadDiskPicanmFromArtBuffer(data, size, sourceTile, &diskPicanm))
+    {
+        Xfree(data);
+        return 0;
+    }
+    UNREFERENCED_PARAMETER(diskPicanm);
+
+    uint32_t key = Bcrc32(data, size, 0);
+    key = Bcrc32(artFile, Bstrlen(artFile), key);
+    Xfree(data);
+    return key ? key : 1;
+}
+
 // Claims a blank tile of the given size for the caller to render into, and marks
 // it taken so the generated-art allocator above cannot hand the same slot out
 // again.  Duke's security-camera feeds use this: each viewscreen owns one tile
@@ -3243,6 +3423,13 @@ void artCrossplayResetLevel(void)
 
     g_crossplayGeneratedTileCount = 0;
     g_crossplayForeignTileRemapCount = 0;
+    for (auto &entry : g_crossplayCustomSkinData)
+    {
+        DO_FREE_AND_NULL(entry.data);
+        entry = {};
+    }
+    Bmemset(g_crossplayCustomSkinTiles, 0, sizeof(g_crossplayCustomSkinTiles));
+    g_crossplayCustomSkinUseClock = 0;
     g_crossplayPreparedMapArt = 0;
     Bmemset(g_crossplayTileRemap, 0xff, sizeof(g_crossplayTileRemap));
     Bmemset(g_crossplayOriginalMapSectorCeilingPicnum, 0xff, sizeof(g_crossplayOriginalMapSectorCeilingPicnum));

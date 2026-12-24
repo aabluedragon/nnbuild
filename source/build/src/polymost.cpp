@@ -746,7 +746,9 @@ void polymost_setColorCorrection(vec4f_t const &colorCorrection)
 
 void polymost_setTexturePosSize(vec4f_t const &texturePosSize)
 {
-    if (gl.currentShaderProgramID != polymost1CurrentShaderProgramID)
+    if (gl.currentShaderProgramID != polymost1CurrentShaderProgramID ||
+        (texturePosSize.x == polymost1TexturePosSize.x && texturePosSize.y == polymost1TexturePosSize.y &&
+         texturePosSize.z == polymost1TexturePosSize.z && texturePosSize.w == polymost1TexturePosSize.w))
         return;
 
     polymost1TexturePosSize = texturePosSize;
@@ -1002,6 +1004,8 @@ void polymost_initdrawpoly(void)
         glBufferData(GL_ARRAY_BUFFER, drawpolyVertsBufferLength*sizeof(float)*5, NULL, GL_STREAM_DRAW);
     }
 
+    buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
+    polymost_resetVertexPointers();
     buildgl_bindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
@@ -3199,6 +3203,8 @@ static void polymost_updaterotmat(void)
         multiplyMatrix4f(matrix, udmatrix);
         multiplyMatrix4f(matrix, tiltmatrix);
 #endif
+        if (Bmemcmp(polymost1RotMatrix, matrix, sizeof(matrix)) == 0)
+            return;
         Bmemcpy(polymost1RotMatrix, matrix, sizeof(matrix));
         glUniformMatrix4fv(polymost1RotMatrixLoc, 1, false, polymost1RotMatrix);
     }
@@ -3214,6 +3220,8 @@ static void polymost_identityrotmat(void)
             0.f, 0.f, 1.f, 0.f,
             0.f, 0.f, 0.f, 1.f,
         };
+        if (Bmemcmp(polymost1RotMatrix, matrix, sizeof(matrix)) == 0)
+            return;
         Bmemcpy(polymost1RotMatrix, matrix, sizeof(matrix));
         glUniformMatrix4fv(polymost1RotMatrixLoc, 1, false, polymost1RotMatrix);
     }
@@ -3269,6 +3277,17 @@ void polymost_startBufferedDrawing(int nn)
         {
             polymost_resetVertexPointers();
             glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 5 * drawpolyVertsBufferLength, NULL, GL_STREAM_DRAW);
+            // The non-persistent WebGL path appends each small polygon batch to this
+            // buffer. Orphan the color buffer at the same time so its vertex range
+            // stays in step with the positions and texture coordinates.
+#if defined(__EMSCRIPTEN__)
+            if (kexColorVBO)
+            {
+                buildgl_bindBuffer(GL_ARRAY_BUFFER, kexColorVBO);
+                glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 4 * drawpolyVertsBufferLength, NULL, GL_STREAM_DRAW);
+                buildgl_bindBuffer(GL_ARRAY_BUFFER, drawpolyVertsID);
+            }
+#endif
             drawpolyVertsOffset = 0;
         }
     }
@@ -3285,10 +3304,50 @@ void polymost_bufferVert(vec3f_t const v, vec2f_t const t)
 
 void polymost_finishBufferedDrawing(int mode)
 {
-    polymost_resetVertexPointers();
+    // The shared drawpoly VBO pointers stay valid across polygons. Model and
+    // voxel renderers restore them when they return, while a stream-buffer
+    // reallocation restores them in polymost_startBufferedDrawing(). Repeating
+    // these client-pointer calls for every polygon forces WebGL emulation to
+    // rebuild the same attributes before every draw.
 
     if (!persistentStreamBuffer)
     {
+#if defined(__EMSCRIPTEN__)
+        // Keep a stream of small WebGL batches in the current VBO backing store.
+        // glBufferData(data) for every wall/plane both allocates a new backing store
+        // and copies the vertices through Emscripten's GL bridge. Reserve the range
+        // here and orphan the VBO only when the frame stream runs out of space.
+        GLsizeiptr const vertexByteOffset = (GLsizeiptr)drawpolyVertsOffset * sizeof(float) * 5;
+        GLsizeiptr const vertexByteCount = (GLsizeiptr)drawpolyVertsCnt * sizeof(float) * 5;
+        glBufferSubData(GL_ARRAY_BUFFER, vertexByteOffset, vertexByteCount, drawpolyVerts);
+        if (kexColorsEnabled)
+        {
+            if (!kexColorVBO)
+            {
+                glGenBuffers(1, &kexColorVBO);
+                buildgl_bindBuffer(GL_ARRAY_BUFFER, kexColorVBO);
+                glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 4 * drawpolyVertsBufferLength, NULL, GL_STREAM_DRAW);
+            }
+            else
+                buildgl_bindBuffer(GL_ARRAY_BUFFER, kexColorVBO);
+
+            glBufferSubData(GL_ARRAY_BUFFER, (GLsizeiptr)drawpolyVertsOffset * sizeof(float) * 4,
+                            (GLsizeiptr)drawpolyVertsCnt * sizeof(float) * 4, kexColors);
+            glColorPointer(4, GL_FLOAT, 0, 0);
+            glEnableClientState(GL_COLOR_ARRAY);
+            buildgl_bindBuffer(GL_ARRAY_BUFFER, drawpolyVertsID);
+        }
+        glDrawArrays(mode, drawpolyVertsOffset, drawpolyVertsCnt);
+        if (kexColorsEnabled)
+        {
+            glDisableClientState(GL_COLOR_ARRAY);
+            glColor4f(kexCurColor[0], kexCurColor[1], kexCurColor[2], kexCurColor[3]);
+            kexColorsEnabled = 0;
+        }
+        drawpolyVertsOffset += drawpolyVertsCnt;
+        drawpolyVertsCnt = 0;
+        return;
+#else
         // Orphan-and-upload: replace the whole VBO with just this batch via glBufferData
         // (a fresh backing store), so the driver never has to sync against pending GPU
         // reads. glBufferSubData into an in-use buffer forces a full GPU sync (semaphore
@@ -3315,6 +3374,7 @@ void polymost_finishBufferedDrawing(int mode)
         drawpolyVertsOffset = 0;
         drawpolyVertsCnt = 0;
         return;
+#endif
     }
 
     glDrawArrays(mode, drawpolyVertsOffset, drawpolyVertsCnt);
@@ -4014,7 +4074,8 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
 
     if (skyclamphack) method |= DAMETH_CLAMPED;
 
-    buildgl_outputDebugMessage(3, "polymost_drawpoly(dpxy:%p, n:%d, method_:%X), method: %X", dpxy, n, method_, method);
+    if (glinfo.debugoutput && r_polymostDebug >= 3)
+        buildgl_outputDebugMessage(3, "polymost_drawpoly(dpxy:%p, n:%d, method_:%X), method: %X", dpxy, n, method_, method);
 
     pthtyp *pth = our_texcache_fetch(method | (videoGetRenderMode() == REND_POLYMOST && polymost_useindexedtextures() ? DAMETH_INDEXED : 0));
 
@@ -4687,7 +4748,8 @@ static void polymost_domost(float x0, float y0, float x1, float y1, float y0top 
 {
     int const dir = (x0 < x1);
 
-    buildgl_outputDebugMessage(3, "polymost_domost(x0:%f, y0:%f, x1:%f, y1:%f, y0top:%f, y0bot:%f, y1top:%f, y1bot:%f)",
+    if (glinfo.debugoutput && r_polymostDebug >= 3)
+        buildgl_outputDebugMessage(3, "polymost_domost(x0:%f, y0:%f, x1:%f, y1:%f, y0top:%f, y0bot:%f, y1top:%f, y1bot:%f)",
                                   x0, y0, x1, y1, y0top, y0bot, y1top, y1bot);
 
     y0top -= DOMOST_OFFSET;
@@ -4780,14 +4842,21 @@ static void polymost_domost(float x0, float y0, float x1, float y1, float y0top 
         float const n[2] = { ((dm0.y - cy[0]) * dx) - ((dm0.x - n0.x) * cv[0]),
                              ((dm0.y - cy[1]) * dx) - ((dm0.x - n0.x) * cv[1]) };
 
-        float const fnx[2] = { dm0.x + ((n[0] / d[0]) * (dm1.x - dm0.x)),
-                               dm0.x + ((n[1] / d[1]) * (dm1.x - dm0.x)) };
+        // Most spans do not intersect either clip edge. Keep the two divides
+        // out of that common path; the tests below already reject those spans.
+        if ((Bfabsf(d[0]) > Bfabsf(n[0])) && (d[0] * n[0] >= 0.f))
+        {
+            float const fnx = dm0.x + ((n[0] / d[0]) * (dm1.x - dm0.x));
+            if ((fnx > n0.x) && (fnx < n1.x))
+                spx[scnt] = fnx, spt[scnt++] = 0;
+        }
 
-        if ((Bfabsf(d[0]) > Bfabsf(n[0])) && (d[0] * n[0] >= 0.f) && (fnx[0] > n0.x) && (fnx[0] < n1.x))
-            spx[scnt] = fnx[0], spt[scnt++] = 0;
-
-        if ((Bfabsf(d[1]) > Bfabsf(n[1])) && (d[1] * n[1] >= 0.f) && (fnx[1] > n0.x) && (fnx[1] < n1.x))
-            spx[scnt] = fnx[1], spt[scnt++] = 1;
+        if ((Bfabsf(d[1]) > Bfabsf(n[1])) && (d[1] * n[1] >= 0.f))
+        {
+            float const fnx = dm0.x + ((n[1] / d[1]) * (dm1.x - dm0.x));
+            if ((fnx > n0.x) && (fnx < n1.x))
+                spx[scnt] = fnx, spt[scnt++] = 1;
+        }
 
         //Nice hack to avoid full sort later :)
         if ((scnt >= 2) && (spx[scnt-1] < spx[scnt-2]))
@@ -5596,7 +5665,8 @@ static void polymost_internal_nonparallaxed(vec2f_t n0, vec2f_t n1, float ryp0, 
     polymost_kexsurf_t const kexsurf_wall = polymost_kexsurf;
     polymost_kexsurf = { 2, n0, n1, x0, x1, ryp0, ryp1, sectnum, -1, !have_floor };
 
-    buildgl_outputDebugMessage(3, "polymost_internal_nonparallaxed(n0:{x:%f, y:%f}, n1:{x:%f, y:%f}, ryp0:%f, ryp1:%f, x0:%f, x1:%f, y0:%f, y1:%f, sectnum:%d)",
+    if (glinfo.debugoutput && r_polymostDebug >= 3)
+        buildgl_outputDebugMessage(3, "polymost_internal_nonparallaxed(n0:{x:%f, y:%f}, n1:{x:%f, y:%f}, ryp0:%f, ryp1:%f, x0:%f, x1:%f, y0:%f, y1:%f, sectnum:%d)",
                                   n0.x, n0.y, n1.x, n1.y, ryp0, ryp1, x0, x1, y0, y1, sectnum);
 
     if (globalorientation & 64)
@@ -6128,7 +6198,8 @@ static void polymost_drawalls(int32_t const bunch)
     auto const sec = (usectorptr_t)&sector[sectnum];
     float const fglobalang = fix16_to_float(qglobalang);
 
-    buildgl_outputDebugMessage(3, "polymost_drawalls(bunch:%d)", bunch);
+    if (glinfo.debugoutput && r_polymostDebug >= 3)
+        buildgl_outputDebugMessage(3, "polymost_drawalls(bunch:%d)", bunch);
 
     //DRAW WALLS SECTION!
     for (bssize_t z=bunchfirst[bunch]; z>=0; z=bunchp2[z])
