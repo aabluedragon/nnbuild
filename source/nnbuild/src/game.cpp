@@ -11385,7 +11385,10 @@ MAIN_LOOP_RESTART:
         Net_HostAdvertise();
         // A late joiner tells the master it's ready to receive the snapshot,
         // so the master doesn't stream it before this loop is pumping packets.
-        if (g_netLateJoiner == 1 && !(ud.gm & MODE_GAME))
+        // It can already be in game mode by the time the late-join announce
+        // arrives; the main loop still pumps the network there, so do not gate
+        // the ready packet on MODE_GAME.
+        if (g_netLateJoiner == 1)
             Net_SendLateJoinReady();
 
         if (g_netServerConsole && !Mcp_UsesStdin())
