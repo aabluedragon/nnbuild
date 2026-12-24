@@ -9339,6 +9339,12 @@ static void G_DisplayLogo(void)
             if (!KB_KeyWaiting() && g_noLogoAnim == 0)
             {
                 Net_GetPackets();
+                // This packet pump can receive a late-join announce after
+                // the logo branch was entered. Do not start the blocking
+                // animation with the host already waiting for our snapshot
+                // reader.
+                if (g_netLateJoiner)
+                    return;
                 G_PlayAnim("logo.anm",5);
                 IFISSOFTMODE G_FadePalette(0,0,0,63);
                 KB_FlushKeyboardQueue();
