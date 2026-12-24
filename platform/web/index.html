@@ -1558,7 +1558,23 @@ var Module = {
       if (at > 0 && Module.ENV) Module.ENV[pair.slice(0, at)] = pair.slice(at + 1);
     }
   }],
-  print: line => { addLog(line); console.log(line); },
+  print: line => {
+    addLog(line);
+    console.log(line);
+    // A joining game has no level to draw until the host answers. Without an
+    // explicit status the canvas is therefore black while WebTransport or
+    // WebRTC is being negotiated, which looks like the page has crashed. Keep
+    // the page's loading overlay up until the network handshake completes.
+    if (joinAddress && started) {
+      if (line.includes('Waiting for the server - retrying')) {
+        overlay.hidden = false;
+        choices.hidden = true;
+        setStatus('Connecting to ' + joinAddress + '…');
+      } else if (line.includes('Multiplayer initialized.')) {
+        overlay.hidden = true;
+      }
+    }
+  },
   printErr: line => { addLog(line); console.warn(line); },
   setStatus: text => { if (!started && !storeReady && text) setStatus(loading); },
   onRuntimeInitialized: () => {
