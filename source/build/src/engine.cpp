@@ -976,8 +976,9 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
 
     static int const yaxDetailLogMs = getenv("NNB_YAXDETAILLOG") ? atoi(getenv("NNB_YAXDETAILLOG")) : 0;
     double const yaxDetailStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
-    double yaxDetailScanMs = 0.0, yaxDetailFakeMs = 0.0;
-    double yaxDetailPortalMs = 0.0, yaxDetailMasksMs = 0.0;
+    double yaxDetailScanMs = 0.0, yaxDetailFakeMs = 0.0, yaxDetailDiscoverMs = 0.0;
+    double yaxDetailPortalMs = 0.0, yaxDetailMasksMs = 0.0, yaxDetailSpritesMs = 0.0;
+    double yaxDetailCopyMs = 0.0, yaxDetailBaseMs = 0.0;
 
     static uint8_t havebunch[bitmap_size(YAX_MAXBUNCHES)];
 
@@ -1061,12 +1062,14 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
             {
                 // found bunches -- need to fake-draw
 
+                double discoverStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
                 yax_scanbunches(bbeg, numhere, (uint8_t *)gotsector);
 
                 qsort(&bunches[cf][bbeg], numhere, sizeof(int16_t), &yax_cmpbunches);
 
                 if (numhere > 1 && lev != YAX_MAXDRAWS-1)
                     Bmemset(lgotsector, 0, sizeof(lgotsector));
+                if (yaxDetailLogMs) yaxDetailDiscoverMs += timerGetFractionalTicks() - discoverStart;
 
                 for (bnchcnt=bbeg; bnchcnt < bbeg+numhere; bnchcnt++)
                 {
@@ -1200,12 +1203,16 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
 
                 if (!scansector_collectsprites)
                     spritesortcnt = 0;
+                double copyStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
                 yax_copytsprites();
+                if (yaxDetailLogMs) yaxDetailCopyMs += timerGetFractionalTicks() - copyStart;
                 yaxdebug("nm0 l%d: DRAWN (bn %2d) sec %4d,%3d tspr, %.3f ms",
                          yax_globallev-YAX_MAXDRAWS, j, k, spritesortcnt,
                          (double)(1000*(timerGetPerformanceCounter()-t))/u64tickspersec);
 
+                double spriteStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
                 SpriteAnimFunc(globalposx, globalposy, globalposz, globalang, smoothr);
+                if (yaxDetailLogMs) yaxDetailSpritesMs += timerGetFractionalTicks() - spriteStart;
                 double maskStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
                 renderDrawMasks();
                 if (yaxDetailLogMs) yaxDetailMasksMs += timerGetFractionalTicks() - maskStart;
@@ -1226,18 +1233,25 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
     scansector_collectsprites = 0;
 
     // draw base level
+    double baseStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
     renderDrawRoomsQ16(globalposx,globalposy,globalposz,qglobalang,horiz,
               osectnum + MAXSECTORS*didmirror);
 //    if (scansector_collectsprites)
 //        spritesortcnt = 0;
+    if (yaxDetailLogMs) yaxDetailBaseMs += timerGetFractionalTicks() - baseStart;
+    double copyStart = yaxDetailLogMs ? timerGetFractionalTicks() : 0.0;
     yax_copytsprites();
+    if (yaxDetailLogMs) yaxDetailCopyMs += timerGetFractionalTicks() - copyStart;
 
     if (yaxDetailLogMs)
     {
         double const elapsed = timerGetFractionalTicks() - yaxDetailStart;
         if (elapsed >= yaxDetailLogMs)
-            LOG_F(INFO, "yaxdetail: %.2f ms total; scans %.2f, fake %.2f, portal draws %.2f, masks %.2f ms",
-                  elapsed, yaxDetailScanMs, yaxDetailFakeMs, yaxDetailPortalMs, yaxDetailMasksMs);
+            LOG_F(INFO, "yaxdetail: %.2f ms total; scans %.2f, discover %.2f, fake %.2f, portal draws %.2f, sprites %.2f, copies %.2f, masks %.2f, base %.2f, rest %.2f ms",
+                  elapsed, yaxDetailScanMs, yaxDetailDiscoverMs, yaxDetailFakeMs, yaxDetailPortalMs,
+                  yaxDetailSpritesMs, yaxDetailCopyMs, yaxDetailMasksMs, yaxDetailBaseMs,
+                  elapsed - yaxDetailScanMs - yaxDetailDiscoverMs - yaxDetailFakeMs - yaxDetailPortalMs
+                          - yaxDetailSpritesMs - yaxDetailCopyMs - yaxDetailMasksMs - yaxDetailBaseMs);
     }
     yaxdebug("DRAWN base level sec %d,%3d tspr, %.3f ms", osectnum,
              spritesortcnt, (double)(1000*(timerGetPerformanceCounter()-t))/u64tickspersec);
