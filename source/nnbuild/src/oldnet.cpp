@@ -2467,6 +2467,13 @@ static void Net_ParsePackets_(void)
                 Net_NoteLateJoinProgress();
                 g_netLateJoiner = 1;
                 g_noLogo = 1;  // Straight into the game once the snapshot lands.
+                // The announcement itself is proof that the client is
+                // receiving packets. Reply now instead of waiting for the
+                // game loop: a browser can still be in startup/logo code,
+                // where waiting for the first frame would deadlock this
+                // handshake. The transport queues the reliable snapshot until
+                // the normal packet pump resumes.
+                Net_SendLateJoinReady();
                 break;
             }
             case PACKET_TYPE_SNAPSHOT_CHUNK:
