@@ -105,6 +105,7 @@ bool ExNet_AheadTint(int r, int g, int b)
 static nnb_aheadgame_t const g_exAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
     nullptr, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, nullptr, nullptr, nullptr, Ahead_InputsSeen, Ahead_ShowTint,
+    30, nullptr, nullptr,
 };
 
 // Right after a picture (the main loop): the second part of a run.

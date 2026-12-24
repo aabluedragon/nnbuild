@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Check actual rendered poses, including the first server-confirmed pictures."""
+import math
+import os
+import re
+import sys
+
+game, path = sys.argv[1:]
+stars = game == "sw"
+launches = []
+camera = None
+voices = 0
+with open(path, errors="replace") as log:
+    for line in log:
+        if line.startswith("viewlog:") and " xy " in line:
+            camera = tuple(map(int, line.split(" xy ")[1].split()[:2]))
+        elif line.startswith("Local voice started: sound 7 "):
+            voices += 1
+        elif line.startswith("zeroping shown:"):
+            shot = re.search(r"tick (\d+) key 8:(\d+) ", line)
+            if shot and int(shot[2]) == (2102 if stars else 2605):
+                if not launches or launches[-1][0] != shot[1]:
+                    launches.append((shot[1], {}))
+        elif line.startswith("tswatch:") and launches and camera:
+            s = line.split()
+            if s[14] != "4":
+                continue
+            distance = math.hypot(int(s[7]) - camera[0], int(s[8]) - camera[1])
+            launches[-1][1].setdefault(float(s[2]), []).append(distance)
+
+def fail(message):
+    sys.exit(f"FAIL {game} {message} in {path}")
+
+if len(launches) != (4 if stars else 5):
+    fail(f"unexpected number of volleys ({len(launches)})")
+if not stars and os.getenv("PR_VOICES") == "1" and voices != len(launches):
+    fail(f"heard {voices} RPG sounds for {len(launches)} launches")
+samples = 0
+for tick, frames in launches:
+    if not frames:
+        fail(f"no visible flight from tick {tick}")
+    first = next(iter(frames.values()))
+    if stars:
+        # SW actually spawns a spread of three, 750 units ahead of the eye.
+        if len(first) != 3 or any(abs(d - 750) > 4 for d in first):
+            fail(f"incorrect initial star spread at tick {tick}: {first}")
+    else:
+        if not (first[0] < 128 and max(d[0] for d in frames.values()) > 9000):
+            fail(f"incomplete flight at tick {tick}")
+        previous = None
+        for ms, distance in frames.items():
+            if len(distance) != 1:
+                fail(f"duplicate rocket at {ms} ms")
+            if previous:
+                dt, dx = ms - previous[0], distance[0] - previous[1]
+                # A rocket travels 320 units/tick. Allow a full tick of
+                # phase noise plus render scheduling, never a lag-sized jump.
+                if dx < -128 or dx > 9.6 * dt + 480:
+                    fail(f"rocket moved {dx:.0f} units in {dt:.1f} ms at {ms} ms")
+            previous = ms, distance[0]
+    samples += len(frames)
+print(f"PASS {game} {len(launches)} launches and {samples} rendered frames")

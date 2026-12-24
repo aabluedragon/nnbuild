@@ -1328,8 +1328,12 @@ void P_PreviewFire(int32_t tick, input_t const &input)
     if (work != KNEE_WEAPON && (p->ammo_amount[weapon] <= 0 || (localWeapon && q.ammo_amount[weapon] <= 0)))
         return;
 
-    int const sound = PWEAPON(playerNum, weapon, FireDelay) > 8 || work == HANDBOMB_WEAPON || work == TRIPBOMB_WEAPON
-                          ? PWEAPON(playerNum, weapon, InitialSound) : PWEAPON(playerNum, weapon, FireSound);
+    int sound = PWEAPON(playerNum, weapon, FireDelay) > 8 || work == HANDBOMB_WEAPON || work == TRIPBOMB_WEAPON
+                    ? PWEAPON(playerNum, weapon, InitialSound) : PWEAPON(playerNum, weapon, FireSound);
+    // The stock RPG plays its sound in A_Shoot, outside the weapon's
+    // FireSound field. Give that sample the same press identity as the shot.
+    if (!sound && !FURY && work == RPG_WEAPON && PWEAPON(playerNum, weapon, Shoots) == RPG)
+        sound = RPG_SHOOT;
     if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks(), 0, g_player[connecthead].movefifoend)
         && sound > 0 && S_PreviewWeaponSound(sound, p->i) >= 0)
         NNB_FireSoundPlayed(feedback, sound);

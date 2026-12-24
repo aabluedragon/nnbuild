@@ -638,7 +638,16 @@ static bool s_repredictTrigger;
 
 void Net_PostponeTrigger(int32_t tick)
 {
-    NNB_Zp().effects.postpone(tick);
+    auto &event = NNB_FireFeedback().at(tick);
+    // The host can move a press several times. Each replacement still
+    // belongs to the original click, including its launch and its sample.
+    if (event.accepted < 0 && NNB_FireOrigin(event, event.weapon, tick) >= 0)
+    {
+        event.postponed = true;
+        NNB_Zp().effects.postpone(event.shot);
+    }
+    else
+        NNB_Zp().effects.postpone(tick);
     if (movefifoplc <= tick && tick < g_dukePredict.cursor)
         s_repredictTrigger = true;
 }

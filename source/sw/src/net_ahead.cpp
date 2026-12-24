@@ -216,9 +216,19 @@ static uint32_t Ahead_InputsSeen(void)
     return n;
 }
 
+static vec3_t Ahead_LaunchStep(int i)
+{
+    auto const *u = User[i];
+    if (!u || (sprite[i].statnum != STAT_MISSILE && sprite[i].statnum != STAT_MISSILE_SKIP4))
+        return {};
+    // move_missile integrates change * numtics / 8, including z.
+    return { (u->xchange * synctics) >> 3, (u->ychange * synctics) >> 3, (u->zchange * synctics) >> 3 };
+}
+
 static nnb_aheadgame_t const g_swAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
     nullptr, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen,
+    nullptr, 120 / synctics, nullptr, Ahead_LaunchStep,
 };
 
 // Right after a picture (the main loop): the second part of a run.

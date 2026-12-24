@@ -749,6 +749,8 @@ static void Proj_ShowHit(hitdata_t const &hit, int const projecTile, int const z
 // <spark> (Ion Fury: Aftershock).
 static void Proj_HideShown(int const playerNum, int const hitSprite, int const a, int const b = -1, int const spark = -1)
 {
+    if (g_nnbAhead && playerNum == myconnectindex)
+        NNB_AheadHitscanImpact(a, b);
     if (playerNum != myconnectindex || numplayers < 2 || !g_nnbZeroPing || oldnet_predicting || g_nnbAhead)
         return;
     if (NNB_ZpMatchHit(movefifoplc - 1, hitSprite >= 0 && Proj_Bleeds(hitSprite)))

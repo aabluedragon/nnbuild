@@ -1886,6 +1886,11 @@ static void A_ShowShotAhead(int const spriteNum, int const playerNum, int const 
 // before, its sprites <a> and <b> are left out of the picture.
 static void Proj_HideShown(int const playerNum, bool const blood, int const a, int const b)
 {
+    if (g_nnbAhead && playerNum == myconnectindex)
+    {
+        NNB_AheadHitscanImpact(a, b);
+        return;
+    }
     if ((unsigned)playerNum >= MAXPLAYERS || !P_WeaponIsShown(playerNum) || !NNB_ZpMatchHit(movefifoplc - 1, blood))
         return;
     NNB_ZpHide(a);

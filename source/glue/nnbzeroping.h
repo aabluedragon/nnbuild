@@ -88,6 +88,10 @@ typedef struct
     uint8_t snap;               // sector coordinate space changed at this point
 } nnb_zppoint_t;
 
+// Two planes of the same portal, in the coordinates of their own rooms.
+struct nnb_zplink_t { int32_t dx, dy, entryZ, exitZ; };
+using nnb_zplinkfn_t = bool (*)(nnb_zppoint_t const &, nnb_zppoint_t const &, nnb_zplink_t *);
+
 typedef struct
 {
     int32_t  tick;              // the tick it was made in
@@ -133,6 +137,7 @@ typedef struct
     // runs something of a sprite's own (NNB_ZpCauseBegin).
     int16_t cause1[MAXSPRITES];
     int causeNow1;
+    nnb_zplinkfn_t linkedRooms;  // games that use warp sprites instead of YAX
 } nnb_zeroping_t;
 
 // One for the whole program, in the engine (engine.cpp): the engine's sprite
@@ -251,6 +256,8 @@ static inline bool NNB_ZpTrorTransition(nnb_zppoint_t const &a, nnb_zppoint_t co
 {
     if ((unsigned)a.sect >= (unsigned)numsectors || (unsigned)b.sect >= (unsigned)numsectors || a.sect == b.sect)
         return false;
+    if (g_nnbZp.linkedRooms && g_nnbZp.linkedRooms(a, b, nullptr))
+        return true;
     // A fast projectile can pass through more than one stacked room during
     // one game tick, so its consecutive samples need not be direct YAX
     // neighbors. Walk the vertical chain from both sampled XY positions.
@@ -271,20 +278,48 @@ static inline bool NNB_ZpTrorTransition(nnb_zppoint_t const &a, nnb_zppoint_t co
     return false;
 }
 
-// Sample the simulated route. A portal transition changes the coordinate
-// frame between two samples; interpolating, or switching halfway through the
-// tick, can put the projectile on the far side before it has crossed. Hold
-// the last valid point for that sample and enter the new sector at the next
-// sample boundary.
+// Interpolate the actual distance to the portal in a single coordinate
+// space. Convert back to the destination room only on crossing its plane.
+static inline bool NNB_ZpLinkSample(nnb_zppoint_t const &a, nnb_zppoint_t const &b, int fraction, nnb_zppoint_t &out)
+{
+    nnb_zplink_t link;
+    if (!g_nnbZp.linkedRooms || a.sect == b.sect || (unsigned)a.sect >= (unsigned)numsectors
+        || (unsigned)b.sect >= (unsigned)numsectors || !g_nnbZp.linkedRooms(a, b, &link))
+        return false;
+    int64_t const before = (int64_t)a.z - link.entryZ, after = (int64_t)b.z - link.exitZ;
+    if ((before > 0 && after > 0) || (before < 0 && after < 0))
+        return false;
+    auto blend = [fraction](int64_t p, int64_t q) { return p + (((q - p) * fraction) >> 16); };
+    int64_t const z = blend(before, after);
+    bool const crossed = before > 0 ? z <= 0 : z >= 0;
+    out.x = (int32_t)(blend(a.x, (int64_t)b.x - link.dx) + (crossed ? link.dx : 0));
+    out.y = (int32_t)(blend(a.y, (int64_t)b.y - link.dy) + (crossed ? link.dy : 0));
+    out.z = (int32_t)(z + (crossed ? link.exitZ : link.entryZ));
+    out.sect = crossed ? b.sect : a.sect;
+    out.snap = 0;
+    return true;
+}
+
+// For teleports without an explicit transform, hold the last valid point
+// until the next sample. Never blend across unrelated coordinate spaces.
 static inline nnb_zppoint_t NNB_ZpPathSample(nnb_zppoint_t const *path, int count, int64_t phase)
 {
+    if (!path || count <= 0)
+        return { 0, 0, 0, -1, 0 };
+    if (phase <= 0)
+        return path[0];
     int const segments = count - 1;
-    int const segment = min<int>((int)(phase >> 16), segments - 1);
+    if (phase >= ((int64_t)segments << 16))
+        return path[segments];
+    int const segment = (int)(phase >> 16);
     int64_t fraction = phase & 65535;
     nnb_zppoint_t const &a = path[segment];
     nnb_zppoint_t const &b = path[segment + 1];
     if (b.snap)
-        fraction = 0;
+    {
+        nnb_zppoint_t sample;
+        return NNB_ZpLinkSample(a, b, (int)fraction, sample) ? sample : a;
+    }
     return {
         a.x + (int32_t)(((int64_t)b.x - a.x) * fraction >> 16),
         a.y + (int32_t)(((int64_t)b.y - a.y) * fraction >> 16),
@@ -300,6 +335,27 @@ static inline nnb_zppoint_t NNB_ZpPathSample(nnb_zppoint_t const *path, int coun
 // space. Mark sector changes that are too large for one normal movement step
 // as portal snaps; the tolerance is relative to this projectile's actual
 // per-tick movement, not a fixed map-scale distance.
+// Play the recorded path at twice normal speed, then cover the remaining
+// distance to this frame's moving target. Ending at the original final
+// sample would add a full latency's worth of travel in one frame at expiry.
+static inline nnb_zppoint_t NNB_ZpCatchPose(nnb_zpcatch_t const &c, nnb_zppoint_t target, uint32_t age)
+{
+    if (c.pathCount < 2 || age >= c.ms)
+        return target;
+    int const segments = c.pathCount - 1;
+    if (age * 2 <= c.ms)
+        return NNB_ZpPathSample(c.path, c.pathCount, ((int64_t)age * segments << 17) / c.ms);
+    auto const &last = c.path[segments];
+    if (NNB_ZpTrorTransition(last, target))
+    {
+        nnb_zppoint_t sample;
+        int const phase = (int)(((int64_t)(age * 2 - c.ms) << 16) / age);
+        return NNB_ZpLinkSample(last, target, phase, sample) ? sample : target;
+    }
+    nnb_zppoint_t const tail[] = { last, target };
+    return NNB_ZpPathSample(tail, 2, ((int64_t)(age * 2 - c.ms) << 16) / age);
+}
+
 static inline void NNB_ZpCatchUpPath(int i, int32_t tick, nnb_zppoint_t const *path, int count, uint32_t ms)
 {
     if ((unsigned)i >= MAXSPRITES || !path || count < 2 || count > NNB_ZP_PATH || !ms)
@@ -389,13 +445,17 @@ static inline void NNB_ZpCatchTsprites(uint32_t now)
         int16_t drawSect = sprite[c.sprite].sectnum;
         if (c.pathCount > 1)
         {
-            int const segments = c.pathCount - 1;
-            int64_t const phase = ((int64_t)age * segments << 16) / c.ms;
-            nnb_zppoint_t const point = NNB_ZpPathSample(c.path, c.pathCount, phase);
-            drawSect = point.sect;
-            ox = point.x - sprite[c.sprite].x;
-            oy = point.y - sprite[c.sprite].y;
-            oz = point.z - sprite[c.sprite].z;
+            for (int j = 0; j < spritesortcnt; ++j)
+                if (tsprite[j].owner == c.sprite && !NNB_AheadTsMade(j))
+                {
+                    auto const &t = tsprite[j];
+                    auto const point = NNB_ZpCatchPose(c, { t.x, t.y, t.z, t.sectnum, 0 }, age);
+                    drawSect = point.sect;
+                    ox = point.x - t.x;
+                    oy = point.y - t.y;
+                    oz = point.z - t.z;
+                    break;
+                }
         }
         // Where it is drawn: its first tsprite, or (not in the picture) the
         // sprite where it is, as far off.
@@ -413,8 +473,6 @@ static inline void NNB_ZpCatchTsprites(uint32_t now)
             {
                 tsprite[j].x += ox;
                 tsprite[j].y += oy;
-                if (first && (unsigned)drawSect < (unsigned)numsectors)
-                    tsprite[j].sectnum = drawSect;
                 if (first || (unsigned)tsprite[j].sectnum >= (unsigned)numsectors
                     || tsprite[j].z < getflorzofslope(tsprite[j].sectnum, tsprite[j].x, tsprite[j].y) - 256)
                     tsprite[j].z += oz;
@@ -426,6 +484,21 @@ static inline void NNB_ZpCatchTsprites(uint32_t now)
                     // render in the wrong stacked layer during catch-up; the
                     // x/y/z can then appear to jump to a different room.
                     dx = tsprite[j].x, dy = tsprite[j].y, dz = tsprite[j].z;
+                    if (!c.pathCount)
+                        drawSect = tsprite[j].sectnum;
+                    int16_t actual = drawSect;
+                    updatesectorz(dx, dy, dz, &actual);
+                    if ((unsigned)actual < (unsigned)numsectors)
+                        drawSect = actual;
+                    if ((unsigned)drawSect < (unsigned)numsectors)
+                        tsprite[j].sectnum = drawSect;
+                }
+                if ((unsigned)drawSect < (unsigned)numsectors && !bitmap_test(gotsector, drawSect))
+                {
+                    if (!anyHidden)
+                        memset(hide, 0, sizeof(hide));
+                    anyHidden = true;
+                    hide[j] = 1;
                 }
                 first = false;
             }
@@ -711,8 +784,33 @@ static inline void NNB_ZpHideTsprites(void)
 {
     if (g_nnbAhead)   // (the game's sprite pass on a run's sprites)
         return;
-    NNB_AheadHideTsprites();
     auto &z = NNB_Zp();
+    // The engine collects sprites in visible sectors. The muzzle may
+    // still be visible through a portal after the real missile has left
+    // the room. Offer it to the normal game sprite pass once.
+    if (z.numCatch)
+    {
+        uint32_t const now = timerGetTicks();
+        for (auto const &c : z.catchup)
+        {
+            if (!c.start || c.pathCount < 2 || now - c.start >= c.ms || spritesortcnt >= maxspritesonscreen - 1
+                || z.madeAs[c.sprite] != c.made)
+                continue;
+            auto const &s = sprite[c.sprite];
+            if (s.statnum == MAXSTATUS || (s.cstat & 32768) || (unsigned)s.sectnum >= (unsigned)numsectors
+                || bitmap_test(gotsector, s.sectnum))
+                continue;
+            auto const p = NNB_ZpCatchPose(c, { s.x, s.y, s.z, s.sectnum, 0 }, now - c.start);
+            if ((unsigned)p.sect < (unsigned)numsectors && bitmap_test(gotsector, p.sect))
+            {
+                int j = 0;
+                while (j < spritesortcnt && tsprite[j].owner != c.sprite) ++j;
+                if (j == spritesortcnt)
+                    renderAddTSpriteFromSprite(c.sprite);
+            }
+        }
+    }
+    NNB_AheadHideTsprites();
     if (z.numHidden <= 0)
         return;
     uint32_t const now = timerGetTicks();

@@ -4,11 +4,12 @@ one large square room with nothing in it to hide behind, four places to
 start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
-Usage: room.py <file.map> [--wall|--card|--rr]
+Usage: room.py <file.map> [--wall|--card|--rr|--launch]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
 The Redneck variant provides flat ground with no pickups for movement tests.
+The launch variant gives each player rockets and a clear flight to the east.
 """
 import struct, sys
 
@@ -17,7 +18,11 @@ STARTS = [(-6000, -6000), (6000, -6000), (6000, 6000), (-6000, 6000)]
 card_test = sys.argv[2:] == ["--card"]
 wall_test = card_test or sys.argv[2:] == ["--wall"]
 rr_test = sys.argv[2:] == ["--rr"]
-if wall_test:
+launch = sys.argv[2:] == ["--launch"]
+if launch:
+    HALF = 13000
+    STARTS = [(0, y) for y in (-6900, -2300, 2300, 6900)]
+elif wall_test:
     HALF = 10000
     STARTS = [(6200, y) for y in (-6900, -2300, 2300, 6900)]
 APLAYER, CHAINGUNSPRITE, AMMO, BATTERYAMMO = 1405, 22, 40, 41
@@ -45,7 +50,11 @@ def sprite(x, y, picnum, ang=0):
 corners = [(-HALF, -HALF), (HALF, -HALF), (HALF, HALF), (-HALF, HALF)]   # clockwise with y down: the room is on the right
 sprites = []
 for n, (x, y) in enumerate(STARTS):
-    sprites.append(sprite(x, y, APLAYER, ang=0 if wall_test else (n * 512 + 256) & 2047))
+    sprites.append(sprite(x, y, APLAYER, ang=0 if wall_test or launch else (n * 512 + 256) & 2047))
+    if launch:
+        sprites.append(sprite(x, y, 23))   # RPG
+        sprites.append(sprite(x, y, 44))   # rockets
+        continue
     if card_test:
         switch = bytearray(sprite(x + 1240, y, 130, ang=1024))
         struct.pack_into("<ih", switch, 8, -(38 << 8), 16)  # z and wall alignment
@@ -57,12 +66,12 @@ for n, (x, y) in enumerate(STARTS):
     sprites += [sprite(x, y, BATTERYAMMO) for k in range(3)]
     sprites += [sprite(x, y, AMMO) for k in range(8)]
 # Pistol ammunition all over the middle of the room, for whoever comes by.
-if not rr_test:
+if not rr_test and not launch:
     for gx in range(-9000, 9001, 1500):
         for gy in range(-9000, 9001, 1500):
             sprites.append(sprite(gx, gy, AMMO))
 
-out = struct.pack("<iiiihh", 7, STARTS[0][0], STARTS[0][1], FLOOR - (40 << 8), 0 if wall_test else 256, 0)
+out = struct.pack("<iiiihh", 7, STARTS[0][0], STARTS[0][1], FLOOR - (40 << 8), 0 if wall_test or launch else 256, 0)
 out += struct.pack("<H", 1) + sector()
 out += struct.pack("<H", 4) + b"".join(wall(x, y, (i + 1) % 4) for i, (x, y) in enumerate(corners))
 out += struct.pack("<H", len(sprites)) + b"".join(sprites)

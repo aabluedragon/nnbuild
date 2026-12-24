@@ -14,6 +14,7 @@
 #include "blood.h"
 #include "db.h"
 #include "globals.h"
+#include "gameutil.h"
 #include "network.h"
 #include "player.h"
 #include "sfx.h"
@@ -114,9 +115,37 @@ static uint32_t Ahead_InputsSeen(void)
     return n;
 }
 
+// Blood's stacked rooms can be translated by CheckLink. Even two nearby
+// endpoints can be on opposite sides of such a link.
+static bool Ahead_LinkedRooms(nnb_zppoint_t const &from, nnb_zppoint_t const &to, nnb_zplink_t *transform)
+{
+    for (int link : { (int)gUpperLink[from.sect], (int)gLowerLink[from.sect] })
+    {
+        if ((unsigned)link >= MAXSPRITES || (unsigned)sprite[link].owner >= MAXSPRITES)
+            continue;
+        auto const &a = sprite[link], &b = sprite[a.owner];
+        if (b.sectnum != to.sect)
+            continue;
+        if (!transform)
+            return true;
+        // Mirror CheckLink(spritetype*) without moving a simulation sprite.
+        bool const down = link == gUpperLink[from.sect];
+        transform->dx = b.x - a.x;
+        transform->dy = b.y - a.y;
+        int const x = to.x - transform->dx, y = to.y - transform->dy;
+        transform->entryZ = a.type == (down ? kMarkerUpLink : kMarkerLowLink) ? a.z
+            : down ? getflorzofslope(from.sect, x, y) : getceilzofslope(from.sect, x, y);
+        transform->exitZ = b.type == (down ? kMarkerLowLink : kMarkerUpLink) ? b.z
+            : down ? getceilzofslope(to.sect, to.x, to.y) : getflorzofslope(to.sect, to.x, to.y);
+        return true;
+    }
+    return false;
+}
+
 static nnb_aheadgame_t const g_blAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
     Ahead_ShowQuote, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, nullptr, Ahead_PlayerOf, Ahead_InputsSeen,
+    nullptr, kTicsPerSec, Ahead_LinkedRooms, nullptr,
 };
 
 // Right after a picture (the main loop): the second part of a run.

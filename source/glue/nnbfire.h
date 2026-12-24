@@ -18,6 +18,7 @@ struct nnb_fireevent_t
     int32_t accepted = -1;
     int32_t confirmed = -1;
     int32_t predictedSoundAt = -1;
+    bool postponed = false;  // the server replaced this press with a stand-in
 };
 
 struct nnb_firefeedback_t : nnb_fireevent_t
@@ -106,6 +107,7 @@ static inline bool NNB_FirePreview(nnb_firefeedback_t &f, int weapon, int effect
     f.accepted = -1;
     f.confirmed = -1;
     f.predictedSoundAt = -1;
+    f.postponed = false;
     f.viewFrame = -1;
     f.viewFinished = false;
     f.drawn = false;

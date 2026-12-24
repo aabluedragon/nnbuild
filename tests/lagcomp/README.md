@@ -40,6 +40,28 @@ Set `PR_TAP_GAP=0.46` to check two distinct smoke trails that can
 overlap in time. For a delayed confirmation at a low frame rate,
 combine it with `PR_FRAME_MS=139 UDP_STALL=1120:280`.
 
+## Projectile launches and confirmation
+
+These headless checks use a delayed connection to a dedicated host. Duke
+needs the full game for the open firing range. Shadow Warrior can use the
+shareware episode.
+
+```sh
+NNB_BIN="$PWD/nnbuild" NNB_GRP=/path/to/DUKE3D.GRP \
+    PR_SCRIPT=launch PR_DELAYS="60 95" PR_JITTER=12 PR_LOSS=1 \
+    PR_HOSTOPT=--zeroping=all bash tests/sw/prediction.sh duke
+NNB_BIN="$PWD/nnbuild" NNB_SW_DATA=/folder/with/SW.GRP \
+    PR_SCRIPT=launch PR_DELAYS="60 110" PR_FRAME_MS=43 NNB_AHEADBUDGET=1 \
+    PR_HOSTOPT=--zeroping=all bash tests/sw/prediction.sh sw
+```
+
+`launch.py` checks the actual rendered positions of five rockets through
+server confirmation and all three stars in each of four throws. For a late
+Duke trigger, use `PR_DELAYS=25 PR_JITTER=5 PR_LOSS=0 UDP_KEY_STALL=2040:485 PR_VOICES=1`.
+This holds the first firing input while the host substitutes empty rows.
+The rocket must continue from its existing position when the host assigns
+the click to a later tick.
+
 ## Using a keycard while moving
 
 Use the wall command above with `PR_SCRIPT=card`. The client walks toward

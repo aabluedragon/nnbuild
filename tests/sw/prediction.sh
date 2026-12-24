@@ -37,7 +37,8 @@
 #   PR_SW_RULES SW's whole -autonet rules instead (default 2,<level>,0,1,0,0,0,0,0,1:
 #               co-operative, no monsters)
 #   PR_BUSY     1: the host plays too and walks about (see script())
-#   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke), contact (Blood) or menu (pause and resume)
+#   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
+#               launch (Duke RPG or SW stars), contact (Blood) or menu (pause and resume)
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
 #   PR_VERBOSE  1: also a line for every stretch of one key
 #   PR_HOSTOPT  more options for the host, e.g. --lockstep (Duke and SW)
@@ -100,6 +101,18 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == launch ]]; then
+        if [[ $2 == sw ]]; then
+            # Keep the original open firing lane. Turning into the adjacent
+            # wall destroys all three stars during MissileSetPos itself.
+            echo "s6 waitview s1 key:2 s1 hold:Mouse1:0.075 s2 hold:Mouse1:0.08 s2 hold:Mouse1:0.075 s2 hold:Mouse1:0.1 s3"
+        else
+            out="s6 waitview s1 key:5 s2"
+            for ((i=0;i<5;++i)); do out="$out hold:Mouse1:0.06 s2"; done
+            echo "$out s3"
+        fi
+        return
+    fi
     if [ "${PR_SCRIPT:-keys}" = contact ]; then
         echo "s5 waitview hold:W:8 s1 hold:S:1 s1 hold:W:5"
         return
@@ -161,6 +174,14 @@ if [[ ${PR_SCRIPT:-keys} == contact ]]; then
     SECONDS_RUN=${PR_SECONDS:-32}
 fi
 if [[ ${PR_SCRIPT:-keys} == menu ]]; then SECONDS_RUN=${PR_SECONDS:-50}; fi
+if [[ ${PR_SCRIPT:-keys} == launch ]]; then
+    if [[ $which != duke && $which != sw || $ROLE != player || ${PR_BUSY:-0} != 0 || -n ${PR_MAP:-} ]]; then
+        echo "Use PR_SCRIPT=launch with duke or sw and a stationary host" >&2
+        exit 2
+    fi
+    SECONDS_RUN=${PR_SECONDS:-29}
+    PR_SW_LEVEL=0
+fi
 if [[ ${PR_SCRIPT:-keys} == wall || ${PR_SCRIPT:-keys} == card ]]; then
     if [[ $which != duke || $ROLE != player || ${PR_BUSY:-0} != 0 || -n ${PR_MAP:-} ]]; then
         echo "Use PR_SCRIPT=$PR_SCRIPT with duke, a stationary host and the generated room" >&2
@@ -190,6 +211,11 @@ run() { # game delay
     menv=(NNB_VIEWTRACE="$T/trace.txt" NNB_KEYLOG="$T/keys.txt")
     if [[ ${PR_SCRIPT:-keys} == mouse ]]; then menv+=(NNB_LOG_MOTION=1); fi
     if [[ ${PR_SCRIPT:-keys} == menu ]]; then playerenv+=(NNB_STREAMLOG=1); fi
+    if [[ ${PR_SCRIPT:-keys} == launch ]]; then
+        playerenv+=(NNB_AHEADLOG=1 NNB_VIEWLOG=3 NNB_FIRELOG=3)
+        if [[ $game == sw ]]; then playerenv+=(NNB_TSWATCH=2100,24)
+        else playerenv+=(NNB_TSWATCH=2605,7); fi
+    fi
     mkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$(script 14 "$game")")
     if [[ ${PR_LOAD_MS:-0} != 0 ]]; then mkeys+=(NNB_TEST_LOAD_MS="$PR_LOAD_MS"); fi
     if [[ ${PR_FRAME_MS:-0} != 0 ]]; then mkeys+=(NNB_TEST_FRAME_MS="$PR_FRAME_MS"); fi
@@ -220,7 +246,7 @@ run() { # game delay
             else
                 files=("${NNB_GRP:?set NNB_GRP}")
             fi
-            if [[ ${PR_SCRIPT:-keys} == wall || ${PR_SCRIPT:-keys} == card ]]; then
+            if [[ ${PR_SCRIPT:-keys} == wall || ${PR_SCRIPT:-keys} == card || ${PR_SCRIPT:-keys} == launch ]]; then
                 python3 -I "$HERE/../lagcomp/room.py" "$T/host/test.map" "--$PR_SCRIPT" || return 1
                 cp "$T/host/test.map" "$T/player/test.map" || return 1
                 level=(-map test.map)
@@ -228,7 +254,7 @@ run() { # game delay
                 playerenv+=(NNB_STREAMLOG=1 NNB_FIRELOG=1)
                 if [[ $PR_SCRIPT == wall ]]; then
                     playerenv+=(NNB_TSWATCH=2329,9)
-                else
+                elif [[ $PR_SCRIPT == card ]]; then
                     level+=(--coop 1)
                     echo "bind E gamefunc_Open" >> "$T/player/autoexec.cfg"
                 fi
@@ -394,6 +420,8 @@ run() { # game delay
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" "${checks[@]}" || return 1
     elif [[ ${PR_SCRIPT:-keys} == card ]]; then
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" --card || return 1
+    elif [[ ${PR_SCRIPT:-keys} == launch ]]; then
+        python3 -I "$HERE/../lagcomp/launch.py" "$game" "$T/player/out.txt" || return 1
     fi
     local ds
     ds=$(cat "$T"/*/out.txt | sed 's/\x1b\[[0-9;]*m//g' | grep -a -c -i -E 'out of sync|desync')
