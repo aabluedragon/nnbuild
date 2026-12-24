@@ -424,7 +424,7 @@ void receiveOffer(int slot, const char *packet, int length)
     }
 
     makeCacheDirectory(file);
-    if (!NNB_XferInBegin(&incoming.in, &offer, path.c_str()))
+    if (!NNB_XferInBegin(&incoming.in, &offer, path.c_str(), timerGetTicks()))
     {
         LOG_F(ERROR, "Could not open the download cache for %s", file.name.c_str());
         clearIncoming();
@@ -450,7 +450,10 @@ void receiveChunk(int slot, char const *packet, int length)
     if (result == -2 || result == 0)
     {
         if (result == 0)
+        {
+            NNB_XferProgress(&incoming.in, g_lateJoinStatus, sizeof(g_lateJoinStatus), timerGetTicks());
             g_lateJoinPercent = static_cast<int>(100LL * incoming.in.offset / incoming.file.size);
+        }
         return;
     }
 
@@ -873,4 +876,9 @@ bool Net_SendLooseFile(const char *path)
         if (g_player[i].connected && !sendFile(i, path, LooseFile, 1, 1))
             return false;
     return true;
+}
+
+bool Net_FileProgress(char *out, size_t capacity)
+{
+    return NNB_XferProgress(&incoming.in, out, capacity, timerGetTicks());
 }

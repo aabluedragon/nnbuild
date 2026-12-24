@@ -137,7 +137,6 @@ void netAheadFrame(void)
         NNB_AheadReset();
         return;
     }
-    bool netAheadHold(void);   // network.cpp
     if (gPaused || netAheadHold())
     {
         NNB_AheadHold();

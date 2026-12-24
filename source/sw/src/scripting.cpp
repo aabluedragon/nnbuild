@@ -39,6 +39,7 @@ See the GNU General Public License for more details.
 #include "sounds.h"
 #include "latejoin.h"
 #include "nnbjs.h"
+#include "nnbvideomode.h"
 #include "scripting.h"
 
 extern SWBOOL CommEnabled, NetBroadcastMode, InMenuLevel, ExitLevel;
@@ -227,7 +228,7 @@ static int osdcmd_changelevel(osdcmdptr_t parm)
             return OSDCMD_OK;
         }
         LOG_F(INFO, "changelevel: the host starts level %ld (%s) for every player", level, LevelInfo[level].Description);
-        UserMapName[0] = 0;   // a level of the game, not the user map
+        SW_ClearNetworkUserMap();
         short const keep = gs.NetLevel;
         gs.NetLevel = (short)(level - 1);
         MNU_StartNetGame();
@@ -294,6 +295,24 @@ static int osdcmd_quit(osdcmdptr_t)
     return OSDCMD_OK;
 }
 
+static int osdcmd_vidmode(osdcmdptr_t parm)
+{
+    auto const result = NNB_VideoCommand(parm, upscalefactor);
+    if (result == NNB_VIDEO_INVALID)
+        return OSDCMD_SHOWHELP;
+    if (result == NNB_VIDEO_FAILED)
+    {
+        LOG_F(ERROR, "vidmode: Reset failed!");
+        return OSDCMD_OK;
+    }
+    if (result == NNB_VIDEO_RESTORED)
+        OSD_Printf("vidmode: Mode change failed, restored previous mode.\n");
+    NNB_StoreVideoMode(ud_setup);
+    SetupAspectRatio();
+    SetRedrawScreen(Player + myconnectindex);
+    return OSDCMD_OK;
+}
+
 void SW_ScriptInit(void)
 {
     OSD_RegisterFunction("changelevel", "changelevel <level>: goes to level 1-28 (1-4 in the shareware episode);"
@@ -303,6 +322,10 @@ void SW_ScriptInit(void)
     // (The engine sets the mode again through this command: r_pillarbox,
     // r_borderless, r_displayindex. game.cpp)
     OSD_RegisterFunction("restartvid", "restartvid: reinitializes the video mode", osdcmd_restartvid);
+    OSD_RegisterFunction("vidmode", "vidmode <xdim> <ydim> <bpp> <fullscreen>: change the video mode", osdcmd_vidmode);
+#ifdef USE_OPENGL
+    baselayer_osdcmd_vidmode_func = osdcmd_vidmode;
+#endif
     NNBJS_SetGenericMode(1);
     NNBJS_SetServices(&s_swServices);
     NNBJS_Init();

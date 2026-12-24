@@ -25,6 +25,13 @@ struct PlayerInput;
 // ---- command line / setup (called from Exhumed_app_main's arg parser) -------
 void ExNet_SetPunchTarget(const char *addr);   // -punchto:   client NAT punch target
 void ExNet_SetMasterAddr(const char *addr);    // -masteraddr: masterserver for the punch
+void ExNet_CaptureLaunch(int argc, const char *const *argv);
+void ExNet_MenuName(const char *name);
+const char *ExNet_PlayerName();
+bool ExNet_MenuLaunch(const char *server);
+void ExNet_MenuRefresh();
+int ExNet_MenuPoll();
+const char *ExNet_MenuServer(int row, bool address);
 void ExNet_SetAutoJoin(const char *addr);      // --joinlobby: query + join first advertised
 void ExNet_SetAdvertise(const char *addr);     // --advertise: register with a masterserver
 int  ExNet_QueryLobby(const char *addr);       // --lobbylist: log a masterserver's listing
@@ -57,11 +64,17 @@ void ExNet_WebBackToMenu(const char *reason);  // the join came to nothing: the 
 int  ExNet_IsLateJoiner(void);
 void ExNet_LevelStart(void);                   // ready barrier + tick reset, per level
 int  ExNet_WantsInput(void);                   // is a new tick's local input due? (gather gate)
+int32_t ExNet_TakeTurn(void);                  // that tick's share of the accumulated turn
+void ExNet_RecordVelocity(int32_t tick, int32_t x, int32_t y);
+void ExNet_ClearVelocity();
+int ExNet_ResumeControls(int32_t now);
+void ExNet_PublishAsyncInputs(void);           // publish due client inputs without pumping the game again
 void ExNet_Update(void);                       // once per game-loop pass: pump + publish
 int  ExNet_MoveFrames(int wallClockFrames);    // how many ticks may run right now
 int  ExNet_StreamTick(int frames);             // a player, before each tick: takes the host's state of it (the state stream); ticks this pass runs now
 void ExNet_LoadTickInputs(void);               // before each GameMove(): install tick inputs
 void ExNet_EndTick(void);                      // after each GameMove(): sync CRC
+int32_t ExNet_PredictionTick(void);
 int32_t ExNet_PresentationTick(void);          // tick currently executing weapon effects
 bool ExNet_AsyncPlayer(void);                  // a player of an async match (not its host)
 void ExNet_RunWeaponAhead(void);               // --zeroping: our own weapon ahead of the match (gun.cpp), for this picture

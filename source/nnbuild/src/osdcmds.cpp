@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "osdfuncs.h"
 #include "netcontent.h"
 #include "serverlevel.h"
+#include "nnbvideomode.h"
 #include <ctype.h>
 #include <limits.h>
 
@@ -728,42 +729,23 @@ int osdcmd_restartvid(const osdfuncparm_t *parm)
     return OSDCMD_OK;
 }
 
-static int osdcmd_vidmode(const osdfuncparm_t *parm)
+static int osdcmd_vidmode(osdcmdptr_t parm)
 {
-    int newbpp = ud.config.ScreenBPP, newwidth = ud.config.ScreenWidth,
-                 newheight = ud.config.ScreenHeight, newfs = ud.config.ScreenMode;
-    if (parm->numparms < 1 || parm->numparms > 4) return OSDCMD_SHOWHELP;
-
-    switch (parm->numparms)
+    auto const result = NNB_VideoCommand(parm, ud.detail);
+    if (result == NNB_VIDEO_INVALID)
+        return OSDCMD_SHOWHELP;
+    if (result == NNB_VIDEO_FAILED)
     {
-    case 1: // bpp switch
-        newbpp = Batol(parm->parms[0]);
-        break;
-    case 2: // res switch
-        newwidth = Batol(parm->parms[0]);
-        newheight = Batol(parm->parms[1]);
-        break;
-    case 3: // res & bpp switch
-    case 4:
-        newwidth = Batol(parm->parms[0]);
-        newheight = Batol(parm->parms[1]);
-        newbpp = Batol(parm->parms[2]);
-        if (parm->numparms == 4)
-            newfs = (Batol(parm->parms[3]) != 0);
-        break;
+        G_GameExit("vidmode: Reset failed!\n");
+        return OSDCMD_OK;
     }
-
-    if (videoSetGameMode(newfs,newwidth,newheight,newbpp,ud.detail))
-    {
-        LOG_F(ERROR, "vidmode: Mode change failed!\n");
-        if (videoSetGameMode(ud.config.ScreenMode, ud.config.ScreenWidth, ud.config.ScreenHeight, ud.config.ScreenBPP, ud.detail))
-            G_GameExit("vidmode: Reset failed!\n");
-    }
-    ud.config.ScreenBPP = newbpp;
-    ud.config.ScreenWidth = newwidth;
-    ud.config.ScreenHeight = newheight;
-    ud.config.ScreenMode = newfs;
-    onvideomodechange(ud.config.ScreenBPP>8);
+    if (result == NNB_VIDEO_RESTORED)
+        OSD_Printf("vidmode: Mode change failed, restored previous mode.\n");
+    ud.config.ScreenWidth = xres;
+    ud.config.ScreenHeight = yres;
+    ud.config.ScreenBPP = bpp;
+    ud.config.ScreenMode = fullscreen;
+    onvideomodechange(bpp > 8);
     G_UpdateScreenArea();
     return OSDCMD_OK;
 }
@@ -1809,6 +1791,9 @@ int registerosdcommands(void)
     OSD_RegisterFunction("unbound", NULL, osdcmd_unbound);
 
     OSD_RegisterFunction("vidmode","vidmode <xdim> <ydim> <bpp> <fullscreen>: change the video mode",osdcmd_vidmode);
+#ifdef USE_OPENGL
+    baselayer_osdcmd_vidmode_func = osdcmd_vidmode;
+#endif
 
     OSD_RegisterFunction("fraglimit", "fraglimit <value>: sets a frag limit for DukeMatch", osdcmd_fraglimit);
     OSD_RegisterFunction("debugplayer", "debugplayer <value>: gets some limited debugging info for a player", osdcmd_debugplayer);

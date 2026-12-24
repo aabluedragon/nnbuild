@@ -653,15 +653,21 @@ static void Gv_LiveCounts(int32_t &perPlayer, int32_t &perActor)
 
 static void Gv_WriteLive(FILE *fil)
 {
-    Gv_LiveRowsUpdate();
-    Gv_LivePairs(gv_rowOf);
+    // A speculative pass journals per-actor writes in place. Its private
+    // checkpoint has no actor rows and must not change the stream's mapping.
+    if (!g_localPredictionCheckpoint)
+    {
+        Gv_LiveRowsUpdate();
+        Gv_LivePairs(gv_rowOf);
+    }
     int32_t perPlayer, perActor;
     Gv_LiveCounts(perPlayer, perActor);
-    int32_t const rows = gv_rowCount;
+    int32_t const rows = g_localPredictionCheckpoint ? 0 : gv_rowCount;
     int32_t const head[5] = { B_LITTLE32(rows), B_LITTLE32(g_gameVarCount), B_LITTLE32(perPlayer), B_LITTLE32(perActor),
                               B_LITTLE32(g_gameArrayCount) };
     dfwrite(head, sizeof(int32_t), 5, fil);
-    dfwrite(gv_rowOf, sizeof(int16_t), MAXSPRITES, fil);
+    if (!g_localPredictionCheckpoint)
+        dfwrite(gv_rowOf, sizeof(int16_t), MAXSPRITES, fil);
 
     int32_t *buf = Gv_LiveBuf(g_gameVarCount);
     for (int i = 0; i < g_gameVarCount; i++)
@@ -678,7 +684,7 @@ static void Gv_WriteLive(FILE *fil)
         }
     dfwrite(buf, sizeof(int32_t), perPlayer * MAXPLAYERS, fil);
 
-    size_t const cells = g_gvLiveNoActors ? 0 : (size_t)perActor * rows;   // (a run ahead's: gamevars.h)
+    size_t const cells = g_localPredictionCheckpoint ? 0 : (size_t)perActor * rows;   // (a run ahead's: gamevars.h)
     buf = Gv_LiveBuf(cells);
     Bmemset(buf, 0, cells * sizeof(int32_t));
     for (int i = 0, k = 0; cells && i < g_gameVarCount; i++)
@@ -728,21 +734,24 @@ static int Gv_ReadLive(int fil)
     if (rows < 0 || rows > MAXSPRITES || B_LITTLE32(head[1]) != g_gameVarCount || B_LITTLE32(head[2]) != perPlayer
         || B_LITTLE32(head[3]) != perActor || B_LITTLE32(head[4]) != g_gameArrayCount)
         return 1;
-    static int16_t rowOf[MAXSPRITES];
-    if (kdfread(rowOf, sizeof(int16_t), MAXSPRITES, fil) != MAXSPRITES) return 1;
-    for (int i = 0; i < MAXSPRITES; i++)
+    if (!g_localPredictionCheckpoint)
     {
-        rowOf[i] = B_LITTLE16(rowOf[i]);
-        if (rowOf[i] >= rows) return 1;
+        static int16_t rowOf[MAXSPRITES];
+        if (kdfread(rowOf, sizeof(int16_t), MAXSPRITES, fil) != MAXSPRITES) return 1;
+        for (int i = 0; i < MAXSPRITES; i++)
+        {
+            rowOf[i] = B_LITTLE16(rowOf[i]);
+            if (rowOf[i] >= rows) return 1;
+        }
+        Gv_LivePairs(rowOf);
+        // A state this computer writes after it has the same rows.
+        Bmemcpy(gv_rowOf, rowOf, sizeof(gv_rowOf));
+        Bmemset(gv_rowUsed, 0, sizeof(gv_rowUsed));
+        for (int n = 0; n < gv_pairs; n++)
+            gv_rowUsed[gv_pairRow[n]] = 1;
+        gv_rowCount = rows;
+        gv_rowsSet = true;
     }
-    Gv_LivePairs(rowOf);
-    // A state this computer writes after it has the same rows.
-    Bmemcpy(gv_rowOf, rowOf, sizeof(gv_rowOf));
-    Bmemset(gv_rowUsed, 0, sizeof(gv_rowUsed));
-    for (int n = 0; n < gv_pairs; n++)
-        gv_rowUsed[gv_pairRow[n]] = 1;
-    gv_rowCount = rows;
-    gv_rowsSet = true;
 
     int32_t *buf = Gv_LiveBuf(g_gameVarCount);
     if (kdfread(buf, sizeof(int32_t), g_gameVarCount, fil) != g_gameVarCount) return 1;
@@ -762,7 +771,7 @@ static int Gv_ReadLive(int fil)
         }
 
     // A run ahead's state (gamevars.h): its ticks' writes taken back instead.
-    size_t const cells = g_gvLiveNoActors ? 0 : (size_t)perActor * rows;
+    size_t const cells = g_localPredictionCheckpoint ? 0 : (size_t)perActor * rows;
     if (!cells)
         Gv_AheadUndo();
     buf = Gv_LiveBuf(cells);

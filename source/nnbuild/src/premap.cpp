@@ -23,6 +23,8 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#include "nnbspawn_eduke.h"
+#include "nnbloadprogress.h"
 #include "mapeditor.h"
 #include "editorproject.h"
 #include "nnbjs.h"
@@ -501,7 +503,7 @@ void G_CacheMapData(void)
 
     int cnt = 0;
     int i = 0;
-    uint32_t lastProgressTime = 0;
+    nnb_loadprogress_t progress{ cacheStartTime - 50, 50 };
 
     while (cnt < g_precacheCount)
     {
@@ -534,17 +536,12 @@ void G_CacheMapData(void)
                 if (KB_KeyPressed(sc_Space))
                     break;
             }
+            progress.update(cnt, g_precacheCount, timerGetTicks, [&](int pct) {
+                Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pct, cnt, g_precacheCount);
+                G_DoLoadScreen(tempbuf, pct);
+            });
         }
         i++;
-
-        uint32_t const now = timerGetTicks();
-        if (now - lastProgressTime >= 50)
-        {
-            lastProgressTime = now;
-            int const pct = min(100, tabledivide32(100 * cnt, max(g_precacheCount, 1)));
-            Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pct, cnt, g_precacheCount);
-            G_DoLoadScreen(tempbuf, pct);
-        }
     }
 
     Bmemset(gotpic, 0, sizeof(gotpic));
@@ -632,37 +629,17 @@ void P_RandomSpawnPoint(int snum)
     if (i >= g_numPlayerSprites)
         i = 0;
 
-    // NNBuild: not on top of another player. From the start drawn, the first
-    // one with no living player within 1024 units (the same choice on every
-    // machine: the players' places are part of the match). Cooperative and
-    // fixed-start matches keep their start.
     if (ud.multimode > 1 && !(Gametypes[ud.coop].flags & (GAMETYPE_FIXEDRESPAWN | GAMETYPE_COOP)) && g_numPlayerSprites > 1)
-    {
-        for (int tries = 0; tries < g_numPlayerSprites; tries++)
-        {
-            int const k = (i + tries) % g_numPlayerSprites;
-            bool taken = false;
-            for (int32_t PLAYING_PLAYERS(playerNum))
-            {
-                auto const otherp = g_player[playerNum].ps;
-                if (playerNum != snum && otherp && (unsigned)otherp->i < MAXSPRITES && sprite[otherp->i].extra > 0
-                    && FindDistance2D(otherp->pos.x - g_playerSpawnPoints[k].pos.x, otherp->pos.y - g_playerSpawnPoints[k].pos.y) < 1024)
-                    taken = true;
-            }
-            if (!taken)
-            {
-                i = k;
-                break;
-            }
-        }
-    }
+        i = NNB_UnoccupiedSpawn(snum, i, g_numPlayerSprites);
  
     sprite[p->i].xyz = actor[p->i].bpos = p->opos = p->pos = g_playerSpawnPoints[i].pos;
     p->bobposx = p->pos.x;
     p->bobposy = p->pos.y;
     //p->pos.z += PHEIGHT;
 
-    p->q16ang = fix16_from_int(g_playerSpawnPoints[i].ang);
+    // The first picture can precede the first tick. Start interpolation at
+    // this spawn's heading, even when the map's original start faced away.
+    p->oq16ang = p->q16ang = fix16_from_int(g_playerSpawnPoints[i].ang);
     p->cursectnum = g_playerSpawnPoints[i].sectnum;
 
     // [JM] Needed to prevent perpetual gibbing after being killed by a space sector.
@@ -722,7 +699,7 @@ static void P_ResetStatus(int snum)
     p->footprintshade   = 0;
     p->jumping_toggle   = 0;
     p->oq16horiz = p->q16horiz = F16(140);
-    p->q16horizoff      = 0;
+    p->oq16horizoff = p->q16horizoff = 0;
     p->bobcounter       = 0;
     p->on_ground        = 0;
     p->player_par       = 0;
@@ -752,7 +729,7 @@ static void P_ResetStatus(int snum)
     p->jetpack_on =         0;
     p->holoduke_on =       -1;
 
-    p->look_ang          = 512 - ((ud.level_number&1)<<10);
+    p->olook_ang = p->look_ang = 512 - ((ud.level_number&1)<<10);
 
     p->rotscrnang        = 0;
     p->orotscrnang       = 1;   // JBF 20031220

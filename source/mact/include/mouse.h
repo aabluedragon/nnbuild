@@ -57,8 +57,8 @@ static inline bool MOUSE_Startup(void)
 
 static inline void    MOUSE_Shutdown(void)         { mouseUninit(); }
 static inline int32_t MOUSE_GetButtons(void)       { return mouseReadButtons(); }
-static inline void    MOUSE_ClearButton(int32_t b) { g_mouseBits &= ~b; }
-static inline void    MOUSE_ClearAllButtons(void)  { g_mouseBits = 0; }
+static inline void    MOUSE_ClearButton(int32_t b) { g_mouseBits &= ~b; g_mousePressedBits &= ~b; }
+static inline void    MOUSE_ClearAllButtons(void)  { g_mouseBits = g_mousePressedBits = 0; }
 
 #ifdef __cplusplus
 }

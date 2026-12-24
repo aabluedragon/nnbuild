@@ -77,6 +77,7 @@ extern void A_DamageObject(int i, int sn);
 extern void allignwarpelevators(void);
 extern void P_HandleSharedKeys(int snum);
 extern void P_CheckSectors(int snum);
+extern void P_PredictAccessSwitch(int snum);
 extern void G_CacheMapData(void);
 extern void G_UpdateScreenArea(void);
 extern void P_RandomSpawnPoint(int snum);

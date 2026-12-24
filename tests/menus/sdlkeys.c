@@ -9,7 +9,7 @@
  *
  * Steps, separated by spaces:
  *   s<seconds>     wait (may be fractional)
- *   key:<Name>     press and release: Enter Escape Up Down Left Right Backspace
+ *   key:<Name>     press and release: Enter Escape Pause Up Down Left Right Backspace
  *                  Space F1 to F12 LCtrl RCtrl LShift Backslash Tab Grave (the
  *                  console key) Comma Period, or a letter or digit; Mouse1 is
  *                  the left mouse button (every game's Fire since NNBuild 1.0.33,
@@ -18,6 +18,7 @@
  *   down:<Name>    press a key and keep it down (until up:<Name>), for
  *   up:<Name>      example to take a screenshot (key:F12) while it is held
  *   mouse:<x>:<seconds>   the mouse moved sideways, <x> counts a second
+ *   waitview              wait for the game's first NNB_VIEWTRACE write
  *   type:<text>    letters, digits and . : [ ] - _ ! (a space: key:Space)
  * With NNB_KEYLOG=<file> the time of each key press and release and of each
  * mouse movement is written there (tests/sw/prediction.sh).
@@ -26,6 +27,7 @@
  */
 #define _GNU_SOURCE
 #include <SDL.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,10 +36,12 @@
 
 static char *script;
 static FILE *keylog;
+static int log_motion;
 
 /* NNB_KEYLOG=<file>: each key pressed or let go and each start and end of a
    mouse movement, with the time (CLOCK_MONOTONIC, milliseconds):
-   "K <ms> down|up <scancode>", "M <ms> start|stop <x a second>". */
+   "K <ms> down|up <scancode>", "M <ms> start|stop <x a second>".
+   NNB_LOG_MOTION adds "D <ms> motion <relative x>" after each event. */
 static void logkey(const char *what, const char *how, int code)
 {
     if (!keylog)
@@ -135,7 +139,7 @@ static int named_key(const char *name, SDL_Scancode *sc, SDL_Keycode *sym)
         { "F12", SDL_SCANCODE_F12, SDLK_F12 }, { "LCtrl", SDL_SCANCODE_LCTRL, SDLK_LCTRL },
         { "RCtrl", SDL_SCANCODE_RCTRL, SDLK_RCTRL }, { "LShift", SDL_SCANCODE_LSHIFT, SDLK_LSHIFT },
         { "Backslash", SDL_SCANCODE_BACKSLASH, SDLK_BACKSLASH }, { "Tab", SDL_SCANCODE_TAB, SDLK_TAB },
-        { "Grave", SDL_SCANCODE_GRAVE, SDLK_BACKQUOTE },
+        { "Grave", SDL_SCANCODE_GRAVE, SDLK_BACKQUOTE }, { "Pause", SDL_SCANCODE_PAUSE, SDLK_PAUSE },
         { "Comma", SDL_SCANCODE_COMMA, SDLK_COMMA }, { "Period", SDL_SCANCODE_PERIOD, SDLK_PERIOD },
     };
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
@@ -182,6 +186,11 @@ static void *run(void *unused)
     for (char *save = NULL, *step = strtok_r(script, " ", &save); step; step = strtok_r(NULL, " ", &save)) {
         if (step[0] == 's' && (step[1] == '.' || (step[1] >= '0' && step[1] <= '9')))
             usleep((useconds_t)(atof(step + 1) * 1e6));
+        else if (!strcmp(step, "waitview")) {
+            const char *path = getenv("NNB_VIEWTRACE");
+            while (path && access(path, F_OK) != 0)
+                usleep(10000);
+        }
         else if (!strncmp(step, "type:", 5))
             for (const char *p = step + 5; *p; p++) type_char(*p);
         else if (!strncmp(step, "key:", 4)) {
@@ -216,6 +225,8 @@ static void *run(void *unused)
             double const seconds = colon ? atof(colon + 1) : 1;
             int const steps = (int)(seconds * 250);
             double owed = 0;
+            struct timespec deadline;
+            clock_gettime(CLOCK_MONOTONIC, &deadline);
             logkey("M", "start", (int)rate);
             for (int i = 0; i < steps; i++) {
                 owed += rate / 250;
@@ -226,9 +237,18 @@ static void *run(void *unused)
                     memset(&ev, 0, sizeof(ev));
                     ev.type = SDL_MOUSEMOTION;
                     ev.motion.xrel = dx;
-                    SDL_PushEvent(&ev);
+                    if (SDL_PushEvent(&ev) == 1 && log_motion)
+                        logkey("D", "motion", dx);
                 }
-                usleep(4000);
+                // A late wake should batch the corresponding counts just
+                // as real mouse events would. Relative sleeps made a 4 s
+                // gesture last up to 16 s under scheduler pressure.
+                deadline.tv_nsec += 4000000;
+                if (deadline.tv_nsec >= 1000000000) {
+                    deadline.tv_nsec -= 1000000000;
+                    deadline.tv_sec++;
+                }
+                while (clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL) == EINTR) {}
             }
             logkey("M", "stop", (int)rate);
         }
@@ -258,6 +278,8 @@ __attribute__((constructor)) static void start(void)
     if (log && log[0])
         keylog = fopen(log, "w");
     unsetenv("NNB_KEYLOG");
+    log_motion = getenv("NNB_LOG_MOTION") != NULL;
+    unsetenv("NNB_LOG_MOTION");
     pthread_t thread;
     if (pthread_create(&thread, NULL, run, NULL) == 0)
         pthread_detach(thread);

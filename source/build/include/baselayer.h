@@ -229,6 +229,7 @@ extern vec2_t  g_mousePos;
 extern vec2_t  g_mouseAbs;
 extern int32_t g_mouseBits;
 extern int32_t g_mouseHeldBits;
+extern int32_t g_mousePressedBits;
 extern uint8_t g_mouseClickState;
 extern bool    g_mouseGrabbed;
 extern bool    g_mouseEnabled;
@@ -359,8 +360,11 @@ int32_t mouseReadHeldButtons(void);
 void mouseMoveToCenter(void);  // Blood (NotBlood) compat
 void mouseGrabInput(bool grab);
 void mouseLockToWindow(char a);
+void mousePressButton(int32_t mask);
 int32_t mouseReadButtons(void);
+int32_t mouseReadControlButtons(void);
 void mouseReadPos(int32_t *x, int32_t *y);
+void mousePeekPos(int32_t *x, int32_t *y);
 
 bool joyHasButton(int button);
 void joyReadButtons(int32_t *pResult);

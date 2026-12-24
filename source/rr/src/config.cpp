@@ -737,6 +737,19 @@ void CONFIG_SetGameControllerDefaultsClear()
     }
 }
 
+void CONFIG_SetPlayerName(char const *name)
+{
+    // Keep the configured name (initially "Player") for a missing or
+    // blank field. The initial setup pass only writes video settings.
+    char candidate[sizeof(szPlayerName)], visible[sizeof(szPlayerName)];
+    Bstrncpyz(candidate, name, sizeof(candidate));
+    while (Bstrlen(OSD_StripColors(visible, candidate)) > 10)
+        candidate[Bstrlen(candidate) - 1] = '\0';
+
+    if (visible[strspn(visible, " \t\r\n")])
+        Bstrncpyz(szPlayerName, candidate, sizeof(szPlayerName));
+}
+
 int32_t CONFIG_ReadSetup(void)
 {
     int32_t dummy;
@@ -787,15 +800,8 @@ int32_t CONFIG_ReadSetup(void)
         SCRIPT_GetString(ud.config.scripthandle, "Comm Setup",commmacro,&ud.ridecule[dummy][0]);
     }
 
-    Bmemset(tempbuf, 0, sizeof(tempbuf));
-    SCRIPT_GetString(ud.config.scripthandle, "Comm Setup","PlayerName",&tempbuf[0]);
-
-    char nameBuf[64];
-
-    while (Bstrlen(OSD_StripColors(nameBuf, tempbuf)) > 10)
-        tempbuf[Bstrlen(tempbuf) - 1] = '\0';
-
-    Bstrncpyz(szPlayerName, tempbuf, sizeof(szPlayerName));
+    if (!SCRIPT_GetString(ud.config.scripthandle, "Comm Setup", "PlayerName", tempbuf))
+        CONFIG_SetPlayerName(tempbuf);
 
     SCRIPT_GetString(ud.config.scripthandle, "Comm Setup","RTSName",&ud.rtsname[0]);
 

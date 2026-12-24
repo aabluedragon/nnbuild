@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "engine.h"
+#include "names.h"
 
 //#include <io.h>
 //#include <fcntl.h>
@@ -139,6 +140,45 @@ void printext(int x, int y, const char *buffer, short tilenum)
 
         x += (8 << 16);
     }
+}
+
+// Addresses need punctuation and mixed case that the original menu plaques
+// cannot display. Keep the end of long fields in view, including the caret.
+void PrintMenuField(int y, int width, const char *text)
+{
+    int const count = (int)Bstrlen(text);
+    int const visible = min(count, width / 8);
+    printext(xdim_from_320_16((160 - visible * 4) << 16), ydim_from_200_16(y << 16),
+             text + count - visible, kTileFont);
+}
+
+// Use the same physical-to-HUD transform as printext at every aspect ratio.
+int PrintHudLines(int row, const char *text, int lastRow)
+{
+    char line[256];
+    int const columns = clamp((xdim_to_320_16(xdim - 2) - xdim_to_320_16(2)) / (8 << 16), 1, (int)sizeof(line) - 1);
+    while (*text && row < lastRow)
+    {
+        int count = 0, space = -1;
+        while (count < columns && text[count] && text[count] != '\n')
+        {
+            if (text[count] == ' ')
+                space = count;
+            ++count;
+        }
+        if (count == columns && text[count] && text[count] != ' ' && space > 0)
+            count = space;
+        Bmemcpy(line, text, count);
+        line[count] = 0;
+        printext(2, ydim_from_200_16(ydim_to_200_16(2) + (row * 9 << 16)), line, kTileFont);
+        ++row;
+        text += count;
+        while (*text == ' ')
+            ++text;
+        if (*text == '\n')
+            ++text;
+    }
+    return row;
 }
 
 void precache()

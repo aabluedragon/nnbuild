@@ -1270,10 +1270,10 @@ void ProcessSpriteTag(short nSprite, short nLotag, short nHitag)
             }
             case 62:
             {
-                nNetStartSprite[nNetStartSprites] = nSprite;
+                if (nNetStartSprites < kMaxPlayers)
+                    nNetStartSprite[nNetStartSprites++] = nSprite;
                 sprite[nSprite].cstat = 0x8000;
 
-                nNetStartSprites++;
                 return;
             }
             case kTagRamses: // Ramses head
@@ -1325,7 +1325,7 @@ void ExamineSprites()
         }
     }
 
-    if (nNetPlayerCount)
+    if (nNetPlayerCount && nNetStartSprites < kMaxPlayers)
     {
         int nSprite = insertsprite(initsect, 0);
         sprite[nSprite].x = initx;

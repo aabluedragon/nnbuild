@@ -2,7 +2,7 @@
 """Reads a view trace (NNB_VIEWTRACE, source/build/include/viewtrace.h) and
 prints how the drawn view followed the keys.
 
-Usage: viewtrace.py [-v] <trace file> [label] [key log]
+Usage: viewtrace.py [-v] [--steady-turn | --check-turn] [--check-menu] [--check-rest] [--check-mouse] <trace file> [label] [key log]
 
 The key log (NNB_KEYLOG, tests/menus/sdlkeys.c) gives the time each key was
 pressed; without it a key counts from the first frame that sees it, which in
@@ -48,12 +48,11 @@ turn; the mouse shows as a turn with no key):
             smooth move changes it little, a jump by the jump); and the
             largest step of what the drawing adds to the game's place for it
             (the predicted sway and the hand-over between the two).
-  corrections  (SW only) ticks at which the prediction turned out wrong and
-            was made again from the game's state.
+  corrections  camera correction events reported by the movement predictor.
 
 Prints one summary line; with -v also each stretch.
 """
-import math, statistics, sys
+import bisect, math, statistics, sys
 
 FWD, BACK, SL, SR, TL, TR, JUMP, CROUCH = 1, 2, 4, 8, 16, 32, 64, 128
 KINDS = {FWD: "walk", BACK: "walk", SL: "strafe", SR: "strafe", TL: "turn", TR: "turn",
@@ -96,6 +95,10 @@ def other_motion(of):
     for q in range(2, len(of)):
         while of[q][0] - of[r][0] > 100:
             r += 1
+        if r >= q - 1:
+            # A gap over 100 ms leaves no earlier velocity. Comparing a
+            # step to its own negative classified every such gap as a turn.
+            continue
         vx, vy = of[q - 1][2] - of[r][2], of[q - 1][3] - of[r][3]
         sx, sy = of[q][2] - of[q - 1][2], of[q][3] - of[q - 1][3]
         if math.hypot(vx, vy) < 32:     # not moving
@@ -108,59 +111,6 @@ def other_motion(of):
     if moving < 100:
         return None
     return 100.0 * back / moving, 100.0 * stall / moving
-
-
-def load(path):
-    frames, corrections = [], 0
-    with open(path) as f:
-        for line in f:
-            p = line.split()
-            if not p:
-                continue
-            if p[0] == "F" and len(p) >= 10:
-                try:
-                    t = float(p[1])
-                    k, x, y, z, a, h, tic, ptic = (int(v) for v in p[2:10])
-                except ValueError:
-                    continue    # the last line, cut short
-                frames.append((t, k, x, y, z, a, h, tic, ptic))
-            elif p[0] == "C":
-                corrections += 1
-    return frames, corrections
-
-
-def load_keys(path):
-    downs, mouse, ups = [], [], []
-    try:
-        with open(path) as f:
-            for line in f:
-                p = line.split()
-                if len(p) >= 3 and p[0] == "K" and p[2] == "down":
-                    downs.append(float(p[1]))
-                elif len(p) >= 3 and p[0] == "K" and p[2] == "up":
-                    ups.append(float(p[1]))
-                elif len(p) >= 3 and p[0] == "M":
-                    mouse.append((float(p[1]), p[2]))
-    except OSError:
-        pass
-    return downs, mouse, ups
-
-
-def load_weapon(path):
-    """the W lines: (time, dx, dy, game's dx, game's dy, sprite)"""
-    out = []
-    with open(path) as f:
-        for line in f:
-            p = line.split()
-            if len(p) >= 4 and p[0] == "W":
-                try:
-                    if len(p) >= 7:
-                        out.append((float(p[1]), int(p[2]), int(p[3]), int(p[4]), int(p[5]), int(p[6])))
-                    else:
-                        out.append((float(p[1]), int(p[2]), int(p[3]), int(p[2]), int(p[3]), 0))
-                except ValueError:
-                    pass
-    return out
 
 
 def load_key_codes(path):
@@ -228,7 +178,7 @@ def weapon_jumps(weapon, codes):
     return steps, adds, jerks
 
 
-def load(path):
+def load(path, samples=None, contacts=None):
     frames, corrections = [], 0
     with open(path) as f:
         for line in f:
@@ -242,6 +192,17 @@ def load(path):
                 except ValueError:
                     continue    # the last line, cut short
                 frames.append((t, k, x, y, z, a, h, tic, ptic))
+            elif p[0] == "T" and samples is not None and len(p) == 3 and len(frames) == len(samples) + 1:
+                try:
+                    if float(p[1]) == frames[-1][0]:
+                        samples.append((float(p[2]),) + frames[-1][1:])
+                except ValueError:
+                    continue
+            elif p[0] == "O" and contacts is not None and frames and len(p) == 5 and line.endswith("\n"):
+                # Blood writes the second player's displayed position just
+                # after the local camera. The two clocks can be preempted
+                # between records, so pair them in order.
+                contacts.append((frames[-1], int(p[2]), int(p[3])))
             elif p[0] == "C":
                 corrections += 1
     return frames, corrections
@@ -413,7 +374,7 @@ def motion(fr, turn, cut=True):
     return jit, cv, stall
 
 
-def analyse(frames, verbose=False, label="", keys=None):
+def analyse(frames, verbose=False, label="", keys=None, snap_counts=None):
     res = {"walk": [], "strafe": [], "turn": [], "mouse": [], "jump": [], "crouch": []}
     # stretches of one key
     i, n = 0, len(frames)
@@ -517,8 +478,13 @@ def analyse(frames, verbose=False, label="", keys=None):
             continue
         mp = statistics.median(s[0] for s in around)
         ma = statistics.median(s[1] for s in around)
-        if (steps[q][0] > 24 and steps[q][0] > 3 * mp) or (steps[q][1] > 3 and steps[q][1] > 3 * ma):
+        moved = steps[q][0] > 24 and steps[q][0] > 3 * mp
+        turned = steps[q][1] > 3 and steps[q][1] > 3 * ma
+        if moved or turned:
             snaps += 1
+            if snap_counts is not None:
+                snap_counts["position"] += moved
+                snap_counts["angle"] += turned
     dur = (frames[-1][0] - frames[0][0]) / 1000.0 if n > 1 else 0
     fps = (n - 1) / dur if dur else 0
     return res, snaps, fps, hitches
@@ -529,18 +495,304 @@ def med(xs):
     return statistics.median(xs) if xs else float("nan")
 
 
+def repeated_walk(frames):
+    """Find a held camera position between two steps in the same direction.
+
+    The ordinary jitter measurement ends at the first slowdown, so a series
+    of stalls can disappear into the wall cutoff. Check the whole gesture.
+    Require enough speed on both sides for more than rounding error.
+    """
+    repeated = moving = 0
+    for a, b, c, d in zip(frames, frames[1:], frames[2:], frames[3:]):
+        if a[1] not in (FWD, BACK, SL, SR) or not a[1] == b[1] == c[1] == d[1]:
+            continue
+        before, elapsed, after = b[0] - a[0], c[0] - b[0], d[0] - c[0]
+        if min(before, elapsed, after) <= 0 or max(before, elapsed, after) > 150:
+            continue
+        dx, dy = b[2] - a[2], b[3] - a[3]
+        ex, ey = d[2] - c[2], d[3] - c[3]
+        u, v = math.hypot(dx, dy), math.hypot(ex, ey)
+        speed = min(u / before, v / after)
+        if speed <= .75 or speed * elapsed < 3 or dx * ex + dy * ey <= .8 * u * v:
+            continue
+        moving += 1
+        if b[2:4] == c[2:4]:
+            repeated += 1
+    return repeated, moving
+
+
+def contact_jumps(contacts, frames, samples):
+    """Catch the eye skipping across a moving player between two valid pictures."""
+    clock = {id(frame): sample[0] for frame, sample in zip(frames, samples)}
+    crossings = abrupt = 0
+    for (a, ax, ay), (b, bx, by) in zip(contacts, contacts[1:]):
+        p = a[2] - ax, a[3] - ay
+        q = b[2] - bx, b[3] - by
+        if max(map(abs, p + q)) > 768:
+            continue
+        dt = clock[id(b)] - clock[id(a)] if id(a) in clock and id(b) in clock else b[0] - a[0]
+        if not 1 <= dt <= 120:
+            continue
+        if math.hypot(b[2] - a[2], b[3] - a[3]) > max(128, 16 * dt):
+            abrupt += 1
+        # A long frame can legitimately span a corner. On a short
+        # frame, check a step longer than a diameter against both
+        # slabs of the player's square in relative coordinates.
+        if dt > 32 or math.hypot(q[0] - p[0], q[1] - p[1]) <= 384:
+            continue
+        lo, hi = 0.0, 1.0
+        for start, end in zip(p, q):
+            if start == end:
+                if abs(start) >= 192:
+                    hi = 0.0
+                continue
+            t0, t1 = sorted(((-192 - start) / (end - start), (192 - start) / (end - start)))
+            lo, hi = max(lo, t0), min(hi, t1)
+        if lo < hi:
+            crossings += 1
+    return crossings, abrupt
+
+
+def walking_turns(path, presses):
+    """Track world-space movement as the two sustained turns progress."""
+    vectors = {}
+    with open(path) as trace:
+        for line in trace:
+            p = line.split()
+            if len(p) == 5 and p[0] == "V":
+                # Blood can replay the same row on every state replacement.
+                vectors.setdefault(int(p[2]), (float(p[1]), int(p[3]), int(p[4])))
+    gestures = []
+    for start, key in presses:
+        if key != 26:  # W
+            continue
+        # Leave time for movement to accelerate, particularly in PowerSlave.
+        directions = [(tick, math.atan2(y, x)) for tick, (t, x, y) in vectors.items()
+                      if start + 850 <= t < start + 5900 and (x or y)]
+        steps = [math.degrees(math.atan2(math.sin(b - a), math.cos(b - a)))
+                 for (i, a), (j, b) in zip(directions, directions[1:]) if j == i + 1]
+        if steps:
+            step = statistics.median(steps)
+            # A 0.1-degree turn between two 12-degree steps is also a
+            # stall. This caught a continuous Blood turn that had no
+            # identical vectors but was nearly still every third tick.
+            uneven = sum(s * step <= 0 or abs(s) < .2 * abs(step) or abs(s) > 2 * abs(step)
+                         for s in steps)
+            gestures.append((step, sum(abs(s) < .01 for s in steps), len(steps),
+                             max(abs(s - step) for s in steps), uneven))
+    return gestures
+
+
+def steady_turn(frames):
+    """Measure sustained key turns within ticks and across authoritative replacements."""
+    groups = {}
+    deltas = {TL: [], TR: []}
+    frame_rates = []
+    started = frames[0][0]
+    for a, b in zip(frames, frames[1:]):
+        dt = b[0] - a[0]
+        if a[1] != b[1] or b[1] not in (TL, TR):
+            started = b[0]
+            continue
+        if b[0] - started < 450 or not 0 < dt <= 150:
+            continue
+        delta = ang_deg(wrapdiff(a[5], b[5]))
+        # A reversal is visible across a long frame even when enough short
+        # intervals exist to measure the steady rate inside individual ticks.
+        deltas[b[1]].append(delta)
+        frame_rates.append(1000 * abs(delta) / dt)
+        if dt > 50 or a[8] != b[8]:
+            continue
+        key = (started, b[8])
+        duration, angle = groups.get(key, (0, 0))
+        groups[key] = (duration + dt, angle + abs(delta))
+    rates = sorted(1000 * angle / duration for duration, angle in groups.values() if duration >= 10)
+    unit = "ticks"
+    # Software-backed WebGL can draw fewer pictures than simulation ticks.
+    # In that case the observable interval is between two presented frames.
+    if len(rates) < 20 and len(frame_rates) >= 20:
+        rates = sorted(frame_rates)
+        unit = "frame intervals"
+    reverse = 0
+    for changes in deltas.values():
+        moving = [d for d in changes if d]
+        if moving:
+            direction = 1 if statistics.median(moving) > 0 else -1
+            reverse += sum(d * direction < -2.5 for d in changes)
+    return rates, reverse, unit
+
+
+def menu_turns(frames, codes):
+    """Measure actual view motion after Pause and again on leaving the menu."""
+    # SDL scancodes for Pause, Left, Escape twice and Right.
+    if [code for _, code in codes[:5]] != [72, 80, 41, 41, 79] or codes[3][0] - codes[2][0] < 5800:
+        return []
+    elapsed = []
+    for (start, _), direction in ((codes[1], TL), (codes[4], TR)):
+        held = [f for f in frames if start <= f[0] < start + 2800 and f[1] & direction]
+        if not held or held[-1][0] - held[0][0] < 2000:
+            return []
+        delta = [abs(ang_deg(wrapdiff(a[5], b[5]))) for a, b in zip(held, held[1:])]
+        if sum(delta) < 45:
+            return []
+        elapsed.append(next(b[0] - start for b, step in zip(held[1:], delta) if step > 0))
+    return elapsed
+
+
+def spawn_reversal(frames):
+    """With no controls pressed, the scripted look should only turn toward center."""
+    left = right = 0.0
+    for a, b in zip(frames, frames[1:]):
+        if b[0] - frames[0][0] >= 450 or a[1] or b[1]:
+            break
+        step = ang_deg(wrapdiff(a[5], b[5]))
+        left += max(0, -step)
+        right += max(0, step)
+    return min(left, right)
+
+
+def mouse_turns(frames, keys):
+    """Include the first frame after a late packet or a graphics stall."""
+    events = keys[1] if keys else []
+    starts = [t for t, action in events if action == "start"]
+    stops = [t for t, action in events if action == "stop"]
+    turns = []
+    for start, stop in zip(starts, stops):
+        samples = [f for f in frames if start + 200 <= f[0] <= stop]
+        if len(samples) < 10 or samples[-1][0] - samples[0][0] < 500:
+            continue
+        deltas = [ang_deg(wrapdiff(a[5], b[5])) for a, b in zip(samples, samples[1:])]
+        total = sum(deltas)
+        direction = 1 if total >= 0 else -1
+        turns.append((total, max(0, -min(d * direction for d in deltas))))
+    return turns
+
+
+def released_turns(frames, keys):
+    """Total angular travel after each keyboard or mouse turn ends."""
+    if not keys:
+        return []
+    _, mouse, ups = keys
+    drift = []
+    for stop in ups + [t for t, action in mouse if action == "stop"]:
+        # Leave time for the last partial tick. Measure absolute travel so
+        # oscillations cannot cancel, ending before the next control press.
+        idle = [f for f in frames if stop + 250 <= f[0] < stop + 1900 and not f[1]]
+        if len(idle) >= 3 and idle[-1][0] - idle[0][0] > 1200:
+            drift.append(sum(abs(ang_deg(wrapdiff(a[5], b[5]))) for a, b in zip(idle, idle[1:])))
+    return drift
+
+
+def mouse_return(frames, keys):
+    """Equal, opposite sweeps should cancel even across multiple full turns."""
+    events = keys[1] if keys else []
+    if [what for _, what in events] != ["start", "stop", "start", "stop"]:
+        return math.inf
+    start, stop = events[0][0], events[-1][0]
+    samples = [f for f in frames if start - 250 <= f[0] <= stop + 1900]
+    if not samples or samples[0][0] > start or samples[-1][0] < stop + 1500:
+        return math.inf
+    return abs(sum(ang_deg(wrapdiff(a[5], b[5])) for a, b in zip(samples, samples[1:])))
+
+
+def mouse_queue_delay(frames, keys, path):
+    """Age of the oldest queued count absent from each picture of a sweep.
+
+    An OS scheduling gap can delay both the SDL events and the game. Compare
+    with events actually pushed by the test thread, not an ideal 250 Hz mouse.
+    Calibrate each unidirectional sweep with its own settled sensitivity.
+    This measures input waiting inside the game, not display latency.
+    """
+    events = []
+    with open(path) as f:
+        for line in f:
+            p = line.split()
+            if len(p) == 4 and p[0] == "D":
+                events.append((float(p[1]), abs(int(p[3]))))
+    if not events:
+        return []
+
+    lags = []
+    for (start, action), (stop, end) in zip(keys[1], keys[1][1:]):
+        if action != "start" or end != "stop":
+            continue
+        times, counts = [], []
+        total = 0
+        for t, dx in events:
+            if start <= t <= stop:
+                total += dx
+                times.append(t)
+                counts.append(total)
+        samples = [f for f in frames if start - 250 <= f[0] <= stop + 250]
+        if not total or len(samples) < 3 or samples[0][0] > start:
+            continue
+        steps = [ang_deg(wrapdiff(a[5], b[5])) for a, b in zip(samples, samples[1:])]
+        gain = sum(steps) / total
+        if not gain:
+            continue
+        displayed = 0
+        for f, step in zip(samples[1:], steps):
+            displayed += step / gain
+            if start <= f[0] <= stop:
+                # Integer sensitivity and angular quantization can differ
+                # by a couple of counts between polls.
+                idx = bisect.bisect_right(counts, displayed + 2)
+                lags.append(max(0., f[0] - times[idx]) if idx < len(times) else 0.)
+    return sorted(lags)
+
+
 def main():
-    args = [a for a in sys.argv[1:] if a != "-v"]
+    args = [a for a in sys.argv[1:] if a not in ("-v", "--steady-turn", "--check-turn", "--check-menu", "--check-rest",
+                                                "--check-mouse", "--check-walk", "--check-arc", "--fixed-turn", "--check-contact")]
     verbose = "-v" in sys.argv
     path = args[0]
     label = args[1] if len(args) > 1 else path
-    frames, corr = load(path)
+    samples = []
+    contacts = [] if "--check-contact" in sys.argv else None
+    frames, corr = load(path, samples, contacts)
     keys = load_keys(args[2]) if len(args) > 2 else None
     if len(frames) < 50:
         print(f"{label}: only {len(frames)} frames")
         return 1
-    res, snaps, fps, hitches = analyse(frames, verbose, label, keys)
+    snap_counts = {"position": 0, "angle": 0} if contacts is not None else None
+    res, snaps, fps, hitches = analyse(frames, verbose, label, keys, snap_counts)
     out = [f"{label}: fps {fps:5.0f}"]
+    repeated, moving = repeated_walk(frames)
+    if moving or "--check-walk" in sys.argv:
+        out.append(f"repeated positions {repeated}/{moving}")
+    if contacts is not None:
+        # Blood uses square clip bounds. With radii 192, contact is
+        # normally at 385. Client and world clocks can differ slightly,
+        # but driving the camera inside the opponent's own radius is a
+        # visible pass through the other player.
+        close = 0
+        nearest = math.inf
+        for f, ox, oy in contacts:
+            distance = max(abs(f[2] - ox), abs(f[3] - oy))
+            nearest = min(nearest, distance)
+            if distance <= 512 and f[1] & 1:
+                close += 1
+        travelled = max((max(abs(x - contacts[0][1]), abs(y - contacts[0][2]))
+                         for _, x, y in contacts), default=0)
+        out.append(f"contact {close} forward frames, nearest {nearest} units, opponent moved {travelled}")
+        # TestFace instantly aims at the other player. Distinguish those
+        # rotations from sudden changes in the camera's position.
+        out.append(f"position flags {snap_counts['position']}, angle flags {snap_counts['angle']}")
+        crossings, abrupt = contact_jumps(contacts, frames, samples)
+        out.append(f"short crossings {crossings}, abrupt moves {abrupt}")
+        if close < 30 or not 192 <= nearest <= 400 or travelled < 1024 or crossings or abrupt:
+            print(" | ".join(out))
+            return 1
+    if "--check-menu" in sys.argv:
+        reversal = spawn_reversal(frames)
+        if reversal > 3:
+            print(f"{label}: view reversed by {reversal:.1f} degrees at spawn with no input")
+            return 1
+        timings = menu_turns(frames, load_key_codes(args[2])) if len(args) > 2 else []
+        if not timings or max(timings) > 250:
+            print(f"{label}: missing or delayed turn after Pause or menu close ({timings} ms)")
+            return 1
+        out.append(f"turn response after Pause {timings[0]:.1f}ms, after menu {timings[1]:.1f}ms")
     for kind in ("walk", "strafe", "turn", "mouse", "jump", "crouch"):
         r = res[kind]
         if not r:
@@ -550,6 +802,8 @@ def main():
             continue
         unit = "deg" if kind in ("turn", "mouse") else "u"
         lat = med(x[0] for x in r)
+        if contacts is not None and not math.isfinite(lat):
+            continue
         out.append(f"{kind} lat {lat:5.1f}ms jit {med(x[1] for x in r):5.2f}{unit} cv {med(x[2] for x in r):4.2f} stall {med(x[3] for x in r):4.1f}%")
     wl = load_weapon(path)
     ws, wt = weapon_response(wl, frames, keys)
@@ -561,9 +815,59 @@ def main():
     om = other_motion(load_other(path))
     if om:
         out.append(f"other back {om[0]:4.1f}% stall {om[1]:4.1f}%")
+    failed_turn = False
+    if "--check-arc" in sys.argv:
+        arcs = walking_turns(path, load_key_codes(args[2]) if len(args) > 2 else [])
+        out.append("movement heading " + (", ".join(
+            f"{step:.2f}deg/tick, {stops}/{count} held, max deviation {error:.2f}deg, {uneven} uneven"
+            for step, stops, count, error, uneven in arcs) or "missing"))
+        # Duke, Fury and RR produce a fixed turn per local input tick.
+        # Counting only identical directions missed reversals and bursts
+        # when the camera included turns that the movement vector lacked.
+        failed_turn = len(arcs) != 2 or arcs[0][0] * arcs[1][0] >= 0 or any(
+            count < 30 or abs(step) < .5 or uneven * 20 > count or ("--fixed-turn" in sys.argv and error > .5)
+            for step, _, count, error, uneven in arcs)
+    if "--steady-turn" in sys.argv or "--check-turn" in sys.argv:
+        rates, reversals, unit = steady_turn(frames)
+        if not rates or med(rates) <= 0:
+            print(f"{label}: no sustained turn measured")
+            return 1
+        if "--check-turn" in sys.argv and len(rates) < 20:
+            print(f"{label}: only {len(rates)} sustained turn {unit}, need 20")
+            return 1
+        out.append(f"held turn median {med(rates):.0f} p99 {rates[math.ceil(.99*len(rates))-1]:.0f} peak {rates[-1]:.0f} deg/s ({len(rates)} {unit})")
+        out.append(f"reverse turn steps {reversals}")
+        # A stall between polling and drawing can bunch two pictures
+        # together. Keep the visible result and also show the input clock.
+        if samples:
+            sampled, _, _ = steady_turn(samples)
+            if sampled:
+                out.append(f"input clock median {med(sampled):.0f} peak {sampled[-1]:.0f} deg/s")
+        # A held key on an unobstructed spawn cannot reverse the view or
+        # produce the sixfold input bursts observed during packet stalls.
+        failed_turn |= "--check-turn" in sys.argv and (reversals > 0 or rates[-1] > 3.5 * med(rates))
+    if "--check-rest" in sys.argv:
+        drift = released_turns(frames, keys)
+        out.append("post-release drift " + ", ".join(f"{d:.2f}deg" for d in drift))
+        failed_turn |= len(drift) != 3 or max(drift) > 1
+    if "--check-mouse" in sys.argv:
+        turns = mouse_turns(frames, keys)
+        drift = released_turns(frames, keys)
+        error = mouse_return(frames, keys)
+        out.append("mouse travel/back " + ", ".join(f"{angle:.2f}/{back:.2f}deg" for angle, back in turns))
+        out.append("post-release drift " + ", ".join(f"{d:.2f}deg" for d in drift))
+        out.append(f"return error {error:.2f}deg")
+        if len(args) > 2:
+            ages = mouse_queue_delay(frames, keys, args[2])
+            if ages:
+                out.append(f"unshown mouse input median {med(ages):.1f} p95 {ages[int(.95*(len(ages)-1))]:.1f} max {ages[-1]:.1f} ms")
+        failed_turn |= len(drift) != 2 or max(drift) > 1 or error > 1
+        failed_turn |= len(turns) != 2 or turns[0][0] * turns[1][0] >= 0 or any(
+            abs(angle) < 30 or back > 2.5 for angle, back in turns)
     out.append(f"snaps {snaps} corrections {corr} hitches {hitches}")
     print(" | ".join(out))
-    return 0
+    failed_walk = "--check-walk" in sys.argv and (not moving or repeated > 0)
+    return 1 if failed_turn or failed_walk else 0
 
 
 if __name__ == "__main__":

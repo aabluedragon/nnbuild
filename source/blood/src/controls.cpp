@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "blood.h"
 #include "config.h"
 #include "controls.h"
+#include "nnbtickinput.h"
 #include "demo.h"
 #include "globals.h"
 #include "levels.h"
@@ -63,7 +64,7 @@ void ctrlClearAllInput(void)
     JOYSTICK_ClearAllButtons();
 }
 
-GINPUT gInput, gNetInput;
+GINPUT gInput;
 bool bSilentAim = false;
 bool gTimeSlowed = false;
 
@@ -279,32 +280,56 @@ static void ctrlTestAids(GINPUT &input)
         gInput.buttonFlags.shoot = 1;
 }
 
+static nnb_liveinputclock_t s_inputClock;
+
+bool ctrlContinuousTurn()
+{
+    return s_inputClock.takeHeldTurn();
+}
+
+void ctrlRefreshViewInput(void)
+{
+    if (numplayers <= 1)
+        return;
+    // Publishing the last batch consumes gInput. If another deadline
+    // falls between that poll and this draw, even within a millisecond,
+    // rebuild the held controls before sending a row. A zero row while
+    // walking makes the host subtract a full step from its next stand-in.
+    bool const due = netAsync() && myconnectindex != connecthead && (int32_t)(totalclock - gNetFifoClock) >= 0;
+    if (due || (gInputMode == INPUT_MODE_0 && s_inputClock.refreshDue(timerGetFractionalTicks())))
+        ctrlGetInput();
+}
+
 void ctrlGetInput(void)
 {
     ControlInfo info;
+    s_inputClock.observeTurn(false, false);
+
+    static int32_t turnHeldTime;
+    static int32_t lastInputClock;
+    double const localElapsed = numplayers == 1 ? s_inputClock.sample(timerGetFractionalTicks()) : 0.;
+    auto const inputInterval = [localElapsed]() {
+        if (numplayers > 1 && netAsync() && myconnectindex != connecthead)
+            return s_inputClock.sampleClient(timerGetClockSampleMs(), (totalclock - gNetFifoClock).toScale16(),
+                                             kTicsPerFrame, kTicsPerFrame * kTicsPerSec);
+        return numplayers > 1 ? s_inputClock.sample(timerGetClockSampleMs(), 1000. / kTicsPerSec) : localElapsed;
+    };
+    int32_t const elapsedTics = (int32_t)totalclock - lastInputClock;
+    lastInputClock = (int32_t)totalclock;
 
     if (!gGameStarted || gInputMode != INPUT_MODE_0 || !gMe || !gMe->pSprite)
     {
+        turnHeldTime = 0;
         gInput = {};
-        gInput.keyFlags.isTyping = (gInputMode == INPUT_MODE_2) && gGameStarted && !VanillaMode(); // only show typing indicator for non-vanilla mode
+        gInput.keyFlags.isTyping = gInputMode == INPUT_MODE_2 && gGameStarted && !VanillaMode();
+        gInput.buttonFlags.inMenu = gGameMenuMgr.m_bActive && gGameStarted && numplayers > 1 && !VanillaMode();
         CONTROL_GetInput(&info);
+        inputInterval();
         ctrlRadialWeaponMenu(NULL, true);
         return;
     }
 
     GINPUT input = {};
-    static double lastInputTicks;
-    auto const    currentHiTicks    = timerGetFractionalTicks();
-    double const  elapsedInputTicks = currentHiTicks - lastInputTicks;
-
-    static int32_t lastInputClock;  // MED
-    int32_t const  elapsedTics = (int32_t)totalclock - lastInputClock;
-
-    lastInputTicks = currentHiTicks;
-    lastInputClock = (int32_t) totalclock;
-
-    auto scaleAdjustmentToInterval = [=](double x) { return x * kTicsPerSec / (1000.0 / elapsedInputTicks); };
-
     CONTROL_ProcessBinds();
 
     if (gMouseAiming)
@@ -335,6 +360,11 @@ void ctrlGetInput(void)
         gInput.keyFlags.lookCenter = 1;
 
     CONTROL_GetInput(&info);
+
+    // The device poll advances totalclock. Integrate up to that same
+    // sample so that a delay inside the poll contributes to this batch.
+    double const elapsedInputTicks = inputInterval();
+    auto scaleAdjustmentToInterval = [=](double x) { return x * kTicsPerSec * elapsedInputTicks / 1000.; };
 
     if (MouseDeadZone)
     {
@@ -721,8 +751,6 @@ void ctrlGetInput(void)
         info.dpitch = -info.dpitch;
     }
 
-    static int32_t turnHeldTime;
-
     if (turnLeft || turnRight)
         turnHeldTime += elapsedTics;
     else
@@ -734,15 +762,15 @@ void ctrlGetInput(void)
         input.q16turn = fix16_sadd(input.q16turn, fix16_from_float(scaleAdjustmentToInterval(ClipHigh(12 * turnHeldTime, gTurnSpeed)>>2)));
 
     if (!gTurnAcceleration || (((gTurnAcceleration == 2) || run2 || run) && (turnHeldTime > 24)))
-        input.q16turn <<= 1;
+        input.q16turn = fix16_sadd(input.q16turn, input.q16turn);
 
     if (BUTTON(gamefunc_Strafe))
         input.strafe -= info.mousex;
     else
-        input.q16turn = fix16_sadd(input.q16turn, fix16_sdiv(fix16_from_int(info.mousex), F16(32)));
+        input.q16turn = fix16_sadd(input.q16turn, NNB_MouseFixed(info.mousex, 32));
 
     if (gMouseAim)
-        input.q16mlook = fix16_sadd(input.q16mlook, fix16_sdiv(fix16_from_int(gMouseAimingFlipped ? info.mousey : -info.mousey), F16(128)));
+        input.q16mlook = fix16_sadd(input.q16mlook, NNB_MouseFixed(gMouseAimingFlipped ? info.mousey : -info.mousey, 128));
     else
         input.forward -= info.mousey;
 
@@ -824,7 +852,12 @@ void ctrlGetInput(void)
         input.forward = 0;
         input.strafe = 0;
     }
+    auto const deviceTurn = input.q16turn;
     ctrlTestAids(input);   // NNBuild: testing aids (environment variables); nothing otherwise
+    // Releasing the control, moving the mouse, or a scripted turn sends
+    // the whole remaining angle in this batch.
+    s_inputClock.observeTurn(turnLeft != turnRight || (CONTROL_JoystickEnabled && info.dyaw),
+                             info.mousex || input.q16turn != deviceTurn);
     gInput.forward = clamp(gInput.forward + input.forward, -2048, 2048);
     gInput.strafe = clamp(gInput.strafe + input.strafe, -2048, 2048);
     gInput.q16turn = fix16_sadd(gInput.q16turn, input.q16turn);
@@ -835,6 +868,7 @@ void ctrlGetInput(void)
         CONSTEXPR int downAngle = -347;
         CONSTEXPR double lookStepUp = 4.0*upAngle/60.0;
         CONSTEXPR double lookStepDown = -4.0*downAngle/60.0;
+        fix16_t const beforeYaw = gViewAngle, beforeLook = gViewLook;
         gViewAngle = (gViewAngle + input.q16turn + fix16_from_float(scaleAdjustmentToInterval(gViewAngleAdjust))) & 0x7ffffff;
         if (gViewLookRecenter)
         {
@@ -848,6 +882,8 @@ void ctrlGetInput(void)
             gViewLook = fix16_clamp(gViewLook+fix16_from_float(scaleAdjustmentToInterval(gViewLookAdjust)), F16(downAngle), F16(upAngle));
         }
         gViewLook = fix16_clamp(gViewLook+(input.q16mlook << 3), F16(downAngle), F16(upAngle));
+        if (numplayers > 1)
+            viewRecordAimInput(beforeYaw, beforeLook, gViewAngle, gViewLook);
     }
 }
 

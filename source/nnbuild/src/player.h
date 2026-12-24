@@ -240,7 +240,7 @@ void P_DropWeapon(DukePlayer_t* p);
 void P_UpdateScreenPal(DukePlayer_t* p);
 void P_QuickKill(DukePlayer_t* p);
 void P_GetInput(int snum, bool uncapped);
-void P_ProcessInput(int snum);
+void P_ProcessInput(int snum, int *touchedSprite = nullptr);
 
 // Multiplayer skins / crossplay character profiles. Skin 0 is Duke; see
 // g_playerSkinNames. Duke enemy skins require local Duke art. Crossplay

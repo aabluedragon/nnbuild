@@ -10,8 +10,12 @@
 // 16.16 fixed point, <tic> the last game tick run and <predtic> the last tick
 // the local player's prediction ran to.  Other lines start with another
 // letter: "C <ms> <tic>" a prediction that was wrong and was done again;
+// "T <ms> <sample>" the same frame's timestamp and the last input clock
+// sample in ms. Compare intervals, since the clocks can use different origins;
 // "O <ms> <x> <y> <z>" where another player (the first one) is drawn in the
 // same frame, which the game moves, not the prediction;
+// "V <ms> <tick> <vx> <vy>" a local movement vector in world coordinates
+// when sending the input (Blood converts relative input during prediction);
 // "W <ms> <dx> <dy> <gdx> <gdy> <id>" how far the weapon in the player's hand
 // is drawn from its place of rest (sway, bob, raising, firing), in pixels of
 // the 320x200 screen, where the game itself has it (<gdx> <gdy>; the same
@@ -73,7 +77,11 @@ static inline void viewtrace_frame(int keys, int x, int y, int z, int32_t ang, i
 {
     FILE *fp = viewtrace_file();
     if (fp)
-        fprintf(fp, "F %.3f %d %d %d %d %d %d %d %d\n", viewtrace_ms(), keys, x, y, z, (int)ang, (int)horiz, tic, predtic);
+    {
+        double const ms = viewtrace_ms();
+        fprintf(fp, "F %.3f %d %d %d %d %d %d %d %d\nT %.3f %.3f\n", ms, keys, x, y, z, (int)ang, (int)horiz,
+                tic, predtic, ms, timerGetClockSampleMs());
+    }
 }
 
 static inline void viewtrace_correction(int tic)
@@ -81,6 +89,13 @@ static inline void viewtrace_correction(int tic)
     FILE *fp = viewtrace_file();
     if (fp)
         fprintf(fp, "C %.3f %d\n", viewtrace_ms(), tic);
+}
+
+static inline void viewtrace_move(int tick, int vx, int vy)
+{
+    FILE *fp = viewtrace_file();
+    if (fp)
+        fprintf(fp, "V %.3f %d %d %d\n", viewtrace_ms(), tick, vx, vy);
 }
 
 static inline void viewtrace_other(int x, int y, int z)

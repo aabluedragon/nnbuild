@@ -103,6 +103,8 @@ void PredictKeep(int tick, SWBOOL ahead);   // the same when a state of the stat
 unsigned int PredictCursor(void);
 void CorrectPrediction(int actualfifoplc);
 SWBOOL PredictionCanFollow(PLAYERp pp);
+int PredictViewRatio(int ratio);
+void PredictViewGap(int &x, int &y, int &z, fix16_t &ang, fix16_t &horiz, int16_t &sect, int fromX, int fromY);
 void PredictSmoothView(PLAYERp camerapp, int predratio, int gameratio, int *x, int *y, int *z);
 void SimTickRan(void);
 int SimSmoothRatio(void);
@@ -203,7 +205,8 @@ typedef struct
 extern AUTO_NET Auto;
 extern SWBOOL AutoNet;
 
-void UpdateInputs(void);
+bool getinput(SW_PACKET *loc, SWBOOL tied, int rows = 1);
+void UpdateInputs(int rows);
 void getpackets(void);
 // Whose input the host's packets hold (see network.cpp).
 void Net_StreamReset(void);
@@ -230,6 +233,9 @@ int   Net_QueryLobbyList(const char *masterAddr, struct sw_lobby_server *out, in
 int   Net_QueryLobbyListBegin(const char *masterAddr);
 int   Net_QueryLobbyListPoll(struct sw_lobby_server *out, int maxout, int *count);
 const char *Net_GetMasterAddr(void);          // masterserver for the browser (-masteraddr, else default)
+bool SW_DownloadProgress(char *out, size_t capacity);
+void SW_DrawNetworkMapStatus(int level, int y = 170, const char *status = nullptr);
+void SW_ClearNetworkUserMap();
 bool Net_JoinServerBrowser(const char *serverAddr);
 bool SW_HostFromMenu(int port);
 void SW_CaptureMenuLaunch(int argc, char const * const *argv);

@@ -1781,7 +1781,8 @@ void G_DisplayLogo(void)
         return;
     if (RR)
     {
-        if (!I_CheckAllInput() && g_noLogoAnim == 0)
+        bool const playIntro = !g_noLogo && !g_noLogoAnim;
+        if (playIntro && !I_CheckAllInput())
         {
             Net_GetPackets();
             Anim_Play("rr_intro.anm");
@@ -1794,7 +1795,7 @@ void G_DisplayLogo(void)
         FX_StopAllSounds();
         S_ClearSoundLocks();
 
-        if (!I_CheckAllInput() && g_noLogoAnim == 0)
+        if (playIntro && !I_CheckAllInput())
         {
             Net_GetPackets();
             Anim_Play("redneck.anm");
@@ -1807,7 +1808,7 @@ void G_DisplayLogo(void)
         FX_StopAllSounds();
         S_ClearSoundLocks();
 
-        if (!I_CheckAllInput() && g_noLogoAnim == 0)
+        if (playIntro && !I_CheckAllInput())
         {
             Net_GetPackets();
             Anim_Play("xatlogo.anm");

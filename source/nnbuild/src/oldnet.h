@@ -114,7 +114,8 @@ enum NetMode_t
 };
 
 void faketimerhandler(void);
-void Net_HandleInput(void);
+void Net_HandleInput(int rows = 1);
+bool Net_InputBacklogged(void);
 void Net_GetPackets(void);
 void Net_ParsePackets(void);
 void Net_SendQuit(void);
@@ -136,6 +137,7 @@ void Net_CancelVote();
 // Late joining (see Net_MasterCheckLateJoin in oldnet.cpp).
 #define LATEJOIN_SAVE_SPOT 100
 extern int32_t g_netAsyncMode;          // Host: async (the default; glue/nnbasync.h), 0 with --lockstep. Players take the host's.
+void Net_CaptureAim(struct nnb_poseaim_t &pose, int32_t tick);
 // Lag compensation (glue/nnbrewind.h, oldnet.cpp).
 struct net_rewound_t { int16_t spr, sect; vec3_t pos; };
 void Net_RewindRecord(void);

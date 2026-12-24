@@ -98,6 +98,39 @@ number of `putImageData` calls a second: wrap
 count, with `CDP_CHROME_FLAGS="--disable-frame-rate-limit --disable-gpu-vsync"`
 so that the headless browser does not hold the animation frames at 60.
 
+Use the `wait:match` step to require the game's confirmation that play
+has started. For architecture-specific runs, set `WEB_EXPECT_BITS=32` or
+`WEB_EXPECT_BITS=64` alongside `WEB_QUERY`. The runner checks both the last
+module served and the last game banner. A browser can compile memory64
+modules yet fail when Emscripten grows memory to load the game's artwork.
+The loader checks both operations and falls back to 32 bits if either fails.
+Leave `WEB_EXPECT_BITS` unset when testing automatic selection of either build.
+Run `node tests/webnet/memory.mjs` to check the selector with simulated growth
+failures and the local runtime. Append `32` or `64` to assert the expected
+default for a join on a known runtime.
+
+### Aiming during a match
+
+Start a local host on a flat, unobstructed map. Point the browser test at it
+with the same game and data as the host. For example, with a Duke host
+listening on port 23513, run
+
+```sh
+NNB_GRP=/path/to/DUKE3D.GRP WEB_QUERY='join=127.0.0.1:23513&bits=32' \
+  WEB_EXPECT_BITS=32 python3 tests/webnet/game/web_look.py
+```
+
+The test waits for the match and pointer lock, runs any extra CDP steps
+you pass on the command line, then sends two opposite sweeps through the
+page's touch-look function. It compares each movement with the camera
+angles the game rendered, checks for drift after release and applies the
+native held-turn test to the right arrow. Keep the player alive and clear
+of forced turns. If the headless driver cannot grab the pointer, run the
+test under Xvfb with `CDP_BROWSER=electron`, `CDP_ELECTRON` pointing to
+the application and `CDP_ELECTRON_X11=1`. Use
+`--replay /path/to/out/console.txt` to recheck the recording without
+a live server or browser.
+
 ## Blood, Redneck Rampage and PowerSlave
 
 They play over enet; their web builds are `dist/web-blood`, `dist/web-rr` and

@@ -65,6 +65,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "weapon.h"
 #include "nnbzeroping.h"
 #include "weather.h"
+#include "nnbflight.h"
+#include "nnbcontact.h"
+#include "nnbpredictaim.h"
+#include "nnboverhead.h"
 #include "nnbpredict.h"   // NNBuild: the prediction every game shares
 #ifdef NOONE_EXTENSIONS
 #include "nnexts.h"
@@ -135,6 +139,16 @@ VIEW predict, predictOld;
 // The count of predicted ticks, the record of where each put the player and the
 // check are the ones every game shares (glue/nnbpredict.h).
 nnb_predict_t gBloodPredict;
+static nnb_drawfraction_t cameraFraction;
+static nnb_drawgap_t cameraGap;
+static nnb_poseaim_t poseAim;
+static nnb_drawaim_t cameraAim;
+static nnb_liveaim_t liveCameraAim;
+
+void viewRecordAimInput(fix16_t beforeYaw, fix16_t beforeLook, fix16_t yaw, fix16_t look)
+{
+    NNB_PredictAimInput(liveCameraAim, beforeYaw, yaw, beforeLook, look);
+}
 static nnb_predictease_t gBloodPredictEase;   // NNBuild: a correction of the predicted view, fading out
 
 int gInterpolate;
@@ -307,11 +321,29 @@ void viewToggle(int viewMode)
     }
 }
 
+// A host tick can replace prediction between two local input ticks.
+// The live view has already turned by gInput, which is not yet in the
+// prediction ring. Keep that same unsent part on each new base pose.
+static void viewUsePredictedAim()
+{
+    if (numplayers == 1)
+        return;
+    gViewAngle = predict.at30;
+    gViewLook = predict.at20;
+    if (netAsync() && myconnectindex != connecthead && !VanillaMode())
+    {
+        gViewAngle = (int32_t)(((uint32_t)gViewAngle + (uint32_t)gInput.q16turn) & 0x7ffffff);
+        gViewLook = fix16_clamp(gViewLook + 8 * gInput.q16mlook, F16(-347), F16(289));
+    }
+}
+
 void viewInitializePrediction(void)
 {
     if (!gMe || !gMe->pSprite)
         return;
 
+    poseAim = {};
+    netCaptureAim(poseAim, gBloodPredict.cursor);
     predict.at30 = gMe->q16ang;
     predict.at20 = gMe->q16look;
     predict.at24 = gMe->q16horiz;
@@ -351,17 +383,56 @@ void viewInitializePrediction(void)
     predict.nBodyTile = gMe->pSprite->picnum;
     predict.nBodyYrepeat = gMe->pSprite->yrepeat;
     predictOld = predict;
-    if (numplayers != 1)
-    {
-        gViewAngle = predict.at30;
-        gViewLook = predict.at20;
-    }
+    viewUsePredictedAim();
 }
 
 // One tick of prediction: tick <nTick> of this player's input on the copy (predict).
 static void viewPredictTick(int32_t nTick, nnb_predictat_t *pAt)
 {
+    // Predict collisions against nearby moving players at the input tick.
+    // Leaving their colliders at the last host tick makes the local player
+    // repeatedly hit the old body, then jump forward when the push arrives.
+    struct Body { spritetype *sprite; int x, y; };
+    Body bodies[kMaxPlayers];
+    int count = 0;
+    int const lead = ClipRange(nTick - gNetFifoTail + 1, 0, 3);
+    if (lead && gNetMode == NETWORK_CLIENT)
+        for (int p = connecthead; p >= 0; p = connectpoint2[p])
+        {
+            auto *body = gPlayer[p].pSprite;
+            if (p == myconnectindex || !body || !(body->cstat & 1) || body->sectnum != predict.at68 ||
+                klabs(body->x - predict.at50) > 1024 || klabs(body->y - predict.at54) > 1024)
+                continue;
+            int const id = gPlayer[p].nSprite;
+            if (!gViewInterpolate || !TestBitString(gInterpolateSprite, id) || (body->flags & 512))
+                continue;
+            auto const &old = gPrevSpriteLoc[id];
+            int dx = NNB_ContactStep(xvel[id] >> 12, (int64_t)body->x - old.x, lead);
+            int dy = NNB_ContactStep(yvel[id] >> 12, (int64_t)body->y - old.y, lead);
+            int const separation = ((body->clipdist + gMe->pSprite->clipdist) << 2) + 1;
+            NNB_LimitContact(body->x - predict.at50, body->y - predict.at54, separation, dx, dy);
+            if (!(dx | dy)) continue;
+            int x = body->x, y = body->y, z = body->z, sect = body->sectnum;
+            ClipMove(&x, &y, &z, &sect, dx, dy, body->clipdist << 2, 0, 0, CLIPMASK0 & 65535);
+            // A slide along a sloped wall can change both components.
+            // Keep the original body if it would end up inside the player.
+            if (sect != body->sectnum ||
+                (klabs(x - predict.at50) < separation && klabs(y - predict.at54) < separation))
+                continue;
+            bodies[count++] = {body, body->x, body->y};
+            body->x = x;
+            body->y = y;
+        }
     GINPUT *pInput = &gFifoInput[nTick&255][myconnectindex];
+    int const walkAngle = fix16_to_int(netWalkHeading(nTick, predict.at30));
+    if (gNetMode == NETWORK_CLIENT && viewtrace_file())
+    {
+        // Blood sends movement in player coordinates. Trace the direction
+        // selected by the predicted player at the start of this tick.
+        int const x = Cos(walkAngle), y = Sin(walkAngle);
+        viewtrace_move(nTick, dmulscale30(pInput->forward, x, pInput->strafe, y),
+                       dmulscale30(pInput->forward, y, -pInput->strafe, x));
+    }
     predictOld = predict;
     short bakCstat = gMe->pSprite->cstat;
     gMe->pSprite->cstat = 0;
@@ -371,10 +442,16 @@ static void viewPredictTick(int32_t nTick, nnb_predictat_t *pAt)
     uint8_t const bakYrepeat = gMe->pSprite->yrepeat;
     gMe->pSprite->picnum = predict.nBodyTile;
     gMe->pSprite->yrepeat = predict.nBodyYrepeat;
-    fakePlayerProcess(gMe, pInput);
+    fakePlayerProcess(gMe, pInput, walkAngle);
     gMe->pSprite->picnum = predict.nBodyTile;
     gMe->pSprite->yrepeat = predict.nBodyYrepeat;
     fakeActProcessSprites();
+    while (count > 0)
+    {
+        auto &body = bodies[--count];
+        body.sprite->x = body.x;
+        body.sprite->y = body.y;
+    }
     gMe->pSprite->cstat = bakCstat;
     gMe->pSprite->picnum = bakPicnum;
     gMe->pSprite->yrepeat = bakYrepeat;
@@ -385,11 +462,7 @@ static void viewPredictTick(int32_t nTick, nnb_predictat_t *pAt)
     pAt->z = predict.at58;
     pAt->ang = predict.at30;
     pAt->horiz = predict.at24;
-    if (numplayers != 1)
-    {
-        gViewAngle = predict.at30;
-        gViewLook = predict.at20;
-    }
+    viewUsePredictedAim();
 }
 
 // NNBuild: where this player's own view is drawn from when the tick has got
@@ -415,7 +488,11 @@ void viewUpdatePrediction(void)
 {
     if (!gMe->pSprite)
         return;
-    NNB_PredictAdvance(&gBloodPredict, gNetFifoHead[myconnectindex], viewPredictTick);
+    // Capture the input interval before moving. A replay can contain a
+    // late turn already included in the live heading of an earlier row.
+    int const end = gNetFifoHead[myconnectindex];
+    netCaptureAim(poseAim, max(gBloodPredict.cursor, end), gBloodPredict.cursor);
+    NNB_PredictAdvance(&gBloodPredict, end, viewPredictTick);
     WeaponRunAhead();
 }
 
@@ -424,6 +501,11 @@ void viewResetPrediction(void)
     NNB_PredictEaseStop(&gBloodPredictEase);
     WeaponAheadReset();
     NNB_ZpReset();
+    cameraFraction = {};
+    cameraGap = {};
+    cameraAim = {};
+    poseAim = {};
+    liveCameraAim = {};
     NNB_PredictReset(&gBloodPredict, 0);
 }
 
@@ -445,7 +527,7 @@ void sub_158B4(PLAYER *pPlayer)
     predict.at40 = predict.at58 - pPlayer->pPosture[pPlayer->lifeMode][predict.at48].weaponAboveZ;
 }
 
-void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput)
+void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput, int walkAngle)
 {
     POSTURE *pPosture = &pPlayer->pPosture[pPlayer->lifeMode][predict.at48];
 
@@ -460,8 +542,8 @@ void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput)
     predict.at71 = pInput->buttonFlags.jump;
     if (predict.at48 == 1 || gFlyMode)
     {
-        int x = Cos(fix16_to_int(predict.at30));
-        int y = Sin(fix16_to_int(predict.at30));
+        int x = Cos(walkAngle);
+        int y = Sin(walkAngle);
         if (pInput->forward)
         {
             int forward = pInput->forward;
@@ -485,8 +567,8 @@ void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput)
         int speed = 0x10000;
         if (predict.at6a > 0)
             speed -= divscale16(predict.at6a, 0x100);
-        int x = Cos(fix16_to_int(predict.at30));
-        int y = Sin(fix16_to_int(predict.at30));
+        int x = Cos(walkAngle);
+        int y = Sin(walkAngle);
         if (pInput->forward)
         {
             int forward = pInput->forward;
@@ -514,7 +596,7 @@ void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput)
         if (VanillaMode())
             predict.at30 = ((predict.at30&0x7ff0000)+(pInput->q16turn&0x7ff0000))&0x7ffffff;
         else
-            predict.at30 = (predict.at30+pInput->q16turn)&0x7ffffff;
+            predict.at30 = ((uint32_t)predict.at30 + (uint32_t)pInput->q16turn) & 0x7ffffff;
     }
     if (pInput->keyFlags.spin180)
         if (!predict.at4c)
@@ -645,7 +727,7 @@ void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput)
     predict.at2c = (-fix16_to_int(predict.at24))<<7;
 }
 
-void fakePlayerProcess(PLAYER *pPlayer, GINPUT *pInput)
+void fakePlayerProcess(PLAYER *pPlayer, GINPUT *pInput, int walkAngle)
 {
     spritetype *pSprite = pPlayer->pSprite;
     XSPRITE *pXSprite = pPlayer->pXSprite;
@@ -668,7 +750,7 @@ void fakePlayerProcess(PLAYER *pPlayer, GINPUT *pInput)
         if (predict.at68 == -1)
             predict.at68 = nSector;
     }
-    fakeProcessInput(pPlayer, pInput);
+    fakeProcessInput(pPlayer, pInput, walkAngle);
 
     int nSpeed = approxDist(predict.at5c, predict.at60);
 
@@ -1171,8 +1253,11 @@ void viewCorrectPrediction(void)
         predictOld = gPrevView[myconnectindex];
         viewUpdatePrediction();
         nnb_predictview_t const after = viewPredictedView();
-        int const nRatio = ClipRange(((totalclock-gNetFifoClock)+kTicsPerFrame).toScale16()/kTicsPerFrame, 0, 65536);
-        if (NNB_PredictEaseChange(&gBloodPredictEase, timerGetFractionalTicks(), &before, &after, nRatio, 1024, 64<<8))
+        auto fraction = cameraFraction;
+        int const nRatio = NNB_PredictDrawRatio(fraction, after.tick, (int32_t)gNetFifoClock,
+            ClipRange(((totalclock-gNetFifoClock)+kTicsPerFrame).toScale16()/kTicsPerFrame, 0, 65536));
+        if (NNB_PredictEaseChange(&gBloodPredictEase, timerGetClockSampleMs(), &before, &after, nRatio, 1024, 64<<8,
+                                  fraction.sameInput(gNetFifoTail)))
             viewtrace_correction(after.tick);
     }
 }
@@ -4085,11 +4170,30 @@ inline void viewApplyFloorPal(tspritetype *pTSprite, uint8_t nPal)
     pTSprite->pal = nPal;
 }
 
+// The local input clock keeps running between arriving world ticks. The
+// previous and current positions of remote actors change only on a match tick.
+static nnb_simclock_t worldClock = NNB_SIMCLOCK_INIT;
+static int worldSpriteRatio;
+static nnb_spritemotion_t s_netMotion;
+
+static int viewRemotePlayerRatio(int i)
+{
+    auto const &o = gPrevSpriteLoc[i];
+    auto const &s = sprite[i];
+    return s_netMotion.player(worldSpriteRatio, s.sectnum, {s.x, s.y, s.z}, {o.x, o.y, o.z});
+}
+
+void viewWorldTick()
+{
+    NNB_SimClockTick(&worldClock, 1000.0 / kTicsPerSec, timerGetFractionalTicks());
+}
+
 void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t smooth)
 {
     UNREFERENCED_PARAMETER(smooth);
     dassert(spritesortcnt <= kMaxViewSprites);
     NNB_ZpHideTsprites();   // NNBuild: what the match makes of a shot of this player's that was shown before
+    int const flight = s_netMotion.flight(worldSpriteRatio);
     gCameraAng = cA;
     int nViewSprites = spritesortcnt;
     for (int nTSprite = spritesortcnt-1; nTSprite >= 0; nTSprite--)
@@ -4123,13 +4227,21 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
             pTSprite->z = gViewSpritePredictLoc.z;
             pTSprite->ang = fix16_to_int(gViewSpritePredictLoc.ang);
         }
-        else if (gViewInterpolate && TestBitString(gInterpolateSprite, nSprite) && !(pTSprite->flags&512))
+        // Capture exact tick endpoints in a speculative run. The saved
+        // interpolation origins belong to the authoritative world.
+        else if (!g_nnbAhead && gViewInterpolate && TestBitString(gInterpolateSprite, nSprite) && !(pTSprite->flags&512))
         {
             LOCATION *pPrevLoc = &gPrevSpriteLoc[nSprite];
-            pTSprite->x = interpolate(pPrevLoc->x, pTSprite->x, gInterpolate);
-            pTSprite->y = interpolate(pPrevLoc->y, pTSprite->y, gInterpolate);
-            pTSprite->z = interpolate(pPrevLoc->z, pTSprite->z, gInterpolate);
-            pTSprite->ang = pPrevLoc->ang+mulscale16(((pTSprite->ang-pPrevLoc->ang+1024)&2047)-1024, gInterpolate);
+            bool const flying = pTSprite->statnum == kStatProjectile || pTSprite->statnum == kStatFX;
+            int ratio = worldSpriteRatio;
+            if (flying && flight != ratio)
+                ratio = NNB_FlightRatio(*pTSprite, pPrevLoc->x, pPrevLoc->y, pPrevLoc->z, flight);
+            else if (IsPlayerSprite(pTSprite) && gMe && gMe->pSprite != &sprite[nSprite])
+                ratio = viewRemotePlayerRatio(nSprite);
+            pTSprite->x = interpolate(pPrevLoc->x, pTSprite->x, ratio);
+            pTSprite->y = interpolate(pPrevLoc->y, pTSprite->y, ratio);
+            pTSprite->z = interpolate(pPrevLoc->z, pTSprite->z, ratio);
+            pTSprite->ang = pPrevLoc->ang+mulscale16(((pTSprite->ang-pPrevLoc->ang+1024)&2047)-1024, worldSpriteRatio);
         }
         if (!VanillaMode())
         {
@@ -4520,13 +4632,26 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
                     viewAddEffect(nTSprite, kViewEffectReflectiveBall);
                 }
 
-                if (gShowTyping && gPlayerTyping[pPlayer->nPlayer] && !VanillaMode()) {
-                    auto pNTSprite = viewAddEffect(nTSprite, kViewEffectFlag);
-                    if (pNTSprite) {
-                        pNTSprite->picnum = 9293; // use typing indicator icon tile from notblood.pk3/TILES099.ART
-                        pNTSprite->x += mulscale30(Cos((gCameraAng + kAng90) & kAngMask), 96); // offset to the right
-                        pNTSprite->y += mulscale30(Sin((gCameraAng + kAng90) & kAngMask), 96);
-                        pNTSprite->z -= 12<<8; // offset up
+                auto const activity = gPlayerActivity[pPlayer->nPlayer];
+                constexpr int chatTile = 9293; // optional notblood.pk3/TILES099.ART
+                if (gShowTyping && activity != kActivityNone && !VanillaMode()) {
+                    if (activity == kActivityMenu || !tilesiz[chatTile].x || !tilesiz[chatTile].y)
+                    {
+                        int top, bottom;
+                        GetSpriteExtents(pTSprite, &top, &bottom);
+                        int const tile = gItemData[kItemDeathMask - kItemBase].picnum;
+                        NNB_AddOverheadIcon(*pTSprite, tile, pTSprite->z - top + (6 << 8),
+                            NNB_IconRepeat(tile, 40), 0, true, 32767);
+                    }
+                    else
+                    {
+                        auto pNTSprite = viewAddEffect(nTSprite, kViewEffectFlag);
+                        if (pNTSprite) {
+                            pNTSprite->picnum = chatTile;
+                            pNTSprite->x += mulscale30(Cos((gCameraAng + kAng90) & kAngMask), 96); // offset to the right
+                            pNTSprite->y += mulscale30(Sin((gCameraAng + kAng90) & kAngMask), 96);
+                            pNTSprite->z -= 12<<8; // offset up
+                        }
                     }
                 } else if ((gGameOptions.nGameType == kGameTypeTeams) && (gGameOptions.uNetGameFlags&kNetGameFlagHideWeaponsTeams)) {
                     if (pPlayer->pXSprite->health > 0) {
@@ -5022,16 +5147,6 @@ void DoLensEffect(void)
     tileInvalidate(LENSBUFFER, -1, -1);
 }
 
-static int s_hitTint;
-static uint32_t s_hitTintTime;
-static constexpr int kHitTintDuration = 150;
-
-void viewOpponentHit(int damage)
-{
-    s_hitTintTime = timerGetTicks();
-    s_hitTint = clamp(damage >> 4, 5, 18);
-}
-
 void UpdateDacs(int nPalette, bool bNoTint)
 {
     static RGB newDAC[256];
@@ -5045,10 +5160,7 @@ void UpdateDacs(int nPalette, bool bNoTint)
     int nRed = 0, nGreen = 0, nBlue = 0;
     if (!bNoTint && gView != nullptr)
     {
-        uint32_t const hitAge = timerGetTicks() - s_hitTintTime;
-        int const hitTint = gView == gMe && hitAge < kHitTintDuration
-                          ? s_hitTint * (kHitTintDuration - int(hitAge)) / kHitTintDuration : 0;
-        int const pain = max(ClipHigh(gView->painEffect, 85), hitTint);
+        int const pain = ClipHigh(gView->painEffect, 85);
         nRed = gView->pickupEffect + pain*2 - gView->blindEffect - (gView->chokeEffect >> 6);
         nGreen = gView->pickupEffect - pain*3 - gView->blindEffect - (gView->chokeEffect >> 5);
         nBlue = -gView->pickupEffect - pain*3 - gView->blindEffect - (gView->chokeEffect >> 6);
@@ -5215,6 +5327,8 @@ void viewDrawScreen(void)
     // match run ahead, glue/nnbahead.h). Before the picture glides anything:
     // the run starts from the match's state as it is.
     netAheadFrame();
+    if (!gDemo.bPlaying && !BL_DemoWatching())
+        gameRefreshViewInput();
 
     // NNBuild: the view and the messages under the bar of players as it is now.
     if (s_viewBarRows != viewBarRows())
@@ -5237,6 +5351,10 @@ void viewDrawScreen(void)
     {
         gInterpolate = ClipRange(gInterpolate, 0, 65536);
     }
+    bool const worldNetwork = numplayers > 1 && !BL_DemoWatching();
+    bool const worldClient = gNetMode == NETWORK_CLIENT && worldNetwork;
+    worldSpriteRatio = worldClient ? NNB_SimClockRatio(&worldClock, 1000.0 / kTicsPerSec, timerGetFractionalTicks()) : gInterpolate;
+    s_netMotion.begin(worldNetwork && gViewInterpolate, gFrame, 1000. / kTicsPerSec, worldSpriteRatio);
     if (gViewInterpolate)
     {
         CalcInterpolations();
@@ -5285,24 +5403,45 @@ void viewDrawScreen(void)
         int v4c = gView->swayWidth;
         int v48 = gView->swayHeight;
         int nSectnum = gView->pSprite->sectnum;
+        bool const liveAim = gView == gMe && (numplayers <= 1 || gPrediction) && gView->pXSprite->health != 0 && !gDemo.bPlaying && !BL_DemoWatching() && !VanillaMode();
         if (gViewInterpolate)
         {
             if (numplayers > 1 && gView == gMe && gPrediction && gMe->pXSprite->health > 0)
             {
+                int const cameraRatio = NNB_PredictDrawRatio(cameraFraction, gBloodPredict.cursor, (int32_t)gNetFifoClock, gInterpolate);
                 nSectnum = predict.at68;
-                cX = interpolate(predictOld.at50, predict.at50, gInterpolate);
-                cY = interpolate(predictOld.at54, predict.at54, gInterpolate);
-                cZ = interpolate(predictOld.at38, predict.at38, gInterpolate);
-                zDelta = interpolate(predictOld.at34, predict.at34, gInterpolate);
-                cA = interpolateangfix16(predictOld.at30, predict.at30, gInterpolate);
-                q16horiz = interpolate(predictOld.at24, predict.at24, gInterpolate);
-                q16slopehoriz = interpolate(predictOld.at28, predict.at28, gInterpolate);
-                v74 = interpolate(predictOld.atc, predict.atc, gInterpolate);
-                v8c = interpolate(predictOld.at8, predict.at8, gInterpolate);
-                v4c = interpolate(predictOld.at1c, predict.at1c, gInterpolate);
-                v48 = interpolate(predictOld.at18, predict.at18, gInterpolate);
-                gViewSpritePredictLoc.z = interpolate(predictOld.at58, predict.at58, gInterpolate);
-                NNB_PredictEaseCamera(&gBloodPredictEase, timerGetFractionalTicks(), &cX, &cY, &cZ, &nSectnum);   // (a correction fading out)
+                cX = interpolate(predictOld.at50, predict.at50, cameraRatio);
+                cY = interpolate(predictOld.at54, predict.at54, cameraRatio);
+                cZ = interpolate(predictOld.at38, predict.at38, cameraRatio);
+                zDelta = interpolate(predictOld.at34, predict.at34, cameraRatio);
+                cA = interpolateangfix16(predictOld.at30, predict.at30, cameraRatio);
+                q16horiz = interpolate(predictOld.at24, predict.at24, cameraRatio);
+                q16slopehoriz = interpolate(predictOld.at28, predict.at28, cameraRatio);
+                v74 = interpolate(predictOld.atc, predict.atc, cameraRatio);
+                v8c = interpolate(predictOld.at8, predict.at8, cameraRatio);
+                v4c = interpolate(predictOld.at1c, predict.at1c, cameraRatio);
+                v48 = interpolate(predictOld.at18, predict.at18, cameraRatio);
+                gViewSpritePredictLoc.z = interpolate(predictOld.at58, predict.at58, cameraRatio);
+                nnb_viewpath_t const path{cX, cY};
+                NNB_PredictEaseCamera(&gBloodPredictEase, timerGetClockSampleMs(), &cX, &cY, &cZ, &nSectnum);   // (a correction fading out)
+                if (!liveAim)
+                {
+                    auto aim = poseAim.aim;
+                    // This view interpolates the projected horizon, not look angles.
+                    aim.pending[1] = aim.carried[1] = 0;
+                    NNB_PredictDrawAim(cameraAim, gBloodPredict.cursor, timerGetClockSampleMs(), cameraRatio, predictOld.at30, predict.at30,
+                                       predictOld.at24, predict.at24, cA, q16horiz, aim);
+                }
+                auto const &body = *gMe->pSprite;
+                NNB_PredictDrawGap(cameraGap, gBloodPredict.cursor, 1000. / kTicsPerSec,
+                                   cX, cY, cZ, cA, q16horiz, nSectnum, !liveAim, 0,
+                                   { gNetFifoTail, gMe->nSprite, body.x, body.y, body.z },
+                                   { predict.at50 - (double)predictOld.at50, predict.at54 - (double)predictOld.at54 });
+                path.clip(cameraGap, cX, cY, cZ, nSectnum, [&](auto block) {
+                    for (int p = connecthead; p >= 0; p = connectpoint2[p])
+                        if (p != myconnectindex && !playerIsSpectator(p) && gPlayer[p].pSprite)
+                            block(*gPlayer[p].pSprite);
+                });
             }
             else
             {
@@ -5321,13 +5460,24 @@ void viewDrawScreen(void)
                 gViewSpritePredictLoc.z = interpolate(pView->at58, gViewSpritePredictLoc.z, gInterpolate);
             }
         }
-        if (gView == gMe && (numplayers <= 1 || gPrediction) && gView->pXSprite->health != 0 && !gDemo.bPlaying && !BL_DemoWatching() && !VanillaMode())
+        if (liveAim)
         {
             fix16_t q16look;
             cA = gViewAngle;
             q16look = gViewLook;
+            if (numplayers > 1)
+            {
+                auto const aim = poseAim.aim;
+                cA = (int32_t)(((uint32_t)cA + (uint32_t)aim.pending[0]) & 0x7ffffff);
+                int64_t const target = (int64_t)q16look + 8LL * aim.pending[1];
+                q16look = (fix16_t)ClipRange(target, (int64_t)F16(-347), (int64_t)F16(289));
+                NNB_PredictLiveAim(liveCameraAim, timerGetClockSampleMs(), cA, q16look);
+                q16look = fix16_clamp(q16look, F16(-347), F16(289));
+            }
             q16horiz = fix16_from_float(100.f * tanf(fix16_to_float(q16look) * fPI / 1024.f));
         }
+        if (!liveAim || numplayers <= 1)
+            liveCameraAim = {};
         if (BL_DemoWatching())
             gViewAngle = cA;
         // NNBuild: on a lift this player has started, the view rides it as it
@@ -5335,13 +5485,30 @@ void viewDrawScreen(void)
         if (gView == gMe)
             cZ += NNB_AheadViewFloorMoved(nSectnum, cX, cY, cZ);
         gViewSpritePredictLoc.x = cX, gViewSpritePredictLoc.y = cY, gViewSpritePredictLoc.ang = cA;
+        if (gView == gMe && gViewPos == VIEWPOS_0 && gMe->pSprite)
+            s_netMotion.camera(cX, cY, cZ, nSectnum, gMe->pSprite->clipdist);
         if (gView == gMe)   // (NNBuild, tests: NNB_VIEWTRACE)
             viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
+                            (BUTTON(gamefunc_Move_Backward) ? VIEWTRACE_BACKWARD : 0) |
+                            (BUTTON(gamefunc_Turn_Left) ? VIEWTRACE_TURNLEFT : 0) |
+                            (BUTTON(gamefunc_Turn_Right) ? VIEWTRACE_TURNRIGHT : 0) |
                             (BUTTON(gamefunc_Strafe_Left) ? VIEWTRACE_STRAFELEFT : 0) |
                             (BUTTON(gamefunc_Strafe_Right) ? VIEWTRACE_STRAFERIGHT : 0) |
                             (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
                             (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
                             cX, cY, cZ, cA, q16horiz, gNetFifoTail, gBloodPredict.cursor);
+        if (gView == gMe && viewtrace_file())
+            for (int p = connecthead; p >= 0; p = connectpoint2[p])
+            {
+                auto const *s = gPlayer[p].pSprite;
+                if (!s || p == myconnectindex || playerIsSpectator(p))
+                    continue;
+                auto const &o = gPrevSpriteLoc[s->index];
+                int const ratio = gViewInterpolate && TestBitString(gInterpolateSprite, s->index) && !(s->flags & 512)
+                    ? viewRemotePlayerRatio(s->index) : 65536;
+                viewtrace_other(interpolate(o.x, s->x, ratio), interpolate(o.y, s->y, ratio), interpolate(o.z, s->z, ratio));
+                break;
+            }
         viewUpdateShake();
         q16horiz += fix16_from_int(shakeHoriz);
         cA += fix16_from_int(shakeAngle);

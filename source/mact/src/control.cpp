@@ -101,28 +101,40 @@ void CONTROL_FreeMouseBind(int i)
     BIND(CONTROL_KeyBinds[MAXBOUNDKEYS + i], NULL, 0, NULL);
 }
 
-static void controlUpdateMouseState(ControlInfo *const info)
+static void controlUpdateMouseState(ControlInfo *const info, bool consume)
 {
     vec2_t input;
-    mouseReadPos(&input.x, &input.y);
+    if (consume)
+        mouseReadPos(&input.x, &input.y);
+    else
+        mousePeekPos(&input.x, &input.y);
 
-    vec2f_t finput = { input.x * CONTROL_MouseSensitivityUnit * CONTROL_MouseSensitivity * CONTROL_MouseAxesSensitivity[0],
-                       input.y * CONTROL_MouseSensitivityUnit * CONTROL_MouseSensitivity * CONTROL_MouseAxesSensitivity[1] };
+    vec2f_t const raw = { input.x * CONTROL_MouseSensitivityUnit * CONTROL_MouseSensitivity * CONTROL_MouseAxesSensitivity[0],
+                          input.y * CONTROL_MouseSensitivityUnit * CONTROL_MouseSensitivity * CONTROL_MouseAxesSensitivity[1] };
+    vec2f_t finput = raw;
 
     static vec2f_t lastMouse;
     if (CONTROL_MouseSmoothing)
     {
         // Average this delta with the previous one to even out uneven polling.
-        vec2f_t const raw = finput;
         finput.x = (raw.x + lastMouse.x) * .5f;
         finput.y = (raw.y + lastMouse.y) * .5f;
-        lastMouse = raw;
     }
-    else
-        lastMouse = finput;
+    if (consume)
+        lastMouse = raw;
 
     info->mousex = Blrintf(clamp(finput.x, -MAXSCALEDCONTROLVALUE, MAXSCALEDCONTROLVALUE));
     info->mousey = Blrintf(clamp(finput.y, -MAXSCALEDCONTROLVALUE, MAXSCALEDCONTROLVALUE));
+}
+
+// A renderer can see the next delta without taking it from the next
+// gameplay input, changing smoothing history or polling any buttons.
+void CONTROL_PeekMouse(ControlInfo *info)
+{
+    if (CONTROL_MouseEnabled)
+        controlUpdateMouseState(info, false);
+    else
+        info->mousex = info->mousey = 0;
 }
 
 static int32_t controlGetTime(void)
@@ -446,7 +458,9 @@ static void controlUpdateButtonStates(void)
     int32_t const t = ExtGetTime();
 
     if (CONTROL_MouseEnabled)
-        controlHandleClickStates(MOUSE_GetButtons(), t, CONTROL_NumMouseButtons, mouseButtons);
+        controlHandleClickStates(mouseReadControlButtons(), t, CONTROL_NumMouseButtons, mouseButtons);
+    else
+        g_mousePressedBits = 0;
 
     if (CONTROL_JoystickEnabled)
     {
@@ -569,21 +583,27 @@ static void controlUpdateAxisState(int index, ControlInfo *const info)
     }
 }
 
+void CONTROL_PumpEvents(void)
+{
+#ifdef __EMSCRIPTEN__
+    // Both menus and the local view poll while drawing. Yielding here
+    // could present an incomplete frame or delay the next one.
+    handleevents(false);
+#else
+    handleevents();
+#endif
+}
+
 static void controlPollDevices(ControlInfo *const info)
 {
     memset(info, 0, sizeof(ControlInfo));
+    CONTROL_PumpEvents();
 #ifdef __EMSCRIPTEN__
-    // Menus poll input in the middle of drawing over the game. A browser
-    // turn here can present the world before the menu has been drawn.
-    handleevents(false);
-
     // In the browser a controller is always used when there is one: the page's
     // touch controls are one (their stick is a gamepad's left stick,
     // platform/web/index.html), and a game's saved settings may have the
     // controller off.
     CONTROL_JoystickEnabled = CONTROL_JoyPresent;
-#else
-    handleevents();
 #endif
 
 #ifdef __ANDROID__
@@ -591,7 +611,7 @@ static void controlPollDevices(ControlInfo *const info)
 #endif
 
     if (CONTROL_MouseEnabled)
-        controlUpdateMouseState(info);
+        controlUpdateMouseState(info, true);
 
     if (CONTROL_JoystickEnabled)
     {

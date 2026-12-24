@@ -50,6 +50,8 @@ extern short nBeforeScene[];
 int showmap(short nLevel, short nLevelNew, short nLevelBest);
 void ClearCinemaSeen();
 void menu_DoPlasma();
+bool NetworkMenuLevelChanging();
+void menu_Multiplayer();
 int menu_Menu(int val);
 void menu_AdjustVolume();
 short menu_GameLoad(int nSlot);

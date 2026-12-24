@@ -123,6 +123,7 @@ typedef struct {
 
 #define kSetupFilename  APPBASENAME ".cfg"
 extern char setupfilename[BMAX_PATH];
+extern char g_exMenuName[11];
 const char *CONFIG_CvarsFilename(void);
 
 extern hashtable_t h_gamefuncs;

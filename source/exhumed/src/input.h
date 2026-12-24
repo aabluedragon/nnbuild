@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 enum {
     kButtonJump = 0x1,
+    kButtonMenu = 0x2, // An opponent is using a menu or chat
     kButtonOpen = 0x4,
     kButtonFire = 0x8,
     kButtonCrouch = 0x10,

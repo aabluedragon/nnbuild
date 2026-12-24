@@ -16,6 +16,7 @@
 #include "anims.h"
 #include "kexinv.h"
 #include "items.h"
+#include "nnbnet.h"
 #include "random.h"
 #include "move.h"
 #include "runlist.h"
@@ -1083,10 +1084,11 @@ void KexInv_LevelStart(void)
         {
             int const st = sprite[i].statnum;
             int const nWeapon = KexInv_WeaponForPickupLotag(st - 900);
-            if (nWeapon >= 0 && (nPlayerWeapons[0] & (1 << nWeapon)))
+            if (!g_exItemsRespawn && nWeapon >= 0 && (nPlayerWeapons[0] & (1 << nWeapon)))
             {
                 // Every Item_Weapon actor has removeIfOwned. KEX applies it
-                // while initializing the actor, before it can be touched.
+                // while initializing the actor. In a respawning match the
+                // first player's inventory must not remove other players' guns.
                 DestroyItemAnim(i);
                 mydeletesprite(i);
                 continue;

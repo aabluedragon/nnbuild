@@ -553,8 +553,15 @@ const joinAddress = params.get('join');
 // folder that holds no 64-bit build gets the 32-bit one (see the end of this
 // file), which can join a match that has not started yet.
 const has64 = (() => {
-  try {   // a tiny module whose memory is addressed with 64 bits
-    return WebAssembly.validate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1]));
+  try {
+    // Some browsers can compile a memory64 program but reject the BigInt
+    // growth requests that Emscripten makes when a game's art is loaded.
+    // Export one page as "m" and exercise the same API before choosing it.
+    const probe = new WebAssembly.Module(new Uint8Array([
+      0, 97, 115, 109, 1, 0, 0, 0, 5, 3, 1, 4, 1, 7, 5, 1, 1, 109, 2, 0
+    ]));
+    const memory = new WebAssembly.Instance(probe).exports.m;
+    return memory.grow(BigInt(1)) === BigInt(1);
   } catch { return false; }
 })();
 const wantBits = params.get('bits') || (joinAddress && has64 ? '64' : '32');

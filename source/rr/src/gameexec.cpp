@@ -48,7 +48,8 @@ enum vmflags_t
     VM_RETURN       = 0x00000001,
     VM_KILL         = 0x00000002,
     VM_NOEXECUTE    = 0x00000004,
-    VM_SAFEDELETE   = 0x00000008
+    VM_SAFEDELETE   = 0x00000008,
+    VM_PICKUP_WAIT  = 0x00000010
 };
 
 int32_t g_tw;
@@ -1598,7 +1599,7 @@ GAMEEXEC_STATIC void VM_Execute(native_t loop)
 
             case CON_IFPDISTL:
                 insptr++;
-                VM_CONDITIONAL(!(DEER && sub_535EC()) && vm.playerDist < *(insptr));
+                VM_CONDITIONAL(!(vm.flags & VM_PICKUP_WAIT) && !(DEER && sub_535EC()) && vm.playerDist < *(insptr));
                 if (vm.playerDist > MAXSLEEPDIST && vm.pActor->timetosleep == 0)
                     vm.pActor->timetosleep = SLEEPTIME;
                 continue;
@@ -2398,7 +2399,9 @@ GAMEEXEC_STATIC void VM_Execute(native_t loop)
 
             case CON_CSTAT:
                 insptr++;
-                vm.pSprite->cstat = (int16_t)*insptr++;
+                if (!(vm.flags & VM_PICKUP_WAIT) || !AC_MOVE_ID(vm.pData))
+                    vm.pSprite->cstat = (int16_t)*insptr;
+                insptr++;
                 continue;
 
             case CON_NEWPIC:
@@ -3021,6 +3024,12 @@ void A_Execute(int spriteNum, int playerNum, int playerDist)
 
     double t = timerGetFractionalTicks();
     int const picnum = vm.pSprite->picnum;
+    // Stock RR's dynamite box executes its collection branch even during
+    // its respawn move, and sets itself visible at the start of every tick.
+    // Leave the CON timer and its respawn effects running. Only the original
+    // pickup becomes available again when that move finishes.
+    if (RR && picnum == HBOMBAMMO && ud.respawn_items && AC_MOVE_ID(vm.pData) && (vm.pSprite->cstat & CSTAT_SPRITE_INVISIBLE))
+        vm.flags |= VM_PICKUP_WAIT;
     insptr = 4 + (g_tile[vm.pSprite->picnum].execPtr);
     VM_Execute(1);
     insptr = NULL;

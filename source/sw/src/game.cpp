@@ -67,6 +67,8 @@ Things required to make savegames work:
 #include "netargs.h"   // NNBuild: unified multiplayer command-line flags
 #include "latejoin.h"  // NNBuild: joining a match that is already running
 #include "nnbjs.h"
+#include "nnbstreamtiming.h"
+#include "nnbtickinput.h"
 #include "scripting.h"
 #include "pal.h"
 #include "fx_man.h"
@@ -21165,6 +21167,38 @@ IntroAnimLevel(void)
     playanm(0);
 }
 
+void SW_DrawNetworkMapStatus(int level, int y, const char *status)
+{
+    char const *name = UserMapName;
+    if (!name[0] && level > 0 && (unsigned)level < ARRAY_SIZE(LevelInfo))
+        name = LevelInfo[level].Description;
+    char title[96], transfer[96] = {};
+    Bsnprintf(title, sizeof(title), "Entering %s", name && name[0] ? name : "multiplayer match");
+    // Keep the rate and ETA on-screen even for a long file name.
+    auto drawLine = [](char *text, int row, bool keepEnd)
+    {
+        short w = 0, h = 0;
+        while (*text)
+        {
+            MNU_MeasureString(text, &w, &h);
+            if (w <= 310)
+                break;
+            if (keepEnd)
+                ++text;
+            else
+                text[Bstrlen(text) - 1] = 0;
+        }
+        MNU_DrawString(TEXT_TEST_COL(w), row, text, 1, 16);
+    };
+    drawLine(title, y, false);
+    if (SW_DownloadProgress(transfer, sizeof(transfer)) || status)
+    {
+        if (!transfer[0] && status)
+            Bstrncpyz(transfer, status, sizeof(transfer));
+        drawLine(transfer, y + 10, true);
+    }
+}
+
 SWBOOL
 wfe_Esc(void)
 {
@@ -21212,13 +21246,7 @@ wfe_Esc(void)
         }
     }
 
-    sprintf(ds,"Lo Wang is waiting for other players...");
-    MNU_MeasureString(ds, &w, &h);
-    MNU_DrawString(TEXT_TEST_COL(w), 170, ds, 1, 16);
-
-    sprintf(ds,"They are afraid!");
-    MNU_MeasureString(ds, &w, &h);
-    MNU_DrawString(TEXT_TEST_COL(w), 180, ds, 1, 16);
+    SW_DrawNetworkMapStatus(Level);
 
     videoNextPage();
 
@@ -21242,13 +21270,7 @@ MenuLevel(void)
 
         if (CommEnabled)
         {
-            sprintf(ds,"Lo Wang is waiting for other players...");
-            MNU_MeasureString(ds, &w, &h);
-            MNU_DrawString(TEXT_TEST_COL(w), 170, ds, 1, 16);
-
-            sprintf(ds,"They are afraid!");
-            MNU_MeasureString(ds, &w, &h);
-            MNU_DrawString(TEXT_TEST_COL(w), 180, ds, 1, 16);
+            SW_DrawNetworkMapStatus(Level);
         }
 
         videoNextPage();
@@ -21287,13 +21309,7 @@ MenuLevel(void)
 
     if (CommEnabled)
     {
-        sprintf(ds,"Lo Wang is waiting for other players...");
-        MNU_MeasureString(ds, &w, &h);
-        MNU_DrawString(TEXT_TEST_COL(w), 170, ds, 1, 16);
-
-        sprintf(ds,"They are afraid!");
-        MNU_MeasureString(ds, &w, &h);
-        MNU_DrawString(TEXT_TEST_COL(w), 180, ds, 1, 16);
+        SW_DrawNetworkMapStatus(Level);
     }
 
     videoNextPage();
@@ -21425,6 +21441,12 @@ LoadingLevelScreen(void)
 {
     short w,h;
     DrawLoadLevelScreen();
+    if (CommEnabled && !SW_DemoWatching())
+    {
+        SW_DrawNetworkMapStatus(Level);
+        videoNextPage();
+        return;
+    }
 
     sprintf(ds, SW_DemoWatching() ? "DEMO" : "ENTERING");
 
@@ -21836,12 +21858,24 @@ StatScreen(PLAYERp mpp)
     renderFlushPerms();
     DrawStatScreen();
 
+    // Keep the destination below the table for small matches. With seven
+    // or eight rows the table reaches the prompt, so use the heading instead.
+    extern int SW_ScoreRows(int *rows, int *playing);
+    int shown[MAX_SW_PLAYERS_REG];
+    int const nshown = SW_ScoreRows(shown, nullptr);
+    bool const changing = CommEnabled && (NewGame || FinishedLevel);
+    if (changing)
+        SW_DrawNetworkMapStatus(Level, nshown > 6 ? 68 : 174);
+
     memset(death_total,0,sizeof(death_total));
     memset(kills,0,sizeof(kills));
 
-    sprintf(ds,"MULTIPLAYER TOTALS");
-    MNU_MeasureString(ds, &w, &h);
-    MNU_DrawString(TEXT_TEST_COL(w), 68, ds, 0, 0);
+    if (!changing || nshown <= 6)
+    {
+        sprintf(ds,"MULTIPLAYER TOTALS");
+        MNU_MeasureString(ds, &w, &h);
+        MNU_DrawString(TEXT_TEST_COL(w), 68, ds, 0, 0);
+    }
 
     sprintf(ds,"PRESS SPACE BAR TO CONTINUE");
     MNU_MeasureString(ds, &w, &h);
@@ -21853,9 +21887,6 @@ StatScreen(PLAYERp mpp)
     // The players only: a host without a window, which does not play, and
     // places nobody took are not listed, and the players fill the table from
     // its first row and column (SW_ScoreRows, as the scoreboard in the match).
-    extern int SW_ScoreRows(int *rows, int *playing);
-    int shown[MAX_SW_PLAYERS_REG];
-    int const nshown = SW_ScoreRows(shown, nullptr);
     rows = cols = nshown;
     mpp = Player + myconnectindex;
 
@@ -22083,7 +22114,8 @@ dsprintf_null(char * /*str*/, const char * /*format*/, ...)
 {
 }
 
-void getinput(SW_PACKET *, SWBOOL);
+static nnb_packetheading_t s_packetHeading;
+static nnb_liveinputclock_t s_inputClock;
 
 // For the tests (NNB_HANG_TRACE=1, not on Windows): a thread watches the main
 // loop, and when it has not come round for 8 seconds the main thread writes
@@ -22233,17 +22265,14 @@ void MoveLoop(void)
         if (CommEnabled)
             SW_NetStreamAfterTick();
 
-        // A computer too slow for the match never gets to the end of the
-        // ticks that are due: while it runs them, more come. It used to stay
-        // in this loop then, sent nothing and read nothing, and the host took
-        // it out of the match after five seconds of that. Now the loop is
-        // left after a tenth of a second (a hundred ticks and more on a
-        // computer that keeps up): its input goes out, the screen is drawn,
-        // and state sync, which looks between two ticks (SW_NetResyncService
-        // above), sees how far behind it is and has it jump to the host's
-        // state.
-        if (CommEnabled && timerGetTicks() - loopBegan >= 100)
-            break;
+        // Leave time to send input, draw and service the state stream.
+        // Hosts and lockstep retain their existing overload safeguard.
+        if (CommEnabled)
+        {
+            uint32_t const elapsed = timerGetTicks() - loopBegan;
+            if (Net_Async() && myconnectindex != connecthead ? NNB_StreamFrameDue(elapsed, rerun) : elapsed >= 100)
+                break;
+        }
     }
 
     // Get input again to update q16ang/q16horiz.
@@ -22346,6 +22375,8 @@ void PlayLevelSong(void)
 
 void InitRunLevel(void)
 {
+    s_packetHeading = {};
+    s_inputClock = {};
     if (SW_NetEnteredLate())
     {
         // Entered a match that was already running: the level, the players and
@@ -22424,6 +22455,31 @@ void InitRunLevel(void)
     SW_NetLevelStarted();
 }
 
+// UpdateInputs can pump events and advance totalclock. Limit an async
+// player's batch to the ticks due at entry so a late picture never waits
+// on a moving deadline. The regular loop still services hosts and demos.
+static void PublishDueInputs()
+{
+    timerUpdateClock();
+    int32_t const now = (int32_t)totalclock;
+    bool const client = CommEnabled && Net_Async() && myconnectindex != connecthead;
+    if (SW_NetFrozen())
+    {
+        ototalclock = now;
+        return;
+    }
+    auto batch = NNB_InputBatch(now, (uint32_t)ototalclock + synctics, synctics, 120);
+    if (client && batch.restart)
+        ototalclock = now - synctics;
+    while (ready2send && !SW_NetFrozen() && totalclock >= ototalclock + synctics &&
+           (!client || batch.rows > 0))
+    {
+        UpdateInputs(client ? batch.rows : 1);
+        if (client && --batch.rows > 0 && !SW_NetFrozen() && !ExitLevel && !QuitFlag)
+            PredictAdvance();  // getinput resolves the next movement relative to this heading
+    }
+}
+
 void
 RunLevel(void)
 {
@@ -22488,13 +22544,7 @@ RunLevel(void)
             break;
         }
 
-        timerUpdateClock();
-        // While the host has the match stopped for a newcomer, time passes
-        // and no input is taken for it.
-        if (SW_NetFrozen())
-            ototalclock = (int32_t) totalclock;
-        while (ready2send && !SW_NetFrozen() && (totalclock >= ototalclock + synctics))
-            UpdateInputs();
+        PublishDueInputs();
     }
 
     // A host runs a tick as soon as everybody's input for it is here, and
@@ -24321,11 +24371,30 @@ void GetHelpInput(PLAYERp pp)
 
 short MirrorDelay;
 
-double elapsedInputTicks;
-double scaleAdjustmentToInterval(double x) { return x * (120 / synctics) / (1000.0 / elapsedInputTicks); }
+static double elapsedInputTicks;
+double scaleAdjustmentToInterval(double x) { return x * (120 / synctics) * elapsedInputTicks / 1000.; }
 
-void
-getinput(SW_PACKET *loc, SWBOOL tied)
+void SW_RefreshViewInput()
+{
+    if (!CommEnabled || !Net_Async() || PedanticMode || SW_DemoWatching() || ExitLevel || QuitFlag)
+        return;
+    // Prediction and the world preview can take more than a movement
+    // tick. Advance the local copy before blending this picture, while
+    // the world's sectors and slopes still have their simulation values.
+    if (myconnectindex != connecthead && ready2send)
+    {
+        auto const before = Player[myconnectindex].movefifoend;
+        PublishDueInputs();
+        if (before != Player[myconnectindex].movefifoend && !ExitLevel && !QuitFlag)
+            PredictAdvance();
+    }
+    if (!MenuInputMode && !UsingMenus && !InputMode && !PauseKeySet &&
+        s_inputClock.refreshDue(timerGetFractionalTicks()))
+        getinput(&loc, TRUE);
+}
+
+bool
+getinput(SW_PACKET *loc, SWBOOL tied, int rows)
 {
     int i;
     PLAYERp pp = Player + myconnectindex;
@@ -24343,7 +24412,7 @@ getinput(SW_PACKET *loc, SWBOOL tied)
 #define MAXHORIZVEL  128
 #define SET_LOC_KEY(loc, sync_num, key_test) SET(loc, ((!!(key_test)) << (sync_num)))
 
-    static int32_t turnheldtime;
+    static double turnheldtime;
     int32_t momx, momy;
 
     extern SWBOOL MenuButtonAutoRun;
@@ -24353,13 +24422,6 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     {
         newpp = ppp;
     }
-
-    static double lastInputTicks;
-
-    auto const currentHiTicks = timerGetFractionalTicks();
-    elapsedInputTicks = currentHiTicks - lastInputTicks;
-
-    lastInputTicks = currentHiTicks;
 
     // MAKE SURE THIS WILL GET SET
     SET_LOC_KEY(loc->bits, SK_QUIT_GAME, MultiPlayQuitFlag);
@@ -24404,10 +24466,24 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     ControlInfo info;
     CONTROL_GetInput(&info);
 
+    // Sample the clock that the device poll just advanced. A poll can
+    // straddle the next input deadline, especially at a low frame rate.
+    bool const liveInput = CommEnabled && !PedanticMode;
+    int64_t const overdue = (totalclock - ototalclock).toScale16();
+    extern int MovesPerPacket;
+    bool const clientClock = liveInput && Net_Async() && myconnectindex != connecthead && MovesPerPacket == 1;
+    elapsedInputTicks = clientClock ? s_inputClock.sampleClient(timerGetClockSampleMs(), overdue, synctics, 120)
+        : s_inputClock.sample(liveInput ? timerGetClockSampleMs() : timerGetFractionalTicks(),
+                              liveInput ? synctics * 1000. / 120. : 0.);
+    double const turnTicks = liveInput ? elapsedInputTicks * 120. / 1000. : synctics;
+
     PauseKey(pp);
 
     if (PauseKeySet)
-        return;
+    {
+        s_packetHeading = {};
+        return false;
+    }
 
     if (!MenuInputMode && !UsingMenus)
     {
@@ -24458,7 +24534,21 @@ getinput(SW_PACKET *loc, SWBOOL tied)
 
     // !JIM! Added UsingMenus so that you don't move at all while using menus
     if (MenuInputMode || UsingMenus || ScrollMode2D || InputMode)
-        return;
+    {
+        s_packetHeading = {};
+        s_inputClock.takeHeldTurn();
+        g_mousePressedBits = 0;
+        if (CommEnabled)
+        {
+            // The input struct accumulates motion between network samples.
+            // Publish neutral controls even if a key was held on menu entry.
+            *loc = {};
+            SET_LOC_KEY(loc->bits, SK_QUIT_GAME, MultiPlayQuitFlag);
+            SET_LOC_KEY(loc->bits, SK_MESSAGE, MenuInputMode || UsingMenus || InputMode);
+            turnheldtime = 0;
+        }
+        return false;
+    }
 
     SET_LOC_KEY(loc->bits, SK_SPACE_BAR, ((!!KEY_PRESSED(KEYSC_SPACE)) | BUTTON(gamefunc_Open)));
 
@@ -24495,6 +24585,14 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     int32_t svel = 0, vel = 0;
     fix16_t q16aimvel = 0, q16angvel = 0;
 
+    // A stick is a held input. The view and the network sampler may both
+    // poll it before the next tick, so integrate only the time since the
+    // preceding poll. Mouse counts already include the entire interval.
+    auto const stickTurn = [&](int axis, int amount) {
+        double const value = (double)axis * amount / analogExtent;
+        return fix16_from_float(liveInput ? scaleAdjustmentToInterval(value) : value);
+    };
+
     // A controller's stick moves as fast as the keys at full tilt (walking, or
     // running when running), and in proportion in between: CONTROL_ANALOGFULL
     // is full tilt with the default settings (control.h). This divided by
@@ -24506,19 +24604,19 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     }
     else
     {
-        q16angvel = fix16_div(fix16_from_int(info.mousex), fix16_from_int(32));
-        q16angvel += fix16_from_int(info.dyaw) / analogExtent * (turnamount << 1);
+        q16angvel = NNB_MouseFixed(info.mousex, 32);
+        q16angvel = fix16_sadd(q16angvel, stickTurn(info.dyaw, turnamount << 1));
     }
 
     if (aimMode)
-        q16aimvel = -fix16_div(fix16_from_int(info.mousey), fix16_from_int(64));
+        q16aimvel = -NNB_MouseFixed(info.mousey, 64);
     else
         vel = -(info.mousey >> 6);
 
     if (gs.MouseInvert)
         q16aimvel = -q16aimvel;
 
-    q16aimvel -= fix16_from_int(info.dpitch) * turnamount / analogExtent;
+    q16aimvel = fix16_ssub(q16aimvel, stickTurn(info.dpitch, turnamount));
     svel -= clamp(info.dx * keymove / CONTROL_ANALOGFULL, -keymove, keymove);
     vel -= clamp(info.dz * keymove / CONTROL_ANALOGFULL, -keymove, keymove);
 
@@ -24533,7 +24631,7 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     {
         if (BUTTON(gamefunc_Turn_Left) || (BUTTON(gamefunc_Strafe_Left) && pp->sop))
         {
-            turnheldtime += synctics;
+            turnheldtime += turnTicks;
             if (PedanticMode)
             {
                 if (turnheldtime >= TURBOTURNTIME)
@@ -24546,7 +24644,7 @@ getinput(SW_PACKET *loc, SWBOOL tied)
         }
         else if (BUTTON(gamefunc_Turn_Right) || (BUTTON(gamefunc_Strafe_Right) && pp->sop))
         {
-            turnheldtime += synctics;
+            turnheldtime += turnTicks;
             if (PedanticMode)
             {
                 if (turnheldtime >= TURBOTURNTIME)
@@ -24673,8 +24771,15 @@ getinput(SW_PACKET *loc, SWBOOL tied)
 
     if (testTurn && !TEST(pp->Flags2, PF2_INPUT_CAN_TURN))   // (on a turret: what turns is the turret,
         q16angvel += testTurn >> 4;                          // by what every frame's call adds up to)
+    // Keep the game's velocity limit for a vehicle or turret. A live
+    // player's facing is absolute and must retain every mouse count.
+    fix16_t const viewTurn = q16angvel;
     q16angvel = fix16_clamp(q16angvel, -fix16_from_int(MAXANGVEL), fix16_from_int(MAXANGVEL));
     q16aimvel = fix16_clamp(q16aimvel, -fix16_from_int(MAXHORIZVEL), fix16_from_int(MAXHORIZVEL));
+    bool const packetHeading = clientClock && PredictionOn && !newpp->sop_control && !TEST(newpp->Flags, PF_DEAD) &&
+        TEST(pp->Flags2, PF2_INPUT_CAN_TURN) && TEST(newpp->Flags2, PF2_INPUT_CAN_TURN);
+    if (!packetHeading)
+        s_packetHeading = {};
 
     void DoPlayerTeleportPause(PLAYERp pp);
     if (PedanticMode)
@@ -24689,7 +24794,7 @@ getinput(SW_PACKET *loc, SWBOOL tied)
         void DoPlayerHorizon(PLAYERp pp, fix16_t *pq16horiz, fix16_t q16aimvel);
         if (TEST(pp->Flags2, PF2_INPUT_CAN_TURN))
         {
-            DoPlayerTurn(pp, &pp->camq16ang, q16angvel);
+            DoPlayerTurn(pp, &pp->camq16ang, CommEnabled && !pp->sop_control ? viewTurn : q16angvel);
             if (testTurn)   // (the testing aids above)
                 pp->camq16ang = NORM_Q16ANGLE(pp->camq16ang + testTurn);
         }
@@ -24697,21 +24802,30 @@ getinput(SW_PACKET *loc, SWBOOL tied)
             DoPlayerHorizon(pp, &pp->camq16horiz, q16aimvel);
         pp->oq16ang += pp->camq16ang - prevcamq16ang;
         pp->oq16horiz += pp->camq16horiz - prevcamq16horiz;
+        if (packetHeading)
+            s_packetHeading.observe(prevcamq16ang, pp->camq16ang);
     }
 
     loc->vel += vel;
     loc->svel += svel;
+    s_inputClock.observeTurn(!BUTTON(gamefunc_Strafe) &&
+                             (BUTTON(gamefunc_Turn_Left) || BUTTON(gamefunc_Turn_Right) || info.dyaw),
+                             info.mousex || testTurn || TEST(pp->Flags, PF_TURN_180));
 
     if (!tied)
     {
         vel = clamp(loc->vel, -MAXVEL, MAXVEL);
         svel = clamp(loc->svel, -MAXSVEL, MAXSVEL);
 
-        momx = mulscale9(vel, sintable[NORM_ANGLE(fix16_to_int(newpp->q16ang) + 512)]);
-        momy = mulscale9(vel, sintable[NORM_ANGLE(fix16_to_int(newpp->q16ang))]);
+        int const heading = fix16_to_int(packetHeading ? s_packetHeading.from : newpp->q16ang);
+        bool const continuous = s_inputClock.takeHeldTurn();
+        if (packetHeading)
+            loc->q16ang = s_packetHeading.take(rows, continuous ? overdue : 0, synctics);
+        momx = mulscale9(vel, sintable[NORM_ANGLE(heading + 512)]);
+        momy = mulscale9(vel, sintable[NORM_ANGLE(heading)]);
 
-        momx += mulscale9(svel, sintable[NORM_ANGLE(fix16_to_int(newpp->q16ang))]);
-        momy += mulscale9(svel, sintable[NORM_ANGLE(fix16_to_int(newpp->q16ang) + 1536)]);
+        momx += mulscale9(svel, sintable[NORM_ANGLE(heading)]);
+        momy += mulscale9(svel, sintable[NORM_ANGLE(heading + 1536)]);
 
         loc->vel = momx;
         loc->svel = momy;
@@ -24740,7 +24854,6 @@ getinput(SW_PACKET *loc, SWBOOL tied)
     }
     else if (KEY_PRESSED(sc_Pause))
     {
-        SET_LOC_KEY(loc->bits, SK_PAUSE, KEY_PRESSED(sc_Pause));
         KEY_PRESSED(sc_Pause) = 0;
     }
 
@@ -24938,6 +25051,7 @@ getinput(SW_PACKET *loc, SWBOOL tied)
         CONTROL_ClearButton(gamefunc_Toggle_Crosshair);
         pToggleCrosshair();
     }
+    return !tied && packetHeading;
 }
 
 #define MAP_WHITE_SECTOR    (LT_GREY + 2)

@@ -58,8 +58,7 @@ static inline void RI_ProcessMouse(const RAWMOUSE *rmouse)
         {
             if (g_mouseCallback)
                 g_mouseCallback(i+1, 1);
-            g_mouseBits |= 1<<i;
-            g_mouseHeldBits |= 1<<i;
+            mousePressButton(1 << i);
         }
         else if (rmouse->usButtonFlags & (mask<<1)) // button up
         {
@@ -217,6 +216,8 @@ BOOL RI_CaptureInput(BOOL grab, HWND target)
     raw[1].dwFlags = 0;
     raw[1].hwndTarget = target;
 
+    if (g_mouseGrabbed != grab)
+        g_mousePressedBits = 0;
     g_mouseGrabbed = grab;
 
     return (RegisterRawInputDevices(raw, 2, sizeof(raw[0])) == FALSE);

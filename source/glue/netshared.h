@@ -21,6 +21,7 @@
 #include "compat.h"
 #include "nnbdefaults.h"   // NNB_DEFAULT_MASTERSERVER, the public lobby
 #include "nnblobby.h"      // what a match says about itself in the lobby
+#include "timer.h"
 #include "nnbxfer.h"       // the file-transfer protocol every game shares
 
 #ifdef __GNUC__
@@ -170,6 +171,8 @@ static inline void NNB_NetFilesAdd(nnb_netfiles_t *l, const char *path)
 struct nnb_filerecv_t
 {
     nnb_xferin_t in;   // the file on its way (nnbxfer.h)
+    struct { char name[NNB_XFER_NAME_MAX + 1]; int32_t size; uint32_t crc; } mounted[NNB_MAX_NETFILES];
+    int numMounted;
 };
 // NOTE: the three functions below call engine services (kopen4loadfrommod, buildvfs_*,
 // initgroupfile, LOG_F, Xmalloc, ...), so include this header AFTER the engine/game
@@ -206,6 +209,34 @@ static inline const char *NNB_Info(const nnb_msserver_t *server, const char *key
     if (Masterserver_Info) Masterserver_Info(server, key, out, outsize);
     return out;
 }
+
+// A menu query is asynchronous so input and drawing continue during lookup.
+struct nnb_menubrowser_t
+{
+    nnb_msserver_t servers[16];
+    bool pending;
+
+    void refresh(const char *game, const char *master)
+    {
+        NNB_SetLobbyGame(game);
+        pending = Masterserver_QueryListBegin && Masterserver_QueryListPoll;
+        if (pending)
+            Masterserver_QueryListBegin(master);
+    }
+    int poll()
+    {
+        int32_t count = 0;
+        if (!pending || !Masterserver_QueryListPoll(servers, ARRAY_SIZE(servers), &count))
+            return -1;
+        pending = false;
+        return clamp(count, 0, (int)ARRAY_SIZE(servers));
+    }
+    const char *entry(int row, bool address) const
+    {
+        auto const &server = servers[row];
+        return address ? (server.addr[0] ? server.addr : server.addr6) : server.name;
+    }
+};
 
 // -advertise <masteraddr>: register this listen server with a masterserver, and
 // arrange to withdraw it at exit. No-op if Duke's masterserver isn't linked in.
@@ -317,6 +348,35 @@ static inline int NNB_HaveFile(const char *name, int size, uint32_t crc)
 // whole packet, with its type byte; <tag> names the game for logs. A file is
 // written to the working folder under its own name, and a group file is
 // mounted once it is all there.
+static inline void NNB_MountReceivedGroup(nnb_filerecv_t *r, const char *name, int32_t size, uint32_t crc, const char *tag)
+{
+    const char *ext = Bstrrchr(name, '.');
+    if (!ext || (Bstrcasecmp(ext, ".grp") && Bstrcasecmp(ext, ".zip") && Bstrcasecmp(ext, ".pk3")
+             && Bstrcasecmp(ext, ".pk4") && Bstrcasecmp(ext, ".rff")))
+        return;
+
+    int slot = 0;
+    while (slot < r->numMounted && Bstrcasecmp(r->mounted[slot].name, name))
+        ++slot;
+    if (slot < r->numMounted && r->mounted[slot].size == size && r->mounted[slot].crc == crc)
+        return;
+
+    if (initgroupfile(name) == -1)
+    {
+        LOG_F(ERROR, "%s: could not mount %s", tag, name);
+        return;
+    }
+    LOG_F(INFO, "%s: mounted %s", tag, name);
+    if (slot < (int)ARRAY_SIZE(r->mounted))
+    {
+        auto &group = r->mounted[slot];
+        Bstrncpyz(group.name, name, sizeof(group.name));
+        group.size = size;
+        group.crc = crc;
+        if (slot == r->numMounted) ++r->numMounted;
+    }
+}
+
 static inline void NNB_RecvFileHeader(nnb_filerecv_t *r, const uint8_t *pkt, int len, const char *tag)
 {
     nnb_xferoffer_t offer;
@@ -330,10 +390,11 @@ static inline void NNB_RecvFileHeader(nnb_filerecv_t *r, const uint8_t *pkt, int
     if (offer.total > 1) Bsnprintf(ofY, sizeof(ofY), " (file %d of %d)", offer.index, offer.total);
     if (NNB_XferMatches(offer.name, offer.size, offer.crc))
     {
+        NNB_MountReceivedGroup(r, offer.name, offer.size, offer.crc, tag);
         LOG_F(INFO, "%s: already have %s%s, skipping", tag, offer.name, ofY);
         return;
     }
-    if (!NNB_XferInBegin(&r->in, &offer, offer.name))
+    if (!NNB_XferInBegin(&r->in, &offer, offer.name, timerGetTicks()))
     {
         LOG_F(ERROR, "%s: couldn't write %s", tag, offer.name);
         return;
@@ -350,9 +411,6 @@ static inline void NNB_RecvFileChunk(nnb_filerecv_t *r, const uint8_t *pkt, int 
         return;
     const char *const name = r->in.path;
     LOG_F(INFO, "%s: wrote %s", tag, name);
-    const char *ext = Bstrrchr(name, '.');
-    if (ext && (!Bstrcasecmp(ext, ".grp") || !Bstrcasecmp(ext, ".zip") || !Bstrcasecmp(ext, ".pk3")
-             || !Bstrcasecmp(ext, ".pk4") || !Bstrcasecmp(ext, ".rff")))
-        if (initgroupfile(name) != -1) LOG_F(INFO, "%s: mounted %s", tag, name);
+    NNB_MountReceivedGroup(r, name, r->in.size, r->in.want, tag);
     // .map user maps are just written to the working dir; the game opens them by name.
 }

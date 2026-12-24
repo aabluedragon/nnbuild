@@ -28,17 +28,261 @@ what a game saves, to its load, to its tick loop or to the shared stream code
 should pass it in every game, also with `LINK="80 5 30"` (a delay of 80 ms
 each way, 5% loss, 30 ms jitter) and `LINK="150 0 0"`.
 
-The head of `run.sh` lists the environment: `SECS`, `HOSTOPT`, `PORT_BASE`,
-`OTHERS`, `LINK`, `MINRATE`. `NNB_STREAMLOG=1` is set for every run: both
-ends then write a line a second (states, bytes, what a state costs, late
-ones, jumps, and `Net: ... small packets sent again early`).
+The head of `run.sh` documents `SECS`, `HOSTOPT`, `PORT_BASE`, `OTHERS`,
+`LINK` and `MINRATE`. With `NNB_STREAMLOG=1`, both ends report the number
+of states, bytes, processing time, late states and jumps about once a
+second. Slow frames can delay a report. The rate check sums the reported
+milliseconds starting with the interval that includes the first state
+the player applied.
+
+To exercise Redneck's two reliable channels during a join, use
+`LINK="35 0 0" UDP_RETURN_HOLD=5:190 tests/statestream/run.sh rr clean`.
+The relay holds the fifth host datagram while subsequent datagrams continue.
+The host can send the first input before the client receives the join offer.
+Packet grouping depends on the map transfer and transport. Check `relay.txt`
+and the number of queued ticks in the player's join log when reproducing
+this case. Losing one tick shifts every later delta and the periodic timing
+byte, so let the game run beyond the initial 256-tick checksum delay.
+
+Run `tests/statestream/run.sh rr rejoin` to check two sessions against one
+host. This optional mode stops the first client, gives the host 15 seconds
+to release its slot, then starts another client with the same name and
+connection settings. Each session lasts `SECS` seconds. Both must last to
+the end, take states at the required rate and agree with the host. The
+first session is in `first/out.txt`, the second in `player/out.txt`.
+A missing key reply from the disconnected client is expected only in
+the gap between processes. The unfiltered host log is in `host/out.txt`.
 
 A result line reads, for example:
 
 ```
-PASS duke clean: 226 states taken in 23 s (0 let go by, 0 jumps, 15 with ticks run again, 10 keys); ticks that differed: host 0, player 0; told of it: 0 lines
+PASS duke clean: 226 states taken in 23.000 s (0 let go by, 0 jumps, 15 with ticks run again, 10 keys); ticks that differed: host 0, player 0; told of it: 0 lines
 ```
 
 "Let go by" are states a player did not take because taking one costs it more
 than a twentieth of its time (Ion Fury, or a busy machine); "run again" are
 states of a tick the player had passed already.
+
+On a busy host a new difference at or beyond the last state sent can
+bring one scheduled write forward. The stream still observes its configured
+tick rate and charges the saved time to later deadlines. The presentation
+test covers stale reports, repeated differences, the one-second limit on
+the gap between writes and timer rollover. For a live check, run the
+`once` and `every` cases with the same `--statekb` cap on each host.
+Compare the number of differing ticks per injected change as well as the
+number of states taken per second.
+
+From the repository root, run these checks for local input accounting,
+camera and projectile interpolation, spawn selection, custom window sizes,
+failed video mode changes and download progress.
+The presentation test covers delayed frames, the 250 ms suspension cutoff,
+input clock wrap, held controls, one-shot actions and the separation between
+the input sample and the time the renderer reads the camera. It replays
+a Fury frame that crossed two input deadlines while preparing to draw and
+a Blood frame where comparing whole ticks discarded a pending mouse turn.
+It also checks that a held Blood turn sampled after 2.75 ticks and again
+at 3 ticks advances each movement row equally while the live view retains
+the entire turn. The Shadow Warrior case exercises this timing across
+angle zero with absolute headings, including a key release and a mouse
+delta between two input rows.
+It also replays 31 movement inputs recorded on IOD2. The host sees the
+first 16, predicts the final 15, and accounts for the exact difference
+when the real inputs arrive. Both turn directions are checked.
+The Blood case replays a forward input of 2048 with ten outstanding
+steps. It checks that neither a continued walk nor a release takes the
+entire correction at once, and that both peers account for every step.
+It also tests a change of player, a teleport and the shared edge between
+Blood E1M1 sectors 61 and 39 during camera recovery. A hit on this edge
+once dropped a 1,913-unit correction in a single frame.
+The second E1M1 replay replaces nine ticks behind a player still moving
+forward. It checks continued movement, stopping, reversing, recovery
+and a wall blocking the next step. A diagonal move of 310 units with
+both axes below 256 also has to blend. The PowerSlave replay checks
+the return from a partial predicted stride to the same standing body
+when the host catches up at tick 715. Two more PowerSlave cases cover
+a three-tick advance with a 56 ms frame and a correction with one
+remaining prediction. They check the diagonal step, unchanged aim,
+convergence, and exceptions for a changed player, a teleport or
+a real turn back. A separate replay checks four
+consecutive pictures of a falling Blood gib on a playing host after a
+65 ms frame. The following 5.56 ms frame used to move it 1,787 units.
+
+The `T` record after a view trace frame supplies both the time the game
+read the camera and the earlier clock sample used by its input loop.
+`viewtrace.py --check-turn` still checks the displayed intervals and
+also reports the rate measured on the input clock. Compare the two when
+a slow frame and a very short frame occur together. The check needs at
+least 20 measured ticks or frame intervals. It checks reversals across
+both fast and slow frames, including intervals up to 150 ms.
+The deterministic camera test models a base Fury correction with
+about 8 ms between input samples and 80 ms between draws. It checks
+that a delayed draw cannot consume the next sample's correction.
+In a PowerSlave recording the host advanced the displayed tick from
+671 to 672 without advancing the input deadline. The camera must
+compare both pairs of positions at the current fraction in this case.
+The control case advances both the tick and the input deadline.
+
+The transfer test uses a temporary file in the working directory.
+
+```sh
+c++ -std=c++14 -Isource/glue tests/statestream/presentation.cpp -o /tmp/nnb-presentation
+/tmp/nnb-presentation
+c++ -std=c++14 -Isource/glue tests/statestream/video.cpp -o /tmp/nnb-video
+/tmp/nnb-video
+c++ -std=c++14 -funsigned-char -Isource/glue -Isource/build/include tests/statestream/transfer.cpp -o /tmp/nnb-transfer
+/tmp/nnb-transfer
+```
+
+For a live match, `LINK="60 1 20" UDP_RETURN_STALL=13500:1600` adds a
+1.6-second hold on packets coming back from the host every 13.5 seconds,
+on top of the delay, loss and jitter. Input packets continue to travel to the
+host during the hold.
+
+To measure the local camera during those holds, run the movement harness in
+one game at a time. For example, from the repository root:
+
+```sh
+NNB_FURY="/path/to/Ion Fury Aftershock" PR_MAP=/path/to/iod2.map \
+PR_SCRIPT=recovery PR_SECONDS=38 PR_DELAYS=60 PR_LOSS=1 PR_JITTER=20 \
+PR_BUSY=1 PR_HOSTOPT=--zeroping=all UDP_RETURN_STALL=13500:1600 \
+tests/sw/prediction.sh ionfury
+```
+
+Set `NNB_FURY` to the base game's directory to check it separately. The same
+harness accepts `duke`, `sw`, `rr`, `blood` and `exhumed`. The top of the
+script lists their data paths. Use `PR_SCRIPT=keys` or `roam` and omit
+`PR_SECONDS` for the full walking, firing or roaming measurements.
+
+For sustained turning, use `PR_SCRIPT=turn PR_SECONDS=48 UDP_STALL=5500:230`.
+This holds inputs going to the host for 230 ms every 5.5 seconds while the
+player turns, releases the key, turns the other way and uses the mouse.
+On a stationary spawn, this check fails if a short frame turns more than
+2.5 degrees against the held key, or if a rendered tick exceeds 3.5 times
+the median turn speed. It also fails on a mid-test disconnect or more
+than one degree of camera movement from 250 to 1900 ms after a release.
+The test checks both key releases and the end of the mouse turn.
+
+Use `PR_SCRIPT=arc PR_SECONDS=47 PR_FRAME_MS=75` for two six-second turns
+while walking forward, first in one direction and then the other. The
+SDL test shim adds 75 ms after each picture on the measured side, so
+several movement ticks fall due together even on fast machines. The
+ordinary frame cap has a minimum of 30 FPS. The
+`V` records in the view trace give the clock, input tick, and world X and
+Y movement for each tick. For Blood, which sends local axes, these are
+the directions used in prediction. Only the first prediction of each tick
+counts. For a flat Blood test without stairs or stacked sectors, create
+a room with `python3 tests/lagcomp/blood_room.py /tmp/walk.map` and set
+`PR_MAP=/tmp/walk.map` for the run. The same room is installed on both
+peers. The check needs sustained turning in both directions. It fails
+if more than 5% of successive heading changes reverse direction, fall
+below a fifth of the median step (including no change), or exceed twice
+the median during either turn. Duke, Fury and Redneck use a fixed turn per local
+tick. In those games the test also rejects deviations above half a degree
+from the median step. This catches a camera that turns smoothly while the
+player follows a path made of straight segments. Use `PR_ARC_WAIT=10`
+and `PR_SECONDS=72` to repeat the run after the join clock settles.
+
+For the Blood contact check, a playing host and a client run toward
+each other, retreat and run forward again in a generated room.
+
+```sh
+NNB_DATA=/path/to/build247/data PR_SCRIPT=contact PR_FPS=120 \
+  PR_DELAYS=60 PR_JITTER=20 PR_LOSS=1 PR_HOSTOPT=--zeroping=all \
+  bash tests/sw/prediction.sh blood
+```
+
+Both peers must report matching states. The client must log at least
+30 forward-moving or pushing pictures within 512 units of its opponent.
+The opponent must travel at least 1,024 units. The test pairs the local
+camera and visible opponent per picture and uses Build's square collision
+bounds. At contact their centers normally sit 385 units apart on the
+separating axis. The client predicts its own movement ahead of the world,
+so the distance can vary. A camera inside the other player's 192-unit
+radius fails the check. The deterministic test also checks the exact
+385-unit boundary for the projected collider. Two recorded camera
+positions cover a straight push and a diagonal one where drawing the
+opponent at an earlier fraction left just 172 and 128 units of clearance.
+Another case starts the eye 385 units away and applies a correction
+that would leave 104 units of clearance. The adjusted view keeps 240.
+The test also covers two nearby players in both iteration orders,
+blocked sight lines and sector height limits.
+The live check rejects a jump of more than 128 units at over 16 units
+per millisecond near the other player. It also checks whether a step
+longer than a diameter crossed the opponent within 32 ms. Use the
+input clock for these intervals when available. The deterministic
+replay follows both players for seven pictures after a recorded
+561-unit jump in 10.73 ms. The camera should follow the collision
+boundary and return to the intended position.
+
+A hard landing on Redneck's first level temporarily locks movement and
+turning. For a test with no drops, use the retail game with a flat room.
+
+```sh
+python3 tests/lagcomp/room.py /tmp/rr-turn.map --rr
+NNB_RR_DATA=/path/to/redneck PR_MAP=/tmp/rr-turn.map PR_SCRIPT=arc \
+  PR_SECONDS=48 PR_ARC_WAIT=7 PR_HITCH_MS=520 UDP_KEY_STALL=2420:1120 \
+  PR_FPS=120 PR_DELAYS=60 PR_JITTER=20 PR_LOSS=1 PR_HOSTOPT=--zeroping=all \
+  bash tests/sw/prediction.sh rr
+```
+
+Set `PR_HITCH_MS=520` to hold one picture for an extra 520 ms, 2.7 seconds
+after the first control event. This reproduces a client that stops for
+longer than its input history while the host keeps playing. The trace
+checks the movement after the client resumes. The injected delay itself
+will still be visible in frame time measurements.
+
+Add `UDP_KEY_STALL=3200:700` to hold outgoing packets for 700 ms in the
+middle of the first curve. This exercises the host's missing inputs and
+the client's subsequent camera corrections. Check `relay.txt` for the
+hold and compare the camera positions in `trace.txt` across the gap.
+
+Use `PR_LOAD_MS=75` to delay software presentation during loading instead
+of delaying gameplay. A progress picture now costs more than the 50 ms
+texture progress interval in Duke and Fury. A successful join must still
+reach the match. The transfer test also simulates clock wrap during that
+picture and checks that progress can advance directly from 0 to 75 percent.
+
+Use `PR_SCRIPT=mouse PR_SECONDS=47 UDP_RETURN_STALL=3800:350` to hold
+host updates while the player moves the mouse at a steady 1500 counts per
+second. The script starts after the view opens and sweeps in both directions
+for four seconds each. It schedules counts by the monotonic clock, even
+when the test process runs late. The check fails if either sweep is missing
+or a single frame steps backward by more than 2.5 degrees. It includes the
+first frame after a stall. After each sweep, the view must settle within
+250 ms and drift by at most one degree. Both sweeps together must return
+to the initial heading within one degree, counting complete rotations.
+Repeat with `PR_FRAME_MS=75` to exercise several game ticks in one rendered frame.
+Use `UDP_RETURN_STALL=4100:980` to hit the input lead limit.
+
+The mouse script logs each relative delta as a `D` record in `keys.txt`.
+The reported age of unshown input estimates how long the oldest motion
+missing from each rendered frame has been waiting. The calculation uses
+the actual event timestamps and the measured sensitivity of each sweep.
+Compare this with frame times. A large turn can correspond to a burst of
+events after a scheduling delay. A long wait across several rendered
+frames instead points to a delay in applying the input.
+
+To reproduce a link outage through the first key release, replace
+`UDP_STALL` with `UDP_KEY_STALL=13500:800`. The relay times this one
+outage from the first SDL key press. It holds the last 500 ms of the
+14-second turn and the first 300 ms of idle input together. A run that
+never holds a packet fails.
+
+Use `PR_SCRIPT=menu PR_DELAYS=60 PR_JITTER=20 PR_HOSTOPT=--zeroping=all`
+with the same harness to test multiplayer Pause and Escape. The player
+waits for the first picture, presses Pause, turns left, opens the menu for six seconds, closes it and
+turns right. With no keys held at spawn the scripted view may turn toward
+center, but reversing by over three degrees in the first 450 ms fails the
+test. The test checks the live state stream and measures both later turns
+from the SDL key event to the first change in the rendered view. It fails
+on a missing turn, a delay over 250 ms, or a gap over three seconds in the
+one-second state reports. The checks use the recorded time of the Pause
+key so a slow map transfer cannot consume the test window. Leave the
+client running for the default 50 seconds.
+
+The trace summary includes repeated positions over the full walking
+gesture. It counts a stationary frame only if the frames on both sides
+show movement in the same direction and fast enough to rule out rounding.
+On an open route use `python3 tests/sw/viewtrace.py trace.txt --check-walk`
+to fail on any repeated position or missing movement. This complements
+the jitter measurement, which stops at the first apparent wall.

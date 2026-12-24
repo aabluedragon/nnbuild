@@ -8,7 +8,7 @@
 // numbering), and input n is meant for tick n.
 // - An input that reaches the host before its tick is sent fills that tick.
 // - A tick sent without the player's input gets a stand-in: the player's
-//   newest input without its turning (held buttons and movement go on), or a
+//   newest input with only a sustained turn (held buttons and movement go on), or a
 //   still input once nothing has come from the player for
 //   NNB_ASYNC_HOLD_TICKS (one who went away does not run on firing).
 // - An input that comes after its tick was sent fills no later tick: that
@@ -28,7 +28,11 @@
 #ifndef nnbasync_h_
 #define nnbasync_h_
 
+#include <cmath>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <type_traits>
 
 enum
 {
@@ -188,8 +192,8 @@ static inline int32_t NNB_AsyncClockUpdate(nnb_asyncclock_t *c, bool moving)
 //   static int32_t get(Row const &row, int k)
 //   static void    set(Row &row, int k, int32_t v)   (v clamped to the field)
 //
-// The host. A stand-in has no turning (the late input turned once already, a
-// tick later) and repeats the last input's walking. Both used to lose what a
+// The host. A stand-in repeats walking and a sustained turn. A single mouse
+// delta is used only once. Both used to lose what a
 // late input did that its stand-in did not: its turning was carried into the
 // player's next tick, but not its walking, so a player that started, stopped
 // or changed its way while its inputs were late (a line that stalls a moment)
@@ -203,7 +207,7 @@ static inline int32_t NNB_AsyncClockUpdate(nnb_asyncclock_t *c, bool moving)
 // saw itself go.
 enum { NNB_ASYNC_OWED_N = 4, NNB_ASYNC_BASE_RING = 64 };
 
-static inline int32_t NNB_AsyncOwedAdd(int32_t a, int32_t b)
+static inline int32_t NNB_AsyncOwedAdd(int32_t a, int64_t b)
 {
     int64_t const v = (int64_t)a + b;
     return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (int32_t)v;
@@ -215,23 +219,176 @@ static inline int16_t NNB_AsyncClamp16(int32_t v)
     return (int16_t)(v > INT16_MAX ? INT16_MAX : v < INT16_MIN ? INT16_MIN : v);
 }
 
+// A dropped input may be repaid after the player lets go. Remember
+// the last nonzero movement scale in this game's units. Small corrections
+// fit on the next tick. Several missed steps used to accelerate a Blood
+// player to eleven times walking speed in one tick. Spread the excess,
+// retaining a full step as a lower bound to avoid a tail after release.
+struct nnb_movebudget_t
+{
+    int64_t step;
+
+    void observe(int32_t x, int32_t y)
+    {
+        int64_t const mx = std::abs((int64_t)x), my = std::abs((int64_t)y);
+        if (mx || my)
+            step = mx > my ? mx : my;
+    }
+
+    // Return the unpaid part including any rounding to a narrow field.
+    template <typename Row, typename Acc>
+    int64_t apply(Row &row, int k, int64_t debt, Acc) const
+    {
+        if (!debt)
+            return 0;
+        int64_t amount = debt;
+        if (step && std::abs(debt) > step)
+        {
+            int64_t const share = (std::abs(debt) + 5) / 6;
+            amount = share > step ? share : step;
+            if (debt < 0)
+                amount = -amount;
+        }
+        int32_t const raw = Acc::get(row, k);
+        Acc::set(row, k, NNB_AsyncOwedAdd(raw, amount));
+        return debt + raw - Acc::get(row, k);
+    }
+};
+
 typedef struct
 {
     int32_t tick[NNB_ASYNC_BASE_RING];                       // (-1: none)
     int32_t v[NNB_ASYNC_BASE_RING][NNB_ASYNC_OWED_N];
+    int32_t lastAim[2];
+    uint8_t steadyAim[2];
+    uint32_t lastFire, pressedFire, heldFire[NNB_ASYNC_HOLD_TICKS];
+    int32_t moveTick, moveX, moveY;
+    nnb_movebudget_t walk;
+    // Keep the entire difference here. A game input may have only
+    // 16-bit movement fields. Narrow only the part used on one tick.
+    int32_t owed[NNB_ASYNC_OWED_N];
+    double turnCos, turnSin;
+    int turnSteps;
 } nnb_asyncbase_t;
 
 static inline void NNB_AsyncBaseReset(nnb_asyncbase_t *b)
 {
     for (int i = 0; i < NNB_ASYNC_BASE_RING; i++)
         b->tick[i] = -1;
+    for (int k = 0; k < 2; ++k)
+        b->lastAim[k] = b->steadyAim[k] = 0;
+    b->lastFire = b->pressedFire = 0;
+    for (auto &held : b->heldFire)
+        held = 0;
+    b->moveTick = b->moveX = b->moveY = b->turnSteps = 0;
+    b->turnCos = b->turnSin = 0;
+    b->walk = {};
+    for (auto &value : b->owed)
+        value = 0;
+}
+
+// Only samples received from the player establish a steady turn. A repeated
+// stand-in never supplies evidence for the next one.
+template <typename Row, typename Acc>
+static inline void NNB_AsyncObserveAim(nnb_asyncbase_t *b, int axes, Row const &in, Acc)
+{
+    for (int k = 0; k < axes; ++k)
+    {
+        int32_t const value = Acc::get(in, k);
+        // Device polling gives even a held turn slightly different
+        // fixed-point deltas. Accept up to 1% variation. Reversals and
+        // a transition to or from zero always reset the run.
+        if (100 * std::abs((int64_t)value - b->lastAim[k]) > std::abs((int64_t)value))
+            b->steadyAim[k] = 0;
+        if (value && b->steadyAim[k] < 9)
+            ++b->steadyAim[k];
+        b->lastAim[k] = value;
+    }
+}
+
+// A very short click can straddle two input samples only milliseconds
+// apart. Do not extend it for half a second while waiting for a release.
+// Each observed interval of a held trigger permits one missing interval.
+static inline uint32_t NNB_AsyncUnheldFire(nnb_asyncbase_t const &b, int missing)
+{
+    if (missing <= 0 || missing > NNB_ASYNC_HOLD_TICKS)
+        return b.lastFire;
+    return b.lastFire & ~b.heldFire[missing - 1];
+}
+
+// Most games send world-space movement. Repeating the last vector during
+// a steady turn sent the player straight ahead, then applied the difference
+// from an entire curve at once. Learn rotation from two or more consecutive
+// steps at the same speed. Relative forward/strafe input (Blood) stays
+// constant on that path and needs no rotation.
+template <typename Row, typename Acc>
+static inline void NNB_AsyncObserveInput(nnb_asyncbase_t *b, int32_t tick, Row const &in, Acc acc, uint32_t fire = 0)
+{
+    NNB_AsyncObserveAim(b, Acc::aimAxes, in, acc);
+    // Keep primary and secondary triggers independent. Only actual rows
+    // establish a hold. Stand-ins never extend their own lifetime.
+    for (int i = NNB_ASYNC_HOLD_TICKS - 1; i > 0; --i)
+        b->heldFire[i] = fire & b->heldFire[i - 1];
+    b->heldFire[0] = fire & b->lastFire;
+    b->pressedFire = fire & ~b->lastFire;
+    b->lastFire = fire;
+    int32_t const x = Acc::get(in, Acc::aimAxes), y = Acc::get(in, Acc::aimAxes + 1);
+    b->walk.observe(x, y);
+    double const px = b->moveX, py = b->moveY;
+    double const speed2 = (double)x * x + (double)y * y, prev2 = px * px + py * py;
+    double const cross = px * y - py * x, dot = px * x + py * y;
+    if ((uint32_t)tick - (uint32_t)b->moveTick == 1 && dot > 0 && speed2 >= .97 * prev2 &&
+        speed2 <= 1.03 * prev2 && std::fabs(cross) > .015 * prev2 && std::fabs(cross) < .5 * prev2)
+    {
+        double const length = std::sqrt(speed2 * prev2);
+        double const c = dot / length, s = cross / length;
+        if (!b->turnSteps || std::fabs(b->turnSin - s) > .0125)
+        {
+            b->turnSteps = 1;
+            b->turnCos = c;
+            b->turnSin = s;
+        }
+        else
+        {
+            if (b->turnSteps < NNB_ASYNC_HOLD_TICKS)
+                ++b->turnSteps;
+            b->turnCos += (c - b->turnCos) / b->turnSteps;
+            b->turnSin += (s - b->turnSin) / b->turnSteps;
+        }
+    }
+    else
+        b->turnSteps = 0;
+    b->moveTick = tick;
+    b->moveX = x;
+    b->moveY = y;
 }
 
 // Host: the stand-in <in> of the player's tick <tick> is made; before what is
 // carried into it is added.
 template <typename Row, typename Acc>
-static inline void NNB_AsyncStandInMade(nnb_asyncbase_t *b, int32_t tick, int n, Row const &in, Acc)
+static inline void NNB_AsyncStandInMade(nnb_asyncbase_t *b, int32_t tick, int n, Row &in, Acc, int axes, int missing)
 {
+    // Three identical real deltas distinguish a held turn from a flick.
+    // Extrapolate at most the observed run minus one tick, capped at eight.
+    // Recording that value in the baseline prevents paying it back twice.
+    for (int k = 0; k < axes; ++k)
+        if (b->steadyAim[k] >= 3 && missing > 0 && missing < b->steadyAim[k])
+            Acc::set(in, k, b->lastAim[k]);
+    // Measure from the last real row's number. A late packet resets
+    // 'missing' even when the newest command is several ticks behind.
+    if (n == axes + 2 && b->turnSteps >= 2 && missing > 0 && missing <= NNB_ASYNC_HOLD_TICKS)
+    {
+        uint32_t const ahead = (uint32_t)tick - (uint32_t)b->moveTick;
+        double x = b->moveX, y = b->moveY;
+        for (int j = 0; j < b->turnSteps && (uint32_t)j < ahead; ++j)
+        {
+            double const oldX = x;
+            x = oldX * b->turnCos - y * b->turnSin;
+            y = oldX * b->turnSin + y * b->turnCos;
+        }
+        Acc::set(in, axes, NNB_AsyncOwedAdd(0, std::llround(x)));
+        Acc::set(in, axes + 1, NNB_AsyncOwedAdd(0, std::llround(y)));
+    }
     int const i = tick & (NNB_ASYNC_BASE_RING - 1);
     b->tick[i] = tick;
     for (int k = 0; k < n; k++)
@@ -243,41 +400,85 @@ static inline void NNB_AsyncStandInMade(nnb_asyncbase_t *b, int32_t tick, int n,
 // (A stand-in no longer known, of more than NNB_ASYNC_BASE_RING ticks ago, was
 // a still one: no player's stand-in holds that long.)
 template <typename Row, typename Acc>
-static inline void NNB_AsyncCarryLate(nnb_asyncbase_t const *b, int32_t tick, int n, Row &carry, Row const &late, Acc)
+static inline void NNB_AsyncCarryLate(nnb_asyncbase_t *b, int32_t tick, int n, Row const &late, Acc)
 {
     int const i = tick & (NNB_ASYNC_BASE_RING - 1);
     bool const known = b->tick[i] == tick;
     for (int k = 0; k < n; k++)
-        Acc::set(carry, k, NNB_AsyncOwedAdd(Acc::get(carry, k), NNB_AsyncOwedAdd(Acc::get(late, k), known ? -b->v[i][k] : 0)));
+        b->owed[k] = NNB_AsyncOwedAdd(b->owed[k], (int64_t)Acc::get(late, k) - (known ? b->v[i][k] : 0));
 }
 
-// Host: a tick's input <in> (the player's own or a stand-in) takes what was
-// carried; the carry's values are then 0.
+// Fresh mouse and key input always applies in full. Only the host
+// distributes late aim differences over future ticks. Both peers
+// distribute a burst of delayed movement in the same way.
 template <typename Row, typename Acc>
-static inline void NNB_AsyncTakeCarry(int n, Row &in, Row &carry, Acc)
+static inline int32_t NNB_AsyncApplyOwed(Row &in, int k, int32_t debt, Acc acc, nnb_movebudget_t walk, bool host)
+{
+    if (!debt)
+        return 0;
+    if (k >= Acc::aimAxes)
+        return NNB_AsyncOwedAdd(0, walk.apply(in, k, debt, acc));
+    int32_t const raw = Acc::get(in, k);
+    if (!host)
+    {
+        Acc::set(in, k, NNB_AsyncOwedAdd(raw, debt));
+        return NNB_AsyncOwedAdd(debt, (int64_t)raw - Acc::get(in, k));
+    }
+    int64_t const magnitude = debt < 0 ? -(int64_t)debt : debt;
+    int64_t const speed = raw < 0 ? -(int64_t)raw : raw;
+    int64_t const moving = (speed + 2) / 3, idle = (magnitude + 7) / 8;
+    int64_t const limit = moving > idle ? moving : idle;
+    int64_t const step = magnitude < limit ? magnitude : limit;
+    Acc::set(in, k, NNB_AsyncOwedAdd(raw, debt < 0 ? -step : step));
+    return NNB_AsyncOwedAdd(debt, (int64_t)raw - Acc::get(in, k));
+}
+
+// Host: apply the correction and keep the unpaid input at full width.
+// Each game transfers its one-shot buttons separately.
+template <typename Row, typename Acc>
+static inline void NNB_AsyncTakeCarry(nnb_asyncbase_t *b, int n, Row &in, Acc acc)
 {
     for (int k = 0; k < n; k++)
-    {
-        Acc::set(in, k, NNB_AsyncOwedAdd(Acc::get(in, k), Acc::get(carry, k)));
-        Acc::set(carry, k, 0);
-    }
+        b->owed[k] = NNB_AsyncApplyOwed(in, k, b->owed[k], acc, b->walk, true);
 }
 
 // The player. Its prediction must do as the host does: from the host's tick
 // that lacks a turn or a step, run on with its own next input alone, it went
 // back by what was lacked, and on again when the host's next tick came with
-// it (a mouse turn jumped up to 17 degrees each time an input came late, as
-// one does now and then over a line that varies). So the player moves what
-// the host's tick lacks into its own next input at once, as the host will.
+// it. Preserve all motion already seen on this player's screen while the
+// host works through those inputs.
 typedef struct
 {
     int32_t v[NNB_ASYNC_OWED_N];   // what no row of the player's took yet
+    int32_t lastAim[2];             // newest input as sampled, before carry
+    uint32_t sampled[2];            // running local turn, modulo 2^32
+    uint32_t heldFire, newFire;     // trigger buttons of the actual local controls
+    bool haveAim;
+    nnb_movebudget_t walk;
 } nnb_asyncowed_t;
 
 static inline void NNB_AsyncOwedReset(nnb_asyncowed_t *o)
 {
-    for (int k = 0; k < NNB_ASYNC_OWED_N; k++)
-        o->v[k] = 0;
+    *o = {};
+}
+
+// Several overdue rows can be generated in one poll. A newly pressed
+// trigger belongs to the newest row. Applying it retroactively to the
+// whole batch can turn one short click into two predicted shots. Preserve
+// a tap even if the device reports its release before the final row.
+// Triggers held since the previous batch keep firing at their normal rate.
+static inline uint32_t NNB_AsyncTriggers(nnb_asyncowed_t &o, int rows, uint32_t buttons)
+{
+    if (rows > 1)
+    {
+        o.newFire |= buttons & ~o.heldFire;
+        o.heldFire &= buttons;
+        return o.heldFire;
+    }
+    o.heldFire = buttons;
+    buttons |= o.newFire;
+    o.newFire = 0;
+    return buttons;
 }
 
 // Player, before the host's input of tick T for this player takes the place
@@ -285,20 +486,26 @@ static inline void NNB_AsyncOwedReset(nnb_asyncowed_t *o)
 // with it (null when it has not made input T yet), <host> the host's, <next>
 // its row of tick T+1 when it has made that input (else null).
 template <typename Row, typename Acc>
-static inline void NNB_AsyncOwedHostRow(nnb_asyncowed_t *o, int n, Row const *mine, Row const &host, Row *next, Acc)
+static inline void NNB_AsyncOwedHostRow(nnb_asyncowed_t *o, int n, Row const *mine, Row const &host, Row *next, Acc acc)
 {
     for (int k = 0; k < n; k++)
     {
         if (!mine)
         {
-            o->v[k] = NNB_AsyncOwedAdd(o->v[k], -Acc::get(host, k));   // (some of what it was owed)
+            o->v[k] = NNB_AsyncOwedAdd(o->v[k], -(int64_t)Acc::get(host, k));
             continue;
         }
-        int32_t const lacks = NNB_AsyncOwedAdd(Acc::get(*mine, k), -Acc::get(host, k));
+        int64_t const difference = (int64_t)Acc::get(*mine, k) - Acc::get(host, k);
+        if (next && k >= Acc::aimAxes)
+        {
+            // The older remainder was already projected onto later
+            // rows. Only the new difference belongs to this input.
+            o->v[k] = NNB_AsyncOwedAdd(o->v[k], o->walk.apply(*next, k, difference, acc));
+            continue;
+        }
+        o->v[k] = NNB_AsyncOwedAdd(o->v[k], difference);
         if (next)
-            Acc::set(*next, k, NNB_AsyncOwedAdd(Acc::get(*next, k), lacks));
-        else
-            o->v[k] = NNB_AsyncOwedAdd(o->v[k], lacks);
+            o->v[k] = NNB_AsyncApplyOwed(*next, k, o->v[k], acc, o->walk, false);
     }
 }
 
@@ -307,18 +514,137 @@ static inline void NNB_AsyncOwedHostRow(nnb_asyncowed_t *o, int n, Row const *mi
 // will carry what it has into a later tick; otherwise the row gets what is
 // owed.
 template <typename Row, typename Acc>
-static inline void NNB_AsyncOwedMade(nnb_asyncowed_t *o, int n, Row *row, bool hostHere, Row const &own, Acc)
+static inline void NNB_AsyncOwedMade(nnb_asyncowed_t *o, int n, Row *row, bool hostHere, Row const &own, Acc acc)
 {
+    for (int k = 0; k < Acc::aimAxes; ++k)
+    {
+        o->lastAim[k] = Acc::get(own, k);
+        o->sampled[k] += (uint32_t)o->lastAim[k];
+    }
+    if (n >= Acc::aimAxes + 2)
+        o->walk.observe(Acc::get(own, Acc::aimAxes), Acc::get(own, Acc::aimAxes + 1));
+    o->haveAim = true;
     for (int k = 0; k < n; k++)
     {
         if (hostHere)
             o->v[k] = NNB_AsyncOwedAdd(o->v[k], Acc::get(own, k));
         else
-        {
-            Acc::set(*row, k, NNB_AsyncOwedAdd(Acc::get(*row, k), o->v[k]));
-            o->v[k] = 0;
-        }
+            o->v[k] = NNB_AsyncApplyOwed(*row, k, o->v[k], acc, o->walk, false);
     }
+}
+
+// A burst of host rows can pass the last input we made. Until another local
+// tick is available, the missing part of the turn has nowhere to go in the
+// prediction ring. Include it at the camera's endpoint. At the start of the
+// interpolation interval also include any older turn paid by its final row:
+// only this tick's newly sampled aim should be interpolated across the tick.
+struct nnb_asyncaim_t
+{
+    int32_t pending[2]{}, carried[2]{};
+
+    // World-space movement uses the same endpoint as the local camera.
+    // The carried portion is already in this pose. Only add the turn that
+    // has no prediction row yet, wrapping in the engine's 16.16 angle.
+    int32_t heading(uint32_t predicted) const
+    {
+        return (predicted + (uint32_t)pending[0]) & ((2048u << 16) - 1);
+    }
+};
+
+template <typename Read, typename Acc>
+static inline nnb_asyncaim_t NNB_AsyncAimAt(nnb_asyncowed_t const &o, int32_t tick, int32_t made,
+                                             int32_t received, int ringSize, Read read, Acc)
+{
+    nnb_asyncaim_t aim{};
+    if (!o.haveAim || tick <= 0 || tick < made || (int64_t)received - tick >= ringSize)
+        return aim;
+    for (int k = 0; k < Acc::aimAxes; ++k)
+    {
+        int64_t pending = o.v[k];
+        // OwedHostRow has already subtracted later host inputs which this
+        // prediction hasn't run yet. They must not move this picture.
+        for (int32_t t = tick; t < received; ++t)
+            pending += Acc::get(read(t), k);
+        aim.pending[k] = NNB_AsyncOwedAdd(0, pending);
+        int32_t const raw = tick == made ? o.lastAim[k] : 0;
+        aim.carried[k] = NNB_AsyncOwedAdd(Acc::get(read(tick - 1), k), -(int64_t)raw);
+    }
+    return aim;
+}
+
+// Keep the camera correction with the pose that consumed the input. A packet
+// can replace a row between prediction and drawing (even the first draw).
+// Reading the new row there adds a turn the old pose already contains.
+struct nnb_poseaim_t
+{
+    int32_t tick = -1;
+    uint32_t sampled[2]{};
+    int32_t last[2]{};
+    nnb_asyncaim_t aim{};
+};
+
+// Call at the end of prediction, clearing the cache whenever prediction
+// starts again from the game. An extension of an existing prediction only
+// consumes the new rows, even if the host revised an earlier one meanwhile.
+template <typename Read, typename Acc>
+static inline void NNB_AsyncCaptureAim(nnb_poseaim_t &pose, nnb_asyncowed_t const &o, int32_t tick,
+                                      int32_t made, int32_t received, int ringSize, Read read, Acc acc)
+{
+    if (!o.haveAim || tick <= 0 || tick < made || (int64_t)received - tick >= ringSize)
+    {
+        pose = {};
+        return;
+    }
+
+    bool const extend = pose.tick >= 0 && tick >= pose.tick && tick - pose.tick < ringSize;
+    if (!extend)
+        pose.aim = NNB_AsyncAimAt(o, tick, made, received, ringSize, read, acc);
+    for (int k = 0; k < Acc::aimAxes; ++k)
+    {
+        if (pose.tick != tick)
+            pose.last[k] = Acc::get(read(tick - 1), k);
+        if (extend)
+        {
+            int64_t change = (int32_t)(o.sampled[k] - pose.sampled[k]);
+            for (int32_t t = pose.tick; t < tick; ++t)
+                change -= Acc::get(read(t), k);
+            pose.aim.pending[k] = NNB_AsyncOwedAdd(pose.aim.pending[k], change);
+            int32_t const raw = tick == made ? o.lastAim[k] : 0;
+            pose.aim.carried[k] = NNB_AsyncOwedAdd(pose.last[k], -(int64_t)raw);
+        }
+        pose.sampled[k] = o.sampled[k];
+    }
+    pose.tick = tick;
+}
+
+// A snapshot can pass ticks for which this client never sampled an input
+// (e.g. while rebuilding its renderer). The host counts one input per packet.
+// Account for those ticks in order, preserving the movement the host already
+// used and sending no buttons or turns. A stand-in's turn can itself be
+// paying off a real mouse delta, and echoing it pays that turn twice.
+// Otherwise new controls go into old ticks and
+// the camera stalls until the ordinary input clock catches up.
+template <typename Counter, typename Read, typename Send, typename Acc>
+static inline void NNB_AsyncCatchUp(nnb_asyncowed_t *owed, int channels, Counter &next,
+                                    int32_t simulated, int32_t received, int ringSize,
+                                    Read read, Send send, Acc acc)
+{
+    int32_t const start = (int32_t)next;
+    for (int i = 0; i < 16 && (int32_t)next < simulated && (int32_t)next < received; ++i)
+    {
+        auto &row = read((int32_t)next);
+        using Row = typename std::remove_reference<decltype(row)>::type;
+        Row input{};
+        if (received - (int32_t)next <= ringSize)
+            for (int k = Acc::aimAxes; k < channels; ++k)
+                Acc::set(input, k, Acc::get(row, k));
+        NNB_AsyncOwedMade(owed, channels, &row, true, input, acc);
+        send((int32_t)next, input);
+        ++next;
+    }
+    if ((int32_t)next != start && getenv("NNB_ASYNCLOG"))
+        fprintf(stderr, "Async input: accounted for ticks %d through %d after the match advanced to %d\n",
+                (int)start, (int)next - 1, (int)simulated);
 }
 
 #endif

@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "mouse.h"
 #include "osd.h"
 #include "osdcmds.h"
+#include "nnbvideomode.h"
 #include "config.h"
 #include "nnbjs.h"
 #include "communityapi.h"
@@ -128,9 +129,8 @@ static int numdirs=0, numfiles=0;
 static int currentlist=0;
 
 static int function, whichkey;
-static int changesmade, newvidmode, curvidmode, newfullscreen;
-static int vidsets[16] = { -1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1 };
-static int curvidset, newvidset = 0;
+static int changesmade;
+static nnb_videomode_t pendingVideo;
 static int soundbits, soundvoices, soundrate;
 #undef MAXMOUSEBUTTONS
 #define MAXMOUSEBUTTONS 6 // FIXME: menu needs an update for extra buttons
@@ -1914,6 +1914,13 @@ void M_DisplayMenus(void)
     }
 #endif
 
+    if ((ud.gm & MODE_MENU) == 0)
+    {
+        walock[TILE_LOADSHOT] = 1;
+        return;
+    }
+
+    g_mousePressedBits = 0;
     if (buttonstat != 0 && !onbar)
     {
         x = MOUSE_GetButtons()<<3;
@@ -1922,12 +1929,6 @@ void M_DisplayMenus(void)
     }
     else
         buttonstat = MOUSE_GetButtons();
-
-    if ((ud.gm&MODE_MENU) == 0)
-    {
-        walock[TILE_LOADSHOT] = 1;
-        return;
-    }
 
     int const backgroundOK = Menu_BlackTranslucentBackgroundOK(g_currentMenu);
     int const menuOverGame = (ud.gm & MODE_GAME) || ud.recstat == 2;
@@ -4869,37 +4870,10 @@ cheat_for_port_credits2:
                 break;
 
             case 2:
-            {
-                int dax = xdim, day = ydim, daz;
-                curvidmode = newvidmode = videoCheckMode(&dax,&day,bpp,fullscreen,0);
-                if (newvidmode == 0x7fffffffl) newvidmode = validmodecnt;
-                newfullscreen = fullscreen;
+                pendingVideo = NNB_CurrentVideoMode();
                 changesmade = 0;
-
-                dax = 0;
-                for (day = 0; day < validmodecnt; day++)
-                {
-                    if (dax == sizeof(vidsets)/sizeof(vidsets[1])) break;
-                    for (daz = 0; daz < dax; daz++)
-                        if ((validmode[day].bpp|((validmode[day].fs&1)<<16)) == (vidsets[daz]&0x1ffffl)) break;
-                    if (vidsets[daz] != -1) continue;
-                    if (validmode[day].bpp == 8)
-                    {
-                        vidsets[dax++] = 8|((validmode[day].fs&1)<<16);
-    //                        8-bit Polymost can diaf
-    //                        vidsets[dax++] = 0x20000|8|((validmode[day].fs&1)<<16);
-                    }
-                    else
-                        vidsets[dax++] = 0x20000|validmode[day].bpp|((validmode[day].fs&1)<<16);
-                }
-                for (dax = 0; dax < (int)(sizeof(vidsets)/sizeof(vidsets[1])) && vidsets[dax] != -1; dax++)
-                    if (vidsets[dax] == (((videoGetRenderMode()>=2)<<17)|(fullscreen<<16)|bpp)) break;
-                if (dax < (int)(sizeof(vidsets)/sizeof(vidsets[1]))) newvidset = dax;
-                curvidset = newvidset;
-
                 ChangeToMenu(203);
-            }
-            break;
+                break;
             case 3:
                 if (ud.recstat != 1)
                     ChangeToMenu(20002);
@@ -4927,6 +4901,8 @@ cheat_for_port_credits2:
         // JBF 20031206: Video settings menu
         case 203:
         {
+            if (!changesmade)
+                pendingVideo = NNB_CurrentVideoMode();
             Menu_DrawTopBarTitle(19, "VIDEO SETUP", 24);
 
             c = (320>>1)-120;
@@ -4958,209 +4934,39 @@ cheat_for_port_credits2:
                 break;
 
             case 0:
-                do
-                {
-                    if (KB_KeyPressed(sc_LeftArrow))
-                    {
-                        newvidmode--;
-                        if (newvidmode < 0) newvidmode = validmodecnt-1;
-                    }
-                    else
-                    {
-                        newvidmode++;
-                        if (newvidmode >= validmodecnt) newvidmode = 0;
-                    }
-                }
-                while ((validmode[newvidmode].fs&1) != ((vidsets[newvidset]>>16)&1) || validmode[newvidmode].bpp != (vidsets[newvidset] & 0x0ffff));
-                //OSD_Printf("New mode is %dx%dx%d-%d %d\n",validmode[newvidmode].xdim,validmode[newvidmode].ydim,validmode[newvidmode].bpp,validmode[newvidmode].fs,newvidmode);
-                if ((curvidmode == 0x7fffffffl && newvidmode == validmodecnt) || curvidmode == newvidmode)
-                    changesmade &= ~1;
-                else
-                    changesmade |= 1;
-                KB_ClearKeyDown(sc_LeftArrow);
-                KB_ClearKeyDown(sc_RightArrow);
-                break;
-
             case 1:
-            {
-                int lastvidset, lastvidmode, safevidmode = -1;
-                lastvidset = newvidset;
-                lastvidmode = newvidmode;
-                // find the next vidset compatible with the current fullscreen setting
-                while (vidsets[0] != -1)
-                {
-                    newvidset++;
-                    if (newvidset == sizeof(vidsets)/sizeof(vidsets[0]) || vidsets[newvidset] == -1)
-                    {
-                        newvidset = -1;
-                        continue;
-                    }
-                    if (((vidsets[newvidset]>>16)&1) != newfullscreen) continue;
-                    break;
-                }
-
-                if ((vidsets[newvidset] & 0x0ffff) != (vidsets[lastvidset] & 0x0ffff))
-                {
-                    // adjust the video mode to something legal for the new vidset
-                    do
-                    {
-                        newvidmode++;
-                        if (newvidmode == lastvidmode) break;   // end of cycle
-                        if (newvidmode >= validmodecnt)
-                        {
-                            if (safevidmode != -1)
-                                break;
-                            newvidmode = 0;
-                        }
-                        if (validmode[newvidmode].bpp == (vidsets[newvidset]&0x0ffff) &&
-                                validmode[newvidmode].fs == newfullscreen &&
-                                validmode[newvidmode].xdim <= validmode[lastvidmode].xdim &&
-                                (safevidmode==-1?1:(validmode[newvidmode].xdim>=validmode[safevidmode].xdim)) &&
-                                validmode[newvidmode].ydim <= validmode[lastvidmode].ydim &&
-                                (safevidmode==-1?1:(validmode[newvidmode].ydim>=validmode[safevidmode].ydim))
-                           )
-                            safevidmode = newvidmode;
-                    }
-                    while (1);
-                    if (safevidmode == -1)
-                    {
-                        //OSD_Printf("No best fit!\n");
-                        newvidmode = lastvidmode;
-                        newvidset = lastvidset;
-                    }
-                    else
-                    {
-                        //OSD_Printf("Best fit is %dx%dx%d-%d %d\n",validmode[safevidmode].xdim,validmode[safevidmode].ydim,validmode[safevidmode].bpp,validmode[safevidmode].fs,safevidmode);
-                        newvidmode = safevidmode;
-                    }
-                }
-                if (newvidset != curvidset) changesmade |= 4;
-                else changesmade &= ~4;
-                if (newvidmode != curvidmode) changesmade |= 1;
-                else changesmade &= ~1;
-                KB_ClearKeyDown(sc_LeftArrow);
-                KB_ClearKeyDown(sc_RightArrow);
-            }
-            break;
-
             case 2:
-                newfullscreen = !newfullscreen;
-                {
-                    int lastvidset, lastvidmode, safevidmode = -1, safevidset = -1;
-                    lastvidset = newvidset;
-                    lastvidmode = newvidmode;
-                    // find the next vidset compatible with the current fullscreen setting
-                    while (vidsets[0] != -1)
-                    {
-                        newvidset++;
-                        if (newvidset == lastvidset) break;
-                        if (newvidset == sizeof(vidsets)/sizeof(vidsets[0]) || vidsets[newvidset] == -1)
-                        {
-                            newvidset = -1;
-                            continue;
-                        }
-                        if (((vidsets[newvidset]>>16)&1) != newfullscreen) continue;
-                        if ((vidsets[newvidset] & 0x2ffff) != (vidsets[lastvidset] & 0x2ffff))
-                        {
-                            if ((vidsets[newvidset] & 0x20000) == (vidsets[lastvidset] & 0x20000)) safevidset = newvidset;
-                            continue;
-                        }
-                        break;
-                    }
-                    if (newvidset == lastvidset)
-                    {
-                        if (safevidset == -1)
-                        {
-                            newfullscreen = !newfullscreen;
-                            break;
-                        }
-                        else
-                        {
-                            newvidset = safevidset;
-                        }
-                    }
-
-                    // adjust the video mode to something legal for the new vidset
-                    do
-                    {
-                        newvidmode++;
-
-                        if (newvidmode >= validmodecnt) newvidmode = 0;
-
-                        if (validmode[newvidmode].bpp == (vidsets[newvidset]&0x0ffff) &&
-                                validmode[newvidmode].fs == newfullscreen &&
-                                validmode[newvidmode].xdim <= validmode[lastvidmode].xdim &&
-                                (safevidmode==-1?1:(validmode[newvidmode].xdim>=validmode[safevidmode].xdim)) &&
-                                validmode[newvidmode].ydim <= validmode[lastvidmode].ydim &&
-                                (safevidmode==-1?1:(validmode[newvidmode].ydim>=validmode[safevidmode].ydim))
-                           )
-                            safevidmode = newvidmode;
-
-                        if (newvidmode == lastvidmode) break;   // end of cycle
-                    }
-                    while (1);
-                    if (safevidmode == -1)
-                    {
-                        //OSD_Printf("No best fit!\n");
-                        newvidmode = lastvidmode;
-                        newvidset = lastvidset;
-                        newfullscreen = !newfullscreen;
-                    }
-                    else
-                    {
-                        //OSD_Printf("Best fit is %dx%dx%d-%d %d\n",validmode[safevidmode].xdim,validmode[safevidmode].ydo,,validmode[safevidmode].bpp,validmode[safevidmode].fs,safevidmode);
-                        newvidmode = safevidmode;
-                    }
-                    if (newvidset != curvidset) changesmade |= 4;
-                    else changesmade &= ~4;
-                    if (newvidmode != curvidmode) changesmade |= 1;
-                    else changesmade &= ~1;
-                }
-                if (newfullscreen == fullscreen) changesmade &= ~2;
-                else changesmade |= 2;
+            {
+                videoGetModes();
+                auto next = NNB_CycleVideoMode(pendingVideo, (nnb_vidfield_t)x, KB_KeyPressed(sc_LeftArrow),
+                                               validmode, validmodecnt);
+                // Keep custom dimensions when the backend allows them.
+                if (videoCheckMode(&next.width, &next.height, next.depth, next.fs, 0) >= 0)
+                    pendingVideo = next;
+                changesmade = !(pendingVideo == NNB_CurrentVideoMode());
                 KB_ClearKeyDown(sc_LeftArrow);
                 KB_ClearKeyDown(sc_RightArrow);
                 break;
+            }
 
             case 3:
                 if (!changesmade) break;
                 {
-                    int pxdim, pydim, pfs, pbpp, prend;
-                    int nxdim, nydim, nfs, nbpp, nrend;
+                    auto const result = NNB_ApplyVideoMode(pendingVideo, ud.detail, [] {});
+                    if (result == NNB_VIDEO_FAILED)
+                        G_GameExit("Failed restoring old video mode.");
+                    if (result == NNB_VIDEO_APPLIED)
+                        videoSetRenderMode(bpp > 8 ? REND_POLYMOST : REND_CLASSIC);
 
-                    pxdim = xdim;
-                    pydim = ydim;
-                    pbpp = bpp;
-                    pfs = fullscreen;
-                    prend = videoGetRenderMode();
-                    nxdim = (newvidmode==validmodecnt)?xdim:validmode[newvidmode].xdim;
-                    nydim = (newvidmode==validmodecnt)?ydim:validmode[newvidmode].ydim;
-                    nfs   = newfullscreen;
-                    nbpp  = (newvidmode==validmodecnt)?bpp:validmode[newvidmode].bpp;
-                    nrend = (vidsets[newvidset] & 0x20000) ? (nbpp==8?2:3) : 0;
-
-                    if (videoSetGameMode(nfs, nxdim, nydim, nbpp, ud.detail) < 0)
-                    {
-                        if (videoSetGameMode(pfs, pxdim, pydim, pbpp, ud.detail) < 0)
-                        {
-                            videoSetRenderMode(prend);
-                            G_GameExit("Failed restoring old video mode.");
-                        }
-                        else onvideomodechange(pbpp > 8);
-                    }
-                    else onvideomodechange(bpp > 8);
-
+                    onvideomodechange(bpp > 8);
                     g_restorePalette = 1;
                     G_UpdateScreenArea();
-                    videoSetRenderMode(nrend);
 
-                    curvidmode = newvidmode;
-                    curvidset = newvidset;
+                    pendingVideo = NNB_CurrentVideoMode();
                     changesmade = 0;
-
                     ud.config.ScreenMode = fullscreen;
-                    ud.config.ScreenWidth = xdim;
-                    ud.config.ScreenHeight = ydim;
+                    ud.config.ScreenWidth = xres;
+                    ud.config.ScreenHeight = yres;
                     ud.config.ScreenBPP = bpp;
                 }
                 break;
@@ -5192,22 +4998,20 @@ cheat_for_port_credits2:
             }
 
             menutext(c,50,MENUHIGHLIGHT(0),0,"RESOLUTION");
-            sprintf(tempbuf,"%d x %d",
-                    (newvidmode==validmodecnt)?xdim:validmode[newvidmode].xdim,
-                    (newvidmode==validmodecnt)?ydim:validmode[newvidmode].ydim);
+            Bsprintf(tempbuf, "%d x %d", pendingVideo.width, pendingVideo.height);
             mgametext(c+168,50-8,tempbuf,MENUHIGHLIGHT(0),2+8+16);
 
             menutext(c,50+16,MENUHIGHLIGHT(1),0,"RENDERER");
 #ifdef __EMSCRIPTEN__
-            const char *renderer = (vidsets[newvidset] & 0x20000) ? "GPU (Polymost)" : "Software";
+            const char *renderer = pendingVideo.depth > 8 ? "GPU (Polymost)" : "Software";
 #else
-            Bsprintf(tempbuf,(vidsets[newvidset]&0x20000)?"%d-bit OpenGL":"Software", vidsets[newvidset]&0x0ffff);
+            Bsprintf(tempbuf, pendingVideo.depth > 8 ? "%d-bit OpenGL" : "Software", pendingVideo.depth);
             const char *renderer = tempbuf;
 #endif
             mgametext(c+168,50+16-8,renderer,MENUHIGHLIGHT(1),2+8+16);
 
             menutext(c,50+16+16,MENUHIGHLIGHT(2),0,"FULLSCREEN");
-            menutext(c+168,50+16+16,MENUHIGHLIGHT(2),0,newfullscreen?"YES":"NO");
+            menutext(c+168,50+16+16,MENUHIGHLIGHT(2),0,pendingVideo.fs?"YES":"NO");
 
             menutext(c+16,50+16+16+22,MENUHIGHLIGHT(3),changesmade==0,"APPLY CHANGES");
 

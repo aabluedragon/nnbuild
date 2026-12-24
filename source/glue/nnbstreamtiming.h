@@ -1,0 +1,116 @@
+#pragma once
+
+#include <cmath>
+#include <stdint.h>
+
+enum
+{
+    NNB_STREAM_BUDGET = 15,        // host time spent writing states, in percent
+    NNB_STREAM_LOAD_PERCENT = 5,   // client time loading states when already in sync
+    NNB_STREAM_LOAD_GAP_MS = 1000, // keep the stream live even after an unusually slow frame
+    NNB_STREAM_FRAME_MS = 8,       // yield between blocks of overdue client ticks
+    NNB_STREAM_JUMP_TICKS = 8,     // skip to a newer snapshot when this far behind
+};
+
+// Check after at least one tick. Replay is rebuilding a previously shown
+// state. Drawing midway through it would show the world going backwards.
+static inline bool NNB_StreamFrameDue(double elapsedMs, bool replaying)
+{
+    return !replaying && elapsedMs >= NNB_STREAM_FRAME_MS;
+}
+
+static inline double NNB_StreamBudgetGap(double costMs, int percent)
+{
+    double const gap = costMs * 100.0 / percent;
+    return gap < NNB_STREAM_LOAD_GAP_MS ? gap : (double)NNB_STREAM_LOAD_GAP_MS;
+}
+
+// Advance one scheduled snapshot when a check for a tick the host has
+// not yet covered differs. Charge the saved time to later rounds. A slow
+// host still writes at least once per second, and cannot advance another
+// state until the previous one is paid for. Times are unsigned across wrap.
+struct nnb_streamwrite_t
+{
+    uint32_t lastMs, earlyMs, seenDiffs;
+    int32_t tick;
+    bool started;
+
+    bool due(uint32_t now, uint32_t period, uint32_t budget, uint32_t diffs, int32_t diffTick) const
+    {
+        if (!started)
+            return true;
+        uint32_t const elapsed = now - lastMs;
+        if (elapsed < period)
+            return false;
+        return elapsed >= budget + earlyMs || elapsed >= NNB_STREAM_LOAD_GAP_MS
+            || (!earlyMs && diffs != seenDiffs && diffTick >= tick);
+    }
+
+    void wrote(uint32_t now, uint32_t budget, uint32_t diffs, int32_t nextTick)
+    {
+        uint32_t const elapsed = now - lastMs;
+        uint32_t const cost = budget + earlyMs;
+        earlyMs = started && elapsed < cost ? cost - elapsed : 0;
+        // Count from when it was due. At 30 ticks/s always counting from
+        // the actual tick would turn ten states per second into nine.
+        lastMs = started && elapsed >= cost && elapsed - cost < cost ? lastMs + cost : now;
+        started = true;
+        seenDiffs = diffs;
+        tick = nextTick;
+    }
+};
+
+// Average the effective interval, so a single long load cannot build up
+// several seconds of debt. Age the estimate by elapsed time. At the normal
+// 10 Hz this keeps the previous 80/20 weighting. After a slow join or mode
+// change the next ordinary load quickly restores the usual rate.
+static inline double NNB_StreamNextLoadGap(double previous, uint32_t lastMs, uint32_t now, double costMs)
+{
+    double const sample = NNB_StreamBudgetGap(costMs, NNB_STREAM_LOAD_PERCENT);
+    uint32_t const elapsed = now - lastMs;
+    if (!lastMs || elapsed >= 3 * NNB_STREAM_LOAD_GAP_MS)
+        return sample;
+    double const keep = elapsed <= 100 ? 0.8 : std::pow(0.8, elapsed / 100.0);
+    return previous * keep + sample * (1.0 - keep);
+}
+
+// An async client's input ticks and interpolated view use the same clock.
+// Spread ordinary lead adjustments over 3/4 second. Never jump that
+// clock on a delayed lead report: a fresh report after the adjustment
+// can correct any remaining error. The input ring already accounts for
+// ticks the host completed while the client was behind.
+struct nnb_clockslew_t
+{
+    int64_t change = 0, applied = 0, elapsed = 0, duration = 0;
+
+    void start(int64_t delta, int64_t rate)
+    {
+        int64_t const target = change - applied + delta;
+        int64_t const limit = rate / 5;
+        change = target < -limit ? -limit : target > limit ? limit : target;
+        applied = elapsed = 0;
+        // A positive correction slows the clock, a negative one speeds
+        // it up. Keep the rate between 7/8 and 6/5 of real time.
+        int64_t const span = change > 0 ? change * 8 : -change * 5;
+        duration = span > rate * 3 / 4 ? span : rate * 3 / 4;
+    }
+
+    int64_t advance(int64_t dt)
+    {
+        if (!change || dt <= 0)
+            return 0;
+        if (dt >= duration - elapsed)
+        {
+            int64_t const remaining = change - applied;
+            *this = {};
+            return remaining;
+        }
+        // Divide the accumulated time. A poll can be only one timer
+        // unit after the last, too small to pay a correction by itself.
+        elapsed += dt;
+        int64_t const target = change * elapsed / duration;
+        int64_t const step = target - applied;
+        applied = target;
+        return step;
+    }
+};

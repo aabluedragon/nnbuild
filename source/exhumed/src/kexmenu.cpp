@@ -18,6 +18,7 @@
 #include "build.h"
 #include "compat.h"
 #include "baselayer.h"
+#include "nnbvideomode.h"
 #include "sdl_inc.h"
 #include "keyboard.h"
 #include "control.h"
@@ -27,6 +28,7 @@
 #include "exhumed.h"
 #include "engine.h"
 #include "menu.h"
+#include "nnbnet.h"
 #include "config.h"      // gamefunc_* controller action IDs
 #include "sound.h"
 #include "names.h"
@@ -677,6 +679,7 @@ static int KexMenu_ScriptedKey(void)
 
 static int KexMenu_PollKey(void)
 {
+    if (NetworkMenuLevelChanging()) return kKexKeyEsc;
     static int held = 0;
     if (int const scripted = KexMenu_ScriptedKey())
         return scripted;
@@ -1151,39 +1154,9 @@ struct KexVideoConfig
     int width, height, bpp, fullscreen, borderless, vsync, maxfps, upscale;
 };
 
-static int KexMenu_CollectVideoModes(vec2_t *modes, int capacity)
+static KexVideoConfig KexMenu_CurrentVideo()
 {
-    int count = 0;
-    for (int i = 0; i < validmodecnt && count < capacity; i++)
-    {
-        // The KEX UI is only available in the true-colour renderer.  Keep one
-        // representative of each display resolution rather than exposing the
-        // legacy 8-bit variants as duplicate choices.
-        if (validmode[i].bpp < 15 || validmode[i].xdim <= 0 || validmode[i].ydim <= 0)
-            continue;
-
-        bool duplicate = false;
-        for (int j = 0; j < count; j++)
-            if (modes[j].x == validmode[i].xdim && modes[j].y == validmode[i].ydim)
-            {
-                duplicate = true;
-                break;
-            }
-        if (!duplicate)
-            modes[count++] = { validmode[i].xdim, validmode[i].ydim };
-    }
-
-    if (count == 0 && capacity > 0)
-        modes[count++] = { max(1, gSetup.xdim), max(1, gSetup.ydim) };
-    return count;
-}
-
-static int KexMenu_VideoModeIndex(vec2_t const *modes, int count, int width, int height)
-{
-    for (int i = 0; i < count; i++)
-        if (modes[i].x == width && modes[i].y == height)
-            return i;
-    return 0;
+    return { xres, yres, bpp, fullscreen, r_borderless, vsync, r_maxfps, max(1, upscalefactor) };
 }
 
 // r_borderless=2 is Build's useful default: make a window borderless only
@@ -1235,39 +1208,29 @@ static int KexMenu_NextFps(int fps, int direction)
 
 static int KexMenu_ApplyVideo(KexVideoConfig const &config)
 {
-    ud_setup_t const savedSetup = gSetup;
     int const savedBorderless = r_borderless;
-    int const savedUpscale = upscalefactor;
-
-    gSetup.xdim = config.width;
-    gSetup.ydim = config.height;
-    gSetup.bpp = config.bpp;
-    gSetup.fullscreen = config.fullscreen;
     r_borderless = config.borderless;
-    upscalefactor = config.upscale;
     videoResetMode();
-    if (videoSetGameMode(gSetup.fullscreen, gSetup.xdim, gSetup.ydim, gSetup.bpp,
-                         upscalefactor) < 0)
+    auto const result = NNB_ApplyVideoMode({config.width, config.height, config.bpp, config.fullscreen}, config.upscale,
+                                           [=] { r_borderless = savedBorderless; });
+    if (result == NNB_VIDEO_FAILED)
     {
-        LOG_F(ERROR, "KEX menu: unable to apply video mode %dx%d %s",
-              config.width, config.height, config.fullscreen ? "fullscreen" : "windowed");
-        gSetup = savedSetup;
-        r_borderless = savedBorderless;
-        upscalefactor = savedUpscale;
-        videoResetMode();
-        videoSetGameMode(gSetup.fullscreen, gSetup.xdim, gSetup.ydim, gSetup.bpp,
-                         upscalefactor);
-        onvideomodechange(gSetup.bpp > 8);
-        UpdateScreenSize();
+        LOG_F(ERROR, "KEX menu: failed restoring old video mode.");
         return 0;
     }
-
-    vsync = videoSetVsync(config.vsync);
-    r_maxfps = config.maxfps;
-    g_frameDelay = calcFrameDelay(r_maxfps);
-    onvideomodechange(gSetup.bpp > 8);
+    NNB_StoreVideoMode(gSetup);
+    if (result == NNB_VIDEO_APPLIED)
+    {
+        vsync = videoSetVsync(config.vsync);
+        r_maxfps = config.maxfps;
+        g_frameDelay = calcFrameDelay(r_maxfps);
+    }
+    else
+        LOG_F(ERROR, "KEX menu: unable to apply video mode %dx%d %s",
+              config.width, config.height, config.fullscreen ? "fullscreen" : "windowed");
+    onvideomodechange(bpp > 8);
     UpdateScreenSize();
-    return 1;
+    return result == NNB_VIDEO_APPLIED;
 }
 
 // KEX keeps physical display mode changes pending until APPLY CHANGES.  Its
@@ -1277,10 +1240,13 @@ static void KexMenu_Video(void)
 {
     enum { kKexVideoResolution = 0, kKexVideoWindowMode, kKexVideoVsync,
            kKexVideoMaxFps, kKexVideoPillarbox, kKexVideoApply, kKexVideoBack, kKexVideoItems };
-    vec2_t modes[64];
-    int const modeCount = KexMenu_CollectVideoModes(modes, (int)ARRAY_SIZE(modes));
-    KexVideoConfig pending = { gSetup.xdim, gSetup.ydim, gSetup.bpp, gSetup.fullscreen,
-                               r_borderless, vsync, r_maxfps, max(1, upscalefactor) };
+    nnb_resolution_t modes[64];
+    int32_t modeIndex;
+    auto const collect = [&] {
+        return NNB_VideoResolutions(validmode, validmodecnt, NNB_CurrentVideoMode(), modes, modeIndex, nullptr, 15);
+    };
+    int modeCount = collect();
+    KexVideoConfig pending = KexMenu_CurrentVideo();
     int sel = 0;
 
     KB_FlushKeyboardQueue();
@@ -1295,12 +1261,10 @@ static void KexMenu_Video(void)
         KexMenu_Row(y, KexMenu_InvText("m_video_settings", "VIDEO SETTINGS"), 0, 1);
         y += KEX_ROW_H + KEX_HEADGAP;
 
-        int const modeIndex = KexMenu_VideoModeIndex(modes, modeCount,
-                                                      pending.width, pending.height);
         int const windowMode = KexMenu_WindowMode(pending);
         char videoResolution[32], maxFpsValue[32];
         Bsnprintf(videoResolution, sizeof(videoResolution), "%dx%d",
-                  modes[modeIndex].x, modes[modeIndex].y);
+                  pending.width, pending.height);
         char const * const windowValue = KexMenu_InvText(
             windowMode == 0 ? "m_windowed" : windowMode == 1 ? "m_fullscreen" : "m_borderless",
             windowMode == 0 ? "WINDOWED" : windowMode == 1 ? "FULLSCREEN" : "BORDERLESS");
@@ -1347,11 +1311,11 @@ static void KexMenu_Video(void)
         else if (key == kKexKeyLeft || key == kKexKeyRight)
         {
             int const direction = key == kKexKeyLeft ? -1 : 1;
-            if (sel == kKexVideoResolution)
+            if (sel == kKexVideoResolution && modeCount)
             {
-                int const next = (modeIndex + direction + modeCount) % modeCount;
-                pending.width = modes[next].x;
-                pending.height = modes[next].y;
+                modeIndex = (modeIndex + direction + modeCount) % modeCount;
+                pending.width = modes[modeIndex].xdim;
+                pending.height = modes[modeIndex].ydim;
             }
             else if (sel == kKexVideoWindowMode)
                 KexMenu_SetWindowMode(pending, (windowMode + direction + 3) % 3);
@@ -1374,9 +1338,7 @@ static void KexMenu_Video(void)
         {
             if (sel == kKexVideoApply)
             {
-                KexVideoConfig const saved = { gSetup.xdim, gSetup.ydim, gSetup.bpp,
-                                                gSetup.fullscreen, r_borderless, vsync,
-                                                r_maxfps, max(1, upscalefactor) };
+                KexVideoConfig const saved = KexMenu_CurrentVideo();
                 KexMenu_Beep();
                 if (KexMenu_ApplyVideo(pending)
                     && !KexMenu_ConfirmLocalized("m_video_apply_confirm",
@@ -1384,8 +1346,8 @@ static void KexMenu_Video(void)
                 {
                     KexMenu_ApplyVideo(saved);
                 }
-                pending = { gSetup.xdim, gSetup.ydim, gSetup.bpp, gSetup.fullscreen,
-                            r_borderless, vsync, r_maxfps, max(1, upscalefactor) };
+                pending = KexMenu_CurrentVideo();
+                modeCount = collect();
                 KB_FlushKeyboardQueue();
                 KB_ClearKeysDown();
             }
@@ -3013,16 +2975,16 @@ static void KexMenu_Credits(void)
 // dispatch does not care which menu produced them.
 //   -1 back, 0 quit, 1 new game (SavePosition set), 2 load game, 3 training
 // ---------------------------------------------------------------------------
-enum { kKexNewGame = 0, kKexLoadGame, kKexOptions, kKexCredits, kKexQuit, kKexItems };
+enum { kKexNewGame = 0, kKexLoadGame, kKexOptions, kKexMultiplayer, kKexCredits, kKexQuit, kKexItems };
 
 static int KexMenu_Pause(void);   // the in-level menu, defined below
 
 int KexMenu_Main(int bInLevelMenus)
 {
     static char const * const keys[kKexItems] =
-        { "m_new_game", "m_load_game", "m_options", "m_about", "m_quit" };
+        { "m_new_game", "m_load_game", "m_options", "m_multiplayer", "m_about", "m_quit" };
     static char const * const fallback[kKexItems] =
-        { "NEW GAME", "LOAD GAME", "OPTIONS", "CREDITS", "QUIT" };
+        { "NEW GAME", "LOAD GAME", "OPTIONS", "MULTIPLAYER", "CREDITS", "QUIT" };
 
     GrabPalette();
     videoSetViewableArea(0, 0, xdim - 1, ydim - 1);
@@ -3036,7 +2998,7 @@ int KexMenu_Main(int bInLevelMenus)
     if (bInLevelMenus)
         return KexMenu_Pause();
 
-    int enabled[kKexItems] = { 1, 1, 1, 1, 1 };
+    int enabled[kKexItems] = { 1, 1, 1, 1, 1, 1 };
     if (nNetPlayerCount) { enabled[kKexNewGame] = 0; enabled[kKexLoadGame] = 0; }
 
     int sel = 0;
@@ -3124,6 +3086,7 @@ int KexMenu_Main(int bInLevelMenus)
                     MySetView(nViewLeft, nViewTop, nViewRight, nViewBottom);
                     return 2;
                 }
+                case kKexMultiplayer: menu_Multiplayer(); break;
                 case kKexOptions:  KexMenu_Options(); break;
                 case kKexCredits:
                     playMusicFile("music/credu1.ogg", true);
@@ -3154,18 +3117,19 @@ int KexMenu_Main(int bInLevelMenus)
 // calls for it, so this is what that returns into.
 //   -1 resume, 0 quit, 4 exit to title, 5 reload checkpoint, 6 restart level
 // ---------------------------------------------------------------------------
-enum { kKexPauseResume = 0, kKexPauseOptions, kKexPauseReload,
+enum { kKexPauseResume = 0, kKexPauseOptions, kKexPauseMulti, kKexPauseReload,
        kKexPauseRestart, kKexPauseExit, kKexPauseQuit, kKexPauseItems };
 
 static int KexMenu_Pause(void)
 {
     static char const * const keys[kKexPauseItems] =
-        { "m_resume", "m_options", "m_reload_last_checkpoint", "m_restart_level",
+        { "m_resume", "m_options", "m_multiplayer", "m_reload_last_checkpoint", "m_restart_level",
           "m_exit_title_screen", "m_quit" };
     static char const * const fallback[kKexPauseItems] =
-        { "RESUME", "OPTIONS", "RELOAD LAST CHECKPOINT", "RESTART LEVEL",
+        { "RESUME", "OPTIONS", "MULTIPLAYER", "RELOAD LAST CHECKPOINT", "RESTART LEVEL",
           "EXIT TO TITLE SCREEN", "QUIT" };
 
+    int const count = ExNet_Enabled() ? 4 : kKexPauseItems;
     int sel = 0;
     KB_FlushKeyboardQueue();
     KB_ClearKeysDown();
@@ -3175,15 +3139,16 @@ static int KexMenu_Pause(void)
         HandleAsync();
         OSD_DispatchQueued();
 
-        int const top = KexMenu_PanelTop(kKexPauseItems);
-        KexMenu_Frame(top, kKexPauseItems);
+        int const top = KexMenu_PanelTop(count);
+        KexMenu_Frame(top, count);
         int y = top + KEX_CONTENT_PAD;
-        KexMenu_Row(y, KexMenu_InvText("m_game_paused", "GAME PAUSED"), 0, 1);
+        KexMenu_Row(y, ExNet_Enabled() ? "MATCH IN PROGRESS" : KexMenu_InvText("m_game_paused", "GAME PAUSED"), 0, 1);
         y += KEX_ROW_H + KEX_HEADGAP;
-        for (int i = 0; i < kKexPauseItems; i++)
+        for (int row = 0; row < count; ++row)
         {
-            KexMenu_Row(y, KexMenu_InvText(keys[i], fallback[i]), sel == i, 1);
-            if (sel == i) KexMenu_Cursor(y);
+            int const i = row == count - 1 ? kKexPauseQuit : row;
+            KexMenu_Row(y, KexMenu_InvText(keys[i], fallback[i]), sel == row, 1);
+            if (sel == row) KexMenu_Cursor(y);
             y += KEX_ROW_H;
         }
 
@@ -3194,7 +3159,7 @@ static int KexMenu_Pause(void)
         int const key = KexMenu_PollKey();
         if (key == kKexKeyUp || key == kKexKeyDown)
         {
-            sel = (sel + (key == kKexKeyUp ? kKexPauseItems - 1 : 1)) % kKexPauseItems;
+            sel = (sel + (key == kKexKeyUp ? count - 1 : 1)) % count;
             KexMenu_Highlight();
         }
         else if (key == kKexKeyEsc)
@@ -3205,9 +3170,10 @@ static int KexMenu_Pause(void)
         else if (key == kKexKeyEnter)
         {
             KexMenu_Beep();
-            switch (sel)
+            switch (sel == count - 1 ? kKexPauseQuit : sel)
             {
                 case kKexPauseResume: return -1;
+                case kKexPauseMulti: menu_Multiplayer(); break;
                 case kKexPauseOptions: KexMenu_Options(); break;
                 case kKexPauseReload:
                     if (KexCheckpoint_HasCheckpoint()
@@ -3877,7 +3843,7 @@ void KexHud_Draw(void)
         for (int i = 0; KexInv_CaptionLine(i, &text, &ticks); i++)
             KexMenu_Text(160, 12 + i * 13, text, 10, shade, 0, 1, 0);
     }
-    if (kex_show_hud_messages && message_timer && message_text[0])
+    if (!ExNet_Enabled() && kex_show_hud_messages && message_timer && message_text[0])
         printext(0, 0, message_text, kTileFont);
 
     if (kex_show_play_time)

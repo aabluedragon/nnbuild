@@ -42,6 +42,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "enet.h"
 #include "lz4.h"
 #include "crc32.h"
+#include "nnbmouseview_eduke.h"
+#include "nnbcontact.h"
 #include "nnbstate.h"        // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbresync.h"       // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"       // NNBuild: the state stream, the host's state goes to every player all the time (every game)
@@ -136,6 +138,9 @@ static int32_t g_chatPlayer = -1;
 // Joining player: the host has said that its match is running; its "go" has
 // come (s_joinGo); its steps (glue/nnblatejoin.h).
 static int32_t s_lateJoinWaiting;
+// The first tick is on CHAN_GAME, whereas the offer to join a running
+// match is on CHAN_GAMESTATE. Either channel can arrive first.
+static bool s_waitingForSlot;
 static int32_t s_joinGoHere;
 static std::deque<std::vector<uint8_t>> s_heldTicks;   // a newcomer's: the host's tick inputs while it waits (Net_ParseServerPacket)
 static std::deque<std::vector<uint8_t>> s_heldStream;  // and its state stream packets (CHAN_STREAM)
@@ -361,6 +366,21 @@ struct RrBarrier
     }
 };
 
+static nnb_filerecv_t s_rrRecv;
+
+static void Net_DrawMapStatus(int y)
+{
+    char status[96];
+    if (!NNB_XferProgress(&s_rrRecv.in, status, sizeof(status), timerGetTicks()))
+    {
+        char const *name = boardfilename;
+        if (!name[0] && (unsigned)ud.m_volume_number < MAXVOLUMES && (unsigned)ud.m_level_number < MAXLEVELS)
+            name = g_mapInfo[ud.m_volume_number * MAXLEVELS + ud.m_level_number].name;
+        Bsnprintf(status, sizeof(status), "Entering %.40s", name && name[0] ? name : "multiplayer match");
+    }
+    gametext_center_shade(y, status, 14);
+}
+
 void Net_WaitForEverybody(void)
 {
     if (numplayers < 2) return;
@@ -378,7 +398,7 @@ void Net_WaitForEverybody(void)
         else if (engineFPSLimit())
         {
             display_betascreen();
-            gametext_center_shade(170, "Waiting for players", 14);
+            Net_DrawMapStatus(170);
             videoNextPage();
         };
 
@@ -395,6 +415,17 @@ void Net_WaitForEverybody(void)
 }
 
 static nnb_predictease_t s_viewEase;
+static nnb_drawgap_t s_cameraGap;
+static nnb_poseaim_t s_poseAim;
+fix16_t Net_InputHeading(void)
+{
+    return s_poseAim.aim.heading(myang);
+}
+
+static nnb_drawaim_t s_cameraAim;
+static void Net_CaptureAim(nnb_poseaim_t &pose, int32_t tick);
+static nnb_drawfraction_t s_cameraFraction;
+static nnb_scriptedlook_t s_cameraLook;
 static vec3_t s_previousViewStart, s_previousViewEnd;
 static int32_t s_previousViewTick;   // the prediction's next tick then (glue/nnbpredict.h)
 static bool s_viewCorrected;
@@ -411,6 +442,8 @@ static void Net_ResetWalkView(DukePlayer_t const *p)
 
 void Net_ResetPrediction(void)
 {
+    s_poseAim = {};
+    Net_CaptureAim(s_poseAim, g_rrPredict.cursor);
     P_WeaponAheadStart();
     auto const p = g_player[myconnectindex].ps;
     mypos = omypos = p->pos;
@@ -1636,6 +1669,7 @@ void Net_DoPrediction(void)
         Net_RestartPrediction();
     }
     NNB_PredictAdvance(&g_rrPredict, g_player[myconnectindex].movefifoend, Net_PredictTick);
+    Net_CaptureAim(s_poseAim, g_rrPredict.cursor);
 }
 
 void Net_CorrectPrediction(void)
@@ -1658,6 +1692,8 @@ void Net_CorrectPrediction(void)
 // From where the game has the player.
 static void Net_RestartPrediction(void)
 {
+    s_poseAim = {};
+    Net_CaptureAim(s_poseAim, g_rrPredict.cursor);
     DukePlayer_t *const p = g_player[myconnectindex].ps;
 
     if (!s_viewCorrected)
@@ -1718,9 +1754,15 @@ int Net_PredictedWeaponSway(int player)
     return Net_PredictWalkView(p) ? s_walkView.sway : p->weapon_sway;
 }
 
-void Net_EaseCamera(vec3_t *pos, int ratio)
+int Net_CameraRatio(int ratio)
 {
-    double const now = timerGetFractionalTicks();
+    return NNB_PredictDrawRatio(s_cameraFraction, g_rrPredict.cursor, (int32_t)ototalclock, ratio);
+}
+
+void Net_EaseCamera(vec3_t *pos, int ratio, fix16_t &ang, fix16_t &horiz, int16_t &sect)
+{
+    double const now = timerGetClockSampleMs();
+    auto const p = g_player[myconnectindex].ps;
     // What the correction moved (glue/nnbpredict.h): at the same tick, or at
     // the tick both have when the prediction took one more since (else a
     // tick of the player's own walking was taken for a correction).
@@ -1729,10 +1771,49 @@ void Net_EaseCamera(vec3_t *pos, int ratio)
         nnb_predictview_t const b = { s_previousViewTick, { s_previousViewStart.x, s_previousViewStart.y, s_previousViewStart.z },
                                       { s_previousViewEnd.x, s_previousViewEnd.y, s_previousViewEnd.z } };
         nnb_predictview_t const a = { g_rrPredict.cursor, { omypos.x, omypos.y, omypos.z }, { mypos.x, mypos.y, mypos.z } };
-        if (NNB_PredictEaseChange(&s_viewEase, now, &b, &a, ratio, 1024, 64 << 8))
+        if (NNB_PredictEaseChange(&s_viewEase, now, &b, &a, ratio, 1024, 64 << 8,
+                                  s_cameraFraction.sameInput((int32_t)movefifoplc)))
             viewtrace_correction(a.tick);
     }
+    nnb_viewpath_t const path{pos->x, pos->y};
     NNB_PredictEase(&s_viewEase, now, nullptr, nullptr, 1024, 64 << 8, &pos->x, &pos->y, &pos->z);
+    if (p->dead_flag || p->transporter_hold)
+    {
+        s_cameraGap = {};
+        s_cameraAim = {};
+    }
+    else
+    {
+        NNB_PredictDrawAim(s_cameraAim, g_rrPredict.cursor, now, ratio, omyang, myang, omyhoriz + omyhorizoff,
+                           myhoriz + myhorizoff, ang, horiz, s_poseAim.aim);
+        bool liveMouse = false;
+        if (s_poseAim.tick >= 0 && g_movesPerPacket == 1 && !(p->gm & (MODE_MENU | MODE_TYPE)) && !ud.pause_on
+            && p->newowner < 0 && !p->on_motorcycle && !p->on_boat)
+        {
+            bool const turn = !BUTTON(gamefunc_Strafe) && !BUTTON(gamefunc_Dpad_Select) && !p->fist_incs &&
+                              !myhardlanding && !p->access_incs && !p->knee_incs;
+            bool const underwater = (unsigned)mycursectnum < MAXSECTORS && sector[mycursectnum].lotag == ST_2_UNDERWATER;
+            liveMouse = NNB_DrawLocalMouse(s_cameraAim, s_poseAim.tick == g_player[myconnectindex].movefifoend,
+                                           ratio, ud.config.MouseDeadZone, turn, underwater, ang, horiz);
+        }
+        NNB_PredictDrawGap(s_cameraGap, g_rrPredict.cursor, 1000. / REALGAMETICSPERSEC,
+                           pos->x, pos->y, pos->z, ang, horiz, sect, !liveMouse, 0,
+                           { (int32_t)movefifoplc, p->i, p->pos.x, p->pos.y, p->pos.z },
+                           { mypos.x - (double)omypos.x, mypos.y - (double)omypos.y });
+        path.clip(s_cameraGap, pos->x, pos->y, pos->z, sect, [&](auto block) {
+            for (bssize_t PLAYING_PLAYERS(i))
+            {
+                auto const *other = g_player[i].ps;
+                if (i != myconnectindex && other && !other->dead_flag && (unsigned)other->i < MAXSPRITES)
+                    block(sprite[other->i]);
+            }
+        });
+    }
+    // Interpolate the authoritative side glance separately from local aim.
+    // At level start one tick releases a quarter of the 512-unit offset.
+    // A deliberate sideways look can add 152 units in a single tick.
+    bool const glancing = BUTTON(gamefunc_Look_Left) || BUTTON(gamefunc_Look_Right);
+    ang += s_cameraLook.draw(fix16_from_int(p->look_ang), now, 1000. / REALGAMETICSPERSEC, glancing ? F16(152) : F16(128));
     s_viewCorrected = false;
 }
 
@@ -1762,6 +1843,7 @@ static nnb_asyncowed_t s_asyncOwed;
 // What a late input carries (glue/nnbasync.h): turning, looking, walking.
 struct Net_Owed
 {
+    enum { aimAxes = 2 };
     static int32_t get(input_t const &in, int k) { return k == 0 ? in.q16avel : k == 1 ? in.q16horz : k == 2 ? in.fvel : in.svel; }
     static void set(input_t &in, int k, int32_t v)
     {
@@ -1776,6 +1858,18 @@ struct Net_Owed
 bool Net_AsyncPlayer(void)
 {
     return g_netAsyncMode && g_netClient && numplayers > 1 && myconnectindex != connecthead;
+}
+
+static void Net_CaptureAim(nnb_poseaim_t &pose, int32_t tick)
+{
+    if (!Net_AsyncPlayer())
+    {
+        pose = {};
+        return;
+    }
+    NNB_AsyncCaptureAim(pose, s_asyncOwed, tick, g_player[myconnectindex].movefifoend, g_player[connecthead].movefifoend,
+                        MOVEFIFOSIZ, [](int t) -> input_t const & { return inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex]; },
+                        Net_Owed{});
 }
 
 // Lag compensation (glue/nnbrewind.h). A player sees the others where they
@@ -1920,23 +2014,24 @@ void Net_RewindBack(net_rewound_t const *list, int n)
 // Async host: what a late input did that its tick's stand-in did not, kept for
 // the player's next tick: its turning and looking add up, and the buttons it
 // pressed are pressed then (a weapon choice only if that tick makes none). The
-// game acts on a held button once (interface_toggle_flag), so a press kept for
-// one more tick does nothing twice. (How old its view was is not kept: that is
+// host already accounts for continuous fire with stand-ins. Only forward a
+// new trigger press. (How old its view was is not kept: that is
 // the next input's to say.)
 #define RR_WEAPON_MASK (15u << SK_WEAPON_BITS)
 static void Net_AsyncCarry(int32_t slot, input_t &carry, input_t const &late, int32_t tick)
 {
-    NNB_AsyncCarryLate(&s_asyncBase[slot], tick, NNB_ASYNC_OWED_N, carry, late, Net_Owed{});   // (less what its stand-in walked)
-    uint32_t bits = late.bits;
+    NNB_AsyncCarryLate(&s_asyncBase[slot], tick, NNB_ASYNC_OWED_N, late, Net_Owed{});   // (less what its stand-in walked)
+    uint32_t const fire = 1u << SK_FIRE;
+    uint32_t bits = (late.bits & ~fire) | (s_asyncBase[slot].pressedFire & fire);
     if (carry.bits & RR_WEAPON_MASK)
         bits &= ~RR_WEAPON_MASK;
     carry.bits |= bits;
     carry.extbits |= late.extbits;
 }
 
-static void Net_AsyncTakeCarry(input_t &in, input_t &carry)
+static void Net_AsyncTakeCarry(int slot, input_t &in, input_t &carry)
 {
-    NNB_AsyncTakeCarry(NNB_ASYNC_OWED_N, in, carry, Net_Owed{});
+    NNB_AsyncTakeCarry(&s_asyncBase[slot], NNB_ASYNC_OWED_N, in, Net_Owed{});
     uint32_t bits = carry.bits;
     if (in.bits & RR_WEAPON_MASK)
         bits &= ~RR_WEAPON_MASK;
@@ -1945,20 +2040,20 @@ static void Net_AsyncTakeCarry(input_t &in, input_t &carry)
     carry = {};
 }
 
-// Async host: the input of a tick sent without the player's: its newest input
-// without the turning (that turned once already), or a still one once nothing
-// has come from it for a while; and what its late inputs did.
+// Missing input retains the game's held movement and buttons. The shared
+// stand-in records any extrapolated turn before late input is applied.
 static void Net_AsyncStandIn(int32_t slot, input_t &in, int32_t tick)
 {
     if (NNB_AsyncStandInHolds(&s_asyncIn[slot]))
     {
         in = s_asyncInLast[slot];
+        in.bits &= ~NNB_AsyncUnheldFire(s_asyncBase[slot], s_asyncIn[slot].missing);
         in.q16avel = in.q16horz = 0;
     }
     else
         in = {};
-    NNB_AsyncStandInMade(&s_asyncBase[slot], tick, NNB_ASYNC_OWED_N, in, Net_Owed{});
-    Net_AsyncTakeCarry(in, s_asyncInCarry[slot]);
+    NNB_AsyncStandInMade(&s_asyncBase[slot], tick, NNB_ASYNC_OWED_N, in, Net_Owed{}, 2, s_asyncIn[slot].missing);
+    Net_AsyncTakeCarry(slot, in, s_asyncInCarry[slot]);
     Net_RewindBound(slot, in);
 }
 
@@ -1969,6 +2064,7 @@ static void Net_StreamHeard(int slot, bool newcomer);
 static void Net_AsyncReceive(int32_t slot, input_t const &in)
 {
     Net_StreamHeard(slot, false);   // (the state stream: a newcomer is in)
+    NNB_AsyncObserveInput(&s_asyncBase[slot], s_asyncIn[slot].next, in, Net_Owed{}, in.bits & (1u << SK_FIRE));
     s_asyncInLast[slot] = in;
     int32_t const n = NNB_AsyncArrived(&s_asyncIn[slot], movefifosendplc);
     s_rewindLead[slot] = n - movefifosendplc;
@@ -1980,7 +2076,7 @@ static void Net_AsyncReceive(int32_t slot, input_t const &in)
     }
     input_t &row = inputfifo[g_player[slot].movefifoend & (MOVEFIFOSIZ - 1)][slot];
     row = in;
-    Net_AsyncTakeCarry(row, s_asyncInCarry[slot]);
+    Net_AsyncTakeCarry(slot, row, s_asyncInCarry[slot]);
     Net_RewindBound(slot, row);
     g_player[slot].movefifoend++;
 }
@@ -2400,6 +2496,11 @@ void Net_ClearFIFO(void)
 
     NNB_LagReset(&g_lag);
     movefifoplc = movefifosendplc = 0;
+    s_cameraGap = {};
+    s_poseAim = {};
+    s_cameraAim = {};
+    s_cameraFraction = {};
+    s_cameraLook = {};
     NNB_PredictReset(&g_rrPredict, 0);
     avgfvel = avgsvel = avgavel = avghorz = avgbits = avgextbits = 0;
 
@@ -2589,7 +2690,37 @@ static void Net_MasterSendTicks(void)
     }
 }
 
-void Net_GetInput(void)
+static void Net_SendClientInput(input_t const *input)
+{
+    input_t *osyn, *nsyn;
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_SLAVE_TO_MASTER);
+
+    if (input)
+    {
+        // As the change from the input we sent before (the host keeps it).
+        s_asyncOutPrev = s_asyncOutCur;
+        s_asyncOutCur = *input;
+        osyn = &s_asyncOutPrev;
+        nsyn = &s_asyncOutCur;
+    }
+    else
+    {
+        osyn = (input_t *)&inputfifo[(g_player[myconnectindex].movefifoend-2)&(MOVEFIFOSIZ-1)][myconnectindex];
+        nsyn = (input_t *)&inputfifo[(g_player[myconnectindex].movefifoend-1)&(MOVEFIFOSIZ-1)][myconnectindex];
+    }
+
+    uint32_t const changes = Net_InputChanges(nsyn[0], osyn[0]);
+    NNB_Put16(&w, changes);
+    Net_PutInputChanges(&w, nsyn[0], changes);
+
+    Net_PutSyncInfo(&w);
+    int const j = w.len;
+
+    Net_SendPacket(connecthead,packbuf,j);
+}
+
+void Net_GetInput(int rows)
 {
     input_t* osyn, * nsyn;
 
@@ -2607,6 +2738,12 @@ void Net_GetInput(void)
         return;
     }
 
+    if (Net_AsyncPlayer() && g_movesPerPacket == 1)
+        NNB_AsyncCatchUp(&s_asyncOwed, NNB_ASYNC_OWED_N, g_player[myconnectindex].movefifoend, movefifoplc,
+                         g_player[connecthead].movefifoend, MOVEFIFOSIZ,
+                         [](int32_t t) -> input_t & { return inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex]; },
+                         [](int32_t, input_t const &in) { Net_SendClientInput(&in); }, Net_Owed{});
+
     if (RRRA && g_player[myconnectindex].ps->on_motorcycle)
         P_GetInputMotorcycle(myconnectindex);
     else if (RRRA && g_player[myconnectindex].ps->on_boat)
@@ -2616,6 +2753,11 @@ void Net_GetInput(void)
     else
         P_GetInput(myconnectindex);
 
+    if (Net_AsyncPlayer() && g_movesPerPacket == 1)
+    {
+        unsigned const mask = 1u << SK_FIRE;
+        localInput.bits = (localInput.bits & ~mask) | NNB_AsyncTriggers(s_asyncOwed, rows, localInput.bits & mask);
+    }
     avgfvel += localInput.fvel;
     avgsvel += localInput.svel;
     avgavel += localInput.q16avel;
@@ -2656,7 +2798,10 @@ void Net_GetInput(void)
     if (!asyncPlayer || g_player[myconnectindex].movefifoend >= g_player[connecthead].movefifoend)
         *row = made;
     if (asyncPlayer)
+    {
+        viewtrace_move(g_player[myconnectindex].movefifoend, made.fvel, made.svel);
         NNB_AsyncOwedMade(&s_asyncOwed, NNB_ASYNC_OWED_N, row, g_player[myconnectindex].movefifoend < g_player[connecthead].movefifoend, made, Net_Owed{});
+    }
     g_player[myconnectindex].movefifoend++;
 
 #if 0
@@ -2741,31 +2886,7 @@ void Net_GetInput(void)
         if (asyncPlayer)
             timerSlewClock(TICSPERFRAME * NNB_AsyncClockUpdate(&s_asyncClock, timerClockSlewing()));
 
-        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
-        NNB_Put8(&w, PACKET_TYPE_SLAVE_TO_MASTER);
-
-        if (asyncPlayer)
-        {
-            // As the change from the input we sent before (the host keeps it).
-            s_asyncOutPrev = s_asyncOutCur;
-            s_asyncOutCur = made;
-            osyn = &s_asyncOutPrev;
-            nsyn = &s_asyncOutCur;
-        }
-        else
-        {
-            osyn = (input_t *)&inputfifo[(g_player[myconnectindex].movefifoend-2)&(MOVEFIFOSIZ-1)][myconnectindex];
-            nsyn = (input_t *)&inputfifo[(g_player[myconnectindex].movefifoend-1)&(MOVEFIFOSIZ-1)][myconnectindex];
-        }
-
-        uint32_t const changes = Net_InputChanges(nsyn[0], osyn[0]);
-        NNB_Put16(&w, changes);
-        Net_PutInputChanges(&w, nsyn[0], changes);
-
-        Net_PutSyncInfo(&w);
-        int const j = w.len;
-
-        Net_SendPacket(connecthead,packbuf,j);
+        Net_SendClientInput(asyncPlayer ? &made : nullptr);
         return;
     }
 
@@ -3331,6 +3452,31 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
 ////////////////////////////////////////////////////////////////////////////////
 // Connect/Disconnect
 
+bool Net_OpenListenServer()
+{
+#ifdef __EMSCRIPTEN__
+    return false;
+#else
+    if (g_netServer)
+        return true;
+    if (g_netClient)
+        return false;
+    ENetAddress address = {};
+    address.host = ENET_HOST_ANY;
+    address.port = g_netPort;
+    g_netServer = enet_host_create(&address, MAXPLAYERS, CHAN_MAX, 0, 0);
+    if (!g_netServer)
+    {
+        initprintf("Could not host a game on port %d.\n", g_netPort);
+        return false;
+    }
+    g_networkMode = NET_SERVER;
+    enet_webnet_attach(g_netServer);
+    initprintf("Multiplayer server initialized\n");
+    return true;
+#endif
+}
+
 void Net_Connect(const char *srvaddr)
 {
     ENetAddress address;
@@ -3446,7 +3592,7 @@ static void Net_WaitForHost(void)
         {
             videoClearScreen(0);
             display_betascreen();
-            gametext_center_shade(160, s_lateJoinWaiting ? "Joining the match" : "Waiting for the host to start the match", 14);
+            Net_DrawMapStatus(160);
             gametext_center_shade(176, "Escape: menu", 14);
             videoNextPage();
         }
@@ -3480,6 +3626,11 @@ void Net_StartupDone(void)
 void Net_Disconnect(void)
 {
     g_netHostSpectates = 0;
+    s_waitingForSlot = false;
+    s_lateJoinWaiting = s_joinGoHere = 0;
+    s_heldTicks.clear();
+    s_heldStream.clear();
+    NNB_ChunkInFree(&s_joinState);
     Net_ResyncForget();
 
     if (g_netClient)
@@ -3647,6 +3798,11 @@ void Net_HostAdvertise(void)  // pulse this server to the masterserver (host onl
                           g_netPort, numplayers, g_netLateJoin ? MAXPLAYERS : numplayers, map);
 }
 
+static nnb_menubrowser_t menuBrowser;
+void Net_MenuRefresh() { menuBrowser.refresh("rr", s_rrMasterAddr[0] ? s_rrMasterAddr : NNB_DEFAULT_MASTERSERVER); }
+int Net_MenuPoll() { return menuBrowser.poll(); }
+const char *Net_MenuServer(int row, bool address) { return menuBrowser.entry(row, address); }
+
 int Net_QueryLobby(const char *masterAddr) { NNB_SetLobbyGame("rr"); return NNB_QueryLobby(masterAddr, "RR"); }  // -lobbylist (shared)
 
 // Client NAT hole-punch: ask the masterserver to punch a hole toward the server we
@@ -3682,7 +3838,7 @@ int Net_JoinLobby(const char *masterAddr)
 // it enters the level. Mirrors the Blood/Duke transfer (FNV-1a crc, 1KB chunks).
 // Wire constants + crc/byte helpers are shared in netshared.h (NNB_*).
 static nnb_netfiles_t s_rrNetFiles;   // --netfile (netshared.h)
-static nnb_filerecv_t s_rrRecv;   // incoming file reassembly (shared receiver, netshared.h)
+
 
 void Net_AddNetFile(const char *path) { NNB_NetFilesAdd(&s_rrNetFiles, path); }
 
@@ -3983,7 +4139,7 @@ void Net_ParseServerPacket(ENetEvent *event)
         // the match (Net_LateJoinEnter); and the pieces of the state stream's
         // first key, which come right behind them (the state's load would
         // throw them away: G_ClearFIFO, Net_ResyncNewCount).
-        if (s_lateJoinWaiting && event->packet->dataLength >= 2
+        if ((s_waitingForSlot || s_lateJoinWaiting) && event->packet->dataLength >= 2
             && (event->packet->data[1] == PACKET_TYPE_MASTER_TO_SLAVE || event->packet->data[1] == PACKET_RESYNC_STATE))
         {
             s_heldTicks.emplace_back(event->packet->data, event->packet->data + event->packet->dataLength);
@@ -4001,7 +4157,7 @@ void Net_ParseServerPacket(ENetEvent *event)
         // before it is in, its first key among them, for then: its state and
         // the stream go on two channels, and a key it threw away was sent
         // again only seconds later.)
-        if (s_lateJoinWaiting)
+        if (s_waitingForSlot || s_lateJoinWaiting)
         {
             s_heldStream.emplace_back(event->packet->data, event->packet->data + event->packet->dataLength);
             return;
@@ -4072,11 +4228,12 @@ void Net_ParseServerPacket(ENetEvent *event)
     }
 
     case PACKET_LATEJOIN_WAIT:
+        // Keep any ticks which overtook this offer. Missing even one shifts
+        // the delta base and the periodic lead byte for the whole match.
+        s_waitingForSlot = false;
         s_lateJoinWaiting = 1;
         s_joinGoHere = 0;
         NNB_ChunkInFree(&s_joinState);
-        s_heldTicks.clear();
-        s_heldStream.clear();
         LOG_F(INFO, "The match is running. Waiting for the host to send its state");
         G_AddUserQuote("Joining the match...");
         NNB_JoiningStart(&s_coming, timerGetTicks());
@@ -4250,6 +4407,7 @@ void Net_SendChallenge()
         return;
     }
 
+    s_waitingForSlot = true;
     nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
     NNB_Put8(&w, PACKET_AUTH);
     NNB_Put16(&w, BYTEVERSION);
@@ -4412,6 +4570,10 @@ void Net_ReceivePlayerIndex(uint8_t *pbuf, int32_t packbufleng)
     if (!r.ok || index >= MAXPLAYERS)
         return;
 
+    // Lobby admission. The level's ready barrier starts a new tick count.
+    s_waitingForSlot = false;
+    s_heldTicks.clear();
+    s_heldStream.clear();
     myconnectindex = index;
     g_player[myconnectindex].playerquitflag = 1;
     Net_SendClientInfo();
@@ -4422,12 +4584,12 @@ void Net_ReceivePlayerIndex(uint8_t *pbuf, int32_t packbufleng)
 
 void Net_SendClientInfo(void)
 {
-    int32_t i,l;
+    if ((unsigned)myconnectindex >= MAXPLAYERS)
+        return;
+    Bstrncpyz(g_player[myconnectindex].user_name, szPlayerName, sizeof(g_player[myconnectindex].user_name));
 
-    for (l=0; (unsigned)l<sizeof(szPlayerName)-1; l++)
-        g_player[myconnectindex].user_name[l] = szPlayerName[l];
-
-    if (numplayers < 2) return;
+    if (numplayers < 2 || !g_player[myconnectindex].ps)
+        return;
 
     nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
     NNB_Put8(&w, PACKET_CLIENT_INFO);
@@ -4443,7 +4605,7 @@ void Net_SendClientInfo(void)
 
     NNB_Put8(&w, g_player[myconnectindex].pteam = ud.team);
 
-    for (i=0; i<10; i++)
+    for (int i=0; i<10; i++)
     {
         g_player[myconnectindex].wchoice[i] = g_player[0].wchoice[i];
         NNB_Put8(&w, (uint8_t)g_player[0].wchoice[i]);
@@ -4704,11 +4866,11 @@ void Net_SendMessage(void)
         int32_t const y = ud.screen_size > 1 ? (200-58)<<16 : (200-35)<<16;
 
         int32_t const width = mpgametextsize(typebuf, TEXT_LITERALESCAPE).x;
-        int32_t const fullwidth = width + textsc((tilesiz[SPINNINGNUKEICON].x<<15)+(2<<16));
+        int32_t const fullwidth = width + mpgametextsize("_", 0).x + textsc(1<<16);
         int32_t const text_x = fullwidth >= (320<<16) ? (320<<16) - fullwidth : mpgametext_x;
         mpgametext(text_x, y, typebuf, 1, 2|8|16|ROTATESPRITE_FULL16, 0, TEXT_YCENTER|TEXT_LITERALESCAPE);
-        int32_t const cursor_x = text_x + width + textsc((tilesiz[SPINNINGNUKEICON].x<<14)+(1<<16));
-        rotatesprite_fs(cursor_x, y, textsc(32768), 0, SPINNINGNUKEICON+(((int32_t) totalclock>>3)%7), 4-(sintable[((int32_t) totalclock<<4)&2047]>>11), 0, 2|8);
+        if ((timerGetTicks() / 400) % 2 == 0)
+            mpgametext(text_x + width + textsc(1<<16), y, "_", 1, 2|8|16|ROTATESPRITE_FULL16, 0, TEXT_YCENTER);
 
         if (hitstate == 1)
         {
@@ -4760,6 +4922,29 @@ void Net_SendServerText(int32_t dest, int32_t command, const char *text)
 // NNBuild: the console's "changelevel" in a network game. As the end of a
 // passed map vote: the host sends the new game to every player, then starts
 // it itself; all enter the level together.
+void Net_ServerChangeUserMap(const char *filename)
+{
+    if (!g_netServer)
+        return;
+
+    // Files, the selected filename and NEW_GAME use the same reliable ENet
+    // channel. Each client therefore finishes writing the map before loading.
+    Bstrncpyz(boardfilename, filename, sizeof(boardfilename));
+    for (size_t i = 0; i < g_netServer->peerCount; ++i)
+    {
+        auto &peer = g_netServer->peers[i];
+        if (peer.state == ENET_PEER_STATE_CONNECTED && peer.data)
+            rr_SendFile(&peer, boardfilename, 1, 1);
+    }
+    Net_SendUserMapName();
+    ud.m_volume_number = 0;
+    ud.m_level_number = 7;
+    LOG_F(INFO, "Changing map to %s", boardfilename);
+    Net_FillNewGame(&pendingnewgame, 1);
+    Net_SendNewGame(1, NULL);
+    Net_StartNewGame();
+}
+
 void Net_ServerChangeLevel(int32_t volume, int32_t level)
 {
     if (!g_netServer)
@@ -4772,6 +4957,11 @@ void Net_ServerChangeLevel(int32_t volume, int32_t level)
     {
         OSD_Printf("changelevel: E%dL%d has no map here (%s)\n", volume + 1, level + 1, filename ? filename : "none");
         return;
+    }
+    if (boardfilename[0])
+    {
+        boardfilename[0] = 0;
+        Net_SendUserMapName();
     }
     ud.m_volume_number = volume;
     ud.m_level_number = level;
@@ -7460,7 +7650,7 @@ bool Net_StreamTick(void)
     // (The packets of the states come in with the inputs, Net_GetPackets:
     // whatever came with the inputs this tick waited for is here.)
     RrResyncPlayer game;
-    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &g_rrSync);
+    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &g_rrSync, &NNB_Zp().effects);
 }
 
 // The host, right after every tick it has run (G_MoveLoop): the state of the
@@ -7550,7 +7740,7 @@ void Net_ResyncService(void)
         RrResyncPlayer game;
         NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now);
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, now);
-        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now, &g_rrSync);
+        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now, &g_rrSync, &NNB_Zp().effects);
 
         // While this player holds a key of the stream, a difference from the
         // host is counted and nothing else: the next state takes it away.

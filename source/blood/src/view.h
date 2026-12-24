@@ -129,13 +129,14 @@ static inline double calcFrameDelay(unsigned int const maxFPS) { return maxFPS ?
 void viewGetFontInfo(int id, const char *unk1, int *pXSize, int *pYSize);
 void viewToggle(int viewMode);
 void viewInitializePrediction(void);
+void viewRecordAimInput(fix16_t beforeYaw, fix16_t beforeLook, fix16_t yaw, fix16_t look);
 void viewUpdatePrediction(void);
 void viewResetPrediction(void);
 void viewRestartPrediction(int nTick);
 void viewDrawnFrom(int nFrac, int *pX, int *pY);   // NNBuild: where this player's own view is drawn from
 void sub_158B4(PLAYER *pPlayer);
-void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput);
-void fakePlayerProcess(PLAYER *pPlayer, GINPUT *pInput);
+void fakeProcessInput(PLAYER *pPlayer, GINPUT *pInput, int walkAngle);
+void fakePlayerProcess(PLAYER *pPlayer, GINPUT *pInput, int walkAngle);
 void fakeMoveDude(spritetype *pSprite);
 void fakeActAirDrag(spritetype *pSprite, int num);
 void fakeActProcessSprites(void);
@@ -176,10 +177,10 @@ void viewDisplayMessage(void);
 void viewSetErrorMessage(const char *pMessage);
 void DoLensEffect(void);
 void UpdateDacs(int nPalette, bool bNoTint = false);
-void viewOpponentHit(int damage);
 void viewDrawScreen(void);
 void viewLoadingScreenWide(void);
 void viewLoadingScreenUpdate(const char *pzText4 = NULL, int nPercent = -1);
+void viewWorldTick();
 void viewLoadingScreen(int nTile, const char *pText, const char *pText2, const char *pText3);
 void viewUpdateDelirium(void);
 void viewUpdateShake(void);

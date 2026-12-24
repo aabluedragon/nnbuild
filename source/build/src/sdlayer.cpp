@@ -105,16 +105,6 @@ static void sdlayer_giveBrowserATurn(void)
     sdlayer_lastBrowserTurn = emscripten_get_now();
 }
 
-// Hands the browser the given time, for the frame limiter (engineFPSLimit).
-void engineBrowserWait(unsigned milliseconds)
-{
-    if (milliseconds == 0)
-        sdlayer_webYield();
-    else
-        emscripten_sleep(milliseconds);
-    sdlayer_lastBrowserTurn = emscripten_get_now();
-}
-
 // The number of animation frames the browser has started so far, and how
 // often it starts them (its measure of the screen's refresh rate; 0 until it
 // knows). platform/web/index.html counts them (Module.nnbAnimationFrames).
@@ -1578,7 +1568,10 @@ static inline char grabmouse_low(char a)
 void mouseGrabInput(bool grab)
 {
     if (grab != g_mouseGrabbed)
+    {
+        g_mousePressedBits = 0;
         g_mousePos.x = g_mousePos.y = 0;
+    }
 
     if (appactive && g_mouseEnabled)
     {
@@ -3016,16 +3009,15 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
 #endif
 
             if (ev->button.state == SDL_PRESSED)
-                g_mouseHeldBits |= (1 << j);
+                mousePressButton(1 << j);
             else
+            {
                 g_mouseHeldBits &= ~(1 << j);
-            if (ev->button.state == SDL_PRESSED)
-                g_mouseBits |= (1 << j);
-            else
 #if SDL_MAJOR_VERSION < 2
                 if (j != SDL_BUTTON_WHEELUP && j != SDL_BUTTON_WHEELDOWN)
 #endif
-                g_mouseBits &= ~(1 << j);
+                    g_mouseBits &= ~(1 << j);
+            }
 
             if (g_mouseCallback)
                 g_mouseCallback(j+1, ev->button.state == SDL_PRESSED);
@@ -3414,6 +3406,8 @@ int32_t handleevents_pollsdl(void)
                     case SDL_WINDOWEVENT_FOCUS_GAINED:
                     case SDL_WINDOWEVENT_FOCUS_LOST:
                         appactive = (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED);
+                        if (!appactive)
+                            g_mousePressedBits = 0;
                         if (g_mouseGrabbed && g_mouseEnabled)
                             grabmouse_low(appactive && !g_mousePointerTouch);
 #ifdef _WIN32
@@ -3444,6 +3438,8 @@ int32_t handleevents_pollsdl(void)
                     case SDL_WINDOWEVENT_ENTER:
                     case SDL_WINDOWEVENT_LEAVE:
                         g_mouseInsideWindow = (ev.window.event == SDL_WINDOWEVENT_ENTER);
+                        if (!g_mouseInsideWindow)
+                            g_mousePressedBits = 0;
                         break;
                 }
 

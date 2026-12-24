@@ -57,9 +57,12 @@ NET_PREDICT_EXTERN intptr_t  predicted_lValue[MAXGAMEVARS];
 // Functions
 void Net_InitializeStructPointers(void);
 void Net_CorrectPrediction(void);
+void Net_PostponeTrigger(int32_t tick);
 void Net_InitializePrediction(void);
 void Net_InitializePredictionKeepView(void);   // NNBuild: after a state taken in place (the state stream)
-void Net_EaseCamera(vec3_t &pos, int16_t &sectnum);
+int Net_CameraRatio(int ratio);
+fix16_t Net_InputHeading(void);
+void Net_EaseCamera(vec3_t &pos, int16_t &sectnum, fix16_t &ang, fix16_t &horiz);
 void Net_SwapPredictedLinkedLists(void);
 void Net_DoPrediction(int state, int32_t endTick = INT32_MAX);
 void Net_UsePredictedPointers(void);

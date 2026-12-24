@@ -8,39 +8,30 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Multiplayer fixes after 1.0.60. The network version is now 21: it plays
-online with 1.0.61 only.
+Multiplayer fixes and performance work across the supported Build games.
+The network protocol is now 22; online matches require 1.0.62 on both the
+server and clients.
 
-- **Projectiles fly smoothly in every game:** a rocket, grenade or star no
-  longer leaps from one early picture to the next (Ion Fury's grenades did
-  every third tick), Duke's rocket no longer flies into its own smoke, a
-  star thrown just after another no longer jumps, and pieces and trails a
-  shot sets off (Blood's vase fragments) show at once with zero ping.
-- **The view no longer jumps now and then:** corrections are eased in every
-  game, the clock glides instead of jumping, and Ion Fury predicts its
-  drag and the Electrifryer's swing (running while swinging put the view
-  back).
-- **4:3 pillarbox** (`r_pillarbox`) in every game's video options.
-- **Blood:** weapons, ammo and items show as their 3D models again with
-  OpenGL, instead of walls and doors (dynamite showed as a door, also in
-  single player); messages go below the players' bar; a host's
-  `map <file>` sends the map to every player and to later joiners, and
-  works with nobody in.
-- **Ion Fury:** pickup and key messages stay on screen in multiplayer and
-  show once, under Ion Fury's own list (they covered "X joined"); the
-  classic frag bar has a row for every player, late joiners included (Duke
-  too).
-- **Duke:** the three-switch door in E1L2's store sounds once against a
-  server without a screen (Vienna's played its sounds again).
-- **PowerSlave:** being hit tints the screen as in single player, not deep
-  red.
-- **A grinding door or lift** no longer plays for ever, or stays silent,
-  after a player's game catches up with a jump: now in Blood, Shadow
-  Warrior and PowerSlave too.
-- **Servers:** `!map` with a level number works; Redneck Rampage's `map`
-  on a server alone no longer ends its match.
-- Testing aids: `NNB_FRAMELOG`, `NNB_PREDLOG`, `NNB_TESTQUOTE`,
-  `NNB_SKINLOG`, `NNB_LOOPLOG`.
+- **Movement and aiming:** make prediction follow the actual input clock,
+  smooth late state corrections, and avoid returning the view to an earlier
+  angle after menus, stalls, or delayed packets. Ion Fury and Aftershock use
+  the same shared prediction fixes as the other games.
+- **Weapons and projectiles:** smooth Blood rockets and napalm, make Shadow
+  Warrior weapon animations finish once, keep hitscan marks and wall effects
+  from duplicating, and restore the correct damage tint to the player who was
+  hit.
+- **Menus and messages:** block pausing online, clear Shadow Warrior message
+  history, keep pickup notifications and tints visible, and align map-change
+  status and message layout across the games.
+- **Items and maps:** show respawn markers while pickups are unavailable, add
+  Danzig, IOD2 and DWANGO 5 rotations for Redneck Rampage and PowerSlave, and
+  show the destination map and transfer progress while a map is changing.
+- **Browser and server compatibility:** PowerSlave WASM32 clients can join
+  64-bit hosts without restarting as WASM64. Existing WebAssembly clients
+  retain their game-specific video mode controls.
+- **Blood, Duke and Redneck fixes:** correct host damage feedback, avoid
+  duplicate Duke wall effects, make user-map joins work in Redneck, and fix
+  its typing caret and death message.
 
 See [Playing online](https://nnb.nukemnet.com/multiplayer/playing-online.html).
 

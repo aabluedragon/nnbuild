@@ -1331,6 +1331,10 @@ ifeq ($(RENDERTYPE),SDL)
 endif
 components += rr
 
+# OBJECTRULES reads the dependency files directly under rr_obj. The
+# nested stub also includes the game's shared multiplayer headers.
+include $(wildcard $(rr_obj)/n64/*.d)
+
 ifeq ($(WITH_RR),1)
 nnbuild_cflags += -DWITH_RR
 dukemerge_objs := $(addprefix $(nnbuild_obj)/,$(addsuffix .$o,$(basename $(nnbuild_game_objs))))

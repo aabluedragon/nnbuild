@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "map2d.h"
 #include "network.h"
 #include "nnbahead.h"        // NNBuild: NNB_AheadKillTold
+#include "nnbspawn.h"
 #include "player.h"
 #include "seq.h"
 #include "sfx.h"
@@ -1239,6 +1240,21 @@ void playerStart(int nPlayer, int bNewLevel)
                 }
             }
         }
+        if (numplayers > 1)
+            zoneId = NNB_FindSpawn(zoneId, kMaxPlayers, [&](int index)
+            {
+                auto const &zone = gStartZone[index];
+                for (int i = connecthead; i >= 0; i = connectpoint2[i])
+                {
+                    auto const &other = gPlayer[i];
+                    if (i == nPlayer || !other.pSprite || !other.pXSprite || other.pXSprite->health <= 0
+                        || other.pSprite->statnum != kStatDude || other.pSprite->type != kDudePlayer1 + i)
+                        continue;
+                    if (approxDist(zone.x - other.pSprite->x, zone.y - other.pSprite->y) < 512)
+                        return false;
+                }
+                return true;
+            });
         pStartZone = &gStartZone[zoneId];
     }
 
@@ -3204,9 +3220,6 @@ int playerDamageSprite(int nSource, PLAYER *pPlayer, DAMAGE_TYPE nDamageType, in
     }
     else
     {
-        if (nDamage > 0 && gMe && nSource == gMe->nSprite && pPlayer != gMe &&
-            gGameOptions.nGameType >= kGameTypeBloodBath && !IsTargetTeammate(gMe, pSprite) && !netResyncTickAgain())
-            viewOpponentHit(nDamage);
         int nHealth = pXSprite->health-nDamage;
         pXSprite->health = ClipLow(nHealth, 0);
         if (pXSprite->health > 0 && pXSprite->health < 16)

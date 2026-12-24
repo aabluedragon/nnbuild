@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "sound.h"
 #include "status.h"
 #include "engine.h"
+#include "sequence.h"
 #include "random.h"
 #include "init.h"
 #include "input.h"
@@ -37,6 +38,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "save.h"
 #include "kexinv.h"
 #include "kexbreak.h"
+#include "nnboverhead.h"
 
 struct AnimInfo
 {
@@ -410,55 +412,18 @@ void StartRegenerate(short nSprite)
 {
     spritetype *pSprite = &sprite[nSprite];
 
-    int edi = -1;
-
-    int nReg = nFirstRegenerate;
-
-    int i = 0;
-
-//	for (int i = 0; i < nRegenerates; i++)
-    while (1)
+    for (int i = nFirstRegenerate, count = nRegenerates; count > 0 && (unsigned)i < MAXSPRITES; --count)
     {
-        if (i >= nRegenerates)
-        {
-            // ?? CHECKME
-            pSprite->xvel = pSprite->xrepeat;
-            pSprite->zvel = pSprite->shade;
-            pSprite->yvel = pSprite->pal;
-            break;
-        }
-        else
-        {
-            if (nReg != nSprite)
-            {
-                edi = nReg;
-                nReg = sprite[nReg].ang;
-                i++;
-                continue;
-            }
-            else
-            {
-                if (edi == -1)
-                {
-                    nFirstRegenerate = pSprite->ang;
-                }
-                else
-                {
-                    sprite[edi].ang = sprite[nSprite].ang;
-                }
-
-                nRegenerates--;
-            }
-        }
+        if (i == nSprite)
+            return;
+        i = sprite[i].ang;
     }
 
-    pSprite->extra = 1350;
+    pSprite->xvel = pSprite->xrepeat;
+    pSprite->zvel = pSprite->shade;
+    pSprite->yvel = pSprite->pal;
+    pSprite->extra = levelnum <= kMap20 ? 270 : 1350;
     pSprite->ang = nFirstRegenerate;
-
-    if (levelnum <= kMap20)
-    {
-        pSprite->ang /= 5;
-    }
 
     pSprite->cstat = 0x8000;
     pSprite->xrepeat = 1;
@@ -471,51 +436,63 @@ void StartRegenerate(short nSprite)
 
 void DoRegenerates()
 {
+    int previous = -1;
     int nSprite = nFirstRegenerate;
-
-    for (int i = nRegenerates; i > 0; i--, nSprite = sprite[nSprite].ang)
+    for (int remaining = nRegenerates; remaining > 0 && (unsigned)nSprite < MAXSPRITES; --remaining)
     {
-        if (sprite[nSprite].extra > 0)
-        {
-            sprite[nSprite].extra--;
-
-            if (sprite[nSprite].extra <= 0)
-            {
-                BuildAnim(-1, 38, 0, sprite[nSprite].x, sprite[nSprite].y, sprite[nSprite].z, sprite[nSprite].sectnum, 64, 4);
-                D3PlayFX(StaticSound[kSoundTorchOn], i);
-            }
-            else {
-                continue;
-            }
-        }
+        auto &item = sprite[nSprite];
+        int const next = item.ang;
+        if (item.extra > 0 && --item.extra > 0)
+            previous = nSprite;
         else
         {
-            if (sprite[nSprite].xrepeat < sprite[nSprite].xvel)
-            {
-                sprite[nSprite].xrepeat += 2;
-                sprite[nSprite].yrepeat += 2;
-                continue;
-            }
+            BuildAnim(-1, 38, 0, item.x, item.y, item.z, item.sectnum, 64, 4);
+            D3PlayFX(StaticSound[kSoundTorchOn], nSprite);
+            item.xrepeat = item.yrepeat = item.xvel;
+            item.pal = item.yvel;
+            item.shade = item.zvel;
+            item.xvel = item.yvel = item.zvel = 0;
+            item.cstat = item.statnum == kStatExplodeTrigger ? 0x101 : 0;
+            item.ang = 0;
+            if (previous < 0)
+                nFirstRegenerate = next;
+            else
+                sprite[previous].ang = next;
+            --nRegenerates;
         }
+        nSprite = next;
+    }
+}
 
-        sprite[nSprite].zvel = 0;
-        sprite[nSprite].yrepeat = sprite[nSprite].xvel;
-        sprite[nSprite].xrepeat = sprite[nSprite].xvel;
-        sprite[nSprite].pal  = sprite[nSprite].yvel;
-        sprite[nSprite].yvel = sprite[nSprite].zvel; // setting to 0
-        sprite[nSprite].xvel = sprite[nSprite].zvel; // setting to 0
-        nRegenerates--;
+int GetAnkhPicnum()
+{
+    // The health meter's ankh stays legible at a distance. The magic burst
+    // is mostly transparent between its few thin arcs.
+    return seq_GetSeqPicnum(kSeqStatus, 125, 0);
+}
 
-        if (sprite[nSprite].statnum == kStatExplodeTrigger) {
-            sprite[nSprite].cstat = 0x101;
+void DrawRegenerateMarkers()
+{
+    int nSprite = nFirstRegenerate;
+    for (int left = nRegenerates; left > 0 && (unsigned)nSprite < MAXSPRITES && spritesortcnt < maxspritesonscreen; --left)
+    {
+        auto const &item = sprite[nSprite];
+        if (item.statnum != kStatExplodeTrigger && (unsigned)item.sectnum < (unsigned)numsectors && bitmap_test(gotsector, item.sectnum))
+        {
+            auto &marker = tsprite[spritesortcnt++];
+            marker = {};
+            marker.x = item.x;
+            marker.y = item.y;
+            marker.z = item.z;
+            marker.sectnum = item.sectnum;
+            marker.owner = nSprite;
+            marker.picnum = GetAnkhPicnum();
+            marker.xrepeat = marker.yrepeat = NNB_IconRepeat(marker.picnum);
+            marker.cstat = CSTAT_SPRITE_ALIGNMENT_WALL;
+            marker.ang = ((int(totalclock) & 255) << 3);
+            marker.shade = -16;
         }
-        else {
-            sprite[nSprite].cstat = 0;
-        }
-
-        if (nRegenerates == 0) {
-            nFirstRegenerate = -1;
-        }
+        nSprite = item.ang;
     }
 }
 

@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "messages.h"
 #include "network.h"
 #include "osdcmds.h"
+#include "nnbvideomode.h"
 #include "screen.h"
 #include "sound.h"
 #include "sfx.h"
@@ -341,48 +342,18 @@ static int osdcmd_music(osdcmdptr_t parm)
 
 static int osdcmd_vidmode(osdcmdptr_t parm)
 {
-    int32_t newbpp = gSetup.bpp, newwidth = gSetup.xdim,
-            newheight = gSetup.ydim, newfs = gSetup.fullscreen;
-    int32_t tmp;
-
-    if (parm->numparms < 1 || parm->numparms > 4) return OSDCMD_SHOWHELP;
-
-    switch (parm->numparms)
+    auto const result = NNB_VideoCommand(parm, upscalefactor);
+    if (result == NNB_VIDEO_INVALID)
+        return OSDCMD_SHOWHELP;
+    if (result == NNB_VIDEO_FAILED)
     {
-    case 1: // bpp switch
-        tmp = Batol(parm->parms[0]);
-        if (!(tmp==8 || tmp==16 || tmp==32))
-            return OSDCMD_SHOWHELP;
-        newbpp = tmp;
-        break;
-    case 2: // res switch
-        newwidth = Batol(parm->parms[0]);
-        newheight = Batol(parm->parms[1]);
-        break;
-    case 3: // res & bpp switch
-    case 4:
-        newwidth = Batol(parm->parms[0]);
-        newheight = Batol(parm->parms[1]);
-        tmp = Batol(parm->parms[2]);
-        if (!(tmp==8 || tmp==16 || tmp==32))
-            return OSDCMD_SHOWHELP;
-        newbpp = tmp;
-        if (parm->numparms == 4)
-            newfs = (Batol(parm->parms[3]) != 0);
-        break;
+        ThrowError("vidmode: Reset failed!\n");
+        return OSDCMD_OK;
     }
-
-    if (videoSetGameMode(newfs,newwidth,newheight,newbpp,upscalefactor))
-    {
-        LOG_F(ERROR, "vidmode: Mode change failed!");
-        if (videoSetGameMode(gSetup.fullscreen, gSetup.xdim, gSetup.ydim, gSetup.bpp, upscalefactor))
-            ThrowError("vidmode: Reset failed!\n");
-    }
-    gSetup.bpp = newbpp;
-    gSetup.xdim = newwidth;
-    gSetup.ydim = newheight;
-    gSetup.fullscreen = newfs;
-    onvideomodechange(gSetup.bpp>8);
+    if (result == NNB_VIDEO_RESTORED)
+        OSD_Printf("vidmode: Mode change failed, restored previous mode.\n");
+    NNB_StoreVideoMode(gSetup);
+    onvideomodechange(bpp > 8);
     viewResizeView(gViewSize);
     return OSDCMD_OK;
 }

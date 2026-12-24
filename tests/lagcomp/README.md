@@ -8,6 +8,48 @@ c++ -std=c++14 -Isource/glue tests/lagcomp/feedback.cpp -o /tmp/nnb-feedback-tes
 /tmp/nnb-feedback-test
 ```
 
+## Single shots at a wall
+
+Run this two-process check with the full Duke game and an SDL display.
+The host stays still in a generated room while the client fires twelve
+separate pistol shots at a solid wall over a delayed, lossy connection.
+
+```sh
+NNB_BIN="$PWD/nnbuild" NNB_GRP=/path/to/DUKE3D.GRP \
+    PR_SCRIPT=wall PR_SECONDS=47 PR_DELAYS=60 PR_JITTER=20 PR_LOSS=1 \
+    PR_FPS=120 PR_HOSTOPT=--zeroping=all bash tests/sw/prediction.sh duke
+```
+
+`impacts.py` pairs every confirmed shot with its preview and visible smoke.
+The sprite trace includes the original preview tick, so two separate
+shots can have smoke on screen together. A second puff for the same
+shot fails the check. It also checks both state streams and requires at
+least six visible, confirmed shots. The room has no monsters or other
+sources of smoke.
+
+Add `PR_TAPS=1 PR_FRAME_MS=75` to use twelve 5 ms clicks with at least
+75 ms between consecutive pictures. Both click events can be waiting at
+the next input poll. This variant requires twelve distinct shots with
+one visible impact each.
+Add `PR_VOICES=1` with a working audio device (the SDL dummy device
+is sufficient) to require one actual mixer start per shot. With
+`PR_TAPS=1` each individual click must produce its own sound before
+the next click. A repeated sound followed by a silent shot cannot
+pass merely because the total number of sounds is correct.
+Set `PR_TAP_GAP=0.46` to check two distinct smoke trails that can
+overlap in time. For a delayed confirmation at a low frame rate,
+combine it with `PR_FRAME_MS=139 UDP_STALL=1120:280`.
+
+## Using a keycard while moving
+
+Use the wall command above with `PR_SCRIPT=card`. The client walks toward
+a blue access switch, presses Use and keeps walking through the start of
+the hand animation. The test compares the rendered hand with the confirmed
+switch events and checks forward travel, camera pullback, animation order
+and both state streams. A stationary player cannot satisfy the test.
+
+## Moving targets
+
 Since 1.0.40 a shot that hits at once is tried against where the shooter saw
 the other players, not where they have got to since
 (`source/glue/nnbrewind.h`, `source/nnbuild/NETCODE.md` §4c).

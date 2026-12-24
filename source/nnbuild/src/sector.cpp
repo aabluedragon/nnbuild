@@ -1246,6 +1246,19 @@ void G_OperateForceFields(int s, int low)
     }
 }
 
+static void P_StartCardAnimation(DukePlayer_t *p, int target, bool isSprite, int pal, bool showMissing)
+{
+    int const key = pal == 0 ? 1 : pal == 21 ? 2 : pal == 23 ? 4 : 0;
+    if (ud.got_access & key)
+    {
+        p->access_incs = 1;
+        p->access_wallnum = isSprite ? -1 : target;
+        p->access_spritenum = isSprite ? target : -1;
+    }
+    else if (showMissing && key)
+        P_DoQuote(key == 1 ? QUOTE_NEED_BLUE_KEY : key == 2 ? QUOTE_NEED_RED_KEY : QUOTE_NEED_YELLOW_KEY, p);
+}
+
 int P_ActivateSwitch(int snum,int w,int switchtype)
 {
     int switchpal, switchpicnum;
@@ -1325,35 +1338,7 @@ int P_ActivateSwitch(int snum,int w,int switchtype)
     case ACCESSSWITCH2__:
         if (g_player[snum].ps->access_incs == 0)
         {
-            if (switchpal == 0)
-            {
-                if ((ud.got_access&1))
-                    g_player[snum].ps->access_incs = 1;
-                else P_DoQuote(QUOTE_NEED_BLUE_KEY,g_player[snum].ps);
-            }
-
-            else if (switchpal == 21)
-            {
-                if (ud.got_access&2)
-                    g_player[snum].ps->access_incs = 1;
-                else P_DoQuote(QUOTE_NEED_RED_KEY,g_player[snum].ps);
-            }
-
-            else if (switchpal == 23)
-            {
-                if (ud.got_access&4)
-                    g_player[snum].ps->access_incs = 1;
-                else P_DoQuote(QUOTE_NEED_YELLOW_KEY,g_player[snum].ps);
-            }
-
-            if (g_player[snum].ps->access_incs == 1)
-            {
-                if (switchtype == 0)
-                    g_player[snum].ps->access_wallnum = w;
-                else
-                    g_player[snum].ps->access_spritenum = w;
-            }
-
+            P_StartCardAnimation(g_player[snum].ps, w, switchtype != 0, switchpal, true);
             return 0;
         }
         fallthrough__;
@@ -2804,7 +2789,7 @@ void P_HandleSharedKeys(int snum)
 
     if (sb_snum && TEST_SYNC_KEY(sb_snum, SK_MULTIFLAG) == 0)
     {
-        if (TEST_SYNC_KEY(sb_snum, SK_PAUSE))
+        if (TEST_SYNC_KEY(sb_snum, SK_PAUSE) && ud.multimode < 2 && numplayers == 1 && !g_netServerDedicated)
         {
             KB_ClearKeyDown(sc_Pause);
             if (ud.pause_on)
@@ -3319,7 +3304,11 @@ CHECKINV1:
             }
         }
 
-        if (TEST_SYNC_KEY(sb_snum, SK_TURNAROUND) && p->one_eighty_count == 0)
+        // Fury uses Duke's turnaround input for a debug menu or Aftershock's
+        // photo mode, which can hide the HUD and pause actors for the whole match.
+        // Check at dispatch so a remote player's old binding cannot trigger it.
+        if (TEST_SYNC_KEY(sb_snum, SK_TURNAROUND) && p->one_eighty_count == 0
+            && !(FURY && (ud.multimode > 1 || numplayers > 1 || g_netLateJoin || g_netServerDedicated)))
         {
             Gv_SetVar(sysVarIDs.RETURN,0,p->i,snum);
             X_OnEvent(EVENT_TURNAROUND,p->i,snum, -1);
@@ -3451,6 +3440,53 @@ static void P_CycleCameras(int32_t playerNum, int32_t viewscreenSprite)
     G_ClearCameras(p);
 }
 
+static void P_FindUseTarget(DukePlayer_t const *p, int16_t &sect, int16_t &w, int16_t &spr, int32_t &distance)
+{
+    for (int height = 0; height <= 16; height += 8)
+    {
+        neartag(p->pos.x, p->pos.y, p->pos.z + (height << 8), sprite[p->i].sectnum,
+                fix16_to_int(p->oq16ang), &sect, &w, &spr, &distance, 1280, 1, nullptr);
+        if (sect >= 0 || w >= 0 || spr >= 0)
+            break;
+    }
+}
+
+void P_PredictAccessSwitch(int snum)
+{
+    auto *p = g_player[snum].ps;
+    auto bits = g_player[snum].inputBits->bits;
+    if (!(bits & (BIT(SK_OPEN) | BIT(SK_ESCAPE))))
+    {
+        p->toggle_key_flag = 0;
+        return;
+    }
+    if (p->toggle_key_flag || (bits & BIT(SK_ESCAPE)) || p->newowner >= 0 ||
+        p->access_incs || sprite[p->i].extra <= 0 || p->cursectnum < 0)
+        return;
+
+    p->toggle_key_flag = 1;
+    int16_t hitWall = -1;
+    int const range = P_FindWall(p, &hitWall);
+    if (hitWall >= 0 && wall[hitWall].lotag &&
+        ((range < 1280 && wall[hitWall].overpicnum == MIRROR) || (wall[hitWall].cstat & CSTAT_WALL_MASKED)))
+        return;
+    int16_t sect, w, spr;
+    int32_t distance;
+    P_FindUseTarget(p, sect, w, spr, distance);
+    if ((sect >= 0 && (sector[sect].lotag & 16384)) || (spr < 0 && w < 0))
+        return;
+
+    int const tile = tileGetMapping(spr >= 0 ? sprite[spr].picnum : wall[w].picnum);
+    if (tile != ACCESSSWITCH__ && tile != ACCESSSWITCH2__)
+        return;
+    if ((spr >= 0 ? sprite[spr].lotag : wall[w].lotag) == 0)
+        return;
+    // The animation and its movement lock live on the predicted player. The
+    // authoritative use tick consumes the key and operates the map.
+    int const pal = spr >= 0 ? sprite[spr].pal : wall[w].pal;
+    P_StartCardAnimation(p, spr >= 0 ? spr : w, spr >= 0, pal, false);
+}
+
 void P_CheckSectors(int snum)
 {
     int i = -1,oldz;
@@ -3528,13 +3564,7 @@ void P_CheckSectors(int snum)
             neartag(p->opos.x,p->opos.y,p->opos.z,sprite[p->i].sectnum,fix16_to_int(p->oq16ang),&neartagsector,&neartagwall,&neartagsprite,&neartaghitdist,1280L,1, NULL);
         else
         {
-            neartag(p->pos.x,p->pos.y,p->pos.z,sprite[p->i].sectnum,fix16_to_int(p->oq16ang),&neartagsector,&neartagwall,&neartagsprite,&neartaghitdist,1280L,1, NULL);
-
-            if (neartagsprite == -1 && neartagwall == -1 && neartagsector == -1)
-                neartag(p->pos.x,p->pos.y,p->pos.z+(8<<8),sprite[p->i].sectnum, fix16_to_int(p->oq16ang),&neartagsector,&neartagwall,&neartagsprite,&neartaghitdist,1280L,1, NULL);
-
-            if (neartagsprite == -1 && neartagwall == -1 && neartagsector == -1)
-                neartag(p->pos.x,p->pos.y,p->pos.z+(16<<8),sprite[p->i].sectnum, fix16_to_int(p->oq16ang),&neartagsector,&neartagwall,&neartagsprite,&neartaghitdist,1280L,1, NULL);
+            P_FindUseTarget(p, neartagsector, neartagwall, neartagsprite, neartaghitdist);
 
             if (neartagsprite == -1 && neartagwall == -1 && neartagsector == -1)
             {

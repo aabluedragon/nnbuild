@@ -110,6 +110,7 @@ void G_LoadLevelArt(const char *pzLevel);
 void G_LoadMapHack(char *outbuf, const char *filename);
 void DoQuickLoad(const bool bIgnoreMenu = false);
 void ProcessFrame(void);
+void gameRefreshViewInput(void);
 void ScanINIFiles(void);
 bool LoadArtFile(const char *pzFile);
 void LoadExtraArts(void);

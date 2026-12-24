@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "fx_man.h"
 #include "music.h"
 #include "blood.h"
+#include "nnbvideomode.h"
 #include "demo.h"
 #include "config.h"
 #include "gamemenu.h"
@@ -648,23 +649,7 @@ CGameMenuItemYesNoQuit itemRestartYesNo("[Y/N]", 0, 20, 110, 280, 1, 1);
 CGameMenuItemPicCycle itemCreditsPicCycle(0, 0, NULL, NULL, 0, 0);
 CGameMenuItemPicCycle itemOrderPicCycle(0, 0, NULL, NULL, 0, 0);
 
-enum resflags_t {
-    RES_FS = 0x1,
-    RES_WIN = 0x2,
-};
-
-#define MAXRESOLUTIONSTRINGLENGTH 19
-
-struct resolution_t {
-    int32_t xdim, ydim;
-    int32_t flags;
-    int32_t bppmax;
-    char name[MAXRESOLUTIONSTRINGLENGTH];
-};
-
-resolution_t gResolution[MAXVALIDMODES];
-int gResolutionNum;
-const char *gResolutionName[MAXVALIDMODES];
+static nnb_resolution_t gResolution[kMaxGameCycleItems];
 
 CGameMenu menuOptions;
 CGameMenu menuOptionsGame;
@@ -1751,8 +1736,8 @@ void SetupNetStartMenu(void)
     SetupLevelMenuItem(gMultiEpisodeInit != -1 ? gMultiEpisodeInit : 0);
     itemNetStart3.SetTextIndex(gMultiLevelInit != -1 ? gMultiLevelInit : 0);
     itemNetStart4.SetTextIndex(gMultiDiffInit != -1 ? gMultiDiffInit : 2);
-    itemNetStart6.SetTextIndex(gMultiWeapons != -1 ? gMultiWeapons : 1);
-    itemNetStart7.SetTextIndex(gMultiItems != -1 ? gMultiItems : 1);
+    itemNetStart6.SetTextIndex(gMultiWeapons != -1 ? gMultiWeapons : 3);
+    itemNetStart7.SetTextIndex(gMultiItems != -1 ? gMultiItems : 2);
     if (gMultiChaseView)
         itemNetStartBoolChaseView.at20 = 1;
     if (gMultiHolstering)
@@ -2099,36 +2084,7 @@ void SetupOptionsMenu(void)
 
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModeTitle, false);
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModeResolution, true);
-    // prepare video setup
-    for (int i = 0; i < validmodecnt; ++i)
-    {
-        int j;
-        for (j = 0; j < gResolutionNum; ++j)
-        {
-            if (validmode[i].xdim == gResolution[j].xdim && validmode[i].ydim == gResolution[j].ydim)
-            {
-                gResolution[j].flags |= validmode[i].fs ? RES_FS : RES_WIN;
-                Bsnprintf(gResolution[j].name, MAXRESOLUTIONSTRINGLENGTH, "%d x %d%s", gResolution[j].xdim, gResolution[j].ydim, (gResolution[j].flags & RES_FS) ? "" : "Win");
-                gResolutionName[j] = gResolution[j].name;
-                if (validmode[i].bpp > gResolution[j].bppmax)
-                    gResolution[j].bppmax = validmode[i].bpp;
-                break;
-            }
-        }
-
-        if (j == gResolutionNum) // no match found
-        {
-            gResolution[j].xdim = validmode[i].xdim;
-            gResolution[j].ydim = validmode[i].ydim;
-            gResolution[j].bppmax = validmode[i].bpp;
-            gResolution[j].flags = validmode[i].fs ? RES_FS : RES_WIN;
-            Bsnprintf(gResolution[j].name, MAXRESOLUTIONSTRINGLENGTH, "%d x %d%s", gResolution[j].xdim, gResolution[j].ydim, (gResolution[j].flags & RES_FS) ? "" : "Win");
-            gResolutionName[j] = gResolution[j].name;
-            ++gResolutionNum;
-        }
-    }
     SetupVideoModeMenu(NULL);
-    itemOptionsDisplayModeResolution.SetTextArray(gResolutionName, gResolutionNum, 0);
 #ifdef USE_OPENGL
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModeRenderer, false);
     menuOptionsDisplayMode.Add(&itemOptionsDisplayModePolymost, false);
@@ -3501,40 +3457,29 @@ void SetPillarbox(CGameMenuItemZBool *pItem)
 void SetVideoMode(CGameMenuItemChain *pItem)
 {
     UNREFERENCED_PARAMETER(pItem);
-    resolution_t p = { xres, yres, fullscreen, bpp, 0 };
-    int32_t prend = videoGetRenderMode();
     int32_t pvsync = vsync;
 
     int32_t nResolution = itemOptionsDisplayModeResolution.m_nFocus;
-    resolution_t n = { gResolution[nResolution].xdim, gResolution[nResolution].ydim,
-                       (gResolution[nResolution].flags & RES_FS) ? itemOptionsDisplayModeFullscreen.at20 : 0,
-                       (nRendererValues[itemOptionsDisplayModeRenderer.m_nFocus] == REND_CLASSIC) ? 8 : gResolution[nResolution].bppmax, 0 };
-    int32_t UNUSED(nrend) = nRendererValues[itemOptionsDisplayModeRenderer.m_nFocus];
+    if ((unsigned)nResolution >= (unsigned)itemOptionsDisplayModeResolution.m_nItems)
+        return;
+    bool const gpu = nRendererValues[itemOptionsDisplayModeRenderer.m_nFocus] != REND_CLASSIC;
+    auto const mode = gResolution[nResolution].mode(gpu, itemOptionsDisplayModeFullscreen.at20);
     int32_t nvsync = nVSyncValues[itemOptionsDisplayModeVSync.m_nFocus];
-    r_maxfps = itemOptionsDisplayModeFrameLimit.nValue;
-    g_frameDelay = calcFrameDelay(r_maxfps);
 
-    if (videoSetGameMode(n.flags, n.xdim, n.ydim, n.bppmax, upscalefactor) < 0)
+    auto const result = NNB_ApplyVideoMode(mode, upscalefactor, [] {});
+    if (result == NNB_VIDEO_FAILED)
+        ThrowError("Failed restoring old video mode.");
+    if (result == NNB_VIDEO_APPLIED)
     {
-        if (videoSetGameMode(p.flags, p.xdim, p.ydim, p.bppmax, upscalefactor) < 0)
-        {
-            videoSetRenderMode(prend);
-            ThrowError("Failed restoring old video mode.");
-        }
-        else
-        {
-            onvideomodechange(p.bppmax > 8);
-            vsync = videoSetVsync(pvsync);
-        }
+        r_maxfps = itemOptionsDisplayModeFrameLimit.nValue;
+        g_frameDelay = calcFrameDelay(r_maxfps);
     }
-    else onvideomodechange(bpp > 8);
 
+    onvideomodechange(bpp > 8);
     viewResizeView(gViewSize);
-    vsync = videoSetVsync(nvsync);
-    gSetup.fullscreen = fullscreen;
-    gSetup.xdim = xres;
-    gSetup.ydim = yres;
-    gSetup.bpp = bpp;
+    vsync = videoSetVsync(result == NNB_VIDEO_APPLIED ? nvsync : pvsync);
+    NNB_StoreVideoMode(gSetup);
+    SetupVideoModeMenu(nullptr);
 
 #ifdef USE_OPENGL
     itemOptionsDisplayModePolymost.bEnable = videoGetRenderMode() == REND_POLYMOST;
@@ -3578,15 +3523,11 @@ void SetDivingSuit(CGameMenuItemZBool *pItem)
 void SetupVideoModeMenu(CGameMenuItemChain *pItem)
 {
     UNREFERENCED_PARAMETER(pItem);
-    for (int i = 0; i < gResolutionNum; i++)
-    {
-        if (gSetup.xdim == gResolution[i].xdim && gSetup.ydim == gResolution[i].ydim)
-        {
-            itemOptionsDisplayModeResolution.m_nFocus = i;
-            break;
-        }
-    }
-    itemOptionsDisplayModeFullscreen.at20 = gSetup.fullscreen;
+    int32_t selected;
+    char const *names[kMaxGameCycleItems];
+    int const count = NNB_VideoResolutions(validmode, validmodecnt, NNB_CurrentVideoMode(), gResolution, selected, names);
+    itemOptionsDisplayModeResolution.SetTextArray(names, count, selected);
+    itemOptionsDisplayModeFullscreen.at20 = fullscreen;
     itemOptionsDisplayModePillarbox.at20 = r_pillarbox != 0;
 #ifdef USE_OPENGL
     for (int i = 0; i < 2; i++)
@@ -3612,7 +3553,7 @@ void SetupVideoModeMenu(CGameMenuItemChain *pItem)
 void PreDrawVideoModeMenu(CGameMenuItem *pItem)
 {
     if (pItem == &itemOptionsDisplayModeFullscreen)
-        pItem->bEnable = !!(gResolution[itemOptionsDisplayModeResolution.m_nFocus].flags & RES_FS);
+        pItem->bEnable = !!(gResolution[itemOptionsDisplayModeResolution.m_nFocus].flags & nnb_resolution_t::Fullscreen);
 #ifdef USE_OPENGL
     else if (pItem == &itemOptionsDisplayModeRenderer)
         pItem->bEnable = gResolution[itemOptionsDisplayModeResolution.m_nFocus].bppmax > 8;

@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #define SETUPNAMEPARM "SETUPFILE"
 
 int32_t CONFIG_ReadSetup( void );
+void CONFIG_SetPlayerName(char const *name);
 void CONFIG_GetSetupFilename( void );
 void CONFIG_WriteSetup(uint32_t flags);
 void CONFIG_SetupMouse( void );

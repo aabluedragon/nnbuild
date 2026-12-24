@@ -11,7 +11,6 @@
 #include "../../glue/nnbdemofeed.h"
 
 #ifdef __EMSCRIPTEN__
-void engineBrowserWait(unsigned milliseconds);  // sdlayer.cpp
 bool engineBrowserFrameDue(int maxFPS);         // sdlayer.cpp
 void engineBrowserUncapped(void);               // sdlayer.cpp
 double engineBrowserRefreshRate(void);          // sdlayer.cpp
@@ -330,6 +329,7 @@ vec2_t  g_mousePos;
 vec2_t  g_mouseAbs;
 int32_t g_mouseBits;
 int32_t g_mouseHeldBits;   // buttons held now: like g_mouseBits, but only press and release change it
+int32_t g_mousePressedBits; // unsampled presses during captured gameplay
 uint8_t g_mouseClickState;
 
 bool g_mouseEnabled;
@@ -391,11 +391,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_pointer_touch(int touch)
 }
 #endif
 
-void mouseReadPos(int32_t *x, int32_t *y)
+void mousePeekPos(int32_t *x, int32_t *y)
 {
 #ifdef __EMSCRIPTEN__
     vec2_t const look = g_webLook;
-    g_webLook.x = g_webLook.y = 0;
 #else
     vec2_t const look = { 0, 0 };
 #endif
@@ -409,7 +408,16 @@ void mouseReadPos(int32_t *x, int32_t *y)
 
     *x = g_mousePos.x + look.x;
     *y = g_mousePos.y + look.y;
-    g_mousePos.x = g_mousePos.y = 0;
+}
+
+void mouseReadPos(int32_t *x, int32_t *y)
+{
+    mousePeekPos(x, y);
+#ifdef __EMSCRIPTEN__
+    g_webLook.x = g_webLook.y = 0;
+#endif
+    if (g_mouseEnabled && g_mouseGrabbed && appactive)
+        g_mousePos.x = g_mousePos.y = 0;
 }
 
 int32_t mouseReadAbs(vec2_t * const pResult, vec2_t const * const pInput)
@@ -427,15 +435,40 @@ int32_t mouseReadAbs(vec2_t * const pResult, vec2_t const * const pInput)
     return 1;
 }
 
+static bool mouseAcceptsButtons(void)
+{
+    return g_mouseEnabled && appactive && g_mouseInsideWindow && !(osd && (osd->flags & OSD_CAPTURE));
+}
+
+void mousePressButton(int32_t mask)
+{
+    // Both events of a quick tap can arrive between two input ticks.
+    // Preserve the rising edge for exactly one gameplay sample. Menus
+    // and drag controls still see the actual button state.
+    if (g_mouseGrabbed && !g_mousePointerTouch && mouseAcceptsButtons())
+        g_mousePressedBits |= mask & ~g_mouseHeldBits;
+    g_mouseBits |= mask;
+    g_mouseHeldBits |= mask;
+}
+
 int32_t mouseReadButtons(void)
 {
-    return (!g_mouseEnabled || !appactive || !g_mouseInsideWindow || (osd && osd->flags & OSD_CAPTURE)) ? 0 : g_mouseBits;
+    // HUD and menu code can inspect the buttons between gameplay samples.
+    // Observing a held button must not consume a queued gameplay press.
+    return mouseAcceptsButtons() ? g_mouseBits : 0;
+}
+
+int32_t mouseReadControlButtons(void)
+{
+    int32_t const taps = g_mousePressedBits & ~g_mouseHeldBits;
+    g_mousePressedBits = 0;
+    return mouseAcceptsButtons() ? g_mouseBits | (g_mouseGrabbed ? taps : 0) : 0;
 }
 
 // The buttons held now (g_mouseHeldBits): what clearing a click leaves alone.
 int32_t mouseReadHeldButtons(void)
 {
-    return (!g_mouseEnabled || !appactive || !g_mouseInsideWindow || (osd && osd->flags & OSD_CAPTURE)) ? 0 : g_mouseHeldBits;
+    return mouseAcceptsButtons() ? g_mouseHeldBits : 0;
 }
 
 controllerinput_t joystick;
@@ -964,9 +997,6 @@ void maybe_redirect_outputs(void)
 
 int engineFPSLimit(bool const throttle)
 {
-    static uint64_t lastFrameTicks;
-    static uint64_t lastDelay;
-
     if (r_maxfps == -2)
         return true;
 
@@ -984,35 +1014,29 @@ int engineFPSLimit(bool const throttle)
         return engineBrowserFrameDue(r_maxfps);
     engineBrowserUncapped();
     return true;
-#endif
+#else
+    static uint64_t lastFrameTicks;
+    static uint64_t lastDelay;
 
     g_frameDelay = calcFrameDelay(!throttle || ((unsigned)(r_maxfps-1) < (unsigned)refreshfreq) ? r_maxfps : -1);
 
-    if (g_frameDelay != lastDelay)
-        lastFrameTicks = timerGetNanoTicks(), lastDelay = g_frameDelay;
+    uint64_t const frameTicks = timerGetNanoTicks();
+    if (g_frameDelay != lastDelay || frameTicks < lastFrameTicks)
+        lastFrameTicks = frameTicks, lastDelay = g_frameDelay;
 
-    uint64_t frameTicks = timerGetNanoTicks();
-
-    if (frameTicks - lastFrameTicks >= g_frameDelay)
+    uint64_t const elapsed = frameTicks - lastFrameTicks;
+    if (elapsed >= g_frameDelay)
     {
-        do
-            lastFrameTicks += g_frameDelay;
-        while (frameTicks - lastFrameTicks >= g_frameDelay);
-
+        // Keep the cadence, skipping any missed deadlines in one step.
+        lastFrameTicks = g_frameDelay ? frameTicks - elapsed % g_frameDelay : frameTicks;
         return true;
     }
 
-#ifdef __EMSCRIPTEN__
-    // The web build. It is not time for the next frame yet. The callers come
-    // back in a loop until it is, which on a web page keeps a processor core
-    // busy for nothing, so most of the wait is handed to the browser instead,
-    // a few milliseconds at a time: a browser's timers can run several
-    // milliseconds late, and one long wait that ran late would cost a frame.
-    // The last moments are waited out in the callers' loop as before.
-    uint64_t const ticksLeft = g_frameDelay - (frameTicks - lastFrameTicks);
-    double const   msLeft    = (double)ticksLeft * 1000.0 / (double)timerGetNanoTickRate();
-    engineBrowserWait(msLeft > 6.0 ? 1 : 0);   // 0: a turn without a timer's delay
-#endif
-
+    // Busy polling a capped client consumes a core while the host and the
+    // renderer need it. Poll again after at most one requested millisecond,
+    // leaving the last two milliseconds for input, packets and drawing.
+    if (!g_forceHeadless && g_frameDelay - elapsed > timerGetNanoTickRate() / 500)
+        idle(1);
     return false;
+#endif
 }

@@ -28,8 +28,13 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "palette.h"
 #include "config.h"
 #include "names.h"
+#include "items.h"
+#include "nnboverhead.h"
+#include "sequence.h"
+#include "input.h"
 #include "nnbnet.h"   // NNBuild: ExNet_PredictView
 #include "nnbzeroping.h"
+#include "nnbflight.h"
 #include "viewtrace.h"
 #include "view.h"
 #include "status.h"
@@ -107,6 +112,16 @@ struct KexSpritePose
 // juddered beside this player's own, which the match run ahead blends).
 static KexSpritePose s_kexSpritePose[MAXSPRITES];
 static int s_kexSpriteSmoothRatio = 65536;
+static nnb_spritemotion_t s_netMotion;
+
+static int RemotePlayerRatio(int i)
+{
+    auto const &s = sprite[i];
+    auto const &p = s_kexSpritePose[i];
+    if (!p.valid || p.sectnum != s.sectnum)
+        return 65536;
+    return s_netMotion.player(s_kexSpriteSmoothRatio, s.sectnum, {s.x, s.y, s.z}, {p.x, p.y, p.z});
+}
 static constexpr int kKexSpriteInterpolationMaxDelta = 8192;
 static int s_kexSpriteInterpolationTest = -1;
 
@@ -203,6 +218,30 @@ void InitView()
 #ifdef USE_OPENGL
     polymostcenterhoriz = 92;
 #endif
+}
+
+static void DrawNetworkIndicators()
+{
+    if (!ExNet_Enabled())
+        return;
+
+    int const count = spritesortcnt;
+    for (int p = 0; p < nTotalPlayers; ++p)
+    {
+        if (p == nLocalPlayer || !(sPlayerInput[p].buttons & kButtonMenu) || PlayerList[p].nHealth <= 0)
+            continue;
+        int const body = PlayerList[p].nSprite;
+        if ((unsigned)body >= MAXSPRITES) continue;
+        for (int i = 0; i < count; ++i)
+            if (tsprite[i].owner == body)
+            {
+                int const tile = GetAnkhPicnum();
+                NNB_AddOverheadIcon(tsprite[i], tile, GetSpriteHeight(body) + (6 << 8),
+                                    NNB_IconRepeat(tile), 0, true, tsprite[i].statnum);
+                break;
+            }
+    }
+    DrawRegenerateMarkers();
 }
 
 static void analyzesprites();
@@ -366,8 +405,10 @@ static void analyzesprites()
 
     // What this player's own shots hit (glue/nnbzeroping.h) is added last,
     // smoothed or not.
-    if (s_kexSpriteSmoothRatio >= 65536)
+    int const flight = s_netMotion.flight(s_kexSpriteSmoothRatio);
+    if (s_kexSpriteSmoothRatio >= 65536 && flight == s_kexSpriteSmoothRatio)
     {
+        DrawNetworkIndicators();
         NNB_ZpAddTsprites();
         return;
     }
@@ -405,9 +446,15 @@ static void analyzesprites()
             || klabs(dz) > kKexSpriteInterpolationMaxDelta)
             continue;
 
-        t.x = pose.x + mulscale16(dx, s_kexSpriteSmoothRatio);
-        t.y = pose.y + mulscale16(dy, s_kexSpriteSmoothRatio);
-        t.z = pose.z + mulscale16(dz, s_kexSpriteSmoothRatio);
+        bool const flying = t.statnum >= 200 && t.statnum <= 202;
+        int ratio = s_kexSpriteSmoothRatio;
+        if (flying && flight != ratio)
+            ratio = NNB_FlightRatio(t, pose.x, pose.y, pose.z, flight);
+        else if (t.statnum == 100 && nSprite != nPlayerSprite)
+            ratio = RemotePlayerRatio(nSprite);
+        t.x = pose.x + mulscale16(dx, ratio);
+        t.y = pose.y + mulscale16(dy, ratio);
+        t.z = pose.z + mulscale16(dz, ratio);
         t.ang = (int16_t)angle_interpolate16(pose.ang, t.ang, s_kexSpriteSmoothRatio);
 
         // Prove a real renderer copy, not its authoritative sprite, blended
@@ -420,6 +467,7 @@ static void analyzesprites()
         }
     }
 
+    DrawNetworkIndicators();
     NNB_ZpAddTsprites();
 }
 
@@ -639,6 +687,8 @@ static void DrawView_(int smoothRatio)
         return;
 
     s_kexSpriteSmoothRatio = clamp(smoothRatio, 0, 65536);
+    s_netMotion.begin(ExNet_Enabled(), ExNet_PresentationTick(),
+                      1000. / 30., s_kexSpriteSmoothRatio);
     int playerX;
     int playerY;
     int playerZ;
@@ -815,12 +865,29 @@ static void DrawView_(int smoothRatio)
 
     nCamerapan = pan;
 
+    if (!bCamera && nSnakeCam < 0)
+        s_netMotion.camera(playerX, playerY, viewz, nSector, sprite[nPlayerSprite].clipdist);
     viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
+                    (BUTTON(gamefunc_Move_Backward) ? VIEWTRACE_BACKWARD : 0) |
+                    (BUTTON(gamefunc_Turn_Left) ? VIEWTRACE_TURNLEFT : 0) |
+                    (BUTTON(gamefunc_Turn_Right) ? VIEWTRACE_TURNRIGHT : 0) |
                     (BUTTON(gamefunc_Strafe_Left) ? VIEWTRACE_STRAFELEFT : 0) |
                     (BUTTON(gamefunc_Strafe_Right) ? VIEWTRACE_STRAFERIGHT : 0) |
                     (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
                     (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
-                    playerX, playerY, viewz, nCameraa, pan, ExNet_PresentationTick(), 0);
+                    playerX, playerY, viewz, nCameraa, pan, ExNet_PresentationTick(), ExNet_PredictionTick());
+    if (ExNet_Enabled() && viewtrace_file())
+        for (int p = 0; p < nTotalPlayers; ++p)
+        {
+            int const i = PlayerList[p].nSprite;
+            if (p == nLocalPlayer || (unsigned)i >= MAXSPRITES || ExNet_PlayerSpectates(p))
+                continue;
+            auto const &o = s_kexSpritePose[i];
+            int const ratio = RemotePlayerRatio(i);
+            viewtrace_other(o.x + mulscale16(sprite[i].x - o.x, ratio), o.y + mulscale16(sprite[i].y - o.y, ratio),
+                            o.z + mulscale16(sprite[i].z - o.z, ratio));
+            break;
+        }
 
     if (nFreeze == 2 || nFreeze == 1)
     {

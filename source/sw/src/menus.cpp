@@ -25,6 +25,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //-------------------------------------------------------------------------
 #include "build.h"
 #include "osd.h"
+#include "nnbvideomode.h"
 
 #include "keys.h"
 #include "names2.h"
@@ -134,54 +135,72 @@ char playerbuflen = 0;                  // Current length of the string in
 // the buffer
 char maxtextlen;                        // max length allowed for current
 
-static struct { int xdim,ydim; } validresolutions[MAXVALIDMODES];
-static int numvalidresolutions = 0, validbpps[8], numvalidbpps = 0;
+// Keep one extra entry for the current browser canvas or custom window.
+static struct { int xdim,ydim; } validresolutions[MAXVALIDMODES + 1];
+static int numvalidresolutions, validbpps[MAXVALIDMODES + 1], numvalidbpps;
 
-static void UpdateValidModes(int bpp, int fs)
+static void UpdateValidModes(nnb_videomode_t selected)
 {
-    int i, j;
-
+    if (videoCheckMode(&selected.width, &selected.height, selected.depth, selected.fs, 0) < 0)
+        selected = NNB_CurrentVideoMode();
+    buttonsettings[btn_videofs] = selected.fs;
     numvalidresolutions = numvalidbpps = 0;
-    for (i=0; i<validmodecnt; i++)
+    int depth = -1, size = -1;
+    for (int i = 0; i < validmodecnt; ++i)
     {
-        if ((validmode[i].fs & 1) != fs) continue;
-
-        for (j=0; j<numvalidbpps; j++)
-            if (validbpps[j] == validmode[i].bpp) break;
-        if (j==numvalidbpps) validbpps[numvalidbpps++] = validmode[i].bpp;
-
-        if (validmode[i].bpp != bpp) continue;
-
-        validresolutions[numvalidresolutions].xdim = validmode[i].xdim;
-        validresolutions[numvalidresolutions].ydim = validmode[i].ydim;
-        numvalidresolutions++;
+        auto const &mode = validmode[i];
+        if ((mode.fs & 1) != selected.fs)
+            continue;
+        int j = 0;
+        while (j < numvalidbpps && validbpps[j] != mode.bpp)
+            ++j;
+        if (j == numvalidbpps)
+            validbpps[numvalidbpps++] = mode.bpp;
+        if (mode.bpp != selected.depth)
+            continue;
+        depth = j;
+        if (mode.xdim == selected.width && mode.ydim == selected.height)
+            size = numvalidresolutions;
+        validresolutions[numvalidresolutions++] = {mode.xdim, mode.ydim};
     }
+    if (depth < 0)
+    {
+        depth = numvalidbpps;
+        validbpps[numvalidbpps++] = selected.depth;
+    }
+    if (size < 0)
+    {
+        size = numvalidresolutions;
+        validresolutions[numvalidresolutions++] = {selected.width, selected.height};
+    }
+    slidersettings[sldr_videobpp] = depth;
+    slidersettings[sldr_videores] = size;
 }
+
+static void ReadModeSettings()
+{
+    buttonsettings[btn_pillarbox] = r_pillarbox != 0;
+    UpdateValidModes(NNB_CurrentVideoMode());
+}
+
 static SWBOOL ApplyModeSettings(void)
 {
-    int lastx, lasty, lastbpp, lastfs;
-    int newx, newy, newbpp, newfs;
-
-    lastx = xdim; lasty = ydim; lastbpp = bpp; lastfs = fullscreen;
-    newx   = validresolutions[slidersettings[sldr_videores]].xdim;
-    newy   = validresolutions[slidersettings[sldr_videores]].ydim;
-    newbpp = validbpps[slidersettings[sldr_videobpp]];
-    newfs  = buttonsettings[btn_videofs];
-
-    if (lastx == newx && lasty == newy && lastbpp == newbpp && lastfs == newfs) return FALSE;
-
-    if (videoSetGameMode(newfs, newx, newy, newbpp, upscalefactor))
-        videoSetGameMode(lastfs, lastx, lasty, lastbpp, upscalefactor);
-    else
+    int const res = slidersettings[sldr_videores], depth = slidersettings[sldr_videobpp];
+    if ((unsigned)res >= (unsigned)numvalidresolutions || (unsigned)depth >= (unsigned)numvalidbpps)
+        return FALSE;
+    nnb_videomode_t const mode = {validresolutions[res].xdim, validresolutions[res].ydim,
+                                  validbpps[depth], buttonsettings[btn_videofs]};
+    if (mode.width == xres && mode.height == yres && mode.depth == bpp && mode.fs == fullscreen)
+        return FALSE;
+    if (NNB_ApplyVideoMode(mode, upscalefactor, [] {}) == NNB_VIDEO_FAILED)
     {
-        ud_setup.ScreenMode = newfs;
-        ud_setup.ScreenWidth = newx;
-        ud_setup.ScreenHeight = newy;
-        ud_setup.ScreenBPP = bpp;
-
-        SetupAspectRatio();
-        SetRedrawScreen(Player + myconnectindex);
+        LOG_F(ERROR, "Failed restoring old video mode.");
+        return FALSE;
     }
+    NNB_StoreVideoMode(ud_setup);
+    ReadModeSettings();
+    SetupAspectRatio();
+    SetRedrawScreen(Player + myconnectindex);
     return FALSE;
 }
 
@@ -2629,23 +2648,7 @@ MNU_InitMenus(void)
     slidersettings[sldr_bordertile] = gs.BorderTile;
     slidersettings[sldr_fov] = (gs.FOV - MinFOV) / IncFOV;
 
-    {
-        int i,newx=xdim,newy=ydim;
-
-        buttonsettings[btn_videofs] = fullscreen;
-        buttonsettings[btn_pillarbox] = r_pillarbox != 0;
-
-        UpdateValidModes(bpp,fullscreen);
-        for (i=0; i<numvalidbpps; i++)
-            if (validbpps[i] == bpp)
-                slidersettings[sldr_videobpp] = i;
-
-        i = videoCheckMode(&newx, &newy, bpp, fullscreen, 1);
-        if (i != 0x7fffffff && i >= 0)
-            for (i=0; i<numvalidresolutions; i++)
-                if (validresolutions[i].xdim == newx && validresolutions[i].ydim == newy)
-                    slidersettings[sldr_videores] = i;
-    }
+    ReadModeSettings();
 
     buttonsettings[btn_auto_run] = gs.AutoRun;
     buttonsettings[btn_auto_aim] = gs.AutoAim;
@@ -3941,39 +3944,12 @@ MNU_DoButton(MenuItem_p item, SWBOOL draw)
 
         case btn_videofs:
         {
-            int lastx, lasty, lastbpp, newoffset, i;
-
+            auto const &res = validresolutions[slidersettings[sldr_videores]];
+            nnb_videomode_t current = {res.xdim, res.ydim, validbpps[slidersettings[sldr_videobpp]],
+                                       !buttonsettings[btn_videofs]};
+            videoGetModes();
+            UpdateValidModes(NNB_CycleVideoMode(current, NNB_FULLSCREEN, false, validmode, validmodecnt));
             state = buttonsettings[btn_videofs];
-
-            lastx   = validresolutions[slidersettings[sldr_videores]].xdim;
-            lasty   = validresolutions[slidersettings[sldr_videores]].ydim;
-            lastbpp = validbpps[slidersettings[sldr_videobpp]];
-            UpdateValidModes(lastbpp, buttonsettings[btn_videofs]);
-
-            // check if the last bpp is still a valid choice
-            for (i=0; i<numvalidbpps; i++)
-                if (validbpps[i] == lastbpp) break;
-            if (i == numvalidbpps)
-            {
-                // it wasn't
-                slidersettings[sldr_videobpp] = 0;
-                lastbpp = validbpps[0];
-                UpdateValidModes(lastbpp, buttonsettings[btn_videofs]);
-            }
-            else
-            {
-                slidersettings[sldr_videobpp] = i;
-            }
-
-            // find the nearest resolution to the one last selected
-            newoffset = 0;
-            for (i=0; i<numvalidresolutions; i++)
-            {
-                if (abs(lastx * lasty - validresolutions[i].xdim         * validresolutions[i].ydim) <
-                    abs(lastx * lasty - validresolutions[newoffset].xdim * validresolutions[newoffset].ydim))
-                    newoffset = i;
-            }
-            slidersettings[sldr_videores] = newoffset;
         } break;
 
         default:
@@ -4597,22 +4573,10 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
 
         if (slidersettings[sldr_videobpp] != offset)
         {
-            int lastx, lasty, newoffset, i;
-
-            slidersettings[sldr_videobpp] = offset;
-
-            // find the nearest resolution to the one last selected
-            lastx = validresolutions[slidersettings[sldr_videores]].xdim;
-            lasty = validresolutions[slidersettings[sldr_videores]].ydim;
-            UpdateValidModes(validbpps[offset], buttonsettings[btn_videofs]);
-            newoffset = 0;
-            for (i=0; i<numvalidresolutions; i++)
-            {
-                if (abs(lastx * lasty - validresolutions[i].xdim         * validresolutions[i].ydim) <
-                    abs(lastx * lasty - validresolutions[newoffset].xdim * validresolutions[newoffset].ydim))
-                    newoffset = i;
-            }
-            slidersettings[sldr_videores] = newoffset;
+            auto const &res = validresolutions[slidersettings[sldr_videores]];
+            UpdateValidModes({res.xdim, res.ydim, validbpps[offset], buttonsettings[btn_videofs]});
+            offset = slidersettings[sldr_videobpp];
+            barwidth = numvalidbpps;
         }
 
 #ifdef __EMSCRIPTEN__

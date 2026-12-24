@@ -6312,8 +6312,7 @@ DETONATEB:
                                 P_PalFrom(pPlayer, 32, 0, 32, 0);
                         }
 
-                        if ((RR && actor[pSprite->owner].picnum != HEAVYHBOMB) || (!RR && pSprite->owner != spriteNum)
-                            || ud.respawn_items == 0)
+                        if (pSprite->owner != spriteNum || ud.respawn_items == 0)
                         {
                             if ((!RR || (pSprite->picnum == HEAVYHBOMB && sprite[pSprite->owner].picnum != APLAYER)) && (RR || pSprite->owner == spriteNum) && (g_gametypeFlags[ud.coop] & GAMETYPE_WEAPSTAY))
                                 goto next_sprite;

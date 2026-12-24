@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #define game_c_
 
 #include "duke3d.h"
+#include "nnboverhead.h"
 #include "compat.h"
 #include "renderlayer.h"
 #include "osdfuncs.h"
@@ -30,6 +31,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "crc32.h"
 #include "nnbjs.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
+#include "nnbflight.h"
+#include "nnbstreamtiming.h"
+#include "nnbtickinput.h"
 #include "nnbtestat_eduke.h"
 #include "net.h"
 #include "menus.h"
@@ -107,7 +111,7 @@ static int32_t nonsharedtimer;
 
 int32_t ticrandomseed;
 
-GAME_STATIC GAME_INLINE int32_t G_MoveLoop(void);
+GAME_STATIC GAME_INLINE int32_t G_MoveLoop(double frameStart);
 
 int32_t hud_showmapname = 1;
 
@@ -959,6 +963,8 @@ static void G_ReadGLFrame(void)
 }
 #endif
 
+static nnb_spritemotion_t s_netMotion;
+
 void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 {
     if (P_Spectates(playerNum))
@@ -1005,6 +1011,8 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 
     G_DoInterpolations(smoothRatio);
     G_AnimateCamSprite(smoothRatio);
+    s_netMotion.begin(numplayers > 1 && ud.recstat != 2,
+                      movefifoplc, 1000. / REALGAMETICSPERSEC, smoothRatio);
     NNB_AheadDrawBegin(smoothRatio);   // NNBuild: what this player did, as the match will have it (zero ping)
 
     if (ud.camerasprite >= 0)
@@ -1244,44 +1252,47 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 
         if (camera < 0)
         {
-            if (playerNum == myconnectindex && numplayers > 1)
+            bool const predicted = playerNum == myconnectindex && numplayers > 1;
+            int const cameraRatio = predicted ? Net_CameraRatio(smoothRatio) : smoothRatio;
+            if (predicted)
             {
-                vec3_t const camVect = { omypos.x + mulscale16(mypos.x - omypos.x, smoothRatio),
-                                         omypos.y + mulscale16(mypos.y - omypos.y, smoothRatio),
-                                         omypos.z + mulscale16(mypos.z - omypos.z, smoothRatio) };
+                vec3_t const camVect = { omypos.x + mulscale16(mypos.x - omypos.x, cameraRatio),
+                                         omypos.y + mulscale16(mypos.y - omypos.y, cameraRatio),
+                                         omypos.z + mulscale16(mypos.z - omypos.z, cameraRatio) };
 
                 CAMERA(pos)      = camVect;
-                Net_EaseCamera(&CAMERA(pos), smoothRatio);
                 CAMERA(q16ang)   = omyang
-                                 + mulscale16(((myang + F16(1024) - omyang) & 0x7FFFFFF) - F16(1024), smoothRatio)
-                                 + fix16_from_int(pPlayer->look_ang);
+                                 + mulscale16(((myang + F16(1024) - omyang) & 0x7FFFFFF) - F16(1024), cameraRatio);
                 CAMERA(q16horiz) = omyhoriz + omyhorizoff
-                                 + mulscale16((myhoriz + myhorizoff - omyhoriz - omyhorizoff), smoothRatio);
+                                 + mulscale16((myhoriz + myhorizoff - omyhoriz - omyhorizoff), cameraRatio);
                 CAMERA(sect)     = mycursectnum;
             }
             else
             {
-                vec3_t const camVect = { pPlayer->opos.x + mulscale16(pPlayer->pos.x - pPlayer->opos.x, smoothRatio),
-                                         pPlayer->opos.y + mulscale16(pPlayer->pos.y - pPlayer->opos.y, smoothRatio),
-                                         pPlayer->opos.z + mulscale16(pPlayer->pos.z - pPlayer->opos.z, smoothRatio) };
+                vec3_t const camVect = { pPlayer->opos.x + mulscale16(pPlayer->pos.x - pPlayer->opos.x, cameraRatio),
+                                         pPlayer->opos.y + mulscale16(pPlayer->pos.y - pPlayer->opos.y, cameraRatio),
+                                         pPlayer->opos.z + mulscale16(pPlayer->pos.z - pPlayer->opos.z, cameraRatio) };
 
                 CAMERA(pos)      = camVect;
                 CAMERA(q16ang)   = pPlayer->oq16ang
-                                 + mulscale16(((pPlayer->q16ang + F16(1024) - pPlayer->oq16ang) & 0x7FFFFFF) - F16(1024), smoothRatio)
+                                 + mulscale16(((pPlayer->q16ang + F16(1024) - pPlayer->oq16ang) & 0x7FFFFFF) - F16(1024), cameraRatio)
                                  + fix16_from_int(pPlayer->look_ang);
                 CAMERA(q16horiz) = pPlayer->oq16horiz + pPlayer->oq16horizoff
-                                 + mulscale16((pPlayer->q16horiz + pPlayer->q16horizoff - pPlayer->oq16horiz - pPlayer->oq16horizoff), smoothRatio);
+                                 + mulscale16((pPlayer->q16horiz + pPlayer->q16horizoff - pPlayer->oq16horiz - pPlayer->oq16horizoff), cameraRatio);
             }
 
             if (ud.viewbob)
             {
-                int zAdd = Net_PredictedWalkBob(playerNum, smoothRatio);
+                int zAdd = Net_PredictedWalkBob(playerNum, cameraRatio);
 
                 if (pPlayer->over_shoulder_on)
                     zAdd >>= 3;
 
                 CAMERA(pos.z) += zAdd;
             }
+
+            if (predicted)
+                Net_EaseCamera(&CAMERA(pos), cameraRatio, CAMERA(q16ang), CAMERA(q16horiz), CAMERA(sect));
 
             if (pPlayer->over_shoulder_on)
             {
@@ -1386,14 +1397,31 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
         CAMERA(q16horiz) = fix16_clamp(CAMERA(q16horiz), F16(HORIZ_MIN), F16(HORIZ_MAX));
 
 #ifndef NETCODE_DISABLE
+        if (playerNum == myconnectindex && camera < 0 && !pPlayer->over_shoulder_on && (unsigned)pPlayer->i < MAXSPRITES)
+            s_netMotion.camera(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(sect), sprite[pPlayer->i].clipdist);
         if (playerNum == myconnectindex)
             viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
+                            (BUTTON(gamefunc_Move_Backward) ? VIEWTRACE_BACKWARD : 0) |
+                            (BUTTON(gamefunc_Turn_Left) ? VIEWTRACE_TURNLEFT : 0) |
+                            (BUTTON(gamefunc_Turn_Right) ? VIEWTRACE_TURNRIGHT : 0) |
                             (BUTTON(gamefunc_Strafe_Left) ? VIEWTRACE_STRAFELEFT : 0) |
                             (BUTTON(gamefunc_Strafe_Right) ? VIEWTRACE_STRAFERIGHT : 0) |
                             (BUTTON(gamefunc_Jump) ? VIEWTRACE_JUMP : 0) |
                             (BUTTON(gamefunc_Crouch) ? VIEWTRACE_CROUCH : 0),
                             CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang), CAMERA(q16horiz),
                             movefifoplc, g_rrPredict.cursor);
+        if (playerNum == myconnectindex && viewtrace_file())
+            for (bssize_t PLAYING_PLAYERS(op))
+            {
+                if (op == myconnectindex)
+                    continue;
+                auto const *o = g_player[op].ps;
+                int const ratio = s_netMotion.player(smoothRatio, o->cursectnum, o->pos, o->opos);
+                viewtrace_other(o->opos.x + mulscale16(o->pos.x - o->opos.x, ratio),
+                                o->opos.y + mulscale16(o->pos.y - o->opos.y, ratio),
+                                o->opos.z + mulscale16(o->pos.z - o->opos.z, ratio));
+                break;
+            }
 #endif
 
         G_HandleMirror(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang), CAMERA(q16horiz), smoothRatio);
@@ -4998,6 +5026,7 @@ void G_DoSpriteAnimations(int32_t ourx, int32_t oury, int32_t ourz, int32_t oura
 
     // NNBuild: this player's own shots were shown at once: the match's sprites
     // for the same shots are left out (glue/nnbzeroping.h).
+    int const flight = s_netMotion.flight(smoothratio);
     NNB_ZpHideTsprites();
 
     if (spritesortcnt == 0)
@@ -5198,9 +5227,11 @@ default_case1:
         const DukePlayer_t *const ps = (pSprite->statnum != STAT_ACTOR && pSprite->picnum == APLAYER && pSprite->owner >= 0) ? g_player[P_GetP(pSprite)].ps : NULL;
         if (ps && ps->newowner == -1)
         {
-            t->x -= mulscale16(65536-smoothratio,ps->pos.x-ps->opos.x);
-            t->y -= mulscale16(65536-smoothratio,ps->pos.y-ps->opos.y);
-            t->z = ps->opos.z + mulscale16(smoothratio,ps->pos.z-ps->opos.z) + (40<<8);
+            int const ratio = ps == g_player[myconnectindex].ps ? smoothratio
+                : s_netMotion.player(smoothratio, ps->cursectnum, ps->pos, ps->opos);
+            t->x -= mulscale16(65536-ratio,ps->pos.x-ps->opos.x);
+            t->y -= mulscale16(65536-ratio,ps->pos.y-ps->opos.y);
+            t->z = ps->opos.z + mulscale16(ratio,ps->pos.z-ps->opos.z) + (40<<8);
 
             if (RR)
             {
@@ -5211,9 +5242,12 @@ default_case1:
         else if ((pSprite->statnum == STAT_DEFAULT && pSprite->picnum != CRANEPOLE) || pSprite->statnum == STAT_PLAYER ||
                  pSprite->statnum == STAT_STANDABLE || pSprite->statnum == STAT_PROJECTILE || pSprite->statnum == STAT_MISC || pSprite->statnum == STAT_ACTOR)
         {
-            t->x -= mulscale16(65536-smoothratio,pSprite->x-actor[i].bpos.x);
-            t->y -= mulscale16(65536-smoothratio,pSprite->y-actor[i].bpos.y);
-            t->z -= mulscale16(65536-smoothratio,pSprite->z-actor[i].bpos.z);
+            auto const &old = actor[i].bpos;
+            int const ratio = pSprite->statnum == STAT_PROJECTILE && flight != smoothratio
+                ? NNB_FlightRatio(*t, old.x, old.y, old.z, flight) : smoothratio;
+            t->x -= mulscale16(65536-ratio,pSprite->x-old.x);
+            t->y -= mulscale16(65536-ratio,pSprite->y-old.y);
+            t->z -= mulscale16(65536-ratio,pSprite->z-old.z);
         }
 
         const int32_t sect = pSprite->sectnum;
@@ -5232,11 +5266,12 @@ default_case1:
 
         switch (DYNAMICTILEMAP(switchpic))
         {
-        case RESPAWNMARKERRED__STATICRR:
-        case RESPAWNMARKERYELLOW__STATICRR:
-        case RESPAWNMARKERGREEN__STATICRR:
+        // Shared dynamic names map back to their Duke identifiers in RR.
+        case RESPAWNMARKERRED__STATIC:
+        case RESPAWNMARKERYELLOW__STATIC:
+        case RESPAWNMARKERGREEN__STATIC:
             if (!RR) goto default_case2;
-            t->picnum = 861 + (((int32_t) totalclock >> 4) & 13);
+            t->picnum = 861 + (((int32_t) totalclock >> 4) % 14);
             if (pSprite->picnum == RESPAWNMARKERRED)
                 t->pal = 0;
             else if (pSprite->picnum == RESPAWNMARKERYELLOW)
@@ -5589,17 +5624,12 @@ default_case1:
 
                 if (g_player[playerNum].inputBits->extbits & (1 << 7) && !ud.pause_on && spritesortcnt < maxspritesonscreen)
                 {
-                    tspritetype *const playerTyping = t;
-
-                    playerTyping->statnum = TSPR_TEMP;
-                    playerTyping->cstat   = 0;
-                    playerTyping->picnum  = RESPAWNMARKERGREEN;
-                    playerTyping->z       = (pSprite->owner >= 0) ? (g_player[playerNum].ps->pos.z - (20 << 8)) : (pSprite->z - (96 << 8));
-                    playerTyping->xrepeat = 32;
-                    playerTyping->yrepeat = 32;
-                    playerTyping->pal     = 20;
-
-                    spritesortcnt++;
+                    // The art is cropped differently on each frame. Keep the
+                    // scale constant through the whole spin.
+                    int const first = RR ? 861 : RESPAWNMARKERGREEN;
+                    int const tile = RR ? first + (((int)totalclock >> 4) % 14) : first;
+                    NNB_AddOverheadIcon(*t, tile, 60 << 8, NNB_IconRepeat(first, 32),
+                                        RR ? 0 : 20, false, TSPR_TEMP);
                 }
             }
 
@@ -8062,27 +8092,22 @@ static void P_SetupMiscInputSettings(void)
 
 void G_UpdatePlayerFromMenu(void)
 {
-    if (ud.recstat != 0)
+    if (ud.recstat != 0 || (unsigned)myconnectindex >= MAXPLAYERS || !g_player[myconnectindex].ps)
         return;
 
     if (numplayers > 1)
-    {
         Net_SendClientInfo();
-        if (sprite[g_player[myconnectindex].ps->i].picnum == APLAYER && sprite[g_player[myconnectindex].ps->i].pal != 1)
-            sprite[g_player[myconnectindex].ps->i].pal = g_player[myconnectindex].pcolor;
-    }
     else
     {
-        /*int32_t j = g_player[myconnectindex].ps->team;*/
-
         P_SetupMiscInputSettings();
         g_player[myconnectindex].ps->palookup = g_player[myconnectindex].pcolor = ud.color;
-
         g_player[myconnectindex].pteam = ud.team;
-
-        if (sprite[g_player[myconnectindex].ps->i].picnum == APLAYER && sprite[g_player[myconnectindex].ps->i].pal != 1)
-            sprite[g_player[myconnectindex].ps->i].pal = g_player[myconnectindex].pcolor;
     }
+
+    // Player Setup is also available on the title screen, before spawn.
+    int const body = g_player[myconnectindex].ps->i;
+    if ((unsigned)body < MAXSPRITES && sprite[body].picnum == APLAYER && sprite[body].pal != 1)
+        sprite[body].pal = g_player[myconnectindex].pcolor;
 }
 
 void G_BackToMenu(void)
@@ -8194,16 +8219,7 @@ static int32_t check_filename_casing(void)
 static void G_ApplyCommandName(void)
 {
     if (CommandName)
-    {
-        //        Bstrncpy(szPlayerName, CommandName, 9);
-        //        szPlayerName[10] = '\0';
-        Bstrcpy(tempbuf,CommandName);
-
-        while (Bstrlen(OSD_StripColors(tempbuf,tempbuf)) > 10)
-            tempbuf[Bstrlen(tempbuf)-1] = '\0';
-
-        Bstrncpyz(szPlayerName, tempbuf, sizeof(szPlayerName));
-    }
+        CONFIG_SetPlayerName(CommandName);
 }
 
 void G_MaybeAllocPlayer(int32_t pnum)
@@ -8460,19 +8476,8 @@ int RR_app_main(int argc, char const * const * argv)
     }
 #endif
 #ifndef NETCODE_DISABLE
-    if (g_networkMode == NET_SERVER/* || g_networkMode == NET_DEDICATED_SERVER*/)
-    {
-        ENetAddress address = { ENET_HOST_ANY, g_netPort };
-        g_netServer = enet_host_create(&address, MAXPLAYERS, CHAN_MAX, 0, 0);
-
-        if (g_netServer == NULL)
-            initprintf("An error occurred while trying to create an ENet server host.\n");
-        else
-        {
-            initprintf("Multiplayer server initialized\n");
-            enet_webnet_attach(g_netServer);   // NNBuild: players in web browsers (NETCODE.md §7d)
-        }
-    }
+    if (g_networkMode == NET_SERVER)
+        Net_OpenListenServer();
 #endif
     numplayers = 1;
     g_mostConcurrentPlayers = ud.multimode;  // Lunatic needs this (player[] bound)
@@ -8887,72 +8892,87 @@ MAIN_LOOP_RESTART:
         static bool frameJustDrawn;
         char gameUpdate = false;
         double const gameUpdateStartTime = timerGetFractionalTicks();
-        if (((g_netClient || g_netServer) || !(g_player[myconnectindex].ps->gm & (MODE_MENU|MODE_DEMO))) && totalclock >= ototalclock+TICSPERFRAME)
-        {
+        // Use the same fractional deadline for choosing a batch, taking
+        // mouse input and drawing. ClockTicks comparisons ignore fractions.
+        auto const clientInputDue = [] { return (int32_t)(totalclock - ototalclock) >= TICSPERFRAME; };
+        auto const makeInput = [&](double startTime, bool predictOnly = false) {
+#ifdef NETCODE_DISABLE
+            if (RRRA && g_player[myconnectindex].ps->on_motorcycle)
+                P_GetInputMotorcycle(myconnectindex);
+            else if (RRRA && g_player[myconnectindex].ps->on_boat)
+                P_GetInputBoat(myconnectindex);
+            else
+                P_GetInput(myconnectindex);
+
+            inputfifo[g_player[myconnectindex].movefifoend&(MOVEFIFOSIZ-1)][myconnectindex] = localInput;
+            g_player[myconnectindex].movefifoend++;
+#endif
+
+            bool const client = Net_AsyncPlayer();
+            auto batch = NNB_InputBatch((int32_t)(totalclock - ototalclock), TICSPERFRAME, TICSPERFRAME, TICRATE);
+            if (client && batch.restart)
+                ototalclock = totalclock - TICSPERFRAME;
             do
             {
-                if (!frameJustDrawn)
-                    break;
+                if (ready2send == 0) break;
+                Net_GetInput(client ? batch.rows : 1);
 
-                frameJustDrawn = false;
+                ototalclock += TICSPERFRAME;
 
-#ifdef NETCODE_DISABLE
-                if (RRRA && g_player[myconnectindex].ps->on_motorcycle)
-                    P_GetInputMotorcycle(myconnectindex);
-                else if (RRRA && g_player[myconnectindex].ps->on_boat)
-                    P_GetInputBoat(myconnectindex);
-                else
-                    P_GetInput(myconnectindex);
-
-                inputfifo[g_player[myconnectindex].movefifoend&(MOVEFIFOSIZ-1)][myconnectindex] = localInput;
-                g_player[myconnectindex].movefifoend++;
-#endif
-
-                do
+                // P_InputAngle uses the predicted heading to turn movement
+                // into world coordinates. Update it before the next row.
+                bool const another = client && --batch.rows > 0 && ready2send &&
+                    (g_player[myconnectindex].ps->gm & MODE_GAME) && clientInputDue();
+                if (predictOnly || another)
                 {
-                    if (ready2send == 0) break;
-                    Net_GetInput();
-
-                    ototalclock += TICSPERFRAME;
-
-                    int const moveClock = (int) totalclock;
-
-                    if (((ud.show_help == 0 && (g_player[myconnectindex].ps->gm&MODE_MENU) != MODE_MENU) || ud.recstat == 2 || (g_netServer || ud.multimode > 1)) &&
-                            (g_player[myconnectindex].ps->gm&MODE_GAME))
-                    {
-                        G_MoveLoop();
-                        S_Update();
-#ifdef __ANDROID__
-                        inputfifo[0][myconnectindex].fvel = 0;
-                        inputfifo[0][myconnectindex].svel = 0;
-                        inputfifo[0][myconnectindex].avel = 0;
-                        inputfifo[0][myconnectindex].horz = 0;
-#endif
-                    }
-
-                    if (totalclock - moveClock >= TICSPERFRAME)
-                    {
-                        // computing a tic takes longer than a tic, so we're slowing
-                        // the game down. rather than tightly spinning here, go draw
-                        // a frame since we're fucked anyway
+                    Net_DoPrediction();
+                    if (!another)
                         break;
-                    }
+                    continue;
                 }
-                while (((g_netClient || g_netServer) || !(g_player[myconnectindex].ps->gm & (MODE_MENU|MODE_DEMO))) && totalclock >= ototalclock+TICSPERFRAME);
 
-                gameUpdate = true;
-                g_gameUpdateTime = timerGetFractionalTicks()-gameUpdateStartTime;
-                if (g_gameUpdateAvgTime < 0.f)
-                    g_gameUpdateAvgTime = g_gameUpdateTime;
-                g_gameUpdateAvgTime = ((GAMEUPDATEAVGTIMENUMSAMPLES-1.f)*g_gameUpdateAvgTime+g_gameUpdateTime)/((float) GAMEUPDATEAVGTIMENUMSAMPLES);
+                int const moveClock = (int) totalclock;
 
-                // NNBuild, zero ping: the match run ahead with this new input
-                // (net_ahead.cpp), now, right after a picture: in the time
-                // before the next one. Run as the picture was due, it put that
-                // picture off by as long as it took. (Asked again before the
-                // picture: nothing is run twice.)
-                Net_AheadFrame();
-            } while(0);
+                if (((ud.show_help == 0 && (g_player[myconnectindex].ps->gm&MODE_MENU) != MODE_MENU) || ud.recstat == 2 || (g_netServer || ud.multimode > 1)) &&
+                        (g_player[myconnectindex].ps->gm&MODE_GAME))
+                {
+                    G_MoveLoop(startTime);
+                    S_Update();
+#ifdef __ANDROID__
+                    inputfifo[0][myconnectindex].fvel = 0;
+                    inputfifo[0][myconnectindex].svel = 0;
+                    inputfifo[0][myconnectindex].avel = 0;
+                    inputfifo[0][myconnectindex].horz = 0;
+#endif
+                }
+
+                if (client)
+                    break;
+                // A tick took longer than its own interval. Let the view
+                // and the menu draw before attempting another one.
+                if (totalclock - moveClock >= TICSPERFRAME)
+                    break;
+            }
+            while (((g_netClient || g_netServer) || !(g_player[myconnectindex].ps->gm & (MODE_MENU|MODE_DEMO))) && totalclock >= ototalclock+TICSPERFRAME);
+        };
+
+        if (frameJustDrawn && ((g_netClient || g_netServer) || !(g_player[myconnectindex].ps->gm & (MODE_MENU|MODE_DEMO)))
+            && (Net_AsyncPlayer() ? clientInputDue() : totalclock >= ototalclock+TICSPERFRAME))
+        {
+            frameJustDrawn = false;
+            makeInput(gameUpdateStartTime);
+            gameUpdate = true;
+            g_gameUpdateTime = timerGetFractionalTicks()-gameUpdateStartTime;
+            if (g_gameUpdateAvgTime < 0.f)
+                g_gameUpdateAvgTime = g_gameUpdateTime;
+            g_gameUpdateAvgTime = ((GAMEUPDATEAVGTIMENUMSAMPLES-1.f)*g_gameUpdateAvgTime+g_gameUpdateTime)/((float) GAMEUPDATEAVGTIMENUMSAMPLES);
+
+            // NNBuild, zero ping: the match run ahead with this new input
+            // (net_ahead.cpp), now, right after a picture: in the time
+            // before the next one. Run as the picture was due, it put that
+            // picture off by as long as it took. (Asked again before the
+            // picture: nothing is run twice.)
+            Net_AheadFrame();
         }
 
         G_DoCheats();
@@ -8980,7 +9000,29 @@ MAIN_LOOP_RESTART:
         }
         else if (engineFPSLimit() || g_saveRequested)
         {
-            Net_AheadFrame();   // NNBuild, zero ping: the match run ahead (net_ahead.cpp; first: a run takes time)
+            // The input clock can cross another tick during the previous
+            // prediction or the wait for this picture. As in Duke and Fury,
+            // take it before drawing and defer its effects until after.
+            bool const client = Net_AsyncPlayer() && (g_player[myconnectindex].ps->gm & MODE_GAME);
+            if (client)
+                timerUpdateClock();
+            bool const putOff = client && clientInputDue();
+            if (putOff)
+            {
+                makeInput(timerGetFractionalTicks());
+                if (g_player[myconnectindex].ps->gm & (MODE_EOL|MODE_RESTART))
+                    continue;
+                NNB_AheadPutOff();
+            }
+            Net_AheadFrame();
+
+            bool lateInput = false;
+            if (Net_AsyncPlayer() && g_player[myconnectindex].ps->gm == MODE_GAME)
+            {
+                CONTROL_PumpEvents();
+                lateInput = ready2send && NNB_RefreshViewInput(totalclock, ototalclock, TICSPERFRAME,
+                                                               [&] { makeInput(0, true); });
+            }
 
             int const smoothRatio = calc_smoothratio(totalclock, ototalclock);
             G_DrawRooms(screenpeek, smoothRatio);
@@ -8989,6 +9031,13 @@ MAIN_LOOP_RESTART:
             G_DisplayRest(smoothRatio);
             videoNextPage();
             Net_AheadAfterPicture();   // NNBuild: a run in two parts: the second (net_ahead.cpp)
+            if (lateInput && (g_player[myconnectindex].ps->gm & MODE_GAME))
+            {
+                G_MoveLoop(timerGetFractionalTicks());
+                S_Update();
+            }
+            if (putOff || lateInput)
+                Net_AheadFrame();
 
             if (gameUpdate)
             {
@@ -9034,7 +9083,7 @@ MAIN_LOOP_RESTART:
     app_exit(EXIT_SUCCESS);  // not reached (duh)
 }
 
-GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
+GAME_STATIC GAME_INLINE int32_t G_MoveLoop(double frameStart)
 {
     int i;
 
@@ -9100,6 +9149,8 @@ GAME_STATIC GAME_INLINE int32_t G_MoveLoop()
         // one. The ticks after it are not run: how many there are differs from
         // machine to machine, and one of them could end the level a second time.
         if ((g_netServer || numplayers > 1) && (g_player[myconnectindex].ps->gm & MODE_EOL))
+            break;
+        if (Net_AsyncPlayer() && NNB_StreamFrameDue(timerGetFractionalTicks() - frameStart, Net_ResyncQuiet()))
             break;
     }
 

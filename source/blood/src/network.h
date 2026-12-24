@@ -54,7 +54,8 @@ extern GINPUT gFifoInput[256][8];
 extern nnb_lag_t gNetLag;
 extern unsigned int gChecksum[4];
 extern int gInitialNetPlayers;
-extern int gPlayerTyping[8];
+enum PlayerActivity : uint8_t { kActivityNone, kActivityTyping, kActivityMenu };
+extern PlayerActivity gPlayerActivity[8];
 extern int gPlayerReady[8];
 extern bool bNoResend;
 extern bool gRobust;
@@ -74,6 +75,8 @@ extern bool gNetStartNow;       // host: do not wait for players, start the matc
 extern int gNetMaxPlayers;      // host: the player slots given with -server; gNetPlayers counts who is in
 extern bool gNetJoining;        // player: the host's match is running, and we wait for its state
 extern int gNetAsyncChoice;     // host: async netplay (the default; 0 with --lockstep), sent in PKT_STARTGAME.bAsync
+void netCaptureAim(struct nnb_poseaim_t &pose, int32_t tick, int32_t from = -1);
+int32_t netWalkHeading(int32_t tick, int32_t predicted);
 bool netAsync(void);            // the match is async: the host never waits for a player (glue/nnbasync.h)
 void netAsyncReset(void);       // async: inputs are numbered from 0 again, with the count of ticks
 
@@ -131,6 +134,7 @@ void netResyncNewCount(void);   // the count of ticks starts again: a state on i
 void netResyncTickBegin(void);  // player, around every tick (ProcessFrame): one run again after a state was taken makes no sound ...
 void netResyncTickEnd(void);
 bool netResyncTickAgain(void);  // ... and says nothing: the tick being run is one of those
+bool netAheadHold(void);        // still replaying the world or settling its sounds
 // NNBuild: the state stream, the host's state goes to every player all the time (network.cpp, glue/nnbstream.h).
 bool netStreamTick(void);       // a player, before a tick: takes the host's state of it; true: the tick to run is the state's now
 void netStreamAfterTick(void);  // the host, after a tick: the state goes to the players when one is due
@@ -163,7 +167,7 @@ void netSendServerText(int nDest, bool bCommand, const char *pzText);  // a "!co
 void bloodScriptPacket(int nFrom, bool bCommand, const char *pzText);   // one of those arrived
 bool bloodScriptChatCommand(const char *pzText);                         // this player typed a chat line: one for the script?
 void bloodScriptInit(void);                                              // game services and the runtime
-void netWaitForEveryone(char a1);
+void netWaitForEveryone(char a1, bool changingLevel = false);
 void netBroadcastFrag(const char *pzString);
 void netGetPackets(void);
 // NNBuild: for the player list (Show_Scoreboard): each player's ping as the
@@ -181,7 +185,7 @@ void netBroadcastPlayerInfoUpdate(int nPlayer);
 void netSyncReset(void);
 void netRecordChecksum(int nFrame);
 void netMasterUpdate(void);
-void netGetInput(void);
+void netGetInput(GINPUT const &sample, int rows = 1);
 void netPlayerQuit(int nPlayer);
 void netUpdate(void);
 void Net_SetAdvertise(const char *addr);  // NNBuild masterserver/lobby advertise

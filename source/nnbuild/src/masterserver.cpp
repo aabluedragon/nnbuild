@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "masterserver.h"
+#include "nnbtimestamp.h"
 #include "compat.h"
 #include "baselayer.h"
 #include "mmulti.h"   // MMULTI_PROBE_QUERY / MMULTI_PROBE_REPLY
@@ -2111,7 +2112,7 @@ int32_t Masterserver_JoinPoll(struct msjoin_t *status)
 
         if (!s_join.lastProbe || (now - s_join.lastProbe) >= MSJOIN_PROBE_EVERY_MS)
         {
-            s_join.lastProbe = now | 1;
+            s_join.lastProbe = NNB_ActiveTimestamp(now);
             ms_join_ask(&s_join.v4);
             ms_join_ask(&s_join.v6);
         }
@@ -2121,7 +2122,7 @@ int32_t Masterserver_JoinPoll(struct msjoin_t *status)
             int const sent = ms_join_help(&s_join.v4) + ms_join_help(&s_join.v6);
             if (sent)
             {
-                s_join.lastHelp = now | 1;
+                s_join.lastHelp = NNB_ActiveTimestamp(now);
                 s_join.helpCount++;
             }
         }

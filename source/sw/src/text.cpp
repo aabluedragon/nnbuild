@@ -477,7 +477,10 @@ void PutStringInfo(PLAYERp pp, const char *string)
         return;
 
     CON_ConMessage("%s", string); // Put it in the console too
-    PutStringInfoLine(pp, string);
+    if (CommEnabled)
+        adduserquote(string);
+    else
+        PutStringInfoLine(pp, string);
 }
 
 void PutStringInfoLine(PLAYERp pp, const char *string)

@@ -3765,7 +3765,7 @@ void P_HandleKeys(int playerNum)
     {
         pPlayer->interface_toggle_flag = 12;
 
-        if (TEST_SYNC_KEY(playerBits, SK_PAUSE))
+        if (TEST_SYNC_KEY(playerBits, SK_PAUSE) && !g_netServer && ud.multimode < 2 && numplayers == 1)
         {
             KB_ClearKeyDown(sc_Pause);
             if (ud.pause_on)
@@ -4471,7 +4471,7 @@ void P_HandleSharedKeys(int playerNum)
     {
         pPlayer->interface_toggle_flag = 1;
 
-        if (TEST_SYNC_KEY(playerBits, SK_PAUSE))
+        if (TEST_SYNC_KEY(playerBits, SK_PAUSE) && !g_netServer && ud.multimode < 2 && numplayers == 1)
         {
             KB_ClearKeyDown(sc_Pause);
             if (ud.pause_on)

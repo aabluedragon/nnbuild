@@ -1,8 +1,12 @@
 #!/bin/bash
 # Measures how the local player's own view follows its keys in a network
-# game, for Shadow Warrior and for Duke Nukem 3D under the same conditions.
+# game under the same conditions in each supported game.
 #
 #   NNB_SW_DATA=/folder/with/SW.GRP NNB_GRP=/path/to/DUKE3D.GRP tests/sw/prediction.sh [sw|duke|both]
+#
+#   NNB_DATA=/path/to/build247/data tests/sw/prediction.sh [rr|blood|exhumed]
+#   NNB_FURY="/path/to/Ion Fury" PR_MAP=/path/to/map.map tests/sw/prediction.sh ionfury
+# Select Aftershock by pointing NNB_FURY at its installation.
 #
 # For each game and each delay a host with no player of its own on the screen
 # (SW: --headless, Duke: -dedicated) starts a deathmatch on the first level,
@@ -16,7 +20,16 @@
 #   PR_DELAYS   milliseconds each way, default "0 30 60 100" (RTT 0 60 120 200)
 #   PR_JITTER   up to this many milliseconds more for each packet, default 0
 #   PR_LOSS     percentage of packets dropped each way, default 0
-#   PR_FPS      r_maxfps for both games, default 240 (0: as fast as possible)
+#   PR_FPS      r_maxfps on the measured side, default 240 (0: uncapped)
+#   PR_TAPS     use 5 ms presses for the Duke wall test and require one shot per press
+#   PR_TAP_GAP seconds between releasing and pressing again in the Duke wall test (default 1)
+#   PR_MAP      path to a user map for Blood, Duke, Ion Fury or Redneck
+#   NNB_RR_DATA Redneck retail directory with REDNECK.GRP (defaults to the demo)
+#   PR_VOICES   count successful local pistol sounds in the wall test (needs audio)
+#   PR_ARC_WAIT seconds before the first turn in the arc test (default 1)
+#   PR_LOAD_MS  extra milliseconds per loading picture before the view opens
+#   PR_FRAME_MS extra milliseconds per presented frame on the measured side (default 0)
+#   PR_HITCH_MS one extra frame delay 2.7 seconds after the first control event
 #   PR_WORK     where runs go, default $TMPDIR/nnb-prediction
 #   PR_ROLE     player (default), or host: the host plays and is measured,
 #               a player with no keys joins it through the delay
@@ -24,7 +37,8 @@
 #   PR_SW_RULES SW's whole -autonet rules instead (default 2,<level>,0,1,0,0,0,0,0,1:
 #               co-operative, no monsters)
 #   PR_BUSY     1: the host plays too and walks about (see script())
-#   PR_SCRIPT   keys (default) or roam (see script() below)
+#   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke), contact (Blood) or menu (pause and resume)
+#   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
 #   PR_VERBOSE  1: also a line for every stretch of one key
 #   PR_HOSTOPT  more options for the host, e.g. --lockstep (Duke and SW)
 #   PR_PORT     the first UDP port used (default 30500; two runs at once need two)
@@ -32,7 +46,7 @@
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-B="${NNB_BIN:-$ROOT/nnbuild}"
+B=$(realpath "${NNB_BIN:-$ROOT/nnbuild}") || exit 2
 WORK="${PR_WORK:-${TMPDIR:-/tmp}/nnb-prediction}"
 DELAYS="${PR_DELAYS:-0 30 60 100}"
 JITTER="${PR_JITTER:-0}"
@@ -42,10 +56,33 @@ which="${1:-both}"
 ROLE="${PR_ROLE:-player}"
 P=${PR_PORT:-30500}
 
-mkdir -p "$WORK"
+mkdir -p "$WORK" || exit 2
+WORK=$(realpath "$WORK") || exit 2
 KEYS_LIB="$WORK/sdlkeys.so"
-[ "$KEYS_LIB" -nt "$ROOT/tests/menus/sdlkeys.c" ] || gcc -shared -fPIC -O1 -o "$KEYS_LIB" "$ROOT/tests/menus/sdlkeys.c" \
-    $(sdl2-config --cflags 2>/dev/null || echo -I/usr/include/SDL2) -lSDL2 -lpthread || exit 2
+if [[ ! ${PR_FRAME_MS:-0} =~ ^(0|[1-9][0-9]{0,2})$ ]]; then
+    echo "PR_FRAME_MS must be between 0 and 999 ms" >&2
+    exit 2
+fi
+if [[ ! ${PR_LOAD_MS:-0} =~ ^(0|[1-9][0-9]{0,2})$ ]]; then
+    echo "PR_LOAD_MS must be between 0 and 999 ms" >&2
+    exit 2
+fi
+if [[ ! ${PR_HITCH_MS:-0} =~ ^(0|[1-9][0-9]{0,2})$ ]]; then
+    echo "PR_HITCH_MS must be between 0 and 999 ms" >&2
+    exit 2
+fi
+if [[ ! ${PR_ARC_WAIT:-1} =~ ^[1-9][0-9]?$ ]]; then
+    echo "PR_ARC_WAIT must be between 1 and 99 seconds" >&2
+    exit 2
+fi
+if [[ ! ${PR_TAP_GAP:-1} =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+    echo "PR_TAP_GAP must be a nonnegative number of seconds" >&2
+    exit 2
+fi
+if [[ ! -f $KEYS_LIB || $ROOT/tests/menus/sdlkeys.c -nt $KEYS_LIB || $HERE/frame_delay.c -nt $KEYS_LIB ]]; then
+    gcc -shared -fPIC -O1 -o "$KEYS_LIB" "$ROOT/tests/menus/sdlkeys.c" "$HERE/frame_delay.c" \
+        $(sdl2-config --cflags 2>/dev/null || echo -I/usr/include/SDL2) -lSDL2 -lpthread -ldl || exit 2
+fi
 
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null; done; pids=(); }
@@ -63,6 +100,42 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [ "${PR_SCRIPT:-keys}" = contact ]; then
+        echo "s5 waitview hold:W:8 s1 hold:S:1 s1 hold:W:5"
+        return
+    fi
+    if [ "${PR_SCRIPT:-keys}" = card ]; then
+        echo "$out waitview s1 down:W s0.20 hold:E:0.14 s1 up:W s3"
+        return
+    fi
+    if [ "${PR_SCRIPT:-keys}" = wall ]; then
+        out="$out waitview s1"
+        local press=0.08
+        if [[ ${PR_TAPS:-0} == 1 ]]; then press=0.005; fi
+        for ((i=0;i<12;++i)); do out="$out hold:Mouse1:$press s${PR_TAP_GAP:-1}"; done
+        echo "$out s3"
+        return
+    fi
+    if [ "${PR_SCRIPT:-keys}" = menu ]; then
+        echo "$out waitview s1 key:Pause s2 hold:Left:3 s0.5 key:Escape s6 key:Escape s0.7 hold:Right:4 s0.5 hold:$fw:1.6 s1 hold:$bk:1.6 s8"
+        return
+    fi
+    if [ "${PR_SCRIPT:-keys}" = turn ]; then
+        echo "$out waitview hold:Right:14 s2 hold:Left:10 s2 mouse:1200:1 s3"
+        return
+    fi
+    if [ "${PR_SCRIPT:-keys}" = arc ]; then
+        echo "$out waitview s${PR_ARC_WAIT:-1} down:Right s0.8 down:$fw s6 up:$fw s0.5 up:Right s1 down:Left s0.8 down:$fw s6 up:$fw s0.5 up:Left s1"
+        return
+    fi
+    if [ "${PR_SCRIPT:-keys}" = mouse ]; then
+        echo "$out waitview s1 mouse:1500:4 s2 mouse:-1500:4 s3"
+        return
+    fi
+    if [ "${PR_SCRIPT:-keys}" = recovery ]; then
+        echo "$out hold:$fw:1.6 s1 hold:$bk:1.6 s1 hold:$sl:2.4 s0.5 mouse:1200:1 hold:$sr:1.6 s0.5 down:$fw hold:Left:1 s2 up:$fw hold:$bk:1.3 s1"
+        return
+    fi
     if [ "${PR_SCRIPT:-keys}" = roam ]; then
         for r in 1 2 3 4 5 6; do
             out="$out hold:$fw:2 key:$op hold:Left:0.5 hold:$fw:1.5 hold:$sl:0.8 key:$op"
@@ -79,14 +152,29 @@ script() { # first game
     done
     echo "$out s60"
 }
-SECONDS_RUN=$((14 + 3 * 31 + 4))
+SECONDS_RUN=${PR_SECONDS:-111}
+if [[ ${PR_SCRIPT:-keys} == contact ]]; then
+    if [[ $which != blood || $ROLE != player || -n ${PR_MAP:-} ]]; then
+        echo "Use PR_SCRIPT=contact with blood, PR_ROLE=player and the generated room" >&2
+        exit 2
+    fi
+    SECONDS_RUN=${PR_SECONDS:-32}
+fi
+if [[ ${PR_SCRIPT:-keys} == menu ]]; then SECONDS_RUN=${PR_SECONDS:-50}; fi
+if [[ ${PR_SCRIPT:-keys} == wall || ${PR_SCRIPT:-keys} == card ]]; then
+    if [[ $which != duke || $ROLE != player || ${PR_BUSY:-0} != 0 || -n ${PR_MAP:-} ]]; then
+        echo "Use PR_SCRIPT=$PR_SCRIPT with duke, a stationary host and the generated room" >&2
+        exit 2
+    fi
+    SECONDS_RUN=${PR_SECONDS:-42}
+fi
 
 run() { # game delay
     local game="$1" delay="$2" who T="$WORK/$1-$ROLE-${PR_SCRIPT:-keys}-d$2-j$JITTER-l$LOSS-f$FPS${PR_HOSTOPT:+-${PR_HOSTOPT//[^a-z]/}}"
     rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
     local addr="127.0.0.1:$P"
-    if [ "$delay" -gt 0 ] || [ "$JITTER" != 0 ] || [ "$LOSS" != 0 ]; then
-        python3 -I "$HERE/udp_delay.py" $((P + 50)) "$P" "$delay" $((SECONDS_RUN + 30)) "$LOSS" "$JITTER" > "$T/relay.txt" 2>&1 &
+    if [ "$delay" -gt 0 ] || [ "$JITTER" != 0 ] || [ "$LOSS" != 0 ] || [ -n "${UDP_RETURN_STALL:-}${UDP_STALL:-}${UDP_KEY_STALL:-}${UDP_RETURN_HOLD:-}" ]; then
+        UDP_KEY_LOG="$T/keys.txt" python3 -I "$HERE/udp_delay.py" $((P + 50)) "$P" "$delay" $((SECONDS_RUN + 30)) "$LOSS" "$JITTER" > "$T/relay.txt" 2>&1 &
         pids+=($!)
         addr="127.0.0.1:$((P + 50))"
     fi
@@ -100,62 +188,231 @@ run() { # game delay
     local hostenv=() hostkeys=() playerenv=() playerkeys=()
     local -n menv="${me}env" mkeys="${me}keys"
     menv=(NNB_VIEWTRACE="$T/trace.txt" NNB_KEYLOG="$T/keys.txt")
+    if [[ ${PR_SCRIPT:-keys} == mouse ]]; then menv+=(NNB_LOG_MOTION=1); fi
+    if [[ ${PR_SCRIPT:-keys} == menu ]]; then playerenv+=(NNB_STREAMLOG=1); fi
     mkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$(script 14 "$game")")
+    if [[ ${PR_LOAD_MS:-0} != 0 ]]; then mkeys+=(NNB_TEST_LOAD_MS="$PR_LOAD_MS"); fi
+    if [[ ${PR_FRAME_MS:-0} != 0 ]]; then mkeys+=(NNB_TEST_FRAME_MS="$PR_FRAME_MS"); fi
+    if [[ ${PR_HITCH_MS:-0} != 0 ]]; then
+        mkeys+=(NNB_TEST_HITCH_MS="$PR_HITCH_MS" NNB_TEST_HITCH_KEYS="$T/keys.txt")
+    fi
     # PR_BUSY=1: the host plays too and walks about (PR_SCRIPT=roam), so that
     # the measured player meets a player that moves
     if [ "${PR_BUSY:-0}" = 1 ] && [ "$ROLE" != host ]; then
         hostkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$(PR_SCRIPT=roam script 10 "$game")")
     fi
-    if [ "$game" = sw ]; then
-        local data="${NNB_SW_DATA:?set NNB_SW_DATA}"
-        for who in host player; do ln -sf "$data/SW.GRP" "$T/$who/SW.GRP"; done
-        local rules="${PR_SW_RULES:-2,${PR_SW_LEVEL:-3},0,1,0,0,0,0,0,1}"
-        local hostopt=--headless
-        [ "$ROLE" = host ] || [ "${PR_BUSY:-0}" = 1 ] && hostopt=
-        ( cd "$T/host" && HOME="$T/host/home" exec env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
-            ${hostenv[@]+"${hostenv[@]}"} timeout $((SECONDS_RUN + 20)) env ${hostkeys[@]+"${hostkeys[@]}"} \
-            "$B" --game sw "${common[@]}" -gamegrp SW.GRP -name HOST $hostopt ${PR_HOSTOPT:-} --startnow \
-            -autonet "$rules" -net "/p$P" /n0:4 < /dev/null > out.txt 2>&1 ) &
-        pids+=($!)
-        pause 4
-        ( cd "$T/player" && HOME="$T/player/home" exec env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
-            ${playerenv[@]+"${playerenv[@]}"} timeout "$SECONDS_RUN" env ${playerkeys[@]+"${playerkeys[@]}"} \
-            "$B" --game sw "${common[@]}" -gamegrp SW.GRP -name PLAYER \
-            -autonet "$rules" -net "/p$((P + 1))" /n0 "$addr" < /dev/null > out.txt 2>&1 ) &
-        pids+=($!)
-    else
-        local grp="${NNB_GRP:?set NNB_GRP}"
-        for who in host player; do ln -sf "$grp" "$T/$who/DUKE3D.GRP"; done
-        local hostopt=-dedicated
-        [ "$ROLE" = host ] || [ "${PR_BUSY:-0}" = 1 ] && hostopt=
-        ( cd "$T/host" && HOME="$T/host/home" exec env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
-            ${hostenv[@]+"${hostenv[@]}"} timeout $((SECONDS_RUN + 20)) env ${hostkeys[@]+"${hostkeys[@]}"} \
-            "$B" --game duke "${common[@]}" --skip-menu --skip-cinema -gamegrp DUKE3D.GRP \
-            -masteraddr 127.0.0.1:9 -name SERVER $hostopt ${PR_HOSTOPT:-} -startnow -monsters 0 -v1 -l1 -net "/p$P" /n0:4 < /dev/null > out.txt 2>&1 ) &
-        pids+=($!)
-        pause 4
-        ( cd "$T/player" && HOME="$T/player/home" exec env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
-            ${playerenv[@]+"${playerenv[@]}"} timeout "$SECONDS_RUN" env ${playerkeys[@]+"${playerkeys[@]}"} \
-            "$B" --game duke "${common[@]}" --skip-menu --skip-cinema -gamegrp DUKE3D.GRP -masteraddr 127.0.0.1:9 \
-            -name PLAYER -net "/p$((P + 1))" /n0 "$addr" < /dev/null > out.txt 2>&1 ) &
-        pids+=($!)
+    local host=() client=() files=() data f who
+    local master=(-masteraddr 127.0.0.1:9) headless=(--headless) startDelay=4
+    case "$game" in
+        sw)
+            files=("${NNB_SW_DATA:?set NNB_SW_DATA}/SW.GRP")
+            local rules="${PR_SW_RULES:-2,${PR_SW_LEVEL:-3},0,1,0,0,0,0,0,1}"
+            host=(-gamegrp SW.GRP -name HOST --startnow -autonet "$rules" -net "/p$P" /n0:4)
+            client=(-gamegrp SW.GRP -name PLAYER -autonet "$rules" -net "/p$((P+1))" /n0 "$addr")
+            ;;
+        duke|ionfury)
+            local grpName=DUKE3D.GRP level=(-v1 -l1)
+            if [[ $game == ionfury ]]; then
+                grpName=fury.grp
+                data=${NNB_FURY:?set NNB_FURY}
+                files=("$data/fury.grp" "$data/fury.grpinfo")
+                startDelay=6
+            else
+                files=("${NNB_GRP:?set NNB_GRP}")
+            fi
+            if [[ ${PR_SCRIPT:-keys} == wall || ${PR_SCRIPT:-keys} == card ]]; then
+                python3 -I "$HERE/../lagcomp/room.py" "$T/host/test.map" "--$PR_SCRIPT" || return 1
+                cp "$T/host/test.map" "$T/player/test.map" || return 1
+                level=(-map test.map)
+                hostenv+=(NNB_STREAMLOG=1)
+                playerenv+=(NNB_STREAMLOG=1 NNB_FIRELOG=1)
+                if [[ $PR_SCRIPT == wall ]]; then
+                    playerenv+=(NNB_TSWATCH=2329,9)
+                else
+                    level+=(--coop 1)
+                    echo "bind E gamefunc_Open" >> "$T/player/autoexec.cfg"
+                fi
+            elif [[ -n ${PR_MAP:-} ]]; then
+                for who in host player; do cp "$PR_MAP" "$T/$who/test.map" || return 1; done
+                level=(-map test.map)
+            fi
+            headless=(-dedicated)
+            common+=(--skip-menu --skip-cinema -gamegrp "$grpName" "${master[@]}")
+            host=(-name SERVER -startnow -monsters 0 "${level[@]}" -net "/p$P" /n0:4)
+            client=(-name PLAYER -net "/p$((P+1))" /n0 "$addr")
+            ;;
+        rr)
+            if [[ -n ${NNB_RR_DATA:-} ]]; then
+                files=("$NNB_RR_DATA/REDNECK.GRP")
+            else
+                data="${NNB_DATA:?set NNB_DATA}/rr-demo"
+                files=("$data"/REDNECK.GRP "$data"/*.CON "$data"/*.DAT)
+            fi
+            host=(-name HOST -server -port "$P" --startnow --latejoin)
+            if [[ -n ${PR_MAP:-} ]]; then
+                for who in host player; do cp "$PR_MAP" "$T/$who/test.map" || return 1; done
+                host+=(-map test.map)
+            else
+                host+=(--volume 1 --level 1)
+            fi
+            client=(-name PLAYER -connect "$addr")
+            ;;
+        exhumed)
+            files=("${NNB_DATA:?set NNB_DATA}/exhumed-demo/STUFF.DAT")
+            common+=(--skip-menu "${master[@]}")
+            host=(-name HOST --startnow --latejoin -net "/p$P" /n0:4)
+            client=(-name PLAYER -net "/p$((P+1))" /n0 "$addr")
+            ;;
+        blood)
+            data="${NNB_DATA:?set NNB_DATA}/blood-shareware"
+            files=("$data"/*.RFF "$data"/*.ART "$data"/*.DAT "$data"/BLOOD.INI)
+            [[ ! -f $ROOT/eduke32.dat ]] || files+=("$ROOT/eduke32.dat")
+            common+=(--skip-menu -quick)
+            host=(--startnow -server 8 -port "$P" -pname HOST -mp_mode 1 -mp_dudes 0 -mp_protect 0)
+            if [[ -n ${PR_MAP:-} ]]; then
+                for who in host player; do cp "$PR_MAP" "$T/$who/test.map" || return 1; done
+                host+=(-mp_map test.map)
+            fi
+            if [[ ${PR_SCRIPT:-keys} == contact ]]; then
+                python3 -I "$HERE/../lagcomp/blood_room.py" "$T/host/test.map" --contact || return 1
+                cp "$T/host/test.map" "$T/player/test.map" || return 1
+                host+=(-mp_map test.map -mp_spawnweap 13)
+                headless=()
+                startDelay=9
+                hostkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="s12 hold:W:8 hold:S:2 hold:W:8")
+                hostenv+=(NNB_STREAMLOG=1 NNB_TESTFACE=2)
+                playerenv+=(NNB_STREAMLOG=1 NNB_TESTFACE=2)
+            fi
+            client=(-client 127.0.0.1 -port "${addr##*:}" -pname PLAYER)
+            ;;
+    esac
+    for f in "${files[@]}"; do
+        [[ -f $f ]] || { echo "Missing game data: $f" >&2; return 1; }
+        local name=${f##*/}
+        [[ $game != duke ]] || name=DUKE3D.GRP
+        for who in host player; do ln -sf "$(realpath "$f")" "$T/$who/$name" || return 1; done
+    done
+    if [[ $ROLE == host || ${PR_BUSY:-0} == 1 ]]; then headless=(); fi
+    local display=(env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy)
+    ( cd "$T/host" && HOME="$T/host/home" exec "${display[@]}" "${hostenv[@]}" timeout "$((SECONDS_RUN+20))" \
+        env "${hostkeys[@]}" "$B" --game "$game" "${common[@]}" "${headless[@]}" ${PR_HOSTOPT:-} "${host[@]}" < /dev/null > out.txt 2>&1 ) &
+    pids+=($!)
+    pause "$startDelay"
+    local playerStart
+    if [[ ${PR_SCRIPT:-keys} == menu ]]; then
+        playerStart=$(python3 -I -c 'import time; print(time.monotonic())') || return 1
     fi
-    wait "${pids[-1]}"
+    ( cd "$T/player" && HOME="$T/player/home" exec "${display[@]}" "${playerenv[@]}" timeout "$SECONDS_RUN" \
+        env "${playerkeys[@]}" "$B" --game "$game" "${common[@]}" "${client[@]}" < /dev/null > out.txt 2>&1 ) &
+    pids+=($!)
+    local playerStatus=0
+    wait "${pids[-1]}" || playerStatus=$?
     cleanup
+    # The player should run until its timeout. A trace from a client that
+    # crashed partway through can otherwise look like a successful run.
+    if [ "$playerStatus" -ne 124 ] || grep -aEq 'Caught signal: SIG(SEGV|ABRT|BUS|ILL|FPE)' "$T"/{host,player}/out.txt; then
+        echo "FAIL $game: player exit $playerStatus, see $T" >&2
+        return 1
+    fi
+    if ! grep -aiEq 'in the match (as player|at tick)|joined the match on |you joined the game|all players ready|Blood net: level.*started' "$T/player/out.txt"; then
+        # Redneck can connect before the first level starts, without a late join.
+        if [[ $game != rr ]] || ! awk '/INFO[|] Connected to /{connected=1} connected && /INFO[|] *(E[0-9]+L[0-9]+:|User Map:)/{entered=1} END{exit !entered}' "$T/player/out.txt"; then
+            echo "FAIL $game: client never entered the network match, see $T" >&2
+            return 1
+        fi
+    fi
+    # Some games return to the menu on a network timeout and keep rendering
+    # until SIGTERM. A successful initial join alone cannot validate recovery.
+    if awk '/Caught signal: SIGTERM/{exit} {print}' "$T/player/out.txt" | grep -aiE 'lost connection to (the )?(server|host)|disconnected from (the )?host|removed by the host' > /dev/null; then
+        echo "FAIL $game: player disconnected during the test, see $T" >&2
+        return 1
+    fi
     pause 1
     local label
     label=$(printf "%-4s rtt %3d" "$game" $((2 * delay)))
-    python3 -I "$HERE/viewtrace.py" $([ "${PR_VERBOSE:-0}" = 1 ] && echo -v) "$T/trace.txt" "$label" "$T/keys.txt"
+    local options=()
+    [[ ${PR_VERBOSE:-0} != 1 ]] || options+=(-v)
+    if [[ ${PR_LOAD_MS:-0} != 0 ]] && ! grep -aq "SDL test load delay $PR_LOAD_MS ms" "$T/$me/out.txt"; then
+        echo "FAIL $game: load delay never started, see $T" >&2
+        return 1
+    fi
+    if [[ ${PR_FRAME_MS:-0} != 0 ]] && ! grep -aq "SDL test frame delay $PR_FRAME_MS ms" "$T/$me/out.txt"; then
+        echo "FAIL $game: frame delay never started, see $T" >&2
+        return 1
+    fi
+    if [[ ${PR_HITCH_MS:-0} != 0 ]] && ! grep -aq "SDL test single delay $PR_HITCH_MS ms" "$T/$me/out.txt"; then
+        echo "FAIL $game: single delay never started, see $T" >&2
+        return 1
+    fi
+    if [[ -n ${UDP_KEY_STALL:-} ]] && ! grep -q '^held input during scripted key stall' "$T/relay.txt"; then
+        echo "FAIL $game: scripted key stall never ran, see $T" >&2
+        return 1
+    fi
+    if [[ ${PR_SCRIPT:-keys} == contact ]]; then
+        options+=(--check-contact)
+        for who in host player; do
+            if ! grep -aEq 'State stream: .*; 0 ticks (of players )?differed' "$T/$who/out.txt" ||
+               grep -aEq 'State stream: .*; [1-9][0-9]* ticks (of players )?differed' "$T/$who/out.txt"; then
+                echo "FAIL $game: missing or mismatched $who states during contact, see $T" >&2
+                return 1
+            fi
+        done
+    fi
+    [[ ${PR_SCRIPT:-keys} != turn ]] || options+=(--check-turn --check-rest)
+    if [[ ${PR_SCRIPT:-keys} == arc ]]; then
+        options+=(--check-arc)
+        case "$game" in
+            duke|ionfury|rr) options+=(--fixed-turn) ;;
+        esac
+    fi
+    [[ ${PR_SCRIPT:-keys} != mouse ]] || options+=(--check-mouse)
+    if [[ ${PR_SCRIPT:-keys} == menu ]]; then
+        options+=(--check-turn --check-menu)
+        # A local camera can still turn while a paused match is stuck. Require
+        # steady live states throughout Pause, the menu and the subsequent turn.
+        # Starting a late join and waiting for the first picture can take
+        # longer than the initial delay. Anchor the log window to real input.
+        if ! awk -v started="$playerStart" '
+        NR == FNR { if ($1 == "K" && $3 == "down" && $4 == 72) pressed=$2/1000-started; next }
+        /State stream: [1-9][0-9]* states came and [1-9]/ {
+            t=$1-pressed
+            if (t >= 0 && t <= 20) {
+                if (t - last > 3 && last > 0) stalled=1
+                if (!seen++) first=t
+                last=t
+            }
+        } END { exit !(pressed >= 0 && seen && first < 3 && last > 17 && !stalled) }' "$T/keys.txt" "$T/player/out.txt"; then
+            echo "FAIL $game: state stream stopped during pause/menu test, see $T" >&2
+            return 1
+        fi
+    fi
+    python3 -I "$HERE/viewtrace.py" "${options[@]}" "$T/trace.txt" "$label" "$T/keys.txt" || return 1
+    if [[ ${PR_SCRIPT:-keys} == wall ]]; then
+        local -a checks=()
+        if [[ ${PR_TAPS:-0} == 1 ]]; then checks+=(--taps); fi
+        if [[ ${PR_VOICES:-0} == 1 ]]; then checks+=(--voices); fi
+        python3 -I "$HERE/../lagcomp/impacts.py" "$T" "${checks[@]}" || return 1
+    elif [[ ${PR_SCRIPT:-keys} == card ]]; then
+        python3 -I "$HERE/../lagcomp/impacts.py" "$T" --card || return 1
+    fi
     local ds
     ds=$(cat "$T"/*/out.txt | sed 's/\x1b\[[0-9;]*m//g' | grep -a -c -i -E 'out of sync|desync')
-    [ "$ds" = 0 ] || echo "   ($ds lines about lost sync in the logs, $T)"
+    if [ "$ds" != 0 ]; then
+        echo "FAIL $game: $ds lines about lost sync in the logs, see $T" >&2
+        return 1
+    fi
 }
 
+case "$which" in
+    both) games=(sw duke);;
+    sw|duke|ionfury|blood|rr|exhumed) games=("$which");;
+    *) echo "Unknown game: $which" >&2; exit 2;;
+esac
+status=0
 for d in $DELAYS; do
-    case "$which" in
-    sw|both) run sw "$d" ;;
-    esac
-    case "$which" in
-    duke|both) run duke "$d" ;;
-    esac
+    for game in "${games[@]}"; do
+        run "$game" "$d" || status=1
+        cleanup
+    done
 done
+exit "$status"

@@ -204,10 +204,31 @@ typedef struct
 {
     uint32_t      id;          // 0: none
     int32_t       size, offset;
-    uint32_t      want, crc;
+    uint32_t      want, crc, started;
     buildvfs_FILE stream;
     char          path[BMAX_PATH], temp[BMAX_PATH];
 } nnb_xferin_t;
+
+// A display string for a live download. Short transfers finish before a
+// meaningful bandwidth sample, so only show their byte percentage.
+static inline bool NNB_XferProgress(nnb_xferin_t const *in, char *out, size_t capacity, uint32_t now)
+{
+    if (!in->stream || in->size <= 0)
+        return false;
+    int const percent = int(100LL * in->offset / in->size);
+    uint32_t const elapsed = now - in->started;
+    if (elapsed < 250 || !in->offset)
+        Bsnprintf(out, capacity, "%.24s %d%%", NNB_XferBaseName(in->path), percent);
+    else
+    {
+        double const bytesPerSecond = double(in->offset) * 1000 / elapsed;
+        unsigned const seconds = unsigned(min(ceil((in->size - in->offset) / bytesPerSecond), double(UINT32_MAX)));
+        bool const slow = bytesPerSecond < 1024;
+        Bsnprintf(out, capacity, "%.24s %d%% %.0f %s/s ETA %us", NNB_XferBaseName(in->path), percent,
+                  slow ? bytesPerSecond : bytesPerSecond / 1024, slow ? "B" : "KiB", seconds);
+    }
+    return true;
+}
 
 static inline void NNB_XferInClear(nnb_xferin_t *in)
 {
@@ -219,7 +240,7 @@ static inline void NNB_XferInClear(nnb_xferin_t *in)
 }
 
 // Starts writing the file of <offer> to <path>.
-static inline bool NNB_XferInBegin(nnb_xferin_t *in, const nnb_xferoffer_t *offer, const char *path)
+static inline bool NNB_XferInBegin(nnb_xferin_t *in, const nnb_xferoffer_t *offer, const char *path, uint32_t now)
 {
     NNB_XferInClear(in);
     Bstrncpyz(in->path, path, sizeof(in->path));
@@ -233,6 +254,7 @@ static inline bool NNB_XferInBegin(nnb_xferin_t *in, const nnb_xferoffer_t *offe
     in->id = offer->id;
     in->size = offer->size;
     in->want = offer->crc;
+    in->started = now;
     return true;
 }
 

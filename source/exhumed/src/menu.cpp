@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "player.h"
 #include "sequence.h"
 #include "menu.h"
+#include "nnbnet.h"
 #include "kexmenu.h"
 #include "names.h"
 #include "engine.h"
@@ -95,7 +96,7 @@ int plasma_A[5] = {0};
 int plasma_B[5] = {0};
 int plasma_C[5] = {0};
 
-short nMenuKeys[] = { sc_N, sc_L, sc_M, sc_V, sc_Q, sc_None }; // select a menu item using the keys. 'N' for New Gane, 'V' for voume etc. 'M' picks Training for some reason...
+short nMenuKeys[] = { sc_N, sc_L, sc_M, sc_V, sc_Q, sc_P, sc_None }; // select a menu item using the keys. 'N' for New Gane, 'V' for voume etc. 'M' picks Training for some reason...
 
 int zoomsize = 0;
 
@@ -107,6 +108,7 @@ enum {
     kMenuTraining,
     kMenuVolume,
     kMenuQuitGame,
+    kMenuMultiplayer,
     kMenuMaxItems
 };
 
@@ -899,6 +901,7 @@ void menu_AdjustVolume()
     while (1)
     {
         HandleAsync();
+        if (NetworkMenuLevelChanging()) return;
 
         menu_DoPlasma();
 
@@ -1620,6 +1623,156 @@ void menu_ResetZoom()
     PlayLocalSound(StaticSound[kSoundItemUse], 0);
 }
 
+// The menu font is an uppercase tile sequence. Server labels and player
+// names can contain arbitrary text. Clip to the actual plaque width.
+static void NetworkMenuText(int y, const char *label, int width, int shade = 0)
+{
+    char text[144];
+    Bstrncpyz(text, label, sizeof(text));
+    for (char *p = text; *p; ++p)
+    {
+        if (*p >= 'a' && *p <= 'z')
+            *p -= 'a' - 'A';
+        else if (*p < ' ' || *p > '_')
+            *p = '?';
+    }
+    while (*text && MyGetStringWidth(text) > width)
+        text[Bstrlen(text)-1] = 0;
+    myprintext((320 - MyGetStringWidth(text)) / 2, y, text, shade);
+}
+
+void menu_Multiplayer()
+{
+    bool const online = ExNet_Enabled();
+    int selected = 0, count = 0;
+    bool querying = !online;
+    enum { browse, address, nickname } entry = browse;
+    char field[128] = {};
+    const char *notice = "";
+    if (!online)
+        ExNet_MenuRefresh();
+    KB_FlushKeyboardQueue();
+    KB_ClearKeysDown();
+    while (!quitevent)
+    {
+        HandleAsync();
+        if (NetworkMenuLevelChanging()) return;
+        if (querying)
+        {
+            int result = ExNet_MenuPoll();
+            if (result >= 0)
+            {
+                count = result;
+                querying = false;
+            }
+        }
+        menu_DoPlasma();
+        NetworkMenuText(54, "Multiplayer", 260);
+        char name[32];
+        Bsnprintf(name, sizeof(name), "Name  %s", ExNet_PlayerName());
+        const char *options[] = { name, "Join by address", "Refresh server list", "Host a match" };
+        int const width = tilesiz[kMenuBlankTitleTile].x - 16;
+        int const actions = online ? 1 :
+#ifdef __EMSCRIPTEN__
+            3;
+#else
+            4;
+#endif
+        int const rows = actions + count;
+        if (entry == browse)
+        {
+            int const first = clamp(selected - 2, 0, max(0, rows - 5));
+            for (int i = first; i < rows && i < first + 5; ++i)
+            {
+                int const y = 66 + (i-first)*22;
+                const char *label = i < actions ? options[i] : ExNet_MenuServer(i - actions, false);
+                overwritesprite(55, y, kMenuBlankTitleTile, i == selected ? 0 : 20, 2, kPalNormal);
+                NetworkMenuText(y + 8, label, width, i == selected ? -8 : 0);
+            }
+            int const markerY = 54 + (selected - first)*22;
+            overwritesprite(35, markerY, kMenuCursorTile, 0, 2, kPalNormal);
+            overwritesprite(233, markerY, kMenuCursorTile, 0, 10, kPalNormal);
+            if (*notice)
+                NetworkMenuText(184, notice, 306);
+            else if (!online && count == 0)
+                NetworkMenuText(184, querying ? "Looking for servers..." : "No servers listed", 306);
+            else if (selected >= actions)
+                PrintMenuField(184, width, ExNet_MenuServer(selected - actions, true));
+            else if (online)
+                NetworkMenuText(184, "Esc to return", 306);
+            else
+            {
+                char summary[32];
+                Bsnprintf(summary, sizeof(summary), "%d server%s listed", count, count == 1 ? "" : "s");
+                NetworkMenuText(184, summary, 306);
+            }
+            if (KB_KeyDown[sc_Escape])
+                break;
+            if (KB_KeyDown[sc_UpArrow] || KB_KeyDown[sc_DownArrow])
+            {
+                selected = (selected + (KB_KeyDown[sc_UpArrow] ? rows - 1 : 1)) % rows;
+                notice = "";
+                KB_ClearKeysDown();
+            }
+            if (KB_KeyDown[sc_Return])
+            {
+                KB_ClearKeysDown();
+                KB_FlushKeyboardQueue();
+                notice = "";
+                if (selected == 0 || selected == 1)
+                {
+                    entry = selected == 0 ? nickname : address;
+                    field[0] = 0;
+                }
+                else if (selected == 2)
+                {
+                    count = 0;
+                    querying = true;
+                    ExNet_MenuRefresh();
+                }
+                else if (!ExNet_MenuLaunch(selected < actions ? nullptr : ExNet_MenuServer(selected - actions, true)))
+                    notice = "Could not start the network game.";
+            }
+        }
+        else
+        {
+            NetworkMenuText(88, entry == nickname ? "Player name" : "Server address", 306);
+            char line[132];
+            Bsnprintf(line, sizeof(line), "%s_", field);
+            overwritesprite(55, 104, kMenuBlankTitleTile, 0, 2, kPalNormal);
+            PrintMenuField(112, width, line);
+            NetworkMenuText(142, "Enter to accept", 200);
+            NetworkMenuText(156, "Esc to cancel", 200);
+            while (KB_KeyWaiting())
+            {
+                int ch = KB_GetCh();
+                size_t len = Bstrlen(field);
+                if (!ch) { KB_GetCh(); continue; }
+                if (ch == asc_Escape || ch == asc_Enter)
+                {
+                    if (ch == asc_Enter && len)
+                    {
+                        if (entry == nickname)
+                            ExNet_MenuName(field);
+                        else if (!ExNet_MenuLaunch(field))
+                            notice = "Could not join that address.";
+                    }
+                    entry = browse;
+                    KB_ClearKeysDown();
+                    break;
+                }
+                if (ch == asc_BackSpace && len)
+                    field[len-1] = 0;
+                if (ch >= 32 && ch < 127 && len < (entry == nickname ? 10u : sizeof(field)-1))
+                    field[len] = ch, field[len+1] = 0;
+            }
+        }
+        videoNextPage();
+    }
+    KB_ClearKeysDown();
+    KB_FlushKeyboardQueue();
+}
+
 int menu_Menu(int bInLevelMenus)
 {
     // NNBuild: when the Nightdive remaster's data is mounted (-kex), draw
@@ -1645,7 +1798,7 @@ int menu_Menu(int bInLevelMenus)
 
     menu_ResetZoom();
 
-    short ptr[5];
+    short ptr[kMenuMaxItems];
     memset(ptr, 1, sizeof(ptr));
 
     // disable new game and load game if in multiplayer?
@@ -1661,13 +1814,14 @@ int menu_Menu(int bInLevelMenus)
     while (1)
     {
         HandleAsync();
+        if (NetworkMenuLevelChanging()) return -1;
         OSD_DispatchQueued();
 
         // skip any disabled menu items so we're selecting the first active one
         while (!ptr[nMenu])
         {
             nMenu++;
-            if (nMenu == 5) {
+            if (nMenu == kMenuMaxItems) {
                 nMenu = 0;
             }
         }
@@ -1689,10 +1843,10 @@ int menu_Menu(int bInLevelMenus)
         // loc_39F54:
         menu_DoPlasma();
 
-        int y = 65 - tilesiz[kMenuNewGameTile].y / 2;
+        int y = 54 - tilesiz[kMenuNewGameTile].y / 2;
 
-        // YELLOW loop - Draw the 5 menu options (NEW GAME, TRAINING etc)
-        for (int j = 0; j < 5; j++)
+        // The sixth option uses the game's blank name plaque.
+        for (int j = 0; j < kMenuMaxItems; j++)
         {
             int8_t shade;
 
@@ -1706,6 +1860,19 @@ int menu_Menu(int bInLevelMenus)
                 shade = 25;
             }
 
+            if (j == kMenuMultiplayer)
+            {
+                int const zoom = scale(zoomsize, tilesiz[kMenuNewGameTile].x, max(1, (int)tilesiz[kMenuBlankTitleTile].x));
+                int const center = y + tilesiz[kMenuNewGameTile].y;
+                // This tile normally uses top-left positioning. Compensate
+                // for its art offsets when zooming it about the menu center.
+                auto const &offset = picanm[kMenuBlankTitleTile];
+                rotatesprite((160 << 16) + offset.xofs * zoom, (center << 16) + offset.yofs * zoom,
+                             zoom, 0, kMenuBlankTitleTile, shade, 0, 2, 0, 0, xdim, ydim);
+                if (zoomsize == 65536)
+                    NetworkMenuText(center - 3, "Multiplayer", 156, shade);
+                break;
+            }
             picanm[j + kMenuNewGameTile].xofs = 0;
             picanm[j + kMenuNewGameTile].yofs = 0;
             rotatesprite(160 << 16, (y + tilesiz[j + kMenuNewGameTile].y) << 16, zoomsize, 0, kMenuNewGameTile + j, shade, 0, 2, 0, 0, xdim, ydim);
@@ -1716,7 +1883,7 @@ int menu_Menu(int bInLevelMenus)
         // tilesizx is 51
         // tilesizy is 33
 
-        int markerY = (22 * nMenu) + 53;
+        int markerY = (22 * nMenu) + 42;
         overwritesprite(62,       markerY, kMenuCursorTile, 0, 2, kPalNormal);
         overwritesprite(62 + 146, markerY, kMenuCursorTile, 0, 10, kPalNormal);
 
@@ -1779,6 +1946,10 @@ LABEL_21:
 
             switch (nMenu) // TODO - change var name?
             {
+                case kMenuMultiplayer:
+                    menu_Multiplayer();
+                    menu_ResetKeyTimer();
+                    break;
                 case kMenuNewGame:
                 {
                     if (nTotalPlayers > 1) {
@@ -1872,7 +2043,7 @@ LABEL_21:
         {
             PlayLocalSound(StaticSound[kSoundSwitchWtr1], 0);
             if (nMenu <= 0) {
-                nMenu = 4;
+                nMenu = kMenuMaxItems - 1;
             }
             else {
                 nMenu--;
@@ -1885,7 +2056,7 @@ LABEL_21:
         if (KB_KeyDown[sc_DownArrow]) // FIXME - is this down arrow? value is '5B' in disassembly
         {
             PlayLocalSound(StaticSound[kSoundSwitchWtr1], 0);
-            if (nMenu >= 4) {
+            if (nMenu >= kMenuMaxItems - 1) {
                 nMenu = 0;
             }
             else {

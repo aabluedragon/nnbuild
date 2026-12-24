@@ -53,5 +53,7 @@ void DropMagic(short nSprite);
 void InitItems();
 void StartRegenerate(short nSprite);
 void DoRegenerates();
+int GetAnkhPicnum();
+void DrawRegenerateMarkers();
 
 #endif

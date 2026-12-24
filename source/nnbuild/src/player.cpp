@@ -31,6 +31,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "sounds.h"
 #include "nnbjs.h"
 #include "nnbfire.h"
+#include "nnbtickinput.h"
 
 int g_currentweapon;
 int g_gun_pos;
@@ -1112,7 +1113,8 @@ void P_FireWeapon(DukePlayer_t *p)
         if (p->weapon_pos != 0) return;
 
         if (snum == myconnectindex && !oldnet_predicting && !g_nnbAhead && !Net_ResyncQuiet())
-            NNB_FireConfirm(NNB_FireFeedback(), p->curr_weapon, p->curr_weapon, movefifoplc - 1, timerGetTicks());
+            NNB_FireConfirm(NNB_FireFeedback().at(movefifoplc - 1), p->curr_weapon, p->curr_weapon,
+                            movefifoplc - 1, timerGetTicks());
 
         if (aplWeaponWorksLike[p->curr_weapon][snum]!=KNEE_WEAPON)
             p->ammo_amount[p->curr_weapon]--;
@@ -1286,6 +1288,11 @@ static int P_DisplayAccess(int gs,int snum)
     int  const accessBits = accessMode ? DRAWEAP_CENTER : (RS_YFLIP | DRAWEAP_CENTER);
 
     G_DrawTileScaled(accessX, accessY, accessTile, gs, accessBits | RS_LERP | RS_FORCELERP, accessPal, W_ACCESSCARD);
+    // Both time bases let the replay check compare the hand to the
+    // physical Use key and the match's switch activation respectively.
+    if (snum == myconnectindex)
+        if (FILE *fp = viewtrace_file())
+            fprintf(fp, "A %.3f %d %u\n", viewtrace_ms(), (int)pSprite->access_incs, (unsigned)timerGetTicks());
 
     return 1;
 }
@@ -1296,20 +1303,34 @@ void P_PreviewFire(int32_t tick, input_t const &input)
     auto const p = g_player[playerNum].ps;
     int const weapon = p && (unsigned)p->i < MAXSPRITES && sprite[p->i].extra > 0 ? p->curr_weapon : -1;
     auto &feedback = NNB_FireFeedback();
-    if (!NNB_FirePressed(feedback, tick, input.bits & BIT(SK_FIRE), weapon)
-        || (unsigned)weapon >= MAX_WEAPONS || p->newowner >= 0 || ud.pause_on || (ud.gm & MODE_MENU)
+    if (!NNB_FirePressed(feedback, tick, input.bits & BIT(SK_FIRE), weapon))
+        return;
+    static bool const logPress = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;
+    if (logPress)
+        fprintf(stderr, "Local trigger: input %d weapon %d at %u ms\n", (int)tick, weapon, (unsigned)timerGetTicks());
+    if ((unsigned)weapon >= MAX_WEAPONS || p->newowner >= 0 || ud.pause_on || (ud.gm & MODE_MENU)
         || ud.camerasprite >= 0 || p->over_shoulder_on || p->weapon_pos != 0 || p->last_weapon >= 0
-        || p->holster_weapon || p->kickback_pic || p->reloading || p->rapid_fire_hold || p->fist_incs
+        || p->holster_weapon || p->reloading || p->rapid_fire_hold || p->fist_incs
         || p->tipincs || p->access_incs || sprite[p->i].yrepeat < 32 || (input.bits & SK_WEAPON_MASK))
         return;
 
+    // The delayed simulation can still be firing the previous round.
+    // Use the local weapon's clock only for the same living player and
+    // weapon, and never preview through a reload or weapon switch.
+    auto const &q = predictedPlayer;
+    bool const localWeapon = g_dukePredict.cursor > movefifoplc && g_dukePredict.cursor <= tick &&
+                             q.i == p->i && !q.dead_flag && q.curr_weapon == weapon;
+    if (localWeapon ? (q.kickback_pic || q.reloading || q.rapid_fire_hold || q.weapon_pos ||
+                       q.last_weapon >= 0 || q.holster_weapon || q.access_incs) : p->kickback_pic)
+        return;
+
     int const work = PWEAPON(playerNum, weapon, WorksLike);
-    if (work != KNEE_WEAPON && p->ammo_amount[weapon] <= 0)
+    if (work != KNEE_WEAPON && (p->ammo_amount[weapon] <= 0 || (localWeapon && q.ammo_amount[weapon] <= 0)))
         return;
 
     int const sound = PWEAPON(playerNum, weapon, FireDelay) > 8 || work == HANDBOMB_WEAPON || work == TRIPBOMB_WEAPON
                           ? PWEAPON(playerNum, weapon, InitialSound) : PWEAPON(playerNum, weapon, FireSound);
-    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks())
+    if (NNB_FirePreview(feedback, weapon, weapon, timerGetTicks(), 0, g_player[connecthead].movefifoend)
         && sound > 0 && S_PreviewWeaponSound(sound, p->i) >= 0)
         NNB_FireSoundPlayed(feedback, sound);
 }
@@ -2123,6 +2144,8 @@ void P_DisplayWeapon(int snum)
 int g_myAimMode = 0, g_myAimStat = 0, g_oldAimStat = 0;
 int32_t mouseyaxismode = -1;
 
+nnb_tickmouse_t g_inputMouse;
+
 void P_GetInput(int snum, bool uncapped)
 {
     static ControlInfo info;
@@ -2144,6 +2167,7 @@ void P_GetInput(int snum, bool uncapped)
         localInput.extbits |= (EXTBIT_CHAT);
 
         dyaw = 0;
+        g_inputMouse = {};
         return;
     }
 
@@ -2191,13 +2215,12 @@ void P_GetInput(int snum, bool uncapped)
         }
     } 
 
-    if (ud.config.MouseBias)
-    {
-        if (klabs(info.mousex) > klabs(info.mousey))
-            info.mousey = tabledivide32_noinline(info.mousey, ud.config.MouseBias);
-        else
-            info.mousex = tabledivide32_noinline(info.mousex, ud.config.MouseBias);
-    }
+    NNB_FilterMouse(info.mousex, info.mousey, 0, ud.config.MouseBias);
+
+    if (numplayers > 1 && g_netAsyncMode && !uncapped)
+        g_inputMouse.sample(info.mousex, info.mousey, ototalclock, totalclock, TICSPERFRAME);
+    else
+        g_inputMouse = {};
 
     bool running = (ud.runkey_mode) ? (BUTTON(gamefunc_Run) | ud.auto_run) : (ud.auto_run ^ BUTTON(gamefunc_Run));
     input_t tempInput = {};
@@ -2209,11 +2232,11 @@ void P_GetInput(int snum, bool uncapped)
     }
     else
     {
-        tempInput.q16avel = fix16_sadd(tempInput.q16avel, fix16_sdiv(fix16_from_int(info.mousex), F16(32)));
+        tempInput.q16avel = fix16_sadd(tempInput.q16avel, NNB_MouseFixed(info.mousex, 32));
     }
 
     if (g_myAimMode)
-        tempInput.q16horz = fix16_sadd(tempInput.q16horz, fix16_sdiv(fix16_from_int(info.mousey), F16(64)));
+        tempInput.q16horz = fix16_sadd(tempInput.q16horz, NNB_MouseFixed(info.mousey, 64));
     else
         tempInput.fvel = -(info.mousey >> 3);
 
@@ -2366,7 +2389,8 @@ void P_GetInput(int snum, bool uncapped)
     localInput.bits |=   BUTTON(gamefunc_NightVision)     << SK_NIGHTVISION;
     localInput.bits |=   BUTTON(gamefunc_MedKit)          << SK_MEDKIT;
     localInput.bits |=   BUTTON(gamefunc_Center_View)     << SK_CENTER_VIEW;
-    localInput.bits |=   BUTTON(gamefunc_Holster_Weapon)  << SK_HOLSTER;
+    if (gamefunctions[gamefunc_Holster_Weapon][0])
+        localInput.bits |= BUTTON(gamefunc_Holster_Weapon) << SK_HOLSTER;
     localInput.bits |=   BUTTON(gamefunc_Inventory_Left)  << SK_INV_LEFT;
     localInput.bits |=   KB_KeyPressed(sc_Pause)          << SK_PAUSE;
     localInput.bits |=   BUTTON(gamefunc_Quick_Kick)      << SK_QUICK_KICK;
@@ -2375,7 +2399,8 @@ void P_GetInput(int snum, bool uncapped)
     localInput.bits |=   BUTTON(gamefunc_Jetpack)         << SK_JETPACK;
     localInput.bits |=   ((int)g_gameQuit)                << SK_GAMEQUIT;
     localInput.bits |=   BUTTON(gamefunc_Inventory_Right) << SK_INV_RIGHT;
-    localInput.bits |=   BUTTON(gamefunc_TurnAround)      << SK_TURNAROUND;
+    if (gamefunctions[gamefunc_TurnAround][0])
+        localInput.bits |= BUTTON(gamefunc_TurnAround) << SK_TURNAROUND;
     localInput.bits |=   BUTTON(gamefunc_Inventory)       << SK_INVENTORY;
     localInput.bits |=   KB_KeyPressed(sc_Escape)         << SK_ESCAPE;
 
@@ -2492,7 +2517,7 @@ void P_GetInput(int snum, bool uncapped)
     {
         int32_t playerAngle = 0;
         if (numplayers > 1)
-            playerAngle = fix16_to_int(predictedPlayer.q16ang);
+            playerAngle = fix16_to_int(Net_InputHeading());
         else
             playerAngle = fix16_to_int(p->q16ang);
 
@@ -2640,11 +2665,14 @@ static int P_DoCounters(DukePlayer_t *p)
         {
             if (p->access_spritenum >= 0)
             {
-                P_ActivateSwitch(snum, p->access_spritenum,1);
-                P_ConsumeKeycard(snum, sprite[p->access_spritenum].pal);
+                if (!oldnet_predicting)
+                {
+                    P_ActivateSwitch(snum, p->access_spritenum,1);
+                    P_ConsumeKeycard(snum, sprite[p->access_spritenum].pal);
+                }
                 p->access_spritenum = -1;
             }
-            else
+            else if (!oldnet_predicting)
             {
                 P_ActivateSwitch(snum, p->access_wallnum,0);
                 P_ConsumeKeycard(snum, wall[p->access_wallnum].pal);
@@ -2845,7 +2873,7 @@ static void P_ProcessWeapon(int playerNum)
             sb_snum &= ~BIT(SK_FIRE);
     }
 
-    if (TEST_SYNC_KEY(sb_snum, SK_HOLSTER))   // 'Holster Weapon
+    if (TEST_SYNC_KEY(sb_snum, SK_HOLSTER) && gamefunctions[gamefunc_Holster_Weapon][0])
     {
         Gv_SetVar(sysVarIDs.RETURN, 0, p->i, playerNum);
 
@@ -3810,7 +3838,7 @@ static void P_DoJetpack(int const playerNum, int const playerBits, int const pla
         p->pos.z = actor[p->i].ceilingz + (18 << 8);
 }
 
-void P_ProcessInput(int snum)
+void P_ProcessInput(int snum, int *touchedSprite)
 {
     if (g_netServerDedicated && snum == connecthead)
         return;
@@ -4649,6 +4677,8 @@ HORIZONLY:
         if (p->jetpack_on == 0 && sectorLotag != ST_2_UNDERWATER && sectorLotag != ST_1_ABOVE_WATER && shrunk)
             p->pos.z += 32 << 8;
 
+        if (touchedSprite && moveResult >= 49152)
+            *touchedSprite = moveResult & (MAXSPRITES - 1);
         if (moveResult)
             P_CheckTouchDamage(p, moveResult);
     }

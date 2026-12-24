@@ -5738,8 +5738,8 @@ HandleWeaponAutoSwitch(PLAYERp pp, int Weapon)
         DamageData[Weapon].Init(pp);
 }
 
-#define ITEMFLASHAMT  -8
-#define ITEMFLASHCLR  144
+#define ITEMFLASHAMT  (CommEnabled ? kNetPickupFlashAmount : -8)
+#define ITEMFLASHCLR  kPickupFlashColor
 int
 DoGet(short SpriteNum)
 {

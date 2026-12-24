@@ -669,6 +669,8 @@ void CONFIG_SetDefaults()
 #endif
 }
 
+char g_exMenuName[11];
+
 int CONFIG_ReadSetup()
 {
     //char tempbuf[1024];
@@ -701,6 +703,12 @@ int CONFIG_ReadSetup()
 
     SCRIPT_GetNumber(scripthandle, "Setup", "ForceSetup", &gSetup.forcesetup);
     SCRIPT_GetNumber(scripthandle, "Setup", "NoAutoLoad", &gSetup.noautoload);
+    char *name = nullptr;
+    if (!SCRIPT_GetStringPtr(scripthandle, "Comm Setup", "PlayerName", &name) && name)
+    {
+        Bstrncpyz(g_exMenuName, name, sizeof(g_exMenuName));
+        Xfree(name);
+    }
 
     int32_t cachesize;
     SCRIPT_GetNumber(scripthandle, "Setup", "CacheSize", &cachesize);
@@ -1172,7 +1180,8 @@ void CONFIG_WriteSetup(uint32_t flags)
         }
     }
 
-    //SCRIPT_PutString(ud.config.scripthandle, "Comm Setup","PlayerName",&szPlayerName[0]);
+    if (g_exMenuName[0])
+        SCRIPT_PutString(scripthandle, "Comm Setup", "PlayerName", g_exMenuName);
 
     //SCRIPT_PutString(ud.config.scripthandle, "Comm Setup","RTSName",&ud.rtsname[0]);
 

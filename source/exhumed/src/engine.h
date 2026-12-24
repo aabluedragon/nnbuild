@@ -71,6 +71,8 @@ int movesprite(short spritenum, int dx, int dy, int dz, int ceildist, int flordi
 void overwritesprite(int thex, int they, short tilenum, signed char shade, char stat, char dapalnum);
 void precache();
 void resettiming();
+int PrintHudLines(int row, const char *text, int lastRow);
+void PrintMenuField(int y, int width, const char *text);
 void printext(int x, int y, const char* buffer, short tilenum);
 void kensetpalette(unsigned char *vgapal);
 

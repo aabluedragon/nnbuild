@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbconmove.h"    // NNBuild: and move as the match's would
+#include "nnbtickinput.h"
 #include "demo.h"
 
 #ifdef __ANDROID__
@@ -1898,7 +1899,13 @@ static void Proj_HideShown(int const playerNum, bool const blood, int const a, i
 // them there. Then they are where they were, and what the shot did stays.
 int A_Shoot(int const spriteNum, int projecTile)
 {
+    if ((unsigned)spriteNum >= MAXSPRITES || (unsigned)projecTile >= MAXTILES)
+        return -1;
     spritetype const *const pSprite   = &sprite[spriteNum];
+    if ((unsigned)pSprite->sectnum >= (unsigned)numsectors || (unsigned)pSprite->picnum >= MAXTILES)
+        return -1;
+    if (pSprite->picnum == APLAYER && ((unsigned)pSprite->yvel >= MAXPLAYERS || !g_player[pSprite->yvel].ps))
+        return -1;
     int const               playerNum = (pSprite->picnum == APLAYER) ? P_GetP(pSprite) : -1;
 
     if (ud.multimode < 2 || (unsigned)playerNum >= MAXPLAYERS || g_player[playerNum].ps->i != spriteNum || !A_ShotHitsAtOnce(projecTile))
@@ -3808,12 +3815,10 @@ enddisplayweapon:
 }
 
 // NNBuild: the angle this player's walking (and driving) input is turned by.
-// In a match, the one its view has (the prediction's, myang): the match's
-// comes a round trip later, so while turning one walked where one had faced a
-// moment ago, like a cart behind the view. Duke uses its predicted player.
+// Include any outstanding local turn that the camera already shows.
 static inline int16_t P_InputAngle(DukePlayer_t const *pPlayer)
 {
-    return fix16_to_int(numplayers > 1 && !P_Spectates(myconnectindex) ? myang : pPlayer->q16ang);
+    return fix16_to_int(numplayers > 1 && !P_Spectates(myconnectindex) ? Net_InputHeading() : pPlayer->q16ang);
 }
 
 
@@ -3829,6 +3834,16 @@ static inline int16_t P_InputAngle(DukePlayer_t const *pPlayer)
 int32_t g_myAimMode = 0, g_myAimStat = 0, g_oldAimStat = 0;
 int32_t mouseyaxismode = -1;
 
+nnb_tickmouse_t g_inputMouse;
+
+static void P_ShareMouseInput(ControlInfo &info)
+{
+    if (Net_AsyncPlayer() || (g_netServer && g_netAsyncMode))
+        g_inputMouse.sample(info.mousex, info.mousey, ototalclock, totalclock, TICSPERFRAME);
+    else
+        g_inputMouse = {};
+}
+
 void P_GetInput(int playerNum)
 {
     auto const pPlayer = g_player[playerNum].ps;
@@ -3836,6 +3851,7 @@ void P_GetInput(int playerNum)
 
     if ((pPlayer->gm & (MODE_MENU|MODE_TYPE)) || (ud.pause_on && !KB_KeyPressed(sc_Pause)))
     {
+        g_inputMouse = {};
         if (!(pPlayer->gm&MODE_MENU))
             CONTROL_GetInput(&info);
 
@@ -3865,26 +3881,9 @@ void P_GetInput(int playerNum)
 
     CONTROL_GetInput(&info);
 
-    if (ud.config.MouseDeadZone)
-    {
-        if (info.mousey > 0)
-            info.mousey = max(info.mousey - ud.config.MouseDeadZone, 0);
-        else if (info.mousey < 0)
-            info.mousey = min(info.mousey + ud.config.MouseDeadZone, 0);
+    NNB_FilterMouse(info.mousex, info.mousey, ud.config.MouseDeadZone, ud.config.MouseBias);
 
-        if (info.mousex > 0)
-            info.mousex = max(info.mousex - ud.config.MouseDeadZone, 0);
-        else if (info.mousex < 0)
-            info.mousex = min(info.mousex + ud.config.MouseDeadZone, 0);
-    }
-
-    if (ud.config.MouseBias)
-    {
-        if (klabs(info.mousex) > klabs(info.mousey))
-            info.mousey = tabledivide32_noinline(info.mousey, ud.config.MouseBias);
-        else
-            info.mousex = tabledivide32_noinline(info.mousex, ud.config.MouseBias);
-    }
+    P_ShareMouseInput(info);
 
     // JBF: Run key behaviour is selectable
     int const playerRunning = (ud.runkey_mode) ? (BUTTON(gamefunc_Run) | ud.auto_run) : (ud.auto_run ^ BUTTON(gamefunc_Run));
@@ -3910,18 +3909,18 @@ void P_GetInput(int playerNum)
     }
     else
     {
-        input.q16avel = fix16_div(fix16_from_int(info.mousex), F16(32));
+        input.q16avel = NNB_MouseFixed(info.mousex, 32);
         input.q16avel += fix16_from_int(info.dyaw * analogTurnAmount / (analogExtent >> 1));
     }
 
     if (g_myAimMode)
-        input.q16horz = fix16_div(fix16_from_int(info.mousey), F16(64));
+        input.q16horz = NNB_MouseFixed(info.mousey, 64);
     else
         input.fvel = -(info.mousey >> 6);
 
     if (ud.mouseflip) input.q16horz = -input.q16horz;
 
-    input.q16horz -= fix16_from_int(info.dpitch) / analogExtent * analogTurnAmount;
+    input.q16horz -= NNB_ScaleInput(info.dpitch, 65536 * analogTurnAmount, analogExtent);
     input.svel -= clamp(info.dx * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
     input.fvel -= clamp(info.dz * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
 
@@ -4223,6 +4222,7 @@ void P_GetInputMotorcycle(int playerNum)
 
     if ((pPlayer->gm & (MODE_MENU|MODE_TYPE)) || (ud.pause_on && !KB_KeyPressed(sc_Pause)))
     {
+        g_inputMouse = {};
         if (!(pPlayer->gm&MODE_MENU))
             CONTROL_GetInput(&info);
 
@@ -4252,26 +4252,9 @@ void P_GetInputMotorcycle(int playerNum)
 
     CONTROL_GetInput(&info);
 
-    if (ud.config.MouseDeadZone)
-    {
-        if (info.mousey > 0)
-            info.mousey = max(info.mousey - ud.config.MouseDeadZone, 0);
-        else if (info.mousey < 0)
-            info.mousey = min(info.mousey + ud.config.MouseDeadZone, 0);
+    NNB_FilterMouse(info.mousex, info.mousey, ud.config.MouseDeadZone, ud.config.MouseBias);
 
-        if (info.mousex > 0)
-            info.mousex = max(info.mousex - ud.config.MouseDeadZone, 0);
-        else if (info.mousex < 0)
-            info.mousex = min(info.mousex + ud.config.MouseDeadZone, 0);
-    }
-
-    if (ud.config.MouseBias)
-    {
-        if (klabs(info.mousex) > klabs(info.mousey))
-            info.mousey = tabledivide32_noinline(info.mousey, ud.config.MouseBias);
-        else
-            info.mousex = tabledivide32_noinline(info.mousex, ud.config.MouseBias);
-    }
+    P_ShareMouseInput(info);
 
     // JBF: Run key behaviour is selectable
     int const playerRunning = (ud.runkey_mode) ? (BUTTON(gamefunc_Run) | ud.auto_run) : (ud.auto_run ^ BUTTON(gamefunc_Run));
@@ -4281,14 +4264,14 @@ void P_GetInputMotorcycle(int playerNum)
 
     input_t input {};
 
-    input.q16avel = fix16_div(fix16_from_int(info.mousex), F16(32));
+    input.q16avel = NNB_MouseFixed(info.mousex, 32);
     input.q16avel += fix16_from_int(info.dyaw * analogTurnAmount / (analogExtent >> 1));
 
-    input.q16horz = fix16_div(fix16_from_int(info.mousey), F16(64));
+    input.q16horz = NNB_MouseFixed(info.mousey, 64);
 
     if (ud.mouseflip) input.q16horz = -input.q16horz;
 
-    input.q16horz -= fix16_from_int(info.dpitch) / analogExtent * analogTurnAmount;
+    input.q16horz -= NNB_ScaleInput(info.dpitch, 65536 * analogTurnAmount, analogExtent);
     input.svel -= info.dx * keyMove / analogExtent;
     input.fvel -= info.dz * keyMove / analogExtent;
 
@@ -4525,6 +4508,7 @@ void P_GetInputBoat(int playerNum)
 
     if ((pPlayer->gm & (MODE_MENU|MODE_TYPE)) || (ud.pause_on && !KB_KeyPressed(sc_Pause)))
     {
+        g_inputMouse = {};
         if (!(pPlayer->gm&MODE_MENU))
             CONTROL_GetInput(&info);
 
@@ -4554,26 +4538,9 @@ void P_GetInputBoat(int playerNum)
 
     CONTROL_GetInput(&info);
 
-    if (ud.config.MouseDeadZone)
-    {
-        if (info.mousey > 0)
-            info.mousey = max(info.mousey - ud.config.MouseDeadZone, 0);
-        else if (info.mousey < 0)
-            info.mousey = min(info.mousey + ud.config.MouseDeadZone, 0);
+    NNB_FilterMouse(info.mousex, info.mousey, ud.config.MouseDeadZone, ud.config.MouseBias);
 
-        if (info.mousex > 0)
-            info.mousex = max(info.mousex - ud.config.MouseDeadZone, 0);
-        else if (info.mousex < 0)
-            info.mousex = min(info.mousex + ud.config.MouseDeadZone, 0);
-    }
-
-    if (ud.config.MouseBias)
-    {
-        if (klabs(info.mousex) > klabs(info.mousey))
-            info.mousey = tabledivide32_noinline(info.mousey, ud.config.MouseBias);
-        else
-            info.mousex = tabledivide32_noinline(info.mousex, ud.config.MouseBias);
-    }
+    P_ShareMouseInput(info);
 
     // JBF: Run key behaviour is selectable
     int const playerRunning = (ud.runkey_mode) ? (BUTTON(gamefunc_Run) | ud.auto_run) : (ud.auto_run ^ BUTTON(gamefunc_Run));
@@ -4583,14 +4550,14 @@ void P_GetInputBoat(int playerNum)
 
     input_t input {};
 
-    input.q16avel = fix16_div(fix16_from_int(info.mousex), F16(32));
+    input.q16avel = NNB_MouseFixed(info.mousex, 32);
     input.q16avel += fix16_from_int(info.dyaw * analogTurnAmount / (analogExtent >> 1));
 
-    input.q16horz = fix16_div(fix16_from_int(info.mousey), F16(64));
+    input.q16horz = NNB_MouseFixed(info.mousey, 64);
 
     if (ud.mouseflip) input.q16horz = -input.q16horz;
 
-    input.q16horz -= fix16_from_int(info.dpitch) / analogExtent * analogTurnAmount;
+    input.q16horz -= NNB_ScaleInput(info.dpitch, 65536 * analogTurnAmount, analogExtent);
     input.svel -= info.dx * keyMove / analogExtent;
     input.fvel -= info.dz * keyMove / analogExtent;
 
@@ -4862,26 +4829,7 @@ void P_DHGetInput(int const playerNum)
 
     CONTROL_GetInput(&info);
 
-    if (ud.config.MouseDeadZone)
-    {
-        if (info.mousey > 0)
-            info.mousey = max(info.mousey - ud.config.MouseDeadZone, 0);
-        else if (info.mousey < 0)
-            info.mousey = min(info.mousey + ud.config.MouseDeadZone, 0);
-
-        if (info.mousex > 0)
-            info.mousex = max(info.mousex - ud.config.MouseDeadZone, 0);
-        else if (info.mousex < 0)
-            info.mousex = min(info.mousex + ud.config.MouseDeadZone, 0);
-    }
-
-    if (ud.config.MouseBias)
-    {
-        if (klabs(info.mousex) > klabs(info.mousey))
-            info.mousey = tabledivide32_noinline(info.mousey, ud.config.MouseBias);
-        else
-            info.mousex = tabledivide32_noinline(info.mousex, ud.config.MouseBias);
-    }
+    NNB_FilterMouse(info.mousex, info.mousey, ud.config.MouseDeadZone, ud.config.MouseBias);
 
     // JBF: Run key behaviour is selectable
     int const playerRunning = (ud.runkey_mode) ? (BUTTON(gamefunc_Run) | ud.auto_run) : (ud.auto_run ^ BUTTON(gamefunc_Run));
@@ -4906,18 +4854,18 @@ void P_DHGetInput(int const playerNum)
     }
     else
     {
-        input.q16avel = fix16_div(fix16_from_int(info.mousex), F16(32));
-        input.q16avel += fix16_from_int(info.dyaw) / analogExtent * (analogTurnAmount << 1);
+        input.q16avel = NNB_MouseFixed(info.mousex, 32);
+        input.q16avel += NNB_ScaleInput(info.dyaw, 65536 * (analogTurnAmount << 1), analogExtent);
     }
 
     if (g_myAimMode)
-        input.q16horz = fix16_div(fix16_from_int(info.mousey), F16(64));
+        input.q16horz = NNB_MouseFixed(info.mousey, 64);
     else
         input.fvel = -(info.mousey >> 6);
 
     if (ud.mouseflip) input.q16horz = -input.q16horz;
 
-    input.q16horz -= fix16_from_int(info.dpitch) / analogExtent * analogTurnAmount;
+    input.q16horz -= NNB_ScaleInput(info.dpitch, 65536 * analogTurnAmount, analogExtent);
     input.svel -= clamp(info.dx * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
     input.fvel -= clamp(info.dz * keyMove / CONTROL_ANALOGFULL, -keyMove, keyMove);
 
@@ -6025,15 +5973,16 @@ void P_FragPlayer(int playerNum)
                 g_player[playerNum].frags[playerNum]++;  // deaths
             }
 
-            if (playerNum == screenpeek)
+            // Reserved CON strings hold placeholders on peers that took the
+            // kill from a snapshot. Keep the formatted line in the local HUD.
+            if (ud.fta_on && (screenpeek == playerNum || screenpeek == pPlayer->frag_ps))
             {
-                Bsprintf(apStrings[QUOTE_RESERVED], "Killed by %s", &g_player[pPlayer->frag_ps].user_name[0]);
-                P_DoQuote(QUOTE_RESERVED, pPlayer);
-            }
-            else
-            {
-                Bsprintf(apStrings[QUOTE_RESERVED2], "Killed %s", &g_player[playerNum].user_name[0]);
-                P_DoQuote(QUOTE_RESERVED2, g_player[pPlayer->frag_ps].ps);
+                char line[64];
+                if (screenpeek == playerNum)
+                    Bsnprintf(line, sizeof(line), "Killed by %s", g_player[pPlayer->frag_ps].user_name);
+                else
+                    Bsnprintf(line, sizeof(line), "Killed %s", g_player[playerNum].user_name);
+                G_AddUserQuote(line);
             }
 
             if (ud.obituaries)
@@ -6048,7 +5997,7 @@ void P_FragPlayer(int playerNum)
             if (actor[pPlayer->i].picnum != APLAYERTOP)
             {
                 pPlayer->fraggedself++;
-                if ((unsigned)pPlayer->wackedbyactor < MAXTILES && A_CheckEnemyTile(sprite[pPlayer->wackedbyactor].picnum))
+                if ((unsigned)pPlayer->wackedbyactor < MAXSPRITES && A_CheckEnemyTile(sprite[pPlayer->wackedbyactor].picnum))
                     Bsprintf(tempbuf, apStrings[OBITQUOTEINDEX + (krand2() % g_numObituaries)], "A monster",
                              &g_player[playerNum].user_name[0]);
                 else if (actor[pPlayer->i].picnum == NUKEBUTTON)

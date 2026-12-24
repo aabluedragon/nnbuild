@@ -4,8 +4,10 @@
 #include "duke3d.h"
 #include "oldnet.h"
 #include "net_predict.h"
+#include "nnbmouseview_eduke.h"
 #include "viewtrace.h"
 #include "nnbzeroping.h"
+#include "nnbcontact.h"
 
 // Without initializing value as done here, menu sounds might be missing.
 int32_t oldnet_predictcontext = NOT_PREDICTABLE;
@@ -126,6 +128,65 @@ static void Net_PredictWhere(DukePlayer_t const *p, nnb_predictat_t *at)
 // These are its rules for the jump, applied at the same point of the tick
 // to the predicted player and its own copy of the per-player variable.
 static bool const s_predLogOn = getenv("NNB_PREDLOG") != nullptr;   // testing aid (below)
+
+// Fury's touch event pushes furniture, then its actor tick moves it and
+// damps the impulse. Leaving the collider at its last confirmed position
+// made every pending step hit it again. Only move the prediction's sprites
+// and journaled variables. Damage, sounds and debris belong to the game.
+static void Net_PredictFuryProps(DukePlayer_t const *p, int touchedSprite)
+{
+    for (int i = headspritestat[STAT_ACTOR]; i >= 0; i = nextspritestat[i])
+    {
+        auto const &s = sprite[i];
+        if (!(s.cstat & CSTAT_SPRITE_BLOCK) || (unsigned)s.sectnum >= (unsigned)numsectors ||
+            (unsigned)s.picnum >= MAXTILES || klabs(s.x - p->pos.x) > 1280 || klabs(s.y - p->pos.y) > 1280)
+            continue;
+
+        auto const get = [i](char const *name) { return Gv_GetVarByLabel(name, 0, i, myconnectindex); };
+        if (get("actor_moveable") != 1 || A_CheckEnemySprite(&sprite[i]))
+            continue;
+
+        int const weight = max(1, get("prop_heavy"));
+        int const damping = get("prop_adjustmass");
+        // Aftershock's bike script adds a second impulse even when walking.
+        bool const bikeScript = i == touchedSprite && Gv_GetVarByLabel("p_input_bike", INT32_MIN, i, myconnectindex) != INT32_MIN;
+        auto const moveAxis = [&](char const *name, int32_t velocity) {
+            int const previous = get(name);
+            int64_t speed = previous;
+            if (i == touchedSprite)
+            {
+                auto const impulse = [&](int shift) {
+                    int const push = (velocity >> shift) / weight;
+                    return klabs(push) >= 2 ? push : 0;
+                };
+                speed += impulse(15);
+                if (bikeScript)
+                    speed += impulse(14);
+            }
+            speed /= weight;
+            if (!speed && !previous)
+                return 0;
+            // A_MoveSprite converts movement to fixed point for clipmove.
+            int const limit = INT32_MAX / (TICSPERFRAME << 11);
+            speed = clamp<int64_t>(speed, -limit, limit);
+            int const next = damping > 0 ? speed * damping / (1LL + damping) : speed >> 1;
+            Gv_SetVarByLabel(name, klabs(next) >= 2 ? next : 0, i, myconnectindex);
+            return (int)speed;
+        };
+        int const dx = moveAxis("actor_moveable_xv", p->vel.x);
+        int const dy = moveAxis("actor_moveable_yv", p->vel.y);
+        if (!dx && !dy)
+            continue;
+
+        // The player is nonblocking for its own clipmove, but a prop must
+        // still collide with that body when it moves.
+        int const saved = sprite[p->i].cstat;
+        sprite[p->i].cstat = original_sprite[p->i].cstat;
+        A_MoveSprite(i, dx, dy, 0, CLIPMASK0);
+        sprite[p->i].cstat = saved;
+    }
+}
+
 static void Net_PredictFuryPlayerScript(DukePlayer_t *const p)
 {
     int const playerNum = myconnectindex;
@@ -449,8 +510,13 @@ static void Net_ProcessPrediction(int32_t tick, nnb_predictat_t *at)
     if (ud.pause_on == 0)
     {
         //X_OnEvent(EVENT_FAKEDOMOVETHINGS, g_player[myconnectindex].ps->i, myconnectindex, -1);
-        P_ProcessInput(myconnectindex);
+        int touchedSprite = -1;
+        P_ProcessInput(myconnectindex, &touchedSprite);
+        if (FURY)
+            Net_PredictFuryProps(&predictedPlayer, touchedSprite);
         G_MovePlayerSprite(myconnectindex);
+        if (!FURY)
+            P_PredictAccessSwitch(myconnectindex);
         if (NNB_ZpShown() & NNB_ZPF_ENVIRONMENT)
             G_PredictWaterTransport(myconnectindex);   // under water and out at once (--zeroping environment)
         if (FURY)
@@ -491,7 +557,7 @@ static void Net_WatchJournal(int id);
 
 // The match run ahead's log (gamevars.h): every write, the first value of a
 // cell last in, taken back last.
-bool g_gvAheadLog, g_gvLiveNoActors;
+bool g_gvAheadLog, g_localPredictionCheckpoint;
 struct AheadUndo
 {
     int32_t id, sprite;
@@ -567,8 +633,26 @@ static void Net_ActorJournalReset(void)
     s_actorCopied.clear();
 }
 
+static nnb_poseaim_t g_poseAim;
+static bool s_repredictTrigger;
+
+void Net_PostponeTrigger(int32_t tick)
+{
+    NNB_Zp().effects.postpone(tick);
+    if (movefifoplc <= tick && tick < g_dukePredict.cursor)
+        s_repredictTrigger = true;
+}
+
+fix16_t Net_InputHeading(void)
+{
+    return g_poseAim.aim.heading(predictedPlayer.q16ang);
+}
+
 static void Net_ResetPredictionData(void)
 {
+    s_repredictTrigger = false;
+    g_poseAim = {};
+    Net_CaptureAim(g_poseAim, g_dukePredict.cursor);
     DukePlayer_t *p  = g_player[myconnectindex].ps;
     NNB_ZpBegin(movefifoplc);
     predictedPlayer  = *p;
@@ -612,6 +696,14 @@ struct PredictionView
 };
 
 static nnb_predictease_t g_predictionEase;
+static nnb_drawfraction_t g_cameraFraction;
+static nnb_drawgap_t g_cameraGap;
+static nnb_drawaim_t g_cameraAim;
+
+int Net_CameraRatio(int ratio)
+{
+    return NNB_PredictDrawRatio(g_cameraFraction, g_dukePredict.cursor, (int32_t)ototalclock, ratio);
+}
 
 static PredictionView Net_PredictionView(void)
 {
@@ -637,7 +729,10 @@ static void Net_EasePredictionChange(PredictionView const &before)
     // player's new movement still appears at once.
     nnb_predictview_t const b = { before.tick, { before.from.x, before.from.y, before.from.z }, { before.to.x, before.to.y, before.to.z } };
     nnb_predictview_t const a = { after.tick, { after.from.x, after.from.y, after.from.z }, { after.to.x, after.to.y, after.to.z } };
-    if (NNB_PredictEaseChange(&g_predictionEase, timerGetFractionalTicks(), &b, &a, calc_smoothratio(totalclock, ototalclock), 1024, 64 << 8))
+    auto fraction = g_cameraFraction;
+    int const ratio = NNB_PredictDrawRatio(fraction, after.tick, (int32_t)ototalclock, calc_smoothratio(totalclock, ototalclock));
+    if (NNB_PredictEaseChange(&g_predictionEase, timerGetClockSampleMs(), &b, &a, ratio, 1024, 64 << 8,
+                              fraction.sameInput(movefifoplc)))
     {
         viewtrace_correction(after.tick);
         // Testing aid: NNB_PREDLOG=1 says what each correction moved, where
@@ -660,9 +755,46 @@ static void Net_EasePredictionChange(PredictionView const &before)
     }
 }
 
-void Net_EaseCamera(vec3_t &pos, int16_t &sectnum)
+void Net_EaseCamera(vec3_t &pos, int16_t &sectnum, fix16_t &ang, fix16_t &horiz)
 {
-    NNB_PredictEaseCamera(&g_predictionEase, timerGetFractionalTicks(), &pos.x, &pos.y, &pos.z, &sectnum);
+    double const now = timerGetClockSampleMs();
+    nnb_viewpath_t const path{pos.x, pos.y};
+    NNB_PredictEaseCamera(&g_predictionEase, now, &pos.x, &pos.y, &pos.z, &sectnum);
+    if (predictedPlayer.dead_flag || predictedPlayer.transporter_hold || predictedPlayer.newowner >= 0)
+    {
+        g_cameraGap = {};
+        g_cameraAim = {};
+    }
+    else
+    {
+        auto const &p = predictedPlayer;
+        NNB_PredictDrawAim(g_cameraAim, g_dukePredict.cursor, now, g_cameraFraction.ratio, p.oq16ang, p.q16ang,
+                           p.oq16horiz + p.oq16horizoff, p.q16horiz + p.q16horizoff, ang, horiz,
+                           g_poseAim.aim);
+        bool liveMouse = false;
+        if (g_poseAim.tick >= 0 && !(ud.gm & (MODE_MENU | MODE_TYPE)) && !ud.limit_hit && !ud.pause_on)
+        {
+            bool const trip = (unsigned)p.curr_weapon < MAX_WEAPONS && p.kickback_pic > 1 && p.kickback_pic < 4
+                           && *aplWeaponWorksLike[p.curr_weapon] == TRIPBOMB_WEAPON;
+            bool const turn = !BUTTON(gamefunc_Strafe) && !p.fist_incs && !p.hard_landing && !p.access_incs && !p.knee_incs && !trip;
+            bool const underwater = (unsigned)p.cursectnum < MAXSECTORS && sector[p.cursectnum].lotag == ST_2_UNDERWATER;
+            liveMouse = NNB_DrawLocalMouse(g_cameraAim, g_poseAim.tick == g_player[myconnectindex].movefifoend,
+                                           g_cameraFraction.ratio, 0, turn, underwater, ang, horiz);
+        }
+        auto const &body = originalPlayer ? *originalPlayer : p;
+        NNB_PredictDrawGap(g_cameraGap, g_dukePredict.cursor, 1000. / REALGAMETICSPERSEC,
+                           pos.x, pos.y, pos.z, ang, horiz, sectnum, !liveMouse, 0,
+                           { movefifoplc, body.i, body.pos.x, body.pos.y, body.pos.z },
+                           { p.pos.x - (double)p.opos.x, p.pos.y - (double)p.opos.y });
+        path.clip(g_cameraGap, pos.x, pos.y, pos.z, sectnum, [&](auto block) {
+            for (int PLAYING_PLAYERS(i))
+            {
+                auto const *other = g_player[i].ps;
+                if (i != myconnectindex && other && !other->dead_flag && (unsigned)other->i < MAXSPRITES)
+                    block(sprite[other->i]);
+            }
+        });
+    }
 }
 
 void Net_CorrectPrediction(void)
@@ -682,9 +814,6 @@ void Net_CorrectPrediction(void)
 #endif
 
     // Save some crap for interpolation or bugfixing purposes.
-    auto oq16ang      = predictedPlayer.oq16ang;
-    auto oq16horiz    = predictedPlayer.oq16horiz;
-    auto oq16horizoff = predictedPlayer.oq16horizoff;
     auto orotscrnang  = predictedPlayer.orotscrnang;
     auto olook_ang    = predictedPlayer.olook_ang;
     auto scream_voice = predictedPlayer.scream_voice;
@@ -722,21 +851,14 @@ void Net_CorrectPrediction(void)
         }
     }
 
-    // Annoying Hacks to stop clobbering. Will need to figure out better ways to fix these.
-    // If that's even possible given this mess. May just be the poison we need.
     predictedPlayer.scream_voice = scream_voice;
 
     Net_EasePredictionChange(view);
 
-    if (p->oq16ang != p->q16ang)
-        predictedPlayer.oq16ang = oq16ang;
-
-    if (p->oq16horiz != p->q16horiz)
-        predictedPlayer.oq16horiz = oq16horiz;
-
-    if (p->oq16horizoff != p->q16horizoff)
-        predictedPlayer.oq16horizoff = oq16horizoff;
-
+    // Keep an already displayed tick's interpolation origin. If replay moved
+    // to a different tick, its own previous angle starts that tick's turn.
+    if (view.tick != g_dukePredict.cursor)
+        return;
     if (p->orotscrnang != p->rotscrnang)
         predictedPlayer.orotscrnang = orotscrnang;
 
@@ -805,32 +927,38 @@ static void Net_InitializePredictionData(void)
 
 void Net_InitializePrediction(void)
 {
+    g_cameraFraction = {};
+    g_cameraGap = {};
+    g_cameraAim = {};
     Net_ForgetFuryDraw();
     NNB_PredictEaseStop(&g_predictionEase);
     Net_InitializePredictionData();
 }
 
-// Re-predict the local input head before drawing a state received in place.
+// Re-predict the local input head after a state or input replacement.
 // The old and new paths are compared at the same tick, even when a snapshot
 // arrived between simulation ticks or the client rewound to take it.
-void Net_InitializePredictionKeepView(void)
+static void Net_RepredictKeepView(bool newState)
 {
     auto const view = Net_PredictionView();
-    NNB_PredictReset(&g_dukePredict, movefifoplc);
+    if (newState)
+        NNB_PredictReset(&g_dukePredict, movefifoplc);
+    else
+        NNB_PredictRestartFrom(&g_dukePredict, movefifoplc);
     if (Net_PredictionOff() || (g_player[myconnectindex].ps == NULL))
         return;
-    auto const oq16ang      = predictedPlayer.oq16ang;
-    auto const oq16horiz    = predictedPlayer.oq16horiz;
-    auto const oq16horizoff = predictedPlayer.oq16horizoff;
     auto const orotscrnang  = predictedPlayer.orotscrnang;
     auto const olook_ang    = predictedPlayer.olook_ang;
     auto const scream_voice = predictedPlayer.scream_voice;
-    Net_InitializePredictionData();
-    predictedPlayer.oq16ang      = oq16ang;
-    predictedPlayer.oq16horiz    = oq16horiz;
-    predictedPlayer.oq16horizoff = oq16horizoff;
-    predictedPlayer.orotscrnang  = orotscrnang;
-    predictedPlayer.olook_ang    = olook_ang;
+    if (newState)
+        Net_InitializePredictionData();
+    else
+        Net_ResetPredictionData();
+    if (view.tick == movefifoplc)
+    {
+        predictedPlayer.orotscrnang  = orotscrnang;
+        predictedPlayer.olook_ang    = olook_ang;
+    }
     predictedPlayer.scream_voice = scream_voice;
     if (view.tick > movefifoplc)
         Net_DoPrediction(PREDICTSTATE_CORRECT, view.tick);
@@ -839,6 +967,11 @@ void Net_InitializePredictionKeepView(void)
     if (view.sprite != predictedPlayer.i || (view.dead == 0) != (predictedPlayer.dead_flag == 0))
         Net_ForgetFuryDraw();
     Net_EasePredictionChange(view);
+}
+
+void Net_InitializePredictionKeepView(void)
+{
+    Net_RepredictKeepView(true);
 }
 
 void Net_UsePredictedPointers(void)
@@ -1245,6 +1378,14 @@ void Net_DoPrediction(int state, int32_t endTick)
     if (Net_PredictionOff())
         return;
 
+    // A packet can remove a predicted trigger and put it on a later
+    // tick before the simulation advances. Extending the stale weapon
+    // state fired both shots in a single pass. Rebuild just the interval
+    // already predicted, then process genuinely new input normally.
+    if (state == PREDICTSTATE_PROCESS && s_repredictTrigger &&
+        g_dukePredict.cursor < min(endTick, g_player[myconnectindex].movefifoend))
+        Net_RepredictKeepView(false);
+
     extern void G_StateLeakCheck(bool after, int kind, char const *tag);   // testing aid: NNB_STATELEAK
     G_StateLeakCheck(false, 2, state == PREDICTSTATE_CORRECT ? "correct" : "predict");
     struct LeakAfter { int s; ~LeakAfter() { G_StateLeakCheck(true, 2, s == PREDICTSTATE_CORRECT ? "correct" : "predict"); } } leakAfter{ state };
@@ -1277,6 +1418,7 @@ void Net_DoPrediction(int state, int32_t endTick)
 
     // Process
     NNB_PredictAdvance(&g_dukePredict, min(endTick, g_player[myconnectindex].movefifoend), Net_ProcessPrediction);
+    Net_CaptureAim(g_poseAim, g_dukePredict.cursor);
     // -------
 
     Net_SwapPredictedLinkedLists();

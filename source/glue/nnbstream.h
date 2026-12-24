@@ -3,16 +3,15 @@
 // Redneck Rampage, Exhumed).
 //
 // State sync (nnbresync.h, 1.0.39) sent the host's state to a player whose
-// check values differed, on asking. Here nobody asks and nothing is checked:
+// check values differed, on asking. The stream runs without requests:
 // several times a second the host writes its state down and every player
 // gets what changed in it. A player's machine still runs the game's logic on
 // the inputs the host sends (that is where its sounds, its messages and the
 // ticks between two states come from: the games decide inside their logic
 // what the local player hears and sees), but whatever that works out is
-// replaced by the host's state as soon as the next one is here. So a
-// difference between a player and the host cannot last longer than a tenth of
-// a second, whatever caused it, and the host may decide things the players'
-// machines cannot work out themselves.
+// replaced by the host's state as soon as the next one is applied. A
+// difference in the checks can bring that state forward when writing or
+// sending large states has slowed the stream down.
 //
 // Two lanes:
 //
@@ -62,6 +61,8 @@
 
 #include "nnbresync.h"
 #include "nnbsynccheck.h"
+#include "nnbstreamtiming.h"
+#include "nnbzpledger.h"
 
 enum
 {
@@ -77,7 +78,6 @@ enum
     NNB_STREAM_MAXSPARES = 6,          // (NNB_STREAM_MAXFRAGS in groups)
     NNB_STREAM_HZ = 10,                // states a second, unless the host says otherwise
     NNB_STREAM_MAXHZ = 60,
-    NNB_STREAM_BUDGET = 15,            // percent of the host's time that may go into it
     NNB_STREAM_KB = 48,                // KB a second to one player at most, unless the host says otherwise
     NNB_STREAM_REKEY_BYTES = 500,      // snapshots grown by this much at least (and by half) since their key: a new key,
     NNB_STREAM_REKEY_PAYS_MS = 3000,   // ... if what it saves in this long is more than it costs,
@@ -86,13 +86,10 @@ enum
     NNB_STREAM_KEY_ANSWER_MS = 8000,   // a key sent and not answered for this long is sent again
     NNB_STREAM_KEY_PIECES = 4,         // pieces of a key a player is sent in one round (the inputs travel on the same lane)
     NNB_STREAM_QUEUE = 8,              // snapshots a player keeps until its game gets to their tick
-    NNB_STREAM_JUMP_TICKS = 8,         // this far behind the newest snapshot a player jumps to it
     NNB_STREAM_BACK_TICKS = 6,         // a snapshot of a tick this far gone by is taken, and the ticks since run again
     NNB_STREAM_STALE_MS = 1000,        // nothing taken for this long: an older one is taken too
     NNB_STREAM_STALE_TICKS = 24,       // ... if not older than this
     NNB_STREAM_QUIET_MS = 3000,        // no snapshot taken for this long: the stream is not feeding this player
-    NNB_STREAM_LOAD_PERCENT = 5,       // percent of a player's time that taking states may cost when nothing is wrong
-    NNB_STREAM_LOAD_GAP_MS = 1000,     // ... but one is taken at least this often
     NNB_STREAM_ACK = 0x4b000000,       // DONE's second number for a key: this | epoch << 8 | id
 };
 
@@ -369,7 +366,8 @@ typedef struct
     uint8_t  nextId, epoch;
     bool     mustKey;                 // a new count of ticks: the next state is a key
     nnb_streampeer_t peer[NNB_RESYNC_MAXPLAYERS];
-    uint32_t lastMs, costMs;          // when the last state was written; what that round cost
+    nnb_streamwrite_t writes;
+    uint32_t costMs;                  // what the last round cost
     uint32_t lastBytes;               // the largest snapshot of the last round
     uint32_t firstBytes;              // ... and of the first round against the newest key (what a state costs anyway)
     uint32_t lastKeyBytes;            // ... and of the last round against the newest key
@@ -625,8 +623,8 @@ static inline bool NNB_StreamHostPump(nnb_streamhost_t *h, int count, Game &g, u
 // one is due. (That order is what lets a player take it at its tick: the
 // player has run the tick before from the inputs sent earlier, and cannot
 // run this one before the inputs sent after.) Returns whether datagrams
-// went out (the game flushes its lane then). <sc>: the game's sync check,
-// for the log (how many ticks a player had worked out differently), or NULL.
+// went out (the game flushes its lane then). The optional sync check counts
+// differences and can advance the next scheduled update.
 template <typename Game>
 static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, uint32_t now, const nnb_synccheck_t *sc = nullptr)
 {
@@ -647,16 +645,19 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
 
     // Is a state due? Not more often than asked for, and not more of the
     // host's time than its share, and not more bytes than a line takes.
-    uint32_t every = (uint32_t)(1000 / hz);
-    if (h->costMs * 100 / NNB_STREAM_BUDGET > every)
-        every = h->costMs * 100 / NNB_STREAM_BUDGET;
+    uint32_t const period = (uint32_t)(1000 / hz);
+    uint32_t every = period;
+    uint32_t const forCost = (uint32_t)NNB_StreamBudgetGap(h->costMs, NNB_STREAM_BUDGET);
+    if (forCost > every)
+        every = forCost;
     // (A key that went to a player in the last round counts as well: the
     // budget is for all of the state a player is sent, and in a fight in
     // Blood the keys were a sixth more on top of it.)
     uint32_t const forBytes = (uint32_t)((uint64_t)(h->lastBytes + h->lastKeySent) * 1000 / (uint32_t)NNB_StreamBytesASecond(h));
     if (forBytes > every)
-        every = forBytes > 1000 ? 1000 : forBytes;   // (never fewer than one a second for this)
-    if (h->lastMs && now - h->lastMs < every)
+        every = forBytes > NNB_STREAM_LOAD_GAP_MS ? (uint32_t)NNB_STREAM_LOAD_GAP_MS : forBytes;
+    uint32_t const diffs = sc ? sc->streamDiffs : 0;
+    if (!h->writes.due(now, period, every, diffs, sc ? sc->streamDiffTick : -1))
         return false;
     if (!g.mayWrite())
         return false;
@@ -665,12 +666,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
     int32_t size = 0, tick = 0;
     uint8_t *const state = g.write(&size, &tick);
     h->statWrite += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
-    // The next one is due counted from when this one was, not from now: a
-    // state is written at a tick, a little after it was due, and counted
-    // from then "10" came to nine a second at 30 ticks a second.
-    h->lastMs = h->lastMs && now - (h->lastMs + every) < every ? h->lastMs + every : now;
-    if (!h->lastMs)
-        h->lastMs = 1;
+    h->writes.wrote(now, every, diffs, tick);
     if (!state || size <= NNB_STATE_HEAD || memcmp(state, "NNBS", 4) || (NNB_StateGet16(state + 18) & NNB_STATE_PACKED))
     {
         free(state);
@@ -1029,7 +1025,7 @@ typedef struct
     uint32_t lastTakenMs;             // when a snapshot was last taken (0: never)
     int32_t  lastTakenTick;
     int32_t  floor;                   // no state of a tick before this one is taken (NNB_StreamPlayerFloor)
-    double   takeMs;                  // what taking one costs here (a running mean)
+    double   loadGapMs;               // time between loads within the client's budget
     uint32_t seenDiffs;               // the sync check's count of differing ticks when the last one was taken
     uint32_t spared;                  // snapshots let go by because taking one costs too much to do it every time
     // Counts, for the log and the tests.
@@ -1481,7 +1477,7 @@ static inline void NNB_StreamPlayerRun(nnb_streamplayer_t *pl, nnb_resyncplayer_
 // worked out differently from the host), or NULL.
 template <typename Game>
 static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer_t *rp, Game &g, uint32_t now,
-                                        const nnb_synccheck_t *sc = nullptr)
+                                        const nnb_synccheck_t *sc = nullptr, nnb_zpledger_t *effects = nullptr)
 {
     static int logEvery = -1;
     if (logEvery < 0)
@@ -1550,6 +1546,11 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
     int how = 0;
     if (!use && newest && newest->tick - t >= NNB_STREAM_JUMP_TICKS)
     {
+        // The snapshot includes sprites but has no prediction history.
+        // Stepping over an unconfirmed impact would draw the host smoke
+        // next to the local one. The inputs for these ticks are here.
+        if (effects && effects->pendingImpact(t, newest->tick))
+            return false;
         use = newest;   // far behind the match: on to its newest state
         how = 1;
     }
@@ -1575,10 +1576,7 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
     // this one goes by, if taking them costs much on this machine.
     if (how != 1 && pl->lastTakenMs && !(sc && sc->streamDiffs != pl->seenDiffs))
     {
-        double gap = pl->takeMs * 100.0 / NNB_STREAM_LOAD_PERCENT;
-        if (gap > NNB_STREAM_LOAD_GAP_MS)
-            gap = NNB_STREAM_LOAD_GAP_MS;
-        if ((double)(now - pl->lastTakenMs) < gap)
+        if ((double)(now - pl->lastTakenMs) < pl->loadGapMs)
         {
             free(use->msg);
             use->msg = nullptr;
@@ -1624,7 +1622,7 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
     }
     double const cost = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     pl->statLoadMs += cost;
-    pl->takeMs = pl->taken ? pl->takeMs * 0.8 + cost * 0.2 : cost;
+    pl->loadGapMs = NNB_StreamNextLoadGap(pl->loadGapMs, pl->lastTakenMs, now, cost);
     if (sc)
         pl->seenDiffs = sc->streamDiffs;
     pl->taken++;
@@ -1639,7 +1637,11 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
         g.say(NNB_RESYNC_SAY_INFO, text);
     }
     if (how == 1)
+    {
         pl->jumped++;
+        if (effects)
+            effects->jumped(t, tick);
+    }
     if (how == 2)
     {
         // The ticks since are run again from the inputs held, silently.

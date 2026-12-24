@@ -28,7 +28,9 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define QUIET
 #include "build.h"
 #include "nnbsimclock.h"
+#include "nnbpredictaim.h"
 #include "nnbpredict.h"
+#include "nnbcontact.h"
 #include "viewtrace.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "common.h"
@@ -58,6 +60,36 @@ PLAYERp ppp = &PredictPlayer;
 // The count of ticks, the record of where each put the player, the check and
 // the running again are the ones every game shares (glue/nnbpredict.h).
 static nnb_predict_t SwPredict;
+static nnb_drawfraction_t cameraFraction;
+static nnb_drawgap_t cameraGap;
+static nnb_drawaim_t cameraAim;
+
+int PredictViewRatio(int ratio)
+{
+    return NNB_PredictDrawRatio(cameraFraction, SwPredict.cursor, (int32_t)ototalclock, ratio);
+}
+
+void PredictViewGap(int &x, int &y, int &z, fix16_t &ang, fix16_t &horiz, int16_t &sect, int fromX, int fromY)
+{
+    double const now = timerGetClockSampleMs();
+    if (PedanticMode)
+        NNB_PredictDrawAim(cameraAim, SwPredict.cursor, now, cameraFraction.ratio, ppp->oq16ang, ppp->q16ang,
+                           ppp->oq16horiz, ppp->q16horiz, ang, horiz);
+    else
+        cameraAim = {};
+    auto const &body = Player[myconnectindex];
+    NNB_PredictDrawGap(cameraGap, SwPredict.cursor, synctics * 1000. / 120.,
+                       x, y, z, ang, horiz, sect, false, 0,
+                       { (int32_t)movefifoplc, body.PlayerSprite, body.posx, body.posy, body.posz },
+                       { ppp->posx - (double)ppp->oposx, ppp->posy - (double)ppp->oposy });
+    nnb_viewpath_t const path{fromX, fromY};
+    path.clip(cameraGap, x, y, z, sect, [&](auto block) {
+        short i;
+        TRAVERSE_CONNECT(i)
+            if (i != myconnectindex && !PlayerSpectates(Player + i) && (unsigned)Player[i].PlayerSprite < MAXSPRITES)
+                block(sprite[Player[i].PlayerSprite]);
+    });
+}
 
 // The course the view was drawn along before a wrong prediction was made
 // again (CorrectPrediction), for PredictSmoothView.
@@ -229,6 +261,9 @@ PredictAdvance(void)
 void
 PredictReset(void)
 {
+    cameraFraction = {};
+    cameraGap = {};
+    cameraAim = {};
     NNB_PredictReset(&SwPredict, 0);
     pWeaponAheadReset();
     NNB_ZpReset();
@@ -390,7 +425,7 @@ PredictSmoothView(PLAYERp camerapp, int predratio, int gameratio, int *x, int *y
     static PLAYERp lastsrc;
     static nnb_predictease_t ease;   // glue/nnbpredict.h
 
-    double const now = timerGetFractionalTicks();
+    double const now = timerGetClockSampleMs();
 
     if (!PredictionOn || !CommEnabled || (camerapp != ppp && camerapp != Player + myconnectindex))
     {
@@ -421,7 +456,8 @@ PredictSmoothView(PLAYERp camerapp, int predratio, int gameratio, int *x, int *y
         nnb_predictview_t const b = { PredictOldCourse.tick, { PredictOldCourse.ox, PredictOldCourse.oy, PredictOldCourse.oz },
                                       { PredictOldCourse.x, PredictOldCourse.y, PredictOldCourse.z } };
         nnb_predictview_t const a = { c.tick, { c.ox, c.oy, c.oz }, { c.x, c.y, c.z } };
-        NNB_PredictEaseChange(&ease, now, &b, &a, predratio, 1024, Z(64));
+        NNB_PredictEaseChange(&ease, now, &b, &a, predratio, 1024, Z(64),
+                              cameraFraction.sameInput((int32_t)movefifoplc));
     }
 
     if (jumped)
@@ -442,13 +478,13 @@ static nnb_simclock_t simClock = NNB_SIMCLOCK_INIT;
 void
 SimTickRan(void)
 {
-    NNB_SimClockTick(&simClock, synctics * 1000.0 / 120.0);
+    NNB_SimClockTick(&simClock, synctics * 1000.0 / 120.0, timerGetFractionalTicks());
 }
 
 int
 SimSmoothRatio(void)
 {
-    return NNB_SimClockRatio(&simClock, synctics * 1000.0 / 120.0);
+    return NNB_SimClockRatio(&simClock, synctics * 1000.0 / 120.0, timerGetFractionalTicks());
 }
 
 // The weapon in the local player's hand sways while the player moves

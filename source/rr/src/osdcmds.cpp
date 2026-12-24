@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "menus.h"
 #include "osdcmds.h"
+#include "nnbvideomode.h"
 #include "osdfuncs.h"
 #include "savegame.h"
 #include "sbar.h"
@@ -219,57 +220,16 @@ static int osdcmd_map(osdcmdptr_t parm)
     }
     kclose(i);
 
-    boardfilename[0] = '/';
-    boardfilename[1] = 0;
-    strcat(boardfilename, filename);
-
-    // NNBuild: a network game, a server alone included: changing to a user map is not built online (upstream's code
-    // for it is below, switched off), and the single-player path under this block made a lone server a single-player
-    // game (ud.multimode 1), ending its match.
     if (numplayers > 1 || g_netServer || g_netClient)
     {
-        OSD_Printf("map: a user map can't be started in a network game; changelevel changes the level\n");
-        /*
         if (g_netServer)
-        {
-            Net_SendUserMapName();
-            ud.m_volume_number = 0;
-            ud.m_level_number = 7;
-            Net_NewGame(ud.m_volume_number, ud.m_level_number);
-        }
-        else if (voting == -1)
-        {
-            Net_SendUserMapName();
-
-            ud.m_volume_number = 0;
-            ud.m_level_number = 7;
-
-            if (g_player[myconnectindex].ps->i)
-            {
-                int32_t i;
-
-                for (i=0; i<MAXPLAYERS; i++)
-                {
-                    g_player[i].vote = 0;
-                    g_player[i].gotvote = 0;
-                }
-
-                g_player[myconnectindex].vote = g_player[myconnectindex].gotvote = 1;
-                voting = myconnectindex;
-
-                // NNBuild: the whole of the vote, as the menu sends it (the four
-                // bytes sent here were read as a full newgame_t)
-                Net_SendMapVoteInitiate();
-            }
-            if ((g_gametypeFlags[ud.m_coop] & GAMETYPE_PLAYERSFRIENDLY) && !(g_gametypeFlags[ud.m_coop] & GAMETYPE_TDM))
-                ud.m_noexits = 0;
-
-            M_OpenMenu(myconnectindex);
-            Menu_Change(MENU_NETWAITVOTES);
-        }
-        */
+            Net_ServerChangeUserMap(filename);
+        else
+            OSD_Printf("map: only the host can change the map\n");
         return OSDCMD_OK;
     }
+
+    Bsnprintf(boardfilename, sizeof(boardfilename), "/%s", filename);
 
     osdcmd_cheatsinfo_stat.cheatnum = -1;
     ud.m_volume_number = 0;
@@ -448,48 +408,18 @@ int osdcmd_restartmap(osdcmdptr_t UNUSED(parm))
 
 static int osdcmd_vidmode(osdcmdptr_t parm)
 {
-    int32_t newbpp = ud.setup.bpp, newwidth = ud.setup.xdim,
-            newheight = ud.setup.ydim, newfs = ud.setup.fullscreen;
-    int32_t tmp;
-
-    if (parm->numparms < 1 || parm->numparms > 4) return OSDCMD_SHOWHELP;
-
-    switch (parm->numparms)
+    auto const result = NNB_VideoCommand(parm, upscalefactor);
+    if (result == NNB_VIDEO_INVALID)
+        return OSDCMD_SHOWHELP;
+    if (result == NNB_VIDEO_FAILED)
     {
-    case 1: // bpp switch
-        tmp = Batol(parm->parms[0]);
-        if (!(tmp==8 || tmp==16 || tmp==32))
-            return OSDCMD_SHOWHELP;
-        newbpp = tmp;
-        break;
-    case 2: // res switch
-        newwidth = Batol(parm->parms[0]);
-        newheight = Batol(parm->parms[1]);
-        break;
-    case 3: // res & bpp switch
-    case 4:
-        newwidth = Batol(parm->parms[0]);
-        newheight = Batol(parm->parms[1]);
-        tmp = Batol(parm->parms[2]);
-        if (!(tmp==8 || tmp==16 || tmp==32))
-            return OSDCMD_SHOWHELP;
-        newbpp = tmp;
-        if (parm->numparms == 4)
-            newfs = (Batol(parm->parms[3]) != 0);
-        break;
+        G_GameExit("vidmode: Reset failed!\n");
+        return OSDCMD_OK;
     }
-
-    if (videoSetGameMode(newfs,newwidth,newheight,newbpp,upscalefactor))
-    {
-        initprintf("vidmode: Mode change failed!\n");
-        if (videoSetGameMode(ud.setup.fullscreen, ud.setup.xdim, ud.setup.ydim, ud.setup.bpp, upscalefactor))
-            G_GameExit("vidmode: Reset failed!\n");
-    }
-    ud.setup.bpp = newbpp;
-    ud.setup.xdim = newwidth;
-    ud.setup.ydim = newheight;
-    ud.setup.fullscreen = newfs;
-    onvideomodechange(ud.setup.bpp>8);
+    if (result == NNB_VIDEO_RESTORED)
+        OSD_Printf("vidmode: Mode change failed, restored previous mode.\n");
+    NNB_StoreVideoMode(ud.setup);
+    onvideomodechange(bpp > 8);
     G_UpdateScreenArea();
     return OSDCMD_OK;
 }
@@ -740,22 +670,13 @@ void onvideomodechange(int32_t newmode)
 #if !defined NETCODE_DISABLE
 static int osdcmd_name(osdcmdptr_t parm)
 {
-    char namebuf[32];
-
     if (parm->numparms != 1)
     {
         OSD_Printf("\"name\" is \"%s\"\n",szPlayerName);
         return OSDCMD_SHOWHELP;
     }
 
-    Bstrcpy(tempbuf,parm->parms[0]);
-
-    while (Bstrlen(OSD_StripColors(namebuf,tempbuf)) > 10)
-        tempbuf[Bstrlen(tempbuf)-1] = '\0';
-
-    Bstrncpy(szPlayerName,tempbuf,sizeof(szPlayerName)-1);
-    szPlayerName[sizeof(szPlayerName)-1] = '\0';
-
+    CONFIG_SetPlayerName(parm->parms[0]);
     OSD_Printf("name %s\n",szPlayerName);
 
     Net_SendClientInfo();

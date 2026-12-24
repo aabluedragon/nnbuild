@@ -22,6 +22,7 @@ LJ_DELAY=100 tests/sw/latejoin.sh join     # the same, 100 ms each way
 LJ_DELAY=40 LJ_LOSS=3 LJ_JITTER=30 tests/sw/latejoin.sh join   # and 3 % lost, out of order
 LJ_UPTIME=30 tests/sw/latejoin.sh join     # as on computers on for 30 days
 tests/sw/latejoin.sh fault                 # must report "out of sync"
+NNB_SW_DATA=/folder/with/full/game LJ_DELAY=60 LJ_JITTER=20 LJ_HOST_OPTS=--zeroping=all tests/sw/latejoin.sh stock
 ```
 
 | Test | What happens | Seconds |
@@ -29,6 +30,7 @@ tests/sw/latejoin.sh fault                 # must report "out of sync"
 | `join` | A host starts alone with `--startnow` among monsters. ALPHA joins after 12 s, BRAVO after 40 s. ALPHA is killed and joins again. Everybody walks and fires. | 100 |
 | `fault` | As `join`, and ALPHA changes its own random numbers after 320 moves. Passes when the game reports the loss of sync. | 100 |
 | `levels` | A deathmatch with a 90 second time limit. Players join on the first level, a few seconds before it ends, and while the score is shown. Nobody presses a key; the match goes on to the second level by itself. | 145 |
+| `stock` | One player joins a host on a generated user map. The host runs `changelevel 2`. Both peers must load Zilla Construction and resume the state stream. Requires the full game. | 42 |
 | `churn` | BRAVO joins and stays. ALPHA joins six times and is killed after 0.4 to 5 seconds, so also in the middle of joining. Then two players join at the same moment. | 100 |
 | `pair` | The host starts with `--latejoin`, waits for ALPHA, the two start together, BRAVO joins later. | 60 |
 | `quit` | ALPHA joins, quits from the game's menu (Esc, QUIT, Y) and joins again. The host must see it leave by itself, not take it out. | 45 |
@@ -101,9 +103,9 @@ computer:
 | `join`; `join` with `LJ_DELAY=100`; `join` with `LJ_DELAY=40 LJ_LOSS=3 LJ_JITTER=30`; `classic`; `single` (after the changes to drawing between ticks, 2026-11-29) | pass: 0 out of sync lines, sums equal at 24, 24, 23 and 13 moves |
 | `prediction.sh` with `PR_BUSY=1`, both games, RTT 0, 60, 120, 200 ms, 120 ms with 30 ms jitter, 240 and 60 frames a second | 18 two-player matches, 0 out of sync lines |
 | The web build (`WEB_GAMES=sw sh platform/build-web.sh`) joining a desktop host over WebTransport (`tests/webnet/game/web_mp_sw.sh … wt`), walking and turning | joins, moves and turns; 0 out of sync lines on both sides |
+| `stock` with the full game, `--zeroping=all`, 120 ms round trip and 20 ms jitter | Both peers loaded the downloaded room and then Zilla Construction. The state stream resumed with no differing ticks. |
 
-Not run: Windows, a 32-bit build, the web build, a user map (the shareware
-data cannot load one), a match with eight players.
+These runs do not cover Windows, a 32-bit native build or an eight-player match.
 
 ## How the own view follows the keys
 

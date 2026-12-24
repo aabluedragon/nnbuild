@@ -272,6 +272,10 @@ void Net_DisplaySyncMsg(void);
 
 
 // Connect/Disconnect
+void Net_MenuRefresh();
+int Net_MenuPoll();
+const char *Net_MenuServer(int row, bool address);
+bool    Net_OpenListenServer();
 void    Net_Connect(const char *srvaddr);
 void    Net_Disconnect(void);
 void    Net_ReceiveDisconnect(ENetEvent *event);
@@ -327,13 +331,14 @@ bool    Net_ResyncApplies(void);     // the match has a host whose state repairs
 // Packet Handlers
 #endif
 void    Net_ClearFIFO(void);
-void    Net_GetInput(void);
+void    Net_GetInput(int rows);
 void    Net_GetPackets(void);
 #ifndef NETCODE_DISABLE
 void    Net_SendPacket(int32_t dest, uint8_t* pbuf, int32_t packbufleng);
 // NNBuild: server scripts (scripting.cpp).
 #define NET_SCRIPT_TEXT_MAX 200
 void    Net_SendServerText(int32_t dest, int32_t command, const char *text);  // a "!command" to the host, or the host's answer
+void Net_ServerChangeUserMap(const char *filename);
 void    Net_ServerChangeLevel(int32_t volume, int32_t level);                 // host: every player starts this level
 void    RR_ScriptPacket(int32_t from, int32_t command, const char *text);     // scripting.cpp: one of those arrived
 int     RR_ScriptChatCommand(const char *text);                               // scripting.cpp: a typed line for the script?
@@ -414,7 +419,9 @@ void    Net_ReceiveMapVoteCancel(uint8_t *pbuf, int32_t packbufleng);
 void    Net_ResetPrediction(void);
 void    Net_DoPrediction(void);
 void    Net_CorrectPrediction(void);
-void    Net_EaseCamera(vec3_t *pos, int ratio);
+fix16_t Net_InputHeading(void);
+int Net_CameraRatio(int ratio);
+void Net_EaseCamera(vec3_t *pos, int ratio, fix16_t &ang, fix16_t &horiz, int16_t &sect);
 int     Net_PredictedWalkBob(int player, int ratio);
 int     Net_PredictedWeaponSway(int player);
 void    Net_SpawnPlayer(int32_t player);
@@ -429,6 +436,11 @@ void    faketimerhandler(void);
 /* NETCODE_ENABLE is not defined */
 
 // Connect/Disconnect
+#define Net_MenuRefresh() ((void)0)
+#define Net_MenuPoll() (-1)
+#define Net_MenuServer(...) ""
+#define Net_ServerChangeUserMap(...) ((void)0)
+#define Net_OpenListenServer() false
 #define Net_Connect(...) ((void)0)
 #define Net_Disconnect(...) ((void)0)
 #define Net_ReceiveDisconnect(...) ((void)0)
@@ -498,6 +510,8 @@ void    faketimerhandler(void);
 #define Net_ResetPrediction(...) ((void)0)
 #define Net_DoPrediction(...) ((void)0)
 #define Net_CorrectPrediction(...) ((void)0)
+#define Net_InputHeading() (myang)
+#define Net_CameraRatio(r) (r)
 #define Net_EaseCamera(...) ((void)0)
 #define Net_PredictedWalkBob(player, ratio) (g_player[player].ps->opyoff + mulscale16(g_player[player].ps->pyoff - g_player[player].ps->opyoff, ratio))
 #define Net_PredictedWeaponSway(player) (g_player[player].ps->weapon_sway)

@@ -208,10 +208,10 @@ void Gv_JournalActor(int id, int spriteNum);
 // back from a log of what its ticks wrote (net_predict.cpp), not from its
 // copy of the match: Ion Fury's are 4.5 MB, and copying them out and back in
 // was a third of a run's time. While g_gvAheadLog is on (the run's ticks),
-// the hook above logs each value before it is written; g_gvLiveNoActors
+// the hook above logs each value before it is written; g_localPredictionCheckpoint
 // leaves them out of the state the run writes and loads (Gv_WriteLive,
 // Gv_ReadLive), where Gv_AheadUndo puts the logged ones back.
-extern bool g_gvAheadLog, g_gvLiveNoActors;
+extern bool g_gvAheadLog, g_localPredictionCheckpoint;
 void Gv_AheadLogArray(int id, intptr_t const *values);   // before all of a variable's values are written
 void Gv_AheadUndo(void);
 void Gv_AheadForget(void);

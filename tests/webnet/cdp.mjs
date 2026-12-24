@@ -17,6 +17,8 @@
 //                     Useful where the installed Chrome is not allowed WebRTC:
 //                     a Chrome with the policy WebRtcIPHandling set to
 //                     disable_non_proxied_udp gathers no ICE candidates at all.
+//   CDP_ELECTRON_X11=1  use the X11 display (e.g. Xvfb) for pointer lock
+//                     and WebGL tests instead of the headless renderer
 //   CDP_BROWSER_LOG=<file>  Electron's own error output (a page's process
 //                     that dies says why there)
 //   CDP_HANGSTACK=N   a page that stops answering for N seconds (a loop that
@@ -61,7 +63,9 @@ const profile = mkdtempSync(join(tmpdir(), 'nnb-browser-'));   // a throwaway pr
 const electron = process.env.CDP_BROWSER === 'electron';
 const chrome = electron ? spawn(process.env.CDP_ELECTRON, [
     new URL('./game/electron-shell', import.meta.url).pathname, `--remote-debugging-port=${port}`,
-    '--no-sandbox', '--ozone-platform=headless', '--disable-gpu',
+    '--no-sandbox',
+    ...(process.env.CDP_ELECTRON_X11 === '1' ? ['--ozone-platform=x11']
+                                             : ['--ozone-platform=headless', '--disable-gpu']),
     ...(process.env.CDP_CHROME_FLAGS || '').split(' ').filter(Boolean),
     ...(process.env.CDP_HOST_RULES ? [`--host-resolver-rules=${process.env.CDP_HOST_RULES}`] : []),
 ], { stdio: ['ignore', 'ignore', process.env.CDP_BROWSER_LOG ? openSync(process.env.CDP_BROWSER_LOG, 'w') : 'ignore'],

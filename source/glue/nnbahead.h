@@ -61,6 +61,9 @@
 #define nnbahead_h_
 
 #include <math.h>
+#include "nnbspriteblend.h"
+#include "nnbfire.h"
+#include "nnbtimestamp.h"
 #include "nnbzpfields.h"
 #include "nnbzeroping.h"
 
@@ -85,9 +88,6 @@ enum
     NNB_AHEAD_BORN        = 16,     // sprites made in a run's last tick, where they start
     NNB_AHEAD_SPLIT_MS    = 4,      // runs that take this long on average go in two parts (NNB_AheadFrame)
     NNB_AHEAD_DRAWN       = 128,    // the run's sprites drawn in a picture, for the next to go on from
-    NNB_AHEAD_EASES       = 32,     // of those, put back on their way after a new run
-    NNB_AHEAD_EASE_MS     = 120,    // in this time
-    NNB_AHEAD_LEAP        = 24,     // units a new run may move one off its way unseen
 };
 
 // Why a game's triggered() asks for a run.
@@ -266,16 +266,24 @@ typedef struct
     // and how fast they went there: the picture after a new run goes on from
     // them (NNB_AheadAddTsprites). Two lists, the last picture's and this.
     // <when>: the moment drawn, as a handover's <at>.
-    struct drawn_t { int16_t owner; int32_t born; int32_t x, y, z; float vx, vy, vz; double at; uint32_t runs; bool moving; int64_t when; } drawn[2][NNB_AHEAD_DRAWN];
+    struct drawn_t
+    {
+        int16_t owner, tile;
+        int32_t born, x, y, z;
+        float vx, vy, vz;
+        double at;
+        uint32_t runs;
+        bool moving;
+        int64_t when;
+        nnb_spriteoffset_t offset;
+    } drawn[2][NNB_AHEAD_DRAWN];
     int numDrawn[2], drawnNow;
-    struct ease_t { int16_t owner; int32_t born; int32_t dx, dy, dz; double start; } ease[NNB_AHEAD_EASES];
     // <by>: what made the sprite, as the run had it (NNB_AheadOwner).
     struct ts_t { int16_t owner; bool made; int16_t pic; tspritetype t; int32_t born; int16_t by; } ts[2][NNB_AHEAD_TSPRITES];
-    // The picture's tsprites from addedFrom on are the run's (numAdded of
-    // them, NNB_AheadAddTsprites), made by addedBy[].
+    // Index in ts[1] of each tsprite added to the picture. The identifying
+    // tile is the one at birth, even when the picture is an animation frame.
     int addedFrom, numAdded;
-    int16_t addedBy[NNB_AHEAD_TSPRITES];
-    int32_t addedBorn[NNB_AHEAD_TSPRITES];
+    int16_t addedSlot[NNB_AHEAD_TSPRITES];
     int      numTs[2];
     // The match's own projectiles that take over from a stand-in: where the
     // stand-in was drawn last, and when (in ticks of this player's, 65536 a
@@ -318,7 +326,10 @@ typedef struct
     // A run in two parts (NNB_AheadFrame): the run without after one picture,
     // the run after the next, if the match is still where it was then.
     bool     half;
+    bool     ranSincePicture;                   // a speculative pass already ran since the last presentation
+    bool     startAfterPicture, splitInterrupted;
     int32_t  halfFrom, halfTo, halfInputEnd;
+    int32_t  deferredInputEnd;  // comparison that ran out of drawing time
     uint32_t halfSeen, halfLoads;
     int      halfFields;
     double   halfMs, halfSaveMs;                // testing aid: the first part's
@@ -367,6 +378,9 @@ static inline void NNB_AheadReset(void)
 {
     auto &a = NNB_Ahead();
     a.half = false;
+    a.ranSincePicture = false;
+    a.deferredInputEnd = -1;
+    a.startAfterPicture = a.splitInterrupted = false;
     if (!a.numTouched && !a.numHeld && !a.shown && a.runFrom < 0)
         return;
     if (a.log && (a.numTouched || a.numHeld))
@@ -385,7 +399,6 @@ static inline void NNB_AheadReset(void)
     a.numStart = 0;
     a.numDrawn[0] = a.numDrawn[1] = 0;
     a.numPend = 0;
-    for (auto &e : a.ease) e.start = 0;
     a.runFrom = a.runTo = a.runInputEnd = -1;
     a.quoteNum = -1;
     NNB_AheadForgetShown(a);
@@ -678,7 +691,10 @@ static inline bool NNB_AheadPlayedBefore(int num, int i, int32_t tick)
         return false;
     if (!a.game || a.runFrom < 0)
         return false;
-    return NNB_ZpMatch(tick, NNB_AheadSoundKey(a, num, (unsigned)i < MAXSPRITES ? i : -1));
+    int32_t const key = NNB_AheadSoundKey(a, num, (unsigned)i < MAXSPRITES ? i : -1);
+    int32_t const press = key == (NNB_ZP_SOUND | num)
+        ? NNB_FireSoundOrigin(NNB_FireFeedback().at(tick), num, tick) : -1;
+    return NNB_ZpMatch(tick, key, press);
 }
 
 // The match tints the screen in its tick <tick>: true when a run gave that
@@ -732,7 +748,7 @@ static inline uint64_t NNB_AheadWallHash(int w) { return NNB_AheadHashBytes(&wal
 static inline void NNB_AheadTouchSprite(nnb_ahead_t &a, int i)
 {
     if (a.touchedSprite[i] < 0 && a.log >= 2)
-        fprintf(stderr, "ahead: sprite %d (tile %d) touched in tick %d at %u ms\n", i, sprite[i].picnum, (int)a.runTick, (unsigned)timerGetTicks());
+        fprintf(stderr, "ahead: sprite %d (tile %d) touched in tick %d at %u ms\n", i, (int)sprite[i].picnum, (int)a.runTick, (unsigned)timerGetTicks());
     if (a.touchedSprite[i] < 0)
         a.numTouched++;
     a.touchedSprite[i] = a.runFrom;
@@ -897,7 +913,7 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
             if (NNB_AheadWallHash(i) != a.wallWithout[s][i])
             {
                 if (a.touchedWall[i] < 0 && a.log)
-                    fprintf(stderr, "ahead: wall %d (tile %d) touched in tick %d at %u ms\n", i, wall[i].picnum, (int)a.runTick, (unsigned)timerGetTicks());
+                    fprintf(stderr, "ahead: wall %d (tile %d) touched in tick %d at %u ms\n", i, (int)wall[i].picnum, (int)a.runTick, (unsigned)timerGetTicks());
                 if (a.touchedWall[i] < 0)
                     a.numTouched++;
                 a.touchedWall[i] = a.runFrom;
@@ -990,7 +1006,7 @@ static inline void NNB_AheadNoteMade(nnb_ahead_t &a, int fields)
 static inline void NNB_AheadViewFromRun(void)
 {
     if (g_nnbAheadState)
-        g_nnbAheadState->viewFromRunAt = timerGetTicks() | 1;
+        g_nnbAheadState->viewFromRunAt = NNB_ActiveTimestamp(timerGetTicks());
 }
 
 // <smooth>: from the run's tick before last (0) to its last (65536), and on
@@ -1155,7 +1171,7 @@ static inline void NNB_AheadLetGo(nnb_ahead_t &a, int32_t from)
         if (!caught && from - t <= NNB_AHEAD_KEEP_TICKS)
             continue;
         if (a.log >= 2)
-            fprintf(stderr, "ahead: sprite %d (tile %d) let go (%s) at tick %d, %u ms\n", i, m.picnum, caught ? "caught up" : "by time", (int)from,
+            fprintf(stderr, "ahead: sprite %d (tile %d) let go (%s) at tick %d, %u ms\n", i, (int)m.picnum, caught ? "caught up" : "by time", (int)from,
                     (unsigned)timerGetTicks());
         a.caughtSprite[i] = 0;
         a.touchedSprite[i] = -1;
@@ -1220,7 +1236,7 @@ static inline void NNB_AheadLetGo(nnb_ahead_t &a, int32_t from)
 
 // One run: <without> the run without this player's inputs. False: it could
 // not be made.
-static inline bool NNB_AheadRun(nnb_ahead_t &a, int32_t from, int32_t to, bool without, int fields)
+static inline bool NNB_AheadRun(nnb_ahead_t &a, int32_t from, int32_t to, bool without, int fields, double deadline = 0)
 {
     auto const &g = *a.game;
     double const t0 = timerGetFractionalTicks();
@@ -1232,6 +1248,11 @@ static inline bool NNB_AheadRun(nnb_ahead_t &a, int32_t from, int32_t to, bool w
     int ran = 0;
     for (int32_t t = from; t < to; t++)
     {
+        // A comparison has produced no visible effects yet. An unusually
+        // expensive tick can yield the rest to rendering without publishing
+        // partial geometry, sounds or sprite ownership.
+        if (deadline > 0 && timerGetFractionalTicks() >= deadline)
+            break;
         a.runTick = t;
         if (t == to - 1)
         {
@@ -1314,9 +1335,19 @@ static inline void NNB_AheadGive(nnb_ahead_t &a, int fields)
         // all the same, the match left it out and it was never heard (the
         // dancers' "Shake it, baby" in Duke Nukem 3D).
         int const key = NNB_AheadSoundKey(a, h.num, h.i);
-        if (!NNB_ZpShownBefore(h.tick, key) && g.playSound(h.num, h.i, h.x, h.y, h.z, h.sect))
+        auto &feedback = NNB_FireFeedback().at(h.tick);
+        int32_t const press = key == (NNB_ZP_SOUND | h.num)
+            ? NNB_FireSoundOrigin(feedback, h.num, h.tick) : -1;
+        if (NNB_ZpShownBefore(h.tick, key, press))
+            continue;
+        // The trigger preview can precede both the weapon prediction
+        // and this run. Whichever receives the first callback records
+        // that sample, even when it moved past the original input tick.
+        bool const previewed = press >= 0 && NNB_FireConfirmSound(feedback, feedback.weapon, h.num,
+                                                                  h.tick, timerGetTicks(), true);
+        if (previewed || g.playSound(h.num, h.i, h.x, h.y, h.z, h.sect))
         {
-            NNB_ZpNote(h.tick, key);
+            NNB_ZpNote(h.tick, key, previewed ? press : -1);
             if (a.log)
                 fprintf(stderr, "ahead: sound %d of tick %d (by %d) given at %u ms\n", h.num, (int)h.tick, h.i, (unsigned)timerGetTicks());
         }
@@ -1482,6 +1513,7 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
     NNB_AheadLeak(0);   // testing aid
     if (!g.save())
         return;
+    a.ranSincePicture = true;
     double const tSaved = timerGetFractionalTicks();
     bool ok = true;
     if (part != 2)
@@ -1492,20 +1524,37 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
         a.msNotes = 0;
         a.halfMs = a.halfSaveMs = 0;
         if (fields & NNB_ZPF_ENVIRONMENT)
-            ok = NNB_AheadRun(a, from, to, true, fields);
+        {
+            // Only interrupt the comparison half while the previous complete
+            // result still covers this input. Force a fresh result when that
+            // window expires, including on machines with consistently slow ticks.
+            bool const canDefer = part == 1 && a.runInputEnd >= 0 && inputEnd >= a.runInputEnd
+                                  && inputEnd - a.runInputEnd < NNB_AHEAD_CARRY
+                                  && g.triggered(inputEnd - 1, inputEnd) != NNB_AHEAD_WHY_KEYS;
+            double const deadline = canDefer ? t0 + clamp(a.avgMs, 10.0, 20.0) : 0;
+            ok = NNB_AheadRun(a, from, to, true, fields, deadline);
+        }
     }
     if (part == 1 && ok)
     {
         NNB_AheadLeak(1);   // testing aid
-        a.half = true;
-        a.halfFrom = from, a.halfTo = to, a.halfInputEnd = inputEnd, a.halfFields = fields;
-        a.halfLoads = g_nnbStateLoads;
-        a.halfSeen = g.inputsSeen();
-        a.halfSaveMs = tSaved - t0;
         a.halfMs = timerGetFractionalTicks() - t0;
+        a.halfSaveMs = tSaved - t0;
         a.spentMs += a.halfMs;
         a.totalMs += a.halfMs;
-        timerUpdateClock();   // (as after a whole run, below)
+        if (!a.haveWithout)
+        {
+            a.deferredInputEnd = inputEnd;
+            a.halfMs = a.halfSaveMs = 0;
+            a.skipped++;
+            timerUpdateClock();
+            if (a.log)
+                fprintf(stderr, "ahead: deferred comparison for input %d before publishing effects\n", (int)inputEnd);
+            return;
+        }
+        a.half = true;
+        a.halfFrom = from, a.halfTo = to, a.halfInputEnd = inputEnd, a.halfFields = fields;
+        a.halfLoads = g_nnbStateLoads, a.halfSeen = g.inputsSeen();
         if (a.log)
             fprintf(stderr, "ahead: first part of ticks %d to %d in %.2f ms (save %.2f) at %u ms\n", (int)from, (int)to, a.halfMs, a.halfSaveMs, (unsigned)timerGetTicks());
         return;
@@ -1516,6 +1565,7 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
         ok = NNB_AheadRun(a, from, to, false, fields);
     NNB_AheadLeak(1);   // testing aid
     a.runTo = to, a.runInputEnd = inputEnd;
+    a.deferredInputEnd = -1;
     if (!ok)
     {
         // The game could not take its state back: nothing of it is shown.
@@ -1545,27 +1595,40 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
     a.halfMs = a.halfSaveMs = 0;
 }
 
-// Right after a picture (each game's main loop): a run's second part, if its
-// first came before that picture and the match is still as it was then.
+static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, bool afterPicture = false);
+
+// Each page flip can start one expensive pass. Keeping both passes after
+// flips also keeps them on opposite sides of the next input and camera sample.
 static inline void NNB_AheadAfterPicture(nnb_aheadgame_t const &g)
 {
     auto &a = NNB_Ahead();
-    if (!a.half || g_nnbAhead || a.game != &g)
+    if (g_nnbAhead || a.game != &g)
         return;
-    a.half = false;
-    int const fields = NNB_ZpShown() & (NNB_ZPF_ENVIRONMENT | NNB_ZPF_PROJECTILES);
-    int32_t const from = g.tick();
-    if (NNB_AheadHalfStill(a, g, from, fields))
-        NNB_AheadRunPart(a, g, from, a.halfTo, a.halfInputEnd, fields, 2);
-    else
+    a.ranSincePicture = false;
+    if (a.half)
     {
+        a.half = false;
+        int const fields = NNB_ZpShown() & (NNB_ZPF_ENVIRONMENT | NNB_ZPF_PROJECTILES);
+        int32_t const from = g.tick();
+        if (NNB_AheadHalfStill(a, g, from, fields))
+        {
+            a.splitInterrupted = false;
+            NNB_AheadRunPart(a, g, from, a.halfTo, a.halfInputEnd, fields, 2);
+            return;
+        }
         if (a.log)
             fprintf(stderr, "ahead: first part of ticks %d to %d left (the match moved on) at %u ms\n", (int)a.halfFrom, (int)a.halfTo, (unsigned)timerGetTicks());
         a.haveWithout = false;
+        a.splitInterrupted = true;
+    }
+    if (a.startAfterPicture)
+    {
+        a.startAfterPicture = false;
+        NNB_AheadFrame(g, true);
     }
 }
 
-static inline void NNB_AheadFrame(nnb_aheadgame_t const &g)
+static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, bool afterPicture)
 {
     auto &a = NNB_Ahead();
     a.game = &g;
@@ -1608,6 +1671,7 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g)
             fprintf(stderr, "ahead: first part of ticks %d to %d left (the match moved on) at %u ms\n", (int)a.halfFrom, (int)a.halfTo, (unsigned)timerGetTicks());
         a.half = false;
         a.haveWithout = false;
+        a.splitInterrupted = true;
     }
     if (a.putOff)
     {
@@ -1633,6 +1697,12 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g)
     // While this player's own view is the run's (Shadow Warrior's turret,
     // net_ahead.cpp), a run left out is the view standing still.
     bool const viewIsRuns = a.viewFromRunAt && now - a.viewFromRunAt < 250;
+    // The end of one split prediction can be followed by the first half of
+    // the next in the input loop, before another picture is presented. Give
+    // expensive runs one pass per picture. Input and camera prediction still
+    // advance immediately, including views driven by a predicted turret.
+    if (a.ranSincePicture && a.avgMs >= NNB_AHEAD_SPLIT_MS && !viewIsRuns)
+        return;
     // A run at every other input of this player's, the picture of the last
     // carried on meanwhile (NNB_AheadDrawBegin), unless a key that does
     // something to the world was pressed in the newest. A run is a few game
@@ -1641,8 +1711,10 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g)
     // nearly always). A picture waits for it: one in every two or three came
     // late, and moving about and aiming went in fits; at a screen's rate of
     // 120 or 144 a second, a picture was missed at every run.
-    if (!viewIsRuns && a.runInputEnd >= 0 && from >= a.runFrom && inputEnd - a.runInputEnd == 1
-        && !(g.triggered(inputEnd - 1, inputEnd) == NNB_AHEAD_WHY_KEYS && g.triggered(inputEnd - 2, inputEnd - 1) != NNB_AHEAD_WHY_KEYS))
+    bool const retry = a.deferredInputEnd >= 0 && inputEnd >= a.deferredInputEnd && inputEnd - a.deferredInputEnd < 2;
+    if (!viewIsRuns && a.runInputEnd >= 0 && from >= a.runFrom && (retry || inputEnd - a.runInputEnd == 1)
+        && !(g.triggered(inputEnd - 1, inputEnd) == NNB_AHEAD_WHY_KEYS &&
+             (inputEnd < 2 || g.triggered(inputEnd - 2, inputEnd - 1) != NNB_AHEAD_WHY_KEYS)))
         return;
 
     // The budget: at most a share of the time. What was spent fades with a
@@ -1674,6 +1746,15 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g)
     // the match twice, and two pictures wait instead of one.
     static bool const onePart = getenv("NNB_AHEADONEPART") && atoi(getenv("NNB_AHEADONEPART")) > 0;   // testing aid: whole runs
     bool const twoParts = (fields & NNB_ZPF_ENVIRONMENT) && g.inputsSeen && !viewIsRuns && !onePart && a.avgMs >= NNB_AHEAD_SPLIT_MS;
+    if (twoParts && !afterPicture && !a.splitInterrupted)
+    {
+        a.startAfterPicture = true;
+        return;
+    }
+    // At low frame rates an authoritative tick may arrive between every two
+    // flips. After an interrupted pass, start before the next flip so its
+    // result can still be checked and shown on that machine.
+    a.startAfterPicture = false;
     NNB_AheadRunPart(a, g, from, to, inputEnd, fields, twoParts ? 1 : 0);
     if (a.log >= 3)   // testing aid: what is touched, by tile, once a second
     {
@@ -1687,7 +1768,7 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g)
             (void)counted;
             for (int i = 0; i < MAXSPRITES && len < (int)sizeof(line) - 24; i++)
                 if (a.touchedSprite[i] >= 0)
-                    len += snprintf(line + len, sizeof(line) - len, " %d:%d%s", i, a.endSprite[i].picnum, a.endSprite[i].statnum == MAXSTATUS ? "(gone)" : "");
+                    len += snprintf(line + len, sizeof(line) - len, " %d:%d%s", i, (int)a.endSprite[i].picnum, a.endSprite[i].statnum == MAXSTATUS ? "(gone)" : "");
             fprintf(stderr, "%s\n", line);
         }
     }
@@ -1740,8 +1821,8 @@ static inline void NNB_AheadWatch(nnb_ahead_t const &a)
     if (watch < 0 || watch >= numsectors || g_nnbAhead)
         return;
     bool const ahead = a.drawing && a.touchedSect[watch] >= 0;
-    fprintf(stderr, "watch: at %.1f ms sector %d drawn ceiling %d floor %d (%s)\n", timerGetFractionalTicks(), watch, sector[watch].ceilingz,
-            sector[watch].floorz, ahead ? "ahead" : "match");
+    fprintf(stderr, "watch: at %.1f ms sector %d drawn ceiling %d floor %d (%s)\n", timerGetFractionalTicks(), watch, (int)sector[watch].ceilingz,
+            (int)sector[watch].floorz, ahead ? "ahead" : "match");
 }
 
 // A sector's height carried on past the run's end goes no further than where
@@ -1896,7 +1977,7 @@ static inline bool NNB_ZpCatching(int i);   // nnbzeroping.h
 // moved it (an Ion Fury grenade 80% as fast as it flew), and at the next
 // run leapt the rest (280 units). Whatever a new run has otherwise than the
 // last picture's way (a bounce the run ahead saw only now) is eased away:
-// <ease> is how far it is drawn off, going to nothing in
+// <offset> is how far it is drawn off, going to nothing in
 // NNB_AHEAD_EASE_MS.
 static inline void NNB_AheadKeepWay(nnb_ahead_t &a)
 {
@@ -1913,7 +1994,8 @@ static inline void NNB_AheadKeepWay(nnb_ahead_t &a)
     for (int j = a.addedFrom; j < spritesortcnt && j - a.addedFrom < a.numAdded; j++)
     {
         int const owner = tsprite[j].owner;
-        int32_t const born = a.addedBorn[j - a.addedFrom];
+        auto const &entry = a.ts[1][a.addedSlot[j - a.addedFrom]];
+        int32_t const born = entry.born;
         bool first = true;
         for (int m = 0; m < numCur && first; m++)
             first = !(cur[m].owner == owner && cur[m].born == born);
@@ -1923,6 +2005,15 @@ static inline void NNB_AheadKeepWay(nnb_ahead_t &a)
         for (int m = 0; m < numPrev && !p; m++)
             if (prev[m].owner == owner && prev[m].born == born)
                 p = &prev[m];
+        // A matched piece of debris changes from a predicted birth tick
+        // to the match's sprite. Preserve its trajectory across that boundary.
+        // Projectiles already have their own handover below.
+        if (!p && born < 0 && (unsigned)owner < MAXSPRITES && a.held[owner] >= 0
+            && !NNB_AheadIsProjectile(a, owner))
+            for (int m = 0; m < numPrev && !p; ++m)
+                if (prev[m].owner == owner && prev[m].tile == entry.pic && prev[m].born >= 0
+                    && abs(prev[m].born - a.held[owner]) <= NNB_ZP_NEAR)
+                    p = &prev[m];
         // The match's own taking over from a stand-in: it slides over from
         // where the stand-in would be now (NNB_AheadHandOver).
         for (int h = 0; h < a.numPend; h++)
@@ -1949,47 +2040,22 @@ static inline void NNB_AheadKeepWay(nnb_ahead_t &a)
                 a.pend[h] = a.pend[--a.numPend];
                 break;
             }
-        // Off its way after a new run: eased back on.
-        if (p && p->moving && p->runs != a.runs && (born >= 0 || !NNB_ZpCatching(owner)))
-        {
-            double const dt = now - p->at;
-            int32_t const ex = p->x + (int32_t)(p->vx * dt), ey = p->y + (int32_t)(p->vy * dt), ez = p->z + (int32_t)(p->vz * dt);
-            int32_t const ox = ex - tsprite[j].x, oy = ey - tsprite[j].y, oz = ez - tsprite[j].z;
-            int64_t const d2 = (int64_t)ox * ox + (int64_t)oy * oy + (int64_t)(oz >> 4) * (oz >> 4);
-            if (d2 > NNB_AHEAD_LEAP * NNB_AHEAD_LEAP && d2 < 4096LL * 4096)
-            {
-                nnb_ahead_t::ease_t *slot = nullptr;
-                for (auto &e : a.ease)
-                    if (!e.start || now - e.start >= NNB_AHEAD_EASE_MS)
-                    {
-                        slot = &e;
-                        break;
-                    }
-                if (slot)
-                    *slot = { (int16_t)owner, born, ox, oy, oz, now };
-                if (a.log >= 2)
-                    fprintf(stderr, "ahead: sprite %d of tick %d eased back on its way by %d %d %d at %.1f ms\n", owner, (int)born, ox, oy, oz, now);
-            }
-        }
-        // Where it is drawn off its way, by what is left of each ease.
+        double const dt = p ? now - p->at : 0;
+        bool const continuous = p && dt >= 0 && dt < 200;
+        nnb_spriteoffset_t offset = continuous ? p->offset : nnb_spriteoffset_t{};
         int32_t dx = 0, dy = 0, dz = 0;
-        for (auto &e : a.ease)
+        bool const revised = continuous && p->moving && p->runs != a.runs && (born >= 0 || !NNB_ZpCatching(owner));
+        if (revised)
         {
-            if (!e.start || e.owner != owner || e.born != born)
-                continue;
-            double const age = now - e.start;
-            if (age >= NNB_AHEAD_EASE_MS || age < 0)
-            {
-                e.start = 0;
-                continue;
-            }
-            double left = 1.0 - age / NNB_AHEAD_EASE_MS;
-            left = left * left * (3.0 - 2.0 * left);
-            dx += (int32_t)(e.dx * left), dy += (int32_t)(e.dy * left), dz += (int32_t)(e.dz * left);
+            dx = p->x + (int32_t)(p->vx * dt) - tsprite[j].x;
+            dy = p->y + (int32_t)(p->vy * dt) - tsprite[j].y;
+            dz = p->z + (int32_t)(p->vz * dt) - tsprite[j].z;
         }
+        if (NNB_SpriteBlend(offset, now, revised, dx, dy, dz) && a.log >= 2)
+            fprintf(stderr, "ahead: sprite %d of tick %d eased back on its way by %d %d %d at %.1f ms\n", owner, (int)born, dx, dy, dz, now);
         if (dx || dy || dz)
             for (int k = j; k < spritesortcnt && k - a.addedFrom < a.numAdded; k++)
-                if (tsprite[k].owner == owner && a.addedBorn[k - a.addedFrom] == born)
+                if (tsprite[k].owner == owner && a.ts[1][a.addedSlot[k - a.addedFrom]].born == born)
                 {
                     tsprite[k].x += dx;
                     tsprite[k].y += dy;
@@ -1998,8 +2064,8 @@ static inline void NNB_AheadKeepWay(nnb_ahead_t &a)
                         tsprite[k].z += dz;
                 }
         auto &c = cur[numCur++];
-        c = { (int16_t)owner, born, tsprite[j].x, tsprite[j].y, tsprite[j].z, 0, 0, 0, now, a.runs, false, (int64_t)(a.runInputEnd - 2) * 65536 + a.smooth };
-        double const dt = p ? now - p->at : 0;
+        c = { (int16_t)owner, entry.pic, born, tsprite[j].x, tsprite[j].y, tsprite[j].z, 0, 0, 0,
+              now, a.runs, false, (int64_t)(a.runInputEnd - 2) * 65536 + a.smooth, offset };
         if (p && dt > 0.5 && dt < 200)
         {
             c.vx = (float)((c.x - p->x) / dt), c.vy = (float)((c.y - p->y) / dt), c.vz = (float)((c.z - p->z) / dt);
@@ -2043,13 +2109,9 @@ static inline void NNB_AheadAddTsprites(void)
         auto const &e = a.ts[1][k];
         if ((unsigned)e.t.sectnum >= (unsigned)numsectors || !bitmap_test(gotsector, e.t.sectnum))
             continue;
-        if (spritesortcnt - a.addedFrom < NNB_AHEAD_TSPRITES)
-        {
-            a.addedBy[spritesortcnt - a.addedFrom] = e.by;
-            a.addedBorn[spritesortcnt - a.addedFrom] = e.born;
-        }
-        else
+        if (spritesortcnt - a.addedFrom >= NNB_AHEAD_TSPRITES)
             break;
+        a.addedSlot[spritesortcnt - a.addedFrom] = (int16_t)k;
         a.numAdded = spritesortcnt + 1 - a.addedFrom;
         auto &t = tsprite[spritesortcnt++];
         t = e.t;
@@ -2094,7 +2156,7 @@ static inline bool NNB_AheadTsMade(int j)
 {
     auto &a = NNB_Ahead();
     int const k = j - a.addedFrom;
-    return k >= 0 && k < a.numAdded && k < NNB_AHEAD_TSPRITES && a.addedBorn[k] >= 0;
+    return k >= 0 && k < a.numAdded && k < NNB_AHEAD_TSPRITES && a.ts[1][a.addedSlot[k]].born >= 0;
 }
 
 // What made the sprite tsprite <j> of the picture is (after
@@ -2105,7 +2167,7 @@ static inline int NNB_AheadTsMaker(int j)
     auto &a = NNB_Ahead();
     int const k = j - a.addedFrom;
     if (k >= 0 && k < a.numAdded && k < NNB_AHEAD_TSPRITES)
-        return a.addedBy[k];
+        return a.ts[1][a.addedSlot[k]].by;
     int const i = tsprite[j].owner;
     return (unsigned)i < MAXSPRITES ? NNB_AheadOwner(a, i) : -1;
 }

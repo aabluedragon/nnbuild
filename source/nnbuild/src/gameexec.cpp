@@ -3697,10 +3697,10 @@ static int X_DoExecute(void)
 
             p->last_extra = vm.pSprite->extra = p->max_player_health;
             p->wantweaponfire = -1;
-            p->q16horiz = F16(100);
+            p->oq16horiz = p->q16horiz = F16(100);
             p->on_crane = -1;
             p->frag_ps = vm.playerNum;
-            p->q16horizoff = 0;
+            p->oq16horizoff = p->q16horizoff = 0;
             p->opyoff = 0;
             p->wackedbyactor = -1;
             p->inv_amount[GET_SHIELD] = g_startArmorAmount;

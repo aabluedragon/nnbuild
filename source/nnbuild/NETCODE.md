@@ -590,15 +590,44 @@ input FIFO (Duke `oldnet.cpp`, RR `net.cpp`, SW `network.cpp`, Blood
   Blood's `loadsave.cpp`, `ExNet_AsyncReset`), on every machine.
 - **Host.** Ticks go at the pace of the host's own input. A player whose input
   for the tick is missing gets a **stand-in**: its newest input with the
-  per-tick deltas (turning, looking) and the one-off presses taken out, held
-  buttons and movement kept; after `NNB_ASYNC_HOLD_TICKS` (15) ticks without
-  input from it, a still one. A **late** input fills no later tick: what its
+  one-off presses and isolated mouse deltas removed. After three steady
+  turn or look deltas the host continues that axis for up to the observed
+  duration minus one tick, capped at eight ticks. Successive nonzero
+  deltas may differ by up to 1% because device polling jitter makes a
+  held turn vary slightly. A reversal or release resets the count.
+  Late input accounts for
+  the turn actually used. The host distributes any remaining aim
+  correction over subsequent ticks. Fresh mouse deltas apply in full.
+  When successive movement vectors rotate at a steady speed for at least
+  two steps, the host follows the curve for up to the number of steps
+  it observed. Only real input establishes the curve. The host measures
+  how far to turn from the newest real input's tick, even when it arrived
+  late. Each interval observed with the trigger held allows one missing
+  interval of continuous fire. Two consecutive samples permit one such
+  interval, even when both sampled the same short click.
+  A single tap fires on its own row or in the next available tick if
+  that row came late. Only the rising edge carries forward. A delayed
+  second sample of the same click arriving with the release used to
+  fire the weapon a second time after its cooldown. Straight movement
+  and other held buttons continue as usual. After
+  `NNB_ASYNC_HOLD_TICKS` (15) ticks of silence the host uses a still input.
+  A **late** input fills no later tick: what its
   stand-in lacked (its turning, its presses, a weapon chosen if the next tick
   chose none) is carried into the player's next tick, and since 1.0.61 its
   walking too: what it walked more or less than its stand-in (the host keeps
   what each stand-in had, `NNB_AsyncStandInMade`, `NNB_AsyncCarryLate`;
   each game names its values through an accessor: Duke, RR `fvel`/`svel`,
   SW `vel`/`svel`, Blood `forward`/`strafe`, PowerSlave `xVel`/`yVel`).
+  Both peers remember the larger absolute component of the last nonzero
+  movement input. Differences within that step fit on the next tick.
+  When more is owed, apply one step per axis or a sixth of the remaining
+  difference, whichever is larger. This keeps ten missing steps from
+  arriving as a single impulse and stops small corrections from dragging
+  on after release. The host accumulates outstanding input in 32-bit
+  counters and narrows only the part that fits on the current tick.
+  Seventeen missed Blood steps of 2048 overflow a signed 16-bit field.
+  Truncating their sum left 2049 units that the client kept predicting
+  after release. The input format on the wire is unchanged.
   Before, a player that started, stopped or turned its way while its inputs
   were late (a line that stalls a moment, a few times a minute on a home
   connection) was somewhere else in the match than on its own screen, and
@@ -609,18 +638,34 @@ input FIFO (Duke `oldnet.cpp`, RR `net.cpp`, SW `network.cpp`, Blood
   few ticks later it takes it about as far. The host decodes each
   player's input against that player's previous input (Duke, RR and SW send
   changes), not against the FIFO row, which may hold a stand-in.
-- **What the player owes the match** (`nnb_asyncowed_t`, 1.0.60): the turning
-  and looking (since 1.0.61 also the walking) of an input the host played as
-  a stand-in is carried into the player's next tick by the host; the player
-  keeps the same ledger of its own inputs so that its prediction plays it
-  where the host will, not twice and not never (a late input jerked Ion
-  Fury's view back and forth).
+- **Pending input** (`nnb_asyncowed_t`) tracks the difference between the
+  player's predicted inputs and the host's confirmed rows. The player has
+  already seen the entire turn. The first unconfirmed prediction row
+  includes the remaining difference so each new host row preserves the
+  predicted heading, even when the key is released during a packet stall.
+  When no unconfirmed row remains, `NNB_AsyncAimAt` keeps the difference
+  in the local view. Host inputs beyond the displayed tick are excluded.
+  When the next local row absorbs a previous turn, the camera includes
+  that turn at the start of the interpolation interval as well as at the
+  end. Only newly sampled aim moves across that interval. The original
+  turn sent to the host stays unchanged. Duke, Fury, Redneck and
+  PowerSlave also use this endpoint for world-space movement. Otherwise
+  a steady turn could produce several steps in the same direction and
+  then a right-angle change as the host caught up.
+  Shadow Warrior sends absolute facing. It projects walking from the
+  preceding local packet, since a host stand-in may have changed the
+  predicted body to a much earlier heading. A change to the camera from
+  outside the input loop resets this reference.
 - **Player.** Its own input goes into its own FIFO at once, so the prediction
   plays it, and to the host. The host's tick inputs carry what the match used
   for it, and that replaces it (a row already replaced is not written over
   by a later local input). A tick waits only for the host's inputs: the
   readiness check leaves the player's own slot out. The player's own
   `movefifoend` stays its own count of inputs.
+  A client making several overdue rows puts a new trigger press on the
+  newest row. A short click would otherwise fire for the whole catch-up
+  interval, long enough to predict a second shot. Triggers already held
+  stay down for every row, including when another trigger is pressed.
 - **Timing.** In the byte that lockstep uses for the lag, the host reports
   each player's **lead**: by how many ticks its inputs arrived before the host
   sent their ticks (the least of a report's stretch; when some came late, the
@@ -630,14 +675,14 @@ input FIFO (Duke `oldnet.cpp`, RR `net.cpp`, SW `network.cpp`, Blood
   [`NNB_ASYNC_LEAD_LOW`, `NNB_ASYNC_LEAD_HIGH`] = [1, 2]: forward when late
   and back by half the excess above two ticks when early, acting on a report
   as soon as it comes, and not on the reports while a move is being made nor
-  on the one after (`nnb_asyncclock_t`). Since 1.0.61 a move is not made at
-  once but a little at each update of the engine's clock (`timerSlewClock`,
-  timer.cpp): back at most an eighth of the time that passes, forward at most
-  a quarter; more than `TIMER_SLEW_ATONCE` (16 units, four ticks), as after a
-  stall, at once. The input clock is the clock the player's own view is
-  predicted and drawn by: moved at once, by whole ticks (Blood, SW, RR,
-  PowerSlave's `s_inputAt`) or a quarter of a tick each input (Duke), it made
-  the view leap. PowerSlave's own view ratio (`ExNet_OwnSmooth`) now also
+  on the one after (`nnb_asyncclock_t`). The input clock drives both movement
+  and the camera. `timerSlewClock` applies a correction over at least 750 ms
+  using elapsed time since the adjustment began. Its rate can slow by up to
+  an eighth or speed up by up to a fifth. A delayed report can request up to
+  200 ms of correction. The next fresh report accounts for any remainder.
+  Earlier versions applied shifts above four game ticks immediately. In a
+  measured Fury turn that advanced the camera by five extra ticks in one
+  frame. PowerSlave's own view ratio (`ExNet_OwnSmooth`) also
   reads the clock's fraction, not its whole units (it moved the view in
   quarters of a tick). The reports come every 32 ticks (Blood,
   Exhumed: 16) and once early, at tick 8 of a count (`NNB_AsyncReportDue`, the
@@ -830,15 +875,17 @@ Powerslave's and Blood's parts are in §10 and §11.
   whose sprite is gone or another thing is ended. Silent in the ticks run
   again: `PlaySound`, `Set3DSoundOwner`, `DoUpdateSounds3D`, `adduserquote`,
   the draw clock.
-- **A state ahead of the player's own input** (async): the player puts its
-  clock forward so that the missing inputs are really made and sent. The host
-  numbers a player's inputs as they arrive; a silent jump would leave the two
+- **A state ahead of the player's own input** (async): at one input per
+  packet, `NNB_AsyncCatchUp` sends the skipped rows in order without
+  sampling the controls again. Grouped packets still advance the clock.
+  The host numbers inputs as they arrive. A silent jump would leave the two
   counts apart and the prediction ahead by that much. `UpdateInputs` counts
   the input lead with a sign (unsigned, a game ahead of its input stopped all
   input for good).
-- **`MoveLoop` leaves the tick loop after 100 ms** in a network game: a
-  player too slow for the match stayed in it, sent and read nothing, and was
-  dropped after 5 s, before any state could reach it.
+- **`MoveLoop` returns to the renderer between blocks of overdue ticks.**
+  Async clients use the shared 8 ms budget. The host and lockstep games
+  retain the 100 ms safeguard. A player stuck in the loop used to stop
+  sending and reading packets and time out before any state could reach it.
 - **When the host finds the difference first** and repairs at once, the
   player logs `Game out of sync with the other players (the host found it
   first), before move N`. Nothing shows on screen while repairs work; after
@@ -912,12 +959,11 @@ anything is wrong or not. This is the "state model" of modern netcode (the
 host has the one true world and tells everybody what it is), built on top of
 what was there:
 
-- **The host's state is the match.** Whatever a player's computer worked out
-  is replaced by the host's state as soon as the next one arrives. A
-  difference lives for a tenth of a second at most, whatever caused it (other
-  game data, a mod, floating point on another processor, a bug), and nobody
-  is told "out of sync" for it: the check values are still compared, but only
-  to count how often it happened (`NNB_STREAMLOG`).
+- **The host's state is the match.** The next state the client applies
+  replaces the state it worked out locally. The default interval is a
+  tenth of a second. Bandwidth, load and lost packets can extend it.
+  The checks count differences (`NNB_STREAMLOG`) and can bring that
+  update forward without displaying an "out of sync" message.
 - **The players' computers still run the game logic** from the inputs the
   host sends, between two states. That is where a player's own sounds and
   messages come from, it is what the prediction of its own moves runs on, and
@@ -1019,8 +1065,9 @@ of a 25 second run after the first key):
 
 Three budgets keep it there (`NNB_StreamHostState`, `NNB_StreamPlayerTick`):
 
-- **The host's time**: not more than 15% of it goes into writing states
-  (`NNB_STREAM_BUDGET`); a slow host sends fewer.
+- **The host's time** targets 15% for writing states (`NNB_STREAM_BUDGET`).
+  A slow host sends fewer. A single slow write can delay the next attempt
+  by up to one second, including the time already spent on that write.
 - **Bytes**: `--statekb`. A state that took a second's share of bytes holds
   up the next one, and so does a key (the budget is for everything of the
   state a player is sent; only a whole key, the first of a level, is let
@@ -1030,7 +1077,18 @@ Three budgets keep it there (`NNB_StreamHostState`, `NNB_StreamPlayerTick`):
   when nothing is wrong (`NNB_STREAM_LOAD_PERCENT`); the states in between
   are let go by ("let go by" in the test's result). As soon as one of its
   check values differs from the host's, the next state is taken whatever it
-  costs, and one is taken every second in any case.
+  costs, and one is taken every second in any case. The client smooths the
+  effective wait, capped at one second, using elapsed time between samples.
+  A single long load on joining no longer slows down the stream for many
+  seconds after ordinary load times return.
+
+On a new disagreement at or after the last snapshot's tick, the host
+can send one scheduled snapshot early. It still respects the interval
+set by `--staterate`. `nnb_streamwrite_t` charges the time saved to
+subsequent updates and allows no further advance until that time has
+been accounted for. A late report about a tick the last snapshot already
+covered has no effect on the schedule. The host uses the same stream
+and snapshot format for this update.
 
 **Duke and Ion Fury: the lean state.** The saved game Duke writes holds the
 compiled scripts and every script variable with its name and flags: 83 MB in
@@ -1314,11 +1372,34 @@ switches, glass and bullet holes stay the match's.
   comes by many times (run ahead, run ahead again after every tick or state,
   then played by the match). Each thing shown is written down under its tick
   and what it is, so it is shown once. A tick that runs again must come to the
-  same entries, or a sound is heard twice.
+  same entries, or a sound is heard twice. `nnbzpledger.h` keeps the
+  original preview tick and the latest predicted tick separately. Each
+  trace owns its impacts, including every pellet in a burst. Retiming a
+  trace moves the pending confirmations together. Duke and Fury also
+  identify the first shot and its local firing sound by the input that
+  pressed Fire. The player's weapon and the world preview share this
+  record, even when the host assigns the shot a later tick. If a
+  returned row removes Fire from an already predicted tick, the next
+  extension first rebuilds the weapon up to its previous input head.
+  Otherwise a single prediction can process both the original and the
+  rescheduled trigger. Only the sound of the displaced press moves.
+  If the host has already sent rows past the click, none of those
+  rows can contain it. Count the matching window from the first row
+  still open. Keep the four previous presses for callbacks delayed
+  past another click, even when the new weapon preview is already
+  visible. When only a silent correction ran the weapon locally,
+  the confirmed shot supplies the sound once.
+  The first returned firing row anchors its confirmation window without
+  extending the animation or suppressing later rounds of a held gun.
 - **The impacts** are drawn as `tsprite`s on this computer's clock; the match's
   own spark for that shot is left out of the picture (`NNB_ZpHide`; a child of
   a sprite left out may be left out too: Blood's trail of blood, Ion Fury's
-  blood splat).
+  blood splat). If a nearby snapshot would jump past a pending impact
+  or a confirmed trigger whose first weapon step has yet to run,
+  the client runs the intervening inputs so the shot callback can hide
+  the confirmed sprite. For jumps over 24 ticks, the client loads the
+  snapshot and discards local previews of skipped shots. Confirmed
+  effects and newer shots survive.
 - **The ledger's kinds** (`NNB_ZpKind`, `NNB_ZpIsKind`): the tiles of the
   impacts it drew and of the match's sprites it left out, and what a game
   names (Ion Fury's trail). The run ahead (below) shows what else a shot
@@ -1400,7 +1481,9 @@ run, so it is never drawn from it (`mayShow`).
   environment field is made in two parts (`NNB_AheadRunPart`), the run
   without after one picture and the run after the next
   (`NNB_AheadAfterPicture`, right after each game's page flip), each from its
-  own copy of the match. The second part is run only if the match is where it
+  own copy of the match. After an expensive pass, the input loop waits for
+  one presentation before starting another pass. A player can still move
+  and aim during this interval. The second part is run only if the match is where it
   was at the first: the same tick, no state taken in place since
   (`g_nnbStateLoads`, counted by `nnbresync.h` and `nnbstream.h`), none of the
   others' inputs come since (the game's `inputsSeen`); else the first part is
@@ -1413,7 +1496,7 @@ run, so it is never drawn from it (`mayShow`).
   the world (the game's `triggered` says `NNB_AHEAD_WHY_KEYS`, or
   `NNB_AHEAD_WHY_NEAR` for only something near). In Duke and Ion Fury the
   per-actor script variables are left out of the run's copy
-  (`g_gvLiveNoActors`): the run's ticks log every write to them through
+  (`g_localPredictionCheckpoint`): the run's ticks log every write to them through
   `GV_ACTOR_WRITE` (and `loadmapstate`'s through `Gv_AheadLogArray`), and the
   restore takes the log back (`Gv_AheadUndo`, gamevars.h). Ion Fury's are
   4.5 MB of its 11.5 MB. Measured roaming on hollywood.map, 120 ms round
@@ -1491,7 +1574,10 @@ run, so it is never drawn from it (`mayShow`).
   (`drawn_t`: place, speed per millisecond, which run). When a new run puts it
   more than 24 units off the way it was going, the difference is eased out
   over 120 ms (`NNB_AHEAD_EASE_MS`) instead of shown at once (Ion Fury's
-  grenades, which a run every third tick put 300 units further on). The
+  grenades, which a run every third tick put 300 units further on). Each
+  visible sprite carries its own residual offset. A second correction
+  compares against the partially blended picture and replaces this offset
+  so the old one cannot move a projectile twice. The
   hand-over to the match's copy starts from where the last picture drew the
   stand-in, worked out at the next picture (`pend_t`), so it does not leap
   back to a place of an older picture. A slide of the match's copy of an
@@ -2022,7 +2108,7 @@ test WebRTC in a browser without it.
 | `source/exhumed/src/nnbnet.cpp` | the whole Powerslave/Exhumed netcode (see §10) |
 | `source/blood/src/network.cpp` | Blood's netcode on enet, with joining a running match (see §11) |
 | `source/glue/netshared.h`, `source/glue/netargs.h` | masterserver client, file transfer and the shared `--flag` set, used by every game |
-| `source/glue/nnbsimclock.h` | the even clock what the game moves is drawn by in a network game (`NNB_SimClockTick`/`NNB_SimClockRatio`), for a game whose ticks run at uneven times (Shadow Warrior; see §9.6 for why Duke does not) |
+| `source/glue/nnbsimclock.h` | Interpolates world sprites between irregular match ticks in Shadow Warrior and Blood. See §9.6 for Duke and Fury's input clock. |
 | `source/glue/nnbsynccheck.h` | the desync check of every game: values tagged with their tick, sent with the input, compared when both ends have them; `NNB_DESYNC_AT` for the tests |
 | `source/glue/nnbpredict.h` | predicting the local player: the count of predicted ticks, where each put the player, the check and the running again, easing the view over a correction (Duke/Ion Fury, Shadow Warrior, Blood, Redneck Rampage) |
 | `source/glue/nnblockstep.h` | the lockstep loop's timing: when a tick may run, the jitter buffer, the player's clock kept in step with the host's (Duke/Ion Fury, Shadow Warrior, Blood, Redneck Rampage) |
@@ -2090,11 +2176,231 @@ next input, and Duke then drew the whole correction at once) and
 can be seen from there; Blood (`viewCorrectPrediction`) and PowerSlave
 (`ExNet_PredictView`, whose walk is predicted again every frame: the places
 of the same ticks against the last frame's) drew a correction at once
-before. A correction fades to a third in `NNB_PREDICT_EASE_MS` (70 ms; it was
-40, and a hundred-unit correction still showed as a leap). What a
+before. A critically damped correction preserves the existing camera velocity
+when a new position arrives. A correction from rest has about 40% of its
+offset left after 70 ms. What a
 tick of prediction does stays each game's movement code. Duke, and Blood
 outside vanilla mode, start the copy again every tick (their copy holds more
 than the player); the others only when it had the player wrong.
+A host snapshot can advance past the last input sampled on a client. Each
+game accounts for those already simulated ticks in packet order before sending
+fresh controls. The replacement inputs carry the movement the host used and
+clear turns and one-shot actions.
+
+Each async client uses `NNB_InputBatch` to count the input rows due at
+the start of the pass. It sends these before spending the frame budget
+on world ticks. Input polling can advance the clock, so a batch has a
+fixed end. If a render mode change or suspension puts the next input more
+than 250 ms overdue, the client resumes with one current sample.
+
+Check again after predicting effects and polling events, just before
+interpolating the camera. In Duke, both Fury editions and Redneck,
+`NNB_RefreshViewInput` publishes any newly due rows and advances the local
+player. The world can catch up after the picture. Keep this input outside
+the code that restores the random state after drawing. A delayed frame
+can otherwise reach the end of the last available tick, hold the camera
+there and give the next picture several ticks of motion at once.
+
+Use the difference between the two fractional clocks for both the
+deadline and the row count. The whole tick values can be equal while
+the input is still due later in the tick. Blood retains all controls
+until there is a row to send. After publishing, a newly due input
+always gets a device poll, even if the last poll was less than a
+millisecond ago. Otherwise the cleared input buffer could send a stop
+while the player was still holding forward. When a snapshot rebuilds the predicted
+player, the live view includes the unsent yaw and pitch as well.
+
+Movement in world coordinates has to follow the heading of each input
+tick. Reusing the heading at the start of a batch makes a walking turn
+change direction in visible steps. Duke, both Fury editions and Redneck
+advance the predicted player between rows. Shadow Warrior also divides
+the turn to the live view across the remaining rows, following the short
+arc across angle zero. PowerSlave records the X and Y velocity of its
+120 Hz control polls and uses the sample at each 30 Hz input deadline,
+including the last one if the frame ends partway through the next tick.
+After a suspension the control poll and its network deadline restart
+together. The first input completes only the polls still due for that
+tick. Three polls taken before the interruption leave one to take on
+resume, so the first turn still covers four polls.
+Blood transforms forward and strafe when simulating each tick. The local
+prediction keeps a copy of the original turns alongside the input FIFO.
+It works back from the camera's pending turn to find the movement heading
+at the start of each row. This also handles a host packet replacing an
+already predicted turn and moving it to a later tick. The game still uses
+the host's input for simulation. For a held
+turn, Blood and Shadow Warrior measure elapsed time at the end of the
+device poll. The live view includes the fraction since the last input
+deadline and sends it with the next row. After a suspension the first
+poll finishes only the remaining fraction. If another deadline passed
+while polling, the elapsed time since the restart also counts.
+Otherwise a 2.75-tick frame followed by a
+quarter-tick frame would publish two oversized turns and a short one.
+Releasing the key or stick, or moving the mouse, sends the remaining yaw.
+
+During catch-up Duke, both Fury editions
+and Redneck Rampage poll controls once per tick. The first poll can contain
+an entire delayed frame of mouse input. `nnb_tickmouse_t` distributes it
+over the ticks already due, including any fractional remainder on the last
+tick. Moving the input clock forward after a stall preserves any unconsumed
+motion. Duke and Fury also leave mouse input queued while their input ring
+is full. For all three games, `CONTROL_PeekMouse` lets the view see these
+counts between network ticks, including touch control input in the browser.
+It preserves both the queued counts and the mouse smoothing history.
+`NNB_PreviewMouse` subtracts the part of the last mouse sample already
+visible through interpolation. The remaining keyboard and scripted turns
+still interpolate. A position correction across a gap in server updates
+must leave a live mouse turn alone, including the first frame after release.
+
+Held keys and controllers still contribute on every tick. Blood
+accumulates controls between frames. It divides the accumulated turn across
+the due ticks, repeats held controls and sends a newly pressed action once.
+Blood and Shadow Warrior advance their local prediction from any newly
+due input before interpolating the view. Both measure the interval since
+the last poll so one extra picture never adds a tick's worth of stick
+movement. PowerSlave finishes
+the 120 Hz control polls due before drawing the view in either renderer.
+It publishes each overdue tick's share of the turn, leaving the unsent
+part visible in the local view. `PlayerPreviewAim` interpolates the last
+120 Hz keyboard and controller step between polls while showing all queued
+mouse counts. PowerSlave removes one-shot buttons and the selected inventory
+item from later rows of the same sample.
+
+The camera completes the interpolation of a held tick
+once. When a snapshot skips over the displayed tick, the camera blends from
+the last picture while the new input continues to move it. This blend checks
+visibility between the two positions and lasts at most 250 ms. Check
+both the predicted tick and the confirmed game tick. A snapshot can
+replace eight or more pending ticks while the input cursor advances
+by just one. In that case, blend a horizontal distance exceeding both 256
+units and 12 units per millisecond of sampled time. During ordinary
+ticks a correction exceeding 768 units can also cross the normal
+easing limit. Blend that step only if the confirmed player is still
+nearby and the vertical change is small. Use the unblended positions
+for this test so a long correction never restarts its own timer.
+When the host catches up to the last predicted step, it can leave the
+confirmed body standing still. Ease a return to that same position if
+it would reverse the displayed movement. PowerSlave keeps the local
+walk on the same input clock across this boundary, using the last two
+confirmed positions when there are no outstanding steps.
+If the host supplies several ticks in one picture and overtakes the
+local input, compare the distance to the time actually sampled. Blend
+an excessive move over the skipped ticks only when the same player
+could have walked between the two confirmed positions. A single
+remaining input can still be a retraction if its step points forward
+but the correction would pull the eye back toward the standing player.
+Keep an intentional change of direction immediate.
+Changing players or teleporting during recovery discards the previous
+view offset and velocity, even when both positions are in the same room.
+Keep the current aim while the position catches up. To identify a
+prediction skip, compare the tick difference to the interval between samples of the
+input clock (`timerGetClockSampleMs`). Drawing can stall after reading
+that clock. Time spent there belongs to the next sample. Counting it
+against the previous sample caused normal movement to look like a skip.
+Use that same timestamp when starting and advancing corrections to
+position and aim. In a recorded Aftershock frame, the game sampled
+10 ms of movement but reached the camera 94 ms after the previous draw.
+Advancing the correction by 94 ms moved the eye 291 units. Advancing
+it by the sampled interval moved it 15 units and left the remaining
+time for the next pose.
+
+When the host overtakes the local input cursor, it can replace both
+endpoints by the next confirmed pair without changing the local input
+deadline. In this case compare the two paths at the same fraction.
+Comparing only the previous endpoint with the new starting point
+would count an entire extra step. Keep the usual endpoint comparison
+if a new input actually advanced the clock.
+
+At the start of a visible gap, `NNB_GapProgress` projects the last
+camera velocity onto the path to the new position. This lets a moving
+view take its first step immediately, limited to the elapsed share of
+the blend. Sometimes a snapshot moves the entire path behind a player
+who is still walking forward. If projecting onto the correction would
+hold the view still, use the motion common to the last picture and the
+most recent predicted walking step. Limit this to half a tick and
+64 units. The new point must be visible from both positions. A stationary
+camera, a stopped player or a reversal gets no additional step.
+Both kinds of position correction use `NNB_PredictVisiblePoint`. When
+a point lands on a shared edge, Build can resolve it to the neighboring
+sector while the sight line ends in the original one. Resolve the point
+from the camera's sector first. If the sectors still disagree and the
+visibility test fails, try one map unit closer on each horizontal axis.
+The adjusted point must also have a valid sector and a clear line of sight.
+
+In Redneck Rampage the scripted look at spawn travels separately from
+input yaw so a late frame cannot concentrate all of it into one tick.
+
+All async clients check `NNB_StreamFrameDue` between simulation ticks. After
+8 ms they give input, network service and rendering another turn. A single
+tick can take longer. The check lets the client finish a silent replay before
+showing the world again. The host continues to set the match's pace.
+
+For remote players and moving effects, `nnb_spritemotion_t` follows elapsed
+time across fractional clock wraps and packet bursts. Both clients and
+playing hosts sample that clock once per picture. A late host frame can
+also hit the end of one interpolation interval and consume most of the
+next interval only a few milliseconds later. When a tick is late, an effect can travel up
+to seven eighths of a tick beyond its last position. Remote bodies also
+have a 96-unit distance limit. The entire extension has to stay visible in
+the current sector, between floor and ceiling. The simulation, collision
+tests and speculative captures keep the actual positions.
+At close range a delayed picture can put a retreating opponent inside
+the local player's first-person view. In the same sector and at the
+same elevation, shorten the interpolation toward the current position
+if it would leave less than one and a half clip radii of separation.
+Use the square collision bounds and stop at the current position if
+it is already closer than that.
+
+The eye can also move into another player while easing a correction.
+`nnb_viewpath_t` shortens the horizontal offset from the uncorrected
+eye to leave a quarter radius of margin outside a blocking player.
+If the eye already starts closer, preserve its starting clearance.
+Recheck nearby players after shortening the path, since the new
+endpoint can be close to a different player. Apply a change only
+within the sector, between its floor and ceiling and in sight.
+The adjustment updates the camera's history without moving either
+player in the simulation.
+
+Two clear positions can still be on opposite sides of an opponent.
+For abrupt changes near a blocking body, check the segment from the
+last displayed eye. If it crosses the square, advance to the nearest
+reachable corner on the way to the target. Bound this step and the
+remainder of that correction by elapsed time. Reject a corner behind
+a wall or inside another body. A long pause or teleport starts a new
+camera history.
+
+Blood predicts a nearby opponent's blocking sprite for up to three
+input ticks. During a push the velocity can stay high while a blocked
+axis has stopped moving. Limit movement to the smaller of velocity and
+observed travel in the same direction, up to 96 units per axis. The
+separating axis must keep the sum of both clip radii plus one unit.
+Otherwise Build can start inside a sprite and skip its collision edge.
+Clip against the level, reject slides that put the opponent inside the
+local body, then restore the original positions after each prediction
+step. When interpolation history is unavailable, use the actual sprite.
+
+When a host has repeatedly received identical turn samples, it can predict a
+short continuation during packet loss. It records exactly what it predicted
+for each tick. The arriving sample pays back only the difference and spreads
+late yaw or pitch across later ticks. A fresh mouse delta applies in full.
+A single flick does not establish a held turn.
+
+Duke, Fury, Redneck Rampage and Blood capture the outstanding turn with
+the predicted pose (`NNB_AsyncCaptureAim`). A packet may replace the input
+that generated a pose before its first draw, or between two draws. The old
+pose still contains the original turn. When extending it, add newly sampled
+motion and subtract only the rows actually simulated in that extension.
+Restarting prediction from the game rebuilds the balance from the current
+input ring. This is local camera state and does not change the wire format.
+
+The interpolated cameras compare the old and corrected endpoints at the
+same instant, in wrapped yaw and pitch. This keeps a replay from instantly
+rotating an already drawn camera. Blood also reads aim between ticks.
+Its live camera keeps all input
+accumulated since the last frame and eases the remaining difference when
+prediction replaces the heading. Shadow Warrior's default mouse view and
+PowerSlave read live local aim.
+
+
 The view before a correction is of the tick the copy had reached then:
 `NNB_PredictCheck` puts the copy's tick back to the game's, and keeps the one
 it replaced in `nnb_predict_t::shown` (also `NNB_PredictRestartFrom`, a
@@ -2200,7 +2506,11 @@ tagged with its tick.
    by `camsmoothratio` (this computer's input clock, whose ticks are the
    prediction's), everything the game moves by `smoothratio` from
    `SimSmoothRatio` (an even clock that follows the game's ticks as they run,
-   `glue/nnbsimclock.h`). Duke and Ion Fury do not use that clock: their
+   `glue/nnbsimclock.h`). Blood uses this clock for network world sprites
+   too. When several match ticks arrive together, the last blend begins
+   by the time the final tick runs. Otherwise a timestamp in the future
+   freezes a projectile or a falling sprite at the previous endpoint.
+   Duke and Ion Fury do not use that clock: their
    adaptive jitter buffer (`bufferjitter`) already holds ticks back so that
    they run when the input clock ticks, and ticks often run several at once.
    Drawn by the game-tick clock, the other player stood still in 37% of the

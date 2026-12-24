@@ -1,6 +1,7 @@
 #include "duke3d.h"
 #include "projectiles.h"
 #include "nnbconmove.h"
+#include "nnbfire.h"
 #include "gamestructures.h"
 #include "oldnet.h"
 #include "net_predict.h"
@@ -39,35 +40,46 @@ void C_InitProjectiles(void)
     }
 }
 
+// A map typically uses a small subset of the tile table for projectiles.
+// A full save may rebuild them at different addresses, so index by tile.
+static uint8_t projectileTiles[bitmap_size(MAXTILES)];
+
 void C_AllocProjectile(int32_t tileNum)
 {
     g_tile[tileNum].proj = (projectile_t*)Xrealloc(g_tile[tileNum].proj, 2 * sizeof(projectile_t));
     g_tile[tileNum].defproj = g_tile[tileNum].proj + 1;
+    bitmap_set(projectileTiles, tileNum);
 }
 
 void C_FreeProjectile(int32_t tileNum)
 {
     DO_FREE_AND_NULL(g_tile[tileNum].proj);
     g_tile[tileNum].defproj = NULL;
+    bitmap_clear(projectileTiles, tileNum);
 }
 
 void Proj_SaveSettings(ProjectileSettings &copy)
 {
     copy.count = 0;
 
-    for (int i = 0; i < MAXTILES; i++)
-        if (g_tile[i].proj)
+    for (int byte = 0; byte < (int)sizeof(projectileTiles); ++byte)
+    {
+        unsigned mask = projectileTiles[byte];
+        for (int tile = byte * 8; mask; ++tile, mask >>= 1)
         {
+            if (!(mask & 1) || !g_tile[tile].proj)
+                continue;
             if (copy.count == copy.capacity)
             {
                 copy.capacity = max(64, copy.capacity * 2);
                 copy.tiles    = (int16_t *)Xrealloc(copy.tiles, copy.capacity * sizeof(int16_t));
                 copy.values   = (projectile_t *)Xrealloc(copy.values, copy.capacity * sizeof(projectile_t));
             }
-            copy.tiles[copy.count]  = i;
-            copy.values[copy.count] = *g_tile[i].proj;
+            copy.tiles[copy.count]  = tile;
+            copy.values[copy.count] = *g_tile[tile].proj;
             copy.count++;
         }
+    }
 }
 
 void Proj_RestoreSettings(ProjectileSettings const &copy)
@@ -2242,14 +2254,17 @@ static void A_ShowShotAhead(int const spriteNum, int const playerNum, int const 
 
 int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
 {
-    if ((unsigned)spriteNum < MAXSPRITES && sprite[spriteNum].picnum != APLAYER)
-        ++g_nnbDukeAIShotCount;
-
-    Bassert(projecTile >= 0);
-
+    if ((unsigned)spriteNum >= MAXSPRITES || (unsigned)projecTile >= MAXTILES)
+        return -1;
     auto const pSprite = &sprite[spriteNum];
-    int const  playerNum = (pSprite->picnum == APLAYER) ? pSprite->yvel : -1;
-    auto const pPlayer = playerNum >= 0 ? g_player[playerNum].ps : NULL;
+    if ((unsigned)pSprite->sectnum >= (unsigned)numsectors || (unsigned)pSprite->picnum >= MAXTILES)
+        return -1;
+    int const playerNum = pSprite->picnum == APLAYER ? pSprite->yvel : -1;
+    if (pSprite->picnum == APLAYER && ((unsigned)playerNum >= MAXPLAYERS || !g_player[playerNum].ps))
+        return -1;
+    auto const pPlayer = playerNum >= 0 ? g_player[playerNum].ps : nullptr;
+    if (!pPlayer)
+        ++g_nnbDukeAIShotCount;
 
     if (forceZvel != SHOOT_HARDCODED_ZVEL)
     {
@@ -2262,7 +2277,7 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
     int    shootAng;
     vec3_t startPos;
 
-    if (playerNum != -1)
+    if (pPlayer)
     {
         startPos = pPlayer->pos;
         startPos.z += pPlayer->pyoff + ZOFFSET6;
@@ -2300,10 +2315,19 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
     {
         bool bullet, knee;
         Proj_HitsAtOnce(projecTile, custom, bullet, knee);
-        if ((bullet || knee) && !oldnet_predicting)
-            NNB_ZpMatch(movefifoplc - 1, NNB_ZP_SHOT | projecTile);
-        else if ((bullet || knee) && NNB_ZpAhead(g_dukePredict.cursor, NNB_ZP_SHOT | projecTile))
-            A_ShowShotAhead(spriteNum, playerNum, projecTile, custom, knee, shootAng, startPos);
+        if (bullet || knee)
+        {
+            int32_t const tick = oldnet_predicting ? g_dukePredict.cursor : movefifoplc - 1;
+            auto const &feedback = NNB_FireFeedback().at(tick);
+            int const weapon = g_player[playerNum].ps->curr_weapon;
+            // A late Fire can move past several stand-ins. Until that
+            // press is confirmed it still owns the same predicted trace.
+            int32_t const press = NNB_FireOrigin(feedback, weapon, tick);
+            if (!oldnet_predicting)
+                NNB_ZpMatchOrOwn(tick, NNB_ZP_SHOT | projecTile, press);
+            else if (NNB_ZpAhead(tick, NNB_ZP_SHOT | projecTile, press))
+                A_ShowShotAhead(spriteNum, playerNum, projecTile, custom, knee, shootAng, startPos);
+        }
     }
 
     net_rewound_t rewound[MAXPLAYERS];

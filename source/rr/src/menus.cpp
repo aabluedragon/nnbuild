@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 #include "duke3d.h"
 #include "osdcmds.h"
+#include "nnbvideomode.h"
 #include "savegame.h"
 #include "demo.h"
 #include "xxhash.h"
@@ -449,6 +450,7 @@ MAKE_MENU_TOP_ENTRYLINK( s_NewGame, MEF_MainMenu, MAIN_NEWGAME, MENU_EPISODE );
 MAKE_MENU_TOP_ENTRYLINK( "Resume Game", MEF_MainMenu, MAIN_RESUMEGAME, MENU_CLOSE );
 //#endif
 MAKE_MENU_TOP_ENTRYLINK( s_NewGame, MEF_MainMenu, MAIN_NEWGAME_INGAME, MENU_NEWVERIFY );
+MAKE_MENU_TOP_ENTRYLINK( "Multiplayer", MEF_MainMenu, MAIN_MULTIPLAYER, MENU_NETWORK );
 static MenuLink_t MEO_MAIN_NEWGAME_NETWORK = { MENU_NETWORK, MA_Advance, };
 MAKE_MENU_TOP_ENTRYLINK( s_SaveGame, MEF_MainMenu, MAIN_SAVEGAME, MENU_SAVE );
 MAKE_MENU_TOP_ENTRYLINK( s_LoadGame, MEF_MainMenu, MAIN_LOADGAME, MENU_LOAD );
@@ -471,6 +473,7 @@ static MenuEntry_t *MEL_MAIN[] = {
     &ME_MAIN_NEWGAME,
     &ME_MAIN_LOADGAME,
     &ME_MAIN_OPTIONS,
+    &ME_MAIN_MULTIPLAYER,
     &ME_MAIN_HELP,
 #ifndef EDUKE32_SIMPLE_MENU
     &ME_MAIN_CREDITS,
@@ -487,6 +490,7 @@ static MenuEntry_t *MEL_MAIN_INGAME[] = {
     &ME_MAIN_SAVEGAME,
     &ME_MAIN_LOADGAME,
     &ME_MAIN_OPTIONS,
+    &ME_MAIN_MULTIPLAYER,
     &ME_MAIN_HELP,
     &ME_MAIN_QUITTOTITLE,
 #ifndef EDUKE32_SIMPLE_MENU
@@ -614,23 +618,8 @@ MAKE_MENU_TOP_ENTRYLINK("Cheats", MEF_OptionsMenu, OPTIONS_CHEATS, MENU_CHEATS);
 
 static int32_t newresolution, newrendermode, newfullscreen, newvsync, newborderless;
 
-enum resflags_t {
-    RES_FS  = 0x1,
-    RES_WIN = 0x2,
-};
-
-#define MAXRESOLUTIONSTRINGLENGTH 19
-
-typedef struct resolution_t {
-    int32_t xdim, ydim;
-    int32_t flags;
-    int32_t bppmax;
-    char name[MAXRESOLUTIONSTRINGLENGTH];
-} resolution_t;
-
-resolution_t resolution[MAXVALIDMODES];
-
-static char const *MEOSN_VIDEOSETUP_RESOLUTION[MAXVALIDMODES];
+static nnb_resolution_t resolution[MAXVALIDMODES + 1];
+static char const *MEOSN_VIDEOSETUP_RESOLUTION[MAXVALIDMODES + 1];
 static MenuOptionSet_t MEOS_VIDEOSETUP_RESOLUTION = MAKE_MENUOPTIONSETDYN( MEOSN_VIDEOSETUP_RESOLUTION, NULL, 0, 0x0 );
 static MenuOption_t MEO_VIDEOSETUP_RESOLUTION = MAKE_MENUOPTION( &MF_Redfont, &MEOS_VIDEOSETUP_RESOLUTION, &newresolution );
 static MenuEntry_t ME_VIDEOSETUP_RESOLUTION = MAKE_MENUENTRY( "Resolution:", &MF_Redfont, &MEF_BigOptionsRt, &MEO_VIDEOSETUP_RESOLUTION, Option );
@@ -1591,12 +1580,29 @@ static MenuMenu_t M_SOUND = MAKE_MENUMENU( "Sound Setup", &MMF_BigOptions, MEL_S
 static MenuMenu_t M_SOUND_DEVSETUP = MAKE_MENUMENU( "Device Configuration", &MMF_BigOptions, MEL_SOUND_DEVSETUP);
 static MenuMenu_t M_CDPLAYER = MAKE_MENUMENU( "8 Track Player", &MMF_BigOptions, MEL_CDPLAYER );
 static MenuMenu_t M_SAVESETUP = MAKE_MENUMENU( "Save Setup", &MMF_BigOptions, MEL_SAVESETUP );
-static MenuMenu_t M_NETWORK = MAKE_MENUMENU( "Network Game", &MMF_Top_Joystick_Network, MEL_NETWORK );
+static MenuMenu_t M_NETWORK = MAKE_MENUMENU( "Multiplayer", &MMF_Top_Joystick_Network, MEL_NETWORK );
 static MenuMenu_t M_PLAYER = MAKE_MENUMENU( "Player Setup", &MMF_SmallOptions, MEL_PLAYER );
 static MenuMenu_t M_MACROS = MAKE_MENUMENU( "Multiplayer Macros", &MMF_Macros, MEL_MACROS );
 static MenuMenu_t M_NETHOST = MAKE_MENUMENU( "Host Network Game", &MMF_SmallOptionsNarrow, MEL_NETHOST );
 static MenuMenu_t M_NETOPTIONS = MAKE_MENUMENU( "Net Game Options", &MMF_NetSetup, MEL_NETOPTIONS );
-static MenuMenu_t M_NETJOIN = MAKE_MENUMENU( "Join Network Game", &MMF_SmallOptionsNarrow, MEL_NETJOIN );
+static MenuEntry_t ME_NETJOIN_LIST = MAKE_MENUENTRY("Find servers", &MF_Redfont, &MEF_VideoSetup, &MEO_NULL, Link);
+static MenuEntry_t discoveredServers[16];
+static char discoveredLabels[16][48];
+static MenuEntry_t *joinEntries[4+ARRAY_SIZE(discoveredServers)] = {
+    &ME_NETJOIN_SERVER, &ME_NETJOIN_PORT, &ME_NETJOIN_CONNECT, &ME_NETJOIN_LIST
+};
+static MenuMenu_t M_NETJOIN = MAKE_MENUMENU("Join Network Game", &MMF_SmallOptionsNarrow, joinEntries);
+
+static void Menu_JoinEndpoint(const char *address)
+{
+#ifdef __EMSCRIPTEN__
+    mmulti_webrestart("join", address);
+#else
+    Net_ConnectLater(address);
+    Net_StartupDone();
+#endif
+}
+
 static MenuMenu_t M_DHHUNTING = MAKE_MENUMENU( NoTitle, &MMF_Top_Episode, MEL_DHHUNTING );
 static MenuMenu_t M_DHTARGET = MAKE_MENUMENU( NoTitle, &MMF_Top_Episode, MEL_DHTARGET );
 static MenuMenu_t M_DHWEAPON = MAKE_MENUMENU( NoTitle, &MMF_Top_Skill, MEL_DHWEAPON );
@@ -1868,6 +1874,7 @@ It also initializes some data in loops rather than statically at compile time.
 */
 void Menu_Init(void)
 {
+    M_NETJOIN.numEntries = 4;
     int32_t i, j, k;
 
     // prepare menu fonts
@@ -2043,33 +2050,8 @@ void Menu_Init(void)
 
     Menu_PopulateJoystick();
 
-    // prepare video setup
-    for (i = 0; i < validmodecnt; ++i)
-    {
-        for (j = 0; j < MEOS_VIDEOSETUP_RESOLUTION.numOptions; ++j)
-        {
-            if (validmode[i].xdim == resolution[j].xdim && validmode[i].ydim == resolution[j].ydim)
-            {
-                resolution[j].flags |= validmode[i].fs ? RES_FS : RES_WIN;
-                Bsnprintf(resolution[j].name, MAXRESOLUTIONSTRINGLENGTH, "%d x %d%s", resolution[j].xdim, resolution[j].ydim, (resolution[j].flags & RES_FS) ? "" : "Win");
-                MEOSN_VIDEOSETUP_RESOLUTION[j] = resolution[j].name;
-                if (validmode[i].bpp > resolution[j].bppmax)
-                    resolution[j].bppmax = validmode[i].bpp;
-                break;
-            }
-        }
-
-        if (j == MEOS_VIDEOSETUP_RESOLUTION.numOptions) // no match found
-        {
-            resolution[j].xdim = validmode[i].xdim;
-            resolution[j].ydim = validmode[i].ydim;
-            resolution[j].bppmax = validmode[i].bpp;
-            resolution[j].flags = validmode[i].fs ? RES_FS : RES_WIN;
-            Bsnprintf(resolution[j].name, MAXRESOLUTIONSTRINGLENGTH, "%d x %d%s", resolution[j].xdim, resolution[j].ydim, (resolution[j].flags & RES_FS) ? "" : "Win");
-            MEOSN_VIDEOSETUP_RESOLUTION[j] = resolution[j].name;
-            ++MEOS_VIDEOSETUP_RESOLUTION.numOptions;
-        }
-    }
+    MEOS_VIDEOSETUP_RESOLUTION.numOptions = NNB_VideoResolutions(validmode, validmodecnt, NNB_CurrentVideoMode(),
+                                                                 resolution, newresolution, MEOSN_VIDEOSETUP_RESOLUTION);
 
     // prepare sound setup
     if (WW2GI)
@@ -2180,6 +2162,9 @@ void Menu_Init(void)
         MEL_MAIN[2] = &ME_MAIN_DHTROPHIES;
         MEL_MAIN[3] = &ME_MAIN_OPTIONS;
         MEL_MAIN[4] = &ME_MAIN_HELP;
+        M_MAIN.numEntries = 6;
+        MEL_MAIN[5] = &ME_MAIN_QUIT;
+        M_MAIN_INGAME.numEntries = 6;
         M_MAIN.format = &MMF_Top_MainDH;
 
         MEL_MAIN_INGAME[0] = &ME_MAIN_RESUMEGAME;
@@ -2279,6 +2264,33 @@ static void Menu_Pre(MenuID_t cm)
         }
         break;
 
+    case MENU_NETJOIN:
+    {
+        int const count = Net_MenuPoll();
+        if (count >= 0)
+        {
+            M_NETJOIN.numEntries = 4 + count;
+            M_NETJOIN.currentEntry = clamp(M_NETJOIN.currentEntry, 0, M_NETJOIN.numEntries-1);
+            ME_NETJOIN_LIST.name = count ? "Refresh servers" : "No servers - refresh";
+            for (int i = 0; i < count; ++i)
+            {
+                auto &entry = discoveredServers[i];
+                entry = ME_NETJOIN_LIST;
+                Bsnprintf(discoveredLabels[i], sizeof(discoveredLabels[i]), "%.35s", Net_MenuServer(i, false));
+                entry.name = discoveredLabels[i];
+                joinEntries[i+4] = &entry;
+            }
+        }
+        break;
+    }
+
+    case MENU_NETWORK:
+        MenuEntry_DisableOnCondition(&ME_NETWORK_JOINGAME, g_netServer || g_netClient);
+#ifdef __EMSCRIPTEN__
+        MenuEntry_DisableOnCondition(&ME_NETWORK_HOSTGAME, true);
+#endif
+        break;
+
     case MENU_GAMESETUP:
         MEO_GAMESETUP_DEMOREC.options = (ps->gm&MODE_GAME) ? &MEOS_DemoRec : &MEOS_OffOn;
         s_menuRecordDemo = g_nnbDemoRecord[0] != 0;
@@ -2362,57 +2374,23 @@ static void Menu_Pre(MenuID_t cm)
 
     case MENU_VIDEOSETUP:
     {
-        Bmemset(resolution, 0, sizeof(resolution));
-        MEOS_VIDEOSETUP_RESOLUTION.numOptions = 0;
-
-        // prepare video setup
-        for (int i = 0; i < validmodecnt; ++i)
+        // Refresh on entry and after a window or renderer change. Do not
+        // rebuild the entire list on every frame of a multiplayer match.
+        static nnb_videomode_t listed{};
+        if ((unsigned)newresolution >= (unsigned)MEOS_VIDEOSETUP_RESOLUTION.numOptions ||
+            !(NNB_CurrentVideoMode() == listed))
         {
-            int j;
-
-            for (j = 0; j < MEOS_VIDEOSETUP_RESOLUTION.numOptions; ++j)
-            {
-                if (validmode[i].xdim == resolution[j].xdim && validmode[i].ydim == resolution[j].ydim)
-                {
-                    resolution[j].flags |= validmode[i].fs ? RES_FS : RES_WIN;
-                    Bsnprintf(resolution[j].name, MAXRESOLUTIONSTRINGLENGTH, "%d x %d%s", resolution[j].xdim, resolution[j].ydim, (resolution[j].flags & RES_FS) ? "" : "Win");
-                    MEOSN_VIDEOSETUP_RESOLUTION[j] = resolution[j].name;
-                    if (validmode[i].bpp > resolution[j].bppmax)
-                        resolution[j].bppmax = validmode[i].bpp;
-                    break;
-                }
-            }
-
-            if (j == MEOS_VIDEOSETUP_RESOLUTION.numOptions) // no match found
-            {
-                resolution[j].xdim = validmode[i].xdim;
-                resolution[j].ydim = validmode[i].ydim;
-                resolution[j].bppmax = validmode[i].bpp;
-                resolution[j].flags = validmode[i].fs ? RES_FS : RES_WIN;
-                Bsnprintf(resolution[j].name, MAXRESOLUTIONSTRINGLENGTH, "%d x %d%s", resolution[j].xdim, resolution[j].ydim, (resolution[j].flags & RES_FS) ? "" : "Win");
-                MEOSN_VIDEOSETUP_RESOLUTION[j] = resolution[j].name;
-                ++MEOS_VIDEOSETUP_RESOLUTION.numOptions;
-            }
+            listed = NNB_CurrentVideoMode();
+            MEOS_VIDEOSETUP_RESOLUTION.numOptions = NNB_VideoResolutions(validmode, validmodecnt, listed,
+                                                                          resolution, newresolution, MEOSN_VIDEOSETUP_RESOLUTION);
         }
-
-        if (newresolution == -1)
-        {
-            newresolution = 0;
-
-            for (int i = 0; i < MAXVALIDMODES; ++i)
-            {
-                if (resolution[i].xdim == xres && resolution[i].ydim == yres)
-                {
-                    newresolution = i;
-                    break;
-                }
-            }
-        }
+        if (!MEOS_VIDEOSETUP_RESOLUTION.numOptions)
+            break;
 
         const int32_t nr = newresolution;
 
         // don't allow setting fullscreen mode if it's not supported by the resolution
-        MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_FULLSCREEN, !(resolution[nr].flags & RES_FS));
+        MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_FULLSCREEN, !(resolution[nr].flags & nnb_resolution_t::Fullscreen));
 
         MenuEntry_DisableOnCondition(&ME_VIDEOSETUP_APPLY,
              (xres == resolution[nr].xdim && yres == resolution[nr].ydim &&
@@ -4207,48 +4185,41 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
 
     if (entry == &ME_VIDEOSETUP_APPLY)
     {
-        resolution_t p = { xres, yres, fullscreen, bpp, 0 };
-        int32_t prend = videoGetRenderMode();
         int32_t pvsync = vsync;
         int pborderless = r_borderless;
 
-        resolution_t n = { resolution[newresolution].xdim, resolution[newresolution].ydim,
-                           (resolution[newresolution].flags & RES_FS) ? newfullscreen : 0,
-                           (newrendermode == REND_CLASSIC) ? 8 : resolution[newresolution].bppmax, 0 };
+        if ((unsigned)newresolution >= (unsigned)MEOS_VIDEOSETUP_RESOLUTION.numOptions)
+            return;
+        auto const mode = resolution[newresolution].mode(newrendermode != REND_CLASSIC, newfullscreen);
 
         if (r_borderless != newborderless)
             videoResetMode();
 
         r_borderless = newborderless;
 
-        if (videoSetGameMode(n.flags, n.xdim, n.ydim, n.bppmax, upscalefactor) < 0)
+        auto const result = NNB_ApplyVideoMode(mode, upscalefactor,
+                                               [=] { r_borderless = pborderless; });
+        if (result != NNB_VIDEO_APPLIED)
         {
-            r_borderless = pborderless;
-
-            if (videoSetGameMode(p.flags, p.xdim, p.ydim, p.bppmax, upscalefactor) < 0)
-            {
-                videoSetRenderMode(prend);
+            if (result == NNB_VIDEO_FAILED)
                 G_GameExit("Failed restoring old video mode.");
-            }
-            else
-            {
-                onvideomodechange(p.bppmax > 8);
-                vsync = videoSetVsync(pvsync);
-            }
+            vsync = videoSetVsync(pvsync);
         }
         else
         {
             videoSetRenderMode(newrendermode);
             vsync = videoSetVsync(newvsync);
-            onvideomodechange(bpp > 8);
         }
 
+        onvideomodechange(bpp > 8);
         g_restorePalette = -1;
         G_UpdateScreenArea();
-        ud.setup.fullscreen = fullscreen;
-        ud.setup.xdim = xres;
-        ud.setup.ydim = yres;
-        ud.setup.bpp = bpp;
+        NNB_StoreVideoMode(ud.setup);
+        newresolution = -1;
+        newrendermode = videoGetRenderMode();
+        newfullscreen = fullscreen;
+        newvsync = vsync;
+        newborderless = r_borderless;
     }
     else if (entry == &ME_SOUND_RESTART)
     {
@@ -4303,8 +4274,33 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
         CONFIG_SetDefaultKeys(keydefaults);
     else if (entry == &ME_KEYBOARDSETUP_RESETCLASSIC)
         CONFIG_SetDefaultKeys(oldkeydefaults);
+    else if (entry == &ME_NETWORK_JOINGAME || entry == &ME_NETJOIN_LIST)
+    {
+        Net_MenuRefresh();
+        ME_NETJOIN_LIST.name = "Refresh servers";
+        M_NETJOIN.numEntries = 4;
+        M_NETJOIN.currentEntry = 0;
+    }
+    else if (entry == &ME_NETJOIN_CONNECT)
+    {
+        char address[BMAX_PATH + 12];
+        Bsnprintf(address, sizeof(address), "%s:%s", MenuServer, MenuPort);
+        Menu_JoinEndpoint(address);
+    }
+    else if (g_currentMenu == MENU_NETJOIN && M_NETJOIN.currentEntry >= 4 &&
+             M_NETJOIN.currentEntry < M_NETJOIN.numEntries)
+        Menu_JoinEndpoint(Net_MenuServer(M_NETJOIN.currentEntry - 4, true));
     else if (entry == &ME_NETHOST_LAUNCH)
     {
+        if (!g_netServer && !g_netClient)
+        {
+            if (!Net_OpenListenServer())
+            {
+                G_AddUserQuote("Unable to host a match");
+                return;
+            }
+            g_netLateJoin = 1;
+        }
         // master does whatever it wants
         if (g_netServer)
         {
@@ -7308,12 +7304,13 @@ static void Menu_RunInput_EntryString_Submit(/*MenuEntry_t *entry, */MenuString_
 {
     if (!Menu_EntryStringSubmit(/*entry, */object->editfield))
     {
-        if (object->variable)
-            strncpy(object->variable, object->editfield, object->bufsize);
-        // NNBuild: a new name goes to the other players at once (it went
-        // only with the next colour or option change).
         if (object == &MEO_PLAYER_NAME)
+        {
+            CONFIG_SetPlayerName(object->editfield);
             G_UpdatePlayerFromMenu();
+        }
+        else if (object->variable)
+            Bstrncpyz(object->variable, object->editfield, object->bufsize);
     }
 
     object->editfield = NULL;

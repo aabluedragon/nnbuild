@@ -41,6 +41,8 @@ void SetAirFrame();
 void MoveStatus();
 void DrawSnakeCamStatus();
 void DrawStatus();
+int NetMessageFirstRow();
+void DrawNetMessages(int row);
 int BuildStatusAnim(int val, int nFlags);
 void SetNextItem(int nPlayer);
 void SetPrevItem(int nPlayer);

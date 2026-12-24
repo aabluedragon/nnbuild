@@ -12,9 +12,10 @@ if (process.env.CDP_CRASHDUMPS) {
 }
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.whenReady().then(() => {
+    const showWindow = process.env.CDP_ELECTRON_SHOW === '1';
     const win = new BrowserWindow({
-        width: 1000, height: 800, show: false,
-        webPreferences: { backgroundThrottling: false, offscreen: true },
+        width: 1000, height: 800, show: showWindow,
+        webPreferences: { backgroundThrottling: false, offscreen: !showWindow },
     });
     win.webContents.setAudioMuted(true);
     win.loadURL('about:blank');

@@ -1159,7 +1159,8 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
     bool const zpOwn = mode == SoundPlayMode::Normal && oldnet_predicting == PREDICTSTATE_PROCESS
                        && g_player[myconnectindex].ps && spriteNum == g_player[myconnectindex].ps->i;
     int32_t const zpKey = NNB_ZP_SOUND | (num & 0xffffff);
-    if (zpOwn && NNB_ZpShownAt(g_dukePredict.cursor, zpKey))
+    if (zpOwn && NNB_ZpShownAt(g_dukePredict.cursor, zpKey,
+                               NNB_FireSoundOrigin(NNB_FireFeedback().at(g_dukePredict.cursor), num, g_dukePredict.cursor)))
     {
         if (Net_CanPresentEffect(NetEffect::Sound, spriteNum, num))
             Net_EffectPresented(NetEffect::Sound, spriteNum, num);
@@ -1171,7 +1172,8 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
     if (mode == SoundPlayMode::Normal && oldnet_predicting != PREDICTSTATE_CORRECT && !Net_ResyncQuiet())
     {
         auto const local = g_player[myconnectindex].ps;
-        auto &feedback = NNB_FireFeedback();
+        int const tick = oldnet_predicting ? g_dukePredict.cursor : movefifoplc - 1;
+        auto &feedback = NNB_FireFeedback().at(tick);
         if (local && spriteNum == local->i && feedback.sound >= 0)
         {
             int const weapon = local->curr_weapon;
@@ -1179,7 +1181,6 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
             // sound just before it fires.
             int const sample = FURY && (unsigned)weapon < MAX_WEAPONS
                                && num == PWEAPON(myconnectindex, weapon, FireSound) ? feedback.sound : num;
-            int const tick = oldnet_predicting ? g_dukePredict.cursor : movefifoplc - 1;
             // Let the game run its sound event at the normal point and play
             // any replacement sample chosen by the script.
             if (NNB_FireConfirmSound(feedback, weapon, sample, tick, timerGetTicks(), oldnet_predicting) && sndNum == num)
@@ -1188,14 +1189,23 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
                 {
                     Net_EffectPresented(NetEffect::Sound, spriteNum, num);
                     if (zpOwn)
-                        NNB_ZpNote(g_dukePredict.cursor, zpKey);
+                        NNB_ZpNote(g_dukePredict.cursor, zpKey, feedback.shot);
                 }
                 return -1;
             }
         }
     }
 
-    if (!play || (sndNum == -1 && num != -1) || !ud.config.SoundToggle || (unsigned)spriteNum >= MAXSPRITES)
+    // A firing tick can first appear in a correction, which never starts
+    // voices. The ordinary predictable-state guard assumes the predictor
+    // already played it. For the local weapon, allow the actual match to
+    // supply a missed sample after the preview checks above. The per-tick
+    // presentation check below still excludes an already played sound.
+    auto const owner = !play && numplayers > 1 && !oldnet_predicting && oldnet_predictcontext == myconnectindex
+        ? g_player[myconnectindex].ps : nullptr;
+    bool const missedFire = owner && spriteNum == owner->i && (unsigned)owner->curr_weapon < MAX_WEAPONS &&
+                            num > 0 && num == PWEAPON(myconnectindex, owner->curr_weapon, FireSound);
+    if ((!play && !missedFire) || (sndNum == -1 && num != -1) || !ud.config.SoundToggle || (unsigned)spriteNum >= MAXSPRITES)
         return -1;
 
     if (EDUKE32_PREDICT_FALSE(!S_SoundIsValid(sndNum)))
@@ -1338,6 +1348,11 @@ error:
     }
 
     snd->voices[sndSlot].handle = voice;
+    // Count successful mixer starts, including the early weapon sample,
+    // independently of the prediction log and its later confirmations.
+    static bool const logVoices = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;
+    if (logVoices && numplayers > 1 && g_player[myconnectindex].ps && spriteNum == g_player[myconnectindex].ps->i)
+        fprintf(stderr, "Local voice started: sound %d mode %d at %u ms\n", sndNum, (int)mode, (unsigned)timerGetTicks());
     if (ambience)
         snd->voices[sndSlot].ambientTag = num;
     if (mode == SoundPlayMode::Normal)

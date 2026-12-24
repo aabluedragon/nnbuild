@@ -214,6 +214,7 @@ int minitextshade(int x,int y,char *t,char s,char p,char sb)
 
 int quotebot, quotebotgoal;
 short user_quote_time[MAXUSERQUOTES];
+static uint32_t quoteStarted[MAXUSERQUOTES];
 char user_quote[MAXUSERQUOTES][256];
 
 void adduserquote(const char *daquote)
@@ -234,16 +235,19 @@ void adduserquote(const char *daquote)
 
     for (i=MAXUSERQUOTES-1; i>0; i--)
     {
-        strcpy(user_quote[i],user_quote[i-1]);
+        memcpy(user_quote[i],user_quote[i-1], sizeof(user_quote[i]));
+        quoteStarted[i] = quoteStarted[i-1];
         user_quote_time[i] = user_quote_time[i-1];
     }
-    strcpy(user_quote[0],daquote);
+    Bstrncpyz(user_quote[0], daquote, sizeof(user_quote[0]));
+    quoteStarted[0] = timerGetTicks();
     user_quote_time[0] = 180;
 }
 
 void operatefta(void)
 {
     int i, j, k;
+    uint32_t const now = timerGetTicks();
 
     j=MESSAGE_LINE; // Base line position on screen
     quotebot = min(quotebot,j);
@@ -255,9 +259,16 @@ void operatefta(void)
 
     for (i=0; i<MAXUSERQUOTES; i++)
     {
-        k = user_quote_time[i];
+        uint32_t const age = now - quoteStarted[i];
+        if (user_quote_time[i] && age >= 4500)
+        {
+            user_quote_time[i] = 0;
+            user_quote[i][0] = 0;
+            SetRedrawScreen(Player + myconnectindex);
+        }
+        k = user_quote_time[i] ? (4500 - int(age) + 24) / 25 : 0;
         if (k <= 0)
-            break;
+            continue;  // simultaneous pickups expire together, including the older rows
 
         if (gs.BorderNum <= BORDER_BAR+1)
         {

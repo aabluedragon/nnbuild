@@ -32,8 +32,10 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "keys.h"
 #include "names2.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
+#include "nnbflight.h"
 #include "panel.h"
 #include "game.h"
+#include "nnboverhead.h"
 #include "latejoin.h"
 #include "demo.h"
 #include "quake.h"
@@ -676,6 +678,14 @@ void DoStarView(tspriteptr_t tsp, USERp tu, int viewz)
     }
 }
 
+static nnb_spritemotion_t s_netMotion;
+
+static int RemotePlayerRatio(PLAYERp pp)
+{
+    return s_netMotion.player(smoothratio, pp->cursectnum, {pp->posx, pp->posy, pp->posz},
+                              {pp->oposx, pp->oposy, pp->oposz});
+}
+
 void
 analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
 {
@@ -697,6 +707,7 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
 
     smr4 = smoothratio + (((int) MoveSkip4) << 16);
     smr2 = smoothratio + (((int) MoveSkip2) << 16);
+    int const flight = s_netMotion.flight(smoothratio);
 
     for (tSpriteNum = spritesortcnt - 1; tSpriteNum >= 0; tSpriteNum--)
     {
@@ -792,9 +803,11 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
                 {
                     if (tsp->statnum <= STAT_SKIP4_INTERP_END)
                     {
-                        tsp->x = tu->ox + mulscale18(tsp->x - tu->ox, smr4);
-                        tsp->y = tu->oy + mulscale18(tsp->y - tu->oy, smr4);
-                        tsp->z = tu->oz + mulscale18(tsp->z - tu->oz, smr4);
+                        int const ratio = tsp->statnum == STAT_MISSILE_SKIP4 && flight != smoothratio
+                            ? NNB_FlightRatio(*tsp, tu->ox, tu->oy, tu->oz, smr4 + flight - smoothratio, 2) : smr4;
+                        tsp->x = tu->ox + mulscale18(tsp->x - tu->ox, ratio);
+                        tsp->y = tu->oy + mulscale18(tsp->y - tu->oy, ratio);
+                        tsp->z = tu->oz + mulscale18(tsp->z - tu->oz, ratio);
                     }
                 }
 
@@ -802,9 +815,11 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
                 {
                     if (tsp->statnum <= STAT_SKIP2_INTERP_END)
                     {
-                        tsp->x = tu->ox + mulscale17(tsp->x - tu->ox, smr2);
-                        tsp->y = tu->oy + mulscale17(tsp->y - tu->oy, smr2);
-                        tsp->z = tu->oz + mulscale17(tsp->z - tu->oz, smr2);
+                        int const ratio = tsp->statnum == STAT_MISSILE && flight != smoothratio
+                            ? NNB_FlightRatio(*tsp, tu->ox, tu->oy, tu->oz, smr2 + flight - smoothratio, 1) : smr2;
+                        tsp->x = tu->ox + mulscale17(tsp->x - tu->ox, ratio);
+                        tsp->y = tu->oy + mulscale17(tsp->y - tu->oy, ratio);
+                        tsp->z = tu->oz + mulscale17(tsp->z - tu->oz, ratio);
                     }
                 }
             }
@@ -973,11 +988,16 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
             else if (!PedanticMode) // Otherwise just interpolate the player sprite
             {
                 PLAYERp pp = tu->PlayerP;
-                tsp->x -= mulscale16(pp->posx - pp->oposx, 65536-smoothratio);
-                tsp->y -= mulscale16(pp->posy - pp->oposy, 65536-smoothratio);
-                tsp->z -= mulscale16(pp->posz - pp->oposz, 65536-smoothratio);
+                int const ratio = pp == Player + myconnectindex ? smoothratio : RemotePlayerRatio(pp);
+                tsp->x -= mulscale16(pp->posx - pp->oposx, 65536-ratio);
+                tsp->y -= mulscale16(pp->posy - pp->oposy, 65536-ratio);
+                tsp->z -= mulscale16(pp->posz - pp->oposz, 65536-ratio);
                 tsp->ang -= fix16_to_int(mulscale16(pp->q16ang - pp->oq16ang, 65536-smoothratio));
             }
+            if (CommEnabled && tu->PlayerP != Player + screenpeek && SpriteNum == tu->PlayerP->PlayerSprite &&
+                (tu->PlayerP->input.bits & BIT(SK_MESSAGE)))
+                NNB_AddOverheadIcon(*tsp, COINCURSOR + ((int(totalclock) / 10) % 8),
+                                    tsp->z - SPRITEp_TOS(tsp) + Z(6), 32, 0, false, tsp->statnum);
         }
 
         if (OverlapDraw && FAF_ConnectArea(tsp->sectnum) && tsp->owner >= 0)
@@ -2401,6 +2421,19 @@ drawscreen(PLAYERp pp)
     if (videoGetRenderMode() >= REND_POLYMOST)
         RedrawScreen = TRUE;
 
+    // NNBuild: what this player did to the world, as the match will have it
+    // (the match run ahead, net_ahead.cpp; --zeroping environment, projectiles).
+    if (pp == Player + myconnectindex)
+    {
+        void SW_NetAheadFrame(void);
+        SW_NetAheadFrame();
+        if (!ScreenSavePic)
+        {
+            void SW_RefreshViewInput();
+            SW_RefreshViewInput();
+        }
+    }
+
     DrawScreen = TRUE;
     PreDraw();
     // part of new border refresh method
@@ -2413,14 +2446,6 @@ drawscreen(PLAYERp pp)
         // get rid of all PANF_KILL_AFTER_SHOW sprites!
         pFlushPerms(pp);
         SetBorder(pp,gs.BorderNum);
-    }
-
-    // NNBuild: what this player did to the world, as the match will have it
-    // (the match run ahead, net_ahead.cpp; --zeroping environment, projectiles).
-    if (pp == Player + myconnectindex)
-    {
-        void SW_NetAheadFrame(void);
-        SW_NetAheadFrame();
     }
 
     PreUpdatePanel();
@@ -2438,6 +2463,8 @@ drawscreen(PLAYERp pp)
     if (GamePaused && !ReloadPrompt) // The checks were brought over from domovethings
         smoothratio = camsmoothratio = 65536;
 
+    s_netMotion.begin(CommEnabled && !PedanticMode && !SW_DemoWatching(),
+                      movefifoplc, synctics * 1000. / 120., smoothratio);
     if (!ScreenSavePic)
     {
         dointerpolations(smoothratio);                      // Stick at beginning of drawscreen
@@ -2464,11 +2491,14 @@ drawscreen(PLAYERp pp)
         camerapp = pp;
 
     // the prediction counts by this computer's clock, the game by its own
+    if (camerapp == ppp && pp == Player + myconnectindex)
+        camsmoothratio = PredictViewRatio(camsmoothratio);
     int const viewsmoothratio = (camerapp == ppp) ? camsmoothratio : smoothratio;
 
     tx = camerapp->oposx + mulscale16(camerapp->posx - camerapp->oposx, viewsmoothratio);
     ty = camerapp->oposy + mulscale16(camerapp->posy - camerapp->oposy, viewsmoothratio);
     tz = camerapp->oposz + mulscale16(camerapp->posz - camerapp->oposz, viewsmoothratio);
+    int const fromX = tx, fromY = ty;
     if (pp == Player + myconnectindex)
         PredictSmoothView(camerapp, camsmoothratio, smoothratio, &tx, &ty, &tz);
     // TODO: It'd be better to check pp->input.q16angvel instead, problem is that
@@ -2490,6 +2520,8 @@ drawscreen(PLAYERp pp)
         tq16horiz = pp->camq16horiz;
     }
     tsectnum = camerapp->cursectnum;
+    if (camerapp == ppp && pp == Player + myconnectindex && !TEST(pp->Flags, PF_DEAD))
+        PredictViewGap(tx, ty, tz, tq16ang, tq16horiz, tsectnum, fromX, fromY);
 
     //ASSERT(tsectnum >= 0 && tsectnum <= MAXSECTORS);
     // if updatesectorz is to sensitive try COVERupdatesector
@@ -2598,6 +2630,9 @@ drawscreen(PLAYERp pp)
         }
     }
 
+    if (pp == Player + myconnectindex && !TEST(pp->Flags, PF_VIEW_FROM_CAMERA | PF_VIEW_FROM_OUTSIDE) &&
+        (unsigned)pp->PlayerSprite < MAXSPRITES)
+        s_netMotion.camera(tx, ty, tz, tsectnum, sprite[pp->PlayerSprite].clipdist);
     if (pp == Player + myconnectindex)
         viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
                         (BUTTON(gamefunc_Move_Backward) ? VIEWTRACE_BACKWARD : 0) |
@@ -2613,12 +2648,13 @@ drawscreen(PLAYERp pp)
         short pnum;
         TRAVERSE_CONNECT(pnum)
         {
-            if (pnum == myconnectindex)
+            if (pnum == myconnectindex || PlayerSpectates(Player + pnum))
                 continue;
             PLAYERp op = Player + pnum;
-            viewtrace_other(op->oposx + mulscale16(op->posx - op->oposx, smoothratio),
-                            op->oposy + mulscale16(op->posy - op->oposy, smoothratio),
-                            op->oposz + mulscale16(op->posz - op->oposz, smoothratio));
+            int const ratio = RemotePlayerRatio(op);
+            viewtrace_other(op->oposx + mulscale16(op->posx - op->oposx, ratio),
+                            op->oposy + mulscale16(op->posy - op->oposy, ratio),
+                            op->oposz + mulscale16(op->posz - op->oposz, ratio));
             break;
         }
     }

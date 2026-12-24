@@ -7,12 +7,15 @@ which is written as it is: the newer kind scrambles its parts. Nothing lies
 about in the room: the match is started with all weapons in hand
 (-mp_spawnweap 13).
 
-Usage: blood_room.py <file.map>
+Usage: blood_room.py <file.map> [--contact]
+With --contact the two players start opposite each other on a short
+diagonal. Blood needs all eight numbered starts even in a two-player test.
 """
 import math, struct, sys, zlib
 
 HALF = 24000            # the room reaches this far from its middle each way
-RING = 3500             # the places to start are this far from the middle
+CONTACT = "--contact" in sys.argv[2:]
+RING = 1340 if CONTACT else 3500
 FLOOR, CEILING, TILE = 0, -(256 << 8), 0
 MPSTART = 2             # kMarkerMPStart
 
@@ -41,7 +44,7 @@ def start(n, x, y, ang):
 corners = [(-HALF, -HALF), (HALF, -HALF), (HALF, HALF), (-HALF, HALF)]   # clockwise with y down: the room is on the right
 starts = []
 for n in range(8):
-    a = n * 256                                     # of 2048 a turn
+    a = (n % 2) * 1024 + 128 if CONTACT else n * 256  # of 2048 a turn
     x = int(RING * math.cos(a * math.pi / 1024)); y = int(RING * math.sin(a * math.pi / 1024))
     starts.append(start(n, x, y, (a + 1024) & 2047))    # facing the middle
 

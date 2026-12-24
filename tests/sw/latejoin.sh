@@ -14,6 +14,8 @@
 #         levels   a deathmatch with a time limit of 90 s: one player joins on
 #                  the first level, one a few seconds before it ends, one while
 #                  the score is shown; the match goes on to the second level
+#         stock    two players on a downloaded user map switch to a numbered
+#                  map. Requires the full game for the user map.
 #         churn    BRAVO joins and stays; ALPHA joins six times and is killed
 #                  each time, after 0.4 to 5 seconds (so also in the middle of
 #                  joining); then CHARLIE and DELTA join at the same moment
@@ -178,6 +180,31 @@ has() { # folder pattern what
 }
 
 case "$what" in
+stock)
+    mkdir -p "$T/host"
+    python3 -I "$ROOT/tests/lagcomp/swroom.py" "$T/host/room.map" || exit 2
+    RULES=0,0,0,1,0,0,0,3,0,1
+    start host HOST 50 "s60" "NNB_TESTOSD=19:changelevel+2 NNB_STREAMLOG=1" $LJ_HOST_OPTS --startnow --latejoin -map room.map -autonet "$RULES" -net "/p$P" /n0:4
+    wait_secs 8
+    PA=$((P + 1))
+    start alpha ALPHA 38 "s60" "NNB_STREAMLOG=1" -autonet "$RULES" -net "/p$PA" /n0 "$(host_for $PA)"
+    wait_secs 34
+    cleanup; wait 2>/dev/null
+    echo "run: $T"
+    report host "the host"; report alpha "the player"
+    has alpha 'in the match as player' "the player never entered the user map"
+    for who in host alpha; do
+        has "$who" 'Loading level room\.map' "$who missed the user map"
+        has "$who" 'Loading level \$dozer\.map' "$who did not switch to Zilla Construction"
+        if plain "$T/$who/out.txt" | grep -aE '[1-9][0-9]* ticks (of players )?differed|out of sync' >/dev/null; then
+            bad "$who diverged while changing maps"
+        fi
+    done
+    plain "$T/alpha/out.txt" | awk '/Loading level \$dozer\.map/ { entered = 1 }
+        entered && /State stream: [1-9][0-9]* states came and [1-9]/ { live = 1 }
+        END { exit !live }' || bad "the stream did not resume on the new level"
+    ;;
+
 join|fault)
     fault=-
     [ "$what" = fault ] && fault="NNB_SW_DESYNC_AT=320"

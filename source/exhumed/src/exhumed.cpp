@@ -847,6 +847,26 @@ void Exhumed_faketimerhandler()
         moveframes++;
 
     PlayerInterruptKeys();
+    if (ExNet_AsyncPlayer())
+        ExNet_RecordVelocity((int32_t)ototalclock, lPlayerXVel, lPlayerYVel);
+}
+
+// A 90 ms frame can owe eleven polls. In software mode the drawing code
+// used to do ten of them *after* drawing the camera. Polymost might not
+// call the timer at all. Finish the elapsed polls before taking the view,
+// regardless of the renderer. Bound work after a long application stall.
+static void PollNetworkControls()
+{
+    int const due = (int)totalclock - (int)ototalclock;
+    if (due > kTimerTicks / 4)
+    {
+        int const polls = ExNet_ResumeControls((int32_t)totalclock);
+        ototalclock = (int)totalclock - polls;
+    }
+    // CONTROL_GetInput also pumps events. If it was interrupted the
+    // clock can already have advanced when that poll returns.
+    for (int i = 0; i < kTimerTicks / 4 && totalclock > ototalclock; ++i)
+        Exhumed_faketimerhandler();
 }
 
 void timerhandler()
@@ -864,9 +884,15 @@ void timerhandler()
     }
 }
 
+static bool networkMenuActive;
+bool NetworkMenuLevelChanging() { return networkMenuActive && levelnew >= 0; }
+static void ServiceNetworkMenu();
+
 void HandleAsync()
 {
     handleevents();
+    if (networkMenuActive)
+        ServiceNetworkMenu();
 }
 
 int MyGetStringWidth(const char *str)
@@ -1171,7 +1197,8 @@ void CheckKeys()
 
     if (KB_KeyDown[sc_Pause])
     {
-        if (!nNetPlayerCount)
+        KB_KeyDown[sc_Pause] = 0;
+        if (!ExNet_Enabled() && !nNetPlayerCount)
         {
             if (bPause)
             {
@@ -1187,7 +1214,6 @@ void CheckKeys()
                 // Clip();
                 // videoNextPage();
             }
-            KB_KeyDown[sc_Pause] = 0;
         }
         return;
     }
@@ -1756,6 +1782,31 @@ void GameDrawForDemo(int smoothRatio)
     DrawView(smoothRatio);
 }
 
+static void GatherLocalInput()
+{
+    GetLocalInput();
+
+    // While a chat line is being typed the letters must not also be
+    // walking the player around.
+    if (ExNet_ChatActive())
+    {
+        lPlayerXVel = lPlayerYVel = 0;
+        nPlayerDAng = 0;
+        lLocalButtons = lLocalCodes = 0;
+    }
+
+    sPlayerInput[nLocalPlayer].xVel = lPlayerXVel;
+    sPlayerInput[nLocalPlayer].yVel = lPlayerYVel;
+    sPlayerInput[nLocalPlayer].buttons = lLocalButtons | lLocalCodes;
+    sPlayerInput[nLocalPlayer].nAngle = ExNet_TakeTurn();
+    sPlayerInput[nLocalPlayer].nTarget = besttarget;
+    sPlayerInput[nLocalPlayer].horizon = nVertPan[nLocalPlayer];
+
+    Ra[nLocalPlayer].nTarget = besttarget;
+
+    lLocalCodes = 0;
+}
+
 static void GameDisplay(void)
 {
     // End Section B
@@ -1770,6 +1821,21 @@ static void GameDisplay(void)
     }
 
     ExNet_AheadFrame();   // NNBuild: what this player did, as the match will have it (zero ping, net_ahead.cpp; first: a run takes time)
+
+    if (ExNet_AsyncPlayer() && levelnew < 0 && !bInMove)
+    {
+        // Take pending mouse events even between 120 Hz control polls.
+        // The event pump also updates totalclock for PollNetworkControls.
+        CONTROL_PumpEvents();
+        PollNetworkControls();
+        // An input may have fallen due during simulation or prediction.
+        // Publish it before drawing, without running another world tick.
+        if (ExNet_WantsInput())
+        {
+            GatherLocalInput();
+            ExNet_PublishAsyncInputs();
+        }
+    }
 
     auto smoothRatio = calc_smoothratio(totalclock, tclocks);
     DrawView(smoothRatio);
@@ -2004,6 +2070,50 @@ static void GameMove(void)
     moveframes--;
 }
 
+static void RunReadyTicks()
+{
+    tclocks += moveframes * 4;
+    while (moveframes > 0 && levelnew < 0)
+    {
+        moveframes = ExNet_StreamTick(moveframes);
+        if (!moveframes)
+            break;
+
+        ExNet_LoadTickInputs();
+        ExDemo_TickBegin();
+        GameMove();
+        ExNet_EndTick();
+        ExDemo_TickEnd();
+    }
+}
+
+// Both classic and remaster menus pump HandleAsync, including their submenus.
+// Publish idle input and consume authoritative ticks while the UI owns the keys.
+static void ServiceNetworkMenu()
+{
+    networkMenuActive = false;
+    if (ExNet_Enabled() && levelnew < 0)
+    {
+        if (ExNet_WantsInput())
+        {
+            auto &input = sPlayerInput[nLocalPlayer];
+            input = {};
+            input.nItem = input.nTarget = -1;
+            input.buttons = kButtonMenu;
+            input.horizon = nVertPan[nLocalPlayer];
+        }
+
+        ototalclock = totalclock;
+        moveframes = clamp(((int)totalclock - (int)tclocks2) / 4, 0, 8);
+        if (moveframes)
+            tclocks2 = totalclock;
+        ExNet_Update();
+        moveframes = ExNet_MoveFrames(moveframes);
+        RunReadyTicks();
+    }
+    networkMenuActive = true;
+}
+
 #if defined(_WIN32) && defined(DEBUGGINGAIDS)
 // See FILENAME_CASE_CHECK in cache1d.c
 static int32_t check_filename_casing(void)
@@ -2077,6 +2187,7 @@ static int32_t nonsharedtimer;
 
 int Exhumed_app_main(int argc, char const* const* argv)
 {
+    ExNet_CaptureLaunch(argc, argv);
     char buffer[BMAX_PATH];
     int noMusic = 0;
 #ifdef _WIN32
@@ -3145,17 +3256,10 @@ LATEJOIN_READY:
         {
             if (ExNet_Enabled())
             {
-                // PlayerInterruptKeys() is what turns the keyboard and mouse into
-                // nPlayerDAng / lPlayerXVel / nVertPan, and Exhumed_faketimerhandler()
-                // refuses to call it while bInMove is set -- which this branch keeps
-                // set for its whole body. The single-player path clears bInMove and
-                // calls faketimerhandler() itself; the record/playback path never
-                // needed to, because the VCR supplies the input. Networked play does,
-                // or the player can walk and shoot but never turn.  bInMove is still
-                // clear here (the previous pass cleared it), and the moveframes this
-                // may bump is recomputed from the wall clock immediately below.
+                // PlayerInterruptKeys only runs outside a move. Its input
+                // is used below and moveframes is recomputed from the clock.
                 ExNet_ChatUpdate();
-                faketimerhandler();   // same 120 Hz throttle single-player gets
+                PollNetworkControls();
             }
 
             bInMove = kTrue;
@@ -3197,28 +3301,7 @@ LATEJOIN_READY:
             // magnitude faster. See ExNet_WantsInput().
             else if (ExNet_Enabled() ? ExNet_WantsInput() : moveframes != 0)
             {
-                GetLocalInput();
-
-                // While a chat line is being typed the letters must not also be
-                // walking the player around.
-                if (ExNet_ChatActive())
-                {
-                    lPlayerXVel = lPlayerYVel = 0;
-                    nPlayerDAng = 0;
-                    lLocalButtons = lLocalCodes = 0;
-                }
-
-                sPlayerInput[nLocalPlayer].xVel = lPlayerXVel;
-                sPlayerInput[nLocalPlayer].yVel = lPlayerYVel;
-                sPlayerInput[nLocalPlayer].buttons = lLocalButtons | lLocalCodes;
-                sPlayerInput[nLocalPlayer].nAngle = nPlayerDAng;
-                sPlayerInput[nLocalPlayer].nTarget = besttarget;
-                sPlayerInput[nLocalPlayer].horizon = nVertPan[nLocalPlayer];
-
-                Ra[nLocalPlayer].nTarget = besttarget;
-
-                lLocalCodes = 0;
-                nPlayerDAng = 0;
+                GatherLocalInput();
             }
 
             if (ExNet_Enabled())
@@ -3251,41 +3334,7 @@ LATEJOIN_READY:
                 }
             }
 
-            // loc_11FEE:
-            tclocks += moveframes * 4;
-            while (moveframes && levelnew < 0)
-            {
-                // NNBuild, the state stream: the host's state of this tick, if
-                // it is here, replaces what this game worked out. It may be
-                // of another tick; then the count of ticks to run changes.
-                moveframes = ExNet_StreamTick(moveframes);
-                if (!moveframes)
-                    break;
-
-                ExNet_LoadTickInputs();     // install every player's input for this tick
-
-                ExDemo_TickBegin();
-                GameMove();
-
-                ExNet_EndTick();            // stamp the tick's state CRC, publish it periodically
-                ExDemo_TickEnd();
-                // if (nNetTime > 0)
-                // {
-                //     nNetTime--;
-                //
-                //     if (!nNetTime) {
-                //         nFreeze = 3;
-                //     }
-                // }
-                // else if (nNetTime == 0)
-                // {
-                //     if (BUTTON(gamefunc_Open))
-                //     {
-                //         CONTROL_ClearButton(gamefunc_Open);
-                //         goto MENU2;
-                //     }
-                // }
-            }
+            RunReadyTicks();
 
             bInMove = kFalse;
 
@@ -3368,7 +3417,11 @@ LATEJOIN_READY:
                 CONTROL_BindsEnabled = 0;
                 bInMove = kTrue;
                 ExWeb_HoldMouse(false);
+                networkMenuActive = ExNet_Enabled();
                 nMenu = menu_Menu(1);
+                networkMenuActive = false;
+                if (ExNet_Enabled() && nMenu != 0)
+                    nMenu = -1;
 
                 switch (nMenu)
                 {
@@ -3417,7 +3470,13 @@ LATEJOIN_READY:
                         }
                 }
 
-                totalclock = ototalclock = tclocks;
+                if (!ExNet_Enabled())
+                    totalclock = ototalclock = tclocks;
+                else
+                {
+                    PlayerClearMotion();
+                    lLocalButtons = lLocalCodes = 0;
+                }
                 bInMove = kFalse;
                 CONTROL_BindsEnabled = 1;
                 ExWeb_HoldMouse(true);
@@ -3490,8 +3549,11 @@ LATEJOIN_READY:
                         // maps have no usable classic inventory.
                         CONTROL_BindsEnabled = 0;
                         bInMove = kTrue;
+                        networkMenuActive = ExNet_Enabled();
                         KexMenu_Status(kexWeaponWheel);
-                        totalclock = ototalclock = tclocks;
+                        networkMenuActive = false;
+                        if (!ExNet_Enabled())
+                            totalclock = ototalclock = tclocks;
                         bInMove = kFalse;
                         CONTROL_BindsEnabled = 1;
                         RefreshStatus();

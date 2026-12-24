@@ -24,6 +24,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 #include "player.h"
 #include "nnbnet.h"
+#include "nnbspawn.h"
+#include "nnbtickinput.h"
 #include "matchdemo.h"
 #include "runlist.h"
 #include "exhumed.h"
@@ -452,12 +454,51 @@ int PlayerTestAids(int *fvel)
     return 1;
 }
 
+static int s_keyTurn;
+static nnb_pollaim_t s_pollAim;
+
+void PlayerClearMotion()
+{
+    lPlayerXVel = lPlayerYVel = nPlayerDAng = 0;
+    ExNet_ClearVelocity();
+    s_keyTurn = 0;
+    s_pollAim = {};
+}
+
+static fix16_t PlayerTurnPitch(fix16_t horizon, fix16_t amount)
+{
+    float const angle = atan2f(horizon - F16(92), F16(128)) * (512.f / fPI) + fix16_to_float(amount);
+    return fix16_clamp(F16(92) + Blrintf(F16(128) * tanf(angle * (fPI / 512.f))), F16(0), F16(184));
+}
+
+void PlayerPreviewAim(fix16_t &angle, fix16_t &horizon)
+{
+    if (!s_pollAim.active || ExNet_ChatActive() || (!bFollowMode && nMapMode))
+        return;
+
+    ControlInfo info{};
+    CONTROL_PeekMouse(&info);
+    NNB_FilterMouse(info.mousex, info.mousey, MouseDeadZone, MouseBias);
+    // The timer interrupt runs on the whole 120 Hz boundary, even when
+    // the level began partway through the first tick.
+    int const ratio = totalclock == ototalclock ? (uint16_t)totalclock.getFraction() : 65536;
+    s_pollAim.draw(ratio, BUTTON(gamefunc_Strafe) ? 0 : NNB_MouseFixed(info.mousex, 32), angle, horizon);
+    if (aimmode && info.mousey)
+        horizon = PlayerTurnPitch(horizon, NNB_MouseFixed(mouseflip ? -info.mousey : info.mousey, 64));
+}
+
 void PlayerInterruptKeys()
 {
     ControlInfo info;
     CONTROL_ProcessBinds();
     memset(&info, 0, sizeof(ControlInfo)); // this is done within CONTROL_GetInput() anyway
     CONTROL_GetInput(&info);
+
+    if (ExNet_ChatActive())
+    {
+        PlayerClearMotion();
+        return;
+    }
 
     if (mouseaiming) {
         aimmode = 0;
@@ -510,32 +551,11 @@ void PlayerInterruptKeys()
             StatusMessage(150, "Auto run OFF");
     }
 
-    if (MouseDeadZone)
-    {
-        if (info.mousey > 0)
-            info.mousey = max(info.mousey - MouseDeadZone, 0);
-        else if (info.mousey < 0)
-            info.mousey = min(info.mousey + MouseDeadZone, 0);
-
-        if (info.mousex > 0)
-            info.mousex = max(info.mousex - MouseDeadZone, 0);
-        else if (info.mousex < 0)
-            info.mousex = min(info.mousex + MouseDeadZone, 0);
-    }
-
-    if (MouseBias)
-    {
-        if (klabs(info.mousex) > klabs(info.mousey))
-            info.mousey = tabledivide32_noinline(info.mousey, MouseBias);
-        else
-            info.mousex = tabledivide32_noinline(info.mousex, MouseBias);
-    }
+    NNB_FilterMouse(info.mousex, info.mousey, MouseDeadZone, MouseBias);
 
     if (PlayerList[nLocalPlayer].nHealth == 0)
     {
-        lPlayerYVel = 0;
-        lPlayerXVel = 0;
-        nPlayerDAng = 0;
+        PlayerClearMotion();
         return;
     }
 
@@ -557,6 +577,7 @@ void PlayerInterruptKeys()
     int const stickMove = keyMove << 8;
     int stickF = 0, stickS = 0;
 
+    fix16_t const mouseYaw = BUTTON(gamefunc_Strafe) ? 0 : NNB_MouseFixed(info.mousex, 32);
     if (BUTTON(gamefunc_Strafe))
     {
         static int strafeyaw;
@@ -568,18 +589,19 @@ void PlayerInterruptKeys()
     }
     else
     {
-        q16avel = fix16_div(fix16_from_int(info.mousex), F16(32));
-        q16avel += fix16_from_int(info.dyaw) / analogExtent * (analogTurnAmount << 1);
+        q16avel = mouseYaw;
+        q16avel += NNB_ScaleInput(info.dyaw, 65536 * (analogTurnAmount << 1), analogExtent);
     }
 
     if (aimmode)
-        q16horz = fix16_div(fix16_from_int(info.mousey), F16(64));
+        q16horz = NNB_MouseFixed(info.mousey, 64);
     else
         fvel = -(info.mousey >> 6);
 
     if (mouseflip) q16horz = -q16horz;
 
-    q16horz -= fix16_from_int(info.dpitch) / analogExtent * analogTurnAmount;
+    fix16_t const mousePitch = q16horz;
+    q16horz -= NNB_ScaleInput(info.dpitch, 65536 * analogTurnAmount, analogExtent);
     stickS -= clamp(info.dx * stickMove / CONTROL_ANALOGFULL, -stickMove, stickMove);
     stickF -= clamp(info.dz * stickMove / CONTROL_ANALOGFULL, -stickMove, stickMove);
 
@@ -593,7 +615,7 @@ void PlayerInterruptKeys()
     }
     else
     {
-        static int turn = 0;
+        int &turn = s_keyTurn;
         static int counter = 0;
         // normal, non strafing movement
         if (BUTTON(gamefunc_Turn_Left))
@@ -625,8 +647,13 @@ void PlayerInterruptKeys()
                 turn = 0;
         }
 
-        if ((counter++) % 4 == 0)
-            q16avel += fix16_from_int(turn<<2);
+        // The network camera includes unsent mouse and keyboard input. Give
+        // it each 120 Hz share of a held turn so a 60 Hz display doesn't
+        // alternate a stationary frame with the entire 30 Hz turn.
+        if (ExNet_Enabled())
+            q16avel += fix16_from_int(turn);
+        else if ((counter++) % 4 == 0)
+            q16avel += fix16_from_int(turn * 4);
     }
 
     if (BUTTON(gamefunc_Strafe_Left))
@@ -643,7 +670,8 @@ void PlayerInterruptKeys()
 
     // Testing aids (NNB_TESTWALK, NNB_TESTFACE): they walk and turn for the
     // keys.
-    if (PlayerTestAids(&fvel))
+    bool const scripted = PlayerTestAids(&fvel);
+    if (scripted)
         q16avel = 0;
 
     // In 1/256 of a step from here on, the keys' and the stick's together.
@@ -659,6 +687,7 @@ void PlayerInterruptKeys()
         lPlayerYVel = 0;
         lPlayerXVel = 0;
         nPlayerDAng = 0;
+        s_pollAim = {};
         return;
     }
 
@@ -679,8 +708,16 @@ void PlayerInterruptKeys()
     // A horiz diff of 128 equal 45 degrees,
     // so we convert horiz to 1024 angle units
 
-    float horizAngle = atan2f(nVertPan[nLocalPlayer] - F16(92), F16(128)) * (512.f / fPI) + fix16_to_float(q16horz);
-    nVertPan[nLocalPlayer] = fix16_clamp(F16(92) + Blrintf(F16(128) * tanf(horizAngle * (fPI / 512.f))), F16(0), F16(184));
+    fix16_t const from = nVertPan[nLocalPlayer];
+    nVertPan[nLocalPlayer] = PlayerTurnPitch(from, q16horz);
+    s_pollAim.active = ExNet_AsyncPlayer() && !scripted;
+    if (s_pollAim.active)
+    {
+        s_pollAim.yaw = q16avel - mouseYaw;
+        // Keep only the stick motion that actually made it past the
+        // pitch limits, so the camera stays still at either limit.
+        s_pollAim.pitch = q16horz == mousePitch ? 0 : nVertPan[nLocalPlayer] - PlayerTurnPitch(from, mousePitch);
+    }
 
 #if 0
     info.dyaw *= (lMouseSens >> 1) + 1;
@@ -1071,6 +1108,21 @@ void RestartPlayer(short nPlayer)
 
     if (nTotalPlayers > 1)
     {
+        nCurStartSprite = NNB_FindSpawn(nCurStartSprite, nNetStartSprites, [&](int index)
+        {
+            auto const &start = sprite[nNetStartSprite[index]];
+            for (int o = 0; o < nTotalPlayers; ++o)
+            {
+                int const i = PlayerList[o].nSprite;
+                if (o == nPlayer || (unsigned)i >= kMaxSprites || PlayerList[o].nHealth <= 0
+                    || ExNet_PlayerSpectates(o) || sprite[i].statnum != 100)
+                    continue;
+                int64_t const dx = start.x - sprite[i].x, dy = start.y - sprite[i].y;
+                if (dx * dx + dy * dy < 512 * 512)
+                    return false;
+            }
+            return true;
+        });
         int nNStartSprite = nNetStartSprite[nCurStartSprite];
         nCurStartSprite++;
 
@@ -1233,6 +1285,7 @@ void RestartPlayer(short nPlayer)
     {
         nLocalSpr = nSprite;
         nPlayerDAng = 0;
+        s_pollAim = {};
 
         SetMagicFrame();
         RestoreGreenPal();
@@ -1488,10 +1541,8 @@ void DoKenTest()
 
 static void PlayerCheckItemRespawnOrDelete(int nItemSprite, int nVal)
 {
-    // CHECKME - is order of evaluation correct?
-    // NNBuild: on the game's own levels too in a network game whose host
-    // asked for it (--respawn: g_exItemsRespawn).
-    if ((levelnum <= 20 && !g_exItemsRespawn) || nVal >= 25 && (nVal <= 25 || nVal == 50))
+    // Extra lives and the magic dropped by actors are single-use.
+    if ((levelnum <= kMap20 && !g_exItemsRespawn) || nVal == 25 || nVal == 50)
     {
         DestroyItemAnim(nItemSprite);
         mydeletesprite(nItemSprite);
@@ -1528,8 +1579,17 @@ static void WeaponPickup(int nPlayer, int nSprite, int nWeapon, int nAddAmmo, in
 {
     int nPickupSound = -1;
     int weaponBit = 1 << nWeapon;
+    // The respawn rule covers placed weapons, never the temporary drops
+    // (52..57). Leave a full player's pickup available to other players.
+    bool const respawn = g_exItemsRespawn && nItem <= 50;
 
-    if (g_kexMode)
+    if (respawn && (nPlayerWeapons[nPlayer] & weaponBit))
+    {
+        if (!WeaponInfo[nWeapon].bUsesAmmo || !AddAmmo(nPlayer, WeaponInfo[nWeapon].nAmmoType, nAddAmmo))
+            return;
+        nPickupSound = StaticSound[kSoundAmmoPickup];
+    }
+    else if (g_kexMode)
     {
         if (nPlayerWeapons[nPlayer] & weaponBit)
         {
@@ -1569,7 +1629,7 @@ static void WeaponPickup(int nPlayer, int nSprite, int nWeapon, int nAddAmmo, in
         CheckClip(nPlayer);
     }
 
-    if (g_kexMode)
+    if (g_kexMode && !respawn)
     {
         DestroyItemAnim(nSprite);
         mydeletesprite(nSprite);

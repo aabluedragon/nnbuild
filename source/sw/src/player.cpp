@@ -29,6 +29,8 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "mytypes.h"
 #include "keys.h"
 #include "names2.h"
+#include "nnbspawn.h"
+#include "nnbtickinput.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "panel.h"
 #include "game.h"
@@ -1793,6 +1795,16 @@ DoPlayerTurn(PLAYERp pp, fix16_t *pq16ang, fix16_t q16angvel)
         }
         else
             return;
+    }
+
+    if (CommEnabled && !PedanticMode && pq16ang == &pp->camq16ang)
+    {
+        // The live camera can receive several ticks of mouse movement at
+        // once. Apply the same turn scale, 5/4 boost and tick length in one
+        // wide calculation. Intermediate 16.16 products may not fit.
+        int32_t const turn = NNB_ScaleInput(q16angvel, PLAYER_TURN_SCALE * 5 * synctics, 4 * 32);
+        *pq16ang = NORM_Q16ANGLE((uint32_t)*pq16ang + (uint32_t)turn);
+        return;
     }
 
     q16angvel = fix16_smul(q16angvel, fix16_from_int(PLAYER_TURN_SCALE));
@@ -7972,24 +7984,6 @@ void PlayerGlobal(PLAYERp pp)
 
 void UpdateScrollingMessages(void)
 {
-    short i;
-
-    // Update the scrolling multiplayer messages
-    for (i=0; i<MAXUSERQUOTES; i++)
-    {
-        if (user_quote_time[i])
-        {
-            user_quote_time[i]--;
-
-            if (user_quote_time[i] <= 0)
-            {
-                SetRedrawScreen(Player + myconnectindex);
-                user_quote_time[i] = 0;
-            }
-            //if (!user_quote_time[i]) pub = NUMPAGES;
-        }
-    }
-
     if (gs.BorderNum > BORDER_BAR+1)
     {
         quotebot = quotebotgoal;
@@ -8081,50 +8075,6 @@ void PauseMultiPlayHere(SWBOOL paused)
     {
         PredictionOn = PauseSavePrediction;
         MUSIC_Continue();
-    }
-}
-
-void PauseMultiPlay(void)
-{
-    PLAYERp pp;
-    short pnum,p;
-
-    // check for pause of multi-play game
-    TRAVERSE_CONNECT(pnum)
-    {
-        pp = Player + pnum;
-
-        if (TEST_SYNC_KEY(pp, SK_PAUSE))
-        {
-            if (FLAG_KEY_PRESSED(pp, SK_PAUSE))
-            {
-                FLAG_KEY_RELEASE(pp, SK_PAUSE);
-
-                GamePaused ^= 1;
-
-                if (GamePaused)
-                {
-                    short w,h;
-#define MSG_GAME_PAUSED "Game Paused"
-                    MNU_MeasureString(MSG_GAME_PAUSED, &w, &h);
-
-                    TRAVERSE_CONNECT(p)
-                    PutStringTimer(Player + p, TEXT_TEST_COL(w), 100, MSG_GAME_PAUSED, 999);
-
-                    PauseMultiPlayHere(TRUE);
-                }
-                else
-                {
-                    PauseMultiPlayHere(FALSE);
-                    TRAVERSE_CONNECT(p)
-                    pClearTextLine(Player + p, 100);
-                }
-            }
-        }
-        else
-        {
-            FLAG_KEY_RESET(pp, SK_PAUSE);
-        }
     }
 }
 
@@ -8271,13 +8221,6 @@ MoveThings(void)
         ResChange();
     }
 #endif
-
-    // check for pause of multi-play game
-    // (Not in a match that takes players as it runs: it is meant to run with
-    // nobody in charge, and any one player could stop it for all the others.
-    // Every computer of such a match knows that it is one.)
-    if (CommEnabled && !SW_NetLateJoinEnabled())
-        PauseMultiPlay();
 
     TRAVERSE_CONNECT(pnum)
     {
@@ -8536,44 +8479,26 @@ InitAllPlayers(void)
     }
 }
 
-int SearchSpawnPosition(PLAYERp pp)
+static int SearchSpawnPosition(PLAYERp pp, int first)
 {
-    PLAYERp opp; // other player
-    SPRITEp sp;
-    short pos_num;
-    short pnum,spawn_sprite;
-    SWBOOL blocked;
-
-    do
+    // A missing marker previously forced position zero even when it was
+    // occupied. Retrying random occupied starts could also loop forever.
+    return NNB_FindSpawn(first, MAX_SW_PLAYERS, [&](int index)
     {
-        // get a spawn position
-        pos_num = RANDOM_RANGE(MAX_SW_PLAYERS);
-        spawn_sprite = headspritestat[STAT_MULTI_START + pos_num];
-        if (spawn_sprite <= -1)
-            return 0;
-
-        sp = &sprite[spawn_sprite];
-
-        blocked = FALSE;
-
-        // check to see if anyone else is blocking this spot
+        int const start = headspritestat[STAT_MULTI_START + index];
+        if (start < 0)
+            return false;
+        auto const &sp = sprite[start];
+        short pnum;
         TRAVERSE_CONNECT(pnum)
         {
-            opp = &Player[pnum];
-
-            if (opp != pp && opp->SpriteP)  // don't test for yourself
-            {
-                if (FindDistance3D(sp->x - opp->posx, sp->y - opp->posy, sp->z - opp->posz) < 1000)
-                {
-                    blocked = TRUE;
-                    break;
-                }
-            }
+            PLAYERp opp = &Player[pnum];
+            if (opp != pp && opp->SpriteP && !PlayerSpectates(opp) && !TEST(opp->Flags, PF_DEAD)
+                && FindDistance3D(sp.x - opp->posx, sp.y - opp->posy, sp.z - opp->posz) < 1000)
+                return false;
         }
-    }
-    while (blocked);
-
-    return pos_num;
+        return true;
+    });
 }
 
 SWBOOL SpawnPositionUsed[MAX_SW_PLAYERS_REG+1];
@@ -8610,11 +8535,9 @@ PlayerSpawnPosition(PLAYERp pp)
         break;
     case MULTI_GAME_COMMBAT:
     case MULTI_GAME_AI_BOTS:
-        // start from random position after death
         if (TEST(pp->Flags, PF_DEAD))
-        {
-            pos_num = SearchSpawnPosition(pp);
-        }
+            pos_num = RANDOM_RANGE(MAX_SW_PLAYERS);
+        pos_num = SearchSpawnPosition(pp, pos_num);
 
         spawn_sprite = headspritestat[STAT_MULTI_START + pos_num];
         break;

@@ -2295,6 +2295,8 @@ extern int16_t StatDamageList[STAT_DAMAGE_LIST_SIZE];
 ///////////////////////////////////////////////////////////////
 
 #define COLOR_PAIN  128  // Light red range
+constexpr int kPickupFlashColor = 144;
+constexpr int kNetPickupFlashAmount = -18;
 extern void SetFadeAmt(PLAYERp pp, short damage, unsigned char startcolor);
 extern void DoPaletteFlash(PLAYERp pp);
 extern unsigned char palette_data[256][3];

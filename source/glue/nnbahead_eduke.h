@@ -45,17 +45,25 @@ static int Ahead_Me(void)
 // played yet; or something it may take or hurt near where its view is.
 static int Ahead_Triggered(int32_t from, int32_t to)
 {
+    bool active = false;
     for (int32_t t = from; t < to; t++)
     {
         auto const &in = inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex];
         if ((in.bits & (NNB_AHEAD_KEYS)) || (in.extbits & (NNB_AHEAD_EXTKEYS)))
             return NNB_AHEAD_WHY_KEYS;
+        // Auto-run and mouse aiming stay set even when standing still.
+        // With no movement or action, the two runs would play the same
+        // interaction. Existing effects are still advanced by NNB_AheadFrame.
+        if (in.fvel || in.svel || in.q16avel || in.q16horz || (in.bits & ~(BIT(SK_RUN) | BIT(SK_AIMMODE))))
+            active = true;
     }
     int const me = Ahead_Me();
     if (me < 0)
         return 0;
     if (g_player[myconnectindex].ps->newowner >= 0)   // (looking through a camera: a step leaves it)
         return NNB_AHEAD_WHY_KEYS;
+    if (!active)
+        return 0;
     vec3_t const at = Ahead_ViewPos();
     for (int stat : { STAT_ACTOR, STAT_ZOMBIEACTOR })
         for (int i = headspritestat[stat]; i >= 0; i = nextspritestat[i])
@@ -172,7 +180,7 @@ static uint32_t Ahead_InputsSeen(void)
 
 static nnb_aheadgame_t const g_edukeAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
-    Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen,
+    Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen, nullptr,
 };
 
 // Right after a picture (the main loop): the second part of a run.

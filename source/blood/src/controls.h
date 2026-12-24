@@ -35,6 +35,7 @@ union BUTTONFLAGS
         unsigned int shoot2 : 1;
         unsigned int lookUp : 1;
         unsigned int lookDown : 1;
+        unsigned int inMenu : 1; // presentation only, in the existing button byte
     };
 };
 
@@ -119,7 +120,36 @@ struct GINPUT
 
 #pragma pack(pop)
 
-extern GINPUT gInput, gNetInput;
+extern GINPUT gInput;
+
+// Keep continuous controls while waiting for a fresh sample. Key edges,
+// inventory choices and the two accumulated aim deltas are consumed once.
+static inline GINPUT ctrlHeldInput(GINPUT const &last)
+{
+    GINPUT held{};
+    held.syncFlags.run = last.syncFlags.run;
+    held.forward = last.forward;
+    held.strafe = last.strafe;
+    held.buttonFlags = last.buttonFlags;
+    held.keyFlags.isTyping = last.keyFlags.isTyping;
+    return held;
+}
+
+static inline GINPUT ctrlNetworkSample(GINPUT &pending, int due)
+{
+    GINPUT row = pending;
+    if (due > 1)
+    {
+        row.q16turn /= due;
+        row.q16mlook /= due;
+    }
+    int32_t const turn = pending.q16turn - row.q16turn;
+    int32_t const look = pending.q16mlook - row.q16mlook;
+    pending = ctrlHeldInput(row);
+    pending.q16turn = turn;
+    pending.q16mlook = look;
+    return row;
+}
 extern bool bSilentAim;
 extern bool gTimeSlowed;
 extern int32_t gMouseAim; // Should be an int32 due to being passed to OSD
@@ -137,4 +167,6 @@ int32_t ctrlCheckAllInput(void);
 void ctrlClearAllInput(void);
 void ctrlInit();
 void ctrlGetInput();
+bool ctrlContinuousTurn();
+void ctrlRefreshViewInput();
 void ctrlJoystickRumble(int nTime);

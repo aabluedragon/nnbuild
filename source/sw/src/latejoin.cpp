@@ -80,6 +80,7 @@ See the GNU General Public License for more details.
 #include "names2.h"
 #include "panel.h"
 #include "nnbzeroping.h"
+#include "nnbtimestamp.h"
 #include "game.h"
 #include "tags.h"
 #include "lists.h"
@@ -1043,7 +1044,7 @@ struct SwJoinHost
 
             if (!s_seenMs[i])
             {
-                s_seenMs[i] = now | 1;
+                s_seenMs[i] = NNB_ActiveTimestamp(now);
                 s_turnMs[i] = 0;
                 char addr[80];
                 mmulti_getslotaddrstr(i, addr, sizeof(addr));
@@ -1070,7 +1071,7 @@ struct SwJoinHost
         s_hRefuse = 0;
         s_hWhy = NULL;
         s_dead[pick] = 0;
-        s_turnMs[pick] = now | 1;
+        s_turnMs[pick] = NNB_ActiveTimestamp(now);
         mmulti_setextraslot(pick);     // not in the list: have mmulti serve it all the same
         return pick;
     }
@@ -1447,13 +1448,8 @@ static void JoinerSay(int stage)
 
 static void JoinerDraw(void)
 {
-    short w, h;
     DrawLoadLevelScreen();
-    sprintf(ds, "JOINING A MATCH IN PROGRESS");
-    MNU_MeasureString(ds, &w, &h);
-    MNU_DrawString(TEXT_TEST_COL(w), 170, ds, 1, 16);
-    MNU_MeasureString(s_jStatus, &w, &h);
-    MNU_DrawString(TEXT_TEST_COL(w), 180, s_jStatus, 1, 16);
+    SW_DrawNetworkMapStatus(s_jLevelCount >= 0 ? s_jLevel : -1, 170, s_jStatus);
     videoNextPage();
 }
 
@@ -1627,7 +1623,7 @@ int SW_NetLateJoinClient(void)
                 DoTheCache();
             levelLoaded = 1;
             LOG_F(INFO, "Late join: level %d is loaded; asking the host for the match", (int)Level);
-            s_jStatus = "Waiting for the host to stop the match";
+            s_jStatus = "Synchronizing with the host";
             lastSay = 0;
             s_jHeardMs = timerGetTicks();   // (loading took its time)
         }
@@ -1640,7 +1636,7 @@ int SW_NetLateJoinClient(void)
         if (now - lastDraw > 100)
         {
             JoinerDraw();
-            lastDraw = now;
+            lastDraw = timerGetTicks();
         }
 
         // The order every game shares (glue/nnblatejoin.h): in when the
@@ -2053,6 +2049,48 @@ bool SW_NetAheadRestore(void)
     return true;
 }
 
+// A jump to a newer stream tick can skip the pickup handler entirely. Only
+// use the host's pickup fade when this player's inventory actually increased.
+struct PickupBeforeJump
+{
+    int weapons, health, armor;
+    short ammo[MAX_WEAPONS], percent[MAX_INVENTORY];
+    int8_t items[MAX_INVENTORY];
+    unsigned char keys[NUM_KEYS];
+
+    void keep(PLAYERp p)
+    {
+        weapons = p->WpnFlags;
+        health = p->PlayerSprite >= 0 && User[p->PlayerSprite] ? User[p->PlayerSprite]->Health : 0;
+        armor = p->Armor;
+        memcpy(ammo, p->WpnAmmo, sizeof(ammo));
+        memcpy(items, p->InventoryAmount, sizeof(items));
+        memcpy(percent, p->InventoryPercent, sizeof(percent));
+        memcpy(keys, p->HasKey, sizeof(keys));
+    }
+
+    const char *picked(PLAYERp p) const
+    {
+        if (health <= 0 || p->PlayerSprite < 0 || !User[p->PlayerSprite] || User[p->PlayerSprite]->Health <= 0 ||
+            p->StartColor != kPickupFlashColor || !p->FadeAmt)
+            return nullptr;
+        for (int w = 0; w < MAX_WEAPONS; ++w)
+            if ((p->WpnFlags & ~weapons & BIT(w)) && DamageData[w].weapon_name)
+                return DamageData[w].weapon_name;
+        for (int w = 0; w < MAX_WEAPONS; ++w)
+            if (p->WpnAmmo[w] > ammo[w] && DamageData[w].ammo_name)
+                return DamageData[w].ammo_name;
+        for (int i = 0; i < MAX_INVENTORY; ++i)
+            if (p->InventoryAmount[i] > items[i] || p->InventoryPercent[i] > percent[i])
+                return InventoryData[i].Name;
+        for (int i = 0; i < NUM_KEYS; ++i)
+            if (p->HasKey[i] && !keys[i]) return "Key";
+        if (p->Armor > armor) return "Armor";
+        if (User[p->PlayerSprite]->Health > health) return "Health";
+        return nullptr;
+    }
+};
+
 static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *outTick, bool stream = false)
 {
     double const t0 = timerGetFractionalTicks();
@@ -2090,6 +2128,9 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     // host's copy of is the host's); this player's view; the fade of the
     // screen, which each computer works out for the player it shows.
     static ResyncOwn own;
+    bool const jumped = stream && tick > was && screenpeek == myconnectindex;
+    PickupBeforeJump pickup{};
+    if (jumped) pickup.keep(Player + myconnectindex);
     own.Keep();
     extern SWBOOL serpwasseen, sumowasseen, zillawasseen;
     extern short BossSpriteNum[3];
@@ -2106,16 +2147,11 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     }
 
     own.PutInputs();
-    // A state ahead of this computer's own input (async: it had fallen far
-    // behind the match and made no input meanwhile, UpdateInputs()): the
-    // game runs no tick until its own input is ahead of the game again. Its
-    // clock is put forward by what is missing, up to the host's newest tick
-    // here, so the inputs it did not make are made now, at once. They go to
-    // the host like any others, which keeps the host's count of this
-    // player's inputs and its own the same (the host numbers them as they
-    // come); they come late there, as after any stall, and the host's next
-    // report of that moves the clock the rest of the way.
-    if (gNet.Async && myconnectindex != connecthead && (int32_t)Player[myconnectindex].movefifoend < tick)
+    // At one input per packet UpdateInputs accounts for the skipped rows
+    // with NNB_AsyncCatchUp. Advancing the clock as well sampled the same
+    // controls a second time for the whole gap. Only grouped packets
+    // still depend on the older clock-based catch-up.
+    if (MovesPerPacket != 1 && gNet.Async && myconnectindex != connecthead && (int32_t)Player[myconnectindex].movefifoend < tick)
         totalclock += synctics * ((int32_t)Player[connecthead].movefifoend - (int32_t)Player[myconnectindex].movefifoend);
     // ... but for the sounds of sprites that are not there any more. (When
     // the state is of a tick gone by, such a sprite may be made again in the
@@ -2162,7 +2198,13 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
 
     if (!InPlayerList(screenpeek))
         screenpeek = myconnectindex;
+    const char *item = jumped ? pickup.picked(Player + myconnectindex) : nullptr;
     own.PutView();
+    if (item)
+    {
+        PutStringInfo(Player + myconnectindex, item);
+        SetFadeAmt(Player + myconnectindex, kNetPickupFlashAmount, kPickupFlashColor);
+    }
 
     // Play on from the state's tick: the tick loop runs the ticks since again
     // from the input in the queues. The check values of a tick are worked out
@@ -2354,7 +2396,7 @@ int SW_NetStreamTick(void)
     // with it has to be seen before the tick it allows is run.)
     StreamRead();
     SwResyncPlayer game;
-    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &g_swSync);
+    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &g_swSync, &NNB_Zp().effects);
 }
 
 // The host, right after every tick it has run: the state of the match goes
@@ -2402,7 +2444,7 @@ void SW_NetResyncService(void)
         // (First the stream's: it takes a key out of the same pieces.)
         NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now);
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, now);
-        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now, &g_swSync);
+        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now, &g_swSync, &NNB_Zp().effects);
         g_swSync.streamMask = s_streamPlayer.key.have ? 1u << connecthead : 0;
     }
 }

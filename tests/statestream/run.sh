@@ -8,6 +8,9 @@
 #           a second, and none of them may change anything: every tick the
 #           player worked out must have been the host's already. This is the
 #           test of whether a state taken in place is the host's.
+#   rejoin  optional. Disconnect the player, let the host expire the slot,
+#           and reconnect from the same address to the same running match.
+#           Check both sessions. SECS applies separately to each session.
 #   once    the player spoils its own random numbers once (NNB_DESYNC_AT).
 #           Nobody may be told anything, and a few ticks later the player
 #           must be the host's again.
@@ -23,8 +26,8 @@
 #   NNB_DATA=$HOME/dev/build247/data tests/statestream/run.sh [game...] [mode...]
 #
 # Games: duke sw blood rr exhumed (default: all), and ionfury when NNB_FURY
-# names a folder with fury.grp and fury.grpinfo. Modes: clean once every
-# behind off (default: all). Everything runs on this computer, with no window
+# names a folder with fury.grp and fury.grpinfo. Default modes: clean once
+# every behind off. Everything runs on this computer, with no window
 # and no sound.
 #
 # Environment:
@@ -55,7 +58,7 @@ games=""; modes=""
 for a in "$@"; do
     case $a in
         duke|sw|blood|rr|exhumed|ionfury) games="$games $a";;
-        clean|once|every|behind|off) modes="$modes $a";;
+        clean|rejoin|once|every|behind|off) modes="$modes $a";;
         *) echo "unknown: $a"; exit 2;;
     esac
 done
@@ -86,11 +89,13 @@ run() {   # <game> <mode>
     T="$WORK/$g-$mode-$(date +%H%M%S)"; rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
     link_data $g "$T/host"; link_data $g "$T/player"
     port=$((port + 12))
-    local jp=$port relay=""
+    local jp=$port relay="" duration=$SECS
+    # PowerSlave has the longest timeout for a missing player (12 s).
+    if [ "$mode" = rejoin ]; then duration=$((2 * SECS + 15)); fi
     if [ -n "$LINK" ]; then
         set -- $LINK
         jp=$((port + 2))
-        python3 "$ROOT/tests/sw/udp_delay.py" $jp $port "$1" $((SECS + 20)) "${2:-0}" "${3:-0}" > "$T/relay.txt" 2>&1 &
+        python3 "$ROOT/tests/sw/udp_delay.py" $jp $port "$1" $((duration + 20)) "${2:-0}" "${3:-0}" > "$T/relay.txt" 2>&1 &
         relay=$!
     fi
     local ma="-masteraddr 127.0.0.1:9"; [ $g = blood ] && ma=""
@@ -123,25 +128,47 @@ run() {   # <game> <mode>
         off) hostopt="$hostopt --staterate=0";;
     esac
     env="$env NNB_STREAMLOG=1"
-    ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 15)) \
-        env NNB_STREAMLOG=1 "$B" -usecwd $ma "${host[@]:0:2}" $hostopt "${host[@]:2}" < /dev/null > out.txt 2>&1 ) &
+    ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + 15)) \
+        env NNB_STREAMLOG=1 "$B" -usecwd $ma "${host[@]:0:2}" $hostopt "${host[@]:2}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/host/status" ) &
     local hostjob=$! jobs="" i
     sleep 8
     for i in $(seq 1 ${OTHERS:-0}); do
         mkdir -p "$T/other$i/home"; link_data $g "$T/other$i"
         join_cmd OTHER$i $((port + 3 + i)) $port
-        ( cd "$T/other$i" && HOME="$T/other$i/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 6)) \
+        ( cd "$T/other$i" && HOME="$T/other$i/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + 6)) \
             env NNB_STREAMLOG=1 "$B" -usecwd $ma "${join[@]}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/other$i/status" ) &
         jobs="$jobs $!"
         sleep 6
     done
     join_cmd PLAYER $((port + 1)) $jp
-    ( cd "$T/player" && HOME="$T/player/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $SECS \
-        env $env "$B" -usecwd $ma "${join[@]}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/player/status" ) &
+    play() (
+        cd "$T/$1" || exit 1
+        HOME="$PWD/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout "$SECS" \
+            env $env "$B" -usecwd $ma "${join[@]}" < /dev/null > out.txt 2>&1
+        echo "exit $?" > status
+    )
+    if [ "$mode" = rejoin ]; then
+        mkdir -p "$T/first/home"; link_data "$g" "$T/first"
+        play first
+        local disconnected reconnected
+        disconnected=$(wc -l < "$T/host/out.txt")
+        sleep 15
+        reconnected=$(wc -l < "$T/host/out.txt")
+    fi
+    play player &
     wait $hostjob $! $jobs
     [ -n "$relay" ] && kill $relay 2>/dev/null
     wait
     local H="$T/host/out.txt" P="$T/player/out.txt"
+    if [ "$mode" = rejoin ]; then
+        # PowerSlave can wait longer for a player than for a key reply.
+        # Ignore only PLAYER's missing answer while its process is absent.
+        # Check all other messages, including differences, even in this gap.
+        awk -v a="$disconnected" -v b="$reconnected" '
+            NR > a && NR <= b && /State stream: PLAYER never answered the key it was sent/ { next }
+            { print }' "$H" > "$T/host-checked.txt"
+        H="$T/host-checked.txt"
+    fi
     # The last line of the player's and the host's counts (NNB_STREAMLOG).
     local last hlast taken jumps again bad keys differP differH fed lines repairs spoiled status secs
     last=$(grep -a 'State stream: [0-9]* states came' "$P" | tail -1)
@@ -158,12 +185,20 @@ run() {   # <game> <mode>
     bad=$(( bad + $(grep -aciE 'State stream: .*(could not be used|never answered)' "$H" "$P" | awk -F: '{ n += $NF } END { print n + 0 }') ))
     spoiled=$(grep -ac 'NNB_DESYNC_AT\|NNB_DESYNC_EVERY\|DESYNC_AT' "$P")
     status=$(cat "$T/player/status" 2>/dev/null)   # 124: it ran until the test ended it
-    # The seconds the player was in the match: from its first state to its last line.
-    secs=$(grep -a 'State stream: [0-9]* states came' "$P" | awk '$0 ~ /in all [1-9]/ { n++ } END { print n + 0 }')
-    local rate=0; [ "$secs" -gt 0 ] && rate=$((taken * 10 / secs))
+    # A busy client can go well over a second between reports. Use the
+    # actual intervals starting with the report containing the first load.
+    local elapsed=0 rate=0
+    stream_ms() {
+        grep -a 'State stream: [0-9]* states came' "$1" | awk '
+            /in all [1-9]/ && sub(/^.*were taken in /, "") { ms += $1 }
+            END { print ms + 0 }'
+    }
+    elapsed=$(stream_ms "$P")
+    [ "$elapsed" -gt 0 ] && rate=$((taken * 10000 / elapsed))
+    printf -v secs '%d.%03d' "$((elapsed / 1000))" "$((elapsed % 1000))"
     local why="" what="$taken states taken in $secs s ($spared let go by, $jumps jumps, $again with ticks run again, $keys keys); ticks that differed: host $differH, player $differP; told of it: $lines lines"
     case $mode in
-        clean)
+        clean|rejoin)
             [ "$rate" -lt "${MINRATE:-50}" ] && why="the player took only $((rate / 10)).$((rate % 10)) states a second"
             [ -z "$why" ] && [ $((differH + differP)) -ne 0 ] && why="a tick the player worked out was not the host's";;
         once)
@@ -181,10 +216,25 @@ run() {   # <game> <mode>
             [ "$fed" -ne 0 -o "$taken" -ne 0 ] && why="states were streamed though the host was told not to"
             [ -z "$why" ] && [ "$lines" -ne 0 ] && why="the match was not in sync";;
     esac
+    if [ "$mode" = rejoin ]; then
+        local first="$T/first/out.txt" prior count ms
+        prior=$(grep -a 'State stream: [0-9]* states came' "$first" | tail -1)
+        count=$(num "$prior" 'taken, [0-9]* late,')
+        ms=$(stream_ms "$first")
+        what="$what; before reconnect: ${count:-0} states in $ms ms"
+        if [ "$(cat "$T/first/status" 2>/dev/null)" != "exit 124" ] || [ "$fed" -lt 2 ]; then
+            why="both sessions must run to completion and receive states"
+        elif [ "$ms" -le 0 ] || [ $((${count:-0} * 10000 / ms)) -lt "${MINRATE:-50}" ]; then
+            why="the first session received too few states"
+        elif grep -aqiE "$SYNCRE|State stream: .*(could not be used|never answered|[1-9][0-9]* bad|[1-9][0-9]* ticks (of players )?differed)" "$first" "$H" "$P"; then
+            why="a peer diverged or rejected a state during the two sessions"
+        fi
+    fi
     [ -z "$why" ] && [ $mode != off ] && [ "$fed" -lt 1 ] && why="the host never fed the player"
     [ -z "$why" ] && [ $mode != off ] && [ "$lines" -ne 0 ] && why="a player was told it was out of sync"
     [ -z "$why" ] && [ $mode != off ] && [ "$repairs" -ne 0 ] && why="the host repaired a player it was feeding"
     [ -z "$why" ] && [ "$bad" -ne 0 ] && why="a state could not be used ($bad)"
+    [ -z "$why" ] && [ "$(cat "$T/host/status" 2>/dev/null)" != "exit 124" ] && why="the host left before the end"
     [ -z "$why" ] && [ "$status" != "exit 124" ] && why="the player left before the end ($status)"
     # The others: fed, nothing differing on them, all there to the end.
     local o otherBad=0 otherDiffer=0 otherFed=0

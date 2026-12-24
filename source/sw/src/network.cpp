@@ -34,6 +34,8 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "tags.h"
 #include "names2.h"
 #include "network.h"
+#include "viewtrace.h"
+#include "nnbtimestamp.h"
 #include "panel.h"
 #include "netshared.h"   // NNBuild: shared masterserver-client + file-transfer glue
 #include "nnbscore.h"    // NNBuild: scoreboard ping
@@ -178,6 +180,7 @@ static nnb_asyncowed_t s_asyncOwed;
 // What a late input carries (glue/nnbasync.h): turning, aiming, walking.
 struct Net_Owed
 {
+    enum { aimAxes = 2 };
     static int32_t get(SW_PACKET const &in, int k) { return k == 0 ? in.q16angvel : k == 1 ? in.q16aimvel : k == 2 ? in.vel : in.svel; }
     static void set(SW_PACKET &in, int k, int32_t v)
     {
@@ -342,20 +345,21 @@ static void Net_RewindReset(void)
 // the player's next tick: its turning added up (vehicles and turrets; the view
 // is the input's own absolute angle, which the next input carries anyway) and
 // the buttons it pressed pressed then (a weapon or inventory key only if that
-// tick has none). The game acts on a press once while it is held (FLAG_KEY),
-// so a press kept for one more tick does nothing twice.
+// tick has none). Only forward a new trigger press. The stand-ins already
+// account for continuous fire.
 static void Net_AsyncCarry(int slot, SW_PACKET &carry, SW_PACKET const &late, int32_t tick)
 {
-    NNB_AsyncCarryLate(&s_asyncBase[slot], tick, NNB_ASYNC_OWED_N, carry, late, Net_Owed{});   // (less what its stand-in walked)
-    int32_t bits = late.bits;
+    NNB_AsyncCarryLate(&s_asyncBase[slot], tick, NNB_ASYNC_OWED_N, late, Net_Owed{});   // (less what its stand-in walked)
+    uint32_t const fire = 1u << SK_SHOOT;
+    int32_t bits = (late.bits & ~fire) | (s_asyncBase[slot].pressedFire & fire);
     if (carry.bits & SW_NUMBER_BITS)
         bits &= ~SW_NUMBER_BITS;
     carry.bits |= bits;
 }
 
-static void Net_AsyncTakeCarry(SW_PACKET &in, SW_PACKET &carry)
+static void Net_AsyncTakeCarry(int slot, SW_PACKET &in, SW_PACKET &carry)
 {
-    NNB_AsyncTakeCarry(NNB_ASYNC_OWED_N, in, carry, Net_Owed{});
+    NNB_AsyncTakeCarry(&s_asyncBase[slot], NNB_ASYNC_OWED_N, in, Net_Owed{});
     int32_t bits = carry.bits;
     if (in.bits & SK_WEAPON_MASK)
         bits &= ~SK_WEAPON_MASK;
@@ -365,16 +369,15 @@ static void Net_AsyncTakeCarry(SW_PACKET &in, SW_PACKET &carry)
     carry = {};
 }
 
-// Async host: the input of a tick sent without the player's: its newest input
-// without the turning (it turned once already; its view angle stays), or a
-// still one, looking the same way, once nothing has come from it for a while;
-// and what its late inputs did.
+// Missing input retains the game's held movement and buttons. The shared
+// stand-in records any extrapolated turn before late input is applied.
 static void Net_AsyncStandIn(int slot, SW_PACKET &in, int32_t tick)
 {
     SW_PACKET const &last = s_asyncInLast[slot];
     if (NNB_AsyncStandInHolds(&s_asyncIn[slot]))
     {
         in = last;
+        in.bits &= ~NNB_AsyncUnheldFire(s_asyncBase[slot], s_asyncIn[slot].missing);
         in.q16angvel = in.q16aimvel = 0;
     }
     else
@@ -383,8 +386,8 @@ static void Net_AsyncStandIn(int slot, SW_PACKET &in, int32_t tick)
         in.q16ang = last.q16ang;
         in.q16horiz = last.q16horiz;
     }
-    NNB_AsyncStandInMade(&s_asyncBase[slot], tick, NNB_ASYNC_OWED_N, in, Net_Owed{});
-    Net_AsyncTakeCarry(in, s_asyncInCarry[slot]);
+    NNB_AsyncStandInMade(&s_asyncBase[slot], tick, NNB_ASYNC_OWED_N, in, Net_Owed{}, 2, s_asyncIn[slot].missing);
+    Net_AsyncTakeCarry(slot, in, s_asyncInCarry[slot]);
     Net_RewindBound(slot, in);
 }
 
@@ -395,6 +398,7 @@ static void Net_AsyncReceive(int slot, SW_PACKET const &in)
 {
     PLAYERp const pp = Player + slot;
     SW_StreamHeard(slot, 0);   // (the state stream: a newcomer is in)
+    NNB_AsyncObserveInput(&s_asyncBase[slot], s_asyncIn[slot].next, in, Net_Owed{}, in.bits & (1u << SK_SHOOT));
     s_asyncInLast[slot] = in;
     int32_t const n = NNB_AsyncArrived(&s_asyncIn[slot], (int32_t)movefifosendplc);
     s_rewindLead[slot] = n - (int32_t)movefifosendplc;
@@ -408,7 +412,7 @@ static void Net_AsyncReceive(int slot, SW_PACKET const &in)
     }
     SW_PACKET &row = pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)];
     row = in;
-    Net_AsyncTakeCarry(row, s_asyncInCarry[slot]);
+    Net_AsyncTakeCarry(slot, row, s_asyncInCarry[slot]);
     Net_RewindBound(slot, row);
     pp->movefifoend++;
 }
@@ -689,7 +693,7 @@ PauseGame(void)
     if (GamePaused)
         return;
 
-    if (numplayers < 2)
+    if (!CommEnabled && numplayers < 2)
         GamePaused = TRUE;
 }
 
@@ -699,13 +703,15 @@ ResumeGame(void)
     if (PauseKeySet)
         return;
 
-    if (numplayers < 2)
+    if (!CommEnabled && numplayers < 2)
         GamePaused = FALSE;
 }
 
 void
 PauseAction(void)
 {
+    if (CommEnabled)
+        return;
     ready2send = 0;
     save_totalclock = (int32_t) totalclock;
 }
@@ -713,6 +719,8 @@ PauseAction(void)
 void
 ResumeAction(void)
 {
+    if (CommEnabled)
+        return;
     ready2send = 1;
     totalclock = save_totalclock;
 }
@@ -1424,12 +1432,42 @@ AddSyncInfoToPacket(nnb_writer_t *w)
 // Renamed: the canonical faketimerhandler is a dispatcher in gameselect.cpp.
 void SW_faketimerhandler(void) { ; }
 
+static void Net_SendClientInput(SW_PACKET const *made)
+{
+    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+    NNB_Put8(&w, PACKET_TYPE_SLAVE_TO_MASTER);
+
+    auto *pp = Player + myconnectindex;
+    if (made)
+    {
+        // As the change from the input we sent before (the host keeps it).
+        s_asyncOutPrev = s_asyncOutCur;
+        s_asyncOutCur = *made;
+        EncodeBits(&s_asyncOutCur, &s_asyncOutPrev, &w);
+    }
+    else
+    {
+#if !BIT_CODEC
+    NNB_PutBytes(&w, &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
+#else
+    EncodeBits(&pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
+               &pp->inputfifo[(pp->movefifoend - 2) & (MOVEFIFOSIZ - 1)],
+               &w);
+#endif
+    }
+
+#if SYNC_TEST
+    AddSyncInfoToPacket(&w);
+#endif
+
+    netsendpacket(connecthead, packbuf, w.len);
+}
+
 void
-UpdateInputs(void)
+UpdateInputs(int rows)
 {
     int i;
     PLAYERp pp;
-    void getinput(SW_PACKET *, SWBOOL);
     extern SWBOOL BotMode;
 
     ototalclock += synctics;
@@ -1451,14 +1489,32 @@ UpdateInputs(void)
     if ((int)(Player[myconnectindex].movefifoend - movefifoplc) >= 100)
         return;
 
-    getinput(&loc, FALSE);
+    if (Net_Async() && myconnectindex != connecthead && MovesPerPacket == 1)
+        NNB_AsyncCatchUp(&s_asyncOwed, NNB_ASYNC_OWED_N, Player[myconnectindex].movefifoend, (int32_t)movefifoplc,
+                         (int32_t)Player[connecthead].movefifoend, MOVEFIFOSIZ,
+                         [](int32_t t) -> SW_PACKET & { return Player[myconnectindex].inputfifo[t & (MOVEFIFOSIZ - 1)]; },
+                         [](int32_t, SW_PACKET in) {
+                             in.q16ang = Player[myconnectindex].camq16ang;
+                             in.q16horiz = Player[myconnectindex].camq16horiz;
+                             Net_SendClientInput(&in);
+                         }, Net_Owed{});
 
+    bool const packetHeading = getinput(&loc, FALSE, rows);
+
+    if (Net_Async() && myconnectindex != connecthead && MovesPerPacket == 1)
+    {
+        unsigned const mask = 1u << SK_SHOOT;
+        loc.bits = (loc.bits & ~mask) | NNB_AsyncTriggers(s_asyncOwed, rows, loc.bits & mask);
+    }
     AveragePacket.vel += loc.vel;
     AveragePacket.svel += loc.svel;
     AveragePacket.q16angvel += loc.q16angvel;
     AveragePacket.q16aimvel += loc.q16aimvel;
-    AveragePacket.q16ang = Player[myconnectindex].camq16ang;
+    AveragePacket.q16ang = packetHeading ? loc.q16ang : Player[myconnectindex].camq16ang;
     AveragePacket.q16horiz = Player[myconnectindex].camq16horiz;
+    if (rows > 1 && MovesPerPacket == 1 && PredictionOn && !PedanticMode && !ppp->sop_control &&
+        !TEST(ppp->Flags, PF_DEAD) && TEST(ppp->Flags2, PF2_INPUT_CAN_AIM))
+        AveragePacket.q16horiz = ppp->q16horiz + (AveragePacket.q16horiz - ppp->q16horiz) / rows;
     SET(AveragePacket.bits, loc.bits);
 
     Bmemset(&loc, 0, sizeof(loc));
@@ -1504,7 +1560,10 @@ UpdateInputs(void)
     if (!asyncPlayer || pp->movefifoend >= Player[connecthead].movefifoend)
         pp->inputfifo[Player[myconnectindex].movefifoend & (MOVEFIFOSIZ - 1)] = loc;
     if (asyncPlayer)
+    {
+        viewtrace_move(pp->movefifoend, made.vel, made.svel);
         NNB_AsyncOwedMade(&s_asyncOwed, NNB_ASYNC_OWED_N, &pp->inputfifo[pp->movefifoend & (MOVEFIFOSIZ - 1)], pp->movefifoend < Player[connecthead].movefifoend, made, Net_Owed{});
+    }
     pp->movefifoend++;
     Bmemset(&loc, 0, sizeof(loc));
 
@@ -1619,33 +1678,7 @@ UpdateInputs(void)
         // (timerSlewClock: moved at once, the predicted view jumped).
         if (asyncPlayer)
             timerSlewClock(synctics * NNB_AsyncClockUpdate(&s_asyncClock, timerClockSlewing()));
-        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
-        NNB_Put8(&w, PACKET_TYPE_SLAVE_TO_MASTER);
-
-        pp = Player + myconnectindex;
-        if (asyncPlayer)
-        {
-            // As the change from the input we sent before (the host keeps it).
-            s_asyncOutPrev = s_asyncOutCur;
-            s_asyncOutCur = made;
-            EncodeBits(&s_asyncOutCur, &s_asyncOutPrev, &w);
-        }
-        else
-        {
-#if !BIT_CODEC
-        NNB_PutBytes(&w, &pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)], sizeof(SW_PACKET));
-#else
-        EncodeBits(&pp->inputfifo[(pp->movefifoend - 1) & (MOVEFIFOSIZ - 1)],
-                   &pp->inputfifo[(pp->movefifoend - 2) & (MOVEFIFOSIZ - 1)],
-                   &w);
-#endif
-        }
-
-#if SYNC_TEST
-        AddSyncInfoToPacket(&w);
-#endif
-
-        netsendpacket(connecthead, packbuf, w.len);
+        Net_SendClientInput(asyncPlayer ? &made : nullptr);
         return;
     }
 
@@ -1807,138 +1840,14 @@ void Net_BrowserJoinCancel(void)
     if (Masterserver_JoinCancel) Masterserver_JoinCancel();
 }
 
-#ifndef __EMSCRIPTEN__
-static char const * const *s_menuLaunchArgs;
-static int s_menuLaunchArgc;
-static char s_menuLaunchDir[BMAX_PATH];
+#include "nnbmenulaunch.h"
 
 void SW_CaptureMenuLaunch(int argc, char const * const *argv)
 {
-    if (s_menuLaunchArgs)
-        return;
-    s_menuLaunchArgs = argv;
-    s_menuLaunchArgc = argc;
-    buildvfs_getcwd(s_menuLaunchDir, sizeof(s_menuLaunchDir));
+#ifndef __EMSCRIPTEN__
+    NNB_CaptureNetworkLaunch(argc, argv);
+#endif
 }
-
-static bool SW_LaunchNetworkGame(const char *server, int port)
-{
-    if (CommEnabled || !s_menuLaunchArgs || !s_menuLaunchDir[0])
-        return false;
-
-    char exe[BMAX_PATH] = {};
-#ifdef _WIN32
-    DWORD const length = GetModuleFileNameA(nullptr, exe, sizeof(exe));
-    if (!length || length >= sizeof(exe))
-        return false;
-#elif defined __APPLE__
-    uint32_t size = sizeof(exe);
-    if (_NSGetExecutablePath(exe, &size) != 0)
-        return false;
-#elif defined __linux__
-    ssize_t const length = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
-    if (length <= 0 || (size_t)length == sizeof(exe) - 1)
-        return false;
-#else
-    char *dir = Bgetappdir();
-    if (!dir)
-        return false;
-    Bsnprintf(exe, sizeof(exe), "%s/%s", dir, NNB_XferBaseName(s_menuLaunchArgs[0]));
-    Xfree(dir);
-#endif
-
-    // Replay the data and mod options from the launch directory. Network
-    // arguments from a previous connection must not override this choice.
-    std::vector<char const *> args{ exe, "--game", "sw" };
-    for (int i = 1; i < s_menuLaunchArgc; ++i)
-    {
-        const char *arg = s_menuLaunchArgs[i];
-        const char *option = arg + (arg[0] == '-') + (arg[0] == '-' && arg[1] == '-');
-        size_t const length = strcspn(option, "=");
-        auto is = [option, length](const char *name) {
-            return Bstrlen(name) == length && !Bstrncasecmp(option, name, length);
-        };
-        if (is("net"))
-            break;
-        const bool advertise = is("advertise") || is("ad");
-        if (is("name") || is("pname") || is("masteraddr") || is("punchto") ||
-            is("joinlobby") || advertise)
-        {
-            const bool keep = advertise && !server;
-            if (keep)
-                args.push_back(arg);
-            if (!option[length] && i + 1 < s_menuLaunchArgc)
-            {
-                ++i;
-                if (keep)
-                    args.push_back(s_menuLaunchArgs[i]);
-            }
-            continue;
-        }
-        if (!is("menu") && !is("setup") && !is("startnow") && !is("latejoin") && !is("wait"))
-            args.push_back(arg);
-    }
-
-    args.insert(args.end(), { "-nosetup", "-nologo", "-masteraddr", Net_GetMasterAddr() });
-    if (server)
-        args.insert(args.end(), { "-punchto", server });
-    else
-        args.push_back("--startnow");
-
-    char portArg[16], slotArg[16];
-    Bsnprintf(portArg, sizeof(portArg), "/p%d", server ? NNB_JOIN_PORT : port);
-    Bsnprintf(slotArg, sizeof(slotArg), "/n0:%d", SW_SHAREWARE ? 4 : MAX_SW_PLAYERS_REG);
-    args.insert(args.end(), { "-net", portArg, server ? "/n0" : slotArg });
-    if (server)
-        args.push_back(server);
-    args.push_back(nullptr);
-
-    char currentDir[BMAX_PATH];
-    if (!buildvfs_getcwd(currentDir, sizeof(currentDir)))
-        return false;
-    CONFIG_WriteSetup();
-    if (buildvfs_chdir(s_menuLaunchDir))
-        return false;
-
-    LOG_F(INFO, server ? "Joining %s from the multiplayer menu" : "Hosting Shadow Warrior on port %s",
-          server ? server : portArg + 2);
-#ifdef _WIN32
-    // The Windows CRT passes a single command line to the replacement
-    // process. Quote its arguments so data paths with spaces survive.
-    std::vector<std::string> quoted;
-    quoted.reserve(args.size() - 1);
-    for (size_t i = 0; args[i]; ++i)
-    {
-        std::string text = "\"";
-        size_t slashes = 0;
-        for (const char *p = args[i]; *p; ++p)
-        {
-            if (*p == '\\')
-            {
-                ++slashes;
-                continue;
-            }
-            text.append(*p == '"' ? 2 * slashes + 1 : slashes, '\\');
-            text += *p;
-            slashes = 0;
-        }
-        text.append(2 * slashes, '\\');
-        text += '"';
-        quoted.push_back(std::move(text));
-    }
-    for (size_t i = 0; i < quoted.size(); ++i)
-        args[i] = quoted[i].c_str();
-    _execv(exe, args.data());
-#else
-    execv(exe, const_cast<char *const *>(args.data()));
-#endif
-    buildvfs_chdir(currentDir);
-    LOG_F(ERROR, "Could not restart Shadow Warrior for multiplayer");
-    return false;
-}
-#else
-void SW_CaptureMenuLaunch(int, char const * const *) {}
-#endif
 
 bool Net_JoinServerBrowser(const char *serverAddr)
 {
@@ -1955,7 +1864,7 @@ bool Net_JoinServerBrowser(const char *serverAddr)
     mmulti_webrestart("join", endpoint);
     return true;
 #else
-    return SW_LaunchNetworkGame(endpoint, 0);
+    return NNB_LaunchNetworkGame("sw", endpoint, 0, SW_SHAREWARE ? 4 : MAX_SW_PLAYERS_REG, Net_GetMasterAddr(), CommPlayerName, [] { CONFIG_WriteSetup(); });
 #endif
 }
 
@@ -1965,7 +1874,7 @@ bool SW_HostFromMenu(int port)
     (void)port;
     return false;
 #else
-    return SW_LaunchNetworkGame(nullptr, port);
+    return !CommEnabled && NNB_LaunchNetworkGame("sw", nullptr, port, SW_SHAREWARE ? 4 : MAX_SW_PLAYERS_REG, Net_GetMasterAddr(), CommPlayerName, [] { CONFIG_WriteSetup(); });
 #endif
 }
 
@@ -2014,7 +1923,7 @@ void Net_ClientPunchAttempt(void)
     uint32_t const now = timerGetTicks();
     if (lastAsked && (now - lastAsked) < 3000)
         return;
-    lastAsked = now | 1;
+    lastAsked = NNB_ActiveTimestamp(now);
 
     char msEp[128];
     unsigned char pbuf[160];
@@ -2205,6 +2114,18 @@ static void Net_SendUserMapName(int slot)
     Net_SendCbSW((void *)(intptr_t)slot, pkt, w.len);
 }
 
+// A numbered level in the new-game packet is also present when a custom
+// map overrides that number. Clear the override on the ordered game channel
+// before announcing a switch back to a built-in level.
+void SW_ClearNetworkUserMap()
+{
+    if (myconnectindex == connecthead && UserMapName[0])
+    {
+        UserMapName[0] = 0;
+        Net_SendUserMapName(-1);
+    }
+}
+
 // Joiner: take the host's word for the user map. The packet follows the map's
 // file on the same ordered channel, so the file is in place by now, and both
 // arrive before the host's first "ready", so before any level is chosen.
@@ -2302,6 +2223,10 @@ static void SW_ScorePingPulse(void)
 }
 
 static nnb_filerecv_t s_swRecv;   // incoming file reassembly (shared receiver, netshared.h)
+bool SW_DownloadProgress(char *out, size_t capacity)
+{
+    return NNB_XferProgress(&s_swRecv.in, out, capacity, timerGetTicks());
+}
 // The file receiver (NNB_RecvFileHeader/Chunk) reads SW's global packbuf; see the
 // dispatch below. Reassembly/CRC/write/mount are shared in netshared.h.
 

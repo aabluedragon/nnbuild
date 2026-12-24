@@ -699,6 +699,36 @@ void LoadStatus()
 #endif
 }
 
+struct HudMessage
+{
+    char text[512];
+    uint32_t started;
+    uint32_t duration;
+};
+static HudMessage netMessages[6];
+
+int NetMessageFirstRow()
+{
+    if (!nNetPlayerCount || (g_kexMode && KexHud_Available()))
+        return 0;
+    // The classic HUD draws player score badges across the top of the view.
+    // A timed match also draws its countdown immediately below the badges.
+    if (nNetTime > 0)
+    {
+        int const clockY = (bHiRes ? nViewTop / 2 : nViewTop) + (nViewTop <= 0 ? 20 : 15);
+        return (clockY + 8 + 8) / 9;
+    }
+    return 2;
+}
+
+void DrawNetMessages(int row)
+{
+    uint32_t const now = timerGetTicks();
+    for (auto const &msg : netMessages)
+        if (now - msg.started < msg.duration)
+            row = PrintHudLines(row, msg.text, 12);
+}
+
 void ClearStatusMessage()
 {
     message_timer = 0;
@@ -707,15 +737,25 @@ void ClearStatusMessage()
 
 void StatusMessage(int messageTime, const char *fmt, ...)
 {
-    if (g_nnbAhead)   // NNBuild: the match run ahead (zero ping, net_ahead.cpp) says nothing
+    if (g_nnbAhead || ExNet_ResyncQuiet())
         return;
-
-    message_timer = messageTime;
 
     va_list args;
     va_start(args, fmt);
-
-    vsprintf(message_text, fmt, args);
+    if (ExNet_Enabled())
+    {
+        memmove(netMessages + 1, netMessages, sizeof(netMessages) - sizeof(netMessages[0]));
+        auto &msg = netMessages[0];
+        vsnprintf(msg.text, sizeof(msg.text), fmt, args);
+        msg.started = timerGetTicks();
+        msg.duration = max(0, messageTime) * 1000u / 120u;
+    }
+    else
+    {
+        message_timer = messageTime;
+        vsnprintf(message_text, sizeof(message_text), fmt, args);
+    }
+    va_end(args);
 
     if (screensize > 0) {
         textpages = numpages;
@@ -817,7 +857,8 @@ void DrawStatus()
         for (int i = 0; i < nTotalPlayers; i++)
             nShown += ExNet_ScorePlayerState(i) != EXNET_SCORE_NONE;
 
-        int x = 320 / (nShown + 1);
+        int const spacing = 320 / (nShown + 1);
+        int x = spacing;
 
         for (int i = 0; i < nTotalPlayers; i++, nTile++)
         {
@@ -849,7 +890,7 @@ void DrawStatus()
 
             myprintext(x - (nStringLen / 2), 4, stringBuf, shade);
 
-            x *= 2;
+            x += spacing;
         }
 
         if (nNetTime >= 0)
@@ -910,7 +951,7 @@ void DrawStatus()
     }
     else if (nSnakeCam < 0)
     {
-        if (message_timer) {
+        if (!ExNet_Enabled() && message_timer) {
             printext(0, 0, message_text, kTileFont);
         }
     }

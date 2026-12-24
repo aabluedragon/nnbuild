@@ -21,6 +21,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#include "nnbspawn_eduke.h"
+#include "nnbloadprogress.h"
 #include "anim.h"
 #include "menus.h"
 #include "demo.h"
@@ -565,7 +567,6 @@ static void G_DoLoadScreen(const char *statustext, int32_t percent)
 void G_CacheMapData(void)
 {
     int32_t i,j,pc=0;
-    int32_t tc;
     uint32_t starttime, endtime;
 
     if (ud.recstat == 2 || NNB_DemoWatched())
@@ -607,10 +608,8 @@ void G_CacheMapData(void)
                 G_CacheSpriteNum(j);
     }
 
-    tc = (int32_t) totalclock;
     j = 0;
-
-    int lpc = -1;
+    nnb_loadprogress_t progress{ timerGetTicks(), 250 };
 
     for (i=0; i<MAXTILES; i++)
     {
@@ -673,28 +672,12 @@ void G_CacheMapData(void)
         if ((j&7) == 0)
             G_HandleAsync();
 
-        if (bpp > 8 && totalclock - tc > TICRATE/4)
-        {
-            /*Bsprintf(tempbuf,"%d resources remaining\n",g_precacheCount-pc+1);*/
-            int percentage = min(100, tabledivide32_noinline(100 * pc, g_precacheCount));
-
-            while (percentage > lpc)
-            {
+        if (bpp > 8)
+            progress.update(pc, g_precacheCount, timerGetTicks, [&](int pct) {
                 G_HandleAsync();
-                Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", lpc, pc, g_precacheCount);
-                G_DoLoadScreen(tempbuf, lpc);
-
-                if (totalclock - tc >= 1)
-                {
-                    tc = (int32_t) totalclock;
-                    lpc++;
-                }
-
-//                OSD_Printf("percentage %d lpc %d\n", percentage, lpc);
-            }
-
-            tc = (int32_t) totalclock;
-        }
+                Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pct, pc, g_precacheCount);
+                G_DoLoadScreen(tempbuf, pct);
+            });
     }
 
     Bmemset(gotpic, 0, sizeof(gotpic));
@@ -792,10 +775,13 @@ void P_RandomSpawnPoint(int playerNum)
     if (i >= g_playerSpawnCnt)
         i = 0;
 
+    if (ud.multimode > 1 && !(g_gametypeFlags[ud.coop] & (GAMETYPE_FIXEDRESPAWN | GAMETYPE_COOP)) && g_playerSpawnCnt > 1)
+        i = NNB_UnoccupiedSpawn(playerNum, i, g_playerSpawnCnt);
+
     pPlayer->pos        = g_playerSpawnPoints[i].pos;
     pPlayer->opos       = pPlayer->pos;
     pPlayer->bobpos     = *(vec2_t *)&pPlayer->pos;
-    pPlayer->q16ang       = fix16_from_int(g_playerSpawnPoints[i].ang);
+    pPlayer->oq16ang = pPlayer->q16ang = fix16_from_int(g_playerSpawnPoints[i].ang);
     pPlayer->cursectnum = g_playerSpawnPoints[i].sect;
 
     sprite[pPlayer->i].cstat = 1 + 256;
@@ -810,19 +796,13 @@ void P_ResetPlayer(int playerNum)
 {
     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
     spritetype *const   pSprite = &sprite[pPlayer->i];
-    vec3_t              tmpvect = pPlayer->pos;
-
-    tmpvect.z += PHEIGHT;
-
     P_RandomSpawnPoint(playerNum);
 
-    pPlayer->opos          = pPlayer->pos;
-    pPlayer->bobpos        = *(vec2_t *)&pPlayer->pos;
+    // Move the body and its sector link to the chosen start together. Using
+    // the previous position here left the body behind until the first tick.
     actor[pPlayer->i].bpos = pPlayer->pos;
     *(vec3_t *)pSprite     = pPlayer->pos;
-
-    updatesector(pPlayer->pos.x, pPlayer->pos.y, &pPlayer->cursectnum);
-    setsprite(pPlayer->i, &tmpvect);
+    changespritesect(pPlayer->i, pPlayer->cursectnum);
 
     pSprite->cstat    = 257;
     pSprite->shade    = -12;
@@ -836,10 +816,10 @@ void P_ResetPlayer(int playerNum)
     pPlayer->last_extra = pSprite->extra = pPlayer->max_player_health;
 
     pPlayer->wantweaponfire         = -1;
-    pPlayer->q16horiz                  = F16(100);
+    pPlayer->oq16horiz = pPlayer->q16horiz = F16(100);
     pPlayer->on_crane               = -1;
     pPlayer->frag_ps                = playerNum;
-    pPlayer->q16horizoff               = 0;
+    pPlayer->oq16horizoff = pPlayer->q16horizoff = 0;
     pPlayer->opyoff                 = 0;
     pPlayer->wackedbyactor          = -1;
     pPlayer->inv_amount[GET_SHIELD] = g_startArmorAmount;
@@ -916,7 +896,7 @@ void P_ResetStatus(int playerNum)
     pPlayer->jumping_toggle    = 0;
     pPlayer->oq16horiz           = F16(140);
     pPlayer->q16horiz            = F16(140);
-    pPlayer->q16horizoff         = 0;
+    pPlayer->oq16horizoff = pPlayer->q16horizoff = 0;
     pPlayer->bobcounter        = 0;
     pPlayer->on_ground         = 0;
     pPlayer->player_par        = 0;

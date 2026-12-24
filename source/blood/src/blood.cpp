@@ -57,6 +57,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "mirrors.h"
 #include "music.h"
 #include "nnbjs.h"
+#include "nnbstreamtiming.h"
+#include "nnbtickinput.h"
+#include "nnbloadprogress.h"
 #include "network.h"
 #include "netargs.h"   // NNBuild: unified multiplayer flag help text
 #include "osdcmds.h"
@@ -615,9 +618,8 @@ void PreloadCache(void)
     if (MusicRestartsOnLoadToggle)
         sndTryPlaySpecialMusic(MUS_LOADING);
     PreloadTiles();
-    ClockTicks clock = totalclock;
+    nnb_loadprogress_t progress{ timerGetTicks(), 250 };
     int cnt = 0;
-    int percentDisplayed = -1;
 
     for (int i=0; i<kMaxTiles && !KB_KeyPressed(sc_Space); i++)
     {
@@ -635,27 +637,13 @@ void PreloadCache(void)
             if ((++cnt & 7) == 0)
                 gameHandleEvents();
 
-            if (videoGetRenderMode() != REND_CLASSIC && totalclock - clock > (kTicRate>>2))
-            {
-                int const percentComplete = min(100, tabledivide32_noinline(100 * cnt, nPrecacheCount));
-
-                // this just prevents the loading screen percentage bar from making large jumps
-                while (percentDisplayed < percentComplete)
-                {
+            if (videoGetRenderMode() != REND_CLASSIC)
+                progress.update(cnt, nPrecacheCount, timerGetTicks, [&](int pct) {
                     gameHandleEvents();
-                    Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", percentDisplayed, cnt, nPrecacheCount);
-                    viewLoadingScreenUpdate(tempbuf, percentDisplayed);
+                    Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pct, cnt, nPrecacheCount);
+                    viewLoadingScreenUpdate(tempbuf, pct);
                     videoNextPage();
-
-                    if (totalclock - clock >= 1)
-                    {
-                        clock = totalclock;
-                        percentDisplayed++;
-                    }
-                }
-
-                clock = totalclock;
-            }
+                });
         }
     }
     memset(gotpic,0,sizeof(gotpic));
@@ -754,7 +742,7 @@ void StartLevel(GAMEOPTIONS *pOpt)
     gMusicPrevLoadedLevel = pOpt->nLevel;
     if (gDemo.bRecording && gGameStarted)
         gDemo.Close();
-    netWaitForEveryone(0);
+    netWaitForEveryone(0, true);
     VanillaModeUpdate();
     r_mirrormodemulti = 0;
     if (pOpt->nGameType == kGameTypeSinglePlayer)
@@ -1070,7 +1058,7 @@ void StartLevel(GAMEOPTIONS *pOpt)
     viewResizeView(gViewSize);
     if (!VanillaMode())
         viewClearInterpolations();
-    netWaitForEveryone(0);
+    netWaitForEveryone(0, true);
     totalclock = 0;
     gPaused = 0;
     gDoQuickSave = 0;
@@ -1518,7 +1506,6 @@ int gBloodSimDepth;   // NNBuild (network.h)
 
 void ProcessFrame(void)
 {
-    char buffer[128];
     // NNBuild: a tick a player runs again after it took a state of the host's
     // makes no sound and says nothing (network.cpp). Whichever way this tick
     // is left. A tick of the match run ahead (glue/nnbahead.h, net_ahead.cpp)
@@ -1615,6 +1602,7 @@ void ProcessFrame(void)
             gFifoInput[gNetFifoTail&255][i].q16mlook = fix16_from_int(mlook/4);
         }
         gPlayer[i].input.buttonFlags = gFifoInput[gNetFifoTail&255][i].buttonFlags;
+        gPlayer[i].input.buttonFlags.inMenu = 0; // menu indicators do not reset restTime
         gPlayer[i].input.syncFlags.run = gFifoInput[gNetFifoTail&255][i].syncFlags.run;
         gPlayer[i].input.keyFlags.word |= gFifoInput[gNetFifoTail&255][i].keyFlags.word;
         gPlayer[i].input.useFlags.byte |= ctrlUseKeys(gFifoInput[gNetFifoTail&255][i].useFlags);   // NNBuild: (the byte's other bits are not keys: lag compensation, network.cpp)
@@ -1676,13 +1664,8 @@ void ProcessFrame(void)
         if (gPlayer[i].input.keyFlags.pause)
         {
             gPlayer[i].input.keyFlags.pause = 0;
-            gPaused = !gPaused;
-            if (gPaused && gGameOptions.nGameType != kGameTypeSinglePlayer && numplayers > 1)
-            {
-                int nPal = gColorMsg && !VanillaMode() ? playerColorPalMessage(gPlayer[i].teamId) : 0;
-                sprintf(buffer,"\r%s\r paused the game",gProfile[i].name);
-                viewSetMessageColor(buffer, 0, MESSAGE_PRIORITY_NORMAL, nPal, 0);
-            }
+            if (gGameOptions.nGameType == kGameTypeSinglePlayer && numplayers == 1)
+                gPaused = !gPaused;
         }
     }
     viewClearInterpolations();
@@ -1733,6 +1716,8 @@ void ProcessFrame(void)
     }
     gLevelTime++;
     gFrame++;
+    if (!bAhead && !netResyncTickAgain() && gNetMode == NETWORK_CLIENT)
+        viewWorldTick();
     gFrameClock += kTicsPerFrame;
     if (!bAhead)
         netTestHooks();
@@ -2481,6 +2466,51 @@ static int32_t check_filename_casing(void)
 }
 #endif
 
+// Separate input from world simulation on an async client. If a single
+// world tick takes the whole frame budget, every row covered by the
+// sample must still reach prediction before the next picture.
+static bool PublishClientInputs()
+{
+    if (!ready2send || gQuitGame || gStartNewGame)
+        return false;
+    // ClockTicks compares whole ticks. After a clock rebase the input
+    // deadline can still be a fraction of a tick ahead in that same tick.
+    // Only take the accumulated controls if a row will actually use them.
+    auto const overdue = totalclock - gNetFifoClock;
+    auto const batch = NNB_InputBatch((int32_t)overdue, 0, kTicsPerFrame,
+                                      kTicsPerSec * kTicsPerFrame);
+    if (!batch.rows)
+        return false;
+    if (batch.restart)
+        gNetFifoClock = totalclock;
+    GINPUT pending = gInput;
+    gInput = {};
+    if (!VanillaMode() && ctrlContinuousTurn())
+    {
+        // The camera already includes this unsent part (viewUsePredictedAim).
+        // Charging it to earlier ticks makes a held turn lurch each time
+        // a long frame is followed by a short one.
+        gInput.q16turn = batch.remainder(pending.q16turn, overdue.toScale16(), kTicsPerFrame);
+        pending.q16turn -= gInput.q16turn;
+    }
+    for (int rows = batch.rows; rows > 0 && ready2send && !gStartNewGame && !gQuitGame; --rows)
+    {
+        netGetInput(ctrlNetworkSample(pending, rows), rows);
+        gNetFifoClock += kTicsPerFrame;
+    }
+    return true;
+}
+
+void gameRefreshViewInput()
+{
+    bool const client = netAsync() && myconnectindex != connecthead;
+    if (client)
+        timerUpdateClock();
+    ctrlRefreshViewInput();
+    if (client && !gPaused && PublishClientInputs() && !gStartNewGame && !gQuitGame)
+        viewUpdatePrediction();
+}
+
 int Blood_app_main(int argc, char const * const * argv)
 {
     char buffer[BMAX_PATH];
@@ -2875,19 +2905,40 @@ RESTART:
             if (numplayers == 1)
                 gNetLag.jitter = 0;
             ctrlGetInput();
-            if (totalclock >= gNetFifoClock && ready2send)
+            bool const remoteClock = netAsync() && myconnectindex != connecthead;
+            // A picture can publish inputs after the last simulation pass.
+            // Service the corresponding host ticks without waiting for a
+            // further local sample (especially at low refresh rates).
+            bool const pendingWorld = remoteClock && gNetFifoHead[connecthead] > gNetFifoTail &&
+                                      NNB_LockstepDue(&gNetLag, gNetFifoHead[myconnectindex], gNetFifoTail);
+            bool const inputDue = remoteClock ? (int32_t)(totalclock - gNetFifoClock) >= 0 : totalclock >= gNetFifoClock;
+            if (ready2send && (inputDue || pendingWorld))
             {
                 do
                 {
                     if (!frameJustDrawn)
                         break;
                     frameJustDrawn = false;
-                    gNetInput = gInput;
-                    gInput = {};
+                    GINPUT pending = {};
+                    bool const networkInput = numplayers > 1;
+                    if (remoteClock)
+                        PublishClientInputs();
+                    else
+                    {
+                        pending = gInput;
+                        gInput = {};
+                    }
                     do
                     {
-                        netGetInput();
-                        gNetFifoClock += kTicsPerFrame;
+                        // ctrlGetInput already integrated all the time since
+                        // the last sample. Share it across the ticks due now.
+                        // Repeating it on each tick multiplied turns and clicks.
+                        if (!remoteClock)
+                        {
+                            int const due = 1 + (int32_t)(totalclock - gNetFifoClock) / kTicsPerFrame;
+                            netGetInput(networkInput ? ctrlNetworkSample(pending, due) : pending);
+                            gNetFifoClock += kTicsPerFrame;
+                        }
                         // The lockstep loop every game shares (glue/nnblockstep.h).
                         while (NNB_LockstepDue(&gNetLag, gNetFifoHead[myconnectindex], gNetFifoTail) && !gStartNewGame && !gQuitGame)
                         {
@@ -2915,6 +2966,8 @@ RESTART:
                             ProcessFrame();
                             netStreamAfterTick(); // NNBuild: the host's state goes to the players when one is due
                             netResyncSlowTick(); // NNBuild: a test's slow machine (NNB_SLOW_TICK)
+                            if (remoteClock && NNB_StreamFrameDue(timerGetFractionalTicks() - gameUpdateStartTime, netAheadHold()))
+                                break;
                         }
                         // NNBuild: a computer that does not keep up with the
                         // match is in this loop longer every time (each round
@@ -2924,7 +2977,13 @@ RESTART:
                         // go on here: it is what brings that computer back.
                         if (totalclock >= gNetFifoClock && ready2send)
                             netResyncUpdate();
-                    } while (totalclock >= gNetFifoClock && ready2send);
+                    } while (!remoteClock && totalclock >= gNetFifoClock && ready2send);
+                    // A clock adjustment can end the loop early.
+                    if (!remoteClock && networkInput && ready2send && !gStartNewGame)
+                    {
+                        gInput.q16turn = fix16_sadd(gInput.q16turn, pending.q16turn);
+                        gInput.q16mlook = fix16_sadd(gInput.q16mlook, pending.q16mlook);
+                    }
                     gameUpdate = true;
                 } while (0);
             }

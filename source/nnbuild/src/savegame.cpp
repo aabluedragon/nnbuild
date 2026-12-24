@@ -165,6 +165,12 @@ static projectile_t *savegame_projectiledata;
 static uint8_t       savegame_projectiles[bitmap_size(MAXTILES)];
 static int32_t       savegame_projectilecnt = 0;
 
+// Both passes of a speculative run execute on this game thread. The CON
+// program and projectile allocations stay in place. Keep the mutable tile
+// fields and projectile values in process until those passes finish.
+static tiledata_t localCheckpointTiles[MAXTILES];
+static ProjectileSettings localCheckpointProjectiles;
+
 static void sv_preprojectilesave()
 {
     savegame_projectilecnt = 0;
@@ -661,9 +667,12 @@ int32_t G_LoadPlayer(int32_t spot)
 #endif // POLYMER
 
 #if defined(USE_OPENGL)
-    for (i=0; i<MAXSPRITES; i++)
-        if (spriteext[i].mdanimtims)
-            spriteext[i].mdanimtims+=mdtims;
+    // A speculative checkpoint stays on this renderer's clock. Its spriteext
+    // block already contains the exact animation frame and timestamp.
+    if (!g_localPredictionCheckpoint)
+        for (i = 0; i < MAXSPRITES; i++)
+            if (spriteext[i].mdanimtims)
+                spriteext[i].mdanimtims += mdtims;
 #endif
     if (kdfread(&Numsprites,sizeof(Numsprites),1,fil) != 1) goto corrupt;
     if (kdfread(&tailspritefree,sizeof(tailspritefree),1,fil) != 1) goto corrupt;
@@ -697,17 +706,25 @@ int32_t G_LoadPlayer(int32_t spot)
     if (kdfread(&g_cloudX,sizeof(g_cloudX),1,fil) != 1) goto corrupt;
     if (kdfread(&g_cloudY,sizeof(g_cloudY),1,fil) != 1) goto corrupt;
 
-    sv_keepProjectileDefaults();   // NNBuild: see above
-    if (lateJoinSnapshot)
+    if (g_localPredictionCheckpoint)
     {
-        if (sv_readPortableTiles(fil)) goto corrupt;
+        Bmemcpy(g_tile, localCheckpointTiles, sizeof(g_tile));
+        Proj_RestoreSettings(localCheckpointProjectiles);
     }
-    else if (kdfread(&g_tile[0], sizeof(tiledata_t), MAXTILES, fil) != MAXTILES) goto corrupt;
+    else
+    {
+        sv_keepProjectileDefaults();
+        if (lateJoinSnapshot)
+        {
+            if (sv_readPortableTiles(fil)) goto corrupt;
+        }
+        else if (kdfread(&g_tile[0], sizeof(tiledata_t), MAXTILES, fil) != MAXTILES) goto corrupt;
+    }
     if (lateJoinSnapshot && g_dfStore && !g_netStateWhole)
     {
         // A state taken in place holds no scripts (see G_SavePlayer): this
         // program's own stay, and the tiles point into them again.
-        if (sv_fixPortableTiles()) goto corrupt;
+        if (!g_localPredictionCheckpoint && sv_fixPortableTiles()) goto corrupt;
         if (kdfread(&actor[0],sizeof(ActorData_t),MAXSPRITES,fil) != MAXSPRITES) goto corrupt;
     }
     else
@@ -774,21 +791,24 @@ int32_t G_LoadPlayer(int32_t spot)
     }
 
     // Projectiles
-    if (kdfread(&savegame_projectiles[0],sizeof(savegame_projectiles),1,fil) != 1) goto corrupt;
-    sv_preprojectileload();
-    if (savegame_projectilecnt > 0)
+    if (!g_localPredictionCheckpoint)
     {
-        if (kdfread(&savegame_projectiledata[0],sizeof(savegame_projectiledata[0]),savegame_projectilecnt,fil) != savegame_projectilecnt) goto corrupt;
+        if (kdfread(&savegame_projectiles[0],sizeof(savegame_projectiles),1,fil) != 1) goto corrupt;
+        sv_preprojectileload();
+        if (savegame_projectilecnt > 0)
+        {
+            if (kdfread(&savegame_projectiledata[0],sizeof(savegame_projectiledata[0]),savegame_projectilecnt,fil) != savegame_projectilecnt) goto corrupt;
+        }
+        // FIXME: g_tile as a whole is loaded from file, including stale
+        // proj pointers. EDuke32 itself does not store the g_tile array.
+        // More generally, EDuke32 does not support loading saved games
+        // with differing CON code.
+        for (auto & i : g_tile)
+            if (i.proj)
+                i.proj = 0;
+        sv_postprojectileload();
+        sv_restoreProjectileDefaults();   // NNBuild: see above
     }
-    // FIXME: g_tile as a whole is loaded from file, including stale
-    // proj pointers. EDuke32 itself does not store the g_tile array.
-    // More generally, EDuke32 does not support loading saved games
-    // with differing CON code.
-    for (auto & i : g_tile)
-        if (i.proj)
-            i.proj = 0;
-    sv_postprojectileload();
-    sv_restoreProjectileDefaults();   // NNBuild: see above
 
     if (kdfread(&lockclock,sizeof(lockclock),1,fil) != 1) goto corrupt;
     if (kdfread(&g_pskyidx,sizeof(g_pskyidx),1,fil) != 1) goto corrupt;
@@ -1254,13 +1274,14 @@ int32_t G_SavePlayer(int32_t spot)
     dfwrite(&sector[0],sizeof(sectortype),MAXSECTORS,fil);
     dfwrite(&sprite[0],sizeof(spritetype),MAXSPRITES,fil);
 #if defined(USE_OPENGL)
-    for (i=0; i<MAXSPRITES; i++)
-        if (spriteext[i].mdanimtims)
-        {
-            spriteext[i].mdanimtims=spriteext[i].mdanimtims-mdtims;
-            if (!spriteext[i].mdanimtims)
-                spriteext[i].mdanimtims++;
-        }
+    if (!g_localPredictionCheckpoint)
+        for (i = 0; i < MAXSPRITES; i++)
+            if (spriteext[i].mdanimtims)
+            {
+                spriteext[i].mdanimtims -= mdtims;
+                if (!spriteext[i].mdanimtims)
+                    spriteext[i].mdanimtims++;
+            }
 #endif
     dfwrite(&spriteext[0],sizeof(spriteext_t),MAXSPRITES,fil);
 
@@ -1281,7 +1302,10 @@ int32_t G_SavePlayer(int32_t spot)
 #endif // POLYMER
 
 #if defined(USE_OPENGL)
-    for (i=0; i<MAXSPRITES; i++)if (spriteext[i].mdanimtims)spriteext[i].mdanimtims+=mdtims;
+    if (!g_localPredictionCheckpoint)
+        for (i = 0; i < MAXSPRITES; i++)
+            if (spriteext[i].mdanimtims)
+                spriteext[i].mdanimtims += mdtims;
 #endif
     dfwrite(&Numsprites,sizeof(Numsprites),1,fil);
     dfwrite(&tailspritefree,sizeof(tailspritefree),1,fil);
@@ -1314,7 +1338,13 @@ int32_t G_SavePlayer(int32_t spot)
 
     if (lateJoinSnapshot)
     {
-        sv_writePortableTiles(fil);
+        if (g_localPredictionCheckpoint)
+        {
+            Bmemcpy(localCheckpointTiles, g_tile, sizeof(g_tile));
+            Proj_SaveSettings(localCheckpointProjectiles);
+        }
+        else
+            sv_writePortableTiles(fil);
         // A state for players in the match (g_dfStore: state sync, the state
         // stream) goes without the scripts: they run the same ones, and
         // reading megabytes of script again for every state took most of
@@ -1430,11 +1460,14 @@ int32_t G_SavePlayer(int32_t spot)
     }
 
     // Projectiles
-    sv_preprojectilesave();
-    dfwrite(&savegame_projectiles[0],sizeof(savegame_projectiles),1,fil);
-    if (savegame_projectilecnt > 0)
-        dfwrite(&savegame_projectiledata[0],sizeof(savegame_projectiledata[0]),savegame_projectilecnt,fil);
-    sv_postprojectilesave();
+    if (!g_localPredictionCheckpoint)
+    {
+        sv_preprojectilesave();
+        dfwrite(&savegame_projectiles[0],sizeof(savegame_projectiles),1,fil);
+        if (savegame_projectilecnt > 0)
+            dfwrite(&savegame_projectiledata[0],sizeof(savegame_projectiledata[0]),savegame_projectilecnt,fil);
+        sv_postprojectilesave();
+    }
 
     dfwrite(&lockclock,sizeof(lockclock),1,fil);
     dfwrite(&g_pskyidx,sizeof(g_pskyidx),1,fil);
