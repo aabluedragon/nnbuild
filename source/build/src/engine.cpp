@@ -1236,8 +1236,8 @@ void yax_drawrooms(void (*SpriteAnimFunc)(int32_t,int32_t,int32_t,int32_t,int32_
     {
         double const elapsed = timerGetFractionalTicks() - yaxDetailStart;
         if (elapsed >= yaxDetailLogMs)
-            initprintf("yaxdetail: %.2f ms total; scans %.2f, fake %.2f, portal draws %.2f, masks %.2f ms\n",
-                       elapsed, yaxDetailScanMs, yaxDetailFakeMs, yaxDetailPortalMs, yaxDetailMasksMs);
+            LOG_F(INFO, "yaxdetail: %.2f ms total; scans %.2f, fake %.2f, portal draws %.2f, masks %.2f ms",
+                  elapsed, yaxDetailScanMs, yaxDetailFakeMs, yaxDetailPortalMs, yaxDetailMasksMs);
     }
     yaxdebug("DRAWN base level sec %d,%3d tspr, %.3f ms", osectnum,
              spritesortcnt, (double)(1000*(timerGetPerformanceCounter()-t))/u64tickspersec);
