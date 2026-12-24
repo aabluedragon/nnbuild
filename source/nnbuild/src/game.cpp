@@ -11402,7 +11402,13 @@ MAIN_LOOP_RESTART:
         // arrives; the main loop still pumps the network there, so do not gate
         // the ready packet on MODE_GAME.
         if (g_netLateJoiner == 1)
+        {
+            // Startup clears ready2send. In that state makeInput can return
+            // before Net_HandleInput gets to Net_GetPackets, so keep pumping
+            // the reliable snapshot channel explicitly while we wait.
+            Net_GetPackets();
             Net_SendLateJoinReady();
+        }
 
         if (g_netServerConsole && !Mcp_UsesStdin())
             Net_PollStdin();
