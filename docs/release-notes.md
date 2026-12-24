@@ -1,17 +1,27 @@
 NNBuild is one program for playing, hosting and building for Duke Nukem 3D and
 other Build-engine games.
 
-**Documentation:** https://nnb.nukemnet.com
+[NNBuild documentation](https://nnb.nukemnet.com)
 
 NNBuild's releases are numbered from 1.0.0. The earlier 1.3.1 and 1.3.2 came
 before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-Fix browser multiplayer joins across all supported games. Web clients no longer
-try the native UDP NAT-punch fallback, which is unavailable in browsers and
-could throw while resolving numeric server addresses in the 64-bit WebAssembly
-build. Browsers continue to connect directly with WebTransport or WebRTC.
+- Multiplayer projectiles follow their flight from the first local frame
+  through server confirmation. This fixes Shadow Warrior's missing shuriken
+  launches, Blood rockets crossing stacked rooms, and Duke rockets restarting
+  when the server moves a late trigger. Duke also avoids replaying a single
+  pistol impact twice.
+- Redneck Rampage puts the first real co-op players together on a dedicated
+  host. Redneck Rampage and PowerSlave load custom level music from the map
+  download. PowerSlave dedicated servers skip rendering and idle between ticks.
+- Web builds start in Software. The optional GPU renderer has a faster WebGL
+  path, and browsers with WebAssembly stack switching use it automatically
+  for the game runtime. Ion Fury and Aftershock also get faster script
+  execution and multiplayer state processing.
+- Touch menus offer arrows, Enter and Backspace. Direct taps work in Duke's
+  menus, and Android keyboard covers have a touchpad rotation setting.
 
-The network protocol remains version 22, so 1.0.63 and 1.0.64 can play
-together.
+The network protocol remains version 22. Use the updated client and server
+for custom map music and the full set of multiplayer fixes.
