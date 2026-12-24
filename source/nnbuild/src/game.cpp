@@ -11181,6 +11181,12 @@ MAIN_LOOP_RESTART:
         goto MAIN_LOOP_RESTART;
     }
 
+    // A server can start a match while this client is still in the title
+    // loop. Leave that loop and restart through the late-join initialization
+    // path before acknowledging that the client can receive a snapshot.
+    if (g_netLateJoiner && !g_netLateJoinerReady)
+        goto MAIN_LOOP_RESTART;
+
     myplayer.auto_aim = ud.config.AutoAim;
     myplayer.weaponswitch = ud.weaponswitch;
     g_player[myconnectindex].pteam = ud.team;
@@ -11389,15 +11395,7 @@ MAIN_LOOP_RESTART:
         // arrives; the main loop still pumps the network there, so do not gate
         // the ready packet on MODE_GAME.
         if (g_netLateJoiner == 1)
-        {
-            static int32_t lateJoinLoopReported;
-            if (!lateJoinLoopReported)
-            {
-                LOG_F(INFO, "Late-join main loop is active (game mode %d)", !!(ud.gm & MODE_GAME));
-                lateJoinLoopReported = 1;
-            }
             Net_SendLateJoinReady();
-        }
 
         if (g_netServerConsole && !Mcp_UsesStdin())
             Net_PollStdin();
@@ -11625,6 +11623,11 @@ RECHECK:
             // main one, so scripts and the debugger are serviced here as well.
             NNBJS_RunFrame(0);
             NNBJS_DispatchCommands();
+
+            // A late-join announce can arrive while the title menu is open.
+            // Restart through MAIN_LOOP_RESTART so late-join setup runs.
+            if (g_netLateJoiner)
+                return 1;
 
             videoClearScreen(0);
             G_DrawBackground();

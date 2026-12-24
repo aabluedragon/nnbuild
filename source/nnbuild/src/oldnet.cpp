@@ -3244,13 +3244,6 @@ void Net_SendVersion(void)
 
 void Net_SendLateJoinReady(void)
 {
-    static int32_t lateJoinReadyReported;
-    if (!lateJoinReadyReported)
-    {
-        LOG_F(INFO, "Late-join ready state: late=%d players=%d local=%d host=%d",
-              g_netLateJoiner, numplayers, myconnectindex, connecthead);
-        lateJoinReadyReported = 1;
-    }
     // Heartbeat from a late joiner to the master: "I've reached my main loop
     // and I'm reading packets now - it's safe to stream the snapshot." Sent
     // repeatedly (throttled) until we start receiving the snapshot, because a
