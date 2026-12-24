@@ -60,6 +60,12 @@ int32_t usemodels=1;
 typedef struct { float x, cy[2], fy[2]; int32_t tag; int16_t n, p, ctag, ftag; } vsptyp;
 #define VSPMAX 2048 //<- careful!
 static vsptyp vsp[VSPMAX];
+// The active vertical strips are sorted by screen x. A large view can
+// contain hundreds of strips and thousands of wall/portal probes. Cache
+// starting points only. Splits and merges still use the original list.
+static int16_t vspHint[128];
+static bool vspRetired[VSPMAX];
+static float vspHintScale;
 static int32_t gtag, viewportNodeCount;
 static float xbl, xbr, xbt, xbb;
 int32_t domost_rejectcount;
@@ -3302,6 +3308,10 @@ void polymost_bufferVert(vec3f_t const v, vec2f_t const t)
         Bmemcpy(&kexColors[(drawpolyVertsCnt - 1) * 4], kexCurColor, sizeof(kexCurColor));
 }
 
+#ifdef __EMSCRIPTEN__
+extern "C" int nnb_web_drawPoly(unsigned buffer, int first, int count, float const *vertices);
+#endif
+
 void polymost_finishBufferedDrawing(int mode)
 {
     // The shared drawpoly VBO pointers stay valid across polygons. Model and
@@ -3313,6 +3323,14 @@ void polymost_finishBufferedDrawing(int mode)
     if (!persistentStreamBuffer)
     {
 #if defined(__EMSCRIPTEN__)
+        if (mode == GL_TRIANGLE_FAN && !kexColorsEnabled && !polymost1FogEnabled &&
+            gl.currentShaderProgramID == polymost1BasicShaderProgramID &&
+            nnb_web_drawPoly(drawpolyVertsID, drawpolyVertsOffset, drawpolyVertsCnt, drawpolyVerts))
+        {
+            drawpolyVertsOffset += drawpolyVertsCnt;
+            drawpolyVertsCnt = 0;
+            return;
+        }
         // Keep a stream of small WebGL batches in the current VBO backing store.
         // glBufferData(data) for every wall/plane both allocates a new backing store
         // and copies the vertices through Emscripten's GL bridge. Reserve the range
@@ -4576,8 +4594,29 @@ template <typename T> static inline void vsp_finalize_init(T & vsp, int const vc
     vsp[VSPMAX-1].n = vcnt; vsp[vcnt].p = VSPMAX-1;
 }
 
+static inline int vsp_start(float x)
+{
+    int const head = vsp[0].n;
+    if (!head || !(x > xbl && x < xbr))
+        return head;
+    int const bin = min(127, (int)((x - xbl) * vspHintScale));
+    int i = vspHint[bin];
+    if (!i || vspRetired[i])
+        i = head;
+    // A cached strip can move, be split or even be reused elsewhere.
+    while (vsp[i].p && vsp[i].x > x)
+        i = vsp[i].p;
+    while (vsp[i].n && vsp[vsp[i].n].x <= x)
+        i = vsp[i].n;
+    vspHint[bin] = (int16_t)i;
+    // domost also needs the preceding strip for its final merge.
+    return vsp[i].p ? vsp[i].p : head;
+}
+
 static FORCE_INLINE void vsp_finalize_init(int const vcnt)
 {
+    Bmemset(vspHint, 0, sizeof(vspHint));
+    Bmemset(vspRetired, 0, sizeof(vspRetired));
     for (native_t i=0; i<vcnt; ++i)
         vsp[i].fy[1] = vsp[i+1].fy[0], vsp[i].ftag = i;
 
@@ -4612,6 +4651,7 @@ template <typename T> static inline void vsdel(T & vsp, int const i)
 
 static FORCE_INLINE void vsdel(int const i)
 {
+    vspRetired[i] = true;
     vsdel(vsp, i);
 }
 
@@ -4619,7 +4659,7 @@ static FORCE_INLINE void vsmerge(int const i, int const ni)
 {
     vsp[i].cy[1] = vsp[ni].cy[1];
     vsp[i].fy[1] = vsp[ni].fy[1];
-    vsdel(vsp, ni);
+    vsdel(ni);
 }
 
 # ifdef YAX_ENABLE
@@ -4656,7 +4696,9 @@ template <typename T> static inline int32_t vsinsaft(T & vsp, int const i)
 
 static FORCE_INLINE int32_t vsinsaft(int const i)
 {
-    return vsinsaft(vsp, i);
+    int const r = vsinsaft(vsp, i);
+    vspRetired[r] = false;
+    return r;
 }
 
 #ifdef YAX_ENABLE
@@ -4803,9 +4845,9 @@ static void polymost_domost(float x0, float y0, float x1, float y1, float y0top 
     vec2f_t n0, n1;
     float spx[4];
     int32_t  spt[4];
-    int firstnode = vsp[0].n;
+    int firstnode = vsp_start(dm0.x);
 
-    for (bssize_t newi, i=vsp[0].n; i; i=newi)
+    for (bssize_t newi, i=firstnode; i; i=newi)
     {
         newi = vsp[i].n; n0.x = vsp[i].x; n1.x = vsp[newi].x;
 
@@ -5504,11 +5546,12 @@ static int32_t should_clip_cfwall(float x0, float y0, float x1, float y1)
     float spx[6], spcy[6], spfy[6];
     int32_t spt[6];
 
-    for (bssize_t newi, i=vsp[0].n; i; i=newi)
+    for (bssize_t newi, i=vsp_start(dm0.x); i; i=newi)
     {
         newi = vsp[i].n; n0.x = vsp[i].x; n1.x = vsp[newi].x;
 
-        if ((dm0.x >= n1.x) || (n0.x >= dm1.x) || (vsp[i].ctag <= 0)) continue;
+        if (n0.x >= dm1.x) break;
+        if ((dm0.x >= n1.x) || (vsp[i].ctag <= 0)) continue;
 
         float const dx = n1.x-n0.x;
         float const cy[2] = { vsp[i].cy[0], vsp[i].fy[0] },
@@ -5905,8 +5948,10 @@ static void calc_ypanning(int32_t refposz, float ryp0, float ryp1,
 
 static inline int32_t testvisiblemost(float const x0, float const x1)
 {
-    for (bssize_t i=vsp[0].n, newi; i; i=newi)
+    for (bssize_t i=vsp_start(x0), newi; i; i=newi)
     {
+        if (vsp[i].x >= x1)
+            break;
         newi = vsp[i].n;
         if ((x0 < vsp[newi].x) && (vsp[i].x < x1) && (vsp[i].ctag >= 0))
             return 1;
@@ -7664,6 +7709,7 @@ static void polymost_initmosts(const float * px, const float * py, int const n)
     }
 
     gtag = vcnt;
+    vspHintScale = 128.f / max(1.f, xbr - xbl);
     viewportNodeCount = vcnt;
 
 #ifdef YAX_ENABLE

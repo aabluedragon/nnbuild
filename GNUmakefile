@@ -887,8 +887,14 @@ nnbuild_game_ldflags :=
 # get readable messages and stack traces while debugging.
 ifeq ($(PLATFORM),EMSCRIPTEN)
     WEB_LDFLAGS ?=
+    # JSPI switches stacks in the browser. The portable client still uses
+    # Asyncify where the WebAssembly runtime lacks promise integration.
+    web_suspend := -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=1048576
+    ifeq (1,$(WEB_JSPI_LINK))
+        web_suspend := -sJSPI=1
+    endif
     web_game_ldflags := \
-        -sASYNCIFY=1 -sASYNCIFY_STACK_SIZE=1048576 \
+        $(web_suspend) \
         -sSTACK_SIZE=8388608 \
         -sINITIAL_MEMORY=268435456 -sALLOW_MEMORY_GROWTH=1 \
         -sINVOKE_RUN=0 -sEXIT_RUNTIME=1 \
@@ -900,7 +906,8 @@ ifeq ($(PLATFORM),EMSCRIPTEN)
         $(foreach f,$(wildcard platform/web/webnet-rtc.js platform/web/webnet-wt.js),--pre-js $(f)) \
         $(WEB_LDFLAGS)
     ifneq (0,$(USE_OPENGL))
-        web_game_ldflags += -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sLEGACY_GL_EMULATION -sGL_UNSAFE_OPTS=0
+        web_game_ldflags += -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sLEGACY_GL_EMULATION -sGL_UNSAFE_OPTS=0 \
+            --js-library platform/web/polymost-lib.js
         ifeq (1,$(WEB64))
             web_game_ldflags += --js-library platform/web/webgl-memory64.js
         endif

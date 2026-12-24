@@ -403,11 +403,7 @@ void CONFIG_SetDefaults(void)
     }
 #endif
 
-#ifdef USE_OPENGL
-    gSetup.bpp = 32;
-#else
-    gSetup.bpp = 8;
-#endif
+    gSetup.bpp = NNB_DEFAULT_SCREEN_BPP;
 
 #if defined(_WIN32)
     MixRate = 44100;

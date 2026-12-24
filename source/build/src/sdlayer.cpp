@@ -1976,6 +1976,41 @@ static vec2_t sdlayer_windowToPicture(int const x, int const y)
              clamp((int)((int64_t)(y - r.y) * yres / max(r.h, 1)), 0, yres - 1) };
 }
 
+#ifdef __EMSCRIPTEN__
+// A browser can still have pointer lock when the in-game menu opens.
+// In that case SDL translates DOM mouse moves to relative motion and ignores
+// their position. Queue the finger in canvas coordinates instead. Tagging it
+// as a touch also gives a press its own position, even without a prior move.
+extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_menu_pointer(double u, double v, int button)
+{
+    if (!sdl_window || (button != 0 && (!g_mousePointerWanted || !g_mousePointerWanted())))
+        return;
+    int w, h;
+    SDL_GetWindowSize(sdl_window, &w, &h);
+    int const x = clamp(int(u * w), 0, max(0, w - 1));
+    int const y = clamp(int(v * h), 0, max(0, h - 1));
+    SDL_Event event = {};
+    if (button < 0)
+    {
+        event.type = SDL_MOUSEMOTION;
+        event.motion.which = SDL_TOUCH_MOUSEID;
+        event.motion.x = x;
+        event.motion.y = y;
+    }
+    else
+    {
+        event.type = button ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+        event.button.which = SDL_TOUCH_MOUSEID;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.state = button ? SDL_PRESSED : SDL_RELEASED;
+        event.button.x = x;
+        event.button.y = y;
+    }
+    g_mouseInsideWindow = true;
+    SDL_PushEvent(&event);
+}
+#endif
+
 # if defined USE_OPENGL && !defined __EMSCRIPTEN__
 static bool sdlayer_canScalePicture(void) { return nogl || buildgl_canUseBackbuffer(); }
 

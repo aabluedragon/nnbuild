@@ -39,6 +39,8 @@
 #               some of them, and "swinduke" for the combined program
 #   WEB_64      the games that also get a 64-bit build (default: all of them);
 #               "duke" leaves out the others' 64-bit programs
+#   WEB_JSPI    games to link with browser stack switching as well (default:
+#               all 32-bit clients, "none" for portable builds only)
 #   WEB_JOBS    how many compilers make runs at once (default: one for each processor)
 #   WEB_OBJ     where the object files go (default obj-web; those of the 64-bit
 #               builds go to the same name with "64" added)
@@ -57,6 +59,7 @@ fi
 
 jobs=${WEB_JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)}
 games=${WEB_GAMES:-duke sw blood rr exhumed}
+jspi=${WEB_JSPI:-$games}
 wide=${WEB_64:-duke sw blood rr exhumed swinduke}
 obj=${WEB_OBJ:-obj-web}
 
@@ -105,11 +108,23 @@ for game in $games; do
     mkdir -p "dist/$folder"
     sed "s/<html lang=\"en\" data-game=\"duke\">/<html lang=\"en\" data-game=\"$game\">/" platform/web/index.html > "dist/$folder/index.html"
     install_program ""
+    if has "$jspi" "$game"; then
+        # Reuse the compiled objects, only the linker needs a different mode.
+        rm -f "$program.js" "$program.wasm"
+        make -j"$jobs" "$target" PLATFORM=EMSCRIPTEN WEB_JSPI_LINK=1 PRETTY_OUTPUT=0 obj="$obj$objsuffix" $extra "$@"
+        install_program "-jspi"
+        sed 's/<html lang="en" /<html lang="en" data-jspi /' "dist/$folder/index.html" > "dist/$folder/index.html.tmp"
+        mv "dist/$folder/index.html.tmp" "dist/$folder/index.html"
+        if [ "$out" = "$program" ]; then
+            cp "dist/$folder/$out.js" "dist/$folder/$out.wasm" .
+        fi
+    else
+        rm -f "dist/$folder/$out-jspi.js" "dist/$folder/$out-jspi.wasm"
+    fi
 done
 cp platform/web/watch.html dist/watch.html
 
-# The 64-bit builds: a player can only join a running match on a host of the
-# same kind, and nearly every host is a 64-bit program. Both builds come out
+# Optional Memory64 builds for browsers that support them. Both builds come out
 # under the same name, so this one is renamed; the page points its loader at
 # the renamed program file.
 for game in $games; do

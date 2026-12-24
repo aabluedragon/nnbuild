@@ -383,10 +383,7 @@ void CONFIG_SetDefaults(void)
         ud_setup.ScreenHeight = 768;
     }
 
-    ud_setup.ScreenBPP = 32;
-#ifndef USE_OPENGL
-    ud_setup.ScreenBPP = 8;
-#endif
+    ud_setup.ScreenBPP = NNB_DEFAULT_SCREEN_BPP;
 #ifdef __EMSCRIPTEN__
     // The page scales the picture and opens fullscreen after user input.
     ud_setup.ScreenMode = 0;

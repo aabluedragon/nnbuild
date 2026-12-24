@@ -36,15 +36,15 @@ experimental. It is not part of the releases; you build and host it yourself.
   without. The North American demo has been tried: the logos and the film,
   menus, a new game, the training level, walking, sound, music, settings,
   saved games, and joining a match, also one that is already running. The
-  full version has not been tried. Its menus take keys only (the arrow keys
-  and Enter), so the touch controls have arrow keys in this game.
+  full version has not been tried. Tap menu rows directly or use the on-screen arrows.
 - **Joining a multiplayer match** that a desktop build hosts. In Blood and
   Shadow Warrior, choose **Browse Servers** or **Join by Address** from the
   **Multiplayer** menu. Links using `?join=<address>` can open a match
   directly, including in Redneck Rampage and PowerSlave. See
   [Players in a web browser](../multiplayer/web-players.md).
-- **GPU rendering with Polymost.** The 32-bit and 64-bit web builds use
-  WebGL 2 by default. Software rendering takes over if WebGL 2 cannot start.
+- **Video rendering.** The 32-bit and 64-bit web builds start in Software.
+  Polymost uses WebGL 2 when selected. The browser falls back to Software
+  if WebGL 2 cannot start.
   The **Renderer** setting offers **GPU (Polymost)** and **Software**. In
   Ion Fury and Duke Nukem 3D, it is under **Options → Video Setup**. In
   Shadow Warrior it is under **Options → Screen Menu**. Blood and Redneck
@@ -104,7 +104,10 @@ It stays in its place (a thumb that lands a little outside its rim takes it
 too), the speed grows in step with the push, and it is full at nine tenths of
 the way to the rim; a push towards one side is full on that side, also a
 little off the line. A tap anywhere else, on the picture or the black around
-it, is a click: it fires, and chooses in the menus. A touch on a button or the
+it, fires in gameplay. In menus you can tap entries on the picture or use
+the four arrows, Enter and Backspace that replace the gameplay controls.
+On Android, the touchpad selector below the game can override the automatic
+rotation for attached keyboards. A touch on a button or the
 stick, or just beside one, is never a tap. The controls fill the black bands
 beside the picture and are sized to the height the window shows, so they fit
 with the browser's address bar and without it (in an installed web app). Held
@@ -158,11 +161,16 @@ PLATFORM=EMSCRIPTEN` (Blood), `make rednukem.js PLATFORM=EMSCRIPTEN`
 (Redneck Rampage) or `make kexhumed.js PLATFORM=EMSCRIPTEN` (PowerSlave); add
 `WEB64=1` for the 64-bit build.
 
-The program is built twice, 32-bit and 64-bit. The 32-bit build runs in every
-browser, including those without 64-bit WebAssembly (Safari). Either build can
-join a match on a host of either kind, also while it runs: the state of a
-running match is sent in a form that 32-bit and 64-bit programs read the same
-way. The page picks the build by itself.
+The page defaults to 32-bit WebAssembly, including for multiplayer. Either
+word size can join a running match on a host of either kind. Use `?bits=64`
+to test the optional 64-bit build on a browser that supports Memory64.
+
+The script also links the 32-bit objects with JavaScript Promise Integration
+(JSPI). Browsers with stack switching load the extra `-jspi.js` and
+`-jspi.wasm` pair. Other browsers load the regular Asyncify pair. Publish
+the HTML and all its program files together. Set `WEB_JSPI=none` to omit
+these additional files, or use `?jspi=0` to test the fallback. The renderer
+is a separate choice. Software remains the default with both runtimes.
 
 The script passes its arguments on to `make`. For readable error messages and
 stack traces while debugging, add

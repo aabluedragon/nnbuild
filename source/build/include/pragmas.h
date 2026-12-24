@@ -110,6 +110,13 @@ static inline uint64_t divideu64_branchfree(uint64_t const n, uint64_t const d)
 
 static inline int64_t tabledivide64(int64_t const n, int64_t const d)
 {
+#ifdef __wasm__
+    // Wasm has i64.div_s, but no high-half i64 multiply. Generating a
+    // reciprocal for every changing wall slope is much more expensive.
+    // Keep wrapping negation for INT64_MIN and the old zero-divisor path.
+    if (d != 0)
+        return d == -1 ? (int64_t)(0u - (uint64_t)n) : n / d;
+#endif
     using namespace libdivide;
 
     if ((d != lastd_s64) & !((uint64_t)d < DIVTABLESIZE))
@@ -130,6 +137,10 @@ static inline int32_t tabledivide32(int32_t const n, int32_t const d)
 
 static inline int64_t tabledivide64_branchfree(int64_t const n, int64_t const d)
 {
+#ifdef __wasm__
+    if (d != 0)
+        return tabledivide64(n, d);
+#endif
     using namespace libdivide;
 
     if ((d != lastd_s64_b) & !((uint64_t)d < DIVTABLESIZE))

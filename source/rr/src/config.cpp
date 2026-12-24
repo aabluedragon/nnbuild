@@ -238,11 +238,7 @@ void CONFIG_SetDefaults(void)
     }
 #endif
 
-#ifdef USE_OPENGL
-    ud.setup.bpp = 32;
-#else
-    ud.setup.bpp = 8;
-#endif
+    ud.setup.bpp = NNB_DEFAULT_SCREEN_BPP;
     ud.config.useprecache = 1;
     ud.config.AmbienceToggle = 1;
     ud.config.FXVolume = 255;

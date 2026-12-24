@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "exhumed.h"
 #include "typedefs.h"
 #include "scriplib.h"
+#include "nnbwebrenderer.h"
 #include "view.h"
 
 #include "config.h"
@@ -616,11 +617,7 @@ void CONFIG_SetDefaults()
         gSetup.ydim = 768;
     }
 
-#ifdef USE_OPENGL
-    gSetup.bpp = 32;
-#else
-    gSetup.bpp = 8;
-#endif
+    gSetup.bpp = NNB_DEFAULT_SCREEN_BPP;
 
     // currently settings.cfg is only read after the startup window launches the game,
     // and rereading binds might be fickle so just enable this
@@ -752,6 +749,7 @@ int CONFIG_ReadSetup()
 
     if (gSetup.bpp < 8) gSetup.bpp = 32;
 #ifdef __EMSCRIPTEN__
+    gSetup.bpp = NNB_WebRendererBpp(scripthandle, gSetup.bpp);
     // See CONFIG_SetDefaults: the page does not start full screen, whatever
     // the last visit ended with.
     gSetup.fullscreen = 0;
@@ -1058,6 +1056,9 @@ void CONFIG_WriteSetup(uint32_t flags)
 //    SCRIPT_PutNumber(ud.config.scripthandle, "Screen Setup", "Polymer", glrendmode == REND_POLYMER, FALSE, FALSE);
 //#endif
 
+#ifdef __EMSCRIPTEN__
+    NNB_WriteWebRendererVersion(scripthandle);
+#endif
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenBPP", gSetup.bpp, FALSE, FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenHeight", gSetup.ydim, FALSE, FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenMode", gSetup.fullscreen, FALSE, FALSE);

@@ -446,7 +446,14 @@ void mousePressButton(int32_t mask)
     // Both events of a quick tap can arrive between two input ticks.
     // Preserve the rising edge for exactly one gameplay sample. Menus
     // and drag controls still see the actual button state.
-    if (g_mouseGrabbed && !g_mousePointerTouch && mouseAcceptsButtons())
+#ifdef __EMSCRIPTEN__
+    // A previous menu tap can leave the pointer in touch mode for the
+    // entire level. A quick Fire tap still needs one gameplay sample.
+    bool const gameplay = !nnb_web_pointer_wanted();
+#else
+    bool const gameplay = !g_mousePointerTouch;
+#endif
+    if (g_mouseGrabbed && gameplay && mouseAcceptsButtons())
         g_mousePressedBits |= mask & ~g_mouseHeldBits;
     g_mouseBits |= mask;
     g_mouseHeldBits |= mask;

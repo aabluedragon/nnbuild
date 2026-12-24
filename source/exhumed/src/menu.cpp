@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "compat.h"
 #include "build.h"
+#include "baselayer.h"
 #include "exhumed.h"
 #include "typedefs.h"
 #include "player.h"
@@ -101,6 +102,29 @@ short nMenuKeys[] = { sc_N, sc_L, sc_M, sc_V, sc_Q, sc_P, sc_None }; // select a
 int zoomsize = 0;
 
 void menu_ResetKeyTimer();
+
+#ifdef __EMSCRIPTEN__
+// These menus run their own input loops and have several early exits,
+// including a network level change. Keep the web controls in sync with them.
+struct WebMenuScope
+{
+    decltype(g_mousePointerWanted) previous = g_mousePointerWanted;
+    WebMenuScope() { g_mousePointerWanted = []() -> int32_t { return 1; }; }
+    ~WebMenuScope() { g_mousePointerWanted = previous; }
+};
+#endif
+
+// Classic menu plaques are spaced 22 virtual pixels apart. Consume the
+// press once so it cannot also activate a row in the menu it opened.
+static int menu_TappedRow(int top, int count, int left = 55, int right = 265)
+{
+    vec2_t point;
+    if (!g_mousePointerTouch || !(mouseReadButtons() & 1) || !mouseReadAbs(&point, &g_mouseAbs))
+        return -1;
+    g_mouseBits &= ~1;
+    int const x = point.x >> 16, y = (point.y >> 16) - top;
+    return x >= left && x < right && y >= 0 && y < count * 22 ? y / 22 : -1;
+}
 
 enum {
     kMenuNewGame = 0,
@@ -665,6 +689,9 @@ MapFire MapLevelFires[] = {
 
 int menu_DrawTheMap(int nLevel, int nLevelNew, int nLevelBest)
 {
+#ifdef __EMSCRIPTEN__
+    WebMenuScope menu;
+#endif
     int i;
     int x = 0;
     int var_2C = 0;
@@ -904,6 +931,24 @@ void menu_AdjustVolume()
         if (NetworkMenuLevelChanging()) return;
 
         menu_DoPlasma();
+
+        vec2_t point;
+        if (g_mousePointerTouch && (mouseReadHeldButtons() & 1) && mouseReadAbs(&point, &g_mouseAbs))
+        {
+            int const x = point.x >> 16, y = point.y >> 16;
+            if (x >= 55 && x <= 265 && y >= 46 && y < 158)
+            {
+                nOption = y >= 106;
+                if (y >= 75 + nOption * 60)
+                {
+                    int const value = clamp((x - 96) * 2, 0, 255);
+                    if (nOption == 0 && MusicVolume != value)
+                        setCDaudiovolume(MusicVolume = value);
+                    if (nOption == 1 && FXVolume != value)
+                        SetMasterFXVolume(FXVolume = value);
+                }
+            }
+        }
 
         overwritesprite(80, 50, kMenuMusicTile, (Sin((int)totalclock << 4) >> 9) * (nOption == 0), 2, kPalNormal);
         overwritesprite(55, 75, kMenuBlankTitleTile, 0, 2, kPalNormal);
@@ -1169,7 +1214,10 @@ int menu_NewGameMenu()
                 continue;
             }
 
-            if (KB_KeyDown[sc_Return] || KB_KeyWaiting())
+            int const tapped = menu_TappedRow(90, kMaxSaveSlots);
+            if (tapped >= 0)
+                nSlot = tapped;
+            if (tapped >= 0 || KB_KeyDown[sc_Return] || KB_KeyWaiting())
             {
                 break;
             }
@@ -1415,7 +1463,10 @@ int menu_LoadGameMenu()
             KB_KeyDown[sc_DownArrow] = 0;
         }
 
-        if (!KB_KeyDown[sc_Return]) {
+        int const tapped = menu_TappedRow(90, kMaxSaveSlots);
+        if (tapped >= 0)
+            nSlot = tapped;
+        if (tapped < 0 && !KB_KeyDown[sc_Return]) {
             continue;
         }
 
@@ -1643,6 +1694,9 @@ static void NetworkMenuText(int y, const char *label, int width, int shade = 0)
 
 void menu_Multiplayer()
 {
+#ifdef __EMSCRIPTEN__
+    WebMenuScope menu;
+#endif
     bool const online = ExNet_Enabled();
     int selected = 0, count = 0;
     bool querying = !online;
@@ -1714,7 +1768,10 @@ void menu_Multiplayer()
                 notice = "";
                 KB_ClearKeysDown();
             }
-            if (KB_KeyDown[sc_Return])
+            int const tapped = menu_TappedRow(66, min(5, rows - first));
+            if (tapped >= 0)
+                selected = first + tapped;
+            if (tapped >= 0 || KB_KeyDown[sc_Return])
             {
                 KB_ClearKeysDown();
                 KB_FlushKeyboardQueue();
@@ -1775,6 +1832,9 @@ void menu_Multiplayer()
 
 int menu_Menu(int bInLevelMenus)
 {
+#ifdef __EMSCRIPTEN__
+    WebMenuScope menu;
+#endif
     // NNBuild: when the Nightdive remaster's data is mounted (-kex), draw
     // its menu instead of the classic one. Same return codes either way.
     if (KexMenu_Available())
@@ -1934,6 +1994,13 @@ LABEL_21:
             }
         }
 
+        int const tapped = menu_TappedRow(54 + tilesiz[kMenuNewGameTile].y / 2 - 11, kMenuMaxItems, 80, 240);
+        if (tapped >= 0 && ptr[tapped])
+        {
+            nMenu = tapped;
+            menu_ResetKeyTimer();
+            var_1C = 1;
+        }
         if (KB_KeyDown[sc_Space] || KB_KeyDown[sc_Return])
         {
             var_1C = 1;

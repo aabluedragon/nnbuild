@@ -99,9 +99,22 @@
                     margin: calc(var(--u) * -.67) 0 0 calc(var(--u) * -.67); border-radius: 50%; background: rgba(216, 221, 227, .45); pointer-events: none; }
   #touch .stick span { position: absolute; color: rgba(240, 244, 248, .6); font: 600 max(10px, calc(var(--u) * .27))/1 system-ui, sans-serif; }
   #touchtype { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
-  /* In the menus a finger points: the stick and the buttons of the fight step
-     aside (see watchMenu). Hidden, they keep their place and size. */
-  #touch.menu .corner.bl, #touch.menu .corner.br { visibility: hidden; }
+  /* Keep the middle of the menu free for direct taps. */
+  #touch:not(.menu) .menu-keys, #touch.menu .stick, #touch.menu .row:not(:first-child),
+  #touch.menu :is(.bl,.br) .row, #touch.menu :is(.tl,.tr) .b:not(.menu-tool) { display: none; }
+  #touch .menu-keys { display: grid; gap: calc(.13 * var(--u)); }
+  #touch .menu-keys .b { background: rgba(25, 34, 45, .83); }
+  #touch .menu-keys .b.down { background: #2ec4ff; color: #0b0d10; }
+  #touch .bl .menu-keys { grid-template-columns: repeat(3, var(--u)); }
+  #touch .bl .menu-keys .b { grid-row: 2; font-size: calc(.53 * var(--u)); }
+  #touch .bl .menu-keys [data-code="ArrowUp"] { grid-column: 2; grid-row: 1; }
+  #touch .br .menu-keys .b { min-width: calc(2.2 * var(--u)); }
+  #touch .br [data-code="Enter"] { border-color: #2ec4ff; }
+  #touch.compact .bl .menu-keys { grid-template-columns: repeat(4, var(--u)); }
+  #touch.compact .bl .menu-keys [data-code] { grid-column: auto; grid-row: auto; }
+  #touch.compact .br .menu-keys { display: flex; }
+  #touch.compact .br .menu-keys .b { min-width: var(--u); }
+  #padmode { background: #232a31; color: #d8dde3; font: inherit; border: 0; border-radius: 6px; padding: 5px; }
 </style>
 </head>
 <body>
@@ -131,6 +144,16 @@
   <div><span id="datanote">NNBuild plays your own game data file. The file, your settings and your saved games stay
   in this browser on your computer.</span> <a href="#" id="forget" hidden>Use a different game file</a>
   <a href="#" id="showlog">Show the game's log</a></div>
+  <div id="padsettings" hidden><label>Android touchpad
+    <select id="padmode">
+      <option value="auto">Auto (screen rotation)</option>
+      <option value="0">No rotation</option>
+      <option value="swap">Swap X and Y</option>
+      <option value="90">Rotate left 90°</option>
+      <option value="270">Rotate right 90°</option>
+      <option value="180">Rotate 180°</option>
+    </select>
+  </label></div>
 </footer>
 <pre id="log"></pre>
 
@@ -260,13 +283,10 @@ const kickTouch = touchControls(['Kick', 'KeyQ']);
 const furyTouch = touchControls(['Alt', 'Mouse2'], [['Baton', 'KeyQ']]);       // Aftershock
 const furyBaseTouch = touchControls(['Alt', 'Mouse2'], [['Fryer', 'KeyQ']]);
 const swTouch = touchControls(['Alt', 'KeyX'], [['Med', 'KeyM']]);
-// PowerSlave: its menus take keys only, so the arrow keys are in the place of
-// the numbers from 6 up, with 6 and 7 beside 1 to 5 (it has seven weapons). It
-// has no kick and no alternate fire; that place has its view from behind.
-const arrowTouch = multiplayer => {
+// PowerSlave has seven weapons and a rear view in place of alternate fire.
+const powerSlaveTouch = multiplayer => {
   const all = touchControls(['View', 'F7'])(multiplayer);
-  all.tl[1].push(['6', 'Digit6', { sm: true }], ['7', 'Digit7', { sm: true }]);
-  all.tr[1] = [['◀', 'ArrowLeft'], ['▲', 'ArrowUp'], ['▼', 'ArrowDown'], ['▶', 'ArrowRight']];
+  all.tr[1].length = 2;
   return all;
 };
 const furyKeys = `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
@@ -434,7 +454,7 @@ const games = {
     name: 'Redneck Rampage',
     program: 'rednukem',
     data: 'REDNECK.GRP',
-    note: 'Choose REDNECK.GRP from your Redneck Rampage folder. The page keeps it in this browser.',
+    note: 'Choose REDNECK.GRP from the free Redneck Rampage demo or the full game. The file stays in this browser.',
     home: '/nnbuild-rr',
     // -nosetup: no start-up window. -j <folder>: look for the data file there.
     start: grp => ['-usecwd', '-nosetup', '-j', grp.slice(0, grp.lastIndexOf('/'))],
@@ -448,16 +468,18 @@ const games = {
   },
   // PowerSlave, named Exhumed in Europe. Its music and the opening film are
   // files beside STUFF.DAT, which the game does without where a player does
-  // not choose them. Its menus take keys only, so the touch controls have the
-  // arrow keys where the other games have the weapons it has not (9 and 0).
+  // not choose them.
   exhumed: {
     name: 'PowerSlave',
     program: 'kexhumed',
     data: 'STUFF.DAT',
+    // This hosted shareware set contains only STUFF.DAT. Locally selected
+    // files and custom installations can still include the CD and film.
+    standaloneDataSize: 15904838,
     files: [...Array.from({ length: 18 }, (_, i) => 'TRACK' + String(i + 2).padStart(2, '0') + '.OGG'),
             'BOOK.MOV', 'DEMO.VCR'],
     accept: '.dat,.DAT,.ogg,.OGG,.mov,.MOV,.vcr,.VCR',
-    note: 'Choose STUFF.DAT from your PowerSlave (Exhumed) folder. For the music and the opening film, choose the Track .ogg files and BOOK.MOV together with it. The page keeps them in this browser.',
+    note: 'Choose STUFF.DAT from the free PowerSlave demo or the full game. For music and the opening film, include the Track .ogg files and BOOK.MOV. The files stay in this browser.',
     home: '/nnbuild-powerslave',
     // -nosetup: no start-up window. -j <folder>: look for the data there.
     start: grp => ['-usecwd', '-nosetup', '-j', grp.slice(0, grp.lastIndexOf('/'))],
@@ -467,7 +489,7 @@ const games = {
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>1</kbd> to <kbd>7</kbd> pick a weapon,
       <kbd>[</kbd> <kbd>]</kbd> and <kbd>Enter</kbd> pick and use an item. In the menus: the arrow keys and <kbd>Enter</kbd>.`,
-    touch: arrowTouch,
+    touch: powerSlaveTouch,
   },
   // NAM and World War II GI: Duke's program plays them (--game nam, ww2gi).
   // The site has no data of theirs: they are on the site's list of games for
@@ -560,7 +582,9 @@ const has64 = (() => {
   } catch { return false; }
 })();
 const wantBits = params.get('bits') || '32';
-let program = wantBits === '64' && has64 ? game.program + '64' : game.program;
+const useJspi = document.documentElement.hasAttribute('data-jspi') && params.get('jspi') !== '0'
+  && typeof WebAssembly.Suspending === 'function' && typeof WebAssembly.promising === 'function';
+let program = game.program + (wantBits === '64' && has64 ? '64' : useJspi ? '-jspi' : '');
 let no64 = false;                                 // this game's folder turned out to hold no 64-bit build
 
 // The player's own files (?own=1: the site's choice for advanced players, a
@@ -846,7 +870,7 @@ function maybeStart() {
     Module.nnbPicture = [Math.min(wide, Math.round(high * 16 / 9 / 8) * 8), high];
     args.push('--playback', demoUrl);
   }
-  try { Module.callMain(args); }
+  try { Promise.resolve(Module.callMain(args)).catch(programEnded); }
   catch (err) { programEnded(err); }
 }
 
@@ -981,6 +1005,29 @@ const touchLayout = game.touch && !demoUrl ? game.touch(!!joinAddress) : null;
 const touchScreen = (navigator.maxTouchPoints || 0) > 0 || matchMedia('(pointer: coarse)').matches;
 let touchOn = !!touchLayout && (localStorage.getItem('nnb-touch') ?? (touchScreen ? 'on' : 'off')) === 'on';
 
+// Some Android keyboard covers report captured motion in the panel's native
+// orientation. Rotate the relative deltas before SDL scales them. An unlocked
+// cursor, a finger and the virtual stick already use display coordinates.
+if (touchLayout && (navigator.userAgentData?.platform === 'Android' || /Android/i.test(navigator.userAgent))) {
+  const mode = $('padmode');
+  $('padsettings').hidden = false;
+  mode.value = localStorage.getItem('nnb-pad-mode') || 'auto';
+  mode.onchange = () => { localStorage.setItem('nnb-pad-mode', mode.value); mode.blur(); };
+  window.addEventListener('mousemove', ev => {
+    if (document.pointerLockElement !== $('canvas') || ev.sourceCapabilities?.firesTouchEvents || pointerWanted()) return;
+    const angle = mode.value === 'auto' ? (screen.orientation?.angle ?? window.orientation ?? 0) : mode.value;
+    let x = ev.movementX, y = ev.movementY;
+    if (angle === 'swap') [x, y] = [y, x];
+    else switch ((Number(angle) + 360) % 360) {
+      case 90:  [x, y] = [y, -x]; break;
+      case 180: [x, y] = [-x, -y]; break;
+      case 270: [x, y] = [-y, x]; break;
+      default: return;
+    }
+    Object.defineProperties(ev, { movementX: { value: x }, movementY: { value: y } });
+  }, true);
+}
+
 const KEY_NAMES = { Escape: 'Escape', Tab: 'Tab', CapsLock: 'CapsLock', Enter: 'Enter', Space: ' ',
                     BracketLeft: '[', BracketRight: ']', ControlLeft: 'Control', ControlRight: 'Control',
                     Backspace: 'Backspace' };
@@ -1051,19 +1098,11 @@ function look(dx, dy) {
   const scale = LOOK_SPEED * (r.width ? 640 / r.width : 1);
   Module._nnb_web_look(Math.round(dx * scale), Math.round(dy * scale));
 }
-// A tap on the screen: the left mouse button where it was, held as long as a
-// button's press so the game sees it. In the menus it chooses; in the game
-// it fires (the left button is Fire).
-function click(x, y) {
-  const c = $('canvas'), r = c.getBoundingClientRect();
-  // From the black beside the picture: at the nearest point of its edge, the
-  // place the program knows (a menu chooses only over an entry).
-  // (Whole pixels, as a mouse event has them, inside its edge.)
-  x = Math.max(Math.ceil(r.left), Math.min(Math.floor(r.right) - 1, x));
-  y = Math.max(Math.ceil(r.top), Math.min(Math.floor(r.bottom) - 1, y));
-  const send = type => c.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === 'mousedown' ? 1 : 0, bubbles: true }));
-  send('mousedown');
-  setTimeout(() => send('mouseup'), MIN_PRESS_MS);
+// Gameplay latches a quick mouse press for one input sample. Extending the
+// press with a browser timer can fire another round on a slow frame.
+function fireTap() {
+  holdMouse(true);
+  holdMouse(false);
 }
 // Fire: the left mouse button held as long as the button is, pressed on the
 // picture's right edge (half way down), where the menus have nothing to choose.
@@ -1087,53 +1126,70 @@ let pointer = null;   // { id, down: the button sent, at: when it was }
 function pointerWanted() {
   return typeof Module._nnb_web_pointer_wanted === 'function' && Module._nnb_web_pointer_wanted() === 1;
 }
-// While a menu is up, the stick and the buttons of the fight (the lower
-// corners) step aside: the menus need none of them, and they would cover
-// items a finger is to tap (Ion Fury's menu is down at the left, under the
-// stick). The upper rows stay: Esc, typing, Enter, the numbers.
+// One set of menu keys for all games. Stop a held stick or Fire on entry,
+// and never turn the last menu tap into a shot when the game resumes.
 let touchMenu = false;
 function watchMenu() {
   const want = touchOn && started && pointerWanted();
   if (want !== touchMenu) {
+    releaseTouches();
     touchMenu = want;
     $('touch').classList.toggle('menu', want);
+    fitTouch();
   }
+  if (want && document.pointerLockElement === $('canvas')) document.exitPointerLock();
   requestAnimationFrame(watchMenu);
 }
-// buttons: the left one held (1) or not (0) once this has happened.
-function pointerEvent(type, x, y, buttons) {
+function pointerEvent(p, button) {
   const c = $('canvas'), r = c.getBoundingClientRect();
-  // On the black beside the picture: at the nearest point of its edge.
-  x = Math.max(Math.ceil(r.left), Math.min(Math.floor(r.right) - 1, x));
-  y = Math.max(Math.ceil(r.top), Math.min(Math.floor(r.bottom) - 1, y));
-  c.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, button: 0, buttons, bubbles: true }));
+  if (Module._nnb_web_menu_pointer) {
+    Module._nnb_web_menu_pointer((p.x - r.left) / r.width, (p.y - r.top) / r.height, button);
+    return;
+  }
+  // A cached program may predate the absolute-coordinate entry point.
+  const type = button < 0 ? 'mousemove' : button ? 'mousedown' : 'mouseup';
+  c.dispatchEvent(new MouseEvent(type, { clientX: p.x, clientY: p.y, button: 0, buttons: +p.down, bubbles: true }));
 }
 function pointerStart(t) {
-  if (typeof Module._nnb_web_pointer_touch === 'function') Module._nnb_web_pointer_touch(1);
+  const r = $('canvas').getBoundingClientRect();
+  if (t.clientX < r.left || t.clientX >= r.right || t.clientY < r.top || t.clientY >= r.bottom) return;
+  if (pointer) {
+    if (!pointer.up) return;
+    pointerRelease(pointer);
+  }
+  if (Module._nnb_web_pointer_touch) Module._nnb_web_pointer_touch(1);
   const p = pointer = { id: t.identifier, x: t.clientX, y: t.clientY, down: false, at: 0, up: false };
-  pointerEvent('mousemove', t.clientX, t.clientY, 0);
-  // The press a frame or two after the move: the game sees the pointer come
-  // to the item first, as a mouse's does, and then the press on it.
-  requestAnimationFrame(() => requestAnimationFrame(() => {
+  pointerEvent(p, -1);
+  requestAnimationFrame(() => {
+    if (pointer !== p || !pointerWanted()) return;
     p.down = true; p.at = performance.now();
-    pointerEvent('mousedown', p.x, p.y, 1);
-    if (p.up) pointerRelease(p);
-  }));
+    pointerEvent(p, 1);
+    if (p.up) setTimeout(() => pointerRelease(p), MIN_PRESS_MS);
+  });
 }
 function pointerMove(t) {
   pointer.x = t.clientX; pointer.y = t.clientY;
-  pointerEvent('mousemove', t.clientX, t.clientY, pointer.down ? 1 : 0);
+  pointerEvent(pointer, -1);
 }
 function pointerRelease(p) {
-  // Held at least as long as a button's press, so the game sees it.
-  setTimeout(() => pointerEvent('mouseup', p.x, p.y, 0),
-             Math.max(0, MIN_PRESS_MS - (performance.now() - p.at)));
+  if (pointer !== p) return;
+  pointer = null;
+  if (p.down) { p.down = false; pointerEvent(p, 0); }
 }
 function pointerEnd(t) {
   const p = pointer;
   p.x = t.clientX; p.y = t.clientY; p.up = true;
-  pointer = null;
-  if (p.down) pointerRelease(p);   // else the press, when it comes, lets go too
+  if (p.down) setTimeout(() => pointerRelease(p), Math.max(0, MIN_PRESS_MS - (performance.now() - p.at)));
+}
+function releaseTouches() {
+  if (pointer) pointerRelease(pointer);
+  touchStick?.release({ touches: [] });
+  looks.clear();
+  for (const b of $('touch').querySelectorAll('.down, .releasing')) {
+    clearTimeout(b.release);
+    b.classList.remove('down', 'releasing');
+    sendKey(b.dataset.code, false);
+  }
 }
 
 // The stick is a game controller's left stick: the page adds a gamepad of the
@@ -1168,6 +1224,8 @@ function buildTouch() {
     b.className = 'b' + (opt.sm ? ' sm' : '') + (opt.xl ? ' xl' : '');
     b.textContent = label;
     if (code) b.dataset.code = code;
+    if (code === 'Escape' || opt.fullscreen || (opt.type && !code)) b.classList.add('menu-tool');
+    if (code?.startsWith('Arrow')) b.setAttribute('aria-label', code.slice(5) + ' arrow');
     b.addEventListener('touchstart', ev => {
       ev.preventDefault(); ev.stopPropagation();
       if (opt.fullscreen) { toggleFull(); return; }
@@ -1176,6 +1234,7 @@ function buildTouch() {
       b.classList.add('down');
       b.downAt = performance.now();
       clearTimeout(b.release);
+      b.classList.remove('releasing');
       sendKey(code, true);
       if (opt.through) for (const t of ev.changedTouches) startLook(t, false);
     }, { passive: false });
@@ -1183,8 +1242,16 @@ function buildTouch() {
       ev.preventDefault(); ev.stopPropagation();
       if (opt.fullscreen || opt.toggle || opt.type) return;
       if (ev.touches && [...ev.touches].some(t => t.target === b)) return;   // another finger still on it
+      if (!b.classList.contains('down')) return;
       b.classList.remove('down');
-      b.release = setTimeout(() => sendKey(code, false), Math.max(0, MIN_PRESS_MS - (performance.now() - b.downAt)));
+      if (code.startsWith('Mouse') || ev.type === 'touchcancel') sendKey(code, false);
+      else {
+        b.classList.add('releasing');
+        b.release = setTimeout(() => {
+          b.classList.remove('releasing');
+          sendKey(code, false);
+        }, Math.max(0, MIN_PRESS_MS - (performance.now() - b.downAt)));
+      }
       for (const t of ev.changedTouches) looks.delete(t.identifier);
     };
     b.addEventListener('touchend', up, { passive: false });
@@ -1205,6 +1272,14 @@ function buildTouch() {
     }
     root.appendChild(box);
   }
+  const menuKeys = (corner, keys) => {
+    const pad = document.createElement('div');
+    pad.className = 'menu-keys';
+    for (const key of keys) pad.appendChild(button(key));
+    corner.appendChild(pad);
+  };
+  menuKeys(corners.bl, [['←', 'ArrowLeft'], ['↑', 'ArrowUp'], ['↓', 'ArrowDown'], ['→', 'ArrowRight']]);
+  menuKeys(corners.br, [['Enter', 'Enter'], ['Backspace', 'Backspace']]);
   // The stick: the direction of the finger from its middle presses the keys of
   // that direction (two at once on a diagonal).
   const corner = corners.bl;
@@ -1303,8 +1378,9 @@ const STICK_REACH = 1.3;
 const BUTTON_MARGIN = 0.25;
 function nearControl(t) {
   if (touchStick && !touchMenu && touchStick.near(t)) return true;
-  for (const b of document.querySelectorAll(touchMenu ? '#touch .corner.tl .b, #touch .corner.tr .b' : '#touch .b')) {
+  for (const b of document.querySelectorAll('#touch .b')) {
     const r = b.getBoundingClientRect(), m = Math.min(r.width, r.height) * BUTTON_MARGIN;
+    if (!r.width) continue;
     if (t.clientX >= r.left - m && t.clientX <= r.right + m && t.clientY >= r.top - m && t.clientY <= r.bottom + m) return true;
   }
   return false;
@@ -1338,8 +1414,8 @@ if (touchLayout) {
     ev.preventDefault(); ev.stopPropagation();
     if (touchStick) touchStick.release(ev);
     for (const t of ev.changedTouches) {
-      if (touchStick && touchStick.takes(t)) touchStick.start(t);
-      else if (!pointer && !nearControl(t) && pointerWanted()) pointerStart(t);
+      if (pointerWanted()) pointerStart(t);
+      else if (touchStick && touchStick.takes(t)) touchStick.start(t);
       else startLook(t, !nearControl(t));
     }
   }, opts);
@@ -1357,15 +1433,20 @@ if (touchLayout) {
     ev.preventDefault(); ev.stopPropagation();
     for (const t of ev.changedTouches) {
       if (touchStick && touchStick.owns(t.identifier)) { touchStick.end(t); continue; }
-      if (pointer && t.identifier === pointer.id) { pointerEnd(t); continue; }
+      if (pointer && t.identifier === pointer.id) {
+        if (ev.type === 'touchcancel') pointerRelease(pointer);
+        else pointerEnd(t);
+        continue;
+      }
       const l = looks.get(t.identifier);
       looks.delete(t.identifier);
-      if (l && l.tap && !l.moved && ev.type === 'touchend' && performance.now() - l.time < 300)
-        click(t.clientX, t.clientY);
+      if (l && l.tap && !l.moved && ev.type === 'touchend' && performance.now() - l.time < 300 && !pointerWanted())
+        fireTap();
     }
   };
   area.addEventListener('touchend', end, opts);
   area.addEventListener('touchcancel', end, opts);
+  window.addEventListener('blur', releaseTouches);
   // A listener over the whole window (passive: it never holds up scrolling)
   // makes the browser hand every touch to the page. Without it the browser
   // goes by the places of the page's own listeners as it last drew them, and
@@ -1407,14 +1488,37 @@ if (!$('stage').requestFullscreen) $('fullscreen').onclick = toggleFull;
 // corners ever overlap (the last step below).
 function fitTouch() {
   const root = $('touch');
-  if (!touchLayout || root.hidden) return;
+  const canvas = $('canvas');
+  if (!touchLayout) return;
+  canvas.style.transform = '';
+  if (root.hidden) return;
   // The height the window shows, without the browser's bars (an address bar
   // takes some of it, an installed app none): the filled stage's height.
   document.documentElement.style.setProperty('--app-h', innerHeight + 'px');
-  const canvas = $('canvas');
-  canvas.style.transform = '';
   const st = $('stage').getBoundingClientRect(), cv = canvas.getBoundingClientRect();
   const bands = { top: cv.top - st.top, bottom: st.bottom - cv.bottom, left: cv.left - st.left, right: st.right - cv.right };
+  // Use the bands for the menu keys whenever possible. On a tablet where
+  // the picture fills the stage, reserve one row below it instead. In
+  // particular Ion Fury puts its menu entries at the lower left.
+  root.classList.remove('compact');
+  if (touchMenu) {
+    const side = Math.min(bands.left, bands.right);
+    const beside = side >= 3.75 * 40;
+    const compact = !beside && bands.bottom < 2.6 * 44;
+    root.classList.toggle('compact', compact);
+    const u = Math.floor(Math.min(64, st.width / (compact ? 8.7 : 6.4), st.height / 4,
+                                 beside ? side / 3.75 : compact ? 48 : bands.bottom / 2.6));
+    for (const corner of root.querySelectorAll('.corner')) {
+      corner.classList.remove('banded');
+      corner.style.removeProperty('max-width');
+      corner.style.setProperty('--u', u + 'px');
+    }
+    if (compact) {
+      const gap = Math.max(0, u * 1.4 - bands.bottom);
+      if (gap > 0) canvas.style.transform = 'translateY(' + (-gap / 2) + 'px) scale(' + (1 - gap / cv.height) + ')';
+    }
+    return;
+  }
   // Held upright, the picture moves up: the band below it, under the thumbs,
   // holds the stick and Fire, and gets most of the room.
   if (bands.top + bands.bottom > 0.25 * st.height) {
@@ -1539,6 +1643,7 @@ function showTouch() {
   $('touchtoggle').textContent = 'Touch controls: ' + (touchOn ? 'on' : 'off');
 }
 $('touchtoggle').onclick = () => {
+  releaseTouches();
   touchOn = !touchOn;
   localStorage.setItem('nnb-touch', touchOn ? 'on' : 'off');
   showTouch();
@@ -1614,7 +1719,7 @@ window.addEventListener('unhandledrejection', ev => {
   const found = looksLikeGrp(data) ? data : null;
   // The game's other files: those that are there. Blood's shareware version
   // has one picture file, the full version others (game.moreFiles).
-  if (found && GAME_FILES.length) {
+  if (found && GAME_FILES.length && (params.has('grp') || found.length !== game.standaloneDataSize)) {
     setStatus('Loading the game data…');
     const base = params.get('grp') ? params.get('grp').replace(/[^/]*$/, '') : '';
     const fetchAll = async names => (await Promise.all(names.map(async name => [name, await download(base + name, () => {})])))
@@ -1639,15 +1744,13 @@ if (params.get('joinerror') && !game.failed) {
   history.replaceState(null, '', location.pathname + (rest.toString() ? '?' + rest : '') + location.hash);
 }
 
-// Load the program: <program>.js, or <program>64.js for the 64-bit build. A
-// game's folder need not hold a 64-bit build: when that one cannot be loaded,
-// the 32-bit build is loaded in its place.
+// The portable client is also the fallback for a missing optional build.
 function loadProgram(name) {
   const script = document.createElement('script');
   script.src = name + '.js';
   script.onerror = () => {
     if (name !== game.program) {
-      no64 = true;
+      if (name === game.program + '64') no64 = true;
       program = game.program;
       loadProgram(program);
       return;

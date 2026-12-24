@@ -575,8 +575,9 @@ static int32_t gv_rowCount;                    // rows a state holds (it only gr
 static bool    gv_rowsSet;
 // The sprites that have a row and their rows, side by side: what every
 // variable's values are gathered and put back by.
-static int16_t gv_pairSprite[MAXSPRITES], gv_pairRow[MAXSPRITES];
-static int32_t gv_pairs;
+struct gv_live_run_t { int16_t sprite, row; int32_t count; };
+static gv_live_run_t gv_runs[MAXSPRITES];
+static int32_t gv_runCount;
 static int32_t *gv_liveBuf;                    // scratch
 static size_t   gv_liveBufCount;
 
@@ -618,15 +619,22 @@ static void Gv_LiveRowsUpdate(void)
         gv_rowCount = min((high + 1 + 512 + 1023) & ~1023, MAXSPRITES);
 }
 
-static void Gv_LivePairs(int16_t const *rowOf)
+// A map's original sprites normally occupy long runs of consecutive rows.
+// Find them once per snapshot. This keeps both inner loops contiguous across
+// hundreds of per-actor variables without changing a byte of the wire format.
+static void Gv_LiveRuns(int16_t const *rowOf)
 {
-    gv_pairs = 0;
-    for (int i = 0; i < MAXSPRITES; i++)
-        if (rowOf[i] >= 0)
+    gv_runCount = 0;
+    for (int i = 0; i < MAXSPRITES;)
+    {
+        int const start = i++;
+        if (rowOf[start] >= 0)
         {
-            gv_pairSprite[gv_pairs] = (int16_t)i;
-            gv_pairRow[gv_pairs++] = rowOf[i];
+            while (i < MAXSPRITES && rowOf[i] == rowOf[i-1] + 1)
+                ++i;
+            gv_runs[gv_runCount++] = { (int16_t)start, rowOf[start], i-start };
         }
+    }
 }
 
 static int32_t *Gv_LiveBuf(size_t count)
@@ -658,7 +666,7 @@ static void Gv_WriteLive(FILE *fil)
     if (!g_localPredictionCheckpoint)
     {
         Gv_LiveRowsUpdate();
-        Gv_LivePairs(gv_rowOf);
+        Gv_LiveRuns(gv_rowOf);
     }
     int32_t perPlayer, perActor;
     Gv_LiveCounts(perPlayer, perActor);
@@ -692,8 +700,12 @@ static void Gv_WriteLive(FILE *fil)
         {
             int32_t *const col = buf + (size_t)k * rows;
             intptr_t const *const values = aGameVars[i].pValues;
-            for (int n = 0; n < gv_pairs; n++)
-                col[gv_pairRow[n]] = B_LITTLE32((int32_t)values[gv_pairSprite[n]]);
+            for (int n = 0; n < gv_runCount; ++n)
+            {
+                auto const run = gv_runs[n];
+                for (int j = 0; j < run.count; ++j)
+                    col[run.row+j] = B_LITTLE32((int32_t)values[run.sprite+j]);
+            }
             k++;
         }
     if (cells)
@@ -743,12 +755,12 @@ static int Gv_ReadLive(int fil)
             rowOf[i] = B_LITTLE16(rowOf[i]);
             if (rowOf[i] >= rows) return 1;
         }
-        Gv_LivePairs(rowOf);
+        Gv_LiveRuns(rowOf);
         // A state this computer writes after it has the same rows.
         Bmemcpy(gv_rowOf, rowOf, sizeof(gv_rowOf));
         Bmemset(gv_rowUsed, 0, sizeof(gv_rowUsed));
-        for (int n = 0; n < gv_pairs; n++)
-            gv_rowUsed[gv_pairRow[n]] = 1;
+        for (int n = 0; n < gv_runCount; ++n)
+            Bmemset(gv_rowUsed + gv_runs[n].row, 1, gv_runs[n].count);
         gv_rowCount = rows;
         gv_rowsSet = true;
     }
@@ -782,8 +794,12 @@ static int Gv_ReadLive(int fil)
             int32_t const *const col = buf + (size_t)k * rows;
             intptr_t *const values = aGameVars[i].pValues;
             if (values)
-                for (int n = 0; n < gv_pairs; n++)
-                    values[gv_pairSprite[n]] = (intptr_t)(int32_t)B_LITTLE32(col[gv_pairRow[n]]);
+                for (int n = 0; n < gv_runCount; ++n)
+                {
+                    auto const run = gv_runs[n];
+                    for (int j = 0; j < run.count; ++j)
+                        values[run.sprite+j] = (intptr_t)(int32_t)B_LITTLE32(col[run.row+j]);
+                }
             k++;
         }
 
@@ -1663,15 +1679,19 @@ int __fastcall Gv_GetVar(int id, int iActor, int iPlayer)
     if (id == GV_FLAG_CONSTANT)
         return *insptr++;
 
-    // Special IDs for backwards compatibility
-    if (id == sysVarIDs.RESPAWN_MONSTERS)   return DMFLAGS_TEST(DMFLAG_RESPAWNMONSTERS);
-    if (id == sysVarIDs.RESPAWN_ITEMS)      return DMFLAGS_TEST(DMFLAG_RESPAWNITEMS);
-    if (id == sysVarIDs.RESPAWN_INVENTORY)  return DMFLAGS_TEST(DMFLAG_RESPAWNINVENTORY);
-    if (id == sysVarIDs.MONSTERS_OFF)       return DMFLAGS_TEST(DMFLAG_NOMONSTERS);
-    if (id == sysVarIDs.MARKER)             return DMFLAGS_TEST(DMFLAG_MARKERS);
-    if (id == sysVarIDs.FFIRE)              return DMFLAGS_TEST(DMFLAG_FRIENDLYFIRE);
-
     auto const& var = aGameVars[id & (MAXGAMEVARS - 1)];
+
+    // Only the read-only system variables can alias multiplayer settings.
+    // Skip these lookups on every read of a script's own variables.
+    if (EDUKE32_PREDICT_FALSE((var.flags & (GAMEVAR_SYSTEM | GAMEVAR_READONLY)) == (GAMEVAR_SYSTEM | GAMEVAR_READONLY)))
+    {
+        if (id == sysVarIDs.RESPAWN_MONSTERS)   return DMFLAGS_TEST(DMFLAG_RESPAWNMONSTERS);
+        if (id == sysVarIDs.RESPAWN_ITEMS)      return DMFLAGS_TEST(DMFLAG_RESPAWNITEMS);
+        if (id == sysVarIDs.RESPAWN_INVENTORY)  return DMFLAGS_TEST(DMFLAG_RESPAWNINVENTORY);
+        if (id == sysVarIDs.MONSTERS_OFF)       return DMFLAGS_TEST(DMFLAG_NOMONSTERS);
+        if (id == sysVarIDs.MARKER)             return DMFLAGS_TEST(DMFLAG_MARKERS);
+        if (id == sysVarIDs.FFIRE)              return DMFLAGS_TEST(DMFLAG_FRIENDLYFIRE);
+    }
 
     int returnValue = 0;
 

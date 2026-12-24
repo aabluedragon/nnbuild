@@ -57,7 +57,7 @@ int g_tw;
 
 #include <set>
 
-static int X_DoExecute(void);
+static void X_DoExecute(bool block = false);
 bool VM_EventIsLocal(int event);
 extern FILE *g_nnbTickTrace;
 
@@ -239,7 +239,7 @@ void X_OnEvent(int iEventID, int iActor, int iPlayer, int lDist)
         randomseed_t const randomBefore = g_random;
         short const globalRandomBefore = g_globalRandom;
 
-        while (!X_DoExecute());
+        X_DoExecute(true);
 
         if (localEvent)
         {
@@ -1247,7 +1247,7 @@ static void ResizeArray(int const arrayNum, int const newSize)
     Xaligned_free(oldArray);
 }
 
-static int X_DoExecute(void)
+static FORCE_INLINE int X_ExecuteInstruction(void)
 {
     auto branch = [&](int const x)
     {
@@ -1288,7 +1288,7 @@ static int X_DoExecute(void)
     {
         case CON_LEFTBRACE:
             insptr++;
-            while (!X_DoExecute());
+            X_DoExecute(true);
             break;
 
         case CON_RIGHTBRACE:
@@ -1969,7 +1969,7 @@ static int X_DoExecute(void)
     {
         auto tempscrptr = &insptr[2];
         insptr = (intptr_t*)insptr[1];
-        while (!X_DoExecute());
+        X_DoExecute(true);
         vm.flags &= ~VM_TERMINATE;
         insptr = tempscrptr;
     }
@@ -2605,7 +2605,7 @@ static int X_DoExecute(void)
                     insptr=(intptr_t*)(lpCases[lCheckCase*2+1] + &apScript[0]);
                     //Bsprintf(g_szBuf,"insptr=%d. ",     (int)insptr);
                     //AddLog(g_szBuf);
-                    while (!X_DoExecute());
+                    X_DoExecute(true);
                     //AddLog("Done Executing Case");
                     bMatched=1;
                 }
@@ -2618,7 +2618,7 @@ static int X_DoExecute(void)
                 {
                     //AddLog("No Matching Case: Using Default");
                     insptr=(intptr_t*)(*lpDefault + &apScript[0]);
-                    while (!X_DoExecute());
+                    X_DoExecute(true);
                 }
                 else
                 {
@@ -5975,6 +5975,18 @@ static int X_DoExecute(void)
     return 0;
 }
 
+// Keep the interpreter frame alive for a whole event, actor, state or
+// brace-delimited block. A branch or a loop body without braces must still
+// execute exactly one instruction. Both paths use the same dispatch code.
+static void X_DoExecute(bool block)
+{
+    do
+    {
+        if (X_ExecuteInstruction())
+            break;
+    } while (block);
+}
+
 void A_LoadActor(int iActor)
 {
     if ((unsigned)iActor >= MAXSPRITES || sprite[iActor].statnum == MAXSTATUS || (unsigned)sprite[iActor].sectnum >= MAXSECTORS)
@@ -6002,7 +6014,7 @@ void A_LoadActor(int iActor)
         return;
     }
 
-    while (!X_DoExecute());
+    X_DoExecute(true);
 
     if (vm.flags & VM_KILL)
         A_DeleteSprite(vm.spriteNum);
@@ -6071,7 +6083,7 @@ void A_Execute(int spriteNum, int playerNum, int playerDist)
 
     insptr = 4 + (g_tile[vm.pSprite->picnum].execPtr);
     uint32_t const traceSeed = randomseed;
-    while (!X_DoExecute());
+    X_DoExecute(true);
     insptr = NULL;
     extern int g_nnbSimDepth;
     if (g_nnbTickTrace && g_nnbSimDepth && !oldnet_predicting)
