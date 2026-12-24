@@ -2449,6 +2449,7 @@ static void Net_ParsePackets_(void)
                     LOG_F(INFO, "Visibility adjustment enabled for multiplayer.");
 
                 oldnet_gotinitialsettings = true;
+                LOG_F(INFO, "Late join: received host initial settings");
 
                 break;
             }

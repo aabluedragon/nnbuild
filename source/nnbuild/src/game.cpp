@@ -10558,6 +10558,8 @@ bool G_InitMultiplayer()
         if (myconnectindex != connecthead)
         {
             uint32_t const waitStart = timerGetTicks();
+            LOG_F(INFO, "Late join: checking host settings before startup (late=%d settings=%d)",
+                  g_netLateJoiner, oldnet_gotinitialsettings);
             while (timerGetTicks() - waitStart < 500 && !g_netLateJoiner)
                 gameHandleEvents();
         }
@@ -10566,8 +10568,12 @@ bool G_InitMultiplayer()
 
         if (myconnectindex == connecthead) // Host
             Net_SendInitialSettings();
-        else while (!oldnet_gotinitialsettings)
-            gameHandleEvents();
+        else
+        {
+            while (!oldnet_gotinitialsettings)
+                gameHandleEvents();
+            LOG_F(INFO, "Late join: host settings received (late=%d)", g_netLateJoiner);
+        }
 
         Net_SendPlayerOptions();
         Net_SendWeaponChoice();
