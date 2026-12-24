@@ -10448,11 +10448,12 @@ static bool G_BeginMultiplayer()
                 startwin_settitle(msg);
                 LOG_F(INFO, "%s", msg);
 
-                // If the direct connect keeps stalling and this was a lobby/manual
-                // join, the server is likely behind NAT: ask the masterserver to
-                // punch a hole to it. The request must go out our game socket (so
-                // the master learns our real game endpoint) - build it and send it
-                // via mmulti_sendraw_str. Harmless if the server is directly reachable.
+                // Native UDP clients can ask the masterserver to punch a hole
+                // when a lobby/manual join is stalled. A browser has no UDP
+                // socket: WebTransport or WebRTC is its direct transport, and
+                // attempting the native punch path calls getaddrinfo from the
+                // web runtime (which throws on numeric hosts in MEMORY64 builds).
+#ifndef __EMSCRIPTEN__
                 if (amClient && g_punchTargetAddr[0] && g_masterServerAddr[0])
                 {
                     char msEp[128];
@@ -10466,6 +10467,7 @@ static bool G_BeginMultiplayer()
                               g_punchTargetAddr, msEp);
                     }
                 }
+#endif
 
                 // A lobby/manual join that never connects (server offline or
                 // unreachable even after NAT-punch attempts) shouldn't retry
