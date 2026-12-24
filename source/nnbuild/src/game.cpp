@@ -9364,8 +9364,10 @@ static void G_DisplayLogo(void)
                 videoNextPage();
                 fadepal(0,0,0, 63,0,-7);
                 totalclock = 0;
-                while (totalclock < (TICRATE*7) && !KB_KeyWaiting() && !(MOUSE_GetButtons()&M_LEFTBUTTON))
+                while (totalclock < (TICRATE*7) && !KB_KeyWaiting() && !(MOUSE_GetButtons()&M_LEFTBUTTON) && !g_netLateJoiner)
                 {
+                    if (numplayers > 1)
+                        Net_GetPackets();
                     gameHandleEvents();
                     if (g_restorePalette)
                     {
@@ -9391,8 +9393,10 @@ static void G_DisplayLogo(void)
             fadepal(0,0,0, 63,0,-7);
             totalclock = 0;
 
-            while (totalclock < (860+120) && !KB_KeyWaiting() && !(MOUSE_GetButtons()&M_LEFTBUTTON))
+            while (totalclock < (860+120) && !KB_KeyWaiting() && !(MOUSE_GetButtons()&M_LEFTBUTTON) && !g_netLateJoiner)
             {
+                if (numplayers > 1)
+                    Net_GetPackets();
                 rotatesprite(0,0,65536L,0,BETASCREEN,0,0,2+8+16+64,0,0,xdim-1,ydim-1);
                 if (logoflags & LOGO_DUKENUKEM)
                 {
@@ -9465,7 +9469,10 @@ static void G_DisplayLogo(void)
         MOUSE_ClearButton(M_LEFTBUTTON);
     }
 
-    Net_WaitForPlayers();
+    // A late joiner must leave the ordinary title barrier immediately; it
+    // reaches the game loop and answers the host's snapshot-ready handshake.
+    if (!g_netLateJoiner)
+        Net_WaitForPlayers();
 
     renderFlushPerms();
     videoClearViewableArea(0L);
