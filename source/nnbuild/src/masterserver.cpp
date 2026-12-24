@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "masterserver.h"
-#include "nnbtimestamp.h"
+#include "../../glue/nnbtimestamp.h"
 #include "compat.h"
 #include "baselayer.h"
 #include "mmulti.h"   // MMULTI_PROBE_QUERY / MMULTI_PROBE_REPLY
