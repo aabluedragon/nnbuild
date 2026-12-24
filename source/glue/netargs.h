@@ -75,6 +75,20 @@ extern int g_nnbZeroPing;                 // mmulti.cpp: --zeroping (1 unless tu
 "  --version                     say which release this is\n" \
 "  (options also accept --flag=value; old -long-name spellings remain compatible)\n"
 
+// Command-line options are parsed before the game detects shareware.
+// Keep the address from argv until the correct edition can be selected.
+struct nnb_lobby_args
+{
+    const char *list, *join;
+    template <typename Join>
+    void run(int (*query)(const char *), Join connect)
+    {
+        if (list) query(list);
+        if (join) connect(join);
+        list = join = nullptr;
+    }
+};
+
 struct nnb_netarg_ctx
 {
     int *networkMode;                 // set to serverMode for host flags, clientMode for -joinlobby
@@ -109,7 +123,8 @@ static inline int NNB_OnOff(const char *word)
 //   0 = <arg> is not an NNBuild net flag (the caller handles it),
 //   1 = handled with no separate value (value-less flag, or an inline --flag=value),
 //   2 = handled and the separate <next> token was its value.
-static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const char *next)
+static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const char *next,
+                             nnb_lobby_args *afterGroups = nullptr)
 {
     while (*arg == '-') arg++;                         // accept -flag and --flag alike
 
@@ -141,7 +156,8 @@ static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const ch
     if (!Bstrcasecmp(flag, "lobbylist") || !Bstrcasecmp(flag, "ll"))
     {
         if (!val) return 1;
-        if (cx->queryLobby) cx->queryLobby(val);
+        if (afterGroups) afterGroups->list = val;
+        else if (cx->queryLobby) cx->queryLobby(val);
         return valConsumed;
     }
     if (!Bstrcasecmp(flag, "joinlobby") || !Bstrcasecmp(flag, "jl"))
@@ -149,7 +165,8 @@ static inline int NNB_NetArg(const nnb_netarg_ctx *cx, const char *arg, const ch
         if (!val) return 1;
         if (cx->noSetup) *cx->noSetup = 1;
         if (cx->noLogo)  *cx->noLogo  = 1;
-        if (cx->joinLobby) cx->joinLobby(val);
+        if (afterGroups) afterGroups->join = val;
+        else if (cx->joinLobby) cx->joinLobby(val);
         return valConsumed;
     }
     if (!Bstrcasecmp(flag, "netfile") || !Bstrcasecmp(flag, "nf"))

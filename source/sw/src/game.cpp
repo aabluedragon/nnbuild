@@ -22911,9 +22911,9 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
     int cnt = 0;
 
     // NNBuild: shared multiplayer flags (advertise/lobbylist/netfile/headless/etc).
-    // SW sets server mode via mmulti, so networkMode stays NULL here; -joinlobby (auto-join),
-    // -punchto and -masteraddr are SW-specific and handled by their own branches below.
+    // SW sets server mode via mmulti. Resolve the lobby after DetectShareware.
     int netStartNow = 0;
+    nnb_lobby_args lobbyArgs = {};
     nnb_netarg_ctx const swNetArg = {
         NULL, 0, 0,
         &g_noSetup, &g_noLogo,
@@ -22969,11 +22969,6 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
             Net_SetMasterAddr(argv[i+1]);   // SW-specific: masterserver used for the punch
             i++;
         }
-        else if (!Bstrcasecmp(o, "joinlobby") && i+1 < argc)
-        {
-            Net_SetAutoJoin(argv[i+1]);     // SW-specific: query masterserver + auto-join (relaunch)
-            i++;
-        }
         else if (!Bstrcasecmp(o, "latejoin") || !Bstrcasecmp(o, "lj"))
         {
             SW_NetSetLateJoin(1);           // host: players may join while the match runs
@@ -22982,7 +22977,7 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
         {
             break;                          // what follows is mmulti's
         }
-        else if (int const nc = NNB_NetArg(&swNetArg, o, (i+1 < argc) ? argv[i+1] : nullptr))
+        else if (int const nc = NNB_NetArg(&swNetArg, o, (i+1 < argc) ? argv[i+1] : nullptr, &lobbyArgs))
         {
             i += nc - 1;   // shared: -advertise/-lobbylist/-netfile/-headless (the for-loop does one ++)
         }
@@ -23136,6 +23131,7 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
         SW_CleanupSearchPaths();
 
     DetectShareware();
+    lobbyArgs.run(Net_QueryLobby, Net_SetAutoJoin);
 
     if (SW_SHAREWARE)
     {

@@ -2267,6 +2267,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
     // mmulti args, so networkMode stays NULL; the auto-start knobs are collected
     // here and handed to the netcode once parsing is done.
     int netDedicated = 0, netStartNow = 0, netWait = 0, netLateJoin = 0, netStartNowPlayers = 2, netAsync = 1;
+    nnb_lobby_args lobbyArgs = {};
     nnb_netarg_ctx const exNetArg = {
         &netDedicated, 1, 0,
         &g_noSetup, NULL,
@@ -2289,13 +2290,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
             pChar++;
             //strlwr(pChar);
 
-            // NNBuild: accept the canonical "--flag" spelling for every
-            // NNBuild multiplayer flag, not just the one-dash form. pChar has
-            // had exactly one dash removed, so a "--joinlobby" still reads as
-            // "-joinlobby" here and used to fall through to the shared NNB_NetArg
-            // handler -- which accepted and swallowed it without doing anything,
-            // because Exhumed passes NULL for that hook. Compare the net flags
-            // against the fully-undashed token instead.
+            // Accept both one and two leading dashes on multiplayer flags.
             const char *pOpt = (*pChar == '-') ? pChar + 1 : pChar;
 
             if (!Bstrcasecmp(pChar, "?") || !Bstrcasecmp(pChar, "help") || !Bstrcasecmp(pChar, "-help")) {
@@ -2330,16 +2325,11 @@ int Exhumed_app_main(int argc, char const* const* argv)
             {
                 ExNet_SetMasterAddr(argv[++i]);
             }
-            else if (!Bstrcasecmp(pOpt, "joinlobby") || !Bstrcasecmp(pOpt, "jl"))
-            {
-                if (i + 1 < argc) ExNet_SetAutoJoin(argv[++i]);
-                g_noSetup = 1;
-            }
             else if (!Bstrcasecmp(pOpt, "latejoin") || !Bstrcasecmp(pOpt, "lj"))
             {
                 netLateJoin = 1;
             }
-            else if (int const nc = NNB_NetArg(&exNetArg, pOpt, (i + 1 < argc) ? argv[i + 1] : NULL))
+            else if (int const nc = NNB_NetArg(&exNetArg, pOpt, (i + 1 < argc) ? argv[i + 1] : NULL, &lobbyArgs))
             {
                 i += nc - 1;        // the for-loop does the other ++
             }
@@ -2647,6 +2637,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
 
     initgroupfile(defaultpk3filename);
     G_LoadGroups(!g_noAutoLoad && !gSetup.noautoload);
+    lobbyArgs.run(ExNet_QueryLobby, ExNet_SetAutoJoin);
 
     PatchDemoStrings();
 

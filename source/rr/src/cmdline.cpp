@@ -157,6 +157,15 @@ static void G_AddDemo(const char* param)
     }
 }
 
+#ifndef NETCODE_DISABLE
+static nnb_lobby_args s_lobbyArgs;
+
+void G_ResolveLobbyOptions()
+{
+    s_lobbyArgs.run(Net_QueryLobby, Net_JoinLobby);
+}
+#endif
+
 void G_CheckCommandLine(int32_t argc, char const * const * argv)
 {
     int16_t i = 1, j;
@@ -229,7 +238,7 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                 shortopt = 0;
 #ifndef NETCODE_DISABLE
                 {
-                    int const consumed = NNB_NetArg(&netctx, c+1, (i+1 < argc) ? argv[i+1] : NULL);
+                    int const consumed = NNB_NetArg(&netctx, c+1, (i+1 < argc) ? argv[i+1] : NULL, &s_lobbyArgs);
                     if (consumed) { i += consumed; continue; }
                 }
 #endif

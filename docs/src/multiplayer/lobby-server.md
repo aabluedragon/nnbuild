@@ -22,7 +22,9 @@ A single address normally has room for eight matches. To run more editions
 on one dedicated machine, set `NNB_LOBBY_MULTIHOST` in the lobby's environment
 to that machine's public numeric IP address. That address can list up to 16
 matches. Other machines keep their usual limits. The packet rate limit
-applies to every host.
+applies to every host. Restarting a match on the same address and game port
+replaces its entry immediately. The new match keeps its place even if the
+previous process sends a late shutdown notice.
 
 Most of this page describes the Duke Nukem 3D family.
 [Other games](#other-games) lists what the other runtimes do.

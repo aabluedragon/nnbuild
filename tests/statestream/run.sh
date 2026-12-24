@@ -25,14 +25,17 @@
 #
 #   NNB_DATA=$HOME/dev/build247/data tests/statestream/run.sh [game...] [mode...]
 #
-# Games: duke sw blood rr exhumed (default: all), and ionfury when NNB_FURY
-# names a folder with fury.grp and fury.grpinfo. Default modes: clean once
+# Games: duke sw blood rr exhumed (default: all), plus ionfury, nam and ww2gi
+# with the corresponding local game folder. Default modes: clean once
 # every behind off. Everything runs on this computer, with no window
 # and no sound.
 #
 # Environment:
 #   NNB_DATA  a folder with the free versions: duke3d-shareware/DUKE3D.GRP,
 #             sw-shareware/SW.GRP, blood-shareware/, rr-demo/, exhumed-demo/
+#   NNB_FURY  folder with fury.grp and fury.grpinfo
+#   NNB_NAM   folder with NAM.GRP and GAME.CON
+#   NNB_WW2GI folder with WW2GI.GRP
 #   NNB_BIN   the program (default: nnbuild in this source tree)
 #   WORK      where runs go (default $TMPDIR/nnb-statestream)
 #   SECS      how long the player stays (default 30)
@@ -57,7 +60,7 @@ SECS="${SECS:-30}"
 games=""; modes=""
 for a in "$@"; do
     case $a in
-        duke|sw|blood|rr|exhumed|ionfury) games="$games $a";;
+        duke|sw|blood|rr|exhumed|ionfury|nam|ww2gi) games="$games $a";;
         clean|rejoin|once|every|behind|off) modes="$modes $a";;
         *) echo "unknown: $a"; exit 2;;
     esac
@@ -72,6 +75,8 @@ SYNCRE='out of sync|desynchron|state differs'
 link_data() {   # <game> <dir>
     case $1 in
         duke) ln -sf "$D/duke3d-shareware/DUKE3D.GRP" "$2/";;
+        nam) ln -sf "${NNB_NAM:?set NNB_NAM}/NAM.GRP" "$NNB_NAM/GAME.CON" "$2/";;
+        ww2gi) ln -sf "${NNB_WW2GI:?set NNB_WW2GI}/WW2GI.GRP" "$2/";;
         ionfury) ln -sf "${NNB_FURY:?set NNB_FURY}/fury.grp" "${NNB_FURY}/fury.grpinfo" "$2/";;
         sw) ln -sf "$D/sw-shareware/SW.GRP" "$2/";;
         blood) for f in "$D"/blood-shareware/*; do ln -sf "$f" "$2/"; done
@@ -85,7 +90,13 @@ link_data() {   # <game> <dir>
 after_last() { awk -v pat="$1" '{ l[NR] = $0 } $0 ~ pat { last = NR } END { for (i = last + 1; i <= NR; i++) print l[i] }' "$2"; }
 
 run() {   # <game> <mode>
-    local g=$1 mode=$2 T host join env=""
+    local g=$1 mode=$2 T host join env="" grp
+    case $g in
+        duke) grp=DUKE3D.GRP;;
+        ionfury) grp=fury.grp;;
+        nam) grp=NAM.GRP;;
+        ww2gi) grp=WW2GI.GRP;;
+    esac
     T="$WORK/$g-$mode-$(date +%H%M%S)"; rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
     link_data $g "$T/host"; link_data $g "$T/player"
     port=$((port + 12))
@@ -102,8 +113,7 @@ run() {   # <game> <mode>
     # join_cmd <name> <own port> <host port>: sets join
     join_cmd() {
         case $g in
-            duke)  join=(--game duke --skip-menu --skip-cinema -gamegrp DUKE3D.GRP -name $1 -net /p$2 /n0 127.0.0.1:$3);;
-            ionfury) join=(--game ionfury --skip-menu --skip-cinema -gamegrp fury.grp -name $1 -net /p$2 /n0 127.0.0.1:$3);;
+            duke|ionfury|nam|ww2gi) join=(--game "$g" --skip-menu --skip-cinema -gamegrp "$grp" -name "$1" -net /p$2 /n0 127.0.0.1:$3);;
             sw)    join=(--game sw --gamegrp SW.GRP -nosetup -nologo -name $1 -net /p$2 /n0 127.0.0.1:$3);;
             blood) join=(--game blood --skip-menu -quick -client 127.0.0.1 -port $3 -pname $1);;
             rr)    join=(--game rr -nosetup -name $1 -connect 127.0.0.1:$3);;
@@ -111,8 +121,7 @@ run() {   # <game> <mode>
         esac
     }
     case $g in
-        duke)  host=(--game duke --skip-menu --skip-cinema -gamegrp DUKE3D.GRP -name SERVER -dedicated -startnow -v1 -l1 -net /p$port /n0:4);;
-        ionfury) host=(--game ionfury --skip-menu --skip-cinema -gamegrp fury.grp -name SERVER -dedicated -startnow -v1 -l1 -net /p$port /n0:4);;
+        duke|ionfury|nam|ww2gi) host=(--game "$g" --skip-menu --skip-cinema -gamegrp "$grp" -name SERVER -dedicated -startnow -v1 -l1 -net /p$port /n0:4);;
         sw)    host=(--game sw --gamegrp SW.GRP -nosetup -nologo --headless --startnow -name HOST
                      -autonet 0,0,0,1,0,0,0,3,0,1 -net /p$port /n0:4);;
         blood) host=(--game blood --skip-menu -quick --headless --startnow -server 8 -port $port -pname host

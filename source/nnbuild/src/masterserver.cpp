@@ -529,13 +529,21 @@ static void ms_process(MS_SOCKET s, const uint8_t *buf, int n, const struct sock
 
         // One logical server may advertise from both its IPv4 and IPv6 endpoint;
         // merge those by serverId into a single entry that carries both. Match an
-        // existing entry by serverId, else claim a free slot.
+        // existing entry by serverId. A process restart changes that ID,
+        // but the same address and game port are still one join target.
+        // Replacing its row also prevents a restart exhausting the IP limit.
         int slot = -1, freeSlot = -1, fromThisAddr = 0;
         for (int i = 0; i < MS_MAX_ENTRIES; i++)
         {
             if (g_ent[i].used)
             {
                 if (g_ent[i].serverId == serverId) { slot = i; break; }
+                if (g_ent[i].gameport == gameport
+                    && (ms_sameip(&g_ent[i].src4, from, true) || ms_sameip(&g_ent[i].src6, from, true)))
+                {
+                    slot = i;
+                    break;
+                }
                 if (ms_sameip(&g_ent[i].src4, from) || ms_sameip(&g_ent[i].src6, from)) fromThisAddr++;
             }
             else if (freeSlot < 0) freeSlot = i;
@@ -546,7 +554,7 @@ static void ms_process(MS_SOCKET s, const uint8_t *buf, int n, const struct sock
         if (slot < 0) slot = freeSlot;
         if (slot >= 0)
         {
-            int fresh = !g_ent[slot].used;
+            int fresh = !g_ent[slot].used || g_ent[slot].serverId != serverId;
             if (fresh)
             {
                 Bmemset(&g_ent[slot], 0, sizeof(g_ent[slot]));

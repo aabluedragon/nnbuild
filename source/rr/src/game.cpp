@@ -8427,6 +8427,9 @@ int RR_app_main(int argc, char const * const * argv)
 #endif
 
     G_LoadGroups(!g_noAutoLoad && !ud.setup.noautoload);
+#ifndef NETCODE_DISABLE
+    G_ResolveLobbyOptions();
+#endif
 //    flushlogwindow = 1;
 
     if (!g_useCwd)

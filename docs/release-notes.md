@@ -17,7 +17,9 @@ before 1.0.0, and every later release contains everything they had.
   host. Redneck Rampage and PowerSlave load custom level music from the map
   download. PowerSlave dedicated servers skip rendering and idle between ticks.
 - The server browser counts playable slots and excludes dedicated hosts.
-  Redneck Rampage and PowerSlave demos find matches for their own editions.
+  Restarting a match replaces its listing immediately. Both the browser
+  and command-line searches identify the demo editions of Shadow Warrior,
+  Redneck Rampage and PowerSlave before selecting a server.
   PowerSlave frees a disconnected player's slot when the connection closes.
 - Web builds start in Software. The optional GPU renderer has a faster WebGL
   path, and browsers with WebAssembly stack switching use it automatically
