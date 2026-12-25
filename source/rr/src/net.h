@@ -198,7 +198,8 @@ enum netdisconnect_t
     DISC_SERVER_QUIT,
     DISC_SERVER_FULL,
     DISC_KICKED,
-    DISC_BANNED
+    DISC_BANNED,
+    DISC_STATE_FAILED
 };
 
 enum netmode_t

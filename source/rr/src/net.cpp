@@ -177,6 +177,7 @@ static char s_netConnectAddr[128];
 // Host: a player whose connection ended while a match runs. The player leaves
 // the match at a tick, by a mark in the input that goes to every machine.
 static uint8_t s_quitPending[MAXPLAYERS];
+static void Net_ForgetPendingJoins(void);
 
 // State sync (see "State sync" further down).
 static void Net_ResyncNewCount(void);
@@ -3647,6 +3648,7 @@ void Net_StartupDone(void)
 
 void Net_Disconnect(void)
 {
+    Net_ForgetPendingJoins();
     g_netHostSpectates = 0;
     s_waitingForSlot = false;
     s_lateJoinWaiting = s_joinGoHere = 0;
@@ -3662,7 +3664,10 @@ void Net_Disconnect(void)
         if (g_netClientPeer)
             enet_peer_disconnect_later(g_netClientPeer, 0);
 
-        while (enet_host_service(g_netClient, & event, 3000) > 0)
+        // The host can acknowledge the disconnect straight away. Do not
+        // wait out a second timeout on a connection that has already ended.
+        while (g_netClientPeer && g_netClientPeer->state != ENET_PEER_STATE_DISCONNECTED &&
+               enet_host_service(g_netClient, &event, 3000) > 0)
         {
             switch (event.type)
             {
@@ -3694,13 +3699,12 @@ void Net_Disconnect(void)
 
     if (g_netServer)
     {
-        int32_t i;
-        ENetEvent event;
-
         enet_shutdown_server(g_netServer, DISC_SERVER_QUIT);
         enet_webnet_detach();
         enet_host_destroy(g_netServer);
         g_netServer = NULL;
+        Bmemset(g_netPlayerPeer, 0, sizeof(g_netPlayerPeer));
+        g_netMatchRunning = 0;
     }
 }
 
@@ -3734,6 +3738,7 @@ void Net_ReceiveDisconnect(ENetEvent *event)
     case DISC_SERVER_FULL:      why = "the host has no free place"; break;
     case DISC_KICKED:           why = "removed by the host"; break;
     case DISC_BANNED:           why = "banned by the host"; break;
+    case DISC_STATE_FAILED:     why = "the server could not send the running match"; break;
     default:                    why = "the connection ended"; break;
     }
 
@@ -6094,6 +6099,15 @@ static uint32_t    s_refuseCode;
 static const char *s_refuseWhy;
 static char        s_refuseName[32];
 
+static void Net_ForgetPendingJoins(void)
+{
+    s_join = { NNB_ADMIT_IDLE, -1 };
+    s_joinQueueCnt = s_goPending = 0;
+    s_admitSlot = -1;
+    s_admitPeer = s_refusePeer = nullptr;
+    Bmemset(s_quitPending, 0, sizeof(s_quitPending));
+}
+
 // Redneck Rampage's steps of taking a newcomer in, in the order every game
 // shares (glue/nnblatejoin.h). It was told to wait (PACKET_LATEJOIN_WAIT) and
 // sent its files when it connected (Net_QueueLateJoin): that is the offer, on
@@ -6220,11 +6234,8 @@ struct RrJoinHost
         // them waiting to be acknowledged.
         ENetPeer *const peer = wait.peer;
         uint8_t const head = PACKET_LATEJOIN_STATE;
-        bool const sent = NNB_ChunkSend(&head, 1, packed, packedLength, NET_JOIN_CHUNK,
-            [peer](const uint8_t *pkt, int len) {
-                enet_peer_send(peer, CHAN_GAMESTATE, enet_packet_create(const_cast<uint8_t *>(pkt), len, ENET_PACKET_FLAG_RELIABLE));
-            },
-            [peer] { return NNB_EnetDrainPeer(g_netServer, peer, NET_JOIN_WINDOW); });
+        bool const sent = NNB_EnetQueueJoinState(peer, CHAN_GAMESTATE, &head, 1, packed, packedLength,
+                                                 NET_JOIN_CHUNK, NET_JOIN_WINDOW);
         free(packed);
 
         if (!sent)
@@ -6360,14 +6371,11 @@ static bool Net_SendJoinStateNow(ENetPeer *peer)
     if (!packed)
         return false;
     uint8_t const head = PACKET_LATEJOIN_STATE;
-    bool const sent = NNB_ChunkSend(&head, 1, packed, packedLength, NET_JOIN_CHUNK,
-        [peer](const uint8_t *pkt, int len) {
-            enet_peer_send(peer, CHAN_GAMESTATE, enet_packet_create(const_cast<uint8_t *>(pkt), len, ENET_PACKET_FLAG_RELIABLE));
-        },
-        [] { return true; });
+    bool const sent = NNB_EnetQueueJoinState(peer, CHAN_GAMESTATE, &head, 1, packed, packedLength, NET_JOIN_CHUNK);
     free(packed);
     enet_host_flush(g_netServer);
-    LOG_F(INFO, "Sent the state of tick %d to the newcomer: %d bytes (%d sent)", (int)movefifoplc, length, packedLength);
+    if (sent)
+        LOG_F(INFO, "Sent the state of tick %d to the newcomer: %d bytes (%d sent)", (int)movefifoplc, length, packedLength);
     return sent;
 }
 
@@ -6385,11 +6393,20 @@ void Net_LateJoinBeforeTick(void)
     bool const past = movefifoplc > s_admitTick;
     if (past)
         LOG_F(WARNING, "%s came into the match at tick %d, which this game went past (now %d)", go.info.name, go.tick, (int)movefifoplc);
-    if (g_netServer && !past && !Net_SendJoinStateNow(s_admitPeer))
-        LOG_F(ERROR, "Could not write the state of the match for %s", go.info.name);
+    // An ENet peer may already be gone or reused between the announced
+    // join and its first tick. Do not send the match to a replacement.
+    bool const stillHere = g_netServer && s_admitPeer && g_netPlayerPeer[go.slot] == s_admitPeer
+                           && (intptr_t)s_admitPeer->data == go.slot;
+    if (stillHere && (past || !Net_SendJoinStateNow(s_admitPeer)))
+    {
+        LOG_F(WARNING, "Could not send the state of the match to %s", go.info.name);
+        enet_peer_disconnect_later(s_admitPeer, DISC_STATE_FAILED);
+        Net_ClientGone(s_admitPeer);
+    }
     s_admitSlot = -1;
+    s_admitPeer = nullptr;
     Net_LateJoinIntegrate(go, NULL, 0, !past);
-    if (g_netServer)
+    if (g_netServer && !s_quitPending[go.slot])
         NNB_SilenceHeard(&s_heard, go.slot, timerGetTicks());
 }
 

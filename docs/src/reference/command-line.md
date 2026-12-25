@@ -312,7 +312,7 @@ These two games do not use `-net`.
 | `-clientport` | number | The local port a client uses. |
 | `-netretry` | | Client: keep trying to connect. Hold Escape to stop. |
 | `-auto` | | Starts the network game automatically. Also skips the intro. |
-| `-broadcast`, `-masterslave` | | Selects the packet mode. |
+| `-broadcast`, `-masterslave` | | Broadcast requires every player at startup. The default `-masterslave` supports late joins and state updates. |
 | `-mp_mode` | 0 to 2 | Game mode: 0 co-op, 1 Bloodbath, 2 teams. |
 | `-mp_level` | episode and level | Level for the match: `-mp_level 1 3`. |
 | `-mp_map` | file | Map file for the match. |

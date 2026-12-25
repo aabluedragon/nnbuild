@@ -21,6 +21,9 @@ export BLOOD_DATA=/path/to/blood    # the folder with BLOOD.RFF; the shareware g
 
 tests/blood/latejoin.sh join        # a host alone; A joins, B joins, A is killed and joins again
 tests/blood/latejoin.sh join 100    # the same with 100 ms each way between every player and the host
+tests/blood/latejoin.sh lockstep 85 # admit both players and reuse the first slot in a lockstep game
+tests/blood/latejoin.sh masterslave # master/slave host with a client requesting broadcast
+tests/blood/latejoin.sh broadcast  # broadcast host with a default client
 tests/blood/latejoin.sh desync      # a loss of sync made on purpose must be reported
 tests/blood/latejoin.sh levels      # a host with no window; the level changes every 3 seconds
 tests/blood/latejoin.sh plain       # a match that starts with both players present
@@ -30,7 +33,8 @@ tests/blood/latejoin.sh all         # all of the above
 
 `NNB_BIN` names the program (default: `nnbuild` in this source tree), `WORK`
 the folder for the runs, `BLOOD_PORT` the host's UDP port, and `BLOOD_OPTS`
-the host's game options for `join` (default `-mp_dudes 1`: Bloodbath on the
+the host's game options for `join`, `lockstep` and the packet mode tests
+(default `-mp_dudes 1` for Bloodbath on the
 first level with monsters; `-mp_mode 0 -mp_dudes 1` is co-op).
 
 Each test ends with `PASS` or `FAIL` and the folder of the run. In it every

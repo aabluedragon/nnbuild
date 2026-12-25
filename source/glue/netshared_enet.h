@@ -7,6 +7,7 @@
 //
 #include "netshared.h"
 #include "enet_budget.h"
+#include "nnblatejoin.h"
 
 // Both ENet games use [sender, command, transfer id, piece]. The separate
 // channel is negotiated with newer peers only. Resyncs need all earlier
@@ -78,4 +79,24 @@ static inline bool NNB_EnetDrainPeer(ENetHost *host, ENetPeer *peer, uint32_t wi
             return false;
         enet_host_service(host, NULL, 1);
     }
+}
+
+// In a running match queue the state without blocking simulation. For a
+// lockstep join also wait for space in the reliable window between pieces.
+// Both paths must detect a missing peer or a failed send so the game can
+// release the slot instead of waiting for a state that will never arrive.
+static inline bool NNB_EnetQueueJoinState(ENetPeer *peer, int channel, uint8_t const *header, int headerSize,
+                                         uint8_t const *data, int size, int chunk, uint32_t window = 0)
+{
+    if (!peer || !data || peer->state != ENET_PEER_STATE_CONNECTED)
+        return false;
+    bool queued = true;
+    return NNB_ChunkSend(header, headerSize, data, size, chunk,
+        [&](uint8_t const *bytes, int len) {
+            ENetPacket *const packet = enet_packet_create(const_cast<uint8_t *>(bytes), len, ENET_PACKET_FLAG_RELIABLE);
+            queued = packet && enet_peer_send(peer, channel, packet) == 0;
+            if (packet && !queued)
+                enet_packet_destroy(packet);
+        },
+        [&] { return queued && (!window || NNB_EnetDrainPeer(peer->host, peer, window)); });
 }

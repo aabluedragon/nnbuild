@@ -1438,6 +1438,13 @@ static void netTestHooks(void)
         // what they think needs some that do.
         if (sprite[i].statnum == kStatDude && !IsPlayerSprite(&sprite[i]) && sprite[i].extra > 0 && sprite[i].extra < kMaxXSprites)
         {
+            // Check the actual damage scaling even before a hit. It lives
+            // outside the transferred state and must agree on late joins.
+            if (sprite[i].type >= kDudeBase && sprite[i].type < kDudeMax)
+            {
+                auto const &damage = dudeInfo[sprite[i].type - kDudeBase].curDamage;
+                nAI = Bcrc32(damage, sizeof(damage), nAI);
+            }
             nMonsters++;
             if (xsprite[sprite[i].extra].target >= 0)
                 nHunting++;
@@ -2097,7 +2104,7 @@ void ParseOptions(void)
             bNoDemo = 1;
             break;
         case 3:
-            gPacketMode = PACKETMODE_2;
+            gPacketMode = PACKETMODE_1;
             break;
         case 4:
             // NNBuild: --level accepts the canonical single-number form (level in the

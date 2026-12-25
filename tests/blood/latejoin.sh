@@ -5,18 +5,21 @@
 #   NNB_BIN=/path/to/nnbuild BLOOD_DATA=/path/to/blood tests/blood/latejoin.sh [test] [delay]
 #
 #   test:   join     a host starts alone; A joins, B joins, A is killed and joins again (default)
+#           lockstep repeat join with a lockstep host
 #           first    a headless host starts with A; B joins the running match
 #           desync   A spoils its random numbers after it joined: the loss of sync must be reported
 #                    (by a host that does not send its state all the time, --staterate=0)
 #           levels   a host with no window and nobody at it; the level ends every 3 seconds;
 #                    A joins on the statistics screen, B some levels later
 #           plain    a match that starts with both players present; nobody joins later
+#           broadcast   a broadcast host and a player using the default mode
+#           masterslave a running master/slave match and a player set to broadcast
 #           single   a single-player game
 #           quit     a host whose own player only watches (as the build247 servers);
 #                    A joins and leaves with the menu's END GAME, B joins and QUITs
 #           rename   A and B in a match; A changes its name in the console (name RENAMED):
 #                    the host and B must show the new name at once, not at A's next spawn
-#           all      join, join with 100 ms delay, first, desync, levels, plain, single, quit, rename
+#           all      all tests including join with 100 ms delay
 #   delay:  for "join": milliseconds each way between every player and the host (default 0)
 #
 # Environment:
@@ -24,7 +27,7 @@
 #   BLOOD_DATA  a folder with the game's files (BLOOD.RFF ...); the shareware game will do
 #   WORK        where runs go (default: a folder under $TMPDIR or /tmp)
 #   BLOOD_PORT  the host's UDP port; the delays use the two ports after it (default: a random one)
-#   BLOOD_OPTS  more options for the host of "join" (default: "-mp_dudes 1", monsters on)
+#   BLOOD_OPTS  more options for the host of "join" and packet-mode tests (default: "-mp_dudes 1", monsters on)
 # Prints a summary and the folder of the run. Exit status 0: everything was as expected.
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
@@ -38,7 +41,7 @@ LIMIT=240       # no game of a test lives longer than this many seconds, whateve
 test="${1:-join}"; delay="${2:-0}"
 if [ "$test" = all ]; then
     bad=0
-    for t in "join 0" "join 100" "first" "desync" "levels" "plain" "single" "quit" "rename"; do
+    for t in "join 0" "lockstep 0" "join 100" "first" "desync" "levels" "plain" "broadcast" "masterslave" "single" "quit" "rename"; do
         "$0" $t || bad=1
     done
     exit $bad
@@ -132,8 +135,11 @@ first)
         expect "ticks with a player body on $d" "$(grep -acE ' p[1-7]=' "$T/$d/syncdump.txt" 2>/dev/null || true)" -gt 0
     done
     ;;
-join)
-    echo "== join: host alone, A joins, B joins, A is killed and joins again; delay $delay ms each way; port $PORT"
+join|lockstep)
+    if [ "$test" = lockstep ]; then
+        HOSTOPTS="$HOSTOPTS --lockstep"
+    fi
+    echo "== $test: host alone, A joins, B joins, A is killed and joins again; delay $delay ms each way; port $PORT"
     if [ "$delay" -gt 0 ]; then
         python3 "$HERE/udp_delay.py" $((PORT + 1)) "$PORT" "$delay" "$LIMIT" > "$T/delay1.txt" & pids+=($!)
         python3 "$HERE/udp_delay.py" $((PORT + 2)) "$PORT" "$delay" "$LIMIT" > "$T/delay2.txt" & pids+=($!)
@@ -201,17 +207,31 @@ levels)
     for d in host a b; do expect "loss-of-sync lines of $d" "$(desyncs $d)" -eq 0; done
     same host a; same host b; same a b
     ;;
-plain)
-    echo "== plain: a match that starts with both players present; port $PORT"
-    start host "" -server 2 -auto -port "$PORT" -pname HOST $HOSTOPTS
+plain|broadcast|masterslave)
+    echo "== $test: check both players use the host's input format; port $PORT"
+    hostmode=()
+    playermode=()
+    if [ "$test" = broadcast ]; then
+        hostmode=(-broadcast)
+    elif [ "$test" = masterslave ]; then
+        hostmode=(-masterslave --startnow)
+        playermode=(-broadcast)
+    fi
+    start host "" -server 2 -auto -port "$PORT" -pname HOST $HOSTOPTS "${hostmode[@]}"
     sleep 2
-    start a "" -client 127.0.0.1 -port "$PORT" -pname ALICE
+    start a "" -client 127.0.0.1 -port "$PORT" -pname ALICE "${playermode[@]}"
     waitlog host "level .* started" 30 || fail=1
-    waitlog a "level .* started" 30 || fail=1
+    if [ "$test" = masterslave ]; then
+        waitlog host "player 1 (ALICE) is in the match" 30 || fail=1
+        waitlog a "using the host's master/slave packet mode" 10 || fail=1
+    else
+        waitlog a "level .* started" 30 || fail=1
+    fi
     sleep 20
     stopall
     for d in host a; do expect "loss-of-sync lines of $d" "$(desyncs $d)" -eq 0; done
     expect "ticks the host ran" "$(ticks host)" -ge 450
+    expect "ticks the client ran" "$(ticks a)" -ge 450
     same host a
     moved host 0; moved a 1
     ;;

@@ -185,8 +185,10 @@ Rules and limits:
 - The host and the player must run the same version of NNBuild (64-bit and
   32-bit builds mix, since 1.0.16) and use an episode file with the same name. The host turns away a player that differs, and one for
   whom no slot is free; the reason is in the player's log.
-- It needs the default packet mode. With `-broadcast` or `-masterslave` the
-  two options are ignored.
+- The default packet mode and `-masterslave` both support joining a running
+  game. A `-broadcast` host waits for all players before starting and
+  ignores `--startnow` and `--latejoin`. Players automatically follow the
+  host's choice when connecting to a server running 1.0.70 or later.
 - A player who connects while the host shows the level statistics, or is
   between two levels, waits until the next level runs.
 - On the statistics screen at the end of a level every player presses a key.

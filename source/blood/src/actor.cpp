@@ -2496,6 +2496,24 @@ int DudeDifficulty[5] = {
     512, 384, 256, 208, 160
 };
 
+// These per-type values are derived from the match rules. A running
+// match sends live sprites and AI, but not this process-local table.
+static void actInitDudeInfo()
+{
+    const char bHalfMotherSpiderHp = gGameOptions.uSpriteBannedFlags&BANNED_MSPIDERS_HP && !(!Bstrcmp(BloodIniFile, "BLOOD.INI") && (gGameOptions.nEpisode == 1 && gGameOptions.nLevel == 7)); // do not lower HP for E2M8
+    const char bMaxTchernobogHp = gGameOptions.uSpriteBannedFlags&BANNED_TCHERNOBOG_HP; // max tchernobog HP
+    dudeInfo[kDudeSpiderMother-kDudeBase].startHealth = bHalfMotherSpiderHp ? 50 : 100;
+    dudeInfo[kDudeTchernobog-kDudeBase].startHealth = bMaxTchernobogHp ? 255 : 32;
+
+    if (gGameOptions.nMonsterSettings == 0)
+        return;
+
+    int const scale = DudeDifficulty[ClipRange(gGameOptions.nEnemyHealth, 0, 4)];
+    for (int i = 0; i < kDudeMax - kDudeBase; i++)
+        for (int j = 0; j < kDamageMax; j++)
+            dudeInfo[i].curDamage[j] = mulscale8(scale, dudeInfo[i].startDamage[j]);
+}
+
 void actInit(bool bSaveLoad) {
     if (!bSaveLoad) { // reset postpone count on new level
         gPostCount = 0;
@@ -2593,10 +2611,7 @@ void actInit(bool bSaveLoad) {
         }
     }
     
-    const char bHalfMotherSpiderHp = gGameOptions.uSpriteBannedFlags&BANNED_MSPIDERS_HP && !(!Bstrcmp(BloodIniFile, "BLOOD.INI") && (gGameOptions.nEpisode == 1 && gGameOptions.nLevel == 7)); // do not lower HP for E2M8
-    const char bMaxTchernobogHp = gGameOptions.uSpriteBannedFlags&BANNED_TCHERNOBOG_HP; // max tchernobog HP
-    dudeInfo[kDudeSpiderMother-kDudeBase].startHealth = bHalfMotherSpiderHp ? 50 : 100;
-    dudeInfo[kDudeTchernobog-kDudeBase].startHealth = bMaxTchernobogHp ? 255 : 32;
+    actInitDudeInfo();
     if (gGameOptions.nMonsterSettings == 0)
     {
         gKillMgr.SetCount(0);
@@ -2617,10 +2632,6 @@ void actInit(bool bSaveLoad) {
     else
     {
         gKillMgr.CountTotalKills();
-
-        for (int i = 0; i < kDudeMax - kDudeBase; i++)
-            for (int j = 0; j < kDamageMax; j++)
-                dudeInfo[i].curDamage[j] = mulscale8(DudeDifficulty[gGameOptions.nEnemyHealth], dudeInfo[i].startDamage[j]);
 
         for (int nSprite = headspritestat[kStatDude]; nSprite >= 0; nSprite = nextspritestat[nSprite])
         {
@@ -8285,7 +8296,9 @@ void ActorLoadSave::Load(void)
     // dudes think from their first AI state, their seqs start over, things
     // and dudes stand still. A state taken in place (state sync) is the
     // host's as it is, and the host does not load anything.
-    if (!bNetRepair)
+    if (bNetRepair)
+        actInitDudeInfo(); // playerSetRace restores player entries after all tables load
+    else
         actInit(true);
 }
 
