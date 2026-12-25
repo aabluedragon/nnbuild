@@ -689,8 +689,11 @@ static int RemotePlayerRatio(PLAYERp pp)
 nnb_contact_t SW_PlayerViewContact(int index)
 {
     auto *pp = &Player[index];
-    return nnb_contact_t::at(sprite[pp->PlayerSprite], {pp->posx, pp->posy, pp->posz},
-                             {pp->oposx, pp->oposy, pp->oposz}, RemotePlayerRatio(pp));
+    auto body = nnb_contact_t::at(sprite[pp->PlayerSprite], {pp->posx, pp->posy, pp->posz},
+                                   {pp->oposx, pp->oposy, pp->oposz}, RemotePlayerRatio(pp));
+    if (!pp->sop_riding)
+        s_netMotion.follow(pp->PlayerSprite, body, pp->posz);
+    return body;
 }
 
 void
@@ -999,6 +1002,8 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
                 tsp->x -= mulscale16(pp->posx - pp->oposx, 65536-ratio);
                 tsp->y -= mulscale16(pp->posy - pp->oposy, 65536-ratio);
                 tsp->z -= mulscale16(pp->posz - pp->oposz, 65536-ratio);
+                if (pp != Player + myconnectindex && SpriteNum == pp->PlayerSprite && !pp->sop_riding)
+                    s_netMotion.follow(SpriteNum, *tsp, pp->posz);
                 tsp->ang -= fix16_to_int(mulscale16(pp->q16ang - pp->oq16ang, 65536-smoothratio));
             }
             if (CommEnabled && tu->PlayerP != Player + screenpeek && SpriteNum == tu->PlayerP->PlayerSprite &&
@@ -2663,13 +2668,15 @@ drawscreen(PLAYERp pp)
         short pnum;
         TRAVERSE_CONNECT(pnum)
         {
-            if (pnum == myconnectindex || PlayerSpectates(Player + pnum))
+            if (pnum == myconnectindex || PlayerSpectates(Player + pnum) || (unsigned)Player[pnum].PlayerSprite >= MAXSPRITES)
                 continue;
             PLAYERp op = Player + pnum;
             int const ratio = RemotePlayerRatio(op);
-            viewtrace_other(op->oposx + mulscale16(op->posx - op->oposx, ratio),
-                            op->oposy + mulscale16(op->posy - op->oposy, ratio),
-                            op->oposz + mulscale16(op->posz - op->oposz, ratio));
+            auto const at = s_netMotion.observed(op->PlayerSprite, op->cursectnum,
+                op->oposx + mulscale16(op->posx - op->oposx, ratio),
+                op->oposy + mulscale16(op->posy - op->oposy, ratio),
+                op->posz);
+            viewtrace_other(at.x, at.y, op->oposz + mulscale16(op->posz - op->oposz, ratio));
             break;
         }
     }

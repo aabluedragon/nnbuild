@@ -3803,7 +3803,10 @@ static int G_RemotePlayerRatio(int ratio, DukePlayer_t const &p)
 nnb_contact_t G_PlayerViewContact(int index)
 {
     auto const &p = *g_player[index].ps;
-    return nnb_contact_t::at(sprite[p.i], p.pos, p.opos, G_RemotePlayerRatio(s_netMotion.frameRatio, p));
+    auto body = nnb_contact_t::at(sprite[p.i], p.pos, p.opos, G_RemotePlayerRatio(s_netMotion.frameRatio, p));
+    if (NNB_TrainInSector(p.cursectnum) < 0 && !p.transporter_hold)
+        s_netMotion.follow(p.i, body, p.pos.z);
+    return body;
 }
 
 void G_DrawRooms(int snum,int smoothratio)
@@ -4103,13 +4106,15 @@ void G_DrawRooms(int snum,int smoothratio)
             NNB_TraceEdge(viewtrace_file(), ud.camerasect);
             for (int PLAYING_PLAYERS(op))
             {
-                if (op == myconnectindex)
+                if (op == myconnectindex || !g_player[op].ps || (unsigned)g_player[op].ps->i >= MAXSPRITES)
                     continue;
                 DukePlayer_t const *const o = g_player[op].ps;   // as G_DoSpriteAnimations draws it
                 int const ratio = G_RemotePlayerRatio(smoothratio, *o);
-                viewtrace_other(o->opos.x + mulscale16(o->pos.x - o->opos.x, ratio),
-                                o->opos.y + mulscale16(o->pos.y - o->opos.y, ratio),
-                                o->opos.z + mulscale16(o->pos.z - o->opos.z, ratio));
+                auto const at = s_netMotion.observed(o->i, o->cursectnum,
+                    o->opos.x + mulscale16(o->pos.x - o->opos.x, ratio),
+                    o->opos.y + mulscale16(o->pos.y - o->opos.y, ratio),
+                    o->pos.z);
+                viewtrace_other(at.x, at.y, o->opos.z + mulscale16(o->pos.z - o->opos.z, ratio));
                 break;
             }
         }
@@ -6860,6 +6865,9 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
             t->x -= mulscale16(65536-ratio,ps->pos.x - ps->opos.x);
             t->y -= mulscale16(65536-ratio,ps->pos.y - ps->opos.y);
             t->z -= mulscale16(65536-ratio,ps->pos.z - ps->opos.z);
+            if (ps != g_player[myconnectindex].ps && i == ps->i && !ps->dead_flag &&
+                !ps->transporter_hold && NNB_TrainInSector(ps->cursectnum) < 0)
+                s_netMotion.follow(i, *t, ps->pos.z);
             
             // Dead or frozen?
             if (g_player[s->yvel].ps->dead_flag || s->extra <= 0)

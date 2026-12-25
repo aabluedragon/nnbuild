@@ -1690,7 +1690,22 @@ void Net_CorrectPrediction(void)
     nnb_predictat_t actual;
     Net_PredictWhere(p->pos, p->q16ang, p->q16horiz, &actual);
     // (Always with --zeroping: the weapon is run ahead from what the match made of it.)
-    if (!NNB_PredictCheck(&g_rrPredict, movefifoplc, &actual, g_nnbZeroPing && Net_AsyncPlayer()))
+    bool replay = g_nnbZeroPing && Net_AsyncPlayer();
+    if (!replay && g_rrPredict.cursor > movefifoplc && (unsigned)p->i < MAXSPRITES)
+        for (bssize_t PLAYING_PLAYERS(i))
+        {
+            auto const *other = g_player[i].ps;
+            if (i == myconnectindex || !other || other->dead_flag || (unsigned)other->i >= MAXSPRITES)
+                continue;
+            int const separation = (sprite[p->i].clipdist + sprite[other->i].clipdist) * 4;
+            if (NNB_PredictContact(g_rrPredict, movefifoplc, other->pos.x, other->pos.y, other->pos.z,
+                                   other->opos.x, other->opos.y, separation))
+            {
+                replay = true;
+                break;
+            }
+        }
+    if (!NNB_PredictCheck(&g_rrPredict, movefifoplc, &actual, replay))
         return;
 
     Net_RestartPrediction();

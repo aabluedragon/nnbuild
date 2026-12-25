@@ -64,6 +64,15 @@ struct nnb_spritemotion_t
     {
         if (g_nnbAhead)
             return;
+        double const now = multiplayer ? timerGetFractionalTicks() : 0.;
+        double const elapsed = now - clock.ms;
+        int64_t const advance = (int64_t)tick - clock.tick;
+        current ^= 1;
+        pictures[current].count = 0;
+        if (!clock.valid || elapsed < 0 || elapsed > 2 * tickMs || advance < 0 || advance > 4)
+            pictures[current ^ 1].count = 0;
+        moved = advance > 0;
+        step = fmax(8., elapsed * 8.);
         frameRatio = ratio;
         eyeSector = -1;
         if (!multiplayer || tickMs <= 0)
@@ -72,7 +81,7 @@ struct nnb_spritemotion_t
             delta = 0;
             return;
         }
-        delta = NNB_FlightStep(clock, tick, timerGetFractionalTicks(), tickMs, ratio) - ratio;
+        delta = NNB_FlightStep(clock, tick, now, tickMs, ratio) - ratio;
     }
 
     int flight(int ratio) const { return g_nnbAhead ? ratio : ratio + delta; }
@@ -105,7 +114,93 @@ struct nnb_spritemotion_t
         return blended;
     }
 
+    // Two ticks can arrive together just as a running opponent stops.
+    // Both endpoints then contain the stopped position. No interpolation
+    // ratio can recover the missing movement. Keep the last picture for
+    // a short, bounded approach on the same side of the walls.
+    template <typename Body>
+    void follow(int id, Body &body) { follow(id, body, body.z); }
+
+    // Some games bob the feet below the floor. Use the player's eye
+    // height for the horizontal clearance test in those games.
+    template <typename Body>
+    void follow(int id, Body &body, int z)
+    {
+        if (!clock.valid || g_nnbAhead || id < 0)
+            return;
+        auto const point = observed(id, body.sectnum, body.x, body.y, z);
+        auto &out = pictures[current];
+        int const index = out.find(id);
+        if (index < picture_t::capacity)
+        {
+            out.entries[index] = {id, (int)body.sectnum, point, point.x != body.x || point.y != body.y};
+            if (index == out.count)
+                ++out.count;
+        }
+        body.x = point.x;
+        body.y = point.y;
+    }
+
+    // Contacts, mirrors and the sprite pass all read the same previous
+    // picture. Diagnostics can inspect a point without recording it.
+    vec3_t observed(int id, int sect, int x, int y, int z) const
+    {
+        vec3_t const target{x, y, z};
+        if (!clock.valid || g_nnbAhead || (unsigned)sect >= (unsigned)numsectors)
+            return target;
+        auto const &previous = pictures[current ^ 1];
+        int const index = previous.find(id);
+        if (index == previous.count)
+            return target;
+        auto const &last = previous.entries[index];
+        if (last.sect != sect || (!moved && !last.catchingUp))
+            return target;
+        auto const &p = last.point;
+        int64_t const dx = (int64_t)x - p.x, dy = (int64_t)y - p.y;
+        if (!nnb_contact_t::continuous(dx, dy, (int64_t)z - p.z))
+            return target;
+        int64_t const length2 = dx * dx + dy * dy;
+        if (length2 <= step * step || (!last.catchingUp && length2 <= 64 * 64))
+            return target;
+
+        // Never hold the sprite back by more than 192 units. If the eye
+        // has moved toward the player, keep the same clearance as player().
+        double const length = sqrt((double)length2);
+        double const remaining = fmin(length - step, 192.) / length;
+        int32_t nx = x - (int32_t)(dx * remaining), ny = y - (int32_t)(dy * remaining);
+        if (eyeSector == sect && llabs((int64_t)z - eye.z) < (64 << 8))
+        {
+            int64_t const back = NNB_ContactFraction((int64_t)x - eye.x, (int64_t)y - eye.y,
+                                                       nx - x, ny - y, 65536, clearance);
+            nx = x + ((back * (nx - x)) >> 16);
+            ny = y + ((back * (ny - y)) >> 16);
+        }
+        if (inside(nx, ny, sect) != 1 || z < getceilzofslope(sect, nx, ny) || z > getflorzofslope(sect, nx, ny)
+            || !cansee(x, y, z, sect, nx, ny, z, sect))
+            return target;
+        return {nx, ny, z};
+    }
+
 private:
+    struct picture_t
+    {
+        struct entry_t { int id, sect; vec3_t point; bool catchingUp; };
+        enum { capacity = 32 };
+        entry_t entries[capacity];
+        int count;
+
+        int find(int id) const
+        {
+            for (int i = 0; i < count; ++i)
+                if (entries[i].id == id)
+                    return i;
+            return count;
+        }
+    } pictures[2]{};
+    int current = 0;
+    double step = 0.;
+    bool moved = false;
+
     static int extend(int blended, int ratio, int sect, vec3_t const &pos, vec3_t const &old,
                       int64_t dx, int64_t dy, int64_t dz)
     {

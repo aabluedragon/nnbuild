@@ -995,6 +995,8 @@ nnb_contact_t G_RRPlayerViewContact(int index)
     vec3_t pos;
     if (G_RiderPosition(index, pos))
         body.x = pos.x, body.y = pos.y;
+    else if (!p.transporter_hold)
+        s_netMotion.follow(p.i, body, p.pos.z);
     return body;
 }
 
@@ -1441,15 +1443,17 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
             NNB_TraceEdge(viewtrace_file(), CAMERA(sect));
             for (bssize_t PLAYING_PLAYERS(op))
             {
-                if (op == myconnectindex)
+                if (op == myconnectindex || !g_player[op].ps || (unsigned)g_player[op].ps->i >= MAXSPRITES)
                     continue;
                 auto const *o = g_player[op].ps;
                 int const ratio = s_netMotion.player(smoothRatio, o->cursectnum, o->pos, o->opos);
                 vec3_t pos;
                 bool const riding = G_RiderPosition(op, pos);
-                viewtrace_other(riding ? pos.x : o->opos.x + mulscale16(o->pos.x - o->opos.x, ratio),
-                                riding ? pos.y : o->opos.y + mulscale16(o->pos.y - o->opos.y, ratio),
-                                o->opos.z + mulscale16(o->pos.z - o->opos.z, ratio));
+                auto const at = s_netMotion.observed(o->i, o->cursectnum,
+                    riding ? pos.x : o->opos.x + mulscale16(o->pos.x - o->opos.x, ratio),
+                    riding ? pos.y : o->opos.y + mulscale16(o->pos.y - o->opos.y, ratio),
+                    o->pos.z);
+                viewtrace_other(at.x, at.y, o->opos.z + mulscale16(o->pos.z - o->opos.z, ratio));
                 break;
             }
         }
@@ -5260,7 +5264,8 @@ default_case1:
             int const ratio = ps == g_player[myconnectindex].ps ? smoothratio
                 : s_netMotion.player(smoothratio, ps->cursectnum, ps->pos, ps->opos);
             vec3_t pos;
-            if ((g_netServer || numplayers > 1) && G_RiderPosition(P_GetP(pSprite), pos))
+            bool const riding = (g_netServer || numplayers > 1) && G_RiderPosition(P_GetP(pSprite), pos);
+            if (riding)
             {
                 t->x = pos.x;
                 t->y = pos.y;
@@ -5271,6 +5276,8 @@ default_case1:
                 t->y -= mulscale16(65536-ratio,ps->pos.y-ps->opos.y);
             }
             t->z = ps->opos.z + mulscale16(ratio,ps->pos.z-ps->opos.z) + (40<<8);
+            if (!riding && ps != g_player[myconnectindex].ps && i == ps->i && !ps->dead_flag && !ps->transporter_hold)
+                s_netMotion.follow(i, *t, ps->pos.z);
 
             if (RR)
             {

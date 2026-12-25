@@ -357,7 +357,26 @@ CorrectPrediction(int actualfifoplc)
 
     nnb_predictat_t actual;
     PredictWhere(&Player[myconnectindex], &actual);
-    if (!NNB_PredictCheck(&SwPredict, actualfifoplc + 1, &actual, false))
+    int const ran = actualfifoplc + 1;
+    bool contact = false;
+    if (SwPredict.cursor > ran)
+    {
+        short i;
+        TRAVERSE_CONNECT(i)
+        {
+            auto *other = Player + i;
+            if (i == myconnectindex || !other->SpriteP || PlayerSpectates(other) || TEST(other->Flags, PF_DEAD))
+                continue;
+            int const separation = (Player[myconnectindex].SpriteP->clipdist + other->SpriteP->clipdist) * 4;
+            if (NNB_PredictContact(SwPredict, ran, other->posx, other->posy, other->posz,
+                                   other->oposx, other->oposy, separation))
+            {
+                contact = true;
+                break;
+            }
+        }
+    }
+    if (!NNB_PredictCheck(&SwPredict, ran, &actual, contact))
         return;
 
     viewtrace_correction(actualfifoplc);

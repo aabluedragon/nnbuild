@@ -63,6 +63,26 @@ static int getceilzofslope(int, int, int) { return -4096; }
 
 static void testPlayerContact()
 {
+    // At 120 ms RTT the confirmed SW position was correct at tick 263.
+    // The pending path had already run through the approaching opponent.
+    nnb_predict_t pending{};
+    NNB_PredictReset(&pending, 263);
+    NNB_PredictAdvance(&pending, 272, [](int tick, nnb_predictat_t *at) {
+        at->x = -1425 - (tick - 262) * 169;
+        at->z = -14848;
+    });
+    assert(NNB_PredictContact(pending, 263, -2660, 0, -14848, -2832, 0, 512));
+    assert(!NNB_PredictContact(pending, 272, -2660, 0, -14848, -2832, 0, 512));
+    assert(!NNB_PredictContact(pending, 263, -2660, 0, 16384, -2832, 0, 512));
+    assert(!NNB_PredictContact(pending, 263, INT32_MIN, 0, -14848, INT32_MAX, 0, 512));
+    // A stationary body one unit beyond the last point needs no work.
+    assert(!NNB_PredictContact(pending, 263, -3459, 0, -14848, -3459, 0, 512));
+    assert(NNB_PredictContact(pending, 263, -3459, 0, -14848, -3460, 0, 512));
+    // Check an intermediate point also, but ignore obsolete ring entries.
+    assert(NNB_PredictContact(pending, 263, -1932, 0, -14848, -1932, 0, 128));
+    pending.tick[265 & (NNB_PREDICT_RING - 1)] = 9;
+    assert(!NNB_PredictContact(pending, 263, -1932, 0, -14848, -1932, 0, 128));
+
     // Blood. The client saw a player at (589,241) approaching (1237,512).
     // Two ticks of velocity placed the player at (865,355), already inside
     // the local player's clip square. Both clip distances were 48.
@@ -320,6 +340,75 @@ static void testCameraContact()
         }
         assert(x == -451 * sign && y == 565 && hypot(x - px, y - py) <= 48);
     }
+}
+
+static void testRunningStop()
+{
+    // At 120 ms RTT the opponent in Duke moved from -1892 to -1720
+    // between ticks 215 and 217. On 217 both endpoints were -1720.
+    // Turn the run along Y to keep it inside this test's narrow sector.
+    double const tick = 1000. / 30;
+    nnb_spritemotion_t motion;
+    frameMs = 1000.;
+    motion.begin(true, 215, tick, 65536);
+    nnb_contact_t body{9140, -1892, -256, 14, 64, 1};
+    motion.follow(42, body);
+    int last = body.y;
+    for (double dt : { 5.2, 2.1, 4.2, 4.2, 5.7, 2.7 })
+    {
+        frameMs += dt;
+        motion.begin(true, 217, tick, 0);
+        body.y = -1720;
+        motion.follow(42, body);
+        assert(body.x == 9140 && (body.y > last || last == -1720) && body.y - last <= 8 * dt + 1);
+        assert(body.y <= -1720);
+        last = body.y;
+        motion.camera(9140, last + 320, -2048, 14, 64);
+        auto const point = motion.observed(42, 14, 9140, -1720, -256);
+        assert(point.y == last);
+        tspritetype mirror{9140, -1720, -256, 14};
+        motion.follow(42, mirror);
+        assert(mirror.y == last);
+        assert(motion.observed(43, 14, 9140, -1720, -256).y == -1720);
+    }
+    assert(last == -1720);
+
+    frameMs += 4;
+    motion.begin(true, 219, tick, 0);
+    assert(motion.observed(42, 13, 9140, -1500, -256).y == -1500);  // different sector
+    assert(motion.observed(42, 14, 9140, 0, -256).y == 0);         // teleport
+    assert(motion.observed(42, 14, 9140, -1500, 32).y == -1500);   // floor
+    assert(motion.observed(42, 14, 9140, -1500, -4600).y == -1500);
+    assert(motion.observed(42, 14, 9140, -1220, -256).y == -1412); // backstop
+    g_nnbAhead = 1;
+    assert(motion.observed(42, 14, 9140, -1500, -256).y == -1500);
+    g_nnbAhead = 0;
+    // The correction would put a retreating opponent inside our view.
+    motion.camera(9140, -1900, -2048, 14, 64);
+    assert(motion.observed(42, 14, 9140, -1500, -256).y >= -1516);
+    // A trace and a speculative pass cannot keep a departed player alive.
+    frameMs += 4;
+    motion.begin(true, 221, tick, 0);
+    assert(motion.observed(42, 14, 9140, -1500, -256).y == -1500);
+    body.x = 8880;
+    motion.follow(42, body);
+    frameMs += 4;
+    motion.begin(true, 222, tick, 0);
+    assert(motion.observed(42, 14, 9140, -1720, -256).x == 9140);  // wall
+    body.x = 9140;
+    motion.follow(42, body);
+    frameMs += 200;
+    motion.begin(true, 224, tick, 0);
+    assert(motion.observed(42, 14, 9140, -1500, -256).y == -1500);
+    // Redneck's foot bob put the sprite below the floor. Trace the
+    // horizontal path at eye height and preserve the original bob.
+    body.z = 478;
+    motion.follow(42, body, -2048);
+    frameMs += 4;
+    motion.begin(true, 226, tick, 0);
+    body.y = -1548;
+    motion.follow(42, body, -2048);
+    assert(body.y == -1688 && body.z == 478);
 }
 
 static void testFlight()
@@ -1780,6 +1869,7 @@ int main()
     testCameraEdge();
     testPlayerContact();
     testCameraContact();
+    testRunningStop();
     testFlight();
     testFrameInput();
     testClockSlew();

@@ -24,6 +24,7 @@
 
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "nnbtickinput.h"
 #include "nnbstreamtiming.h"
@@ -72,6 +73,28 @@ typedef struct
     uint32_t corrections;                   // how many times the copy started again
     uint32_t misses;                        // how many ticks it had the player wrong
 } nnb_predict_t;
+
+// A correct position on the confirmed tick says nothing about an opponent
+// who has just moved into our outstanding inputs. Check the whole pending
+// route, including a turn or a step back. Allow one more stride of approach.
+static inline bool NNB_PredictContact(nnb_predict_t const &p, int32_t ran, int x, int y, int z,
+                                      int oldX, int oldY, int separation)
+{
+    int64_t const dx = llabs((int64_t)x - oldX), dy = llabs((int64_t)y - oldY);
+    int64_t const stride = dx > dy ? dx : dy;
+    int64_t const range = separation + (stride < 256 ? stride : 256);
+    for (int32_t t = p.cursor, n = 0; t > ran && n < NNB_PREDICT_RING; ++n)
+    {
+        int const slot = --t & (NNB_PREDICT_RING - 1);
+        if (p.tick[slot] != t)
+            continue;
+        auto const &at = p.at[slot];
+        if (llabs((int64_t)at.x - x) <= range && llabs((int64_t)at.y - y) <= range &&
+            llabs((int64_t)at.z - z) < (64 << 8))
+            return true;
+    }
+    return false;
+}
 
 // Nothing predicted; the next tick to predict is <tick> (a new level, a late
 // join: the game's tick count starts again).

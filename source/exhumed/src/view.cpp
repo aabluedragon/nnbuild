@@ -128,7 +128,10 @@ nnb_contact_t ExNet_PlayerViewContact(int i)
 {
     auto const &s = sprite[i];
     auto const &p = s_kexSpritePose[i];
-    return nnb_contact_t::at(s, {s.x, s.y, s.z}, {p.x, p.y, p.z}, RemotePlayerRatio(i));
+    auto body = nnb_contact_t::at(s, {s.x, s.y, s.z}, {p.x, p.y, p.z}, RemotePlayerRatio(i));
+    if (p.valid && p.sectnum == s.sectnum)
+        s_netMotion.follow(i, body);
+    return body;
 }
 
 static constexpr int kKexSpriteInterpolationMaxDelta = 8192;
@@ -483,6 +486,8 @@ static void analyzesprites()
         t.x = pose.x + mulscale16(dx, ratio);
         t.y = pose.y + mulscale16(dy, ratio);
         t.z = pose.z + mulscale16(dz, ratio);
+        if (t.statnum == 100 && nSprite != nPlayerSprite)
+            s_netMotion.follow(nSprite, t);
         t.ang = (int16_t)angle_interpolate16(pose.ang, t.ang, s_kexSpriteSmoothRatio);
 
         // Prove a real renderer copy, not its authoritative sprite, blended
@@ -915,8 +920,9 @@ static void DrawView_(int smoothRatio)
                 continue;
             auto const &o = s_kexSpritePose[i];
             int const ratio = RemotePlayerRatio(i);
-            viewtrace_other(o.x + mulscale16(sprite[i].x - o.x, ratio), o.y + mulscale16(sprite[i].y - o.y, ratio),
-                            o.z + mulscale16(sprite[i].z - o.z, ratio));
+            auto const at = s_netMotion.observed(i, sprite[i].sectnum, o.x + mulscale16(sprite[i].x - o.x, ratio),
+                o.y + mulscale16(sprite[i].y - o.y, ratio), o.z + mulscale16(sprite[i].z - o.z, ratio));
+            viewtrace_other(at.x, at.y, at.z);
             break;
         }
 

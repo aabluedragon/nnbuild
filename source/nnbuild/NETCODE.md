@@ -2532,6 +2532,22 @@ before accepting the result. Finish the correction even if the opponent
 leaves the sector or disconnects. A long pause or teleport starts a new
 camera history.
 
+Shadow Warrior and Redneck Rampage check pending movement against
+other players even when the predicted position on the confirmed tick
+was correct. If an opponent has stepped into the pending path, the
+client repeats those movement inputs with the new blocking position.
+This keeps a head-on charge from passing through a player and then
+coming back from the other side.
+
+An opponent can stop on the first of two ticks that arrive together.
+Both interpolation endpoints then hold the stopped position.
+`nnb_spritemotion_t` keeps the previous picture for one frame and
+limits a sudden horizontal change until the sprite catches up. The
+camera and mirror passes use the same history. Corrections stay within
+192 units, in the same sector and in sight of the destination. A
+missing player, a large jump or a pause discards that history. Hit
+detection and world positions always use the simulation.
+
 Blood predicts a nearby opponent's blocking sprite for up to three
 input ticks. During a push the velocity can stay high while a blocked
 axis has stopped moving. Limit movement to the smaller of velocity and

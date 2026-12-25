@@ -8544,6 +8544,13 @@ PlayerSpawnPosition(PLAYERp pp)
     case MULTI_GAME_COOPERATIVE:
         // start your assigned spot
         spawn_sprite = headspritestat[STAT_CO_OP_START + pos_num];
+        // Maps with just a co-op start zero can still have free WangBang
+        // starts. Use one before falling back to the occupied start.
+        if (spawn_sprite < 0)
+        {
+            pos_num = SearchSpawnPosition(pp, pos_num);
+            spawn_sprite = headspritestat[STAT_MULTI_START + pos_num];
+        }
         break;
     }
 

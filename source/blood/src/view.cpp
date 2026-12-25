@@ -4265,13 +4265,16 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
             LOCATION *pPrevLoc = &gPrevSpriteLoc[nSprite];
             bool const flying = pTSprite->statnum == kStatProjectile || pTSprite->statnum == kStatFX;
             int ratio = worldSpriteRatio;
+            bool const remote = !flying && IsPlayerSprite(pTSprite) && gMe && gMe->pSprite != &sprite[nSprite];
             if (flying && flight != ratio)
                 ratio = NNB_FlightRatio(*pTSprite, pPrevLoc->x, pPrevLoc->y, pPrevLoc->z, flight);
-            else if (IsPlayerSprite(pTSprite) && gMe && gMe->pSprite != &sprite[nSprite])
+            else if (remote)
                 ratio = viewRemotePlayerRatio(nSprite);
             pTSprite->x = interpolate(pPrevLoc->x, pTSprite->x, ratio);
             pTSprite->y = interpolate(pPrevLoc->y, pTSprite->y, ratio);
             pTSprite->z = interpolate(pPrevLoc->z, pTSprite->z, ratio);
+            if (remote)
+                s_netMotion.follow(nSprite, *pTSprite);
             pTSprite->ang = pPrevLoc->ang+mulscale16(((pTSprite->ang-pPrevLoc->ang+1024)&2047)-1024, worldSpriteRatio);
         }
         if (!VanillaMode())
@@ -5507,7 +5510,10 @@ void viewDrawScreen(void)
                         {
                             auto const &s = *gPlayer[p].pSprite;
                             auto const &o = gPrevSpriteLoc[s.index];
-                            block(nnb_contact_t::at(s, {s.x, s.y, s.z}, {o.x, o.y, o.z}, viewRemotePlayerRatio(s.index)));
+                            auto other = nnb_contact_t::at(s, {s.x, s.y, s.z}, {o.x, o.y, o.z}, viewRemotePlayerRatio(s.index));
+                            if (gViewInterpolate && TestBitString(gInterpolateSprite, s.index) && !(s.flags & 512))
+                                s_netMotion.follow(s.index, other);
+                            block(other);
                         }
                 });
             }
@@ -5573,7 +5579,9 @@ void viewDrawScreen(void)
                     continue;
                 auto const &o = gPrevSpriteLoc[s->index];
                 int const ratio = viewRemotePlayerRatio(s->index);
-                viewtrace_other(interpolate(o.x, s->x, ratio), interpolate(o.y, s->y, ratio), interpolate(o.z, s->z, ratio));
+                auto const at = s_netMotion.observed(s->index, s->sectnum,
+                    interpolate(o.x, s->x, ratio), interpolate(o.y, s->y, ratio), interpolate(o.z, s->z, ratio));
+                viewtrace_other(at.x, at.y, at.z);
                 break;
             }
         viewUpdateShake();
