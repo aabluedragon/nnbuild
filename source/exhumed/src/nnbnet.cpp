@@ -2131,7 +2131,7 @@ static void ExNet_Pump(bool playing = false)
     while (!s_lateGoHold && (len = ExNet_Recv(&from, s_packbuf)) > 0)
         ExNet_HandlePacket(from, s_packbuf, len);
 
-    if (char const *reason = mmulti_hostclosed(playing))
+    if (char const *reason = mmulti_hostclosed(playing, s_lateJoiner))
         ExNet_ReturnToMenu(reason);
 }
 

@@ -898,9 +898,10 @@ void Net_LagUpdate(void)
 // More than one player can leave before the next game tick. Host
 // requests and received departures each retain their reliable order.
 struct PendingKick { int32_t slot; char reason[32]; };
-struct PendingDrop { int32_t slot, tick; uint16_t mask; };
+struct PendingDrop { int32_t slot, tick; uint16_t mask; bool beforeJoin; };
 static std::deque<PendingKick> g_pendingKicks;
 static std::deque<PendingDrop> g_pendingDrops;
+static int32_t Net_LateJoinDrop(uint16_t remaining);
 
 static bool Net_RemovalPending(int32_t slot)
 {
@@ -1124,17 +1125,26 @@ void Net_MasterCheckDrop(void)
     // roster change lands identically without needing a ready barrier.
     int32_t const dropTick = movefifosendplc;
 
-    nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
-    NNB_Put8(&w, PACKET_TYPE_DROP_PLAYER);
-    NNB_Put8(&w, slot);
-    NNB_Put16(&w, Net_ConnectedMask() & ~(1 << slot));
-    NNB_Put32(&w, dropTick);
-    // Why, for the player who goes (Net_RemovedWhy). Players of 1.0.32 and
-    // before read the fields above only, and take no harm from more.
-    NNB_PutText(&w, kick.reason, sizeof(kick.reason));
+    uint16_t const remaining = Net_ConnectedMask() & ~(1u << slot);
+    int32_t const joiner = Net_LateJoinDrop(remaining);
+    auto sendDrop = [&](int32_t to, uint16_t mask)
+    {
+        nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
+        NNB_Put8(&w, PACKET_TYPE_DROP_PLAYER);
+        NNB_Put8(&w, slot);
+        NNB_Put16(&w, mask);
+        NNB_Put32(&w, dropTick);
+        // Players of 1.0.32 and before read the fields above only.
+        NNB_PutText(&w, kick.reason, sizeof(kick.reason));
+        mmulti_sendpacket(to, (unsigned char *)packbuf, w.len);
+    };
     for (int32_t i = 0; i < numplayers; i++)
         if (i != myconnectindex && g_player[i].connected)
-            mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
+            sendDrop(i, remaining);
+    // Older clients drain the queue only after GO. Include the reserved
+    // slot in their copy so they cannot remove themselves on the first tick.
+    if (joiner >= 0)
+        sendDrop(joiner, remaining | (1u << joiner));
 
     Net_ApplyRemoval(slot, kick.reason);
     mmulti_dropslot(slot);
@@ -1256,12 +1266,16 @@ void Net_MasterCheckTimeouts(void)
 // Apply all those due before checking whose input the next tick needs.
 // A new board interrupts the old tick sequence, so finish the old roster
 // before the new player starts are allocated.
-static void Net_ApplyPendingDrops(bool changingLevel)
+enum class DropPhase { Playing, CatchingUp, ChangingLevel };
+
+static void Net_ApplyPendingDrops(DropPhase phase)
 {
     while (!g_pendingDrops.empty())
     {
         auto const drop = g_pendingDrops.front();
-        if (!changingLevel && movefifoplc < drop.tick)
+        if (phase != DropPhase::ChangingLevel && movefifoplc < drop.tick)
+            break;
+        if (phase == DropPhase::CatchingUp && !drop.beforeJoin)
             break;
         g_pendingDrops.pop_front();
         Net_ApplyConnectedMask(drop.mask);
@@ -1271,7 +1285,7 @@ static void Net_ApplyPendingDrops(bool changingLevel)
 
 void Net_PeerCheckDrop(void)
 {
-    Net_ApplyPendingDrops(false);
+    Net_ApplyPendingDrops(DropPhase::Playing);
 }
 
 static void Net_DropLaggard(int32_t slot)
@@ -2219,8 +2233,8 @@ void Net_ParsePackets(void)
     Net_ParsePackets_();
     --g_nnbLocalDepth;
     if (!g_gameQuit && !netQuitSend && !g_netReconnectPending && !contentReconnectPending)
-        if (char const *reason = mmulti_hostclosed(ready2send && (ud.gm & MODE_GAME) && !g_lateJoinFreeze
-                                                   && (!g_netLateJoiner || g_netLateJoiner == 2)))
+        if (char const *reason = mmulti_hostclosed(ready2send && (ud.gm & MODE_GAME) && !g_lateJoinFreeze,
+                                                   g_netLateJoiner && g_netLateJoiner != 2))
             Net_LaunchMenu(reason);
 }
 
@@ -2683,14 +2697,22 @@ static void Net_ParsePackets_(void)
                     char why[32] = "";
                     if (NNB_ReadLeft(&r) >= (int)sizeof(why))
                         NNB_GetText(&r, why, sizeof(why));
-                    G_GameExit(Net_RemovedWhy(why));
+                    // Keep the reason visible when the player returns to the menu.
+                    Net_LaunchMenu(Net_RemovedWhy(why));
                     break;
                 }
 
                 // Apply at the master-tagged tick (Net_PeerCheckDrop) so every
                 // machine removes the player on the identical tick.
                 if (g_pendingDrops.size() < MAXPLAYERS)
-                    g_pendingDrops.push_back({slot, dropTick, dropMask});
+                {
+                    // The ordered channel can deliver departures on either
+                    // side of GO at the very same tick. The snapshot doesn't
+                    // include our own slot until we apply GO.
+                    bool const beforeJoin = (g_netLateJoiner == 1 || g_netLateJoiner == 3) && lateJoinGoSlot < 0;
+                    uint16_t const mask = beforeJoin ? dropMask & ~(1u << myconnectindex) : dropMask;
+                    g_pendingDrops.push_back({slot, dropTick, mask, beforeJoin});
+                }
                 g_netLagActive = 0;
                 g_netLagMask = 0;
                 break;
@@ -2757,7 +2779,7 @@ static void Net_ParsePackets_(void)
                 if (vote.level != -1 || vote.episode != -1 || vote.starter != -1)
                     G_AddUserQuote("VOTE SUCCEEDED");
 
-                Net_ApplyPendingDrops(true);
+                Net_ApplyPendingDrops(DropPhase::ChangingLevel);
                 // Non-menu versions of these variables are handled by G_EnterLevel
                 ud.m_level_number   = level;
                 ud.m_volume_number  = volume;
@@ -3685,8 +3707,8 @@ void Net_LateJoinCatchUp(void)
     while (!lateJoinTicks.empty() && lateJoinTicks.front().tick == movefifoplc
            && !(lateJoinGoTick >= 0 && movefifoplc >= lateJoinGoTick) && timerGetTicks() - start < 40)
     {
+        Net_ApplyPendingDrops(DropPhase::CatchingUp);
         ljtick_t const &t = lateJoinTicks.front();
-        int32_t i;
         for (int32_t p = 0; p < MAXPLAYERS; p++)
             if (t.mask & (1u << p))
             {
@@ -3695,8 +3717,9 @@ void Net_LateJoinCatchUp(void)
             }
         lateJoinTicks.pop_front();
         G_LateJoinSimTick();
-        (void)i;
     }
+    // A departure at the admission tick need not have an input after it.
+    Net_ApplyPendingDrops(DropPhase::CatchingUp);
     if (!lateJoinTicks.empty() && lateJoinTicks.front().tick != movefifoplc
         && !(lateJoinGoTick >= 0 && movefifoplc >= lateJoinGoTick))
     {
@@ -4086,6 +4109,21 @@ static void Net_LateJoinForwardInputs(int32_t slot)
         mmulti_sendpacket(slot, (unsigned char *)packbuf, w.len);
         ljs.fwdNext += count;
     }
+}
+
+// A snapshot may be in flight when an existing player leaves. Finish
+// forwarding the ticks *before* the removal with the original roster,
+// then put the departure and all subsequent input on the same ordered
+// channel. Before a snapshot exists the save already covers the change.
+static int32_t Net_LateJoinDrop(uint16_t remaining)
+{
+    int32_t const joiner = Net_LateJoinStreamSlot();
+    if (joiner >= 0)
+    {
+        Net_LateJoinForwardInputs(joiner);
+        ljs.mask = remaining;
+    }
+    return joiner;
 }
 
 // Host, every frame from the newcomer's answer to its coming in: the next

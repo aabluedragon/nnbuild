@@ -24,6 +24,7 @@
 #             STOP=gather holds the first client for 24 seconds before
 #             filling the roster for a simultaneous four-slot start.
 #             STOP=kicks removes two players together during a level change.
+#             STOP=transfer removes two players while a third receives the game state.
 #             STOP=rotate tests level changes across a slot handoff.
 #             ROTATE_EARLY=1 changes maps before the host detects the loss.
 #             ROTATE_EARLY=2 drops two clients at the same time.
@@ -219,6 +220,43 @@ check_slots() (
         cmp "$T/host/maps/first.map" "$T/filled/first.map" || exit 1
         expect filled "starting on the host's map first[.]map"
     fi
+    if [[ $mode == shutdown && $stop == transfer ]]; then
+        join_cmd SECOND $((port + 2)) "$port"
+        launch second "$B" -usecwd "${ma[@]}" "${join[@]}"
+        expect second "$entered"
+        # Delay only the newcomer. Neither the host nor the players who
+        # leave should have to wait for this transfer to finish.
+        local proxy=$((port + 4))
+        python3 "$ROOT/tests/sw/udp_delay.py" "$proxy" "$port" 85 120 0 0 > "$T/relay.txt" 2>&1 &
+        sleep .2
+        join_cmd RESIDENT $((port + 3)) "$proxy"
+        launch resident "$B" -usecwd "${ma[@]}" "${join[@]}"
+        expect resident 'first snapshot chunk received'
+        printf 'kick SECOND\nkick FILLED\n' >&"$ctl"
+        expect host 'SECOND was kicked' 5
+        expect host 'FILLED was kicked' 5
+        for who in second filled; do
+            expect "$who" "Returning to the menu: You were removed from the game: the server's operator removed you" 5
+        done
+        expect resident "$entered"
+        # Make sure both removals happened before the admission tick.
+        awk '/was kicked/ { ++n } /RESIDENT.*joined the game in progress/ && n == 2 { ok=1 }
+             END { exit !ok }' "$T/host/out.txt" || exit 1
+        # A final roster alone loses the order of the two removals.
+        # Verify the newcomer played them in order during catch-up.
+        awk '/SECOND left/ { ++n; if (n != 1) exit 1 }
+             /FILLED left/ { ++n; if (n != 2) exit 1 }
+             /Late join: in the match/ { if (n == 2) ok=1 }
+             END { exit !(ok && n == 2) }' "$T/resident/out.txt" || exit 1
+        sleep 3
+        if grep -aEq '[1-9][0-9]* ticks differed|out of sync|input.*out of order' "$T/resident/out.txt"; then
+            echo 'the joining player replayed different ticks'
+            exit 1
+        fi
+        printf 'quit\n' >&"$ctl"
+        stopped
+        exit 0
+    fi
     if [[ $mode == shutdown && $stop == kicks ]]; then
         local survivor change='changelevel 1 2'
         [[ $g == duke ]] && change='changelevel 2'
@@ -408,10 +446,10 @@ run() {   # <game> <mode>
         echo "SKIP $g queue: separate transport"
         return
     fi
-    if [[ $mode == shutdown && ${STOP:-} == kicks ]]; then
+    if [[ $mode == shutdown && ( ${STOP:-} == kicks || ${STOP:-} == transfer ) ]]; then
         case "$g" in
             duke|ionfury|nam|ww2gi) ;;
-            *) echo "SKIP $g kicks: requires the Duke server kick command"; return;;
+            *) echo "SKIP $g $STOP: requires the Duke server kick command"; return;;
         esac
     fi
     T="$WORK/$g-$mode-$(date +%H%M%S)"; rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
@@ -425,7 +463,7 @@ run() {   # <game> <mode>
     if [ "$slots" -lt 4 ]; then slots=4; fi
     if [[ $mode == queue || $mode == shutdown ]]; then
         slots=2
-        if [[ $mode == shutdown && ( ${STOP:-} == gather || ${STOP:-} == rotate || ${STOP:-} == kicks ) ]]; then slots=4; fi
+        if [[ $mode == shutdown && ( ${STOP:-} == gather || ${STOP:-} == rotate || ${STOP:-} == kicks || ${STOP:-} == transfer ) ]]; then slots=4; fi
     elif [[ $mode != update && $mode != skins && -n $LINK ]]; then
         set -- $LINK
         jp=$((port + 2))

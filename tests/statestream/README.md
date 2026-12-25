@@ -82,11 +82,19 @@ For Duke, Ion Fury, NAM and WWII GI, `STOP=kicks` sends two kicks in one
 console read and changes level during a simulated slow client frame.
 Both departures must arrive before the first tick of the new map.
 
+For the same four games, `STOP=transfer` delays a third player's
+connection by 85 ms each way. After the first snapshot chunk arrives,
+the host kicks both active players in reverse slot order. The newcomer
+must replay the two departures in that order before entering the game
+and then receive state updates without differing ticks. This check needs
+a client and server with the 1.0.76 transfer fix.
+
 ```sh
 export NNB_DATA="$HOME/dev/build247/data"
 STOP=rotate bash tests/statestream/run.sh shutdown
 ROTATE_EARLY=1 STOP=rotate bash tests/statestream/run.sh shutdown
 STOP=kicks bash tests/statestream/run.sh duke shutdown
+STOP=transfer bash tests/statestream/run.sh duke shutdown
 for stop in lobby gather quit INT TERM lost; do
     STOP=$stop bash tests/statestream/run.sh shutdown || exit 1
 done

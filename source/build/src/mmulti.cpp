@@ -1499,7 +1499,7 @@ int mmulti_endhost(void)
     return 1;
 }
 
-const char *mmulti_hostclosed(int playing)
+const char *mmulti_hostclosed(int playing, int joining)
 {
     if (!nethost || !netready || net_imhost() || networkmode != MMULTI_MODE_MS)
         return nullptr;
@@ -1507,11 +1507,16 @@ const char *mmulti_hostclosed(int playing)
     if (!hostClosed && nnb_webnet_state() == 3)
         return "Lost connection to the server.";
 #endif
+    // A staged client has no player to receive a removal packet yet.
+    // A dropped connection ends its transfer immediately. In the match
+    // the game still needs to read the host's specific kick/ban reason.
+    if (joining && !hostClosed && slotgone[connecthead])
+        return "The server closed the connection.";
     // Keep ENet's longer timeout for level loads and joins. During play
     // either ticks or snapshots keep arriving even on an idle player.
     // Don't charge the server for time this client didn't pump events
     // (suspended tab, changing renderer, loading a level).
-    if (!playing)
+    if (!playing || joining)
         hostPoll = 0;
     else if (!hostClosed)
     {

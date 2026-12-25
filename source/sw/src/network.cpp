@@ -2403,7 +2403,7 @@ getpackets(void)
 
     if (!QuitFlag && !MultiPlayQuitFlag)
     {
-        if (char const *reason = mmulti_hostclosed(ready2send))
+        if (char const *reason = mmulti_hostclosed(ready2send, SW_NetIsLateJoiner()))
         {
 #ifdef __EMSCRIPTEN__
             mmulti_webrestart("menu", reason);

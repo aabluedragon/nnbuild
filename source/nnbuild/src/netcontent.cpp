@@ -781,7 +781,7 @@ bool Net_BootstrapContent(void)
         if ((length = mmulti_getpacket_sized(&slot, reinterpret_cast<unsigned char *>(packet), sizeof(packet))) > 0 &&
             slot == connecthead)
             Net_HandleContentPacket(slot, packet, length);
-        else if ((failure = mmulti_hostclosed(0)) != nullptr)
+        else if ((failure = mmulti_hostclosed(0, 1)) != nullptr)
             break;
         else
 #ifdef __EMSCRIPTEN__

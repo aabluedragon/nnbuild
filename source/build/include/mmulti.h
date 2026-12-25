@@ -147,7 +147,8 @@ const char *mmulti_connecterror(void);
 int mmulti_endhost(void);
 // During active play the host sends game packets each tick. Pass 0 in a
 // lobby, during a transfer or at a level barrier where silence is normal.
-const char *mmulti_hostclosed(int playing);
+// Set joining while waiting for initial content or a late-join snapshot.
+const char *mmulti_hostclosed(int playing, int joining);
 // A connected player waiting for a place on a full host (1 is next),
 // or -1 while the host is gathering the starting players.
 // While queued the host has answered, so a connection retry is unnecessary.
