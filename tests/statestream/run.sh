@@ -60,6 +60,8 @@
 #   SECS      how long the player stays (default 30)
 #   HOSTOPT   more options for the host (--lockstep, --staterate 20, say)
 #   PORT_BASE the first UDP port used (default: a random one from 28000 on)
+#   REUSE_SLOT=1  rejoin with OTHERS>0 and PLAYER joining before them
+#   OTHER_KEYS    SDL test key sequence for the background players
 #   OTHERS    how many more players are in the match (0 to 6), with nothing wrong
 #             (default 0). They must be fed too, and nothing may differ on
 #             them.
@@ -333,6 +335,12 @@ run() {   # <game> <mode>
         else echo "FAIL $g $mode ($T)"; fail=1; fi
         return
     fi
+    local otherkeys=()
+    if [[ $OTHERS -gt 0 && -n ${OTHER_KEYS:-} ]]; then
+        gcc -shared -fPIC -O1 -o "$T/sdlkeys.so" "$ROOT/tests/menus/sdlkeys.c" \
+            $(sdl2-config --cflags) -lSDL2 -lpthread || exit 1
+        otherkeys=(LD_PRELOAD="$T/sdlkeys.so" NNB_KEYS="$OTHER_KEYS" NNB_KEYLOG=keys.txt)
+    fi
     local hostopt="$HOSTOPT"
     case $mode in
         once) env="NNB_DESYNC_AT=${AT:-300}";;
@@ -343,26 +351,36 @@ run() {   # <game> <mode>
     env="$env NNB_STREAMLOG=1"
     ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + stagger + 12)) \
         env NNB_STREAMLOG=1 "${NNB_HOST_BIN:-$B}" -usecwd "${ma[@]}" "${host[@]:0:2}" $hostopt "${host[@]:2}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/host/status" ) &
-    local hostjob=$! jobs="" i
+    local hostjob=$! jobs="" firstjob="" i
     sleep 8
-    for i in $(seq 1 "$OTHERS"); do
-        mkdir -p "$T/other$i/home"; link_data $g "$T/other$i"
-        join_cmd OTHER$i $((port + 3 + i)) $port
-        ( cd "$T/other$i" && HOME="$T/other$i/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + 6 * (OTHERS - i + 1))) \
-            env NNB_STREAMLOG=1 "$B" -usecwd "${ma[@]}" "${join[@]}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/other$i/status" ) &
-        jobs="$jobs $!"
-        sleep 6
-    done
     join_cmd PLAYER $((port + 1)) $jp
     play() (
         cd "$T/$1" || exit 1
-        HOME="$PWD/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout "$SECS" \
+        HOME="$PWD/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout "${2:-$SECS}" \
             env $env "$B" -usecwd "${ma[@]}" "${join[@]}" < /dev/null > out.txt 2>&1
         echo "exit $?" > status
     )
     if [ "$mode" = rejoin ]; then
         mkdir -p "$T/first/home"; link_data "$g" "$T/first"
-        play first
+        if [[ ${REUSE_SLOT:-0} == 1 && $OTHERS -gt 0 ]]; then
+            # Admit PLAYER first, then active players in higher slots. The
+            # reconnect must decode their inputs from its very first tick.
+            play first $((SECS + stagger)) &
+            firstjob=$!
+        fi
+    fi
+    if [ -n "$firstjob" ]; then sleep 6; fi
+    for i in $(seq 1 "$OTHERS"); do
+        mkdir -p "$T/other$i/home"; link_data $g "$T/other$i"
+        join_cmd OTHER$i $((port + 3 + i)) $port
+        ( cd "$T/other$i" && HOME="$T/other$i/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + 6 * (OTHERS - i + 1))) \
+            env NNB_STREAMLOG=1 "${otherkeys[@]}" "$B" -usecwd "${ma[@]}" "${join[@]}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/other$i/status" ) &
+        jobs="$jobs $!"
+        if [[ -z $firstjob || $i -lt $OTHERS ]]; then sleep 6; fi
+    done
+    join_cmd PLAYER $((port + 1)) $jp
+    if [ "$mode" = rejoin ]; then
+        if [ -n "$firstjob" ]; then wait "$firstjob"; else play first; fi
         local disconnected reconnected
         disconnected=$(wc -l < "$T/host/out.txt")
         sleep 15
@@ -465,6 +483,9 @@ run() {   # <game> <mode>
     # The others: fed, nothing differing on them, all there to the end.
     local o otherBad=0 otherDiffer=0 otherFed=0
     for i in $(seq 1 "$OTHERS"); do
+        if [[ -z $why && -n ${OTHER_KEYS:-} && ! -s $T/other$i/keys.txt ]]; then
+            why="no scripted inputs from player OTHER$i"
+        fi
         o=$(grep -aciE "$SYNCRE" "$T/other$i/out.txt"); otherDiffer=$((otherDiffer + o))
         o=$(num "$(grep -a 'State stream: [0-9]* states came' "$T/other$i/out.txt" | tail -1)" 'taken, [0-9]* late,')
         [ "${o:-0}" -ge $((SECS * 2)) ] && otherFed=$((otherFed + 1))
