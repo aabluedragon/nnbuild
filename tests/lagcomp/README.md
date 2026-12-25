@@ -124,6 +124,15 @@ and the same result lines:
 | `rr.sh` | free (`NNB_DATA/rr-demo`) | co-operative with friendly fire in the first level's yard: the demo takes no map of its own | pistol |
 | `exhumed.sh` | free (`NNB_DATA/exhumed-demo`) | the first level | M-60 (`WEAPON=2`: pistol), with the game's aiming help off (`NNB_TESTNOAIM=1`) |
 
+For Blood, `WEAPON=5`, `8` or `9` switches the check to Napalm, Tesla or Life
+Leech projectiles. The test compares launch ticks, tiles and velocities on
+the host and both clients. Set `BLOOD_DATA` to an installation folder and
+`BLOOD_CLIENT_DATA` to a second one to test different editions together.
+To check the charged dual Tesla shot, run
+`WEAPON=8 ALTFIRE=1 AKIMBO=1 SECS=24 bash tests/lagcomp/blood.sh`.
+Use `SHOT_FRAME_MS=73` to run multiple ticks per picture. A predicted
+missile must hand off on a tick where the shooter actually fired.
+
 Measured at 60 ms each way: Duke 79 to 86% (none without), Shadow Warrior 94
 to 97% (10 to 16% without: the runner's circle is small there), Blood 96%
 (none), Redneck Rampage 88 to 97% (none), Exhumed 95 to 98% (0 to 1%).

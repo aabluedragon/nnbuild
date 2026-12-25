@@ -3244,8 +3244,36 @@ int gZoom = 1024;
 
 int dword_172CE0[16][3];
 
+// Some shareware installations define the Tesla and ecto projectiles
+// without any pixels. The sprite height also sets the collision envelope.
+// Supply a small glow only for an absent tile, after all user art and DEFs.
+static void ensureMissileTile(int type, int width, int height, int r, int g, int b)
+{
+    int const pic = missileInfo[type - kMissileBase].picnum;
+    if (tilesiz[pic].x || tilesiz[pic].y)
+        return;
+
+    auto const animation = picanm[pic];
+    auto *pixels = (uint8_t *)tileCreate(pic, width, height);
+    if (!pixels) return;
+    picanm[pic] = animation;
+    int const white = paletteGetClosestColor(255, 255, 255);
+    int const bright = paletteGetClosestColor(r, g, b);
+    int const rim = paletteGetClosestColor(r/2, g/2, b/2);
+    for (int x = 0; x < width; ++x)
+        for (int y = 0; y < height; ++y)
+        {
+            int const dx = (2*x + 1 - width)*16 / width;
+            int const dy = (2*y + 1 - height)*16 / height;
+            int const d = dx*dx + dy*dy;
+            pixels[x*height+y] = d < 28 ? white : d < 98 ? bright : d < 215 ? rim : 255;
+        }
+}
+
 void viewInit(void)
 {
+    ensureMissileTile(kMissileTeslaRegular, 15, 15, 76, 182, 255);
+    ensureMissileTile(kMissileEctoSkull, 20, 32, 99, 245, 163);
     LOG_F(INFO, "Initializing status bar");
     InitStatusBar();
     FontSet(0, 4096, 0);

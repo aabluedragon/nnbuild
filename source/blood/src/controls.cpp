@@ -182,6 +182,7 @@ void ctrlRadialWeaponMenu(const ControlInfo *pInput, const bool bReset);
 //                        (with NNB_TESTWEAPON: only with that weapon in hand;
 //                        with NNB_TESTFACE: only while there is somebody to
 //                        face, as nobody fires at a screen with nobody on it)
+//   NNB_TESTFIRE=2       uses the same cadence for alternate fire
 //   NNB_TESTWEAPON=<n>   chooses weapon n whenever another one is in hand
 //   NNB_TESTRESPAWN=1    presses "use" while dead (a new life in a bloodbath)
 //   NNB_TESTCROUCH=<n>   crouches for the first half of every <n> inputs
@@ -279,7 +280,12 @@ static void ctrlTestAids(GINPUT &input)
     if (bWeapon && gMe->curWeapon != testWeapon && gMe->nextWeapon != testWeapon && (nInput % 60) == 0)
         gInput.newWeapon = testWeapon;
     if (testFire && ((nInput / 30) & 1) && (!bWeapon || gMe->curWeapon == testWeapon) && (!testFace || bFacing))
-        gInput.buttonFlags.shoot = 1;
+    {
+        if (testFire == 2)
+            gInput.buttonFlags.shoot2 = 1;
+        else
+            gInput.buttonFlags.shoot = 1;
+    }
     if (testFire && testFireLog >= 3 && (nInput % 30) == 0 && lastFireLogInput != nInput)
     {
         lastFireLogInput = nInput;

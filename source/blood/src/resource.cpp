@@ -35,10 +35,11 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "misc.h"
 #include "qheap.h"
 #include "resource.h"
+#include "legacydata.h"
+#include "seq.h"
 
 #if B_BIG_ENDIAN == 1
 #include "qav.h"
-#include "seq.h"
 #include "sound.h"
 #endif
 
@@ -177,6 +178,12 @@ void Resource::Init(const char *filename)
         memset(dict, 0, buffSize * sizeof(DICTNODE));
     }
     Reindex();
+    // Require both signatures. Some original effects IDs overlap the
+    // newer cultist sequences, so looking up the new ID first is unsafe.
+    auto const *player = *Probe(752, "SEQ");
+    auto const *cultist = *Probe(256, "SEQ");
+    legacySequences = player && player->name && !Bstrcasecmp(player->name, "PLAY1I1")
+        && cultist && cultist->name && !Bstrcasecmp(cultist->name, "CULT1I1") && !*Probe(12032, "SEQ");
 #if 0
     if (external)
     {
@@ -724,6 +731,8 @@ DICTNODE *Resource::Lookup(unsigned int id, const char *type)
     //if (strlen(type) > 3) return NULL;
     strcpy(type2, type);
     Bstrupr(type2);
+    if (legacySequences && !Bstrcmp(type2, "SEQ"))
+        id = BloodLegacy::sequence(id);
     return *Probe(id, type2);
 }
 
@@ -857,6 +866,27 @@ void Resource::Read(DICTNODE *n, void *p)
             pSFX->loopStart = B_LITTLE32(pSFX->loopStart);
         }
 #endif
+        // The frame clock controls simulation callbacks (and therefore
+        // random numbers and sprite allocation). Normalize only built-in
+        // resources from the original layout, leaving replacements alone.
+        if (legacySequences && !Bstrcmp(n->type, "SEQ") && n->size >= sizeof(Seq) && n->name)
+        {
+            auto *seq = (Seq *)p;
+            if (seq->nFrames <= 0 || (unsigned)seq->nFrames > (n->size - sizeof(Seq)) / sizeof(SEQFRAME))
+                return;
+            if (!Bstrcmp(n->name, "NFIRE") && seq->nFrames == 6 && seq->ticksPerFrame == 5)
+                seq->ticksPerFrame = 7;
+            else if (!Bstrcmp(n->name, "BEST1M1") && seq->nFrames == 6)
+                seq->flags |= 1;
+            else if (seq->nFrames == 12 && (!Bstrcmp(n->name, "TENT1A1") || !Bstrcmp(n->name, "TENT2A1")))
+            {
+                seq->frames[3].trigger = 1;
+                if (n->name[4] == '1')
+                    seq->frames[6].trigger = 1;
+                else
+                    seq->frames[7].trigger = seq->frames[9].trigger = 1;
+            }
+        }
     }
 }
 

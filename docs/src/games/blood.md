@@ -27,6 +27,13 @@ own copy of the game. The runtime opens these files from it:
 
 If a file named `notblood.pk3` is in a search folder, it is loaded as well.
 
+NNBuild also recognizes the early registered `BLOOD.RFF` with 118 weapon
+animations. It can host and join multiplayer matches on shared levels.
+With that data, Guns Akimbo shows the single Tesla Cannon artwork because
+the early game has no dual Tesla poses. Both guns still fire and consume
+ammo on the same ticks as in later releases. Use matching data for add-ons
+that require actors or resources introduced in later editions.
+
 Episode sets are described by `.ini` files. These three are known by name:
 
 | File | Episode set |

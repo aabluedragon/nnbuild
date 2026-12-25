@@ -34,6 +34,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "db.h"
 #include "dude.h"
 #include "eventq.h"
+#include "globals.h"
 #include "levels.h"
 #include "player.h"
 #include "seq.h"
@@ -123,7 +124,9 @@ static void sub_6FFA0(int, int nXSprite)
                 sfxPlay3DSound(pSprite, 2475, -1, 0);
             pMissile = actFireThing(pSprite, 0, -8000, dz/128-14500, kThingPodGreenBall, (nDist2<<23)/120);
         }
-        if (pMissile)
+        // The earliest registered files have the projectile tile but
+        // no animated sequence for it. Keep the missile and its physics.
+        if (pMissile && gSysRes.Lookup(68, "SEQ"))
             seqSpawn(68, 3, pMissile->extra, -1);
         break;
     case kDudePodFire:

@@ -27,7 +27,12 @@
 #   HOSTOPT    more options for the host
 #   MODES      "on off" (default), or one of them
 #   WEAPON     the shooter's weapon (default 4, the tommy gun; 3 is the shotgun,
-#              whose every pellet is a shot here)
+#              whose every pellet is a shot here). 5 (napalm), 8 (Tesla)
+#              and 9 (life leech) compare actual launches on all peers.
+#   ALTFIRE=1  check the charged Tesla shot
+#   AKIMBO=1   give players Guns Akimbo at their starts
+#   BLOOD_CLIENT_DATA  optionally use another installation on the shooter
+#   SHOT_FRAME_MS      add this much display time per frame on the shooter
 #   AIM=1      the shooter keeps the game's aiming help, which is on unless a
 #              player turns it off (default here: off, cl_autoaim 0)
 # Counted are the shots fired while the other player was in sight and between
@@ -48,18 +53,37 @@ DELAY="${DELAY:-60}"
 port=${PORT_BASE:-$((38000 + RANDOM % 1000))}
 SYNCRE='out of sync|desynchron|state differs'
 rate_on=; rate_off=; fail=0
+projectile=0
+fire=1
+case ${WEAPON:-4} in
+    5) projectile=312;;
+    8) projectile=306; if [[ ${ALTFIRE:-0} == 1 ]]; then projectile=302; fire=2; fi;;
+    9) projectile=315;;
+esac
+if (( projectile )); then
+    export NNB_FIRELOG=${NNB_FIRELOG:-2}
+    HOSTOPT="$HOSTOPT --zeroping=all"
+    MODES=on
+fi
 
 run() {   # on|off
-    local mode=$1 T opt="$HOSTOPT" d f
+    local mode=$1 T opt="$HOSTOPT" d f data="$F"
+    local -a room=() display=()
+    if [[ ${AKIMBO:-0} == 1 ]]; then room+=(--akimbo); fi
     T="$WORK/blood-$mode-d$DELAY-$(date +%H%M%S)"; rm -rf "$T"
     [ $mode = off ] && opt="$opt --nolagcomp"
     port=$((port + 10))
     for d in host target shooter; do
         mkdir -p "$T/$d/home"
-        for f in "$F"/*; do ln -sf "$f" "$T/$d/"; done
+        if [[ $d == shooter ]]; then data="${BLOOD_CLIENT_DATA:-$F}"; fi
+        for f in "$data"/*; do ln -sf "$f" "$T/$d/"; done
         [ -f "$ROOT/eduke32.dat" ] && ln -sf "$ROOT/eduke32.dat" "$T/$d/"
-        python3 "$HERE/blood_room.py" "$T/$d/lagroom.map"
+        python3 "$HERE/blood_room.py" "$T/$d/lagroom.map" "${room[@]}"
     done
+    if [[ ${SHOT_FRAME_MS:-0} != 0 ]]; then
+        gcc -shared -fPIC -O1 -o "$T/delay.so" "$ROOT/tests/sw/frame_delay.c" $(sdl2-config --cflags) -ldl || exit 1
+        display=(LD_PRELOAD="$T/delay.so" NNB_TEST_FRAME_MS="$SHOT_FRAME_MS" NNB_VIEWTRACE="$T/shooter/view.csv")
+    fi
     # (Not -noaim: the settings are read after it and bring the aiming help back.)
     [ "${AIM:-0}" = 1 ] || echo "cl_autoaim 0" > "$T/shooter/autoexec.cfg"
     local -a links
@@ -80,12 +104,16 @@ run() {   # on|off
     sleep 6
     shooterstarted=$(date +%s.%N)
     ( cd "$T/shooter" && HOME="$T/shooter/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $SECS \
-        env NNB_TESTFACE=2 NNB_TESTWALK=3 NNB_TESTFIRE=1 NNB_TESTWEAPON=${WEAPON:-4} NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 "$B" "${common[@]}" \
+        env "${display[@]}" NNB_TESTFACE=2 NNB_TESTWALK=3 NNB_TESTFIRE="$fire" NNB_TESTWEAPON=${WEAPON:-4} NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 "$B" "${common[@]}" \
         -client 127.0.0.1 -port $((port + 3)) -pname SHOOTER < /dev/null > out.txt 2>&1 ) &
     # Nothing is stopped by hand here: the games and the link all end by
     # their own time limits, the link two seconds before the host.
     wait $hostjob $targetjob $!
     lagcomp_finish_links
+    if (( projectile )); then
+        python3 "$HERE/blood_launch.py" "$T" "$projectile" || fail=1
+        return
+    fi
     # shots, hits, the sum of how old the views were, shots with players put back
     # (a line of the host's begins with the seconds since it started)
     local counts
@@ -106,6 +134,7 @@ run() {   # on|off
 }
 
 for m in ${MODES:-on off}; do run $m; done
+if (( projectile )); then exit "$fail"; fi
 why=""
 if [ -n "$rate_on" ]; then
     [ "${n_on:-0}" -ge 20 ] || why="$why; only ${n_on:-0} shots counted with lag compensation"

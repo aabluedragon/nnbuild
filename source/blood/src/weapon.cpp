@@ -49,6 +49,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "player.h"
 #include "qav.h"
 #include "resource.h"
+#include "legacydata.h"
 #include "seq.h"
 #include "sfx.h"
 #include "sound.h"
@@ -251,15 +252,38 @@ void SpawnShellEject(PLAYER *pPlayer, int a2, int a3)
     fxSpawnEjectingShell(pPlayer->pSprite, dz, a2, a3);
 }
 
+// The original registered data predates the dual Tesla animations.
+// Keep the later logical IDs in player state, network snapshots and
+// prediction. Only the resource lookup changes for that layout.
+static bool s_earlyWeaponQavs;
+
+static int weaponDuration(int id)
+{
+    int const local = weaponQAV[id]->at10;
+    return s_earlyWeaponQavs ? BloodLegacy::duration(id, local) : local;
+}
+
 void WeaponInit(void)
 {
     DICTNODE *hRes;
     char bFixCanDown2 = 0;
+    auto const *first = gSysRes.Lookup(82, "QAV");
+    auto const *last = gSysRes.Lookup(117, "QAV");
+    s_earlyWeaponQavs = first && first->name && !Bstrcasecmp(first->name, "NAPUP") &&
+                        last && last->name && !Bstrcasecmp(last->name, "2NAPDOWN");
+    if (s_earlyWeaponQavs)
+        LOG_F(INFO, "Using the original 118-entry Blood weapon animation table");
     for (int i = 0; i < kQAVEndVanilla; i++)
     {
-        hRes = gSysRes.Lookup(i, "QAV");
+        int const resource = s_earlyWeaponQavs ? BloodLegacy::weapon(i) : i;
+        if (resource < i && i < 89)
+        {
+            weaponQAV[i] = weaponQAV[resource];
+            continue;
+        }
+        hRes = gSysRes.Lookup(resource, "QAV");
         if (!hRes)
-            ThrowError("Could not load QAV %d\n", i);
+            ThrowError("Could not load QAV %d\n", resource);
         weaponQAV[i] = (QAV*)gSysRes.Lock(hRes);
         weaponQAV[i]->nSprite = -1;
         if (i == 11)
@@ -476,6 +500,10 @@ static void VoodooAhead(int nCallback, int nTrigger, PLAYER *pPlayer);
 // A shot (or a throw, or a shell that is ejected) of the weapon.
 static void WeaponFire(int nCallback, int nTrigger, PLAYER *pPlayer)
 {
+    // SGUNFIR4 in the original data uses callback 1 even for alt fire.
+    // Normalize it before both prediction and the confirmed shot are keyed.
+    if (s_earlyWeaponQavs && nCallback == nClientFireTesla && nTrigger == 1 && pPlayer->weaponQav == 78)
+        nTrigger = 4;
     bool const bVoodoo = WeaponIsVoodoo(nCallback);
     int const nKey = NNB_ZP_SHOT | (nCallback << 8) | (bVoodoo ? 0 : nTrigger & 255);
     if (gWeaponAhead)
@@ -571,7 +599,11 @@ void WeaponDraw(PLAYER *pPlayer, int a2, int x, int y, int a5)
             v4 = (int)totalclock % pQAV->at10;
     }
     else
-        v4 = pQAV->at10 - pPlayer->weaponTimer;
+    {
+        v4 = weaponDuration(pPlayer->weaponQav) - pPlayer->weaponTimer;
+        if (s_earlyWeaponQavs)
+            v4 = clamp(BloodLegacy::pose(pPlayer->weaponQav, v4, pQAV->at10), 0, pQAV->at10 - 1);
+    }
     if (bMine)
         NNB_ZpDrawnLog(pPlayer->weaponQav, pPlayer->weaponState, v4, bAhead);   // testing aid
 
@@ -612,11 +644,23 @@ void WeaponPlay(PLAYER *pPlayer)
         return;
     QAV *pQAV = weaponQAV[pPlayer->weaponQav];
     pQAV->nSprite = pPlayer->pSprite->index;
-    int nTicks = pQAV->at10 - pPlayer->weaponTimer;
+    int const id = pPlayer->weaponQav;
+    int const nTicks = weaponDuration(id) - pPlayer->weaponTimer;
     // NNBuild: the shots of the animation go through WeaponShot.
     int const nCallback = s_nShotCallback;
     s_nShotCallback = pPlayer->qavCallback;
-    pQAV->Play(nTicks-kTicsPerFrame, nTicks, s_nShotCallback != -1 ? kQavWeaponShot : -1, pPlayer);
+    if (s_earlyWeaponQavs && id >= 82 && id <= 88)
+    {
+        // Keep local sounds on the visible poses. A single-gun animation's
+        // callbacks would fire the wrong number of missiles and spend less ammo.
+        pQAV->Play(BloodLegacy::pose(id, nTicks-kTicsPerFrame, pQAV->at10),
+                   BloodLegacy::pose(id, nTicks, pQAV->at10), -1, pPlayer);
+        int const trigger = BloodLegacy::dualTrigger(id, nTicks-kTicsPerFrame, nTicks);
+        if (trigger && s_nShotCallback != -1)
+            WeaponShot(trigger, pPlayer);
+    }
+    else
+        pQAV->Play(nTicks-kTicsPerFrame, nTicks, s_nShotCallback != -1 ? kQavWeaponShot : -1, pPlayer);
     s_nShotCallback = nCallback;
 }
 
@@ -625,7 +669,7 @@ void StartQAV(PLAYER *pPlayer, int nWeaponQAV, int a3, char a4)
     dassert(nWeaponQAV < kQAVEnd);
     WeaponAheadPicked(pPlayer, nWeaponQAV);   // NNBuild
     pPlayer->weaponQav = nWeaponQAV;
-    pPlayer->weaponTimer = weaponQAV[nWeaponQAV]->at10;
+    pPlayer->weaponTimer = weaponDuration(nWeaponQAV);
     pPlayer->qavCallback = a3;
     pPlayer->qavLoop = a4;
     weaponQAV[nWeaponQAV]->Preload();
@@ -2712,7 +2756,7 @@ static void WeaponCatchUp(PLAYER *pPlayer, int nSprite)
     int const nStat = pSprite->statnum;
     static int const nFireLog = getenv("NNB_FIRELOG") ? atoi(getenv("NNB_FIRELOG")) : 0;   // testing aid
     if (nFireLog >= 3)
-        fprintf(stderr, "weapon made: sprite %d tile %d stat %d type %d owner %d (player's %d) velocity %d %d %d\n", nSprite, pSprite->picnum, nStat, pSprite->type,
+        fprintf(stderr, "weapon made: sprite %d tile %d stat %d type %d owner %d (player's %d) velocity %d %d %d\n", nSprite, (int)pSprite->picnum, nStat, (int)pSprite->type,
                 actSpriteOwnerToSpriteId(pSprite), pPlayer->nSprite, xvel[nSprite], yvel[nSprite], zvel[nSprite]);
     if ((nStat != kStatProjectile && nStat != kStatThing) || (pSprite->flags & 32) || actSpriteOwnerToSpriteId(pSprite) != pPlayer->nSprite
         || !(xvel[nSprite] | yvel[nSprite] | zvel[nSprite]))
@@ -2721,8 +2765,8 @@ static void WeaponCatchUp(PLAYER *pPlayer, int nSprite)
     int32_t const nTick = gNetFifoTail - 1;   // the tick being run (it is counted at its start)
     int const nAge = netRewindAge(nTick, pPlayer->nPlayer);
     if (nFireLog >= 2)
-        fprintf(stderr, "projectile made: tick %d tile %d stat %d type %d velocity %d %d %d, the view %d ticks old\n", (int)nTick, pSprite->picnum, nStat,
-                pSprite->type, xvel[nSprite], yvel[nSprite], zvel[nSprite], nAge);
+        fprintf(stderr, "projectile made: tick %d tile %d stat %d type %d velocity %d %d %d, the view %d ticks old\n", (int)nTick, (int)pSprite->picnum, nStat,
+                (int)pSprite->type, xvel[nSprite], yvel[nSprite], zvel[nSprite], nAge);
     int const nSteps = NNB_FfSteps(nAge, nTicksASecond);
     if (nSteps <= 0)
         return;
@@ -2881,7 +2925,7 @@ static void WeaponProcessTick(PLAYER *pPlayer) {
         if (bShoot && CheckAmmo(pPlayer, pPlayer->weaponAmmo, 1))
         {
             while (pPlayer->weaponTimer <= 0)
-                pPlayer->weaponTimer += weaponQAV[pPlayer->weaponQav]->at10;
+                pPlayer->weaponTimer += weaponDuration(pPlayer->weaponQav);
         }
         else
         {

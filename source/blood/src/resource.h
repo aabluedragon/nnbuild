@@ -124,6 +124,7 @@ public:
     unsigned int count;
     int handle;
     bool crypt;
+    bool legacySequences = false;
 
 #if USE_QHEAP
     static QHeap *heap;
