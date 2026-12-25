@@ -11,7 +11,6 @@
 #include "a.h"
 #include "baselayer.h"
 #include "build.h"
-#include "bunchorder.h"
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
 #endif
@@ -31,6 +30,7 @@ uint32_t g_nnbStateLoads;   // glue/nnbresync.h: states loaded in place (counted
 #include "crc32.h"
 #include "editor.h"
 #include "engine_priv.h"
+#include "drawbunches.h"
 #include "hightile.h"
 #include "kplib.h"
 #include "lz4.h"
@@ -9620,7 +9620,7 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
 {
     MICROPROFILE_SCOPEI("Engine", EDUKE32_FUNCTION, MP_AUTO);
 
-    int32_t i, j, /*cz, fz,*/ closest;
+    int32_t i, j;
     int16_t *shortptr1, *shortptr2;
 
     beforedrawrooms = 0;
@@ -9830,17 +9830,7 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
     else
 #endif
     classicScanSector(globalcursectnum);
-#ifdef YAX_ENABLE
-    int startbunches = numbunches;
-    if (yax_globallev != YAX_MAXDRAWS)
-    {
-        for (bssize_t i = 0; i < startbunches; i++)
-        {
-            bunchfirst[MAXWALLSB-1-i] = bunchfirst[i];
-            bunchlast[MAXWALLSB-1-i] = bunchlast[i];
-        }
-    }
-#endif
+    int const portals = savePortalBunches();
 
     if (inpreparemirror)
     {
@@ -9881,47 +9871,7 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
         mirrorsy2 = max(dmost[mirrorsx1],dmost[mirrorsx2]);
     }
 
-    while ((numbunches > 0) && (numhits > 0))
-    {
-        closest = closestBunch(numbunches, tempbuf, bunchfront);
-
-#ifdef YAX_ENABLE
-        int bunchnodraw = 0;
-
-        if (yax_globallev != YAX_MAXDRAWS)
-        {
-            bunchnodraw = 1;
-            for (i = 0; i < startbunches; i++)
-            {
-                int const sbunch = MAXWALLSB-1-i;
-                if (bunchfirst[closest] == bunchfirst[sbunch])
-                {
-                    bunchnodraw = 0;
-                    break;
-                }
-                int const bnch = bunchfront(sbunch,closest); if (bnch < 0) continue;
-                if (!bnch)
-                {
-                    bunchnodraw = 0;
-                    break;
-                }
-            }
-        }
-
-        if (!bunchnodraw)
-#endif
-        classicDrawBunches(closest);
-
-        if (automapping)
-        {
-            for (int z=bunchfirst[closest]; z>=0; z=bunchp2[z])
-                bitmap_set(show2dwall, thewall[z]);
-        }
-
-        numbunches--;
-        bunchfirst[closest] = bunchfirst[numbunches];
-        bunchlast[closest] = bunchlast[numbunches];
-    }
+    drawVisibleBunches(portals, xb1, xb2, tempbuf, bunchfront, classicDrawBunches, [&] { return numhits > 0; });
 
     videoEndDrawing();   //}}}
 

@@ -46,6 +46,65 @@ static void testBindings()
     assert(cache.bindTexture(16, GL_TEXTURE_2D, 1));
 }
 
+template<typename X>
+static void testBunchHistory()
+{
+    using History = BunchOrderHistory<X, 8>;
+    History history;
+    typename History::Scan scans[] = {
+        {4, 6, 8, 8, -1, 0, 7}, {4, 1, 2, 1, -1, 2, 15}, {1, 6, 8, 6, 3, 5, 6}, {8, 6, 8, 2, -1, 6, 12}
+    };
+    int16_t first[] = {0, 1, 2}, last[] = {0, 1, 3};
+    auto const scan = [&](int i) { return scans[i]; };
+    auto const append = [&](int previous, int count, int end)
+    {
+        history.append(previous, count, end, first, last, scan);
+    };
+    auto const record = [&]
+    {
+        history.begin(true, 21, 17);
+        append(0, 2, 2);
+        assert(history.select(2, [] { return 1; }) == 1);
+        // Drawing bunch 1 uncovers two scans in one new bunch. The
+        // renderer replaces the chosen bunch with this one and pops it.
+        append(2, 3, 4);
+        assert(history.select(2, [] { return 0; }) == 0);
+    };
+
+    record();
+    int searches = 0;
+    auto const find = [&] { ++searches; return 0; };
+    history.begin(false, 21, 17);
+    append(0, 2, 2);
+    assert(history.select(2, find) == 1);
+    append(2, 3, 4);
+    assert(history.select(2, find) == 0);
+    assert(searches == 0);
+
+    // A replay can be consumed only once.
+    history.begin(false, 21, 17);
+    append(0, 2, 2);
+    assert(history.select(2, find) == 0 && searches == 1);
+    for (int change = 0; change < 10; ++change)
+    {
+        record();
+        history.begin(false, 21 + (change == 0), 17 + (change == 1));
+        if (change == 2) ++scans[0].ax;
+        if (change == 3) ++scans[1].right;
+        if (change == 4) ++scans[0].next;
+        if (change == 5) ++first[0];
+        append(0, 2, change == 6 ? 9 : 2);
+        searches = 0;
+        assert(history.select(2, find) == (change >= 7 ? 1 : 0));
+        if (change == 7) --last[2];
+        if (change == 8) --scans[3].by;
+        append(2, 3, change == 9 ? 3 : 4);
+        // Once the inputs diverge all subsequent choices must be fresh.
+        int const before = searches;
+        assert(history.select(2, find) == 0 && searches == before + 1);
+    }
+}
+
 static void testBunchOrder()
 {
     // Repeat the original exhaustive second pass as a reference. Include
@@ -193,6 +252,8 @@ int main()
 {
     testBindings();
     testBunchOrder();
+    testBunchHistory<int16_t>();
+    testBunchHistory<float>();
     testBind();
     testTileSheets();
     testVisibleSpans();

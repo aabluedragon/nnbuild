@@ -9,10 +9,10 @@ Ken Silverman's official web site: http://www.advsys.net/ken
 #ifdef USE_OPENGL
 
 #include "build.h"
-#include "bunchorder.h"
 #include "common.h"
 #include "editor.h"
 #include "engine_priv.h"
+#include "drawbunches.h"
 #include "kplib.h"
 #include "mdsprite.h"
 #include "polymost.h"
@@ -6250,6 +6250,13 @@ static void polymost_flatskyrender(vec2f_t const* const dpxy, int32_t const n, i
 
 static void polymost_drawalls(int32_t const bunch)
 {
+    // A TROR visibility pass clips the same edges, but never samples
+    // wall or plane textures. Keep the sky geometry and editor hit tests.
+#ifdef YAX_ENABLE
+    bool const setupTextures = !g_nodraw || editstatus;
+#else
+    bool const setupTextures = true;
+#endif
     drawpoly_alpha = 0.f;
     drawpoly_blend = 0;
 
@@ -6259,6 +6266,34 @@ static void polymost_drawalls(int32_t const bunch)
 
     if (glinfo.debugoutput && r_polymostDebug >= 3)
         buildgl_outputDebugMessage(3, "polymost_drawalls(bunch:%d)", bunch);
+
+    auto const visibility = [&](int32_t base)
+    {
+        return sec->visibility ? mulscale4(base, (uint8_t)(sec->visibility + 16)) : base;
+    };
+
+    auto const setupPlane = [&](bool floor)
+    {
+        globalorientation = floor ? sec->floorstat : sec->ceilingstat;
+        if (!setupTextures && !(globalorientation & 1))
+            return;
+
+        globalpicnum = floor ? sec->floorpicnum : sec->ceilingpicnum;
+        globalshade = global_cf_shade = floor ? sec->floorshade : sec->ceilingshade;
+        globalpal = global_cf_pal = floor ? sec->floorpal : sec->ceilingpal;
+        globalclipdist = 0;
+        globvis = visibility(globalcisibility);
+        globvis2 = visibility(globalcisibility2);
+        polymost_setVisibility(globvis2);
+        tileUpdatePicnum(&globalpicnum, sectnum);
+
+        global_cf_fogpal = sec->fogpal;
+        global_cf_z = floor ? sec->floorz : sec->ceilingz;
+        global_cf_xpanning = floor ? sec->floorxpanning : sec->ceilingxpanning;
+        global_cf_ypanning = floor ? sec->floorypanning : sec->ceilingypanning;
+        global_cf_heinum = floor ? sec->floorheinum : sec->ceilingheinum;
+        global_getzofslope_func = floor ? &fgetflorzofslope : &fgetceilzofslope;
+    };
 
     //DRAW WALLS SECTION!
     for (bssize_t z=bunchfirst[bunch]; z>=0; z=bunchp2[z])
@@ -6379,28 +6414,7 @@ static void polymost_drawalls(int32_t const bunch)
         yax_drawcf = YAX_FLOOR;
 #endif
 
-        globalpicnum = sec->floorpicnum;
-        globalshade = sec->floorshade;
-        globalpal = sec->floorpal;
-        globalorientation = sec->floorstat;
-        globalclipdist = 0;
-        globvis = (sector[sectnum].visibility != 0) ?
-                  mulscale4(globalcisibility, (uint8_t)(sector[sectnum].visibility + 16)) :
-                  globalcisibility;
-        globvis2 = (sector[sectnum].visibility != 0) ?
-                  mulscale4(globalcisibility2, (uint8_t)(sector[sectnum].visibility + 16)) :
-                  globalcisibility2;
-        polymost_setVisibility(globvis2);
-
-        tileUpdatePicnum(&globalpicnum, sectnum);
-
-        int32_t dapyscale, dapskybits, dapyoffs, daptileyscale;
-        int8_t const * dapskyoff = getpsky(globalpicnum, &dapyscale, &dapskybits, &dapyoffs, &daptileyscale);
-
-        global_cf_fogpal = sec->fogpal;
-        global_cf_shade = sec->floorshade, global_cf_pal = sec->floorpal; global_cf_z = sec->floorz;  // REFACT
-        global_cf_xpanning = sec->floorxpanning; global_cf_ypanning = sec->floorypanning, global_cf_heinum = sec->floorheinum;
-        global_getzofslope_func = &fgetflorzofslope;
+        setupPlane(true);
 
 #ifdef YAX_ENABLE
         // this is to prevent double-drawing of translucent masked floors
@@ -6420,6 +6434,8 @@ static void polymost_drawalls(int32_t const bunch)
         }
         else if ((nextsectnum < 0) || (!(sector[nextsectnum].floorstat&1)))
         {
+            int32_t dapyscale, dapskybits, dapyoffs, daptileyscale;
+            int8_t const * const dapskyoff = getpsky(globalpicnum, &dapyscale, &dapskybits, &dapyoffs, &daptileyscale);
             //Parallaxing sky... hacked for Ken's mountain texture
             if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
                 calc_and_apply_fog_factor(sec->floorshade, sec->visibility, sec->floorpal, 0.005f);
@@ -6798,28 +6814,7 @@ static void polymost_drawalls(int32_t const bunch)
         yax_drawcf = YAX_CEILING;
 #endif
 
-        globalpicnum = sec->ceilingpicnum;
-        globalshade = sec->ceilingshade;
-        globalpal = sec->ceilingpal;
-        globalorientation = sec->ceilingstat;
-        globalclipdist = 0;
-        globvis = (sector[sectnum].visibility != 0) ?
-                  mulscale4(globalcisibility, (uint8_t)(sector[sectnum].visibility + 16)) :
-                  globalcisibility;
-        globvis2 = (sector[sectnum].visibility != 0) ?
-                  mulscale4(globalcisibility2, (uint8_t)(sector[sectnum].visibility + 16)) :
-                  globalcisibility2;
-        polymost_setVisibility(globvis2);
-
-        tileUpdatePicnum(&globalpicnum, sectnum);
-
-
-        dapskyoff = getpsky(globalpicnum, &dapyscale, &dapskybits, &dapyoffs, &daptileyscale);
-
-        global_cf_fogpal = sec->fogpal;
-        global_cf_shade = sec->ceilingshade, global_cf_pal = sec->ceilingpal; global_cf_z = sec->ceilingz;  // REFACT
-        global_cf_xpanning = sec->ceilingxpanning; global_cf_ypanning = sec->ceilingypanning, global_cf_heinum = sec->ceilingheinum;
-        global_getzofslope_func = &fgetceilzofslope;
+        setupPlane(false);
 
 #ifdef YAX_ENABLE
         // this is to prevent double-drawing of translucent masked ceilings
@@ -6839,6 +6834,8 @@ static void polymost_drawalls(int32_t const bunch)
         }
         else if ((nextsectnum < 0) || (!(sector[nextsectnum].ceilingstat&1)))
         {
+            int32_t dapyscale, dapskybits, dapyoffs, daptileyscale;
+            int8_t const * const dapskyoff = getpsky(globalpicnum, &dapyscale, &dapskybits, &dapyoffs, &daptileyscale);
             //Parallaxing sky... hacked for Ken's mountain texture
             if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
                 calc_and_apply_fog_factor(sec->ceilingshade, sec->visibility, sec->ceilingpal, 0.005f);
@@ -7248,6 +7245,41 @@ static void polymost_drawalls(int32_t const bunch)
         xtex.u += (float)wal->xpanning*xtex.d;
         ytex.u = 0;
 
+        // A lower wall can use the material on its opposite side. The
+        // projected span, repeat count and horizontal flip still belong
+        // to the wall we are viewing.
+        auto const setupWall = [&](uwallptr_t material, int pic, int zref, bool correctPanning)
+        {
+            globalpicnum = pic;
+            globalshade = material->shade;
+            globalpal = (uint8_t)material->pal;
+            globalclipdist = 0;
+            globvis = visibility(globalvisibility);
+            globvis2 = visibility(globalvisibility2);
+            polymost_setVisibility(globvis2);
+            globalorientation = material->cstat;
+            tileUpdatePicnum(&globalpicnum, wallnum + 16384);
+            calc_ypanning(zref, ryp0, ryp1, x0, x1, material->ypanning, wal->yrepeat, correctPanning);
+
+            if (wal->cstat & 8)
+            {
+                float const t = wal->xrepeat * 8 + material->xpanning * 2;
+                xtex.u = xtex.d*t - xtex.u;
+                ytex.u = ytex.d*t - ytex.u;
+                otex.u = otex.d*t - otex.u;
+            }
+            if (material->cstat & 256)
+            {
+                xtex.v = -xtex.v;
+                ytex.v = -ytex.v;
+                otex.v = -otex.v;
+            }
+
+            if (polymost_usetileshades() != TS_SHADETABLE ||
+                (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
+                calc_and_apply_fog(fogshade(material->shade, material->pal), sec->visibility, get_floor_fogpal(sec));
+        };
+
         float const ogux = xtex.u, oguy = ytex.u, oguo = otex.u;
 
         Bassert(domostpolymethod == DAMETH_NOMASK);
@@ -7277,33 +7309,11 @@ static void polymost_drawalls(int32_t const bunch)
                     psearchstat = 0;
                     doeditorcheck = 1;
                 }
-                globalpicnum = wal->picnum; globalshade = wal->shade; globalpal = (int32_t)((uint8_t)wal->pal);
-                globalclipdist = 0;
-                globvis = globalvisibility;
-                if (sector[sectnum].visibility != 0) globvis = mulscale4(globvis, (uint8_t)(sector[sectnum].visibility+16));
-                globvis2 = globalvisibility2;
-                if (sector[sectnum].visibility != 0) globvis2 = mulscale4(globvis2, (uint8_t)(sector[sectnum].visibility+16));
-                polymost_setVisibility(globvis2);
-                globalorientation = wal->cstat;
-                tileUpdatePicnum(&globalpicnum, wallnum+16384);
-
-                int i = (!(wal->cstat&4)) ? sector[nextsectnum].ceilingz : sec->ceilingz;
-
-                // over
-                calc_ypanning(i, ryp0, ryp1, x0, x1, wal->ypanning, wal->yrepeat, wal->cstat&4);
-
-                if (wal->cstat&8) //xflip
+                if (setupTextures)
                 {
-                    float const t = (float)(wal->xrepeat*8 + wal->xpanning*2);
-                    xtex.u = xtex.d*t - xtex.u;
-                    ytex.u = ytex.d*t - ytex.u;
-                    otex.u = otex.d*t - otex.u;
+                    bool const bottom = wal->cstat & 4;
+                    setupWall(wal, wal->picnum, bottom ? sec->ceilingz : nextsec->ceilingz, bottom);
                 }
-                if (wal->cstat&256) { xtex.v = -xtex.v; ytex.v = -ytex.v; otex.v = -otex.v; } //yflip
-
-                if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
-                    calc_and_apply_fog(fogshade(wal->shade, wal->pal), sec->visibility, get_floor_fogpal(sec));
-
                 pow2xsplit = 1;
 #ifdef YAX_ENABLE
                 if (should_clip_cfwall(x1,cy1,x0,cy0))
@@ -7315,8 +7325,6 @@ static void polymost_drawalls(int32_t const bunch)
             }
             if (((ofy0 < fy0) || (ofy1 < fy1)) && (!((sec->floorstat&sector[nextsectnum].floorstat)&1)))
             {
-                uwallptr_t nwal;
-
                 if (searchit == 2)
                 {
                     psectnum = sectnum;
@@ -7326,41 +7334,19 @@ static void polymost_drawalls(int32_t const bunch)
                     psearchstat = 0;
                     doeditorcheck = 1;
                 }
-                if (!(wal->cstat&2)) nwal = wal;
-                else
+                if (setupTextures)
                 {
-                    nwal = (uwallptr_t)&wall[wal->nextwall];
-                    otex.u += (float)(nwal->xpanning - wal->xpanning) * otex.d;
-                    xtex.u += (float)(nwal->xpanning - wal->xpanning) * xtex.d;
-                    ytex.u += (float)(nwal->xpanning - wal->xpanning) * ytex.d;
+                    uwallptr_t nwal = wal;
+                    if (wal->cstat & 2)
+                    {
+                        nwal = (uwallptr_t)&wall[wal->nextwall];
+                        otex.u += (float)(nwal->xpanning - wal->xpanning) * otex.d;
+                        xtex.u += (float)(nwal->xpanning - wal->xpanning) * xtex.d;
+                        ytex.u += (float)(nwal->xpanning - wal->xpanning) * ytex.d;
+                    }
+                    bool const top = !(nwal->cstat & 4);
+                    setupWall(nwal, nwal->picnum, top ? nextsec->floorz : sec->ceilingz, top);
                 }
-                globalpicnum = nwal->picnum; globalshade = nwal->shade; globalpal = (int32_t)((uint8_t)nwal->pal);
-                globalclipdist = 0;
-                globvis = globalvisibility;
-                if (sector[sectnum].visibility != 0) globvis = mulscale4(globvis, (uint8_t)(sector[sectnum].visibility+16));
-                globvis2 = globalvisibility2;
-                if (sector[sectnum].visibility != 0) globvis2 = mulscale4(globvis2, (uint8_t)(sector[sectnum].visibility+16));
-                polymost_setVisibility(globvis2);
-                globalorientation = nwal->cstat;
-                tileUpdatePicnum(&globalpicnum, wallnum+16384);
-
-                int i = (!(nwal->cstat&4)) ? sector[nextsectnum].floorz : sec->ceilingz;
-
-                // under
-                calc_ypanning(i, ryp0, ryp1, x0, x1, nwal->ypanning, wal->yrepeat, !(nwal->cstat&4));
-
-                if (wal->cstat&8) //xflip
-                {
-                    float const t = (float)(wal->xrepeat*8 + nwal->xpanning*2);
-                    xtex.u = xtex.d*t - xtex.u;
-                    ytex.u = ytex.d*t - ytex.u;
-                    otex.u = otex.d*t - otex.u;
-                }
-                if (nwal->cstat&256) { xtex.v = -xtex.v; ytex.v = -ytex.v; otex.v = -otex.v; } //yflip
-
-                if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
-                    calc_and_apply_fog(fogshade(nwal->shade, nwal->pal), sec->visibility, get_floor_fogpal(sec));
-
                 pow2xsplit = 1;
 #ifdef YAX_ENABLE
                 if (should_clip_cfwall(x0,fy0,x1,fy1))
@@ -7393,42 +7379,13 @@ static void polymost_drawalls(int32_t const bunch)
                         break;
                 }
 
-                globalpicnum = (nextsectnum < 0) ? wal->picnum : wal->overpicnum;
-
-                globalshade = wal->shade;
-                globalpal = wal->pal;
-                globalclipdist = 0;
-                globvis = (sector[sectnum].visibility != 0) ?
-                          mulscale4(globalvisibility, (uint8_t)(sector[sectnum].visibility + 16)) :
-                          globalvisibility;
-                globvis2 = (sector[sectnum].visibility != 0) ?
-                          mulscale4(globalvisibility2, (uint8_t)(sector[sectnum].visibility + 16)) :
-                          globalvisibility2;
-                polymost_setVisibility(globvis2);
-                globalorientation = wal->cstat;
-                tileUpdatePicnum(&globalpicnum, wallnum+16384);
-
-                int i;
-                int const nwcs4 = !(wal->cstat & 4);
-
-                if (nextsectnum >= 0) { i = nwcs4 ? nextsec->ceilingz : sec->ceilingz; }
-                else { i = nwcs4 ? sec->ceilingz : sec->floorz; }
-
-                // white / 1-way
-                calc_ypanning(i, ryp0, ryp1, x0, x1, wal->ypanning, wal->yrepeat, nwcs4 && !maskingOneWay);
-
-                if (wal->cstat&8) //xflip
+                if (setupTextures)
                 {
-                    float const t = (float) (wal->xrepeat*8 + wal->xpanning*2);
-                    xtex.u = xtex.d*t - xtex.u;
-                    ytex.u = ytex.d*t - ytex.u;
-                    otex.u = otex.d*t - otex.u;
+                    bool const top = !(wal->cstat & 4);
+                    int const zref = nextsec ? (top ? nextsec->ceilingz : sec->ceilingz)
+                                              : (top ? sec->ceilingz : sec->floorz);
+                    setupWall(wal, nextsec ? wal->overpicnum : wal->picnum, zref, top && !maskingOneWay);
                 }
-                if (wal->cstat&256) { xtex.v = -xtex.v; ytex.v = -ytex.v; otex.v = -otex.v; } //yflip
-
-                if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
-                    calc_and_apply_fog(fogshade(wal->shade, wal->pal), sec->visibility, get_floor_fogpal(sec));
-
                 pow2xsplit = 1;
 
 #ifdef YAX_ENABLE
@@ -7986,17 +7943,7 @@ void polymost_drawrooms()
     polymost_scansector(globalcursectnum);
     if (polymostDetailLogMs) polymostDetailScanMs = timerGetFractionalTicks() - scanStart;
 
-#ifdef YAX_ENABLE
-    int startbunches = numbunches;
-    if (yax_globallev != YAX_MAXDRAWS)
-    {
-        for (bssize_t i = 0; i < startbunches; i++)
-        {
-            bunchfirst[MAXWALLSB-1-i] = bunchfirst[i];
-            bunchlast[MAXWALLSB-1-i] = bunchlast[i];
-        }
-    }
-#endif
+    int const portals = savePortalBunches();
 
     grhalfxdown10x = grhalfxdown10;
     int const polymostDetailBunchCount = numbunches;
@@ -8020,51 +7967,12 @@ void polymost_drawrooms()
         }
     }
 
-    while (numbunches > 0)
+    drawVisibleBunches(portals, dxb1, dxb2, ptempbuf, polymost_bunchfront, [&](int closest)
     {
-        int const closest = closestBunch(numbunches, ptempbuf, polymost_bunchfront);
-
-#ifdef YAX_ENABLE
-        int bunchnodraw = 0;
-
-        if (yax_globallev != YAX_MAXDRAWS)
-        {
-            bunchnodraw = 1;
-            for (bssize_t i = 0; i < startbunches; i++)
-            {
-                int const sbunch = MAXWALLSB-1-i;
-                if (bunchfirst[closest] == bunchfirst[sbunch])
-                {
-                    bunchnodraw = 0;
-                    break;
-                }
-                int const bnch = polymost_bunchfront(sbunch,closest); if (bnch < 0) continue;
-                if (!bnch)
-                {
-                    bunchnodraw = 0;
-                    break;
-                }
-            }
-        }
-
-        if (!bunchnodraw)
-#endif
-        {
-            double drawStart = polymostDetailLogMs ? timerGetFractionalTicks() : 0.0;
-            polymost_drawalls(closest);
-            if (polymostDetailLogMs) polymostDetailDrawMs += timerGetFractionalTicks() - drawStart;
-        }
-
-        if (automapping)
-        {
-            for (int z=bunchfirst[closest]; z>=0; z=bunchp2[z])
-                bitmap_set(show2dwall, thewall[z]);
-        }
-
-        numbunches--;
-        bunchfirst[closest] = bunchfirst[numbunches];
-        bunchlast[closest] = bunchlast[numbunches];
-    }
+        double const drawStart = polymostDetailLogMs ? timerGetFractionalTicks() : 0.0;
+        polymost_drawalls(closest);
+        if (polymostDetailLogMs) polymostDetailDrawMs += timerGetFractionalTicks() - drawStart;
+    }, [] { return true; });
 
     if (polymostDetailLogMs)
     {
