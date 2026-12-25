@@ -115,7 +115,7 @@ static inline int32_t NNB_ResyncZeroBound(int32_t size) { return size + size / 6
 
 // Packs <a>, or <a> XOR <b> when <b> is given (the difference of two states,
 // without writing it down first). Returns the packed size; <out> has room
-// for NNB_ResyncZeroBound(size) bytes. Eight bytes at a time where it can.
+// for NNB_ResyncZeroBound(size) bytes.
 static inline int32_t NNB_ResyncZeroPackXor(const uint8_t *a, const uint8_t *b, int32_t size, uint8_t *out)
 {
     auto const word = [a, b](int32_t i) -> uint64_t {
@@ -130,15 +130,22 @@ static inline int32_t NNB_ResyncZeroPackXor(const uint8_t *a, const uint8_t *b, 
         return x;
     };
     auto const byte = [a, b](int32_t i) -> uint8_t { return b ? (uint8_t)(a[i] ^ b[i]) : a[i]; };
+    // When just the low byte of a counter changes, the three unchanged
+    // bytes pay for both counts. Keep longer literals for whole saves.
+    int32_t const minRun = b ? 3 : 8;
     int32_t pos = 0, o = 0;
     while (pos < size)
     {
         int32_t z = pos;
+        // Most of a large map's actor data is unchanged. Check a block
+        // at a time, then locate the exact first changed byte.
+        while (z + 32 <= size && !(word(z) | word(z + 8) | word(z + 16) | word(z + 24)))
+            z += 32;
         while (z + 8 <= size && !word(z))
             z += 8;
         while (z < size && !byte(z))
             z++;
-        // The bytes up to the next run of zeros worth a count (8 or more).
+        // The bytes up to the next run of zeros worth a count.
         int32_t e = z, run = 0;
         bool found = false;
         while (e < size && !found)
@@ -163,7 +170,7 @@ static inline int32_t NNB_ResyncZeroPackXor(const uint8_t *a, const uint8_t *b, 
                 {
                     if (byte(e))
                         run = 0;
-                    else if (++run >= 8)
+                    else if (++run >= minRun)
                     {
                         e -= run - 1;
                         found = true;
@@ -174,7 +181,7 @@ static inline int32_t NNB_ResyncZeroPackXor(const uint8_t *a, const uint8_t *b, 
             }
             if (byte(e))
                 run = 0;
-            else if (++run >= 8)
+            else if (++run >= minRun)
             {
                 e -= run - 1;
                 break;

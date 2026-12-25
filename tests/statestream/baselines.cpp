@@ -303,8 +303,31 @@ static void checkSkippedShots()
     free(w.body - NNB_STATE_HEAD);
 }
 
+static void checkSparseChanges()
+{
+    for (int n : { 1, 3, 7, 8, 31, 32, 33, 127, 128, 129, 16383, 16384, 16385, 65539 })
+    {
+        Body key(n), changes(NNB_ResyncZeroBound(n));
+        for (int i = 0; i < n; ++i)
+            key[i] = (uint8_t)(i * 13 + 19);
+        for (int stride : { 1, 2, 3, 4, 5, 8, 9, 17, 32, 128, 16384 })
+        {
+            Body state = key, copy = key;
+            for (int i = stride / 2; i < n; i += stride)
+                ++state[i];
+            int const len = NNB_ResyncZeroPackXor(key.data(), state.data(), n, changes.data());
+            assert(len > 0 && len <= (int)changes.size());
+            uint64_t sum = NNB_StreamSum(key.data(), n);
+            assert(NNB_StreamXor(changes.data(), len, copy.data(), n, &sum));
+            assert(copy == state && sum == NNB_StreamSum(state.data(), n));
+            assert(NNB_ResyncZeroUnpackXor(changes.data(), len, copy.data(), n, true) && copy == key);
+        }
+    }
+}
+
 int main()
 {
+    checkSparseChanges();
     checkKeyBudget();
     checkSlowJoin();
     checkSkippedShots();
