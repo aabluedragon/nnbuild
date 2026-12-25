@@ -140,7 +140,7 @@ static void checkSlowJoin()
     assert(host.peer[0].msgNext == 19);
     game.deliver(0, client, 1240, false);
     assert(NNB_StreamHostState(&host, 2, game, 1300));
-    assert(host.peer[1].sending && !host.lastKeySent);
+    assert(host.peer[1].sending && !host.peer[1].chargedBytes);
     assert(NNB_StreamHostState(&host, 2, game, 1400));
     assert(game.datagrams[0] == 2 && !game.datagrams[1]);
     for (int now : {6100, 11200})
@@ -175,7 +175,7 @@ static void checkSlowJoin()
         game.state.push_back(value >> 24);
     }
     assert(!NNB_StreamHostState(&host, 2, game, 12500));
-    assert(host.peer[0].sending && host.lastBytes == 0);
+    assert(host.peer[0].sending && host.peer[0].chargedBytes >= 80000);
     game.deliver(0, client, 12500, true, true);
     game.deliver(1, slow, 12500, false);
     assert(NNB_StreamHostState(&host, 2, game, 13600));
@@ -256,6 +256,117 @@ static void check(int tick, Body const &expected)
     assert(!memcmp(data + NNB_STATE_HEAD, expected.data(), expected.size()));
 }
 
+// A large state with enough repetition to make the two wire encodings
+// noticeably different. Leave the second player's key in flight.
+struct BusyMatch : Match
+{
+    nnb_streamplayer_t other{};
+
+    explicit BusyMatch(int bytes = 26000)
+    {
+        host.hz = 10;
+        host.kb = 48;
+        state.resize(bytes);
+        unsigned value = 12542;
+        auto change = [&]() {
+            for (auto &v : state)
+            {
+                value = value * 1664525u + 1013904223u;
+                v = value >> 27;
+            }
+        };
+        change();
+        NNB_StreamHostState(&host, 2, *this, 1000);
+        deliver(0, client, 1100, false);
+        change();
+    }
+
+    ~BusyMatch()
+    {
+        NNB_StreamPlayerReset(&other);
+        NNB_StreamPlayerReset(&client);
+        NNB_StreamHostReset(&host);
+    }
+};
+
+// Two players receive the same ticks with different compression. At
+// 48 KB/s the smaller one can afford its next update sooner.
+static void checkMixedRates()
+{
+    BusyMatch game;
+    game.deliver(1, game.other, 1100, false);
+    auto &legacy = host.peer[1];
+    legacy.canDeflate = legacy.canReuse = false;
+    assert(NNB_StreamHostState(&host, 2, game, 1200));
+    int const small = game.datagrams[0], large = game.datagrams[1];
+    assert(small && small < large);
+    assert(host.peer[0].chargedBytes < legacy.chargedBytes);
+    assert(!NNB_StreamHostState(&host, 2, game, 1300));
+    assert(NNB_StreamHostState(&host, 2, game, 1720));
+    assert(game.datagrams[0] > small && game.datagrams[1] == large);
+    assert(NNB_StreamHostState(&host, 2, game, 1970));
+    assert(game.datagrams[1] > large);
+    NNB_StreamHostNewcomer(&host, 1);
+    assert(!legacy.updates.started && !legacy.chargedBytes);
+    // Invalidate the current baseline. A fresh key starts a fresh
+    // budget even when the previous update was large.
+    auto &first = host.peer[0];
+    int const ack = NNB_STREAM_ACK | (host.epoch << 8) | first.heldId;
+    assert(NNB_StreamHostAck(&host, 0, ack, false));
+    assert(!first.holds && first.chargedBytes);
+    NNB_StreamHostState(&host, 2, game, 2100);
+    game.deliver(0, client, 2120, false);
+    assert(!first.updates.started && !first.chargedBytes);
+    assert(NNB_StreamHostState(&host, 2, game, 2220));
+    NNB_StreamHostNewCount(&host);
+    assert(!first.updates.started && !first.chargedBytes);
+}
+
+// A legacy packet exceeds the fragment limit while a compressed one
+// still fits. Whichever player occupies slot zero, only the legacy peer
+// should need the separate reliable transfer.
+static void checkMixedOversize(int old)
+{
+    BusyMatch game(53000);
+    game.deliver(1, game.other, 1100, false);
+    auto &legacy = host.peer[old];
+    auto &current = host.peer[1 - old];
+    legacy.canDeflate = legacy.canReuse = false;
+    assert(NNB_StreamHostState(&host, 2, game, 2200));
+    assert(!game.datagrams[old] && game.datagrams[1 - old]);
+    assert(legacy.sending && !legacy.offered);
+    assert(current.offered);
+}
+
+static void checkStaggeredKeys()
+{
+    BusyMatch game;
+    assert(NNB_StreamHostState(&host, 2, game, 1200));
+    // The second peer gets its first update a little later. Both peers
+    // should get the same reusable snapshot on the next key change.
+    game.deliver(1, game.other, 1380, false);
+    assert(NNB_StreamHostState(&host, 2, game, 1400));
+    auto &first = host.peer[0];
+    auto &second = host.peer[1];
+    assert(first.updates.lastMs == 1200 && second.updates.lastMs == 1400);
+    assert(NNB_StreamHostState(&host, 2, game, 1720));
+    assert(first.offered && second.offered);
+    assert(!first.updates.earlyMs && second.updates.earlyMs);
+    assert(first.chargedBytes == second.chargedBytes);
+    int const written = game.tick;
+    assert(!NNB_StreamHostState(&host, 2, game, 1820));
+    assert(written == game.tick);
+    int const ack = NNB_STREAM_ACK | NNB_STREAM_FEATURES | (host.epoch << 8) | first.sendId;
+    assert(NNB_StreamHostAck(&host, 0, ack, true));
+    // Losing the other offer costs a reliable retry only on that link.
+    uint32_t const cost = first.chargedBytes;
+    game.deliver(1, game.other, 1720 + NNB_STREAM_REUSE_MS, true, true);
+    assert(second.chargedBytes > cost && first.chargedBytes == cost);
+    int const before = game.datagrams[1];
+    assert(NNB_StreamHostState(&host, 2, game, 2250));
+    assert(game.datagrams[1] == before);
+}
+
 static void checkSnapshotReuse()
 {
     Match game;
@@ -292,9 +403,9 @@ static void checkSnapshotReuse()
         game.ready[0] = true;
         NNB_StreamHostPump(&host, 1, game, now + 50);
         if (pass < 3)
-            assert(!peer.msgNext && !host.lastKeySent && host.lastBytes);
+            assert(!peer.msgNext && peer.chargedBytes && peer.chargedBytes < (uint32_t)peer.msgLen);
         else
-            assert(peer.msgNext && host.lastKeySent);
+            assert(peer.msgNext && peer.chargedBytes > (uint32_t)peer.msgLen);
         if (pass < 2)
         {
             check(game.tick, game.state);
@@ -422,6 +533,10 @@ int main()
     checkSparseChanges();
     checkKeyBudget();
     checkSlowJoin();
+    checkMixedRates();
+    checkStaggeredKeys();
+    checkMixedOversize(0);
+    checkMixedOversize(1);
     checkSnapshotReuse();
     checkSkippedShots();
     Body a(499, 7), b(60, 9), c(1200, 3);

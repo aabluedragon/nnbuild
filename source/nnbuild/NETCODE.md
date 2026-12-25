@@ -1000,8 +1000,13 @@ what was there:
 - **`--staterate <n>`** on the host: states a second (default 10, at most
   60). `--staterate 0` disables the stream and uses §4a for on-demand repair.
   **`--statekb <n>`** sets the steady-state budget for each player (default
-  48 KB/s). Large states reduce the update rate. Initial downloads and
-  catch-up transfers have their own limits.
+  48 KB/s). Since 1.0.71 the host accounts for each player's actual
+  snapshot size, recovery fragments and incremental key transfers. A
+  reliable retry or an older client using a larger encoding slows only
+  that player's updates. The host can share one capture across players
+  whose updates are nearly due. It counts any time borrowed against
+  their next update. Initial downloads and catch-up transfers have their
+  own limits. The CPU budget for writing the game state remains shared.
 
 **State transfers**
 

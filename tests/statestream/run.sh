@@ -56,6 +56,7 @@
 #   NNB_WW2GI folder with WW2GI.GRP
 #   NNB_BIN   the program (default: nnbuild in this source tree)
 #   NNB_HOST_BIN   optional different host build to check version compatibility
+#   NNB_OTHER_BIN  optional executable for the OTHERS background players
 #   WORK      where runs go (default $TMPDIR/nnb-statestream)
 #   SECS      how long the player stays (default 30)
 #   HOSTOPT   more options for the host (--lockstep, --staterate 20, say)
@@ -384,7 +385,7 @@ run() {   # <game> <mode>
         mkdir -p "$T/other$i/home"; link_data $g "$T/other$i"
         join_cmd OTHER$i $((port + 3 + i)) $port
         ( cd "$T/other$i" && HOME="$T/other$i/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + 6 * (OTHERS - i + 1))) \
-            env NNB_STREAMLOG=1 "${otherkeys[@]}" "$B" -usecwd "${ma[@]}" "${join[@]}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/other$i/status" ) &
+            env NNB_STREAMLOG=1 "${otherkeys[@]}" "${NNB_OTHER_BIN:-$B}" -usecwd "${ma[@]}" "${join[@]}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/other$i/status" ) &
         jobs="$jobs $!"
         if [[ -z $firstjob || $i -lt $OTHERS ]]; then sleep 6; fi
     done

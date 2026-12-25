@@ -13,6 +13,10 @@ NNB_DATA=/folder/with/the/games tests/statestream/run.sh [game...] [mode...]
 For a version compatibility check set `NNB_BIN` to an absolute path to the
 client executable and `NNB_HOST_BIN` to the other executable. Repeat with
 the paths exchanged. Without `NNB_HOST_BIN` both use the same build.
+Set `OTHERS=1` and `NNB_OTHER_BIN` to the path of a previous build to test
+both versions in the same match. For example, use a 1.0.69 background
+player with a current Ion Fury client to exercise differences in snapshot
+compression and bandwidth. Check the update rates for both clients.
 
 Run `FURY_PIT=1 OTHERS=1 tests/statestream/run.sh ionfury clean` with
 `NNB_FURY` set to either campaign to check the sector cleanup script. Two
