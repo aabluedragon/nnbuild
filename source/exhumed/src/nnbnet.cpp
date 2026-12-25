@@ -183,6 +183,9 @@ static nnb_synccheck_t s_sync;   // glue/nnbsynccheck.h
 // re-announce for the level we just left harmless.
 static int32_t     s_levelGen;
 static int32_t     s_readyGen[kMaxPlayers];
+// On the host, the number of level starts each player missed by joining
+// a match in progress. A late join loads a snapshot, bypassing LevelStart.
+static int32_t     s_joinLevel[kMaxPlayers];
 // The buffer of the lockstep loop every game shares (glue/nnblockstep.h).
 // Exhumed publishes its input ahead of the tick being run; how far ahead is
 // that buffer: never less than EXNET_INPUT_DELAY, more when the others' input
@@ -526,6 +529,28 @@ static void ExNet_SendDirect(int slot, void *buf, int len)
         mmulti_sendpacket(slot, (unsigned char *)buf, len);
 }
 
+// READY counts levels since this process joined. Relay in each recipient's
+// numbering so existing clients can also wait for the correct level after
+// multiple rotations, including a player returning to a reused slot.
+static void ExNet_HostSendReady(int from, int32_t generation)
+{
+    for (int i = 0; i < numplayers; ++i)
+    {
+        if (i == myconnectindex || i == from || !ExNet_SlotActive(i) || s_gone[i] || generation <= s_joinLevel[i])
+            continue;
+        uint8_t pkt[7];
+        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+        if (from != connecthead)
+        {
+            NNB_Put8(&w, EXNET_PT_PROXY);
+            NNB_Put8(&w, from);
+        }
+        NNB_Put8(&w, EXNET_PT_READY);
+        NNB_Put32(&w, generation - s_joinLevel[i]);
+        ExNet_SendDirect(i, pkt, w.len);
+    }
+}
+
 // Returns the payload length, with *from rewritten to the *originating* player
 // when the packet arrived via the master's relay.  Returns 0 for a packet this
 // machine only had to forward.
@@ -546,9 +571,11 @@ static int ExNet_Recv(int *from, uint8_t *buf)
 
         if (dest == 255)
         {
-            for (int i = connecthead; i >= 0; i = connectpoint2[i])
-                if (i != myconnectindex && i != *from && ExNet_SlotActive(i) && !s_gone[i])
-                    mmulti_sendpacket(i, buf, len);
+            // READY is relayed after translating its generation below.
+            if (len > 2 && buf[2] != EXNET_PT_READY)
+                for (int i = connecthead; i >= 0; i = connectpoint2[i])
+                    if (i != myconnectindex && i != *from && ExNet_SlotActive(i) && !s_gone[i])
+                        mmulti_sendpacket(i, buf, len);
             Bmemmove(buf, buf + 2, len - 2);
             return len - 2;
         }
@@ -1721,9 +1748,16 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
 
         case EXNET_PT_READY:
         {
-            int32_t const gen = (int32_t)NNB_Get32(&r);
-            if (!r.ok || !ExNet_SlotActive(from))
+            int32_t gen = (int32_t)NNB_Get32(&r);
+            if (!r.ok || gen <= 0 || !ExNet_SlotActive(from) || s_gone[from])
                 break;
+            if (ExNet_IsServer() && !s_broadcastMode)
+            {
+                if (gen > INT32_MAX - s_joinLevel[from])
+                    break;
+                gen += s_joinLevel[from];
+                ExNet_HostSendReady(from, gen);
+            }
             if (gen > s_readyGen[from])
                 s_readyGen[from] = gen;
             break;
@@ -2475,9 +2509,12 @@ static int ExNet_ApplyLateRoster(void)
         // machine's own record, not in the GO; only the newcomer's changes.)
         if (s_lateGoNoStop && !s_lateJoiner && slot != s_lateGoSlot)
             continue;
-        s_gone[slot] = s_lateGoGone[slot];
+        // A departure already in the snapshot was applied before this tick.
+        s_gone[slot] = s_lateGoGone[slot] ? 2 : 0;
         s_goneTick[slot] = 0;
     }
+    if (ExNet_IsServer())
+        s_joinLevel[s_lateGoSlot] = s_readyGen[s_lateGoSlot] = s_levelGen;
     // A reclaimed slot may still carry the old process's watchdog timestamp.
     // Treat the authoritative GO as current traffic so the master gives the
     // returning client the normal input-delay window after the rebase.
@@ -3305,6 +3342,11 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
     s_rosterReady   = 0;
     s_activePlayers = 0;
     s_hostSpectates = 0;
+    s_levelGen = 0;
+    Bmemset(s_readyGen, 0, sizeof(s_readyGen));
+    Bmemset(s_joinLevel, 0, sizeof(s_joinLevel));
+    Bmemset(s_gone, 0, sizeof(s_gone));
+    Bmemset(s_goneTick, 0, sizeof(s_goneTick));
     Bmemset(s_activeSlot, 0, sizeof(s_activeSlot));
     for (int slot = 0; slot < kMaxPlayers; slot++)
         s_slotToPlayer[slot] = -1;
@@ -3403,6 +3445,9 @@ void ExNet_LevelStart(void)
     ExNet_SyncReset();
     s_levelGen++;
     s_netTick   = 0;
+    // A previous level's quit tick can be far in the future on this map.
+    // Completed departures stay out, pending departures apply at tick zero.
+    Bmemset(s_goneTick, 0, sizeof(s_goneTick));
     ExNet_RewindNewCount();     // where everybody was is of the level left (lag compensation)
     // Lockstep: real input starts at tick EXNET_INPUT_DELAY on everyone, as
     // after a late join (ExNet_RebaseLateJoin). Up to 1.0.38 each machine
@@ -3441,6 +3486,11 @@ void ExNet_LevelStart(void)
         }
         void send(int, int32_t gen)
         {
+            if (ExNet_IsServer() && !s_broadcastMode)
+            {
+                ExNet_HostSendReady(myconnectindex, gen);
+                return;
+            }
             uint8_t pkt[5];
             nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
             NNB_Put8(&w, EXNET_PT_READY);
@@ -3494,6 +3544,11 @@ void ExNet_LevelStart(void)
     }
 
     LOG_F(INFO, "Exhumed net: all players ready, starting level %d", (int)levelnum);
+    // Loading and waiting for slower peers is not a gap in player input.
+    if (ExNet_IsServer())
+        for (int p = 0; p < numplayers; ++p)
+            if (p != myconnectindex && ExNet_SlotActive(p) && !s_gone[p])
+                NNB_SilenceHeard(&s_heard, p, timerGetTicks());
     s_inputAt = (int32_t)totalclock;   // async: our inputs are due from now on
 
     // What came while this machine waited here was of the level left: pieces

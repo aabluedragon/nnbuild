@@ -1282,6 +1282,12 @@ void RestartPlayer(short nPlayer)
 
     BuildRa(nPlayer);
 
+    // A map change rebuilds every slot in roster order. Keep the same
+    // sprite indices, random sequence and spawn points as older peers,
+    // then restore the departed player's nonblocking state until rejoin.
+    if (ExNet_Enabled() && PlayerList[nPlayer].someNetVal == -1)
+        HideLoggedOffPlayer(nPlayer);
+
     if (nPlayer == nLocalPlayer)
     {
         nLocalSpr = nSprite;
@@ -2662,9 +2668,8 @@ void FuncPlayer(int a, int nDamage, int nRun)
                 if (nPlayerInvisible[nPlayer] == 0)
                 {
                     sprite[nPlayerSprite].cstat &= 0x7FFF; // set visible
-                    short nFloorSprite = nPlayerFloorSprite[nPlayerSprite];
-
-                    if (nFloorSprite > -1) {
+                    short nFloorSprite = nPlayerFloorSprite[nPlayer];
+                    if ((unsigned)nFloorSprite < kMaxSprites) {
                         sprite[nFloorSprite].cstat &= 0x7FFF; // set visible
                     }
                 }

@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "player.h"
 #include "serial.h"
 #include "network.h"
+#include "nnbnet.h"
 #include "keyboard.h"
 #include "control.h"
 #include "config.h"
@@ -180,6 +181,14 @@ void SendInput()
 
 }
 
+void HideLoggedOffPlayer(int nPlayer)
+{
+    int const sprites[] = { PlayerList[nPlayer].nSprite, nDoppleSprite[nPlayer], nPlayerFloorSprite[nPlayer] };
+    for (int i : sprites)
+        if ((unsigned)i < kMaxSprites)
+            sprite[i].cstat = 0x8000u; // invisible, no collision or hitscan
+}
+
 void LogoffPlayer(int nPlayer)
 {
     if (nPlayer == nLocalPlayer)
@@ -190,16 +199,17 @@ void LogoffPlayer(int nPlayer)
 
     memset(&sPlayerInput[nPlayer], 0, sizeof(sPlayerInput));
 
-    sprite[nDoppleSprite[nPlayer]].cstat = 0x8000u;
-    sprite[nPlayerFloorSprite[nPlayer]].cstat = 0x8000u;
-    sprite[PlayerList[nPlayer].nSprite].cstat = 0x8000u;
-
+    HideLoggedOffPlayer(nPlayer);
     PlayerList[nPlayer].someNetVal = -1;
 
     StatusMessage(150, "Player %d has left the game", nPlayer);
 
 // TODO	ClearPlayerInput(&sPlayerInput[nPlayer]);
-    nNetPlayerCount--;
+    // ExNet keeps the roster slot for a rejoin and tracks departures in
+    // s_gone. A zero legacy count would put an empty dedicated server in
+    // the single-player map screen and omit multiplayer starts on load.
+    if (!ExNet_Enabled())
+        nNetPlayerCount--;
 }
 
 void UpdateInputs()

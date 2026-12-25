@@ -74,6 +74,7 @@ void ClearSpaceBar(short nPlayer);
 
 void GetLocalInput();
 void LogoffPlayer(int nPlayer);
+void HideLoggedOffPlayer(int nPlayer);
 
 extern PlayerInput sPlayerInput[];
 extern int nNetMoves;

@@ -211,6 +211,39 @@ check_slots() (
     launch filled "$B" -usecwd "${ma[@]}" "${join[@]}"
     filled=$pid
     expect filled "$entered"
+    if [[ $mode == shutdown && $stop == rotate ]]; then
+        # A late join skips the first level barrier. After the first player
+        # disconnects, change maps, reuse that slot, then change back. Each
+        # surviving process has now counted a different number of maps.
+        expect_level() {
+            local start=$SECONDS
+            until awk -v level="$2" -v entered="$entered" '
+                /all players ready, starting level/ { ready = ($NF == level) }
+                ready && $0 ~ entered { ok = 1 }
+                END { exit !ok }' "$T/$1/out.txt"; do
+                if (( SECONDS - start > 10 )); then echo "$1 never played level $2"; exit 1; fi
+                sleep .2
+            done
+        }
+        join_cmd RESIDENT $((port + 2)) "$port"
+        launch resident "$B" -usecwd "${ma[@]}" "${join[@]}"
+        expect resident "$entered"
+        kill "$filled"
+        expect host 'player 1 (disconnected|timed out), dropping at tick'
+        sleep .5
+        printf 'changelevel 2\n' >&"$ctl"
+        expect_level resident 2
+        join_cmd RETURNED $((port + 1)) "$port"
+        launch returned "$B" -usecwd "${ma[@]}" "${join[@]}"
+        expect returned "$entered"
+        printf 'changelevel 1\n' >&"$ctl"
+        expect_level resident 1
+        expect_level returned 1
+        if grep -aiqE 'barrier timed out|player 2 (timed out|disconnected), dropping|[1-9][0-9]* ticks (of players )?differed' "$T"/*/out.txt; then exit 1; fi
+        printf 'quit\n' >&"$ctl"
+        stopped
+        exit 0
+    fi
     if [[ $mode == shutdown ]]; then
         local child
         read -r child < "$T/host/server.pid" || exit 1
@@ -272,6 +305,10 @@ run() {   # <game> <mode>
         echo "SKIP $g queue: separate transport"
         return
     fi
+    if [[ $mode == shutdown && ${STOP:-} == rotate && $g != exhumed ]]; then
+        echo "SKIP $g rotate: PowerSlave level numbers and console commands"
+        return
+    fi
     T="$WORK/$g-$mode-$(date +%H%M%S)"; rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
     link_data $g "$T/host"; link_data $g "$T/player"
     port=$((port + 12))
@@ -283,7 +320,7 @@ run() {   # <game> <mode>
     if [ "$slots" -lt 4 ]; then slots=4; fi
     if [[ $mode == queue || $mode == shutdown ]]; then
         slots=2
-        if [[ $mode == shutdown && ${STOP:-} == gather ]]; then slots=4; fi
+        if [[ $mode == shutdown && ( ${STOP:-} == gather || ${STOP:-} == rotate ) ]]; then slots=4; fi
     elif [[ $mode != update && $mode != skins && -n $LINK ]]; then
         set -- $LINK
         jp=$((port + 2))

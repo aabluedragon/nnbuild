@@ -207,9 +207,9 @@ void UseEye(short nPlayer)
 
     sprite[nSprite].cstat |= 0x8000;
 
-    if (nPlayerFloorSprite[nPlayer] >= 0) {
-        sprite[nSprite].cstat |= 0x8000;
-    }
+    int const floorSprite = nPlayerFloorSprite[nPlayer];
+    if ((unsigned)floorSprite < kMaxSprites)
+        sprite[floorSprite].cstat |= 0x8000;
 
     if (nPlayer == nLocalPlayer)
     {

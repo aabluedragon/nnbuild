@@ -65,8 +65,14 @@ map and roster timeouts. All three must enter the game and receive states.
 In Shadow Warrior only the host passes `-autonet`, so the test also checks
 that a normal menu join and an automatic launch agree on the ready count.
 
+For PowerSlave, `STOP=rotate` removes the original player and changes
+levels with a late joiner still playing. A new process then reclaims the
+vacant slot. Both clients must receive updates after changing back to
+level one, with no barrier timeout or divergent ticks.
+
 ```sh
 export NNB_DATA="$HOME/dev/build247/data"
+STOP=rotate bash tests/statestream/run.sh exhumed shutdown
 for stop in lobby gather quit INT TERM lost; do
     STOP=$stop bash tests/statestream/run.sh shutdown || exit 1
 done
