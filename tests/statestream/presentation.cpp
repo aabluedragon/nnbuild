@@ -201,6 +201,109 @@ static void testCameraContact()
     }
     assert(!gap.aroundPlayer && x == 2951 + 6220 && y == 5637);
 
+    // On IOD2 the opponent advanced into the last picture by 15 units.
+    // A correction then took the eye 187 units in 4.165 ms. Both the
+    // previous eye and the new point were now inside the moving square.
+    {
+        struct Crossing { int x, y, bx, by; double ms; };
+        Crossing const crossing[] = {
+            {9203, -5378, 9300, -5514, 4.165}, {9224, -5401, 9293, -5498, 4.171},
+            {9247, -5425, 9286, -5482, 4.175}, {9277, -5457, 9277, -5462, 5.419},
+            {9314, -5498, 9220, -5332, 6.428}, {9332, -5519, 9220, -5332, 3.316},
+            {9349, -5539, 9220, -5332, 3.106}, {9364, -5558, 9220, -5332, 2.981}
+        };
+        nnb_drawgap_t view{};
+        view.eyeX = 9358 - 180;
+        view.eyeY = -5273;
+        view.aroundPlayer = true;
+        for (auto const &f : crossing)
+        {
+            Player const body{f.bx - 180, f.by, -1000, 14, 64, 1};
+            view.frameMs = f.ms;
+            x = f.x - 180;
+            y = f.y;
+            nnb_viewpath_t const start{x, y};
+            start.clip(view, x, y, -2000, 14, [&](auto block) { block(body); });
+            assert(hypot(x - view.eyeX, y - view.eyeY) <= 12 * f.ms + 1);
+            assert(y - body.y >= 256);
+            assert(view.aroundPlayer && view.last[0] == x && view.last[1] == y);
+            view.eyeX = x;
+            view.eyeY = y;
+        }
+
+        // The last 120 units used to snap into place as soon as the
+        // opponent left the range check. Finish even if they disconnect.
+        view.eyeX = 9159;
+        view.eyeY = -5985;
+        view.frameMs = 4.14;
+        for (int i = 0; i < 3; ++i)
+        {
+            x = 9059; y = -6051;
+            nnb_viewpath_t const start{x, y};
+            start.clip(view, x, y, -2000, 14, [](auto) {});
+            assert(hypot(x - view.eyeX, y - view.eyeY) <= 51);
+            view.eyeX = x;
+            view.eyeY = y;
+        }
+        assert(!view.aroundPlayer && x == 9059 && y == -6051);
+    }
+
+    // A head-on charge in Fury at 180 ms RTT. The normal clearance
+    // adjustment was legal but moved the eye 124 units in 7.137 ms.
+    {
+        Player const body{8860, 0, -1000, 14, 64, 1};
+        nnb_drawgap_t view{};
+        view.eyeX = body.x + 196;
+        view.frameMs = 7.137;
+        nnb_viewpath_t const walk{body.x + 421, 0};
+        for (int i = 0; i < 3; ++i)
+        {
+            x = body.x + 102;
+            y = 0;
+            walk.clip(view, x, y, -2000, 14, [&](auto block) { block(body); });
+            assert(x - view.eyeX <= 86 && x >= body.x + 256 && x <= body.x + 320 && y == 0);
+            view.eyeX = x;
+        }
+        assert(x == body.x + 320 && !view.aroundPlayer);
+    }
+
+    // A movement larger than the frame budget can already have carried
+    // the other player over the eye. Get clear progressively in either
+    // direction, even when both centers coincide.
+    for (int sign : {-1, 1})
+    {
+        Player const body{9145, 0, -1000, 14, 64, 1};
+        nnb_drawgap_t view{};
+        view.eyeX = body.x;
+        view.frameMs = 4;
+        for (int i = 0; i < 10; ++i)
+        {
+            x = body.x; y = sign * 400;
+            nnb_viewpath_t const start{x, y};
+            start.clip(view, x, y, -2000, 14, [&](auto block) { block(body); });
+            int const step = sign * (y - view.eyeY);
+            assert(x == body.x && step >= 0 && step <= 48);
+            if (view.eyeY != sign * 400)
+                assert(step > 0);
+            view.eyeY = y;
+        }
+        assert(!view.aroundPlayer && y == sign * 400);
+    }
+
+    // An unfinished slide cannot carry over a teleport, and no
+    // intermediate camera position can leave the test sector.
+    for (bool teleport : {false, true})
+    {
+        nnb_drawgap_t view{};
+        view.eyeX = teleport ? 9040 : 9390;
+        view.frameMs = teleport ? -1 : 4;
+        view.aroundPlayer = true;
+        x = 9190; y = 0;
+        nnb_viewpath_t const start{x, y};
+        start.clip(view, x, y, -2000, 14, [](auto) {});
+        assert(!view.aroundPlayer && x == 9190 && y == 0);
+    }
+
     // The shortest unobstructed route goes via a pair of corners.
     // Do not get stuck alternating between them.
     for (int sign : {-1, 1})

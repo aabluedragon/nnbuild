@@ -2523,8 +2523,13 @@ Two clear positions can still be on opposite sides of an opponent.
 For abrupt changes near a blocking body, check the segment from the
 last displayed eye. If it crosses the square, advance to the nearest
 reachable corner on the way to the target. Bound this step and the
-remainder of that correction by elapsed time. Reject a corner behind
-a wall or inside another body. A long pause or teleport starts a new
+remainder of that correction by elapsed time. An approaching opponent
+can move over the last eye position between frames. Spend the first
+part of the step getting clear along the nearest face, then use the
+remaining distance to slide. If a single step cannot get clear, require
+the new eye to be farther from the body. Check walls and other players
+before accepting the result. Finish the correction even if the opponent
+leaves the sector or disconnects. A long pause or teleport starts a new
 camera history.
 
 Blood predicts a nearby opponent's blocking sprite for up to three

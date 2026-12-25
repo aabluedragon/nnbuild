@@ -89,23 +89,67 @@ struct nnb_contact_t
     }
 };
 
+static inline double NNB_ContactFrameStep(double frameMs)
+{
+    return fmax(16., 12. * frameMs);
+}
+
+static inline bool NNB_ContactAdvance(int64_t x, int64_t y, int64_t dx, int64_t dy,
+                                      double step, int32_t &tx, int32_t &ty)
+{
+    double const length = hypot((double)dx, (double)dy);
+    double const part = length > step ? step / length : 1.;
+    // Round toward the starting point to keep both axes within the budget.
+    int64_t const nx = x + (int64_t)(dx * part), ny = y + (int64_t)(dy * part);
+    if ((nx == tx && ny == ty) || nx < INT32_MIN || nx > INT32_MAX || ny < INT32_MIN || ny > INT32_MAX)
+        return false;
+    tx = (int32_t)nx;
+    ty = (int32_t)ny;
+    return true;
+}
+
 // Two clear endpoints can still be on opposite sides of a player.
 // Return a waypoint on the same side as the previous eye. Approaching
 // the next visible corner lets the eye get around a stationary player.
 static inline bool NNB_ContactSlide(int32_t x, int32_t y, int32_t bx, int32_t by, int radius,
                                     double frameMs, int32_t &tx, int32_t &ty)
 {
-    int64_t const ax = (int64_t)x - bx, ay = (int64_t)y - by;
-    int64_t const ex = (int64_t)tx - bx, ey = (int64_t)ty - by;
+    int64_t ax = (int64_t)x - bx, ay = (int64_t)y - by;
+    int64_t ex = (int64_t)tx - bx, ey = (int64_t)ty - by;
     int64_t const start = llabs(ax) > llabs(ay) ? llabs(ax) : llabs(ay);
     int64_t const end = llabs(ex) > llabs(ey) ? llabs(ex) : llabs(ey);
-    if (radius <= 0 || start < radius || end < radius || start > 4 * radius || end > 4 * radius)
+    if (radius <= 0 || start > 4 * radius || end > 4 * radius || (x == tx && y == ty))
         return false;
+
+    // A moving body can overtake the previous eye between pictures.
+    // Recover to the nearest face first, charging that distance against
+    // this frame's movement. When even the target is inside, aim for
+    // the same quarter-radius margin as the ordinary clearance check.
+    int const edge = end < radius ? radius + radius / 4 : radius;
+    auto toFace = [edge](int64_t &u, int64_t &v, int64_t towardX, int64_t towardY) {
+        bool const centered = !u && !v;
+        int64_t const ux = centered ? towardX : u, vy = centered ? towardY : v;
+        if (llabs(ux) >= llabs(vy))
+            u = ux < 0 ? -edge : edge;
+        else
+            v = vy < 0 ? -edge : edge;
+    };
+    double step = NNB_ContactFrameStep(frameMs);
+    if (start < edge)
+    {
+        toFace(ax, ay, ex, ey);
+        if (edge - start >= step)
+            return NNB_ContactAdvance(x, y, bx + ax - x, by + ay - y, step, tx, ty);
+        step -= edge - start;
+    }
+    if (end < edge)
+        toFace(ex, ey, ax, ay);
 
     // Separation along either box axis or the segment's normal rules
     // out an intersection. Staying on the boundary is fine.
     int64_t dx = ex - ax, dy = ey - ay;
-    int const margin = (int)fmin(radius * 1.25, fmin((double)start, (double)end));
+    int const margin = start < edge || end < edge ? edge :
+        (int)fmin(radius * 1.25, fmin((double)start, (double)end));
     bool const crosses = (ax < margin || ex < margin) && (ax > -margin || ex > -margin) &&
         (ay < margin || ey < margin) && (ay > -margin || ey > -margin) &&
         llabs(ax * dy - ay * dx) < margin * (llabs(dx) + llabs(dy));
@@ -126,18 +170,7 @@ static inline bool NNB_ContactSlide(int32_t x, int32_t y, int32_t bx, int32_t by
         }
     }
 
-    // Bound a correction and its continuation while next to the body.
-    double const length = hypot((double)dx, (double)dy);
-    double const step = fmax(16., 12. * frameMs);
-    if (!crosses && length <= step)
-        return false;
-    double const part = length > step ? step / length : 1.;
-    int64_t const nx = x + (int64_t)round(dx * part), ny = y + (int64_t)round(dy * part);
-    if (nx < INT32_MIN || nx > INT32_MAX || ny < INT32_MIN || ny > INT32_MAX)
-        return false;
-    tx = (int32_t)nx;
-    ty = (int32_t)ny;
-    return true;
+    return NNB_ContactAdvance(bx + ax, by + ay, dx, dy, step, tx, ty);
 }
 
 // A genuine correction can put the eye inside another player even
@@ -187,16 +220,32 @@ struct nnb_viewpath_t
         };
         bool slide = false;
         if (tooFar(nx, ny))
+        {
             others([&](auto const &body) {
                 if (nearby(body))
                     slide |= NNB_ContactSlide(gap.eyeX, gap.eyeY, body.x, body.y, body.clipdist * 4, gap.frameMs, nx, ny);
             });
+            // Finish the last part of the slide if the player moved out
+            // of range or disappeared. Dropping it causes a second jump.
+            if (continuing && !slide)
+                slide = NNB_ContactAdvance(gap.eyeX, gap.eyeY, (int64_t)nx - gap.eyeX, (int64_t)ny - gap.eyeY,
+                                            NNB_ContactFrameStep(gap.frameMs), nx, ny);
+        }
         if (slide)
         {
             bool clear = true;
             others([&](auto const &body) {
                 int const radius = body.clipdist * 4;
-                if (nearby(body) && llabs((int64_t)nx - body.x) < radius && llabs((int64_t)ny - body.y) < radius)
+                if (!nearby(body))
+                    return;
+                auto distance = [&](int32_t px, int32_t py) {
+                    int64_t const a = llabs((int64_t)px - body.x), b = llabs((int64_t)py - body.y);
+                    return a > b ? a : b;
+                };
+                int64_t const next = distance(nx, ny);
+                // If this frame cannot clear an overlap, only accept a
+                // step that increases the prior separation.
+                if (next < radius && next <= distance(gap.eyeX, gap.eyeY))
                     clear = false;
             });
             // A corner can be behind a wall or occupied by a third

@@ -319,6 +319,12 @@ replay follows both players for seven pictures after a recorded
 561-unit jump in 10.73 ms. The camera should follow the collision
 boundary and return to the intended position.
 
+The presentation test also replays a crossing on IOD2 in Ion Fury.
+The opponent moved into the previous camera position and the eye jumped
+187 units in 4.165 ms. The test checks the next eight frames for both
+speed and clearance. It also checks a head-on charge at 180 ms RTT, a
+disconnect during a correction, and movement away from a deep overlap.
+
 For Duke, Ion Fury and Redneck Rampage the contact script creates a
 room with the two players facing one another. The client presses
 forward while the host approaches. The test pairs the camera with the
