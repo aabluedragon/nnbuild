@@ -13,6 +13,7 @@ Ken Silverman's official web site: http://www.advsys.net/ken
 #include "editor.h"
 #include "engine_priv.h"
 #include "drawbunches.h"
+#include "spanhistory.h"
 #include "kplib.h"
 #include "mdsprite.h"
 #include "polymost.h"
@@ -4891,42 +4892,20 @@ static void polymost_clipmost(vec2f_t *dpxy, int &n, float x0, float x1, float y
     }
 }
 
-static void polymost_domost(float x0, float y0, float x1, float y1, float y0top = 0.f, float y0bot = -1.f, float y1top = 0.f, float y1bot = -1.f)
+enum StripShape { Quad, LeftTriangle, RightTriangle };
+struct ClipStrip
 {
-    int const dir = (x0 < x1);
+    float x0, x1, cy0, cy1, fy0, fy1;
+    StripShape shape;
+};
+using ClipHistory = SpanHistory<ClipStrip, 8192>;
+static ClipHistory clipHistory;
 
-    if (glinfo.debugoutput && r_polymostDebug >= 3)
-        buildgl_outputDebugMessage(3, "polymost_domost(x0:%f, y0:%f, x1:%f, y1:%f, y0top:%f, y0bot:%f, y1top:%f, y1bot:%f)",
-                                  x0, y0, x1, y1, y0top, y0bot, y1top, y1bot);
-
-    y0top -= DOMOST_OFFSET;
-    y1top -= DOMOST_OFFSET;
-    y0bot += DOMOST_OFFSET;
-    y1bot += DOMOST_OFFSET;
-
-    if (dir) //clip dmost (floor)
-    {
-        y0 -= DOMOST_OFFSET;
-        y1 -= DOMOST_OFFSET;
-    }
-    else //clip umost (ceiling)
-    {
-        if (x0 == x1) return;
-        swapfloat(&x0, &x1);
-        swapfloat(&y0, &y1);
-        swapfloat(&y0top, &y1top);
-        swapfloat(&y0bot, &y1bot);
-        y0 += DOMOST_OFFSET;
-        y1 += DOMOST_OFFSET; //necessary?
-    }
-
-    // Test if span is outside screen bounds
-    if (x1 < xbl || x0 > xbr)
-    {
-        domost_rejectcount++;
-        return;
-    }
-
+template<typename Emit>
+static void splitSpan(ClipHistory::Edge const &edge, Emit emit)
+{
+    float const x0 = edge.x0, y0 = edge.y0, x1 = edge.x1, y1 = edge.y1;
+    int const dir = edge.dir;
     vec2f_t dm0 = { x0 - DOMOST_OFFSET, y0 };
     vec2f_t dm1 = { x1 + DOMOST_OFFSET, y1 };
 
@@ -4944,14 +4923,10 @@ static void polymost_domost(float x0, float y0, float x1, float y1, float y0top 
         dm1.x = xbr;
     }
 
-    drawpoly_alpha = 0.f;
-    drawpoly_blend = 0;
-
     vec2f_t n0, n1;
     float spx[4];
     int32_t  spt[4];
     int firstnode = vsp_start(dm0.x);
-    PolymostStrips strips;
 
     for (bssize_t newi, i=firstnode; i; i=newi)
     {
@@ -5100,26 +5075,9 @@ skip: ;
             glColor4f(1.f, 1.f, 1.f, 1.f);
 #endif
 
-            // The clipping cases below share one ordered strip description.
-            // A TROR visibility pass only needs its top and bottom edges.
-            enum StripShape { Quad, LeftTriangle, RightTriangle };
             auto drawStrip = [&](float cy0, float cy1, float fy0, float fy1, StripShape shape)
             {
-#ifdef YAX_ENABLE
-                if (g_nodraw)
-                {
-                    if (yax_drawcf != -1 && yax_holencf[yax_drawcf] < VSPMAX)
-                        yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { dx0, dx1, cy0, cy1, fy0, fy1 };
-                    if (!editstatus || !doeditorcheck)
-                        return;
-                }
-#endif
-                vec2f_t dpxy[MAX_DRAWPOLY_VERTS] = { { dx0, cy0 }, { dx1, cy1 }, { dx1, fy1 }, { dx0, fy0 } };
-                int n = (shape == Quad) ? 4 : 3;
-                if (shape == LeftTriangle)
-                    dpxy[2] = dpxy[3];
-                polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
-                polymost_drawpoly(dpxy, n, domostpolymethod, &strips);
+                emit(ClipStrip{ dx0, dx1, cy0, cy1, fy0, fy1, shape });
             };
 
             if (!dir)
@@ -5277,6 +5235,96 @@ skip: ;
     }
     while (i);
 #endif
+}
+
+static void restoreSpans(ClipHistory::Step const *steps, int count)
+{
+    // Only equality between strip tags matters. Assign distinct tags
+    // starting above the viewport and preserve the current portal counter.
+    int const next = gtag;
+    gtag = viewportNodeCount;
+    for (int i = 0; i < count; ++i)
+    {
+        auto const &edge = steps[i].edge;
+        if (edge.dir == ClipHistory::Query)
+            vsp_start(edge.x0);
+        else
+            splitSpan(edge, [](ClipStrip const &) {});
+    }
+    gtag = next;
+}
+
+static void polymost_domost(float x0, float y0, float x1, float y1, float y0top = 0.f, float y0bot = -1.f, float y1top = 0.f, float y1bot = -1.f)
+{
+    int const dir = (x0 < x1);
+
+    if (glinfo.debugoutput && r_polymostDebug >= 3)
+        buildgl_outputDebugMessage(3, "polymost_domost(x0:%f, y0:%f, x1:%f, y1:%f, y0top:%f, y0bot:%f, y1top:%f, y1bot:%f)",
+                                  x0, y0, x1, y1, y0top, y0bot, y1top, y1bot);
+
+    y0top -= DOMOST_OFFSET;
+    y1top -= DOMOST_OFFSET;
+    y0bot += DOMOST_OFFSET;
+    y1bot += DOMOST_OFFSET;
+
+    if (dir) //clip dmost (floor)
+    {
+        y0 -= DOMOST_OFFSET;
+        y1 -= DOMOST_OFFSET;
+    }
+    else //clip umost (ceiling)
+    {
+        if (x0 == x1) return;
+        swapfloat(&x0, &x1);
+        swapfloat(&y0, &y1);
+        swapfloat(&y0top, &y1top);
+        swapfloat(&y0bot, &y1bot);
+        y0 += DOMOST_OFFSET;
+        y1 += DOMOST_OFFSET; //necessary?
+    }
+
+    // Test if span is outside screen bounds
+    if (x1 < xbl || x0 > xbr)
+    {
+        domost_rejectcount++;
+        return;
+    }
+
+    drawpoly_alpha = 0.f;
+    drawpoly_blend = 0;
+    PolymostStrips strips;
+    auto draw = [&](ClipStrip const &s)
+    {
+#ifdef YAX_ENABLE
+        if (g_nodraw)
+        {
+            if (yax_drawcf != -1 && yax_holencf[yax_drawcf] < VSPMAX)
+                yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { s.x0, s.x1, s.cy0, s.cy1, s.fy0, s.fy1 };
+            if (!editstatus || !doeditorcheck)
+                return;
+        }
+#endif
+        vec2f_t dpxy[MAX_DRAWPOLY_VERTS] = { { s.x0, s.cy0 }, { s.x1, s.cy1 }, { s.x1, s.fy1 }, { s.x0, s.fy0 } };
+        int n = (s.shape == Quad) ? 4 : 3;
+        if (s.shape == LeftTriangle)
+            dpxy[2] = dpxy[3];
+        polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
+        polymost_drawpoly(dpxy, n, domostpolymethod, &strips);
+    };
+
+    ClipHistory::Edge const edge = {x0, y0, x1, y1, dir};
+    if (auto const *step = clipHistory.match(edge, restoreSpans))
+    {
+        for (int i = 0; i < step->count; ++i)
+            draw(clipHistory[step->first + i]);
+        ++gtag;
+        return;
+    }
+    clipHistory.append(edge);
+    splitSpan(edge, [&](ClipStrip const &strip) {
+        clipHistory.emit(strip);
+        draw(strip);
+    });
 }
 
 #ifdef YAX_ENABLE
@@ -5962,15 +6010,24 @@ static void calc_ypanning(int32_t refposz, float ryp0, float ryp1,
 
 static inline int32_t testvisiblemost(float const x0, float const x1)
 {
+    ClipHistory::Edge const edge = {x0, 0, x1, 0, ClipHistory::Query};
+    if (auto const *step = clipHistory.match(edge, restoreSpans))
+        return step->count;
+
+    bool visible = false;
     for (bssize_t i=vsp_start(x0), newi; i; i=newi)
     {
         if (vsp[i].x >= x1)
             break;
         newi = vsp[i].n;
         if ((x0 < vsp[newi].x) && (vsp[i].x < x1) && (vsp[i].ctag >= 0))
-            return 1;
+        {
+            visible = true;
+            break;
+        }
     }
-    return 0;
+    clipHistory.append(edge, visible);
+    return visible;
 }
 
 static inline int polymost_getclosestpointonwall(vec2_t const pos, int32_t dawall, vec2_t * const n)
@@ -7850,6 +7907,9 @@ void polymost_drawrooms()
     polymost_initmosts(sx, sy, n);
 
 #ifdef YAX_ENABLE
+    if (numyaxbunches && yax_globallev == YAX_MAXDRAWS && !editstatus && !searchit && !inpreparemirror)
+        clipHistory.begin(sx, sy, n, g_nodraw);
+
     if (yax_globallev != YAX_MAXDRAWS)
     {
         int i, newi;
@@ -7973,6 +8033,7 @@ void polymost_drawrooms()
         polymost_drawalls(closest);
         if (polymostDetailLogMs) polymostDetailDrawMs += timerGetFractionalTicks() - drawStart;
     }, [] { return true; });
+    clipHistory.end();
 
     if (polymostDetailLogMs)
     {

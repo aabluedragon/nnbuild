@@ -7,6 +7,7 @@
 #include "tilepacker.h"
 #include "smostindex.h"
 #include "bunchorder.h"
+#include "spanhistory.h"
 #include "glbindings.h"
 
 static void testBindings()
@@ -276,8 +277,74 @@ static void testVisibleSpans()
     }
 }
 
+static void testSpanHistory()
+{
+    using History = SpanHistory<int, 3>;
+    History history;
+    float x[] = {0, 4, 4, 0}, y[] = {0, 0, 3, 3};
+    History::Edge const floor = {0, 2, 4, 3, 1};
+    History::Edge const query = {0, 0, 2, 0, History::Query};
+    History::Edge const ceiling = {0, 2, 4, 3, 0};
+    int rebuilt = 0;
+    auto restore = [&](History::Step const *steps, int count) {
+        assert(steps[0].edge.dir == 1);
+        rebuilt += count;
+    };
+
+    history.begin(x, y, 4, true);
+    history.append(floor);
+    history.emit(17);
+    history.append(query, true);
+    history.append(ceiling);
+    history.emit(18);
+    history.end();
+    assert(!history.match(floor, restore)); // portal layers cannot consume it
+    history.begin(x, y, 4, false);
+    auto const *step = history.match(floor, restore);
+    assert(step && step->count == 1 && history[step->first] == 17);
+    assert(history.match(query, restore)->count == 1);
+    assert(!history.match(floor, restore)); // same coordinates, other direction
+    assert(rebuilt == 2);
+    assert(!history.match(ceiling, restore));
+    history.end();
+
+    // A changed suffix must replace its old strips, retaining the prefix.
+    history.begin(x, y, 4, true);
+    assert(history.match(floor, restore));
+    assert(!history.match(ceiling, restore));
+    assert(rebuilt == 3);
+    history.append(ceiling);
+    history.emit(19);
+    history.emit(20);
+    history.end();
+    history.begin(x, y, 4, false);
+    assert(history.match(floor, restore));
+    step = history.match(ceiling, restore);
+    assert(step && step->count == 2 && history[step->first + 1] == 20);
+    assert(!history.match(query, restore) && rebuilt == 5);
+    history.end();
+
+    // Changing the viewport, overflowing either array, or ending a pass
+    // must never leave a partially recorded strip available for replay.
+    x[0] = 1;
+    history.begin(x, y, 4, true);
+    assert(!history.match(floor, restore));
+    history.append(floor);
+    for (int i = 0; i < 4; ++i)
+        history.emit(i);
+    history.end();
+    history.begin(x, y, 4, true);
+    assert(!history.match(floor, restore));
+    for (int i = 0; i < 4; ++i)
+        history.append(query);
+    history.end();
+    history.begin(x, y, 4, false);
+    assert(!history.match(query, restore) && rebuilt == 5);
+}
+
 int main()
 {
+    testSpanHistory();
     testBindings();
     testBunchOrder();
     testBunchHistory<int16_t>();
