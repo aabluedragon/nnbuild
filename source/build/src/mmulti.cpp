@@ -280,7 +280,11 @@ enum { NET_GAME, NET_SNAPSHOTS, NET_KEYS, NET_CHANNELS };
 #define NET_MTU       1200
 
 enum { MSG_GAME = 0, MSG_CONTROL = 1 };
-enum { CTRL_ASSIGN = 0xab };   // host -> player: [CTRL_ASSIGN][slot][player count][protocol]
+enum
+{
+    CTRL_ASSIGN = 0xab, // host -> player: [CTRL_ASSIGN][slot][player count][protocol]
+    CTRL_QUEUE = 0xac,  // full host -> player: [CTRL_QUEUE][one-based place]. Ignored by older clients.
+};
 
 #define CONNECT_MAGIC 0x4e42u   // "NB"
 enum
@@ -315,6 +319,8 @@ enum { PEER_FREE = -3, PEER_IGNORE = -2, PEER_PENDING = -1 };   // or a slot num
 static int peerslot[NET_PEERS];
 static int peerclaim[NET_PEERS];     // the slot a peer-to-peer player says it has (0xff: none)
 static int peerinflight[NET_PEERS];  // reliable messages handed to enet and not yet acknowledged
+static uint64_t nextTicket, waitTicket[NET_PEERS];
+static int lastPosition[NET_PEERS];
 
 // Per slot.
 static ENetPeer *slotpeer[MAXPLAYERS];                 // its connection (possibly still being made)
@@ -621,6 +627,27 @@ const char *mmulti_connecterror(void)
     return connecterror;
 }
 
+static int queuePosition;
+int mmulti_queueposition(void) { return queuePosition; }
+
+static void net_queueposition(int position)
+{
+    if (position == queuePosition)
+        return;
+    queuePosition = position;
+    char msg[100];
+    if (position)
+    {
+        Bsnprintf(msg, sizeof(msg), "Server full. Waiting for a free slot. Queue position: %d", position);
+        LOG_F(INFO, "%s", msg);
+    }
+#ifdef __EMSCRIPTEN__
+    EM_ASM({ if (Module['nnbJoinQueue']) Module['nnbJoinQueue']($0); }, position);
+#else
+    startwin_settitle(position ? msg : apptitle);
+#endif
+}
+
 static int net_imhost(void) { return myconnectindex == connecthead; }
 
 static int net_freeslots(void)
@@ -893,8 +920,40 @@ static void net_tryassign(ENetPeer *peer)
             slot = other;
             break;
         }
-        if (slot < 0)
-            return;   // full; it may be asked again when a slot frees up
+        // Keep reconnects to an occupied slot working. For everyone else,
+        // admission is by arrival, even when ENet reuses a lower peer index.
+        // A connected player with no slot is waiting, not an unreachable
+        // host. Tell it once and again only when its position changes.
+        if (!sameslot)
+        {
+            int place = 1;
+            for (int i = 0; i < NET_PEERS; ++i)
+                if (peerslot[i] == PEER_PENDING && waitTicket[i]
+                    && (!waitTicket[idx] || waitTicket[i] < waitTicket[idx]))
+                    ++place;
+            if (slot < 0 || place > 1)
+            {
+                if (!waitTicket[idx])
+                {
+                    waitTicket[idx] = ++nextTicket;
+                    // A closed tab must not hold up the queue for the
+                    // much longer timeout allowed while loading a level.
+                    enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, 5000, 10000);
+                }
+                if (lastPosition[idx] != place)
+                {
+                    uint8_t notice[] = { MSG_CONTROL, CTRL_QUEUE, (uint8_t)place };
+                    ENetPacket *const p = enet_packet_create(notice, sizeof(notice), ENET_PACKET_FLAG_RELIABLE);
+                    if (p)
+                    {
+                        net_handover(peer, p);
+                        lastPosition[idx] = place;
+                        net_flush();
+                    }
+                }
+                return;
+            }
+        }
     }
 
     bool const wasNew = !addr_valid(&otheraddr[slot]);
@@ -916,6 +975,8 @@ static void net_tryassign(ENetPeer *peer)
     if (wasNew && net_imhost() && mmulti_joinnotify)
         mmulti_joinnotify((int)addr_get4(&from));
 
+    if (waitTicket[idx])
+        enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, timeoutmin, timeoutmax);
     slotpeer[slot] = peer;
     peerslot[idx] = slot;
     slotlive[slot] = 1;
@@ -1021,6 +1082,8 @@ static void net_event(ENetEvent *ev)
         }
         net_peer_setup(peer);
         peerclaim[idx] = (int)(ev->data & 0xff);
+        waitTicket[idx] = 0;
+        lastPosition[idx] = 0;
         peerslot[idx] = PEER_PENDING;
         net_tryassign(peer);
         break;
@@ -1035,8 +1098,11 @@ static void net_event(ENetEvent *ev)
                 // The host did not take this player (yet). It tries again,
                 // unless the host runs another version.
                 slotlive[slot] = 0;
+                net_queueposition(0);
                 if (ev->data == DISC_VERSION && !connecterror)
                     connecterror = "The server runs another version of NNBuild.";
+                if (ev->data == DISC_BANNED && !connecterror)
+                    connecterror = "You are banned from this server.";
                 if (ev->data == DISC_CLOSED && !connecterror)
                     connecterror = "The match on this server has started, and it takes no players in while it runs.";
             }
@@ -1087,6 +1153,10 @@ static void net_event(ENetEvent *ev)
             slotin[slot].push_back(p);
             break;
         }
+        if (p->data[0] == MSG_CONTROL && p->dataLength == 3 && p->data[1] == CTRL_QUEUE
+            && !netready && networkmode == MMULTI_MODE_MS && !net_imhost() && slot == connecthead
+            && p->data[2] > 0 && p->data[2] <= NET_PEERS)
+            net_queueposition(p->data[2]);
         if (p->data[0] == MSG_CONTROL && p->dataLength >= 4 && p->data[1] == CTRL_ASSIGN
             && !net_imhost() && slot == connecthead)
         {
@@ -1101,6 +1171,7 @@ static void net_event(ENetEvent *ev)
                 addr_from_enet(&peer->address, &otheraddr[connecthead]);
                 slotlive[connecthead] = 1;
                 netready = 1;
+                net_queueposition(0);
                 LOG_F(INFO, "mmulti: the host took this player in as player %d of %d", mine, count);
             }
         }
@@ -1136,7 +1207,7 @@ static void net_periodic(void)
 
 #ifndef __EMSCRIPTEN__
             // Is the host an older release? Ask as the lobby does, both ways.
-            if (now - lastprobe >= 500)
+            if (!queuePosition && now - lastprobe >= 500)
             {
                 lastprobe = now;
                 uint8_t q[9];
@@ -1266,6 +1337,9 @@ static void netuninit(void)
 {
     if (!nethost)
         return;
+    if (queuePosition && (unsigned)connecthead < MAXPLAYERS && slotpeer[connecthead])
+        enet_peer_disconnect_now(slotpeer[connecthead], DISC_NONE);
+    net_queueposition(0);
     enet_host_flush(nethost);
     enet_webnet_detach();
     for (int i = 0; i < MAXPLAYERS; i++)
@@ -1359,6 +1433,7 @@ static void initmultiplayers_reset(void)
     }
     numplayers = 1; myconnectindex = 0;
     netready = 0;
+    joinclosed = 0;
     probelegacy = probeours = 0;
     connecterror = NULL;
 }
@@ -1817,6 +1892,13 @@ int initmultiplayerscycle(void)
     handleevents();
     idle();
 
+#ifdef __EMSCRIPTEN__
+    if (queuePosition && EM_ASM_INT({ return Module['nnbCancelJoin'] ? 1 : 0; }))
+    {
+        netuninit();
+        mmulti_webrestart("menu", "");
+    }
+#endif
     mmulti_getpacket(&i,0);
 
     if (myconnectindex == connecthead) //Player 0 only

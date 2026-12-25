@@ -11,6 +11,8 @@
 #   rejoin  optional. Disconnect the player, let the host expire the slot,
 #           and reconnect from the same address to the same running match.
 #           Check both sessions. SECS applies separately to each session.
+#   queue   optional. Fill a one-player dedicated match and wait for two
+#           clients to be admitted in order as players leave (mmulti games).
 #   once    the player spoils its own random numbers once (NNB_DESYNC_AT).
 #           Nobody may be told anything, and a few ticks later the player
 #           must be the host's again.
@@ -34,6 +36,8 @@
 #   NNB_DATA  a folder with the free versions: duke3d-shareware/DUKE3D.GRP,
 #             sw-shareware/SW.GRP, blood-shareware/, rr-demo/, exhumed-demo/
 #   NNB_FURY  folder with fury.grp and fury.grpinfo
+#   NNB_SW_FULL  registered SW.GRP folder, required for more than three
+#                Shadow Warrior clients (shareware allows four slots total)
 #   NNB_NAM   folder with NAM.GRP and GAME.CON
 #   NNB_WW2GI folder with WW2GI.GRP
 #   NNB_BIN   the program (default: nnbuild in this source tree)
@@ -42,7 +46,7 @@
 #   SECS      how long the player stays (default 30)
 #   HOSTOPT   more options for the host (--lockstep, --staterate 20, say)
 #   PORT_BASE the first UDP port used (default: a random one from 28000 on)
-#   OTHERS    how many more players are in the match, with nothing wrong
+#   OTHERS    how many more players are in the match (0 to 6), with nothing wrong
 #             (default 0). They must be fed too, and nothing may differ on
 #             them.
 #   LINK      "<delay ms each way> [loss percent] [jitter ms]": the player
@@ -58,16 +62,22 @@ B="${NNB_BIN:-$ROOT/nnbuild}"
 D="${NNB_DATA:?set NNB_DATA}"
 WORK="${WORK:-${TMPDIR:-/tmp}/nnb-statestream}"
 SECS="${SECS:-30}"
+OTHERS="${OTHERS:-0}"
+[[ "$OTHERS" =~ ^[0-6]$ ]] || { echo "OTHERS must be 0 to 6"; exit 2; }
 games=""; modes=""
 for a in "$@"; do
     case $a in
         duke|sw|blood|rr|exhumed|ionfury|nam|ww2gi) games="$games $a";;
-        clean|rejoin|once|every|behind|off) modes="$modes $a";;
+        clean|rejoin|once|every|behind|off|queue) modes="$modes $a";;
         *) echo "unknown: $a"; exit 2;;
     esac
 done
 games="${games:- duke sw blood rr exhumed}"
 modes="${modes:- clean once every behind off}"
+if [[ " $games " == *" sw "* && "$OTHERS" -gt 2 && ! -f "${NNB_SW_FULL:-}/SW.GRP" ]]; then
+    echo "For more than three Shadow Warrior clients set NNB_SW_FULL to the registered game folder"
+    exit 2
+fi
 fail=0
 port=${PORT_BASE:-$((28000 + RANDOM % 2000))}
 # A line that says a player's state differs from the host's.
@@ -79,7 +89,7 @@ link_data() {   # <game> <dir>
         nam) ln -sf "${NNB_NAM:?set NNB_NAM}/NAM.GRP" "$NNB_NAM/GAME.CON" "$2/";;
         ww2gi) ln -sf "${NNB_WW2GI:?set NNB_WW2GI}/WW2GI.GRP" "$2/";;
         ionfury) ln -sf "${NNB_FURY:?set NNB_FURY}/fury.grp" "${NNB_FURY}/fury.grpinfo" "$2/";;
-        sw) ln -sf "$D/sw-shareware/SW.GRP" "$2/";;
+        sw) ln -sf "${NNB_SW_FULL:-$D/sw-shareware}/SW.GRP" "$2/";;
         blood) for f in "$D"/blood-shareware/*; do ln -sf "$f" "$2/"; done
                [ -f "$ROOT/eduke32.dat" ] && ln -sf "$ROOT/eduke32.dat" "$2/";;
         rr) for f in "$D"/rr-demo/*; do ln -sf "$f" "$2/"; done;;
@@ -90,6 +100,56 @@ link_data() {   # <game> <dir>
 # Lines of <file> after the last line matching <pattern> (all of it if none).
 after_last() { awk -v pat="$1" '{ l[NR] = $0 } $0 ~ pat { last = NR } END { for (i = last + 1; i <= NR; i++) print l[i] }' "$2"; }
 
+# One active player and two waiting clients on a server with a single
+# human slot. The clients must be admitted in arrival order, and neither
+# should have to reconnect. Use the same game arguments as the other modes.
+check_queue() (
+    local pid filled first entered='[0-9]+ states came and [1-9][0-9]* were taken'
+    trap 'for pid in $(jobs -pr); do kill "$pid" 2>/dev/null || :; done; wait' EXIT
+    launch() {
+        local dir=$1
+        shift
+        if [ "$dir" != host ]; then mkdir -p "$T/$dir/home"; link_data "$g" "$T/$dir"; fi
+        ( cd "$T/$dir" && exec env HOME="$T/$dir/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+            NNB_STREAMLOG=1 timeout -k 2 150 "$@" < /dev/null > out.txt 2>&1 ) &
+        pid=$!
+    }
+    expect() {
+        local start=$SECONDS
+        until grep -aqE "$2" "$T/$1/out.txt" 2>/dev/null; do
+            if (( SECONDS - start > 25 )); then echo "$1 never reached $2"; exit 1; fi
+            sleep .2
+        done
+    }
+    launch host "${NNB_HOST_BIN:-$B}" -usecwd "${ma[@]}" "${host[@]}"
+    expect host 'bound UDP port'
+    sleep 2
+    join_cmd FILLED $((port + 1)) "$port"
+    launch filled "$B" -usecwd "${ma[@]}" "${join[@]}"
+    filled=$pid
+    expect filled "$entered"
+    join_cmd FIRST $((port + 2)) "$port"
+    # A manual Duke join would erroneously report "No answer" at 30 s.
+    if [[ $g != sw && $g != exhumed ]]; then
+        join=("${join[@]:0:2}" -punchtarget "127.0.0.1:$port" "${join[@]:2}")
+    fi
+    launch first "$B" -usecwd "${ma[@]}" "${join[@]}"
+    first=$pid
+    expect first 'Queue position: 1'
+    join_cmd SECOND $((port + 3)) "$port"
+    launch second "$B" -usecwd "${ma[@]}" "${join[@]}"
+    expect second 'Queue position: 2'
+    sleep "${QUEUE_HOLD:-2}"
+    if grep -aqE "$entered" "$T"/{first,second}/out.txt; then exit 1; fi
+    kill "$filled"
+    expect second 'Queue position: 1'
+    expect first "$entered"
+    if grep -aqE "$entered" "$T/second/out.txt"; then exit 1; fi
+    kill "$first"
+    expect second "$entered"
+    if grep -aqE '[1-9][0-9]* ticks (of players )?differed' "$T"/*/out.txt; then exit 1; fi
+)
+
 run() {   # <game> <mode>
     local g=$1 mode=$2 T host join env="" grp
     case $g in
@@ -98,19 +158,29 @@ run() {   # <game> <mode>
         nam) grp=NAM.GRP;;
         ww2gi) grp=WW2GI.GRP;;
     esac
+    if [[ $mode == queue && ( $g == rr || $g == blood ) ]]; then
+        echo "SKIP $g queue: separate transport"
+        return
+    fi
     T="$WORK/$g-$mode-$(date +%H%M%S)"; rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
     link_data $g "$T/host"; link_data $g "$T/player"
     port=$((port + 12))
     local jp=$port relay="" duration=$SECS
     # PowerSlave has the longest timeout for a missing player (12 s).
     if [ "$mode" = rejoin ]; then duration=$((2 * SECS + 15)); fi
-    if [ -n "$LINK" ]; then
+    # Slot zero is the dedicated server. Leave room and time for each
+    # background player before starting the measured session.
+    local slots=$((OTHERS + 2)) stagger=$((6 * OTHERS))
+    if [ "$slots" -lt 4 ]; then slots=4; fi
+    if [ "$mode" = queue ]; then
+        slots=2
+    elif [ -n "$LINK" ]; then
         set -- $LINK
         jp=$((port + 2))
-        python3 "$ROOT/tests/sw/udp_delay.py" $jp $port "$1" $((duration + 20)) "${2:-0}" "${3:-0}" > "$T/relay.txt" 2>&1 &
+        python3 "$ROOT/tests/sw/udp_delay.py" $jp $port "$1" $((duration + stagger + 20)) "${2:-0}" "${3:-0}" > "$T/relay.txt" 2>&1 &
         relay=$!
     fi
-    local ma="-masteraddr 127.0.0.1:9"; [ $g = blood ] && ma=""
+    local ma=(-masteraddr 127.0.0.1:9); [ "$g" = blood ] && ma=()
     # join_cmd <name> <own port> <host port>: sets join
     join_cmd() {
         case $g in
@@ -122,14 +192,19 @@ run() {   # <game> <mode>
         esac
     }
     case $g in
-        duke|ionfury|nam|ww2gi) host=(--game "$g" --skip-menu --skip-cinema -gamegrp "$grp" -name SERVER -dedicated -startnow -v1 -l1 -net /p$port /n0:4);;
+        duke|ionfury|nam|ww2gi) host=(--game "$g" --skip-menu --skip-cinema -gamegrp "$grp" -name SERVER -dedicated -startnow -v1 -l1 -net /p$port /n0:$slots);;
         sw)    host=(--game sw --gamegrp SW.GRP -nosetup -nologo --headless --startnow -name HOST
-                     -autonet 0,0,0,1,0,0,0,3,0,1 -net /p$port /n0:4);;
+                     -autonet 0,0,0,1,0,0,0,3,0,1 -net /p$port /n0:$slots);;
         blood) host=(--game blood --skip-menu -quick --headless --startnow -server 8 -port $port -pname host
                      -mp_mode 1 -mp_level 1 1 -mp_dudes 0);;
         rr)    host=(--game rr -nosetup --headless -name HOST -server -port $port --startnow --latejoin --volume 1 --level 1);;
-        exhumed) host=(--game exhumed --skip-menu --headless -name HOST --startnow --latejoin -net /p$port /n0:4);;
+        exhumed) host=(--game exhumed --skip-menu --headless -name HOST --startnow --latejoin -net /p$port /n0:$slots);;
     esac
+    if [ "$mode" = queue ]; then
+        if check_queue; then echo "PASS $g queue ($T)"
+        else echo "FAIL $g queue ($T)"; fail=1; fi
+        return
+    fi
     local hostopt="$HOSTOPT"
     case $mode in
         once) env="NNB_DESYNC_AT=${AT:-300}";;
@@ -138,15 +213,15 @@ run() {   # <game> <mode>
         off) hostopt="$hostopt --staterate=0";;
     esac
     env="$env NNB_STREAMLOG=1"
-    ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + 15)) \
-        env NNB_STREAMLOG=1 "${NNB_HOST_BIN:-$B}" -usecwd $ma "${host[@]:0:2}" $hostopt "${host[@]:2}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/host/status" ) &
+    ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + stagger + 12)) \
+        env NNB_STREAMLOG=1 "${NNB_HOST_BIN:-$B}" -usecwd "${ma[@]}" "${host[@]:0:2}" $hostopt "${host[@]:2}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/host/status" ) &
     local hostjob=$! jobs="" i
     sleep 8
-    for i in $(seq 1 ${OTHERS:-0}); do
+    for i in $(seq 1 "$OTHERS"); do
         mkdir -p "$T/other$i/home"; link_data $g "$T/other$i"
         join_cmd OTHER$i $((port + 3 + i)) $port
-        ( cd "$T/other$i" && HOME="$T/other$i/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + 6)) \
-            env NNB_STREAMLOG=1 "$B" -usecwd $ma "${join[@]}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/other$i/status" ) &
+        ( cd "$T/other$i" && HOME="$T/other$i/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + 6 * (OTHERS - i + 1))) \
+            env NNB_STREAMLOG=1 "$B" -usecwd "${ma[@]}" "${join[@]}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/other$i/status" ) &
         jobs="$jobs $!"
         sleep 6
     done
@@ -154,7 +229,7 @@ run() {   # <game> <mode>
     play() (
         cd "$T/$1" || exit 1
         HOME="$PWD/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout "$SECS" \
-            env $env "$B" -usecwd $ma "${join[@]}" < /dev/null > out.txt 2>&1
+            env $env "$B" -usecwd "${ma[@]}" "${join[@]}" < /dev/null > out.txt 2>&1
         echo "exit $?" > status
     )
     if [ "$mode" = rejoin ]; then
@@ -248,13 +323,13 @@ run() {   # <game> <mode>
     [ -z "$why" ] && [ "$status" != "exit 124" ] && why="the player left before the end ($status)"
     # The others: fed, nothing differing on them, all there to the end.
     local o otherBad=0 otherDiffer=0 otherFed=0
-    for i in $(seq 1 ${OTHERS:-0}); do
+    for i in $(seq 1 "$OTHERS"); do
         o=$(grep -aciE "$SYNCRE" "$T/other$i/out.txt"); otherDiffer=$((otherDiffer + o))
         o=$(num "$(grep -a 'State stream: [0-9]* states came' "$T/other$i/out.txt" | tail -1)" 'taken, [0-9]* late,')
         [ "${o:-0}" -ge $((SECS * 2)) ] && otherFed=$((otherFed + 1))
         [ "$(cat "$T/other$i/status" 2>/dev/null)" != "exit 124" ] && otherBad=$((otherBad + 1))
     done
-    if [ ${OTHERS:-0} -gt 0 ]; then
+    if [ "$OTHERS" -gt 0 ]; then
         what="$what; others: $otherFed of ${OTHERS} fed, $otherDiffer lines"
         [ -z "$why" ] && [ $mode != off ] && [ "$otherFed" -ne "${OTHERS}" ] && why="another player was not fed"
         [ -z "$why" ] && [ "$otherDiffer" -ne 0 ] && why="another player was told it was out of sync"

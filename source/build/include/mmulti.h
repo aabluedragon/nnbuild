@@ -136,6 +136,9 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // of the program); NULL while it is not. A game waiting in
 // initmultiplayerscycle() shows it and stops waiting.
 const char *mmulti_connecterror(void);
+// A connected player waiting for a place on a full host (1 is next).
+// While queued the host has answered, so a connection retry is unnecessary.
+int mmulti_queueposition(void);
 // The message a host sends, in the old protocol, to a player running a release
 // before 1.0.7 that tries to join: one the older game understands as "another
 // version" and stops on. Without it such a player gets no answer at all.

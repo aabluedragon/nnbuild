@@ -2171,7 +2171,7 @@ void ExNet_HostAdvertise(void)
 
 void ExNet_ClientPunchAttempt(void)
 {
-    if (!Masterserver_MakePunchReq || !s_punchTarget[0] || !s_masterAddr[0])
+    if (mmulti_queueposition() || !Masterserver_MakePunchReq || !s_punchTarget[0] || !s_masterAddr[0])
         return;
 
     // Wall-clock throttle, not an iteration counter: the connect cycle this runs

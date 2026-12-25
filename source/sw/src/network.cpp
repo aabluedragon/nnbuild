@@ -1924,6 +1924,8 @@ int Net_ResolveAutoJoin(void)
 
 void Net_ClientPunchAttempt(void)
 {
+    if (mmulti_queueposition())
+        return;
     if (!Masterserver_MakePunchReq)              // weak-absent in the standalone SW build
         return;
     if (!s_swPunchTarget[0] || !s_swMasterAddr[0])  // only a lobby/manual joiner sets these

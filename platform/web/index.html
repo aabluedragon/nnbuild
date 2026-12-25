@@ -70,6 +70,8 @@
   #touch { position: absolute; inset: 0; pointer-events: none; touch-action: none; user-select: none; -webkit-user-select: none;
            -webkit-touch-callout: none; z-index: 2; }
   #touch[hidden] { display: none; }
+  /* Keep the controls measured for the first frame after joining. */
+  #overlay:not([hidden]) ~ #touch { visibility: hidden; }
   /* Each corner is sized by its own --u (a standard button's size). Over the
      picture it is 9vmin; where the picture leaves black bands beside it (a
      phone held upright, in full screen) fitTouch() makes it as big as the band
@@ -123,12 +125,13 @@
 <div id="stage">
   <canvas id="canvas" width="640" height="480" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
   <div id="overlay">
-    <div id="status">Loading…</div>
+    <div id="status" role="status">Loading…</div>
     <div id="bar" hidden><i></i></div>
     <div id="choices" hidden>
       <label class="pick"><span id="picklabel">Choose your game data file</span><input id="file" type="file" accept=".grp,.GRP" multiple></label>
     </div>
     <button id="again" hidden>Watch again</button>
+    <button id="leaveQueue" hidden>Leave queue</button>
   </div>
   <div id="touch" hidden></div>
   <input id="touchtype" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -607,12 +610,31 @@ function addLog(line) {
   if (logEl.classList.contains('show')) { logEl.textContent = logLines.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
 }
 
+function joinQueue(position) {
+  if (!joinAddress || !started || Module.nnbCancelJoin) return;
+  $('leaveQueue').hidden = !position;
+  overlay.hidden = !position;
+  if (!position) {
+    $('canvas').focus();
+    return;
+  }
+  choices.hidden = true;
+  progress(null);
+  const place = position === 1 ? 'You’re next in line.' : 'You’re number ' + position + ' in line.';
+  setStatus('Server full. ' + place + ' You’ll join automatically when a slot opens.');
+}
+$('leaveQueue').onclick = () => {
+  Module.nnbCancelJoin = true;
+  $('leaveQueue').hidden = true;
+  setStatus('Leaving the queue…');
+};
+
 function showJoinProgress(line) {
   // A joining game has no level to draw until the host answers. Without an
   // explicit status the canvas is therefore black while WebTransport or
   // WebRTC is being negotiated, which looks like the page has crashed. Keep
   // the page's loading overlay up until the network handshake completes.
-  if (!joinAddress || !started) return;
+  if (!joinAddress || !started || !$('leaveQueue').hidden || Module.nnbCancelJoin) return;
   if (line.includes('Waiting for the server - retrying')) {
     overlay.hidden = false;
     choices.hidden = true;
@@ -953,6 +975,7 @@ document.addEventListener('pointerlockchange', () => {
 // with the host. The web build asks the page to do that: the page loads again
 // with the new options in its address.
 function restart(what, value) {
+  $('leaveQueue').hidden = true;
   const next = new URLSearchParams(location.search);
   if (what === 'join') { next.set('join', value); next.delete('joinerror'); }
   else if (what === 'menu') {
@@ -1657,6 +1680,7 @@ var Module = {
   nnbAnimationFrames: () => animationFrames,
   nnbRefreshRate: () => refreshRate,
   nnbRestart: restart,
+  nnbJoinQueue: joinQueue,
   // The game's own full screen setting (VIDEO SETUP) asks the page for it.
   nnbFullscreen: on => setFullscreen(!!on),
   // Whether the 32-bit or the 64-bit build of the program can be run here:

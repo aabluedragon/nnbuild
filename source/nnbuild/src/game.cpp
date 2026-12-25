@@ -10458,6 +10458,14 @@ static bool G_BeginMultiplayer()
                 Net_LaunchMenu("Could not connect to the server.");   // reloads; does not return
             }
 #endif
+            if (amClient && mmulti_queueposition())
+            {
+                // A full host has answered. Keep our place until a player
+                // leaves instead of declaring the server offline after 30 s.
+                retryNum = 0;
+                nextNote = timerGetTicks() + 1500;
+                continue;
+            }
             if ((int32_t)(timerGetTicks() - nextNote) >= 0)
             {
                 nextNote = timerGetTicks() + 3000;

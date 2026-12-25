@@ -34,6 +34,22 @@ what a game saves, to its load, to its tick loop or to the shared stream code
 should pass it in every game, also with `LINK="80 5 30"` (a delay of 80 ms
 each way, 5% loss, 30 ms jitter) and `LINK="150 0 0"`.
 
+The optional `queue` mode starts a dedicated match with one playable slot,
+fills it, then adds two waiting clients. Each should see its place and take
+the slot in turn. Use a hold longer than the normal connection timeout to
+check that Duke keeps its place. Blood and Redneck Rampage use separate
+transports and refuse full matches immediately.
+
+```sh
+NNB_DATA=$HOME/dev/build247/data QUEUE_HOLD=32 bash tests/statestream/run.sh duke sw exhumed queue
+```
+
+For four simultaneous players use `OTHERS=3` with `clean`. The test adds
+the dedicated server slot and keeps each background player connected
+through the measured session. Shadow Warrior shareware allows four slots
+including the host. Set `NNB_SW_FULL` to the registered game directory for
+four or more clients.
+
 The head of `run.sh` documents `SECS`, `HOSTOPT`, `PORT_BASE`, `OTHERS`,
 `LINK` and `MINRATE`. With `NNB_STREAMLOG=1`, both ends report the number
 of states, bytes, processing time, late states and jumps about once a
