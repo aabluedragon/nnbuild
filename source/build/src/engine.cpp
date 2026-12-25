@@ -11,6 +11,7 @@
 #include "a.h"
 #include "baselayer.h"
 #include "build.h"
+#include "nnbwebjoin.h"
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
 #endif
@@ -9464,6 +9465,12 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
     int32_t i, j;
     int16_t *shortptr1, *shortptr2;
 
+#ifdef __EMSCRIPTEN__
+    // Loading screens and connection handshakes can both flip blank
+    // buffers. Uncover the canvas only when a game has a world to draw.
+    if (g_webJoining)
+        nnb_webJoinPlaying();
+#endif
     beforedrawrooms = 0;
 
     set_globalpos(daposx, daposy, daposz);

@@ -20,6 +20,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __EMSCRIPTEN__
+# include "nnbwebjoin.h"
+#endif
 
 enum { NNB_LJ_MAXPLAYERS = 16 };
 
@@ -179,6 +182,10 @@ static inline int NNB_ChunkIn(nnb_chunkin_t *in, const uint8_t *p, int len, int 
     {
         in->seen[seq] = 1;
         in->got++;
+#ifdef __EMSCRIPTEN__
+        if (100 * in->got / total != 100 * (in->got - 1) / total || in->got == 1)
+            nnb_webJoinProgress(100 * in->got / total);
+#endif
     }
     return 1;
 }

@@ -69,6 +69,7 @@ int nnb_webnet_recv(void *data, int capacity);   // one datagram, or 0
 
 #include <emscripten.h>
 #include "nnbwebwait.h"
+#include "nnbwebjoin.h"
 
 // The certificates a host shows a page (webnet.h): the one of the current
 // 10-day window and, as clocks differ, those of the windows on either side.
@@ -101,8 +102,28 @@ void mmulti_webrestart(const char *what, const char *value)
 }
 #endif
 
+bool g_webJoining;
+
+void nnb_webJoinProgress(int percent, const char *download)
+{
+    if (!g_webJoining)
+        return;
+
+    EM_ASM({
+        if (Module['nnbJoinSync']) Module['nnbJoinSync']($0, $1 ? UTF8ToString($1) : '');
+    }, percent, download);
+}
+
+void nnb_webJoinPlaying()
+{
+    g_webJoining = false;
+    EM_ASM({ if (Module['nnbJoinTransport']) Module['nnbJoinTransport'](null); });
+}
+
 static int webclient_read(char *dabuf, int bufsiz)
 {
+    if (g_webJoining && EM_ASM_INT({ return Module['nnbCancelJoin'] ? 1 : 0; }))
+        mmulti_webrestart("menu", "");
     uint8_t raw[WEBNET_MAX_DATAGRAM + 64];
 
     for (;;)
@@ -217,7 +238,8 @@ static void webclient_open(const char *spec, int defaultPort)
         webclient_read(nullptr, 0);
     if (!webHostKnown)
         mmulti_webrestart("menu", "Could not connect to the server.");
-    EM_ASM({ if (Module['nnbJoinTransport']) Module['nnbJoinTransport'](null); });
+    g_webJoining = true;
+    nnb_webJoinProgress(-1);
 }
 
 // The page's connection as enet's socket (enet.cpp): one connection to the

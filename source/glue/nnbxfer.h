@@ -22,6 +22,9 @@
 #include "compat.h"
 #include "crc32.h"
 #include "vfs.h"
+#ifdef __EMSCRIPTEN__
+# include "nnbwebjoin.h"
+#endif
 #ifndef _WIN32
 # include <unistd.h>
 #endif
@@ -275,6 +278,15 @@ static inline int NNB_XferInChunk(nnb_xferin_t *in, const uint8_t *pkt, int len)
         return -1;
     }
     in->offset += bytes;
+#ifdef __EMSCRIPTEN__
+    if (g_webJoining && in->size > 0 &&
+        (in->offset == bytes || 100LL * in->offset / in->size != 100LL * (in->offset - bytes) / in->size))
+    {
+        char status[96];
+        if (NNB_XferProgress(in, status, sizeof(status), timerGetTicks()))
+            nnb_webJoinProgress(int(100LL * in->offset / in->size), status);
+    }
+#endif
     in->crc = Bcrc32(data, bytes, in->crc);
     if (in->offset < in->size)
         return 0;

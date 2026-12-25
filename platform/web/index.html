@@ -611,13 +611,19 @@ function addLog(line) {
 }
 
 let stopped = false, restarting = false;
+let syncing = false, queued = false;
+function joining() {
+  return joinAddress && started && !stopped && !restarting && !Module.nnbCancelJoin;
+}
 function joinTransport(name) {
-  if (!joinAddress || !started || stopped || restarting || Module.nnbCancelJoin) return;
+  if (!joining()) return;
   const ready = name === null;
   $('leaveQueue').hidden = ready || !name;
   $('leaveQueue').textContent = 'Cancel';
   overlay.hidden = ready;
   if (ready) {
+    syncing = queued = false;
+    progress(null);
     $('canvas').focus();
     return;
   }
@@ -626,9 +632,32 @@ function joinTransport(name) {
   setStatus('Connecting to ' + joinAddress + (name ? ' via ' + name : '') + '…');
 }
 
+// The transport can be ready seconds before a player can see the level.
+// The game reports the actual transfer sizes and the first view of the map.
+function joinSync(percent, download) {
+  if (!joining()) return;
+  syncing = true;
+  if (queued) return;
+  $('leaveQueue').hidden = false;
+  $('leaveQueue').textContent = 'Cancel';
+  overlay.hidden = false;
+  choices.hidden = true;
+  const transfer = percent >= 0 && percent < 100;
+  progress(transfer ? percent / 100 : null);
+  if (download && transfer) setStatus('Downloading ' + download);
+  else if (transfer) setStatus('Synchronizing the match… ' + percent + '%');
+  else if (percent >= 100) setStatus('Loading the level…');
+  else setStatus('Connected. Joining the match…');
+}
+
 function joinQueue(position, waitingForHost = false) {
-  if (!joinAddress || !started || stopped || restarting || Module.nnbCancelJoin) return;
-  if (!position && !waitingForHost) { joinTransport(null); return; }
+  if (!joining()) return;
+  queued = !!position || waitingForHost;
+  if (!queued) {
+    if (syncing) joinSync(-1);
+    else joinTransport(null);
+    return;
+  }
   $('leaveQueue').hidden = false;
   $('leaveQueue').textContent = waitingForHost ? 'Leave match' : 'Leave queue';
   overlay.hidden = false;
@@ -645,22 +674,11 @@ $('leaveQueue').onclick = () => {
   Module.nnbCancelJoin = true;
   $('leaveQueue').hidden = true;
   setStatus('Returning to the menu…');
+  // Give the game a chance to release a queued slot first. If it is
+  // waiting on a download or a stalled peer, cancellation still works.
+  setTimeout(() => restart('menu', ''), 750);
 };
 
-function showJoinProgress(line) {
-  // A joining game has no level to draw until the host answers. Without an
-  // explicit status the canvas is therefore black while WebTransport or
-  // WebRTC is being negotiated, which looks like the page has crashed. Keep
-  // the page's loading overlay up until the network handshake completes.
-  if (!joinAddress || !started || stopped || restarting || !$('leaveQueue').hidden || Module.nnbCancelJoin) return;
-  if (line.includes('Waiting for the server - retrying')) {
-    overlay.hidden = false;
-    choices.hidden = true;
-    setStatus('Connecting to ' + joinAddress + '…');
-  } else if (line.includes('Multiplayer initialized.')) {
-    overlay.hidden = true;
-  }
-}
 $('showlog').onclick = ev => {
   ev.preventDefault();
   logEl.classList.toggle('show');
@@ -1735,6 +1753,7 @@ var Module = {
   nnbRefreshRate: () => refreshRate,
   nnbRestart: restart,
   nnbJoinQueue: joinQueue,
+  nnbJoinSync: joinSync,
   nnbJoinTransport: joinTransport,
   nnbMessageBox: messageBox,
   // The game's own full screen setting (VIDEO SETUP) asks the page for it.
@@ -1756,9 +1775,8 @@ var Module = {
   print: line => {
     addLog(line);
     console.log(line);
-    showJoinProgress(line);
   },
-  printErr: line => { addLog(line); console.warn(line); showJoinProgress(line); },
+  printErr: line => { addLog(line); console.warn(line); },
   setStatus: text => { if (!started && !storeReady && text) setStatus(loading); },
   onRuntimeInitialized: () => {
     const FS = Module.FS;

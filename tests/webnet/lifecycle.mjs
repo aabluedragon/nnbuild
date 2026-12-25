@@ -95,7 +95,7 @@ test('one end screen keeps the game message even after a late connection event',
     p.programEnded({ name: 'ExitStatus', status: 1 });
     p.programEnded(Error('duplicate rejection'));
     p.joinTransport(null);
-    p.showJoinProgress('Multiplayer initialized.');
+    p.joinSync(25);
     assert.equal(p.$('notice').hidden, false);
     assert.match(p.$('notice').textContent, /no longer available/);
     assert.equal(p.$('leaveQueue').hidden, true);
@@ -105,4 +105,48 @@ test('one end screen keeps the game message even after a late connection event',
     assert.match(p.$('status').textContent, /exit code 1/);
     assert.equal(p.transactions.length, 1);
     assert.equal(p.log.length, 2);
+});
+
+test('the first game view releases the join screen after an offer, queue and snapshot', () => {
+    const p = page();
+    let focused = 0, progress;
+    p.$('canvas').focus = () => focused++;
+    p.progress = amount => { progress = amount; };
+    p.joinTransport('WebTransport');
+    p.joinSync(-1);
+    assert.equal(p.overlay.hidden, false);
+    p.joinQueue(3);
+    p.joinSync(10);
+    assert.match(p.$('status').textContent, /number 3/);
+    p.joinQueue(0);
+    assert.equal(p.overlay.hidden, false);
+    p.joinSync(24, 'game.map 24% 220 KiB/s ETA 2s');
+    assert.match(p.$('status').textContent, /Downloading game.map.*ETA 2s/);
+    assert.equal(progress, 0.24);
+    p.joinSync(68);
+    assert.match(p.$('status').textContent, /68%/);
+    assert.equal(progress, 0.68);
+    p.joinSync(100);
+    assert.equal(p.overlay.hidden, false);
+    assert.match(p.$('status').textContent, /Loading the level/);
+    assert.equal(focused, 0);
+    p.joinTransport(null);
+    assert.equal(p.overlay.hidden, true);
+    assert.equal(p.$('leaveQueue').hidden, true);
+    assert.equal(focused, 1);
+    assert.equal(progress, null);
+});
+
+test('a stalled match can be cancelled even if no more packets arrive', () => {
+    const p = page();
+    p.joinSync(17);
+    p.$('leaveQueue').onclick();
+    p.joinSync(100);
+    p.joinTransport(null);
+    p.timers.shift()();
+    assert.equal(p.$('status').textContent, 'Returning to the menu…');
+    p.transactions.shift()(null);
+    while (p.timers.length) p.timers.shift()();
+    assert.equal(p.navigations.length, 1);
+    assert.equal(p.navigations[0].has('join'), false);
 });
