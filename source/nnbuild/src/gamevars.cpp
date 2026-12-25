@@ -576,8 +576,18 @@ static bool    gv_rowsSet;
 // The sprites that have a row and their rows, side by side: what every
 // variable's values are gathered and put back by.
 struct gv_live_run_t { int16_t sprite, row; int32_t count; };
-static gv_live_run_t gv_runs[MAXSPRITES];
+// Hundreds of actors are allocated individually in Fury. Avoid an inner
+// loop for each of those cells in each of the 553 actor variables. Longer
+// runs are contiguous in both arrays and can be copied directly on wasm32.
+static constexpr int gv_minRun = 4;
+static gv_live_run_t gv_runs[MAXSPRITES / gv_minRun];
 static int32_t gv_runCount;
+struct gv_live_cell_t { int16_t sprite, row; };
+static gv_live_cell_t gv_cells[MAXSPRITES];
+static int32_t gv_cellCount;
+struct gv_gap_t { int32_t row, count; };
+static gv_gap_t gv_clear[64];
+static int32_t gv_clearCount;
 static int32_t *gv_liveBuf;                    // scratch
 static size_t   gv_liveBufCount;
 
@@ -624,16 +634,38 @@ static void Gv_LiveRowsUpdate(void)
 // hundreds of per-actor variables without changing a byte of the wire format.
 static void Gv_LiveRuns(int16_t const *rowOf)
 {
-    gv_runCount = 0;
+    gv_runCount = gv_cellCount = 0;
     for (int i = 0; i < MAXSPRITES;)
     {
         int const start = i++;
-        if (rowOf[start] >= 0)
-        {
-            while (i < MAXSPRITES && rowOf[i] == rowOf[i-1] + 1)
-                ++i;
+        if (rowOf[start] < 0)
+            continue;
+        while (i < MAXSPRITES && rowOf[i] == rowOf[i-1] + 1)
+            ++i;
+        if (i - start >= gv_minRun)
             gv_runs[gv_runCount++] = { (int16_t)start, rowOf[start], i-start };
+        else
+            for (int j = start; j < i; ++j)
+                gv_cells[gv_cellCount++] = { (int16_t)j, rowOf[j] };
+    }
+
+    // Only the unused rows must be zeroed. Most states have a single
+    // gap at the end. Clear the whole column if it is heavily fragmented.
+    gv_clearCount = 0;
+    for (int i = 0; i < gv_rowCount;)
+    {
+        int const start = i++;
+        if (gv_rowUsed[start])
+            continue;
+        if (gv_clearCount == (int)ARRAY_SIZE(gv_clear))
+        {
+            gv_clear[0] = { 0, gv_rowCount };
+            gv_clearCount = 1;
+            break;
         }
+        while (i < gv_rowCount && !gv_rowUsed[i])
+            ++i;
+        gv_clear[gv_clearCount++] = { start, i-start };
     }
 }
 
@@ -702,16 +734,28 @@ static void Gv_WriteLive(FILE *fil)
         if ((aGameVars[i].flags & GAMEVAR_USER_MASK) == GAMEVAR_PERACTOR)
         {
             uint8_t *const col = actors + (size_t)k * rows * sizeof(int32_t);
-            Bmemset(col, 0, rows * sizeof(int32_t));
+            for (int n = 0; n < gv_clearCount; ++n)
+                Bmemset(col + gv_clear[n].row * sizeof(int32_t), 0, gv_clear[n].count * sizeof(int32_t));
             intptr_t const *const values = aGameVars[i].pValues;
             for (int n = 0; n < gv_runCount; ++n)
             {
                 auto const run = gv_runs[n];
-                for (int j = 0; j < run.count; ++j)
-                {
-                    int32_t const v = B_LITTLE32((int32_t)values[run.sprite+j]);
-                    memcpy(col + (run.row+j) * sizeof(v), &v, sizeof(v));
-                }
+                auto const src = values + run.sprite;
+                auto const dst = col + run.row * sizeof(int32_t);
+                if (B_LITTLE_ENDIAN && sizeof(intptr_t) == sizeof(int32_t))
+                    memcpy(dst, src, run.count * sizeof(int32_t));
+                else
+                    for (int j = 0; j < run.count; ++j)
+                    {
+                        int32_t const v = B_LITTLE32((int32_t)src[j]);
+                        memcpy(dst + j * sizeof(v), &v, sizeof(v));
+                    }
+            }
+            for (int n = 0; n < gv_cellCount; ++n)
+            {
+                auto const cell = gv_cells[n];
+                int32_t const v = B_LITTLE32((int32_t)values[cell.sprite]);
+                memcpy(col + cell.row * sizeof(v), &v, sizeof(v));
             }
             k++;
         }
@@ -762,13 +806,14 @@ static int Gv_ReadLive(int fil)
             rowOf[i] = B_LITTLE16(rowOf[i]);
             if (rowOf[i] >= rows) return 1;
         }
-        Gv_LiveRuns(rowOf);
         // A state this computer writes after it has the same rows.
         Bmemcpy(gv_rowOf, rowOf, sizeof(gv_rowOf));
         Bmemset(gv_rowUsed, 0, sizeof(gv_rowUsed));
-        for (int n = 0; n < gv_runCount; ++n)
-            Bmemset(gv_rowUsed + gv_runs[n].row, 1, gv_runs[n].count);
+        for (auto const row : gv_rowOf)
+            if (row >= 0)
+                gv_rowUsed[row] = 1;
         gv_rowCount = rows;
+        Gv_LiveRuns(gv_rowOf);
         gv_rowsSet = true;
     }
 
@@ -806,16 +851,30 @@ static int Gv_ReadLive(int fil)
             uint8_t const *const col = actors + (size_t)k * rows * sizeof(int32_t);
             intptr_t *const values = aGameVars[i].pValues;
             if (values)
+            {
                 for (int n = 0; n < gv_runCount; ++n)
                 {
                     auto const run = gv_runs[n];
-                    for (int j = 0; j < run.count; ++j)
-                    {
-                        int32_t v;
-                        memcpy(&v, col + (run.row+j) * sizeof(v), sizeof(v));
-                        values[run.sprite+j] = (intptr_t)(int32_t)B_LITTLE32(v);
-                    }
+                    auto const src = col + run.row * sizeof(int32_t);
+                    auto const dst = values + run.sprite;
+                    if (B_LITTLE_ENDIAN && sizeof(intptr_t) == sizeof(int32_t))
+                        memcpy(dst, src, run.count * sizeof(int32_t));
+                    else
+                        for (int j = 0; j < run.count; ++j)
+                        {
+                            int32_t v;
+                            memcpy(&v, src + j * sizeof(v), sizeof(v));
+                            dst[j] = (intptr_t)(int32_t)B_LITTLE32(v);
+                        }
                 }
+                for (int n = 0; n < gv_cellCount; ++n)
+                {
+                    auto const cell = gv_cells[n];
+                    int32_t v;
+                    memcpy(&v, col + cell.row * sizeof(v), sizeof(v));
+                    values[cell.sprite] = (intptr_t)(int32_t)B_LITTLE32(v);
+                }
+            }
             k++;
         }
 
