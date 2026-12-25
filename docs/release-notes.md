@@ -8,6 +8,15 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Fixed a brief reversal of Shadow Warrior throwing stars when the
+  server moves a delayed throw to a different tick. The stars keep
+  moving from the time the shooter first saw them leave the hand.
+- A predicted missile that reaches a nearby wall before its first
+  movement update now stays at the wall. A slow frame no longer
+  sends it back to the launch point.
+
+## Also in 1.0.78
+
 - Multiplayer rockets and thrown weapons keep their launch position when
   a slow frame or state update skips the original firing tick. A delayed
   input can move a shot to a later tick without restarting its flight.
