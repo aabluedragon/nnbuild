@@ -2141,7 +2141,7 @@ bool ExNet_MenuLaunch(const char *server)
 
 static nnb_menubrowser_t menuBrowser;
 void ExNet_MenuRefresh() { menuBrowser.refresh(ExNet_LobbyGame(), ExNet_MasterAddr()); }
-int ExNet_MenuPoll() { return menuBrowser.poll(); }
+int ExNet_MenuPoll(bool &failed) { return menuBrowser.poll(failed); }
 const char *ExNet_MenuServer(int row, bool address) { return menuBrowser.entry(row, address); }
 
 // A server can package the titles of its E1L<n> rotation with the maps.

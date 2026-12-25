@@ -274,7 +274,7 @@ void Net_DisplaySyncMsg(void);
 
 // Connect/Disconnect
 void Net_MenuRefresh();
-int Net_MenuPoll();
+int Net_MenuPoll(bool &failed);
 const char *Net_MenuServer(int row, bool address);
 bool    Net_OpenListenServer();
 void    Net_Connect(const char *srvaddr);
@@ -441,7 +441,7 @@ void    faketimerhandler(void);
 
 // Connect/Disconnect
 #define Net_MenuRefresh() ((void)0)
-#define Net_MenuPoll() (-1)
+#define Net_MenuPoll(failed) (-1)
 #define Net_MenuServer(...) ""
 #define Net_ServerChangeUserMap(...) ((void)0)
 #define Net_OpenListenServer() false

@@ -1700,6 +1700,7 @@ void menu_Multiplayer()
     bool const online = ExNet_Enabled();
     int selected = 0, count = 0;
     bool querying = !online;
+    bool failed = false;
     enum { browse, address, nickname } entry = browse;
     char field[128] = {};
     const char *notice = "";
@@ -1713,7 +1714,7 @@ void menu_Multiplayer()
         if (NetworkMenuLevelChanging()) return;
         if (querying)
         {
-            int result = ExNet_MenuPoll();
+            int result = ExNet_MenuPoll(failed);
             if (result >= 0)
             {
                 count = result;
@@ -1749,7 +1750,8 @@ void menu_Multiplayer()
             if (*notice)
                 NetworkMenuText(184, notice, 306);
             else if (!online && count == 0)
-                NetworkMenuText(184, querying ? "Looking for servers..." : "No servers listed", 306);
+                NetworkMenuText(184, querying ? "Looking for servers..." :
+                                failed ? "Lobby unavailable. Try refresh." : "No servers listed", 306);
             else if (selected >= actions)
                 PrintMenuField(184, width, ExNet_MenuServer(selected - actions, true));
             else if (online)

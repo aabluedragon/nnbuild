@@ -30,7 +30,7 @@ void ExNet_MenuName(const char *name);
 const char *ExNet_PlayerName();
 bool ExNet_MenuLaunch(const char *server);
 void ExNet_MenuRefresh();
-int ExNet_MenuPoll();
+int ExNet_MenuPoll(bool &failed);
 const char *ExNet_MenuServer(int row, bool address);
 void ExNet_SetAutoJoin(const char *addr);      // --joinlobby: query + join first advertised
 void ExNet_SetAdvertise(const char *addr);     // --advertise: register with a masterserver

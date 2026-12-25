@@ -1285,8 +1285,12 @@ blood_game := nblood
 blood_game_proper := NBlood
 blood_game_objs := $(blood_merge_srcs) standalone.cpp
 ifeq ($(PLATFORM),EMSCRIPTEN)
+    # These games have standalone browser links. Include the lobby client
+    # even when every reference to it from the common network code is weak.
     blood_game_miscdeps += $(nnbuild_obj)/masterserver.$o
     sw_game_miscdeps += $(nnbuild_obj)/masterserver.$o
+    rr_game_miscdeps += $(nnbuild_obj)/masterserver.$o
+    exhumed_game_miscdeps += $(nnbuild_obj)/masterserver.$o
 endif
 ifeq ($(RENDERTYPE),SDL)
     # NNBuild's window icon

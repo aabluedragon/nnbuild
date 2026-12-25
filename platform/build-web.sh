@@ -98,6 +98,12 @@ describe() {
 
 # Copies the program just built as <out><bits>.js/.wasm into dist/<folder>.
 install_program() {
+    # A standalone link can succeed without the optional masterserver
+    # object. Direct joins still work then, but its menu never gets a list.
+    if ! grep -Fq '/list.json' "$program.js"; then
+        echo "build-web.sh: $program.js is missing the server browser" >&2
+        exit 1
+    fi
     if [ "$out" = "$program" ]; then
         cp "$program.js" "dist/$folder/$out$1.js"
     else

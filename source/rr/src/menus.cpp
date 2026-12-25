@@ -2267,12 +2267,13 @@ static void Menu_Pre(MenuID_t cm)
 
     case MENU_NETJOIN:
     {
-        int const count = Net_MenuPoll();
+        bool failed = false;
+        int const count = Net_MenuPoll(failed);
         if (count >= 0)
         {
             M_NETJOIN.numEntries = 4 + count;
             M_NETJOIN.currentEntry = clamp(M_NETJOIN.currentEntry, 0, M_NETJOIN.numEntries-1);
-            ME_NETJOIN_LIST.name = count ? "Refresh servers" : "No servers - refresh";
+            ME_NETJOIN_LIST.name = failed ? "Lobby offline - retry" : count ? "Refresh servers" : "No servers - refresh";
             for (int i = 0; i < count; ++i)
             {
                 auto &entry = discoveredServers[i];
@@ -4278,7 +4279,7 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
     else if (entry == &ME_NETWORK_JOINGAME || entry == &ME_NETJOIN_LIST)
     {
         Net_MenuRefresh();
-        ME_NETJOIN_LIST.name = "Refresh servers";
+        ME_NETJOIN_LIST.name = "Finding servers...";
         M_NETJOIN.numEntries = 4;
         M_NETJOIN.currentEntry = 0;
     }

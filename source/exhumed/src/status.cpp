@@ -104,8 +104,6 @@ uint8_t StatusAnimFlags[kMaxStatusAnims];
 
 short nItemSeqOffset[] = {91, 72, 76, 79, 68, 87, 83};
 
-short word_9AD54[kMaxPlayers] = {0, 0, 0, 0, 0, 0, 0, 0};
-int dword_9AD64[kMaxPlayers] = {0, 0, 0, 0, 0, 0, 0, 0};
 
 void SetCounterDigits();
 void SetItemSeq();
@@ -707,18 +705,29 @@ struct HudMessage
 };
 static HudMessage netMessages[6];
 
+// Keep the badges, names, clock, chat entry and event lines in separate
+// rows. Both text paths use the same 320 by 200 HUD coordinates.
+static constexpr int kScoreNameY = 17;
+static constexpr int kScoreBottom = kScoreNameY + 10;
+
+static int NetClockY()
+{
+    return max(kScoreBottom, (bHiRes ? nViewTop / 2 : nViewTop) + 15);
+}
+
 int NetMessageFirstRow()
 {
     if (!nNetPlayerCount || (g_kexMode && KexHud_Available()))
         return 0;
-    // The classic HUD draws player score badges across the top of the view.
-    // A timed match also draws its countdown immediately below the badges.
-    if (nNetTime > 0)
-    {
-        int const clockY = (bHiRes ? nViewTop / 2 : nViewTop) + (nViewTop <= 0 ? 20 : 15);
-        return (clockY + 8 + 8) / 9;
-    }
-    return 2;
+    int const bottom = nNetTime > 0 ? NetClockY() + 9 : kScoreBottom;
+    return (bottom + 8) / 9;
+}
+
+static void DrawBadgeText(int x, int y, const char *text, int shade)
+{
+    x -= MyGetStringWidth(text) / 2;
+    myprintext(x + 1, y + 1, text, 127);
+    myprintext(x, y, text, shade);
 }
 
 void DrawNetMessages(int row)
@@ -840,15 +849,6 @@ void DrawStatus()
     {
         NoClip();
 
-        int shade;
-
-        if ((int)totalclock / kTimerTicks & 1) {
-            shade = -100;
-        }
-        else {
-            shade = 127;
-        }
-
         int nTile = kTile3593;
 
         // NNBuild: a host without a window does not play and has no score
@@ -871,81 +871,35 @@ void DrawStatus()
             if (state == EXNET_SCORE_NONE || state == EXNET_SCORE_LEFT)
                 continue;
 
-            int nScore = nPlayerScore[i];
-            if (word_9AD54[i] == nScore)
-            {
-                int v9 = dword_9AD64[i];
-                if (v9 && v9 <= (int)totalclock) {
-                    dword_9AD64[i] = 0;
-                }
-            }
-            else
-            {
-                word_9AD54[i] = nScore;
-                dword_9AD64[i] = (int)totalclock + 30;
-            }
-
             overwritesprite(x, 7, nTile, 0, 3, kPalNormal);
 
-            if (i != nLocalPlayer) {
-                shade = -100;
-            }
-
+            // The old alternating shade made the local score and name
+            // disappear on dark walls every other tick.
+            int const shade = i == nLocalPlayer ? -100 : 0;
             sprintf(stringBuf, "%d", nPlayerScore[i]);
-            int nStringLen = MyGetStringWidth(stringBuf);
+            DrawBadgeText(x, 4, stringBuf, shade);
 
-            myprintext(x - (nStringLen / 2), 4, stringBuf, shade);
-
-            // Exhumed's badges used to show only a number, which made it
-            // difficult to tell whose score was whose. Keep the compact top
-            // row, with each active player's nickname beneath their badge.
-            // Trim long names to the player's slot to avoid overlap.
             char name[sizeof(playerNames[0])];
             Bstrncpyz(name, playerNames[i][0] ? playerNames[i] : "PLAYER", sizeof(name));
+            for (char *c = name; *c; ++c)
+                *c = *c >= 32 && *c < 127 ? Btoupper((unsigned char)*c) : '?';
             while (name[0] && MyGetStringWidth(name) > spacing - 8)
                 name[strlen(name) - 1] = '\0';
-            if (name[0])
-            {
-                int const nameWidth = MyGetStringWidth(name);
-                myprintext(x - (nameWidth / 2), 20, name, shade);
-            }
+            DrawBadgeText(x, kScoreNameY, name, shade);
 
             x += spacing;
         }
 
         if (nNetTime >= 0)
         {
-            int y = nViewTop;
-
             if (nNetTime)
             {
-                int v12 = (nNetTime + 29) / 30 % 60;
-                int v13 = (nNetTime + 29) / 1800;
-                nNetTime += 29;
-
-                sprintf(stringBuf, "%d.%02d", v13, v12);
-
-                if (bHiRes) {
-                    y = nViewTop / 2;
-                }
-
-                if (nViewTop <= 0) {
-                    y += 20;
-                }
-                else {
-                    y += 15;
-                }
-
-                nNetTime -= 29;
+                int const seconds = (nNetTime + 29) / 30;
+                sprintf(stringBuf, "%d.%02d", seconds / 60, seconds % 60);
+                DrawBadgeText(160, NetClockY(), stringBuf, 0);
             }
             else
-            {
-                y = 100;
-                strcpy(stringBuf, "GAME OVER");
-            }
-
-            int nLenString = MyGetStringWidth(stringBuf);
-            myprintext((320 - nLenString) / 2, y, stringBuf, 0);
+                DrawBadgeText(160, 100, "GAME OVER", 0);
         }
 
         Clip();

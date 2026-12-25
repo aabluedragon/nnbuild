@@ -219,16 +219,22 @@ struct nnb_menubrowser_t
     void refresh(const char *game, const char *master)
     {
         NNB_SetLobbyGame(game);
-        pending = Masterserver_QueryListBegin && Masterserver_QueryListPoll;
-        if (pending)
+        pending = true;
+        if (Masterserver_QueryListBegin && Masterserver_QueryListPoll)
             Masterserver_QueryListBegin(master);
     }
-    int poll()
+    int poll(bool &failed)
     {
-        int32_t count = 0;
-        if (!pending || !Masterserver_QueryListPoll(servers, ARRAY_SIZE(servers), &count))
+        // A missing optional lobby client is an immediate error. Only a
+        // running request may leave the menu waiting for the next frame.
+        int32_t count = -1;
+        if (!pending)
+            return -1;
+        if (Masterserver_QueryListBegin && Masterserver_QueryListPoll
+            && !Masterserver_QueryListPoll(servers, ARRAY_SIZE(servers), &count))
             return -1;
         pending = false;
+        failed = count < 0;
         return clamp(count, 0, (int)ARRAY_SIZE(servers));
     }
     const char *entry(int row, bool address) const

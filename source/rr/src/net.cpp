@@ -3811,7 +3811,7 @@ void Net_HostAdvertise(void)  // pulse this server to the masterserver (host onl
 
 static nnb_menubrowser_t menuBrowser;
 void Net_MenuRefresh() { menuBrowser.refresh(Net_LobbyEdition(), s_rrMasterAddr[0] ? s_rrMasterAddr : NNB_DEFAULT_MASTERSERVER); }
-int Net_MenuPoll() { return menuBrowser.poll(); }
+int Net_MenuPoll(bool &failed) { return menuBrowser.poll(failed); }
 const char *Net_MenuServer(int row, bool address) { return menuBrowser.entry(row, address); }
 
 int Net_QueryLobby(const char *masterAddr) { NNB_SetLobbyGame(Net_LobbyEdition()); return NNB_QueryLobby(masterAddr, "RR"); }
