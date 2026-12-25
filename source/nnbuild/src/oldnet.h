@@ -171,7 +171,7 @@ uint8_t *G_ReserveSaveBlock(int32_t bytes);
 uint8_t const *G_ReadSaveBlock(int fil, int32_t bytes);
 OLDNET_EXTERN char g_netDesyncReason[64];    // Client: which sync stream first diverged.
 void Net_StoreProcessArgs(int32_t argc, char const * const *argv);
-void Net_RestartForUpdate(void);
+void Net_RestartForUpdate(const char *exe);
 void Net_ClientReconnect(void);
 void Net_LaunchAddress(const char *hostport);   // relaunch as a client joining hostport
 void Net_LaunchHost(int32_t advertise);         // relaunch as a listen host (optionally advertised)

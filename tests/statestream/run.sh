@@ -13,6 +13,8 @@
 #           Check both sessions. SECS applies separately to each session.
 #   queue   optional. Fill a one-player dedicated match and wait for two
 #           clients to be admitted in order as players leave (mmulti games).
+#   update  optional, Linux. Test a private server copy against a local
+#           update feed, join mid-download, leave and join after restart.
 #   shutdown  optional. Issue quit via the live server's terminal. Check
 #             both the active player and, on hosts with a queue, the next
 #             player waiting for the same slot. STOP=TERM or INT uses a
@@ -77,7 +79,7 @@ games=""; modes=""
 for a in "$@"; do
     case $a in
         duke|sw|blood|rr|exhumed|ionfury|nam|ww2gi) games="$games $a";;
-        clean|rejoin|once|every|behind|off|queue|shutdown) modes="$modes $a";;
+        clean|rejoin|once|every|behind|off|queue|shutdown|update) modes="$modes $a";;
         *) echo "unknown: $a"; exit 2;;
     esac
 done
@@ -269,7 +271,7 @@ run() {   # <game> <mode>
     if [[ $mode == queue || $mode == shutdown ]]; then
         slots=2
         if [[ $mode == shutdown && ${STOP:-} == gather ]]; then slots=4; fi
-    elif [ -n "$LINK" ]; then
+    elif [[ $mode != update && -n $LINK ]]; then
         set -- $LINK
         jp=$((port + 2))
         python3 "$ROOT/tests/sw/udp_delay.py" $jp $port "$1" $((duration + stagger + 20)) "${2:-0}" "${3:-0}" > "$T/relay.txt" 2>&1 &
@@ -303,6 +305,13 @@ run() {   # <game> <mode>
     esac
     if [[ $mode == queue || $mode == shutdown ]]; then
         if check_slots; then echo "PASS $g $mode ($T)"
+        else echo "FAIL $g $mode ($T)"; fail=1; fi
+        return
+    fi
+    if [[ $mode == update ]]; then
+        join_cmd PLAYER $((port + 1)) $port
+        if python3 "$HERE/autoupdate.py" "$T" "$B" "${ma[@]}" "${host[@]}" --client-args "${ma[@]}" "${join[@]}"; then
+            echo "PASS $g $mode ($T)"
         else echo "FAIL $g $mode ($T)"; fail=1; fi
         return
     fi

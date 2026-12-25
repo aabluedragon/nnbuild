@@ -7,6 +7,12 @@
 
 typedef struct _ENetHost ENetHost;
 
+// Dedicated-server maintenance is shared by the mmulti, Blood and RR hosts.
+void enet_set_idle_callback(void (*callback)(ENetHost *));
+void enet_poll_server_idle(ENetHost *host);
+bool enet_server_still_idle(ENetHost *host);
+void enet_release_server_port(ENetHost *host);
+
 // Lets players in web browsers join through this host's socket, unless the
 // program was told not to (--noweb). One host at a time.
 void enet_webnet_attach(ENetHost *host);

@@ -24,6 +24,43 @@ static uint64_t enet_webnet_clock_ms(void)
     return (uint64_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+static void (*serverIdleCallback)(ENetHost *);
+
+void enet_set_idle_callback(void (*callback)(ENetHost *))
+{
+    serverIdleCallback = callback;
+}
+
+static bool serverHasPeers(ENetHost const *host)
+{
+    // Include handshakes, queued players and pending disconnects. The
+    // in-game roster may still be empty while a map is downloading.
+    for (size_t i = 0; i < host->peerCount; ++i)
+        if (host->peers[i].state != ENET_PEER_STATE_DISCONNECTED)
+            return true;
+    return false;
+}
+
+void enet_poll_server_idle(ENetHost *host)
+{
+    if (serverIdleCallback && host && !serverHasPeers(host))
+        serverIdleCallback(host);
+}
+
+bool enet_server_still_idle(ENetHost *host)
+{
+    // Queue incoming events for the game while the updater is active.
+    // A connect must be handled by the normal join path, exactly once.
+    return enet_host_service(host, nullptr, 0) >= 0 && !serverHasPeers(host);
+}
+
+void enet_release_server_port(ENetHost *host)
+{
+    enet_webnet_detach();
+    enet_socket_destroy(host->socket);
+    host->socket = ENET_SOCKET_NULL;
+}
+
 // End all connections together. Do not let a large snapshot, a missing
 // acknowledgement or a stream of unrelated packets hold shutdown open.
 void enet_shutdown_server(ENetHost *host, unsigned int reason)

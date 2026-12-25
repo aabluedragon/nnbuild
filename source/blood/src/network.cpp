@@ -3931,6 +3931,7 @@ void netInitialize(bool bConsole)
                 return;
             }
             enet_host_service(gNetENetServer, NULL, 0);
+            enet_poll_server_idle(gNetENetServer);
             if (enet_host_check_events(gNetENetServer, &event) > 0)
             {
                 switch (event.type)
@@ -4381,6 +4382,7 @@ void netUpdate(void)
     if (gNetENetServer)
     {
         enet_host_service(gNetENetServer, NULL, 0);
+        enet_poll_server_idle(gNetENetServer);
         while (enet_host_check_events(gNetENetServer, &event) > 0)
         {
             switch (event.type)

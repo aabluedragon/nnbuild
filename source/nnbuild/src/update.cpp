@@ -35,6 +35,9 @@
 # include <io.h>
 #else
 # include <fcntl.h>
+# if defined(__linux__) || defined(__APPLE__)
+#  include <sys/file.h>
+# endif
 # include <sys/wait.h>
 # include <unistd.h>
 # ifdef __APPLE__
@@ -151,7 +154,7 @@ static bool up_write(const std::string &path, const bytes_t &data, bool program)
 }
 
 // Where this program is, its links followed.
-static std::string up_program(void)
+static std::string up_findProgram(void)
 {
 #ifdef _WIN32
     std::wstring w(32768, L'\0');
@@ -177,6 +180,45 @@ static std::string up_program(void)
     return n > 0 ? std::string(path, (size_t)n) : std::string();
 #endif
 }
+
+// Several dedicated servers can share an installation. On Linux, after
+// another instance updates it, /proc/self/exe acquires a " (deleted)"
+// suffix. Keep the resolved launch path from before that change.
+static std::string const &up_program()
+{
+    static std::string const program = up_findProgram();
+    return program;
+}
+
+// Serialize writers to the whole release directory, including data files.
+// Never block a running server waiting for another server's download.
+struct up_lock_t
+{
+    bool acquired;
+    explicit up_lock_t(std::string const &program)
+    {
+        std::string const dir = program.substr(0, program.find_last_of("/\\") + 1);
+#ifdef _WIN32
+        handle = CreateFileW(up_wide(dir + ".nnbuild-update.lock").c_str(), GENERIC_WRITE | DELETE,
+                             0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+        acquired = handle != INVALID_HANDLE_VALUE;
+#elif defined(__linux__) || defined(__APPLE__)
+        fd = open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        acquired = fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) == 0;
+#else
+        acquired = false;
+#endif
+    }
+#ifdef _WIN32
+    HANDLE handle;
+    ~up_lock_t() { if (acquired) CloseHandle(handle); }
+#elif defined(__linux__) || defined(__APPLE__)
+    int fd;
+    ~up_lock_t() { if (fd >= 0) close(fd); }
+#endif
+    up_lock_t(up_lock_t const &) = delete;
+    up_lock_t &operator=(up_lock_t const &) = delete;
+};
 
 // ---- archives ----
 struct upfile_t { std::string name; bytes_t data; bool program; };
@@ -331,7 +373,7 @@ static int up_run(std::vector<std::string> const &args)
 
 #ifdef __APPLE__
 // The program is in a bundle, which is signed as a whole and replaced as one.
-static std::string up_bundle(const bytes_t &zip, const std::string &bundle)
+static std::string up_bundle(const bytes_t &zip, const std::string &bundle, nnb_updatepermit_t const &permit)
 {
     std::string const dir = bundle.substr(0, bundle.rfind('/')), work = dir + "/.nnbuild-update";
     up_run({ "/bin/rm", "-rf", work });
@@ -343,6 +385,8 @@ static std::string up_bundle(const bytes_t &zip, const std::string &bundle)
     std::string why;
     if (up_run({ "/usr/bin/ditto", "-x", "-k", work + "/new.zip", work }) || !up_exists(fresh + "/Contents/MacOS/nnbuild"))
         why = "what was downloaded could not be unpacked";
+    else if (permit && !permit())
+        why = "the server is no longer idle";
     else if (!up_rename(bundle, work + "/old.app"))
         why = bundle + " could not be replaced; nothing was changed";
     else if (!up_rename(fresh, bundle))
@@ -355,14 +399,14 @@ static std::string up_bundle(const bytes_t &zip, const std::string &bundle)
 }
 #endif
 
-static std::string up_install(const bytes_t &data, const std::string &program)
+static std::string up_install(const bytes_t &data, const std::string &program, nnb_updatepermit_t const &permit)
 {
     size_t const cut = program.find_last_of("/\\");
     std::string const dir = program.substr(0, cut + 1), own = program.substr(cut + 1);
 #ifdef __APPLE__
     size_t const app = program.rfind(".app/Contents/MacOS/");
     if (app != std::string::npos)
-        return up_bundle(data, program.substr(0, app + 4));
+        return up_bundle(data, program.substr(0, app + 4), permit);
 #endif
     std::vector<upfile_t> files;
     bool const tar = !memcmp(s_asset + strlen(s_asset) - 3, ".gz", 3);
@@ -400,8 +444,12 @@ static std::string up_install(const bytes_t &data, const std::string &program)
         }
 #endif
     }
-    if (!found)
-        return "the program was not in what was downloaded";
+    if (!found || (permit && !permit()))
+    {
+        for (auto const &s : all)
+            up_remove(s.path + ".new");
+        return found ? "the server is no longer idle" : "the program was not in what was downloaded";
+    }
     return up_swapAll(all);
 }
 
@@ -421,7 +469,8 @@ static int up_compare(const char *a, const char *b)
     return 0;
 }
 
-static bool up_get(const char *url, const char *what, int64_t size, nnb_updatetell_t tell, bytes_t &out, std::string &why)
+static bool up_get(const char *url, const char *what, int64_t size, nnb_updatetell_t tell,
+                   nnb_updatepermit_t const &permit, bytes_t &out, std::string &why)
 {
     nnb_httprequest_t r;
     r.url = url;
@@ -432,10 +481,13 @@ static bool up_get(const char *url, const char *what, int64_t size, nnb_updatete
     {
         NNB_HttpNap();
         NNB_HttpTake(h, out);
-        go = out.size() < (1u << 29) && (!tell || !what || tell(what, (int64_t)out.size(), size));
+        go = (!permit || permit()) && out.size() < (1u << 29)
+            && (!tell || !what || tell(what, (int64_t)out.size(), size));
     }
     NNB_HttpTake(h, out);
     int const status = NNB_HttpStatus(h);
+    if (go && permit && !permit())
+        go = false;
     if (!go)
         why = "it was given up";
     else if (!NNB_HttpError(h).empty())
@@ -444,11 +496,13 @@ static bool up_get(const char *url, const char *what, int64_t size, nnb_updatete
         why = "GitHub has been asked too often from here; try again in an hour";
     else if (status != 200)
         why = "the web server answered " + std::to_string(status);
+    else if (what && tell && !tell(what, (int64_t)out.size(), size))
+        why = "it was given up";
     NNB_HttpFree(h);
     return why.empty();
 }
 
-nnb_update_t NNB_Update(nnb_updatetell_t tell)
+nnb_update_t NNB_Update(nnb_updatetell_t tell, nnb_updatepermit_t const &permit)
 {
     nnb_update_t u;
     u.result = nnb_update_t::FAILED;
@@ -463,7 +517,7 @@ nnb_update_t NNB_Update(nnb_updatetell_t tell)
     std::string why, from, sum;
     bytes_t body;
     int64_t size = 0;
-    if (!up_get(url, nullptr, -1, tell, body, why))
+    if (!up_get(url, nullptr, -1, tell, permit, body, why))
     {
         u.text = cannot + why + ".";
         return u;
@@ -504,6 +558,13 @@ nnb_update_t NNB_Update(nnb_updatetell_t tell)
         u.text = cannot + u.version + " has no " + s_asset + " (yet).";
         return u;
     }
+    up_lock_t const lock(program);
+    if (!lock.acquired)
+    {
+        u.result = nnb_update_t::BUSY;
+        u.text = cannot + "the installation folder is busy or cannot be locked.";
+        return u;
+    }
     // Is there any use in downloading it?
     std::string const probe = program + ".new";
     if (!up_write(probe, bytes_t(), false))
@@ -515,12 +576,14 @@ nnb_update_t NNB_Update(nnb_updatetell_t tell)
     LOG_F(INFO, "Updating NNBuild from " NNB_VERSION " to %s: %s", u.version.c_str(), from.c_str());
     body.clear();
     std::string const what = "NNBuild " + u.version;
-    if (up_get(from.c_str(), what.c_str(), size, tell, body, why))
+    if (permit && tell)
+        tell(what.c_str(), 0, size);
+    if (up_get(from.c_str(), what.c_str(), size, tell, permit, body, why))
     {
         if ((int64_t)body.size() != size || up_sha256(body) != sum.substr(7))
             why = "what was downloaded is not what was released (its checksum differs)";
         else
-            why = up_install(body, program);
+            why = up_install(body, program, permit);
     }
     if (!why.empty())
     {
@@ -534,6 +597,7 @@ nnb_update_t NNB_Update(nnb_updatetell_t tell)
 
 void NNB_UpdateTidy(void)
 {
+    (void)up_program();
 #ifdef _WIN32
     // The program that updated itself could not delete what it was running from.
     std::string const old = up_program() + ".old";

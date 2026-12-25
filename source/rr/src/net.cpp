@@ -3899,6 +3899,7 @@ void Net_GetPackets(void)
         // running match; the page is told so (webnet.cpp).
         enet_webnet_set_running(g_netMatchRunning || (g_player[myconnectindex].ps->gm & MODE_GAME));
         Net_HandleClientPackets();
+        enet_poll_server_idle(g_netServer);
         Net_ScorePingPulse();
 
         // NNBuild: headless/dedicated auto-start. Once the pre-game lobby has the

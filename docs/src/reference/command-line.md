@@ -355,20 +355,18 @@ graphics or sound.
 
 | Option | Other spellings | Runtime | What it does |
 | --- | --- | --- | --- |
-| `--dedicated` | `-dd` | Duke, RR, Exhumed | Runs as a server without a window. |
-| `--headless` | `-hl`, `--console` | Duke, SW, RR, Exhumed | The same. |
+| `--dedicated` | `-dd` | All | Runs as a server without a window. |
+| `--headless` | `-hl`, `--console` | All | The same. |
+| `--server-auto-update` | | All | [Update and restart a dedicated server when empty](../multiplayer/dedicated-server.md#updating-an-empty-server). |
 | `--wait` | `-w` | RR, Exhumed | Do not start the match automatically. |
 
 - **Duke.** The server reads console commands typed in its terminal. It takes
   one of the player slots but does not appear in the match. Combine it with
   `--startnow` and `-net`. See
   [Dedicated server](../multiplayer/dedicated-server.md).
-- **Exhumed.** The server starts the match by itself. On Linux and macOS it
-  reads console commands typed in its terminal.
-- **RR.** The server waits for players and starts the match by itself. It has
-  no console in the terminal.
-- **SW.** Only `--headless`. The host draws nothing, but it is still player 1
-  of the match: it stands where it started. Combine it with `--startnow`,
+- **Exhumed and RR.** The server waits for players and starts the match by
+  itself. Both games read console commands from the terminal.
+- **SW.** A dedicated host takes no part in combat. Combine `--headless` with `--startnow`,
   `-autonet` and `-net`. See
   [Shadow Warrior](../games/shadow-warrior.md#joining-a-running-match).
 

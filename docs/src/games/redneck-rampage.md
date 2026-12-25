@@ -210,9 +210,6 @@ extra. See [Web build](../building/web.md) and
 
 ## Known limits
 
-- A server without a window has no console in the terminal.
-- The player of a server without a window is in the level and stands still.
-  Enemies and other players can kill it; the match goes on.
 - A server turns enemies off unless its command line asks for them with
   `--skill <n>` or `--monsters <n>`. `--monsters 0` turns them off.
 - The video mode is not set from the command line.

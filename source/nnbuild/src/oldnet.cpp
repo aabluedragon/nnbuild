@@ -5612,9 +5612,8 @@ void Net_RestartForContent(const char *statePath)
     Net_ExecContent(statePath);
 }
 
-void Net_RestartForUpdate(void)
+void Net_RestartForUpdate(const char *exe)
 {
-    char const *const exe = Net_ProcessExecutable();
     if (!exe || !g_procArgv || g_procArgc < 1)
     {
         LOG_F(ERROR, "Could not restart the dedicated server: its launch arguments are unavailable.");
@@ -5631,7 +5630,6 @@ void Net_RestartForUpdate(void)
 
     NNBJS_Shutdown();
     Masterserver_AdvertiseStop();
-    mmulti_uninitmultiplayers();
     if (buildvfs_chdir(g_procLaunchDir) != 0)
     {
         LOG_F(ERROR, "Could not return to the dedicated server launch folder before restarting.");

@@ -152,9 +152,8 @@ nnbuild --game sw --skip-menu -name Guest -net /n0 192.0.2.10:23513
 ```
 
 Add `--headless` (short `-hl`) to run the host without a window, graphics or
-sound, for example on a server that runs all day. The host is still player 1
-of the match. It does not move and nobody controls it; in a deathmatch other
-players can shoot it.
+sound, for example on a server that runs all day. A dedicated host reserves
+one slot and stays out of combat. It accepts commands from the terminal.
 
 ```sh
 nnbuild --game sw --headless --startnow -name Server \

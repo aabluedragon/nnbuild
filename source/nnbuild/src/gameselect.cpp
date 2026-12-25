@@ -25,6 +25,7 @@
 #include "crc32.h"
 #include "nnbjs.h"
 #include "mmulti.h"
+#include "enet_webnet.h"
 #include "common.h"
 #include "nnbdemofeed.h"
 #include "nnbdemolive.h"
@@ -51,7 +52,7 @@
 #include <stdlib.h>
 
 extern void Net_StoreProcessArgs(int32_t argc, char const * const *argv);
-extern void Net_RestartForUpdate(void);
+extern void Net_RestartForUpdate(const char *exe);
 
 #ifdef _WIN32
 # include <direct.h>
@@ -2446,40 +2447,42 @@ static void gs_tell(char const *text, bool box)
     fflush(stdout);
 }
 
+static bool gs_serverUpdateTell(char const *what, int64_t got, int64_t all)
+{
+    using clock = std::chrono::steady_clock;
+    static clock::time_point start, last;
+    static int lastPart = -1;
+    auto const now = clock::now();
+    if (!got && lastPart != 0)
+    {
+        start = now;
+        lastPart = -1;
+    }
+    int const part = all > 0 ? (int)(min(got, all) * 100 / all) : 0;
+    if (part == lastPart && now - last < std::chrono::seconds(1))
+        return true;
+
+    double const elapsed = std::chrono::duration<double>(now - start).count();
+    double const speed = elapsed > 0 ? got / elapsed : 0;
+    char eta[32] = "--:--";
+    if (speed > 0 && all > 0)
+    {
+        int const left = (int)clamp((all - got) / speed + .999, 0., 359999.);
+        Bsnprintf(eta, sizeof(eta), "%02d:%02d", left / 60, left % 60);
+    }
+
+    char bar[] = "--------------------";
+    for (int i = 0; i < part / 5; ++i)
+        bar[i] = '#';
+    LOG_F(INFO, "Dedicated server update: %s [%s] %3d%% %.1f/%.1f MB %.2f MB/s ETA %s",
+          what, bar, part, got / 1048576.0, all / 1048576.0, speed / 1048576.0, eta);
+    last = now;
+    lastPart = part;
+    return true;
+}
+
 static bool gs_updateTell(char const *what, int64_t got, int64_t all)
 {
-    extern bool gs_serverAutoUpdateEnabled;
-    if (gs_serverAutoUpdateEnabled)
-    {
-        using clock = std::chrono::steady_clock;
-        static clock::time_point last = clock::now();
-        static int64_t lastGot = -1;
-        static int lastPart = -1;
-        auto const now = clock::now();
-        int const part = all > 0 ? (int)(min(got, all) * 100 / all) : -1;
-        if (part != lastPart || now - last >= std::chrono::seconds(1))
-        {
-            double const seconds = std::chrono::duration<double>(now - last).count();
-            double const speed = seconds > 0 && lastGot >= 0 ? max<int64_t>(0, got - lastGot) / seconds : 0;
-            double const eta = speed > 0 && all > got ? (all - got) / speed : 0;
-            char bar[21];
-            int const filled = all > 0 ? clamp((int)(20 * min(got, all) / all), 0, 20) : 0;
-            for (int i = 0; i < 20; ++i) bar[i] = i < filled ? '#' : '-';
-            bar[20] = 0;
-            char line[256];
-            if (all > 0)
-                Bsnprintf(line, sizeof(line), "%s [%s] %3d%% %.1f/%.1f MB %.2f MB/s ETA %02d:%02d",
-                          what, bar, part, (double)got / 1048576.0, (double)all / 1048576.0,
-                          speed / 1048576.0, (int)eta / 60, (int)eta % 60);
-            else
-                Bsnprintf(line, sizeof(line), "%s [%s] %.1f MB downloaded", what, bar, (double)max<int64_t>(0, got) / 1048576.0);
-            LOG_F(INFO, "Dedicated server update: %s", line);
-            last = now;
-            lastGot = got;
-            lastPart = part;
-        }
-        return true;
-    }
 #ifndef _WIN32
     if (!isatty(1))
         return true;
@@ -2493,40 +2496,42 @@ static bool gs_updateTell(char const *what, int64_t got, int64_t all)
 #endif
 }
 
-bool gs_serverAutoUpdateEnabled;
-static void gs_serverAutoUpdateTick(void)
+static void gs_serverAutoUpdateTick(ENetHost *host)
 {
-#ifdef __EMSCRIPTEN__
-    return;
-#else
-    if (!gs_serverAutoUpdateEnabled || networkmode != MMULTI_MODE_MS || myconnectindex != connecthead)
+#ifndef __EMSCRIPTEN__
+    using clock = std::chrono::steady_clock;
+    static clock::time_point nextCheck;
+    auto const now = clock::now();
+    if (now < nextCheck)
         return;
 
-    int remotePlayers = 0;
-    for (int i = 0; i < numplayers && i < MAXPLAYERS; ++i)
-        if (i != myconnectindex && mmulti_slotconnected(i))
-            ++remotePlayers;
-    if (remotePlayers)
-        return;
-
-    static bool checked;
-    static uint32_t nextCheck;
-    uint32_t const now = timerGetTicks();
-    if (checked && (int32_t)(now - nextCheck) < 0)
-        return;
-
-    checked = true;
-    nextCheck = now + (uint32_t)(timerGetClockRate() * 60 * 15);
+    nextCheck = now + std::chrono::minutes(15);
     LOG_F(INFO, "Dedicated server auto-update: checking for NNBuild updates; no players are connected.");
-    nnb_update_t const u = NNB_Update(gs_updateTell);
+    bool idle = true;
+    nnb_update_t const u = NNB_Update(gs_serverUpdateTell, [&] {
+        idle = enet_server_still_idle(host);
+        return idle;
+    });
+    if (!idle)
+    {
+        LOG_F(INFO, "Dedicated server auto-update: a player is joining. Deferring the update until the server is empty.");
+        nextCheck = clock::now() + std::chrono::seconds(1);
+        return;
+    }
+
     LOG_F(INFO, "Dedicated server auto-update: %s", u.text.c_str());
     if (u.result == nnb_update_t::UPDATED)
     {
         LOG_F(INFO, "Dedicated server auto-update: restarting with the updated executable and the same server configuration.");
-        Net_RestartForUpdate();
+        enet_release_server_port(host);
+        Net_RestartForUpdate(u.program.c_str());
     }
     else if (u.result == nnb_update_t::LATEST)
-        nextCheck = now + (uint32_t)(timerGetClockRate() * 60 * 60);
+        nextCheck = clock::now() + std::chrono::hours(1);
+    else if (u.result == nnb_update_t::BUSY)
+        nextCheck = clock::now() + std::chrono::seconds(30);
+#else
+    UNREFERENCED_PARAMETER(host);
 #endif
 }
 
@@ -2557,7 +2562,7 @@ static void gs_updateArgs(int argc, char const * const *argv)
     LOG_F(INFO, "%s", u.text.c_str());
     gs_tell(u.text.c_str(), args.empty());
     if (args.empty())
-        exit(u.result == nnb_update_t::FAILED ? EXIT_FAILURE : EXIT_SUCCESS);
+        exit(u.result == nnb_update_t::FAILED || u.result == nnb_update_t::BUSY ? EXIT_FAILURE : EXIT_SUCCESS);
     if (u.result != nnb_update_t::UPDATED && version)
         tellVersion();
     if (u.result != nnb_update_t::UPDATED)
@@ -2592,18 +2597,12 @@ int app_main(int32_t argc, char const * const * argv)
             return Duke_app_main(argc, argv);
     Net_StoreProcessArgs(argc, argv);
 
-    bool autoUpdateRequested = false, dedicatedRequested = false;
+    bool autoUpdateRequested = false;
     for (int i = 1; i < argc; ++i)
-    {
         autoUpdateRequested |= !Bstrcasecmp(argv[i], "--server-auto-update");
-        dedicatedRequested |= !Bstrcasecmp(argv[i], "--dedicated") || !Bstrcasecmp(argv[i], "-dd") ||
-                              !Bstrcasecmp(argv[i], "--headless") || !Bstrcasecmp(argv[i], "-hl") ||
-                              !Bstrcasecmp(argv[i], "-console");
-    }
-    if (autoUpdateRequested && dedicatedRequested)
+    if (autoUpdateRequested && g_forceHeadless)
     {
-        gs_serverAutoUpdateEnabled = true;
-        mmulti_setidlecallback(gs_serverAutoUpdateTick);
+        enet_set_idle_callback(gs_serverAutoUpdateTick);
         LOG_F(INFO, "Dedicated server auto-update is enabled; updates run only when no remote players are connected.");
     }
     else if (autoUpdateRequested)

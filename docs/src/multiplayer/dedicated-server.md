@@ -57,6 +57,31 @@ which is left out here.
 A line you type can be up to 4096 characters long. The commands are described
 in [Administering a server](server-admin.md).
 
+## Updating an empty server
+
+Add `--server-auto-update` to a headless server's launch command. For example,
+this Duke server checks for a release whenever it starts empty.
+
+```sh
+nnbuild --game duke --dedicated --server-auto-update --startnow -name Arena -net /p23513 /n0:8
+```
+
+The option works across all games. Leave it out to control updates yourself.
+The server skips checks while anyone is connecting, downloading a level,
+waiting for a slot or playing. If someone joins during an update download,
+the server admits them and retries when empty. An up-to-date server waits
+an hour before checking again.
+
+The log shows the new version, a progress bar, percentage, transfer speed
+and estimated time remaining. NNBuild verifies the download, replaces the
+files and restarts in the original working directory with the original
+launch arguments. Save any settings you want to keep in your configuration
+or startup commands. A restart starts a new match.
+
+The server needs write access to its installation folder. Servers sharing a
+folder take turns installing updates. Each process waits for its own players
+to leave before restarting.
+
 ## Startup commands
 
 You can give the server console commands to run when it starts. They run in
@@ -303,7 +328,7 @@ entry may stay on the list until it expires, 30 seconds after the last update.
 ## Other games
 
 - **Exhumed.** `--headless` or `--dedicated` starts a server without a window.
-  On Linux and macOS it reads console commands from its terminal. It starts
+  It reads console commands from its terminal. It starts
   the match by itself once enough players are connected. `--nplayers <n>` sets
   that number (2 if you do not say), and `--wait` turns the automatic start
   off. The console command `say <text>` sends a chat message to the players,
@@ -318,10 +343,8 @@ entry may stay on the list until it expires, 30 seconds after the last update.
   monsters never go after it, and the map and the frag bar leave it out.
 - **Blood.** `--headless` or `--dedicated` opens no window, draws nothing and
   plays no sound. Together with `-server <players> --startnow` it is a server
-  that starts a match alone and takes players at any time. It has no console.
-  Its own player is in the match; give it `-mp_spectating -pname spectator`
-  and it is dead from the start, and its body is out of the way: it cannot be
-  seen or hit, aiming at it shows no name, and the map does not show it. See
+  that starts a match alone and takes players at any time. The server
+  has no player body. It accepts console commands from its terminal. See
   [Blood](../games/blood.md#joining-a-running-match).
 - **Shadow Warrior.** It accepts `--headless` and `--dedicated` and then opens
   no window. With `--startnow` it starts the match alone and takes players at

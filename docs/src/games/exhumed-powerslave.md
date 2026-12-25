@@ -103,7 +103,7 @@ Options written before `-net`:
 | `--lobbylist <address>` | `-ll` | Write the games listed on that lobby server to the log, then continue starting. |
 | `--joinlobby <address>` | `-jl` | Join the first game listed on that lobby server. No `-net` block is needed. |
 | `--netfile <file>` | `-nf` | Host: send this file to players before the level loads. |
-| `--dedicated` or `--headless` | `-dd`, `-hl` | Run a server without a window. On Linux and macOS it reads console commands typed in its terminal. |
+| `--dedicated` or `--headless` | `-dd`, `-hl` | Run a server without a window and type console commands in its terminal. |
 | `--nplayers <n>` | `-np` | Start once `n` players are connected. The default is 2. |
 | `--startnow` | `-sn` | Start with the players who are present. The other slots stay reserved. |
 | `--latejoin` | `-lj` | Host: let players enter a reserved slot while the level is running. Use it together with `--startnow`. |
@@ -126,8 +126,7 @@ nnbuild --game exhumed --skip-menu -name Guest --joinlobby lobby.example.org
 ```
 
 **Chat.** The console command `say <text>` sends a chat message to the other
-players. On a server without a window (Linux and macOS), type it in the
-terminal:
+players. You can type it in a dedicated server's terminal.
 
 ```text
 say The next level starts in one minute
