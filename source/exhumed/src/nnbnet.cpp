@@ -2127,6 +2127,50 @@ void ExNet_MenuRefresh() { menuBrowser.refresh(ExNet_LobbyGame(), ExNet_MasterAd
 int ExNet_MenuPoll() { return menuBrowser.poll(); }
 const char *ExNet_MenuServer(int row, bool address) { return menuBrowser.entry(row, address); }
 
+// A server can package the titles of its E1L<n> rotation with the maps.
+static void ExNet_RotationTitle(int number, char *out, size_t capacity)
+{
+    out[0] = 0;
+    auto const file = kopen4load("maplist.txt", 0);
+    if (file == buildvfs_kfd_invalid) return;
+    char buffer[8192];
+    int const length = kread(file, buffer, sizeof(buffer)-1);
+    kclose(file);
+    if (length <= 0) return;
+    buffer[length] = 0;
+    for (char *line = buffer; line && *line;)
+    {
+        char *next = strchr(line, '\n');
+        if (next) *next++ = 0;
+        char title[96];
+        int level = 0;
+        if (sscanf(line, " E1L%d %95[^\r\n]", &level, title) == 2 && level == number)
+        {
+            Bstrncpyz(out, title, capacity);
+            return;
+        }
+        line = next;
+    }
+}
+
+// The lobby is pumped every frame, including before the first level.
+// Refresh the rotation on level entry, after mounting any downloaded files.
+static char const *ExNet_CustomMapTitle(int number)
+{
+    if (gUserMapFilename[0])
+        return NNB_XferBaseName(gUserMapFilename);
+
+    static int lastNumber = -1, lastGen = -1;
+    static char title[96];
+    if (number != lastNumber || lastGen != s_levelGen)
+    {
+        ExNet_RotationTitle(number, title, sizeof(title));
+        lastNumber = number;
+        lastGen = s_levelGen;
+    }
+    return title;
+}
+
 void ExNet_HostAdvertise(void)
 {
     if (!Masterserver_IsAdvertising || !ExNet_IsServer() || !Masterserver_IsAdvertising())
@@ -2141,10 +2185,12 @@ void ExNet_HostAdvertise(void)
     if (Masterserver_HostPump)
         Masterserver_HostPump();
 
-    // levelnum is -1 until the first level is actually entered, so a server
-    // still sitting in the connect cycle would advertise a nonsense "LEV-1".
-    char map[24];
-    if (levelnum < 0)
+    // While waiting for the first player, levelnew is the chosen level.
+    char const *const title = ExNet_CustomMapTitle(levelnum < 0 ? levelnew : levelnum);
+    char map[48];
+    if (title[0])
+        Bstrncpyz(map, title, sizeof(map));
+    else if (levelnum < 0)
         Bstrncpyz(map, "LOBBY", sizeof(map));
     else
         Bsnprintf(map, sizeof(map), "LEV%d", (int)levelnum);
@@ -2159,11 +2205,8 @@ void ExNet_HostAdvertise(void)
             && (!s_rosterReady || (ExNet_SlotActive(slot) && !s_gone[slot])))
             ++advertisedPlayers;
     NNB_SetLobbyGame(ExNet_LobbyGame());
-    // What the list shows about the match (masterserver.h has the keys): the
-    // game data, that the map is one of the game's levels, and whether players
-    // in a web browser are taken.
     NNB_SetInfo("edition", g_selectedGrp && g_selectedGrp->type ? g_selectedGrp->type->name : "Exhumed");
-    NNB_SetInfo("maptype", levelnum < 0 ? "" : "level");
+    NNB_SetInfo("maptype", title[0] ? "user" : levelnum < 0 ? "" : "level");
     NNB_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
     NNB_HostAdvertisePulse(1, name && name[0] ? name : "NNBuild Powerslave server",
                           mmulti_getport(), advertisedPlayers, kMaxPlayers, map, s_hostSpectates || g_forceHeadless);
@@ -3316,38 +3359,6 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
 // waits until all of them have said they are there, so tick 0 is the same
 // moment everywhere.
 // ---------------------------------------------------------------------------
-// A server can package its rotation's E1L<n> titles with its custom
-// levels. Original maps and loose user maps keep their own filenames.
-static void ExNet_MapTitle(char *out, size_t capacity)
-{
-    if (gUserMapFilename[0])
-    {
-        Bstrncpyz(out, NNB_XferBaseName(gUserMapFilename), capacity);
-        return;
-    }
-    Bsnprintf(out, capacity, "LEV%d.MAP", (int)levelnum);
-    auto const file = kopen4load("maplist.txt", 0);
-    if (file == buildvfs_kfd_invalid) return;
-    char buffer[8192];
-    int const length = kread(file, buffer, sizeof(buffer)-1);
-    kclose(file);
-    if (length <= 0) return;
-    buffer[length] = 0;
-    for (char *line = buffer; line && *line;)
-    {
-        char *next = strchr(line, '\n');
-        if (next) *next++ = 0;
-        char title[96];
-        int level = 0;
-        if (sscanf(line, " E1L%d %95[^\r\n]", &level, title) == 2 && level == levelnum)
-        {
-            Bstrncpyz(out, title, capacity);
-            return;
-        }
-        line = next;
-    }
-}
-
 void ExNet_LevelStart(void)
 {
     if (!s_enabled)
@@ -3414,8 +3425,13 @@ void ExNet_LevelStart(void)
     nnb_barrier_t barrier;
     NNB_BarrierEnter(&barrier, game, myconnectindex, connecthead, true, timerGetTicks(), 1000);
 
-    char mapTitle[128];
-    ExNet_MapTitle(mapTitle, sizeof(mapTitle));
+    char const *mapTitle = ExNet_CustomMapTitle(levelnum);
+    char filename[24];
+    if (!mapTitle[0])
+    {
+        Bsnprintf(filename, sizeof(filename), "LEV%d.MAP", (int)levelnum);
+        mapTitle = filename;
+    }
     uint32_t lastDraw = barrier.start - 150;
     for (;;)
     {
