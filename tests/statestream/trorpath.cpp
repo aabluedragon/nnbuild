@@ -142,8 +142,39 @@ static void checkLaunch()
     a.game = nullptr;
 }
 
+static void checkComparisonBudget()
+{
+    auto &a = NNB_Ahead();
+    nnb_aheadgame_t game = {};
+    game.ticksPerSecond = 40;
+    game.intent = [](int32_t t, int32_t) -> int {
+        return t == 20 || t == 21 ? NNB_AHEAD_WHY_KEYS : 0;
+    };
+    a.runInputEnd = 19;
+    a.avgMs = 12;
+    a.deferredInputEnd = -1;
+    auto budget = [&](int32_t end, bool split = false, bool use = false) {
+        return NNB_AheadComparisonBudget(a, game, end, split, use);
+    };
+    assert(budget(20, true) == 12 && budget(20) == 50);
+    assert(!budget(20, false, true));
+    assert(!budget(21) && !budget(22, true) && !budget(23));
+    a.runInputEnd = 21;
+    assert(budget(22) == 50 && budget(22, true) == 50);
+    a.deferredInputEnd = 22;
+    assert(!budget(22));
+    a.deferredInputEnd = -1;
+    game.worldView = [] { return true; };
+    assert(!budget(23));
+    game.worldView = nullptr;
+    assert(!budget(21 + NNB_AHEAD_CARRY) && !budget(20));
+    a.runInputEnd = -1;
+    a.avgMs = 0;
+}
+
 int main()
 {
+    checkComparisonBudget();
     checkLaunch();
     sprite[3].picnum = 42;
     nnb_zppoint_t portal[2] = { { 100, 100, 1000, 1, 0 }, { 101, 100, 1001, 2, 0 } };

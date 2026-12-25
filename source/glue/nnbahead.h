@@ -1962,6 +1962,26 @@ static inline bool NNB_AheadHalfStill(nnb_ahead_t const &a, nnb_aheadgame_t cons
     return from == a.halfFrom && fields == a.halfFields && g_nnbStateLoads == a.halfLoads && g.inputsSeen && g.inputsSeen() == a.halfSeen;
 }
 
+// A comparison has no visible effects yet. If it stalls, keep the last
+// complete pose and let the match advance before doing a second simulation.
+// Never skip a new press, a moving view or the last update a pose can cover.
+static inline double NNB_AheadComparisonBudget(nnb_ahead_t const &a, nnb_aheadgame_t const &g,
+                                               int32_t inputEnd, bool split, bool activating)
+{
+    if (activating || a.runInputEnd < 0 || inputEnd <= 0 || inputEnd < a.runInputEnd
+        || inputEnd - a.runInputEnd >= NNB_AHEAD_CARRY || (g.worldView && g.worldView()))
+        return 0;
+    for (int32_t t = a.runInputEnd; t < inputEnd; ++t)
+        if (g.intent(t, t + 1) == NNB_AHEAD_WHY_KEYS && (!t || g.intent(t - 1, t) != NNB_AHEAD_WHY_KEYS))
+            return 0;
+
+    if (split && g.intent(inputEnd - 1, inputEnd) != NNB_AHEAD_WHY_KEYS)
+        return clamp(a.avgMs, 10.0, 20.0);
+    // Whole runs and held actions get two game ticks. Let the next
+    // attempt finish even if the machine remains slow.
+    return a.deferredInputEnd < 0 ? 2000.0 / max(1, g.ticksPerSecond) : 0;
+}
+
 // A run of ticks [from, to) with this player's inputs up to <inputEnd>, from a
 // copy of the match taken back after it: whole (part 0), or its run without
 // (part 1) and, after the next picture, the run (part 2).
@@ -1974,7 +1994,7 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
         return;
     a.ranSincePicture = true;
     double const tSaved = timerGetFractionalTicks();
-    bool ok = true;
+    bool ok = true, expired = false;
     if (part != 2)
     {
         NNB_ZpBegin(from);
@@ -1984,25 +2004,22 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
         a.halfMs = a.halfSaveMs = 0;
         if (compare && (fields & NNB_ZPF_ENVIRONMENT))
         {
-            // Only interrupt the comparison half while the previous complete
-            // result still covers this input. Force a fresh result when that
-            // window expires, including on machines with consistently slow ticks.
-            bool const canDefer = !activating && part == 1 && a.runInputEnd >= 0 && inputEnd >= a.runInputEnd
-                                  && inputEnd - a.runInputEnd < NNB_AHEAD_CARRY
-                                  && g.intent(inputEnd - 1, inputEnd) != NNB_AHEAD_WHY_KEYS;
-            double const deadline = canDefer ? t0 + clamp(a.avgMs, 10.0, 20.0) : 0;
+            double const budget = NNB_AheadComparisonBudget(a, g, inputEnd, part == 1, activating);
+            double const deadline = budget > 0 ? t0 + budget : 0;
             ok = NNB_AheadRun(a, from, to, true, fields, deadline);
+            expired = deadline > 0 && (!a.haveWithout || (part == 0 && timerGetFractionalTicks() >= deadline));
         }
     }
-    if (part == 1 && ok)
+    if ((part == 1 || expired) && ok)
     {
         NNB_AheadLeak(1);   // testing aid
         a.halfMs = timerGetFractionalTicks() - t0;
         a.halfSaveMs = tSaved - t0;
         a.spentMs += a.halfMs;
         a.totalMs += a.halfMs;
-        if (!a.haveWithout)
+        if (!a.haveWithout || expired)
         {
+            a.haveWithout = false;
             a.deferredInputEnd = inputEnd;
             a.halfMs = a.halfSaveMs = 0;
             a.skipped++;
