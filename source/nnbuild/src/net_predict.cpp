@@ -193,6 +193,13 @@ static void Net_PredictFuryPlayerScript(DukePlayer_t *const p)
     int const playerNum = myconnectindex;
     bool const jumpKey = TEST_SYNC_KEY(g_player[playerNum].inputBits->bits, SK_JUMP);
 
+    // Both Fury campaigns cancel Duke's idle animation in player_idle_timers.
+    // A joining player can predict several ticks before the first APLAYER
+    // update arrives. Without this, those ticks block the gun and play
+    // Duke's knuckle sounds, which don't exist in Fury.
+    p->crack_time = 777;
+    p->knuckle_incs = 0;
+
     // fix_jump_physics: a jump also starts on landing while jump is held (a
     // hop), and just after walking off an edge. Its counters are per-player
     // variables; the prediction has its own copy of them.

@@ -1070,7 +1070,7 @@ static int P_DisplayKneeAnim(int gs,int snum)
 
 static int P_DisplayKnuckleAnim(int gs,int snum)
 {
-    if (WW2GI)
+    if (WW2GI || FURY)
         return 0;
 
     static char knuckleFrames[] = {0,1,2,2,3,3,3,2,2,1,0};

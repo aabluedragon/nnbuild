@@ -414,6 +414,11 @@ run() {   # <game> <mode>
     [ -z "$why" ] && [ "$bad" -ne 0 ] && why="a state could not be used ($bad)"
     [ -z "$why" ] && [ "$(cat "$T/host/status" 2>/dev/null)" != "exit 124" ] && why="the host left before the end"
     [ -z "$why" ] && [ "$status" != "exit 124" ] && why="the player left before the end ($status)"
+    # A long prediction window on admission used to play Duke's knuckle
+    # animation before the first authoritative Fury player script update.
+    if [ -z "$why" ] && [ "$g" = ionfury ] && grep -aqE 'Invalid sound #(33|208|215)([^0-9]|$)' "$T"/*/out.txt; then
+        why="Duke's hand animation ran in Fury"
+    fi
     # The others: fed, nothing differing on them, all there to the end.
     local o otherBad=0 otherDiffer=0 otherFed=0
     for i in $(seq 1 "$OTHERS"); do
