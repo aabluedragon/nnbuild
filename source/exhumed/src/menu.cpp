@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "player.h"
 #include "sequence.h"
 #include "menu.h"
+#include "nnbskin.h"
 #include "nnbnet.h"
 #include "kexmenu.h"
 #include "names.h"
@@ -1725,14 +1726,23 @@ void menu_Multiplayer()
         NetworkMenuText(54, "Multiplayer", 260);
         char name[32];
         Bsnprintf(name, sizeof(name), "Name  %s", ExNet_PlayerName());
-        const char *options[] = { name, "Join by address", "Refresh server list", "Host a match" };
-        int const width = tilesiz[kMenuBlankTitleTile].x - 16;
-        int const actions = online ? 1 :
-#ifdef __EMSCRIPTEN__
-            3;
-#else
-            4;
+        char pack[32];
+        Bsnprintf(pack, sizeof(pack), "Skin  %s", NNB_SkinAt(NNB_SkinIndex()).label);
+        const char *options[5];
+        int actions = 0;
+        options[actions++] = name;
+        if (!online)
+        {
+            options[actions++] = "Join by address";
+            options[actions++] = "Refresh server list";
+#ifndef __EMSCRIPTEN__
+            options[actions++] = "Host a match";
 #endif
+        }
+        int const skinRow = NNB_SkinCount() ? actions : -1;
+        if (skinRow >= 0)
+            options[actions++] = pack;
+        int const width = tilesiz[kMenuBlankTitleTile].x - 16;
         int const rows = actions + count;
         if (entry == browse)
         {
@@ -1773,12 +1783,18 @@ void menu_Multiplayer()
             int const tapped = menu_TappedRow(66, min(5, rows - first));
             if (tapped >= 0)
                 selected = first + tapped;
-            if (tapped >= 0 || KB_KeyDown[sc_Return])
+            bool const left = KB_KeyDown[sc_LeftArrow];
+            if (tapped >= 0 || KB_KeyDown[sc_Return] || (selected == skinRow && (left || KB_KeyDown[sc_RightArrow])))
             {
                 KB_ClearKeysDown();
                 KB_FlushKeyboardQueue();
                 notice = "";
-                if (selected == 0 || selected == 1)
+                if (selected == skinRow)
+                {
+                    int const choices = NNB_SkinCount() + 1;
+                    NNB_SelectSkin((NNB_SkinIndex() + (left ? choices - 1 : 1)) % choices);
+                }
+                else if (selected == 0 || selected == 1)
                 {
                     entry = selected == 0 ? nickname : address;
                     field[0] = 0;

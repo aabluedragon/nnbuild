@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 #include "duke3d.h"
 #include "osdcmds.h"
+#include "nnbskin.h"
 #include "nnbvideomode.h"
 #include "nnblobby.h"
 #include "savegame.h"
@@ -1466,6 +1467,11 @@ static int32_t MEOSV_PLAYER_COLOR[] = { 0, 9, 10, 11, 12, 13, 14, 15, 16, 21, 23
 static MenuOptionSet_t MEOS_PLAYER_COLOR = MAKE_MENUOPTIONSET( MEOSN_PLAYER_COLOR, MEOSV_PLAYER_COLOR, 0x2 );
 static MenuOption_t MEO_PLAYER_COLOR = MAKE_MENUOPTION( &MF_Bluefont, &MEOS_PLAYER_COLOR, &ud.color );
 static MenuEntry_t ME_PLAYER_COLOR = MAKE_MENUENTRY( "Color", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_PLAYER_COLOR, Option );
+static int32_t playerPack;
+static char const *MEOSN_PLAYER_SKIN[NNB_SKIN_MAX + 1];
+static MenuOptionSet_t MEOS_PLAYER_SKIN = MAKE_MENUOPTIONSET( MEOSN_PLAYER_SKIN, NULL, 0x2 );
+static MenuOption_t MEO_PLAYER_SKIN = MAKE_MENUOPTION( &MF_Bluefont, &MEOS_PLAYER_SKIN, &playerPack );
+static MenuEntry_t ME_PLAYER_SKIN = MAKE_MENUENTRY( "Skin", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_PLAYER_SKIN, Option );
 static char const *MEOSN_PLAYER_TEAM[] = { "Blue", "Red", "Green", "Gray", };
 static MenuOptionSet_t MEOS_PLAYER_TEAM = MAKE_MENUOPTIONSET( MEOSN_PLAYER_TEAM, NULL, 0x2 );
 static MenuOption_t MEO_PLAYER_TEAM = MAKE_MENUOPTION( &MF_Bluefont, &MEOS_PLAYER_TEAM, &ud.team );
@@ -1481,6 +1487,7 @@ static MenuEntry_t *MEL_PLAYER[] = {
     &ME_PLAYER_COLOR,
     &ME_Space4_Bluefont,
     &ME_PLAYER_TEAM,
+    &ME_PLAYER_SKIN,
 #ifndef EDUKE32_SIMPLE_MENU
     &ME_Space8_Bluefont,
     &ME_PLAYER_MACROS,
@@ -1889,6 +1896,11 @@ void Menu_Init(void)
     if (!minitext_lowercase)
         MF_Minifont.textflags |= TEXT_UPPERCASE;
 
+    MEOS_PLAYER_SKIN.numOptions = NNB_SkinCount() + 1;
+    for (i = 0; i < MEOS_PLAYER_SKIN.numOptions; ++i)
+        MEOSN_PLAYER_SKIN[i] = NNB_SkinAt(i).label;
+    MenuEntry_HideOnCondition(&ME_PLAYER_SKIN, !NNB_SkinCount());
+
     // prepare gamefuncs and keys
     MEOSN_Gamefuncs[0] = MenuGameFuncNone;
     MEOSV_Gamefuncs[0] = -1;
@@ -2247,6 +2259,9 @@ static void Menu_Pre(MenuID_t cm)
 
     switch (cm)
     {
+    case MENU_PLAYER:
+        playerPack = NNB_SkinIndex();
+        break;
     case MENU_MAIN_INGAME:
         MenuEntry_DisableOnCondition(&ME_MAIN_LOADGAME, (RRRA && ud.player_skill == 4) || (RR && !RRRA && ud.player_skill == 5));
         MenuEntry_DisableOnCondition(&ME_MAIN_SAVEGAME, ud.recstat == 2 || (RRRA && ud.player_skill == 4) || (RR && !RRRA && ud.player_skill == 5));
@@ -2688,11 +2703,16 @@ static void Menu_PreDraw(MenuID_t cm, MenuEntry_t *entry, const vec2_t origin)
         break;
 
     case MENU_PLAYER:
-        if (RR)
+    {
+        int const tile = NNB_SkinPreview((int32_t)totalclock >> 4);
+        if (tile >= 0 && tilesiz[tile].y)
+            rotatesprite_fs(origin.x + (268<<16), origin.y + (70<<16), (56<<16) / tilesiz[tile].y, 0, tile, 0, 0, 10);
+        else if (RR)
             rotatesprite_fs(origin.x + (260<<16), origin.y + ((24+(tilesiz[APLAYER].y>>2))<<16), 24576L,0,3845+36-((((8-((int32_t) totalclock>>4)))&7)*5),0,entry == &ME_PLAYER_TEAM ? G_GetTeamPalette(ud.team) : ud.color,10);
         else
             rotatesprite_fs(origin.x + (260<<16), origin.y + ((24+(tilesiz[APLAYER].y>>1))<<16), 49152L,0,1441-((((4-((int32_t) totalclock>>4)))&3)*5),0,entry == &ME_PLAYER_TEAM ? G_GetTeamPalette(ud.team) : ud.color,10);
         break;
+    }
 
     case MENU_MACROS:
         mgametextcenter(origin.x, origin.y + (144<<16), "Activate in-game with Shift-F#");
@@ -4457,6 +4477,8 @@ static void Menu_EntryOptionDidModify(MenuEntry_t *entry)
         entry == &ME_PLAYER_COLOR ||
         entry == &ME_PLAYER_TEAM)
         G_UpdatePlayerFromMenu();
+    else if (entry == &ME_PLAYER_SKIN)
+        NNB_SelectSkin(playerPack);
     else if (entry == &ME_DISPLAYSETUP_UPSCALING)
     {
         if (in3dmode())

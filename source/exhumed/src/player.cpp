@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "compat.h"
 #include "player.h"
 #include "nnbnet.h"
+#include "nnbskin.h"
 #include "nnbspawn.h"
 #include "nnbtickinput.h"
 #include "matchdemo.h"
@@ -2445,6 +2446,24 @@ void FuncPlayer(int a, int nDamage, int nRun)
     {
         case 0x90000:
         {
+            // The ordinary player sequence emits multiple overlaid pieces.
+            // Replace the body once, before the sequence expands to pieces.
+            bool const host = !ExNet_Enabled() || ExNet_IsServer();
+            if (int const pack = NNB_PlayerSkin(nPlayer, nLocalPlayer, host))
+            {
+                auto &t = tsprite[a & 0xffff];
+                auto const pose = PlayerList[nPlayer].nHealth <= 0 ? NNB_SkinPose::Dead
+                                : nAction >= 9 && nAction <= 12 ? NNB_SkinPose::Swim
+                                : nAction >= 6 && nAction <= 8 ? NNB_SkinPose::Crouch
+                                : nAction == 5 ? NNB_SkinPose::Fire
+                                : nAction == 3 ? NNB_SkinPose::Jump
+                                : nAction == 4 ? NNB_SkinPose::Fall
+                                : nAction == 1 || nAction == 2 ? NNB_SkinPose::Run : NNB_SkinPose::Stand;
+                int const base = seq_GetSeqPicnum(PlayerList[nPlayer].nSeq, ActionSeq[0].a, 0);
+                if ((unsigned)base < MAXTILES && NNB_DrawPlayerSkin(&t, nPlayer, pack,
+                    nCamerax, nCameray, pose, tilesiz[base].y * t.yrepeat))
+                    return;
+            }
             seq_PlotSequence(a & 0xFFFF, SeqOffsets[PlayerList[nPlayer].nSeq] + ActionSeq[nAction].a, PlayerList[nPlayer].nFrame, ActionSeq[nAction].b);
             return;
         }

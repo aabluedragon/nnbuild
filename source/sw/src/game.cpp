@@ -42,6 +42,7 @@ Things required to make savegames work:
 #define MAIN
 #define QUIET
 #include "build.h"
+#include "nnbskin.h"
 #include "baselayer.h"
 #include "cache1d.h"
 #include "osd.h"
@@ -4026,97 +4027,15 @@ static void SW_CrossplayCaptureDukeSectorSpeeds(void)
 // skins the loaded game data can actually draw.
 // ---------------------------------------------------------------------------
 #define NNB_CROSSPLAY_SW_SKIN_COUNT 8
-#define NNB_CROSSPLAY_CUSTOM_SKIN_MAX 64
-#define NNB_CROSSPLAY_ALL_SKIN_MAX (NNB_CROSSPLAY_SW_SKIN_COUNT + NNB_CROSSPLAY_CUSTOM_SKIN_MAX + 16)
+#define NNB_CROSSPLAY_ALL_SKIN_MAX (NNB_CROSSPLAY_SW_SKIN_COUNT + NNB_SKIN_MAX + 16)
 
-static char g_swCrossplaySkinNames[NNB_CROSSPLAY_ALL_SKIN_MAX][40];
+static char g_swCrossplaySkinNames[NNB_CROSSPLAY_ALL_SKIN_MAX][NNB_SKIN_NAME];
 static int8_t g_swCrossplaySkinIsDuke[NNB_CROSSPLAY_ALL_SKIN_MAX];
 static int8_t g_swCrossplaySkinIsCustom[NNB_CROSSPLAY_ALL_SKIN_MAX];
 static int8_t g_swCrossplaySkinValue[NNB_CROSSPLAY_ALL_SKIN_MAX];
 static uint32_t g_swCrossplaySkinKey[NNB_CROSSPLAY_ALL_SKIN_MAX];
-static char g_swCrossplaySkinPath[NNB_CROSSPLAY_ALL_SKIN_MAX][BMAX_PATH];
-static char g_swCrossplaySkinArt[NNB_CROSSPLAY_ALL_SKIN_MAX][BMAX_PATH];
 static int32_t g_swCrossplaySkinCount;
-static int32_t g_swCrossplayCustomSkinCount;
-static int32_t g_swServerAllowsCustomSkins = 1;
-
-static int SW_CrossplayAddCustomSkin(char const *path, char const *artFile, char const *displayName)
-{
-    if (g_swCrossplayCustomSkinCount >= NNB_CROSSPLAY_CUSTOM_SKIN_MAX ||
-        (size_t)g_swCrossplaySkinCount >= ARRAY_SIZE(g_swCrossplaySkinNames))
-        return 0;
-
-    uint32_t const key = artCrossplayCustomPlayerArtKey(path, artFile, PLAYER_NINJA_CLIMB_R0);
-    if (!key)
-        return 0;
-
-    for (int32_t i = NNB_CROSSPLAY_SW_SKIN_COUNT; i < g_swCrossplaySkinCount; ++i)
-        if (g_swCrossplaySkinIsCustom[i] && g_swCrossplaySkinKey[i] == key)
-            return 0;
-
-    int32_t const index = g_swCrossplaySkinCount++;
-    g_swCrossplaySkinNames[index][0] = 0;
-    Bstrncpyz(g_swCrossplaySkinNames[index], displayName, sizeof(g_swCrossplaySkinNames[index]));
-    g_swCrossplaySkinIsDuke[index] = 0;
-    g_swCrossplaySkinIsCustom[index] = 1;
-    g_swCrossplaySkinValue[index] = 0;
-    g_swCrossplaySkinKey[index] = key;
-    Bstrncpyz(g_swCrossplaySkinPath[index], path, sizeof(g_swCrossplaySkinPath[index]));
-    Bstrncpyz(g_swCrossplaySkinArt[index], artFile, sizeof(g_swCrossplaySkinArt[index]));
-    ++g_swCrossplayCustomSkinCount;
-    return 1;
-}
-
-static void SW_CrossplayScanCustomSkins(void)
-{
-    BUILDVFS_FIND_REC *files = klistpath("skins", "*.zip", BUILDVFS_FIND_FILE);
-    for (BUILDVFS_FIND_REC *entry = files; entry; entry = entry->next)
-    {
-        char path[BMAX_PATH], artFile[BMAX_PATH], displayName[BMAX_PATH];
-        Bsnprintf(path, sizeof(path), "skins/%s", entry->name);
-        Bstrncpyz(displayName, entry->name, sizeof(displayName));
-        char *const extension = Bstrrchr(displayName, '.');
-        if (extension)
-            *extension = 0;
-        Bsnprintf(artFile, sizeof(artFile), "%s.ART", displayName);
-        SW_CrossplayAddCustomSkin(path, artFile, displayName);
-    }
-    klistfree(files);
-
-    files = klistpath("skins", "*.ART", BUILDVFS_FIND_FILE);
-    for (BUILDVFS_FIND_REC *entry = files; entry; entry = entry->next)
-    {
-        char displayName[BMAX_PATH];
-        Bstrncpyz(displayName, entry->name, sizeof(displayName));
-        char *const extension = Bstrrchr(displayName, '.');
-        if (extension)
-            *extension = 0;
-        SW_CrossplayAddCustomSkin("skins", entry->name, displayName);
-    }
-    klistfree(files);
-
-    BUILDVFS_FIND_REC *directories = klistpath("skins", "*", BUILDVFS_FIND_DIR);
-    for (BUILDVFS_FIND_REC *directory = directories; directory; directory = directory->next)
-    {
-        if (!directory->name[0] || directory->name[0] == '.')
-            continue;
-
-        char skinPath[BMAX_PATH];
-        Bsnprintf(skinPath, sizeof(skinPath), "skins/%s", directory->name);
-        files = klistpath(skinPath, "*.ART", BUILDVFS_FIND_FILE);
-        for (BUILDVFS_FIND_REC *entry = files; entry; entry = entry->next)
-        {
-            char displayName[BMAX_PATH];
-            Bstrncpyz(displayName, directory->name, sizeof(displayName));
-            char *const extension = Bstrrchr(displayName, '.');
-            if (extension)
-                *extension = 0;
-            SW_CrossplayAddCustomSkin(skinPath, entry->name, displayName);
-        }
-        klistfree(files);
-    }
-    klistfree(directories);
-}
+static int32_t g_swServerAllowsCustomSkins;
 
 static void SW_CrossplayBuildSkinList(void)
 {
@@ -4136,7 +4055,14 @@ static void SW_CrossplayBuildSkinList(void)
         ++g_swCrossplaySkinCount;
     }
 
-    SW_CrossplayScanCustomSkins();
+    for (int i = 1; i <= NNB_SkinCount(); ++i)
+    {
+        int const index = g_swCrossplaySkinCount++;
+        auto const &pack = NNB_SkinAt(i);
+        Bstrncpyz(g_swCrossplaySkinNames[index], pack.name, sizeof(g_swCrossplaySkinNames[index]));
+        g_swCrossplaySkinIsCustom[index] = 1;
+        g_swCrossplaySkinKey[index] = pack.key;
+    }
 
     // Duke's own skins, but only the ones whose art is actually present.
     for (int32_t skin = 0; skin < NNB_DukeAI_PlayerSkinCount(); ++skin)
@@ -4172,7 +4098,7 @@ int SW_CrossplaySkinCount(void)
 int SW_CrossplayLocalSkinCount(void)
 {
     SW_CrossplaySkinCount();
-    return NNB_CROSSPLAY_SW_SKIN_COUNT + g_swCrossplayCustomSkinCount;
+    return NNB_CROSSPLAY_SW_SKIN_COUNT + NNB_SkinCount();
 }
 
 char const *SW_CrossplaySkinName(int index)
@@ -4210,17 +4136,31 @@ int SW_CrossplaySkinPalette(int index)
 // and it is never part of the lockstep simulation or a joiner's snapshot.
 static struct { int8_t known, kind; uint8_t value; uint32_t key; } g_swCrossplayPlayerSkin[MAXPLAYERS];
 static int32_t g_swCrossplaySkinSent = -1;
-static ClockTicks g_swCrossplaySkinSentClock;
+static uint32_t g_swCrossplaySkinSentClock;
+
+void SW_ForgetPlayerSkin(int slot)
+{
+    if ((unsigned)slot < MAXPLAYERS)
+        g_swCrossplayPlayerSkin[slot] = {};
+    if (slot == myconnectindex)
+        g_swCrossplaySkinSent = -1;
+}
 
 void SW_ResetPlayerSkins(void)
 {
     Bmemset(g_swCrossplayPlayerSkin, 0, sizeof(g_swCrossplayPlayerSkin));
     g_swCrossplaySkinSent = -1;
-    g_swServerAllowsCustomSkins = myconnectindex == connecthead ? !!build_allowCustomPlayerSkins : 1;
+    g_swServerAllowsCustomSkins = myconnectindex == connecthead ? !!build_allowCustomPlayerSkins : 0;
 }
 
 void SW_CrossplaySetSkinPolicy(int allowCustomSkins)
 {
+    if (g_swServerAllowsCustomSkins != !!allowCustomSkins)
+    {
+        if (getenv("NNB_SKINLOG"))
+            LOG_F(INFO, "Player skins: server policy %d", !!allowCustomSkins);
+        g_swCrossplaySkinSent = -1;
+    }
     g_swServerAllowsCustomSkins = !!allowCustomSkins;
 }
 
@@ -4230,34 +4170,33 @@ void SW_CrossplaySendPlayerSkin(void)
 {
     bool const foreignLevel = SW_CrossplayUseDukePlayerDimensions();
     SW_CrossplaySkinCount();
-    int const skin = foreignLevel || gs.PlayerSkin >= NNB_CROSSPLAY_SW_SKIN_COUNT
+    if (myconnectindex == connecthead)
+        g_swServerAllowsCustomSkins = !!build_allowCustomPlayerSkins;
+    // Keep both the local menu index and the pack identifier out of the
+    // normal color packet when the server has disabled custom players.
+    int const custom = g_swServerAllowsCustomSkins ? NNB_SkinIndex() : 0;
+    int const skin = custom ? NNB_CROSSPLAY_SW_SKIN_COUNT + custom - 1
+                   : foreignLevel && !SW_CrossplaySkinIsCustom(gs.PlayerSkin)
                    ? clamp<int>(gs.PlayerSkin, 0, max(0, g_swCrossplaySkinCount - 1))
                    : clamp<int>(gs.NetColor, 0, NNB_CROSSPLAY_SW_SKIN_COUNT - 1);
-    int kind = g_swCrossplaySkinIsCustom[skin] ? 2 :
+    int const kind = g_swCrossplaySkinIsCustom[skin] ? 2 :
                (foreignLevel && g_swCrossplaySkinIsDuke[skin] ? 1 : 0);
     int const value = kind == 2 ? skin : (kind == 1 ? g_swCrossplaySkinValue[skin] : SW_CrossplaySkinPalette(skin));
     uint32_t const skinKey = kind == 2 ? g_swCrossplaySkinKey[skin] : 0;
 
-    if (myconnectindex == connecthead)
-        g_swServerAllowsCustomSkins = !!build_allowCustomPlayerSkins;
-
-    if (kind == 2 && !g_swServerAllowsCustomSkins)
-        kind = 0;
-
     if ((unsigned)myconnectindex < MAXPLAYERS)
-        g_swCrossplayPlayerSkin[myconnectindex] = { 1, (int8_t)kind, (uint8_t)(kind == 2 ? value :
-                                                                             (kind == 0 ? (value & 7) : value)),
-                                                     kind == 2 ? skinKey : 0 };
+        g_swCrossplayPlayerSkin[myconnectindex] = { 1, (int8_t)kind, (uint8_t)value, skinKey };
 
     if (!CommEnabled || numplayers < 2)
         return;
 
     int32_t const code = (kind << 24) ^ (int32_t)skinKey ^ value;
-    if (code == g_swCrossplaySkinSent && totalclock - g_swCrossplaySkinSentClock < 120 * 4)
+    uint32_t const now = timerGetTicks();
+    if (code == g_swCrossplaySkinSent && now - g_swCrossplaySkinSentClock < 1500)
         return;
 
     g_swCrossplaySkinSent = code;
-    g_swCrossplaySkinSentClock = totalclock;
+    g_swCrossplaySkinSentClock = now;
 
     uint8_t p[7] = { PACKET_TYPE_PLAYER_SKIN, (uint8_t)kind, (uint8_t)value,
                      (uint8_t)skinKey, (uint8_t)(skinKey >> 8), (uint8_t)(skinKey >> 16), (uint8_t)(skinKey >> 24) };
@@ -4270,8 +4209,12 @@ void SW_CrossplayReceivePlayerSkin(int pnum, int kind, int value, uint32_t skinK
         return;
 
     // A Duke skin this computer cannot draw shows as Lo Wang.
-    if (kind == 1 && !NNB_DukeAI_PlayerSkinUsable(value))
-        kind = 0, value = 0, skinKey = 0;
+    if (kind == 1)
+    {
+        skinKey = 0;
+        if (!NNB_DukeAI_PlayerSkinUsable(value))
+            kind = 0, value = 0;
+    }
     else if (kind == 2)
     {
         if (!g_swServerAllowsCustomSkins || !skinKey)
@@ -4279,17 +4222,11 @@ void SW_CrossplayReceivePlayerSkin(int pnum, int kind, int value, uint32_t skinK
         else
         {
             SW_CrossplaySkinCount();
-            int32_t found = -1;
-            for (int32_t i = NNB_CROSSPLAY_SW_SKIN_COUNT; i < g_swCrossplaySkinCount; ++i)
-                if (g_swCrossplaySkinIsCustom[i] && g_swCrossplaySkinKey[i] == skinKey)
-                {
-                    found = i;
-                    break;
-                }
-            if (found < 0)
-                kind = 0, value = 0, skinKey = 0;
+            int const pack = NNB_FindSkin(skinKey, pnum);
+            if (pack)
+                value = NNB_CROSSPLAY_SW_SKIN_COUNT + pack - 1;
             else
-                value = found;
+                kind = 0, value = 0, skinKey = 0;
         }
     }
     else
@@ -4326,17 +4263,20 @@ void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu)
         int32_t const skin = value;
         if (g_swServerAllowsCustomSkins && (unsigned)skin < (unsigned)g_swCrossplaySkinCount)
         {
-            int16_t const tile = artCrossplayLoadCustomPlayerTile(g_swCrossplayPlayerSkin[pnum].key,
-                                                                  g_swCrossplaySkinPath[skin],
-                                                                  g_swCrossplaySkinArt[skin], tsp->picnum);
+            auto const &pack = NNB_SkinAt(skin - NNB_CROSSPLAY_SW_SKIN_COUNT + 1);
+            int16_t const tile = artCrossplayLoadCustomPlayerTile(pack.key, pack.path, pack.art, tsp->picnum);
             if (tile >= 0)
             {
+                NNB_TraceSkin(pnum, skin - NNB_CROSSPLAY_SW_SKIN_COUNT + 1, tsp->picnum, tilesiz[tile].y * tsp->yrepeat);
                 tsp->picnum = tile;
                 tsp->pal = 0;
             }
         }
         return;
     }
+
+    if (!artCrossplayMapArtPrepared())
+        return; // Normal maps already apply their team and sector colours.
 
     if (!SW_CrossplayUseDukePlayerDimensions())
     {

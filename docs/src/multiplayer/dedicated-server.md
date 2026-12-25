@@ -57,6 +57,19 @@ which is left out here.
 A line you type can be up to 4096 characters long. The commands are described
 in [Administering a server](server-admin.md).
 
+## Custom player skins
+
+All games allow [locally installed player skins](playing-online.md#custom-player-skins)
+by default. Type `sv_allow_custom_skins 0` in the server console to turn them
+off for everyone in a running match. Use `sv_allow_custom_skins 1` to restore
+the players' choices. Allow a few seconds for the change to reach everyone.
+
+To start with skins disabled, add `--cmd "sv_allow_custom_skins 0"` for
+the Duke family or `-cmd "sv_allow_custom_skins 0"` for Shadow Warrior,
+Blood, Redneck Rampage and PowerSlave. Put the option before the network
+arguments. The server relays a short identifier for each player's choice.
+It never needs a skin pack or sends the file to players.
+
 ## Updating an empty server
 
 Add `--server-auto-update` to a headless server's launch command. For example,

@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "compat.h"
 #include "sbar.h"
+#include "timer.h"
 #include "menus.h"
 #include "nnbzeroping.h"   // NNBuild: what one does is shown at once (every game)
 
@@ -1069,6 +1070,22 @@ static FORCE_INLINE int32_t text_ypos(void)
 #endif
 }
 
+// Aiming is local to this view. A snapshot can restore the CON quote
+// table between the hitscan and drawing the HUD. Keep the target and
+// lifetime locally and resolve the current name when the frame is drawn.
+static struct { int target; uint32_t started; } s_identified[MAXPLAYERS];
+
+void G_IdentifyPlayer(int viewer, int target)
+{
+    s_identified[viewer] = { target + 1, timerGetTicks() };
+}
+
+static bool G_ReservedPlaceholder(int quote)
+{
+    return ((quote >= QUOTE_RESERVED && quote <= QUOTE_RESERVED3) || quote == QUOTE_RESERVED4)
+        && apStrings[quote] && !Bstrcasecmp(apStrings[quote], "<Please Leave Blank>");
+}
+
 // this handles both multiplayer and item pickup message type text
 // both are passed on to gametext
 void G_PrintGameQuotes(int32_t snum)
@@ -1079,6 +1096,23 @@ void G_PrintGameQuotes(int32_t snum)
     int32_t fta = ps->fta, ftq = ps->ftq;
     if (snum == myconnectindex)
         Net_AheadQuoteOver(&fta, &ftq);
+    if ((unsigned)ftq >= MAXQUOTES || G_ReservedPlaceholder(ftq))
+        fta = 0;
+    const char *targetName = nullptr;
+    if (fta <= 1 && ud.idplayers && (g_netServer || ud.multimode > 1) &&
+        !(g_player[myconnectindex].ps->gm & MODE_MENU))
+    {
+        auto const &id = s_identified[snum];
+        int const target = id.target - 1;
+        uint32_t const elapsed = timerGetTicks() - id.started;
+        if ((unsigned)target < MAXPLAYERS && elapsed < 12000 / REALGAMETICSPERSEC &&
+            g_player[target].playerquitflag && g_player[target].ps && !P_Spectates(target))
+        {
+            targetName = g_player[target].user_name;
+            ftq = QUOTE_RESERVED3;
+            fta = 12 - (int)(elapsed * REALGAMETICSPERSEC / 1000);
+        }
+    }
     const int32_t reserved_quote = (ftq >= QUOTE_RESERVED && ftq <= QUOTE_RESERVED3);
     // NOTE: QUOTE_RESERVED4 is not included.
 
@@ -1097,7 +1131,7 @@ void G_PrintGameQuotes(int32_t snum)
         if (k <= 1)
             break;
 
-        if (EDUKE32_PREDICT_FALSE(apStrings[ftq] == NULL))
+        if (EDUKE32_PREDICT_FALSE(!targetName && !apStrings[ftq]))
         {
             OSD_Printf(OSD_ERROR "%s %d null quote %d\n", __FILE__, __LINE__, ftq);
             break;
@@ -1133,7 +1167,7 @@ void G_PrintGameQuotes(int32_t snum)
 #endif
         if (REALITY)
             RT_RotateSpriteSetColor(64, 200, 200, 256 - texta(k));
-        height = gametext_(x, y, apStrings[ftq], textsh(k), pal, texto(k), texta(k), TEXT_XCENTER | (REALITY ? TEXT_N64NOPAL : 0)).y + (1<<16);
+        height = gametext_(x, y, targetName ? targetName : apStrings[ftq], textsh(k), pal, texto(k), texta(k), TEXT_XCENTER | (REALITY ? TEXT_N64NOPAL : 0)).y + (1<<16);
     }
     while (0);
 
@@ -1177,6 +1211,8 @@ void P_DoQuote(int32_t q, DukePlayer_t *p)
         q &= ~MAXQUOTES;
     }
 
+    if ((unsigned)q >= MAXQUOTES || G_ReservedPlaceholder(q))
+        return;
     if (EDUKE32_PREDICT_FALSE(apStrings[q] == NULL))
     {
         OSD_Printf(OSD_ERROR "%s %d null quote %d\n", __FILE__, __LINE__, q);

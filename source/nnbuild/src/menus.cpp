@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "mouse.h"
 #include "osd.h"
 #include "osdcmds.h"
+#include "nnbskin.h"
 #include "nnbvideomode.h"
 #include "nnblobby.h"
 #include "config.h"
@@ -732,6 +733,13 @@ static int Menu_PlayerPreviewTile(void)
 
 static void Menu_DrawPlayerPreview(int const pal)
 {
+    int const preview = NNB_SkinPreview((int32_t)totalclock >> 4);
+    if (preview >= 0 && tilesiz[preview].y)
+    {
+        int const scale = (56 << 16) / tilesiz[preview].y;
+        rotatesprite(270 << 16, 68 << 16, scale, 0, preview, 0, 0, 10, 0, 0, xdim - 1, ydim - 1);
+        return;
+    }
     int const tile = Menu_PlayerPreviewTile();
     if (tile < 0)
         return;
@@ -2581,34 +2589,24 @@ void M_DisplayMenus(void)
                             break;
 
                         case 3:
-                            i = ud.skin;
-                            if (x == io)
+                        {
+                            int const count = MAXPLAYERSKINS + NNB_SkinCount();
+                            int const custom = NNB_SkinIndex();
+                            int const current = custom ? MAXPLAYERSKINS + custom - 1 : P_ValidateSkin(ud.skin);
+                            int next = (current + (x == io)) % count;
+                            modval(0, count - 1, &next, 1, probey == 3);
+                            if (next != current)
                             {
-                                ud.skin++;
-                                if (ud.skin >= MAXPLAYERSKINS)
-                                    ud.skin = 0;
-                            }
-                            modval(0, MAXPLAYERSKINS-1, (int *)&ud.skin, 1, probey == 3);
-                            if (ud.skin != i)
-                            {
-                                // Skip version-gated skins (e.g. Alien Beast
-                                // in shareware) by continuing in the direction we
-                                // just moved, instead of snapping back to Duke -
-                                // otherwise cycling backward from Duke lands on a
-                                // gated skin and appears stuck. Skin 0 is always
-                                // valid, so this terminates.
-                                int const dir = (ud.skin == (i + 1) % MAXPLAYERSKINS) ? 1 : -1;
-                                for (int guard = 0; ud.skin != 0 && !P_ValidateSkin(ud.skin) && guard < MAXPLAYERSKINS; guard++)
-                                {
-                                    ud.skin += dir;
-                                    if (ud.skin >= MAXPLAYERSKINS) ud.skin = 0;
-                                    else if (ud.skin < 0) ud.skin = MAXPLAYERSKINS - 1;
-                                }
-                                if (ud.skin && !P_ValidateSkin(ud.skin))
-                                    ud.skin = 0;
+                                int const dir = next == (current + 1) % count ? 1 : -1;
+                                // Version-gated base skins are skipped in either direction.
+                                while (next && next < MAXPLAYERSKINS && !P_ValidateSkin(next))
+                                    next = (next + count + dir) % count;
+                                NNB_SelectSkin(next >= MAXPLAYERSKINS ? next - MAXPLAYERSKINS + 1 : 0);
+                                ud.skin = next >= MAXPLAYERSKINS ? 0 : next;
                                 G_UpdatePlayerFromMenu();
                             }
                             break;
+                        }
 
                         case 4:
                             i = ud.config.AutoAim;
@@ -2762,7 +2760,8 @@ void M_DisplayMenus(void)
                         break;
 
                         case 3:
-                            mgametext(d - 50, yy, P_SkinName(P_ValidateSkin(ud.skin)), MENUHIGHLIGHT(io), 2 + 8 + 16);
+                            mgametext(d - 50, yy, NNB_SkinIndex() ? NNB_SkinAt(NNB_SkinIndex()).label :
+                                      P_SkinName(P_ValidateSkin(ud.skin)), MENUHIGHLIGHT(io), 2 + 8 + 16);
                             break;
 
                         case 4:

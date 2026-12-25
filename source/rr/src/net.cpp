@@ -126,8 +126,8 @@ static void Net_ScorePingPulse(void)
         ENetPeer *const peer = (i != myconnectindex) ? g_netPlayerPeer[i] : NULL;
         s_scorePing.ms[i] = peer ? (uint16_t)(peer->roundTripTime > 9999 ? 9999 : peer->roundTripTime) : 0;
     }
-    uint8_t buf[16 + 2 * NNB_SCORE_MAXSLOTS];
-    int const len = NNB_PingMakeProbe(&s_scorePing, PACKET_SCORE_PING, MAXPLAYERS, g_forceHeadless, buf);
+    uint8_t buf[NNB_PROBE_ROOM + 1];
+    int const len = NNB_PingSkinProbe(&s_scorePing, PACKET_SCORE_PING, MAXPLAYERS, g_forceHeadless, myconnectindex, buf);
     if (len <= 0)
         return;
     s_scorePing.known = 1;
@@ -2913,6 +2913,8 @@ void Net_GetInput(int rows)
 
 void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
 {
+    if (packbufleng < 2)
+        return;
     int i, j;
     int other = *packbuf++;
     packbufleng--;
@@ -3482,6 +3484,7 @@ bool Net_OpenListenServer()
     ENetAddress address = {};
     address.host = ENET_HOST_ANY;
     address.port = g_netPort;
+    NNB_ResetSkins();
     g_netServer = enet_host_create(&address, MAXPLAYERS, CHAN_MAX, 0, 0);
     if (!g_netServer)
     {
@@ -3497,6 +3500,7 @@ bool Net_OpenListenServer()
 
 void Net_Connect(const char *srvaddr)
 {
+    NNB_ResetSkins();
     ENetAddress address;
     ENetEvent event;
     char *addrstr = NULL;
@@ -3969,6 +3973,11 @@ void Net_HandleClientPackets(void)
             event.peer -> data,
             event.channelID);
             */
+            if (event.packet->dataLength < 2)
+            {
+                enet_packet_destroy(event.packet);
+                break;
+            }
             // NNBuild: heard from (Net_HostCheckSilence)
             if (playeridx > 0 && g_netPlayerPeer[playeridx] == event.peer)
                 NNB_SilenceHeard(&s_heard, (int)playeridx, timerGetTicks());
@@ -3977,9 +3986,9 @@ void Net_HandleClientPackets(void)
             // we set the state to disconnected so enet_host_broadcast
             // doesn't send the player back his own packets
             // (NNBuild: not the packets that only a host may send.)
-            if ((event.channelID == CHAN_GAMESTATE && event.packet->data[0] > PACKET_BROADCAST
+            if (event.packet->data[0] != PACKET_SCORE_PING && ((event.channelID == CHAN_GAMESTATE && event.packet->data[0] > PACKET_BROADCAST
                  && event.packet->data[0] < PACKET_LATEJOIN_WAIT)
-                    || event.channelID == CHAN_CHAT)
+                    || event.channelID == CHAN_CHAT))
             {
                 const ENetPacket *pak = event.packet;
             
@@ -4038,13 +4047,16 @@ void Net_ParseClientPacket(ENetEvent *event)
         int source = NNB_Get8(&r);
         int size = 0;
         const uint8_t *const payload = NNB_GetRest(&r, &size);
-        if (r.ok && (unsigned)dest < MAXPLAYERS && size > 0 && g_netPlayerPeer[dest])
+        // Relayed game data has the same sender prefix and channel as
+        // Net_SendPacket. Only the originating connection owns that slot.
+        if (r.ok && source > 0 && source < MAXPLAYERS && g_netPlayerPeer[source] == event->peer
+            && (unsigned)dest < MAXPLAYERS && size > 0 && g_netPlayerPeer[dest])
         {
             ENetPacket *netpacket = enet_packet_create(NULL, size+1, ENET_PACKET_FLAG_RELIABLE);
             nnb_writer_t w = NNB_Writer(netpacket->data, size+1);
             NNB_Put8(&w, source);
             NNB_PutBytes(&w, payload, size);
-            enet_peer_send(g_netPlayerPeer[dest], CHAN_GAMESTATE, netpacket);
+            enet_peer_send(g_netPlayerPeer[dest], CHAN_GAME, netpacket);
             enet_host_service(g_netServer, NULL, 0);
         }
         break;
@@ -4105,6 +4117,13 @@ void Net_ParseClientPacket(ENetEvent *event)
         //    g_player[other].pingcnt++;
         //    break;
 
+        case PACKET_SCORE_PING:
+        {
+            intptr_t const slot = (intptr_t)event->peer->data;
+            if (slot > 0 && slot < MAXPLAYERS && g_netPlayerPeer[slot] == event->peer)
+                NNB_PingSkinEcho(pbuf, packbufleng, (int)slot);
+            break;
+        }
         case PACKET_AUTH:
             Net_ReceiveChallenge(pbuf, packbufleng, event);
             break;
@@ -4141,6 +4160,8 @@ void Net_ParseClientPacket(ENetEvent *event)
 
 void Net_ParseServerPacket(ENetEvent *event)
 {
+    if (event->packet->dataLength < 2)
+        return;
     if (event->channelID == CHAN_KEYS && (event->packet->dataLength < 2 || event->packet->data[1] != PACKET_RESYNC_STATE))
         return;
     if (event->channelID == CHAN_GAME || event->channelID == CHAN_KEYS)
@@ -4274,8 +4295,13 @@ void Net_ParseServerPacket(ENetEvent *event)
         break;
     case PACKET_SCORE_PING:  // NNBuild: the players' pings, for the player list
     {
-        uint8_t reply[8];    // enet measures the round trip itself: no answer is sent
-        NNB_PingReceive(&s_scorePing, pbuf, packbufleng, 0, 0, reply);
+        uint8_t reply[NNB_ECHO_ROOM + 1];
+        int const n = NNB_PingSkinReply(&s_scorePing, pbuf, packbufleng, connecthead, myconnectindex, reply);
+        if (n > 6 && g_netClientPeer) // ENet already measures the round trip.
+        {
+            reply[n] = myconnectindex;
+            enet_peer_send(g_netClientPeer, CHAN_GAMESTATE, enet_packet_create(reply, n + 1, ENET_PACKET_FLAG_RELIABLE));
+        }
         break;
     }
 
@@ -4570,6 +4596,7 @@ void Net_SendPlayerIndex(int32_t index, ENetPeer *peer)
     NNB_Put8(&w, PACKET_PLAYER_INDEX);
     NNB_Put8(&w, index);
     NNB_Put8(&w, myconnectindex);
+    NNB_ForgetSkin(index);
     g_netPlayerPeer[index] = peer;
     enet_peer_send(peer, CHAN_GAMESTATE, enet_packet_create(packbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
 }
@@ -5823,6 +5850,7 @@ int Net_PlayerLeaves(int playerNum)
         ENetPeer *const peer = g_netPlayerPeer[playerNum];
 
         s_quitPending[playerNum] = 0;
+        NNB_ForgetSkin(playerNum);
         g_netPlayerPeer[playerNum] = NULL;
         Net_ResyncForgetPlayer(playerNum);
 
@@ -5858,6 +5886,7 @@ static void Net_ClientGone(ENetPeer *peer)
     if (playerNum <= 0 || playerNum >= MAXPLAYERS || g_netPlayerPeer[playerNum] != peer)
         return;
 
+    NNB_ForgetSkin(playerNum);
     g_netPlayerPeer[playerNum] = NULL;
 
     if (g_netMatchRunning)

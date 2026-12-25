@@ -13,6 +13,7 @@
 #include <ctype.h>
 
 #include "build.h"
+#include "nnbskin.h"
 #include "compat.h"
 #include "baselayer.h"
 #include "renderlayer.h"
@@ -1013,6 +1014,7 @@ static void net_tryassign(ENetPeer *peer)
 
     if (waitTicket[idx])
         enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, timeoutmin, timeoutmax);
+    NNB_ForgetSkin(slot);
     slotpeer[slot] = peer;
     peerslot[idx] = slot;
     slotlive[slot] = 1;
@@ -1063,6 +1065,7 @@ static void net_connect(int slot)
     // (Its throttle is set once it is open: the host checks that its answer
     // carries the same values the connection request did.)
     enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, timeoutmin, timeoutmax);
+    NNB_ForgetSkin(slot);
     slotpeer[slot] = peer;
     peerslot[peerindex(peer)] = slot;
     net_flush();
@@ -1594,6 +1597,7 @@ static int nnb_addr_is_local(const struct sockaddr_in6 *a, int listenPort)
 
 int initmultiplayersparms(int argc, const char * const *argv)
 {
+    NNB_ResetSkins();
     int i, j, daindex, portnum = NETPORT;
     struct sockaddr_in6 roster[MAXPLAYERS];   // NNBuild: all listed addresses, for order-independent P2P
     int rosterCnt = 0;
@@ -1978,6 +1982,7 @@ void mmulti_dropslot(int slot)
         net_flush();
     }
     slotpeer[slot] = NULL;
+    NNB_ForgetSkin(slot);
     net_clearqueue(slotin[slot]);
     net_clearqueue(slotstream[slot]);
     net_clearqueue(slotout[slot]);

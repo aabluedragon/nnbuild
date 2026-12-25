@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "fx_man.h"
 #include "music.h"
 #include "blood.h"
+#include "nnbskin.h"
 #include "nnbvideomode.h"
 #include "demo.h"
 #include "config.h"
@@ -1117,6 +1118,8 @@ CGameMenuItemZBool itemOptionsPlayerChatSound("MESSAGE BEEP:", 3, 66, 120, 180, 
 CGameMenuItemZBool itemOptionsPlayerColorMsg("COLORED MESSAGES:", 3, 66, 130, 180, true, UpdatePlayerColorMessages, NULL, NULL);
 CGameMenuItemZBool itemOptionsPlayerObituaryMsg("USE OBITUARY MESSAGES:", 3, 66, 140, 180, true, UpdatePlayerKillObituaryMessages, NULL, NULL);
 CGameMenuItemZBool itemOptionsPlayerKillMsg("SHOW KILLS ON HUD:", 3, 66, 150, 180, true, UpdatePlayerKillMessage, NULL, NULL);
+static CGameMenuItemZCycle itemPlayerPack("CUSTOM SKIN:", 3, 66, 170, 180, 0,
+    [](CGameMenuItemZCycle *item) { NNB_SelectSkin(item->m_nFocus); }, nullptr, 0, 0);
 CGameMenuItemZCycle itemOptionsPlayerMultiKill("MULTI KILL MESSAGES:", 3, 66, 160, 180, 0, UpdatePlayerMultiKill, pzPlayerMultiKillStrings, ARRAY_SIZE(pzPlayerMultiKillStrings), 0);
 
 #define JOYSTICKITEMSPERPAGE 16 // this must be an even value, as double tap inputs rely on odd index position
@@ -2260,6 +2263,14 @@ void SetupOptionsMenu(void)
     menuOptionsPlayer.Add(&itemOptionsPlayerObituaryMsg, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerKillMsg, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerMultiKill, false);
+    if (NNB_SkinCount())
+    {
+        itemPlayerPack.Clear();
+        for (int i = 0; i <= NNB_SkinCount(); ++i)
+            itemPlayerPack.Add(NNB_SkinAt(i).label, false);
+        itemPlayerPack.SetTextIndex(NNB_SkinIndex());
+        menuOptionsPlayer.Add(&itemPlayerPack, false);
+    }
     menuOptionsPlayer.Add(&itemBloodQAV, false);
     itemOptionsPlayerSkill.tooltip_pzTextUpper = "Set player's damage scale handicap";
     itemOptionsPlayerSkill.tooltip_pzTextLower = "(higher = more damage)";

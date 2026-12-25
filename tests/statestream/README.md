@@ -349,6 +349,24 @@ On an open route use `python3 tests/sw/viewtrace.py trace.txt --check-walk`
 to fail on any repeated position or missing movement. This complements
 the jitter measurement, which stops at the first apparent wall.
 
+## Custom skins
+
+```sh
+NNB_DATA=/folder/with/the/games tests/statestream/run.sh duke skins
+```
+
+The test generates original player ART in a ZIP. It also checks that empty
+frames, missing pixels and corrupt ZIP lengths stay out of the menu. A
+dedicated server without skins hosts a wearer and a viewer, toggles the
+live policy, then accepts a third client without a copy of the pack.
+All clients must agree on the simulation.
+
+Set `SKIN_DISABLED=1` to start with skins off. To test a local player
+pack, set `NNB_TEST_SKIN` to its absolute ZIP path. With `SKIN_LOOSE=1`
+the test installs the ZIP's single matching ART file directly under
+`skins` and in a subfolder on the viewer. The ART and ZIP names must
+then have the same stem.
+
 ## Moving platforms
 
 The WWII GI test checks the landing craft in the first level. The relay

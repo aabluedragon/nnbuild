@@ -2,6 +2,7 @@
 
 #include "a.h"
 #include "build.h"
+#include "nnbskin.h"
 #include "cache1d.h"
 #include "communityapi.h"
 #include "compat.h"
@@ -927,6 +928,8 @@ int32_t baselayer_init(void)
         { "r_maxspritesonscreen","maximum number of sprites to draw per frame",(void *) &maxspritesonscreen, CVAR_INT, 0, MAXSPRITESONSCREEN },
         { "r_novoxmips","turn off/on the use of mipmaps when rendering 8-bit voxels",(void *) &novoxmips, CVAR_BOOL, 0, 1 },
         { "r_rotatespriteinterp", "interpolate repeated rotatesprite calls", (void *)&r_rotatespriteinterp, CVAR_BOOL, 0, 1 },
+        { "cl_customskin", "Player ART pack from skins/ (listskins shows available names, default restores built-in art)",
+          nnb_customSkin, CVAR_STRING, 0, sizeof(nnb_customSkin) - 1 },
         { "sv_allow_custom_skins", "allow custom player skins in multiplayer (dedicated server: 0 disables, 1 allows)",
           (void *)&build_allowCustomPlayerSkins, CVAR_BOOL, 0, 1 },
         { "r_voxels","enable/disable automatic sprite->voxel rendering",(void *) &usevoxels, CVAR_BOOL, 0, 1 },
@@ -946,6 +949,14 @@ int32_t baselayer_init(void)
         { "debug_maskdrawmode", "Show mask draw orders", (void *)&g_maskDrawMode, CVAR_BOOL, 0, 1 },
 #endif
     };
+
+    OSD_RegisterFunction("listskins", "listskins: show installed player ART packs", [](osdcmdptr_t) -> int
+    {
+        int const selected = NNB_SkinIndex();
+        for (int i = 0; i <= NNB_SkinCount(); ++i)
+            LOG_F(INFO, "%c %s", i == selected ? '*' : ' ', NNB_SkinAt(i).name);
+        return OSDCMD_OK;
+    });
 
     for (auto & i : cvars_engine)
         OSD_RegisterCvar(&i, (i.flags & CVAR_FUNCPTR) ? osdcmd_cvar_set_baselayer : osdcmd_cvar_set);

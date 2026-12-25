@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nnboverhead.h"
 #include "viewtrace.h"
 #include "nnbtrainview.h"
+#include "nnbdukeskin.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbflight.h"
 #include "nnbstreamtiming.h"
@@ -6617,6 +6618,7 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
     // This player's own shots were shown at once: the match's sprites for the
     // same shots are left out (glue/nnbzeroping.h).
     int const flight = s_netMotion.flight(smoothratio);
+    int const bodies = spritesortcnt;
     NNB_ZpHideTsprites();
 
     if (!spritesortcnt && !FURY)
@@ -7574,6 +7576,8 @@ skip:
             G_DoEventAnimSprites(j);
     }
 
+    NNB_DrawDukeSkins(g_player, MAXPLAYERS, myconnectindex, myconnectindex == connecthead,
+                      APLAYER, bodies, x, y);
     G_FuryAddLockIcons();
     G_FuryDrawPickupRespawnMarkers();
     NNB_ZpAddTsprites();

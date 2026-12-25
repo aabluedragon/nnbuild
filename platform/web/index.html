@@ -55,6 +55,14 @@
   footer { margin: 10px 16px 16px; max-width: 760px; text-align: center; color: #8a949e; font-size: 13px; }
   footer > div { margin-top: 4px; }
   footer kbd { background: #1c2228; border-radius: 3px; padding: 1px 5px; color: #d8dde3; }
+  #skinpacks { margin: 6px auto; max-width: 38em; line-height: 1.5; }
+  #skinpacks summary { color: #2ec4ff; cursor: pointer; }
+  #skinpacks[open] { background: #11151a; border-radius: 8px; padding: 12px 16px; }
+  #skinlist { list-style: none; padding: 0; color: #d8dde3; }
+  #skinlist li { display: flex; align-items: center; gap: 12px; justify-content: space-between;
+                 padding: 5px 0; border-top: 1px solid #232a31; overflow-wrap: anywhere; text-align: left; }
+  #skinstatus { color: #d8dde3; overflow-wrap: anywhere; }
+  #skinstatus:not(:empty) { margin: 10px auto; }
   a { color: #2ec4ff; }
   #log { display: none; white-space: pre-wrap; text-align: left; max-width: 760px; width: 94vw; max-height: 220px; overflow: auto;
          font: 12px/1.4 ui-monospace, monospace; color: #8a949e; background: #11151a; padding: 8px; border-radius: 6px; margin-bottom: 16px; }
@@ -147,6 +155,18 @@
   <div><span id="datanote">NNBuild plays your own game data file. The file, your settings and your saved games stay
   in this browser on your computer.</span> <a href="#" id="forget" hidden>Use a different game file</a>
   <a href="#" id="showlog">Show the game's log</a></div>
+  <details id="skinpacks" hidden>
+    <summary>Player skins</summary>
+    <p>Add a Shadow Warrior player ART file or ZIP. Choose it in player settings after restarting.
+    Files stay in this browser. Other players need the same pack and the server must allow skins.</p>
+    <ul id="skinlist"></ul>
+    <button class="plain" id="skinadd">Add skin</button>
+    <input id="skinfile" type="file" accept=".art,.zip">
+    <button class="plain" id="skincolors" title="Read the original colors for all packs from your Shadow Warrior game file">Import colors from SW.GRP</button>
+    <input id="skinpalette" type="file" accept=".grp">
+    <div id="skinstatus" role="status"></div>
+    <button id="skinrestart" hidden>Restart game to apply changes</button>
+  </details>
   <div id="padsettings" hidden><label>Android touchpad
     <select id="padmode">
       <option value="auto">Auto (screen rotation)</option>
@@ -789,7 +809,7 @@ function keep(done) {
     saving = false;
     if (err) addLog('Could not save to the browser: ' + err);
     if (saveAgain) { saveAgain = false; keep(); return; }
-    for (const next of afterSave.splice(0)) next();
+    for (const next of afterSave.splice(0)) next(err);
   }
   try { Module.FS.syncfs(false, finish); }
   catch (err) { finish(err); }
@@ -823,6 +843,117 @@ $('forget').onclick = ev => {
     try { Module.FS.unlink(HOME + '/data/' + name); } catch { /* there was none */ }
   keep(() => location.reload());
 };
+
+// For packs with no palette, use just the 256 RGB entries from a local
+// Shadow Warrior GRP. No level, sound, or original sprite data is imported.
+async function skinPalette(file) {
+  const invalid = new Error('Choose a Shadow Warrior SW.GRP containing PALETTE.DAT.');
+  if (!/^sw\.grp$/i.test(file.name) || file.size < 16) throw invalid;
+  const head = await file.slice(0, 16).arrayBuffer();
+  const count = new DataView(head).getUint32(12, true);
+  const text = new TextDecoder('latin1');
+  let at = 16 + count * 16;
+  if (text.decode(head.slice(0, 12)) !== 'KenSilverman' || count > 65536 || at > file.size) throw invalid;
+  const dir = await file.slice(16, at).arrayBuffer(), view = new DataView(dir);
+  for (let i = 0; i < count; ++i) {
+    const size = view.getUint32(i * 16 + 12, true);
+    if (at + size > file.size) throw invalid;
+    if (size >= 768 && text.decode(new Uint8Array(dir, i * 16, 12)).replace(/\0.*$/, '').toUpperCase() === 'PALETTE.DAT')
+      return new Uint8Array(await file.slice(at, at + 768).arrayBuffer());
+    at += size;
+  }
+  throw invalid;
+}
+
+// Each game builds its skin list when its player menu is created. Keep
+// playing with the current list until the player chooses to restart.
+function skinManager() {
+  if (demoUrl || !persistent || typeof Module._nnb_web_check_skin !== 'function') return;
+  const FS = Module.FS, folder = HOME + '/skins', picker = $('skinfile');
+  const status = $('skinstatus'), again = $('skinrestart');
+  let busy = false;
+  function files() {
+    try { return FS.readdir(folder).filter(n => n === 'PALETTE.DAT' || /^[^.].*\.(art|zip)$/i.test(n)).sort(); }
+    catch { return []; }
+  }
+  function list() {
+    $('skinlist').replaceChildren();
+    for (const name of files()) {
+      const row = document.createElement('li'), remove = document.createElement('button');
+      row.textContent = name === 'PALETTE.DAT' ? 'Shadow Warrior colors' : name;
+      remove.type = 'button';
+      remove.className = 'plain';
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', 'Remove ' + name);
+      remove.onclick = () => change(() => FS.unlink(folder + '/' + name));
+      row.append(remove);
+      $('skinlist').append(row);
+    }
+  }
+  async function change(action) {
+    if (busy || restarting) return;
+    busy = true;
+    $('skinadd').disabled = $('skincolors').disabled = again.disabled = true;
+    status.textContent = 'Saving…';
+    try {
+      await action();
+      list();
+      await new Promise((resolve, reject) => keep(err => err ? reject(new Error('Browser storage is full or unavailable.')) : resolve()));
+      status.textContent = 'Saved. Restart when ready. This will leave the current game.';
+      again.hidden = false;
+    } catch (e) {
+      status.textContent = e.message || 'Could not change the installed skins.';
+    } finally {
+      busy = false;
+      $('skinadd').disabled = $('skincolors').disabled = again.disabled = false;
+    }
+  }
+  $('skinadd').onclick = () => picker.click();
+  $('skincolors').hidden = game.program === 'voidsw';
+  $('skincolors').onclick = () => $('skinpalette').click();
+  $('skinpalette').onchange = ev => {
+    const file = ev.target.files[0];
+    ev.target.value = '';
+    if (!file) return;
+    return change(async () => {
+      const palette = await skinPalette(file);
+      FS.mkdirTree(folder);
+      FS.writeFile(folder + '/PALETTE.DAT', palette);
+    });
+  };
+  picker.onchange = () => {
+    const file = picker.files[0];
+    picker.value = '';
+    if (!file) return;
+    return change(async () => {
+      const match = /^([a-z0-9_-][a-z0-9_ .-]{0,38})\.(zip|art)$/i.exec(file.name);
+      if (!match || match[1].endsWith(' ') || /^default$/i.test(match[1]))
+        throw new Error('Use an ART or ZIP with a short name like My Skin.zip (up to 39 characters before the extension).');
+      if (!file.size || file.size > 16 * 1024 * 1024)
+        throw new Error('Choose a nonempty pack up to 16 MB.');
+      const names = files().filter(n => n !== 'PALETTE.DAT');
+      if (names.length >= 64) throw new Error('Remove a pack before adding another. Up to 64 fit in the menu.');
+      if (names.some(n => n.slice(0, -4).toLowerCase() === match[1].toLowerCase()))
+        throw new Error('A skin with that name is already installed. Remove it first to replace it.');
+      const data = new Uint8Array(await file.arrayBuffer());
+      FS.writeFile('/skin-check', data);
+      try {
+        if (!Module._nnb_web_check_skin(Number(match[2].toLowerCase() === 'zip')))
+          throw new Error('Could not read the player frames. Choose a Shadow Warrior player ART file or a ZIP containing one.');
+      } finally { FS.unlink('/skin-check'); }
+      FS.mkdirTree(folder);
+      FS.writeFile(folder + '/' + file.name, data);
+    });
+  };
+  again.onclick = () => {
+    if (busy || restarting) return;
+    again.disabled = true;
+    if (!stopped && started) Module._nnb_web_save_settings?.();
+    keep(() => location.reload());
+  };
+  list();
+  $('skinpacks').hidden = false;
+}
 
 // What a demo needs that the page does not have.
 const demoNeeds = () => 'This demo was recorded with a ' + game.data + ' of ' + demoSize.toLocaleString('en-US') + ' bytes. Choose your copy of it; it stays in this browser.';
@@ -1783,7 +1914,7 @@ var Module = {
     FS.mkdirTree(HOME);
     // Where the file system for the browser's storage is found differs between Emscripten versions.
     const store = Module.IDBFS || (FS.filesystems && FS.filesystems.IDBFS) || (typeof IDBFS !== 'undefined' ? IDBFS : null);
-    const ready = () => { storeReady = true; maybeStart(); };
+    const ready = () => { storeReady = true; skinManager(); maybeStart(); };
     if (!store) { ready(); return; }
     try {
       FS.mount(store, {}, HOME);

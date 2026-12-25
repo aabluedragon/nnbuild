@@ -573,6 +573,8 @@ static void SW_NetAdmitPlayer(int slot, const char *name, int color, int autoRun
     // What a player who had this place earlier in the level left behind: its
     // body (kept, see RespawnSprite), its twin under water, its weapons on
     // screen.
+    if (!SW_NetResyncRerun())
+        SW_ForgetPlayerSkin(slot);
     short const oldBody = headspritestat[STAT_PLAYER0 + slot];
     TRAVERSE_SPRITE_STAT(headspritestat[STAT_PLAYER_UNDER0 + slot], i, nexti)
         KillSprite(i);

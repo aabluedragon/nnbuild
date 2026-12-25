@@ -24,6 +24,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 */
 //-------------------------------------------------------------------------
 #include "build.h"
+#include "nnbskin.h"
 #include "osd.h"
 #include "nnbvideomode.h"
 
@@ -4500,7 +4501,9 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
     {
         bool const foreignLevel = SW_CrossplayUseDukePlayerDimensions();
         int const skins = foreignLevel ? SW_CrossplaySkinCount() : SW_CrossplayLocalSkinCount();
-        int const currentSkin = foreignLevel || gs.PlayerSkin >= SLDR_PLAYERCOLORMAX ? gs.PlayerSkin : gs.NetColor;
+        int const custom = NNB_SkinIndex();
+        int const currentSkin = custom ? SLDR_PLAYERCOLORMAX + custom - 1
+                              : foreignLevel && !SW_CrossplaySkinIsCustom(gs.PlayerSkin) ? gs.PlayerSkin : gs.NetColor;
 
         barwidth = skins;
         offset = clamp<int>(currentSkin + dir, 0, skins - 1);
@@ -4510,10 +4513,13 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
 
         slidersettings[sldr_playerskin] = offset;
 
-        extra_text = (char *)SW_CrossplaySkinName(offset);
+        extra_text = (char *)(SW_CrossplaySkinIsCustom(offset)
+            ? NNB_SkinAt(offset - SLDR_PLAYERCOLORMAX + 1).label : SW_CrossplaySkinName(offset));
         MNU_DrawString(OPT_XSIDE, item->y + OPT_YINC, extra_text, 1,
                        (SW_CrossplaySkinIsDuke(offset) || SW_CrossplaySkinIsCustom(offset))
                        ? 16 : PALETTE_PLAYER0 + SW_CrossplaySkinPalette(offset));
+        if (dir)
+            NNB_SelectSkin(SW_CrossplaySkinIsCustom(offset) ? offset - SLDR_PLAYERCOLORMAX + 1 : 0);
         gs.PlayerSkin = (uint8_t)offset;
         if (offset < SLDR_PLAYERCOLORMAX)
             gs.NetColor = slidersettings[sldr_playercolor] = offset;
@@ -4534,7 +4540,11 @@ MNU_DoSlider(short dir, MenuItem_p item, SWBOOL draw)
         extra_text = playercolors[offset];
         MNU_DrawString(OPT_XSIDE+78, item->y, extra_text, 1, PALETTE_PLAYER0+offset);
         gs.NetColor = offset;
-        gs.PlayerSkin = offset;
+        if (dir)
+        {
+            NNB_SelectSkin(0);
+            gs.PlayerSkin = offset;
+        }
         break;
 
     case sldr_videores:

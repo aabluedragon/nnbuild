@@ -1090,8 +1090,8 @@ static void netScorePingPulse(void)
         return;
     for (int p = 0; p < kMaxPlayers && p < NNB_SCORE_MAXSLOTS; p++)
         s_scorePing.ms[p] = (p != myconnectindex && gNetPlayerPeer[p]) ? (uint16_t)(gNetPlayerPeer[p]->roundTripTime > 9999 ? 9999 : gNetPlayerPeer[p]->roundTripTime) : 0;
-    uint8_t buf[16 + 2 * NNB_SCORE_MAXSLOTS];
-    int const nLen = NNB_PingMakeProbe(&s_scorePing, kNetPktScorePing, kMaxPlayers, g_forceHeadless, buf);
+    uint8_t buf[NNB_PROBE_ROOM + 1];
+    int const nLen = NNB_PingSkinProbe(&s_scorePing, kNetPktScorePing, kMaxPlayers, g_forceHeadless, myconnectindex, buf);
     if (nLen <= 0)
         return;
     s_scorePing.known = 1;
@@ -1445,8 +1445,10 @@ void netGetPackets(void)
         case kNetPktScorePing:  // NNBuild: the players' pings, for the player list
             if (nPlayer == connecthead && gNetMode == NETWORK_CLIENT)
             {
-                uint8_t reply[8];   // enet measures the round trip itself: no answer is sent
-                NNB_PingReceive(&s_scorePing, (const uint8_t *)packet, nSize, nPlayer, 0, reply);
+                uint8_t reply[NNB_ECHO_ROOM];
+                int const n = NNB_PingSkinReply(&s_scorePing, (const uint8_t *)packet, nSize, nPlayer, myconnectindex, reply);
+                if (n > 6) // ENet already measures the round trip.
+                    netSendPacket(connecthead, (char *)reply, n);
             }
             break;
         case NNB_FILE_HEADER:   // NNBuild mid-game file transfer (host -> joiner)
@@ -2086,6 +2088,7 @@ static void netPeerSetTimeout(ENetPeer *pPeer)
 // the network is shut down (only in broadcast mode); the caller stops there.
 static bool netServerPlayerLost(int nPlayer, const char *pzHow)
 {
+    NNB_ForgetSkin(nPlayer);
     gNetPlayerPeer[nPlayer] = NULL;
     if (s_joinState[nPlayer] != kNetJoinNone) // it never got into the match
     {
@@ -2185,6 +2188,7 @@ static void netServerDropJoiner(int nPlayer, int nReason)
 {
     if (gNetPlayerPeer[nPlayer])
         enet_peer_disconnect_later(gNetPlayerPeer[nPlayer], nReason);
+    NNB_ForgetSkin(nPlayer);
     gNetPlayerPeer[nPlayer] = NULL;
     s_joinState[nPlayer] = kNetJoinNone;
 }
@@ -2223,6 +2227,7 @@ static void netServerAcceptLate(ENetPeer *pPeer)
     }
     LOG_F(INFO, "Client connected: %s:%u; it will join the running match as player %d", ipaddr, pPeer->address.port, nPlayer);
     netPeerSetTimeout(pPeer);
+    NNB_ForgetSkin(nPlayer);
     gNetPlayerPeer[nPlayer] = pPeer;
     s_joinState[nPlayer] = kNetJoinConnected;
     Net_SendGameFiles(nPlayer);
@@ -3837,6 +3842,7 @@ static void netPostEPacket(ENetPacket *pEPacket);
 
 void netInitialize(bool bConsole)
 {
+    NNB_ResetSkins();
     netDeinitialize();
     // The state of the match a newcomer receives is the same bytes from a
     // 32-bit and a 64-bit program, so the web build joins a host of either
@@ -4404,21 +4410,40 @@ void netUpdate(void)
             case ENET_EVENT_TYPE_RECEIVE:
             {
                 int const nFrom = netPlayerOfPeer(event.peer);   // NNBuild: heard from (netSilenceCheck)
-                if (nFrom > 0)
-                    NNB_SilenceHeard(&s_heard, nFrom, timerGetTicks());
-            }
+                if (nFrom <= 0 || event.packet->dataLength < 2)
+                {
+                    enet_packet_destroy(event.packet);
+                    break;
+                }
+                NNB_SilenceHeard(&s_heard, nFrom, timerGetTicks());
+                if (event.channelID == BLOOD_ENET_GAME)
+                {
+                    // The connection owns the slot. Consume the appearance
+                    // echo here, before a queued packet could outlive a slot.
+                    event.packet->data[0] = (uint8_t)nFrom;
+                    if (event.packet->data[1] == kNetPktScorePing)
+                    {
+                        NNB_PingSkinEcho(event.packet->data + 1, (int)event.packet->dataLength - 1, nFrom);
+                        enet_packet_destroy(event.packet);
+                        break;
+                    }
+                }
                 switch (event.channelID)
                 {
                 case BLOOD_ENET_SERVICE:
                 {
                     nnb_reader_t r = NNB_Reader(event.packet->data, (int)event.packet->dataLength);
                     if (NNB_Get8(&r) != BLOOD_SERVICE_SENDTOID)
-                        ThrowError("Packet error\n");
+                    {
+                        enet_packet_destroy(event.packet);
+                        break;
+                    }
                     int nDest = NNB_Get8(&r);
-                    int nSource = NNB_Get8(&r);
+                    NNB_Get8(&r); // original sender byte, replaced by the connection slot
+                    int const nSource = nFrom;
                     int nSize = 0;
                     const uint8_t *pPayload = NNB_GetRest(&r, &nSize);
-                    if (r.ok && nDest < kMaxPlayers && gNetPlayerPeer[nDest] != NULL)
+                    if (r.ok && nSize > 0 && nDest < kMaxPlayers && gNetPlayerPeer[nDest] != NULL)
                     {
                         ENetPacket *pNetPacket = enet_packet_create(NULL, nSize + 1, ENET_PACKET_FLAG_RELIABLE);
                         nnb_writer_t w = NNB_Writer(pNetPacket->data, nSize + 1);
@@ -4437,6 +4462,8 @@ void netUpdate(void)
                     enet_packet_destroy(event.packet);
                     break;
                 }
+                break;
+            }
             default:
                 break;
             }

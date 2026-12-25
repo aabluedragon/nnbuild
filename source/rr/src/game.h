@@ -338,6 +338,7 @@ void A_SpawnRandomGlass(int spriteNum,int wallNum,int glassCnt);
 void A_SpawnWallGlass(int spriteNum,int wallnum,int glassCnt);
 void A_SpawnWallPopcorn(int spriteNum,int wallnum,int glassCnt);
 void G_AddUserQuote(const char *daquote);
+void G_IdentifyPlayer(int viewer, int target);
 void G_BackToMenu(void);
 void G_DumpDebugInfo(void);
 

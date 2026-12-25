@@ -22,6 +22,9 @@
 #             disconnect and STOP=lobby quits before the first player.
 #             STOP=gather holds the first client for 24 seconds before
 #             filling the roster for a simultaneous four-slot start.
+#   skins   install a test ART on two clients, toggle the server policy and
+#           join with a third client without the pack. Set NNB_TEST_SKIN to
+#           exercise a local .art or .zip pack instead of generated frames.
 #   once    the player spoils its own random numbers once (NNB_DESYNC_AT).
 #           Nobody may be told anything, and a few ticks later the player
 #           must be the host's again.
@@ -79,7 +82,7 @@ games=""; modes=""
 for a in "$@"; do
     case $a in
         duke|sw|blood|rr|exhumed|ionfury|nam|ww2gi) games="$games $a";;
-        clean|rejoin|once|every|behind|off|queue|shutdown|update) modes="$modes $a";;
+        clean|rejoin|once|every|behind|off|queue|shutdown|update|skins) modes="$modes $a";;
         *) echo "unknown: $a"; exit 2;;
     esac
 done
@@ -271,7 +274,7 @@ run() {   # <game> <mode>
     if [[ $mode == queue || $mode == shutdown ]]; then
         slots=2
         if [[ $mode == shutdown && ${STOP:-} == gather ]]; then slots=4; fi
-    elif [[ $mode != update && -n $LINK ]]; then
+    elif [[ $mode != update && $mode != skins && -n $LINK ]]; then
         set -- $LINK
         jp=$((port + 2))
         python3 "$ROOT/tests/sw/udp_delay.py" $jp $port "$1" $((duration + stagger + 20)) "${2:-0}" "${3:-0}" > "$T/relay.txt" 2>&1 &
@@ -306,6 +309,21 @@ run() {   # <game> <mode>
     if [[ $mode == queue || $mode == shutdown ]]; then
         if check_slots; then echo "PASS $g $mode ($T)"
         else echo "FAIL $g $mode ($T)"; fail=1; fi
+        return
+    fi
+    if [[ $mode == skins ]]; then
+        mkdir -p "$T/viewer/home" "$T/fallback/home"
+        link_data "$g" "$T/viewer"
+        link_data "$g" "$T/fallback"
+        join_cmd PLAYER $((port + 1)) "$port"
+        local wearer=("${ma[@]}" "${join[@]}")
+        join_cmd VIEWER $((port + 2)) "$port"
+        local viewer=("${ma[@]}" "${join[@]}")
+        join_cmd FALLBACK $((port + 3)) "$port"
+        if python3 "$HERE/skins.py" "$T" "$B" "$g" "${ma[@]}" "${host[@]}" --wearer "${wearer[@]}" \
+                --viewer "${viewer[@]}" --fallback "${ma[@]}" "${join[@]}"; then
+            echo "PASS $g skins ($T)"
+        else echo "FAIL $g skins ($T)"; fail=1; fi
         return
     fi
     if [[ $mode == update ]]; then

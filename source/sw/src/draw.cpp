@@ -942,7 +942,7 @@ analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
         // The skin goes on last: the rotation and palette code above set the
         // drawn tile and palette from Lo Wang's own animation, and used to undo
         // a skin put on before them.
-        if (crossplayForeignLevel && tu != NULL && tu->PlayerP != NULL &&
+        if (tu != NULL && tu->PlayerP != NULL &&
             (unsigned)SpriteNum < MAXSPRITES && SpriteNum == tu->PlayerP->PlayerSprite)
             SW_CrossplayApplyPlayerSkin(tsp, tu);
 

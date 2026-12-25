@@ -20,6 +20,7 @@
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
 extern int g_nnbStateKb;   // mmulti.cpp: --statekb
 extern int g_nnbNoLagComp; // mmulti.cpp: --nolagcomp
+#include "nnbskin.h"
 #include "nnbpacket.h"     // NNBuild: the bytes of a message, one writer and reader for every game
 #include "masterserver.h"
 #include "netcontent.h"
@@ -421,6 +422,8 @@ static void Net_SendPing(void)
         {
             NNB_Put32(&w, g_player[i].ping);
         }
+        uint8_t skins[nnb_skinwire_t::offerSize];
+        NNB_PutBytes(&w, skins, NNB_OfferSkins(skins, sizeof(skins), myconnectindex, g_forceHeadless));
 
         TRAVERSE_CONNECT(i)
         {
@@ -2779,13 +2782,16 @@ static void Net_ParsePackets_(void)
                 int32_t const sent = (int32_t)NNB_Get32(&r);
                 if (!r.ok)
                     break;
-                if (myconnectindex == connecthead) // We're the master, recieving from the client
+                if (myconnectindex == connecthead)
                 {
                     pingTime = sent;
                     uint32_t tics = timerGetTicks();
                     g_player[other].ping = tics - pingTime;
+                    int len;
+                    auto const data = NNB_GetRest(&r, &len);
+                    NNB_AcceptSkin(other, data, len);
                 }
-                else
+                else if (other == connecthead)
                 {
                     pingTime = sent;
                     TRAVERSE_CONNECT(i)
@@ -2795,10 +2801,15 @@ static void Net_ParsePackets_(void)
                             g_player[i].ping = ping;
                     }
 
+                    int len;
+                    auto const data = NNB_GetRest(&r, &len);
+                    uint8_t skin[nnb_skinwire_t::replySize];
+                    int const size = NNB_ReceiveSkins(data, len, skin, sizeof(skin), myconnectindex);
                     // Send ping time we got from master back to it, to calculate how long it took.
                     nnb_writer_t w = NNB_Writer(packbuf, sizeof(packbuf));
                     NNB_Put8(&w, PACKET_TYPE_PING);
                     NNB_Put32(&w, pingTime);
+                    NNB_PutBytes(&w, skin, size);
                     mmulti_sendpacket(connecthead, (unsigned char*)packbuf, w.len);
                 }
                 break;

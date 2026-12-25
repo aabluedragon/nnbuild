@@ -63,6 +63,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "view.h"
 #include "warp.h"
 #include "weapon.h"
+#include "nnbskin.h"
 #include "nnbzeroping.h"
 #include "weather.h"
 #include "nnbflight.h"
@@ -4835,6 +4836,40 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
 #ifdef NOONE_EXTENSIONS
     if (gModernMap) lasersProcessView3D(cX, cY, cZ, cA, -1, 0);
 #endif
+
+    bool const host = gNetMode != NETWORK_CLIENT;
+    if (NNB_SkinsVisible(myconnectindex, host))
+        for (int i = 0; i < nViewSprites && i < spritesortcnt; ++i)
+        {
+            auto &t = tsprite[i];
+            if ((unsigned)t.owner >= MAXSPRITES || !IsPlayerSprite(&sprite[t.owner]))
+                continue;
+            int const slot = sprite[t.owner].type - kDudePlayer1;
+            auto const &p = gPlayer[slot];
+            if (p.nSprite != t.owner || !p.pXSprite || (unsigned)p.lifeMode >= kModeMax)
+                continue;
+            int const pack = NNB_PlayerSkin(slot, myconnectindex, host);
+            if (!pack)
+                continue;
+            auto const pose = p.pXSprite->health <= 0 ? NNB_SkinPose::Dead
+                            : p.posture == kPostureSwim ? NNB_SkinPose::Swim
+                            : p.posture == kPostureCrouch ? NNB_SkinPose::Crouch
+                            : p.flashEffect ? NNB_SkinPose::Fire
+                            : zvel[t.owner] < -4096 ? NNB_SkinPose::Jump
+                            : zvel[t.owner] > 4096 ? NNB_SkinPose::Fall
+                            : xvel[t.owner] || yvel[t.owner] ? NNB_SkinPose::Run : NNB_SkinPose::Stand;
+            // The camera is measured from the actor's centre. Use the
+            // standing sequence for the full body, including scale effects.
+            int tile, repeat;
+            if (seqFirstFrame(dudeInfo[kDudePlayer1 - kDudeBase].seqStartID, &tile, &repeat)
+                && (unsigned)tile < MAXTILES)
+            {
+                if (repeat && p.pXSprite->scale)
+                    repeat = ClipRange(mulscale8(repeat, p.pXSprite->scale), 0, 255);
+                int const height = tilesiz[tile].y * (repeat ? repeat : t.yrepeat);
+                NNB_DrawPlayerSkin(&t, slot, pack, cX, cY, pose, height);
+            }
+        }
 
     NNB_ZpAddTsprites();    // NNBuild: what this player's own shots hit
 }

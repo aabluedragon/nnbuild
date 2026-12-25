@@ -2347,6 +2347,7 @@ int  SW_CrossplayPlayerSkinTile(int index, int state, int frame, int direction);
 void SW_CrossplayApplyPlayerSkin(tspriteptr_t tsp, USERp tu);
 void SW_CrossplaySendPlayerSkin(void);
 void SW_ResetPlayerSkins(void);
+void SW_ForgetPlayerSkin(int slot);
 void SW_CrossplayReceivePlayerSkin(int pnum, int kind, int value, uint32_t skinKey);
 void SW_CrossplaySetSkinPolicy(int allowCustomSkins);
 int  SW_CrossplayDukeNukeButtonPresses(void);

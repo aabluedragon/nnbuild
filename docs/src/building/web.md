@@ -284,6 +284,17 @@ close the tab: <kbd>C</kbd> crouches and the left mouse button fires. Keys a
 browser kept from an earlier visit move the same way once, unless the player
 had changed them (`source/glue/nnbwebkeys.h`).
 
+When joining, the page shows the current transport, queue position,
+file download progress and match synchronization until the first view of
+the level. **Cancel** or **Leave queue** takes you back to the menu.
+
+Use **Player skins** below the canvas to add or remove a
+[custom player pack](../multiplayer/playing-online.md#custom-player-skins).
+The browser checks the ART using the same reader as the native game and
+keeps it in that game's IndexedDB storage. The controls require persistent
+storage. Each game accepts up to 64 local packs, up to 16 MiB per file.
+A restart applies your changes and leaves any current match.
+
 ## How it differs inside
 
 - **Giving the browser its turn.** The engine runs ordinary loops that draw a

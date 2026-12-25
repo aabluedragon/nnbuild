@@ -8,6 +8,7 @@
 
 #include "baselayer.h"
 #include "build.h"
+#include "nnbskin.h"
 #include "cache1d.h"
 #include "colmatch.h"
 #include "common.h"
@@ -740,6 +741,8 @@ struct artCrossplayCustomSkinData
     uint64_t lastUse;
     char path[BMAX_PATH];
     char artFile[BMAX_PATH];
+    int8_t mapped;
+    uint8_t remap[256];
     char *data;
     int32_t size;
 };
@@ -838,7 +841,7 @@ static int artCrossplayDirectoryEntryPath(char const *directoryPath, char const 
     return 1;
 }
 
-static int artCrossplayReadPlainFile(char const *path, char **data, int32_t *size)
+static int artCrossplayReadPlainFile(char const *path, char **data, int32_t *size, int32_t limit = INT32_MAX)
 {
     FILE *fp = fopen(path, "rb");
     if (!fp)
@@ -851,7 +854,7 @@ static int artCrossplayReadPlainFile(char const *path, char **data, int32_t *siz
     }
 
     long const fileSizeLong = ftell(fp);
-    if (fileSizeLong < 0 || fileSizeLong > INT32_MAX || fseek(fp, 0, SEEK_SET) != 0)
+    if (fileSizeLong < 0 || fileSizeLong > limit || fseek(fp, 0, SEEK_SET) != 0)
     {
         fclose(fp);
         return 0;
@@ -873,19 +876,19 @@ static int artCrossplayReadPlainFile(char const *path, char **data, int32_t *siz
     return 1;
 }
 
-static int artCrossplayReadDirectoryEntry(char const *directoryPath, char const *entryName, char **data, int32_t *size)
+static int artCrossplayReadDirectoryEntry(char const *directoryPath, char const *entryName, char **data, int32_t *size, int32_t limit = INT32_MAX)
 {
     if (!artCrossplayIsDirectory(directoryPath))
         return 0;
 
     char path[BMAX_PATH * 2];
     if (artCrossplayDirectoryEntryPath(directoryPath, entryName, 0, path, sizeof(path)) &&
-        artCrossplayReadPlainFile(path, data, size))
+        artCrossplayReadPlainFile(path, data, size, limit))
         return 1;
 
     if (artCrossplayBaseName(entryName) != entryName &&
         artCrossplayDirectoryEntryPath(directoryPath, entryName, 1, path, sizeof(path)) &&
-        artCrossplayReadPlainFile(path, data, size))
+        artCrossplayReadPlainFile(path, data, size, limit))
         return 1;
 
     return 0;
@@ -1257,7 +1260,7 @@ static int artCrossplayZipNameMatches(char const *zipName, char const *entryName
     return !Bstrcasecmp(zipBase, wantedBase);
 }
 
-static int artCrossplayReadZipEntry(char const *zipPath, char const *entryName, char **data, int32_t *size)
+static int artCrossplayReadZipEntry(char const *zipPath, char const *entryName, char **data, int32_t *size, int32_t limit = INT32_MAX)
 {
     FILE *fp = fopen(zipPath, "rb");
     if (!fp)
@@ -1309,55 +1312,43 @@ static int artCrossplayReadZipEntry(char const *zipPath, char const *entryName, 
             continue;
         }
 
-        if (uncompressedSize > INT32_MAX)
+        if ((flags & 1) || uncompressedSize > (uint32_t)limit || compressedSize > (uint32_t)limit
+            || (method != 0 && method != 8) || (!method && compressedSize != uncompressedSize))
             break;
 
+        // A ZIP entry may expand past the size it advertises. Inflate only
+        // into the declared destination and reject a short or oversized result.
+        auto *output = (char *)Xmalloc(uncompressedSize ? uncompressedSize : 1);
         if (method == 0)
+            found = fread(output, 1, uncompressedSize, fp) == uncompressedSize;
+        else
         {
-            *data = (char *)Xmalloc(uncompressedSize ? uncompressedSize : 1);
-            if (fread(*data, 1, uncompressedSize, fp) != uncompressedSize)
-            {
-                DO_FREE_AND_NULL(*data);
-                break;
-            }
-            *size = (int32_t)uncompressedSize;
-            found = 1;
-            break;
-        }
-
-        if (method == 8)
-        {
-            char *compressed = (char *)Xmalloc(compressedSize ? compressedSize : 1);
-            if (fread(compressed, 1, compressedSize, fp) != compressedSize)
-            {
-                Xfree(compressed);
-                break;
-            }
-
-            size_t inflatedSize = 0;
-            void *inflated = tinfl_decompress_mem_to_heap(compressed, compressedSize, &inflatedSize, 0);
+            auto *compressed = (char *)Xmalloc(compressedSize ? compressedSize : 1);
+            found = fread(compressed, 1, compressedSize, fp) == compressedSize
+                && tinfl_decompress_mem_to_mem(output, uncompressedSize, compressed, compressedSize, 0) == uncompressedSize;
             Xfree(compressed);
-
-            if (!inflated || inflatedSize != uncompressedSize)
-            {
-                if (inflated)
-                    mz_free(inflated);
-                break;
-            }
-
-            *data = (char *)Xmalloc(inflatedSize ? inflatedSize : 1);
-            Bmemcpy(*data, inflated, inflatedSize);
-            mz_free(inflated);
-            *size = (int32_t)inflatedSize;
-            found = 1;
-            break;
         }
-
+        if (found)
+        {
+            *data = output;
+            *size = (int32_t)uncompressedSize;
+        }
+        else
+            Xfree(output);
         break;
     }
 
     fclose(fp);
     return found;
+}
+
+// A player pack is either a ZIP or a loose file under skins/. Never
+// substitute game data or a similarly named file from a sibling directory.
+static int artCrossplayReadSkinEntry(char const *path, char const *entry, char **data, int32_t *size)
+{
+    constexpr int32_t limit = 16 * 1024 * 1024;
+    return artCrossplayIsDirectory(path) ? artCrossplayReadDirectoryEntry(path, entry, data, size, limit)
+                                         : artCrossplayReadZipEntry(path, entry, data, size, limit);
 }
 
 // An entry read from the named container and from nowhere else.
@@ -1492,12 +1483,42 @@ static uint8_t artCrossplayPaletteByte(uint8_t value)
     return value > 63 ? value : (uint8_t)(value << 2);
 }
 
-static int artCrossplayReadPalette(char const *containerPath, char **data, int32_t *size)
+// -1 means no palette in this source, 0 means the same palette, 1 means remapped.
+static int artCrossplayBuildPaletteRemap(char const *containerPath, uint8_t *remap, bool skin = false)
 {
-    if (artCrossplayReadContainerEntryStrict(containerPath, "palette.dat", data, size))
-        return 1;
+    char *paletteData = NULL;
+    int32_t paletteSize = 0;
+    auto const readEntry = skin ? artCrossplayReadSkinEntry : artCrossplayReadContainerEntryStrict;
+    if ((!readEntry(containerPath, "palette.dat", &paletteData, &paletteSize)
+        && !readEntry(containerPath, "PALETTE.DAT", &paletteData, &paletteSize)) || paletteSize < 768)
+    {
+        DO_FREE_AND_NULL(paletteData);
+        return -1;
+    }
 
-    return artCrossplayReadContainerEntryStrict(containerPath, "PALETTE.DAT", data, size);
+    uint8_t sourcePalette[768];
+    for (int32_t i = 0; i < 768; ++i)
+        sourcePalette[i] = artCrossplayPaletteByte((uint8_t)paletteData[i]);
+    Xfree(paletteData);
+
+    if (!Bmemcmp(sourcePalette, palette, sizeof(sourcePalette)))
+        return 0;
+
+    for (int32_t i = 0; i < 255; ++i)
+    {
+        uint8_t const r = sourcePalette[i * 3 + 0];
+        uint8_t const g = sourcePalette[i * 3 + 1];
+        uint8_t const b = sourcePalette[i * 3 + 2];
+        remap[i] = (uint8_t)paletteGetClosestColorUpToIndexNoCache(r, g, b, 254);
+    }
+
+    // Preserve Build's masked-pixel index.  Mapping this through RGB matching
+    // can turn transparent texels into visible pixels or visible pixels into
+    // holes depending on the destination palette.
+    remap[255] = 255;
+
+    LOG_F(INFO, "Crossplay: remapping foreign ART palette from %s to the active runtime palette.", containerPath);
+    return 1;
 }
 
 static int artCrossplayBuildPaletteRemapForSlot(int32_t slot)
@@ -1507,40 +1528,40 @@ static int artCrossplayBuildPaletteRemapForSlot(int32_t slot)
 
     char const *const containerPath = g_crossplayArtCachePath[slot];
 
-    char *paletteData = NULL;
-    int32_t paletteSize = 0;
-    if (!artCrossplayReadPalette(containerPath, &paletteData, &paletteSize) || paletteSize < 768)
+    int const mapped = artCrossplayBuildPaletteRemap(containerPath, g_crossplayPaletteRemapSlot[slot]);
+    g_crossplayPaletteRemapState[slot] = mapped;
+    return mapped >= 0;
+}
+
+static int artCrossplaySkinPalette(char const *containerPath, uint8_t *remap)
+{
+    int mapped = artCrossplayBuildPaletteRemap(containerPath, remap, true);
+    if (mapped >= 0 || g_crossplayRuntimeGame == ART_CROSSPLAY_GAME_SW)
+        return mapped;
+
+    char *folder = nullptr;
+    if (findfrompath("skins", &folder) == 0 && folder)
     {
-        DO_FREE_AND_NULL(paletteData);
-        return 0;
+        mapped = artCrossplayBuildPaletteRemap(folder, remap, true);
+        Xfree(folder);
     }
 
-    uint8_t sourcePalette[768];
-    for (int32_t i = 0; i < 768; ++i)
-        sourcePalette[i] = artCrossplayPaletteByte((uint8_t)paletteData[i]);
-    Xfree(paletteData);
+    // Legacy player packs usually contain no palette. Use a locally
+    // installed Shadow Warrior GRP when playing in another game's palette.
+    for (int i = 0; mapped < 0 && i < g_crossplayForeignDataCount; ++i)
+        if (g_crossplayForeignDataGame[i] == ART_CROSSPLAY_GAME_SW)
+            mapped = artCrossplayBuildPaletteRemap(g_crossplayForeignData[i], remap);
 
-    g_crossplayPaletteRemapState[slot] = 0;
-
-    if (!Bmemcmp(sourcePalette, palette, sizeof(sourcePalette)))
-        return 1;   // the container has a palette; it just needs no remapping
-
-    for (int32_t i = 0; i < 255; ++i)
+    for (char const *name : { "skins/SW.GRP", "SW.GRP", "sw.grp" })
     {
-        uint8_t const r = sourcePalette[i * 3 + 0];
-        uint8_t const g = sourcePalette[i * 3 + 1];
-        uint8_t const b = sourcePalette[i * 3 + 2];
-        g_crossplayPaletteRemapSlot[slot][i] = (uint8_t)paletteGetClosestColorUpToIndexNoCache(r, g, b, 254);
+        char *path = nullptr;
+        if (mapped < 0 && findfrompath(name, &path) == 0 && path)
+        {
+            mapped = artCrossplayBuildPaletteRemap(path, remap);
+            Xfree(path);
+        }
     }
-
-    // Preserve Build's masked-pixel index.  Mapping this through RGB matching
-    // can turn transparent texels into visible pixels or visible pixels into
-    // holes depending on the destination palette.
-    g_crossplayPaletteRemapSlot[slot][255] = 255;
-    g_crossplayPaletteRemapState[slot] = 1;
-
-    LOG_F(INFO, "Crossplay: remapping foreign ART palette from %s to the active runtime palette.", containerPath);
-    return 1;
+    return mapped;
 }
 
 // The remap a container's art must be read through.  A container that carries no
@@ -1721,101 +1742,103 @@ static void artCrossplayAnimOffsetsFromDiskPicanm(uint32_t diskPicanm, int32_t *
         *endOffset = animFrames;
 }
 
+// ART stores widths, heights, animation words and pixels as four parallel
+// arrays. Both the mod loader and player packs use this checked view.
+struct artBufferView
+{
+    char const *widths, *heights, *animations, *pixels;
+    int32_t first, count, bytes;
+
+    bool open(char const *data, int32_t size, int32_t tile)
+    {
+        if (size >= 24 && !Bmemcmp(data, "BUILDART", 8))
+        {
+            data += 8;
+            size -= 8;
+        }
+        if (size < 16 || B_LITTLE32(B_UNBUF32(data)) != 1)
+            return false;
+        first = B_LITTLE32(B_UNBUF32(data + 8));
+        int32_t const last = B_LITTLE32(B_UNBUF32(data + 12));
+        if (first < 0 || first > tile || last < tile || last >= MAXUSERTILES)
+            return false;
+        count = last - first + 1;
+        bytes = size - 16 - 8 * count;
+        if (bytes < 0)
+            return false;
+        widths = data + 16;
+        heights = widths + 2 * count;
+        animations = heights + 2 * count;
+        pixels = animations + 4 * count;
+        return true;
+    }
+
+    int width(int i) const { return (int16_t)B_LITTLE16(B_UNBUF16(widths + 2 * i)); }
+    int height(int i) const { return (int16_t)B_LITTLE16(B_UNBUF16(heights + 2 * i)); }
+    uint32_t animation(int i) const { return B_LITTLE32(B_UNBUF32(animations + 4 * i)); }
+
+    bool validSkin(int32_t reference) const
+    {
+        int32_t left = bytes;
+        for (int i = 0; i < count; ++i)
+        {
+            int const w = width(i), h = height(i);
+            if (w < 0 || h < 0 || w > 2048 || h > 2048 || w * h > left)
+                return false;
+            if (i + first == reference && (!w || !h))
+                return false;
+            left -= w * h;
+        }
+        return true;
+    }
+};
+
 static int artCrossplayReadDiskPicanmFromArtBuffer(char const *buffer, int32_t bufferSize, int16_t sourceTile, uint32_t *diskPicanm)
 {
-    if (bufferSize < 16)
+    artBufferView art;
+    if (!art.open(buffer, bufferSize, sourceTile))
         return 0;
-
-    int32_t headerOffset = 0;
-    if (bufferSize >= 24 && !Bmemcmp(buffer, "BUILDART", 8))
-        headerOffset = 8;
-
-    int32_t const artVersion = B_LITTLE32(B_UNBUF32(&buffer[headerOffset]));
-    if (artVersion != 1)
-        return 0;
-
-    int32_t const tileStart = B_LITTLE32(B_UNBUF32(&buffer[headerOffset + 8]));
-    int32_t const tileEnd = B_LITTLE32(B_UNBUF32(&buffer[headerOffset + 12]));
-    if (sourceTile < tileStart || sourceTile > tileEnd || tileStart < 0 || tileEnd < tileStart || tileEnd >= MAXUSERTILES)
-        return 0;
-
-    int32_t const numTiles = tileEnd - tileStart + 1;
-    int32_t const xofs = headerOffset + 16;
-    int32_t const yofs = xofs + numTiles * (int32_t)sizeof(int16_t);
-    int32_t const anmofs = yofs + numTiles * (int32_t)sizeof(int16_t);
-    int32_t const dataofs = anmofs + numTiles * (int32_t)sizeof(uint32_t);
-    if (dataofs > bufferSize)
-        return 0;
-
-    int32_t const local = sourceTile - tileStart;
-    *diskPicanm = B_LITTLE32(B_UNBUF32(&buffer[anmofs + local * 4]));
+    *diskPicanm = art.animation(sourceTile - art.first);
     return 1;
 }
 
 static int artCrossplayCopyTileFromArtBuffer(char const *buffer, int32_t bufferSize, int16_t sourceTile, int16_t destTile,
                                              uint8_t const *paletteRemap)
 {
-    if (bufferSize < 16)
+    artBufferView art;
+    if (!art.open(buffer, bufferSize, sourceTile))
         return 0;
-
-    int32_t headerOffset = 0;
-    if (bufferSize >= 24 && !Bmemcmp(buffer, "BUILDART", 8))
-        headerOffset = 8;
-
-    int32_t const artVersion = B_LITTLE32(B_UNBUF32(&buffer[headerOffset]));
-    if (artVersion != 1)
-        return 0;
-
-    int32_t const tileStart = B_LITTLE32(B_UNBUF32(&buffer[headerOffset + 8]));
-    int32_t const tileEnd = B_LITTLE32(B_UNBUF32(&buffer[headerOffset + 12]));
-    if (sourceTile < tileStart || sourceTile > tileEnd || tileStart < 0 || tileEnd < tileStart || tileEnd >= MAXUSERTILES)
-        return 0;
-
-    int32_t const numTiles = tileEnd - tileStart + 1;
-    int32_t const xofs = headerOffset + 16;
-    int32_t const yofs = xofs + numTiles * (int32_t)sizeof(int16_t);
-    int32_t const anmofs = yofs + numTiles * (int32_t)sizeof(int16_t);
-    int32_t const dataofs = anmofs + numTiles * (int32_t)sizeof(uint32_t);
-    if (dataofs > bufferSize)
-        return 0;
-
-    int32_t pixelOffset = dataofs;
-    for (int32_t tile = tileStart; tile <= tileEnd; ++tile)
+    int const index = sourceTile - art.first;
+    int32_t offset = 0;
+    for (int i = 0; i < index; ++i)
     {
-        int32_t const local = tile - tileStart;
-        int16_t const xsiz = B_LITTLE16(B_UNBUF16(&buffer[xofs + local * 2]));
-        int16_t const ysiz = B_LITTLE16(B_UNBUF16(&buffer[yofs + local * 2]));
-        int32_t const dasiz = (xsiz > 0 && ysiz > 0) ? xsiz * ysiz : 0;
-
-        if (tile == sourceTile)
-        {
-            if (xsiz <= 0 || ysiz <= 0 || dasiz <= 0 || pixelOffset + dasiz > bufferSize)
-                return 0;
-
-            tileSetSize(destTile, xsiz, ysiz);
-            if (paletteRemap)
-            {
-                char *remappedPixels = (char *)Xmalloc(dasiz);
-                for (int32_t pixel = 0; pixel < dasiz; ++pixel)
-                    remappedPixels[pixel] = (char)paletteRemap[(uint8_t)buffer[pixelOffset + pixel]];
-                tileSetData(destTile, dasiz, remappedPixels);
-                Xfree(remappedPixels);
-            }
-            else
-            {
-                tileSetData(destTile, dasiz, &buffer[pixelOffset]);
-            }
-            Bmemset(&picanm[destTile], 0, sizeof(picanm_t));
-            tileConvertAnimFormat(destTile, B_LITTLE32(B_UNBUF32(&buffer[anmofs + local * 4])));
-            return 1;
-        }
-
-        pixelOffset += dasiz;
-        if (pixelOffset > bufferSize)
+        int const w = art.width(i), h = art.height(i);
+        if (w <= 0 || h <= 0)
+            continue;
+        if (w * h > art.bytes - offset)
             return 0;
+        offset += w * h;
     }
 
-    return 0;
+    int const width = art.width(index), height = art.height(index), size = width * height;
+    if (width <= 0 || height <= 0 || size > art.bytes - offset)
+        return 0;
+
+    tileSetSize(destTile, width, height);
+    if (paletteRemap)
+    {
+        char *remappedPixels = (char *)Xmalloc(size);
+        for (int32_t pixel = 0; pixel < size; ++pixel)
+            remappedPixels[pixel] = (char)paletteRemap[(uint8_t)art.pixels[offset + pixel]];
+        tileSetData(destTile, size, remappedPixels);
+        Xfree(remappedPixels);
+    }
+    else
+        tileSetData(destTile, size, art.pixels + offset);
+
+    Bmemset(&picanm[destTile], 0, sizeof(picanm_t));
+    tileConvertAnimFormat(destTile, art.animation(index));
+    return 1;
 }
 
 static void artCrossplayClearArtCacheSlot(int32_t slot)
@@ -2221,6 +2244,25 @@ static void artCrossplayEnumerateZipEntries(char const *zipPath, artCrossplayEnt
     }
 
     fclose(fp);
+}
+
+bool artCrossplaySkinArtName(char const *path, char *out, size_t room)
+{
+    struct Search { char *name; size_t room; } search = { out, room };
+    if (!room)
+        return false;
+    *out = 0;
+    artCrossplayEnumerateZipEntries(path, [](void *ctx, char const *entry) -> int
+    {
+        auto const &target = *static_cast<Search *>(ctx);
+        char const *name = artCrossplayBaseName(entry);
+        size_t const n = Bstrlen(name);
+        if (n <= 4 || n >= target.room || name[0] == '.' || Bstrcasecmp(name + n - 4, ".art"))
+            return 0;
+        Bstrncpyz(target.name, name, target.room);
+        return 1;
+    }, &search);
+    return out[0] != 0;
 }
 
 static void artCrossplayEnumerateGrpEntries(char const *grpPath, artCrossplayEntryCallback cb, void *ctx)
@@ -2672,7 +2714,7 @@ static int artCrossplayLoadForeignDefArtTile(int32_t slot, int16_t sourceTile)
                 int32_t const headerOffset = (entry.size >= 24 && !Bmemcmp(entry.data, "BUILDART", 8)) ? 8 : 0;
                 int32_t const tileStart = B_LITTLE32(B_UNBUF32(&entry.data[headerOffset + 8]));
                 int32_t const tileEnd = B_LITTLE32(B_UNBUF32(&entry.data[headerOffset + 12]));
-                int32_t const numTiles = tileEnd - tileStart + 1;
+                int64_t const numTiles = (int64_t)tileEnd - tileStart + 1;
 
                 if (numTiles > 0 && entry.tileBase + numTiles - 1 < MAXUSERTILES)
                 {
@@ -3004,13 +3046,15 @@ int16_t artCrossplayLoadCustomPlayerTile(uint32_t skinKey, char const *container
         DO_FREE_AND_NULL(dataSlot->data);
         dataSlot->key = 0;
         dataSlot->size = 0;
-        if (!artCrossplayReadContainerEntryStrict(containerPath, artFile, &dataSlot->data, &dataSlot->size) ||
-            !dataSlot->data || dataSlot->size <= 0)
+        artBufferView art;
+        if (!artCrossplayReadSkinEntry(containerPath, artFile, &dataSlot->data, &dataSlot->size) ||
+            !dataSlot->data || !art.open(dataSlot->data, dataSlot->size, 1094) || !art.validSkin(1094))
         {
             DO_FREE_AND_NULL(dataSlot->data);
             dataSlot->path[0] = dataSlot->artFile[0] = 0;
             return -1;
         }
+        dataSlot->mapped = artCrossplaySkinPalette(containerPath, dataSlot->remap);
         dataSlot->key = skinKey;
         Bstrncpyz(dataSlot->path, containerPath, sizeof(dataSlot->path));
         Bstrncpyz(dataSlot->artFile, artFile, sizeof(dataSlot->artFile));
@@ -3041,7 +3085,7 @@ int16_t artCrossplayLoadCustomPlayerTile(uint32_t skinKey, char const *container
     {
         int16_t const destTile = (int16_t)(destBase + offset);
         if (!artCrossplayCopyTileFromArtBuffer(dataSlot->data, dataSlot->size, (int16_t)(sourceTile + offset),
-                                               destTile, NULL))
+                                               destTile, dataSlot->mapped > 0 ? dataSlot->remap : nullptr))
             break;
 
         g_crossplayGeneratedTiles[g_crossplayGeneratedTileCount++] = destTile;
@@ -3083,19 +3127,18 @@ uint32_t artCrossplayCustomPlayerArtKey(char const *containerPath, char const *a
 
     char *data = NULL;
     int32_t size = 0;
-    if (!artCrossplayReadContainerEntryStrict(containerPath, artFile, &data, &size) || !data || size <= 0)
+    if (!artCrossplayReadSkinEntry(containerPath, artFile, &data, &size) || !data || size <= 0)
     {
         DO_FREE_AND_NULL(data);
         return 0;
     }
 
-    uint32_t diskPicanm = 0;
-    if (!artCrossplayReadDiskPicanmFromArtBuffer(data, size, sourceTile, &diskPicanm))
+    artBufferView art;
+    if (!art.open(data, size, sourceTile) || !art.validSkin(sourceTile))
     {
         Xfree(data);
         return 0;
     }
-    UNREFERENCED_PARAMETER(diskPicanm);
 
     uint32_t key = Bcrc32(data, size, 0);
     key = Bcrc32(artFile, Bstrlen(artFile), key);

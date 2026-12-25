@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "osdcmds.h"
 #include "crc32.h"
 #include "nnbjs.h"
+#include "nnbdukeskin.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbflight.h"
 #include "nnbstreamtiming.h"
@@ -5055,6 +5056,7 @@ void G_DoSpriteAnimations(int32_t ourx, int32_t oury, int32_t ourz, int32_t oura
     // NNBuild: this player's own shots were shown at once: the match's sprites
     // for the same shots are left out (glue/nnbzeroping.h).
     int const flight = s_netMotion.flight(smoothratio);
+    int const bodies = spritesortcnt;
     NNB_ZpHideTsprites();
 
     if (spritesortcnt == 0)
@@ -6406,6 +6408,8 @@ rrcoolexplosion1:
 #endif
     }
 
+    NNB_DrawDukeSkins(g_player, MAXPLAYERS, myconnectindex, myconnectindex == connecthead,
+                      APLAYER, bodies, ourx, oury);
     NNB_ZpAddTsprites();
 
 #ifdef DEBUGGINGAIDS
@@ -9248,11 +9252,9 @@ static int G_DoMoveThings_(void)
                 {
                     if (ldist(&sprite[pPlayer->i], &sprite[hitData.sprite]) < 9216)
                     {
-                        Bsprintf(apStrings[QUOTE_RESERVED3], "%s", &g_player[playerNum].user_name[0]);
-                        pPlayer->fta = 12, pPlayer->ftq = QUOTE_RESERVED3;
+                        G_IdentifyPlayer(screenpeek, playerNum);
                     }
                 }
-                else if (pPlayer->fta > 2) pPlayer->fta -= 3;
             }
         }
     }

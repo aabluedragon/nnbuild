@@ -487,6 +487,41 @@ nnbuild --skin pigcop --net /n0 203.0.113.10:23513
 nnbuild --skin "Assault Commander" --net /n0 203.0.113.10:23513
 ```
 
+### Custom player skins
+
+All games can use Shadow Warrior player ART packs. Each player keeps a
+local copy. A player who has the same pack sees your character. Anyone
+without it sees the usual game art. The host can turn custom skins off,
+and the dedicated server itself needs no artwork.
+
+1. On desktop, put the pack in a `skins` folder next to your game data.
+   For example, use `skins/AKAGEPRE.zip`. You can also use a loose
+   `.art` file in `skins` or one subfolder below it.
+2. In a browser, expand **Player skins** below the game and choose
+   **Add skin**. Select the ART or ZIP on your device. Install it once
+   for each game you play in that browser.
+3. Restart the game. A browser restart leaves your current match.
+4. Choose **Skin** in player settings. Blood calls the option **Custom
+   Skin** and PowerSlave puts it on the **Multiplayer** screen. You can
+   also use the console in any game.
+
+```text
+listskins
+cl_customskin "AKAGEPRE"
+```
+
+Use `cl_customskin default` to return to the game's player art. To check
+your appearance, use the game's third-person view where available.
+A skin changes the visible player sprite. It leaves weapon sounds, hit
+detection, movement and the first-person weapon unchanged.
+
+Packs use the five-direction Shadow Warrior player layout with a standing
+frame at tile 1094. A ZIP can contain the ART in a subfolder. If the
+colors look wrong in another game, put your own Shadow Warrior `SW.GRP`
+or `PALETTE.DAT` in `skins`. In a browser, choose **Import colors from
+SW.GRP**. Only the 768 palette bytes are kept. A palette inside the pack
+takes priority.
+
 ## Optional settings for your own game
 
 - **Zero ping** is on by default, in every game. Your weapon fires, sounds and
@@ -582,7 +617,8 @@ means the code of that runtime does not contain the feature.
 | Files sent to you | Mod packs and custom maps, checked against what you have | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile` | Files the host names with `--netfile`, and the custom map | Files the host names with `--netfile`, and the custom map |
 | Lag countdown and F9 vote | Yes | No | No | No | No. A silent player is removed after 12 seconds. |
 | Brought back in sync by the host, and to the present when far behind | Yes | Yes | Yes | Yes | Yes |
-| Enemy skins | Yes | No | No | No | No |
+| Built-in enemy skins | Yes | No | No | No | No |
+| [Custom player skins](#custom-player-skins) | Yes | Yes | Yes | Yes | Yes |
 | Own shots shown at once (`--zeroping`) | Yes | Yes | Yes | Yes | Yes |
 | Projectiles and what you do to the world shown at once (`--zeroping=all`) | Yes | Yes | Yes | Yes | Yes |
 | [Player list](#the-player-list) on Backslash | Yes | Yes | Yes | Yes | Yes |

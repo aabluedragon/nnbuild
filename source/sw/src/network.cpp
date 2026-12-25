@@ -2434,12 +2434,12 @@ getpackets(void)
     SW_ScorePingPulse();
 
     static int32_t lastSkinPolicy = -1;
-    static ClockTicks lastSkinPolicyClock;
+    static uint32_t lastSkinPolicyClock;
     if (myconnectindex == connecthead && numplayers > 1 &&
-        (lastSkinPolicy != !!build_allowCustomPlayerSkins || totalclock - lastSkinPolicyClock >= 120 * 4))
+        (lastSkinPolicy != !!build_allowCustomPlayerSkins || timerGetTicks() - lastSkinPolicyClock >= 1000))
     {
         lastSkinPolicy = !!build_allowCustomPlayerSkins;
-        lastSkinPolicyClock = totalclock;
+        lastSkinPolicyClock = timerGetTicks();
         SW_CrossplaySetSkinPolicy(lastSkinPolicy);
         uint8_t policy[2] = { PACKET_TYPE_SKIN_POLICY, (uint8_t)lastSkinPolicy };
         netbroadcastpacket(policy, sizeof(policy));

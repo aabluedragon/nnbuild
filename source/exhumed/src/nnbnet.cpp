@@ -1907,10 +1907,18 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
         case EXNET_PT_SCORE_PING:
         {
             // Like chat, outside the tick stream: it only feeds the player list.
-            uint8_t reply[8];
-            int const rlen = NNB_PingReceive(&s_scorePing, pkt, len, from, ExNet_IsServer(), reply);
-            if (rlen > 0 && from == connecthead)
-                ExNet_SendDirect(connecthead, reply, rlen);
+            uint8_t reply[NNB_ECHO_ROOM];
+            if (ExNet_IsServer())
+            {
+                NNB_PingReceive(&s_scorePing, pkt, len, from, 1, reply);
+                NNB_PingSkinEcho(pkt, len, from);
+            }
+            else if (from == connecthead)
+            {
+                int const rlen = NNB_PingSkinReply(&s_scorePing, pkt, len, from, myconnectindex, reply);
+                if (rlen)
+                    ExNet_SendDirect(connecthead, reply, rlen);
+            }
             break;
         }
 
@@ -3698,8 +3706,8 @@ static void ExNet_ScorePingPulse(void)
 {
     if (!ExNet_IsServer() || s_activePlayers < 2)
         return;
-    uint8_t buf[16 + 2 * NNB_SCORE_MAXSLOTS];
-    int const len = NNB_PingMakeProbe(&s_scorePing, EXNET_PT_SCORE_PING, numplayers, g_forceHeadless, buf);
+    uint8_t buf[NNB_PROBE_ROOM + 1];
+    int const len = NNB_PingSkinProbe(&s_scorePing, EXNET_PT_SCORE_PING, numplayers, g_forceHeadless, myconnectindex, buf);
     if (len <= 0)
         return;
     for (int p = 0; p < numplayers; p++)

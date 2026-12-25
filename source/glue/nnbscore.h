@@ -27,6 +27,7 @@
 #include "build.h"
 #include "timer.h"
 #include "palette.h"
+#include "nnbskin.h"
 
 #define NNB_SCORE_MAXSLOTS 16
 #define NNB_PING_HOSTHEADLESS 1   // flags: the host has no window and does not play
@@ -116,6 +117,33 @@ static inline int NNB_PingReceive(nnb_ping_t *pt, const uint8_t *pkt, int len, i
         pt->known = 1;
     }
     return 0;
+}
+
+// A compatible host appends an optional roster to its existing score
+// probe. Old peers stop after the pings. A client only sends its local
+// choice if the host requests it. No extra round trip or change to ticks.
+enum { NNB_PROBE_ROOM = 8 + NNB_SCORE_MAXSLOTS * 2 + nnb_skinwire_t::offerSize,
+       NNB_ECHO_ROOM = 6 + nnb_skinwire_t::replySize };
+
+static inline int NNB_PingSkinProbe(nnb_ping_t *pt, uint8_t type, int slots, int headless, int host, uint8_t *buf)
+{
+    int const n = NNB_PingMakeProbe(pt, type, slots, headless, buf);
+    return n ? n + NNB_OfferSkins(buf + n, NNB_PROBE_ROOM - n, host, headless) : 0;
+}
+
+static inline int NNB_PingSkinReply(nnb_ping_t *pt, uint8_t const *pkt, int len, int host, int local, uint8_t *reply)
+{
+    int const n = NNB_PingReceive(pt, pkt, len, host, 0, reply);
+    if (!n || len < 8 || pkt[7] > NNB_SCORE_MAXSLOTS)
+        return n;
+    int const skip = 8 + 2 * pkt[7];
+    return skip < len ? n + NNB_ReceiveSkins(pkt + skip, len - skip, reply + n, NNB_ECHO_ROOM - n, local) : n;
+}
+
+static inline void NNB_PingSkinEcho(uint8_t const *pkt, int len, int slot)
+{
+    if (len == NNB_ECHO_ROOM && pkt[1] == NNB_PING_ECHO)
+        NNB_AcceptSkin(slot, pkt + 6, len - 6);
 }
 
 // A tile for the box below: `preferred` if it will do, else the first tile of
