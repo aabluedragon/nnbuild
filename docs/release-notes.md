@@ -8,6 +8,14 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Redneck Rampage, Route 66 and Rides Again use the correct weapon
+  pickups for death drops. The compact weapon view and the icons over
+  other players use the same artwork.
+- Dynamite collected from a fallen player no longer creates a new
+  respawn point. Dynamite placed on the map keeps its respawn timer.
+
+## Also in 1.0.74
+
 - Across all games, a late network update no longer pulls the camera
   back before the next simulation tick. Other players move more
   smoothly when several updates arrive together, especially as they stop.
@@ -45,5 +53,5 @@ before 1.0.0, and every later release contains everything they had.
 - Hit registration diagnostics count shots made in the match once,
   excluding speculative replays on the client.
 
-Network protocol 22 stays compatible with 1.0.69 through 1.0.73.
+Network protocol 22 stays compatible with 1.0.69 through 1.0.74.
 Update both the server and clients for all of these fixes.
