@@ -602,6 +602,11 @@ else ifeq ($(PLATFORM),WII)
 else ifeq ($(PLATFORM),$(filter $(PLATFORM),DINGOO GCW))
     COMPILERFLAGS += -D__OPENDINGUX__
 else ifeq ($(SUBPLATFORM),LINUX)
+    ifeq ($(BITS),32)
+        # A 32-bit readdir can fail with EOVERFLOW on the directory
+        # cookie alone, hiding small game archives on a 64-bit filesystem.
+        COMPILERFLAGS += -D_FILE_OFFSET_BITS=64
+    endif
     # Locate .so files
     LINKERFLAGS += -Wl,-rpath,'$$ORIGIN' -Wl,-z,origin
 endif

@@ -152,6 +152,17 @@ c++ -std=c++14 -O2 -Isource/build/include tests/statestream/reconnect.cpp -o /tm
 NNB_ENET_IPV4ONLY=1 /tmp/nnb-reconnect
 ```
 
+The following test checks unaligned integer fields in packets and archive
+indexes, including adjacent fields like a ZIP entry's offset and size.
+On 32-bit ARM a single misaligned doubleword load can stop a client before
+it finishes joining.
+
+```sh
+c++ -std=c++14 -funsigned-char -O2 -Isource/build/include -fsanitize=alignment -fno-sanitize-recover=alignment \
+    tests/statestream/bytefields.cpp -o /tmp/nnb-bytefields
+/tmp/nnb-bytefields
+```
+
 A result line reads, for example:
 
 ```
