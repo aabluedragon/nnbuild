@@ -686,6 +686,7 @@ extern "C" {
         enet_uint32       windowSize;
         enet_uint32       reliableDataInTransit;
         enet_uint32       copyEpoch, copyBytes;   /* NNBuild: bytes of early copies sent since copyEpoch (their budget) */
+        enet_uint32       joinRoundTripTime;      /* NNBuild: fastest measured ACK at join, without the 500 ms initial bias */
         enet_uint16       outgoingReliableSequenceNumber;
         ENetList          acknowledgements;
         ENetList          sentReliableCommands;
@@ -2304,6 +2305,8 @@ extern "C" {
         peer->lastReceiveTime = host->serviceTime;
         peer->earliestTimeout = 0;
         roundTripTime = ENET_TIME_DIFFERENCE(host->serviceTime, receivedSentTime);
+        if (roundTripTime < peer->joinRoundTripTime)
+            peer->joinRoundTripTime = roundTripTime;
 
         enet_peer_throttle(peer, roundTripTime);
         peer->roundTripTimeVariance -= peer->roundTripTimeVariance / 4;
@@ -3915,6 +3918,7 @@ extern "C" {
         peer->lastRoundTripTimeVariance     = 0;
         peer->highestRoundTripTimeVariance  = 0;
         peer->roundTripTime                 = ENET_PEER_DEFAULT_ROUND_TRIP_TIME;
+        peer->joinRoundTripTime             = ENET_PEER_DEFAULT_ROUND_TRIP_TIME;
         peer->roundTripTimeVariance         = 0;
         peer->mtu                           = peer->host->mtu;
         peer->reliableDataInTransit         = 0;

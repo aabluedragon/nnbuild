@@ -53,13 +53,20 @@ static bool Ahead_CanReach(int i, vec3_t const &at)
     // (724) between checks. Large solid sprites can touch us sooner.
     // Fire and Use always request prediction regardless of distance.
     auto const &s = sprite[i];
-    int const range = (s.cstat & CSTAT_SPRITE_BLOCK) ? max(896, 256 + (s.clipdist << 2)) : 896;
-    return FindDistance2D(s.x - at.x, s.y - at.y) < range;
+    int const distance = FindDistance2D(s.x - at.x, s.y - at.y);
+    int const contact = 256 + (s.clipdist << 2);
+    if (distance >= ((s.cstat & CSTAT_SPRITE_BLOCK) ? max(896, contact) : 896))
+        return false;
+    // The scripts mark switches (dryers, bathroom fixtures, etc.). They
+    // react to Use or a hit, not a walk past them. Pushable props use
+    // physical contact, unlike items collected from retrieval distance.
+    if (s.cstat & CSTAT_SPRITE_BLOCK && Gv_GetVarByLabel("actor_moveable", 0, i, myconnectindex) == 1)
+        return distance < contact;
+    if ((s.cstat & (CSTAT_SPRITE_INVISIBLE | CSTAT_SPRITE_BLOCK)) == CSTAT_SPRITE_INVISIBLE)
+        return false;
+    return Gv_GetVarByLabel("actor_switch", 0, i, myconnectindex) != 1;
 }
 
-#define NNB_AHEAD_KEYS                                                                                                                 \
-    (BIT(SK_FIRE) | BIT(SK_OPEN) | BIT(SK_QUICK_KICK) | BIT(SK_INVENTORY) | BIT(SK_MEDKIT) | BIT(SK_HOLODUKE) | BIT(SK_JETPACK)      \
-     | BIT(SK_STEROIDS) | BIT(SK_NIGHTVISION))
 #define NNB_AHEAD_EXTKEYS EXTBIT_ALTFIRE
 
 #include "nnbahead_eduke.h"

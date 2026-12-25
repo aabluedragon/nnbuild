@@ -1210,6 +1210,10 @@ static int S_PlaySound3DImpl(int num, int spriteNum, const vec3_t& pos, SoundPla
 
     if (EDUKE32_PREDICT_FALSE(!S_SoundIsValid(sndNum)))
     {
+        // Fury's swing-door script passes a zero hitag for an optional
+        // closing sound. Keep EVENT_SOUND remapping and defined slot 0.
+        if (FURY && sndNum == 0 && num == 0 && !S_SoundIsDefined(0))
+            return -1;
         LOG_F(WARNING, "Invalid sound #%d", sndNum);
         return -1;
     }

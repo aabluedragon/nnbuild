@@ -1936,6 +1936,52 @@ int main()
     NNB_AsyncCatchUp(&owed, 1, next, 10, 40, 32, read, verifyWrap, Movement{});
     assert(next == 10 && rows == 10 && read(0).movement == 7);
 
+    // At 220 ms a newly joined client ticking at 30 Hz can otherwise
+    // spend several seconds having every real input arrive late. The
+    // first sample must be fresh. No copied turns, shots or movement.
+    {
+        assert(NNB_AsyncInitialLead(-1, 30) == 0);
+        assert(NNB_AsyncInitialLead(0, 30) == 2);
+        assert(NNB_AsyncInitialLead(1, 40) == 2);
+        assert(NNB_AsyncInitialLead(500, 30) == 0);
+        assert(NNB_AsyncInitialLead(350, 40) == 12);
+        nnb_asyncowed_t first{};
+        int made = 448, count = 0;
+        auto neutral = [&](int t, Input &in) {
+            assert(t == 448 + count && in.movement == 0 && in.buttons == 0);
+            in.buttons = -1;  // test a game-specific neutral sentinel
+            ++count;
+        };
+        int const lead = NNB_AsyncInitialLead(220, 30);
+        NNB_AsyncCatchUp(&first, 1, made, 448, 448, 32, read, neutral, Movement{}, lead);
+        assert(count == 9 && made == 457 && read(456).buttons == -1 && read(456).movement == 0);
+        NNB_AsyncCatchUp(&first, 1, made, 452, 455, 32, read, neutral, Movement{}, lead);
+        assert(count == 9 && made == 457); // never pad a running match
+        NNB_AsyncOwedReset(&first);
+        made = 0;
+        NNB_AsyncCatchUp(&first, 1, made, 0, 0, 32, read, neutral, Movement{}, lead);
+        assert(made == 0); // level start
+
+        // A slow baseline can arrive after more than two batches.
+        // Neither the catch-up rows nor the normal samples interleaved
+        // with them should abandon or restart the initial lead.
+        Input longRing[128]{};
+        auto entry = [&](int t) -> Input & { return longRing[t % 128]; };
+        count = 0;
+        made = 448;
+        for (int i = 0; i < 2; ++i)
+        {
+            NNB_AsyncCatchUp(&first, 1, made, 448, 487, 128, entry, neutral, Movement{}, lead);
+            assert(first.starting && count == i * 17 + 16);
+            NNB_AsyncOwedMade(&first, 1, &entry(made++), true, Input{}, Movement{});
+            ++count;
+        }
+        NNB_AsyncCatchUp(&first, 1, made, 452, 487, 128, entry, neutral, Movement{}, lead);
+        assert(!first.starting && made == 487 + lead && count == 48);
+        NNB_AsyncCatchUp(&first, 1, made, 461, 490, 128, entry, neutral, Movement{}, lead);
+        assert(!first.starting && made == 487 + lead && count == 48);
+    }
+
     nnb_asyncbase_t history{};
     NNB_AsyncBaseReset(&history);
     Aim turn{{-60, 12}}, standIn{};

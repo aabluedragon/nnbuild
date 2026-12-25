@@ -541,6 +541,27 @@ static void HostWatchPlayers(void)
 // the match in the same state, and has to leave it in the same state: nothing
 // here may depend on which computer it runs on.
 // ---------------------------------------------------------------------------
+// A player's simulation state and its network queue live in the same
+// structure. Spawning its body or loading a snapshot must not discard
+// inputs which are already queued on this machine.
+struct SlotInputs
+{
+    SW_PACKET fifo[MOVEFIFOSIZ];
+    unsigned int end;
+
+    void save(int slot)
+    {
+        memcpy(fifo, Player[slot].inputfifo, sizeof(fifo));
+        end = Player[slot].movefifoend;
+    }
+
+    void restore(int slot) const
+    {
+        memcpy(Player[slot].inputfifo, fifo, sizeof(fifo));
+        Player[slot].movefifoend = end;
+    }
+};
+
 static void SW_NetAdmitPlayer(int slot, const char *name, int color, int autoRun)
 {
     PLAYERp const pp = Player + slot;
@@ -979,7 +1000,13 @@ void SW_NetBeforeTick(void)
             LOG_F(WARNING, "Late join: the match could not be sent to slot %d", slot);
         s_admit.slot = LJ_NOBODY;   // (the host runs no tick again)
     }
+    // SW_NetStartSlotInputs has already started this stream. Clearing
+    // its cursor would make the host synthesize every input since tick
+    // zero and existing clients lose the newcomer's first packets.
+    SlotInputs incoming;
+    incoming.save(slot);
     SW_NetAdmitPlayer(slot, admit.name, admit.color, admit.autoRun);
+    incoming.restore(slot);
     SW_SyncResetAt((int32_t)movefifoplc + MOVEFIFOSIZ);   // the checks of the match start again a while on, as after a restart
     StreamFloor((int32_t)admit.tick);   // no late state of before it (it has no newcomer in it)
     SW_DemoCut();       // (a demo being recorded: a key at this tick, the newcomer in it)
@@ -1878,8 +1905,7 @@ struct ResyncOwn
 {
     struct
     {
-        SW_PACKET fifo[MOVEFIFOSIZ];
-        unsigned int end;
+        SlotInputs inputs;
         int ready;
         // The voices of this computer's sound that a player's words and the
         // nuke's countdown are heard on.
@@ -1911,8 +1937,7 @@ struct ResyncOwn
     {
         for (int i = 0; i < MAX_SW_PLAYERS_REG && inputs; i++)
         {
-            memcpy(kept[i].fifo, Player[i].inputfifo, sizeof(kept[i].fifo));
-            kept[i].end = Player[i].movefifoend;
+            kept[i].inputs.save(i);
             kept[i].ready = Player[i].playerreadyflag;
         }
         for (int i = 0; i < MAX_SW_PLAYERS_REG; i++)
@@ -1955,8 +1980,7 @@ struct ResyncOwn
     {
         for (int i = 0; i < MAX_SW_PLAYERS_REG && inputs; i++)
         {
-            memcpy(Player[i].inputfifo, kept[i].fifo, sizeof(kept[i].fifo));
-            Player[i].movefifoend = kept[i].end;
+            kept[i].inputs.restore(i);
             Player[i].playerreadyflag = kept[i].ready;
         }
         for (int i = 0; i < MAX_SW_PLAYERS_REG; i++)

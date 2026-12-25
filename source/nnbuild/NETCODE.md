@@ -668,6 +668,19 @@ input FIFO (Duke `oldnet.cpp`, RR `net.cpp`, SW `network.cpp`, Blood
   newest row. A short click would otherwise fire for the whole catch-up
   interval, long enough to predict a second shot. Triggers already held
   stay down for every row, including when another trigger is pressed.
+- **Starting a live join.** The host keeps sending ticks while the joining
+  player loads the level and the first snapshot. `NNB_AsyncCatchUp` accounts
+  for those inputs in batches of at most 16. The first batch can finish
+  before the backlog does, so the client remembers that it still needs to
+  establish its lead. It uses the shortest measured acknowledgement time
+  on this connection. The transport's rolling average starts at 500 ms
+  and takes too long to settle on a LAN. The extra rows contain no
+  movement, shots or turns. Shadow Warrior supplies the current heading
+  and PowerSlave uses its empty item value. The ordinary lead reports take
+  over once the first real inputs are in flight.
+  Shadow Warrior also preserves the newcomer's network queue across player
+  initialization. That queue is part of the player structure and already
+  contains ticks when the player enters the simulation.
 - **Timing.** In the byte that lockstep uses for the lag, the host reports
   each player's **lead**: by how many ticks its inputs arrived before the host
   sent their ticks (the least of a report's stretch; when some came late, the
@@ -1555,6 +1568,23 @@ run, so it is never drawn from it (`mayShow`).
 - **Floors drawn ahead carry what stands on them** (`NNB_AheadFloorMoved`,
   `NNB_AheadViewFloorMoved`): the player's view on a lift it started, and the
   match's sprites on it.
+- **Moving doors and trains.** The `worldView` callback asks the scheduler
+  to keep simulating geometry that can carry the camera. Near a swinging
+  or sliding door, the movement predictor otherwise tests every pending
+  step against the same confirmed wall. Duke and Redneck use the player's
+  position from the same two simulation ticks as the moving walls. They
+  keep doing so until the match has caught up with the swing, even if a
+  fast door has already stopped locally. Shadow Warrior follows the same
+  principle while boarding a moving sector, riding it and stepping off.
+  `NNB_AheadTouchGeometry` includes the shared portal endpoints on the
+  neighboring side.
+- **Projectiles crossing stacked rooms.** Blood's paired links translate
+  the room coordinates. `NNB_ZpLinkSample` measures movement relative to
+  each side's plane. If the last two samples span a crossing, the rendered
+  missile can continue in the new room until the next sample arrives.
+  Connected YAX sectors share coordinates, so `NNB_ZpYaxSample` walks
+  their common planes to select the sector containing the interpolated
+  point. An unrelated teleport still switches directly between samples.
 - **A state load is not a reset** (`NNB_AheadHold`): when the match goes back
   a few ticks to take the host's state, what the run showed stays and the next
   run goes on from it; only a new level or game resets it.

@@ -43,9 +43,6 @@ static bool Ahead_NotNow(void)
 static bool Ahead_IsBomb(int i) { return sprite[i].picnum == HEAVYHBOMB; }
 static bool Ahead_CanReach(int, vec3_t const &) { return true; }
 
-#define NNB_AHEAD_KEYS                                                                                                                 \
-    (BIT(SK_FIRE) | BIT(SK_OPEN) | BIT(SK_QUICK_KICK) | BIT(SK_INVENTORY) | BIT(SK_MEDKIT) | BIT(SK_HOLODUKE) | BIT(SK_JETPACK)      \
-     | BIT(SK_STEROIDS) | BIT(SK_NIGHTVISION))
 #define NNB_AHEAD_EXTKEYS 0
 
 #include "nnbahead_eduke.h"

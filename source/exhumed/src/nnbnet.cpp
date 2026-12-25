@@ -4385,14 +4385,25 @@ void ExNet_PublishAsyncInputs(void)
         s_inputTaken = 0;
         if (!ExNet_IsServer())
         {
-            NNB_AsyncCatchUp(&s_asyncOwed, EXNET_OWED_N, s_sendTick, (int32_t)s_netTick, (int32_t)s_tickEnd,
+            uint32_t const end = s_freeze.on ? min(s_levelTick, (uint32_t)s_freeze.tick) : s_levelTick;
+            uint32_t const received = min(s_tickEnd, end);
+            int const lead = NNB_AsyncInitialLead(mmulti_slotjoinrtt(connecthead), EXNET_TICKS_A_SECOND);
+            NNB_AsyncCatchUp(&s_asyncOwed, EXNET_OWED_N, s_sendTick, (int32_t)s_netTick, (int32_t)received,
                              EXNET_RINGMASK + 1,
-                             [](int32_t t) -> PlayerInput & { return s_ring[myconnectindex][t & EXNET_RINGMASK]; },
-                             [](int32_t tick, PlayerInput in) {
+                             [](int32_t t) -> PlayerInput & {
+                                 // PowerSlave predicts from a separate local ring. As for a
+                                 // regular sample, copy a confirmed input if it arrived
+                                 // first, and put future neutral inputs in that same ring.
+                                 auto &mine = s_mine[t & EXNET_RINGMASK];
+                                 if ((uint32_t)t < s_tickEnd)
+                                     mine = s_ring[myconnectindex][t & EXNET_RINGMASK];
+                                 return mine;
+                             },
+                             [](int32_t tick, PlayerInput &in) {
                                  in.nItem = -1;
                                  ExNet_SendClientInput(tick, in);
-                             }, ExNet_Owed{});
-            if (s_sendTick >= s_levelTick || (s_freeze.on && s_sendTick >= (uint32_t)s_freeze.tick))
+                             }, ExNet_Owed{}, (int)min((uint32_t)lead, end - received));
+            if (s_sendTick >= end)
                 return;
         }
         uint32_t const n = s_sendTick++;

@@ -4,13 +4,14 @@ one large square room with nothing in it to hide behind, four places to
 start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
-Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway]
+Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--swing|--rr-swing]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
 The Redneck variant provides flat ground with no pickups for movement tests.
 The launch variant gives each player rockets and a clear flight to the east.
 The subway variants start the players on a car making four right turns.
+The swing variants start a player in the sweep of a hinged sector door.
 """
 import struct, sys
 
@@ -18,8 +19,9 @@ HALF = 32000            # the room reaches this far from its middle each way
 STARTS = [(-6000, -6000), (6000, -6000), (6000, 6000), (-6000, 6000)]
 card_test = sys.argv[2:] == ["--card"]
 wall_test = card_test or sys.argv[2:] == ["--wall"]
-rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"])
+rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"], ["--rr-swing"])
 subway = sys.argv[2:] in (["--subway"], ["--rr-subway"])
+swing = sys.argv[2:] in (["--swing"], ["--rr-swing"])
 launch = sys.argv[2:] == ["--launch"]
 if launch:
     HALF = 13000
@@ -32,22 +34,39 @@ FLOOR, CEILING, WALL = 0, -(160 << 8), 0
 if rr_test:
     APLAYER, WALL = 3845, 1851
 
-def sector(start=0, count=4, extra=-1):
+def sector(start=0, count=4, extra=-1, floor=FLOOR, lotag=0):
     # wallptr, wallnum, ceilingz, floorz, ceilingstat, floorstat,
     # ceilingpicnum, ceilingheinum, ceilingshade, ceilingpal, ceilingxpan, ceilingypan,
     # floorpicnum, floorheinum, floorshade, floorpal, floorxpan, floorypan,
     # visibility, filler, lotag, hitag, extra
-    return struct.pack("<hhiihhhhbBBBhhbBBBBBhhh", start, count, CEILING, FLOOR, 0, 0, WALL, 0, 0, 0, 0, 0, WALL, 0, 0, 0, 0, 0, 0, 0, 0, 0, extra)
+    return struct.pack("<hhiihhhhbBBBhhbBBBBBhhh", start, count, CEILING, floor, 0, 0, WALL, 0, 0, 0, 0, 0, WALL, 0, 0, 0, 0, 0, 0, 0, lotag, 0, extra)
 
 def wall(x, y, point2, other=-1, sect=-1):
     # x, y, point2, nextwall, nextsector, cstat, picnum, overpicnum, shade, pal,
     # xrepeat, yrepeat, xpanning, ypanning, lotag, hitag, extra
     return struct.pack("<iihhhhhhbBBBBBhhh", x, y, point2, other, sect, 0, WALL, 0, 0, 0, 8, 8, 0, 0, 0, 0, -1)
 
-def sprite(x, y, picnum, ang=0, sect=0, lotag=0):
+def sprite(x, y, picnum, ang=0, sect=0, lotag=0, z=FLOOR):
     # x, y, z, cstat, picnum, shade, pal, clipdist, filler, xrepeat, yrepeat,
     # xoffset, yoffset, sectnum, statnum, ang, owner, xvel, yvel, zvel, lotag, hitag, extra
-    return struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, FLOOR, 0, picnum, 0, 0, 32, 0, 32, 32, 0, 0, sect, 0, ang, -1, 0, 0, 0, lotag, 0, -1)
+    return struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, z, 0, picnum, 0, 0, 32, 0, 32, 32, 0, 0, sect, 0, ang, -1, 0, 0, 0, lotag, 0, -1)
+
+if swing:
+    start = (-232, -196)
+    corners = [(-4096, -4096), (4096, -4096), (4096, 4096), (-4096, 4096)]
+    door = [(0, -370), (60, -370), (60, 250), (0, 250)]
+    top = -(80 << 8)
+    walls = [wall(x, y, (i+1)%4) for i, (x, y) in enumerate(corners)]
+    walls += [wall(*door[-i], 4+(i+1)%4, 11-i, 1) for i in range(4)]
+    walls += [wall(*door[i], 8+(i+1)%4, 7-i, 0) for i in range(4)]
+    sprites = [sprite(*start, APLAYER), sprite(8, -360, 1, ang=512, sect=1, lotag=11, z=top)]
+    out = struct.pack("<iiiihhH", 7, *start, FLOOR - (40 << 8), 0, 0, 2)
+    out += sector(0, 8) + sector(8, 4, extra=64, floor=top, lotag=23)
+    out += struct.pack("<H", len(walls)) + b"".join(walls)
+    out += struct.pack("<H", len(sprites)) + b"".join(sprites)
+    with open(sys.argv[1], "wb") as file:
+        file.write(out)
+    sys.exit(0)
 
 if subway:
     def square(size, x=0, y=0):

@@ -1938,7 +1938,7 @@ void netGetInput(GINPUT const &sample, int rows)
                          [](int32_t tick, GINPUT const &in) {
                              s_walkAim.record(tick, in.q16turn);
                              netSendClientInput(in);
-                         }, netOwed{});
+                         }, netOwed{}, NNB_AsyncInitialLead(gNetENetPeer ? (int)gNetENetPeer->joinRoundTripTime : -1, kTicsPerSec));
     GINPUT made;
     GINPUT &input = asyncPlayer && gNetFifoHead[myconnectindex] < gNetFifoHead[connecthead] ? made
                     : gFifoInput[gNetFifoHead[myconnectindex]&255][myconnectindex];

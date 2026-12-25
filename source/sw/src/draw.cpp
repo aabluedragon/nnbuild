@@ -2541,12 +2541,18 @@ drawscreen(PLAYERp pp)
         }
         tsectnum = pp->cursectnum;
         updatesectorz(tx, ty, tz, &tsectnum);
-        // NNBuild: the view the match run ahead has, when this player's
-        // newest inputs move what it is on (net_ahead.cpp).
-        SWBOOL SW_AheadView(int *x, int *y, int *z, fix16_t *q16ang, fix16_t *q16horiz, short *sect);
+    }
+
+    // The local player may have stepped onto a moving sector in prediction
+    // before the match's player has reached it.
+    SWBOOL SW_AheadView(int *x, int *y, int *z, fix16_t *q16ang, fix16_t *q16horiz, short *sect, int &bob);
+    int runBob = 0;
+    bool const runView = pp == Player + myconnectindex &&
+        SW_AheadView(&tx, &ty, &tz, &tq16ang, &tq16horiz, &tsectnum, runBob);
+    if (runView || pp->sop_riding || pp->sop_control)
+    {
         // On a lift this player has started, the view rides it as it is drawn
         // (zero ping, NNB_AheadFloorMoved).
-        bool const runView = pp == Player + myconnectindex && SW_AheadView(&tx, &ty, &tz, &tq16ang, &tq16horiz, &tsectnum);
         if (pp == Player + myconnectindex && !runView)
             tz += NNB_AheadViewFloorMoved(tsectnum, tx, ty, tz);
         // Testing aid: NNB_VIEWLOG=1 prints this player's view, picture by
@@ -2602,9 +2608,8 @@ drawscreen(PLAYERp pp)
 
     if (!TEST(pp->Flags, PF_VIEW_FROM_CAMERA|PF_VIEW_FROM_OUTSIDE))
     {
-        tz += bob_amt;
-        tz += PedanticMode ? camerapp->bob_z :
-                             camerapp->obob_z + mulscale16(camerapp->bob_z - camerapp->obob_z, viewsmoothratio);
+        tz += runView ? runBob : bob_amt + (PedanticMode ? camerapp->bob_z :
+                             camerapp->obob_z + mulscale16(camerapp->bob_z - camerapp->obob_z, viewsmoothratio));
 
         // recoil only when not in camera
         //tq16horiz = tq16horiz + fix16_from_int(camerapp->recoil_horizoff);
@@ -2645,6 +2650,9 @@ drawscreen(PLAYERp pp)
                         tx, ty, tz, tq16ang, tq16horiz, movefifoplc, PredictCursor());
     if (pp == Player + myconnectindex && viewtrace_file())
     {
+        // Compare the rendered path with this same player's confirmed
+        // position when the match reaches the predicted tick.
+        fprintf(viewtrace_file(), "B %d %d %d %d\n", (int)movefifoplc, pp->posx, pp->posy, pp->sop_riding != nullptr);
         short pnum;
         TRAVERSE_CONNECT(pnum)
         {

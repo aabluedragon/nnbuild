@@ -1788,6 +1788,8 @@ void Net_EaseCamera(vec3_t *pos, int ratio, fix16_t &ang, fix16_t &horiz, int16_
     // RR moves both positions to the end of the train step, but keeps
     // the previous heading until another local input has been predicted.
     s_trainView.draw(sect, *pos, g_rrPredict.cursor > movefifoplc ? &ang : nullptr);
+    if (Net_AheadDoorPosition(*pos, sect))
+        NNB_PredictEaseStop(&s_viewEase);
     nnb_viewpath_t const path{pos->x, pos->y};
     NNB_PredictEase(&s_viewEase, now, nullptr, nullptr, 1024, 64 << 8, &pos->x, &pos->y, &pos->z);
     if (p->dead_flag || p->transporter_hold)
@@ -2756,7 +2758,8 @@ void Net_GetInput(int rows)
         NNB_AsyncCatchUp(&s_asyncOwed, NNB_ASYNC_OWED_N, g_player[myconnectindex].movefifoend, movefifoplc,
                          g_player[connecthead].movefifoend, MOVEFIFOSIZ,
                          [](int32_t t) -> input_t & { return inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex]; },
-                         [](int32_t, input_t const &in) { Net_SendClientInput(&in); }, Net_Owed{});
+                         [](int32_t, input_t const &in) { Net_SendClientInput(&in); }, Net_Owed{},
+                         NNB_AsyncInitialLead(g_netClientPeer ? (int)g_netClientPeer->joinRoundTripTime : -1, REALGAMETICSPERSEC));
 
     if (RRRA && g_player[myconnectindex].ps->on_motorcycle)
         P_GetInputMotorcycle(myconnectindex);

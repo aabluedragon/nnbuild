@@ -180,8 +180,35 @@ The SW "before" range for "other back" is over the runs made: how often the
 game's ticks fell halfway through the input clock's count depends on how the
 two computers' clocks happen to line up.
 
-Other settings: `PR_LOSS` (percent), `PR_ROLE=host` (the host plays and is
+Other settings include `PR_LOSS` (percent), `PR_ROLE=host` (the host plays and is
 measured), `PR_SCRIPT=roam` (a minute of walking about the level),
 `PR_SW_RULES` (SW's whole `-autonet` rules), `PR_VERBOSE=1` (a line per key),
-`PR_WORK`, `NNB_BIN`.
+`PR_WORK` and `NNB_BIN`.
+
+Use `PR_SCRIPT=turn PR_VISITOR=1` to join a second client during a
+held turn. In an asynchronous Shadow Warrior match the test also checks
+the host's first input report for each joining slot. The number of
+substitute inputs must fit the time since that player joined.
+
+Use `PR_SCRIPT=boarding` with Shadow Warrior shareware on the first level,
+23 seconds at 120 FPS with `PR_HOSTOPT=--zeroping=all`. This test compares the
+camera's path with the confirmed player positions at the same ticks as
+the player steps onto the train, rides it and steps off. It requires samples
+of all three phases and permits 16 map units of error. Try
+`PR_DELAYS="0 40 75 120" PR_JITTER=25 PR_LOSS=2`.
+
+Use `PR_SCRIPT=swing` with Duke or Redneck and `PR_HOSTOPT=--zeroping=all`.
+The generated room puts the player next to a swinging door. The test
+opens it, strafes against the moving panel, then backs away. It checks
+the initial push and limits the camera displacement per frame throughout
+the swing and the return to normal movement. At
+`PR_DELAYS="35 70 110 150" PR_JITTER=25 PR_LOSS=2` the door can even
+finish opening locally before the server reports that it started.
+
+For Ion Fury and Aftershock, run
+`NNB_FURY="/path/to/game" PR_SCRIPT=sway PR_DELAYS="0 90" PR_JITTER=8 tests/sw/prediction.sh ionfury`.
+The player starts and stops four times. The test requires at least three
+measurable starts and a median of at most 200 ms from a walking key to
+the first movement of the gun. This allows time for the player to reach
+the game's speed threshold, while detecting a wait for server confirmation.
 

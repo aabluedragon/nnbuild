@@ -780,6 +780,8 @@ void Net_EaseCamera(vec3_t &pos, int16_t &sectnum, fix16_t &ang, fix16_t &horiz)
     // With no pending input p.opos and p.pos include the train step already.
     if (g_dukePredict.cursor > movefifoplc)
         g_trainView.draw(sectnum, pos, &ang);
+    if (Net_AheadDoorPosition(pos, sectnum))
+        NNB_PredictEaseStop(&g_predictionEase);
     nnb_viewpath_t const path{pos.x, pos.y};
     NNB_PredictEaseCamera(&g_predictionEase, now, &pos.x, &pos.y, &pos.z, &sectnum);
     if (predictedPlayer.dead_flag || predictedPlayer.transporter_hold || predictedPlayer.newowner >= 0)
@@ -1265,6 +1267,10 @@ void Net_BeginFuryDraw(void)
     furyDrawPlayer.rotscrnang = v.rotscrnang; furyDrawPlayer.orotscrnang = v.orotscrnang;
     furyDrawPlayer.cursectnum = v.cursectnum;
     furyDrawPlayer.bobposx = v.bobposx; furyDrawPlayer.bobposy = v.bobposy;
+    // Walking drives both the view and the gun. Using the last confirmed
+    // sway here makes the gun start and stop a round trip after the view.
+    furyDrawPlayer.bobcounter = v.bobcounter;
+    furyDrawPlayer.weapon_sway = v.weapon_sway;
     furyDrawPlayer.pyoff = v.pyoff; furyDrawPlayer.opyoff = v.opyoff;
     furyDrawPlayer.truefz = v.truefz; furyDrawPlayer.truecz = v.truecz;
     furyDrawPlayer.on_ground = v.on_ground; furyDrawPlayer.spritebridge = v.spritebridge; furyDrawPlayer.sbs = v.sbs;

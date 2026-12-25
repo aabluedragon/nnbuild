@@ -64,8 +64,55 @@ struct AheadView
     fix16_t q16ang, q16horiz;
     short sect;
     bool onObject;
+    int bob;
 };
 static AheadView s_view[2], s_comparedView;
+
+// A train can reach us before the server sees our next step. Start sampling
+// while it approaches so both ends of that step include the moving floor.
+static SECTOR_OBJECT const *Ahead_Train(PLAYERp pp)
+{
+    if (pp->sop_riding)
+        return pp->sop_riding;
+    if (pp->sop_control)
+        return nullptr;
+    for (auto const &so : SectorObject)
+    {
+        if (SO_EMPTY(&so) || !so.vel || TEST(so.flags, SOBJ_OPERATIONAL))
+            continue;
+        if (klabs(so.xmid - pp->posx) <= 4096 && klabs(so.ymid - pp->posy) <= 4096)
+            return &so;
+    }
+    return nullptr;
+}
+
+static bool Ahead_WorldView()
+{
+    PLAYERp const pp = Player + myconnectindex;
+    return (NNB_ZpShown() & NNB_ZPF_ENVIRONMENT) && (pp->sop_control || Ahead_Train(pp));
+}
+
+// An automatic vehicle follows its track with or without the player's
+// input, so it can be identical in both passes. Draw the walls on *both*
+// sides of its portals and the attached sprites at the rider's tick.
+static void Ahead_RecordTrain(SECTOR_OBJECT const &so)
+{
+    auto &a = NNB_Ahead();
+    for (int j = 0; j < so.num_sectors && j < MAX_SO_SECTOR; ++j)
+    {
+        int const i = so.sector[j];
+        if ((unsigned)i >= (unsigned)numsectors)
+            continue;
+        NNB_AheadTouchGeometry(a, i);
+    }
+    for (int i : so.sp_num)
+    {
+        if (i < 0)
+            break;
+        if ((unsigned)i < MAXSPRITES && sprite[i].statnum < MAXSTATUS && !(sprite[i].cstat & 32768))
+            NNB_AheadTouchSprite(a, i);
+    }
+}
 
 static void Ahead_Record(int stage, bool without)
 {
@@ -80,22 +127,30 @@ static void Ahead_Record(int stage, bool without)
     v.x = pp->posx, v.y = pp->posy, v.z = pp->posz;
     v.q16ang = pp->q16ang, v.q16horiz = pp->q16horiz;
     v.sect = pp->cursectnum;
-    v.onObject = pp->sop_riding || pp->sop_control;
+    auto const *train = (NNB_ZpShown() & NNB_ZPF_ENVIRONMENT) ? Ahead_Train(pp) : nullptr;
+    if (!without && train)
+        Ahead_RecordTrain(*train);
+    v.onObject = train || pp->sop_control;
+    v.bob = pp->bob_amt + pp->bob_z;
     if (!without && stage == 1)
         s_comparedView = NNB_Ahead().haveWithout ? comparison : AheadView{};
 }
 
 // From the view of the run: on a vehicle or a turret that this player's
 // newest inputs move.
-SWBOOL SW_AheadView(int *x, int *y, int *z, fix16_t *q16ang, fix16_t *q16horiz, short *sect)
+SWBOOL SW_AheadView(int *x, int *y, int *z, fix16_t *q16ang, fix16_t *q16horiz, short *sect, int &bob)
 {
     auto const &a = NNB_Ahead();
     AheadView const &v0 = s_view[0], &v1 = s_view[1], &w = s_comparedView;
-    if (!a.drawing || !v0.have || !v1.have || !v0.onObject || !v1.onObject)
+    PLAYERp const pp = Player + myconnectindex;
+    // Keep using the same clock through boarding and dismounting. When the
+    // newest input steps off the car the match can still be ten ticks back
+    // on board. Switching then plays the last part of the ride twice.
+    if (!a.drawing || !v0.have || !v1.have || !(pp->sop_riding || v0.onObject || v1.onObject))
         return FALSE;
     // (Only while the inputs not played yet make a difference: then the
     // world is drawn as the run has it as well.)
-    if (w.have && w.x == v1.x && w.y == v1.y && w.z == v1.z && w.q16ang == v1.q16ang && w.q16horiz == v1.q16horiz)
+    if (pp->sop_control && !pp->sop_riding && w.have && w.x == v1.x && w.y == v1.y && w.z == v1.z && w.q16ang == v1.q16ang && w.q16horiz == v1.q16horiz)
         return FALSE;
     int const s = a.smooth;
     {
@@ -108,6 +163,7 @@ SWBOOL SW_AheadView(int *x, int *y, int *z, fix16_t *q16ang, fix16_t *q16horiz, 
     *x = NNB_AheadBlend(v0.x, v1.x, s);
     *y = NNB_AheadBlend(v0.y, v1.y, s);
     *z = NNB_AheadBlend(v0.z, v1.z, s);
+    bob = NNB_AheadBlend(v0.bob, v1.bob, s);
     fix16_t const turn = ((v1.q16ang + fix16_from_int(1024) - v0.q16ang) & 0x7FFFFFF) - fix16_from_int(1024);
     *q16ang = NORM_Q16ANGLE(v0.q16ang + (fix16_t)NNB_AheadBlend(0, turn, s));
     *q16horiz = NNB_AheadBlend(v0.q16horiz, v1.q16horiz, s);
@@ -148,7 +204,7 @@ static int Ahead_PlayerOf(int i)
 static int Ahead_Intent(int32_t from, int32_t to)
 {
     PLAYERp const pp = Player + myconnectindex;
-    if (pp->sop_riding || pp->sop_control)
+    if (pp->sop_control)
         return NNB_AHEAD_WHY_KEYS;
     uint32_t const keys = BIT(SK_SHOOT) | BIT(SK_OPERATE) | BIT(SK_SPACE_BAR) | BIT(SK_INV_USE) | SK_INV_HOTKEY_MASK;
     bool moving = false;
@@ -166,7 +222,6 @@ static int Ahead_Intent(int32_t from, int32_t to)
 static bool Ahead_Nearby()
 {
     PLAYERp const pp = Player + myconnectindex;
-    int const me = Ahead_Me();
     for (int stat : { STAT_ITEM, STAT_ENEMY, STAT_ENEMY_SKIP4 })
         for (int i = headspritestat[stat]; i >= 0; i = nextspritestat[i])
             if (klabs(sprite[i].x - pp->posx) < 1280 && klabs(sprite[i].y - pp->posy) < 1280)
@@ -210,12 +265,10 @@ static uint64_t Ahead_SpriteHash(int i, uint64_t h)
     USERp const u = User[i];
     if (!u)
         return h;
-    struct
-    {
-        int health, flags, flags2;
-        intptr_t state, action;
-        short waitTics;
-    } const own = { u->Health, u->Flags, u->Flags2, (intptr_t)u->State, (intptr_t)u->ActorActionFunc, u->WaitTics };
+    // Hash only defined bytes. The padding around the pointers and after
+    // WaitTics in a temporary struct varied between the two runs.
+    intptr_t const own[] = { (intptr_t)u->Health, (intptr_t)u->Flags, (intptr_t)u->Flags2,
+                             (intptr_t)u->State, (intptr_t)u->ActorActionFunc, (intptr_t)u->WaitTics };
     return NNB_AheadHashBytes(&own, sizeof(own), h);
 }
 
@@ -241,7 +294,7 @@ static vec3_t Ahead_LaunchStep(int i)
 static nnb_aheadgame_t const g_swAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Intent, Ahead_Nearby, Ahead_Analyze, Ahead_PlaySound,
     nullptr, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen,
-    nullptr, 120 / synctics, nullptr, Ahead_LaunchStep,
+    nullptr, 120 / synctics, nullptr, Ahead_LaunchStep, Ahead_WorldView,
 };
 
 // Right after a picture (the main loop): the second part of a run.

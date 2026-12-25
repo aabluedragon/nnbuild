@@ -7,6 +7,10 @@
 #include <assert.h>
 
 int16_t numsectors = 5;
+static sectortype rooms[5]{};
+sectortype *sector = rooms;
+int32_t getceilzofslopeptr(usectorptr_t s, int32_t, int32_t) { return s->ceilingz; }
+int32_t getflorzofslopeptr(usectorptr_t s, int32_t, int32_t) { return s->floorz; }
 static spritetype spriteStorage[MAXSPRITES] = {};
 spritetype *sprite = spriteStorage;
 nnb_zeroping_t g_nnbZp = {};
@@ -119,7 +123,8 @@ static void checkLaunch()
     assert(NNB_AheadFlightPose(a, 1, t) && t.x == 960);
     wallX = 980;
     a.pictureTime += 10;
-    assert(NNB_AheadFlightPose(a, 1, t) && t.x >= 976 && t.x < wallX);
+    for (int frame = 0; frame < 8; ++frame, a.pictureTime += 8.33)
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == wallX - 1);
     wallX = INT32_MAX;
 
     // Before the hitscan preview has even registered its tile, the
@@ -177,6 +182,22 @@ int main()
     assert(g_nnbZp.catchup[2].pathCount == 2);
     assert(g_nnbZp.catchup[2].path[1].snap == 1);
 
+    // Connected YAX planes use a single coordinate system. A real
+    // upward step can cross both floors and must show the middle room.
+    rooms[0].ceilingz = rooms[1].floorz = 1024;
+    rooms[1].ceilingz = rooms[2].floorz = 0;
+    nnb_zppoint_t const vertical[] = { {0, 0, 1536, 0, 0}, {400, 0, -512, 2, 1} };
+    auto mid = NNB_ZpPathSample(vertical, 2, 32768);
+    assert(mid.x == 200 && mid.z == 512 && mid.sect == 1);
+    assert(NNB_ZpPathSample(vertical, 2, 8192).sect == 0);
+    assert(NNB_ZpPathSample(vertical, 2, 57344).sect == 2);
+    nnb_zppoint_t down;
+    assert(NNB_ZpLinkSample(vertical[1], vertical[0], 32768, down));
+    assert(down.x == 200 && down.z == 512 && down.sect == 1);
+    rooms[1].floorz = 2048;  // no shared plane
+    assert(!NNB_ZpLinkSample(vertical[0], vertical[1], 32768, down));
+    rooms[1].floorz = 1024;
+
     // Blood's E1M1 mortuary uses paired link sprites and translated rooms.
     g_nnbZp.linkedRooms = [](nnb_zppoint_t const &from, nnb_zppoint_t const &to, nnb_zplink_t *link) {
         if (link) *link = { 512, 512, -8192, -12288 };
@@ -197,4 +218,17 @@ int main()
     t.x = room[1].x, t.y = room[1].y, t.z = room[1].z, t.sectnum = room[1].sect;
     NNB_AheadPose(t, room[0].x, room[0].y, room[0].z, room[0].sect, 32768);
     assert(t.sectnum == upper.sect && t.x == upper.x && t.y == upper.y && t.z == upper.z);
+
+    // The next input can arrive after the rocket has cleared the link.
+    // Carry the 598-unit step, not the 86-unit coordinate difference.
+    t.x = room[1].x, t.y = room[1].y, t.z = room[1].z, t.sectnum = room[1].sect;
+    NNB_AheadPose(t, room[0].x, room[0].y, room[0].z, room[0].sect, 98304);
+    assert(t.sectnum == 4 && t.x == 10212 && t.y == 39243 && t.z == -15873);
+    nnb_zppoint_t sample;
+    assert(NNB_ZpLinkSample({9700,39628,-8192,3,0}, room[1], 32768, sample));
+    assert(sample.sect == 4 && sample.z == -13371);
+    // No transform for an unrelated teleport. Never project its offset.
+    t.x = 8100, t.y = 900, t.z = 1001, t.sectnum = 2;
+    NNB_AheadPose(t, 100, 100, 1000, 1, 98304);
+    assert(t.x == 8100 && t.y == 900 && t.z == 1001 && t.sectnum == 2);
 }

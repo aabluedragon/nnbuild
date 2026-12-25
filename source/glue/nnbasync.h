@@ -454,7 +454,7 @@ typedef struct
     int32_t lastAim[2];             // newest input as sampled, before carry
     uint32_t sampled[2];            // running local turn, modulo 2^32
     uint32_t heldFire, newFire;     // trigger buttons of the actual local controls
-    bool haveAim;
+    bool haveAim, starting;        // initial lead can span several bounded input batches
     nnb_movebudget_t walk;
 } nnb_asyncowed_t;
 
@@ -618,6 +618,21 @@ static inline void NNB_AsyncCaptureAim(nnb_poseaim_t &pose, nnb_asyncowed_t cons
     pose.tick = tick;
 }
 
+// A late join starts at a tick the host has already sent. One trip to
+// receive that tick and another to return our first input can cost more
+// than a hundred stand-ins while the periodic clock reports settle. Fill
+// just the initial gap with neutral rows. Never synthesize a pressed key,
+// mouse delta or movement, or adjust an established input clock this way.
+static inline int NNB_AsyncInitialLead(int rttMs, int ticksPerSecond)
+{
+    if (rttMs < 0 || ticksPerSecond <= 0 || rttMs >= 500)
+        return 0;  // 500 ms is also ENet's initial, unmeasured RTT
+    int const travel = (rttMs * ticksPerSecond + 999) / 1000;
+    // Even a measured sub-millisecond LAN link has the host's current
+    // tick and the client's first sampling interval to account for.
+    return travel <= 1 ? NNB_ASYNC_LEAD_HIGH : travel > 10 ? 12 : travel + NNB_ASYNC_LEAD_HIGH;
+}
+
 // A snapshot can pass ticks for which this client never sampled an input
 // (e.g. while rebuilding its renderer). The host counts one input per packet.
 // Account for those ticks in order, preserving the movement the host already
@@ -632,11 +647,13 @@ static inline void NNB_AsyncCaptureAim(nnb_poseaim_t &pose, nnb_asyncowed_t cons
 template <typename Counter, typename Read, typename Send, typename Acc>
 static inline void NNB_AsyncCatchUp(nnb_asyncowed_t *owed, int channels, Counter &next,
                                     int32_t simulated, int32_t received, int ringSize,
-                                    Read read, Send send, Acc acc)
+                                    Read read, Send send, Acc acc, int initialLead = 0)
 {
     int32_t const start = (int32_t)next;
     int64_t const backlog = (int64_t)received - start;
-    int32_t const target = backlog >= NNB_STREAM_JUMP_TICKS && backlog <= ringSize ? received : simulated;
+    bool const joining = (!owed->haveAim || owed->starting) && start > 0 && received > 0 && initialLead > 0;
+    owed->starting = joining;
+    int32_t const target = (joining || backlog >= NNB_STREAM_JUMP_TICKS) && backlog <= ringSize ? received : simulated;
     for (int i = 0; i < 16 && (int32_t)next < target && (int32_t)next < received; ++i)
     {
         auto &row = read((int32_t)next);
@@ -648,6 +665,25 @@ static inline void NNB_AsyncCatchUp(nnb_asyncowed_t *owed, int channels, Counter
         NNB_AsyncOwedMade(owed, channels, &row, true, input, acc);
         send((int32_t)next, input);
         ++next;
+    }
+    if (joining && (int32_t)next >= received)
+    {
+        while ((int64_t)next - start < 16 && (int64_t)next - received < initialLead &&
+               (int64_t)next - simulated < ringSize / 2 && next < INT32_MAX)
+        {
+            auto &row = read((int32_t)next);
+            using Row = typename std::remove_reference<decltype(row)>::type;
+            Row neutral{};
+            // The game can supply a neutral absolute heading or item
+            // sentinel. Predict the same values that went over the wire.
+            send((int32_t)next, neutral);
+            row = neutral;
+            NNB_AsyncOwedMade(owed, channels, &row, false, neutral, acc);
+            ++next;
+        }
+        // A key frame may have arrived after several dozen ordered
+        // ticks. Finish the initial lead even if those filled a batch.
+        owed->starting = (int64_t)next - received < initialLead && next < INT32_MAX;
     }
     if ((int32_t)next != start && getenv("NNB_ASYNCLOG"))
         fprintf(stderr, "Async input: accounted for ticks %d through %d (simulated %d, received %d)\n",

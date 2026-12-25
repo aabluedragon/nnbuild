@@ -756,6 +756,58 @@ def mouse_queue_delay(frames, keys, path):
     return sorted(lags)
 
 
+def check_swing(frames, out):
+    # The opening door pushes the player west and north, against the
+    # strafe key. Test the whole sweep and the hand-off after it stops.
+    # Allow a full movement tick on a late frame, but never a jump from
+    # one side of the door to the other in a single short frame.
+    ys = [f[3] for f in frames]
+    steps = [(math.hypot(b[2] - a[2], b[3] - a[3]), b[0] - a[0])
+             for a, b in zip(frames, frames[1:])]
+    excess = max(distance - max(100, 6 * elapsed + 40) for distance, elapsed in steps)
+    out.append(f"door y {min(ys)}..{max(ys)}, largest step {max(steps)[0]:.1f} units")
+    # RR can slide past the free edge once the swing is complete.
+    # Only the direction of the initial push is fixed.
+    pushed = next((i for i, y in enumerate(ys) if y < -400), None)
+    return pushed is not None and max(ys[:pushed+1]) < -110 and frames[-1][2] < -2500 and excess <= 0
+
+
+def check_boarding(path, out):
+    # The train can move hundreds of units in a tick. Measure against
+    # the path between the same two simulation samples, independent of
+    # the renderer's choice of interpolation fraction.
+    frames, positions, ridden = [], {}, set()
+    with open(path) as trace:
+        for line in trace:
+            p = line.split()
+            if not line.endswith("\n") or not p:
+                continue
+            if p[0] == "F" and len(p) == 10:
+                frames.append((int(p[8]), int(p[9]), complex(int(p[3]), int(p[4]))))
+            if p[0] == "B" and len(p) == 5:
+                tick, x, y, riding = map(int, p[1:])
+                positions[tick] = complex(x, y)
+                if riding:
+                    ridden.add(tick)
+    errors = [[], [], []]
+    for played, predicted, pos in frames:
+        if played not in ridden and predicted not in ridden:
+            continue
+        if predicted - 1 not in positions or predicted not in positions:
+            continue
+        start = positions[predicted - 1]
+        step = positions[predicted] - start
+        fraction = min(1., max(0., ((pos - start) / step).real)) if step else 0.
+        phase = 0 if played not in ridden else 1 if predicted in ridden else 2
+        errors[phase].append(abs(pos - start - fraction * step))
+    if any(len(part) < 3 for part in errors):
+        out.append("missing boarding, riding or dismount samples")
+        return False
+    peaks = [max(part) for part in errors]
+    out.append("boarding/ride/dismount error " + "/".join(f"{e:.1f}" for e in peaks) + " units")
+    return max(peaks) <= 16
+
+
 def check_subway(path, out, host):
     # Compare against a wall as drawn. A smooth world-space trace alone
     # misses the player sliding off a car as it takes a bend.
@@ -839,7 +891,8 @@ def check_ride(frames, out):
 def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--steady-turn", "--check-turn", "--check-menu", "--check-rest",
                                                 "--check-mouse", "--check-walk", "--check-arc", "--fixed-turn", "--check-contact",
-                                                "--check-ride", "--check-subway", "--check-riders")]
+                                                "--check-ride", "--check-subway", "--check-riders", "--check-sway", "--check-boarding",
+                                                "--check-swing")]
     verbose = "-v" in sys.argv
     path = args[0]
     label = args[1] if len(args) > 1 else path
@@ -902,7 +955,12 @@ def main():
             continue
         out.append(f"{kind} lat {lat:5.1f}ms jit {med(x[1] for x in r):5.2f}{unit} cv {med(x[2] for x in r):4.2f} stall {med(x[3] for x in r):4.1f}%")
     wl = load_weapon(path)
+    if "--check-sway" in sys.argv:
+        # A previous interpolation sample can outlive its actual sprite in
+        # the trace. Compare the gun's walking offsets before interpolation.
+        wl = [(t, x, y, x, y, pic) for t, _, _, x, y, pic in wl]
     ws, wt = weapon_response(wl, frames, keys)
+    failed_sway = "--check-sway" in sys.argv and (len(ws) < 3 or med(ws) > 200)
     if ws or wt:
         out.append(f"weapon start {med(ws):5.1f}ms stop {med(wt):5.1f}ms")
     wj, wa, wk = weapon_jumps(wl, load_key_codes(args[2]) if len(args) > 2 else [])
@@ -961,11 +1019,13 @@ def main():
         failed_turn |= len(turns) != 2 or turns[0][0] * turns[1][0] >= 0 or any(
             abs(angle) < 30 or back > 2.5 for angle, back in turns)
     failed_ride = "--check-ride" in sys.argv and not check_ride(frames, out)
+    failed_ride |= "--check-boarding" in sys.argv and not check_boarding(path, out)
+    failed_ride |= "--check-swing" in sys.argv and not check_swing(frames, out)
     failed_subway = "--check-subway" in sys.argv and not check_subway(path, out, "--check-riders" in sys.argv)
     out.append(f"snaps {snaps} corrections {corr} hitches {hitches}")
     print(" | ".join(out))
     failed_walk = "--check-walk" in sys.argv and (not moving or repeated > 0)
-    return 1 if failed_turn or failed_walk or failed_ride or failed_subway else 0
+    return 1 if failed_turn or failed_walk or failed_ride or failed_subway or failed_sway else 0
 
 
 if __name__ == "__main__":

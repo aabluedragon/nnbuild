@@ -165,6 +165,10 @@ OLDNET_EXTERN int32_t g_netSaveMemHead;      // Host: G_SavePlayer(LATEJOIN_SAVE
 OLDNET_EXTERN int32_t g_netStateWhole;       // With g_dfStore: a newcomer's state (scripts, every variable), not one for a player in the match.
 uint8_t *G_TakeSaveMemory(int32_t *size, int32_t *cap);   // ... and this is that block (free()); NULL if there is none
 void G_GiveSaveMemory(uint8_t *block, int32_t cap);   // a block of that kind for the next one (it is no longer the caller's)
+// Unpacked dfwrite blocks in a live state. The views can be unaligned and
+// last until the next write or the end of the load, respectively.
+uint8_t *G_ReserveSaveBlock(int32_t bytes);
+uint8_t const *G_ReadSaveBlock(int fil, int32_t bytes);
 OLDNET_EXTERN char g_netDesyncReason[64];    // Client: which sync stream first diverged.
 void Net_StoreProcessArgs(int32_t argc, char const * const *argv);
 void Net_RestartForUpdate(void);
@@ -230,6 +234,7 @@ int Net_AheadQuoteForList(void);                            // net_ahead.cpp: Io
 void Net_AheadMatchQuote(int q);                            // net_ahead.cpp: the match gives this player a message
 bool Net_AheadMatchQuoteEarly(int num);                     // net_ahead.cpp: ...which a run gave first
 int Net_AheadCamera(int match);   // net_ahead.cpp: the camera this player's view is drawn from (zero ping)
+bool Net_AheadDoorPosition(vec3_t &pos, int16_t &sect);
 bool G_AheadTick(void);           // game.cpp: one tick of the run
 void G_PumpMatchDuringTransfer(void); // game.cpp: host keeps the match going while it waits on a transfer
 OLDNET_EXTERN bool g_pumpMatchDuringTransfer;  // set around the host's join transfers that may pump the match

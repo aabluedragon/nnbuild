@@ -1085,10 +1085,10 @@ static struct
     bool     failed;
 } saveMem;
 
-static void G_SaveMemSink(const void *buf, size_t n)
+static uint8_t *G_AppendSaveMemory(size_t n)
 {
     if (saveMem.failed)
-        return;
+        return nullptr;
     if (saveMem.size + n > saveMem.cap)
     {
         size_t cap = saveMem.cap ? saveMem.cap : ((size_t)1 << 20);
@@ -1098,13 +1098,49 @@ static void G_SaveMemSink(const void *buf, size_t n)
         if (!grown)
         {
             saveMem.failed = true;
-            return;
+            return nullptr;
         }
         saveMem.data = grown;
         saveMem.cap = cap;
     }
-    memcpy(saveMem.data + saveMem.size, buf, n);
+    uint8_t *const start = saveMem.data + saveMem.size;
     saveMem.size += n;
+    return start;
+}
+
+static void G_SaveMemSink(const void *buf, size_t n)
+{
+    if (uint8_t *const out = G_AppendSaveMemory(n))
+        memcpy(out, buf, n);
+}
+
+// dfwrite and kdfread put a little-endian length before every stored block.
+// For large blocks in a live snapshot, work directly in the backing memory.
+// A file or a different block length still goes through the normal reader.
+uint8_t *G_ReserveSaveBlock(int32_t bytes)
+{
+    if (g_dfSink != G_SaveMemSink || !g_dfStore || bytes <= 0)
+        return nullptr;
+    uint8_t *const out = G_AppendSaveMemory(sizeof(int32_t) + (size_t)bytes);
+    if (!out)
+        return nullptr;
+    int32_t const len = B_LITTLE32(bytes);
+    memcpy(out, &len, sizeof(len));
+    return out + sizeof(len);
+}
+
+uint8_t const *G_ReadSaveBlock(int fil, int32_t bytes)
+{
+    if (!g_netLoadMem || !g_dfStore || bytes <= 0)
+        return nullptr;
+    int32_t const pos = ktell(fil);
+    if (pos < 0 || pos > g_netLoadMemSize || (size_t)(g_netLoadMemSize-pos) < sizeof(int32_t) + (size_t)bytes)
+        return nullptr;
+    int32_t len;
+    memcpy(&len, g_netLoadMem + pos, sizeof(len));
+    if (B_LITTLE32(len) != bytes || klseek(fil, bytes + (int32_t)sizeof(len), BSEEK_CUR) < 0)
+        return nullptr;
+    return g_netLoadMem + pos + sizeof(len);
 }
 
 // A block given back for the next state (G_GiveSaveMemory).

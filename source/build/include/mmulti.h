@@ -168,6 +168,7 @@ int mmulti_getoutputcirclesize(void);
 // Reliable messages to <slot> still on their way.
 int mmulti_slotwindow(int slot);
 int mmulti_slotrtt(int slot);   // round trip time to that player, milliseconds
+int mmulti_slotjoinrtt(int slot);   // measured before the normal RTT average has settled
 unsigned mmulti_netcopies(void);   // small reliable packets sent again early, so far (enet.h)
 void mmulti_logslotstate(int slot, const char *why);
 void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng);

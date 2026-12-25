@@ -141,7 +141,7 @@ static bool Ahead_LinkedRooms(nnb_zppoint_t const &from, nnb_zppoint_t const &to
 static nnb_aheadgame_t const g_blAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, netAheadIntent, Ahead_Nearby, Ahead_Analyze, Ahead_PlaySound,
     Ahead_ShowQuote, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, nullptr, Ahead_PlayerOf, Ahead_InputsSeen,
-    nullptr, kTicsPerSec, Ahead_LinkedRooms, nullptr,
+    nullptr, kTicsPerSec, Ahead_LinkedRooms, nullptr, nullptr,
 };
 
 // Right after a picture (the main loop): the second part of a run.

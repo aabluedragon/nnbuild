@@ -693,23 +693,30 @@ static void Gv_WriteLive(FILE *fil)
     dfwrite(buf, sizeof(int32_t), perPlayer * MAXPLAYERS, fil);
 
     size_t const cells = g_localPredictionCheckpoint ? 0 : (size_t)perActor * rows;   // (a run ahead's: gamevars.h)
-    buf = Gv_LiveBuf(cells);
-    Bmemset(buf, 0, cells * sizeof(int32_t));
+    // Ion Fury's actor columns can span more than 12 MiB. Fill each column
+    // in the outgoing block while it is hot, including zeros in vacant rows.
+    // The block may start on any byte boundary.
+    uint8_t *const direct = cells ? G_ReserveSaveBlock((int32_t)(cells * sizeof(int32_t))) : nullptr;
+    uint8_t *const actors = direct ? direct : (uint8_t *)Gv_LiveBuf(cells);
     for (int i = 0, k = 0; cells && i < g_gameVarCount; i++)
         if ((aGameVars[i].flags & GAMEVAR_USER_MASK) == GAMEVAR_PERACTOR)
         {
-            int32_t *const col = buf + (size_t)k * rows;
+            uint8_t *const col = actors + (size_t)k * rows * sizeof(int32_t);
+            Bmemset(col, 0, rows * sizeof(int32_t));
             intptr_t const *const values = aGameVars[i].pValues;
             for (int n = 0; n < gv_runCount; ++n)
             {
                 auto const run = gv_runs[n];
                 for (int j = 0; j < run.count; ++j)
-                    col[run.row+j] = B_LITTLE32((int32_t)values[run.sprite+j]);
+                {
+                    int32_t const v = B_LITTLE32((int32_t)values[run.sprite+j]);
+                    memcpy(col + (run.row+j) * sizeof(v), &v, sizeof(v));
+                }
             }
             k++;
         }
-    if (cells)
-        dfwrite(buf, sizeof(int32_t), (int)cells, fil);
+    if (cells && !direct)
+        dfwrite(actors, sizeof(int32_t), (int)cells, fil);
 
     for (int i = 0; i < g_gameArrayCount; i++)
     {
@@ -786,19 +793,28 @@ static int Gv_ReadLive(int fil)
     size_t const cells = g_localPredictionCheckpoint ? 0 : (size_t)perActor * rows;
     if (!cells)
         Gv_AheadUndo();
-    buf = Gv_LiveBuf(cells);
-    if (cells && kdfread(buf, sizeof(int32_t), (int)cells, fil) != (int)cells) return 1;
+    uint8_t const *actors = cells ? G_ReadSaveBlock(fil, (int32_t)(cells * sizeof(int32_t))) : nullptr;
+    if (cells && !actors)
+    {
+        buf = Gv_LiveBuf(cells);
+        if (kdfread(buf, sizeof(int32_t), (int)cells, fil) != (int)cells) return 1;
+        actors = (uint8_t const *)buf;
+    }
     for (int i = 0, k = 0; cells && i < g_gameVarCount; i++)
         if ((aGameVars[i].flags & GAMEVAR_USER_MASK) == GAMEVAR_PERACTOR)
         {
-            int32_t const *const col = buf + (size_t)k * rows;
+            uint8_t const *const col = actors + (size_t)k * rows * sizeof(int32_t);
             intptr_t *const values = aGameVars[i].pValues;
             if (values)
                 for (int n = 0; n < gv_runCount; ++n)
                 {
                     auto const run = gv_runs[n];
                     for (int j = 0; j < run.count; ++j)
-                        values[run.sprite+j] = (intptr_t)(int32_t)B_LITTLE32(col[run.row+j]);
+                    {
+                        int32_t v;
+                        memcpy(&v, col + (run.row+j) * sizeof(v), sizeof(v));
+                        values[run.sprite+j] = (intptr_t)(int32_t)B_LITTLE32(v);
+                    }
                 }
             k++;
         }

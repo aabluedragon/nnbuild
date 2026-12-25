@@ -1673,12 +1673,24 @@ unsigned mmulti_netcopies(void) { return enet_nnb_copies_sent; }
 
 // The round trip time to a player in milliseconds, as enet measures it (0 if
 // there is no connection to it).
-int mmulti_slotrtt(int slot)
+static ENetPeer const *net_connectedPeer(int slot)
 {
     if ((unsigned)slot >= MAXPLAYERS || !nethost)
-        return 0;
+        return nullptr;
     ENetPeer const *const peer = slotpeer[slot];
-    return peer && peer->state == ENET_PEER_STATE_CONNECTED ? (int)peer->roundTripTime : 0;
+    return peer && peer->state == ENET_PEER_STATE_CONNECTED ? peer : nullptr;
+}
+
+int mmulti_slotrtt(int slot)
+{
+    ENetPeer const *const peer = net_connectedPeer(slot);
+    return peer ? (int)peer->roundTripTime : 0;
+}
+
+int mmulti_slotjoinrtt(int slot)
+{
+    ENetPeer const *const peer = net_connectedPeer(slot);
+    return peer ? (int)peer->joinRoundTripTime : -1;
 }
 
 int mmulti_slotwindow(int slot)

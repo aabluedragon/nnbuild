@@ -17,9 +17,7 @@
 //   bool Ahead_NotNow(void)             the game's own reasons for no run now
 //   bool Ahead_IsBomb(int i)            a thrown thing that flies as a
 //                                       projectile does
-//   NNB_AHEAD_KEYS                      the input bits that do something to
-//                                       the world (bits), and
-//   NNB_AHEAD_EXTKEYS                   those of extbits (0: none)
+//   NNB_AHEAD_EXTKEYS                   game-specific extended action bits
 //
 // It has the rest: the callbacks, Net_AheadQuoteOver (the message the HUD
 // shows), Net_AheadFrame (once a frame, before the picture) and
@@ -30,7 +28,6 @@
 
 #include "nnbahead.h"
 
-static bool Ahead_Save(void) { return Net_AheadSave(); }
 static bool Ahead_Restore(void) { return Net_AheadRestore(); }
 static int32_t Ahead_Tick(void) { return movefifoplc; }
 static int32_t Ahead_InputEnd(void) { return g_player[myconnectindex].movefifoend; }
@@ -46,15 +43,28 @@ static int Ahead_Intent(int32_t from, int32_t to)
 {
     if (g_player[myconnectindex].ps->newowner >= 0)  // moving can exit a camera
         return NNB_AHEAD_WHY_KEYS;
-    bool moving = false;
+    constexpr uint32_t actions = BIT(SK_FIRE) | BIT(SK_QUICK_KICK) | BIT(SK_INVENTORY) | BIT(SK_MEDKIT)
+                               | BIT(SK_HOLODUKE) | BIT(SK_JETPACK) | BIT(SK_STEROIDS) | BIT(SK_NIGHTVISION);
+    bool moving = false, usingKey = false;
     for (int32_t t = from; t < to; t++)
     {
         auto const &in = inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex];
-        if ((in.bits & (NNB_AHEAD_KEYS)) || (in.extbits & (NNB_AHEAD_EXTKEYS)))
+        if ((in.bits & actions) || (in.extbits & (NNB_AHEAD_EXTKEYS)))
             return NNB_AHEAD_WHY_KEYS;
+        // CheckSectors latches Open until the key is released. Cashman and
+        // viewscreens are exceptions where a held key has a continuous effect.
+        if (in.bits & BIT(SK_OPEN))
+        {
+            if (ud.cashman)
+                return NNB_AHEAD_WHY_KEYS;
+            if (t <= 0 || !(inputfifo[(t - 1) & (MOVEFIFOSIZ - 1)][myconnectindex].bits & BIT(SK_OPEN)))
+                usingKey = true;
+        }
         if (in.fvel || in.svel || (in.bits & (BIT(SK_JUMP) | BIT(SK_CROUCH))))
             moving = true;
     }
+    if (usingKey)
+        return NNB_AHEAD_WHY_USE;
     return moving ? NNB_AHEAD_WHY_MOVE : 0;
 }
 
@@ -143,15 +153,116 @@ static int Ahead_PlayerOf(int i)
     return g_player[p].ps && g_player[p].ps->i == i ? p : -1;
 }
 
+// Player-only prediction tests every pending step against the last known
+// walls. At a moving door this can put the player on alternate sides
+// of the door each time a new angle arrives. Use the same two simulation
+// ticks for both the door and the player it can push. Keep aim independent.
+struct AheadDoorPose
+{
+    vec3_t pos;
+    int16_t sect;
+    bool nearDoor, valid;
+};
+static AheadDoorPose s_doorPose[2];
+static bool s_startedAtDoor;
+static int32_t s_doorUntil = -1;
+
+static bool Ahead_MovingDoor(vec3_t const &at, bool record)
+{
+    bool near = false;
+    for (int i = headspritestat[STAT_EFFECTOR]; i >= 0; i = nextspritestat[i])
+    {
+        if ((sprite[i].lotag != SE_11_SWINGING_DOOR && sprite[i].lotag != SE_15_SLIDING_DOOR) || !actor[i].t_data[4])
+            continue;
+        int const sn = sprite[i].sectnum;
+        if ((unsigned)sn >= (unsigned)numsectors)
+            continue;
+        auto const &s = sector[sn];
+        if ((int64_t)at.z < (int64_t)s.ceilingz - (64 << 8) || (int64_t)at.z > (int64_t)s.floorz + (64 << 8))
+            continue;
+        for (int w = s.wallptr, end = w + s.wallnum; w < end; ++w)
+            if (clipinsidebox(at.xy, w, 640))
+            {
+                if (!record)
+                    return true;
+                NNB_AheadTouchGeometry(NNB_Ahead(), sn);
+                near = true;
+                break;
+            }
+    }
+    return near;
+}
+
+static bool Ahead_DoorView()
+{
+    return (NNB_ZpShown() & NNB_ZPF_ENVIRONMENT) &&
+           ((NNB_Ahead().shown && s_doorPose[1].nearDoor) || Ahead_MovingDoor(g_player[myconnectindex].ps->pos, false));
+}
+
+static bool Ahead_Save()
+{
+    if (!Net_AheadSave())
+        return false;
+    // On the way out, the player-only prediction may already be well
+    // clear of the door on the *wrong* side of it. Keep the world pose
+    // until the confirmed player has finished passing through as well.
+    // At high latency a fast door can finish its entire swing before
+    // the match has even started opening it. Neither endpoint will show
+    // a moving door then, but the door between them still pushed us.
+    if (!NNB_Ahead().shown)
+        s_doorUntil = -1;
+    s_startedAtDoor = (NNB_ZpShown() & NNB_ZPF_ENVIRONMENT)
+                      && (Ahead_Tick() < s_doorUntil || Ahead_MovingDoor(g_player[myconnectindex].ps->pos, false));
+    return true;
+}
+
+bool Net_AheadDoorPosition(vec3_t &pos, int16_t &sect)
+{
+    // On the first normal frame the movement predictor can finally see
+    // the open doorway. Discard its last correction from the closed
+    // position as well. That position was never shown to the player.
+    static bool wasAtDoor = false;
+    bool const leaving = wasAtDoor;
+    wasAtDoor = false;
+    auto const &a = NNB_Ahead();
+    auto const &v = s_doorPose[0], &w = s_doorPose[1];
+    if (!a.drawing || !v.valid || !w.valid || !(v.nearDoor || w.nearDoor))
+        return leaving;
+    int32_t const x = NNB_AheadBlend(v.pos.x, w.pos.x, a.smooth);
+    int32_t const y = NNB_AheadBlend(v.pos.y, w.pos.y, a.smooth);
+    int16_t room = w.sect;
+    updatesectorz(x, y, pos.z, &room);
+    if (room < 0)
+        return leaving;
+    pos.x = x;
+    pos.y = y;
+    sect = room;
+    wasAtDoor = true;
+    return true;
+}
+
 // In a split run a picture can be drawn between these callbacks. Keep
 // the last complete camera choice until both passes have finished.
 static int s_aheadCamera = -2;   // -2 uses the match, -1 exits the viewscreen
 static void Ahead_Record(int stage, bool without)
 {
+    auto const ps = g_player[myconnectindex].ps;
+    if (!without)
+    {
+        auto &v = s_doorPose[stage];
+        v = {};
+        if (ps && ps->newowner < 0 && !ps->dead_flag && !ps->transporter_hold &&
+            (NNB_ZpShown() & NNB_ZPF_ENVIRONMENT))
+        {
+            bool const moving = Ahead_MovingDoor(ps->pos, true);
+            if (moving)
+                s_doorUntil = NNB_Ahead().runTick + stage;
+            v = { ps->pos, ps->cursectnum, moving || s_startedAtDoor, true };
+        }
+    }
     if (stage != 1)
         return;
     static int comparison = -2;
-    auto const ps = g_player[myconnectindex].ps;
     int const camera = ps ? ps->newowner : -2;
     if (without)
         comparison = camera;
@@ -185,7 +296,7 @@ static uint32_t Ahead_InputsSeen(void)
 static nnb_aheadgame_t const g_edukeAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Intent, Ahead_Nearby, Ahead_Analyze, Ahead_PlaySound,
     Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen, nullptr,
-    REALGAMETICSPERSEC, nullptr, nullptr,
+    REALGAMETICSPERSEC, nullptr, nullptr, Ahead_DoorView,
 };
 
 // Right after a picture (the main loop): the second part of a run.

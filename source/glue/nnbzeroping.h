@@ -278,20 +278,58 @@ static inline bool NNB_ZpTrorTransition(nnb_zppoint_t const &a, nnb_zppoint_t co
     return false;
 }
 
+// YAX rooms share world coordinates. Walk only the connected planes
+// crossed by this step. A teleport, including a change between unrelated
+// rooms at the same XY, must never be treated as ordinary travel.
+static inline bool NNB_ZpYaxSample(nnb_zppoint_t const &a, nnb_zppoint_t const &b, int fraction, nnb_zppoint_t &out)
+{
+    if (b.z == a.z || llabs((int64_t)b.x - a.x) > 4096 || llabs((int64_t)b.y - a.y) > 4096
+        || llabs((int64_t)b.z - a.z) > (4096 << 4))
+        return false;
+    auto blend = [fraction](int32_t p, int32_t q) { return (int32_t)(p + ((((int64_t)q - p) * fraction) >> 16)); };
+    bool const down = b.z > a.z;
+    int32_t const x = blend(a.x, b.x), y = blend(a.y, b.y), z = blend(a.z, b.z);
+    int32_t const px = fraction > 65536 ? b.x : x, py = fraction > 65536 ? b.y : y;
+    int16_t room = a.sect;
+    int16_t current = a.sect;
+    for (int n = 0; n < numsectors; ++n)
+    {
+        int const next = yax_getneighborsect(px, py, current, down ? YAX_FLOOR : YAX_CEILING);
+        if ((unsigned)next >= (unsigned)numsectors || next == current)
+            break;
+        int32_t const plane = down ? getflorzofslope(current, px, py) : getceilzofslope(current, px, py);
+        int32_t const exit = down ? getceilzofslope(next, px, py) : getflorzofslope(next, px, py);
+        if (plane != exit || (down ? plane < a.z || plane > b.z : plane > a.z || plane < b.z))
+            break;
+        if (down ? z >= plane : z <= plane)
+            room = next;
+        if (next == b.sect)
+        {
+            out = { x, y, z, room, 0 };
+            return true;
+        }
+        current = next;
+    }
+    return false;
+}
+
 // Interpolate the actual distance to the portal in a single coordinate
 // space. Convert back to the destination room only on crossing its plane.
 static inline bool NNB_ZpLinkSample(nnb_zppoint_t const &a, nnb_zppoint_t const &b, int fraction, nnb_zppoint_t &out)
 {
     nnb_zplink_t link;
-    if (!g_nnbZp.linkedRooms || a.sect == b.sect || (unsigned)a.sect >= (unsigned)numsectors
-        || (unsigned)b.sect >= (unsigned)numsectors || !g_nnbZp.linkedRooms(a, b, &link))
+    if (a.sect == b.sect || (unsigned)a.sect >= (unsigned)numsectors || (unsigned)b.sect >= (unsigned)numsectors)
         return false;
+    if (!g_nnbZp.linkedRooms || !g_nnbZp.linkedRooms(a, b, &link))
+        return NNB_ZpYaxSample(a, b, fraction, out);
     int64_t const before = (int64_t)a.z - link.entryZ, after = (int64_t)b.z - link.exitZ;
     if ((before > 0 && after > 0) || (before < 0 && after < 0))
         return false;
     auto blend = [fraction](int64_t p, int64_t q) { return p + (((q - p) * fraction) >> 16); };
     int64_t const z = blend(before, after);
-    bool const crossed = before > 0 ? z <= 0 : z >= 0;
+    // A projectile starting exactly on the plane can travel either
+    // way. Once it moves it belongs to the destination room.
+    bool const crossed = before == 0 ? fraction > 0 : before > 0 ? z <= 0 : z >= 0;
     out.x = (int32_t)(blend(a.x, (int64_t)b.x - link.dx) + (crossed ? link.dx : 0));
     out.y = (int32_t)(blend(a.y, (int64_t)b.y - link.dy) + (crossed ? link.dy : 0));
     out.z = (int32_t)(z + (crossed ? link.exitZ : link.entryZ));

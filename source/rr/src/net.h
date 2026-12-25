@@ -320,6 +320,7 @@ void    Net_AheadFrame(bool beforeDraw = false);
 void    Net_AheadAfterPicture(void); // right after it
 void    Net_AheadQuoteOver(int32_t *fta, int32_t *ftq);   // the message the display shows
 int Net_AheadCamera(int match);   // net_ahead.cpp: the camera this player's view is drawn from (zero ping)
+bool Net_AheadDoorPosition(vec3_t &pos, int16_t &sect);
 bool    G_AheadTick(void);           // one of the game's ticks, as a run has it (game.cpp)
 extern int g_nnbSimDepth;            // >0 while a tick of the match runs (game.cpp)
 #define NET_ZPMATCH_SHIFT 4                  // (where in its byte of lag compensation)

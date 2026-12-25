@@ -94,8 +94,9 @@ enum
 // close enough to interact with something. Aim alone does neither.
 enum
 {
-    NNB_AHEAD_WHY_KEYS = 1,   // a key that does something to the world, or a turret ridden
+    NNB_AHEAD_WHY_KEYS = 1,   // a key that does something to the world
     NNB_AHEAD_WHY_MOVE = 2,   // a step, jump or crouch
+    NNB_AHEAD_WHY_USE  = 3,   // one activation, already latched while held
 };
 
 // The zero ping ledger's keys of this module (nnbzeroping.h has 1 to 5).
@@ -167,6 +168,7 @@ typedef struct
     int ticksPerSecond;
     nnb_zplinkfn_t linkedRooms;
     vec3_t (*launchStep)(int);  // distance per tick for missiles that skip movement ticks
+    bool (*worldView)();       // moving geometry may carry the camera even without input
 } nnb_aheadgame_t;
 
 typedef struct
@@ -199,8 +201,9 @@ typedef struct nnb_ahead_t
     nnb_aheadgame_t const *game;
     int log;                      // testing aid: NNB_AHEADLOG=1
 
-    // What was this player's doing, kept from run to run: the tick it last
-    // differed (-1: it is not).
+    // Last simulated tick where the player's inputs made a difference.
+    // This is the end of the prediction window, not the snapshot at its
+    // start. Only after playing this tick can the match take over again.
     int32_t touchedSprite[MAXSPRITES];
     int32_t touchedSect[MAXSECTORS];
     int32_t touchedWall[MAXWALLS];
@@ -812,7 +815,43 @@ static inline void NNB_AheadTouchSprite(nnb_ahead_t &a, int i)
         fprintf(stderr, "ahead: sprite %d (tile %d) touched in tick %d at %u ms\n", i, (int)sprite[i].picnum, (int)a.runTick, (unsigned)timerGetTicks());
     if (a.touchedSprite[i] < 0)
         a.numTouched++;
-    a.touchedSprite[i] = a.runFrom;
+    a.touchedSprite[i] = a.runTick;
+}
+
+static inline void NNB_AheadTouchSect(nnb_ahead_t &a, int i)
+{
+    if (a.touchedSect[i] < 0)
+    {
+        if (a.log)
+            fprintf(stderr, "ahead: sector %d touched in tick %d at %u ms\n", i, (int)a.runTick, (unsigned)timerGetTicks());
+        a.numTouched++;
+    }
+    a.touchedSect[i] = a.runTick;
+}
+
+static inline void NNB_AheadTouchWall(nnb_ahead_t &a, int i)
+{
+    if (a.touchedWall[i] < 0)
+    {
+        if (a.log)
+            fprintf(stderr, "ahead: wall %d (tile %d) touched in tick %d at %u ms\n", i, (int)wall[i].picnum, (int)a.runTick, (unsigned)timerGetTicks());
+        a.numTouched++;
+    }
+    a.touchedWall[i] = a.runTick;
+}
+
+// Each portal shares endpoints with a wall in the adjoining sector.
+// Drawing only the moving side can leave a gap behind it.
+static inline void NNB_AheadTouchGeometry(nnb_ahead_t &a, int i)
+{
+    NNB_AheadTouchSect(a, i);
+    for (int w = sector[i].wallptr, end = w + sector[i].wallnum; w < end; ++w)
+    {
+        NNB_AheadTouchWall(a, w);
+        int const back = wall[w].nextwall;
+        if ((unsigned)back < (unsigned)numwalls && (unsigned)wall[back].point2 < (unsigned)numwalls)
+            NNB_AheadTouchWall(a, wall[back].point2);
+    }
 }
 
 // The run without, at the end of slot <s> (0: before its last tick, 1: after).
@@ -963,22 +1002,10 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
     {
         for (int i = 0; i < numsectors; i++)
             if (NNB_AheadSectHash(i) != a.sectWithout[s][i])
-            {
-                if (a.touchedSect[i] < 0 && a.log)
-                    fprintf(stderr, "ahead: sector %d touched in tick %d at %u ms\n", i, (int)a.runTick, (unsigned)timerGetTicks());
-                if (a.touchedSect[i] < 0)
-                    a.numTouched++;
-                a.touchedSect[i] = a.runFrom;
-            }
+                NNB_AheadTouchSect(a, i);
         for (int i = 0; i < numwalls; i++)
             if (NNB_AheadWallHash(i) != a.wallWithout[s][i])
-            {
-                if (a.touchedWall[i] < 0 && a.log)
-                    fprintf(stderr, "ahead: wall %d (tile %d) touched in tick %d at %u ms\n", i, (int)wall[i].picnum, (int)a.runTick, (unsigned)timerGetTicks());
-                if (a.touchedWall[i] < 0)
-                    a.numTouched++;
-                a.touchedWall[i] = a.runFrom;
-            }
+                NNB_AheadTouchWall(a, i);
     }
     if (s == 0)
         a.numSect = a.numWall = 0;
@@ -1282,13 +1309,23 @@ static inline void NNB_AheadPose(tspritetype &t, int32_t x, int32_t y, int32_t z
 {
     if (NNB_AheadWarp(x, y, z, sect, t))
     {
-        if (smooth < 65536)
+        // The last two samples can straddle a translated portal. The
+        // next picture may be past the second sample. Carry the velocity
+        // in the destination room until the next run, including during
+        // the wall check below. A teleport with no transform still snaps.
+        nnb_zppoint_t sample = { x, y, z, sect, 0 };
+        bool const linked = smooth > 0 && NNB_ZpLinkSample({ x, y, z, sect, 0 },
+            { t.x, t.y, t.z, t.sectnum, 0 }, smooth, sample);
+        if (!linked && smooth >= 65536)
+            return;
+        if (smooth > 65536)
         {
-            nnb_zppoint_t sample = { x, y, z, sect, 0 };
-            if (smooth > 0)
-                NNB_ZpLinkSample({ x, y, z, sect, 0 }, { t.x, t.y, t.z, t.sectnum, 0 }, smooth, sample);
-            t.x = sample.x, t.y = sample.y, t.z = sample.z, t.sectnum = sample.sect;
+            int16_t actual = sample.sect;
+            updatesectorz(sample.x, sample.y, sample.z, &actual);
+            if ((unsigned)actual < (unsigned)numsectors)
+                sample.sect = actual;
         }
+        t.x = sample.x, t.y = sample.y, t.z = sample.z, t.sectnum = sample.sect;
         return;
     }
     t.x = NNB_AheadBlend(x, t.x, smooth);
@@ -1352,7 +1389,9 @@ static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &
         // segment visibly pulled the rocket away from the impact.
         int lo = 65536, hi = phase - k * 65536;
         t = last;
-        for (int n = 0; n < 9; ++n)
+        // Stop at the same fixed-point step on every picture. A fixed
+        // iteration count made the endpoint drift back as hi increased.
+        while (hi - lo > 1)
         {
             int const mid = (lo + hi) / 2;
             auto probe = last;
@@ -1542,22 +1581,29 @@ static inline void NNB_AheadLetGo(nnb_ahead_t &a, int32_t from)
 {
     if (!a.numTouched)
         return;
+    // Once the match has played the triggering inputs, purely animated
+    // objects need no more full-world simulations. In Fury a single Use
+    // press could otherwise keep simulating rain and insects for seconds.
+    // Keep the riders of moving doors/lifts and active projectiles together.
+    bool const spritesOnly = !(a.numSect || a.numWall || a.numFlights || a.numHeld);
     for (int i = 0; i < MAXSPRITES; i++)
     {
         int32_t const t = a.touchedSprite[i];
         if (t < 0)
             continue;
-        // Caught up: gone in both, or in the same place, looking the same.
+        // After the match has played the affected inputs, let it animate
+        // stationary props again. A flashing light or a looping animation
+        // may never have the same shade or frame several ticks apart.
         auto const &e = a.endSprite[i];
         auto const &m = sprite[i];
         bool caught = false;
         if (from > a.runFrom && a.runFrom >= 0 && from - t > 1)
             caught = e.statnum == MAXSTATUS
                      ? m.statnum == MAXSTATUS
-                     : m.statnum == e.statnum && m.x == e.x && m.y == e.y && m.z == e.z && m.picnum == e.picnum && m.cstat == e.cstat
-                       && m.ang == e.ang && m.shade == e.shade && m.pal == e.pal && m.xrepeat == e.xrepeat && m.yrepeat == e.yrepeat;
+                     : m.statnum == e.statnum && m.x == e.x && m.y == e.y && m.z == e.z && m.cstat == e.cstat;
         caught = NNB_AheadCaughtLong(a.caughtSprite[i], caught, from);
-        if (!caught && from - t <= NNB_AHEAD_KEEP_TICKS)
+        bool const confirmed = spritesOnly && from - t >= 3 && (m.statnum == MAXSTATUS || !NNB_AheadIsProjectile(a, i));
+        if (!caught && !confirmed && from - t <= NNB_AHEAD_KEEP_TICKS)
             continue;
         if (a.log >= 2)
             fprintf(stderr, "ahead: sprite %d (tile %d) let go (%s) at tick %d, %u ms\n", i, (int)m.picnum, caught ? "caught up" : "by time", (int)from,
@@ -1566,8 +1612,9 @@ static inline void NNB_AheadLetGo(nnb_ahead_t &a, int32_t from)
         a.touchedSprite[i] = -1;
         a.numTouched--;
         // Moving still: slides back to the match's.
-        if (!caught && m.statnum != MAXSTATUS && e.statnum != MAXSTATUS)
-            NNB_ZpCatchUpBy(i, from, e.x - m.x, e.y - m.y, e.z - m.z, NNB_AHEAD_HANDOVER_MS);
+        if (!caught && m.statnum != MAXSTATUS && m.statnum == e.statnum && m.picnum == e.picnum &&
+            (e.x != m.x || e.y != m.y || e.z != m.z))
+            NNB_ZpCatchUpBy(i, from, e.x - m.x, e.y - m.y, e.z - m.z, NNB_AHEAD_HANDOVER_MS, true);
     }
     for (int k = 0; k < a.numSect; k++)
     {
@@ -1582,10 +1629,8 @@ static inline void NNB_AheadLetGo(nnb_ahead_t &a, int32_t from)
         // the match has come to where the run ended (runs left out, the
         // picture carried on past it): it moves on in the match too.
         bool const moving = a.sect[k].s[0].ceilingz != e.ceilingz || a.sect[k].s[0].floorz != e.floorz;
-        bool const caught = NNB_AheadCaughtLong(a.caughtSect[i], from > a.runFrom && (!moving || from < a.runTo)
-                            && e.ceilingz == sector[i].ceilingz && e.floorz == sector[i].floorz
-                            && e.ceilingpicnum == sector[i].ceilingpicnum && e.floorpicnum == sector[i].floorpicnum
-                            && e.ceilingshade == sector[i].ceilingshade && e.floorshade == sector[i].floorshade, from);
+        bool const caught = NNB_AheadCaughtLong(a.caughtSect[i], from > t && from > a.runFrom && (!moving || from < a.runTo)
+                            && e.ceilingz == sector[i].ceilingz && e.floorz == sector[i].floorz, from);
         if (caught || from - t > NNB_AHEAD_KEEP_TICKS * (moving ? 4 : 1))
         {
             if (a.log)
@@ -1602,8 +1647,9 @@ static inline void NNB_AheadLetGo(nnb_ahead_t &a, int32_t from)
         if (t < 0)
             continue;
         auto const &e = a.wall[k].w[1];
-        bool const caught = NNB_AheadCaughtLong(a.caughtWall[i], from > a.runFrom && e.x == wall[i].x && e.y == wall[i].y && e.picnum == wall[i].picnum
-                            && e.overpicnum == wall[i].overpicnum && e.shade == wall[i].shade && e.cstat == wall[i].cstat, from);
+        bool const moving = a.wall[k].w[0].x != e.x || a.wall[k].w[0].y != e.y;
+        bool const caught = NNB_AheadCaughtLong(a.caughtWall[i], from > t && from > a.runFrom && (!moving || from < a.runTo)
+                            && e.x == wall[i].x && e.y == wall[i].y && e.cstat == wall[i].cstat, from);
         if (caught || from - t > NNB_AHEAD_KEEP_TICKS)
         {
             a.caughtWall[i] = 0;
@@ -1908,7 +1954,7 @@ static inline bool NNB_AheadHalfStill(nnb_ahead_t const &a, nnb_aheadgame_t cons
 // copy of the match taken back after it: whole (part 0), or its run without
 // (part 1) and, after the next picture, the run (part 2).
 static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, int32_t from, int32_t to, int32_t inputEnd,
-                                    int fields, int part, bool compare = true)
+                                    int fields, int part, bool compare = true, bool activating = false)
 {
     double const t0 = timerGetFractionalTicks();
     NNB_AheadLeak(0);   // testing aid
@@ -1929,7 +1975,7 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
             // Only interrupt the comparison half while the previous complete
             // result still covers this input. Force a fresh result when that
             // window expires, including on machines with consistently slow ticks.
-            bool const canDefer = part == 1 && a.runInputEnd >= 0 && inputEnd >= a.runInputEnd
+            bool const canDefer = !activating && part == 1 && a.runInputEnd >= 0 && inputEnd >= a.runInputEnd
                                   && inputEnd - a.runInputEnd < NNB_AHEAD_CARRY
                                   && g.intent(inputEnd - 1, inputEnd) != NNB_AHEAD_WHY_KEYS;
             double const deadline = canDefer ? t0 + clamp(a.avgMs, 10.0, 20.0) : 0;
@@ -1961,7 +2007,7 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
         return;
     }
     int32_t const keepFrom = a.runFrom;
-    a.runFrom = from;   // (the tick things touched now are counted from)
+    a.runFrom = from;
     if (ok)
         ok = NNB_AheadRun(a, from, to, false, fields);
     NNB_AheadLeak(1);   // testing aid
@@ -1976,7 +2022,8 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
     }
     NNB_AheadGive(a, fields);
     NNB_AheadHandOver(a);
-    a.shown = a.numTs[1] || a.numSect || a.numWall || a.numTouched || a.numHeld;
+    a.shown = a.numTs[1] || a.numSect || a.numWall || a.numTouched || a.numHeld ||
+              (g.worldView && g.worldView());
     a.runs++;
     double const ms = timerGetFractionalTicks() - t0;
     a.spentMs += ms;
@@ -2093,7 +2140,14 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     // Allow a short follow-through, then retain active flights up to their
     // confirmation. Dropping the history on release jumped a Duke rocket by
     // an entire catch-up distance on the first server-confirmed picture.
-    int const why = to > from ? g.intent(from, to) : 0;
+    int why = to > from ? g.intent(from, to) : 0;
+    // A one-shot activation needs a comparison exactly when first seen. The
+    // same input stays in the prediction window for a round trip. Replaying
+    // it like automatic fire takes up the next shot's entire launch budget.
+    // Touched doors and lifts are advanced below even after the press.
+    if (why == NNB_AHEAD_WHY_USE && from < a.runTo)
+        why = a.runTo < to ? g.intent(a.runTo, to) : 0;
+    bool const activating = why == NNB_AHEAD_WHY_USE;
     if (why == NNB_AHEAD_WHY_KEYS)
     {
         if (inputEnd > a.actionUntil)
@@ -2104,9 +2158,10 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     // The local movement predictor already turns the view. Nearby actors
     // only warrant two extra world simulations if we could move into them.
     // Previously a turn beside a decoration could stall Fury for 50 ms.
-    bool const active = a.numHeld || a.numFlights || awaitingAction ||
+    bool const worldView = g.worldView && g.worldView();
+    bool const active = a.numHeld || a.numFlights || awaitingAction || activating ||
         (why == NNB_AHEAD_WHY_MOVE && (fields & NNB_ZPF_ENVIRONMENT) && g.nearby());
-    if (to <= from || (!a.numTouched && !active))
+    if (to <= from || (!a.numTouched && !active && !worldView))
     {
         NNB_AheadForgetShown(a);
         a.runFrom = from, a.runTo = to, a.runInputEnd = inputEnd;
@@ -2116,12 +2171,12 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     uint32_t const now = timerGetTicks();
     // While this player's own view is the run's (Shadow Warrior's turret,
     // net_ahead.cpp), a run left out is the view standing still.
-    bool const viewIsRuns = a.viewFromRunAt && now - a.viewFromRunAt < 250;
+    bool const viewIsRuns = worldView || (a.viewFromRunAt && now - a.viewFromRunAt < 250);
     // The end of one split prediction can be followed by the first half of
     // the next in the input loop, before another picture is presented. Give
     // expensive runs one pass per picture. Input and camera prediction still
     // advance immediately, including views driven by a predicted turret.
-    if (a.ranSincePicture && a.avgMs >= NNB_AHEAD_SPLIT_MS && !viewIsRuns)
+    if (a.ranSincePicture && a.avgMs >= NNB_AHEAD_SPLIT_MS)
         return;
     // A run at every other input of this player's, the picture of the last
     // carried on meanwhile (NNB_AheadDrawBegin), unless a key that does
@@ -2132,7 +2187,7 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     // late, and moving about and aiming went in fits; at a screen's rate of
     // 120 or 144 a second, a picture was missed at every run.
     bool const retry = a.deferredInputEnd >= 0 && inputEnd >= a.deferredInputEnd && inputEnd - a.deferredInputEnd < 2;
-    if (!viewIsRuns && a.runInputEnd >= 0 && from >= a.runFrom && (retry || inputEnd - a.runInputEnd == 1)
+    if (!viewIsRuns && !activating && a.runInputEnd >= 0 && from >= a.runFrom && (retry || inputEnd - a.runInputEnd == 1)
         && !(g.intent(inputEnd - 1, inputEnd) == NNB_AHEAD_WHY_KEYS &&
              (inputEnd < 2 || g.intent(inputEnd - 2, inputEnd - 1) != NNB_AHEAD_WHY_KEYS)))
         return;
@@ -2167,7 +2222,8 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
                 refreshFlight = true;
                 break;
             }
-    bool const priority = budgetPct > 0 && ((awaitingAction && a.actionRuns > 0) || refreshFlight);
+    bool const refreshView = worldView && (a.runInputEnd < 0 || inputEnd - a.runInputEnd >= 2);
+    bool const priority = budgetPct > 0 && (activating || (awaitingAction && a.actionRuns > 0) || refreshFlight || refreshView);
     if (overBudget && !priority)
     {
         a.skipped++;
@@ -2192,9 +2248,13 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     // (especially doors and lifts) without looking for new differences.
     // Ambient animations and lighting can otherwise keep the comparison
     // alive indefinitely after the player has stopped interacting.
-    bool const compare = active || viewIsRuns;
+    // A passing train needs one simulation for its pose. The second pass
+    // only identifies changes caused by interaction with the world.
+    bool const compare = worldView && a.avgMs >= NNB_AHEAD_SPLIT_MS
+        ? activating || awaitingAction || a.numFlights || a.numHeld || (active && !overBudget && (inputEnd & 1) == 0)
+        : (active || (viewIsRuns && !worldView));
     bool const twoParts = compare && (fields & NNB_ZPF_ENVIRONMENT) && g.inputsSeen && !viewIsRuns && !onePart
-                          && !a.splitInterrupted && !launching && !(overBudget && priority) && a.avgMs >= NNB_AHEAD_SPLIT_MS;
+                          && !a.splitInterrupted && !launching && !(overBudget && priority && !activating) && a.avgMs >= NNB_AHEAD_SPLIT_MS;
     if (twoParts)
     {
         // A long comparison started immediately after presentation often
@@ -2212,7 +2272,7 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     a.startAfterPicture = false;
     if (priority && awaitingAction && a.actionRuns > 0)
         --a.actionRuns;
-    NNB_AheadRunPart(a, g, from, to, inputEnd, fields, twoParts ? 1 : 0, compare);
+    NNB_AheadRunPart(a, g, from, to, inputEnd, fields, twoParts ? 1 : 0, compare, activating);
     if (a.log >= 3)   // testing aid: what is touched, by tile, once a second
     {
         static uint32_t last;

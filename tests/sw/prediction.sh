@@ -41,8 +41,8 @@
 #   PR_BUSY     1: the host plays too and walks about (see script())
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
-#               launch (Duke RPG or SW stars), contact (Blood), ride (WWII GI),
-#               subway (Duke or RR)
+#               launch (Duke RPG or SW stars), contact (Blood), ride (WWII GI), boarding (SW),
+#               subway/swing (Duke or RR), sway (Ion Fury)
 #               or menu (pause and resume)
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
 #   PR_VERBOSE  1: also a line for every stretch of one key
@@ -106,6 +106,14 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == swing ]]; then
+        echo "s6 waitview s2 key:E hold:D:0.6 hold:S:0.8 s5"
+        return
+    fi
+    if [[ ${PR_SCRIPT:-keys} == sway ]]; then
+        echo "s6 waitview s2 hold:W:1.55 s2.2 hold:S:1.65 s2.2 hold:W:1.6 s2.2 hold:S:1.7 s2.2"
+        return
+    fi
     if [[ ${PR_SCRIPT:-keys} == ride || ${PR_SCRIPT:-keys} == subway ]]; then
         echo "s4 waitview s6"
         return
@@ -158,7 +166,7 @@ script() { # first game
         echo "$out hold:$fw:1.6 s1 hold:$bk:1.6 s1 hold:$sl:2.4 s0.5 mouse:1200:1 hold:$sr:1.6 s0.5 down:$fw hold:Left:1 s2 up:$fw hold:$bk:1.3 s1"
         return
     fi
-    if [ "${PR_SCRIPT:-keys}" = roam ]; then
+    if [[ ${PR_SCRIPT:-keys} == roam || ${PR_SCRIPT:-keys} == boarding ]]; then
         for r in 1 2 3 4 5 6; do
             out="$out hold:$fw:2 key:$op hold:Left:0.5 hold:$fw:1.5 hold:$sl:0.8 key:$op"
             out="$out hold:Right:0.9 hold:$fw:2.5 key:$op hold:$sr:0.6 hold:$bk:0.8 mouse:900:0.6"
@@ -175,14 +183,22 @@ script() { # first game
     echo "$out s60"
 }
 SECONDS_RUN=${PR_SECONDS:-111}
-if [[ ${PR_SCRIPT:-keys} == subway ]]; then
-    if [[ ( $which != duke && $which != rr ) || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
-        echo "Use PR_SCRIPT=subway with duke or rr on the generated test track" >&2
+if [[ ${PR_SCRIPT:-keys} == boarding ]]; then
+    if [[ $which != sw || $ROLE != player || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
+        echo "Use PR_SCRIPT=boarding with sw and a stationary host" >&2
         exit 2
     fi
-    PR_MAP="$WORK/$which-subway.map"
-    variant=--subway
-    [[ $which != rr ]] || variant=--rr-subway
+    PR_SW_LEVEL=0
+    SECONDS_RUN=${PR_SECONDS:-23}
+fi
+if [[ ${PR_SCRIPT:-keys} == subway || ${PR_SCRIPT:-keys} == swing ]]; then
+    if [[ ( $which != duke && $which != rr ) || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
+        echo "Use PR_SCRIPT=$PR_SCRIPT with duke or rr on the generated map" >&2
+        exit 2
+    fi
+    PR_MAP="$WORK/$which-$PR_SCRIPT.map"
+    variant=--$PR_SCRIPT
+    [[ $which != rr ]] || variant=--rr-$PR_SCRIPT
     python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" "$variant" || exit 2
     SECONDS_RUN=${PR_SECONDS:-20}
 fi
@@ -192,6 +208,13 @@ if [[ ${PR_SCRIPT:-keys} == ride ]]; then
         exit 2
     fi
     SECONDS_RUN=${PR_SECONDS:-18}
+fi
+if [[ ${PR_SCRIPT:-keys} == sway ]]; then
+    if [[ $which != ionfury || $ROLE != player || -n ${PR_MAP:-} ]]; then
+        echo "Use PR_SCRIPT=sway with ionfury on the first level as a client" >&2
+        exit 2
+    fi
+    SECONDS_RUN=${PR_SECONDS:-32}
 fi
 if [[ ${PR_VISITOR:-0} == 1 ]]; then
     if [[ ${PR_SCRIPT:-keys} != turn || $ROLE != player ]]; then
@@ -239,11 +262,13 @@ run() { # game delay
     local me=player
     [ "$ROLE" = host ] && me=host
     echo "r_maxfps $FPS" > "$T/$me/autoexec.cfg"
+    [[ ${PR_SCRIPT:-keys} != swing ]] || echo "bind E gamefunc_Open" >> "$T/$me/autoexec.cfg"
     cp "$T/$me/autoexec.cfg" "$T/$me/voidsw_autoexec.cfg"
     local hostenv=() hostkeys=() playerenv=() playerkeys=()
     local -n menv="${me}env" mkeys="${me}keys"
     menv=(NNB_VIEWTRACE="$T/trace.txt" NNB_KEYLOG="$T/keys.txt")
     if [[ ${PR_SCRIPT:-keys} == mouse ]]; then menv+=(NNB_LOG_MOTION=1); fi
+    if [[ $game == sw && ${PR_VISITOR:-0} == 1 ]]; then hostenv+=(NNB_ASYNCLOG=1); fi
     if [[ ${PR_SCRIPT:-keys} == menu ]]; then playerenv+=(NNB_STREAMLOG=1); fi
     if [[ ${PR_SCRIPT:-keys} == launch ]]; then
         playerenv+=(NNB_AHEADLOG=1 NNB_VIEWLOG=3 NNB_FIRELOG=3)
@@ -409,6 +434,27 @@ run() { # game delay
     fi
     wait "$playerPid" || playerStatus=$?
     cleanup
+    if [[ $game == sw && ${PR_VISITOR:-0} == 1 && ${PR_HOSTOPT:-} != *--lockstep* ]]; then
+        # Spawning a body used to zero its input cursor. The host then
+        # built replacement inputs all the way from tick zero.
+        if ! awk '
+            /Late join: slot [0-9]+ comes in at tick/ {
+                sub(/^.*Late join: slot /, ""); joined[$1] = $6
+            }
+            /async: tick [0-9]+ player [0-9]+ lead/ {
+                sub(/^.*async: tick /, "")
+                if ($3 in joined) {
+                    if ($9 > $1 - joined[$3] + 1) bad = 1
+                    checked++
+                    delete joined[$3]
+                }
+            }
+            END { exit bad || checked < 2 }
+        ' "$T/host/out.txt"; then
+            echo "FAIL sw: absent or excessive substitute inputs for a late join, see $T" >&2
+            return 1
+        fi
+    fi
     # The player should run until its timeout. A trace from a client that
     # crashed partway through can otherwise look like a successful run.
     if [ "$playerStatus" -ne 124 ] || grep -aEq 'Caught signal: SIG(SEGV|ABRT|BUS|ILL|FPE)' "$T"/{host,player}/out.txt; then
@@ -460,6 +506,9 @@ run() { # game delay
         done
     fi
     [[ ${PR_SCRIPT:-keys} != turn ]] || options+=(--check-turn --check-rest)
+    [[ ${PR_SCRIPT:-keys} != sway ]] || options+=(--check-sway)
+    [[ ${PR_SCRIPT:-keys} != boarding ]] || options+=(--check-boarding)
+    [[ ${PR_SCRIPT:-keys} != swing ]] || options+=(--check-swing)
     if [[ ${PR_SCRIPT:-keys} == ride || ${PR_SCRIPT:-keys} == subway ]]; then
         options+=("--check-$PR_SCRIPT")
         [[ $ROLE != host ]] || options+=(--check-riders)

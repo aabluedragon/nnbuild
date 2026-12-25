@@ -1846,7 +1846,8 @@ void Net_HandleInput(int rows)
         NNB_AsyncCatchUp(&g_asyncOwed, NNB_ASYNC_OWED_N, g_player[myconnectindex].movefifoend, movefifoplc,
                          g_player[connecthead].movefifoend, MOVEFIFOSIZ,
                          [](int32_t t) -> input_t & { return inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex]; },
-                         [](int32_t, input_t const &in) { Net_SendClientInput(&in); }, Net_Owed{});
+                         [](int32_t, input_t const &in) { Net_SendClientInput(&in); }, Net_Owed{},
+                         NNB_AsyncInitialLead(mmulti_slotjoinrtt(connecthead), REALGAMETICSPERSEC));
 
     // How far this machine's input may run ahead of the game. One second is
     // more than any playable ping needs; while the match waits for a player

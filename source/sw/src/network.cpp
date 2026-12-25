@@ -1504,11 +1504,11 @@ UpdateInputs(int rows)
         NNB_AsyncCatchUp(&s_asyncOwed, NNB_ASYNC_OWED_N, Player[myconnectindex].movefifoend, (int32_t)movefifoplc,
                          (int32_t)Player[connecthead].movefifoend, MOVEFIFOSIZ,
                          [](int32_t t) -> SW_PACKET & { return Player[myconnectindex].inputfifo[t & (MOVEFIFOSIZ - 1)]; },
-                         [](int32_t, SW_PACKET in) {
+                         [](int32_t, SW_PACKET &in) {
                              in.q16ang = Player[myconnectindex].camq16ang;
                              in.q16horiz = Player[myconnectindex].camq16horiz;
                              Net_SendClientInput(&in);
-                         }, Net_Owed{});
+                         }, Net_Owed{}, NNB_AsyncInitialLead(mmulti_slotjoinrtt(connecthead), 120 / synctics));
 
     bool const packetHeading = getinput(&loc, FALSE, rows);
 
@@ -2367,7 +2367,7 @@ void SW_NetStartSlotInputs(int slot, uint32_t tick)
 {
     PLAYERp const pp = Player + slot;
     s_stream |= 1u << slot;
-    memset(&pp->inputfifo[(tick - 1) & (MOVEFIFOSIZ - 1)], 0, sizeof(SW_PACKET));
+    memset(pp->inputfifo, 0, sizeof(pp->inputfifo));
     pp->movefifoend = tick;
     NNB_AsyncInReset(&s_asyncIn[slot]);
     s_asyncIn[slot].next = (int32_t)tick;
