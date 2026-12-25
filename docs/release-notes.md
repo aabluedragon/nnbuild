@@ -8,6 +8,12 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Fixed a missed Escape tap that could leave a multiplayer menu open
+  and block movement after a slow frame. All games now register the
+  tap even if the player releases Escape before the next picture.
+
+## Also in 1.0.79
+
 - Fixed a brief reversal of Shadow Warrior throwing stars when the
   server moves a delayed throw to a different tick. The stars keep
   moving from the time the shooter first saw them leave the hand.
