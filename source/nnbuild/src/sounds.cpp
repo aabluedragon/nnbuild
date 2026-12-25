@@ -1484,6 +1484,12 @@ static int S_PlaySoundImpl(int num, int source, int requestedSound, SoundPlayMod
             return -1;
     }
 
+    // A screen sound belongs to the viewer. Keep the simulation record
+    // above, but a dedicated host has no sprite to pass to EVENT_SOUND.
+    // In particular, Fury can request a screen sound during map setup.
+    if (g_netServerDedicated && screenpeek == connecthead)
+        return -1;
+
     int sndnum = mode == SoundPlayMode::Preview ? num : X_OnEventWithReturn(EVENT_SOUND, g_player[screenpeek].ps->i, screenpeek, num);
 
     if ((sndnum == -1 && num != -1) || !ud.config.SoundToggle) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)

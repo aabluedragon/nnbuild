@@ -77,6 +77,8 @@ the first player, while that player still has a place in the match.
 The Redneck demo reloads E1L1 with the surviving client still in the game.
 Set `ROTATE_EARLY=2` to drop two players together. Shadow Warrior must
 retain both names for the departure messages on the new level.
+On the return to level one the Ion Fury dedicated host must also run
+the level scripts without an invalid sprite lookup in `sounds.con`.
 
 For Duke, Ion Fury, NAM and WWII GI, `STOP=kicks` sends two kicks in one
 console read and changes level during a simulated slow client frame.

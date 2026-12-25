@@ -376,6 +376,11 @@ check_slots() (
             expect host 'FILLED left the match' 2
             if [[ $early == 2 ]]; then expect host 'SECOND left the match' 2; fi
         fi
+        # Fury plays a screen sound during level setup. The dedicated
+        # host has no local player sprite for its sound script to inspect.
+        if [[ $g == ionfury ]] && grep -aiE 'sounds\.con:[0-9]+: Invalid index' "$T/host/out.txt"; then
+            exit 1
+        fi
         if grep -aiqE 'barrier timed out|player 2 (timed out|disconnected), dropping|[1-9][0-9]* ticks (of players )?differed' "$T"/*/out.txt; then exit 1; fi
         printf 'quit\n' >&"$ctl"
         stopped
