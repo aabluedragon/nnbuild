@@ -1089,6 +1089,13 @@ sync did. A player 8 ticks or more behind the newest snapshot it holds
 **jumps** to the newest one whose inputs it has: a computer too slow for the
 match no longer falls behind, it skips.
 
+Between ticks, network polling can apply a snapshot for the current tick
+or jump forward when the necessary inputs are available. An older
+snapshot stays queued until the next simulation step. That step restores
+the snapshot and replays the intervening inputs before drawing. This
+keeps other players and projectiles from briefly moving backward when a
+late packet arrives on a frame without new inputs.
+
 **A jump skips ticks, and with them the starts and stops of looping sounds**
 (a door's grind, a lift's hum): one that jumped over a door's last tick heard
 the grind for the rest of the match. Once the state is the present's again

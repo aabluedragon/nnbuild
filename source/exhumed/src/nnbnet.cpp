@@ -4232,7 +4232,8 @@ int ExNet_StreamTick(int frames)
     ExNet_StreamRead();
     uint32_t const was = s_netTick;
     ExResyncPlayer game;
-    if (!NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &s_sync, &NNB_Zp().effects))
+    if (!NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(),
+                              nnb_streampass_t::beforeTick, &s_sync, &NNB_Zp().effects))
         return frames;
     // Back: the ticks since, then those this pass was going to run (their
     // inputs are here: they were looked at when the pass began). On: only as
@@ -4283,7 +4284,8 @@ static void ExNet_ResyncService(void)
         // it is taken out of them first.)
         NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now);
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, now);
-        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now, &s_sync, &NNB_Zp().effects);
+        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now,
+                             nnb_streampass_t::poll, &s_sync, &NNB_Zp().effects);
         // While the host's states come, a difference from it is only counted.
         s_sync.streamMask = s_streamPlayer.key.have ? 1u << connecthead : 0;
     }

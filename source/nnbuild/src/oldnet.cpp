@@ -4827,7 +4827,8 @@ void Net_StreamTick(void)
     // came with them has to be seen before the tick they allow is run.)
     Net_StreamRead();
     DukeResyncPlayer game;
-    NNB_StreamPlayerTick(&streamPlayer, &resyncPlayer, game, timerGetTicks(), &g_syncCheck, &NNB_Zp().effects);
+    NNB_StreamPlayerTick(&streamPlayer, &resyncPlayer, game, timerGetTicks(),
+                         nnb_streampass_t::beforeTick, &g_syncCheck, &NNB_Zp().effects);
 }
 
 // The host, right after every tick it has run (and before it sends the next
@@ -4871,7 +4872,8 @@ void Net_ResyncService(void)
         DukeResyncPlayer game;
         NNB_StreamPlayerRun(&streamPlayer, &resyncPlayer, game, now);
         NNB_ResyncPlayerRun(&resyncPlayer, game, now);
-        NNB_StreamPlayerTick(&streamPlayer, &resyncPlayer, game, now, &g_syncCheck, &NNB_Zp().effects);
+        NNB_StreamPlayerTick(&streamPlayer, &resyncPlayer, game, now,
+                             nnb_streampass_t::poll, &g_syncCheck, &NNB_Zp().effects);
         g_syncCheck.streamMask = streamPlayer.key.have ? 1u << connecthead : 0;
     }
 }

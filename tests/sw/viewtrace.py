@@ -968,8 +968,12 @@ def main():
         out.append(f"position flags {snap_counts['position']}, angle flags {snap_counts['angle']}")
         radius = 256 if charge else 192
         crossings, abrupt = contact_jumps(contacts, frames, samples, radius)
-        out.append(f"short crossings {crossings}, abrupt moves {abrupt}")
-        if close < 30 or not radius <= nearest <= (512 if charge else 400) or travelled < 1024 or crossings or abrupt:
+        # This test stays on one level. A replay of an old state must
+        # finish before drawing, even when both positions look plausible.
+        rewinds = sum(b[7] < a[7] for a, b in zip(frames, frames[1:]))
+        out.append(f"short crossings {crossings}, abrupt moves {abrupt}, visible rewinds {rewinds}")
+        if (close < 30 or not radius <= nearest <= (512 if charge else 400)
+                or travelled < 1024 or crossings or abrupt or rewinds):
             print(" | ".join(out))
             return 1
     if "--check-menu" in sys.argv:

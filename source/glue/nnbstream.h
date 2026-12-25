@@ -1794,6 +1794,9 @@ static inline void NNB_StreamPlayerRun(nnb_streamplayer_t *pl, nnb_resyncplayer_
     g.done(tick, answer, ok);
 }
 
+// A poll may be followed directly by drawing, with no simulation tick.
+enum class nnb_streampass_t { poll, beforeTick };
+
 // The player's side of the snapshots, before every tick the game runs (and
 // once a frame when it runs none). Returns true when a state was taken: the
 // game's next tick to run is then the state's. The game (the first three as
@@ -1812,7 +1815,8 @@ static inline void NNB_StreamPlayerRun(nnb_streamplayer_t *pl, nnb_resyncplayer_
 // worked out differently from the host), or NULL.
 template <typename Game>
 static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer_t *rp, Game &g, uint32_t now,
-                                        const nnb_synccheck_t *sc = nullptr, nnb_zpledger_t *effects = nullptr)
+                                        nnb_streampass_t pass, const nnb_synccheck_t *sc = nullptr,
+                                        nnb_zpledger_t *effects = nullptr)
 {
     static int logEvery = -1;
     if (logEvery < 0)
@@ -1893,6 +1897,11 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
         && (t - past->tick <= NNB_STREAM_BACK_TICKS
             || (t - past->tick <= NNB_STREAM_STALE_TICKS && (!pl->lastTakenMs || now - pl->lastTakenMs >= NNB_STREAM_STALE_MS))))
     {
+        // Keep this snapshot queued until the simulation can replay it.
+        // A poll can run several pictures before the next input is due.
+        // Loading here would display earlier ticks and rewind other players.
+        if (pass == nnb_streampass_t::poll)
+            return false;
         use = past;     // the game has passed its tick: back to it, and the ticks since again
         how = 2;
     }

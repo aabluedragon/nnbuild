@@ -3633,7 +3633,8 @@ bool netStreamTick(void)
     if (gNetMode != NETWORK_CLIENT || myconnectindex == connecthead || !netResyncRuns())
         return false;
     BlResyncPlayer game;
-    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &gBloodSync, &NNB_Zp().effects);
+    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(),
+                                nnb_streampass_t::beforeTick, &gBloodSync, &NNB_Zp().effects);
 }
 
 // The host, in the tick loop, right after a tick it has run: the state of the

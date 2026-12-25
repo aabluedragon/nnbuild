@@ -12,6 +12,7 @@ static nnb_streamplayer_t client{};
 using Body = std::vector<uint8_t>;
 
 unsigned mmulti_netcopies() { return 0; }
+uint32_t g_nnbStateLoads;
 // miniz normally uses the engine's allocator.
 void *_xmalloc(bsize_t n) { return malloc(n); }
 void *_xrealloc(void *ptr, bsize_t n) { return realloc(ptr, n); }
@@ -262,6 +263,57 @@ static nnb_streamsnap_t *findSnapshot(int tick)
         if (q.msg && q.tick == tick)
             return &q;
     return nullptr;
+}
+
+// Redneck rendered ticks 203, 202, then 205. A packet poll between
+// two pictures had loaded an older state without running the replay.
+static void checkReplayStart()
+{
+    struct Player
+    {
+        int32_t at = 203;
+        bool silent = false;
+        int32_t tick() { return at; }
+        int32_t hostEnd() { return 256; }
+        void done(int32_t, int32_t, bool ok) { assert(ok); }
+        void say(int, const char *) {}
+        void quiet(bool on) { silent = on; }
+        const char *take(const uint8_t *, int32_t, int32_t *tick)
+        {
+            at = *tick;
+            return nullptr;
+        }
+    } player;
+    nnb_resyncplayer_t sync{};
+    NNB_ResyncPlayerSetup(&sync);
+    auto apply = [&](nnb_streampass_t pass, uint32_t when) {
+        return NNB_StreamPlayerTick(&client, &sync, player, when, pass);
+    };
+    using Pass = nnb_streampass_t;
+    install(Body(150, 2), 1, 1, false);
+    sendSnapshot(202, 0, Body(150, 3));
+    assert(!apply(Pass::poll, 1000));
+    assert(!apply(Pass::poll, 1005));
+    assert(player.at == 203 && !player.silent && findSnapshot(202));
+    assert(apply(Pass::beforeTick, 1010));
+    assert(player.at == 202 && player.silent && sync.catchUpTo == 203);
+    assert(!apply(Pass::beforeTick, 1010) && player.silent);
+    ++player.at;
+    assert(!apply(Pass::beforeTick, 1010) && !player.silent);
+
+    // A newer, exact state can supersede the delayed one. A blocked
+    // client can still jump forward without waiting for another input.
+    sendSnapshot(203, 0, Body(150, 4));
+    ++player.at;
+    assert(!apply(Pass::poll, 1100));
+    sendSnapshot(204, 0, Body(150, 5));
+    assert(apply(Pass::poll, 1110));
+    assert(!findSnapshot(203) && !player.silent && player.at == 204);
+    sendSnapshot(240, 0, Body(150, 6));
+    assert(apply(Pass::poll, 1200));
+    assert(player.at == 240 && !player.silent && client.again == 1 && client.jumped == 1);
+    NNB_StreamPlayerReset(&client);
+    NNB_StreamHostReset(&host);
 }
 
 static void check(int tick, Body const &expected)
@@ -620,6 +672,7 @@ static void checkSparseChanges()
 
 int main()
 {
+    checkReplayStart();
     checkSparseChanges();
     checkKeyBudget();
     checkBarrierSilence();

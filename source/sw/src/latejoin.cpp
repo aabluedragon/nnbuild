@@ -2440,7 +2440,8 @@ int SW_NetStreamTick(void)
     // with it has to be seen before the tick it allows is run.)
     StreamRead();
     SwResyncPlayer game;
-    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &g_swSync, &NNB_Zp().effects);
+    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(),
+                                nnb_streampass_t::beforeTick, &g_swSync, &NNB_Zp().effects);
 }
 
 // The host, right after every tick it has run: the state of the match goes
@@ -2488,7 +2489,8 @@ void SW_NetResyncService(void)
         // (First the stream's: it takes a key out of the same pieces.)
         NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now);
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, now);
-        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now, &g_swSync, &NNB_Zp().effects);
+        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now,
+                             nnb_streampass_t::poll, &g_swSync, &NNB_Zp().effects);
         g_swSync.streamMask = s_streamPlayer.key.have ? 1u << connecthead : 0;
     }
 }

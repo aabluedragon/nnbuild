@@ -7774,7 +7774,8 @@ bool Net_StreamTick(void)
     // (The packets of the states come in with the inputs, Net_GetPackets:
     // whatever came with the inputs this tick waited for is here.)
     RrResyncPlayer game;
-    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(), &g_rrSync, &NNB_Zp().effects);
+    return NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, timerGetTicks(),
+                                nnb_streampass_t::beforeTick, &g_rrSync, &NNB_Zp().effects);
 }
 
 // The host, right after every tick it has run (G_MoveLoop): the state of the
@@ -7864,7 +7865,8 @@ void Net_ResyncService(void)
         RrResyncPlayer game;
         NNB_StreamPlayerRun(&s_streamPlayer, &s_resyncPlayer, game, now);
         NNB_ResyncPlayerRun(&s_resyncPlayer, game, now);
-        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now, &g_rrSync, &NNB_Zp().effects);
+        NNB_StreamPlayerTick(&s_streamPlayer, &s_resyncPlayer, game, now,
+                             nnb_streampass_t::poll, &g_rrSync, &NNB_Zp().effects);
 
         // While this player holds a key of the stream, a difference from the
         // host is counted and nothing else: the next state takes it away.

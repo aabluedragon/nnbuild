@@ -324,8 +324,9 @@ room with the two players facing one another. The client presses
 forward while the host approaches. The test pairs the camera with the
 displayed opponent on every frame. At 240 FPS on IOD2 the camera
 previously jumped by a full tick when a correction ended against the
-opponent's latest simulation position. The test rejects a step over 64
-units at more than 12 units per millisecond near the other player.
+opponent's latest simulation position. The test rejects visible tick
+rewinds and steps over 64 units at more than 12 units per millisecond
+near the other player.
 
 ```sh
 export PR_SCRIPT=contact PR_FPS=240 PR_DELAYS="60 100" PR_JITTER=20 PR_LOSS=1
@@ -458,6 +459,9 @@ between the old and new keys while bodies grow and shrink. It also covers
 wrapped key IDs, a level change and the lag compensation history used
 after a jump. The history test includes teleports, deaths, extreme
 coordinates, old hosts, truncated sections and invalid sectors.
+The client also receives a late state between simulation ticks. The test
+checks that repeated polls keep the current picture, that the next tick
+starts the replay, and that a current state can supersede a queued one.
 The host test sends a slow client through two key changes, checks the
 byte window on legacy and separate channels, and forces a snapshot larger
 than 48 datagrams while the second player joins. It checks that existing
