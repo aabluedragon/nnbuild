@@ -39,7 +39,11 @@ enum
     kWeaponStaff,
     kWeaponRing,
     kWeaponManacle,     // NNBuild: the remaster's eighth weapon (Kex mode)
-    kWeaponMummified
+    kWeaponMummified,
+    // The following three entries play the death sequences, in nDeathType order.
+    kWeaponDead,
+    kWeaponDeadEx,
+    kWeaponDeadBrn
 };
 
 struct Weapon

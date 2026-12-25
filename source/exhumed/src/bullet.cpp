@@ -1686,10 +1686,7 @@ HITSPRITE:
             {
                 short nPlayer = GetPlayerFromSprite(hitsprite);
                 if (!PlayerList[nPlayer].bIsMummified)
-                {
-                    PlayerList[nPlayer].bIsMummified = kTrue;
                     SetNewWeapon(nPlayer, kWeaponMummified);
-                }
             }
             else
             {

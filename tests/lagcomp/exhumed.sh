@@ -30,6 +30,8 @@
 #   HOSTOPT    more options for the host
 #   MODES      "on off" (default), or one of them
 #   WEAPON     the shooter's weapon key (default 3, the M-60; 2 is the pistol)
+#   RESPAWN_DELAY  target waits this many ticks before use. At 75 check that
+#                  a full death animation never turns the target into a mummy.
 # Counted are the shots of that weapon fired while the other player was in
 # sight and between 800 and 6000 units away (the shooter starts with the sword
 # alone and swings it until the testing aid has given it the rest). Prints a
@@ -77,7 +79,7 @@ run() {   # on|off
     local hostjob=$!
     sleep 8
     ( cd "$T/target" && HOME="$T/target/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 14)) \
-        env NNB_TESTWALK=4 NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 NNB_REWINDLOG="${NNB_REWINDLOG:-${TARGET_STALL:+1}}" "$B" "${common[@]}" -name TARGET \
+        env NNB_TESTWALK=4 NNB_TESTRESPAWN="${RESPAWN_DELAY:-1}" NNB_STREAMLOG=1 NNB_REWINDLOG="${NNB_REWINDLOG:-${TARGET_STALL:+1}}" "$B" "${common[@]}" -name TARGET \
         -net /p$((port + 1)) /n0 127.0.0.1:$target_port < /dev/null > out.txt 2>&1 ) &
     local targetjob=$!
     sleep 10
@@ -101,6 +103,12 @@ run() {   # on|off
     differ=$(grep -a 'State stream: [0-9]* states (' "$T/host/out.txt" | tail -1 | sed -n 's/.*; \([0-9]*\) ticks of players differed.*/\1/p')
     echo "exhumed lag compensation $mode, ${DELAY} ms each way: $h of $n shots hit ($rate%), views $(awk -v a=$ages -v n=$n 'BEGIN { printf "%.1f", n ? a / n : 0 }') ticks old, $back with players put back; $all shots in all; ticks that differed on the host's count: ${differ:-?}; told of it: $lines lines ($T)"
     eval "rate_$mode=$rate; n_$mode=$n; back_$mode=$back; lines_$mode=$lines"
+    if [[ $mode == on && ${RESPAWN_DELAY:-1} -ge 75 ]]; then
+        local log="$T/target/out.txt"
+        grep -aqE 'life: use action (17|18) weapon 9 mummy 0 score 0' "$log" &&
+        grep -aqE 'life: respawn hp [1-9][0-9]* weapon [0-7] mummy 0 score 0' "$log" &&
+        ! grep -aqE 'life: .*mummy 1' "$log" || { echo "FAIL delayed respawn in $log"; exit 1; }
+    fi
 }
 
 for m in ${MODES:-on off}; do run $m; done

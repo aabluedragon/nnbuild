@@ -1239,9 +1239,11 @@ void RestartPlayer(short nPlayer)
 
     PlayerList[nPlayer].nNewWeapon = -1;
 
-    if (PlayerList[nPlayer].nCurrentWeapon == 7) {
+    if (PlayerList[nPlayer].nCurrentWeapon == kWeaponMummified) {
         PlayerList[nPlayer].nCurrentWeapon = PlayerList[nPlayer].nLastWeapon;
     }
+    if ((unsigned)PlayerList[nPlayer].nCurrentWeapon >= kMaxWeapons)
+        PlayerList[nPlayer].nCurrentWeapon = kWeaponSword;
 
     PlayerList[nPlayer].nLastWeapon = 0;
     PlayerList[nPlayer].nAir = g_kexMode ? 64 : 100;
@@ -1341,6 +1343,8 @@ void StartDeathSeq(int nPlayer, int nVal)
     FreeRa(nPlayer);
 
     short nSprite = PlayerList[nPlayer].nSprite;
+    if (PlayerList[nPlayer].bIsMummified)
+        SetPlayerMummified(nPlayer, kFalse);
     PlayerList[nPlayer].nHealth = 0;
 
     short nLotag = sector[sprite[nSprite].sectnum].lotag;
@@ -2579,10 +2583,8 @@ void FuncPlayer(int a, int nDamage, int nRun)
                     {
                         nPlayerScore[nPlayer]--;
                     }
-                    else
-                    {
-                        nPlayerScore[nPlayer]++;
-                    }
+                    else if ((unsigned)nPlayer2 < (unsigned)nTotalPlayers && !ExNet_PlayerSpectates(nPlayer2))
+                        nPlayerScore[nPlayer2]++;
                 }
                 else if (nSprite2 < 0)
                 {
@@ -3513,7 +3515,7 @@ loc_1BD2E:
                     {
                         var_90--;
 
-                        if (nPlayerWeapons[nPlayer] & (1 << var_90))
+                        if (var_90 < kMaxWeapons && (nPlayerWeapons[nPlayer] & (1 << var_90)))
                         {
                             SetNewWeapon(nPlayer, var_90);
                         }
@@ -3648,7 +3650,7 @@ loc_1BD2E:
                     }
                 }
             }
-            else // else, player's health is less than 0
+            else // dead
             {
                 // loc_1C0E9
                 if (g_kexMode && nTotalPlayers == 1)
@@ -3659,51 +3661,51 @@ loc_1BD2E:
                 {
                     ClearSpaceBar(nPlayer);
 
-                    if (nAction >= 16)
+                    // Health determines death. A stale body animation must
+                    // never block the use key while waiting to respawn.
+                    if (nPlayer == nLocalPlayer)
                     {
-                        if (nPlayer == nLocalPlayer)
+                        StopAllSounds();
+                        StopLocalSound();
+                        GrabPalette();
+                    }
+
+                    PlayerList[nPlayer].nCurrentWeapon = nPlayerOldWeapon[nPlayer];
+
+                    if (nPlayerLives[nPlayer] && nNetTime)
+                    {
+                        if (nAction != 20)
                         {
-                            StopAllSounds();
-                            StopLocalSound();
-                            GrabPalette();
+                            sprite[nPlayerSprite].picnum = seq_GetSeqPicnum(kSeqJoe, 120, 0);
+                            sprite[nPlayerSprite].cstat = 0;
+                            sprite[nPlayerSprite].z = sector[sprite[nPlayerSprite].sectnum].floorz;
                         }
 
-                        PlayerList[nPlayer].nCurrentWeapon = nPlayerOldWeapon[nPlayer];
+                        // will invalidate nPlayerSprite
+                        RestartPlayer(nPlayer);
 
-                        if (nPlayerLives[nPlayer] && nNetTime)
-                        {
-                            if (nAction != 20)
-                            {
-                                sprite[nPlayerSprite].picnum = seq_GetSeqPicnum(kSeqJoe, 120, 0);
-                                sprite[nPlayerSprite].cstat = 0;
-                                sprite[nPlayerSprite].z = sector[sprite[nPlayerSprite].sectnum].floorz;
-                            }
-
-                            // will invalidate nPlayerSprite
-                            RestartPlayer(nPlayer);
-
-                            nPlayerSprite = PlayerList[nPlayer].nSprite;
-                            nDopple = nDoppleSprite[nPlayer];
+                        nPlayerSprite = PlayerList[nPlayer].nSprite;
+                        nDopple = nDoppleSprite[nPlayer];
+                        nAction = PlayerList[nPlayer].nAction;
+                    }
+                    else
+                    {
+                        if (ExDemo_Watching())
+                            ;       // (the demo goes on with what came after, or ends)
+                        else if (CDplaying()) {
+                            fadecdaudio();
                         }
-                        else
-                        {
-                            if (ExDemo_Watching())
-                                ;       // (the demo goes on with what came after, or ends)
-                            else if (CDplaying()) {
-                                fadecdaudio();
-                            }
 
-                            if (ExDemo_Watching())
-                                ;
-                            else if (levelnum == 20) {
-                                DoFailedFinalScene();
-                            }
-                            else {
-                                DoGameOverScene();
-                            }
-
-                            levelnew = 100;
+                        if (ExDemo_Watching())
+                            ;
+                        else if (levelnum == 20) {
+                            DoFailedFinalScene();
                         }
+                        else {
+                            DoGameOverScene();
+                        }
+
+                        levelnew = 100;
                     }
                 }
             }
@@ -3799,7 +3801,7 @@ loc_1BD2E:
                         {
                             if (!(SectFlag[sprite[nPlayerSprite].sectnum] & kSectUnderwater))
                             {
-                                SetNewWeapon(nPlayer, nDeathType[nPlayer] + 8);
+                                SetNewWeapon(nPlayer, kWeaponDead + nDeathType[nPlayer]);
                             }
                         }
 

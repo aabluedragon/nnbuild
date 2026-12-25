@@ -72,6 +72,8 @@ Weapon WeaponInfo[] = {
     { kSeqDeadEx,  { 1, 0, 0,  0,  0,  0,  0, 0, 0, 0, 0, 0 },  0, 1, 0, kFalse },
     { kSeqDeadBrn, { 1, 0, 0,  0,  0,  0,  0, 0, 0, 0, 0, 0 },  0, 1, 0, kFalse }
 };
+static_assert(kWeaponMummified == kMaxWeapons && kWeaponDeadBrn + 1 == ARRAY_SIZE(WeaponInfo),
+              "Keep weapon, mummy and death sequence indices in sync");
 
 short nTemperature[kMaxPlayers];
 short nMinAmmo[] = { 0, 24, 51, 50, 1, 0, 0, 0 };
@@ -211,7 +213,7 @@ void FillWeapons(short nPlayer)
     if (nPlayer == nLocalPlayer)
     {
         short nWeapon = PlayerList[nPlayer].nCurrentWeapon;
-        SetCounter(PlayerList[nPlayer].nAmmo[nWeapon]);
+        SetCounter((unsigned)nWeapon < kMaxWeapons ? PlayerList[nPlayer].nAmmo[nWeapon] : 0);
     }
 }
 
@@ -365,6 +367,8 @@ void SetNewWeapon(short nPlayer, short nWeapon)
 {
     if (nWeapon == kWeaponMummified)
     {
+        if (PlayerList[nPlayer].nHealth <= 0)
+            return;
         PlayerList[nPlayer].nLastWeapon = PlayerList[nPlayer].nCurrentWeapon;
         PlayerList[nPlayer].bIsFiring = kFalse;
         PlayerList[nPlayer].nWeaponState = 5;
@@ -1374,13 +1378,15 @@ loc_flag:
 
                 case kWeaponMummified:
                 {
-                    short nDamage = BulletInfo[kWeaponMummified].nDamage;
+                    // Manacle added a weapon slot but did not change the bullet table.
+                    auto const &blast = BulletInfo[7];
+                    short nDamage = blast.nDamage;
                     if (nPlayerDouble[nPlayer]) {
                         nDamage *= 2;
                     }
 
                     if (!g_gunAhead)
-                        runlist_RadialDamageEnemy(nPlayerSprite, nDamage, BulletInfo[kWeaponMummified].nRadius);
+                        runlist_RadialDamageEnemy(nPlayerSprite, nDamage, blast.nRadius);
                     break;
                 }
             }
@@ -1659,7 +1665,7 @@ static void DrawWeaponsNow(int smooth)
         s_kexWeaponJumpBob = 0;
     }
 
-    if ((nWeapon == 8 || nWeapon == 9) && windowxy2.y != 0)
+    if ((nWeapon == kWeaponDead || nWeapon == kWeaponDeadEx) && windowxy2.y != 0)
     {
         // If the current "weapon" is either the normal or explosive death arm (which are treated as "weapons"),
         // and the window's Y does not equal zero (to avoid inadvertent division by zero below), we determine

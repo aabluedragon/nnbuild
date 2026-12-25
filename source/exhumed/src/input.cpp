@@ -147,11 +147,35 @@ void GetLocalInput()
         static int const testFire = Bgetenv("NNB_TESTFIRE") ? Batoi(Bgetenv("NNB_TESTFIRE")) : 0;
         if (testFire && PlayerList[nLocalPlayer].nHealth && ((totalmoves / 30) & 1))
             lLocalButtons |= kButtonFire;
-        // NNB_TESTRESPAWN=1 presses the use key while this player is dead (a
-        // new life in a network game).
+        // Values >1 wait that many ticks before pressing use, so a test can
+        // cover the death weapon that comes up after the camera settles.
         static int const testRespawn = Bgetenv("NNB_TESTRESPAWN") ? Batoi(Bgetenv("NNB_TESTRESPAWN")) : 0;
-        if (testRespawn && !PlayerList[nLocalPlayer].nHealth && (totalmoves & 15) < 2)
-            lLocalButtons |= kButtonOpen;
+        if (testRespawn)
+        {
+            static int died = -1;
+            auto const &me = PlayerList[nLocalPlayer];
+            if (me.nHealth > 0)
+            {
+                if (died >= 0 && testRespawn > 1)
+                    fprintf(stderr, "life: respawn hp %d weapon %d mummy %d score %d\n",
+                            me.nHealth, me.nCurrentWeapon, me.bIsMummified, nPlayerScore[nLocalPlayer]);
+                died = -1;
+            }
+            else
+            {
+                if (died < 0 || totalmoves < died)
+                    died = totalmoves;
+                if (testRespawn == 1 || totalmoves - died >= testRespawn)
+                {
+                    int const phase = (testRespawn == 1 ? totalmoves : totalmoves - died - testRespawn) & 15;
+                    if (testRespawn > 1 && !phase)
+                        fprintf(stderr, "life: use action %d weapon %d mummy %d score %d\n",
+                                me.nAction, me.nCurrentWeapon, me.bIsMummified, nPlayerScore[nLocalPlayer]);
+                    if (phase < 2)
+                        lLocalButtons |= kButtonOpen;
+                }
+            }
+        }
         // NNB_TESTWEAPON=<n> presses weapon key n every two seconds, while
         // NNB_TESTFIRE has let go of the trigger (the player has to own the
         // weapon: NNB_TESTGUNS).
