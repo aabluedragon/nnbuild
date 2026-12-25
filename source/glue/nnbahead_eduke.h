@@ -169,7 +169,7 @@ static int32_t s_doorUntil = -1;
 
 static bool Ahead_MovingDoor(vec3_t const &at, bool record)
 {
-    bool near = false;
+    bool doorInReach = false;
     for (int i = headspritestat[STAT_EFFECTOR]; i >= 0; i = nextspritestat[i])
     {
         if ((sprite[i].lotag != SE_11_SWINGING_DOOR && sprite[i].lotag != SE_15_SLIDING_DOOR) || !actor[i].t_data[4])
@@ -186,11 +186,11 @@ static bool Ahead_MovingDoor(vec3_t const &at, bool record)
                 if (!record)
                     return true;
                 NNB_AheadTouchGeometry(NNB_Ahead(), sn);
-                near = true;
+                doorInReach = true;
                 break;
             }
     }
-    return near;
+    return doorInReach;
 }
 
 static bool Ahead_DoorView()
