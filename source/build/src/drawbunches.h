@@ -28,8 +28,9 @@ static inline void drawVisibleBunches(int portals, X const *left, X const *right
     auto const choose = [&] { return closestBunch(numbunches, checked, front); };
 #ifdef YAX_ENABLE
     using History = BunchOrderHistory<X, MAXWALLSB>;
-    static History history;
+    static RoomViews<History> views;
     bool const baseLayer = numyaxbunches && yax_globallev == YAX_MAXDRAWS;
+    auto &history = baseLayer ? views.select(globalcursectnum, xdimen) : views.active();
     auto const append = [&](int previous)
     {
         history.append(previous, numbunches, numscans, bunchfirst, bunchlast, [&](int i) -> typename History::Scan

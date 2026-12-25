@@ -4899,7 +4899,7 @@ struct ClipStrip
     StripShape shape;
 };
 using ClipHistory = SpanHistory<ClipStrip, 8192>;
-static ClipHistory clipHistory;
+static RoomViews<ClipHistory> clipViews;
 
 template<typename Emit>
 static void splitSpan(ClipHistory::Edge const &edge, Emit emit)
@@ -5313,6 +5313,7 @@ static void polymost_domost(float x0, float y0, float x1, float y1, float y0top 
     };
 
     ClipHistory::Edge const edge = {x0, y0, x1, y1, dir};
+    auto &clipHistory = clipViews.active();
     if (auto const *step = clipHistory.match(edge, restoreSpans))
     {
         for (int i = 0; i < step->count; ++i)
@@ -6011,6 +6012,7 @@ static void calc_ypanning(int32_t refposz, float ryp0, float ryp1,
 static inline int32_t testvisiblemost(float const x0, float const x1)
 {
     ClipHistory::Edge const edge = {x0, 0, x1, 0, ClipHistory::Query};
+    auto &clipHistory = clipViews.active();
     if (auto const *step = clipHistory.match(edge, restoreSpans))
         return step->count;
 
@@ -7908,7 +7910,7 @@ void polymost_drawrooms()
 
 #ifdef YAX_ENABLE
     if (numyaxbunches && yax_globallev == YAX_MAXDRAWS && !editstatus && !searchit && !inpreparemirror)
-        clipHistory.begin(sx, sy, n, g_nodraw);
+        clipViews.select(globalcursectnum, xdimen).begin(sx, sy, n, g_nodraw);
 
     if (yax_globallev != YAX_MAXDRAWS)
     {
@@ -8033,7 +8035,7 @@ void polymost_drawrooms()
         polymost_drawalls(closest);
         if (polymostDetailLogMs) polymostDetailDrawMs += timerGetFractionalTicks() - drawStart;
     }, [] { return true; });
-    clipHistory.end();
+    clipViews.active().end();
 
     if (polymostDetailLogMs)
     {

@@ -2,6 +2,29 @@
 
 #include <stdint.h>
 
+// A secondary game camera can be drawn on every frame. Keep it from
+// evicting the player's view. The sector and width are placement hints
+// only. Both histories still verify their complete inputs before reuse.
+template<typename History>
+class RoomViews
+{
+    struct View { int sector = 0, width = 0; History history; };
+    View views[2];
+    int current = 0;
+public:
+    History &active() { return views[current].history; }
+    History &select(int sector, int width)
+    {
+        if (views[current].sector != sector || views[current].width != width)
+        {
+            current ^= 1;
+            views[current].sector = sector;
+            views[current].width = width;
+        }
+        return active();
+    }
+};
+
 // Pick the next bunch of walls in the same order in both renderers.
 // front(a,b) returns zero if a is closer, positive if b is closer and
 // negative for disjoint or incomparable spans. The comparisons are stable
@@ -67,13 +90,16 @@ public:
     void begin(bool record, int x, int y)
     {
         writing = record;
-        reading = !record && available && x == viewX && y == viewY;
+        // A new visibility pass can also reuse the previous pass's
+        // decisions while every scan and candidate is still identical.
+        reading = (record || available) && savedSteps && x == viewX && y == viewY;
         available = record;
         if (record)
         {
             viewX = x;
             viewY = y;
-            savedScans = savedSpans = savedSteps = 0;
+            if (!reading)
+                savedScans = savedSpans = savedSteps = 0;
         }
         scans = spans = step = 0;
     }
@@ -84,33 +110,30 @@ public:
         if (!writing && !reading)
             return;
         int const end = spans + count - previous;
-        if (numScans < scans || numScans > Capacity || previous > count || end > Capacity ||
-            (reading && (numScans > savedScans || end > savedSpans)))
+        if (numScans < scans || numScans > Capacity || previous > count || end > Capacity)
         {
             writing = reading = available = false;
+            savedSteps = 0;
             return;
         }
+        if (reading && (numScans > savedScans || end > savedSpans) && !restartRecording())
+            return;
         for (; scans < numScans; ++scans)
         {
-            if (writing)
-                geometry[scans] = scan(scans);
-            else if (!(geometry[scans] == scan(scans)))
-            {
-                reading = false;
+            Scan const current = scan(scans);
+            if (reading && !(geometry[scans] == current) && !restartRecording())
                 return;
-            }
+            if (!reading)
+                geometry[scans] = current;
         }
         for (int i = previous; i < count; ++i, ++spans)
         {
-            if (writing)
-                bunch[spans] = {first[i], last[i]};
-            else if (bunch[spans].first != first[i] || bunch[spans].last != last[i])
-            {
-                reading = false;
+            if (reading && (bunch[spans].first != first[i] || bunch[spans].last != last[i]) && !restartRecording())
                 return;
-            }
+            if (!reading)
+                bunch[spans] = {first[i], last[i]};
         }
-        if (writing)
+        if (writing && !reading)
         {
             savedScans = scans;
             savedSpans = spans;
@@ -124,7 +147,7 @@ public:
         {
             if (step < savedSteps && choices[step].count == count && choices[step].scans == scans)
                 return choices[step++].winner;
-            reading = false;
+            restartRecording();
         }
         int const winner = find();
         if (writing && savedSteps < Capacity)
@@ -133,10 +156,23 @@ public:
     }
 
 private:
+    // On the visibility pass, keep the matching prefix and replace the
+    // suffix. On the drawing pass there is no more history work to do.
+    bool restartRecording()
+    {
+        reading = false;
+        if (!writing)
+            return false;
+        savedScans = scans;
+        savedSpans = spans;
+        savedSteps = step;
+        return true;
+    }
+
     Scan geometry[Capacity];
     struct Span { int16_t first, last; } bunch[Capacity];
     struct Choice { int scans, count, winner; } choices[Capacity];
-    int viewX, viewY, savedScans, savedSpans, savedSteps;
+    int viewX, viewY, savedScans, savedSpans, savedSteps = 0;
     int scans, spans, step;
     bool available = false, writing, reading;
 };

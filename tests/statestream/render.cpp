@@ -86,6 +86,20 @@ static void testBunchHistory()
     history.begin(false, 21, 17);
     append(0, 2, 2);
     assert(history.select(2, find) == 0 && searches == 1);
+    // The next visibility pass shares its first choice. An opened door
+    // changes the second comparison, which must be replaced for drawing.
+    history.begin(true, 21, 17);
+    append(0, 2, 2);
+    assert(history.select(2, find) == 1 && searches == 1);
+    ++scans[3].bx;
+    append(2, 3, 4);
+    assert(history.select(2, [&] { ++searches; return 1; }) == 1 && searches == 2);
+    history.begin(false, 21, 17);
+    append(0, 2, 2);
+    assert(history.select(2, find) == 1);
+    append(2, 3, 4);
+    assert(history.select(2, find) == 1 && searches == 2);
+    --scans[3].bx;
     for (int change = 0; change < 10; ++change)
     {
         record();
