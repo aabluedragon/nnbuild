@@ -4,7 +4,7 @@ one large square room with nothing in it to hide behind, four places to
 start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
-Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--swing|--rr-swing]
+Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--swing|--rr-swing|--fury-pit]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
@@ -20,7 +20,8 @@ HALF = 32000            # the room reaches this far from its middle each way
 STARTS = [(-6000, -6000), (6000, -6000), (6000, 6000), (-6000, 6000)]
 card_test = sys.argv[2:] == ["--card"]
 contact = sys.argv[2:] in (["--contact"], ["--rr-contact"])
-wall_test = card_test or contact or sys.argv[2:] == ["--wall"]
+pit = sys.argv[2:] == ["--fury-pit"]
+wall_test = card_test or contact or pit or sys.argv[2:] == ["--wall"]
 rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"], ["--rr-swing"], ["--rr-contact"])
 subway = sys.argv[2:] in (["--subway"], ["--rr-subway"])
 swing = sys.argv[2:] in (["--swing"], ["--rr-swing"])
@@ -113,8 +114,12 @@ for n, (x, y) in enumerate(STARTS):
     sprites.append(sprite(x, y, CHAINGUNSPRITE))
     sprites += [sprite(x, y, BATTERYAMMO) for k in range(3)]
     sprites += [sprite(x, y, AMMO) for k in range(8)]
+if pit:
+    # SE 102 clears loose debris below its height. With no damage flag,
+    # every player standing below it must remain intact.
+    sprites.append(sprite(0, 0, 1, lotag=102, z=-(96 << 8)))
 # Pistol ammunition all over the middle of the room, for whoever comes by.
-if not rr_test and not launch:
+if not rr_test and not launch and not pit:
     for gx in range(-9000, 9001, 1500):
         for gy in range(-9000, 9001, 1500):
             sprites.append(sprite(gx, gy, AMMO))

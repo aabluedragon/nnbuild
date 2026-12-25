@@ -14,6 +14,12 @@ For a version compatibility check set `NNB_BIN` to an absolute path to the
 client executable and `NNB_HOST_BIN` to the other executable. Repeat with
 the paths exchanged. Without `NNB_HOST_BIN` both use the same build.
 
+Run `FURY_PIT=1 OTHERS=1 tests/statestream/run.sh ionfury clean` with
+`NNB_FURY` set to either campaign to check the sector cleanup script. Two
+players join below SE 102 in a generated room. Both should stay in the room.
+A missing player sprite produces invalid sector errors even when every
+machine agrees about the game state.
+
 `NNB_DATA` has one folder per game with its data: `duke3d-shareware`,
 `sw-shareware`, `blood-shareware`, `rr-demo`, `exhumed-demo`. Games: `duke`,
 `sw`, `blood`, `rr`, `exhumed` (all of them when none is named), and `ionfury`

@@ -62,6 +62,7 @@
 #   PORT_BASE the first UDP port used (default: a random one from 28000 on)
 #   REUSE_SLOT=1  rejoin with OTHERS>0 and PLAYER joining before them
 #   OTHER_KEYS    SDL test key sequence for the background players
+#   FURY_PIT=1    place all Ion Fury players below SE 102 (use OTHERS=1)
 #   OTHERS    how many more players are in the match (0 to 6), with nothing wrong
 #             (default 0). They must be fed too, and nothing may differ on
 #             them.
@@ -104,7 +105,11 @@ link_data() {   # <game> <dir>
         duke) ln -sf "$D/duke3d-shareware/DUKE3D.GRP" "$2/";;
         nam) ln -sf "${NNB_NAM:?set NNB_NAM}/NAM.GRP" "$NNB_NAM/GAME.CON" "$2/";;
         ww2gi) ln -sf "${NNB_WW2GI:?set NNB_WW2GI}/WW2GI.GRP" "$2/";;
-        ionfury) ln -sf "${NNB_FURY:?set NNB_FURY}/fury.grp" "${NNB_FURY}/fury.grpinfo" "$2/";;
+        ionfury)
+            ln -sf "${NNB_FURY:?set NNB_FURY}/fury.grp" "${NNB_FURY}/fury.grpinfo" "$2/"
+            if [[ ${FURY_PIT:-0} == 1 ]]; then
+                python3 "$ROOT/tests/lagcomp/room.py" "$2/pit.map" --fury-pit || exit 1
+            fi;;
         sw) ln -sf "${NNB_SW_FULL:-$D/sw-shareware}/SW.GRP" "$2/";;
         blood) for f in "$D"/blood-shareware/*; do ln -sf "$f" "$2/"; done
                [ -f "$ROOT/eduke32.dat" ] && ln -sf "$ROOT/eduke32.dat" "$2/";;
@@ -299,8 +304,13 @@ run() {   # <game> <mode>
             exhumed) join=(--game exhumed --skip-menu -name $1 -net /p$2 /n0 127.0.0.1:$3);;
         esac
     }
+    local start=(-v1 -l1)
+    if [[ $g == ionfury && ${FURY_PIT:-0} == 1 ]]; then
+        if [[ $OTHERS -lt 1 ]]; then echo "FURY_PIT needs OTHERS=1 or more"; exit 2; fi
+        start=(-map pit.map)
+    fi
     case $g in
-        duke|ionfury|nam|ww2gi) host=(--game "$g" --skip-menu --skip-cinema -gamegrp "$grp" -name SERVER -dedicated -startnow -v1 -l1 -net /p$port /n0:$slots);;
+        duke|ionfury|nam|ww2gi) host=(--game "$g" --skip-menu --skip-cinema -gamegrp "$grp" -name SERVER -dedicated -startnow "${start[@]}" -net /p$port /n0:$slots);;
         sw)    host=(--game sw --gamegrp SW.GRP "${swmap[@]}" -nosetup -nologo --headless --startnow -name HOST
                      -autonet "$swrules" -net /p$port /n0:$slots);;
         blood) host=(--game blood --skip-menu -quick --headless --startnow -server "$slots" -port $port -pname host
@@ -471,6 +481,15 @@ run() {   # <game> <mode>
     # animation before the first authoritative Fury player script update.
     if [ -z "$why" ] && [ "$g" = ionfury ] && grep -aqE 'Invalid sound #(33|208|215)([^0-9]|$)' "$T"/*/out.txt; then
         why="Duke's hand animation ran in Fury"
+    fi
+    # All peers can agree even when a sector effector deletes a live player.
+    # The first errors can be in that player's local view script.
+    if [[ -z $why && $g == ionfury ]]; then
+        if [[ ${FURY_PIT:-0} == 1 ]] && ! grep -aiqE 'Joined .*pit\.map' "$P"; then
+            why="the player did not join the SE 102 test room"
+        elif grep -aEq 'Invalid sector (-1|4096)([^0-9]|$)' "$T"/*/out.txt; then
+            why="a Fury script referenced an invalid sector"
+        fi
     fi
     if [[ -z $why && ${#swmap[@]} -gt 0 ]]; then
         if ! grep -aq 'Crossplay: Duke AI running' "$H"; then

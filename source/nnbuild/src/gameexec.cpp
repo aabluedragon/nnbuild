@@ -2755,15 +2755,39 @@ static FORCE_INLINE int X_ExecuteInstruction(void)
                     break;
 
                 case ITER_SPRITESOFSECTOR:
+                {
                     if ((unsigned)nIndex >= MAXSECTORS)
                         goto badindex;
 
+                    // Fury's SE 102 checks each sprite against player[myconnectindex].i.
+                    // Its other branch turns the sprite into invisible debris. Run the
+                    // player branch as the occupant, even for the second person in a pit.
+                    bool const furyPit = FURY && NNB_SharedRules() && g_currentEvent == EVENT_WORLD
+                        && (unsigned)vm.spriteNum < MAXSPRITES && vm.pSprite->picnum == SECTOREFFECTOR
+                        && vm.pSprite->lotag == 102;
                     for (native_t kk, SPRITES_OF_SECT_SAFE(nIndex, jj, kk))
                     {
+                        auto const &s = sprite[jj];
+                        int const p = s.yvel;
+                        if (furyPit && s.statnum == STAT_PLAYER && s.picnum == APLAYER && s.owner >= 0
+                            && (unsigned)p < MAXPLAYERS && g_player[p].connected && g_player[p].ps
+                            && g_player[p].ps->i == jj)
+                        {
+                            auto const prevNum = vm.playerNum;
+                            auto *const prevPlayer = vm.pPlayer;
+                            vm.playerNum = p;
+                            vm.pPlayer = g_player[p].ps;
+                            auto const flags = spriteexecute(jj);
+                            vm.pPlayer = prevPlayer;
+                            vm.playerNum = prevNum;
+                            HANDLE_FOR_CONTROL_FLOW(flags);
+                            continue;
+                        }
                         auto const flags = spriteexecute(jj);
                         HANDLE_FOR_CONTROL_FLOW(flags);
                     }
                     break;
+                }
 
                 case ITER_SPRITESOFSTATUS:
                     if ((unsigned)nIndex >= MAXSTATUS)
