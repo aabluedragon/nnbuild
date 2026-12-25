@@ -1709,6 +1709,16 @@ run, so it is never drawn from it (`mayShow`).
   sprite list can the renderer remove those entries. This keeps smoke
   behind the displayed missile without changing collision or damage.
   See `tests/statestream/trorpath.cpp` and `tests/lagcomp/launch.py`.
+- **First movement after a delayed throw** (1.0.79). Shadow Warrior
+  moves a missile once every two or four ticks. A star first drawn on
+  an odd tick may wait one tick for movement, then wait two in a
+  replay of the same input on an even tick. `NNB_AheadFlightPose`
+  remembers the initial wait and shifts the sample time by the change
+  in that wait. It preserves the elapsed flight time across replays
+  and through the limit on extrapolation. Before the first measured
+  step, the launch velocity can supply up to two ticks of movement.
+  The same visibility check as for a measured segment keeps the
+  projectile at the last clear point if it encounters a wall.
 - **A projectile keeps its way between runs** (`NNB_AheadKeepWay`, 1.0.61):
   each projectile drawn from the run is followed from picture to picture
   (`drawn_t`: place, speed per millisecond, which run). When a new run puts it

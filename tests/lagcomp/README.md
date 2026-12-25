@@ -66,7 +66,11 @@ can still be on screen when the next rocket launches.
 The Shadow Warrior check follows each volley until the first possible
 ricochet. To exercise both movement phases and a postponed trigger, run
 at 120 FPS with `PR_DELAYS="45 100" PR_JITTER=4 UDP_KEY_STALL=1080:385`
-and leave `PR_FRAME_MS` unset.
+and leave `PR_FRAME_MS` unset. A second case at 144 FPS uses
+`PR_DELAYS="100 110 90 120" PR_JITTER=12 PR_LOSS=1 UDP_KEY_STALL=1040:390`.
+The firing tick can vary with scheduling. `checkRetimedMovement` in
+`tests/statestream/trorpath.cpp` exercises both directions of the
+phase change deterministically.
 
 For a late Duke trigger, use
 `PR_DELAYS=25 PR_JITTER=5 PR_LOSS=0 UDP_KEY_STALL=2040:485 PR_VOICES=1`.

@@ -267,6 +267,14 @@ carry the visible pose across two YAX planes and a translated Blood
 link before a sample from the next room exists. A wall in that room
 must stop the projection.
 
+Shadow Warrior can change the wait for a missile's first movement when
+the host moves its trigger by a tick. The test replays the same throw
+at all 16 combinations of waits from one through four ticks, repeats a
+replay and returns to the original wait. The distance traveled must
+match the elapsed time. It also checks a nearby wall before any
+movement samples are available, an interpolation clock that falls
+behind, and the first sample after a stall.
+
 The trail test exercises both sprite lists. It checks an unconfirmed
 missile sharing a slot with an unrelated actor, a confirmation that
 uses a different slot, and a snapshot containing a puff already in the

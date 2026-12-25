@@ -318,6 +318,7 @@ static void checkSkippedMovement()
         auto &f = a.flight[0];
         f = {};
         f.launch.started = 1000.;
+        f.launch.initialWait = (int16_t)delay;
         f.step = { { 480, 0, 0 }, delay };
         f.confirmed = -1;
         f.count = delay + 1;
@@ -337,6 +338,88 @@ static void checkSkippedMovement()
         assert(NNB_AheadFlightPose(a, 1, t) && t.x == 870);
         a.pictureTime += 12.5;
         assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1110);
+
+        // A wall closer than one step can stop this extrapolation even
+        // before the next sprite update supplies a movement sample.
+        --f.count;
+        wallX = 980;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == wallX - 1);
+        a.pictureTime += 6.25;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == wallX - 1);
+        wallX = INT32_MAX;
+
+        // The global interpolation clock is allowed to be a tick behind.
+        // Reading the raw clock and then clamping its start time would
+        // make the next picture go backwards, even in an empty corridor.
+        a.smooth = 65536;
+        a.pictureTime = 1000. + (delay + 0.75) * 25;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1110);
+        a.pictureTime += 6.25;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1230);
+        a.pictureTime += 100.;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1710);
+        NNB_AheadAppendPose(f, next, delay + 1);
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1710);
+        a.smooth = 3 * 65536;
+    }
+    NNB_AheadReset();
+    a.game = nullptr;
+}
+
+static void checkRetimedMovement()
+{
+    // At 40 Hz, the same star fired one tick later can go from waiting
+    // one tick for its first movement to waiting two. The phase can
+    // also change in the opposite direction, or change more than once.
+    auto &a = NNB_Ahead();
+    nnb_aheadgame_t game = {};
+    game.isProjectile = [](int i) { return sprite[i].statnum == 4; };
+    game.ticksPerSecond = 40;
+    game.launchStep = [](int i) { return nnb_aheadstep_t{ { 480, 0, 0 }, i % 10 }; };
+    a.game = &game;
+    for (int first = 1; first <= 4; ++first)
+    for (int next = 1; next <= 4; ++next)
+    {
+        a.runFrom = 400;
+        NNB_AheadReset();
+        a.shown = true;
+        a.smooth = 65536;
+        auto replay = [&](int tick, int i) {
+            ++a.runId;
+            a.runTick = tick;
+            NNB_AheadSpawned(i);
+            sprite[i].statnum = 4;
+            sprite[i].picnum = 2102;
+            NNB_AheadFired(i);
+            auto *f = NNB_AheadLaunch(a, i);
+            assert(a.numFlights == 1 && f && !f->waiting);
+            f->count = f->step.moveAfter + 4;
+            for (int k = 0; k < f->count; ++k)
+            {
+                f->pose(k) = {};
+                f->pose(k).sectnum = 3;
+                f->pose(k).x = 750 + max(0, k - f->step.moveAfter) * 480;
+            }
+        };
+        tspritetype t = {};
+        replay(410, 20 + first);
+        a.pictureTime = 1000.;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 750);
+        a.pictureTime += (first + 0.75) * 25;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1110);
+        NNB_AheadDelayedTrigger(410);
+        NNB_AheadStartFlights(a, 411);
+        replay(411, 30 + next);
+        a.pictureTime += 6.25;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1230);
+        NNB_AheadStartFlights(a, 411);
+        replay(411, 30 + next);
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1230);
+        NNB_AheadDelayedTrigger(411);
+        NNB_AheadStartFlights(a, 412);
+        replay(412, 40 + first);
+        a.pictureTime += 12.5;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1470);
     }
     NNB_AheadReset();
     a.game = nullptr;
@@ -432,7 +515,7 @@ static void checkSnapshotFlight()
     a.shown = true;
     auto &f = a.flight[0];
     f = {};
-    f.launch = { 100, 2605, 0, 1000., 97, false };
+    f.launch = { 100, 2605, 0, 1000., 97, false, 0 };
     f.owner = 54;
     f.confirmed = f.matchOwner = -1;
     f.count = 4;
@@ -559,7 +642,7 @@ static void checkTrails()
     a.numFlights = 1;
     auto &f = a.flight[0];
     f = {};
-    f.launch = { 100, 2605, 0, 1000., 97, false };
+    f.launch = { 100, 2605, 0, 1000., 97, false, 0 };
     f.owner = 54;
     f.matchOwner = f.confirmed = -1;
     f.count = 4;
@@ -718,6 +801,7 @@ int main()
     checkDelayedAttack();
     checkLaunch();
     checkSkippedMovement();
+    checkRetimedMovement();
     checkDelayedVolley();
     checkSnapshotFlight();
     checkTrails();

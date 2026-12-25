@@ -311,6 +311,7 @@ typedef struct nnb_ahead_t
         double started;
         int32_t press;
         bool retimed;
+        int16_t initialWait; // ticks at the muzzle on the first presentation
     } previous[NNB_AHEAD_BORN];
     struct flight_t
     {
@@ -1115,7 +1116,7 @@ static inline nnb_ahead_t::flight_t *NNB_AheadLaunch(nnb_ahead_t &a, int i, int3
     auto const &origin = a.firedAt[i];
     if (origin.match != match || origin.run != a.runId || !NNB_AheadIsProjectile(a, i))
         return nullptr;
-    nnb_ahead_t::launch_t launch = { a.born[i], a.bornPic[i], 0, -1., press, false };
+    nnb_ahead_t::launch_t launch = { a.born[i], a.bornPic[i], 0, -1., press, false, 0 };
     for (int j = 0; j < a.numFlights; ++j)
     {
         auto const &existing = a.flight[j];
@@ -1134,6 +1135,7 @@ static inline nnb_ahead_t::flight_t *NNB_AheadLaunch(nnb_ahead_t &a, int i, int3
         {
             slot = j;
             launch.started = old.launch.started;
+            launch.initialWait = old.launch.initialWait;
             launch.retimed = old.launch.retimed || launch.tick != old.launch.tick;
             break;
         }
@@ -1146,6 +1148,7 @@ static inline nnb_ahead_t::flight_t *NNB_AheadLaunch(nnb_ahead_t &a, int i, int3
         if (old.tick == launch.tick && old.pic == launch.pic && old.ordinal == launch.ordinal)
         {
             launch.started = old.started;
+            launch.initialWait = old.initialWait;
             launch.retimed = old.retimed;
             break;
         }
@@ -1463,12 +1466,20 @@ static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &
 {
     auto &f = a.flight[flight - 1];
     if (f.launch.started < 0.)
+    {
         f.launch.started = a.pictureTime;
+        f.launch.initialWait = (int16_t)f.step.moveAfter;
+    }
     double const elapsed = max(0., a.pictureTime - f.launch.started);
     int const end = f.count - 1;
     // Show the muzzle pose on the first picture even when one render spans
     // several simulation ticks. Confirmation must not restart this clock.
-    double const clock = elapsed * (a.game->ticksPerSecond * 65536. / 1000.);
+    // A replay can move a star from an odd tick to an even one. Its new
+    // samples then contain a different number of stationary poses. Keep
+    // the time since first movement constant across the change, including
+    // when the same throw is moved several times before confirmation.
+    int const offset = (f.step.moveAfter - f.launch.initialWait) * 65536;
+    double const clock = elapsed * (a.game->ticksPerSecond * 65536. / 1000.) + offset;
     int const first = max(0, f.count - (int)f.history);
     // The local input clock can lag behind the match after a long frame.
     // A confirmed missile already has its own trajectory. Carry that on
@@ -1476,45 +1487,49 @@ static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &
     // retimed throw. Time spent at the limit cannot become a jump later.
     bool const independent = f.confirmed >= 0 || f.waiting || f.launch.retimed;
     int const carry = independent ? NNB_AHEAD_CARRY * 65536 : max(0, a.smooth - 65536);
-    int const limit = end * 65536 + (f.ended ? 0 : carry);
+    int const start = f.step.moveAfter;
+    bool const atMuzzle = !f.ended && end <= start && f.pose(end).x == f.pose(0).x
+                          && f.pose(end).y == f.pose(0).y && f.pose(end).z == f.pose(0).z;
+    // A known launch velocity covers two movement ticks before a new
+    // simulation is needed. The first real sample must still cover this
+    // interval if it arrives after we have shown part of the second tick.
+    int limit = end * 65536 + (f.ended ? 0 : carry);
+    if (atMuzzle)
+        limit = (start + 2) * 65536;
+    else if (!f.ended && start > 0 && end == start + 1)
+        limit = max(limit, (start + 2) * 65536);
     int const phase = (int)clamp<double>(clock, first * 65536, limit);
     if (!f.ended && clock > limit)
-        f.launch.started = a.pictureTime - phase * (1000. / (a.game->ticksPerSecond * 65536.));
+        f.launch.started = a.pictureTime - (phase - offset) * (1000. / (a.game->ticksPerSecond * 65536.));
     if (f.ended && phase >= end * 65536)
         return !f.missing;
     int const k = clamp(phase >> 16, first, end - 1);
     if (segmentEnd)
         *segmentEnd = k + 1;
-    auto const &p = f.pose(k);
+    vec3_t previous = f.pose(k).xyz;
+    int16_t sectorNumber = f.pose(k).sectnum;
+    int fraction = phase - k * 65536;
     t = f.pose(k+1);
     t.owner = f.owner;
     // At a slow draw rate the missile may have no movement samples yet.
     // Extrapolate from its own first movement tick. Advancing a skip-2
     // missile one tick early made it jump back when its next samples came.
-    int const start = f.step.moveAfter * 65536;
-    if (!f.ended && end <= f.step.moveAfter && clock > start
-        && t.x == f.pose(0).x && t.y == f.pose(0).y && t.z == f.pose(0).z)
+    if (atMuzzle && phase > start * 65536)
     {
-        int const dt = (int)min<double>(clock - start, 2 * 65536);
-        auto next = t;
-        next.x += mulscale16(f.step.delta.x, dt);
-        next.y += mulscale16(f.step.delta.y, dt);
-        next.z += mulscale16(f.step.delta.z, dt);
-        int16_t sect = t.sectnum;
-        updatesectorz(next.x, next.y, next.z, &sect);
-        next.sectnum = sect;
-        if (NNB_AheadClearFlight(t, next))
-            t = next;
-        return true;
+        // Use the same wall and portal checks as a measured segment.
+        // Its endpoint is the muzzle, with a slope from the weapon.
+        previous = { t.x - f.step.delta.x, t.y - f.step.delta.y, t.z - f.step.delta.z };
+        sectorNumber = t.sectnum;
+        fraction = 65536 + phase - start * 65536;
     }
     auto const last = t;
-    NNB_AheadPose(t, p.x, p.y, p.z, p.sectnum, phase - k * 65536);
-    if (phase > end * 65536 && !NNB_AheadClearFlight(last, t))
+    NNB_AheadPose(t, previous.x, previous.y, previous.z, sectorNumber, fraction);
+    if (fraction > 65536 && !NNB_AheadClearFlight(last, t))
     {
         // The carried path reached a wall before the next simulation.
         // Keep the last clear point. Resetting to the start of this
         // segment visibly pulled the rocket away from the impact.
-        int lo = 65536, hi = phase - k * 65536;
+        int lo = 65536, hi = fraction;
         t = last;
         // Stop at the same fixed-point step on every picture. A fixed
         // iteration count made the endpoint drift back as hi increased.
@@ -1522,7 +1537,7 @@ static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &
         {
             int const mid = (lo + hi) / 2;
             auto probe = last;
-            NNB_AheadPose(probe, p.x, p.y, p.z, p.sectnum, mid);
+            NNB_AheadPose(probe, previous.x, previous.y, previous.z, sectorNumber, mid);
             if (NNB_AheadClearFlight(last, probe))
                 lo = mid, t = probe;
             else
