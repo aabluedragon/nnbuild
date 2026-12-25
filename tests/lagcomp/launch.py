@@ -15,6 +15,7 @@ late = set()
 smoke = {}
 missiles = {}
 camera = None
+picture_ms = None
 voices = 0
 
 def fail(message):
@@ -22,8 +23,14 @@ def fail(message):
 
 with open(path, errors="replace") as log:
     for line in log:
-        if line.startswith("viewlog:") and " xy " in line:
+        if line.startswith("ahead: picture at "):
+            picture_ms = float(line.split()[3])
+        elif line.startswith("viewlog:") and " xy " in line:
             camera = tuple(map(int, line.split(" xy ")[1].split()[:2]))
+            # The predictor chooses the pose before drawing the room. Older
+            # logs only have the camera sample, also before the room draw.
+            camera_ms = picture_ms if picture_ms is not None else float(line.split()[2])
+            picture_ms = None
         elif line.startswith("Local voice started: sound 7 "):
             voices += 1
         elif line.startswith("zeroping shown:"):
@@ -43,12 +50,13 @@ with open(path, errors="replace") as log:
                 confirmed.append(handoff[1])
         elif line.startswith("tswatch:") and launches and camera:
             s = line.split()
+            ms = float(s[2])
             if not throw and not stars and 2329 <= int(s[11]) <= 2335:
                 # The previous rocket's last puff can outlive the next
                 # muzzle flash. Only compare each puff with its own parent.
                 if s[19:20] != ["maker"]:
                     fail("missing smoke parent in sprite trace")
-                smoke.setdefault((float(s[2]), s[20]), []).append(int(s[7]) - camera[0])
+                smoke.setdefault((ms, s[20]), []).append(int(s[7]) - camera[0])
                 continue
             # Thrown explosives are actors. Ignore the stationary pickups.
             if s[14] != ("1" if throw else "4"):
@@ -57,9 +65,9 @@ with open(path, errors="replace") as log:
             # unanimated rocket uses 2605 and faces the wrong way.
             if not throw and not stars and int(s[11]) != 2611:
                 fail(f"incorrect rocket view tile {s[11]} at {s[2]} ms")
-            missiles[float(s[2])] = s[5]
+            missiles[ms] = s[5], camera_ms
             distance = math.hypot(int(s[7]) - camera[0], int(s[8]) - camera[1])
-            launches[-1][1].setdefault(float(s[2]), []).append(distance)
+            launches[-1][1].setdefault(ms, []).append(distance)
 
 if len(launches) != (3 if throw else (4 if stars else 5)):
     fail(f"unexpected number of volleys ({len(launches)})")
@@ -99,7 +107,8 @@ for tick, frames in launches:
         for ms, distance in frames.items():
             if len(distance) != 1:
                 fail(f"duplicate rocket at {ms} ms")
-            puffs = smoke.get((ms, missiles[ms]))
+            missile, pose_ms = missiles[ms]
+            puffs = smoke.get((ms, missile))
             if puffs:
                 trail += 1
                 if len(set(puffs)) != len(puffs):
@@ -108,12 +117,14 @@ for tick, frames in launches:
                 if ahead > 32:
                     fail(f"smoke leads the rocket by {ahead:.0f} units at {ms} ms")
             if previous:
-                dt, dx = ms - previous[0], distance[0] - previous[1]
+                # Keep the sprite pass as the smoke/rocket pairing key, but
+                # don't charge one frame's room draw time to the next step.
+                dt, dx = pose_ms - previous[0], distance[0] - previous[1]
                 # A rocket travels 320 units/tick. Allow a full tick of
                 # phase noise plus render scheduling, never a lag-sized jump.
                 if dx < -128 or dx > 9.6 * dt + 480:
                     fail(f"rocket moved {dx:.0f} units in {dt:.1f} ms at {ms} ms")
-            previous = ms, distance[0]
+            previous = pose_ms, distance[0]
         if not trail:
             fail(f"missing smoke trail for rocket at tick {tick}")
     samples += len(frames)

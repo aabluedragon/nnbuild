@@ -63,6 +63,12 @@ and smoke more than 32 map units ahead of the rocket test failures.
 Each rocket must leave visible smoke. The last puff of the previous shot
 can still be on screen when the next rocket launches.
 
+The rocket speed check uses the picture timestamp from `NNB_AHEADLOG=2`.
+This is when prediction samples the rocket position. For older traces it
+uses the camera sample before drawing the room. A slow room draw can delay
+the sprite log by several ticks. The sprite timestamp still identifies
+the rocket and its smoke in the same pass.
+
 The Shadow Warrior check follows each volley until the first possible
 ricochet. To exercise both movement phases and a postponed trigger, run
 at 120 FPS with `PR_DELAYS="45 100" PR_JITTER=4 UDP_KEY_STALL=1080:385`

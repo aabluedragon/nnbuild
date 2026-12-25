@@ -337,9 +337,9 @@ run() { # game delay
         playerenv+=(NNB_TESTGIVE=1 NNB_AHEADLOG=1 NNB_VIEWLOG=3 NNB_FIRELOG=3 NNB_TSWATCH=26,1)
         hostenv+=(NNB_TESTGIVE=1)
     elif [[ ${PR_SCRIPT:-keys} == launch ]]; then
-        playerenv+=(NNB_AHEADLOG=1 NNB_VIEWLOG=3 NNB_FIRELOG=3)
-        if [[ $game == sw ]]; then playerenv+=(NNB_TSWATCH=2100,24)
-        else playerenv+=(NNB_TSWATCH=2329,290); fi  # smoke and directional RPG frames
+        playerenv+=(NNB_VIEWLOG=3 NNB_FIRELOG=3)
+        if [[ $game == sw ]]; then playerenv+=(NNB_AHEADLOG=1 NNB_TSWATCH=2100,24)
+        else playerenv+=(NNB_AHEADLOG=2 NNB_TSWATCH=2329,290); fi  # picture time, smoke and directional RPG frames
     fi
     mkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$(script 14 "$game")")
     if [[ ${PR_LOAD_MS:-0} != 0 ]]; then mkeys+=(NNB_TEST_LOAD_MS="$PR_LOAD_MS"); fi
