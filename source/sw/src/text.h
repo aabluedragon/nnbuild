@@ -39,6 +39,8 @@ void DisplayMiniBarNumber(short xs,short ys,int number);
 void DisplaySummaryString(PLAYERp pp,short xs,short ys,short color,short shade,const char *buffer);
 void DisplayPanelNumber(PLAYERp pp,short xs,short ys,int number);
 void PutStringInfo(PLAYERp pp, const char *string);
+void ClearNetInfoLines(void);
+void DrawNetInfoLines(void);
 void PutStringInfoLine(PLAYERp pp, const char *string);
 void PutStringInfoLine2(PLAYERp pp, const char *string);
 void pClearTextLine(PLAYERp pp,long y);

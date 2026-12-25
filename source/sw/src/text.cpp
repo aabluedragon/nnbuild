@@ -161,51 +161,34 @@ StringTimer(PANEL_SPRITEp psp)
     }
 }
 
+template <typename Draw>
+static void InfoGlyphs(int x, const char *string, Draw draw)
+{
+    for (; *string; ++string)
+    {
+        if (*string == asc_Space)
+        {
+            x += 4;
+            continue;
+        }
+        int const tile = *string - '!' + STARTALPHANUM;
+        if (tile < STARTALPHANUM || tile > ENDALPHANUM)
+            break;
+        draw(x, tile);
+        x += tilesiz[tile].x;
+    }
+}
+
 void
 PutStringTimer(PLAYERp pp, short x, short y, const char *string, short seconds)
 {
-    int ndx, offset;
-    char c;
-    PANEL_SPRITEp nsp;
-    long kill_tics;
-    short id, ac;
-    PANEL_SPRITE_FUNCp func;
-
-
-    offset = x;
-
-    if (seconds == 999)
-    {
-        pClearTextLineID(pp, ID_TEXT, y, PRI_FRONT_MAX);
-        func = NULL;
-        kill_tics = 0;
-        id = ID_TEXT;
-    }
-    else
-    {
-        pClearTextLineID(pp, ID_TEXT, y, PRI_FRONT_MAX);
-        func = StringTimer;
-        kill_tics = seconds * 120;
-        id = ID_TEXT;
-    }
-
-    for (ndx = 0; (c = string[ndx]) != 0; ndx++)
-    {
-        ac = c - '!' + STARTALPHANUM;
-        if ((ac < STARTALPHANUM || ac > ENDALPHANUM)  && c != asc_Space)
-            break;
-
-        if (c > asc_Space && c < 127)
-        {
-            nsp = pSpawnFullViewSprite(pp, ac, PRI_FRONT_MAX, offset, y);
-            nsp->PanelSpriteFunc = func;
-            nsp->kill_tics = kill_tics;
-            nsp->ID = id;
-            offset += tilesiz[ac].x;
-        }
-        else if (c == asc_Space)
-            offset += 4;                // Special case for space char
-    }
+    pClearTextLineID(pp, ID_TEXT, y, PRI_FRONT_MAX);
+    InfoGlyphs(x, string, [=](int offset, int tile) {
+        PANEL_SPRITEp nsp = pSpawnFullViewSprite(pp, tile, PRI_FRONT_MAX, offset, y);
+        nsp->PanelSpriteFunc = seconds == 999 ? nullptr : StringTimer;
+        nsp->kill_tics = seconds == 999 ? 0 : seconds * 120;
+        nsp->ID = ID_TEXT;
+    });
 }
 
 void
@@ -468,63 +451,95 @@ DisplayFragNames(PLAYERp pp)
 }
 
 short GlobInfoStringTime = TEXT_INFO_TIME;
+
+// PanelSpriteList belongs to the saved game. A stream update replaces it
+// with the host's list, which has no glyphs for this client's pickups.
+// Keep local timed notices across updates, like the chat history.
+static struct NetInfoLine
+{
+    char text[256];
+    short x;
+    uint32_t started, duration;
+} netInfo[2];
+
+void ClearNetInfoLines(void)
+{
+    for (auto &line : netInfo)
+        line.duration = 0;
+}
+
+void DrawNetInfoLines(void)
+{
+    if (!CommEnabled)
+        return;
+
+    uint32_t const now = timerGetTicks();
+    for (int i = 0; i < 2; ++i)
+    {
+        auto &line = netInfo[i];
+        if (!line.duration)
+            continue;
+        if (now - line.started >= line.duration)
+        {
+            line.duration = 0;
+            continue;
+        }
+        InfoGlyphs(line.x, line.text, [i](int x, int tile) {
+            rotatesprite(x * 65536, TEXT_INFO_LINE(i) << 16, 65536, 0, tile, 0, 0,
+                         ROTATE_SPRITE_CORNER | ROTATE_SPRITE_SCREEN_CLIP, 0, 0, xdim - 1, ydim - 1);
+        });
+        static bool const trace = getenv("NNB_QUOTELOG") != nullptr;
+        if (trace)
+            fprintf(stderr, "info: tick %u line %d age %u tint %d strength %d %s\n", (unsigned)movefifoplc, i,
+                    (unsigned)(now - line.started), Player[myconnectindex].StartColor, Player[myconnectindex].FadeAmt, line.text);
+    }
+}
+
+static void PutInfoLine(PLAYERp pp, const char *string, int i)
+{
+    if (pp != Player + myconnectindex || SW_NetResyncRerun())
+        return;
+
+    short w, h;
+    MNU_MeasureString(string, &w, &h);
+    auto &line = netInfo[i];
+    if (!CommEnabled || GlobInfoStringTime == 999)
+    {
+        line.duration = 0;
+        PutStringTimer(pp, TEXT_XCENTER(w), TEXT_INFO_LINE(i), string, GlobInfoStringTime);
+        return;
+    }
+    pClearTextLineID(pp, ID_TEXT, TEXT_INFO_LINE(i), PRI_FRONT_MAX);
+    Bstrncpyz(line.text, string, sizeof(line.text));
+    line.x = TEXT_XCENTER(w);
+    line.started = timerGetTicks();
+    line.duration = GlobInfoStringTime * 1000u;
+}
+
 void PutStringInfo(PLAYERp pp, const char *string)
 {
-    if (pp-Player != myconnectindex)
+    if (pp != Player + myconnectindex || !gs.Messages || SW_NetResyncRerun())
         return;
 
-    if (!gs.Messages)
-        return;
-
-    CON_ConMessage("%s", string); // Put it in the console too
-    // Chat uses the multiplayer quote stack near the bottom of the view.
-    // Pickup and status notices belong in the top info line in every mode.
+    CON_ConMessage("%s", string);
     PutStringInfoLine(pp, string);
 }
 
 void PutStringInfoLine(PLAYERp pp, const char *string)
 {
-    short x,y;
-    short w,h;
-
-    if (pp-Player != myconnectindex)
-        return;
-
-    MNU_MeasureString(string, &w, &h);
-
-    x = TEXT_XCENTER(w);
-    y = TEXT_INFO_LINE(0);
-
-    // Move lower on this level because of boss meters
-    //if ((Level == 20 && numplayers > 1) || numplayers > 4)
-    //    y += 20;
-    //if (numplayers > 1 && numplayers <= 4)
-    //    y+= 10;
-
-    PutStringTimer(pp, x, y, string, GlobInfoStringTime);
-    // when printing info line clear the second line
-    //PutStringInfoLine2(pp, "");
+    PutInfoLine(pp, string, 0);
 }
 
 void PutStringInfoLine2(PLAYERp pp, const char *string)
 {
-    short x,y;
-    short w,h;
-
-    if (pp-Player != myconnectindex)
-        return;
-
-    MNU_MeasureString(string, &w, &h);
-
-    x = TEXT_XCENTER(w);
-    y = TEXT_INFO_LINE(1);
-
-    PutStringTimer(pp, x, y, string, GlobInfoStringTime);
+    PutInfoLine(pp, string, 1);
 }
 
 void
 pMenuClearTextLine(PLAYERp pp)
 {
+    if (pp == Player + myconnectindex)
+        ClearNetInfoLines();
     pMenuClearTextLineID(pp, ID_TEXT, TEXT_INFO_LINE(0), PRI_FRONT_MAX);
     pMenuClearTextLineID(pp, ID_TEXT, TEXT_INFO_LINE(1), PRI_FRONT_MAX);
 }

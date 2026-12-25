@@ -2240,7 +2240,7 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     if (item)
     {
         PutStringInfo(Player + myconnectindex, item);
-        SetFadeAmt(Player + myconnectindex, kNetPickupFlashAmount, kPickupFlashColor);
+        SetFadeAmt(Player + myconnectindex, kPickupFlashAmount, kPickupFlashColor);
     }
 
     // Play on from the state's tick: the tick loop runs the ticks since again
