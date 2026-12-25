@@ -306,8 +306,11 @@ accepted: a match may use every slot.
 - **Reconnect-notify:** a new connection from the address of a player already
   in the match (its program started again) calls the reconnect callback. When
   that returns nonzero the game drops the old slot, and the new connection
-  waits until it has (the old protocol withheld its `0xab` for the same
-  reason); otherwise the new connection takes the slot over.
+  waits for that removal. PowerSlave uses `mmulti_retireonreconnect` to
+  schedule the same removal as a disconnect. The host holds the slot until
+  the tick that retires the player. A queued connection can then take it
+  and receive a fresh roster and snapshot. A zero return lets the new
+  connection take over immediately.
 - A host refuses a different `MMULTI_PROTOCOL` with `DISC_VERSION`; the player
   shows "The server runs another version of NNBuild."
   (`mmulti_connecterror()`, which the games' connect loops check).

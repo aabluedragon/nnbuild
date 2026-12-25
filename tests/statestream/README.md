@@ -103,6 +103,17 @@ first session is in `first/out.txt`, the second in `player/out.txt`.
 A missing key reply from the disconnected client is expected only in
 the gap between processes. The unfiltered host log is in `host/out.txt`.
 
+Use `REJOIN_WAIT=0` to restart the process before the host detects a timeout.
+PowerSlave must retire the old player, send the new process its roster and
+snapshot, and keep the player in the higher slot moving. The `queue` test
+also checks that timing out the first player cannot drop the next one.
+
+```sh
+export NNB_DATA="$HOME/dev/build247/data"
+REJOIN_WAIT=0 REUSE_SLOT=1 OTHERS=1 bash tests/statestream/run.sh exhumed rejoin
+QUEUE_HOLD=32 bash tests/statestream/run.sh exhumed queue
+```
+
 A result line reads, for example:
 
 ```

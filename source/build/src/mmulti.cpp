@@ -884,6 +884,16 @@ void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), in
     mmulti_reconnectnotify = reconnectnotify;
 }
 
+int mmulti_retireonreconnect(int slot)
+{
+    // In the lobby a retried connection can still take the original place.
+    // Once playing, the new process needs a roster and a fresh snapshot.
+    if (!netready || networkmode != MMULTI_MODE_MS || (unsigned)slot >= MAXPLAYERS)
+        return 0;
+    slotgone[slot] = 1;
+    return 1;
+}
+
 static void net_sendassignment(ENetPeer *peer, int slot)
 {
     uint8_t assignment[] = { MSG_CONTROL, CTRL_ASSIGN, (uint8_t)slot, (uint8_t)numplayers, MMULTI_PROTOCOL };

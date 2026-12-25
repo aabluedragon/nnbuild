@@ -3312,6 +3312,8 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
     {
         if (!s_lateJoinEnabled)
             mmulti_setclosed(1);
+        else
+            mmulti_setcallbacks(nullptr, nullptr, mmulti_retireonreconnect);
         uint8_t slots[kMaxPlayers] = {};
         for (int slot = 0; slot < numplayers; slot++)
             slots[slot] = mmulti_slotconnected(slot) ? 1 : 0;
@@ -3620,7 +3622,9 @@ static void ExNet_CheckTimeouts(void)
 
         LOG_F(INFO, "Exhumed net: player %d %s, dropping at tick %u", p,
               disconnected ? "disconnected" : "timed out", s_goneTick[p]);
-        mmulti_dropslot(p);
+        // Keep ownership until ExNet_LoadTickInputs retires the player.
+        // An ENet poll between here and that tick could otherwise assign
+        // this slot to the queue head, then log off the new connection.
 
         // Lockstep: the match stood still for that player, and nobody makes
         // an input while it does, so the others have been as silent for
@@ -4649,10 +4653,8 @@ void ExNet_LoadTickInputs(void)
             {
                 s_gone[p] = 2;          // apply the removal exactly once, on every machine
                 LogoffPlayer(player);
-                // Host: a player who quit is still connected for a moment, and
-                // its slot would be taken for a rejoin by that old connection,
-                // which then goes away. Free the slot for a new one. (A player
-                // dropped for its silence has been let go already.)
+                // Release the transport exactly once, together with the
+                // departing player's roster entry, for quits and timeouts.
                 if (ExNet_IsServer() && mmulti_slotconnected(p))
                     mmulti_dropslot(p);
             }

@@ -47,6 +47,9 @@ int mmulti_webplayersallowed(void);   // whether this program, as a host, takes 
 void mmulti_setclientport(int port);
 int mmulti_clientport(void);
 int mmulti_slotconnected(int slot);
+// Reconnect callback for games that retire a lost peer via mmulti_slotgone
+// at a simulation tick. The replacement waits until mmulti_dropslot.
+int mmulti_retireonreconnect(int slot);
 void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), int (*reconnectnotify)(int slot));
 int mmulti_getslotip(int slot);
 // Full textual address of a slot ("a.b.c.d:port" or "[ipv6]:port"); "" if empty.

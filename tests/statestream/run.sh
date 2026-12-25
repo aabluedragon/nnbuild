@@ -8,8 +8,9 @@
 #           a second, and none of them may change anything: every tick the
 #           player worked out must have been the host's already. This is the
 #           test of whether a state taken in place is the host's.
-#   rejoin  optional. Disconnect the player, let the host expire the slot,
-#           and reconnect from the same address to the same running match.
+#   rejoin  optional. Disconnect the player and reconnect to the running
+#           match after REJOIN_WAIT seconds (15 by default, 0 to restart
+#           before the server would normally time out the old client).
 #           Check both sessions. SECS applies separately to each session.
 #   queue   optional. Fill a one-player dedicated match and wait for two
 #           clients to be admitted in order as players leave (mmulti games).
@@ -80,6 +81,8 @@ B="${NNB_BIN:-$ROOT/nnbuild}"
 D="${NNB_DATA:?set NNB_DATA}"
 WORK="${WORK:-${TMPDIR:-/tmp}/nnb-statestream}"
 SECS="${SECS:-30}"
+REJOIN_WAIT="${REJOIN_WAIT:-15}"
+[[ "$REJOIN_WAIT" =~ ^(0|[1-9][0-9]*)$ ]] || { echo "REJOIN_WAIT must be whole seconds"; exit 2; }
 OTHERS="${OTHERS:-0}"
 [[ "$OTHERS" =~ ^[0-6]$ ]] || { echo "OTHERS must be 0 to 6"; exit 2; }
 games=""; modes=""
@@ -273,8 +276,7 @@ run() {   # <game> <mode>
     link_data $g "$T/host"; link_data $g "$T/player"
     port=$((port + 12))
     local jp=$port relay="" duration=$SECS
-    # PowerSlave has the longest timeout for a missing player (12 s).
-    if [ "$mode" = rejoin ]; then duration=$((2 * SECS + 15)); fi
+    if [ "$mode" = rejoin ]; then duration=$((2 * SECS + REJOIN_WAIT)); fi
     # Slot zero is the dedicated server. Leave room and time for each
     # background player before starting the measured session.
     local slots=$((OTHERS + 2)) stagger=$((6 * OTHERS))
@@ -394,7 +396,7 @@ run() {   # <game> <mode>
         if [ -n "$firstjob" ]; then wait "$firstjob"; else play first; fi
         local disconnected reconnected
         disconnected=$(wc -l < "$T/host/out.txt")
-        sleep 15
+        sleep "$REJOIN_WAIT"
         reconnected=$(wc -l < "$T/host/out.txt")
     fi
     play player &
