@@ -1869,6 +1869,41 @@ static inline int findUnusedTile(void)
     return -1;
 }
 
+bool wallRotationsPending;
+
+void prepareWallRotations()
+{
+    // Allocate the tiles in map order, independent of which wall was seen
+    // first. The next view will recheck animations and any edited walls.
+    wallRotationsPending = false;
+    for (int i = 0; i < numwalls; ++i)
+    {
+        if (!(wall[i].cstat & CSTAT_WALL_ROTATE_90))
+            continue;
+
+        int const picnum = wall[i].picnum;
+        if ((unsigned)picnum >= MAXTILES)
+            continue;
+        int const frame = picnum + animateoffs(picnum);
+        if ((unsigned)frame >= MAXTILES)
+            continue;
+
+        auto &tile = rottile[frame];
+        if (tile.newtile == -1)
+        {
+            tile.newtile = findUnusedTile();
+            if (tile.newtile == -1)
+                continue;
+            rottile[tile.newtile].owner = frame;
+            auto const &siz = tilesiz[frame];
+            tileSetSize(tile.newtile, siz.y, siz.x);
+        }
+
+        if (!waloff[tile.newtile])
+            tileLoad(tile.newtile);
+    }
+}
+
 //
 // scansector (internal)
 //
@@ -9556,28 +9591,9 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
         dmost[0] = shortptr2[0]-windowxy1.y;
     }
 
-    for (int i = 0; i < numwalls; ++i)
-    {
-        if ((wall[i].cstat & CSTAT_WALL_ROTATE_90) != CSTAT_WALL_ROTATE_90)
-            continue;
-
-        auto &w    = wall[i];
-        auto &tile = rottile[w.picnum+animateoffs(w.picnum)];
-
-        if (tile.newtile == -1)
-        {
-            tile.newtile = findUnusedTile();
-            Bassert(tile.newtile != -1);
-
-            rottile[tile.newtile].owner = w.picnum+animateoffs(w.picnum);
-
-            auto &siz  = tilesiz[w.picnum+animateoffs(w.picnum)];
-            tileSetSize(tile.newtile, siz.y, siz.x);
-        }
-
-        if (tile.newtile != -1 && !waloff[tile.newtile])
-            tileLoad(tile.newtile);
-    }
+    // Most views never use a rotated wall, including the visibility
+    // passes for stacked rooms. Defer the scan until a wall asks for it.
+    wallRotationsPending = true;
 
 #ifdef USE_OPENGL
 # ifdef POLYMER

@@ -359,6 +359,9 @@ static FORCE_INLINE void set_globalpos(int32_t const x, int32_t const y, int32_t
 
 }  // extern "C"
 
+extern bool wallRotationsPending;
+void prepareWallRotations();
+
 template <typename T> static FORCE_INLINE void tileUpdatePicnum(T * const tileptr, int const obj)
 {
     auto &tile = *tileptr;
@@ -366,8 +369,13 @@ template <typename T> static FORCE_INLINE void tileUpdatePicnum(T * const tilept
     if (picanm[tile].sf & PICANM_ANIMTYPE_MASK)
         tile += animateoffs(tile);
 
-    if (((obj & 16384) == 16384) && (globalorientation & CSTAT_WALL_ROTATE_90) && rottile[tile].newtile != -1)
-        tile = rottile[tile].newtile;
+    if ((obj & 16384) && (globalorientation & CSTAT_WALL_ROTATE_90))
+    {
+        if (wallRotationsPending)
+            prepareWallRotations();
+        if ((unsigned)tile < MAXTILES && rottile[tile].newtile != -1)
+            tile = rottile[tile].newtile;
+    }
 }
 
 struct wallsprite_dims
