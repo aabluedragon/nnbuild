@@ -37,7 +37,7 @@
 # Environment:
 #   WEB_GAMES   the games to build: "duke sw blood rr exhumed" (the default), or
 #               some of them, and "swinduke" for the combined program
-#   WEB_64      the games that also get a 64-bit build (default: all of them);
+#   WEB_64      games that also get a 64-bit build (default: all on supported SDKs);
 #               "duke" leaves out the others' 64-bit programs
 #   WEB_JSPI    games to link with browser stack switching as well (default:
 #               all 32-bit clients, "none" for portable builds only)
@@ -62,6 +62,17 @@ games=${WEB_GAMES:-duke sw blood rr exhumed}
 jspi=${WEB_JSPI:-$games}
 wide=${WEB_64:-duke sw blood rr exhumed swinduke}
 obj=${WEB_OBJ:-obj-web}
+
+# SDL in Emscripten 3.x passes audio device pointers through a 32-bit
+# callback even in Memory64. Do not publish a client that traps at startup.
+case "$(emcc -dumpversion)" in
+    3.*)
+        if [ "$wide" != none ]; then
+            echo "Skipping experimental Memory64 on Emscripten 3.x (SDL audio callback ABI). Use SDK 7.0.1 for Memory64." >&2
+        fi
+        wide=none
+        ;;
+esac
 
 # What each game is called: the page's name for it (the "games" list in
 # platform/web/index.html), what make is asked for, the program that comes
@@ -97,7 +108,7 @@ install_program() {
 
 has() { case " $1 " in *" $2 "*) return 0 ;; esac; return 1; }
 
-# The 32-bit builds: for playing alone, in every browser. The games share the
+# The 32-bit builds are the default for solo games and joins. The games share the
 # engine's object files. Each folder gets the page, marked with its game.
 for game in $games; do
     describe "$game"
@@ -128,8 +139,12 @@ cp platform/web/watch.html dist/watch.html
 # under the same name, so this one is renamed; the page points its loader at
 # the renamed program file.
 for game in $games; do
-    has "$wide" "$game" || continue
     describe "$game"
+    if ! has "$wide" "$game"; then
+        # A previous build in the same folder might still contain both files.
+        rm -f "dist/$folder/${out}64.js" "dist/$folder/${out}64.wasm"
+        continue
+    fi
     rm -f "$program.js" "$program.wasm"
     make -j"$jobs" "$target" PLATFORM=EMSCRIPTEN WEB64=1 PRETTY_OUTPUT=0 obj="${obj}64$objsuffix" $extra "$@"
     install_program 64

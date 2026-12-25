@@ -104,10 +104,13 @@ has started. For architecture-specific runs, set `WEB_EXPECT_BITS=32` or
 module served and the last game banner. A browser can compile memory64
 modules yet fail when Emscripten grows memory to load the game's artwork.
 The loader checks both operations and falls back to 32 bits if either fails.
-Leave `WEB_EXPECT_BITS` unset when testing automatic selection of either build.
+The default for both solo games and joins is 32 bits. The JSPI variant uses
+the same memory width and requires both the browser API and a build marked
+with `data-jspi`. Use `WEB_QUERY=jspi=0` for Asyncify, or `WEB_QUERY=bits=64`
+to request the experimental Memory64 client.
 Run `node tests/webnet/memory.mjs` to check the selector with simulated growth
-failures and the local runtime. Append `32` or `64` to assert the expected
-default for a join on a known runtime.
+failures, stack switching support and the local runtime. Append `32` to
+assert the width of the automatic join.
 
 ### Aiming during a match
 

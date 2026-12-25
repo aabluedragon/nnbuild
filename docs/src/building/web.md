@@ -164,6 +164,9 @@ PLATFORM=EMSCRIPTEN` (Blood), `make rednukem.js PLATFORM=EMSCRIPTEN`
 The page defaults to 32-bit WebAssembly, including for multiplayer. Either
 word size can join a running match on a host of either kind. Use `?bits=64`
 to test the optional 64-bit build on a browser that supports Memory64.
+Use Emscripten 7.0.1 for this build. The script skips Memory64 on Emscripten
+3.x because the bundled SDL audio callbacks truncate 64-bit pointers.
+Use a fresh `WEB_OBJ` folder when changing compiler versions.
 
 The script also links the 32-bit objects with JavaScript Promise Integration
 (JSPI). Browsers with stack switching load the extra `-jspi.js` and

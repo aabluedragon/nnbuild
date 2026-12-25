@@ -1003,10 +1003,8 @@ ifeq ($(RENDERTYPE),SDL)
         SDLCONFIG :=
         COMPILERFLAGS += -sUSE_SDL=2
         LINKERFLAGS += -sUSE_SDL=2
-        # WEB64=1 makes 64-bit WebAssembly ("Memory64"). A player can join a
-        # match in progress only on a host of its own kind, 32-bit or 64-bit
-        # (the match's state is sent as a saved game), and nearly every host is
-        # 64-bit. The page loads the build that fits the host.
+        # WEB64=1 enables the optional Memory64 client. Normal joins use
+        # 32-bit WebAssembly, including when the dedicated server is 64-bit.
         WEB64 ?= 0
         ifneq (0,$(WEB64))
             COMMONFLAGS += -sMEMORY64=1

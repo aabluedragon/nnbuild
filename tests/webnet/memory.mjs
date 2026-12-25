@@ -9,17 +9,21 @@ const end = page.indexOf('let no64 =', start);
 assert(start >= 0 && end > start, 'cannot find the page architecture selector');
 const selector = new Script(page.slice(start, end) + '\n({has64, program})');
 
+function select(api, join, options = {}, installed = false) {
+    return selector.runInNewContext({
+        WebAssembly: api, params: new URLSearchParams(options),
+        document: {documentElement: {hasAttribute: attr => installed && attr === 'data-jspi'}},
+        game: {program: 'nnbuild'}, joinAddress: join ? '127.0.0.1' : '',
+    });
+}
+
 function check(api, available) {
-    for (const [join, bits, use64] of [
-        [false, '', false], [true, '', available], [true, '32', false],
-        [true, '64', available], [false, '64', available],
-    ]) {
-        const {has64, program} = selector.runInNewContext({
-            WebAssembly: api, params: new URLSearchParams({bits}),
-            game: {program: 'nnbuild'}, joinAddress: join ? '127.0.0.1' : '',
-        });
-        assert.equal(has64, available);
-        assert.equal(program, use64 ? 'nnbuild64' : 'nnbuild');
+    for (const join of [false, true]) {
+        for (const bits of ['', '32', '64']) {
+            const {has64, program} = select(api, join, {bits});
+            assert.equal(has64, available);
+            assert.equal(program, available && bits === '64' ? 'nnbuild64' : 'nnbuild');
+        }
     }
 }
 
@@ -44,15 +48,24 @@ for (const behavior of ['compile error', 'number only', 'number result', 'memory
             }
         },
     }, behavior === 'memory64');
-    assert.deepEqual(calls, behavior === 'compile error' ? [] : Array(5).fill(1n));
+    assert.deepEqual(calls, behavior === 'compile error' ? [] : Array(6).fill(1n));
 }
 
-// Check the probe bytes on the real runtime too. For a known engine pass
-// the expected architecture as the sole argument to catch a silent fallback.
-const actual = selector.runInNewContext({
-    WebAssembly, params: new URLSearchParams(), game: {program: 'nnbuild'}, joinAddress: '127.0.0.1',
-});
+// JSPI needs both browser functions and a matching build on the server.
+// A capable browser can still request the portable version explicitly.
+const jspi = {Suspending() {}, promising() {}};
+for (const join of [false, true]) {
+    assert.equal(select(jspi, join).program, 'nnbuild');
+    assert.equal(select(jspi, join, {}, true).program, 'nnbuild-jspi');
+    assert.equal(select(jspi, join, {jspi: '0'}, true).program, 'nnbuild');
+    assert.equal(select({promising() {}}, join, {}, true).program, 'nnbuild');
+    assert.equal(select({Suspending() {}}, join, {}, true).program, 'nnbuild');
+}
+
+const actual = select(WebAssembly, true, {}, true);
 check(WebAssembly, actual.has64);
-const bits = actual.has64 ? '64' : '32';
+const both = {Module: WebAssembly.Module, Instance: WebAssembly.Instance, ...jspi};
+assert.equal(select(both, true, {bits: '64'}, true).program, actual.has64 ? 'nnbuild64' : 'nnbuild-jspi');
+const bits = actual.program === 'nnbuild64' ? '64' : '32';
 if (process.argv[2]) assert.equal(bits, process.argv[2]);
-console.log('PASS page memory selection, runtime defaults to WASM' + bits + ' for joins');
+console.log('PASS page memory and JSPI selection, default join uses ' + actual.program + ' (WASM' + bits + ')');
