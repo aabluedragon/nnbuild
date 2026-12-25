@@ -7878,10 +7878,89 @@ void pWeaponAhead(void)
     }
 }
 
+// Changing weapons can destroy the current panel, create two new ones
+// (Uzis), or be rejected by the game. Keep both ends of a tick of the
+// actual switch from the run ahead. Never link the copies into the game.
+struct WeaponSwitchView
+{
+    PANEL_SPRITE panels[8];
+    int count, weapon;
+    int32_t tick;
+    uint32_t updated;
+};
+static WeaponSwitchView switchView[2];
+
+static bool pSwitchAnimation(PLAYERp pp)
+{
+    return TEST(pp->Flags, PF_WEAPON_RETRACT)
+        || (pp->CurWpn && pp->CurWpn->State && pp->CurWpn->State == pp->CurWpn->PresentState);
+}
+
+bool pWeaponSwitchPending(PLAYERp pp)
+{
+    if (!pZeroPing() || UsingMenus || GamePaused || !pp->CurWpn
+        || TEST(pp->Flags, PF_DEAD | PF_WEAPON_DOWN | PF_VIEW_FROM_OUTSIDE | PF_VIEW_FROM_CAMERA))
+        return false;
+    if (pSwitchAnimation(pp))
+        return true;
+    for (unsigned t = movefifoplc; t < pp->movefifoend && t - movefifoplc < MOVEFIFOSIZ; ++t)
+        if (pp->inputfifo[t & (MOVEFIFOSIZ - 1)].bits & SK_WEAPON_MASK)
+            return true;
+    return false;
+}
+
+void pRecordWeaponSwitch(PLAYERp pp, int stage)
+{
+    auto &view = switchView[stage];
+    view.count = 0;
+    if (!pp->CurWpn || TEST(pp->Flags, PF_DEAD | PF_WEAPON_DOWN)
+        || (unsigned)pp->PlayerSprite >= MAXSPRITES || !User[pp->PlayerSprite])
+        return;
+    view.tick = movefifoplc;
+    view.updated = timerGetTicks();
+    view.weapon = User[pp->PlayerSprite]->WeaponNum;
+    PANEL_SPRITEp p, next;
+    TRAVERSE(&pp->PanelSpriteList, p, next)
+    {
+        if (!TEST(p->flags, PANF_WEAPON_SPRITE) || TEST(p->flags, PANF_SUICIDE | PANF_KILL_AFTER_SHOW)
+            || p->PanelSpriteFunc == SwordBlur)
+            continue;
+        if (view.count == (int)ARRAY_SIZE(view.panels))
+        {
+            view.count = 0;
+            return;
+        }
+        auto &copy = view.panels[view.count++];
+        copy = *p;
+        copy.Next = copy.Prev = copy.sibling = nullptr;
+    }
+}
+
+static void pSwitchPosition(PANEL_SPRITE const *panel, int &x, int &y)
+{
+    auto const &prev = switchView[0];
+    auto const &now = switchView[1];
+    if (now.tick != prev.tick + 1 || synctics <= 0)
+        return;
+    for (int i = 0; i < prev.count; ++i)
+    {
+        auto const &old = prev.panels[i];
+        if (old.State != panel->State || old.PresentState != panel->PresentState
+            || TEST(old.flags ^ panel->flags, PANF_UZI_XFLIP))
+            continue;
+        int const elapsed = min<uint32_t>(timerGetTicks() - now.updated, 1000);
+        int const ratio = min(65536, scale(elapsed, 65536 * 120, synctics * 1000));
+        x = old.x + mulscale16(x - old.x, ratio);
+        y = old.y + mulscale16(y - old.y, ratio);
+        return;
+    }
+}
+
 // The game's state was replaced (or the match is another one): the panel
 // sprites the copy was made from are gone.
 void pWeaponAheadReset(void)
 {
+    switchView[0].count = switchView[1].count = 0;
     attackView.base = attackView.tick = -1;
     attackView.valid = false;
 }
@@ -7976,7 +8055,7 @@ void
 pDisplaySprites(PLAYERp pp)
 {
     USERp u = User[pp->PlayerSprite];
-    PANEL_SPRITEp psp=NULL, next=NULL;
+    PANEL_SPRITEp psp;
     short shade, picnum, overlay_shade = 0;
     int x, y;
     unsigned i;
@@ -8005,10 +8084,30 @@ pDisplaySprites(PLAYERp pp)
         }
         ~InvMark() { if (moved) pp->InventoryNum = keep, InventoryBarUpdatePosition(pp); }
     } const invMark(pp);
-    bool const attack = localView && u && pAttackViewActive(pp, u->WeaponNum);
+    auto &view = switchView[1];
+    bool const switching = localView && u && view.count && view.tick > (int32_t)movefifoplc
+        && view.tick == NNB_Ahead().runTo && (view.weapon != u->WeaponNum || pSwitchAnimation(pp))
+        && pWeaponSwitchPending(pp);
+    bool const attack = localView && !switching && u && pAttackViewActive(pp, u->WeaponNum);
 
-    TRAVERSE(&pp->PanelSpriteList, psp, next)
+    // Merge the predicted weapon with the real HUD in priority order.
+    // Advance the live iterator before drawing since the draw may free it.
+    PANEL_SPRITEp next = pp->PanelSpriteList.Next;
+    auto const end = (PANEL_SPRITEp)&pp->PanelSpriteList;
+    int pos = 0;
+    int const count = switching ? view.count : 0;
+    while (next != end || pos < count)
     {
+        bool const projected = pos < count && (next == end || view.panels[pos].priority <= next->priority);
+        if (projected)
+            psp = &view.panels[pos++];
+        else
+        {
+            psp = next;
+            next = psp->Next;
+            if (switching && (TEST(psp->flags, PANF_WEAPON_SPRITE) || psp->PanelSpriteFunc == SwordBlur))
+                continue;
+        }
         // A delayed trail follows a different sword pose than the one the
         // local player can see.
         if (attack && psp->PanelSpriteFunc == SwordBlur)
@@ -8039,6 +8138,8 @@ pDisplaySprites(PLAYERp pp)
             x = previous.x + mulscale16(attackPanel->x - previous.x, ratio);
             y = previous.y + mulscale16(attackPanel->y - previous.y, ratio);
         }
+        else if (projected)
+            pSwitchPosition(psp, x, y);
         else if (!DrawBeforeView)
             PredictWeaponBob(psp, &x, &y);
         // initilize pal here - jack with it below
@@ -8086,9 +8187,10 @@ pDisplaySprites(PLAYERp pp)
             // Testing aid: NNB_PANELLOG=1 prints the weapon's panel sprites as
             // drawn, picture by picture (an attack shown twice).
             static bool const panelLog = getenv("NNB_PANELLOG") != nullptr;
-            if (panelLog && localView && (psp == pp->CurWpn || (pp->CurWpn && psp == pp->CurWpn->sibling)))
+            if (panelLog && localView && (projected || psp == pp->CurWpn || (pp->CurWpn && psp == pp->CurWpn->sibling)))
                 fprintf(stderr, "panel: at %.1f ms %s %s tile %d at %d %d (ahead %d to %d, match tick %d)\n", timerGetFractionalTicks(),
-                        psp == pp->CurWpn ? "weapon" : "second", attackPanel ? "early" : "match", picnum, x, y, attackView.base, attackView.tick,
+                        projected || psp == pp->CurWpn ? "weapon" : "second", projected ? "switch" : attackPanel ? "early" : "match",
+                        picnum, x, y, attackView.base, attackView.tick,
                         (int)movefifoplc);
         }
 

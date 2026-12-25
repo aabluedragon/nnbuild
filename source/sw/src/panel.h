@@ -67,6 +67,8 @@ struct PANEL_STATEstruct
 
 // This player's weapon run ahead of the match (--zeroping, panel.cpp).
 void pWeaponAhead(void);
+bool pWeaponSwitchPending(PLAYERp pp);
+void pRecordWeaponSwitch(PLAYERp pp, int stage);
 void pWeaponAheadReset(void);
 void pWeaponAheadAgain(void);    // the state was taken again: the copy is made anew before the next picture
 bool pSoundIsAhead(void);

@@ -2357,7 +2357,7 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
 }
 
 enum class NNBAheadPhase { Input, BeforeDraw, AfterDraw };
-static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase);
+static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase, bool panelView = false);
 
 // Each page flip can start one expensive pass. Keeping both passes after
 // flips also keeps them on opposite sides of the next input and camera sample.
@@ -2387,7 +2387,7 @@ static inline void NNB_AheadAfterPicture(nnb_aheadgame_t const &g)
     }
 }
 
-static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
+static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase, bool panelView)
 {
     auto &a = NNB_Ahead();
     a.game = &g;
@@ -2396,7 +2396,10 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
         return;
     int const fields = NNB_ZpShown() & (NNB_ZPF_ENVIRONMENT | NNB_ZPF_PROJECTILES);
     static bool const off = getenv("NNB_AHEADOFF") && atoi(getenv("NNB_AHEADOFF")) > 0;   // testing aid: no run ahead
-    if (!fields || off || g.me() < 0)   // (the game calls only in a match, as a player)
+    // A switching weapon can need the real panel state machine even if
+    // neither projectile nor environment prediction is enabled. Keep the
+    // selected fields unchanged so this does not enable any world effects.
+    if ((!fields && !panelView) || off || g.me() < 0)
     {
         NNB_AheadReset();
         return;
@@ -2475,7 +2478,7 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     // The local movement predictor already turns the view. Nearby actors
     // only warrant two extra world simulations if we could move into them.
     // Previously a turn beside a decoration could stall Fury for 50 ms.
-    bool const worldView = g.worldView && g.worldView();
+    bool const worldView = panelView || (g.worldView && g.worldView());
     bool const active = a.numHeld || a.numFlights || awaitingAction || activating ||
         (why == NNB_AHEAD_WHY_MOVE && (fields & NNB_ZPF_ENVIRONMENT) && g.nearby());
     // A snapshot can arrive before the first local input after a stall.

@@ -67,6 +67,7 @@ struct AheadView
     int bob;
 };
 static AheadView s_view[2], s_comparedView;
+static bool s_switching;
 
 // A train can reach us before the server sees our next step. Start sampling
 // while it approaches so both ends of that step include the moving floor.
@@ -122,6 +123,8 @@ static void Ahead_Record(int stage, bool without)
     if (without && stage == 0)
         return;
     PLAYERp const pp = Player + myconnectindex;
+    if (!without && s_switching)
+        pRecordWeaponSwitch(pp, stage);
     AheadView &v = without ? comparison : s_view[stage];
     v.have = true;
     v.x = pp->posx, v.y = pp->posy, v.z = pp->posz;
@@ -321,5 +324,6 @@ void SW_NetAheadFrame(void)
         NNB_AheadHold();
         return;
     }
-    NNB_AheadFrame(g_swAhead, NNBAheadPhase::BeforeDraw);
+    s_switching = pWeaponSwitchPending(pp);
+    NNB_AheadFrame(g_swAhead, NNBAheadPhase::BeforeDraw, s_switching);
 }

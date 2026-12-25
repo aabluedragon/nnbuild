@@ -5670,6 +5670,7 @@ FadeOut(unsigned char targetcolor, unsigned int clicks)
 
 //////////////////////////////////////////////////////////////////////////////
 #define FADE_DAMAGE_FACTOR  3   // 100 health / 32 shade cycles = 3.125
+static uint32_t pickupFlashStart;
 
 // Fades from 100% to 62.5% somewhat quickly,
 //  then from 62.5% to 37.5% slowly,
@@ -5753,6 +5754,8 @@ SetFadeAmt(PLAYERp pp, short damage, unsigned char startcolor)
         pp->FadeAmt = 3;
 
     pp->StartColor = startcolor;
+    if (startcolor == kPickupFlashColor && pp == Player + myconnectindex)
+        pickupFlashStart = timerGetTicks();
 
     pp->FadeTics = 0;
 
@@ -5851,6 +5854,14 @@ DoPaletteFlash(PLAYERp pp)
         return;
     }
 
+
+    // A joining client can run a dozen ticks between two pictures. Keep
+    // the local pickup flash through at least one ordinary palette update
+    // interval (every fourth game tick), even during such a burst.
+    if (CommEnabled && pp == Player + myconnectindex && pp->StartColor == kPickupFlashColor
+        && pp->FadeTics + synctics >= MAXFADETICS
+        && (uint32_t)timerGetTicks() - pickupFlashStart < 4u * synctics * 1000u / 120u)
+        return;
 
     pp->FadeTics += synctics;           // Add this frame's tic amount to
     // counter

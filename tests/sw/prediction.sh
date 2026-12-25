@@ -44,6 +44,7 @@
 #   PR_BUSY     1: the host plays too and walks about (see script())
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
+#               switch (full SW.GRP, pickup lifetime and weapon switch response),
 #               launch (Duke RPG or SW stars), throw (Duke or RR),
 #               contact (all games, SW requires the full game), ride (WWII GI), boarding (SW),
 #               subway/swing (Duke or RR), sway (Ion Fury), chase (Exhumed, host or player)
@@ -116,6 +117,10 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == switch ]]; then
+        echo "s5 waitview s1 key:1 s1 key:2 s1 key:4 s1 key:1 s1 key:4 s3"
+        return
+    fi
     if [[ ${PR_SCRIPT:-keys} == chase ]]; then
         echo "s6 waitview down:Right down:W s2 key:F7 s7 key:F7 s2 up:W up:Right s4"
         return
@@ -213,6 +218,14 @@ script() { # first game
     echo "$out s60"
 }
 SECONDS_RUN=${PR_SECONDS:-111}
+if [[ ${PR_SCRIPT:-keys} == switch ]]; then
+    if [[ $which != sw || $ROLE != player || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
+        echo "Use PR_SCRIPT=switch with sw and a stationary host" >&2
+        exit 2
+    fi
+    PR_SW_RULES=0,0,0,1,0,0,0,0,0,0
+    SECONDS_RUN=${PR_SECONDS:-18}
+fi
 if [[ ${PR_SCRIPT:-keys} == chase ]]; then
     if [[ $which != exhumed || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
         echo "Use PR_SCRIPT=chase with exhumed on the first level" >&2
@@ -369,6 +382,13 @@ run() { # game delay
             local rules="${PR_SW_RULES:-2,${PR_SW_LEVEL:-3},0,1,0,0,0,0,0,1}"
             host=(-gamegrp SW.GRP -name HOST --startnow -autonet "$rules" -net "/p$P" /n0:4)
             client=(-gamegrp SW.GRP -name PLAYER -autonet "$rules" -net "/p$((P+1))" /n0 "$addr")
+            if [[ ${PR_SCRIPT:-keys} == switch ]]; then
+                python3 -I "$HERE/../lagcomp/swroom.py" "$T/host/test.map" || return 1
+                cp "$T/host/test.map" "$T/player/"
+                host=(-map test.map "${host[@]}")
+                client=(-map test.map "${client[@]}")
+                playerenv+=(NNB_PANELLOG=1 NNB_QUOTELOG=1)
+            fi
             ;;
         duke|ionfury|nam|ww2gi)
             local grpName=DUKE3D.GRP level=(-v1 -l1)
@@ -652,6 +672,8 @@ run() { # game delay
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" "${checks[@]}" || return 1
     elif [[ ${PR_SCRIPT:-keys} == card ]]; then
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" --card || return 1
+    elif [[ ${PR_SCRIPT:-keys} == switch ]]; then
+        python3 -I "$HERE/switch.py" "$T" || return 1
     elif [[ ${PR_SCRIPT:-keys} == launch || ${PR_SCRIPT:-keys} == throw ]]; then
         python3 -I "$HERE/../lagcomp/launch.py" "$game" "$T/player/out.txt" "$PR_SCRIPT" || return 1
     fi
