@@ -44,6 +44,24 @@ transports and refuse full matches immediately.
 NNB_DATA=$HOME/dev/build247/data QUEUE_HOLD=32 bash tests/statestream/run.sh duke sw exhumed queue
 ```
 
+The optional `shutdown` mode sends a split console command to the dedicated
+host. The active player and any queued player must receive a shutdown notice.
+Run with `STOP=INT` or `STOP=TERM` to exercise a service manager stop,
+`STOP=lobby` to quit before the first player joins, or `STOP=lost` to remove
+the test host without notice. An active client must detect that last case
+within 12 seconds. `STOP=gather` starts a four-slot match with three clients.
+The first player waits 24 seconds for the other two, longer than the old
+map and roster timeouts. All three must enter the game and receive states.
+In Shadow Warrior only the host passes `-autonet`, so the test also checks
+that a normal menu join and an automatic launch agree on the ready count.
+
+```sh
+export NNB_DATA="$HOME/dev/build247/data"
+for stop in lobby gather quit INT TERM lost; do
+    STOP=$stop bash tests/statestream/run.sh shutdown || exit 1
+done
+```
+
 For four simultaneous players use `OTHERS=3` with `clean`. The test adds
 the dedicated server slot and keeps each background player connected
 through the measured session. Shadow Warrior shareware allows four slots
@@ -372,10 +390,12 @@ c++ -std=c++14 -O2 -funsigned-char -DRENDERTYPESDL $(sdl2-config --cflags) \
 ## Renderer changes while connected
 
 The following headless test exercises multi-argument video bindings and the
-texture packer used on the first change from Software to GPU. It compares
-the classic renderer's indexed sprite clipping against a full reverse
-scan at different depths and screen positions. It needs the
-SDL2 development headers but does not open a window.
+texture packer used on the first change from Software to GPU. It checks
+texture units, vertex and index buffer changes, and reuse of deleted GL
+names. It also compares the shared wall ordering with the original second
+pass and checks classic sprite clipping against a full reverse scan at
+different depths and screen positions. It needs the SDL2 development
+headers but does not open a window.
 
 ```sh
 c++ -std=c++14 -O2 -funsigned-char -DRENDERTYPESDL $(sdl2-config --cflags) \

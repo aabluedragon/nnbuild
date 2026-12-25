@@ -6,6 +6,10 @@
 #include "grpscan.h"
 #include "oldnet.h"
 #include "nnbxfer.h"   // the file-transfer protocol every game shares
+#ifdef __EMSCRIPTEN__
+# include <emscripten.h>
+# include "nnbwebwait.h"
+#endif
 
 #include <array>
 #include <chrono>
@@ -766,6 +770,7 @@ bool Net_BootstrapContent(void)
 
     receivingStartup = true;
     lastContentProgress = timerGetTicks();
+    char const *failure = nullptr;
     char packet[2048];
     int slot, length;
     while (!startupComplete && timerGetTicks() - lastContentProgress < idleTimeout)
@@ -776,14 +781,24 @@ bool Net_BootstrapContent(void)
         if ((length = mmulti_getpacket_sized(&slot, reinterpret_cast<unsigned char *>(packet), sizeof(packet))) > 0 &&
             slot == connecthead)
             Net_HandleContentPacket(slot, packet, length);
+        else if ((failure = mmulti_hostclosed(0)) != nullptr)
+            break;
         else
+#ifdef __EMSCRIPTEN__
+            nnb_webWait(8);
+#else
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
+#endif
     }
     receivingStartup = false;
     startwin_settitle(APPNAME);
     if (!startupComplete)
     {
         clearIncoming();
+        if (quitevent)
+            return false;
+        if (failure || g_punchTargetAddr[0])
+            Net_LaunchMenu(failure ? failure : "The server stopped responding during setup.");
         LOG_F(ERROR, "The server did not finish content negotiation. Check the connection and game version.");
         return false;
     }

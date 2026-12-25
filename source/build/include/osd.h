@@ -310,6 +310,7 @@ void OSD_Puts(const char *putstr);
 
 // executes buffered commands
 void OSD_DispatchQueued(void);
+void OSD_PollStdin(bool waitingForPlayers = false);
 
 // executes a string
 void OSD_Dispatch(const char *cmd, bool silent = false);

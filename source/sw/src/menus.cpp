@@ -2461,7 +2461,9 @@ MNU_StartNetGame(void)
         uint8_t p[15];
         nnb_writer_t w = NNB_Writer(p, sizeof(p));
         NNB_Put8(&w, PACKET_TYPE_NEW_GAME);
-        NNB_Put8(&w, 0);                    // first player (unused)
+        // A host launched with -autonet waits for one more ready round
+        // before loading the level. Menu clients must join that round too.
+        NNB_Put8(&w, AutoNet && FirstTimeIntoGame && myconnectindex == connecthead);
         NNB_Put8(&w, gs.AutoAim);
         NNB_Put8(&w, Level);
         NNB_Put8(&w, 0);                    // episode (unused)

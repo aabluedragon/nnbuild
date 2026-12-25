@@ -5,6 +5,7 @@
 #include "osd.h"
 
 #include "build.h"
+#include "baselayer.h"
 #include "cache1d.h"
 #include "crc32.h"
 #include "editor.h"
@@ -15,6 +16,15 @@
 #include "xxhash_config.h"
 
 #include "vfs.h"
+#include <signal.h>
+
+#ifdef _WIN32
+# include <windows.h>
+# include <conio.h>
+#elif !defined __EMSCRIPTEN__ && !defined GEKKO
+# include <poll.h>
+# include <unistd.h>
+#endif
 
 static osdsymbol_t *osd_addsymbol(const char *name);
 static osdsymbol_t *osd_findsymbol(const char *pszName, osdsymbol_t *pSymbol);
@@ -1897,9 +1907,125 @@ void OSD_WritePendingLines(void)
 }
 
 
-//
-// OSD_DispatchQueued() -- Executes any commands queued in the buffer
-//
+// Non-blocking read of console commands from stdin, for a dedicated/headless
+// host driven from a terminal. Dispatches each complete line to the OSD.
+static bool OSD_ReadConsoleChar(char &ch)
+{
+#if defined __EMSCRIPTEN__ || defined GEKKO
+    (void)ch;
+    return false;
+#elif defined _WIN32
+    auto const input = GetStdHandle(STD_INPUT_HANDLE);
+    if (input == nullptr || input == INVALID_HANDLE_VALUE)
+        return false;
+
+    DWORD mode, count;
+    if (GetConsoleMode(input, &mode))
+    {
+        if (!_kbhit())
+            return false;
+        ch = static_cast<char>(_getche());
+        return true;
+    }
+    if (GetFileType(input) == FILE_TYPE_PIPE &&
+        (!PeekNamedPipe(input, nullptr, 0, nullptr, &count, nullptr) || !count))
+        return false;
+    return ReadFile(input, &ch, 1, &count, nullptr) && count == 1;
+#else
+    struct pollfd pfd = { 0 /*stdin*/, POLLIN, 0 };
+    return poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN) && read(0, &ch, 1) == 1;
+#endif
+}
+
+#if !defined __EMSCRIPTEN__ && !defined GEKKO
+// Only hosts with a dedicated console install these handlers. Shutdown
+// touches the network and game state, so leave it to the main loop.
+static volatile sig_atomic_t serverStop;
+static void OSD_StopServer(int sig)
+{
+    serverStop = sig;
+#if !defined _WIN32
+    // Bound the wait if the server is stuck before its next frame.
+    alarm(10);
+#endif
+}
+#endif
+
+void OSD_PollStdin(bool waitingForPlayers)
+{
+#if !defined __EMSCRIPTEN__ && !defined GEKKO
+    static bool listening;
+    if (!listening)
+    {
+        signal(SIGINT, OSD_StopServer);
+        signal(SIGTERM, OSD_StopServer);
+        listening = true;
+    }
+    if (serverStop)
+    {
+        // A supervisor can signal the process and its group together.
+        // Restore the default only once we're actually handling the stop.
+        signal(SIGINT, SIG_DFL);
+        signal(SIGTERM, SIG_DFL);
+        serverStop = 0;
+        if (waitingForPlayers)
+            quitevent = 1;
+        else
+            OSD_Dispatch("quit");
+        return;
+    }
+#endif
+    // Do not let a long paste hold up simulation or split an oversized
+    // command into two independent commands. Keep partial lines for the
+    // next poll. Accept both terminal and redirected CRLF input.
+    static char line[4097];
+    static size_t length;
+    static bool discard;
+    char ch;
+    for (int n = 0; n < 4096 && OSD_ReadConsoleChar(ch); ++n)
+    {
+        if (ch == '\n' || ch == '\r')
+        {
+            if (discard)
+                LOG_F(ERROR, "Console command exceeds the input limit");
+            else if (length)
+            {
+                line[length] = 0;
+                // Some games wait for peers before registering game commands.
+                // Let their normal startup cancellation path close the host.
+                if (waitingForPlayers)
+                {
+                    while (length && (line[length-1] == ' ' || line[length-1] == '\t'))
+                        line[--length] = 0;
+                    char const *cmd = line;
+                    while (*cmd == ' ' || *cmd == '\t')
+                        ++cmd;
+                    if (!Bstrcasecmp(cmd, "quit") || !Bstrcasecmp(cmd, "exit"))
+                    {
+                        quitevent = 1;
+                        length = 0;
+                        return;
+                    }
+                }
+                if (osd && length)
+                    OSD_Dispatch(line);
+            }
+            discard = false;
+            length = 0;
+        }
+        else if (ch == '\b' || ch == '\x7f')
+        {
+            if (length)
+                --length;
+        }
+        else if (length == sizeof(line)-1)
+            discard = true;
+        else if (ch)
+            line[length++] = ch;
+    }
+}
+
+// Execute any commands queued in the buffer.
 void (*g_osdBeforeQueued)(void);
 void OSD_DispatchQueued(void)
 {

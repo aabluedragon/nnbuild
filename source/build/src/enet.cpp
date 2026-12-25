@@ -24,6 +24,40 @@ static uint64_t enet_webnet_clock_ms(void)
     return (uint64_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+// End all connections together. Do not let a large snapshot, a missing
+// acknowledgement or a stream of unrelated packets hold shutdown open.
+void enet_shutdown_server(ENetHost *host, unsigned int reason)
+{
+    if (!host)
+        return;
+
+    for (size_t i = 0; i < host->peerCount; ++i)
+    {
+        ENetPeer *peer = &host->peers[i];
+        if (peer->state == ENET_PEER_STATE_CONNECTED || peer->state == ENET_PEER_STATE_DISCONNECT_LATER)
+            enet_peer_disconnect(peer, reason);
+    }
+    enet_host_flush(host);
+    uint64_t const start = enet_webnet_clock_ms();
+    while (enet_webnet_clock_ms() - start < 400)
+    {
+        bool waiting = false;
+        for (size_t i = 0; i < host->peerCount; ++i)
+            waiting |= host->peers[i].state == ENET_PEER_STATE_DISCONNECTING;
+        if (!waiting)
+            break;
+
+        ENetEvent event{};
+        int const rc = enet_host_service(host, &event, 10);
+        if (rc < 0)
+            break;
+        if (rc && event.type == ENET_EVENT_TYPE_RECEIVE)
+            enet_packet_destroy(event.packet);
+        else if (rc && event.type == ENET_EVENT_TYPE_CONNECT)
+            enet_peer_disconnect_now(event.peer, reason);
+    }
+}
+
 static size_t enet_webnet_gather(const ENetBuffer *buffers, size_t bufferCount, uint8_t *out, size_t capacity)
 {
     size_t total = 0;

@@ -393,6 +393,7 @@ enum {
     kNetByeFull = 1,
     kNetByeInProgress,
     kNetByeDifferentBuild,
+    kNetByeShutdown,
 };
 
 // The state of the match is a saved game, and a saved game is made of the
@@ -528,29 +529,11 @@ enum { kNetJoinChunk = 4096, kNetJoinWindow = 128*1024, kNetJoinMaxBytes = 64<<2
 
 void netServerDisconnect(void)
 {
-    ENetEvent event;
     if (gNetMode != NETWORK_SERVER)
         return;
+    enet_shutdown_server(gNetENetServer, kNetByeShutdown);
     for (int p = 0; p < kMaxPlayers; p++)
-        if (gNetPlayerPeer[p])
-        {
-            bool bDisconnectStatus = false;
-            enet_peer_disconnect_later(gNetPlayerPeer[p], 0);
-            if (enet_host_service(gNetENetServer, &event, 3000) > 0)
-            {
-                switch (event.type)
-                {
-                case ENET_EVENT_TYPE_DISCONNECT:
-                    bDisconnectStatus = true;
-                    break;
-                default:
-                    break;
-                }
-            }
-            if (!bDisconnectStatus)
-                enet_peer_reset(gNetPlayerPeer[p]);
-            gNetPlayerPeer[p] = NULL;
-        }
+        gNetPlayerPeer[p] = NULL;
 }
 
 void netClientDisconnect(void)
@@ -565,6 +548,7 @@ void netClientDisconnect(void)
         switch (event.type)
         {
         case ENET_EVENT_TYPE_DISCONNECT:
+        case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT:
             bDisconnectStatus = true;
             break;
         default:
@@ -2067,6 +2051,7 @@ static const char *netByeText(unsigned int nReason)
 {
     switch (nReason)
     {
+    case kNetByeShutdown:       return ": the server has shut down";
     case kNetByeFull:           return ": the match is full";
     case kNetByeInProgress:     return ": the match is running and the host does not let players in (it needs --latejoin or --startnow)";
     case kNetByeDifferentBuild: return ": the host runs a different build of the program, or another episode file (its log says which)";
@@ -3929,6 +3914,8 @@ void netInitialize(bool bConsole)
         while (numplayers < nWaitPlayers)
         {
             handleevents();
+            if (g_forceHeadless)
+                OSD_PollStdin(true);
             Net_HostAdvertise();  // NNBuild: advertise to the masterserver while waiting for joiners
             if (quitevent)
             {
@@ -4465,7 +4452,8 @@ void netUpdate(void)
             case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT: // NNBuild: this enet reports a silent host with an event of its own
                 LOG_F(ERROR, "Lost connection to server%s", netByeText(event.type == ENET_EVENT_TYPE_DISCONNECT ? event.data : 0));
 #ifdef __EMSCRIPTEN__
-                netWebBackToMenu("Lost the connection to the server.");
+                netWebBackToMenu(event.type == ENET_EVENT_TYPE_DISCONNECT && event.data == kNetByeShutdown
+                                    ? "The server has shut down." : "Lost the connection to the server.");
 #endif
                 netDeinitialize();
                 netResetToSinglePlayer();

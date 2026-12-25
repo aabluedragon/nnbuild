@@ -81,7 +81,6 @@ extern int g_nnbNoLagComp;      // mmulti.cpp: --nolagcomp
 #endif
 #ifndef _WIN32
 # include <unistd.h>
-# include <poll.h>
 #endif
 
 // ---------------------------------------------------------------------------
@@ -2047,13 +2046,18 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
     }
 }
 
-static void ExNet_Pump(void)
+static void ExNet_ReturnToMenu(char const *reason);
+
+static void ExNet_Pump(bool playing = false)
 {
     int from, len;
 
     // Stop at a GO (see s_lateGoHold); the rest is read after the rebase.
     while (!s_lateGoHold && (len = ExNet_Recv(&from, s_packbuf)) > 0)
         ExNet_HandlePacket(from, s_packbuf, len);
+
+    if (char const *reason = mmulti_hostclosed(playing))
+        ExNet_ReturnToMenu(reason);
 }
 
 static void ExNet_SendRoster(void)
@@ -2094,6 +2098,18 @@ void ExNet_CaptureLaunch(int argc, const char *const *argv)
 {
 #ifndef __EMSCRIPTEN__
     NNB_CaptureNetworkLaunch(argc, argv);
+#endif
+}
+
+static void ExNet_ReturnToMenu(char const *reason)
+{
+#ifdef __EMSCRIPTEN__
+    mmulti_webrestart("menu", reason);
+#else
+    mmulti_uninitmultiplayers();
+    NNB_LaunchNetworkGame("exhumed", nullptr, 0, 0, ExNet_MasterAddr(), s_playerName,
+                          [] { CONFIG_WriteSetup(2); }, reason);
+    bail2dos("%s", reason);
 #endif
 }
 
@@ -3261,6 +3277,8 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
         while (initmultiplayerscycle())
         {
             handleevents();
+            if (g_forceHeadless && ExNet_IsServer())
+                OSD_PollStdin();
             ExNet_HostAdvertise();
             ExNet_ClientPunchAttempt();
             ExNet_CheckConnectError();
@@ -3283,6 +3301,8 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
         s_slotToPlayer[slot] = -1;
     if (ExNet_IsServer())
     {
+        if (!s_lateJoinEnabled)
+            mmulti_setclosed(1);
         uint8_t slots[kMaxPlayers] = {};
         for (int slot = 0; slot < numplayers; slot++)
             slots[slot] = mmulti_slotconnected(slot) ? 1 : 0;
@@ -3551,36 +3571,6 @@ int ExNet_ResumeControls(int32_t now)
 // Per game-loop pass: read what arrived, then publish local input far enough
 // ahead that the simulation never has to wait on our own machine.
 // ---------------------------------------------------------------------------
-// Dedicated-server console: read stdin a line at a time and hand it to the OSD,
-// so a headless Powerslave server is administered exactly like Duke's.
-static void ExNet_PollStdin(void)
-{
-#ifndef _WIN32
-    if (!g_forceHeadless)
-        return;
-
-    static char linebuf[256];
-    static int  linelen;
-
-    struct pollfd pfd = { 0 /*stdin*/, POLLIN, 0 };
-    while (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN))
-    {
-        char c;
-        if (read(0, &c, 1) != 1)
-            break;
-        if (c == '\n')
-        {
-            linebuf[linelen] = 0;
-            linelen = 0;
-            if (linebuf[0])
-                OSD_Dispatch(linebuf);
-        }
-        else if (linelen < (int)sizeof(linebuf) - 1)
-            linebuf[linelen++] = c;
-    }
-#endif
-}
-
 // Master-only liveness watchdog.  A client that crashed or was killed never
 // publishes another input, and lockstep would otherwise wait on it forever --
 // freezing everybody.  The master announces the eviction with the tick it takes
@@ -4488,11 +4478,12 @@ void ExNet_Update(void)
 
     s_passMs = timerGetTicks();
     s_passTicks = 0;
-    ExNet_Pump();
+    ExNet_Pump(!s_freeze.on && levelnew < 0 && !s_lateGoHold);
     ExNet_ScorePingPulse();
     ExNet_HostAdvertise();
     ExNet_CheckTimeouts();
-    ExNet_PollStdin();
+    if (g_forceHeadless && ExNet_IsServer())
+        OSD_PollStdin();
     ExNet_CheckLateFreeze();
     ExNet_HostCheckLateJoin();
     ExNet_CheckLatePromotion();
@@ -5143,7 +5134,7 @@ void ExNet_ChatDraw(void)
 
 void ExNet_SendQuit(void)
 {
-    if (!s_enabled)
+    if (!s_enabled || mmulti_endhost())
         return;
 
     uint8_t pkt[5];

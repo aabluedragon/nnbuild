@@ -282,6 +282,7 @@ enum
 {
     CTRL_ASSIGN = 0xab, // host -> player: [CTRL_ASSIGN][slot][player count][protocol]
     CTRL_QUEUE = 0xac,  // full host -> player: [CTRL_QUEUE][one-based place]. Ignored by older clients.
+    CTRL_WAIT = 0xad,   // slot reserved, still waiting for the starting roster
 };
 
 #define CONNECT_MAGIC 0x4e42u   // "NB"
@@ -292,7 +293,8 @@ enum
     DISC_BANNED,
     DISC_NOTOURS,                // not a player of this match
     DISC_DROPPED,                // the game dropped the player (mmulti_dropslot)
-    DISC_CLOSED,                 // the match is running and takes no one in (mmulti_setclosed)
+    DISC_CLOSED,                 // match in progress with no late join
+    DISC_SHUTDOWN,               // clean server shutdown
 };
 
 // How long enet keeps a connection that has gone silent. The games decide
@@ -619,6 +621,8 @@ static void legacy_answer(const struct sockaddr_in6 *to)
 static uint8_t probenonce[4];
 static int probelegacy, probeours;
 static const char *connecterror;
+static const char *hostClosed;
+static uint64_t hostHeard, hostPoll;
 
 const char *mmulti_connecterror(void)
 {
@@ -634,13 +638,18 @@ static void net_queueposition(int position)
         return;
     queuePosition = position;
     char msg[100];
-    if (position)
+    if (position < 0)
+    {
+        Bstrcpy(msg, "Connected. Waiting for the host to start the match.");
+        LOG_F(INFO, "%s", msg);
+    }
+    else if (position)
     {
         Bsnprintf(msg, sizeof(msg), "Server full. Waiting for a free slot. Queue position: %d", position);
         LOG_F(INFO, "%s", msg);
     }
 #ifdef __EMSCRIPTEN__
-    EM_ASM({ if (Module['nnbJoinQueue']) Module['nnbJoinQueue']($0); }, position);
+    EM_ASM({ if (Module['nnbJoinQueue']) Module['nnbJoinQueue'](Math.max(0, $0), $0 < 0); }, position);
 #else
     startwin_settitle(position ? msg : apptitle);
 #endif
@@ -851,6 +860,12 @@ void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), in
     mmulti_reconnectnotify = reconnectnotify;
 }
 
+static void net_sendassignment(ENetPeer *peer, int slot)
+{
+    uint8_t assignment[] = { MSG_CONTROL, CTRL_ASSIGN, (uint8_t)slot, (uint8_t)numplayers, MMULTI_PROTOCOL };
+    net_handover(peer, enet_packet_create(assignment, sizeof(assignment), ENET_PACKET_FLAG_RELIABLE));
+}
+
 // A connection that has come in (to the host, or to a peer-to-peer player
 // from a player after it in the order) gets its slot. It stays waiting
 // (PEER_PENDING) while there is none for it, and is asked again later.
@@ -981,16 +996,16 @@ static void net_tryassign(ENetPeer *peer)
     slotgone[slot] = 0;
     otheraddr[slot] = from;
 
-    if (net_imhost())
+    if (net_imhost() && networkmode == MMULTI_MODE_MS && !netready)
     {
-        ENetPacket *const p = enet_packet_create(NULL, 5, ENET_PACKET_FLAG_RELIABLE);
-        p->data[0] = MSG_CONTROL;
-        p->data[1] = CTRL_ASSIGN;
-        p->data[2] = (uint8_t)slot;
-        p->data[3] = (uint8_t)numplayers;
-        p->data[4] = MMULTI_PROTOCOL;
-        net_handover(peer, p);
+        // A client starts its map/roster timers as soon as it receives
+        // CTRL_ASSIGN. Keep it in the lobby until the host can answer.
+        uint8_t wait[] = { MSG_CONTROL, CTRL_WAIT };
+        net_handover(peer, enet_packet_create(wait, sizeof(wait), ENET_PACKET_FLAG_RELIABLE));
+        enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, 5000, 10000);
     }
+    else if (net_imhost())
+        net_sendassignment(peer, slot);
     net_sendqueued(slot);
     net_flush();
 
@@ -1096,13 +1111,23 @@ static void net_event(ENetEvent *ev)
                 // The host did not take this player (yet). It tries again,
                 // unless the host runs another version.
                 slotlive[slot] = 0;
+                if (queuePosition && ev->type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT && !connecterror)
+                    connecterror = "Lost connection to the server.";
                 net_queueposition(0);
                 if (ev->data == DISC_VERSION && !connecterror)
                     connecterror = "The server runs another version of NNBuild.";
                 if (ev->data == DISC_BANNED && !connecterror)
                     connecterror = "You are banned from this server.";
+                if (ev->data == DISC_SHUTDOWN && !connecterror)
+                    connecterror = "The server has shut down.";
                 if (ev->data == DISC_CLOSED && !connecterror)
                     connecterror = "The match on this server has started, and it takes no players in while it runs.";
+            }
+            else if (!netready && net_imhost() && networkmode == MMULTI_MODE_MS)
+            {
+                // There is no game roster to retire this player yet. A
+                // lobby must count only peers still here towards its start.
+                mmulti_dropslot(slot);
             }
             else if (!slotlive[slot])
                 ;   // a peer-to-peer player not there yet: tried again
@@ -1111,6 +1136,15 @@ static void net_event(ENetEvent *ev)
                 // The game lets the player go when it sees this, or when its
                 // silence lasts; the slot stays the player's until then.
                 slotgone[slot] = 1;
+                if (!net_imhost() && networkmode == MMULTI_MODE_MS && slot == connecthead)
+                {
+                    if (ev->type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT)
+                        hostClosed = "Lost connection to the server.";
+                    else if (ev->data == DISC_SHUTDOWN)
+                        hostClosed = "The server has shut down.";
+                    else if (ev->data == DISC_NONE)
+                        hostClosed = "The server closed the connection.";
+                }
                 net_clearqueue(slotout[slot]);
                 char abuf[80];
                 addr_to_str(&otheraddr[slot], abuf, sizeof(abuf));
@@ -1130,6 +1164,8 @@ static void net_event(ENetEvent *ev)
             enet_packet_destroy(p);
             break;
         }
+        if (slot == connecthead && networkmode == MMULTI_MODE_MS)
+            hostHeard = net_clock_ms();
         if (ev->channelID == NET_SNAPSHOTS)
         {
             // The lane that may lose some: whole datagrams, in any order.
@@ -1151,6 +1187,9 @@ static void net_event(ENetEvent *ev)
             slotin[slot].push_back(p);
             break;
         }
+        if (p->data[0] == MSG_CONTROL && p->dataLength == 2 && p->data[1] == CTRL_WAIT &&
+            !netready && networkmode == MMULTI_MODE_MS && !net_imhost() && slot == connecthead)
+            net_queueposition(-1);
         if (p->data[0] == MSG_CONTROL && p->dataLength == 3 && p->data[1] == CTRL_QUEUE
             && !netready && networkmode == MMULTI_MODE_MS && !net_imhost() && slot == connecthead
             && p->data[2] > 0 && p->data[2] <= NET_PEERS)
@@ -1414,6 +1453,40 @@ void mmulti_flushpackets(void)
     net_flush();
 }
 
+int mmulti_endhost(void)
+{
+    if (!nethost || networkmode != MMULTI_MODE_MS || !net_imhost())
+        return 0;
+    enet_shutdown_server(nethost, DISC_SHUTDOWN);
+    return 1;
+}
+
+const char *mmulti_hostclosed(int playing)
+{
+    if (!nethost || !netready || net_imhost() || networkmode != MMULTI_MODE_MS)
+        return nullptr;
+#ifdef __EMSCRIPTEN__
+    if (!hostClosed && nnb_webnet_state() == 3)
+        return "Lost connection to the server.";
+#endif
+    // Keep ENet's longer timeout for level loads and joins. During play
+    // either ticks or snapshots keep arriving even on an idle player.
+    // Don't charge the server for time this client didn't pump events
+    // (suspended tab, changing renderer, loading a level).
+    if (!playing)
+        hostPoll = 0;
+    else if (!hostClosed)
+    {
+        uint64_t const now = net_clock_ms();
+        if (!hostPoll || now - hostPoll > 1000)
+            hostHeard = now;
+        hostPoll = now;
+        if (now - hostHeard >= 8000)
+            hostClosed = "Lost connection to the server.";
+    }
+    return hostClosed;
+}
+
 void mmulti_uninitmultiplayers()
 {
     netuninit();
@@ -1433,7 +1506,8 @@ static void initmultiplayers_reset(void)
     netready = 0;
     joinclosed = 0;
     probelegacy = probeours = 0;
-    connecterror = NULL;
+    connecterror = hostClosed = NULL;
+    hostHeard = hostPoll = 0;
 }
 
 // Multiplayer command line summary. Assume myconnectindex always = 0 for 192.168.1.2
@@ -1901,22 +1975,22 @@ int initmultiplayerscycle(void)
 
     if (myconnectindex == connecthead) //Player 0 only
     {
-        if (minlatejoinplayers > 0)
-        {
-            k = 1;
-            for (i=numplayers-1;i>0;i--)
-                if (slotlive[i]) k++;
-            if (k >= minlatejoinplayers)
-            {
-                netready = 1;
-                return 0;
-            }
-        }
+        k = 1;
         for (i=numplayers-1;i>0;i--)
-            if (!slotlive[i]) break;
-        if (!i)
+            if (slotlive[i]) k++;
+        if (k >= numplayers || (minlatejoinplayers > 0 && k >= minlatejoinplayers))
         {
-            netready = 1; //Player 0 is ready
+            if (!netready && networkmode == MMULTI_MODE_MS)
+            {
+                for (i = 1; i < numplayers; ++i)
+                    if (ENetPeer *peer = slotpeer[i])
+                    {
+                        enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, timeoutmin, timeoutmax);
+                        net_sendassignment(peer, i);
+                    }
+                net_flush();
+            }
+            netready = 1;
             return 0;
         }
     }

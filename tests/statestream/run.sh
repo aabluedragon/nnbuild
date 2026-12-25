@@ -13,6 +13,13 @@
 #           Check both sessions. SECS applies separately to each session.
 #   queue   optional. Fill a one-player dedicated match and wait for two
 #           clients to be admitted in order as players leave (mmulti games).
+#   shutdown  optional. Issue quit via the live server's terminal. Check
+#             both the active player and, on hosts with a queue, the next
+#             player waiting for the same slot. STOP=TERM or INT uses a
+#             supervisor signal, STOP=lost stops the process without a
+#             disconnect and STOP=lobby quits before the first player.
+#             STOP=gather holds the first client for 24 seconds before
+#             filling the roster for a simultaneous four-slot start.
 #   once    the player spoils its own random numbers once (NNB_DESYNC_AT).
 #           Nobody may be told anything, and a few ticks later the player
 #           must be the host's again.
@@ -68,7 +75,7 @@ games=""; modes=""
 for a in "$@"; do
     case $a in
         duke|sw|blood|rr|exhumed|ionfury|nam|ww2gi) games="$games $a";;
-        clean|rejoin|once|every|behind|off|queue) modes="$modes $a";;
+        clean|rejoin|once|every|behind|off|queue|shutdown) modes="$modes $a";;
         *) echo "unknown: $a"; exit 2;;
     esac
 done
@@ -103,31 +110,116 @@ after_last() { awk -v pat="$1" '{ l[NR] = $0 } $0 ~ pat { last = NR } END { for 
 # One active player and two waiting clients on a server with a single
 # human slot. The clients must be admitted in arrival order, and neither
 # should have to reconnect. Use the same game arguments as the other modes.
-check_queue() (
-    local pid filled first entered='[0-9]+ states came and [1-9][0-9]* were taken'
+check_slots() (
+    local pid server filled first ctl entered='[0-9]+ states came and [1-9][0-9]* were taken'
+    local stop=${STOP:-quit}
     trap 'for pid in $(jobs -pr); do kill "$pid" 2>/dev/null || :; done; wait' EXIT
     launch() {
-        local dir=$1
+        local dir=$1 input=/dev/null
         shift
+        if [[ $dir == host && $mode == shutdown ]]; then
+            input="$T/admin"
+            mkfifo "$input" || exit 1
+            exec {ctl}<>"$input"
+            # The timeout process and actual server have distinct PIDs.
+            set -- sh -c 'echo $$ > server.pid; exec "$@"' sh "$@"
+        fi
         if [ "$dir" != host ]; then mkdir -p "$T/$dir/home"; link_data "$g" "$T/$dir"; fi
         ( cd "$T/$dir" && exec env HOME="$T/$dir/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
-            NNB_STREAMLOG=1 timeout -k 2 150 "$@" < /dev/null > out.txt 2>&1 ) &
+            NNB_STREAMLOG=1 NNB_HIDE_WINDOW=1 timeout -k 2 150 "$@" < "$input" > out.txt 2>&1 ) &
         pid=$!
     }
     expect() {
         local start=$SECONDS
         until grep -aqE "$2" "$T/$1/out.txt" 2>/dev/null; do
-            if (( SECONDS - start > 25 )); then echo "$1 never reached $2"; exit 1; fi
+            if (( SECONDS - start > ${3:-25} )); then echo "$1 never reached $2"; exit 1; fi
             sleep .2
         done
     }
+    stopped() {
+        local start=$SECONDS
+        while kill -0 "$server" 2>/dev/null; do
+            if (( SECONDS - start > 4 )); then echo 'host hung on quit'; exit 1; fi
+            sleep .1
+        done
+        wait "$server" || exit 1
+        if grep -aiq "Didn't get quit packet" "$T/host/out.txt"; then exit 1; fi
+    }
+    if [[ $mode == shutdown && ( $stop == lobby || $stop == gather ) ]]; then
+        local opt lobby=()
+        for opt in "${host[@]}"; do
+            case $opt in -startnow|--startnow|--latejoin) continue;; esac
+            lobby+=("$opt")
+        done
+        if [[ $stop == gather ]]; then
+            case $g in
+                exhumed) lobby=("${lobby[@]:0:2}" --wait "${lobby[@]:2}");;
+                rr)      lobby+=("--nplayers" "$slots");;
+            esac
+        fi
+        launch host "${NNB_HOST_BIN:-$B}" -usecwd "${ma[@]}" "${lobby[@]}"
+        server=$pid
+        sleep 2
+        if [[ $stop == gather ]]; then
+            join_cmd FILLED $((port + 1)) "$port"
+            launch filled "$B" -usecwd "${ma[@]}" "${join[@]}"
+            sleep "${GATHER_HOLD:-24}"
+            if ! kill -0 "$pid" 2>/dev/null || grep -aqE "$entered" "$T/filled/out.txt"; then
+                echo "First client left or started before the other players arrived"
+                exit 1
+            fi
+            join_cmd SECOND $((port + 2)) "$port"
+            launch second "$B" -usecwd "${ma[@]}" "${join[@]}"
+            join_cmd THIRD $((port + 3)) "$port"
+            launch third "$B" -usecwd "${ma[@]}" "${join[@]}"
+            local client
+            for client in filled second third; do expect "$client" "$entered"; done
+        fi
+        printf 'echo shutdown-check\r\n  QuIt  \r\n' >&"$ctl"
+        stopped
+        expect host 'INFO\| shutdown-check' 1
+        if [[ $stop == gather ]]; then
+            for client in filled second third; do
+                expect "$client" 'server has shut down|the host has quit'
+            done
+        fi
+        exit 0
+    fi
     launch host "${NNB_HOST_BIN:-$B}" -usecwd "${ma[@]}" "${host[@]}"
-    expect host 'bound UDP port'
+    server=$pid
+    expect host 'bound UDP port|hosting [0-9]+ player slots|Starting the match with'
     sleep 2
     join_cmd FILLED $((port + 1)) "$port"
     launch filled "$B" -usecwd "${ma[@]}" "${join[@]}"
     filled=$pid
     expect filled "$entered"
+    if [[ $mode == shutdown ]]; then
+        local child
+        read -r child < "$T/host/server.pid" || exit 1
+        if [[ $stop == lost ]]; then
+            kill -KILL "$child" || exit 1
+            wait "$server" 2>/dev/null || :
+            expect filled 'Lost connection to (the )?server|server stopped responding' 11
+            exit 0
+        fi
+        if [[ $g != rr && $g != blood ]]; then
+            join_cmd FIRST $((port + 2)) "$port"
+            launch first "$B" -usecwd "${ma[@]}" "${join[@]}"
+            expect first 'Queue position: 1'
+        fi
+        # A partial line must never be treated as a complete command.
+        printf 'echo shutdown-check\r\nqu' >&"$ctl"
+        expect host 'INFO\| shutdown-check'
+        case "$stop" in
+            quit) printf 'it\r\n' >&"$ctl";;
+            TERM|INT) kill -s "$stop" "$child" || exit 1;;
+            *) echo "Unknown STOP=$stop"; exit 1;;
+        esac
+        stopped
+        expect filled 'server has shut down|the host has quit'
+        if [[ $g != rr && $g != blood ]]; then expect first 'server has shut down'; fi
+        exit 0
+    fi
     join_cmd FIRST $((port + 2)) "$port"
     # A manual Duke join would erroneously report "No answer" at 30 s.
     if [[ $g != sw && $g != exhumed ]]; then
@@ -172,8 +264,9 @@ run() {   # <game> <mode>
     # background player before starting the measured session.
     local slots=$((OTHERS + 2)) stagger=$((6 * OTHERS))
     if [ "$slots" -lt 4 ]; then slots=4; fi
-    if [ "$mode" = queue ]; then
+    if [[ $mode == queue || $mode == shutdown ]]; then
         slots=2
+        if [[ $mode == shutdown && ${STOP:-} == gather ]]; then slots=4; fi
     elif [ -n "$LINK" ]; then
         set -- $LINK
         jp=$((port + 2))
@@ -195,14 +288,14 @@ run() {   # <game> <mode>
         duke|ionfury|nam|ww2gi) host=(--game "$g" --skip-menu --skip-cinema -gamegrp "$grp" -name SERVER -dedicated -startnow -v1 -l1 -net /p$port /n0:$slots);;
         sw)    host=(--game sw --gamegrp SW.GRP -nosetup -nologo --headless --startnow -name HOST
                      -autonet 0,0,0,1,0,0,0,3,0,1 -net /p$port /n0:$slots);;
-        blood) host=(--game blood --skip-menu -quick --headless --startnow -server 8 -port $port -pname host
+        blood) host=(--game blood --skip-menu -quick --headless --startnow -server "$slots" -port $port -pname host
                      -mp_mode 1 -mp_level 1 1 -mp_dudes 0);;
         rr)    host=(--game rr -nosetup --headless -name HOST -server -port $port --startnow --latejoin --volume 1 --level 1);;
         exhumed) host=(--game exhumed --skip-menu --headless -name HOST --startnow --latejoin -net /p$port /n0:$slots);;
     esac
-    if [ "$mode" = queue ]; then
-        if check_queue; then echo "PASS $g queue ($T)"
-        else echo "FAIL $g queue ($T)"; fail=1; fi
+    if [[ $mode == queue || $mode == shutdown ]]; then
+        if check_slots; then echo "PASS $g $mode ($T)"
+        else echo "FAIL $g $mode ($T)"; fail=1; fi
         return
     fi
     local hostopt="$HOSTOPT"

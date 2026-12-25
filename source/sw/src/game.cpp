@@ -624,11 +624,12 @@ TerminateGame(void)
 {
     SW_DemoStop();
 
-    ErrorCorrectionQuit();
+    if (!mmulti_endhost())
+        ErrorCorrectionQuit();
 
     uninitmultiplayers();
 
-    if (CleanExit)
+    if (CleanExit && !g_forceHeadless)
     {
         SybexScreen();
         //TenScreen();
@@ -19852,6 +19853,8 @@ InitGame(int32_t argc, char const * const * argv)
         while (initmultiplayerscycle())
         {
             handleevents();
+            if (g_forceHeadless && myconnectindex == connecthead)
+                OSD_PollStdin(true);
             Net_HostAdvertise();       // keep advertising to the masterserver while waiting for joiners
             Net_ClientPunchAttempt();  // NAT hole-punch toward the server (lobby/manual join)
             SW_CheckConnectError();
@@ -19863,6 +19866,7 @@ InitGame(int32_t argc, char const * const * argv)
 #endif
             if (quitevent)
             {
+                mmulti_endhost();
                 QuitFlag = TRUE;
                 return;
             }
@@ -20988,13 +20992,17 @@ NewLevel(void)
             waitforeverybody();
         }
 
-        if (!g_nnbDemoPlay[0])
+        // A server shutting down has no next round. Waiting for the
+        // intermission timer here leaves every client waiting for input.
+        if (!QuitFlag && !g_nnbDemoPlay[0])
             StatScreen(&Player[myconnectindex]);
     }
 
     TerminateLevel();
 
     InGame = FALSE;
+    if (QuitFlag)
+        return;
 
     if (SW_NetLateJoinEnabled() && CommEnabled)
     {
@@ -21531,6 +21539,8 @@ MenuLevel(void)
     while (TRUE)
     {
         handleevents();
+        if (g_forceHeadless && myconnectindex == connecthead)
+            OSD_PollStdin();
         OSD_DispatchQueued();
         NNBJS_RunFrame();
         NNBJS_DispatchCommands();
@@ -21570,6 +21580,11 @@ MenuLevel(void)
         if (ExitLevel)
         {
             // Quiting Level
+            if (g_netWaitForNewGame)
+            {
+                g_netWaitForNewGame = false;
+                waitforeverybody();
+            }
             ExitLevel = FALSE;
             break;
         }
@@ -22674,6 +22689,8 @@ RunLevel(void)
     while (TRUE)
     {
         handleevents();
+        if (g_forceHeadless && myconnectindex == connecthead)
+            OSD_PollStdin();
         OSD_DispatchQueued();
         NNBJS_RunFrame();
         NNBJS_DispatchCommands();

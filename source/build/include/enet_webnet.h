@@ -10,6 +10,9 @@ typedef struct _ENetHost ENetHost;
 // Lets players in web browsers join through this host's socket, unless the
 // program was told not to (--noweb). One host at a time.
 void enet_webnet_attach(ENetHost *host);
+// Notify all players, including browser clients, before detaching the
+// transport. The grace period is shared by all peers.
+void enet_shutdown_server(ENetHost *host, unsigned int reason);
 // Before the host is destroyed.
 void enet_webnet_detach(void);
 // Whether the match is running: a page asks before it joins (webnet_frag.h).

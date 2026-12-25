@@ -29,7 +29,8 @@ static void NNB_CaptureNetworkLaunch(int argc, char const * const *argv)
     buildvfs_getcwd(s_menuLaunchDir, sizeof(s_menuLaunchDir));
 }
 
-static bool NNB_LaunchNetworkGame(const char *game, const char *server, int port, int slots, const char *master, const char *playerName, void (*saveSettings)())
+static bool NNB_LaunchNetworkGame(const char *game, const char *server, int port, int slots, const char *master, const char *playerName, void (*saveSettings)(),
+                                  char const *returnReason = nullptr)
 {
     if (!s_menuLaunchArgs || !s_menuLaunchDir[0])
         return false;
@@ -78,11 +79,19 @@ static bool NNB_LaunchNetworkGame(const char *game, const char *server, int port
         };
         if (is("net"))
             break;
+        // Do not play the same startup commands, user map or auto-host
+        // settings again on the way back from a closed network game.
+        if (returnReason && (is("cmd") || is("cmd-file") || is("autonet") || is("map")))
+        {
+            if (!option[length] && i + 1 < s_menuLaunchArgc)
+                ++i;
+            continue;
+        }
         const bool advertise = is("advertise") || is("ad");
         if (is("game") || is("name") || is("pname") || is("masteraddr") || is("punchto") ||
             is("joinlobby") || is("jl") || advertise)
         {
-            const bool keep = advertise && !server;
+            const bool keep = advertise && !server && !returnReason;
             if (keep)
                 args.push_back(arg);
             if (!option[length] && i + 1 < s_menuLaunchArgc)
@@ -101,17 +110,20 @@ static bool NNB_LaunchNetworkGame(const char *game, const char *server, int port
     args.insert(args.end(), { "-nosetup", "-nologo", "-masteraddr", master });
     if (playerName && *playerName)
         args.insert(args.end(), { "-name", playerName });
-    if (server)
-        args.insert(args.end(), { "-punchto", server });
-    else
-        args.insert(args.end(), { "--startnow", "--latejoin" });
-
     char portArg[16], slotArg[16];
-    Bsnprintf(portArg, sizeof(portArg), "/p%d", server ? NNB_JOIN_PORT : port);
-    Bsnprintf(slotArg, sizeof(slotArg), "/n0:%d", slots);
-    args.insert(args.end(), { "-net", portArg, server ? "/n0" : slotArg });
-    if (server)
-        args.push_back(server);
+    if (!returnReason)
+    {
+        if (server)
+            args.insert(args.end(), { "-punchto", server });
+        else
+            args.insert(args.end(), { "--startnow", "--latejoin" });
+
+        Bsnprintf(portArg, sizeof(portArg), "/p%d", server ? NNB_JOIN_PORT : port);
+        Bsnprintf(slotArg, sizeof(slotArg), "/n0:%d", slots);
+        args.insert(args.end(), { "-net", portArg, server ? "/n0" : slotArg });
+        if (server)
+            args.push_back(server);
+    }
     args.push_back(nullptr);
 
     char currentDir[BMAX_PATH];
@@ -121,8 +133,11 @@ static bool NNB_LaunchNetworkGame(const char *game, const char *server, int port
     if (buildvfs_chdir(s_menuLaunchDir))
         return false;
 
-    LOG_F(INFO, server ? "Joining %s from the multiplayer menu" : "Hosting a match on port %s",
-          server ? server : portArg + 2);
+    if (returnReason)
+        LOG_F(INFO, "%s Returning to the menu.", returnReason);
+    else
+        LOG_F(INFO, server ? "Joining %s from the multiplayer menu" : "Hosting a match on port %s",
+              server ? server : portArg + 2);
 #ifdef _WIN32
     // The Windows CRT passes a single command line to the replacement
     // process. Quote its arguments so data paths with spaces survive.

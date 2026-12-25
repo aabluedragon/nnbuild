@@ -115,6 +115,7 @@ SW_PACKET loc;
 //SW_PACKET oloc;
 
 SWBOOL ready2send = 0;
+bool g_netWaitForNewGame = false;
 
 SWBOOL CommEnabled = FALSE;
 uint8_t CommPlayers = 0;
@@ -2414,6 +2415,22 @@ getpackets(void)
     if (!CommEnabled)
         return;
 
+    if (!QuitFlag && !MultiPlayQuitFlag)
+    {
+        if (char const *reason = mmulti_hostclosed(ready2send))
+        {
+#ifdef __EMSCRIPTEN__
+            mmulti_webrestart("menu", reason);
+#else
+            mmulti_uninitmultiplayers();
+            NNB_LaunchNetworkGame("sw", nullptr, 0, 0, Net_GetMasterAddr(), CommPlayerName,
+                                  [] { CONFIG_WriteSetup(); }, reason);
+            QuitFlag = TRUE;
+            return;
+#endif
+        }
+    }
+
     SW_ScorePingPulse();
 
     static int32_t lastSkinPolicy = -1;
@@ -2597,7 +2614,7 @@ getpackets(void)
 
             // (layout: network.h)
             nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
-            NNB_Get8(&r);                                   // first player (unused)
+            bool const startupBarrier = NNB_Get8(&r) == 1;
             SWBOOL const autoAim = NNB_Get8(&r);
             uint8_t const level = NNB_Get8(&r);
             NNB_Get8(&r);                                   // episode (unused)
@@ -2611,7 +2628,10 @@ getpackets(void)
                 break;
             // Async netplay is the host's choice.
             if (otherconnectindex == connecthead)
+            {
                 gNet.Async = async;
+                g_netWaitForNewGame = startupBarrier && !AutoNet;
+            }
 
             ready2send = 0;
 

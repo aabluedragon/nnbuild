@@ -136,7 +136,14 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // of the program); NULL while it is not. A game waiting in
 // initmultiplayerscycle() shows it and stops waiting.
 const char *mmulti_connecterror(void);
-// A connected player waiting for a place on a full host (1 is next).
+// End the hosted match explicitly. Reconnects and pack switches use
+// mmulti_uninitmultiplayers directly and must not signal a shutdown.
+int mmulti_endhost(void);
+// During active play the host sends game packets each tick. Pass 0 in a
+// lobby, during a transfer or at a level barrier where silence is normal.
+const char *mmulti_hostclosed(int playing);
+// A connected player waiting for a place on a full host (1 is next),
+// or -1 while the host is gathering the starting players.
 // While queued the host has answered, so a connection retry is unnecessary.
 int mmulti_queueposition(void);
 // The message a host sends, in the old protocol, to a player running a release

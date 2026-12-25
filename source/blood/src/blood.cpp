@@ -3073,6 +3073,8 @@ RESTART:
                 gNetNotifyProfileUpdate = false;
             }
 
+            if (g_forceHeadless && gNetMode == NETWORK_SERVER)
+                OSD_PollStdin();
             OSD_DispatchQueued();
             NNBJS_RunFrame(gGameStarted && !gPaused && gInputMode != INPUT_MODE_1); // NNBuild: scripts' timers, events, player commands
             NNBJS_DispatchCommands();

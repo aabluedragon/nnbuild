@@ -3670,6 +3670,7 @@ void Net_Disconnect(void)
                 break;
 
             case ENET_EVENT_TYPE_DISCONNECT:
+            case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT:
                 numplayers = g_mostConcurrentPlayers = ud.multimode = 1;
                 myconnectindex = screenpeek = 0;
                 g_netMatchRunning = 0;
@@ -3692,22 +3693,7 @@ void Net_Disconnect(void)
         int32_t i;
         ENetEvent event;
 
-        for (i=0; i<(signed)g_netServer->peerCount; i++)
-            enet_peer_disconnect_later(&g_netServer->peers[i], DISC_SERVER_QUIT);
-
-        while (enet_host_service(g_netServer, & event, 3000) > 0)
-        {
-            switch (event.type)
-            {
-            case ENET_EVENT_TYPE_CONNECT:
-            case ENET_EVENT_TYPE_NONE:
-            case ENET_EVENT_TYPE_RECEIVE:
-            case ENET_EVENT_TYPE_DISCONNECT:
-                if (event.packet)
-                    enet_packet_destroy(event.packet);
-                break;
-            }
-        }
+        enet_shutdown_server(g_netServer, DISC_SERVER_QUIT);
         enet_webnet_detach();
         enet_host_destroy(g_netServer);
         g_netServer = NULL;
@@ -3732,7 +3718,9 @@ void Net_ReceiveDisconnect(ENetEvent *event)
     // NNBuild: these go to the log; they used to go nowhere.
     const char *why;
 
-    switch (event->data)
+    if (event->type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT)
+        why = "the server stopped responding";
+    else switch (event->data)
     {
     case DISC_GAME_STARTED:     why = "the match has already started and the host does not let players join it"; break;
     case DISC_BAD_PASSWORD:     why = "wrong password"; break;
@@ -6607,6 +6595,9 @@ static bool Net_LateJoinEnter(void)
 
     s_lateJoinWaiting = 0;
     g_netMatchRunning = 1;
+    // A snapshot join bypasses the normal map loader, including its
+    // switch from the loading timeout to the active match timeout.
+    Net_SetPatience(0);
     ud.recstat = 0;
     Net_ResyncForget();
 

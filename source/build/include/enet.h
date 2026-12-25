@@ -688,6 +688,7 @@ extern "C" {
         enet_uint32       copyEpoch, copyBytes;   /* NNBuild: bytes of early copies sent since copyEpoch (their budget) */
         enet_uint32       joinRoundTripTime;      /* NNBuild: fastest measured ACK at join, without the 500 ms initial bias */
         enet_uint16       outgoingReliableSequenceNumber;
+        enet_uint8        timedOut;               /* Preserve the event type when service queues a disconnect. */
         ENetList          acknowledgements;
         ENetList          sentReliableCommands;
         ENetList          sentUnreliableCommands;
@@ -1548,7 +1549,7 @@ extern "C" {
                 case ENET_PEER_STATE_ZOMBIE:
                     host->recalculateBandwidthLimits = 1;
 
-                    event->type = ENET_EVENT_TYPE_DISCONNECT;
+                    event->type = peer->timedOut ? ENET_EVENT_TYPE_DISCONNECT_TIMEOUT : ENET_EVENT_TYPE_DISCONNECT;
                     event->peer = peer;
                     event->data = peer->eventData;
 
@@ -1639,6 +1640,7 @@ extern "C" {
         }
         else {
             peer->eventData = 0;
+            peer->timedOut = 1;
             enet_protocol_dispatch_state(host, peer, ENET_PEER_STATE_ZOMBIE);
         }
     }
@@ -3928,6 +3930,7 @@ extern "C" {
         peer->incomingUnsequencedGroup      = 0;
         peer->outgoingUnsequencedGroup      = 0;
         peer->eventData                     = 0;
+        peer->timedOut                      = 0;
         peer->totalWaitingData              = 0;
 
         memset(peer->unsequencedWindow, 0, sizeof(peer->unsequencedWindow));

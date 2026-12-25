@@ -251,10 +251,14 @@ gone, and git history keeps it.
   state or a mod file has to arrive in seconds on a line that loses and
   reorders packets, and the games send little otherwise. enet's in-flight
   window (64 KB per round trip) paces large transfers.
-- enet gives up on a silent connection after 60-120 s. The games decide much
-  sooner (a host drops a player after 5 s of silence); this is only longer than
-  any wait they allow, so a connection is never lost under them while one side
-  loads a level. `mmulti_setpackettimeout(ms, 0)` changes it.
+- The shared transport allows 60–120 s for loading and joining. During play
+  the Duke family, Shadow Warrior and PowerSlave return to the menu after
+  eight seconds without a game packet from the host. A gap of over a second
+  in the client's own event loop restarts that clock. Redneck Rampage uses
+  six seconds during play, including after a snapshot join. Blood uses five.
+  A clean server stop sends a reason immediately, including to queued peers.
+  ENet preserves the timeout event type even when a game services the socket
+  and reads events in separate calls.
 - **Early copies of small reliable packets** (1.0.40,
   `enet_protocol_send_reliable_copies` in `enet.h`; every game, also the two
   that talk to enet themselves). A reliable packet that gets lost was sent
@@ -289,7 +293,11 @@ already holds before a free one, else the first free one. A full host queues
 new arrivals in order (`PEER_PENDING`) and checks for free places every 250 ms.
 An optional `MSG_CONTROL CTRL_QUEUE [position]` reports a change of position.
 Older clients ignore it. A queued client stops requesting NAT punches and
-keeps its place past the normal connection timeout. On admission, the host
+keeps its place past the normal connection timeout. While the host gathers
+the initial players, `MSG_CONTROL CTRL_WAIT` reserves each slot and shows a
+cancellable wait. If someone leaves, the host releases the slot immediately.
+Clients start their content and roster timers only when the host reaches
+its requested starting count. On admission, the host
 sends `MSG_CONTROL CTRL_ASSIGN [slot][player count][protocol]` before any
 game packets on the same reliable channel. The player is
 `netready` when it has it. A slot count up to and including `MAXPLAYERS` (16) is
@@ -1806,7 +1814,12 @@ pack changes and last for the server session.
 - `-dedicated`: headless (`g_forceHeadless` — dummy video, no draws, no sound),
   slot 0 is a non-playing spectator (`g_netServerDedicated`, hidden from the
   scoreboard/fragbar), stdin console (`g_netServerConsole`).
-- The console reads lines and runs them through `OSD_Dispatch` (`Net_PollStdin`).
+- `OSD_PollStdin` reads complete lines without blocking the simulation.
+  The dedicated console accepts `quit` while waiting for the first player.
+  During a match, `quit`, SIGINT and SIGTERM give peers a shutdown notice
+  before the process exits. The host allows up to 400 ms for acknowledgments
+  across all peers. A content switch retains its separate reconnect path.
+  With `--mcp-stdio` the MCP service owns standard input.
 - Host commands include `kick`, `ban`, `unban`, `listban`, `listplayers`,
   `map`, `mod`, `mapcycle`, and `nextmap`.
 - Use `--mcp-http PORT` or `--mcp-stdio` for MCP server status and the same

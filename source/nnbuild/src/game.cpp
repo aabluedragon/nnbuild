@@ -2468,7 +2468,7 @@ void G_GameExit(const char *t)
     if (numplayers > 1)
         Net_Disconnect((*t == ' '));
 
-    if (!quickExit)
+    if (!quickExit && !g_forceHeadless)
     {
         if (*t != 0 && *(t+1) != 'V' && *(t+1) != 'Y')
             G_DisplayExtraScreens();
@@ -10437,10 +10437,17 @@ static bool G_BeginMultiplayer()
         while (initmultiplayerscycle())
         {
             handleevents();
+            if (!amClient && g_netServerConsole && !Mcp_UsesStdin())
+                OSD_PollStdin(true);
             if (quitevent)
             {
                 startwin_settitle(APPNAME);
-                G_Shutdown();
+                mmulti_endhost();
+                mmulti_uninitmultiplayers();
+                // G_Startup hasn't run yet. Full shutdown writes settings
+                // through game tables that do not exist at this point.
+                timerUninit();
+                engineUnInit();
                 return false;
             }
             // The host runs another version: waiting would never end.
@@ -10849,7 +10856,7 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     timerSetCallback(gameTimerHandler);
 
     if (!Net_RestoreServerLaunch() || (!Net_IsContentProbe() && !G_BeginMultiplayer()))
-        return EXIT_FAILURE;
+        return quitevent ? EXIT_SUCCESS : EXIT_FAILURE;
 
     bool const joining = myconnectindex != connecthead;
     if (joining && !Net_BootstrapContent())
@@ -11455,7 +11462,7 @@ MAIN_LOOP_RESTART:
         }
 
         if (g_netServerConsole && !Mcp_UsesStdin())
-            Net_PollStdin();
+            OSD_PollStdin();
 
         if (ud.gm & (MODE_EOL | MODE_RESTART))
         {

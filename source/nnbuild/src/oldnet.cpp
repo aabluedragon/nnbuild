@@ -27,7 +27,6 @@ extern int g_nnbNoLagComp; // mmulti.cpp: --nolagcomp
 #include "nnbjs.h"
 
 #ifdef _WIN32
-# include <conio.h>
 # include <process.h>  // _execv, for the desync self-reconnect
 #else
 # include <unistd.h>   // execv
@@ -130,11 +129,6 @@ char g_joinErrorMsg[128] = "";
 // wins.
 int32_t g_netPreferIPv6 = 1;
 int32_t g_netHostPort = NET_DEFAULT_PORT;
-
-#ifndef _WIN32
-# include <poll.h>
-# include <unistd.h>
-#endif
 
 #define TIMERUPDATESIZ 32
 
@@ -1610,61 +1604,6 @@ void Net_ListBans(void)
     }
 }
 
-// Non-blocking read of console commands from stdin, for a dedicated/headless
-// host driven from a terminal. Dispatches each complete line to the OSD.
-static bool Net_ReadConsoleChar(char &ch)
-{
-#ifdef _WIN32
-    auto const input = GetStdHandle(STD_INPUT_HANDLE);
-    if (input == nullptr || input == INVALID_HANDLE_VALUE)
-        return false;
-
-    DWORD mode, count;
-    if (GetConsoleMode(input, &mode))
-    {
-        if (!_kbhit())
-            return false;
-        ch = static_cast<char>(_getche());
-        return true;
-    }
-    if (GetFileType(input) == FILE_TYPE_PIPE &&
-        (!PeekNamedPipe(input, nullptr, 0, nullptr, &count, nullptr) || !count))
-        return false;
-    return ReadFile(input, &ch, 1, &count, nullptr) && count == 1;
-#else
-    struct pollfd pfd = { 0 /*stdin*/, POLLIN, 0 };
-    return poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN) && read(0, &ch, 1) == 1;
-#endif
-}
-
-void Net_PollStdin(void)
-{
-    static std::string line;
-    static bool discard;
-    char ch;
-    while (Net_ReadConsoleChar(ch))
-    {
-        if (ch == '\n' || ch == '\r')
-        {
-            if (discard)
-                LOG_F(ERROR, "Console command exceeds the input limit");
-            else if (!line.empty())
-                OSD_Dispatch(line.c_str());
-            discard = false;
-            line.clear();
-        }
-        else if (ch == '\b')
-        {
-            if (!line.empty())
-                line.pop_back();
-        }
-        else if (line.size() == 4096)
-            discard = true;
-        else if (ch)
-            line.push_back(ch);
-    }
-}
-
 // Limit the packets in flight while streaming over the reliable ring.
 // The host's match goes on meanwhile (a newcomer's files).
 static void Net_DrainPump(void) { gameHandleEvents(); G_PumpMatchDuringTransfer(); }
@@ -2274,6 +2213,10 @@ void Net_ParsePackets(void)
     ++g_nnbLocalDepth;
     Net_ParsePackets_();
     --g_nnbLocalDepth;
+    if (!g_gameQuit && !netQuitSend && !g_netReconnectPending && !contentReconnectPending)
+        if (char const *reason = mmulti_hostclosed(ready2send && (ud.gm & MODE_GAME) && !g_lateJoinFreeze
+                                                   && (!g_netLateJoiner || g_netLateJoiner == 2)))
+            Net_LaunchMenu(reason);
 }
 
 // A player: the host's inputs of one tick (PACKET_TYPE_MASTER_TO_SLAVE, in
@@ -3039,7 +2982,15 @@ static void Net_ParsePackets_(void)
                     }
                     case PACKET_TYPE_MENU_LEVEL_QUIT:
                     {
-                        G_GameExit("Game aborted from menu; disconnected.");
+                        // A player leaving from the lobby only releases
+                        // that player's slot. Never relay it as a host quit.
+                        if (myconnectindex == connecthead)
+                        {
+                            if ((unsigned)other < MAXPLAYERS && other != connecthead && g_player[other].connected)
+                                Net_ScheduleRemove(other, "left");
+                            continue;
+                        }
+                        Net_LaunchMenu("The host ended the match.");
                         break;
                     }
                     case PACKET_TYPE_USER_MAP:
@@ -3194,6 +3145,13 @@ void Net_SendQuit(void)
         return;
     }
     netQuitSend = 1;
+    // The host never receives a quit tick for itself. Its console slot
+    // does not even submit player inputs on a dedicated server.
+    if (numplayers > 1 && myconnectindex == connecthead)
+    {
+        G_GameExit(" ");
+        return;
+    }
     if (g_gameQuit == 0 && (numplayers > 1))
     {
         if (ud.gm & MODE_GAME)
@@ -6252,12 +6210,13 @@ void allowtimetocorrecterrorswhenquitting(void)
 
 void Net_Disconnect(bool showScores)
 {
-    allowtimetocorrecterrorswhenquitting();
+    if (!mmulti_endhost())
+        allowtimetocorrecterrorswhenquitting();
     mmulti_uninitmultiplayers();
 
     g_networkBroadcastMode = NETMODE_OFFLINE;
 
-    if (!quickExit && showScores)
+    if (!quickExit && !g_forceHeadless && showScores)
     {
         if (playerswhenstarted > 1 && ud.gm & MODE_GAME && GTFLAGS(GAMETYPE_SCORESHEET))
         {

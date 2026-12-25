@@ -2183,6 +2183,7 @@ static void Net_HandleClientPackets(void)
             break;
 
         case ENET_EVENT_TYPE_DISCONNECT:
+            case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT:
             numplayers--;
             ud.multimode--;
 
@@ -2482,7 +2483,7 @@ static void Net_HandleServerPackets(void)
 
     while (enet_host_check_events(g_netClient, &event) > 0)
     {
-        if (event.type == ENET_EVENT_TYPE_DISCONNECT)
+            if (event.type == ENET_EVENT_TYPE_DISCONNECT || event.type == ENET_EVENT_TYPE_DISCONNECT_TIMEOUT)
         {
             Net_ReceiveDisconnect(&event);
         }

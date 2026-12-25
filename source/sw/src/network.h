@@ -68,7 +68,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //   PROXY        [type][player 1] then the packet passed on. Slave->Master:
 //                the player to send it to (255 = all); Master->Slave: the
 //                player who sent it.
-//   NEW_GAME     [type][first player 1 (0)][auto aim 1][level 1][episode 1 (0)]
+//   NEW_GAME     [type][startup ready barrier 1 (was unused)][auto aim 1][level 1][episode 1 (0)]
 //                [skill 1][game type 1][hurt teammate 1][spawn markers 1]
 //                [team play 1][kill limit 1][time limit 1][nuke 1]
 //                [host spectates 1 (NNBuild: gNET.HostSpectates)]
@@ -206,6 +206,7 @@ typedef struct
 
 extern AUTO_NET Auto;
 extern SWBOOL AutoNet;
+extern bool g_netWaitForNewGame;
 
 bool getinput(SW_PACKET *loc, SWBOOL tied, int rows = 1);
 void UpdateInputs(int rows);

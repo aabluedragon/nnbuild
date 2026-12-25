@@ -234,6 +234,12 @@ void G_HandleSpecialKeys(void)
 
 void G_GameQuit(void)
 {
+    if (g_forceHeadless && g_netServer)
+    {
+        Net_Disconnect();
+        G_GameExit(" ");
+        return;
+    }
     if (numplayers < 2)
         G_GameExit(" ");
 
@@ -405,7 +411,7 @@ void G_GameExit(const char *msg)
 
     RR_DemoStop();
 
-    if (!g_quickExit)
+    if (!g_quickExit && !g_forceHeadless)
     {
         if (g_mostConcurrentPlayers > 1 && g_player[myconnectindex].ps->gm&MODE_GAME && GTFLAGS(GAMETYPE_SCORESHEET) && *msg == ' ')
         {
@@ -8817,7 +8823,9 @@ MAIN_LOOP_RESTART:
 
     // NNBuild: not when a server has started its match by itself already
     // (Net_StartupDone); the game is in the level then.
-    if (ud.warp_on == 0 && !(g_player[myconnectindex].ps->gm & MODE_GAME))
+    // A dedicated host must poll its console and network from the main
+    // loop even when the first player has not joined yet.
+    if (ud.warp_on == 0 && !(g_player[myconnectindex].ps->gm & MODE_GAME) && !(g_forceHeadless && g_netServer))
     {
         // NNBuild: no title while connected; the host's match can begin at any moment.
         // And none before a demo that is asked for.
@@ -8874,34 +8882,9 @@ MAIN_LOOP_RESTART:
         // only allow binds to function if the player is actually in a game (not in a menu, typing, et cetera) or demo
         CONTROL_BindsEnabled = !!(g_player[myconnectindex].ps->gm & (MODE_GAME|MODE_DEMO));
 
-#if 0
-//#ifndef _WIN32
-        // stdin -> OSD input for dedicated server
-        if (g_networkMode == NET_DEDICATED_SERVER)
-        {
-            int32_t nb;
-            char ch;
-            static uint32_t bufpos = 0;
-            static char buf[128];
-#ifndef GEKKO
-            int32_t flag = 1;
-            ioctl(0, FIONBIO, &flag);
-#endif
-            if ((nb = read(0, &ch, 1)) > 0 && bufpos < sizeof(buf))
-            {
-                if (ch != '\n')
-                    buf[bufpos++] = ch;
-
-                if (ch == '\n' || bufpos >= sizeof(buf)-1)
-                {
-                    buf[bufpos] = 0;
-                    OSD_Dispatch(buf);
-                    bufpos = 0;
-                }
-            }
-        }
+        if (g_forceHeadless && g_netServer)
+            OSD_PollStdin();
         else
-#endif
         {
             MUSIC_Update();
             G_HandleLocalKeys();

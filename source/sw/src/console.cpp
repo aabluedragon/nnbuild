@@ -1042,7 +1042,7 @@ void CON_UserDetail(void)
 
 void CON_Quit(void)
 {
-    if (CommPlayers >= 2)
+    if (CommPlayers >= 2 && !(g_forceHeadless && myconnectindex == connecthead))
         MultiPlayQuitFlag = TRUE;
     else
         QuitFlag = TRUE;

@@ -386,6 +386,8 @@ void SW_NetBeforeConnect(void)
 
 void SW_NetAfterConnect(void)
 {
+    if (!s_lateJoin && IsHost() && numplayers > 1)
+        mmulti_setclosed(1);
     if (!s_lateJoin || !IsHost() || numplayers < 2)
         return;
 
