@@ -242,11 +242,14 @@ gone, and git history keeps it.
   bytes vanish), and enet reads datagrams into its whole 4 KB buffer instead of
   `host->mtu` bytes (a WebTransport opening packet of 1200 bytes and more on
   the same socket arrived cut short).
-- enet's CRC32 checksum is on. It is seeded with the connection's random id,
-  so a datagram of an earlier connection from the same address and port (a
-  player who left and came back on the same port) can never be taken for the
-  new connection's: the old protocol needed a rejoin grace time and a
-  stale-ack clamp for that.
+- The mmulti transport enables ENet's CRC32 checksum, seeded with the
+  connection ID. Across all transports the host also chooses a session ID
+  unused by any live connection to the same address, port and remote peer
+  number. A new process often reuses peer zero before the old one times
+  out. Even a disconnect for that old peer must stay in its own session.
+  Blood and Redneck Rampage retire the old player through normal match
+  inputs before admitting the new one. See `tests/statestream/reconnect.cpp`
+  and the `REJOIN_WAIT=0` tests.
 - enet's throttle is told never to slow down (deceleration 0): a late join's
   state or a mod file has to arrive in seconds on a line that loses and
   reorders packets, and the games send little otherwise. enet's in-flight

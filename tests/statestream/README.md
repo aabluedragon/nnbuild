@@ -112,6 +112,24 @@ also checks that timing out the first player cannot drop the next one.
 export NNB_DATA="$HOME/dev/build247/data"
 REJOIN_WAIT=0 REUSE_SLOT=1 OTHERS=1 bash tests/statestream/run.sh exhumed rejoin
 QUEUE_HOLD=32 bash tests/statestream/run.sh exhumed queue
+REJOIN_WAIT=0 REUSE_SLOT=1 OTHERS=2 LINK="55 1 11" bash tests/statestream/run.sh blood rr rejoin
+```
+
+In the last test the Blood server is full. A reconnect must free the old
+place without creating an extra player or dropping either of the two other
+clients. Redneck Rampage can send a disconnected player to the title screen
+and keep running, so the test also checks that a state arrived in the last
+five seconds of each process. Both games bind a fixed client port in
+`rejoin` mode even when the relay is disabled.
+
+The loopback test below restarts a client on one UDP port until all four
+ENet sessions are in use. Dropping the three old connections must leave
+the newest one able to receive a reliable packet.
+
+```sh
+c++ -std=c++14 -O2 -Isource/build/include tests/statestream/reconnect.cpp -o /tmp/nnb-reconnect
+/tmp/nnb-reconnect
+NNB_ENET_IPV4ONLY=1 /tmp/nnb-reconnect
 ```
 
 A result line reads, for example:

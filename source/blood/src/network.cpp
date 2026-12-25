@@ -476,6 +476,9 @@ ENetHost *gNetENetServer;
 ENetHost *gNetENetClient;
 ENetPeer *gNetENetPeer;
 ENetPeer *gNetPlayerPeer[kMaxPlayers];
+// A new process at the old endpoint waits for the quit input to be
+// consumed. Until then the old player's slot belongs to the running match.
+static ENetPeer *s_rejoinPeer[kMaxPlayers];
 bool gNetENetInit = false;
 
 #define kENetFifoSize 2048
@@ -545,7 +548,7 @@ void netServerDisconnect(void)
         return;
     enet_shutdown_server(gNetENetServer, kNetByeShutdown);
     for (int p = 0; p < kMaxPlayers; p++)
-        gNetPlayerPeer[p] = NULL;
+        gNetPlayerPeer[p] = s_rejoinPeer[p] = NULL;
 }
 
 void netClientDisconnect(void)
@@ -2214,6 +2217,24 @@ static void netServerDropJoiner(int nPlayer, int nReason)
 // Host: a connection after the wait for players is over.
 static void netServerAcceptLate(ENetPeer *pPeer)
 {
+    if (gNetLateJoin && gPacketMode == PACKETMODE_1)
+        for (int i = 1; i < kMaxPlayers; ++i)
+        {
+            if (NNB_EnetReplaces(pPeer, s_rejoinPeer[i]))
+            {
+                enet_peer_reset(s_rejoinPeer[i]);
+                s_rejoinPeer[i] = pPeer;
+                return;
+            }
+            if (!NNB_EnetReplaces(pPeer, gNetPlayerPeer[i]))
+                continue;
+            // No disconnect packet to the socket now used by pPeer.
+            enet_peer_reset(gNetPlayerPeer[i]);
+            NNB_SilenceForget(&s_heard, i);
+            s_rejoinPeer[i] = pPeer;
+            netServerPlayerLost(i, ": reconnecting");
+            return;
+        }
     char ipaddr[64];
     enet_address_get_host_ip(&pPeer->address, ipaddr, sizeof(ipaddr));
     int nPlayer = -1, nReason = kNetByeFull;
@@ -4289,6 +4310,7 @@ void netDeinitialize(void)
     s_freezePending = false;
     s_goState = 0;
     memset(s_joinState, 0, sizeof(s_joinState));
+    memset(s_rejoinPeer, 0, sizeof(s_rejoinPeer));
     memset(s_playerGone, 0, sizeof(s_playerGone));
     memset(s_quitInjected, 0, sizeof(s_quitInjected));
     gNetJoining = false;
@@ -4453,6 +4475,15 @@ void netUpdate(void)
     {
         enet_host_service(gNetENetServer, NULL, 0);
         enet_poll_server_idle(gNetENetServer);
+        for (int i = 1; i < kMaxPlayers; ++i)
+        {
+            ENetPeer *const waiting = s_rejoinPeer[i];
+            if (!waiting || netPlayerInGame(i) || i == s_admitSlot || s_joinState[i] != kNetJoinNone)
+                continue;
+            s_rejoinPeer[i] = nullptr;
+            if (waiting->state == ENET_PEER_STATE_CONNECTED)
+                netServerAcceptLate(waiting);
+        }
         while (enet_host_check_events(gNetENetServer, &event) > 0)
         {
             switch (event.type)
@@ -4463,6 +4494,9 @@ void netUpdate(void)
             case ENET_EVENT_TYPE_DISCONNECT:
             case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT: // NNBuild: this enet reports a silent peer with an event of its own
             {
+                for (int i = 1; i < kMaxPlayers; ++i)
+                    if (s_rejoinPeer[i] == event.peer)
+                        s_rejoinPeer[i] = nullptr;
                 int const nPlayer = netPlayerOfPeer(event.peer);
                 if (nPlayer <= 0) // a connection that was turned away, or a player who left through the game
                     break;

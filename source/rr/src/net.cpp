@@ -5928,7 +5928,31 @@ static void Net_ClientGone(ENetPeer *peer)
 // Host: a player has connected while the match runs.
 static void Net_QueueLateJoin(ENetPeer *peer, const netjoininfo_t *info)
 {
-    if (numplayers + s_joinQueueCnt >= MAXPLAYERS)
+    // Authentication succeeded. Retire a previous process on this endpoint
+    // before counting places. RrJoinHost::pick waits for its last game tick.
+    for (int i = s_joinQueueCnt - 1; i >= 0; --i)
+    {
+        ENetPeer *const old = s_joinQueue[i].peer;
+        if (peer == old)
+            return;
+        if (NNB_EnetReplaces(peer, old))
+        {
+            Net_ClientGone(old);
+            enet_peer_reset(old);
+        }
+    }
+    bool replacing = false;
+    for (int i = 1; i < MAXPLAYERS; ++i)
+    {
+        ENetPeer *const old = g_netPlayerPeer[i];
+        if (!NNB_EnetReplaces(peer, old))
+            continue;
+        Net_ClientGone(old);
+        enet_peer_reset(old);
+        replacing = true;
+        break;
+    }
+    if (s_joinQueueCnt >= MAXPLAYERS || (!replacing && numplayers + s_joinQueueCnt >= MAXPLAYERS))
     {
         enet_peer_disconnect_later(peer, DISC_SERVER_FULL);
         LOG_F(INFO, "Refused a player: no free place");

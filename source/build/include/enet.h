@@ -1748,6 +1748,9 @@ extern "C" {
     static ENetPeer * enet_protocol_handle_connect(ENetHost *host, ENetProtocolHeader *header, ENetProtocol *command) {
         UNREFERENCED_PARAMETER(header);
         enet_uint8 incomingSessionID, outgoingSessionID;
+        const unsigned int sessionMask = ENET_PROTOCOL_HEADER_SESSION_MASK >> ENET_PROTOCOL_HEADER_SESSION_SHIFT;
+        const unsigned int allSessions = (1u << (sessionMask + 1)) - 1;
+        unsigned int occupiedSessions = 0;
         enet_uint32 mtu, windowSize;
         ENetChannel *channel;
         size_t channelCount, duplicatePeers = 0;
@@ -1766,15 +1769,24 @@ extern "C" {
                     peer = currentPeer;
                 }
             } else if (currentPeer->state != ENET_PEER_STATE_CONNECTING && in6_equal(currentPeer->address.host, host->receivedAddress.host)) {
-                if (currentPeer->address.port == host->receivedAddress.port && currentPeer->connectID == command->connect.connectID) {
-                    return NULL;
+                if (currentPeer->address.port == host->receivedAddress.port) {
+                    if (currentPeer->connectID == command->connect.connectID)
+                        return NULL;
+
+                    // NNBuild: after a restart the client may reuse its socket
+                    // address and peer ID while the server still has the old
+                    // connection in another slot. Its packets (including its
+                    // eventual disconnect) must not reach the new session.
+                    if (currentPeer->outgoingPeerID == ENET_NET_TO_HOST_16(command->connect.outgoingPeerID) &&
+                        currentPeer->outgoingSessionID <= sessionMask)
+                        occupiedSessions |= 1u << currentPeer->outgoingSessionID;
                 }
 
                 ++duplicatePeers;
             }
         }
 
-        if (peer == NULL || duplicatePeers >= host->duplicatePeers) {
+        if (peer == NULL || duplicatePeers >= host->duplicatePeers || occupiedSessions == allSessions) {
             return NULL;
         }
 
@@ -1798,11 +1810,12 @@ extern "C" {
         peer->eventData                  = ENET_NET_TO_HOST_32(command->connect.data);
 
         incomingSessionID = command->connect.incomingSessionID == 0xFF ? peer->outgoingSessionID : command->connect.incomingSessionID;
-        incomingSessionID = (incomingSessionID + 1) & (ENET_PROTOCOL_HEADER_SESSION_MASK >> ENET_PROTOCOL_HEADER_SESSION_SHIFT);
-        if (incomingSessionID == peer->outgoingSessionID) {
-            incomingSessionID = (incomingSessionID + 1)
-              & (ENET_PROTOCOL_HEADER_SESSION_MASK >> ENET_PROTOCOL_HEADER_SESSION_SHIFT);
-        }
+        // Keep skipping this slot's last session as well when possible.
+        if (peer->outgoingSessionID <= sessionMask && (occupiedSessions | (1u << peer->outgoingSessionID)) != allSessions)
+            occupiedSessions |= 1u << peer->outgoingSessionID;
+        do {
+            incomingSessionID = (incomingSessionID + 1) & sessionMask;
+        } while (occupiedSessions & (1u << incomingSessionID));
         peer->outgoingSessionID = incomingSessionID;
 
         outgoingSessionID = command->connect.outgoingSessionID == 0xFF ? peer->incomingSessionID : command->connect.outgoingSessionID;

@@ -306,6 +306,14 @@ run() {   # <game> <mode>
             rr)    join=(--game rr -nosetup -name $1 -connect 127.0.0.1:$3);;
             exhumed) join=(--game exhumed --skip-menu -name $1 -net /p$2 /n0 127.0.0.1:$3);;
         esac
+        # Without a relay these two games normally get a different UDP
+        # port on every launch. Exercise a restart on the exact endpoint.
+        if [[ $mode == rejoin ]]; then
+            case $g in
+                blood) join+=(-clientport "$2");;
+                rr)    join+=(--clientport "$2");;
+            esac
+        fi
     }
     local start=(-v1 -l1)
     if [[ $g == ionfury && ${FURY_PIT:-0} == 1 ]]; then
@@ -461,12 +469,25 @@ run() {   # <game> <mode>
             [ -z "$why" ] && [ "$lines" -ne 0 ] && why="the match was not in sync";;
     esac
     if [ "$mode" = rejoin ]; then
-        local first="$T/first/out.txt" prior count ms
+        local first="$T/first/out.txt" prior count ms firstSeconds=$SECS
+        if [ -n "$firstjob" ]; then firstSeconds=$((SECS + stagger)); fi
+        still_playing() {
+            # A large map can take most of the test to load. Check the
+            # timestamp of the last applied update against process lifetime.
+            LC_ALL=C awk -v end="$2" '
+                /State stream: [0-9]+ states came and [1-9][0-9]* were taken/ { last = $1 + 0 }
+                END { exit !(last > 0 && last >= end - 5) }' "$1"
+        }
         prior=$(grep -a 'State stream: [0-9]* states came' "$first" | tail -1)
         count=$(num "$prior" 'taken, [0-9]* late,')
         ms=$(stream_ms "$first")
         what="$what; before reconnect: ${count:-0} states in $ms ms"
-        if [ "$(cat "$T/first/status" 2>/dev/null)" != "exit 124" ] || [ "$fed" -lt 2 ]; then
+        # A dropped client can sit at the title screen until timeout.
+        # Its short, healthy burst before the drop cannot pass this test.
+        if grep -aiqE 'Disconnected from the host|Lost connection to (the )?server|server stopped responding' "$first" "$P"; then
+            why="the client lost its connection during a session"
+        elif [ "$(cat "$T/first/status" 2>/dev/null)" != "exit 124" ] || [ "$fed" -lt 2 ] ||
+             ! still_playing "$first" "$firstSeconds" || ! still_playing "$P" "$SECS"; then
             why="both sessions must run to completion and receive states"
         elif [ "$ms" -le 0 ] || [ $((${count:-0} * 10000 / ms)) -lt "${MINRATE:-50}" ]; then
             why="the first session received too few states"

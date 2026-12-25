@@ -9,6 +9,16 @@
 #include "enet_budget.h"
 #include "nnblatejoin.h"
 
+// A restarted client may still own a place while its old connection waits
+// to time out. Match the complete endpoint and remote ENet slot. Two
+// players behind the same NAT, or using the same name, can play together.
+static inline bool NNB_EnetReplaces(ENetPeer const *next, ENetPeer const *old)
+{
+    return old && old != next && old->host == next->host && old->connectID != next->connectID &&
+           old->outgoingPeerID == next->outgoingPeerID && old->address.port == next->address.port &&
+           !memcmp(&old->address.host, &next->address.host, sizeof(old->address.host));
+}
+
 // Both ENet games use [sender, command, transfer id, piece]. The separate
 // channel is negotiated with newer peers only. Resyncs need all earlier
 // player inputs to arrive first and always use the ordered game channel.
