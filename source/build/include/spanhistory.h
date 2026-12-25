@@ -42,6 +42,12 @@ public:
 
     void end() { reading = recording = false; }
 
+    bool empty(Edge const &edge) const
+    {
+        return reading && cursor < stepCount && !steps[cursor].count &&
+               !memcmp(&steps[cursor].edge, &edge, sizeof(Edge));
+    }
+
     template<typename Restore>
     inline Step const *match(Edge const &edge, Restore restore)
     {

@@ -3200,29 +3200,23 @@ static void polymost_updaterotmat(void)
 {
     if (gl.currentShaderProgramID == polymost1CurrentShaderProgramID)
     {
-        float matrix[16] = {
+#if !SOFTROTMAT
+        // Pitch followed by tilt. This also runs per sprite, so form the
+        // sparse product directly instead of multiplying two 4x4 matrices.
+        float const pitch = gshang / gvrcorrection;
+        float const matrix[16] = {
+            gctang, -gstang, 0.f, 0.f,
+            gchang*gstang, gchang*gctang, -gshang*gvrcorrection, 0.f,
+            pitch*gstang, pitch*gctang, gchang, 0.f,
+            0.f, 0.f, 0.f, 1.f,
+        };
+#else
+        float const matrix[16] = {
             1.f, 0.f, 0.f, 0.f,
             0.f, 1.f, 0.f, 0.f,
             0.f, 0.f, 1.f, 0.f,
             0.f, 0.f, 0.f, 1.f,
         };
-#if !SOFTROTMAT
-        //Up/down rotation
-        float udmatrix[16] = {
-            1.f, 0.f, 0.f, 0.f,
-            0.f, gchang, -gshang*gvrcorrection, 0.f,
-            0.f, gshang/gvrcorrection, gchang, 0.f,
-            0.f, 0.f, 0.f, 1.f,
-        };
-        // Tilt rotation
-        float tiltmatrix[16] = {
-            gctang, -gstang, 0.f, 0.f,
-            gstang, gctang, 0.f, 0.f,
-            0.f, 0.f, 1.f, 0.f,
-            0.f, 0.f, 0.f, 1.f,
-        };
-        multiplyMatrix4f(matrix, udmatrix);
-        multiplyMatrix4f(matrix, tiltmatrix);
 #endif
         if (Bmemcmp(polymost1RotMatrix, matrix, sizeof(matrix)) == 0)
             return;
@@ -5254,9 +5248,23 @@ static void restoreSpans(ClipHistory::Step const *steps, int count)
     gtag = next;
 }
 
+static inline ClipHistory::Edge clipEdge(float x0, float y0, float x1, float y1)
+{
+    if (x0 < x1)
+        return {x0, y0 - DOMOST_OFFSET, x1, y1 - DOMOST_OFFSET, 1};
+    return {x1, y1 + DOMOST_OFFSET, x0, y0 + DOMOST_OFFSET, 0};
+}
+
+// When the next clip produces no strips we can skip material setup. Still
+// submit the edge so the history cursor and all clip tags advance normally.
+static inline bool emptySpan(float x0, float y0, float x1, float y1)
+{
+    return clipViews.active().empty(clipEdge(x0, y0, x1, y1));
+}
+
 static void polymost_domost(float x0, float y0, float x1, float y1, float y0top = 0.f, float y0bot = -1.f, float y1top = 0.f, float y1bot = -1.f)
 {
-    int const dir = (x0 < x1);
+    auto const edge = clipEdge(x0, y0, x1, y1);
 
     if (glinfo.debugoutput && r_polymostDebug >= 3)
         buildgl_outputDebugMessage(3, "polymost_domost(x0:%f, y0:%f, x1:%f, y1:%f, y0top:%f, y0bot:%f, y1top:%f, y1bot:%f)",
@@ -5267,24 +5275,15 @@ static void polymost_domost(float x0, float y0, float x1, float y1, float y0top 
     y0bot += DOMOST_OFFSET;
     y1bot += DOMOST_OFFSET;
 
-    if (dir) //clip dmost (floor)
-    {
-        y0 -= DOMOST_OFFSET;
-        y1 -= DOMOST_OFFSET;
-    }
-    else //clip umost (ceiling)
+    if (!edge.dir)
     {
         if (x0 == x1) return;
-        swapfloat(&x0, &x1);
-        swapfloat(&y0, &y1);
         swapfloat(&y0top, &y1top);
         swapfloat(&y0bot, &y1bot);
-        y0 += DOMOST_OFFSET;
-        y1 += DOMOST_OFFSET; //necessary?
     }
 
     // Test if span is outside screen bounds
-    if (x1 < xbl || x0 > xbr)
+    if (edge.x1 < xbl || edge.x0 > xbr)
     {
         domost_rejectcount++;
         return;
@@ -5308,11 +5307,10 @@ static void polymost_domost(float x0, float y0, float x1, float y1, float y0top 
         int n = (s.shape == Quad) ? 4 : 3;
         if (s.shape == LeftTriangle)
             dpxy[2] = dpxy[3];
-        polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
+        polymost_clipmost(dpxy, n, edge.x0, edge.x1, y0top, y0bot, y1top, y1bot);
         polymost_drawpoly(dpxy, n, domostpolymethod, &strips);
     };
 
-    ClipHistory::Edge const edge = {x0, y0, x1, y1, dir};
     auto &clipHistory = clipViews.active();
     if (auto const *step = clipHistory.match(edge, restoreSpans))
     {
@@ -5750,7 +5748,7 @@ static void polymost_internal_nonparallaxed(vec2f_t n0, vec2f_t n1, float ryp0, 
 #ifdef YAX_ENABLE
     // Hidden-room traversal still clips exactly the same edges, but never
     // samples the plane. Skip the UV, slope-lighting and GL state setup.
-    if (g_nodraw)
+    if (g_nodraw || (have_floor ? emptySpan(x0, y0, x1, y1) : emptySpan(x1, y1, x0, y0)))
     {
         if (have_floor)
             polymost_domost(x0, y0, x1, y1);
@@ -5938,26 +5936,14 @@ static void polymost_internal_nonparallaxed(vec2f_t n0, vec2f_t n1, float ryp0, 
     if (polymost_usetileshades() != TS_SHADETABLE || (usehightile && hicfindsubst(globalpicnum, globalpal, hictinting[globalpal].f & HICTINT_ALWAYSUSEART)))
         calc_and_apply_fog(fogshade(global_cf_shade, global_cf_pal), sec->visibility, POLYMOST_CHOOSE_FOG_PAL(global_cf_fogpal, global_cf_pal));
 
+    // The caller already tested which side of this plane the eye is on.
+    if (domostpolymethod & DAMETH_MASKPROPS)
+        buildgl_setEnabled(GL_BLEND);
+
     if (have_floor)
-    {
-        if (globalposz > getflorzofslope(sectnum, globalposx, globalposy))
-            domostpolymethod = DAMETH_BACKFACECULL; //Back-face culling
-
-        if (domostpolymethod & DAMETH_MASKPROPS)
-            buildgl_setEnabled(GL_BLEND);
-
-        polymost_domost(x0, y0, x1, y1); //flor
-    }
+        polymost_domost(x0, y0, x1, y1);
     else
-    {
-        if (globalposz < getceilzofslope(sectnum, globalposx, globalposy))
-            domostpolymethod = DAMETH_BACKFACECULL; //Back-face culling
-
-        if (domostpolymethod & DAMETH_MASKPROPS)
-            buildgl_setEnabled(GL_BLEND);
-
-        polymost_domost(x1, y1, x0, y0); //ceil
-    }
+        polymost_domost(x1, y1, x0, y0);
 
     if (domostpolymethod & DAMETH_MASKPROPS)
         buildgl_setDisabled(GL_BLEND);
@@ -6090,26 +6076,40 @@ float fgetflorzofslope(usectorptr_t sec, float dax, float day)
     return float(sec->floorz) + (sec->floorheinum*j)/i;
 }
 
-void fgetzsofslope(usectorptr_t sec, float dax, float day, float* ceilz, float *florz)
+// Both wall endpoints use the same slope basis and normalizing length.
+static inline void polymost_projectwall(usectorptr_t sec, vec2f_t n0, vec2f_t n1, float ryp0, float ryp1,
+                                        float &cy0, float &fy0, float &cy1, float &fy1)
 {
-    *ceilz = float(sec->ceilingz); *florz = float(sec->floorz);
-
-    if (((sec->ceilingstat|sec->floorstat)&2) != 2)
-        return;
-
-    auto const wal  = (uwallptr_t)&wall[sec->wallptr];
-    auto const wal2 = (uwallptr_t)&wall[wal->point2];
-
-    vec2_t const d = { wal2->x - wal->x, wal2->y - wal->y };
-
-    int const i = nsqrtasm(uhypsq(d.x,d.y))<<5;
-    if (i == 0) return;
-
-    float const j = (d.x*(day-wal->y)-d.y*(dax-wal->x))*(1.f/8.f);
-    if (sec->ceilingstat&2)
-        *ceilz += (sec->ceilingheinum*j)/i;
-    if (sec->floorstat&2)
-        *florz += (sec->floorheinum*j)/i;
+    float cz0 = float(sec->ceilingz), cz1 = cz0;
+    float fz0 = float(sec->floorz), fz1 = fz0;
+    if ((sec->ceilingstat | sec->floorstat) & 2)
+    {
+        auto const wal = (uwallptr_t)&wall[sec->wallptr];
+        auto const wal2 = (uwallptr_t)&wall[wal->point2];
+        vec2_t const d = { wal2->x - wal->x, wal2->y - wal->y };
+        int const length = nsqrtasm(uhypsq(d.x, d.y)) << 5;
+        if (length)
+        {
+            auto const offset = [&](vec2f_t p) {
+                return (d.x*(p.y-wal->y) - d.y*(p.x-wal->x)) * (1.f/8.f);
+            };
+            float const j0 = offset(n0), j1 = offset(n1);
+            if (sec->ceilingstat & 2)
+            {
+                cz0 += (sec->ceilingheinum*j0)/length;
+                cz1 += (sec->ceilingheinum*j1)/length;
+            }
+            if (sec->floorstat & 2)
+            {
+                fz0 += (sec->floorheinum*j0)/length;
+                fz1 += (sec->floorheinum*j1)/length;
+            }
+        }
+    }
+    cy0 = (cz0-globalposz)*ryp0 + ghoriz;
+    fy0 = (fz0-globalposz)*ryp0 + ghoriz;
+    cy1 = (cz1-globalposz)*ryp1 + ghoriz;
+    fy1 = (fz1-globalposz)*ryp1 + ghoriz;
 }
 
 static void polymost_flatskyrender(vec2f_t const* const dpxy, int32_t const n, int32_t method)
@@ -6425,13 +6425,8 @@ static void polymost_drawalls(int32_t const bunch)
         ryp0 *= gyxscale; ryp1 *= gyxscale;
         polymost_kexsurf = { 1, n0, n1, x0, x1, ryp0, ryp1, sectnum, wallnum, 0 };
 
-        float cz, fz;
-
-        fgetzsofslope((usectorptr_t)&sector[sectnum],n0.x,n0.y,&cz,&fz);
-        float const cy0 = (cz-globalposz)*ryp0 + ghoriz, fy0 = (fz-globalposz)*ryp0 + ghoriz;
-
-        fgetzsofslope((usectorptr_t)&sector[sectnum],n1.x,n1.y,&cz,&fz);
-        float const cy1 = (cz-globalposz)*ryp1 + ghoriz, fy1 = (fz-globalposz)*ryp1 + ghoriz;
+        float cy0, fy0, cy1, fy1;
+        polymost_projectwall(sec, n0, n1, ryp0, ryp1, cy0, fy0, cy1, fy1);
 
         xtex2.d = (ryp0 - ryp1)*gxyaspect / (x0 - x1);
         ytex2.d = 0;
@@ -7349,12 +7344,8 @@ static void polymost_drawalls(int32_t const bunch)
 #endif
         if (nextsectnum >= 0)
         {
-            fgetzsofslope((usectorptr_t)&sector[nextsectnum],n0.x,n0.y,&cz,&fz);
-            float const ocy0 = (cz-globalposz)*ryp0 + ghoriz;
-            float const ofy0 = (fz-globalposz)*ryp0 + ghoriz;
-            fgetzsofslope((usectorptr_t)&sector[nextsectnum],n1.x,n1.y,&cz,&fz);
-            float const ocy1 = (cz-globalposz)*ryp1 + ghoriz;
-            float const ofy1 = (fz-globalposz)*ryp1 + ghoriz;
+            float ocy0, ofy0, ocy1, ofy1;
+            polymost_projectwall(nextsec, n0, n1, ryp0, ryp1, ocy0, ofy0, ocy1, ofy1);
 
             if ((wal->cstat&48) == 16) maskwall[maskwallcnt++] = z;
 
@@ -7368,7 +7359,7 @@ static void polymost_drawalls(int32_t const bunch)
                     psearchstat = 0;
                     doeditorcheck = 1;
                 }
-                if (setupTextures)
+                if (setupTextures && !emptySpan(x1, ocy1, x0, ocy0))
                 {
                     bool const bottom = wal->cstat & 4;
                     setupWall(wal, wal->picnum, bottom ? sec->ceilingz : nextsec->ceilingz, bottom);
@@ -7393,7 +7384,7 @@ static void polymost_drawalls(int32_t const bunch)
                     psearchstat = 0;
                     doeditorcheck = 1;
                 }
-                if (setupTextures)
+                if (setupTextures && !emptySpan(x0, ofy0, x1, ofy1))
                 {
                     uwallptr_t nwal = wal;
                     if (wal->cstat & 2)

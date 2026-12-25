@@ -354,6 +354,13 @@ static void testSpanHistory()
     history.end();
     history.begin(x, y, 4, false);
     assert(!history.match(query, restore) && rebuilt == 5);
+    history.begin(x, y, 4, true);
+    history.append(ceiling);
+    history.end();
+    history.begin(x, y, 4, false);
+    assert(!history.empty(floor) && history.empty(ceiling));
+    assert(history.match(ceiling, restore)->count == 0);
+    assert(!history.empty(ceiling));
 }
 
 int main()
