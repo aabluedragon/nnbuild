@@ -8,24 +8,23 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- Players joining a busy match can catch up from a recent snapshot.
-  This reduces repeat downloads and keeps movement updates flowing
-  while someone connects, especially on large Ion Fury maps.
-- Lobbies keep accepting players while they fill. You can leave a
-  waiting room, reconnect, or return to the menu after a server shuts
-  down. The web client explains connection failures on the page.
-- Ion Fury and Aftershock keep the correct weapon animation when you
-  join a match. Software and GPU rendering do less work in complex
-  rooms. Web builds still start in Software mode by default.
-- Shadow Warrior supports startup video commands and persistent key
-  bindings. Its menus and chat no longer trigger gameplay bindings.
-  Duke co-op levels in Shadow Warrior now load the correct artwork and
-  map music when joining through a dedicated server.
-- Map music keeps playing when you mute sound effects. Music and effects
-  can be switched independently during a match.
-- All dedicated servers accept terminal commands. The optional
-  `--server-auto-update` waits for an empty server and defers the update
-  if a player connects during the download. It shows progress and
-  restarts the server with the same launch arguments.
+- In all games, clients catch up after a slow frame without replaying
+  as much speculative work. Busy matches can reuse a verified snapshot
+  to reduce traffic. Older clients keep using their existing format.
+- Ion Fury and Aftershock keep players alive when a pit clears debris
+  around them. Large levels render faster and spend less time saving
+  and restoring multiplayer state.
+- Duke pipe bombs and Redneck dynamite now start at the actual release
+  point. Projectiles stay paired with the right shot when several
+  updates arrive together.
+- Blood keeps combat and inputs in step when players join or reconnect.
+  Early registered editions also get fixes for weapon timing, missile
+  collisions and missing animations.
+- PowerSlave has smoother third-person movement and keeps player scores
+  clear of chat. The Redneck and PowerSlave web server lists now load.
+  Web joins show progress and allow cancellation until the level opens.
+- Desktop and web players can select custom ART skins. Other players
+  see the skin when they have the same pack installed. Server operators
+  can disable custom skins with `sv_allow_custom_skins 0`.
 
-Network protocol 22 stays compatible with 1.0.68.
+Network protocol 22 stays compatible with 1.0.69.
