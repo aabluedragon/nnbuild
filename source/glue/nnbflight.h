@@ -43,6 +43,7 @@ static inline int NNB_FlightRatio(Point const &t, int32_t x0, int32_t y0, int32_
 struct nnb_spritemotion_t
 {
     nnb_flightclock_t clock{};
+    int frameRatio = 65536;
     int delta = 0;
     vec3_t eye{};
     int eyeSector = -1, clearance = 0;
@@ -63,6 +64,7 @@ struct nnb_spritemotion_t
     {
         if (g_nnbAhead)
             return;
+        frameRatio = ratio;
         eyeSector = -1;
         if (!multiplayer || tickMs <= 0)
         {
@@ -83,7 +85,7 @@ struct nnb_spritemotion_t
         // A body may continue only a short way beyond an observed step.
         // Never project a spawn, lift jump or teleport along the old path.
         int64_t const dx = (int64_t)pos.x - old.x, dy = (int64_t)pos.y - old.y, dz = (int64_t)pos.z - old.z;
-        if (dx < -512 || dx > 512 || dy < -512 || dy > 512 || dz < -8192 || dz > 8192)
+        if (!nnb_contact_t::continuous(dx, dy, dz))
             return ratio;
         int blended = ratio + delta;
         if (delta && (unsigned)blended > 65536)

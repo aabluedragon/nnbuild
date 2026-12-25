@@ -238,6 +238,21 @@ replay follows both players for seven pictures after a recorded
 561-unit jump in 10.73 ms. The camera should follow the collision
 boundary and return to the intended position.
 
+For Duke, Ion Fury and Redneck Rampage the contact script creates a
+room with the two players facing one another. The client presses
+forward while the host approaches. The test pairs the camera with the
+displayed opponent on every frame. At 240 FPS on IOD2 the camera
+previously jumped by a full tick when a correction ended against the
+opponent's latest simulation position. The test rejects a step over 64
+units at more than 12 units per millisecond near the other player.
+
+```sh
+export PR_SCRIPT=contact PR_FPS=240 PR_DELAYS="60 100" PR_JITTER=20 PR_LOSS=1
+NNB_FURY="/path/to/Ion Fury Aftershock" bash tests/sw/prediction.sh ionfury
+NNB_GRP=/path/to/DUKE3D.GRP bash tests/sw/prediction.sh duke
+NNB_DATA=/path/to/build247/data bash tests/sw/prediction.sh rr
+```
+
 A hard landing on Redneck's first level temporarily locks movement and
 turning. For a test with no drops, use the retail game with a flat room.
 

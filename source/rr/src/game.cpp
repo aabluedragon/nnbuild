@@ -980,6 +980,17 @@ static bool G_RiderPosition(int index, vec3_t &pos)
     return true;
 }
 
+nnb_contact_t G_RRPlayerViewContact(int index)
+{
+    auto const &p = *g_player[index].ps;
+    int const ratio = s_netMotion.player(s_netMotion.frameRatio, p.cursectnum, p.pos, p.opos);
+    auto body = nnb_contact_t::at(sprite[p.i], p.pos, p.opos, ratio);
+    vec3_t pos;
+    if (G_RiderPosition(index, pos))
+        body.x = pos.x, body.y = pos.y;
+    return body;
+}
+
 void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 {
     if (P_Spectates(playerNum))

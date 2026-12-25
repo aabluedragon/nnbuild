@@ -12,14 +12,16 @@ The Redneck variant provides flat ground with no pickups for movement tests.
 The launch variant gives each player rockets and a clear flight to the east.
 The subway variants start the players on a car making four right turns.
 The swing variants start a player in the sweep of a hinged sector door.
+The contact variants face two players toward one another in an empty room.
 """
 import struct, sys
 
 HALF = 32000            # the room reaches this far from its middle each way
 STARTS = [(-6000, -6000), (6000, -6000), (6000, 6000), (-6000, 6000)]
 card_test = sys.argv[2:] == ["--card"]
-wall_test = card_test or sys.argv[2:] == ["--wall"]
-rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"], ["--rr-swing"])
+contact = sys.argv[2:] in (["--contact"], ["--rr-contact"])
+wall_test = card_test or contact or sys.argv[2:] == ["--wall"]
+rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"], ["--rr-swing"], ["--rr-contact"])
 subway = sys.argv[2:] in (["--subway"], ["--rr-subway"])
 swing = sys.argv[2:] in (["--swing"], ["--rr-swing"])
 launch = sys.argv[2:] == ["--launch"]
@@ -28,7 +30,7 @@ if launch:
     STARTS = [(0, y) for y in (-6900, -2300, 2300, 6900)]
 elif wall_test:
     HALF = 10000
-    STARTS = [(6200, y) for y in (-6900, -2300, 2300, 6900)]
+    STARTS = [(-7000, 0), (7000, 0)] if contact else [(6200, y) for y in (-6900, -2300, 2300, 6900)]
 APLAYER, CHAINGUNSPRITE, AMMO, BATTERYAMMO = 1405, 22, 40, 41
 FLOOR, CEILING, WALL = 0, -(160 << 8), 0
 if rr_test:
@@ -93,6 +95,9 @@ if subway:
 corners = [(-HALF, -HALF), (HALF, -HALF), (HALF, HALF), (-HALF, HALF)]   # clockwise with y down: the room is on the right
 sprites = []
 for n, (x, y) in enumerate(STARTS):
+    if contact:
+        sprites.append(sprite(x, y, APLAYER, ang=n * 1024))
+        continue
     sprites.append(sprite(x, y, APLAYER, ang=0 if wall_test or launch else (n * 512 + 256) & 2047))
     if launch:
         sprites.append(sprite(x, y, 23))   # RPG

@@ -100,6 +100,29 @@ static void testCameraContact()
     // opponent, while the legal walk was at (385,111). Translate both
     // X values to the test sector. Shorten only the correction.
     struct Player { int x, y, z, sectnum, clipdist, cstat; };
+    // On IOD2 a player pushing the camera backed it up by a full tick
+    // at once. The eye must follow the displayed body between ticks.
+    {
+        Player const approaching{9378, 2000, -1000, 14, 64, 1};
+        vec3_t const old{9512, 2000, -2400}, pos{9378, 2000, -2400};
+        nnb_viewpath_t const local{8920, 2000};
+        nnb_drawgap_t view{};
+        int previous = 9192;
+        for (int ratio = 0; ratio <= 65536; ratio += 8192)
+        {
+            auto body = nnb_contact_t::at(approaching, pos, old, ratio);
+            int x = 9280, y = 2000;
+            local.clip(view, x, y, -2400, 14, [&](auto block) { block(body); });
+            assert(x <= previous && previous - x <= 18);
+            assert(body.x - x >= 320 && body.x - x <= 321);
+            assert(y == 2000 && body.z == approaching.z);
+            previous = x;
+        }
+        assert(approaching.x == 9378);
+        assert(nnb_contact_t::at(approaching, pos, {INT32_MIN, 0, 0}, 0).x == approaching.x);
+        assert(nnb_contact_t::at(approaching, pos, {9512, 2000, 12000}, 0).x == approaching.x);
+    }
+
     Player const other{8854, 11070, -1000, 14, 48, 1};
     nnb_viewpath_t const path{9239, 11181};
     int x = 9013, y = 11168;

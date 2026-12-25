@@ -18,7 +18,8 @@
  *   down:<Name>    press a key and keep it down (until up:<Name>), for
  *   up:<Name>      example to take a screenshot (key:F12) while it is held
  *   mouse:<x>:<seconds>   the mouse moved sideways, <x> counts a second
- *   waitview              wait for the game's first NNB_VIEWTRACE write
+ *   waitview              wait for the first NNB_VIEWTRACE write, or the
+ *                         other player's trace given by NNB_TEST_WAITVIEW
  *   type:<text>    letters, digits and . : [ ] - _ ! (a space: key:Space)
  * With NNB_KEYLOG=<file> the time of each key press and release and of each
  * mouse movement is written there (tests/sw/prediction.sh).
@@ -187,7 +188,8 @@ static void *run(void *unused)
         if (step[0] == 's' && (step[1] == '.' || (step[1] >= '0' && step[1] <= '9')))
             usleep((useconds_t)(atof(step + 1) * 1e6));
         else if (!strcmp(step, "waitview")) {
-            const char *path = getenv("NNB_VIEWTRACE");
+            const char *path = getenv("NNB_TEST_WAITVIEW");
+            if (!path) path = getenv("NNB_VIEWTRACE");
             while (path && access(path, F_OK) != 0)
                 usleep(10000);
         }

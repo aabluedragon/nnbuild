@@ -3799,6 +3799,12 @@ static int G_RemotePlayerRatio(int ratio, DukePlayer_t const &p)
     return s_netMotion.player(ratio, p.cursectnum, p.pos, p.opos);
 }
 
+nnb_contact_t G_PlayerViewContact(int index)
+{
+    auto const &p = *g_player[index].ps;
+    return nnb_contact_t::at(sprite[p.i], p.pos, p.opos, G_RemotePlayerRatio(s_netMotion.frameRatio, p));
+}
+
 void G_DrawRooms(int snum,int smoothratio)
 {
     static int const roomDetailLogMs = getenv("NNB_ROOMDETAILLOG") ? atoi(getenv("NNB_ROOMDETAILLOG")) : 0;

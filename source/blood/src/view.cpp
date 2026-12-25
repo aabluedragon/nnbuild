@@ -4180,6 +4180,8 @@ static int viewRemotePlayerRatio(int i)
 {
     auto const &o = gPrevSpriteLoc[i];
     auto const &s = sprite[i];
+    if (!gViewInterpolate || !TestBitString(gInterpolateSprite, i) || (s.flags & 512))
+        return 65536;
     return s_netMotion.player(worldSpriteRatio, s.sectnum, {s.x, s.y, s.z}, {o.x, o.y, o.z});
 }
 
@@ -5439,7 +5441,11 @@ void viewDrawScreen(void)
                 path.clip(cameraGap, cX, cY, cZ, nSectnum, [&](auto block) {
                     for (int p = connecthead; p >= 0; p = connectpoint2[p])
                         if (p != myconnectindex && !playerIsSpectator(p) && gPlayer[p].pSprite)
-                            block(*gPlayer[p].pSprite);
+                        {
+                            auto const &s = *gPlayer[p].pSprite;
+                            auto const &o = gPrevSpriteLoc[s.index];
+                            block(nnb_contact_t::at(s, {s.x, s.y, s.z}, {o.x, o.y, o.z}, viewRemotePlayerRatio(s.index)));
+                        }
                 });
             }
             else
@@ -5503,8 +5509,7 @@ void viewDrawScreen(void)
                 if (!s || p == myconnectindex || playerIsSpectator(p))
                     continue;
                 auto const &o = gPrevSpriteLoc[s->index];
-                int const ratio = gViewInterpolate && TestBitString(gInterpolateSprite, s->index) && !(s->flags & 512)
-                    ? viewRemotePlayerRatio(s->index) : 65536;
+                int const ratio = viewRemotePlayerRatio(s->index);
                 viewtrace_other(interpolate(o.x, s->x, ratio), interpolate(o.y, s->y, ratio), interpolate(o.z, s->z, ratio));
                 break;
             }

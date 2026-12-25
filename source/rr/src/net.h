@@ -424,6 +424,7 @@ void    Net_DoPrediction(void);
 void    Net_CorrectPrediction(void);
 fix16_t Net_InputHeading(void);
 int Net_CameraRatio(int ratio);
+struct nnb_contact_t G_RRPlayerViewContact(int index);
 void Net_EaseCamera(vec3_t *pos, int ratio, fix16_t &ang, fix16_t &horiz, int16_t &sect);
 int     Net_PredictedWalkBob(int player, int ratio);
 int     Net_PredictedWeaponSway(int player);

@@ -686,6 +686,13 @@ static int RemotePlayerRatio(PLAYERp pp)
                               {pp->oposx, pp->oposy, pp->oposz});
 }
 
+nnb_contact_t SW_PlayerViewContact(int index)
+{
+    auto *pp = &Player[index];
+    return nnb_contact_t::at(sprite[pp->PlayerSprite], {pp->posx, pp->posy, pp->posz},
+                             {pp->oposx, pp->oposy, pp->oposz}, RemotePlayerRatio(pp));
+}
+
 void
 analyzesprites(int viewx, int viewy, int viewz, SWBOOL mirror)
 {

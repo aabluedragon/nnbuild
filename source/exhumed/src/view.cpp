@@ -122,6 +122,14 @@ static int RemotePlayerRatio(int i)
         return 65536;
     return s_netMotion.player(s_kexSpriteSmoothRatio, s.sectnum, {s.x, s.y, s.z}, {p.x, p.y, p.z});
 }
+
+nnb_contact_t ExNet_PlayerViewContact(int i)
+{
+    auto const &s = sprite[i];
+    auto const &p = s_kexSpritePose[i];
+    return nnb_contact_t::at(s, {s.x, s.y, s.z}, {p.x, p.y, p.z}, RemotePlayerRatio(i));
+}
+
 static constexpr int kKexSpriteInterpolationMaxDelta = 8192;
 static int s_kexSpriteInterpolationTest = -1;
 

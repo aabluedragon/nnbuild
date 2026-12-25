@@ -87,7 +87,7 @@ void PredictViewGap(int &x, int &y, int &z, fix16_t &ang, fix16_t &horiz, int16_
         short i;
         TRAVERSE_CONNECT(i)
             if (i != myconnectindex && !PlayerSpectates(Player + i) && (unsigned)Player[i].PlayerSprite < MAXSPRITES)
-                block(sprite[Player[i].PlayerSprite]);
+                block(SW_PlayerViewContact(i));
     });
 }
 

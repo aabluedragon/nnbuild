@@ -1464,7 +1464,7 @@ int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t /*eyeHeight*/,
         {
             int const i = PlayerList[p].nSprite;
             if (p != nLocalPlayer && (unsigned)i < kMaxSprites && PlayerList[p].nHealth > 0 && !ExNet_PlayerSpectates(p))
-                block(sprite[i]);
+                block(ExNet_PlayerViewContact(i));
         }
     });
     updatesectorz(*x, *y, *z, &sect);

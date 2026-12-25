@@ -2451,6 +2451,14 @@ within the sector, between its floor and ceiling and in sight.
 The adjustment updates the camera's history without moving either
 player in the simulation.
 
+Use the other player's interpolated position for this test. On IOD2
+an approaching player moved about 120 units per tick. Clipping the eye
+to the newest tick while drawing that player between ticks pushed the
+camera back the whole 120 units in one picture. `nnb_contact_t::at`
+moves a copy of the collision bounds by the same fraction as the sprite
+before applying the final clearance around the camera. A teleport uses
+the current bounds directly. The shared check runs in every game.
+
 Two clear positions can still be on opposite sides of an opponent.
 For abrupt changes near a blocking body, check the segment from the
 last displayed eye. If it crosses the square, advance to the nearest

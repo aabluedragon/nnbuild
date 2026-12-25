@@ -84,6 +84,7 @@ void ExNet_RunWeaponAhead(void);               // --zeroping: our own weapon ahe
 int  ExNet_OwnSmooth(int smoothRatio);         // the picture between this player's two newest inputs (0..65536)
 int  ExNet_OwnBob(int *vel, int *angle);       // this player's weapon sway from its own walking (0: the match's)
 void ExNet_OwnBobSet(int angle);               // the sway put to <angle> (a weapon that does not sway)
+struct nnb_contact_t ExNet_PlayerViewContact(int spriteIndex);
 int  ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t eyeHeight,
                        int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz);
 int  ExNet_MoveAngle(int ang);                 // the direction our walking goes (the view's, predicted)

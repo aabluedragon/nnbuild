@@ -8,6 +8,11 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Pushing against another player is smoother in multiplayer. The camera
+  now follows the visible player between server ticks. This fixes a jump
+  reproduced in Ion Fury and applies to all supported games.
+- PowerSlave shows the current custom map title in the server browser,
+  including the first map while the server waits for players.
 - Browser players can see which connection the game is trying and can
   cancel a join. If WebTransport opens but game packets cannot get through,
   the browser tries WebRTC automatically when joining by IP address.

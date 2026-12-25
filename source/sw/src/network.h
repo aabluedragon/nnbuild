@@ -105,6 +105,7 @@ unsigned int PredictCursor(void);
 void CorrectPrediction(int actualfifoplc);
 SWBOOL PredictionCanFollow(PLAYERp pp);
 int PredictViewRatio(int ratio);
+struct nnb_contact_t SW_PlayerViewContact(int index);
 void PredictViewGap(int &x, int &y, int &z, fix16_t &ang, fix16_t &horiz, int16_t &sect, int fromX, int fromY);
 void PredictSmoothView(PLAYERp camerapp, int predratio, int gameratio, int *x, int *y, int *z);
 void SimTickRan(void);

@@ -41,7 +41,7 @@
 #   PR_BUSY     1: the host plays too and walks about (see script())
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
-#               launch (Duke RPG or SW stars), contact (Blood), ride (WWII GI), boarding (SW),
+#               launch (Duke RPG or SW stars), contact (Blood, Duke, Fury, RR), ride (WWII GI), boarding (SW),
 #               subway/swing (Duke or RR), sway (Ion Fury)
 #               or menu (pause and resume)
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
@@ -131,7 +131,11 @@ script() { # first game
         return
     fi
     if [ "${PR_SCRIPT:-keys}" = contact ]; then
-        echo "s5 waitview hold:W:8 s1 hold:S:1 s1 hold:W:5"
+        if [[ $2 == blood ]]; then
+            echo "s5 waitview hold:W:8 s1 hold:S:1 s1 hold:W:5"
+        else
+            echo "waitview s0.5 hold:W:14"
+        fi
         return
     fi
     if [ "${PR_SCRIPT:-keys}" = card ]; then
@@ -224,9 +228,16 @@ if [[ ${PR_VISITOR:-0} == 1 ]]; then
     SECONDS_RUN=${PR_SECONDS:-58}
 fi
 if [[ ${PR_SCRIPT:-keys} == contact ]]; then
-    if [[ $which != blood || $ROLE != player || -n ${PR_MAP:-} ]]; then
-        echo "Use PR_SCRIPT=contact with blood, PR_ROLE=player and the generated room" >&2
+    if [[ ! $which =~ ^(blood|duke|ionfury|rr)$ || $ROLE != player || -n ${PR_MAP:-} ]]; then
+        echo "Use contact with blood, duke, ionfury or rr, PR_ROLE=player and the generated room" >&2
         exit 2
+    fi
+    if [[ $which != blood ]]; then
+        PR_BUSY=1
+        PR_MAP="$WORK/$which-contact.map"
+        variant=--contact
+        [[ $which != rr ]] || variant=--rr-contact
+        python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" "$variant" || exit 2
     fi
     SECONDS_RUN=${PR_SECONDS:-32}
 fi
@@ -284,7 +295,15 @@ run() { # game delay
     # PR_BUSY=1: the host plays too and walks about (PR_SCRIPT=roam), so that
     # the measured player meets a player that moves
     if [ "${PR_BUSY:-0}" = 1 ] && [ "$ROLE" != host ]; then
-        hostkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$(PR_SCRIPT=roam script 10 "$game")")
+        if [[ ${PR_SCRIPT:-keys} == contact ]]; then
+            # Start the approach after the client spawns. Otherwise the
+            # host can run through the second start during a slow join.
+            hostkeys=(LD_PRELOAD="$KEYS_LIB" NNB_TEST_WAITVIEW="$T/trace.txt" NNB_KEYS="waitview s1.2 hold:W:14")
+            hostenv+=(NNB_STREAMLOG=1)
+            playerenv+=(NNB_STREAMLOG=1)
+        else
+            hostkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$(PR_SCRIPT=roam script 10 "$game")")
+        fi
     fi
     local host=() client=() files=() data f who
     local master=(-masteraddr 127.0.0.1:9) headless=(--headless) startDelay=4
@@ -496,7 +515,7 @@ run() { # game delay
         return 1
     fi
     if [[ ${PR_SCRIPT:-keys} == contact ]]; then
-        options+=(--check-contact)
+        if [[ $game == blood ]]; then options+=(--check-contact); else options+=(--check-charge); fi
         for who in host player; do
             if ! grep -aEq 'State stream: .*; 0 ticks (of players )?differed' "$T/$who/out.txt" ||
                grep -aEq 'State stream: .*; [1-9][0-9]* ticks (of players )?differed' "$T/$who/out.txt"; then

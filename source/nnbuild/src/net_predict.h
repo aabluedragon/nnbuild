@@ -61,6 +61,7 @@ void Net_PostponeTrigger(int32_t tick);
 void Net_InitializePrediction(void);
 void Net_InitializePredictionKeepView(void);   // A streamed state or a player joining the running match.
 int Net_CameraRatio(int ratio);
+struct nnb_contact_t G_PlayerViewContact(int index);
 fix16_t Net_InputHeading(void);
 void Net_EaseCamera(vec3_t &pos, int16_t &sectnum, fix16_t &ang, fix16_t &horiz);
 void Net_SwapPredictedLinkedLists(void);

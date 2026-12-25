@@ -58,6 +58,37 @@ static inline int64_t NNB_ContactFraction(int64_t x, int64_t y, int64_t dx, int6
 }
 
 #ifdef build_h_
+// A correction can be drawing hundreds of units behind another player's
+// newest tick. Clip against the player in this picture. The simulation,
+// projectile collision and hit detection continue to use the real sprite.
+struct nnb_contact_t
+{
+    int32_t x, y, z;
+    int sectnum, clipdist, cstat;
+
+    static bool continuous(int64_t dx, int64_t dy, int64_t dz)
+    {
+        return dx >= -512 && dx <= 512 && dy >= -512 && dy <= 512 && dz >= -8192 && dz <= 8192;
+    }
+
+    template <typename Body>
+    static nnb_contact_t at(Body const &s, vec3_t const &pos, vec3_t const &old, int ratio)
+    {
+        nnb_contact_t body{s.x, s.y, s.z, s.sectnum, s.clipdist, s.cstat};
+        int64_t const dx = (int64_t)pos.x - old.x, dy = (int64_t)pos.y - old.y, dz = (int64_t)pos.z - old.z;
+        if (ratio == 65536 || !continuous(dx, dy, dz))
+            return body;
+
+        // The sprite can be at the feet while the player position is at
+        // eye height. Move it by the same fraction as the renderer does.
+        int64_t const back = 65536LL - ratio;
+        int64_t const x = body.x - ((back * dx) >> 16), y = body.y - ((back * dy) >> 16), z = body.z - ((back * dz) >> 16);
+        if (x >= INT32_MIN && x <= INT32_MAX && y >= INT32_MIN && y <= INT32_MAX && z >= INT32_MIN && z <= INT32_MAX)
+            body.x = (int32_t)x, body.y = (int32_t)y, body.z = (int32_t)z;
+        return body;
+    }
+};
+
 // Two clear endpoints can still be on opposite sides of a player.
 // Return a waypoint on the same side as the previous eye. Approaching
 // the next visible corner lets the eye get around a stationary player.

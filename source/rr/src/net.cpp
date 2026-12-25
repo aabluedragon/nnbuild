@@ -1821,7 +1821,7 @@ void Net_EaseCamera(vec3_t *pos, int ratio, fix16_t &ang, fix16_t &horiz, int16_
             {
                 auto const *other = g_player[i].ps;
                 if (i != myconnectindex && other && !other->dead_flag && (unsigned)other->i < MAXSPRITES)
-                    block(sprite[other->i]);
+                    block(G_RRPlayerViewContact(i));
             }
         });
     }

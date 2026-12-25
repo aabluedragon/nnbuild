@@ -536,7 +536,7 @@ def repeated_walk(frames):
     return repeated, moving
 
 
-def contact_jumps(contacts, frames, samples):
+def contact_jumps(contacts, frames, samples, radius=192):
     """Catch the eye skipping across a moving player between two valid pictures."""
     clock = {id(frame): sample[0] for frame, sample in zip(frames, samples)}
     crossings = abrupt = 0
@@ -548,20 +548,21 @@ def contact_jumps(contacts, frames, samples):
         dt = clock[id(b)] - clock[id(a)] if id(a) in clock and id(b) in clock else b[0] - a[0]
         if not 1 <= dt <= 120:
             continue
-        if math.hypot(b[2] - a[2], b[3] - a[3]) > max(128, 16 * dt):
+        bound = max(128, 16 * dt) if radius == 192 else max(64, 12 * dt)
+        if math.hypot(b[2] - a[2], b[3] - a[3]) > bound:
             abrupt += 1
         # A long frame can legitimately span a corner. On a short
         # frame, check a step longer than a diameter against both
         # slabs of the player's square in relative coordinates.
-        if dt > 32 or math.hypot(q[0] - p[0], q[1] - p[1]) <= 384:
+        if dt > 32 or math.hypot(q[0] - p[0], q[1] - p[1]) <= 2 * radius:
             continue
         lo, hi = 0.0, 1.0
         for start, end in zip(p, q):
             if start == end:
-                if abs(start) >= 192:
+                if abs(start) >= radius:
                     hi = 0.0
                 continue
-            t0, t1 = sorted(((-192 - start) / (end - start), (192 - start) / (end - start)))
+            t0, t1 = sorted(((-radius - start) / (end - start), (radius - start) / (end - start)))
             lo, hi = max(lo, t0), min(hi, t1)
         if lo < hi:
             crossings += 1
@@ -892,12 +893,13 @@ def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--steady-turn", "--check-turn", "--check-menu", "--check-rest",
                                                 "--check-mouse", "--check-walk", "--check-arc", "--fixed-turn", "--check-contact",
                                                 "--check-ride", "--check-subway", "--check-riders", "--check-sway", "--check-boarding",
-                                                "--check-swing")]
+                                                "--check-swing", "--check-charge")]
     verbose = "-v" in sys.argv
     path = args[0]
     label = args[1] if len(args) > 1 else path
     samples = []
-    contacts = [] if "--check-contact" in sys.argv else None
+    charge = "--check-charge" in sys.argv
+    contacts = [] if charge or "--check-contact" in sys.argv else None
     frames, corr = load(path, samples, contacts)
     keys = load_keys(args[2]) if len(args) > 2 else None
     if len(frames) < 50:
@@ -910,8 +912,8 @@ def main():
     if moving or "--check-walk" in sys.argv:
         out.append(f"repeated positions {repeated}/{moving}")
     if contacts is not None:
-        # Blood uses square clip bounds. With radii 192, contact is
-        # normally at 385. Client and world clocks can differ slightly,
+        # Build uses square clip bounds. Blood's radius is 192 and the
+        # charging players' radius is 256. The two clocks can differ slightly,
         # but driving the camera inside the opponent's own radius is a
         # visible pass through the other player.
         close = 0
@@ -927,9 +929,10 @@ def main():
         # TestFace instantly aims at the other player. Distinguish those
         # rotations from sudden changes in the camera's position.
         out.append(f"position flags {snap_counts['position']}, angle flags {snap_counts['angle']}")
-        crossings, abrupt = contact_jumps(contacts, frames, samples)
+        radius = 256 if charge else 192
+        crossings, abrupt = contact_jumps(contacts, frames, samples, radius)
         out.append(f"short crossings {crossings}, abrupt moves {abrupt}")
-        if close < 30 or not 192 <= nearest <= 400 or travelled < 1024 or crossings or abrupt:
+        if close < 30 or not radius <= nearest <= (512 if charge else 400) or travelled < 1024 or crossings or abrupt:
             print(" | ".join(out))
             return 1
     if "--check-menu" in sys.argv:
