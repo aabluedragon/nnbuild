@@ -311,7 +311,7 @@ static inline int NNB_QueryFirstServer(const char *masterAddr, char *outEp, int 
 typedef void (*nnb_sendfn)(void *ctx, const void *buf, int len);
 static inline void NNB_SendFile(nnb_sendfn send, void *ctx, const char *name,
                                int fileIndex, int fileTotal, uint8_t hdrType, uint8_t chunkType,
-                               const char *tag)
+                               const char *tag, nnb_xferoffer_t *description = nullptr)
 {
     buildvfs_kfd const fil = kopen4loadfrommod(name, 0);
     if (fil == buildvfs_kfd_invalid) { LOG_F(WARNING, "%s: can't open %s to send", tag, name); return; }
@@ -328,6 +328,8 @@ static inline void NNB_SendFile(nnb_sendfn send, void *ctx, const char *name,
         kclose(fil);
         return;
     }
+    if (description)
+        *description = offer;
     LOG_F(INFO, "%s: sending %s (%d bytes, %d chunks) to joiner(s)", tag, name, (int)offer.size,
           (int)((offer.size + NNB_XFER_CHUNK - 1) / NNB_XFER_CHUNK));
 
@@ -391,15 +393,20 @@ static inline void NNB_MountReceivedGroup(nnb_filerecv_t *r, const char *name, i
     }
 }
 
-static inline void NNB_RecvFileHeader(nnb_filerecv_t *r, const uint8_t *pkt, int len, const char *tag)
+static inline void NNB_RecvFileHeader(nnb_filerecv_t *r, const uint8_t *pkt, int len, const char *tag,
+                                      nnb_xferoffer_t *description = nullptr)
 {
-    nnb_xferoffer_t offer;
+    nnb_xferoffer_t offer{};
     NNB_XferInClear(&r->in);
+    if (description)
+        *description = {};
     if (!NNB_XferParseOffer(pkt, len, &offer) || !NNB_XferValidName(offer.name))
     {
         LOG_F(ERROR, "%s: refused a file offer", tag);
         return;
     }
+    if (description)
+        *description = offer;
     char ofY[24] = "";
     if (offer.total > 1) Bsnprintf(ofY, sizeof(ofY), " (file %d of %d)", offer.index, offer.total);
     if (NNB_XferMatches(offer.name, offer.size, offer.crc))

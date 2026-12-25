@@ -43,7 +43,7 @@
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
 #               launch (Duke RPG or SW stars), throw (Duke or RR),
-#               contact (Blood, Duke, Fury, RR), ride (WWII GI), boarding (SW),
+#               contact (all games, SW requires the full game), ride (WWII GI), boarding (SW),
 #               subway/swing (Duke or RR), sway (Ion Fury), chase (Exhumed, host or player)
 #               or menu (pause and resume)
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
@@ -51,10 +51,12 @@
 #   PR_HOSTOPT  more options for the host, e.g. --lockstep (Duke and SW)
 #   PR_PORT     the first UDP port used (default 30500; two runs at once need two)
 #   NNB_BIN     the program, default nnbuild in this source tree
+#   NNB_HOST_BIN  optional different host build to check version compatibility
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 B=$(realpath "${NNB_BIN:-$ROOT/nnbuild}") || exit 2
+HOST_BIN=$(realpath "${NNB_HOST_BIN:-$B}") || exit 2
 WORK="${PR_WORK:-${TMPDIR:-/tmp}/nnb-prediction}"
 DELAYS="${PR_DELAYS:-0 30 60 100}"
 JITTER="${PR_JITTER:-0}"
@@ -264,15 +266,18 @@ if [[ ${PR_VISITOR:-0} == 1 ]]; then
     SECONDS_RUN=${PR_SECONDS:-58}
 fi
 if [[ ${PR_SCRIPT:-keys} == contact ]]; then
-    if [[ ! $which =~ ^(blood|duke|ionfury|rr)$ || $ROLE != player || -n ${PR_MAP:-} ]]; then
-        echo "Use contact with blood, duke, ionfury or rr, PR_ROLE=player and the generated room" >&2
+    if [[ ! $which =~ ^(blood|duke|ionfury|rr|exhumed|sw|nam|ww2gi)$ || $ROLE != player || -n ${PR_MAP:-} ]]; then
+        echo "Use contact with one game, PR_ROLE=player and the generated room" >&2
         exit 2
     fi
     if [[ $which != blood ]]; then
         PR_BUSY=1
         PR_MAP="$WORK/$which-contact.map"
         variant=--contact
-        [[ $which != rr ]] || variant=--rr-contact
+        case "$which" in
+            rr|sw|exhumed) variant="--$which-contact";;
+        esac
+        if [[ $which == sw ]]; then PR_SW_RULES=${PR_SW_RULES:-0,0,0,1,0,0,0,3,0,1}; fi
         python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" "$variant" || exit 2
     fi
     SECONDS_RUN=${PR_SECONDS:-32}
@@ -436,6 +441,23 @@ run() { # game delay
             client=(-client 127.0.0.1 -port "${addr##*:}" -pname PLAYER)
             ;;
     esac
+    if [[ ${PR_SCRIPT:-keys} == contact && ( $game == sw || $game == exhumed ) ]]; then
+        # The host alone selects the map. A joining client should be
+        # playing on that map even before the first state update.
+        # A long directory used to truncate the transmitted name before
+        # the filename. Only the basename belongs on the joining client.
+        local dir=maps/episodes/additional-multiplayer-levels/test-rotation/level-1
+        local maparg=test.map
+        if [[ $game == sw && $rules == 2,* ]]; then
+            # Also exercise a command-line path longer than SW's 80-byte
+            # save field, with a dotted directory and an implicit extension.
+            dir+=/map-pack.v2/extended-test
+            maparg=test
+        fi
+        mkdir -p "$T/host/$dir"
+        cp "$PR_MAP" "$T/host/$dir/test.map" || return 1
+        host=(-map "$dir/$maparg" "${host[@]}")
+    fi
     for f in "${files[@]}"; do
         [[ -f $f ]] || { echo "Missing game data: $f" >&2; return 1; }
         local name=${f##*/}
@@ -445,7 +467,7 @@ run() { # game delay
     if [[ $ROLE == host || ${PR_BUSY:-0} == 1 ]]; then headless=(); fi
     local display=(env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy)
     ( cd "$T/host" && HOME="$T/host/home" exec "${display[@]}" "${hostenv[@]}" timeout "$((SECONDS_RUN+20))" \
-        env "${hostkeys[@]}" "$B" --game "$game" "${common[@]}" "${headless[@]}" ${PR_HOSTOPT:-} "${host[@]}" < /dev/null > out.txt 2>&1 ) &
+        env "${hostkeys[@]}" "$HOST_BIN" --game "$game" "${common[@]}" "${headless[@]}" ${PR_HOSTOPT:-} "${host[@]}" < /dev/null > out.txt 2>&1 ) &
     pids+=($!)
     pause "$startDelay"
     local playerStart
@@ -555,6 +577,13 @@ run() { # game delay
     fi
     if [[ ${PR_SCRIPT:-keys} == contact ]]; then
         if [[ $game == blood ]]; then options+=(--check-contact); else options+=(--check-charge); fi
+        if [[ $game == sw || $game == exhumed ]]; then
+            if ! cmp -s "$PR_MAP" "$T/player/test.map" ||
+               ! awk '/^F / { start=(($4 == -7000 || $4 == 7000) && $5 == 0); exit } END { exit !start }' "$T/trace.txt"; then
+                echo "FAIL $game: the client's opening frame was not on the host's map, see $T" >&2
+                return 1
+            fi
+        fi
         for who in host player; do
             if ! grep -aEq 'State stream: .*; 0 ticks (of players )?differed' "$T/$who/out.txt" ||
                grep -aEq 'State stream: .*; [1-9][0-9]* ticks (of players )?differed' "$T/$who/out.txt"; then

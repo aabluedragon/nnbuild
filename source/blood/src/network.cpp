@@ -1472,10 +1472,12 @@ void netGetPackets(void)
             }
             break;
         case NNB_FILE_HEADER:   // NNBuild mid-game file transfer (host -> joiner)
-            NNB_RecvFileHeader(&s_blRecv, (const uint8_t *)packet, nSize, "Blood");
+            if (nPlayer == connecthead && gNetMode == NETWORK_CLIENT)
+                NNB_RecvFileHeader(&s_blRecv, (const uint8_t *)packet, nSize, "Blood");
             break;
         case NNB_FILE_CHUNK:
-            NNB_RecvFileChunk(&s_blRecv, (const uint8_t *)packet, nSize, "Blood");
+            if (nPlayer == connecthead && gNetMode == NETWORK_CLIENT)
+                NNB_RecvFileChunk(&s_blRecv, (const uint8_t *)packet, nSize, "Blood");
             break;
         }
     }
@@ -4267,9 +4269,9 @@ void netInitialize(bool bConsole)
                         int const len = (int)event.packet->dataLength - 1;
                         if (len >= 1)
                         {
-                            if (pkt[0] == NNB_FILE_HEADER)
+                            if (event.packet->data[0] == connecthead && pkt[0] == NNB_FILE_HEADER)
                                 NNB_RecvFileHeader(&s_blRecv, pkt, len, "Blood");
-                            else if (pkt[0] == NNB_FILE_CHUNK)
+                            else if (event.packet->data[0] == connecthead && pkt[0] == NNB_FILE_CHUNK)
                                 NNB_RecvFileChunk(&s_blRecv, pkt, len, "Blood");
                             else
                             {
@@ -4605,8 +4607,8 @@ void netUpdate(void)
                     // Skip the sender-index byte netSendPacket prepends; our command is next.
                     const uint8_t *pkt = (const uint8_t *)event.packet->data + 1;
                     if (event.packet->dataLength < 2)   enet_packet_destroy(event.packet);
-                    else if (pkt[0] == NNB_FILE_HEADER) { NNB_RecvFileHeader(&s_blRecv, pkt, (int)event.packet->dataLength - 1, "Blood"); enet_packet_destroy(event.packet); }
-                    else if (pkt[0] == NNB_FILE_CHUNK)  { NNB_RecvFileChunk(&s_blRecv, pkt, (int)event.packet->dataLength - 1, "Blood"); enet_packet_destroy(event.packet); }
+                    else if (event.packet->data[0] == connecthead && pkt[0] == NNB_FILE_HEADER) { NNB_RecvFileHeader(&s_blRecv, pkt, (int)event.packet->dataLength - 1, "Blood"); enet_packet_destroy(event.packet); }
+                    else if (event.packet->data[0] == connecthead && pkt[0] == NNB_FILE_CHUNK)  { NNB_RecvFileChunk(&s_blRecv, pkt, (int)event.packet->dataLength - 1, "Blood"); enet_packet_destroy(event.packet); }
                     else if (pkt[0] == kNetPktJoinState) // a piece of the state of the running match: put together here
                     {
                         if (gNetJoining)

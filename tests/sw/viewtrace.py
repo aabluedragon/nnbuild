@@ -958,7 +958,8 @@ def main():
         for f, ox, oy in contacts:
             distance = max(abs(f[2] - ox), abs(f[3] - oy))
             nearest = min(nearest, distance)
-            if distance <= 512 and f[1] & 1:
+            # Shadow Warrior stops one unit outside the combined radius.
+            if distance <= 513 and f[1] & 1:
                 close += 1
         travelled = max((max(abs(x - contacts[0][1]), abs(y - contacts[0][2]))
                          for _, x, y in contacts), default=0)
@@ -972,7 +973,7 @@ def main():
         # finish before drawing, even when both positions look plausible.
         rewinds = sum(b[7] < a[7] for a, b in zip(frames, frames[1:]))
         out.append(f"short crossings {crossings}, abrupt moves {abrupt}, visible rewinds {rewinds}")
-        if (close < 30 or not radius <= nearest <= (512 if charge else 400)
+        if (close < 30 or not radius <= nearest <= (513 if charge else 400)
                 or travelled < 1024 or crossings or abrupt or rewinds):
             print(" | ".join(out))
             return 1

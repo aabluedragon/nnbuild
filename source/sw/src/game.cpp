@@ -19691,13 +19691,8 @@ static void SW_WebBackToMenu(const char *reason)
 }
 #endif
 
-// The host runs another version of the program (mmulti_connecterror): waiting
-// for it would never end. Does not return when that is so.
-static void SW_CheckConnectError(void)
+void SW_JoinFailed(char const *why)
 {
-    char const *const why = mmulti_connecterror();
-    if (!why || myconnectindex == connecthead)
-        return;
     LOG_F(ERROR, "%s", why);
 #ifdef __EMSCRIPTEN__
     SW_WebBackToMenu(why);
@@ -19706,6 +19701,13 @@ static void SW_CheckConnectError(void)
     uninitmultiplayers();
     exit(0);
 #endif
+}
+
+static void SW_CheckConnectError(void)
+{
+    char const *const why = mmulti_connecterror();
+    if (why && myconnectindex != connecthead)
+        SW_JoinFailed(why);
 }
 
 // Console commands from the command line (-cmd), run by InitSetup.
@@ -23504,9 +23506,27 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
 
         else if (Bstrncasecmp(arg, "map", 3) == 0 && !SW_SHAREWARE && cnt+1 < argc)
         {
-            strcpy(UserMapName, argv[++cnt]);
-            if (strchr(UserMapName, '.') == 0)
-                strcat(UserMapName, ".map");
+            std::string map = argv[++cnt];
+            auto const slash = map.find_last_of("/\\");
+            size_t const start = slash == std::string::npos ? 0 : slash + 1;
+            if (start == map.size())
+                TerminateWithMsg(1, "Missing filename after -map");
+            if (map.find('.', start) == std::string::npos)
+                map += ".map";
+
+            // UserMapName is also part of the save format. A long host
+            // directory can be a search path, just as with -j dir -map name.
+            if (map.size() >= sizeof(UserMapName))
+            {
+                if (map.size() >= BMAX_PATH || map.size() - start >= sizeof(UserMapName))
+                    TerminateWithMsg(1, "Map name too long: %s", map.c_str());
+                if (buildvfs_exists(map.c_str() + start))
+                    TerminateWithMsg(1, "A local file would override the selected map: %s", map.c_str() + start);
+                if (addsearchpath(map.substr(0, start).c_str()) < 0)
+                    TerminateWithMsg(1, "Could not open map directory for %s", map.c_str());
+                map.erase(0, start);
+            }
+            Bstrncpyz(UserMapName, map.c_str(), sizeof(UserMapName));
         }
         // A directory to look in, which is how a user map is played: the map is a
         // loose .MAP file in a folder of its own rather than an entry in any

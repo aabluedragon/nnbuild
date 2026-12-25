@@ -38,6 +38,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "nnbtimestamp.h"
 #include "panel.h"
 #include "netshared.h"   // NNBuild: shared masterserver-client + file-transfer glue
+#include "nnbmapfiles.h"
 #include "nnbscore.h"    // NNBuild: scoreboard ping
 #include "nnblatejoin.h" // NNBuild: taking players into a running match, the waits (every game)
 #include "nnbpacket.h"   // NNBuild: the bytes of a message, one writer and reader for every game
@@ -2084,12 +2085,6 @@ static void Net_SendCbSW(void *ctx, const void *buf, int len)
     // holds for one player; wait for some to arrive before adding more.
     SW_NetDrainWindow();
 }
-void Net_SendFile(int slot, const char *name, int fileIndex, int fileTotal)
-{
-    if (myconnectindex != connecthead) return;
-    NNB_SendFile(Net_SendCbSW, (void *)(intptr_t)slot, name, fileIndex, fileTotal,
-                PACKET_TYPE_FILE_HEADER, PACKET_TYPE_FILE_CHUNK, "SW");
-}
 
 // Host: say which user map the match is played on, or that it is played on
 // none. Sending the map's file is not enough: a player started without -map
@@ -2097,31 +2092,19 @@ void Net_SendFile(int slot, const char *name, int fileIndex, int fileTotal)
 // the two games would differ from the first tick. The size and checksum let
 // the player pick the right file when it has more than one of that name.
 //   [type][size 4][checksum 4][name length 1][name]
-static void Net_SendUserMapName(int slot)
+static void Net_SendUserMapName(int slot, nnb_xferoffer_t const &map)
 {
-    uint8_t pkt[80];
-    int  size = 0;
-    uint32_t crc = 0;
-
-    int const namelen = min((int)Bstrlen(UserMapName), 63);  // as much as the file's header carries
-    if (namelen > 0)
-    {
-        int const fil = kopen4loadfrommod(UserMapName, 0);
-        if (fil != -1)
-        {
-            int32_t fileSize = 0;
-            if (NNB_XferIdentify(fil, &fileSize, &crc))   // the CRC-32 of the shared file transfer
-                size = fileSize;
-            kclose(fil);
-        }
-    }
-
+    // A joining player has a flat copy. Sending the host's directory
+    // consumed the old 63-byte field before the filename even began.
+    uint8_t pkt[10 + sizeof(UserMapName)];
+    char const *const name = map.size ? map.name : NNB_XferBaseName(UserMapName);
+    int const namelen = (int)Bstrlen(name);
     nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
     NNB_Put8(&w, PACKET_TYPE_USER_MAP);
-    NNB_Put32(&w, (uint32_t)size);
-    NNB_Put32(&w, crc);
+    NNB_Put32(&w, (uint32_t)map.size);
+    NNB_Put32(&w, map.crc);
     NNB_Put8(&w, namelen);
-    NNB_PutBytes(&w, UserMapName, namelen);
+    NNB_PutBytes(&w, name, namelen);
     Net_SendCbSW((void *)(intptr_t)slot, pkt, w.len);
 }
 
@@ -2133,9 +2116,11 @@ void SW_ClearNetworkUserMap()
     if (myconnectindex == connecthead && UserMapName[0])
     {
         UserMapName[0] = 0;
-        Net_SendUserMapName(-1);
+        Net_SendUserMapName(-1, {});
     }
 }
+
+static nnb_xferoffer_t s_lastFile;
 
 // Joiner: take the host's word for the user map. The packet follows the map's
 // file on the same ordered channel, so the file is in place by now, and both
@@ -2145,9 +2130,11 @@ static void Net_ReceiveUserMapName(const uint8_t *pkt, int pktlen)
     nnb_reader_t r = NNB_ReaderAt(pkt, pktlen, 1);
     int const      size    = (int)NNB_Get32(&r);
     uint32_t const crc     = NNB_Get32(&r);
-    int const      namelen = min((int)NNB_Get8(&r), min(NNB_ReadLeft(&r), 63));
-    if (!r.ok)
-        return;
+    int const      namelen = NNB_Get8(&r);
+    auto const last = s_lastFile;
+    s_lastFile = {};
+    if (!r.ok || namelen != NNB_ReadLeft(&r) || namelen >= (int)sizeof(UserMapName))
+        return SW_JoinFailed("Invalid map selection from the host.");
 
     if (namelen <= 0)
     {
@@ -2157,20 +2144,24 @@ static void Net_ReceiveUserMapName(const uint8_t *pkt, int pktlen)
         return;
     }
 
-    char name[64];
-    NNB_GetBytes(&r, name, namelen);
+    char name[sizeof(UserMapName)];
+    if (!NNB_GetBytes(&r, name, namelen))
+        return;
     name[namelen] = '\0';
 
-    // The file was written under its bare name; a player who had it already
-    // may have it where the host does. Nothing outside the game's folders.
-    const char *fslash = Bstrrchr(name, '/'), *bslash = Bstrrchr(name, '\\');
-    const char *base = max(fslash, bslash);
-    base = base ? base + 1 : name;
-    if (base[0] == '\0' || Bstrstr(base, ".."))
-    {
-        LOG_F(ERROR, "SW: the host named an unusable user map '%s'", name);
-        return;
-    }
+    // Older hosts could send their relative path. Prefer the downloaded
+    // copy, but accept a matching local file under that path too.
+    if ((int)Bstrlen(name) != namelen)
+        return SW_JoinFailed("Invalid map name from the host.");
+
+    // Through 1.0.73, a 63-byte prefix of the host's path could end
+    // anywhere, even in a directory name. Its final offer still names
+    // the whole file. Verify that file on disk below, even for cache hits.
+    bool const truncated = namelen == 63 && size > 0 && last.size == size && last.crc == crc &&
+                           Bstrlen(last.name) < sizeof(UserMapName);
+    char const *const base = truncated ? last.name : NNB_XferBaseName(name);
+    if (!NNB_XferValidName(base))
+        return SW_JoinFailed("Invalid map name from the host.");
 
     bool const plainPath = name[0] != '/' && name[0] != '\\' && !Bstrchr(name, ':') && !Bstrstr(name, "..");
     const char *use = NULL;
@@ -2183,7 +2174,7 @@ static void Net_ReceiveUserMapName(const uint8_t *pkt, int pktlen)
     if (!use)
     {
         LOG_F(ERROR, "SW: the host's user map %s is not here, or is a different file", base);
-        use = base;  // loading it fails and says so, instead of playing another level
+        return SW_JoinFailed("Could not verify the host's map. Please reconnect.");
     }
 
     Bstrncpyz(UserMapName, use, sizeof(UserMapName));
@@ -2195,11 +2186,9 @@ static void Net_ReceiveUserMapName(const uint8_t *pkt, int pktlen)
 void Net_SendGameFiles(int slot)
 {
     if (myconnectindex != connecthead) return;
-    int const total = s_swNetFiles.count + (UserMapName[0] ? 1 : 0);
-    int idx = 0;
-    for (int i = 0; i < s_swNetFiles.count; i++) Net_SendFile(slot, s_swNetFiles.path[i], ++idx, total);
-    if (UserMapName[0]) Net_SendFile(slot, UserMapName, ++idx, total);
-    Net_SendUserMapName(slot);
+    nnb_mapfiles_t const files(UserMapName, &s_swNetFiles, false);
+    auto const map = files.send(Net_SendCbSW, (void *)(intptr_t)slot, PACKET_TYPE_FILE_HEADER, PACKET_TYPE_FILE_CHUNK, "SW");
+    Net_SendUserMapName(slot, map);
 }
 
 // NNBuild: scoreboard ping (glue/nnbscore.h). The host probes every player
@@ -2800,10 +2789,12 @@ getpackets(void)
             break;
 
         case PACKET_TYPE_FILE_HEADER:   // mid-game file transfer (host -> joiner)
-            NNB_RecvFileHeader(&s_swRecv, (const uint8_t *)packbuf, packbufleng, "SW");
+            if (otherconnectindex == connecthead && myconnectindex != connecthead)
+                NNB_RecvFileHeader(&s_swRecv, (const uint8_t *)packbuf, packbufleng, "SW", &s_lastFile);
             break;
         case PACKET_TYPE_FILE_CHUNK:
-            NNB_RecvFileChunk(&s_swRecv, (const uint8_t *)packbuf, packbufleng, "SW");
+            if (otherconnectindex == connecthead && myconnectindex != connecthead)
+                NNB_RecvFileChunk(&s_swRecv, (const uint8_t *)packbuf, packbufleng, "SW");
             break;
         case PACKET_TYPE_USER_MAP:      // which user map the match is on; only the host says
             if (otherconnectindex == connecthead && myconnectindex != connecthead)

@@ -215,6 +215,10 @@ check_slots() (
     launch filled "$B" -usecwd "${ma[@]}" "${join[@]}"
     filled=$pid
     expect filled "$entered"
+    if [[ $g == exhumed && ${ROTATE_USERMAP:-0} == 1 ]]; then
+        cmp "$T/host/maps/first.map" "$T/filled/first.map" || exit 1
+        expect filled "starting on the host's map first[.]map"
+    fi
     if [[ $mode == shutdown && $stop == kicks ]]; then
         local survivor change='changelevel 1 2'
         [[ $g == duke ]] && change='changelevel 2'
@@ -465,7 +469,14 @@ run() {   # <game> <mode>
         blood) host=(--game blood --skip-menu -quick --headless --startnow -server "$slots" -port $port -pname host
                      -mp_mode 1 -mp_level 1 1 -mp_dudes 0);;
         rr)    host=(--game rr -nosetup --headless -name HOST -server -port $port --startnow --latejoin --volume 1 --level 1);;
-        exhumed) host=(--game exhumed --skip-menu --headless -name HOST --startnow --latejoin -net /p$port /n0:$slots);;
+        exhumed)
+            local initial=()
+            if [[ ${ROTATE_USERMAP:-0} == 1 ]]; then
+                mkdir -p "$T/host/maps"
+                python3 -I "$ROOT/tests/lagcomp/room.py" "$T/host/maps/first.map" --exhumed-contact || exit 2
+                initial=(-map maps/first.map)
+            fi
+            host=(--game exhumed --skip-menu --headless -name HOST --startnow --latejoin "${initial[@]}" -net /p$port /n0:$slots);;
     esac
     if [[ $mode == queue || $mode == shutdown ]]; then
         if check_slots; then echo "PASS $g $mode ($T)"

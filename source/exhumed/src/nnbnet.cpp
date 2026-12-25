@@ -380,6 +380,9 @@ static int  s_startNow;
 static int  s_wait;
 static nnb_netfiles_t s_netFiles;   // --netfile (netshared.h)
 static int  s_filesDone = 0;   // host said it has finished streaming (joiner side)
+static int s_initialLevel = -1;
+static nnb_xferoffer_t s_initialMap;
+static uint32_t s_lastFileMs;
 static nnb_filerecv_t s_recv;
 
 // ---- chat ------------------------------------------------------------------
@@ -1906,7 +1909,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
         {
             int const level = NNB_Get8(&r);
             uint32_t const tick = NNB_Get32(&r);
-            if (!r.ok || from != connecthead || ExNet_IsServer())
+            if (!r.ok || NNB_ReadLeft(&r) || from != connecthead || ExNet_IsServer() || level > 32)
                 break;
             s_levelTo = level;
             s_levelTick = max(tick, s_netTick);
@@ -1964,9 +1967,30 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             break;
         }
 
-        case EXNET_PT_FILE_HEADER: NNB_RecvFileHeader(&s_recv, pkt, len, "Exhumed"); break;
-        case EXNET_PT_FILE_CHUNK:  NNB_RecvFileChunk(&s_recv, pkt, len, "Exhumed");  break;
-        case EXNET_PT_FILES_DONE:  s_filesDone = 1; break;
+        case EXNET_PT_FILE_HEADER:
+        case EXNET_PT_FILE_CHUNK:
+        case EXNET_PT_FILES_DONE:
+            if (from != connecthead || ExNet_IsServer() || s_filesDone)
+                break;
+            s_lastFileMs = timerGetTicks();
+            if (pkt[0] == EXNET_PT_FILE_HEADER)
+                NNB_RecvFileHeader(&s_recv, pkt, len, "Exhumed");
+            else if (pkt[0] == EXNET_PT_FILE_CHUNK)
+                NNB_RecvFileChunk(&s_recv, pkt, len, "Exhumed");
+            else
+            {
+                // Older hosts send the marker alone. A two-byte marker
+                // selects a numbered level. A longer one repeats the
+                // selected map's offer, even when it was already on disk.
+                s_filesDone = 1;
+                if (len == 2 && pkt[1] <= 32)
+                    s_initialLevel = pkt[1];
+                else if (len != 1 && (!NNB_XferParseOffer(pkt, len, &s_initialMap)
+                         || !NNB_XferValidName(s_initialMap.name)
+                         || (int)Bstrlen(s_initialMap.name) != len - NNB_XFER_OFFER_HEAD))
+                    s_filesDone = -1;
+            }
+            break;
 
         case EXNET_PT_LATE_ANNOUNCE:
             if (!NNB_ReadLeft(&r) && from == connecthead && !ExNet_IsServer())
@@ -2366,54 +2390,48 @@ static void ExNet_SendCb(void *ctx, const void *buf, int len)
             mmulti_sendpacket(i, (unsigned char *)const_cast<void *>(buf), len);
 }
 
-static void ExNet_SendFile(int slot, const char *name, int fileIndex, int fileTotal)
-{
-    if (!ExNet_IsServer())
-        return;
-    NNB_SendFile(ExNet_SendCb, (void *)(intptr_t)slot, name, fileIndex, fileTotal,
-                EXNET_PT_FILE_HEADER, EXNET_PT_FILE_CHUNK, "Exhumed");
-}
-
-void ExNet_SendGameFiles(int slot)
+void ExNet_SendGameFiles(int slot, int level)
 {
     if (!ExNet_IsServer())
         return;
 
     s_sendAbort = 0;
 
-    nnb_mapfiles_t const files(gUserMapFilename, &s_netFiles);
-    for (int i = 0; i < files.count; ++i)
-        ExNet_SendFile(slot, files.path[i], i + 1, files.count);
+    char const *const map = bUserMap ? gUserMapFilename : "";
+    nnb_mapfiles_t const files(map, &s_netFiles);
+    auto const selected = files.send(ExNet_SendCb, (void *)(intptr_t)slot, EXNET_PT_FILE_HEADER, EXNET_PT_FILE_CHUNK, "Exhumed");
 
     // Always terminate the stream, even when there was nothing to send or the
     // send aborted: joiners block on this marker, so withholding it would turn
     // "no mod files" into a stall.
     s_sendAbort = 0;
-    uint8_t done[1];
-    nnb_writer_t w = NNB_Writer(done, sizeof(done));
-    NNB_Put8(&w, EXNET_PT_FILES_DONE);
-    ExNet_SendCb((void *)(intptr_t)slot, done, w.len);
+    uint8_t done[NNB_XFER_OFFER_HEAD + NNB_XFER_NAME_MAX];
+    done[0] = EXNET_PT_FILES_DONE;
+    done[1] = *map || level > 32 ? 255 : (level < 0 ? 1 : level);
+    int const size = selected.size ? NNB_XferPackOffer(EXNET_PT_FILES_DONE, &selected, done) : 2;
+    ExNet_SendCb((void *)(intptr_t)slot, done, size);
 }
 
 // Joiner side of the same exchange. The received files are mounted the moment
 // they land (NNB_RecvFileChunk calls initgroupfile), so this has to complete
 // BEFORE InstallEngine() reads the ART -- otherwise a mod GRP would be mounted
 // after the tiles were already loaded from the base game and have no effect.
-void ExNet_ReceiveGameFiles(void)
+int ExNet_ReceiveGameFiles(int level)
 {
     if (!s_enabled || ExNet_IsServer())
-        return;
+        return level;
 
     int const startTic = (int)totalclock;
     int lastLog = 0;
 
+    s_lastFileMs = timerGetTicks();
     while (!s_filesDone)
     {
         handleevents();
         ExNet_Pump();
 
         if (quitevent)
-            return;
+            return level;
 
         int const elapsed = (int)totalclock - startTic;
         if (elapsed / 600 > lastLog)
@@ -2421,12 +2439,33 @@ void ExNet_ReceiveGameFiles(void)
             lastLog = elapsed / 600;
             LOG_F(INFO, "Exhumed: waiting for the host's game files (%d s)...", lastLog * 5);
         }
-        if (elapsed > 120 * 120)
+        if (!s_filesDone && (uint32_t)timerGetTicks() - s_lastFileMs > 120000u)
         {
-            LOG_F(WARNING, "Exhumed: timed out waiting for the host's game files; continuing without them");
-            return;
+            LOG_F(ERROR, "Exhumed: timed out waiting for the host's game files");
+            s_filesDone = -1;
         }
     }
+    if (s_filesDone < 0 || (s_initialMap.size && !NNB_HaveFile(s_initialMap.name, s_initialMap.size, s_initialMap.crc)))
+    {
+        NNB_XferInClear(&s_recv.in);
+#ifdef __EMSCRIPTEN__
+        ExNet_WebBackToMenu("Could not load the host's map. Please reconnect.");
+#else
+        bail2dos("Could not load the host's map. Please reconnect.");
+#endif
+        return level;
+    }
+    if (s_initialMap.size || s_initialLevel >= 0)
+    {
+        bUserMap = s_initialMap.size != 0;
+        Bstrncpyz(gUserMapFilename, s_initialMap.name, BMAX_PATH);
+        if (bUserMap)
+            LOG_F(INFO, "Exhumed: starting on the host's map %s", gUserMapFilename);
+        else
+            LOG_F(INFO, "Exhumed: starting on the host's level %d", s_initialLevel);
+        return bUserMap ? 1 : s_initialLevel;
+    }
+    return level;
 }
 
 // ---------------------------------------------------------------------------
@@ -2995,7 +3034,7 @@ struct ExJoinHost
 
     void prepare(int slot)
     {
-        ExNet_SendGameFiles(slot);
+        ExNet_SendGameFiles(slot, levelnum);
         s_lateAssetsSent = 1;
         LOG_F(INFO, "Exhumed net: staged client received game files; waiting for snapshot readiness");
     }
@@ -3347,6 +3386,10 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
         bail2dos("Exhumed supports at most %d network players", kMaxPlayers);
 
     s_enabled       = 1;
+    s_filesDone     = 0;
+    s_initialLevel  = -1;
+    s_initialMap    = {};
+    NNB_XferInClear(&s_recv.in);
     s_rosterReady   = 0;
     s_activePlayers = 0;
     s_hostSpectates = 0;
@@ -4618,6 +4661,8 @@ int ExNet_MoveFrames(int wallClockFrames)
     {
         // Every machine stops at this same tick and goes to the level.
         LOG_F(INFO, "Exhumed net: going to level %d at tick %u", s_levelTo, s_netTick);
+        bUserMap = false;
+        gUserMapFilename[0] = 0;
         levelnew = levelnum = (short)s_levelTo;
         s_levelTick = UINT32_MAX;
         return 0;

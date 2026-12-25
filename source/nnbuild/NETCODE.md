@@ -2285,6 +2285,16 @@ and its chunks at once through `NNB_SendFile`/`NNB_RecvFile*` in
 with it. `tests/netfile/run.sh` checks a `--netfile` arriving intact for a
 late joiner in Shadow Warrior, Blood, Redneck Rampage and Exhumed;
 `DUKE_LEVEL="-map ..." tests/duke/rejoin.sh` does it for Duke's user maps.
+
+Shadow Warrior and PowerSlave send the selected map's basename, size
+and checksum from the same offer used for the transfer. Host directory
+names stay on the host. A PowerSlave client checks the selected map
+before the first frame, even when it already had a local copy. The
+file completion marker carries either the numbered level in one extra
+byte or the selected map's offer. An older host sends just the marker.
+Switching to a numbered level clears the previous user map on the same
+tick for all players.
+
 Blood also sends the user map the match plays (`netSendUserMap`): to every
 player when the host's `map <file>` changes level, and to each joiner after
 the `--netfile` files. Its `map` and `changelevel` share one network path

@@ -239,6 +239,7 @@ const char *Net_GetMasterAddr(void);          // masterserver for the browser (-
 bool SW_DownloadProgress(char *out, size_t capacity);
 void SW_DrawNetworkMapStatus(int level, int y = 170, const char *status = nullptr);
 void SW_ClearNetworkUserMap();
+void SW_JoinFailed(char const *reason);
 bool Net_JoinServerBrowser(const char *serverAddr);
 bool SW_HostFromMenu(int port);
 void SW_CaptureMenuLaunch(int argc, char const * const *argv);
@@ -266,7 +267,6 @@ void  Net_BrowserJoinCancel(void);
 void Net_SetAutoJoin(const char *masterAddr); // -joinlobby: query+join first server
 int  Net_ResolveAutoJoin(void);               // returns 1 + fills s_autoJoinServer if a server was picked
 void Net_AddNetFile(const char *path);        // host: offer this file to joiners (-netfile)
-void Net_SendFile(int slot, const char *name, int fileIndex, int fileTotal);
 void Net_SendGameFiles(int slot);             // host: stream all offered files + usermap to joiners
 bool SW_SetPlayerName(const char *name);
 void InitNetVars(void);

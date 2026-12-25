@@ -325,20 +325,40 @@ The opponent moved into the previous camera position and the eye jumped
 speed and clearance. It also checks a head-on charge at 180 ms RTT, a
 disconnect during a correction, and movement away from a deep overlap.
 
-For Duke, Ion Fury and Redneck Rampage the contact script creates a
-room with the two players facing one another. The client presses
+The contact script creates a room with the two players facing one
+another in each game. The client presses
 forward while the host approaches. The test pairs the camera with the
 displayed opponent on every frame. At 240 FPS on IOD2 the camera
 previously jumped by a full tick when a correction ended against the
 opponent's latest simulation position. The test rejects visible tick
 rewinds and steps over 64 units at more than 12 units per millisecond
 near the other player.
+Shadow Warrior and PowerSlave also have to download the map from a
+long host path, open the correct file on the first frame and stay in
+sync. Shadow Warrior needs the full game for custom maps. Set
+`PR_SW_RULES=2,3,0,1,0,0,0,0,0,1` to test the fallback for a missing
+second cooperative start. With the default deathmatch rules, set
+`NNB_HOST_BIN` to a 1.0.73 executable to check recovery of the full
+map name from an older host's file transfer.
 
 ```sh
 export PR_SCRIPT=contact PR_FPS=240 PR_DELAYS="60 100" PR_JITTER=20 PR_LOSS=1
 NNB_FURY="/path/to/Ion Fury Aftershock" bash tests/sw/prediction.sh ionfury
 NNB_GRP=/path/to/DUKE3D.GRP bash tests/sw/prediction.sh duke
 NNB_DATA=/path/to/build247/data bash tests/sw/prediction.sh rr
+NNB_DATA=/path/to/build247/data bash tests/sw/prediction.sh exhumed
+NNB_DATA=/path/to/build247/data bash tests/sw/prediction.sh blood
+NNB_SW_DATA=/path/to/shadow-warrior bash tests/sw/prediction.sh sw
+NNB_NAM=/path/to/nam bash tests/sw/prediction.sh nam
+NNB_WW2GI=/path/to/ww2gi bash tests/sw/prediction.sh ww2gi
+```
+
+Start a PowerSlave server on a loose map, remove two players during the
+switch to level 2, admit a new player, then return to level 1.
+
+```sh
+NNB_DATA=/path/to/build247/data STOP=rotate ROTATE_USERMAP=1 ROTATE_EARLY=2 \
+  bash tests/statestream/run.sh exhumed shutdown
 ```
 
 A hard landing on Redneck's first level temporarily locks movement and

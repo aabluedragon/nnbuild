@@ -5,6 +5,7 @@ start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
 Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--swing|--rr-swing|--fury-pit]
+       room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
@@ -19,7 +20,7 @@ import struct, sys
 HALF = 32000            # the room reaches this far from its middle each way
 STARTS = [(-6000, -6000), (6000, -6000), (6000, 6000), (-6000, 6000)]
 card_test = sys.argv[2:] == ["--card"]
-contact = sys.argv[2:] in (["--contact"], ["--rr-contact"])
+contact = sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
 pit = sys.argv[2:] == ["--fury-pit"]
 wall_test = card_test or contact or pit or sys.argv[2:] == ["--wall"]
 rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"], ["--rr-swing"], ["--rr-contact"])
@@ -49,10 +50,10 @@ def wall(x, y, point2, other=-1, sect=-1):
     # xrepeat, yrepeat, xpanning, ypanning, lotag, hitag, extra
     return struct.pack("<iihhhhhhbBBBBBhhh", x, y, point2, other, sect, 0, WALL, 0, 0, 0, 8, 8, 0, 0, 0, 0, -1)
 
-def sprite(x, y, picnum, ang=0, sect=0, lotag=0, z=FLOOR):
+def sprite(x, y, picnum, ang=0, sect=0, lotag=0, z=FLOOR, hitag=0):
     # x, y, z, cstat, picnum, shade, pal, clipdist, filler, xrepeat, yrepeat,
     # xoffset, yoffset, sectnum, statnum, ang, owner, xvel, yvel, zvel, lotag, hitag, extra
-    return struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, z, 0, picnum, 0, 0, 32, 0, 32, 32, 0, 0, sect, 0, ang, -1, 0, 0, 0, lotag, 0, -1)
+    return struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, z, 0, picnum, 0, 0, 32, 0, 32, 32, 0, 0, sect, 0, ang, -1, 0, 0, 0, lotag, hitag, -1)
 
 if swing:
     start = (-232, -196)
@@ -97,7 +98,12 @@ corners = [(-HALF, -HALF), (HALF, -HALF), (HALF, HALF), (-HALF, HALF)]   # clock
 sprites = []
 for n, (x, y) in enumerate(STARTS):
     if contact:
-        sprites.append(sprite(x, y, APLAYER, ang=n * 1024))
+        if sys.argv[2] == "--sw-contact":
+            sprites.append(sprite(x, y, 2307, ang=n * 1024, lotag=n, hitag=42))  # ST1, multiplayer start
+        elif sys.argv[2] == "--exhumed-contact":
+            sprites.append(sprite(x, y, 0, ang=n * 1024, lotag=62))
+        else:
+            sprites.append(sprite(x, y, APLAYER, ang=n * 1024))
         continue
     sprites.append(sprite(x, y, APLAYER, ang=0 if wall_test or launch else (n * 512 + 256) & 2047))
     if launch:
@@ -119,7 +125,7 @@ if pit:
     # every player standing below it must remain intact.
     sprites.append(sprite(0, 0, 1, lotag=102, z=-(96 << 8)))
 # Pistol ammunition all over the middle of the room, for whoever comes by.
-if not rr_test and not launch and not pit:
+if not rr_test and not launch and not pit and not contact:
     for gx in range(-9000, 9001, 1500):
         for gy in range(-9000, 9001, 1500):
             sprites.append(sprite(gx, gy, AMMO))

@@ -2810,8 +2810,8 @@ int Exhumed_app_main(int argc, char const* const* argv)
 
     if (ExNet_Enabled())
     {
-        ExNet_SendGameFiles(-1);        // host streams --netfile GRPs + the usermap
-        ExNet_ReceiveGameFiles();       // joiner blocks here until they have landed
+        ExNet_SendGameFiles(-1, forcelevel);
+        forcelevel = ExNet_ReceiveGameFiles(forcelevel);
 
         doTitle = kFalse;
         stopTitle = kTrue;

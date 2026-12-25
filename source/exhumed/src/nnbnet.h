@@ -52,8 +52,8 @@ extern int g_exItemsRespawn;                   // the match's choice (the host's
 void ExNet_Connect(int argc, char const * const *argv, int firstnet);
 int  ExNet_Enabled(void);                      // nonzero once >1 player is connected
 int  ExNet_IsServer(void);                     // this machine is the mmulti master
-void ExNet_SendGameFiles(int slot);            // host: stream --netfile files + the usermap
-void ExNet_ReceiveGameFiles(void);             // joiner: block until the host's files land
+void ExNet_SendGameFiles(int slot, int level); // host: stream files, then identify the selected level
+int ExNet_ReceiveGameFiles(int level);         // joiner: mount the files and return the host's level
 // A client which connected after the host entered a level waits here for the
 // host's EXSN image. On success the current world is restored and normal
 // new-level construction must be skipped.
