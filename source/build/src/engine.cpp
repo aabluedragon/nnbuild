@@ -1530,6 +1530,31 @@ static char smostwalltype[MaxSavedSpans];
 static int32_t smostwall[MaxSavedSpans], smostwallcnt = -1;
 static SmostIndex<MaxSavedSpans> smostIndex;
 
+// A solid wall can hide the entire sprite. A portal clips one edge of
+// the visible span. Sprite and mask passes share the same clipping rules.
+template <typename T>
+static inline bool clipSavedWall(int i, int j, int left, int right, int first, int last, T *upper, T *lower)
+{
+    if (left > right)
+        return false;
+    int const count = right - left + 1;
+    if (smostwalltype[i] == 0)
+    {
+        if (left == first && right == last)
+            return true;
+        Bmemset(lower + left, 0, count * sizeof(T));
+    }
+    else
+    {
+        auto const *saved = smost + (smoststart[i] + left - xb1[j]);
+        if (smostwalltype[i] == 1)
+            clipSavedSpan<true>(upper + left, saved, count);
+        else
+            clipSavedSpan<false>(lower + left, saved, count);
+    }
+    return false;
+}
+
 static vec3_t spritesxyz[MAXSPRITESONSCREEN + 1];
 
 int32_t xdimen = -1, xdimenrecip, halfxdimen, xdimenscale, xdimscale;
@@ -5558,7 +5583,7 @@ static void classicDrawSprite(int32_t snum)
     if (sectnum < 0 || bad_tspr(tspr))
         return;
 
-    int32_t x1, y1, x2, y2, i, j, k, x;
+    int32_t x1, y1, x2, y2, i, j, x;
     int32_t z, zz, z1, z2, xp1, yp1, xp2, yp2;
     int32_t dax, day, dax1, dax2, y;
     int32_t vtilenum = 0;
@@ -5783,45 +5808,8 @@ static void classicDrawSprite(int32_t snum)
                         if (dalx2 < lx) dalx2 = lx;
                         if (darx2 > rx) darx2 = rx;
 
-                        switch (smostwalltype[i])
-                        {
-                        case 0:
-                            if (dalx2 <= darx2)
-                            {
-                                if ((dalx2 == lx) && (darx2 == rx)) return;
-                                //clearbufbyte(&dwall[dalx2],(darx2-dalx2+1)*sizeof(dwall[0]),0L);
-                                for (k=dalx2; k<=darx2; k++) swall[k] = 0;
-                            }
-                            break;
-                        case 1:
-                            k = smoststart[i] - xb1[j];
-                            x = dalx2;
-#ifdef CLASSIC_SLICE_BY_4
-                            for (; x<=darx2-2; x+=2)
-                            {
-                                if (smost[k+x] > lwall[x]) lwall[x] = smost[k+x];
-                                if (smost[k+x+1] > lwall[x+1]) lwall[x+1] = smost[k+x+1];
-                            }
-#endif
-                            for (; x<=darx2; x++)
-                                if (smost[k+x] > lwall[x]) lwall[x] = smost[k+x];
-                            break;
-                        case 2:
-                            k = smoststart[i] - xb1[j];
-                            x = dalx2;
-#ifdef CLASSIC_SLICE_BY_4
-                            for (; x<=darx2-4; x+=4)
-                            {
-                                if (smost[k+x] < swall[x]) swall[x] = smost[k+x];
-                                if (smost[k+x+1] < swall[x+1]) swall[x+1] = smost[k+x+1];
-                                if (smost[k+x+2] < swall[x+2]) swall[x+2] = smost[k+x+2];
-                                if (smost[k+x+3] < swall[x+3]) swall[x+3] = smost[k+x+3];
-                            }
-#endif
-                            for (; x<=darx2; x++)
-                                if (smost[k+x] < swall[x]) swall[x] = smost[k+x];
-                            break;
-                        }
+                        if (clipSavedWall(i, j, dalx2, darx2, lx, rx, lwall, swall))
+                            return;
                     }
                 }
             }
@@ -5833,50 +5821,13 @@ static void classicDrawSprite(int32_t snum)
                 j = smostwall[i];
                 if ((xb1[j] > rx) || (xb2[j] < lx)) continue;
                 if ((yp <= yb1[j]) && (yp <= yb2[j])) continue;
-                if (spritewallfront(tspr,(int32_t)thewall[j]) && ((yp <= yb1[j]) || (yp <= yb2[j]))) continue;
+                if ((yp <= yb1[j] || yp <= yb2[j]) && spritewallfront(tspr, thewall[j])) continue;
 
                 const int32_t dalx2 = max(xb1[j],lx);
                 const int32_t darx2 = min(xb2[j],rx);
 
-                switch (smostwalltype[i])
-                {
-                case 0:
-                    if (dalx2 <= darx2)
-                    {
-                        if ((dalx2 == lx) && (darx2 == rx)) return;
-                        //clearbufbyte(&swall[dalx2],(darx2-dalx2+1)*sizeof(swall[0]),0L);
-                        for (x=dalx2; x<=darx2; x++) swall[x] = 0;
-                    }
-                    break;
-                case 1:
-                    k = smoststart[i] - xb1[j];
-                    x = dalx2;
-#ifdef CLASSIC_SLICE_BY_4
-                    for (; x<=darx2-2; x+=2)
-                    {
-                        if (smost[k+x] > lwall[x]) lwall[x] = smost[k+x];
-                        if (smost[k+x+1] > lwall[x+1]) lwall[x+1] = smost[k+x+1];
-                    }
-#endif
-                    for (; x<=darx2; x++)
-                        if (smost[k+x] > lwall[x]) lwall[x] = smost[k+x];
-                    break;
-                case 2:
-                    k = smoststart[i] - xb1[j];
-                    x = dalx2;
-#ifdef CLASSIC_SLICE_BY_4
-                    for (; x<=darx2-4; x+=4)
-                    {
-                        if (smost[k+x] < swall[x]) swall[x] = smost[k+x];
-                        if (smost[k+x+1] < swall[x+1]) swall[x+1] = smost[k+x+1];
-                        if (smost[k+x+2] < swall[x+2]) swall[x+2] = smost[k+x+2];
-                        if (smost[k+x+3] < swall[x+3]) swall[x+3] = smost[k+x+3];
-                    }
-#endif
-                    for (; x<=darx2; x++)
-                        if (smost[k+x] < swall[x]) swall[x] = smost[k+x];
-                    break;
-                }
+                if (clipSavedWall(i, j, dalx2, darx2, lx, rx, lwall, swall))
+                    return;
             }
         }
 
@@ -6094,52 +6045,15 @@ draw_as_face_sprite:
             j = smostwall[i];
             if ((xb1[j] > rx) || (xb2[j] < lx)) continue;
             if ((yp <= yb1[j]) && (yp <= yb2[j])) continue;
-            if (spritewallfront(tspr,(int32_t)thewall[j]) && ((yp <= yb1[j]) || (yp <= yb2[j]))) continue;
+            if ((yp <= yb1[j] || yp <= yb2[j]) && spritewallfront(tspr, thewall[j])) continue;
 
             const int32_t dalx2 = max(xb1[j],lx);
             const int32_t darx2 = min(xb2[j],rx);
 
-            switch (smostwalltype[i])
-            {
-            case 0:
-                if (dalx2 <= darx2)
-                {
-                    if ((dalx2 == lx) && (darx2 == rx)) return;
-                    //clearbufbyte(&dwall[dalx2],(darx2-dalx2+1)*sizeof(dwall[0]),0L);
-                    for (k=dalx2; k<=darx2; k++) dwall[k] = 0;
-                }
-                break;
-            case 1:
-                k = smoststart[i] - xb1[j];
-                x = dalx2;
-#ifdef CLASSIC_SLICE_BY_4 // ok, this one is really by 2 ;)
-                for (; x<=darx2-2; x+=2)
-                {
-                    if (smost[k+x] > uwall[x]) uwall[x] = smost[k+x];
-                    if (smost[k+x+1] > uwall[x+1]) uwall[x+1] = smost[k+x+1];
-                }
-#endif
-                for (; x<=darx2; x++)
-                    if (smost[k+x] > uwall[x]) uwall[x] = smost[k+x];
-                if ((dalx2 == lx) && (darx2 == rx)) daclip |= 1;
-                break;
-            case 2:
-                k = smoststart[i] - xb1[j];
-                x = dalx2;
-#ifdef CLASSIC_SLICE_BY_4
-                for (; x<=darx2-4; x+=4)
-                {
-                    if (smost[k+x] < dwall[x]) dwall[x] = smost[k+x];
-                    if (smost[k+x+1] < dwall[x+1]) dwall[x+1] = smost[k+x+1];
-                    if (smost[k+x+2] < dwall[x+2]) dwall[x+2] = smost[k+x+2];
-                    if (smost[k+x+3] < dwall[x+3]) dwall[x+3] = smost[k+x+3];
-                }
-#endif
-                for (; x<=darx2; x++)
-                    if (smost[k+x] < dwall[x]) dwall[x] = smost[k+x];
-                if ((dalx2 == lx) && (darx2 == rx)) daclip |= 2;
-                break;
-            }
+            if (clipSavedWall(i, j, dalx2, darx2, lx, rx, uwall, dwall))
+                return;
+            if (dalx2 == lx && darx2 == rx)
+                daclip |= smostwalltype[i];
         }
 
         if (uwall[rx] >= dwall[rx])
@@ -6418,45 +6332,8 @@ draw_as_face_sprite:
                     if (dalx2 < sx1) dalx2 = sx1;
                     if (darx2 > sx2) darx2 = sx2;
 
-                    switch (smostwalltype[i])
-                    {
-                    case 0:
-                        if (dalx2 <= darx2)
-                        {
-                            if ((dalx2 == sx1) && (darx2 == sx2)) return;
-                            //clearbufbyte(&dwall[dalx2],(darx2-dalx2+1)*sizeof(dwall[0]),0L);
-                            for (k=dalx2; k<=darx2; k++) dwall[k] = 0;
-                        }
-                        break;
-                    case 1:
-                        k = smoststart[i] - xb1[j];
-                        x = dalx2;
-#ifdef CLASSIC_SLICE_BY_4
-                        for (; x<=darx2-2; x+=2)
-                        {
-                            if (smost[k+x] > uwall[x]) uwall[x] = smost[k+x];
-                            if (smost[k+x+1] > uwall[x+1]) uwall[x+1] = smost[k+x+1];
-                        }
-#endif
-                        for (; x<=darx2; x++)
-                            if (smost[k+x] > uwall[x]) uwall[x] = smost[k+x];
-                        break;
-                    case 2:
-                        k = smoststart[i] - xb1[j];
-                        x = dalx2;
-#ifdef CLASSIC_SLICE_BY_4
-                        for (; x<=darx2-4; x+=4)
-                        {
-                            if (smost[k+x] < dwall[x]) dwall[x] = smost[k+x];
-                            if (smost[k+x+1] < dwall[x+1]) dwall[x+1] = smost[k+x+1];
-                            if (smost[k+x+2] < dwall[x+2]) dwall[x+2] = smost[k+x+2];
-                            if (smost[k+x+3] < dwall[x+3]) dwall[x+3] = smost[k+x+3];
-                        }
-#endif
-                        for (; x<=darx2; x++)
-                            if (smost[k+x] < dwall[x]) dwall[x] = smost[k+x];
-                        break;
-                    }
+                    if (clipSavedWall(i, j, dalx2, darx2, sx1, sx2, uwall, dwall))
+                        return;
                 }
             }
         }
@@ -6807,27 +6684,8 @@ draw_as_face_sprite:
             const int32_t dalx2 = max(xb1[j],lx);
             const int32_t darx2 = min(xb2[j],rx);
 
-            switch (smostwalltype[i])
-            {
-            case 0:
-                if (dalx2 <= darx2)
-                {
-                    if ((dalx2 == lx) && (darx2 == rx)) return;
-                    //clearbufbyte(&dwall[dalx2],(darx2-dalx2+1)*sizeof(dwall[0]),0L);
-                    for (x=dalx2; x<=darx2; x++) dwall[x] = 0;
-                }
-                break;
-            case 1:
-                k = smoststart[i] - xb1[j];
-                for (x=dalx2; x<=darx2; x++)
-                    if (smost[k+x] > uwall[x]) uwall[x] = smost[k+x];
-                break;
-            case 2:
-                k = smoststart[i] - xb1[j];
-                for (x=dalx2; x<=darx2; x++)
-                    if (smost[k+x] < dwall[x]) dwall[x] = smost[k+x];
-                break;
-            }
+            if (clipSavedWall(i, j, dalx2, darx2, lx, rx, uwall, dwall))
+                return;
         }
 
         //sprite
@@ -7314,25 +7172,8 @@ static void renderDrawMaskedWall(int16_t damaskwallcnt)
         int lx = max(xb1[j],xb1[z]);
         int rx = min(xb2[j],xb2[z]);
 
-        switch (smostwalltype[i])
-        {
-        case 0:
-            if (lx <= rx)
-            {
-                if ((lx == xb1[z]) && (rx == xb2[z])) return;
-                //clearbufbyte(&dwall[lx],(rx-lx+1)*sizeof(dwall[0]),0L);
-                for (bssize_t x=lx; x<=rx; x++) dwall[x] = 0;
-            }
-            break;
-        case 1:
-            for (bssize_t x=lx, k = smoststart[i] - xb1[j]; x<=rx; x++)
-                if (smost[k+x] > uwall[x]) uwall[x] = smost[k+x];
-            break;
-        case 2:
-            for (bssize_t x=lx, k = smoststart[i] - xb1[j]; x<=rx; x++)
-                if (smost[k+x] < dwall[x]) dwall[x] = smost[k+x];
-            break;
-        }
+        if (clipSavedWall(i, j, lx, rx, xb1[z], xb2[z], uwall, dwall))
+            return;
     }
 
     //maskwall

@@ -200,6 +200,34 @@ static void testTileSheets()
     }
 }
 
+template<typename T>
+static void testClipSpan()
+{
+    T actual[96], expected[96];
+    int16_t edge[96];
+    for (int count = 0; count <= 83; ++count)
+        for (int offset = 0; offset < 8; ++offset)
+            for (int upper = 0; upper < 2; ++upper)
+            {
+                for (int j = 0; j < 96; ++j)
+                {
+                    edge[j] = int16_t((j * 17037 + 31) & 65535);
+                    actual[j] = expected[j] = T((j * 11413) % 120000 - 60000);
+                }
+                for (int j = 0; j < count; ++j)
+                {
+                    T &v = expected[offset + j];
+                    if (upper ? edge[3 + j] > v : edge[3 + j] < v)
+                        v = edge[3 + j];
+                }
+                if (upper)
+                    clipSavedSpan<true>(actual + offset, edge + 3, count);
+                else
+                    clipSavedSpan<false>(actual + offset, edge + 3, count);
+                assert(!memcmp(expected, actual, sizeof(actual)));
+            }
+}
+
 static void testVisibleSpans()
 {
     constexpr int n = 1025;
@@ -256,5 +284,7 @@ int main()
     testBunchHistory<float>();
     testBind();
     testTileSheets();
+    testClipSpan<int16_t>();
+    testClipSpan<int32_t>();
     testVisibleSpans();
 }

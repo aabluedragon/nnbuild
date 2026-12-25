@@ -102,3 +102,23 @@ public:
         return {starts[column(x2)], ends[column(x1)], depths[depth(y)], (count + 31) / 32, 0};
     }
 };
+
+// Saved coordinates are 16-bit. Some sprite paths use 32-bit accumulators,
+// so compare at the destination width. Constant-size groups let the compiler
+// use vector min/max without assuming that either buffer is aligned.
+template<bool Upper, typename T>
+static inline void clipSavedSpan(T *__restrict dst, int16_t const *__restrict saved, int count)
+{
+    int x = 0;
+    for (; x + 8 <= count; x += 8)
+        for (int j = x; j < x + 8; ++j)
+        {
+            T const a = dst[j], b = saved[j];
+            dst[j] = (Upper ? b > a : b < a) ? b : a;
+        }
+    for (; x < count; ++x)
+    {
+        T const a = dst[x], b = saved[x];
+        dst[x] = (Upper ? b > a : b < a) ? b : a;
+    }
+}
