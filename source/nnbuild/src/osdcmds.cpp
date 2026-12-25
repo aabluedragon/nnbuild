@@ -34,6 +34,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "netcontent.h"
 #include "serverlevel.h"
 #include "nnbvideomode.h"
+#include "nnbchangelevel.h"
 #include <ctype.h>
 #include <limits.h>
 
@@ -152,42 +153,23 @@ static int osdcmd_echo(const osdfuncparm_t *parm)
 
 static int osdcmd_changelevel(const osdfuncparm_t *parm)
 {
-    int volume=0,level;
-    char *p;
+    int volume, level;
+    if (!NNB_ParseChangeLevel(parm, VOLUMEONE, g_numVolumes, volume, level))
+        return OSDCMD_SHOWHELP;
 
-    if (!VOLUMEONE)
-    {
-        if (parm->numparms != 2) return OSDCMD_SHOWHELP;
-
-        volume = strtol(parm->parms[0], &p, 10) - 1;
-        if (p[0]) return OSDCMD_SHOWHELP;
-        level = strtol(parm->parms[1], &p, 10) - 1;
-        if (p[0]) return OSDCMD_SHOWHELP;
-    }
-    else
-    {
-        if (parm->numparms != 1) return OSDCMD_SHOWHELP;
-
-        level = strtol(parm->parms[0], &p, 10) - 1;
-        if (p[0]) return OSDCMD_SHOWHELP;
-    }
-
-    if (volume < 0) return OSDCMD_SHOWHELP;
-    if (level < 0) return OSDCMD_SHOWHELP;
-
-    if (!VOLUMEONE)
-    {
-        if (volume > g_numVolumes)
-        {
-            OSD_Printf("changelevel: invalid volume number (range 1-%d)\n",g_numVolumes);
-            return OSDCMD_OK;
-        }
-    }
-
-    if (level > MAXLEVELS || g_mapInfo[volume*MAXLEVELS+level].filename == NULL)
+    char const *const filename = g_mapInfo[volume * MAXLEVELS + level].filename;
+    if (!filename)
     {
         OSD_Printf("changelevel: invalid level number\n");
         return OSDCMD_SHOWHELP;
+    }
+
+    // A mod or demo can name a level without shipping its map. Keep
+    // everyone on the current board until we know the new one exists.
+    if (!testkopen(filename, VOLUMEONE))
+    {
+        OSD_Printf("changelevel: E%dL%d has no map here (%s)\n", volume + 1, level + 1, filename);
+        return OSDCMD_OK;
     }
 
     ud.m_volume_number = volume;

@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "menus.h"
 #include "osdcmds.h"
 #include "nnbvideomode.h"
+#include "nnbchangelevel.h"
 #include "osdcontrols.h"
 #include "osdfuncs.h"
 #include "savegame.h"
@@ -55,84 +56,25 @@ static inline int osdcmd_quit(osdcmdptr_t UNUSED(parm))
 
 static int osdcmd_changelevel(osdcmdptr_t parm)
 {
-    int32_t volume=0,level;
-    char *p;
+    int volume, level;
+    if (!NNB_ParseChangeLevel(parm, VOLUMEONE, g_volumeCnt, volume, level))
+        return OSDCMD_SHOWHELP;
 
-    if (!VOLUMEONE)
-    {
-        if (parm->numparms != 2) return OSDCMD_SHOWHELP;
-
-        volume = strtol(parm->parms[0], &p, 10) - 1;
-        if (p[0]) return OSDCMD_SHOWHELP;
-        level = strtol(parm->parms[1], &p, 10) - 1;
-        if (p[0]) return OSDCMD_SHOWHELP;
-    }
-    else
-    {
-        if (parm->numparms != 1) return OSDCMD_SHOWHELP;
-
-        level = strtol(parm->parms[0], &p, 10) - 1;
-        if (p[0]) return OSDCMD_SHOWHELP;
-    }
-
-    if (volume < 0) return OSDCMD_SHOWHELP;
-    if (level < 0) return OSDCMD_SHOWHELP;
-
-    if (!VOLUMEONE)
-    {
-        if (volume > g_volumeCnt)
-        {
-            OSD_Printf("changelevel: invalid volume number (range 1-%d)\n",g_volumeCnt);
-            return OSDCMD_OK;
-        }
-    }
-
-    if (level > MAXLEVELS || g_mapInfo[volume *MAXLEVELS+level].filename == NULL)
+    char const *const filename = g_mapInfo[volume * MAXLEVELS + level].filename;
+    if (!filename)
     {
         OSD_Printf("changelevel: invalid level number\n");
         return OSDCMD_SHOWHELP;
     }
 
-    if (numplayers > 1)
+    // A dedicated host with no other players still needs the server's
+    // map checks and roster handling, even after the last peer drops.
+    if (numplayers > 1 || g_netServer || g_netClient)
     {
-        // NNBuild: the host changes the level for every player.
         if (g_netServer)
             Net_ServerChangeLevel(volume, level);
         else
             OSD_Printf("changelevel: only the host changes the level\n");
-        /*
-        if (g_netServer)
-            Net_NewGame(volume,level);
-        else if (voting == -1)
-        {
-            ud.m_volume_number = volume;
-            ud.m_level_number = level;
-
-            if (g_player[myconnectindex].ps->i)
-            {
-                int32_t i;
-
-                for (i=0; i<MAXPLAYERS; i++)
-                {
-                    g_player[i].vote = 0;
-                    g_player[i].gotvote = 0;
-                }
-
-                g_player[myconnectindex].vote = g_player[myconnectindex].gotvote = 1;
-
-                voting = myconnectindex;
-
-                // NNBuild: the whole of the vote, as the menu sends it (the four
-                // bytes sent here were read as a full newgame_t)
-                Net_SendMapVoteInitiate();
-            }
-            if ((g_gametypeFlags[ud.m_coop] & GAMETYPE_PLAYERSFRIENDLY) && !(g_gametypeFlags[ud.m_coop] & GAMETYPE_TDM))
-                ud.m_noexits = 0;
-
-            M_OpenMenu(myconnectindex);
-            Menu_Change(MENU_NETWAITVOTES);
-        }
-        */
         return OSDCMD_OK;
     }
     if (g_player[myconnectindex].ps->gm & MODE_GAME)

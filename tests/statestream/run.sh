@@ -23,6 +23,7 @@
 #             disconnect and STOP=lobby quits before the first player.
 #             STOP=gather holds the first client for 24 seconds before
 #             filling the roster for a simultaneous four-slot start.
+#             STOP=rotate tests level changes across a slot handoff.
 #   skins   install a test ART on two clients, toggle the server policy and
 #           join with a third client without the pack. Set NNB_TEST_SKIN to
 #           exercise a local .art or .zip pack instead of generated frames.
@@ -212,33 +213,65 @@ check_slots() (
     filled=$pid
     expect filled "$entered"
     if [[ $mode == shutdown && $stop == rotate ]]; then
-        # A late join skips the first level barrier. After the first player
-        # disconnects, change maps, reuse that slot, then change back. Each
-        # surviving process has now counted a different number of maps.
+        # Rotate after losing a player, then reclaim the slot and switch
+        # back. The two clients joined on different levels. Only count
+        # states after that client's log announces the requested level.
+        local cmd=changelevel left='FILLED timed out' second='INFO[|] E1L2:' firstlevel='INFO[|] E1L1:'
+        case "$g" in
+            sw)
+                left='FILLED left the match'
+                second='Loading level [$]dozer[.]map'
+                firstlevel='Loading level [$]bullet[.]map';;
+            blood)
+                left='FILLED left the game'
+                cmd='changelevel 1'
+                second='level e1m2 started'
+                firstlevel='level e1m1 started';;
+            exhumed)
+                left='player 1 (disconnected|timed out), dropping at tick'
+                second='all players ready, starting level 2$'
+                firstlevel='all players ready, starting level 1$';;
+            rr) left='FILLED.*left the match';;
+            ionfury|nam|ww2gi) cmd='changelevel 1';;
+        esac
         expect_level() {
             local start=$SECONDS
-            until awk -v level="$2" -v entered="$entered" '
-                /all players ready, starting level/ { ready = ($NF == level) }
+            until awk -v after="$3" -v level="$2" -v entered="$entered" '
+                NR <= after { next }
+                $0 ~ level { ready = 1 }
                 ready && $0 ~ entered { ok = 1 }
                 END { exit !ok }' "$T/$1/out.txt"; do
-                if (( SECONDS - start > 10 )); then echo "$1 never played level $2"; exit 1; fi
+                # Shadow Warrior shows the score for ten seconds.
+                if (( SECONDS - start > 20 )); then echo "$1 never played $2"; exit 1; fi
                 sleep .2
             done
         }
-        join_cmd RESIDENT $((port + 2)) "$port"
-        launch resident "$B" -usecwd "${ma[@]}" "${join[@]}"
-        expect resident "$entered"
+        local before after
+        if [[ $g != rr ]]; then
+            join_cmd RESIDENT $((port + 2)) "$port"
+            launch resident "$B" -usecwd "${ma[@]}" "${join[@]}"
+            expect resident "$entered"
+            before=$(wc -l < "$T/resident/out.txt")
+        fi
         kill "$filled"
-        expect host 'player 1 (disconnected|timed out), dropping at tick'
+        expect host "$left"
         sleep .5
-        printf 'changelevel 2\n' >&"$ctl"
-        expect_level resident 2
+        printf '%s 2\n' "$cmd" >&"$ctl"
+        if [[ $g == rr ]]; then
+            # The demo names a second map that it doesn't contain. Even
+            # with nobody left, the host must stay in the running match.
+            expect host 'E1L2 has no map here' 4
+        else
+            expect_level resident "$second" "$before"
+        fi
         join_cmd RETURNED $((port + 1)) "$port"
         launch returned "$B" -usecwd "${ma[@]}" "${join[@]}"
         expect returned "$entered"
-        printf 'changelevel 1\n' >&"$ctl"
-        expect_level resident 1
-        expect_level returned 1
+        after=$(wc -l < "$T/returned/out.txt")
+        if [[ $g != rr ]]; then before=$(wc -l < "$T/resident/out.txt"); fi
+        printf '%s 1\n' "$cmd" >&"$ctl"
+        expect_level returned "$firstlevel" "$after"
+        if [[ $g != rr ]]; then expect_level resident "$firstlevel" "$before"; fi
         if grep -aiqE 'barrier timed out|player 2 (timed out|disconnected), dropping|[1-9][0-9]* ticks (of players )?differed' "$T"/*/out.txt; then exit 1; fi
         printf 'quit\n' >&"$ctl"
         stopped
@@ -303,10 +336,6 @@ run() {   # <game> <mode>
     esac
     if [[ $mode == queue && ( $g == rr || $g == blood ) ]]; then
         echo "SKIP $g queue: separate transport"
-        return
-    fi
-    if [[ $mode == shutdown && ${STOP:-} == rotate && $g != exhumed ]]; then
-        echo "SKIP $g rotate: PowerSlave level numbers and console commands"
         return
     fi
     T="$WORK/$g-$mode-$(date +%H%M%S)"; rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
