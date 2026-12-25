@@ -8,6 +8,24 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Across all games, a late network update no longer pulls the camera
+  back before the next simulation tick. Other players move more
+  smoothly when several updates arrive together, especially as they stop.
+- Running into another player now gives a smoother stop. Shadow Warrior
+  and Redneck Rampage also recheck your pending moves when someone
+  steps into your path.
+- Shadow Warrior gives joining co-op players a separate start on maps
+  that have multiplayer starts but lack extra co-op starts.
+- Shadow Warrior and PowerSlave verify the host's map before play.
+  PowerSlave starts on the host's chosen level even when the client
+  selected a different one. Shadow Warrior can join a host whose map
+  lives deep in a folder, including hosts running 1.0.73.
+- Blood, Shadow Warrior and PowerSlave accept game files only from
+  the host. A slow PowerSlave download can finish while it is still
+  making progress.
+
+## Also in 1.0.73
+
 - Restarting a client on the same connection no longer leaves an old
   session in the way. A queued player can also take a vacated PowerSlave
   slot without being removed by the previous player's disconnect.
@@ -27,5 +45,5 @@ before 1.0.0, and every later release contains everything they had.
 - Hit registration diagnostics count shots made in the match once,
   excluding speculative replays on the client.
 
-Network protocol 22 stays compatible with 1.0.69 through 1.0.72.
+Network protocol 22 stays compatible with 1.0.69 through 1.0.73.
 Update both the server and clients for all of these fixes.
