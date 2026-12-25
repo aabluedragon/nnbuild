@@ -8,6 +8,18 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Multiplayer rockets and thrown weapons keep their launch position when
+  a slow frame or state update skips the original firing tick. A delayed
+  input can move a shot to a later tick without restarting its flight.
+- Duke RPG smoke follows the rocket on screen. Receiving a snapshot
+  during a shot no longer adds a second copy of the same puff.
+- Fixed a Blood rocket jumping back toward the player at a linked
+  ceiling. The client checks the flight in both rooms.
+- Shadow Warrior stars now follow the same movement schedule as the
+  game, including throws made just after the missile update.
+
+## Also in 1.0.77
+
 - Fixed a script error when a dedicated server changes maps in Ion Fury
   and Aftershock. A screen sound still counts in the simulation. Only a
   viewer with a player slot needs the playback event.
@@ -71,5 +83,5 @@ before 1.0.0, and every later release contains everything they had.
 - Hit registration diagnostics count shots made in the match once,
   excluding speculative replays on the client.
 
-Network protocol 22 stays compatible with 1.0.69 through 1.0.76.
+Network protocol 22 stays compatible with 1.0.69 through 1.0.77.
 Update both the server and clients for all of these fixes.
