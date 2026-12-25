@@ -58,6 +58,7 @@ extern "C"
 // kind: 0 picks one, 1 WebRTC, 2 WebTransport, 3 a WebSocket bridge used for tests.
 void nnb_webnet_open(const char *host, int port, int kind, const unsigned char *rtcCertHash,
                      const unsigned char *wtCertHashes, int wtCertHashCount);
+int nnb_webnet_state(void);
 int nnb_webnet_send(const void *data, int size);
 int nnb_webnet_recv(void *data, int capacity);   // one datagram, or 0
 }
@@ -87,29 +88,6 @@ static int webKind = -1;                 // which kind of connection was asked f
 static uint16_t webNextNumber;
 static webnet_frag_receiver *webPieces;  // made when the first cut-up datagram arrives
 static int webHostKnown;                 // the host has said what kind of program it is, and it is ours
-static uint64_t webLastHello;
-
-// Nothing of the game is sent until the host has said that it is the same
-// kind of program as this one, 32-bit or 64-bit (webnet_frag.h). Until then
-// the question is repeated; enet keeps offering its first packet, so nothing
-// is lost by dropping it here.
-static int webclient_send(const char *buf, int len)
-{
-    if (!webHostKnown)
-    {
-        uint64_t const now = net_clock_ms();
-        if (now - webLastHello >= 150)
-        {
-            uint8_t const hello = WEBNET_FRAG_HELLO;
-            if (nnb_webnet_send(&hello, 1))
-                webLastHello = now;
-        }
-        return 0;
-    }
-
-    return webnet_frag_send(&webNextNumber, buf, (size_t)len,
-                            [](const uint8_t *out, size_t length) { nnb_webnet_send(out, (int)length); });
-}
 
 #ifdef __EMSCRIPTEN__
 void mmulti_webrestart(const char *what, const char *value)
@@ -134,7 +112,7 @@ static int webclient_read(char *dabuf, int bufsiz)
 
         int got = 0;
         auto const take = [&](const uint8_t *game, size_t length) {
-            if ((int)length <= bufsiz)
+            if (length && (int)length <= bufsiz)
             {
                 memcpy(dabuf, game, length);
                 got = (int)length;
@@ -219,7 +197,26 @@ static void webclient_open(const char *spec, int defaultPort)
     const unsigned char *rtc, *wt;
     int count;
     mmulti_webcerts(&rtc, &wt, &count);
+    webHostKnown = 0;
     nnb_webnet_open(host, port, webKind < 0 ? 0 : webKind, rtc, wt, count);
+
+    // The browser may need to try both WebTransport and WebRTC. Keep
+    // yielding until one has delivered the host's greeting. Only then can
+    // we check snapshot compatibility and start the game's ENet timeout.
+    uint64_t const opened = net_clock_ms();
+    while (nnb_webnet_state() == 1 && net_clock_ms() - opened < 20000)
+    {
+        if (EM_ASM_INT({ return Module['nnbCancelJoin'] ? 1 : 0; }))
+            mmulti_webrestart("menu", "");
+        nnb_webWait(8);
+    }
+    if (EM_ASM_INT({ return Module['nnbCancelJoin'] ? 1 : 0; }))
+        mmulti_webrestart("menu", "");
+    if (nnb_webnet_state() == 2)
+        webclient_read(nullptr, 0);
+    if (!webHostKnown)
+        mmulti_webrestart("menu", "Could not connect to the server.");
+    EM_ASM({ if (Module['nnbJoinTransport']) Module['nnbJoinTransport'](null); });
 }
 
 // The page's connection as enet's socket (enet.cpp): one connection to the
@@ -232,7 +229,8 @@ void webclient_enet_open(const char *spec, int defaultPort, int kind)
 
 int webclient_enet_send(const void *data, int size)
 {
-    return webclient_send((const char *)data, size);
+    return webnet_frag_send(&webNextNumber, data, (size_t)size,
+                            [](const uint8_t *out, size_t length) { nnb_webnet_send(out, (int)length); });
 }
 
 int webclient_enet_read(void *data, int capacity)

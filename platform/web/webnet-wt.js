@@ -147,9 +147,18 @@ function nnbWebTransportConnect(host, port, certHashes, timeoutMs) {
             } catch (error) { /* not adjustable in this browser */ }
 
             // Newer browsers hand out writers with createWritable(); older ones have one fixed stream.
-            const writable = datagrams.writable || datagrams.createWritable();
-            writer = writable.getWriter();
-            const reader = datagrams.readable.getReader();
+            let reader;
+            try {
+                const writable = datagrams.writable || datagrams.createWritable();
+                writer = writable.getWriter();
+                reader = datagrams.readable.getReader();
+            } catch (error) {
+                // Some browsers expose WebTransport without usable datagram
+                // streams. Let the caller try WebRTC without waiting.
+                finish(error);
+                connection.close();
+                return;
+            }
 
             (function read() {
                 reader.read().then(function (result) {

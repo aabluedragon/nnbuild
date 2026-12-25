@@ -1,5 +1,9 @@
 # Tests for players in a web browser
 
+Run `node --test tests/webnet/transport.mjs` to check the browser's
+transport selection, including a connection that opens but drops game
+datagrams, a late reply from a previous join, and forced transport choices.
+
 A host takes players from web browsers over WebTransport and WebRTC on its
 game port (`source/build/include/webnet.h`, `source/nnbuild/NETCODE.md` §7d).
 These tests cover that at three levels. None of them runs as part of the
@@ -155,6 +159,12 @@ WEB_GAME=exhumed NNB_GRP=/path/to/STUFF.DAT tests/webnet/game/web_solo.sh
 J="wait:logLines.some(l=>/You joined the game/.test(l)):120"
 MP_NATIVE=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh try wt -- \
     "$J" hold:w:2 hold:Mouse0:1 s20 syncdump reload "$J" hold:w:2 s12 syncdump
+
+# Delay WebTransport beyond Blood's five-second game timeout. A player
+# should still join because the timeout starts after the host answers.
+WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh try wt -- \
+    'init:window.WebTransport=class extends WebTransport {get ready(){return super.ready.then(()=>new Promise(r=>setTimeout(r,6400)))}}' \
+    "$J" hold:w:2 s5
 ```
 
 For Redneck Rampage wait for `Joined the match on` instead, and leave out

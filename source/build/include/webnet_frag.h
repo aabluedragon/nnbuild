@@ -16,12 +16,10 @@
 //                you?", asked when its connection opens. From the host: the
 //                answer, two more bytes: the size of a pointer in the host
 //                program (4 or 8), and 1 if the match is already running, 0
-//                if the host is still waiting for its players. A player can
-//                only join a running match on a host of its own kind (the
-//                match's state is sent as a saved game, and those differ), and
-//                the web version comes as both kinds. Asking first lets the
-//                page load the right one, or give up, before it takes a
-//                player's place in the match.
+//                if the host is still waiting for its players. Games with
+//                portable snapshots accept either pointer size. The lobby
+//                can append a ping number to its question. Hosts supporting
+//                this option append the same byte to their answer.
 //
 // Pieces can be lost or arrive out of order, like any datagram. A datagram
 // with a missing piece is given up when newer ones have pushed it out; the

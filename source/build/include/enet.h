@@ -1024,6 +1024,7 @@ extern "C" {
 #endif
 #ifdef __EMSCRIPTEN__
     void enet_web_set_host(ENetAddress *address, const char *name);
+    void enet_web_prepare(ENetAddress *address);
     int enet_web_send(ENetAddress *address, ENetBuffer *buffers, size_t bufferCount);
     int enet_web_receive(ENetAddress *address, ENetBuffer *buffers, size_t bufferCount);
     int enet_web_wait(enet_uint32 *condition, enet_uint64 timeout);
@@ -4667,6 +4668,12 @@ extern "C" {
         if (currentPeer >= &host->peers[host->peerCount]) {
             return NULL;
         }
+
+        #ifdef __EMSCRIPTEN__
+        // Finish negotiating the browser transport before starting ENet's
+        // connect and retransmission timers.
+        enet_web_prepare(address);
+        #endif
 
         currentPeer->channels = (ENetChannel *) enet_malloc(channelCount * sizeof(ENetChannel));
         if (currentPeer->channels == NULL) {

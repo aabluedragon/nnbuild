@@ -610,14 +610,27 @@ function addLog(line) {
   if (logEl.classList.contains('show')) { logEl.textContent = logLines.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
 }
 
-function joinQueue(position) {
+function joinTransport(name) {
   if (!joinAddress || !started || Module.nnbCancelJoin) return;
-  $('leaveQueue').hidden = !position;
-  overlay.hidden = !position;
-  if (!position) {
+  const ready = name === null;
+  $('leaveQueue').hidden = ready || !name;
+  $('leaveQueue').textContent = 'Cancel';
+  overlay.hidden = ready;
+  if (ready) {
     $('canvas').focus();
     return;
   }
+  choices.hidden = true;
+  progress(null);
+  setStatus('Connecting to ' + joinAddress + (name ? ' via ' + name : '') + '…');
+}
+
+function joinQueue(position) {
+  if (!joinAddress || !started || Module.nnbCancelJoin) return;
+  if (!position) { joinTransport(null); return; }
+  $('leaveQueue').hidden = false;
+  $('leaveQueue').textContent = 'Leave queue';
+  overlay.hidden = false;
   choices.hidden = true;
   progress(null);
   const place = position === 1 ? 'You’re next in line.' : 'You’re number ' + position + ' in line.';
@@ -626,7 +639,7 @@ function joinQueue(position) {
 $('leaveQueue').onclick = () => {
   Module.nnbCancelJoin = true;
   $('leaveQueue').hidden = true;
-  setStatus('Leaving the queue…');
+  setStatus('Returning to the menu…');
 };
 
 function showJoinProgress(line) {
@@ -879,6 +892,7 @@ function maybeStart() {
     const kinds = { rtc: 1, webrtc: 1, wt: 2, webtransport: 2, bridge: 3 };
     const kind = kinds[(params.get('net') || '').toLowerCase()] || 0;
     Module.nnbNetKind = kind;      // for a game that has no /w<n> (Blood, Redneck Rampage)
+    if (!demoUrl) joinTransport('');
     args.push(...game.join(joinAddress, kind));
   }
   if (demoUrl) {
@@ -1681,6 +1695,7 @@ var Module = {
   nnbRefreshRate: () => refreshRate,
   nnbRestart: restart,
   nnbJoinQueue: joinQueue,
+  nnbJoinTransport: joinTransport,
   // The game's own full screen setting (VIDEO SETUP) asks the page for it.
   nnbFullscreen: on => setFullscreen(!!on),
   // Whether the 32-bit or the 64-bit build of the program can be run here:

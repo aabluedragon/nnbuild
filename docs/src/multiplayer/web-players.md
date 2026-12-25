@@ -24,8 +24,13 @@ host has to provide, and the limits.
    `203.0.113.10`, and press <kbd>Enter</kbd>. Add the port when the host does
    not use 23513: `203.0.113.10:1337`.
 
-The page loads again and joins. If it cannot connect within about 16 seconds
-it returns to the menu and says so.
+The page shows the server and connection method while it joins. Choose
+**Cancel** to return to the menu. If the attempts fail, the menu shows why.
+
+On an updated server running Duke Nukem 3D, Ion Fury, Aftershock, NAM,
+World War II GI, Shadow Warrior or PowerSlave, you can wait for a place
+in a full match. The page shows your position and joins automatically
+when a slot opens. Choose **Leave queue** to go back to the menu.
 
 A link can do the same. Add `?join=<address>` to the address of the page:
 
@@ -102,7 +107,11 @@ unordered packets, and a host answers both on its game port:
 | Kind | What it is |
 | --- | --- |
 | **WebTransport** | Datagrams over QUIC. Tried first. |
-| **WebRTC** | A data channel, unordered and without retransmission. Tried when WebTransport does not connect. |
+| **WebRTC** | A data channel, unordered and without retransmission. Available when you join by IP address. |
+
+With automatic selection, the browser tries WebRTC if WebTransport fails
+or the server hasn't replied within 1.2 seconds. It keeps the first connection
+that returns a game datagram. Only that connection can join the match.
 
 Either way the browser connects straight to the host. There is no relay, no
 signalling server and nothing to install on either side.

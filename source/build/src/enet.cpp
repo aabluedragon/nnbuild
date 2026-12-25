@@ -265,19 +265,22 @@ void enet_web_set_host(ENetAddress *address, const char *name)
     ((uint32_t *)&address->host.s6_addr)[3] = ENET_HOST_TO_NET_32(0x7f000001);
 }
 
+void enet_web_prepare(ENetAddress *address)
+{
+    if (webOpen || !address || !webHostName[0])
+        return;
+    // The kind of connection: 0 whichever works, 1 WebRTC, 2 WebTransport,
+    // 3 a WebSocket bridge for tests (the page's ?net=).
+    int const kind = EM_ASM_INT({ return Module['nnbNetKind'] | 0; });
+    webHostAddress = *address;
+    webclient_enet_open(webHostName, address->port, kind);
+    webOpen = 1;
+}
+
 int enet_web_send(ENetAddress *address, ENetBuffer *buffers, size_t bufferCount)
 {
-    if (!address || !webHostName[0])
+    if (!address || !webOpen)
         return 0;
-    if (!webOpen)
-    {
-        // The kind of connection: 0 whichever works, 1 WebRTC, 2 WebTransport,
-        // 3 a WebSocket bridge for tests (the page's ?net=).
-        int const kind = EM_ASM_INT({ return Module['nnbNetKind'] | 0; });
-        webHostAddress = *address;
-        webclient_enet_open(webHostName, address->port, kind);
-        webOpen = 1;
-    }
 
     uint8_t datagram[ENET_PROTOCOL_MAXIMUM_MTU];
     size_t const size = enet_webnet_gather(buffers, bufferCount, datagram, sizeof(datagram));

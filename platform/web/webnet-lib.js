@@ -29,7 +29,10 @@ addToLibrary({
       NNBNet.state = 0;
       NNBNet.inbox.length = 0;
       NNBNet.attempt++;
-      if (link) { link.onclose = null; try { link.close(); } catch (e) { /* already gone */ } }
+      if (link) {
+        link.onmessage = link.onclose = null;
+        try { link.close(); } catch (e) { /* already gone */ }
+      }
     },
 
     // A test connection: a WebSocket to a small program that passes the
@@ -52,20 +55,7 @@ addToLibrary({
       });
     },
 
-    open(host, port, kind, rtcHash, wtHashes) {
-      NNBNet.close();
-      NNBNet.state = 1;
-
-      // Leaving the page ends the connection properly, so the host lets the
-      // player go at once instead of waiting for its silence to run out.
-      if (!NNBNet.leaving) {
-        NNBNet.leaving = true;
-        addEventListener('pagehide', () => NNBNet.close());
-      }
-      const attempt = NNBNet.attempt;
-      const timeoutMs = 8000;
-      if (host === 'localhost') host = '127.0.0.1';
-
+    transports(host, port, kind, rtcHash, wtHashes, timeoutMs) {
       const ways = [];
       const webTransport = () => nnbWebTransportConnect(host, port, wtHashes, timeoutMs);
       const webRtc = () => nnbWebRtcConnect(host, port, rtcHash, timeoutMs);
@@ -82,45 +72,120 @@ addToLibrary({
         if (canWebTransport) ways.push(['WebTransport', webTransport]);
         if (canWebRtc) ways.push(['WebRTC', webRtc]);
       }
+      return ways;
+    },
 
-      const tryNext = (index, lastError) => {
-        if (attempt !== NNBNet.attempt) return;          // the program asked for something else meanwhile
-        if (index >= ways.length) {
-          NNBNet.state = 3;
-          if (named && !canWebTransport && kind !== 3) {
-            // A name was typed where only WebRTC is to be had: a page that is
-            // not served over https, or a browser without WebTransport. The
-            // game's menu shows this line in place of its general one.
-            Module['nnbJoinFailure'] = "This page needs the server's IP address.";
-            err('A host name can only be reached over WebTransport, which this page does not have (it is not served over https, or the browser is too old). Type the numeric address of ' + host + ' instead.');
+    // WebTransport is normally quickest. Give it a head start, but don't
+    // spend its entire timeout on a network that blocks QUIC. A transport
+    // being open is insufficient: make sure game datagrams get through in
+    // both directions. Only the first host to answer WEBNET_FRAG_HELLO
+    // gets an ENet connection. These probes cannot take player slots.
+    connect(ways, current, starting, ping) {
+      return new Promise((resolve, reject) => {
+        let next = 0, pending = 0, fallback, settled = false;
+        const probes = new Set();
+        const finish = (answer, error) => {
+          settled = true;
+          clearTimeout(fallback);
+          for (const stop of probes) stop();
+          if (answer) resolve(answer);
+          else reject(error || new Error('No usable connection'));
+        };
+        const start = lastError => {
+          if (settled) return;
+          clearTimeout(fallback);
+          if (!current()) { finish(); return; }
+          if (next === ways.length) {
+            if (!pending) finish(null, lastError);
             return;
           }
-          err('Could not connect to ' + host + ':' + port + (lastError ? ' (' + lastError + ')' : ': this browser has no way to reach a game host') + '.');
-          return;
-        }
-        const [name, connect] = ways[index];
-        connect().then(link => {
-          if (attempt !== NNBNet.attempt) { link.close(); return; }
-          NNBNet.link = link;
-          NNBNet.state = 2;
-          link.onmessage = bytes => {
-            if (NNBNet.inbox.length >= NNBNet.inboxMax) NNBNet.inbox.shift();
-            NNBNet.inbox.push(bytes);
+          const [name, open] = ways[next++];
+          if (starting) starting(name);
+          ++pending;
+          if (next < ways.length) fallback = setTimeout(start, 1200);
+
+          const failed = error => {
+            --pending;
+            start(error);
           };
-          link.onclose = () => {
-            if (NNBNet.link !== link) return;
-            NNBNet.link = null;
-            NNBNet.state = 3;
-            err('The connection to the host was closed.');
-          };
-          out('Connected to ' + host + ':' + port + ' over ' + name + '.');
-        }, error => {
-          const reason = name + ': ' + (error && error.message ? error.message : error);
-          out('No connection over ' + reason + '.');
-          tryNext(index + 1, reason);
-        });
-      };
-      tryNext(0, '');
+          let opening;
+          try { opening = open(); } catch (error) { failed(error); return; }
+          opening.then(link => {
+            if (settled || !current()) { link.close(); failed(); return; }
+            const query = new Uint8Array(ping ? [2, 0] : [2]);
+            const deadline = performance.now() + 5000;
+            const stop = keep => {
+              clearInterval(interval);
+              probes.delete(stop);
+              link.onmessage = link.onclose = null;
+              if (!keep) link.close();
+            };
+            const probe = () => {
+              if (!current() || performance.now() >= deadline) {
+                stop();
+                failed(new Error('No game datagrams over ' + name));
+                return;
+              }
+              try { link.send(query); } catch (error) { stop(); failed(error); }
+            };
+            // Older hosts can't echo a ping number. Keep greetings a full
+            // ping timeout apart so a late one won't time the next query.
+            const interval = setInterval(probe, ping ? 1500 : 150);
+            probes.add(stop);
+            link.onclose = () => { stop(); failed(new Error(name + ' closed')); };
+            link.onmessage = hello => {
+              if (hello[0] !== 2 || hello.length < 2 || settled || !current()) return;
+              stop(true);
+              finish({ name, link, hello });
+            };
+            if (!settled) probe();
+          }, failed);
+        };
+        start();
+      });
+    },
+
+    open(host, port, kind, rtcHash, wtHashes) {
+      NNBNet.close();
+      NNBNet.state = 1;
+
+      // Leaving the page ends the connection properly, so the host lets the
+      // player go at once instead of waiting for its silence to run out.
+      if (!NNBNet.leaving) {
+        NNBNet.leaving = true;
+        addEventListener('pagehide', () => NNBNet.close());
+      }
+      const attempt = NNBNet.attempt;
+      if (host === 'localhost') host = '127.0.0.1';
+
+      const ways = NNBNet.transports(host, port, kind, rtcHash, wtHashes, 8000);
+      if (!ways.length && !NNBNet.isAddress(host))
+        Module['nnbJoinFailure'] = "This page needs the server's IP address.";
+
+      const current = () => attempt === NNBNet.attempt;
+      const starting = name => { if (Module['nnbJoinTransport']) Module['nnbJoinTransport'](name); };
+      NNBNet.connect(ways, current, starting).then(({ name, link, hello }) => {
+        if (!current()) { link.close(); return; }
+        NNBNet.link = link;
+        NNBNet.inbox.push(hello);   // mmulti checks snapshot compatibility before ENet connects
+        NNBNet.state = 2;
+        link.onmessage = bytes => {
+          if (NNBNet.link !== link) return;
+          if (NNBNet.inbox.length >= NNBNet.inboxMax) NNBNet.inbox.shift();
+          NNBNet.inbox.push(bytes);
+        };
+        link.onclose = () => {
+          if (NNBNet.link !== link) return;
+          NNBNet.link = null;
+          NNBNet.state = 3;
+          err('The connection to the host was closed.');
+        };
+        out('Connected to ' + host + ':' + port + ' over ' + name + '.');
+      }, error => {
+        if (!current()) return;
+        NNBNet.state = 3;
+        err('Could not connect to ' + host + ':' + port + ' (' + error.message + ')');
+      });
     },
   },
 
@@ -244,23 +309,21 @@ addToLibrary({
       if (!m) return -2;
       let host = m[1] === 'localhost' ? '127.0.0.1' : m[1];
       const port = +(m[2] || 23513);
-      const canWt = typeof WebTransport === 'function' && typeof nnbWebTransportConnect === 'function' && wtHashes.length > 0;
-      const canRtc = typeof RTCPeerConnection === 'function' && typeof nnbWebRtcConnect === 'function' && NNBNet.isAddress(host);
-      let link = null;
-      for (const connect of [canWt && (() => nnbWebTransportConnect(host, port, wtHashes, 5000)),
-                             canRtc && (() => nnbWebRtcConnect(host, port, rtcHash, 5000))]) {
-        if (!connect) continue;
-        try { link = await connect(); break; } catch (e) { /* the next way */ }
-      }
-      if (!link) return -2;
+      const ways = NNBNet.transports(host, port, 0, rtcHash, wtHashes, 5000);
+      const { link, hello } = await NNBNet.connect(ways, () => gen === NNBPing.gen, null, true);
+      const numbered = hello.length >= 4;
       let best = -2;
       try {
-        for (let k = 0; k < 4; k++) {
+        for (let k = 1; k <= 4 && gen === NNBPing.gen; k++) {
           const t0 = performance.now();
           const answered = await new Promise(resolve => {
             const timer = setTimeout(() => resolve(false), 1500);
-            link.onmessage = bytes => { if (bytes[0] === 2) { clearTimeout(timer); resolve(true); } };
-            link.send(new Uint8Array([2]));
+            link.onmessage = bytes => {
+              if (bytes[0] !== 2 || (numbered && bytes[3] !== k)) return;
+              clearTimeout(timer);
+              resolve(true);
+            };
+            link.send(new Uint8Array(numbered ? [2, k] : [2]));
           });
           if (answered) {
             const ms = Math.round(performance.now() - t0);

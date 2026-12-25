@@ -285,10 +285,13 @@ gone, and git history keeps it.
 `"NB"` (`CONNECT_MAGIC`), `MMULTI_PROTOCOL` and `0xff`. On enet's connect event
 the host chooses the slot exactly as the old `0xaa` handling did
 (`net_tryassign`): the ban check (`mmulti_setcallbacks`), the slot this address
-already holds before a free one, else the first free one; full means the
-connection waits (`PEER_PENDING`) and is asked again every 250 ms. It then sends
-`MSG_CONTROL CTRL_ASSIGN [slot][player count][protocol]` as the first message on
-the channel, so it always arrives before anything of the game. The player is
+already holds before a free one, else the first free one. A full host queues
+new arrivals in order (`PEER_PENDING`) and checks for free places every 250 ms.
+An optional `MSG_CONTROL CTRL_QUEUE [position]` reports a change of position.
+Older clients ignore it. A queued client stops requesting NAT punches and
+keeps its place past the normal connection timeout. On admission, the host
+sends `MSG_CONTROL CTRL_ASSIGN [slot][player count][protocol]` before any
+game packets on the same reliable channel. The player is
 `netready` when it has it. A slot count up to and including `MAXPLAYERS` (16) is
 accepted: a match may use every slot.
 
@@ -2067,11 +2070,23 @@ connection opens, so enet's datagrams travel whole.
 **Web build side** (`#ifdef __EMSCRIPTEN__` in mmulti.cpp, `platform/web/`).
 There is no socket. enet's socket calls are replaced (`#ifdef __EMSCRIPTEN__`
 in `enet.h`, `enet.cpp`), `/n0 <address>` is kept as text and given to enet as
-the host's name, and `webnet-lib.js` (an Emscripten JS library) opens the one connection to the
-host: WebTransport first, then WebRTC (`/w<n>`: 0 either, 1 WebRTC, 2
-WebTransport, 3 a WebSocket bridge for tests). WebRTC needs no signalling
-server: everything a host would say in its session description is fixed, so
-`webnet-rtc.js` writes the host's description itself.
+the host's name. In automatic mode, `webnet-lib.js` tries WebTransport.
+If the host has not answered after 1.2 seconds, it also tries WebRTC.
+An immediate failure starts the next attempt immediately. The first
+transport to deliver the host's hello carries the match. The others close
+without requesting a player slot. ENet's connection timeout starts when
+the game receives the greeting. Browser negotiation alone can take longer
+than Blood's five-second timeout.
+
+The lobby uses the same transport selection. It appends a sequence byte
+to each hello so a late reply cannot count toward the next ping. A host
+echoes that byte after the pointer size and match status. With older hosts
+the lobby falls back to one unnumbered request at a time.
+
+The `/w<n>` values are 0 for automatic, 1 for WebRTC, 2 for WebTransport,
+and 3 for a WebSocket bridge used in tests. Explicit choices disable
+fallback. WebRTC needs no signalling server. All fields in the host's
+session description are known, so `webnet-rtc.js` writes it locally.
 
 **32-bit and 64-bit.** A late joiner's snapshot is the same bytes from a
 32-bit and a 64-bit program, in every game: pointers travel as indices,
@@ -2083,12 +2098,12 @@ their old layout. Each game sets `mmulti_portablesnapshot`. The page still
 sends "hello" before any game packet and the host answers with its pointer
 size, but with that flag set the web build joins as it is, so a browser
 without 64-bit WebAssembly (Safari) can join a running match too. Read-only
-CON variables mirror the engine and must not travel: `rendmode` is a pointer
-variable in a program with OpenGL and a plain value in the web build.
+CON variables mirror the engine and must stay local. For example, the
+representation of `rendmode` depends on whether OpenGL was compiled in.
 
-**Saved structures must not depend on build options.** The web build has no
-OpenGL renderer, the desktop build has Polymer. Anything a late join's saved
-game holds whole must have the same layout in both: Redneck Rampage's
+**Saved structures must not depend on build options.** The web build supports
+Software and Polymost. The desktop build also supports Polymer. Anything a
+late join's saved game holds whole must have the same layout in both. Redneck Rampage's
 `actor_t` had Polymer's light fields only `#ifdef POLYMER`, so a 64-bit page
 could not load a 64-bit desktop host's state ("read -233, expected 16384").
 They are now in every build (`source/rr/src/actors.h`), as Duke keeps its in a

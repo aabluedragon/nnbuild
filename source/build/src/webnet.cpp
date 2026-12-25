@@ -153,11 +153,16 @@ void transport_deliver(const sockaddr_in6 *from, const void *data, size_t size)
     // The page asks what kind of program this is before it joins (webnet_frag.h).
     if (bytes[0] == WEBNET_FRAG_HELLO)
     {
-        uint8_t const answer[3] = { WEBNET_FRAG_HELLO, (uint8_t)sizeof(void *), (uint8_t)(matchRunning ? 1 : 0) };
+        // A numbered lobby ping needs its own reply even when an earlier
+        // one arrives late. Preserve the three-byte greeting for old pages.
+        uint8_t answer[4] = { WEBNET_FRAG_HELLO, (uint8_t)sizeof(void *), (uint8_t)(matchRunning ? 1 : 0), 0 };
+        if (size == 2)
+            answer[3] = bytes[1];
+        size_t const length = size == 2 ? 4 : 3;
         if (p->transport == T_RTC)
-            webnet_rtc::send(from, answer, sizeof(answer), lastTick);
+            webnet_rtc::send(from, answer, length, lastTick);
         else
-            webnet_wt::send(from, answer, sizeof(answer), lastTick);
+            webnet_wt::send(from, answer, length, lastTick);
         return;
     }
 
