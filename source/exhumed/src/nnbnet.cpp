@@ -64,6 +64,7 @@
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbresync.h"    // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"    // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+#include "nnbrewindstate.h"
 #include <deque>
 #include <vector>
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
@@ -701,7 +702,7 @@ int ExNet_ZpMatchOf(PlayerInput const &in) { return NNB_ZpMatchOf((uint8_t)in.i)
 // At the start of tick <t>, before it runs, with its inputs in sPlayerInput:
 // where everybody is, and how old everybody's view was. Where: the body, the
 // sprite the others are drawn from and a shot is tried against.
-static void ExNet_RewindRecord(uint32_t t)
+static void ExNet_RewindRecord(uint32_t t, bool inputsOnly = false)
 {
     uint8_t *const ages = s_rewindAge[t & (NNB_REWIND_TICKS - 1)];
     Bmemset(ages, 0, sizeof(s_rewindAge[0]));
@@ -719,7 +720,9 @@ static void ExNet_RewindRecord(uint32_t t)
         bool const gone = s_gone[p] && t >= s_goneTick[p];
         // (Not in lockstep, whose inputs are not the host's to bound.)
         if (s_async && !gone)
-            ages[player] = (uint8_t)ExNet_RewindBits(sPlayerInput[player]);
+            ages[player] = (uint8_t)ExNet_RewindBits(inputsOnly ? s_ring[p][t & EXNET_RINGMASK] : sPlayerInput[player]);
+        if (inputsOnly)
+            continue;
         int const i = PlayerList[player].nSprite;
         if ((unsigned)i >= kMaxSprites)
             continue;
@@ -3835,6 +3838,8 @@ static uint8_t *ExNet_ResyncWrite(int32_t *size, int32_t *tick, bool stream = fa
         return nullptr;
     nnb_statewriter_t sw;
     NNB_StateBeginIn(&sw, block, cap, "SAVE", bytes);      // (the block is the writer's from here)
+    if (ExNet_IsServer() && s_async && !g_nnbNoLagComp)
+        NNB_RewindWriteHistory(&sw, s_rewind, (int32_t)s_netTick);
     uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_EXHUMED, LoadSave::NetworkSnapshotFormat(), s_netTick, false, size);
     if (state && !stream)
         LOG_F(INFO, "State sync: the state of tick %u (%d bytes) written in %.1f ms", s_netTick, (int)*size,
@@ -3896,6 +3901,14 @@ static const char *ExNet_ResyncLoad(const uint8_t *container, int32_t size, int3
     {
         ExNet_StreamSoundsCheck();
         err = LoadSave::LoadNetworkSnapshotInPlace(image, bytes, stream, soundsLater);
+    }
+    if (!err && tick > was)
+    {
+        NNB_RewindReadHistory(&st, s_rewind, (int32_t)tick, numsectors);
+        // A bullet already in flight resolves using the previous input's
+        // view age. A skipped tick has inputs but never recorded that age.
+        if (stream && s_async)
+            ExNet_RewindRecord(tick - 1, true);
     }
     NNB_StateFree(&st);
     if (err)

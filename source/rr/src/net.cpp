@@ -49,6 +49,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbstate.h"        // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbresync.h"       // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"       // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+#include "nnbrewindstate.h"
 extern int g_nnbStateRate;   // mmulti.cpp: --staterate (glue/netargs.h)
 extern int g_nnbStateKb;     // mmulti.cpp: --statekb
 #include "nnbrewind.h"       // NNBuild: lag compensation, a shot hits what the shooter saw (every game)
@@ -5606,10 +5607,10 @@ static uint8_t *Net_WriteMatchState(bool forRepair, int32_t *size, char **save, 
     NNB_StateAdd(&sw, "HOST", &hostSpectates, 1);
     NNB_StateAdd(&sw, "ASYN", &async, 1);
     NNB_StateAdd(&sw, "MORE", more, sizeof(more));
-    // Where every player was in the ticks before (lag compensation), for the
-    // newcomer's first ticks; a player in the match keeps its own.
     if (noStopJoin)
         NNB_StateAdd(&sw, "RWND", &s_rewind, (int32_t)sizeof(s_rewind));
+    else if (forRepair && g_netServer && g_netAsyncMode && !g_nnbNoLagComp)
+        NNB_RewindWriteHistory(&sw, s_rewind, movefifoplc);
     int32_t const cap = forRepair ? NNB_StateBlockCap(&sw) : 0;   // (not packed: the block written in is the state)
     uint8_t *const state = NNB_StateFinish(&sw, NNB_GAME_RR, Net_StateFormat(), movefifoplc, !forRepair, size);
     if (blockCap && state)
@@ -7279,6 +7280,8 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     for (int i = 0; i < MAXPLAYERS; i++)
         Bmemcpy(g_player[i].wchoice, choices + i*MAX_WEAPONS, MAX_WEAPONS);
     Net_TakeMatchMore(more, moreLength);
+    if (!ahead && tick > was)
+        NNB_RewindReadHistory(&opened, s_rewind, tick, numsectors);
     NNB_StateFree(&opened);
 
     // The players of the match at that tick are the list the state holds. One

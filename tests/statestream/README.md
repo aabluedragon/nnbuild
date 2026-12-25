@@ -325,7 +325,10 @@ that a previously unused spawn point moved with the car.
 
 This checks queued and in-flight snapshots across a key change, alternating
 between the old and new keys while bodies grow and shrink. It also covers
-wrapped key IDs and a level change. Run from the repository root.
+wrapped key IDs, a level change and the lag compensation history used
+after a jump. The history test includes teleports, deaths, extreme
+coordinates, old hosts, truncated sections and invalid sectors.
+Run from the repository root.
 
 ```sh
 cc -O2 -Isource/build/include -c source/build/src/lz4.c -o /tmp/nnb-lz4.o

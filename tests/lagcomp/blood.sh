@@ -22,6 +22,7 @@
 #   SECS       how long the shooter stays (default 60)
 #   DELAY      milliseconds each way between the shooter and the host (default 60)
 #   LOSS, JITTER  percent of packets lost, and milliseconds more at random (default 0)
+#   TARGET_STALL  period:duration in ms to pause updates to the moving target
 #   PORT_BASE  the first UDP port used (default: a random one from 38000 on)
 #   HOSTOPT    more options for the host
 #   MODES      "on off" (default), or one of them
@@ -38,6 +39,7 @@
 # have been told of a lost sync.
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+source "$HERE/links.sh"
 B="${NNB_BIN:-$ROOT/nnbuild}"
 F="${BLOOD_DATA:-${NNB_DATA:?set NNB_DATA to a folder with blood-shareware/ in it, or BLOOD_DATA to the folder with BLOOD.RFF}/blood-shareware}"
 WORK="${WORK:-${TMPDIR:-/tmp}/nnb-lagcomp}"
@@ -60,8 +62,9 @@ run() {   # on|off
     done
     # (Not -noaim: the settings are read after it and bring the aiming help back.)
     [ "${AIM:-0}" = 1 ] || echo "cl_autoaim 0" > "$T/shooter/autoexec.cfg"
-    python3 "$ROOT/tests/sw/udp_delay.py" $((port + 3)) $port "$DELAY" $((SECS + 20)) "${LOSS:-0}" "${JITTER:-0}" > "$T/relay.txt" 2>&1 &
-    local relay=$!
+    local -a links
+    local target_port
+    lagcomp_start_links
     local common=(--game blood -usecwd --skip-menu -quick) started shooterstarted
     started=$(date +%s.%N)
     # The host only watches (its name and -mp_spectating): two players are in the room.
@@ -71,7 +74,7 @@ run() {   # on|off
     local hostjob=$!
     sleep 8
     ( cd "$T/target" && HOME="$T/target/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 8)) \
-        env NNB_TESTWALK=4 NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 "$B" "${common[@]}" -client 127.0.0.1 -port $port -pname TARGET \
+        env NNB_TESTWALK=4 NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 NNB_REWINDLOG="${NNB_REWINDLOG:-${TARGET_STALL:+1}}" "$B" "${common[@]}" -client 127.0.0.1 -port "$target_port" -pname TARGET \
         < /dev/null > out.txt 2>&1 ) &
     local targetjob=$!
     sleep 6
@@ -81,8 +84,8 @@ run() {   # on|off
         -client 127.0.0.1 -port $((port + 3)) -pname SHOOTER < /dev/null > out.txt 2>&1 ) &
     # Nothing is stopped by hand here: the games and the link all end by
     # their own time limits, the link two seconds before the host.
-    wait $hostjob $targetjob $! $relay
-    wait
+    wait $hostjob $targetjob $!
+    lagcomp_finish_links
     # shots, hits, the sum of how old the views were, shots with players put back
     # (a line of the host's begins with the seconds since it started)
     local counts

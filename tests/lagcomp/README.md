@@ -89,6 +89,25 @@ DELAY=100 tests/lagcomp/run.sh
 DELAY=60 LOSS=3 JITTER=20 MODES=on tests/lagcomp/run.sh
 ```
 
+Set `TARGET_STALL=2800:680` to hold incoming updates to the moving target
+for 680 ms every 2.8 seconds. The shooter's link still uses `DELAY`,
+`LOSS` and `JITTER`. With lag compensation enabled, `skipped.py` checks
+that at least one jump occurred and compares view age, number of players
+rewound and hit or miss on every shot both the host and target simulated.
+This tests the first shots after a jump even when a later state repairs
+the difference before the next sync check.
+
+```sh
+export NNB_BIN="$PWD/nnbuild" TARGET_STALL=2800:680 MODES=on
+NNB_DUKE_FULL=/folder/with/the/full/DUKE3D.GRP bash tests/lagcomp/run.sh
+for game in blood rr exhumed sw; do bash "tests/lagcomp/$game.sh"; done
+```
+
+For Shadow Warrior shareware, use
+`NNB_SW_DATA=/folder/with/SW.GRP SW_LEVEL=2 bash tests/lagcomp/sw.sh`.
+This compares individual Uzi shots after stalls on a built-in level.
+The open-room hit-rate test still needs the full game.
+
 It passes when, with lag compensation, at least half of the counted shots hit
 and at least twice as many as without, and nobody was told of a lost sync.
 Without it none hit, at any delay: that is the fault it repairs.

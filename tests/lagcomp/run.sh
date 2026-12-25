@@ -19,6 +19,7 @@
 #   SECS       how long the shooter stays (default 60)
 #   DELAY      milliseconds each way between the shooter and the host (default 60)
 #   LOSS, JITTER  percent of packets lost, and milliseconds more at random (default 0)
+#   TARGET_STALL  period:duration in ms to pause updates to the moving target
 #   PORT_BASE  the first UDP port used (default: a random one from 38000 on)
 #   HOSTOPT    more options for the host
 #   MODES      "on off" (default), or one of them
@@ -35,6 +36,7 @@
 # player it was aimed, as that player stands now and as it was tried.
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+source "$HERE/links.sh"
 B="${NNB_BIN:-$ROOT/nnbuild}"
 F="${NNB_DUKE_FULL:?set NNB_DUKE_FULL to a folder with the full DUKE3D.GRP}"
 WORK="${WORK:-${TMPDIR:-/tmp}/nnb-lagcomp}"
@@ -55,8 +57,9 @@ run() {   # on|off
         python3 "$HERE/room.py" "$T/$d/lagroom.map"
     done
     echo "cl_autoaim 0" > "$T/shooter/autoexec.cfg"
-    python3 "$ROOT/tests/sw/udp_delay.py" $((port + 3)) $port "$DELAY" $((SECS + 20)) "${LOSS:-0}" "${JITTER:-0}" > "$T/relay.txt" 2>&1 &
-    local relay=$!
+    local -a links
+    local target_port
+    lagcomp_start_links
     local common=(--game duke --skip-menu --skip-cinema -gamegrp DUKE3D.GRP)
     ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 22)) \
         env NNB_REWINDLOG=1 NNB_STREAMLOG=1 "$B" -usecwd -masteraddr 127.0.0.1:9 "${common[@]}" $opt -name SERVER -dedicated -startnow \
@@ -64,16 +67,15 @@ run() {   # on|off
     local hostjob=$!
     sleep 8
     ( cd "$T/target" && HOME="$T/target/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 8)) \
-        env NNB_TESTWALK=4 NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 "$B" -usecwd -masteraddr 127.0.0.1:9 "${common[@]}" -name TARGET \
-        -net /p$((port + 1)) /n0 127.0.0.1:$port < /dev/null > out.txt 2>&1 ) &
+        env NNB_TESTWALK=4 NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 NNB_REWINDLOG="${NNB_REWINDLOG:-${TARGET_STALL:+1}}" "$B" -usecwd -masteraddr 127.0.0.1:9 "${common[@]}" -name TARGET \
+        -net /p$((port + 1)) /n0 127.0.0.1:$target_port < /dev/null > out.txt 2>&1 ) &
     local targetjob=$!
     sleep 6
     ( cd "$T/shooter" && HOME="$T/shooter/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $SECS \
         env NNB_TESTFACE=2 NNB_TESTWALK=3 NNB_TESTFIRE=1 NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 "$B" -usecwd -masteraddr 127.0.0.1:9 "${common[@]}" -name SHOOTER \
         -net /p$((port + 2)) /n0 127.0.0.1:$((port + 3)) < /dev/null > out.txt 2>&1 ) &
     wait $hostjob $targetjob $!
-    kill $relay 2>/dev/null
-    wait
+    lagcomp_finish_links
     # shots, hits, the sum of how old the views were, shots with players put back
     local counts
     counts=$(grep -a 'Lag compensation: tick' "$T/host/out.txt" | awk '

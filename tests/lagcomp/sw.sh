@@ -21,6 +21,8 @@
 #   SECS       how long the shooter stays (default 60)
 #   DELAY      milliseconds each way between the shooter and the host (default 60)
 #   LOSS, JITTER  percent of packets lost, and milliseconds more at random (default 0)
+#   TARGET_STALL  period:duration in ms to pause updates to the moving target
+#   SW_LEVEL   0 to 3 to compare shot recovery on a built-in shareware level
 #   PORT_BASE  the first UDP port used (default: a random one from 38000 on)
 #   HOSTOPT    more options for the host
 #   MODES      "on off" (default), or one of them
@@ -53,19 +55,24 @@
 # units with a delay) and as it was tried (some 6 to 9; a player is a few
 # hundred units wide).
 #
-# No tick differed on the host's count in any of these runs. One thing can
-# make some differ with LOSS: when the shooter's game falls behind and jumps
-# to the host's state, what it has kept of where the others were has a gap,
-# and for the next few ticks its own game tries its shots against where they
-# are now (its own log, with NNB_REWINDLOG set for it too, says "0 players put
-# back" for a shot or two after a jump where the host's says 1). If such a
-# shot hits on the host, the shooter's game differs until the next state has
-# put it right. With LOSS=10 JITTER=30 at 60 ms only 44% hit (the host makes
-# up the inputs that did not come, and those aim where the last one did).
+# TARGET_STALL checks recovery even if the two players spawn out of sight.
+# On a built-in level, compare each shot with the host's result. The hit
+# rate threshold only makes sense in the generated open room.
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+source "$HERE/links.sh"
 B="${NNB_BIN:-$ROOT/nnbuild}"
-F="${NNB_SW_FULL:?set NNB_SW_FULL to a folder with the full SW.GRP}"
+map=(-map lagroom.map)
+if [[ -n ${SW_LEVEL:-} ]]; then
+    [[ $SW_LEVEL =~ ^[0-3]$ ]] || { echo "SW_LEVEL must be 0 to 3" >&2; exit 2; }
+    F="${NNB_SW_DATA:?set NNB_SW_DATA to a folder with SW.GRP}"
+    map=()
+    export NNB_TESTGIVE=1
+    TARGET_STALL=${TARGET_STALL:-2800:680}
+    MODES=on
+else
+    F="${NNB_SW_FULL:?set NNB_SW_FULL to a folder with the full SW.GRP}"
+fi
 WORK="${WORK:-${TMPDIR:-/tmp}/nnb-lagcomp}"
 SECS="${SECS:-60}"
 DELAY="${DELAY:-60}"
@@ -83,29 +90,29 @@ run() {   # on|off
     for d in host target shooter; do
         mkdir -p "$T/$d/home"
         ln -sf "$F/SW.GRP" "$T/$d/"
-        python3 "$HERE/swroom.py" "$T/$d/lagroom.map"
+        [[ -n ${SW_LEVEL:-} ]] || python3 "$HERE/swroom.py" "$T/$d/lagroom.map"
     done
     # The aiming help is the host's to set for everybody.
     printf '[Options]\nAutoAim = 0\n' > "$T/host/voidsw.cfg"
-    python3 "$ROOT/tests/sw/udp_delay.py" $((port + 3)) $port "$DELAY" $((SECS + 20)) "${LOSS:-0}" "${JITTER:-0}" > "$T/relay.txt" 2>&1 &
-    local relay=$!
+    local -a links
+    local target_port
+    lagcomp_start_links
     local common=(--game sw --gamegrp SW.GRP -nosetup -nologo)
     ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 22)) \
         env NNB_REWINDLOG=${NNB_REWINDLOG:-1} NNB_STREAMLOG=1 "$B" -usecwd -masteraddr 127.0.0.1:9 "${common[@]}" $opt --headless --startnow -name HOST \
-        -map lagroom.map -autonet 0,0,0,1,0,0,0,0,0,0 -net /p$port /n0:4 < /dev/null > out.txt 2>&1 ) &
+        "${map[@]}" -autonet "0,${SW_LEVEL:-0},0,1,0,0,0,0,0,0" -net /p$port /n0:4 < /dev/null > out.txt 2>&1 ) &
     local hostjob=$!
     sleep 8
     ( cd "$T/target" && HOME="$T/target/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 8)) \
-        env NNB_TESTWALK=4 NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 "$B" -usecwd -masteraddr 127.0.0.1:9 "${common[@]}" -name TARGET \
-        -net /p$((port + 1)) /n0 127.0.0.1:$port < /dev/null > out.txt 2>&1 ) &
+        env NNB_TESTWALK=4 NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 NNB_REWINDLOG="${NNB_REWINDLOG:-${TARGET_STALL:+1}}" "$B" -usecwd -masteraddr 127.0.0.1:9 "${common[@]}" -name TARGET \
+        -net /p$((port + 1)) /n0 127.0.0.1:$target_port < /dev/null > out.txt 2>&1 ) &
     local targetjob=$!
     sleep 6
     ( cd "$T/shooter" && HOME="$T/shooter/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $SECS \
         env NNB_TESTFACE=1 NNB_TESTWALK=3 NNB_TESTFIRE=1 NNB_TESTWEAPON=4 NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 "$B" -usecwd -masteraddr 127.0.0.1:9 "${common[@]}" -name SHOOTER \
         -net /p$((port + 2)) /n0 127.0.0.1:$((port + 3)) < /dev/null > out.txt 2>&1 ) &
     wait $hostjob $targetjob $!
-    kill $relay 2>/dev/null
-    wait
+    lagcomp_finish_links
     # shots, hits, the sum of how old the views were, shots with players put back
     local counts
     counts=$(grep -a 'Lag compensation: tick' "$T/host/out.txt" | grep -a "shot tile $UZI," | awk '
@@ -123,6 +130,10 @@ run() {   # on|off
 }
 
 for m in ${MODES:-on off}; do run $m; done
+if [[ -n ${SW_LEVEL:-} ]]; then
+    [[ $lines_on == 0 && $differ_on == 0 ]] || { echo "FAIL sw state checks" >&2; exit 1; }
+    exit 0
+fi
 why=""
 if [ -n "$rate_on" ]; then
     [ "${n_on:-0}" -ge 20 ] || why="$why; only ${n_on:-0} shots counted with lag compensation"

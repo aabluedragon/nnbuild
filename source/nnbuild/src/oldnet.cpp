@@ -13,6 +13,7 @@
 #include "nnbstate.h"      // NNBuild: the state a joiner receives, one container for every game
 #include "nnbresync.h"     // NNBuild: state sync, the host's state repairs a player's (every game)
 #include "nnbstream.h"     // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+#include "nnbrewindstate.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbdemofeed.h"   // NNBuild: demos, the options to record them
 #include "nnbrewind.h"     // NNBuild: lag compensation, a shot hits what the shooter saw (every game)
@@ -4003,12 +4004,12 @@ static uint8_t *Net_BuildLateJoinState(int32_t *outLen, bool forRepair)
     nnb_writer_t tw = NNB_Writer(tickBytes, sizeof(tickBytes));
     NNB_Put32(&tw, (uint32_t)everyothertime);
     NNB_StateAdd(&sw, "TICK", tickBytes, tw.len);
-    // Where every player was in the ticks before (lag compensation): a shot
-    // in the newcomer's first ticks is tried against those places on every
-    // machine, the newcomer's as well. (Not in a repair's: a player keeps its
-    // own record, NETCODE.md §4c.)
+    // Newcomers take the full ring. Live snapshots only need the positions
+    // still reachable by a shot after a forward jump.
     if (!forRepair)
         NNB_StateAdd(&sw, "RWND", &g_dukeRewind, (int32_t)sizeof(g_dukeRewind));
+    else if (myconnectindex == connecthead && g_netAsyncMode && !g_nnbNoLagComp)
+        NNB_RewindWriteHistory(&sw, g_dukeRewind, movefifoplc);
 
     uint8_t *snap = NNB_StateFinish(&sw, NNB_GAME_DUKE, LATEJOIN_STATE_FORMAT, (uint32_t)movefifoplc, !forRepair, outLen);
     lateJoinStateCap = (snap && snap == mem) ? memCap : 0;
@@ -4443,11 +4444,14 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     multiflag = 0;
     // Keep both world samples when the state replaces the same tick.
     // A speculative restore has its own saved interpolation list.
+    bool const jumped = !ahead && tick > movefifoplc;
     int const failed = G_LoadPlayer(LATEJOIN_SAVE_SPOT, ahead || (stream && tick == movefifoplc));
     g_netLoadMem = nullptr;
     g_netLoadMemSize = 0;
     g_dfStore = 0;
     g_netResyncLoading = 0;
+    if (!failed && jumped)
+        NNB_RewindReadHistory(&state, g_dukeRewind, tick, numsectors);
     NNB_StateFree(&state);
     if (failed)
         return "the game could not load it";

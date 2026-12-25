@@ -100,7 +100,7 @@ int      SW_LoadNetSnapshot(const uint8_t *data, size_t size);
 // only where the match does. Taken in place of the state of a running match;
 // 0, 1 (it does not fit, nothing changed) or -1 (it could not be read to its
 // end; the level is gone).
-uint8_t *SW_SaveNetState(size_t *size, size_t head);
+uint8_t *SW_SaveNetState(size_t *size, size_t head, size_t tail);
 int      SW_LoadNetStateInPlace(const uint8_t *data, size_t size, bool fresh = false);
 int      SW_LoadNetStreamInPlace(const uint8_t *stream, size_t size, bool fresh = false);
 SWBOOL   SW_SaveNetAhead(uint8_t **block, size_t *cap, size_t *size);   // the match run ahead's

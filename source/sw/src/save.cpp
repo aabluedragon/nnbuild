@@ -1926,9 +1926,9 @@ template <typename F> static int64_t SpreadWalk(const uint8_t *dir, size_t dirSi
     return (int64_t)cur;
 }
 
-// The stream just written, with its marks in s_marks, spread out, behind
-// <head> bytes that are left free (free() it).
-static uint8_t *SnapSpread(const uint8_t *stream, size_t size, size_t head, size_t *outSize)
+// Reserve space on both sides so adding the container header and lag
+// compensation history never reallocates the entire saved world.
+static uint8_t *SnapSpread(const uint8_t *stream, size_t size, size_t head, size_t tail, size_t *outSize)
 {
     int groups = 0;
     for (int k = 0; k < s_markCount; k++)
@@ -1986,7 +1986,7 @@ static uint8_t *SnapSpread(const uint8_t *stream, size_t size, size_t head, size
     }
 
     size_t const total = SPREAD_HEAD + dirSize + (size_t)dataSize;
-    uint8_t *const block = (uint8_t *)calloc(1, head + total);
+    uint8_t *const block = (uint8_t *)calloc(1, head + total + tail);
     if (!block)
     {
         Xfree(dir);
@@ -2036,10 +2036,9 @@ static uint8_t *SnapGather(const uint8_t *data, size_t size, size_t *streamSize)
 }
 
 // The running match for a player of it whose state is to be put right: a
-// snapshot, spread out, <size> bytes behind <head> bytes that are left free
-// for what the caller puts in front (free() the block). NULL if it could not
-// be written.
-uint8_t *SW_SaveNetState(size_t *size, size_t head)
+// snapshot, spread out, <size> bytes between the caller's <head> and <tail>.
+// The caller owns the block. NULL if the state could not be written.
+uint8_t *SW_SaveNetState(size_t *size, size_t head, size_t tail)
 {
     MFILE_WRITE fil = MF_OpenMemWrite();
 
@@ -2051,7 +2050,7 @@ uint8_t *SW_SaveNetState(size_t *size, size_t head)
 
     uint8_t *out = NULL;
     if (!saveisshot)
-        out = SnapSpread(fil->mem, fil->size, head, size);
+        out = SnapSpread(fil->mem, fil->size, head, tail, size);
     MF_Close(fil);
     return out;
 }

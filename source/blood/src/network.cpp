@@ -52,6 +52,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbstate.h"        // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbresync.h"       // NNBuild: state sync, the host's state repairs a player's in place (every game)
 #include "nnbstream.h"       // NNBuild: the state stream, the host's state goes to every player all the time (every game)
+#include "nnbrewindstate.h"
 #include "nnbsimloops.h"     // NNBuild: the loops the game logic has on, in the state
 extern int g_nnbStateRate;   // mmulti.cpp: --staterate (glue/netargs.h)
 extern int g_nnbStateKb;     // mmulti.cpp: --statekb
@@ -3186,6 +3187,8 @@ static uint8_t *netResyncWrite(int32_t *pnSize, int32_t *pnTick, bool bStream = 
     if (pPlayerState)
         playerNetStateWrite((char *)pPlayerState);
     NNB_SimLoopsWrite(&sw, &gSfxLoops);   // the loops the game logic has on (glue/nnbsimloops.h)
+    if (myconnectindex == connecthead && netAsync() && !g_nnbNoLagComp)
+        NNB_RewindWriteHistory(&sw, s_rewind, gNetFifoTail);
 
     int32_t const nBlockCap = NNB_StateBlockCap(&sw);   // (not packed: the block written in is the state)
     uint8_t *const pState = NNB_StateFinish(&sw, NNB_GAME_BLOOD, netResyncFormat(), (uint32_t)gFrame, false, pnSize);
@@ -3275,6 +3278,8 @@ static const char *netResyncLoad(const uint8_t *pContainer, int32_t nSize, int32
     if (!NNB_SimLoopsRead(&gSfxLoops, pLoops, nLoops))
         NNB_SimLoopsReset(&gSfxLoops);
     int32_t const nFrame = (int32_t)st.tick;
+    if (nFrame > nWasFrame)
+        NNB_RewindReadHistory(&st, s_rewind, nFifoTick, numsectors);
     NNB_StateFree(&st);
 
     // A name counts at once, on the computer that hears of it (netTakeName):

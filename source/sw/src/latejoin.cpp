@@ -89,6 +89,7 @@ See the GNU General Public License for more details.
 #include "nnbstate.h"      // the state a joiner receives, one container for every game
 #include "nnbresync.h"     // state sync: the host's state repairs a player's, in place (every game)
 #include "nnbstream.h"     // the state stream: the host's state goes to every player all the time (every game)
+#include "nnbrewindstate.h"
 #include "nnbsynccheck.h"  // the check of every tick, which finds a player whose state differs
 #include "nnbpacket.h"     // the bytes of a message, one writer and reader for every game
 #include "netshared.h"
@@ -2162,6 +2163,13 @@ static const char *ResyncLoad(const uint8_t *container, int32_t size, int32_t *o
     auto const &bossSeen = own.bossSeen;
     auto const &bossWas = own.bossWas;
     int const failed = SW_LoadNetStateInPlace(save, (size_t)saveSize);
+    if (!failed && tick > was)
+    {
+        size_t bytes;
+        auto const rw = static_cast<nnb_rewind_t *>(Net_RewindKept(&bytes));
+        if (bytes)
+            NNB_RewindReadHistory(&state, *rw, tick, numsectors);
+    }
     NNB_StateFree(&state);
     int soundsEnded = 0;
     if (failed > 0)
@@ -2288,11 +2296,16 @@ static uint8_t *ResyncWrite(int32_t *size, int32_t *tick)
     // so that a block of this size is not copied again.)
     size_t rawSize = 0;
     size_t const head = NNB_STATE_HEAD + 8;
-    uint8_t *const raw = SW_SaveNetState(&rawSize, head);
+    size_t bytes;
+    auto const rw = static_cast<nnb_rewind_t const *>(Net_RewindKept(&bytes));
+    size_t const tail = bytes ? NNB_REWIND_BYTES + 8 : 0;
+    uint8_t *const raw = SW_SaveNetState(&rawSize, head, tail);
     if (!raw)
         return nullptr;
     nnb_statewriter_t sw;
-    NNB_StateBeginIn(&sw, raw, (int32_t)(head + rawSize), RESYNC_SECTION, (int32_t)rawSize);
+    NNB_StateBeginIn(&sw, raw, (int32_t)(head + rawSize + tail), RESYNC_SECTION, (int32_t)rawSize);
+    if (bytes)
+        NNB_RewindWriteHistory(&sw, *rw, (int32_t)movefifoplc);
     *tick = (int32_t)movefifoplc;
     return NNB_StateFinish(&sw, NNB_GAME_SW, SW_NetSnapshotFormat(), movefifoplc, false, size);
 }

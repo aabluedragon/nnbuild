@@ -1361,11 +1361,20 @@ was right comes out wrong. Two things in `nnbrewind.h` see to that:
   140 ms each way with 40 ms of jitter, 81 ticks a minute then differed on
   the host's count. Now none do.)
 
-**Still open:** a player that was 8 ticks or more behind goes straight to the
-host's state and has no places of the ticks it never ran. For the next
-half second a shot on its computer may put nobody back where the host does;
-if that shot hits on the host, its game differs until the next state, a
-tenth of a second later.
+**Catching up after a stall.** A client eight or more ticks behind can
+skip to a newer snapshot. Its local ring lacks the players' positions
+on the skipped ticks. A shot made immediately after the jump may need
+one of those positions. The optional `RPOS` section in
+`glue/nnbrewindstate.h` carries the last 17 positions of each living
+player, stopping at a death or teleport. The first position is absolute.
+Later samples store changes to velocity, so steady motion compresses
+well. PowerSlave also recovers the firing input's view age from its
+received inputs when a bullet was already in flight.
+
+Only a forward jump replaces the local ring. Same-tick updates and
+replays keep their history. Older clients ignore the extra section.
+With an older host, the client retains its local history and cannot
+rewind into ticks it skipped.
 
 ### Versions
 
