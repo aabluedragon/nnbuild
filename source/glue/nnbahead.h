@@ -466,6 +466,9 @@ static inline void NNB_AheadSpawned(int i)
         if (a.runFrom < 0)
             return;
         a.movedOnMs[i] = 0;
+        // Keep the actual launch tick through a burst of confirmed inputs.
+        // The next picture can be several ticks later, even without loss.
+        a.born[i] = a.matchTickNow;
         a.bornPic[i] = -1;
         // Held, and made after: the one held has gone, and this is another
         // in its place (PowerSlave's flames, one after another: the new
@@ -1543,7 +1546,14 @@ static inline void NNB_AheadSeeMatch(nnb_ahead_t &a, int32_t tick)
             NNB_AheadSeeMade(a, i, tick, me);
     else
         for (int k = 0; k < a.numMatchMade; k++)
-            NNB_AheadSeeMade(a, a.matchMade[k], tick, me);
+        {
+            int const i = a.matchMade[k];
+            // Use the slot's most recent creation in case an earlier
+            // occupant died or was replayed before this frame. A restored
+            // state can also move the end of the match back in time.
+            int32_t const born = a.born[i];
+            NNB_AheadSeeMade(a, i, born >= 0 && born <= tick ? born : tick, me);
+        }
     a.numMatchMade = 0;
     a.matchMadeLost = false;
 }
