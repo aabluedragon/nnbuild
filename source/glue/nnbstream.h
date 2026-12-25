@@ -20,7 +20,9 @@
 //              on a separate reliable channel when available. Whole at first and at
 //              a new count of ticks, and as its difference from the key
 //              before otherwise. The player answers with
-//              DONE [tick][NNB_STREAM_ACK | epoch << 8 | id][ok].
+//              DONE [tick][NNB_STREAM_ACK | capabilities | epoch << 8 | id][ok].
+//              A player can also keep an offered, verified snapshot as
+//              the next key and answer before the reliable copy is needed.
 //   snapshots  The state of a tick as its difference from a key the player
 //              has acknowledged: one to a few datagrams that go once and may
 //              get lost (the game's lossy lane: enet's channel 1). A lost one
@@ -63,6 +65,8 @@
 #include "nnbsynccheck.h"
 #include "nnbstreamtiming.h"
 #include "nnbzpledger.h"
+#include "miniz_tdef.h"
+#include "miniz_tinfl.h"
 
 enum
 {
@@ -92,7 +96,14 @@ enum
     NNB_STREAM_STALE_MS = 1000,        // nothing taken for this long: an older one is taken too
     NNB_STREAM_STALE_TICKS = 24,       // ... if not older than this
     NNB_STREAM_QUIET_MS = 3000,        // no snapshot taken for this long: the stream is not feeding this player
-    NNB_STREAM_ACK = 0x4b000000,       // DONE's second number for a key: this | epoch << 8 | id
+    NNB_STREAM_ACK = 0x4b000000,       // DONE's second number for a key: this | capabilities | epoch << 8 | id
+    NNB_STREAM_CAN_REUSE = 1 << 16,    // can retain a checked snapshot as the next key
+    NNB_STREAM_CAN_DEFLATE = 1 << 17,  // can unpack raw DEFLATE on the lossy lane
+    NNB_STREAM_FEATURES = NNB_STREAM_CAN_REUSE | NNB_STREAM_CAN_DEFLATE,
+    NNB_STREAM_REUSE = 1,              // snapshot flag in byte 3
+    NNB_STREAM_DEFLATE = 2,
+    NNB_STREAM_DEFLATE_LIMIT = 256 << 10,
+    NNB_STREAM_REUSE_MS = 450,         // no ACK by then: send the ordinary reliable key
 };
 
 // For NNB_STREAMLOG, with the line of every second: how many small reliable
@@ -284,24 +295,6 @@ static inline bool NNB_StreamKeyRoom(nnb_streamkey_t *k, int32_t n)
     return true;
 }
 
-static inline bool NNB_StreamKeySet(nnb_streamkey_t *k, const uint8_t *body, int32_t raw, int32_t tick, uint64_t sum, uint8_t id,
-                                    uint8_t epoch, uint32_t now)
-{
-    if (!NNB_StreamKeyRoom(k, raw))
-        return false;
-    memcpy(NNB_StreamKeyBody(k), body, raw);
-    if (k->raw > raw)
-        memset(NNB_StreamKeyBody(k) + raw, 0, k->raw - raw);
-    k->raw = raw;
-    k->tick = tick;
-    k->sum = sum;
-    k->id = id;
-    k->epoch = epoch;
-    k->madeMs = now;
-    k->have = true;
-    return true;
-}
-
 // ---------------------------------------------------------------------------
 // The two messages.
 //
@@ -313,8 +306,8 @@ static inline bool NNB_StreamKeySet(nnb_streamkey_t *k, const uint8_t *body, int
 //   or its difference from the key <base id> in that form.
 //
 // A snapshot (in datagrams of [number 2][piece 1][pieces 1][bytes]):
-//   version 1 | key id 1 | epoch 1 | 0 | tick 4 | raw 4 | n 4 | zsize 4 |
-//   sum 8 | 0 (4)                                          (32 bytes)
+//   version 1 | key id 1 | epoch 1 | flags 1 | tick 4 | raw 4 | n 4 | zsize 4 |
+//   sum 8 | length 4                                       (32 bytes)
 //   then the LZ4 of <zsize> bytes: its difference from that key.
 // ---------------------------------------------------------------------------
 static inline void NNB_StreamPut64(uint8_t *p, uint64_t v)
@@ -323,6 +316,21 @@ static inline void NNB_StreamPut64(uint8_t *p, uint64_t v)
     NNB_StatePut32(p + 4, (uint32_t)(v >> 32));
 }
 static inline uint64_t NNB_StreamGet64(const uint8_t *p) { return NNB_StateGet32(p) | ((uint64_t)NNB_StateGet32(p + 4) << 32); }
+
+static inline void NNB_StreamSnapshotHeader(uint8_t *msg, int32_t len, nnb_streamkey_t const *key,
+                                            int32_t tick, int32_t raw, int32_t n, int32_t zsize, uint64_t sum)
+{
+    msg[0] = NNB_STREAM_VERSION;
+    msg[1] = key->id;
+    msg[2] = key->epoch;
+    msg[3] = 0;
+    NNB_StatePut32(msg + 4, tick);
+    NNB_StatePut32(msg + 8, raw);
+    NNB_StatePut32(msg + 12, n);
+    NNB_StatePut32(msg + 16, zsize);
+    NNB_StreamPut64(msg + 20, sum);
+    NNB_StatePut32(msg + 28, len);   // length including a last piece rebuilt from a spare
+}
 
 // LZ4 of <z> behind a head of <head> bytes (free()); NULL if it could not be
 // made.
@@ -346,6 +354,30 @@ static inline uint8_t *NNB_StreamPack(const uint8_t *z, int32_t zsize, int32_t h
     return msg;
 }
 
+// A busy map can change several tens of KB between states. Spend a little
+// time once per state to send fewer datagrams to all capable peers. Bound
+// both work and output, keeping the LZ4 copy for old peers and reliable keys.
+static inline uint8_t *NNB_StreamDeflate(const uint8_t *snapshot, int32_t len, const uint8_t *z, int32_t zsize)
+{
+    if (len < 2 * NNB_STREAM_FRAG || zsize > NNB_STREAM_DEFLATE_LIMIT)
+        return nullptr;
+    int32_t const cap = len - NNB_STREAM_SNAP_HEAD - 128;
+    uint8_t *const msg = (uint8_t *)malloc(NNB_STREAM_SNAP_HEAD + cap);
+    if (!msg)
+        return nullptr;
+    auto const flags = tdefl_create_comp_flags_from_zip_params(3, -15, 0);
+    auto const packed = tdefl_compress_mem_to_mem(msg + NNB_STREAM_SNAP_HEAD, cap, z, zsize, flags);
+    if (!packed)
+    {
+        free(msg);
+        return nullptr;
+    }
+    memcpy(msg, snapshot, NNB_STREAM_SNAP_HEAD);
+    msg[3] = NNB_STREAM_DEFLATE;
+    NNB_StatePut32(msg + 28, (uint32_t)packed + NNB_STREAM_SNAP_HEAD);
+    return msg;
+}
+
 // ---------------------------------------------------------------------------
 // Host.
 // ---------------------------------------------------------------------------
@@ -354,6 +386,7 @@ typedef struct
     bool     holds;                   // the player has acknowledged a key ...
     uint8_t  heldId;                  // ... this one
     bool     sending, sent;           // a key is on its way: its pieces are going; all went
+    bool     canReuse, canDeflate, offered;
     uint8_t  sendId;
     uint8_t *msg;
     int32_t  msgLen, msgNext, msgTotal, chunk;
@@ -396,7 +429,7 @@ static inline void NNB_StreamPeerDrop(nnb_streampeer_t *pe)
 {
     free(pe->msg);
     pe->msg = nullptr;
-    pe->sending = pe->sent = false;
+    pe->sending = pe->sent = pe->offered = false;
     pe->msgLen = pe->msgNext = pe->msgTotal = 0;
 }
 
@@ -557,7 +590,7 @@ static inline bool NNB_StreamHostAck(nnb_streamhost_t *h, int p, int32_t at, boo
     // a timed-out transfer must not move this peer's baseline backwards.
     if ((uint8_t)(at >> 8) != h->epoch)
         return true;
-    if (!pe->sent || pe->sendId != id)
+    if ((!pe->sent && !pe->offered) || pe->sendId != id)
     {
         // A snapshot can also invalidate the key the player already has.
         if (!ok && pe->holds && pe->heldId == id)
@@ -571,6 +604,8 @@ static inline bool NNB_StreamHostAck(nnb_streamhost_t *h, int p, int32_t at, boo
     {
         pe->holds = true;
         pe->heldId = id;
+        pe->canReuse = (at & NNB_STREAM_CAN_REUSE) != 0;
+        pe->canDeflate = (at & NNB_STREAM_CAN_DEFLATE) != 0;
     }
     return true;
 }
@@ -578,7 +613,7 @@ static inline bool NNB_StreamHostAck(nnb_streamhost_t *h, int p, int32_t at, boo
 // The message that brings a player to key[0]: whole, or (<from>) as its
 // difference from that key.
 static inline uint8_t *NNB_StreamKeyMessage(nnb_streamhost_t *h, const nnb_streamkey_t *from, uint32_t game, uint32_t format,
-                                            uint32_t sections, int32_t *outSize)
+                                            uint32_t sections, int32_t *outSize, const uint8_t *snapshot = nullptr)
 {
     *outSize = 0;
     nnb_streamkey_t const *const k = &h->key[0];
@@ -594,9 +629,27 @@ static inline uint8_t *NNB_StreamKeyMessage(nnb_streamhost_t *h, const nnb_strea
             return nullptr;
         }
     }
-    int32_t const zsize = from ? NNB_StreamDiff(NNB_StreamKeyBody(k), k->raw, NNB_StreamKeyBody(from), from->raw, h->runs)
-                               : NNB_ResyncZeroPack(NNB_StreamKeyBody(k), k->raw, h->runs);
-    uint8_t *const msg = NNB_StreamPack(h->runs, zsize, NNB_STREAM_KEY_HEAD, outSize);
+    uint8_t *msg;
+    int32_t zsize;
+    if (snapshot)
+    {
+        // Same base and state, different envelope. Keep the compressed
+        // bytes instead of scanning two entire worlds a second time.
+        zsize = (int32_t)NNB_StateGet32(snapshot + 16);
+        int32_t const packed = (int32_t)NNB_StateGet32(snapshot + 28) - NNB_STREAM_SNAP_HEAD;
+        msg = (uint8_t *)malloc(NNB_STREAM_KEY_HEAD + packed);
+        if (!msg)
+            return nullptr;
+        *outSize = NNB_STREAM_KEY_HEAD + packed;
+        memset(msg, 0, NNB_STREAM_KEY_HEAD);
+        memcpy(msg + NNB_STREAM_KEY_HEAD, snapshot + NNB_STREAM_SNAP_HEAD, packed);
+    }
+    else
+    {
+        zsize = from ? NNB_StreamDiff(NNB_StreamKeyBody(k), k->raw, NNB_StreamKeyBody(from), from->raw, h->runs)
+                     : NNB_ResyncZeroPack(NNB_StreamKeyBody(k), k->raw, h->runs);
+        msg = NNB_StreamPack(h->runs, zsize, NNB_STREAM_KEY_HEAD, outSize);
+    }
     if (!msg)
         return nullptr;
     memcpy(msg, "NNBK", 4);
@@ -666,6 +719,17 @@ static inline bool NNB_StreamHostPump(nnb_streamhost_t *h, int count, Game &g, u
         // resyncs still follow the inputs on the game channel.
         if (!pe->sending || pe->sent)
             continue;
+        if (pe->offered)
+        {
+            if (now - pe->since < NNB_STREAM_REUSE_MS)
+                continue;
+            // The snapshot or its answer was lost, late or skipped. Finish
+            // the reliable transfer once started, even if an ACK crosses it.
+            pe->offered = false;
+            h->statKeyBytes += pe->msgLen;
+            if ((uint32_t)pe->msgLen > h->lastKeySent)
+                h->lastKeySent = (uint32_t)pe->msgLen;
+        }
         // A 30 Hz host used to need over six seconds for an 800 KiB
         // baseline even on a LAN. Pace at one piece every two milliseconds
         // and cap bursts, independent of render speed or catch-up frames.
@@ -791,6 +855,10 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
     // The differences from the keys in use, each made when the first player
     // needs it.
     uint8_t *snap[2] = { nullptr, nullptr };
+    uint8_t *deflated[2] = {};
+    bool useDeflate = false;
+    for (int p = 0; p < count; ++p)
+        useDeflate |= h->peer[p].holds && h->peer[p].canDeflate;
     int32_t snapLen[2] = { 0, 0 };
     bool tried[2] = { false, false };
     uint64_t stateSum = 0;
@@ -822,16 +890,10 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         uint8_t *const msg = NNB_StreamPack(h->runs, zsize, NNB_STREAM_SNAP_HEAD, &snapLen[which]);
         if (!msg)
             return false;
-        msg[0] = NNB_STREAM_VERSION;
-        msg[1] = k->id;
-        msg[2] = k->epoch;
-        NNB_StatePut32(msg + 4, (uint32_t)tick);
-        NNB_StatePut32(msg + 8, (uint32_t)raw);
-        NNB_StatePut32(msg + 12, (uint32_t)n);
-        NNB_StatePut32(msg + 16, (uint32_t)zsize);
-        NNB_StreamPut64(msg + 20, sum);
-        NNB_StatePut32(msg + 28, (uint32_t)snapLen[which]);   // (a last piece rebuilt from a spare is this long)
+        NNB_StreamSnapshotHeader(msg, snapLen[which], k, tick, raw, n, zsize, sum);
         snap[which] = msg;
+        if (useDeflate)
+            deflated[which] = NNB_StreamDeflate(msg, snapLen[which], h->runs, zsize);
         return true;
     };
 
@@ -839,6 +901,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
     // snapshots against the last one have grown and everyone holds it (or
     // has had long enough to).
     bool newKey = !h->key[0].have || h->mustKey;
+    bool offered[NNB_RESYNC_MAXPLAYERS] = {};
     // Some of a state changes every tick, whatever the key: a snapshot is
     // never smaller than the one right after a key (firstBytes, which the
     // host measures itself in the round after it made the key). What has
@@ -881,6 +944,28 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
                     newKey = false;
     }
 
+    // Busy maps can outgrow the datagram limit in less than a second.
+    // When everyone can retain this snapshot, start measuring changes
+    // from it before then. Never advance past a peer's unacknowledged key.
+    if (!newKey && now - h->key[0].madeMs >= NNB_STREAM_REUSE_MS)
+    {
+        bool ready = true;
+        for (int p = 0; p < count; ++p)
+        {
+            auto const &pe = h->peer[p];
+            if (NNB_StreamHostFeeds(h, g, p) && (!pe.holds || !pe.canReuse || pe.heldId != h->key[0].id))
+            {
+                ready = false;
+                break;
+            }
+        }
+        if (ready && snapshot(0))
+        {
+            int32_t const len = deflated[0] ? (int32_t)NNB_StateGet32(deflated[0] + 28) : snapLen[0];
+            if (len >= 8 * NNB_STREAM_FRAG && len <= NNB_STREAM_FRAG * NNB_STREAM_MAXFRAGS)
+                newKey = true;
+        }
+    }
     uint32_t largest = 0, largestNewest = 0;
     uint8_t datagram[NNB_STREAM_FRAG_HEAD + NNB_STREAM_FRAG];
     if (h->key[0].have && !h->mustKey)
@@ -895,7 +980,8 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
                               : (h->key[1].have && pe->heldId == h->key[1].id && h->key[1].epoch == h->epoch) ? 1 : -1;
             if (which < 0 || !snapshot(which))
                 continue;
-            int32_t const len = snapLen[which];
+            uint8_t *const msg = pe->canDeflate && deflated[which] ? deflated[which] : snap[which];
+            int32_t const len = (int32_t)NNB_StateGet32(msg + 28);
             int32_t const pieces = (len + NNB_STREAM_FRAG - 1) / NNB_STREAM_FRAG;
             // A snapshot of many pieces is lost when any one of them is: at
             // 5 of 100 datagrams lost, one of 25 pieces (Ion Fury) arrives
@@ -921,6 +1007,12 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
             uint32_t const sent = (uint32_t)len + (uint32_t)spares * NNB_STREAM_FRAG;   // (what it costs the line)
             if (sent > largest)
                 largest = sent;
+            // On a rekey this snapshot and the reliable difference contain
+            // exactly the same bytes. Only offer a sequential key, to a peer
+            // that has already acknowledged its base and this capability.
+            offered[p] = newKey && which == 0 && pe->canReuse && !pe->sending
+                && h->nextId == (uint8_t)(pe->heldId + 1) && len >= 2 * NNB_STREAM_FRAG;
+            msg[3] = (msg[3] & NNB_STREAM_DEFLATE) | (offered[p] ? NNB_STREAM_REUSE : 0);
             for (int32_t i = 0; i < pieces; i++)
             {
                 int32_t const off = i * NNB_STREAM_FRAG;
@@ -928,7 +1020,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
                 NNB_StatePut16(datagram, number);
                 datagram[2] = (uint8_t)i;
                 datagram[3] = (uint8_t)pieces;
-                memcpy(datagram + NNB_STREAM_FRAG_HEAD, snap[which] + off, n);
+                memcpy(datagram + NNB_STREAM_FRAG_HEAD, msg + off, n);
                 g.stream(p, datagram, NNB_STREAM_FRAG_HEAD + n);
                 h->statDatagrams++;
                 h->statBytes += NNB_STREAM_FRAG_HEAD + n;
@@ -944,7 +1036,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
                 {
                     int32_t const off = i * NNB_STREAM_FRAG;
                     int32_t const n = len - off < NNB_STREAM_FRAG ? len - off : NNB_STREAM_FRAG;
-                    const uint8_t *const piece = snap[which] + off;
+                    const uint8_t *const piece = msg + off;
                     for (int32_t k = 0; k < n; k++)
                         over[k] ^= piece[k];
                     if (n > longest)
@@ -974,7 +1066,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         // times the true one, and no new key was made after it: Duke's
         // snapshots then stayed at 5 KB each, the byte budget.)
         if (!h->firstBytes && !newKey && snapshot(0))
-            h->firstBytes = (uint32_t)snapLen[0] > 0 ? (uint32_t)snapLen[0] : 1;
+            h->firstBytes = deflated[0] ? NNB_StateGet32(deflated[0] + 28) : (uint32_t)snapLen[0];
     }
 
     if (newKey)
@@ -986,26 +1078,20 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
             sum = stateSum;
         else
             sum = NNB_StreamSum(body, raw);
-        nnb_streamkey_t spare = h->key[1];
+        // The game hands us ownership of this buffer. Keep it as the key
+        // without allocating and copying another full state.
+        NNB_StreamKeyFree(&h->key[1]);
         h->key[1] = h->key[0];
-        h->key[0] = spare;
-        h->key[0].have = false;
-        if (NNB_StreamKeySet(&h->key[0], body, raw, tick, sum, h->nextId++, h->epoch, now ? now : 1))
-        {
-            h->mustKey = false;
-            h->lastBytes = h->firstBytes = h->lastKeyBytes = 0;
-            h->statKeys++;
-        }
-        else
-        {
-            // No memory for it: go on with the one before.
-            h->key[0] = h->key[1];
-            memset(&h->key[1], 0, sizeof(h->key[1]));
-        }
+        h->key[0] = { state, raw, raw, tick, sum, now ? now : 1, h->nextId++, h->epoch, true };
+        h->mustKey = false;
+        h->lastBytes = h->firstBytes = h->lastKeyBytes = 0;
+        h->statKeys++;
     }
-    free(snap[0]);
+    else
+        free(state);
     free(snap[1]);
-    free(state);
+    free(deflated[0]);
+    free(deflated[1]);
 
     // Each player takes one reliable step at a time. Never send a delta
     // until the player has acknowledged its base, even on an ordered link.
@@ -1016,7 +1102,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         bool const sameLevel = h->key[1].have && h->key[1].epoch == h->key[0].epoch;
         if (newKey && sameLevel)
         {
-            latest.msg = NNB_StreamKeyMessage(h, &h->key[1], game, format, sections, &latest.size);
+            latest.msg = NNB_StreamKeyMessage(h, &h->key[1], game, format, sections, &latest.size, snap[0]);
             NNB_StreamRememberDelta(h, latest.msg, latest.size);
         }
         for (int p = 0; p < count; p++)
@@ -1055,6 +1141,14 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
             pe->sent = false;
             pe->sendId = step->msg[32];
             pe->since = now;
+            pe->offered = offered[p] && current && pe->sendId == (uint8_t)(pe->heldId + 1);
+            if (pe->offered)
+            {
+                // New keys normally clear lastBytes because the reliable
+                // transfer is charged instead. Here only the snapshot went.
+                h->lastBytes = largest;
+                continue;
+            }
             h->statKeyBytes += step->size;
             // Only a player holding one of our two raw keys is getting
             // regular snapshots too. A newcomer on the separate reliable
@@ -1072,6 +1166,7 @@ static inline bool NNB_StreamHostState(nnb_streamhost_t *h, int count, Game &g, 
         free(full.msg);
         free(latest.msg);
     }
+    free(snap[0]);
 
     double const cost = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
     h->costMs = (uint32_t)(cost + 0.5);
@@ -1284,6 +1379,36 @@ static inline bool NNB_StreamPlayerMend(nnb_streamplayer_t *pl)
     return any;
 }
 
+static inline void NNB_StreamQueueSnapshot(nnb_streamplayer_t *pl, const uint8_t *msg, int32_t total)
+{
+    int32_t const tick = (int32_t)NNB_StateGet32(msg + 4);
+    nnb_streamsnap_t *slot = nullptr;
+    for (auto &q : pl->queue)
+    {
+        if (q.msg && q.tick == tick)
+            return;   // (a copy)
+        if (!q.msg && !slot)
+            slot = &q;
+    }
+    if (!slot)
+    {
+        slot = &pl->queue[0];
+        for (auto &q : pl->queue)
+            if (q.tick < slot->tick)
+                slot = &q;
+        if (tick <= slot->tick)
+            return;
+        free(slot->msg);
+        slot->msg = nullptr;
+    }
+    slot->msg = (uint8_t *)malloc(total);
+    if (!slot->msg)
+        return;
+    memcpy(slot->msg, msg, total);
+    slot->len = total;
+    slot->tick = tick;
+}
+
 // A datagram of the lossy lane came: [number 2][piece 1][pieces 1][bytes].
 // (A piece with NNB_STREAM_SPARE set is the spare piece of a group.)
 static inline void NNB_StreamPlayerDatagram(nnb_streamplayer_t *pl, const uint8_t *p, int len)
@@ -1355,30 +1480,7 @@ static inline void NNB_StreamPlayerDatagram(nnb_streamplayer_t *pl, const uint8_
     pl->statCame++;
     if (!NNB_StreamPlayerHasBase(pl, pl->data[1], pl->data[2]))
         return;
-    int32_t const tick = (int32_t)NNB_StateGet32(pl->data + 4);
-    nnb_streamsnap_t *slot = nullptr;
-    for (auto &q : pl->queue)
-    {
-        if (q.msg && q.tick == tick)
-            return;   // (a copy)
-        if (!q.msg && !slot)
-            slot = &q;
-    }
-    if (!slot)
-    {
-        slot = &pl->queue[0];
-        for (auto &q : pl->queue)
-            if (q.tick < slot->tick)
-                slot = &q;
-        free(slot->msg);
-        slot->msg = nullptr;
-    }
-    slot->msg = (uint8_t *)malloc(total);
-    if (!slot->msg)
-        return;
-    memcpy(slot->msg, pl->data, total);
-    slot->len = total;
-    slot->tick = tick;
+    NNB_StreamQueueSnapshot(pl, pl->data, total);
 }
 
 // A key came (a whole message of the reliable lane that begins "NNBK").
@@ -1401,11 +1503,14 @@ static inline bool NNB_StreamPlayerKey(nnb_streamplayer_t *pl, const uint8_t *ms
     uint8_t const id = msg[32], baseId = msg[33], epoch = msg[34];
     uint64_t const sum = NNB_StreamGet64(msg + 36);
     *tick = (int32_t)NNB_StateGet32(msg + 16);
-    *answer = (int32_t)((uint32_t)NNB_STREAM_ACK | ((uint32_t)epoch << 8) | id);
+    *answer = (int32_t)((uint32_t)NNB_STREAM_ACK | NNB_STREAM_FEATURES | ((uint32_t)epoch << 8) | id);
     if (NNB_StateGet16(msg + 4) != NNB_STREAM_VERSION)
         *why = "it was written by another version";
     else if (raw <= 0 || raw > (256 << 20) || n < raw || n > (256 << 20) || zsize <= 0 || zsize > NNB_StreamDiffBound(n))
         *why = "it arrived incomplete";
+    else if (delta && pl->key.have && !pl->waitKey && pl->key.id == id && pl->key.epoch == epoch
+             && pl->key.tick == *tick && pl->key.sum == sum && pl->key.raw == raw)
+        return true;  // A reliable fallback crossed our ACK. Already verified and retained.
     else if (delta && (!pl->key.have || pl->key.id != baseId || pl->key.epoch != epoch || n < pl->key.raw))
         *why = "it builds on a key this computer does not hold";
     if (*why)
@@ -1504,7 +1609,8 @@ static inline const uint8_t *NNB_StreamPlayerOpen(nnb_streamplayer_t *pl, const 
     }
     bool const previous = m[1] != pl->key.id;
     int32_t const baseSize = previous ? pl->previous.raw : pl->key.raw;
-    if (raw <= 0 || n < raw || n < baseSize || n > (256 << 20) || zsize <= 0 || zsize > NNB_StreamDiffBound(n))
+    if (raw <= 0 || n < raw || n < baseSize || n > (256 << 20) || zsize <= 0 || zsize > NNB_StreamDiffBound(n)
+        || ((m[3] & NNB_STREAM_DEFLATE) && zsize > NNB_STREAM_DEFLATE_LIMIT))
     {
         *why = "it arrived incomplete";
         return nullptr;
@@ -1524,7 +1630,12 @@ static inline const uint8_t *NNB_StreamPlayerOpen(nnb_streamplayer_t *pl, const 
         }
     }
     NNB_StreamPlayerBare(pl);
-    if (LZ4_decompress_safe((const char *)m + NNB_STREAM_SNAP_HEAD, (char *)pl->runs, q->len - NNB_STREAM_SNAP_HEAD, zsize) != zsize)
+    int32_t const packed = q->len - NNB_STREAM_SNAP_HEAD;
+    uint8_t const *const payload = m + NNB_STREAM_SNAP_HEAD;
+    bool const unpacked = (m[3] & NNB_STREAM_DEFLATE)
+        ? tinfl_decompress_mem_to_mem(pl->runs, zsize, payload, packed, 0) == (size_t)zsize
+        : LZ4_decompress_safe((const char *)payload, (char *)pl->runs, packed, zsize) == zsize;
+    if (!unpacked)
     {
         *why = "it could not be unpacked";
         return nullptr;
@@ -1573,6 +1684,52 @@ static inline const uint8_t *NNB_StreamPlayerOpen(nnb_streamplayer_t *pl, const 
     return out;
 }
 
+// After PlayerOpen the checked snapshot is already in the key's buffer.
+// Retain the difference to open snapshots still in flight against the old
+// key, just as when we receive a separate reliable key. A missed snapshot
+// never reaches this point, so the host will send its reliable copy.
+static inline bool NNB_StreamRetainSnapshot(nnb_streamplayer_t *pl, nnb_streamsnap_t const *q, uint32_t now)
+{
+    if (!(q->msg[3] & NNB_STREAM_REUSE) || !pl->on || pl->waitKey || pl->previous.on
+        || q->msg[1] != pl->key.id || q->msg[2] != pl->key.epoch || q->tick <= pl->key.tick
+        || pl->runsSize > (1 << 20))
+        return false;
+    auto *const saved = (uint8_t *)realloc(pl->previous.runs, pl->runsSize);
+    if (!saved)
+        return false;
+    memcpy(saved, pl->runs, pl->runsSize);
+    pl->previous = { saved, pl->runsSize, pl->runsN, pl->key.raw, pl->key.sum, pl->key.id, false };
+    pl->on = false;
+    pl->key.tick = q->tick;
+    pl->key.raw = (int32_t)NNB_StateGet32(q->msg + 8);
+    pl->key.sum = NNB_StreamGet64(q->msg + 20);
+    pl->key.id++;
+    pl->key.madeMs = now;
+    pl->keys++;
+    return true;
+}
+
+// A reliable key can arrive without its snapshot (loss, or a busy scene
+// exceeding the datagram limit). Make the checked state available to the
+// normal tick selector. A zero change relative to the key takes a few bytes
+// and keeps all timing, effect and late-join guards on the same path.
+static inline void NNB_StreamQueueKey(nnb_streamplayer_t *pl)
+{
+    auto const &k = pl->key;
+    if (!k.have || pl->waitKey || k.tick <= pl->floor || (pl->lastTakenMs && k.tick <= pl->lastTakenTick))
+        return;
+    uint8_t runs[6];
+    int const count = NNB_ResyncPutCount(runs, k.raw);
+    runs[count] = 0;
+    int32_t len = 0;
+    uint8_t *const msg = NNB_StreamPack(runs, count + 1, NNB_STREAM_SNAP_HEAD, &len);
+    if (!msg)
+        return;
+    NNB_StreamSnapshotHeader(msg, len, &k, k.tick, k.raw, k.raw, count + 1, k.sum);
+    NNB_StreamQueueSnapshot(pl, msg, len);
+    free(msg);
+}
+
 // The player's side of the keys, once a frame between two ticks, before
 // NNB_ResyncPlayerRun (which takes a state sync message; this one takes a
 // key out of the same pieces). <rp> is the game's state sync record. The
@@ -1593,7 +1750,10 @@ static inline void NNB_StreamPlayerRun(nnb_streamplayer_t *pl, nnb_resyncplayer_
         return;
     int32_t tick = 0, answer = 0;
     const char *why = nullptr;
+    uint32_t const keys = pl->keys;
     bool const ok = NNB_StreamPlayerKey(pl, msg, bytes, now, &tick, &answer, &why);
+    if (ok && pl->keys != keys && pl->previous.runs)
+        NNB_StreamQueueKey(pl);
     free(msg);
     if (!ok)
     {
@@ -1736,6 +1896,8 @@ static inline bool NNB_StreamPlayerTick(nnb_streamplayer_t *pl, nnb_resyncplayer
     auto const t0 = std::chrono::steady_clock::now();
     const uint8_t *const container = NNB_StreamPlayerOpen(pl, use, &size, &why, &lost);
     uint8_t const keyId = use->msg[1], keyEpoch = use->msg[2];
+    if (container && NNB_StreamRetainSnapshot(pl, use, now))
+        g.done(tick, NNB_STREAM_ACK | NNB_STREAM_FEATURES | ((int32_t)keyEpoch << 8) | pl->key.id, true);
     free(use->msg);
     use->msg = nullptr;
     if (!container)

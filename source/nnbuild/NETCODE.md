@@ -1019,12 +1019,23 @@ what was there:
   at most 16 pieces per batch (four on the legacy channel) and paces
   subsequent batches at one piece per two milliseconds. At minimum
   throttle one piece may wait behind the pending inputs.
-- **Snapshots** are the state of one tick as its difference from a key the
-  player has answered: XOR, runs of zeros as counts, LZ4, cut into datagrams
-  of 1000 bytes on a lane that may lose them (enet's unsequenced packets; a
-  channel of its own in Blood and Redneck Rampage). A lost one is not sent
-  again: the next says the same and more. No snapshot depends on another one
-  having arrived, only on the key.
+- **Snapshots** carry the difference between one tick and an acknowledged
+  key. The host encodes runs of zeros in the XOR, compresses the result and
+  cuts it into 1000-byte datagrams. Each snapshot can be opened independently
+  with its key. A missing datagram does not hold up the next snapshot.
+  The default codec is LZ4. Since 1.0.70, DONE bit 17 advertises support for
+  raw DEFLATE (snapshot byte 3, bit 1). The host tries it once per large
+  snapshot, for up to 256 KiB of runs, and uses it if it saves 128 bytes
+  or more. Reliable keys and older clients continue to use LZ4.
+
+DONE bit 16 advertises that a player can retain a checked snapshot as
+the next key. The host offers this in snapshot byte 3, bit 0, for a
+sequential change of key on the same level. The player checks the sum
+before acknowledging the new key and keeps the reversible difference for
+packets still in flight. If the answer has not arrived after 450 ms, the
+host sends the usual reliable change. A late copy of the same key is
+acknowledged without applying it twice. A verified change received without
+its snapshot goes through the normal tick, admission and effect checks.
 
 The host retains up to four compressed changes between consecutive keys,
 each at most 192 KiB, shared by all clients. If an initial transfer spans
@@ -1041,7 +1052,10 @@ direction. `NNB_StreamPlayerBare` undoes the snapshot first and then, if
 needed, the change of key. A full key replaces both, and a new level or
 join epoch prevents snapshots from the old timeline being applied.
 
-A new key is made when it pays (`NNB_StreamHostState`). Some of a state
+When everyone can retain snapshots and has acknowledged the current key,
+the host can refresh an 8 KB or larger snapshot after 450 ms. This keeps
+fast-changing rooms within the datagram limit. Otherwise a new key is made
+when it pays (`NNB_StreamHostState`). Some of a state
 changes every tick whatever the key, so a snapshot is never smaller than the
 one right after a key; the host measures that one itself in the round after
 it made the key (`firstBytes`). What has been added since is what a new key

@@ -12,6 +12,10 @@ static nnb_streamplayer_t client{};
 using Body = std::vector<uint8_t>;
 
 unsigned mmulti_netcopies() { return 0; }
+// miniz normally uses the engine's allocator.
+void *_xmalloc(bsize_t n) { return malloc(n); }
+void *_xrealloc(void *ptr, bsize_t n) { return realloc(ptr, n); }
+void _xfree(void *ptr) { free(ptr); }
 
 // Keep one client's key in flight over two rekeys, including ID wrap.
 // The other client must still get snapshots at its regular cadence.
@@ -19,6 +23,7 @@ struct Match
 {
     Body state, received[2];
     bool ready[2] = {};
+    bool receiveSnapshots = false;
     int datagrams[2] = {};
     int tick = 0;
     bool there(int) { return true; }
@@ -27,7 +32,12 @@ struct Match
     int chunk() { return 1000; }
     int keyBudget(int p, int) { return ready[p] ? 16 : 0; }
     void say(int, char const *) {}
-    void stream(int p, uint8_t const *, int) { ++datagrams[p]; }
+    void stream(int p, uint8_t const *data, int len)
+    {
+        ++datagrams[p];
+        if (receiveSnapshots && !p)
+            NNB_StreamPlayerDatagram(&client, data, len);
+    }
     void send(int p, int id, uint8_t const *piece, int len, bool key)
     {
         assert(key && host.peer[p].sendId == id);
@@ -188,7 +198,10 @@ static void install(Body const &body, uint8_t id, uint8_t epoch, bool delta)
     host.key[1] = key;
     key = {};
     int32_t const len = (int32_t)body.size();
-    assert(NNB_StreamKeySet(&key, body.data(), len, id, NNB_StreamSum(body.data(), len), id, epoch, 1));
+    uint8_t *state = (uint8_t *)malloc(NNB_STATE_HEAD + len);
+    assert(state);
+    memcpy(state + NNB_STATE_HEAD, body.data(), len);
+    key = { state, len, len, id, NNB_StreamSum(body.data(), len), 1, id, epoch, true };
     int32_t size, tick, answer;
     char const *why = nullptr;
     auto msg = NNB_StreamKeyMessage(&host, delta ? &host.key[1] : nullptr, 1, 23, 3, &size);
@@ -241,6 +254,85 @@ static void check(int tick, Body const &expected)
     auto data = NNB_StreamPlayerOpen(&client, q, &size, &why, &lost);
     assert(data && !why && !lost && size == int(NNB_STATE_HEAD + expected.size()));
     assert(!memcmp(data + NNB_STATE_HEAD, expected.data(), expected.size()));
+}
+
+static void checkSnapshotReuse()
+{
+    Match game;
+    host.nextId = 255;
+    host.hz = 10;
+    unsigned value = 123;
+    auto change = [&]() {
+        game.state.resize(26000);
+        for (auto &v : game.state)
+        {
+            value = 1664525u * value + 1013904223u;
+            v = value >> 26; // compressible by DEFLATE, above the key threshold with LZ4
+        }
+    };
+    change();
+    NNB_StreamHostState(&host, 1, game, 1000);
+    game.deliver(0, client, 1100, false);
+    auto &peer = host.peer[0];
+    assert(peer.canReuse && peer.canDeflate && peer.heldId == 255);
+    game.receiveSnapshots = true;
+    for (int pass = 0; pass < 4; ++pass)
+    {
+        int now = 4000 + 3000 * pass;
+        change();
+        host.lastKeyBytes = 30000;
+        if (pass == 2) game.receiveSnapshots = false;  // total datagram loss
+        if (pass == 3)
+        {
+            peer.canReuse = peer.canDeflate = false; // legacy endpoint
+            game.receiveSnapshots = true;
+        }
+        assert(NNB_StreamHostState(&host, 1, game, now));
+        assert(peer.sending && peer.offered == (pass < 3));
+        game.ready[0] = true;
+        NNB_StreamHostPump(&host, 1, game, now + 50);
+        if (pass < 3)
+            assert(!peer.msgNext && !host.lastKeySent && host.lastBytes);
+        else
+            assert(peer.msgNext && host.lastKeySent);
+        if (pass < 2)
+        {
+            check(game.tick, game.state);
+            assert(findSnapshot(game.tick)->msg[3] == (NNB_STREAM_DEFLATE | NNB_STREAM_REUSE));
+            assert(NNB_StreamRetainSnapshot(&client, findSnapshot(game.tick), now + 60));
+            assert(client.key.id == pass && client.previous.id == (uint8_t)(pass - 1));
+            assert(client.key.sum == host.key[0].sum);
+            if (!pass)
+            {
+                int ack = NNB_STREAM_ACK | NNB_STREAM_FEATURES | (client.key.epoch << 8) | client.key.id;
+                assert(NNB_StreamHostAck(&host, 0, ack, true));
+                assert(!peer.sending && peer.heldId == 0 && !peer.msg);
+                continue;
+            }
+            // The snapshot's ACK was late. The ordinary reliable key must
+            // be acknowledged without applying its difference a second time.
+        }
+        if (pass == 3)
+        {
+            check(game.tick, game.state);
+            assert(!findSnapshot(game.tick)->msg[3]);
+        }
+        game.deliver(0, client, now + NNB_STREAM_REUSE_MS, true, true);
+        assert(peer.heldId == pass && client.key.id == pass);
+        assert(!memcmp(NNB_StreamKeyBody(&client.key), game.state.data(), game.state.size()));
+        if (pass == 2)
+        {
+            assert(!findSnapshot(game.tick));
+            NNB_StreamQueueKey(&client);
+            check(game.tick, game.state);
+            NNB_StreamPlayerDropQueue(&client);
+            NNB_StreamPlayerFloor(&client, game.tick);
+            NNB_StreamQueueKey(&client);
+            assert(!findSnapshot(game.tick));
+        }
+    }
+    NNB_StreamPlayerReset(&client);
+    NNB_StreamHostReset(&host);
 }
 
 static void checkSkippedShots()
@@ -330,6 +422,7 @@ int main()
     checkSparseChanges();
     checkKeyBudget();
     checkSlowJoin();
+    checkSnapshotReuse();
     checkSkippedShots();
     Body a(499, 7), b(60, 9), c(1200, 3);
     Body first(70, 18), second(600, 19);

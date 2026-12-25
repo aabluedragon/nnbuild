@@ -408,10 +408,13 @@ players keep receiving updates.
 Run from the repository root.
 
 ```sh
-cc -O2 -Isource/build/include -c source/build/src/lz4.c -o /tmp/nnb-lz4.o
+for lib in lz4 miniz miniz_tdef miniz_tinfl; do
+    cc -O2 -Isource/build/include -c "source/build/src/$lib.c" -o "/tmp/nnb-$lib.o"
+done
 c++ -std=c++14 -O2 -funsigned-char -DRENDERTYPESDL $(sdl2-config --cflags) \
     -Isource/glue -Isource/glad/include -Isource/build/include \
-    tests/statestream/baselines.cpp /tmp/nnb-lz4.o -o /tmp/nnb-baselines
+    tests/statestream/baselines.cpp /tmp/nnb-lz4.o /tmp/nnb-miniz.o \
+    /tmp/nnb-miniz_tdef.o /tmp/nnb-miniz_tinfl.o -o /tmp/nnb-baselines
 /tmp/nnb-baselines
 ```
 
