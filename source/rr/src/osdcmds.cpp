@@ -746,118 +746,18 @@ static int osdcmd_password(osdcmdptr_t parm)
 
 static int osdcmd_listplayers(osdcmdptr_t parm)
 {
-    ENetPeer *currentPeer;
-    char ipaddr[32];
-
     if (parm && parm->numparms != 0)
         return OSDCMD_SHOWHELP;
 
     if (!g_netServer)
     {
-        initprintf("You are not the server.\n");
+        OSD_Printf("You are not the server.\n");
         return OSDCMD_OK;
     }
 
-    initprintf("Connected clients:\n");
-
-    for (currentPeer = g_netServer -> peers;
-            currentPeer < & g_netServer -> peers [g_netServer -> peerCount];
-            ++ currentPeer)
-    {
-        if (currentPeer -> state != ENET_PEER_STATE_CONNECTED)
-            continue;
-
-        enet_address_get_host_ip(&currentPeer->address, ipaddr, sizeof(ipaddr));
-        initprintf("%x %s %s\n", currentPeer->address.host, ipaddr,
-                   g_player[(intptr_t)currentPeer->data].user_name);
-    }
-
+    Net_ListServerPlayers();
     return OSDCMD_OK;
 }
-
-#if 0
-static int osdcmd_kick(osdcmdptr_t parm)
-{
-    ENetPeer *currentPeer;
-    uint32_t hexaddr;
-
-    if (parm->numparms != 1)
-        return OSDCMD_SHOWHELP;
-
-    if (!g_netServer)
-    {
-        initprintf("You are not the server.\n");
-        return OSDCMD_OK;
-    }
-
-    for (currentPeer = g_netServer -> peers;
-            currentPeer < & g_netServer -> peers [g_netServer -> peerCount];
-            ++ currentPeer)
-    {
-        if (currentPeer -> state != ENET_PEER_STATE_CONNECTED)
-            continue;
-
-        sscanf(parm->parms[0],"%" SCNx32 "", &hexaddr);
-
-        if (currentPeer->address.host == hexaddr)
-        {
-            initprintf("Kicking %x (%s)\n", currentPeer->address.host,
-                       g_player[(intptr_t)currentPeer->data].user_name);
-            enet_peer_disconnect(currentPeer, DISC_KICKED);
-            return OSDCMD_OK;
-        }
-    }
-
-    initprintf("Player %s not found!\n", parm->parms[0]);
-    osdcmd_listplayers(NULL);
-
-    return OSDCMD_OK;
-}
-
-static int osdcmd_kickban(osdcmdptr_t parm)
-{
-    ENetPeer *currentPeer;
-    uint32_t hexaddr;
-
-    if (parm->numparms != 1)
-        return OSDCMD_SHOWHELP;
-
-    if (!g_netServer)
-    {
-        initprintf("You are not the server.\n");
-        return OSDCMD_OK;
-    }
-
-    for (currentPeer = g_netServer -> peers;
-            currentPeer < & g_netServer -> peers [g_netServer -> peerCount];
-            ++ currentPeer)
-    {
-        if (currentPeer -> state != ENET_PEER_STATE_CONNECTED)
-            continue;
-
-        sscanf(parm->parms[0],"%" SCNx32 "", &hexaddr);
-
-        // TODO: implement banning logic
-
-        if (currentPeer->address.host == hexaddr)
-        {
-            char ipaddr[32];
-
-            enet_address_get_host_ip(&currentPeer->address, ipaddr, sizeof(ipaddr));
-            initprintf("Host %s is now banned.\n", ipaddr);
-            initprintf("Kicking %x (%s)\n", currentPeer->address.host,
-                       g_player[(intptr_t)currentPeer->data].user_name);
-            enet_peer_disconnect(currentPeer, DISC_BANNED);
-            return OSDCMD_OK;
-        }
-    }
-
-    initprintf("Player %s not found!\n", parm->parms[0]);
-    osdcmd_listplayers(NULL);
-
-    return OSDCMD_OK;
-}
-#endif
 #endif
 
 static int osdcmd_purgesaves(osdcmdptr_t UNUSED(parm))
@@ -1268,11 +1168,6 @@ int32_t registerosdcommands(void)
     OSD_RegisterFunction("inittimer","debug", osdcmd_inittimer);
 #endif
 #if !defined NETCODE_DISABLE
-#if 0
-    OSD_RegisterFunction("kick","kick <id>: kicks a multiplayer client.  See listplayers.", osdcmd_kick);
-    OSD_RegisterFunction("kickban","kickban <id>: kicks a multiplayer client and prevents them from reconnecting.  See listplayers.", osdcmd_kickban);
-#endif
-
     OSD_RegisterFunction("listplayers","listplayers: lists currently connected multiplayer clients", osdcmd_listplayers);
 #endif
     OSD_RegisterFunction("music","music E<ep>L<lev>: change music", osdcmd_music);

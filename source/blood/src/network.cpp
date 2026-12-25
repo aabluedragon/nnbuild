@@ -2235,8 +2235,7 @@ static void netServerAcceptLate(ENetPeer *pPeer)
             netServerPlayerLost(i, ": reconnecting");
             return;
         }
-    char ipaddr[64];
-    enet_address_get_host_ip(&pPeer->address, ipaddr, sizeof(ipaddr));
+    nnb_enetip_t const ipaddr(pPeer);
     int nPlayer = -1, nReason = kNetByeFull;
     if (!gNetLateJoin)
         nReason = kNetByeInProgress;
@@ -2260,11 +2259,11 @@ static void netServerAcceptLate(ENetPeer *pPeer)
     }
     if (nPlayer < 0)
     {
-        LOG_F(INFO, "Blood net: turned away %s:%u%s", ipaddr, pPeer->address.port, netByeText(nReason));
+        LOG_F(INFO, "Blood net: turned away %s:%u%s", ipaddr.text, pPeer->address.port, netByeText(nReason));
         enet_peer_disconnect_later(pPeer, nReason);
         return;
     }
-    LOG_F(INFO, "Client connected: %s:%u; it will join the running match as player %d", ipaddr, pPeer->address.port, nPlayer);
+    LOG_F(INFO, "Client connected: %s:%u; it will join the running match as player %d", ipaddr.text, pPeer->address.port, nPlayer);
     netPeerSetTimeout(pPeer);
     NNB_ForgetSkin(nPlayer);
     gNetPlayerPeer[nPlayer] = pPeer;
@@ -3990,10 +3989,8 @@ void netInitialize(bool bConsole)
                 {
                 case ENET_EVENT_TYPE_CONNECT:
                 {
-                    char ipaddr[32];
-
-                    enet_address_get_host_ip(&event.peer->address, ipaddr, sizeof(ipaddr));
-                    LOG_F(INFO, "Client connected: %s:%u", ipaddr, event.peer->address.port);
+                    nnb_enetip_t const ipaddr(event.peer);
+                    LOG_F(INFO, "Client connected: %s:%u", ipaddr.text, event.peer->address.port);
                     netPeerSetTimeout(event.peer);
                     for (int i = 1; i < kMaxPlayers; i++)
                     {
@@ -4018,10 +4015,8 @@ void netInitialize(bool bConsole)
                 case ENET_EVENT_TYPE_DISCONNECT:
                 case ENET_EVENT_TYPE_DISCONNECT_TIMEOUT: // NNBuild: this enet reports a silent peer with an event of its own
                 {
-                    char ipaddr[32];
-
-                    enet_address_get_host_ip(&event.peer->address, ipaddr, sizeof(ipaddr));
-                    LOG_F(INFO, "Client disconnected: %s:%u", ipaddr, event.peer->address.port);
+                    nnb_enetip_t const ipaddr(event.peer);
+                    LOG_F(INFO, "Client disconnected: %s:%u", ipaddr.text, event.peer->address.port);
                     for (int i = 1; i < kMaxPlayers; i++)
                     {
                         if (gNetPlayerPeer[i] == event.peer)

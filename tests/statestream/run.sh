@@ -291,6 +291,10 @@ check_slots() (
             launch first "$B" -usecwd "${ma[@]}" "${join[@]}"
             expect first 'Queue position: 1'
         fi
+        if [[ $g == rr ]]; then
+            printf 'listplayers\n' >&"$ctl"
+            expect host 'INFO[|] 1 [^ ]+ FILLED' 3
+        fi
         # A partial line must never be treated as a complete command.
         printf 'echo shutdown-check\r\nqu' >&"$ctl"
         expect host 'INFO\| shutdown-check'

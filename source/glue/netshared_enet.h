@@ -9,6 +9,19 @@
 #include "enet_budget.h"
 #include "nnblatejoin.h"
 
+// A full IPv6 address can exceed 32 bytes. Keep conversion failures
+// printable even when the OS leaves the destination untouched.
+struct nnb_enetip_t
+{
+    char text[64];
+
+    explicit nnb_enetip_t(ENetPeer *peer)
+    {
+        if (enet_address_get_host_ip(&peer->address, text, sizeof(text)) != 0)
+            Bstrcpy(text, "?");
+    }
+};
+
 // A restarted client may still own a place while its old connection waits
 // to time out. Match the complete endpoint and remote ENet slot. Two
 // players behind the same NAT, or using the same name, can play together.

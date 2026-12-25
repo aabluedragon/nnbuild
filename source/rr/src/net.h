@@ -343,6 +343,7 @@ void    Net_SendPacket(int32_t dest, uint8_t* pbuf, int32_t packbufleng);
 #define NET_SCRIPT_TEXT_MAX 200
 void    Net_SendServerText(int32_t dest, int32_t command, const char *text);  // a "!command" to the host, or the host's answer
 void Net_ServerChangeUserMap(const char *filename);
+void    Net_ListServerPlayers();
 void    Net_ServerChangeLevel(int32_t volume, int32_t level);                 // host: every player starts this level
 void    RR_ScriptPacket(int32_t from, int32_t command, const char *text);     // scripting.cpp: one of those arrived
 int     RR_ScriptChatCommand(const char *text);                               // scripting.cpp: a typed line for the script?

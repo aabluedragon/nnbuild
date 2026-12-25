@@ -3958,11 +3958,9 @@ void Net_HandleClientPackets(void)
         {
         case ENET_EVENT_TYPE_CONNECT:
         {
-            char ipaddr[32];
+            nnb_enetip_t const ipaddr(event.peer);
 
-            enet_address_get_host_ip(&event.peer->address, ipaddr, sizeof(ipaddr));
-
-            LOG_F(INFO, "A connection from %s:%u", ipaddr, event.peer->address.port);
+            LOG_F(INFO, "A connection from %s:%u", ipaddr.text, event.peer->address.port);
 
             event.peer->data = NULL;
             Net_ConfigurePeer(event.peer);
@@ -4988,6 +4986,19 @@ void Net_ServerChangeUserMap(const char *filename)
     Net_FillNewGame(&pendingnewgame, 1);
     Net_SendNewGame(1, NULL);
     Net_StartNewGame();
+}
+
+void Net_ListServerPlayers()
+{
+    OSD_Printf("Connected clients:\n");
+    for (int slot = 1; slot < MAXPLAYERS; ++slot)
+    {
+        ENetPeer *const peer = g_netPlayerPeer[slot];
+        if (!peer || peer->state != ENET_PEER_STATE_CONNECTED || (intptr_t)peer->data != slot)
+            continue;
+        nnb_enetip_t const ipaddr(peer);
+        OSD_Printf("%d %s %s\n", slot, ipaddr.text, g_player[slot].user_name);
+    }
 }
 
 void Net_ServerChangeLevel(int32_t volume, int32_t level)
