@@ -167,11 +167,10 @@ static inline nnb_vidresult_t NNB_ApplyVideoMode(nnb_videomode_t mode, int scale
     return NNB_VIDEO_RESTORED;
 }
 
-static inline nnb_vidresult_t NNB_VideoCommand(osdcmdptr_t parm, int scale)
+static inline bool NNB_ParseVideoMode(osdcmdptr_t parm, nnb_videomode_t &next)
 {
     if (!parm || parm->numparms < 1 || parm->numparms > 4)
-        return NNB_VIDEO_INVALID;
-    nnb_videomode_t next = NNB_CurrentVideoMode();
+        return false;
     int32_t *args[] = {&next.width, &next.height, &next.depth, &next.fs};
     for (int i = 0; i < parm->numparms; ++i)
     {
@@ -181,8 +180,16 @@ static inline nnb_vidresult_t NNB_VideoCommand(osdcmdptr_t parm, int scale)
         if (end == parm->parms[i] || *end || value < 0 ||
             (field == 0 && value > MAXXDIM) || (field == 1 && value > MAXYDIM) ||
             (field < 2 && !value) || (field == 2 && value != 8 && value != 16 && value != 32))
-            return NNB_VIDEO_INVALID;
+            return false;
         *args[field] = field == 3 ? (value != 0) : (int32_t)value;
     }
+    return true;
+}
+
+static inline nnb_vidresult_t NNB_VideoCommand(osdcmdptr_t parm, int scale)
+{
+    nnb_videomode_t next = NNB_CurrentVideoMode();
+    if (!NNB_ParseVideoMode(parm, next))
+        return NNB_VIDEO_INVALID;
     return NNB_ApplyVideoMode(next, scale, [] {});
 }

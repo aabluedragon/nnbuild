@@ -1963,7 +1963,7 @@ static char *osd_strtoken(char *s, char **ptrptr, int *restart)
                 p++;
                 break;
             }
-            else if (*p == '\\')
+            else if (*p == '\\' && p[1])
             {
                 switch (*(++p))
                 {

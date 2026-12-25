@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "osdcmds.h"
 #include "nnbvideomode.h"
 #include "osdbind.h"
+#include "osdcontrols.h"
 #include "ramses.h"
 #include "kexinv.h"
 #include "kexmenu.h"
@@ -241,14 +242,9 @@ void onvideomodechange(int32_t newmode)
 
 static int osdcmd_button(osdcmdptr_t parm)
 {
-    static char const s_gamefunc_[] = "gamefunc_";
-    int constexpr strlen_gamefunc_  = ARRAY_SIZE(s_gamefunc_) - 1;
-
-    char const *p = parm->name + strlen_gamefunc_;
-
-//    if (g_player[myconnectindex].ps->gm == MODE_GAME) // only trigger these if in game
-    CONTROL_ButtonFlags[CONFIG_FunctionNameToNum(p)] = 1; // FIXME
-
+    int const action = CONFIG_FunctionNameToNum(parm->name + sizeof("gamefunc_") - 1);
+    if ((unsigned)action < CONTROL_NUM_FLAGS)
+        CONTROL_ButtonFlags[action] = 1;
     return OSDCMD_OK;
 }
 
@@ -326,12 +322,6 @@ static int osdcmd_kexcompat(osdcmdptr_t parm)
     return OSDCMD_OK;
 }
 
-const char *const ConsoleButtons[] =
-{
-    "mouse1", "mouse2", "mouse3", "mouse4", "mwheelup",
-    "mwheeldn", "mouse5", "mouse6", "mouse7", "mouse8"
-};
-
 static int KexCompat_MouseButton(char const *name)
 {
     static struct { char const *name; int button; } const aliases[] =
@@ -355,230 +345,51 @@ static int KexCompat_JoystickButton(char const *name)
         return -1;
     char *end = nullptr;
     long const button = strtol(name + ARRAY_SIZE(prefix) - 1, &end, 10);
-    if (!end || *end || (unsigned long)button >= MAXJOYBUTTONSANDHATS)
+    if (end == name + ARRAY_SIZE(prefix) - 1 || *end || (unsigned long)button >= MAXJOYBUTTONSANDHATS)
         return -1;
     return (int)button;
 }
 
-static int osdcmd_bind(osdcmdptr_t parm)
+// KEX aliases also populate the remaster's bindings menu.
+static int KexCompat_KeyAction(char const *command)
 {
+    return g_kexMode ? KexCompat_GamefuncCommand(command) : -1;
+}
+
+static int KexCompat_BindJoystick(osdcmdptr_t parm)
+{
+    int const joyButton = g_kexMode ? KexCompat_JoystickButton(parm->parms[0]) : -1;
+    if (joyButton < 0)
+        return OSDCMD_SHOWHELP;
     char tempbuf[256];
-    if (parm->numparms==1 && !Bstrcasecmp(parm->parms[0],"showkeys"))
-    {
-        for (auto & s : sctokeylut)
-            OSD_Printf("%s\n", s.key);
-        for (auto ConsoleButton : ConsoleButtons)
-            OSD_Printf("%s\n",ConsoleButton);
-        return OSDCMD_OK;
-    }
-
-    if (parm->numparms==0)
-    {
-        int j=0;
-
-        OSD_Printf("Current key bindings:\n");
-
-        for (int i=0; i<MAXBOUNDKEYS+MAXMOUSEBUTTONS; i++)
-            if (CONTROL_KeyIsBound(i))
-            {
-                j++;
-                OSD_Printf("%-9s %s\"%s\"\n", CONTROL_KeyBinds[i].key, CONTROL_KeyBinds[i].repeat?"":"norepeat ",
-                           CONTROL_KeyBinds[i].cmdstr);
-            }
-
-        if (j == 0)
-            OSD_Printf("No binds found.\n");
-
-        return OSDCMD_OK;
-    }
-
-    int i, j, repeat;
-
-    for (i=0; i < ARRAY_SSIZE(sctokeylut); i++)
-    {
-        if (!Bstrcasecmp(parm->parms[0], sctokeylut[i].key))
-            break;
-    }
-
-    // Didn't find a keyboard key. The KEX cfg uses SDL-style mouse names;
-    // accept both those and the long-standing Build spellings.
-    if (i == ARRAY_SSIZE(sctokeylut))
-    {
-        int joyButton = -1;
-        for (i=0; i<MAXMOUSEBUTTONS; i++)
-            if (!Bstrcasecmp(parm->parms[0],ConsoleButtons[i]))
-                break;
-
-        if (i >= MAXMOUSEBUTTONS)
-            i = KexCompat_MouseButton(parm->parms[0]);
-
-        if (i < 0)
-            joyButton = g_kexMode ? KexCompat_JoystickButton(parm->parms[0]) : -1;
-
-        if (i < 0 && joyButton < 0)
-            return OSDCMD_SHOWHELP;
-
-        if (joyButton >= 0)
-        {
-            if (parm->numparms < 2)
-                return OSDCMD_SHOWHELP;
-            if (!OSD_BindCommand(parm, tempbuf, repeat))
-                return OSDCMD_SHOWHELP;
-            int const gamefunc = KexCompat_GamefuncCommand(tempbuf);
-            if (gamefunc < 0)
-                return OSDCMD_SHOWHELP;
-
-            // KEX numbers its trigger presses after the SDL controller's
-            // fourteen regular buttons. Build exposes them as positive
-            // digital trigger axes instead of ordinary buttons.
-            if (joyButton == 15 || joyButton == 16)
-            {
-                int const axis = joyButton == 15 ? CONTROLLER_AXIS_TRIGGERLEFT
-                                                 : CONTROLLER_AXIS_TRIGGERRIGHT;
-                int const expected = joyButton == 15 ? gamefunc_Jump : gamefunc_Fire;
-                if (gamefunc != expected)
-                    return OSDCMD_SHOWHELP;
-                JoystickDigitalFunctions[axis][1] = gamefunc;
-                CONTROL_MapDigitalAxis(axis, gamefunc, 1);
-            }
-            else
-            {
-                JoystickFunctions[joyButton][0] = gamefunc;
-                CONTROL_MapButton(gamefunc, joyButton, 0, controldevice_joystick);
-            }
-            return OSDCMD_OK;
-        }
-
-        if (parm->numparms < 2)
-        {
-            if (CONTROL_KeyBinds[MAXBOUNDKEYS + i].cmdstr && CONTROL_KeyBinds[MAXBOUNDKEYS + i ].key)
-                OSD_Printf("%-9s %s\"%s\"\n", ConsoleButtons[i], CONTROL_KeyBinds[MAXBOUNDKEYS + i].repeat?"":"norepeat ",
-                CONTROL_KeyBinds[MAXBOUNDKEYS + i].cmdstr);
-            else OSD_Printf("%s is unbound\n", ConsoleButtons[i]);
-            return OSDCMD_OK;
-        }
-
-        if (!OSD_BindCommand(parm, tempbuf, repeat))
-            return OSDCMD_SHOWHELP;
-
-        CONTROL_BindMouse(i, tempbuf, repeat, ConsoleButtons[i]);
-
-        if (!OSD_ParsingScript())
-            OSD_Printf("%s\n",parm->raw);
-        return OSDCMD_OK;
-    }
-
+    int repeat;
     if (parm->numparms < 2)
-    {
-        if (CONTROL_KeyIsBound(sctokeylut[i].sc))
-            OSD_Printf("%-9s %s\"%s\"\n", sctokeylut[i].key, CONTROL_KeyBinds[sctokeylut[i].sc].repeat?"":"norepeat ",
-                       CONTROL_KeyBinds[sctokeylut[i].sc].cmdstr);
-        else OSD_Printf("%s is unbound\n", sctokeylut[i].key);
-
-        return OSDCMD_OK;
-    }
-
+        return OSDCMD_SHOWHELP;
     if (!OSD_BindCommand(parm, tempbuf, repeat))
         return OSDCMD_SHOWHELP;
-
-    CONTROL_BindKey(sctokeylut[i].sc, tempbuf, repeat, sctokeylut[i].key);
-
-    // KEX aliases are real input actions too. Keep the native key table in
-    // sync so the remaster Bindings screen can show and subsequently edit an
-    // imported default.cfg binding.
-    if (g_kexMode)
-    {
-        int const gamefunc = KexCompat_GamefuncCommand(tempbuf);
-        if (gamefunc >= 0)
-        {
-            KeyboardKeys[gamefunc][1] = KeyboardKeys[gamefunc][0];
-            KeyboardKeys[gamefunc][0] = sctokeylut[i].sc;
-        }
-    }
-
-    char *cp = tempbuf;
-
-    // Populate the keyboard config menu based on the bind.
-    // Take care of processing one-to-many bindings properly, too.
-    static char const s_gamefunc_[] = "gamefunc_";
-    int constexpr strlen_gamefunc_  = ARRAY_SIZE(s_gamefunc_) - 1;
-
-    while ((cp = Bstrstr(cp, s_gamefunc_)))
-    {
-        cp += strlen_gamefunc_;
-
-        char *semi = Bstrchr(cp, ';');
-
-        if (semi)
-            *semi = 0;
-
-        j = CONFIG_FunctionNameToNum(cp);
-
-        if (semi)
-            cp = semi+1;
-
-        if (j != -1)
-        {
-            KeyboardKeys[j][1] = KeyboardKeys[j][0];
-            KeyboardKeys[j][0] = sctokeylut[i].sc;
-//            CONTROL_MapKey(j, sctokeylut[i].sc, ud.config.KeyboardKeys[j][0]);
-
-            if (j == gamefunc_Show_Console)
-                OSD_CaptureKey(sctokeylut[i].sc);
-        }
-    }
-
-    if (!OSD_ParsingScript())
-        OSD_Printf("%s\n",parm->raw);
-
-    return OSDCMD_OK;
-}
-
-static int osdcmd_unbindall(osdcmdptr_t UNUSED(parm))
-{
-    UNREFERENCED_CONST_PARAMETER(parm);
-
-    for (int i = 0; i < MAXBOUNDKEYS; ++i)
-        CONTROL_FreeKeyBind(i);
-
-    for (int i = 0; i < MAXMOUSEBUTTONS; ++i)
-        CONTROL_FreeMouseBind(i);
-
-    for (auto &KeyboardKey : KeyboardKeys)
-        KeyboardKey[0] = KeyboardKey[1] = 0xff;
-
-    if (!OSD_ParsingScript())
-        OSD_Printf("unbound all controls\n");
-
-    return OSDCMD_OK;
-}
-
-static int osdcmd_unbind(osdcmdptr_t parm)
-{
-    if (parm->numparms != 1)
+    int const gamefunc = KexCompat_GamefuncCommand(tempbuf);
+    if (gamefunc < 0)
         return OSDCMD_SHOWHELP;
 
-    for (auto & ConsoleKey : sctokeylut)
+    // KEX numbers its trigger presses after the SDL controller's
+    // fourteen regular buttons. Build exposes them as positive
+    // digital trigger axes instead of ordinary buttons.
+    if (joyButton == 15 || joyButton == 16)
     {
-        if (ConsoleKey.key && !Bstrcasecmp(parm->parms[0], ConsoleKey.key))
-        {
-            CONTROL_FreeKeyBind(ConsoleKey.sc);
-            OSD_Printf("unbound key %s\n", ConsoleKey.key);
-            return OSDCMD_OK;
-        }
+        int const axis = joyButton == 15 ? CONTROLLER_AXIS_TRIGGERLEFT
+                                         : CONTROLLER_AXIS_TRIGGERRIGHT;
+        int const expected = joyButton == 15 ? gamefunc_Jump : gamefunc_Fire;
+        if (gamefunc != expected)
+            return OSDCMD_SHOWHELP;
+        JoystickDigitalFunctions[axis][1] = gamefunc;
+        CONTROL_MapDigitalAxis(axis, gamefunc, 1);
     }
-
-    for (int i = 0; i < MAXMOUSEBUTTONS; i++)
+    else
     {
-        if (!Bstrcasecmp(parm->parms[0], ConsoleButtons[i]))
-        {
-            CONTROL_FreeMouseBind(i);
-            OSD_Printf("unbound %s\n", ConsoleButtons[i]);
-            return OSDCMD_OK;
-        }
+        JoystickFunctions[joyButton][0] = gamefunc;
+        CONTROL_MapButton(gamefunc, joyButton, 0, controldevice_joystick);
     }
-
-    return OSDCMD_SHOWHELP;
+    return OSDCMD_OK;
 }
 
 static int osdcmd_unbound(osdcmdptr_t parm)
@@ -913,7 +724,8 @@ int32_t registerosdcommands(void)
     //}
 
     OSD_RegisterFunction("addpath","addpath <path>: adds path to game filesystem", osdcmd_addpath);
-    OSD_RegisterFunction("bind",R"(bind <key> <string>: associates a keypress with a string of console input. Type "bind showkeys" for a list of keys and "listsymbols" for a list of valid console commands.)", osdcmd_bind);
+    CONTROL_RegisterBindCommands({KeyboardKeys, ARRAY_SIZE(KeyboardKeys), CONFIG_FunctionNameToNum,
+                                  gamefunc_Show_Console, KexCompat_MouseButton, KexCompat_KeyAction, KexCompat_BindJoystick});
     //OSD_RegisterFunction("cmenu","cmenu <#>: jumps to menu", osdcmd_cmenu);
     //OSD_RegisterFunction("crosshaircolor","crosshaircolor: changes the crosshair color", osdcmd_crosshaircolor);
 
@@ -972,8 +784,6 @@ int32_t registerosdcommands(void)
 
     //OSD_RegisterFunction("spawn","spawn <picnum> [palnum] [cstat] [ang] [x y z]: spawns a sprite with the given properties",osdcmd_spawn);
 
-    OSD_RegisterFunction("unbind","unbind <key>: unbinds a key", osdcmd_unbind);
-    OSD_RegisterFunction("unbindall","unbindall: unbinds all keys", osdcmd_unbindall);
     OSD_RegisterFunction("unbound", NULL, osdcmd_unbound);
 
     OSD_RegisterFunction("vidmode","vidmode <xdim> <ydim> <bpp> <fullscreen>: change the video mode",osdcmd_vidmode);

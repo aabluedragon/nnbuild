@@ -26,7 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "keyboard.h"
 #include "control.h"
 #include "osd.h"
-#include "osdbind.h"
+#include "osdcontrols.h"
 #include "compat.h"
 #include "mmulti.h"
 #include "sndcards.h"
@@ -624,192 +624,12 @@ void onvideomodechange(int32_t newmode)
 
 static int osdcmd_button(osdcmdptr_t parm)
 {
-    static char const s_gamefunc_[] = "gamefunc_";
-    int constexpr strlen_gamefunc_  = ARRAY_SIZE(s_gamefunc_) - 1;
-
-    char const *p = parm->name + strlen_gamefunc_;
-
-//    if (g_player[myconnectindex].ps->gm == MODE_GAME) // only trigger these if in game
-    if (gInputMode == INPUT_MODE_0)
-        CONTROL_ButtonFlags[CONFIG_FunctionNameToNum(p)] = 1; // FIXME
-
+    int const action = CONFIG_FunctionNameToNum(parm->name + sizeof("gamefunc_") - 1);
+    if (gInputMode == INPUT_MODE_0 && (unsigned)action < CONTROL_NUM_FLAGS)
+        CONTROL_ButtonFlags[action] = 1;
     return OSDCMD_OK;
 }
 
-const char *const ConsoleButtons[] =
-{
-    "mouse1", "mouse2", "mouse3", "mouse4", "mwheelup",
-    "mwheeldn", "mouse5", "mouse6", "mouse7", "mouse8"
-};
-
-static int osdcmd_bind(osdcmdptr_t parm)
-{
-    char buffer[2048];
-    if (parm->numparms==1 && !Bstrcasecmp(parm->parms[0],"showkeys"))
-    {
-        for (auto & s : sctokeylut)
-            OSD_Printf("%s\n", s.key);
-        for (auto ConsoleButton : ConsoleButtons)
-            OSD_Printf("%s\n",ConsoleButton);
-        return OSDCMD_OK;
-    }
-
-    if (parm->numparms==0)
-    {
-        int j=0;
-
-        OSD_Printf("Current key bindings:\n");
-
-        for (int i=0; i<MAXBOUNDKEYS+MAXMOUSEBUTTONS; i++)
-            if (CONTROL_KeyIsBound(i))
-            {
-                j++;
-                OSD_Printf("%-9s %s\"%s\"\n", CONTROL_KeyBinds[i].key, CONTROL_KeyBinds[i].repeat?"":"norepeat ",
-                           CONTROL_KeyBinds[i].cmdstr);
-            }
-
-        if (j == 0)
-            OSD_Printf("No binds found.\n");
-
-        return OSDCMD_OK;
-    }
-
-    int i, j, repeat;
-
-    for (i=0; i < ARRAY_SSIZE(sctokeylut); i++)
-    {
-        if (!Bstrcasecmp(parm->parms[0], sctokeylut[i].key))
-            break;
-    }
-
-    // didn't find the key
-    if (i == ARRAY_SSIZE(sctokeylut))
-    {
-        for (i=0; i<MAXMOUSEBUTTONS; i++)
-            if (!Bstrcasecmp(parm->parms[0],ConsoleButtons[i]))
-                break;
-
-        if (i >= MAXMOUSEBUTTONS)
-            return OSDCMD_SHOWHELP;
-
-        if (parm->numparms < 2)
-        {
-            if (CONTROL_KeyBinds[MAXBOUNDKEYS + i].cmdstr && CONTROL_KeyBinds[MAXBOUNDKEYS + i ].key)
-                OSD_Printf("%-9s %s\"%s\"\n", ConsoleButtons[i], CONTROL_KeyBinds[MAXBOUNDKEYS + i].repeat?"":"norepeat ",
-                CONTROL_KeyBinds[MAXBOUNDKEYS + i].cmdstr);
-            else OSD_Printf("%s is unbound\n", ConsoleButtons[i]);
-            return OSDCMD_OK;
-        }
-
-        if (!OSD_BindCommand(parm, buffer, repeat))
-            return OSDCMD_SHOWHELP;
-
-        CONTROL_BindMouse(i, buffer, repeat, ConsoleButtons[i]);
-
-        if (!OSD_ParsingScript())
-            OSD_Printf("%s\n",parm->raw);
-        return OSDCMD_OK;
-    }
-
-    if (parm->numparms < 2)
-    {
-        if (CONTROL_KeyIsBound(sctokeylut[i].sc))
-            OSD_Printf("%-9s %s\"%s\"\n", sctokeylut[i].key, CONTROL_KeyBinds[sctokeylut[i].sc].repeat?"":"norepeat ",
-                       CONTROL_KeyBinds[sctokeylut[i].sc].cmdstr);
-        else OSD_Printf("%s is unbound\n", sctokeylut[i].key);
-
-        return OSDCMD_OK;
-    }
-
-    if (!OSD_BindCommand(parm, buffer, repeat))
-        return OSDCMD_SHOWHELP;
-
-    CONTROL_BindKey(sctokeylut[i].sc, buffer, repeat, sctokeylut[i].key);
-
-    char *cp = buffer;
-
-    // Populate the keyboard config menu based on the bind.
-    // Take care of processing one-to-many bindings properly, too.
-    static char const s_gamefunc_[] = "gamefunc_";
-    int constexpr strlen_gamefunc_  = ARRAY_SIZE(s_gamefunc_) - 1;
-
-    while ((cp = Bstrstr(cp, s_gamefunc_)))
-    {
-        cp += strlen_gamefunc_;
-
-        char *semi = Bstrchr(cp, ';');
-
-        if (semi)
-            *semi = 0;
-
-        j = CONFIG_FunctionNameToNum(cp);
-
-        if (semi)
-            cp = semi+1;
-
-        if (j != -1)
-        {
-            KeyboardKeys[j][1] = KeyboardKeys[j][0];
-            KeyboardKeys[j][0] = sctokeylut[i].sc;
-//            CONTROL_MapKey(j, sctokeylut[i].sc, ud.config.KeyboardKeys[j][0]);
-
-            if (j == gamefunc_Show_Console)
-                OSD_CaptureKey(sctokeylut[i].sc);
-        }
-    }
-
-    if (!OSD_ParsingScript())
-        OSD_Printf("%s\n",parm->raw);
-
-    return OSDCMD_OK;
-}
-
-static int osdcmd_unbindall(osdcmdptr_t UNUSED(parm))
-{
-    UNREFERENCED_CONST_PARAMETER(parm);
-
-    for (int i = 0; i < MAXBOUNDKEYS; ++i)
-        CONTROL_FreeKeyBind(i);
-
-    for (int i = 0; i < MAXMOUSEBUTTONS; ++i)
-        CONTROL_FreeMouseBind(i);
-
-    for (auto &KeyboardKey : KeyboardKeys)
-        KeyboardKey[0] = KeyboardKey[1] = 0xff;
-
-    if (!OSD_ParsingScript())
-        OSD_Printf("unbound all controls\n");
-
-    return OSDCMD_OK;
-}
-
-static int osdcmd_unbind(osdcmdptr_t parm)
-{
-    if (parm->numparms != 1)
-        return OSDCMD_SHOWHELP;
-
-    for (auto ConsoleKey : sctokeylut)
-    {
-        if (ConsoleKey.key && !Bstrcasecmp(parm->parms[0], ConsoleKey.key))
-        {
-            CONTROL_FreeKeyBind(ConsoleKey.sc);
-            OSD_Printf("unbound key %s\n", ConsoleKey.key);
-            return OSDCMD_OK;
-        }
-    }
-
-    for (int i = 0; i < MAXMOUSEBUTTONS; i++)
-    {
-        if (!Bstrcasecmp(parm->parms[0], ConsoleButtons[i]))
-        {
-            CONTROL_FreeMouseBind(i);
-            OSD_Printf("unbound %s\n", ConsoleButtons[i]);
-            return OSDCMD_OK;
-        }
-    }
-
-    return OSDCMD_SHOWHELP;
-}
 
 static int osdcmd_unbound(osdcmdptr_t parm)
 {
@@ -1379,7 +1199,8 @@ int32_t registerosdcommands(void)
 //    }
 //
 //    OSD_RegisterFunction("addpath","addpath <path>: adds path to game filesystem", osdcmd_addpath);
-    OSD_RegisterFunction("bind",R"(bind <key> <string>: associates a keypress with a string of console input. Type "bind showkeys" for a list of keys and "listsymbols" for a list of valid console commands.)", osdcmd_bind);
+    CONTROL_RegisterBindCommands({KeyboardKeys, ARRAY_SIZE(KeyboardKeys), CONFIG_FunctionNameToNum,
+                                  gamefunc_Show_Console, nullptr, nullptr, nullptr});
 //    OSD_RegisterFunction("cmenu","cmenu <#>: jumps to menu", osdcmd_cmenu);
     OSD_RegisterFunction("cl_banned_item_save", "cl_banned_item_save <preset name>: save the current banned item list as a preset file", osdcmd_banned_item_save);
     OSD_RegisterFunction("crosshaircolor","crosshaircolor: changes the crosshair color", osdcmd_crosshaircolor);
@@ -1458,8 +1279,6 @@ int32_t registerosdcommands(void)
 //
 //    OSD_RegisterFunction("spawn","spawn <picnum> [palnum] [cstat] [ang] [x y z]: spawns a sprite with the given properties",osdcmd_spawn);
 
-    OSD_RegisterFunction("unbind","unbind <key>: unbinds a key", osdcmd_unbind);
-    OSD_RegisterFunction("unbindall","unbindall: unbinds all keys", osdcmd_unbindall);
     OSD_RegisterFunction("unbound", NULL, osdcmd_unbound);
 
     OSD_RegisterFunction("vidmode","vidmode <xdim> <ydim> <bpp> <fullscreen>: change the video mode",osdcmd_vidmode);

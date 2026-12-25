@@ -27,6 +27,9 @@ See the GNU General Public License for more details.
 #include "build.h"
 #include "baselayer.h"
 #include "osd.h"
+#include "osdcontrols.h"
+#include "control.h"
+#include "function.h"
 #include "mmulti.h"
 
 #include "keys.h"
@@ -297,6 +300,21 @@ static int osdcmd_quit(osdcmdptr_t)
 
 static int osdcmd_vidmode(osdcmdptr_t parm)
 {
+    // Startup settings and -cmd run before the first window exists.
+    // Store the requested mode for Set_GameMode, avoiding a second GL init.
+    extern SWBOOL GraphicsMode;
+    if (!GraphicsMode)
+    {
+        nnb_videomode_t mode = {ud_setup.ScreenWidth, ud_setup.ScreenHeight, ud_setup.ScreenBPP, ud_setup.ScreenMode};
+        if (!NNB_ParseVideoMode(parm, mode))
+            return OSDCMD_SHOWHELP;
+        ud_setup.ScreenWidth = mode.width;
+        ud_setup.ScreenHeight = mode.height;
+        ud_setup.ScreenBPP = mode.depth;
+        ud_setup.ScreenMode = mode.fs;
+        return OSDCMD_OK;
+    }
+
     auto const result = NNB_VideoCommand(parm, upscalefactor);
     if (result == NNB_VIDEO_INVALID)
         return OSDCMD_SHOWHELP;
@@ -313,6 +331,30 @@ static int osdcmd_vidmode(osdcmdptr_t parm)
     return OSDCMD_OK;
 }
 
+static int osdcmd_button(osdcmdptr_t parm)
+{
+    int const action = CONFIG_FunctionNameToNum(parm->name + sizeof("gamefunc_") - 1);
+    if ((unsigned)action < CONTROL_NUM_FLAGS)
+        CONTROL_ButtonFlags[action] = 1;
+    return OSDCMD_OK;
+}
+
+void SW_RegisterControls(void)
+{
+    // SW keeps its native key map in KeyDefinitions. Console binds override
+    // individual inputs without erasing their original mapping on unbind.
+    CONTROL_RegisterBindCommands();
+    OSD_RegisterFunction("vidmode", "vidmode <xdim> <ydim> <bpp> <fullscreen>: change the video mode", osdcmd_vidmode);
+    for (int i = 0; i < NUMGAMEFUNCTIONS; ++i)
+    {
+        if (!gamefunctions[i] || !gamefunctions[i][0] || i == gamefunc_Show_Console)
+            continue;
+        char name[128];
+        Bsnprintf(name, sizeof(name), "gamefunc_%s", gamefunctions[i]);
+        OSD_RegisterFunction(Bstrtolower(Xstrdup(name)), Xstrdup(name), osdcmd_button);
+    }
+}
+
 void SW_ScriptInit(void)
 {
     OSD_RegisterFunction("changelevel", "changelevel <level>: goes to level 1-28 (1-4 in the shareware episode);"
@@ -322,7 +364,6 @@ void SW_ScriptInit(void)
     // (The engine sets the mode again through this command: r_pillarbox,
     // r_borderless, r_displayindex. game.cpp)
     OSD_RegisterFunction("restartvid", "restartvid: reinitializes the video mode", osdcmd_restartvid);
-    OSD_RegisterFunction("vidmode", "vidmode <xdim> <ydim> <bpp> <fullscreen>: change the video mode", osdcmd_vidmode);
 #ifdef USE_OPENGL
     baselayer_osdcmd_vidmode_func = osdcmd_vidmode;
 #endif

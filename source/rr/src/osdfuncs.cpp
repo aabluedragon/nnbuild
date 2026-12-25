@@ -152,7 +152,7 @@ void GAME_clearbackground(int32_t numcols, int32_t numrows)
 
         polymostSet2dView();
         glColor4f(0.f, 0.f, 0.f, 0.67f);
-        glEnable(GL_BLEND);
+        buildgl_setEnabled(GL_BLEND);
         glRecti(0, 0, xdim, i8n8+OSDCHAR_HEIGHT);
         glColor4f(0.f, 0.f, 0.f, 1.f);
         glRecti(0, i8n8+4, xdim, i8n8+OSDCHAR_HEIGHT);

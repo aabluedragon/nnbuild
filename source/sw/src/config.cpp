@@ -35,6 +35,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "keyboard.h"
 #include "function.h"
 #include "control.h"
+#include "osdcontrols.h"
 #include "fx_man.h"
 #include "sounds.h"
 #include "config.h"
@@ -815,6 +816,7 @@ static void CONFIG_WriteCvars()
     buildvfs_fputstrptr(fp, AppProperName);
     buildvfs_fputstr(fp, "\n");
 
+    CONTROL_WriteBinds(fp);
     OSD_WriteAliases(fp);
     OSD_WriteCvars(fp);
 

@@ -17,6 +17,9 @@
 #include "keyboard.h"
 #include "mouse.h"
 #include "osd.h"
+#include "osdbind.h"
+#include "osdcontrols.h"
+#include <string>
 #include "pragmas.h"
 
 #ifdef __ANDROID__
@@ -99,6 +102,195 @@ void CONTROL_FreeKeyBind(int i)
 void CONTROL_FreeMouseBind(int i)
 {
     BIND(CONTROL_KeyBinds[MAXBOUNDKEYS + i], NULL, 0, NULL);
+}
+
+static ControlBindMenu s_bindMenu;
+static char const *const s_mouseNames[] = {
+    "mouse1", "mouse2", "mouse3", "mouse4", "mwheelup",
+    "mwheeldn", "mouse5", "mouse6", "mouse7", "mouse8"
+};
+static_assert(ARRAY_SIZE(s_mouseNames) == MAXMOUSEBUTTONS, "Missing mouse button name");
+
+static int controlFindInput(char const *name, char const **canonical)
+{
+    for (auto const &key : sctokeylut)
+        if (!Bstrcasecmp(name, key.key))
+        {
+            *canonical = key.key;
+            return key.sc;
+        }
+
+    int button = 0;
+    while (button < MAXMOUSEBUTTONS && Bstrcasecmp(name, s_mouseNames[button]))
+        ++button;
+    if (button == MAXMOUSEBUTTONS && s_bindMenu.mouseAlias)
+        button = s_bindMenu.mouseAlias(name);
+    if ((unsigned)button >= MAXMOUSEBUTTONS)
+        return -1;
+
+    *canonical = s_mouseNames[button];
+    return MAXBOUNDKEYS + button;
+}
+
+static void controlRecordAction(int action, int sc)
+{
+    if ((unsigned)action >= (unsigned)s_bindMenu.count)
+        return;
+    auto &keys = s_bindMenu.keys[action];
+    if (keys[0] != sc)
+    {
+        keys[1] = keys[0];
+        keys[0] = sc;
+    }
+    if (action == s_bindMenu.console)
+        OSD_CaptureKey(sc);
+}
+
+static void controlUpdateMenu(char *command, int sc)
+{
+    if (!s_bindMenu.keys)
+        return;
+    if (s_bindMenu.actionAlias)
+        controlRecordAction(s_bindMenu.actionAlias(command), sc);
+
+    // One key can trigger several actions. Parse a copy after binding so
+    // splitting the commands never changes what actually runs on a press.
+    static char const prefix[] = "gamefunc_";
+    while (command)
+    {
+        char *next = Bstrchr(command, ';');
+        if (next)
+            *next++ = 0;
+        while (*command == ' ' || *command == '\t')
+            ++command;
+        if (!Bstrncasecmp(command, prefix, ARRAY_SIZE(prefix)-1))
+            controlRecordAction(s_bindMenu.action(command + ARRAY_SIZE(prefix)-1), sc);
+        command = next;
+    }
+}
+
+static void controlPrintBind(ConsoleKeyBind_t const &bind)
+{
+    OSD_Printf("%-9s %s\"%s\"\n", bind.key, bind.repeat ? "" : "norepeat ", bind.cmdstr);
+}
+
+static int controlBind(osdcmdptr_t args)
+{
+    if (!args->numparms)
+    {
+        OSD_Printf("Current key bindings:\n");
+        bool found = false;
+        for (auto const &bind : CONTROL_KeyBinds)
+            if (bind.key && bind.cmdstr)
+            {
+                controlPrintBind(bind);
+                found = true;
+            }
+        if (!found)
+            OSD_Printf("No binds found.\n");
+        return OSDCMD_OK;
+    }
+    if (args->numparms == 1 && !Bstrcasecmp(args->parms[0], "showkeys"))
+    {
+        for (auto const &key : sctokeylut)
+            OSD_Printf("%s\n", key.key);
+        for (auto name : s_mouseNames)
+            OSD_Printf("%s\n", name);
+        return OSDCMD_OK;
+    }
+
+    char const *name;
+    int const index = controlFindInput(args->parms[0], &name);
+    if (index < 0)
+        return s_bindMenu.extraBind ? s_bindMenu.extraBind(args) : OSDCMD_SHOWHELP;
+
+    if (args->numparms == 1)
+    {
+        if (CONTROL_KeyIsBound(index))
+            controlPrintBind(CONTROL_KeyBinds[index]);
+        else
+            OSD_Printf("%s is unbound\n", name);
+        return OSDCMD_OK;
+    }
+
+    char command[2048];
+    int repeat;
+    if (!OSD_BindCommand(args, command, repeat))
+        return OSDCMD_SHOWHELP;
+
+    if (index < MAXBOUNDKEYS)
+    {
+        CONTROL_BindKey(index, command, repeat, name);
+        controlUpdateMenu(command, index);
+    }
+    else
+        CONTROL_BindMouse(index - MAXBOUNDKEYS, command, repeat, name);
+
+    if (!OSD_ParsingScript())
+        controlPrintBind(CONTROL_KeyBinds[index]);
+    return OSDCMD_OK;
+}
+
+static int controlUnbind(osdcmdptr_t args)
+{
+    if (args->numparms != 1)
+        return OSDCMD_SHOWHELP;
+    char const *name;
+    int const index = controlFindInput(args->parms[0], &name);
+    if (index < 0)
+        return OSDCMD_SHOWHELP;
+    if (index < MAXBOUNDKEYS)
+        CONTROL_FreeKeyBind(index);
+    else
+        CONTROL_FreeMouseBind(index - MAXBOUNDKEYS);
+    OSD_Printf("unbound %s%s\n", index < MAXBOUNDKEYS ? "key " : "", name);
+    return OSDCMD_OK;
+}
+
+static int controlUnbindAll(osdcmdptr_t)
+{
+    CONTROL_ClearAllBinds();
+    for (int i = 0; i < s_bindMenu.count; ++i)
+        s_bindMenu.keys[i][0] = s_bindMenu.keys[i][1] = 0xff;
+    if (!OSD_ParsingScript())
+        OSD_Printf("unbound all controls\n");
+    return OSDCMD_OK;
+}
+
+void CONTROL_RegisterBindCommands(ControlBindMenu menu)
+{
+    s_bindMenu = menu;
+    OSD_RegisterFunction("bind", "bind <key> [norepeat] <command> [arguments...]: assign a command. "
+                         "Type \"bind showkeys\" for key names or \"bind\" for current bindings.", controlBind);
+    OSD_RegisterFunction("unbind", "unbind <key>: remove a key or button binding", controlUnbind);
+    OSD_RegisterFunction("unbindall", "unbindall: remove all console bindings", controlUnbindAll);
+}
+
+void CONTROL_WriteBinds(buildvfs_FILE fp)
+{
+    std::string escaped;
+    for (auto const &bind : CONTROL_KeyBinds)
+    {
+        if (!bind.key || !bind.cmdstr)
+            continue;
+        buildvfs_fputstr(fp, "bind \"");
+        buildvfs_fputstrptr(fp, bind.key);
+        if (bind.repeat)
+            buildvfs_fputstr(fp, "\" \"");
+        else
+            buildvfs_fputstr(fp, "\" norepeat \"");
+        // osd_strtoken consumes backslash escapes inside quoted strings.
+        // Preserve quoted arguments and paths across a settings reload.
+        escaped.clear();
+        for (char const *p = bind.cmdstr; *p; ++p)
+        {
+            if (*p == '"' || *p == '\\' || *p == '\n' || *p == '\r')
+                escaped.push_back('\\');
+            escaped.push_back(*p == '\n' ? 'n' : *p == '\r' ? 'r' : *p);
+        }
+        buildvfs_fputstrptr(fp, escaped.c_str());
+        buildvfs_fputstr(fp, "\"\n");
+    }
 }
 
 static void controlUpdateMouseState(ControlInfo *const info, bool consume)

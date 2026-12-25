@@ -95,6 +95,14 @@ int main()
     Cmd const badSize{2, {"640x", "480"}};
     Cmd const badDepth{1, {"0"}};
     Cmd const huge{2, {"99999999999", "600"}};
+    // SW resolves -cmd and saved settings before opening its window.
+    // Requests can be combined without touching the live renderer.
+    nnb_videomode_t startup{1024, 768, 8, 1};
+    assert(NNB_ParseVideoMode(&change, startup));
+    assert(NNB_ParseVideoMode(&gpu, startup));
+    assert((startup == nnb_videomode_t{800, 600, 32, 0}));
+    assert(!NNB_ParseVideoMode(&badDepth, startup));
+    assert(!NNB_ParseVideoMode(&huge, startup));
     assert(NNB_VideoCommand(&badSize, 1) == NNB_VIDEO_INVALID);
     assert(NNB_VideoCommand(&badDepth, 1) == NNB_VIDEO_INVALID);
     assert(NNB_VideoCommand(&huge, 1) == NNB_VIDEO_INVALID);

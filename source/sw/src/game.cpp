@@ -19791,6 +19791,7 @@ InitGame(int32_t argc, char const * const * argv)
     }
     OSD_SetParameters(0, 0, 0, 4, 2, 4, "^14", "^14", "^14", 0);
 
+    SW_RegisterControls();
     InitSetup();
 
     InitAutoNet();
@@ -24636,8 +24637,15 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
 
     int const aimMode = TEST(pp->Flags, PF_MOUSE_AIMING_ON);
 
+    // Sample bindings with this player's input, never during prediction,
+    // menu navigation, console entry or typing a multiplayer message.
+    extern SWBOOL CheatInputMode;
+    CONTROL_BindsEnabled = !MenuInputMode && !UsingMenus && !InputMode && !CheatInputMode &&
+                           !ConPanel && !HelpInputMode && !PauseKeySet && OSD_GetRowsCur() < 0;
+    CONTROL_ProcessBinds();
     ControlInfo info;
     CONTROL_GetInput(&info);
+    CONTROL_BindsEnabled = false;
 
     // Sample the clock that the device poll just advanced. A poll can
     // straddle the next input deadline, especially at a low frame rate.
