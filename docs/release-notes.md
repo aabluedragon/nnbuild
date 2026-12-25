@@ -8,15 +8,10 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- Multiplayer servers now pace state updates separately for each player.
-  When one player needs a larger update or a retry, other players can
-  keep receiving updates at their usual rate. This helps busy Ion Fury
-  and Aftershock matches with clients from different releases.
-- Clients ignore delayed backup copies of a state they have already
-  advanced past. This prevents unnecessary recovery during packet loss
-  and keeps a late backup from rolling the game back.
-- On a slow frame the client can defer extra prediction work while the
-  last complete result still covers the action. New attacks, interactions
-  and views carried by moving geometry keep their priority.
+- Fixed a multiplayer delay that could make a thrown pipe bomb first
+  appear partway through its flight. If a slow frame or an incoming
+  update interrupts prediction during the throw, the client now finishes
+  the launch on its next available frame. The fix applies across games
+  to attacks that fire after you release the button.
 
-Network protocol 22 stays compatible with 1.0.69 and 1.0.70.
+Network protocol 22 stays compatible with 1.0.69 through 1.0.71.
