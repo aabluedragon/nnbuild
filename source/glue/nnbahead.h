@@ -63,6 +63,7 @@
 #include <math.h>
 #include "nnbspriteblend.h"
 #include "nnbfire.h"
+#include "nnbrewind.h"
 #include "nnbtimestamp.h"
 #include "nnbstreamtiming.h"
 #include "nnbzpfields.h"
@@ -123,6 +124,12 @@ enum
 // A heard record of a tint (NNB_AheadTint), not of a message.
 enum { NNB_AHEAD_TINT_BIT = 1 << 24 };
 
+struct nnb_aheadstep_t
+{
+    vec3_t delta;     // distance per tick of a missile that skips movement ticks
+    int moveAfter;    // number of ticks at the muzzle before the first movement
+};
+
 typedef struct
 {
     // The match's state, written (kept by the game) and taken back in place.
@@ -168,7 +175,7 @@ typedef struct
     void (*showTint)(int r, int g, int b);
     int ticksPerSecond;
     nnb_zplinkfn_t linkedRooms;
-    vec3_t (*launchStep)(int);  // distance per tick for missiles that skip movement ticks
+    nnb_aheadstep_t (*launchStep)(int);
     bool (*worldView)();       // moving geometry may carry the camera even without input
     bool (*catchingUp)(int32_t tick, int32_t inputEnd); // enough confirmed ticks ready for a burst
 } nnb_aheadgame_t;
@@ -240,12 +247,10 @@ typedef struct nnb_ahead_t
     // end of a run's tick: never taken for the one shown, it was drawn
     // again from the hand, and the run's beside it.)
     int16_t  bornPic[MAXSPRITES];
-    // Where a projectile of the run was fired from (NNB_AheadFired), in run
-    // <run>: where it is drawn leaving from in the tick it was made, when the
-    // game draws it in that tick where it ends (Shadow Warrior does not blend
-    // a missile between ticks: a star stood still for a tick in the hand's
-    // place, then flew on).
-    struct firedat_t { int32_t x, y, z; uint32_t run; int16_t sect; } firedAt[MAXSPRITES];
+    // The muzzle position before any movement or lag compensation. A
+    // launch recorded in the match and one from a predictive run can use
+    // the same slot and run number. Keep their origins distinct.
+    struct firedat_t { int32_t x, y, z; uint32_t run; int16_t sect; bool match; } firedAt[MAXSPRITES];
     int16_t  made[NNB_AHEAD_SPAWNS];   // made in the run, in the tick being run
     int      numMade;
     spritetype endSprite[MAXSPRITES];  // a touched sprite at the end of the last run
@@ -310,13 +315,14 @@ typedef struct nnb_ahead_t
     struct flight_t
     {
         launch_t launch;
-        vec3_t step;
+        nnb_aheadstep_t step;
         // A replay of the confirmed sprite already includes the server's
         // latency compensation. Store its samples at that age in the same
         // timeline as the local launch, including the intervening rooms.
         int32_t confirmed;
         int16_t owner, matchOwner, advance, count;
         bool ended, missing, waiting;
+        bool needsAppearance;   // use the game's own missile until its first rendered sample
         enum { history = NNB_AHEAD_MAXTICKS + NNB_ZP_PATH + NNB_AHEAD_CARRY };
         tspritetype poses[history];
         tspritetype &pose(int n) { return poses[n % history]; }
@@ -367,6 +373,7 @@ typedef struct nnb_ahead_t
     uint32_t runs, skipped;
     int32_t  actionUntil;  // last input through which a delayed shot can still start
     int      actionRuns;   // bounded extra passes after a short press on a busy client
+    uint32_t seenLoads;    // last server state checked for launches between pictures
     double   msWithout, msWith, msRestore;   // testing aid: of the last run
     double   msNotes;                        // testing aid: of those, the notes at the run's end (not its ticks)
     // A two-part run compares against a first pass made before rendering.
@@ -430,6 +437,7 @@ static inline void NNB_AheadReset(void)
     a.deferredInputEnd = -1;
     a.actionUntil = -1;
     a.actionRuns = 0;
+    a.seenLoads = g_nnbStateLoads;
     a.startAfterPicture = a.splitInterrupted = false;
     if (!a.numTouched && !a.numHeld && !a.shown && a.runFrom < 0)
         return;
@@ -469,6 +477,7 @@ static inline void NNB_AheadSpawned(int i)
         if (a.runFrom < 0)
             return;
         a.movedOnMs[i] = 0;
+        a.firedAt[i].match = false;
         // Keep the actual launch tick through a burst of confirmed inputs.
         // The next picture can be several ticks later, even without loss.
         a.born[i] = a.matchTickNow;
@@ -533,8 +542,8 @@ static inline void NNB_AheadFired(int i)
     auto &a = *g_nnbAheadState;
     if (a.bornPic[i] < 0)
         a.bornPic[i] = sprite[i].picnum;
-    if (g_nnbAhead == 1)
-        a.firedAt[i] = { sprite[i].x, sprite[i].y, sprite[i].z, a.runId, sprite[i].sectnum };
+    if (g_nnbAhead == 1 || (!g_nnbAhead && a.runFrom >= 0))
+        a.firedAt[i] = { sprite[i].x, sprite[i].y, sprite[i].z, a.runId, sprite[i].sectnum, !g_nnbAhead };
 }
 
 // The match is about to run a tick (NNB_ZpTick): what it made in the one
@@ -915,7 +924,8 @@ static inline void NNB_AheadNoteBorn(nnb_ahead_t &a)
         // Drawn where it ends: from where it was fired, as far from there as
         // the game draws it from its sprite.
         auto const &f = a.firedAt[o];
-        if (f.run == a.runId)
+        bool const fired = !f.match && f.run == a.runId;
+        if (fired)
             for (int k = 0; k < a.numTs[1]; k++)
                 if (a.ts[1][k].owner == o)
                 {
@@ -924,7 +934,7 @@ static inline void NNB_AheadNoteBorn(nnb_ahead_t &a)
                         x = f.x + (x - sprite[o].x), y = f.y + (y - sprite[o].y), z = f.z + (z - sprite[o].z);
                     break;
                 }
-        a.start[a.numStart++] = { (int16_t)o, x, y, z, f.run == a.runId ? f.sect : tsprite[j].sectnum };
+        a.start[a.numStart++] = { (int16_t)o, x, y, z, fired ? f.sect : tsprite[j].sectnum };
     }
 }
 
@@ -1080,28 +1090,47 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
 
 static inline void NNB_AheadPose(tspritetype &, int32_t, int32_t, int32_t, int16_t, int);
 
+// Some games schedule weapon callbacks without a separate trigger ID.
+// When the host substitutes a neutral input, the same shot can be moved
+// several times or even disappear for one replay. Keep the trajectories
+// which were already on screen and could have come from this input.
+static inline void NNB_AheadDelayedTrigger(int32_t tick)
+{
+    if (!g_nnbAheadState)
+        return;
+    auto &a = *g_nnbAheadState;
+    for (int n = 0; n < a.numFlights; ++n)
+    {
+        auto &f = a.flight[n];
+        if (f.confirmed < 0 && f.launch.press < 0 && f.launch.started >= 0. && f.count >= 2
+            && tick <= f.launch.tick && f.launch.tick - tick < NNB_AHEAD_MAXTICKS)
+            f.waiting = true;
+    }
+}
+
 // Preserve simultaneous projectiles in spawn order. Sprite indices are local
 // to one simulated world and may change when a newer snapshot is loaded.
-static inline void NNB_AheadLaunch(nnb_ahead_t &a, int i, int32_t press = -1)
+static inline nnb_ahead_t::flight_t *NNB_AheadLaunch(nnb_ahead_t &a, int i, int32_t press = -1, bool match = false)
 {
     auto const &origin = a.firedAt[i];
-    if (origin.run != a.runId || !NNB_AheadIsProjectile(a, i))
-        return;
+    if (origin.match != match || origin.run != a.runId || !NNB_AheadIsProjectile(a, i))
+        return nullptr;
     nnb_ahead_t::launch_t launch = { a.born[i], a.bornPic[i], 0, -1., press, false };
     for (int j = 0; j < a.numFlights; ++j)
     {
         auto const &existing = a.flight[j];
         if (!existing.waiting && existing.launch.tick == launch.tick && existing.launch.pic == launch.pic)
         {
-            if (existing.owner == i) return;
+            if (existing.owner == i) return nullptr;
             ++launch.ordinal;
         }
     }
     int slot = a.numFlights;
-    for (int j = 0; press >= 0 && j < a.numFlights; ++j)
+    for (int j = 0; j < a.numFlights; ++j)
     {
         auto const &old = a.flight[j];
-        if (old.waiting && old.launch.press == press && old.launch.pic == launch.pic && old.launch.ordinal == launch.ordinal)
+        if (old.waiting && old.launch.press == press && old.launch.pic == launch.pic && old.launch.ordinal == launch.ordinal
+            && (press >= 0 || (launch.tick >= old.launch.tick && launch.tick - old.launch.tick <= NNB_AHEAD_CARRY)))
         {
             slot = j;
             launch.started = old.launch.started;
@@ -1110,8 +1139,8 @@ static inline void NNB_AheadLaunch(nnb_ahead_t &a, int i, int32_t press = -1)
         }
     }
     if (slot >= NNB_AHEAD_BORN)
-        return;
-    for (int j = 0; j < a.numPrevious; ++j)
+        return nullptr;
+    for (int j = 0; slot == a.numFlights && j < a.numPrevious; ++j)
     {
         auto const &old = a.previous[j];
         if (old.tick == launch.tick && old.pic == launch.pic && old.ordinal == launch.ordinal)
@@ -1124,14 +1153,15 @@ static inline void NNB_AheadLaunch(nnb_ahead_t &a, int i, int32_t press = -1)
     auto &f = a.flight[slot];
     f.launch = launch;
     f.owner = (int16_t)i;
-    f.step = a.game->launchStep ? a.game->launchStep(i) : vec3_t{};
+    f.step = a.game->launchStep ? a.game->launchStep(i) : nnb_aheadstep_t{};
     f.confirmed = -1;
     f.matchOwner = -1;
     f.advance = 0;
     f.count = 0;
-    f.ended = f.missing = f.waiting = false;
+    f.ended = f.missing = f.waiting = f.needsAppearance = false;
     if (slot == a.numFlights)
         ++a.numFlights;
+    return &f;
 }
 
 // Record the game's own rendered position. In particular Shadow Warrior
@@ -1150,11 +1180,12 @@ static inline void NNB_AheadStartFlights(nnb_ahead_t &a, int32_t from)
             // While the host carries a late click forward, an entire
             // replay can contain no trigger at all. Retain the last
             // trajectory until the same press is simulated again.
-            if (f.confirmed < 0 && f.launch.press >= 0 && f.count >= 2 && f.launch.started >= 0.)
+            if (f.confirmed < 0 && f.count >= 2 && f.launch.started >= 0. && from - f.launch.tick <= NNB_AHEAD_CARRY)
             {
                 auto const &event = NNB_FireFeedback().at(f.launch.tick);
-                if (event.postponed && event.shot == f.launch.press && event.confirmed < 0
-                    && from - f.launch.tick <= NNB_AHEAD_CARRY && from - event.firstOpen <= NNB_FIRE_MATCH_TICKS)
+                bool const postponed = event.postponed && event.shot == f.launch.press && event.confirmed < 0
+                                       && from - event.firstOpen <= NNB_FIRE_MATCH_TICKS;
+                if (f.launch.press < 0 ? f.waiting : postponed)
                 {
                     f.waiting = true;
                     if (kept != j)
@@ -1177,6 +1208,37 @@ static inline void NNB_AheadStartFlights(nnb_ahead_t &a, int32_t from)
         ++kept;
     }
     a.numFlights = kept;
+}
+
+static inline void NNB_AheadMuzzlePose(nnb_ahead_t::flight_t &f, nnb_ahead_t::firedat_t const &origin, tspritetype const &t)
+{
+    auto &start = f.pose(f.count++);
+    start = t;
+    start.x = origin.x;
+    start.y = origin.y;
+    start.z = origin.z;
+    start.sectnum = origin.sect;
+}
+
+// A late packet can leave a gap between the last preview and a confirmed
+// sample. Fill it once, in simulation time, including any portal crossing.
+static inline void NNB_AheadAppendPose(nnb_ahead_t::flight_t &f, tspritetype const &t, int age)
+{
+    if (!f.count || age <= 0 || age > NNB_AHEAD_KEEP_TICKS + f.history)
+        return;
+    if (f.count < age)
+    {
+        int const last = f.count - 1;
+        auto const p = f.pose(last);
+        for (int n = max<int>(f.count, age + 1 - f.history); n < age; ++n)
+        {
+            auto &gap = f.pose(n);
+            gap = t;
+            NNB_AheadPose(gap, p.x, p.y, p.z, p.sectnum, ((n - last) << 16) / (age - last));
+        }
+    }
+    f.pose(age) = t;
+    f.count = (int16_t)(age + 1);
 }
 
 static inline void NNB_AheadSampleFlights(nnb_ahead_t &a)
@@ -1209,30 +1271,24 @@ static inline void NNB_AheadSampleFlights(nnb_ahead_t &a)
             if (t.owner != f.owner || !t.xrepeat || !t.yrepeat)
                 continue;
             if (!f.count)
+                NNB_AheadMuzzlePose(f, a.firedAt[f.owner], t);
+            // The first sample from the game's animation pass supplies
+            // the directional tile and shading for a missed launch.
+            if (f.needsAppearance)
             {
-                auto const &p = a.firedAt[f.owner];
-                auto &start = f.pose(f.count++);
-                start = t;
-                start.x = p.x;
-                start.y = p.y;
-                start.z = p.z;
-                start.sectnum = p.sect;
+                for (int n = 0; n < min<int>(f.count, f.history); ++n)
+                {
+                    auto &pose = f.pose(n);
+                    auto const xyz = pose.xyz;
+                    auto const sectorNumber = pose.sectnum;
+                    pose = t;
+                    pose.xyz = xyz;
+                    pose.sectnum = sectorNumber;
+                }
+                f.needsAppearance = false;
             }
             int const age = a.runTick - (f.confirmed < 0 ? f.launch.tick : f.confirmed) + f.advance + 1;
-            if (age <= 0 || age > NNB_AHEAD_KEEP_TICKS + f.history)
-                break;
-            // A late packet can leave a gap between the last preview and
-            // the first confirmed sample. Fill it once, in simulation time.
-            int const last = f.count - 1;
-            for (int n = f.count; n < age; ++n)
-            {
-                auto &gap = f.pose(n);
-                auto const &p = f.pose(last);
-                gap = t;
-                NNB_AheadPose(gap, p.x, p.y, p.z, p.sectnum, ((n - last) << 16) / (age - last));
-            }
-            f.pose(age) = t;
-            f.count = (int16_t)(age + 1);
+            NNB_AheadAppendPose(f, t, age);
             break;
         }
     }
@@ -1346,7 +1402,64 @@ static inline void NNB_AheadPose(tspritetype &t, int32_t x, int32_t y, int32_t z
     }
 }
 
-static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &t)
+// A replay of a retimed trigger may still end below a portal that the
+// displayed missile has already reached. Check the two sides separately.
+// A single visibility test across translated coordinates can alternately
+// stop the missile on the ceiling and draw it outside either room.
+static inline bool NNB_AheadClearFlight(tspritetype const &last, tspritetype &t)
+{
+    nnb_zppoint_t a = { last.x, last.y, last.z, last.sectnum, 0 };
+    nnb_zppoint_t b = { t.x, t.y, t.z, last.sectnum, 0 };
+    if ((unsigned)a.sect >= (unsigned)numsectors)
+        return false;
+    int hops = 0;
+    for (; a.z != b.z && hops < NNB_AHEAD_CARRY; ++hops)
+    {
+        bool const down = b.z > a.z;
+        int const cf = down ? YAX_FLOOR : YAX_CEILING;
+        nnb_zplink_t link = {};
+        int next = g_nnbZp.linkedRooms ? g_nnbZp.linkedRooms(a.sect, cf, b, &link) : -1;
+        if (next < 0)
+        {
+            next = yax_getneighborsect(b.x, b.y, a.sect, cf);
+            if ((unsigned)next >= (unsigned)numsectors)
+                break;
+            link.entryZ = down ? getflorzofslope(a.sect, b.x, b.y) : getceilzofslope(a.sect, b.x, b.y);
+            link.exitZ = down ? getceilzofslope(next, b.x, b.y) : getflorzofslope(next, b.x, b.y);
+            if (link.entryZ != link.exitZ)
+                break;
+        }
+        if ((unsigned)next >= (unsigned)numsectors || next == a.sect
+            || (down ? link.entryZ < a.z || link.entryZ > b.z : link.entryZ > a.z || link.entryZ < b.z))
+            break;
+        auto crossing = [&](int32_t p, int32_t q) {
+            return (int32_t)(p + ((int64_t)q - p) * ((int64_t)link.entryZ - a.z) / ((int64_t)b.z - a.z));
+        };
+        int32_t const x = crossing(a.x, b.x), y = crossing(a.y, b.y);
+        if (!inside(x, y, a.sect))
+            break;
+        int const sign = down ? 1 : -1;
+        if (!inside(x + link.dx, y + link.dy, next)
+            || !cansee(a.x, a.y, a.z, a.sect, x, y, link.entryZ - sign, a.sect))
+            return false;
+        a = { x + link.dx, y + link.dy, link.exitZ, (int16_t)next, 0 };
+        b.x += link.dx;
+        b.y += link.dy;
+        b.z += link.exitZ - link.entryZ;
+        b.sect = a.sect;
+    }
+    if (hops)
+    {
+        int16_t actual = a.sect;
+        updatesectorz(b.x, b.y, b.z, &actual);
+        if ((unsigned)actual >= (unsigned)numsectors)
+            return false;
+        t.x = b.x, t.y = b.y, t.z = b.z, t.sectnum = actual;
+    }
+    return (unsigned)t.sectnum < (unsigned)numsectors && cansee(a.x, a.y, a.z, a.sect, t.x, t.y, t.z, t.sectnum);
+}
+
+static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &t, int *segmentEnd = nullptr)
 {
     auto &f = a.flight[flight - 1];
     if (f.launch.started < 0.)
@@ -1357,38 +1470,46 @@ static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &
     // several simulation ticks. Confirmation must not restart this clock.
     double const clock = elapsed * (a.game->ticksPerSecond * 65536. / 1000.);
     int const first = max(0, f.count - (int)f.history);
-    int const carry = f.waiting || f.launch.retimed ? NNB_AHEAD_CARRY * 65536 : max(0, a.smooth - 65536);
-    int const phase = (int)clamp<double>(clock, first * 65536, end * 65536 + (f.ended ? 0 : carry));
+    // The local input clock can lag behind the match after a long frame.
+    // A confirmed missile already has its own trajectory. Carry that on
+    // until the next sample, with the same wall and distance limits as a
+    // retimed throw. Time spent at the limit cannot become a jump later.
+    bool const independent = f.confirmed >= 0 || f.waiting || f.launch.retimed;
+    int const carry = independent ? NNB_AHEAD_CARRY * 65536 : max(0, a.smooth - 65536);
+    int const limit = end * 65536 + (f.ended ? 0 : carry);
+    int const phase = (int)clamp<double>(clock, first * 65536, limit);
+    if (!f.ended && clock > limit)
+        f.launch.started = a.pictureTime - phase * (1000. / (a.game->ticksPerSecond * 65536.));
     if (f.ended && phase >= end * 65536)
         return !f.missing;
     int const k = clamp(phase >> 16, first, end - 1);
+    if (segmentEnd)
+        *segmentEnd = k + 1;
     auto const &p = f.pose(k);
     t = f.pose(k+1);
     t.owner = f.owner;
-    // A skip-2/4 missile can have two identical initial samples. A slow
-    // frame may be the only picture between the first and next simulation.
-    // After the spawn tick use its own launch vector until it actually moves.
-    if (!f.ended && end <= 2 && clock > 65536 && (f.step.x || f.step.y || f.step.z)
+    // At a slow draw rate the missile may have no movement samples yet.
+    // Extrapolate from its own first movement tick. Advancing a skip-2
+    // missile one tick early made it jump back when its next samples came.
+    int const start = f.step.moveAfter * 65536;
+    if (!f.ended && end <= f.step.moveAfter && clock > start
         && t.x == f.pose(0).x && t.y == f.pose(0).y && t.z == f.pose(0).z)
     {
-        int const dt = (int)min<double>(clock - 65536, 2 * 65536);
+        int const dt = (int)min<double>(clock - start, 2 * 65536);
         auto next = t;
-        next.x += mulscale16(f.step.x, dt);
-        next.y += mulscale16(f.step.y, dt);
-        next.z += mulscale16(f.step.z, dt);
+        next.x += mulscale16(f.step.delta.x, dt);
+        next.y += mulscale16(f.step.delta.y, dt);
+        next.z += mulscale16(f.step.delta.z, dt);
         int16_t sect = t.sectnum;
         updatesectorz(next.x, next.y, next.z, &sect);
-        if ((unsigned)sect < (unsigned)numsectors && cansee(t.x, t.y, t.z, t.sectnum, next.x, next.y, next.z, sect))
-        {
-            next.sectnum = sect;
+        next.sectnum = sect;
+        if (NNB_AheadClearFlight(t, next))
             t = next;
-        }
         return true;
     }
     auto const last = t;
     NNB_AheadPose(t, p.x, p.y, p.z, p.sectnum, phase - k * 65536);
-    if (phase > end * 65536
-        && !cansee(last.x, last.y, last.z, last.sectnum, t.x, t.y, t.z, t.sectnum))
+    if (phase > end * 65536 && !NNB_AheadClearFlight(last, t))
     {
         // The carried path reached a wall before the next simulation.
         // Keep the last clear point. Resetting to the start of this
@@ -1402,7 +1523,7 @@ static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &
             int const mid = (lo + hi) / 2;
             auto probe = last;
             NNB_AheadPose(probe, p.x, p.y, p.z, p.sectnum, mid);
-            if (cansee(last.x, last.y, last.z, last.sectnum, probe.x, probe.y, probe.z, probe.sectnum))
+            if (NNB_AheadClearFlight(last, probe))
                 lo = mid, t = probe;
             else
                 hi = mid;
@@ -1411,6 +1532,37 @@ static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &
     return true;
 }
 
+
+static inline int NNB_AheadAdvancedTicks(nnb_ahead_t const &a, int i)
+{
+    return (a.movedOnMs[i] * a.game->ticksPerSecond + 500) / 1000;
+}
+
+// On a slow client a missile can be born and advanced by the server
+// between two draws. Use the actual muzzle position recorded before lag
+// compensation. The next prediction binds this same flight as usual.
+static inline nnb_ahead_t::flight_t *NNB_AheadLateLaunch(nnb_ahead_t &a, int i, int32_t tick, int32_t press)
+{
+    auto const &origin = a.firedAt[i];
+    if (!origin.match || a.born[i] != tick || (unsigned)origin.sect >= (unsigned)numsectors
+        || !(NNB_ZpShown() & NNB_ZPF_PROJECTILES))
+        return nullptr;
+    int const age = a.game->tick() - tick;
+    if (age <= 0 || age > NNB_AHEAD_MAXTICKS)
+        return nullptr;
+    auto *f = NNB_AheadLaunch(a, i, press, true);
+    if (!f)
+        return nullptr;
+    tspritetype t = {};
+    renderMakeTSpriteFromSprite(&t, i);
+    NNB_AheadMuzzlePose(*f, origin, t);
+    NNB_AheadAppendPose(*f, t, age + NNB_AheadAdvancedTicks(a, i));
+    f->needsAppearance = true;
+    a.shown = true;
+    if (a.log)
+        fprintf(stderr, "ahead: late launch at tick %d tile %d sprite %d\n", (int)tick, a.bornPic[i], i);
+    return f;
+}
 
 static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
 {
@@ -1463,7 +1615,13 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
                 successor = &f;
         }
     if (!NNB_ZpMatch(tick, NNB_ZP_SPRITE | (pic & 0xffff), press) && !successor)
-        return;
+    {
+        if (!projectile)
+            return;
+        successor = NNB_AheadLateLaunch(a, i, tick, press);
+        if (!successor)
+            return;
+    }
     a.held[i] = tick;
     a.numHeld++;
     if (successor)
@@ -1475,7 +1633,7 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
             successor->launch.tick = tick;
             successor->launch.retimed = true;
         }
-        successor->advance = (int16_t)((a.movedOnMs[i] * a.game->ticksPerSecond + 500) / 1000 + max(0, tick - successor->launch.tick));
+        successor->advance = (int16_t)(NNB_AheadAdvancedTicks(a, i) + max(0, tick - successor->launch.tick));
         a.movedOnMs[i] = 0;
         if (a.log)
             fprintf(stderr, "ahead: sprite %d continues flight of %d tile %d at tick %d (+%d)\n", i, successor->owner, pic, tick, successor->advance);
@@ -1538,6 +1696,71 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
                 best >= 0 ? ", slides from the stand-in" : "", (unsigned)timerGetTicks());
 }
 
+// A snapshot can skip the tick that would have told us how far the server
+// advanced a new missile. Measure its lead along the predicted step, in
+// ticks, within the game's lag compensation limit. Never compare positions
+// across a portal. A stationary projectile needs no adjustment either.
+static inline int NNB_AheadSnapshotAdvance(nnb_ahead_t::flight_t &f, int age, int rate)
+{
+    int const k = min<int>(age, f.count - 1);
+    auto const &p = f.pose(k - 1);
+    auto const &q = f.pose(k);
+    auto const &m = sprite[f.owner];
+    if (q.sectnum != p.sectnum || q.sectnum != m.sectnum)
+        return 0;
+    double const dx = (double)q.x - p.x, dy = (double)q.y - p.y, dz = ((double)q.z - p.z) / 16.;
+    double const step = dx * dx + dy * dy + dz * dz;
+    if (!step)
+        return 0;
+    double const dot = dx * (m.x - (double)q.x) + dy * (m.y - (double)q.y) + dz * (m.z - (double)q.z) / 16.;
+    return (int)clamp<double>(k + dot / step - age + 0.5, 0, NNB_FfSteps(NNB_REWIND_MAX, rate));
+}
+
+// A complete state can contain a shot whose spawn code never ran here.
+// Match only the same local missile in the same slot. Otherwise a drawing
+// between the load and the next prediction can show two copies of it.
+static inline void NNB_AheadConfirmedFlights(nnb_ahead_t &a, int32_t tick, int me)
+{
+    bool const loaded = a.seenLoads != g_nnbStateLoads;
+    a.seenLoads = g_nnbStateLoads;
+    for (int j = 0; j < a.numFlights; ++j)
+    {
+        auto &f = a.flight[j];
+        int const i = f.confirmed >= 0 ? f.matchOwner : f.owner;
+        if (f.count < 2 || f.ended || (unsigned)i >= MAXSPRITES || sprite[i].statnum == MAXSTATUS || !NNB_AheadIsProjectile(a, i))
+            continue;
+        auto const &m = sprite[i];
+        auto const &last = f.pose(f.count - 1);
+        if (m.statnum != last.statnum)
+            continue;
+        if (f.confirmed < 0 && loaded && tick >= f.launch.tick && tick - f.launch.tick <= NNB_AHEAD_MAXTICKS
+            && a.held[i] < 0 && m.picnum == f.launch.pic && NNB_AheadOwner(a, i) == me && !NNB_ZpIsHidden(i))
+        {
+            f.advance = (int16_t)NNB_AheadSnapshotAdvance(f, tick - f.launch.tick + 1, a.game->ticksPerSecond);
+            f.matchOwner = (int16_t)i;
+            f.confirmed = a.held[i] = f.launch.tick;
+            f.waiting = false;
+            a.numHeld++;
+            if (a.log)
+                fprintf(stderr, "ahead: restored sprite %d continues flight of %d tile %d at tick %d (+%d)\n",
+                        i, f.owner, f.launch.pic, f.launch.tick, f.advance);
+        }
+        // Confirmed ticks can overtake our last prediction during a stall.
+        // Keep the new position even if there is no local input to run yet.
+        if (f.confirmed < 0 || tick < f.confirmed || a.held[i] != f.confirmed)
+            continue;
+        int const age = tick - f.confirmed + f.advance + 1;
+        if (age < f.count)
+            continue;
+        auto t = last;
+        t.x = m.x;
+        t.y = m.y;
+        t.z = m.z;
+        t.sectnum = m.sectnum;
+        NNB_AheadAppendPose(f, t, age);
+    }
+}
+
 // The match's sprites made since the last picture: one of this player's
 // doing that a run showed is left out (held), and the run's is drawn in its
 // place.
@@ -1559,6 +1782,7 @@ static inline void NNB_AheadSeeMatch(nnb_ahead_t &a, int32_t tick)
         }
     a.numMatchMade = 0;
     a.matchMadeLost = false;
+    NNB_AheadConfirmedFlights(a, tick, me);
 }
 
 // Held too long, or gone: let go (at a run).
@@ -1976,11 +2200,16 @@ static inline void NNB_AheadDiscardHalf(nnb_ahead_t &a)
 // A throw can leave the hand several ticks after the trigger was
 // released. If its comparison missed a frame, reserve a complete pass
 // before the real projectile overtakes it. The next completed pass clears
-// deferredInputEnd. Do not retry stale work after a long pause.
-static inline bool NNB_AheadRetryAction(nnb_ahead_t const &a, int32_t inputEnd)
+// deferredInputEnd. A long frame can advance the input clock past the
+// carry limit while the match still hasn't run the launch tick. Allow one
+// complete pass if that work is still in the prediction window.
+static inline bool NNB_AheadRetryAction(nnb_ahead_t const &a, int32_t from, int32_t inputEnd)
 {
-    return a.deferredInputEnd >= 0 && a.deferredInputEnd <= a.actionUntil
-        && inputEnd >= a.deferredInputEnd && inputEnd - a.deferredInputEnd < NNB_AHEAD_CARRY;
+    int32_t const end = a.deferredInputEnd;
+    if (end < 0 || end > a.actionUntil || inputEnd < end)
+        return false;
+    bool const pending = from < end && end - from <= NNB_AHEAD_MAXTICKS;
+    return inputEnd - end < (pending ? NNB_AHEAD_MAXTICKS : NNB_AHEAD_CARRY);
 }
 
 // A charged weapon can fire well after its initial animation. Look for an
@@ -2197,10 +2426,13 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
 
     NNB_AheadForgetHeld(a, from - 1);
     NNB_AheadLetGo(a, from);
-    // Let the real ticks drain first. Their new effects are matched above,
-    // while active flights keep their last predicted path. The local view
-    // and weapon still advance on the input side.
-    if (g.catchingUp(from, inputEnd))
+    // Let real ticks drain first. At a slow draw rate this can also be the
+    // only picture between a short press and its confirmation. Allow the
+    // outstanding launch to spend one of its reserved passes for that draw.
+    bool const retryAction = NNB_AheadRetryAction(a, from, inputEnd);
+    bool const finishLaunch = phase == NNBAheadPhase::BeforeDraw && !a.numFlights && a.actionRuns > 0
+                              && (inputEnd <= a.actionUntil || retryAction);
+    if (g.catchingUp(from, inputEnd) && !finishLaunch)
     {
         a.skipped++;
         return;
@@ -2218,7 +2450,6 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     if (why == NNB_AHEAD_WHY_USE && from < a.runTo)
         why = a.runTo < to ? g.intent(a.runTo, to) : 0;
     bool const activating = why == NNB_AHEAD_WHY_USE;
-    bool const retryAction = NNB_AheadRetryAction(a, inputEnd);
     if (why == NNB_AHEAD_WHY_KEYS)
     {
         if (inputEnd > a.actionUntil)
@@ -2232,6 +2463,10 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     bool const worldView = g.worldView && g.worldView();
     bool const active = a.numHeld || a.numFlights || awaitingAction || activating ||
         (why == NNB_AHEAD_WHY_MOVE && (fields & NNB_ZPF_ENVIRONMENT) && g.nearby());
+    // A snapshot can arrive before the first local input after a stall.
+    // Keep the visual clock of a recent flight through that empty interval.
+    if (to <= from && a.numFlights && from - a.runTo <= NNB_AHEAD_MAXTICKS)
+        return;
     if (to <= from || (!a.numTouched && !active && !worldView))
     {
         NNB_AheadForgetShown(a);
@@ -2331,7 +2566,10 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     bool const compare = worldView && a.avgMs >= NNB_AHEAD_SPLIT_MS
         ? activating || awaitingAction || a.numFlights || a.numHeld || (active && !overBudget && (inputEnd & 1) == 0)
         : (active || (viewIsRuns && !worldView));
-    bool const twoParts = compare && (fields & NNB_ZPF_ENVIRONMENT) && g.inputsSeen && !viewIsRuns && !onePart
+    // Three input ticks between runs can put an entire launch between
+    // pictures. Do both halves together before an update can replace it.
+    bool const delayedFrame = awaitingAction && a.runInputEnd >= 0 && inputEnd - a.runInputEnd >= 3;
+    bool const twoParts = !delayedFrame && compare && (fields & NNB_ZPF_ENVIRONMENT) && g.inputsSeen && !viewIsRuns && !onePart
                           && !a.splitInterrupted && !retryAction && !launching && !(overBudget && priority && !activating) && a.avgMs >= NNB_AHEAD_SPLIT_MS;
     if (twoParts)
     {
@@ -2568,7 +2806,16 @@ static inline void NNB_AheadHideTsprites(void)
     for (int j = spritesortcnt - 1; j >= 0; j--)
     {
         int const o = tsprite[j].owner;
-        if ((unsigned)o < MAXSPRITES && (NNB_AheadBit(a.hide, o) || a.held[o] >= 0))
+        if ((unsigned)o >= MAXSPRITES || (!NNB_AheadBit(a.hide, o) && a.held[o] < 0))
+            continue;
+        bool pending = false;
+        for (int n = 0; a.firedAt[o].match && n < a.numFlights; ++n)
+            if (a.flight[n].needsAppearance && a.flight[n].matchOwner == o)
+            {
+                pending = true;
+                break;
+            }
+        if (!pending)
             tsprite[j] = tsprite[--spritesortcnt];
     }
 }
@@ -2694,7 +2941,7 @@ static inline void NNB_AheadKeepWay(nnb_ahead_t &a)
     }
 }
 
-static inline void NNB_AheadAddTsprites(void)
+static inline void NNB_AheadAddTsprites(nnb_zpcull_t &cull)
 {
     auto &a = NNB_Ahead();
     a.addedFrom = spritesortcnt;
@@ -2703,6 +2950,32 @@ static inline void NNB_AheadAddTsprites(void)
     {
         a.numDrawn[0] = a.numDrawn[1] = 0;
         return;
+    }
+    // Record which segment is on screen. Use it after all children
+    // (including the run's smoke) have been added to the picture.
+    struct { int sprite, end; } trail[NNB_AHEAD_BORN] = {};
+    // A real launch can arrive between two prediction passes. Until
+    // the next one has sampled its appearance, move the original rendered
+    // sprite along the path and keep the game's view-dependent animation.
+    for (int n = 0; n < a.numFlights; ++n)
+    {
+        auto &f = a.flight[n];
+        if (!f.needsAppearance || f.ended || f.matchOwner < 0 || a.held[f.matchOwner] != f.confirmed)
+            continue;
+        for (int j = 0; j < spritesortcnt; ++j)
+        {
+            auto &t = tsprite[j];
+            if (t.owner != f.matchOwner || t.statnum != f.pose(0).statnum)
+                continue;
+            tspritetype pose = t;
+            if (NNB_AheadFlightPose(a, n + 1, pose, &trail[n].end))
+            {
+                t.xyz = pose.xyz;
+                t.sectnum = pose.sectnum;
+                trail[n].sprite = j;
+            }
+            break;
+        }
     }
     // The match's own on a floor drawn as the run has it ride it
     // (NNB_AheadFloorMoved).
@@ -2735,7 +3008,8 @@ static inline void NNB_AheadAddTsprites(void)
             break;
         auto &t = tsprite[spritesortcnt];
         t = e.t;
-        if (e.flight && !NNB_AheadFlightPose(a, e.flight, t))
+        int segmentEnd = 0;
+        if (e.flight && !NNB_AheadFlightPose(a, e.flight, t, &segmentEnd))
             continue;
         // The same sprite before the last tick (the tsprites come in the same
         // order), or where one made in it starts.
@@ -2768,10 +3042,41 @@ static inline void NNB_AheadAddTsprites(void)
         // sector, after selecting the segment, not in the last tick's sector.
         if ((unsigned)t.sectnum >= (unsigned)numsectors || !bitmap_test(gotsector, t.sectnum))
             continue;
+        // A state load can deliver a missile and part of its trail without
+        // running any spawn callbacks. Its puffs can then be in both lists
+        // until the next replay. Keep the predicted animation only for the
+        // same slot, source, tile and position. A reused slot is not enough.
+        if (e.made && !e.flight && (unsigned)e.owner < MAXSPRITES && (unsigned)e.by < MAXSPRITES
+            && (a.held[e.by] >= 0 || a.touchedSprite[e.by] >= 0))
+        {
+            auto const &m = sprite[e.owner];
+            if (m.statnum == t.statnum && m.picnum == e.pic && m.sectnum == t.sectnum
+                && m.x == t.x && m.y == t.y && NNB_AheadOwner(a, e.owner) == e.by)
+                for (int j = 0; j < a.addedFrom; ++j)
+                    if (tsprite[j].owner == e.owner)
+                        cull.hide(j);
+        }
+        if (segmentEnd)
+            trail[e.flight - 1] = { spritesortcnt, segmentEnd };
         a.addedSlot[a.numAdded++] = (int16_t)k;
         ++spritesortcnt;
     }
     NNB_AheadKeepWay(a);
+    for (int n = 0; n < a.numFlights; ++n)
+    {
+        int const end = trail[n].end;
+        if (!end)
+            continue;
+        auto &f = a.flight[n];
+        auto const &p = f.pose(end - 1), &q = f.pose(end);
+        // A portal displacement is not the direction of travel.
+        if (NNB_AheadWarp(p.x, p.y, p.z, p.sectnum, q))
+            continue;
+        int const i = f.matchOwner;
+        bool const same = i >= 0 && (a.held[i] == f.confirmed || (a.touchedSprite[i] >= 0 && sprite[i].picnum == f.launch.pic));
+        cull.trail(f.owner, same ? i : -1, tsprite[trail[n].sprite].xyz, (int64_t)q.x - p.x,
+                   (int64_t)q.y - p.y, ((int64_t)q.z - p.z) >> 4);
+    }
 }
 
 // Whether tsprite <j> of the picture is of a sprite the run made (after
@@ -2789,12 +3094,18 @@ static inline bool NNB_AheadTsMade(int j)
 // What made the sprite tsprite <j> of the picture is (after
 // NNB_AheadAddTsprites): as the run had it for one of the run's, else the
 // match's.
-static inline int NNB_AheadTsMaker(int j)
+static inline int NNB_AheadTsMaker(int j, bool *fromRun)
 {
     auto &a = NNB_Ahead();
     int const k = j - a.addedFrom;
-    if (k >= 0 && k < a.numAdded && k < NNB_AHEAD_TSPRITES)
-        return a.ts[1][a.addedSlot[k]].by;
+    bool const added = k >= 0 && k < a.numAdded && k < NNB_AHEAD_TSPRITES;
+    if (fromRun)
+        *fromRun = added;
+    if (added)
+    {
+        auto const &entry = a.ts[1][a.addedSlot[k]];
+        return entry.flight ? -1 : entry.by;
+    }
     int const i = tsprite[j].owner;
     return (unsigned)i < MAXSPRITES ? NNB_AheadOwner(a, i) : -1;
 }

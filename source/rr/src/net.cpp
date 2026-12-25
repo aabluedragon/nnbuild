@@ -3035,6 +3035,8 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
                 if (g_netAsyncMode)
                 {
                     int32_t const made = g_player[myconnectindex].movefifoend;
+                    if (tick < made && (nsyn[i].bits & ~mine.bits & (1u << SK_FIRE)))
+                        NNB_AheadDelayedTrigger(tick);
                     NNB_AsyncOwedHostRow(&s_asyncOwed, NNB_ASYNC_OWED_N, tick < made ? &nsyn[i] : nullptr, mine,
                                          tick + 1 < made ? &inputfifo[(tick + 1) & (MOVEFIFOSIZ - 1)][i] : nullptr, Net_Owed{});
                     nsyn[i] = mine;

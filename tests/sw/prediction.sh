@@ -33,6 +33,7 @@
 #   PR_LOAD_MS  extra milliseconds per loading picture before the view opens
 #   PR_FRAME_MS extra milliseconds per presented frame on the measured side (default 0)
 #   PR_HITCH_MS one extra frame delay 2.7 seconds after the first control event
+#   PR_CHECK_LATE=1 also accept a launch first drawn on confirmation during a forced stall
 #   PR_WORK     where runs go, default $TMPDIR/nnb-prediction
 #   PR_ROLE     player (default), or host: the host plays and is measured,
 #               a player with no keys joins it through the delay
@@ -333,7 +334,7 @@ run() { # game delay
     elif [[ ${PR_SCRIPT:-keys} == launch ]]; then
         playerenv+=(NNB_AHEADLOG=1 NNB_VIEWLOG=3 NNB_FIRELOG=3)
         if [[ $game == sw ]]; then playerenv+=(NNB_TSWATCH=2100,24)
-        else playerenv+=(NNB_TSWATCH=2605,7); fi
+        else playerenv+=(NNB_TSWATCH=2329,290); fi  # smoke and directional RPG frames
     fi
     mkeys=(LD_PRELOAD="$KEYS_LIB" NNB_KEYS="$(script 14 "$game")")
     if [[ ${PR_LOAD_MS:-0} != 0 ]]; then mkeys+=(NNB_TEST_LOAD_MS="$PR_LOAD_MS"); fi

@@ -646,6 +646,7 @@ static bool s_repredictTrigger;
 
 void Net_PostponeTrigger(int32_t tick)
 {
+    NNB_AheadDelayedTrigger(tick);
     auto &event = NNB_FireFeedback().at(tick);
     // The host can move a press several times. Each replacement still
     // belongs to the original click, including its launch and its sample.

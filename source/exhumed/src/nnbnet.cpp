@@ -1151,6 +1151,8 @@ static void ExNet_AsyncGetTick(nnb_reader_t *r)
             if (p == myconnectindex && !ExNet_IsServer())
             {
                 bool const made = (int32_t)(s_sendTick - t) > 0, nextMade = (int32_t)(s_sendTick - (t + 1)) > 0;
+                if (made && (s_mine[t & EXNET_RINGMASK].buttons & ~in[p].buttons & kButtonFire))
+                    NNB_AheadDelayedTrigger(t);
                 NNB_AsyncOwedHostRow(&s_asyncOwed, EXNET_OWED_N, made ? &s_mine[t & EXNET_RINGMASK] : nullptr, in[p],
                                      nextMade ? &s_mine[(t + 1) & EXNET_RINGMASK] : nullptr, ExNet_Owed{});
                 if (made)

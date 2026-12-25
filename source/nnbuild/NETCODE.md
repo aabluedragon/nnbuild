@@ -1694,6 +1694,21 @@ run, so it is never drawn from it (`mayShow`).
   lies ahead of the drawn projectile on the rest of the slide is left out of
   that picture. Test: `goal-1220/rpg/rpg.sh` and `smoke3.py` (smoke more than
   64 units ahead of its rocket: 21 of 21 rockets before, none after).
+- **Local flights and their trails** (1.0.78). A delayed trigger may
+  have no launch in one replay. `NNB_AheadDelayedTrigger` preserves
+  visible missiles when a host row replaces the client's firing input.
+  Games with an explicit press ID keep using that ID. The other games
+  match the tile and volley order inside a bounded interval. A snapshot
+  can confirm an existing path without running the local spawn callback.
+  If the match runs a launch before any preview, the first picture uses
+  the recorded muzzle position with the game's own directional sprite.
+  While waiting for the next sample, `NNB_AheadClearFlight` checks the
+  route through linked ceilings and floors in each room's coordinates.
+  The local flight and remote catch-up passes mark hidden effects in
+  `nnb_zpcull_t`. Only after both have checked the parent in the correct
+  sprite list can the renderer remove those entries. This keeps smoke
+  behind the displayed missile without changing collision or damage.
+  See `tests/statestream/trorpath.cpp` and `tests/lagcomp/launch.py`.
 - **A projectile keeps its way between runs** (`NNB_AheadKeepWay`, 1.0.61):
   each projectile drawn from the run is followed from picture to picture
   (`drawn_t`: place, speed per millisecond, which run). When a new run puts it

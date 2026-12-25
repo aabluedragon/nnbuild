@@ -282,13 +282,16 @@ static uint32_t Ahead_InputsSeen(void)
     return n;
 }
 
-static vec3_t Ahead_LaunchStep(int i)
+static nnb_aheadstep_t Ahead_LaunchStep(int i)
 {
     auto const *u = User[i];
     if (!u || (sprite[i].statnum != STAT_MISSILE && sprite[i].statnum != STAT_MISSILE_SKIP4))
         return {};
-    // move_missile integrates change * numtics / 8, including z.
-    return { (u->xchange * synctics) >> 3, (u->ychange * synctics) >> 3, (u->zchange * synctics) >> 3 };
+    // WeaponOperate creates missiles after SpriteControl. A star created
+    // on a movement tick waits for the entire next skip cycle. Its velocity
+    // comes from move_missile, which integrates change * numtics / 8.
+    int const delay = sprite[i].statnum == STAT_MISSILE_SKIP4 ? 4 - MoveSkip4 : 2 - MoveSkip2;
+    return { { (u->xchange * synctics) >> 3, (u->ychange * synctics) >> 3, (u->zchange * synctics) >> 3 }, delay };
 }
 
 static nnb_aheadgame_t const g_swAhead = {

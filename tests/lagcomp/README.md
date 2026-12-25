@@ -56,8 +56,20 @@ NNB_BIN="$PWD/nnbuild" NNB_SW_DATA=/folder/with/SW.GRP \
 ```
 
 `launch.py` checks the actual rendered positions of five rockets through
-server confirmation and all three stars in each of four throws. For a late
-Duke trigger, use `PR_DELAYS=25 PR_JITTER=5 PR_LOSS=0 UDP_KEY_STALL=2040:485 PR_VOICES=1`.
+server confirmation and all three stars in each of four throws. It pairs
+each puff with its own rocket using the parent recorded in `NNB_TSWATCH`.
+The straight firing lane makes duplicate puffs at the same X coordinate
+and smoke more than 32 map units ahead of the rocket test failures.
+Each rocket must leave visible smoke. The last puff of the previous shot
+can still be on screen when the next rocket launches.
+
+The Shadow Warrior check follows each volley until the first possible
+ricochet. To exercise both movement phases and a postponed trigger, run
+at 120 FPS with `PR_DELAYS="45 100" PR_JITTER=4 UDP_KEY_STALL=1080:385`
+and leave `PR_FRAME_MS` unset.
+
+For a late Duke trigger, use
+`PR_DELAYS=25 PR_JITTER=5 PR_LOSS=0 UDP_KEY_STALL=2040:485 PR_VOICES=1`.
 This holds the first firing input while the host substitutes empty rows.
 The rocket must continue from its existing position when the host assigns
 the click to a later tick.

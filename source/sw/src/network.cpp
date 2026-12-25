@@ -2290,6 +2290,8 @@ static void Net_ReadHostTick(int otherconnectindex, int packbufleng)
             // host puts it into our next tick.
             if (Net_Async())
             {
+                if (tick < pp->movefifoend && (pp->inputfifo[tick & (MOVEFIFOSIZ - 1)].bits & ~tempinput.bits & BIT(SK_SHOOT)))
+                    NNB_AheadDelayedTrigger(tick);
                 NNB_AsyncOwedHostRow(&s_asyncOwed, NNB_ASYNC_OWED_N, tick < pp->movefifoend ? &pp->inputfifo[tick & (MOVEFIFOSIZ - 1)] : nullptr, tempinput,
                                      tick + 1 < pp->movefifoend ? &pp->inputfifo[(tick + 1) & (MOVEFIFOSIZ - 1)] : nullptr, Net_Owed{});
                 pp->inputfifo[tick & (MOVEFIFOSIZ - 1)] = tempinput;

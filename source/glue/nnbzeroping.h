@@ -90,7 +90,10 @@ typedef struct
 
 // Two planes of the same portal, in the coordinates of their own rooms.
 struct nnb_zplink_t { int32_t dx, dy, entryZ, exitZ; };
-using nnb_zplinkfn_t = bool (*)(nnb_zppoint_t const &, nnb_zppoint_t const &, nnb_zplink_t *);
+// Return the sector across a ceiling or floor, or -1. The sample may
+// already be in the destination (interpolation) or still in the source
+// coordinate space (a flight carried beyond its last sample).
+using nnb_zplinkfn_t = int (*)(int16_t, int, nnb_zppoint_t const &, nnb_zplink_t *);
 
 typedef struct
 {
@@ -246,6 +249,12 @@ static inline void NNB_ZpCatchUp(int i, int32_t tick, int32_t fromX, int32_t fro
         NNB_ZpCatchUpBy(i, tick, fromX - sprite[i].x, fromY - sprite[i].y, fromZ - sprite[i].z, ms);
 }
 
+static inline bool NNB_ZpLinkedRooms(nnb_zppoint_t const &a, nnb_zppoint_t const &b, nnb_zplink_t *link)
+{
+    return g_nnbZp.linkedRooms && (g_nnbZp.linkedRooms(a.sect, YAX_FLOOR, b, link) == b.sect
+                                || g_nnbZp.linkedRooms(a.sect, YAX_CEILING, b, link) == b.sect);
+}
+
 // A change between YAX-linked sectors changes which stacked room contains a
 // projectile. Its coordinates can remain close across that boundary, so a
 // distance-only portal test can mistakenly draw a straight interpolation
@@ -256,7 +265,7 @@ static inline bool NNB_ZpTrorTransition(nnb_zppoint_t const &a, nnb_zppoint_t co
 {
     if ((unsigned)a.sect >= (unsigned)numsectors || (unsigned)b.sect >= (unsigned)numsectors || a.sect == b.sect)
         return false;
-    if (g_nnbZp.linkedRooms && g_nnbZp.linkedRooms(a, b, nullptr))
+    if (NNB_ZpLinkedRooms(a, b, nullptr))
         return true;
     // A fast projectile can pass through more than one stacked room during
     // one game tick, so its consecutive samples need not be direct YAX
@@ -320,7 +329,7 @@ static inline bool NNB_ZpLinkSample(nnb_zppoint_t const &a, nnb_zppoint_t const 
     nnb_zplink_t link;
     if (a.sect == b.sect || (unsigned)a.sect >= (unsigned)numsectors || (unsigned)b.sect >= (unsigned)numsectors)
         return false;
-    if (!g_nnbZp.linkedRooms || !g_nnbZp.linkedRooms(a, b, &link))
+    if (!NNB_ZpLinkedRooms(a, b, &link))
         return NNB_ZpYaxSample(a, b, fraction, out);
     int64_t const before = (int64_t)a.z - link.entryZ, after = (int64_t)b.z - link.exitZ;
     if ((before > 0 && after > 0) || (before < 0 && after < 0))
@@ -439,8 +448,53 @@ static inline void NNB_ZpCatchUpPath(int i, int32_t tick, nnb_zppoint_t const *p
     catchup->pathCount = (uint8_t)count;
 }
 
-static inline int NNB_AheadTsMaker(int j);   // nnbahead.h
+static inline int NNB_AheadTsMaker(int j, bool *fromRun = nullptr);   // nnbahead.h
 static inline bool NNB_AheadTsMade(int j);   // nnbahead.h
+
+// Both local flight playback and remote catch-up can draw a missile
+// behind its simulation. Its trail must follow the visible tip. Keep
+// tsprite indices stable until both passes have used the ownership data.
+struct nnb_zpcull_t
+{
+    uint8_t hidden[bitmap_size(MAXSPRITESONSCREEN)];
+    bool any = false;
+
+    void hide(int j)
+    {
+        if (!any)
+            memset(hidden, 0, sizeof(hidden));
+        any = true;
+        bitmap_set(hidden, j);
+    }
+
+    void trail(int predicted, int match, vec3_t const &tip, int64_t wx, int64_t wy, int64_t wz)
+    {
+        if (!(wx || wy || wz))
+            return;
+        for (int j = 0; j < spritesortcnt; ++j)
+        {
+            // Until confirmation, the preview can share its slot with
+            // an unrelated sprite in the match. The two can also assign
+            // different slots to the same missile.
+            bool fromRun;
+            int const maker = NNB_AheadTsMaker(j, &fromRun);
+            int const parent = fromRun ? predicted : match;
+            auto const &t = tsprite[j];
+            if (parent < 0 || t.owner == parent || maker != parent)
+                continue;
+            if (((int64_t)t.x - tip.x) * wx + ((int64_t)t.y - tip.y) * wy + (((int64_t)t.z - tip.z) >> 4) * wz > 0)
+                hide(j);
+        }
+    }
+
+    void apply() const
+    {
+        if (any)
+            for (int j = spritesortcnt - 1; j >= 0; --j)
+                if (bitmap_test(hidden, j))
+                    tsprite[j] = tsprite[--spritesortcnt];
+    }
+};
 
 // For the picture: the projectiles catching up drawn where they are on their
 // way (after the game has put its sprites in the tsprites, smoothed).
@@ -451,13 +505,11 @@ static inline bool NNB_AheadTsMade(int j);   // nnbahead.h
 // sliding in (Duke's rocket: its smoke up to 1284 units ahead of it, and
 // the rocket caught up with it). It is left out of the picture until the
 // projectile drawn has passed it: it shows behind it, where it stays.
-static inline void NNB_ZpCatchTsprites(uint32_t now)
+static inline void NNB_ZpCatchTsprites(uint32_t now, nnb_zpcull_t &cull)
 {
     auto &z = NNB_Zp();
     if (z.numCatch <= 0)
         return;
-    static uint8_t hide[MAXSPRITESONSCREEN];
-    bool anyHidden = false;
     for (auto &c : z.catchup)
     {
         if (!c.start)
@@ -532,36 +584,15 @@ static inline void NNB_ZpCatchTsprites(uint32_t now)
                         tsprite[j].sectnum = drawSect;
                 }
                 if ((unsigned)drawSect < (unsigned)numsectors && !bitmap_test(gotsector, drawSect))
-                {
-                    if (!anyHidden)
-                        memset(hide, 0, sizeof(hide));
-                    anyHidden = true;
-                    hide[j] = 1;
-                }
+                    cull.hide(j);
                 first = false;
             }
         // The way still to go, from where it is drawn (z as x and y).
-        int64_t const wx = -ox, wy = -oy, wz = -oz >> 4;
+        int64_t const wx = -(int64_t)ox, wy = -(int64_t)oy, wz = -(int64_t)oz >> 4;
         if (wx * wx + wy * wy + wz * wz < 32 * 32)
             continue;
-        for (int j = 0; j < spritesortcnt; j++)
-        {
-            if (tsprite[j].owner == c.sprite || NNB_AheadTsMaker(j) != c.sprite)
-                continue;
-            int64_t const ahead = (tsprite[j].x - dx) * wx + (tsprite[j].y - dy) * wy + ((tsprite[j].z - dz) >> 4) * wz;
-            if (ahead > 0)
-            {
-                if (!anyHidden)
-                    memset(hide, 0, sizeof(hide));
-                anyHidden = true;
-                hide[j] = 1;
-            }
-        }
+        cull.trail(c.sprite, c.sprite, { dx, dy, dz }, wx, wy, wz);
     }
-    if (anyHidden)
-        for (int j = spritesortcnt - 1; j >= 0; j--)
-            if (hide[j])
-                tsprite[j] = tsprite[--spritesortcnt];
 }
 
 // The weapon is about to be run ahead from where the match is now: <tick> is
@@ -730,7 +761,7 @@ extern int g_nnbAhead;
 static inline void NNB_AheadSpawned(int i);
 static inline void NNB_AheadCause(int i, int cause);
 static inline void NNB_AheadHideTsprites(void);
-static inline void NNB_AheadAddTsprites(void);
+static inline void NNB_AheadAddTsprites(nnb_zpcull_t &cull);
 
 // Only match ticks belong in the host/client hit comparison. The two
 // prediction passes can each replay a remote shot several times, with the
@@ -874,8 +905,9 @@ static inline void NNB_ZpAddTsprites(void)
     if (g_nnbAhead)
         return;
     uint32_t const now = timerGetTicks();
-    NNB_AheadAddTsprites();
-    NNB_ZpCatchTsprites(now);
+    nnb_zpcull_t cull;
+    NNB_AheadAddTsprites(cull);
+    NNB_ZpCatchTsprites(now, cull);
 
     // Testing aid: NNB_TSWATCH=<tile>[,<tiles>] prints where each sprite of
     // that tile (or of the seven after it, or of <tiles> from it: the views of
@@ -893,15 +925,17 @@ static inline void NNB_ZpAddTsprites(void)
     // different shot hits. Identify a projected sprite by the original shot
     // even when both use the same free sprite number.
     double const picture = tsWatch >= 0 ? timerGetFractionalTicks() : 0.;
-    auto watch = [&](int j, int preview) {
+    auto watch = [&](int j, int preview, int maker) {
         auto const &t = tsprite[j];
         if ((unsigned)(t.picnum - tsWatch) < (unsigned)tsTiles)
-            fprintf(stderr, "tswatch: at %.1f ms sprite %d at %d %d %d tile %d (%d) stat %d type %d preview %d\n",
-                    picture, t.owner, t.x, t.y, t.z, t.picnum, j, t.statnum, t.lotag, preview);
+            fprintf(stderr, "tswatch: at %.1f ms sprite %d at %d %d %d tile %d (%d) stat %d type %d preview %d maker %d\n",
+                    picture, t.owner, t.x, t.y, t.z, t.picnum, j, t.statnum, t.lotag, preview, maker);
     };
     if (tsWatch >= 0)
         for (int j = 0; j < spritesortcnt; ++j)
-            watch(j, -1);
+            if (!cull.any || !bitmap_test(cull.hidden, j))
+                watch(j, -1, NNB_AheadTsMaker(j));
+    cull.apply();
 
     int owner = -1;
     for (auto &i : z.impact)
@@ -956,7 +990,7 @@ static inline void NNB_ZpAddTsprites(void)
         {
             auto const &ledger = NNB_Zp().effects;
             auto const *s = i.shotGroup && (unsigned)i.shotSlot < NNB_ZP_SHOWN ? &ledger.shown[i.shotSlot] : nullptr;
-            watch(spritesortcnt - 1, s && s->group == i.shotGroup ? s->first : -1);
+            watch(spritesortcnt - 1, s && s->group == i.shotGroup ? s->first : -1, -1);
         }
     }
 }

@@ -247,6 +247,47 @@ The projectile test (`trorpath.cpp`) also runs the shared prediction loop
 with a simulated clock. It interrupts an attack once with an 86 ms delay
 and once by replacing the game state between frames. Each case must keep
 the remaining launch attempt and replay the player's input exactly once.
+It also replays the timing of a Duke RPG shot during a 346 ms frame.
+The client has sampled ten more inputs since deferring the comparison,
+but the match has yet to reach the launch tick. The next frame must
+complete the comparison before a new server packet can interrupt it.
+Another test loads a state containing a rocket between two draws. It
+checks that the real rocket takes over the preview exactly once, that
+the same sprite number with a different owner or tile stays visible,
+and that reaching the extrapolation limit adds no jump to the next frame.
+It also simulates a missile that starts and moves between draws. Its
+first frame must show the correct directional tile at the muzzle.
+
+The delayed-volley check replays the sequence seen in Blood when the
+host assigned a trigger to a later tick. The predicted launch moved
+from tick 337 to 338, disappeared for a replay and returned at 343.
+Three projectiles share this schedule. Each one keeps its own launch
+clock. Another volley on tick 344 starts at the muzzle. Other checks
+carry the visible pose across two YAX planes and a translated Blood
+link before a sample from the next room exists. A wall in that room
+must stop the projection.
+
+The trail test exercises both sprite lists. It checks an unconfirmed
+missile sharing a slot with an unrelated actor, a confirmation that
+uses a different slot, and a snapshot containing a puff already in the
+preview. Smoke behind the rocket and effects from other sources stay
+visible.
+
+To exercise the same timing in a live Duke match, run the launcher test
+with a slow display and a single long frame. Set `NNB_BIN` to the built
+executable and `NNB_GRP` to a full Duke game archive.
+
+```sh
+PR_HOSTOPT=--zeroping=all PR_SCRIPT=launch PR_FRAME_MS=86 PR_HITCH_MS=346 PR_DELAYS="55 110 130" \
+    PR_SECONDS=33 PR_JITTER=12 PR_LOSS=1 PR_VOICES=1 PR_CHECK_LATE=1 \
+    bash tests/sw/prediction.sh duke
+```
+
+The default test requires every launch to be predicted. The forced-stall
+test reports how many first appeared at confirmation and checks the same
+position, trajectory, sound count and sprite orientation in both cases.
+
+Build and run the deterministic checks from the repository root.
 
 ```sh
 c++ -std=c++14 -Isource/glue tests/statestream/presentation.cpp -o /tmp/nnb-presentation

@@ -1174,6 +1174,9 @@ void netGetPackets(void)
                     if (netAsync())
                     {
                         int const nMade = gNetFifoHead[myconnectindex];
+                        auto const &local = gFifoInput[nTick&255][p].buttonFlags;
+                        if (nTick < nMade && ((local.shoot && !mine.buttonFlags.shoot) || (local.shoot2 && !mine.buttonFlags.shoot2)))
+                            NNB_AheadDelayedTrigger(nTick);
                         NNB_AsyncOwedHostRow(&s_asyncOwed, NNB_ASYNC_OWED_N, nTick < nMade ? &gFifoInput[nTick&255][p] : nullptr, mine,
                                              nTick + 1 < nMade ? &gFifoInput[(nTick+1)&255][p] : nullptr, netOwed{});
                         gFifoInput[nTick&255][p] = mine;

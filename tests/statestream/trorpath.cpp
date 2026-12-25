@@ -18,6 +18,7 @@ int g_nnbAhead = 1, g_nnbZeroPing = NNB_ZPF_ALL, g_nnbZpMatch = NNB_ZPF_ALL;
 nnb_ahead_t *g_nnbAheadState;
 
 void updatesectorz(int32_t, int32_t, int32_t, int16_t *) {}
+int32_t inside(int32_t, int32_t, int16_t) { return 1; }
 static int32_t wallX = INT32_MAX;
 int32_t cansee(int32_t, int32_t, int32_t, int16_t, int32_t x, int32_t, int32_t, int16_t, int32_t) { return x < wallX; }
 
@@ -31,6 +32,8 @@ uint32_t timerGetTicks(void) { return 100; }
 int16_t numwalls;
 walltype *wall;
 tspriteptr_t tsprite;
+vec2_16_t tilesiz[MAXTILES];
+char gotsector[bitmap_size(MAXSECTORS)];
 int32_t spritesortcnt, maxspritesonscreen = MAXSPRITESONSCREEN;
 uint32_t g_nnbStateLoads;
 static double testClock;
@@ -92,6 +95,59 @@ static void checkDelayedAttack()
         NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
         assert(localTicks == end - first);
     }
+
+    // A 346 ms frame during a Duke RPG launch. The input clock advances
+    // ten ticks, but the match is still just before the shot at tick 595.
+    // The trigger at 592 is already outside the new simulation window.
+    NNB_AheadReset();
+    first = 586;
+    end = 600;
+    localTicks = 0;
+    stall = true;
+    a.runFrom = 582;
+    a.runTo = a.runInputEnd = 594;
+    a.actionUntil = 604;
+    a.actionRuns = 4;
+    a.avgMs = 6;
+    a.spentMs = 0;
+    a.spentSince = timerGetTicks();
+    g.intent = [](int32_t from, int32_t to) -> int {
+        return from <= 592 && to > 592 ? NNB_AHEAD_WHY_KEYS : 0;
+    };
+    NNB_AheadFrame(g, NNBAheadPhase::AfterDraw);
+    assert(!a.half && a.deferredInputEnd == 600 && !localTicks);
+    NNB_AheadAfterPicture(g);
+    stall = false;
+    first = 594;
+    end = 610;
+    NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
+    // The next packet would invalidate an unfinished comparison.
+    assert(localTicks == end - first && !a.half && a.deferredInputEnd == -1);
+    assert(a.actionRuns == 3);
+
+    // At low frame rates the only draw before confirmation can occur
+    // during catch-up. Only that draw can use the remaining launch pass.
+    NNB_AheadReset();
+    first = 115;
+    end = 120;
+    localTicks = 0;
+    a.runFrom = 110;
+    a.runTo = a.runInputEnd = 116;
+    a.actionUntil = 124;
+    a.actionRuns = 1;
+    a.avgMs = 6;
+    a.spentMs = 0;
+    g.catchingUp = [](int32_t, int32_t) { return true; };
+    NNB_AheadFrame(g, NNBAheadPhase::Input);
+    assert(!localTicks && a.actionRuns == 1);
+    NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
+    assert(localTicks == end - first && !a.half && !a.actionRuns);
+    NNB_AheadAfterPicture(g);
+    ++first;
+    ++end;
+    NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
+    assert(localTicks == end - first);
+    g.catchingUp = [](int32_t, int32_t) { return false; };
 
     // At 30 Hz a dynamite launch can fall just beyond five predictions,
     // each two ticks apart. Keep predicting after a release even on a
@@ -244,10 +300,360 @@ static void checkLaunch()
     a.game = nullptr;
 }
 
+static void checkSkippedMovement()
+{
+    auto &a = NNB_Ahead();
+    a.runFrom = 330;
+    NNB_AheadReset();
+    nnb_aheadgame_t game = {};
+    game.ticksPerSecond = 40;
+    a.game = &game;
+    a.smooth = 3 * 65536;
+    a.shown = true;
+    a.numFlights = 1;
+    for (int delay = 1; delay <= 4; ++delay)
+    {
+        // The first pictures use the launch vector alone. The following
+        // run supplies the actual movement samples at exactly this phase.
+        auto &f = a.flight[0];
+        f = {};
+        f.launch.started = 1000.;
+        f.step = { { 480, 0, 0 }, delay };
+        f.confirmed = -1;
+        f.count = delay + 1;
+        for (int k = 0; k < f.count; ++k)
+        {
+            f.pose(k).x = 750;
+            f.pose(k).sectnum = 3;
+        }
+        tspritetype t = {};
+        a.pictureTime = f.launch.started + (delay - 0.25) * 25;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 750);
+        a.pictureTime += 12.5;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 870);
+        auto next = f.pose(delay);
+        next.x += 480;
+        NNB_AheadAppendPose(f, next, delay + 1);
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 870);
+        a.pictureTime += 12.5;
+        assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1110);
+    }
+    NNB_AheadReset();
+    a.game = nullptr;
+}
+
+static void checkDelayedVolley()
+{
+    // Blood can receive several stand-ins for a held button. Reproduce
+    // the 337 -> 338 -> (no launch) -> 343 replay with three simultaneous
+    // missiles so ordinal matching is also exercised for Shadow Warrior.
+    auto &a = NNB_Ahead();
+    a.runFrom = 330;
+    NNB_AheadReset();
+    nnb_aheadgame_t game = {};
+    game.isProjectile = [](int i) { return sprite[i].statnum == 4; };
+    game.ticksPerSecond = 30;
+    a.game = &game;
+    a.shown = true;
+    a.pictureTime = 500.;
+    auto volley = [&](int tick, int firstSprite) {
+        a.runTick = tick;
+        ++a.runId;
+        for (int j = 0; j < 3; ++j)
+        {
+            int const i = firstSprite + j;
+            sprite[i].statnum = 4;
+            sprite[i].picnum = 3281;
+            NNB_AheadSpawned(i);
+            NNB_AheadFired(i);
+            auto *f = NNB_AheadLaunch(a, i);
+            assert(f && !f->waiting && f->launch.ordinal == j);
+            f->count = 2;
+            for (int k = 0; k < 2; ++k)
+            {
+                f->pose(k) = {};
+                f->pose(k).sectnum = 3;
+                f->pose(k).x = k * 320;
+            }
+        }
+    };
+    tspritetype t = {};
+    volley(337, 100);
+    for (int i = 1; i <= 3; ++i)
+        assert(NNB_AheadFlightPose(a, i, t) && t.x == 0);
+    NNB_AheadDelayedTrigger(338);
+    assert(!a.flight[0].waiting);
+    NNB_AheadDelayedTrigger(335);
+    NNB_AheadStartFlights(a, 336);
+    volley(338, 106);
+    assert(a.numFlights == 3);
+    NNB_AheadDelayedTrigger(337);
+    NNB_AheadStartFlights(a, 339);
+    NNB_AheadBindFlights(a);
+    assert(a.numTs[1] == 3);
+    a.pictureTime = 600.;
+    for (int i = 1; i <= 3; ++i)
+        assert(NNB_AheadFlightPose(a, i, t) && t.x == 960);
+    NNB_AheadStartFlights(a, 341);
+    volley(343, 109);
+    assert(a.numFlights == 3);
+    a.pictureTime = 700.;
+    for (int i = 1; i <= 3; ++i)
+        assert(NNB_AheadFlightPose(a, i, t) && t.x == 1920 && t.owner == 108 + i);
+    // A subsequent volley of the same weapon starts fresh.
+    volley(344, 112);
+    assert(a.numFlights == 6);
+    for (int i = 4; i <= 6; ++i)
+        assert(NNB_AheadFlightPose(a, i, t) && t.x == 0);
+    NNB_AheadDelayedTrigger(344);
+    NNB_AheadStartFlights(a, 344 + NNB_AHEAD_CARRY + 1);
+    assert(!a.numFlights);
+    NNB_AheadReset();
+    a.game = nullptr;
+}
+
+static void checkSnapshotFlight()
+{
+    auto &a = NNB_Ahead();
+    a.runFrom = 0;
+    NNB_AheadReset();
+    g_nnbAhead = 0;
+    nnb_aheadgame_t g = {};
+    g.isProjectile = [](int i) { return sprite[i].statnum == 4; };
+    g.me = [] { return 1; };
+    g.tick = [] { return 107; };
+    g.inputEnd = [] { return 106; };
+    g.catchingUp = [](int32_t, int32_t) { return false; };
+    g.ticksPerSecond = 30;
+    a.game = &g;
+    a.runFrom = 99;
+    a.runTo = a.runInputEnd = 104;
+    a.numFlights = 1;
+    a.shown = true;
+    auto &f = a.flight[0];
+    f = {};
+    f.launch = { 100, 2605, 0, 1000., 97, false };
+    f.owner = 54;
+    f.confirmed = f.matchOwner = -1;
+    f.count = 4;
+    for (int n = 0; n < f.count; ++n)
+    {
+        f.pose(n).x = n * 320;
+        f.pose(n).sectnum = 3;
+        f.pose(n).statnum = 4;
+    }
+
+    // The preview has three steps. Seven ticks into the flight the
+    // snapshot contains four extra steps of lag compensation, leaving
+    // eight steps to fill. No local match tick saw the launch itself.
+    auto &m = sprite[f.owner];
+    m.x = 11 * 320;
+    m.statnum = 4;
+    m.sectnum = 3;
+    m.picnum = 2605;
+    m.owner = 1;
+    NNB_AheadSeeMatch(a, 106);
+    assert(f.confirmed < 0);
+    ++g_nnbStateLoads;
+    m.owner = 2;
+    NNB_AheadSeeMatch(a, 106);
+    assert(f.confirmed < 0);
+    ++g_nnbStateLoads;
+    m.owner = 1;
+    m.picnum = 2102;
+    NNB_AheadSeeMatch(a, 106);
+    assert(f.confirmed < 0);
+    m.picnum = 2605;
+    m.sectnum = 4;
+    assert(NNB_AheadSnapshotAdvance(f, 7, 30) == 0);
+    m.sectnum = 3;
+    ++g_nnbStateLoads;
+    NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
+    assert(a.numFlights == 1 && a.numHeld == 1 && f.confirmed == 100);
+    assert(f.matchOwner == 54 && f.advance == 4 && f.count == 12);
+    // The match's rocket must not appear beside the predicted one.
+    tspritetype drawn[2] = {};
+    drawn[0].owner = 54;
+    drawn[1].owner = 55;
+    tsprite = drawn;
+    spritesortcnt = 2;
+    NNB_AheadHideTsprites();
+    assert(spritesortcnt == 1 && tsprite[0].owner == 55);
+    spritesortcnt = 0;
+    tsprite = nullptr;
+
+    tspritetype t = {};
+    a.pictureTime = 1300.;
+    assert(NNB_AheadFlightPose(a, 1, t) && abs(t.x - 9 * 320) <= 1);
+    // A long wait reaches the extrapolation limit. Once samples resume,
+    // one more frame can only move the rocket one frame's distance.
+    a.pictureTime = 1850.;
+    assert(NNB_AheadFlightPose(a, 1, t) && t.x == 19 * 320);
+    m.x = 20 * 320;
+    NNB_AheadSeeMatch(a, 115);
+    assert(a.numHeld == 1 && f.count == 21);
+    a.pictureTime += 1000. / 30;
+    assert(NNB_AheadFlightPose(a, 1, t) && abs(t.x - 20 * 320) <= 1);
+    NNB_AheadReset();
+
+    // The trigger and confirmation can also both occur between draws.
+    // Keep the muzzle pose and use the game's directional tile before
+    // the first prediction has had a chance to sample its appearance.
+    a.runFrom = 100;
+    a.matchTickNow = 106;
+    NNB_AheadSpawned(54);
+    m.x = 17;
+    m.xrepeat = m.yrepeat = 16;
+    NNB_AheadFired(54);
+    a.movedOnMs[54] = 133;
+    m.x += 5 * 320;
+    NNB_AheadSeeMatch(a, 106);
+    assert(a.numFlights == 1 && a.numHeld == 1 && f.confirmed == 106);
+    assert(f.needsAppearance && f.count == 6 && f.advance == 4);
+    tsprite = drawn;
+    spritesortcnt = 0;
+    renderAddTSpriteFromSprite(54);
+    NNB_AheadHideTsprites();
+    assert(spritesortcnt == 1);
+    drawn[0].picnum = 2611;
+    a.pictureTime = 2000.;
+    nnb_zpcull_t cull;
+    NNB_AheadAddTsprites(cull);
+    cull.apply();
+    assert(spritesortcnt == 1 && drawn[0].x == 17 && drawn[0].picnum == 2611);
+
+    ++a.runId;
+    a.runTick = 107;
+    g_nnbAhead = 1;
+    g.analyze = [](int) { tsprite[0].picnum = 2611; };
+    NNB_AheadStartFlights(a, 107);
+    m.x += 320;
+    NNB_AheadSampleFlights(a);
+    assert(!f.needsAppearance && f.count == 7);
+    a.pictureTime += 50.;
+    // Gap interpolation rounds down to the next whole map unit.
+    assert(NNB_AheadFlightPose(a, 1, t) && abs(t.x - 497) <= 1 && t.picnum == 2611);
+    g_nnbAhead = 0;
+    NNB_AheadHideTsprites();
+    assert(!spritesortcnt);
+    // Reusing the slot for a different sprite must clear the old origin.
+    a.matchTickNow = 108;
+    NNB_AheadSpawned(54);
+    assert(!a.firedAt[54].match && a.held[54] < 0);
+    tsprite = nullptr;
+    NNB_AheadReset();
+    a.game = nullptr;
+    g_nnbAhead = 1;
+}
+
+static void checkTrails()
+{
+    auto &a = NNB_Ahead();
+    NNB_AheadReset();
+    g_nnbAhead = 0;
+    nnb_aheadgame_t g = {};
+    g.ticksPerSecond = 30;
+    a.game = &g;
+    a.shown = true;
+    a.pictureTime = 1050.;
+    a.numFlights = 1;
+    auto &f = a.flight[0];
+    f = {};
+    f.launch = { 100, 2605, 0, 1000., 97, false };
+    f.owner = 54;
+    f.matchOwner = f.confirmed = -1;
+    f.count = 4;
+    for (int n = 0; n < f.count; ++n)
+    {
+        f.pose(n).x = n * 320;
+        f.pose(n).sectnum = 3;
+        f.pose(n).statnum = 4;
+    }
+
+    tspritetype drawn[12] = {};
+    tsprite = drawn;
+    bitmap_set(gotsector, 3);
+    a.numTs[1] = 4;
+    for (int k = 0; k < a.numTs[1]; ++k)
+    {
+        auto &e = a.ts[1][k];
+        e = {};
+        e.made = true;
+        e.born = 100;
+        e.owner = e.t.owner = 54 + k;
+        e.t.sectnum = 3;
+        e.t.x = k == 1 ? 320 : 640;
+        e.by = k == 3 ? 77 : 54;
+    }
+    a.ts[1][0].flight = 1;
+    auto draw = [&](int parent) {
+        // The match and the predicted world both own slot 54 before
+        // confirmation. Afterwards the same missile has match slot 80.
+        spritesortcnt = 1;
+        sprite[90].owner = parent;
+        drawn[0].owner = 90;
+        drawn[0].x = 640;
+        nnb_zpcull_t cull;
+        NNB_AheadAddTsprites(cull);
+        cull.apply();
+    };
+    auto visible = [&](int owner) {
+        for (int i = 0; i < spritesortcnt; ++i)
+            if (drawn[i].owner == owner)
+                return true;
+        return false;
+    };
+    draw(54);
+    assert(spritesortcnt == 4 && visible(54) && visible(55) && !visible(56) && visible(57) && visible(90));
+    f.confirmed = a.held[80] = 100;
+    f.matchOwner = 80;
+    draw(80);
+    assert(spritesortcnt == 3 && visible(54) && visible(55) && !visible(56) && visible(57) && !visible(90));
+    // Both puffs reappear once the displayed tip crosses them.
+    a.pictureTime += 30.;
+    draw(80);
+    assert(spritesortcnt == 5 && visible(56) && visible(90));
+    // A snapshot loaded the same effect with a different vertical age.
+    // Only the predicted puff is drawn. Preserve a coincident effect from
+    // another parent even if the snapshot happened to reuse this slot.
+    auto &e = a.ts[1][2];
+    e.owner = e.t.owner = 90;
+    e.by = 80;
+    e.pic = sprite[90].picnum = 2329;
+    sprite[90].statnum = e.t.statnum;
+    sprite[90].x = 640;
+    sprite[90].sectnum = 3;
+    sprite[90].z = -300;
+    draw(80);
+    assert(spritesortcnt == 4 && visible(90));
+    draw(81);
+    assert(spritesortcnt == 5);
+    e.owner = e.t.owner = 56;
+    e.by = 54;
+    // Test a negative vertical direction and a stacked-room discontinuity.
+    f.pose(2).z = -2048;
+    f.pose(3).z = -4096;
+    f.pose(3).x = f.pose(2).x;
+    a.ts[1][2].t.z = -4096;
+    draw(80);
+    assert(!visible(56) && visible(55) && visible(90));
+    f.pose(2).sectnum = linkedA;
+    f.pose(3).sectnum = linkedB;
+    bitmap_set(gotsector, linkedA);
+    bitmap_set(gotsector, linkedB);
+    draw(80);
+    assert(visible(56) && visible(90));
+    spritesortcnt = 0;
+    tsprite = nullptr;
+    NNB_AheadReset();
+    a.game = nullptr;
+    g_nnbAhead = 1;
+}
+
 static void checkComparisonBudget()
 {
     auto &a = NNB_Ahead();
-    assert(!NNB_AheadRetryAction(a, 0));
+    assert(!NNB_AheadRetryAction(a, 0, 0));
     nnb_aheadgame_t game = {};
     game.ticksPerSecond = 40;
     game.intent = [](int32_t t, int32_t) -> int {
@@ -267,11 +673,14 @@ static void checkComparisonBudget()
     a.deferredInputEnd = 22;
     assert(!budget(22));
     a.actionUntil = 22;
-    assert(NNB_AheadRetryAction(a, 22) && NNB_AheadRetryAction(a, 24));
-    assert(!NNB_AheadRetryAction(a, 21));
-    assert(!NNB_AheadRetryAction(a, 22 + NNB_AHEAD_CARRY));
+    assert(NNB_AheadRetryAction(a, 20, 22) && NNB_AheadRetryAction(a, 23, 24));
+    assert(!NNB_AheadRetryAction(a, 20, 21));
+    assert(!NNB_AheadRetryAction(a, 22, 22 + NNB_AHEAD_CARRY));
+    assert(NNB_AheadRetryAction(a, 21, 22 + NNB_AHEAD_CARRY));
+    assert(!NNB_AheadRetryAction(a, 21, 22 + NNB_AHEAD_MAXTICKS));
+    assert(!NNB_AheadRetryAction(a, 0, 22 + NNB_AHEAD_CARRY));
     a.actionUntil = 21;
-    assert(!NNB_AheadRetryAction(a, 23));
+    assert(!NNB_AheadRetryAction(a, 21, 23));
     a.halfInputEnd = 22;
     a.deferredInputEnd = -1;
     a.half = a.haveWithout = true;
@@ -280,7 +689,7 @@ static void checkComparisonBudget()
     a.splitInterrupted = false;
     a.actionUntil = -1;
     a.deferredInputEnd = -1;
-    assert(!NNB_AheadRetryAction(a, 23));
+    assert(!NNB_AheadRetryAction(a, 21, 23));
     game.worldView = [] { return true; };
     assert(!budget(23));
     game.worldView = nullptr;
@@ -308,6 +717,10 @@ int main()
     checkComparisonBudget();
     checkDelayedAttack();
     checkLaunch();
+    checkSkippedMovement();
+    checkDelayedVolley();
+    checkSnapshotFlight();
+    checkTrails();
     sprite[3].picnum = 42;
     nnb_zppoint_t portal[2] = { { 100, 100, 1000, 1, 0 }, { 101, 100, 1001, 2, 0 } };
     NNB_ZpCatchUpPath(3, 5, portal, 2, 100);
@@ -357,14 +770,21 @@ int main()
     nnb_zppoint_t down;
     assert(NNB_ZpLinkSample(vertical[1], vertical[0], 32768, down));
     assert(down.x == 200 && down.z == 512 && down.sect == 1);
+    tspritetype a = {}, b = {};
+    a.z = 1536;
+    b.x = 400;
+    b.z = -512;
+    assert(NNB_AheadClearFlight(a, b) && b.sectnum == 2 && b.x == 400 && b.z == -512);
+    a.sectnum = b.sectnum;
+    assert(NNB_AheadClearFlight(b, a) && a.sectnum == 0 && a.z == 1536);
     rooms[1].floorz = 2048;  // no shared plane
     assert(!NNB_ZpLinkSample(vertical[0], vertical[1], 32768, down));
     rooms[1].floorz = 1024;
 
     // Blood's E1M1 mortuary uses paired link sprites and translated rooms.
-    g_nnbZp.linkedRooms = [](nnb_zppoint_t const &from, nnb_zppoint_t const &to, nnb_zplink_t *link) {
+    g_nnbZp.linkedRooms = [](int16_t from, int cf, nnb_zppoint_t const &, nnb_zplink_t *link) {
         if (link) *link = { 512, 512, -8192, -12288 };
-        return from.sect == 3 && to.sect == 4;
+        return from == 3 && cf == YAX_CEILING ? 4 : -1;
     };
     NNB_ZpCatchUpPath(6, 8, ordinary, 2, 100);
     auto const &linked = g_nnbZp.catchup[3];
@@ -387,6 +807,16 @@ int main()
     t.x = room[1].x, t.y = room[1].y, t.z = room[1].z, t.sectnum = room[1].sect;
     NNB_AheadPose(t, room[0].x, room[0].y, room[0].z, room[0].sect, 98304);
     assert(t.sectnum == 4 && t.x == 10212 && t.y == 39243 && t.z == -15873);
+    // Both samples are still below the ceiling. At this point on the
+    // visual clock, extrapolating one more step crosses into room 4.
+    a.x = 9700, a.y = 39628, a.z = -7520, a.sectnum = 3;
+    b.x = 9700, b.y = 39030, b.z = -10358, b.sectnum = 3;
+    auto blocked = b;
+    wallX = 10000;
+    assert(!NNB_AheadClearFlight(a, blocked)); // wall in the destination
+    wallX = INT32_MAX;
+    assert(NNB_AheadClearFlight(a, b));
+    assert(b.sectnum == 4 && b.x == 10212 && b.y == 39542 && b.z == -14454);
     nnb_zppoint_t sample;
     assert(NNB_ZpLinkSample({9700,39628,-8192,3,0}, room[1], 32768, sample));
     assert(sample.sect == 4 && sample.z == -13371);

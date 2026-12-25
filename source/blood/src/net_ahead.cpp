@@ -113,29 +113,28 @@ static uint32_t Ahead_InputsSeen(void)
 
 // Blood's stacked rooms can be translated by CheckLink. Even two nearby
 // endpoints can be on opposite sides of such a link.
-static bool Ahead_LinkedRooms(nnb_zppoint_t const &from, nnb_zppoint_t const &to, nnb_zplink_t *transform)
+static int Ahead_LinkedRooms(int16_t from, int cf, nnb_zppoint_t const &point, nnb_zplink_t *transform)
 {
-    for (int link : { (int)gUpperLink[from.sect], (int)gLowerLink[from.sect] })
-    {
-        if ((unsigned)link >= MAXSPRITES || (unsigned)sprite[link].owner >= MAXSPRITES)
-            continue;
-        auto const &a = sprite[link], &b = sprite[a.owner];
-        if (b.sectnum != to.sect)
-            continue;
-        if (!transform)
-            return true;
-        // Mirror CheckLink(spritetype*) without moving a simulation sprite.
-        bool const down = link == gUpperLink[from.sect];
-        transform->dx = b.x - a.x;
-        transform->dy = b.y - a.y;
-        int const x = to.x - transform->dx, y = to.y - transform->dy;
-        transform->entryZ = a.type == (down ? kMarkerUpLink : kMarkerLowLink) ? a.z
-            : down ? getflorzofslope(from.sect, x, y) : getceilzofslope(from.sect, x, y);
-        transform->exitZ = b.type == (down ? kMarkerLowLink : kMarkerUpLink) ? b.z
-            : down ? getceilzofslope(to.sect, to.x, to.y) : getflorzofslope(to.sect, to.x, to.y);
-        return true;
-    }
-    return false;
+    bool const down = cf == YAX_FLOOR;
+    int const link = down ? gUpperLink[from] : gLowerLink[from];
+    if ((unsigned)link >= MAXSPRITES || (unsigned)sprite[link].owner >= MAXSPRITES)
+        return -1;
+    auto const &a = sprite[link], &b = sprite[a.owner];
+    if ((unsigned)b.sectnum >= (unsigned)numsectors)
+        return -1;
+    if (!transform || (point.sect != from && point.sect != b.sectnum))
+        return b.sectnum;
+    // Mirror CheckLink(spritetype*) without moving a simulation sprite.
+    transform->dx = b.x - a.x;
+    transform->dy = b.y - a.y;
+    int const x = point.sect == from ? point.x : point.x - transform->dx;
+    int const y = point.sect == from ? point.y : point.y - transform->dy;
+    int const tx = x + transform->dx, ty = y + transform->dy;
+    transform->entryZ = a.type == (down ? kMarkerUpLink : kMarkerLowLink) ? a.z
+        : down ? getflorzofslope(from, x, y) : getceilzofslope(from, x, y);
+    transform->exitZ = b.type == (down ? kMarkerLowLink : kMarkerUpLink) ? b.z
+        : down ? getceilzofslope(b.sectnum, tx, ty) : getflorzofslope(b.sectnum, tx, ty);
+    return b.sectnum;
 }
 
 static nnb_aheadgame_t const g_blAhead = {
