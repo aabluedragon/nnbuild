@@ -25,6 +25,7 @@
 #             filling the roster for a simultaneous four-slot start.
 #             STOP=rotate tests level changes across a slot handoff.
 #             ROTATE_EARLY=1 changes maps before the host detects the loss.
+#             ROTATE_EARLY=2 drops two clients at the same time.
 #   skins   install a test ART on two clients, toggle the server policy and
 #           join with a third client without the pack. Set NNB_TEST_SKIN to
 #           exercise a local .art or .zip pack instead of generated frames.
@@ -218,6 +219,7 @@ check_slots() (
         # back. The two clients joined on different levels. Only count
         # states after that client's log announces the requested level.
         local early=${ROTATE_EARLY:-0}
+        local victims=("$filled")
         local cmd=changelevel left='FILLED timed out' second='INFO[|] E1L2:' firstlevel='INFO[|] E1L1:'
         case "$g" in
             sw)
@@ -251,7 +253,7 @@ check_slots() (
         }
         local before after target=2 missing=0
         if [[ $g == rr ]]; then
-            if [[ $early == 1 ]]; then
+            if [[ $early != 0 ]]; then
                 target=1
                 second=$firstlevel
             else
@@ -262,10 +264,16 @@ check_slots() (
             join_cmd RESIDENT $((port + 2)) "$port"
             launch resident "$B" -usecwd "${ma[@]}" "${join[@]}"
             expect resident "$entered"
+            if [[ $early == 2 ]]; then
+                join_cmd SECOND $((port + 3)) "$port"
+                launch second "$B" -usecwd "${ma[@]}" "${join[@]}"
+                expect second "$entered"
+                victims+=("$pid")
+            fi
             before=$(wc -l < "$T/resident/out.txt")
         fi
-        kill "$filled"
-        if [[ $early == 1 ]]; then
+        kill "${victims[@]}"
+        if [[ $early != 0 ]]; then
             sleep .05
         else
             expect host "$left"
@@ -287,6 +295,10 @@ check_slots() (
         printf '%s 1\n' "$cmd" >&"$ctl"
         expect_level returned "$firstlevel" "$after"
         if (( !missing )); then expect_level resident "$firstlevel" "$before"; fi
+        if [[ $g == sw ]]; then
+            expect host 'FILLED left the match' 2
+            if [[ $early == 2 ]]; then expect host 'SECOND left the match' 2; fi
+        fi
         if grep -aiqE 'barrier timed out|player 2 (timed out|disconnected), dropping|[1-9][0-9]* ticks (of players )?differed' "$T"/*/out.txt; then exit 1; fi
         printf 'quit\n' >&"$ctl"
         stopped

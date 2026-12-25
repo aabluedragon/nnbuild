@@ -20111,19 +20111,19 @@ char SkillNames[4][MAX_SKILL_NAME_LEN+2] =
 
 void InitNewGame(void)
 {
-    int i, ready_bak;
-    int ver_bak;
-
-    //waitforeverybody();           // since ready flag resets after this point, need to carefully sync
-
-    for (i = 0; i < MAX_SW_PLAYERS; i++)
+    for (int i = 0; i < MAX_SW_PLAYERS; ++i)
     {
-        // don't jack with the playerreadyflag
-        ready_bak = Player[i].playerreadyflag;
-        ver_bak = Player[i].PlayerVersion;
+        // Network identity survives a level change. A player who dropped
+        // during the countdown cannot send their name again before QUIT.
+        auto const ready = Player[i].playerreadyflag;
+        auto const version = Player[i].PlayerVersion;
+        char name[sizeof(Player[i].PlayerName)];
+        Bmemcpy(name, Player[i].PlayerName, sizeof(name));
         memset(&Player[i], 0, sizeof(Player[i]));
-        Player[i].playerreadyflag = ready_bak;
-        Player[i].PlayerVersion = ver_bak;
+        Player[i].playerreadyflag = ready;
+        Player[i].PlayerVersion = version;
+        if (CommEnabled)
+            Bmemcpy(Player[i].PlayerName, name, sizeof(name));
         INITLIST(&Player[i].PanelSpriteList);
     }
 

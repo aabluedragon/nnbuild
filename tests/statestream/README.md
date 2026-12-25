@@ -75,6 +75,8 @@ server and checks that a new player can join and replay E1L1.
 With `ROTATE_EARLY=1`, the host changes levels immediately after losing
 the first player, while that player still has a place in the match.
 The Redneck demo reloads E1L1 with the surviving client still in the game.
+Set `ROTATE_EARLY=2` to drop two players together. Shadow Warrior must
+retain both names for the departure messages on the new level.
 
 ```sh
 export NNB_DATA="$HOME/dev/build247/data"

@@ -1040,8 +1040,7 @@ SWBOOL MyCommPlayerQuit(void)
     PLAYERp pp;
     short i;
     short prev_player = 0;
-    short found = FALSE;
-    short quit_player_index = 0;
+    short lastQuit = -1;
 
     TRAVERSE_CONNECT(i)
     {
@@ -1060,9 +1059,7 @@ SWBOOL MyCommPlayerQuit(void)
                 return TRUE;
             }
 
-            found = TRUE;
-
-            quit_player_index = i;
+            lastQuit = i;
 
             if (i != myconnectindex)
             {
@@ -1072,73 +1069,72 @@ SWBOOL MyCommPlayerQuit(void)
         }
     }
 
-    if (found)
+    if (lastQuit < 0)
+        return FALSE;
+
+    TRAVERSE_CONNECT(i)
     {
-        TRAVERSE_CONNECT(i)
+        pp = Player + i;
+        if (!TEST_SYNC_KEY(pp, SK_QUIT_GAME) || (!NetBroadcastMode && i == connecthead))
         {
-            pp = Player + i;
-
-            if (i == quit_player_index)
-            {
-                PLAYERp qpp = Player + quit_player_index;
-                // Where the place may be taken again, do not leave a vehicle
-                // or a gun turret in the hands of someone who has gone.
-                if (SW_NetLateJoinEnabled() && qpp->sop_control && qpp->sop)
-                {
-                    void DoPlayerStopOperate(PLAYERp pp);
-                    DoPlayerStopOperate(qpp);
-                }
-                if (qpp->SpriteP)   // NNBuild: not a host that only watched
-                {
-                    SET(qpp->SpriteP->cstat, CSTAT_SPRITE_INVISIBLE);
-                    RESET(qpp->SpriteP->cstat, CSTAT_SPRITE_BLOCK|CSTAT_SPRITE_BLOCK_HITSCAN|CSTAT_SPRITE_BLOCK_MISSILE);
-                    InitBloodSpray(qpp->PlayerSprite,TRUE,-2);
-                    InitBloodSpray(qpp->PlayerSprite,FALSE,-2);
-                    qpp->SpriteP->ang = NORM_ANGLE(qpp->SpriteP->ang + 1024);
-                    InitBloodSpray(qpp->PlayerSprite,FALSE,-1);
-                    InitBloodSpray(qpp->PlayerSprite,TRUE,-1);
-                }
-            }
-
-            // have to reorder the connect list
-            if (!TEST_SYNC_KEY(pp, SK_QUIT_GAME))
-            {
-                prev_player = i;
-                continue;
-            }
-
-            // if I get my own messages get out to DOS QUICKLY!!!
-            if (i == myconnectindex && !SW_DemoWatching())
-            {
-                QuitFlag = TRUE;
-                ready2send = 0;
-                return TRUE;
-            }
-
-            // for COOP mode
-            if (screenpeek == i)
-            {
-                screenpeek = connectpoint2[i];
-                if (screenpeek < 0)
-                    screenpeek = connecthead;
-            }
-
-            DSPRINTF(ds,"MyCommPlayerQuit %d", quit_player_index);
-            DebugWriteString(ds);
-
-            if (i == connecthead)
-                connecthead = connectpoint2[connecthead];
-            else
-                connectpoint2[prev_player] = connectpoint2[i];
-
-            // In a match that takes players as it runs, numplayers is the
-            // number of places, taken or free: the place stays, for this
-            // player to come back to or for another.
-            if (!SW_NetLateJoinEnabled())
-                numplayers--;
-            CommPlayers--;
-            SW_NetPlayerLeft(i);
+            prev_player = i;
+            continue;
         }
+
+        // Two connections may have expired together while the map was
+        // loading. Retire every departing actor, including its vehicle.
+        if (SW_NetLateJoinEnabled() && pp->sop_control && pp->sop)
+        {
+            void DoPlayerStopOperate(PLAYERp pp);
+            DoPlayerStopOperate(pp);
+        }
+        if (pp->SpriteP)
+        {
+            SET(pp->SpriteP->cstat, CSTAT_SPRITE_INVISIBLE);
+            RESET(pp->SpriteP->cstat, CSTAT_SPRITE_BLOCK|CSTAT_SPRITE_BLOCK_HITSCAN|CSTAT_SPRITE_BLOCK_MISSILE);
+            // Preserve the single burst and RNG sequence used by older
+            // clients when several quits share one simulation tick.
+            if (i == lastQuit)
+            {
+                InitBloodSpray(pp->PlayerSprite,TRUE,-2);
+                InitBloodSpray(pp->PlayerSprite,FALSE,-2);
+                pp->SpriteP->ang = NORM_ANGLE(pp->SpriteP->ang + 1024);
+                InitBloodSpray(pp->PlayerSprite,FALSE,-1);
+                InitBloodSpray(pp->PlayerSprite,TRUE,-1);
+            }
+        }
+
+        // if I get my own messages get out to DOS QUICKLY!!!
+        if (i == myconnectindex && !SW_DemoWatching())
+        {
+            QuitFlag = TRUE;
+            ready2send = 0;
+            return TRUE;
+        }
+
+        // for COOP mode
+        if (screenpeek == i)
+        {
+            screenpeek = connectpoint2[i];
+            if (screenpeek < 0)
+                screenpeek = connecthead;
+        }
+
+        DSPRINTF(ds,"MyCommPlayerQuit %d", i);
+        DebugWriteString(ds);
+
+        if (i == connecthead)
+            connecthead = connectpoint2[connecthead];
+        else
+            connectpoint2[prev_player] = connectpoint2[i];
+
+        // In a match that takes players as it runs, numplayers is the
+        // number of places, taken or free: the place stays, for this
+        // player to come back to or for another.
+        if (!SW_NetLateJoinEnabled())
+            numplayers--;
+        CommPlayers--;
+        SW_NetPlayerLeft(i);
     }
 
     return FALSE;
