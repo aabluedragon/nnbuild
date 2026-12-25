@@ -223,6 +223,9 @@ extern char    g_keyNameTable[NUMKEYS][24];
 
 extern int32_t keyGetState(int32_t key);
 extern void keySetState(int32_t key, int32_t state);
+extern void keyRelease(int32_t key);
+extern void keyBeginPoll(void);
+extern void keyEndFrame(void);
 
 // mouse
 extern vec2_t  g_mousePos;

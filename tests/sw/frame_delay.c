@@ -16,7 +16,7 @@ int SDLCALL SDL_UpdateWindowSurface(SDL_Window *window)
     static const char *trace;
     static unsigned delay, loadDelay;
     static int loadLogged;
-    static unsigned hitch;
+    static unsigned hitch, hitchAt = 2700;
     static const char *keys;
     static Uint32 firstKey;
     if (!present)
@@ -34,6 +34,9 @@ int SDLCALL SDL_UpdateWindowSurface(SDL_Window *window)
         if (stall)
         {
             hitch = (unsigned)atoi(stall);
+            const char *at = getenv("NNB_TEST_HITCH_AT_MS");
+            if (at)
+                hitchAt = (unsigned)atoi(at);
             // sdlkeys.c unsets NNB_KEYLOG before the first present.
             keys = getenv("NNB_TEST_HITCH_KEYS");
         }
@@ -44,7 +47,7 @@ int SDLCALL SDL_UpdateWindowSurface(SDL_Window *window)
     }
 
     int const result = present(window);
-    // Reproduce a suspension while the first turn and walk are held.
+    // By default, suspend while the first turn and walk are held.
     // Arm it from actual test input so a slow map load cannot consume it.
     if (hitch && keys)
     {
@@ -55,7 +58,7 @@ int SDLCALL SDL_UpdateWindowSurface(SDL_Window *window)
             keys = NULL;
         }
     }
-    else if (hitch && firstKey && SDL_GetTicks() - firstKey >= 2700)
+    else if (hitch && firstKey && SDL_GetTicks() - firstKey >= hitchAt)
     {
         fprintf(stderr, "SDL test single delay %u ms\n", hitch);
         SDL_Delay(hitch);

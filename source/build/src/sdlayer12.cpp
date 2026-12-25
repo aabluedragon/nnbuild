@@ -437,7 +437,7 @@ int32_t handleevents_pollsdl(void)
                     if (code == 0x59)  // pause
                         break;
 #endif
-                    keySetState(code, 0);
+                    keyRelease(code);
                     if (keypresscallback)
                         keypresscallback(code, 0);
                 }

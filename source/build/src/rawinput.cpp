@@ -11,7 +11,6 @@ static BOOL rawinput_started = 0;
 static uint8_t KeyboardState[256] = {0}; // VKeys
 
 extern bool g_mouseEnabled, g_mouseGrabbed;
-extern void keySetState(int32_t key, int32_t state);
 
 //#define MASK_DOWN (1<<(i<<1))
 //#define MASK_UP (MASK_DOWN<<1)
@@ -179,7 +178,10 @@ static inline void RI_ProcessKeyboard(const RAWKEYBOARD *rkbd)
 
     if (OSD_HandleScanCode(key, KeyboardState[VKey] > 0))
     {
-        keySetState(key, KeyboardState[VKey] != 0);
+        if (KeyboardState[VKey])
+            keySetState(key, 1);
+        else
+            keyRelease(key);
 
         if (keypresscallback)
             keypresscallback(key, KeyboardState[VKey] != 0);

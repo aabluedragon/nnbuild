@@ -502,6 +502,25 @@ one-second state reports. The checks use the recorded time of the Pause
 key so a slow map transfer cannot consume the test window. Leave the
 client running for the default 50 seconds.
 
+To put a whole Escape press and release between two frames, stall the
+client for 640 ms. Use 5640 ms to interrupt opening the menu and 11900 ms
+to interrupt closing it. These offsets start at the Pause input. The first
+turn confirms that input worked before the menu opened. The second turn
+requires the game to be back in play. A missed Escape leaves the menu open
+even though the client still receives states.
+
+```sh
+for offset in 5640 11900; do
+  NNB_FURY="/path/to/Ion Fury" PR_SCRIPT=menu PR_FPS=120 \
+    PR_DELAYS=60 PR_JITTER=20 PR_LOSS=1 PR_HOSTOPT=--zeroping=all \
+    PR_HITCH_MS=640 PR_HITCH_AT_MS=$offset PR_WORK="/tmp/fury-menu-$offset" \
+    bash tests/sw/prediction.sh ionfury || exit 1
+done
+```
+
+The same test works with the other games. PowerSlave reads menu input
+after presenting the picture. Check both timings there as well.
+
 The trace summary includes repeated positions over the full walking
 gesture. It counts a stationary frame only if the frames on both sides
 show movement in the same direction and fast enough to rule out rounding.

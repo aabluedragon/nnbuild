@@ -582,6 +582,7 @@ int32_t handleevents_peekkeys(void)
 //
 int32_t handleevents(void)
 {
+    keyBeginPoll();
     int32_t rv=0;
     MSG msg;
 
@@ -1761,6 +1762,7 @@ void videoEndDrawing(void)
 //
 void videoShowFrame(int32_t w)
 {
+    keyEndFrame();
     HRESULT result;
     DDSURFACEDESC ddsd;
     char *p,*q;

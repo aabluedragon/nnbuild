@@ -9,6 +9,7 @@
 #include "osd.h"
 #include "polymost.h"
 #include "renderlayer.h"
+#include "scancodes.h"
 #include "../../glue/nnbdemofeed.h"
 
 #ifdef __EMSCRIPTEN__
@@ -276,8 +277,17 @@ void keySetCallback(void (*callback)(int32_t, int32_t)) { keypresscallback = cal
 
 int32_t keyGetState(int32_t key) { return keystatus[g_keyRemapTable[key]]; }
 
+// Menus sample Escape once per picture. A level load or a slow frame can
+// put both edges in one event poll. Keep that tap visible to the menu
+// without generating a second key press or delaying an explicit clear.
+enum class EscapeState { Idle, Pressed, Tapped, Presented };
+static EscapeState s_escape;
+
 void keySetState(int32_t key, int32_t state)
 {
+    if (g_keyRemapTable[key] == sc_Escape)
+        s_escape = state ? EscapeState::Pressed : EscapeState::Idle;
+
     keystatus[g_keyRemapTable[key]] = state;
 
     if (state)
@@ -286,6 +296,33 @@ void keySetState(int32_t key, int32_t state)
         g_keyFIFO[(g_keyFIFOend+1)&(KEYFIFOSIZ-1)] = state;
         g_keyFIFOend = ((g_keyFIFOend+2)&(KEYFIFOSIZ-1));
     }
+}
+
+void keyRelease(int32_t key)
+{
+    if (g_keyRemapTable[key] == sc_Escape && s_escape != EscapeState::Idle && keystatus[sc_Escape])
+        s_escape = EscapeState::Tapped;
+    else
+        keySetState(key, 0);
+}
+
+// Some menus (PowerSlave) read the key just after presenting the frame.
+// Clear the tap on the next poll, before accepting any more input.
+void keyBeginPoll(void)
+{
+    if (s_escape == EscapeState::Presented)
+    {
+        keystatus[sc_Escape] = 0;
+        s_escape = EscapeState::Idle;
+    }
+}
+
+void keyEndFrame(void)
+{
+    if (s_escape == EscapeState::Tapped)
+        s_escape = EscapeState::Presented;
+    else if (s_escape == EscapeState::Pressed)
+        s_escape = EscapeState::Idle;
 }
 
 char keyGetScan(void)

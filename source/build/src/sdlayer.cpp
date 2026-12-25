@@ -2631,6 +2631,7 @@ extern "C" void AndroidDrawControls();
 void videoShowFrame(int32_t w)
 {
     UNREFERENCED_PARAMETER(w);
+    keyEndFrame();
 
     // if we're minimized or about to resize, just throw away the frame
     if (sdl_resize.x || sdl_minimized)
@@ -3445,7 +3446,7 @@ int32_t handleevents_pollsdl(void)
                     if (code == 0x59)  // pause
                         break;
 # endif
-                    keySetState(code, 0);
+                    keyRelease(code);
                     if (keypresscallback)
                         keypresscallback(code, 0);
                 }
@@ -3601,6 +3602,7 @@ int32_t handleevents(bool allowBrowserYield)
 int32_t handleevents(void)
 #endif
 {
+    keyBeginPoll();
 #ifdef __ANDROID__
     if (mobile_halted) return 0;
 #endif

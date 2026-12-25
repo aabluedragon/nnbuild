@@ -32,7 +32,8 @@
 #   PR_ARC_WAIT seconds before the first turn in the arc test (default 1)
 #   PR_LOAD_MS  extra milliseconds per loading picture before the view opens
 #   PR_FRAME_MS extra milliseconds per presented frame on the measured side (default 0)
-#   PR_HITCH_MS one extra frame delay 2.7 seconds after the first control event
+#   PR_HITCH_MS one extra frame delay after the first control event
+#   PR_HITCH_AT_MS when to start that delay, in ms after the event (default 2700)
 #   PR_CHECK_LATE=1 also accept a launch first drawn on confirmation during a forced stall
 #   PR_WORK     where runs go, default $TMPDIR/nnb-prediction
 #   PR_ROLE     player (default), or host: the host plays and is measured,
@@ -80,6 +81,10 @@ if [[ ! ${PR_LOAD_MS:-0} =~ ^(0|[1-9][0-9]{0,2})$ ]]; then
 fi
 if [[ ! ${PR_HITCH_MS:-0} =~ ^(0|[1-9][0-9]{0,2})$ ]]; then
     echo "PR_HITCH_MS must be between 0 and 999 ms" >&2
+    exit 2
+fi
+if [[ ! ${PR_HITCH_AT_MS:-2700} =~ ^(0|[1-9][0-9]{0,5})$ ]]; then
+    echo "PR_HITCH_AT_MS must be between 0 and 999999 ms" >&2
     exit 2
 fi
 if [[ ! ${PR_ARC_WAIT:-1} =~ ^[1-9][0-9]?$ ]]; then
@@ -340,7 +345,8 @@ run() { # game delay
     if [[ ${PR_LOAD_MS:-0} != 0 ]]; then mkeys+=(NNB_TEST_LOAD_MS="$PR_LOAD_MS"); fi
     if [[ ${PR_FRAME_MS:-0} != 0 ]]; then mkeys+=(NNB_TEST_FRAME_MS="$PR_FRAME_MS"); fi
     if [[ ${PR_HITCH_MS:-0} != 0 ]]; then
-        mkeys+=(NNB_TEST_HITCH_MS="$PR_HITCH_MS" NNB_TEST_HITCH_KEYS="$T/keys.txt")
+        mkeys+=(NNB_TEST_HITCH_MS="$PR_HITCH_MS" NNB_TEST_HITCH_KEYS="$T/keys.txt"
+                NNB_TEST_HITCH_AT_MS="${PR_HITCH_AT_MS:-2700}")
     fi
     # PR_BUSY=1: the host plays too and walks about (PR_SCRIPT=roam), so that
     # the measured player meets a player that moves
