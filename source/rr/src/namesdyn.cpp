@@ -3085,18 +3085,26 @@ void G_InitDynamicTiles(void)
 
     if (RR)
     {
-        WeaponPickupSprites[0] = KNEE;
-        WeaponPickupSprites[1] = FIRSTGUNSPRITE;
-        WeaponPickupSprites[2] = SHOTGUNSPRITE;
-        WeaponPickupSprites[3] = CHAINGUNSPRITE;
-        WeaponPickupSprites[4] = RPGSPRITE;
-        WeaponPickupSprites[5] = HEAVYHBOMB;
-        WeaponPickupSprites[6] = SHRINKERSPRITE;
-        WeaponPickupSprites[7] = DEVISTATORSPRITE;
-        WeaponPickupSprites[8] = TRIPBOMBSPRITE;
-        WeaponPickupSprites[9] = BOWLINGBALLSPRITE;
-        WeaponPickupSprites[10] = FREEZEBLAST;
-        WeaponPickupSprites[11] = HEAVYHBOMB;
+        // Drops, the HUD and other players' weapon icons all use the
+        // equipped slot. The demo swaps the crossbow and dynamite.
+        // Both saw modes come from the same pickup. The thrown saw,
+        // the blade and the vehicles aren't weapon pickups.
+        Bmemset(WeaponPickupSprites, 0, sizeof(WeaponPickupSprites));
+        WeaponPickupSprites[KNEE_WEAPON]        = KNEE;
+        WeaponPickupSprites[PISTOL_WEAPON]      = FIRSTGUNSPRITE;
+        WeaponPickupSprites[SHOTGUN_WEAPON]     = SHOTGUNSPRITE;
+        WeaponPickupSprites[CHAINGUN_WEAPON]    = CHAINGUNSPRITE;
+        WeaponPickupSprites[RPG_WEAPON]         = RPGSPRITE;
+        WeaponPickupSprites[HANDBOMB_WEAPON]    = HEAVYHBOMB;
+        WeaponPickupSprites[HANDREMOTE_WEAPON]  = HEAVYHBOMB;
+        WeaponPickupSprites[SHRINKER_WEAPON]    = SHRINKERSPRITE;
+        WeaponPickupSprites[GROW_WEAPON]        = SHRINKERSPRITE;
+        WeaponPickupSprites[FREEZE_WEAPON]      = DEVISTATORSPRITE; // alien arm
+        WeaponPickupSprites[DEVISTATOR_WEAPON]  = FREEZESPRITE;     // teat gun
+        WeaponPickupSprites[TRIPBOMB_WEAPON]    = TRIPBOMBSPRITE;
+        WeaponPickupSprites[BOWLINGBALL_WEAPON] = BOWLINGBALLSPRITE;
+        if (RRRA)
+            WeaponPickupSprites[CHICKEN_WEAPON] = RPGSPRITE;
     }
     else if (REALITY)
     {

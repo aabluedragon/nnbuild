@@ -6280,7 +6280,11 @@ DETONATEB:
                 {
                     if (pPlayer->ammo_amount[HANDBOMB_WEAPON] < pPlayer->max_ammo_amount[HANDBOMB_WEAPON] && (!RR || pSprite->pal == 0))
                     {
-                        if ((g_gametypeFlags[ud.coop] & GAMETYPE_WEAPSTAY) && (RR || pSprite->owner == spriteNum))
+                        // RR gives a dropped stick its own sprite as owner
+                        // so the dead player's detonator can't set it off.
+                        // Only the original map pickup should stay or respawn.
+                        bool const dropped = RR && pSprite->owner == spriteNum && actor[spriteNum].picnum == APLAYER;
+                        if (!dropped && (g_gametypeFlags[ud.coop] & GAMETYPE_WEAPSTAY) && (RR || pSprite->owner == spriteNum))
                         {
                             for (bssize_t j = 0; j < pPlayer->weapreccnt; j++)
                             {
@@ -6307,6 +6311,9 @@ DETONATEB:
                             else
                                 P_PalFrom(pPlayer, 32, 0, 32, 0);
                         }
+
+                        if (dropped)
+                            DELETE_SPRITE_AND_CONTINUE(spriteNum);
 
                         if (pSprite->owner != spriteNum || ud.respawn_items == 0)
                         {

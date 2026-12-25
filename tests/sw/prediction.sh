@@ -23,7 +23,7 @@
 #   PR_JITTER   up to this many milliseconds more for each packet, default 0
 #   PR_LOSS     percentage of packets dropped each way, default 0
 #   PR_FPS      r_maxfps on the measured side, default 240 (0: uncapped)
-#   PR_THROW_LEVEL 1: use Duke E1L1 for the throw test instead of the open firing lane
+#   PR_THROW_LEVEL 1: use E1L1 instead of the open firing lane for Duke or Redneck
 #   PR_TAPS     use 5 ms presses for the Duke wall test and require one shot per press
 #   PR_TAP_GAP seconds between releasing and pressing again in the Duke wall test (default 1)
 #   PR_MAP      path to a user map for Blood, Duke, Ion Fury or Redneck
@@ -129,7 +129,10 @@ script() { # first game
     if [[ ${PR_SCRIPT:-keys} == throw ]]; then
         # Alternate throw and detonate, varying how long the throw is held.
         if [[ $2 == rr ]]; then
-            echo "s4 waitview s2 key:6 s1 hold:Mouse1:0.1 s0.75 hold:Mouse1:0.4 s3 hold:Mouse1:0.1 s0.76 hold:Mouse1:0.15 s3 hold:Mouse1:0.2 s0.8 hold:Mouse1:0.35 s3"
+            local dynamite=6
+            # Retail and Rides Again reverse the demo's crossbow and dynamite slots.
+            if [[ -n ${NNB_RR_DATA:-} ]]; then dynamite=5; fi
+            echo "s4 waitview s2 key:$dynamite s1 hold:Mouse1:0.1 s0.75 hold:Mouse1:0.4 s3 hold:Mouse1:0.1 s0.76 hold:Mouse1:0.15 s3 hold:Mouse1:0.2 s0.8 hold:Mouse1:0.35 s3"
         else
             echo "s4 waitview s2 key:6 s1 hold:Mouse1:0.35 s3 hold:Mouse1:0.1 s2 hold:Mouse1:0.1 s3 hold:Mouse1:0.15 s2 hold:Mouse1:0.2 s3"
         fi
@@ -237,9 +240,11 @@ if [[ ${PR_SCRIPT:-keys} == throw ]]; then
     fi
     # In E1L1 a pipe bomb can bounce back and kill its owner before the
     # last throw. The dropped pickup even shares the projectile's tile.
-    if [[ $which == duke && ${PR_THROW_LEVEL:-0} == 0 ]]; then
-        PR_MAP="$WORK/duke-throw.map"
-        python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" --launch || exit 2
+    if [[ ${PR_THROW_LEVEL:-0} == 0 ]]; then
+        PR_MAP="$WORK/$which-throw.map"
+        variant=--launch
+        if [[ $which == rr ]]; then variant=--rr; fi
+        python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" "$variant" || exit 2
     fi
     SECONDS_RUN=${PR_SECONDS:-26}
     PR_HOSTOPT=${PR_HOSTOPT:---zeroping=all}

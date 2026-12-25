@@ -88,3 +88,21 @@ second level, and the third starts with the host and B.
 - Custom maps and `--netfile` together with joining late.
 - Packet loss. `udp_delay.py` delays packets and loses none.
 - The complete game or Rides Again (only the demo's data was at hand).
+
+## Weapon pickup slots
+
+Run this from the repository root with a C++ compiler and SDL2 development
+headers. It links the real dynamic tile initializer. No game files are
+needed. The test switches between Rides Again, shareware and retail in one
+process, checking the weapon artwork and death drops against the stock
+pickup IDs after each switch.
+
+```sh
+c++ -std=c++14 -DNOASM -funsigned-char -DRENDERTYPESDL=1 $(sdl2-config --cflags) \
+    -Isource/glue -Isource/build/include -Isource/glad/include -Isource/rr/src \
+    -Isource/audiolib/include -Isource/mact/include source/rr/src/namesdyn.cpp \
+    tests/rr/pickups.cpp -o /tmp/nnb-rr-pickups && /tmp/nnb-rr-pickups
+```
+
+For the network throw and detonation tests, see the
+[lag compensation test instructions](../lagcomp/README.md).

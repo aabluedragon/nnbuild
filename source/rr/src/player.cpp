@@ -2744,7 +2744,8 @@ void P_DisplayWeapon(void)
         {
             case 1: break;
             case 2:
-                if ((unsigned)hudweap.cur < MAX_WEAPONS && hudweap.cur != KNEE_WEAPON)
+                if ((unsigned)hudweap.cur < MAX_WEAPONS && hudweap.cur != KNEE_WEAPON &&
+                    (!RR || WeaponPickupSprites[hudweap.cur] > 0))
                     rotatesprite_win(160 << 16, (180 + (pPlayer->weapon_pos * pPlayer->weapon_pos)) << 16, divscale16(ud.statusbarscale, 100), 0,
                                         (!RR && hudweap.cur == GROW_WEAPON) ? GROWSPRITEICON : WeaponPickupSprites[hudweap.cur], 0,
                                         0, 2);
@@ -5460,7 +5461,8 @@ void P_DropWeapon(int const playerNum)
         int weaponTile = WeaponPickupSprites[currentWeapon];
         if (REALITY && weaponTile == GROWSPRITEICON)
             weaponTile = SHRINKERSPRITE;
-        A_Spawn(pPlayer->i, weaponTile);
+        if (!RR || weaponTile > 0)
+            A_Spawn(pPlayer->i, weaponTile);
     }
     else
         switch (DYNAMICWEAPONMAP(currentWeapon))

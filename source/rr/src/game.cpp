@@ -5623,37 +5623,18 @@ default_case1:
 
             if (!REALITY && (g_netServer || ud.multimode > 1) && (display_mirror || screenpeek != playerNum || pSprite->owner == -1))
             {
-                if (ud.showweapons && sprite[g_player[playerNum].ps->i].extra > 0 && g_player[playerNum].ps->curr_weapon > 0
-                        && spritesortcnt < maxspritesonscreen)
+                int const currentWeapon = g_player[playerNum].ps->curr_weapon;
+                if (ud.showweapons && sprite[g_player[playerNum].ps->i].extra > 0 &&
+                    currentWeapon > 0 && currentWeapon < MAX_WEAPONS && (!RR || WeaponPickupSprites[currentWeapon] > 0)
+                    && spritesortcnt < maxspritesonscreen)
                 {
-                    tspritetype *const newTspr       = &tsprite[spritesortcnt];
-                    int const          currentWeapon = g_player[playerNum].ps->curr_weapon;
+                    tspritetype *const newTspr = &tsprite[spritesortcnt];
 
                     *newTspr         = *t;
                     newTspr->statnum = TSPR_TEMP;
                     newTspr->cstat   = 0;
                     newTspr->pal     = 0;
-                    newTspr->picnum  = (currentWeapon == GROW_WEAPON ? GROWSPRITEICON : WeaponPickupSprites[currentWeapon]);
-                    if (RR)
-                    {
-                        newTspr->picnum = 0;
-                        switch(DYNAMICWEAPONMAP(g_player[playerNum].ps->curr_weapon))
-                        {
-                            case PISTOL_WEAPON__STATIC:      newTspr->picnum = FIRSTGUNSPRITE;       break;
-                            case SHOTGUN_WEAPON__STATIC:     newTspr->picnum = SHOTGUNSPRITE;        break;
-                            case CHAINGUN_WEAPON__STATIC:    newTspr->picnum = CHAINGUNSPRITE;       break;
-                            case RPG_WEAPON__STATIC:         newTspr->picnum = RPGSPRITE;            break;
-                            case CHICKEN_WEAPON__STATIC:     newTspr->picnum = RPGSPRITE;            break;
-                            case HANDREMOTE_WEAPON__STATIC:
-                            case HANDBOMB_WEAPON__STATIC:    newTspr->picnum = HEAVYHBOMB;           break;
-                            case TRIPBOMB_WEAPON__STATIC:    newTspr->picnum = TRIPBOMBSPRITE;       break;
-                            case BOWLINGBALL_WEAPON__STATIC: newTspr->picnum = BOWLINGBALLSPRITE;    break;
-                            case SHRINKER_WEAPON__STATIC:    newTspr->picnum = SHRINKSPARK;          break;
-                            case GROW_WEAPON__STATIC:        newTspr->picnum = SHRINKSPARK;          break;
-                            case FREEZE_WEAPON__STATIC:      newTspr->picnum = DEVISTATORSPRITE;     break;
-                            case DEVISTATOR_WEAPON__STATIC:  newTspr->picnum = FREEZESPRITE;         break;
-                        }
-                    }
+                    newTspr->picnum  = (!RR && currentWeapon == GROW_WEAPON ? GROWSPRITEICON : WeaponPickupSprites[currentWeapon]);
                     newTspr->z       = (pSprite->owner >= 0) ? g_player[playerNum].ps->pos.z - ZOFFSET4 : pSprite->z - (51 << 8);
                     newTspr->xrepeat = (newTspr->picnum == HEAVYHBOMB) ? 10 : 16;
                     if (RRRA && (g_player[playerNum].ps->on_motorcycle || g_player[playerNum].ps->on_boat))
