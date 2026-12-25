@@ -2053,7 +2053,8 @@ over enet (`source/build/include/enet.h`, §11). The same transports serve them:
   in `enet.h`): `enet_address_set_host` keeps the host's name, every
   datagram goes to mmulti.cpp's web client (`webclient_enet_open/send/read`,
   the same connection, hello and wrapping as above), and `enet_socket_wait`
-  sleeps (`emscripten_sleep`) so the browser gets its turn while enet waits.
+  yields through `nnb_webWait`. Navigation wakes any suspended wait and
+  releases the WebAssembly stack so repeat visits cannot retain old matches.
   The page passes the kind of connection as `Module.nnbNetKind`. A browser
   enet host keeps its MTU at 1099 so that datagrams travel whole.
 - Late join, rejoin and the desync checks are each game's own, unchanged: to

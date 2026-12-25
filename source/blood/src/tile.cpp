@@ -92,6 +92,23 @@ const char *pzBaseFileName = "TILES000.ART";
 
 int32_t MAXCACHE1DSIZE = (96*1024*1024);
 
+#ifdef USE_OPENGL
+// Missing or malformed archive entries must not be retried on every draw.
+static bool missingGLVoxel[kMaxVoxels];
+
+static voxmodel_t *tileLoadGLVoxel(int32_t index)
+{
+    if ((unsigned)index >= kMaxVoxels || missingGLVoxel[index])
+        return nullptr;
+    DICTNODE *entry = gSysRes.Lookup(index, "KVX");
+    auto *model = entry ? loadkvxfrombuf((char const *)gSysRes.Load(entry), entry->size) : nullptr;
+    missingGLVoxel[index] = model == nullptr;
+    if (entry && !model)
+        LOG_F(WARNING, "Voxel %d (%s.KVX) could not be read", index, entry->name);
+    return model;
+}
+#endif
+
 int tileInit(char a1, const char *a2)
 {
     UNREFERENCED_PARAMETER(a1);
@@ -144,38 +161,13 @@ int tileInit(char a1, const char *a2)
 
     artLoaded = 1;
 
-    #ifdef USE_OPENGL
-    PolymostProcessVoxels_Callback = tileProcessGLVoxels;
-    #endif
+#ifdef USE_OPENGL
+    Bmemset(missingGLVoxel, 0, sizeof(missingGLVoxel));
+    voxLoadResource = tileLoadGLVoxel;
+#endif
 
     return 1;
 }
-
-#ifdef USE_OPENGL
-void tileProcessGLVoxels(void)
-{
-    static bool voxInit = false;
-    if (voxInit)
-        return;
-    voxInit = true;
-    for (int i = 0; i < kMaxVoxels; i++)
-    {
-        DICTNODE *hVox = gSysRes.Lookup(i, "KVX");
-        if (!hVox)
-            continue;
-        char *pVox = (char*)gSysRes.Load(hVox);
-        voxmodels[i] = loadkvxfrombuf(pVox, hVox->size);
-        if (!voxmodels[i])
-        {
-            LOG_F(WARNING, "Voxel %d (%s.KVX) could not be read", i, hVox->name);
-            continue;
-        }
-#ifdef USE_GLEXT
-        voxvboalloc(voxmodels[i]);
-#endif
-    }
-}
-#endif
 
 char * tileLoadTile(int nTile)
 {

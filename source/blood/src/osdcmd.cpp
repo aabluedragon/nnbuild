@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "keyboard.h"
 #include "control.h"
 #include "osd.h"
+#include "osdbind.h"
 #include "compat.h"
 #include "mmulti.h"
 #include "sndcards.h"
@@ -700,21 +701,8 @@ static int osdcmd_bind(osdcmdptr_t parm)
             return OSDCMD_OK;
         }
 
-        j = 1;
-
-        repeat = 1;
-        if (!Bstrcasecmp(parm->parms[j],"norepeat"))
-        {
-            repeat = 0;
-            j++;
-        }
-
-        Bstrcpy(buffer,parm->parms[j++]);
-        for (; j<parm->numparms; j++)
-        {
-            Bstrcat(buffer," ");
-            Bstrcat(buffer,parm->parms[j++]);
-        }
+        if (!OSD_BindCommand(parm, buffer, repeat))
+            return OSDCMD_SHOWHELP;
 
         CONTROL_BindMouse(i, buffer, repeat, ConsoleButtons[i]);
 
@@ -733,21 +721,8 @@ static int osdcmd_bind(osdcmdptr_t parm)
         return OSDCMD_OK;
     }
 
-    j = 1;
-
-    repeat = 1;
-    if (!Bstrcasecmp(parm->parms[j],"norepeat"))
-    {
-        repeat = 0;
-        j++;
-    }
-
-    Bstrcpy(buffer,parm->parms[j++]);
-    for (; j<parm->numparms; j++)
-    {
-        Bstrcat(buffer," ");
-        Bstrcat(buffer,parm->parms[j++]);
-    }
+    if (!OSD_BindCommand(parm, buffer, repeat))
+        return OSDCMD_SHOWHELP;
 
     CONTROL_BindKey(sctokeylut[i].sc, buffer, repeat, sctokeylut[i].key);
 

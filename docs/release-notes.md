@@ -24,7 +24,11 @@ before 1.0.0, and every later release contains everything they had.
 - Web builds start in Software. The optional GPU renderer has a faster WebGL
   path, and browsers with WebAssembly stack switching use it automatically
   for the game runtime. Ion Fury and Aftershock also get faster script
-  execution and multiplayer state processing.
+  execution and multiplayer state processing. Leaving a game frees the
+  browser's suspended game stack.
+- Switching to GPU builds voxel models as they come into view. This reduces
+  freezes and multiplayer timeouts when changing renderers. Key bindings for
+  video modes now keep all resolution and color depth arguments.
 - Touch menus offer arrows, Enter and Backspace. Direct taps work in Duke's
   menus, and Android keyboard covers have a touchpad rotation setting.
 

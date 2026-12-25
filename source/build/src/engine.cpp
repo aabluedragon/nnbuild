@@ -8908,8 +8908,7 @@ void videoMirrorDrawing(void) {}
 int32_t r_rortexture = 0, r_rortexturerange = 0, r_rorphase = 0;
 void polymer_setrorcallback(rorcallback) {}
 
-// Blood (NotBlood): makes the GL models of the voxels the game keeps itself (its RFF's KVX entries); called by
-// PolymostProcessVoxels.
+// Game-specific GL setup (Redneck's console version).
 void (*PolymostProcessVoxels_Callback)(void) = NULL;
 
 // Blood (NotBlood) engine override hooks (rest) + bloodhack flag. Default NULL/0.
@@ -12517,59 +12516,30 @@ static void videoAllocateBuffers(void)
 }
 
 #ifdef USE_OPENGL
-static void PolymostProcessVoxels(void)
+voxmodel_t *(*voxLoadResource)(int32_t index) = nullptr;
+
+// Building every mesh while switching renderers blocks networking for
+// several seconds in large games. Convert a voxel the first time a visible
+// sprite needs it. Keep the CPU mesh across mode changes, like other models.
+bool voxEnsureModel(int32_t index)
 {
-# ifdef USE_GLEXT
-    for (bssize_t i = 0; i < MAXVOXELS; i++)
+    if ((unsigned)index >= MAXVOXELS)
+        return false;
+    auto &model = voxmodels[index];
+    if (model)
+        return true;
+    if (voxfilenames[index])
     {
-        if (voxmodels[i])
-            voxvboalloc(voxmodels[i]);
+        model = voxload(voxfilenames[index]);
+        if (model)
+            model->scale = voxscale[index] * (1.f / 65536.f);
+        else
+            LOG_F(WARNING, "Voxel %d (%s) could not be read", index, voxfilenames[index]);
+        DO_FREE_AND_NULL(voxfilenames[index]);
     }
-
-    if (models)
-    {
-        for (bssize_t i = 0; i < nextmodelid; i++)
-        {
-            if (models[i]->mdnum == 1)
-                voxvboalloc((voxmodel_t*)models[i]);
-        }
-    }
-# endif
-
-    // NNBuild: the voxels a game keeps outside the engine's tables (Blood). The callback makes their models once;
-    // after a reset of the GL state the loop above makes their buffers again.
-    if (PolymostProcessVoxels_Callback)
-        PolymostProcessVoxels_Callback();
-
-    if (g_haveVoxels != 1)
-        return;
-
-    g_haveVoxels = 2;
-
-    LOG_F(INFO, "Generating 3D meshes from voxel model data. This may take a while...");
-    videoNextPage();
-    double time = timerGetFractionalTicks();
-    int cnt = 0;
-    for (bssize_t i=0; i<MAXVOXELS; i++)
-    {
-        if (voxfilenames[i])
-        {
-            voxmodels[i] = voxload(voxfilenames[i]);
-            if (!voxmodels[i])   // (NNBuild: a voxel that can't be read is drawn as its sprite, not a crash)
-            {
-                LOG_F(WARNING, "Voxel %d (%s) could not be read", (int)i, voxfilenames[i]);
-                DO_FREE_AND_NULL(voxfilenames[i]);
-                continue;
-            }
-            voxmodels[i]->scale = voxscale[i]*(1.f/65536.f);
-# ifdef USE_GLEXT
-            voxvboalloc(voxmodels[i]);
-# endif
-            DO_FREE_AND_NULL(voxfilenames[i]);
-            cnt++;
-        }
-    }
-    LOG_F(INFO, "Generated 3D meshes for %d voxels in %.2f ms.", cnt, timerGetFractionalTicks() - time);
+    else if (voxLoadResource)
+        model = voxLoadResource(index);
+    return model != nullptr;
 }
 
 static void PolymostFreeVBOs(void)
@@ -12724,8 +12694,8 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
             return videoSetGameMode(davidoption, daupscaledxdim, daupscaledydim, 8, daupscalefactor);
         }
 
-        if (videoGetRenderMode() == REND_POLYMOST)
-            PolymostProcessVoxels();
+        if (videoGetRenderMode() == REND_POLYMOST && PolymostProcessVoxels_Callback)
+            PolymostProcessVoxels_Callback();
     }
 # ifdef POLYMER
     if (videoGetRenderMode() == REND_POLYMER)

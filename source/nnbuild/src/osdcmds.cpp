@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "compat.h"
 #include "osdcmds.h"
 #include "osd.h"
+#include "osdbind.h"
 #include "baselayer.h"
 #include "duke3d.h"
 #include "masterserver.h"
@@ -1445,21 +1446,8 @@ static int osdcmd_bind(osdcmdptr_t parm)
             return OSDCMD_OK;
         }
 
-        j = 1;
-
-        repeat = 1;
-        if (!Bstrcasecmp(parm->parms[j], "norepeat"))
-        {
-            repeat = 0;
-            j++;
-        }
-
-        Bstrcpy(tempbuf, parm->parms[j++]);
-        for (; j < parm->numparms; j++)
-        {
-            Bstrcat(tempbuf, " ");
-            Bstrcat(tempbuf, parm->parms[j++]);
-        }
+        if (!OSD_BindCommand(parm, tempbuf, repeat))
+            return OSDCMD_SHOWHELP;
 
         CONTROL_BindMouse(i, tempbuf, repeat, ConsoleButtons[i]);
 
@@ -1478,21 +1466,8 @@ static int osdcmd_bind(osdcmdptr_t parm)
         return OSDCMD_OK;
     }
 
-    j = 1;
-
-    repeat = 1;
-    if (!Bstrcasecmp(parm->parms[j], "norepeat"))
-    {
-        repeat = 0;
-        j++;
-    }
-
-    Bstrcpy(tempbuf, parm->parms[j++]);
-    for (; j < parm->numparms; j++)
-    {
-        Bstrcat(tempbuf, " ");
-        Bstrcat(tempbuf, parm->parms[j++]);
-    }
+    if (!OSD_BindCommand(parm, tempbuf, repeat))
+        return OSDCMD_SHOWHELP;
 
     CONTROL_BindKey(sctokeylut[i].sc, tempbuf, repeat, sctokeylut[i].key);
 

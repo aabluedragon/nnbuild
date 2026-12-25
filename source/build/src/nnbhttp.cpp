@@ -26,6 +26,7 @@ bool NNB_HttpGet(const std::string &url, std::vector<uint8_t> &body, int *status
 #ifdef __EMSCRIPTEN__
 // ---- a web page: platform/web/nnbhttp-lib.js ----
 #include <emscripten.h>
+#include "nnbwebwait.h"
 
 extern "C" {
 int nnb_http_start(const char *url, const char *method, const char *headers, const void *body, int bodySize, double from, double to);
@@ -85,7 +86,7 @@ void NNB_HttpFree(nnb_http_t *h)
     delete h;
 }
 
-void NNB_HttpNap(void) { emscripten_sleep(2); }
+void NNB_HttpNap(void) { nnb_webWait(2); }
 
 #else
 // ---- the programs ----

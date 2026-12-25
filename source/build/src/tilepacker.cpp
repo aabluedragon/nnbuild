@@ -23,7 +23,7 @@ typedef struct TreeNode
 #define NUM_NODES (NUM_NON_ROOT_NODES+MAXTILESHEETS)
 TreeNode nodes[NUM_NODES];
 uint32_t heapNodes = 0;
-uint32_t nextTreeNodeIndex = NUM_NON_ROOT_NODES-1;
+uint32_t treeStart = NUM_NON_ROOT_NODES;
 
 Tile tiles[MAXPACKEDTILES];
 
@@ -92,11 +92,8 @@ static void maxheap_bubbleDown(uint32_t nodeIndex)
 
 static void maxheap_buildHeap()
 {
-    if (heapNodes)
-    for (int i = (heapNodes-2)/2; i >= 0; --i)
-    {
-        maxheap_bubbleDown(i);
-    }
+    for (uint32_t i = heapNodes / 2; i > 0; --i)
+        maxheap_bubbleDown(i - 1);
 }
 
 static TreeNode* maxheap_pop()
@@ -123,7 +120,7 @@ static TreeNode* maxheap_reserveNode(TreeNode *pParent,
                                      TileRect rectangle,
                                      uint32_t tileUID)
 {
-    if (heapNodes == nextTreeNodeIndex+1)
+    if (heapNodes >= treeStart)
     {
         // our tree and heap are going to collide
 #ifdef DEBUGGINGAIDS
@@ -149,28 +146,22 @@ static TreeNode* kdtree_reserveNode(TreeNode *pParent,
                                     TileRect rectangle,
                                     uint32_t tileUID)
 {
-    if (nextTreeNodeIndex == heapNodes-1)
-    {
-        // our tree and heap are going to collide
-#ifdef DEBUGGINGAIDS
-        OSD_Printf("tilepacker: kdtree_reserveNode(): out of nodes\n");
-#endif
-        return NULL;
-    }
-
-    nodes[nextTreeNodeIndex] = {(TreeNode*) pParent,
+    Bassert(heapNodes < treeStart);
+    --treeStart;
+    nodes[treeStart] = {(TreeNode*) pParent,
                                 (TreeNode*) pChild0,
                                 (TreeNode*) pChild1,
                                 rectangle,
                                 rectangle.width >= rectangle.height ? rectangle.width : rectangle.height,
                                 tileUID};
-    --nextTreeNodeIndex;
-
-    return nodes+nextTreeNodeIndex+1;
+    return &nodes[treeStart];
 }
 
 static char kdtree_add(uint32_t treeIndex, TreeNode *pNode)
 {
+    // A successful placement splits one free leaf into two.
+    if (heapNodes + 2 > treeStart)
+        return false;
     TreeNode *pCurrentNode = nodes+NUM_NODES-treeIndex-1;
     while (true)
     {
@@ -233,6 +224,9 @@ static char kdtree_add(uint32_t treeIndex, TreeNode *pNode)
         rect1 = {pCurrentNode->rect.u+pNode->rect.width, pCurrentNode->rect.v, rightSideWidth, pNode->rect.height};
     }
     // it's important that the larger area become child0
+    // A strip with either dimension zero cannot take another tile.
+    if (!rect0.width || !rect0.height) rect0 = {};
+    if (!rect1.width || !rect1.height) rect1 = {};
     pCurrentNode->pChild0 = kdtree_reserveNode(pCurrentNode,
                                                NULL,
                                                NULL,
@@ -244,6 +238,21 @@ static char kdtree_add(uint32_t treeIndex, TreeNode *pNode)
                                                rect1,
                                                -1);
 
+
+    // Only leaves need actual dimensions. Keep upper bounds on available
+    // width and height in each branch so we can skip entire full subtrees.
+    // The chosen tile's coordinates are already stored separately in tiles.
+    for (TreeNode *branch = pCurrentNode; branch; branch = branch->pParent)
+    {
+        TileRect const &a = branch->pChild0->rect;
+        TileRect const &b = branch->pChild1->rect;
+        uint32_t const width = a.width > b.width ? a.width : b.width;
+        uint32_t const height = a.height > b.height ? a.height : b.height;
+        if (width == branch->rect.width && height == branch->rect.height)
+            break;
+        branch->rect.width = width;
+        branch->rect.height = height;
+    }
     return true;
 }
 
@@ -288,7 +297,7 @@ void tilepacker_initTilesheet(uint32_t tilesheetID, uint32_t tilesheetWidth, uin
 
 void tilepacker_addTile(uint32_t tileUID, uint32_t tileWidth, uint32_t tileHeight)
 {
-    if (nextTreeNodeIndex < heapNodes)
+    if (treeStart <= heapNodes)
     {
         // cannot reserve any more tiles!
 #ifdef DEBUGGINGAIDS

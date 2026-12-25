@@ -2859,13 +2859,14 @@ static inline bool polymost_spriteIsLegacyVoxel(tspritetype const * const tspr)
 {
     auto const tsprflags = tspr->clipdist;
     auto const picnum = tspr->picnum;
-    return (tsprflags & TSPR_FLAGS_SLAB) && (unsigned)picnum < MAXVOXELS && voxmodels[picnum];
+    return (tsprflags & TSPR_FLAGS_SLAB) && voxEnsureModel(picnum);
 }
 
 static inline bool polymost_spriteIsModernVoxel(tspritetype const * const tspr)
 {
     auto const picnum = tspr->picnum;
-    return !polymost_spriteIsLegacyVoxel(tspr) && usevoxels && (unsigned)tiletovox[picnum] < MAXVOXELS && voxmodels[tiletovox[picnum]];
+    return usevoxels && (unsigned)picnum < MAXTILES && tiletovox[picnum] >= 0
+        && !polymost_spriteIsLegacyVoxel(tspr) && voxEnsureModel(tiletovox[picnum]);
 }
 
 int32_t polymost_maskWallHasTranslucency(uwalltype const * const wall)
@@ -7492,7 +7493,7 @@ void polymost_scansector(int32_t sectnum)
                 ((s.x * gcosang) + (s.y * gsinang) > 0))
             {
                 if ((spr->cstat & (CSTAT_SPRITE_ONE_SIDED|CSTAT_SPRITE_ALIGNMENT)) != (CSTAT_SPRITE_ONE_SIDED|CSTAT_SPRITE_ALIGNMENT_WALL) ||
-                    (usevoxels && tiletovox[spr->picnum] >= 0 && voxmodels[tiletovox[spr->picnum]]) ||
+                    (usevoxels && tiletovox[spr->picnum] >= 0 && voxEnsureModel(tiletovox[spr->picnum])) ||
                     dmulscale6(sintable[(spr->ang+512)&2047],-s.x, sintable[spr->ang&2047],-s.y) > 0)
                 {
                     if (renderAddTsprite(z, sectnum))
@@ -9077,7 +9078,7 @@ void polymost_drawsprite(int32_t snum)
 
     // A voxel with no model, or one this sprite may not use, would fall through to the flat drawing below with the
     // voxel's number for a tile.
-    if ((tspr->clipdist & TSPR_FLAGS_SLAB) && ((unsigned)tspr->picnum >= MAXVOXELS || !voxmodels[tspr->picnum]
+    if ((tspr->clipdist & TSPR_FLAGS_SLAB) && (!voxEnsureModel(tspr->picnum)
         || ((unsigned)spritenum < MAXSPRITES+MAXUNIQHUDID && (spriteext[spritenum].flags & SPREXT_NOTMD))))
     {
         if (!tspriteVoxelFallback(tspr))

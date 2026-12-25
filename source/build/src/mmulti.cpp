@@ -66,6 +66,7 @@ int nnb_webnet_recv(void *data, int capacity);   // one datagram, or 0
 #include "webnet_certs_hashes.inc"
 
 #include <emscripten.h>
+#include "nnbwebwait.h"
 
 // The certificates a host shows a page (webnet.h): the one of the current
 // 10-day window and, as clocks differ, those of the windows on either side.
@@ -117,7 +118,7 @@ void mmulti_webrestart(const char *what, const char *value)
 
     // The page is on its way out. Nothing more of the game may run.
     for (;;)
-        emscripten_sleep(1000);
+        nnb_webWait(1000);
 }
 #endif
 

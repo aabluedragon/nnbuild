@@ -244,6 +244,7 @@ void enet_webnet_set_running(int running) { UNREFERENCED_PARAMETER(running); }
 // platform/web/webnet-lib.js). Every datagram enet sends goes to the host, and
 // every one that comes back is the host's.
 #include <emscripten.h>
+#include "nnbwebwait.h"
 
 void webclient_enet_open(const char *spec, int defaultPort, int kind);   // mmulti.cpp
 int webclient_enet_send(const void *data, int size);
@@ -300,7 +301,7 @@ int enet_web_receive(ENetAddress *address, ENetBuffer *buffers, size_t bufferCou
 // comes back here until its time is up.
 int enet_web_wait(enet_uint32 *condition, enet_uint64 timeout)
 {
-    emscripten_sleep(timeout > 2 ? 2 : (unsigned)timeout);
+    nnb_webWait(timeout > 2 ? 2 : (unsigned)timeout);
     *condition = ENET_SOCKET_WAIT_RECEIVE;
     return 0;
 }

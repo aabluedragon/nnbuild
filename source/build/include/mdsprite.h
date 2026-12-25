@@ -239,7 +239,9 @@ void voxvbofree(voxmodel_t *vm);
 void voxfree(voxmodel_t *m);
 voxmodel_t *voxload(const char *filnam);
 voxmodel_t *loadkvxfrombuf(const char *buffer, int32_t length);  // a KVX file held in memory (Blood's RFF)
-extern void (*PolymostProcessVoxels_Callback)(void);             // Blood (NotBlood): makes its voxels' GL models; may be NULL
+extern void (*PolymostProcessVoxels_Callback)(void); // game-specific GL initialization
+extern voxmodel_t *(*voxLoadResource)(int32_t index); // game archive, e.g. Blood's RFF
+bool voxEnsureModel(int32_t index);
 int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr);
 
 int      md3postload_polymer(md3model_t* m);

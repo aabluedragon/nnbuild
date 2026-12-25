@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbnet.h"
 #include "osdcmds.h"
 #include "nnbvideomode.h"
+#include "osdbind.h"
 #include "ramses.h"
 #include "kexinv.h"
 #include "kexmenu.h"
@@ -421,12 +422,8 @@ static int osdcmd_bind(osdcmdptr_t parm)
         {
             if (parm->numparms < 2)
                 return OSDCMD_SHOWHELP;
-            Bstrcpy(tempbuf, parm->parms[1]);
-            for (j = 2; j < parm->numparms; j++)
-            {
-                Bstrcat(tempbuf, " ");
-                Bstrcat(tempbuf, parm->parms[j]);
-            }
+            if (!OSD_BindCommand(parm, tempbuf, repeat))
+                return OSDCMD_SHOWHELP;
             int const gamefunc = KexCompat_GamefuncCommand(tempbuf);
             if (gamefunc < 0)
                 return OSDCMD_SHOWHELP;
@@ -461,21 +458,8 @@ static int osdcmd_bind(osdcmdptr_t parm)
             return OSDCMD_OK;
         }
 
-        j = 1;
-
-        repeat = 1;
-        if (!Bstrcasecmp(parm->parms[j],"norepeat"))
-        {
-            repeat = 0;
-            j++;
-        }
-
-        Bstrcpy(tempbuf,parm->parms[j++]);
-        for (; j<parm->numparms; j++)
-        {
-            Bstrcat(tempbuf," ");
-            Bstrcat(tempbuf,parm->parms[j]);
-        }
+        if (!OSD_BindCommand(parm, tempbuf, repeat))
+            return OSDCMD_SHOWHELP;
 
         CONTROL_BindMouse(i, tempbuf, repeat, ConsoleButtons[i]);
 
@@ -494,20 +478,8 @@ static int osdcmd_bind(osdcmdptr_t parm)
         return OSDCMD_OK;
     }
 
-    j = 1;
-    repeat = 1;
-    if (!Bstrcasecmp(parm->parms[j],"norepeat"))
-    {
-        repeat = 0;
-        j++;
-    }
-
-    Bstrcpy(tempbuf,parm->parms[j++]);
-    for (; j<parm->numparms; j++)
-    {
-        Bstrcat(tempbuf," ");
-        Bstrcat(tempbuf,parm->parms[j]);
-    }
+    if (!OSD_BindCommand(parm, tempbuf, repeat))
+        return OSDCMD_SHOWHELP;
 
     CONTROL_BindKey(sctokeylut[i].sc, tempbuf, repeat, sctokeylut[i].key);
 

@@ -1081,9 +1081,7 @@ voxmodel_t *voxload(const char *filnam)
     return vm;
 }
 
-// NNBuild: a voxel model from a KVX file the game holds in memory (Blood: its RFF's KVX entries, given by the game's
-// PolymostProcessVoxels_Callback). This was a stub that made nothing, so that under OpenGL every Blood pickup the
-// game turns into a voxel was drawn as a flat tile with the voxel's number: walls and doors.
+// A KVX model held in memory, e.g. in a Blood RFF.
 voxmodel_t *loadkvxfrombuf(const char *buffer, int32_t length)
 {
     voxmodel_t *vm = NULL;
@@ -1105,11 +1103,18 @@ int32_t polymost_voxdraw(voxmodel_t *m, tspriteptr_t const tspr)
     // float clut[6] = {1.02,1.02,0.94,1.06,0.98,0.98};
     float f, g, k0, zoff;
 
-    if ((intptr_t)m == (intptr_t)(-1)) // hackhackhack
+    if (!m || (intptr_t)m == (intptr_t)(-1))
         return 0;
 
     if (tspr->cstat & CSTAT_SPRITE_ALIGNMENT_FLOOR)
         return 0;
+
+#ifdef USE_GLEXT
+    // A renderer change invalidates buffer names, but we only need buffers
+    // for the voxels that are actually drawn in this view.
+    if (!m->vbo)
+        voxvboalloc(m);
+#endif
 
     buildgl_outputDebugMessage(3, "polymost_voxdraw(m:%p, tspr:%p)", m, tspr);
 

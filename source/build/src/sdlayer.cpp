@@ -79,29 +79,56 @@
 //  - SDL is told not to make its own timer turn after each frame.
 static double sdlayer_lastBrowserTurn;
 
-// One turn for the browser, as short as it can be.
-EM_ASYNC_JS(void, sdlayer_webYield, (), {
-    await new Promise(resolve => {
+# include "nnbwebwait.h"
+
+// Browsers discard message, animation and timer callbacks on navigation.
+// Leaving a JSPI call suspended retains the entire Wasm stack and its game
+// data across visits. Wake it on pagehide so it can leave the game instead.
+EM_ASYNC_JS(int, sdlayer_webWait, (int ms), {
+    let wait = Module['nnbBrowserWait'];
+    if (!wait) {
         const channel = new MessageChannel();
-        channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
-        channel.port2.postMessage(0);
+        wait = Module['nnbBrowserWait'] = { channel, leaving: false };
+        channel.port1.onmessage = () => wait.done?.();
+        addEventListener('pagehide', () => {
+            wait.leaving = true;
+            channel.port1.close();
+            channel.port2.close();
+            wait.done?.();
+        }, { once: true });
+        addEventListener('pageshow', event => {
+            if (event.persisted && wait.leaving) location.reload();
+        });
+    }
+    if (wait.leaving) return 1;
+    return await new Promise(resolve => {
+        let frame, timer;
+        const done = wait.done = () => {
+            if (wait.done !== done) return;
+            wait.done = null;
+            if (frame !== undefined) cancelAnimationFrame(frame);
+            if (timer !== undefined) clearTimeout(timer);
+            resolve(wait.leaving ? 1 : 0);
+        };
+        if (ms === 0) wait.channel.port2.postMessage(0);
+        else if (ms > 0) timer = setTimeout(done, ms);
+        else {
+            // Hidden tabs do not receive animation frames.
+            frame = requestAnimationFrame(done);
+            timer = setTimeout(done, 25);
+        }
     });
 });
 
-// Waits until the browser starts its next animation frame. A hidden page gets
-// none, and a match must go on there too, so the wait ends after 25 ms anyway.
-EM_ASYNC_JS(void, sdlayer_webWaitAnimationFrame, (), {
-    await new Promise(resolve => {
-        let done = false;
-        const go = () => { if (!done) { done = true; resolve(); } };
-        requestAnimationFrame(go);
-        setTimeout(go, 25);
-    });
-});
+void nnb_webWait(int milliseconds)
+{
+    if (sdlayer_webWait(milliseconds))
+        emscripten_force_exit(0);
+}
 
 static void sdlayer_giveBrowserATurn(void)
 {
-    sdlayer_webYield();
+    nnb_webWait(0);
     sdlayer_lastBrowserTurn = emscripten_get_now();
 }
 
@@ -136,7 +163,7 @@ void engineBrowserUncapped(void)
     double const t = emscripten_get_now();
     if (t - lastFrameWait >= 12.0)
     {
-        sdlayer_webWaitAnimationFrame();
+        nnb_webWait(-1);
         lastFrameWait = sdlayer_lastBrowserTurn = emscripten_get_now();
     }
 }
@@ -163,7 +190,7 @@ static void sdlayer_webPaceFrame(void)
 
     if (now == lastShown)
     {
-        sdlayer_webWaitAnimationFrame();
+        nnb_webWait(-1);
         sdlayer_lastBrowserTurn = emscripten_get_now();
         now = sdlayer_webAnimationFrames();
     }
@@ -202,7 +229,7 @@ bool engineBrowserFrameDue(int maxFPS)
         }
     }
 
-    sdlayer_webWaitAnimationFrame();
+    nnb_webWait(-1);
     sdlayer_lastBrowserTurn = emscripten_get_now();
     return false;
 }

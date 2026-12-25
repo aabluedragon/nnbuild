@@ -288,3 +288,16 @@ show movement in the same direction and fast enough to rule out rounding.
 On an open route use `python3 tests/sw/viewtrace.py trace.txt --check-walk`
 to fail on any repeated position or missing movement. This complements
 the jitter measurement, which stops at the first apparent wall.
+
+## Renderer changes while connected
+
+The following headless test exercises multi-argument video bindings and the
+texture packer used on the first change from Software to GPU. It needs the
+SDL2 development headers but does not open a window.
+
+```sh
+c++ -std=c++14 -O2 -funsigned-char -DRENDERTYPESDL $(sdl2-config --cflags) \
+    -Isource/glad/include -Isource/build/include tests/statestream/render.cpp \
+    source/build/src/tilepacker.cpp -o /tmp/nnb-render
+/tmp/nnb-render
+```
