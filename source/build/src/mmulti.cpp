@@ -18,6 +18,7 @@
 #include "renderlayer.h"
 #include "mmulti.h"
 #include "enet.h"
+#include "enet_budget.h"
 #include "enet_webnet.h"
 #include "webnet.h"
 #include "webnet_frag.h"
@@ -1838,6 +1839,11 @@ int mmulti_slotjoinrtt(int slot)
 {
     ENetPeer const *const peer = net_connectedPeer(slot);
     return peer ? (int)peer->joinRoundTripTime : -1;
+}
+
+int mmulti_keybudget(int slot, int chunk)
+{
+    return NNB_EnetKeyBudget(net_connectedPeer(slot), NET_KEYS, chunk);
 }
 
 int mmulti_slotwindow(int slot)

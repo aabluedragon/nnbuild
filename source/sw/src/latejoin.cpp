@@ -2336,6 +2336,7 @@ struct SwResyncHost
     }
     int chunk() { return LJ_CHUNK_SIZE; }
     bool room(int p) { return mmulti_slotwindow(p) < 192; }
+    int keyBudget(int p, int bytes) { return mmulti_keybudget(p, bytes); }
     void send(int p, int id, const uint8_t *piece, int len, bool key = false)
     {
         uint8_t pkt[2 + NNB_RESYNC_PIECE_HEAD + NNB_RESYNC_PIECE_MAX];

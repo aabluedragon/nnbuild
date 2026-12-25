@@ -377,6 +377,10 @@ between the old and new keys while bodies grow and shrink. It also covers
 wrapped key IDs, a level change and the lag compensation history used
 after a jump. The history test includes teleports, deaths, extreme
 coordinates, old hosts, truncated sections and invalid sectors.
+The host test sends a slow client through two key changes, checks the
+byte window on legacy and separate channels, and forces a snapshot larger
+than 48 datagrams while the second player joins. It checks that existing
+players keep receiving updates.
 Run from the repository root.
 
 ```sh

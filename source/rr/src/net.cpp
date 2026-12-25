@@ -6732,7 +6732,7 @@ static void Net_JoiningService(void)
 //   RR_RESYNC_HOLD=<n>    (player) let a state wait for up to n ticks (Net_ResyncService)
 //   NNB_SLOW_TICK=<ms>[,<from>[,<to>]]  (player) a computer too slow for the match: it falls behind
 // ---------------------------------------------------------------------------
-#define NET_RESYNC_CHUNK  1200         // bytes of the state in one packet
+#define NET_RESYNC_CHUNK  1024         // fit a browser peer's 1099-byte MTU with ENet and game headers
 #define NET_RESYNC_WINDOW (32*1024)    // bytes to a player that may wait to be acknowledged
 #define NET_STREAM_MAX    1040         // bytes of a packet of the state stream at most: one that is never cut in pieces
 
@@ -7503,6 +7503,7 @@ struct RrResyncHost
     }
 
     int chunk() { return NET_RESYNC_CHUNK; }
+    int keyBudget(int p, int bytes) { return NNB_EnetKeyBudget(g_netPlayerPeer[p], CHAN_KEYS, bytes); }
     bool room(int p) { return NNB_EnetPeerUnacked(g_netPlayerPeer[p]) < NET_RESYNC_WINDOW; }
 
     void send(int p, int id, const uint8_t *piece, int len, bool key = false)

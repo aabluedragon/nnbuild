@@ -6,6 +6,7 @@
 // engine/netcode headers before this).
 //
 #include "netshared.h"
+#include "enet_budget.h"
 
 // Both ENet games use [sender, command, transfer id, piece]. The separate
 // channel is negotiated with newer peers only. Resyncs need all earlier
@@ -49,17 +50,6 @@ static inline void NNB_SendPunch(const char *masterAddr, const char *target, ENe
         enet_socket_send(socket, &addr, &b, 1);
         LOG_F(INFO, "%s: requested NAT punch to %s via masterserver %s", tag, target, msEp);
     }
-}
-
-// Bytes of reliable data to <peer> not acknowledged yet: in flight, and still
-// waiting to go.
-static inline uint32_t NNB_EnetPeerUnacked(ENetPeer *peer)
-{
-    uint32_t pending = peer->reliableDataInTransit;
-    for (ENetListIterator it = enet_list_begin(&peer->outgoingReliableCommands);
-         it != enet_list_end(&peer->outgoingReliableCommands); it = enet_list_next(it))
-        pending += ((ENetOutgoingCommand *)it)->fragmentLength;
-    return pending;
 }
 
 // The drain of the state sent in pieces (glue/nnblatejoin.h NNB_ChunkSend) on

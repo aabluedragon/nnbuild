@@ -1,6 +1,8 @@
 // Exercise the real key, datagram and snapshot readers without a network.
 #include "nnbstream.h"
 #include "nnbrewindstate.h"
+#include "enet.h"
+#include "enet_budget.h"
 
 #include <cassert>
 #include <vector>
@@ -8,6 +10,176 @@
 static nnb_streamhost_t host{};
 static nnb_streamplayer_t client{};
 using Body = std::vector<uint8_t>;
+
+unsigned mmulti_netcopies() { return 0; }
+
+// Keep one client's key in flight over two rekeys, including ID wrap.
+// The other client must still get snapshots at its regular cadence.
+struct Match
+{
+    Body state, received[2];
+    bool ready[2] = {};
+    int datagrams[2] = {};
+    int tick = 0;
+    bool there(int) { return true; }
+    bool mayWrite() { return true; }
+    char const *name(int p) { return p ? "slow" : "playing"; }
+    int chunk() { return 1000; }
+    int keyBudget(int p, int) { return ready[p] ? 16 : 0; }
+    void say(int, char const *) {}
+    void stream(int p, uint8_t const *, int) { ++datagrams[p]; }
+    void send(int p, int id, uint8_t const *piece, int len, bool key)
+    {
+        assert(key && host.peer[p].sendId == id);
+        assert(NNB_StateGet16(piece) * chunk() == (int)received[p].size());
+        received[p].insert(received[p].end(), piece + NNB_RESYNC_PIECE_HEAD, piece + len);
+    }
+
+    uint8_t *write(int32_t *size, int32_t *at)
+    {
+        *at = ++tick;
+        *size = NNB_STATE_HEAD + (int)state.size();
+        auto *data = (uint8_t *)calloc(1, *size);
+        memcpy(data, "NNBS", 4);
+        NNB_StatePut16(data + 6, 1);
+        NNB_StatePut32(data + 8, 23);
+        NNB_StatePut16(data + 16, 3);
+        memcpy(data + NNB_STATE_HEAD, state.data(), state.size());
+        return data;
+    }
+
+    int deliver(int p, nnb_streamplayer_t &player, int now, bool delta, bool large = false)
+    {
+        auto &peer = host.peer[p];
+        auto &data = received[p];
+        assert(peer.sending && !peer.sent);
+        ready[p] = true;
+        for (int i = 0; i < 100 && !peer.sent; ++i)
+            NNB_StreamHostPump(&host, 2, *this, now + i * 32);
+        ready[p] = false;
+        assert(peer.sent && peer.msgLen == (int)data.size());
+        assert(!!NNB_StateGet16(data.data() + 6) == delta);
+        assert(delta && !large ? data.size() < 500 : data.size() > 20000);
+        char const *why = nullptr;
+        int32_t answer, at;
+        assert(NNB_StreamPlayerKey(&player, data.data(), data.size(), now, &at, &answer, &why));
+        assert(!why && NNB_StreamHostAck(&host, p, answer, true));
+        assert(!peer.sending && peer.holds && peer.heldId == data[32]);
+        data.clear();
+        return answer;
+    }
+};
+
+static void checkKeyBudget()
+{
+    ENetPeer peer{};
+    auto &list = peer.outgoingReliableCommands.sentinel;
+    list.next = list.previous = &list;
+    assert(!NNB_EnetKeyBudget(&peer, 2, 1024));
+    peer.state = ENET_PEER_STATE_CONNECTED;
+    peer.channelCount = 2;
+    peer.windowSize = 65536;
+    peer.packetThrottle = ENET_PEER_PACKET_THROTTLE_SCALE;
+    assert(NNB_EnetKeyBudget(&peer, 2, 1024) == 4); // no separate lane
+    peer.channelCount = 3;
+    int const packet = 1024 + 9;
+    int const limit = 48 * 1024;
+    assert(NNB_EnetKeyBudget(&peer, 2, 1024) == limit / packet);
+    peer.reliableDataInTransit = limit - packet;
+    assert(NNB_EnetKeyBudget(&peer, 2, 1024) == 1);
+    ENetOutgoingCommand pending{};
+    list.next = list.previous = &pending.outgoingCommandList;
+    pending.outgoingCommandList.next = pending.outgoingCommandList.previous = &list;
+    pending.fragmentLength = packet;
+    assert(!NNB_EnetKeyBudget(&peer, 2, 1024));
+    peer.reliableDataInTransit = 0;
+    peer.packetThrottle /= 2;
+    assert(NNB_EnetKeyBudget(&peer, 2, 1024) == limit / 2 / packet - 1);
+    peer.packetThrottle = 0;
+    assert(!NNB_EnetKeyBudget(&peer, 2, 1024));
+    list.next = list.previous = &list;
+    peer.reliableDataInTransit = 160;
+    assert(NNB_EnetKeyBudget(&peer, 2, 1024) == 1);
+}
+
+static void checkSlowJoin()
+{
+    Match game;
+    nnb_streamplayer_t slow{};
+    unsigned value = 457;
+    for (int i = 0; i < 32000; ++i)
+    {
+        value = value * 1664525u + 1013904223u;
+        game.state.push_back(value >> 24);
+    }
+    host.nextId = 254;
+    host.hz = 10;
+    host.kb = 48;
+    NNB_StreamHostState(&host, 1, game, 1000);
+    assert(!NNB_StreamHostState(&host, 1, game, 1100));
+    assert(host.firstBytes && !game.datagrams[0]);
+    int const written = game.tick;
+    assert(!NNB_StreamHostState(&host, 1, game, 1200));
+    assert(game.tick == written);
+    game.ready[0] = true;
+    NNB_StreamHostPump(&host, 1, game, 1200);
+    assert(host.peer[0].msgNext == 16);
+    NNB_StreamHostPump(&host, 1, game, 1201);
+    assert(host.peer[0].msgNext == 16);
+    NNB_StreamHostPump(&host, 1, game, 1206);
+    assert(host.peer[0].msgNext == 19);
+    game.deliver(0, client, 1240, false);
+    assert(NNB_StreamHostState(&host, 2, game, 1300));
+    assert(host.peer[1].sending && !host.lastKeySent);
+    assert(NNB_StreamHostState(&host, 2, game, 1400));
+    assert(game.datagrams[0] == 2 && !game.datagrams[1]);
+    for (int now : {6100, 11200})
+    {
+        ++game.state[0];
+        host.lastKeyBytes = 30000;  // schedule a normal rekey
+        assert(NNB_StreamHostState(&host, 2, game, now));
+        game.deliver(0, client, now, true);
+    }
+    assert(host.key[0].id == 0 && host.key[1].id == 255);
+    auto const initial = game.deliver(1, slow, 11201, false);
+    assert(host.peer[1].heldId == 254);
+    for (int now : {11500, 11800})
+    {
+        assert(NNB_StreamHostState(&host, 2, game, now));
+        game.deliver(1, slow, now, true);
+    }
+    assert(host.peer[1].heldId == 0 && game.datagrams[1] > 0);
+    assert(memcmp(NNB_StreamKeyBody(&slow.key), game.state.data(), game.state.size()) == 0);
+    assert(NNB_StreamHostAck(&host, 1, initial, true));
+    assert(host.peer[1].heldId == 0);
+    assert(NNB_StreamHostAck(&host, 1, NNB_STREAM_ACK, false));
+    assert(!host.peer[1].holds);
+    // The second peer needs a fresh key. While it is still pending, an
+    // unusually large change cannot fit the unreliable snapshot format.
+    // The existing player should get a reliable update immediately.
+    assert(NNB_StreamHostState(&host, 2, game, 12100));
+    assert(host.peer[1].sending);
+    for (int i = 0; i < 80000; i++)
+    {
+        value = value * 1664525u + 1013904223u;
+        game.state.push_back(value >> 24);
+    }
+    assert(!NNB_StreamHostState(&host, 2, game, 12500));
+    assert(host.peer[0].sending && host.lastBytes == 0);
+    game.deliver(0, client, 12500, true, true);
+    game.deliver(1, slow, 12500, false);
+    assert(NNB_StreamHostState(&host, 2, game, 13600));
+    game.deliver(1, slow, 13600, true, true);
+    assert(memcmp(NNB_StreamKeyBody(&slow.key), game.state.data(), game.state.size()) == 0);
+    assert(NNB_StreamNextDelta(&host, 0));
+    NNB_StreamHostNewCount(&host);
+    assert(!NNB_StreamNextDelta(&host, 0));
+    assert(NNB_StreamHostAck(&host, 1, initial, true));
+    assert(!host.peer[1].holds);
+    NNB_StreamPlayerReset(&slow);
+    NNB_StreamPlayerReset(&client);
+    NNB_StreamHostReset(&host);
+}
 
 static void install(Body const &body, uint8_t id, uint8_t epoch, bool delta)
 {
@@ -133,6 +305,8 @@ static void checkSkippedShots()
 
 int main()
 {
+    checkKeyBudget();
+    checkSlowJoin();
     checkSkippedShots();
     Body a(499, 7), b(60, 9), c(1200, 3);
     Body first(70, 18), second(600, 19);

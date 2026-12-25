@@ -997,10 +997,10 @@ what was there:
   pictures a moment late. So nothing got slower: the delay a player feels is
   what it was.
 - **`--staterate <n>`** on the host: states a second (default 10, at most
-  60). `--staterate 0` turns the stream off; then §4a is what repairs a
-  player, on asking, as in 1.0.39. **`--statekb <n>`**: at most n KB a second
-  to each player (default 48); when a game's states are large, fewer are
-  sent.
+  60). `--staterate 0` disables the stream and uses §4a for on-demand repair.
+  **`--statekb <n>`** sets the steady-state budget for each player (default
+  48 KB/s). Large states reduce the update rate. Initial downloads and
+  catch-up transfers have their own limits.
 
 **State transfers**
 
@@ -1013,12 +1013,24 @@ what was there:
   reliable channel for these pieces. Older peers keep the original
   channel. Full resyncs still follow inputs in order because the client
   needs those inputs to catch up from a restored state.
+  Since 1.0.69 the host reserves a quarter of the reliable window for
+  live traffic, counting both queued and unacknowledged bytes. It sends
+  at most 16 pieces per batch (four on the legacy channel) and paces
+  subsequent batches at one piece per two milliseconds. At minimum
+  throttle one piece may wait behind the pending inputs.
 - **Snapshots** are the state of one tick as its difference from a key the
   player has answered: XOR, runs of zeros as counts, LZ4, cut into datagrams
   of 1000 bytes on a lane that may lose them (enet's unsequenced packets; a
   channel of its own in Blood and Redneck Rampage). A lost one is not sent
   again: the next says the same and more. No snapshot depends on another one
   having arrived, only on the key.
+
+The host retains up to four compressed changes between consecutive keys,
+each at most 192 KiB, shared by all clients. If an initial transfer spans
+several key changes, the client can catch up one verified change at a time.
+The host discards this history when the level changes or a gap occurs.
+It sends a complete key if no path remains. It accepts an acknowledgement
+only for the outstanding key in the current level.
 
 When a client receives a new delta key, the host still uses the previous
 key until the acknowledgement arrives. More snapshots based on that key
@@ -1105,11 +1117,12 @@ Three budgets keep it there (`NNB_StreamHostState`, `NNB_StreamPlayerTick`):
 - **The host's time** targets 15% for writing states (`NNB_STREAM_BUDGET`).
   A slow host sends fewer. A single slow write can delay the next attempt
   by up to one second, including the time already spent on that write.
-- **Bytes**: `--statekb`. A state that took a second's share of bytes holds
-  up the next one, and so does a key (the budget is for everything of the
-  state a player is sent; only a whole key, the first of a level, is let
-  through at a second's worth). Ion Fury comes to about 4 states a second
-  with the default; a host on a fast line may raise it.
+- **Bytes**. `--statekb` charges snapshots and key updates to players
+  already receiving the stream. An initial key or a catch-up transfer
+  for one player leaves everyone else's update schedule alone. When
+  a snapshot exceeds the 48-datagram limit the host skips it without
+  charging the bytes and sends a new reliable key as soon as the
+  one-second minimum interval allows.
 - **The player's time**: taking a state may cost a player 5% of its time
   when nothing is wrong (`NNB_STREAM_LOAD_PERCENT`); the states in between
   are let go by ("let go by" in the test's result). As soon as one of its

@@ -3338,6 +3338,7 @@ struct BlResyncHost
     bool mayWrite() { return s_admitSlot < 0; }   // (a newcomer is taken in within one call of netLateJoinUpdate, or named and not in yet: netLateJoinBeforeTick)
     uint8_t *write(int32_t *size, int32_t *tick) { return netResyncWrite(size, tick); }
     int chunk() { return kNetResyncChunk; }
+    int keyBudget(int p, int bytes) { return NNB_EnetKeyBudget(gNetPlayerPeer[p], BLOOD_ENET_KEYS, bytes); }
     bool room(int p) { return gNetPlayerPeer[p] != NULL && NNB_EnetPeerUnacked(gNetPlayerPeer[p]) < kNetResyncWindow; }
     void send(int p, int id, const uint8_t *piece, int len, bool key = false)
     {
