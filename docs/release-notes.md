@@ -8,6 +8,18 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- A player leaving during a join no longer cancels the game state
+  download in Duke Nukem 3D, Ion Fury, Aftershock, NAM or WWII GI.
+  The newcomer replays departures in order as the match continues.
+- In those games, a kick or ban takes you back to the menu with
+  the reason. A server closing the connection during a join also
+  returns you to the menu promptly, including in Shadow Warrior
+  and PowerSlave.
+- Fixed game file detection on 32-bit Linux and a crash on 32-bit
+  ARM when reading archive entries at odd byte offsets.
+
+## Also in 1.0.75
+
 - Redneck Rampage, Route 66 and Rides Again use the correct weapon
   pickups for death drops. The compact weapon view and the icons over
   other players use the same artwork.
@@ -53,5 +65,5 @@ before 1.0.0, and every later release contains everything they had.
 - Hit registration diagnostics count shots made in the match once,
   excluding speculative replays on the client.
 
-Network protocol 22 stays compatible with 1.0.69 through 1.0.74.
+Network protocol 22 stays compatible with 1.0.69 through 1.0.75.
 Update both the server and clients for all of these fixes.
