@@ -64,6 +64,7 @@
 #include "nnbspriteblend.h"
 #include "nnbfire.h"
 #include "nnbtimestamp.h"
+#include "nnbstreamtiming.h"
 #include "nnbzpfields.h"
 #include "nnbzeroping.h"
 
@@ -169,6 +170,7 @@ typedef struct
     nnb_zplinkfn_t linkedRooms;
     vec3_t (*launchStep)(int);  // distance per tick for missiles that skip movement ticks
     bool (*worldView)();       // moving geometry may carry the camera even without input
+    bool (*catchingUp)(int32_t tick, int32_t inputEnd); // enough confirmed ticks ready for a burst
 } nnb_aheadgame_t;
 
 typedef struct
@@ -2145,6 +2147,14 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
 
     NNB_AheadForgetHeld(a, from - 1);
     NNB_AheadLetGo(a, from);
+    // Let the real ticks drain first. Their new effects are matched above,
+    // while active flights keep their last predicted path. The local view
+    // and weapon still advance on the input side.
+    if (g.catchingUp(from, inputEnd))
+    {
+        a.skipped++;
+        return;
+    }
     // Both the trigger and the input which released it can have left the
     // window by the time the weapon actually fires (SW stars in particular).
     // Allow a short follow-through, then retain active flights up to their

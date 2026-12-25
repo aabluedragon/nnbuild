@@ -11399,6 +11399,20 @@ MAIN_LOOP_RESTART:
                     fl.ahead += timerGetFractionalTicks() - t0;
             } while (0);
         }
+        else if (frameJustDrawn && ready2send && g_netAsyncMode && numplayers > 1 && myconnectindex != connecthead
+                 && (ud.gm & MODE_GAME) && !g_lateJoinFreeze && (!g_netLateJoiner || g_netLateJoiner == 2)
+                 && NNB_StreamCatchingUp(movefifoplc, g_player[connecthead].movefifoend,
+                                         g_player[myconnectindex].movefifoend, g_lag.jitter))
+        {
+            // A previous pass yielded for a picture. Use the rest of the
+            // input interval to drain confirmed ticks without sampling
+            // another local input or advancing its clock.
+            frameJustDrawn = false;
+            double const t0 = frameLogMs ? timerGetFractionalTicks() : 0;
+            G_MoveLoop();
+            if (frameLogMs)
+                fl.ticks += timerGetFractionalTicks() - t0, fl.nTicks++;
+        }
 
         G_DoCheats();
 

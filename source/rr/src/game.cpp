@@ -8984,6 +8984,16 @@ MAIN_LOOP_RESTART:
             // picture: nothing is run twice.)
             Net_AheadFrame();
         }
+        else if (frameJustDrawn && ready2send && Net_AsyncPlayer() && !Net_JoiningView()
+                 && (g_player[myconnectindex].ps->gm & MODE_GAME)
+                 && NNB_StreamCatchingUp(movefifoplc, g_player[connecthead].movefifoend,
+                                         g_player[myconnectindex].movefifoend, g_lag.jitter))
+        {
+            // Remaining confirmed ticks do not need a new local input.
+            frameJustDrawn = false;
+            G_MoveLoop(gameUpdateStartTime);
+            S_Update();
+        }
 
         G_DoCheats();
 

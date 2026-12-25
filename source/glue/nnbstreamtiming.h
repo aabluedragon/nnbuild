@@ -12,6 +12,22 @@ enum
     NNB_STREAM_JUMP_TICKS = 8,     // skip to a newer snapshot when this far behind
 };
 
+// A burst of confirmed ticks can otherwise start two full speculative
+// simulations of the same backlog before the next picture. Count only
+// inputs actually received from the host, never our local prediction lead.
+static inline bool NNB_StreamCatchingUp(int32_t tick, int32_t hostEnd)
+{
+    return (int64_t)hostEnd - tick >= NNB_STREAM_JUMP_TICKS / 2;
+}
+
+// A lockstep loop also holds back a local jitter buffer. A server that
+// leads that buffer by several ticks is not itself a reason to suspend
+// prediction. Count only ticks the loop could actually run.
+static inline bool NNB_StreamCatchingUp(int32_t tick, int32_t hostEnd, int32_t localEnd, int jitter)
+{
+    return NNB_StreamCatchingUp(tick, hostEnd) && (int64_t)localEnd - tick - jitter >= NNB_STREAM_JUMP_TICKS / 2;
+}
+
 // Check after at least one tick. Replay is rebuilding a previously shown
 // state. Drawing midway through it would show the world going backwards.
 static inline bool NNB_StreamFrameDue(double elapsedMs, bool replaying)

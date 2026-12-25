@@ -1776,6 +1776,15 @@ int main()
     assert(gap > 399.99 && gap < 400.01);
     assert(NNB_StreamNextLoadGap(100, 1000, 1100, 10) == 120);
     assert(NNB_StreamBudgetGap(15, NNB_STREAM_BUDGET) == 100);
+    assert(!NNB_StreamCatchingUp(100, 100));
+    assert(!NNB_StreamCatchingUp(100, 103));
+    assert(NNB_StreamCatchingUp(100, 104));
+    assert(NNB_StreamCatchingUp(100, 120));
+    assert(!NNB_StreamCatchingUp(100, 0));
+    assert(!NNB_StreamCatchingUp(100, 120, 110, 10));
+    assert(!NNB_StreamCatchingUp(100, 120, 113, 10));
+    assert(NNB_StreamCatchingUp(100, 120, 114, 10));
+    assert(!NNB_StreamCatchingUp(100, 103, 116, 10));
     assert(NNB_StreamBudgetGap(500, NNB_STREAM_BUDGET) == 1000);
     assert(!NNB_StreamFrameDue(7.99, false));
     assert(NNB_StreamFrameDue(8, false));

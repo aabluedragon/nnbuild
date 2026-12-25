@@ -297,6 +297,9 @@ static nnb_aheadgame_t const g_edukeAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Intent, Ahead_Nearby, Ahead_Analyze, Ahead_PlaySound,
     Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen, nullptr,
     REALGAMETICSPERSEC, nullptr, nullptr, Ahead_DoorView,
+    [](int32_t tick, int32_t end) {
+        return NNB_StreamCatchingUp(tick, g_player[connecthead].movefifoend, end, g_lag.jitter);
+    },
 };
 
 // Right after a picture (the main loop): the second part of a run.

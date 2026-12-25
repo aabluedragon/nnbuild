@@ -142,6 +142,9 @@ static nnb_aheadgame_t const g_blAhead = {
     Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, netAheadIntent, Ahead_Nearby, Ahead_Analyze, Ahead_PlaySound,
     Ahead_ShowQuote, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, nullptr, Ahead_PlayerOf, Ahead_InputsSeen,
     nullptr, kTicsPerSec, Ahead_LinkedRooms, nullptr, nullptr,
+    [](int32_t tick, int32_t end) {
+        return NNB_StreamCatchingUp(tick, gNetFifoHead[connecthead], end, gNetLag.jitter);
+    },
 };
 
 // Right after a picture (the main loop): the second part of a run.
