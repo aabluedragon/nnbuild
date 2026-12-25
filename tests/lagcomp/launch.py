@@ -5,9 +5,12 @@ import os
 import re
 import sys
 
-game, path = sys.argv[1:]
+game, path, *mode = sys.argv[1:]
+throw = mode == ["throw"]
 stars = game == "sw"
+tile = 26 if throw else (2102 if stars else 2605)
 launches = []
+confirmed = []
 camera = None
 voices = 0
 with open(path, errors="replace") as log:
@@ -18,12 +21,17 @@ with open(path, errors="replace") as log:
             voices += 1
         elif line.startswith("zeroping shown:"):
             shot = re.search(r"tick (\d+) key 8:(\d+) ", line)
-            if shot and int(shot[2]) == (2102 if stars else 2605):
+            if shot and int(shot[2]) == tile:
                 if not launches or launches[-1][0] != shot[1]:
                     launches.append((shot[1], {}))
+        elif throw and line.startswith("ahead: sprite "):
+            handoff = re.search(r"continues flight of \d+ tile 26 at tick (\d+) \(\+0\)", line)
+            if handoff:
+                confirmed.append(handoff[1])
         elif line.startswith("tswatch:") and launches and camera:
             s = line.split()
-            if s[14] != "4":
+            # Thrown explosives are actors. Ignore the stationary pickups.
+            if s[14] != ("1" if throw else "4"):
                 continue
             distance = math.hypot(int(s[7]) - camera[0], int(s[8]) - camera[1])
             launches[-1][1].setdefault(float(s[2]), []).append(distance)
@@ -31,16 +39,22 @@ with open(path, errors="replace") as log:
 def fail(message):
     sys.exit(f"FAIL {game} {message} in {path}")
 
-if len(launches) != (4 if stars else 5):
+if len(launches) != (3 if throw else (4 if stars else 5)):
     fail(f"unexpected number of volleys ({len(launches)})")
-if not stars and os.getenv("PR_VOICES") == "1" and voices != len(launches):
+if throw and confirmed != [tick for tick, _ in launches]:
+    fail(f"incorrect explosive handoffs at ticks {confirmed}")
+if not throw and not stars and os.getenv("PR_VOICES") == "1" and voices != len(launches):
     fail(f"heard {voices} RPG sounds for {len(launches)} launches")
 samples = 0
 for tick, frames in launches:
     if not frames:
         fail(f"no visible flight from tick {tick}")
     first = next(iter(frames.values()))
-    if stars:
+    if throw:
+        # Both games release at 256 units, even on a fully charged throw.
+        if len(first) != 1 or abs(first[0] - 256) > 3:
+            fail(f"incorrect initial throw at tick {tick}: {first}")
+    elif stars:
         # SW actually spawns a spread of three, 750 units ahead of the eye.
         if len(first) != 3 or any(abs(d - 750) > 4 for d in first):
             fail(f"incorrect initial star spread at tick {tick}: {first}")

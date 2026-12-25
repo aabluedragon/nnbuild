@@ -6422,6 +6422,8 @@ static void P_WeaponTick(int playerNum)
                             sprite[pipeSpriteNum].zvel /= 3;
                             sprite[pipeSpriteNum].xvel /= 3;
                         }
+                        // Keep the release point before the first physics tick.
+                        NNB_AheadFired(pipeSpriteNum);
                     }
 
                     pPlayer->hbomb_on = 1;
@@ -7160,6 +7162,7 @@ static void P_WeaponTick(int playerNum)
                             sprite[pipeSpriteNum].zvel /= 3;
                             sprite[pipeSpriteNum].xvel /= 3;
                         }
+                        NNB_AheadFired(pipeSpriteNum);
                     }
 
                     pPlayer->hbomb_on = 1;

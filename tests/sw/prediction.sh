@@ -41,7 +41,8 @@
 #   PR_BUSY     1: the host plays too and walks about (see script())
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
-#               launch (Duke RPG or SW stars), contact (Blood, Duke, Fury, RR), ride (WWII GI), boarding (SW),
+#               launch (Duke RPG or SW stars), throw (Duke or RR),
+#               contact (Blood, Duke, Fury, RR), ride (WWII GI), boarding (SW),
 #               subway/swing (Duke or RR), sway (Ion Fury), chase (Exhumed, host or player)
 #               or menu (pause and resume)
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
@@ -120,6 +121,15 @@ script() { # first game
     fi
     if [[ ${PR_SCRIPT:-keys} == ride || ${PR_SCRIPT:-keys} == subway ]]; then
         echo "s4 waitview s6"
+        return
+    fi
+    if [[ ${PR_SCRIPT:-keys} == throw ]]; then
+        # Alternate throw and detonate, varying how long the throw is held.
+        if [[ $2 == rr ]]; then
+            echo "s4 waitview s2 key:6 s1 hold:Mouse1:0.1 s0.75 hold:Mouse1:0.4 s3 hold:Mouse1:0.1 s0.76 hold:Mouse1:0.15 s3 hold:Mouse1:0.2 s0.8 hold:Mouse1:0.35 s3"
+        else
+            echo "s4 waitview s2 key:6 s1 hold:Mouse1:0.35 s3 hold:Mouse1:0.1 s2 hold:Mouse1:0.1 s3 hold:Mouse1:0.15 s2 hold:Mouse1:0.2 s3"
+        fi
         return
     fi
     if [[ ${PR_SCRIPT:-keys} == launch ]]; then
@@ -217,6 +227,14 @@ if [[ ${PR_SCRIPT:-keys} == subway || ${PR_SCRIPT:-keys} == swing ]]; then
     python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" "$variant" || exit 2
     SECONDS_RUN=${PR_SECONDS:-20}
 fi
+if [[ ${PR_SCRIPT:-keys} == throw ]]; then
+    if [[ ( $which != duke && $which != rr ) || $ROLE != player || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
+        echo "Use PR_SCRIPT=throw with duke or rr on the first level and a stationary host" >&2
+        exit 2
+    fi
+    SECONDS_RUN=${PR_SECONDS:-26}
+    PR_HOSTOPT=${PR_HOSTOPT:---zeroping=all}
+fi
 if [[ ${PR_SCRIPT:-keys} == ride ]]; then
     if [[ $which != ww2gi || $ROLE != player || -n ${PR_MAP:-} ]]; then
         echo "Use PR_SCRIPT=ride with ww2gi on the first level" >&2
@@ -292,7 +310,10 @@ run() { # game delay
     if [[ ${PR_SCRIPT:-keys} == mouse ]]; then menv+=(NNB_LOG_MOTION=1); fi
     if [[ $game == sw && ${PR_VISITOR:-0} == 1 ]]; then hostenv+=(NNB_ASYNCLOG=1); fi
     if [[ ${PR_SCRIPT:-keys} == menu ]]; then playerenv+=(NNB_STREAMLOG=1); fi
-    if [[ ${PR_SCRIPT:-keys} == launch ]]; then
+    if [[ ${PR_SCRIPT:-keys} == throw ]]; then
+        playerenv+=(NNB_TESTGIVE=1 NNB_AHEADLOG=1 NNB_VIEWLOG=3 NNB_FIRELOG=3 NNB_TSWATCH=26,1)
+        hostenv+=(NNB_TESTGIVE=1)
+    elif [[ ${PR_SCRIPT:-keys} == launch ]]; then
         playerenv+=(NNB_AHEADLOG=1 NNB_VIEWLOG=3 NNB_FIRELOG=3)
         if [[ $game == sw ]]; then playerenv+=(NNB_TSWATCH=2100,24)
         else playerenv+=(NNB_TSWATCH=2605,7); fi
@@ -583,8 +604,8 @@ run() { # game delay
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" "${checks[@]}" || return 1
     elif [[ ${PR_SCRIPT:-keys} == card ]]; then
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" --card || return 1
-    elif [[ ${PR_SCRIPT:-keys} == launch ]]; then
-        python3 -I "$HERE/../lagcomp/launch.py" "$game" "$T/player/out.txt" || return 1
+    elif [[ ${PR_SCRIPT:-keys} == launch || ${PR_SCRIPT:-keys} == throw ]]; then
+        python3 -I "$HERE/../lagcomp/launch.py" "$game" "$T/player/out.txt" "$PR_SCRIPT" || return 1
     fi
     local ds
     ds=$(cat "$T"/*/out.txt | sed 's/\x1b\[[0-9;]*m//g' | grep -a -c -i -E 'out of sync|desync')

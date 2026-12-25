@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nnbjs.h"
 #include "nnbfire.h"
 #include "nnbtickinput.h"
+#include "nnbzeroping.h"
 
 int g_currentweapon;
 int g_gun_pos;
@@ -2843,6 +2844,9 @@ static void P_TossPipebomb(int playerNum)
         sprite[pipeSpriteNum].zvel /= 3;
         sprite[pipeSpriteNum].xvel /= 3;
     }
+    // Record the hand position before the first movement tick. Pipe
+    // bombs keep their original gravity, bounce and fuse in both runs.
+    NNB_AheadFired(pipeSpriteNum);
 }
 
 static void P_ProcessWeapon(int playerNum)
