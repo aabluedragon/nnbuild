@@ -6,6 +6,92 @@
 #include "build.h"
 #include "tilepacker.h"
 #include "smostindex.h"
+#include "bunchorder.h"
+#include "glbindings.h"
+
+static void testBindings()
+{
+    BuildGLBindings cache = {};
+    assert(cache.bindTexture(0, GL_TEXTURE_2D, 1));
+    // Texture name 1 and GL_TRUE were sharing an entry. Enabling or
+    // disabling texturing must not replace the name bound on this unit.
+    cache.units[0].enabled = 1;
+    assert(!cache.bindTexture(0, GL_TEXTURE_2D, 1));
+    assert(cache.bindTexture(1, GL_TEXTURE_2D, 1));
+    assert(cache.bindTexture(1, GL_TEXTURE_3D, 9));
+    assert(!cache.bindTexture(1, GL_TEXTURE_2D, 1));
+    assert(!cache.units[1].enabled);
+
+    // A vertex buffer changed while working on a second texture unit
+    // stays changed when switching back to the first texture.
+    assert(cache.bindBuffer(GL_ARRAY_BUFFER, 1));
+    assert(cache.bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 1));
+    assert(cache.bindTexture(2, GL_TEXTURE_2D, 5));
+    assert(cache.bindBuffer(GL_ARRAY_BUFFER, 2));
+    assert(!cache.bindTexture(0, GL_TEXTURE_2D, 1));
+    assert(cache.bindBuffer(GL_ARRAY_BUFFER, 1));
+    assert(!cache.bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 1));
+
+    cache.forgetTexture(1);
+    assert(cache.bindTexture(0, GL_TEXTURE_2D, 1));
+    assert(cache.bindTexture(1, GL_TEXTURE_2D, 1));
+    assert(!cache.bindTexture(1, GL_TEXTURE_3D, 9));
+    assert(!cache.bindBuffer(GL_ARRAY_BUFFER, 1));
+    cache.forgetBuffer(1);
+    assert(cache.bindBuffer(GL_ARRAY_BUFFER, 1));
+    assert(cache.bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 1));
+    assert(!cache.bindTexture(0, GL_TEXTURE_2D, 1));
+    assert(cache.bindTexture(0, GL_TEXTURE_2D, 0));
+    assert(cache.bindTexture(0, GL_TEXTURE_2D, 1));
+    assert(cache.bindTexture(16, GL_TEXTURE_2D, 1));
+}
+
+static void testBunchOrder()
+{
+    // Repeat the original exhaustive second pass as a reference. Include
+    // disjoint spans, collinear walls and cycles, not just sortable depths.
+    unsigned seed = 59;
+    for (int pass = 0; pass < 4096; ++pass)
+    {
+        int const count = 1 + pass % 64;
+        signed char relation[64][64];
+        for (int i = 0; i < count; ++i)
+            for (int j = 0; j < count; ++j)
+            {
+                seed = seed * 1664525u + 1013904223u;
+                relation[i][j] = pass < 64 ? -1 : int(seed >> 28) - 14;
+            }
+        bool seen[64] = {true};
+        int reference = 0, calls = 0;
+        for (int round = 0; round < 2; ++round)
+            for (int i = 1; i < count; ++i)
+            {
+                if (seen[i])
+                    continue;
+                ++calls;
+                int const order = relation[i][reference];
+                if (order < 0)
+                    continue;
+                seen[i] = true;
+                if (order == 0)
+                {
+                    reference = i;
+                    if (round)
+                        i = 0;
+                }
+            }
+
+        char checked[64];
+        int compared = 0;
+        int const next = closestBunch(count, checked, [&](int a, int b) {
+            ++compared;
+            return relation[a][b];
+        });
+        assert(next == reference && compared <= calls);
+        if (pass < 64)
+            assert(compared == count - 1);
+    }
+}
 
 static void testBind()
 {
@@ -105,6 +191,8 @@ static void testVisibleSpans()
 
 int main()
 {
+    testBindings();
+    testBunchOrder();
     testBind();
     testTileSheets();
     testVisibleSpans();

@@ -456,19 +456,19 @@ void animvpx_setup_glstate(int32_t animvpx_flags)
     glLoadIdentity();
 
 //    glPushAttrib(GL_ENABLE_BIT);
-    glDisable(GL_ALPHA_TEST);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
+    buildgl_setDisabled(GL_ALPHA_TEST);
+    buildgl_setDisabled(GL_DEPTH_TEST);
+    buildgl_setDisabled(GL_BLEND);
+    buildgl_setDisabled(GL_CULL_FACE);
 
 #ifdef USE_GLEXT
-    glActiveTexture(GL_TEXTURE0);
+    buildgl_activeTexture(GL_TEXTURE0);
 #endif
 
     if (!texname)
         glGenTextures(1, &texname);
 
-    glBindTexture(GL_TEXTURE_2D, texname);
+    buildgl_bindTexture(GL_TEXTURE_2D, texname);
 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -503,7 +503,7 @@ void animvpx_restore_glstate(void)
 
 //    glPopAttrib();
 
-    glDeleteTextures(1, &texname);
+    buildgl_deleteTextures(1, &texname);
     texname = 0;
     texuploaded = 0;
 }

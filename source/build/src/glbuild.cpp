@@ -294,20 +294,13 @@ void buildgl_outputDebugMessage(uint8_t severity, const char* format, ...)
 
 void buildgl_resetStateAccounting()
 {
-    for (auto i=GL_TEXTURE0;i<MAXTEXUNIT;i++)
-    {
+    for (auto i=GL_TEXTURE0; i<MAXTEXUNIT; ++i)
         buildgl_bindSamplerObject(TEXUNIT_INDEX_FROM_NAME(i), 0);
-        inthash_free(&gl.state[TEXUNIT_INDEX_FROM_NAME(i)]);
-    }
 
     Bmemset(&gl, 0, sizeof(BuildGLState));
 
-    for (auto i=GL_TEXTURE0;i<MAXTEXUNIT;i++)
-    {
-        gl.currentBoundSampler[TEXUNIT_INDEX_FROM_NAME(i)] = SAMPLER_INVALID;
-        gl.state[TEXUNIT_INDEX_FROM_NAME(i)].count = 64;
-        inthash_init(&gl.state[TEXUNIT_INDEX_FROM_NAME(i)]);
-    }
+    for (auto &sampler : gl.currentBoundSampler)
+        sampler = SAMPLER_INVALID;
 
     gl.fullReset = 1;
 }
@@ -327,41 +320,58 @@ void buildgl_setViewport(GLint x, GLint y, GLsizei width, GLsizei height)
 
 void buildgl_setDepthFunc(GLenum func)
 {
-    if ((GLenum)inthash_find(&gl.state[0], GL_DEPTH_FUNC) == func)
+    if (gl.depthFunc == func)
         return;
 
+    gl.depthFunc = func;
     glDepthFunc(func);
-    inthash_add(&gl.state[0], GL_DEPTH_FUNC, func, 1);
 }
 
 void buildgl_setAlphaFunc(GLenum func, GLfloat ref)
 {
-    if ((GLenum)inthash_find(&gl.state[0], GL_ALPHA_TEST_FUNC) == func && inthash_find(&gl.state[0], GL_ALPHA_TEST_REF) == *(int32_t *)&ref)
+    if (gl.alphaFunc == func && gl.alphaRef == ref)
         return;
 
+    gl.alphaFunc = func;
+    gl.alphaRef = ref;
     glAlphaFunc(func, ref);
-    inthash_add(&gl.state[0], GL_ALPHA_TEST_FUNC, func, 1);
-    inthash_add(&gl.state[0], GL_ALPHA_TEST_REF, *(int32_t *)&ref, 1);
+}
+
+static inline bool buildgl_changeEnabled(GLenum key, bool enable)
+{
+    // Zero after a reset means that GL has not seen the first request yet.
+    unsigned char *state;
+    switch (key)
+    {
+        case GL_ALPHA_TEST: state = &gl.alphaTest; break;
+        case GL_BLEND: state = &gl.blend; break;
+        case GL_CULL_FACE: state = &gl.cullFace; break;
+        case GL_DEPTH_TEST: state = &gl.depthTest; break;
+        case GL_TEXTURE_2D:
+            if (ACTIVETEX >= ARRAY_SIZE(gl.bindings.units))
+                return true;
+            state = &gl.bindings.units[ACTIVETEX].enabled;
+            break;
+        default: return true;
+    }
+
+    unsigned char const value = enable ? 2 : 1;
+    if (*state == value)
+        return false;
+    *state = value;
+    return true;
 }
 
 void buildgl_setEnabled(GLenum key)
 {
-    if (inthash_find(&gl.state[0], key) == GL_TRUE)
-        return;
-
-    glEnable(key);
-
-    inthash_add(&gl.state[0], key, GL_TRUE, 1);
+    if (buildgl_changeEnabled(key, true))
+        glEnable(key);
 }
 
 void buildgl_setDisabled(GLenum key)
 {
-    if (inthash_find(&gl.state[0], key) == GL_FALSE)
-        return;
-
-    glDisable(key);
-
-    inthash_add(&gl.state[0], key, GL_FALSE, 1);
+    if (buildgl_changeEnabled(key, false))
+        glDisable(key);
 }
 
 void buildgl_shaderSource(GLuint shader, const char *source)
@@ -396,34 +406,28 @@ void buildgl_activeTexture(GLenum texture)
 
 void buildgl_bindBuffer(GLenum target, uint32_t bufferID)
 {
-    if ((uint32_t)inthash_find(&gl.state[ACTIVETEX], target) == bufferID)
-        return;
-
-    glBindBuffer(target, bufferID);
-
-    if (bufferID == 0)
-        inthash_delete(&gl.state[ACTIVETEX], target);
-    else
-        inthash_add(&gl.state[ACTIVETEX], target, bufferID, 1);
+    if (gl.bindings.bindBuffer(target, bufferID))
+        glBindBuffer(target, bufferID);
 }
 
-//POGOTODO: replace this and buildgl_activeTexture with proper draw call organization
 void buildgl_bindTexture(GLenum target, uint32_t textureID)
 {
-    if (/*textureID == 0 ||*/
-        /*gl.currentActiveTexture != GL_TEXTURE0 ||*/
-        (uint32_t)inthash_find(&gl.state[ACTIVETEX], target) != textureID /*||
-        videoGetRenderMode() != REND_POLYMOST*/)
-    {
+    if (gl.bindings.bindTexture(ACTIVETEX, target, textureID))
         glBindTexture(target, textureID);
-//        if (gl.currentActiveTexture == GL_TEXTURE0)
-        {
-            if (textureID == 0)
-                inthash_delete(&gl.state[ACTIVETEX], target);
-            else
-                inthash_add(&gl.state[ACTIVETEX], target, textureID, 1);
-        }
-    }
+}
+
+void buildgl_deleteTextures(GLsizei count, GLuint const *textures)
+{
+    for (GLsizei i = 0; i < count; ++i)
+        gl.bindings.forgetTexture(textures[i]);
+    glDeleteTextures(count, textures);
+}
+
+void buildgl_deleteBuffers(GLsizei count, GLuint const *buffers)
+{
+    for (GLsizei i = 0; i < count; ++i)
+        gl.bindings.forgetBuffer(buffers[i]);
+    glDeleteBuffers(count, buffers);
 }
 
 void buildgl_resetSamplerObjects(void)

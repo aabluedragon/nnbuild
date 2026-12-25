@@ -11,6 +11,7 @@
 #include "a.h"
 #include "baselayer.h"
 #include "build.h"
+#include "bunchorder.h"
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
 #endif
@@ -9882,23 +9883,7 @@ int32_t renderDrawRoomsQ16(int32_t daposx, int32_t daposy, int32_t daposz,
 
     while ((numbunches > 0) && (numhits > 0))
     {
-        Bmemset(tempbuf, 0, numbunches);
-        tempbuf[0] = 1;
-
-        closest = 0;              //Almost works, but not quite :(
-        for (i=1; i<numbunches; i++)
-        {
-            if ((j = bunchfront(i,closest)) < 0) continue;
-            tempbuf[i] = 1;
-            if (j == 0) tempbuf[closest] = 1, closest = i;
-        }
-        for (i=0; i<numbunches; i++) //Double-check
-        {
-            if (tempbuf[i]) continue;
-            if ((j = bunchfront(i,closest)) < 0) continue;
-            tempbuf[i] = 1;
-            if (j == 0) tempbuf[closest] = 1, closest = i, i = 0;
-        }
+        closest = closestBunch(numbunches, tempbuf, bunchfront);
 
 #ifdef YAX_ENABLE
         int bunchnodraw = 0;

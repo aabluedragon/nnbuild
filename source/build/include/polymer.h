@@ -376,15 +376,7 @@ static inline void polymer_invalidatesprite(int32_t i)
         prsprites[i]->hash = 0xDEADBEEF;
 }
 
-extern GLuint       prartmaps[MAXTILES];
-static inline void polymer_invalidateartmap(int32_t tilenum)
-{
-    if (prartmaps[tilenum])
-    {
-        glDeleteTextures(1, &prartmaps[tilenum]);
-        prartmaps[tilenum] = 0;
-    }
-}
+void polymer_invalidateartmap(int32_t tilenum);
 
 // Compare with eligible_for_tileshades()
 static FORCE_INLINE int32_t polymer_eligible_for_artmap(int32_t tilenum, const pthtyp *pth) { return ((!pth || !pth->hicr) && tilenum < MAXUSERTILES); }

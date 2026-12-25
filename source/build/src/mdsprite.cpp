@@ -106,15 +106,15 @@ void md_freevbos()
             if (m->vbos)
             {
                 //            OSD_Printf("freeing model %d vbo\n",i);
-                glDeleteBuffers(m->head.numsurfs, m->vbos);
+                buildgl_deleteBuffers(m->head.numsurfs, m->vbos);
                 DO_FREE_AND_NULL(m->vbos);
             }
         }
 
     if (allocvbos)
     {
-        glDeleteBuffers(allocvbos, indexvbos);
-        glDeleteBuffers(allocvbos, vertvbos);
+        buildgl_deleteBuffers(allocvbos, indexvbos);
+        buildgl_deleteBuffers(allocvbos, vertvbos);
         allocvbos = 0;
     }
 }
@@ -195,7 +195,7 @@ void clearskins(int32_t type)
             for (j=0; j<MAXPALOOKUPS; j++)
                 if (v->texid[j])
                 {
-                    glDeleteTextures(1, &v->texid[j]);
+                    buildgl_deleteTextures(1, &v->texid[j]);
                     v->texid[j] = 0;
                 }
         }
@@ -209,7 +209,7 @@ void clearskins(int32_t type)
                 {
                     GLuint otexid = m2->texid[j];
 
-                    glDeleteTextures(1, &m2->texid[j]);
+                    buildgl_deleteTextures(1, &m2->texid[j]);
                     m2->texid[j] = 0;
 
                     nullskintexids(otexid);
@@ -221,7 +221,7 @@ void clearskins(int32_t type)
                     {
                         GLuint otexid = sk->texid[j];
 
-                        glDeleteTextures(1, &sk->texid[j]);
+                        buildgl_deleteTextures(1, &sk->texid[j]);
                         sk->texid[j] = 0;
 
                         nullskintexids(otexid);
@@ -237,12 +237,12 @@ void clearskins(int32_t type)
         for (j=0; j<MAXPALOOKUPS; j++)
             if (v->texid[j])
             {
-                glDeleteTextures(1, &v->texid[j]);
+                buildgl_deleteTextures(1, &v->texid[j]);
                 v->texid[j] = 0;
             }
         if (v->texid8bit)
         {
-            glDeleteTextures(1, &v->texid8bit);
+            buildgl_deleteTextures(1, &v->texid8bit);
             v->texid8bit = 0;
         }
     }
@@ -2546,7 +2546,7 @@ static void md3free(md3model_t *m)
 #ifdef USE_GLEXT
     if (m->vbos)
     {
-        glDeleteBuffers(m->head.numsurfs, m->vbos);
+        buildgl_deleteBuffers(m->head.numsurfs, m->vbos);
         DO_FREE_AND_NULL(m->vbos);
     }
 #endif

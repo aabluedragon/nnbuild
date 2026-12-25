@@ -69,7 +69,16 @@ _prmaterial     mdspritematerial;
 _prhighpalookup *prhighpalookups[MAXBASEPALS];
 
 // One U8 texture per tile
-GLuint prartmaps[MAXTILES];
+static GLuint prartmaps[MAXTILES];
+
+void polymer_invalidateartmap(int32_t tilenum)
+{
+    if (prartmaps[tilenum])
+    {
+        buildgl_deleteTextures(1, &prartmaps[tilenum]);
+        prartmaps[tilenum] = 0;
+    }
+}
 // 256 U8U8U8 values per basepal
 GLuint prbasepalmaps[MAXBASEPALS];
 // numshades full indirections (32*256) per lookup
@@ -857,9 +866,9 @@ void                polymer_uninit(void)
     polymer_freeboard();
     polymer_initrendertargets(0);
 
-    if (skyboxdatavbo) glDeleteBuffers(1, &skyboxdatavbo);
-    if (prmapvbo) glDeleteBuffers(1, &prmapvbo);
-    if (prindexringvbo) glDeleteBuffers(1, &prindexringvbo);
+    if (skyboxdatavbo) buildgl_deleteBuffers(1, &skyboxdatavbo);
+    if (prmapvbo) buildgl_deleteBuffers(1, &prmapvbo);
+    if (prindexringvbo) buildgl_deleteBuffers(1, &prindexringvbo);
 
     i = 0;
     while (i < MAXBASEPALS)
@@ -875,7 +884,7 @@ void                polymer_uninit(void)
         {
             if (prhighpalookups[i][j].map)
             {
-                glDeleteTextures(1, &prhighpalookups[i][j].map);
+                buildgl_deleteTextures(1, &prhighpalookups[i][j].map);
                 prhighpalookups[i][j].map = 0;
             }
 
@@ -2498,10 +2507,10 @@ static void         polymer_freeboard(void)
             Xfree(prsectors[i]->ceil.buffer);
             Xfree(prsectors[i]->floor.indices);
             Xfree(prsectors[i]->ceil.indices);
-            if (prsectors[i]->ceil.vbo) glDeleteBuffers(1, &prsectors[i]->ceil.vbo);
-            if (prsectors[i]->ceil.ivbo) glDeleteBuffers(1, &prsectors[i]->ceil.ivbo);
-            if (prsectors[i]->floor.vbo) glDeleteBuffers(1, &prsectors[i]->floor.vbo);
-            if (prsectors[i]->floor.ivbo) glDeleteBuffers(1, &prsectors[i]->floor.ivbo);
+            if (prsectors[i]->ceil.vbo) buildgl_deleteBuffers(1, &prsectors[i]->ceil.vbo);
+            if (prsectors[i]->ceil.ivbo) buildgl_deleteBuffers(1, &prsectors[i]->ceil.ivbo);
+            if (prsectors[i]->floor.vbo) buildgl_deleteBuffers(1, &prsectors[i]->floor.vbo);
+            if (prsectors[i]->floor.ivbo) buildgl_deleteBuffers(1, &prsectors[i]->floor.ivbo);
 
             DO_FREE_AND_NULL(prsectors[i]);
         }
@@ -2519,10 +2528,10 @@ static void         polymer_freeboard(void)
             Xfree(prwalls[i]->over.buffer);
             // Xfree(prwalls[i]->cap);
             Xfree(prwalls[i]->wall.buffer);
-            if (prwalls[i]->wall.vbo) glDeleteBuffers(1, &prwalls[i]->wall.vbo);
-            if (prwalls[i]->over.vbo) glDeleteBuffers(1, &prwalls[i]->over.vbo);
-            if (prwalls[i]->mask.vbo) glDeleteBuffers(1, &prwalls[i]->mask.vbo);
-            if (prwalls[i]->stuffvbo) glDeleteBuffers(1, &prwalls[i]->stuffvbo);
+            if (prwalls[i]->wall.vbo) buildgl_deleteBuffers(1, &prwalls[i]->wall.vbo);
+            if (prwalls[i]->over.vbo) buildgl_deleteBuffers(1, &prwalls[i]->over.vbo);
+            if (prwalls[i]->mask.vbo) buildgl_deleteBuffers(1, &prwalls[i]->mask.vbo);
+            if (prwalls[i]->stuffvbo) buildgl_deleteBuffers(1, &prwalls[i]->stuffvbo);
 
             DO_FREE_AND_NULL(prwalls[i]);
         }
@@ -2536,7 +2545,7 @@ static void         polymer_freeboard(void)
         if (prsprites[i])
         {
             Xfree(prsprites[i]->plane.buffer);
-            if (prsprites[i]->plane.vbo) glDeleteBuffers(1, &prsprites[i]->plane.vbo);
+            if (prsprites[i]->plane.vbo) buildgl_deleteBuffers(1, &prsprites[i]->plane.vbo);
             DO_FREE_AND_NULL(prsprites[i]);
         }
 
@@ -2555,7 +2564,7 @@ static void         polymer_freeboard(void)
     {
         if (prbasepalmaps[i])
         {
-            glDeleteTextures(1, &prbasepalmaps[i]);
+            buildgl_deleteTextures(1, &prbasepalmaps[i]);
             prbasepalmaps[i] = 0;
         }
 
@@ -2567,7 +2576,7 @@ static void         polymer_freeboard(void)
     {
         if (prlookups[i])
         {
-            glDeleteTextures(1, &prlookups[i]);
+            buildgl_deleteTextures(1, &prlookups[i]);
             prlookups[i] = 0;
         }
 
@@ -4148,7 +4157,7 @@ void                polymer_updatesprite(int32_t snum)
         }
         else if (s->plane.vbo) // clean up the vbo if a wall/floor sprite becomes a face sprite
         {
-            glDeleteBuffers(1, &s->plane.vbo);
+            buildgl_deleteBuffers(1, &s->plane.vbo);
             s->plane.vbo = 0;
         }
     }
@@ -6287,10 +6296,10 @@ static void         polymer_initrendertargets(int32_t count)
             {
                 if (prrts[i].color)
                 {
-                    glDeleteTextures(1, &prrts[i].color);
+                    buildgl_deleteTextures(1, &prrts[i].color);
                     prrts[i].color = 0;
                 }
-                glDeleteTextures(1, &prrts[i].z);
+                buildgl_deleteTextures(1, &prrts[i].z);
                 prrts[i].z = 0;
 
                 glDeleteFramebuffersEXT(1, &prrts[i].fbo);

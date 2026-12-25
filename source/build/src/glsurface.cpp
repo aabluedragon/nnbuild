@@ -200,15 +200,15 @@ void glsurface_destroy()
 
     DO_FREE_AND_NULL(buffer);
 
-    glDeleteBuffers(1, &quadVertsID);
+    buildgl_deleteBuffers(1, &quadVertsID);
     quadVertsID = 0;
 
     glDisableVertexAttribArray(0);
     glDisableVertexAttribArray(1);
 
-    glDeleteTextures(1, &bufferTexID);
+    buildgl_deleteTextures(1, &bufferTexID);
     bufferTexID = 0;
-    glDeleteTextures(1, &paletteTexID);
+    buildgl_deleteTextures(1, &paletteTexID);
     paletteTexID = 0;
 
     buildgl_useShaderProgram(0);

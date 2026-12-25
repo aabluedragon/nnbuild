@@ -9,6 +9,7 @@ Ken Silverman's official web site: http://www.advsys.net/ken
 #ifdef USE_OPENGL
 
 #include "build.h"
+#include "bunchorder.h"
 #include "common.h"
 #include "editor.h"
 #include "engine_priv.h"
@@ -590,11 +591,11 @@ void polymost_glreset()
 
                 if (pth->flags & PTH_HASFULLBRIGHT)
                 {
-                    glDeleteTextures(1, &pth->ofb->glpic);
+                    buildgl_deleteTextures(1, &pth->ofb->glpic);
                     Xfree(pth->ofb);
                 }
 
-                glDeleteTextures(1, &pth->glpic);
+                buildgl_deleteTextures(1, &pth->glpic);
                 Xfree(pth);
                 pth = next;
             }
@@ -606,7 +607,7 @@ void polymost_glreset()
     }
 
     if (polymosttext)
-        glDeleteTextures(1,&polymosttext);
+        buildgl_deleteTextures(1,&polymosttext);
     polymosttext=0;
 
 #ifdef USE_GLEXT
@@ -689,8 +690,7 @@ void polymost_resetProgram()
     buildgl_activeTexture(GL_TEXTURE2);
     buildgl_bindTexture(GL_TEXTURE_2D, paletteTextureIDs[curbasepal]);
     buildgl_activeTexture(GL_TEXTURE0);
-    inthash_delete(&gl.state[ACTIVETEX], gl.currentActiveTexture);
-//    buildgl_bindTexture(GL_TEXTURE0, 0);
+    gl.bindings.units[0].image = 0;
 }
 
 static void polymost_setCurrentShaderProgram(uint32_t programID)
@@ -995,7 +995,7 @@ void polymost_initdrawpoly(void)
     drawpolyVertsSubBufferIndex = 0;
 
     if (glIsBuffer(drawpolyVertsID))
-        glDeleteBuffers(1, &drawpolyVertsID);
+        buildgl_deleteBuffers(1, &drawpolyVertsID);
 
     glGenBuffers(1, &drawpolyVertsID);
 
@@ -1775,7 +1775,7 @@ static void Polymost_DetermineTextureFormatSupport(void)
     comprtexfmt_rgb_mask = Polymost_TryCompressedDummyTexture(pic, comprtexfmts_rgb_mask);
 #endif
 
-    glDeleteTextures(1, &tex);
+    buildgl_deleteTextures(1, &tex);
 }
 #endif
 
@@ -2163,7 +2163,7 @@ static void gloadtile_art_indexed(int32_t dapic, int32_t dameth, pthtyp *pth, in
                     pth->glpic != tilesheetTexIDs[tile.tilesheetID])
                 {
                     //POGO: we have a separate texture for this tile, but we want to merge it back into the tilesheet
-                    glDeleteTextures(1, &pth->glpic);
+                    buildgl_deleteTextures(1, &pth->glpic);
                 }
                 pth->glpic = tilesheetTexIDs[tile.tilesheetID];
                 doalloc = false;
@@ -8022,23 +8022,7 @@ void polymost_drawrooms()
 
     while (numbunches > 0)
     {
-        Bmemset(ptempbuf,0,numbunches+3); ptempbuf[0] = 1;
-
-        int32_t closest = 0;              //Almost works, but not quite :(
-
-        for (bssize_t i=1; i<numbunches; ++i)
-        {
-            int const bnch = polymost_bunchfront(i,closest); if (bnch < 0) continue;
-            ptempbuf[i] = 1;
-            if (!bnch) { ptempbuf[closest] = 1; closest = i; }
-        }
-        for (bssize_t i=0; i<numbunches; ++i) //Double-check
-        {
-            if (ptempbuf[i]) continue;
-            int const bnch = polymost_bunchfront(i,closest); if (bnch < 0) continue;
-            ptempbuf[i] = 1;
-            if (!bnch) { ptempbuf[closest] = 1; closest = i; i = 0; }
-        }
+        int const closest = closestBunch(numbunches, ptempbuf, polymost_bunchfront);
 
 #ifdef YAX_ENABLE
         int bunchnodraw = 0;

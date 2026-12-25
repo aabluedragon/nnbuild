@@ -67,18 +67,18 @@ static void Kex_DrawFrameGL(GLuint tex, uint8_t const *rgb, int w, int h,
     // 2D flush, which re-binds its palette program and its matrices between
     // our frames, and anything set once before the loop is gone by the second
     // frame.
-    glUseProgram(0);
+    buildgl_useShaderProgram(0);
     glViewport(0, 0, xdim, ydim);
     glMatrixMode(GL_MODELVIEW); glLoadIdentity();
     glMatrixMode(GL_PROJECTION); glLoadIdentity();
     glMatrixMode(GL_TEXTURE); glLoadIdentity();
-    glDisable(GL_ALPHA_TEST);
-    glDisable(GL_DEPTH_TEST);
-    glDisable(GL_BLEND);
-    glDisable(GL_CULL_FACE);
-    glEnable(GL_TEXTURE_2D);
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, tex);
+    buildgl_setDisabled(GL_ALPHA_TEST);
+    buildgl_setDisabled(GL_DEPTH_TEST);
+    buildgl_setDisabled(GL_BLEND);
+    buildgl_setDisabled(GL_CULL_FACE);
+    buildgl_activeTexture(GL_TEXTURE0);
+    buildgl_setEnabled(GL_TEXTURE_2D);
+    buildgl_bindTexture(GL_TEXTURE_2D, tex);
 
     if (firstFrame)
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, w, h, 0, GL_RGB,
@@ -275,9 +275,9 @@ int Kex_PlayTheora(char const *fileName)
         rgb = (uint8_t *)Xmalloc(ti.pic_width * ti.pic_height * 3);
 
         GLuint tex = 0;
-        glActiveTexture(GL_TEXTURE0);
+        buildgl_activeTexture(GL_TEXTURE0);
         glGenTextures(1, &tex);
-        glBindTexture(GL_TEXTURE_2D, tex);
+        buildgl_bindTexture(GL_TEXTURE_2D, tex);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -339,7 +339,7 @@ int Kex_PlayTheora(char const *fileName)
                 skipped = 1;
         }
 
-        glDeleteTextures(1, &tex);
+        buildgl_deleteTextures(1, &tex);
         polymost_resetProgram();
         played = 1;
     } while (0);

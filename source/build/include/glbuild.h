@@ -9,6 +9,7 @@
 #include "hash.h"
 
 #ifdef USE_OPENGL
+#include "glbindings.h"
 
 #if !defined GEKKO && !defined EDUKE32_GLES
 # define DYNAMIC_GL
@@ -57,7 +58,10 @@ struct BuildGLState
     GLint x, y;
     GLsizei width, height;
 
-    inthashtable_t state[MAXTEXUNIT - GL_TEXTURE0];
+    BuildGLBindings bindings;
+    GLenum depthFunc, alphaFunc;
+    GLfloat alphaRef;
+    unsigned char blend, alphaTest, depthTest, cullFace;
 
     int fullReset;
 };
@@ -90,6 +94,8 @@ extern void buildgl_activeTexture(GLenum texture);
 extern void buildgl_bindBuffer(GLenum target, uint32_t bufferID);
 extern void buildgl_bindSamplerObject(int texunit, int32_t pth_method);
 extern void buildgl_bindTexture(GLenum target, uint32_t textureID);
+extern void buildgl_deleteTextures(GLsizei count, GLuint const *textures);
+extern void buildgl_deleteBuffers(GLsizei count, GLuint const *buffers);
 extern void buildgl_outputDebugMessage(uint8_t severity, const char *format, ...);
 extern void buildgl_resetSamplerObjects(void);
 extern void buildgl_resetStateAccounting(void);

@@ -429,8 +429,8 @@ void voxvbofree(voxmodel_t *vm)
 {
     if (!vm->vbo)
         return;
-    glDeleteBuffers(1, &vm->vbo);
-    glDeleteBuffers(1, &vm->vboindex);
+    buildgl_deleteBuffers(1, &vm->vbo);
+    buildgl_deleteBuffers(1, &vm->vboindex);
     vm->vbo = 0;
 }
 #endif
