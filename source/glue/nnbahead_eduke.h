@@ -13,6 +13,7 @@
 //   void Ahead_Analyze(void)            the game's sprite pass for the picture
 //   void Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int sect)
 //   vec3_t Ahead_ViewPos(void)          where this player's view is
+//   bool Ahead_CanReach(int, vec3_t)   game-specific contact test inside the broad search
 //   bool Ahead_NotNow(void)             the game's own reasons for no run now
 //   bool Ahead_IsBomb(int i)            a thrown thing that flies as a
 //                                       projectile does
@@ -41,35 +42,32 @@ static int Ahead_Me(void)
     return p && (unsigned)p->i < MAXSPRITES ? p->i : -1;
 }
 
-// A key that does something to the world, in this player's inputs not
-// played yet; or something it may take or hurt near where its view is.
-static int Ahead_Triggered(int32_t from, int32_t to)
+static int Ahead_Intent(int32_t from, int32_t to)
 {
-    bool active = false;
+    if (g_player[myconnectindex].ps->newowner >= 0)  // moving can exit a camera
+        return NNB_AHEAD_WHY_KEYS;
+    bool moving = false;
     for (int32_t t = from; t < to; t++)
     {
         auto const &in = inputfifo[t & (MOVEFIFOSIZ - 1)][myconnectindex];
         if ((in.bits & (NNB_AHEAD_KEYS)) || (in.extbits & (NNB_AHEAD_EXTKEYS)))
             return NNB_AHEAD_WHY_KEYS;
-        // Auto-run and mouse aiming stay set even when standing still.
-        // With no movement or action, the two runs would play the same
-        // interaction. Existing effects are still advanced by NNB_AheadFrame.
-        if (in.fvel || in.svel || in.q16avel || in.q16horz || (in.bits & ~(BIT(SK_RUN) | BIT(SK_AIMMODE))))
-            active = true;
+        if (in.fvel || in.svel || (in.bits & (BIT(SK_JUMP) | BIT(SK_CROUCH))))
+            moving = true;
     }
+    return moving ? NNB_AHEAD_WHY_MOVE : 0;
+}
+
+static bool Ahead_Nearby()
+{
     int const me = Ahead_Me();
-    if (me < 0)
-        return 0;
-    if (g_player[myconnectindex].ps->newowner >= 0)   // (looking through a camera: a step leaves it)
-        return NNB_AHEAD_WHY_KEYS;
-    if (!active)
-        return 0;
     vec3_t const at = Ahead_ViewPos();
     for (int stat : { STAT_ACTOR, STAT_ZOMBIEACTOR })
         for (int i = headspritestat[stat]; i >= 0; i = nextspritestat[i])
-            if (i != me && sprite[i].picnum != APLAYER && klabs(sprite[i].x - at.x) < 1280 && klabs(sprite[i].y - at.y) < 1280)
-                return NNB_AHEAD_WHY_NEAR;
-    return 0;
+            if (i != me && sprite[i].picnum != APLAYER && klabs(sprite[i].x - at.x) < 1280
+                && klabs(sprite[i].y - at.y) < 1280 && Ahead_CanReach(i, at))
+                return true;
+    return false;
 }
 
 // Another player stood still in the run: only its death is shown from it.
@@ -145,14 +143,20 @@ static int Ahead_PlayerOf(int i)
     return g_player[p].ps && g_player[p].ps->i == i ? p : -1;
 }
 
-// The camera this player looks through (a viewscreen's, its newowner) at the
-// end of the run (0) and of the run without its inputs (1); -2: none recorded
-// (a run that did not get to its end).
-static int s_aheadCamera[2] = { -2, -2 };
+// In a split run a picture can be drawn between these callbacks. Keep
+// the last complete camera choice until both passes have finished.
+static int s_aheadCamera = -2;   // -2 uses the match, -1 exits the viewscreen
 static void Ahead_Record(int stage, bool without)
 {
+    if (stage != 1)
+        return;
+    static int comparison = -2;
     auto const ps = g_player[myconnectindex].ps;
-    s_aheadCamera[without] = stage == 1 && ps ? ps->newowner : -2;
+    int const camera = ps ? ps->newowner : -2;
+    if (without)
+        comparison = camera;
+    else
+        s_aheadCamera = NNB_Ahead().haveWithout && comparison != -2 && camera != comparison ? camera : -2;
 }
 
 // The camera the view of this player is drawn from: the run's when its inputs
@@ -162,8 +166,8 @@ static void Ahead_Record(int stage, bool without)
 int Net_AheadCamera(int match)
 {
     auto const &a = NNB_Ahead();
-    int const c = s_aheadCamera[0], w = s_aheadCamera[1];
-    if (!a.shown || g_nnbAhead || c == -2 || w == -2 || c == w)
+    int const c = s_aheadCamera;
+    if (!a.shown || g_nnbAhead || c == -2)
         return match;
     return c == -1 || ((unsigned)c < MAXSPRITES && sprite[c].statnum != MAXSTATUS) ? c : match;
 }
@@ -179,7 +183,7 @@ static uint32_t Ahead_InputsSeen(void)
 }
 
 static nnb_aheadgame_t const g_edukeAhead = {
-    Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
+    Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Intent, Ahead_Nearby, Ahead_Analyze, Ahead_PlaySound,
     Ahead_ShowQuote, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen, nullptr,
     REALGAMETICSPERSEC, nullptr, nullptr,
 };
@@ -188,7 +192,7 @@ static nnb_aheadgame_t const g_edukeAhead = {
 void Net_AheadAfterPicture(void) { NNB_AheadAfterPicture(g_edukeAhead); }
 double Net_AheadTotalMs(void) { return NNB_AheadTotalMs(); }   // testing aid (NNB_FRAMELOG)
 
-void Net_AheadFrame(void)
+void Net_AheadFrame(bool beforeDraw)
 {
     bool const notNow = numplayers < 2 || ud.multimode < 2 || myconnectindex == connecthead || Ahead_NotNow();
     if (NNB_Ahead().log >= 2)   // testing aid: why it runs or not, once a second
@@ -212,7 +216,7 @@ void Net_AheadFrame(void)
         NNB_AheadHold();
         return;
     }
-    NNB_AheadFrame(g_edukeAhead);
+    NNB_AheadFrame(g_edukeAhead, beforeDraw ? NNBAheadPhase::BeforeDraw : NNBAheadPhase::Input);
 }
 
 #endif

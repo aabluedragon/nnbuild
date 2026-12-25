@@ -1820,7 +1820,7 @@ static void GameDisplay(void)
         DrawClock();
     }
 
-    ExNet_AheadFrame();   // NNBuild: what this player did, as the match will have it (zero ping, net_ahead.cpp; first: a run takes time)
+    ExNet_AheadFrame(true);
 
     if (ExNet_AsyncPlayer() && levelnew < 0 && !bInMove)
     {
@@ -2754,6 +2754,8 @@ int Exhumed_app_main(int argc, char const* const* argv)
     // profile turns the track loader back on.
     if (noMusic)
         MusicToggle = 0;
+    if (g_forceHeadless)
+        bNoSound = kTrue;  // Also skips the map music player and sound precache.
 
     if (nNetPlayerCount == -1)
     {

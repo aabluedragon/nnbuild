@@ -5,6 +5,7 @@
 #include "osdbind.h"
 #include "build.h"
 #include "tilepacker.h"
+#include "smostindex.h"
 
 static void testBind()
 {
@@ -54,8 +55,57 @@ static void testTileSheets()
     }
 }
 
+static void testVisibleSpans()
+{
+    constexpr int n = 1025;
+    SmostIndex<n> index;
+    int32_t walls[n], x1[n], x2[n], y1[n], y2[n];
+    unsigned seed = 5523;
+    auto coord = [&]() {
+        seed = 1664525u * seed + 1013904223u;
+        return int((seed >> 8) % 1600) - 160;
+    };
+    for (int i = 0; i < n; ++i)
+    {
+        walls[i] = (i * 13) % n / 2;  // two saved spans per portal
+        x1[i] = coord();
+        x2[i] = x1[i] + (i % 79);
+        y1[i] = coord() * 2048;
+        y2[i] = coord() * 2048;
+    }
+
+    // Alternate small direct scans and large indexed scans as can happen
+    // in successive views, mirrors, or stacked rooms. Keep pixel-exact
+    // checks on both sides and compare the entire ordered clip list.
+    int const counts[] = { n, 0, 1, 63, 64, 65, 512, n, 6, 319 };
+    for (int count : counts)
+    {
+        index.build(1280, 200, count, walls, x1, x2, y1, y2);
+        for (int q = 0; q < 512; ++q)
+        {
+            int const left = coord(), right = left + q % 320;
+            int const depth = q % 3 == 0 ? INT32_MAX : coord() * 2048;
+            auto spans = index.overlap(left, right, depth);
+            auto visible = [&](int i) {
+                int const w = walls[i];
+                return x1[w] <= right && x2[w] >= left && (y1[w] < depth || y2[w] < depth);
+            };
+            int check = count;
+            for (int i; (i = spans.next()) >= 0;)
+            {
+                assert(i < check && i < count);
+                if (!visible(i)) continue;
+                while (--check >= 0 && !visible(check)) {}
+                assert(check == i);
+            }
+            while (--check >= 0) assert(!visible(check));
+        }
+    }
+}
+
 int main()
 {
     testBind();
     testTileSheets();
+    testVisibleSpans();
 }

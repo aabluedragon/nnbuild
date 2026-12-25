@@ -43,6 +43,20 @@ static bool Ahead_NotNow(void)
 
 static bool Ahead_IsBomb(int i) { return !FURY && sprite[i].picnum == HEAVYHBOMB; }
 
+static bool Ahead_CanReach(int i, vec3_t const &at)
+{
+    if (!FURY)
+        return true;
+
+    // Fury runs even small decorations as actors. Use the same distance
+    // measure as its scripts, allowing two steps beyond retrieval range
+    // (724) between checks. Large solid sprites can touch us sooner.
+    // Fire and Use always request prediction regardless of distance.
+    auto const &s = sprite[i];
+    int const range = (s.cstat & CSTAT_SPRITE_BLOCK) ? max(896, 256 + (s.clipdist << 2)) : 896;
+    return FindDistance2D(s.x - at.x, s.y - at.y) < range;
+}
+
 #define NNB_AHEAD_KEYS                                                                                                                 \
     (BIT(SK_FIRE) | BIT(SK_OPEN) | BIT(SK_QUICK_KICK) | BIT(SK_INVENTORY) | BIT(SK_MEDKIT) | BIT(SK_HOLODUKE) | BIT(SK_JETPACK)      \
      | BIT(SK_STEROIDS) | BIT(SK_NIGHTVISION))

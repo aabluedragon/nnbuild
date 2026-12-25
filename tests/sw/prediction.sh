@@ -6,6 +6,8 @@
 #
 #   NNB_DATA=/path/to/build247/data tests/sw/prediction.sh [rr|blood|exhumed]
 #   NNB_FURY="/path/to/Ion Fury" PR_MAP=/path/to/map.map tests/sw/prediction.sh ionfury
+#   NNB_NAM=/folder/with/NAM.GRP/and/GAME.CON tests/sw/prediction.sh nam
+#   NNB_WW2GI=/folder/with/WW2GI.GRP tests/sw/prediction.sh ww2gi
 # Select Aftershock by pointing NNB_FURY at its installation.
 #
 # For each game and each delay a host with no player of its own on the screen
@@ -37,8 +39,11 @@
 #   PR_SW_RULES SW's whole -autonet rules instead (default 2,<level>,0,1,0,0,0,0,0,1:
 #               co-operative, no monsters)
 #   PR_BUSY     1: the host plays too and walks about (see script())
+#   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
-#               launch (Duke RPG or SW stars), contact (Blood) or menu (pause and resume)
+#               launch (Duke RPG or SW stars), contact (Blood), ride (WWII GI),
+#               subway (Duke or RR)
+#               or menu (pause and resume)
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
 #   PR_VERBOSE  1: also a line for every stretch of one key
 #   PR_HOSTOPT  more options for the host, e.g. --lockstep (Duke and SW)
@@ -101,6 +106,10 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == ride || ${PR_SCRIPT:-keys} == subway ]]; then
+        echo "s4 waitview s6"
+        return
+    fi
     if [[ ${PR_SCRIPT:-keys} == launch ]]; then
         if [[ $2 == sw ]]; then
             # Keep the original open firing lane. Turning into the adjacent
@@ -166,6 +175,31 @@ script() { # first game
     echo "$out s60"
 }
 SECONDS_RUN=${PR_SECONDS:-111}
+if [[ ${PR_SCRIPT:-keys} == subway ]]; then
+    if [[ ( $which != duke && $which != rr ) || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
+        echo "Use PR_SCRIPT=subway with duke or rr on the generated test track" >&2
+        exit 2
+    fi
+    PR_MAP="$WORK/$which-subway.map"
+    variant=--subway
+    [[ $which != rr ]] || variant=--rr-subway
+    python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" "$variant" || exit 2
+    SECONDS_RUN=${PR_SECONDS:-20}
+fi
+if [[ ${PR_SCRIPT:-keys} == ride ]]; then
+    if [[ $which != ww2gi || $ROLE != player || -n ${PR_MAP:-} ]]; then
+        echo "Use PR_SCRIPT=ride with ww2gi on the first level" >&2
+        exit 2
+    fi
+    SECONDS_RUN=${PR_SECONDS:-18}
+fi
+if [[ ${PR_VISITOR:-0} == 1 ]]; then
+    if [[ ${PR_SCRIPT:-keys} != turn || $ROLE != player ]]; then
+        echo "Use PR_VISITOR=1 with PR_SCRIPT=turn and PR_ROLE=player" >&2
+        exit 2
+    fi
+    SECONDS_RUN=${PR_SECONDS:-58}
+fi
 if [[ ${PR_SCRIPT:-keys} == contact ]]; then
     if [[ $which != blood || $ROLE != player || -n ${PR_MAP:-} ]]; then
         echo "Use PR_SCRIPT=contact with blood, PR_ROLE=player and the generated room" >&2
@@ -194,7 +228,7 @@ run() { # game delay
     local game="$1" delay="$2" who T="$WORK/$1-$ROLE-${PR_SCRIPT:-keys}-d$2-j$JITTER-l$LOSS-f$FPS${PR_HOSTOPT:+-${PR_HOSTOPT//[^a-z]/}}"
     rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
     local addr="127.0.0.1:$P"
-    if [ "$delay" -gt 0 ] || [ "$JITTER" != 0 ] || [ "$LOSS" != 0 ] || [ -n "${UDP_RETURN_STALL:-}${UDP_STALL:-}${UDP_KEY_STALL:-}${UDP_RETURN_HOLD:-}" ]; then
+    if [ "$delay" -gt 0 ] || [ "$JITTER" != 0 ] || [ "$LOSS" != 0 ] || [ -n "${UDP_RETURN_STALL:-}${UDP_STALL:-}${UDP_KEY_STALL:-}${UDP_RETURN_HOLD:-}${UDP_BASELINE_HOLD:-}" ]; then
         UDP_KEY_LOG="$T/keys.txt" python3 -I "$HERE/udp_delay.py" $((P + 50)) "$P" "$delay" $((SECONDS_RUN + 30)) "$LOSS" "$JITTER" > "$T/relay.txt" 2>&1 &
         pids+=($!)
         addr="127.0.0.1:$((P + 50))"
@@ -236,13 +270,20 @@ run() { # game delay
             host=(-gamegrp SW.GRP -name HOST --startnow -autonet "$rules" -net "/p$P" /n0:4)
             client=(-gamegrp SW.GRP -name PLAYER -autonet "$rules" -net "/p$((P+1))" /n0 "$addr")
             ;;
-        duke|ionfury)
+        duke|ionfury|nam|ww2gi)
             local grpName=DUKE3D.GRP level=(-v1 -l1)
             if [[ $game == ionfury ]]; then
                 grpName=fury.grp
                 data=${NNB_FURY:?set NNB_FURY}
                 files=("$data/fury.grp" "$data/fury.grpinfo")
                 startDelay=6
+            elif [[ $game == nam ]]; then
+                grpName=NAM.GRP
+                data=${NNB_NAM:?set NNB_NAM}
+                files=("$data/$grpName" "$data/GAME.CON")
+            elif [[ $game == ww2gi ]]; then
+                grpName=WW2GI.GRP
+                files=("${NNB_WW2GI:?set NNB_WW2GI}/$grpName")
             else
                 files=("${NNB_GRP:?set NNB_GRP}")
             fi
@@ -331,8 +372,42 @@ run() { # game delay
     ( cd "$T/player" && HOME="$T/player/home" exec "${display[@]}" "${playerenv[@]}" timeout "$SECONDS_RUN" \
         env "${playerkeys[@]}" "$B" --game "$game" "${common[@]}" "${client[@]}" < /dev/null > out.txt 2>&1 ) &
     pids+=($!)
-    local playerStatus=0
-    wait "${pids[-1]}" || playerStatus=$?
+    local playerStatus=0 playerPid=${pids[-1]}
+    if [[ ${PR_VISITOR:-0} == 1 ]]; then
+        # A fresh connection must use its own port and bypass the first
+        # player's relay. A camera reset here used to undo a round trip
+        # of turning on the player who was already in the game.
+        local visitor=() arg
+        for arg in "${client[@]}"; do
+            case "$arg" in
+                PLAYER) arg=VISITOR ;;
+                "/p$((P+1))") arg="/p$((P+2))" ;;
+                "$addr") arg="127.0.0.1:$P" ;;
+                "$((P+50))") arg="$P" ;;  # Blood takes the port separately
+            esac
+            visitor+=("$arg")
+        done
+        mkdir -p "$T/visitor/home"
+        for f in "$T"/player/*; do
+            if [[ -L $f || $f == */test.map ]]; then cp -a "$f" "$T/visitor/" || return 1; fi
+        done
+        while ! grep -aq '^K .* down 79$' "$T/keys.txt" 2>/dev/null; do
+            kill -0 "$playerPid" 2>/dev/null || { echo "FAIL $game: no held turn in $T" >&2; return 1; }
+            sleep .1
+        done
+        pause 2
+        ( cd "$T/visitor" && HOME="$T/visitor/home" exec "${display[@]}" timeout "$SECONDS_RUN" \
+            "$B" --game "$game" "${common[@]}" "${visitor[@]}" < /dev/null > out.txt 2>&1 ) &
+        pids+=($!)
+        while ! grep -aiEq 'VISITOR.*(joined|is in the match)' "$T/player/out.txt"; do
+            if grep -aq '^K .* up 79$' "$T/keys.txt" || ! kill -0 "$playerPid" 2>/dev/null; then
+                echo "FAIL $game: visitor did not join during the turn in $T" >&2
+                return 1
+            fi
+            sleep .1
+        done
+    fi
+    wait "$playerPid" || playerStatus=$?
     cleanup
     # The player should run until its timeout. A trace from a client that
     # crashed partway through can otherwise look like a successful run.
@@ -385,10 +460,18 @@ run() { # game delay
         done
     fi
     [[ ${PR_SCRIPT:-keys} != turn ]] || options+=(--check-turn --check-rest)
+    if [[ ${PR_SCRIPT:-keys} == ride || ${PR_SCRIPT:-keys} == subway ]]; then
+        options+=("--check-$PR_SCRIPT")
+        [[ $ROLE != host ]] || options+=(--check-riders)
+        if [[ ${UDP_BASELINE_HOLD:-0} -gt 0 ]] && ! grep -q '^held baseline datagram' "$T/relay.txt"; then
+            echo "FAIL $game: no baseline was delayed, see $T" >&2
+            return 1
+        fi
+    fi
     if [[ ${PR_SCRIPT:-keys} == arc ]]; then
         options+=(--check-arc)
         case "$game" in
-            duke|ionfury|rr) options+=(--fixed-turn) ;;
+            duke|ionfury|rr|nam|ww2gi) options+=(--fixed-turn) ;;
         esac
     fi
     [[ ${PR_SCRIPT:-keys} != mouse ]] || options+=(--check-mouse)
@@ -433,7 +516,7 @@ run() { # game delay
 
 case "$which" in
     both) games=(sw duke);;
-    sw|duke|ionfury|blood|rr|exhumed) games=("$which");;
+    sw|duke|ionfury|blood|rr|exhumed|nam|ww2gi) games=("$which");;
     *) echo "Unknown game: $which" >&2; exit 2;;
 esac
 status=0

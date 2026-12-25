@@ -65,19 +65,24 @@ struct AheadView
     short sect;
     bool onObject;
 };
-static AheadView s_view[2][2];
+static AheadView s_view[2], s_comparedView;
 
 static void Ahead_Record(int stage, bool without)
 {
+    // Keep the comparison paired with the same run's two view samples
+    // even when a frame is drawn in between the two simulations.
+    static AheadView comparison;
+    if (without && stage == 0)
+        return;
     PLAYERp const pp = Player + myconnectindex;
-    AheadView &v = s_view[without][stage];
+    AheadView &v = without ? comparison : s_view[stage];
     v.have = true;
     v.x = pp->posx, v.y = pp->posy, v.z = pp->posz;
     v.q16ang = pp->q16ang, v.q16horiz = pp->q16horiz;
     v.sect = pp->cursectnum;
     v.onObject = pp->sop_riding || pp->sop_control;
-    if (stage == 0)
-        s_view[without][1].have = false;
+    if (!without && stage == 1)
+        s_comparedView = NNB_Ahead().haveWithout ? comparison : AheadView{};
 }
 
 // From the view of the run: on a vehicle or a turret that this player's
@@ -85,7 +90,7 @@ static void Ahead_Record(int stage, bool without)
 SWBOOL SW_AheadView(int *x, int *y, int *z, fix16_t *q16ang, fix16_t *q16horiz, short *sect)
 {
     auto const &a = NNB_Ahead();
-    AheadView const &v0 = s_view[0][0], &v1 = s_view[0][1], &w = s_view[1][1];
+    AheadView const &v0 = s_view[0], &v1 = s_view[1], &w = s_comparedView;
     if (!a.drawing || !v0.have || !v1.have || !v0.onObject || !v1.onObject)
         return FALSE;
     // (Only while the inputs not played yet make a difference: then the
@@ -139,26 +144,34 @@ static int Ahead_PlayerOf(int i)
     return (unsigned)p < MAX_SW_PLAYERS && Player[p].PlayerSprite == i ? p : -1;
 }
 
-// A key that does something to the world (fire, use, an item) in this
-// player's inputs not played yet; or a thing that lives near it (an item to
-// take, an enemy to hurt); or it is on a vehicle or a turret.
-static int Ahead_Triggered(int32_t from, int32_t to)
+// The vehicle or turret can also move the player's view.
+static int Ahead_Intent(int32_t from, int32_t to)
 {
     PLAYERp const pp = Player + myconnectindex;
     if (pp->sop_riding || pp->sop_control)
         return NNB_AHEAD_WHY_KEYS;
     uint32_t const keys = BIT(SK_SHOOT) | BIT(SK_OPERATE) | BIT(SK_SPACE_BAR) | BIT(SK_INV_USE) | SK_INV_HOTKEY_MASK;
+    bool moving = false;
     for (int32_t t = from; t < to; t++)
-        if ((uint32_t)pp->inputfifo[t & (MOVEFIFOSIZ - 1)].bits & keys)
+    {
+        auto const &in = pp->inputfifo[t & (MOVEFIFOSIZ - 1)];
+        if ((uint32_t)in.bits & keys)
             return NNB_AHEAD_WHY_KEYS;
+        if (in.vel || in.svel || (in.bits & (BIT(SK_JUMP) | BIT(SK_CRAWL))))
+            moving = true;
+    }
+    return moving ? NNB_AHEAD_WHY_MOVE : 0;
+}
+
+static bool Ahead_Nearby()
+{
+    PLAYERp const pp = Player + myconnectindex;
     int const me = Ahead_Me();
-    if (me < 0)
-        return 0;
     for (int stat : { STAT_ITEM, STAT_ENEMY, STAT_ENEMY_SKIP4 })
         for (int i = headspritestat[stat]; i >= 0; i = nextspritestat[i])
             if (klabs(sprite[i].x - pp->posx) < 1280 && klabs(sprite[i].y - pp->posy) < 1280)
-                return NNB_AHEAD_WHY_NEAR;
-    return 0;
+                return true;
+    return false;
 }
 
 static void Ahead_Analyze(int ratio)
@@ -226,7 +239,7 @@ static vec3_t Ahead_LaunchStep(int i)
 }
 
 static nnb_aheadgame_t const g_swAhead = {
-    Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
+    Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Intent, Ahead_Nearby, Ahead_Analyze, Ahead_PlaySound,
     nullptr, nullptr, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, Ahead_Record, Ahead_PlayerOf, Ahead_InputsSeen,
     nullptr, 120 / synctics, nullptr, Ahead_LaunchStep,
 };
@@ -241,7 +254,7 @@ void SW_NetAheadFrame(void)
         || SW_DemoWatching() || ExitLevel || QuitFlag || PedanticMode || PlayerSpectates(pp) || Ahead_Me() < 0)
     {
         NNB_AheadReset();
-        s_view[0][0].have = s_view[0][1].have = false;
+        s_view[0].have = s_view[1].have = false;
         return;
     }
     if (GamePaused || SW_NetResyncQuiet())
@@ -249,5 +262,5 @@ void SW_NetAheadFrame(void)
         NNB_AheadHold();
         return;
     }
-    NNB_AheadFrame(g_swAhead);
+    NNB_AheadFrame(g_swAhead, NNBAheadPhase::BeforeDraw);
 }

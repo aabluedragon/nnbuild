@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 
-def verify_switch(directory, log):
+def verify_switch(directory, log, trace):
     keys = [line.split() for line in (directory / "keys.txt").read_text().splitlines()]
     def pressed(scan):
         hits = [float(p[1]) for p in keys if p[:1] == ["K"] and p[2:] == ["down", scan]]
@@ -15,7 +15,7 @@ def verify_switch(directory, log):
 
     start, use = pressed("26"), pressed("8")  # W, E
     frames, hand = [], []
-    for line in (directory / "trace.txt").read_text().splitlines():
+    for line in trace:
         p = line.split()
         if p[:1] == ["F"]:
             frames.append((float(p[1]), int(p[3])))
@@ -63,8 +63,17 @@ def verify(directory, card=False, taps=False, voices=False):
         counts = re.findall(pattern, text)
         if not counts or any(map(int, counts)):
             sys.exit(f"FAIL {peer} state stream missing or inconsistent in {directory}")
+    # timeout can stop the client halfway through writing the final line.
+    # Check every complete record, including the first frame after a join.
+    trace = (directory / "trace.txt").read_text().rpartition("\n")[0].splitlines()
+    # The room has a flat floor at 0 and a ceiling at -160 units. Before
+    # the first simulation tick both cached heights were 0, placing the
+    # camera at -156 instead of the player start for one or more frames.
+    frames = [line.split() for line in trace if line.startswith("F ")]
+    if not frames or any(len(frame) < 6 or int(frame[5]) < -(64 << 8) for frame in frames):
+        sys.exit(f"FAIL camera jumped above the spawn in {directory}")
     if card:
-        return verify_switch(directory, log)
+        return verify_switch(directory, log, trace)
 
     # One trigger, one pellet hitting a solid wall. In this room there
     # are no actors to bleed or break, and no other source of smoke.

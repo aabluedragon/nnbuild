@@ -1014,7 +1014,7 @@ int32_t initsystem(void)
     if (!novideo)
     {
 #ifdef USE_OPENGL
-        if (SDL_GL_LoadLibrary(0))
+        if (!g_forceHeadless && SDL_GL_LoadLibrary(0))
         {
             LOG_F(ERROR, "Failed loading OpenGL driver: %s; all OpenGL modes are unavailable.", SDL_GetError());
             nogl = 1;
@@ -1056,7 +1056,8 @@ void uninitsystem(void)
 
 #ifdef USE_OPENGL
 # if SDL_MAJOR_VERSION >= 2
-    SDL_GL_UnloadLibrary();
+    if (!g_forceHeadless)
+        SDL_GL_UnloadLibrary();
 # endif
 #endif
     SDL_Quit();

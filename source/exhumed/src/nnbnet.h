@@ -121,10 +121,10 @@ bool ExNet_AheadRestore(void);                 // ... and taken back in place
 int32_t ExNet_AheadTickNow(void);              // the next tick the match runs
 int32_t ExNet_AheadInputEnd(void);             // one past this player's newest input
 bool ExNet_AheadTick(bool mine);               // one tick of a run
-bool ExNet_AheadMine(int32_t from, int32_t to, uint16_t buttons);   // this player's inputs of those ticks have one of <buttons>
+int ExNet_AheadIntent(int32_t from, int32_t to);
 bool ExNet_AheadNotNow(void);                  // the match's reasons for no run now
 bool ExNet_AheadHold(void);                    // the reasons for none for a moment (what was shown stays)
-void ExNet_AheadFrame(void);                   // once a picture, before it is drawn (net_ahead.cpp)
+void ExNet_AheadFrame(bool beforeDraw = false);
 void ExNet_AheadAfterPicture(void);            // right after it
 bool ExNet_AheadTint(int r, int g, int b);      // a tint of the screen: true, not now (a run's, given once)
 uint32_t ExNet_AheadSeen(void);                // the host's ticks come (a run in two parts sees whether more came)

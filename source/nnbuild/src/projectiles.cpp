@@ -1,4 +1,5 @@
 #include "duke3d.h"
+#include "conlabels.h"
 #include "projectiles.h"
 #include "nnbconmove.h"
 #include "nnbfire.h"
@@ -455,14 +456,8 @@ static furytrail_t const &Proj_FuryTrail(void)
     if (labelsSeen == g_labelCnt)
         return t;
     labelsSeen = g_labelCnt;
-    auto const value = [](char const *name, int32_t fallback, int type) -> int32_t {
-        for (int i = 0; i < g_labelCnt && label && labeltype; i++)
-            if ((labeltype[i] & type) && !Bstrcmp(label + (i << 6), name))
-                return type == LABEL_STATE ? 1 : labelcode[i];
-        return fallback;
-    };
-    auto const define = [&](char const *name, int32_t fallback) { return value(name, fallback, LABEL_DEFINE); };
-    t.have = FURY && value("S_Spawn_SlopedTrail", 0, LABEL_STATE) && define("A_SLOPEDTRAIL_1", -1) > 0;
+    auto const define = [](char const *name, int32_t fallback) { return C_DefineValue(name, fallback); };
+    t.have = FURY && C_FindLabelId("S_Spawn_SlopedTrail", LABEL_STATE) >= 0 && define("A_SLOPEDTRAIL_1", -1) > 0;
     t.tile[0]       = define("A_SLOPEDTRAIL_1", 5290);
     t.tile[1]       = define("A_SLOPEDTRAIL_2", 5294);
     t.tile[2]       = define("A_SLOPEDTRAIL_3", 5302);

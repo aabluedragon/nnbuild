@@ -30,6 +30,22 @@
 
 enum { NNB_PREDICT_RING = 256 };   // ticks of records kept (the games' input rings are 256)
 
+// Duke-family cameras also check the actual sector at the rendered point.
+// The actor's contact heights belong to the last simulated position, which
+// can be a round trip behind the camera (e.g. on a lift). Before the first
+// movement tick the cached bounds can both be zero, even in a tall room.
+template <typename Player, typename Actor>
+static inline int32_t NNB_ClampPlayerViewZ(int32_t z, Player const &player, Actor const &body, bool predicted, int margin)
+{
+    if (predicted || player.spritebridge || player.truecz >= player.truefz)
+        return z;
+    if (z < player.truecz + margin)
+        return body.ceilingz + margin;
+    if (z > player.truefz - margin)
+        return body.floorz - margin;
+    return z;
+}
+
 // Where a tick of prediction put the player: what the check compares.
 typedef struct
 {

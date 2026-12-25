@@ -5392,7 +5392,11 @@ static int32_t P_DoCounters(int playerNum)
                         else A_PlaySound(REALITY ? 26 : DUKE_CRACK2,pPlayer->i);
                     }
 
-                A_PlaySound(REALITY ? 172 : DUKE_CRACK_FIRST, pPlayer->i);
+                // The shareware CON declares knucks.voc but the GRP omits
+                // it. Don't request the missing cue for every joining player.
+                int const sound = REALITY ? 172 : DUKE_CRACK_FIRST;
+                if (S_SoundIsValid(sound))
+                    A_PlaySound(sound, pPlayer->i);
             }
         }
         else if (pPlayer->knuckle_incs == 22 || TEST_SYNC_KEY(g_player[playerNum].inputBits->bits, SK_FIRE))

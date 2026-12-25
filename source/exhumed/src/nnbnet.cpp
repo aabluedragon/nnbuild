@@ -3960,13 +3960,14 @@ struct ExResyncHost
     uint8_t *write(int32_t *size, int32_t *tick) { return ExNet_ResyncWrite(size, tick); }
     int chunk() { return EXNET_LATE_CHUNK_SIZE; }
     bool room(int p) { return mmulti_slotwindow(p) < 192; }
-    void send(int p, int id, const uint8_t *piece, int len)
+    void send(int p, int id, const uint8_t *piece, int len, bool key = false)
     {
         uint8_t pkt[2 + NNB_RESYNC_PIECE_HEAD + NNB_RESYNC_PIECE_MAX];
         pkt[0] = EXNET_PT_RESYNC_PIECE;
         pkt[1] = (uint8_t)id;
         memcpy(pkt + 2, piece, len);
-        ExNet_SendDirect(p, pkt, 2 + len);
+        if (key) mmulti_sendkey(p, pkt, 2 + len);
+        else ExNet_SendDirect(p, pkt, 2 + len);
     }
     void say(int level, const char *text)
     {
@@ -4852,15 +4853,18 @@ static PlayerInput const &ExNet_AheadMyInput(uint32_t t)
     return (int32_t)(t - s_tickEnd) < 0 ? s_ring[myconnectindex][t & EXNET_RINGMASK] : s_mine[t & EXNET_RINGMASK];
 }
 
-bool ExNet_AheadMine(int32_t from, int32_t to, uint16_t buttons)
+int ExNet_AheadIntent(int32_t from, int32_t to)
 {
+    bool moving = false;
     for (int32_t t = from; t < to; t++)
     {
         PlayerInput const &in = ExNet_AheadMyInput((uint32_t)t);
-        if ((in.buttons & buttons) || in.nItem >= 0)
-            return true;
+        if ((in.buttons & (kButtonOpen | kButtonFire)) || in.nItem >= 0)
+            return NNB_AHEAD_WHY_KEYS;
+        if (in.xVel || in.yVel || (in.buttons & (kButtonJump | kButtonCrouch)))
+            moving = true;
     }
-    return false;
+    return moving ? NNB_AHEAD_WHY_MOVE : 0;
 }
 
 bool ExNet_AheadTick(bool mine)

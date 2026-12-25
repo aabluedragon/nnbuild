@@ -44,6 +44,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "lz4.h"
 #include "crc32.h"
 #include "nnbmouseview_eduke.h"
+#include "nnbtrainview.h"
 #include "nnbcontact.h"
 #include "nnbstate.h"        // NNBuild: the state of the match for a newcomer, one container for every game
 #include "nnbresync.h"       // NNBuild: state sync, the host's state repairs a player's (every game)
@@ -144,6 +145,8 @@ static int32_t s_lateJoinWaiting;
 static bool s_waitingForSlot;
 static int32_t s_joinGoHere;
 static std::deque<std::vector<uint8_t>> s_heldTicks;   // a newcomer's: the host's tick inputs while it waits (Net_ParseServerPacket)
+static int32_t s_joinViewTick = -1;
+static uint32_t s_joinViewStart;
 static std::deque<std::vector<uint8_t>> s_heldStream;  // and its state stream packets (CHAN_STREAM)
 static nnb_joining_t s_coming;
 static nnb_chunkin_t s_joinState;   // the pieces of the state of the match, put together (glue/nnblatejoin.h)
@@ -430,6 +433,7 @@ static nnb_scriptedlook_t s_cameraLook;
 static vec3_t s_previousViewStart, s_previousViewEnd;
 static int32_t s_previousViewTick;   // the prediction's next tick then (glue/nnbpredict.h)
 static bool s_viewCorrected;
+static nnb_trainview_t s_trainView, s_previousTrain;
 static struct
 {
     int stepDistance;
@@ -449,6 +453,7 @@ void Net_ResetPrediction(void)
     auto const p = g_player[myconnectindex].ps;
     mypos = omypos = p->pos;
     myvel = p->vel;
+    s_trainView = nnb_trainview_t::capture(p->cursectnum);
     Net_ResetWalkView(p);
     s_viewCorrected = false;
     NNB_PredictEaseStop(&s_viewEase);
@@ -1701,10 +1706,12 @@ static void Net_RestartPrediction(void)
     {
         s_previousViewStart = omypos;
         s_previousViewEnd = mypos;
+        s_previousTrain = mycursectnum == s_trainView.sectorId ? s_trainView : nnb_trainview_t{};
         s_previousViewTick = g_rrPredict.shown;   // (the cursor is the game's tick now)
         s_viewCorrected = true;
     }
 
+    s_trainView = nnb_trainview_t::capture(p->cursectnum);
     Net_ResetWalkView(p);
     mypos = p->pos; omypos = p->opos, myvel = p->vel;
     myang = p->q16ang; omyang = p->oq16ang;
@@ -1769,13 +1776,18 @@ void Net_EaseCamera(vec3_t *pos, int ratio, fix16_t &ang, fix16_t &horiz, int16_
     // tick of the player's own walking was taken for a correction).
     if (s_viewCorrected)
     {
-        nnb_predictview_t const b = { s_previousViewTick, { s_previousViewStart.x, s_previousViewStart.y, s_previousViewStart.z },
+        nnb_predictview_t b = { s_previousViewTick, { s_previousViewStart.x, s_previousViewStart.y, s_previousViewStart.z },
                                       { s_previousViewEnd.x, s_previousViewEnd.y, s_previousViewEnd.z } };
+        if (mycursectnum == s_trainView.sectorId)
+            s_previousTrain.align(b, s_trainView, g_rrPredict.cursor > movefifoplc ? &s_cameraAim : nullptr);
         nnb_predictview_t const a = { g_rrPredict.cursor, { omypos.x, omypos.y, omypos.z }, { mypos.x, mypos.y, mypos.z } };
         if (NNB_PredictEaseChange(&s_viewEase, now, &b, &a, ratio, 1024, 64 << 8,
                                   s_cameraFraction.sameInput((int32_t)movefifoplc)))
             viewtrace_correction(a.tick);
     }
+    // RR moves both positions to the end of the train step, but keeps
+    // the previous heading until another local input has been predicted.
+    s_trainView.draw(sect, *pos, g_rrPredict.cursor > movefifoplc ? &ang : nullptr);
     nnb_viewpath_t const path{pos->x, pos->y};
     NNB_PredictEase(&s_viewEase, now, nullptr, nullptr, 1024, 64 << 8, &pos->x, &pos->y, &pos->z);
     if (p->dead_flag || p->transporter_hold)
@@ -2493,6 +2505,7 @@ void Net_ClearFIFO(void)
 {
     int i = 0;
 
+    s_joinViewTick = -1;
     Net_SyncReset();
 
     NNB_LagReset(&g_lag);
@@ -4052,6 +4065,7 @@ void Net_ParseClientPacket(ENetEvent *event)
             Net_ParsePacket(event->packet->data, event->packet->dataLength);
         break;
     }
+    case CHAN_KEYS:
     case CHAN_STREAM:
         // NNBuild: the state stream goes from the host to the players only.
         break;
@@ -4134,7 +4148,9 @@ void Net_ParseClientPacket(ENetEvent *event)
 
 void Net_ParseServerPacket(ENetEvent *event)
 {
-    if (event->channelID == CHAN_GAME)
+    if (event->channelID == CHAN_KEYS && (event->packet->dataLength < 2 || event->packet->data[1] != PACKET_RESYNC_STATE))
+        return;
+    if (event->channelID == CHAN_GAME || event->channelID == CHAN_KEYS)
     {
         // A newcomer the match takes in without stopping: the host's tick
         // inputs from the tick it comes in at, kept until it has the state of
@@ -6600,10 +6616,7 @@ static bool Net_LateJoinEnter(void)
         // NNB_AsyncArrived). Up to 1.0.59 our count was set to the host's,
         // and every input of ours went into the match's ticks that many
         // before its number, the one the prediction played it in: every
-        // start, stop and turn ran early in the match. The ticks since need
-        // ours too: our input clock goes that far back, and the next pass
-        // makes them at once (late at the host, which carries them into its
-        // next tick), and the loop runs them.
+        // start, stop and turn ran early in the match.
         int const held = (int)s_heldTicks.size();
         while (!s_heldTicks.empty())
         {
@@ -6612,7 +6625,17 @@ static bool Net_LateJoinEnter(void)
             s_heldTicks.pop_front();
         }
         int32_t const behind = g_player[connecthead].movefifoend - g_player[myconnectindex].movefifoend;
-        if (behind > 0)
+        if (behind >= NNB_STREAM_JUMP_TICKS && Net_AsyncPlayer() && g_movesPerPacket == 1)
+        {
+            // Ticks can precede the join state on Redneck's separate data
+            // channel. NNB_AsyncCatchUp accounts for them in batches. Show
+            // the first live frame after those ticks, not the old spawn
+            // and then a full second of moving geometry in two pictures.
+            s_joinViewTick = g_player[connecthead].movefifoend - 1;
+            s_joinViewStart = timerGetTicks();
+            ototalclock = totalclock - TICSPERFRAME;
+        }
+        else if (behind > 0)
             ototalclock -= TICSPERFRAME * behind;
         Net_ResetPrediction();
         LOG_F(INFO, "In the match at tick %d; it did not stop (%d of its ticks to run)", s_joinGo.tick, held);
@@ -6634,6 +6657,19 @@ static bool Net_LateJoinEnter(void)
         LOG_F(INFO, "Joined the match on E%dL%d: %s", ud.volume_number+1, ud.level_number+1, g_mapInfo[mapIndex].name);
 
     return true;
+}
+
+bool Net_JoiningView(void)
+{
+    if (s_joinViewTick < 0)
+        return false;
+    // Only wait on data already in memory. Keep the menu accessible even
+    // if the tick loop stops during a map change or disconnection.
+    if (Net_AsyncPlayer() && ready2send && (int32_t)movefifoplc < s_joinViewTick &&
+        (uint32_t)(timerGetTicks() - s_joinViewStart) < 250)
+        return true;
+    s_joinViewTick = -1;
+    return false;
 }
 
 // Joining player: Redneck Rampage's steps of coming into a running match, in
@@ -7307,10 +7343,14 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     // inputs in the queues, by the tick loop. This machine's sync values of
     // those ticks are of the state it had before.
     movefifoplc = tick;
-    if (!stream)
+    // Same-tick states keep the pair being drawn. A jump has no previous
+    // geometry to interpolate from. Blending across the gap would move a
+    // train by many ticks in one frame, then extrapolate it past the rider.
+    if (!stream || tick > was)
+        G_UpdateInterpolations();
+    if (!stream || tick > g_rrPredict.cursor)
     {
-        // The view of this player starts again from the game's player. Not
-        // for a state of the stream: see "The view" there.
+        // A state past the end of local input supersedes the whole pose.
         NNB_PredictReset(&g_rrPredict, tick);
         Net_ResetPrediction();
     }
@@ -7468,13 +7508,12 @@ struct RrResyncHost
     int chunk() { return NET_RESYNC_CHUNK; }
     bool room(int p) { return NNB_EnetPeerUnacked(g_netPlayerPeer[p]) < NET_RESYNC_WINDOW; }
 
-    void send(int p, int id, const uint8_t *piece, int len)
+    void send(int p, int id, const uint8_t *piece, int len, bool key = false)
     {
-        uint8_t pkt[2 + NNB_RESYNC_PIECE_HEAD + NNB_RESYNC_PIECE_MAX];
-        pkt[0] = PACKET_RESYNC_STATE;
-        pkt[1] = (uint8_t)id;
-        Bmemcpy(pkt + 2, piece, len);
-        Net_SendPacket(p, pkt, 2 + len);
+        NNB_EnetSendStatePiece(g_netPlayerPeer[p], CHAN_GAME, CHAN_KEYS, key, myconnectindex,
+                               PACKET_RESYNC_STATE, id, piece, len);
+        if (g_netServer)
+            enet_host_service(g_netServer, NULL, 0);
     }
 
     void say(int level, const char *text) { Net_ResyncSay(level, text); }

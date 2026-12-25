@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <type_traits>
+#include "nnbstreamtiming.h"
 
 enum
 {
@@ -622,15 +623,21 @@ static inline void NNB_AsyncCaptureAim(nnb_poseaim_t &pose, nnb_asyncowed_t cons
 // Account for those ticks in order, preserving the movement the host already
 // used and sending no buttons or turns. A stand-in's turn can itself be
 // paying off a real mouse delta, and echoing it pays that turn twice.
-// Otherwise new controls go into old ticks and
-// the camera stalls until the ordinary input clock catches up.
+// The same can happen before the first snapshot arrives. In a long join
+// or after a suspension the host may already have sent a full catch-up
+// window. Waiting for simulation to advance first deadlocks the two
+// clocks at that distance, since the tick loop waits for local inputs.
+// Only use queued rows while they all fit in the ring. Leave ordinary
+// short bursts alone so the input sampler can still split a held turn.
 template <typename Counter, typename Read, typename Send, typename Acc>
 static inline void NNB_AsyncCatchUp(nnb_asyncowed_t *owed, int channels, Counter &next,
                                     int32_t simulated, int32_t received, int ringSize,
                                     Read read, Send send, Acc acc)
 {
     int32_t const start = (int32_t)next;
-    for (int i = 0; i < 16 && (int32_t)next < simulated && (int32_t)next < received; ++i)
+    int64_t const backlog = (int64_t)received - start;
+    int32_t const target = backlog >= NNB_STREAM_JUMP_TICKS && backlog <= ringSize ? received : simulated;
+    for (int i = 0; i < 16 && (int32_t)next < target && (int32_t)next < received; ++i)
     {
         auto &row = read((int32_t)next);
         using Row = typename std::remove_reference<decltype(row)>::type;
@@ -643,8 +650,8 @@ static inline void NNB_AsyncCatchUp(nnb_asyncowed_t *owed, int channels, Counter
         ++next;
     }
     if ((int32_t)next != start && getenv("NNB_ASYNCLOG"))
-        fprintf(stderr, "Async input: accounted for ticks %d through %d after the match advanced to %d\n",
-                (int)start, (int)next - 1, (int)simulated);
+        fprintf(stderr, "Async input: accounted for ticks %d through %d (simulated %d, received %d)\n",
+                (int)start, (int)next - 1, (int)simulated, (int)received);
 }
 
 #endif

@@ -19996,8 +19996,13 @@ InitGame(int32_t argc, char const * const * argv)
 
     COVERsetbrightness(gs.Brightness,&palette_data[0][0]);
 
-    InitFX();   // JBF: do it down here so we get a hold of the window handle
-    InitMusic();
+    if (g_forceHeadless)
+        gs.FxOn = gs.MusicOn = FALSE;
+    else
+    {
+        InitFX();   // JBF: do it down here so we get a hold of the window handle
+        InitMusic();
+    }
 
     enginecompatibilitymode = ENGINE_19961112; // SW 1.0: 19970212, SW 1.1-1.2: 19970522
 }

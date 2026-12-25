@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "nnbrewind.h"     // NNBuild: --zeroping projectiles (A_ProjectileCatchUp)
 #include "nnbzeroping.h"
+#include "nnbmovingwalls.h"
 
 #if KRANDDEBUG
 # define ACTOR_STATIC
@@ -68,16 +69,13 @@ void G_DoInterpolations(int smoothRatio)
     if (g_interpolationLock++)
         return;
 
-    int32_t ndelta = 0;
-
-    for (bssize_t i = 0, j = 0; i < g_interpolationCnt; ++i)
+    nnb_wallblend_t const blend(smoothRatio, false);
+    for (bssize_t i = 0; i < g_interpolationCnt; ++i)
     {
-        int32_t const odelta = ndelta;
         bakipos[i] = *curipos[i];
-        ndelta = (*curipos[i]) - oldipos[i];
-        if (odelta != ndelta)
-            j = mulscale16(ndelta, smoothRatio);
-        *curipos[i] = oldipos[i] + j;
+        int32_t const delta = bakipos[i] - oldipos[i];
+        if (delta)
+            *curipos[i] = oldipos[i] + mulscale16(delta, blend.fraction(curipos[i]));
     }
 }
 
@@ -667,18 +665,7 @@ static int32_t G_ToggleWallInterpolation(int32_t wallNum, int32_t setInterpolati
 
 void Sect_ToggleInterpolation(int sectNum, int setInterpolation)
 {
-    for (bssize_t j = sector[sectNum].wallptr, endwall = sector[sectNum].wallptr + sector[sectNum].wallnum; j < endwall; j++)
-    {
-        G_ToggleWallInterpolation(j, setInterpolation);
-
-        int const nextWall = wall[j].nextwall;
-
-        if (nextWall >= 0)
-        {
-            G_ToggleWallInterpolation(nextWall, setInterpolation);
-            G_ToggleWallInterpolation(wall[nextWall].point2, setInterpolation);
-        }
-    }
+    NNB_MovingWalls(sectNum, false, [&](int j) { G_ToggleWallInterpolation(j, setInterpolation); });
 }
 
 void A_MoveSector(int spriteNum)
@@ -7672,6 +7659,8 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                 m = (pSprite->xvel*sintable[(pSprite->ang+512)&2047])>>14;
                 x = (pSprite->xvel*sintable[pSprite->ang&2047])>>14;
 
+                NNB_MoveTrainSpawns(g_playerSpawnPoints, g_playerSpawnCnt, &playerspawn_t::sect, pSprite->sectnum, m, x);
+
                 for (PLAYING_PLAYERS(playerNum))
                 {
                     DukePlayer_t *const pPlayer = g_player[playerNum].ps;
@@ -7682,12 +7671,6 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
 
                     if (sector[pPlayer->cursectnum].lotag != ST_2_UNDERWATER)
                     {
-                        if (g_playerSpawnPoints[playerNum].sect == pSprite->sectnum)
-                        {
-                            g_playerSpawnPoints[playerNum].pos.x += m;
-                            g_playerSpawnPoints[playerNum].pos.y += x;
-                        }
-
                         if (pSprite->sectnum == sprite[pPlayer->i].sectnum
 #ifdef YAX_ENABLE
                                 || (pData[9]>=0 && pData[9] == sprite[pPlayer->i].sectnum)
@@ -7864,13 +7847,8 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                         pPlayer->bobpos.x += l;
                         pPlayer->bobpos.y += x;
                     }
-
-                    if (g_playerSpawnPoints[playerNum].sect == pSprite->sectnum)
-                    {
-                        g_playerSpawnPoints[playerNum].pos.x += l;
-                        g_playerSpawnPoints[playerNum].pos.y += x;
-                    }
                 }
+                NNB_MoveTrainSpawns(g_playerSpawnPoints, g_playerSpawnCnt, &playerspawn_t::sect, pSprite->sectnum, l, x);
 
                 for (SPRITES_OF_SECT(pSprite->sectnum, j))
                 {

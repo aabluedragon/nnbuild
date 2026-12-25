@@ -2297,13 +2297,14 @@ struct SwResyncHost
     }
     int chunk() { return LJ_CHUNK_SIZE; }
     bool room(int p) { return mmulti_slotwindow(p) < 192; }
-    void send(int p, int id, const uint8_t *piece, int len)
+    void send(int p, int id, const uint8_t *piece, int len, bool key = false)
     {
         uint8_t pkt[2 + NNB_RESYNC_PIECE_HEAD + NNB_RESYNC_PIECE_MAX];
         pkt[0] = PACKET_TYPE_RESYNC_PIECE;
         pkt[1] = (uint8_t)id;
         memcpy(pkt + 2, piece, len);
-        mmulti_sendpacket(p, pkt, 2 + len);
+        if (key) mmulti_sendkey(p, pkt, 2 + len);
+        else mmulti_sendpacket(p, pkt, 2 + len);
     }
     void say(int level, const char *text) { ResyncSay(level, text); }
 };

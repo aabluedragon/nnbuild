@@ -479,6 +479,7 @@ enum BLOOD_ENET_CHANNEL {
     // (ENET_PACKET_FLAG_UNSEQUENCED), and not held back by a message of the
     // other two that waits for its acknowledgement.
     BLOOD_ENET_STREAM,
+    BLOOD_ENET_KEYS,
     BLOOD_ENET_CHANNEL_MAX
 };
 
@@ -501,6 +502,7 @@ static nnb_chunkin_t s_joinStateIn;   // joining player: the pieces of the state
 // State sync (netResyncUpdate): what the host keeps for each player, and what a player keeps.
 static nnb_resynchost_t s_resyncHost[kMaxPlayers];
 static nnb_resyncplayer_t s_resyncPlayer;
+static nnb_resyncplayer_t s_joinKey;  // A baseline can arrive before the joining state.
 static int s_resyncSavedSound;      // player: the sound setting while a tick is run again silently
 static bool s_resyncTickAgain;      // player: the tick being run is one of those (netResyncTickBegin)
 static bool s_resyncStraySounds;    // player: sounds of sprites that may be other ones now wait to be looked at (sfxResyncNote)
@@ -2898,6 +2900,9 @@ bool netLateJoinClient(void)
         {
             gNetJoining = false;
             bool const in = netLateJoinEnter();
+            if (in && s_joinKey.data)
+                std::swap(s_resyncPlayer, s_joinKey);
+            NNB_ResyncPlayerNewCount(&s_joinKey);
             // (The state stream's packets that came before: see BLOOD_ENET_STREAM.)
             for (auto const &d : s_heldStream)
                 if (in && netResyncApplies())
@@ -3344,16 +3349,10 @@ struct BlResyncHost
     uint8_t *write(int32_t *size, int32_t *tick) { return netResyncWrite(size, tick); }
     int chunk() { return kNetResyncChunk; }
     bool room(int p) { return gNetPlayerPeer[p] != NULL && NNB_EnetPeerUnacked(gNetPlayerPeer[p]) < kNetResyncWindow; }
-    void send(int p, int id, const uint8_t *piece, int len)
+    void send(int p, int id, const uint8_t *piece, int len, bool key = false)
     {
-        // On the game channel, behind the inputs sent so far: when the last
-        // piece is there, so are the inputs of every tick before the state's.
-        ENetPacket *const pNetPacket = enet_packet_create(NULL, 3 + len, ENET_PACKET_FLAG_RELIABLE);
-        pNetPacket->data[0] = (uint8_t)myconnectindex;
-        pNetPacket->data[1] = (uint8_t)kNetPktResyncState;
-        pNetPacket->data[2] = (uint8_t)id;
-        memcpy(pNetPacket->data + 3, piece, len);
-        enet_peer_send(gNetPlayerPeer[p], BLOOD_ENET_GAME, pNetPacket);
+        NNB_EnetSendStatePiece(gNetPlayerPeer[p], BLOOD_ENET_GAME, BLOOD_ENET_KEYS, key, myconnectindex,
+                               kNetPktResyncState, id, piece, len);
     }
     void say(int level, const char *text) { netResyncSay(level, text); }
 };
@@ -3792,17 +3791,18 @@ bool netAheadTick(bool bMine)
 int netAheadTickNow(void) { return gNetFifoTail; }
 int netAheadInputEnd(void) { return gNetFifoHead[myconnectindex]; }
 
-// Whether this player's inputs of ticks [nFrom, nTo) press a key that does
-// something to the world: fire, use, an item, another weapon.
-bool netAheadMine(int nFrom, int nTo)
+int netAheadIntent(int nFrom, int nTo)
 {
+    bool moving = false;
     for (int t = nFrom; t < nTo && t < gNetFifoHead[myconnectindex]; t++)
     {
         GINPUT const &in = gFifoInput[t & 255][myconnectindex];
         if (in.buttonFlags.shoot || in.buttonFlags.shoot2 || in.keyFlags.action || in.keyFlags.useItem || ctrlUseKeys(in.useFlags) || in.newWeapon)
-            return true;
+            return NNB_AHEAD_WHY_KEYS;
+        if (in.forward || in.strafe || in.buttonFlags.jump || in.buttonFlags.crouch)
+            moving = true;
     }
-    return false;
+    return moving ? NNB_AHEAD_WHY_MOVE : 0;
 }
 
 // No run now: not a player of an async match with a host, or the match is
@@ -3823,7 +3823,7 @@ bool netAheadRestore(void) { return false; }
 bool netAheadTick(bool) { return false; }
 int netAheadTickNow(void) { return gNetFifoTail; }
 int netAheadInputEnd(void) { return gNetFifoHead[myconnectindex]; }
-bool netAheadMine(int, int) { return false; }
+int netAheadIntent(int, int) { return 0; }
 bool netAheadNotNow(void) { return true; }
 bool netAheadHold(void) { return false; }
 void netLateJoinUpdate(void) { }
@@ -4235,6 +4235,8 @@ void netInitialize(bool bConsole)
 
 void netDeinitialize(void)
 {
+    NNB_ResyncPlayerNewCount(&s_joinKey);
+    s_heldStream.clear();
     netStreamForgetAll();   // NNBuild: the state stream
 #ifndef NETCODE_DISABLE
     gNetENetInit = false;
@@ -4472,6 +4474,13 @@ void netUpdate(void)
                     ThrowError("Packet error\n");
                     break;
                 }
+                case BLOOD_ENET_KEYS:
+                    if (event.packet->dataLength < 2 || event.packet->data[1] != kNetPktResyncState)
+                    {
+                        enet_packet_destroy(event.packet);
+                        break;
+                    }
+                    fallthrough__;
                 case BLOOD_ENET_GAME:
                 {
                     // NNBuild: dispatch mid-game file-transfer packets immediately
@@ -4496,8 +4505,8 @@ void netUpdate(void)
                         // piece was dropped here would not come again for a
                         // long time. What is put together is used once the
                         // match runs: netResyncUpdate.)
-                        if (!gNetJoining)
-                            NNB_ResyncPlayerPiece(&s_resyncPlayer, pkt + 1, (int)event.packet->dataLength - 2);
+                        NNB_ResyncPlayerPiece(gNetJoining ? &s_joinKey : &s_resyncPlayer, pkt + 1,
+                                              (int)event.packet->dataLength - 2);
                         enet_packet_destroy(event.packet);
                     }
                     else netPostEPacket(event.packet);

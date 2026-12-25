@@ -50,6 +50,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "al_midi.h"
 #include "playmve.h"
 #include "viewtrace.h"
+#include "nnbtrainview.h"
 
 #ifdef __ANDROID__
 #include "android.h"
@@ -964,6 +965,20 @@ static void G_ReadGLFrame(void)
 #endif
 
 static nnb_spritemotion_t s_netMotion;
+static nnb_trainview_t s_rider[MAXPLAYERS];
+
+// The train logic moves both the current and previous player position
+// to the endpoint. Use the interpolated car for the body and its markers.
+static bool G_RiderPosition(int index, vec3_t &pos)
+{
+    auto const &car = s_rider[index];
+    auto const &p = *g_player[index].ps;
+    if (car.sectorId < 0 || car.sectorId != p.cursectnum || p.opos.x != p.pos.x || p.opos.y != p.pos.y)
+        return false;
+    pos = p.pos;
+    car.draw(p.cursectnum, pos, nullptr);
+    return true;
+}
 
 void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 {
@@ -1009,10 +1024,15 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 
     CAMERA(sect) = pPlayer->cursectnum;
 
-    G_DoInterpolations(smoothRatio);
-    G_AnimateCamSprite(smoothRatio);
+    // A listen server moves both player positions even before a visitor
+    // arrives. Until prediction starts, follow the interpolated car here.
+    if (g_netServer || numplayers > 1)
+        for (int PLAYING_PLAYERS(i))
+            s_rider[i] = nnb_trainview_t::capture(g_player[i].ps->cursectnum);
     s_netMotion.begin(numplayers > 1 && ud.recstat != 2,
                       movefifoplc, 1000. / REALGAMETICSPERSEC, smoothRatio);
+    G_DoInterpolations(myconnectindex == connecthead ? smoothRatio : s_netMotion.flight(smoothRatio));
+    G_AnimateCamSprite(smoothRatio);
     NNB_AheadDrawBegin(smoothRatio);   // NNBuild: what this player did, as the match will have it (zero ping)
 
     if (ud.camerasprite >= 0)
@@ -1293,6 +1313,8 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
 
             if (predicted)
                 Net_EaseCamera(&CAMERA(pos), cameraRatio, CAMERA(q16ang), CAMERA(q16horiz), CAMERA(sect));
+            else if (g_netServer && numplayers == 1)
+                s_rider[playerNum].draw(CAMERA(sect), CAMERA(pos), nullptr);
 
             if (pPlayer->over_shoulder_on)
             {
@@ -1326,9 +1348,6 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
             }
         }
 
-        ceilZ  = actor[pPlayer->i].ceilingz;
-        floorZ = actor[pPlayer->i].floorz;
-
         if (g_earthquakeTime > 0 && (REALITY || pPlayer->on_ground == 1))
         {
             CAMERA(pos.z) += 256 - (((g_earthquakeTime)&1) << 9);
@@ -1341,20 +1360,9 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
         if (REALITY && camera < 0)
             CAMERA(q16horiz) += fix16_from_int(pPlayer->dn64_370);
 
-        // NNBuild: not this player's predicted view (mypos): the floor and
-        // ceiling here are those of where the match has it, a round trip
-        // behind, and pulled the view back to them after a predicted dive or
-        // drop. The loop below keeps it inside the sector it is drawn from.
-        if (camera < 0 && pPlayer->spritebridge == 0 && !(playerNum == myconnectindex && numplayers > 1))
-        {
-            // NOTE: when shrunk, p->pos.z can be below the floor.  This puts the
-            // camera into the sector again then.
-
-            if (CAMERA(pos.z) < (pPlayer->truecz + ZOFFSET6))
-                CAMERA(pos.z) = ceilZ + ZOFFSET6;
-            else if (CAMERA(pos.z) > (pPlayer->truefz - ZOFFSET6))
-                CAMERA(pos.z) = floorZ - ZOFFSET6;
-        }
+        if (camera < 0)
+            CAMERA(pos.z) = NNB_ClampPlayerViewZ(CAMERA(pos.z), *pPlayer, actor[pPlayer->i],
+                                                 playerNum == myconnectindex && numplayers > 1, ZOFFSET6);
 
         // NNBuild: on a lift this player has started, the view rides it as it
         // is drawn (zero ping, NNB_AheadFloorMoved).
@@ -1411,17 +1419,22 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
                             CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang), CAMERA(q16horiz),
                             movefifoplc, g_rrPredict.cursor);
         if (playerNum == myconnectindex && viewtrace_file())
+        {
+            NNB_TraceEdge(viewtrace_file(), CAMERA(sect));
             for (bssize_t PLAYING_PLAYERS(op))
             {
                 if (op == myconnectindex)
                     continue;
                 auto const *o = g_player[op].ps;
                 int const ratio = s_netMotion.player(smoothRatio, o->cursectnum, o->pos, o->opos);
-                viewtrace_other(o->opos.x + mulscale16(o->pos.x - o->opos.x, ratio),
-                                o->opos.y + mulscale16(o->pos.y - o->opos.y, ratio),
+                vec3_t pos;
+                bool const riding = G_RiderPosition(op, pos);
+                viewtrace_other(riding ? pos.x : o->opos.x + mulscale16(o->pos.x - o->opos.x, ratio),
+                                riding ? pos.y : o->opos.y + mulscale16(o->pos.y - o->opos.y, ratio),
                                 o->opos.z + mulscale16(o->pos.z - o->opos.z, ratio));
                 break;
             }
+        }
 #endif
 
         G_HandleMirror(CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z), CAMERA(q16ang), CAMERA(q16horiz), smoothRatio);
@@ -4723,8 +4736,6 @@ rr_badguy:
                         }
                         pActor->lastv.x = spriteNum;
                     }
-                    if (g_netServer || numplayers > 1)
-                        break;
                     fallthrough__;
                 case SE_0_ROTATING_SECTOR:
                 case SE_1_PIVOT:
@@ -5229,8 +5240,17 @@ default_case1:
         {
             int const ratio = ps == g_player[myconnectindex].ps ? smoothratio
                 : s_netMotion.player(smoothratio, ps->cursectnum, ps->pos, ps->opos);
-            t->x -= mulscale16(65536-ratio,ps->pos.x-ps->opos.x);
-            t->y -= mulscale16(65536-ratio,ps->pos.y-ps->opos.y);
+            vec3_t pos;
+            if ((g_netServer || numplayers > 1) && G_RiderPosition(P_GetP(pSprite), pos))
+            {
+                t->x = pos.x;
+                t->y = pos.y;
+            }
+            else
+            {
+                t->x -= mulscale16(65536-ratio,ps->pos.x-ps->opos.x);
+                t->y -= mulscale16(65536-ratio,ps->pos.y-ps->opos.y);
+            }
             t->z = ps->opos.z + mulscale16(ratio,ps->pos.z-ps->opos.z) + (40<<8);
 
             if (RR)
@@ -5538,11 +5558,11 @@ default_case1:
 
             if (!REALITY && t->pal == 1) t->z -= (18<<8);
 
-            if (g_player[playerNum].ps->over_shoulder_on > 0 && g_player[playerNum].ps->newowner < 0)
+            if (screenpeek == playerNum && g_player[playerNum].ps->over_shoulder_on > 0 && g_player[playerNum].ps->newowner < 0)
             {
-                t->ang = fix16_to_int(
-                g_player[playerNum].ps->q16ang
-                + mulscale16((((g_player[playerNum].ps->q16ang + 1024 - g_player[playerNum].ps->oq16ang) & 2047) - 1024), smoothratio));
+                auto const &viewPlayer = *g_player[playerNum].ps;
+                t->ang = fix16_to_int(viewPlayer.oq16ang + NNB_AimFraction(
+                    NNB_AimDifference(viewPlayer.q16ang, viewPlayer.oq16ang), smoothratio)) & 2047;
 #ifdef USE_OPENGL
                 if (bpp > 8 && usemodels && md_tilehasmodel(t->picnum, t->pal) >= 0)
                 {
@@ -5570,13 +5590,8 @@ default_case1:
 #endif
                     t->cstat |= 2;
                 if (screenpeek == myconnectindex && numplayers >= 2)
-                {
-                    t->x = omypos.x+mulscale16(mypos.x-omypos.x,smoothratio);
-                    t->y = omypos.y+mulscale16(mypos.y-omypos.y,smoothratio);
-                    t->z = omypos.z+mulscale16(mypos.z-omypos.z,smoothratio)+(40<<8);
-                    t->ang = fix16_to_int(omyang+mulscale16((fix16_to_int(myang+F16(1024)-omyang)&2047)-1024,smoothratio));
-                    t->sectnum = mycursectnum;
-                }
+                    NNB_DrawLocalBody(*t, omypos, mypos, mycursectnum, omyang, myang, smoothratio,
+                                      s_rider[playerNum], g_rrPredict.cursor > movefifoplc);
 
             }
 
@@ -8983,7 +8998,7 @@ MAIN_LOOP_RESTART:
             }
         }
 
-        if (g_forceHeadless)
+        if (g_forceHeadless || Net_JoiningView())
         {
             // NNBuild: a server without a window draws nothing. The tick loop
             // above waits for a frame between its rounds, so one is counted;
@@ -9011,7 +9026,7 @@ MAIN_LOOP_RESTART:
                     continue;
                 NNB_AheadPutOff();
             }
-            Net_AheadFrame();
+            Net_AheadFrame(true);
 
             bool lateInput = false;
             if (Net_AsyncPlayer() && g_player[myconnectindex].ps->gm == MODE_GAME)

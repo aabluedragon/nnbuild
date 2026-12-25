@@ -98,6 +98,7 @@ enum netchan_t
     // lost (ENET_PACKET_FLAG_UNSEQUENCED). Not kept in order and not held
     // back by a packet of another channel that waits to be acknowledged.
     CHAN_STREAM,
+    CHAN_KEYS,     // Reliable stream baselines independent of tick inputs.
     CHAN_MAX
 };
 
@@ -315,7 +316,7 @@ int     Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out);   /
 extern int g_nnbAhead;          // 1: a run with this player's inputs, 2: one without (mmulti.cpp)
 bool    Net_AheadSave(void);         // the match's state kept
 bool    Net_AheadRestore(void);      // ... and taken back in place
-void    Net_AheadFrame(void);        // once a picture, before it is drawn
+void    Net_AheadFrame(bool beforeDraw = false);
 void    Net_AheadAfterPicture(void); // right after it
 void    Net_AheadQuoteOver(int32_t *fta, int32_t *ftq);   // the message the display shows
 int Net_AheadCamera(int match);   // net_ahead.cpp: the camera this player's view is drawn from (zero ping)
@@ -325,6 +326,7 @@ extern int g_nnbSimDepth;            // >0 while a tick of the match runs (game.
 void    Net_RewindBack(net_rewound_t const *list, int n);      // and back, right after the shot
 void    Net_ResyncTestSlowTick(void);   // after every tick a player runs: a test's computer too slow for the match
 bool    Net_AsyncPlayer(void);       // a player of an async match (not its host)
+bool    Net_JoiningView(void);
 bool    Net_ResyncQuiet(void);       // player: a tick is run again after a state was taken (no sound, nothing said)
 bool    Net_ResyncApplies(void);     // the match has a host whose state repairs a player's
 
@@ -547,6 +549,7 @@ struct net_rewound_t { int16_t spr, sect; vec3_t pos; };
 #define Net_ResyncTestSlowTick(...) ((void)0)
 #define Net_ResyncQuiet(...) false
 #define Net_AsyncPlayer(...) false
+#define Net_JoiningView(...) false
 #define Net_ResyncApplies(...) false
 #define initsynccrc(...) ((void)0)
 #define Net_GetSyncStat(...) ((void)0)

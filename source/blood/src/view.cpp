@@ -5315,7 +5315,6 @@ int32_t g_frameRate;
 
 static char bRenderScaleRefresh = 0;
 
-void netAheadFrame(void);   // NNBuild: net_ahead.cpp
 
 void viewDrawScreen(void)
 {
@@ -5326,7 +5325,7 @@ void viewDrawScreen(void)
     // NNBuild: what this player did, as the match will have it (zero ping: the
     // match run ahead, glue/nnbahead.h). Before the picture glides anything:
     // the run starts from the match's state as it is.
-    netAheadFrame();
+    netAheadFrame(true);
     if (!gDemo.bPlaying && !BL_DemoWatching())
         gameRefreshViewInput();
 

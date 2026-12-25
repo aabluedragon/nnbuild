@@ -2801,10 +2801,13 @@ int Blood_app_main(int argc, char const * const * argv)
     gWeather.Initialize();
     viewResizeView(gViewSize);
     vsync = videoSetVsync(vsync);
-    LOG_F(INFO, "Initializing sound system");
     if (g_forceHeadless) // NNBuild: nobody listens to a host without a window
         SoundToggle = MusicToggle = 0;
-    sndInit();
+    else
+    {
+        LOG_F(INFO, "Initializing sound system");
+        sndInit();
+    }
     sfxInit();
     gChoke.Init(518, playerHandChoke);
     if (bAddUserMap)
@@ -3001,7 +3004,6 @@ RESTART:
                 // before the next one. Run as the picture was due, it put that
                 // picture off by as long as it took. (viewDrawScreen asks
                 // again: nothing is run twice.)
-                void netAheadFrame(void);   // net_ahead.cpp
                 netAheadFrame();
                 g_gameUpdateTime = timerGetFractionalTicks() - gameUpdateStartTime;
                 if (g_gameUpdateAvgTime < 0.f)
@@ -3133,7 +3135,6 @@ RESTART:
             if (!g_forceHeadless)
             {
                 videoNextPage();
-                void netAheadAfterPicture(void);   // NNBuild: a run in two parts: the second (net_ahead.cpp)
                 netAheadAfterPicture();
             }
         }

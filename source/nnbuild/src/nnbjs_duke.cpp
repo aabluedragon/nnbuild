@@ -4,6 +4,7 @@
 // QuickJS side lives in nnbjs.cpp). It implements the nnbjs_game::* seam the
 // script API calls into, plus the HUD text draw.
 #include "duke3d.h"
+#include "conlabels.h"
 #include "funct.h"
 #include "gamevars.h"
 #include "gamedef.h"
@@ -309,17 +310,7 @@ void conSet(int kind, int index, const char *member, int value, int parm2)
 
 int conDefine(const char *name, int *ok)
 {
-    for (int id = g_labelCnt - 1; id >= 0; --id)
-    {
-        if ((labeltype[id] & LABEL_DEFINE) && !Bstrcmp(label + (id << 6), name))
-        {
-            if (ok)
-                *ok = 1;
-            return labelcode[id];
-        }
-    }
-    if (ok) *ok = 0;
-    return 0;
+    return C_DefineValue(name, 0, ok);
 }
 
 // --- CON action commands ---

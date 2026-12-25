@@ -43,22 +43,18 @@ static int Ahead_PlayerOf(int i)
     return (unsigned)p < kMaxPlayers && gPlayer[p].pSprite == &sprite[i] ? p : -1;
 }
 
-// A key that does something to the world (fire, use, an item, a weapon) in
-// this player's inputs not played yet; or a thing about where it stands (an
-// item to take, an enemy to hurt, a thing to push).
-static int Ahead_Triggered(int32_t nFrom, int32_t nTo)
+// An item to take, an enemy to hurt or a thing to push.
+static bool Ahead_Nearby()
 {
-    if (netAheadMine(nFrom, nTo))
-        return NNB_AHEAD_WHY_KEYS;
     int const nMe = Ahead_Me();
     if (nMe < 0)
-        return 0;
+        return false;
     spritetype const &at = sprite[nMe];
     for (int nStat : { kStatItem, kStatDude, kStatThing })
         for (int i = headspritestat[nStat]; i >= 0; i = nextspritestat[i])
             if (i != nMe && klabs(sprite[i].x - at.x) < 1280 && klabs(sprite[i].y - at.y) < 1280)
-                return NNB_AHEAD_WHY_NEAR;
-    return 0;
+                return true;
+    return false;
 }
 
 // The game's sprite pass, from where this player stands, the tick finished.
@@ -143,7 +139,7 @@ static bool Ahead_LinkedRooms(nnb_zppoint_t const &from, nnb_zppoint_t const &to
 }
 
 static nnb_aheadgame_t const g_blAhead = {
-    Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
+    Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, netAheadIntent, Ahead_Nearby, Ahead_Analyze, Ahead_PlaySound,
     Ahead_ShowQuote, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, Ahead_SpriteHash, nullptr, Ahead_PlayerOf, Ahead_InputsSeen,
     nullptr, kTicsPerSec, Ahead_LinkedRooms, nullptr,
 };
@@ -159,7 +155,7 @@ int netAheadCauseBegin(int nSprite) { return NNB_ZpCauseBegin(nSprite); }
 void netAheadCauseEnd(int nWas) { NNB_ZpCauseEnd(nWas); }
 
 // Once a picture, before it is drawn (viewDrawScreen).
-void netAheadFrame(void)
+void netAheadFrame(bool beforeDraw)
 {
     if (netAheadNotNow())
     {
@@ -171,5 +167,5 @@ void netAheadFrame(void)
         NNB_AheadHold();
         return;
     }
-    NNB_AheadFrame(g_blAhead);
+    NNB_AheadFrame(g_blAhead, beforeDraw ? NNBAheadPhase::BeforeDraw : NNBAheadPhase::Input);
 }

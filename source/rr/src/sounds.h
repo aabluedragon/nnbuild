@@ -64,6 +64,12 @@ extern sound_t g_sounds[MAXSOUNDS];
 extern int32_t g_skillSoundVoice;
 extern int32_t g_numEnvSoundsPlaying,g_highestSoundIdx;
 
+static inline bool S_SoundIsValid(int num)
+{
+    return (unsigned)num < MAXSOUNDS && num <= g_highestSoundIdx && g_sounds[num].ptr
+           && (g_sounds[num].filename || (g_sounds[num].m & SF_REALITY_INTERNAL));
+}
+
 bool A_CheckSoundPlaying(int spriteNum,int soundNum);
 int A_PlaySound(int soundNum, int spriteNum);
 void S_Callback(intptr_t num);

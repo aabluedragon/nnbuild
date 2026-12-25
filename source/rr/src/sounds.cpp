@@ -45,6 +45,9 @@ uint32_t dq[DQSIZE];
 
 void S_SoundStartup(void)
 {
+    if (g_forceHeadless)
+        return;
+
 #ifdef MIXERTYPEWIN
     void *initdata = (void *) win_gethwnd(); // used for DirectSound
 #else
@@ -101,6 +104,9 @@ void S_SoundShutdown(void)
 
 void S_MusicStartup(void)
 {
+    if (g_forceHeadless)
+        return;
+
     initprintf("Initializing MIDI driver... ");
 
     int status;
@@ -219,7 +225,7 @@ void S_MenuSound(void)
 
 static int S_PlayMusic(const char *fn, int loop)
 {
-    if (!ud.config.MusicToggle)
+    if (g_forceHeadless || !ud.config.MusicToggle)
         return 0;
 
     if (fn == NULL)
@@ -325,7 +331,7 @@ bool S_TryPlayLevelMusic(unsigned int m)
     {
         if (!S_PlayMusic(musicfn, 1))
         {
-            if (RR && ud.config.MusicToggle)
+            if (RR && !g_forceHeadless && ud.config.MusicToggle)
                 LOG_F(INFO, "Map music: %s", musicfn);
             S_SetMusicIndex(m);
             return false;
@@ -373,7 +379,7 @@ int S_TryPlaySpecialMusic(unsigned int m)
 void S_PlayRRMusic(int newTrack)
 {
     char fileName[16];
-    if (!RR)
+    if (!RR || g_forceHeadless)
         return;
     S_StopMusic();
     g_cdTrack = newTrack != -1 ? newTrack : g_cdTrack+1;
@@ -523,6 +529,11 @@ int32_t S_LoadSound(int num)
 
 void S_PrecacheSounds(void)
 {
+    // G_CacheMapData also calls this on each rotation, even without a
+    // mixer. Headless servers don't need to load the sample bank.
+    if (g_forceHeadless)
+        return;
+
     for (int32_t i = 0, j = 0; i <= g_highestSoundIdx; ++i)
         if (g_sounds[i].ptr == 0)
         {
@@ -675,7 +686,7 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t *pos)
 {
     int32_t j;
 
-    if (!ud.config.SoundToggle) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
+    if (g_forceHeadless || !ud.config.SoundToggle)
         return -1;
 
     // NNBuild, the match run ahead (glue/nnbahead.h, net_ahead.cpp): a sound
@@ -699,15 +710,14 @@ int S_PlaySound3D(int num, int spriteNum, const vec3_t *pos)
     if (g_nnbSimDepth && NNB_AheadPlayedBefore(num, spriteNum, movefifoplc - 1))
         return -1;
 
-    int const sndNum = num;
-    sound_t & snd    = g_sounds[sndNum];
-
-    if (EDUKE32_PREDICT_FALSE((unsigned) sndNum > (unsigned) g_highestSoundIdx || (!(snd.m & SF_REALITY_INTERNAL) && snd.filename == NULL) || snd.ptr == NULL))
+    if (EDUKE32_PREDICT_FALSE(!S_SoundIsValid(num)))
     {
         OSD_Printf("WARNING: invalid sound #%d\n", num);
         return -1;
     }
 
+    int const sndNum = num;
+    sound_t &snd = g_sounds[sndNum];
     const DukePlayer_t *const pPlayer = g_player[myconnectindex].ps;
 
     if (((snd.m & SF_ADULT) && ud.lockout) || (unsigned)spriteNum >= MAXSPRITES || (pPlayer->gm & MODE_MENU) || !FX_VoiceAvailable(snd.pr)
@@ -828,7 +838,7 @@ int S_PlaySound(int num)
 {
     int sndnum;
 
-    if (!ud.config.SoundToggle) // check that the user returned -1, but only if -1 wasn't playing already (in which case, warn)
+    if (g_forceHeadless || !ud.config.SoundToggle)
         return -1;
 
     if (g_nnbAhead)   // NNBuild: as in S_PlaySound3D
@@ -839,14 +849,13 @@ int S_PlaySound(int num)
     if (Net_ResyncQuiet() || P_WeaponSoundHeard(num) || (g_nnbSimDepth && NNB_AheadPlayedBefore(num, -1, movefifoplc - 1)))
         return -1;
 
-    sound_t & snd = g_sounds[num];
-
-    if (EDUKE32_PREDICT_FALSE((unsigned)num > (unsigned)g_highestSoundIdx || (!(snd.m & SF_REALITY_INTERNAL) && snd.filename == NULL) || snd.ptr == NULL))
+    if (EDUKE32_PREDICT_FALSE(!S_SoundIsValid(num)))
     {
         OSD_Printf("WARNING: invalid sound #%d\n",num);
         return -1;
     }
 
+    sound_t &snd = g_sounds[num];
     if ((!(ud.config.VoiceToggle & 1) && (snd.m & SF_TALK)) || ((snd.m & SF_ADULT) && ud.lockout) || !FX_VoiceAvailable(snd.pr))
         return -1;
 
@@ -907,12 +916,12 @@ int S_PlaySound(int num)
 // nowhere (<sect> -1). Only this computer's.
 int S_PlayAheadSound(int num, int spriteNum, vec3_t const &pos, int sect)
 {
-    if (!ud.config.SoundToggle || (unsigned)num > (unsigned)g_highestSoundIdx)
+    if (!ud.config.SoundToggle || !S_SoundIsValid(num))
         return -1;
 
     sound_t &snd = g_sounds[num];
 
-    if (snd.ptr == NULL || (snd.m & (SF_LOOP | SF_TALK | SF_REALITY_INTERNAL)) || ((snd.m & SF_ADULT) && ud.lockout)
+    if ((snd.m & (SF_LOOP | SF_TALK | SF_REALITY_INTERNAL)) || ((snd.m & SF_ADULT) && ud.lockout)
         || (g_player[myconnectindex].ps->gm & MODE_MENU) || !FX_VoiceAvailable(snd.pr))
         return -1;
 
@@ -1300,6 +1309,11 @@ bool A_CheckSoundPlaying(int spriteNum, int soundNum)
 // Check if actor <i> is playing any sound.
 bool A_CheckAnySoundPlaying(int spriteNum)
 {
+    // A server without a mixer has no voices. Their zero-initialized
+    // owner fields must never identify sprite zero as a speaker.
+    if (g_forceHeadless)
+        return false;
+
     int const msp = g_highestSoundIdx;
 
     for (int j = 0; j <= msp; ++j)

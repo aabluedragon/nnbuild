@@ -1,6 +1,7 @@
 #define OLDNET_CPP_
 
 #include "duke3d.h"
+#include "conlabels.h"
 #include "crc32.h"
 #include "grpscan.h"
 #include "oldnet.h"
@@ -2309,6 +2310,22 @@ static void Net_ReadHostTick(int other, int packbufleng)
     movefifosendplc++;
 }
 
+// Fury maps Duke's menu sounds only while a menu is open. Incoming
+// messages must not play its menu closing sequence or request an undefined
+// Duke sound during gameplay. Look up the installed game's own UI cue.
+static void Net_PlayNotification(int dukeSound)
+{
+    if (!FURY)
+    {
+        S_PlaySound(dukeSound);
+        return;
+    }
+
+    int const cue = C_DefineValue(dukeSound == EXITMENUSOUND ? "S_SWITCH_BUTTONBLEEP" : "S_RADIO_OFF", -1);
+    if (S_SoundIsValid(cue))
+        S_PlaySound(cue);
+}
+
 static void Net_ParsePackets_(void)
 {
     int i, j;
@@ -2767,7 +2784,7 @@ static void Net_ParsePackets_(void)
                     line[n] = 0;
                     G_AddUserQuote(line);
                     NNBJS_FireChat("chatMessage", connecthead, line);
-                    S_PlaySound(EXITMENUSOUND);
+                    Net_PlayNotification(EXITMENUSOUND);
                 }
                 break;
             }
@@ -2875,7 +2892,7 @@ static void Net_ParsePackets_(void)
 
                 G_AddUserQuote(recbuf);
                 NNBJS_FireChat("chatMessage", myconnectindex == connecthead ? other : -1, recbuf);
-                S_PlaySound(EXITMENUSOUND);
+                Net_PlayNotification(EXITMENUSOUND);
 
                 pus = NUMPAGES;
                 pub = NUMPAGES;
@@ -3863,7 +3880,7 @@ void Net_PeerCheckLateJoin(void)
         // Every machine spawns the joiner into the same world with the same code.
         P_SpawnLateJoiner(slot);
         Net_DebugStateDump("host-spawn");
-        Net_InitializePrediction();
+        Net_InitializePredictionKeepView();
         // The joiner's GUID arrives a little later (its name packet only flushes
         // once it is fully in the game), so score restoration is deferred until
         // then - see Net_MasterCheckRestore.
@@ -3886,9 +3903,17 @@ void Net_PeerCheckLateJoin(void)
     if (noStop)
         Net_StreamFloor(lateJoinGoTick);   // no late state of before it (it has no newcomer in it)
     Net_DebugStateDump("peer-spawn");
-    Net_InitializePrediction();
-    if (!noStop)
+    if (noStop)
     {
+        // The newcomer changed the world at movefifoplc. Rebuild our
+        // prediction all the way to the same input tick we already showed.
+        // A fresh start here keeps the old cursor but draws the older
+        // unpredicted pose until another host tick arrives.
+        Net_InitializePredictionKeepView();
+    }
+    else
+    {
+        Net_InitializePrediction();
         Net_WaitForPlayers();
         G_ResetTimers();
     }
@@ -4415,7 +4440,9 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     g_netLoadMem = save;
     g_netLoadMemSize = saveLen;
     multiflag = 0;
-    int const failed = G_LoadPlayer(LATEJOIN_SAVE_SPOT);
+    // Keep both world samples when the state replaces the same tick.
+    // A speculative restore has its own saved interpolation list.
+    int const failed = G_LoadPlayer(LATEJOIN_SAVE_SPOT, ahead || (stream && tick == movefifoplc));
     g_netLoadMem = nullptr;
     g_netLoadMemSize = 0;
     g_dfStore = 0;
@@ -4708,13 +4735,14 @@ struct DukeResyncHost
     }
     int chunk() { return SNAPSHOT_CHUNK_SIZE; }
     bool room(int p) { return mmulti_slotwindow(p) < 192; }
-    void send(int p, int id, const uint8_t *piece, int len)
+    void send(int p, int id, const uint8_t *piece, int len, bool key = false)
     {
         uint8_t pkt[2 + NNB_RESYNC_PIECE_HEAD + NNB_RESYNC_PIECE_MAX];
         pkt[0] = PACKET_TYPE_RESYNC_CHUNK;
         pkt[1] = (uint8_t)id;
         memcpy(pkt + 2, piece, len);
-        mmulti_sendpacket(p, pkt, 2 + len);
+        if (key) mmulti_sendkey(p, pkt, 2 + len);
+        else mmulti_sendpacket(p, pkt, 2 + len);
     }
     void say(int level, const char *text)
     {
@@ -5994,7 +6022,7 @@ void Net_CheckPlayerQuit(int i)
     }
 
     if (numplayers < 2)
-        S_PlaySound(GENERIC_AMBIENCE17);
+        Net_PlayNotification(GENERIC_AMBIENCE17);
 
     pub = NUMPAGES;
     pus = NUMPAGES;

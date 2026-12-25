@@ -1475,6 +1475,10 @@ error:
 
     S_FillVoiceInfo(&snd->voices[sndnum], -1, voice, 0);
     snd->voices[sndnum].ambientTag = ambience ? -1 : 0;
+    static bool const soundLog = getenv("NNB_SOUNDLOG") && atoi(getenv("NNB_SOUNDLOG"));
+    if (soundLog)
+        fprintf(stderr, "screen sound started: %d (asked %d) %s tick %d at %u ms\n", num, requestedSound,
+                snd->filename, (int)movefifoplc - 1, (unsigned)timerGetTicks());
     if (mode == SoundPlayMode::Normal)
         Net_EffectPresented(NetEffect::Sound, source, requestedSound);
 

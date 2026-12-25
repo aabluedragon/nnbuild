@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "oldnet.h"
 #include "nnbrewind.h"     // NNBuild: lag compensation, also for projectiles (every game)
 #include "nnbzeroping.h"   // NNBuild: what one does is shown at once (every game)
+#include "nnbmovingwalls.h"
 
 #define KILLIT(KX) {A_DeleteSprite(KX);goto BOLT;}
 
@@ -80,20 +81,14 @@ void G_DoInterpolations(int smoothRatio)
     if (g_interpolationLock++)
         return;
 
-    int32_t ndelta = 0;
-
-    for (bssize_t i = 0, j = 0; i < g_interpolationCnt; ++i)
+    nnb_wallblend_t const blend(smoothRatio, true);
+    for (bssize_t i = 0; i < g_interpolationCnt; ++i)
     {
-        int32_t const odelta = ndelta;
         auto const lerp = &interps[i];
-
         lerp->bakpos = *lerp->curpos;
-        ndelta = (*lerp->curpos) - lerp->oldpos;
-
-        if (odelta != ndelta)
-            j = mulscale16(ndelta, smoothRatio);
-
-        *lerp->curpos = lerp->oldpos + j;
+        int32_t const delta = lerp->bakpos - lerp->oldpos;
+        if (delta)
+            *lerp->curpos = lerp->oldpos + mulscale16(delta, blend.fraction(lerp->curpos));
     }
 }
 
@@ -157,47 +152,7 @@ static int32_t Wall_SetInterpolation(int16_t wallNum, bool enableInterp)
 // enableInterp: True to enable interpolation, False to disable/clear it.
 void Sect_SetInterpolation(int16_t sectnum, bool enableInterp)
 {
-    int j = sector[sectnum].wallptr, endwall = j + sector[sectnum].wallnum;
-
-    for (; j < endwall; j++)
-    {
-        Wall_SetInterpolation(j, enableInterp);
-
-        auto const nextWall = wall[j].nextwall;
-        if (nextWall >= 0)
-        {
-            Wall_SetInterpolation(nextWall, enableInterp);
-            Wall_SetInterpolation(wall[nextWall].point2, enableInterp);
-
-            // Propagate to connected TROR walls.
-            auto const trorCeilWall = yax_getnextwall(nextWall, YAX_CEILING);
-            auto const trorFloorWall = yax_getnextwall(nextWall, YAX_FLOOR);
-
-            if (trorCeilWall >= 0)
-            {
-                Wall_SetInterpolation(trorCeilWall, enableInterp);
-
-                auto const nextWall = wall[trorCeilWall].nextwall;
-                if (nextWall >= 0)
-                {
-                    Wall_SetInterpolation(nextWall, enableInterp);
-                    Wall_SetInterpolation(wall[nextWall].point2, enableInterp);
-                }
-            }
-
-            if (trorFloorWall >= 0)
-            {
-                Wall_SetInterpolation(trorFloorWall, enableInterp);
-
-                auto const nextWall = wall[trorFloorWall].nextwall;
-                if (nextWall >= 0)
-                {
-                    Wall_SetInterpolation(nextWall, enableInterp);
-                    Wall_SetInterpolation(wall[nextWall].point2, enableInterp);
-                }
-            }
-        }
-    }
+    NNB_MovingWalls(sectnum, true, [&](int j) { Wall_SetInterpolation(j, enableInterp); });
 }
 
 void G_ClearCameraView(DukePlayer_t* ps)
@@ -6948,15 +6903,7 @@ static void G_MoveEffectors(void)   //STATNUM 3
                 m = (pSprite->xvel*sintable[(pSprite->ang+512)&2047])>>14;
                 x = (pSprite->xvel*sintable[pSprite->ang&2047])>>14;
 
-                // Move player spawns with sector
-                for (p = 0; p < g_numPlayerSprites; p++)
-                {
-                    if (g_playerSpawnPoints[p].sectnum == pSprite->sectnum)
-                    {
-                        g_playerSpawnPoints[p].pos.x += m;
-                        g_playerSpawnPoints[p].pos.y += x;
-                    }
-                }
+                NNB_MoveTrainSpawns(g_playerSpawnPoints, g_numPlayerSprites, &PlayerSpawn_t::sectnum, pSprite->sectnum, m, x);
 
                 for (PLAYING_PLAYERS(p))
                 {
@@ -7145,15 +7092,7 @@ static void G_MoveEffectors(void)   //STATNUM 3
                     }
                 }
 
-                // Move player spawns with sector
-                for (p = 0; p < g_numPlayerSprites; p++)
-                {
-                    if (g_playerSpawnPoints[p].sectnum == pSprite->sectnum)
-                    {
-                        g_playerSpawnPoints[p].pos.x += l;
-                        g_playerSpawnPoints[p].pos.y += x;
-                    }
-                }
+                NNB_MoveTrainSpawns(g_playerSpawnPoints, g_numPlayerSprites, &PlayerSpawn_t::sectnum, pSprite->sectnum, l, x);
 
                 j = headspritesect[pSprite->sectnum];
                 while (j >= 0)

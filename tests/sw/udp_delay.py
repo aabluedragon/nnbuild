@@ -18,6 +18,8 @@ UDP_RETURN_STALL uses the same format for the opposite direction, so a client
 can receive a burst of authoritative ticks and a newer snapshot together.
 UDP_RETURN_HOLD=<datagram number>:<ms> delays just that one datagram from
 the host, counting from 1, so a later datagram can arrive before it.
+UDP_BASELINE_HOLD=<ms> delays the first state stream key datagram. The host
+must still be able to deliver ticks during the transfer.
 UDP_KEY_STALL=<offset ms>:<duration ms> holds outgoing packets once, timed
 from the first key press in UDP_KEY_LOG so it can straddle a key release.
 One relay serves one player (start one per player). A player
@@ -33,6 +35,7 @@ rng = random.Random(listen_port)
 stall_every, stall_ms = (float(v) / 1000.0 for v in (os.environ.get("UDP_STALL") or "0:0").split(":"))
 return_stall = tuple(float(v) / 1000.0 for v in (os.environ.get("UDP_RETURN_STALL") or "0:0").split(":"))
 hold_number, hold_ms = map(int, (os.environ.get("UDP_RETURN_HOLD") or "0:0").split(":"))
+baseline_ms = int(os.environ.get("UDP_BASELINE_HOLD") or "0")
 key_offset, key_duration = (float(v) / 1000 for v in (os.environ.get("UDP_KEY_STALL") or "0:0").split(":"))
 key_start = None
 key_held = False
@@ -78,6 +81,10 @@ while time.monotonic() < end:
             dropped[way] += 1
             continue
         due = received + delay + (rng.random() * jitter if jitter else 0.0)
+        if way == 1 and baseline_ms > 0 and b"NNBK" in data:
+            due += baseline_ms / 1000.0
+            print(f"held baseline datagram {count[way]} for {baseline_ms} ms at {received:.6f}", flush=True)
+            baseline_ms = 0
         if way == 0 and key_duration:
             if key_start is None:
                 try:

@@ -225,8 +225,10 @@ gone, and git history keeps it.
 - One `ENetHost` per program, bound to the game port (`/p`, default 23513), on
   enet's dual-stack IPv6 socket. A player in a host-and-players match takes
   another port when its own is taken; a host and a peer-to-peer player cannot.
-- Each slot is one `ENetPeer` (`slotpeer[]`); `peerslot[]` maps back. Every game
-  message is **one reliable packet on channel 0**, which keeps them in order.
+- Each slot is one `ENetPeer` (`slotpeer[]`). `peerslot[]` maps back.
+  Tick inputs and control messages stay in order on reliable channel 0.
+  Channel 1 carries unsequenced snapshots. Channel 2 carries reliable
+  state stream keys when both peers support it.
   The first byte says what follows: `MSG_GAME` (the game's message) or
   `MSG_CONTROL` (mmulti's own). enet cuts a message larger than a datagram into
   pieces and puts it together again; a message may be up to `MAXPAKSIZ` (8192).
@@ -976,20 +978,31 @@ what was there:
   to each player (default 48); when a game's states are large, fewer are
   sent.
 
-**Two lanes.**
+**State transfers**
 
-- **Keys** are whole states that both ends hold. A key goes on the reliable
-  lane, in the pieces of a state sync message (`NNBK`), a few pieces a round
-  so that the inputs on the same lane are not held up; whole the first time
-  and at every new count of ticks (a level, a newcomer taken in), otherwise
-  as its difference from the key before. The player answers with the game's
-  DONE packet.
+- **Keys** are whole states that both ends hold. The host sends a full
+  key (`NNBK`) on the first transfer and after a new count of ticks.
+  Subsequent transfers can encode the difference from the previous key.
+  The player verifies it and answers with the game's DONE packet.
+  A lost key fragment used to delay every subsequent tick until ENet
+  retransmitted it. Since 1.0.66 each game negotiates one additional
+  reliable channel for these pieces. Older peers keep the original
+  channel. Full resyncs still follow inputs in order because the client
+  needs those inputs to catch up from a restored state.
 - **Snapshots** are the state of one tick as its difference from a key the
   player has answered: XOR, runs of zeros as counts, LZ4, cut into datagrams
   of 1000 bytes on a lane that may lose them (enet's unsequenced packets; a
   channel of its own in Blood and Redneck Rampage). A lost one is not sent
   again: the next says the same and more. No snapshot depends on another one
   having arrived, only on the key.
+
+When a client receives a new delta key, the host still uses the previous
+key until the acknowledgement arrives. More snapshots based on that key
+can already be in the queue or in flight. The client keeps the verified
+change between these two keys (up to 1 MiB) and can apply it in either
+direction. `NNB_StreamPlayerBare` undoes the snapshot first and then, if
+needed, the change of key. A full key replaces both, and a new level or
+join epoch prevents snapshots from the old timeline being applied.
 
 A new key is made when it pays (`NNB_StreamHostState`). Some of a state
 changes every tick whatever the key, so a snapshot is never smaller than the
@@ -1110,6 +1123,10 @@ has nothing to keep.
   animation clock) is kept or made again. Duke: `Net_InitializePredictionKeepView`;
   Blood: `LoadSave::LoadNetRepair` keeps the sector lighting; Redneck
   Rampage: the drawing values are kept across a state.
+- When a new player joins a running game, Duke, Fury, NAM and WWII GI
+  preserve the existing players' predicted views while updating the
+  roster. The newcomer still initializes from the host. Resetting the
+  view on every peer briefly reversed a held turn by a full round trip.
 - A tick that is run again says and plays nothing.
 - The key's pieces arrive around a new count of ticks: the game must tell
   the stream of every new count exactly once (`NNB_StreamHostNewCount`,
@@ -1473,17 +1490,16 @@ run, so it is never drawn from it (`mayShow`).
   the offsets that changed (map them to symbols with the program's symbol
   table). Expected: the engine's changed-flags, the run's own buffers.
 - **Cost**: at most `NNB_AHEAD_MAXTICKS` (16) ticks, within
-  `NNB_AHEAD_BUDGET_PCT` (15%) of the time. Measured with two players on one
+  `NNB_AHEAD_BUDGET_PCT` (10%) of the time. Measured with two players on one
   computer and 120 ms round trip: SW 1.6–3 ms a run, Duke 3, RR 2.4, Blood
   2.7, Exhumed 0.8, Ion Fury 7–9 (its scripts); Ion Fury then runs for about
   every second input.
-- **A picture waits for half a run** (1.0.61, every game): a run with the
-  environment field is made in two parts (`NNB_AheadRunPart`), the run
-  without after one picture and the run after the next
-  (`NNB_AheadAfterPicture`, right after each game's page flip), each from its
-  own copy of the match. After an expensive pass, the input loop waits for
-  one presentation before starting another pass. A player can still move
-  and aim during this interval. The second part is run only if the match is where it
+- **Splitting environment prediction**. Each pass of `NNB_AheadRunPart`
+  starts from its own copy of the match. Short comparisons can run after
+  successive page flips. At a mean cost of 8 ms or more, the passes instead
+  run immediately before and after the same draw. This reduces the chance
+  of new network input invalidating the first pass. The second part is run
+  only if the match is where it
   was at the first: the same tick, no state taken in place since
   (`g_nnbStateLoads`, counted by `nnbresync.h` and `nnbstream.h`), none of the
   others' inputs come since (the game's `inputsSeen`); else the first part is
@@ -1493,8 +1509,20 @@ run, so it is never drawn from it (`mayShow`).
   map): Shadow Warrior's took 1.7 ms, and in two parts its match was copied
   twice and two pictures waited instead of one. A run is made at every other input
   of this player's, unless the newest pressed a key that does something to
-  the world (the game's `triggered` says `NNB_AHEAD_WHY_KEYS`, or
-  `NNB_AHEAD_WHY_NEAR` for only something near). In Duke and Ion Fury the
+  the world (`intent` returns `NNB_AHEAD_WHY_KEYS`). Movement
+  (`NNB_AHEAD_WHY_MOVE`) can start an environment comparison when the
+  player could interact with a nearby actor. Looking around uses local
+  view prediction alone unless an earlier action still needs simulation.
+  Once only known changes remain, one pass keeps objects like lifts moving
+  without comparing the entire world again. An accepted run publishes
+  both camera samples together so interpolation uses a single timeline.
+  During an active flight a client over its prediction budget can refresh
+  the path halfway through the eight-tick extrapolation window. This keeps
+  a missile moving during a transient frame spike. The displayed extension
+  stops at the last visible point when the path reaches a wall.
+  Fury checks reach using the scripts' distance measure so walking past
+  scenery outside pickup range doesn't keep simulating the whole level.
+  In Duke and Ion Fury the
   per-actor script variables are left out of the run's copy
   (`g_localPredictionCheckpoint`): the run's ticks log every write to them through
   `GV_ACTOR_WRITE` (and `loadmapstate`'s through `Gv_AheadLogArray`), and the
@@ -2183,6 +2211,14 @@ offset left after 70 ms. What a
 tick of prediction does stays each game's movement code. Duke, and Blood
 outside vanilla mode, start the copy again every tick (their copy holds more
 than the player); the others only when it had the player wrong.
+
+On trains (sector effectors 6, 14 and 30), Duke and Redneck compare the
+two views in the same car position and heading. The rendered camera uses
+the interpolated walls of the car, including bends. See `glue/nnbtrainview.h`
+and `glue/nnbmovingwalls.h`. Same-tick updates preserve the previous geometry.
+Spawn points travel with the sector regardless of the current player count.
+The host finishes any queued tick before drawing during a map transfer.
+
 A host snapshot can advance past the last input sampled on a client. Each
 game accounts for those already simulated ticks in packet order before sending
 fresh controls. The replacement inputs carry the movement the host used and

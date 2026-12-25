@@ -39,6 +39,7 @@ uint32_t g_nnbStateLoads;   // glue/nnbresync.h: states loaded in place (counted
 #include "pragmas.h"
 #include "scriptfile.h"
 #include "softsurface.h"
+#include "smostindex.h"
 #include "vfs.h"
 
 #ifdef USE_OPENGL
@@ -1521,9 +1522,12 @@ static float *swallf;
 uint8_t* mirrorBuffer;
 
 static int32_t smostcnt;
-static int32_t smoststart[MAXWALLSB];
-static char smostwalltype[MAXWALLSB];
-static int32_t smostwall[MAXWALLSB], smostwallcnt = -1;
+// A portal can save both an upper and a lower clipping span.
+static constexpr int MaxSavedSpans = 2 * MAXWALLSB;
+static int32_t smoststart[MaxSavedSpans];
+static char smostwalltype[MaxSavedSpans];
+static int32_t smostwall[MaxSavedSpans], smostwallcnt = -1;
+static SmostIndex<MaxSavedSpans> smostIndex;
 
 static vec3_t spritesxyz[MAXSPRITESONSCREEN + 1];
 
@@ -5689,7 +5693,7 @@ static void classicDrawSprite(int32_t snum)
                 i = y1, y1 = y2, y2 = i;
             }
 
-            for (i=smostwallcnt-1; i>=0; i--)
+            for (auto spans = smostIndex.overlap(lx, rx, max(p1.y, p2.y)); (i = spans.next()) >= 0;)
             {
                 j = smostwall[i];
 
@@ -5823,7 +5827,7 @@ static void classicDrawSprite(int32_t snum)
         }
         else
         {
-            for (i=smostwallcnt-1; i>=0; i--)
+            for (auto spans = smostIndex.overlap(lx, rx, yp); (i = spans.next()) >= 0;)
             {
                 j = smostwall[i];
                 if ((xb1[j] > rx) || (xb2[j] < lx)) continue;
@@ -6083,7 +6087,7 @@ draw_as_face_sprite:
         }
 
         int32_t daclip = 0;
-        for (i=smostwallcnt-1; i>=0; i--)
+        for (auto spans = smostIndex.overlap(lx, rx, yp); (i = spans.next()) >= 0;)
         {
             if (smostwalltype[i]&daclip) continue;
             j = smostwall[i];
@@ -6327,7 +6331,7 @@ draw_as_face_sprite:
 #endif
         }
 
-        for (i=smostwallcnt-1; i>=0; i--)
+        for (auto spans = smostIndex.overlap(sx1, sx2, max(sy1, sy2)); (i = spans.next()) >= 0;)
         {
             j = smostwall[i];
 
@@ -6786,7 +6790,7 @@ draw_as_face_sprite:
         }
 
         //Additional uwall/dwall clipping goes here
-        for (i=smostwallcnt-1; i>=0; i--)
+        for (auto spans = smostIndex.overlap(lx, rx, yp); (i = spans.next()) >= 0;)
         {
             j = smostwall[i];
             if ((xb1[j] > rx) || (xb2[j] < lx)) continue;
@@ -7299,7 +7303,8 @@ static void renderDrawMaskedWall(int16_t damaskwallcnt)
 
     prepwall(z,wal);
 
-    for (bssize_t i=smostwallcnt-1; i>=0; i--)
+    int32_t i;
+    for (auto spans = smostIndex.overlap(xb1[z], xb2[z]); (i = spans.next()) >= 0;)
     {
         int j=smostwall[i];
         if ((xb1[j] > xb2[z]) || (xb2[j] < xb1[z])) continue;
@@ -10369,6 +10374,9 @@ void renderDrawMasks(void)
 # define debugmask_add(dispidx, idx) do {} while (0)
 #endif
     int32_t numSprites = spritesortcnt;
+
+    if (videoGetRenderMode() == REND_CLASSIC)
+        smostIndex.build(xdimen, spritesortcnt + maskwallcnt, smostwallcnt, smostwall, xb1, xb2, yb1, yb2);
 
     if (isPolymost)
         PolymostPrepareMasks();

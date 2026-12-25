@@ -10,10 +10,16 @@ computer with no display.
 NNB_DATA=/folder/with/the/games tests/statestream/run.sh [game...] [mode...]
 ```
 
+For a version compatibility check set `NNB_BIN` to an absolute path to the
+client executable and `NNB_HOST_BIN` to the other executable. Repeat with
+the paths exchanged. Without `NNB_HOST_BIN` both use the same build.
+
 `NNB_DATA` has one folder per game with its data: `duke3d-shareware`,
 `sw-shareware`, `blood-shareware`, `rr-demo`, `exhumed-demo`. Games: `duke`,
 `sw`, `blood`, `rr`, `exhumed` (all of them when none is named), and `ionfury`
-when `NNB_FURY` names a folder with `fury.grp` and `fury.grpinfo`.
+when `NNB_FURY` names a folder with `fury.grp` and `fury.grpinfo`. For
+`nam`, set `NNB_NAM` to a folder containing `NAM.GRP` and `GAME.CON`.
+For `ww2gi`, set `NNB_WW2GI` to the folder containing `WW2GI.GRP`.
 
 | Mode | What happens | Passes when |
 | --- | --- | --- |
@@ -256,6 +262,11 @@ to the initial heading within one degree, counting complete rotations.
 Repeat with `PR_FRAME_MS=75` to exercise several game ticks in one rendered frame.
 Use `UDP_RETURN_STALL=4100:980` to hit the input lead limit.
 
+Use `PR_SCRIPT=turn PR_VISITOR=1 PR_SECONDS=58 PR_DELAYS=84 PR_JITTER=8`
+with `tests/sw/prediction.sh` to connect another player while the first
+client turns. This checks that the new player joins before the key comes
+up and that the first camera never reverses or drifts during the join.
+
 The mouse script logs each relative delta as a `D` record in `keys.txt`.
 The reported age of unshown input estimates how long the oldest motion
 missing from each rendered frame has been waiting. The calculation uses
@@ -289,10 +300,47 @@ On an open route use `python3 tests/sw/viewtrace.py trace.txt --check-walk`
 to fail on any repeated position or missing movement. This complements
 the jitter measurement, which stops at the first apparent wall.
 
+## Moving platforms
+
+The WWII GI test checks the landing craft in the first level. The relay
+delays a baseline packet by half a second so it can also check whether
+tick traffic continues during a retransmission. The Duke and Redneck tests
+generate a small subway track with four turns. They compare the stationary
+rider's position and heading to a wall of the car on every rendered frame.
+
+```sh
+NNB_WW2GI=/path/to/ww2gi PR_SCRIPT=ride PR_DELAYS=80 PR_JITTER=3 \
+  UDP_BASELINE_HOLD=500 bash tests/sw/prediction.sh ww2gi
+NNB_GRP=/path/to/DUKE3D.GRP PR_SCRIPT=subway PR_DELAYS=60 PR_JITTER=12 \
+  PR_LOSS=1 UDP_BASELINE_HOLD=500 bash tests/sw/prediction.sh duke
+NNB_DATA=/folder/with/the/games PR_SCRIPT=subway PR_DELAYS=60 PR_JITTER=12 \
+  PR_LOSS=1 UDP_BASELINE_HOLD=500 bash tests/sw/prediction.sh rr
+```
+
+Repeat the subway tests with `PR_ROLE=host` to watch another player join
+the moving car. This checks both riders during the file transfer and verifies
+that a previously unused spawn point moved with the car.
+
+## Changing snapshot keys
+
+This checks queued and in-flight snapshots across a key change, alternating
+between the old and new keys while bodies grow and shrink. It also covers
+wrapped key IDs and a level change. Run from the repository root.
+
+```sh
+cc -O2 -Isource/build/include -c source/build/src/lz4.c -o /tmp/nnb-lz4.o
+c++ -std=c++14 -O2 -funsigned-char -DRENDERTYPESDL $(sdl2-config --cflags) \
+    -Isource/glue -Isource/glad/include -Isource/build/include \
+    tests/statestream/baselines.cpp /tmp/nnb-lz4.o -o /tmp/nnb-baselines
+/tmp/nnb-baselines
+```
+
 ## Renderer changes while connected
 
 The following headless test exercises multi-argument video bindings and the
-texture packer used on the first change from Software to GPU. It needs the
+texture packer used on the first change from Software to GPU. It compares
+the classic renderer's indexed sprite clipping against a full reverse
+scan at different depths and screen positions. It needs the
 SDL2 development headers but does not open a window.
 
 ```sh

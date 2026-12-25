@@ -134,7 +134,8 @@ void InitSetup(void)
     CONTROL_PrintAxes();
     }*/
 
-    RTS_Init(RTSName);
+    if (!g_forceHeadless)
+        RTS_Init(RTSName);
 
     OSD_Exec(APPBASENAME "_cvars.cfg");
     OSD_Exec(APPBASENAME "_autoexec.cfg");

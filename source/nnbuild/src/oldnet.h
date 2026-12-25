@@ -222,7 +222,7 @@ int G_LateJoinSimTick(void);      // game.cpp: one game tick, for the joiner cat
 bool Net_AheadSave(void);         // the match's state, kept to be taken back
 bool Net_AheadRestore(void);      // ... taken back in place, all of this computer's own as before the save
 void Net_AheadInput(int playerNum, input_t *out);   // a player's input of the tick run (movefifoplc)
-void Net_AheadFrame(void);
+void Net_AheadFrame(bool beforeDraw = false);
 void Net_AheadAfterPicture(void);   // right after a picture (net_ahead.cpp)
 double Net_AheadTotalMs(void);      // all the time runs took (testing aid)
 void Net_AheadQuoteOver(int32_t *fta, int32_t *ftq);        // net_ahead.cpp: once a picture, before it is drawn

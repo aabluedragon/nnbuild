@@ -5,6 +5,7 @@
 #include "oldnet.h"
 #include "net_predict.h"
 #include "nnbmouseview_eduke.h"
+#include "nnbtrainview.h"
 #include "viewtrace.h"
 #include "nnbzeroping.h"
 #include "nnbcontact.h"
@@ -657,6 +658,8 @@ fix16_t Net_InputHeading(void)
     return g_poseAim.aim.heading(predictedPlayer.q16ang);
 }
 
+static nnb_trainview_t g_trainView;
+
 static void Net_ResetPredictionData(void)
 {
     s_repredictTrigger = false;
@@ -665,6 +668,7 @@ static void Net_ResetPredictionData(void)
     DukePlayer_t *p  = g_player[myconnectindex].ps;
     NNB_ZpBegin(movefifoplc);
     predictedPlayer  = *p;
+    g_trainView = nnb_trainview_t::capture(p->cursectnum);
     predicted_pActor = actor[p->i];
 
     memcpy(predicted_sprite, original_sprite, sizeof(predicted_sprite));
@@ -702,6 +706,7 @@ struct PredictionView
     vec3_t from, to;
     int32_t tick;
     int16_t sprite, owner, dead;
+    nnb_trainview_t train;
 };
 
 static nnb_predictease_t g_predictionEase;
@@ -717,7 +722,8 @@ int Net_CameraRatio(int ratio)
 static PredictionView Net_PredictionView(void)
 {
     auto const &p = predictedPlayer;
-    PredictionView view{ p.opos, p.pos, g_dukePredict.cursor, p.i, p.newowner, p.dead_flag };
+    PredictionView view{ p.opos, p.pos, g_dukePredict.cursor, p.i, p.newowner, p.dead_flag,
+                         p.cursectnum == g_trainView.sectorId ? g_trainView : nnb_trainview_t{} };
     if (ud.viewbob && !p.over_shoulder_on)
     {
         view.from.z += p.opyoff;
@@ -736,7 +742,11 @@ static void Net_EasePredictionChange(PredictionView const &before)
     }
     // What the correction moved of the view (glue/nnbpredict.h), so the
     // player's new movement still appears at once.
-    nnb_predictview_t const b = { before.tick, { before.from.x, before.from.y, before.from.z }, { before.to.x, before.to.y, before.to.z } };
+    nnb_predictview_t b = { before.tick, { before.from.x, before.from.y, before.from.z }, { before.to.x, before.to.y, before.to.z } };
+    // At the head of the input queue the game's previous position and
+    // heading are still in the car's previous pose. Carry only the endpoint.
+    bool const confirmed = after.tick == movefifoplc;
+    before.train.align(b, after.train, confirmed ? nullptr : &g_cameraAim, confirmed);
     nnb_predictview_t const a = { after.tick, { after.from.x, after.from.y, after.from.z }, { after.to.x, after.to.y, after.to.z } };
     auto fraction = g_cameraFraction;
     int const ratio = NNB_PredictDrawRatio(fraction, after.tick, (int32_t)ototalclock, calc_smoothratio(totalclock, ototalclock));
@@ -767,6 +777,9 @@ static void Net_EasePredictionChange(PredictionView const &before)
 void Net_EaseCamera(vec3_t &pos, int16_t &sectnum, fix16_t &ang, fix16_t &horiz)
 {
     double const now = timerGetClockSampleMs();
+    // With no pending input p.opos and p.pos include the train step already.
+    if (g_dukePredict.cursor > movefifoplc)
+        g_trainView.draw(sectnum, pos, &ang);
     nnb_viewpath_t const path{pos.x, pos.y};
     NNB_PredictEaseCamera(&g_predictionEase, now, &pos.x, &pos.y, &pos.z, &sectnum);
     if (predictedPlayer.dead_flag || predictedPlayer.transporter_hold || predictedPlayer.newowner >= 0)

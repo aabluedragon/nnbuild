@@ -257,8 +257,9 @@ int natfree;   // -stun: a peer-to-peer player may come from another port than l
 // The enet side.
 //
 // One enet host per program, bound to the game port. Each player slot is one
-// enet peer, and every message of the game is one reliable enet packet on
-// channel 0, which keeps them in order. The first byte of a packet says what
+// enet peer. Reliable game messages use channel 0. Unsequenced snapshots
+// use channel 1, with reliable stream keys on channel 2 when negotiated.
+// The first byte of a reliable packet says what
 // it is: MSG_GAME (the game's message follows) or MSG_CONTROL (mmulti's own:
 // the host telling a player its slot).
 //
@@ -269,7 +270,7 @@ int natfree;   // -stun: a peer-to-peer player may come from another port than l
 // ---------------------------------------------------------------------------
 
 #define NET_PEERS     64     // enet peers: players, and connections still being let go
-#define NET_CHANNELS  2     // 0: the games' messages, in order; 1: the state stream, which may lose some
+enum { NET_GAME, NET_SNAPSHOTS, NET_KEYS, NET_CHANNELS };
 // The largest datagram enet builds. A datagram larger than the path's MTU is
 // cut into IP fragments, and many internet paths drop fragments altogether:
 // one measured path lost every datagram above about 1400 bytes over IPv4 and
@@ -724,13 +725,16 @@ static void ENET_CALLBACK net_packet_freed(void *packet)
 }
 
 // Gives enet a message for a connection that is open.
-static void net_handover(ENetPeer *peer, ENetPacket *packet)
+static void net_handover(ENetPeer *peer, ENetPacket *packet, bool key = false)
 {
     int const idx = peerindex(peer);
     packet->userData = (void *)(intptr_t)idx;
     packet->freeCallback = net_packet_freed;
     peerinflight[idx]++;
-    if (enet_peer_send(peer, 0, packet) < 0)
+    // ENet negotiates the smaller channel count. An older endpoint still
+    // gets the identical bytes on the original reliable channel.
+    int const channel = key && peer->channelCount > NET_KEYS ? NET_KEYS : NET_GAME;
+    if (enet_peer_send(peer, channel, packet) < 0)
         enet_packet_destroy(packet);   // (the callback counts it off again)
 }
 
@@ -1062,7 +1066,7 @@ static void net_event(ENetEvent *ev)
             enet_packet_destroy(p);
             break;
         }
-        if (ev->channelID == 1)
+        if (ev->channelID == NET_SNAPSHOTS)
         {
             // The lane that may lose some: whole datagrams, in any order.
             if (slotstream[slot].size() >= NET_STREAM_MAX)
@@ -1071,6 +1075,11 @@ static void net_event(ENetEvent *ev)
                 slotstream[slot].pop_front();
             }
             slotstream[slot].push_back(p);
+            break;
+        }
+        if (ev->channelID == NET_KEYS && (net_imhost() || slot != connecthead || p->data[0] != MSG_GAME))
+        {
+            enet_packet_destroy(p);
             break;
         }
         if (p->data[0] == MSG_GAME)
@@ -1840,7 +1849,7 @@ void mmulti_initmultiplayers(int argc, const char * const *argv, char damultiopt
     netready = 1;
 }
 
-void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng)
+static void net_sendreliable(int other, const unsigned char *bufptr, int messleng, bool key)
 {
     if (numplayers < 2 || !nethost) return;
     if ((unsigned)other >= MAXPLAYERS || other == myconnectindex || messleng < 0) return;
@@ -1863,7 +1872,7 @@ void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng)
 
     if (open)
     {
-        net_handover(peer, p);
+        net_handover(peer, p, key);
         uint64_t const now = net_clock_ms();
         if (packetrate <= 0 || now - lastflush >= (uint64_t)(1000 / max(packetrate, 1)))
         {
@@ -1873,6 +1882,16 @@ void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng)
     }
     else
         slotout[other].push_back(p);
+}
+
+void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng)
+{
+    net_sendreliable(other, bufptr, messleng, false);
+}
+
+void mmulti_sendkey(int other, const unsigned char *bufptr, int messleng)
+{
+    net_sendreliable(other, bufptr, messleng, true);
 }
 
 // --staterate (glue/netargs.h), for every game: how many times a second a
@@ -1909,7 +1928,7 @@ void mmulti_sendstream(int other, const unsigned char *bufptr, int messleng)
     ENetPacket *const p = enet_packet_create(NULL, (size_t)messleng, ENET_PACKET_FLAG_UNSEQUENCED);
     if (!p) return;
     memcpy(p->data, bufptr, messleng);
-    if (enet_peer_send(peer, 1, p) < 0)
+    if (enet_peer_send(peer, NET_SNAPSHOTS, p) < 0)
         enet_packet_destroy(p);
 }
 

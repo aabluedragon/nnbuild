@@ -4,12 +4,13 @@ one large square room with nothing in it to hide behind, four places to
 start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
-Usage: room.py <file.map> [--wall|--card|--rr|--launch]
+Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
 The Redneck variant provides flat ground with no pickups for movement tests.
 The launch variant gives each player rockets and a clear flight to the east.
+The subway variants start the players on a car making four right turns.
 """
 import struct, sys
 
@@ -17,7 +18,8 @@ HALF = 32000            # the room reaches this far from its middle each way
 STARTS = [(-6000, -6000), (6000, -6000), (6000, 6000), (-6000, 6000)]
 card_test = sys.argv[2:] == ["--card"]
 wall_test = card_test or sys.argv[2:] == ["--wall"]
-rr_test = sys.argv[2:] == ["--rr"]
+rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"])
+subway = sys.argv[2:] in (["--subway"], ["--rr-subway"])
 launch = sys.argv[2:] == ["--launch"]
 if launch:
     HALF = 13000
@@ -30,22 +32,44 @@ FLOOR, CEILING, WALL = 0, -(160 << 8), 0
 if rr_test:
     APLAYER, WALL = 3845, 1851
 
-def sector():
+def sector(start=0, count=4, extra=-1):
     # wallptr, wallnum, ceilingz, floorz, ceilingstat, floorstat,
     # ceilingpicnum, ceilingheinum, ceilingshade, ceilingpal, ceilingxpan, ceilingypan,
     # floorpicnum, floorheinum, floorshade, floorpal, floorxpan, floorypan,
     # visibility, filler, lotag, hitag, extra
-    return struct.pack("<hhiihhhhbBBBhhbBBBBBhhh", 0, 4, CEILING, FLOOR, 0, 0, WALL, 0, 0, 0, 0, 0, WALL, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1)
+    return struct.pack("<hhiihhhhbBBBhhbBBBBBhhh", start, count, CEILING, FLOOR, 0, 0, WALL, 0, 0, 0, 0, 0, WALL, 0, 0, 0, 0, 0, 0, 0, 0, 0, extra)
 
-def wall(x, y, point2):
+def wall(x, y, point2, other=-1, sect=-1):
     # x, y, point2, nextwall, nextsector, cstat, picnum, overpicnum, shade, pal,
     # xrepeat, yrepeat, xpanning, ypanning, lotag, hitag, extra
-    return struct.pack("<iihhhhhhbBBBBBhhh", x, y, point2, -1, -1, 0, WALL, 0, 0, 0, 8, 8, 0, 0, 0, 0, -1)
+    return struct.pack("<iihhhhhhbBBBBBhhh", x, y, point2, other, sect, 0, WALL, 0, 0, 0, 8, 8, 0, 0, 0, 0, -1)
 
-def sprite(x, y, picnum, ang=0):
+def sprite(x, y, picnum, ang=0, sect=0, lotag=0):
     # x, y, z, cstat, picnum, shade, pal, clipdist, filler, xrepeat, yrepeat,
     # xoffset, yoffset, sectnum, statnum, ang, owner, xvel, yvel, zvel, lotag, hitag, extra
-    return struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, FLOOR, 0, picnum, 0, 0, 32, 0, 32, 32, 0, 0, 0, 0, ang, -1, 0, 0, 0, 0, 0, -1)
+    return struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, FLOOR, 0, picnum, 0, 0, 32, 0, 32, 32, 0, 0, sect, 0, ang, -1, 0, 0, 0, lotag, 0, -1)
+
+if subway:
+    def square(size, x=0, y=0):
+        return [(x+dx*size, y+dy*size) for dx, dy in [(-1,-1), (1,-1), (1,1), (-1,1)]]
+
+    center = (-10000, -10000)
+    starts = square(850, *center)
+    car = square(3000, *center)
+    # First sector is the car. Its four portals meet the reversed inner
+    # loop of the surrounding sector, which holds the four locators.
+    walls = [wall(x, y, (i+1)%4, 11-i, 1) for i, (x, y) in enumerate(car)]
+    walls += [wall(x, y, 4+(i+1)%4) for i, (x, y) in enumerate(square(30000))]
+    walls += [wall(*car[-i], 8+(i+1)%4, 3-i, 0) for i in range(4)]
+    sprites = [sprite(*xy, APLAYER) for xy in starts] + [sprite(*center, 1, lotag=6)]
+    route = square(10000)
+    sprites += [sprite(*xy, 6, sect=1, lotag=i) for i, xy in enumerate(route[1:] + route[:1])]
+    out = struct.pack("<iiiihhH", 7, *starts[0], FLOOR - (40 << 8), 0, 0, 2) + sector(0, 4, 160) + sector(4, 8, 0)
+    out += struct.pack("<H", len(walls)) + b"".join(walls)
+    out += struct.pack("<H", len(sprites)) + b"".join(sprites)
+    with open(sys.argv[1], "wb") as file:
+        file.write(out)
+    sys.exit(0)
 
 corners = [(-HALF, -HALF), (HALF, -HALF), (HALF, HALF), (-HALF, HALF)]   # clockwise with y down: the room is on the right
 sprites = []

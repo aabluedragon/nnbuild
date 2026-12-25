@@ -171,6 +171,8 @@ int mmulti_slotrtt(int slot);   // round trip time to that player, milliseconds
 unsigned mmulti_netcopies(void);   // small reliable packets sent again early, so far (enet.h)
 void mmulti_logslotstate(int slot, const char *why);
 void mmulti_sendpacket(int other, unsigned char *bufptr, int messleng);
+// A stream baseline can arrive independently of the game's tick inputs.
+void mmulti_sendkey(int other, const unsigned char *bufptr, int messleng);
 // The lane that may lose some (the state stream): one datagram, sent once.
 #define MMULTI_STREAM_MAX 1040
 void mmulti_sendstream(int other, const unsigned char *bufptr, int messleng);

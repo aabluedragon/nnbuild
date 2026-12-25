@@ -7,6 +7,27 @@
 //
 #include "netshared.h"
 
+// Both ENet games use [sender, command, transfer id, piece]. The separate
+// channel is negotiated with newer peers only. Resyncs need all earlier
+// player inputs to arrive first and always use the ordered game channel.
+static inline void NNB_EnetSendStatePiece(ENetPeer *peer, int gameChannel, int keyChannel, bool key,
+                                          uint8_t sender, uint8_t command, uint8_t id,
+                                          const uint8_t *piece, int len)
+{
+    if (!peer || len <= 0)
+        return;
+    ENetPacket *const packet = enet_packet_create(nullptr, 3 + len, ENET_PACKET_FLAG_RELIABLE);
+    if (!packet)
+        return;
+    packet->data[0] = sender;
+    packet->data[1] = command;
+    packet->data[2] = id;
+    memcpy(packet->data + 3, piece, len);
+    int const channel = key && peer->channelCount > (size_t)keyChannel ? keyChannel : gameChannel;
+    if (enet_peer_send(peer, channel, packet) < 0)
+        enet_packet_destroy(packet);
+}
+
 // Client NAT hole-punch: ask <masterAddr> to punch a hole toward <target> ("ip:port"),
 // then fire the returned request out our own game <socket> so the master learns our real
 // endpoint. enet_address_set_host (getaddrinfo) resolves IPv4 to IPv4-mapped; set_host_ip

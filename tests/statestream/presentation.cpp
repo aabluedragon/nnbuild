@@ -318,6 +318,20 @@ static void testFlight()
 
 static void testCameraEdge()
 {
+    // At a fresh Duke spawn the movement tick has not set the cached
+    // heights yet. On an elevator they may still describe a previous floor.
+    {
+        struct Player { int truecz, truefz, spritebridge; } player{0, 0, 0};
+        struct Body { int ceilingz, floorz; } body{-40960, 0};
+        assert(NNB_ClampPlayerViewZ(0, player, body, false, 1024) == 0);
+        player.truecz = -40960;
+        assert(NNB_ClampPlayerViewZ(2400, player, body, true, 1024) == 2400);
+        assert(NNB_ClampPlayerViewZ(2400, player, body, false, 1024) == -1024);
+        assert(NNB_ClampPlayerViewZ(-40960, player, body, false, 1024) == -39936);
+        player.spritebridge = 1;
+        assert(NNB_ClampPlayerViewZ(-40960, player, body, false, 1024) == -40960);
+    }
+
     // Base Fury on IOD2. A correction at tick 793 moved the predicted
     // player by (-187,140). Four pictures later, drawing was delayed by
     // 71 ms after reading input. Replay the two clocks on the same poses.
@@ -1893,6 +1907,21 @@ int main()
     NNB_AsyncCatchUp(&owed, 1, next, 655, 667, 32, read, send, Movement{});
     assert(sent == 22);
     assert(read(666).buttons == 1);
+
+    // During a join the host may get a second ahead without the client
+    // having run a tick yet. Its ordered rows are enough to consume the
+    // backlog in bounded batches. Do not steal a normal short input batch.
+    for (int t = next; t < 698; ++t)
+    {
+        read(t) = {4, 1};
+        NNB_AsyncOwedHostRow(&owed, 1, (Input const *)nullptr, read(t), (Input *)nullptr, Movement{});
+    }
+    NNB_AsyncCatchUp(&owed, 1, next, 667, 674, 32, read, send, Movement{});
+    assert(next == 667 && sent == 22);
+    NNB_AsyncCatchUp(&owed, 1, next, 667, 698, 32, read, send, Movement{});
+    assert(next == 683 && sent == 38);
+    NNB_AsyncCatchUp(&owed, 1, next, 667, 698, 32, read, send, Movement{});
+    assert(next == 698 && sent == 53 && owed.v[0] == 0);
 
     // A very old tick shares a ring slot with a newer host input. Never
     // send the newer movement or its one-shot buttons for the old tick.

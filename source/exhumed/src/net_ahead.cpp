@@ -33,22 +33,17 @@ static int Ahead_Me(void)
     return (unsigned)i < (unsigned)kMaxSprites ? i : -1;
 }
 
-// A key that does something to the world (use, fire, an item) in this
-// player's inputs not played yet; or a thing that lives near it (an item to
-// take, an enemy to hurt).
-static int Ahead_Triggered(int32_t from, int32_t to)
+static bool Ahead_Nearby()
 {
-    if (ExNet_AheadMine(from, to, kButtonOpen | kButtonFire))
-        return NNB_AHEAD_WHY_KEYS;
     int const me = Ahead_Me();
     if (me < 0)
-        return 0;
+        return false;
     spritetype const &at = sprite[me];
     for (int i = 0; i < kMaxSprites; i++)
         if (i != me && sprite[i].statnum > 0 && sprite[i].statnum < MAXSTATUS && sprite[i].statnum != 100 && sprite[i].lotag > 0
             && klabs(sprite[i].x - at.x) < 1280 && klabs(sprite[i].y - at.y) < 1280)
-            return NNB_AHEAD_WHY_NEAR;
-    return 0;
+            return true;
+    return false;
 }
 
 static void Ahead_Analyze(int smoothratio) { View_AheadAnalyze(smoothratio); }
@@ -103,7 +98,7 @@ bool ExNet_AheadTint(int r, int g, int b)
 }
 
 static nnb_aheadgame_t const g_exAhead = {
-    Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, Ahead_Triggered, Ahead_Analyze, Ahead_PlaySound,
+    Ahead_Save, Ahead_Restore, Ahead_Tick, Ahead_InputEnd, Ahead_RunTick, Ahead_Me, ExNet_AheadIntent, Ahead_Nearby, Ahead_Analyze, Ahead_PlaySound,
     nullptr, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, nullptr, nullptr, nullptr, Ahead_InputsSeen, Ahead_ShowTint,
     30, nullptr, nullptr,
 };
@@ -111,7 +106,7 @@ static nnb_aheadgame_t const g_exAhead = {
 // Right after a picture (the main loop): the second part of a run.
 void ExNet_AheadAfterPicture(void) { NNB_AheadAfterPicture(g_exAhead); }
 
-void ExNet_AheadFrame(void)
+void ExNet_AheadFrame(bool beforeDraw)
 {
     if (ExNet_AheadNotNow())
     {
@@ -123,5 +118,5 @@ void ExNet_AheadFrame(void)
         NNB_AheadHold();
         return;
     }
-    NNB_AheadFrame(g_exAhead);
+    NNB_AheadFrame(g_exAhead, beforeDraw ? NNBAheadPhase::BeforeDraw : NNBAheadPhase::Input);
 }

@@ -454,10 +454,48 @@ static int sv_readPortableScript(int fil)
     return ok ? 0 : 1;
 }
 
-int32_t G_LoadPlayer(int32_t spot)
+void G_ResetWorldInterpolations(void)
+{
+    g_interpolationCnt = 0;
+    startofdynamicinterpolations = 0;
+
+    for (int k = headspritestat[STAT_EFFECTOR]; k >= 0; k = nextspritestat[k])
+    {
+        switch (sprite[k].lotag)
+        {
+        case SE_31_FLOOR_RISE_FALL:
+            G_SetInterpolation(&sector[sprite[k].sectnum].floorz);
+            break;
+        case SE_32_CEILING_RISE_FALL:
+            G_SetInterpolation(&sector[sprite[k].sectnum].ceilingz);
+            break;
+        case SE_25_PISTON:
+        case SE_17_WARP_ELEVATOR:
+            G_SetInterpolation(&sector[sprite[k].sectnum].floorz);
+            G_SetInterpolation(&sector[sprite[k].sectnum].ceilingz);
+            break;
+        case SE_0_ROTATING_SECTOR:
+        case SE_5:
+        case SE_6_SUBWAY:
+        case SE_11_SWINGING_DOOR:
+        case SE_14_SUBWAY_CAR:
+        case SE_15_SLIDING_DOOR:
+        case SE_16_REACTOR:
+        case SE_26:
+        case SE_30_TWO_WAY_TRAIN:
+            Sect_SetInterpolation(SECT(k), true);
+            break;
+        }
+    }
+
+    G_BackupInterpolations();
+    for (int i = g_animateCount - 1; i >= 0; i--)
+        G_SetInterpolation(G_GetAnimationPointer(i));
+}
+
+int32_t G_LoadPlayer(int32_t spot, bool keepInterpolation)
 {
     bool const lateJoinSnapshot = (spot == LATEJOIN_SAVE_SPOT);
-    int32_t k;
     char fn[13];
     char mpfn[13];
     char *fnptr, *scriptptrs;
@@ -978,47 +1016,15 @@ int32_t G_LoadPlayer(int32_t spot)
                 }
         }
 
-        g_interpolationCnt = 0;
-        startofdynamicinterpolations = 0;
-
-        k = headspritestat[STAT_EFFECTOR];
-        while (k >= 0)
+        if (!keepInterpolation)
+            G_ResetWorldInterpolations();
+        else if (!g_localPredictionCheckpoint)
         {
-            switch (sprite[k].lotag)
-            {
-            case 31:
-                G_SetInterpolation(&sector[sprite[k].sectnum].floorz);
-                break;
-            case 32:
-                G_SetInterpolation(&sector[sprite[k].sectnum].ceilingz);
-                break;
-            case 25:
-                G_SetInterpolation(&sector[sprite[k].sectnum].floorz);
-                G_SetInterpolation(&sector[sprite[k].sectnum].ceilingz);
-                break;
-            case 17:
-                G_SetInterpolation(&sector[sprite[k].sectnum].floorz);
-                G_SetInterpolation(&sector[sprite[k].sectnum].ceilingz);
-                break;
-            case 0:
-            case 5:
-            case 6:
-            case 11:
-            case 14:
-            case 15:
-            case 16:
-            case 26:
-            case 30:
-                Sect_SetInterpolation(SECT(k), true);
-                break;
-            }
-
-            k = nextspritestat[k];
+            // A same-tick correction may have started a new door or lift.
+            // Existing bindings keep their previous sample until the next tick.
+            for (i = g_animateCount - 1; i >= 0; i--)
+                G_SetInterpolation(G_GetAnimationPointer(i));
         }
-
-        G_BackupInterpolations();
-        for (i = g_animateCount - 1; i >= 0; i--)
-            G_SetInterpolation(G_GetAnimationPointer(i));
 
         g_showShareware = 0;
         everyothertime = 0;

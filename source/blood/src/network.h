@@ -152,7 +152,9 @@ bool netAheadRestore(void);
 bool netAheadTick(bool bMine);
 int netAheadTickNow(void);
 int netAheadInputEnd(void);
-bool netAheadMine(int nFrom, int nTo);
+int netAheadIntent(int nFrom, int nTo);
+void netAheadFrame(bool beforeDraw = false);
+void netAheadAfterPicture(void);
 bool netAheadNotNow(void);   // the others go where they stood at tick <nAt>
 int netRewindAge(int nTick, int p);    // how old player <p>'s view was in its input of tick <nTick> (0 in lockstep)
 bool netLateJoinClient(void);   // a joining player: wait for the state of the match and load it

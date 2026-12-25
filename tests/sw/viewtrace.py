@@ -756,9 +756,90 @@ def mouse_queue_delay(frames, keys, path):
     return sorted(lags)
 
 
+def check_subway(path, out, host):
+    # Compare against a wall as drawn. A smooth world-space trace alone
+    # misses the player sliding off a car as it takes a bend.
+    poses, riders, start, frame, wall = [], [], None, None, None
+    with open(path) as trace:
+        for line in trace:
+            if not line.endswith("\n"):
+                break
+            p = line.split()
+            if p and p[0] == "F" and len(p) == 10:
+                frame = float(p[1]), complex(int(p[3]), int(p[4])), int(p[6]) / 65536
+                wall = None
+                if start is None:
+                    start = frame[0]
+            if wall and p and p[0] == "O" and len(p) == 5:
+                t, origin, edge = wall
+                relative = 6000 * (complex(int(p[2]), int(p[3])) - origin) / edge
+                if not (0 < relative.real < 6000 and 0 < relative.imag < 6000):
+                    out.append("visitor spawned outside the car")
+                    return False
+                riders.append((t, relative))
+            if frame is None or not p or p[0] != "E" or len(p) != 6:
+                continue
+            t, pos, yaw = frame
+            frame = None
+            if t < start + 900:  # the initial scripted look up and turn
+                continue
+            sector, x, y, x1, y1 = map(int, p[1:])
+            edge = complex(x1 - x, y1 - y)
+            if sector or abs(edge) < 5000:
+                out.append("lost the car or its wall")
+                return False
+            angle = math.atan2(edge.imag, edge.real) * 1024 / math.pi
+            wall = t, complex(x, y), edge
+            poses.append((t, 6000 * (pos - complex(x, y)) / edge, yaw - angle, angle))
+    if len(poses) < 100 or poses[-1][0] - poses[0][0] < 8000:
+        out.append("too few samples of the subway")
+        return False
+    steps = [(abs(b[1] - a[1]), abs((b[2] - a[2] + 1024) % 2048 - 1024))
+             for a, b in zip(poses, poses[1:]) if b[0] - a[0] < 50]
+    if not steps:
+        return False
+    distance, angle = map(max, zip(*steps))
+    turn = max(abs((p[3] - poses[0][3] + 1024) % 2048 - 1024) for p in poses)
+    out.append(f"subway peak relative step {distance:.1f} units, yaw {angle*360/2048:.2f} deg")
+    if host:
+        travel = [abs(b[1] - a[1]) for a, b in zip(riders, riders[1:]) if b[0] - a[0] < 50]
+        if len(travel) < 100:
+            out.append("missing visitor")
+            return False
+        out.append(f"visitor peak step {max(travel):.1f} units")
+        if max(travel) >= 12:
+            return False
+    return turn > 500 and distance < 12 and angle < 2
+
+
+def check_ride(frames, out):
+    # WWII GI E1L1 puts the first player on a landing craft. Ignore both
+    # ramps. At cruise the train moves 256 units in a 30 Hz tick, so a
+    # stationary rider should advance ~7.68 units/ms even during a key load.
+    start = frames[0][0]
+    ride = [f for f in frames if f[0] < start + 4500]
+    span = ride[-1][2] - ride[0][2]
+    if span < 12000:
+        out.append(f"incomplete landing craft ride ({span} units)")
+        return False
+    cruise = [f for f in ride if span * .20 < f[2] - ride[0][2] < span * .78]
+    speeds = [(b[2] - a[2]) / (b[0] - a[0]) for a, b in zip(cruise, cruise[1:]) if 3 < b[0] - a[0] < 40]
+    updates = [b[0] for a, b in zip(ride, ride[1:]) if b[7] > a[7]]
+    if len(speeds) < 20 or len(updates) < 50:
+        out.append("too few samples of vehicle movement or server ticks")
+        return False
+    gap = max(b - a for a, b in zip(updates, updates[1:]))
+    stalls = sum(v <= 0 for v in speeds)
+    out.append(f"landing craft median {statistics.median(speeds):.2f} peak {max(speeds):.2f} units/ms, "
+               f"{stalls}/{len(speeds)} stopped or reversed, longest tick gap {gap:.0f} ms")
+    return (5 < statistics.median(speeds) < 11 and min(speeds) >= 0 and max(speeds) < 20
+            and stalls <= len(speeds) * .03 and gap < 120)
+
+
 def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--steady-turn", "--check-turn", "--check-menu", "--check-rest",
-                                                "--check-mouse", "--check-walk", "--check-arc", "--fixed-turn", "--check-contact")]
+                                                "--check-mouse", "--check-walk", "--check-arc", "--fixed-turn", "--check-contact",
+                                                "--check-ride", "--check-subway", "--check-riders")]
     verbose = "-v" in sys.argv
     path = args[0]
     label = args[1] if len(args) > 1 else path
@@ -879,10 +960,12 @@ def main():
         failed_turn |= len(drift) != 2 or max(drift) > 1 or error > 1
         failed_turn |= len(turns) != 2 or turns[0][0] * turns[1][0] >= 0 or any(
             abs(angle) < 30 or back > 2.5 for angle, back in turns)
+    failed_ride = "--check-ride" in sys.argv and not check_ride(frames, out)
+    failed_subway = "--check-subway" in sys.argv and not check_subway(path, out, "--check-riders" in sys.argv)
     out.append(f"snaps {snaps} corrections {corr} hitches {hitches}")
     print(" | ".join(out))
     failed_walk = "--check-walk" in sys.argv and (not moving or repeated > 0)
-    return 1 if failed_turn or failed_walk else 0
+    return 1 if failed_turn or failed_walk or failed_ride or failed_subway else 0
 
 
 if __name__ == "__main__":

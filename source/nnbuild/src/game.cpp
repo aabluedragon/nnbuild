@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "duke3d.h"
 #include "nnboverhead.h"
 #include "viewtrace.h"
+#include "nnbtrainview.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbflight.h"
 #include "nnbstreamtiming.h"
@@ -3788,6 +3789,15 @@ static void G_ReadGLFrame(void)
 #endif
 
 static nnb_spritemotion_t s_netMotion;
+static nnb_trainview_t s_chaseCar;
+
+static int G_RemotePlayerRatio(int ratio, DukePlayer_t const &p)
+{
+    // On the host the walls and the rider already advance together.
+    if (myconnectindex == connecthead && NNB_TrainInSector(p.cursectnum) >= 0)
+        return ratio;
+    return s_netMotion.player(ratio, p.cursectnum, p.pos, p.opos);
+}
 
 void G_DrawRooms(int snum,int smoothratio)
 {
@@ -3834,12 +3844,16 @@ void G_DrawRooms(int snum,int smoothratio)
 
     if (videoGetRenderMode() < 3 && (ud.camerasect < 0 || ud.camerasect >= MAXSECTORS)) return;
 
-    G_DoInterpolations(smoothratio);
+    s_netMotion.begin(numplayers > 1 && ud.recstat != 2,
+                      movefifoplc, 1000. / REALGAMETICSPERSEC, smoothratio);
+    s_chaseCar = numplayers > 1 && snum == myconnectindex && p->over_shoulder_on && g_dukePredict.cursor > movefifoplc
+               ? nnb_trainview_t::capture(ud.camerasect) : nnb_trainview_t{};
+    // A listen server runs its own tick and view on the same clock.
+    // Only remote games receive their simulation steps over the network.
+    G_DoInterpolations(myconnectindex == connecthead ? smoothratio : s_netMotion.flight(smoothratio));
     G_AnimateCamSprite(smoothratio);
     G_DoConveyorInterp(smoothratio);
     G_InterpolateLights(smoothratio);
-    s_netMotion.begin(numplayers > 1 && ud.recstat != 2,
-                      movefifoplc, 1000. / REALGAMETICSPERSEC, smoothratio);
     NNB_AheadDrawBegin(smoothratio);   // what this player did, as the match will have it (zero ping)
 
     if (ud.camerasprite >= 0)
@@ -4014,9 +4028,6 @@ void G_DrawRooms(int snum,int smoothratio)
             ud.camerasect = sprite[camera].sectnum;
         }
         
-        ceilZ = actor[p->i].ceilingz;
-        floorZ = actor[p->i].floorz;
-
         if ((X_OnEventWithReturn(EVENT_DOQUAKE, p->i, snum, g_earthquakeTime)) && g_earthquakeTime > 0 && p->on_ground == 1)
         {
             ud.camerapos.z += 256-(((g_earthquakeTime)&1)<<9);
@@ -4027,11 +4038,9 @@ void G_DrawRooms(int snum,int smoothratio)
 
         if (camera >= 0)
             ud.cameraq16horiz = fix16_from_int(100+sprite[camera].shade);
-        else if (p->spritebridge == 0)
-        {
-            if (ud.camerapos.z < (p->truecz + (4<<8))) ud.camerapos.z = ceilZ + (4<<8);
-            else if (ud.camerapos.z > (p->truefz - (4<<8))) ud.camerapos.z = floorZ - (4<<8);
-        }
+        else
+            ud.camerapos.z = NNB_ClampPlayerViewZ(ud.camerapos.z, *p, actor[p->i],
+                                                   snum == myconnectindex && numplayers > 1, ZOFFSET6);
 
         // NNBuild: on a lift this player has started, the view rides it as it
         // is drawn (zero ping, NNB_AheadFloorMoved).
@@ -4084,12 +4093,13 @@ void G_DrawRooms(int snum,int smoothratio)
                             movefifoplc, g_dukePredict.cursor);
         if (snum == myconnectindex && viewtrace_file())
         {
+            NNB_TraceEdge(viewtrace_file(), ud.camerasect);
             for (int PLAYING_PLAYERS(op))
             {
                 if (op == myconnectindex)
                     continue;
                 DukePlayer_t const *const o = g_player[op].ps;   // as G_DoSpriteAnimations draws it
-                int const ratio = s_netMotion.player(smoothratio, o->cursectnum, o->pos, o->opos);
+                int const ratio = G_RemotePlayerRatio(smoothratio, *o);
                 viewtrace_other(o->opos.x + mulscale16(o->pos.x - o->opos.x, ratio),
                                 o->opos.y + mulscale16(o->pos.y - o->opos.y, ratio),
                                 o->opos.z + mulscale16(o->pos.z - o->opos.z, ratio));
@@ -6838,7 +6848,7 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
         {
             auto const *const ps = g_player[s->yvel].ps;
             int const ratio = ps == g_player[myconnectindex].ps ? smoothratio
-                : s_netMotion.player(smoothratio, ps->cursectnum, ps->pos, ps->opos);
+                : G_RemotePlayerRatio(smoothratio, *ps);
             t->x -= mulscale16(65536-ratio,ps->pos.x - ps->opos.x);
             t->y -= mulscale16(65536-ratio,ps->pos.y - ps->opos.y);
             t->z -= mulscale16(65536-ratio,ps->pos.z - ps->opos.z);
@@ -7060,14 +7070,9 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
                     if (p == screenpeek) // Let's only make the player we're peeking transparent.
                         t->cstat |= 2;
 
-                    if (screenpeek == myconnectindex && numplayers >= 2)
-                    {
-                        t->x = predictedPlayer.opos.x + mulscale16((int)(predictedPlayer.pos.x - predictedPlayer.opos.x), smoothratio);
-                        t->y = predictedPlayer.opos.y + mulscale16((int)(predictedPlayer.pos.y - predictedPlayer.opos.y), smoothratio);
-                        t->z = predictedPlayer.opos.z + mulscale16((int)(predictedPlayer.pos.z - predictedPlayer.opos.z), smoothratio) + (40 << 8);
-                        t->ang = fix16_to_int(predictedPlayer.oq16ang + mulscale16(((predictedPlayer.q16ang + 1024 - predictedPlayer.oq16ang) & 2047) - 1024, smoothratio));
-                        t->sectnum = predictedPlayer.cursectnum;
-                    }
+                    if (p == myconnectindex && screenpeek == p && numplayers >= 2)
+                        NNB_DrawLocalBody(*t, predictedPlayer.opos, predictedPlayer.pos, predictedPlayer.cursectnum,
+                                          predictedPlayer.oq16ang, predictedPlayer.q16ang, smoothratio, s_chaseCar, true);
                 }
 
                 if (ud.multimode > 1 && (display_mirror || screenpeek != p || s->owner == -1))
@@ -10146,7 +10151,7 @@ static void G_PrepareFrame()
     // What this player does to the world, run ahead of the match (zero ping,
     // net_ahead.cpp): before the picture, with the game as it is. (Before
     // the picture's place between two ticks is worked out: a run takes time.)
-    Net_AheadFrame();
+    Net_AheadFrame(true);
 
     // Collect any mouse events that arrived during prediction before the
     // camera previews them. The next input poll still owns these counts.
@@ -11881,6 +11886,12 @@ void G_PumpMatchDuringTransfer(void)
     // intervening tick while the host services a download.
     input_t const savedInput = netInput;
     netInput.q16avel = netInput.q16horz = 0;
+    // The late-join file offer can start from G_MoveLoop after the host
+    // queued an input and advanced its clock, but before the world ran it.
+    // Finish that tick before drawing or collecting another sample. A
+    // join would otherwise show the old tick twice, then skip the next one.
+    if (g_netAsyncMode && g_player[myconnectindex].movefifoend > movefifoplc)
+        G_MoveLoop();
     int frames = 0;
     while ((int32_t)(totalclock - ototalclock) >= TICSPERFRAME && frames++ < 8)
     {

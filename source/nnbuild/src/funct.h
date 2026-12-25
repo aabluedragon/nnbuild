@@ -94,7 +94,8 @@ extern int A_GetHitscanRange(int i);
 extern void ChangeToMenu(int cm);
 // extern void savetemp(const char *fn,int daptr,int dasiz);
 // extern int G_LoadSaveHeader(char spot,int32_t *vn,int32_t *ln,int32_t *psk,int32_t *numplr);
-extern int G_LoadPlayer(int spot);
+extern void G_ResetWorldInterpolations(void);
+extern int G_LoadPlayer(int spot, bool keepInterpolation = false);
 extern int G_SavePlayer(int spot);
 extern int menutext_(int x,int y,int s,int p,const char *t,int bits);
 #define menutext(x,y,s,p,t) menutext_(x,y,s,p,OSD_StripColors(menutextbuf,t),10+16)

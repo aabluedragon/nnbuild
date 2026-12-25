@@ -37,6 +37,7 @@
 #   NNB_NAM   folder with NAM.GRP and GAME.CON
 #   NNB_WW2GI folder with WW2GI.GRP
 #   NNB_BIN   the program (default: nnbuild in this source tree)
+#   NNB_HOST_BIN   optional different host build to check version compatibility
 #   WORK      where runs go (default $TMPDIR/nnb-statestream)
 #   SECS      how long the player stays (default 30)
 #   HOSTOPT   more options for the host (--lockstep, --staterate 20, say)
@@ -138,7 +139,7 @@ run() {   # <game> <mode>
     esac
     env="$env NNB_STREAMLOG=1"
     ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((duration + 15)) \
-        env NNB_STREAMLOG=1 "$B" -usecwd $ma "${host[@]:0:2}" $hostopt "${host[@]:2}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/host/status" ) &
+        env NNB_STREAMLOG=1 "${NNB_HOST_BIN:-$B}" -usecwd $ma "${host[@]:0:2}" $hostopt "${host[@]:2}" < /dev/null > out.txt 2>&1; echo "exit $?" > "$T/host/status" ) &
     local hostjob=$! jobs="" i
     sleep 8
     for i in $(seq 1 ${OTHERS:-0}); do
