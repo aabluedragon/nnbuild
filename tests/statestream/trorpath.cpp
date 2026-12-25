@@ -1,6 +1,6 @@
-// Regression test for projectile catch-up across direct and multi-hop
-// YAX/TROR transitions. The close samples must still snap at the portal, and
-// an ordinary non-YAX sector change must keep normal easing.
+// Regression tests for attack timing and projectile catch-up across direct
+// and multi-hop YAX/TROR transitions. Close samples still snap at the portal.
+// An ordinary sector change keeps normal easing.
 #include "build.h"
 #include "nnbzeroping.h"
 
@@ -24,6 +24,78 @@ int32_t cansee(int32_t, int32_t, int32_t, int16_t, int32_t x, int32_t, int32_t, 
 static int const linkedA = 1, linkedB = 2;
 
 uint32_t timerGetTicks(void) { return 100; }
+
+// An attack can outlive its trigger and its last slice of prediction time.
+// Use a synthetic game clock to make a one-frame stall reproducible without
+// a slow machine or a particular map.
+int16_t numwalls;
+walltype *wall;
+tspriteptr_t tsprite;
+int32_t spritesortcnt, maxspritesonscreen = MAXSPRITESONSCREEN;
+uint32_t g_nnbStateLoads;
+static double testClock;
+double timerGetFractionalTicks(void) { return testClock; }
+void timerUpdateClock(void) {}
+
+static void checkDelayedAttack()
+{
+    auto &a = NNB_Ahead();
+    static int32_t first, end, localTicks;
+    static bool stall;
+    nnb_aheadgame_t g = {};
+    g.me = [] { return 0; };
+    g.tick = [] { return first; };
+    g.inputEnd = [] { return end; };
+    g.runTick = [](bool mine) {
+        if (mine)
+            ++localTicks;
+        else if (stall)
+            testClock += 86;
+        return true;
+    };
+    g.save = g.restore = [] { return true; };
+    g.analyze = [](int) {};
+    g.intent = [](int32_t, int32_t) { return 0; };
+    g.catchingUp = [](int32_t, int32_t) { return false; };
+    g.inputsSeen = []() -> uint32_t { return 1; };
+    g.ticksPerSecond = 30;
+    g_nnbAhead = 0;
+    for (int i = 0; i < 2; ++i)
+    {
+        NNB_AheadReset();
+        first = 508;
+        end = 515;
+        localTicks = 0;
+        stall = i == 0;
+        a.runFrom = 506;
+        a.runTo = a.runInputEnd = 513;
+        a.actionUntil = end + (stall ? 0 : 4);
+        a.actionRuns = 1;
+        a.avgMs = 6;
+        a.spentMs = 0;
+        a.spentSince = timerGetTicks();
+        NNB_AheadFrame(g, NNBAheadPhase::AfterDraw);
+        assert(a.half == !stall && !localTicks && a.actionRuns == 1);
+        // Either the first part overran or a packet invalidated it before
+        // the next picture. No attack was shown yet in either case.
+        ++g_nnbStateLoads;
+        NNB_AheadAfterPicture(g);
+        assert(!a.half && a.deferredInputEnd == end && a.actionRuns == 1);
+        stall = false;
+        a.spentMs = 1000;
+        first += 4;
+        end += 4;
+        NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
+        assert(localTicks == end - first && !a.half && a.deferredInputEnd == -1);
+        if (end == a.actionUntil)
+            assert(a.actionRuns == 0);
+        NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
+        assert(localTicks == end - first);
+    }
+    NNB_AheadReset();
+    a.game = nullptr;
+    g_nnbAhead = 1;
+}
 
 int32_t yax_getneighborsect(int32_t x, int32_t y, int32_t sect, int32_t cf)
 {
@@ -145,6 +217,7 @@ static void checkLaunch()
 static void checkComparisonBudget()
 {
     auto &a = NNB_Ahead();
+    assert(!NNB_AheadRetryAction(a, 0));
     nnb_aheadgame_t game = {};
     game.ticksPerSecond = 40;
     game.intent = [](int32_t t, int32_t) -> int {
@@ -163,7 +236,21 @@ static void checkComparisonBudget()
     assert(budget(22) == 50 && budget(22, true) == 50);
     a.deferredInputEnd = 22;
     assert(!budget(22));
+    a.actionUntil = 22;
+    assert(NNB_AheadRetryAction(a, 22) && NNB_AheadRetryAction(a, 24));
+    assert(!NNB_AheadRetryAction(a, 21));
+    assert(!NNB_AheadRetryAction(a, 22 + NNB_AHEAD_CARRY));
+    a.actionUntil = 21;
+    assert(!NNB_AheadRetryAction(a, 23));
+    a.halfInputEnd = 22;
     a.deferredInputEnd = -1;
+    a.half = a.haveWithout = true;
+    NNB_AheadDiscardHalf(a);
+    assert(!a.half && !a.haveWithout && a.splitInterrupted && a.deferredInputEnd == -1);
+    a.splitInterrupted = false;
+    a.actionUntil = -1;
+    a.deferredInputEnd = -1;
+    assert(!NNB_AheadRetryAction(a, 23));
     game.worldView = [] { return true; };
     assert(!budget(23));
     game.worldView = nullptr;
@@ -175,6 +262,7 @@ static void checkComparisonBudget()
 int main()
 {
     checkComparisonBudget();
+    checkDelayedAttack();
     checkLaunch();
     sprite[3].picnum = 42;
     nnb_zppoint_t portal[2] = { { 100, 100, 1000, 1, 0 }, { 101, 100, 1001, 2, 0 } };

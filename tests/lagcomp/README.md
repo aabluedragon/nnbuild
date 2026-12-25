@@ -62,6 +62,11 @@ This holds the first firing input while the host substitutes empty rows.
 The rocket must continue from its existing position when the host assigns
 the click to a later tick.
 
+Use `PR_SCRIPT=throw` with `duke` or `rr` to check three throws and their
+server confirmations. Duke uses the same open lane as the rocket test.
+Set `PR_THROW_LEVEL=1` to repeat it in Hollywood Holocaust, where a bomb
+can bounce back and kill the tester. Redneck uses its first level.
+
 ## Using a keycard while moving
 
 Use the wall command above with `PR_SCRIPT=card`. The client walks toward

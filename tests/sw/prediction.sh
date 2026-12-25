@@ -23,6 +23,7 @@
 #   PR_JITTER   up to this many milliseconds more for each packet, default 0
 #   PR_LOSS     percentage of packets dropped each way, default 0
 #   PR_FPS      r_maxfps on the measured side, default 240 (0: uncapped)
+#   PR_THROW_LEVEL 1: use Duke E1L1 for the throw test instead of the open firing lane
 #   PR_TAPS     use 5 ms presses for the Duke wall test and require one shot per press
 #   PR_TAP_GAP seconds between releasing and pressing again in the Duke wall test (default 1)
 #   PR_MAP      path to a user map for Blood, Duke, Ion Fury or Redneck
@@ -229,8 +230,14 @@ if [[ ${PR_SCRIPT:-keys} == subway || ${PR_SCRIPT:-keys} == swing ]]; then
 fi
 if [[ ${PR_SCRIPT:-keys} == throw ]]; then
     if [[ ( $which != duke && $which != rr ) || $ROLE != player || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
-        echo "Use PR_SCRIPT=throw with duke or rr on the first level and a stationary host" >&2
+        echo "Use PR_SCRIPT=throw with duke or rr and a stationary host" >&2
         exit 2
+    fi
+    # In E1L1 a pipe bomb can bounce back and kill its owner before the
+    # last throw. The dropped pickup even shares the projectile's tile.
+    if [[ $which == duke && ${PR_THROW_LEVEL:-0} == 0 ]]; then
+        PR_MAP="$WORK/duke-throw.map"
+        python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" --launch || exit 2
     fi
     SECONDS_RUN=${PR_SECONDS:-26}
     PR_HOSTOPT=${PR_HOSTOPT:---zeroping=all}

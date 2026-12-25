@@ -173,6 +173,10 @@ compare both pairs of positions at the current fraction in this case.
 The control case advances both the tick and the input deadline.
 
 The transfer test uses a temporary file in the working directory.
+The projectile test (`trorpath.cpp`) also runs the shared prediction loop
+with a simulated clock. It interrupts an attack once with an 86 ms delay
+and once by replacing the game state between frames. Each case must keep
+the remaining launch attempt and replay the player's input exactly once.
 
 ```sh
 c++ -std=c++14 -Isource/glue tests/statestream/presentation.cpp -o /tmp/nnb-presentation

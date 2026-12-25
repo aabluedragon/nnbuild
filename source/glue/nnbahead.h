@@ -402,6 +402,7 @@ static inline nnb_ahead_t &NNB_Ahead()
         for (auto &t : a->held) t = -1;
         for (auto &t : a->bornPic) t = -1;
         a->runFrom = a->runTo = a->runInputEnd = -1;
+        a->deferredInputEnd = a->actionUntil = -1;
         a->quoteNum = -1;
         a->log = getenv("NNB_AHEADLOG") ? atoi(getenv("NNB_AHEADLOG")) : 0;
     }
@@ -1962,6 +1963,26 @@ static inline bool NNB_AheadHalfStill(nnb_ahead_t const &a, nnb_aheadgame_t cons
     return from == a.halfFrom && fields == a.halfFields && g_nnbStateLoads == a.halfLoads && g.inputsSeen && g.inputsSeen() == a.halfSeen;
 }
 
+static inline void NNB_AheadDiscardHalf(nnb_ahead_t &a)
+{
+    if (a.log)
+        fprintf(stderr, "ahead: first part of ticks %d to %d left (the match moved on) at %u ms\n", (int)a.halfFrom, (int)a.halfTo, (unsigned)timerGetTicks());
+    a.half = a.haveWithout = false;
+    a.splitInterrupted = true;
+    if (a.halfInputEnd <= a.actionUntil)
+        a.deferredInputEnd = a.halfInputEnd;
+}
+
+// A throw can leave the hand several ticks after the trigger was
+// released. If its comparison missed a frame, reserve a complete pass
+// before the real projectile overtakes it. The next completed pass clears
+// deferredInputEnd. Do not retry stale work after a long pause.
+static inline bool NNB_AheadRetryAction(nnb_ahead_t const &a, int32_t inputEnd)
+{
+    return a.deferredInputEnd >= 0 && a.deferredInputEnd <= a.actionUntil
+        && inputEnd >= a.deferredInputEnd && inputEnd - a.deferredInputEnd < NNB_AHEAD_CARRY;
+}
+
 // A comparison has no visible effects yet. If it stalls, keep the last
 // complete pose and let the match advance before doing a second simulation.
 // Never skip a new press, a moving view or the last update a pose can cover.
@@ -2049,6 +2070,10 @@ static inline void NNB_AheadRunPart(nnb_ahead_t &a, nnb_aheadgame_t const &g, in
         fprintf(stderr, "Zero ping: the run ahead could not take the match's state back\n");
         return;
     }
+    // A comparison that was interrupted, or whose inputs changed during
+    // the draw, did not deliver an action and cannot use up a launch pass.
+    if (a.actionRuns > 0 && inputEnd <= a.actionUntil)
+        --a.actionRuns;
     NNB_AheadGive(a, fields);
     NNB_AheadHandOver(a);
     a.shown = a.numTs[1] || a.numSect || a.numWall || a.numTouched || a.numHeld ||
@@ -2085,19 +2110,16 @@ static inline void NNB_AheadAfterPicture(nnb_aheadgame_t const &g)
     a.ranSincePicture = false;
     if (a.half)
     {
-        a.half = false;
         int const fields = NNB_ZpShown() & (NNB_ZPF_ENVIRONMENT | NNB_ZPF_PROJECTILES);
         int32_t const from = g.tick();
         if (NNB_AheadHalfStill(a, g, from, fields))
         {
+            a.half = false;
             a.splitInterrupted = false;
             NNB_AheadRunPart(a, g, from, a.halfTo, a.halfInputEnd, fields, 2);
             return;
         }
-        if (a.log)
-            fprintf(stderr, "ahead: first part of ticks %d to %d left (the match moved on) at %u ms\n", (int)a.halfFrom, (int)a.halfTo, (unsigned)timerGetTicks());
-        a.haveWithout = false;
-        a.splitInterrupted = true;
+        NNB_AheadDiscardHalf(a);
     }
     if (a.startAfterPicture)
     {
@@ -2146,11 +2168,7 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     {
         if (NNB_AheadHalfStill(a, g, from, fields))
             return;
-        if (a.log)
-            fprintf(stderr, "ahead: first part of ticks %d to %d left (the match moved on) at %u ms\n", (int)a.halfFrom, (int)a.halfTo, (unsigned)timerGetTicks());
-        a.half = false;
-        a.haveWithout = false;
-        a.splitInterrupted = true;
+        NNB_AheadDiscardHalf(a);
     }
     if (a.putOff)
     {
@@ -2185,13 +2203,14 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     if (why == NNB_AHEAD_WHY_USE && from < a.runTo)
         why = a.runTo < to ? g.intent(a.runTo, to) : 0;
     bool const activating = why == NNB_AHEAD_WHY_USE;
+    bool const retryAction = NNB_AheadRetryAction(a, inputEnd);
     if (why == NNB_AHEAD_WHY_KEYS)
     {
         if (inputEnd > a.actionUntil)
             a.actionRuns = 5;
         a.actionUntil = inputEnd + max(1, g.ticksPerSecond / 3);
     }
-    bool const awaitingAction = a.actionUntil > 0 && inputEnd <= a.actionUntil;
+    bool const awaitingAction = retryAction || (a.actionUntil > 0 && inputEnd <= a.actionUntil);
     // The local movement predictor already turns the view. Nearby actors
     // only warrant two extra world simulations if we could move into them.
     // Previously a turn beside a decoration could stall Fury for 50 ms.
@@ -2224,7 +2243,7 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     // late, and moving about and aiming went in fits; at a screen's rate of
     // 120 or 144 a second, a picture was missed at every run.
     bool const retry = a.deferredInputEnd >= 0 && inputEnd >= a.deferredInputEnd && inputEnd - a.deferredInputEnd < 2;
-    if (!viewIsRuns && !activating && a.runInputEnd >= 0 && from >= a.runFrom && (retry || inputEnd - a.runInputEnd == 1)
+    if (!viewIsRuns && !activating && !retryAction && a.runInputEnd >= 0 && from >= a.runFrom && (retry || inputEnd - a.runInputEnd == 1)
         && !(g.intent(inputEnd - 1, inputEnd) == NNB_AHEAD_WHY_KEYS &&
              (inputEnd < 2 || g.intent(inputEnd - 2, inputEnd - 1) != NNB_AHEAD_WHY_KEYS)))
         return;
@@ -2260,7 +2279,8 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
                 break;
             }
     bool const refreshView = worldView && (a.runInputEnd < 0 || inputEnd - a.runInputEnd >= 2);
-    bool const priority = budgetPct > 0 && (activating || (awaitingAction && a.actionRuns > 0) || refreshFlight || refreshView);
+    bool const priority = budgetPct > 0 && (activating || retryAction || (awaitingAction && a.actionRuns > 0)
+                                            || refreshFlight || refreshView);
     if (overBudget && !priority)
     {
         a.skipped++;
@@ -2291,7 +2311,7 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
         ? activating || awaitingAction || a.numFlights || a.numHeld || (active && !overBudget && (inputEnd & 1) == 0)
         : (active || (viewIsRuns && !worldView));
     bool const twoParts = compare && (fields & NNB_ZPF_ENVIRONMENT) && g.inputsSeen && !viewIsRuns && !onePart
-                          && !a.splitInterrupted && !launching && !(overBudget && priority && !activating) && a.avgMs >= NNB_AHEAD_SPLIT_MS;
+                          && !a.splitInterrupted && !retryAction && !launching && !(overBudget && priority && !activating) && a.avgMs >= NNB_AHEAD_SPLIT_MS;
     if (twoParts)
     {
         // A long comparison started immediately after presentation often
@@ -2307,8 +2327,6 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     }
     a.splitInterrupted = false;
     a.startAfterPicture = false;
-    if (priority && awaitingAction && a.actionRuns > 0)
-        --a.actionRuns;
     NNB_AheadRunPart(a, g, from, to, inputEnd, fields, twoParts ? 1 : 0, compare, activating);
     if (a.log >= 3)   // testing aid: what is touched, by tile, once a second
     {
