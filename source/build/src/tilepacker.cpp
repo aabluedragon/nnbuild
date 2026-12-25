@@ -14,7 +14,10 @@ typedef struct TreeNode
 {
     struct TreeNode *pParent, *pChild0, *pChild1;
     TileRect rect;
-    uint32_t maxSide;
+    // Heap priority is the longer side. In the tree, track the largest
+    // square in any free leaf. Width and height can come from different
+    // leaves such as a wide horizontal strip and a tall vertical one.
+    uint32_t sideLimit;
     uint32_t tileUID;
 } TreeNode;
 
@@ -44,7 +47,7 @@ static void maxheap_bubbleUp(uint32_t nodeIndex)
         }
 
         uint32_t parentIndex = (nodeIndex-1)/2;
-        if (nodes[parentIndex].maxSide >= nodes[nodeIndex].maxSide)
+        if (nodes[parentIndex].sideLimit >= nodes[nodeIndex].sideLimit)
         {
             return;
         }
@@ -71,12 +74,12 @@ static void maxheap_bubbleDown(uint32_t nodeIndex)
 
         uint32_t rightChildIndex = largestChildIndex+1;
         if (rightChildIndex < heapNodes &&
-            nodes[rightChildIndex].maxSide > nodes[largestChildIndex].maxSide)
+            nodes[rightChildIndex].sideLimit > nodes[largestChildIndex].sideLimit)
         {
             largestChildIndex = rightChildIndex;
         }
 
-        if (nodes[largestChildIndex].maxSide <= nodes[nodeIndex].maxSide)
+        if (nodes[largestChildIndex].sideLimit <= nodes[nodeIndex].sideLimit)
         {
             return;
         }
@@ -152,7 +155,7 @@ static TreeNode* kdtree_reserveNode(TreeNode *pParent,
                                 (TreeNode*) pChild0,
                                 (TreeNode*) pChild1,
                                 rectangle,
-                                rectangle.width >= rectangle.height ? rectangle.width : rectangle.height,
+                                rectangle.width < rectangle.height ? rectangle.width : rectangle.height,
                                 tileUID};
     return &nodes[treeStart];
 }
@@ -162,11 +165,13 @@ static char kdtree_add(uint32_t treeIndex, TreeNode *pNode)
     // A successful placement splits one free leaf into two.
     if (heapNodes + 2 > treeStart)
         return false;
+    uint32_t const side = pNode->rect.width < pNode->rect.height ? pNode->rect.width : pNode->rect.height;
     TreeNode *pCurrentNode = nodes+NUM_NODES-treeIndex-1;
     while (true)
     {
-        // is this node large enough to contain the currentNode?
-        if (pCurrentNode->rect.width >= pNode->rect.width &&
+        // A fitting rectangle must also fit its inscribed square.
+        if (pCurrentNode->sideLimit >= side &&
+            pCurrentNode->rect.width >= pNode->rect.width &&
             pCurrentNode->rect.height >= pNode->rect.height)
         {
             if (pCurrentNode->tileUID != (uint32_t) -1)
@@ -248,8 +253,11 @@ static char kdtree_add(uint32_t treeIndex, TreeNode *pNode)
         TileRect const &b = branch->pChild1->rect;
         uint32_t const width = a.width > b.width ? a.width : b.width;
         uint32_t const height = a.height > b.height ? a.height : b.height;
-        if (width == branch->rect.width && height == branch->rect.height)
+        uint32_t const square = branch->pChild0->sideLimit > branch->pChild1->sideLimit
+                              ? branch->pChild0->sideLimit : branch->pChild1->sideLimit;
+        if (width == branch->rect.width && height == branch->rect.height && square == branch->sideLimit)
             break;
+        branch->sideLimit = square;
         branch->rect.width = width;
         branch->rect.height = height;
     }
@@ -291,7 +299,7 @@ void tilepacker_initTilesheet(uint32_t tilesheetID, uint32_t tilesheetWidth, uin
                                       (TreeNode*) 0,
                                       (TreeNode*) 0,
                                       {0, 0, tilesheetWidth, tilesheetHeight},
-                                      tilesheetWidth >= tilesheetHeight ? tilesheetWidth : tilesheetHeight,
+                                      tilesheetWidth < tilesheetHeight ? tilesheetWidth : tilesheetHeight,
                                       (uint32_t) -1}; // use the maximum uint32_t to indicate this node is empty space
 }
 

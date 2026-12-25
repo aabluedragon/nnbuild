@@ -10249,7 +10249,7 @@ static void PolymostDrawMasks(int32_t numSprites)
         }
     }
 
-    polymost_setClamp(0);
+    polymost_endSpritePass();
 
     int32_t numMaskWalls = maskwallcnt;
     maskwallcnt = 0;
@@ -10559,7 +10559,7 @@ killsprite:
 
 #ifdef USE_OPENGL
         if (isPolymost)
-            polymost_setClamp(0);
+            polymost_endSpritePass();
 #endif
         debugmask_add(maskwall[maskwallcnt], thewall[maskwall[maskwallcnt]]);
         renderDrawMaskedWall(maskwallcnt);
@@ -10587,7 +10587,7 @@ killsprite:
     if (isPolymost)
     {
         glDepthMask(GL_TRUE);
-        polymost_setClamp(0);
+        polymost_endSpritePass();
     }
 #endif
 

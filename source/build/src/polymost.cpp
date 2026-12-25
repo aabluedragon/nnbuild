@@ -122,7 +122,9 @@ static GLint drawpolyVertsOffset = 0;
 static GLint drawpolyVertsCnt = 0;
 static int32_t drawpolyVertsSubBufferIndex = 0;
 static GLsync drawpolyVertsSync[3] = { 0 };
-static float defaultDrawpolyVertsArray[MAX_DRAWPOLY_VERTS*5];
+// A single clipped surface can produce several independent triangle fans.
+static constexpr int kStripVertices = 192;
+static float defaultDrawpolyVertsArray[kStripVertices*5];
 static float* drawpolyVerts = defaultDrawpolyVertsArray;
 
 // NNBuild -- per-vertex shading from a light field (PowerSlave's Kex
@@ -862,13 +864,24 @@ void polymost_setVisibility(float visibility)
     glUniform1f(polymost1VisFactorLoc, polymost1VisFactor);
 }
 
+// Indexed art uses the shade table for distance. Restore GL fog on the
+// next material that needs it or at the end of the current world/sprite pass.
+static bool restoreIndexedFog;
+
 void polymost_setFogEnabled(char fogEnabled)
 {
+    restoreIndexedFog = false;
     if (gl.currentShaderProgramID != polymost1CurrentShaderProgramID || fogEnabled == polymost1FogEnabled)
         return;
 
     polymost1FogEnabled = fogEnabled;
     glUniform1f(polymost1FogEnabledLoc, polymost1FogEnabled);
+}
+
+static void polymost_restoreFog()
+{
+    if (restoreIndexedFog)
+        polymost_setFogEnabled(true);
 }
 
 void polymost_useColorOnly(char useColorOnly)
@@ -3234,6 +3247,20 @@ static void polymost_identityrotmat(void)
     }
 }
 
+// Sprites in a run share the camera matrix. Models and voxels have their
+// own matrices, so finish the run before handing off to either renderer.
+static void polymost_endPlanePass()
+{
+    polymost_restoreFog();
+    polymost_identityrotmat();
+}
+
+void polymost_endSpritePass()
+{
+    polymost_endPlanePass();
+    polymost_setClamp(0);
+}
+
 static void polymost_polyeditorfunc(vec2f_t const * const dpxy, int n)
 {
     if (!doeditorcheck || n < 3)
@@ -3310,7 +3337,7 @@ void polymost_bufferVert(vec3f_t const v, vec2f_t const t)
 }
 
 #ifdef __EMSCRIPTEN__
-extern "C" int nnb_web_drawPoly(unsigned buffer, int first, int count, float const *vertices);
+extern "C" int nnb_web_drawPoly(unsigned buffer, int mode, int first, int count, float const *vertices);
 #endif
 
 void polymost_finishBufferedDrawing(int mode)
@@ -3324,9 +3351,9 @@ void polymost_finishBufferedDrawing(int mode)
     if (!persistentStreamBuffer)
     {
 #if defined(__EMSCRIPTEN__)
-        if (mode == GL_TRIANGLE_FAN && !kexColorsEnabled && !polymost1FogEnabled &&
+        if ((mode == GL_TRIANGLE_FAN || mode == GL_TRIANGLES) && !kexColorsEnabled && !polymost1FogEnabled &&
             gl.currentShaderProgramID == polymost1BasicShaderProgramID &&
-            nnb_web_drawPoly(drawpolyVertsID, drawpolyVertsOffset, drawpolyVertsCnt, drawpolyVerts))
+            nnb_web_drawPoly(drawpolyVertsID, mode, drawpolyVertsOffset, drawpolyVertsCnt, drawpolyVerts))
         {
             drawpolyVertsOffset += drawpolyVertsCnt;
             drawpolyVertsCnt = 0;
@@ -3409,7 +3436,8 @@ void polymost_finishBufferedDrawing(int mode)
 // point, and the view rotation undone puts it in the world.  A Build slope is
 // still a plane, so intersect its exact equation with that ray directly.
 static int32_t polymost_kexVertexShade(float sx, float sy);
-static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_t method);
+struct PolymostStrips;
+static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_t method, PolymostStrips *strips = nullptr);
 // Defined with the other slope helpers below; the light-field unprojection
 // needs their unrounded plane equation here.
 float fgetceilzofslope(usectorptr_t sec, float dax, float day);
@@ -3982,7 +4010,44 @@ static int polymost_kexVertexColor(float sx, float sy, float color[3])
         && polymost_kexColorAt(wx, wy, wz, color);
 }
 
-static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_t method)
+static void polymost_endSurface()
+{
+    polymost_useDetailMapping(false);
+    polymost_useGlowMapping(false);
+    polymost_npotEmulation(false, 1.f, 0.f);
+}
+
+// domost clips one plane with fixed UVs and render state. Submit its strips
+// together, without carrying a pending draw across a surface change.
+// Keep the original fan order and the exact positions of shared clip edges.
+struct PolymostStrips
+{
+    bool active = false;
+    vec2f_t scale;
+
+    void submit()
+    {
+        polymost_startBufferedDrawing(drawpolyVertsCnt);
+        // The persistent buffer is write-only. Assemble shared fan vertices
+        // in ordinary memory first, then write one contiguous range after
+        // startBufferedDrawing has waited for a free sub-buffer.
+        if (persistentStreamBuffer)
+            Bmemcpy(drawpolyVerts + drawpolyVertsOffset * 5, defaultDrawpolyVertsArray,
+                    drawpolyVertsCnt * 5 * sizeof(float));
+        polymost_finishBufferedDrawing(GL_TRIANGLES);
+    }
+
+    ~PolymostStrips()
+    {
+        if (!active)
+            return;
+        submit();
+        polymost_endSurface();
+        restoreIndexedFog = !nofog;
+    }
+};
+
+static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_t method, PolymostStrips *strips)
 {
     if (doeditorcheck && editstatus)
         polymost_polyeditorfunc(dpxy, n);
@@ -4091,6 +4156,36 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
 
     int const npoints = j;
 
+    auto appendStrip = [&]()
+    {
+        if (drawpolyVertsCnt + (npoints - 2) * 3 > kStripVertices)
+            strips->submit();
+        for (int i = 0; i < npoints; ++i)
+        {
+            if (i > 2)
+            {
+                // Expand (0, i-1, i) using the transformed vertices already in the stream.
+                int const base = drawpolyVertsCnt - (i - 2) * 3;
+                float *const next = defaultDrawpolyVertsArray + drawpolyVertsCnt * 5;
+                Bmemcpy(next, defaultDrawpolyVertsArray + base * 5, sizeof(float) * 5);
+                Bmemcpy(next + 5, next - 5, sizeof(float) * 5);
+                drawpolyVertsCnt += 2;
+            }
+            float const r = 1.f / dd[i];
+            float *const v = defaultDrawpolyVertsArray + drawpolyVertsCnt++ * 5;
+            v[0] = (px[i] - ghalfx) * r * grhalfxdown10x;
+            v[1] = (ghalfy - py[i]) * r * grhalfxdown10;
+            v[2] = r * (1.f / 1024.f);
+            v[3] = uu[i] * r * strips->scale.x;
+            v[4] = vv[i] * r * strips->scale.y;
+        }
+    };
+    if (strips && strips->active)
+    {
+        appendStrip();
+        return;
+    }
+
     if (skyclamphack) method |= DAMETH_CLAMPED;
 
     if (glinfo.debugoutput && r_polymostDebug >= 3)
@@ -4131,6 +4226,8 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
     // just submit the geometry and don't mess with textures.
     if (videoGetRenderMode() == REND_POLYMOST)
     {
+        if (!(pth->flags & PTH_INDEXED) || polymost_usetileshades() == TS_TEXTURE)
+            polymost_restoreFog();
         polymost_bindPth(pth);
 
         //POGOTODO: I could move this into bindPth
@@ -4455,9 +4552,18 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
     }
     else
     {
-        polymost_startBufferedDrawing(npoints);
-
         vec2f_t const scale = { 1.f / tsiz2.x * hacksc.x, 1.f / tsiz2.y * hacksc.y };
+        if (strips && !kexColorsEnabled && drawpolyVertsBufferLength >= kStripVertices &&
+            (pth->flags & PTH_INDEXED) && !pth->hicr && waloff[globalpicnum] && !fullbright_pass &&
+            !skyzbufferhack && !drawpoly_srepeat && !drawpoly_trepeat && !polymost_kexVertexLight &&
+            !editstatus && videoGetRenderMode() == REND_POLYMOST)
+        {
+            strips->active = true;
+            strips->scale = scale;
+            appendStrip();
+            return;
+        }
+        polymost_startBufferedDrawing(npoints);
         for (bssize_t i = 0; i < npoints; ++i)
         {
             float const r = 1.f / dd[i];
@@ -4496,9 +4602,7 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
         return;
     }
 
-    polymost_useDetailMapping(false);
-    polymost_useGlowMapping(false);
-    polymost_npotEmulation(false, 1.f, 0.f);
+    polymost_endSurface();
 
     if (pth->hicr)
     {
@@ -4529,8 +4633,8 @@ static void polymost_drawpoly(vec2f_t const* const dpxy, int32_t const n, int32_
         // restore palette usage if we were just rendering a non-indexed color texture
         polymost_usePaletteIndexing(true);
     }
-    else if (!nofog)
-        polymost_setFogEnabled(true);
+    else
+        restoreIndexedFog = !nofog;
 
     if (!buildgl_samplerObjectsEnabled())
     {
@@ -4847,6 +4951,7 @@ static void polymost_domost(float x0, float y0, float x1, float y1, float y0top 
     float spx[4];
     int32_t  spt[4];
     int firstnode = vsp_start(dm0.x);
+    PolymostStrips strips;
 
     for (bssize_t newi, i=firstnode; i; i=newi)
     {
@@ -4995,6 +5100,28 @@ skip: ;
             glColor4f(1.f, 1.f, 1.f, 1.f);
 #endif
 
+            // The clipping cases below share one ordered strip description.
+            // A TROR visibility pass only needs its top and bottom edges.
+            enum StripShape { Quad, LeftTriangle, RightTriangle };
+            auto drawStrip = [&](float cy0, float cy1, float fy0, float fy1, StripShape shape)
+            {
+#ifdef YAX_ENABLE
+                if (g_nodraw)
+                {
+                    if (yax_drawcf != -1 && yax_holencf[yax_drawcf] < VSPMAX)
+                        yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { dx0, dx1, cy0, cy1, fy0, fy1 };
+                    if (!editstatus || !doeditorcheck)
+                        return;
+                }
+#endif
+                vec2f_t dpxy[MAX_DRAWPOLY_VERTS] = { { dx0, cy0 }, { dx1, cy1 }, { dx1, fy1 }, { dx0, fy0 } };
+                int n = (shape == Quad) ? 4 : 3;
+                if (shape == LeftTriangle)
+                    dpxy[2] = dpxy[3];
+                polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
+                polymost_drawpoly(dpxy, n, domostpolymethod, &strips);
+            };
+
             if (!dir)
             {
                 switch (k)
@@ -5003,24 +5130,7 @@ skip: ;
                     case 5:
                     case 7:
                     {
-                        vec2f_t dpxy[8] = {
-                            { dx0, vsp[i].cy[0] }, { dx1, vsp[i].cy[1] }, { dx1, n1.y }, { dx0, n0.y }
-                        };
-
-                        int n = 4;
-                        polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
-#ifdef YAX_ENABLE
-                        if (g_nodraw)
-                        {
-                            if (yax_drawcf != -1)
-                                yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { dx0, dx1, vsp[i].cy[0], vsp[i].cy[1], n0.y, n1.y };
-
-                            if (editstatus && doeditorcheck)
-                                polymost_polyeditorfunc(dpxy, n);
-                        }
-                        else
-#endif
-                            polymost_drawpoly(dpxy, n, domostpolymethod);
+                        drawStrip(vsp[i].cy[0], vsp[i].cy[1], n0.y, n1.y, Quad);
 
                         vsp[i].cy[0] = n0.y;
                         vsp[i].cy[1] = n1.y;
@@ -5030,22 +5140,7 @@ skip: ;
                     case 1:
                     case 2:
                     {
-                        vec2f_t dpxy[8] = { { dx0, vsp[i].cy[0] }, { dx1, vsp[i].cy[1] }, { dx0, n0.y } };
-
-                        int n = 3;
-                        polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
-#ifdef YAX_ENABLE
-                        if (g_nodraw)
-                        {
-                            if (yax_drawcf != -1)
-                                yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { dx0, dx1, vsp[i].cy[0], vsp[i].cy[1], n0.y, vsp[i].cy[1] };
-
-                            if (editstatus && doeditorcheck)
-                                polymost_polyeditorfunc(dpxy, n);
-                        }
-                        else
-#endif
-                            polymost_drawpoly(dpxy, n, domostpolymethod);
+                        drawStrip(vsp[i].cy[0], vsp[i].cy[1], n0.y, vsp[i].cy[1], LeftTriangle);
 
                         vsp[i].cy[0] = n0.y;
                         vsp[i].ctag = gtag;
@@ -5054,22 +5149,7 @@ skip: ;
                     case 3:
                     case 6:
                     {
-                        vec2f_t dpxy[8] = { { dx0, vsp[i].cy[0] }, { dx1, vsp[i].cy[1] }, { dx1, n1.y } };
-
-                        int n = 3;
-                        polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
-#ifdef YAX_ENABLE
-                        if (g_nodraw)
-                        {
-                            if (yax_drawcf != -1)
-                                yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { dx0, dx1, vsp[i].cy[0], vsp[i].cy[1], vsp[i].cy[0], n1.y };
-
-                            if (editstatus && doeditorcheck)
-                                polymost_polyeditorfunc(dpxy, n);
-                        }
-                        else
-#endif
-                            polymost_drawpoly(dpxy, n, domostpolymethod);
+                        drawStrip(vsp[i].cy[0], vsp[i].cy[1], vsp[i].cy[0], n1.y, RightTriangle);
 
                         vsp[i].cy[1] = n1.y;
                         vsp[i].ctag = gtag;
@@ -5077,24 +5157,7 @@ skip: ;
                     break;
                     case 8:
                     {
-                        vec2f_t dpxy[8] = {
-                            { dx0, vsp[i].cy[0] }, { dx1, vsp[i].cy[1] }, { dx1, vsp[i].fy[1] }, { dx0, vsp[i].fy[0] }
-                        };
-
-                        int n = 4;
-                        polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
-#ifdef YAX_ENABLE
-                        if (g_nodraw)
-                        {
-                            if (yax_drawcf != -1)
-                                yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { dx0, dx1, vsp[i].cy[0], vsp[i].cy[1], vsp[i].fy[0], vsp[i].fy[1] };
-
-                            if (editstatus && doeditorcheck)
-                                polymost_polyeditorfunc(dpxy, n);
-                        }
-                        else
-#endif
-                            polymost_drawpoly(dpxy, n, domostpolymethod);
+                        drawStrip(vsp[i].cy[0], vsp[i].cy[1], vsp[i].fy[0], vsp[i].fy[1], Quad);
 
                         vsp[i].ctag = vsp[i].ftag = -1;
                     }
@@ -5109,24 +5172,7 @@ skip: ;
                 case 3:
                 case 1:
                 {
-                    vec2f_t dpxy[8] = {
-                        { dx0, n0.y }, { dx1, n1.y }, { dx1, vsp[i].fy[1] }, { dx0, vsp[i].fy[0] }
-                    };
-
-                    int n = 4;
-                    polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
-#ifdef YAX_ENABLE
-                    if (g_nodraw)
-                    {
-                        if (yax_drawcf != -1)
-                            yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { dx0, dx1, n0.y, n1.y, vsp[i].fy[0], vsp[i].fy[1] };
-
-                        if (editstatus && doeditorcheck)
-                            polymost_polyeditorfunc(dpxy, n);
-                    }
-                    else
-#endif
-                        polymost_drawpoly(dpxy, n, domostpolymethod);
+                    drawStrip(n0.y, n1.y, vsp[i].fy[0], vsp[i].fy[1], Quad);
 
                     vsp[i].fy[0] = n0.y;
                     vsp[i].fy[1] = n1.y;
@@ -5136,22 +5182,7 @@ skip: ;
                 case 7:
                 case 6:
                 {
-                    vec2f_t dpxy[8] = { { dx0, n0.y }, { dx1, vsp[i].fy[1] }, { dx0, vsp[i].fy[0] } };
-
-                    int n = 3;
-                    polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
-#ifdef YAX_ENABLE
-                    if (g_nodraw)
-                    {
-                        if (yax_drawcf != -1)
-                            yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { dx0, dx1, n0.y, vsp[i].fy[1], vsp[i].fy[0], vsp[i].fy[1] };
-
-                        if (editstatus && doeditorcheck)
-                            polymost_polyeditorfunc(dpxy, n);
-                    }
-                    else
-#endif
-                        polymost_drawpoly(dpxy, n, domostpolymethod);
+                    drawStrip(n0.y, vsp[i].fy[1], vsp[i].fy[0], vsp[i].fy[1], LeftTriangle);
 
                     vsp[i].fy[0] = n0.y;
                     vsp[i].ftag = gtag;
@@ -5160,22 +5191,7 @@ skip: ;
                 case 5:
                 case 2:
                 {
-                    vec2f_t dpxy[8] = { { dx0, vsp[i].fy[0] }, { dx1, n1.y }, { dx1, vsp[i].fy[1] } };
-
-                    int n = 3;
-                    polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
-#ifdef YAX_ENABLE
-                    if (g_nodraw)
-                    {
-                        if (yax_drawcf != -1)
-                            yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { dx0, dx1, vsp[i].fy[0], n1.y, vsp[i].fy[0], vsp[i].fy[1] };
-
-                        if (editstatus && doeditorcheck)
-                            polymost_polyeditorfunc(dpxy, n);
-                    }
-                    else
-#endif
-                        polymost_drawpoly(dpxy, n, domostpolymethod);
+                    drawStrip(vsp[i].fy[0], n1.y, vsp[i].fy[0], vsp[i].fy[1], RightTriangle);
 
                     vsp[i].fy[1] = n1.y;
                     vsp[i].ftag = gtag;
@@ -5183,22 +5199,7 @@ skip: ;
                     break;
                 case 0:
                 {
-                    vec2f_t dpxy[8] = { { dx0, vsp[i].cy[0] }, { dx1, vsp[i].cy[1] }, { dx1, vsp[i].fy[1] }, { dx0, vsp[i].fy[0] } };
-
-                    int n = 4;
-                    polymost_clipmost(dpxy, n, x0, x1, y0top, y0bot, y1top, y1bot);
-#ifdef YAX_ENABLE
-                    if (g_nodraw)
-                    {
-                        if (yax_drawcf != -1)
-                            yax_holecf[yax_drawcf][yax_holencf[yax_drawcf]++] = { dx0, dx1, vsp[i].cy[0], vsp[i].cy[1], vsp[i].fy[0], vsp[i].fy[1] };
-
-                        if (editstatus && doeditorcheck)
-                            polymost_polyeditorfunc(dpxy, n);
-                    }
-                    else
-#endif
-                        polymost_drawpoly(dpxy, n, domostpolymethod);
+                    drawStrip(vsp[i].cy[0], vsp[i].cy[1], vsp[i].fy[0], vsp[i].fy[1], Quad);
 
                     vsp[i].ctag = vsp[i].ftag = -1;
                 }
@@ -5697,6 +5698,18 @@ static void polymost_internal_nonparallaxed(vec2f_t n0, vec2f_t n1, float ryp0, 
                                             float y0, float y1, int32_t sectnum)
 {
     int const have_floor = sectnum & MAXSECTORS;
+#ifdef YAX_ENABLE
+    // Hidden-room traversal still clips exactly the same edges, but never
+    // samples the plane. Skip the UV, slope-lighting and GL state setup.
+    if (g_nodraw)
+    {
+        if (have_floor)
+            polymost_domost(x0, y0, x1, y1);
+        else
+            polymost_domost(x1, y1, x0, y0);
+        return;
+    }
+#endif
     sectnum &= ~MAXSECTORS;
     auto const sec = (usectorptr_t)&sector[sectnum];
 
@@ -8082,7 +8095,7 @@ void polymost_drawrooms()
 
     buildgl_setDepthFunc(GL_LEQUAL); //NEVER,LESS,(,L)EQUAL,GREATER,(NOT,G)EQUAL,ALWAYS
 //        glDepthRange(0.0, 1.0); //<- this is more widely supported than glPolygonOffset
-    polymost_identityrotmat();
+    polymost_endPlanePass();
 
     videoEndDrawing();
 }
@@ -8205,8 +8218,7 @@ static void polymost_drawmaskwallinternal(int32_t wallIndex)
 #else
     uint8_t const blend = wallext[wallIndex].blend;
 #endif
-    handle_blend(!!(wal->cstat & 128), blend, !!(wal->cstat & 512));
-
+    // polymost_drawpoly applies the masked or translucent blend once.
     drawpoly_alpha = 0.f;
     drawpoly_blend = blend;
 
@@ -8308,7 +8320,7 @@ static void polymost_drawmaskwallinternal(int32_t wallIndex)
     polymost_drawpoly(dpxy, n, method);
     polymost_kexsurf.kind = 0;
     doeditorcheck = 0;
-    polymost_identityrotmat();
+    polymost_endPlanePass();
 }
 
 void polymost_drawmaskwall(int32_t damaskwallcnt)
@@ -9130,6 +9142,7 @@ void polymost_drawsprite(int32_t snum)
         if (usemodels && tile2model[Ptile2tile(tspr->picnum, tspr->pal)].modelid >= 0 &&
             tile2model[Ptile2tile(tspr->picnum, tspr->pal)].framenum >= 0)
         {
+            polymost_endPlanePass();
             if (polymost_mddraw(tspr))
             {
                 if (editstatus)
@@ -9142,6 +9155,7 @@ void polymost_drawsprite(int32_t snum)
 
         if (polymost_spriteIsModernVoxel(tspr))
         {
+            polymost_endPlanePass();
             if (polymost_voxdraw(voxmodels[tiletovox[tspr->picnum]], tspr))
             {
                 if (editstatus)
@@ -9154,6 +9168,7 @@ void polymost_drawsprite(int32_t snum)
 
         if (polymost_spriteIsLegacyVoxel(tspr))
         {
+            polymost_endPlanePass();
             polymost_voxdraw(voxmodels[tspr->picnum], tspr);
 
             if (editstatus)
@@ -9164,8 +9179,6 @@ void polymost_drawsprite(int32_t snum)
 
         break;
     }
-
-    handle_blend(!!(tspr->cstat & CSTAT_SPRITE_TRANSLUCENT), tspr->blend, !!(tspr->cstat & CSTAT_SPRITE_TRANSLUCENT_INVERT));
 
     drawpoly_alpha = spriteext[spritenum].alpha;
     drawpoly_blend = tspr->blend;
@@ -9808,7 +9821,6 @@ void polymost_drawsprite(int32_t snum)
         bitmap_set(show2dsprite, spritenum);
 
 _drawsprite_return:
-    polymost_identityrotmat();
     tilesiz[globalpicnum] = oldsiz;
 }
 
@@ -10343,7 +10355,7 @@ void polymost_dorotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16
     gstang = ogstang;
     gvrcorrection = ogvrcorrection;
 
-    polymost_identityrotmat();
+    polymost_endPlanePass();
 }
 
 static float trapextx[2];

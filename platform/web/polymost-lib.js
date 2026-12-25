@@ -4,7 +4,7 @@
 // fog, models, KEX vertex colors and the first draw after any layout change.
 addToLibrary({
     nnb_web_drawPoly__deps: ['$GLImmediateSetup', '$GL'],
-    nnb_web_drawPoly: function (buffer, first, count, vertices) {
+    nnb_web_drawPoly: function (buffer, mode, first, count, vertices) {
         const im = GLImmediate, r = im.currentRenderer, gl = GLctx;
         if (!r || im.modifiedClientAttributes || im.stride !== 20 ||
             im.totalEnabledClientAttributes !== 2 ||
@@ -32,7 +32,7 @@ addToLibrary({
         }
         gl.vertexAttrib4fv(r.colorLocation, im.clientColor);
         gl.bufferSubData(gl.ARRAY_BUFFER, first * 20, HEAPF32, Number(vertices) / 4, count * 5);
-        gl.drawArrays(gl.TRIANGLE_FAN, first, count);
+        gl.drawArrays(mode, first, count);
         // The legacy GL renderer uses the default VAO. Never leave our stream
         // bound for a following model, voxel, HUD or immediate-mode draw.
         gl.bindVertexArray(null);
