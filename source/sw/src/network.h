@@ -275,7 +275,7 @@ void PauseAction(void);
 void ResumeAction(void);
 void ErrorCorrectionQuit(void);
 void Connect(void);
-void waitforeverybody(void);
+void waitforeverybody(bool endOfRound = false);
 SWBOOL MenuCommPlayerQuit(short quit_player);
 void SendVersion(int version);
 void InitNetPlayerOptions(void);

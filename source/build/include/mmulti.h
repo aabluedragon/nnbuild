@@ -9,6 +9,8 @@
 #ifndef mmulti_h_
 #define mmulti_h_
 
+#include <stdint.h>
+
 #define MAXMULTIPLAYERS 16
 
 enum { MMULTI_MODE_MS = 0, MMULTI_MODE_P2P };
@@ -47,9 +49,10 @@ int mmulti_webplayersallowed(void);   // whether this program, as a host, takes 
 void mmulti_setclientport(int port);
 int mmulti_clientport(void);
 int mmulti_slotconnected(int slot);
-// Reconnect callback for games that retire a lost peer via mmulti_slotgone
-// at a simulation tick. The replacement waits until mmulti_dropslot.
-int mmulti_retireonreconnect(int slot);
+// Mark a peer lost without releasing it to the queue. The simulation
+// retires it on the agreed tick and calls mmulti_dropslot.
+int mmulti_markgone(int slot);
+int mmulti_barriersilent(int slot, uint32_t waited, uint32_t timeout);
 void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), int (*reconnectnotify)(int slot));
 int mmulti_getslotip(int slot);
 // Full textual address of a slot ("a.b.c.d:port" or "[ipv6]:port"); "" if empty.

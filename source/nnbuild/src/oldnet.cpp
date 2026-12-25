@@ -6082,6 +6082,7 @@ void Net_WaitForHostStart()
 // The wait every game shares (glue/nnblatejoin.h), on Duke's players.
 struct DukeBarrier
 {
+    bool changingLevel;
     bool dropped = false;
 
     int32_t &ready(int p) { return g_player[p].playerreadyflag; }
@@ -6130,8 +6131,14 @@ struct DukeBarrier
         }
         if (p == g_pendingKickSlot)
             return true;
-        if (ms <= 45000 && !mmulti_slotgone(p))
+        bool const silent = changingLevel && mmulti_barriersilent(p, ms, NET_CLIENT_TIMEOUT_MS);
+        if (!silent && ms <= 45000 && !mmulti_slotgone(p))
             return false;
+        // A running match has already announced the roster for this
+        // board. Keep it identical on every machine through spawn, and
+        // let the normal tick-stamped departure remove this player.
+        if (g_netLateJoin && (ud.gm & MODE_GAME) && mmulti_markgone(p))
+            return true;
         LOG_F(WARNING, "Player %d (%s) never became ready; disconnecting to keep the server alive.", p, g_player[p].user_name);
         g_player[p].connected = 0;
         if (g_player[p].ps && (unsigned)g_player[p].ps->i < MAXSPRITES)
@@ -6146,12 +6153,12 @@ struct DukeBarrier
     }
 };
 
-void Net_WaitForPlayers()
+void Net_WaitForPlayers(bool changingLevel)
 {
     if (numplayers < 2)
         return;
 
-    DukeBarrier game;
+    DukeBarrier game{changingLevel};
     nnb_barrier_t barrier;
     NNB_BarrierEnter(&barrier, game, myconnectindex, connecthead, false, timerGetTicks());
 

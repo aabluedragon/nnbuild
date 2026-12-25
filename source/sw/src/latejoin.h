@@ -65,8 +65,8 @@ void SW_NetHeardInput(int pnum);    // host: input came from this player
 void SW_NetInputEpochStarted(void); // the count of ticks starts at 0 again
 void SW_NetPlayerLeft(int pnum);    // a player's "quit" has been run
 void SW_NetDroppedByHost(void);     // the host wrote a "quit" for this player
-// Host, waiting at a barrier since <waitStart> for <pnum>: stop waiting?
-int  SW_NetBarrierGiveUp(int pnum, uint32_t waitStart);
+// Has the host waited long enough for this player at a level barrier?
+int  SW_NetBarrierGiveUp(int pnum, uint32_t waited, bool endOfRound);
 // Keep the stream of packets to a player inside what the transport holds.
 int  SW_NetDrainWindow(void);
 

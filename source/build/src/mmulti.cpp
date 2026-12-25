@@ -884,7 +884,7 @@ void mmulti_setcallbacks(int (*bancheck)(int ip), void (*joinnotify)(int ip), in
     mmulti_reconnectnotify = reconnectnotify;
 }
 
-int mmulti_retireonreconnect(int slot)
+int mmulti_markgone(int slot)
 {
     // In the lobby a retried connection can still take the original place.
     // Once playing, the new process needs a roster and a fresh snapshot.
@@ -1865,6 +1865,11 @@ static ENetPeer const *net_connectedPeer(int slot)
         return nullptr;
     ENetPeer const *const peer = slotpeer[slot];
     return peer && peer->state == ENET_PEER_STATE_CONNECTED ? peer : nullptr;
+}
+
+int mmulti_barriersilent(int slot, uint32_t waited, uint32_t timeout)
+{
+    return NNB_EnetBarrierSilent(net_connectedPeer(slot), waited, timeout);
 }
 
 int mmulti_slotrtt(int slot)

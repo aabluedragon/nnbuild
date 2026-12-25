@@ -937,6 +937,7 @@ SWBOOL (*wfe_ExitCallback)(void);
 // The wait every game shares (glue/nnblatejoin.h), on Shadow Warrior's players.
 struct SwBarrier
 {
+    bool endOfRound;
     int32_t &ready(int p) { return Player[p].playerreadyflag; }
 
     uint32_t players()
@@ -962,11 +963,11 @@ struct SwBarrier
     // has gone: the host stops waiting for it here and takes it out of the
     // match at the next game tick (latejoin.cpp, which also notices a host
     // that has gone).
-    bool giveUp(int p, uint32_t ms) { return SW_NetBarrierGiveUp(p, timerGetTicks() - ms) != 0; }
+    bool giveUp(int p, uint32_t ms) { return SW_NetBarrierGiveUp(p, ms, endOfRound) != 0; }
 };
 
 void
-waitforeverybody(void)
+waitforeverybody(bool endOfRound)
 {
     if (!CommEnabled)
         return;
@@ -978,7 +979,7 @@ waitforeverybody(void)
 
     LOG_F(INFO, "waitforeverybody() #%d", Player[myconnectindex].playerreadyflag + 1);
 
-    SwBarrier game;
+    SwBarrier game{endOfRound};
     nnb_barrier_t barrier;
     NNB_BarrierEnter(&barrier, game, myconnectindex, connecthead, NetBroadcastMode != 0, timerGetTicks());
 

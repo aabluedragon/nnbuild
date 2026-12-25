@@ -20927,9 +20927,8 @@ NewLevel(void)
 
         if (!QuitFlag)
         {
-            // for good measure do this
             ready2send = 0;
-            waitforeverybody();
+            waitforeverybody(true);
         }
 
         // A server shutting down has no next round. Waiting for the

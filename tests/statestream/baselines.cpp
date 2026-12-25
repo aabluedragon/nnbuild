@@ -80,6 +80,26 @@ struct Match
     }
 };
 
+static void checkBarrierSilence()
+{
+    ENetHost host{};
+    ENetPeer peer{};
+    peer.host = &host;
+    host.serviceTime = 20000;
+    // Uninitialized clocks and load-time traffic both keep the long
+    // timeout. A transport ACK counts even if no input is being sent.
+    assert(!NNB_EnetBarrierSilent(&peer, 6000, 5000));
+    peer.lastReceiveTime = 14001;
+    assert(!NNB_EnetBarrierSilent(&peer, 6000, 5000));
+    peer.lastReceiveTime = 13999;
+    assert(!NNB_EnetBarrierSilent(&peer, 4999, 5000));
+    assert(NNB_EnetBarrierSilent(&peer, 6000, 5000));
+    host.serviceTime = 3000;
+    peer.lastReceiveTime = UINT32_MAX - 3000;
+    assert(NNB_EnetBarrierSilent(&peer, 6000, 5000));
+    assert(!NNB_EnetBarrierSilent(&peer, 7000, 5000));
+}
+
 static void checkKeyBudget()
 {
     ENetPeer peer{};
@@ -602,6 +622,7 @@ int main()
 {
     checkSparseChanges();
     checkKeyBudget();
+    checkBarrierSilence();
     checkSlowJoin();
     checkMixedRates();
     checkStaggeredKeys();

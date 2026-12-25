@@ -1610,7 +1610,7 @@ void G_MakeNewGamePreparations(int vn, int ln, int sk)
     S_Cleanup();
 
     ready2send = 0;
-    Net_WaitForPlayers();
+    Net_WaitForPlayers((ud.gm & MODE_GAME) != 0);
 
     if (ud.m_recstat != 2 && ud.last_level >= 0 && ud.multimode > 1 && (ud.coop&GAMETYPE_SCORESHEET))
         G_BonusScreen(1);

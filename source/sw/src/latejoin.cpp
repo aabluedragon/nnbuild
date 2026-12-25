@@ -479,10 +479,10 @@ static void HostGiveUpOn(int pnum, const char *why)
     LOG_F(INFO, "Player %d (%s) %s; taking it out of the match", pnum, Player[pnum].PlayerName, why);
 }
 
-int SW_NetBarrierGiveUp(int pnum, uint32_t waitStart)
+int SW_NetBarrierGiveUp(int pnum, uint32_t waited, bool endOfRound)
 {
     if (s_lateJoin && !IsHost() && pnum == connecthead && !QuitFlag
-        && timerGetTicks() - waitStart > LJ_HOST_BARRIER)
+        && waited > LJ_HOST_BARRIER)
     {
         PlayerLostHost("it did not get ready");
         return 0;
@@ -499,7 +499,8 @@ int SW_NetBarrierGiveUp(int pnum, uint32_t waitStart)
     }
     // A newcomer has the match already and only has to read it; everybody
     // else stands still until it has.
-    if (timerGetTicks() - waitStart > (pnum == s_newcomerSlot ? LJ_NEWCOMER_READY : LJ_BARRIER_TIMEOUT))
+    if (waited > (pnum == s_newcomerSlot ? LJ_NEWCOMER_READY : LJ_BARRIER_TIMEOUT)
+        || (endOfRound && mmulti_barriersilent(pnum, waited, s_inputTimeout)))
     {
         HostGiveUpOn(pnum, "did not get ready in time");
         return 1;

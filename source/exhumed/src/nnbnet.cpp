@@ -520,6 +520,21 @@ static void ExNet_Broadcast(void *buf, int len)
         mmulti_sendpacket(admit, (unsigned char *)buf, len);
 }
 
+// Keep the slot reserved until ExNet_LoadTickInputs reaches this
+// tick on every machine. Releasing it while still loading could evict
+// the next player in the queue when the old departure takes effect.
+static void ExNet_HostDrop(int slot, uint32_t tick)
+{
+    s_gone[slot] = 1;
+    s_goneTick[slot] = tick;
+    uint8_t pkt[6];
+    nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
+    NNB_Put8(&w, EXNET_PT_DROP);
+    NNB_Put8(&w, slot);
+    NNB_Put32(&w, tick);
+    ExNet_Broadcast(pkt, w.len);
+}
+
 // Unlike a normal game packet, the staged late-join slot is not in the active
 // roster yet. It still needs a direct reliable path to the host for the
 // announce, file stream, snapshot and GO packet.
@@ -1875,14 +1890,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             {
                 if (!ExNet_IsServer() || s_gone[from])
                     break;
-                s_gone[from] = 1;
-                s_goneTick[from] = s_tickEnd;
-                uint8_t pkt[6];
-                nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
-                NNB_Put8(&w, EXNET_PT_DROP);
-                NNB_Put8(&w, from);
-                NNB_Put32(&w, s_goneTick[from]);
-                ExNet_Broadcast(pkt, w.len);
+                ExNet_HostDrop(from, s_tickEnd);
                 LOG_F(INFO, "Exhumed net: player %d leaves at tick %u", from, s_goneTick[from]);
                 break;
             }
@@ -3355,7 +3363,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
         if (!s_lateJoinEnabled)
             mmulti_setclosed(1);
         else
-            mmulti_setcallbacks(nullptr, nullptr, mmulti_retireonreconnect);
+            mmulti_setcallbacks(nullptr, nullptr, mmulti_markgone);
         uint8_t slots[kMaxPlayers] = {};
         for (int slot = 0; slot < numplayers; slot++)
             slots[slot] = mmulti_slotconnected(slot) ? 1 : 0;
@@ -3466,7 +3474,10 @@ void ExNet_LevelStart(void)
         if (ExNet_SlotActive(p))
             ExNet_SeedIdleTicks(p);
 
-    LOG_F(INFO, "Exhumed net: waiting for all %d active player(s) at the level-start barrier...", s_activePlayers);
+    int present = 0;
+    for (int p = 0; p < numplayers; ++p)
+        present += ExNet_SlotActive(p) && !s_gone[p];
+    LOG_F(INFO, "Exhumed net: waiting for all %d active player(s) at the level-start barrier...", present);
 
     // The wait every game shares (glue/nnblatejoin.h). Exhumed's players all
     // hear each other; the "ready" carries the level's number, so it is said
@@ -3497,9 +3508,21 @@ void ExNet_LevelStart(void)
             NNB_Put32(&w, (uint32_t)gen);
             ExNet_Broadcast(pkt, w.len);
         }
-        // A player that has gone is not waited for; after 30 s the level
-        // starts anyway.
-        bool giveUp(int p, uint32_t ms) { return s_gone[p] || ms > 30000; }
+        bool giveUp(int p, uint32_t ms)
+        {
+            if (s_gone[p])
+                return true;
+            if (ExNet_IsServer() && !s_broadcastMode
+                && (mmulti_slotgone(p) || (s_levelGen > 1 && mmulti_barriersilent(p, ms, EXNET_INPUT_TIMEOUT_MS))))
+            {
+                // A late joiner and the host can have different READY
+                // counts. Only the host decides who leaves this roster.
+                ExNet_HostDrop(p, 0);
+                LOG_F(INFO, "Exhumed net: player %d disconnected during the level change, dropping at tick 0", p);
+                return true;
+            }
+            return ms > 30000;
+        }
     } game;
 
     s_readyGen[myconnectindex] = s_levelGen - 1;   // counted up to the level's number
@@ -3665,21 +3688,9 @@ static void ExNet_CheckTimeouts(void)
         // master's current tick is a point every machine can honour. (Async:
         // nobody is stalled; the first tick the host has not made is one no
         // machine has run.)
-        s_gone[p] = 1;
-        s_goneTick[p] = s_async ? s_tickEnd : s_netTick;
-
-        uint8_t pkt[6];
-        nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
-        NNB_Put8(&w, EXNET_PT_DROP);
-        NNB_Put8(&w, p);
-        NNB_Put32(&w, s_goneTick[p]);
-        ExNet_Broadcast(pkt, w.len);
-
+        ExNet_HostDrop(p, s_async ? s_tickEnd : s_netTick);
         LOG_F(INFO, "Exhumed net: player %d %s, dropping at tick %u", p,
               disconnected ? "disconnected" : "timed out", s_goneTick[p]);
-        // Keep ownership until ExNet_LoadTickInputs retires the player.
-        // An ENet poll between here and that tick could otherwise assign
-        // this slot to the queue head, then log off the new connection.
 
         // Lockstep: the match stood still for that player, and nobody makes
         // an input while it does, so the others have been as silent for

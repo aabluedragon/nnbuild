@@ -432,7 +432,7 @@ int     Net_PredictedWalkBob(int player, int ratio);
 int     Net_PredictedWeaponSway(int player);
 void    Net_SpawnPlayer(int32_t player);
 void    Net_SyncPlayer(ENetEvent *event);
-void    Net_WaitForEverybody(void);
+void    Net_WaitForEverybody(bool changingLevel = false);
 void    Net_Update(void);
 void    Net_PostPacket(ENetPacket *packet);
 void    faketimerhandler(void);

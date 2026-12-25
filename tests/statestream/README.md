@@ -72,9 +72,14 @@ level one, with no barrier timeout or divergent ticks. The Redneck demo
 only contains E1L1, so that case requests a missing map on an empty
 server and checks that a new player can join and replay E1L1.
 
+With `ROTATE_EARLY=1`, the host changes levels immediately after losing
+the first player, while that player still has a place in the match.
+The Redneck demo reloads E1L1 with the surviving client still in the game.
+
 ```sh
 export NNB_DATA="$HOME/dev/build247/data"
 STOP=rotate bash tests/statestream/run.sh shutdown
+ROTATE_EARLY=1 STOP=rotate bash tests/statestream/run.sh shutdown
 for stop in lobby gather quit INT TERM lost; do
     STOP=$stop bash tests/statestream/run.sh shutdown || exit 1
 done

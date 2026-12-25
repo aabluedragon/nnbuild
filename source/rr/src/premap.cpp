@@ -2475,7 +2475,7 @@ void G_SetupFilenameBasedMusic(const char *fileName, int levelNum)
     realloc_copy(&g_mapInfo[levelNum].musicfn, NNB_FindMapMusic(track, fileName) ? track : "dethtoll.mid");
 }
 
-int G_EnterLevel(int gameMode)
+int G_EnterLevel(int gameMode, bool changingLevel)
 {
     int32_t i, mii;
     char levelName[BMAX_PATH];
@@ -2794,7 +2794,7 @@ int G_EnterLevel(int gameMode)
     if (REALITY)
         RT_ResetBarScroll();
 
-    Net_WaitForEverybody();
+    Net_WaitForEverybody(changingLevel);
 
     // NNBuild: the clocks start when the wait is over, not before it. Else
     // every machine makes inputs for the whole time it waited as soon as the

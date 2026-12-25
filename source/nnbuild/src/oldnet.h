@@ -287,7 +287,7 @@ uint8_t *Net_DemoState(int32_t *size);
 const char *Net_DemoLoad(const uint8_t *bytes, int32_t size, bool newLevel);
 void Net_CheckPlayerQuit(int i);
 void Net_Disconnect(bool showScores);
-void Net_WaitForPlayers();
+void Net_WaitForPlayers(bool changingLevel = false);
 void Net_WaitForHostStart();   // a player waits for the level its host starts
 
 // Host-authoritative, deterministic world changes (spawn actors / monster

@@ -24,6 +24,7 @@
 #             STOP=gather holds the first client for 24 seconds before
 #             filling the roster for a simultaneous four-slot start.
 #             STOP=rotate tests level changes across a slot handoff.
+#             ROTATE_EARLY=1 changes maps before the host detects the loss.
 #   skins   install a test ART on two clients, toggle the server policy and
 #           join with a third client without the pack. Set NNB_TEST_SKIN to
 #           exercise a local .art or .zip pack instead of generated frames.
@@ -216,6 +217,7 @@ check_slots() (
         # Rotate after losing a player, then reclaim the slot and switch
         # back. The two clients joined on different levels. Only count
         # states after that client's log announces the requested level.
+        local early=${ROTATE_EARLY:-0}
         local cmd=changelevel left='FILLED timed out' second='INFO[|] E1L2:' firstlevel='INFO[|] E1L1:'
         case "$g" in
             sw)
@@ -235,29 +237,42 @@ check_slots() (
             ionfury|nam|ww2gi) cmd='changelevel 1';;
         esac
         expect_level() {
-            local start=$SECONDS
+            local start=$SECONDS limit=20
+            if [[ $g == rr ]]; then limit=12; fi
             until awk -v after="$3" -v level="$2" -v entered="$entered" '
                 NR <= after { next }
                 $0 ~ level { ready = 1 }
                 ready && $0 ~ entered { ok = 1 }
                 END { exit !ok }' "$T/$1/out.txt"; do
                 # Shadow Warrior shows the score for ten seconds.
-                if (( SECONDS - start > 20 )); then echo "$1 never played $2"; exit 1; fi
+                if (( SECONDS - start > limit )); then echo "$1 never played $2"; exit 1; fi
                 sleep .2
             done
         }
-        local before after
-        if [[ $g != rr ]]; then
+        local before after target=2 missing=0
+        if [[ $g == rr ]]; then
+            if [[ $early == 1 ]]; then
+                target=1
+                second=$firstlevel
+            else
+                missing=1
+            fi
+        fi
+        if (( !missing )); then
             join_cmd RESIDENT $((port + 2)) "$port"
             launch resident "$B" -usecwd "${ma[@]}" "${join[@]}"
             expect resident "$entered"
             before=$(wc -l < "$T/resident/out.txt")
         fi
         kill "$filled"
-        expect host "$left"
-        sleep .5
-        printf '%s 2\n' "$cmd" >&"$ctl"
-        if [[ $g == rr ]]; then
+        if [[ $early == 1 ]]; then
+            sleep .05
+        else
+            expect host "$left"
+            sleep .5
+        fi
+        printf '%s %s\n' "$cmd" "$target" >&"$ctl"
+        if (( missing )); then
             # The demo names a second map that it doesn't contain. Even
             # with nobody left, the host must stay in the running match.
             expect host 'E1L2 has no map here' 4
@@ -268,10 +283,10 @@ check_slots() (
         launch returned "$B" -usecwd "${ma[@]}" "${join[@]}"
         expect returned "$entered"
         after=$(wc -l < "$T/returned/out.txt")
-        if [[ $g != rr ]]; then before=$(wc -l < "$T/resident/out.txt"); fi
+        if (( !missing )); then before=$(wc -l < "$T/resident/out.txt"); fi
         printf '%s 1\n' "$cmd" >&"$ctl"
         expect_level returned "$firstlevel" "$after"
-        if [[ $g != rr ]]; then expect_level resident "$firstlevel" "$before"; fi
+        if (( !missing )); then expect_level resident "$firstlevel" "$before"; fi
         if grep -aiqE 'barrier timed out|player 2 (timed out|disconnected), dropping|[1-9][0-9]* ticks (of players )?differed' "$T"/*/out.txt; then exit 1; fi
         printf 'quit\n' >&"$ctl"
         stopped

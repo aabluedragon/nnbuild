@@ -1,6 +1,17 @@
 #pragma once
 
 // Included after enet.h by both the mmulti and direct ENet transports.
+// The long level-loading grace period is for slow clients. A player
+// whose connection went completely silent before the wait began can
+// instead use the normal in-game timeout. Acks, including ones for map
+// downloads, and pings count even when there is no gameplay input.
+static inline bool NNB_EnetBarrierSilent(ENetPeer const *peer, uint32_t waited, uint32_t timeout)
+{
+    if (waited < timeout || !peer || !peer->host || !peer->lastReceiveTime)
+        return false;
+    return ENET_TIME_DIFFERENCE(peer->host->serviceTime, peer->lastReceiveTime) >= waited;
+}
+
 // Bytes of reliable data to <peer> not acknowledged yet: in flight, and still
 // waiting to go.
 static inline uint32_t NNB_EnetPeerUnacked(ENetPeer const *peer)

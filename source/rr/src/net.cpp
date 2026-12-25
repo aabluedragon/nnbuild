@@ -328,6 +328,7 @@ void RR_faketimerhandler(void)
 // The wait every game shares (glue/nnblatejoin.h), on Redneck Rampage's players.
 struct RrBarrier
 {
+    bool changingLevel;
     uint32_t start;
 
     int32_t &ready(int p) { return g_player[p].playerreadyflag; }
@@ -362,10 +363,9 @@ struct RrBarrier
         ENetPeer *const peer = g_netPlayerPeer[p];
         if (!peer)
             return true;
-        if (ms <= NET_PATIENCE_LOADING_MS)
+        if (ms <= NET_PATIENCE_LOADING_MS && !(changingLevel && NNB_EnetBarrierSilent(peer, ms, NET_PATIENCE_PLAYING_MS)))
             return false;
-        LOG_F(WARNING, "Player %d (%s) did not get ready in %d seconds and is dropped", p, g_player[p].user_name,
-              NET_PATIENCE_LOADING_MS/1000);
+        LOG_F(WARNING, "Player %d (%s) did not get ready in %u ms and is dropped", p, g_player[p].user_name, ms);
         Net_ClientGone(peer);
         enet_peer_disconnect_now(peer, DISC_KICKED);
         return true;
@@ -387,11 +387,11 @@ static void Net_DrawMapStatus(int y)
     gametext_center_shade(y, status, 14);
 }
 
-void Net_WaitForEverybody(void)
+void Net_WaitForEverybody(bool changingLevel)
 {
     if (numplayers < 2) return;
 
-    RrBarrier game;
+    RrBarrier game{changingLevel};
     nnb_barrier_t barrier;
     NNB_BarrierEnter(&barrier, game, myconnectindex, connecthead, g_networkBroadcastMode == 1, timerGetTicks());
 
@@ -5048,6 +5048,7 @@ void Net_ReceiveMessage(uint8_t *pbuf, int32_t packbufleng)
 
 void Net_StartNewGame()
 {
+    bool const changingLevel = g_netMatchRunning;
     int32_t i;
 
     // NNBuild: the players of this game are the ones the host named, whatever
@@ -5073,7 +5074,7 @@ void Net_StartNewGame()
 
     //g_netMapRevision = 0;
 
-    if (G_EnterLevel(MODE_GAME))
+    if (G_EnterLevel(MODE_GAME, changingLevel))
     {
         G_BackToMenu();
     }
