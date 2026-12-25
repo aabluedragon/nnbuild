@@ -13,6 +13,13 @@ When launched like this:
 ```
 
 the active runtime is Shadow Warrior, but the loaded level is a Duke-family map.
+
+The same selection works with `--game sw --gamegrp SW.GRP --game.levels duke
+--gamegrp DUKE3D.GRP`. A group belonging to the explicitly selected second
+game goes to the bridge. Foreign maps initialize empty SW parental tile lists
+for teardown because those numbers refer to different artwork in each game.
+On a late join, the client resolves the full track name from the selected
+level. This also handles music paths longer than the saved song name.
 The bridge must preserve Duke map semantics broadly:
 
 - Duke sector effectors, activators, locators, switches, doors, trains,

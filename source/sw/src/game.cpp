@@ -22527,15 +22527,24 @@ static char const *SW_CrossplayDukeLevelMusicName(void)
     return SW_CrossplayDukeLevelMusicForMap(LevelName);
 }
 
+// A dedicated server chooses the map's CD track even though it never
+// opens an audio device. SongTrack describes local playback only.
+static int8_t s_levelTrack = -1;
+
+int8_t SW_LevelTrack(void)
+{
+    return s_levelTrack;
+}
+
 static void PlayLevelSong(bool resume = false)
 {
     // The original random track choice consumes a synchronized draw on
     // level load. A local mute/unmute must never advance the match RNG.
-    static int track = -1;
     char const *dukeLevelSong = SW_CrossplayDukeLevelMusicName();
 
     if (dukeLevelSong != NULL)
     {
+        s_levelTrack = -1;
         // A mod names its tracks with a path -- every one of StrikerDM's is
         // "music/<name>.mid" -- and `LevelSong` is a sixteen-character field whose
         // width is part of a saved game, so a name that long was cut in half on
@@ -22550,7 +22559,7 @@ static void PlayLevelSong(bool resume = false)
         Bstrncpyz(LevelSong, dukeLevelSong, sizeof(LevelSong));
 
         // A track that cannot be played is otherwise silent in both senses.
-        if (!PlaySong(dukeSongPath, -1, TRUE, TRUE) && gs.MusicOn)
+        if (!PlaySong(dukeSongPath, -1, TRUE, !resume) && gs.MusicOn)
             LOG_F(WARNING, "Crossplay: could not play Duke level music %s.", dukeSongPath);
 
         return;
@@ -22559,14 +22568,22 @@ static void PlayLevelSong(bool resume = false)
     if (Level == 0)
     {
         if (!resume)
-            track = RedBookSong[4 + RANDOM_RANGE(10)];
+            s_levelTrack = RedBookSong[4 + RANDOM_RANGE(10)];
     }
     else
     {
-        track = (unsigned)Level < ARRAY_SIZE(RedBookSong) ? RedBookSong[Level] : -1;
+        s_levelTrack = (unsigned)Level < ARRAY_SIZE(RedBookSong) ? RedBookSong[Level] : -1;
     }
 
-    PlaySong(LevelSong, track, TRUE, TRUE);
+    PlaySong(LevelSong, s_levelTrack, TRUE, !resume);
+}
+
+void SW_ResumeLevelSong(int8_t savedTrack)
+{
+    // Older headless hosts sent zero. Use the level table for stock maps
+    // and a valid fallback for user maps without rerolling the match RNG.
+    s_levelTrack = savedTrack > 0 ? savedTrack : RedBookSong[4];
+    PlayLevelSong(true);
 }
 
 void SW_SetMusicOn(SWBOOL on)

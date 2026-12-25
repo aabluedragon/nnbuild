@@ -1050,7 +1050,8 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
     MWRITE(&gNet,sizeof(gNet),1,fil);
 
     MWRITE(LevelSong,sizeof(LevelSong),1,fil);
-    MWRITE(&SongTrack,sizeof(SongTrack),1,fil);
+    int8_t levelTrack = s_netSnap ? SW_LevelTrack() : SongTrack;
+    MWRITE(&levelTrack,sizeof(levelTrack),1,fil);
 
     MWRITE(palette,sizeof(palette),1,fil);
     MWRITE(palette_data,sizeof(palette_data),1,fil);
@@ -1737,7 +1738,10 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
     screenpeek = myconnectindex;
     PlayingLevel = Level;
 
-    PlaySong(LevelSong, SavedSongTrack, TRUE, FALSE);
+    if (s_netSnap)
+        SW_ResumeLevelSong(SavedSongTrack);
+    else
+        PlaySong(LevelSong, SavedSongTrack, TRUE, FALSE);
     if (gs.Ambient)
         StartAmbientSound();
     FX_SetVolume(gs.SoundVolume);

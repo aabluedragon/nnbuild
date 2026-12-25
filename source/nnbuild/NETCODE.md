@@ -920,11 +920,12 @@ Powerslave's and Blood's parts are in §10 and §11.
   written before the host got them can undo them on that player until the
   next state. On-screen text older than the ticks run again is gone. Boss
   levels were not run (they need the full game).
-- **Known fault, older than state sync:** SW in Duke's levels, co-op with
-  monsters, crashes now and then on every machine at the same move (1.0.38
-  does too): `SpriteControl` meets a joiner's player sprite in status list 5
-  (Duke's `STAT_MISC`) with no `Attrib`; the slot once held a Duke enemy, so
-  the Duke AI bridge appears to act on it still.
+- **SW co-op in Duke levels.** The bridge restores a player sprite to its
+  original SW status list only once, even if a Duke actor moved it to
+  Duke's `STAT_MISC`. Test with `SW_DUKE_LEVEL=E1L1 OTHERS=2` and
+  `tests/statestream/run.sh sw rejoin`. Set `NNB_SW_FULL` and `NNB_DUKE_FULL`
+  to the registered game folders. The test also checks that the late
+  joiner starts the level soundtrack with a headless host.
 
 ### State sync in Redneck Rampage (`source/rr/src/net.cpp`, `savegame.cpp`)
 

@@ -95,6 +95,8 @@ void InitMusic(void);
 void StopFX(void);
 void StopSong(void);
 void SW_SetMusicOn(SWBOOL on);
+int8_t SW_LevelTrack(void);
+void SW_ResumeLevelSong(int8_t savedTrack);
 void SW_SetSoundOn(SWBOOL on);
 void PauseSong(SWBOOL pauseon);
 void StopSound(void);

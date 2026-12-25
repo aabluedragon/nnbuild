@@ -1113,155 +1113,77 @@ JS_PlockError(short wall_num, short t)
                "Unrecognizable error!");
 }
 
+// A wall without an overlay can use -1 for its overpicnum.
+static int JS_ReplacementTile(int picnum)
+{
+    return (unsigned)picnum < MAXTILES ? aVoxelArray[picnum].Parental : -1;
+}
+
 void
 JS_InitLockouts(void)
 {
-    short i;
-    OrgTileP tp;
+    INITLIST(&orgwalllist);
+    INITLIST(&orgwalloverlist);
+    INITLIST(&orgsectorceilinglist);
+    INITLIST(&orgsectorfloorlist);
 
-    INITLIST(&orgwalllist);             // The list containing orginal wall
-    // pics
-    INITLIST(&orgwalloverlist);         // The list containing orginal wall
-    // over pics
-    INITLIST(&orgsectorceilinglist);    // The list containing orginal sector
-    // ceiling pics
-    INITLIST(&orgsectorfloorlist);      // The list containing orginal sector
-    // floor pics
+    // Foreign maps use their own tile numbers. In Duke E1L1, for example,
+    // a regular wall uses SW's number for a sprite-only replacement. Keep
+    // the lists initialized for teardown, but never mix the two tables.
+    if (artCrossplayMapArtPrepared())
+        return;
 
-    // Check all walls
-    for (i = 0; i < numwalls; i++)
+    auto remember = [](short index, short picnum, OrgTileListP list, short type) {
+        int const replacement = JS_ReplacementTile(picnum);
+        if (replacement >= INVISTILE)
+            JS_PlockError(index, type);
+        if (replacement < 0)
+            return;
+        OrgTileP tp = InitOrgTile(list);
+        tp->index = index;
+        tp->orgpicnum = picnum;
+    };
+
+    for (short i = 0; i < numwalls; i++)
     {
-        short picnum;
-
-        picnum = wall[i].picnum;
-        if (aVoxelArray[picnum].Parental >= INVISTILE)
-            JS_PlockError(i,1);
-
-        if (aVoxelArray[picnum].Parental >= 0)
-        {
-            if ((tp = FindOrgTile(i, &orgwalllist)) == NULL)
-                tp = InitOrgTile(&orgwalllist);
-            tp->index = i;
-            tp->orgpicnum = wall[i].picnum;
-        }
-
-        picnum = wall[i].overpicnum;
-        if (aVoxelArray[picnum].Parental >= INVISTILE)
-            JS_PlockError(i,2);
-
-        if (aVoxelArray[picnum].Parental >= 0)
-        {
-            if ((tp = FindOrgTile(i, &orgwalloverlist)) == NULL)
-                tp = InitOrgTile(&orgwalloverlist);
-            tp->index = i;
-            tp->orgpicnum = wall[i].overpicnum;
-        }
+        remember(i, wall[i].picnum, &orgwalllist, 1);
+        remember(i, wall[i].overpicnum, &orgwalloverlist, 2);
     }
-    // Check all ceilings and floors
-    for (i = 0; i < numsectors; i++)
+    for (short i = 0; i < numsectors; i++)
     {
-        short picnum;
-
-        picnum = sector[i].ceilingpicnum;
-        if (aVoxelArray[picnum].Parental >= INVISTILE)
-            JS_PlockError(i,3);
-
-        if (aVoxelArray[picnum].Parental >= 0)
-        {
-            if ((tp = FindOrgTile(i, &orgsectorceilinglist)) == NULL)
-                tp = InitOrgTile(&orgsectorceilinglist);
-            tp->index = i;
-            tp->orgpicnum = sector[i].ceilingpicnum;
-        }
-
-        picnum = sector[i].floorpicnum;
-        if (aVoxelArray[picnum].Parental >= INVISTILE)
-            JS_PlockError(i,2);
-
-        if (aVoxelArray[picnum].Parental >= 0)
-        {
-            if ((tp = FindOrgTile(i, &orgsectorfloorlist)) == NULL)
-                tp = InitOrgTile(&orgsectorfloorlist);
-            tp->index = i;
-            tp->orgpicnum = sector[i].floorpicnum;
-        }
+        remember(i, sector[i].ceilingpicnum, &orgsectorceilinglist, 3);
+        remember(i, sector[i].floorpicnum, &orgsectorfloorlist, 4);
     }
 }
 
-/////////////////////////////////////////////////////
-//  Switch back and forth between locked out stuff
-/////////////////////////////////////////////////////
 void
 JS_ToggleLockouts(void)
 {
-    short i;
-    OrgTileP tp;
+    if (artCrossplayMapArtPrepared())
+        return;
 
+    auto toggle = [](short index, short picnum, OrgTileListP list) -> short {
+        if (gs.ParentalLock)
+        {
+            int const replacement = JS_ReplacementTile(picnum);
+            if (replacement >= 0 && replacement < INVISTILE)
+                return replacement;
+        }
+        else if (OrgTileP tp = FindOrgTile(index, list))
+            return tp->orgpicnum;
 
-    // Check all walls
-    for (i = 0; i < numwalls; i++)
+        return picnum;
+    };
+
+    for (short i = 0; i < numwalls; i++)
     {
-        short picnum;
-
-        if (gs.ParentalLock)
-        {
-            picnum = wall[i].picnum;
-            ASSERT(aVoxelArray[picnum].Parental < INVISTILE);   // Invalid, walls can't
-            // be invisible
-            if (aVoxelArray[picnum].Parental >= 0)
-            {
-                wall[i].picnum = aVoxelArray[picnum].Parental;
-            }
-        }
-        else if ((tp = FindOrgTile(i, &orgwalllist)) != NULL)
-            wall[i].picnum = tp->orgpicnum;     // Restore them
-
-
-        if (gs.ParentalLock)
-        {
-            picnum = wall[i].overpicnum;
-            ASSERT(aVoxelArray[picnum].Parental < INVISTILE);   // Invalid, walls can't
-            // be invisible
-            if (aVoxelArray[picnum].Parental >= 0)
-            {
-                wall[i].overpicnum = aVoxelArray[picnum].Parental;
-            }
-        }
-        else if ((tp = FindOrgTile(i, &orgwalloverlist)) != NULL)
-            wall[i].overpicnum = tp->orgpicnum; // Restore them
+        wall[i].picnum = toggle(i, wall[i].picnum, &orgwalllist);
+        wall[i].overpicnum = toggle(i, wall[i].overpicnum, &orgwalloverlist);
     }
-
-    // Check all sectors
-    for (i = 0; i < numsectors; i++)
+    for (short i = 0; i < numsectors; i++)
     {
-        short picnum;
-
-        if (gs.ParentalLock)
-        {
-            picnum = sector[i].ceilingpicnum;
-            ASSERT(aVoxelArray[picnum].Parental < INVISTILE);   // Invalid, walls can't
-            // be invisible
-            if (aVoxelArray[picnum].Parental >= 0)
-            {
-                sector[i].ceilingpicnum = aVoxelArray[picnum].Parental;
-            }
-        }
-        else if ((tp = FindOrgTile(i, &orgsectorceilinglist)) != NULL)
-            sector[i].ceilingpicnum = tp->orgpicnum;    // Restore them
-
-
-        if (gs.ParentalLock)
-        {
-            picnum = sector[i].floorpicnum;
-            ASSERT(aVoxelArray[picnum].Parental < INVISTILE);   // Invalid, walls can't
-            // be invisible
-            if (aVoxelArray[picnum].Parental >= 0)
-            {
-                sector[i].floorpicnum = aVoxelArray[picnum].Parental;
-            }
-        }
-        else if ((tp = FindOrgTile(i, &orgsectorfloorlist)) != NULL)
-            sector[i].floorpicnum = tp->orgpicnum;      // Restore them
+        sector[i].ceilingpicnum = toggle(i, sector[i].ceilingpicnum, &orgsectorceilinglist);
+        sector[i].floorpicnum = toggle(i, sector[i].floorpicnum, &orgsectorfloorlist);
     }
 }
 

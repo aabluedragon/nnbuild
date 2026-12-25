@@ -45,6 +45,8 @@
 #   NNB_FURY  folder with fury.grp and fury.grpinfo
 #   NNB_SW_FULL  registered SW.GRP folder, required for more than three
 #                Shadow Warrior clients (shareware allows four slots total)
+#   SW_DUKE_LEVEL  play a Duke map in SW co-op with monsters (e.g. E1L1),
+#                  with NNB_SW_FULL and NNB_DUKE_FULL set to the game folders
 #   NNB_NAM   folder with NAM.GRP and GAME.CON
 #   NNB_WW2GI folder with WW2GI.GRP
 #   NNB_BIN   the program (default: nnbuild in this source tree)
@@ -274,11 +276,17 @@ run() {   # <game> <mode>
         relay=$!
     fi
     local ma=(-masteraddr 127.0.0.1:9); [ "$g" = blood ] && ma=()
+    local swmap=() swrules=0,0,0,1,0,0,0,3,0,1
+    if [[ $g == sw && -n ${SW_DUKE_LEVEL:-} ]]; then
+        : "${NNB_SW_FULL:?set NNB_SW_FULL}" "${NNB_DUKE_FULL:?set NNB_DUKE_FULL}"
+        swmap=(--game.levels duke --gamegrp "$(realpath "$NNB_DUKE_FULL/DUKE3D.GRP")" -map "$SW_DUKE_LEVEL.MAP")
+        swrules=2,0,3,1,0,0,0,0,0,1
+    fi
     # join_cmd <name> <own port> <host port>: sets join
     join_cmd() {
         case $g in
             duke|ionfury|nam|ww2gi) join=(--game "$g" --skip-menu --skip-cinema -gamegrp "$grp" -name "$1" -net /p$2 /n0 127.0.0.1:$3);;
-            sw)    join=(--game sw --gamegrp SW.GRP -nosetup -nologo -name $1 -net /p$2 /n0 127.0.0.1:$3);;
+            sw)    join=(--game sw --gamegrp SW.GRP "${swmap[@]}" -nosetup -nologo -name $1 -net /p$2 /n0 127.0.0.1:$3);;
             blood) join=(--game blood --skip-menu -quick -client 127.0.0.1 -port $3 -pname $1);;
             rr)    join=(--game rr -nosetup -name $1 -connect 127.0.0.1:$3);;
             exhumed) join=(--game exhumed --skip-menu -name $1 -net /p$2 /n0 127.0.0.1:$3);;
@@ -286,8 +294,8 @@ run() {   # <game> <mode>
     }
     case $g in
         duke|ionfury|nam|ww2gi) host=(--game "$g" --skip-menu --skip-cinema -gamegrp "$grp" -name SERVER -dedicated -startnow -v1 -l1 -net /p$port /n0:$slots);;
-        sw)    host=(--game sw --gamegrp SW.GRP -nosetup -nologo --headless --startnow -name HOST
-                     -autonet 0,0,0,1,0,0,0,3,0,1 -net /p$port /n0:$slots);;
+        sw)    host=(--game sw --gamegrp SW.GRP "${swmap[@]}" -nosetup -nologo --headless --startnow -name HOST
+                     -autonet "$swrules" -net /p$port /n0:$slots);;
         blood) host=(--game blood --skip-menu -quick --headless --startnow -server "$slots" -port $port -pname host
                      -mp_mode 1 -mp_level 1 1 -mp_dudes 0);;
         rr)    host=(--game rr -nosetup --headless -name HOST -server -port $port --startnow --latejoin --volume 1 --level 1);;
@@ -418,6 +426,14 @@ run() {   # <game> <mode>
     # animation before the first authoritative Fury player script update.
     if [ -z "$why" ] && [ "$g" = ionfury ] && grep -aqE 'Invalid sound #(33|208|215)([^0-9]|$)' "$T"/*/out.txt; then
         why="Duke's hand animation ran in Fury"
+    fi
+    if [[ -z $why && ${#swmap[@]} -gt 0 ]]; then
+        if ! grep -aq 'Crossplay: Duke AI running' "$H"; then
+            why="SW did not run Duke actors"
+        elif ! grep -aq "using Duke level music .* for $SW_DUKE_LEVEL\.MAP" "$P" ||
+            grep -aqE "Can't find CD track 0!|could not play Duke level music" "$P"; then
+            why="the late joiner did not start the Duke level soundtrack"
+        fi
     fi
     # The others: fed, nothing differing on them, all there to the end.
     local o otherBad=0 otherDiffer=0 otherFed=0

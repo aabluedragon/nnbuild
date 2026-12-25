@@ -1635,6 +1635,27 @@ static int gs_foreignCrossplayDataGame(char const *path)
     return (game >= 0 && game != g_activeGame) ? game : -1;
 }
 
+// Only inspect a main GRP when a second game was explicitly requested.
+// Standalone mods and games sharing a GRP keep their native -gamegrp handling.
+static bool gs_isRequestedForeignGroup(char const *path)
+{
+    int dataGame = -1;
+    for (int requested : g_crossplayRequestedDomainGames)
+    {
+        if (requested < 0 || requested == g_activeGame)
+            continue;
+        if (dataGame < 0)
+        {
+            dataGame = gs_foreignCrossplayDataGame(path);
+            if (dataGame < 0)
+                return false;
+        }
+        if (requested == dataGame)
+            return true;
+    }
+    return false;
+}
+
 static void gs_trackAvailableCrossplayDomainData(int game, char gameDirs[GS_GAME_COUNT][BMAX_PATH],
                                                  char gameMainGrpFiles[GS_GAME_COUNT][BMAX_PATH])
 {
@@ -1940,7 +1961,10 @@ static char const **gs_filterArgv(int argc, char const * const * argv, int *outA
         {
             char const *value = gs_takeOptionValue(&i, argc, argv, inlineValue);
 
-            if (isGameGrp)
+            // A second --gamegrp for --game.levels must follow the same
+            // foreign-data path as -g. Mounting Duke's art as SW's own
+            // makes SW run its native map setup on Duke's sector tags.
+            if (isGameGrp && !gs_isRequestedForeignGroup(value))
             {
                 haveGameGrp = 1;
                 gs_emitOptionValue(out, &n, "-gamegrp", value);
