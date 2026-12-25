@@ -22527,9 +22527,11 @@ static char const *SW_CrossplayDukeLevelMusicName(void)
     return SW_CrossplayDukeLevelMusicForMap(LevelName);
 }
 
-void PlayLevelSong(void)
+static void PlayLevelSong(bool resume = false)
 {
-    int track;
+    // The original random track choice consumes a synchronized draw on
+    // level load. A local mute/unmute must never advance the match RNG.
+    static int track = -1;
     char const *dukeLevelSong = SW_CrossplayDukeLevelMusicName();
 
     if (dukeLevelSong != NULL)
@@ -22556,14 +22558,37 @@ void PlayLevelSong(void)
 
     if (Level == 0)
     {
-        track = RedBookSong[4 + RANDOM_RANGE(10)];
+        if (!resume)
+            track = RedBookSong[4 + RANDOM_RANGE(10)];
     }
     else
     {
-        track = RedBookSong[Level];
+        track = (unsigned)Level < ARRAY_SIZE(RedBookSong) ? RedBookSong[Level] : -1;
     }
 
     PlaySong(LevelSong, track, TRUE, TRUE);
+}
+
+void SW_SetMusicOn(SWBOOL on)
+{
+    extern SWBOOL MusicInitialized;
+    if (gs.MusicOn == on)
+        return;
+    gs.MusicOn = on;
+    if (!MusicInitialized)
+        return;
+    if (on)
+        PlayLevelSong(true);
+    else
+        StopSong();
+}
+
+void SW_SetSoundOn(SWBOOL on)
+{
+    extern SWBOOL FxInitialized;
+    if (FxInitialized && gs.FxOn && !on)
+        StopFX();
+    gs.FxOn = on;
 }
 
 void InitRunLevel(void)

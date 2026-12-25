@@ -36,3 +36,22 @@ MENU_GAME=ionfury NNB_GRP="$HOME/.local/share/Steam/steamapps/common/Ion Fury/fu
 
 `NNB_MENU=<number>` also works on its own: the game opens that screen the first
 time its menu is shown.
+
+## Music during network play
+
+`music.sh` starts a listen server with effects muted, plays a level and
+uses the actual console bindings to mute, unmute and mute music again.
+The dummy SDL mixer reports peak levels to `peaks.txt`. The test checks
+the two audible intervals against the quiet ones. It saves no audio.
+
+```sh
+NNB_DATA="$HOME/dev/build247/data" tests/menus/music.sh
+NNB_DATA="$HOME/dev/build247/data" NNB_FURY="/path/to/Ion Fury" tests/menus/music.sh ionfury
+```
+
+By default the script runs Duke, Shadow Warrior, Blood, Redneck Rampage
+and PowerSlave. Pass one or more game names to narrow the run. The two
+custom map cases use the local `vienna/rr` and `vienna/powerslave`
+directories beside `data`. Set `NNB_VIENNA` if these are elsewhere.
+`NNB_BIN` selects a native executable and `PORT_BASE` selects the local
+server port. The PowerSlave test also uses the next port for a second player.

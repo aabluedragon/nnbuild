@@ -3754,7 +3754,6 @@ MNU_DoButton(MenuItem_p item, SWBOOL draw)
     SWBOOL state;
     int last_value;
     short shade = MENU_SHADE_DEFAULT;
-    extern char LevelSong[];
     const char *extra_text = NULL;
 //    PLAYERp pp = &Player[myconnectindex];
     int button_x,zero=0;
@@ -3849,36 +3848,21 @@ MNU_DoButton(MenuItem_p item, SWBOOL draw)
             if (!FxInitialized)
                 break;
 
-            last_value = gs.FxOn;
-            gs.FxOn = state = buttonsettings[item->button];
-            if (gs.FxOn != last_value)
-            {
-                if (!gs.FxOn)
-                    StopFX();
-            }
+            state = buttonsettings[item->button];
+            SW_SetSoundOn(state);
             break;
         case btn_music:
             last_value = gs.MusicOn;
-            gs.MusicOn = state = buttonsettings[item->button];
-            if (gs.MusicOn != last_value)
+            state = buttonsettings[item->button];
+            SW_SetMusicOn(state);
+            if (last_value && !gs.MusicOn && SW_SHAREWARE)
             {
-                if (gs.MusicOn)
-                {
-                    PlaySong(LevelSong, RedBookSong[Level], TRUE, TRUE);
-                }
-                else
-                {
-                    StopSong();
-
-                    if (SW_SHAREWARE)
-                    {
-                        handle = PlaySound(DIGI_NOLIKEMUSIC,&zero,&zero,&zero,v3df_none);
-
-                        if (handle > FX_Ok)
-                            while (FX_SoundActive(handle))
-                                handleevents();
-                    }
-                }
+                handle = PlaySound(DIGI_NOLIKEMUSIC,&zero,&zero,&zero,v3df_none);
+                // A network match must keep simulating and pumping packets
+                // while the shareware voice line plays.
+                if (!CommEnabled && numplayers <= 1 && handle > FX_Ok)
+                    while (FX_SoundActive(handle))
+                        handleevents();
             }
             break;
         case btn_talking:

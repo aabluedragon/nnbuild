@@ -11116,23 +11116,7 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     else
     {
         NetKeepAliveWhileBlocked keepAlive;
-
-        if (ud.config.MusicToggle)
-        {
-            LOG_F(INFO, "Initializing music...");
-            S_MusicStartup();
-        }
-        else
-            LOG_F(INFO, "Music disabled.");
-
-        if (ud.config.SoundToggle)
-        {
-            LOG_F(INFO, "Initializing sound...");
-            S_SoundStartup();
-            FX_StopAllSounds();
-        }
-        else
-            LOG_F(INFO, "Sound disabled.");
+        S_InitAudio();
     }
 
     NNBJS_Init();

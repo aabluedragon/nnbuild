@@ -339,11 +339,32 @@ static int osdcmd_button(osdcmdptr_t parm)
     return OSDCMD_OK;
 }
 
+// SW stores these switches in consecutive bytes. A CVAR_BOOL writes a
+// full int, so go through the same setters as the audio menu.
+static int osdcmd_audio(osdcmdptr_t parm)
+{
+    bool const music = !Bstrcasecmp(parm->name, "mus_enabled");
+    if (parm->numparms)
+    {
+        if (parm->numparms != 1 || (Bstrcmp(parm->parms[0], "0") && Bstrcmp(parm->parms[0], "1")))
+            return OSDCMD_SHOWHELP;
+        auto const on = parm->parms[0][0] == '1';
+        if (music)
+            SW_SetMusicOn(on);
+        else
+            SW_SetSoundOn(on);
+    }
+    OSD_Printf("%s %d\n", parm->name, music ? gs.MusicOn : gs.FxOn);
+    return OSDCMD_OK;
+}
+
 void SW_RegisterControls(void)
 {
     // SW keeps its native key map in KeyDefinitions. Console binds override
     // individual inputs without erasing their original mapping on unbind.
     CONTROL_RegisterBindCommands();
+    OSD_RegisterFunction("mus_enabled", "mus_enabled [0|1] controls music", osdcmd_audio);
+    OSD_RegisterFunction("snd_enabled", "snd_enabled [0|1] controls sound effects", osdcmd_audio);
     OSD_RegisterFunction("vidmode", "vidmode <xdim> <ydim> <bpp> <fullscreen>: change the video mode", osdcmd_vidmode);
     for (int i = 0; i < NUMGAMEFUNCTIONS; ++i)
     {

@@ -94,6 +94,8 @@ void InitFX(void);
 void InitMusic(void);
 void StopFX(void);
 void StopSong(void);
+void SW_SetMusicOn(SWBOOL on);
+void SW_SetSoundOn(SWBOOL on);
 void PauseSong(SWBOOL pauseon);
 void StopSound(void);
 void StartAmbientSound(void);

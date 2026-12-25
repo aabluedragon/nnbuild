@@ -3866,20 +3866,13 @@ void SetNetMonsterMenu(CGameMenuItemZCycle *pItem)
 void UpdateSoundToggle(CGameMenuItemZBool *pItem)
 {
     SoundToggle = pItem->at20;
-    if (!SoundToggle)
-        FX_StopAllSounds();
+    sndApplySoundToggle();
 }
 
 void UpdateMusicToggle(CGameMenuItemZBool *pItem)
 {
     MusicToggle = pItem->at20;
-    if (!MusicToggle)
-        sndStopSong();
-    else
-    {
-        if (gGameStarted || gDemo.bPlaying)
-            sndPlaySong(gGameOptions.zLevelSong, true);
-    }
+    sndApplyMusicToggle();
 }
 
 void UpdateCDToggle(CGameMenuItemZBool *pItem)
@@ -3945,14 +3938,7 @@ void SetSound(CGameMenuItemChain *pItem)
     NumVoices = itemOptionsSoundNumVoices.nValue;
     MusicDevice = nMusicDeviceValues[itemOptionsSoundMusicDevice.m_nFocus];
     Bstrcpy(SF2_BankFile, sf2bankfile);
-    sfxTerm();
-    sndTerm();
-
-    sndInit();
-    sfxInit();
-
-    if (MusicToggle && (gGameStarted || gDemo.bPlaying))
-        sndPlaySong(gGameOptions.zLevelSong, true);
+    sndRestart();
 }
 
 void PreDrawSound(CGameMenuItem *pItem)

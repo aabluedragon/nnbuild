@@ -346,6 +346,61 @@ static inline void S_FillVoiceInfo(voiceinfo_t* snd, int const owner, int const 
     //snd->last_pos = { 0, 0, 0 };
 }
 
+// Settings are parsed before the launcher has picked a game or decided
+// whether this process will be a dedicated server. Only a client that
+// reached S_InitAudio can open a device from a menu or console command.
+static bool audioReady;
+static bool musicReady;
+
+void S_InitAudio(void)
+{
+    audioReady = true;
+    if (ud.config.MusicToggle)
+    {
+        LOG_F(INFO, "Initializing music...");
+        S_MusicStartup();
+    }
+
+    // Both waveform tracks and the built-in MIDI synth use the FX mixer.
+    // Muting gunfire must leave that mixer running for the soundtrack.
+    if (ud.config.SoundToggle || ud.config.MusicToggle)
+    {
+        LOG_F(INFO, "Initializing sound...");
+        S_SoundStartup();
+        FX_StopAllSounds();
+    }
+}
+
+void S_ApplySoundToggle(void)
+{
+    if (!audioReady)
+        return;
+    if (ud.config.SoundToggle)
+    {
+        if (!FX_WarmedUp())
+            S_SoundStartup();
+    }
+    else if (FX_WarmedUp())
+        S_StopAllSounds();  // the mixer preserves its music voice
+}
+
+void S_ApplyMusicToggle(void)
+{
+    if (!audioReady)
+        return;
+    if (!ud.config.MusicToggle)
+    {
+        S_PauseMusic(1);
+        return;
+    }
+    if (!musicReady)
+        S_MusicStartup();
+    if (!FX_WarmedUp())
+        S_SoundStartup();
+    S_RestartMusic();
+    S_PauseMusic(0);
+}
+
 void S_SoundStartup(void)
 {
 #ifdef _WIN32
@@ -425,6 +480,7 @@ void S_MusicStartup(void)
         return;
     }
 
+    musicReady = true;
     MUSIC_SetVolume(ud.config.MusicVolume);
 
     auto const fil = kopen4load("d3dtimbr.tmb", 0);
@@ -442,11 +498,13 @@ void S_MusicStartup(void)
 
 void S_MusicShutdown(void)
 {
-    if (ud.config.MusicDevice < 0)
+    if (!musicReady && MusicVoice < 0)
+        return;
+    S_StopMusic();
+    if (!musicReady)
         return;
 
-    S_StopMusic();
-
+    musicReady = false;
     int status = MUSIC_Shutdown();
     if (status != MUSIC_Ok)
         LOG_F(ERROR, "Failed tearing down music subsystem: %s", MUSIC_ErrorString(status));

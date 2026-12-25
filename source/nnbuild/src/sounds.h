@@ -108,6 +108,9 @@ void S_ChangeAllSoundPitches(int pitchOffset);
 // Startup, shutdown, allocation, callbacks, updating, and cleanup
 void S_AllocIndexes(int sndidx);
 void S_SoundStartup(void);
+void S_InitAudio(void);
+void S_ApplySoundToggle(void);
+void S_ApplyMusicToggle(void);
 void S_SoundShutdown(void);
 void S_Callback(intptr_t num);
 void S_Cleanup(void);

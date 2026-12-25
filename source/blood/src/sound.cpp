@@ -31,6 +31,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "levels.h"
 #include "resource.h"
 #include "sound.h"
+#include "demo.h"
+#include "sfx.h"
 #include "renderlayer.h"
 
 extern int g_nnbAhead;   // NNBuild, mmulti.cpp: the match is run ahead (glue/nnbahead.h): nothing is heard
@@ -261,6 +263,35 @@ void sndStopSong(void)
 
     ALIGNED_FREE_AND_NULL(pSongPtr);
     nSongSize = 0;
+}
+
+// Profiles and startup commands are read before audio initialization.
+// The same setting can then change from the in-game menu or console.
+void sndApplyMusicToggle(void)
+{
+    if (!sndActive)
+        return;
+    if (!MusicToggle)
+        sndStopSong();
+    else if (gGameStarted || gDemo.bPlaying || gDemo.bRecording)
+        sndPlaySong(gGameOptions.zLevelSong, true);
+}
+
+void sndApplySoundToggle(void)
+{
+    if (sndActive && !SoundToggle)
+        FX_StopAllSounds();
+}
+
+void sndRestart(void)
+{
+    if (!sndActive)
+        return;
+    sfxTerm();
+    sndTerm();
+    sndInit();
+    sfxInit();
+    sndApplyMusicToggle();
 }
 
 void SoundCallback(intptr_t val)

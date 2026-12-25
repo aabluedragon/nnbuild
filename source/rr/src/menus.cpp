@@ -4354,14 +4354,7 @@ static int32_t Menu_EntryOptionModify(MenuEntry_t *entry, int32_t newOption)
     else if (entry == &ME_SOUND_MUSIC || entry == &ME_CDPLAYER_TRACK)
     {
         ud.config.MusicToggle = newOption;
-
-        if (newOption == 0)
-            S_PauseMusic(true);
-        else
-        {
-            S_RestartMusic();
-            S_PauseMusic(false);
-        }
+        S_ApplyMusicToggle();
     }
     else if (entry == &ME_SOUND_DUKETALK)
         ud.config.VoiceToggle = (ud.config.VoiceToggle&~1) | newOption;

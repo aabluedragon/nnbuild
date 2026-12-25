@@ -202,12 +202,22 @@ void S_RestartMusic(void)
 {
     if (ud.recstat != 2 && g_player[myconnectindex].ps->gm&MODE_GAME)
     {
-        S_PlayLevelMusicOrNothing(g_musicIndex);
+        if (RR && !G_HaveUserMap())
+            S_PlayRRMusic(g_cdTrack);
+        else
+            S_PlayLevelMusicOrNothing(g_musicIndex);
     }
     else
     {
         S_PlaySpecialMusicOrNothing(MUS_INTRO);
     }
+}
+
+void S_ApplyMusicToggle(void)
+{
+    if (ud.config.MusicToggle)
+        S_RestartMusic();
+    S_PauseMusic(!ud.config.MusicToggle || ud.pause_on);
 }
 
 void S_MenuSound(void)

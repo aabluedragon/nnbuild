@@ -2189,7 +2189,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
 {
     ExNet_CaptureLaunch(argc, argv);
     char buffer[BMAX_PATH];
-    int noMusic = 0;
+    int noMusic = 0, noEffects = 0;
 #ifdef _WIN32
 #ifndef DEBUGGINGAIDS
     if (!G_CheckCmdSwitch(argc, argv, "-noinstancechecking") && !windowsCheckAlreadyRunning())
@@ -2346,7 +2346,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
                 bNoCreatures = kTrue;
             }
             else if (Bstrcasecmp(pOpt, "nosound") == 0) {
-                bNoSound = kTrue;
+                noEffects = 1;
             }
             else if (Bstrcasecmp(pOpt, "nomusic") == 0) {
                 noMusic = 1;
@@ -2754,6 +2754,10 @@ int Exhumed_app_main(int argc, char const* const* argv)
     // profile turns the track loader back on.
     if (noMusic)
         MusicToggle = 0;
+    // Effects and map music share the mixer. Only an unattended server
+    // skips initialization entirely, so either can be enabled in-game.
+    if (noEffects)
+        SoundToggle = 0;
     if (g_forceHeadless)
         bNoSound = kTrue;  // Also skips the map music player and sound precache.
 
@@ -2960,7 +2964,7 @@ STARTGAME1:
         FadeOut(0);
     }
 STARTGAME2:
-    bool cdSuccess;
+    bool canStartMusic;
     bCamera = kFalse;
     ClearCinemaSeen();
 
@@ -3147,7 +3151,7 @@ LATEJOIN_READY:
     // Kex keeps its own transition logic and Ramses speech is a separate stream.
     if (!g_kexMode)
         StopCDMusic();
-    cdSuccess = true;
+    canStartMusic = true;
     lateJoinRestored = 0;
     // Game Loop
     while (1)
@@ -3172,12 +3176,15 @@ LATEJOIN_READY:
         // tracks already honour it; stop an existing soundtrack too, without
         // cutting the Ramses dialogue stream that shares this mixer.
         if (!MusicToggle)
+        {
             StopCDMusic();
+            canStartMusic = true;
+        }
 
         // Section B
         // Music is cosmetic and each peer chooses the same level track. The
         // old multiplayer guard left every networked user map silent.
-        if (cdSuccess && !CDplaying() && !nFreeze
+        if (canStartMusic && !CDplaying() && !nFreeze
             && !bNoSound && MusicToggle)
         {
             // NNBuild: in Kex mode every level names its own track in the
@@ -3188,27 +3195,10 @@ LATEJOIN_READY:
 
             if (kexTrack)
             {
-                // Attempt the level's track exactly once. This block runs every
-                // frame until it reports success, and a failed attempt used to
-                // leave cdSuccess false -- so with music disabled, or any other
-                // reason FX_Play refuses, it re-read a 14 MB ogg and allocated a
-                // fresh buffer on every single frame. That thrash was what put a
-                // band of RGB noise along the top of the screen; the original
-                // playCDtrack() never showed it only because the track files it
-                // asks for do not exist, so it fails at the open and costs
-                // nothing.
-                // With sound off the FX system is never brought up, and handing
-                // it a 14 MB buffer is what corrupts the frame.  -nomusic and
-                // mus_enabled follow the same single-attempt path without
-                // loading the track at all.
-                static char lastTried[BMAX_PATH];
-                if (Bstrcmp(lastTried, kexTrack))
-                {
-                    Bstrncpyz(lastTried, kexTrack, sizeof(lastTried));
-                    if (!bNoSound && MusicToggle)
-                        playMusicFile(kexTrack, true);
-                }
-                cdSuccess = true;
+                // A failed 14 MB load must not repeat every frame. Retry on
+                // level entry or unmute, even when it is the very same song.
+                canStartMusic = false;
+                playMusicFile(kexTrack, true);
             }
             else
             {
@@ -3217,7 +3207,7 @@ LATEJOIN_READY:
                     nTrack--;
                 }
 
-                cdSuccess = (!g_kexMode && playMapMusic(bUserMap ? gUserMapFilename : nullptr, levelnum))
+                canStartMusic = (!g_kexMode && playMapMusic(bUserMap ? gUserMapFilename : nullptr, levelnum))
                             || playCDtrack((nTrack % 8) + 11, true);
             }
         }
@@ -4110,7 +4100,7 @@ void PrintHelp()
         "-noautoload\tDisable loading from autoload directory\n"
         //"-nodemo\t\tNo Demos\n"
         "-nocreatures\tNo enemy creatures\n"
-        "-nosound\tNo sound\n"
+        "-nosound\tNo sound effects\n"
         "-nomusic\tNo music (sound effects remain enabled)\n"
         "--record [file]\tRecord the matches played as demos (.dmo)\n"
         "--playback <file|address>\tWatch a demo or a live stream (so does naming it alone)\n"

@@ -555,14 +555,7 @@ static int osdcmd_fly(osdcmdptr_t UNUSED(parm))
 static int osdcmd_restartsound(osdcmdptr_t UNUSED(parm))
 {
     UNREFERENCED_CONST_PARAMETER(parm);
-    sfxTerm();
-    sndTerm();
-
-    sndInit();
-    sfxInit();
-
-    if (MusicToggle && (gGameStarted || gDemo.bPlaying || gDemo.bRecording))
-        sndPlaySong(gGameOptions.zLevelSong, true);
+    sndRestart();
 
     return OSDCMD_OK;
 }
@@ -792,11 +785,17 @@ static int osdcmd_inittimer(osdcmdptr_t parm)
 
 static int osdcmd_cvar_set_game(osdcmdptr_t parm)
 {
+    auto const oldSound = SoundToggle;
+    auto const oldMusic = MusicToggle;
     int const r = osdcmd_cvar_set(parm);
 
     if (r != OSDCMD_OK) return r;
 
-    if (!Bstrcasecmp(parm->name, "r_upscalefactor"))
+    if (oldSound != SoundToggle)
+        sndApplySoundToggle();
+    else if (oldMusic != MusicToggle)
+        sndApplyMusicToggle();
+    else if (!Bstrcasecmp(parm->name, "r_upscalefactor"))
     {
         if (in3dmode())
         {
@@ -1102,7 +1101,7 @@ int32_t registerosdcommands(void)
 
 //
         { "model", "set player model for multiplayer (0: caleb, 1: cultist)", (void *)&gPlayerModel, CVAR_BOOL, 0, 1 },
-        { "mus_enabled", "enables/disables music", (void *)&MusicToggle, CVAR_BOOL, 0, 1 },
+        { "mus_enabled", "enables/disables music", (void *)&MusicToggle, CVAR_BOOL | CVAR_FUNCPTR, 0, 1 },
         { "mus_restartonload", "restart the music when loading a saved game with the same map or not", (void *)&MusicRestartsOnLoadToggle, CVAR_BOOL, 0, 1 },
         { "mus_volume", "controls music volume", (void *)&MusicVolume, CVAR_INT, 0, 255 },
         { "mus_device", "music device", (void *)&MusicDevice, CVAR_INT, 0, ASS_NumSoundCards },
@@ -1139,7 +1138,7 @@ int32_t registerosdcommands(void)
         { "snd_dingkillvol", "set volume for kill sound (default: 255, range: 1-255)", (void*)&gSoundDingKillVol, CVAR_INT, 1, 255 },
         { "snd_dingkillfreq", "set frequency for kill sound (default: 22050, range: 11025-44100)", (void*)&gSoundDingKillPitch, CVAR_INT, 11025, 44100 },
         { "snd_doppler", "enables/disables audio doppler effect (stereo only)", (void *)&DopplerToggle, CVAR_BOOL, 0, 1 },
-        { "snd_enabled", "enables/disables sound effects", (void *)&SoundToggle, CVAR_BOOL, 0, 1 },
+        { "snd_enabled", "enables/disables sound effects", (void *)&SoundToggle, CVAR_BOOL | CVAR_FUNCPTR, 0, 1 },
         { "snd_earangle", "set the listening ear offset (15-90 degrees)", (void *)&gSoundEarAng, CVAR_INT, 15, 90 },
         { "snd_fxvolume", "controls volume for sound effects", (void *)&FXVolume, CVAR_INT, 0, 255 },
         { "snd_mixrate", "sound mixing rate", (void *)&MixRate, CVAR_INT, 0, 48000 },

@@ -701,6 +701,8 @@ static int osdcmd_debugplayer(const osdfuncparm_t *parm)
 static int osdcmd_restartsound(const osdfuncparm_t *parm)
 {
     UNREFERENCED_PARAMETER(parm);
+    if (g_forceHeadless)
+        return OSDCMD_OK;
 
     FX_StopAllSounds();
 
@@ -983,6 +985,9 @@ static int osdcmd_cvar_set_game(osdcmdptr_t parm)
     if (rotation && numplayers > 1 && myconnectindex != connecthead)
         return OSDCMD_OK;
 
+    auto const oldSound = ud.config.SoundToggle;
+    auto const oldMusic = ud.config.MusicToggle;
+    auto const oldVoices = ud.config.NumVoices;
     int const r = osdcmd_cvar_set(parm);
 
     if (r != OSDCMD_OK) return r;
@@ -1036,14 +1041,12 @@ static int osdcmd_cvar_set_game(osdcmdptr_t parm)
     {
         videoSetPalette(ud.brightness >> 2, g_player[myconnectindex].ps->palette, 0);
     }
-    else if (!Bstrcasecmp(parm->name, "snd_enabled") || !Bstrcasecmp(parm->name, "snd_numvoices"))
-    {
-        if (!FX_WarmedUp())
-            return r;
-
-        S_SoundShutdown();
-        S_SoundStartup();
-    }
+    else if (oldSound != ud.config.SoundToggle)
+        S_ApplySoundToggle();
+    else if (oldMusic != ud.config.MusicToggle)
+        S_ApplyMusicToggle();
+    else if (oldVoices != ud.config.NumVoices && FX_WarmedUp())
+        osdcmd_restartsound(parm);
     else if (!Bstrcasecmp(parm->name, "hud_scale")
         || !Bstrcasecmp(parm->name, "hud_statusbarmode")
         || !Bstrcasecmp(parm->name, "r_rotatespritenowidescreen"))

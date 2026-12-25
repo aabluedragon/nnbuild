@@ -967,11 +967,20 @@ static int osdcmd_printtimes(osdcmdptr_t UNUSED(parm))
 
 static int osdcmd_cvar_set_game(osdcmdptr_t parm)
 {
+    auto const oldSound = ud.config.SoundToggle;
+    auto const oldMusic = ud.config.MusicToggle;
     int const r = osdcmd_cvar_set(parm);
 
     if (r != OSDCMD_OK) return r;
 
-    if (!Bstrcasecmp(parm->name, "r_upscalefactor"))
+    if (oldMusic != ud.config.MusicToggle && FX_WarmedUp())
+        S_ApplyMusicToggle();
+    else if (oldSound && !ud.config.SoundToggle && FX_WarmedUp())
+    {
+        S_StopAllSounds();
+        S_ClearSoundLocks();
+    }
+    else if (!Bstrcasecmp(parm->name, "r_upscalefactor"))
     {
         if (in3dmode())
         {
@@ -1202,7 +1211,7 @@ int32_t registerosdcommands(void)
         { "in_mouseflip", "invert vertical mouse movement", (void *)&ud.mouseflip, CVAR_BOOL, 0, 1 },
         { "in_mousemode", "toggles vertical mouse view", (void *)&g_myAimMode, CVAR_BOOL, 0, 1 },
 
-        { "mus_enabled", "enables/disables music", (void *)&ud.config.MusicToggle, CVAR_BOOL, 0, 1 },
+        { "mus_enabled", "enables/disables music", (void *)&ud.config.MusicToggle, CVAR_BOOL | CVAR_FUNCPTR, 0, 1 },
         { "mus_device", "music device", (void*)& ud.config.MusicDevice, CVAR_INT, 0, ASS_NumSoundCards },
         { "mus_volume", "controls music volume", (void *)&ud.config.MusicVolume, CVAR_INT, 0, 255 },
 
@@ -1224,7 +1233,7 @@ int32_t registerosdcommands(void)
         { "skill","changes the game skill setting", (void *)&ud.m_player_skill, CVAR_INT|CVAR_FUNCPTR|CVAR_NOSAVE/*|CVAR_NOMULTI*/, 0, 5 },
 
         { "snd_ambience", "enables/disables ambient sounds", (void *)&ud.config.AmbienceToggle, CVAR_BOOL, 0, 1 },
-        { "snd_enabled", "enables/disables sound effects", (void *)&ud.config.SoundToggle, CVAR_BOOL, 0, 1 },
+        { "snd_enabled", "enables/disables sound effects", (void *)&ud.config.SoundToggle, CVAR_BOOL | CVAR_FUNCPTR, 0, 1 },
         { "snd_fxvolume", "controls volume for sound effects", (void *)&ud.config.FXVolume, CVAR_INT, 0, 255 },
         { "snd_mixrate", "sound mixing rate", (void *)&ud.config.MixRate, CVAR_INT, 0, 48000 },
         { "snd_numchannels", "the number of sound channels", (void *)&ud.config.NumChannels, CVAR_INT, 0, 2 },

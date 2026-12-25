@@ -1403,11 +1403,12 @@ SoundStartup(void)
 {
     void *initdata = 0;
 
-    // if they chose None lets return
+    // The music player uses the mixer even on a profile with no effects.
     if (!FXToggle)
     {
         gs.FxOn = FALSE;
-        return;
+        if (!MusicToggle)
+            return;
     }
 
 #ifdef MIXERTYPEWIN
@@ -1445,15 +1446,10 @@ SoundStartup(void)
 void
 SoundShutdown(void)
 {
-    // if they chose None lets return
-    if (!FXToggle)
-    {
-        return;
-    }
-
     if (!FxInitialized)
         return;
 
+    FxInitialized = FALSE;
     int status = FX_Shutdown();
     if (status != FX_Ok)
     {
@@ -1543,6 +1539,7 @@ MusicShutdown(void)
     if (!MusicInitialized)
         return;
 
+    MusicInitialized = FALSE;
     StopSong();
 
     int status = MUSIC_Shutdown();

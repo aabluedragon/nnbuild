@@ -6187,12 +6187,7 @@ cheat_for_port_credits2:
                             if (x==io)
                                 ud.config.SoundToggle = 1-ud.config.SoundToggle;
                             if (i != ud.config.SoundToggle)
-                            {
-                                if (ud.config.SoundToggle == 0)
-                                {
-                                    FX_StopAllSounds();
-                                }
-                            }
+                                S_ApplySoundToggle();
                         }
                         mgametextpal(d,yy, ud.config.SoundToggle ? "On" : "Off", MENUHIGHLIGHT(io), 0);
                         break;
@@ -6215,15 +6210,7 @@ cheat_for_port_credits2:
                             if (x==io)
                                 ud.config.MusicToggle = 1-ud.config.MusicToggle;
                             if (i != ud.config.MusicToggle)
-                            {
-                                if (ud.config.MusicToggle == 0) S_PauseMusic(1);
-                                else
-                                {
-                                    S_RestartMusic();
-
-                                    S_PauseMusic(0);
-                                }
-                            }
+                                S_ApplyMusicToggle();
                         }
                         mgametextpal(d,yy, ud.config.MusicToggle ? "On" : "Off", MENUHIGHLIGHT(io), 0);
                         break;
