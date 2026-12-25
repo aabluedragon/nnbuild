@@ -706,12 +706,6 @@ void MoveThings()
     DoRegenerates();
     KexTactile_Tick(); // authored 200 Hz KEX controller curves, resampled at 30 Hz
 
-    if (nCameraDist >= 0)
-    {
-        nCameraDist = min(nCameraDist + (((int32_t)totalclock - nCameraClock) << 10), 65536);
-        nCameraClock = (int32_t)totalclock;
-    }
-
     if (levelnum == kMap20)
     {
         DoFinale();

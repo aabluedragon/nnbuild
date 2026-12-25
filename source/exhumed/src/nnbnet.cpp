@@ -1392,7 +1392,7 @@ int ExNet_OwnSmooth(int smoothRatio)
     return (int)clamp<int64_t>(since >> 2, 0, 65536);
 }
 
-int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t /*eyeHeight*/,
+int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t &eyeHeight,
                       int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz)
 {
     if (!ExNet_Predicting())
@@ -1420,7 +1420,8 @@ int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t /*eyeHeight*/,
     int32_t const frac = NNB_PredictDrawRatio(s_cameraFraction, viewTick, s_inputAt, ExNet_OwnSmooth(65536));
     *x = prev.x + mulscale16(cur.x - prev.x, frac);
     *y = prev.y + mulscale16(cur.y - prev.y, frac);
-    *z = prev.z + mulscale16(cur.z - prev.z, frac) + prev.eye + mulscale16(cur.eye - prev.eye, frac);   // (eyeHeight: the match's)
+    eyeHeight = prev.eye + mulscale16(cur.eye - prev.eye, frac);
+    *z = prev.z + mulscale16(cur.z - prev.z, frac) + eyeHeight;
     int16_t sect = frac >= 32768 ? cur.sect : prev.sect;
     *feetSect = sect;
     nnb_predictview_t const now = { viewTick, { prev.x, prev.y, prev.z + prev.eye }, { cur.x, cur.y, cur.z + cur.eye } };

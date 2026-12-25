@@ -42,7 +42,7 @@
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
 #               launch (Duke RPG or SW stars), contact (Blood, Duke, Fury, RR), ride (WWII GI), boarding (SW),
-#               subway/swing (Duke or RR), sway (Ion Fury)
+#               subway/swing (Duke or RR), sway (Ion Fury), chase (Exhumed, host or player)
 #               or menu (pause and resume)
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
 #   PR_VERBOSE  1: also a line for every stretch of one key
@@ -106,6 +106,10 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == chase ]]; then
+        echo "s6 waitview down:Right down:W s2 key:F7 s7 key:F7 s2 up:W up:Right s4"
+        return
+    fi
     if [[ ${PR_SCRIPT:-keys} == swing ]]; then
         echo "s6 waitview s2 key:E hold:D:0.6 hold:S:0.8 s5"
         return
@@ -187,6 +191,13 @@ script() { # first game
     echo "$out s60"
 }
 SECONDS_RUN=${PR_SECONDS:-111}
+if [[ ${PR_SCRIPT:-keys} == chase ]]; then
+    if [[ $which != exhumed || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
+        echo "Use PR_SCRIPT=chase with exhumed on the first level" >&2
+        exit 2
+    fi
+    SECONDS_RUN=${PR_SECONDS:-23}
+fi
 if [[ ${PR_SCRIPT:-keys} == boarding ]]; then
     if [[ $which != sw || $ROLE != player || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
         echo "Use PR_SCRIPT=boarding with sw and a stationary host" >&2
@@ -527,6 +538,7 @@ run() { # game delay
     [[ ${PR_SCRIPT:-keys} != turn ]] || options+=(--check-turn --check-rest)
     [[ ${PR_SCRIPT:-keys} != sway ]] || options+=(--check-sway)
     [[ ${PR_SCRIPT:-keys} != boarding ]] || options+=(--check-boarding)
+    [[ ${PR_SCRIPT:-keys} != chase ]] || options+=(--check-chase)
     [[ ${PR_SCRIPT:-keys} != swing ]] || options+=(--check-swing)
     if [[ ${PR_SCRIPT:-keys} == ride || ${PR_SCRIPT:-keys} == subway ]]; then
         options+=("--check-$PR_SCRIPT")

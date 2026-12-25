@@ -757,6 +757,43 @@ def mouse_queue_delay(frames, keys, path):
     return sorted(lags)
 
 
+def check_chase(path, frames, keys, out):
+    """Run in a circle, switch to third person and return to first person."""
+    presses = [t for t, key in load_key_codes(keys) if key == 64]  # F7
+    if len(presses) != 2:
+        return False
+    start, stop = presses
+    previous = None
+    offsets, distance = [], []
+    repeated = moving = missing = 0
+    t = None
+    with open(path) as trace:
+        for line in trace:
+            p = line.split()
+            if not p:
+                continue
+            if p[0] == "F" and len(p) >= 10:
+                t, x, y = float(p[1]), int(p[3]), int(p[4])
+                yaw = int(p[6]) * math.pi / (1024 * 65536)
+            if p[0] != "H" or len(p) != 5 or t is None or not start + 600 < t < stop - 300:
+                continue
+            ax, ay, bx, by = map(int, p[1:])
+            missing += (ax, ay) != (bx, by)
+            dx, dy = ax - x, ay - y
+            offsets.append(abs(dy * math.cos(yaw) - dx * math.sin(yaw)))
+            distance.append(math.hypot(dx, dy))
+            if previous and 0 < t - previous[0] < 30:
+                moving += 1
+                repeated += (x, y) == previous[1:]
+            previous = t, x, y
+    if moving < 150 or not frames or frames[-1][0] < stop + 500:
+        return False
+    out.append(f"chase camera {repeated}/{moving} repeats, {missing} misplaced bodies, "
+               f"peak lateral error {max(offsets):.1f}")
+    return (repeated <= .02 * moving and missing == 0 and max(offsets) < 6
+            and statistics.median(distance) > 400 and max(distance) < 1030)
+
+
 def check_swing(frames, out):
     # The opening door pushes the player west and north, against the
     # strafe key. Test the whole sweep and the hand-off after it stops.
@@ -893,7 +930,7 @@ def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--steady-turn", "--check-turn", "--check-menu", "--check-rest",
                                                 "--check-mouse", "--check-walk", "--check-arc", "--fixed-turn", "--check-contact",
                                                 "--check-ride", "--check-subway", "--check-riders", "--check-sway", "--check-boarding",
-                                                "--check-swing", "--check-charge")]
+                                                "--check-swing", "--check-charge", "--check-chase")]
     verbose = "-v" in sys.argv
     path = args[0]
     label = args[1] if len(args) > 1 else path
@@ -1024,6 +1061,7 @@ def main():
     failed_ride = "--check-ride" in sys.argv and not check_ride(frames, out)
     failed_ride |= "--check-boarding" in sys.argv and not check_boarding(path, out)
     failed_ride |= "--check-swing" in sys.argv and not check_swing(frames, out)
+    failed_ride |= "--check-chase" in sys.argv and not check_chase(path, frames, args[2], out)
     failed_subway = "--check-subway" in sys.argv and not check_subway(path, out, "--check-riders" in sys.argv)
     out.append(f"snaps {snaps} corrections {corr} hitches {hitches}")
     print(" | ".join(out))

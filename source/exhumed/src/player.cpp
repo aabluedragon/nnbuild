@@ -417,7 +417,7 @@ int PlayerTestAids(int *fvel)
         nPlayerDAng = 0;
         if (testFace == 2)      // (nothing changes when the view is not predicted)
         {
-            int32_t const eyeHeight = eyelevel[nLocalPlayer];
+            int32_t eyeHeight = eyelevel[nLocalPlayer];
             int32_t z = sprite[nSprite].z + eyeHeight;
             ExNet_PredictView(&x, &y, &z, eyeHeight, &viewSect, &feetSect, &ang, &horiz);
         }
@@ -2441,11 +2441,6 @@ void FuncPlayer(int a, int nDamage, int nRun)
 
     short nSprite2;
 
-    PlayerList[nPlayer].opos = sprite[nPlayerSprite].xyz;
-    PlayerList[nPlayer].q16oangle = PlayerList[nPlayer].q16angle;
-    PlayerList[nPlayer].q16ohoriz = PlayerList[nPlayer].q16horiz;
-    oeyelevel[nPlayer] = eyelevel[nPlayer];
-
     switch (nMessage)
     {
         case 0x90000:
@@ -2589,6 +2584,13 @@ void FuncPlayer(int a, int nDamage, int nRun)
 
         case 0x20000:
         {
+            // Only a simulation tick advances interpolation history. The
+            // renderer and damage callbacks can visit this player several
+            // times per tick, including our own body in third person.
+            PlayerList[nPlayer].opos = sprite[nPlayerSprite].xyz;
+            PlayerList[nPlayer].q16oangle = PlayerList[nPlayer].q16angle;
+            PlayerList[nPlayer].q16ohoriz = PlayerList[nPlayer].q16horiz;
+            oeyelevel[nPlayer] = eyelevel[nPlayer];
 
             sprite[nPlayerSprite].xvel = sPlayerInput[nPlayer].xVel >> 14;
             sprite[nPlayerSprite].yvel = sPlayerInput[nPlayer].yVel >> 14;

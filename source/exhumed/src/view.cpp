@@ -111,6 +111,7 @@ struct KexSpritePose
 // enemies, everybody's projectiles (a grenade thrown by another player
 // juddered beside this player's own, which the match run ahead blends).
 static KexSpritePose s_kexSpritePose[MAXSPRITES];
+static KexSpritePose s_chaseBody;
 static int s_kexSpriteSmoothRatio = 65536;
 static nnb_spritemotion_t s_netMotion;
 
@@ -270,6 +271,25 @@ static void analyzesprites()
 
     short nPlayerSprite = PlayerList[nLocalPlayer].nSprite;
 
+    // At higher latencies the server's copy can already be behind the
+    // camera. Place our body before the sequence chooses its facing and
+    // expands it into pieces. Physics and target selection use sprite[].
+    if (s_chaseBody.valid && bitmap_test(gotsector, s_chaseBody.sectnum))
+    {
+        int i = 0;
+        while (i < spritesortcnt && tsprite[i].owner != nPlayerSprite)
+            ++i;
+        if (i == spritesortcnt && i < MAXSPRITESONSCREEN)
+            renderAddTSpriteFromSprite(nPlayerSprite);
+        if (i < spritesortcnt)
+        {
+            auto &t = tsprite[i];
+            t.xyz = {s_chaseBody.x, s_chaseBody.y, s_chaseBody.z};
+            t.ang = s_chaseBody.ang;
+            t.sectnum = s_chaseBody.sectnum;
+        }
+    }
+
     int var_38 = 20;
     int var_2C = 30000;
 
@@ -425,7 +445,7 @@ static void analyzesprites()
     {
         tspritetype &t = tsprite[i];
         int const nSprite = t.owner;
-        if ((unsigned)nSprite >= MAXSPRITES)
+        if ((unsigned)nSprite >= MAXSPRITES || (s_chaseBody.valid && nSprite == nPlayerSprite))
             continue;
 
         KexSpritePose &pose = s_kexSpritePose[nSprite];
@@ -599,6 +619,13 @@ static inline fix16_t q16angle_interpolate16(fix16_t a, fix16_t b, int smooth)
 
 void viewDo3rdPerson(int nSprite, vec3_t* v, short* nSector, short nAngle, int horiz)
 {
+    // Recover from a close wall at the original rate, once per picture.
+    // The local view need not wait for a simulation tick from the server.
+    int32_t const now = (int32_t)totalclock;
+    int32_t const elapsed = (int32_t)clamp((int64_t)now - nCameraClock, (int64_t)0, (int64_t)64);
+    nCameraClock = now;
+    nCameraDist = clamp(nCameraDist + (elapsed << 10), 0, 65536);
+
     spritetype* sp;
     int i, nx, ny, nz, hx, hy /*, hz*/;
     short bakcstat, daang;
@@ -613,7 +640,14 @@ void viewDo3rdPerson(int nSprite, vec3_t* v, short* nSector, short nAngle, int h
     bakcstat = sp->cstat;
     sp->cstat &= (short)~0x101;
 
+    int16_t const origin = *nSector;
     updatesectorz(v->x, v->y, v->z, nSector);
+    if (*nSector < 0)
+    {
+        *nSector = origin;
+        sp->cstat = bakcstat;
+        return;
+    }
     hitscan(v, *nSector, nx, ny, nz, &hitinfo, CLIPMASK1);
 
     hx = hitinfo.x - v->x;
@@ -650,16 +684,19 @@ void viewDo3rdPerson(int nSprite, vec3_t* v, short* nSector, short nAngle, int h
         else {
             i = divscale16(hy, ny);
         }
-        if (i < nCameraDist) {
-            nCameraDist = i;
-        }
+        nCameraDist = clamp(i, 0, nCameraDist);
     }
 
-    v->x = v->x + mulscale16(nx, nCameraDist);
-    v->y = v->y + mulscale16(ny, nCameraDist);
-    v->z = v->z + mulscale16(nz, nCameraDist);
-
-    updatesectorz(v->x, v->y, v->z, nSector);
+    vec3_t const pos = {v->x + mulscale16(nx, nCameraDist), v->y + mulscale16(ny, nCameraDist),
+                        v->z + mulscale16(nz, nCameraDist)};
+    updatesectorz(pos.x, pos.y, pos.z, nSector);
+    if (*nSector >= 0)
+        *v = pos;
+    else
+    {
+        *nSector = origin;
+        nCameraDist = 0;
+    }
 
     sp->cstat = bakcstat;
 }
@@ -740,6 +777,7 @@ static void DrawView_(int smoothRatio)
     // (ExNet_PredictView): the angle and the look, and where our walking goes.
     bool bPredicted = false;
     int16_t nFeetSect = sprite[nPlayerSprite].sectnum;
+    int32_t eyeHeight = 0;
     fix16_t nPredictedPan = 0;
     int nDoppleOldCstat = sprite[nDoppleSprite[nLocalPlayer]].cstat;
 
@@ -772,7 +810,7 @@ static void DrawView_(int smoothRatio)
     {
         playerX = interpolate16(PlayerList[nLocalPlayer].opos.x, sprite[nPlayerSprite].x, smoothRatio);
         playerY = interpolate16(PlayerList[nLocalPlayer].opos.y, sprite[nPlayerSprite].y, smoothRatio);
-        int32_t const eyeHeight = interpolate16(oeyelevel[nLocalPlayer], eyelevel[nLocalPlayer], smoothRatio);
+        eyeHeight = interpolate16(oeyelevel[nLocalPlayer], eyelevel[nLocalPlayer], smoothRatio);
         playerZ = interpolate16(PlayerList[nLocalPlayer].opos.z, sprite[nPlayerSprite].z, smoothRatio) + eyeHeight;
         nSector = nPlayerViewSect[nLocalPlayer];
         nAngle = q16angle_interpolate16(PlayerList[nLocalPlayer].q16oangle, PlayerList[nLocalPlayer].q16angle, smoothRatio);
@@ -801,58 +839,43 @@ static void DrawView_(int smoothRatio)
     // NNBuild: on a lift this player has started, the view rides it as it is
     // drawn (zero ping, NNB_AheadFloorMoved).
     if (nSnakeCam < 0)
-        playerZ += NNB_AheadViewFloorMoved(bPredicted ? nFeetSect : sprite[nPlayerSprite].sectnum, playerX, playerY, playerZ);
-
-    if (!bCamera || nFreeze)
     {
-        if (nSnakeCam >= 0)
-        {
-            pan = F16(92);
-            viewz = playerZ;
-        }
-        else
-        {
-            viewz = playerZ + Gun_ViewQuake();
-            int floorZ = sector[bPredicted ? nFeetSect : sprite[nPlayerSprite].sectnum].floorz;
+        if ((unsigned)nFeetSect >= (unsigned)numsectors)
+            nFeetSect = sprite[nPlayerSprite].sectnum;
+        if ((unsigned)nSector >= (unsigned)numsectors)
+            nSector = nFeetSect;
+        playerZ += NNB_AheadViewFloorMoved(nFeetSect, playerX, playerY, playerZ);
+    }
 
-            // pan = nVertPan[nLocalPlayer];
-            pan = bPredicted ? nPredictedPan
-                : interpolate16(PlayerList[nLocalPlayer].q16ohoriz, PlayerList[nLocalPlayer].q16horiz, smoothRatio);
-
-            if (viewz > floorZ)
-                viewz = floorZ;
-
-            nCameraa += fix16_from_int((Gun_ViewQuake() >> 7) % 31);
-            nCameraa += fix16_from_int(KexQuakeYaw());
-            nCameraa &= 0x7FFFFFF;
-        }
+    KexSpritePose chase = {};
+    if (nSnakeCam >= 0)
+    {
+        pan = F16(92);
+        viewz = playerZ;
     }
     else
     {
-        // code from above
-        viewz = playerZ + Gun_ViewQuake();
-        int floorZ = sector[bPredicted ? nFeetSect : sprite[nPlayerSprite].sectnum].floorz;
-
         pan = bPredicted ? nPredictedPan
             : interpolate16(PlayerList[nLocalPlayer].q16ohoriz, PlayerList[nLocalPlayer].q16horiz, smoothRatio);
-
-        if (viewz > floorZ)
-            viewz = floorZ;
-
-        nCameraa += fix16_from_int((Gun_ViewQuake() >> 7) % 31);
+        int const quake = Gun_ViewQuake();
+        viewz = min(playerZ + quake, (int)sector[nFeetSect].floorz);
+        nCameraa += fix16_from_int((quake >> 7) % 31);
         nCameraa += fix16_from_int(KexQuakeYaw());
         nCameraa &= 0x7FFFFFF;
 
-        vec3_t cpos;
-        cpos.x = playerX;
-        cpos.y = playerY;
-        cpos.z = playerZ;
+        if (bCamera && !nFreeze)
+        {
+            if (!(nPlayerOldCstat & CSTAT_SPRITE_INVISIBLE))
+                chase = {playerX, playerY, playerZ - eyeHeight, (int16_t)fix16_to_int(nAngle), nFeetSect, 1};
 
-        viewDo3rdPerson(PlayerList[nLocalPlayer].nSprite, &cpos, &nSector, inita, fix16_to_int(pan));
-
-        playerX = cpos.x;
-        playerY = cpos.y;
-        playerZ = cpos.z;
+            // Follow the displayed heading. inita can be several ticks behind.
+            vec3_t pos = {playerX, playerY, playerZ};
+            viewDo3rdPerson(nPlayerSprite, &pos, &nSector, fix16_to_int(nCameraa), fix16_to_int(pan));
+            viewz += pos.z - playerZ;
+            playerX = pos.x;
+            playerY = pos.y;
+            playerZ = pos.z;
+        }
     }
 
     nCamerax = playerX;
@@ -953,8 +976,18 @@ static void DrawView_(int smoothRatio)
         KexWall_ViewBegin(nCamerax, nCameray, viewz);
         yax_preparedrawrooms();
         renderDrawRoomsQ16(nCamerax, nCameray, viewz, nCameraa, nCamerapan, nSector);
+        s_chaseBody = chase;
         yax_drawrooms(ExhumedYaxSpriteAnim, nSector, 0, smoothRatio);
         analyzesprites();
+        s_chaseBody.valid = 0;
+        if (chase.valid && viewtrace_file())
+        {
+            int i = 0;
+            while (i < spritesortcnt && tsprite[i].owner != nPlayerSprite)
+                ++i;
+            fprintf(viewtrace_file(), "H %d %d %d %d\n", chase.x, chase.y,
+                    i < spritesortcnt ? tsprite[i].x : 0, i < spritesortcnt ? tsprite[i].y : 0);
+        }
         renderDrawMasks();
         KexWall_ViewEnd();
 

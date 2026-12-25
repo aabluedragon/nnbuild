@@ -1692,7 +1692,7 @@ static inline int32_t calc_smoothratio(ClockTicks totalclk, ClockTicks ototalclk
     // {
     //     return 65536;
     // }
-    if (bPlayback || nFreeze != 0 || bCamera || bPause)
+    if (bPlayback || nFreeze != 0 || bPause)
         return 65536;
 
     return calc_smoothratio(totalclk, ototalclk, REALGAMETICSPERSEC);
