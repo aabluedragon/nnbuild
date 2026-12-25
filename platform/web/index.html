@@ -41,7 +41,7 @@
     background: #0b0d10;
   }
   #overlay[hidden] { display: none; }
-  #status { min-height: 1.5em; max-width: 34em; }
+  #status { min-height: 1.5em; max-width: 34em; overflow-wrap: anywhere; }
   #bar { width: min(420px, 80%); height: 8px; background: #1c2228; border-radius: 4px; overflow: hidden; }
   #bar[hidden] { display: none; }
   #bar i { display: block; height: 100%; width: 0; background: #2ec4ff; }
@@ -59,7 +59,7 @@
   #log { display: none; white-space: pre-wrap; text-align: left; max-width: 760px; width: 94vw; max-height: 220px; overflow: auto;
          font: 12px/1.4 ui-monospace, monospace; color: #8a949e; background: #11151a; padding: 8px; border-radius: 6px; margin-bottom: 16px; }
   #log.show { display: block; }
-  #notice { margin: 10px 16px 0; padding: 6px 14px; border-radius: 6px; background: #3a2a12; color: #ffd28a; }
+  #notice { margin: 10px 16px 0; padding: 6px 14px; border-radius: 6px; background: #3a2a12; color: #ffd28a; white-space: pre-wrap; overflow-wrap: anywhere; }
   #notice[hidden] { display: none; }
   /* A demo being watched (?dmo=): the page is the player and nothing else. */
   html.watch header, html.watch footer { display: none; }
@@ -137,7 +137,7 @@
   <input id="touchtype" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
 </div>
 
-<div id="notice" hidden></div>
+<div id="notice" role="alert" hidden></div>
 
 <footer>
   <div>Click the game to give it the keyboard and the mouse. <kbd>Esc</kbd> opens the game's menu and
@@ -610,8 +610,9 @@ function addLog(line) {
   if (logEl.classList.contains('show')) { logEl.textContent = logLines.join('\n'); logEl.scrollTop = logEl.scrollHeight; }
 }
 
+let stopped = false, restarting = false;
 function joinTransport(name) {
-  if (!joinAddress || !started || Module.nnbCancelJoin) return;
+  if (!joinAddress || !started || stopped || restarting || Module.nnbCancelJoin) return;
   const ready = name === null;
   $('leaveQueue').hidden = ready || !name;
   $('leaveQueue').textContent = 'Cancel';
@@ -625,14 +626,18 @@ function joinTransport(name) {
   setStatus('Connecting to ' + joinAddress + (name ? ' via ' + name : '') + '…');
 }
 
-function joinQueue(position) {
-  if (!joinAddress || !started || Module.nnbCancelJoin) return;
-  if (!position) { joinTransport(null); return; }
+function joinQueue(position, waitingForHost = false) {
+  if (!joinAddress || !started || stopped || restarting || Module.nnbCancelJoin) return;
+  if (!position && !waitingForHost) { joinTransport(null); return; }
   $('leaveQueue').hidden = false;
-  $('leaveQueue').textContent = 'Leave queue';
+  $('leaveQueue').textContent = waitingForHost ? 'Leave match' : 'Leave queue';
   overlay.hidden = false;
   choices.hidden = true;
   progress(null);
+  if (waitingForHost) {
+    setStatus('Connected. Waiting for the host to start the match…');
+    return;
+  }
   const place = position === 1 ? 'You’re next in line.' : 'You’re number ' + position + ' in line.';
   setStatus('Server full. ' + place + ' You’ll join automatically when a slot opens.');
 }
@@ -647,7 +652,7 @@ function showJoinProgress(line) {
   // explicit status the canvas is therefore black while WebTransport or
   // WebRTC is being negotiated, which looks like the page has crashed. Keep
   // the page's loading overlay up until the network handshake completes.
-  if (!joinAddress || !started || !$('leaveQueue').hidden || Module.nnbCancelJoin) return;
+  if (!joinAddress || !started || stopped || restarting || !$('leaveQueue').hidden || Module.nnbCancelJoin) return;
   if (line.includes('Waiting for the server - retrying')) {
     overlay.hidden = false;
     choices.hidden = true;
@@ -753,17 +758,23 @@ function keptReader(path) {
 // Write the kept folder to the browser's storage. Runs between two turns of
 // the game, so it never sees a file half written by one write call.
 let saving = false, saveAgain = false;
+const afterSave = [];
 function keep(done) {
   if (demoUrl && started) { if (done) done(); return; }     // (nothing of a demo's is kept)
   if (!persistent) { if (done) done(); return; }
-  if (saving) { saveAgain = true; if (done) done(); return; }
+  // A join/reconnect can follow a settings change while the initial save
+  // is in flight. Navigation must wait for the newer settings too.
+  if (done) afterSave.push(done);
+  if (saving) { saveAgain = true; return; }
   saving = true;
-  Module.FS.syncfs(false, err => {
+  function finish(err) {
     saving = false;
     if (err) addLog('Could not save to the browser: ' + err);
-    if (saveAgain) { saveAgain = false; keep(); }
-    if (done) done();
-  });
+    if (saveAgain) { saveAgain = false; keep(); return; }
+    for (const next of afterSave.splice(0)) next();
+  }
+  try { Module.FS.syncfs(false, finish); }
+  catch (err) { finish(err); }
 }
 
 $('file').onchange = async ev => {
@@ -853,7 +864,7 @@ function maybeStart() {
   $('canvas').focus();
   showTouch();
   if (demoUrl) { setStatus('Loading the demo…'); choices.hidden = true; overlay.hidden = false; }     // (until its first picture: nnbDemoState)
-  setInterval(keep, 4000);
+  setInterval(() => { if (!stopped && !restarting) keep(); }, 4000);
   // The settings. The games write them on quitting, and a tab is closed,
   // never quit; their menus write them too as the player leaves each screen.
   // A change made last, with the menu still open, is written here: a moment
@@ -862,13 +873,14 @@ function maybeStart() {
   // is too late for that: the browser drops the page before its storage has
   // taken the files.
   const saveSettings = () => {
+    if (stopped || restarting) return;
     try { if (typeof Module._nnb_web_save_settings === 'function') Module._nnb_web_save_settings(); }
     catch (err) { /* the program has ended */ }
     keep();
   };
   let settingsTimer = 0;
   const changedInMenu = () => {
-    if (!pointerWanted()) return;
+    if (stopped || restarting || !pointerWanted()) return;
     clearTimeout(settingsTimer);
     settingsTimer = setTimeout(saveSettings, 400);
   };
@@ -885,8 +897,13 @@ function maybeStart() {
   for (const command of params.getAll('cmd')) if (command.trim()) args.push(...game.command(command.trim()));
   // The game sends the player here to join a host (nnbRestart below), or back
   // with the reason a join failed.
-  const joinError = params.get('joinerror');
-  if (joinError && game.failed) args.push(...game.failed(joinError));
+  if (!joinAddress && params.has('joinerror')) {
+    // Both failed joins and ended matches return to the menu. Do not
+    // put the intro sequence between the player and the next server.
+    args.push(game.failed ? '--skip-cinema' : gameId === 'blood' ? '-quick' : '-nologo');
+    const reason = params.get('joinerror');
+    if (reason && game.failed) args.push(...game.failed(reason));
+  }
   if (joinAddress) {
     // The kind of connection, for the network layer's /w<n>: 0 is whichever works.
     const kinds = { rtc: 1, webrtc: 1, wt: 2, webtransport: 2, bridge: 3 };
@@ -936,7 +953,21 @@ $('again').onclick = () => location.reload();
 // (The mouse stays the visitor's: the demo's buttons need its pointer only.)
 if (demoUrl) $('canvas').requestPointerLock = () => Promise.resolve();
 
+function messageBox(title, message) {
+  const text = [title, message].map(s => s.trim()).filter(Boolean).join('\n');
+  if (!text) return;
+  addLog(text);
+  $('notice').textContent = text;
+  $('notice').hidden = false;
+}
+
 function programEnded(err) {
+  // Emscripten can deliver both onExit and a rejected callMain promise.
+  // Neither should cover a return to the menu or duplicate a save.
+  if (stopped || restarting) return;
+  stopped = true;
+  $('leaveQueue').hidden = true;
+  if (document.pointerLockElement) document.exitPointerLock();
   if (document.fullscreenElement) document.exitFullscreen();
   overlay.hidden = false;
   choices.hidden = true;
@@ -944,9 +975,11 @@ function programEnded(err) {
   const ended = err && err.name === 'ExitStatus';
   const why = err && err.message ? err.message : err;
   const text = demoUrl ? (demoError || !ended ? 'This demo cannot be played: ' + (demoError || why) + '.' : '')
-             : ended ? 'The game has ended. Reload the page to play again.' : 'The game stopped: ' + why;
+             : !ended ? 'The game stopped: ' + why
+             : err.status ? 'The game stopped (exit code ' + err.status + ').' : 'The game has ended.';
   setStatus(text);
-  if (demoUrl) $('again').hidden = false;
+  if (!demoUrl) $('again').textContent = joinAddress ? 'Reconnect' : 'Play again';
+  $('again').hidden = false;
   if (demoUrl && !ended) demoTell('error', String(why));
   addLog(text);
   keep();
@@ -989,6 +1022,8 @@ document.addEventListener('pointerlockchange', () => {
 // with the host. The web build asks the page to do that: the page loads again
 // with the new options in its address.
 function restart(what, value) {
+  if (restarting || stopped) return;
+  restarting = true;
   $('leaveQueue').hidden = true;
   const next = new URLSearchParams(location.search);
   if (what === 'join') { next.set('join', value); next.delete('joinerror'); }
@@ -996,14 +1031,19 @@ function restart(what, value) {
     // The page's network code may know better than the game why a join failed.
     if (Module.nnbJoinFailure) value = Module.nnbJoinFailure;
     next.delete('join');
-    if (value) next.set('joinerror', value); else next.delete('joinerror');
+    next.set('joinerror', value || '');
   }
   else if (what === 'bits') next.set('bits', value);
   // 'again': the same options
   overlay.hidden = false;
   choices.hidden = true;
   setStatus(what === 'menu' ? 'Returning to the menu…' : 'Joining…');
-  const go = () => { location.search = '?' + next.toString(); };
+  let navigating = false;
+  const go = () => {
+    if (navigating) return;
+    navigating = true;
+    location.search = '?' + next.toString();
+  };
   keep(go);
   setTimeout(go, 1500);          // in case the browser's storage does not answer
 }
@@ -1696,6 +1736,7 @@ var Module = {
   nnbRestart: restart,
   nnbJoinQueue: joinQueue,
   nnbJoinTransport: joinTransport,
+  nnbMessageBox: messageBox,
   // The game's own full screen setting (VIDEO SETUP) asks the page for it.
   nnbFullscreen: on => setFullscreen(!!on),
   // Whether the 32-bit or the 64-bit build of the program can be run here:
@@ -1771,13 +1812,13 @@ window.addEventListener('unhandledrejection', ev => {
   maybeStart();
 })();
 
-// A join that failed, for a game whose own menu has no place to say why
-// (restart() below put the reason in the page's address). It is said once:
-// the reason is taken out of the address, so that loading the page again
-// does not repeat it.
-if (params.get('joinerror') && !game.failed) {
-  $('notice').textContent = 'Could not join the match: ' + params.get('joinerror');
-  $('notice').hidden = false;
+// Show the reason once. A closed match and a failed initial join both
+// have a message, while cancelling a join just returns to the menu.
+if (params.has('joinerror')) {
+  if (params.get('joinerror') && !game.failed) {
+    $('notice').textContent = params.get('joinerror');
+    $('notice').hidden = false;
+  }
   const rest = new URLSearchParams(location.search);
   rest.delete('joinerror');
   history.replaceState(null, '', location.pathname + (rest.toString() ? '?' + rest : '') + location.hash);

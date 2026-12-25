@@ -1,8 +1,10 @@
 # Tests for players in a web browser
 
-Run `node --test tests/webnet/transport.mjs` to check the browser's
+Run `node --test tests/webnet/{transport,lifecycle}.mjs` to check the browser's
 transport selection, including a connection that opens but drops game
 datagrams, a late reply from a previous join, and forced transport choices.
+The lifecycle tests cover reconnecting during a save, returning to the
+menu after a disconnect, and preserving the reason a game stopped.
 
 A host takes players from web browsers over WebTransport and WebRTC on its
 game port (`source/build/include/webnet.h`, `source/nnbuild/NETCODE.md` §7d).

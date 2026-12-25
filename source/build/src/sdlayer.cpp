@@ -388,12 +388,24 @@ int32_t wm_msgbox(const char *name, const char *fmt, ...)
     // alert would otherwise sit above the hidden game window forever waiting
     // for input, so emit the same information to the log and keep the caller's
     // normal error/exit path moving.
-    if (getenv("NNB_HIDE_WINDOW"))
+    if (g_forceHeadless || getenv("NNB_HIDE_WINDOW"))
     {
         LOG_F(INFO, "Suppressed message box '%s': %s", name, buf);
         return 0;
     }
-#if defined EDUKE32_OSX
+#if defined __EMSCRIPTEN__
+    // SDL maps informational boxes to alert(), stopping the browser's
+    // network and presentation loops until the player dismisses it.
+    EM_ASM({
+        var title = $0 ? UTF8ToString(Number($0)) : '';
+        var text = UTF8ToString(Number($1));
+        if (Module['nnbMessageBox'])
+            Module['nnbMessageBox'](title, text);
+        else
+            console.warn(title, text);
+    }, name, buf);
+    return 0;
+#elif defined EDUKE32_OSX
     auto result = osx_msgbox(name, buf);
     return result;
 #elif defined _WIN32
