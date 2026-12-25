@@ -8,6 +8,12 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Fixed a script error when a dedicated server changes maps in Ion Fury
+  and Aftershock. A screen sound still counts in the simulation. Only a
+  viewer with a player slot needs the playback event.
+
+## Also in 1.0.76
+
 - A player leaving during a join no longer cancels the game state
   download in Duke Nukem 3D, Ion Fury, Aftershock, NAM or WWII GI.
   The newcomer replays departures in order as the match continues.
@@ -65,5 +71,5 @@ before 1.0.0, and every later release contains everything they had.
 - Hit registration diagnostics count shots made in the match once,
   excluding speculative replays on the client.
 
-Network protocol 22 stays compatible with 1.0.69 through 1.0.75.
+Network protocol 22 stays compatible with 1.0.69 through 1.0.76.
 Update both the server and clients for all of these fixes.
