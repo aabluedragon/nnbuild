@@ -78,10 +78,15 @@ The Redneck demo reloads E1L1 with the surviving client still in the game.
 Set `ROTATE_EARLY=2` to drop two players together. Shadow Warrior must
 retain both names for the departure messages on the new level.
 
+For Duke, Ion Fury, NAM and WWII GI, `STOP=kicks` sends two kicks in one
+console read and changes level during a simulated slow client frame.
+Both departures must arrive before the first tick of the new map.
+
 ```sh
 export NNB_DATA="$HOME/dev/build247/data"
 STOP=rotate bash tests/statestream/run.sh shutdown
 ROTATE_EARLY=1 STOP=rotate bash tests/statestream/run.sh shutdown
+STOP=kicks bash tests/statestream/run.sh duke shutdown
 for stop in lobby gather quit INT TERM lost; do
     STOP=$stop bash tests/statestream/run.sh shutdown || exit 1
 done

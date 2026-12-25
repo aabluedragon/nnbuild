@@ -895,11 +895,20 @@ void Net_LagUpdate(void)
 // pending ticks; the actual removal happens once every machine has drained to
 // the same tick (Net_MasterCheckDrop), matching the late-join discipline so
 // the roster change lands on one identical tick everywhere.
-static int32_t g_pendingKickSlot = -1;
-static char g_pendingKickReason[32];
-static int32_t g_pendingDropSlot = -1;   // slave side: removal announced, apply at tick
-static uint16_t g_pendingDropMask;
-static int32_t g_pendingDropTick;
+// More than one player can leave before the next game tick. Host
+// requests and received departures each retain their reliable order.
+struct PendingKick { int32_t slot; char reason[32]; };
+struct PendingDrop { int32_t slot, tick; uint16_t mask; };
+static std::deque<PendingKick> g_pendingKicks;
+static std::deque<PendingDrop> g_pendingDrops;
+
+static bool Net_RemovalPending(int32_t slot)
+{
+    for (auto const &kick : g_pendingKicks)
+        if (kick.slot == slot)
+            return true;
+    return false;
+}
 
 // Master: when the last packet came from each slot, for detecting a client
 // that left ungracefully (crash/close/network loss) so its slot can be freed
@@ -1051,10 +1060,9 @@ void Net_MasterCheckRestore(void)
 
 static void Net_ScheduleRemove(int32_t slot, const char *reasonQuote)
 {
+    if ((unsigned)slot >= MAXPLAYERS || slot == connecthead || !g_player[slot].connected || Net_RemovalPending(slot))
+        return;
     Net_ArchiveScore(slot);
-
-    if (g_pendingKickSlot >= 0)
-        return;  // one at a time; the caller can retry after this completes
 
     while (g_player[slot].movefifoend <= movefifosendplc)
     {
@@ -1063,8 +1071,9 @@ static void Net_ScheduleRemove(int32_t slot, const char *reasonQuote)
         g_player[slot].movefifoend++;
     }
 
-    g_pendingKickSlot = slot;
-    Bstrncpyz(g_pendingKickReason, reasonQuote, sizeof(g_pendingKickReason));
+    PendingKick kick{slot, {}};
+    Bstrncpyz(kick.reason, reasonQuote, sizeof(kick.reason));
+    g_pendingKicks.push_back(kick);
     g_lateJoinFreeze = 1;  // pause the master's input flow while we drain
 }
 
@@ -1095,22 +1104,22 @@ static void Net_ApplyRemoval(int32_t slot, const char *reasonQuote)
 {
     g_player[slot].connected = 0;
     Net_RebuildConnectList();
-    P_QuickKill(g_player[slot].ps);
+    if (g_player[slot].ps && (unsigned)g_player[slot].ps->i < MAXSPRITES)
+        P_QuickKill(g_player[slot].ps);
     Bsprintf(buf, "%s^00 %s", g_player[slot].user_name, reasonQuote);
     G_AddUserQuote(buf);
 }
 
-// Master, each frame: once frozen for a scheduled removal and every machine
-// has drained to the broadcast tick, tell everyone and apply the removal at a
-// ready barrier (as late-join does), then resume.
+// Drain the already published inputs, then stamp the next departure
+// with the tick every machine will remove that actor on.
 void Net_MasterCheckDrop(void)
 {
-    int32_t const slot = g_pendingKickSlot;
-    if ((unsigned)slot >= MAXPLAYERS || myconnectindex != connecthead)
+    if (myconnectindex != connecthead || g_pendingKicks.empty() || movefifoplc < movefifosendplc)
         return;
-    if (movefifoplc < movefifosendplc)
-        return;  // still draining
 
+    auto const kick = g_pendingKicks.front();
+    g_pendingKicks.pop_front();
+    int32_t const slot = kick.slot;
     // Everyone removes the player right before simulating this tick, so the
     // roster change lands identically without needing a ready barrier.
     int32_t const dropTick = movefifosendplc;
@@ -1122,21 +1131,15 @@ void Net_MasterCheckDrop(void)
     NNB_Put32(&w, dropTick);
     // Why, for the player who goes (Net_RemovedWhy). Players of 1.0.32 and
     // before read the fields above only, and take no harm from more.
-    NNB_PutText(&w, g_pendingKickReason, sizeof(g_pendingKickReason));
+    NNB_PutText(&w, kick.reason, sizeof(kick.reason));
     for (int32_t i = 0; i < numplayers; i++)
         if (i != myconnectindex && g_player[i].connected)
             mmulti_sendpacket(i, (unsigned char *)packbuf, w.len);
 
-    // Also inform the departing player so it can exit cleanly, then sever it
-    // at the transport level.
-    if (g_player[slot].connected && mmulti_slotconnected(slot))
-        mmulti_sendpacket(slot, (unsigned char *)packbuf, w.len);
-
-    Net_ApplyRemoval(slot, g_pendingKickReason);
+    Net_ApplyRemoval(slot, kick.reason);
     mmulti_dropslot(slot);
 
-    g_pendingKickSlot = -1;
-    g_lateJoinFreeze = 0;
+    g_lateJoinFreeze = !g_pendingKicks.empty();
 }
 
 // Master, each frame: drop a client we've stopped hearing from entirely
@@ -1220,7 +1223,7 @@ void Net_MasterCheckTimeouts(void)
     // the roster is changing. While a newcomer only gets ready, the players
     // in the match are watched as ever (a newcomer that kept connecting and
     // going away left them unwatched for minutes).
-    if (g_pendingKickSlot >= 0 || g_lateJoinFreeze)
+    if (!g_pendingKicks.empty() || g_lateJoinFreeze)
         return;
 
     for (int32_t i = 0; i < numplayers; i++)
@@ -1249,29 +1252,26 @@ void Net_MasterCheckTimeouts(void)
     }
 }
 
-// Slaves: apply an announced removal right before simulating the tick the
-// master tagged it with, matching the master exactly. Called at the top of
-// G_MoveLoop, before the tick-drain loop, so the removed player is already
-// gone when this tick is simulated.
+// Several reliable departures may arrive together on a slow client.
+// Apply all those due before checking whose input the next tick needs.
+// A new board interrupts the old tick sequence, so finish the old roster
+// before the new player starts are allocated.
+static void Net_ApplyPendingDrops(bool changingLevel)
+{
+    while (!g_pendingDrops.empty())
+    {
+        auto const drop = g_pendingDrops.front();
+        if (!changingLevel && movefifoplc < drop.tick)
+            break;
+        g_pendingDrops.pop_front();
+        Net_ApplyConnectedMask(drop.mask);
+        Net_ApplyRemoval(drop.slot, "left");
+    }
+}
+
 void Net_PeerCheckDrop(void)
 {
-    if (g_pendingDropSlot < 0 || myconnectindex == connecthead)
-        return;
-    if (movefifoplc < g_pendingDropTick)
-        return;  // haven't reached the drop tick yet
-
-    int32_t const slot = g_pendingDropSlot;
-    g_pendingDropSlot = -1;
-
-    Net_ApplyConnectedMask(g_pendingDropMask);
-    g_player[slot].connected = 0;
-    Net_RebuildConnectList();
-    if ((unsigned)slot < MAXPLAYERS && g_player[slot].ps)
-    {
-        P_QuickKill(g_player[slot].ps);
-        Bsprintf(buf, "%s^00 left", g_player[slot].user_name);
-        G_AddUserQuote(buf);
-    }
+    Net_ApplyPendingDrops(false);
 }
 
 static void Net_DropLaggard(int32_t slot)
@@ -1449,7 +1449,7 @@ static int Net_ReconnectNotify(int slot)
     if (!g_player[slot].connected)
         return 0;  // not an in-game player; let the normal join handshake proceed
 
-    if (g_pendingKickSlot < 0 && !g_lateJoinFreeze)
+    if (g_pendingKicks.empty() && !g_lateJoinFreeze)
     {
         LOG_F(INFO, "Slot %d re-handshaked while in-game; dropping stale connection to re-admit", slot);
         Net_ScheduleRemove(slot, "reconnecting");
@@ -1459,6 +1459,8 @@ static int Net_ReconnectNotify(int slot)
 
 void Net_AdminInit(void)
 {
+    g_pendingKicks.clear();
+    g_pendingDrops.clear();
     Net_LoadBanList();
     mmulti_setcallbacks(Net_BanCheck, Net_JoinNotify, Net_ReconnectNotify);
 }
@@ -2670,7 +2672,8 @@ static void Net_ParsePackets_(void)
                 int32_t const slot = NNB_Get8(&r);
                 uint16_t const dropMask = NNB_Get16(&r);
                 int32_t const dropTick = (int32_t)NNB_Get32(&r);
-                if (!r.ok)
+                if (!r.ok || other != connecthead || myconnectindex == connecthead || slot == connecthead
+                    || (unsigned)slot >= MAXPLAYERS || slot >= numplayers || dropTick < 0)
                     break;
 
                 if (slot == myconnectindex)
@@ -2686,9 +2689,8 @@ static void Net_ParsePackets_(void)
 
                 // Apply at the master-tagged tick (Net_PeerCheckDrop) so every
                 // machine removes the player on the identical tick.
-                g_pendingDropSlot = slot;
-                g_pendingDropMask = dropMask;
-                g_pendingDropTick = dropTick;
+                if (g_pendingDrops.size() < MAXPLAYERS)
+                    g_pendingDrops.push_back({slot, dropTick, dropMask});
                 g_netLagActive = 0;
                 g_netLagMask = 0;
                 break;
@@ -2755,6 +2757,7 @@ static void Net_ParsePackets_(void)
                 if (vote.level != -1 || vote.episode != -1 || vote.starter != -1)
                     G_AddUserQuote("VOTE SUCCEEDED");
 
+                Net_ApplyPendingDrops(true);
                 // Non-menu versions of these variables are handled by G_EnterLevel
                 ud.m_level_number   = level;
                 ud.m_volume_number  = volume;
@@ -5075,7 +5078,7 @@ struct DukeJoinHost
         mmulti_dropslot(slot);
         lateJoinPending = -1;
         // A removal that is under way keeps the match stopped until it is done.
-        g_lateJoinFreeze = g_pendingKickSlot >= 0;
+        g_lateJoinFreeze = !g_pendingKicks.empty();
         mmulti_setextraslot(-1);
     }
 };
@@ -5914,6 +5917,7 @@ void Net_ClearFIFO(void)
     // against the old numbering - they'd otherwise fire at the wrong tick (or
     // never) after the restart.
     g_hostEventCount = 0;
+    g_pendingDrops.clear();
     Net_ResyncNewCount();   // and any state on its way to a player (state sync)
     NNB_RewindReset(&g_dukeRewind);   // and where everybody was (lag compensation)
 
@@ -6112,7 +6116,7 @@ struct DukeBarrier
     // that one bad connection can not freeze the server; it can come back. A
     // player whose connection has ended (mmulti_slotgone: a page that was
     // closed) is not waited for at all, nor a place about to be emptied (a
-    // player that left and comes back into it: g_pendingKickSlot), which would
+    // player that left and comes back into it: Net_RemovalPending), which would
     // otherwise keep the host here while the player waits for its state.
     // 45 s: everyone loads the level here, and a Windows player starting Ion
     // Fury for the first time (160 MB of data, its texture cache built on the
@@ -6129,7 +6133,7 @@ struct DukeBarrier
                 G_GameExit("The connection to the server has ended.");
             return false;
         }
-        if (p == g_pendingKickSlot)
+        if (Net_RemovalPending(p))
             return true;
         bool const silent = changingLevel && mmulti_barriersilent(p, ms, NET_CLIENT_TIMEOUT_MS);
         if (!silent && ms <= 45000 && !mmulti_slotgone(p))

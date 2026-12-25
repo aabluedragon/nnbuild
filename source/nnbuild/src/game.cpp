@@ -11849,7 +11849,10 @@ static int G_MoveLoop()
         // A newcomer the match took in without stopping comes in right
         // before the tick it was taken in at (oldnet.cpp, lateJoinGoNoStop).
         if (!g_inTransferPump)
+        {
             Net_PeerCheckLateJoin();
+            Net_PeerCheckDrop();
+        }
         if (numplayers > 1 && !g_gameQuit)
         {
             uint32_t present = 0;

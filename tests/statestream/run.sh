@@ -23,6 +23,7 @@
 #             disconnect and STOP=lobby quits before the first player.
 #             STOP=gather holds the first client for 24 seconds before
 #             filling the roster for a simultaneous four-slot start.
+#             STOP=kicks removes two players together during a level change.
 #             STOP=rotate tests level changes across a slot handoff.
 #             ROTATE_EARLY=1 changes maps before the host detects the loss.
 #             ROTATE_EARLY=2 drops two clients at the same time.
@@ -214,6 +215,40 @@ check_slots() (
     launch filled "$B" -usecwd "${ma[@]}" "${join[@]}"
     filled=$pid
     expect filled "$entered"
+    if [[ $mode == shutdown && $stop == kicks ]]; then
+        local survivor change='changelevel 1 2'
+        [[ $g == duke ]] && change='changelevel 2'
+        join_cmd RESIDENT $((port + 2)) "$port"
+        launch resident sh -c 'echo $$ > client.pid; exec "$@"' sh "$B" -usecwd "${ma[@]}" "${join[@]}"
+        expect resident "$entered"
+        read -r survivor < "$T/resident/client.pid" || exit 1
+        join_cmd SECOND $((port + 3)) "$port"
+        launch second "$B" -usecwd "${ma[@]}" "${join[@]}"
+        expect second "$entered"
+        # One console read delivers both kicks. Simulate a slow frame on
+        # the surviving client so both departures and the new map arrive
+        # before it runs another tick.
+        kill -STOP "$survivor" || exit 1
+        printf 'kick FILLED\nkick SECOND\n' >&"$ctl"
+        sleep .25
+        printf '%s\n' "$change" >&"$ctl"
+        sleep .2
+        kill -CONT "$survivor" || exit 1
+        for who in FILLED SECOND; do
+            expect host "$who was kicked" 4
+            expect resident "$who left" 4
+        done
+        expect resident 'INFO[|] E1L2:'
+        sleep 3
+        printf 'quit\n' >&"$ctl"
+        stopped
+        awk -v entered="$entered" '
+            /INFO[|] E1L2:/ { ready = 1 }
+            ready && $0 ~ entered { ok = 1 }
+            END { exit !ok }' "$T/resident/out.txt" || exit 1
+        if grep -aiqE '[1-9][0-9]* ticks (of players )?differed' "$T"/*/out.txt; then exit 1; fi
+        exit 0
+    fi
     if [[ $mode == shutdown && $stop == rotate ]]; then
         # Rotate after losing a player, then reclaim the slot and switch
         # back. The two clients joined on different levels. Only count
@@ -369,6 +404,12 @@ run() {   # <game> <mode>
         echo "SKIP $g queue: separate transport"
         return
     fi
+    if [[ $mode == shutdown && ${STOP:-} == kicks ]]; then
+        case "$g" in
+            duke|ionfury|nam|ww2gi) ;;
+            *) echo "SKIP $g kicks: requires the Duke server kick command"; return;;
+        esac
+    fi
     T="$WORK/$g-$mode-$(date +%H%M%S)"; rm -rf "$T"; mkdir -p "$T/host/home" "$T/player/home"
     link_data $g "$T/host"; link_data $g "$T/player"
     port=$((port + 12))
@@ -380,7 +421,7 @@ run() {   # <game> <mode>
     if [ "$slots" -lt 4 ]; then slots=4; fi
     if [[ $mode == queue || $mode == shutdown ]]; then
         slots=2
-        if [[ $mode == shutdown && ( ${STOP:-} == gather || ${STOP:-} == rotate ) ]]; then slots=4; fi
+        if [[ $mode == shutdown && ( ${STOP:-} == gather || ${STOP:-} == rotate || ${STOP:-} == kicks ) ]]; then slots=4; fi
     elif [[ $mode != update && $mode != skins && -n $LINK ]]; then
         set -- $LINK
         jp=$((port + 2))
