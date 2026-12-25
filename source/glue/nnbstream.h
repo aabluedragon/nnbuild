@@ -1766,6 +1766,18 @@ static inline void NNB_StreamPlayerRun(nnb_streamplayer_t *pl, nnb_resyncplayer_
     uint8_t *const msg = NNB_ResyncPlayerMessage(rp, &bytes);
     if (!msg)
         return;
+    // The host can queue a reliable fallback just before our ACK arrives.
+    // Datagrams on the other channel can then advance us another key before
+    // this copy arrives. Its base may already be gone. A negative ACK would
+    // request an unnecessary full transfer, and an older full key would roll
+    // us back. Compare ticks only within one epoch because key IDs wrap.
+    if (pl->key.have && !pl->waitKey && bytes > NNB_STREAM_KEY_HEAD
+        && NNB_StateGet16(msg + 4) == NNB_STREAM_VERSION && msg[34] == pl->key.epoch
+        && (int32_t)NNB_StateGet32(msg + 16) < pl->key.tick)
+    {
+        free(msg);
+        return;
+    }
     int32_t tick = 0, answer = 0;
     const char *why = nullptr;
     uint32_t const keys = pl->keys;

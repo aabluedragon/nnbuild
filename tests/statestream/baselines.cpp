@@ -367,9 +367,70 @@ static void checkStaggeredKeys()
     assert(game.datagrams[1] == before);
 }
 
+// Keep a reliable backup in flight even after the host sees the ACK
+// for the corresponding datagrams. The next offer may overtake it.
+struct DelayedKey : Match
+{
+    nnb_resyncplayer_t incoming{};
+    int warnings = 0, replies = 0;
+    bool accepted = false;
+    void send(int p, int id, uint8_t const *piece, int len, bool key)
+    {
+        assert(key && p == 0);
+        uint8_t packet[1 + NNB_RESYNC_PIECE_HEAD + NNB_RESYNC_PIECE_MAX];
+        packet[0] = id;
+        memcpy(packet + 1, piece, len);
+        NNB_ResyncPlayerPiece(&incoming, packet, 1 + len);
+    }
+    void say(int, char const *) { ++warnings; }
+    void done(int32_t, int32_t, bool ok) { ++replies; accepted = ok; }
+
+    void queueSmallKey(bool delta)
+    {
+        uint8_t piece[NNB_RESYNC_PIECE_HEAD + NNB_RESYNC_PIECE_MAX]{};
+        int32_t bytes;
+        auto *m = NNB_StreamKeyMessage(&host, delta ? &host.key[1] : nullptr, 1, 23, 3, &bytes);
+        assert(m && bytes <= NNB_RESYNC_PIECE_MAX);
+        NNB_StatePut16(piece + 2, 1);
+        NNB_StatePut16(piece + 4, bytes);
+        memcpy(piece + NNB_RESYNC_PIECE_HEAD, m, bytes);
+        send(0, m[32], piece, NNB_RESYNC_PIECE_HEAD + bytes, true);
+        free(m);
+    }
+};
+
+static void checkKeyAge()
+{
+    DelayedKey old, missing, next;
+    install(Body(128, 1), 12, 4, false);
+    old.queueSmallKey(false);
+    install(Body(128, 2), 13, 4, true);
+    NNB_StreamPlayerRun(&client, &old.incoming, old, 1000);
+    assert(!old.replies && !old.warnings && client.key.id == 13);
+
+    // A genuinely newer key whose base is missing must still ask for
+    // repair. A lower tick at the start of the next level must be accepted.
+    missing.queueSmallKey(true);
+    nnb_streamplayer_t newcomer{};
+    NNB_StreamPlayerRun(&newcomer, &missing.incoming, missing, 1100);
+    assert(missing.replies == 1 && !missing.accepted && missing.warnings == 1);
+    NNB_StreamPlayerReset(&newcomer);
+    NNB_StreamPlayerNewCount(&client);
+    host.key[0].epoch = 5;
+    host.key[0].tick = 1;
+    next.queueSmallKey(false);
+    NNB_StreamPlayerRun(&client, &next.incoming, next, 1200);
+    assert(next.replies == 1 && next.accepted && !next.warnings && !client.waitKey);
+    assert(client.key.epoch == 5 && client.key.tick == 1);
+    NNB_StreamPlayerReset(&client);
+    NNB_StreamHostReset(&host);
+}
+
 static void checkSnapshotReuse()
 {
     Match game;
+    DelayedKey late;
+    late.ready[0] = true;
     host.nextId = 255;
     host.hz = 10;
     unsigned value = 123;
@@ -415,11 +476,20 @@ static void checkSnapshotReuse()
             assert(client.key.sum == host.key[0].sum);
             if (!pass)
             {
+                for (int i = 0; i < 10 && !peer.sent; ++i)
+                    NNB_StreamHostPump(&host, 1, late, now + NNB_STREAM_REUSE_MS + 32 * i);
+                assert(peer.sent && late.incoming.got && late.incoming.got == late.incoming.total);
                 int ack = NNB_STREAM_ACK | NNB_STREAM_FEATURES | (client.key.epoch << 8) | client.key.id;
                 assert(NNB_StreamHostAck(&host, 0, ack, true));
                 assert(!peer.sending && peer.heldId == 0 && !peer.msg);
                 continue;
             }
+            // The older reliable key is now obsolete. It must not move
+            // the client back, reject the current key or trigger a resend.
+            uint32_t const keys = client.keys;
+            NNB_StreamPlayerRun(&client, &late.incoming, late, now + 80);
+            assert(!late.incoming.data && !late.replies && !late.warnings);
+            assert(client.keys == keys && client.key.id == pass && client.key.sum == host.key[0].sum);
             // The snapshot's ACK was late. The ordinary reliable key must
             // be acknowledged without applying its difference a second time.
         }
@@ -538,6 +608,7 @@ int main()
     checkMixedOversize(0);
     checkMixedOversize(1);
     checkSnapshotReuse();
+    checkKeyAge();
     checkSkippedShots();
     Body a(499, 7), b(60, 9), c(1200, 3);
     Body first(70, 18), second(600, 19);
