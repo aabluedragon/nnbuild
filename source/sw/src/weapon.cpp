@@ -13897,9 +13897,8 @@ struct RewindShot
     RewindShot(PLAYERp shooter, int shotTile)
         : pp(shooter), numRewound(0), log(false), tile(shotTile), nearDist(-1), nearSeen(0), nearSprite(-1), offNow(0), offBack(0)
     {
-        static int const rewindLog = getenv("NNB_REWINDLOG") ? atoi(getenv("NNB_REWINDLOG")) : 0;
         short q;
-        log = rewindLog && CommEnabled && !Prediction && numplayers > 1;
+        log = NNB_LogMatchShot() && CommEnabled && !Prediction && numplayers > 1;
         if (log)
             TRAVERSE_CONNECT(q)
             {

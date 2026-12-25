@@ -732,6 +732,15 @@ static inline void NNB_AheadCause(int i, int cause);
 static inline void NNB_AheadHideTsprites(void);
 static inline void NNB_AheadAddTsprites(void);
 
+// Only match ticks belong in the host/client hit comparison. The two
+// prediction passes can each replay a remote shot several times, with the
+// other players in their displayed positions and no history rewind.
+static inline bool NNB_LogMatchShot()
+{
+    static bool const enabled = getenv("NNB_REWINDLOG") && atoi(getenv("NNB_REWINDLOG")) != 0;
+    return enabled && !g_nnbAhead;
+}
+
 // The match's own sprite <i> shows what this computer has shown already.
 static inline void NNB_ZpHide(int i)
 {

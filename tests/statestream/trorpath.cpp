@@ -291,6 +291,20 @@ static void checkComparisonBudget()
 
 int main()
 {
+    // Both ahead passes can preview the same shot several times between
+    // network ticks. Only the match tick belongs in the rewind trace.
+#if defined(_WIN32)
+    _putenv_s("NNB_REWINDLOG", "1");
+#else
+    setenv("NNB_REWINDLOG", "1", 1);
+#endif
+    g_nnbAhead = 0;
+    assert(NNB_LogMatchShot());
+    g_nnbAhead = 2;
+    assert(!NNB_LogMatchShot());
+    g_nnbAhead = 1;
+    assert(!NNB_LogMatchShot());
+
     checkComparisonBudget();
     checkDelayedAttack();
     checkLaunch();

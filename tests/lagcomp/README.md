@@ -105,10 +105,14 @@ for 680 ms every 2.8 seconds. The shooter's link still uses `DELAY`,
 that at least one jump occurred and compares view age, number of players
 rewound and hit or miss on every shot both the host and target simulated.
 This tests the first shots after a jump even when a later state repairs
-the difference before the next sync check.
+the difference before the next sync check. Run it with prediction enabled.
+`NNB_REWINDLOG` includes replays of actual match ticks and skips the two
+temporary prediction passes. A client can preview a remote shot several
+times before it receives the inputs for that tick.
 
 ```sh
 export NNB_BIN="$PWD/nnbuild" TARGET_STALL=2800:680 MODES=on
+export HOSTOPT=--zeroping=all
 NNB_DUKE_FULL=/folder/with/the/full/DUKE3D.GRP bash tests/lagcomp/run.sh
 for game in blood rr exhumed sw; do bash "tests/lagcomp/$game.sh"; done
 ```

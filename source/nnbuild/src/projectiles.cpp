@@ -2346,7 +2346,7 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
         // Testing aid: NNB_REWINDLOG=1 says of every such shot whether it hurt
         // another player, and how far the nearest one was and whether it
         // could be seen (as they stand now, not as they were put back).
-        static int const rewindLog = getenv("NNB_REWINDLOG") ? atoi(getenv("NNB_REWINDLOG")) : 0;
+        bool const rewindLog = NNB_LogMatchShot();
         int nearDist = -1, nearSeen = 0, nearSprite = -1, offNow = 0, offBack = 0;
         auto const aimOff = [&](int i) {   // how far off the shot's direction is from sprite i, in units at that sprite
             int d = (getangle(sprite[i].x - startPos.x, sprite[i].y - startPos.y) - shootAng) & 2047;

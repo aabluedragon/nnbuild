@@ -7617,8 +7617,7 @@ void actFireVector(spritetype *pShooter, int a2, int a3, int a4, int a5, int a6,
         actShowVector(pShooter, a2, a3, a4, a5, a6, vectorType);
         return;
     }
-    static int const bRewindLog = getenv("NNB_REWINDLOG") ? atoi(getenv("NNB_REWINDLOG")) : 0;
-    if (!bRewindLog || s_rewindLog.bOn || !IsPlayerSprite(pShooter) || gGameOptions.nGameType == kGameTypeSinglePlayer)
+    if (!NNB_LogMatchShot() || s_rewindLog.bOn || !IsPlayerSprite(pShooter) || gGameOptions.nGameType == kGameTypeSinglePlayer)
     {
         actFireVectorTraced(pShooter, a2, a3, a4, a5, a6, vectorType);
         return;

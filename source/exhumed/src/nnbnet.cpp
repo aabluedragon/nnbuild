@@ -855,7 +855,7 @@ void ExNet_RewindBack(exnet_rewound_t const *list, int n)
 void ExNet_RewindShotBegin(exnet_rewindshot_t *shot, int nPlayer, int since, int what, int32_t x, int32_t y, int32_t z, int sect,
                            int ang)
 {
-    static int const rewindLog = Bgetenv("NNB_REWINDLOG") ? Batoi(Bgetenv("NNB_REWINDLOG")) : 0;
+    bool const rewindLog = NNB_LogMatchShot();
     shot->n = 0;
     shot->log = 0;
     if (!s_enabled || numplayers < 2 || (unsigned)nPlayer >= kMaxPlayers)

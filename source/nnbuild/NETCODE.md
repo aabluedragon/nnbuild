@@ -1331,9 +1331,10 @@ and how many hit, with and without `--nolagcomp`:
 | 150 ms | 77% | 0% |
 | 60 ms, 3% loss, 20 ms jitter | 57 to 82% | 0% |
 
-`NNB_REWINDLOG=1` logs every such shot: how old the view was, how many
-players were put back, how far beside the target it was aimed where the
-target **is** and where it **was tried**.
+`NNB_REWINDLOG=1` logs each shot during match ticks, including replays
+after a correction. The log gives the age of the view, the number of
+players rewound and the distance from the aim line to each target before
+and after rewind. It excludes speculative shots in both prediction passes.
 
 ### In each game
 

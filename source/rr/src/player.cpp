@@ -1943,9 +1943,7 @@ int A_Shoot(int const spriteNum, int projecTile)
     // Testing aid: NNB_REWINDLOG=1 says of every such shot whether it hurt
     // another player, and how far the nearest one was and whether it could
     // be seen (as they stand now, not as they were put back).
-    static int const rewindLog = getenv("NNB_REWINDLOG") ? atoi(getenv("NNB_REWINDLOG")) : 0;
-
-    if (!rewindLog)
+    if (!NNB_LogMatchShot())
     {
         int const numRewound = Net_RewindOthers(playerNum, rewound);
         int const ret        = A_ShootNow(spriteNum, projecTile);
