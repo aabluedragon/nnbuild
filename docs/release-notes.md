@@ -13,5 +13,7 @@ before 1.0.0, and every later release contains everything they had.
   update interrupts prediction during the throw, the client now finishes
   the launch on its next available frame. The fix applies across games
   to attacks that fire after you release the button.
+- Redneck Rampage dynamite and other slow attacks keep their launch
+  preview when the client spends its prediction budget during the windup.
 
 Network protocol 22 stays compatible with 1.0.69 through 1.0.71.

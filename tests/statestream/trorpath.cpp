@@ -92,6 +92,36 @@ static void checkDelayedAttack()
         NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
         assert(localTicks == end - first);
     }
+
+    // At 30 Hz a dynamite launch can fall just beyond five predictions,
+    // each two ticks apart. Keep predicting after a release even on a
+    // tight budget, without running every tick or replenishing held fire.
+    NNB_AheadReset();
+    g.intent = [](int32_t from, int32_t to) {
+        return (from < 367 && to > 364) || to > 380 ? int(NNB_AHEAD_WHY_KEYS) : 0;
+    };
+    first = 370;
+    end = 377;
+    a.runFrom = 368;
+    a.runTo = a.runInputEnd = 374;
+    a.actionUntil = 381;
+    a.spentMs = 1000;
+    localTicks = 0;
+    NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
+    assert(!localTicks);
+    ++end;
+    NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
+    assert(localTicks == end - first && !a.actionRuns);
+    assert(NNB_AheadRecentTrigger(g, 382));
+    assert(!NNB_AheadRecentTrigger(g, 400));
+    first = 394;
+    end = 400;
+    a.actionUntil = end;
+    localTicks = 0;
+    NNB_AheadAfterPicture(g);
+    NNB_AheadFrame(g, NNBAheadPhase::BeforeDraw);
+    assert(!localTicks && !a.actionRuns);
+
     NNB_AheadReset();
     a.game = nullptr;
     g_nnbAhead = 1;

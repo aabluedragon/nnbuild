@@ -66,6 +66,11 @@ Use `PR_SCRIPT=throw` with `duke` or `rr` to check three throws and their
 server confirmations. Duke uses the same open lane as the rocket test.
 Set `PR_THROW_LEVEL=1` to repeat it in Hollywood Holocaust, where a bomb
 can bounce back and kill the tester. Redneck uses its first level.
+To reproduce a late release under sustained load, set
+`NNB_AHEADBUDGET=1 PR_FRAME_MS=13 PR_DELAYS="40 65 95"`. This limits
+prediction to a 1% time budget. Redneck's dynamite takes twelve weapon
+frames to leave the hand, so a client that spends its entire budget at
+the start of the animation can miss all three throws.
 
 ## Using a keycard while moving
 

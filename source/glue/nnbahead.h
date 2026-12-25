@@ -1983,6 +1983,21 @@ static inline bool NNB_AheadRetryAction(nnb_ahead_t const &a, int32_t inputEnd)
         && inputEnd >= a.deferredInputEnd && inputEnd - a.deferredInputEnd < NNB_AHEAD_CARRY;
 }
 
+// A charged weapon can fire well after its initial animation. Look for an
+// actual press or release in the last prediction window. Checking the whole
+// outstanding input queue instead would give held fire unlimited priority.
+static inline bool NNB_AheadRecentTrigger(nnb_aheadgame_t const &g, int32_t inputEnd)
+{
+    if (inputEnd <= 0)
+        return false;
+    bool const down = g.intent(inputEnd - 1, inputEnd) == NNB_AHEAD_WHY_KEYS;
+    int32_t const first = max(0, inputEnd - NNB_AHEAD_MAXTICKS);
+    for (int32_t t = inputEnd - 2; t >= first; --t)
+        if ((g.intent(t, t + 1) == NNB_AHEAD_WHY_KEYS) != down)
+            return true;
+    return false;
+}
+
 // A comparison has no visible effects yet. If it stalls, keep the last
 // complete pose and let the match advance before doing a second simulation.
 // Never skip a new press, a moving view or the last update a pose can cover.
@@ -2270,17 +2285,23 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase)
     // only has CARRY ticks of travel beyond the last simulated pose. Refresh
     // halfway through that window so it never sits at its end waiting for
     // the budget to recover. Ended flights only need their existing poses.
-    bool refreshFlight = false;
+    bool refreshFlight = false, refreshAction = false;
     if (overBudget && a.runInputEnd >= 0 && inputEnd - a.runInputEnd >= NNB_AHEAD_CARRY / 2)
+    {
+        // Redneck dynamite leaves the hand on frame 12. Five fast passes
+        // can all land before then. Space the remaining checks like the
+        // refreshes for a projectile already in flight.
+        refreshAction = awaitingAction && !a.actionRuns && NNB_AheadRecentTrigger(g, inputEnd);
         for (int j = 0; j < a.numFlights; ++j)
             if (!a.flight[j].ended)
             {
                 refreshFlight = true;
                 break;
             }
+    }
     bool const refreshView = worldView && (a.runInputEnd < 0 || inputEnd - a.runInputEnd >= 2);
     bool const priority = budgetPct > 0 && (activating || retryAction || (awaitingAction && a.actionRuns > 0)
-                                            || refreshFlight || refreshView);
+                                            || refreshAction || refreshFlight || refreshView);
     if (overBudget && !priority)
     {
         a.skipped++;
