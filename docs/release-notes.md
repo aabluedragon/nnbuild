@@ -8,23 +8,24 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- Pushing against another player is smoother in multiplayer. The camera
-  now follows the visible player between server ticks. This fixes a jump
-  reproduced in Ion Fury and applies to all supported games.
-- PowerSlave shows the current custom map title in the server browser,
-  including the first map while the server waits for players.
-- Browser players can see which connection the game is trying and can
-  cancel a join. If WebTransport opens but game packets cannot get through,
-  the browser tries WebRTC automatically when joining by IP address.
-- Slow browser connections have time to reach the server before the game
-  starts its join timeout. This fixes a case where Blood returned to the
-  menu before the browser could finish connecting.
-- The web server browser matches each ping to its reply so late packets
-  no longer make a distant server look closer.
-- When a server is full, Duke Nukem 3D, Ion Fury, Aftershock, NAM,
-  World War II GI, Shadow Warrior and PowerSlave show your place in the
-  queue. You can wait past the usual connection timeout and join
-  automatically when your turn comes.
+- Players joining a busy match can catch up from a recent snapshot.
+  This reduces repeat downloads and keeps movement updates flowing
+  while someone connects, especially on large Ion Fury maps.
+- Lobbies keep accepting players while they fill. You can leave a
+  waiting room, reconnect, or return to the menu after a server shuts
+  down. The web client explains connection failures on the page.
+- Ion Fury and Aftershock keep the correct weapon animation when you
+  join a match. Software and GPU rendering do less work in complex
+  rooms. Web builds still start in Software mode by default.
+- Shadow Warrior supports startup video commands and persistent key
+  bindings. Its menus and chat no longer trigger gameplay bindings.
+  Duke co-op levels in Shadow Warrior now load the correct artwork and
+  map music when joining through a dedicated server.
+- Map music keeps playing when you mute sound effects. Music and effects
+  can be switched independently during a match.
+- All dedicated servers accept terminal commands. The optional
+  `--server-auto-update` waits for an empty server and defers the update
+  if a player connects during the download. It shows progress and
+  restarts the server with the same launch arguments.
 
-Network protocol 22 stays compatible with 1.0.67. Update both the server
-and the player for queue positions and numbered ping replies.
+Network protocol 22 stays compatible with 1.0.68.
