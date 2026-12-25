@@ -8,24 +8,18 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
-- A player who catches up after a network stall can still see the same
-  hits as the server. Snapshots carry the recent positions used to judge
-  shots. A death or teleport ends that history.
-- Joining a running game uses the measured round trip time for the first
-  inputs. Shadow Warrior keeps the new player's queued controls when
-  spawning them.
-- Movement through swinging and sliding doors stays in step with the
-  walls in Duke Nukem 3D, Ion Fury, Aftershock and Redneck Rampage.
-  Shadow Warrior keeps the camera with the player when stepping onto
-  and off moving sectors.
-- Rockets continue flying smoothly across Blood's linked rooms and
-  stacked Build sectors. A predicted projectile that reaches a wall
-  stays at the impact point until the game confirms the hit.
-- Ion Fury and Aftershock respond sooner to movement and weapon sway.
-  Multiplayer copies less actor data and spends less time simulating
-  distant objects.
-- GPU rendering batches clipped wall and floor surfaces and loads the
-  tile atlas faster. Software rendering remains the default on the web.
+- Browser players can see which connection the game is trying and can
+  cancel a join. If WebTransport opens but game packets cannot get through,
+  the browser tries WebRTC automatically when joining by IP address.
+- Slow browser connections have time to reach the server before the game
+  starts its join timeout. This fixes a case where Blood returned to the
+  menu before the browser could finish connecting.
+- The web server browser matches each ping to its reply so late packets
+  no longer make a distant server look closer.
+- When a server is full, Duke Nukem 3D, Ion Fury, Aftershock, NAM,
+  World War II GI, Shadow Warrior and PowerSlave show your place in the
+  queue. You can wait past the usual connection timeout and join
+  automatically when your turn comes.
 
-Network protocol 22 stays compatible with 1.0.66. Update both the server
-and clients for hit detection after a network stall.
+Network protocol 22 stays compatible with 1.0.67. Update both the server
+and the player for queue positions and numbered ping replies.
