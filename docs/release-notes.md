@@ -11,6 +11,9 @@ before 1.0.0, and every later release contains everything they had.
 - Blood frees the player slot if the first person joining an empty
   server closes the game while connecting. A player could previously
   stay in the match and on the server list after disconnecting.
+- Blood matches keep running if a new player disconnects before the
+  other players have seen them spawn. Older clients also benefit when
+  the server is updated.
 - Browser games use the screen refresh timestamp for movement and aim.
   This smooths out strafing in a circle while turning, especially when
   multiplayer updates arrive partway through a frame.
@@ -18,7 +21,7 @@ before 1.0.0, and every later release contains everything they had.
   Duke Nukem 3D and Atomic Edition previously played their opening
   movies before connecting, leaving the browser waiting for up to
   22 seconds in our tests.
-- Players and spectators on 1.0.90 can join 1.0.89 servers.
+- Players and spectators on 1.0.91 can join 1.0.89 servers.
 
 ## Also in 1.0.89
 
