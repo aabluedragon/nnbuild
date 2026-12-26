@@ -63,7 +63,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #define kMaxPushBlocks	100
 #define kMaxChunks	75
 
-short NearCount = -1;
+// A dedicated host can send a snapshot before anyone has moved. The
+// nearby-sector list is then empty, including after a cancelled first join.
+short NearCount = 0;
 short NearSector[kMaxSectors] = { 0 };
 
 short nPushBlocks;
@@ -2662,6 +2664,8 @@ public:
 void MoveLoadSave::Load()
 {
     Read(&NearCount, sizeof(NearCount));
+    if (NearCount == -1)  // empty in older in-memory snapshots
+        NearCount = 0;
     Read(NearSector, sizeof(NearSector[0]) * NearCount);
     Read(&nPushBlocks, sizeof(nPushBlocks));
     Read(sBlockInfo, sizeof(sBlockInfo[0]) * nPushBlocks);

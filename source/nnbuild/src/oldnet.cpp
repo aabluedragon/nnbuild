@@ -1448,21 +1448,18 @@ static void Net_JoinNotify(int ip)
     G_AddUserQuote(buf);
 }
 
-// mmulti calls this (master only) when a fresh handshake lands on an existing
-// slot. If that slot is a live, fully-integrated in-game player, the only way it
-// can be handshaking again is that the client process restarted (left and
-// rejoined). Drop the stale connection so the client is re-admitted as a fresh
-// late joiner (with its transport sequence reset and its score restored by
-// GUID). Returning nonzero tells mmulti to withhold the 0xab, so the client
-// keeps retrying the handshake until the drop finishes and it can rejoin clean.
-// This makes rejoin work no matter how fast the client left and came back,
-// without waiting for the idle timeout to free the slot.
+// mmulti calls this only for a different ENet peer at the same endpoint.
+// A restarted client has none of the files, snapshot chunks or input history
+// already sent to its predecessor. Keep the new peer waiting until the host
+// retires the old slot, then admit it from the start.
 static int Net_ReconnectNotify(int slot)
 {
     if (myconnectindex != connecthead || (unsigned)slot >= MAXPLAYERS || !(ud.gm & MODE_GAME))
         return 0;
+    if (slot == lateJoinGoSlot)
+        return 1;  // GO reached the other players. Integrate first, then remove.
     if (slot == lateJoinPending)
-        return 0;  // this slot is mid-join already; a normal handshake retry
+        return mmulti_markgone(slot);  // DukeJoinHost will discard the old transfer.
     if (!g_player[slot].connected)
         return 0;  // not an in-game player; let the normal join handshake proceed
 
@@ -1471,7 +1468,7 @@ static int Net_ReconnectNotify(int slot)
         LOG_F(INFO, "Slot %d re-handshaked while in-game; dropping stale connection to re-admit", slot);
         Net_ScheduleRemove(slot, "reconnecting");
     }
-    return 1;  // withhold the handshake reply; the client retries after the drop
+    return 1;
 }
 
 void Net_AdminInit(void)

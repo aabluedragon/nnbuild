@@ -25,6 +25,7 @@
 #             filling the roster for a simultaneous four-slot start.
 #             STOP=kicks removes two players together during a level change.
 #             STOP=transfer removes two players while a third receives the game state.
+#             STOP=midjoin kills a loading client and restarts it on the same endpoint.
 #             STOP=rotate tests level changes across a slot handoff.
 #             ROTATE_EARLY=1 changes maps before the host detects the loss.
 #             ROTATE_EARLY=2 drops two clients at the same time.
@@ -157,7 +158,7 @@ check_slots() (
         local start=$SECONDS
         until grep -aqE "$2" "$T/$1/out.txt" 2>/dev/null; do
             if (( SECONDS - start > ${3:-25} )); then echo "$1 never reached $2"; exit 1; fi
-            sleep .2
+            sleep "${4:-.2}"
         done
     }
     stopped() {
@@ -213,6 +214,35 @@ check_slots() (
     server=$pid
     expect host 'bound UDP port|hosting [0-9]+ player slots|Starting the match with'
     sleep 2
+    if [[ $mode == shutdown && $stop == midjoin ]]; then
+        # Give the first client a real transfer window and keep its UDP
+        # endpoint across restarts, including games that pick a random port.
+        local proxy=$((port + 4))
+        python3 "$ROOT/tests/sw/udp_delay.py" "$proxy" "$port" 75 120 > "$T/relay.txt" 2>&1 &
+        sleep .2
+        join_cmd FILLED $((port + 1)) "$proxy"
+        launch aborted sh -c 'echo $$ > client.pid; exec "$@"' sh "$B" -usecwd "${ma[@]}" "${join[@]}"
+        case "$g" in
+            # Cut the connection after HELLO, before the level arrives.
+            # A local map can finish loading within one polling interval.
+            sw) expect aborted 'Late join: the host.s match is already running' 20 .01; sleep .08;;
+            exhumed) expect host 'waiting for .*level-start barrier' 20 .01;;
+            blood) expect host 'will join the running match' 20 .01;;
+            rr) expect host 'wants to join the running match' 20 .01;;
+            *) expect host 'Late join: state of tick' 20 .01;;
+        esac
+        kill -KILL "$(cat "$T/aborted/client.pid")" || exit 1
+        wait "$pid" 2>/dev/null || :
+        if grep -aqE "$entered" "$T/aborted/out.txt"; then exit 1; fi
+        launch filled "$B" -usecwd "${ma[@]}" "${join[@]}"
+        expect filled "$entered"
+        sleep 3
+        if [[ $(grep -acE "$entered" "$T/filled/out.txt") -lt 2 ]] ||
+            grep -aqE '[1-9][0-9]* ticks (of players )?differed' "$T"/*/out.txt; then exit 1; fi
+        printf 'quit\n' >&"$ctl"
+        stopped
+        exit 0
+    fi
     join_cmd FILLED $((port + 1)) "$port"
     launch filled "$B" -usecwd "${ma[@]}" "${join[@]}"
     filled=$pid

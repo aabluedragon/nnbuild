@@ -315,21 +315,11 @@ static void FreePlace(int slot)
 // Start-up.
 // ---------------------------------------------------------------------------
 
-// A request to connect has come from the address that holds this place.
-//
-// It is either the same request once more (a player keeps asking, four times a
-// second, until the host's answer has reached it: on a slow line a second and
-// a third request are on their way before that), or the game on that computer
-// was started anew.  The first only wants the answer again.  For the second
-// the place has to be freed first: its stream of packets belongs to the
-// program that is gone.  mmulti gives no answer then (return 1), and the next
-// request finds the place free.
-//
-// Told apart by time: the repeats come within moments of the first request.
-#define LJ_HANDSHAKE_REPEATS 3000
+// This is a new ENet peer even if it reconnects within a few milliseconds.
+// Give it a new level offer once the old place has been released.
 static int ReconnectNotify(int slot)
 {
-    if ((unsigned)slot >= MAX_SW_PLAYERS_REG)
+    if ((unsigned)slot >= MAX_SW_PLAYERS_REG || slot == s_admit.slot)
         return 1;
 
     if (InPlayerList(slot) || Net_InStream(slot))
@@ -344,9 +334,8 @@ static int ReconnectNotify(int slot)
         return 1;
     }
 
-    // Somebody who has connected and is not a player yet.
-    if (!s_seenMs[slot] || timerGetTicks() - s_seenMs[slot] < LJ_HANDSHAKE_REPEATS)
-        return 0;
+    if (!s_seenMs[slot])
+        return 0;  // no offer yet, so the new peer can take over directly
 
     if (slot == s_hSlot)
         NNB_JoinHostAbort(&s_join, "it went away or connected again");
