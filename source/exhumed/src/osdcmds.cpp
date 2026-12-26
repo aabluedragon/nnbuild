@@ -167,7 +167,7 @@ int osdcmd_restartvid(osdcmdptr_t UNUSED(parm))
 {
     UNREFERENCED_CONST_PARAMETER(parm);
     videoResetMode();
-    if (videoSetGameMode(gSetup.fullscreen,gSetup.xdim,gSetup.ydim,gSetup.bpp,0))
+    if (videoSetGameMode(gSetup.fullscreen,gSetup.xdim,gSetup.ydim,gSetup.bpp,gPSRenderScale))
         bail2dos("restartvid: Reset failed...\n");
     onvideomodechange(gSetup.bpp>8);
     UpdateScreenSize();
@@ -559,7 +559,7 @@ int32_t registerosdcommands(void)
 
         { "crosshair", "enable/disable crosshair", (void *)&gShowCrosshair, CVAR_BOOL, 0, 1 },
 
-        //{ "cl_autoaim", "enable/disable weapon autoaim", (void *)&ud.config.AutoAim, CVAR_INT|CVAR_MULTI, 0, 3 },
+        { "cl_autoaim", "target assistance for classic weapons", (void *)&gPSAutoAim, CVAR_BOOL, 0, 1 },
         //{ "cl_automsg", "enable/disable automatically sending messages to all players", (void *)&ud.automsg, CVAR_BOOL, 0, 1 },
         { "cl_autorun", "enable/disable autorun", (void *)&auto_run, CVAR_BOOL, 0, 1 },
 

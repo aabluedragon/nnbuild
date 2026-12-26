@@ -1,5 +1,11 @@
 # Tests for the game's menus
 
+Run `NNB_DATA=/path/to/data NNB_BIN=/path/to/nnbuild python3 tests/menus/exhumed.py`
+to check the classic PowerSlave settings menu. It uses `exhumed-demo/STUFF.DAT`,
+the SDL dummy drivers and a temporary home. It changes keyboard, mouse,
+controller, game, sound and video settings, restarts the game and fills the
+empty primary key slot to check that the alternate stays assigned.
+
 Runs the native game with no display (`SDL_VIDEODRIVER=dummy`), types into its
 menus and reads back its output and the screenshots it takes with F12. Linux
 only. Nothing here runs as part of the build.

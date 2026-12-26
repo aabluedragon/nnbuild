@@ -889,6 +889,13 @@ static bool networkMenuActive;
 bool NetworkMenuLevelChanging() { return networkMenuActive && levelnew >= 0; }
 static void ServiceNetworkMenu();
 
+// Send the player's actual targeting choice so prediction and the server
+// agree. The Ring needs a target to fire even with classic auto aim disabled.
+static int16_t LocalAimTarget()
+{
+    return g_kexMode || gPSAutoAim || PlayerList[nLocalPlayer].nCurrentWeapon == kWeaponRing ? besttarget : -1;
+}
+
 void HandleAsync()
 {
     handleevents();
@@ -1589,7 +1596,7 @@ uint8_t ReadPlaybackInputs()
         sPlayerInput[nLocalPlayer].i = input.i;
 
         besttarget = sPlayerInput[nLocalPlayer].nTarget;
-        Ra[nLocalPlayer].nTarget = besttarget;
+        Ra[nLocalPlayer].nTarget = sPlayerInput[nLocalPlayer].nTarget;
         return kTrue;
     }
     else
@@ -1800,10 +1807,10 @@ static void GatherLocalInput()
     sPlayerInput[nLocalPlayer].yVel = lPlayerYVel;
     sPlayerInput[nLocalPlayer].buttons = lLocalButtons | lLocalCodes;
     sPlayerInput[nLocalPlayer].nAngle = ExNet_TakeTurn();
-    sPlayerInput[nLocalPlayer].nTarget = besttarget;
+    sPlayerInput[nLocalPlayer].nTarget = LocalAimTarget();
     sPlayerInput[nLocalPlayer].horizon = nVertPan[nLocalPlayer];
 
-    Ra[nLocalPlayer].nTarget = besttarget;
+    Ra[nLocalPlayer].nTarget = sPlayerInput[nLocalPlayer].nTarget;
 
     lLocalCodes = 0;
 }
@@ -2727,6 +2734,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
 
     NNB_ConfigureSkins();
     OSD_Exec(CONFIG_CvarsFilename());
+    CONFIG_RestoreKeyOrder();
     OSD_Exec(APPBASENAME "_autoexec.cfg");
     NNB_ApplyRequestedSkin();
 
@@ -3377,10 +3385,10 @@ LATEJOIN_READY:
                     sPlayerInput[nLocalPlayer].yVel = lPlayerYVel;
                     sPlayerInput[nLocalPlayer].buttons = lLocalButtons | lLocalCodes;
                     sPlayerInput[nLocalPlayer].nAngle = nPlayerDAng;
-                    sPlayerInput[nLocalPlayer].nTarget = besttarget;
+                    sPlayerInput[nLocalPlayer].nTarget = LocalAimTarget();
                     sPlayerInput[nLocalPlayer].horizon = nVertPan[nLocalPlayer];
 
-                    Ra[nLocalPlayer].nTarget = besttarget;
+                    Ra[nLocalPlayer].nTarget = sPlayerInput[nLocalPlayer].nTarget;
 
                     lLocalCodes = 0;
                     nPlayerDAng = 0;

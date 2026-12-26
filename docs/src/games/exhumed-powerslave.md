@@ -17,7 +17,37 @@ does not depend on Duke Nukem 3D, including
 | `--game` name | `exhumed` (also `kexhumed`, `powerslave`, `power-slave`, `pcexhumed`) |
 | Main data file | `STUFF.DAT` |
 | Folder NNBuild looks in first | `exhumed` |
-| Settings and log | `kexhumed.cfg`, `kexhumed.log` |
+| Settings and log | `kexhumed.cfg`, `kexhumed_cvars.cfg`, `kexhumed.log` |
+
+## Settings
+
+Select **Settings** on the title screen or press **Escape** during a match.
+The remaster menu has the same controls under **Options → NNBuild Settings**.
+The match keeps running while you make changes, including while you wait for
+a key press. A level change cancels an unfinished key assignment.
+
+- **Game and HUD** controls the crosshair, classic auto aim, running, field
+  of view, screen size, frame counter and precaching. Turn off **Auto aim**
+  to aim classic weapons manually. The Ring of Ra still needs a target.
+- **Keyboard → Key bindings** lists every game action. Switch slots with
+  **Tab** or an arrow, press **Enter** and then press the new key. Press
+  **Delete** to clear that slot. **Escape** cancels a change. If another
+  action uses the key, confirm the replacement before it takes effect.
+  You can also restore the modern or classic keyboard layout.
+- **Mouse** and **Controller** assign actions to buttons and set the input
+  sensitivity. Mouse look, inversion, smoothing, controller axes, dead zones
+  and saturation can be adjusted independently. Use **Page Up**, **Page Down**
+  or the mouse wheel to browse long lists.
+- **Video mode** selects a renderer, resolution and frame limit. Software
+  rendering also has a pixel scale. On desktop you can set window mode and
+  vertical sync here. Select **Apply changes** to activate your choices.
+  **Display** adjusts brightness, contrast, saturation, aspect ratio and
+  GPU texture filtering.
+- **Sound** has separate switches and levels for effects and music.
+  Changes to the sample rate and number of voices take effect at next launch.
+- **Player setup** opens the multiplayer menu for name and skin changes.
+  From the title screen, **Multiplayer** also shows the server list and
+  lets you join an address directly.
 
 ## Data files
 
@@ -134,11 +164,9 @@ say The next level starts in one minute
 
 **Player list.** Hold **Backslash** during a network game to see the
 players: name with the player's colour, score, health (100 is full) and
-ping. A host without a window is left out. The score is the number the game
-shows at the top of the screen, and the game counts it its own way: a player
-loses a point for dying by their own hand or by the level, and gains one when
-another player kills them; the killer's score does not change. This is how
-the code recovered from the original game does it, and other ports keep it. To
+ping. A host without a window is left out. The score is the number shown at
+the top of the screen. The killer gains a point for defeating another
+player. Players lose a point for a suicide or a death caused by the level. To
 use another key, type
 `bind <key> gamefunc_Show_Scoreboard` in the console. See [Playing online](../multiplayer/playing-online.md#the-player-list).
 
@@ -187,7 +215,6 @@ See [Web build](../building/web.md) and
 
 - The video mode is not set from the command line.
 - File names given without an option are ignored. Use `-g`, `-map` and `-j`.
-- There is no list of games in the menus. Use `--joinlobby`.
 - Players can join a running match only when the host used `--latejoin` and a
   slot is free.
 - KEX mode needs the converter step described above.

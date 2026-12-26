@@ -535,7 +535,7 @@ void InstallEngine()
     }
     g_fullscreenToggledCallback = FullscreenToggled;
 
-    if (videoSetGameMode(gSetup.fullscreen, gSetup.xdim, gSetup.ydim, gSetup.bpp, 0) < 0)
+    if (videoSetGameMode(gSetup.fullscreen, gSetup.xdim, gSetup.ydim, gSetup.bpp, gPSRenderScale) < 0)
     {
         LOG_F(ERROR, "Failure setting video mode %dx%dx%d %s! Trying next mode...", gSetup.xdim, gSetup.ydim,
                     gSetup.bpp, gSetup.fullscreen ? "fullscreen" : "windowed");

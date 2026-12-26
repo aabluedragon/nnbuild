@@ -13,10 +13,8 @@
 #
 # The classic game helps every shot of the pistol and the M-60 to a target:
 # what is nearest the middle of the shooter's screen is named in its input and
-# is hit without any trace, however old the view. That help can not be turned
-# off in the game (only KEX mode, with the remaster's files, has none), so the
-# shooter here runs with the testing aid NNB_TESTNOAIM=1: its shots go where
-# it looks and are traced, which is what lag compensation is about.
+# is hit without any trace, however old the view. NNB_TESTNOAIM=1 forces
+# manual aim regardless of the shooter's settings so the shots are traced.
 #
 # Environment:
 #   NNB_DATA   where the free game data is (default ~/dev/build247/data)

@@ -42,6 +42,7 @@
 #include "status.h"
 #include "osdcmds.h"
 #include "kexmenu.h"
+#include "settings.h"
 #include "kexinv.h"
 #include "init.h"        // SectFlag, for the air gauge
 #include "ramses.h"      // KexLanguage_Index/Code
@@ -1046,17 +1047,6 @@ static void KexMenu_Language(void)
 // instead of advertising surround modes which could not take effect.  Volumes
 // are stored by the engine in 0..255, but shown and stepped as KEX's familiar
 // five-percent sliders.
-static int KexMenu_VolumePercent(int volume)
-{
-    return clamp((clamp(volume, 0, 255) * 100 + 127) / 255, 0, 100);
-}
-
-static int KexMenu_AdjustVolume(int volume, int direction)
-{
-    int const percent = KexMenu_VolumePercent(volume);
-    return ((clamp(percent + direction * 5, 0, 100) * 255) + 50) / 100;
-}
-
 static void KexMenu_Audio(void)
 {
     enum { kKexAudioOutput = 0, kKexAudioMusic, kKexAudioSound,
@@ -1076,8 +1066,8 @@ static void KexMenu_Audio(void)
         y += KEX_ROW_H + KEX_HEADGAP;
 
         char music[16], sound[16];
-        Bsnprintf(music, sizeof(music), "%d%%", KexMenu_VolumePercent(MusicVolume));
-        Bsnprintf(sound, sizeof(sound), "%d%%", KexMenu_VolumePercent(FXVolume));
+        Bsnprintf(music, sizeof(music), "%d%%", PS_VolumePercent(MusicVolume));
+        Bsnprintf(sound, sizeof(sound), "%d%%", PS_VolumePercent(FXVolume));
         char const * const labels[] =
             { KexMenu_InvText("m_audio_output", "AUDIO OUTPUT"),
               KexMenu_InvText("m_music_volume", "MUSIC VOLUME"),
@@ -1120,12 +1110,12 @@ static void KexMenu_Audio(void)
             int const direction = key == kKexKeyLeft ? -1 : 1;
             if (sel == kKexAudioMusic)
             {
-                MusicVolume = KexMenu_AdjustVolume(MusicVolume, direction);
+                MusicVolume = PS_AdjustVolume(MusicVolume, direction);
                 setCDaudiovolume(MusicVolume);
             }
             else if (sel == kKexAudioSound)
             {
-                FXVolume = KexMenu_AdjustVolume(FXVolume, direction);
+                FXVolume = PS_AdjustVolume(FXVolume, direction);
                 SetMasterFXVolume(FXVolume);
             }
             else
@@ -1149,90 +1139,6 @@ static void KexMenu_Audio(void)
 // it to its closest supported filtering mode.
 static void KexMenu_Display(void);
 
-struct KexVideoConfig
-{
-    int width, height, bpp, fullscreen, borderless, vsync, maxfps, upscale;
-};
-
-static KexVideoConfig KexMenu_CurrentVideo()
-{
-    return { xres, yres, bpp, fullscreen, r_borderless, vsync, r_maxfps, max(1, upscalefactor) };
-}
-
-// r_borderless=2 is Build's useful default: make a window borderless only
-// when its requested resolution is exactly the desktop resolution.  It is
-// not the same as the user's explicit "Borderless" menu choice.  Reflect the
-// renderer's test here so the video page cannot say BORDERLESS for an
-// ordinary sized window.
-static bool KexMenu_AutoBorderlessMatchesDesktop(KexVideoConfig const &config)
-{
-#if defined(RENDERTYPESDL) && SDL_MAJOR_VERSION >= 2
-    int const displays = SDL_GetNumVideoDisplays();
-    int const display = r_displayindex >= 0 && r_displayindex < displays ? r_displayindex : 0;
-    SDL_DisplayMode desktop;
-    return displays > 0 && SDL_GetDesktopDisplayMode(display, &desktop) == 0
-        && desktop.w == config.width && desktop.h == config.height;
-#else
-    UNREFERENCED_PARAMETER(config);
-    return false;
-#endif
-}
-
-static int KexMenu_WindowMode(KexVideoConfig const &config)
-{
-    if (config.fullscreen)
-        return 1;
-    return config.borderless == 1
-        || (config.borderless == 2 && KexMenu_AutoBorderlessMatchesDesktop(config)) ? 2 : 0;
-}
-
-static void KexMenu_SetWindowMode(KexVideoConfig &config, int mode)
-{
-    config.fullscreen = mode == 1;
-    config.borderless = mode == 2;
-}
-
-static int KexMenu_NextFps(int fps, int direction)
-{
-    static int const values[] = { -1, 30, 60, 120, 144, 165, 240 };
-    int index = 0;
-    for (int i = 0; i < (int)ARRAY_SIZE(values); i++)
-        if (values[i] == fps || (fps > values[i] && (i + 1 == (int)ARRAY_SIZE(values)
-                                                      || fps < values[i + 1])))
-        {
-            index = i;
-            break;
-        }
-    return values[(index + direction + (int)ARRAY_SIZE(values)) % (int)ARRAY_SIZE(values)];
-}
-
-static int KexMenu_ApplyVideo(KexVideoConfig const &config)
-{
-    int const savedBorderless = r_borderless;
-    r_borderless = config.borderless;
-    videoResetMode();
-    auto const result = NNB_ApplyVideoMode({config.width, config.height, config.bpp, config.fullscreen}, config.upscale,
-                                           [=] { r_borderless = savedBorderless; });
-    if (result == NNB_VIDEO_FAILED)
-    {
-        LOG_F(ERROR, "KEX menu: failed restoring old video mode.");
-        return 0;
-    }
-    NNB_StoreVideoMode(gSetup);
-    if (result == NNB_VIDEO_APPLIED)
-    {
-        vsync = videoSetVsync(config.vsync);
-        r_maxfps = config.maxfps;
-        g_frameDelay = calcFrameDelay(r_maxfps);
-    }
-    else
-        LOG_F(ERROR, "KEX menu: unable to apply video mode %dx%d %s",
-              config.width, config.height, config.fullscreen ? "fullscreen" : "windowed");
-    onvideomodechange(bpp > 8);
-    UpdateScreenSize();
-    return result == NNB_VIDEO_APPLIED;
-}
-
 // KEX keeps physical display mode changes pending until APPLY CHANGES.  Its
 // renderer preferences live in the separate Display Settings branch, so do
 // not mix brightness or internal render scale into this screen.
@@ -1246,7 +1152,7 @@ static void KexMenu_Video(void)
         return NNB_VideoResolutions(validmode, validmodecnt, NNB_CurrentVideoMode(), modes, modeIndex, nullptr, 15);
     };
     int modeCount = collect();
-    KexVideoConfig pending = KexMenu_CurrentVideo();
+    PSVideoConfig pending = PS_CurrentVideo();
     int sel = 0;
 
     KB_FlushKeyboardQueue();
@@ -1261,18 +1167,20 @@ static void KexMenu_Video(void)
         KexMenu_Row(y, KexMenu_InvText("m_video_settings", "VIDEO SETTINGS"), 0, 1);
         y += KEX_ROW_H + KEX_HEADGAP;
 
-        int const windowMode = KexMenu_WindowMode(pending);
+        int const windowMode = PS_WindowMode(pending);
         char videoResolution[32], maxFpsValue[32];
         Bsnprintf(videoResolution, sizeof(videoResolution), "%dx%d",
                   pending.width, pending.height);
         char const * const windowValue = KexMenu_InvText(
             windowMode == 0 ? "m_windowed" : windowMode == 1 ? "m_fullscreen" : "m_borderless",
             windowMode == 0 ? "WINDOWED" : windowMode == 1 ? "FULLSCREEN" : "BORDERLESS");
-        if (pending.maxfps < 0)
+        if (pending.maxfps == -2)
             Bstrncpyz(maxFpsValue, KexMenu_InvText("m_unlimited", "UNLIMITED"),
                       sizeof(maxFpsValue));
+        else if (pending.maxfps == -1)
+            Bstrncpyz(maxFpsValue, "REFRESH RATE", sizeof(maxFpsValue));
         else
-            Bsnprintf(maxFpsValue, sizeof(maxFpsValue), "%d", pending.maxfps);
+            Bsnprintf(maxFpsValue, sizeof(maxFpsValue), "%d", pending.maxfps ? pending.maxfps : 1000);
         char const * const labels[] =
             { KexMenu_InvText("m_videoResolution", "VIDEO RESOLUTION"),
               KexMenu_InvText("m_windowmode", "WINDOW MODE"),
@@ -1318,11 +1226,11 @@ static void KexMenu_Video(void)
                 pending.height = modes[modeIndex].ydim;
             }
             else if (sel == kKexVideoWindowMode)
-                KexMenu_SetWindowMode(pending, (windowMode + direction + 3) % 3);
+                PS_SetWindowMode(pending, (windowMode + direction + 3) % 3);
             else if (sel == kKexVideoVsync)
                 pending.vsync ^= 1;
             else if (sel == kKexVideoMaxFps)
-                pending.maxfps = KexMenu_NextFps(pending.maxfps, direction);
+                pending.maxfps = PS_NextFps(pending.maxfps, direction);
             else if (sel == kKexVideoPillarbox)
             {
                 // NNBuild: a 4:3 picture, with black bars beside it on a
@@ -1338,15 +1246,15 @@ static void KexMenu_Video(void)
         {
             if (sel == kKexVideoApply)
             {
-                KexVideoConfig const saved = KexMenu_CurrentVideo();
+                PSVideoConfig const saved = PS_CurrentVideo();
                 KexMenu_Beep();
-                if (KexMenu_ApplyVideo(pending)
+                if (PS_ApplyVideo(pending)
                     && !KexMenu_ConfirmLocalized("m_video_apply_confirm",
                                                   "KEEP THESE VIDEO SETTINGS?", NULL))
                 {
-                    KexMenu_ApplyVideo(saved);
+                    PS_ApplyVideo(saved);
                 }
-                pending = KexMenu_CurrentVideo();
+                pending = PS_CurrentVideo();
                 modeCount = collect();
                 KB_FlushKeyboardQueue();
                 KB_ClearKeysDown();
@@ -1763,10 +1671,10 @@ static void KexMenu_Display(void)
                 KexRender_SetAntialiasing(KexRender_Antialiasing() + direction);
             else if (sel == kKexDisplayResolution)
             {
-                KexVideoConfig const config = { gSetup.xdim, gSetup.ydim, gSetup.bpp,
+                PSVideoConfig const config = { gSetup.xdim, gSetup.ydim, gSetup.bpp,
                                                 gSetup.fullscreen, r_borderless, vsync,
                                                 r_maxfps, upscalefactor > 1 ? 1 : 2 };
-                if (!KexMenu_ApplyVideo(config))
+                if (!PS_ApplyVideo(config))
                     continue;
             }
             else if (sel == kKexDisplayCrtFilter)
@@ -2004,17 +1912,6 @@ static void KexMenu_Hud(void)
     }
 }
 
-static float KexMenu_MouseSensitivity(int axis)
-{
-    return clamp(CONTROL_MouseAxesSensitivity[axis], .1f, 100.f);
-}
-
-static void KexMenu_SetMouseSensitivity(int axis, float value)
-{
-    CONTROL_SetAnalogAxisSensitivity(axis, clamp(value, .1f, 100.f),
-                                     controldevice_mouse);
-}
-
 static void KexMenu_Mouse(void)
 {
     enum { kKexMouseSensitivityX = 0, kKexMouseSensitivityY,
@@ -2035,8 +1932,8 @@ static void KexMenu_Mouse(void)
         y += KEX_ROW_H + KEX_HEADGAP;
 
         char sensitivityX[16], sensitivityY[16];
-        Bsnprintf(sensitivityX, sizeof(sensitivityX), "%.1f", KexMenu_MouseSensitivity(0));
-        Bsnprintf(sensitivityY, sizeof(sensitivityY), "%.1f", KexMenu_MouseSensitivity(1));
+        Bsnprintf(sensitivityX, sizeof(sensitivityX), "%.1f", PS_MouseSensitivity(0));
+        Bsnprintf(sensitivityY, sizeof(sensitivityY), "%.1f", PS_MouseSensitivity(1));
         char const * const labels[] =
             { KexMenu_InvText("m_msens_x", "MOUSE SENSITIVITY X"),
               KexMenu_InvText("m_msens_y", "MOUSE SENSITIVITY Y"),
@@ -2074,9 +1971,9 @@ static void KexMenu_Mouse(void)
         {
             int const direction = key == kKexKeyLeft ? -1 : 1;
             if (sel == kKexMouseSensitivityX)
-                KexMenu_SetMouseSensitivity(0, KexMenu_MouseSensitivity(0) + direction * .5f);
+                PS_SetMouseSensitivity(0, PS_MouseSensitivity(0) + direction * .5f);
             else if (sel == kKexMouseSensitivityY)
-                KexMenu_SetMouseSensitivity(1, KexMenu_MouseSensitivity(1) + direction * .5f);
+                PS_SetMouseSensitivity(1, PS_MouseSensitivity(1) + direction * .5f);
             else if (sel == kKexMouseSmoothing)
                 CONTROL_MouseSmoothing = !CONTROL_MouseSmoothing;
             else if (sel == kKexMouseInvertLook)
@@ -2109,31 +2006,6 @@ static void KexMenu_Mouse(void)
     }
 }
 
-static float KexMenu_ControllerScale(int axis)
-{
-    return clamp(JoystickAnalogueScale[axis] / 65536.f, .1f, 3.f);
-}
-
-static void KexMenu_SetControllerScale(int axis, float value)
-{
-    int const scale = (int)(clamp(value, .1f, 3.f) * 65536.f + .5f);
-    JoystickAnalogueScale[axis] = scale;
-    CONTROL_SetAnalogAxisScale(axis, scale, controldevice_joystick);
-}
-
-static int KexMenu_ControllerDeadzone(int axis)
-{
-    return clamp(JoystickAnalogueDead[axis], 0, 9500);
-}
-
-static void KexMenu_SetControllerDeadzone(int axis, int value)
-{
-    int const deadzone = clamp(value, 0, 9500);
-    JoystickAnalogueDead[axis] = deadzone;
-    JoystickAnalogueSaturate[axis] = max(JoystickAnalogueSaturate[axis], deadzone);
-    JOYSTICK_SetDeadZone(axis, deadzone, JoystickAnalogueSaturate[axis]);
-}
-
 static void KexMenu_GamepadDeadzones(void)
 {
     enum { kKexGamepadLeftDeadzone = 0, kKexGamepadRightDeadzone,
@@ -2154,9 +2026,9 @@ static void KexMenu_GamepadDeadzones(void)
 
         char left[16], right[16];
         Bsnprintf(left, sizeof(left), "%d%%",
-                  KexMenu_ControllerDeadzone(CONTROLLER_AXIS_LEFTX) / 100);
+                  PS_ControllerDeadzone(CONTROLLER_AXIS_LEFTX) / 100);
         Bsnprintf(right, sizeof(right), "%d%%",
-                  KexMenu_ControllerDeadzone(CONTROLLER_AXIS_RIGHTX) / 100);
+                  PS_ControllerDeadzone(CONTROLLER_AXIS_RIGHTX) / 100);
         char const * const labels[] =
             { KexMenu_InvText("m_lstick", "LEFT STICK"),
               KexMenu_InvText("m_rstick", "RIGHT STICK"),
@@ -2188,17 +2060,17 @@ static void KexMenu_GamepadDeadzones(void)
             int const direction = key == kKexKeyLeft ? -1 : 1;
             if (sel == kKexGamepadLeftDeadzone)
             {
-                int const value = KexMenu_ControllerDeadzone(CONTROLLER_AXIS_LEFTX)
+                int const value = PS_ControllerDeadzone(CONTROLLER_AXIS_LEFTX)
                                   + direction * 500;
-                KexMenu_SetControllerDeadzone(CONTROLLER_AXIS_LEFTX, value);
-                KexMenu_SetControllerDeadzone(CONTROLLER_AXIS_LEFTY, value);
+                PS_SetControllerDeadzone(CONTROLLER_AXIS_LEFTX, value);
+                PS_SetControllerDeadzone(CONTROLLER_AXIS_LEFTY, value);
             }
             else if (sel == kKexGamepadRightDeadzone)
             {
-                int const value = KexMenu_ControllerDeadzone(CONTROLLER_AXIS_RIGHTX)
+                int const value = PS_ControllerDeadzone(CONTROLLER_AXIS_RIGHTX)
                                   + direction * 500;
-                KexMenu_SetControllerDeadzone(CONTROLLER_AXIS_RIGHTX, value);
-                KexMenu_SetControllerDeadzone(CONTROLLER_AXIS_RIGHTY, value);
+                PS_SetControllerDeadzone(CONTROLLER_AXIS_RIGHTX, value);
+                PS_SetControllerDeadzone(CONTROLLER_AXIS_RIGHTY, value);
             }
             else
                 continue;
@@ -2251,9 +2123,9 @@ static void KexMenu_Gamepad(void)
 
         char volume[16], lookX[16], lookY[16], move[16];
         Bsnprintf(volume, sizeof(volume), "%d%%", clamp(kex_vibration_volume, 0, 100));
-        Bsnprintf(lookX, sizeof(lookX), "%.2f", KexMenu_ControllerScale(CONTROLLER_AXIS_RIGHTX));
-        Bsnprintf(lookY, sizeof(lookY), "%.2f", KexMenu_ControllerScale(CONTROLLER_AXIS_RIGHTY));
-        Bsnprintf(move, sizeof(move), "%.2f", KexMenu_ControllerScale(CONTROLLER_AXIS_LEFTX));
+        Bsnprintf(lookX, sizeof(lookX), "%.2f", PS_ControllerScale(CONTROLLER_AXIS_RIGHTX));
+        Bsnprintf(lookY, sizeof(lookY), "%.2f", PS_ControllerScale(CONTROLLER_AXIS_RIGHTY));
+        Bsnprintf(move, sizeof(move), "%.2f", PS_ControllerScale(CONTROLLER_AXIS_LEFTX));
         char const * const labels[] =
             { KexMenu_InvText("m_vibration", "VIBRATION"),
               KexMenu_InvText("m_vibration_volume", "VIBRATION INTENSITY"),
@@ -2307,17 +2179,17 @@ static void KexMenu_Gamepad(void)
                 kex_vibration_volume = clamp(kex_vibration_volume
                                              + direction * 10, 0, 100);
             else if (sel == kKexGamepadLookX)
-                KexMenu_SetControllerScale(CONTROLLER_AXIS_RIGHTX,
-                    KexMenu_ControllerScale(CONTROLLER_AXIS_RIGHTX) + direction * .1f);
+                PS_SetControllerScale(CONTROLLER_AXIS_RIGHTX,
+                    PS_ControllerScale(CONTROLLER_AXIS_RIGHTX) + direction * .1f);
             else if (sel == kKexGamepadLookY)
-                KexMenu_SetControllerScale(CONTROLLER_AXIS_RIGHTY,
-                    KexMenu_ControllerScale(CONTROLLER_AXIS_RIGHTY) + direction * .1f);
+                PS_SetControllerScale(CONTROLLER_AXIS_RIGHTY,
+                    PS_ControllerScale(CONTROLLER_AXIS_RIGHTY) + direction * .1f);
             else if (sel == kKexGamepadMove)
             {
-                float const value = KexMenu_ControllerScale(CONTROLLER_AXIS_LEFTX)
+                float const value = PS_ControllerScale(CONTROLLER_AXIS_LEFTX)
                                     + direction * .1f;
-                KexMenu_SetControllerScale(CONTROLLER_AXIS_LEFTX, value);
-                KexMenu_SetControllerScale(CONTROLLER_AXIS_LEFTY, value);
+                PS_SetControllerScale(CONTROLLER_AXIS_LEFTX, value);
+                PS_SetControllerScale(CONTROLLER_AXIS_LEFTY, value);
             }
             else if (sel == kKexGamepadInvertLook)
             {
@@ -2499,6 +2371,8 @@ static kb_scancode KexMenu_CaptureBinding(KexBinding const &binding)
     while (1)
     {
         HandleAsync();
+        if (NetworkMenuLevelChanging() || quitevent)
+            return sc_Bad;
         KexMenu_Backdrop();
         int const top = KexMenu_PanelTop(1);
         KexMenu_Frame(top, 1);
@@ -2830,17 +2704,17 @@ static void KexMenu_ResetSettings(void)
     // and frame cap selected in the dedicated Video Settings screen.
     if (upscalefactor != 1)
     {
-        KexVideoConfig const config = { gSetup.xdim, gSetup.ydim, gSetup.bpp,
+        PSVideoConfig const config = { gSetup.xdim, gSetup.ydim, gSetup.bpp,
                                         gSetup.fullscreen, r_borderless, vsync,
                                         r_maxfps, 1 };
-        KexMenu_ApplyVideo(config);
+        PS_ApplyVideo(config);
     }
 }
 
 static void KexMenu_Options(void)
 {
     enum { kKexGame = 0, kKexInput, kKexAudio, kKexDisplay, kKexLanguage,
-           kKexVideo, kKexReset, kKexOptionsItems };
+           kKexVideo, kKexReset, kKexNNBuild, kKexOptionsItems };
     static char const * const keys[] =
         { "m_game_settings", "m_input_settings", "m_audio_settings", "m_display_settings",
           "m_language_settings", "m_video_settings", "m_reset_settings" };
@@ -2862,7 +2736,7 @@ static void KexMenu_Options(void)
         y += KEX_ROW_H + KEX_HEADGAP;
         for (int i = 0; i < kKexOptionsItems; i++)
         {
-            KexMenu_Row(y, KexMenu_InvText(keys[i], fallback[i]), sel == i, 1);
+            KexMenu_Row(y, i == kKexNNBuild ? "NNBUILD SETTINGS" : KexMenu_InvText(keys[i], fallback[i]), sel == i, 1);
             if (sel == i) KexMenu_Cursor(y);
             y += KEX_ROW_H;
         }
@@ -2901,6 +2775,8 @@ static void KexMenu_Options(void)
                 KexMenu_Video();
             else if (sel == kKexReset)
                 KexMenu_ResetSettings();
+            else if (sel == kKexNNBuild)
+                PS_SettingsMenu();
             KB_FlushKeyboardQueue();
             KB_ClearKeysDown();
         }

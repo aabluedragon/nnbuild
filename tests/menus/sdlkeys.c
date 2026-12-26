@@ -9,7 +9,7 @@
  *
  * Steps, separated by spaces:
  *   s<seconds>     wait (may be fractional)
- *   key:<Name>     press and release: Enter Escape Pause Up Down Left Right Backspace
+ *   key:<Name>     press and release: Enter Escape Pause Up Down Left Right Backspace Home End Delete
  *                  Space F1 to F12 LCtrl RCtrl LShift Backslash Tab Grave (the
  *                  console key) Comma Period, or a letter or digit; Mouse1 is
  *                  the left mouse button (every game's Fire since NNBuild 1.0.33,
@@ -137,6 +137,8 @@ static int named_key(const char *name, SDL_Scancode *sc, SDL_Keycode *sym)
         { "Up", SDL_SCANCODE_UP, SDLK_UP }, { "Down", SDL_SCANCODE_DOWN, SDLK_DOWN },
         { "Left", SDL_SCANCODE_LEFT, SDLK_LEFT }, { "Right", SDL_SCANCODE_RIGHT, SDLK_RIGHT },
         { "Backspace", SDL_SCANCODE_BACKSPACE, SDLK_BACKSPACE }, { "Space", SDL_SCANCODE_SPACE, SDLK_SPACE },
+        { "Home", SDL_SCANCODE_HOME, SDLK_HOME }, { "End", SDL_SCANCODE_END, SDLK_END },
+        { "Delete", SDL_SCANCODE_DELETE, SDLK_DELETE },
         { "F12", SDL_SCANCODE_F12, SDLK_F12 }, { "LCtrl", SDL_SCANCODE_LCTRL, SDLK_LCTRL },
         { "RCtrl", SDL_SCANCODE_RCTRL, SDLK_RCTRL }, { "LShift", SDL_SCANCODE_LSHIFT, SDLK_LSHIFT },
         { "Backslash", SDL_SCANCODE_BACKSLASH, SDLK_BACKSLASH }, { "Tab", SDL_SCANCODE_TAB, SDLK_TAB },

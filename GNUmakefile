@@ -1371,7 +1371,7 @@ exhumed_merge_srcs := \
     aistuff.cpp anims.cpp anubis.cpp bubbles.cpp bullet.cpp cd.cpp \
     common.cpp config.cpp enginesubs.cpp exhumed.cpp exscript.cpp fish.cpp \
     grenade.cpp grpscan.cpp gun.cpp init.cpp input.cpp items.cpp lavadude.cpp \
-    light.cpp lighting.cpp lion.cpp map.cpp memorystream.cpp menu.cpp mono.cpp \
+    light.cpp lighting.cpp lion.cpp map.cpp memorystream.cpp menu.cpp settings.cpp mono.cpp \
     move.cpp movie.cpp mummy.cpp network.cpp object.cpp osdcmds.cpp player.cpp \
     queen.cpp ra.cpp ramses.cpp random.cpp rat.cpp record.cpp rex.cpp roach.cpp \
     runlist.cpp save.cpp scorp.cpp sequence.cpp serial.cpp set.cpp snake.cpp \

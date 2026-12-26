@@ -49,7 +49,7 @@ extern short nBeforeScene[];
 
 int showmap(short nLevel, short nLevelNew, short nLevelBest);
 void ClearCinemaSeen();
-void menu_DoPlasma();
+void menu_DoPlasma(bool drawLamps = true);
 bool NetworkMenuLevelChanging();
 void menu_Multiplayer();
 int menu_Menu(int val);

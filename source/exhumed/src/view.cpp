@@ -506,7 +506,7 @@ static void analyzesprites()
 
 void ResetView()
 {
-    videoSetGameMode(gSetup.fullscreen, gSetup.xdim, gSetup.ydim, gSetup.bpp, 0);
+    videoSetGameMode(gSetup.fullscreen, gSetup.xdim, gSetup.ydim, gSetup.bpp, gPSRenderScale);
     DoOverscanSet(overscanindex);
     EraseScreen(overscanindex);
     memcpy(curpalettefaded, curpalette, sizeof(curpalette));

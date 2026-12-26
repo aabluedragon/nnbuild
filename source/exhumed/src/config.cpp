@@ -280,6 +280,7 @@ int32_t FXDevice;
 int32_t ControllerType;
 
 int32_t gShowCrosshair;
+int32_t gPSAutoAim = 1, gPSRenderScale = 1;
 
 int32_t scripthandle;
 int32_t setupread;
@@ -502,6 +503,25 @@ static void CONFIG_SetGameControllerDefaults(void)
 }
 
 
+// The bind script is written by scancode. Preserve the user's slot order
+// without putting back any commands they changed in a console or a script.
+void CONFIG_RestoreKeyOrder()
+{
+    if (scripthandle < 0)
+        return;
+    for (int i = 0; i < kMaxGameFunctions; ++i)
+    {
+        auto &key = KeyboardKeys[i];
+        int32_t alternate = 0;
+        if (!gamefunctions[i][0] || !key[0] || key[0] == sc_Bad ||
+            SCRIPT_GetNumber(scripthandle, "Alternate Keys", gamefunctions[i], &alternate) ||
+            alternate != key[0])
+            continue;
+        key[0] = key[1] == sc_Bad ? 0 : key[1];
+        key[1] = alternate;
+    }
+}
+
 void CONFIG_SetDefaultKeys(const char (*keyptr)[kMaxGameFuncLen], bool lazy/*=false*/)
 {
     static char const s_gamefunc_[] = "gamefunc_";
@@ -510,7 +530,8 @@ void CONFIG_SetDefaultKeys(const char (*keyptr)[kMaxGameFuncLen], bool lazy/*=fa
     if (!lazy)
     {
         Bmemset(KeyboardKeys, 0xff, sizeof(KeyboardKeys));
-        CONTROL_ClearAllBinds();
+        for (int key = 0; key < MAXBOUNDKEYS; ++key)
+            CONTROL_FreeKeyBind(key);
     }
 
     for (int i=0; i < ARRAY_SSIZE(gamefunctions); ++i)
@@ -556,6 +577,8 @@ void CONFIG_SetDefaultKeys(const char (*keyptr)[kMaxGameFuncLen], bool lazy/*=fa
 void CONFIG_ResetKexInputDefaults(void)
 {
     CONFIG_SetDefaultKeys(g_kexMode ? kexkeydefaults : keydefaults);
+    for (int i = 0; i < MAXMOUSEBUTTONS; ++i)
+        CONTROL_FreeMouseBind(i);
 
     memset(MouseFunctions, -1, sizeof(MouseFunctions));
     memset(MouseDigitalFunctions, -1, sizeof(MouseDigitalFunctions));
@@ -743,6 +766,8 @@ int CONFIG_ReadSetup()
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "FullScreen", &bFullScreen);
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "ScreenSize", &screensize);
     SCRIPT_GetNumber(scripthandle, "Screen Setup", "Gamma", &nGamma);
+    SCRIPT_GetNumber(scripthandle, "Screen Setup", "PixelScale", &gPSRenderScale);
+    gPSRenderScale = clamp(gPSRenderScale, 1, 4);
 
     if (screensize < 0 || screensize > 15) {
         screensize = 0;
@@ -763,7 +788,7 @@ int CONFIG_ReadSetup()
 // wrapper for CONTROL_MapKey(), generates key bindings to reflect changes to keyboard setup
 void CONFIG_MapKey(int which, kb_scancode key1, kb_scancode oldkey1, kb_scancode key2, kb_scancode oldkey2)
 {
-    char tempbuf[256];
+    char tempbuf[kMaxGameFunctions * (kMaxGameFuncLen + sizeof("gamefunc_; "))];
     int const keys[] = { key1, key2, oldkey1, oldkey2 };
     char buf[2*kMaxGameFuncLen];
 
@@ -799,7 +824,7 @@ void CONFIG_MapKey(int which, kb_scancode key1, kb_scancode oldkey1, kb_scancode
         if (len >= 2)
         {
             tempbuf[len-2] = 0;  // cut off the trailing "; "
-            CONTROL_BindKey(keys[k], tempbuf, 1, sctokeylut[match].key ? sctokeylut[match].key : "<?>");
+            CONTROL_BindKey(keys[k], tempbuf, 1, match < ARRAY_SSIZE(sctokeylut) && sctokeylut[match].key ? sctokeylut[match].key : "<?>");
         }
         else
         {
@@ -930,6 +955,7 @@ void CONFIG_SetupJoystick(void)
         CONTROL_MapDigitalAxis(i, JoystickDigitalFunctions[i][1], 1);
         CONTROL_SetAnalogAxisScale(i, JoystickAnalogueScale[i], controldevice_joystick);
         CONTROL_SetAnalogAxisInvert(i, JoystickAnalogueInvert[i]);
+        JOYSTICK_SetDeadZone(i, JoystickAnalogueDead[i], JoystickAnalogueSaturate[i]);
     }
 }
 
@@ -996,7 +1022,8 @@ void CONFIG_WriteSettings(void) // save binds and aliases to <cfgname>_settings.
         for (int i=0; i<kMaxGameFunctions; ++i)
         {
             char const * name = CONFIG_FunctionNumToName(i);
-            if (name && name[0] != '\0' && (KeyboardKeys[i][0] == 0xff || !KeyboardKeys[i][0]))
+            auto const &key = KeyboardKeys[i];
+            if (name && name[0] && (key[0] == sc_Bad || !key[0]) && (key[1] == sc_Bad || !key[1]))
             {
                 buildvfs_fputstr(fp, "unbound ");
                 buildvfs_fputstrptr(fp, name);
@@ -1050,6 +1077,7 @@ void CONFIG_WriteSetup(uint32_t flags)
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenHeight", gSetup.ydim, FALSE, FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenMode", gSetup.fullscreen, FALSE, FALSE);
     SCRIPT_PutNumber(scripthandle, "Screen Setup", "ScreenWidth", gSetup.xdim, FALSE, FALSE);
+    SCRIPT_PutNumber(scripthandle, "Screen Setup", "PixelScale", gPSRenderScale, FALSE, FALSE);
 
     //if (g_grpNamePtr && !g_addonNum)
     //    SCRIPT_PutString(ud.config.scripthandle, "Setup", "SelectedGRP", g_grpNamePtr);
@@ -1083,7 +1111,11 @@ void CONFIG_WriteSetup(uint32_t flags)
 //    SCRIPT_PutNumber(ud.config.scripthandle, "Updates", "LastUpdateCheck", ud.config.LastUpdateCheck, FALSE, FALSE);
 //#endif
 
-    if (gSetup.usemouse)
+    for (int i = 0; i < kMaxGameFunctions; ++i)
+        if (gamefunctions[i][0])
+            SCRIPT_PutNumber(scripthandle, "Alternate Keys", gamefunctions[i], KeyboardKeys[i][1], FALSE, FALSE);
+
+    // An unplugged or disabled device can still be configured in Settings.
     {
         for (int i=0; i<MAXMOUSEBUTTONS; i++)
         {
@@ -1093,7 +1125,7 @@ void CONFIG_WriteSetup(uint32_t flags)
                 SCRIPT_PutString(scripthandle, "Controls", buf, CONFIG_FunctionNumToName(MouseFunctions[i][0]));
             }
 
-            if (i >= (MAXMOUSEBUTTONS-2)) continue;
+            if (i == 4 || i == 5) continue;  // wheel directions
 
             if (CONFIG_FunctionNumToName(MouseFunctions[i][1]))
             {
@@ -1118,7 +1150,6 @@ void CONFIG_WriteSetup(uint32_t flags)
         }
     }
 
-    if (gSetup.usejoystick)
     {
         for (int dummy=0; dummy<MAXJOYBUTTONSANDHATS; dummy++)
         {

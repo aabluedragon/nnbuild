@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbskin.h"
 #include "nnbnet.h"
 #include "kexmenu.h"
+#include "settings.h"
 #include "names.h"
 #include "engine.h"
 #include "keyboard.h"
@@ -98,7 +99,7 @@ int plasma_A[5] = {0};
 int plasma_B[5] = {0};
 int plasma_C[5] = {0};
 
-short nMenuKeys[] = { sc_N, sc_L, sc_M, sc_V, sc_Q, sc_P, sc_None }; // select a menu item using the keys. 'N' for New Gane, 'V' for voume etc. 'M' picks Training for some reason...
+short nMenuKeys[] = { sc_N, sc_L, sc_M, sc_S, sc_Q, sc_P, sc_None };
 
 int zoomsize = 0;
 
@@ -131,7 +132,7 @@ enum {
     kMenuNewGame = 0,
     kMenuLoadGame,
     kMenuTraining,
-    kMenuVolume,
+    kMenuSettings,
     kMenuQuitGame,
     kMenuMultiplayer,
     kMenuMaxItems
@@ -350,7 +351,7 @@ int nLogoTile;
 #define kPlasmaWidth	320
 #define kPlasmaHeight	80
 
-void menu_DoPlasma()
+void menu_DoPlasma(bool drawLamps)
 {
     if (!nLogoTile)
         nLogoTile = EXHUMED ? kExhumedLogo : kPowerslaveLogo;
@@ -582,11 +583,12 @@ void menu_DoPlasma()
         nPlasmaTile = kTile4092;
     }
 
-    // draw the fire urn/lamp thingies
-    int dword_9AB5F = ((int)totalclock/16) & 3;
-
-    overwritesprite(50,  150, kTile3512 + dword_9AB5F, 0, 3, kPalNormal);
-    overwritesprite(270, 150, kTile3512 + ((dword_9AB5F + 2) & 3), 0, 3, kPalNormal);
+    if (drawLamps)
+    {
+        int const frame = ((int)totalclock/16) & 3;
+        overwritesprite(50,  150, kTile3512 + frame, 0, 3, kPalNormal);
+        overwritesprite(270, 150, kTile3512 + ((frame + 2) & 3), 0, 3, kPalNormal);
+    }
 
     // TEMP
     int time = (int)totalclock + 4;
@@ -923,6 +925,8 @@ int menu_DrawTheMap(int nLevel, int nLevelNew, int nLevelBest)
 
 void menu_AdjustVolume()
 {
+    KB_ClearKeysDown();
+    KB_ClearLastScanCode();
     int nOption = 1;
     int var_8 = 0;
 
@@ -1879,33 +1883,16 @@ int menu_Menu(int bInLevelMenus)
 
     menu_ResetZoom();
 
-    short ptr[kMenuMaxItems];
-    memset(ptr, 1, sizeof(ptr));
-
-    // disable new game and load game if in multiplayer?
-    if (nNetPlayerCount)
-    {
-        ptr[1] = 0;
-        ptr[0] = 0;
-    }
-
-    // denote which menu item we've currently got selected
-    int nMenu = 0;
+    // The local game choices cannot start in a live match. Opening the
+    // menu there should take the player straight to a usable option.
+    int const first = ExNet_Enabled() || nNetPlayerCount || nTotalPlayers > 1 ? kMenuSettings : kMenuNewGame;
+    int nMenu = first;
 
     while (1)
     {
         HandleAsync();
         if (NetworkMenuLevelChanging()) return -1;
         OSD_DispatchQueued();
-
-        // skip any disabled menu items so we're selecting the first active one
-        while (!ptr[nMenu])
-        {
-            nMenu++;
-            if (nMenu == kMenuMaxItems) {
-                nMenu = 0;
-            }
-        }
 
         // handle the menu zoom-in
         if (zoomsize < 0x10000)
@@ -1926,7 +1913,7 @@ int menu_Menu(int bInLevelMenus)
 
         int y = 54 - tilesiz[kMenuNewGameTile].y / 2;
 
-        // The sixth option uses the game's blank name plaque.
+        // Render the NNBuild entries on the game's blank name plaques.
         for (int j = 0; j < kMenuMaxItems; j++)
         {
             int8_t shade;
@@ -1934,14 +1921,14 @@ int menu_Menu(int bInLevelMenus)
             if (nMenu == j) { // currently selected menu item
                 shade = Sin((int)totalclock << 4) >> 9;
             }
-            else if (ptr[j]) {
+            else if (j >= first) {
                 shade = 0;
             }
             else {
                 shade = 25;
             }
 
-            if (j == kMenuMultiplayer)
+            if (j == kMenuSettings || j == kMenuMultiplayer)
             {
                 int const zoom = scale(zoomsize, tilesiz[kMenuNewGameTile].x, max(1, (int)tilesiz[kMenuBlankTitleTile].x));
                 int const center = y + tilesiz[kMenuNewGameTile].y;
@@ -1951,8 +1938,9 @@ int menu_Menu(int bInLevelMenus)
                 rotatesprite((160 << 16) + offset.xofs * zoom, (center << 16) + offset.yofs * zoom,
                              zoom, 0, kMenuBlankTitleTile, shade, 0, 2, 0, 0, xdim, ydim);
                 if (zoomsize == 65536)
-                    NetworkMenuText(center - 3, "Multiplayer", 156, shade);
-                break;
+                    NetworkMenuText(center - 3, j == kMenuSettings ? "Settings" : "Multiplayer", 156, shade);
+                y += 22;
+                continue;
             }
             picanm[j + kMenuNewGameTile].xofs = 0;
             picanm[j + kMenuNewGameTile].yofs = 0;
@@ -1970,27 +1958,20 @@ int menu_Menu(int bInLevelMenus)
 
         videoNextPage();
 
-        int l = 0; // edi
-
-        // ORANGE loop
-        for (l = 0; ; l++)
+        int shortcut = -1;
+        for (int l = first; l < kMenuMaxItems; ++l)
         {
-            int nKey = nMenuKeys[l];
-            if (!nKey) {
-                break;
-            }
-
+            int const nKey = l == kMenuSettings && KB_KeyDown[sc_V] ? sc_V : nMenuKeys[l];
             if (KB_KeyDown[nKey])
             {
-                goto LABEL_21; // TEMP
+                KB_KeyDown[nKey] = 0;
+                shortcut = l;
+                break;
             }
         }
 
-        // loc_3A0A7
-        while (KB_KeyDown[sc_Escape])
+        if (KB_KeyDown[sc_Escape])
         {
-            HandleAsync();
-
             PlayLocalSound(StaticSound[kSoundSwitchFoot], 0);
             KB_KeyDown[sc_Escape] = 0;
 
@@ -2002,21 +1983,20 @@ int menu_Menu(int bInLevelMenus)
                 return -1;
             }
 
-            l = 4;
-LABEL_21:
-
+            shortcut = kMenuQuitGame;
+        }
+        if (shortcut >= 0)
+        {
             menu_ResetKeyTimer();
-
-            if (l != nMenu)
+            if (shortcut != nMenu)
             {
                 PlayLocalSound(StaticSound[kSoundSwitchWtr1], 0);
-                KB_KeyDown[nMenuKeys[l]] = 0;
-                nMenu = l;
+                nMenu = shortcut;
             }
         }
 
         int const tapped = menu_TappedRow(54 + tilesiz[kMenuNewGameTile].y / 2 - 11, kMenuMaxItems, 80, 240);
-        if (tapped >= 0 && ptr[tapped])
+        if (tapped >= first)
         {
             nMenu = tapped;
             menu_ResetKeyTimer();
@@ -2100,13 +2080,9 @@ LABEL_21:
                     return 3;
                 }
 
-                case kMenuVolume:
+                case kMenuSettings:
                 {
-                    menu_AdjustVolume();
-#ifdef __EMSCRIPTEN__
-                    CONFIG_WriteSetup(2);   // a web page is closed, not quit
-#endif
-                    menu_ResetZoom();
+                    PS_SettingsMenu();
                     menu_ResetKeyTimer();
                     break;
                 }
@@ -2130,7 +2106,7 @@ LABEL_21:
         if (KB_KeyDown[sc_UpArrow])
         {
             PlayLocalSound(StaticSound[kSoundSwitchWtr1], 0);
-            if (nMenu <= 0) {
+            if (nMenu <= first) {
                 nMenu = kMenuMaxItems - 1;
             }
             else {
@@ -2141,11 +2117,11 @@ LABEL_21:
             menu_ResetKeyTimer();
         }
 
-        if (KB_KeyDown[sc_DownArrow]) // FIXME - is this down arrow? value is '5B' in disassembly
+        if (KB_KeyDown[sc_DownArrow])
         {
             PlayLocalSound(StaticSound[kSoundSwitchWtr1], 0);
             if (nMenu >= kMenuMaxItems - 1) {
-                nMenu = 0;
+                nMenu = first;
             }
             else {
                 nMenu++;
