@@ -63,6 +63,8 @@ void KexBirdFeather_TestTick();
 void DestroyAnim(int nAnim);
 int BuildAnim(int nSprite, int val, int val2, int x, int y, int z, int nSector, int nRepeat, int nFlag);
 short GetAnimSprite(short nAnim);
+void IgniteSprite(int nSprite, int attacker = -1);
+void ForgetFireAttacker(int player);
 void UnlinkIgnitedAnim(int nSprite);
 void FuncAnim(int, int, int);
 void BuildExplosion(short nSprite);

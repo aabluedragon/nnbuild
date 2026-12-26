@@ -10,7 +10,8 @@ before 1.0.0, and every later release contains everything they had.
 
 - PowerSlave players can respawn after a weapon kill. An ordinary death
   could select the mummy weapon and leave the player stuck. The killer
-  now gets the point.
+  now gets the point, including when a flamethrower victim dies from
+  lingering fire.
 - PowerSlave has a Settings menu for game and HUD options, key bindings,
   mouse and controller input, video, display, sound and player setup.
   Settings stay connected during multiplayer, including while rebinding keys.

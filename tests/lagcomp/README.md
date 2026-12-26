@@ -160,6 +160,7 @@ and the same result lines:
 | `blood.sh` | free (`NNB_DATA/blood-shareware`) | deathmatch in `blood_room.py`'s room | tommy gun (`WEAPON=3`: shotgun) |
 | `rr.sh` | free (`NNB_DATA/rr-demo`) | co-operative with friendly fire in the first level's yard: the demo takes no map of its own | pistol |
 | `exhumed.sh` | free (`NNB_DATA/exhumed-demo`) | the first level | M-60 (`WEAPON=2`: pistol), with the game's aiming help off (`NNB_TESTNOAIM=1`) |
+| `WEAPON=4 tests/lagcomp/exhumed.sh` | free (`NNB_DATA/exhumed-demo`) | generated arena | The shooter earns two kills from ongoing fire. The victim waits for the full death sequence and respawns twice with no score penalty. |
 
 For Blood, `WEAPON=5`, `8` or `9` switches the check to Napalm, Tesla or Life
 Leech projectiles. The test compares launch ticks, tiles and velocities on

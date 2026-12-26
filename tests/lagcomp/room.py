@@ -5,7 +5,7 @@ start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
 Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--swing|--rr-swing|--fury-pit|--fury-shots]
-       room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact]
+       room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
@@ -21,7 +21,8 @@ HALF = 32000            # the room reaches this far from its middle each way
 STARTS = [(-6000, -6000), (6000, -6000), (6000, 6000), (-6000, 6000)]
 card_test = sys.argv[2:] == ["--card"]
 fury_shots = sys.argv[2:] == ["--fury-shots"]
-contact = fury_shots or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
+exhumed_fire = sys.argv[2:] == ["--exhumed-fire"]
+contact = fury_shots or exhumed_fire or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
 pit = sys.argv[2:] == ["--fury-pit"]
 wall_test = card_test or contact or pit or sys.argv[2:] == ["--wall"]
 rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"], ["--rr-swing"], ["--rr-contact"])
@@ -38,6 +39,9 @@ elif wall_test:
         # The opening weapon can miss above the target at this distance,
         # even when the client's speculative ray passes through a player.
         STARTS = [(-4500, 0), (4500, 0)]
+    if exhumed_fire:
+        # Inside flamethrower range and beyond reach of the starting sword.
+        STARTS = [(-700, 0), (700, 0)]
 APLAYER, CHAINGUNSPRITE, AMMO, BATTERYAMMO = 1405, 22, 40, 41
 FLOOR, CEILING, WALL = 0, -(160 << 8), 0
 if rr_test:
@@ -105,7 +109,7 @@ for n, (x, y) in enumerate(STARTS):
     if contact:
         if sys.argv[2] == "--sw-contact":
             sprites.append(sprite(x, y, 2307, ang=n * 1024, lotag=n, hitag=42))  # ST1, multiplayer start
-        elif sys.argv[2] == "--exhumed-contact":
+        elif exhumed_fire or sys.argv[2] == "--exhumed-contact":
             sprites.append(sprite(x, y, 0, ang=n * 1024, lotag=62))
         else:
             sprites.append(sprite(x, y, APLAYER, ang=n * 1024))

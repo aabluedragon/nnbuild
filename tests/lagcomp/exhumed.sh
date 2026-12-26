@@ -28,6 +28,7 @@
 #   HOSTOPT    more options for the host
 #   MODES      "on off" (default), or one of them
 #   WEAPON     the shooter's weapon key (default 3, the M-60; 2 is the pistol)
+#              4 tests delayed flamethrower kill credit and respawn in a small arena
 #   RESPAWN_DELAY  target waits this many ticks before use. At 75 check that
 #                  a full death animation never turns the target into a mummy.
 # Counted are the shots of that weapon fired while the other player was in
@@ -65,28 +66,51 @@ run() {   # on|off
     port=$((port + 10))
     for d in host target shooter; do
         mkdir -p "$T/$d/home"
-        for f in "$D"/exhumed-demo/*; do ln -sf "$f" "$T/$d/"; done
+        for f in "$D"/exhumed-demo/*; do
+            # Keep generated maps out of the installation.
+            [[ ${WEAPON:-3} == 4 && ${f##*/} == maps ]] && continue
+            ln -sf "$f" "$T/$d/"
+        done
     done
+    local -a arena=()
+    local target_walk=4 shooter_walk=3 respawn=${RESPAWN_DELAY:-1} shooter_respawn=1
+    if [[ ${WEAPON:-3} == 4 ]]; then
+        mkdir -p "$T/host/maps"
+        python3 "$HERE/room.py" "$T/host/maps/fire.map" --exhumed-fire || exit 1
+        arena=(-map maps/fire.map)
+        target_walk=0 shooter_walk=0 respawn=85 shooter_respawn=85
+    fi
     local -a links
     local target_port
     lagcomp_start_links
     local common=(-usecwd -masteraddr 127.0.0.1:9 --game exhumed --skip-menu)
     ( cd "$T/host" && HOME="$T/host/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 32)) \
         env NNB_REWINDLOG=1 NNB_STREAMLOG=1 "$B" "${common[@]}" $opt --headless -name HOST --startnow --latejoin \
-        -net /p$port /n0:4 < /dev/null > out.txt 2>&1 ) &
+        "${arena[@]}" -net /p$port /n0:4 < /dev/null > out.txt 2>&1 ) &
     local hostjob=$!
     sleep 8
     ( cd "$T/target" && HOME="$T/target/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $((SECS + 14)) \
-        env NNB_TESTWALK=4 NNB_TESTRESPAWN="${RESPAWN_DELAY:-1}" NNB_STREAMLOG=1 NNB_REWINDLOG="${NNB_REWINDLOG:-${TARGET_STALL:+1}}" "$B" "${common[@]}" -name TARGET \
+        env NNB_TESTWALK=$target_walk NNB_TESTRESPAWN=$respawn NNB_STREAMLOG=1 NNB_REWINDLOG="${NNB_REWINDLOG:-${TARGET_STALL:+1}}" "$B" "${common[@]}" -name TARGET \
         -net /p$((port + 1)) /n0 127.0.0.1:$target_port < /dev/null > out.txt 2>&1 ) &
     local targetjob=$!
     sleep 10
     ( cd "$T/shooter" && HOME="$T/shooter/home" SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout $SECS \
-        env NNB_TESTFACE=2 NNB_TESTWALK=3 NNB_TESTFIRE=1 NNB_TESTRESPAWN=1 NNB_TESTGUNS=1 NNB_TESTWEAPON="${WEAPON:-3}" NNB_TESTNOAIM=1 \
+        env NNB_TESTFACE=2 NNB_TESTWALK=$shooter_walk NNB_TESTFIRE=1 NNB_TESTRESPAWN=$shooter_respawn NNB_TESTGUNS=1 NNB_TESTWEAPON="${WEAPON:-3}" NNB_TESTNOAIM=1 \
         NNB_STREAMLOG=1 "$B" "${common[@]}" -name SHOOTER \
         -net /p$((port + 2)) /n0 127.0.0.1:$((port + 3)) < /dev/null > out.txt 2>&1 ) &
     wait $hostjob $targetjob $!
     lagcomp_finish_links
+    if [[ ${WEAPON:-3} == 4 ]]; then
+        local victim="$T/target/out.txt" attacker="$T/shooter/out.txt"
+        grep -aqE 'life: use action (17|18) weapon 9 mummy 0 score 0' "$victim" &&
+        [[ $(grep -acE 'life: respawn hp [1-9][0-9]* weapon [0-7] mummy 0 score 0' "$victim") -ge 2 ]] &&
+        grep -aqE 'life: score 2$' "$attacker" &&
+        ! grep -aqE 'life: .*mummy 1|life: .*score -' "$victim" &&
+        ! grep -aiqE "$SYNCRE" "$T"/*/out.txt ||
+            { echo "FAIL delayed fire kill or respawn ($T)"; exit 1; }
+        echo "PASS two delayed fire kills credited to the shooter and two healthy respawns ($T)"
+        return
+    fi
     # shots, hits, the sum of how old the views were, shots with players put back
     local counts
     counts=$(grep -a "Lag compensation: tick .* shot tile $((${WEAPON:-3} - 1))," "$T/host/out.txt" | awk '
@@ -109,6 +133,7 @@ run() {   # on|off
     fi
 }
 
+if [[ ${WEAPON:-3} == 4 ]]; then run on; exit; fi
 for m in ${MODES:-on off}; do run $m; done
 why=""
 if [ -n "$rate_on" ]; then

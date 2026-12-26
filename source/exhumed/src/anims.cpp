@@ -437,6 +437,56 @@ void InitAnims()
     Bmemset(s_gibDeathTestSprite, 0, sizeof(s_gibDeathTestSprite));
 }
 
+void IgniteSprite(int nSprite, int attacker)
+{
+    auto &target = sprite[nSprite];
+    int const nAnim = BuildAnim(-1, 38, 0, target.x, target.y, target.z, target.sectnum, 40, 20);
+    if (nAnim < 0)
+    {
+        // Let the next flame hit retry the ignition threshold.
+        if (target.hitag == 15)
+            target.hitag--;
+        return;
+    }
+
+    target.hitag += 2;
+    int const nAnimSprite = GetAnimSprite(nAnim);
+    auto &fire = sprite[nAnimSprite];
+    fire.hitag = nSprite;
+    changespritestat(nAnimSprite, kStatIgnited);
+
+    // The stationary effect follows its victim. Keep the attacker's slot + 1
+    // in its unused xvel so a respawn can't confuse the delayed kill credit.
+    // Zero retains the usual environmental fire and single-player behavior.
+    if (target.statnum == 100 && nTotalPlayers > 1 && (unsigned)attacker < kMaxSprites)
+        for (int p = 0; p < nTotalPlayers; ++p)
+            if (PlayerList[p].nSprite == attacker && PlayerList[p].someNetVal != -1)
+            {
+                fire.xvel = p + 1;
+                break;
+            }
+
+    int const height = tilesiz[fire.picnum].y * 32 / nFlameHeight;
+    fire.yrepeat = height < 1 ? 1 : height;
+}
+
+void ForgetFireAttacker(int player)
+{
+    // A replacement in this roster slot must not inherit a pending kill.
+    for (int i = headspritestat[kStatIgnited]; i >= 0; i = nextspritestat[i])
+        if (sprite[i].xvel == player + 1)
+            sprite[i].xvel = 0;
+}
+
+static int FireAttacker(int nSprite)
+{
+    int const player = sprite[nSprite].xvel - 1;
+    if ((unsigned)player >= (unsigned)nTotalPlayers || PlayerList[player].someNetVal == -1)
+        return -1;
+    int const source = PlayerList[player].nSprite;
+    return (unsigned)source < kMaxSprites && sprite[source].statnum == 100 ? source : -1;
+}
+
 /*
     Use when deleting an ignited sprite to check if any anims reference it.
     Will remove the Anim's loop flag and set the source (the ignited sprite's) sprite reference to -1.
@@ -652,7 +702,7 @@ void FuncAnim(int a, int UNUSED(b), int nRun)
                                 int const previousDamageType = nKexDamageType;
                                 if (g_kexMode)
                                     nKexDamageType = kKexDamageFire;
-                                runlist_DamageEnemy(nIgnitedSprite, -1, (sprite[nIgnitedSprite].hitag - 14) * 2);
+                                runlist_DamageEnemy(nIgnitedSprite, FireAttacker(nSprite), (sprite[nIgnitedSprite].hitag - 14) * 2);
                                 nKexDamageType = previousDamageType;
 
                                 if (sprite[nIgnitedSprite].shade < 100)

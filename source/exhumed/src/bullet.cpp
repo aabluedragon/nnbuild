@@ -802,23 +802,6 @@ void DestroyBullet(short nBullet)
     nBulletsFree++;
 }
 
-void IgniteSprite(int nSprite)
-{
-    sprite[nSprite].hitag += 2;
-
-    int nAnim = BuildAnim(-1, 38, 0, sprite[nSprite].x, sprite[nSprite].y, sprite[nSprite].z, sprite[nSprite].sectnum, 40, 20);
-    short nAnimSprite = GetAnimSprite(nAnim);
-
-    sprite[nAnimSprite].hitag = nSprite;
-    changespritestat(nAnimSprite, kStatIgnited);
-
-    short yRepeat = (tilesiz[sprite[nAnimSprite].picnum].y * 32) / nFlameHeight;
-    if (yRepeat < 1)
-        yRepeat = 1;
-
-    sprite[nAnimSprite].yrepeat = (uint8_t)yRepeat;
-}
-
 void BulletHitsSprite(Bullet *pBullet, short nBulletSprite, short nHitSprite, int x, int y, int z, int nSector)
 {
     assert(nSector >= 0 && nSector < kMaxSectors);
@@ -836,7 +819,7 @@ void BulletHitsSprite(Bullet *pBullet, short nBulletSprite, short nHitSprite, in
     {
         sprite[nHitSprite].hitag++;
         if (sprite[nHitSprite].hitag == 15)
-            IgniteSprite(nHitSprite);
+            IgniteSprite(nHitSprite, nBulletSprite);
     }
 
     switch (pBullet->nType)
@@ -850,7 +833,7 @@ void BulletHitsSprite(Bullet *pBullet, short nBulletSprite, short nHitSprite, in
             sprite[nHitSprite].hitag++;
 
             if (sprite[nHitSprite].hitag == 15) {
-                IgniteSprite(nHitSprite);
+                IgniteSprite(nHitSprite, nBulletSprite);
             }
 
             if (!RandomSize(2)) {

@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "input.h"
 #include "engine.h"
+#include "anims.h"
 #include "exhumed.h"
 #include "player.h"
 #include "serial.h"
@@ -153,7 +154,13 @@ void GetLocalInput()
         if (testRespawn)
         {
             static int died = -1;
+            static int score = 0;
             auto const &me = PlayerList[nLocalPlayer];
+            if (testRespawn > 1 && score != nPlayerScore[nLocalPlayer])
+            {
+                score = nPlayerScore[nLocalPlayer];
+                fprintf(stderr, "life: score %d\n", score);
+            }
             if (me.nHealth > 0)
             {
                 if (died >= 0 && testRespawn > 1)
@@ -224,6 +231,7 @@ void LogoffPlayer(int nPlayer)
     memset(&sPlayerInput[nPlayer], 0, sizeof(sPlayerInput));
 
     HideLoggedOffPlayer(nPlayer);
+    ForgetFireAttacker(nPlayer);
     PlayerList[nPlayer].someNetVal = -1;
 
     StatusMessage(150, "Player %d has left the game", nPlayer);

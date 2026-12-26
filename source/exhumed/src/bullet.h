@@ -91,7 +91,6 @@ int KexProjectile_StartCobraBurst(int x, int y, int z, short nSector,
 void KexProjectile_CobraBurstFrame(short nControllerSprite, int nFrame);
 void KexBullet_TestTick();
 int GetBulletSprite(int nBullet);
-void IgniteSprite(int nSprite);
 void FuncBullet(int, int, int);
 void BackUpBullet(int *x, int *y, short nAngle);
 
