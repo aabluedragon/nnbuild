@@ -304,6 +304,7 @@ static nnb_aheadgame_t const g_swAhead = {
     [](int32_t tick, int32_t end) {
         return NNB_StreamCatchingUp(tick, Player[connecthead].movefifoend, end, g_lag.jitter);
     },
+    nullptr,
 };
 
 // Right after a picture (the main loop): the second part of a run.

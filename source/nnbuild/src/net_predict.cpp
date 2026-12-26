@@ -815,6 +815,8 @@ void Net_EaseCamera(vec3_t &pos, int16_t &sectnum, fix16_t &ang, fix16_t &horiz)
                                            g_cameraFraction.ratio, 0, turn, underwater, ang, horiz);
         }
         auto const &body = originalPlayer ? *originalPlayer : p;
+        static nnb_traingap_t trainGap;
+        trainGap.carry(g_cameraGap, sectnum);
         NNB_PredictDrawGap(g_cameraGap, g_dukePredict.cursor, 1000. / REALGAMETICSPERSEC,
                            pos.x, pos.y, pos.z, ang, horiz, sectnum, !liveMouse, 0,
                            { movefifoplc, body.i, body.pos.x, body.pos.y, body.pos.z },

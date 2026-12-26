@@ -974,6 +974,7 @@ static void G_ReadGLFrame(void)
 #endif
 
 static nnb_spritemotion_t s_netMotion;
+static nnb_traindraw_t s_trainDraw;
 static nnb_trainview_t s_rider[MAXPLAYERS];
 
 // The train logic moves both the current and previous player position
@@ -1056,6 +1057,7 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
     static nnb_liftview_t lift;
     lift.sample(playerNum == myconnectindex && numplayers > 1 && !pPlayer->dead_flag && myonground &&
                 !pPlayer->spritebridge && !pPlayer->over_shoulder_on && pPlayer->newowner < 0 ? mycursectnum : -1);
+    s_trainDraw.capture(numplayers > 1 && ud.recstat != 2);
     G_DoInterpolations(myconnectindex == connecthead ? smoothRatio : s_netMotion.flight(smoothRatio));
     G_AnimateCamSprite(smoothRatio);
     NNB_AheadDrawBegin(smoothRatio);   // NNBuild: what this player did, as the match will have it (zero ping)
@@ -5295,10 +5297,16 @@ default_case1:
             auto const &old = actor[i].bpos;
             int const ratio = pSprite->statnum == STAT_PROJECTILE && flight != smoothratio
                 ? NNB_FlightRatio(*t, old.x, old.y, old.z, flight) : smoothratio;
-            t->x -= mulscale16(65536-ratio,pSprite->x-old.x);
-            t->y -= mulscale16(65536-ratio,pSprite->y-old.y);
+            if (!s_trainDraw.place(*t, sprite[i]))
+            {
+                t->x -= mulscale16(65536-ratio,pSprite->x-old.x);
+                t->y -= mulscale16(65536-ratio,pSprite->y-old.y);
+            }
             t->z -= mulscale16(65536-ratio,pSprite->z-old.z);
         }
+
+        else
+            s_trainDraw.place(*t, sprite[i]);
 
         const int32_t sect = pSprite->sectnum;
 

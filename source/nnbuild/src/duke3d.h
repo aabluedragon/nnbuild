@@ -368,6 +368,10 @@ enum
     EXTBIT_ALTFIRE      = (1 << 6),
     EXTBIT_CHAT         = (1 << 7),
     EXTBIT_CHANGETEAM   = (1 << 8),
+    // World-space walking input sampled aboard a turning car. Store
+    // heading + 1 so an unmarked input retains its ordinary meaning.
+    EXTBIT_TRAIN_SHIFT  = 9,
+    EXTBIT_TRAIN_MASK   = (0xfff << EXTBIT_TRAIN_SHIFT),
     // NNBuild: how many ticks old the player's view was when it made this
     // input (lag compensation, glue/nnbrewind.h).
     EXTBIT_REWIND_SHIFT = 24,

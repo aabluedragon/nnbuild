@@ -62,6 +62,7 @@
 
 #include <math.h>
 #include "nnbspriteblend.h"
+#include "nnbcarframe.h"
 #include "nnbfire.h"
 #include "nnbrewind.h"
 #include "nnbtimestamp.h"
@@ -179,6 +180,9 @@ typedef struct
     nnb_aheadstep_t (*launchStep)(int);
     bool (*worldView)();       // moving geometry may carry the camera even without input
     bool (*catchingUp)(int32_t tick, int32_t inputEnd); // enough confirmed ticks ready for a burst
+    // A projectile can travel through several different car poses before
+    // we draw the very first one. Capture the geometry with each sample.
+    nnb_carframe_t (*train)(int sect);
 } nnb_aheadgame_t;
 
 typedef struct
@@ -251,7 +255,7 @@ typedef struct nnb_ahead_t
     // The muzzle position before any movement or lag compensation. A
     // launch recorded in the match and one from a predictive run can use
     // the same slot and run number. Keep their origins distinct.
-    struct firedat_t { int32_t x, y, z; uint32_t run; int16_t sect; bool match; } firedAt[MAXSPRITES];
+    struct firedat_t { int32_t x, y, z; uint32_t run; int16_t sect; bool match; nnb_carframe_t car; } firedAt[MAXSPRITES];
     int16_t  made[NNB_AHEAD_SPAWNS];   // made in the run, in the tick being run
     int      numMade;
     spritetype endSprite[MAXSPRITES];  // a touched sprite at the end of the last run
@@ -301,6 +305,7 @@ typedef struct nnb_ahead_t
         int32_t born;
         int16_t by;
         int16_t flight;  // 1-based local path, 0 for other sprites
+        nnb_carframe_t car;
     } ts[2][NNB_AHEAD_TSPRITES];
     // Several game ticks may elapse before the first picture of a shot. Keep
     // the actual poses for that interval. Replaying a prediction must keep
@@ -327,7 +332,15 @@ typedef struct nnb_ahead_t
         bool needsAppearance;   // use the game's own missile until its first rendered sample
         enum { history = NNB_AHEAD_MAXTICKS + NNB_ZP_PATH + NNB_AHEAD_CARRY };
         tspritetype poses[history];
+        nnb_carframe_t cars[history];
         tspritetype &pose(int n) { return poses[n % history]; }
+        nnb_carframe_t &car(int n) { return cars[n % history]; }
+        tspritetype drawn(int n)
+        {
+            auto t = pose(n);
+            car(n).placeSprite(t);
+            return t;
+        }
     } flight[NNB_AHEAD_BORN];
     int numFlights, numPrevious;
     double pictureTime, drawnTime;
@@ -349,7 +362,7 @@ typedef struct nnb_ahead_t
     int      numPend;
     // Made in the run's last tick (not in ts[0]): where the game draws them
     // at the start of that tick, blended from as from ts[0].
-    struct start_t { int16_t owner; int32_t x, y, z; int16_t sect; } start[NNB_AHEAD_BORN];
+    struct start_t { int16_t owner; int32_t x, y, z; int16_t sect; nnb_carframe_t car; } start[NNB_AHEAD_BORN];
     int      numStart;
     // How far the match moved this player's own projectiles on for its lag
     // (NNB_FfMoved), in ms: the slide over from a stand-in takes three times
@@ -394,6 +407,11 @@ typedef struct nnb_ahead_t
     int      quoteNum;            // -1: none
     int32_t  quoteTick;
     int      quoteMatchLeft;
+
+    nnb_carframe_t train(int sect) const
+    {
+        return game && game->train ? game->train(sect) : nnb_carframe_t{};
+    }
 } nnb_ahead_t;
 
 // One for the whole program, in the engine (engine.cpp), as glue/nnbzeroping.h's.
@@ -549,7 +567,7 @@ static inline void NNB_AheadFired(int i)
     if (a.bornPic[i] < 0)
         a.bornPic[i] = sprite[i].picnum;
     if (g_nnbAhead == 1 || (!g_nnbAhead && a.runFrom >= 0))
-        a.firedAt[i] = { sprite[i].x, sprite[i].y, sprite[i].z, a.runId, sprite[i].sectnum, !g_nnbAhead };
+        a.firedAt[i] = { sprite[i].x, sprite[i].y, sprite[i].z, a.runId, sprite[i].sectnum, !g_nnbAhead, a.train(sprite[i].sectnum) };
 }
 
 // The match is about to run a tick (NNB_ZpTick): what it made in the one
@@ -940,7 +958,8 @@ static inline void NNB_AheadNoteBorn(nnb_ahead_t &a)
                         x = f.x + (x - sprite[o].x), y = f.y + (y - sprite[o].y), z = f.z + (z - sprite[o].z);
                     break;
                 }
-        a.start[a.numStart++] = { (int16_t)o, x, y, z, fired ? f.sect : tsprite[j].sectnum };
+        a.start[a.numStart++] = { (int16_t)o, x, y, z, fired ? f.sect : tsprite[j].sectnum,
+                                  fired ? f.car : a.train(tsprite[j].sectnum) };
     }
 }
 
@@ -1013,7 +1032,7 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
         if ((unsigned)o >= MAXSPRITES || !NNB_AheadBit(a.ours, o))
             continue;
         bool const made = NNB_AheadMade(a, o);
-        a.ts[s][a.numTs[s]++] = { (int16_t)o, made, (int16_t)NNB_AheadPic(a, o), tsprite[j], made ? a.born[o] : -1, (int16_t)NNB_AheadOwner(a, o), 0 };
+        a.ts[s][a.numTs[s]++] = { (int16_t)o, made, (int16_t)NNB_AheadPic(a, o), tsprite[j], made ? a.born[o] : -1, (int16_t)NNB_AheadOwner(a, o), 0, a.train(tsprite[j].sectnum) };
     }
     if (s == 1)
         NNB_AheadNoteBorn(a);
@@ -1220,6 +1239,7 @@ static inline void NNB_AheadStartFlights(nnb_ahead_t &a, int32_t from)
 
 static inline void NNB_AheadMuzzlePose(nnb_ahead_t::flight_t &f, nnb_ahead_t::firedat_t const &origin, tspritetype const &t)
 {
+    f.car(f.count) = origin.car;
     auto &start = f.pose(f.count++);
     start = t;
     start.x = origin.x;
@@ -1230,22 +1250,25 @@ static inline void NNB_AheadMuzzlePose(nnb_ahead_t::flight_t &f, nnb_ahead_t::fi
 
 // A late packet can leave a gap between the last preview and a confirmed
 // sample. Fill it once, in simulation time, including any portal crossing.
-static inline void NNB_AheadAppendPose(nnb_ahead_t::flight_t &f, tspritetype const &t, int age)
+static inline void NNB_AheadAppendPose(nnb_ahead_t::flight_t &f, tspritetype const &t, int age, nnb_carframe_t car = {})
 {
     if (!f.count || age <= 0 || age > NNB_AHEAD_KEEP_TICKS + f.history)
         return;
     if (f.count < age)
     {
         int const last = f.count - 1;
-        auto const p = f.pose(last);
+        auto const p = f.drawn(last);
         for (int n = max<int>(f.count, age + 1 - f.history); n < age; ++n)
         {
             auto &gap = f.pose(n);
             gap = t;
+            // Both gap endpoints are now in this simulation tick's car.
+            f.car(n) = car;
             NNB_AheadPose(gap, p.x, p.y, p.z, p.sectnum, ((n - last) << 16) / (age - last));
         }
     }
     f.pose(age) = t;
+    f.car(age) = car;
     f.count = (int16_t)(age + 1);
 }
 
@@ -1296,7 +1319,7 @@ static inline void NNB_AheadSampleFlights(nnb_ahead_t &a)
                 f.needsAppearance = false;
             }
             int const age = a.runTick - (f.confirmed < 0 ? f.launch.tick : f.confirmed) + f.advance + 1;
-            NNB_AheadAppendPose(f, t, age);
+            NNB_AheadAppendPose(f, t, age, a.train(t.sectnum));
             break;
         }
     }
@@ -1323,7 +1346,7 @@ static inline void NNB_AheadBindFlights(nnb_ahead_t &a)
             if ((!f.ended && !f.waiting) || k >= NNB_AHEAD_TSPRITES)
                 continue;
             f.missing = true;
-            a.ts[1][a.numTs[1]++] = { f.owner, born >= 0, f.launch.pic, f.pose(f.count-1), born, -1, 0 };
+            a.ts[1][a.numTs[1]++] = { f.owner, born >= 0, f.launch.pic, f.pose(f.count-1), born, -1, 0, f.car(f.count-1) };
         }
         a.ts[1][k].flight = (int16_t)(j + 1);
     }
@@ -1516,10 +1539,12 @@ static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &
     int const k = clamp(phase >> 16, first, end - 1);
     if (segmentEnd)
         *segmentEnd = k + 1;
-    vec3_t previous = f.pose(k).xyz;
+    // The local view rides the interpolated car. Convert both ends of
+    // this particular segment before blending or testing wall contact.
+    vec3_t previous = f.drawn(k).xyz;
     int16_t sectorNumber = f.pose(k).sectnum;
     int fraction = phase - k * 65536;
-    t = f.pose(k+1);
+    t = f.drawn(k+1);
     t.owner = f.owner;
     // At a slow draw rate the missile may have no movement samples yet.
     // Extrapolate from its own first movement tick. Advancing a skip-2
@@ -1581,7 +1606,7 @@ static inline nnb_ahead_t::flight_t *NNB_AheadLateLaunch(nnb_ahead_t &a, int i, 
     tspritetype t = {};
     renderMakeTSpriteFromSprite(&t, i);
     NNB_AheadMuzzlePose(*f, origin, t);
-    NNB_AheadAppendPose(*f, t, age + NNB_AheadAdvancedTicks(a, i));
+    NNB_AheadAppendPose(*f, t, age + NNB_AheadAdvancedTicks(a, i), a.train(t.sectnum));
     f->needsAppearance = true;
     a.shown = true;
     if (a.log)
@@ -1784,7 +1809,7 @@ static inline void NNB_AheadConfirmedFlights(nnb_ahead_t &a, int32_t tick, int m
         t.y = m.y;
         t.z = m.z;
         t.sectnum = m.sectnum;
-        NNB_AheadAppendPose(f, t, age);
+        NNB_AheadAppendPose(f, t, age, a.train(t.sectnum));
     }
 }
 
@@ -2888,7 +2913,7 @@ static inline void NNB_AheadKeepWay(nnb_ahead_t &a)
         // A live flight has its own presentation clock. In Blood the
         // explosion reuses the missile's slot, even while the last few
         // pictures of the missile are still being presented.
-        if (entry.flight)
+        if (entry.flight || entry.car.valid())
             continue;
         int32_t const born = entry.born;
         bool first = true;
@@ -3038,6 +3063,8 @@ static inline void NNB_AheadAddTsprites(nnb_zpcull_t &cull)
             break;
         auto &t = tsprite[spritesortcnt];
         t = e.t;
+        e.car.placeSprite(t);
+        vec3_t const endPos = t.xyz;
         int segmentEnd = 0;
         if (e.flight && !NNB_AheadFlightPose(a, e.flight, t, &segmentEnd))
             continue;
@@ -3047,7 +3074,8 @@ static inline void NNB_AheadAddTsprites(nnb_zpcull_t &cull)
         for (int m = from; !before && m < a.numTs[0]; m++)
             if (NNB_AheadSameTs(a.ts[0][m], e))
             {
-                auto const &p = a.ts[0][m].t;
+                auto p = a.ts[0][m].t;
+                a.ts[0][m].car.placeSprite(p);
                 NNB_AheadPose(t, p.x, p.y, p.z, p.sectnum, a.smooth);
                 from = m + 1;
                 before = true;
@@ -3065,8 +3093,10 @@ static inline void NNB_AheadAddTsprites(nnb_zpcull_t &cull)
                         t.z += off[b].dz;
                     break;
                 }
-                NNB_AheadPose(t, a.start[b].x, a.start[b].y, a.start[b].z, a.start[b].sect, a.smooth);
-                off[b] = { t.x - e.t.x, t.y - e.t.y, t.z - e.t.z, true };
+                vec3_t start = { a.start[b].x, a.start[b].y, a.start[b].z };
+                a.start[b].car.place(start);
+                NNB_AheadPose(t, start.x, start.y, start.z, a.start[b].sect, a.smooth);
+                off[b] = { t.x - endPos.x, t.y - endPos.y, t.z - endPos.z, true };
             }
         // A later position may be in an occluded room. Cull in this pose's
         // sector, after selecting the segment, not in the last tick's sector.
@@ -3098,7 +3128,7 @@ static inline void NNB_AheadAddTsprites(nnb_zpcull_t &cull)
         if (!end)
             continue;
         auto &f = a.flight[n];
-        auto const &p = f.pose(end - 1), &q = f.pose(end);
+        auto const p = f.drawn(end - 1), q = f.drawn(end);
         // A portal displacement is not the direction of travel.
         if (NNB_AheadWarp(p.x, p.y, p.z, p.sectnum, q))
             continue;

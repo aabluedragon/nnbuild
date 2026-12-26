@@ -565,7 +565,12 @@ NNB_DATA=/folder/with/the/games PR_SCRIPT=subway PR_DELAYS=60 PR_JITTER=12 \
 
 Repeat the subway tests with `PR_ROLE=host` to watch another player join
 the moving car. This checks both riders during the file transfer and verifies
-that a previously unused spawn point moved with the car.
+that a previously unused spawn point moved with the car. Repeat with
+`UDP_RETURN_STALL=4600:300` on a client to check that catching up after
+a burst of delayed packets keeps the camera in the train. Both the largest
+step and the cumulative drift relative to the walls are checked. The
+`trorpath.cpp` fixture also fires a missile in a turning train and checks the
+muzzle, interpolated flight and confirmation in the car's visible frame.
 
 `PR_SCRIPT=lift` generates a working elevator for each game and checks
 eye height relative to the drawn floor on both ascent and descent. The

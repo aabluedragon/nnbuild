@@ -918,7 +918,10 @@ def check_subway(path, out, host):
         return False
     distance, angle = map(max, zip(*steps))
     turn = max(abs((p[3] - poses[0][3] + 1024) % 2048 - 1024) for p in poses)
-    out.append(f"subway peak relative step {distance:.1f} units, yaw {angle*360/2048:.2f} deg")
+    # A sequence of small rounding errors can walk a rider off the car
+    # without any large individual step.
+    drift = max(abs(p[1] - poses[0][1]) for p in poses)
+    out.append(f"subway peak relative step {distance:.1f} units, drift {drift:.1f}, yaw {angle*360/2048:.2f} deg")
     if host:
         travel = [abs(b[1] - a[1]) for a, b in zip(riders, riders[1:]) if b[0] - a[0] < 50]
         if len(travel) < 100:
@@ -927,7 +930,7 @@ def check_subway(path, out, host):
         out.append(f"visitor peak step {max(travel):.1f} units")
         if max(travel) >= 12:
             return False
-    return turn > 500 and distance < 12 and angle < 2
+    return turn > 500 and drift < 14 and distance < 12 and angle < 2
 
 
 def check_ride(frames, out):

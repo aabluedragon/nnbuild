@@ -7666,7 +7666,8 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                 m = (pSprite->xvel*sintable[(pSprite->ang+512)&2047])>>14;
                 x = (pSprite->xvel*sintable[pSprite->ang&2047])>>14;
 
-                NNB_MoveTrainSpawns(g_playerSpawnPoints, g_playerSpawnCnt, &playerspawn_t::sect, pSprite->sectnum, m, x);
+                nnb_subwaystep_t const step(pSprite->xy, pData[2], q, numplayers > 1 || g_netServer);
+                NNB_MoveTrainSpawns(g_playerSpawnPoints, g_playerSpawnCnt, &playerspawn_t::sect, pSprite->sectnum, m, x, &step);
 
                 for (PLAYING_PLAYERS(playerNum))
                 {
@@ -7684,13 +7685,14 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
 #endif
                             )
                         {
-                            rotatepoint(*(vec2_t *)pSprite, *(vec2_t *)&pPlayer->pos, q, (vec2_t *)&pPlayer->pos);
+                            vec2_t const old = pPlayer->pos.xy;
+                            step.rotate(pPlayer->pos.xy);
 
                             pPlayer->pos.x += m;
                             pPlayer->pos.y += x;
 
-                            pPlayer->bobpos.x += m;
-                            pPlayer->bobpos.y += x;
+                            pPlayer->bobpos.x += step.network ? pPlayer->pos.x - old.x : m;
+                            pPlayer->bobpos.y += step.network ? pPlayer->pos.y - old.y : x;
 
                             pPlayer->q16ang += fix16_from_int(q);
                             pPlayer->q16ang &= 0x7FFFFFF;
@@ -7700,7 +7702,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                                 pPlayer->opos.x = pPlayer->pos.x;
                                 pPlayer->opos.y = pPlayer->pos.y;
                             }
-                            if (sprite[pPlayer->i].extra <= 0)
+                            if (step.network || sprite[pPlayer->i].extra <= 0)
                             {
                                 sprite[pPlayer->i].x = pPlayer->pos.x;
                                 sprite[pPlayer->i].y = pPlayer->pos.y;
@@ -7719,7 +7721,7 @@ ACTOR_STATIC void G_MoveEffectors(void)   //STATNUM 3
                             (sprite[j].picnum != SECTOREFFECTOR || (sprite[j].lotag == SE_49_POINT_LIGHT||sprite[j].lotag == SE_50_SPOT_LIGHT))
                             && sprite[j].picnum != LOCATORS)
                     {
-                        rotatepoint(pSprite->xy,sprite[j].xy,q,&sprite[j].xy);
+                        step.rotate(sprite[j].xy);
 
                         sprite[j].x+= m;
                         sprite[j].y+= x;

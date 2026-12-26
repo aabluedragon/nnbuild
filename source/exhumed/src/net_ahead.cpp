@@ -102,6 +102,7 @@ static nnb_aheadgame_t const g_exAhead = {
     nullptr, Ahead_OwnerOf, Ahead_MayShow, Ahead_IsProjectile, nullptr, nullptr, nullptr, Ahead_InputsSeen, Ahead_ShowTint,
     30, nullptr, nullptr, nullptr,
     [](int32_t tick, int32_t) { return NNB_StreamCatchingUp(tick, (int32_t)ExNet_AheadSeen()); },
+    nullptr,
 };
 
 // Right after a picture (the main loop): the second part of a run.

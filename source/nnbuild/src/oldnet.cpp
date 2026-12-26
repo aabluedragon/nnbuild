@@ -15,6 +15,7 @@
 #include "nnbstream.h"     // NNBuild: the state stream, the host's state goes to every player all the time (every game)
 #include "nnbrewindstate.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
+#include "nnbmovingwalls.h"
 #include "nnbdemofeed.h"   // NNBuild: demos, the options to record them
 #include "nnbrewind.h"     // NNBuild: lag compensation, a shot hits what the shooter saw (every game)
 extern int g_nnbStateRate; // mmulti.cpp: --staterate (glue/netargs.h)
@@ -548,7 +549,8 @@ void Net_RewindRecord(void)
             continue;
         auto const &s = sprite[i];
         bool const alive = s.statnum != MAXSTATUS && s.extra > 0 && !g_player[p].ps->dead_flag && (unsigned)s.sectnum < (unsigned)numsectors;
-        NNB_RewindRecord(&g_dukeRewind, p, movefifoplc, s.x, s.y, s.z, s.sectnum, alive, 1024);
+        auto const at = NNB_TrainHistory(s.sectnum, s.xy, false);
+        NNB_RewindRecord(&g_dukeRewind, p, movefifoplc, at.x, at.y, s.z, s.sectnum, alive, 1024);
     }
 }
 
@@ -585,8 +587,7 @@ int Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out)
         out[n].sect = sprite[i].sectnum;
         out[n].pos = sprite[i].xyz;
         n++;
-        sprite[i].x = at->x;
-        sprite[i].y = at->y;
+        sprite[i].xy = NNB_TrainHistory(at->sect, { at->x, at->y }, true);
         sprite[i].z = at->z;
         if (at->sect != sprite[i].sectnum)
             changespritesect(i, at->sect);
@@ -616,7 +617,7 @@ static void Net_AsyncCarry(int32_t slot, input_t &carry, input_t const &late, in
     if (carry.bits & SK_WEAPON_MASK)
         bits &= ~SK_WEAPON_MASK;
     carry.bits |= bits;
-    carry.extbits |= (late.extbits & ~(EXTBIT_REWIND_MASK | EXTBIT_ZPMATCH_MASK | EXTBIT_ALTFIRE))
+    carry.extbits |= (late.extbits & ~(EXTBIT_REWIND_MASK | EXTBIT_ZPMATCH_MASK | EXTBIT_TRAIN_MASK | EXTBIT_ALTFIRE))
                    | (pressed & EXTBIT_ALTFIRE);
 }
 

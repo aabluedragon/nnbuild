@@ -144,6 +144,7 @@ static nnb_aheadgame_t const g_blAhead = {
     [](int32_t tick, int32_t end) {
         return NNB_StreamCatchingUp(tick, gNetFifoHead[connecthead], end, gNetLag.jitter);
     },
+    nullptr,
 };
 
 // Right after a picture (the main loop): the second part of a run.

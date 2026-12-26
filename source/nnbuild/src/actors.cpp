@@ -6903,29 +6903,33 @@ static void G_MoveEffectors(void)   //STATNUM 3
                 m = (pSprite->xvel*sintable[(pSprite->ang+512)&2047])>>14;
                 x = (pSprite->xvel*sintable[pSprite->ang&2047])>>14;
 
-                NNB_MoveTrainSpawns(g_playerSpawnPoints, g_numPlayerSprites, &PlayerSpawn_t::sectnum, pSprite->sectnum, m, x);
+                nnb_subwaystep_t const step(pSprite->xy, pData[2], q, numplayers > 1 || g_netServerDedicated);
+                NNB_MoveTrainSpawns(g_playerSpawnPoints, g_numPlayerSprites, &PlayerSpawn_t::sectnum, pSprite->sectnum, m, x, &step);
 
                 for (PLAYING_PLAYERS(p))
                 {
-                    if (sector[g_player[p].ps->cursectnum].lotag != ST_2_UNDERWATER)
+                    DukePlayer_t *const player = g_player[p].ps;
+                    if ((unsigned)player->cursectnum < (unsigned)numsectors && sector[player->cursectnum].lotag != ST_2_UNDERWATER)
                     {
-                        if (pSprite->sectnum == sprite[g_player[p].ps->i].sectnum)
+                        if (pSprite->sectnum == sprite[player->i].sectnum)
                         {
-                            rotatepoint(pSprite->xy, g_player[p].ps->pos.xy, q, &g_player[p].ps->pos.xy);
-
-                            g_player[p].ps->pos.x += m;
-                            g_player[p].ps->pos.y += x;
-
-                            g_player[p].ps->bobposx += m;
-                            g_player[p].ps->bobposy += x;
-
-                            g_player[p].ps->q16ang += fix16_from_int(q);
-
-                            if (sprite[g_player[p].ps->i].extra <= 0)
+                            vec2_t const old = player->pos.xy;
+                            step.rotate(player->pos.xy);
+                            if (step.network && player->on_ground && q)
                             {
-                                sprite[g_player[p].ps->i].x = g_player[p].ps->pos.x;
-                                sprite[g_player[p].ps->i].y = g_player[p].ps->pos.y;
+                                vec2_t velocity;
+                                rotatevec(player->vel.xy, q & 2047, &velocity);
+                                player->vel.xy = velocity;
                             }
+
+                            player->pos.x += m;
+                            player->pos.y += x;
+                            player->bobposx += step.network ? player->pos.x - old.x : m;
+                            player->bobposy += step.network ? player->pos.y - old.y : x;
+                            player->q16ang += fix16_from_int(q);
+
+                            if (step.network || sprite[player->i].extra <= 0)
+                                sprite[player->i].xy = player->pos.xy;
                         }
                     }
                 }
@@ -6935,7 +6939,7 @@ static void G_MoveEffectors(void)   //STATNUM 3
                 {
                     if (sprite[j].statnum != STAT_PLAYER && sector[sprite[j].sectnum].lotag != ST_2_UNDERWATER && sprite[j].picnum != SECTOREFFECTOR && sprite[j].picnum != LOCATORS)
                     {
-                        rotatepoint(pSprite->xy,sprite[j].xy,q,&sprite[j].xy);
+                        step.rotate(sprite[j].xy);
 
                         sprite[j].x+= m;
                         sprite[j].y+= x;

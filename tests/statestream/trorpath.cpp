@@ -654,6 +654,59 @@ static void checkSnapshotFlight()
     g_nnbAhead = 1;
 }
 
+// The train turns between muzzle time, the next simulated pose and the
+// visible frame. Blending world samples first would launch this rocket
+// thousands of units away and make it reverse at confirmation.
+static void checkTrainLaunch()
+{
+    auto &a = NNB_Ahead();
+    NNB_AheadReset();
+    nnb_aheadgame_t g = {};
+    g.ticksPerSecond = 30;
+    a.game = &g;
+    auto &f = a.flight[0];
+    f = {};
+    f.launch = { 100, 2605, 0, -1., 97, false, 0 };
+    f.owner = 28;
+    f.matchOwner = f.confirmed = -1;
+    walltype points[2] = {};
+    wall = points;
+    numwalls = 2;
+    wall[0].x = -20;
+    wall[0].y = 1200;
+    wall[1].x = -1020;
+    wall[1].y = 1200;
+    nnb_ahead_t::firedat_t origin = { 1000, -40, 100, 11, 3, false,
+                                        { 0, 1, { 1000, -72 }, { 1000, 0 } } };
+    tspritetype sample{};
+    sample.sectnum = 3;
+    sample.x = 4968;
+    sample.y = 7320;
+    sample.z = 100;
+    NNB_AheadMuzzlePose(f, origin, sample);
+    NNB_AheadAppendPose(f, sample, 1, { 0, 1, { 5000, 7000 }, { 0, 1000 } });
+    tspritetype drawn{};
+    a.pictureTime = 500.;
+    assert(NNB_AheadFlightPose(a, 1, drawn));
+    assert(drawn.x == -20 && drawn.y == 1168);
+    a.pictureTime += 50. / 3.;
+    assert(NNB_AheadFlightPose(a, 1, drawn));
+    assert(abs(drawn.x + 180) <= 1 && drawn.y == 1168);
+    f.confirmed = 100;
+    wall[0].x += 640;
+    wall[1].x += 640;
+    a.pictureTime += 50. / 3.;
+    assert(NNB_AheadFlightPose(a, 1, drawn));
+    assert(abs(drawn.x - 300) <= 1 && drawn.y == 1168);
+    // The local path and the authoritative world never move for drawing.
+    assert(f.pose(0).x == 1000 && f.pose(1).x == 4968 && f.pose(1).y == 7320);
+    numwalls = 0;
+    wall = nullptr;
+    f = {};
+    a.game = nullptr;
+    NNB_AheadReset();
+}
+
 static void checkTrails()
 {
     auto &a = NNB_Ahead();
@@ -829,6 +882,7 @@ int main()
     checkRetimedMovement();
     checkDelayedVolley();
     checkSnapshotFlight();
+    checkTrainLaunch();
     checkTrails();
     sprite[3].picnum = 42;
     nnb_zppoint_t portal[2] = { { 100, 100, 1000, 1, 0 }, { 101, 100, 1001, 2, 0 } };

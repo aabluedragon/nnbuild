@@ -27,6 +27,7 @@
 #define nnbahead_eduke_h_
 
 #include "nnbahead.h"
+#include "nnbmovingwalls.h"
 
 static bool Ahead_Restore(void) { return Net_AheadRestore(); }
 static int32_t Ahead_Tick(void) { return movefifoplc; }
@@ -300,6 +301,7 @@ static nnb_aheadgame_t const g_edukeAhead = {
     [](int32_t tick, int32_t end) {
         return NNB_StreamCatchingUp(tick, g_player[connecthead].movefifoend, end, g_lag.jitter);
     },
+    NNB_TrainShotFrame,
 };
 
 // Right after a picture (the main loop): the second part of a run.

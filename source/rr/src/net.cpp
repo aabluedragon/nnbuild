@@ -1829,6 +1829,8 @@ void Net_EaseCamera(vec3_t *pos, int ratio, fix16_t &ang, fix16_t &horiz, int16_
             liveMouse = NNB_DrawLocalMouse(s_cameraAim, s_poseAim.tick == g_player[myconnectindex].movefifoend,
                                            ratio, ud.config.MouseDeadZone, turn, underwater, ang, horiz);
         }
+        static nnb_traingap_t trainGap;
+        trainGap.carry(s_cameraGap, sect);
         NNB_PredictDrawGap(s_cameraGap, g_rrPredict.cursor, 1000. / REALGAMETICSPERSEC,
                            pos->x, pos->y, pos->z, ang, horiz, sect, !liveMouse, 0,
                            { (int32_t)movefifoplc, p->i, p->pos.x, p->pos.y, p->pos.z },
@@ -1964,7 +1966,8 @@ void Net_RewindRecord(void)
             continue;
 
         auto const &s = sprite[i];
-        NNB_RewindRecord(&s_rewind, p, movefifoplc, s.x, s.y, s.z, s.sectnum, Net_RewindAlive(p), 1024);
+        auto const at = NNB_TrainHistory(s.sectnum, s.xy, false);
+        NNB_RewindRecord(&s_rewind, p, movefifoplc, at.x, at.y, s.z, s.sectnum, Net_RewindAlive(p), 1024);
     }
 }
 
@@ -2020,8 +2023,7 @@ int Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out)
         out[n].sect = sprite[i].sectnum;
         out[n].pos = sprite[i].xyz;
         n++;
-        sprite[i].x = at->x;
-        sprite[i].y = at->y;
+        sprite[i].xy = NNB_TrainHistory(at->sect, { at->x, at->y }, true);
         sprite[i].z = at->z;
 
         if (at->sect != sprite[i].sectnum)

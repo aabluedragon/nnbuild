@@ -8,42 +8,25 @@
 // tick therefore shifts it by the train's entire step, even at rest. Keep
 // each prediction relative to the car. During drawing the walls have
 // already been interpolated by the engine.
-struct nnb_trainview_t
+struct nnb_trainview_t : nnb_carframe_t
 {
-    int sectorId = -1, wallId = -1, farId = -1, heading = 0;
-    vec2_t pivot{}, start{}, edge{};
+    int sectorId = -1, heading = 0;
+    vec2_t pivot{};
 
     static nnb_trainview_t capture(int sect)
     {
-        int const i = NNB_TrainInSector(sect);
-        if (i < 0)
-            return {};
-        int const first = sector[sect].wallptr, end = first + sector[sect].wallnum;
-        if (first < 0 || first >= end || end > numwalls)
-            return {};
-        auto const &s = sprite[i];
-        nnb_trainview_t car;
-        car.sectorId = sect;
-        car.wallId = first;
-        car.start = { wall[first].x, wall[first].y };
-        car.pivot = car.start;
-        if (s.lotag == SE_30_TWO_WAY_TRAIN)
+        nnb_trainview_t car{};
+        auto const frame = NNB_TrainFrame(sect);
+        if (!frame.valid())
             return car;
-        car.pivot = { s.x, s.y };
-        car.heading = s.ang;
-        // A short first wall can turn by several degrees from integer
-        // rounding alone. Use the longest available baseline instead.
-        int64_t longest = 0;
-        for (int j = first + 1; j < end; ++j)
+        static_cast<nnb_carframe_t &>(car) = frame;
+        car.sectorId = sect;
+        auto const &s = sprite[sector[sect].hitag];
+        car.pivot = frame.start;
+        if (s.lotag != SE_30_TWO_WAY_TRAIN)
         {
-            vec2_t const v{ wall[j].x - car.start.x, wall[j].y - car.start.y };
-            int64_t const length = (int64_t)v.x * v.x + (int64_t)v.y * v.y;
-            if (length > longest)
-            {
-                longest = length;
-                car.farId = j;
-                car.edge = v;
-            }
+            car.pivot = { s.x, s.y };
+            car.heading = s.ang;
         }
         return car;
     }
@@ -51,7 +34,7 @@ struct nnb_trainview_t
     void align(nnb_predictview_t &before, nnb_trainview_t const &after, nnb_drawaim_t *aim,
                bool keepOrigin = false) const
     {
-        if (wallId < 0 || wallId != after.wallId || sectorId != after.sectorId)
+        if (!valid() || wallId != after.wallId || sectorId != after.sectorId)
             return;
         int const turn = (after.heading - heading) & 2047;
         auto carry = [&](int32_t *p) {
@@ -73,30 +56,50 @@ struct nnb_trainview_t
 
     void draw(int sect, vec3_t &pos, fix16_t *ang) const
     {
-        if (sectorId != sect || (unsigned)wallId >= (unsigned)numwalls)
+        if (sectorId == sect)
+            place(pos, ang);
+    }
+};
+
+// A burst of delayed packets can replace multiple ticks of train travel
+// in one picture. Measure camera corrections in the car as well. A bridge
+// from the previous *world* position could leave a rider outside the car
+// for the entire correction, even with no walking input.
+struct nnb_traingap_t
+{
+    nnb_carframe_t previous{};
+
+    void carry(nnb_drawgap_t &gap, int sect)
+    {
+        auto const old = previous;
+        previous = NNB_TrainFrame(sect);
+        if (gap.tick < 0 || !old.valid() || !previous.valid() || old.wallId != previous.wallId)
             return;
-        auto const &a = wall[wallId];
-        if ((unsigned)farId < (unsigned)numwalls)
+
+        auto move = [&](int32_t *p, fix16_t *ang) {
+            vec3_t pos{p[0], p[1], 0};
+            old.place(pos, ang);
+            p[0] = pos.x;
+            p[1] = pos.y;
+        };
+        fix16_t turn = 0;
+        move(gap.last, &turn);
+        move(gap.previous, nullptr);
+        if (turn)
         {
-            double const u = (double)wall[farId].x - a.x, v = (double)wall[farId].y - a.y;
-            if (u != edge.x || v != edge.y)
+            gap.last[3] = ((uint32_t)gap.last[3] + turn) & 0x7ffffff;
+            double const angle = turn * (M_PI / (1024. * 65536.));
+            double const c = cos(angle), s = sin(angle);
+            double const vx = gap.vx;
+            gap.vx = vx * c - gap.vy * s;
+            gap.vy = vx * s + gap.vy * c;
+            if (gap.duration > 0)
             {
-                // Use the rendered chord, including the slight shortening
-                // from linear interpolation in a bend. Positions are local
-                // to the car, so a held turn still responds immediately.
-                double const denom = (double)edge.x * edge.x + (double)edge.y * edge.y;
-                double const c = (edge.x * u + edge.y * v) / denom;
-                double const s = (edge.x * v - edge.y * u) / denom;
-                double const x = (double)pos.x - start.x, y = (double)pos.y - start.y;
-                pos.x = a.x + (int32_t)round(c * x - s * y);
-                pos.y = a.y + (int32_t)round(s * x + c * y);
-                if (ang)
-                    *ang += (int32_t)round(atan2(s, c) * (1024. * 65536. / M_PI));
-                return;
+                double const x = gap.offset[0], y = gap.offset[1];
+                gap.offset[0] = (int32_t)round(x * c - y * s);
+                gap.offset[1] = (int32_t)round(x * s + y * c);
             }
         }
-        pos.x += a.x - start.x;
-        pos.y += a.y - start.y;
     }
 };
 

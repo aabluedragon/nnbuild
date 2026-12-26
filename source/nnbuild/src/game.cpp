@@ -3799,6 +3799,7 @@ static void G_ReadGLFrame(void)
 #endif
 
 static nnb_spritemotion_t s_netMotion;
+static nnb_traindraw_t s_trainDraw;
 static nnb_trainview_t s_chaseCar;
 
 static int G_RemotePlayerRatio(int ratio, DukePlayer_t const &p)
@@ -3872,6 +3873,7 @@ void G_DrawRooms(int snum,int smoothratio)
                 !p->spritebridge && !p->over_shoulder_on && p->newowner < 0 ? p->cursectnum : -1);
     // A listen server runs its own tick and view on the same clock.
     // Only remote games receive their simulation steps over the network.
+    s_trainDraw.capture(numplayers > 1 && ud.recstat != 2);
     G_DoInterpolations(myconnectindex == connecthead ? smoothratio : s_netMotion.flight(smoothratio));
     G_AnimateCamSprite(smoothratio);
     G_DoConveyorInterp(smoothratio);
@@ -6992,8 +6994,11 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
             auto const &old = actor[i].bpos;
             int const ratio = s->statnum == STAT_PROJECTILE && flight != smoothratio
                 ? NNB_FlightRatio(*t, old.x, old.y, old.z, flight) : smoothratio;
-            t->x -= mulscale16(65536-ratio,s->x-old.x);
-            t->y -= mulscale16(65536-ratio,s->y-old.y);
+            if (!s_trainDraw.place(*t, *s))
+            {
+                t->x -= mulscale16(65536-ratio,s->x-old.x);
+                t->y -= mulscale16(65536-ratio,s->y-old.y);
+            }
             t->z -= mulscale16(65536-ratio,s->z-old.z);
         }
 

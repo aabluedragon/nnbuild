@@ -34,6 +34,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nnbtickinput.h"
 #include "nnbspawn_eduke.h"
 #include "nnbzeroping.h"
+#include "nnbmovingwalls.h"
 
 int g_currentweapon;
 int g_gun_pos;
@@ -2547,6 +2548,13 @@ void P_GetInput(int snum, bool uncapped)
 
         localInput.fvel += fricxv;
         localInput.svel += fricyv;
+
+        if (numplayers > 1)
+        {
+            int const car = NNB_TrainInSector(p->cursectnum);
+            if (car >= 0 && sprite[car].lotag != SE_30_TWO_WAY_TRAIN)
+                localInput.extbits |= ((sprite[car].ang & 2047) + 1) << EXTBIT_TRAIN_SHIFT;
+        }
     }
 }
 
@@ -4629,8 +4637,23 @@ void P_ProcessInput(int snum, int *touchedSprite)
         if (p->jetpack_on == 0 && p->inv_amount[GET_STEROIDS] > 0 && p->inv_amount[GET_STEROIDS] < 400)
             doubvel <<= 1;
 
-        p->vel.x += ((pInput->fvel * doubvel) << 6);
-        p->vel.y += ((pInput->svel * doubvel) << 6);
+        // The walking vector is in world coordinates. When a command
+        // made in a bend reaches the host the car has already turned.
+        // Consume it in the current car frame, including on each replay.
+        vec2_t walk{ pInput->fvel, pInput->svel };
+        int const heading = (pInput->extbits & EXTBIT_TRAIN_MASK) >> EXTBIT_TRAIN_SHIFT;
+        if (heading && numplayers > 1)
+        {
+            int const car = NNB_TrainInSector(p->cursectnum);
+            if (car >= 0 && sprite[car].lotag != SE_30_TWO_WAY_TRAIN)
+            {
+                vec2_t rotated;
+                rotatevec(walk, (sprite[car].ang - (heading - 1)) & 2047, &rotated);
+                walk = rotated;
+            }
+        }
+        p->vel.x += walk.x * doubvel * 64;
+        p->vel.y += walk.y * doubvel * 64;
 
         if ((aplWeaponWorksLike[p->curr_weapon][snum] == KNEE_WEAPON && p->kickback_pic > 10 && p->on_ground) || (p->on_ground && TEST_SYNC_KEY(playerBits, SK_CROUCH)))
         {
