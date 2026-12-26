@@ -2595,7 +2595,9 @@ drawscreen(PLAYERp pp)
     tx = tx + quake_x;
     ty = ty + quake_y;
     //tq16horiz = tq16horiz + fix16_from_int(quake_x);
-    tq16ang = fix16_from_int(NORM_ANGLE(fix16_to_int(tq16ang) + quake_ang));
+    // The quake is in whole Build angles. Keep the fractional camera
+    // heading even when there is no quake, especially on slow turns.
+    tq16ang = NORM_Q16ANGLE(tq16ang + fix16_from_int(quake_ang));
 
     void SW_AheadRemote(int x, int y, fix16_t &angle);
     if (runView)

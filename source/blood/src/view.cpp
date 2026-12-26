@@ -147,9 +147,10 @@ static nnb_poseaim_t poseAim;
 static nnb_drawaim_t cameraAim;
 static nnb_liveaim_t liveCameraAim;
 
-void viewRecordAimInput(fix16_t beforeYaw, fix16_t beforeLook, fix16_t yaw, fix16_t look)
+void viewRecordAimInput(fix16_t beforeYaw, fix16_t beforeLook, fix16_t yaw, fix16_t look, fix16_t mouseYaw)
 {
     NNB_PredictAimInput(liveCameraAim, beforeYaw, yaw, beforeLook, look);
+    liveCameraAim.mouse.add(mouseYaw);
 }
 static nnb_predictease_t gBloodPredictEase;   // NNBuild: a correction of the predicted view, fading out
 

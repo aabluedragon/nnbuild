@@ -483,7 +483,9 @@ void PlayerPreviewAim(fix16_t &angle, fix16_t &horizon)
     // The timer interrupt runs on the whole 120 Hz boundary, even when
     // the level began partway through the first tick.
     int const ratio = totalclock == ototalclock ? (uint16_t)totalclock.getFraction() : 65536;
-    s_pollAim.draw(ratio, BUTTON(gamefunc_Strafe) ? 0 : NNB_MouseFixed(info.mousex, 32), angle, horizon);
+    int32_t const preview = BUTTON(gamefunc_Strafe) ? 0 : NNB_MouseFixed(info.mousex, 32);
+    s_pollAim.draw(ratio, preview, angle, horizon);
+    s_pollAim.mouse.draw(timerGetClockSampleMs(), angle, preview);
     if (aimmode && info.mousey)
         horizon = PlayerTurnPitch(horizon, NNB_MouseFixed(mouseflip ? -info.mousey : info.mousey, 64));
 }
@@ -714,11 +716,14 @@ void PlayerInterruptKeys()
     s_pollAim.active = ExNet_AsyncPlayer() && !scripted;
     if (s_pollAim.active)
     {
+        s_pollAim.mouse.add(mouseYaw);
         s_pollAim.yaw = q16avel - mouseYaw;
         // Keep only the stick motion that actually made it past the
         // pitch limits, so the camera stays still at either limit.
         s_pollAim.pitch = q16horz == mousePitch ? 0 : nVertPan[nLocalPlayer] - PlayerTurnPitch(from, mousePitch);
     }
+    else
+        s_pollAim.mouse = {};
 
 #if 0
     info.dyaw *= (lMouseSens >> 1) + 1;

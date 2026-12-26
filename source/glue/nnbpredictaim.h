@@ -118,6 +118,7 @@ static inline void NNB_PredictDrawAim(nnb_drawaim_t &v, int32_t tick, double now
 struct nnb_liveaim_t
 {
     nnb_drawaim_t view{};
+    nnb_mouseturn_t mouse{};
     int32_t yawTravel = 0, pitchTravel = 0;
 };
 
@@ -136,5 +137,6 @@ static inline void NNB_PredictLiveAim(nnb_liveaim_t &v, double now, int32_t &yaw
     int32_t const tick = v.view.tick == INT32_MAX ? 0 : v.view.tick + 1;
     NNB_PredictDrawAim(v.view, tick, now, 65536, NNB_AimDifference(yaw, v.yawTravel), yaw,
                        pitch - v.pitchTravel, pitch, yaw, pitch);
+    v.mouse.draw(now, yaw);
     v.yawTravel = v.pitchTravel = 0;
 }

@@ -129,7 +129,7 @@ static inline double calcFrameDelay(unsigned int const maxFPS) { return maxFPS ?
 void viewGetFontInfo(int id, const char *unk1, int *pXSize, int *pYSize);
 void viewToggle(int viewMode);
 void viewInitializePrediction(void);
-void viewRecordAimInput(fix16_t beforeYaw, fix16_t beforeLook, fix16_t yaw, fix16_t look);
+void viewRecordAimInput(fix16_t beforeYaw, fix16_t beforeLook, fix16_t yaw, fix16_t look, fix16_t mouseYaw);
 void viewUpdatePrediction(void);
 void viewResetPrediction(void);
 void viewRestartPrediction(int nTick);

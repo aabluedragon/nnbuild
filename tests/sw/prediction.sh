@@ -30,6 +30,7 @@
 #   NNB_RR_DATA Redneck retail directory with REDNECK.GRP (defaults to the demo)
 #   PR_VOICES   count successful local pistol sounds in the wall test (needs audio)
 #   PR_ARC_WAIT seconds before the first turn in the arc test (default 1)
+#   PR_MOUSE_RATE counts per second for each sweep in the circle test (default 600)
 #   PR_LOAD_MS  extra milliseconds per loading picture before the view opens
 #   PR_FRAME_MS extra milliseconds per presented frame on the measured side (default 0)
 #   PR_HITCH_MS one extra frame delay after the first control event
@@ -43,7 +44,7 @@
 #               co-operative, no monsters)
 #   PR_BUSY     1: the host plays too and walks about (see script())
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
-#   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke), pickup (Duke or RR),
+#   PR_SCRIPT   keys (default), roam, recovery, arc, circle, mouse, turn, wall/card (Duke), pickup (Duke or RR),
 #               inventory (SW, browse with a different HUD size from the host),
 #               stairs, cobra or wheel (Exhumed, weapon sway, sound or switching),
 #               switch (full SW.GRP, pickup lifetime and weapon switch response),
@@ -97,6 +98,10 @@ if [[ ! ${PR_HITCH_AT_MS:-2700} =~ ^(0|[1-9][0-9]{0,5})$ ]]; then
 fi
 if [[ ! ${PR_ARC_WAIT:-1} =~ ^[1-9][0-9]?$ ]]; then
     echo "PR_ARC_WAIT must be between 1 and 99 seconds" >&2
+    exit 2
+fi
+if [[ ! ${PR_MOUSE_RATE:-600} =~ ^[1-9][0-9]{0,3}$ ]]; then
+    echo "PR_MOUSE_RATE must be between 1 and 9999 counts per second" >&2
     exit 2
 fi
 if [[ ! ${PR_TAP_GAP:-1} =~ ^[0-9]+([.][0-9]+)?$ ]]; then
@@ -243,6 +248,12 @@ script() { # first game
     fi
     if [ "${PR_SCRIPT:-keys}" = turn ]; then
         echo "$out waitview hold:Right:14 s2 hold:Left:10 s2 mouse:1200:1 s3"
+        return
+    fi
+    if [[ ${PR_SCRIPT:-keys} == circle ]]; then
+        # Hold forward and one strafe key while aiming the opposite way.
+        local rate=${PR_MOUSE_RATE:-600}
+        echo "waitview s1.2 down:$fw down:$sr mouse:-$rate:5.6 up:$sr up:$fw s1.1 down:$fw down:$sl mouse:$rate:5.6 up:$sl up:$fw s2"
         return
     fi
     if [ "${PR_SCRIPT:-keys}" = arc ]; then
@@ -401,22 +412,27 @@ if [[ ${PR_VISITOR:-0} == 1 ]]; then
     fi
     SECONDS_RUN=${PR_SECONDS:-58}
 fi
-if [[ ${PR_SCRIPT:-keys} == contact ]]; then
+if [[ ${PR_SCRIPT:-keys} == circle || ${PR_SCRIPT:-keys} == contact ]]; then
     if [[ ! $which =~ ^(blood|duke|ionfury|rr|exhumed|sw|nam|ww2gi)$ || $ROLE != player || -n ${PR_MAP:-} ]]; then
-        echo "Use contact with one game, PR_ROLE=player and the generated room" >&2
+        echo "Use $PR_SCRIPT with one game, PR_ROLE=player and the generated room" >&2
         exit 2
     fi
-    if [[ $which != blood ]]; then
-        PR_BUSY=1
-        PR_MAP="$WORK/$which-contact.map"
+    if [[ $which == blood && $PR_SCRIPT == circle ]]; then
+        PR_MAP="$WORK/blood-circle.map"
+        python3 -I "$HERE/../lagcomp/blood_room.py" "$PR_MAP" || exit 2
+    elif [[ $which != blood ]]; then
+        PR_MAP="$WORK/$which-$PR_SCRIPT.map"
         variant=--contact
         case "$which" in
             rr|sw|exhumed) variant="--$which-contact";;
         esac
         if [[ $which == sw ]]; then PR_SW_RULES=${PR_SW_RULES:-0,0,0,1,0,0,0,3,0,1}; fi
-        python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" "$variant" || exit 2
+        room=("$variant")
+        if [[ $PR_SCRIPT == circle ]]; then room+=(--circle); else PR_BUSY=1; fi
+        python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" "${room[@]}" || exit 2
     fi
     SECONDS_RUN=${PR_SECONDS:-32}
+    if [[ $PR_SCRIPT == circle ]]; then SECONDS_RUN=${PR_SECONDS:-23}; fi
 fi
 if [[ ${PR_SCRIPT:-keys} == menu ]]; then SECONDS_RUN=${PR_SECONDS:-50}; fi
 if [[ ${PR_SCRIPT:-keys} == launch ]]; then
@@ -623,7 +639,7 @@ run() { # game delay
             client=(-client 127.0.0.1 -port "${addr##*:}" -pname PLAYER)
             ;;
     esac
-    if [[ ( ${PR_SCRIPT:-keys} =~ ^(contact|lift|stairs|cobra|wheel)$ ) && ( $game == sw || $game == exhumed ) ]]; then
+    if [[ ( ${PR_SCRIPT:-keys} =~ ^(circle|contact|lift|stairs|cobra|wheel)$ ) && ( $game == sw || $game == exhumed ) ]]; then
         # The host alone selects the map. A joining client should be
         # playing on that map even before the first state update.
         # A long directory used to truncate the transmitted name before
@@ -803,6 +819,7 @@ run() { # game delay
             duke|ionfury|rr|nam|ww2gi) options+=(--fixed-turn) ;;
         esac
     fi
+    [[ ${PR_SCRIPT:-keys} != circle ]] || options+=(--check-circle)
     [[ ${PR_SCRIPT:-keys} != mouse ]] || options+=(--check-mouse)
     if [[ ${PR_SCRIPT:-keys} == menu ]]; then
         options+=(--check-turn --check-menu)

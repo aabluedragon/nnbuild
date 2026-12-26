@@ -1714,6 +1714,14 @@ DoPlayerCrawlHeight(PLAYERp pp)
 
 double scaleAdjustmentToInterval(double x);
 
+fix16_t SW_LiveTurn(fix16_t q16angvel)
+{
+    // The live camera can receive several ticks of mouse movement at
+    // once. Apply the same turn scale, 5/4 boost and tick length in one
+    // wide calculation. Intermediate 16.16 products may not fit.
+    return NNB_ScaleInput(q16angvel, PLAYER_TURN_SCALE * 5 * synctics, 4 * 32);
+}
+
 void
 DoPlayerTurn(PLAYERp pp, fix16_t *pq16ang, fix16_t q16angvel)
 {
@@ -1799,10 +1807,7 @@ DoPlayerTurn(PLAYERp pp, fix16_t *pq16ang, fix16_t q16angvel)
 
     if (CommEnabled && !PedanticMode && pq16ang == &pp->camq16ang)
     {
-        // The live camera can receive several ticks of mouse movement at
-        // once. Apply the same turn scale, 5/4 boost and tick length in one
-        // wide calculation. Intermediate 16.16 products may not fit.
-        int32_t const turn = NNB_ScaleInput(q16angvel, PLAYER_TURN_SCALE * 5 * synctics, 4 * 32);
+        int32_t const turn = SW_LiveTurn(q16angvel);
         *pq16ang = NORM_Q16ANGLE((uint32_t)*pq16ang + (uint32_t)turn);
         return;
     }

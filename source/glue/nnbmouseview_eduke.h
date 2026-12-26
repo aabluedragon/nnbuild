@@ -35,6 +35,12 @@ static inline bool NNB_DrawLocalMouse(nnb_drawaim_t const &view, bool latest, in
 
     NNB_PreviewMouse(view, ratio, latest ? yawFor(m.lastX) : 0, lastPitch,
                      yawFor(m.x + info.mousex), pitchFor(m.y + info.mousey), yaw, pitch);
+    // Both the peek and the next poll count raw yaw. Apply the game's
+    // underwater turn scale only to the amount held for the next frame.
+    if (turn && latest)
+        m.turn.draw(timerGetClockSampleMs(), yaw, NNB_MouseFixed(m.x + info.mousex, 32), underwater ? .875 : 1.);
+    else
+        m.turn = {};
 
     // A snapshot can skip several rows, including a nonzero sample
     // followed by a zero one. The gap belongs to the position alone.

@@ -346,6 +346,15 @@ the median turn speed. It also fails on a mid-test disconnect or more
 than one degree of camera movement from 250 to 1900 ms after a release.
 The test checks both key releases and the end of the mouse turn.
 
+Use `PR_SCRIPT=circle PR_FPS=120 PR_DELAYS=45 PR_JITTER=5` with
+`tests/sw/prediction.sh duke` to hold W+D while aiming left, then W+A
+while aiming right. Each sweep uses a 250 Hz mouse in a large empty
+room. The test checks the actual distance travelled, camera position and
+angle between successive frames, and the final heading after both turns.
+Set `PR_MOUSE_RATE=113` to test slow motion with gaps between reports.
+The same test accepts the other games. For Shadow Warrior use the full
+game's `SW.GRP` for the custom room.
+
 Use `PR_SCRIPT=arc PR_SECONDS=47 PR_FRAME_MS=75` for two six-second turns
 while walking forward, first in one direction and then the other. The
 SDL test shim adds 75 ms after each picture on the measured side, so

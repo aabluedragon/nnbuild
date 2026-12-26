@@ -667,6 +667,44 @@ def spawn_reversal(frames):
     return min(left, right)
 
 
+def check_circles(frames, keys, out):
+    """Measure the displayed camera, including both sides of tick boundaries."""
+    events = keys[1] if keys else []
+    if [what for _, what in events] != ["start", "stop", "start", "stop"]:
+        return False
+    valid = True
+    for i, side in enumerate((SR, SL)):
+        start, stop = events[2*i][0], events[2*i+1][0]
+        run = [f for f in frames if start + 600 < f[0] < stop - 175]
+        if len(run) < 60 or any((f[1] & (FWD | SL | SR)) != (FWD | side) for f in run):
+            return False
+        # Compare each frame to the position and heading interpolated
+        # between its neighbours, accounting for the actual frame times.
+        interval = med([b[0] - a[0] for a, b in zip(run, run[1:])])
+        xy, turns = [], []
+        for a, b, c in zip(run, run[1:], run[2:]):
+            dt, next_dt = b[0] - a[0], c[0] - b[0]
+            if not (.6 * interval <= min(dt, next_dt) and max(dt, next_dt) <= 1.6 * interval):
+                continue
+            k = dt / (dt + next_dt)
+            xy.append(math.hypot(*(b[j] - a[j] - k * (c[j] - a[j]) for j in (2, 3))))
+            turns.append(abs(ang_deg(wrapdiff(a[5], b[5]) - k * wrapdiff(a[5], c[5]))))
+        if len(turns) < len(run) / 2:
+            return False
+        angle = sum(ang_deg(wrapdiff(a[5], b[5])) for a, b in zip(run, run[1:]))
+        distance = sum(math.hypot(b[2] - a[2], b[3] - a[3]) for a, b in zip(run, run[1:]))
+        p90 = int(.90 * len(turns))
+        yaw, motion = sorted(turns)[p90], sorted(xy)[p90]
+        out.append(f"circle {'right' if side == SR else 'left'} {angle:.1f}deg, p90 {yaw:.3f}deg/{motion:.1f}u")
+        # The default 250 Hz mouse and 120 FPS cap used to give 0.11
+        # degrees on Duke. Slower frames cover longer angular steps.
+        valid &= (angle * (-1 if side == SR else 1) > 20 and distance > 6000 and
+                  yaw < max(.045, .07 * abs(angle) / len(run)) and motion < 5)
+    error = mouse_return(frames, keys)
+    out.append(f"circle return {error:.2f}deg")
+    return valid and error < 1
+
+
 def mouse_turns(frames, keys):
     """Include the first frame after a late packet or a graphics stall."""
     events = keys[1] if keys else []
@@ -985,7 +1023,7 @@ def check_ride(frames, out):
 
 def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--steady-turn", "--check-turn", "--check-menu", "--check-rest",
-                                                "--check-mouse", "--check-walk", "--check-arc", "--fixed-turn", "--check-contact",
+                                                "--check-mouse", "--check-walk", "--check-arc", "--check-circle", "--fixed-turn", "--check-contact",
                                                 "--check-ride", "--check-subway", "--check-riders", "--check-sway", "--check-boarding",
                                                 "--check-swing", "--check-lift", "--check-pickup", "--check-charge", "--check-chase")]
     verbose = "-v" in sys.argv
@@ -1071,7 +1109,7 @@ def main():
     om = other_motion(load_other(path))
     if om:
         out.append(f"other back {om[0]:4.1f}% stall {om[1]:4.1f}%")
-    failed_turn = False
+    failed_turn = "--check-circle" in sys.argv and not check_circles(frames, keys, out)
     if "--check-arc" in sys.argv:
         arcs = walking_turns(path, load_key_codes(args[2]) if len(args) > 2 else [])
         out.append("movement heading " + (", ".join(
@@ -1080,7 +1118,7 @@ def main():
         # Duke, Fury and RR produce a fixed turn per local input tick.
         # Counting only identical directions missed reversals and bursts
         # when the camera included turns that the movement vector lacked.
-        failed_turn = len(arcs) != 2 or arcs[0][0] * arcs[1][0] >= 0 or any(
+        failed_turn |= len(arcs) != 2 or arcs[0][0] * arcs[1][0] >= 0 or any(
             count < 30 or abs(step) < .5 or uneven * 20 > count or ("--fixed-turn" in sys.argv and error > .5)
             for step, _, count, error, uneven in arcs)
     if "--steady-turn" in sys.argv or "--check-turn" in sys.argv:

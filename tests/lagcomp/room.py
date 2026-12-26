@@ -16,11 +16,15 @@ The pickup variants put a shotgun on each player’s path, 6000 units ahead.
 The subway variants start the players on a car making four right turns.
 The swing variants start a player in the sweep of a hinged sector door.
 The contact variants face two players toward one another in an empty room.
+Append --circle to a contact variant for space to run a full circle.
 """
 import struct, sys
 
 HALF = 32000            # the room reaches this far from its middle each way
 STARTS = [(-6000, -6000), (6000, -6000), (6000, 6000), (-6000, 6000)]
+circle = sys.argv[-1] == "--circle"
+if circle:
+    sys.argv.pop()
 card_test = sys.argv[2:] == ["--card"]
 fury_shots = sys.argv[2:] == ["--fury-shots"]
 exhumed_fire = sys.argv[2:] == ["--exhumed-fire"]
@@ -50,6 +54,9 @@ elif wall_test:
     if exhumed_cobra:
         # A wall 7,600 units away, in earshot even after three recoils.
         STARTS = [(2400, -768), (2400, 768)]
+    if circle:
+        HALF = 48000
+        STARTS = [(-2000, 0), (2000, 0)]
 APLAYER, CHAINGUNSPRITE, AMMO, BATTERYAMMO = 1405, 22, 40, 41
 FLOOR, CEILING, WALL = 0, -(160 << 8), 0
 if rr_test:

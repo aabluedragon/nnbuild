@@ -63,6 +63,12 @@ static nnb_predict_t SwPredict;
 static nnb_drawfraction_t cameraFraction;
 static nnb_drawgap_t cameraGap;
 static nnb_drawaim_t cameraAim;
+static nnb_mouseturn_t mouseTurn;
+
+void PredictMouseTurn(int32_t delta)
+{
+    mouseTurn.add(delta);
+}
 
 int PredictViewRatio(int ratio)
 {
@@ -76,7 +82,10 @@ void PredictViewGap(int &x, int &y, int &z, fix16_t &ang, fix16_t &horiz, int16_
         NNB_PredictDrawAim(cameraAim, SwPredict.cursor, now, cameraFraction.ratio, ppp->oq16ang, ppp->q16ang,
                            ppp->oq16horiz, ppp->q16horiz, ang, horiz);
     else
+    {
         cameraAim = {};
+        mouseTurn.draw(now, ang);
+    }
     auto const &body = Player[myconnectindex];
     NNB_PredictDrawGap(cameraGap, SwPredict.cursor, synctics * 1000. / 120.,
                        x, y, z, ang, horiz, sect, false, 0,
@@ -264,6 +273,7 @@ PredictReset(void)
     cameraFraction = {};
     cameraGap = {};
     cameraAim = {};
+    mouseTurn = {};
     NNB_PredictReset(&SwPredict, 0);
     pWeaponAheadReset();
     NNB_ZpReset();

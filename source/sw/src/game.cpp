@@ -24854,6 +24854,7 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
     // running when running), and in proportion in between: CONTROL_ANALOGFULL
     // is full tilt with the default settings (control.h). This divided by
     // analogExtent, so the stick never went faster than about half the keys.
+    fix16_t mouseTurn = 0;
     if (BUTTON(gamefunc_Strafe) && !pp->sop)
     {
         svel = -info.mousex;
@@ -24861,8 +24862,8 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
     }
     else
     {
-        q16angvel = NNB_MouseFixed(info.mousex, 32);
-        q16angvel = fix16_sadd(q16angvel, stickTurn(info.dyaw, turnamount << 1));
+        mouseTurn = NNB_MouseFixed(info.mousex, 32);
+        q16angvel = fix16_sadd(mouseTurn, stickTurn(info.dyaw, turnamount << 1));
     }
 
     if (aimMode)
@@ -25060,7 +25061,11 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
         pp->oq16ang += pp->camq16ang - prevcamq16ang;
         pp->oq16horiz += pp->camq16horiz - prevcamq16horiz;
         if (packetHeading)
+        {
             s_packetHeading.observe(prevcamq16ang, pp->camq16ang);
+            if (mouseTurn && !TEST(pp->Flags, PF_TURN_180) && !testTurn)
+                PredictMouseTurn(SW_LiveTurn(mouseTurn));
+        }
     }
 
     loc->vel += vel;

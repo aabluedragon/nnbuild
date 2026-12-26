@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <cmath>
 
 // Freeze the size of the client's input batch at entry. The local input
 // clock advances independently of simulation. A slow world tick must not
@@ -64,6 +65,61 @@ static inline int32_t NNB_AimFraction(int32_t delta, int ratio)
     return (int32_t)(((int64_t)delta * ratio) >> 16);
 }
 
+// A live view sees whole mouse reports. Even a perfectly steady turn can
+// alternate between one and three reports per picture. During a sustained
+// sweep keep a few milliseconds of travel for the next picture. The first
+// report, reversals and flicks still go straight to the screen. Only mouse
+// yaw goes through here, never player motion, recoil or the input sent.
+struct nnb_mouseturn_t
+{
+    int64_t taken = 0;
+    double lastMs = -1., motionMs = -1., speed = 0., remaining = 0.;
+
+    void add(int32_t yaw) { taken += yaw; }
+
+    void draw(double now, int32_t &angle, int32_t preview = 0, double scale = 1.)
+    {
+        // A peek becomes part of a later poll. Count it once, even when
+        // several polls (or none) happen before the next picture.
+        double const delta = double(taken + preview);
+        taken = -int64_t(preview);
+        double const dt = now - lastMs;
+        if (delta)
+            motionMs = now;
+        if (lastMs < 0. || dt < 0. || dt > 34. || now - motionMs >= 18.)
+            remaining = speed = 0.;
+        else if ((dt > 0. && speed) || delta)
+        {
+            constexpr double limit = 4 << 16; // 0.7 degrees at most
+            double const progress = speed * dt;
+            // Aim for 3.2 ms of travel plus 1/8 of one angle unit at
+            // very low speeds, leaving room for a late mouse report.
+            double const reserve = std::copysign(std::fmin(.5 * limit, std::fabs(speed) * 3.2 + 8192.), speed);
+            double const available = remaining + delta;
+            double const error = available - progress - reserve;
+            if (dt < .5 || !speed || speed * delta < 0. ||
+                std::fabs(error) > std::fmax(1.6 * limit, .8 * std::fabs(progress)))
+            {
+                remaining = 0.;
+                speed = dt >= .5 ? delta / dt : 0.;
+            }
+            else
+            {
+                // Follow the measured rate, correcting both its phase and
+                // slope. Clamp the result to motion already received.
+                double const gain = dt / 55.;
+                double const step = progress + gain * error;
+                double const left = std::copysign(1., speed) * (available - step);
+                remaining = std::copysign(std::fmax(0., std::fmin(left, std::fmin(limit, std::fabs(available)))), speed);
+                speed += .4 * gain * gain * error / dt;
+            }
+        }
+        lastMs = now;
+        if (remaining)
+            angle = ((uint32_t)angle - (int32_t)(remaining * scale)) & ((2048u << 16) - 1);
+    }
+};
+
 // A fixed-rate control poll has already integrated a full step of key
 // and stick motion into the local input. Interpolate just that step in
 // the view, leaving relative mouse deltas visible in full. No part of
@@ -72,6 +128,7 @@ struct nnb_pollaim_t
 {
     int32_t yaw = 0, pitch = 0;
     bool active = false;
+    nnb_mouseturn_t mouse{};
 
     void draw(int ratio, int32_t mouseYaw, int32_t &angle, int32_t &horizon) const
     {
@@ -257,6 +314,7 @@ struct nnb_tickmouse_t
     int32_t x = 0, y = 0;
     int32_t lastX = 0, lastY = 0;
     bool active = false, moved = false;
+    nnb_mouseturn_t turn{};
 
     template <typename Clock>
     void sample(int32_t &mouseX, int32_t &mouseY, Clock const &last, Clock const &now, uint32_t step)
@@ -270,13 +328,17 @@ struct nnb_tickmouse_t
         // The outstanding counts still belong to this player. Only a
         // clock rewind (e.g. another level) starts a new sequence.
         if ((int32_t)(clock - next) < 0 || elapsed < (int32_t)step)
+        {
             x = y = 0;
+            turn = {};
+        }
         next = clock + step;
         int const due = elapsed > 0 ? (int)(elapsed / step) : 1;
         forAxis(mouseX, x, due);
         forAxis(mouseY, y, due);
         lastX = mouseX;
         lastY = mouseY;
+        turn.add(NNB_MouseFixed(mouseX, 32));
         moved |= mouseX != 0 || mouseY != 0;
         active = true;
     }

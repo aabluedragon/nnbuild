@@ -1318,6 +1318,74 @@ static void testMousePreview()
     }
 }
 
+static void testCircleTurn()
+{
+    // A 250 Hz mouse can alternate between zero, one or several reports
+    // per frame. A steady sweep should look steady even at low speed.
+    for (int sign : {-1, 1})
+    for (int rate : {113, 600, 1060})
+    for (int fps : {60, 120, 144, 240})
+    {
+        nnb_mouseturn_t polled, peeked;
+        int32_t yaw = 0, pending = 0, last = 0, lastShown = 0;
+        double rough = 0., smooth = 0.;
+        for (int frame = 0; frame <= fps * 2; ++frame)
+        {
+            double const now = frame * 1000. / fps;
+            int const reports = frame * 250 / fps;
+            int const counts = reports * rate / 250;
+            int const delta = sign * NNB_MouseFixed(20 * counts, 32) - yaw;
+            yaw += delta;
+            polled.add(delta);
+            pending += delta;
+            if (frame % 4 == 0)
+            {
+                peeked.add(pending);
+                pending = 0;
+            }
+            auto underwater = peeked;
+            int32_t shown = yaw, other = yaw, scaled = yaw - (yaw >> 3);
+            polled.draw(now, shown);
+            peeked.draw(now, other, pending);
+            underwater.draw(now, scaled, pending, .875);
+            assert(shown == other);
+            int32_t const lag = NNB_AimDifference(yaw, shown);
+            assert(abs(NNB_AimDifference(yaw - (yaw >> 3), scaled) - (lag - (lag >> 3))) <= 1);
+            assert(sign * NNB_AimDifference(shown, lastShown) >= 0);
+            assert(sign * NNB_AimDifference(yaw, shown) >= 0);
+            assert(sign * NNB_AimDifference(yaw, shown) <= (4 << 16));
+            if (!last)
+                assert(!NNB_AimDifference(yaw, shown));
+            if (frame > fps / 4)
+            {
+                double const ideal = sign * NNB_MouseFixed(rate * 20, 32) / double(fps);
+                rough += std::fabs(NNB_AimDifference(yaw, last) - ideal);
+                smooth += std::fabs(NNB_AimDifference(shown, lastShown) - ideal);
+            }
+            last = yaw;
+            lastShown = shown;
+        }
+        assert(smooth < rough / 2);
+        auto reverse = polled, flick = polled, stalled = polled;
+        int32_t caughtUp = yaw + sign * 23271;
+        stalled.add(caughtUp - yaw);
+        stalled.draw(2120., caughtUp);
+        assert(!NNB_AimDifference(yaw + sign * 23271, caughtUp));
+        int32_t shot = yaw + sign * (160 << 16);
+        flick.add(shot - yaw);
+        flick.draw(2008., shot);
+        assert(!NNB_AimDifference(yaw + sign * (160 << 16), shot));
+        int32_t shown = yaw;
+        polled.draw(2020., shown);
+        assert(!NNB_AimDifference(yaw, shown));
+        reverse.add(-sign * 65536);
+        yaw -= sign * 65536;
+        shown = yaw;
+        reverse.draw(2008., shown);
+        assert(!NNB_AimDifference(yaw, shown));
+    }
+}
+
 static void testClockSlew()
 {
     constexpr int64_t rate = 1200000; // 120 Hz engine timer, 10000 units per tick
@@ -1662,6 +1730,7 @@ static void testFrameInput()
         dx = 0;
         mouse.sample(dx, dy, 0, 4, 4);
         assert(!dx && !dy);
+        assert(!mouse.turn.taken && !mouse.turn.remaining);
 
         GINPUT pending{};
         pending.q16turn = -381233;
@@ -1905,6 +1974,7 @@ int main()
     testFrameInput();
     testClockSlew();
     testMousePreview();
+    testCircleTurn();
     testScriptedLook();
 
     // Two changes to the same Fury grenade within one 120 ms fade. At the

@@ -2447,9 +2447,21 @@ movement. PowerSlave finishes
 the 120 Hz control polls due before drawing the view in either renderer.
 It publishes each overdue tick's share of the turn, leaving the unsent
 part visible in the local view. `PlayerPreviewAim` interpolates the last
-120 Hz keyboard and controller step between polls while showing all queued
+120 Hz keyboard and controller step between polls and includes the queued
 mouse counts. PowerSlave removes one-shot buttons and the selected inventory
 item from later rows of the same sample.
+
+When strafing and turning together, even steady mouse motion can deliver
+different numbers of reports between successive frames. Every game uses
+`nnb_mouseturn_t` in the local multiplayer view to spread a sustained turn
+across frames. Each poll adds its mouse yaw. The camera includes any
+preview and subtracts it from the next sample so that each count contributes
+once. The camera can hold back at most four Build angle units (0.7 degrees)
+and never turns past the received input. The first movement, a flick or a
+reversal goes straight to the screen. The actual input sent to the server,
+movement vectors, recoil and firing direction keep the full input.
+Use `PR_SCRIPT=circle` in `tests/sw/prediction.sh` to check both directions,
+including the final heading after the mouse stops.
 
 The camera completes the interpolation of a held tick
 once. When a snapshot skips over the displayed tick, the camera blends from

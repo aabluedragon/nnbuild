@@ -781,10 +781,11 @@ void ctrlGetInput(void)
     if (!gTurnAcceleration || (((gTurnAcceleration == 2) || run2 || run) && (turnHeldTime > 24)))
         input.q16turn = fix16_sadd(input.q16turn, input.q16turn);
 
+    fix16_t const mouseYaw = BUTTON(gamefunc_Strafe) ? 0 : NNB_MouseFixed(info.mousex, 32);
     if (BUTTON(gamefunc_Strafe))
         input.strafe -= info.mousex;
     else
-        input.q16turn = fix16_sadd(input.q16turn, NNB_MouseFixed(info.mousex, 32));
+        input.q16turn = fix16_sadd(input.q16turn, mouseYaw);
 
     if (gMouseAim)
         input.q16mlook = fix16_sadd(input.q16mlook, NNB_MouseFixed(gMouseAimingFlipped ? info.mousey : -info.mousey, 128));
@@ -900,7 +901,7 @@ void ctrlGetInput(void)
         }
         gViewLook = fix16_clamp(gViewLook+(input.q16mlook << 3), F16(downAngle), F16(upAngle));
         if (numplayers > 1)
-            viewRecordAimInput(beforeYaw, beforeLook, gViewAngle, gViewLook);
+            viewRecordAimInput(beforeYaw, beforeLook, gViewAngle, gViewLook, mouseYaw);
     }
 }
 
