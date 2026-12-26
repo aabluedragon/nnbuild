@@ -12,6 +12,7 @@
 #include "exhumed.h"
 #include "input.h"
 #include "player.h"
+#include "names.h"
 #include "sound.h"
 #include "status.h"
 #include "nnbnet.h"
@@ -54,6 +55,10 @@ static bool Ahead_PlaySound(int num, int i, int32_t x, int32_t y, int32_t z, int
 // (Players are of list 100; a player's double under water too.)
 static bool Ahead_MayShow(int i)
 {
+    // The local floor marker is part of the player view. Showing the
+    // comparison run's copy here can put a second circle in front of it.
+    if (i == nPlayerFloorSprite[nLocalPlayer] && sprite[i].statnum == 0 && sprite[i].picnum == kTile3571 + nLocalPlayer)
+        return false;
     if (sprite[i].statnum != 100)
         return true;
     for (int p = 0; p < kMaxPlayers; p++)

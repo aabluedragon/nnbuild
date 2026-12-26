@@ -765,6 +765,8 @@ def check_chase(path, frames, keys, out):
     start, stop = presses
     previous = None
     offsets, distance = [], []
+    ring_frames = set()
+    bad_rings = 0
     repeated = moving = missing = 0
     t = None
     with open(path) as trace:
@@ -775,6 +777,10 @@ def check_chase(path, frames, keys, out):
             if p[0] == "F" and len(p) >= 10:
                 t, x, y = float(p[1]), int(p[3]), int(p[4])
                 yaw = int(p[6]) * math.pi / (1024 * 65536)
+            if p[0] == "RING" and len(p) == 10 and t is not None:
+                ax, ay, bx, by, _, sector, feet_sector, _, _ = map(int, p[1:])
+                bad_rings += t in ring_frames or (ax, ay, sector) != (bx, by, feet_sector)
+                ring_frames.add(t)
             if p[0] != "H" or len(p) != 5 or t is None or not start + 600 < t < stop - 300:
                 continue
             ax, ay, bx, by = map(int, p[1:])
@@ -790,7 +796,8 @@ def check_chase(path, frames, keys, out):
         return False
     out.append(f"chase camera {repeated}/{moving} repeats, {missing} misplaced bodies, "
                f"peak lateral error {max(offsets):.1f}")
-    return (repeated <= .02 * moving and missing == 0 and max(offsets) < 6
+    out.append(f"{len(ring_frames)} floor markers, {bad_rings} misplaced or duplicated")
+    return (len(ring_frames) >= moving and not bad_rings and repeated <= .02 * moving and missing == 0 and max(offsets) < 6
             and statistics.median(distance) > 400 and max(distance) < 1030)
 
 

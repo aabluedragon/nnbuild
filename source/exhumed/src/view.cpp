@@ -112,7 +112,7 @@ struct KexSpritePose
 // enemies, everybody's projectiles (a grenade thrown by another player
 // juddered beside this player's own, which the match run ahead blends).
 static KexSpritePose s_kexSpritePose[MAXSPRITES];
-static KexSpritePose s_chaseBody;
+static KexSpritePose s_chaseBody, s_feet;
 static int s_kexSpriteSmoothRatio = 65536;
 static nnb_spritemotion_t s_netMotion;
 
@@ -255,6 +255,42 @@ static void DrawNetworkIndicators()
             }
     }
     DrawRegenerateMarkers();
+}
+
+// Do this after ordinary sprite interpolation and floor prediction. In
+// first person the camera may already be a room ahead of the marker's
+// original sprite. In chase view use the feet before pulling the camera back.
+static void FinishNetworkSprites()
+{
+    DrawNetworkIndicators();
+    NNB_ZpAddTsprites();
+    if (!s_feet.valid || g_nnbAhead)
+        return;
+    int const marker = nPlayerFloorSprite[nLocalPlayer];
+    if ((unsigned)marker >= MAXSPRITES || sprite[marker].statnum != 0 || sprite[marker].picnum != kTile3571 + nLocalPlayer)
+        return;
+    bool const visible = bitmap_test(gotsector, s_feet.sectnum) && !(sprite[marker].cstat & CSTAT_SPRITE_INVISIBLE);
+    int slot = -1;
+    for (int i = 0; i < spritesortcnt; ++i)
+        if (tsprite[i].owner == marker)
+        {
+            if (slot < 0 && visible)
+                slot = i;
+            else
+                tsprite[i].xrepeat = tsprite[i].yrepeat = 0;
+        }
+    if (!visible)
+        return;
+    if (slot < 0 && spritesortcnt < maxspritesonscreen)
+    {
+        slot = spritesortcnt;
+        renderAddTSpriteFromSprite(marker);
+    }
+    if ((unsigned)slot >= (unsigned)spritesortcnt)
+        return;
+    auto &t = tsprite[slot];
+    t.xyz = {s_feet.x, s_feet.y, s_feet.z};
+    t.sectnum = s_feet.sectnum;
 }
 
 static void analyzesprites();
@@ -440,8 +476,7 @@ static void analyzesprites()
     int const flight = s_netMotion.flight(s_kexSpriteSmoothRatio);
     if (s_kexSpriteSmoothRatio >= 65536 && flight == s_kexSpriteSmoothRatio)
     {
-        DrawNetworkIndicators();
-        NNB_ZpAddTsprites();
+        FinishNetworkSprites();
         return;
     }
 
@@ -501,8 +536,7 @@ static void analyzesprites()
         }
     }
 
-    DrawNetworkIndicators();
-    NNB_ZpAddTsprites();
+    FinishNetworkSprites();
 }
 
 void ResetView()
@@ -859,7 +893,7 @@ static void DrawView_(int smoothRatio)
             lift.place(nFeetSect, getflorzofslope(nFeetSect, playerX, playerY) + eyeHeight, playerZ);
     }
 
-    KexSpritePose chase = {};
+    KexSpritePose chase = {}, feet = {};
     if (nSnakeCam >= 0)
     {
         pan = F16(92);
@@ -874,6 +908,9 @@ static void DrawView_(int smoothRatio)
         nCameraa += fix16_from_int((quake >> 7) % 31);
         nCameraa += fix16_from_int(KexQuakeYaw());
         nCameraa &= 0x7FFFFFF;
+
+        if (ExNet_Enabled() && !ExNet_PlayerSpectates(nLocalPlayer) && (unsigned)nFeetSect < (unsigned)numsectors)
+            feet = {playerX, playerY, getflorzofslope(nFeetSect, playerX, playerY), 0, nFeetSect, 1};
 
         if (bCamera && !nFreeze)
         {
@@ -989,10 +1026,19 @@ static void DrawView_(int smoothRatio)
         KexWall_ViewBegin(nCamerax, nCameray, viewz);
         yax_preparedrawrooms();
         renderDrawRoomsQ16(nCamerax, nCameray, viewz, nCameraa, nCamerapan, nSector);
+        s_feet = feet;
         s_chaseBody = chase;
         yax_drawrooms(ExhumedYaxSpriteAnim, nSector, 0, smoothRatio);
         analyzesprites();
-        s_chaseBody.valid = 0;
+        s_chaseBody.valid = s_feet.valid = 0;
+        if (feet.valid && viewtrace_file())
+            for (int i = 0; i < spritesortcnt; ++i)
+            {
+                auto const &t = tsprite[i];
+                if (t.owner == nPlayerFloorSprite[nLocalPlayer] && t.xrepeat && t.yrepeat)
+                    fprintf(viewtrace_file(), "RING %d %d %d %d %d %d %d %d %d\n", feet.x, feet.y, t.x, t.y,
+                            t.z, t.sectnum, feet.sectnum, t.picnum, t.cstat);
+            }
         if (chase.valid && viewtrace_file())
         {
             int i = 0;
