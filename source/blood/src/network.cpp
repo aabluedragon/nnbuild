@@ -2748,6 +2748,14 @@ void netLateJoinBeforeTick(void)
     }
     else if (gNetMode == NETWORK_SERVER)
         NNB_SilenceHeard(&s_heard, nPlayer, timerGetTicks());
+
+    // For the first guest, netGetInput ran while the host was alone. It
+    // made the host input but skipped netMasterUpdate. Complete that row
+    // after queuing the join snapshot and before ProcessFrame consumes it.
+    // Otherwise a disconnect before the next poll puts the quit flag in
+    // the already simulated row and leaves the slot occupied indefinitely.
+    if (gNetMode == NETWORK_SERVER && gNetFifoMasterTail <= gNetFifoTail)
+        netMasterUpdate();
 }
 
 // The player who joins a match that did not stop for it: the world is the

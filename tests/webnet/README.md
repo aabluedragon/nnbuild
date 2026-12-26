@@ -164,6 +164,10 @@ J="wait:logLines.some(l=>/You joined the game/.test(l)):120"
 MP_NATIVE=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh try wt -- \
     "$J" hold:w:2 hold:Mouse0:1 s20 syncdump reload "$J" hold:w:2 s12 syncdump
 
+# Leave as soon as the server admits the first player, before the next
+# input tick. Fail if the server doesn't release slot 1 and return to 0.
+MP_ABORT_JOIN=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh first-close wt --
+
 # Delay WebTransport beyond Blood's five-second game timeout. A player
 # should still join because the timeout starts after the host answers.
 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh try wt -- \

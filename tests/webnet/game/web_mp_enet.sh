@@ -30,6 +30,7 @@
 #   MP_HOST_OPTS  the host's game options (Blood: -mp_dudes 1, enemies;
 #                 Redneck Rampage: --coop 1 --skill 2)
 #   MP_NATIVE     1: a native player joins too, before the page (default 0)
+#   MP_ABORT_JOIN 1: close the first Blood tab on admission and check the slot is released
 #   MP_ADDR       the host's address as the page is given it (default 127.0.0.1;
 #                 WebRTC needs the computer's network address)
 #   MP_PORT       the host's UDP port (default: a random one; the bridge and the
@@ -116,6 +117,11 @@ case "$kind" in
 esac
 name=-pname; [ "$game" = rr ] && name=-name
 [ "$game" = blood ] && query="$query&env=BLOOD_SYNCDUMP=1"
+if [[ ${MP_ABORT_JOIN:-0} == 1 ]]; then
+    [[ $game == blood && $natives == 0 ]] || exit 1
+    export CDP_HOST_LOG="$T/host/out.txt"
+    steps=('leave-at:is in the match from tick' s1)
+fi
 WEB_QUERY="${MP_QUERY:+$MP_QUERY&}$query&args=$name%20WEBPLAYER" WEB_SECS="${WEB_SECS:-200}" WEB_TAIL=3 bash "$HERE/web_run.sh" "mp-$game-$tag" "${steps[@]}" > /dev/null 2>&1
 R=$(cat "$WORK/run-last.txt")
 # The page's checksums, one file for each "syncdump" step (Blood).
@@ -157,3 +163,8 @@ count() { grep -a -c -i -e "$2" "$1" 2>/dev/null; }
 } > "$T/result.txt" 2>&1
 echo "$T" > "$WORK/mp-last.txt"
 cat "$T/result.txt"
+if [[ ${MP_ABORT_JOIN:-0} == 1 ]]; then
+    grep -Fq '[leave-at] is in the match from tick' "$R/out/console.txt" &&
+    grep -aq 'lost the connection to player 1' "$CDP_HOST_LOG" &&
+    grep -aq 'player 1 .* left the game. Players now: 0' "$CDP_HOST_LOG" || exit 1
+fi

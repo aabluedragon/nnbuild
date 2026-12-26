@@ -41,6 +41,7 @@
 //   eval:js       evaluate JavaScript in the page and log the result
 //   wait:js[:secs]  wait until the JavaScript expression is true (default 60 s)
 //   reload        reload the page (the browser profile, and so its storage, stays)
+//   leave-at:text  close the game as soon as the local host logs text
 //   file:sel=path[|path...]  choose local files in a file input
 //   profile:N     sample the page for N seconds and log where the time went
 //   tap:x,y       a finger taps the page at x,y (CDP_TOUCH=1: a touch screen)
@@ -48,7 +49,7 @@
 //   drag:x1,y1,x2,y2[,secs]       a finger lands, slides over secs (default 0.6), lifts
 // The page's console output and errors go to <outdir>/console.txt.
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync, appendFileSync, rmSync, openSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, appendFileSync, rmSync, openSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -250,6 +251,16 @@ try {
             }
             for (const type of ['mousePressed', 'mouseReleased'])
                 await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+        } else if (cmd === 'leave-at') {
+            // Host admission can precede the client's first picture by
+            // several ticks. Poll the host directly to catch that interval.
+            const deadline = Date.now() + 30000;
+            while (!readFileSync(process.env.CDP_HOST_LOG, 'utf8').includes(arg)) {
+                if (Date.now() > deadline) throw Error('Host did not reach ' + arg);
+                await sleep(2);
+            }
+            await send('Page.navigate', { url: 'about:blank' });
+            log('[leave-at] ' + arg);
         } else if (cmd === 'reload') {
             // The answer can be lost when the page is already on its way out.
             try { await send('Page.reload', {}); }
