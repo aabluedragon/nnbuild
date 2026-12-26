@@ -1809,6 +1809,7 @@ SWITCH switches[] = {
     { "headless", 84, 0 },   // NNBuild: windowless server (engine sets g_forceHeadless)
     { "dedicated", 84, 0 },
     { "console", 84, 0 },
+    { "noinstancechecking", 84, 0 }, // handled by Blood_app_main before parsing
     { "l", 4, 2 },           // NNBuild: -l / --level <level> or <episode> <level>
     { "map", 2, 1 },
     { "masterslave", 3, 0 },
@@ -2055,8 +2056,8 @@ void ParseOptions(void)
         case 157:
             Net_SetMasterAddr(OptArgv[0]);
             break;
-        case 84:  // NNBuild: -headless/-dedicated/-console; engine already set
-            break;  // g_forceHeadless from its early argv scan, so just accept it here
+        case 84:  // Startup already handled the headless and instance switches.
+            break;
         case 91:  // NNBuild: --startnow: do not wait for players; they join the running match
             gNetStartNow = true;
             gNetLateJoin = true;

@@ -54,6 +54,10 @@ nnbuild --game duke --spectator 127.0.0.1:23513
 nnbuild --game sw --spectator 127.0.0.1:23514
 ```
 
+To run a second copy on the same Windows PC, add `-noinstancechecking`
+to skip the startup question. Give each copy a separate working directory
+and use `-usecwd` to keep its settings and logs separate.
+
 From the main menu, open the console and enter `spectate host:port`.
 Exit any current match first.
 

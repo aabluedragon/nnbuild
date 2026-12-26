@@ -233,7 +233,9 @@ check_slots() (
             case "$arg" in -net|-client|-connect|-name) break;; esac
             watch+=("$arg")
         done
-        watch+=(--spectator "127.0.0.1:$port")
+        # A Windows viewer on the host's PC uses this startup option.
+        # Blood used to honor it and then reject it in the second parser.
+        watch+=(-noinstancechecking --spectator "127.0.0.1:$port")
         launch viewer1 "$B" -usecwd "${ma[@]}" "${watch[@]}"
         processes+=("$pid")
         expect viewer1 'Spectator waiting for players'
