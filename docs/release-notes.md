@@ -8,6 +8,22 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- In Shadow Warrior multiplayer, the camera follows the toy car you are
+  steering. Its body and attachments move together. Breaking a lamp no
+  longer brings it back for a few frames when debris takes its place.
+- In the original Ion Fury, multiplayer weapon sway keeps subpixel motion.
+  Intact windows use the installed glass artwork and shatter when shot.
+- In Duke, impact smoke stays where the bullet struck while a train moves.
+  Shots through a window still leave smoke on the tunnel wall.
+- Disconnects no longer play a death sound or spray blood. Leaving a
+  dedicated match also preserves the inputs of the other players.
+- PowerSlave starts with the crosshair on. Scroll up for the next weapon
+  and down for the previous one. Custom bindings and saved crosshair
+  settings are preserved. A long packet delay no longer restarts the
+  cobra staff's rattle.
+
+## Also in 1.0.84
+
 - In Shadow Warrior multiplayer, the inventory opens on the first press
   and stays on the item you chose while waiting for the server. A slow
   frame or a delayed packet no longer makes the selection flicker or
