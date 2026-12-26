@@ -116,6 +116,19 @@ PR_DELAYS=60 PR_JITTER=30 tests/sw/prediction.sh sw
 PR_BUSY=1 PR_FPS=60 tests/sw/prediction.sh both  # another player walks about; 60 frames a second
 ```
 
+The Seppuku Station tests use a private copy of the shareware GRP under
+`PR_WORK`. They move the player starts to a remote station or a breakable
+light. The lamp test also moves the Uzis to the start. The toy car must
+steer in both directions and its flag must stay within the car's turning
+radius of the rendered line of sight. The lamp and its shadow must
+disappear in one transition. Both tests compare the client's state to
+the host's throughout the run.
+
+```sh
+PR_SCRIPT=toycar PR_DELAYS="0 60 100" PR_JITTER=8 tests/sw/prediction.sh sw
+PR_SCRIPT=lamps PR_DELAYS="0 60 100" PR_JITTER=8 tests/sw/prediction.sh sw
+```
+
 To test inventory browsing, give the host and player different HUD sizes.
 Press right twice and left twice. Every frame should use the local icon and
 selector positions, show exactly the sequence 1, 2, 1, 0 with no extra

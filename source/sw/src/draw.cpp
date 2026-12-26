@@ -2597,7 +2597,10 @@ drawscreen(PLAYERp pp)
     //tq16horiz = tq16horiz + fix16_from_int(quake_x);
     tq16ang = fix16_from_int(NORM_ANGLE(fix16_to_int(tq16ang) + quake_ang));
 
-    if (pp->sop_remote)
+    void SW_AheadRemote(int x, int y, fix16_t &angle);
+    if (runView)
+        SW_AheadRemote(tx, ty, tq16ang);
+    else if (pp->sop_remote)
     {
         if (TEST_BOOL1(pp->remote_sprite))
             tq16ang = fix16_from_int(pp->remote_sprite->ang);
@@ -2890,11 +2893,7 @@ drawscreen(PLAYERp pp)
 
     // (The demo player's panel goes over the picture before it is shown.)
     if (!SW_DemoWatching())
-    {
         videoNextPage();
-        void SW_NetAheadAfterPicture(void);   // NNBuild: a run in two parts: the second (net_ahead.cpp)
-        SW_NetAheadAfterPicture();
-    }
 
 #if SYNC_TEST
     SyncStatMessage();
@@ -2911,6 +2910,16 @@ drawscreen(PLAYERp pp)
 
     PostDraw();
     DrawScreen = FALSE;
+
+    // Saving a prediction pass reloads the sector object interpolators.
+    // First put all coordinates back and remove temporary room copies.
+    // Otherwise an interrupted pass can leave their render-time values
+    // in the simulation, including on vehicles nobody is driving.
+    if (!SW_DemoWatching())
+    {
+        void SW_NetAheadAfterPicture(void);
+        SW_NetAheadAfterPicture();
+    }
 }
 
 void

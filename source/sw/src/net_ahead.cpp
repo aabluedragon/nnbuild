@@ -55,8 +55,7 @@ void SW_NetAheadInput(int pnum, SW_PACKET *out)
         SW_InputSetRewind(out, 0);
 }
 
-// The view of the run's player at its two last ticks, in the run (0) and the
-// run without this player's inputs (1).
+// Camera and controlled object at the two ends of the last predicted tick.
 struct AheadView
 {
     bool have;
@@ -64,9 +63,13 @@ struct AheadView
     fix16_t q16ang, q16horiz;
     short sect;
     bool onObject;
+    SECTOR_OBJECT const *control;
+    bool remote;
+    int fixedAngle;
+    int targetX, targetY;
     int bob;
 };
-static AheadView s_view[2], s_comparedView;
+static AheadView s_view[2];
 static bool s_switching;
 
 // A train can reach us before the server sees our next step. Start sampling
@@ -90,13 +93,13 @@ static SECTOR_OBJECT const *Ahead_Train(PLAYERp pp)
 static bool Ahead_WorldView()
 {
     PLAYERp const pp = Player + myconnectindex;
-    return (NNB_ZpShown() & NNB_ZPF_ENVIRONMENT) && (pp->sop_control || Ahead_Train(pp));
+    return (pp->sop_control && PredictionOn && NNB_ZpShown()) || ((NNB_ZpShown() & NNB_ZPF_ENVIRONMENT) && Ahead_Train(pp));
 }
 
 // An automatic vehicle follows its track with or without the player's
 // input, so it can be identical in both passes. Draw the walls on *both*
 // sides of its portals and the attached sprites at the rider's tick.
-static void Ahead_RecordTrain(SECTOR_OBJECT const &so)
+static void Ahead_RecordObject(SECTOR_OBJECT const &so)
 {
     auto &a = NNB_Ahead();
     for (int j = 0; j < so.num_sectors && j < MAX_SO_SECTOR; ++j)
@@ -111,32 +114,65 @@ static void Ahead_RecordTrain(SECTOR_OBJECT const &so)
         if (i < 0)
             break;
         if ((unsigned)i < MAXSPRITES && sprite[i].statnum < MAXSTATUS && !(sprite[i].cstat & 32768))
+        {
             NNB_AheadTouchSprite(a, i);
+            NNB_AheadSetBit(a.attached, i);
+        }
     }
 }
 
 static void Ahead_Record(int stage, bool without)
 {
-    // Keep the comparison paired with the same run's two view samples
-    // even when a frame is drawn in between the two simulations.
-    static AheadView comparison;
-    if (without && stage == 0)
+    if (without)
         return;
     PLAYERp const pp = Player + myconnectindex;
-    if (!without && s_switching)
+    if (s_switching)
         pRecordWeaponSwitch(pp, stage);
-    AheadView &v = without ? comparison : s_view[stage];
+    AheadView &v = s_view[stage];
     v.have = true;
     v.x = pp->posx, v.y = pp->posy, v.z = pp->posz;
     v.q16ang = pp->q16ang, v.q16horiz = pp->q16horiz;
     v.sect = pp->cursectnum;
     auto const *train = (NNB_ZpShown() & NNB_ZPF_ENVIRONMENT) ? Ahead_Train(pp) : nullptr;
-    if (!without && train)
-        Ahead_RecordTrain(*train);
-    v.onObject = train || pp->sop_control;
+    v.control = NNB_ZpShown() ? pp->sop_control : nullptr;
+    if (train)
+        Ahead_RecordObject(*train);
+    // Compare passes can agree on individual walls, particularly around
+    // the pivot of a turn. Move the entire vehicle and its attachments
+    // together, including the point a remote camera is tracking.
+    if (v.control && v.control != train)
+        Ahead_RecordObject(*v.control);
+    v.remote = v.control && pp->sop_remote && pp->remote_sprite;
+    if (v.remote)
+    {
+        v.fixedAngle = TEST_BOOL1(pp->remote_sprite) ? pp->remote_sprite->ang : -1;
+        v.targetX = pp->sop_remote->xmid;
+        v.targetY = pp->sop_remote->ymid;
+    }
+    v.onObject = train || v.control;
     v.bob = pp->bob_amt + pp->bob_z;
-    if (!without && stage == 1)
-        s_comparedView = NNB_Ahead().haveWithout ? comparison : AheadView{};
+}
+
+// Movement in an SW_PACKET is already in map coordinates. Project it
+// from the direction the car reached with the preceding inputs, instead
+// of steering by a body the walking predictor deliberately leaves still.
+fix16_t SW_AheadHeading(PLAYERp pp)
+{
+    auto const &a = NNB_Ahead();
+    auto const &v = s_view[1];
+    if (a.shown && v.have && v.control && v.control == pp->sop_control && a.runTo >= (int32_t)movefifoplc)
+        return v.q16ang;
+    return pp->q16ang;
+}
+
+void SW_AheadRemote(int x, int y, fix16_t &angle)
+{
+    auto const &v0 = s_view[0], &v1 = s_view[1];
+    if (!v1.remote)
+        return;
+    int const s = v0.remote && v0.control == v1.control ? NNB_Ahead().smooth : 65536;
+    angle = v1.fixedAngle >= 0 ? fix16_from_int(v1.fixedAngle)
+        : GetQ16AngleFromVect(NNB_AheadBlend(v0.targetX, v1.targetX, s) - x, NNB_AheadBlend(v0.targetY, v1.targetY, s) - y);
 }
 
 // From the view of the run: on a vehicle or a turret that this player's
@@ -144,16 +180,12 @@ static void Ahead_Record(int stage, bool without)
 SWBOOL SW_AheadView(int *x, int *y, int *z, fix16_t *q16ang, fix16_t *q16horiz, short *sect, int &bob)
 {
     auto const &a = NNB_Ahead();
-    AheadView const &v0 = s_view[0], &v1 = s_view[1], &w = s_comparedView;
+    AheadView const &v0 = s_view[0], &v1 = s_view[1];
     PLAYERp const pp = Player + myconnectindex;
     // Keep using the same clock through boarding and dismounting. When the
     // newest input steps off the car the match can still be ten ticks back
     // on board. Switching then plays the last part of the ride twice.
-    if (!a.drawing || !v0.have || !v1.have || !(pp->sop_riding || v0.onObject || v1.onObject))
-        return FALSE;
-    // (Only while the inputs not played yet make a difference: then the
-    // world is drawn as the run has it as well.)
-    if (pp->sop_control && !pp->sop_riding && w.have && w.x == v1.x && w.y == v1.y && w.z == v1.z && w.q16ang == v1.q16ang && w.q16horiz == v1.q16horiz)
+    if (!a.drawing || !v0.have || !v1.have || !(pp->sop_riding || (pp->sop_control && NNB_ZpShown()) || v0.onObject || v1.onObject))
         return FALSE;
     int const s = a.smooth;
     {
@@ -326,5 +358,5 @@ void SW_NetAheadFrame(void)
         return;
     }
     s_switching = pWeaponSwitchPending(pp);
-    NNB_AheadFrame(g_swAhead, NNBAheadPhase::BeforeDraw, s_switching);
+    NNB_AheadFrame(g_swAhead, NNBAheadPhase::BeforeDraw, s_switching || (PredictionOn && pp->sop_control && NNB_ZpShown()));
 }

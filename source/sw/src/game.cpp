@@ -24728,7 +24728,10 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
     elapsedInputTicks = clientClock ? s_inputClock.sampleClient(timerGetClockSampleMs(), overdue, synctics, 120)
         : s_inputClock.sample(liveInput ? timerGetClockSampleMs() : timerGetFractionalTicks(),
                               liveInput ? synctics * 1000. / 120. : 0.);
-    double const turnTicks = liveInput ? elapsedInputTicks * 120. / 1000. : synctics;
+    // A sector object consumes the accumulated turn velocity rather
+    // than the absolute view angle. Use the same key acceleration as
+    // single-player so the first part of a turn is not delayed online.
+    double const turnTicks = liveInput && !pp->sop_control ? elapsedInputTicks * 120. / 1000. : synctics;
 
     PauseKey(pp);
 
@@ -25070,7 +25073,9 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
         vel = clamp(loc->vel, -MAXVEL, MAXVEL);
         svel = clamp(loc->svel, -MAXSVEL, MAXSVEL);
 
-        int const heading = fix16_to_int(packetHeading ? s_packetHeading.from : newpp->q16ang);
+        fix16_t SW_AheadHeading(PLAYERp pp);
+        int const heading = fix16_to_int(clientClock && pp->sop_control
+            ? SW_AheadHeading(pp) : packetHeading ? s_packetHeading.from : newpp->q16ang);
         bool const continuous = s_inputClock.takeHeldTurn();
         if (packetHeading)
             loc->q16ang = s_packetHeading.take(rows, continuous ? overdue : 0, synctics);

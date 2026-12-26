@@ -47,6 +47,7 @@
 #               inventory (SW, browse with a different HUD size from the host),
 #               stairs, cobra or wheel (Exhumed, weapon sway, sound or switching),
 #               switch (full SW.GRP, pickup lifetime and weapon switch response),
+#               toycar or lamps (Seppuku Station control and breakable fixtures),
 #               hud (Ion Fury with a different HUD size from the host),
 #               furyshots (Ion Fury player impacts with autoaim off),
 #               furyglass (Ion Fury glass and local bullet trails),
@@ -123,6 +124,14 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == toycar ]]; then
+        echo "waitview s1 key:E s1 hold:W:.75 s.3 down:W hold:Right:.65 s.25 up:W s.4 down:S hold:Left:.65 s.25 up:S s.5 key:E s2"
+        return
+    fi
+    if [[ ${PR_SCRIPT:-keys} == lamps ]]; then
+        echo "waitview s2.2 key:3 s.8 hold:Mouse1:.21 s.5 hold:Mouse1:.75 s3"
+        return
+    fi
     if [[ ${PR_SCRIPT:-keys} == wheel ]]; then
         echo "waitview s3 key:1 s1.2 wheel:up s1.2 wheel:up s1.2 wheel:down s1.2 wheel:down s1.2 wheel:down s1.2 wheel:up s1.2"
         return
@@ -265,6 +274,15 @@ script() { # first game
     echo "$out s60"
 }
 SECONDS_RUN=${PR_SECONDS:-111}
+if [[ ${PR_SCRIPT:-keys} =~ ^(toycar|lamps)$ ]]; then
+    [[ $which == sw && $ROLE == player ]] || { echo "Use PR_SCRIPT=$PR_SCRIPT with sw"; exit 2; }
+    fixture=$(mktemp -d "$WORK/seppuku-XXXXXX") || exit 2
+    python3 -I "$HERE/seppuku.py" fixture "$PR_SCRIPT" "${NNB_SW_DATA:?set NNB_SW_DATA}/SW.GRP" "$fixture/SW.GRP" || exit 2
+    NNB_SW_DATA=$fixture
+    PR_SW_RULES=2,0,0,1,0,0,0,0,0,1
+    PR_HOSTOPT=${PR_HOSTOPT:---zeroping=all}
+    SECONDS_RUN=${PR_SECONDS:-14}
+fi
 if [[ ${PR_SCRIPT:-keys} =~ ^(stairs|cobra|wheel)$ ]]; then
     [[ $which == exhumed && $ROLE == player ]] || { echo "Use PR_SCRIPT=$PR_SCRIPT with exhumed"; exit 2; }
     PR_MAP="$WORK/exhumed-$PR_SCRIPT.map"
@@ -453,6 +471,12 @@ run() { # game delay
         playerenv+=(NNB_INVLOG=1)
     fi
     if [[ ${PR_SCRIPT:-keys} == history ]]; then menv+=(NNB_QUOTELOG=1 NNB_STREAMLOG=1); fi
+    if [[ ${PR_SCRIPT:-keys} =~ ^(toycar|lamps)$ ]]; then
+        echo "bind E gamefunc_Open" >> "$startup"
+        playerenv+=(NNB_VIEWLOG=3 NNB_STREAMLOG=1)
+        if [[ $PR_SCRIPT == toycar ]]; then playerenv+=(NNB_TSWATCH=3355,1)
+        else playerenv+=(NNB_TSWATCH=4816,1); fi
+    fi
     if [[ ${PR_SCRIPT:-keys} == furyglass ]]; then
         playerenv+=(NNB_TESTGIVE=2 NNB_FIRELOG=3 NNB_TSWATCH=6711,1)
         hostenv+=(NNB_TESTGIVE=2 NNB_FIRELOG=3)
@@ -753,6 +777,10 @@ run() { # game delay
                 return 1
             fi
         done
+    fi
+    if [[ ${PR_SCRIPT:-keys} =~ ^(toycar|lamps)$ ]]; then
+        python3 -I "$HERE/seppuku.py" check "$PR_SCRIPT" "$T/player/out.txt"
+        return $?
     fi
     [[ ${PR_SCRIPT:-keys} != turn ]] || options+=(--check-turn --check-rest)
     [[ ${PR_SCRIPT:-keys} != sway ]] || options+=(--check-sway)

@@ -944,6 +944,50 @@ static void checkComparisonBudget()
     a.avgMs = 0;
 }
 
+static void checkRecycledBreakable()
+{
+    g_nnbAhead = 0;
+    NNB_AheadReset();
+    auto &a = NNB_Ahead();
+    nnb_aheadgame_t g = {};
+    g.me = [] { return 0; };
+    a.game = &g;
+    a.runFrom = 100;
+    a.runTick = 106;
+    a.haveWithout = true;
+    constexpr int lamp = 184, debris = 185;
+    sprite[lamp].picnum = 4816;
+    sprite[lamp].statnum = 2;
+    sprite[debris].statnum = MAXSTATUS;
+    sprite[lamp].owner = sprite[debris].owner = -1;
+
+    // Absent input leaves the lamp alive. Both runs allocate something
+    // unrelated in an empty slot. Neither owns that new effect.
+    ++a.runId;
+    g_nnbAhead = 2;
+    NNB_ZpSpawn(debris);
+    sprite[debris].statnum = 4;
+    NNB_AheadNoteWithout(a, 1);
+    ++a.runId;
+    g_nnbAhead = 1;
+    NNB_ZpSpawn(debris);
+    NNB_ZpSpawn(lamp);
+    sprite[lamp].picnum = 3201;
+    sprite[lamp].statnum = 4;
+    NNB_AheadRecord(a, 1, NNB_ZPF_ENVIRONMENT);
+    assert(NNB_AheadBit(a.hide, lamp) && !NNB_AheadBit(a.ours, lamp));
+    assert(!NNB_AheadBit(a.hide, debris) && a.numTouched == 1);
+    // A real allocation releases the old occupant even before the next
+    // prediction pass. Do not lose the new object's first frame.
+    g_nnbAhead = 0;
+    NNB_ZpSpawn(lamp);
+    assert(!NNB_AheadBit(a.hide, lamp) && !a.numTouched);
+    sprite[lamp] = sprite[debris] = {};
+    a.game = nullptr;
+    NNB_AheadReset();
+    g_nnbAhead = 1;
+}
+
 int main()
 {
     // Both ahead passes can preview the same shot several times between
@@ -962,6 +1006,7 @@ int main()
 
     checkComparisonBudget();
     checkDelayedAttack();
+    checkRecycledBreakable();
     checkLaunch();
     checkSkippedMovement();
     checkRetimedMovement();

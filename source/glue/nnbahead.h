@@ -396,6 +396,7 @@ typedef struct nnb_ahead_t
     // as long (a third faster than it flies, at most half).
     uint16_t movedOnMs[MAXSPRITES];
     uint8_t  hide[(MAXSPRITES + 7) >> 3];   // the match's not drawn
+    uint8_t  attached[(MAXSPRITES + 7) >> 3]; // fixed to the geometry being interpolated
     uint8_t  hitscan[(MAXSPRITES + 7) >> 3]; // impact drawn by the shot preview
     uint8_t  ours[(MAXSPRITES + 7) >> 3];   // the run's own, in the record being made
     nnb_aheadsect_t sect[NNB_AHEAD_SECTORS];
@@ -543,6 +544,15 @@ static inline void NNB_AheadSpawned(int i)
         // The next picture can be several ticks later, even without loss.
         a.born[i] = a.matchTickNow;
         a.bornPic[i] = -1;
+        // A predicted deletion hides the old occupant only. The next
+        // allocation in the match may already be visible between runs.
+        if (a.touchedSprite[i] >= 0 && (a.endSprite[i].statnum == MAXSTATUS || (a.endSprite[i].cstat & 32768)))
+        {
+            bitmap_clear(a.hide, i);
+            a.touchedSprite[i] = -1;
+            a.caughtSprite[i] = 0;
+            a.numTouched--;
+        }
         // Held, and made after: the one held has gone, and this is another
         // in its place (PowerSlave's flames, one after another: the new
         // one's hand-over from its stand-in was left out, and it leapt on by
@@ -939,8 +949,10 @@ static inline void NNB_AheadNoteWithout(nnb_ahead_t &a, int s)
 {
     if (a.game->record)
         a.game->record(s, true);
+    // Compare the original occupants only. An allocation in either
+    // simulation means the match sprite in that slot no longer exists.
     for (int i = 0; i < MAXSPRITES; i++)
-        a.hashWithout[s][i] = NNB_AheadSpriteHash(a, i);
+        a.hashWithout[s][i] = a.newIn[i] == (a.runId | (1u << 31)) ? 0 : NNB_AheadSpriteHash(a, i);
     for (int i = 0; i < numsectors; i++)
         a.sectWithout[s][i] = NNB_AheadSectHash(i);
     for (int i = 0; i < numwalls; i++)
@@ -1009,6 +1021,8 @@ static inline void NNB_AheadNoteBorn(nnb_ahead_t &a)
 static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
 {
     auto const &g = *a.game;
+    if (s == 0)
+        memset(a.attached, 0, sizeof(a.attached));
     if (g.record)
         g.record(s, false);
     int const me = g.me();
@@ -1030,14 +1044,23 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
     // after it in the list (a vase and its pieces).
     if (env)
         for (int i = 0; i < MAXSPRITES; i++)
-            if (i != me && !NNB_AheadMade(a, i) && NNB_AheadSpriteHash(a, i) != a.hashWithout[s][i]
-                && (!g.mayShow || sprite[i].statnum == MAXSTATUS || g.mayShow(i)))
+            if (i != me && (NNB_AheadMade(a, i) ? a.hashWithout[s][i] != 0
+                           : NNB_AheadSpriteHash(a, i) != a.hashWithout[s][i]
+                             && (!g.mayShow || sprite[i].statnum == MAXSTATUS || g.mayShow(i))))
                 NNB_AheadTouchSprite(a, i);
     for (int i = 0; i < MAXSPRITES; i++)
     {
         bool const made = NNB_AheadMade(a, i);
         if (i == me || (!made && NNB_ZpIsHidden(i)))
             continue;
+        // SW can reuse a broken lamp's slot for debris on the very next
+        // tick. Suppress the lamp independently of whether that debris
+        // belongs to this shot and is eligible for prediction.
+        if (s == 1 && made && a.touchedSprite[i] >= 0)
+        {
+            NNB_AheadSetBit(a.hide, i);
+            a.endSprite[i].statnum = MAXSTATUS;
+        }
         bool const alive = sprite[i].statnum != MAXSTATUS;
         bool const ours = made ? alive && NNB_AheadOrigin(a, i, me, fields) != 0 : a.touchedSprite[i] >= 0 || a.held[i] >= 0;
         if (!ours)
@@ -2963,7 +2986,10 @@ static inline void NNB_AheadKeepWay(nnb_ahead_t &a)
         // A live flight has its own presentation clock. In Blood the
         // explosion reuses the missile's slot, even while the last few
         // pictures of the missile are still being presented.
-        if (entry.flight || entry.car.valid())
+        // A vehicle and its attachments share the same interpolation.
+        // Easing each piece on its own makes it swing away in a turn.
+        if (entry.flight || entry.car.valid() ||
+            (!entry.made && (unsigned)owner < MAXSPRITES && NNB_AheadBit(a.attached, owner)))
             continue;
         int32_t const born = entry.born;
         bool first = true;
