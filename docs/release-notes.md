@@ -28,14 +28,15 @@ before 1.0.0, and every later release contains everything they had.
 - Deathmatch and team deathmatch start each life and each map with
   the intended equipment. This includes PowerSlave maps in campaign
   slots, Blood level exits and Ion Fury's alternate ammo and pockets.
-- PowerSlave respawn ankhs turn about the center of the pickup. The
-  Vienna PowerSlave maps use shareware pickups and ammo amounts.
+- PowerSlave respawn ankhs spin in place over the pickup. Berry twigs
+  now grow back when item respawn is enabled. All weapons, supplies and
+  ammo amounts on Vienna's three maps match the shareware game.
 - Redneck Rampage keeps stacked rooms consistent on clients and
   spectators. Reconnecting to a server by address is more reliable.
 - Blood accepts `-noinstancechecking` when you start a player or
   spectator alongside a dedicated server on the same Windows PC.
 
-**Update both the server and the clients to 1.0.88.** The extra slots
+**Update both the server and the clients to 1.0.89.** The extra slots
 change the multiplayer protocol. Use the same game edition and mods
 when watching a match.
 
