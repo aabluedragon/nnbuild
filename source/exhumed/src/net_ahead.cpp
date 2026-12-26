@@ -18,15 +18,21 @@
 #include "nnbnet.h"
 #include "light.h"
 #include "runlist.h"
+#include "snake.h"
 #include "nnbzeroping.h"
-
-extern short nSnakePlayer[];   // snake.cpp
 
 static bool Ahead_Save(void) { return ExNet_AheadSave(); }
 static bool Ahead_Restore(void) { return ExNet_AheadRestore(); }
 static int32_t Ahead_Tick(void) { return ExNet_AheadTickNow(); }
 static int32_t Ahead_InputEnd(void) { return ExNet_AheadInputEnd(); }
-static bool Ahead_RunTick(bool mine) { return ExNet_AheadTick(mine); }
+static bool Ahead_RunTick(bool mine)
+{
+    if (!ExNet_AheadTick(mine))
+        return false;
+    if (mine)
+        SoundPredictSnakes(ExNet_AheadTickNow());
+    return true;
+}
 
 static int Ahead_Me(void)
 {
@@ -80,7 +86,7 @@ static int Ahead_OwnerOf(int i)
     if (sprite[i].statnum == 202 && (unsigned)o < kMaxRuns && RunData[o].nRef == kRunSnake)
     {
         int const nSnake = RunData[o].nVal >> 8;
-        if (nSnake >= 0 && nSnake < 50 /* kMaxSnakes */ && (unsigned)nSnakePlayer[nSnake] < kMaxPlayers)
+        if (nSnake >= 0 && nSnake < kMaxSnakes && (unsigned)nSnakePlayer[nSnake] < kMaxPlayers)
             return PlayerList[nSnakePlayer[nSnake]].nSprite;
     }
     return o;

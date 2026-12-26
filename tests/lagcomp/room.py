@@ -5,7 +5,7 @@ start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
 Usage: room.py <file.map> [--wall|--card|--rr|--launch|--pickup|--rr-pickup|--subway|--rr-subway|--lift|--rr-lift|--fury-lift|--exhumed-lift|--sw-lift|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
-       room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire]
+       room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire|--exhumed-stairs|--exhumed-cobra]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
@@ -24,7 +24,8 @@ STARTS = [(-6000, -6000), (6000, -6000), (6000, 6000), (-6000, 6000)]
 card_test = sys.argv[2:] == ["--card"]
 fury_shots = sys.argv[2:] == ["--fury-shots"]
 exhumed_fire = sys.argv[2:] == ["--exhumed-fire"]
-contact = fury_shots or exhumed_fire or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
+exhumed_cobra = sys.argv[2:] == ["--exhumed-cobra"]
+contact = fury_shots or exhumed_fire or exhumed_cobra or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
 pit = sys.argv[2:] == ["--fury-pit"]
 wall_test = card_test or contact or pit or sys.argv[2:] == ["--wall"]
 pickup = sys.argv[2:] in (["--pickup"], ["--rr-pickup"])
@@ -45,6 +46,9 @@ elif wall_test:
     if exhumed_fire:
         # Inside flamethrower range and beyond reach of the starting sword.
         STARTS = [(-700, 0), (700, 0)]
+    if exhumed_cobra:
+        # A wall 7,600 units away, in earshot even after three recoils.
+        STARTS = [(2400, -768), (2400, 768)]
 APLAYER, CHAINGUNSPRITE, AMMO, BATTERYAMMO = 1405, 22, 40, 41
 FLOOR, CEILING, WALL = 0, -(160 << 8), 0
 if rr_test:
@@ -66,6 +70,31 @@ def sprite(x, y, picnum, ang=0, sect=0, lotag=0, z=FLOOR, hitag=0):
     # x, y, z, cstat, picnum, shade, pal, clipdist, filler, xrepeat, yrepeat,
     # xoffset, yoffset, sectnum, statnum, ang, owner, xvel, yvel, zvel, lotag, hitag, extra
     return struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, z, 0, picnum, 0, 0, 32, 0, 32, 32, 0, 0, sect, 0, ang, -1, 0, 0, 0, lotag, hitag, -1)
+
+if sys.argv[2:] == ["--exhumed-stairs"]:
+    # A straight run up and back down. Cross it in both directions
+    # without turning. Each step is shorter than three ticks at full speed.
+    floors = [-(13 - abs(13 - i)) * 2048 for i in range(27)]
+    xs = [-3500] + [2304 + i * 512 for i in range(26)] + [17800]
+    CEILING = min(floors) - (192 << 8)
+    out = struct.pack("<iiiihhH", 7, 0, -768, FLOOR - (40 << 8), 0, 0, len(floors))
+    walls = []
+    for i, floor in enumerate(floors):
+        out += sector(i * 4, floor=floor)
+        portals = {}
+        if i > 0:
+            portals[3] = (4*i - 3, i - 1)
+        if i + 1 < len(floors):
+            portals[1] = (4*i + 7, i + 1)
+        corners = [(xs[i], -3072), (xs[i+1], -3072), (xs[i+1], 3072), (xs[i], 3072)]
+        for j, (x, y) in enumerate(corners):
+            walls.append(wall(x, y, i*4 + (j+1)%4, *portals.get(j, ())))
+    sprites = [sprite(0, y, 0, lotag=tag) for y in (-768, 768) for tag in (62, 28)]
+    out += struct.pack("<H", len(walls)) + b"".join(walls)
+    out += struct.pack("<H", len(sprites)) + b"".join(sprites)
+    with open(sys.argv[1], "wb") as file:
+        file.write(out)
+    sys.exit(0)
 
 if sys.argv[2:] in (["--lift"], ["--rr-lift"], ["--fury-lift"], ["--sw-lift"], ["--exhumed-lift"]):
     # Stay in the middle and press Use twice. One stop is at the floor of
@@ -167,6 +196,8 @@ for n, (x, y) in enumerate(STARTS):
     if contact:
         if sys.argv[2] == "--sw-contact":
             sprites.append(sprite(x, y, 2307, ang=n * 1024, lotag=n, hitag=42))  # ST1, multiplayer start
+        elif exhumed_cobra:
+            sprites += [sprite(x, y, 0, lotag=tag) for tag in (62, 32)]
         elif exhumed_fire or sys.argv[2] == "--exhumed-contact":
             sprites.append(sprite(x, y, 0, ang=n * 1024, lotag=62))
         else:

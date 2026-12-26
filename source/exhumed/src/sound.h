@@ -118,6 +118,8 @@ extern short StaticSound[];
 
 
 void UpdateSounds();
+void SoundPredictSnakes(int32_t tick);
+void SoundUpdateSnakes();
 void UpdateCreepySounds();
 
 void InitFX();

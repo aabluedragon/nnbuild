@@ -748,6 +748,7 @@ static void DrawView_(int smoothRatio);
 void DrawView(int smoothRatio)
 {
     NNB_AheadDrawBegin(ExNet_OwnSmooth(smoothRatio));
+    SoundUpdateSnakes();
     DrawView_(smoothRatio);
     NNB_AheadDrawEnd();
 }

@@ -37,10 +37,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "trigdat.h"
 #include "gun.h"
 #include "save.h"
+#include "nnbnet.h"
 #include <string.h>
 #include <assert.h>
-
-#define kMaxSnakes  50
 
 int nSnakeCount = 0;
 int nSnakesFree;
@@ -265,7 +264,10 @@ int BuildSnake(short nPlayer, short zVal)
             }
         }
 
-        D3PlayFX(StaticSound[kSoundCobraSprite], var_24);
+        // The predicting client follows its own snake in SoundUpdateSnakes.
+        // Starting its delayed copy here would replay the rattle on impact.
+        if (nPlayer != nLocalPlayer || !ExNet_AsyncPlayer())
+            D3PlayFX(StaticSound[kSoundCobraSprite], var_24);
     }
 
     return nSnake;

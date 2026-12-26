@@ -741,114 +741,61 @@ void clipwall()
 
 }
 
-void BuildNear(int x, int y, int walldist, int nSector)
+// The player starts to climb a nearby floor before their centre crosses
+// the step. Prediction needs the same search order and radius, with its own
+// scratch list so the view cannot change the contents of the next snapshot.
+static int BuildNear(int x, int y, int walldist, short start, short *nearby)
 {
-    NearSector[0] = nSector;
-    NearCount = 1;
-
-    int i = 0;
-
-    while (i < NearCount)
+    vec2_t pos = { x, y };
+    nearby[0] = start;
+    int count = 1;
+    for (int i = 0; i < count; ++i)
     {
-        short nSector = NearSector[i];
-
-        short nWall = sector[nSector].wallptr;
-        short nWallCount = sector[nSector].wallnum;
-
-        while (1)
+        auto const &s = sector[nearby[i]];
+        for (int w = s.wallptr; w < s.wallptr + s.wallnum; ++w)
         {
-            nWallCount--;
-            if (nWallCount < 0)
-            {
-                i++;
-                break;
-            }
-
-            short nNextSector = wall[nWall].nextsector;
-
-            if (nNextSector >= 0)
-            {
-                int j = 0;
-                for (; j < NearCount; j++)
-                {
-                    // loc_14F4D:
-                    if (nNextSector == NearSector[j])
-                        break;
-                }
-
-                if (j >= NearCount)
-                {
-                    vec2_t pos = { x, y };
-                    if (clipinsidebox(pos, nWall, walldist))
-                    {
-                        NearSector[NearCount] = wall[nWall].nextsector;
-                        NearCount++;
-                    }
-                }
-            }
-
-            nWall++;
+            short const next = wall[w].nextsector;
+            if ((unsigned)next >= (unsigned)numsectors || next >= kMaxSectors || !clipinsidebox(pos, w, walldist))
+                continue;
+            int j = 0;
+            while (j < count && nearby[j] != next)
+                ++j;
+            if (j == count)
+                nearby[count++] = next;
         }
     }
+    return count;
 }
 
-int BelowNear(short nSprite)
+template <typename Sprite>
+static int BelowNear(Sprite &moving, int floorHit, int count, short const *nearby, short &floorSector)
 {
-    short nSector = sprite[nSprite].sectnum;
-    int z = sprite[nSprite].z;
-
-    int var_24, z2;
-
-    if ((lohit & 0xC000) == 0xC000)
+    short sect = moving.sectnum;
+    bool const onSprite = (floorHit & 0xC000) == 0xC000;
+    int z = onSprite ? sprite[floorHit & 0x3FFF].z : sector[sect].floorz + SectDepth[sect];
+    if (!onSprite)
     {
-        var_24 = lohit & 0xC000;
-        z2 = sprite[lohit & 0x3FFF].z;
-    }
-    else
-    {
-        var_24 = 0x20000;
-        z2 = sector[nSector].floorz + SectDepth[nSector];
-
-        if (NearCount > 0)
+        for (int i = 0; i < count; ++i)
         {
-            short edx;
+            short below = nearby[i];
+            while (SectBelow[below] >= 0)
+                below = SectBelow[below];
 
-            for (int i = 0; i < NearCount; i++)
+            int const floor = sector[below].floorz + SectDepth[below];
+            int const rise = moving.z - floor;
+            if (rise > 0 && rise <= 5120)
             {
-                int nSect2 = NearSector[i];
-
-                while (nSect2 >= 0)
-                {
-                    edx = nSect2;
-                    nSect2 = SectBelow[nSect2];
-                }
-
-                int ecx = sector[edx].floorz + SectDepth[edx];
-                int eax = ecx - z;
-
-                if (eax < 0 && eax >= -5120)
-                {
-                    z2 = ecx;
-                    nSector = edx;
-                }
+                z = floor;
+                sect = below;
             }
         }
     }
-
-    if (z2 < sprite[nSprite].z)
-    {
-        sprite[nSprite].z = z2;
-        overridesect = nSector;
-        sprite[nSprite].zvel = 0;
-
-        bTouchFloor = kTrue;
-
-        return var_24;
-    }
-    else
-    {
+    if (z >= moving.z)
         return 0;
-    }
+    moving.z = z;
+    moving.zvel = 0;
+    floorSector = sect;
+    return onSprite ? 0xC000 : 0x20000;
 }
 
 static int32_t KexNoStanding_Filter(int16_t nSector, void *userdata)
@@ -1221,10 +1168,25 @@ static int movespritez(short nSprite, Sprite *pSprite, int z, int height, int cl
     pSprite->cstat = cstat; // restore cstat
     pSprite->z = ebp;
 
-    if (!predicting && pSprite->statnum == 100)
+    if (pSprite->statnum == 100)
     {
-        BuildNear(pSprite->x, pSprite->y, clipdist + (clipdist / 2), pSprite->sectnum);
-        nRet |= BelowNear(nSprite);
+        static short predictedNear[kMaxSectors];
+        short *const nearby = predicting ? predictedNear : NearSector;
+        int const count = BuildNear(pSprite->x, pSprite->y, clipdist + clipdist / 2, pSprite->sectnum, nearby);
+        if (!predicting)
+            NearCount = count;
+        short floorSector;
+        if (int const step = BelowNear(*pSprite, floorHit, count, nearby, floorSector))
+        {
+            nRet |= step;
+            if (predicting)
+                *predictedGround = true;
+            else
+            {
+                overridesect = floorSector;
+                bTouchFloor = kTrue;
+            }
+        }
     }
 
     return nRet;
@@ -1393,7 +1355,7 @@ bool PredictMoveSpriteZ(int nSprite, uspritetype &moving, int height)
     int const deltaZ = moving.zvel;
     moving.zvel = min<int>(moving.zvel, 8192);
     bool grounded = false;
-    movespritez(nSprite, &moving, deltaZ, height, 0, false, &grounded);
+    movespritez(nSprite, &moving, deltaZ, height, (int8_t)moving.clipdist << 2, false, &grounded);
     return grounded;
 }
 

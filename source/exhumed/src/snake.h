@@ -27,6 +27,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "aistuff.h"
 
 #define kSnakeSprites	8 // or rename to kSnakeParts?
+#define kMaxSnakes 50
 
 // 32bytes
 struct Snake
@@ -54,6 +55,7 @@ struct Snake
 };
 
 extern Snake SnakeList[];
+extern short nSnakePlayer[kMaxSnakes];
 
 void InitSnakes();
 short GrabSnake();

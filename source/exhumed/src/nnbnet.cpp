@@ -165,6 +165,9 @@ static nnb_predictview_t s_viewLast;
 static vec3_t s_lastBodyPosition;
 static int16_t s_lastBodySector;
 static bool s_viewLastValid;
+// The shared prediction window advances even on idle ticks, when no
+// simulation ran. Only use impulses the simulation actually recorded.
+static int32_t s_pushThrough = -1;
 
 static uint32_t    s_netTick;        // next tick to simulate
 static uint32_t    s_sendTick;       // next tick to publish local input for
@@ -673,6 +676,7 @@ int g_exItemsRespawn;
 // The count of ticks starts again at 0 (a level, a player taken in).
 static void ExNet_AsyncReset(void)
 {
+    s_pushThrough = -1;
     s_viewLastValid = false;
     NNB_PredictEaseStop(&s_viewEase);
     s_cameraGap = {};
@@ -1230,6 +1234,9 @@ extern short nActionEyeLevel[];
 // Where the view's walking put us after each of our inputs the match has not
 // run (ExNet_PredictWalk), for our weapon run ahead of the match.
 static ExNetPlace s_ownPlace[EXNET_RINGSIZ];
+// Impulse at the start of each tick already run with our local inputs.
+// The staff fires during MoveWeapons, after the player moved that tick.
+static vec2_t s_aheadPush[EXNET_RINGSIZ];
 static uint32_t s_ownPlaceFrom, s_ownPlaceEnd;
 
 // Testing aid (NNB_ASYNCLOG): where the view put us after each of our inputs,
@@ -1292,6 +1299,7 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
     int32_t eye = eyelevel[nPlayer];
     int32_t eyeAim = nActionEyeLevel[clamp(action, 0, 20)];
     bool const alive = PlayerList[nPlayer].nHealth > 0;
+    vec2_t push = { nXDamage[nPlayer], nYDamage[nPlayer] };
     for (int32_t k = 0; k < pending; k++)
     {
         if (k == pending - 1)
@@ -1305,6 +1313,14 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
         if ((SectFlag[p.sectnum] & kSectUnderwater) || sector[p.sectnum].floorz < p.z)
             dx >>= 1, dy >>= 1;
         bool const grounded = PredictMoveSpriteZ(nSprite, p, height);
+        // movesprite adds recoil after the water slowdown. The weapon's
+        // kick and any knockback decay only on landing or in water.
+        int32_t const tick = (int32_t)(s_netTick + k);
+        if (k && tick <= s_pushThrough && g_nnbAheadState && g_nnbAheadState->runFrom >= 0
+            && tick > g_nnbAheadState->runFrom && tick <= g_nnbAheadState->runTo)
+            push = s_aheadPush[tick & EXNET_RINGMASK];
+        dx += push.x;
+        dy += push.y;
         uspritetype const beforeWalk = p;
         KexWall_ClipBegin(nSprite, CLIPMASK0);
         clipmove_old(&p.x, &p.y, &p.z, &p.sectnum, dx, dy, clipDist, height, step, CLIPMASK0);
@@ -1317,6 +1333,9 @@ static int ExNet_PredictWalk(ExNetPlace *prev, ExNetPlace *cur)
         if (!PlayerList[nPlayer].bIsMummified)
         {
             bool const underwater = SectFlag[p.sectnum] & kSectUnderwater;
+            int const decay = (int)underwater + (int)grounded;
+            push.x /= 1 << decay;
+            push.y /= 1 << decay;
             if (in.buttons & kButtonJump)
             {
                 p.zvel = PlayerJumpVelocity(nPlayer, p.zvel, underwater, grounded, crouched);
@@ -5074,6 +5093,11 @@ bool ExNet_AheadTick(bool mine)
     }
     GameMoveAhead();
     s_netTick++;
+    if (mine && (unsigned)nLocalPlayer < kMaxPlayers)
+    {
+        s_pushThrough = (int32_t)s_netTick;
+        s_aheadPush[s_netTick & EXNET_RINGMASK] = { nXDamage[nLocalPlayer], nYDamage[nLocalPlayer] };
+    }
     return levelnew < 0;
 }
 

@@ -40,6 +40,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "kexbreak.h"
 #include "random.h"
 #include "snake.h"
+#include "runlist.h"
 #include "trigdat.h"
 #include "sequence.h"
 #include "cd.h"
@@ -1151,6 +1152,100 @@ void PlayGameOverSound(void)
 int soundx, soundy, soundz;
 short soundsect;
 
+// A loop needs a live source until it stops. A projectile that only exists
+// in the prediction cannot use a real sprite index yet. Keep the local
+// player's snake heads by snake slot, including an empty set after impact.
+struct CobraSounds
+{
+    struct { vec3_t pos; int16_t sect; } head[kMaxSnakes];
+    uint64_t active;
+
+    void capture()
+    {
+        active = 0;
+        for (int i = headspritestat[202]; i >= 0; i = nextspritestat[i])
+        {
+            auto const &s = sprite[i];
+            if ((unsigned)s.owner >= kMaxRuns || RunData[s.owner].nRef != kRunSnake)
+                continue;
+            int const n = RunData[s.owner].nVal >> 8;
+            if ((unsigned)n >= kMaxSnakes || SnakeList[n].nSprites[0] != i || nSnakePlayer[n] != nLocalPlayer)
+                continue;
+            head[n] = { { s.x, s.y, s.z }, s.sectnum };
+            active |= uint64_t(1) << n;
+        }
+    }
+};
+static_assert(kMaxSnakes <= 64, "cobra sound mask");
+static CobraSounds s_aheadCobras;
+static int32_t s_cobraTick = -1;
+static uint64_t s_cobraActive;
+
+void SoundPredictSnakes(int32_t tick)
+{
+    // Sample only. The comparison and replay ticks never touch the mixer.
+    s_aheadCobras.capture();
+    s_cobraTick = tick;
+}
+
+void SoundUpdateSnakes()
+{
+    bool const client = dig && SoundToggle && ExNet_AsyncPlayer();
+    if (!client && !s_cobraActive)
+        return;
+
+    // Use the last completed run that supplies this picture. Fall back to
+    // the match when projectile prediction is off, reset or overtaken.
+    CobraSounds match;
+    bool const predicted = client && (NNB_ZpShown() & NNB_ZPF_PROJECTILES)
+        && g_nnbAheadState && g_nnbAheadState->runFrom >= 0
+        && g_nnbAheadState->runTo == s_cobraTick && s_cobraTick >= ExNet_PresentationTick();
+    if (client && !predicted)
+        match.capture();
+    auto const &sources = predicted ? s_aheadCobras : match;
+    uint64_t const active = client ? sources.active : 0;
+    if (!active && !s_cobraActive)
+        return;
+    // As in single-player, a voice that has faded out of earshot or was
+    // replaced on a busy mixer does not restart halfway through its flight.
+    uint64_t starting = active & ~s_cobraActive;
+    s_cobraActive = active;
+    static bool const log = Bgetenv("NNB_SOUNDLOG") && Batoi(Bgetenv("NNB_SOUNDLOG")) > 1;
+    int const sound = StaticSound[kSoundCobraSprite];
+    // -1 is an ordinary sound at a point. Reserve -2 and below for the
+    // moving sources so a delayed sprite deletion cannot stop a later shot.
+    for (auto &a : sActiveSound)
+    {
+        int const n = -2 - a.nSprite;
+        if ((unsigned)n >= kMaxSnakes || a.nSound != sound || !FX_SoundValidAndActive(a.hFX))
+            continue;
+        uint64_t const bit = uint64_t(1) << n;
+        if (!(active & bit))
+        {
+            if (log)
+                LOG_F(INFO, "Cobra sound: stop %d", n);
+            FX_StopSound(a.hFX);
+            continue;
+        }
+        auto const &h = sources.head[n];
+        a.x = h.pos.x;
+        a.y = h.pos.y;
+        a.z = h.pos.z;
+        a.nSector = h.sect;
+    }
+    for (int n = 0; starting; ++n, starting >>= 1)
+        if (starting & 1)
+        {
+            auto const &h = sources.head[n];
+            soundx = h.pos.x;
+            soundy = h.pos.y;
+            soundz = h.pos.z;
+            soundsect = h.sect;
+            if (PlayFX2(sound, -2 - n) >= 0 && log)
+                LOG_F(INFO, "Cobra sound: start %d (%s)", n, predicted ? "predicted" : "match");
+        }
+}
+
 short PlayFX2(unsigned short nSound, short nSprite)
 {
     if (!SoundToggle)
@@ -1163,6 +1258,10 @@ short PlayFX2(unsigned short nSound, short nSprite)
         int const i = nSprite >= 0 ? (nSprite & 0xfff) : -1;
         if (g_nnbAhead)
         {
+            // The one-shot queue falls back to a fixed point when the
+            // predicted sprite is absent. Nothing could ever stop a loop.
+            if ((nSound & 0x1ff) < kMaxSounds && SoundIsLoop(nSound & 0x1ff))
+                return -1;
             if (i >= 0)
                 NNB_AheadHeard(SoundAheadKey(nSound, nSprite), i, sprite[i].x, sprite[i].y, sprite[i].z, sprite[i].sectnum);
             else
@@ -1296,6 +1395,8 @@ short PlayFX2(unsigned short nSound, short nSprite)
             vdi = v28;
     }
 
+    if (!vdi)
+        return -1;
     if (FX_SoundValidAndActive(vdi->hFX))
     {
         FX_StopSound(vdi->hFX);
@@ -1524,6 +1625,8 @@ void StopAllSounds(void)
 {
     if (g_nnbAhead)   // NNBuild: (as StopSpriteSound)
         return;
+    s_cobraActive = 0;
+    s_cobraTick = -1;
     KexTactile_StopAll();
     if (!dig)
         return;

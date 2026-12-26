@@ -86,9 +86,6 @@ int KexTossBouncyCreatureChunk(int nVal, int nPic, KexTossBounceSound sound);
 // the hidden save/reload regression probe.
 int KexTossOverflowCount(void);
 
-void BuildNear(int x, int y, int walldist, int nSector);
-int BelowNear(short nSprite);
-
 int PlotCourseToSprite(int nSprite1, int nSprite2);
 // KEX contact radii in twice-Build-XY units. The doubled representation keeps
 // the remaster player puppet's authored 95.25-unit radius exact at WORLD=6.

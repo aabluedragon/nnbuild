@@ -91,3 +91,18 @@ bytes after it, which held what was left of the file's own name
 full game ended at start with "Unable to open sound"; the demo, which may
 miss sounds, played on without them. The other tests here did not see it: a
 host without a window loads no sounds at all.
+
+## Multiplayer stairs and cobra staff
+
+The stairs test walks up and down a flight in both directions. It checks
+the phase and size of the weapon swing as the player crosses each step.
+The cobra test fires the staff three times at a wall. It checks that each
+shot has one audible flight, that the loop stops on impact and that a kick
+doesn't repeat once the 256-tick input history wraps.
+
+```sh
+export NNB_DATA=$HOME/dev/build247/data PR_DELAYS="0 60 100" PR_JITTER=8
+PR_SCRIPT=stairs bash tests/sw/prediction.sh exhumed
+PR_SCRIPT=cobra bash tests/sw/prediction.sh exhumed
+PR_SCRIPT=cobra PR_HOSTOPT=--zeroping=off bash tests/sw/prediction.sh exhumed
+```
