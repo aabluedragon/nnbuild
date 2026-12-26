@@ -488,8 +488,7 @@ void DrawRegenerateMarkers()
             marker.owner = nSprite;
             marker.picnum = GetAnkhPicnum();
             marker.xrepeat = marker.yrepeat = NNB_IconRepeat(marker.picnum);
-            marker.cstat = CSTAT_SPRITE_ALIGNMENT_WALL;
-            marker.ang = ((int(totalclock) & 255) << 3);
+            NNB_SpinIcon(marker);
             marker.shade = -16;
         }
         nSprite = item.ang;
