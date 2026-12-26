@@ -8049,7 +8049,7 @@ static bool pAttackViewActive(PLAYERp pp, int weapon)
     return pPanelAttacks(&attackView.panel, attackView.attacking) || pMatchAttacks(pp, weapon);
 }
 
-void InventoryBarUpdatePosition(PLAYERp pp);   // inv.cpp
+vec2_t InventoryBarPosition(int index, bool selection);   // inv.cpp
 
 void
 pDisplaySprites(PLAYERp pp)
@@ -8071,19 +8071,11 @@ pDisplaySprites(PLAYERp pp)
     if (localView)
         PredictWeaponFrame(pp);
 
-    // NNBuild: the row of items marks this player's own choice at once
-    // (PredictInventoryNum); the match's place of the mark is put back after.
-    struct InvMark
-    {
-        PLAYERp pp; short keep; bool moved;
-        InvMark(PLAYERp p) : pp(p), keep(p->InventoryNum), moved(false)
-        {
-            short const shown = PredictInventoryNum(p);
-            if (shown != keep && p->InventorySelectionBox && p->InventoryBarTics)
-                p->InventoryNum = shown, InventoryBarUpdatePosition(p), moved = true;
-        }
-        ~InvMark() { if (moved) pp->InventoryNum = keep, InventoryBarUpdatePosition(pp); }
-    } const invMark(pp);
+    // A snapshot can restore the host's choice of HUD size even between
+    // two draws of the same tick. Resolve every icon against the local
+    // viewport without modifying the replicated panel list or selection.
+    bool const layoutInventory = CommEnabled && pp->InventoryBarTics && !DrawBeforeView;
+    int const shown = layoutInventory ? PredictInventoryNum(pp) : -1;
     auto &view = switchView[1];
     bool const switching = localView && u && view.count && view.tick > (int32_t)movefifoplc
         && view.tick == NNB_Ahead().runTo && (view.weapon != u->WeaponNum || pSwitchAnimation(pp))
@@ -8140,6 +8132,24 @@ pDisplaySprites(PLAYERp pp)
         }
         else if (projected)
             pSwitchPosition(psp, x, y);
+        else if (layoutInventory && TEST(psp->flags, PANF_STATUS_AREA))
+        {
+            bool const mark = psp == pp->InventorySelectionBox;
+            int item = 0;
+            if (!mark)
+                while (item < MAX_INVENTORY && pp->InventorySprite[item] != psp)
+                    ++item;
+            if (mark || item < MAX_INVENTORY)
+            {
+                vec2_t const point = InventoryBarPosition(mark ? shown : item, mark);
+                x = point.x;
+                y = point.y;
+                static bool const invLog = getenv("NNB_INVLOG") != nullptr;
+                if (invLog && localView && item == 0)
+                    fprintf(stderr, "inventory: tick %d hud %d %s %d at %d,%d stored %d,%d\n",
+                        (int)movefifoplc, gs.BorderNum, mark ? "mark" : "row", shown, x, y, psp->x, psp->y);
+            }
+        }
         else if (!DrawBeforeView)
             PredictWeaponBob(psp, &x, &y);
         // initilize pal here - jack with it below

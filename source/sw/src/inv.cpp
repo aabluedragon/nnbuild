@@ -187,11 +187,18 @@ PanelInvTestSuicide(PANEL_SPRITEp psp)
     }
 }
 
+// Inventory positions belong to the viewport, not to the server's HUD.
+vec2_t InventoryBarPosition(int index, bool selection)
+{
+    int const pad = selection ? 5 : 0;
+    return { InventoryBarXpos[gs.BorderNum] + index * INVENTORY_ICON_WIDTH - pad,
+             InventoryBarYpos[gs.BorderNum] - pad };
+}
+
 PANEL_SPRITEp
 SpawnInventoryIcon(PLAYERp pp, short InventoryNum)
 {
     PANEL_SPRITEp psp;
-    short x,y;
 
     // check invalid value
     ASSERT(InventoryNum < MAX_INVENTORY);
@@ -204,9 +211,8 @@ SpawnInventoryIcon(PLAYERp pp, short InventoryNum)
     if (!InventoryData[InventoryNum].State)
         return NULL;
 
-    x = InventoryBarXpos[gs.BorderNum] + (InventoryNum*INVENTORY_ICON_WIDTH);
-    y = InventoryBarYpos[gs.BorderNum];
-    psp = pSpawnSprite(pp, InventoryData[InventoryNum].State, PRI_FRONT, x, y);
+    vec2_t const pos = InventoryBarPosition(InventoryNum, false);
+    psp = pSpawnSprite(pp, InventoryData[InventoryNum].State, PRI_FRONT, pos.x, pos.y);
     pp->InventorySprite[InventoryNum] = psp;
 
     psp->x1 = 0;
@@ -929,30 +935,19 @@ void KillInventoryBar(PLAYERp pp)
     KillPlayerIcon(&pp->InventorySelectionBox);
 }
 
-// In case the BorderNum changes - move the postions
+// Icons can already have been removed on the tick a player dies.
 void InventoryBarUpdatePosition(PLAYERp pp)
 {
-    short inv = 0;
-    short x,y;
-    INVENTORY_DATAp id;
-
-    x = InventoryBarXpos[gs.BorderNum] + (pp->InventoryNum * INVENTORY_ICON_WIDTH);
-    y = InventoryBarYpos[gs.BorderNum];
-
-    pp->InventorySelectionBox->x = x - 5;
-    pp->InventorySelectionBox->y = y - 5;
-
-    // Explanation of pointer check: If inventory bar is shown just
-    // before player kill, pointer may be nullified via KillAllPanelInv.
-    for (id = InventoryData; id->Name; id++, inv++)
-        if (pp->InventorySprite[inv])
+    auto place = [](PANEL_SPRITEp sprite, vec2_t point) {
+        if (sprite)
         {
-            x = InventoryBarXpos[gs.BorderNum] + (inv * INVENTORY_ICON_WIDTH);
-            y = InventoryBarYpos[gs.BorderNum];
-
-            pp->InventorySprite[inv]->x = x;
-            pp->InventorySprite[inv]->y = y;
+            sprite->x = point.x;
+            sprite->y = point.y;
         }
+    };
+    place(pp->InventorySelectionBox, InventoryBarPosition(pp->InventoryNum, true));
+    for (int i = 0; i < MAX_INVENTORY; ++i)
+        place(pp->InventorySprite[i], InventoryBarPosition(i, false));
 }
 
 void InventoryUse(PLAYERp pp)

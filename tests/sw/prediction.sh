@@ -44,6 +44,7 @@
 #   PR_BUSY     1: the host plays too and walks about (see script())
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
+#               inventory (SW, browse with a different HUD size from the host),
 #               switch (full SW.GRP, pickup lifetime and weapon switch response),
 #               hud (Ion Fury with a different HUD size from the host),
 #               furyshots (Ion Fury player impacts with autoaim off),
@@ -130,6 +131,10 @@ script() { # first game
     fi
     if [[ ${PR_SCRIPT:-keys} == hud ]]; then
         echo "s14 waitview s1 key:H s2 key:J s5"
+        return
+    fi
+    if [[ ${PR_SCRIPT:-keys} == inventory ]]; then
+        echo "waitview s1 type:] s.6 type:] s.6 type:[ s.6 type:[ s4"
         return
     fi
     if [[ ${PR_SCRIPT:-keys} == switch ]]; then
@@ -233,6 +238,10 @@ script() { # first game
     echo "$out s60"
 }
 SECONDS_RUN=${PR_SECONDS:-111}
+if [[ ${PR_SCRIPT:-keys} == inventory ]]; then
+    [[ $which == sw && $ROLE == player ]] || { echo "Use PR_SCRIPT=inventory with sw"; exit 2; }
+    SECONDS_RUN=${PR_SECONDS:-15}
+fi
 if [[ ${PR_SCRIPT:-keys} == furyshots ]]; then
     [[ $which == ionfury && $ROLE == player ]] || { echo "Use PR_SCRIPT=furyshots with ionfury"; exit 2; }
     SECONDS_RUN=${PR_SECONDS:-32}
@@ -369,6 +378,11 @@ run() { # game delay
     local hostenv=() hostkeys=() playerenv=() playerkeys=()
     local -n menv="${me}env" mkeys="${me}keys"
     menv=(NNB_VIEWTRACE="$T/trace.txt" NNB_KEYLOG="$T/keys.txt")
+    if [[ ${PR_SCRIPT:-keys} == inventory ]]; then
+        printf '[Options]\nBorderNum = 2\n' > "$T/host/voidsw.cfg"
+        printf '[Options]\nBorderNum = 0\n' > "$T/player/voidsw.cfg"
+        playerenv+=(NNB_INVLOG=1)
+    fi
     if [[ ${PR_SCRIPT:-keys} == history ]]; then menv+=(NNB_QUOTELOG=1 NNB_STREAMLOG=1); fi
     if [[ ${PR_SCRIPT:-keys} == hud ]]; then
         printf '[Screen Setup]\nScreenSize = 8\n' > "$T/player/nnbuild.cfg"
@@ -711,6 +725,20 @@ run() { # game delay
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" "${checks[@]}" || return 1
     elif [[ ${PR_SCRIPT:-keys} == card ]]; then
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" --card || return 1
+    elif [[ ${PR_SCRIPT:-keys} == inventory ]]; then
+        if ! awk '/^inventory: tick / {
+            if ($5 != 0) bad++
+            if ($6 == "row") { if ($9 != "110,172") bad++; rows++ }
+            if ($6 == "mark") {
+                if ($9 != (105 + 28 * $7) ",167") bad++
+                if (!marks++ || $7 != prev) path = path $7
+                prev = $7
+            }
+        } END { print rows, "inventory rows, selection:", path, "bad positions:", bad+0
+                exit !(rows > 4 && rows == marks && path ~ /1210/ && !bad) }' "$T/player/out.txt"; then
+            echo "FAIL Shadow Warrior inventory row or selection, see $T" >&2
+            return 1
+        fi
     elif [[ ${PR_SCRIPT:-keys} == switch ]]; then
         python3 -I "$HERE/switch.py" "$T" || return 1
     elif [[ ${PR_SCRIPT:-keys} == furyshots ]]; then
