@@ -217,6 +217,9 @@ void FillWeapons(short nPlayer)
     }
 }
 
+static uint8_t s_manacleTicks[kMaxPlayers];
+static uint8_t s_manacleCharge[kMaxPlayers];
+
 void ResetPlayerWeapons(short nPlayer)
 {
     for (int i = 0; i < kMaxWeapons; i++)
@@ -229,7 +232,11 @@ void ResetPlayerWeapons(short nPlayer)
     PlayerList[nPlayer].nWeaponFrame = 0;
 
     nPlayerGrenade[nPlayer] = -1;
-    nPlayerWeapons[nPlayer] = 0x1; // turn on bit 1 only
+    nPlayerWeapons[nPlayer] = 1 << kWeaponSword;
+    nPlayerOldWeapon[nPlayer] = kWeaponSword;
+    nPistolClip[nPlayer] = 6;
+    nPlayerClip[nPlayer] = 0;
+    s_manacleTicks[nPlayer] = s_manacleCharge[nPlayer] = 0;
 }
 
 void InitWeapons()
@@ -243,8 +250,6 @@ void InitWeapons()
 #define KEX_MANACLE_AMMO        6
 #define KEX_MANACLE_CHARGE_TICKS 12
 #define KEX_MANACLE_MAX_CHARGE  8
-static uint8_t s_manacleTicks[kMaxPlayers];
-static uint8_t s_manacleCharge[kMaxPlayers];
 int KexManacle_LastShot;        // bolts fired by the last release, for the self-test
 
 // A_HitScan gives M60 a RFloatVal(0.0416) roll around both player-view axes.

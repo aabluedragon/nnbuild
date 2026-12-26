@@ -30,6 +30,7 @@ extern short airpages;
 
 void RefreshStatus();
 void InitStatus();
+void ResetStatusInventory();
 void UnMaskStatus();
 void MaskStatus();
 void LoadStatus();

@@ -9,6 +9,13 @@ coming back. Linux only. Nothing here runs as part of the build.
 | --- | --- |
 | `latejoin.sh` | Starts a host and three players, lets two of them join the running match, makes one leave and come back, and checks the logs and screenshots. |
 
+Use `python3 tests/exhumed/loadout.py` with the same `NNB_BIN` and
+`NNB_EX_DATA` to test deathmatch across two campaign slots. A player
+collects a revolver, an ammo belt, a heart, magic and a key before the host
+switches to an empty map. The test checks the actual inventory at spawn.
+Use `WEAPON=4 tests/lagcomp/exhumed.sh` with `NNB_DATA` for the same check
+after two kills, before the victim can pick up a dropped weapon.
+
 The key presses come from `tests/menus/sdlkeys.c`; `latejoin.sh` builds it
 (it needs `sdl2-config`).
 

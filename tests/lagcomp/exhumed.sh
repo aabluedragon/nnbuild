@@ -102,13 +102,18 @@ run() {   # on|off
     lagcomp_finish_links
     if [[ ${WEAPON:-3} == 4 ]]; then
         local victim="$T/target/out.txt" attacker="$T/shooter/out.txt"
+        # Check the first spawn after death, before nearby dropped weapons
+        # can be picked up again. The same arena supplies real items at both starts.
+        grep -aqE 'life: before map [0-9]+ weapons 3 ammo 66 items 1 selected 0 magic 100 keys 4096 clips 6,60' "$victim" &&
+        ! grep -a 'life: spawn ' "$victim" | grep -qv 'weapons 1 ammo 0 items 0 selected -1 magic 0 keys 0 clips 6,0' &&
+        [[ $(grep -ac 'life: spawn ' "$victim") -ge 3 ]] &&
         grep -aqE 'life: use action (17|18) weapon 9 mummy 0 score 0' "$victim" &&
         [[ $(grep -acE 'life: respawn hp [1-9][0-9]* weapon [0-7] mummy 0 score 0' "$victim") -ge 2 ]] &&
         grep -aqE 'life: score 2$' "$attacker" &&
         ! grep -aqE 'life: .*mummy 1|life: .*score -' "$victim" &&
         ! grep -aiqE "$SYNCRE" "$T"/*/out.txt ||
             { echo "FAIL delayed fire kill or respawn ($T)"; exit 1; }
-        echo "PASS two delayed fire kills credited to the shooter and two healthy respawns ($T)"
+        echo "PASS two delayed fire kills credited to the shooter and two respawns with fresh inventories ($T)"
         return
     fi
     # shots, hits, the sum of how old the views were, shots with players put back

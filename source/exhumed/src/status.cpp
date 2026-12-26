@@ -200,15 +200,20 @@ void InitStatus()
     healthperline = 800 / nMeterRange;
     nAirFrames = SeqSize[nStatusSeqOffset + 133];
     airperline = 100 / nAirFrames;
-    nCounter   = 0;
-    nCounterDest = 0;
-
-    memset(nDigit, 0, sizeof(nDigit));
-
-    SetCounter(0);
+    ResetStatusInventory();
     SetHealthFrame(0);
     SetMagicFrame();
+    statusx    = xdim - 320;
+    textpages  = 0;
+    message_timer = 0;
+    statusy = ydim - 200;
+}
 
+// The classic bar retains the last frame of key and item animations. Drop
+// them on a new life without throwing away messages from the match.
+void ResetStatusInventory()
+{
+    SetCounterImmediate(0);
     for (int i = 0; i < kMaxStatusAnims; i++) {
         StatusAnimsFree[i] = i;
     }
@@ -217,10 +222,6 @@ void InitStatus()
     nFirstAnim = -1;
     nItemSeq   = -1;
     nAnimsFree = kMaxStatusAnims;
-    statusx    = xdim - 320;
-    textpages  = 0;
-    message_timer = 0;
-    statusy = ydim - 200;
 }
 
 void MoveStatusAnims()

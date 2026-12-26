@@ -1011,18 +1011,28 @@ void InitPlayerKeys(short nPlayer)
     PlayerList[nPlayer].keys = 0;
 }
 
+// Reset only what is carried. A respawn must retain the player's slot,
+// score, sprite and run-list bookkeeping.
+static void ResetSpawnLoadout(short nPlayer)
+{
+    auto &player = PlayerList[nPlayer];
+    KexInv_Reset(nPlayer);
+    InitPlayerKeys(nPlayer);
+    Bmemset(player.items, 0, sizeof(player.items));
+    player.nMagic = 0;
+    nPlayerItem[nPlayer] = -1;
+    ResetPlayerWeapons(nPlayer);
+    KexInv_InitAmmo(nPlayer);
+}
+
 void InitPlayerInventory(short nPlayer)
 {
     memset(&PlayerList[nPlayer], 0, sizeof(Player));
-    KexInv_Reset(nPlayer);
+    ResetSpawnLoadout(nPlayer);
     if (nPlayer == nLocalPlayer)
         KexCheckpoint_Reset();
 
-    nPlayerItem[nPlayer] = -1;
     nPlayerSwear[nPlayer] = 4;
-
-    ResetPlayerWeapons(nPlayer);
-    KexInv_InitAmmo(nPlayer);
 
     // kexSlavePlayer::Reset has a live full-health player before NewGame
     // writes its initial slot. The classic path historically waited until
@@ -1034,11 +1044,6 @@ void InitPlayerInventory(short nPlayer)
 
     PlayerList[nPlayer].nSprite = -1;
     PlayerList[nPlayer].nRun = -1;
-
-    nPistolClip[nPlayer] = 6;
-    nPlayerClip[nPlayer] = 0;
-
-    PlayerList[nPlayer].nCurrentWeapon = 0;
 
     if (nPlayer == nLocalPlayer) {
         nMapMode = 0;
@@ -1058,6 +1063,23 @@ short GetPlayerFromSprite(short nSprite)
     return RunData[sprite[nSprite].owner].nVal;
 }
 
+// Inspect the spawn itself, before a fresh pickup at the same spot can
+// change it (tests/lagcomp/exhumed.sh). Never grant anything for this test.
+static void LogSpawnInventory(short p, const char *phase)
+{
+    if (p != nLocalPlayer || !Bgetenv("NNB_TESTRESPAWN") || g_nnbAhead)
+        return;
+    auto const &player = PlayerList[p];
+    int ammo = 0, items = 0;
+    for (auto a : player.nAmmo)
+        ammo += a;
+    for (auto count : player.items)
+        items += count;
+    fprintf(stderr, "life: %s map %d weapons %u ammo %d items %d selected %d magic %d keys %u clips %d,%d score %d\n",
+            phase, levelnum, (unsigned)(uint16_t)nPlayerWeapons[p], ammo, items, nPlayerItem[p], player.nMagic,
+            (unsigned)player.keys, nPistolClip[p], nPlayerClip[p], nPlayerScore[p]);
+}
+
 void RestartPlayer(short nPlayer)
 {
     // The dedicated server has an input slot, but no body or run-list entry.
@@ -1072,6 +1094,14 @@ void RestartPlayer(short nPlayer)
             nLocalSpr = -1;
         return;
     }
+
+    // Every network game here is deathmatch, including user maps and
+    // rotations installed over campaign slots LEV1..20. A late-join
+    // snapshot of an existing player bypasses RestartPlayer entirely.
+    bool const deathmatch = nTotalPlayers > 1 || ExNet_Enabled();
+    LogSpawnInventory(nPlayer, "before");
+    if (deathmatch)
+        ResetSpawnLoadout(nPlayer);
 
     int nSprite = PlayerList[nPlayer].nSprite;
     int nDopSprite = nDoppleSprite[nPlayer];
@@ -1254,14 +1284,15 @@ void RestartPlayer(short nPlayer)
     PlayerList[nPlayer].nAir = g_kexMode ? 64 : 100;
     airpages = 0;
 
-    if (levelnum <= kMap20)
+    if (!deathmatch)
     {
-        RestoreMinAmmo(nPlayer);
-    }
-    else
-    {
-        ResetPlayerWeapons(nPlayer);
-        PlayerList[nPlayer].nMagic = 0;
+        if (levelnum <= kMap20)
+            RestoreMinAmmo(nPlayer);
+        else
+        {
+            ResetPlayerWeapons(nPlayer);
+            PlayerList[nPlayer].nMagic = 0;
+        }
     }
 
     nPlayerGrenade[nPlayer] = -1;
@@ -1288,6 +1319,7 @@ void RestartPlayer(short nPlayer)
     }
 
     BuildRa(nPlayer);
+    LogSpawnInventory(nPlayer, "spawn");
 
     // A map change rebuilds every slot in roster order. Keep the same
     // sprite indices, random sequence and spawn points as older peers,
@@ -1301,6 +1333,11 @@ void RestartPlayer(short nPlayer)
         nPlayerDAng = 0;
         s_pollAim = {};
 
+        if (deathmatch && !g_nnbAhead)
+        {
+            nCounterBullet = -1;
+            ResetStatusInventory();
+        }
         SetMagicFrame();
         RestoreGreenPal();
 

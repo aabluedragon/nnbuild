@@ -211,6 +211,12 @@ for n, (x, y) in enumerate(STARTS):
             sprites += [sprite(x, y, 0, lotag=tag) for tag in (62, 32)]
         elif exhumed_fire or sys.argv[2] == "--exhumed-contact":
             sprites.append(sprite(x, y, 0, ang=n * 1024, lotag=62))
+            if exhumed_fire:
+                # Collect weapons, ammo, a heart, magic and a key before dying.
+                # A dropped gun can be picked up again on the spawn tick.
+                sprites += [sprite(x + 96, y, 3328, lotag=45, hitag=1000),
+                            sprite(x, y, 488, lotag=28), sprite(x, y, 881, lotag=8, hitag=60),
+                            sprite(x, y, 771, lotag=18), sprite(x, y, 3502, lotag=49)]
         else:
             sprites.append(sprite(x, y, APLAYER, ang=n * 1024))
         continue
