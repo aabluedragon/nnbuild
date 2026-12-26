@@ -21313,7 +21313,7 @@ IntroAnimLevel(void)
     playanm(0);
 }
 
-void SW_DrawNetworkMapStatus(int level, int y, const char *status)
+char const *SW_DrawNetworkMapStatus(int level, int y, const char *status)
 {
     char const *name = UserMapName;
     if (!name[0] && level > 0 && (unsigned)level < ARRAY_SIZE(LevelInfo))
@@ -21343,6 +21343,7 @@ void SW_DrawNetworkMapStatus(int level, int y, const char *status)
             Bstrncpyz(transfer, status, sizeof(transfer));
         drawLine(transfer, y + 10, true);
     }
+    return name;
 }
 
 SWBOOL
@@ -21596,8 +21597,8 @@ LoadingLevelScreen(void)
     DrawLoadLevelScreen();
     if (CommEnabled && !SW_DemoWatching())
     {
-        SW_DrawNetworkMapStatus(Level);
-        NNB_LevelProgress("Opening map", 0, 1, timerGetTicks(), false);
+        auto const title = SW_DrawNetworkMapStatus(Level);
+        NNB_LevelProgress("Opening map", 0, 1, timerGetTicks(), false, title);
         videoNextPage();
         return;
     }
@@ -22623,8 +22624,8 @@ void InitRunLevel(void)
     else if (CommEnabled && !g_forceHeadless && !SW_DemoWatching())
     {
         DrawLoadLevelScreen();
-        SW_DrawNetworkMapStatus(Level);
-        NNB_LevelProgress("Map ready", 1, 1, timerGetTicks(), false);
+        auto const title = SW_DrawNetworkMapStatus(Level);
+        NNB_LevelProgress("Map ready", 1, 1, timerGetTicks(), false, title);
         videoNextPage();
     }
 

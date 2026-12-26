@@ -642,8 +642,8 @@ void DoTheCache(void)
     auto const draw = [&](int) {
         extern void DrawLoadLevelScreen(void);
         DrawLoadLevelScreen();
-        SW_DrawNetworkMapStatus(Level);
-        NNB_LevelProgress("Loading textures", cnt, total, started, false);
+        auto const title = SW_DrawNetworkMapStatus(Level);
+        NNB_LevelProgress("Loading textures", cnt, total, started, false, title);
         videoNextPage();
     };
     for (i = 0; i < MAXTILES; i++)

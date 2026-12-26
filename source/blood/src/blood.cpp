@@ -646,7 +646,11 @@ void PreloadCache(void)
                 progress.update(cnt, nPrecacheCount, timerGetTicks, [&](int pct) {
                     gameHandleEvents();
                     if (network)
-                        NNB_LevelProgress("Loading textures", cnt, nPrecacheCount, started, false);
+                    {
+                        char const *title = levelGetTitle();
+                        NNB_LevelProgress("Loading textures", cnt, nPrecacheCount, started, false,
+                                          title ? title : gGameOptions.zLevelName);
+                    }
                     Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pct, cnt, nPrecacheCount);
                     viewLoadingScreenUpdate(network ? nullptr : tempbuf, network ? -1 : pct);
                     videoNextPage();

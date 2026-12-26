@@ -12542,7 +12542,7 @@ struct LevelProgress
 };
 static LevelProgress fileProgress, levelProgress;
 
-void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t started, bool bytes)
+void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t started, bool bytes, char const *map)
 {
     auto &p = bytes ? fileProgress : levelProgress;
     if (total <= 0 || done < 0)
@@ -12554,6 +12554,15 @@ void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t s
     p.updated = timerGetTicks();
     p.done = min(done, total);
     p.total = total;
+#ifdef __EMSCRIPTEN__
+    if (g_webJoining && !bytes && map && *map)
+    {
+        Bsnprintf(p.name, sizeof(p.name), "Loading %s", map);
+        return;
+    }
+#else
+    UNREFERENCED_PARAMETER(map);
+#endif
     Bstrncpyz(p.name, name && *name ? name : "Level", sizeof(p.name));
 }
 
@@ -12598,7 +12607,7 @@ static void drawLevelProgress()
         if (!download)
         {
             char text[128];
-            Bsnprintf(text, sizeof(text), "Loading %s  %s", p.name, line);
+            Bsnprintf(text, sizeof(text), "%s  %s", p.name, line);
             nnb_webJoinProgress(percent, text, true);
         }
         return;

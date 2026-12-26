@@ -195,7 +195,7 @@ void precache(char const *title)
     nnb_loadprogress_t progress{started - 80, 80};
     auto const draw = [&](int) {
         videoClearScreen(blackcol);
-        NNB_LevelProgress(title, done, total, started, false);
+        NNB_LevelProgress(title, done, total, started, false, title);
         videoNextPage();
     };
     if (network)

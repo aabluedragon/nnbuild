@@ -237,7 +237,7 @@ int   Net_QueryLobbyListBegin(const char *masterAddr);
 int   Net_QueryLobbyListPoll(struct sw_lobby_server *out, int maxout, int *count);
 const char *Net_GetMasterAddr(void);          // masterserver for the browser (-masteraddr, else default)
 bool SW_DownloadProgress(char *out, size_t capacity);
-void SW_DrawNetworkMapStatus(int level, int y = 170, const char *status = nullptr);
+char const *SW_DrawNetworkMapStatus(int level, int y = 170, const char *status = nullptr);
 void SW_ClearNetworkUserMap();
 void SW_JoinFailed(char const *reason);
 bool Net_JoinServerBrowser(const char *serverAddr);

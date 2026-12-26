@@ -469,6 +469,23 @@ static void G_PrecacheSprites(void)
     }
 }
 
+static void G_LoadMeter(const char *stage, int done, int total, uint32_t start)
+{
+    char const *title = nullptr;
+    if (boardfilename[0] && ud.level_number == 7 && ud.volume_number == 0)
+    {
+        title = boardfilename;
+        for (char const *s = title; *s; ++s)
+            if (*s == '/' || *s == '\\')
+                title = s + 1;
+    }
+    else if (RR && g_lastLevel)
+        title = "CLOSE ENCOUNTERS";
+    else if ((unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
+        title = g_mapInfo[ud.volume_number * MAXLEVELS + ud.level_number].name;
+    NNB_LevelProgress(stage, done, total, start, false, title);
+}
+
 static void G_DoLoadScreen(const char *statustext, int32_t percent)
 {
     if (ud.recstat != 2)
@@ -680,7 +697,7 @@ void G_CacheMapData(void)
             progress.update(pc, g_precacheCount, timerGetTicks, [&](int pct) {
                 G_HandleAsync();
                 if (network)
-                    NNB_LevelProgress("Loading textures", pc, g_precacheCount, starttime, false);
+                    G_LoadMeter("Loading textures", pc, g_precacheCount, starttime);
                 Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pct, pc, g_precacheCount);
                 G_DoLoadScreen(network ? "" : tempbuf, network ? -1 : pct);
             }, network && pc == g_precacheCount);
@@ -2575,7 +2592,7 @@ int G_EnterLevel(int gameMode, bool changingLevel)
     ud.screen_size = 0;
 
     if ((g_netClient || numplayers > 1) && !g_forceHeadless)
-        NNB_LevelProgress("Opening map", 0, 1, timerGetTicks(), false);
+        G_LoadMeter("Opening map", 0, 1, timerGetTicks());
     G_DoLoadScreen("Loading map . . .", -1);
     G_UpdateScreenArea();
 

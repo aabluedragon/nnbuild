@@ -96,12 +96,15 @@ static void G_DemoLoadScreen(const char* statustext, int const loadScreenTile, i
     videoNextPage();
 }
 
-// Some script-defined loading screens suppress the native map title.
-static const char *G_LoadMeterName(const char *stage)
+static void G_LoadMeter(const char *stage, int done, int total, uint32_t start)
 {
-    if (FURY && boardfilename[0])
-        return G_MapDisplayName(boardfilename);
-    return stage;
+    char const *title = nullptr;
+    if (boardfilename[0] && (FURY || (ud.level_number == 7 && ud.volume_number == 0)))
+        title = G_MapDisplayName(boardfilename);
+    else if ((unsigned)ud.volume_number < MAXVOLUMES && (unsigned)ud.level_number < MAXLEVELS)
+        title = g_mapInfo[ud.volume_number * MAXLEVELS + ud.level_number].name;
+    // Fury's scripted screen can suppress the title behind the meter.
+    NNB_LevelProgress(FURY && title ? title : stage, done, total, start, false, title);
 }
 
 static void G_DoLoadScreen(const char* statustext, int percent)
@@ -548,7 +551,7 @@ void G_CacheMapData(void)
             }
             progress.update(cnt, g_precacheCount, timerGetTicks, [&](int pct) {
                 if (numplayers > 1)
-                    NNB_LevelProgress(G_LoadMeterName("Loading textures"), cnt, g_precacheCount, texturesStarted, false);
+                    G_LoadMeter("Loading textures", cnt, g_precacheCount, texturesStarted);
                 Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pct, cnt, g_precacheCount);
                 G_DoLoadScreen(numplayers > 1 ? "" : tempbuf, pct);
             }, numplayers > 1 && cnt == g_precacheCount);
@@ -2311,7 +2314,7 @@ int G_EnterLevel(int g)
     i = ud.screen_size;
     ud.screen_size = 0;
     if (numplayers > 1 && !g_forceHeadless)
-        NNB_LevelProgress(G_LoadMeterName("Opening map"), 0, 1, timerGetTicks(), false);
+        G_LoadMeter("Opening map", 0, 1, timerGetTicks());
     G_DoLoadScreen(NULL, -1);
     G_UpdateScreenArea();
     ud.screen_size = i;
