@@ -25,6 +25,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //-------------------------------------------------------------------------
 #define QUIET
 #include "build.h"
+#include "nnblift.h"
 #include "viewtrace.h"
 #include "pragmas.h"
 #include "cache1d.h"
@@ -2475,6 +2476,10 @@ drawscreen(PLAYERp pp)
     if (GamePaused && !ReloadPrompt) // The checks were brought over from domovethings
         smoothratio = camsmoothratio = 65536;
 
+    static nnb_liftview_t lift;
+    lift.sample(PredictionCanFollow(pp) && !SW_DemoWatching() && !ppp->lo_sp &&
+                !TEST(ppp->Flags, PF_DEAD | PF_JUMPING | PF_FALLING | PF_FLYING | PF_SWIMMING | PF_DIVING | PF_CLIMBING)
+                ? ppp->cursectnum : -1);
     s_netMotion.begin(CommEnabled && !PedanticMode && !SW_DemoWatching(),
                       movefifoplc, synctics * 1000. / 120., smoothratio);
     if (!ScreenSavePic)
@@ -2561,12 +2566,14 @@ drawscreen(PLAYERp pp)
     int runBob = 0;
     bool const runView = pp == Player + myconnectindex &&
         SW_AheadView(&tx, &ty, &tz, &tq16ang, &tq16horiz, &tsectnum, runBob);
+    if (pp == Player + myconnectindex && !runView)
+    {
+        if (pp->sop_riding || pp->sop_control || lift.sectorId >= 0)
+            tz += NNB_AheadViewFloorMoved(tsectnum, tx, ty, tz);
+        lift.place(tsectnum, camerapp->posz, tz);
+    }
     if (runView || pp->sop_riding || pp->sop_control)
     {
-        // On a lift this player has started, the view rides it as it is drawn
-        // (zero ping, NNB_AheadFloorMoved).
-        if (pp == Player + myconnectindex && !runView)
-            tz += NNB_AheadViewFloorMoved(tsectnum, tx, ty, tz);
         // Testing aid: NNB_VIEWLOG=1 prints this player's view, picture by
         // picture (a turret that turns in fits).
         static bool const viewLog = getenv("NNB_VIEWLOG") != nullptr;

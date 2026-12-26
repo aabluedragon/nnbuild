@@ -567,6 +567,19 @@ Repeat the subway tests with `PR_ROLE=host` to watch another player join
 the moving car. This checks both riders during the file transfer and verifies
 that a previously unused spawn point moved with the car.
 
+`PR_SCRIPT=lift` generates a working elevator for each game and checks
+eye height relative to the drawn floor on both ascent and descent. The
+test reports the distance travelled in each direction and the 95th
+percentile and peak drift in standing height. Set the normal data paths
+for the game being tested. Shadow Warrior needs the retail game for this
+fixture.
+
+```sh
+for game in duke ionfury rr sw blood exhumed; do
+  PR_SCRIPT=lift PR_DELAYS="0 60" PR_JITTER=8 bash tests/sw/prediction.sh "$game"
+done
+```
+
 ## Changing snapshot keys
 
 This checks queued and in-flight snapshots across a key change, alternating

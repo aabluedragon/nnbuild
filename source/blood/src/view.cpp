@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "mmulti.h"
 #include "osd.h"
 #include "nnbscore.h"   // NNBuild: scoreboard helpers
+#include "nnblift.h"
 #include "viewtrace.h"  // NNBuild: the view drawn, for tests (NNB_VIEWTRACE)
 #include "common_game.h"
 
@@ -380,6 +381,17 @@ void viewInitializePrediction(void)
     predict.at3c = gMe->zViewVel;
     predict.at40 = gMe->zWeapon;
     predict.at44 = gMe->zWeaponVel;
+    // The local movement pass does not tick sectors. Enter its stationary
+    // floor frame once, including the eye and weapon springs. Integrating a
+    // lift's velocity against a fixed floor makes the prediction jump free
+    // on ascent and pushes the eye down with every input on descent.
+    if (numplayers > 1 && predict.at6a == 0 && (predict.at75.florhit & 0xc000) == 0x4000
+        && (unsigned)predict.at68 < (unsigned)numsectors && predict.at64 == velFloor[predict.at68])
+    {
+        predict.at3c -= predict.at64;
+        predict.at44 -= predict.at64;
+        predict.at64 = 0;
+    }
     predict.nBodySeq = seqGetID(3, gMe->pSprite->extra);
     predict.nBodyTile = gMe->pSprite->picnum;
     predict.nBodyYrepeat = gMe->pSprite->yrepeat;
@@ -1082,14 +1094,15 @@ void fakeMoveDude(spritetype *pSprite)
     {
         predict.at75.florhit = floorHit;
         predict.at58 += floorZ-bottom;
-        int var44 = predict.at64-velFloor[predict.at68];
+        // A landing stays in the prediction's stationary sector frame.
+        int var44 = predict.at64;
         if (var44 > 0)
         {
             actFloorBounceVector(&predict.at5c, &predict.at60, &var44, predict.at68, 0);
             predict.at64 = var44;
             if (klabs(predict.at64) < 0x10000)
             {
-                predict.at64 = velFloor[predict.at68];
+                predict.at64 = 0;
                 predict.at73 &= ~4;
             }
             else
@@ -5427,6 +5440,9 @@ void viewDrawScreen(void)
     bool const worldNetwork = numplayers > 1 && !BL_DemoWatching();
     bool const worldClient = gNetMode == NETWORK_CLIENT && worldNetwork;
     worldSpriteRatio = worldClient ? NNB_SimClockRatio(&worldClock, 1000.0 / kTicsPerSec, timerGetFractionalTicks()) : gInterpolate;
+    static nnb_liftview_t lift;
+    lift.sample(worldNetwork && gViewInterpolate && gView == gMe && gPrediction && gMe && gMe->pXSprite && gMe->pXSprite->health > 0 &&
+                predict.at6a == 0 && (predict.at75.florhit & 0xc000) == 0x4000 ? predict.at68 : -1);
     s_netMotion.begin(worldNetwork && gViewInterpolate, gFrame, 1000. / kTicsPerSec, worldSpriteRatio);
     if (gViewInterpolate)
     {
@@ -5563,7 +5579,10 @@ void viewDrawScreen(void)
         // NNBuild: on a lift this player has started, the view rides it as it
         // is drawn (zero ping, NNB_AheadFloorMoved).
         if (gView == gMe)
+        {
             cZ += NNB_AheadViewFloorMoved(nSectnum, cX, cY, cZ);
+            lift.place(nSectnum, predict.at38, cZ);
+        }
         gViewSpritePredictLoc.x = cX, gViewSpritePredictLoc.y = cY, gViewSpritePredictLoc.ang = cA;
         if (gView == gMe && gViewPos == VIEWPOS_0 && gMe->pSprite)
             s_netMotion.camera(cX, cY, cZ, nSectnum, gMe->pSprite->clipdist);

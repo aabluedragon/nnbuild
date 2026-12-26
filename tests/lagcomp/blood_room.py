@@ -7,7 +7,7 @@ which is written as it is: the newer kind scrambles its parts. Nothing lies
 about in the room: the match is started with all weapons in hand
 (-mp_spawnweap 13).
 
-Usage: blood_room.py <file.map> [--contact] [--akimbo]
+Usage: blood_room.py <file.map> [--contact] [--akimbo] [--lift]
 With --contact the two players start opposite each other on a short
 diagonal. Blood needs all eight numbered starts even in a two-player test.
 With --akimbo every starting point gets a Guns Akimbo pickup.
@@ -57,7 +57,14 @@ out = b"BLM\x1a" + struct.pack("<h", 0x0603)
 # song (0: not scrambled); parallax type; revision; sectors, walls, sprites
 out += struct.pack("<iiihhhiibihhh", RING, 0, FLOOR, 1024, 0, 0, 0, 0, 0, 1, 1, 4, len(starts))
 out += struct.pack("<h", 0)                         # the sky's one offset
-out += sector()
+if "--lift" in sys.argv:
+    # Z-Motion sector. Trigger at level start (channel 7), repeat both ways.
+    out += sector()[:-6] + struct.pack("<hhh", 600, 0, 1)
+    bits = 7 << 64 | 12 << 84 | 6 << 96 | 3 << 126 | 12 << 194 | 6 << 206
+    out += bits.to_bytes(28, "little")
+    out += struct.pack("<iiii", CEILING, CEILING - (96 << 8), 0, -(96 << 8)) + bytes(16)
+else:
+    out += sector()
 out += b"".join(wall(x, y, (i + 1) % 4) for i, (x, y) in enumerate(corners))
 out += b"".join(starts)
 out += struct.pack("<I", zlib.crc32(out) & 0xffffffff)

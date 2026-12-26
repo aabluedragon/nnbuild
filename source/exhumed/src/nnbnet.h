@@ -87,7 +87,7 @@ int  ExNet_OwnBob(int *vel, int *angle);       // this player's weapon sway from
 void ExNet_OwnBobSet(int angle);               // the sway put to <angle> (a weapon that does not sway)
 struct nnb_contact_t ExNet_PlayerViewContact(int spriteIndex);
 int  ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t &eyeHeight,
-                       int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz);
+                       int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz, bool *onFloor = nullptr);
 int  ExNet_MoveAngle(int ang);                 // the direction our walking goes (the view's, predicted)
 // Lag compensation (glue/nnbrewind.h, nnbnet.cpp): for the length of a trace
 // player <nPlayer>'s weapon makes, the other players stand where that player

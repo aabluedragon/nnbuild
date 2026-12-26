@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "duke3d.h"
 #include "nnboverhead.h"
+#include "nnblift.h"
 #include "viewtrace.h"
 #include "nnbtrainview.h"
 #include "nnbdukeskin.h"
@@ -3737,7 +3738,8 @@ static void G_ClearGotMirror()
     gotpic[MIRROR >> 3] &= ~pow2char[MIRROR & 7];
 }
 
-static void G_CalculateCameraInterpolation(DukePlayer_t *p, vec3_t* pos, fix16_t* q16ang, fix16_t* q16horiz, int16_t* sectnum, int32_t smoothratio)
+static void G_CalculateCameraInterpolation(DukePlayer_t *p, vec3_t* pos, fix16_t* q16ang, fix16_t* q16horiz, int16_t* sectnum,
+                                           int32_t smoothratio, nnb_liftview_t *lift = nullptr)
 {
     bool const predicted = numplayers > 1 && screenpeek == myconnectindex && !ud.pause_on;
     if (predicted)
@@ -3750,14 +3752,15 @@ static void G_CalculateCameraInterpolation(DukePlayer_t *p, vec3_t* pos, fix16_t
     *sectnum = p->cursectnum;
     *q16ang += fix16_from_int(p->olook_ang) + mulscale16(fix16_from_int(((p->look_ang + 1024 - p->olook_ang) & 2047) - 1024), smoothratio);
 
-    if (p->over_shoulder_on == 0)
-    {
-        if (ud.viewbob)
-            pos->z += p->opyoff + mulscale16((int)(p->pyoff - p->opyoff), smoothratio);
-    }
-
+    int const bob = !p->over_shoulder_on && ud.viewbob ? p->opyoff + mulscale16(p->pyoff - p->opyoff, smoothratio) : 0;
+    pos->z += bob;
     if (predicted)
         Net_EaseCamera(*pos, *sectnum, *q16ang, *q16horiz);
+    if (lift)
+    {
+        pos->z += NNB_AheadViewFloorMoved(*sectnum, pos->x, pos->y, pos->z);
+        lift->place(*sectnum, p->pos.z + bob, pos->z);
+    }
 }
 
 #ifdef USE_OPENGL
@@ -3864,6 +3867,9 @@ void G_DrawRooms(int snum,int smoothratio)
                       movefifoplc, 1000. / REALGAMETICSPERSEC, smoothratio);
     s_chaseCar = numplayers > 1 && snum == myconnectindex && p->over_shoulder_on && g_dukePredict.cursor > movefifoplc
                ? nnb_trainview_t::capture(ud.camerasect) : nnb_trainview_t{};
+    static nnb_liftview_t lift;
+    lift.sample(snum == myconnectindex && numplayers > 1 && !p->dead_flag && p->on_ground &&
+                !p->spritebridge && !p->over_shoulder_on && p->newowner < 0 ? p->cursectnum : -1);
     // A listen server runs its own tick and view on the same clock.
     // Only remote games receive their simulation steps over the network.
     G_DoInterpolations(myconnectindex == connecthead ? smoothratio : s_netMotion.flight(smoothratio));
@@ -4028,7 +4034,7 @@ void G_DrawRooms(int snum,int smoothratio)
 
         if (camera < 0)
         {
-            G_CalculateCameraInterpolation(p, &ud.camerapos, &ud.cameraq16ang, &ud.cameraq16horiz, &ud.camerasect, smoothratio);
+            G_CalculateCameraInterpolation(p, &ud.camerapos, &ud.cameraq16ang, &ud.cameraq16horiz, &ud.camerasect, smoothratio, &lift);
 
             if (p->over_shoulder_on > 0)
                 G_DoThirdPerson(p, &ud.camerapos, &ud.camerasect, fix16_to_int(ud.cameraq16ang), fix16_to_int(ud.cameraq16horiz));
@@ -4057,11 +4063,6 @@ void G_DrawRooms(int snum,int smoothratio)
         else
             ud.camerapos.z = NNB_ClampPlayerViewZ(ud.camerapos.z, *p, actor[p->i],
                                                    snum == myconnectindex && numplayers > 1, ZOFFSET6);
-
-        // NNBuild: on a lift this player has started, the view rides it as it
-        // is drawn (zero ping, NNB_AheadFloorMoved).
-        if (camera < 0)
-            ud.camerapos.z += NNB_AheadViewFloorMoved(ud.camerasect, ud.camerapos.x, ud.camerapos.y, ud.camerapos.z);
 
         while (ud.camerasect >= 0)
         {

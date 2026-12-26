@@ -1448,8 +1448,10 @@ int ExNet_OwnSmooth(int smoothRatio)
 }
 
 int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t &eyeHeight,
-                      int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz)
+                      int16_t *viewSect, int16_t *feetSect, fix16_t *ang, fix16_t *horiz, bool *onFloor)
 {
+    if (onFloor)
+        *onFloor = false;
     if (!ExNet_Predicting())
     {
         s_viewLastValid = false;
@@ -1479,6 +1481,8 @@ int ExNet_PredictView(int32_t *x, int32_t *y, int32_t *z, int32_t &eyeHeight,
     *z = prev.z + mulscale16(cur.z - prev.z, frac) + eyeHeight;
     int16_t sect = frac >= 32768 ? cur.sect : prev.sect;
     *feetSect = sect;
+    if (onFloor && sect == cur.sect && (unsigned)sect < (unsigned)numsectors && !(SectFlag[sect] & kSectUnderwater))
+        *onFloor = cur.z == getflorzofslope(sect, cur.x, cur.y);
     nnb_predictview_t const now = { viewTick, { prev.x, prev.y, prev.z + prev.eye }, { cur.x, cur.y, cur.z + cur.eye } };
     double const ms = timerGetClockSampleMs();
     auto const &body = sprite[PlayerList[nLocalPlayer].nSprite];

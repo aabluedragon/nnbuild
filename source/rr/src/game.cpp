@@ -51,6 +51,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "palette.h"
 #include "al_midi.h"
 #include "playmve.h"
+#include "nnblift.h"
 #include "viewtrace.h"
 #include "nnbtrainview.h"
 
@@ -1052,6 +1053,9 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
             s_rider[i] = nnb_trainview_t::capture(g_player[i].ps->cursectnum);
     s_netMotion.begin(numplayers > 1 && ud.recstat != 2,
                       movefifoplc, 1000. / REALGAMETICSPERSEC, smoothRatio);
+    static nnb_liftview_t lift;
+    lift.sample(playerNum == myconnectindex && numplayers > 1 && !pPlayer->dead_flag && myonground &&
+                !pPlayer->spritebridge && !pPlayer->over_shoulder_on && pPlayer->newowner < 0 ? mycursectnum : -1);
     G_DoInterpolations(myconnectindex == connecthead ? smoothRatio : s_netMotion.flight(smoothRatio));
     G_AnimateCamSprite(smoothRatio);
     NNB_AheadDrawBegin(smoothRatio);   // NNBuild: what this player did, as the match will have it (zero ping)
@@ -1322,9 +1326,10 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
                                  + mulscale16((pPlayer->q16horiz + pPlayer->q16horizoff - pPlayer->oq16horiz - pPlayer->oq16horizoff), cameraRatio);
             }
 
+            int zAdd = 0;
             if (ud.viewbob)
             {
-                int zAdd = Net_PredictedWalkBob(playerNum, cameraRatio);
+                zAdd = Net_PredictedWalkBob(playerNum, cameraRatio);
 
                 if (pPlayer->over_shoulder_on)
                     zAdd >>= 3;
@@ -1337,6 +1342,9 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
             else if (g_netServer && numplayers == 1)
                 s_rider[playerNum].draw(CAMERA(sect), CAMERA(pos), nullptr);
 
+            CAMERA(pos.z) += NNB_AheadViewFloorMoved(CAMERA(sect), CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z));
+            if (lift.sectorId >= 0)
+                lift.place(CAMERA(sect), mypos.z + zAdd, CAMERA(pos.z));
             if (pPlayer->over_shoulder_on)
             {
                 CAMERA(pos.z) -= 3072;
@@ -1384,11 +1392,6 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
         if (camera < 0)
             CAMERA(pos.z) = NNB_ClampPlayerViewZ(CAMERA(pos.z), *pPlayer, actor[pPlayer->i],
                                                  playerNum == myconnectindex && numplayers > 1, ZOFFSET6);
-
-        // NNBuild: on a lift this player has started, the view rides it as it
-        // is drawn (zero ping, NNB_AheadFloorMoved).
-        if (camera < 0)
-            CAMERA(pos.z) += NNB_AheadViewFloorMoved(CAMERA(sect), CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z));
 
         while (CAMERA(sect) >= 0)  // if, really
         {

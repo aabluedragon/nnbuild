@@ -16,6 +16,8 @@
 // same frame, which the game moves, not the prediction;
 // "V <ms> <tick> <vx> <vy>" a local movement vector in world coordinates
 // when sending the input (Blood converts relative input during prediction);
+// "L <ms> <sector> <floorz> <eyez>" the interpolated lift and the rider's
+// vertical camera position at the same instant, in Build z coordinates;
 // "W <ms> <dx> <dy> <gdx> <gdy> <id>" how far the weapon in the player's hand
 // is drawn from its place of rest (sway, bob, raising, firing), in pixels of
 // the 320x200 screen, where the game itself has it (<gdx> <gdy>; the same
@@ -82,6 +84,15 @@ static inline void viewtrace_frame(int keys, int x, int y, int z, int32_t ang, i
         fprintf(fp, "F %.3f %d %d %d %d %d %d %d %d\nT %.3f %.3f\n", ms, keys, x, y, z, (int)ang, (int)horiz,
                 tic, predtic, ms, timerGetClockSampleMs());
     }
+}
+
+// One sample per grounded picture, in Build z units. The relative eye
+// height matters here even when the camera is moving continuously.
+static inline void viewtrace_floor(int sect, int floorZ, int cameraZ)
+{
+    FILE *fp = viewtrace_file();
+    if (fp)
+        fprintf(fp, "L %.3f %d %d %d\n", viewtrace_ms(), sect, floorZ, cameraZ);
 }
 
 static inline void viewtrace_correction(int tic)

@@ -35,6 +35,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbnet.h"   // NNBuild: ExNet_PredictView
 #include "nnbzeroping.h"
 #include "nnbflight.h"
+#include "nnblift.h"
 #include "viewtrace.h"
 #include "view.h"
 #include "status.h"
@@ -780,7 +781,7 @@ static void DrawView_(int smoothRatio)
     int nPlayerOldCstat = sprite[nPlayerSprite].cstat;
     // NNBuild: async netplay, a player: our own input in our view at once
     // (ExNet_PredictView): the angle and the look, and where our walking goes.
-    bool bPredicted = false;
+    bool bPredicted = false, onFloor = false;
     int16_t nFeetSect = sprite[nPlayerSprite].sectnum;
     int32_t eyeHeight = 0;
     fix16_t nPredictedPan = 0;
@@ -819,7 +820,7 @@ static void DrawView_(int smoothRatio)
         playerZ = interpolate16(PlayerList[nLocalPlayer].opos.z, sprite[nPlayerSprite].z, smoothRatio) + eyeHeight;
         nSector = nPlayerViewSect[nLocalPlayer];
         nAngle = q16angle_interpolate16(PlayerList[nLocalPlayer].q16oangle, PlayerList[nLocalPlayer].q16angle, smoothRatio);
-        bPredicted = ExNet_PredictView(&playerX, &playerY, &playerZ, eyeHeight, &nSector, &nFeetSect, &nAngle, &nPredictedPan) != 0;
+        bPredicted = ExNet_PredictView(&playerX, &playerY, &playerZ, eyeHeight, &nSector, &nFeetSect, &nAngle, &nPredictedPan, &onFloor) != 0;
         ExNet_RunWeaponAhead();     // --zeroping (gun.cpp)
         // Testing aid: NNB_VIEWLOG=1 prints this player's view, picture by picture.
         static bool const viewLog = Bgetenv("NNB_VIEWLOG") != nullptr;
@@ -850,6 +851,12 @@ static void DrawView_(int smoothRatio)
         if ((unsigned)nSector >= (unsigned)numsectors)
             nSector = nFeetSect;
         playerZ += NNB_AheadViewFloorMoved(nFeetSect, playerX, playerY, playerZ);
+        // PowerSlave walks the prediction after applying the sector poses.
+        // Its feet already follow the shown floor, including a crouched view.
+        static nnb_liftview_t lift;
+        lift.sample(onFloor ? nFeetSect : -1);
+        if (onFloor)
+            lift.place(nFeetSect, getflorzofslope(nFeetSect, playerX, playerY) + eyeHeight, playerZ);
     }
 
     KexSpritePose chase = {};

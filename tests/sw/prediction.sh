@@ -52,7 +52,7 @@
 #               history (chat still visible in the console after HUD expiry),
 #               launch (Duke RPG or SW stars), throw (Duke or RR),
 #               contact (all games, SW requires the full game), ride (WWII GI), boarding (SW),
-#               subway/swing (Duke or RR), sway (Ion Fury), chase (Exhumed, host or player)
+#               lift (all games, SW requires the full game), subway/swing (Duke or RR), sway (Ion Fury), chase (Exhumed, host or player)
 #               or menu (pause and resume)
 #   PR_SECONDS  client duration in seconds (default 50 for menu and 111 otherwise)
 #   PR_VERBOSE  1: also a line for every stretch of one key
@@ -148,6 +148,10 @@ script() { # first game
     fi
     if [[ ${PR_SCRIPT:-keys} == chase ]]; then
         echo "s6 waitview down:Right down:W s2 key:F7 s7 key:F7 s2 up:W up:Right s4"
+        return
+    fi
+    if [[ ${PR_SCRIPT:-keys} == lift ]]; then
+        echo "s4 waitview s1 key:E s3 key:E s4"
         return
     fi
     if [[ ${PR_SCRIPT:-keys} == swing ]]; then
@@ -288,6 +292,20 @@ if [[ ${PR_SCRIPT:-keys} == boarding ]]; then
     PR_SW_LEVEL=0
     SECONDS_RUN=${PR_SECONDS:-23}
 fi
+if [[ ${PR_SCRIPT:-keys} == lift ]]; then
+    case $which in
+        duke) variant=--lift ;;
+        ionfury) variant=--fury-lift ;;
+        rr|sw|exhumed) variant=--$which-lift ;;
+        blood) variant=--lift ;;
+        *) echo "Unsupported PR_SCRIPT=lift game" >&2; exit 2 ;;
+    esac
+    PR_MAP="$WORK/$which-lift.map"
+    generator=room.py
+    [[ $which != blood ]] || generator=blood_room.py
+    python3 -I "$HERE/../lagcomp/$generator" "$PR_MAP" "$variant" || exit 2
+    SECONDS_RUN=${PR_SECONDS:-26}
+fi
 if [[ ${PR_SCRIPT:-keys} == subway || ${PR_SCRIPT:-keys} == swing ]]; then
     if [[ ( $which != duke && $which != rr ) || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
         echo "Use PR_SCRIPT=$PR_SCRIPT with duke or rr on the generated map" >&2
@@ -385,7 +403,7 @@ run() { # game delay
     local me=player
     [ "$ROLE" = host ] && me=host
     echo "r_maxfps $FPS" > "$T/$me/autoexec.cfg"
-    [[ ${PR_SCRIPT:-keys} != swing ]] || echo "bind E gamefunc_Open" >> "$T/$me/autoexec.cfg"
+    [[ ${PR_SCRIPT:-keys} != swing && ${PR_SCRIPT:-keys} != lift ]] || echo "bind E gamefunc_Open" >> "$T/$me/autoexec.cfg"
     cp "$T/$me/autoexec.cfg" "$T/$me/voidsw_autoexec.cfg"
     local hostenv=() hostkeys=() playerenv=() playerkeys=()
     local -n menv="${me}env" mkeys="${me}keys"
@@ -542,7 +560,7 @@ run() { # game delay
             client=(-client 127.0.0.1 -port "${addr##*:}" -pname PLAYER)
             ;;
     esac
-    if [[ ${PR_SCRIPT:-keys} == contact && ( $game == sw || $game == exhumed ) ]]; then
+    if [[ ( ${PR_SCRIPT:-keys} == contact || ${PR_SCRIPT:-keys} == lift ) && ( $game == sw || $game == exhumed ) ]]; then
         # The host alone selects the map. A joining client should be
         # playing on that map even before the first state update.
         # A long directory used to truncate the transmitted name before
@@ -697,6 +715,7 @@ run() { # game delay
     [[ ${PR_SCRIPT:-keys} != sway ]] || options+=(--check-sway)
     [[ ${PR_SCRIPT:-keys} != boarding ]] || options+=(--check-boarding)
     [[ ${PR_SCRIPT:-keys} != chase ]] || options+=(--check-chase)
+    [[ ${PR_SCRIPT:-keys} != lift ]] || options+=(--check-lift)
     [[ ${PR_SCRIPT:-keys} != swing ]] || options+=(--check-swing)
     if [[ ${PR_SCRIPT:-keys} == ride || ${PR_SCRIPT:-keys} == subway ]]; then
         options+=("--check-$PR_SCRIPT")

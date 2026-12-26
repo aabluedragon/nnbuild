@@ -846,6 +846,34 @@ def check_boarding(path, out):
     return max(peaks) <= 16
 
 
+def check_lift(path, out):
+    # The generated trip is 96 units each way. Measure eye height against
+    # the drawn floor, including the endpoints. Blood has a sprung camera.
+    samples = []
+    with open(path) as trace:
+        for line in trace:
+            if not line.endswith("\n"):
+                break
+            p = line.split()
+            if len(p) == 5 and p[0] == "L" and int(p[2]) == 0:
+                samples.append((float(p[1]), int(p[3]), int(p[3]) - int(p[4])))
+    # Leave out the introductory stand-up and turn.
+    samples = [s for s in samples if s[0] - samples[0][0] >= 800]
+    if len(samples) < 60:
+        out.append("too few samples of the elevator (SW requires the full game)")
+        return False
+    up = down = 0
+    for a, b in zip(samples, samples[1:]):
+        up += max(0, a[1] - b[1])
+        down += max(0, b[1] - a[1])
+    center = statistics.median(s[2] for s in samples)
+    errors = sorted(abs(z - center) for _, floor, z in samples)
+    p95 = errors[int(.95 * len(errors))]
+    out.append(f"elevator up {up / 256:.0f} down {down / 256:.0f}, eye height {center / 256:.2f} "
+               f"p95 error {p95 / 256:.2f} peak {max(errors) / 256:.2f}")
+    return min(up, down) >= 90 * 256 and p95 <= 2 * 256 and max(errors) < 5 * 256
+
+
 def check_subway(path, out, host):
     # Compare against a wall as drawn. A smooth world-space trace alone
     # misses the player sliding off a car as it takes a bend.
@@ -930,7 +958,7 @@ def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--steady-turn", "--check-turn", "--check-menu", "--check-rest",
                                                 "--check-mouse", "--check-walk", "--check-arc", "--fixed-turn", "--check-contact",
                                                 "--check-ride", "--check-subway", "--check-riders", "--check-sway", "--check-boarding",
-                                                "--check-swing", "--check-charge", "--check-chase")]
+                                                "--check-swing", "--check-lift", "--check-charge", "--check-chase")]
     verbose = "-v" in sys.argv
     path = args[0]
     label = args[1] if len(args) > 1 else path
@@ -1065,6 +1093,7 @@ def main():
             abs(angle) < 30 or back > 2.5 for angle, back in turns)
     failed_ride = "--check-ride" in sys.argv and not check_ride(frames, out)
     failed_ride |= "--check-boarding" in sys.argv and not check_boarding(path, out)
+    failed_ride |= "--check-lift" in sys.argv and not check_lift(path, out)
     failed_ride |= "--check-swing" in sys.argv and not check_swing(frames, out)
     failed_ride |= "--check-chase" in sys.argv and not check_chase(path, frames, args[2], out)
     failed_subway = "--check-subway" in sys.argv and not check_subway(path, out, "--check-riders" in sys.argv)

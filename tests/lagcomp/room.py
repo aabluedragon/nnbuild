@@ -4,13 +4,14 @@ one large square room with nothing in it to hide behind, four places to
 start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
-Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
+Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--lift|--rr-lift|--fury-lift|--exhumed-lift|--sw-lift|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
        room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
 The Redneck variant provides flat ground with no pickups for movement tests.
 The launch variant gives each player rockets and a clear flight to the east.
+The lift variants start in a two-stop elevator which can be used in both directions.
 The subway variants start the players on a car making four right turns.
 The swing variants start a player in the sweep of a hinged sector door.
 The contact variants face two players toward one another in an empty room.
@@ -25,7 +26,7 @@ exhumed_fire = sys.argv[2:] == ["--exhumed-fire"]
 contact = fury_shots or exhumed_fire or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
 pit = sys.argv[2:] == ["--fury-pit"]
 wall_test = card_test or contact or pit or sys.argv[2:] == ["--wall"]
-rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"], ["--rr-swing"], ["--rr-contact"])
+rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"], ["--rr-swing"], ["--rr-lift"], ["--rr-contact"])
 subway = sys.argv[2:] in (["--subway"], ["--rr-subway"])
 swing = sys.argv[2:] in (["--swing"], ["--rr-swing"])
 launch = sys.argv[2:] == ["--launch"]
@@ -63,6 +64,41 @@ def sprite(x, y, picnum, ang=0, sect=0, lotag=0, z=FLOOR, hitag=0):
     # x, y, z, cstat, picnum, shade, pal, clipdist, filler, xrepeat, yrepeat,
     # xoffset, yoffset, sectnum, statnum, ang, owner, xvel, yvel, zvel, lotag, hitag, extra
     return struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, z, 0, picnum, 0, 0, 32, 0, 32, 32, 0, 0, sect, 0, ang, -1, 0, 0, 0, lotag, hitag, -1)
+
+if sys.argv[2:] in (["--lift"], ["--rr-lift"], ["--fury-lift"], ["--sw-lift"], ["--exhumed-lift"]):
+    # Stay in the middle and press Use twice. One stop is at the floor of
+    # each side room. Both the ceiling and the floor travel with the rider.
+    if sys.argv[2] == "--fury-lift":
+        WALL = 8000
+    walls = []
+    portals = {1: (11, 2), 3: (5, 1), 5: (3, 0), 11: (1, 0)}
+    for i, x in enumerate((-4096, -12288, 4096)):
+        for j, (px, py) in enumerate(((x, -4096), (x+8192, -4096), (x+8192, 4096), (x, 4096))):
+            walls.append(wall(px, py, i*4 + (j+1)%4, *portals.get(len(walls), ())))
+    sprites = [sprite(0, y, APLAYER) for y in (-1024, 1024)]
+    out = struct.pack("<iiiihhH", 7, 0, -1024, FLOOR - (40 << 8), 0, 0, 3)
+    if sys.argv[2] == "--exhumed-lift":
+        # Bobbing floor, a lower stop and two multiplayer starts.
+        sprites = [sprite(0, y, 0, lotag=62) for y in (-1024, 1024)]
+        out += sector(lotag=4013) + sector(4) + sector(8, floor=96 << 8)
+    elif sys.argv[2] == "--sw-lift":
+        CEILING = -(320 << 8)
+        # Automatic floor vator (ST1 / tag 92, type 2).
+        WALL = 135
+        sprites = [sprite(0, y, 2307, lotag=i, hitag=hitag)
+                   for i, y in enumerate((-1024, 1024)) for hitag in (42, 48)]
+        vator = bytearray(sprite(1024, 0, 2307, ang=180, lotag=1, hitag=92, z=-(96 << 8)))
+        vator[18] = 2
+        struct.pack_into("<h", vator, 30, 2 << 8)
+        sprites.append(vator)
+        out += sector(extra=0) + sector(4, extra=0) + sector(8, extra=0, floor=-(96 << 8))
+    else:
+        out += sector(extra=128, lotag=18) + sector(4) + sector(8, floor=-(96 << 8))
+    out += struct.pack("<H", len(walls)) + b"".join(walls)
+    out += struct.pack("<H", len(sprites)) + b"".join(sprites)
+    with open(sys.argv[1], "wb") as file:
+        file.write(out)
+    sys.exit(0)
 
 if sys.argv[2:] == ["--fury-glass"]:
     # Fire east. The first shot meets a pane on wall 1, the next should
