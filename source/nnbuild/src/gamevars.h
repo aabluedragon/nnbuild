@@ -195,6 +195,7 @@ static FORCE_INLINE int Gv_ArrayScriptSize(int const id)
 }
 int Gv_ArrayPlayerBlock(int playerNum);
 void Gv_PredictEachPlayerArrays(int playerNum);
+void Gv_ResetFuryLoadout(int playerNum);
 
 // Multiplayer prediction works on the game's own per-actor variables and
 // takes its changes back afterwards (net_predict.cpp): while it runs, every

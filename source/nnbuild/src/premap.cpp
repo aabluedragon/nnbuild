@@ -821,6 +821,9 @@ void P_ResetWeapons(int snum)
                 p->ammo_amount[weapon] = p->max_ammo_amount[weapon];
             }
 
+    if (FURY && (ud.multimode > 1 || g_netServerDedicated) && !GTFLAGS(GAMETYPE_COOP))
+        Gv_ResetFuryLoadout(snum);
+
     Gv_SetVar(sysVarIDs.WEAPON, p->curr_weapon, p->i, snum);
     X_OnEvent(EVENT_RESETWEAPONS, p->i, snum, -1);
 

@@ -7439,6 +7439,9 @@ pClearSpriteList(PLAYERp pp)
     {
         pKillSprite(psp);
     }
+    memset(pp->InventorySprite, 0, sizeof(pp->InventorySprite));
+    pp->InventorySelectionBox = nullptr;
+    pp->InventoryBarTics = 0;
 }
 
 void

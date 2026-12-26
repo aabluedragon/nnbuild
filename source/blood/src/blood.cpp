@@ -859,7 +859,10 @@ void StartLevel(GAMEOPTIONS *pOpt)
         if (pOpt->uNetGameFlags&kNetGameFlagMirrorVert)
             r_mirrormodemulti |= 2;
     }
-    if (pOpt->uGameFlags&kGameFlagContinuing) // if episode is in progress, remember player stats
+    // A natural level exit uses the continuation path in competitive
+    // matches too. Only the campaign carries a loadout to the next map.
+    bool const carryLoadout = (pOpt->uGameFlags & kGameFlagContinuing) && pOpt->nGameType < kGameTypeBloodBath;
+    if (carryLoadout)
     {
         for (int i = connecthead; i >= 0; i = connectpoint2[i])
         {
@@ -1014,13 +1017,17 @@ void StartLevel(GAMEOPTIONS *pOpt)
             }
             playerInit(i,0);
         }
-        else if ((pOpt->nGameType == kGameTypeTeams) && !VanillaMode()) // if ctf mode and went to next level, reset scores
-            playerResetScores(i);
+        else if (!carryLoadout)
+        {
+            if (pOpt->nGameType == kGameTypeTeams && !VanillaMode())
+                playerResetScores(i);
+            playerReset(&gPlayer[i]);
+        }
         playerStart(i, 1);
         gChokeCounter[i] = 0;
     }
     playerInitRoundCheck();
-    if (pOpt->uGameFlags&kGameFlagContinuing) // if episode is in progress, restore player stats
+    if (carryLoadout)
     {
         for (int i = connecthead; i >= 0; i = connectpoint2[i])
         {

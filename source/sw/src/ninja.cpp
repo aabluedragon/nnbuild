@@ -2149,7 +2149,7 @@ PlayerLevelReset(PLAYERp pp)
     SPRITEp sp = &sprite[pp->PlayerSprite];
     USERp u = User[pp->PlayerSprite];
 
-    if (gNet.MultiGameType == MULTI_GAME_COMMBAT)
+    if (gNet.MultiGameType == MULTI_GAME_COMMBAT || gNet.MultiGameType == MULTI_GAME_AI_BOTS)
     {
         PlayerDeathReset(pp);
         return;
@@ -2185,24 +2185,17 @@ PlayerLevelReset(PLAYERp pp)
     DamageData[u->WeaponNum].Init(pp);
 }
 
-void
-PlayerDeathReset(PLAYERp pp)
+// Starts, competitive level changes and respawns use the same equipment.
+// Cooperative level changes use PlayerLevelReset's carry-over path.
+static void PlayerResetLoadout(PLAYERp pp, USERp u)
 {
-    SPRITEp sp = &sprite[pp->PlayerSprite];
-    USERp u = User[pp->PlayerSprite];
-
-    if (TEST(pp->Flags, PF_DIVING))
-        DoPlayerStopDiveNoWarp(pp);
-
-    COVER_SetReverb(0); // Turn off any echoing that may have been going before
-    pp->Reverb = 0;
-    // second weapon - whatever it is
-    u->WeaponNum = WPN_SWORD;
+    u->WeaponNum = u->LastWeaponNum = WPN_SWORD;
     pp->WpnFirstType = u->WeaponNum;
     pp->WpnRocketType = 0;
     pp->WpnRocketHeat = 0;             // 5 to 0 range
     pp->WpnRocketNuke = 0;             // 1, you have it, or you don't
     pp->WpnFlameType = 0;              // Guardian weapons fire
+    pp->WpnRailType = 0;
     pp->WpnUziType = 2;
     pp->WpnShotgunType = 0;            // Shotgun has normal or fully automatic fire
     pp->WpnShotgunAuto = 0;            // 50-0 automatic shotgun rounds
@@ -2215,19 +2208,30 @@ PlayerDeathReset(PLAYERp pp)
     pp->BunnyMode = FALSE;
 
     memset(pp->WpnAmmo,0,sizeof(pp->WpnAmmo));
+    pp->InventoryNum = INVENTORY_MEDKIT;
     memset(pp->InventoryTics,0,sizeof(pp->InventoryTics));
     memset(pp->InventoryPercent,0,sizeof(pp->InventoryPercent));
     memset(pp->InventoryAmount,0,sizeof(pp->InventoryAmount));
     memset(pp->InventoryActive,0,sizeof(pp->InventoryActive));
     pp->WpnAmmo[WPN_STAR] = 30;
     pp->WpnAmmo[WPN_SWORD] = pp->WpnAmmo[WPN_FIST] = 30;
-    pp->WpnFlags = 0;
+    pp->WpnFlags = BIT(WPN_SWORD) | BIT(WPN_FIST) | BIT(WPN_STAR);
     pp->WpnGotOnceFlags = 0;
-    SET(pp->WpnFlags, BIT(WPN_SWORD));
-    SET(pp->WpnFlags, BIT(WPN_FIST) | BIT(u->WeaponNum));
-    SET(pp->WpnFlags, BIT(WPN_STAR) | BIT(u->WeaponNum));
-    RESET(pp->Flags, PF_PICKED_UP_AN_UZI);
-    RESET(pp->Flags, PF_TWO_UZI);
+    RESET(pp->Flags, PF_PICKED_UP_AN_UZI | PF_TWO_UZI);
+}
+
+void
+PlayerDeathReset(PLAYERp pp)
+{
+    SPRITEp sp = &sprite[pp->PlayerSprite];
+    USERp u = User[pp->PlayerSprite];
+
+    if (TEST(pp->Flags, PF_DIVING))
+        DoPlayerStopDiveNoWarp(pp);
+
+    COVER_SetReverb(0); // Turn off any echoing that may have been going before
+    pp->Reverb = 0;
+    PlayerResetLoadout(pp, u);
 
     u->Health = 100;
     pp->MaxHealth = 100;
@@ -2290,33 +2294,8 @@ PlayerGameReset(PLAYERp pp)
 
     COVER_SetReverb(0); // Turn off any echoing that may have been going before
     pp->Reverb = 0;
-    u->WeaponNum = WPN_SWORD;
-    pp->WpnFirstType = u->WeaponNum;
-    pp->WpnRocketType = 0;
-    pp->WpnRocketHeat = 0; // 5 to 0 range
-    pp->WpnRocketNuke = 0; // 1, you have it, or you don't
-    pp->WpnFlameType = 0; // Guardian weapons fire
-    pp->WpnUziType = 2;
-    pp->WpnShotgunType = 0;            // Shotgun has normal or fully automatic fire
-    pp->WpnShotgunAuto = 0;            // 50-0 automatic shotgun rounds
-    pp->WpnShotgunLastShell = 0;       // Number of last shell fired
-    pp->Bloody = FALSE;
-    pp->TestNukeInit = FALSE;
-    pp->InitingNuke = FALSE;
-    pp->nukevochandle = 0;
-    pp->NukeInitialized = FALSE;
-    pp->BunnyMode = FALSE;
     pp->SecretsFound = 0;
-
-    pp->WpnAmmo[WPN_STAR] = 30;
-    pp->WpnAmmo[WPN_SWORD] = pp->WpnAmmo[WPN_FIST] = 30;
-    pp->WpnFlags = 0;
-    pp->WpnGotOnceFlags = 0;
-    SET(pp->WpnFlags, BIT(WPN_SWORD));
-    SET(pp->WpnFlags, BIT(WPN_FIST) | BIT(u->WeaponNum));
-    SET(pp->WpnFlags, BIT(WPN_STAR) | BIT(u->WeaponNum));
-    RESET(pp->Flags, PF_PICKED_UP_AN_UZI);
-    RESET(pp->Flags, PF_TWO_UZI);
+    PlayerResetLoadout(pp, u);
     pp->MaxHealth = 100;
     PlayerUpdateHealth(pp, 500);
     pp->Armor = 0;

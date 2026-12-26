@@ -60,3 +60,4 @@ void DrawInventoryBar(PLAYERp pp, int shown);
 void InventoryKeys(PLAYERp pp);
 void UseInventoryRepairKit(PLAYERp pp);
 void InventoryTimer(PLAYERp pp);
+void KillInventoryBar(PLAYERp pp);

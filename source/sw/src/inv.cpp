@@ -53,7 +53,6 @@ void InventoryBarUpdatePosition(PLAYERp pp);
 void InvBorderRefresh(PLAYERp pp);
 void InventoryUse(PLAYERp pp);
 void InventoryStop(PLAYERp pp, short InventoryNum);
-void KillInventoryBar(PLAYERp pp);
 void PlayerUpdateInventoryPercent(PLAYERp pp);
 void PlayerUpdateInventoryPic(PLAYERp pp);
 void PlayerUpdateInventoryState(PLAYERp pp);
@@ -852,8 +851,6 @@ void InventoryTimer(PLAYERp pp)
         {
             // get rid of the bar
             KillInventoryBar(pp);
-            // don't update bar anymore
-            pp->InventoryBarTics = 0;
 
             InvBorderRefresh(pp);
             //BorderRefresh(pp);
@@ -962,7 +959,9 @@ void SpawnInventoryBar(PLAYERp pp)
 void KillInventoryBar(PLAYERp pp)
 {
     KillAllPanelInv(pp);
-    KillPlayerIcon(&pp->InventorySelectionBox);
+    if (pp->InventorySelectionBox)
+        KillPlayerIcon(&pp->InventorySelectionBox);
+    pp->InventoryBarTics = 0;
 }
 
 // Icons can already have been removed on the tick a player dies.

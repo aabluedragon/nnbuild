@@ -889,8 +889,9 @@ void playerCorrectInertia(PLAYER* pPlayer, vec3_t const *oldpos)
 
 void playerResetPowerUps(PLAYER* pPlayer)
 {
+    bool const keepPackTimers = gGameOptions.nGameType < kGameTypeBloodBath && !VanillaMode();
     for (int i = 0; i < kMaxPowerUps; i++) {
-        if (!VanillaMode() && (i == kPwUpJumpBoots || i == kPwUpDivingSuit || i == kPwUpCrystalBall || i == kPwUpBeastVision))
+        if (keepPackTimers && (i == kPwUpJumpBoots || i == kPwUpDivingSuit || i == kPwUpCrystalBall || i == kPwUpBeastVision))
             continue;
         pPlayer->pwUpTime[i] = 0;
     }
@@ -1469,6 +1470,7 @@ void playerReset(PLAYER *pPlayer)
     pPlayer->weaponQav = -1;
     pPlayer->qavLoop = 0;
     pPlayer->packItemId = -1;
+    pPlayer->packItemTime = 0;
 
     if ((gGameOptions.nGameType != kGameTypeSinglePlayer) && (gGameOptions.nSpawnWeapon > 0))
         playerSpawnWeapon(pPlayer, gGameOptions.nSpawnWeapon+kWeaponPitchfork);

@@ -281,6 +281,42 @@ void Gv_PredictEachPlayerArrays(int const playerNum)
         }
 }
 
+// Fury keeps the contents of the pocket, timed powerups and alternate
+// ammo outside DukePlayer_t. Some of these even survive a map restore.
+// Use each script's starting values (the special weapon starts at -1)
+// without touching settings, score, or another player's state.
+void Gv_ResetFuryLoadout(int const playerNum)
+{
+    static char const *const equipment[] = {
+        "p_armor_type", "p_hazard_amount", "p_pizza_health", "p_pizza_count", "p_item_pocket", "p_item_pocket_text",
+        "p_have_dart", "p_dart_pal", "p_firstgrenade", "p_firstcluster", "p_firstgas", "p_disperser_last",
+        "p_curr_subweapon_2", "p_curr_subweapon_7", "p_cluster_ammo_amount", "p_gas_ammo_amount",
+        "p_shotgun_ammo_amount", "p_grenade_ammo_amount", "bombette_ammo", "bombette_throw", "pup_bomb_safety",
+        "other_smg", "other_smg_toggle", "main_smg_fired", "minigun_heat", "p_quickbaton", "p_quickbaton_last",
+        "p_pup_bomb_time", "p_pup_bomb_before", "p_pup_bomb_ammo", "p_pup_bomb_got", "p_pup_old_kickback",
+        "p_pup_weapspecial_type", "p_pup_weapspecial_before", "p_pup_weapspecial_ammo", "p_pup_weapspecial_got",
+        "p_pup_weapspecial_oldkick", "p_pup_reset_fire", "p_pup_radar_time", "p_pup_damage_time", "p_pup_jump_time",
+        "p_pup_golden_gun_time", "p_pup_surge_time", "p_pup_surge_toggle", "p_pup_defense_time",
+        "p_pup_vampire_health_pool", "p_pup_invulnerable_time", "p_pup_boom_bag",
+    };
+    for (auto name : equipment)
+    {
+        int const id = hash_find(&h_gamevars, name);
+        if (id < 0)
+            continue;
+        auto const &var = aGameVars[id];
+        if ((var.flags & (GAMEVAR_USER_MASK | GAMEVAR_PTR_MASK | GAMEVAR_SYSTEM)) == GAMEVAR_PERPLAYER)
+            Gv_SetVar(id, var.defaultValue, -1, playerNum);
+    }
+
+    int const pocket = hash_find(&h_arrays, "pocket_list");
+    if (pocket >= 0 && (aGameArrays[pocket].flags & GAMEARRAY_EACHPLAYER))
+    {
+        auto const bytes = Gv_GetArrayAllocSizeForCount(pocket, Gv_ArrayScriptSize(pocket));
+        Bmemset((char *)aGameArrays[pocket].pValues + bytes * Gv_ArrayPlayerBlock(playerNum), 0, bytes);
+    }
+}
+
 // A save from before the arrays were per-player: every player gets the one array.
 static void Gv_MakeEachPlayerArrays(void)
 {

@@ -564,6 +564,33 @@ the test installs the ZIP's single matching ART file directly under
 `skins` and in a subfolder on the viewer. The ART and ZIP names must
 then have the same stem.
 
+## Deathmatch equipment
+
+Use a private host and two players. Check a fresh join, a death followed by
+respawn and a level change while alive. In each case compare the starting
+equipment before the first pickup with the fresh join. Move the test away
+from any spawn pickup or check the spawn log. The other player must keep
+their own equipment when the first one dies.
+
+- For PowerSlave, run `python3 tests/exhumed/loadout.py` with
+  `NNB_EX_DATA` set to the folder containing STUFF.DAT. Also run
+  `WEAPON=4 tests/lagcomp/exhumed.sh` with `NNB_DATA` pointing to the
+  parent of `exhumed-demo` for two kills with real pickups.
+- In Blood, try both `-mp_mode 1` and `-mp_mode 2`. Set
+  `BLOOD_ENDLEVEL_AT=900` on all peers and advance through the results
+  screen. A server `changelevel` command skips this continuation path.
+  Check the pack, armor and ammo. With `-mp_spawnweap 3` the starting
+  Tommy gun should come back with 50 rounds. As a control, a surviving
+  player in co-op should still keep their equipment on a normal exit.
+- In Shadow Warrior, die while browsing the inventory. Check the selection
+  frame disappears with the icons, then check the next life starts with
+  the sword, fists, 30 stars and an empty inventory.
+- In Duke and Redneck, check a weapon, spare ammo and a usable item.
+  In both Ion Fury campaigns also check pocket items and active powerups.
+  In Aftershock pick up both shell types, die, then pick up the Disperser
+  again. Ensure switching ammo types cannot recover the old supplies.
+- Repeat in team deathmatch where supported.
+
 ## Moving platforms
 
 The WWII GI test checks the landing craft in the first level. The relay

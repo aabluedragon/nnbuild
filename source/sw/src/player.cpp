@@ -6714,7 +6714,6 @@ DoPlayerDeathMessage(PLAYERp pp, PLAYERp killer)
 void
 DoPlayerBeginDie(PLAYERp pp)
 {
-    void KillAllPanelInv(PLAYERp pp);
     void DoPlayerDeathDrown(PLAYERp pp);
     void pWeaponForceRest(PLAYERp pp);
     short bak;
@@ -6863,7 +6862,7 @@ DoPlayerBeginDie(PLAYERp pp)
 
 
     // Get rid of all panel spells that are currently working
-    KillAllPanelInv(pp);
+    KillInventoryBar(pp);
 
     SET(pp->Flags, PF_LOCK_HORIZ);
 
