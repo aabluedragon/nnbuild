@@ -4409,6 +4409,11 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     int32_t const myScreenpeek = screenpeek;
     auto const myAutoRun = ud.auto_run;
     auto const myCrosshair = ud.crosshair;
+    // Fury's cap_screensize script announces the HUD when screen_size
+    // changes. Its last observed size belongs to this display. Installing
+    // the dedicated server's value makes every state look like a resize.
+    bool const keepHudSize = FURY && !ahead;
+    int const lastHudSize = keepHudSize ? Gv_GetVarByLabel("last_ssize", ud.screen_size, -1, -1) : 0;
     auto const myMusicEpisode = ud.music_episode;
     auto const myMusicLevel = ud.music_level;
     extern int g_restorePalette;
@@ -4472,6 +4477,8 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
         g_player[myconnectindex].ps->over_shoulder_on = myOverShoulder;
     ud.auto_run = myAutoRun;
     ud.crosshair = myCrosshair;
+    if (keepHudSize)
+        Gv_SetVarByLabel("last_ssize", lastHudSize, -1, -1);
     ud.music_episode = myMusicEpisode;
     ud.music_level = myMusicLevel;
     if (g_player[screenpeek].ps && viewPalette == g_player[screenpeek].ps->palette)

@@ -45,6 +45,7 @@
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
 #               switch (full SW.GRP, pickup lifetime and weapon switch response),
+#               hud (Ion Fury with a different HUD size from the host),
 #               launch (Duke RPG or SW stars), throw (Duke or RR),
 #               contact (all games, SW requires the full game), ride (WWII GI), boarding (SW),
 #               subway/swing (Duke or RR), sway (Ion Fury), chase (Exhumed, host or player)
@@ -117,6 +118,10 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == hud ]]; then
+        echo "s14 waitview s1 key:H s2 key:J s5"
+        return
+    fi
     if [[ ${PR_SCRIPT:-keys} == switch ]]; then
         echo "s5 waitview s1 key:1 s1 key:2 s1 key:4 s1 key:1 s1 key:4 s3"
         return
@@ -218,6 +223,10 @@ script() { # first game
     echo "$out s60"
 }
 SECONDS_RUN=${PR_SECONDS:-111}
+if [[ ${PR_SCRIPT:-keys} == hud ]]; then
+    [[ $which == ionfury && $ROLE == player ]] || { echo "Use PR_SCRIPT=hud with ionfury"; exit 2; }
+    SECONDS_RUN=${PR_SECONDS:-27}
+fi
 if [[ ${PR_SCRIPT:-keys} == switch ]]; then
     if [[ $which != sw || $ROLE != player || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
         echo "Use PR_SCRIPT=switch with sw and a stationary host" >&2
@@ -343,6 +352,11 @@ run() { # game delay
     local hostenv=() hostkeys=() playerenv=() playerkeys=()
     local -n menv="${me}env" mkeys="${me}keys"
     menv=(NNB_VIEWTRACE="$T/trace.txt" NNB_KEYLOG="$T/keys.txt")
+    if [[ ${PR_SCRIPT:-keys} == hud ]]; then
+        printf '[Screen Setup]\nScreenSize = 8\n' > "$T/player/nnbuild.cfg"
+        printf 'bind H gamefunc_Enlarge_Screen\nbind J gamefunc_Shrink_Screen\n' >> "$T/player/autoexec.cfg"
+        playerenv+=(NNB_FIRELOG=1 NNB_STREAMLOG=1)
+    fi
     if [[ ${PR_SCRIPT:-keys} == mouse ]]; then menv+=(NNB_LOG_MOTION=1); fi
     if [[ $game == sw && ${PR_VISITOR:-0} == 1 ]]; then hostenv+=(NNB_ASYNCLOG=1); fi
     if [[ ${PR_SCRIPT:-keys} == menu ]]; then playerenv+=(NNB_STREAMLOG=1); fi
@@ -674,6 +688,16 @@ run() { # game delay
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" --card || return 1
     elif [[ ${PR_SCRIPT:-keys} == switch ]]; then
         python3 -I "$HERE/switch.py" "$T" || return 1
+    elif [[ ${PR_SCRIPT:-keys} == hud ]]; then
+        # A late join can announce the initial HUD. Changing it twice
+        # should add exactly two messages, even after many host updates.
+        local hud
+        hud=$(awk '/^match message 21[012] / {print $3}' "$T/player/out.txt" | xargs)
+        if [[ $hud != '211 212' && $hud != '212 211 212' ]]; then
+            echo "FAIL Fury HUD notifications: $hud, see $T" >&2
+            return 1
+        fi
+        echo "PASS Fury local HUD changes: $hud"
     elif [[ ${PR_SCRIPT:-keys} == launch || ${PR_SCRIPT:-keys} == throw ]]; then
         python3 -I "$HERE/../lagcomp/launch.py" "$game" "$T/player/out.txt" "$PR_SCRIPT" || return 1
     fi
