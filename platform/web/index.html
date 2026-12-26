@@ -677,7 +677,7 @@ function joinTransport(name) {
 
 // The transport can be ready seconds before a player can see the level.
 // The game reports the actual transfer sizes and the first view of the map.
-function joinSync(percent, download) {
+function joinSync(percent, download, loading = false) {
   if (!joining()) return;
   syncing = true;
   if (queued) return;
@@ -686,8 +686,9 @@ function joinSync(percent, download) {
   overlay.hidden = false;
   choices.hidden = true;
   const transfer = percent >= 0 && percent < 100;
-  progress(transfer ? percent / 100 : null);
-  if (download && transfer) setStatus('Downloading ' + download);
+  progress(transfer || loading ? percent / 100 : null);
+  if (loading) setStatus(download);
+  else if (download && transfer) setStatus('Downloading ' + download);
   else if (transfer) setStatus('Synchronizing the match… ' + percent + '%');
   else if (percent >= 100) setStatus('Loading the level…');
   else setStatus('Connected. Joining the match…');

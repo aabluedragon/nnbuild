@@ -11,9 +11,9 @@ struct nnb_loadprogress_t
     int displayed = -1;
 
     template <typename Clock, typename Draw>
-    void update(int done, int total, Clock ticks, Draw draw)
+    void update(int done, int total, Clock ticks, Draw draw, bool force = false)
     {
-        if (total <= 0 || done < 0 || ticks() - last < interval)
+        if (total <= 0 || done < 0 || (!force && ticks() - last < interval))
             return;
         int const percent = done >= total ? 100 : (int)(100LL * done / total);
         if (percent <= displayed)

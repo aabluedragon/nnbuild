@@ -5,6 +5,7 @@
 #include "crc32.h"
 #include "grpscan.h"
 #include "oldnet.h"
+#include "nnbloadui.h"
 #include "nnbxfer.h"   // the file-transfer protocol every game shares
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
@@ -428,7 +429,7 @@ void receiveOffer(int slot, const char *packet, int length)
     }
 
     makeCacheDirectory(file);
-    if (!NNB_XferInBegin(&incoming.in, &offer, path.c_str(), timerGetTicks()))
+    if (!NNB_XferInBegin(&incoming.in, &offer, path.c_str(), timerGetTicks(), NNB_DownloadMeter))
     {
         LOG_F(ERROR, "Could not open the download cache for %s", file.name.c_str());
         clearIncoming();

@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "keyboard.h"
 #include "control.h"
 #include "init.h"
+#include "nnbnet.h"
 #include "runlist.h"
 #include "kexbreak.h"
 #include "kextactile.h"
@@ -450,7 +451,10 @@ bool LoadLevel(int nMap)
     g_visibility = Kex_BaseVisibility();
     flash = 0;
     if (!NNB_DemoWatched())
-        precache();
+    {
+        char const *title = ExNet_Enabled() ? ExNet_CustomMapTitle(nMap) : nullptr;
+        precache(title && *title ? title : fileName);
+    }
 
     LoadObjects();
 

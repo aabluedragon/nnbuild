@@ -26,13 +26,71 @@ static void checkSlowDisplay()
     now += 50;
     progress.update(3002, 4000, ticks, draw);
     assert(pictures == 2);
-    progress.update(4000, 4000, ticks, draw);
+    progress.update(4000, 4000, ticks, draw, true);
+    progress.update(4000, 4000, ticks, draw, true);
     assert(pictures == 3 && last == 100);
     puts("PASS slow loading display, skipped percentages and clock wrap");
 }
 
+// Transfers can run during live play. Never leave a stale or completed
+// download visible after cancellation, invalid data or a failed publish.
+static int received, reports;
+static void report(const char *file, int32_t done, int32_t total, uint32_t started)
+{
+    ++reports;
+    if (file)
+    {
+        assert(!strcmp(file, "meter.map") && total == 4 && started == 80);
+        received = done;
+    }
+    else
+        received = -1;
+}
+
+static void checkReports()
+{
+    nnb_xferin_t incoming{};
+    nnb_xferoffer_t offer{};
+    offer.id = 4;
+    offer.size = 4;
+    uint8_t bytes[4] = {1, 2, 3, 4};
+    auto chunk = [&](int offset) {
+        uint8_t packet[NNB_XFER_CHUNK_HEAD + 2];
+        NNB_XferPackChunkHead(0, offer.id, offset, packet);
+        memcpy(packet + NNB_XFER_CHUNK_HEAD, bytes + offset, 2);
+        return NNB_XferInChunk(&incoming, packet, sizeof(packet));
+    };
+    // Only operate on a private destination within the test directory.
+    char target[96];
+    NNB_XferTempName("progress", target, sizeof(target));
+    assert(!Bmkdir(target, 0700));
+    char path[BMAX_PATH];
+    Bsnprintf(path, sizeof(path), "%s/meter.map", target);
+    auto begin = [&] {
+        assert(NNB_XferInBegin(&incoming, &offer, path, 80, report));
+        assert(received == 0);
+        assert(chunk(0) == 0 && received == 2);
+    };
+    begin();
+    NNB_XferInClear(&incoming);
+    assert(received == -1 && reports == 3);
+    begin();
+    assert(chunk(2) == -1 && received == -1 && reports == 6);
+    offer.crc = Bcrc32(bytes, sizeof(bytes), 0);
+    begin();
+    assert(chunk(2) == 1 && received == 4 && reports == 9);
+    assert(!remove(path));
+#ifdef _WIN32
+    assert(!_rmdir(target));
+#else
+    assert(!rmdir(target));
+#endif
+    puts("PASS download progress, cancellation, checksum failure and completion");
+}
+
 int main()
 {
+    checkReports();
     checkSlowDisplay();
     nnb_xferin_t incoming{};
     nnb_xferoffer_t offer{};

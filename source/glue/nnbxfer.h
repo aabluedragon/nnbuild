@@ -202,13 +202,16 @@ static inline void NNB_XferTempName(const char *path, char *out, size_t size)
     Bsnprintf(out, size, "%.*s.%lu-%u.part", (int)(base - path), path, pid, ++serial);
 }
 
-// The file a player is receiving.
+// The file a player is receiving. Keep rendering outside the packet
+// handler, including when a server pushes the next map during play.
+using nnb_xferreport_t = void (*)(char const *, int32_t, int32_t, uint32_t);
 typedef struct
 {
     uint32_t      id;          // 0: none
     int32_t       size, offset;
     uint32_t      want, crc, started;
     buildvfs_FILE stream;
+    nnb_xferreport_t report;
     char          path[BMAX_PATH], temp[BMAX_PATH];
 } nnb_xferin_t;
 
@@ -235,6 +238,8 @@ static inline bool NNB_XferProgress(nnb_xferin_t const *in, char *out, size_t ca
 
 static inline void NNB_XferInClear(nnb_xferin_t *in)
 {
+    if (in->report)
+        in->report(nullptr, 0, 0, 0);
     if (in->stream)
         buildvfs_fclose(in->stream);
     if (in->temp[0])
@@ -243,7 +248,8 @@ static inline void NNB_XferInClear(nnb_xferin_t *in)
 }
 
 // Starts writing the file of <offer> to <path>.
-static inline bool NNB_XferInBegin(nnb_xferin_t *in, const nnb_xferoffer_t *offer, const char *path, uint32_t now)
+static inline bool NNB_XferInBegin(nnb_xferin_t *in, const nnb_xferoffer_t *offer, const char *path, uint32_t now,
+                                   nnb_xferreport_t report = nullptr)
 {
     NNB_XferInClear(in);
     Bstrncpyz(in->path, path, sizeof(in->path));
@@ -258,6 +264,9 @@ static inline bool NNB_XferInBegin(nnb_xferin_t *in, const nnb_xferoffer_t *offe
     in->size = offer->size;
     in->want = offer->crc;
     in->started = now;
+    in->report = report;
+    if (report)
+        report(NNB_XferBaseName(path), 0, in->size, now);
     return true;
 }
 
@@ -278,6 +287,8 @@ static inline int NNB_XferInChunk(nnb_xferin_t *in, const uint8_t *pkt, int len)
         return -1;
     }
     in->offset += bytes;
+    if (in->report && in->offset < in->size)
+        in->report(NNB_XferBaseName(in->path), in->offset, in->size, in->started);
 #ifdef __EMSCRIPTEN__
     if (g_webJoining && in->size > 0 &&
         (in->offset == bytes || 100LL * in->offset / in->size != 100LL * (in->offset - bytes) / in->size))
@@ -295,7 +306,12 @@ static inline int NNB_XferInChunk(nnb_xferin_t *in, const uint8_t *pkt, int len)
     in->stream = nullptr;
     bool const saved = closed && in->crc == in->want && NNB_XferPublish(in->temp, in->path);
     if (saved)
+    {
         in->temp[0] = 0;   // nothing to remove
+        if (in->report)
+            in->report(NNB_XferBaseName(in->path), in->size, in->size, in->started);
+        in->report = nullptr;
+    }
     int const result = saved ? 1 : -1;
     char path[BMAX_PATH];
     Bstrncpyz(path, in->path, sizeof(path));

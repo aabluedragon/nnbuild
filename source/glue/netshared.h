@@ -22,6 +22,7 @@
 #include "nnbdefaults.h"   // NNB_DEFAULT_MASTERSERVER, the public lobby
 #include "nnblobby.h"      // what a match says about itself in the lobby
 #include "timer.h"
+#include "nnbloadui.h"
 #include "nnbxfer.h"       // the file-transfer protocol every game shares
 
 #ifdef __GNUC__
@@ -412,7 +413,7 @@ static inline void NNB_RecvFileHeader(nnb_filerecv_t *r, const uint8_t *pkt, int
         LOG_F(INFO, "%s: already have %s%s, skipping", tag, offer.name, ofY);
         return;
     }
-    if (!NNB_XferInBegin(&r->in, &offer, offer.name, timerGetTicks()))
+    if (!NNB_XferInBegin(&r->in, &offer, offer.name, timerGetTicks(), NNB_DownloadMeter))
     {
         LOG_F(ERROR, "%s: couldn't write %s", tag, offer.name);
         return;

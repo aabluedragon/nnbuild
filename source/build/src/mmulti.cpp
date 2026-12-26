@@ -106,14 +106,14 @@ void mmulti_webrestart(const char *what, const char *value)
 
 bool g_webJoining;
 
-void nnb_webJoinProgress(int percent, const char *download)
+void nnb_webJoinProgress(int percent, const char *download, bool loading)
 {
     if (!g_webJoining)
         return;
 
     EM_ASM({
-        if (Module['nnbJoinSync']) Module['nnbJoinSync']($0, $1 ? UTF8ToString($1) : '');
-    }, percent, download);
+        if (Module['nnbJoinSync']) Module['nnbJoinSync']($0, $1 ? UTF8ToString($1) : '', !!$2);
+    }, percent, download, loading);
 }
 
 void nnb_webJoinPlaying()

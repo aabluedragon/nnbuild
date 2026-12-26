@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "nnbspawn_eduke.h"
 #include "nnbloadprogress.h"
+#include "nnbloadui.h"
 #include "nnbmapmusic.h"
 #include "nnbxfer.h"
 #include "anim.h"
@@ -611,7 +612,8 @@ void G_CacheMapData(void)
     }
 
     j = 0;
-    nnb_loadprogress_t progress{ timerGetTicks(), 250 };
+    bool const network = (g_netClient || numplayers > 1) && !g_forceHeadless;
+    nnb_loadprogress_t progress{ timerGetTicks(), network ? 80u : 250u };
 
     for (i=0; i<MAXTILES; i++)
     {
@@ -674,12 +676,14 @@ void G_CacheMapData(void)
         if ((j&7) == 0)
             G_HandleAsync();
 
-        if (bpp > 8)
+        if (network || bpp > 8)
             progress.update(pc, g_precacheCount, timerGetTicks, [&](int pct) {
                 G_HandleAsync();
+                if (network)
+                    NNB_LevelProgress("Loading textures", pc, g_precacheCount, starttime, false);
                 Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pct, pc, g_precacheCount);
-                G_DoLoadScreen(tempbuf, pct);
-            });
+                G_DoLoadScreen(network ? "" : tempbuf, network ? -1 : pct);
+            }, network && pc == g_precacheCount);
     }
 
     Bmemset(gotpic, 0, sizeof(gotpic));
@@ -2570,6 +2574,8 @@ int G_EnterLevel(int gameMode, bool changingLevel)
     i = ud.screen_size;
     ud.screen_size = 0;
 
+    if ((g_netClient || numplayers > 1) && !g_forceHeadless)
+        NNB_LevelProgress("Opening map", 0, 1, timerGetTicks(), false);
     G_DoLoadScreen("Loading map . . .", -1);
     G_UpdateScreenArea();
 

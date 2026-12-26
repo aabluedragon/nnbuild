@@ -50,6 +50,7 @@ extern int g_exItemsRespawn;                   // the match's choice (the host's
 // Runs the mmulti connect cycle from the -net arguments (or from --joinlobby).
 // <firstnet> is the argv index of the first mmulti token, 0 for none.
 void ExNet_Connect(int argc, char const * const *argv, int firstnet);
+char const *ExNet_CustomMapTitle(int number);
 int  ExNet_Enabled(void);                      // nonzero once >1 player is connected
 int  ExNet_IsServer(void);                     // this machine is the mmulti master
 void ExNet_SendGameFiles(int slot, int level); // host: stream files, then identify the selected level

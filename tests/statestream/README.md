@@ -302,7 +302,7 @@ c++ -std=c++14 -Isource/glue tests/statestream/presentation.cpp -o /tmp/nnb-pres
 /tmp/nnb-presentation
 c++ -std=c++14 -Isource/glue tests/statestream/video.cpp -o /tmp/nnb-video
 /tmp/nnb-video
-c++ -std=c++14 -funsigned-char -Isource/glue -Isource/build/include tests/statestream/transfer.cpp -o /tmp/nnb-transfer
+c++ -std=c++14 -funsigned-char -Isource/glue -Isource/build/include tests/statestream/transfer.cpp source/build/src/crc32.cpp -o /tmp/nnb-transfer
 /tmp/nnb-transfer
 c++ -std=c++14 -funsigned-char -DRENDERTYPESDL=1 $(sdl2-config --cflags) -Isource/glue -Isource/build/include -Isource/glad/include tests/statestream/trorpath.cpp -o /tmp/nnb-trorpath
 /tmp/nnb-trorpath

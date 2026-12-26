@@ -69,7 +69,7 @@ static inline int Cos(int angle)
 
 int movesprite(short spritenum, int dx, int dy, int dz, int ceildist, int flordist, unsigned int clipmask);
 void overwritesprite(int thex, int they, short tilenum, signed char shade, char stat, char dapalnum);
-void precache();
+void precache(char const *title);
 void resettiming();
 int PrintHudLines(int row, const char *text, int lastRow);
 void PrintMenuField(int y, int width, const char *text);

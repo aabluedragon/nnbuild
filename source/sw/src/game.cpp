@@ -42,6 +42,7 @@ Things required to make savegames work:
 #define MAIN
 #define QUIET
 #include "build.h"
+#include "nnbloadui.h"
 #include "nnbskin.h"
 #include "baselayer.h"
 #include "cache1d.h"
@@ -21596,6 +21597,7 @@ LoadingLevelScreen(void)
     if (CommEnabled && !SW_DemoWatching())
     {
         SW_DrawNetworkMapStatus(Level);
+        NNB_LevelProgress("Opening map", 0, 1, timerGetTicks(), false);
         videoNextPage();
         return;
     }
@@ -22618,6 +22620,13 @@ void InitRunLevel(void)
 
     if (Bstrcasecmp(CacheLastLevel, LevelName) != 0)
         DoTheCache();
+    else if (CommEnabled && !g_forceHeadless && !SW_DemoWatching())
+    {
+        DrawLoadLevelScreen();
+        SW_DrawNetworkMapStatus(Level);
+        NNB_LevelProgress("Map ready", 1, 1, timerGetTicks(), false);
+        videoNextPage();
+    }
 
     // auto aim / auto run / etc
     InitPlayerGameSettings();

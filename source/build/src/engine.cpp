@@ -12,6 +12,7 @@
 #include "baselayer.h"
 #include "build.h"
 #include "nnbwebjoin.h"
+#include "nnbloadui.h"
 #ifdef __EMSCRIPTEN__
 # include <emscripten.h>
 #endif
@@ -12531,6 +12532,148 @@ int32_t videoSetGameMode(char davidoption, int32_t daupscaledxdim, int32_t daups
 //
 // nextpage
 //
+// File transfer and local loading are separate jobs. A transfer can run
+// between two frames of an existing match, well before any loading screen.
+struct LevelProgress
+{
+    char name[48];
+    int32_t done, total;
+    uint32_t started, updated;
+};
+static LevelProgress fileProgress, levelProgress;
+
+void NNB_LevelProgress(char const *name, int32_t done, int32_t total, uint32_t started, bool bytes)
+{
+    auto &p = bytes ? fileProgress : levelProgress;
+    if (total <= 0 || done < 0)
+    {
+        p = {};
+        return;
+    }
+    p.started = started;
+    p.updated = timerGetTicks();
+    p.done = min(done, total);
+    p.total = total;
+    Bstrncpyz(p.name, name && *name ? name : "Level", sizeof(p.name));
+}
+
+// Paint in screen pixels, independent of the current status bar, viewport,
+// game font or art. Scale the Build text font at high resolutions.
+static void drawLevelProgress()
+{
+    if (!levelProgress.total && !fileProgress.total)
+        return;
+
+    uint32_t const now = timerGetTicks();
+    if (fileProgress.total && now - fileProgress.updated > 5000)
+        fileProgress = {};
+    bool const download = fileProgress.total > 0 && (fileProgress.done < fileProgress.total || !levelProgress.total);
+    LevelProgress const p = download ? fileProgress : levelProgress;
+    if (fileProgress.total && fileProgress.done == fileProgress.total)
+        fileProgress = {};
+    levelProgress = {}; // Cache progress belongs only to the frame that requested it.
+    if (!p.total || g_forceHeadless || xdim < 200 || ydim < 120)
+        return;
+
+    int const percent = int(100LL * p.done / p.total);
+    uint32_t const elapsed = (p.done == p.total ? p.updated : now) - p.started;
+    char eta[24] = "ETA --", rate[32] = {}, line[96];
+    if (p.done == p.total)
+        Bstrcpy(eta, "ETA 0s");
+    else if ((download || percent > 0) && p.done && elapsed >= (download ? 250u : 50u))
+    {
+        int64_t const left = int64_t(p.total - p.done) * elapsed / p.done;
+        Bsnprintf(eta, sizeof(eta), "ETA %us", (unsigned)min<int64_t>((left + 999) / 1000, UINT32_MAX));
+    }
+    if (download && elapsed >= 250 && p.done)
+    {
+        double const bps = 1000. * p.done / elapsed;
+        Bsnprintf(rate, sizeof(rate), "  %.0f %s/s", bps >= 1024 ? bps / 1024 : bps, bps >= 1024 ? "KiB" : "B");
+    }
+    Bsnprintf(line, sizeof(line), "%d%%%s  %s", percent, rate, eta);
+
+#ifdef __EMSCRIPTEN__
+    if (g_webJoining)
+    {
+        if (!download)
+        {
+            char text[128];
+            Bsnprintf(text, sizeof(text), "Loading %s  %s", p.name, line);
+            nnb_webJoinProgress(percent, text, true);
+        }
+        return;
+    }
+#endif
+
+    static bool const trace = getenv("NNB_LOADLOG") != nullptr;
+    if (trace)
+        fprintf(stderr, "level progress: %s %s %s\n", download ? "download" : "load", p.name, line);
+
+    int const scale = max(1, min(xdim / 320, (ydim + 180) / 360));
+    int const width = min(304 * scale, xdim - 8 * scale);
+    int const left = (xdim - width) / 2;
+    int const top = download ? 6 * scale : (ydim * 67 / 100) - 3 * scale;
+
+    videoBeginDrawing();
+    if (videoGetRenderMode() == REND_CLASSIC && !frameplace)
+    {
+        videoEndDrawing();
+        return;
+    }
+#ifdef USE_OPENGL
+    bool const gl = videoGetRenderMode() >= REND_POLYMOST;
+    if (gl)
+    {
+        polymostSet2dView();
+        polymost_useColorOnly(true);
+        glBegin(GL_QUADS);
+    }
+#endif
+    // Coordinates and text lengths are bounded to the panel.
+    auto const rect = [&](int x, int y, int w, int h, int color) {
+        if (w <= 0)
+            return;
+#ifdef USE_OPENGL
+        if (gl)
+        {
+            palette_t const c = paletteGetColor(color);
+            glColor4ub(c.r, c.g, c.b, 255);
+            glVertex2i(x, y); glVertex2i(x, y+h);
+            glVertex2i(x+w, y+h); glVertex2i(x+w, y);
+            return;
+        }
+#endif
+        for (int j = 0; j < h; ++j)
+            Bmemset((void *)(frameplace + ylookup[y+j] + x), color, w);
+    };
+    auto const row = [&](char const *text, int y) {
+        int const n = min<int>(Bstrlen(text), (width - 8 * scale) / (8 * scale));
+        int x = (xdim - 8 * n * scale) / 2;
+        for (int i = 0; i < n; ++i, x += 8 * scale)
+        {
+            auto const glyph = &textfont[8 * (unsigned char)text[i]];
+            for (int r = 0; r < 8; ++r)
+                for (int c = 0; c < 8; ++c)
+                    if (glyph[r] & (128 >> c))
+                        rect(x + c * scale, y + r * scale, scale, scale, whitecol);
+        }
+    };
+    rect(left, top, width, 29 * scale, blackcol);
+    row(p.name, top + 3 * scale);
+    row(line, top + 13 * scale);
+    rect(left + 4 * scale, top + 23 * scale, width - 8 * scale, 4 * scale, whitecol);
+    int const fill = (width - 10 * scale) * percent / 100;
+    rect(left + 5 * scale + fill, top + 24 * scale, width - 10 * scale - fill, 2 * scale, blackcol);
+#ifdef USE_OPENGL
+    if (gl)
+    {
+        glEnd();
+        polymost_useColorOnly(false);
+    }
+#endif
+    videoEndDrawing();
+}
+
 void videoNextPage(void)
 {
     MICROPROFILE_SCOPEI("Engine", EDUKE32_FUNCTION, MP_AUTO);
@@ -12569,6 +12712,7 @@ void videoNextPage(void)
             benchmarkScreenshot = 0;
         }
 
+        drawLevelProgress();
         OSD_Draw();
         videoShowFrame(0);
 

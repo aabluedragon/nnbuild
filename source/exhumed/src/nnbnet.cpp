@@ -2257,7 +2257,7 @@ static void ExNet_RotationTitle(int number, char *out, size_t capacity)
 
 // The lobby is pumped every frame, including before the first level.
 // Refresh the rotation on level entry, after mounting any downloaded files.
-static char const *ExNet_CustomMapTitle(int number)
+char const *ExNet_CustomMapTitle(int number)
 {
     if (gUserMapFilename[0])
         return NNB_XferBaseName(gUserMapFilename);

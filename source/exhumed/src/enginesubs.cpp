@@ -23,6 +23,11 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "engine.h"
 #include "names.h"
+#include "baselayer.h"
+#include "nnbnet.h"
+#include "nnbloadprogress.h"
+#include "nnbloadui.h"
+#include "timer.h"
 
 //#include <io.h>
 //#include <fcntl.h>
@@ -181,9 +186,25 @@ int PrintHudLines(int row, const char *text, int lastRow)
     return row;
 }
 
-void precache()
+void precache(char const *title)
 {
     int i;
+    bool const network = ExNet_Enabled() && !g_forceHeadless;
+    uint32_t const started = timerGetTicks();
+    int done = 0, total = numsectors + numwalls;
+    nnb_loadprogress_t progress{started - 80, 80};
+    auto const draw = [&](int) {
+        videoClearScreen(blackcol);
+        NNB_LevelProgress(title, done, total, started, false);
+        videoNextPage();
+    };
+    if (network)
+    {
+        for (i = 0; i < kMaxSprites; ++i)
+            if (sprite[i].statnum < kMaxStatus)
+                ++total;
+        progress.update(done, total, timerGetTicks, draw);
+    }
 
     for (i = 0; i < numsectors; i++)
     {
@@ -203,6 +224,8 @@ void precache()
             for (k = 1; k <= picanm[j].num; k++)
                 if (waloff[j+k] == 0) tileLoad(j+k);
         }
+        if (network)
+            progress.update(++done, total, timerGetTicks, draw);
     }
 
     for (i = 0; i < numwalls; i++)
@@ -215,6 +238,8 @@ void precache()
             for (k = 1; k <= picanm[j].num; k++)
                 if (waloff[j+k] == 0) tileLoad(j+k);
         }
+        if (network)
+            progress.update(++done, total, timerGetTicks, draw);
     }
 
     for (i = 0; i < kMaxSprites; i++)
@@ -229,6 +254,10 @@ void precache()
                 for (k = 1; k <= picanm[j].num; k++)
                     if (waloff[j+k] == 0) tileLoad(j+k);
             }
+            if (network)
+                progress.update(++done, total, timerGetTicks, draw);
         }
     }
+    if (network)
+        progress.update(done, total, timerGetTicks, draw, true);
 }

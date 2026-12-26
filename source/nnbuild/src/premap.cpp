@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "duke3d.h"
 #include "nnbspawn_eduke.h"
 #include "nnbloadprogress.h"
+#include "nnbloadui.h"
 #include "mapeditor.h"
 #include "editorproject.h"
 #include "nnbjs.h"
@@ -95,6 +96,14 @@ static void G_DemoLoadScreen(const char* statustext, int const loadScreenTile, i
     videoNextPage();
 }
 
+// Some script-defined loading screens suppress the native map title.
+static const char *G_LoadMeterName(const char *stage)
+{
+    if (FURY && boardfilename[0])
+        return G_MapDisplayName(boardfilename);
+    return stage;
+}
+
 static void G_DoLoadScreen(const char* statustext, int percent)
 {
     Gv_SetVar(sysVarIDs.RETURN, LOADSCREEN, -1, -1);
@@ -148,7 +157,7 @@ static void G_DoLoadScreen(const char* statustext, int percent)
         gametext(160, 180, statustext, 0, 2 + 8 + 16);
 #endif
 
-    if (percent != -1)
+    if (percent != -1 && numplayers < 2)
     {
         int const     width = scale(scale(xdim - 1, 288, 320), percent, 100);
         int constexpr tile = 929;
@@ -503,7 +512,8 @@ void G_CacheMapData(void)
 
     int cnt = 0;
     int i = 0;
-    nnb_loadprogress_t progress{ cacheStartTime - 50, 50 };
+    uint32_t const texturesStarted = timerGetTicks();
+    nnb_loadprogress_t progress{ texturesStarted - 50, 50 };
 
     while (cnt < g_precacheCount)
     {
@@ -537,9 +547,11 @@ void G_CacheMapData(void)
                     break;
             }
             progress.update(cnt, g_precacheCount, timerGetTicks, [&](int pct) {
+                if (numplayers > 1)
+                    NNB_LevelProgress(G_LoadMeterName("Loading textures"), cnt, g_precacheCount, texturesStarted, false);
                 Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pct, cnt, g_precacheCount);
-                G_DoLoadScreen(tempbuf, pct);
-            });
+                G_DoLoadScreen(numplayers > 1 ? "" : tempbuf, pct);
+            }, numplayers > 1 && cnt == g_precacheCount);
         }
         i++;
     }
@@ -2298,6 +2310,8 @@ int G_EnterLevel(int g)
 
     i = ud.screen_size;
     ud.screen_size = 0;
+    if (numplayers > 1 && !g_forceHeadless)
+        NNB_LevelProgress(G_LoadMeterName("Opening map"), 0, 1, timerGetTicks(), false);
     G_DoLoadScreen(NULL, -1);
     G_UpdateScreenArea();
     ud.screen_size = i;

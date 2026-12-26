@@ -62,6 +62,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbstreamtiming.h"
 #include "nnbtickinput.h"
 #include "nnbloadprogress.h"
+#include "nnbloadui.h"
 #include "network.h"
 #include "netargs.h"   // NNBuild: unified multiplayer flag help text
 #include "osdcmds.h"
@@ -620,7 +621,9 @@ void PreloadCache(void)
     if (MusicRestartsOnLoadToggle)
         sndTryPlaySpecialMusic(MUS_LOADING);
     PreloadTiles();
-    nnb_loadprogress_t progress{ timerGetTicks(), 250 };
+    bool const network = gGameOptions.nGameType != kGameTypeSinglePlayer && !g_forceHeadless;
+    uint32_t const started = timerGetTicks();
+    nnb_loadprogress_t progress{ started - (network ? 80u : 0u), network ? 80u : 250u };
     int cnt = 0;
 
     for (int i=0; i<kMaxTiles && !KB_KeyPressed(sc_Space); i++)
@@ -639,13 +642,15 @@ void PreloadCache(void)
             if ((++cnt & 7) == 0)
                 gameHandleEvents();
 
-            if (videoGetRenderMode() != REND_CLASSIC)
+            if (network || videoGetRenderMode() != REND_CLASSIC)
                 progress.update(cnt, nPrecacheCount, timerGetTicks, [&](int pct) {
                     gameHandleEvents();
+                    if (network)
+                        NNB_LevelProgress("Loading textures", cnt, nPrecacheCount, started, false);
                     Bsprintf(tempbuf, "Loaded %d%% (%d/%d textures)\n", pct, cnt, nPrecacheCount);
-                    viewLoadingScreenUpdate(tempbuf, pct);
+                    viewLoadingScreenUpdate(network ? nullptr : tempbuf, network ? -1 : pct);
                     videoNextPage();
-                });
+                }, network && cnt == nPrecacheCount);
         }
     }
     memset(gotpic,0,sizeof(gotpic));

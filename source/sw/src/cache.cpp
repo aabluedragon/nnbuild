@@ -30,6 +30,9 @@ not load" error messages.
 ****************************************/
 
 #include "build.h"
+#include "baselayer.h"
+#include "nnbloadprogress.h"
+#include "nnbloadui.h"
 
 #include "names2.h"
 #include "game.h"
@@ -623,17 +626,34 @@ void DoTheCache(void)
 
     if (NNB_DemoWatched())
         return;
+    bool const network = CommEnabled && !g_forceHeadless;
+    uint32_t const started = timerGetTicks();
     PreCacheAmbient();
     PreCacheSoundSpot();
     PreCacheActor();
     PreCacheOverride();
 
+    int total = 0;
+    nnb_loadprogress_t progress{ started, 80 };
+    if (network)
+        for (i = 0; i < MAXTILES; ++i)
+            if (TEST(gotpic[i>>3], 1<<(i&7)) && !waloff[i])
+                ++total;
+    auto const draw = [&](int) {
+        extern void DrawLoadLevelScreen(void);
+        DrawLoadLevelScreen();
+        SW_DrawNetworkMapStatus(Level);
+        NNB_LevelProgress("Loading textures", cnt, total, started, false);
+        videoNextPage();
+    };
     for (i = 0; i < MAXTILES; i++)
     {
         if ((TEST(gotpic[i>>3], 1<<(i&7))) && (!waloff[i]))
         {
             tileLoad(i);
             cnt++;
+            if (network)
+                progress.update(cnt, total, timerGetTicks, draw);
             if (!(cnt&7))
             {
                 AnimateCacheCursor();
@@ -644,6 +664,12 @@ void DoTheCache(void)
     }
 
     memset(gotpic,0,sizeof(gotpic));
+    if (network)
+    {
+        // Cached levels can need no new textures.
+        cnt = total = max(cnt, 1);
+        progress.update(cnt, total, timerGetTicks, draw, true);
+    }
     strcpy(CacheLastLevel, LevelName);
 }
 
