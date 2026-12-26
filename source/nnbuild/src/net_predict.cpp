@@ -1267,6 +1267,7 @@ static struct
     double time, sway, lean;
     bool reverse;
     int x, y, strafe, phase;
+    vec2_t fraction;
 } furyMotion;
 
 void Net_FuryWeaponOffsets(bool begin)
@@ -1278,6 +1279,7 @@ void Net_FuryWeaponOffsets(bool begin)
     auto const get = [=](char const *name) { return Gv_GetVarByLabel(name, 0, i, p); };
     auto const set = [=](char const *name, int v) { Gv_SetVarByLabel(name, v, i, p); };
     auto &m = furyMotion;
+    m.fraction = {};
     if (!begin)
     {
         set("weapon_xoffset2", m.x);
@@ -1323,11 +1325,31 @@ void Net_FuryWeaponOffsets(bool begin)
     else
         m.sway *= exp(-elapsed / 50.);
 
-    int const x = (int)lround(m.sway / 150.);
+    double const swing = m.sway / 150.;
+    int const x = (int)lround(swing), y = klabs(x) * 2 / 3;
+    int const lean = (int)lround(m.lean);
     set("weapon_sway2", (int)m.sway);
     set("weapon_xoffset2", x);
-    set("gun_pos2", 64 - klabs(x) * 2 / 3);
-    set("weapon_strafe", (int)lround(m.lean));
+    set("gun_pos2", 64 - y);
+    set("weapon_strafe", lean);
+
+    // The base script rounds the sway twice and draws the result directly.
+    // Keep its whole offsets for recoil, landing and weapon-specific states.
+    // Put the lost fraction back at the script's final 16.16 draw scale.
+    double const scale = 65536. * ud.weaponscale / 100.;
+    double const dx = predictedPlayer.transporter_hold ? 0. : (m.lean - lean) / 2.;
+    double const dy = predictedPlayer.transporter_hold ? 0. : (fabs(m.lean) * 2. / 3. - klabs(lean) * 2 / 3) / 2.;
+    m.fraction.x = (int)lround((swing - x + dx) * scale);
+    m.fraction.y = (int)lround((fabs(swing) * 2. / 3. - y + dy) * scale);
+}
+
+void Net_FuryDrawWeaponPosition(int32_t &x, int32_t &y)
+{
+    if (furyDrawing)
+    {
+        x += furyMotion.fraction.x;
+        y += furyMotion.fraction.y;
+    }
 }
 
 // After Net_SwapPredictedLinkedLists and Net_UsePredictedPointers.

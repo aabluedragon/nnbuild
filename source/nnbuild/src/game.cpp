@@ -9847,6 +9847,28 @@ static void G_PostCreateGameState(void)
     Net_InitializeStructPointers();
 }
 
+// Base Fury's wall damage script understands the breakable variants, but
+// the corresponding ART slots are empty. Each has an identical decorative
+// tile in the base game. Keep the masked wall's number for the script and
+// use the installed artwork, respecting both Aftershock and custom DEFs.
+static void G_FuryWindowArt()
+{
+    static constexpr int16_t sources[] = { 6223, 6224, 8000, 6502, 8156, 8207, 8208 };
+    for (int n = 0; n < ARRAY_SSIZE(sources); ++n)
+    {
+        int const dest = 6357 + n;
+        int16_t const src = sources[n];
+        if (tilesiz[dest].x || tilesiz[dest].y || !tilesiz[src].x || !tilesiz[src].y)
+            continue;
+        if (!waloff[src] && !tileLoad(src))
+            continue;
+        auto const size = tilesiz[src];
+        tileSetData(dest, size.x * size.y, reinterpret_cast<char const *>(waloff[src]));
+        tileSetSize(dest, size.x, size.y);
+        picanm[dest] = picanm[src];
+    }
+}
+
 static void G_Startup(void)
 {
     int i;
@@ -11111,12 +11133,18 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     }
     loaddefinitions_game(defsfile, FALSE);
 
+    if (FURY)
+        G_FuryWindowArt();
+
     G_WorldTourLoadDeveloperCommentary();
 
     S_PrecacheSounds();
 
     if (enginePostInit())
+    {
         G_FatalEngineInitError();
+        return EXIT_FAILURE;
+    }
 
     G_PostLoadPalette();
 

@@ -3153,6 +3153,12 @@ static FORCE_INLINE int X_ExecuteInstruction(void)
             int32_t blendidx = 0;
             NEG_ALPHA_TO_BLEND(alpha, blendidx, orientation);
 
+            // Aftershock already interpolates its weapon sprites. Only
+            // the unsmoothed original HUD needs subpixel bob offsets.
+            if (FURY && g_currentEvent == EVENT_DISPLAYWEAPON && guniqhudid > 0
+                && (orientation & (ROTATESPRITE_FULL16 | RS_LERP)) == ROTATESPRITE_FULL16)
+                Net_FuryDrawWeaponPosition(x, y);
+
             rotatesprite_(x, y, z, a, tilenum, shade, pal, 2 | orientation, alpha, blendidx, x1, y1, x2, y2);
             break;
         }

@@ -9,6 +9,8 @@ host, player = ((root / role / "out.txt").read_text(errors="replace") for role i
 assert "invalid sprite" not in host + player, "particle script used the empty server slot"
 hits = list(map(int, re.findall(r"^wall impact: side (\d+) ", host, re.M)))
 assert hits[:1] == [1] and hits.count(1) == 1 and 5 in hits, f"window did not break: {hits[:16]}"
+for log in (host, player):
+    assert re.search(r"^wall impact: side 1 mask 6357 .* size 128x128$", log, re.M), "missing intact window artwork"
 press = None
 latencies = {}
 shown = matched = 0

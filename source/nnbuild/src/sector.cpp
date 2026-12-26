@@ -2022,8 +2022,12 @@ void A_DamageWall(int spriteNum, int wallNum, const vec3_t& vPos, int weaponNum)
     ud.returnvar[0] = -1;
     static bool const trace = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) >= 3;
     if (trace && !oldnet_predicting && !g_nnbAhead && (unsigned)wallNum < (unsigned)numwalls)
-        fprintf(stderr, "wall impact: side %d mask %d flags %d at %u ms\n",
-                wallNum, wall[wallNum].overpicnum, (int)wall[wallNum].cstat, (unsigned)timerGetTicks());
+    {
+        int const mask = wall[wallNum].overpicnum;
+        vec2_16_t const size = (unsigned)mask < MAXTILES ? tilesiz[mask] : vec2_16_t{};
+        fprintf(stderr, "wall impact: side %d mask %d flags %d at %u ms size %dx%d\n",
+                wallNum, mask, (int)wall[wallNum].cstat, (unsigned)timerGetTicks(), size.x, size.y);
+    }
     A_DamageWall_Internal(spriteNum, wallNum, vPos, weaponNum);
 }
 

@@ -70,6 +70,7 @@ void Net_UsePredictedPointers(void);
 void Net_UseOriginalPointers(void);
 void Net_BeginFuryDraw(void);
 void Net_FuryWeaponOffsets(bool smooth);
+void Net_FuryDrawWeaponPosition(int32_t &x, int32_t &y);
 void Net_EndFuryDraw(void);
 void Net_ForgetFuryDraw(void);
 void Net_BeginWatchDraw(int view);             // NNBuild: a picture of a player not predicted here: it changes nothing
