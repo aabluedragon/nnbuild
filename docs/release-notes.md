@@ -8,6 +8,26 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Watch a live match in any supported game. Turn on **Spectator** in
+  Multiplayer, launch with `--spectator host:port`, or type
+  `spectate host:port` in the console at the main menu. On Build247,
+  choose **Watch**.
+- Switch players with the left and right arrows or the on-screen buttons.
+  Tab hides the live bar. Esc or **Leave** returns to the menu. A viewer
+  can wait in an empty room and stay connected across level changes.
+- Each room has as many spectator places as player places. Viewers do
+  not spawn, vote, appear on the scoreboard or hold up a level change.
+  Redneck Rampage keeps password-protected matches private.
+- Vienna now has room for 4 players in Shadow Warrior shareware, 16 in
+  Redneck Rampage and 8 in each other game. The dedicated host has a
+  separate slot.
+
+**Update both the server and the clients to 1.0.86.** The extra slots
+change the multiplayer protocol. Use the same game edition and mods
+when watching a match.
+
+## Also in 1.0.85
+
 - In Shadow Warrior multiplayer, the camera follows the toy car you are
   steering. Its body and attachments move together. Breaking a lamp no
   longer brings it back for a few frames when debris takes its place.
