@@ -42,6 +42,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "enet.h"
 #include "nnbspectator.h"
+#include "nnbendpoint.h"
 #include "lz4.h"
 #include "crc32.h"
 #include "nnbmouseview_eduke.h"
@@ -3523,18 +3524,26 @@ bool Net_OpenListenServer()
 
 void Net_Connect(const char *srvaddr)
 {
+    ENetAddress address = {};
+    char oursrvaddr[256];
+    int port = g_netPort;
+    if (!srvaddr || !NNB_ParseEndpoint(srvaddr, oursrvaddr, sizeof(oursrvaddr), port)
+        || enet_address_set_host(&address, oursrvaddr) < 0)
+    {
+        LOG_F(ERROR, "Invalid or unknown server address.");
+#ifdef __EMSCRIPTEN__
+        Net_WebBackToMenu("Invalid server address.");
+#endif
+        return;
+    }
+    address.port = (enet_uint16)port;
     NNB_ResetSkins();
-    ENetAddress address;
     ENetEvent event;
-    char *addrstr = NULL;
-    int32_t i;
 
     // The state of the match a newcomer receives is the same bytes from a
     // 32-bit and a 64-bit program, so the web build joins a host of either
     // kind as it is (mmulti.cpp, webclient_read).
     mmulti_portablesnapshot = 1;
-
-    char *oursrvaddr = Xstrdup(srvaddr);
 
     Net_Disconnect();
 
@@ -3559,20 +3568,16 @@ void Net_Connect(const char *srvaddr)
         return;
     }
 
-    addrstr = strtok(oursrvaddr, ":");
-    enet_address_set_host(&address, addrstr);
-    addrstr = strtok(NULL, ":");
-    address.port = addrstr==NULL ? g_netPort : Batoi(addrstr);
-
     g_netClientPeer = enet_host_connect(g_netClient, &address, CHAN_MAX, 0);
 
     if (g_netClientPeer == NULL)
     {
         initprintf("No available peers for initiating an ENet connection.\n");
+        Net_Disconnect();
         return;
     }
 
-    for (i=4; i>0; i--)
+    for (int i = 4; i > 0; --i)
     {
         Net_ClientPunch();  // NNBuild: ask the masterserver to hole-punch toward the server (joinlobby only)
         /* Wait up to 5 seconds for the connection attempt to succeed. */
@@ -3581,7 +3586,6 @@ void Net_Connect(const char *srvaddr)
         {
             LOG_F(INFO, "Connected to %s:%d", oursrvaddr, address.port);
             Net_ConfigurePeer(g_netClientPeer);
-            Xfree(oursrvaddr);
             return;
         }
         else
@@ -3594,7 +3598,11 @@ void Net_Connect(const char *srvaddr)
 
             // NNBuild: a peer that was reset does not connect by itself again.
             if (i > 1)
+            {
                 g_netClientPeer = enet_host_connect(g_netClient, &address, CHAN_MAX, 0);
+                if (!g_netClientPeer)
+                    break;
+            }
         }
     }
 
@@ -3602,7 +3610,6 @@ void Net_Connect(const char *srvaddr)
 #ifdef __EMSCRIPTEN__
     Net_WebBackToMenu("Could not connect to the server.");
 #endif
-    Xfree(oursrvaddr);
     Net_Disconnect();
 }
 

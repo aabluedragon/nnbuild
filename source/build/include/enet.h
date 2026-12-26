@@ -5257,6 +5257,9 @@ extern "C" {
     }
 
     int enet_address_set_host(ENetAddress *address, char *name) {
+        /* IPv4 has no interface scope. Only an IPv6 result below can
+           supply one. Keep the port the caller may already have set. */
+        address->sin6_scope_id = 0;
         #ifdef __EMSCRIPTEN__
         // The page connects to the host by its name (enet.cpp).
         enet_web_set_host(address, name);
@@ -5755,6 +5758,9 @@ extern "C" {
 
     int enet_address_set_host(ENetAddress *address, char *name) {
         struct hostent *hostEntry = NULL;
+        /* Winsock uses this field even on IPv4-mapped destinations.
+           Never carry an interface over from the previous address. */
+        address->sin6_scope_id = 0;
         hostEntry = gethostbyname(name);
 
         if (hostEntry == NULL || hostEntry->h_addrtype != AF_INET) {

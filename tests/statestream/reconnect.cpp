@@ -41,7 +41,13 @@ int main()
     assert(enet_initialize() == 0);
     ENetAddress local{};
     char loopback[] = "127.0.0.1";
+    // A previous IPv6 interface (or stack data) must not select an
+    // interface when reconnecting to an IPv4 server on Windows.
+    local.sin6_scope_id = 0xfffe;
+    local.port = 23520;
     assert(enet_address_set_host(&local, loopback) == 0);
+    assert(local.sin6_scope_id == 0 && local.port == 23520);
+    local.port = 0;
     ENetHost *server = enet_host_create(&local, 5, 1, 0, 0);
     assert(server && server->address.port);
     ENetHost *client = nullptr;

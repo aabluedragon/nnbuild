@@ -3941,6 +3941,7 @@ void netInitialize(bool bConsole)
     {
         memset(gNetPlayerPeer, 0, sizeof(gNetPlayerPeer));
         ENetEvent event;
+        gNetENetAddress = {};
         gNetENetAddress.host = ENET_HOST_ANY;
         gNetENetAddress.port = gNetPort;
         gNetENetServer = enet_host_create(&gNetENetAddress, 2 * kMaxPlayers + 2, BLOOD_ENET_CHANNEL_MAX, 0, 0);
@@ -4129,6 +4130,13 @@ void netInitialize(bool bConsole)
             viewLoadingScreen(gMenuPicnum, "Network Game", NULL, buffer);
             videoNextPage();
         }
+        if (enet_address_set_host(&gNetENetAddress, gNetAddress) < 0)
+        {
+            LOG_F(ERROR, "Could not resolve the server address.");
+            netDeinitialize();
+            netResetToSinglePlayer();
+            return;
+        }
         if (gNetPortLocal != -1)
         {
             gNetENetAddressLocal.host = ENET_HOST_ANY;
@@ -4137,7 +4145,13 @@ void netInitialize(bool bConsole)
         }
         else
             gNetENetClient = enet_host_create(NULL, 1, BLOOD_ENET_CHANNEL_MAX, 0, 0);
-        enet_address_set_host(&gNetENetAddress, gNetAddress);
+        if (!gNetENetClient)
+        {
+            LOG_F(ERROR, "Could not open the client socket.");
+            netDeinitialize();
+            netResetToSinglePlayer();
+            return;
+        }
         gNetENetAddress.port = gNetPort;
         gNetENetPeer = enet_host_connect(gNetENetClient, &gNetENetAddress, BLOOD_ENET_CHANNEL_MAX, 0);
         if (!gNetENetPeer)
