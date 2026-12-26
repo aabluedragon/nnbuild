@@ -2050,11 +2050,17 @@ void Net_HostAdvertise(void)
     // Who is here now, and how many the match has room for. While the host waits
     // for players, numplayers is the number of slots, so count the ones in use.
     int present = 0;
+    NNB_LobbyRoster roster;
     for (int i = 0; i < numplayers; i++)
-        if (mmulti_slotconnected(i) && !mmulti_slotgone(i)) present++;
+        if (mmulti_slotconnected(i) && !mmulti_slotgone(i))
+        {
+            ++present;
+            if (i != connecthead || !g_forceHeadless) roster.add(Player[i].PlayerName);
+        }
 
     Net_LobbyIdentify();
     Net_SetLobbyInfo();
+    roster.publish(NNB_SetInfo);
     char const *name = Player[connecthead].PlayerName;
     // (with the facts every game reports alike: the program, its version, and
     // whether it is a 32- or 64-bit build, which a newcomer must match)

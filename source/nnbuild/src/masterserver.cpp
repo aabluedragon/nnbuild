@@ -1144,7 +1144,7 @@ static uint32_t g_serverId = 0;
 static char g_msGame[24] = "";
 
 // What this match says about itself, as "key=value" lines (masterserver.h).
-static struct { char key[16]; char value[160]; } g_infoPair[16];
+static struct { char key[16]; char value[288]; } g_infoPair[16];
 static char g_advInfo[MS_INFO_MAX] = "";
 
 void Masterserver_SetInfo(const char *key, const char *value)

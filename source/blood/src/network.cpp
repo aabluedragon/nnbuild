@@ -4432,6 +4432,9 @@ void Net_HostAdvertise(void)  // pulse this server to the masterserver (host onl
 {
     NNB_SetLobbyGame("blood");
     Net_SetLobbyInfo();
+    if (gNetMode == NETWORK_SERVER)
+        NNB_SetLobbyRoster(NNB_SetInfo, connecthead, connectpoint2, g_forceHeadless,
+                           [](int i) { return gProfile[i].name; });
     char map[24];
     Bstrncpyz(map, gGameOptions.zLevelName[0] ? gGameOptions.zLevelName : "Blood", sizeof(map));
     NNB_HostAdvertisePulse(gNetMode == NETWORK_SERVER,

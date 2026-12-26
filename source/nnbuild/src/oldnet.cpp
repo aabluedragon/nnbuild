@@ -1201,6 +1201,8 @@ void Net_HostAdvertise(void)
 
     Masterserver_SetGame(Net_LobbyGameName());
     Net_SetLobbyInfo();
+    NNB_SetLobbyRoster(Masterserver_SetInfo, connecthead, connectpoint2, dedic,
+                       [](int i) { return g_player[i].user_name; });
     Masterserver_AdvertisePulse(name && name[0] ? name : "NNBuild server",
                                 mmulti_getport(), present,
                                 NNB_PlayableSlots(numplayers, dedic), map);

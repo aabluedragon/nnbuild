@@ -3830,7 +3830,11 @@ void Net_HostAdvertise(void)  // pulse this server to the masterserver (host onl
     char map[24];
     Bstrncpyz(map, boardfilename[0] ? boardfilename : "Redneck Rampage", sizeof(map));
     if (g_networkMode == NET_SERVER && Masterserver_IsAdvertising && Masterserver_IsAdvertising())
+    {
         Net_SetLobbyInfo();
+        NNB_SetLobbyRoster(NNB_SetInfo, connecthead, connectpoint2, g_forceHeadless,
+                           [](int i) { return g_player[i].user_name; });
+    }
     // With --latejoin there is room for more players while the match runs.
     NNB_HostAdvertisePulse(g_networkMode == NET_SERVER, szPlayerName[0] ? szPlayerName : "NNBuild Redneck server",
                           g_netPort, numplayers, g_netLateJoin ? MAXPLAYERS : numplayers, map, g_forceHeadless);

@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "nnbdefaults.h"   // NNB_SOURCE_PORT, NNB_VERSION
 
 // A dedicated host occupies one transport slot, even in an empty match.
@@ -49,6 +50,81 @@ static inline const char *NNB_LobbyTitleCase(const char *name, char *out, size_t
 // lists the keys): Duke passes Masterserver_SetInfo, the other games
 // NNB_SetInfo (netshared.h), which is that same function when it is linked.
 typedef void (*nnb_setinfo_t)(const char *key, const char *value);
+
+#ifdef __cplusplus
+// Only hosts opting into a public roster send nicknames. No IPs, account
+// identifiers, vacant slots or dedicated host names go into this field.
+class NNB_LobbyRoster
+{
+    const char *names[16];
+    unsigned count = 0;
+
+public:
+    static bool enabled()
+    {
+        static const bool on = [] {
+            const char *s = getenv("NNB_LOBBY_ROSTER");
+            return s && s[0] == '1' && !s[1];
+        }();
+        return on;
+    }
+    void add(const char *name)
+    {
+        if (count < sizeof(names) / sizeof(*names))
+            names[count++] = name && *name ? name : "Player";
+    }
+
+    // Lobby info is already a key/value protocol. A JSON array in one value
+    // keeps punctuation in a name from splitting it into multiple entries.
+    void publish(nnb_setinfo_t set) const
+    {
+        if (!set || !enabled()) return;
+        if (!count) { set("roster", ""); return; }
+        char text[288];
+        char *p = text;
+        *p++ = '[';
+        size_t const budget = (sizeof(text) - 3) / count - 3;
+        for (unsigned i = 0; i < count; ++i)
+        {
+            if (i) *p++ = ',';
+            *p++ = '"';
+            char *const end = p + budget;
+            const char *s = names[i];
+            for (unsigned j = 0; j < 31 && s[j] && p < end; ++j)
+            {
+                unsigned char const c = s[j];
+                if (c == '^' && j < 30 && isdigit((unsigned char)s[j + 1]))
+                {
+                    if (++j < 30 && isdigit((unsigned char)s[j + 1])) ++j;
+                    continue;
+                }
+                if (c == '"' || c == '\\')
+                {
+                    if (p + 1 == end) break;
+                    *p++ = '\\';
+                }
+                *p++ = c < 32 || c > 126 ? '?' : (char)c;
+            }
+            *p++ = '"';
+        }
+        *p++ = ']';
+        *p = 0;
+        set("roster", text);
+    }
+};
+
+template<typename Slot, size_t N, typename Name>
+static inline void NNB_SetLobbyRoster(nnb_setinfo_t set, int head, Slot const (&next)[N], bool spectator, Name name)
+{
+    if (!NNB_LobbyRoster::enabled()) return;
+    NNB_LobbyRoster roster;
+    size_t visited = 0;
+    for (int i = head; (size_t)i < N && visited++ < N; i = next[i])
+        if (i != head || !spectator)
+            roster.add(name(i));
+    roster.publish(set);
+}
+#endif
 
 // What every game says the same way: which program hosts the match, and which
 // kind of program it is (a player can join a running match only from the same

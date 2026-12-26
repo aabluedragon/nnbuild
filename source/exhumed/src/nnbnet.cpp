@@ -2302,10 +2302,17 @@ void ExNet_HostAdvertise(void)
     // Player indices are stable across a disconnect. The allocated roster
     // keeps those slots so a rejoin can take over, even on the next map.
     int advertisedPlayers = 0;
+    NNB_LobbyRoster roster;
     for (int slot = 0; slot < numplayers; ++slot)
         if (mmulti_slotconnected(slot) && !mmulti_slotgone(slot)
             && (!s_rosterReady || (ExNet_SlotActive(slot) && !s_gone[slot])))
+        {
             ++advertisedPlayers;
+            int const player = ExNet_PlayerForSlot(slot);
+            if ((slot != connecthead || !(s_hostSpectates || g_forceHeadless)) && (unsigned)player < kMaxPlayers)
+                roster.add(playerNames[player]);
+        }
+    roster.publish(NNB_SetInfo);
     NNB_SetLobbyGame(ExNet_LobbyGame());
     NNB_SetInfo("edition", g_selectedGrp && g_selectedGrp->type ? g_selectedGrp->type->name : "Exhumed");
     NNB_SetInfo("maptype", title[0] ? "user" : levelnum < 0 ? "" : "level");

@@ -178,6 +178,7 @@ out, and such a match is then listed without them.
 | `skill` | The monsters' difficulty as the game numbers it; 1 is the easiest | `3` |
 | `skillname` | The same in the game's words | `Come Get Some` |
 | `web` | `1` when players in a web browser can join, `0` when the host turned them away | `1` |
+| `roster` | Optional JSON array of public nicknames, stored as a string. Set `NNB_LOBBY_ROSTER=1` on an advertising game host to publish them. Omitted on empty servers. | `["ALICE","BOB"]` |
 | `bits` | `32` or `64`: the kind of program that can join while the match runs | `64` |
 
 Shadow Warrior reports all of these but `mods`. Its `mode` is `Deathmatch`,
