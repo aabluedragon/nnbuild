@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read the player's log from the stairs or cobra scenario in tests/sw/prediction.sh."""
+"""Read the player's log from the PowerSlave weapon scenarios in tests/sw/prediction.sh."""
 import re
 import sys
 from pathlib import Path
@@ -61,8 +61,19 @@ def check_cobra(log):
     print(f"PASS cobra, three shots, loop durations {durations} ms, forward drift {drift}")
 
 
+def check_wheel(log):
+    path = []
+    for weapon in re.findall(r"^weapon drawn: (\d+)", log, re.M):
+        if not path or path[-1] != weapon:
+            path.append(weapon)
+    # Start on sword, step forward twice, back twice, then wrap both ways.
+    if "".join(path[-7:]) != "0121020":
+        sys.exit(f"FAIL wheel selected {path}")
+    print("PASS wheel, both directions and wraparound", path)
+
+
 if __name__ == "__main__":
     text = Path(sys.argv[2]).read_text(errors="replace")
     if "states came and" not in text or re.search(r"[1-9]\d* ticks differed", text):
         sys.exit("FAIL expected a synchronized multiplayer session")
-    {"stairs": check_stairs, "cobra": check_cobra}[sys.argv[1]](text)
+    {"stairs": check_stairs, "cobra": check_cobra, "wheel": check_wheel}[sys.argv[1]](text)

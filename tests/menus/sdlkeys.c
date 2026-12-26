@@ -18,6 +18,7 @@
  *   down:<Name>    press a key and keep it down (until up:<Name>), for
  *   up:<Name>      example to take a screenshot (key:F12) while it is held
  *   mouse:<x>:<seconds>   the mouse moved sideways, <x> counts a second
+ *   wheel:up, wheel:down  one vertical wheel detent
  *   drop:<path>           a file dropped on the game window
  *   pointer:<x>:<y>:<action> move, down or up at window coordinates
  *   waitview              wait for the first NNB_VIEWTRACE write, or the
@@ -247,6 +248,12 @@ static void *run(void *unused)
                 SDL_PushEvent(&ev);
                 usleep(130000);
             }
+        }
+        else if (!strcmp(step, "wheel:up") || !strcmp(step, "wheel:down")) {
+            SDL_Event e = {0};
+            e.type = SDL_MOUSEWHEEL;
+            e.wheel.y = step[6] == 'u' ? 1 : -1;
+            SDL_PushEvent(&e);
         }
         else if (!strncmp(step, "mouse:", 6)) {
             /* mouse:<x>:<seconds>: the mouse moved sideways <x> counts a second

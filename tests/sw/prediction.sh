@@ -45,7 +45,7 @@
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke), pickup (Duke or RR),
 #               inventory (SW, browse with a different HUD size from the host),
-#               stairs or cobra (Exhumed, weapon sway or projectile sound),
+#               stairs, cobra or wheel (Exhumed, weapon sway, sound or switching),
 #               switch (full SW.GRP, pickup lifetime and weapon switch response),
 #               hud (Ion Fury with a different HUD size from the host),
 #               furyshots (Ion Fury player impacts with autoaim off),
@@ -123,6 +123,10 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == wheel ]]; then
+        echo "waitview s3 key:1 s1.2 wheel:up s1.2 wheel:up s1.2 wheel:down s1.2 wheel:down s1.2 wheel:down s1.2 wheel:up s1.2"
+        return
+    fi
     if [[ ${PR_SCRIPT:-keys} == stairs ]]; then
         echo "waitview s2.65 hold:W:3.3 s.35 hold:S:3.3 s1"
         return
@@ -261,7 +265,7 @@ script() { # first game
     echo "$out s60"
 }
 SECONDS_RUN=${PR_SECONDS:-111}
-if [[ ${PR_SCRIPT:-keys} == stairs || ${PR_SCRIPT:-keys} == cobra ]]; then
+if [[ ${PR_SCRIPT:-keys} =~ ^(stairs|cobra|wheel)$ ]]; then
     [[ $which == exhumed && $ROLE == player ]] || { echo "Use PR_SCRIPT=$PR_SCRIPT with exhumed"; exit 2; }
     PR_MAP="$WORK/exhumed-$PR_SCRIPT.map"
     python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" "--exhumed-$PR_SCRIPT" || exit 2
@@ -439,8 +443,9 @@ run() { # game delay
     local hostenv=() hostkeys=() playerenv=() playerkeys=()
     local -n menv="${me}env" mkeys="${me}keys"
     menv=(NNB_VIEWTRACE="$T/trace.txt" NNB_KEYLOG="$T/keys.txt")
-    if [[ ${PR_SCRIPT:-keys} == stairs || ${PR_SCRIPT:-keys} == cobra ]]; then
+    if [[ ${PR_SCRIPT:-keys} =~ ^(stairs|cobra|wheel)$ ]]; then
         playerenv+=(NNB_STREAMLOG=1 NNB_BOBLOG=1 NNB_VIEWLOG=1 NNB_SOUNDLOG=2)
+        if [[ $PR_SCRIPT == wheel ]]; then playerenv+=(NNB_WEAPONLOG=1); fi
     fi
     if [[ ${PR_SCRIPT:-keys} == inventory ]]; then
         printf '[Options]\nBorderNum = %d\n' "$((PR_INV_HUD == 2 ? 0 : 2))" > "$T/host/voidsw.cfg"
@@ -594,7 +599,7 @@ run() { # game delay
             client=(-client 127.0.0.1 -port "${addr##*:}" -pname PLAYER)
             ;;
     esac
-    if [[ ( ${PR_SCRIPT:-keys} =~ ^(contact|lift|stairs|cobra)$ ) && ( $game == sw || $game == exhumed ) ]]; then
+    if [[ ( ${PR_SCRIPT:-keys} =~ ^(contact|lift|stairs|cobra|wheel)$ ) && ( $game == sw || $game == exhumed ) ]]; then
         # The host alone selects the map. A joining client should be
         # playing on that map even before the first state update.
         # A long directory used to truncate the transmitted name before
@@ -799,7 +804,7 @@ run() { # game delay
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" "${checks[@]}" || return 1
     elif [[ ${PR_SCRIPT:-keys} == card ]]; then
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" --card || return 1
-    elif [[ ${PR_SCRIPT:-keys} == stairs || ${PR_SCRIPT:-keys} == cobra ]]; then
+    elif [[ ${PR_SCRIPT:-keys} =~ ^(stairs|cobra|wheel)$ ]]; then
         python3 -I "$HERE/../exhumed/weapons.py" "$PR_SCRIPT" "$T/player/out.txt" || return 1
     elif [[ ${PR_SCRIPT:-keys} == inventory ]]; then
         if ! awk -v hud="$PR_INV_HUD" '

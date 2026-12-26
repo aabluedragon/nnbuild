@@ -237,10 +237,10 @@ static const char *mousedefaults[MAXMOUSEBUTTONS] =
 {
     "Fire",
     "Strafe",
-    "Move_Forward"
+    "Move_Forward",
     "",
-    "",
-    "",
+    "Next_Weapon",
+    "Previous_Weapon",
 };
 
 static const char *mouseclickeddefaults[MAXMOUSEBUTTONS] =
@@ -606,15 +606,7 @@ void CONFIG_ResetKexInputDefaults(void)
     }
 
     if (g_kexMode)
-    {
-        // The KEX cfg uses these as console names; configure them natively so
-        // a fresh session has the remaster's wheel behavior from the first run.
-        MouseFunctions[4][0] = gamefunc_Next_Weapon;
-        MouseFunctions[5][0] = gamefunc_Previous_Weapon;
-        CONTROL_MapButton(MouseFunctions[4][0], 4, 0, controldevice_mouse);
-        CONTROL_MapButton(MouseFunctions[5][0], 5, 0, controldevice_mouse);
         CONTROL_BindKey(sc_F5, "screenshot", 1, KB_ScanCodeToString(sc_F5));
-    }
 
     CONFIG_SetGameControllerDefaults();
 }
@@ -675,7 +667,7 @@ void CONFIG_SetDefaults()
     auto_run = 1;
 
     gFov = 90;
-    gShowCrosshair = 0;
+    gShowCrosshair = 1;
 
     screensize = 0;
     nGamma = 2;
@@ -870,6 +862,17 @@ void CONFIG_SetupMouse(void)
         temp[0] = 0;
         if (!SCRIPT_GetString(scripthandle,"Controls", str,temp))
             MouseFunctions[i][1] = CONFIG_FunctionNameToNum(temp);
+    }
+
+    // Classic PowerSlave used to write two empty wheel entries on every
+    // clean exit. Upgrade only that pair, once. Keep custom bindings and
+    // allow players to clear both directions deliberately afterwards.
+    int32_t wheelSaved = 0;
+    SCRIPT_GetNumber(scripthandle, "Controls", "WheelBindingsSet", &wheelSaved);
+    if (!g_kexMode && !wheelSaved && MouseFunctions[4][0] < 0 && MouseFunctions[5][0] < 0)
+    {
+        for (int i = 4; i <= 5; ++i)
+            MouseFunctions[i][0] = CONFIG_FunctionNameToNum(mousedefaults[i]);
     }
 
     // map over the axes
@@ -1134,6 +1137,7 @@ void CONFIG_WriteSetup(uint32_t flags)
 
     // An unplugged or disabled device can still be configured in Settings.
     {
+        SCRIPT_PutNumber(scripthandle, "Controls", "WheelBindingsSet", 1, FALSE, FALSE);
         for (int i=0; i<MAXMOUSEBUTTONS; i++)
         {
             if (CONFIG_FunctionNumToName(MouseFunctions[i][0]))
