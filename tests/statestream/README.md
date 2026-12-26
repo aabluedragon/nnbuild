@@ -573,6 +573,8 @@ a burst of delayed packets keeps the camera in the train. Both the largest
 step and the cumulative drift relative to the walls are checked. The
 `trorpath.cpp` fixture also fires a missile in a turning train and checks the
 muzzle, interpolated flight and confirmation in the car's visible frame.
+It checks that rising hitscan smoke stays attached to a turning car while
+smoke from a shot through its window stays attached to the tunnel wall.
 
 `PR_SCRIPT=lift` generates a working elevator for each game and checks
 eye height relative to the drawn floor on both ascent and descent. The

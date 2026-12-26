@@ -259,6 +259,7 @@ typedef struct nnb_ahead_t
     int32_t matchTickNow;         // the tick the match runs now (NNB_AheadMatchTick)
     uint32_t viewFromRunAt;       // when the player's own view was last drawn as the run has it (NNB_AheadViewFromRun)
     int     numHeld;
+    bool    hasNewProjectile;     // a local projectile still waiting for its match sprite
 
     // The runs.
     int32_t  runFrom, runTo;      // the ticks of the last run
@@ -463,6 +464,11 @@ static inline nnb_ahead_t &NNB_Ahead()
     return *a;
 }
 
+static inline nnb_carframe_t NNB_AheadTrainFrame(int sect)
+{
+    return g_nnbAheadState ? g_nnbAheadState->train(sect) : nnb_carframe_t{};
+}
+
 static inline void NNB_AheadPlayerDrawn(int sect, vec3_t pos)
 {
     if (!g_nnbAhead && g_nnbAheadState)
@@ -474,6 +480,7 @@ static inline void NNB_AheadSetBit(uint8_t *b, int i) { b[i >> 3] |= (uint8_t)(1
 
 static inline void NNB_AheadForgetShown(nnb_ahead_t &a)
 {
+    a.hasNewProjectile = false;
     a.numFlights = a.numPrevious = 0;
     a.numTs[0] = a.numTs[1] = a.numSect = a.numWall = 0;
     memset(a.hide, 0, sizeof(a.hide));
@@ -1011,7 +1018,10 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
     int const keepCount = spritesortcnt;
     spritesortcnt = 0;
     if (s == 1)
+    {
+        a.hasNewProjectile = false;
         memset(a.hide, 0, sizeof(a.hide));
+    }
     memset(a.ours, 0, sizeof(a.ours));
     static int16_t later[MAXSPRITES];
     int numLater = 0;
@@ -1045,6 +1055,8 @@ static inline void NNB_AheadRecord(nnb_ahead_t &a, int s, int fields)
         // is not the rocket.
         if (NNB_AheadIsProjectile(a, i))
         {
+            if (s == 1 && made)
+                a.hasNewProjectile = true;
             if (spritesortcnt < min(NNB_AHEAD_TSPRITES / 2, maxspritesonscreen - 1))
                 renderAddTSpriteFromSprite(i);
         }
@@ -2550,7 +2562,11 @@ static inline void NNB_AheadFrame(nnb_aheadgame_t const &g, NNBAheadPhase phase,
     // only warrant two extra world simulations if we could move into them.
     // Previously a turn beside a decoration could stall Fury for 50 ms.
     bool const worldView = panelView || (g.worldView && g.worldView());
-    bool const active = a.numHeld || a.numFlights || awaitingAction || activating ||
+    // Not all projectiles use a sampled flight. PowerSlave's cobra is
+    // simulated as a group of sprites. After a delayed press the action
+    // can expire before the host creates them. Keep simulating through
+    // that gap so neither the snake nor its moving sound gets restarted.
+    bool const active = a.numHeld || a.numFlights || a.hasNewProjectile || awaitingAction || activating ||
         (why == NNB_AHEAD_WHY_MOVE && (fields & NNB_ZPF_ENVIRONMENT) && g.nearby());
     // A snapshot can arrive before the first local input after a stall.
     // Keep the visual clock of a recent flight through that empty interval.

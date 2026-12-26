@@ -13,6 +13,10 @@ int32_t getceilzofslopeptr(usectorptr_t s, int32_t, int32_t) { return s->ceiling
 int32_t getflorzofslopeptr(usectorptr_t s, int32_t, int32_t) { return s->floorz; }
 static spritetype spriteStorage[MAXSPRITES] = {};
 spritetype *sprite = spriteStorage;
+static spriteext_t extensions[MAXSPRITES];
+static spritesmooth_t smoothing[MAXSPRITES];
+spriteext_t *spriteext = extensions;
+spritesmooth_t *spritesmooth = smoothing;
 nnb_zeroping_t g_nnbZp = {};
 int g_nnbAhead = 1, g_nnbZeroPing = NNB_ZPF_ALL, g_nnbZpMatch = NNB_ZPF_ALL;
 nnb_ahead_t *g_nnbAheadState;
@@ -732,6 +736,62 @@ static void checkTrainLaunch()
     NNB_AheadReset();
 }
 
+static void checkTrainImpact()
+{
+    auto &a = NNB_Ahead();
+    NNB_AheadReset();
+    NNB_ZpReset();
+    nnb_aheadgame_t g = {};
+    g.train = [](int sect) {
+        return sect == 1 ? nnb_carframe_t{ 0, 1, { wall[0].x, wall[0].y }, { 1000, 0 } } : nnb_carframe_t{};
+    };
+    a.game = &g;
+    g_nnbAhead = 0;
+    walltype points[2] = {};
+    wall = points;
+    numwalls = 2;
+    wall[1].x = 1000;
+    sprite[MAXSPRITES - 1].statnum = MAXSTATUS;
+    tspritetype drawn[2] = {};
+    tsprite = drawn;
+    gotsector[0] = 6;
+
+    nnb_zpimpact_t puff = {};
+    puff.x = 200;
+    puff.y = 50;
+    puff.z = 100;
+    puff.zvel = -1000;
+    puff.picnum = 2329;
+    puff.frames = 4;
+    puff.msPerFrame = 100;
+    puff.sect = 1; // on the car
+    NNB_ZpImpact(puff);
+    puff.sect = 2; // on the tunnel wall
+    NNB_ZpImpact(puff);
+    for (auto &i : g_nnbZp.impact)
+        if (i.start)
+            i.start -= 50;
+    for (int dx : { 1500, 1800, 1550 })
+    {
+        // A 90 degree bend and a changing render fraction. Each draw
+        // starts from the trace, even if the interpolation runs back.
+        wall[0].x = wall[1].x = dx;
+        wall[1].y = 1000;
+        spritesortcnt = 0;
+        NNB_ZpAddTsprites();
+        assert(spritesortcnt == 2);
+        assert(drawn[0].x == dx - 50 && drawn[0].y == 200 && drawn[0].z == 50);
+        assert(drawn[1].x == 200 && drawn[1].y == 50 && drawn[1].z == 50);
+    }
+    gotsector[0] = 0;
+    numwalls = spritesortcnt = 0;
+    wall = nullptr;
+    tsprite = nullptr;
+    a.game = nullptr;
+    NNB_ZpReset();
+    NNB_AheadReset();
+}
+
 static void checkTrails()
 {
     auto &a = NNB_Ahead();
@@ -909,6 +969,7 @@ int main()
     checkSnapshotFlight();
     checkPickupView();
     checkTrainLaunch();
+    checkTrainImpact();
     checkTrails();
     sprite[3].picnum = 42;
     nnb_zppoint_t portal[2] = { { 100, 100, 1000, 1, 0 }, { 101, 100, 1001, 2, 0 } };

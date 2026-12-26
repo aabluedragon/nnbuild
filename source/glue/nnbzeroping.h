@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "nnbcarframe.h"
 #include "nnbzpfields.h"
 #include "nnbzpledger.h"
 #include "nnbtimestamp.h"
@@ -74,6 +75,7 @@ typedef struct nnb_zpimpact
     uint32_t start;             // 0: free
     int shotSlot;
     uint32_t shotGroup;
+    nnb_carframe_t car;         // the struck surface when the trace was made
 } nnb_zpimpact_t;
 
 // A projectile the match moved on by its shooter's lag (glue/nnbrewind.h)
@@ -771,10 +773,12 @@ static inline bool NNB_ZpIsKind(int pic)
     return false;
 }
 
+static inline nnb_carframe_t NNB_AheadTrainFrame(int sect);
+
 // Show an impact: a short animation at a place, from now on.
 static inline void NNB_ZpImpact(nnb_zpimpact_t const &what, bool ownTile = true)
 {
-    if (what.sect < 0 || what.frames < 1)
+    if ((unsigned)what.sect >= (unsigned)numsectors || what.frames < 1)
         return;
     // A general-purpose particle tile can also be used for unrelated effects.
     if (ownTile)
@@ -783,6 +787,9 @@ static inline void NNB_ZpImpact(nnb_zpimpact_t const &what, bool ownTile = true)
     auto &i = z.impact[z.nextImpact];
     z.nextImpact = (z.nextImpact + 1) % NNB_ZP_IMPACTS;
     i = what;
+    // Sample the hit sector, never the shooter's. A shot out of a window
+    // can hit the stationary tunnel while the player rides past it.
+    i.car = NNB_AheadTrainFrame(i.sect);
     i.shotSlot = z.effects.lastShot;
     i.shotGroup = z.effects.currentShot();
     i.start = NNB_ActiveTimestamp(timerGetTicks());
@@ -1021,6 +1028,9 @@ static inline void NNB_ZpAddTsprites(nnb_zptrailfn_t alignTrail = nullptr)
         t.extra = -1;
         if (i.dress)
             i.dress(i, frame % i.frames, &t);
+        // Include the smoke's rise and the spark's own velocity, then
+        // follow the rendered walls from the original sample on every draw.
+        i.car.placeSprite(t);
         if (tsWatch >= 0)
         {
             auto const &ledger = NNB_Zp().effects;
