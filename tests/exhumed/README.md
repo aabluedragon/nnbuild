@@ -12,7 +12,10 @@ coming back. Linux only. Nothing here runs as part of the build.
 Use `python3 tests/exhumed/loadout.py` with the same `NNB_BIN` and
 `NNB_EX_DATA` to test deathmatch across two campaign slots. A player
 collects a revolver, an ammo belt, a heart, magic and a key before the host
-switches to an empty map. The test checks the actual inventory at spawn.
+switches maps. The test checks the inventory at spawn. On the second map,
+the player stands beside two venom bowls and a berry twig for a full
+respawn interval. The test checks the player's health with item respawn
+enabled and disabled.
 Use `WEAPON=4 tests/lagcomp/exhumed.sh` with `NNB_DATA` for the same check
 after two kills, before the victim can pick up a dropped weapon.
 

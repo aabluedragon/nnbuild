@@ -5,7 +5,7 @@ start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
 Usage: room.py <file.map> [--wall|--card|--rr|--launch|--pickup|--rr-pickup|--subway|--rr-subway|--lift|--rr-lift|--fury-lift|--exhumed-lift|--sw-lift|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
-       room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire|--exhumed-stairs|--exhumed-cobra|--exhumed-wheel]
+       room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire|--exhumed-berries|--exhumed-stairs|--exhumed-cobra|--exhumed-wheel]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
@@ -30,7 +30,8 @@ fury_shots = sys.argv[2:] == ["--fury-shots"]
 exhumed_fire = sys.argv[2:] == ["--exhumed-fire"]
 exhumed_cobra = sys.argv[2:] == ["--exhumed-cobra"]
 exhumed_wheel = sys.argv[2:] == ["--exhumed-wheel"]
-contact = fury_shots or exhumed_fire or exhumed_cobra or exhumed_wheel or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
+exhumed_berries = sys.argv[2:] == ["--exhumed-berries"]
+contact = fury_shots or exhumed_fire or exhumed_cobra or exhumed_wheel or exhumed_berries or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
 pit = sys.argv[2:] == ["--fury-pit"]
 wall_test = card_test or contact or pit or sys.argv[2:] == ["--wall"]
 pickup = sys.argv[2:] in (["--pickup"], ["--rr-pickup"])
@@ -209,6 +210,11 @@ for n, (x, y) in enumerate(STARTS):
             sprites += [sprite(x, y, 0, lotag=tag) for tag in (62, 28, 29)]
         elif exhumed_cobra:
             sprites += [sprite(x, y, 0, lotag=tag) for tag in (62, 32)]
+        elif exhumed_berries:
+            # Two venom bowls first so even a player with double starting
+            # health can collect a berry. Distances force a fixed order.
+            sprites += [sprite(x, y, 0, lotag=62), sprite(x, y, 332, lotag=14),
+                        sprite(x + 64, y, 332, lotag=14), sprite(x + 128, y, 718, lotag=12)]
         elif exhumed_fire or sys.argv[2] == "--exhumed-contact":
             sprites.append(sprite(x, y, 0, ang=n * 1024, lotag=62))
             if exhumed_fire:

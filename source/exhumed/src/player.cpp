@@ -1594,8 +1594,17 @@ void DoKenTest()
 
 static void PlayerCheckItemRespawnOrDelete(int nItemSprite, int nVal)
 {
+    bool const respawn = g_exItemsRespawn || levelnum > kMap20;
+    // Leave the bare twig in the campaign. In a respawning match keep
+    // the intact plant for the same countdown and marker as other items.
+    if (nVal == 12 && !g_exItemsRespawn && (!respawn || !nNetPlayerCount))
+    {
+        sprite[nItemSprite].hitag = 0;
+        sprite[nItemSprite].picnum++;
+        changespritestat(nItemSprite, 0);
+    }
     // Extra lives and the magic dropped by actors are single-use.
-    if ((levelnum <= kMap20 && !g_exItemsRespawn) || nVal == 25 || nVal == 50)
+    else if (!respawn || nVal == 25 || nVal == 50)
     {
         DestroyItemAnim(nItemSprite);
         mydeletesprite(nItemSprite);
@@ -1945,181 +1954,36 @@ void PlayerCheckItemPickup(int nPlayer, int nPickupSprite, int valueFlag)
             }
 
             case 12: // Berry Twig
-            {
-                if (sprite[nPickupSprite].hitag == 0) {
-                    return;
-                }
-
-                nPickupSound = 20;
-                int nHealthModifier = 40;
-
-                if (nHealthModifier <= 0 || (!(valueFlag & 2)))
-                {
-                    if (!PlayerList[nPlayer].invincibility || nHealthModifier > 0)
-                    {
-                        PlayerList[nPlayer].nHealth += nHealthModifier;
-                        if (PlayerList[nPlayer].nHealth > KexInv_MaxHealth(nPlayer))
-                        {
-                            PlayerList[nPlayer].nHealth = KexInv_MaxHealth(nPlayer);
-                        }
-                        else
-                        {
-                            if (PlayerList[nPlayer].nHealth < 0)
-                            {
-                                nPickupSound = -1;
-                                StartDeathSeq(nPlayer, 0);
-                            }
-                        }
-                    }
-
-                    if (nLocalPlayer == nPlayer)
-                    {
-                        SetHealthFrame(1);
-                    }
-
-                    if (nItem == 12)
-                    {
-                        sprite[nPickupSprite].hitag = 0;
-                        sprite[nPickupSprite].picnum++;
-
-                        changespritestat(nPickupSprite, 0);
-                        break;
-                    }
-                    else
-                    {
-                        if (nItem != 14)
-                        {
-                            nPickupSound = 21;
-                        }
-                        else
-                        {
-                            rTint = gTint;
-                            nPickupSound = 22;
-                            gTint = 0;
-                        }
-
-                        PlayerCheckItemRespawnOrDelete(nPickupSprite, nItem);
-                        break;
-                    }
-                }
-
-                return;
-            }
-
             case 13: // Blood Bowl
-            {
-                int nHealthModifier = 160;
-
-                // Same code as case 12 now till break
-                if (nHealthModifier <= 0 || (!(valueFlag & 2)))
-                {
-                    if (!PlayerList[nPlayer].invincibility || nHealthModifier > 0)
-                    {
-                        PlayerList[nPlayer].nHealth += nHealthModifier;
-                        if (PlayerList[nPlayer].nHealth > KexInv_MaxHealth(nPlayer))
-                        {
-                            PlayerList[nPlayer].nHealth = KexInv_MaxHealth(nPlayer);
-                        }
-                        else
-                        {
-                            if (PlayerList[nPlayer].nHealth < 0)
-                            {
-                                nPickupSound = -1;
-                                StartDeathSeq(nPlayer, 0);
-                            }
-                        }
-                    }
-
-                    if (nLocalPlayer == nPlayer)
-                    {
-                        SetHealthFrame(1);
-                    }
-
-                    if (nItem == 12)
-                    {
-                        sprite[nPickupSprite].hitag = 0;
-                        sprite[nPickupSprite].picnum++;
-
-                        changespritestat(nPickupSprite, 0);
-                        break;
-                    }
-                    else
-                    {
-                        if (nItem != 14)
-                        {
-                            nPickupSound = 21;
-                        }
-                        else
-                        {
-                            rTint = gTint;
-                            nPickupSound = 22;
-                            gTint = 0;
-                        }
-
-                        PlayerCheckItemRespawnOrDelete(nPickupSprite, nItem);
-                        break;
-                    }
-                }
-
-                return;
-            }
-
             case 14: // Cobra Venom Bowl
             {
-                int nHealthModifier = -200;
+                static constexpr int healthChange[] = {40, 160, -200};
+                int const change = healthChange[nItem - 12];
+                if ((nItem == 12 && !sprite[nPickupSprite].hitag) || (change > 0 && (valueFlag & 2)))
+                    return;
 
-                // Same code as case 12 and 13 from now till break
-                if (nHealthModifier <= 0 || (!(valueFlag & 2)))
+                auto &player = PlayerList[nPlayer];
+                if (!player.invincibility || change > 0)
                 {
-                    if (!PlayerList[nPlayer].invincibility || nHealthModifier > 0)
-                    {
-                        PlayerList[nPlayer].nHealth += nHealthModifier;
-                        if (PlayerList[nPlayer].nHealth > KexInv_MaxHealth(nPlayer))
-                        {
-                            PlayerList[nPlayer].nHealth = KexInv_MaxHealth(nPlayer);
-                        }
-                        else
-                        {
-                            if (PlayerList[nPlayer].nHealth < 0)
-                            {
-                                nPickupSound = -1;
-                                StartDeathSeq(nPlayer, 0);
-                            }
-                        }
-                    }
-
-                    if (nLocalPlayer == nPlayer)
-                    {
-                        SetHealthFrame(1);
-                    }
-
-                    if (nItem == 12)
-                    {
-                        sprite[nPickupSprite].hitag = 0;
-                        sprite[nPickupSprite].picnum++;
-
-                        changespritestat(nPickupSprite, 0);
-                        break;
-                    }
-                    else
-                    {
-                        if (nItem != 14)
-                        {
-                            nPickupSound = 21;
-                        }
-                        else
-                        {
-                            rTint = gTint;
-                            nPickupSound = 22;
-                            gTint = 0;
-                        }
-
-                        PlayerCheckItemRespawnOrDelete(nPickupSprite, nItem);
-                        break;
-                    }
+                    player.nHealth += change;
+                    if (player.nHealth > KexInv_MaxHealth(nPlayer))
+                        player.nHealth = KexInv_MaxHealth(nPlayer);
+                    else if (player.nHealth < 0)
+                        StartDeathSeq(nPlayer, 0);
                 }
 
-                return;
+                if (nLocalPlayer == nPlayer)
+                    SetHealthFrame(1);
+
+                nPickupSound = 20 + (nItem - 12);
+                if (nItem == 14)
+                {
+                    rTint = gTint;
+                    gTint = 0;
+                }
+
+                PlayerCheckItemRespawnOrDelete(nPickupSprite, nItem);
+                break;
             }
 
             case 17: // Bubble Nest
