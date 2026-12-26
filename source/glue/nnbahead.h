@@ -210,6 +210,32 @@ typedef struct
     walltype match;
 } nnb_aheadwall_t;
 
+// A predicted tick can reach a pickup before the eased, interpolated player
+// has got there. Compare against the last body position actually drawn,
+// before third-person offsets. This only gates speculative text. Real pickup
+// rules, inventory changes and the match's eventual notice are untouched.
+struct nnb_pickupview_t
+{
+    vec3_t pos;
+    nnb_carframe_t car;
+    bool valid;
+
+    bool reached(vec3_t const &player, vec3_t const &item) const
+    {
+        if (!valid)
+            return false;
+        // A_FindPlayer in Duke and Redneck. Use the actual contact distance
+        // from the script's tick, including height, rather than a fixed radius
+        // that is wrong for mods. Follow the train between these two samples.
+        auto distance = [&](vec3_t const &p) {
+            return klabs(p.x - item.x) + klabs(p.y - item.y) + (klabs(p.z - item.z + (28 << 8)) >> 4);
+        };
+        auto shown = pos;
+        car.place(shown);
+        return distance(shown) <= distance(player);
+    }
+};
+
 typedef struct nnb_ahead_t
 {
     nnb_aheadgame_t const *game;
@@ -407,6 +433,7 @@ typedef struct nnb_ahead_t
     int      quoteNum;            // -1: none
     int32_t  quoteTick;
     int      quoteMatchLeft;
+    nnb_pickupview_t pickupView;
 
     nnb_carframe_t train(int sect) const
     {
@@ -436,6 +463,12 @@ static inline nnb_ahead_t &NNB_Ahead()
     return *a;
 }
 
+static inline void NNB_AheadPlayerDrawn(int sect, vec3_t pos)
+{
+    if (!g_nnbAhead && g_nnbAheadState)
+        g_nnbAheadState->pickupView = { pos, g_nnbAheadState->train(sect), true };
+}
+
 static inline bool NNB_AheadBit(uint8_t const *b, int i) { return (b[i >> 3] >> (i & 7)) & 1; }
 static inline void NNB_AheadSetBit(uint8_t *b, int i) { b[i >> 3] |= (uint8_t)(1 << (i & 7)); }
 
@@ -459,6 +492,7 @@ static inline void NNB_AheadReset(void)
     a.actionRuns = 0;
     a.seenLoads = g_nnbStateLoads;
     a.startAfterPicture = a.splitInterrupted = false;
+    a.pickupView.valid = false;
     if (!a.numTouched && !a.numHeld && !a.shown && a.runFrom < 0)
         return;
     if (a.log && (a.numTouched || a.numHeld))

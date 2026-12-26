@@ -2365,7 +2365,13 @@ void P_DoQuote(int q, DukePlayer_t *p)
     // The match run ahead (glue/nnbahead.h): a message to this player is
     // shown after the run if it is of this player's doing.
     if (g_nnbAhead && p == g_player[myconnectindex].ps)
-        NNB_AheadQuote(q);
+    {
+        bool const item = cq && (unsigned)vm.spriteNum < MAXSPRITES && vm.spriteNum != p->i
+                          && vm.pSprite && vm.pSprite->statnum == STAT_ACTOR
+                          && (unsigned)vm.pSprite->picnum < MAXTILES && !A_CheckEnemySprite(vm.pSprite);
+        if (!item || g_nnbAhead == 2 || NNB_Ahead().pickupView.reached(p->opos, vm.pSprite->xyz))
+            NNB_AheadQuote(q);
+    }
     // In the match: whether a run gave it first (noted besides as the match's
     // own: a run behind the match does not give it again).
     extern int g_nnbSimDepth;
@@ -3760,6 +3766,8 @@ static void G_CalculateCameraInterpolation(DukePlayer_t *p, vec3_t* pos, fix16_t
     {
         pos->z += NNB_AheadViewFloorMoved(*sectnum, pos->x, pos->y, pos->z);
         lift->place(*sectnum, p->pos.z + bob, pos->z);
+        if (predicted)
+            NNB_AheadPlayerDrawn(*sectnum, { pos->x, pos->y, pos->z - bob });
     }
 }
 

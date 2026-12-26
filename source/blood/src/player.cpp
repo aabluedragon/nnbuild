@@ -1904,6 +1904,23 @@ char PickupWeapon(PLAYER *pPlayer, spritetype *pWeapon) {
     return 1;
 }
 
+static bool inPickupRange(int x, int y, spritetype const *item)
+{
+    int const dx = klabs(x - item->x) >> 4, dy = klabs(y - item->y) >> 4;
+    return dx <= 48 && dy <= 48 && approxDist(dx, dy) <= 48;
+}
+
+static bool inPickupHeight(spritetype *player, int z, spritetype const *item)
+{
+    int top, bottom;
+    GetSpriteExtents(player, &top, &bottom);
+    top += z - player->z;
+    bottom += z - player->z;
+    if (item->z < top)
+        return ((top - item->z) >> 8) <= 32;
+    return item->z <= bottom || ((item->z - bottom) >> 8) <= 32;
+}
+
 void PickUp(PLAYER *pPlayer, spritetype *pSprite)
 {
     char buffer[256], pickedUp = 0, showMsg = 1, showEff = 1;
@@ -1957,7 +1974,14 @@ void PickUp(PLAYER *pPlayer, spritetype *pSprite)
     }
 
     if (!pickedUp) return;
-    else if (pSprite->extra > 0) {
+    if (g_nnbAhead == 1 && pPlayer == gMe)
+    {
+        auto const &view = NNB_Ahead().pickupView;
+        if (!view.valid || !inPickupRange(view.pos.x, view.pos.y, pSprite)
+            || !inPickupHeight(pPlayer->pSprite, view.pos.z, pSprite))
+            showMsg = 0;
+    }
+    if (pSprite->extra > 0) {
         XSPRITE *pXSprite = &xsprite[pSprite->extra];
         if (pXSprite->Pickup)
             trTriggerSprite(pSprite->index, pXSprite, kCmdSpritePickup, pPlayer->nSprite);
@@ -1990,23 +2014,9 @@ void CheckPickUp(PLAYER *pPlayer)
         nNextSprite = nextspritestat[nSprite];
         if (pItem->flags&32)
             continue;
-        int dx = klabs(x-pItem->x)>>4;
-        if (dx > 48)
-            continue;
-        int dy = klabs(y-pItem->y)>>4;
-        if (dy > 48)
+        if (!inPickupRange(x, y, pItem) || !inPickupHeight(pSprite, pSprite->z, pItem))
             continue;
         int top, bottom;
-        GetSpriteExtents(pSprite, &top, &bottom);
-        int vb = 0;
-        if (pItem->z < top)
-            vb = (top-pItem->z)>>8;
-        else if (pItem->z > bottom)
-            vb = (pItem->z-bottom)>>8;
-        if (vb > 32)
-            continue;
-        if (approxDist(dx,dy) > 48)
-            continue;
         GetSpriteExtents(pItem, &top, &bottom);
         if (cansee(x, y, z, nSector, pItem->x, pItem->y, pItem->z, pItem->sectnum)
          || cansee(x, y, z, nSector, pItem->x, pItem->y, top, pItem->sectnum)

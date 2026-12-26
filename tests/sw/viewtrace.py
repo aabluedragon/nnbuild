@@ -853,6 +853,25 @@ def check_boarding(path, out):
     return max(peaks) <= 16
 
 
+def check_pickup(path, out):
+    # The fixture has one shotgun 6000 units down each lane. Check the
+    # actual HUD quote against the last rendered frame, not the sim tick.
+    x = None
+    notices = []
+    with open(path) as trace:
+        for line in trace:
+            p = line.split()
+            if len(p) == 10 and p[0] == "F":
+                x = int(p[3])
+            if len(p) == 4 and p[:2] == ["Q", "57"] and x is not None:
+                notices.append(x)
+    if not notices:
+        out.append("no shotgun notice")
+        return False
+    out.append(f"first shotgun notice at x={notices[0]} (pickup at 6000)")
+    return abs(notices[0] - 6000) <= 844
+
+
 def check_lift(path, out):
     # The generated trip is 96 units each way. Measure eye height against
     # the drawn floor, including the endpoints. Blood has a sprung camera.
@@ -968,7 +987,7 @@ def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--steady-turn", "--check-turn", "--check-menu", "--check-rest",
                                                 "--check-mouse", "--check-walk", "--check-arc", "--fixed-turn", "--check-contact",
                                                 "--check-ride", "--check-subway", "--check-riders", "--check-sway", "--check-boarding",
-                                                "--check-swing", "--check-lift", "--check-charge", "--check-chase")]
+                                                "--check-swing", "--check-lift", "--check-pickup", "--check-charge", "--check-chase")]
     verbose = "-v" in sys.argv
     path = args[0]
     label = args[1] if len(args) > 1 else path
@@ -1103,6 +1122,7 @@ def main():
             abs(angle) < 30 or back > 2.5 for angle, back in turns)
     failed_ride = "--check-ride" in sys.argv and not check_ride(frames, out)
     failed_ride |= "--check-boarding" in sys.argv and not check_boarding(path, out)
+    failed_ride |= "--check-pickup" in sys.argv and not check_pickup(path, out)
     failed_ride |= "--check-lift" in sys.argv and not check_lift(path, out)
     failed_ride |= "--check-swing" in sys.argv and not check_swing(frames, out)
     failed_ride |= "--check-chase" in sys.argv and not check_chase(path, frames, args[2], out)

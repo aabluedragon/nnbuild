@@ -4,7 +4,7 @@ one large square room with nothing in it to hide behind, four places to
 start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
-Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--lift|--rr-lift|--fury-lift|--exhumed-lift|--sw-lift|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
+Usage: room.py <file.map> [--wall|--card|--rr|--launch|--pickup|--rr-pickup|--subway|--rr-subway|--lift|--rr-lift|--fury-lift|--exhumed-lift|--sw-lift|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
        room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
@@ -12,6 +12,7 @@ The card variant puts a blue access switch in front of each start.
 The Redneck variant provides flat ground with no pickups for movement tests.
 The launch variant gives each player rockets and a clear flight to the east.
 The lift variants start in a two-stop elevator which can be used in both directions.
+The pickup variants put a shotgun on each player’s path, 6000 units ahead.
 The subway variants start the players on a car making four right turns.
 The swing variants start a player in the sweep of a hinged sector door.
 The contact variants face two players toward one another in an empty room.
@@ -26,11 +27,12 @@ exhumed_fire = sys.argv[2:] == ["--exhumed-fire"]
 contact = fury_shots or exhumed_fire or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
 pit = sys.argv[2:] == ["--fury-pit"]
 wall_test = card_test or contact or pit or sys.argv[2:] == ["--wall"]
-rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"], ["--rr-swing"], ["--rr-lift"], ["--rr-contact"])
+pickup = sys.argv[2:] in (["--pickup"], ["--rr-pickup"])
+rr_test = sys.argv[2:] in (["--rr"], ["--rr-pickup"], ["--rr-subway"], ["--rr-swing"], ["--rr-lift"], ["--rr-contact"])
 subway = sys.argv[2:] in (["--subway"], ["--rr-subway"])
 swing = sys.argv[2:] in (["--swing"], ["--rr-swing"])
 launch = sys.argv[2:] == ["--launch"]
-if launch:
+if pickup or launch:
     HALF = 13000
     STARTS = [(0, y) for y in (-6900, -2300, 2300, 6900)]
 elif wall_test:
@@ -170,7 +172,10 @@ for n, (x, y) in enumerate(STARTS):
         else:
             sprites.append(sprite(x, y, APLAYER, ang=n * 1024))
         continue
-    sprites.append(sprite(x, y, APLAYER, ang=0 if wall_test or launch else (n * 512 + 256) & 2047))
+    sprites.append(sprite(x, y, APLAYER, ang=0 if wall_test or launch or pickup else (n * 512 + 256) & 2047))
+    if pickup:
+        sprites.append(sprite(x + 6000, y, 28))  # Shotgun
+        continue
     if launch:
         sprites.append(sprite(x, y, 23))   # RPG
         sprites.append(sprite(x, y, 44))   # rockets
@@ -190,12 +195,12 @@ if pit:
     # every player standing below it must remain intact.
     sprites.append(sprite(0, 0, 1, lotag=102, z=-(96 << 8)))
 # Pistol ammunition all over the middle of the room, for whoever comes by.
-if not rr_test and not launch and not pit and not contact:
+if not rr_test and not launch and not pickup and not pit and not contact:
     for gx in range(-9000, 9001, 1500):
         for gy in range(-9000, 9001, 1500):
             sprites.append(sprite(gx, gy, AMMO))
 
-out = struct.pack("<iiiihh", 7, STARTS[0][0], STARTS[0][1], FLOOR - (40 << 8), 0 if wall_test or launch else 256, 0)
+out = struct.pack("<iiiihh", 7, STARTS[0][0], STARTS[0][1], FLOOR - (40 << 8), 0 if wall_test or launch or pickup else 256, 0)
 out += struct.pack("<H", 1) + sector()
 out += struct.pack("<H", 4) + b"".join(wall(x, y, (i + 1) % 4) for i, (x, y) in enumerate(corners))
 out += struct.pack("<H", len(sprites)) + b"".join(sprites)

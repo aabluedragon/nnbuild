@@ -5586,6 +5586,8 @@ void viewDrawScreen(void)
         gViewSpritePredictLoc.x = cX, gViewSpritePredictLoc.y = cY, gViewSpritePredictLoc.ang = cA;
         if (gView == gMe && gViewPos == VIEWPOS_0 && gMe->pSprite)
             s_netMotion.camera(cX, cY, cZ, nSectnum, gMe->pSprite->clipdist);
+        if (gView == gMe && numplayers > 1)
+            NNB_AheadPlayerDrawn(nSectnum, { cX, cY, gViewSpritePredictLoc.z });
         if (gView == gMe)   // (NNBuild, tests: NNB_VIEWTRACE)
             viewtrace_frame((BUTTON(gamefunc_Move_Forward) ? VIEWTRACE_FORWARD : 0) |
                             (BUTTON(gamefunc_Move_Backward) ? VIEWTRACE_BACKWARD : 0) |

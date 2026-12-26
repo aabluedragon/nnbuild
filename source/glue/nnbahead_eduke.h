@@ -28,6 +28,7 @@
 
 #include "nnbahead.h"
 #include "nnbmovingwalls.h"
+#include "viewtrace.h"
 
 static bool Ahead_Restore(void) { return Net_AheadRestore(); }
 static int32_t Ahead_Tick(void) { return movefifoplc; }
@@ -109,6 +110,8 @@ void Net_AheadQuoteOver(int32_t *fta, int32_t *ftq)
     int num, left;
     if (NNB_AheadQuoteOver(*ftq, *fta, Ahead_InputEnd(), 100, &num, &left))
         *fta = left, *ftq = num;
+    if (*fta > 1 && viewtrace_file())
+        fprintf(viewtrace_file(), "Q %d %d %d\n", (int)*ftq, (int)*fta, Ahead_InputEnd());
 }
 
 // Ion Fury shows its messages in a list its script keeps (it takes a new one

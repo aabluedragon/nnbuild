@@ -1227,7 +1227,13 @@ void P_DoQuote(int32_t q, DukePlayer_t *p)
     // NNBuild, zero ping: in the match run ahead (net_ahead.cpp), a message
     // to this computer's player is shown after the run if it is of its doing.
     if (g_nnbAhead && p == g_player[myconnectindex].ps)
-        NNB_AheadQuote(q);
+    {
+        bool const item = cq && (unsigned)vm.spriteNum < MAXSPRITES && vm.spriteNum != p->i
+                          && vm.pSprite && vm.pSprite->statnum == STAT_ACTOR
+                          && (unsigned)vm.pSprite->picnum < MAXTILES && !A_CheckEnemySprite(vm.pSprite);
+        if (!item || g_nnbAhead == 2 || NNB_Ahead().pickupView.reached(p->opos, vm.pSprite->xyz))
+            NNB_AheadQuote(q);
+    }
 
     p->fta = 100;
 

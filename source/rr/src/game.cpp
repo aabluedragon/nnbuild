@@ -1347,6 +1347,8 @@ void G_DrawRooms(int32_t playerNum, int32_t smoothRatio)
             CAMERA(pos.z) += NNB_AheadViewFloorMoved(CAMERA(sect), CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z));
             if (lift.sectorId >= 0)
                 lift.place(CAMERA(sect), mypos.z + zAdd, CAMERA(pos.z));
+            if (predicted)
+                NNB_AheadPlayerDrawn(CAMERA(sect), { CAMERA(pos.x), CAMERA(pos.y), CAMERA(pos.z) - zAdd });
             if (pPlayer->over_shoulder_on)
             {
                 CAMERA(pos.z) -= 3072;

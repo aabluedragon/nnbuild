@@ -657,6 +657,31 @@ static void checkSnapshotFlight()
 // The train turns between muzzle time, the next simulated pose and the
 // visible frame. Blending world samples first would launch this rocket
 // thousands of units away and make it reverse at confirmation.
+static void checkPickupView()
+{
+    auto &view = NNB_Ahead().pickupView;
+    vec3_t const item{ 6000, 0, 0 }, player{ 5500, 0, -(38 << 8) };
+    view = {};
+    assert(!view.reached(player, item));
+    view = { { 4800, 0, player.z }, {}, true };
+    assert(!view.reached(player, item));  // simulation arrived before the eased body
+    view.pos = player;
+    assert(view.reached(player, item));
+    view.pos.z -= 10 << 8;
+    assert(!view.reached(player, item));
+    view.pos = { 4500, 0, player.z };
+    view.car = { 0, -1, { 200, 0 }, {} };
+    walltype point{};
+    wall = &point;
+    numwalls = 1;
+    point.x = 1200;
+    assert(view.reached(player, item));   // rider and pickup travelled together
+    wall = nullptr;
+    numwalls = 0;
+    NNB_AheadReset();
+    assert(!view.valid);
+}
+
 static void checkTrainLaunch()
 {
     auto &a = NNB_Ahead();
@@ -882,6 +907,7 @@ int main()
     checkRetimedMovement();
     checkDelayedVolley();
     checkSnapshotFlight();
+    checkPickupView();
     checkTrainLaunch();
     checkTrails();
     sprite[3].picnum = 42;

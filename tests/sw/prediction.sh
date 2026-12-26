@@ -43,7 +43,7 @@
 #               co-operative, no monsters)
 #   PR_BUSY     1: the host plays too and walks about (see script())
 #   PR_VISITOR  1: join a second client during the first held turn (PR_SCRIPT=turn)
-#   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
+#   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke), pickup (Duke or RR),
 #               inventory (SW, browse with a different HUD size from the host),
 #               switch (full SW.GRP, pickup lifetime and weapon switch response),
 #               hud (Ion Fury with a different HUD size from the host),
@@ -148,6 +148,10 @@ script() { # first game
     fi
     if [[ ${PR_SCRIPT:-keys} == chase ]]; then
         echo "s6 waitview down:Right down:W s2 key:F7 s7 key:F7 s2 up:W up:Right s4"
+        return
+    fi
+    if [[ ${PR_SCRIPT:-keys} == pickup ]]; then
+        echo "s4 waitview s1 hold:W:1.75 s4"
         return
     fi
     if [[ ${PR_SCRIPT:-keys} == lift ]]; then
@@ -306,7 +310,7 @@ if [[ ${PR_SCRIPT:-keys} == lift ]]; then
     python3 -I "$HERE/../lagcomp/$generator" "$PR_MAP" "$variant" || exit 2
     SECONDS_RUN=${PR_SECONDS:-26}
 fi
-if [[ ${PR_SCRIPT:-keys} == subway || ${PR_SCRIPT:-keys} == swing ]]; then
+if [[ ${PR_SCRIPT:-keys} == subway || ${PR_SCRIPT:-keys} == swing || ${PR_SCRIPT:-keys} == pickup ]]; then
     if [[ ( $which != duke && $which != rr ) || -n ${PR_MAP:-} || ${PR_BUSY:-0} != 0 ]]; then
         echo "Use PR_SCRIPT=$PR_SCRIPT with duke or rr on the generated map" >&2
         exit 2
@@ -715,6 +719,7 @@ run() { # game delay
     [[ ${PR_SCRIPT:-keys} != sway ]] || options+=(--check-sway)
     [[ ${PR_SCRIPT:-keys} != boarding ]] || options+=(--check-boarding)
     [[ ${PR_SCRIPT:-keys} != chase ]] || options+=(--check-chase)
+    [[ ${PR_SCRIPT:-keys} != pickup ]] || options+=(--check-pickup)
     [[ ${PR_SCRIPT:-keys} != lift ]] || options+=(--check-lift)
     [[ ${PR_SCRIPT:-keys} != swing ]] || options+=(--check-swing)
     if [[ ${PR_SCRIPT:-keys} == ride || ${PR_SCRIPT:-keys} == subway ]]; then
