@@ -1037,6 +1037,37 @@ static void testLateMovement()
         }
         assert(applied == sign * 34816 && !history.owed[2]);
 
+        // A release inside IOD's timed door arrived with 117 delayed
+        // commands. The first 15 ticks had already repeated a held walk.
+        // Repay the difference, including when a long run of neutral
+        // stand-ins has crossed the end of the history buffer.
+        for (int gap : {117, 280})
+        {
+            NNB_AsyncBaseReset(&history);
+            for (int tick = 0; tick < gap; ++tick)
+            {
+                Walk row{{0, 0, tick < NNB_ASYNC_HOLD_TICKS ? sign * 2560 : 0, 0}};
+                NNB_AsyncStandInMade(&history, tick, 4, row, Walk{}, 2, tick + 1);
+            }
+            for (int tick = 0; tick < gap; ++tick)
+            {
+                Walk late{{0, 0, tick < 9 ? sign * 2560 : 0, 0}};
+                NNB_AsyncObserveInput(&history, tick, late, Walk{});
+                NNB_AsyncCarryLate(&history, tick, 4, late, Walk{});
+            }
+            assert(history.owed[2] == sign * (9 - NNB_ASYNC_HOLD_TICKS) * 2560);
+            // Releasing an analog stick may end with one tiny sample.
+            history.walk.observe(sign, 0);
+            history.owed[2] = sign * 43 * 2560;
+            for (int j = 0; j < 43; ++j)
+            {
+                Walk row{};
+                NNB_AsyncTakeCarry(&history, 4, row, Walk{});
+                assert(std::abs(row.axis[2]) <= 2 * 2560);
+            }
+            assert(!history.owed[2]);
+        }
+
         // A host correction arrived after the next local row had been
         // made. Count only the part that fits, even near a field limit.
         nnb_asyncowed_t pending{};

@@ -206,7 +206,10 @@ static inline int32_t NNB_AsyncClockUpdate(nnb_asyncclock_t *c, bool moving)
 // player (or, in PowerSlave, its way for the tick), so given a few ticks
 // later it takes the player about as far: the match ends up where the player
 // saw itself go.
-enum { NNB_ASYNC_OWED_N = 4, NNB_ASYNC_BASE_RING = 64 };
+// Store at least a full input window. A 3-4 second stall can deliver over
+// a hundred commands at once. Losing the first held steps made the host
+// walk them twice and left the client predicting a permanent correction.
+enum { NNB_ASYNC_OWED_N = 4, NNB_ASYNC_BASE_RING = 256 };
 
 static inline int32_t NNB_AsyncOwedAdd(int32_t a, int64_t b)
 {
@@ -221,7 +224,8 @@ static inline int16_t NNB_AsyncClamp16(int32_t v)
 }
 
 // A dropped input may be repaid after the player lets go. Remember
-// the last nonzero movement scale in this game's units. Small corrections
+// the player's full step in this game's units. A final tiny analog input
+// must not stretch a running correction over thousands of ticks. Small corrections
 // fit on the next tick. Several missed steps used to accelerate a Blood
 // player to eleven times walking speed in one tick. Spread the excess,
 // retaining a full step as a lower bound to avoid a tail after release.
@@ -232,8 +236,9 @@ struct nnb_movebudget_t
     void observe(int32_t x, int32_t y)
     {
         int64_t const mx = std::abs((int64_t)x), my = std::abs((int64_t)y);
-        if (mx || my)
-            step = mx > my ? mx : my;
+        int64_t const speed = mx > my ? mx : my;
+        if (speed > step)
+            step = speed;
     }
 
     // Return the unpaid part including any rounding to a narrow field.
@@ -246,7 +251,9 @@ struct nnb_movebudget_t
         if (step && std::abs(debt) > step)
         {
             int64_t const share = (std::abs(debt) + 5) / 6;
-            amount = share > step ? share : step;
+            // A whole burst may arrive at once. Never send more than two
+            // missed steps through collision on top of the live input.
+            amount = share < step ? step : share > 2 * step ? 2 * step : share;
             if (debt < 0)
                 amount = -amount;
         }
@@ -390,7 +397,18 @@ static inline void NNB_AsyncStandInMade(nnb_asyncbase_t *b, int32_t tick, int n,
         Acc::set(in, axes, NNB_AsyncOwedAdd(0, std::llround(x)));
         Acc::set(in, axes + 1, NNB_AsyncOwedAdd(0, std::llround(y)));
     }
+    // A neutral row needs no storage. Once a connection goes quiet these
+    // would otherwise evict the nonzero part of that very same gap.
+    bool moved = false;
+    for (int k = 0; k < n; ++k)
+        moved |= Acc::get(in, k) != 0;
     int const i = tick & (NNB_ASYNC_BASE_RING - 1);
+    if (!moved)
+    {
+        if (b->tick[i] == tick)
+            b->tick[i] = -1;
+        return;
+    }
     b->tick[i] = tick;
     for (int k = 0; k < n; k++)
         b->v[i][k] = Acc::get(in, k);
@@ -398,8 +416,7 @@ static inline void NNB_AsyncStandInMade(nnb_asyncbase_t *b, int32_t tick, int n,
 
 // Host: the player's input <late> of tick <tick> came after its stand-in
 // went out: what it has more or less than that stand-in goes into <carry>.
-// (A stand-in no longer known, of more than NNB_ASYNC_BASE_RING ticks ago, was
-// a still one: no player's stand-in holds that long.)
+// Neutral stand-ins have no entry.
 template <typename Row, typename Acc>
 static inline void NNB_AsyncCarryLate(nnb_asyncbase_t *b, int32_t tick, int n, Row const &late, Acc)
 {
