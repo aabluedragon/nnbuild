@@ -46,7 +46,7 @@ extern int g_nnbZeroPing;   // mmulti.cpp: --zeroping (glue/netargs.h)
 
 enum
 {
-    NNB_ZP_IMPACTS = 192,       // impacts in the picture at once (a bullet's trail is several)
+    NNB_ZP_IMPACTS = 512,       // a shotgun burst can make 12 trails of 24 particles
     NNB_ZP_KINDS = 32,          // kinds of sprite this module stands for
     NNB_ZP_HIDE_MS = 4000,      // no spark of the match lives longer than this
     NNB_ZP_CATCH = 64,          // projectiles drawn catching up at once
@@ -772,11 +772,13 @@ static inline bool NNB_ZpIsKind(int pic)
 }
 
 // Show an impact: a short animation at a place, from now on.
-static inline void NNB_ZpImpact(nnb_zpimpact_t const &what)
+static inline void NNB_ZpImpact(nnb_zpimpact_t const &what, bool ownTile = true)
 {
     if (what.sect < 0 || what.frames < 1)
         return;
-    NNB_ZpKind(what.picnum, what.dress ? 1 : what.frames);
+    // A general-purpose particle tile can also be used for unrelated effects.
+    if (ownTile)
+        NNB_ZpKind(what.picnum, what.dress ? 1 : what.frames);
     auto &z = NNB_Zp();
     auto &i = z.impact[z.nextImpact];
     z.nextImpact = (z.nextImpact + 1) % NNB_ZP_IMPACTS;
@@ -804,11 +806,12 @@ static inline bool NNB_LogMatchShot()
 }
 
 // The match's own sprite <i> shows what this computer has shown already.
-static inline void NNB_ZpHide(int i)
+static inline void NNB_ZpHide(int i, bool ownTile = true)
 {
     if ((unsigned)i >= MAXSPRITES)
         return;
-    NNB_ZpKind(sprite[i].picnum, 1);
+    if (ownTile)
+        NNB_ZpKind(sprite[i].picnum, 1);
     auto &z = NNB_Zp();
     if (!z.hidden[i])
         z.numHidden++;

@@ -236,7 +236,31 @@ static void Proj_DoWaterTracers(vec3_t startPos, vec3_t const* endPos, int n, in
     }
 }
 
-static void Proj_DoHitscanTrail(const vec3_t* startPos, const vec3_t* endPos, int projAng, int tileNum, int ownerSpriteNum)
+// The original Fury scripts identify a bullet particle by its initial
+// repeat. Other particles share the same tile, including fire and blood.
+static bool Proj_FuryBulletParticle(projectile_t const &proj)
+{
+    if (!FURY || proj.trail < 0 || proj.txrepeat != 127)
+        return false;
+    static int labelsSeen = -1, tile = -1;
+    if (labelsSeen != g_labelCnt)
+    {
+        labelsSeen = g_labelCnt;
+        tile = C_DefineValue("A_GENERIC_PARTICLE", -1);
+    }
+    return proj.trail == tile;
+}
+
+static void Proj_DressBulletParticle(nnb_zpimpact_t const &i, int frame, tspriteptr_t t)
+{
+    t->picnum = i.picnum;
+    t->xrepeat = t->yrepeat = i.xrepeat - 4 * frame;
+}
+
+enum class HitTrail { Spawn, Preview, AlreadyShown };
+
+static void Proj_DoHitscanTrail(const vec3_t* startPos, const vec3_t* endPos, int projAng, int tileNum, int ownerSpriteNum,
+                                HitTrail mode)
 {
     const projectile_t* const pProj = Proj_GetProjectile(tileNum);
 
@@ -255,6 +279,7 @@ static void Proj_DoHitscanTrail(const vec3_t* startPos, const vec3_t* endPos, in
     spawnPos.z += increment.z >> 2;
 
     int16_t sectNum = sprite[ownerSpriteNum].sectnum;
+    int pieces = 0;
     // [JM] Limit by numSegments so we don't overshoot the target.
     for (bssize_t i = pProj->tnum; i > 0 && numSegments > 0; --i, --numSegments)
     {
@@ -278,11 +303,45 @@ static void Proj_DoHitscanTrail(const vec3_t* startPos, const vec3_t* endPos, in
         if (spawnPos.z > floorZ || spawnPos.z < ceilZ)
             break;
 
+        if (mode == HitTrail::Preview)
+        {
+            // Mirror bullet_trail's first tick without running CON or
+            // allocating actors. It shrinks by four on each game tick.
+            int const distance = FindDistance2D(spawnPos.x - sprite[ownerSpriteNum].x, spawnPos.y - sprite[ownerSpriteNum].y);
+            int const size = min(24, distance >> 7) - 4;
+            if (size <= 0)
+                continue;
+            nnb_zpimpact_t t = {};
+            t.x = spawnPos.x;
+            t.y = spawnPos.y;
+            t.z = spawnPos.z + 256;
+            t.sect = sectNum;
+            t.ang = projAng;
+            t.picnum = pProj->trail;
+            t.frames = (size + 3) / 4;
+            t.msPerFrame = 1000 / REALGAMETICSPERSEC;
+            t.xrepeat = t.yrepeat = size;
+            t.cstat = CSTAT_SPRITE_TRANSLUCENT | CSTAT_SPRITE_YCENTER;
+            t.blend = 129;
+            t.shade = -127;
+            t.dress = Proj_DressBulletParticle;
+            NNB_ZpImpact(t, false);
+            ++pieces;
+            continue;
+        }
         int trailSprite = A_InsertSprite(sectNum, spawnPos.x, spawnPos.y, spawnPos.z, pProj->trail, -32,
             pProj->txrepeat, pProj->tyrepeat, projAng, 0, 0, ownerSpriteNum, STAT_ACTOR);
 
-        UNREFERENCED_PARAMETER(trailSprite);
+        if (mode == HitTrail::AlreadyShown)
+        {
+            NNB_ZpHide(trailSprite, false);
+            ++pieces;
+        }
     }
+    static bool const log = getenv("NNB_FIRELOG") && atoi(getenv("NNB_FIRELOG")) > 0;
+    if (log && mode != HitTrail::Spawn)
+        fprintf(stderr, "zeroping particle trail: %s %d pieces at %u ms owner %d\n",
+                mode == HitTrail::Preview ? "shown" : "matched", pieces, (unsigned)timerGetTicks(), ownerSpriteNum);
 }
 
 // <extra>: damage that this shotspark does
@@ -438,7 +497,7 @@ static nnb_zpimpact_t Proj_ImpactOf(hitdata_t const &hit, int const tile, int co
 
 // Ion Fury: Aftershock draws a bullet's trail, from the gun to where the bullet
 // hit, when the bullet's spark is made (its scripts: EVENT_EGS of BULLET, the
-// states S_Spawn_SlopedTrail and S_SlopedTrail; base Ion Fury has none). Run
+// states S_Spawn_SlopedTrail and S_SlopedTrail; base Ion Fury uses particles instead). Run
 // ahead, no spark is made: the same trail is worked out here the way those
 // scripts do it, with their numbers, and drawn at once (Proj_ShowFuryTrail).
 // The match's trail of that shot is then left out of the picture
@@ -1252,7 +1311,7 @@ static int Proj_CheckBlood(vec3_t const* const srcVect, hitdata_t const* const h
 
 #define MinibossScale(i, s) (((s)*sprite[i].yrepeat)/80)
 
-static int A_ShootCustom(int const spriteNum, int const projecTile, int shootAng, vec3_t* const startPos)
+static int A_ShootCustom(int const spriteNum, int const projecTile, int shootAng, vec3_t* const startPos, bool shotShown)
 {
     /* Custom projectiles */
     hitdata_t           hitData;
@@ -1361,7 +1420,8 @@ static int A_ShootCustom(int const spriteNum, int const projecTile, int shootAng
 
             // Use the last hit point for the endPos and sector.
             if (pProj->trail >= 0)
-                Proj_DoHitscanTrail(startPos, &hits[hitCount].xyz, shootAng, projecTile, spriteNum);
+                Proj_DoHitscanTrail(startPos, &hits[hitCount].xyz, shootAng, projecTile, spriteNum,
+                                    shotShown && Proj_FuryBulletParticle(*pProj) ? HitTrail::AlreadyShown : HitTrail::Spawn);
 
             if (pProj->workslike & PROJECTILE_WATERBUBBLES)
             {
@@ -2258,6 +2318,9 @@ static void A_ShowShotAhead(int const spriteNum, int const playerNum, int const 
     // predicted steps do not bump into it.
     cstat = oldCstat;
 
+    if (numHits > 0 && !knee && pProj && Proj_FuryBulletParticle(*pProj))
+        Proj_DoHitscanTrail(&startPos, &hits[numHits-1].xyz, shootAng, projecTile, spriteNum, HitTrail::Preview);
+
     for (int i = 0; i < numHits; i++)
         if (range <= 0 || klabs(startPos.x - hits[i].x) + klabs(startPos.y - hits[i].y) <= range)
         {
@@ -2326,6 +2389,7 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
     // Lag compensation (glue/nnbrewind.h): for a player's shot that hits at
     // once, the other players stand where that player saw them.
     bool const custom = A_CheckSpriteTileFlags(projecTile, SFLAG_PROJECTILE);
+    bool shotShown = false;
     if (g_nnbZeroPing && numplayers > 1 && playerNum == myconnectindex && !g_nnbAhead)
     {
         bool bullet, knee;
@@ -2339,7 +2403,7 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
             // press is confirmed it still owns the same predicted trace.
             int32_t const press = NNB_FireOrigin(feedback, weapon, tick);
             if (!oldnet_predicting)
-                NNB_ZpMatchOrOwn(tick, NNB_ZP_SHOT | projecTile, press);
+                shotShown = NNB_ZpMatchOrOwn(tick, NNB_ZP_SHOT | projecTile, press);
             else if (NNB_ZpAhead(tick, NNB_ZP_SHOT | projecTile, press))
                 A_ShowShotAhead(spriteNum, playerNum, projecTile, custom, knee, shootAng, startPos);
         }
@@ -2398,7 +2462,7 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
             int32_t before[MAXPLAYERS];
             for (int ALL_PLAYERS(q))
                 before[q] = (unsigned)g_player[q].ps->i < MAXSPRITES ? actor[g_player[q].ps->i].htextra : -1;
-            int const ret = custom ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos)
+            int const ret = custom ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos, shotShown)
 #ifdef EDUKE32_STANDALONE
                                    : -1;
 #else
@@ -2418,9 +2482,9 @@ int A_Shoot(int spriteNum, int projecTile, int const forceZvel)
         }
     }
 #ifdef EDUKE32_STANDALONE
-    int const ret = custom ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos) : -1;
+    int const ret = custom ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos, shotShown) : -1;
 #else
-    int const ret = custom ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos)
+    int const ret = custom ? A_ShootCustom(spriteNum, projecTile, shootAng, &startPos, shotShown)
                   : !FURY ? A_ShootHardcoded(spriteNum, projecTile, shootAng, startPos, pSprite, playerNum, pPlayer) : -1;
 #endif
     Net_RewindBack(rewound, numRewound);

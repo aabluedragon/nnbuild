@@ -1670,7 +1670,11 @@ bool VM_InGameLogic(void)
 
 int Gv_SimPlayer(void)
 {
-    if ((unsigned)vm.playerNum < MAXPLAYERS && g_player[vm.playerNum].ps && g_player[vm.playerNum].connected)
+    // EVENT_WORLD can run in the dedicated host's slot. It has a network
+    // connection but no actor. Fury's particle scripts use myconnectindex
+    // as a viewer and measure distance to that player's sprite.
+    if ((unsigned)vm.playerNum < MAXPLAYERS && g_player[vm.playerNum].ps && g_player[vm.playerNum].connected
+        && !(g_netServerDedicated && vm.playerNum == connecthead))
         return vm.playerNum;
     if ((unsigned)vm.spriteNum < MAXSPRITES && sprite[vm.spriteNum].statnum != MAXSTATUS)
     {
@@ -1678,7 +1682,8 @@ int Gv_SimPlayer(void)
         if ((unsigned)p < MAXPLAYERS && g_player[p].ps)
             return p;
     }
-    return connecthead;
+    int const first = G_GetFirstPlayingPlayer();
+    return first >= 0 ? first : connecthead;
 }
 
 // weaponcount in a network game's logic: one per player. In single player

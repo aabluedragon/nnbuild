@@ -4,7 +4,7 @@ one large square room with nothing in it to hide behind, four places to
 start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
-Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--swing|--rr-swing|--fury-pit|--fury-shots]
+Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
        room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
@@ -63,6 +63,26 @@ def sprite(x, y, picnum, ang=0, sect=0, lotag=0, z=FLOOR, hitag=0):
     # x, y, z, cstat, picnum, shade, pal, clipdist, filler, xrepeat, yrepeat,
     # xoffset, yoffset, sectnum, statnum, ang, owner, xvel, yvel, zvel, lotag, hitag, extra
     return struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, z, 0, picnum, 0, 0, 32, 0, 32, 32, 0, 0, sect, 0, ang, -1, 0, 0, 0, lotag, hitag, -1)
+
+if sys.argv[2:] == ["--fury-glass"]:
+    # Fire east. The first shot meets a pane on wall 1, the next should
+    # cross the portal and hit wall 5, in both editions of Ion Fury.
+    WALL = 8000
+    walls = []
+    for i, x in enumerate((-8192, 0)):
+        corners = [(x, -8192), (x + 8192, -8192), (x + 8192, 8192), (x, 8192)]
+        walls += [wall(*pt, 4*i + (j+1)%4) for j, pt in enumerate(corners)]
+    for i, y in ((1, -8192), (7, 8192)):
+        pane = bytearray(wall(0, y, i+1 if i == 1 else 4, 8-i, 1 if i == 1 else 0))
+        struct.pack_into("<hhh", pane, 14, 1 | 16 | 64, WALL, 6357)
+        walls[i] = pane
+    sprites = [sprite(-2000, y, APLAYER) for y in (-1024, 1024)]
+    out = struct.pack("<iiiihhH", 7, -2000, 0, FLOOR - (40 << 8), 0, 0, 2)
+    out += sector() + sector(4) + struct.pack("<H", len(walls)) + b"".join(walls)
+    out += struct.pack("<H", len(sprites)) + b"".join(sprites)
+    with open(sys.argv[1], "wb") as file:
+        file.write(out)
+    sys.exit(0)
 
 if swing:
     start = (-232, -196)

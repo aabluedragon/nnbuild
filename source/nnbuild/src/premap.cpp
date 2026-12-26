@@ -815,8 +815,11 @@ void P_ResetWeapons(int snum)
     if (testGive && FURY)
     {
         p->ammo_amount[2] = 50;
-        Gv_SetVarByLabel("p_cluster_ammo_amount", 50, p->i, snum);
-        Gv_SetVarByLabel("p_curr_subweapon_2", 1, p->i, snum);
+        // Value 2 selects shells for hitscan tests in both campaigns.
+        Gv_SetVarByLabel("p_cluster_ammo_amount", testGive == 2 ? 0 : 50, p->i, snum);
+        Gv_SetVarByLabel("p_curr_subweapon_2", testGive == 2 ? 0 : 1, p->i, snum);
+        if (testGive == 2)
+            Gv_SetVarByLabel("p_shotgun_ammo_amount", 50, p->i, snum);
         for (weapon = 3; weapon < MAX_WEAPONS; weapon++)
             if (weapon != HANDREMOTE_WEAPON && p->ammo_amount[weapon] <= 0)
                 p->ammo_amount[weapon] = 50;

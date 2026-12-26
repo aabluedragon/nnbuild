@@ -1415,7 +1415,7 @@ void P_DisplayWeapon(int snum)
     weaponX -= 58 + pPlayer->weapon_ang;
     weaponYOffset -= (pPlayer->hard_landing<<3);
 
-    if (snum == myconnectindex && viewtrace_file())
+    if (!FURY && snum == myconnectindex && viewtrace_file())
     {
         // The weapon's place (sway, raising, landing), drawn between its
         // last two places as rotatesprite does for RS_LERP.
@@ -1438,7 +1438,20 @@ void P_DisplayWeapon(int snum)
     g_looking_angSR1=pPlayer->look_ang>>1;
 
     Gv_SetVar(sysVarIDs.RETURN,0,pPlayer->i, snum);
+    if (FURY && snum == myconnectindex)
+        Net_FuryWeaponOffsets(true);
     X_OnEvent(EVENT_DISPLAYWEAPON, pPlayer->i, snum, -1);
+    if (FURY && snum == myconnectindex)
+    {
+        if (viewtrace_file())
+        {
+            // Trace the scripted bob actually drawn, not the unused Duke offset.
+            int const x = Gv_GetVarByLabel("weapon_draw_xoff", 0, pPlayer->i, snum) / 2;
+            int const y = Gv_GetVarByLabel("weapon_draw_yoff", 0, pPlayer->i, snum) / 2;
+            viewtrace_weapon(x, y, x, y, pPlayer->curr_weapon);
+        }
+        Net_FuryWeaponOffsets(false);
+    }
 
     if (Gv_GetVar(sysVarIDs.RETURN,pPlayer->i,snum) == 0)
     {

@@ -4,6 +4,7 @@
 #include "duke3d.h"
 #include "oldnet.h"
 #include "net_predict.h"
+#include "conlabels.h"
 #include "nnbmouseview_eduke.h"
 #include "nnbtrainview.h"
 #include "viewtrace.h"
@@ -928,6 +929,7 @@ static void Net_InitializeGameVarPointers(void)
 static bool using_predicted_pointers;
 int g_furyRecoilVar = -1;
 static bool furyRecoilWritten;
+static bool furyHasBob;
 static int32_t furyRecoilTick = -1;
 
 void Net_FuryRecoilWritten(void)
@@ -951,6 +953,7 @@ static void Net_InitializePredictionData(void)
 
     originalPlayer        = g_player[myconnectindex].ps;
     g_furyRecoilVar        = FURY ? hash_find(&h_gamevars, "weapon_recoilamt") : -1;
+    furyHasBob = FURY && C_FindLabelId("do_weapon_bob", LABEL_STATE) >= 0;
     oldnet_predictcontext = NOT_PREDICTABLE;  // Must be initialized to NOT_PREDICTABLE.
     Net_InitializeGameVarPointers();
     Net_UseOriginalPointers();
@@ -1252,6 +1255,79 @@ static void Net_FuryQuoteForList(DukePlayer_t &drawn, bool const fresh)
     }
 }
 
+// Original Fury runs do_weapon_bob at display frequency with confirmed
+// key flags. Aftershock runs it in the player actor, on confirmed ticks.
+// Neither clock follows the predicted camera. Advance the visual part
+// once per picture, independent of input replays and packet delivery.
+// Keep the script's footsteps, animation, recoil and weapon selection.
+static struct
+{
+    double time, sway, lean;
+    bool reverse;
+    int x, y, strafe, phase;
+} furyMotion;
+
+void Net_FuryWeaponOffsets(bool begin)
+{
+    if (!furyDrawing || !furyHasBob)
+        return;
+
+    int const p = myconnectindex, i = predictedPlayer.i;
+    auto const get = [=](char const *name) { return Gv_GetVarByLabel(name, 0, i, p); };
+    auto const set = [=](char const *name, int v) { Gv_SetVarByLabel(name, v, i, p); };
+    auto &m = furyMotion;
+    if (!begin)
+    {
+        set("weapon_xoffset2", m.x);
+        set("gun_pos2", m.y);
+        set("weapon_strafe", m.strafe);
+        set("weapon_sway2", m.phase);
+        return;
+    }
+    m.x = get("weapon_xoffset2");
+    m.y = get("gun_pos2");
+    m.strafe = get("weapon_strafe");
+    m.phase = get("weapon_sway2");
+
+    double const now = timerGetFractionalTicks();
+    double const elapsed = now - m.time;
+    m.time = now;
+    if (elapsed < 0 || elapsed > 200 || (unsigned)i >= MAXSPRITES || get("akira") || predictedPlayer.dead_flag)
+    {
+        m.sway = m.lean = 0;
+        m.reverse = false;
+        return;
+    }
+    auto const &input = g_dukePredict.cursor > movefifoplc
+        ? inputfifo[(g_dukePredict.cursor - 1) & (MOVEFIFOSIZ - 1)][p] : *g_player[p].inputBits;
+    int const side = !!(input.extbits & EXTBIT_STRAFELEFT) - !!(input.extbits & EXTBIT_STRAFERIGHT);
+    bool const forward = !!(input.extbits & EXTBIT_MOVEFORWARD) != !!(input.extbits & EXTBIT_MOVEBACKWARD);
+    double const ticks = elapsed * REALGAMETICSPERSEC / 1000.;
+    double const shift = ticks * (side * m.lean < 0 ? 8 : 4);
+    m.lean += clamp(24. * side - m.lean, -shift, shift);
+
+    // Use the scripts' speed curve and the midpoint of their randomized
+    // step length. Rendering must never consume the simulation RNG.
+    int speed = 4 * clamp((int)sprite[i].xvel, 0, 136);
+    if (speed > 96)
+        speed -= 40;
+    if (speed && (side || forward) && predictedPlayer.on_ground && ud.weaponsway)
+    {
+        double const limit = speed < 64 ? 1792. / 3. : 1792.;
+        m.sway = clamp(m.sway, -limit, limit) + (m.reverse ? -speed : speed) * ticks;
+        if (m.sway > limit) { m.sway = 2 * limit - m.sway; m.reverse = true; }
+        if (m.sway < -limit) { m.sway = -2 * limit - m.sway; m.reverse = false; }
+    }
+    else
+        m.sway *= exp(-elapsed / 50.);
+
+    int const x = (int)lround(m.sway / 150.);
+    set("weapon_sway2", (int)m.sway);
+    set("weapon_xoffset2", x);
+    set("gun_pos2", 64 - klabs(x) * 2 / 3);
+    set("weapon_strafe", (int)lround(m.lean));
+}
+
 // After Net_SwapPredictedLinkedLists and Net_UsePredictedPointers.
 void Net_BeginFuryDraw(void)
 {
@@ -1383,6 +1459,7 @@ void Net_ForgetFuryDraw(void)
 {
     furyRecoilWritten = false;
     furyRecoilTick = -1;
+    furyMotion = {};
     Bmemset(furyDrawKeeps, 0, sizeof(furyDrawKeeps));
     for (int i = 0; i < MAXGAMEVARS; i++)
     {

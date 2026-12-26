@@ -48,6 +48,7 @@
 #               switch (full SW.GRP, pickup lifetime and weapon switch response),
 #               hud (Ion Fury with a different HUD size from the host),
 #               furyshots (Ion Fury player impacts with autoaim off),
+#               furyglass (Ion Fury glass and local bullet trails),
 #               history (chat still visible in the console after HUD expiry),
 #               launch (Duke RPG or SW stars), throw (Duke or RR),
 #               contact (all games, SW requires the full game), ride (WWII GI), boarding (SW),
@@ -121,6 +122,10 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == furyglass ]]; then
+        echo "s5 waitview s2 hold:Mouse1:0.11 s1.1 hold:Mouse1:0.1 s0.5 key:3 s1.3 hold:Mouse1:0.12 s1.3 hold:Mouse1:0.12 s4"
+        return
+    fi
     if [[ ${PR_SCRIPT:-keys} == furyshots ]]; then
         echo "waitview s45"
         return
@@ -241,6 +246,13 @@ SECONDS_RUN=${PR_SECONDS:-111}
 if [[ ${PR_SCRIPT:-keys} == inventory ]]; then
     [[ $which == sw && $ROLE == player ]] || { echo "Use PR_SCRIPT=inventory with sw"; exit 2; }
     SECONDS_RUN=${PR_SECONDS:-15}
+fi
+if [[ ${PR_SCRIPT:-keys} == furyglass ]]; then
+    [[ $which == ionfury && $ROLE == player ]] || { echo "Use PR_SCRIPT=furyglass with ionfury"; exit 2; }
+    PR_MAP="$WORK/furyglass.map"
+    python3 -I "$HERE/../lagcomp/room.py" "$PR_MAP" --fury-glass || exit 2
+    SECONDS_RUN=${PR_SECONDS:-24}
+    PR_HOSTOPT=${PR_HOSTOPT:---zeroping=all}
 fi
 if [[ ${PR_SCRIPT:-keys} == furyshots ]]; then
     [[ $which == ionfury && $ROLE == player ]] || { echo "Use PR_SCRIPT=furyshots with ionfury"; exit 2; }
@@ -384,6 +396,10 @@ run() { # game delay
         playerenv+=(NNB_INVLOG=1)
     fi
     if [[ ${PR_SCRIPT:-keys} == history ]]; then menv+=(NNB_QUOTELOG=1 NNB_STREAMLOG=1); fi
+    if [[ ${PR_SCRIPT:-keys} == furyglass ]]; then
+        playerenv+=(NNB_TESTGIVE=2 NNB_FIRELOG=3 NNB_TSWATCH=6711,1)
+        hostenv+=(NNB_TESTGIVE=2 NNB_FIRELOG=3)
+    fi
     if [[ ${PR_SCRIPT:-keys} == hud ]]; then
         printf '[Screen Setup]\nScreenSize = 8\n' > "$T/player/nnbuild.cfg"
         printf 'bind H gamefunc_Enlarge_Screen\nbind J gamefunc_Shrink_Screen\n' >> "$T/player/autoexec.cfg"
@@ -741,6 +757,8 @@ run() { # game delay
         fi
     elif [[ ${PR_SCRIPT:-keys} == switch ]]; then
         python3 -I "$HERE/switch.py" "$T" || return 1
+    elif [[ ${PR_SCRIPT:-keys} == furyglass ]]; then
+        python3 -I "$HERE/../lagcomp/fury.py" "$T" || return 1
     elif [[ ${PR_SCRIPT:-keys} == furyshots ]]; then
         local misses
         misses=$(awk '/Lag compensation: tick .* in sight, .*: miss$/ {++n} END{print n+0}' "$T/host/out.txt")
