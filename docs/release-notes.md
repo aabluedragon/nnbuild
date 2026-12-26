@@ -8,6 +8,15 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- PowerSlave keeps the weapon swing steady walking up and down stairs in
+  multiplayer. The cobra staff kicks when it fires and its rattle stops
+  when the projectile hits.
+- You can reconnect after closing the game during a world download. The
+  server restarts the transfer for the new connection. This also fixes a
+  PowerSlave server crash during a reconnect at level start.
+
+## Also in 1.0.82
+
 - Import an edited skin ZIP, BMP or ART from player settings in any game.
   Drop a skin or a player config into a running game, including during
   multiplayer. Build247 can open the selected game's settings directly.
