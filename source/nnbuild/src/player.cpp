@@ -185,7 +185,7 @@ int32_t P_SkinIndexFromName(char const *name)
         return 8;
 
     if (!Bstrcmp(normalized, "shelly") || !Bstrcmp(normalized, "shellyharrison") || !Bstrcmp(normalized, "ionfury"))
-        return 9;
+        return FURY ? 0 : 9;
 
     for (int32_t i = 0; i < MAXPLAYERSKINS; ++i)
     {

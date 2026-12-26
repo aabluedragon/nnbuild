@@ -97,9 +97,22 @@ def main():
     blocked = os.getenv("SKIN_DISABLED") == "1"
     if blocked:
         host[0:0] = [cmd, 'sv_allow_custom_skins 0']
-    pack = install(root / "player/skins")
-    install(root / "viewer/skins")
-    player[0:0] = [cmd, 'cl_customskin "' + pack + '"', cmd, "listskins"]
+    source = os.environ.get("SKIN_SOURCE", "cvar")
+    if source == "template":
+        pack = "Starter"
+        sp.run([binary, "--game", game, "--skin-template", pack], cwd=root / "viewer", check=True)
+        select = [cmd, "skintemplate " + pack]
+    else:
+        pack = install(root / "player/skins")
+        install(root / "viewer/skins")
+        built_in = {"duke": "Pig Cop", "ionfury": "Cultist", "sw": "Blue",
+                    "rr": "Green", "blood": "Cultist"}.get(game, "default")
+        select = {
+            "cvar": [cmd, 'cl_customskin "' + pack + '"'],
+            "cli": ["--skin", pack],
+            "command": ["--skin", built_in, cmd, 'skin "custom:' + pack + '"'],
+        }[source]
+    player[0:0] = select + [cmd, "listskins"]
     # Only the wearer selects it. A correct server needs no ART or local skin index.
     with ExitStack() as stack:
         def start(role, args, **extra):
@@ -129,6 +142,9 @@ def main():
         time.sleep(4)
         start("player", player, NNB_TESTRESPAWN="1")
         wait("player", r"\* " + re.escape(pack), seconds=14)
+        if source == "command":
+            expect = built_in if built_in != "default" else ("Default" if game == "exhumed" else "Duke")
+            assert "Player skin/profile: " + expect + " (" in log("player")
         assert not re.search(r"Broken(Empty|Size|Packed|Large)", log("player"))
         time.sleep(3)
         start("viewer", viewer, NNB_TESTFACE="2", NNB_TESTWALK="3", NNB_TESTRESPAWN="1")

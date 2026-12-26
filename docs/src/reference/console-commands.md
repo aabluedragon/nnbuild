@@ -58,10 +58,11 @@ Multiplayer menu uses.
 | [`cl_masterserver`](#cl_masterserver) | Each player | Which lobby server the menus use. |
 | [`cl_preferipv6`](#cl_preferipv6) | Each player | Prefer IPv6 when joining from the game list. |
 | [`sv_hostport`](#sv_hostport) | Each player | The port **HOST GAME** in the menu uses. |
-| [`listskins`](#custom-player-skins) | Each player | Show installed ART packs and the current selection. |
+| [`listskins`](#custom-player-skins) | Each player | Show built-in choices, installed packs and the current selection. |
+| [`skintemplate`](#custom-player-skins) | Each player | Create and select a new editable player skin. |
 | [`cl_customskin`](#custom-player-skins) | Each player | Choose a local ART pack by name. |
 | [`sv_allow_custom_skins`](#custom-player-skins) | Host | Allow or hide custom player art. |
-| [`skin`](#skin) | Each player | Appear as an enemy in multiplayer. |
+| [`skin`](#skin), [`playerskin`](#skin) | Each player | Choose a built-in or custom multiplayer skin. |
 | [`cl_mousesmooth`](#cl_mousesmooth) | Each player | Smooth the mouse. |
 | [`cl_joysmoothing`](#cl_joysmoothing) | Each player | Smooth the controller. |
 | [`cl_swapjoysticks`](#cl_swapjoysticks) | Each player | Swap the two controller sticks. |
@@ -498,6 +499,9 @@ host started from the command line takes its port from `/p<port>` instead.
 
 ```text
 listskins
+skintemplate Pilot
+skin Pilot
+skin default
 cl_customskin "My Skin"
 cl_customskin default
 sv_allow_custom_skins 0
@@ -505,18 +509,26 @@ sv_allow_custom_skins 1
 ```
 
 All games support [custom player skins](../multiplayer/playing-online.md#custom-player-skins).
-The asterisk in `listskins` marks the selection. Use the displayed name
+The asterisk in `listskins` marks the selection. `skintemplate` creates a
+new folder or downloads a ZIP in the browser. See the
+[editing instructions](../multiplayer/playing-online.md#make-a-skin).
+Use the displayed name
 without an extension. The host can disable custom art with `0` or allow
 it with `1` (the default). This setting works during a match.
 
 ### `skin`
 
 ```text
-skin <0-9>
+skin <name|number|default>
+playerskin "custom:My Skin"
 ```
 
-A setting that chooses how other players see you in multiplayer. It changes
-your looks, not how you play.
+`skin` and `playerskin` select how other players see you. Use the
+`custom:` prefix if a pack shares its name with a built-in choice.
+Blood offers Caleb and Cultist. Redneck Rampage and Shadow Warrior
+use their own player colors. PowerSlave has a single stock appearance.
+Ion Fury offers Shelly and its own enemies. The following numbers apply
+to Duke Nukem 3D.
 
 | Value | Skin |
 | --- | --- |

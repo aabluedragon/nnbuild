@@ -393,6 +393,11 @@ MenuItem inputsetup_i[] =
 MenuGroup inputsetupgroup = {65, 5, "^Input Setup", inputsetup_i, pic_newgametitl, 0, m_defshade, NULL,NULL, 0};
 
 static SWBOOL MNU_EditPlayerName(void);
+static SWBOOL MNU_CreateSkin()
+{
+    NNB_SkinTemplate();
+    return TRUE;
+}
 
 MenuItem playersetup_i[] =
 {
@@ -400,6 +405,7 @@ MenuItem playersetup_i[] =
     {DefInert(0, CommPlayerName), OPT_XS + 12, OPT_LINE(2), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefSlider(sldr_playerskin, 0, "Skin"), OPT_XS, OPT_LINE(4), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE, OPT_LINE(4), 0, m_defshade, 0, NULL, NULL, NULL},
+    {DefOption(KEYSC_C, "Create skin"), OPT_XS, OPT_LINE(7), 1, m_defshade, 0, MNU_CreateSkin, NULL, NULL},
     {DefNone}
 };
 
@@ -5101,6 +5107,8 @@ MNU_DrawMenuContents(void)
                 {
                     if (TEST(item->flags, mf_disabled))
                         MenuTextShade = MENU_SHADE_INACTIVE;
+                    if (item->custom == MNU_CreateSkin)
+                        item->text = NNB_SkinTemplateLabel();
                     MNU_DrawString(item->x, item->y, item->text, MenuTextShade, 16);
                     MenuTextShade = MENU_SHADE_DEFAULT;
                 }

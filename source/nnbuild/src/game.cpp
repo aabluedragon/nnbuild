@@ -50,6 +50,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "sounds.h"
 #include "config.h"
 #include "osd.h"
+#include "nnbskin.h"
 #include "osdfuncs.h"
 #include "osdcmds.h"
 #include "masterserver.h"
@@ -11208,8 +11209,11 @@ int Duke_app_main(int32_t argc, char const* const* argv)
 
     videoSetPalette(ud.brightness >> 2, g_player[myconnectindex].ps->palette, 0);
 
+    NNB_ConfigureSkins({MAXPLAYERSKINS, P_SkinName, [] { return (int)ud.skin; },
+        [](int index) { ud.skin = index; G_UpdatePlayerFromMenu(); }, P_SkinIndexFromName});
     CONFIG_ReadSettings();
     OSD_Exec("autoexec.cfg");
+    NNB_ApplyRequestedSkin();
     Net_RestoreServerSettings();
 
     CONFIG_MoveWebKeysOffCtrl();

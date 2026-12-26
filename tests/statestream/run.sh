@@ -28,7 +28,8 @@
 #             STOP=rotate tests level changes across a slot handoff.
 #             ROTATE_EARLY=1 changes maps before the host detects the loss.
 #             ROTATE_EARLY=2 drops two clients at the same time.
-#   skins   install a test ART on two clients, toggle the server policy and
+#   skins   SKIN_SOURCE=cvar (default), cli, command or template.
+#           Install a test ART on two clients, toggle the server policy and
 #           join with a third client without the pack. Set NNB_TEST_SKIN to
 #           exercise a local .art or .zip pack instead of generated frames.
 #   once    the player spoils its own random numbers once (NNB_DESYNC_AT).

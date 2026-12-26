@@ -2496,6 +2496,8 @@ void M_DisplayMenus(void)
                     "-",
                     "-",
                     "Multiplayer macros",
+                    "-",
+                    NNB_SkinTemplateLabel(),
                     NULL
                 };
 
@@ -2673,6 +2675,10 @@ void M_DisplayMenus(void)
                             {
                                 ChangeToMenu(20004);
                             }
+                            break;
+                        case 9:
+                            if (x == io)
+                                NNB_SkinTemplate();
                             break;
 
                         default:

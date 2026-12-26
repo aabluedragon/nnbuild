@@ -796,7 +796,9 @@ int main(int argc, char *argv[])
         if (!argv[ha] || argv[ha][0] != '-') continue;
         const char *a = argv[ha];
         while (*a == '-') a++;                          // accept --headless and -hl
-        if (!Bstrcasecmp(a, "headless") || !Bstrcasecmp(a, "hl") ||
+        if (!Bstrcasecmp(a, "skin-template") || !Bstrncasecmp(a, "skin-template=", 14) ||
+            !Bstrcasecmp(a, "skin-pack") || !Bstrncasecmp(a, "skin-pack=", 10) ||
+            !Bstrcasecmp(a, "headless") || !Bstrcasecmp(a, "hl") ||
             !Bstrcasecmp(a, "console") || !Bstrcasecmp(a, "dedicated") || !Bstrcasecmp(a, "dd"))
         {
             g_forceHeadless = 1;

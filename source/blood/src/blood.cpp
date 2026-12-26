@@ -54,6 +54,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "levels.h"
 #include "loadsave.h"
 #include "menu.h"
+#include "nnbskin.h"
 #include "mirrors.h"
 #include "music.h"
 #include "nnbjs.h"
@@ -2833,6 +2834,7 @@ int Blood_app_main(int argc, char const * const * argv)
     videoSetViewableArea(0, 0, xdim - 1, ydim - 1);
 
     OSD_Exec("autoexec.cfg");
+    NNB_ApplyRequestedSkin();
     // -cmd <console command> on the command line: after the saved settings, so
     // that it wins over them (the web page's ?cmd= uses it).
     for (int i = 0; i < gNumStartupCommands; i++)

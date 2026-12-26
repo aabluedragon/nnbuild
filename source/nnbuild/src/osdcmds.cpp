@@ -25,6 +25,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "compat.h"
 #include "osdcmds.h"
 #include "osd.h"
+#include "nnbskin.h"
 #include "osdcontrols.h"
 #include "baselayer.h"
 #include "duke3d.h"
@@ -1120,6 +1121,14 @@ static int osdcmd_cvar_set_game(osdcmdptr_t parm)
 
 static int osdcmd_cvar_set_multi(osdcmdptr_t parm)
 {
+    // Keep old numeric profile scripts independent of cl_customskin.
+    // Interactive selection, including a number, switches away from a pack.
+    if (!Bstrcasecmp(parm->name, "skin") && parm->numparms <= 1 &&
+        (!OSD_ParsingScript() || (parm->numparms && !Bisdigit(parm->parms[0][0]))))
+    {
+        NNB_ChooseSkin(parm->numparms ? parm->parms[0] : nullptr);
+        return OSDCMD_OK;
+    }
     int const r = osdcmd_cvar_set_game(parm);
 
     if (r != OSDCMD_OK) return r;

@@ -987,13 +987,7 @@ int32_t baselayer_init(void)
 #endif
     };
 
-    OSD_RegisterFunction("listskins", "listskins: show installed player ART packs", [](osdcmdptr_t) -> int
-    {
-        int const selected = NNB_SkinIndex();
-        for (int i = 0; i <= NNB_SkinCount(); ++i)
-            LOG_F(INFO, "%c %s", i == selected ? '*' : ' ', NNB_SkinAt(i).name);
-        return OSDCMD_OK;
-    });
+    NNB_RegisterSkinCommands();
 
     for (auto & i : cvars_engine)
         OSD_RegisterCvar(&i, (i.flags & CVAR_FUNCPTR) ? osdcmd_cvar_set_baselayer : osdcmd_cvar_set);

@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "engine.h"
 #include "exhumed.h"
 #include "osdcmds.h"
+#include "nnbskin.h"
 #include "ramses.h"
 #include "anims.h"
 #include "map.h"
@@ -2724,8 +2725,10 @@ int Exhumed_app_main(int argc, char const* const* argv)
     Xfree(setupFileName);
 	*/
 
+    NNB_ConfigureSkins();
     OSD_Exec(CONFIG_CvarsFilename());
     OSD_Exec(APPBASENAME "_autoexec.cfg");
+    NNB_ApplyRequestedSkin();
 
     CONFIG_SetDefaultKeys(g_kexMode ? kexkeydefaults : keydefaults, true);
 

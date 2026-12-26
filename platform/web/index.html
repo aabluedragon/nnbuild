@@ -951,6 +951,13 @@ function skinManager() {
     if (!stopped && started) Module._nnb_web_save_settings?.();
     keep(() => location.reload());
   };
+  // The in-game template is already selected. Save the ZIP alongside
+  // imported packs and keep the remove buttons in sync without a restart.
+  Module['nnbSkinExport'] = () => {
+    list();
+    keep(err => { status.textContent = err ? 'Template downloaded. Browser storage unavailable.'
+                                          : 'Template downloaded and selected.'; });
+  };
   list();
   $('skinpacks').hidden = false;
 }

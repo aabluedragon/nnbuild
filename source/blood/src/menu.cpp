@@ -1118,8 +1118,22 @@ CGameMenuItemZBool itemOptionsPlayerChatSound("MESSAGE BEEP:", 3, 66, 120, 180, 
 CGameMenuItemZBool itemOptionsPlayerColorMsg("COLORED MESSAGES:", 3, 66, 130, 180, true, UpdatePlayerColorMessages, NULL, NULL);
 CGameMenuItemZBool itemOptionsPlayerObituaryMsg("USE OBITUARY MESSAGES:", 3, 66, 140, 180, true, UpdatePlayerKillObituaryMessages, NULL, NULL);
 CGameMenuItemZBool itemOptionsPlayerKillMsg("SHOW KILLS ON HUD:", 3, 66, 150, 180, true, UpdatePlayerKillMessage, NULL, NULL);
-static CGameMenuItemZCycle itemPlayerPack("CUSTOM SKIN:", 3, 66, 170, 180, 0,
-    [](CGameMenuItemZCycle *item) { NNB_SelectSkin(item->m_nFocus); }, nullptr, 0, 0);
+static CGameMenuItemChain itemCreateSkin("CREATE SKIN", 3, 66, 180, 180, 0, nullptr, 0,
+    [](CGameMenuItemChain *) { NNB_SkinTemplate(); }, 0);
+static class PlayerPackItem : public CGameMenuItemZCycle
+{
+public:
+    PlayerPackItem() : CGameMenuItemZCycle("CUSTOM SKIN:", 3, 66, 170, 180, 0,
+            [](CGameMenuItemZCycle *item) { NNB_SelectSkin(item->m_nFocus); }, nullptr, 0, 0) {}
+    void Draw() override
+    {
+        while (m_nItems <= NNB_SkinCount())
+            Add(NNB_SkinAt(m_nItems).label, false);
+        SetTextIndex(NNB_SkinIndex());
+        itemCreateSkin.m_pzText = NNB_SkinTemplateLabel();
+        CGameMenuItemZCycle::Draw();
+    }
+} itemPlayerPack;
 CGameMenuItemZCycle itemOptionsPlayerMultiKill("MULTI KILL MESSAGES:", 3, 66, 160, 180, 0, UpdatePlayerMultiKill, pzPlayerMultiKillStrings, ARRAY_SIZE(pzPlayerMultiKillStrings), 0);
 
 #define JOYSTICKITEMSPERPAGE 16 // this must be an even value, as double tap inputs rely on odd index position
@@ -2249,6 +2263,12 @@ void SetupOptionsMenu(void)
     menuOptionsSoundSF2.Add(&itemOptionsSoundSF2Title, true);
     menuOptionsSoundSF2.Add(&itemOptionsSoundSF2FS, true);
 
+    NNB_ConfigureSkins({2,
+        [](int i) { return i ? "Cultist" : "Caleb"; }, [] { return (int)gPlayerModel; },
+        [](int i) {
+            itemOptionsPlayerModel.at20 = i;
+            UpdatePlayerModel(&itemOptionsPlayerModel);
+        }});
     menuOptionsPlayer.Add(&itemOptionsPlayerTitle, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerName, true);
     menuOptionsPlayer.Add(&itemOptionsPlayerSkill, false);
@@ -2263,14 +2283,8 @@ void SetupOptionsMenu(void)
     menuOptionsPlayer.Add(&itemOptionsPlayerObituaryMsg, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerKillMsg, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerMultiKill, false);
-    if (NNB_SkinCount())
-    {
-        itemPlayerPack.Clear();
-        for (int i = 0; i <= NNB_SkinCount(); ++i)
-            itemPlayerPack.Add(NNB_SkinAt(i).label, false);
-        itemPlayerPack.SetTextIndex(NNB_SkinIndex());
-        menuOptionsPlayer.Add(&itemPlayerPack, false);
-    }
+    menuOptionsPlayer.Add(&itemPlayerPack, false);
+    menuOptionsPlayer.Add(&itemCreateSkin, false);
     menuOptionsPlayer.Add(&itemBloodQAV, false);
     itemOptionsPlayerSkill.tooltip_pzTextUpper = "Set player's damage scale handicap";
     itemOptionsPlayerSkill.tooltip_pzTextLower = "(higher = more damage)";
@@ -4040,6 +4054,7 @@ void UpdatePlayerColorPreference(CGameMenuItemZCycle *pItem)
 
 void UpdatePlayerModel(CGameMenuItemZBool *pItem)
 {
+    NNB_SelectSkin(0);
     gPlayerModel = pItem->at20;
     if ((numplayers > 1) || (gGameOptions.nGameType != kGameTypeSinglePlayer)) // if multiplayer session is active
         netBroadcastPlayerInfoUpdate(myconnectindex);

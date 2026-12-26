@@ -26,6 +26,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "build.h"
 #include "baselayer.h"
 #include "osd.h"
+#include "nnbskin.h"
 
 #include "keys.h"
 #include "game.h"
@@ -139,6 +140,9 @@ void InitSetup(void)
 
     OSD_Exec(APPBASENAME "_cvars.cfg");
     OSD_Exec(APPBASENAME "_autoexec.cfg");
+    extern void InitAutoNet(void);
+    InitAutoNet();
+    NNB_ApplyRequestedSkin();
 
     // -cmd <console command> on the command line: after the saved settings,
     // so that it wins over them.

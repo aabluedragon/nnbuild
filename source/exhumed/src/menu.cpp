@@ -1728,7 +1728,7 @@ void menu_Multiplayer()
         Bsnprintf(name, sizeof(name), "Name  %s", ExNet_PlayerName());
         char pack[32];
         Bsnprintf(pack, sizeof(pack), "Skin  %s", NNB_SkinAt(NNB_SkinIndex()).label);
-        const char *options[5];
+        const char *options[6];
         int actions = 0;
         options[actions++] = name;
         if (!online)
@@ -1739,9 +1739,10 @@ void menu_Multiplayer()
             options[actions++] = "Host a match";
 #endif
         }
-        int const skinRow = NNB_SkinCount() ? actions : -1;
-        if (skinRow >= 0)
-            options[actions++] = pack;
+        int const skinRow = actions;
+        options[actions++] = pack;
+        int const createRow = actions;
+        options[actions++] = NNB_SkinTemplateLabel();
         int const width = tilesiz[kMenuBlankTitleTile].x - 16;
         int const rows = actions + count;
         if (entry == browse)
@@ -1789,7 +1790,9 @@ void menu_Multiplayer()
                 KB_ClearKeysDown();
                 KB_FlushKeyboardQueue();
                 notice = "";
-                if (selected == skinRow)
+                if (selected == createRow)
+                    NNB_SkinTemplate();
+                else if (selected == skinRow)
                 {
                     int const choices = NNB_SkinCount() + 1;
                     NNB_SelectSkin((NNB_SkinIndex() + (left ? choices - 1 : 1)) % choices);

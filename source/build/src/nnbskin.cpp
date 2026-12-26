@@ -3,6 +3,7 @@
 #include "compat.h"
 #include "nnbskin.h"
 #include "log.h"
+#include "osd.h"
 #include "timer.h"
 #include "vfs.h"
 
@@ -103,6 +104,18 @@ nnb_skin_t const &NNB_SkinAt(int index)
     return skins[(unsigned)index <= (unsigned)count ? index : 0];
 }
 
+int NNB_AddSkinTemplate(char const *name, bool folder)
+{
+    int const before = NNB_SkinCount();
+    char path[BMAX_PATH], file[BMAX_PATH];
+    Bsnprintf(path, sizeof(path), "skins/%s", name);
+    Bsnprintf(file, sizeof(file), "%s.%s", name, folder ? "ART" : "zip");
+    // Append without invalidating existing menu entries or changing the
+    // indices of skins already in view during a match.
+    addSkin(folder ? path : "skins", file, !folder);
+    return skinCount > before ? skinCount : 0;
+}
+
 int NNB_SkinIndex()
 {
     if (!nnb_customSkin[0] || !Bstrcasecmp(nnb_customSkin, "default"))
@@ -123,6 +136,121 @@ int NNB_SkinPreview(int frame)
 void NNB_SelectSkin(int index)
 {
     Bstrncpyz(nnb_customSkin, NNB_SkinAt(index).name, sizeof(nnb_customSkin));
+}
+
+static nnb_skinchoices_t builtins;
+static char const *requestedSkin;
+
+static char const *builtInName(int index)
+{
+    if ((unsigned)index >= (unsigned)builtins.count)
+        return "";
+    return builtins.name ? builtins.name(index) : "Default";
+}
+
+static int currentBuiltIn()
+{
+    return builtins.current ? builtins.current() : 0;
+}
+
+void NNB_ChooseSkin(char const *name)
+{
+    int custom = NNB_SkinIndex();
+    if (name)
+    {
+        bool const pack = !Bstrncasecmp(name, "custom:", 7);
+        bool const stock = !Bstrncasecmp(name, "builtin:", 8);
+        char const *value = name + (pack ? 7 : stock ? 8 : 0);
+        int index = -1;
+        if (!pack && value[0])
+        {
+            if (!Bstrcasecmp(value, "default"))
+                index = 0;
+            else if (builtins.parse)
+                index = builtins.parse(value);
+            else
+            {
+                char *end = nullptr;
+                long const n = Bstrtol(value, &end, 10);
+                if (!*end && n >= 0 && n < builtins.count)
+                    index = (int)n;
+                for (int i = 0; index < 0 && i < builtins.count; ++i)
+                    if (!Bstrcasecmp(value, builtInName(i)))
+                        index = i;
+            }
+        }
+        custom = 0;
+        if (!builtInName(index)[0] && !stock)
+            for (int i = 1; i <= NNB_SkinCount(); ++i)
+                if (!Bstrcasecmp(value, NNB_SkinAt(i).name))
+                {
+                    custom = i;
+                    break;
+                }
+        if (!custom && !builtInName(index)[0])
+        {
+            LOG_F(WARNING, "Unknown player skin '%s'. Use listskins for choices.", name);
+            return;
+        }
+        NNB_SelectSkin(custom);
+        if (!custom && builtins.choose)
+            builtins.choose(index);
+    }
+    if (custom)
+        LOG_F(INFO, "Custom player skin selected: %s", NNB_SkinAt(custom).name);
+    else
+        LOG_F(INFO, "Player skin/profile: %s (%d)", builtInName(currentBuiltIn()), currentBuiltIn());
+}
+
+static int skinCommand(osdcmdptr_t parm)
+{
+    if (parm->numparms > 1)
+        return OSDCMD_SHOWHELP;
+    NNB_ChooseSkin(parm->numparms ? parm->parms[0] : nullptr);
+    return OSDCMD_OK;
+}
+
+void NNB_ConfigureSkins(nnb_skinchoices_t choices)
+{
+    builtins = choices;
+    // Duke's existing numeric skin cvar also accepts this selector.
+    if (!choices.parse)
+        OSD_RegisterFunction("skin", "skin [name|number|custom:pack|default]: change multiplayer appearance", skinCommand);
+}
+
+void NNB_RequestSkin(char const *name) { requestedSkin = name; }
+
+void NNB_ApplyRequestedSkin()
+{
+    // Profile scripts can restore both a native appearance and a pack.
+    // Apply launch arguments only once, after those settings are read.
+    if (requestedSkin)
+    {
+        NNB_ChooseSkin(requestedSkin);
+        requestedSkin = nullptr;
+    }
+}
+
+void NNB_RegisterSkinCommands()
+{
+    OSD_RegisterFunction("playerskin", "playerskin [name|number|custom:pack|default]: change multiplayer appearance", skinCommand);
+    OSD_RegisterFunction("listskins", "listskins: show built-in and installed player skins", [](osdcmdptr_t) -> int
+    {
+        int const selected = NNB_SkinIndex(), native = currentBuiltIn();
+        for (int i = 0; i < builtins.count; ++i)
+            if (builtInName(i)[0])
+                LOG_F(INFO, "%c %s (built-in %d)", !selected && i == native ? '*' : ' ', builtInName(i), i);
+        for (int i = 1; i <= NNB_SkinCount(); ++i)
+            LOG_F(INFO, "%c %s (custom)", i == selected ? '*' : ' ', NNB_SkinAt(i).name);
+        return OSDCMD_OK;
+    });
+    OSD_RegisterFunction("skintemplate", "skintemplate [name]: create and select an editable skin", [](osdcmdptr_t p) -> int
+    {
+        if (p->numparms > 1)
+            return OSDCMD_SHOWHELP;
+        NNB_SkinTemplate(p->numparms ? p->parms[0] : nullptr);
+        return OSDCMD_OK;
+    });
 }
 
 void NNB_ResetSkins() { roster = {}; }

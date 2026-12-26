@@ -46,6 +46,8 @@ jobs:
             FLAC_LIBS="-l:libFLAC.a -l:libogg.a" VPX_LIBS="-l:libvpx.a"
       - name: Smoke test
         run: SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ./nnbuild --help
+      - name: Round-trip player skin templates
+        run: python3 tests/statestream/skintemplate.py ./nnbuild
       - name: Build the lobby program
         # The lobby server on its own, for machines that only keep the list.
         # The same library options as the game, so nothing is compiled twice.

@@ -4037,12 +4037,12 @@ static uint32_t g_swCrossplaySkinKey[NNB_CROSSPLAY_ALL_SKIN_MAX];
 static int32_t g_swCrossplaySkinCount;
 static int32_t g_swServerAllowsCustomSkins;
 
+static char const *const swColours[NNB_CROSSPLAY_SW_SKIN_COUNT] = {
+    "Brown", "Gray", "Purple", "Red", "Yellow", "Olive", "Green", "Blue",
+};
+
 static void SW_CrossplayBuildSkinList(void)
 {
-    static char const *const swColours[NNB_CROSSPLAY_SW_SKIN_COUNT] = {
-        "Brown", "Gray", "Purple", "Red", "Yellow", "Olive", "Green", "Blue",
-    };
-
     g_swCrossplaySkinCount = 0;
 
     for (int32_t i = 0; i < NNB_CROSSPLAY_SW_SKIN_COUNT; ++i)
@@ -4060,6 +4060,7 @@ static void SW_CrossplayBuildSkinList(void)
         int const index = g_swCrossplaySkinCount++;
         auto const &pack = NNB_SkinAt(i);
         Bstrncpyz(g_swCrossplaySkinNames[index], pack.name, sizeof(g_swCrossplaySkinNames[index]));
+        g_swCrossplaySkinIsDuke[index] = 0;
         g_swCrossplaySkinIsCustom[index] = 1;
         g_swCrossplaySkinKey[index] = pack.key;
     }
@@ -4082,8 +4083,10 @@ static void SW_CrossplayBuildSkinList(void)
 
 int SW_CrossplaySkinCount(void)
 {
-    if (g_swCrossplaySkinCount == 0)
+    static int knownPacks = -1;
+    if (!g_swCrossplaySkinCount || knownPacks != NNB_SkinCount())
     {
+        knownPacks = NNB_SkinCount();
         SW_CrossplayBuildSkinList();
 
         if (Bgetenv("NNB_CP_SKIN_DEBUG") != NULL)
@@ -19735,9 +19738,23 @@ InitGame(int32_t argc, char const * const * argv)
     OSD_SetParameters(0, 0, 0, 4, 2, 4, "^14", "^14", "^14", 0);
 
     SW_RegisterControls();
+    NNB_ConfigureSkins({NNB_CROSSPLAY_SW_SKIN_COUNT + 16,
+        [](int i) -> char const * {
+            if (i < NNB_CROSSPLAY_SW_SKIN_COUNT)
+                return swColours[i];
+            return SW_CrossplayUseDukePlayerDimensions() ? SW_CrossplaySkinName(i + NNB_SkinCount()) : "";
+        },
+        [] {
+            return SW_CrossplayUseDukePlayerDimensions() && SW_CrossplaySkinIsDuke(gs.PlayerSkin)
+                ? (int)gs.PlayerSkin - NNB_SkinCount() : (int)gs.NetColor;
+        },
+        [](int i) {
+            if (i < NNB_CROSSPLAY_SW_SKIN_COUNT)
+                gs.PlayerSkin = gs.NetColor = i;
+            else
+                gs.PlayerSkin = i + NNB_SkinCount();
+        }});
     InitSetup();
-
-    InitAutoNet();
 
     timerInit(120);
 

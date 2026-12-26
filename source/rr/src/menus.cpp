@@ -1468,10 +1468,23 @@ static MenuOptionSet_t MEOS_PLAYER_COLOR = MAKE_MENUOPTIONSET( MEOSN_PLAYER_COLO
 static MenuOption_t MEO_PLAYER_COLOR = MAKE_MENUOPTION( &MF_Bluefont, &MEOS_PLAYER_COLOR, &ud.color );
 static MenuEntry_t ME_PLAYER_COLOR = MAKE_MENUENTRY( "Color", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_PLAYER_COLOR, Option );
 static int32_t playerPack;
+void Menu_ConfigureSkins()
+{
+    NNB_ConfigureSkins({(int)ARRAY_SIZE(MEOSV_PLAYER_COLOR),
+        [](int i) { return MEOSN_PLAYER_COLOR[i]; },
+        [] {
+            for (int i = 0; i < (int)ARRAY_SIZE(MEOSV_PLAYER_COLOR); ++i)
+                if (MEOSV_PLAYER_COLOR[i] == ud.color)
+                    return i;
+            return 0;
+        },
+        [](int i) { ud.color = MEOSV_PLAYER_COLOR[i]; G_UpdatePlayerFromMenu(); }});
+}
 static char const *MEOSN_PLAYER_SKIN[NNB_SKIN_MAX + 1];
 static MenuOptionSet_t MEOS_PLAYER_SKIN = MAKE_MENUOPTIONSET( MEOSN_PLAYER_SKIN, NULL, 0x2 );
 static MenuOption_t MEO_PLAYER_SKIN = MAKE_MENUOPTION( &MF_Bluefont, &MEOS_PLAYER_SKIN, &playerPack );
 static MenuEntry_t ME_PLAYER_SKIN = MAKE_MENUENTRY( "Skin", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_PLAYER_SKIN, Option );
+static MenuEntry_t ME_PLAYER_TEMPLATE = MAKE_MENUENTRY( "Create skin", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_NULL, Link );
 static char const *MEOSN_PLAYER_TEAM[] = { "Blue", "Red", "Green", "Gray", };
 static MenuOptionSet_t MEOS_PLAYER_TEAM = MAKE_MENUOPTIONSET( MEOSN_PLAYER_TEAM, NULL, 0x2 );
 static MenuOption_t MEO_PLAYER_TEAM = MAKE_MENUOPTION( &MF_Bluefont, &MEOS_PLAYER_TEAM, &ud.team );
@@ -1488,6 +1501,7 @@ static MenuEntry_t *MEL_PLAYER[] = {
     &ME_Space4_Bluefont,
     &ME_PLAYER_TEAM,
     &ME_PLAYER_SKIN,
+    &ME_PLAYER_TEMPLATE,
 #ifndef EDUKE32_SIMPLE_MENU
     &ME_Space8_Bluefont,
     &ME_PLAYER_MACROS,
@@ -1896,11 +1910,6 @@ void Menu_Init(void)
     if (!minitext_lowercase)
         MF_Minifont.textflags |= TEXT_UPPERCASE;
 
-    MEOS_PLAYER_SKIN.numOptions = NNB_SkinCount() + 1;
-    for (i = 0; i < MEOS_PLAYER_SKIN.numOptions; ++i)
-        MEOSN_PLAYER_SKIN[i] = NNB_SkinAt(i).label;
-    MenuEntry_HideOnCondition(&ME_PLAYER_SKIN, !NNB_SkinCount());
-
     // prepare gamefuncs and keys
     MEOSN_Gamefuncs[0] = MenuGameFuncNone;
     MEOSV_Gamefuncs[0] = -1;
@@ -2260,6 +2269,10 @@ static void Menu_Pre(MenuID_t cm)
     switch (cm)
     {
     case MENU_PLAYER:
+        MEOS_PLAYER_SKIN.numOptions = NNB_SkinCount() + 1;
+        for (i = 0; i < MEOS_PLAYER_SKIN.numOptions; ++i)
+            MEOSN_PLAYER_SKIN[i] = NNB_SkinAt(i).label;
+        ME_PLAYER_TEMPLATE.name = NNB_SkinTemplateLabel();
         playerPack = NNB_SkinIndex();
         break;
     case MENU_MAIN_INGAME:
@@ -4278,6 +4291,8 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
 
         Menu_RefreshSoundProperties();
     }
+    else if (entry == &ME_PLAYER_TEMPLATE)
+        NNB_SkinTemplate();
     else if (entry == &ME_SAVESETUP_CLEANUP)
     {
         g_oldSaveCnt = G_CountOldSaves();
@@ -4470,6 +4485,8 @@ static void Menu_EntryOptionDidModify(MenuEntry_t *entry)
     int domodechange = 0;
 #endif
 
+    if (entry == &ME_PLAYER_COLOR)
+        NNB_SelectSkin(0);
     if (entry == &ME_GAMESETUP_AIM_AUTO ||
         entry == &ME_GAMESETUP_AIM_AUTO_DN64 ||
         entry == &ME_GAMESETUP_WEAPSWITCH_PICKUP ||

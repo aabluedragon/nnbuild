@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "renderlayer.h"
 #include "osdfuncs.h"
 #include "osdcmds.h"
+#include "nnbskin.h"
 #include "crc32.h"
 #include "nnbjs.h"
 #include "nnbdukeskin.h"
@@ -8666,8 +8667,11 @@ int RR_app_main(int argc, char const * const * argv)
 
     Xfree(setupFileName);
 
+    extern void Menu_ConfigureSkins();
+    Menu_ConfigureSkins();
     OSD_Exec(tempbuf);
     OSD_Exec("autoexec.cfg");
+    NNB_ApplyRequestedSkin();
     // -cmd <console command> on the command line: after the saved settings, so
     // that it wins over them.
     extern char const *g_startupCommands[];

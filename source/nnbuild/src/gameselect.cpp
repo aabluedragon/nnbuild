@@ -24,6 +24,7 @@
 #include "common_game.h"
 #include "crc32.h"
 #include "nnbjs.h"
+#include "nnbskin.h"
 #include "mmulti.h"
 #include "enet_webnet.h"
 #include "common.h"
@@ -1815,6 +1816,16 @@ static char const **gs_filterArgv(int argc, char const * const * argv, int *outA
         if (!Bstrcasecmp(argv[i], "--server-auto-update"))
             continue;
         const char *inlineValue = NULL;
+        if (gs_option(argv[i], "--skin", "-skn", "-skin", &inlineValue))
+        {
+            if (!inlineValue && i + 1 < argc && argv[i+1][0] != '-')
+                inlineValue = argv[++i];
+            if (!inlineValue || !inlineValue[0])
+                LOG_F(WARNING, "--skin requires a built-in number or name, custom pack name, or default.");
+            else
+                NNB_RequestSkin(inlineValue);
+            continue;
+        }
         // Duke's legacy -l/-v parser only understands attached numbers.
         // Present a single canonical form for every public spelling:
         // -l1, -l 1, --level1, --level 1 (and the volume equivalents).
@@ -2596,6 +2607,18 @@ int app_main(int32_t argc, char const * const * argv)
         if (!Bstrcmp(argv[i], "--editor-mcp") || !Bstrcasecmp(argv[i], "-masterserver"))
             return Duke_app_main(argc, argv);
     Net_StoreProcessArgs(argc, argv);
+
+    // Skin tools work without a game install, profile, or graphics context.
+    for (int i = 1; i < argc; ++i)
+    {
+        char const *value = nullptr;
+        bool const pack = gs_option(argv[i], "--skin-pack", nullptr, nullptr, &value);
+        if (!pack && !gs_option(argv[i], "--skin-template", nullptr, nullptr, &value))
+            continue;
+        if (!value && i+1 < argc && argv[i+1][0] != '-')
+            value = argv[i+1];
+        return NNB_SkinTemplate(value, false, pack) ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
 
     bool autoUpdateRequested = false;
     for (int i = 1; i < argc; ++i)

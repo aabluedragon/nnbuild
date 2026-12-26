@@ -5,6 +5,7 @@
 #include "editorprefab.h"
 #include "grpscan.h"
 #include "miniz.h"
+#include "../../glue/nnbzip.h"
 #include "sjson.h"
 
 #include <chrono>
@@ -692,63 +693,7 @@ std::vector<ProjectAsset> ListProjectAssets(std::string const &folder)
 
 namespace {
 
-constexpr uint32_t zipLocal = 0x04034b50, zipCentral = 0x02014b50, zipEnd = 0x06054b50;
-
-uint16_t get16(unsigned char const *data)
-{
-    return uint16_t(data[0]) | uint16_t(data[1]) << 8;
-}
-
-uint32_t get32(unsigned char const *data)
-{
-    return uint32_t(get16(data)) | uint32_t(get16(data + 2)) << 16;
-}
-
-void put16(std::ostream &out, uint32_t value)
-{
-    out.put(char(value));
-    out.put(char(value >> 8));
-}
-
-void put32(std::ostream &out, uint32_t value)
-{
-    put16(out, value);
-    put16(out, value >> 16);
-}
-
-struct ArchiveEntry
-{
-    std::string name;
-    uint32_t offset = 0, compressed = 0, bytes = 0, crc = 0;
-    uint16_t method = 0, flags = 0x800;
-    bool directory = false;
-};
-
-void record(std::ostream &out, ArchiveEntry const &entry, bool central)
-{
-    put32(out, central ? zipCentral : zipLocal);
-    if (central) put16(out, 0x314); // ZIP 2.0 with Unix attributes.
-    put16(out, 20);
-    put16(out, entry.flags);
-    put16(out, entry.method);
-    put16(out, 0);
-    put16(out, 33); // 1980-01-01
-    put32(out, entry.crc);
-    put32(out, entry.compressed);
-    put32(out, entry.bytes);
-    put16(out, entry.name.size() + entry.directory);
-    put16(out, 0);
-    if (central)
-    {
-        put16(out, 0);
-        put16(out, 0);
-        put16(out, 0);
-        put32(out, entry.directory ? (0040700u << 16) | 16 : 0100600u << 16);
-        put32(out, entry.offset);
-    }
-    out << entry.name;
-    if (entry.directory) out.put('/');
-}
+using namespace nnbzip;
 
 bool writeArchive(std::string const &root, std::vector<ProjectAsset> const &files, std::fstream &out)
 {
@@ -787,21 +732,7 @@ bool writeArchive(std::string const &root, std::vector<ProjectAsset> const &file
         }
         entries.push_back(std::move(entry));
     }
-    auto const central = out.tellp();
-    for (auto const &entry : entries)
-        record(out, entry, true);
-    auto const end = out.tellp();
-    if (central < 0 || end < 0 || end > maxArchiveBytes)
-        return false;
-    put32(out, zipEnd);
-    put16(out, 0);
-    put16(out, 0);
-    put16(out, entries.size());
-    put16(out, entries.size());
-    put32(out, end - central);
-    put32(out, central);
-    put16(out, 0);
-    return bool(out);
+    return finish(out, entries, maxArchiveBytes);
 }
 
 bool readDirectory(std::ifstream &in, std::vector<ArchiveEntry> &files, uint32_t &central)

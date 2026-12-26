@@ -447,7 +447,7 @@ You can also set the first four from the console or at launch:
 | Name | `name DUKEFAN` | `--name DUKEFAN` |
 | Colour | `color <palette number>` | `--color <colour>` |
 | Team | `team <0-3>` | |
-| Skin | `skin <0-9>` | `--skin <name or number>` |
+| Skin | `skin <name or number>` | `--skin <name or number>` |
 
 - **Name.** A name is cut to 10 characters and is shown in capital letters.
 - **Colour.** `--color` takes one of `brown`, `gray`, `purple`, `red`,
@@ -500,17 +500,18 @@ and the dedicated server itself needs no artwork.
 2. In a browser, expand **Player skins** below the game and choose
    **Add skin**. Select the ART or ZIP on your device. Install it once
    for each game you play in that browser.
-3. Restart the game. A browser restart leaves your current match.
+3. Restart the game after installing an external pack. A browser restart leaves your current match.
 4. Choose **Skin** in player settings. Blood calls the option **Custom
    Skin** and PowerSlave puts it on the **Multiplayer** screen. You can
    also use the console in any game.
 
 ```text
 listskins
-cl_customskin "AKAGEPRE"
+skin AKAGEPRE
+skin default
 ```
 
-Use `cl_customskin default` to return to the game's player art. To check
+Use `skin default` to return to the game's player art. To check
 your appearance, use the game's third-person view where available.
 A skin changes the visible player sprite. It leaves weapon sounds, hit
 detection, movement and the first-person weapon unchanged.
@@ -521,6 +522,33 @@ colors look wrong in another game, put your own Shadow Warrior `SW.GRP`
 or `PALETTE.DAT` in `skins`. In a browser, choose **Import colors from
 SW.GRP**. Only the 768 palette bytes are kept. A palette inside the pack
 takes priority.
+
+### Make a skin
+
+Open **Multiplayer → Player Setup → New skin template**. In PowerSlave,
+scroll down on **Multiplayer**. NNBuild selects the new pack immediately
+and prints its location in the console. The button picks a fresh name
+such as `MySkin2` if `MySkin` already exists. The browser also downloads
+a ZIP. Extract that ZIP into a folder with the same name under `skins/`
+on your computer to edit it.
+
+For a specific name, type `skintemplate Pilot` in the console or run
+`nnbuild --skin-template Pilot` from the directory containing `skins/`.
+The command-line tool works without any game data.
+
+1. Edit `skins/Pilot/Sprites.bmp` in a pixel editor. The included
+   `README.txt` lists the poses and directions. Keep the 624 × 576 sheet,
+   48 × 64 cells, a maximum of 255 colors, and pure magenta for transparency.
+   Save it as an uncompressed 24-bit BMP.
+2. Run `nnbuild --skin-pack Pilot` to create `skins/Pilot.zip`. Move the
+   previous ZIP aside before rebuilding. NNBuild leaves your source files
+   intact and loads the ZIP first on the next launch.
+3. Give the same ZIP to the other players and select it with `skin Pilot`
+   or launch with `nnbuild --game blood --skin Pilot`. Use `skin custom:Pilot`
+   if the name also belongs to a built-in character.
+
+Build ART editors can work directly with the supplied ART and
+`PALETTE.DAT`. ZIP those two files together if you take that route.
 
 ## Optional settings for your own game
 

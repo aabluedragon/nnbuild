@@ -16,12 +16,30 @@ struct nnb_skin_t
 };
 
 extern char nnb_customSkin[NNB_SKIN_NAME];
+// Built-in appearances keep the game's native network messages and art.
+// The common selector also handles local packs without sending filenames.
+struct nnb_skinchoices_t
+{
+    int count = 1;
+    char const *(*name)(int) = nullptr;
+    int (*current)() = nullptr;
+    void (*choose)(int) = nullptr;
+    int (*parse)(char const *) = nullptr;
+};
+void NNB_RegisterSkinCommands();
+void NNB_ConfigureSkins(nnb_skinchoices_t choices = {});
+void NNB_RequestSkin(char const *name);
+void NNB_ApplyRequestedSkin();
+void NNB_ChooseSkin(char const *name);
 bool artCrossplaySkinArtName(char const *path, char *out, size_t room);
 int NNB_SkinCount();
 nnb_skin_t const &NNB_SkinAt(int index);
 int NNB_SkinIndex();
 int NNB_SkinPreview(int frame);
 void NNB_SelectSkin(int index);
+bool NNB_SkinTemplate(char const *name = nullptr, bool live = true, bool pack = false);
+char const *NNB_SkinTemplateLabel();
+int NNB_AddSkinTemplate(char const *name, bool folder);
 void NNB_ResetSkins();
 void NNB_ForgetSkin(int slot);
 int NNB_OfferSkins(uint8_t *data, int room, int host, bool dedicated);
