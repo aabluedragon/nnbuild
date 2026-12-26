@@ -30,6 +30,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "osdcmds.h"
 #include "nnbskin.h"
 #include "nnbimport.h"
+#include "nnbspectator.h"
 #include "nnbvideomode.h"
 #include "nnblobby.h"
 #include "config.h"
@@ -1362,6 +1363,12 @@ static const char *Menu_PingText(const struct msserver_t *server, char *out, int
 // Join a match picked from the list.
 static void Menu_JoinListed(const struct msserver_t *server)
 {
+    if (NNB_SpectatorSelected())
+    {
+        if (const char *why = NNB_SpectatorRequest(server->addr[0] ? server->addr : server->addr6))
+            Bstrncpyz(g_joinErrorMsg, why, sizeof(g_joinErrorMsg));
+        return;
+    }
 #ifdef __EMSCRIPTEN__
     // The page connects, and reports back here if it could not: no "are you
     // there?" first, which is asked over UDP. A match whose host turned web
@@ -2081,8 +2088,9 @@ void M_DisplayMenus(void)
             // page asks the lobby for it over HTTP) or one by its host's
             // address. A host takes web players over WebTransport and WebRTC.
             // The web build cannot host a match itself.
-            x = M_Probe(160, 74, 18, 3);
-            if (x == -1) ChangeToMenu(0);
+            x = M_Probe(160, 74, 18, 4);
+            if (x == 3) NNB_ToggleSpectator();
+            else if (x == -1) ChangeToMenu(0);
             else if (x == 0) ChangeToMenu(20002);
             else if (x == 1) ChangeToMenu(20020);
             else if (x == 2) { g_joinAddrBuf[0] = 0; s_joinAddrBad = false; inputloc = 0; KB_FlushKeyboardQueue(); ChangeToMenu(20021); }
@@ -2090,16 +2098,18 @@ void M_DisplayMenus(void)
             menutext(160, 74, MENUHIGHLIGHT(0), 0, "PLAYER SETUP");
             menutext(160, 92, MENUHIGHLIGHT(1), 0, "JOIN GAME");
             menutext(160, 110, MENUHIGHLIGHT(2), 0, "JOIN BY ADDRESS");
+            menutext(160, 128, MENUHIGHLIGHT(3), 0, g_spectatorLabel);
             if (g_joinErrorMsg[0])
-                mgametext(160, 140, g_joinErrorMsg, 0, 2 + 8 + 16);
+                mgametext(160, 148, g_joinErrorMsg, 0, 2 + 8 + 16);
             mgametext(160, 160, "A match is hosted with the desktop", 0, 2 + 8 + 16);
             mgametext(160, 170, "version of NNBuild.", 0, 2 + 8 + 16);
             break;
 #endif
 
-            x = M_Probe(160, 100 - 18, 18, 3);
+            x = M_Probe(160, 100 - 18, 18, 4);
 
-            if (x == -1) ChangeToMenu(0);
+            if (x == 3) NNB_ToggleSpectator();
+            else if (x == -1) ChangeToMenu(0);
             else if (x == 2) ChangeToMenu(20010);
             else if (x == 1) ChangeToMenu(20020);
             else if (x == 0) ChangeToMenu(20002);
@@ -2107,6 +2117,7 @@ void M_DisplayMenus(void)
             menutext(160, 100 - 18, MENUHIGHLIGHT(0), 0, "PLAYER SETUP");
             menutext(160, 100, MENUHIGHLIGHT(1), 0, "JOIN GAME");
             menutext(160, 100 + 18, MENUHIGHLIGHT(2), 0, "HOST GAME");
+            menutext(160, 136, MENUHIGHLIGHT(3), 0, g_spectatorLabel);
             break;
         }
 
@@ -2446,6 +2457,7 @@ void M_DisplayMenus(void)
                 Menu_TrimTyped(g_joinAddrBuf);
                 if (!g_joinAddrBuf[0]) { /* nothing typed yet */ }
                 else if (!Menu_TypedAddressOk(g_joinAddrBuf)) s_joinAddrBad = true;
+                else if (NNB_SpectatorSelected()) s_joinAddrBad = NNB_SpectatorRequest(g_joinAddrBuf) != nullptr;
 #ifdef __EMSCRIPTEN__
                 // No "are you there?" first (that is asked over UDP): the page
                 // connects, and reports back here if it could not.

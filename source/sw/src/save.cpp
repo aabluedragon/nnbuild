@@ -631,7 +631,7 @@ static int SaveGameTo(MFILE_WRITE fil, short save_num)
     MWRITE(&numplayers,sizeof(numplayers),1,fil);
     MWRITE(&myconnectindex,sizeof(myconnectindex),1,fil);
     MWRITE(&connecthead,sizeof(connecthead),1,fil);
-    MWRITE(connectpoint2,sizeof(connectpoint2),1,fil);
+    MWRITE(connectpoint2,MMULTI_SAVED_CONNECT_BYTES,1,fil);
 
     //save players info
     pp = &tp;
@@ -1211,7 +1211,7 @@ static int LoadGameFrom(MFILE_READ fil, short save_num)
     MREAD(&numplayers, sizeof(numplayers),1,fil);
     MREAD_LOCAL(&myconnectindex,sizeof(myconnectindex),1,fil);
     MREAD(&connecthead,sizeof(connecthead),1,fil);
-    MREAD(connectpoint2,sizeof(connectpoint2),1,fil);
+    MREAD(connectpoint2,MMULTI_SAVED_CONNECT_BYTES,1,fil);
 
     //save players
     //MREAD(Player,sizeof(PLAYER), numplayers,fil);

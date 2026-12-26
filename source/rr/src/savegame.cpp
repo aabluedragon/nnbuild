@@ -1147,6 +1147,7 @@ static uint8_t savegame_comprthres;
 #define DS_PROTECTFN 512
 #define DS_PTRSIZED 2048  // elements of intptr_t: int64_t in a portable state (see sv_portable)
 #define DS_ACTORS 4096    // elements of actor_t: actorportable_t in a portable state
+#define DS_PLAYER_BYTES 8192  // fixed-size player records, plus the coordinator in a network snapshot
 #define DS_END (0x70000000)
 
 // actor_t without its pointer (to the actor's Polymer light, which a load sets
@@ -1248,8 +1249,11 @@ static void ds_fromportable(uint32_t flags, void *ptr, const void *buf, int32_t 
     }
 }
 
+static int32_t sv_playerbytes();
 static int32_t ds_getcnt(const dataspec_t *spec)
 {
+    if (spec->flags & DS_PLAYER_BYTES)
+        return sv_playerbytes();
     int cnt = -1;
 
     switch (spec->flags & DS_CNTMASK)
@@ -1738,13 +1742,17 @@ static void sv_restload();
 static void sv_rrrafog();
 static void sv_preloaddn64();
 
-#define SVARDATALEN \
+#define SVARDATALEN(n) \
     ((sizeof(g_player[0].user_name)+sizeof(g_player[0].pcolor)+sizeof(g_player[0].pteam) \
-      +sizeof(g_player[0].frags)+sizeof(DukePlayer_t))*MAXPLAYERS)
+      +sizeof(g_player[0].frags[0])*(n)+sizeof(DukePlayer_t))*(n))
+
+// Keep existing savegames and their per-player frag columns byte-identical.
+static int sv_playerslots() { return sv_portable ? NNB_MAX_SLOTS : MAXPLAYERS; }
+static int32_t sv_playerbytes() { return SVARDATALEN(sv_playerslots()); }
 
 static uint8_t savegame_quotedef[MAXQUOTES>>3];
 static char (*savegame_quotes)[MAXQUOTELEN];
-static uint8_t savegame_restdata[SVARDATALEN];
+static uint8_t savegame_restdata[SVARDATALEN(NNB_MAX_SLOTS)];
 
 static char svgm_udnetw_string [] = "blK:udnt";
 static const dataspec_t svgm_udnetw[] =
@@ -1780,7 +1788,7 @@ static const dataspec_t svgm_udnetw[] =
     { 0, &ud.pause_on, sizeof(ud.pause_on), 1 },
     { DS_NOCHK, &currentboardfilename[0], BMAX_PATH, 1 },
 //    { DS_LOADFN, (void *)&sv_postudload, 0, 1 },
-    { 0, connectpoint2, sizeof(connectpoint2), 1 },
+    { 0, connectpoint2, MMULTI_SAVED_CONNECT_BYTES, 1 },
     { 0, &randomseed, sizeof(randomseed), 1 },
     { 0, &g_globalRandom, sizeof(g_globalRandom), 1 },
 //    { 0, &lockclock_dummy, sizeof(lockclock), 1 },
@@ -1988,7 +1996,7 @@ static const dataspec_t svgm_anmisc[] =
     { DS_LOADFN, (void *)&sv_quoteload, 0, 1 },
 
     { DS_SAVEFN, (void *)&sv_restsave, 0, 1 },
-    { 0, savegame_restdata, 1, sizeof(savegame_restdata) },  // sz/cnt swapped for kdfread
+    { DS_PLAYER_BYTES, savegame_restdata, 1, SVARDATALEN(MAXPLAYERS) },  // sz/cnt swapped for kdfread
     { DS_LOADFN, (void *)&sv_restload, 0, 1 },
 
     { DS_STRING, (void *)svgm_end_string, 0, 1 },
@@ -2512,30 +2520,33 @@ static void sv_restsave()
     Bmemset(&dummy_ps, 0, sizeof(DukePlayer_t));
 
 #define CPDAT(ptr,sz) do { Bmemcpy(mem, ptr, sz), mem+=sz ; } while (0)
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < sv_playerslots(); i++)
     {
         CPDAT(g_player[i].user_name, 32);
         CPDAT(&g_player[i].pcolor, sizeof(g_player[0].pcolor));
         CPDAT(&g_player[i].pteam, sizeof(g_player[0].pteam));
-        CPDAT(&g_player[i].frags[0], sizeof(g_player[0].frags));
+        CPDAT(&g_player[i].frags[0], sizeof(g_player[0].frags[0]) * sv_playerslots());
         CPDAT(g_player[i].ps ? g_player[i].ps : &dummy_ps, sizeof(DukePlayer_t));
     }
     
-    Bassert((savegame_restdata + SVARDATALEN) - mem == 0);
+    Bassert((savegame_restdata + sv_playerbytes()) - mem == 0);
 #undef CPDAT
 }
 static void sv_restload()
 {
+    // The highest index always ends the ascending connection list. Its
+    // implicit terminator keeps the historic connectpoint2 block intact.
+    connectpoint2[NNB_MAX_SLOTS-1] = -1;
     uint8_t *    mem = savegame_restdata;
     DukePlayer_t dummy_ps;
 
 #define CPDAT(ptr,sz) Bmemcpy(ptr, mem, sz), mem+=sz
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < sv_playerslots(); i++)
     {
         CPDAT(g_player[i].user_name, 32);
         CPDAT(&g_player[i].pcolor, sizeof(g_player[0].pcolor));
         CPDAT(&g_player[i].pteam, sizeof(g_player[0].pteam));
-        CPDAT(&g_player[i].frags[0], sizeof(g_player[0].frags));
+        CPDAT(&g_player[i].frags[0], sizeof(g_player[0].frags[0]) * sv_playerslots());
         CPDAT(g_player[i].ps ? g_player[i].ps : &dummy_ps, sizeof(DukePlayer_t));
     }
 #undef CPDAT
@@ -2807,7 +2818,7 @@ static void postloadplayer(int32_t savegamep)
 
     //7
     if (!sv_inplace)
-        for (i=0; i<MAXPLAYERS; i++)
+        for (i=0; i<NNB_MAX_SLOTS; i++)
             g_player[i].playerquitflag = 1;
 
     // ----------
@@ -2850,7 +2861,7 @@ static void postloadplayer(int32_t savegamep)
     }
 #endif
     if (!sv_inplace)
-        for (i=0; i<MAXPLAYERS; i++)
+        for (i=0; i<NNB_MAX_SLOTS; i++)
             g_player[i].ps->drug_timer = 0;
 
     calc_sector_reachability();

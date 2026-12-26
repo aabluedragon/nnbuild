@@ -305,6 +305,7 @@
     <ClCompile Include="..\..\source\build\src\nnbhttp.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbdemofeed.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbdemofiles.cpp" />
+    <ClCompile Include="..\..\source\build\src\nnbspectator.cpp" />
     <ClCompile Include="..\..\source\build\src\nnbdemolive.cpp" />
     <ClCompile Include="..\..\source\build\src\mutex.cpp" />
     <ClCompile Include="..\..\source\build\src\osd.cpp" />

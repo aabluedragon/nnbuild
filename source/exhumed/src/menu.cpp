@@ -31,6 +31,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "menu.h"
 #include "nnbskin.h"
 #include "nnbimport.h"
+#include "nnbspectator.h"
 #include "nnbnet.h"
 #include "kexmenu.h"
 #include "settings.h"
@@ -1710,7 +1711,7 @@ void menu_Multiplayer()
         ExNet_MenuRefresh();
     KB_FlushKeyboardQueue();
     KB_ClearKeysDown();
-    while (!quitevent)
+    while (!quitevent && !NNB_SpectatorPending())
     {
         HandleAsync();
         if (NetworkMenuLevelChanging()) return;
@@ -1729,11 +1730,14 @@ void menu_Multiplayer()
         Bsnprintf(name, sizeof(name), "Name  %s", ExNet_PlayerName());
         char pack[32];
         Bsnprintf(pack, sizeof(pack), "Skin  %s", NNB_SkinAt(NNB_SkinIndex()).label);
-        const char *options[7];
+        const char *options[8];
         int actions = 0;
         options[actions++] = name;
         if (!online)
             options[actions++] = "Join by address";
+        int const watchRow = online ? -1 : actions;
+        if (!online)
+            options[actions++] = g_spectatorLabel;
         int const skinRow = actions;
         options[actions++] = pack;
         int const importRow = actions;
@@ -1790,12 +1794,14 @@ void menu_Multiplayer()
             if (tapped >= 0)
                 selected = first + tapped;
             bool const left = KB_KeyDown[sc_LeftArrow];
-            if (tapped >= 0 || KB_KeyDown[sc_Return] || (selected == skinRow && (left || KB_KeyDown[sc_RightArrow])))
+            if (tapped >= 0 || KB_KeyDown[sc_Return] || ((selected == skinRow || selected == watchRow) && (left || KB_KeyDown[sc_RightArrow])))
             {
                 KB_ClearKeysDown();
                 KB_FlushKeyboardQueue();
                 notice = "";
-                if (selected == importRow)
+                if (selected == watchRow)
+                    NNB_ToggleSpectator();
+                else if (selected == importRow)
                     NNB_PickImport(true);
                 else if (selected == createRow)
                     NNB_SkinTemplate();
@@ -1814,6 +1820,11 @@ void menu_Multiplayer()
                     count = 0;
                     querying = true;
                     ExNet_MenuRefresh();
+                }
+                else if (selected >= actions && NNB_SpectatorSelected())
+                {
+                    if (const char *why = NNB_SpectatorRequest(ExNet_MenuServer(selected - actions, true)))
+                        notice = why;
                 }
                 else if (!ExNet_MenuLaunch(selected < actions ? nullptr : ExNet_MenuServer(selected - actions, true)))
                     notice = "Could not start the network game.";
@@ -1839,6 +1850,11 @@ void menu_Multiplayer()
                     {
                         if (entry == nickname)
                             ExNet_MenuName(field);
+                        else if (NNB_SpectatorSelected())
+                        {
+                            if (const char *why = NNB_SpectatorRequest(field))
+                                notice = why;
+                        }
                         else if (!ExNet_MenuLaunch(field))
                             notice = "Could not join that address.";
                     }
@@ -1896,6 +1912,8 @@ int menu_Menu(int bInLevelMenus)
         HandleAsync();
         if (NetworkMenuLevelChanging()) return -1;
         OSD_DispatchQueued();
+        if (NNB_SpectatorPending())
+            return 0;
 
         // handle the menu zoom-in
         if (zoomsize < 0x10000)
@@ -2019,6 +2037,8 @@ int menu_Menu(int bInLevelMenus)
             {
                 case kMenuMultiplayer:
                     menu_Multiplayer();
+                    if (NNB_SpectatorPending())
+                        return 0;
                     menu_ResetKeyTimer();
                     break;
                 case kMenuNewGame:

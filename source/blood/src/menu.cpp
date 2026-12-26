@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "blood.h"
 #include "nnbskin.h"
 #include "nnbimport.h"
+#include "nnbspectator.h"
 #include "nnbvideomode.h"
 #include "demo.h"
 #include "config.h"
@@ -1271,8 +1272,11 @@ CGameMenuItemChain itemNetworkHost("HOST A GAME", 1, 0, 75, 320, 1, &menuNetwork
 CGameMenuItemChain itemNetworkJoin("JOIN BY ADDRESS", 1, 0, 95, 320, 1, &menuNetworkJoin, -1, SetupNetworkJoinMenu, 0);
 CGameMenuItemChain itemNetworkPlayer("PLAYER SETUP", 1, 0, 115, 320, 1, &menuOptionsPlayer, -1, NULL, 0);
 
+static void ToggleSpectator(CGameMenuItemChain *) { NNB_ToggleSpectator(); }
+static CGameMenuItemChain itemNetworkWatch(g_spectatorLabel, 1, 0, 135, 320, 1, NULL, -1, ToggleSpectator, 0);
+
 CGameMenuItemTitle itemNetworkHostTitle("HOST A GAME", 1, 160, 20, 2038);
-CGameMenuItemSlider itemNetworkHostPlayerNum("PLAYER NUMBER:", 3, 66, 70, 180, 1, 2, kMaxPlayers, 1, NULL, -1, -1, kMenuSliderValue);
+CGameMenuItemSlider itemNetworkHostPlayerNum("PLAYER NUMBER:", 3, 66, 70, 180, 1, 2, kMaxHumanPlayers, 1, NULL, -1, -1, kMenuSliderValue);
 CGameMenuItemZEdit itemNetworkHostPort("NETWORK PORT:", 3, 66, 80, 180, zNetPortBuffer, 6, 0, NULL, 0);
 CGameMenuItemChain itemNetworkHostHost("HOST A GAME", 3, 66, 100, 180, 1, NULL, -1, NetworkHostGame, 0);
 
@@ -4473,6 +4477,11 @@ class BloodServerList final : public CGameMenuItem
         if (gNetMode != NETWORK_NONE || selected >= count)
             return;
         const auto &server = servers[selected];
+        if (NNB_SpectatorSelected())
+        {
+            notice = NNB_SpectatorRequest(server.addr[0] ? server.addr : server.addr6);
+            return;
+        }
 #ifdef __EMSCRIPTEN__
         char web[8];
         if (NNB_Info(&server, "web", web, sizeof(web))[0] == '0')
@@ -4610,6 +4619,8 @@ void SetupNetworkMenu(void)
 #endif
     menuNetwork.Add(&itemNetworkJoin, false);
     menuNetwork.Add(&itemNetworkPlayer, false);
+    menuNetwork.Add(&itemNetworkWatch, false);
+    itemNetworkWatch.bDisableForNet = true;
     menuNetwork.Add(&itemBloodQAV, false);
 
     menuServerBrowser.Add(&itemServerBrowserTitle, false);
@@ -4657,10 +4668,16 @@ void NetworkHostGame(CGameMenuItemChain *pItem)
 
 static void ConnectNetworkGame(void)
 {
-#ifdef __EMSCRIPTEN__
     char endpoint[sizeof(gNetAddress) + 10];
     const bool bracket = gNetAddress[0] != '[' && Bstrchr(gNetAddress, ':');
     Bsnprintf(endpoint, sizeof(endpoint), bracket ? "[%s]:%d" : "%s:%d", gNetAddress, gNetPort);
+    if (NNB_SpectatorSelected())
+    {
+        if (const char *why = NNB_SpectatorRequest(endpoint))
+            OSD_Printf("%s\n", why);
+        return;
+    }
+#ifdef __EMSCRIPTEN__
     mmulti_webrestart("join", endpoint);
 #else
     sndStopSong();

@@ -904,7 +904,7 @@ void fakeMoveDude(spritetype *pSprite)
     PLAYER *pPlayer = NULL;
     int bottom, top;
     if (IsPlayerSprite(pSprite))
-        pPlayer = &gPlayer[pSprite->type-kDudePlayer1];
+        pPlayer = &gPlayer[playerSlotFromType(pSprite->type)];
     dassert(pSprite->type >= kDudeBase && pSprite->type < kDudeMax);
     GetSpriteExtents(pSprite, &top, &bottom);
     top += predict.at58 - pSprite->z;
@@ -2285,11 +2285,11 @@ void viewDrawAimedPlayerName(void)
         spritetype* pSprite = &sprite[gHitInfo.hitsprite];
         if (!IsPlayerSprite(pSprite))
             return;
-        char nPlayer = pSprite->type-kDudePlayer1;
+        char nPlayer = playerSlotFromType(pSprite->type);
         if (playerIsSpectator(nPlayer)) // NNBuild: it only watches (a server's own player)
             return;
         if (powerupCheck(&gPlayer[nPlayer], kPwUpDoppleganger) && !IsTargetTeammate(gView, gPlayer[nPlayer].pSprite)) // if doppleganger powerup is active, set player id as viewer
-            nPlayer = gView->pSprite->type-kDudePlayer1;
+            nPlayer = gView->nPlayer;
         char* szName = gProfile[nPlayer].name;
         int nPalette = !VanillaMode() ? playerColorPalAimName(gPlayer[nPlayer].teamIdPal) : playerColorPalDefault(gPlayer[nPlayer].teamIdPal);
         viewDrawText(4, szName, 160, 125, -128, nPalette, 1, 1);
@@ -3146,13 +3146,13 @@ void viewDrawScoreboard(void)
         {
             // Deaths: how often the other players have killed this one, and
             // how often it killed itself. Nemesis: who killed it most.
-            int const nSelf = pPlayer->fragInfo[i] < 0 ? -pPlayer->fragInfo[i] : 0;
+            int const nSelf = pPlayer->fragInfo[playerColumn(i)] < 0 ? -pPlayer->fragInfo[playerColumn(i)] : 0;
             int nDeaths = nSelf, nNemesis = -1, nNemesisKills = 0;
             for (int k = 0; k < kMaxPlayers; k++)
             {
                 if (k == i)
                     continue;
-                int const n = gPlayer[k].fragInfo[i];
+                int const n = gPlayer[k].fragInfo[playerColumn(i)];
                 if (n > 0)
                     nDeaths += n;
                 if (n > nNemesisKills)
@@ -4024,7 +4024,7 @@ tspritetype *viewAddEffect(int nTSprite, VIEW_EFFECT nViewEffect)
     case kViewEffectShowWeapon:
     {
         dassert(pTSprite->type >= kDudePlayer1 && pTSprite->type <= kDudePlayer8);
-        PLAYER *pPlayer = &gPlayer[pTSprite->type-kDudePlayer1];
+        PLAYER *pPlayer = &gPlayer[playerSlotFromType(pTSprite->type)];
         if ((unsigned)pPlayer->curWeapon >= ARRAY_SIZE(gWeaponIcon))
             break;
         WEAPONICON weaponIcon = gWeaponIcon[pPlayer->curWeapon];
@@ -4174,7 +4174,7 @@ void viewReplacePlayerAsCultist(tspritetype *pTSprite, int nSpriteOrig, int nXSp
     char bReplacedPlayerTile = 0;
     while ((gGameOptions.nGameType != kGameTypeSinglePlayer) && !(gGameOptions.uNetGameFlags&kNetGameFlagCalebOnly)) // replace player caleb sprite with cultist sprite
     {
-        const int nPlayer = IsPlayerSprite(pTSprite) ? (pTSprite->type-kDudePlayer1)&7 : kMaxPlayers;
+        const int nPlayer = IsPlayerSprite(pTSprite) ? playerSlotFromType(pTSprite->type) : kMaxPlayers;
         if (!(nPlayer < kMaxPlayers && gProfile[nPlayer].nModel) && !(pTSprite->type == kThingVoodooHead && sprite[nSpriteOrig].inittype >= kDudePlayer1 && sprite[nSpriteOrig].inittype <= kDudePlayer8)) // if profile uses caleb, don't replace sprite
             break;
         bReplacedPlayerTile = viewApplyPlayerAsCultist(&nTile);
@@ -4658,7 +4658,7 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
             }
 
             if (IsPlayerSprite(pTSprite)) {
-                PLAYER *pPlayer = &gPlayer[pTSprite->type-kDudePlayer1];
+                PLAYER *pPlayer = &gPlayer[playerSlotFromType(pTSprite->type)];
                 const char bIsTeammate = IsTargetTeammate(gView, pPlayer->pSprite);
                 const char bIsDoppleganger = (gGameOptions.nGameType == kGameTypeTeams) && powerupCheck(pPlayer, kPwUpDoppleganger);
                 const char bIsTeammateOrDoppleganger = bIsTeammate || bIsDoppleganger;
@@ -4888,7 +4888,7 @@ void viewProcessSprites(int32_t cX, int32_t cY, int32_t cZ, int32_t cA, int32_t 
             auto &t = tsprite[i];
             if ((unsigned)t.owner >= MAXSPRITES || !IsPlayerSprite(&sprite[t.owner]))
                 continue;
-            int const slot = sprite[t.owner].type - kDudePlayer1;
+            int const slot = playerSlotFromType(sprite[t.owner].type);
             auto const &p = gPlayer[slot];
             if (p.nSprite != t.owner || !p.pXSprite || (unsigned)p.lifeMode >= kModeMax)
                 continue;

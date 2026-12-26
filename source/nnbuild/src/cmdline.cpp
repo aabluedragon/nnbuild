@@ -284,6 +284,7 @@ static void G_ShowParameterHelp(void)
         "-e, --episode <n>\tAlias for -v, --volume <n>\n"
         "-nosound\t\tDisable sound effects\n"
         "-nomusic\t\tDisable music\n"
+        "--spectator <host:port>\tWatch a live match without occupying a player slot\n"
         "-r, --record [file]\tRecord the matches played as demos (.dmo)\n"
         "-pb, --playback [file|address]\tWatch a demo or a live stream (so does naming it alone)\n"
         "--stream-demo <address|folder>\tStream the matches live while they are played\n"

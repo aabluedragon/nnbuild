@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "grpscan.h"     // g_selectedGrp, for the lobby
 
 #include "enet.h"
+#include "nnbspectator.h"
 #include "lz4.h"
 #include "crc32.h"
 #include "nnbmouseview_eduke.h"
@@ -73,7 +74,8 @@ static void Net_WebBackToMenu(const char *reason)
 #endif
 ENetHost *g_netClient = NULL;
 ENetPeer *g_netClientPeer = NULL;
-ENetPeer* g_netPlayerPeer[MAXPLAYERS];
+ENetPeer* g_netPlayerPeer[NNB_MAX_SLOTS];
+static int Net_HostSlots() { return MAXPLAYERS + (g_forceHeadless != 0); }
 enet_uint16 g_netPort = 23513;
 int32_t g_netDisconnect = 0;
 char g_netPassword[32];
@@ -121,18 +123,18 @@ static void Net_ScorePingPulse(void)
 {
     if (!g_netServer || numplayers < 2)
         return;
-    for (int i = 0; i < MAXPLAYERS && i < NNB_SCORE_MAXSLOTS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
     {
         ENetPeer *const peer = (i != myconnectindex) ? g_netPlayerPeer[i] : NULL;
         s_scorePing.ms[i] = peer ? (uint16_t)(peer->roundTripTime > 9999 ? 9999 : peer->roundTripTime) : 0;
     }
     uint8_t buf[NNB_PROBE_ROOM + 1];
-    int const len = NNB_PingSkinProbe(&s_scorePing, PACKET_SCORE_PING, MAXPLAYERS, g_forceHeadless, myconnectindex, buf);
+    int const len = NNB_PingSkinProbe(&s_scorePing, PACKET_SCORE_PING, NNB_MAX_SLOTS, g_forceHeadless, myconnectindex, buf);
     if (len <= 0)
         return;
     s_scorePing.known = 1;
     buf[len] = myconnectindex;  // the sender, last, as in the other packets of this channel
-    enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(buf, len + 1, ENET_PACKET_FLAG_RELIABLE));
+    NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(buf, len + 1, ENET_PACKET_FLAG_RELIABLE));
 }
 
 static char recbuf[180];
@@ -176,7 +178,7 @@ static char s_netConnectAddr[128];
 
 // Host: a player whose connection ended while a match runs. The player leaves
 // the match at a tick, by a mark in the input that goes to every machine.
-static uint8_t s_quitPending[MAXPLAYERS];
+static uint8_t s_quitPending[NNB_MAX_SLOTS];
 static void Net_ForgetPendingJoins(void);
 
 // State sync (see "State sync" further down).
@@ -237,7 +239,7 @@ void Net_SyncPlayer(ENetEvent *event)
 {
     int32_t i, j;
 
-    if (numplayers + g_netPlayersWaiting >= MAXPLAYERS)
+    if (numplayers + g_netPlayersWaiting >= Net_HostSlots())
     {
         enet_peer_disconnect_later(event->peer, DISC_SERVER_FULL);
         initprintf("Refused peer; server full.\n");
@@ -303,7 +305,7 @@ void Net_SyncPlayer(ENetEvent *event)
 //
 //    packbuf[j++] = 0;
 //
-//    enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, j, ENET_PACKET_FLAG_RELIABLE));
+//    NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, j, ENET_PACKET_FLAG_RELIABLE));
 //}
 
 static void display_betascreen(void)
@@ -1868,9 +1870,9 @@ int32_t g_netAsyncMode = 1;
 static input_t s_asyncOutPrev, s_asyncOutCur;
 // Host, for each player: its input numbering and lead, its newest input (also
 // what a stand-in repeats), and what its late inputs did that no tick took yet.
-static nnb_asyncin_t s_asyncIn[MAXPLAYERS];
-static input_t s_asyncInLast[MAXPLAYERS], s_asyncInCarry[MAXPLAYERS];
-static nnb_asyncbase_t s_asyncBase[MAXPLAYERS];   // what each tick's stand-in had (glue/nnbasync.h)
+static nnb_asyncin_t s_asyncIn[NNB_MAX_SLOTS];
+static input_t s_asyncInLast[NNB_MAX_SLOTS], s_asyncInCarry[NNB_MAX_SLOTS];
+static nnb_asyncbase_t s_asyncBase[NNB_MAX_SLOTS];   // what each tick's stand-in had (glue/nnbasync.h)
 // Player: the host's reports of how early our inputs arrive, for our clock.
 static nnb_asyncclock_t s_asyncClock;
 // Player: its turning and walking the match has yet to use (glue/nnbasync.h).
@@ -1924,13 +1926,13 @@ static void Net_CaptureAim(nnb_poseaim_t &pose, int32_t tick)
 // own, which are the host's when it was in step, and after a few ticks in any
 // case.
 static nnb_rewind_t s_rewind;
-static int32_t      s_rewindLead[MAXPLAYERS];   // host: how far ahead of its tick each player's last input came
+static int32_t      s_rewindLead[NNB_MAX_SLOTS];   // host: how far ahead of its tick each player's last input came
 
 // The host: what a player's input may claim. Its round trip time bounds it,
 // and how far ahead of their ticks its inputs come.
 static void Net_RewindBound(int32_t slot, input_t &in)
 {
-    ENetPeer const *const peer = (unsigned)slot < MAXPLAYERS ? g_netPlayerPeer[slot] : NULL;
+    ENetPeer const *const peer = (unsigned)slot < NNB_MAX_SLOTS ? g_netPlayerPeer[slot] : NULL;
 
     in.rewind = (uint8_t)(NNB_RewindAllowed(in.rewind & NNB_REWIND_BITS, peer ? (int)peer->roundTripTime : 0, REALGAMETICSPERSEC,
                                             s_rewindLead[slot], g_nnbNoLagComp != 0)
@@ -1975,14 +1977,14 @@ void Net_RewindRecord(void)
 // the tick being run in (as the host passed it on).
 int Net_RewindAge(int playerNum)
 {
-    return (unsigned)playerNum < MAXPLAYERS && g_player[playerNum].inputBits ? g_player[playerNum].inputBits->rewind & NNB_REWIND_BITS : 0;
+    return (unsigned)playerNum < NNB_MAX_SLOTS && g_player[playerNum].inputBits ? g_player[playerNum].inputBits->rewind & NNB_REWIND_BITS : 0;
 }
 
 // Player <playerNum> shoots: the others go where it saw them. Returns how
 // many were moved, listed in <out> for Net_RewindBack.
 int Net_RewindOthers(int playerNum, net_rewound_t *out)
 {
-    if (ud.multimode < 2 || (unsigned)playerNum >= MAXPLAYERS)
+    if (ud.multimode < 2 || (unsigned)playerNum >= NNB_MAX_SLOTS)
         return 0;
 
     int const age = Net_RewindAge(playerNum);
@@ -2000,7 +2002,7 @@ int Net_RewindOthers(int playerNum, net_rewound_t *out)
 // the match run ahead (net_ahead.cpp), whose places are not on record.
 int Net_RewindOthersAt(int playerNum, int32_t tick, net_rewound_t *out)
 {
-    if (ud.multimode < 2 || (unsigned)playerNum >= MAXPLAYERS || g_nnbAhead)
+    if (ud.multimode < 2 || (unsigned)playerNum >= NNB_MAX_SLOTS || g_nnbAhead)
         return 0;
 
     int n = 0;
@@ -2320,7 +2322,7 @@ static void Net_SyncReport(nnb_synccheck_t *, int sb, int i, int32_t tick, uint3
     char text[200];
     Bsnprintf(text, sizeof(text), "Out of sync: %s differ between player %d (%s) and the host at tick %d",
               (unsigned)sb < ARRAY_SIZE(SyncParts) ? SyncParts[sb] : "the state", i,
-              (unsigned)i < MAXPLAYERS ? g_player[i].user_name : "?", tick);
+              (unsigned)i < NNB_MAX_SLOTS ? g_player[i].user_name : "?", tick);
     if (Net_ResyncApplies())
         LOG_F(WARNING, "%s", text);
     else
@@ -2543,7 +2545,7 @@ void Net_ClearFIFO(void)
     // Async: inputs are numbered from 0 again, each player's first one
     // encoded and decoded against the same zeroed base.
     s_asyncOutPrev = s_asyncOutCur = {};
-    for (int p = 0; p < MAXPLAYERS; p++)
+    for (int p = 0; p < NNB_MAX_SLOTS; p++)
     {
         NNB_AsyncInReset(&s_asyncIn[p]);
         s_asyncInLast[p] = s_asyncInCarry[p] = {};
@@ -2557,7 +2559,7 @@ void Net_ClearFIFO(void)
     NNB_RewindReset(&s_rewind);
     Bmemset(s_rewindLead, 0, sizeof(s_rewindLead));
 
-    for (; i < MAXPLAYERS; i++)
+    for (; i < NNB_MAX_SLOTS; i++)
     {
         Bmemset(&g_player[i].movefifoend, 0, sizeof(g_player[i].movefifoend));
     }
@@ -2621,7 +2623,7 @@ static void Net_MasterSendTick(void)
     if (NNB_AsyncReportDue(movefifosendplc, TIMERUPDATESIZ, g_netAsyncMode))
     {
         static int const asyncLog = getenv("NNB_ASYNCLOG") ? 1 : 0;   // testing aid
-        for (int i = 0; i < MAXPLAYERS; i++)
+        for (int i = 0; i < NNB_MAX_SLOTS; i++)
             if (i != connecthead && Net_InTicks(i, movefifosendplc))
             {
                 if (asyncLog && g_netAsyncMode)
@@ -2635,17 +2637,17 @@ static void Net_MasterSendTick(void)
     }
 
     // The flags of every player in the match first, then what changed.
-    uint32_t changes[MAXPLAYERS];
-    bool inTick[MAXPLAYERS];
-    for (int i = 0; i < MAXPLAYERS; i++)
+    uint32_t changes[NNB_MAX_SLOTS];
+    bool inTick[NNB_MAX_SLOTS];
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
         inTick[i] = Net_InTicks(i, movefifosendplc);
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
     {
         if (!inTick[i]) continue;
         changes[i] = Net_InputChanges(nsyn[i], osyn[i]);
         NNB_Put16(&w, changes[i]);
     }
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
     {
         if (!inTick[i]) continue;
         Net_PutInputChanges(&w, nsyn[i], changes[i]);
@@ -2654,7 +2656,7 @@ static void Net_MasterSendTick(void)
     Net_PutSyncInfo(&w);
     int const j = w.len;
 
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
         if (i != connecthead && inTick[i])
         {
             Net_SendPacket(i,packbuf,j);
@@ -2691,7 +2693,7 @@ static void Net_MasterSendTicks(void)
     {
         while (g_player[myconnectindex].movefifoend > movefifosendplc)
         {
-            for (int i = 0; i < MAXPLAYERS; i++)
+            for (int i = 0; i < NNB_MAX_SLOTS; i++)
             {
                 if (!Net_InTicks(i, movefifosendplc))
                     continue;
@@ -2948,7 +2950,7 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
     initprintf("RECEIVED PACKET: type: %d : len %d\n", packbuf[0], packbufleng);
 #endif
     // NNBuild: a packet from a player who is not in the match.
-    if ((unsigned)other >= MAXPLAYERS || !g_player[other].ps)
+    if ((unsigned)other >= NNB_MAX_SLOTS || !g_player[other].ps)
         return;
 
     // NNBuild: inputs that were sent before a ready barrier (a level start, a
@@ -2995,12 +2997,12 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
         nnb_reader_t r = NNB_ReaderAt(packbuf, packbufleng, 1);
 
         int32_t const tick = g_player[other].movefifoend;
-        uint8_t inMatch[MAXPLAYERS] = {};
-        for (i = 0; i < MAXPLAYERS; i++)
+        uint8_t inMatch[NNB_MAX_SLOTS] = {};
+        for (i = 0; i < NNB_MAX_SLOTS; i++)
             inMatch[i] = Net_InTicks(i, tick);
 
         if (NNB_AsyncReportDue(tick, TIMERUPDATESIZ, g_netAsyncMode))
-            for (i = 0; i < MAXPLAYERS; i++)
+            for (i = 0; i < NNB_MAX_SLOTS; i++)
             {
                 if (i == connecthead || !inMatch[i]) continue;
                 int const lag = (int8_t)NNB_Get8(&r);
@@ -3015,13 +3017,13 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
         nsyn = (input_t *)&inputfifo[(g_player[connecthead].movefifoend)&(MOVEFIFOSIZ-1)][0];
 
         // The flags of every player in the match first, then what changed.
-        uint32_t changes[MAXPLAYERS];
-        for (i = 0; i < MAXPLAYERS; i++)
+        uint32_t changes[NNB_MAX_SLOTS];
+        for (i = 0; i < NNB_MAX_SLOTS; i++)
         {
             if (!inMatch[i]) continue;
             changes[i] = NNB_Get16(&r);
         }
-        for (i = 0; i < MAXPLAYERS; i++)
+        for (i = 0; i < NNB_MAX_SLOTS; i++)
         {
             if (!inMatch[i]) continue;
 
@@ -3056,7 +3058,7 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
 
         Net_GetSyncInfo(&r, other);
 
-        for (i = 0; i < MAXPLAYERS; i++)
+        for (i = 0; i < NNB_MAX_SLOTS; i++)
         if (i != myconnectindex && (inMatch[i] || Net_InList(i)))
             for (j=g_movesPerPacket-1;j>=1;j--)
             {
@@ -3440,7 +3442,7 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
                 Bsprintf(tempbuf,"Press F1 to Accept, F2 to Decline");
                 G_AddUserQuote(tempbuf);
 
-                for (i=MAXPLAYERS-1;i>=0;i--)
+                for (i=NNB_MAX_SLOTS-1;i>=0;i--)
                 {
                     g_player[i].vote = 0;
                     g_player[i].gotvote = 0;
@@ -3453,13 +3455,13 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
                 {
                     voting = -1;
                     i = 0;
-                    for (j=MAXPLAYERS-1;j>=0;j--)
+                    for (j=NNB_MAX_SLOTS-1;j>=0;j--)
                         i += g_player[j].gotvote;
 
                     if (i != numplayers)
                         Bsprintf(tempbuf,"%s^00 has canceled the vote",g_player[(unsigned char)packbuf[1]].user_name);
                     else Bsprintf(tempbuf,"Vote failed");
-                    for (i=MAXPLAYERS-1;i>=0;i--)
+                    for (i=NNB_MAX_SLOTS-1;i>=0;i--)
                     {
                         g_player[i].vote = 0;
                         g_player[i].gotvote = 0;
@@ -3506,7 +3508,7 @@ bool Net_OpenListenServer()
     address.host = ENET_HOST_ANY;
     address.port = g_netPort;
     NNB_ResetSkins();
-    g_netServer = enet_host_create(&address, MAXPLAYERS, CHAN_MAX, 0, 0);
+    g_netServer = enet_host_create(&address, 2 * NNB_MAX_SLOTS + 2, CHAN_MAX, 0, 0);
     if (!g_netServer)
     {
         initprintf("Could not host a game on port %d.\n", g_netPort);
@@ -3720,6 +3722,7 @@ void Net_Disconnect(void)
     if (g_netServer)
     {
         enet_shutdown_server(g_netServer, DISC_SERVER_QUIT);
+        NNB_SpectatorReset();
         enet_webnet_detach();
         enet_host_destroy(g_netServer);
         g_netServer = NULL;
@@ -3839,7 +3842,7 @@ void Net_HostAdvertise(void)  // pulse this server to the masterserver (host onl
     }
     // With --latejoin there is room for more players while the match runs.
     NNB_HostAdvertisePulse(g_networkMode == NET_SERVER, szPlayerName[0] ? szPlayerName : "NNBuild Redneck server",
-                          g_netPort, numplayers, g_netLateJoin ? MAXPLAYERS : numplayers, map, g_forceHeadless);
+                          g_netPort, numplayers, g_netLateJoin ? Net_HostSlots() : numplayers, map, g_forceHeadless);
 }
 
 static nnb_menubrowser_t menuBrowser;
@@ -3970,9 +3973,11 @@ void Net_HandleClientPackets(void)
     // dispatch any pending events from the local packet queue
     while (enet_host_check_events(g_netServer, &event) > 0)
     {
+        if (NNB_SpectatorEvent(event, NNB_PlayableSlots(g_netLateJoin ? Net_HostSlots() : numplayers, g_forceHeadless), g_netPassword[0] != 0))
+            continue;
         const intptr_t playeridx = (intptr_t)event.peer->data;
 
-        if (playeridx < 0 || playeridx >= MAXPLAYERS)
+        if (playeridx < 0 || playeridx >= NNB_MAX_SLOTS)
         {
             enet_peer_disconnect_later(event.peer, DISC_INVALID);
             buildprint("Invalid player id (", playeridx, ") from client.\n");
@@ -4021,7 +4026,7 @@ void Net_HandleClientPackets(void)
                 const ENetPacket *pak = event.packet;
             
                 event.peer->state = ENET_PEER_STATE_DISCONNECTED;
-                enet_host_broadcast(g_netServer, event.channelID,
+                NNB_BroadcastPlayers(g_netServer, event.channelID,
                                     enet_packet_create(pak->data, pak->dataLength, pak->flags&ENET_PACKET_FLAG_RELIABLE));
                 event.peer->state = ENET_PEER_STATE_CONNECTED;
             }
@@ -4077,8 +4082,8 @@ void Net_ParseClientPacket(ENetEvent *event)
         const uint8_t *const payload = NNB_GetRest(&r, &size);
         // Relayed game data has the same sender prefix and channel as
         // Net_SendPacket. Only the originating connection owns that slot.
-        if (r.ok && source > 0 && source < MAXPLAYERS && g_netPlayerPeer[source] == event->peer
-            && (unsigned)dest < MAXPLAYERS && size > 0 && g_netPlayerPeer[dest])
+        if (r.ok && source > 0 && source < NNB_MAX_SLOTS && g_netPlayerPeer[source] == event->peer
+            && (unsigned)dest < NNB_MAX_SLOTS && size > 0 && g_netPlayerPeer[dest])
         {
             ENetPacket *netpacket = enet_packet_create(NULL, size+1, ENET_PACKET_FLAG_RELIABLE);
             nnb_writer_t w = NNB_Writer(netpacket->data, size+1);
@@ -4093,7 +4098,7 @@ void Net_ParseClientPacket(ENetEvent *event)
     {
         // NNBuild: only from a player in the match, and only in its own name.
         intptr_t const slot = (intptr_t)event->peer->data;
-        if (slot > 0 && slot < MAXPLAYERS && g_netPlayerPeer[slot] == event->peer
+        if (slot > 0 && slot < NNB_MAX_SLOTS && g_netPlayerPeer[slot] == event->peer
             && event->packet->dataLength >= 2 && event->packet->data[0] == slot)
             Net_ParsePacket(event->packet->data, event->packet->dataLength);
         break;
@@ -4148,7 +4153,7 @@ void Net_ParseClientPacket(ENetEvent *event)
         case PACKET_SCORE_PING:
         {
             intptr_t const slot = (intptr_t)event->peer->data;
-            if (slot > 0 && slot < MAXPLAYERS && g_netPlayerPeer[slot] == event->peer)
+            if (slot > 0 && slot < NNB_MAX_SLOTS && g_netPlayerPeer[slot] == event->peer)
                 NNB_PingSkinEcho(pbuf, packbufleng, (int)slot);
             break;
         }
@@ -4159,7 +4164,7 @@ void Net_ParseClientPacket(ENetEvent *event)
         case PACKET_SERVER_COMMAND:  // NNBuild: server scripts; the sender is the connection's player
         {
             intptr_t const slot = (intptr_t)event->peer->data;
-            if (slot > 0 && slot < MAXPLAYERS && g_netPlayerPeer[slot] == event->peer && packbufleng >= 2)
+            if (slot > 0 && slot < NNB_MAX_SLOTS && g_netPlayerPeer[slot] == event->peer && packbufleng >= 2)
             {
                 char text[NET_SCRIPT_TEXT_MAX + 1];
                 nnb_reader_t r = NNB_ReaderAt(pbuf, packbufleng, 1);
@@ -4560,7 +4565,7 @@ void Net_SendNewPlayer(int32_t newplayerindex)
     NNB_Put8(&w, newplayerindex);
     NNB_Put8(&w, g_networkMode);
     NNB_Put8(&w, myconnectindex);
-    enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
+    NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
 }
 
 void Net_ReceiveNewPlayer(uint8_t *pbuf, int32_t packbufleng)
@@ -4569,7 +4574,7 @@ void Net_ReceiveNewPlayer(uint8_t *pbuf, int32_t packbufleng)
 
     nnb_reader_t r = NNB_ReaderAt(pbuf, packbufleng, 1);
     int32_t const players = NNB_Get8(&r), most = NNB_Get8(&r), multimode = NNB_Get8(&r), newPlayer = NNB_Get8(&r);
-    if (!r.ok || newPlayer >= MAXPLAYERS || most < 1 || most > MAXPLAYERS)
+    if (!r.ok || newPlayer >= NNB_MAX_SLOTS || most < 1 || most > NNB_MAX_SLOTS)
         return;
 
     numplayers = players;
@@ -4630,7 +4635,7 @@ void Net_ReceivePlayerIndex(uint8_t *pbuf, int32_t packbufleng)
 {
     nnb_reader_t r = NNB_ReaderAt(pbuf, packbufleng, 1);
     int32_t const index = NNB_Get8(&r);
-    if (!r.ok || index >= MAXPLAYERS)
+    if (!r.ok || index >= NNB_MAX_SLOTS)
         return;
 
     // Lobby admission. The level's ready barrier starts a new tick count.
@@ -4647,7 +4652,7 @@ void Net_ReceivePlayerIndex(uint8_t *pbuf, int32_t packbufleng)
 
 void Net_SendClientInfo(void)
 {
-    if ((unsigned)myconnectindex >= MAXPLAYERS)
+    if ((unsigned)myconnectindex >= NNB_MAX_SLOTS)
         return;
     Bstrncpyz(g_player[myconnectindex].user_name, szPlayerName, sizeof(g_player[myconnectindex].user_name));
 
@@ -4682,7 +4687,7 @@ void Net_SendClientInfo(void)
     }
     else if (g_netServer)
     {
-        enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(&tempbuf[0], w.len, ENET_PACKET_FLAG_RELIABLE));
+        NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(&tempbuf[0], w.len, ENET_PACKET_FLAG_RELIABLE));
     }
 }
 
@@ -4691,7 +4696,7 @@ void Net_ReceiveClientInfo(uint8_t *pbuf, int32_t packbufleng, int32_t fromserve
     // The message, then the sender (the caller left it out of packbufleng).
     nnb_reader_t r = NNB_ReaderAt(pbuf, packbufleng + 1, 1);
     int32_t const other = pbuf[packbufleng];
-    if ((unsigned)other >= MAXPLAYERS || !g_player[other].ps)
+    if ((unsigned)other >= NNB_MAX_SLOTS || !g_player[other].ps)
         return;
 
     // the name, up to its 0
@@ -4759,7 +4764,7 @@ void Net_SendUserMapName(void)
     }
     else if (g_netServer)
     {
-        enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, j, ENET_PACKET_FLAG_RELIABLE));
+        NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, j, ENET_PACKET_FLAG_RELIABLE));
     }
 }
 
@@ -4852,7 +4857,7 @@ void Net_SendMessage(void)
                 NNB_Put8(&w, 255);
                 NNB_PutBytes(&w, recbuf, j);
                 NNB_Put8(&w, myconnectindex);
-                if (g_netServer) enet_host_broadcast(g_netServer, CHAN_CHAT, enet_packet_create(message, w.len, 0));
+                if (g_netServer) NNB_BroadcastPlayers(g_netServer, CHAN_CHAT, enet_packet_create(message, w.len, 0));
                 else if (g_netClient) enet_peer_send(g_netClientPeer, CHAN_CHAT, enet_packet_create(message, w.len, 0));
                 G_AddUserQuote(recbuf);
             }
@@ -4976,7 +4981,7 @@ void Net_SendServerText(int32_t dest, int32_t command, const char *text)
         else
             enet_packet_destroy(enetPacket);
     }
-    else if (g_netServer && (unsigned)dest < MAXPLAYERS && g_netPlayerPeer[dest])
+    else if (g_netServer && (unsigned)dest < NNB_MAX_SLOTS && g_netPlayerPeer[dest])
         enet_peer_send(g_netPlayerPeer[dest], CHAN_GAMESTATE, enetPacket);
     else
         enet_packet_destroy(enetPacket);
@@ -5013,7 +5018,7 @@ void Net_ServerChangeUserMap(const char *filename)
 void Net_ListServerPlayers()
 {
     OSD_Printf("Connected clients:\n");
-    for (int slot = 1; slot < MAXPLAYERS; ++slot)
+    for (int slot = 1; slot < NNB_MAX_SLOTS; ++slot)
     {
         ENetPeer *const peer = g_netPlayerPeer[slot];
         if (!peer || peer->state != ENET_PEER_STATE_CONNECTED || (intptr_t)peer->data != slot)
@@ -5075,7 +5080,7 @@ void Net_StartNewGame()
 
     // NNBuild: the players of this game are the ones the host named, whatever
     // slots they have. From here on the list only changes at a tick.
-    Net_ApplyRoster(pendingnewgame.roster[0] | (pendingnewgame.roster[1] << 8));
+    Net_ApplyRoster(pendingnewgame.roster);
     g_netMatchRunning = 1;
     Bmemset(s_quitPending, 0, sizeof(s_quitPending));
     Net_ResyncForget();
@@ -5106,7 +5111,7 @@ void Net_NotifyNewGame()
 {
 }
 
-// newgame_t as it travels, field by field (a byte each, the roster last).
+// newgame_t as it travels, field by field (one byte each except the roster).
 static int32_t Net_PackNewGame(uint8_t *out, int32_t size, const newgame_t &g)
 {
     nnb_writer_t w = NNB_Writer(out, size);
@@ -5123,8 +5128,7 @@ static int32_t Net_PackNewGame(uint8_t *out, int32_t size, const newgame_t &g)
     NNB_Put8(&w, g.ffire);
     NNB_Put8(&w, g.noexits);
     NNB_Put8(&w, g.coop);
-    NNB_Put8(&w, g.roster[0]);
-    NNB_Put8(&w, g.roster[1]);
+    NNB_Put32(&w, g.roster);
     NNB_Put8(&w, g.hostspectates);
     NNB_Put8(&w, g.async);
     return w.ok ? w.len : 0;
@@ -5147,8 +5151,7 @@ static bool Net_UnpackNewGame(const uint8_t *in, int32_t size, newgame_t *g)
     g->ffire = (int8_t)NNB_Get8(&r);
     g->noexits = (int8_t)NNB_Get8(&r);
     g->coop = (int8_t)NNB_Get8(&r);
-    g->roster[0] = NNB_Get8(&r);
-    g->roster[1] = NNB_Get8(&r);
+    g->roster = NNB_Get32(&r);
     g->hostspectates = (int8_t)(NNB_Get8(&r) != 0);
     g->async = (int8_t)(NNB_Get8(&r) != 0);
     return r.ok;
@@ -5170,7 +5173,7 @@ void Net_SendNewGame(int32_t frommenu, ENetPeer *peer)
     }
     else
     {
-        enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(buf, size, ENET_PACKET_FLAG_RELIABLE));
+        NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(buf, size, ENET_PACKET_FLAG_RELIABLE));
     }
 }
 
@@ -5182,7 +5185,7 @@ void Net_ReceiveNewGame(ENetEvent *event)
     if (!Net_UnpackNewGame(event->packet->data, (int32_t)event->packet->dataLength, &newgame) || myconnectindex == 0 || s_lateJoinWaiting)
         return;
 
-    if (!((newgame.roster[0] | (newgame.roster[1] << 8)) & (1 << myconnectindex)))
+    if (!(newgame.roster & (1u << myconnectindex)))
         return;
 
     if ((vote_map + vote_episode + voting) != -3)
@@ -5205,9 +5208,7 @@ void Net_ReceiveNewGame(ENetEvent *event)
 
 void Net_FillNewGame(newgame_t *newgame, int32_t frommenu)
 {
-    uint32_t const roster = Net_RosterMask();
-    newgame->roster[0] = roster & 255;
-    newgame->roster[1] = (roster >> 8) & 255;
+    newgame->roster = Net_RosterMask();
     // Only the host knows whether it has a window; what a player sends (a
     // vote) carries the value it was told.
     newgame->hostspectates = g_netServer ? (g_forceHeadless != 0) : (g_netHostSpectates != 0);
@@ -5306,7 +5307,7 @@ void Net_ReceiveMapVoteInitiate(uint8_t *pbuf, int32_t packbufleng)
 
     // (it carries no sender at the end: its last byte was taken for one)
     newgame_t newgame;
-    if (!Net_UnpackNewGame(pbuf, packbufleng + 1, &newgame) || (unsigned)newgame.connection >= MAXPLAYERS)
+    if (!Net_UnpackNewGame(pbuf, packbufleng + 1, &newgame) || (unsigned)newgame.connection >= NNB_MAX_SLOTS)
         return;
     pendingnewgame = newgame;
     Net_ExtractNewGame(&pendingnewgame, 1);
@@ -5324,7 +5325,7 @@ void Net_ReceiveMapVoteInitiate(uint8_t *pbuf, int32_t packbufleng)
     Bsprintf(tempbuf,"Press F1 to Accept, F2 to Decline");
     G_AddUserQuote(tempbuf);
 
-    for (i=MAXPLAYERS-1; i>=0; i--)
+    for (i=NNB_MAX_SLOTS-1; i>=0; i--)
     {
         g_player[i].vote = 0;
         g_player[i].gotvote = 0;
@@ -5351,7 +5352,7 @@ void Net_SendMapVote(int32_t votefor)
     }
     else if (g_netServer)
     {
-        enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(tempbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
+        NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(tempbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
     }
 
     Net_CheckForEnoughVotes();
@@ -5361,7 +5362,7 @@ void Net_ReceiveMapVote(uint8_t *pbuf, int32_t packbufleng)
 {
     nnb_reader_t r = NNB_ReaderAt(pbuf, packbufleng, 1);
     int const who = NNB_Get8(&r), vote = NNB_Get8(&r);
-    if (!r.ok || who >= MAXPLAYERS)
+    if (!r.ok || who >= NNB_MAX_SLOTS)
         return;
 
     if (voting == myconnectindex && g_player[who].gotvote == 0)
@@ -5409,7 +5410,7 @@ void Net_CheckForEnoughVotes()
     }
 
     numfor = numagainst = 0;
-    for (i=0; i<MAXPLAYERS; i++)
+    for (i=0; i<NNB_MAX_SLOTS; i++)
     {
         if (g_player[i].gotvote)
         {
@@ -5461,7 +5462,7 @@ void Net_SendMapVoteCancel(int32_t failed)
     }
     else if (g_netServer)
     {
-        enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(tempbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
+        NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(tempbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
     }
 }
 
@@ -5548,7 +5549,7 @@ struct netjoinwait_t
 };
 
 // Host: players who have connected to a running match and wait to be let in.
-static netjoinwait_t s_joinQueue[MAXPLAYERS];
+static netjoinwait_t s_joinQueue[NNB_MAX_SLOTS];
 static int32_t       s_joinQueueCnt;
 
 // What "go" says. (The weapon choices of the players, which only the joining
@@ -5565,14 +5566,14 @@ struct netjoingo_t
     uint8_t       noStop;
     int32_t       ready;
 };
-#define NETJOINGO_SIZE (4 + (int32_t)sizeof(netjoininfo_t) + 9)
-#define NETJOINGO_BASE (MAXPLAYERS * (2 + (int32_t)sizeof(input_t)))
+#define NETJOINGO_SIZE (2 + 4 + (int32_t)sizeof(netjoininfo_t) + 4 + 1 + 4)
+#define NETJOINGO_BASE (NNB_MAX_SLOTS * (2 + (int32_t)sizeof(input_t)))
 
 // A newcomer taken in without the match stopping: what every machine takes it
 // in with (Net_LateJoinBeforeTick); the host also sends it the state then.
 static netjoingo_t s_admitGo;
 static ENetPeer   *s_admitPeer;
-static input_t     s_joinBase[MAXPLAYERS];   // the newcomer's: the inputs of the tick before its first
+static input_t     s_joinBase[NNB_MAX_SLOTS];   // the newcomer's: the inputs of the tick before its first
 
 // The state of the match is one container every game shares (glue/nnbstate.h):
 //   SAVE  the saved game (G_SaveNetSnapshot)
@@ -5624,8 +5625,8 @@ static uint8_t *Net_WriteMatchState(bool forRepair, int32_t *size, char **save, 
     *save = NULL;
     *saveLength = 0;
 
-    uint8_t wchoice[MAXPLAYERS][MAX_WEAPONS];
-    for (int i = 0; i < MAXPLAYERS; i++)
+    uint8_t wchoice[NNB_MAX_SLOTS][MAX_WEAPONS];
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
         Bmemcpy(wchoice[i], g_player[i].wchoice, MAX_WEAPONS);
 
     uint8_t const hostSpectates = g_netHostSpectates != 0;
@@ -5741,7 +5742,7 @@ static void Net_HostCheckSilence(void)
 
     lastCheck = now;
 
-    for (int i = 1; i < MAXPLAYERS; i++)
+    for (int i = 1; i < NNB_MAX_SLOTS; i++)
     {
         ENetPeer *const peer = g_netPlayerPeer[i];
 
@@ -5785,7 +5786,7 @@ static void Net_ApplyRoster(uint32_t mask)
 {
     mask |= 1;  // the host
 
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
     {
         if (!(mask & (1u << i)))
         {
@@ -5800,7 +5801,7 @@ static void Net_ApplyRoster(uint32_t mask)
             g_mostConcurrentPlayers = i+1;
     }
 
-    numplayers = ud.multimode = mmulti_connectlist_set(mask, MAXPLAYERS);
+    numplayers = ud.multimode = mmulti_connectlist_set(mask, NNB_MAX_SLOTS);
 }
 
 static void Net_FillJoinInfo(netjoininfo_t *info)
@@ -5922,7 +5923,7 @@ static void Net_ClientGone(ENetPeer *peer)
     peer->data = NULL;
 
     // never had a place, or the place has gone to someone else since
-    if (playerNum <= 0 || playerNum >= MAXPLAYERS || g_netPlayerPeer[playerNum] != peer)
+    if (playerNum <= 0 || playerNum >= NNB_MAX_SLOTS || g_netPlayerPeer[playerNum] != peer)
         return;
 
     NNB_ForgetSkin(playerNum);
@@ -5953,7 +5954,7 @@ static void Net_ClientGone(ENetPeer *peer)
     NNB_Put8(&w, g_mostConcurrentPlayers);
     NNB_Put8(&w, myconnectindex);
 
-    enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
+    NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
 
     LOG_F(INFO, "Player %d (%s) disconnected before the match, %d waiting", (int)playerNum,
           g_player[playerNum].user_name, numplayers);
@@ -5976,7 +5977,7 @@ static void Net_QueueLateJoin(ENetPeer *peer, const netjoininfo_t *info)
         }
     }
     bool replacing = false;
-    for (int i = 1; i < MAXPLAYERS; ++i)
+    for (int i = 1; i < NNB_MAX_SLOTS; ++i)
     {
         ENetPeer *const old = g_netPlayerPeer[i];
         if (!NNB_EnetReplaces(peer, old))
@@ -5986,7 +5987,7 @@ static void Net_QueueLateJoin(ENetPeer *peer, const netjoininfo_t *info)
         replacing = true;
         break;
     }
-    if (s_joinQueueCnt >= MAXPLAYERS || (!replacing && numplayers + s_joinQueueCnt >= MAXPLAYERS))
+    if (s_joinQueueCnt >= NNB_MAX_SLOTS || (!replacing && numplayers + s_joinQueueCnt >= Net_HostSlots()))
     {
         enet_peer_disconnect_later(peer, DISC_SERVER_FULL);
         LOG_F(INFO, "Refused a player: no free place");
@@ -6062,7 +6063,7 @@ static void Net_LateJoinIntegrate(const netjoingo_t &go, const char *state = NUL
     // through its own load already may have said "ready" for this barrier.
     // (Not when the match does not stop: the newcomer has as many behind it
     // as everybody, and nothing is written down and loaded again.)
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
         if (!go.noStop)
             g_player[i].playerreadyflag = 0;
         else if (i == slot || (slot == myconnectindex && (go.roster & (1u << i))))
@@ -6074,7 +6075,7 @@ static void Net_LateJoinIntegrate(const netjoingo_t &go, const char *state = NUL
 
         Net_LateJoinReload(state, stateLength);
 
-        if (peek != slot && peek >= 0 && peek < MAXPLAYERS && g_player[peek].playerquitflag)
+        if (peek != slot && peek >= 0 && peek < NNB_MAX_SLOTS && g_player[peek].playerquitflag)
             screenpeek = peek;
     }
 
@@ -6139,7 +6140,7 @@ static int32_t Net_PackLateJoinGo(uint8_t *out, int32_t size, const netjoingo_t 
 
     NNB_Put8(&w, PACKET_LATEJOIN_GO);
     NNB_Put8(&w, go.slot);
-    NNB_Put16(&w, go.roster);
+    NNB_Put32(&w, go.roster);
     Net_PutJoinInfo(&w, go.info);
     NNB_Put32(&w, (uint32_t)go.tick);
     NNB_Put8(&w, go.noStop);
@@ -6186,7 +6187,7 @@ struct RrJoinHost
             return -1;      // (one is on its way in: Net_LateJoinBeforeTick)
 
         // A player who is leaving leaves first.
-        for (int i = 0; i < MAXPLAYERS; i++)
+        for (int i = 0; i < NNB_MAX_SLOTS; i++)
             if (s_quitPending[i])
                 return -1;
 
@@ -6262,7 +6263,7 @@ struct RrJoinHost
         go.slot        = -1;
         go.info        = wait.info;
 
-        for (int i = 1; i < MAXPLAYERS; i++)
+        for (int i = 1; i < Net_HostSlots(); i++)
         {
             if (!(go.roster & (1u << i)) && !g_netPlayerPeer[i])
             {
@@ -6313,11 +6314,13 @@ struct RrJoinHost
 
         uint8_t buf[NETJOINGO_SIZE+1];
         int32_t const size = Net_PackLateJoinGo(buf+1, NETJOINGO_SIZE, go);
+        if (!size)
+            return refuse(wait, DISC_INVALID, "could not encode player list");
 
         // to the players in the match: on the channel of the inputs, behind them
         buf[0] = myconnectindex;
 
-        for (int i = 1; i < MAXPLAYERS; i++)
+        for (int i = 1; i < NNB_MAX_SLOTS; i++)
             if ((before & (1u << i)) && g_netPlayerPeer[i])
                 enet_peer_send(g_netPlayerPeer[i], CHAN_GAME, enet_packet_create(buf, size+1, ENET_PACKET_FLAG_RELIABLE));
 
@@ -6354,8 +6357,10 @@ struct RrJoinHost
 
         uint8_t buf[1 + NETJOINGO_SIZE + NETJOINGO_BASE];
         int32_t const size = Net_PackLateJoinGo(buf+1, NETJOINGO_SIZE, go);
+        if (!size)
+            return refuse(wait, DISC_INVALID, "could not encode player list");
         buf[0] = myconnectindex;
-        for (int i = 1; i < MAXPLAYERS; i++)
+        for (int i = 1; i < NNB_MAX_SLOTS; i++)
             if ((before & (1u << i)) && g_netPlayerPeer[i])
                 enet_peer_send(g_netPlayerPeer[i], CHAN_GAME, enet_packet_create(buf, size+1, ENET_PACKET_FLAG_RELIABLE));
 
@@ -6363,7 +6368,7 @@ struct RrJoinHost
         // its first (the host's tick inputs are changes from it).
         nnb_writer_t w = NNB_Writer(buf+1+size, NETJOINGO_BASE);
         input_t const zero = {};
-        for (int p = 0; p < MAXPLAYERS; p++)
+        for (int p = 0; p < NNB_MAX_SLOTS; p++)
             if (p != go.slot && (go.roster & (1u << p)))
             {
                 input_t const &row = inputfifo[(go.tick - 1) & (MOVEFIFOSIZ - 1)][p];
@@ -6556,13 +6561,13 @@ static void Net_ReceiveLateJoinGo(const uint8_t *pbuf, int32_t length, int32_t f
 
     netjoingo_t go;
     go.slot = NNB_Get8(&r);
-    go.roster = NNB_Get16(&r);
+    go.roster = NNB_Get32(&r);
     Net_GetJoinInfo(&r, &go.info);
     go.tick = (int32_t)NNB_Get32(&r);
     go.noStop = NNB_Get8(&r);
     go.ready = (int32_t)NNB_Get32(&r);
 
-    if (!r.ok || go.slot <= 0 || go.slot >= MAXPLAYERS || !(go.roster & (1u << go.slot)))
+    if (!r.ok || go.slot <= 0 || go.slot >= NNB_MAX_SLOTS || !(go.roster & (1u << go.slot)))
         return;
 
     if (!forme)
@@ -6592,7 +6597,7 @@ static void Net_ReceiveLateJoinGo(const uint8_t *pbuf, int32_t length, int32_t f
         return;
 
     // (Every other player's input of the tick before the newcomer's first.)
-    for (int p = 0; p < MAXPLAYERS; p++)
+    for (int p = 0; p < NNB_MAX_SLOTS; p++)
     {
         s_joinBase[p] = {};
         if (go.noStop && p != go.slot && (go.roster & (1u << p)))
@@ -6631,7 +6636,7 @@ static bool Net_LateJoinEnter(void)
     const uint8_t *const choices = NNB_StateFind(&opened, "PLYR", &choiceLength);
     const uint8_t *const host = NNB_StateFind(&opened, "HOST", &hostLength);
 
-    if (!save || saveLength <= 0 || !choices || choiceLength != MAXPLAYERS*MAX_WEAPONS || !host || hostLength != 1)
+    if (!save || saveLength <= 0 || !choices || choiceLength != NNB_MAX_SLOTS*MAX_WEAPONS || !host || hostLength != 1)
     {
         NNB_StateFree(&opened);
         Net_LateJoinFailed("a part of the state of the match is missing");
@@ -6664,7 +6669,7 @@ static bool Net_LateJoinEnter(void)
         return false;
     }
 
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
         Bmemcpy(g_player[i].wchoice, choices + i*MAX_WEAPONS, MAX_WEAPONS);
     g_netHostSpectates = host[0] != 0;
     if (g_netHostSpectates)
@@ -6686,7 +6691,7 @@ static bool Net_LateJoinEnter(void)
         // them), and where everybody was in the ticks before.
         int32_t const tick = s_joinGo.tick;
         movefifoplc = movefifosendplc = tick;
-        for (int p = 0; p < MAXPLAYERS; p++)
+        for (int p = 0; p < NNB_MAX_SLOTS; p++)
         {
             g_player[p].movefifoend = tick;
             inputfifo[(tick - 1) & (MOVEFIFOSIZ - 1)][p] = s_joinBase[p];
@@ -6842,7 +6847,7 @@ static void Net_JoiningService(void)
 #define NET_RESYNC_WINDOW (32*1024)    // bytes to a player that may wait to be acknowledged
 #define NET_STREAM_MAX    1040         // bytes of a packet of the state stream at most: one that is never cut in pieces
 
-static nnb_resynchost_t   s_resyncHost[MAXPLAYERS];
+static nnb_resynchost_t   s_resyncHost[NNB_MAX_SLOTS];
 static nnb_resyncplayer_t s_resyncPlayer;
 static bool               s_resyncSilenced;   // player: ticks are being run again, and nothing of them is heard or said
 static bool               s_resyncGaveUp;     // player: the host's state was of no use three times in a row
@@ -7050,7 +7055,7 @@ static void Net_ResyncNewCount(void)
 {
     RR_DemoNewCount();
     P_WeaponAheadReset();
-    NNB_ResyncHostNewCount(s_resyncHost, MAXPLAYERS);
+    NNB_ResyncHostNewCount(s_resyncHost, NNB_MAX_SLOTS);
     NNB_ResyncPlayerNewCount(&s_resyncPlayer);
     // The state stream: its next state is a key of the new count, and a
     // player takes none of the old count.
@@ -7065,7 +7070,7 @@ static void Net_ResyncNewCount(void)
 // forgets it in its next round: until then nobody is there, Net_ResyncService.)
 static void Net_ResyncForgetPlayer(int playerNum)
 {
-    if ((unsigned)playerNum < MAXPLAYERS)
+    if ((unsigned)playerNum < NNB_MAX_SLOTS)
     {
         NNB_ResyncHostReset(&s_resyncHost[playerNum]);
         s_streamLeft |= 1u << playerNum;
@@ -7151,7 +7156,7 @@ struct net_own_t
 
 static void Net_OwnTake(net_own_t *own)
 {
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
     {
         if (DukePlayer_t const *const ps = g_player[i].ps)
         {
@@ -7175,7 +7180,7 @@ static void Net_OwnTake(net_own_t *own)
 
 static void Net_OwnBack(net_own_t const *own)
 {
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
     {
         if (DukePlayer_t *const ps = g_player[i].ps)
         {
@@ -7199,7 +7204,7 @@ static void Net_OwnBack(net_own_t const *own)
 
 // The match run ahead (net_ahead.cpp): what is this computer's own, as it was
 // when the match's state was kept (a run changes it as the match would).
-static net_own_t s_aheadOwn[MAXPLAYERS];
+static net_own_t s_aheadOwn[NNB_MAX_SLOTS];
 
 // <ahead>: the match's own state taken back after the match was run ahead
 // (net_ahead.cpp): what was this computer's own then is put back, and the
@@ -7219,7 +7224,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     const uint8_t *const choices = NNB_StateFind(&opened, "PLYR", &choiceLength);
     const uint8_t *const more = NNB_StateFind(&opened, "MORE", &moreLength);
 
-    if (!save || saveLength <= 0 || !choices || choiceLength != MAXPLAYERS*MAX_WEAPONS || !more || moreLength < NET_STATE_MORE_SIZE)
+    if (!save || saveLength <= 0 || !choices || choiceLength != NNB_MAX_SLOTS*MAX_WEAPONS || !more || moreLength < NET_STATE_MORE_SIZE)
     {
         NNB_StateFree(&opened);
         return "it is missing a part";
@@ -7262,10 +7267,10 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     // key of its own did), and the flash of the screen, which one effect
     // gives to the player of the computer it runs on. None of these is read
     // by the game's logic.
-    static net_own_t own[MAXPLAYERS];
-    uint8_t inMatch[MAXPLAYERS];
+    static net_own_t own[NNB_MAX_SLOTS];
+    uint8_t inMatch[NNB_MAX_SLOTS];
 
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
         inMatch[i] = g_player[i].playerquitflag;
     if (ahead)
         Bmemcpy(own, s_aheadOwn, sizeof(own));
@@ -7275,7 +7280,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     // The palette of whose view this is: a load sets it again at the next
     // frame. When the state has the same one, what was asked for before (a
     // change a tick from now, or nothing) stays as it was.
-    int const viewer = (unsigned)screenpeek < MAXPLAYERS && g_player[screenpeek].ps ? screenpeek : myconnectindex;
+    int const viewer = (unsigned)screenpeek < NNB_MAX_SLOTS && g_player[screenpeek].ps ? screenpeek : myconnectindex;
     int const paletteBefore = g_player[viewer].ps->palette;
     int const restoreBefore = g_restorePalette;
 
@@ -7374,7 +7379,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     }
 
     // What the saved game does not hold.
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
         Bmemcpy(g_player[i].wchoice, choices + i*MAX_WEAPONS, MAX_WEAPONS);
     Net_TakeMatchMore(more, moreLength);
     if (!ahead && tick > was)
@@ -7384,7 +7389,7 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
     // The players of the match at that tick are the list the state holds. One
     // who has left since leaves again when its tick is run again; the host's
     // packets have no place for it any more, so it stays out of those.
-    uint8_t inList[MAXPLAYERS] = {};
+    uint8_t inList[NNB_MAX_SLOTS] = {};
     int count = 0;
     for (int TRAVERSE_CONNECT(i))
     {
@@ -7392,9 +7397,9 @@ static const char *Net_ResyncLoad(const uint8_t *container, int32_t size, int32_
         count++;
     }
     numplayers = ud.multimode = count;
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
         g_player[i].playerquitflag = inList[i] && inMatch[i];
-    if ((unsigned)screenpeek >= MAXPLAYERS || !inList[screenpeek])
+    if ((unsigned)screenpeek >= NNB_MAX_SLOTS || !inList[screenpeek])
         screenpeek = myconnectindex;
 
     // The match run ahead: back where it was, the prediction, the sync check
@@ -7818,7 +7823,7 @@ void Net_StreamAfterTick(void)
     s_streamHost.kb = g_nnbStateKb;
 
     RrStreamHost game;
-    if (NNB_StreamHostState(&s_streamHost, MAXPLAYERS, game, timerGetTicks(), &g_rrSync))
+    if (NNB_StreamHostState(&s_streamHost, NNB_MAX_SLOTS, game, timerGetTicks(), &g_rrSync))
         enet_host_flush(g_netServer);  // on its way now, not with the next packet
 }
 
@@ -7846,13 +7851,13 @@ void Net_ResyncService(void)
             // and went and the pieces of the keys on their way; the states
             // themselves go out after a tick (Net_StreamAfterTick).
             RrStreamHost game;
-            NNB_StreamHostPump(&s_streamHost, MAXPLAYERS, game, now);
+            NNB_StreamHostPump(&s_streamHost, NNB_MAX_SLOTS, game, now);
             g_rrSync.streamMask = ~(1u << myconnectindex);
         }
         else
         {
             RrResyncHost game;
-            NNB_ResyncHostRun(s_resyncHost, MAXPLAYERS, game, now);
+            NNB_ResyncHostRun(s_resyncHost, NNB_MAX_SLOTS, game, now);
             g_rrSync.streamMask = 0;
         }
 
@@ -7959,7 +7964,7 @@ const char *Net_DemoLoad(const uint8_t *data, int32_t size, bool newLevel)
         const uint8_t *const choices = NNB_StateFind(&opened, "PLYR", &choiceLength);
         const uint8_t *const more = NNB_StateFind(&opened, "MORE", &moreLength);
 
-        if (!save || saveLength <= 0 || !choices || choiceLength != MAXPLAYERS*MAX_WEAPONS || moreLength < NET_STATE_MORE_SIZE)
+        if (!save || saveLength <= 0 || !choices || choiceLength != NNB_MAX_SLOTS*MAX_WEAPONS || moreLength < NET_STATE_MORE_SIZE)
         {
             NNB_StateFree(&opened);
             return "a state in it is missing a part";
@@ -7971,7 +7976,7 @@ const char *Net_DemoLoad(const uint8_t *data, int32_t size, bool newLevel)
 
         if (!failed)
         {
-            for (int i = 0; i < MAXPLAYERS; i++)
+            for (int i = 0; i < NNB_MAX_SLOTS; i++)
                 Bmemcpy(g_player[i].wchoice, choices + i*MAX_WEAPONS, MAX_WEAPONS);
             Net_TakeMatchMore(more, moreLength);
         }
@@ -7988,7 +7993,7 @@ const char *Net_DemoLoad(const uint8_t *data, int32_t size, bool newLevel)
 
     movefifoplc = movefifosendplc = tick;
 
-    for (int i = 0; i < MAXPLAYERS; i++)
+    for (int i = 0; i < NNB_MAX_SLOTS; i++)
         g_player[i].movefifoend = tick;
 
     NNB_ZpReset();
@@ -8019,7 +8024,7 @@ uint32_t Net_DemoCheck(void)
             v.push_back(p.ammo_amount[w]);
         for (int n = 0; n < GET_MAX; n++)
             v.push_back(p.inv_amount[n]);
-        for (int q = 0; q < MAXPLAYERS; q++)
+        for (int q = 0; q < NNB_MAX_SLOTS; q++)
             v.push_back(g_player[i].frags[q]);
     }
 

@@ -562,7 +562,7 @@ int nnExtGetStartHealth(spritetype* pSpr)
     if (IsDudeSprite(pSpr))
     {
         XSPRITE* pXSpr = xspriRangeIsFine(pSpr->extra) ? &xsprite[pSpr->extra] : NULL;
-        if (IsPlayerSprite(pSpr))       nRetn = gPlayerTemplate[pSpr->type - kDudePlayer1].startHealth;
+        if (IsPlayerSprite(pSpr))       nRetn = gPlayerTemplate[gPlayer[playerSlotFromType(pSpr->type)].lifeMode].startHealth;
         else if (pXSpr && pXSpr->data4) nRetn = pXSpr->data4;
         else                            nRetn = getDudeInfo(pSpr->type)->startHealth;
     }
@@ -623,7 +623,7 @@ char idListProcessFollowSprite(int32_t nSpr)
         {
             if (IsPlayerSprite(pTarg))
             {
-                PLAYER* pPlayer = &gPlayer[pTarg->type - kDudePlayer1];
+                PLAYER* pPlayer = &gPlayer[playerSlotFromType(pTarg->type)];
                 if (powerupCheck(pPlayer, kPwUpShadowCloak) > 0)
                     return kListSKIP;
             }
@@ -826,7 +826,7 @@ bool nnExtIsImmune(spritetype* pSprite, int dmgType, int minScale) {
             return (thingInfo[pSprite->type - kThingBase].dmgControl[dmgType] <= minScale);
         else if (IsDudeSprite(pSprite))
         {
-            if (IsPlayerSprite(pSprite)) return (gPlayer[pSprite->type - kDudePlayer1].damageControl[dmgType]);
+            if (IsPlayerSprite(pSprite)) return (gPlayer[playerSlotFromType(pSprite->type)].damageControl[dmgType]);
             else if (pSprite->type == kDudeModernCustom) return (cdudeGet(pSprite->index)->GetDamage(-1, dmgType) <= minScale);
             else return (getDudeInfo(pSprite->type)->curDamage[dmgType] <= minScale);
         }
@@ -1268,7 +1268,7 @@ void nnExtInitSprite(int nSpr, bool bSaveLoad)
                 switch (pXSpr->command)
                 {
                     case kCmdLink:
-                        if (pXSpr->data1 && !rngok(pXSpr->data1, 1, kMaxPlayers + 1))
+                        if (pXSpr->data1 && !rngok(pXSpr->data1, 1, kMaxHumanPlayers + 1))
                             ThrowError("\nPlayer Control (SPRITE #%d):\nPlayer out of a range (data1 = %d)", pSpr->index, pXSpr->data1);
 
                         if (pXSpr->rxID && pXSpr->rxID != kChannelLevelStart)
@@ -6232,8 +6232,8 @@ void playerDeactivateShrooms(PLAYER* pPlayer) {
 PLAYER* getPlayerById(short id) {
 
     // relative to connected players
-    if (id >= 1 && id <= kMaxPlayers) {
-        id = id - 1;
+    if (id >= 1 && id <= kMaxHumanPlayers) {
+        id = playerSlotFromType(kDudePlayer1 + id - 1);
         for (int i = connecthead; i >= 0; i = connectpoint2[i]) {
             if (gPlayer[i].pSprite && id == gPlayer[i].nPlayer)
                 return &gPlayer[i];
@@ -6282,13 +6282,13 @@ bool IsKillableDude(spritetype* pSprite) {
 }
 
 bool isGrown(spritetype* pSprite) {
-    if (powerupCheck(&gPlayer[pSprite->type - kDudePlayer1], kPwUpGrowShroom) > 0) return true;
+    if (powerupCheck(&gPlayer[playerSlotFromType(pSprite->type)], kPwUpGrowShroom) > 0) return true;
     else if (pSprite->extra >= 0 && xsprite[pSprite->extra].scale >= 512) return true;
     else return false;
 }
 
 bool isShrinked(spritetype* pSprite) {
-    if (powerupCheck(&gPlayer[pSprite->type - kDudePlayer1], kPwUpShrinkShroom) > 0) return true;
+    if (powerupCheck(&gPlayer[playerSlotFromType(pSprite->type)], kPwUpShrinkShroom) > 0) return true;
     else if (pSprite->extra >= 0 && xsprite[pSprite->extra].scale > 0 && xsprite[pSprite->extra].scale <= 128) return true;
     else return false;
 }
@@ -8092,7 +8092,7 @@ void killEffectGenCallbacks(XSPRITE* pXSource)
                         killEffectGenCallbacks(rxBucket[i].index);
                 }
             }
-            else if (rngok(pXSource->txID, kChannelPlayer0, kChannelPlayer0 + kMaxPlayers - 1))
+            else if (rngok(pXSource->txID, kChannelPlayer0, kChannelPlayer0 + kMaxHumanPlayers - 1))
             {
                 // player sprites
                 PLAYER* pPlayer = getPlayerById(pXSource->txID - kChannelPlayer0);

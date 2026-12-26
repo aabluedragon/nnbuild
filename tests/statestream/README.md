@@ -102,6 +102,13 @@ for stop in lobby gather quit INT TERM lost; do
 done
 ```
 
+Run `bash tests/statestream/run.sh spectator` to attach a read-only viewer
+to an empty room, fill its playable place and check the independent
+spectator limit. Use `FULL_ROOM=1` to fill both limits with real clients,
+including four players in shareware Shadow Warrior and sixteen in Redneck.
+This can use up to 34 processes. For a smaller run, pass one game name
+along with `spectator`.
+
 For four simultaneous players use `OTHERS=3` with `clean`. The test adds
 the dedicated server slot and keeps each background player connected
 through the measured session. Shadow Warrior shareware allows four slots

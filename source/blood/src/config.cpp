@@ -347,7 +347,7 @@ void CONFIG_SetDefaultKeys(const char (*keyptr)[MAXGAMEFUNCLEN], bool lazy/*=fal
     }
 }
 
-const char *gPlayerNames[kMaxPlayers] =
+const char *gPlayerNames[kMaxHumanPlayers] =
 {
     "Caleb",
     "Cultist",

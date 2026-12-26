@@ -115,7 +115,7 @@ typedef struct {
 typedef struct {
     int16_t got_access, last_extra, inv_amount[GET_MAX], curr_weapon, holoduke_on;
     int16_t last_weapon, weapon_pos, kickback_pic;
-    int16_t ammo_amount[MAX_WEAPONS], frag[MAXPLAYERS];
+    int16_t ammo_amount[MAX_WEAPONS], frag[NNB_MAX_SLOTS];
     uint32_t gotweapon;
     char inven_icon, jetpack_on, heat_on;
 } DukeStatus_t;
@@ -254,7 +254,7 @@ typedef struct {
     int32_t movefifoend;
     int32_t pcolor, pteam;
     // NOTE: wchoice[HANDREMOTE_WEAPON .. MAX_WEAPONS-1] unused
-    uint8_t frags[MAXPLAYERS], wchoice[MAX_WEAPONS];
+    uint8_t frags[NNB_MAX_SLOTS], wchoice[MAX_WEAPONS];
 
     char vote, gotvote, playerquitflag, connected;
     // NNBuild: how many times this player has reached the ready barrier. An
@@ -288,7 +288,7 @@ typedef struct
 
 #ifdef LUNATIC
 # define PWEAPON(Player, Weapon, Wmember) (g_playerWeapon[Player][Weapon].Wmember)
-extern weapondata_t g_playerWeapon[MAXPLAYERS][MAX_WEAPONS];
+extern weapondata_t g_playerWeapon[NNB_MAX_SLOTS][MAX_WEAPONS];
 #else
 # define PWEAPON(Player, Weapon, Wmember) (aplWeapon ## Wmember [Weapon][Player])
 extern intptr_t         *aplWeaponClip[MAX_WEAPONS];            // number of items in clip
@@ -317,7 +317,7 @@ typedef struct {
     int32_t shade;
 } hudweapon_t;
 
-extern input_t          inputfifo[MOVEFIFOSIZ][MAXPLAYERS];
+extern input_t          inputfifo[MOVEFIFOSIZ][NNB_MAX_SLOTS];
 extern playerspawn_t    g_playerSpawnPoints[MAXPLAYERS];
 extern playerdata_t     *const g_player;
 extern int16_t          WeaponPickupSprites[MAX_WEAPONS];
@@ -433,7 +433,7 @@ static inline int P_GetP(const void *pSprite)
     int playerNum = ((const uspritetype *)pSprite)->yvel;
     // [JM] Check against MAXPLAYERS as opposed to g_mostConcurrentPlayers
     //      to prevent CON for disconnected/fake players from executing as playernum 0.
-    if ((unsigned)playerNum >= MAXPLAYERS)
+    if ((unsigned)playerNum >= NNB_MAX_SLOTS)
         playerNum = 0;
     return playerNum;
 #endif

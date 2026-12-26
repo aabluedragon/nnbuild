@@ -1491,7 +1491,7 @@ static const dataspec_t svgm_udnetw[] =
     { 0, &ud.pause_on, sizeof(ud.pause_on), 1 },
     { DS_NOCHK, &currentboardfilename[0], BMAX_PATH, 1 },
 //    { DS_LOADFN, (void *)&sv_postudload, 0, 1 },
-    { 0, connectpoint2, sizeof(connectpoint2), 1 },
+    { 0, connectpoint2, MMULTI_SAVED_CONNECT_BYTES, 1 },
     { 0, &randomseed, sizeof(randomseed), 1 },
     { 0, &g_globalRandom, sizeof(g_globalRandom), 1 },
 //    { 0, &lockclock_dummy, sizeof(lockclock), 1 },

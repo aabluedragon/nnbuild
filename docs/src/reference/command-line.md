@@ -199,6 +199,7 @@ explains them.
 | Option | Other spellings | Argument | Runtime | What it does |
 | --- | --- | --- | --- | --- |
 | `--record` | `-record`, `-r` | file, optional | All | Records every match as a demo (`.dmo`), one file per map. |
+| `--spectator` | `-spectator` | host:port | All | [Watch a live match](../multiplayer/playing-online.md#watch-a-live-match) without occupying a player slot. |
 | `--playback` | `-playback`, `-pb`, `-d<file>` | file or web address | All | Plays a demo. If the match is still being played, you watch it live. Naming a `.dmo` file or the address of one alone does the same. |
 | `--stream-demo` | | web address, file or folder | All | Streams every match live while it is played, as one `.dmo` file that grows. Records it too. |
 | `--stream-delay` | | seconds | All | Sends the stream that much later, up to 3600. |

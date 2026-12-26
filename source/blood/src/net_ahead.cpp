@@ -39,7 +39,7 @@ static int Ahead_PlayerOf(int i)
 {
     if ((unsigned)i >= kMaxSprites || !IsPlayerSprite(&sprite[i]))
         return -1;
-    int const p = sprite[i].type - kDudePlayer1;
+    int const p = playerSlotFromType(sprite[i].type);
     return (unsigned)p < kMaxPlayers && gPlayer[p].pSprite == &sprite[i] ? p : -1;
 }
 

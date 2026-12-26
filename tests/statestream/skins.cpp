@@ -3,6 +3,7 @@
 
 #include <cassert>
 #include <cstdio>
+#include <initializer_list>
 
 int main()
 {
@@ -41,6 +42,14 @@ int main()
     assert(!viewer.get(0, first));
     n = host.offer(offer, sizeof(offer), true, 0, 17, first);
     assert(n == sizeof(offer) && viewer.receive(offer, n, first));
+    // Slot 16 requires the extra mask byte. No bit beyond it is valid.
+    assert(offer[2] == 2 && offer[6] == 1);
+    for (uint8_t bad : { 0, 2, 3, 255 })
+    {
+        offer[6] = bad;
+        assert(!viewer.receive(offer, n, first));
+    }
+    offer[6] = 1;
     assert(viewer.get(0, first) == 17);
     for (int i = 1; i < Wire::slots; ++i)
         assert(viewer.get(i, first + 2000) == 0xabcdef00u + i);

@@ -173,7 +173,7 @@ static void Gv_WriteSavePortable(buildvfs_FILE fil)
         Gv_PutBlock(var.szLabel, sizeof(uint8_t) * MAXVARLABEL, 1, fil);
 
         if (var.flags & GAMEVAR_PERPLAYER)
-            Gv_WritePortableValues(fil, var.pValues, MAXPLAYERS);
+            Gv_WritePortableValues(fil, var.pValues, NNB_MAX_SLOTS);
         else if (var.flags & GAMEVAR_PERACTOR)
             Gv_WritePortableValues(fil, var.pValues, MAXSPRITES);
     }
@@ -220,8 +220,8 @@ static int Gv_ReadSavePortable(buildvfs_kfd kFile)
 
         if (var.flags & GAMEVAR_PERPLAYER)
         {
-            var.pValues = (intptr_t *)Xaligned_alloc(PLAYER_VAR_ALIGNMENT, MAXPLAYERS * sizeof(intptr_t));
-            if (!Gv_ReadPortableValues(kFile, var.pValues, MAXPLAYERS)) return -7;
+            var.pValues = (intptr_t *)Xaligned_alloc(PLAYER_VAR_ALIGNMENT, NNB_MAX_SLOTS * sizeof(intptr_t));
+            if (!Gv_ReadPortableValues(kFile, var.pValues, NNB_MAX_SLOTS)) return -7;
         }
         else if (var.flags & GAMEVAR_PERACTOR)
         {
@@ -281,7 +281,7 @@ int Gv_ReadSave(buildvfs_kfd kFile, int portable)
 
         if (aGameVars[i].flags & GAMEVAR_PERPLAYER)
         {
-            aGameVars[i].pValues = (intptr_t*)Xaligned_alloc(PLAYER_VAR_ALIGNMENT, MAXPLAYERS * sizeof(intptr_t));
+            aGameVars[i].pValues = (intptr_t*)Xaligned_alloc(PLAYER_VAR_ALIGNMENT, NNB_MAX_SLOTS * sizeof(intptr_t));
             if (kdfread_LZ4(aGameVars[i].pValues,sizeof(intptr_t) * MAXPLAYERS, 1, kFile) != 1) goto corrupt;
         }
         else if (aGameVars[i].flags & GAMEVAR_PERACTOR)
@@ -317,7 +317,7 @@ int Gv_ReadSave(buildvfs_kfd kFile, int portable)
             if (aGameVars[j].flags & GAMEVAR_NORESET) continue;
             if (aGameVars[j].flags & GAMEVAR_PERPLAYER)
             {
-                sv.vars[j] = (intptr_t *) Xaligned_alloc(PLAYER_VAR_ALIGNMENT, MAXPLAYERS * sizeof(intptr_t));
+                sv.vars[j] = (intptr_t *) Xaligned_alloc(PLAYER_VAR_ALIGNMENT, NNB_MAX_SLOTS * sizeof(intptr_t));
                 if (kdfread_LZ4(sv.vars[j], sizeof(intptr_t) * MAXPLAYERS, 1, kFile) != 1) return -9;
             }
             else if (aGameVars[j].flags & GAMEVAR_PERACTOR)
@@ -515,10 +515,10 @@ void Gv_NewVar(const char *pszLabel, intptr_t lValue, uint32_t dwFlags)
     {
         if (!aGameVars[gV].pValues)
         {
-            aGameVars[gV].pValues = (intptr_t *) Xaligned_alloc(PLAYER_VAR_ALIGNMENT, MAXPLAYERS * sizeof(intptr_t));
-            Bmemset(aGameVars[gV].pValues, 0, MAXPLAYERS * sizeof(intptr_t));
+            aGameVars[gV].pValues = (intptr_t *) Xaligned_alloc(PLAYER_VAR_ALIGNMENT, NNB_MAX_SLOTS * sizeof(intptr_t));
+            Bmemset(aGameVars[gV].pValues, 0, NNB_MAX_SLOTS * sizeof(intptr_t));
         }
-        for (bssize_t j=MAXPLAYERS-1; j>=0; --j)
+        for (bssize_t j=NNB_MAX_SLOTS-1; j>=0; --j)
             aGameVars[gV].pValues[j]=lValue;
     }
     else if (aGameVars[gV].flags & GAMEVAR_PERACTOR)
@@ -558,7 +558,7 @@ static FORCE_INLINE int __fastcall getvar__(int const gameVar, int const spriteN
     else if (varFlags == GAMEVAR_PERACTOR)
         returnValue = var.pValues[spriteNum & (MAXSPRITES-1)];
     else if (varFlags == GAMEVAR_PERPLAYER)
-        returnValue = var.pValues[playerNum & (MAXPLAYERS-1)];
+        returnValue = var.pValues[G_PlayerVarIndex(playerNum)];
     else switch (varFlags & GAMEVAR_PTR_MASK)
     {
         case GAMEVAR_RAWQ16PTR:
@@ -588,7 +588,7 @@ static FORCE_INLINE void __fastcall setvar__(int const gameVar, int const newVal
     else if (varFlags == GAMEVAR_PERACTOR)
         var.pValues[spriteNum & (MAXSPRITES-1)] = newValue;
     else if (varFlags == GAMEVAR_PERPLAYER)
-        var.pValues[playerNum & (MAXPLAYERS-1)] = newValue;
+        var.pValues[G_PlayerVarIndex(playerNum)] = newValue;
     else switch (varFlags & GAMEVAR_PTR_MASK)
     {
         case GAMEVAR_RAWQ16PTR:
@@ -635,7 +635,7 @@ void Gv_ResetSystemDefaults(void)
 
     for (int weaponNum = 0; weaponNum < MAX_WEAPONS; ++weaponNum)
     {
-        for (int playerNum = 0; playerNum < MAXPLAYERS; ++playerNum)
+        for (int playerNum = 0; playerNum < NNB_MAX_SLOTS; ++playerNum)
         {
             Bsprintf(aszBuf, "WEAPON%d_CLIP", weaponNum);
             aplWeaponClip[weaponNum][playerNum] = Gv_GetVarByLabel(aszBuf, 0, -1, playerNum);
@@ -832,7 +832,7 @@ static int32_t G_StaticToDynamicSound(int32_t const sound)
 #ifdef LUNATIC
 # define ADDWEAPONVAR(Weapidx, Membname) do { \
     int32_t j; \
-    for (j=0; j<MAXPLAYERS; j++) \
+    for (j=0; j<NNB_MAX_SLOTS; j++) \
         g_playerWeapon[j][Weapidx].Membname = weapondefaults[Weapidx].Membname; \
 } while (0)
 #else

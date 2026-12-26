@@ -1,4 +1,5 @@
 #pragma once
+#include "nnbslots.h"
 //
 // NNBuild: the pieces of the in-game player list (the scoreboard held on the
 // Show_Scoreboard key, Backslash by default) that are the same in Shadow
@@ -29,7 +30,7 @@
 #include "palette.h"
 #include "nnbskin.h"
 
-#define NNB_SCORE_MAXSLOTS 16
+#define NNB_SCORE_MAXSLOTS NNB_MAX_SLOTS
 #define NNB_PING_HOSTHEADLESS 1   // flags: the host has no window and does not play
 
 enum { NNB_PING_PROBE = 0, NNB_PING_ECHO = 1 };

@@ -34,6 +34,18 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "levels.h"
 #include "qav.h"
 
+// In a dedicated match slot zero has no actor. Give its unused Blood
+// sprite type and frag column to slot eight. The next type after
+// kDudePlayer8 is an enemy, so never index the dude table by slot.
+inline int playerColumn(int slot) { return slot % kMaxHumanPlayers; }
+inline int playerDudeType(int slot) { return kDudePlayer1 + playerColumn(slot); }
+inline int playerSlotFromType(int type)
+{
+    if (type == kDudePlayer1 && (gGameOptions.uNetGameFlags & kNetGameFlagDedicatedHost))
+        return kMaxHumanPlayers;
+    return type - kDudePlayer1;
+}
+
 // life modes of the player
 enum
 {
@@ -200,7 +212,7 @@ struct PLAYER
     int                 deathTime;
     int                 pwUpTime[kMaxPowerUps];
     int                 fragCount;
-    int                 fragInfo[kMaxPlayers];
+    int                 fragInfo[kMaxHumanPlayers];
     short               teamId;
     short               teamIdPal;
     int                 fraggerId;
@@ -314,7 +326,7 @@ inline bool IsTargetTeammate(PLAYER *pSourcePlayer, spritetype *pTargetSprite)
         return false;
     if (gGameOptions.nGameType == kGameTypeCoop || gGameOptions.nGameType == kGameTypeTeams)
     {
-        PLAYER *pTargetPlayer = &gPlayer[pTargetSprite->type - kDudePlayer1];
+        PLAYER *pTargetPlayer = &gPlayer[playerSlotFromType(pTargetSprite->type)];
         if (pSourcePlayer != pTargetPlayer)
         {
             if (gGameOptions.nGameType == kGameTypeCoop)
@@ -331,7 +343,7 @@ inline bool IsTargetTeammate(spritetype *pSourceSprite, spritetype *pTargetSprit
 {
     if (!IsPlayerSprite(pSourceSprite))
         return false;
-    PLAYER *pSourcePlayer = &gPlayer[pSourceSprite->type - kDudePlayer1];
+    PLAYER *pSourcePlayer = &gPlayer[playerSlotFromType(pSourceSprite->type)];
     return IsTargetTeammate(pSourcePlayer, pTargetSprite);
 }
 

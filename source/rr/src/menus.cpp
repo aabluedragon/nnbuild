@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "osdcmds.h"
 #include "nnbskin.h"
 #include "nnbimport.h"
+#include "nnbspectator.h"
 #include "nnbvideomode.h"
 #include "nnblobby.h"
 #include "savegame.h"
@@ -1457,10 +1458,13 @@ MAKE_MENU_TOP_ENTRYLINK( "Player Setup", MEF_CenterMenu, NETWORK_PLAYERSETUP, ME
 MAKE_MENU_TOP_ENTRYLINK( "Join Game", MEF_CenterMenu, NETWORK_JOINGAME, MENU_NETJOIN );
 MAKE_MENU_TOP_ENTRYLINK( "Host Game", MEF_CenterMenu, NETWORK_HOSTGAME, MENU_NETHOST );
 
+static MenuEntry_t ME_NETWORK_WATCH = MAKE_MENUENTRY(g_spectatorLabel, &MF_Redfont, &MEF_CenterMenu, &MEO_NULL, Link);
+
 static MenuEntry_t *MEL_NETWORK[] = {
     &ME_NETWORK_PLAYERSETUP,
     &ME_NETWORK_JOINGAME,
     &ME_NETWORK_HOSTGAME,
+    &ME_NETWORK_WATCH,
 };
 
 static MenuString_t MEO_PLAYER_NAME = MAKE_MENUSTRING( szPlayerName, &MF_Bluefont, MAXPLAYERNAME, 0 );
@@ -1622,6 +1626,12 @@ static MenuMenu_t M_NETJOIN = MAKE_MENUMENU("Join Network Game", &MMF_SmallOptio
 
 static void Menu_JoinEndpoint(const char *address)
 {
+    if (NNB_SpectatorSelected())
+    {
+        if (const char *why = NNB_SpectatorRequest(address))
+            G_AddUserQuote(why);
+        return;
+    }
 #ifdef __EMSCRIPTEN__
     mmulti_webrestart("join", address);
 #else
@@ -2322,6 +2332,7 @@ static void Menu_Pre(MenuID_t cm)
 
     case MENU_NETWORK:
         MenuEntry_DisableOnCondition(&ME_NETWORK_JOINGAME, g_netServer || g_netClient);
+        MenuEntry_DisableOnCondition(&ME_NETWORK_WATCH, g_netServer || g_netClient);
 #ifdef __EMSCRIPTEN__
         MenuEntry_DisableOnCondition(&ME_NETWORK_HOSTGAME, true);
 #endif
@@ -4325,6 +4336,8 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
         CONFIG_SetDefaultKeys(keydefaults);
     else if (entry == &ME_KEYBOARDSETUP_RESETCLASSIC)
         CONFIG_SetDefaultKeys(oldkeydefaults);
+    else if (entry == &ME_NETWORK_WATCH)
+        NNB_ToggleSpectator();
     else if (entry == &ME_NETWORK_JOINGAME || entry == &ME_NETJOIN_LIST)
     {
         Net_MenuRefresh();

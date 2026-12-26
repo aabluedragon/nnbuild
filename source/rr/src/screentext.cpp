@@ -1075,7 +1075,7 @@ static FORCE_INLINE int32_t text_ypos(void)
 // Aiming is local to this view. A snapshot can restore the CON quote
 // table between the hitscan and drawing the HUD. Keep the target and
 // lifetime locally and resolve the current name when the frame is drawn.
-static struct { int target; uint32_t started; } s_identified[MAXPLAYERS];
+static struct { int target; uint32_t started; } s_identified[NNB_MAX_SLOTS];
 
 void G_IdentifyPlayer(int viewer, int target)
 {
@@ -1107,7 +1107,7 @@ void G_PrintGameQuotes(int32_t snum)
         auto const &id = s_identified[snum];
         int const target = id.target - 1;
         uint32_t const elapsed = timerGetTicks() - id.started;
-        if ((unsigned)target < MAXPLAYERS && elapsed < 12000 / REALGAMETICSPERSEC &&
+        if ((unsigned)target < NNB_MAX_SLOTS && elapsed < 12000 / REALGAMETICSPERSEC &&
             g_player[target].playerquitflag && g_player[target].ps && !P_Spectates(target))
         {
             targetName = g_player[target].user_name;

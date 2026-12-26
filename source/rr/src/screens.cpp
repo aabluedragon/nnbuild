@@ -197,7 +197,7 @@ static void G_ScoreIcon(int32_t x, int32_t y, int32_t picnum, int32_t have)
 static int G_ScoreRows(int *rows, int *playing)
 {
     int const bHideHost = RR_ScoreHostHeadless();
-    int const nslots = min(g_mostConcurrentPlayers, MAXPLAYERS);
+    int const nslots = min(g_mostConcurrentPlayers, NNB_MAX_SLOTS);
     int dummy;
     return NNB_ScoreOrder(
         nslots,
@@ -211,8 +211,8 @@ static void G_ShowScores(void)
         return;
 
     int const bCoop = (g_gametypeFlags[ud.coop] & GAMETYPE_COOP) != 0;
-    int const nslots = min(g_mostConcurrentPlayers, MAXPLAYERS);
-    int rows[MAXPLAYERS], playing;
+    int const nslots = min(g_mostConcurrentPlayers, NNB_MAX_SLOTS);
+    int rows[NNB_MAX_SLOTS], playing;
     int const nrows = G_ScoreRows(rows, &playing);
     int const leftGap = nrows > playing ? 11 : 0;
 
@@ -2456,7 +2456,7 @@ static void G_DisplayMPResultsScreen(void)
     // NNBuild: the players only, filling the table from its first row and
     // column: a host without a window, which does not play, and places nobody
     // took are left out (G_ScoreRows, as on the scoreboard in the match).
-    int shown[MAXPLAYERS];
+    int shown[NNB_MAX_SLOTS];
     int const nshown = G_ScoreRows(shown, nullptr);
 
     for (i=0; i<nshown; i++)

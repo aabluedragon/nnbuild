@@ -1101,7 +1101,7 @@ void DrawScoreboard(void)
 
         // The player's colour: the tile it is taken from (InitPlayerStats),
         // made small.
-        int const nTile = kTile3571 + i;
+        int const nTile = kTile3571 + PlayerColourIndex(i);
         if (tilesiz[nTile].x > 0 && tilesiz[nTile].y > 0)
             rotatesprite((xName - 11) << 16, y << 16, divscale16(7, max<int>(tilesiz[nTile].x, tilesiz[nTile].y)), 0,
                          nTile, 0, kPalNormal, 2 | 8 | 16, 0, 0, xdim - 1, ydim - 1);

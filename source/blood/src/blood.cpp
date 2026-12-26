@@ -971,7 +971,7 @@ void StartLevel(GAMEOPTIONS *pOpt)
 
     scrLoadPLUs();
     startpos.z = getflorzofslope(startsectnum,startpos.x,startpos.y);
-    for (int i = 0; i < kMaxPlayers; i++) {
+    for (int i = 0; i < kMaxHumanPlayers; i++) {
         gStartZone[i].x = startpos.x;
         gStartZone[i].y = startpos.y;
         gStartZone[i].z = startpos.z;
@@ -980,7 +980,7 @@ void StartLevel(GAMEOPTIONS *pOpt)
 
         #ifdef NOONE_EXTENSIONS
         // Create spawn zones for players in teams mode.
-        if (gModernMap && i <= kMaxPlayers / 2) {
+        if (gModernMap && i <= kMaxHumanPlayers / 2) {
             gStartZoneTeam1[i].x = startpos.x;
             gStartZoneTeam1[i].y = startpos.y;
             gStartZoneTeam1[i].z = startpos.z;

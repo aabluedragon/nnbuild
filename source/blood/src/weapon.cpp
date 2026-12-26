@@ -1614,7 +1614,7 @@ void ThrowRemote(int, PLAYER *pPlayer)
     spritetype *pSprite = playerFireThing(pPlayer, 0, -9460, kThingArmedRemoteBomb, nSpeed);
     int nXSprite = pSprite->extra;
     XSPRITE *pXSprite = &xsprite[nXSprite];
-    pXSprite->rxID = 90+(pPlayer->pSprite->type-kDudePlayer1);
+    pXSprite->rxID = 90 + playerColumn(pPlayer->nPlayer);
     UseAmmo(pPlayer, 11, 1);
     pPlayer->throwPower = 0;
 }
@@ -1624,13 +1624,13 @@ void DropRemote(int, PLAYER *pPlayer)
     spritetype *pSprite = playerFireThing(pPlayer, 0, 0, kThingArmedRemoteBomb, 0);
     int nXSprite = pSprite->extra;
     XSPRITE *pXSprite = &xsprite[nXSprite];
-    pXSprite->rxID = 90+(pPlayer->pSprite->type-kDudePlayer1);
+    pXSprite->rxID = 90 + playerColumn(pPlayer->nPlayer);
     UseAmmo(pPlayer, 11, 1);
 }
 
 void FireRemote(int, PLAYER *pPlayer)
 {
-    evSend(0, 0, 90+(pPlayer->pSprite->type-kDudePlayer1), kCmdOn, pPlayer->nSprite);
+    evSend(0, 0, 90 + playerColumn(pPlayer->nPlayer), kCmdOn, pPlayer->nSprite);
 }
 
 #define kMaxShotgunBarrels 4
@@ -1970,7 +1970,7 @@ void FireVoodoo(int nTrigger, PLAYER *pPlayer)
         gFxShown = false;
         int nDamage = actDamageSprite(nSprite, pTarget, kDamageSpirit, 9<<4);
         if (IsPlayerSprite(pTarget))
-            WeaponLower(&gPlayer[pTarget->type-kDudePlayer1]);
+            WeaponLower(&gPlayer[playerSlotFromType(pTarget->type)]);
         UseAmmo(pPlayer, 9, nDamage/4);
         break;
     }
@@ -1993,7 +1993,7 @@ void FireVoodoo(int nTrigger, PLAYER *pPlayer)
         int nDamage = actDamageSprite(nSprite, pTarget, kDamageSpirit, 11<<4);
         if (IsPlayerSprite(pTarget))
         {
-            PLAYER *pOtherPlayer = &gPlayer[pTarget->type - kDudePlayer1];
+            PLAYER *pOtherPlayer = &gPlayer[playerSlotFromType(pTarget->type)];
             pOtherPlayer->blindEffect = 128;
         }
         UseAmmo(pPlayer, 9, nDamage/4);
@@ -2036,7 +2036,7 @@ void AltFireVoodoo(int nTrigger, PLAYER *pPlayer)
 
                         if (IsPlayerSprite(pTarget))
                         {
-                            PLAYER* pOtherPlayer = &gPlayer[pTarget->type - kDudePlayer1];
+                            PLAYER* pOtherPlayer = &gPlayer[playerSlotFromType(pTarget->type)];
                             if (!pOtherPlayer->godMode || !powerupCheck(pOtherPlayer, kPwUpDeathMask))
                                 powerupActivate(pOtherPlayer, kPwUpDeliriumShroom);
                         }
@@ -2081,7 +2081,7 @@ void AltFireVoodoo(int nTrigger, PLAYER *pPlayer)
                     UseAmmo(pPlayer, 9, nDamage);
                     if (IsPlayerSprite(pTarget))
                     {
-                        PLAYER* pOtherPlayer = &gPlayer[pTarget->type - kDudePlayer1];
+                        PLAYER* pOtherPlayer = &gPlayer[playerSlotFromType(pTarget->type)];
                         if (!pOtherPlayer->godMode || !powerupCheck(pOtherPlayer, kPwUpDeathMask))
                             powerupActivate(pOtherPlayer, kPwUpDeliriumShroom);
                     }

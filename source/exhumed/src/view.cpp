@@ -267,7 +267,7 @@ static void FinishNetworkSprites()
     if (!s_feet.valid || g_nnbAhead)
         return;
     int const marker = nPlayerFloorSprite[nLocalPlayer];
-    if ((unsigned)marker >= MAXSPRITES || sprite[marker].statnum != 0 || sprite[marker].picnum != kTile3571 + nLocalPlayer)
+    if ((unsigned)marker >= MAXSPRITES || sprite[marker].statnum != 0 || sprite[marker].picnum != kTile3571 + PlayerColourIndex(nLocalPlayer))
         return;
     bool const visible = bitmap_test(gotsector, s_feet.sectnum) && !(sprite[marker].cstat & CSTAT_SPRITE_INVISIBLE);
     int slot = -1;

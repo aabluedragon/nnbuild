@@ -20,6 +20,7 @@
 //
 // Header-only, no engine headers needed.
 #pragma once
+#include "nnbslots.h"
 #ifndef nnbsynccheck_h_
 #define nnbsynccheck_h_
 
@@ -31,7 +32,7 @@
 enum
 {
     NNB_SYNC_MAXCHECKS = 16,
-    NNB_SYNC_MAXPLAYERS = 16,
+    NNB_SYNC_MAXPLAYERS = NNB_MAX_SLOTS,
     NNB_SYNC_RING = 256,      // ticks of this machine's own values kept
     NNB_SYNC_EARLY = 64,      // ticks a player may be ahead of this machine
 };

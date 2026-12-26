@@ -29,6 +29,7 @@
 #include "engine.h"
 #include "menu.h"
 #include "nnbnet.h"
+#include "nnbspectator.h"
 #include "config.h"      // gamefunc_* controller action IDs
 #include "sound.h"
 #include "names.h"
@@ -2885,6 +2886,7 @@ int KexMenu_Main(int bInLevelMenus)
     {
         HandleAsync();
         OSD_DispatchQueued();
+        if (NNB_SpectatorPending()) return 0;
 
         KexMenu_Backdrop();
 
@@ -2962,7 +2964,7 @@ int KexMenu_Main(int bInLevelMenus)
                     MySetView(nViewLeft, nViewTop, nViewRight, nViewBottom);
                     return 2;
                 }
-                case kKexMultiplayer: menu_Multiplayer(); break;
+                case kKexMultiplayer: menu_Multiplayer(); if (NNB_SpectatorPending()) return 0; break;
                 case kKexOptions:  KexMenu_Options(); break;
                 case kKexCredits:
                     playMusicFile("music/credu1.ogg", true);
@@ -3014,6 +3016,7 @@ static int KexMenu_Pause(void)
     {
         HandleAsync();
         OSD_DispatchQueued();
+        if (NNB_SpectatorPending()) return 0;
 
         int const top = KexMenu_PanelTop(count);
         KexMenu_Frame(top, count);
@@ -3049,7 +3052,7 @@ static int KexMenu_Pause(void)
             switch (sel == count - 1 ? kKexPauseQuit : sel)
             {
                 case kKexPauseResume: return -1;
-                case kKexPauseMulti: menu_Multiplayer(); break;
+                case kKexPauseMulti: menu_Multiplayer(); if (NNB_SpectatorPending()) return 0; break;
                 case kKexPauseOptions: KexMenu_Options(); break;
                 case kKexPauseReload:
                     if (KexCheckpoint_HasCheckpoint()

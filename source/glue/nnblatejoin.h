@@ -14,6 +14,7 @@
 //
 // Header-only, no engine headers needed.
 #pragma once
+#include "nnbslots.h"
 #ifndef nnblatejoin_h_
 #define nnblatejoin_h_
 
@@ -24,7 +25,7 @@
 # include "nnbwebjoin.h"
 #endif
 
-enum { NNB_LJ_MAXPLAYERS = 16 };
+enum { NNB_LJ_MAXPLAYERS = NNB_MAX_SLOTS };
 
 // ---------------------------------------------------------------------------
 // Saying something again until it is answered, and giving up.

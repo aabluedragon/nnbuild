@@ -12,6 +12,9 @@
 #           match after REJOIN_WAIT seconds (15 by default, 0 to restart
 #           before the server would normally time out the old client).
 #           Check both sessions. SECS applies separately to each session.
+#   spectator  optional. Join an empty dedicated server as a viewer,
+#             then use its playable place and reject an excess viewer.
+#             FULL_ROOM=1 also fills every human and spectator place.
 #   queue   optional. Fill a one-player dedicated match and wait for two
 #           clients to be admitted in order as players leave (mmulti games).
 #   update  optional, Linux. Test a private server copy against a local
@@ -96,14 +99,14 @@ games=""; modes=""
 for a in "$@"; do
     case $a in
         duke|sw|blood|rr|exhumed|ionfury|nam|ww2gi) games="$games $a";;
-        clean|rejoin|once|every|behind|off|queue|shutdown|update|skins) modes="$modes $a";;
+        clean|rejoin|once|every|behind|off|queue|shutdown|update|skins|spectator) modes="$modes $a";;
         *) echo "unknown: $a"; exit 2;;
     esac
 done
 games="${games:- duke sw blood rr exhumed}"
 modes="${modes:- clean once every behind off}"
-if [[ " $games " == *" sw "* && "$OTHERS" -gt 2 && ! -f "${NNB_SW_FULL:-}/SW.GRP" ]]; then
-    echo "For more than three Shadow Warrior clients set NNB_SW_FULL to the registered game folder"
+if [[ " $games " == *" sw "* && "$OTHERS" -gt 3 && ! -f "${NNB_SW_FULL:-}/SW.GRP" ]]; then
+    echo "For more than four Shadow Warrior clients set NNB_SW_FULL to the registered game folder"
     exit 2
 fi
 fail=0
@@ -214,6 +217,46 @@ check_slots() (
     server=$pid
     expect host 'bound UDP port|hosting [0-9]+ player slots|Starting the match with'
     sleep 2
+    if [[ $mode == spectator ]]; then
+        local viewers=1 players=1 capacity=$((slots - 1)) i arg
+        local watch=() processes=()
+        # Redneck takes sixteen remote players, even without /n0:...
+        if [[ $g == rr ]]; then capacity=16; fi
+        if [[ ${FULL_ROOM:-0} == 1 ]]; then players=$capacity; viewers=$capacity; fi
+        join_cmd FIRST $((port + 1)) "$port"
+        for arg in "${join[@]}"; do
+            case "$arg" in -net|-client|-connect|-name) break;; esac
+            watch+=("$arg")
+        done
+        watch+=(--spectator "127.0.0.1:$port")
+        launch viewer1 "$B" -usecwd "${ma[@]}" "${watch[@]}"
+        processes+=("$pid")
+        expect viewer1 'Spectator waiting for players'
+        expect host "Spectator connected [(]1/$capacity[)]"
+        if grep -aq 'Spectator synchronized' "$T/viewer1/out.txt"; then exit 1; fi
+        for ((i=1; i<=players; i++)); do
+            join_cmd "PLAY$i" $((port + i)) "$port"
+            launch "play$i" "$B" -usecwd "${ma[@]}" "${join[@]}"
+            processes+=("$pid")
+            expect "play$i" "$entered"
+            expect viewer1 '[Ss]pectating PLAY1'
+        done
+        for ((i=2; i<=viewers; i++)); do
+            launch "viewer$i" "$B" -usecwd "${ma[@]}" "${watch[@]}"
+            processes+=("$pid")
+            expect "viewer$i" '[Ss]pectating PLAY1'
+        done
+        if [[ $viewers == "$capacity" ]]; then
+            launch extra "$B" -usecwd "${ma[@]}" "${watch[@]}"
+            expect extra 'all spectator slots are in use'
+        fi
+        sleep 3
+        for pid in "$server" "${processes[@]}"; do kill -0 "$pid" || exit 1; done
+        if grep -aqE 'Refreshing spectator|Cannot spectate|[1-9][0-9]* ticks (of players )?differed' "$T"/{play,viewer}[0-9]*/out.txt; then exit 1; fi
+        if grep -aqE "$entered" "$T"/viewer*/out.txt; then exit 1; fi
+        if grep -aq 'Spectator disconnected' "$T/host/out.txt"; then exit 1; fi
+        exit 0
+    fi
     if [[ $mode == shutdown && $stop == midjoin ]]; then
         # Give the first client a real transfer window and keep its UDP
         # endpoint across restarts, including games that pick a random port.
@@ -497,7 +540,16 @@ run() {   # <game> <mode>
     # background player before starting the measured session.
     local slots=$((OTHERS + 2)) stagger=$((6 * OTHERS))
     if [ "$slots" -lt 4 ]; then slots=4; fi
-    if [[ $mode == queue || $mode == shutdown ]]; then
+    if [[ $mode == spectator ]]; then
+        slots=2
+        if [[ ${FULL_ROOM:-0} == 1 ]]; then
+            case $g in
+                sw) slots=5;;
+                rr) slots=17;;
+                *) slots=9;;
+            esac
+        fi
+    elif [[ $mode == queue || $mode == shutdown ]]; then
         slots=2
         if [[ $mode == shutdown && ( ${STOP:-} == gather || ${STOP:-} == rotate || ${STOP:-} == kicks || ${STOP:-} == transfer ) ]]; then slots=4; fi
     elif [[ $mode != update && $mode != skins && -n $LINK ]]; then
@@ -552,7 +604,7 @@ run() {   # <game> <mode>
             fi
             host=(--game exhumed --skip-menu --headless -name HOST --startnow --latejoin "${initial[@]}" -net /p$port /n0:$slots);;
     esac
-    if [[ $mode == queue || $mode == shutdown ]]; then
+    if [[ $mode == queue || $mode == shutdown || $mode == spectator ]]; then
         if check_slots; then echo "PASS $g $mode ($T)"
         else echo "FAIL $g $mode ($T)"; fail=1; fi
         return

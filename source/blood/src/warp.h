@@ -27,7 +27,7 @@ struct ZONE {
     int x, y, z;
     short sectnum, ang;
 };
-extern ZONE gStartZone[kMaxPlayers];
+extern ZONE gStartZone[kMaxHumanPlayers];
 
 void warpInit(void);
 int CheckLink(spritetype *pSprite);

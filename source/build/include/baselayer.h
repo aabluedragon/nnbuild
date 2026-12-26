@@ -250,6 +250,8 @@ extern int32_t (*g_mousePointerWanted)(void);
 bool mouseMenuActive(void);
 void mouseMenuButton(int state); // 1 down, 0 up, -1 cancel
 bool mouseMenuClick(vec2_t *down, vec2_t *up);
+// For full-width overlays drawn in xdim by ydim pixels.
+bool mouseMenuClickPixels(vec2_t *down, vec2_t *up);
 bool mouseMenuOrigin(vec2_t *down);
 // Set by the game: writes its settings now (the web page asks for it when the
 // page is hidden or closed: a browser tab is closed, never quit).

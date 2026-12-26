@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "pragmas.h"
 #ifndef NETCODE_DISABLE
 #include "enet.h"
+#include "nnbspectator.h"
 #include "enet_webnet.h"     // players in web browsers join through the same socket
 #endif
 #include "compat.h"
@@ -95,9 +96,9 @@ static void netUseHostPacketMode(PACKETMODE mode)
 }
 ClockTicks gNetFifoClock = 0;
 int gNetFifoTail = 0;
-int gNetFifoHead[8];
+int gNetFifoHead[kMaxPlayers];
 int gNetFifoMasterTail = 0;
-GINPUT gFifoInput[256][8];
+GINPUT gFifoInput[256][kMaxPlayers];
 
 // ---------------------------------------------------------------------------
 // NNBuild: async netplay (glue/nnbasync.h): the host never waits for a player.
@@ -106,9 +107,9 @@ int gNetAsyncChoice = 1;
 // Host, for each player: its input numbering and lead, its newest input (what
 // a stand-in repeats), and what its late inputs did that no tick took yet.
 // (An input travels whole, not as a change, so nothing more is kept.)
-static nnb_asyncin_t s_asyncIn[8];
-static GINPUT s_asyncInLast[8], s_asyncInCarry[8];
-static nnb_asyncbase_t s_asyncBase[8];   // what each tick's stand-in had (glue/nnbasync.h)
+static nnb_asyncin_t s_asyncIn[kMaxPlayers];
+static GINPUT s_asyncInLast[kMaxPlayers], s_asyncInCarry[kMaxPlayers];
+static nnb_asyncbase_t s_asyncBase[kMaxPlayers];   // what each tick's stand-in had (glue/nnbasync.h)
 // Player: the host's reports of how early our inputs arrive, for our clock.
 static nnb_asyncclock_t s_asyncClock;
 // Player: its turning and walking the match has yet to use (glue/nnbasync.h).
@@ -259,7 +260,7 @@ static void netRewindReset(void);
 // the state of the match loaded when a player joins).
 void netAsyncReset(void)
 {
-    for (int p = 0; p < 8; p++)
+    for (int p = 0; p < kMaxPlayers; p++)
     {
         NNB_AsyncInReset(&s_asyncIn[p]);
         s_asyncInLast[p] = s_asyncInCarry[p] = {};
@@ -289,8 +290,8 @@ nnb_lag_t gNetLag = { 1 };   // NNBuild: the buffer and clock of the lockstep lo
 unsigned int gChecksum[4];
 nnb_synccheck_t gBloodSync;   // glue/nnbsynccheck.h
 int gInitialNetPlayers = 0;
-PlayerActivity gPlayerActivity[8];
-int gPlayerReady[8];
+PlayerActivity gPlayerActivity[kMaxPlayers];
+int gPlayerReady[kMaxPlayers];
 bool bNoResend = true;
 bool gRobust = false;
 bool bOutOfSync = false;
@@ -319,7 +320,8 @@ char gNetAddress[48];
 int gNetPort = kNetDefaultPort;
 int gNetPortLocal = -1;
 
-const short kNetVersion = 0x251;   // 0x251: --zeroping's projectiles and environment (glue/nnbzpfields.h): the host's choice rides in every input (SYNCFLAGS::zpMatch)
+const short kNetVersion = 0x252;   // 0x252: nine network slots for a dedicated eight-player Bloodbath
+                                   // 0x251: --zeroping's projectiles and environment (glue/nnbzpfields.h): the host's choice rides in every input (SYNCFLAGS::zpMatch)
                                    // 0x250: a dedicated host's slot has no player sprite
                                    // 0x24f: lag compensation (glue/nnbrewind.h): four bits of every input say how old the view was, and every computer acts on them;
                                    // 0x24e: the state stream (glue/nnbstream.h): a third enet channel, and DONE also answers a key;
@@ -694,7 +696,7 @@ static const char *const s_syncNames[4] = { "random numbers", "player data", "pl
 static void netSyncReport(nnb_synccheck_t *sc, int nCheck, int nPlayer, int32_t nFrame, uint32_t, uint32_t)
 {
     LOG_F(ERROR, "Game out of sync: player %d (%s) differs from this machine (player %d) at frame %d: %s",
-          nPlayer, (unsigned)nPlayer < 8 ? gProfile[nPlayer].name : "?", myconnectindex, nFrame, sc->names[nCheck]);
+          nPlayer, (unsigned)nPlayer < kMaxPlayers ? gProfile[nPlayer].name : "?", myconnectindex, nFrame, sc->names[nCheck]);
     if (gPacketMode == PACKETMODE_1)
         return;
     char buffer[80];
@@ -3941,7 +3943,7 @@ void netInitialize(bool bConsole)
         ENetEvent event;
         gNetENetAddress.host = ENET_HOST_ANY;
         gNetENetAddress.port = gNetPort;
-        gNetENetServer = enet_host_create(&gNetENetAddress, 8, BLOOD_ENET_CHANNEL_MAX, 0, 0);
+        gNetENetServer = enet_host_create(&gNetENetAddress, 2 * kMaxPlayers + 2, BLOOD_ENET_CHANNEL_MAX, 0, 0);
         if (!gNetENetServer)
         {
             LOG_F(ERROR, "An error occurred while trying to create an ENet server host.");
@@ -3955,6 +3957,7 @@ void netInitialize(bool bConsole)
         // NNBuild: -server gives the player slots. A host that lets players into a
         // running match does not wait until they are all taken: --startnow waits
         // for nobody, --latejoin for one other player.
+        gNetPlayers = min(gNetPlayers, kMaxHumanPlayers + (g_forceHeadless != 0));
         gNetMaxPlayers = gNetPlayers;
         memset(&s_heard, 0, sizeof(s_heard));
         s_heardCheck = 0;
@@ -3998,6 +4001,8 @@ void netInitialize(bool bConsole)
             enet_poll_server_idle(gNetENetServer);
             if (enet_host_check_events(gNetENetServer, &event) > 0)
             {
+                if (NNB_SpectatorEvent(event, NNB_PlayableSlots(gNetMaxPlayers, g_forceHeadless)))
+                    continue;
                 switch (event.type)
                 {
                 case ENET_EVENT_TYPE_CONNECT:
@@ -4089,7 +4094,7 @@ void netInitialize(bool bConsole)
         // Optional suffix. Older peers read only the original roster.
         NNB_Put8(&w, gPacketMode);
         ENetPacket *pEPacket = enet_packet_create(packet, w.len, ENET_PACKET_FLAG_RELIABLE);
-        enet_host_broadcast(gNetENetServer, BLOOD_ENET_SERVICE, pEPacket);
+        NNB_BroadcastPlayers(gNetENetServer, BLOOD_ENET_SERVICE, pEPacket);
         //enet_packet_destroy(pEPacket);
         
         enet_host_service(gNetENetServer, NULL, 0);
@@ -4345,6 +4350,7 @@ void netDeinitialize(void)
         if (gNetENetServer)
         {
             netServerDisconnect();
+            NNB_SpectatorReset();
             enet_webnet_detach();
             enet_host_destroy(gNetENetServer);
         }
@@ -4498,6 +4504,8 @@ void netUpdate(void)
         }
         while (enet_host_check_events(gNetENetServer, &event) > 0)
         {
+            if (NNB_SpectatorEvent(event, NNB_PlayableSlots(gNetMaxPlayers, g_forceHeadless)))
+                continue;
             switch (event.type)
             {
             case ENET_EVENT_TYPE_CONNECT: // NNBuild: somebody connects after the host has stopped waiting for players

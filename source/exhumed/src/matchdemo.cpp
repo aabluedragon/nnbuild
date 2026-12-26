@@ -95,9 +95,14 @@ struct ExDemoRecord
     uint8_t *state(int32_t *size) { return ExNet_DemoState(size); }
     bool anybody()
     {
+        if (!ExNet_Enabled())
+            return nTotalPlayers > 0;
         for (int p = 0; p < nTotalPlayers; p++)
-            if (!ExNet_PlayerSpectates(p))
+        {
+            int const status = ExNet_ScorePlayerState(p);
+            if (status == EXNET_SCORE_PLAYING || status == EXNET_SCORE_HOST)
                 return true;
+        }
         return false;
     }
     const char *gamegroup() { return G_GrpFile(); }
@@ -106,11 +111,11 @@ struct ExDemoRecord
 
 void ExDemo_TickBegin(void)
 {
-    if (ExDemo_Watching() || bPlayback || (!g_nnbDemoRecord[0] && !NNB_DemoRecording(&s_demoRec)))
+    if (ExDemo_Watching() || bPlayback || (!g_nnbDemoRecord[0] && !NNB_SpectatorHosting() && !NNB_DemoRecording(&s_demoRec)))
         return;
     ExDemoRecord g;
     NNB_DemoRecTick(&s_demoRec, g, DEMO_TICKS_A_SECOND);
-    if (NNB_DemoRecording(&s_demoRec))
+    if (NNB_SpectatorHosting() || NNB_DemoRecording(&s_demoRec))
         NNB_DemoRecInputs(&s_demoRec, g);
 }
 
@@ -153,7 +158,7 @@ struct ExDemoWatch
         if (NNB_DemoHeadGet(in.head, "game") != rec.id())
             return "it is of another game";
         ExDemo_Stop();
-        pov = atoi(NNB_DemoHeadGet(in.head, "pov").c_str()) & (kMaxPlayers - 1);
+        pov = clamp(atoi(NNB_DemoHeadGet(in.head, "pov").c_str()), 0, kMaxPlayers - 1);
         zeroPing = g_nnbZeroPing;
         g_nnbZeroPing = 0;
         Bmemcpy(lives, nPlayerLives, sizeof(lives));
@@ -172,10 +177,12 @@ struct ExDemoWatch
         return nullptr;
     }
 
-    void roster(const uint8_t *data, int32_t size)
+    bool roster(const uint8_t *data, int32_t size)
     {
-        ExNet_DemoRosterRead(data, size);
+        if (!ExNet_DemoRosterRead(data, size))
+            return false;
         look();
+        return true;
     }
 
     static bool playing(int p)

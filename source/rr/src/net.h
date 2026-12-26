@@ -31,12 +31,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "enet.h"
 #include "enet_webnet.h"   // players in web browsers join through the same socket
+#include "nnbslots.h"
 #include "nnbpacket.h"     // NNBuild: every message is written and read with this (glue/nnbpacket.h)
 
 // net packet specification/compatibility version
 // 2: NNBuild, joining a running match (larger sync records, the players of a
 //    new game named in its packet, a player's settings in the first packet)
-#define NETVERSION   12   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
+// 13 uses 32-bit rosters and allows all sixteen places on a headless server.
+#define NETVERSION   13   // 3: the shared file transfer (glue/nnbxfer.h); 4: the state of a running match in pieces;
                           // 5: that state in the container every game shares (glue/nnbstate.h), messages by glue/nnbpacket.h
                           // 6: whether the host only watches, in the new game and in that state (g_netHostSpectates)
                           // 7: async netplay (glue/nnbasync.h): the host's choice in the new game and that state
@@ -247,7 +249,7 @@ typedef struct
     int8_t ffire;
     int8_t noexits;
     int8_t coop;
-    uint8_t roster[2];  // NNBuild: the slots of the players in this game, one bit each
+    uint32_t roster;     // NNBuild: the slots of the players in this game, one bit each
     int8_t hostspectates;  // NNBuild: the host has no window and only watches (g_netHostSpectates)
     int8_t async;          // NNBuild: async netplay (g_netAsyncMode, glue/nnbasync.h)
 } newgame_t;

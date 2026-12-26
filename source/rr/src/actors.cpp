@@ -3281,7 +3281,7 @@ ACTOR_STATIC void G_MoveWeapons(void)
 void A_ProjectileCatchUp(int const spriteNum, int const playerNum)
 {
     NNB_AheadFired(spriteNum);   // (in a run ahead too)
-    if (ud.multimode < 2 || g_nnbAhead || (unsigned)playerNum >= MAXPLAYERS || (unsigned)spriteNum >= MAXSPRITES
+    if (ud.multimode < 2 || g_nnbAhead || (unsigned)playerNum >= NNB_MAX_SLOTS || (unsigned)spriteNum >= MAXSPRITES
         || sprite[spriteNum].statnum != STAT_PROJECTILE)
         return;
     input_t const &in = *g_player[playerNum].inputBits;
@@ -3300,7 +3300,7 @@ void A_ProjectileCatchUp(int const spriteNum, int const playerNum)
             path[pathCount++] = { sprite[spriteNum].x, sprite[spriteNum].y, sprite[spriteNum].z, sprite[spriteNum].sectnum, 0 };
     };
     record();
-    net_rewound_t rewound[MAXPLAYERS];
+    net_rewound_t rewound[NNB_MAX_SLOTS];
     int numRewound = 0;
     int const hitAt = NNB_FfMove(
         tick, steps, [&](int32_t at) { numRewound = Net_RewindOthersAt(playerNum, at, rewound); },

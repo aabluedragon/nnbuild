@@ -20,6 +20,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 */
 //-------------------------------------------------------------------------
 
+#include "nnbspectator.h"
 #include "duke3d.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbconmove.h"    // NNBuild: and move as the match's would
@@ -364,7 +365,7 @@ static int GetAutoAimAng(int spriteNum, int playerNum, int projecTile, int zAdju
     int returnSprite = -1;
     int aimang;
 
-    Bassert((unsigned)playerNum < MAXPLAYERS);
+    Bassert((unsigned)playerNum < NNB_MAX_SLOTS);
 
     if (projecTile == DN64TILE2606)
         aimang = 192;
@@ -1892,7 +1893,7 @@ static void Proj_HideShown(int const playerNum, bool const blood, int const a, i
         NNB_AheadHitscanImpact(a, b);
         return;
     }
-    if ((unsigned)playerNum >= MAXPLAYERS || !P_WeaponIsShown(playerNum) || !NNB_ZpMatchHit(movefifoplc - 1, blood))
+    if ((unsigned)playerNum >= NNB_MAX_SLOTS || !P_WeaponIsShown(playerNum) || !NNB_ZpMatchHit(movefifoplc - 1, blood))
         return;
     NNB_ZpHide(a);
     NNB_ZpHide(b);
@@ -1910,11 +1911,11 @@ int A_Shoot(int const spriteNum, int projecTile)
     spritetype const *const pSprite   = &sprite[spriteNum];
     if ((unsigned)pSprite->sectnum >= (unsigned)numsectors || (unsigned)pSprite->picnum >= MAXTILES)
         return -1;
-    if (pSprite->picnum == APLAYER && ((unsigned)pSprite->yvel >= MAXPLAYERS || !g_player[pSprite->yvel].ps))
+    if (pSprite->picnum == APLAYER && ((unsigned)pSprite->yvel >= NNB_MAX_SLOTS || !g_player[pSprite->yvel].ps))
         return -1;
     int const               playerNum = (pSprite->picnum == APLAYER) ? P_GetP(pSprite) : -1;
 
-    if (ud.multimode < 2 || (unsigned)playerNum >= MAXPLAYERS || g_player[playerNum].ps->i != spriteNum || !A_ShotHitsAtOnce(projecTile))
+    if (ud.multimode < 2 || (unsigned)playerNum >= NNB_MAX_SLOTS || g_player[playerNum].ps->i != spriteNum || !A_ShotHitsAtOnce(projecTile))
     {
         if (g_weaponAhead)
             return -1;
@@ -1924,7 +1925,7 @@ int A_Shoot(int const spriteNum, int projecTile)
         return ret;
     }
 
-    net_rewound_t rewound[MAXPLAYERS];
+    net_rewound_t rewound[NNB_MAX_SLOTS];
 
     // --zeroping: run ahead of the match the shot is shown, and then it is not
     // news when the match plays it.
@@ -1990,7 +1991,7 @@ int A_Shoot(int const spriteNum, int projecTile)
     if (nearSprite >= 0)
         offBack = aimOff(nearSprite);
 
-    int32_t before[MAXPLAYERS];
+    int32_t before[NNB_MAX_SLOTS];
     for (int TRAVERSE_CONNECT(q))
         before[q] = (unsigned)g_player[q].ps->i < MAXSPRITES ? actor[g_player[q].ps->i].extra : -1;
 
@@ -5946,7 +5947,7 @@ void P_FragPlayer(int playerNum)
         //    B_BUF32(&packbuf[4], ticrandomseed);
         //    packbuf[8] = myconnectindex;
         //
-        //    enet_host_broadcast(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, 9, ENET_PACKET_FLAG_RELIABLE));
+        //    NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(packbuf, 9, ENET_PACKET_FLAG_RELIABLE));
         //}
 #endif
     }

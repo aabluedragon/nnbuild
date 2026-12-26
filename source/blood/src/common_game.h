@@ -76,7 +76,6 @@ void _consoleSysMsg(const char* pMessage, ...);
 
 #define kMaxTiles MAXTILES
 #define kMaxStatus MAXSTATUS
-#define kMaxPlayers 8
 #define kMaxViewSprites maxspritesonscreen
 
 #define kMaxVoxels MAXVOXELS

@@ -22,6 +22,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #ifndef gamevars_h_
 #define gamevars_h_
+#include "nnbslots.h"
+
+// Slot 16 is a real player on a dedicated host. Keep legacy script
+// wrapping for indices outside the expanded slot table.
+static inline int G_PlayerVarIndex(int player)
+{
+    return (unsigned)player < NNB_MAX_SLOTS ? player : (player & 15);
+}
 
 #define MAXGAMEVARS 2048 // must be a power of two
 #define MAXVARLABEL 26
@@ -127,7 +135,7 @@ void Gv_FinalizeWeaponDefaults(void);
                 var.global operator operand;                                                           \
                 break;                                                                                 \
             case GAMEVAR_PERPLAYER:                                                                    \
-                var.pValues[vm.playerNum & (MAXPLAYERS-1)] operator operand;                           \
+                var.pValues[G_PlayerVarIndex(vm.playerNum)] operator operand;                           \
                 break;                                                                                 \
             case GAMEVAR_PERACTOR:                                                                     \
                 var.pValues[vm.spriteNum & (MAXSPRITES-1)] operator operand;                           \

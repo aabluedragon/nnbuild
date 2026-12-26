@@ -2912,6 +2912,8 @@ MENU:
     SavePosition = -1;
     ExWeb_HoldMouse(false);
     nMenu = menu_Menu(0);
+    if (g_nnbDemoPlay[0] && !ExNet_Enabled())
+        goto MENU;
 
     // NNBuild: in Kex mode a new game means the remaster's campaign, not
     // the original game's LEV1. The level comes from the overworld the menu

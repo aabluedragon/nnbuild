@@ -67,8 +67,15 @@ Multiplayer menu uses.
 | [`cl_joysmoothing`](#cl_joysmoothing) | Each player | Smooth the controller. |
 | [`cl_swapjoysticks`](#cl_swapjoysticks) | Each player | Swap the two controller sticks. |
 | [`wt_commentary`](#wt_commentary) | Each player | World Tour developer commentary. |
+| [`spectate`](#watch-a-server) | Anyone, in every game | Follow an active player on a live server. |
 | [`record`, `stoprecord`](#demos) | Anyone, in every game | Record the matches as demos. |
 | [`demos`, `playdemo`](#demos) | Anyone, in every game | List the demos, and watch one. |
+
+## Watch a server
+
+Enter `spectate host:port` at the main menu in any game to
+[watch live](../multiplayer/playing-online.md#watch-a-live-match).
+Use the arrow keys to change views and Esc to leave.
 
 ## Demos
 

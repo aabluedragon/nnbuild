@@ -30,6 +30,7 @@
 #include "common.h"
 #include "nnbdemofeed.h"
 #include "nnbdemolive.h"
+#include "nnbspectator.h"
 #include "update.h"
 #include "../../glue/nnbdefaults.h"
 #include "timer.h"
@@ -2236,7 +2237,7 @@ static char const * const *gs_demoArgs(int argc, char const * const *argv, int *
 {
     std::string path;
     std::vector<std::string> args;
-    bool haveGame = false, net = false;
+    bool haveGame = false, net = false, multiplayer = false;
     for (int i = 0; i < argc; ++i)
     {
         char const *inlineValue = NULL;
@@ -2249,10 +2250,24 @@ static char const * const *gs_demoArgs(int argc, char const * const *argv, int *
             net = true;                // (what follows it is the network code's)
         if (gs_option(argv[i], "--update", "-update", NULL, NULL))
             continue;                  // (has been done: gs_updateArgs)
+        multiplayer |= gs_option(argv[i], "--connect", "-connect", nullptr, &inlineValue) ||
+                       gs_option(argv[i], "--client", "-client", nullptr, &inlineValue) ||
+                       gs_option(argv[i], "--server", "-server", nullptr, &inlineValue) ||
+                       gs_option(argv[i], "--host", "-host", nullptr, &inlineValue) ||
+                       gs_option(argv[i], "--dedicated", "-dedicated", nullptr, &inlineValue);
         if (NNB_DemoOption(argc, argv, &i, &path, net))
             continue;
         haveGame |= gs_gameOption(argv[i], &inlineValue) != 0;
         args.push_back(argv[i]);
+    }
+    if (NNB_SpectatorPending())
+    {
+        if (net || multiplayer || !path.empty())
+        {
+            LOG_F(ERROR, "Use --spectator host:port on its own, without a player connection or demo.");
+            exit(EXIT_FAILURE);
+        }
+        args.push_back("--skip-menu");
     }
     if (!path.empty())
     {

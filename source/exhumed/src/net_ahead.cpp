@@ -63,7 +63,7 @@ static bool Ahead_MayShow(int i)
 {
     // The local floor marker is part of the player view. Showing the
     // comparison run's copy here can put a second circle in front of it.
-    if (i == nPlayerFloorSprite[nLocalPlayer] && sprite[i].statnum == 0 && sprite[i].picnum == kTile3571 + nLocalPlayer)
+    if (i == nPlayerFloorSprite[nLocalPlayer] && sprite[i].statnum == 0 && sprite[i].picnum == kTile3571 + PlayerColourIndex(nLocalPlayer))
         return false;
     if (sprite[i].statnum != 100)
         return true;

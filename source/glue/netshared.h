@@ -19,6 +19,7 @@
 // linker symbols and each game keeps its own thin transport glue.
 //
 #include "compat.h"
+#include "nnbendpoint.h"
 #include "nnbdefaults.h"   // NNB_DEFAULT_MASTERSERVER, the public lobby
 #include "nnblobby.h"      // what a match says about itself in the lobby
 #include "timer.h"
@@ -87,51 +88,6 @@ struct nnb_msjoin_t
 // The UDP port a player's game uses after joining from a server list; the list
 // screen asks the server from the same port first. Matches Duke's NET_JOIN_PORT.
 #define NNB_JOIN_PORT 23530
-
-// Read a hostname, IPv4 address, or IPv6 address with an optional port.
-static inline bool NNB_ParseEndpoint(const char *text, char *host, size_t capacity, int &port)
-{
-    const char *first = text;
-    const char *last = first + Bstrlen(first);
-    const char *portText = nullptr;
-    if (*first == '[')
-    {
-        last = Bstrchr(++first, ']');
-        if (!last || (last[1] && last[1] != ':'))
-            return false;
-        if (last[1] == ':')
-            portText = last + 2;
-    }
-    else if (const char *colon = Bstrchr(first, ':'))
-    {
-        if (!Bstrchr(colon + 1, ':'))
-        {
-            last = colon;
-            portText = colon + 1;
-        }
-    }
-
-    const size_t length = last - first;
-    if (!length || length >= capacity || *first == '-')
-        return false;
-    for (const char *p = first; p < last; ++p)
-        if (!(*p >= 'a' && *p <= 'z') && !(*p >= 'A' && *p <= 'Z') &&
-            !(*p >= '0' && *p <= '9') && !Bstrchr("._-:%", *p))
-            return false;
-    if (portText)
-    {
-        const size_t digits = strspn(portText, "0123456789");
-        if (!digits || digits > 5 || portText[digits])
-            return false;
-        const int parsed = Batoi(portText);
-        if (parsed < 1 || parsed > 65535)
-            return false;
-        port = parsed;
-    }
-    Bmemcpy(host, first, length);
-    host[length] = 0;
-    return true;
-}
 
 // FNV-1a over the file bytes; must match Duke's masterserver/file-transfer CRC.
 static inline uint32_t NNB_FileCrc(const char *data, int len)

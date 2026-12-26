@@ -26,6 +26,11 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "mmulti.h"
 #include "controls.h"
 
+// The game has eight player types. A dedicated server also needs an
+// addressable slot for the coordinator, which has no sprite.
+constexpr int kMaxHumanPlayers = 8;
+constexpr int kMaxPlayers = kMaxHumanPlayers + 1;
+
 enum PACKETMODE {
     PACKETMODE_0 = 0,
     PACKETMODE_1,
@@ -46,17 +51,17 @@ extern bool gStartNewGame;
 extern PACKETMODE gPacketMode;
 extern ClockTicks gNetFifoClock;
 extern int gNetFifoTail;
-extern int gNetFifoHead[8];
+extern int gNetFifoHead[kMaxPlayers];
 extern int gNetFifoMasterTail;
-extern GINPUT gFifoInput[256][8];
+extern GINPUT gFifoInput[256][kMaxPlayers];
 #include "nnblockstep.h"
 #include "nnbasync.h"   // NNBuild: async netplay, the host never waits (every game)
 extern nnb_lag_t gNetLag;
 extern unsigned int gChecksum[4];
 extern int gInitialNetPlayers;
 enum PlayerActivity : uint8_t { kActivityNone, kActivityTyping, kActivityMenu };
-extern PlayerActivity gPlayerActivity[8];
-extern int gPlayerReady[8];
+extern PlayerActivity gPlayerActivity[kMaxPlayers];
+extern int gPlayerReady[kMaxPlayers];
 extern bool bNoResend;
 extern bool gRobust;
 extern bool bOutOfSync;

@@ -20,6 +20,7 @@
 #define __nnbnet_h__
 
 #include "compat.h"
+#include "player.h"
 struct PlayerInput;
 
 // ---- command line / setup (called from Exhumed_app_main's arg parser) -------
@@ -110,7 +111,7 @@ struct exnet_rewindshot_t
     exnet_rewound_t list[EXNET_REWOUND_MAX];
     int n, players;
     int log, player, what, age, nearDist, nearSeen, offNow, offBack;
-    int health[8];
+    int health[kMaxPlayers];
 };
 void ExNet_RewindShotBegin(exnet_rewindshot_t *shot, int nPlayer, int since, int what, int32_t x, int32_t y, int32_t z, int sect, int ang);
 void ExNet_RewindShotBack(exnet_rewindshot_t *shot);

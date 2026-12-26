@@ -20,6 +20,7 @@
 #include "mmulti.h"
 #include "osd.h"
 #include "enet.h"
+#include "nnbspectator.h"
 #include "enet_budget.h"
 #include "enet_webnet.h"
 #include "webnet.h"
@@ -269,8 +270,8 @@ int webclient_enet_read(void *data, int capacity)
 // ---------------------------------------------------------------------------
 
 int networkmode = -1;
-int myconnectindex, numplayers;
-int connecthead, connectpoint2[MAXPLAYERS];
+int myconnectindex, numplayers, mmulti_dedicated;
+int connecthead, connectpoint2[NNB_MAX_SLOTS];
 char syncstate = 0;
 int natfree;   // -stun: a peer-to-peer player may come from another port than listed
 
@@ -300,12 +301,11 @@ enum { NET_GAME, NET_SNAPSHOTS, NET_KEYS, NET_CHANNELS };
 // IPv6. 1200 fits the smallest MTU an IPv6 path may have (1280) with room for
 // the IP and UDP headers and a tunnel's own. enet cuts a larger message into
 // pieces of this size itself. (The web build keeps to 1099: enet.h.)
-#define NET_MTU       1200
 
 enum { MSG_GAME = 0, MSG_CONTROL = 1 };
 enum
 {
-    CTRL_ASSIGN = 0xab, // host -> player: [CTRL_ASSIGN][slot][player count][protocol]
+    CTRL_ASSIGN = 0xab, // host -> player: [CTRL_ASSIGN][slot][slot count][protocol][dedicated]
     CTRL_QUEUE = 0xac,  // full host -> player: [CTRL_QUEUE][one-based place]. Ignored by older clients.
     CTRL_WAIT = 0xad,   // slot reserved, still waiting for the starting roster
 };
@@ -854,6 +854,8 @@ static void net_letgo(ENetPeer *peer, enet_uint32 why)
 static void net_slotlist(void)
 {
     connecthead = 0;
+    if (net_imhost())
+        mmulti_dedicated = g_forceHeadless && networkmode == MMULTI_MODE_MS;
     for (int i = 0; i < numplayers - 1; i++) connectpoint2[i] = i + 1;
     connectpoint2[numplayers - 1] = -1;
 }
@@ -897,7 +899,8 @@ int mmulti_markgone(int slot)
 
 static void net_sendassignment(ENetPeer *peer, int slot)
 {
-    uint8_t assignment[] = { MSG_CONTROL, CTRL_ASSIGN, (uint8_t)slot, (uint8_t)numplayers, MMULTI_PROTOCOL };
+    uint8_t assignment[] = { MSG_CONTROL, CTRL_ASSIGN, (uint8_t)slot, (uint8_t)numplayers,
+                             MMULTI_PROTOCOL, (uint8_t)mmulti_dedicated };
     net_handover(peer, enet_packet_create(assignment, sizeof(assignment), ENET_PACKET_FLAG_RELIABLE));
 }
 
@@ -1231,7 +1234,7 @@ static void net_event(ENetEvent *ev)
             && !netready && networkmode == MMULTI_MODE_MS && !net_imhost() && slot == connecthead
             && p->data[2] > 0 && p->data[2] <= NET_PEERS)
             net_queueposition(p->data[2]);
-        if (p->data[0] == MSG_CONTROL && p->dataLength >= 4 && p->data[1] == CTRL_ASSIGN
+        if (p->data[0] == MSG_CONTROL && p->dataLength == 6 && p->data[1] == CTRL_ASSIGN && p->data[4] == MMULTI_PROTOCOL
             && !net_imhost() && slot == connecthead)
         {
             // The host has given this player its slot. A match may use every
@@ -1241,6 +1244,7 @@ static void net_event(ENetEvent *ev)
             {
                 myconnectindex = mine;
                 numplayers = count;
+                mmulti_dedicated = p->data[5] != 0;
                 net_slotlist();
                 addr_from_enet(&peer->address, &otheraddr[connecthead]);
                 slotlive[connecthead] = 1;
@@ -1328,7 +1332,26 @@ static void net_service(void)
 
     ENetEvent ev;
     while (enet_host_service(nethost, &ev, 0) > 0)
+    {
+        if (net_imhost() && networkmode == MMULTI_MODE_MS)
+        {
+            // Apply bans before the two roles diverge. net_tryassign also
+            // checks an address again if a waiting player gets a slot later.
+            if (ev.type == ENET_EVENT_TYPE_CONNECT && mmulti_bancheck)
+            {
+                struct sockaddr_in6 from;
+                addr_from_enet(&ev.peer->address, &from);
+                if (mmulti_bancheck((int)addr_get4(&from)))
+                {
+                    net_letgo(ev.peer, DISC_BANNED);
+                    continue;
+                }
+            }
+            if (NNB_SpectatorEvent(ev, numplayers - (g_forceHeadless != 0)))
+                continue;
+        }
         net_event(&ev);
+    }
 
     net_periodic();
     if (net_imhost() && networkmode == MMULTI_MODE_MS)
@@ -1386,9 +1409,9 @@ static int netinit(int portnum, int anyport)
 #ifndef __EMSCRIPTEN__
     // (The peers took enet's default when the host was made: a connection's
     // datagrams must never be larger than what the host reads.)
-    nethost->mtu = NET_MTU;
+    nethost->mtu = MMULTI_MTU;
     for (size_t i = 0; i < nethost->peerCount; i++)
-        nethost->peers[i].mtu = NET_MTU;
+        nethost->peers[i].mtu = MMULTI_MTU;
 #endif
     nethost->checksum = enet_crc32;
     enet_host_set_intercept(nethost, net_intercept);
@@ -1417,6 +1440,7 @@ static void netuninit(void)
         enet_peer_disconnect_now(slotpeer[connecthead], DISC_NONE);
     net_queueposition(0);
     enet_host_flush(nethost);
+    NNB_SpectatorReset();
     enet_webnet_detach();
     for (int i = 0; i < MAXPLAYERS; i++)
     {
@@ -1548,7 +1572,7 @@ static void initmultiplayers_reset(void)
         slotconnecttry[i] = 0;
         addr_clear(&otheraddr[i]);
     }
-    numplayers = 1; myconnectindex = 0;
+    numplayers = 1; myconnectindex = 0; mmulti_dedicated = 0;
     netready = 0;
     joinclosed = 0;
     probelegacy = probeours = 0;
@@ -1920,7 +1944,7 @@ int mmulti_connectlist_set(unsigned int mask, int maxslots)
 {
     int last = -1, count = 0;
     connecthead = -1;
-    for (int i = 0; i < maxslots && i < MAXMULTIPLAYERS && i < 32; i++)
+    for (int i = 0; i < maxslots && i < NNB_MAX_SLOTS && i < 32; i++)
     {
         if (!(mask & (1u << i)))
             continue;

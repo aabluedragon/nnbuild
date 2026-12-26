@@ -6,6 +6,7 @@
 #include "cache1d.h"
 #include "log.h"
 #include "mmulti.h"
+#include "nnbspectator.h"
 #include "nnbhttp.h"
 #include "timer.h"
 #include "vfs.h"
@@ -471,6 +472,28 @@ bool NNB_DemoOption(int argc, char const * const *argv, int *index, std::string 
 {
     const char *const arg = argv[*index], *value;
     const char *const next = *index + 1 < argc ? argv[*index + 1] : nullptr;
+    if (files_word(arg, { "--spectator", "-spectator" }, &value))
+    {
+        if (!value && next && *next != '-')
+            value = argv[++*index];
+        if (!value && next && files_word(next, { "--connect", "-connect" }, &value))
+        {
+            ++*index;
+            if (!value && *index + 1 < argc)
+                value = argv[++*index];
+        }
+        if (!value && next && (!Bstrcasecmp(next, "-net") || !Bstrcasecmp(next, "--net")))
+        {
+            *index = argc - 1;
+            value = argv[*index];
+        }
+        if (const char *why = NNB_SpectatorRequest(value, true))
+        {
+            LOG_F(ERROR, "--spectator <host:port>: %s", why);
+            exit(EXIT_FAILURE);
+        }
+        return true;
+    }
     if (files_word(arg, { "--stream-demo" }, &value))
     {
         if (!value && next)
@@ -748,8 +771,18 @@ void NNB_DemoTestCommands(void)
     g_osdBeforeQueued = files_testCommand;
 }
 
+static int files_cmdSpectate(osdcmdptr_t parm)
+{
+    if (parm->numparms != 1)
+        return OSDCMD_SHOWHELP;
+    if (const char *why = NNB_SpectatorRequest(parm->parms[0]))
+        OSD_Printf("Cannot spectate: %s.\n", why);
+    return OSDCMD_OK;
+}
+
 void NNB_DemoCommands(void)
 {
+    OSD_RegisterFunction("spectate", "spectate <host:port>: watch a match without joining as a player", files_cmdSpectate);
     OSD_RegisterFunction("record", "record [file]: records every match from now on as a demo (.dmo)", files_cmdRecord);
     OSD_RegisterFunction("stoprecord", "stoprecord: ends the recording", files_cmdStopRecord);
     OSD_RegisterFunction("demos", "demos: lists the demos in the game's folder", files_cmdDemos);

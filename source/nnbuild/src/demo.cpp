@@ -115,7 +115,7 @@ static bool Demo_Recordable(void)
 
 void G_DemoTickBegin(void)
 {
-    if (!g_nnbDemoRecord[0] && !NNB_DemoRecording(&g_demoRec))
+    if (!g_nnbDemoRecord[0] && !NNB_SpectatorHosting() && !NNB_DemoRecording(&g_demoRec))
         return;
     DukeDemoRecord g;
     if (NNB_DemoRecording(&g_demoRec) || Demo_Recordable())
@@ -125,7 +125,7 @@ void G_DemoTickBegin(void)
 void G_DemoTickInputs(void)
 {
     DukeDemoRecord g;
-    if (NNB_DemoRecording(&g_demoRec))
+    if (NNB_SpectatorHosting() || NNB_DemoRecording(&g_demoRec))
         NNB_DemoRecInputs(&g_demoRec, g);
 }
 
@@ -200,16 +200,20 @@ struct DukeDemoWatch
         return nullptr;
     }
 
-    void roster(const uint8_t *data, int32_t size)
+    bool roster(const uint8_t *data, int32_t size)
     {
         nnb_reader_t r = NNB_Reader(data, size);
         rosterPlayers = NNB_Get8(&r);
         rosterMode = NNB_Get8(&r) ? MMULTI_MODE_MS : -1;
-        ud.multimode = NNB_Get8(&r);
+        int const mode = NNB_Get8(&r);
         ud.pause_on = NNB_Get8(&r);
         rosterDedicated = NNB_Get8(&r);
-        connecthead = NNB_Get8(&r) & (MAXPLAYERS - 1);
+        int const head = NNB_Get8(&r);
         uint16_t const there = NNB_Get16(&r), listed = NNB_Get16(&r);
+        if (!NNB_DemoRosterValid(rosterPlayers, head, listed, MAXPLAYERS) || mode < 1 || mode > MAXPLAYERS)
+            return false;
+        connecthead = head;
+        ud.multimode = mode;
         int last = -1;
         for (int p = 0; p < MAXPLAYERS; p++)
         {
@@ -236,7 +240,10 @@ struct DukeDemoWatch
             who.user_name[sizeof(who.user_name) - 1] = 0;
         }
         g_netServerDedicated = rosterDedicated;
+        if (!r.ok || NNB_ReadLeft(&r))
+            return false;
         view();
+        return true;
     }
 
     // The player watched is this computer's, as far as the game is concerned:

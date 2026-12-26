@@ -2089,7 +2089,7 @@ end_vol4a:
         if (numplayers < 2)
         {
             connecthead = 0;
-            for (int i = 0; i < MAXPLAYERS; i++) connectpoint2[i] = i + 1;
+            for (int i = 0; i < NNB_MAX_SLOTS; i++) connectpoint2[i] = i + 1;
             connectpoint2[ud.multimode - 1] = -1;
         }
     }
@@ -2107,8 +2107,8 @@ static void resetpspritevars(char gameMode)
 {
     int16_t i, j; //circ;
 
-    uint8_t aimmode[MAXPLAYERS],autoaim[MAXPLAYERS],weaponswitch[MAXPLAYERS];
-    DukeStatus_t tsbar[MAXPLAYERS];
+    uint8_t aimmode[NNB_MAX_SLOTS],autoaim[NNB_MAX_SLOTS],weaponswitch[NNB_MAX_SLOTS];
+    DukeStatus_t tsbar[NNB_MAX_SLOTS];
 
     int mapStart = -1;
     if (g_player[0].ps->cursectnum >= 0)  // < 0 may happen if we start a map in void space (e.g. testing it)
@@ -2403,9 +2403,9 @@ void G_ClearFIFO(void)
     Net_ClearFIFO();
 
     clearbufbyte(&localInput, sizeof(input_t), 0L);
-    clearbufbyte(&inputfifo, sizeof(input_t) * MOVEFIFOSIZ * MAXPLAYERS, 0L);
+    clearbufbyte(&inputfifo, sizeof(input_t) * MOVEFIFOSIZ * NNB_MAX_SLOTS, 0L);
 
-    for (bsize_t p = 0; p <= MAXPLAYERS - 1; ++p)
+    for (bsize_t p = 0; p <= NNB_MAX_SLOTS - 1; ++p)
     {
         if (g_player[p].inputBits != NULL)
             Bmemset(g_player[p].inputBits, 0, sizeof(input_t));

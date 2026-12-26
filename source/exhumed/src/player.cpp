@@ -1041,7 +1041,7 @@ void InitPlayerInventory(short nPlayer)
 
     nPlayerScore[nPlayer] = 0;
 
-    short nTile = kTile3571 + nPlayer;
+    short nTile = kTile3571 + PlayerColourIndex(nPlayer);
 
     if (!waloff[nTile]) tileLoad(nTile);
 
@@ -1147,7 +1147,7 @@ void RestartPlayer(short nPlayer)
         sprite[floorspr].yrepeat = 64;
         sprite[floorspr].xrepeat = 64;
         sprite[floorspr].cstat = 32;
-        sprite[floorspr].picnum = nPlayer + kTile3571;
+        sprite[floorspr].picnum = kTile3571 + PlayerColourIndex(nPlayer);
     }
     else
     {

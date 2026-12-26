@@ -892,7 +892,9 @@ extern void (*InitWeapon[MAX_WEAPONS]) (PLAYERp);
 
 #define MAX_SW_PLAYERS_SW  (4)
 #define MAX_SW_PLAYERS_REG (8)
-#define MAX_SW_PLAYERS (SW_SHAREWARE ? MAX_SW_PLAYERS_SW : MAX_SW_PLAYERS_REG)
+// Multiplayer indices include the headless coordinator. The shareware
+// rule is checked against the number of people, including a playing host.
+#define MAX_SW_PLAYERS (SW_SHAREWARE && numplayers <= MAX_SW_PLAYERS_SW ? MAX_SW_PLAYERS_SW : MAX_SW_PLAYERS_REG)
 
 #define MAX_LEVELS_REG 29
 #define MAX_LEVELS_SW 4

@@ -21,11 +21,12 @@ In the Duke Nukem 3D family the two options do the same thing:
   terminal, so it runs on a machine without a screen and over SSH.
 - **The server reads commands from its terminal.** Whatever you type on its
   standard input is run as a console command. This is the admin console.
-- **The server does not play.** It holds the first slot as a spectator that
-  cannot be seen, cannot be hit and is left out of the scoreboard and the frag
-  bar. Aiming at the spot where it waits shows no name, monsters never go
-  after it, and the map does not show it. With `/n0:8` there is room for 7
-  players.
+- **The server does not play.** The host keeps index zero to coordinate the
+  match and has no player body. Its index is excluded from the lobby count.
+  Use `/n0:9` for eight playable places.
+- **Spectators have a separate limit.** A server with eight places can
+  accept eight players and eight [spectators](playing-online.md#watch-a-live-match).
+  Spectators never hold up a level change or a ready check.
 
 A dedicated server has nobody at the keyboard, so always give it:
 
@@ -239,7 +240,7 @@ Things to know:
 ## Worked example
 
 This example goes from an empty directory to a public server for Duke Nukem
-3D with 7 player slots, a three-map rotation and an entry on a lobby list.
+3D with 8 player slots, a three-map rotation and an entry on a lobby list.
 
 1. Make a directory for the server and go into it.
 
@@ -286,7 +287,7 @@ This example goes from an empty directory to a public server for Duke Nukem
      --name "ARENA ONE" --coop 1 --volume 1 --level 1 \
      --advertise lobby.example.org \
      --cmd-file startup.txt \
-     --net /p23513 /n0:8
+     --net /p23513 /n0:9
    ```
 
    | Part | Meaning |
@@ -300,7 +301,7 @@ This example goes from an empty directory to a public server for Duke Nukem
    | `--volume 1 --level 1` | Start on episode 1, level 1. |
    | `--advertise lobby.example.org` | Put the server on this lobby's list. Leave it out for a server that players reach by address only. |
    | `--cmd-file startup.txt` | Run the startup commands. |
-   | `--net /p23513 /n0:8` | Listen on UDP port 23513 with 8 slots: the server and 7 players. |
+   | `--net /p23513 /n0:9` | Listen on UDP port 23513 with room for eight players and eight spectators. |
 
 7. Check the output. Among the lines you should find:
 
@@ -361,8 +362,8 @@ entry may stay on the list until it expires, 30 seconds after the last update.
   [Blood](../games/blood.md#joining-a-running-match).
 - **Shadow Warrior.** It accepts `--headless` and `--dedicated` and then opens
   no window. With `--startnow` it starts the match alone and takes players at
-  any time. Its own player only watches: it cannot be seen or hit, monsters
-  never go after it, and the map does not show it. The console command `changelevel <level>` takes every player to
+  any time. Use `/n0:5` for four shareware players and a headless host.
+  The console command `changelevel <level>` takes every player to
   that level.
 
 Every one of these servers can run a [server script](../modding/server-scripts.md#in-the-other-games).

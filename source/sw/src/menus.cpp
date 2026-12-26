@@ -26,6 +26,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "build.h"
 #include "nnbskin.h"
 #include "nnbimport.h"
+#include "nnbspectator.h"
 #include "osd.h"
 #include "nnbvideomode.h"
 
@@ -696,6 +697,12 @@ static void MNU_ServerBrowserJoin(void)
         return;
     }
 #endif
+    if (NNB_SpectatorSelected())
+    {
+        if (const char *why = NNB_SpectatorRequest(server->addr[0] ? server->addr : server->addr6))
+            Bstrncpyz(s_sbNote, why, sizeof(s_sbNote));
+        return;
+    }
     if (Net_BrowserJoinBegin(server))
     {
         Bstrncpyz(s_sbJoinName, server->name[0] ? server->name : "the server", sizeof(s_sbJoinName));
@@ -855,7 +862,9 @@ static SWBOOL MNU_EditMultiplayerField(UserCall, MenuItem_p)
             break;
         case MultiplayerField::Address:
             Bstrncpyz(s_joinAddress, s_multiplayerText, sizeof(s_joinAddress));
-            if (!Net_JoinServerBrowser(s_joinAddress))
+            if (NNB_SpectatorSelected())
+                s_multiplayerNotice = NNB_SpectatorRequest(s_joinAddress);
+            else if (!Net_JoinServerBrowser(s_joinAddress))
             {
                 s_multiplayerNotice = "Could not join that address.";
                 return TRUE;
@@ -981,6 +990,12 @@ static SWBOOL MNU_RefreshServerBrowser(void)
     return TRUE;
 }
 
+static SWBOOL MNU_ToggleSpectator()
+{
+    NNB_ToggleSpectator();
+    return TRUE;
+}
+
 static MenuItem multiplayer_i[] =
 {
     {DefLayer(KEYSC_B, "Browse Servers", &serverbrowsergroup), OPT_XS, OPT_LINE(2), 1, m_defshade, 0,
@@ -991,6 +1006,8 @@ static MenuItem multiplayer_i[] =
         NULL, MNU_HostMenuCheck, NULL},
     {DefLayer(KEYSC_P, "Player Setup", &playersetupgroup), OPT_XS, OPT_LINE(8), 1, m_defshade, 0,
         NULL, NULL, NULL},
+    {DefOption(KEYSC_S, g_spectatorLabel), OPT_XS, OPT_LINE(10), 1, m_defshade, 0,
+        MNU_ToggleSpectator, MNU_OfflineMultiplayerItem, NULL},
     {DefNone}
 };
 

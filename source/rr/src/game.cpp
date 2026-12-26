@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #define game_c_
 
+#include "nnbspectator.h"
 #include "duke3d.h"
 #include "nnboverhead.h"
 #include "compat.h"
@@ -975,7 +976,7 @@ static void G_ReadGLFrame(void)
 
 static nnb_spritemotion_t s_netMotion;
 static nnb_traindraw_t s_trainDraw;
-static nnb_trainview_t s_rider[MAXPLAYERS];
+static nnb_trainview_t s_rider[NNB_MAX_SLOTS];
 
 // The train logic moves both the current and previous player position
 // to the endpoint. Use the interpolated car for the body and its markers.
@@ -6410,7 +6411,7 @@ rrcoolexplosion1:
 #endif
     }
 
-    NNB_DrawDukeSkins(g_player, MAXPLAYERS, myconnectindex, myconnectindex == connecthead,
+    NNB_DrawDukeSkins(g_player, NNB_MAX_SLOTS, myconnectindex, myconnectindex == connecthead,
                       APLAYER, bodies, ourx, oury);
     NNB_ZpAddTsprites();
 
@@ -6761,7 +6762,7 @@ void G_HandleLocalKeys(void)
                     if (g_netClient)
                         enet_peer_send(g_netClientPeer, CHAN_CHAT, enet_packet_create(tempbuf, w.len, 0));
                     else if (g_netServer)
-                        enet_host_broadcast(g_netServer, CHAN_CHAT, enet_packet_create(tempbuf, w.len, 0));
+                        NNB_BroadcastPlayers(g_netServer, CHAN_CHAT, enet_packet_create(tempbuf, w.len, 0));
                 }
 #endif
                 pus = NUMPAGES;
@@ -6784,7 +6785,7 @@ void G_HandleLocalKeys(void)
                     if (g_netClient)
                         enet_peer_send(g_netClientPeer, CHAN_CHAT, enet_packet_create(tempbuf, w.len, 0));
                     else if (g_netServer)
-                        enet_host_broadcast(g_netServer, CHAN_CHAT, enet_packet_create(tempbuf, w.len, 0));
+                        NNB_BroadcastPlayers(g_netServer, CHAN_CHAT, enet_packet_create(tempbuf, w.len, 0));
                 }
 #endif
                 pus = NUMPAGES;
@@ -7604,7 +7605,7 @@ static void G_Cleanup(void)
         Xfree(apXStrings[i]);
     }
 
-    for (i=MAXPLAYERS-1; i>=0; i--)
+    for (i=NNB_MAX_SLOTS-1; i>=0; i--)
     {
         Xfree(g_player[i].ps);
         Xfree(g_player[i].inputBits);
@@ -8051,7 +8052,7 @@ static void G_Startup(void)
 #endif
     }
 
-    for (i=0; i<MAXPLAYERS; i++)
+    for (i=0; i<NNB_MAX_SLOTS; i++)
         g_player[i].playerreadyflag = 0;
 
     if (quitevent)
@@ -8124,7 +8125,7 @@ static void P_SetupMiscInputSettings(void)
 
 void G_UpdatePlayerFromMenu(void)
 {
-    if (ud.recstat != 0 || (unsigned)myconnectindex >= MAXPLAYERS || !g_player[myconnectindex].ps)
+    if (ud.recstat != 0 || (unsigned)myconnectindex >= NNB_MAX_SLOTS || !g_player[myconnectindex].ps)
         return;
 
     if (numplayers > 1)
@@ -8535,7 +8536,7 @@ int RR_app_main(int argc, char const * const * argv)
 
     // NOTE: Allocating the DukePlayer_t structs has to be before compiling scripts,
     // because in Lunatic, the {pipe,trip}bomb* members are initialized.
-    for (bssize_t i=0; i<MAXPLAYERS; i++)
+    for (bssize_t i=0; i<NNB_MAX_SLOTS; i++)
         G_MaybeAllocPlayer(i);
 
     G_Startup(); // a bunch of stuff including compiling cons

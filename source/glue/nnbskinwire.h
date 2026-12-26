@@ -1,4 +1,5 @@
 #pragma once
+#include "nnbslots.h"
 
 // Optional tail on a scoreboard probe. Only locally installed ART is usable.
 // An echo contains one key. The server assigns the slot from the connection.
@@ -7,7 +8,7 @@
 
 struct nnb_skinwire_t
 {
-    enum { slots = 16, offerSize = 6 + slots * 4, replySize = 8, timeoutMs = 5000 };
+    enum { slots = NNB_MAX_SLOTS, offerSize = 7 + slots * 4, replySize = 8, timeoutMs = 5000 };
 
     uint32_t keys[slots] = {};
     uint32_t changed[slots] = {};
@@ -43,9 +44,13 @@ struct nnb_skinwire_t
             return 0;
         if (!allow)
             *this = {};
-        out[0] = 'S'; out[1] = 'K'; out[2] = 1; out[3] = allow;
-        uint16_t mask = 0;
-        int n = 6;
+        out[0] = 'S'; out[1] = 'K'; out[3] = allow;
+        // Offer v1 has two mask bytes. Only the sixteenth remote player
+        // on a dedicated host needs the third byte of v2.
+        bool const wide = allow && (host == 16 ? local : get(16, now));
+        out[2] = wide ? 2 : 1;
+        uint32_t mask = 0;
+        int n = wide ? 7 : 6;
         for (int i = 0; allow && i < slots; ++i)
         {
             uint32_t const key = i == host ? local : get(i, now);
@@ -57,21 +62,27 @@ struct nnb_skinwire_t
         }
         out[4] = (uint8_t)mask;
         out[5] = (uint8_t)(mask >> 8);
+        if (wide)
+            out[6] = (uint8_t)(mask >> 16);
         return n;
     }
 
     bool receive(uint8_t const *data, int size, uint32_t now)
     {
-        if (size < 6 || size > offerSize || std::memcmp(data, "SK\1", 3) || data[3] > 1)
+        if (size < 6 || size > offerSize || std::memcmp(data, "SK", 2) ||
+            (data[2] != 1 && data[2] != 2) || data[3] > 1)
             return false;
-        int const mask = data[4] | data[5] << 8;
+        bool const wide = data[2] == 2;
+        if (wide && (size < 7 || data[6] != 1))
+            return false;
+        int const mask = data[4] | (data[5] << 8) | (wide ? 1 << 16 : 0);
         if (!data[3] && mask)
             return false;
 
         nnb_skinwire_t next = {};
         next.allowed = data[3] != 0;
         next.offered = now;
-        int n = 6;
+        int n = wide ? 7 : 6;
         for (int i = 0; i < slots; ++i)
             if (mask & (1u << i))
             {

@@ -351,7 +351,7 @@ void PlayerBubble(int nSprite) // 10
     spritetype *pSprite = &sprite[nSprite];
     if (IsPlayerSprite(pSprite))
     {
-        PLAYER *pPlayer = &gPlayer[pSprite->type-kDudePlayer1];
+        PLAYER *pPlayer = &gPlayer[playerSlotFromType(pSprite->type)];
         dassert(pPlayer != NULL);
         if (!pPlayer->bubbleTime)
             return;
@@ -431,7 +431,7 @@ void FinishHim(int nSprite) // 13
     XSPRITE* pXSprite = &xsprite[nXSprite];
     if (gGameOptions.nGameType <= kGameTypeCoop)
         return;
-    if (IsPlayerSprite(pSprite) && playerSeqPlaying(&gPlayer[pSprite->type - kDudePlayer1], 16) && pXSprite->target == gMe->nSprite)
+    if (IsPlayerSprite(pSprite) && playerSeqPlaying(&gPlayer[playerSlotFromType(pSprite->type)], 16) && pXSprite->target == gMe->nSprite)
         sndStartSample(3313, -1, 1, 0);
 }
 
@@ -710,7 +710,7 @@ void DropVoodoo(int nSprite) // unused
     spritetype *pOwner = &sprite[nOwner];
     PLAYER *pPlayer;
     if (IsPlayerSprite(pOwner))
-        pPlayer = &gPlayer[pOwner->type-kDudePlayer1];
+        pPlayer = &gPlayer[playerSlotFromType(pOwner->type)];
     else
         pPlayer = NULL;
     if (!pPlayer)
@@ -741,7 +741,7 @@ void DropVoodoo(int nSprite) // unused
                 XSPRITE *pXSprite2 = &xsprite[nXSprite2];
                 PLAYER *pPlayer2;
                 if (IsPlayerSprite(pSprite2))
-                    pPlayer2 = &gPlayer[pSprite2->type-kDudePlayer1];
+                    pPlayer2 = &gPlayer[playerSlotFromType(pSprite2->type)];
                 else
                     pPlayer2 = NULL;
                 if (pXSprite2->health > 0 && (pPlayer2 || pXSprite2->key == 0))

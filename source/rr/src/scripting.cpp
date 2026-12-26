@@ -69,7 +69,7 @@ static int rr_playerAt(int ordinal)
 
 static const char *rr_playerName(int player)
 {
-    return (unsigned)player < MAXPLAYERS ? g_player[player].user_name : nullptr;
+    return (unsigned)player < NNB_MAX_SLOTS ? g_player[player].user_name : nullptr;
 }
 
 static void rr_showServerMessage(const char *text)
@@ -114,7 +114,7 @@ static void rr_sendPrivate(int player, uint32_t, const char *text)
         rr_showServerMessage(text);
         return;
     }
-    if (!g_netServer || (unsigned)player >= MAXPLAYERS) return;
+    if (!g_netServer || (unsigned)player >= NNB_MAX_SLOTS) return;
     LOG_F(INFO, "Server to %s: %s", g_player[player].user_name, text);
     Net_SendServerText(player, 0, text);
 }

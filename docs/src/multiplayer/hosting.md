@@ -74,9 +74,6 @@ choose **JOIN GAME**, then **Enter address manually...**, and type your
 computer's local address, for example `192.168.1.20`, or `192.168.1.20:1337`
 when you host on port 1337.
 
-Ion Fury's main menu has no **MULTIPLAYER** entry. Host from the command line
-instead.
-
 ## Host from the command line
 
 The command line gives you every setting. The network part starts with `--net`

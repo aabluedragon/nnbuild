@@ -30,7 +30,7 @@ const char *ExNet_DemoLoad(const uint8_t *data, int32_t size, bool newLevel);
 uint32_t    ExNet_DemoCheck(void);
 int32_t     ExNet_DemoTickNumber(void);
 int         ExNet_DemoRosterWrite(uint8_t *out, int size);
-void        ExNet_DemoRosterRead(const uint8_t *data, int size);
+bool        ExNet_DemoRosterRead(const uint8_t *data, int size);
 void        ExNet_DemoEnter(void);      // and the places for lag compensation are noted
 void        ExNet_DemoLeave(void);
 bool        ExNet_DemoSpectates(int nPlayer);

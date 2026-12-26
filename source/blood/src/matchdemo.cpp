@@ -106,11 +106,17 @@ static void demoRoster(nnb_bytes &out)
     NNB_Put8(&w, numplayers);
     NNB_Put8(&w, gPacketMode);
     NNB_Put8(&w, gPacketStartGame.bAsync != 0);
-    NNB_Put8(&w, connecthead);
-    uint8_t nListed = 0;
+    uint16_t nListed = 0;
     for (int p = connecthead; p >= 0; p = connectpoint2[p])
         nListed |= 1u << p;
-    NNB_Put8(&w, nListed);
+    // Keep existing demos readable. A high bit flags an extended mask
+    // when the dedicated server's last player is present.
+    bool const wide = (nListed >> kMaxHumanPlayers) != 0;
+    NNB_Put8(&w, connecthead | (wide ? 0x80 : 0));
+    if (wide)
+        NNB_Put16(&w, nListed);
+    else
+        NNB_Put8(&w, (uint8_t)nListed);
     for (int p = connecthead; p >= 0; p = connectpoint2[p])
     {
         demoPutProfile(&w, gProfile[p]);
@@ -179,7 +185,7 @@ struct BlDemoRecord
 void BL_DemoTickBegin(void)
 {
     s_demoTick = false;
-    if (BL_DemoWatching() || gDemo.bPlaying || (!g_nnbDemoRecord[0] && !NNB_DemoRecording(&s_demoRec)))
+    if (BL_DemoWatching() || gDemo.bPlaying || (!g_nnbDemoRecord[0] && !NNB_SpectatorHosting() && !NNB_DemoRecording(&s_demoRec)))
         return;
     if (gGameOptions.nGameType == kGameTypeSinglePlayer)
     {
@@ -198,7 +204,7 @@ void BL_DemoTickBegin(void)
     }
     BlDemoRecord g;
     NNB_DemoRecTick(&s_demoRec, g, kTicsPerSec);
-    s_demoTick = NNB_DemoRecording(&s_demoRec);
+    s_demoTick = NNB_SpectatorHosting() || NNB_DemoRecording(&s_demoRec);
     if (s_demoTick)
         NNB_DemoRecInputs(&s_demoRec, g);
 }
@@ -277,14 +283,19 @@ struct BlDemoWatch
         viewSetErrorMessage("");
     }
 
-    void roster(const uint8_t *data, int32_t size)
+    bool roster(const uint8_t *data, int32_t size)
     {
         nnb_reader_t r = NNB_Reader(data, size);
-        numplayers = NNB_Get8(&r);
+        int const count = NNB_Get8(&r);
         gPacketMode = (PACKETMODE)NNB_Get8(&r);
         gPacketStartGame.bAsync = NNB_Get8(&r);
-        connecthead = NNB_Get8(&r) & (kMaxPlayers - 1);
-        uint8_t const nListed = NNB_Get8(&r);
+        int const flags = NNB_Get8(&r);
+        int const head = flags & 0x7f;
+        uint16_t const nListed = flags & 0x80 ? NNB_Get16(&r) : NNB_Get8(&r);
+        if (!NNB_DemoRosterValid(count, head, nListed, kMaxPlayers))
+            return false;
+        connecthead = head;
+        numplayers = count;
         int nLast = -1;
         for (int p = 0; p < kMaxPlayers; p++)
         {
@@ -299,7 +310,10 @@ struct BlDemoWatch
         }
         for (auto const &o : gDemoOwn)
             NNB_GetBytes(&r, o.pData, o.nSize);
+        if (!r.ok || NNB_ReadLeft(&r))
+            return false;
         view();
+        return true;
     }
 
     static bool playing(int nPlayer)
@@ -474,7 +488,7 @@ bool BL_PlayDemoFile(void)
     std::string const path = g_nnbDemoPlay;
     g_nnbDemoPlay[0] = 0;
     BlDemoWatch g;
-    if (const char *const why = NNB_DemoPlay(path.c_str(), g))
+    if (const char *const why = NNB_DemoPlay(path.c_str(), g, false))
         LOG_F(ERROR, "The demo %s could not be played: %s.", path.c_str(), why);
     return true;
 }

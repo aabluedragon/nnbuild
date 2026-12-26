@@ -46,11 +46,17 @@ static void Demo_Roster(nnb_bytes &out)
     NNB_Put8(&w, numplayers);
     NNB_Put8(&w, ud.multimode);
     NNB_Put8(&w, g_netServer != NULL || (g_netClient != NULL && numplayers > 1));
-    NNB_Put8(&w, connecthead);
-    uint16_t listed = 0;
+    uint32_t listed = 0;
     for (int TRAVERSE_CONNECT(p))
         listed |= 1u << p;
-    NNB_Put16(&w, listed);
+    // Keep existing demos readable. A high bit flags an extended mask
+    // when the dedicated server's last player is present.
+    bool const wide = (listed >> MAXPLAYERS) != 0;
+    NNB_Put8(&w, connecthead | (wide ? 0x80 : 0));
+    if (wide)
+        NNB_Put32(&w, listed);
+    else
+        NNB_Put16(&w, (uint16_t)listed);
     for (int TRAVERSE_CONNECT(p))
     {
         auto const &who = g_player[p];
@@ -79,7 +85,7 @@ struct RrDemoRecord
     uint32_t check() { return Net_DemoCheck(); }
     void inputs(nnb_bytes &out)
     {
-        uint8_t bytes[MAXPLAYERS * DEMO_INPUT_BYTES] = {};
+        uint8_t bytes[NNB_MAX_SLOTS * DEMO_INPUT_BYTES] = {};
         int last = 0;
         for (int TRAVERSE_CONNECT(p))
         {
@@ -116,7 +122,7 @@ struct RrDemoRecord
 
 void RR_DemoTickBegin(void)
 {
-    if (RR_DemoWatching() || DEER || ud.recstat == 2 || (!g_nnbDemoRecord[0] && !NNB_DemoRecording(&s_demoRec)))
+    if (RR_DemoWatching() || DEER || ud.recstat == 2 || (!g_nnbDemoRecord[0] && !NNB_SpectatorHosting() && !NNB_DemoRecording(&s_demoRec)))
         return;
     RrDemoRecord g;
     if (NNB_DemoRecording(&s_demoRec) || (g_player[myconnectindex].ps->gm & MODE_GAME))
@@ -126,7 +132,7 @@ void RR_DemoTickBegin(void)
 void RR_DemoTickInputs(void)
 {
     RrDemoRecord g;
-    if (NNB_DemoRecording(&s_demoRec))
+    if (NNB_SpectatorHosting() || NNB_DemoRecording(&s_demoRec))
         NNB_DemoRecInputs(&s_demoRec, g);
 }
 
@@ -178,7 +184,7 @@ struct RrDemoWatch
         if (NNB_DemoHeadGet(in.head, "game") != rec.id())
             return "it is of another game";
         RR_DemoStop();
-        pov = me = atoi(NNB_DemoHeadGet(in.head, "pov").c_str()) & (MAXPLAYERS - 1);
+        pov = me = clamp(atoi(NNB_DemoHeadGet(in.head, "pov").c_str()), 0, NNB_MAX_SLOTS - 1);
         zeroPing = g_nnbZeroPing;
         g_nnbZeroPing = 0;
         own.clear();
@@ -192,7 +198,7 @@ struct RrDemoWatch
         myVolume = ud.m_volume_number;
         mySkill = ud.m_player_skill;
         myMusicToggle = ud.config.MusicToggle;
-        for (int p = 0; p < MAXPLAYERS; p++)
+        for (int p = 0; p < NNB_MAX_SLOTS; p++)
             G_MaybeAllocPlayer(p);
         hush();
         forget();
@@ -210,21 +216,26 @@ struct RrDemoWatch
     {
         for (int i = 0; i < MAXUSERQUOTES; i++)
             user_quote_time[i] = 0;
-        for (int p = 0; p < MAXPLAYERS; p++)
+        for (int p = 0; p < NNB_MAX_SLOTS; p++)
             if (g_player[p].ps)
                 g_player[p].ps->fta = 0;
     }
 
-    void roster(const uint8_t *data, int32_t size)
+    bool roster(const uint8_t *data, int32_t size)
     {
         nnb_reader_t r = NNB_Reader(data, size);
         rosterPlayers = NNB_Get8(&r);
-        ud.multimode = NNB_Get8(&r);
+        int const mode = NNB_Get8(&r);
         rosterHost = NNB_Get8(&r) != 0;
-        connecthead = NNB_Get8(&r) & (MAXPLAYERS - 1);
-        uint16_t const listed = NNB_Get16(&r);
+        int const flags = NNB_Get8(&r);
+        int const head = flags & 0x7f;
+        uint32_t const listed = flags & 0x80 ? NNB_Get32(&r) : NNB_Get16(&r);
+        if (!NNB_DemoRosterValid(rosterPlayers, head, listed, NNB_MAX_SLOTS) || mode < 1 || mode > NNB_MAX_SLOTS)
+            return false;
+        connecthead = head;
+        ud.multimode = mode;
         int last = -1;
-        for (int p = 0; p < MAXPLAYERS; p++)
+        for (int p = 0; p < NNB_MAX_SLOTS; p++)
         {
             connectpoint2[p] = -1;
             g_player[p].playerquitflag = (listed >> p) & 1;
@@ -242,12 +253,16 @@ struct RrDemoWatch
         }
         for (auto const &o : s_demoOwn)
             NNB_GetBytes(&r, o.data, o.size);
+        if (!r.ok || NNB_ReadLeft(&r))
+            return false;
+        g_mostConcurrentPlayers = last + 1;
         view();
+        return true;
     }
 
     static bool playing(int p)
     {
-        return (unsigned)p < MAXPLAYERS && g_player[p].playerquitflag && g_player[p].ps && !P_Spectates(p);
+        return (unsigned)p < NNB_MAX_SLOTS && g_player[p].playerquitflag && g_player[p].ps && !P_Spectates(p);
     }
 
     // Between two ticks the player watched is this computer's: it hears and
@@ -256,8 +271,8 @@ struct RrDemoWatch
     {
         int p = pov;
         if (!playing(p))
-            for (p = 0; p < MAXPLAYERS && !playing(p); p++) { }
-        if (p >= MAXPLAYERS)
+            for (p = 0; p < NNB_MAX_SLOTS && !playing(p); p++) { }
+        if (p >= NNB_MAX_SLOTS)
             p = connecthead;
         myconnectindex = screenpeek = p;
     }
@@ -271,7 +286,7 @@ struct RrDemoWatch
 
     static void playOn(void)
     {
-        for (int p = 0; p < MAXPLAYERS; p++)
+        for (int p = 0; p < NNB_MAX_SLOTS; p++)
             if (g_player[p].ps)
                 g_player[p].ps->gm = MODE_GAME;
     }
@@ -296,9 +311,9 @@ struct RrDemoWatch
     void run(const uint8_t *inputs, int32_t size)
     {
         nnb_bytes all(inputs, inputs + size);
-        all.resize(MAXPLAYERS * DEMO_INPUT_BYTES, 0);
+        all.resize(NNB_MAX_SLOTS * DEMO_INPUT_BYTES, 0);
         nnb_reader_t r = NNB_Reader(all.data(), (int)all.size());
-        for (int p = 0; p < MAXPLAYERS; p++)
+        for (int p = 0; p < NNB_MAX_SLOTS; p++)
         {
             input_t in = {};
             in.bits = NNB_Get32(&r);
@@ -379,7 +394,7 @@ struct RrDemoWatch
     int players(nnb_demoplayer_t *out, int most)
     {
         int n = 0;
-        for (int p = 0; p < MAXPLAYERS && n < most; p++)
+        for (int p = 0; p < NNB_MAX_SLOTS && n < most; p++)
             if (playing(p))
             {
                 out[n].id = p;
@@ -411,12 +426,12 @@ struct RrDemoWatch
             at += o.size;
         }
         Net_DemoHost(false);
-        numplayers = ud.multimode = 1;
+        numplayers = ud.multimode = g_mostConcurrentPlayers = 1;
         ud.pause_on = 0;
         ud.god = 0;
         ud.eog = 0;
         myconnectindex = connecthead = screenpeek = 0;
-        for (int p = 0; p < MAXPLAYERS; p++)
+        for (int p = 0; p < NNB_MAX_SLOTS; p++)
         {
             connectpoint2[p] = -1;
             g_player[p].playerquitflag = p == 0;
@@ -453,7 +468,7 @@ bool RR_PlayDemoFile(void)
     std::string const path = g_nnbDemoPlay;
     g_nnbDemoPlay[0] = 0;
     RrDemoWatch g;
-    if (const char *const why = NNB_DemoPlay(path.c_str(), g))
+    if (const char *const why = NNB_DemoPlay(path.c_str(), g, false))
         LOG_F(ERROR, "The demo %s could not be played: %s.", path.c_str(), why);
     return true;
 }

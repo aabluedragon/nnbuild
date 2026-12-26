@@ -19594,11 +19594,12 @@ void Set_GameMode(void)
 void MultiSharewareCheck(void)
 {
     if (!SW_SHAREWARE) return;
-    if (numplayers > 4)
+    int const players = numplayers - mmulti_dedicated;
+    if (players > MAX_SW_PLAYERS_SW)
     {
         // The shareware episode's own rule. Without a screen the message box
         // shows nothing, so the log says why the game ends.
-        LOG_F(ERROR, "The shareware version allows network games of at most 4 players (this one has %d places); quitting", numplayers);
+        LOG_F(ERROR, "The shareware version allows network games of at most 4 players (this one has %d places); quitting", players);
         wm_msgbox(apptitle,"To play a Network game with more than 4 players you must purchase "
                   "the full version.  Read the Ordering Info screens for details.");
         uninitmultiplayers();
@@ -19907,7 +19908,7 @@ InitGame(int32_t argc, char const * const * argv)
     memset(Track, 0, sizeof(Track));
 
     memset(Player, 0, sizeof(Player));
-    for (i = 0; i < MAX_SW_PLAYERS; i++)
+    for (i = 0; i < MAX_SW_PLAYERS_REG; i++)
         INITLIST(&Player[i].PanelSpriteList);
 
     LoadKVXFromScript("swvoxfil.txt");    // Load voxels from script file
@@ -23199,7 +23200,7 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
         }
     }
 
-    for (i = 0; i < MAX_SW_PLAYERS; i++)
+    for (i = 0; i < MAX_SW_PLAYERS_REG; i++)
         INITLIST(&Player[i].PanelSpriteList);
 
     DebugOperate = TRUE;

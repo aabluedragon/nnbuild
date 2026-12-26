@@ -237,13 +237,13 @@ G_EXTERN int32_t g_cdTrack;
 //  the pragma is seen; pack has no effect on definitions."
 #pragma pack(push,1)
 #ifdef global_c_
-static playerdata_t g_player_s[1 + MAXPLAYERS];
+static playerdata_t g_player_s[1 + NNB_MAX_SLOTS];
 playerdata_t *const g_player = &g_player_s[1];
 #else
 extern playerdata_t *const g_player;
 #endif
 G_EXTERN playerspawn_t g_playerSpawnPoints[MAXPLAYERS];
-G_EXTERN input_t inputfifo[MOVEFIFOSIZ][MAXPLAYERS];
+G_EXTERN input_t inputfifo[MOVEFIFOSIZ][NNB_MAX_SLOTS];
 #pragma pack(pop)
 
 G_EXTERN char g_soundlocks[MAXSOUNDS];

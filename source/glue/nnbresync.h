@@ -44,6 +44,7 @@
 //
 // Header-only. Needs lz4.h and crc32.h from the engine (include build.h first).
 #pragma once
+#include "nnbslots.h"
 #ifndef nnbresync_h_
 #define nnbresync_h_
 
@@ -63,7 +64,7 @@ enum
     NNB_RESYNC_VERSION = 1,
     NNB_RESYNC_HEAD = 36,
     NNB_RESYNC_DELTA = 1,          // flags: the payload is the difference from the base
-    NNB_RESYNC_MAXPLAYERS = 16,
+    NNB_RESYNC_MAXPLAYERS = NNB_MAX_SLOTS,
 };
 
 // Why a player asks.

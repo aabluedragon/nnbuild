@@ -1066,7 +1066,7 @@ static void ExNet_AsyncReceive(int p, uint32_t n, PlayerInput const &in)
 #define EXNET_ASYNC_REPORT 16
 static void ExNet_AsyncSendTick(uint32_t t)
 {
-    uint8_t mask = 0;
+    uint16_t mask = 0;
     for (int p = 0; p < numplayers && p < kMaxPlayers; p++)
         if (ExNet_InTick(p, t))
             mask |= 1u << p;
@@ -1089,11 +1089,11 @@ static void ExNet_AsyncSendTick(uint32_t t)
         }
     }
 
-    uint8_t pkt[1 + 4 + 1 + kMaxPlayers + kMaxPlayers * EXNET_INPUT_BYTES];
+    uint8_t pkt[1 + 4 + 2 + kMaxPlayers + kMaxPlayers * EXNET_INPUT_BYTES];
     nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
     NNB_Put8(&w, EXNET_PT_TICK);
     NNB_Put32(&w, t);
-    NNB_Put8(&w, mask);
+    NNB_Put16(&w, mask);
     if (NNB_AsyncReportDue((int32_t)t, EXNET_ASYNC_REPORT, 1))
     {
         static int const asyncLog = Bgetenv("NNB_ASYNCLOG") ? 1 : 0;   // testing aid
@@ -1122,7 +1122,7 @@ static void ExNet_AsyncSendTick(uint32_t t)
 static void ExNet_AsyncGetTick(nnb_reader_t *r)
 {
     uint32_t const t = NNB_Get32(r);
-    uint8_t const mask = NNB_Get8(r);
+    uint16_t const mask = NNB_Get16(r);
     if (!r->ok || t != s_tickEnd)
         return;     // one of before the count started again
     if (t - s_netTick >= EXNET_RINGSIZ)
@@ -3425,8 +3425,8 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
     if (numplayers <= 1)
         return;
 
-    if (numplayers > kMaxPlayers)
-        bail2dos("Exhumed supports at most %d network players", kMaxPlayers);
+    if (numplayers - mmulti_dedicated > kMaxHumanPlayers)
+        bail2dos("Exhumed supports at most %d network players", kMaxHumanPlayers);
 
     s_enabled       = 1;
     s_filesDone     = 0;
@@ -4465,7 +4465,7 @@ int ExNet_DemoRosterWrite(uint8_t *out, int size)
 }
 
 // Who plays in the demo being watched. <data> nullptr: it is over.
-void ExNet_DemoRosterRead(const uint8_t *data, int size)
+bool ExNet_DemoRosterRead(const uint8_t *data, int size)
 {
     s_demo = {};
     s_enabled = 0;
@@ -4482,25 +4482,38 @@ void ExNet_DemoRosterRead(const uint8_t *data, int size)
         bSlipMode = kFalse;
         g_exItemsRespawn = 0;
         ExNet_RewindNewCount();
-        return;
+        return true;
     }
     nnb_reader_t r = NNB_Reader(data, size);
     s_demo.enabled = NNB_Get8(&r);
     s_demo.async = NNB_Get8(&r);
     s_demo.hostSpectates = NNB_Get8(&r);
-    s_demo.slots = min<int>(NNB_Get8(&r), kMaxPlayers);
-    s_demo.host = NNB_Get8(&r) % kMaxPlayers;
+    s_demo.slots = NNB_Get8(&r);
+    s_demo.host = NNB_Get8(&r);
     s_demo.netPlayers = (int8_t)NNB_Get8(&r);
-    nTotalPlayers = clamp<int>(NNB_Get8(&r), 1, kMaxPlayers);
-    for (int slot = 0; slot < kMaxPlayers; slot++)
+    int const count = NNB_Get8(&r);
+    // Previous releases stored eight slot records, plus one or two flags.
+    int const records = NNB_ReadLeft(&r) / 3;
+    if ((records != kMaxPlayers && records != kMaxHumanPlayers) ||
+        s_demo.slots < 1 || s_demo.slots > records || s_demo.host >= s_demo.slots ||
+        count < 1 || count > records || (unsigned)s_demo.netPlayers >= (unsigned)count)
+        return false;
+    nTotalPlayers = count;
+    int active = 0;
+    for (int slot = 0; slot < records; slot++)
     {
         s_activeSlot[slot] = NNB_Get8(&r);
         s_slotToPlayer[slot] = (int8_t)NNB_Get8(&r);
         s_gone[slot] = NNB_Get8(&r) ? 2 : 0;
         s_goneTick[slot] = 0;
+        if (s_activeSlot[slot] && (slot >= s_demo.slots || s_slotToPlayer[slot] != active++))
+            return false;
     }
+    if (s_demo.enabled && (active != count || !s_activeSlot[s_demo.host]))
+        return false;
     bSlipMode = NNB_Get8(&r) != 0;
     g_exItemsRespawn = NNB_ReadLeft(&r) ? NNB_Get8(&r) != 0 : 0;   // (a demo before 1.0.60: no)
+    return r.ok && !NNB_ReadLeft(&r);
 }
 
 bool ExNet_DemoSpectates(int nPlayer)

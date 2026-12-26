@@ -130,7 +130,7 @@ struct SwDemoRecord
 void SW_DemoTickBegin(void)
 {
     s_demoTick = false;
-    if (!g_nnbDemoRecord[0] && !NNB_DemoRecording(&s_demoRec))
+    if (!g_nnbDemoRecord[0] && !NNB_SpectatorHosting() && !NNB_DemoRecording(&s_demoRec))
         return;
     // A game of one player stands still while it is paused: nothing to watch.
     if (GamePaused && !ReloadPrompt && !CommEnabled)
@@ -142,7 +142,7 @@ void SW_DemoTickBegin(void)
     }
     SwDemoRecord g;
     NNB_DemoRecTick(&s_demoRec, g, 120 / synctics);
-    s_demoTick = NNB_DemoRecording(&s_demoRec);
+    s_demoTick = NNB_SpectatorHosting() || NNB_DemoRecording(&s_demoRec);
 }
 
 void SW_DemoTickInputs(void)
@@ -213,15 +213,19 @@ struct SwDemoWatch
             user_quote_time[i] = 0;
     }
 
-    void roster(const uint8_t *data, int32_t size)
+    bool roster(const uint8_t *data, int32_t size)
     {
         nnb_reader_t r = NNB_Reader(data, size);
-        numplayers = NNB_Get8(&r);
+        int const count = NNB_Get8(&r);
         CommEnabled = NNB_Get8(&r);
         NetBroadcastMode = NNB_Get8(&r);
         SW_NetSetLateJoin(NNB_Get8(&r));
-        connecthead = NNB_Get8(&r) & (MAX_SW_PLAYERS_REG - 1);
+        int const head = NNB_Get8(&r);
         uint8_t const listed = NNB_Get8(&r);
+        if (!NNB_DemoRosterValid(count, head, listed, MAX_SW_PLAYERS_REG))
+            return false;
+        connecthead = head;
+        numplayers = count;
         int last = -1;
         CommPlayers = 0;
         for (int p = 0; p < MAX_SW_PLAYERS_REG; p++)
@@ -236,7 +240,10 @@ struct SwDemoWatch
             SW_CrossplayPlayerSkinPut(p, (int16_t)NNB_Get16(&r));
             NNB_GetText(&r, Player[p].PlayerName, MAXPLAYERNAMELENGTH);
         }
+        if (!r.ok || NNB_ReadLeft(&r))
+            return false;
         view();
+        return true;
     }
 
     static bool playing(int pnum)

@@ -2434,7 +2434,7 @@ void actPropagateSpriteOwner(spritetype *pTarget, spritetype *pSource)
 {
     dassert(pTarget != NULL && pSource != NULL);
     if (IsPlayerSprite(pSource))
-        pTarget->owner = (pSource->type - kDudePlayer1) | kMaxSprites;
+        pTarget->owner = (playerSlotFromType(pSource->type)) | kMaxSprites;
     else
         pTarget->owner = pSource->index;
 }
@@ -2446,7 +2446,7 @@ int actSpriteIdToOwnerId(int nSprite)
     dassert(nSprite >= 0 && nSprite < kMaxSprites);
     spritetype *pSprite = &sprite[nSprite];
     if (IsPlayerSprite(pSprite))
-        nSprite = (pSprite->type - kDudePlayer1) | kMaxSprites;
+        nSprite = (playerSlotFromType(pSprite->type)) | kMaxSprites;
     return nSprite;
 }
 
@@ -3094,7 +3094,7 @@ void actKillDude(int nKillerSprite, spritetype *pSprite, DAMAGE_TYPE damageType,
     pSprite->flags |= 7;
     if (VanillaMode()) {
         if (IsPlayerSprite(pKillerSprite)) {
-            PLAYER *pPlayer = &gPlayer[pKillerSprite->type - kDudePlayer1];
+            PLAYER *pPlayer = &gPlayer[playerSlotFromType(pKillerSprite->type)];
             if (gGameOptions.nGameType == kGameTypeCoop)
                 pPlayer->fragCount++;
         }
@@ -3106,7 +3106,7 @@ void actKillDude(int nKillerSprite, spritetype *pSprite, DAMAGE_TYPE damageType,
                 case kDudeBurningInnocent:
                     break;
                 default:
-                    PLAYER* pKillerPlayer = &gPlayer[pKillerSprite->type - kDudePlayer1];
+                    PLAYER* pKillerPlayer = &gPlayer[playerSlotFromType(pKillerSprite->type)];
                     pKillerPlayer->fragCount++;
                     break;
             }
@@ -3525,14 +3525,14 @@ int actDamageSprite(int nSource, spritetype *pSprite, DAMAGE_TYPE damageType, in
     if ((pXSprite->health == 0 && pSprite->statnum != kStatDude) || pXSprite->locked)
         return 0;
     // NNBuild: the body of a player that only watches is out of the world.
-    if (pXSprite->health == 0 && IsPlayerSprite(pSprite) && playerIsSpectator(pSprite->type - kDudePlayer1))
+    if (pXSprite->health == 0 && IsPlayerSprite(pSprite) && playerIsSpectator(playerSlotFromType(pSprite->type)))
         return 0;
 
     if (nSource == -1) 
         nSource = pSprite->index;
     
     PLAYER *pSourcePlayer = NULL;
-    if (IsPlayerSprite(&sprite[nSource])) pSourcePlayer = &gPlayer[sprite[nSource].type - kDudePlayer1];
+    if (IsPlayerSprite(&sprite[nSource])) pSourcePlayer = &gPlayer[playerSlotFromType(sprite[nSource].type)];
     if (!gGameOptions.bFriendlyFire && IsTargetTeammate(pSourcePlayer, pSprite)) return 0;
     if (!VanillaMode())
     {
@@ -3541,7 +3541,7 @@ int actDamageSprite(int nSource, spritetype *pSprite, DAMAGE_TYPE damageType, in
             const int type = sprite[nSource].type;
             const char bWeedType = (type == kDudeCultistTommy) || (type == kDudeCultistShotgun) || (type == kDudeCultistTommyProne) || (type == kDudeCultistShotgunProne) || (type == kDudeCultistTesla) || (type == kDudeCultistTNT);
             if (bWeedType)
-                gPlayer[pSprite->type - kDudePlayer1].pwUpTime[kPwUpDeliriumShroom] = gPowerUpInfo[kPwUpDeliriumShroom].bonusTime >> 1;
+                gPlayer[playerSlotFromType(pSprite->type)].pwUpTime[kPwUpDeliriumShroom] = gPowerUpInfo[kPwUpDeliriumShroom].bonusTime >> 1;
         }
         if (gGameOptions.bQuadDamagePowerup)
         {
@@ -3587,7 +3587,7 @@ int actDamageSprite(int nSource, spritetype *pSprite, DAMAGE_TYPE damageType, in
         
             } else {
             
-                PLAYER *pPlayer = &gPlayer[pSprite->type - kDudePlayer1];
+                PLAYER *pPlayer = &gPlayer[playerSlotFromType(pSprite->type)];
                 if (pXSprite->health > 0 || playerSeqPlaying(pPlayer, 16))
                     damage = playerDamageSprite(nSource, pPlayer, damageType, damage);
 
@@ -4032,7 +4032,7 @@ void actImpactMissile(spritetype *pMissile, int hitCode)
             {
                 if (IsPlayerSprite(pSpriteHit)) // if a player was shot, reflect tesla projectile
                 {
-                    if (powerupCheck(&gPlayer[pSpriteHit->type - kDudePlayer1], kPwUpReflectShots))
+                    if (powerupCheck(&gPlayer[playerSlotFromType(pSpriteHit->type)], kPwUpReflectShots))
                     {
                         xvel[pMissile->index] = -xvel[pMissile->index]; // return to sender
                         yvel[pMissile->index] = -yvel[pMissile->index];
@@ -4138,7 +4138,7 @@ void ProcessTouchObjects(spritetype *pSprite, int nXSprite)
     SPRITEHIT *pSpriteHit = &gSpriteHit[nXSprite];
     PLAYER *pPlayer = NULL;
     if (IsPlayerSprite(pSprite))
-        pPlayer = &gPlayer[pSprite->type-kDudePlayer1];
+        pPlayer = &gPlayer[playerSlotFromType(pSprite->type)];
     int nHitSprite = pSpriteHit->ceilhit & 0x3fff;
     switch (pSpriteHit->ceilhit&0xc000)
     {
@@ -4192,7 +4192,7 @@ void ProcessTouchObjects(spritetype *pSprite, int nXSprite)
                         }
                     }
                     #endif
-                    if (!IsPlayerSprite(pSprite) || gPlayer[pSprite->type - kDudePlayer1].godMode == 0) {
+                    if (!IsPlayerSprite(pSprite) || gPlayer[playerSlotFromType(pSprite->type)].godMode == 0) {
                         switch (pSprite2->type) {
                             case kDudeTchernobog:
                                 actDamageSprite(pSprite2->index, pSprite, kDamageExplode, pXSprite->health << 2);
@@ -4738,7 +4738,7 @@ void MoveDude(spritetype *pSprite)
     int nSprite = pSprite->index;
     PLAYER *pPlayer = NULL;
     if (IsPlayerSprite(pSprite))
-        pPlayer = &gPlayer[pSprite->type-kDudePlayer1];
+        pPlayer = &gPlayer[playerSlotFromType(pSprite->type)];
     if (!(pSprite->type >= kDudeBase && pSprite->type < kDudeMax)) {
         consoleSysMsg("pSprite->type >= kDudeBase && pSprite->type < kDudeMax");
         return;
@@ -5515,7 +5515,7 @@ static bool MoveMissileBulletVectorTest(spritetype *pSource, spritetype *pShoote
         spritetype *pSprite = &sprite[nSprite];
         if (pShooter && !gGameOptions.bFriendlyFire && IsTargetTeammate(pShooter, pSprite)) return true;
         if (IsPlayerSprite(pSprite)) {
-            PLAYER *pPlayer = &gPlayer[pSprite->type-kDudePlayer1];
+            PLAYER *pPlayer = &gPlayer[playerSlotFromType(pSprite->type)];
             if (powerupCheck(pPlayer, kPwUpReflectShots))
             {
                 xvel[pSource->index] = -xvel[pSource->index]; // return to sender
@@ -5613,7 +5613,7 @@ static bool MoveMissileBulletVectorTest(spritetype *pSource, spritetype *pShoote
                 shift = 3;
             if (pShooter && IsPlayerSprite(pShooter) && gGameOptions.bQuadDamagePowerup)
             {
-                PLAYER *pPlayer = &gPlayer[pShooter->type - kDudePlayer1];
+                PLAYER *pPlayer = &gPlayer[playerSlotFromType(pShooter->type)];
                 if (powerupCheck(pPlayer, kPwUpTwoGuns)) // if quad is active, increase pushback and do random explosive damage for hitscan weapons
                 {
                     if (a6 < 5000) // only increase velocity impulse if vector is aiming upwards
@@ -5757,7 +5757,7 @@ static bool MoveMissileBulletVectorTest(spritetype *pSource, spritetype *pShoote
                         int nType = pShooter->type;
                         if (IsPlayerSprite(pShooter))
                         {
-                            PLAYER* pPlayer = &gPlayer[nType - kDudePlayer1];
+                            PLAYER* pPlayer = &gPlayer[playerSlotFromType(nType)];
                             if (pPlayer->curWeapon == kWeaponShotgun)
                                 nType = kDudeCultistShotgun;
                             else if (pPlayer->curWeapon == kWeaponTommy)
@@ -6439,7 +6439,7 @@ void actProcessSprites(void)
                         if (pSprite->type == kThingDroppedLifeLeech && pXSprite->target == -1) {
                             PLAYER *pPlayer2 = NULL;
                             if (IsPlayerSprite(pSprite2))
-                                pPlayer2 = &gPlayer[pSprite2->type - kDudePlayer1];
+                                pPlayer2 = &gPlayer[playerSlotFromType(pSprite2->type)];
                             int nOwner = actOwnerIdToSpriteId(pSprite->owner);
                             if (nSprite2 == nOwner || pSprite2->type == kDudeZombieAxeBuried || pSprite2->type == kDudeRat || pSprite2->type == kDudeBat)
                                 continue;
@@ -6448,7 +6448,7 @@ void actProcessSprites(void)
                             if (spriRangeIsFine(nOwner)) {
                                 spritetype *pOwner = &sprite[nOwner];
                                 if (IsPlayerSprite(pOwner)) {
-                                    PLAYER *pPlayer = &gPlayer[pOwner->type - kDudePlayer1];
+                                    PLAYER *pPlayer = &gPlayer[playerSlotFromType(pOwner->type)];
                                     if (gGameOptions.nGameType == kGameTypeTeams && pPlayer2 && pPlayer->teamId == pPlayer2->teamId)
                                         continue;
                                 }
@@ -6825,7 +6825,7 @@ void actProcessSprites(void)
             }
             if (IsPlayerSprite(pSprite))
             {
-                PLAYER *pPlayer = &gPlayer[pSprite->type-kDudePlayer1];
+                PLAYER *pPlayer = &gPlayer[playerSlotFromType(pSprite->type)];
                 if (pPlayer->voodooTargets)
                     voodooTarget(pPlayer);
                 if (pPlayer->hand && Chance(0x8000))
@@ -7544,7 +7544,7 @@ static void actShowVector(spritetype *pShooter, int a2, int a3, int a4, int a5, 
     int const nRange = pVectorData->maxDist;
     vec3_t shooterPos = pShooter->xyz;
     NETREWOUND rewound[kMaxPlayers];
-    int const nRewound = netRewindOthers(pShooter->type-kDudePlayer1, rewound, false);
+    int const nRewound = netRewindOthers(playerSlotFromType(pShooter->type), rewound, false);
     int const hit = VanillaMode() ? VectorScan(pShooter, a2, a3, a4, a5, a6, nRange, 1)
                                   : VectorScanROR(pShooter, a2, a3, a4, a5, a6, nRange, 1, &shooterPos);
     netRewindBack(rewound, nRewound);
@@ -7579,7 +7579,7 @@ static void actShowVector(spritetype *pShooter, int a2, int a3, int a4, int a5, 
         spritetype *const pSprite = &sprite[gHitInfo.hitsprite];
         if (!gGameOptions.bFriendlyFire && IsTargetTeammate(pShooter, pSprite))
             return;
-        if (IsPlayerSprite(pSprite) && powerupCheck(&gPlayer[pSprite->type-kDudePlayer1], kPwUpReflectShots))
+        if (IsPlayerSprite(pSprite) && powerupCheck(&gPlayer[playerSlotFromType(pSprite->type)], kPwUpReflectShots))
             return;
         nSurf = surfType[pSprite->picnum];
         x -= mulscale14(a4, 112);
@@ -7622,7 +7622,7 @@ void actFireVector(spritetype *pShooter, int a2, int a3, int a4, int a5, int a6,
         actFireVectorTraced(pShooter, a2, a3, a4, a5, a6, vectorType);
         return;
     }
-    int const nPlayer = pShooter->type-kDudePlayer1;
+    int const nPlayer = playerSlotFromType(pShooter->type);
     PLAYER const *const pPlayer = &gPlayer[nPlayer];
     s_rewindLog = {};
     s_rewindLog.bOn = true;
@@ -7676,7 +7676,7 @@ static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, in
     // for a bullet that flies, whose trace is its missile's, nor a monster's.)
     NETREWOUND rewound[kMaxPlayers];
     int nRewindAge = 0;
-    int const nRewound = IsPlayerSprite(pShooter) ? netRewindOthers(pShooter->type-kDudePlayer1, rewound, false, &nRewindAge) : 0;
+    int const nRewound = IsPlayerSprite(pShooter) ? netRewindOthers(playerSlotFromType(pShooter->type), rewound, false, &nRewindAge) : 0;
     if (s_rewindLog.bOn)
     {
         s_rewindLog.nAge = nRewindAge;
@@ -7702,7 +7702,7 @@ static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, in
         spritetype *pSprite = &sprite[nSprite];
         if (!gGameOptions.bFriendlyFire && IsTargetTeammate(pShooter, pSprite)) return;
         if (IsPlayerSprite(pSprite)) {
-            PLAYER *pPlayer = &gPlayer[pSprite->type-kDudePlayer1];
+            PLAYER *pPlayer = &gPlayer[playerSlotFromType(pSprite->type)];
             if (powerupCheck(pPlayer, kPwUpReflectShots))
             {
                 gHitInfo.hitsprite = nShooter;
@@ -7803,7 +7803,7 @@ static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, in
                 shift = 3;
             if (pShooter && IsPlayerSprite(pShooter) && gGameOptions.bQuadDamagePowerup && !VanillaMode())
             {
-                PLAYER *pPlayer = &gPlayer[pShooter->type - kDudePlayer1];
+                PLAYER *pPlayer = &gPlayer[playerSlotFromType(pShooter->type)];
                 if (powerupCheck(pPlayer, kPwUpTwoGuns)) // if quad is active, increase pushback and do random explosive damage for hitscan weapons
                 {
                     if (a6 < 5000) // only increase velocity impulse if vector is aiming upwards
@@ -7952,7 +7952,7 @@ static void actFireVectorTraced(spritetype *pShooter, int a2, int a3, int a4, in
                         int nType = pShooter->type;
                         if (IsPlayerSprite(pShooter))
                         {
-                            PLAYER* pPlayer = &gPlayer[nType - kDudePlayer1];
+                            PLAYER* pPlayer = &gPlayer[playerSlotFromType(nType)];
                             if (pPlayer->curWeapon == kWeaponShotgun)
                                 nType = kDudeCultistShotgun;
                             else if (pPlayer->curWeapon == kWeaponTommy)

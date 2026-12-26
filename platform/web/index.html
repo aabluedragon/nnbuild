@@ -160,8 +160,8 @@
 <div id="notice" role="alert" hidden></div>
 
 <footer>
-  <div>Click the game to give it the keyboard and the mouse. <kbd>Esc</kbd> opens the game's menu and
-  gives the mouse back to the browser. Use <button class="plain" id="fullscreen">Full screen</button> for Ctrl+W during play. Hold <kbd>Esc</kbd> to leave full screen.
+  <div><span id="inputhelp">Click the game to give it the keyboard and the mouse. <kbd>Esc</kbd> opens the game's menu and
+  gives the mouse back to the browser.</span> <button class="plain" id="fullscreen">Full screen</button> <span id="keyhelp">allows Ctrl+W during play.</span> Hold <kbd>Esc</kbd> to leave full screen.
   <button class="plain" id="touchtoggle" hidden>Touch controls: off</button></div>
   <div id="keys"></div>
   <div><span id="datanote">NNBuild plays your own game data file. The file, your settings and your saved games stay
@@ -604,13 +604,21 @@ new MutationObserver(() => {
 $('gamename').textContent = game.name;
 $('picklabel').textContent = 'Choose your ' + (game.files ? game.name + ' files' : game.data);
 $('file').accept = game.accept || '.grp,.GRP';
-$('keys').innerHTML = game.keys;
 const overlay = $('overlay'), statusEl = $('status'), bar = $('bar'), choices = $('choices');
 const logEl = $('log');
 const logLines = [];
 
 // Joining a host: ?join=<address>, set by the game's own menu (or by a link).
-const joinAddress = params.get('join');
+const spectator = params.get('spectator');
+const joinAddress = params.get('join') || (spectator && spectator !== '1' && spectator !== '0' ? spectator : null);
+const watching = !!joinAddress && spectator !== null && spectator !== '0';
+if (watching) {
+  $('inputhelp').textContent = 'Watching live. Use the buttons below the picture to switch players or leave.';
+  $('keyhelp').hidden = true;
+  $('keys').innerHTML = '<kbd>←</kbd> <kbd>→</kbd> switch players, <kbd>Tab</kbd> hides or shows the controls and <kbd>Esc</kbd> leaves the match.';
+} else {
+  $('keys').innerHTML = game.keys;
+}
 
 // Use the 32-bit build for browser joins. It interoperates with 64-bit hosts
 // and avoids a MEMORY64+Asyncify BigInt conversion failure during startup on
@@ -1220,7 +1228,8 @@ function maybeStart() {
     const kind = kinds[(params.get('net') || '').toLowerCase()] || 0;
     Module.nnbNetKind = kind;      // for a game that has no /w<n> (Blood, Redneck Rampage)
     if (!demoUrl) joinTransport('');
-    args.push(...game.join(joinAddress, kind));
+    if (watching) args.push('--spectator', joinAddress);
+    else args.push(...game.join(joinAddress, kind));
   }
   if (demoUrl) {
     // A picture as sharp as the place it has, in a shape the games draw right:
@@ -1258,7 +1267,7 @@ function demoState(state, text) {
 }
 $('again').onclick = () => location.reload();
 // (The mouse stays the visitor's: the demo's buttons need its pointer only.)
-if (demoUrl) $('canvas').requestPointerLock = () => Promise.resolve();
+if (demoUrl || watching) $('canvas').requestPointerLock = () => Promise.resolve();
 
 function messageBox(title, message) {
   const text = [title, message].map(s => s.trim()).filter(Boolean).join('\n');
@@ -1333,11 +1342,17 @@ function restart(what, value) {
   restarting = true;
   $('leaveQueue').hidden = true;
   const next = new URLSearchParams(location.search);
-  if (what === 'join') { next.set('join', value); next.delete('joinerror'); }
+  if (what === 'join' || what === 'spectate') {
+    next.set('join', value);
+    next.delete('joinerror');
+    if (what === 'spectate') next.set('spectator', '1');
+    else next.delete('spectator');
+  }
   else if (what === 'menu') {
     // The page's network code may know better than the game why a join failed.
     if (Module.nnbJoinFailure) value = Module.nnbJoinFailure;
     next.delete('join');
+    next.delete('spectator');
     next.set('joinerror', value || '');
   }
   else if (what === 'bits') next.set('bits', value);
@@ -1385,7 +1400,7 @@ let animationFrames = 0, refreshRate = 0;
 // A finger dragged over the picture turns and aims: the program's
 // nnb_web_look(), since a phone has no mouse pointer for the game to capture.
 // (A demo has buttons of its own in the picture, which a finger presses.)
-const touchLayout = game.touch && !demoUrl ? game.touch(!!joinAddress) : null;
+const touchLayout = game.touch && !demoUrl && !watching ? game.touch(!!joinAddress) : null;
 const touchScreen = (navigator.maxTouchPoints || 0) > 0 || matchMedia('(pointer: coarse)').matches;
 let touchOn = !!touchLayout && (localStorage.getItem('nnb-touch') ?? (touchScreen ? 'on' : 'off')) === 'on';
 
@@ -1836,7 +1851,9 @@ function moveLooks(ev) {
 // down to the picture (capture), and kept from it: the program's own handling
 // of a touch would make every finger a held mouse button as well. A mouse is
 // left alone, so the page still plays with one while the controls are shown.
-if (touchLayout) {
+// A spectator has no gameplay controls, but the live bar still needs
+// the same absolute mouse and touch gestures as the game menus.
+if (touchLayout || watching) {
   const area = $('stage');
   // The picture, and the black around it (full screen leaves bands of it).
   const mine = ev => started && (touchOn || pointer?.touch || pointerWanted()) && (ev.target === $('canvas') || ev.target === area);
@@ -1894,7 +1911,7 @@ if (touchLayout) {
     $('canvas').addEventListener(name, ev => {
       if (ev.isTrusted && typeof Module._nnb_web_pointer_touch === 'function') Module._nnb_web_pointer_touch(0);
     }, { passive: true });
-  buildTouch();
+  if (touchLayout) buildTouch();
 }
 // The game filling the window (.filled), and full screen where the browser
 // lets a page have it (not an iPhone's). With the touch controls on, a game

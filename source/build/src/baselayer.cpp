@@ -390,7 +390,7 @@ void (*g_controllerHotplugCallback)(void);
 static struct
 {
     bool pressed, released;
-    vec2_t start, finish;
+    vec2_t start, finish, startPixel, finishPixel;
 } menuClick;
 
 bool mouseMenuActive(void)
@@ -407,9 +407,10 @@ void mouseMenuButton(int state)
         g_mouseClickState = MOUSE_IDLE;
         return;
     }
+    vec2_t const pixel = { scale(g_mouseAbs.x, xdim, max(1, xres)), scale(g_mouseAbs.y, ydim, max(1, yres)) };
     if (state)
     {
-        menuClick = {true, false, point, {}};
+        menuClick = {true, false, point, {}, pixel, {}};
         g_mouseClickState = MOUSE_PRESSED;
     }
     else
@@ -417,6 +418,7 @@ void mouseMenuButton(int state)
         menuClick.released = menuClick.pressed;
         menuClick.pressed = false;
         menuClick.finish = point;
+        menuClick.finishPixel = pixel;
         g_mouseClickState = menuClick.released ? MOUSE_RELEASED : MOUSE_IDLE;
     }
 }
@@ -427,6 +429,15 @@ bool mouseMenuClick(vec2_t *down, vec2_t *up)
     menuClick.released = false;
     *down = menuClick.start;
     *up = menuClick.finish;
+    return true;
+}
+
+bool mouseMenuClickPixels(vec2_t *down, vec2_t *up)
+{
+    if (!menuClick.released) return false;
+    menuClick.released = false;
+    *down = menuClick.startPixel;
+    *up = menuClick.finishPixel;
     return true;
 }
 

@@ -13,6 +13,7 @@
 //
 // Header-only, no engine headers needed.
 #pragma once
+#include "nnbslots.h"
 #ifndef nnblockstep_h_
 #define nnblockstep_h_
 
@@ -20,7 +21,7 @@
 
 enum
 {
-    NNB_LAG_MAXPLAYERS = 16,
+    NNB_LAG_MAXPLAYERS = NNB_MAX_SLOTS,
     NNB_LAG_MAXJITTER = 10,      // ticks of buffer at most
     NNB_LAG_NONE = 0x7fffffff,   // no lag seen since the last update
 };

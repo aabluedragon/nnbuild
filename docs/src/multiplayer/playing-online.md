@@ -40,6 +40,34 @@ Some words used on this page:
 - **Tell NNBuild which lobby server to use**, if you want a server list. See
   the next section.
 
+## Watch a live match
+
+In **Multiplayer**, switch **Spectator** to **On**, then join by address
+or select a server in the browser in games that offer one. On Build247,
+choose **Watch** on the game's card. Use the same game, edition, NNBuild
+version and mods as the server.
+
+You can also open a match directly from the command line.
+
+```sh
+nnbuild --game duke --spectator 127.0.0.1:23513
+nnbuild --game sw --spectator 127.0.0.1:23514
+```
+
+From the main menu, open the console and enter `spectate host:port`.
+Exit any current match first.
+
+- **Left** and **Right** switch views. **Space** or **K** advances to
+  the next player. On a touchscreen use **Prev** and **Next**.
+- **Tab** hides or shows the live bar. **Esc** or **Leave** returns to the menu.
+- A spectator can wait in an empty room. The view follows new levels and
+  switches to an active player if the one being watched leaves.
+
+Spectators have their own limit equal to the number of playable places.
+They have no character, input, score or vote. A full player list still
+allows spectators. Password-protected Redneck Rampage matches reject
+spectators.
+
 ## Choose a lobby server
 
 NNBuild asks one lobby server for the list of matches. Until you change it,
@@ -159,9 +187,6 @@ The screen can also show these messages:
 
 The host has to run the same NNBuild release as you. An older host does not
 answer the question the **CONNECTING** screen asks.
-
-Ion Fury's main menu has no **MULTIPLAYER** entry. Join from the command line
-instead.
 
 ## Join from the command line
 

@@ -147,7 +147,7 @@ static FORCE_INLINE int32_t VM_EventInlineInternal__(int const eventNum, int con
     vmstate_t const newVMstate = { spriteNum, playerNum, playerDist, 0,
                                    &sprite[spriteNum&(MAXSPRITES-1)],
                                    &actor[spriteNum&(MAXSPRITES-1)].t_data[0],
-                                   g_player[playerNum&(MAXPLAYERS-1)].ps,
+                                   g_player[G_PlayerVarIndex(playerNum)].ps,
                                    &actor[spriteNum&(MAXSPRITES-1)] };
 
     auto &globalReturn = aGameVars[g_returnVarID].global;
@@ -2766,7 +2766,7 @@ GAMEEXEC_STATIC void VM_Execute(native_t loop)
                     continue;
                 }
 
-                if (EDUKE32_PREDICT_FALSE((unsigned)vm.playerNum >= MAXPLAYERS))
+                if (EDUKE32_PREDICT_FALSE((unsigned)vm.playerNum >= NNB_MAX_SLOTS))
                 {
                     CON_ERRPRINTF("invalid player %d\n", vm.playerNum);
                     insptr++;
@@ -4001,7 +4001,7 @@ GAMEEXEC_STATIC void RT_VM_Execute(native_t loop)
                     continue;
                 }
 
-                if (EDUKE32_PREDICT_FALSE((unsigned)vm.playerNum >= MAXPLAYERS))
+                if (EDUKE32_PREDICT_FALSE((unsigned)vm.playerNum >= NNB_MAX_SLOTS))
                 {
                     CON_ERRPRINTF("invalid player %d\n", vm.playerNum);
                     insptr++;

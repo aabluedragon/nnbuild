@@ -35,10 +35,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnexts.h"
 #endif
 
-ZONE gStartZone[kMaxPlayers];
+ZONE gStartZone[kMaxHumanPlayers];
 #ifdef NOONE_EXTENSIONS
-    ZONE gStartZoneTeam1[kMaxPlayers];
-    ZONE gStartZoneTeam2[kMaxPlayers];
+    ZONE gStartZoneTeam1[kMaxHumanPlayers];
+    ZONE gStartZoneTeam2[kMaxHumanPlayers];
     bool gTeamsSpawnUsed = false;
 #endif
 void warpInit(void)
@@ -60,7 +60,7 @@ void warpInit(void)
                 XSPRITE *pXSprite = &xsprite[nXSprite];
                 switch (pSprite->type) {
                     case kMarkerSPStart:
-                        if ((gGameOptions.nGameType <= kGameTypeCoop) && pXSprite->data1 >= 0 && pXSprite->data1 < kMaxPlayers) {
+                        if ((gGameOptions.nGameType <= kGameTypeCoop) && pXSprite->data1 >= 0 && pXSprite->data1 < kMaxHumanPlayers) {
                             ZONE *pZone = &gStartZone[pXSprite->data1];
                             pZone->x = pSprite->x;
                             pZone->y = pSprite->y;
@@ -71,7 +71,7 @@ void warpInit(void)
                         DeleteSprite(nSprite);
                         break;
                     case kMarkerMPStart:
-                        if (pXSprite->data1 >= 0 && pXSprite->data2 < kMaxPlayers) {
+                        if (pXSprite->data1 >= 0 && pXSprite->data2 < kMaxHumanPlayers) {
                             if (gGameOptions.nGameType >= kGameTypeBloodBath) {
                                 // default if BB or teams without data2 specified
                                 ZONE* pZone = &gStartZone[pXSprite->data1];
@@ -144,7 +144,7 @@ void warpInit(void)
     // check if there is enough start positions for teams, if any used
     if (team1 > 0 || team2 > 0) {
         gTeamsSpawnUsed = true;
-        if (team1 < kMaxPlayers / 2 || team2 < kMaxPlayers / 2) {
+        if (team1 < kMaxHumanPlayers / 2 || team2 < kMaxHumanPlayers / 2) {
             viewSetSystemMessage("At least 4 spawn positions for each team is recommended.");
             viewSetSystemMessage("Team A positions: %d, Team B positions: %d.", team1, team2);
         }

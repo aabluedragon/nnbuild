@@ -10,12 +10,17 @@
 #define mmulti_h_
 
 #include <stdint.h>
+#include "../../glue/nnbslots.h"
 
 #define MAXMULTIPLAYERS 16
+#define MMULTI_MTU 1200
 
 enum { MMULTI_MODE_MS = 0, MMULTI_MODE_P2P };
 
 extern int myconnectindex, numplayers, networkmode;
+// Set by the host in the slot assignment, before per-game player limits
+// are checked. Slot zero is then the coordinator and has no player.
+extern int mmulti_dedicated;
 
 // Demos (glue/nnbdemo.h): what goes on, and what is wished for.
 enum { NNB_DEMOMODE_NONE, NNB_DEMOMODE_RECORD, NNB_DEMOMODE_PLAY };
@@ -31,7 +36,10 @@ static inline int NNB_SharedRules(void) { return networkmode >= 0 || numplayers 
 // Whether a demo is watched, or about to be: it begins as soon as it can, so no
 // pictures and sounds are loaded ahead of their use.
 static inline int NNB_DemoWatched(void) { return g_nnbDemoMode == NNB_DEMOMODE_PLAY || g_nnbDemoPlay[0]; }
-extern int connecthead, connectpoint2[MAXMULTIPLAYERS];
+// Redneck uses this list with its own transport and a separate server
+// index. Saved games still store the original sixteen next pointers.
+extern int connecthead, connectpoint2[NNB_MAX_SLOTS];
+#define MMULTI_SAVED_CONNECT_BYTES (MAXMULTIPLAYERS * sizeof(connectpoint2[0]))
 extern char syncstate;
 extern int natfree; //Addfaz NatFree
 
@@ -136,7 +144,8 @@ void mmulti_webcerts(const unsigned char **rtcHash, const unsigned char **wtHash
 // (RSPN) and its grenades and snakes drawn ahead. A 19 program numbers a
 // newcomer's inputs from the tick the host's state was taken and stops the
 // match for it.
-#define MMULTI_PROTOCOL 22
+// 23: headless assignment flag and PowerSlave's nine-slot input mask.
+#define MMULTI_PROTOCOL 23
 
 // Why joining cannot work, once that is known (the host runs another version
 // of the program); NULL while it is not. A game waiting in

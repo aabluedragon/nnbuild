@@ -34,7 +34,7 @@
 //   const char *begin(nnb_demoread_t &)  nothing of the game's is running any more. NULL, or why not
 //   const char *load(const uint8_t *state, int32_t size, const char *newLevel)    the world is <state>'s; <newLevel>: the
 //                                        map file of it if it is another level than the one the world is now (or bool)
-//   void roster(const uint8_t *data, int32_t size)
+//   bool roster(const uint8_t *data, int32_t size)   false if invalid
 //   void run(const uint8_t *inputs, int32_t size)                          one tick
 //   uint32_t check()
 //   void quiet(bool on)                  no sound and no words while ticks are run
@@ -53,6 +53,8 @@
 #include "nnbdemofile.h"
 #include "nnbdemofeed.h"
 #include "nnbdemolive.h"
+#include "nnbspectator.h"
+#include "nnbwebjoin.h"
 #include "nnbhttp.h"
 #include "nnbstream.h"
 #include "colmatch.h"
@@ -583,7 +585,7 @@ static inline bool NNB_DemoRecStart(nnb_demorec_t *r, Game &g, const char *path,
 }
 
 // The world was changed by something other than the players' inputs.
-static inline void NNB_DemoRecCut(nnb_demorec_t *r) { r->cut = true; }
+static inline void NNB_DemoRecCut(nnb_demorec_t *r) { r->cut = true; NNB_SpectatorCut(); }
 
 // The game's count of ticks starts again: the ticks so far are final.
 static inline void NNB_DemoRecNewCount(nnb_demorec_t *r)
@@ -591,7 +593,7 @@ static inline void NNB_DemoRecNewCount(nnb_demorec_t *r)
     while (r->w.f && !r->notes.empty())
         NNB_DemoPutNote(r);
     r->going = r->haveEnd = false;
-    r->cut = true;
+    NNB_DemoRecCut(r);
 }
 
 // Right before a tick is run. Starts and ends the recording too, as
@@ -606,6 +608,27 @@ static inline void NNB_DemoRecTick(nnb_demorec_t *r, Game &g, int rate)
     }
     if (g_nnbDemoMode == NNB_DEMOMODE_PLAY)
         return;
+    if (NNB_SpectatorHosting())
+    {
+        if (!g.anybody())
+            NNB_SpectatorIdle();
+        else
+        {
+            nnb_bytes roster;
+            std::string file, title;
+            g.roster(roster);
+            g.level(file, title);
+            if (NNB_SpectatorBegin(g.tick(), rate, roster, NNB_DemoBaseName(file.c_str())))
+            {
+                int32_t size = 0;
+                uint8_t *state = g.state(&size);
+                NNB_SpectatorState(g.id(), state, size);
+                free(state);
+            }
+        }
+        if (!r->w.f && !g_nnbDemoRecord[0])
+            return;
+    }
     NNB_DemoLivePoll();
     r->skipped = !g.anybody();
     if (r->skipped && g_nnbDemoRecord[0])
@@ -735,6 +758,12 @@ static inline void NNB_DemoRecTick(nnb_demorec_t *r, Game &g, int rate)
 template <typename Game>
 static inline void NNB_DemoRecInputs(nnb_demorec_t *r, Game &g)
 {
+    if (NNB_SpectatorHosting())
+    {
+        nnb_bytes inputs;
+        g.inputs(inputs);
+        NNB_SpectatorInputs(inputs, NNB_SpectatorCheckDue() ? NNB_DemoCheck(g) : 0);
+    }
     if (!r->w.f || r->notes.empty() || r->haveEnd || r->skipped)
         return;
     nnb_demonote_t &n = r->notes.back();
@@ -973,6 +1002,20 @@ struct nnb_demoshow_t
     std::vector<int32_t> marks;        // where a level begins
 };
 
+static inline void NNB_DemoPanelUpload(nnb_demopanel_t *p)
+{
+    if (tilesiz[NNB_DEMO_TILE].x != p->width || tilesiz[NNB_DEMO_TILE].y != p->height || !waloff[NNB_DEMO_TILE])
+    {
+        tileCreate(NNB_DEMO_TILE, p->width, p->height);
+        if (tileCreate(NNB_DEMO_TILE + 1, p->width, p->height))
+            memset((void *)waloff[NNB_DEMO_TILE + 1], p->ground, (size_t)p->width * (size_t)p->height);
+        tileInvalidate(NNB_DEMO_TILE + 1, -1, -1);
+    }
+    if (waloff[NNB_DEMO_TILE])
+        memcpy((void *)waloff[NNB_DEMO_TILE], p->dots.data(), p->dots.size());
+    tileInvalidate(NNB_DEMO_TILE, -1, -1);
+}
+
 static inline void NNB_DemoPanelDraw(nnb_demopanel_t *p, nnb_demoshow_t const &d)
 {
     NNB_DemoPanelSetup(p);
@@ -1052,16 +1095,7 @@ static inline void NNB_DemoPanelDraw(nnb_demopanel_t *p, nnb_demoshow_t const &d
         hint.pop_back();
     NNB_DemoText(p, (p->width - NNB_DemoTextWidth(p, hint)) / 2, y + (p->small ? 16 : 18) * s, hint, p->dim);
 
-    if (tilesiz[NNB_DEMO_TILE].x != p->width || tilesiz[NNB_DEMO_TILE].y != p->height || !waloff[NNB_DEMO_TILE])
-    {
-        tileCreate(NNB_DEMO_TILE, p->width, p->height);
-        if (tileCreate(NNB_DEMO_TILE + 1, p->width, p->height))
-            memset((void *)waloff[NNB_DEMO_TILE + 1], p->ground, (size_t)p->width * (size_t)p->height);
-        tileInvalidate(NNB_DEMO_TILE + 1, -1, -1);
-    }
-    if (waloff[NNB_DEMO_TILE])
-        memcpy((void *)waloff[NNB_DEMO_TILE], p->dots.data(), p->dots.size());
-    tileInvalidate(NNB_DEMO_TILE, -1, -1);
+    NNB_DemoPanelUpload(p);
 }
 
 static inline void NNB_DemoPanelShow(const nnb_demopanel_t *p)
@@ -1291,21 +1325,32 @@ static inline bool NNB_DemoUnpackState(nnb_demoplay_t *p, int state, nnb_bytes &
     return true;
 }
 
+// Only valid indices may enter the game's global player chain. In a
+// late-join match, the listed slots need not be contiguous.
+static inline bool NNB_DemoRosterValid(int slots, int head, uint32_t listed, int limit)
+{
+    return slots > 0 && slots <= limit && (unsigned)head < (unsigned)limit &&
+           (listed & (1u << head)) && !(listed >> limit);
+}
+
 template <typename Game>
-static inline void NNB_DemoTakeRoster(nnb_demoplay_t *p, Game &g)
+static inline bool NNB_DemoTakeRoster(nnb_demoplay_t *p, Game &g)
 {
     int at = -1;
     for (size_t i = 0; i < p->in->rosters.size() && p->in->chunks[(size_t)p->in->rosters[i]].tick <= p->pos; i++)
         at = (int)i;
     nnb_bytes b;
-    if (at < 0 || at == p->roster || !NNB_DemoGet(p->in, p->in->rosters[(size_t)at], b))
-        return;
-    bool const same = p->roster >= 0 && b == p->rosterBytes;
+    if (at < 0 || at == p->roster)
+        return true;
+    if (!NNB_DemoGet(p->in, p->in->rosters[(size_t)at], b) ||
+        ((p->roster < 0 || b != p->rosterBytes) && !g.roster(b.data(), (int32_t)b.size())))
+    {
+        p->error = "a roster in it is damaged";
+        return false;
+    }
     p->roster = at;
-    if (same)
-        return;
-    p->rosterBytes = b;
-    g.roster(b.data(), (int32_t)b.size());
+    p->rosterBytes = std::move(b);
+    return true;
 }
 
 // The world as it has come to be, byte by byte against the recorded state: says
@@ -1361,7 +1406,8 @@ static inline bool NNB_DemoLoad(nnb_demoplay_t *p, Game &g, int state)
     for (auto const &l : p->in->levels)
         if (l.tick <= p->pos || p->map.empty())
             p->map = l.file;
-    NNB_DemoTakeRoster(p, g);
+    if (!NNB_DemoTakeRoster(p, g))
+        return false;
     if (const char *const why = g.load(b.data(), (int32_t)b.size(), p->level != p->part ? p->map.c_str() : nullptr))
     {
         // (The states are the ones a player of a match is sent, and so is this.)
@@ -1370,7 +1416,8 @@ static inline bool NNB_DemoLoad(nnb_demoplay_t *p, Game &g, int state)
     }
     p->level = p->part;
     p->roster = -1;                    // (once more on top of the state)
-    NNB_DemoTakeRoster(p, g);
+    if (!NNB_DemoTakeRoster(p, g))
+        return false;
     p->differs = false;
     p->loaded++;
     p->loadMs = timerGetFractionalTicks() - t0;
@@ -1466,8 +1513,8 @@ static inline bool NNB_DemoStep(nnb_demoplay_t *p, Game &g)
         p->pos = pos;
         same = NNB_DemoCheck(g) == t.first;
     }
-    else
-        NNB_DemoTakeRoster(p, g);
+    else if (!NNB_DemoTakeRoster(p, g))
+        return false;
     if (!same)
     {
         p->differed++;
@@ -1663,6 +1710,8 @@ static inline std::string NNB_DemoOtherData(nnb_demoread_t const *in)
     return std::string();
 }
 
+#include "nnbspectatorview.h"
+
 // Plays a demo from beginning to end, until the user leaves. NULL, or why it
 // could not be played. <path>: a file, or the address of a demo on a web site
 // or of a live stream.
@@ -1672,8 +1721,10 @@ static inline std::string NNB_DemoOtherData(nnb_demoread_t const *in)
 // "save", "hide", "shot" (a picture, demo0000.png and on), "click:<button>", "end" (waits for the last
 // tick), "exit", "quit" (the program too).
 template <typename Game>
-static inline const char *NNB_DemoPlay(const char *path, Game &g)
+static inline const char *NNB_DemoPlay(const char *path, Game &g, bool mmulti = true)
 {
+    if (const char *address = NNB_SpectatorAddress(path))
+        return NNB_SpectatorPlay(address, g, mmulti);
     static std::string error;
     nnb_demoplay_t play = {};
     nnb_demoplay_t *const p = &play;
