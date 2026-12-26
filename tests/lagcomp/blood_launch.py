@@ -7,7 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 
-MISSILE = re.compile(r"projectile made: tick (\d+) tile (\d+) stat 5 type (\d+) velocity (-?\d+ -?\d+ -?\d+),")
+MISSILE = re.compile(r"projectile made: tick (\d+) tile (\d+) stat [45] type (\d+) velocity (-?\d+ -?\d+ -?\d+),")
 PREDICTION = re.compile(r"zeroping (shown|matched): tick (\d+) key 8:(\d+) shown for (\d+)")
 
 
@@ -49,6 +49,17 @@ def check(directory, missile):
         if not any(t+1 in shared for t in shared):
             fail("never fired the second Tesla Cannon")
     tiles = {tile for t in shared for tile, _ in host[t]}
+    if missile == 428:
+        # A split creates new actors of the same type, owned by the
+        # shooter. Only the weapon itself can take over a predicted shot.
+        transfers = re.findall(r"ahead: sprite \d+ continues flight of \d+ tile (\d+) at tick (\d+)", log)
+        transferred = {int(t) for tile, t in transfers if tile in tiles}
+        if transferred - shooter.keys():
+            fail(f"a fragment took over a launch at tick {min(transferred - shooter.keys())}")
+        if len(shared & transferred) < 2 or not re.search(r"zeroping shown: tick \d+ key 11:3281\b", log):
+            fail("did not exercise napalm splitting during predicted launches")
+        if re.search(r"projectile caught up: tick \d+ player \d+ tile 3281 by [1-9]", log):
+            fail("napalm motion advanced past the fire callbacks")
     counts = Counter((str(t), tile) for t in shared for tile, _ in host[t])
     shown, used = Counter(), set()
     for action, tick, tile, predicted in PREDICTION.findall(log):

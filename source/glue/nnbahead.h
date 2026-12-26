@@ -119,6 +119,7 @@ enum
     // the tint again, picture after picture, until the match had the tick:
     // the screen went far redder than in a game alone.
     NNB_ZP_TINT   = 10 << 24,
+    NNB_ZP_FRAGMENT = 11 << 24, // flying offspring, never a new weapon launch
 };
 
 // A heard record of a tint (NNB_AheadTint), not of a message.
@@ -500,6 +501,10 @@ static inline void NNB_AheadSpawned(int i)
         return;
     }
     a.bornPic[i] = -1;
+    // The run can recycle a thrown object's slot for one of its pieces.
+    // Only the weapon code can mark the replacement as another launch.
+    if (g_nnbAhead == 1 && !a.firedAt[i].match)
+        a.firedAt[i].run = ~a.runId;
     bitmap_clear(a.hitscan, i);
     a.newIn[i] = a.runId | (g_nnbAhead == 2 ? 1u << 31 : 0);
     a.born[i] = a.runTick;
@@ -1336,10 +1341,15 @@ static inline void NNB_AheadNoteMade(nnb_ahead_t &a, int fields)
             a.bornPic[i] = sprite[i].picnum;
         int const origin = NNB_AheadOrigin(a, i, me, fields);
         auto const &event = NNB_FireFeedback().at(a.born[i]);
-        int32_t const press = origin == 2 ? NNB_FireOrigin(event, event.weapon, a.born[i]) : -1;
+        // A fragment can share the original's owner, tile and status
+        // (Blood's napalm splits into two smaller napalm balls). Give
+        // those actors their own effects, without spending a fire press.
+        auto const &launch = a.firedAt[i];
+        bool const fragment = origin && NNB_AheadIsProjectile(a, i) && (launch.match || launch.run != a.runId);
+        int32_t const press = origin == 2 && !fragment ? NNB_FireOrigin(event, event.weapon, a.born[i]) : -1;
         if (origin)
-            NNB_ZpAhead(a.born[i], NNB_ZP_SPRITE | (a.bornPic[i] & 0xffff), press);
-        if (origin == 2)
+            NNB_ZpAhead(a.born[i], (fragment ? NNB_ZP_FRAGMENT : NNB_ZP_SPRITE) | (a.bornPic[i] & 0xffff), press);
+        if (origin == 2 && !fragment)
             NNB_AheadLaunch(a, i, press);
     }
     if (a.numFlights)
@@ -1496,7 +1506,7 @@ static inline bool NNB_AheadFlightPose(nnb_ahead_t &a, int flight, tspritetype &
     int limit = end * 65536 + (f.ended ? 0 : carry);
     if (atMuzzle)
         limit = (start + 2) * 65536;
-    else if (!f.ended && start > 0 && end == start + 1)
+    else if (!f.ended && end == start + 1)
         limit = max(limit, (start + 2) * 65536);
     int const phase = (int)clamp<double>(clock, first * 65536, limit);
     if (!f.ended && clock > limit)
@@ -1617,8 +1627,9 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
     nnb_ahead_t::flight_t *successor = nullptr;
     auto const &event = NNB_FireFeedback().at(tick);
     bool const projectile = NNB_AheadIsProjectile(a, i);
-    int32_t const press = projectile ? NNB_FireOrigin(event, event.weapon, tick) : -1;
-    if (projectile)
+    bool const launch = projectile && a.firedAt[i].match;
+    int32_t const press = launch ? NNB_FireOrigin(event, event.weapon, tick) : -1;
+    if (launch)
         for (int j = 0; j < a.numFlights; ++j)
         {
             auto &f = a.flight[j];
@@ -1629,9 +1640,10 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
                 || (f.launch.tick == successor->launch.tick && f.owner == i))
                 successor = &f;
         }
-    if (!NNB_ZpMatch(tick, NNB_ZP_SPRITE | (pic & 0xffff), press) && !successor)
+    int const kind = projectile && !launch ? NNB_ZP_FRAGMENT : NNB_ZP_SPRITE;
+    if (!NNB_ZpMatch(tick, kind | (pic & 0xffff), press) && !successor)
     {
-        if (!projectile)
+        if (!launch)
             return;
         successor = NNB_AheadLateLaunch(a, i, tick, press);
         if (!successor)
@@ -1665,7 +1677,7 @@ static inline void NNB_AheadSeeMade(nnb_ahead_t &a, int i, int32_t tick, int me)
     int best = -1;
     int64_t bestD = INT64_MAX;
     for (int k = 0; k < a.numTs[1]; k++)
-        if (a.ts[1][k].made && a.ts[1][k].pic == pic)
+        if (a.ts[1][k].made && a.ts[1][k].pic == pic && (launch || !a.ts[1][k].flight))
         {
             int64_t const dx = a.ts[1][k].t.x - sprite[i].x, dy = a.ts[1][k].t.y - sprite[i].y;
             int64_t const d = a.ts[1][k].owner == i ? -1 : dx * dx + dy * dy;
@@ -3092,8 +3104,9 @@ static inline void NNB_AheadAddTsprites(nnb_zpcull_t &cull)
             continue;
         int const i = f.matchOwner;
         bool const same = i >= 0 && (a.held[i] == f.confirmed || (a.touchedSprite[i] >= 0 && sprite[i].picnum == f.launch.pic));
-        cull.trail(f.owner, same ? i : -1, tsprite[trail[n].sprite].xyz, (int64_t)q.x - p.x,
-                   (int64_t)q.y - p.y, ((int64_t)q.z - p.z) >> 4);
+        vec3_t const step = { q.x - p.x, q.y - p.y, q.z - p.z };
+        nnb_zptrail_t const route = { f.launch.pic, tsprite[trail[n].sprite].xyz, step, n, f.launch.started };
+        cull.trail(f.owner, same ? i : -1, route, step.x, step.y, step.z >> 4);
     }
 }
 

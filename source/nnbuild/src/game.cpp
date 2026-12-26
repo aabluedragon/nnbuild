@@ -31,6 +31,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "viewtrace.h"
 #include "nnbtrainview.h"
 #include "nnbdukeskin.h"
+#include "nnbconmove.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbflight.h"
 #include "nnbstreamtiming.h"
@@ -6613,6 +6614,113 @@ static void G_FuryAddLockIcons(void)
     }
 }
 
+// The match advances the RPG and its smoke by the shooter's latency.
+// Playback draws the rocket at an earlier time. A puff at the nozzle can
+// therefore already be several animation frames old and well above it.
+// Determine when the drawn rocket passed this puff's fixed x/y, then
+// interpolate the same rise and animation as the single-player actor.
+// Change only the picture, leaving CON state and collision untouched.
+static void G_AlignRpgSmoke(nnb_zpcull_t &cull, nnb_zptrail_t const &route, int const *pieces, int count)
+{
+    if (route.pic != RPG)
+        return;
+
+    static int const target = NNB_ConMoveZTarget("SMOKEVEL");
+    if (!target)
+        return;
+
+    // SMOKEFRAMES advances every third move, beginning at spawn. CON
+    // deletes the puff after four frames. The first step interpolates from
+    // the birth point to the 256-unit spawn offset plus VM_Move. Later
+    // steps apply just the new velocity (VM_Move followed by X_AlterAng).
+    constexpr int lifetime = 11;
+    struct Rise
+    {
+        int z[lifetime + 1] = {};
+        explicit Rise(int target)
+        {
+            int velocity = 0;
+            for (int n = 0; n < lifetime; ++n)
+            {
+                velocity += (target - velocity) >> 1;
+                velocity += (target - velocity) / 5;
+                z[n+1] = z[n] + velocity + (n == 0 ? 256 : 0);
+            }
+        }
+    };
+    static Rise const rise(target);
+
+    // The match may have retired the back of the trail already. Keep the
+    // actual puffs seen in this flight. Reuse the drawing slots of puffs
+    // ahead of the visible tip, so no extra sprites or actors are needed.
+    struct Trail
+    {
+        double started;
+        unsigned ages;
+        tspritetype puffs[lifetime];
+    };
+    static Trail previous[NNB_AHEAD_BORN];
+    Trail *last = route.flight < 0 ? nullptr : &previous[route.flight];
+    Trail visible = {};
+    visible.started = route.started;
+
+    auto const &tip = route.tip;
+    auto const &step = route.step;
+    double const sx = step.x, sy = step.y, length2 = sx*sx + sy*sy;
+    int slots[nnb_zptrail_t::capacity], available = 0;
+    auto collect = [&](tspritetype const &puff, int j)
+    {
+        if ((unsigned)(puff.picnum - SMALLSMOKE) >= 4 || puff.statnum != STAT_MISC)
+            return;
+        double const dx = (double)tip.x - puff.x, dy = (double)tip.y - puff.y;
+        double const cross = dx*sy - dy*sx;
+        if (cross*cross > 32*32*length2)
+            return; // not on this straight segment
+        double const age = (dx*sx + dy*sy) / length2;
+        if (j >= 0)
+            slots[available++] = j;
+        if (age < 0 || age >= lifetime || (unsigned)puff.sectnum >= (unsigned)numsectors
+            || !bitmap_test(gotsector, puff.sectnum))
+            return;
+
+        int const ticks = (int)age;
+        if (visible.ages & (1u << ticks))
+            return;
+        double const z = tip.z - age * step.z + rise.z[ticks] + (age - ticks) * (rise.z[ticks+1] - rise.z[ticks]);
+        if (z < INT32_MIN || z > INT32_MAX)
+            return;
+        visible.ages |= 1u << ticks;
+        auto &t = visible.puffs[ticks];
+        t = puff;
+        t.z = (int32_t)z;
+        t.picnum = SMALLSMOKE + (ticks + 1) / 3;
+    };
+    for (int k = 0; k < count; ++k)
+        collect(tsprite[pieces[k]], pieces[k]);
+    if (last && last->started == route.started)
+        for (int k = 0; k < lifetime; ++k)
+            if (last->ages & (1u << k))
+                collect(last->puffs[k], -1);
+
+    // At impact the match stops emitting puffs. If only a few slots
+    // remain, keep the ones nearest the nozzle together.
+    int used = 0;
+    for (int k = 0; k < lifetime && used < available; ++k)
+    {
+        if (!(visible.ages & (1u << k)))
+            continue;
+        int const j = slots[used++];
+        int const owner = tsprite[j].owner;
+        tsprite[j] = visible.puffs[k];
+        tsprite[j].owner = owner;
+        cull.show(j);
+    }
+    while (used < available)
+        cull.hide(slots[used++]);
+    if (last)
+        *last = visible;
+}
+
 void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t smoothratio)
 {
     UNREFERENCED_PARAMETER(z);
@@ -6632,7 +6740,7 @@ void G_DoSpriteAnimations(int32_t x, int32_t y, int32_t z, int32_t a, int32_t sm
 
     if (!spritesortcnt && !FURY)
     {
-        NNB_ZpAddTsprites();
+        NNB_ZpAddTsprites(FURY ? nullptr : G_AlignRpgSmoke);
         return;
     }
 
@@ -7592,7 +7700,7 @@ skip:
                       APLAYER, bodies, x, y);
     G_FuryAddLockIcons();
     G_FuryDrawPickupRespawnMarkers();
-    NNB_ZpAddTsprites();
+    NNB_ZpAddTsprites(FURY ? nullptr : G_AlignRpgSmoke);
 }
 #ifdef _MSC_VER
 //#pragma auto_inline()

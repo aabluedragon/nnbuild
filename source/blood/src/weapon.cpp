@@ -2767,6 +2767,12 @@ static void WeaponCatchUp(PLAYER *pPlayer, int nSprite)
     if (nFireLog >= 2)
         fprintf(stderr, "projectile made: tick %d tile %d stat %d type %d velocity %d %d %d, the view %d ticks old\n", (int)nTick, (int)pSprite->picnum, nStat,
                 (int)pSprite->type, xvel[nSprite], yvel[nSprite], zvel[nSprite], nAge);
+    // Alternate napalm is a burning, splitting thing. Moving only the
+    // physics ahead skips its flame callbacks and the child balls appear
+    // while the player still sees the parent in midair. Predict the whole
+    // thing on its normal tick clock, including the split and fire.
+    if (nStat == kStatThing && pSprite->type == kThingNapalmBall)
+        return;
     int const nSteps = NNB_FfSteps(nAge, nTicksASecond);
     if (nSteps <= 0)
         return;

@@ -29,7 +29,7 @@
 #   WEAPON     the shooter's weapon (default 4, the tommy gun; 3 is the shotgun,
 #              whose every pellet is a shot here). 5 (napalm), 8 (Tesla)
 #              and 9 (life leech) compare actual launches on all peers.
-#   ALTFIRE=1  check the charged Tesla shot
+#   ALTFIRE=1  check the charged Tesla shot or splitting napalm ball
 #   AKIMBO=1   give players Guns Akimbo at their starts
 #   BLOOD_CLIENT_DATA  optionally use another installation on the shooter
 #   SHOT_FRAME_MS      add this much display time per frame on the shooter
@@ -56,7 +56,7 @@ rate_on=; rate_off=; fail=0
 projectile=0
 fire=1
 case ${WEAPON:-4} in
-    5) projectile=312;;
+    5) projectile=312; if [[ ${ALTFIRE:-0} == 1 ]]; then projectile=428; fire=2; export NNB_AHEADLOG=1; fi;;
     8) projectile=306; if [[ ${ALTFIRE:-0} == 1 ]]; then projectile=302; fire=2; fi;;
     9) projectile=315;;
 esac

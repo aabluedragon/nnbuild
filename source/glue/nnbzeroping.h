@@ -454,10 +454,26 @@ static inline bool NNB_AheadTsMade(int j);   // nnbahead.h
 // Both local flight playback and remote catch-up can draw a missile
 // behind its simulation. Its trail must follow the visible tip. Keep
 // tsprite indices stable until both passes have used the ownership data.
+// A trail actor can move or animate while a rocket is still catching up.
+// The game knows how to draw that actor at its age behind the visible tip.
+// Supply an actual one-tick step, never a correction or a portal jump.
+struct nnb_zptrail_t
+{
+    enum { capacity = 32 };
+    int pic;
+    vec3_t tip, step;
+    int flight; // local trajectory slot, or -1 for a remote catch-up
+    double started;
+};
+
+struct nnb_zpcull_t;
+using nnb_zptrailfn_t = void (*)(nnb_zpcull_t &, nnb_zptrail_t const &, int const *, int);
+
 struct nnb_zpcull_t
 {
     uint8_t hidden[bitmap_size(MAXSPRITESONSCREEN)];
     bool any = false;
+    nnb_zptrailfn_t alignTrail = nullptr;
 
     void hide(int j)
     {
@@ -467,10 +483,18 @@ struct nnb_zpcull_t
         bitmap_set(hidden, j);
     }
 
-    void trail(int predicted, int match, vec3_t const &tip, int64_t wx, int64_t wy, int64_t wz)
+    void show(int j)
+    {
+        if (any)
+            bitmap_clear(hidden, j);
+    }
+
+    void trail(int predicted, int match, nnb_zptrail_t const &route, int64_t wx, int64_t wy, int64_t wz)
     {
         if (!(wx || wy || wz))
             return;
+        auto const &tip = route.tip;
+        int pieces[nnb_zptrail_t::capacity], count = 0;
         for (int j = 0; j < spritesortcnt; ++j)
         {
             // Until confirmation, the preview can share its slot with
@@ -482,9 +506,13 @@ struct nnb_zpcull_t
             auto const &t = tsprite[j];
             if (parent < 0 || t.owner == parent || maker != parent)
                 continue;
+            if (alignTrail && count < nnb_zptrail_t::capacity && !(any && bitmap_test(hidden, j)))
+                pieces[count++] = j;
             if (((int64_t)t.x - tip.x) * wx + ((int64_t)t.y - tip.y) * wy + (((int64_t)t.z - tip.z) >> 4) * wz > 0)
                 hide(j);
         }
+        if (count && (route.step.x || route.step.y))
+            alignTrail(*this, route, pieces, count);
     }
 
     void apply() const
@@ -591,7 +619,10 @@ static inline void NNB_ZpCatchTsprites(uint32_t now, nnb_zpcull_t &cull)
         int64_t const wx = -(int64_t)ox, wy = -(int64_t)oy, wz = -(int64_t)oz >> 4;
         if (wx * wx + wy * wy + wz * wz < 32 * 32)
             continue;
-        cull.trail(c.sprite, c.sprite, { dx, dy, dz }, wx, wy, wz);
+        vec3_t step = {};
+        if (cull.alignTrail && c.pathCount > 1 && !c.path[1].snap)
+            step = { c.path[1].x - c.path[0].x, c.path[1].y - c.path[0].y, c.path[1].z - c.path[0].z };
+        cull.trail(c.sprite, c.sprite, { c.picnum, { dx, dy, dz }, step, -1, 0. }, wx, wy, wz);
     }
 }
 
@@ -899,13 +930,14 @@ static inline void NNB_ZpHideTsprites(void)
 
 // And last thing in it: the projectiles catching up are put on their way, and
 // the impacts are added, finished as they are.
-static inline void NNB_ZpAddTsprites(void)
+static inline void NNB_ZpAddTsprites(nnb_zptrailfn_t alignTrail = nullptr)
 {
     auto &z = NNB_Zp();
     if (g_nnbAhead)
         return;
     uint32_t const now = timerGetTicks();
     nnb_zpcull_t cull;
+    cull.alignTrail = alignTrail;
     NNB_AheadAddTsprites(cull);
     NNB_ZpCatchTsprites(now, cull);
 

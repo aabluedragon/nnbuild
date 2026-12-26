@@ -362,6 +362,22 @@ static void checkSkippedMovement()
         assert(NNB_AheadFlightPose(a, 1, t) && t.x == 1710);
         a.smooth = 3 * 65536;
     }
+    // Duke's RPG moves on every tick. The next run can supply the same
+    // first sample again under heavy lag. Its new blend must not pull
+    // the rocket back to the end of that sample.
+    auto &rocket = a.flight[0];
+    rocket = {};
+    rocket.launch.started = 1000.;
+    rocket.confirmed = -1;
+    rocket.count = 2;
+    rocket.pose(0).sectnum = rocket.pose(1).sectnum = 3;
+    rocket.pose(1).x = 320;
+    a.pictureTime = 1037.5;
+    tspritetype t = {};
+    assert(NNB_AheadFlightPose(a, 1, t) && t.x == 480);
+    a.smooth = 65536;
+    a.pictureTime += 6.25;
+    assert(NNB_AheadFlightPose(a, 1, t) && t.x == 560);
     NNB_AheadReset();
     a.game = nullptr;
 }
@@ -535,6 +551,15 @@ static void checkSnapshotFlight()
     m.sectnum = 3;
     m.picnum = 2605;
     m.owner = 1;
+    // Blood's napalm fragments have the same owner, status and tile as
+    // a shot. A child created just before the next trigger must never
+    // inherit that trigger's trajectory or spend its ledger entry.
+    sprite[55] = m;
+    a.firedAt[55].match = false;
+    a.bornPic[55] = 2605;
+    NNB_AheadSeeMade(a, 55, 99, 1);
+    assert(f.confirmed < 0 && a.held[55] < 0);
+    sprite[55].statnum = MAXSTATUS;
     NNB_AheadSeeMatch(a, 106);
     assert(f.confirmed < 0);
     ++g_nnbStateLoads;

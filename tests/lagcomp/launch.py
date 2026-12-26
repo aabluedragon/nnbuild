@@ -14,6 +14,7 @@ confirmed = []
 late = set()
 smoke = {}
 missiles = {}
+positions = {}
 camera = None
 picture_ms = None
 voices = 0
@@ -56,7 +57,7 @@ with open(path, errors="replace") as log:
                 # muzzle flash. Only compare each puff with its own parent.
                 if s[19:20] != ["maker"]:
                     fail("missing smoke parent in sprite trace")
-                smoke.setdefault((ms, s[20]), []).append(int(s[7]) - camera[0])
+                smoke.setdefault((ms, s[20]), []).append((int(s[7]), int(s[8]), int(s[9]), int(s[11])))
                 continue
             # Thrown explosives are actors. Ignore the stationary pickups.
             if s[14] != ("1" if throw else "4"):
@@ -66,6 +67,7 @@ with open(path, errors="replace") as log:
             if not throw and not stars and int(s[11]) != 2611:
                 fail(f"incorrect rocket view tile {s[11]} at {s[2]} ms")
             missiles[ms] = s[5], camera_ms
+            positions[ms] = tuple(map(int, s[7:10]))
             distance = math.hypot(int(s[7]) - camera[0], int(s[8]) - camera[1])
             launches[-1][1].setdefault(ms, []).append(distance)
 
@@ -103,19 +105,41 @@ for tick, frames in launches:
         if not (first[0] < 128 and max(d[0] for d in frames.values()) > 9000):
             fail(f"incomplete flight at tick {tick}")
         previous = None
-        trail = 0
+        # Measure in the rocket's frame, not relative to the camera. The
+        # test lane is straight but the launcher has a small vertical slope.
+        start = positions[next(iter(frames))]
+        end = positions[next(reversed(frames))]
+        dx, dy, dz = (b - a for a, b in zip(start, end))
+        length = math.hypot(dx, dy)
+        if length < 9000:
+            fail(f"short trajectory at tick {tick}")
+        ax, ay, slope = dx / length, dy / length, dz / length
+        at_nozzle = 0
+        peak_puffs = 0
         for ms, distance in frames.items():
             if len(distance) != 1:
                 fail(f"duplicate rocket at {ms} ms")
             missile, pose_ms = missiles[ms]
             puffs = smoke.get((ms, missile))
             if puffs:
-                trail += 1
-                if len(set(puffs)) != len(puffs):
+                peak_puffs = max(peak_puffs, len(puffs))
+                if len({p[:2] for p in puffs}) != len(puffs):
                     fail(f"duplicate puff in the straight rocket trail at {ms} ms")
-                ahead = max(puffs) - distance[0]
-                if ahead > 32:
-                    fail(f"smoke leads the rocket by {ahead:.0f} units at {ms} ms")
+                x, y, z = positions[ms]
+                for u, v, w, frame in puffs:
+                    behind = (x-u)*ax + (y-v)*ay
+                    if behind < -32:
+                        fail(f"smoke leads the rocket by {-behind:.0f} units at {ms} ms")
+                    if abs((x-u)*ay - (y-v)*ax) > 32:
+                        fail(f"smoke off the rocket's path at {ms} ms")
+                    if behind < 320:
+                        at_nozzle += 1
+                        # In single player the first puff drops by up to
+                        # 103 z units before rising. A pre-aged puff used to
+                        # be more than 1000 z units above the flight path.
+                        rise = z - w - behind*slope
+                        if abs(rise) > 192 or frame != 2329:
+                            fail(f"nozzle smoke at height {rise:.0f}, tile {frame} at {ms} ms")
             if previous:
                 # Keep the sprite pass as the smoke/rocket pairing key, but
                 # don't charge one frame's room draw time to the next step.
@@ -125,8 +149,10 @@ for tick, frames in launches:
                 if dx < -128 or dx > 9.6 * dt + 480:
                     fail(f"rocket moved {dx:.0f} units in {dt:.1f} ms at {ms} ms")
             previous = pose_ms, distance[0]
-        if not trail:
-            fail(f"missing smoke trail for rocket at tick {tick}")
+        if not at_nozzle:
+            fail(f"no fresh smoke behind rocket at tick {tick}")
+        if peak_puffs > 11 or (len(frames) >= 30 and peak_puffs < 9):
+            fail(f"unexpected smoke lifetime ({peak_puffs} puffs) at tick {tick}")
     samples += len(frames)
 if late and os.getenv("PR_CHECK_LATE") != "1":
     fail(f"{len(late)} launches needed the confirmed muzzle pose at ticks {sorted(late)}")
