@@ -8,6 +8,28 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- PowerSlave players can respawn after a weapon kill. An ordinary death
+  could select the mummy weapon and leave the player stuck. The killer
+  now gets the point.
+- PowerSlave has a Settings menu for game and HUD options, key bindings,
+  mouse and controller input, video, display, sound and player setup.
+  Settings stay connected during multiplayer, including while rebinding keys.
+- Shadow Warrior predicts weapon switches immediately. Pickup notices
+  last as long as in single player and the green flash uses the same intensity.
+- Duke's rocket smoke follows the missile through corrections and Blood's
+  alternate napalm shot splits at the right point in its flight.
+- Ion Fury waits for a confirmed player hit before showing blood and
+  stops repeating the status bar message on incoming game updates.
+- All games recover movement more reliably after a long network stall.
+  Dedicated servers leave the server connection out of player counts.
+  Open the console to review multiplayer messages.
+- Choose a built-in or custom skin in Multiplayer, with `skin` in the
+  console or with `--skin` on startup. Create an editable skin template
+  from the menu, with `skintemplate` or with `--skin-template`.
+  The web client downloads the template as a ZIP file.
+
+## Also in 1.0.80
+
 - Fixed a missed Escape tap that could leave a multiplayer menu open
   and block movement after a slow frame. All games now register the
   tap even if the player releases Escape before the next picture.
