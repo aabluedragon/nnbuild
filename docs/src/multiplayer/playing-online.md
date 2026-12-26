@@ -494,16 +494,18 @@ local copy. A player who has the same pack sees your character. Anyone
 without it sees the usual game art. The host can turn custom skins off,
 and the dedicated server itself needs no artwork.
 
-1. On desktop, put the pack in a `skins` folder next to your game data.
-   For example, use `skins/AKAGEPRE.zip`. You can also use a loose
-   `.art` file in `skins` or one subfolder below it.
-2. In a browser, expand **Player skins** below the game and choose
-   **Add skin**. Select the ART or ZIP on your device. Install it once
-   for each game you play in that browser.
-3. Restart the game after installing an external pack. A browser restart leaves your current match.
-4. Choose **Skin** in player settings. Blood calls the option **Custom
-   Skin** and PowerSlave puts it on the **Multiplayer** screen. You can
-   also use the console in any game.
+1. Open multiplayer player settings and choose **Import skin**.
+   In PowerSlave, scroll down on **Multiplayer**.
+2. Select your skin ZIP, player ART, or edited template BMP. You can also
+   drag the file into a running game or choose **Player skins and settings
+   → Import skin** below the web game.
+3. The game installs and selects the pack without disconnecting. Use the
+   **Skin** or **Custom Skin** row to switch back. In a browser, import
+   once for each game and edition you play on that device.
+
+Desktop players can also copy a ZIP or ART into the `skins` directory
+before launching NNBuild. These commands show the available packs,
+select an installed pack and return to the original player art.
 
 ```text
 listskins
@@ -529,26 +531,41 @@ Open **Multiplayer → Player Setup → New skin template**. In PowerSlave,
 scroll down on **Multiplayer**. NNBuild selects the new pack immediately
 and prints its location in the console. The button picks a fresh name
 such as `MySkin2` if `MySkin` already exists. The browser also downloads
-a ZIP. Extract that ZIP into a folder with the same name under `skins/`
-on your computer to edit it.
+a ZIP. Extract the ZIP and open the sprite sheet in a pixel editor.
 
 For a specific name, type `skintemplate Pilot` in the console or run
 `nnbuild --skin-template Pilot` from the directory containing `skins/`.
 The command-line tool works without any game data.
 
-1. Edit `skins/Pilot/Sprites.bmp` in a pixel editor. The included
-   `README.txt` lists the poses and directions. Keep the 624 × 576 sheet,
-   48 × 64 cells, a maximum of 255 colors, and pure magenta for transparency.
-   Save it as an uncompressed 24-bit BMP.
-2. Run `nnbuild --skin-pack Pilot` to create `skins/Pilot.zip`. Move the
-   previous ZIP aside before rebuilding. NNBuild leaves your source files
-   intact and loads the ZIP first on the next launch.
-3. Give the same ZIP to the other players and select it with `skin Pilot`
-   or launch with `nnbuild --game blood --skin Pilot`. Use `skin custom:Pilot`
-   if the name also belongs to a built-in character.
+1. Edit `Sprites.bmp`. The included `README.txt` lists the poses and
+   directions. Keep the 624 × 576 sheet, 48 × 64 cells, a maximum of
+   255 colors, and pure magenta for transparency. Save as an uncompressed
+   24-bit or 32-bit BMP.
+2. Choose **Import skin** and select that BMP or the ZIP containing the
+   updated `Sprites.bmp`. The game uses the edited sheet even if the
+   archive also contains the original ART. It keeps existing packs intact.
+3. Give your friends the same file to import. At a command line you can
+   also pack `skins/Pilot/Sprites.bmp` with `nnbuild --skin-pack Pilot`.
+   Move the previous `skins/Pilot.zip` aside before running the command.
 
 Build ART editors can work directly with the supplied ART and
 `PALETTE.DAT`. ZIP those two files together if you take that route.
+
+### Bring your settings
+
+Drop a `.cfg` or `.ini` into the game, or choose **Load config** in
+Settings. Build247 also offers a **Settings** button by each game.
+It can stage a profile and several skins in your browser and launch the
+game at its settings screen. Config files are limited to 256 KB. NNBuild
+reads supported player names, game-function bindings, mouse, controller,
+aiming and movement preferences. It ignores unrelated fields, aliases
+and console commands.
+
+On an Android tablet, leave **Android touchpad** on **Auto** for ordinary
+screen-relative input. If your keyboard cover sends rotated relative
+movement only while the pointer is locked, try **Swap X and Y** or the
+rotation for that device. The setting affects aiming with a mouse or
+touchpad. Touch sticks keep their own orientation.
 
 ## Optional settings for your own game
 

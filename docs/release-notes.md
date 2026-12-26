@@ -8,6 +8,27 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Import an edited skin ZIP, BMP or ART from player settings in any game.
+  Drop a skin or a player config into a running game, including during
+  multiplayer. Build247 can open the selected game's settings directly.
+- Menu entries activate on release with a mouse or touchscreen. Drag off
+  the entry to cancel. Sliders still track the pointer while dragging.
+  Android touchpads keep horizontal and vertical aim aligned with the screen.
+- Multiplayer level changes show the map name and a progress bar. Downloads
+  report speed and an estimated time remaining as data arrives.
+- Multiplayer riders keep their eye height on elevators. In Duke and Redneck
+  the rider, pickups, respawn markers and shots travel with the train.
+- Ion Fury and Aftershock use the local player's movement for weapon bobbing.
+  Base Ion Fury also shows shotgun and other bullet trails at firing time.
+- Fixed Duke's idle voice playing on join and the second inventory bar in
+  Shadow Warrior. Predicted pickup notices check the player's visible
+  position. PowerSlave's circle stays under the player's feet.
+- Public servers can opt into listing connected names in the lobby with
+  `NNB_LOBBY_ROSTER=1`. Build247 shows each server's roster when you hover
+  over or focus its Multiplayer button.
+
+## Also in 1.0.81
+
 - PowerSlave players can respawn after a weapon kill. An ordinary death
   could select the mummy weapon and leave the player stuck. The killer
   now gets the point, including when a flamethrower victim dies from
