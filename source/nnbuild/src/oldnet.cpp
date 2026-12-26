@@ -5304,18 +5304,31 @@ void Net_EndOfLevel(bool secret)
 #endif
 }
 
+static bool Net_ChatRecipient(int slot)
+{
+    return (unsigned)slot < MAXPLAYERS && slot != myconnectindex && g_player[slot].connected
+        && !(slot == connecthead && g_netServerDedicated);
+}
+
 void Net_EnterMessage(void)
 {
     short ch, hitstate, i, j, l;
 
     if (ud.gm & MODE_SENDTOWHOM)
     {
-        if (g_chatPlayer != -1 || ud.multimode < 3)
+        // The configured slots include the server and places reserved
+        // for late joiners. Only offer a choice for multiple recipients.
+        if (g_chatPlayer == -1)
+        {
+            int targets = 0;
+            TRAVERSE_CONNECT(i)
+                targets += Net_ChatRecipient(i);
+            if (targets <= 1)
+                g_chatPlayer = ud.multimode;
+        }
+        if (g_chatPlayer != -1)
         {
             recbuf[0]  = 0;
-
-            if (ud.multimode < 3)
-                g_chatPlayer = 2;
 
             if (typebuf[0] == '/' && Btoupper(typebuf[1]) == 'M' && Btoupper(typebuf[2]) == 'E')
             {
@@ -5366,11 +5379,12 @@ void Net_EnterMessage(void)
                 }
                 quotebotgoal = quotebot;
             }
-            else if (g_chatPlayer >= 0)
+            else if (Net_ChatRecipient(g_chatPlayer))
             {
                 if (myconnectindex != connecthead)
                     g_chatPlayer = connecthead;
                 mmulti_sendpacket(g_chatPlayer, chat, w.len);
+                G_AddUserQuote(recbuf);
             }
 
             g_chatPlayer = -1;
@@ -5389,7 +5403,7 @@ void Net_EnterMessage(void)
                     minitext((320>>1)-40,j,"A/ENTER - ALL",0,2+8+16);
                     j += 7;
                 }
-                else
+                else if (Net_ChatRecipient(i))
                 {
                     Bsprintf(buf,"      %d - %s",i+1,g_player[i].user_name);
                     minitextshade((320>>1)-40-6+1,j+1,buf,26,0,2+8+16);
@@ -5411,18 +5425,12 @@ void Net_EnterMessage(void)
 
                 if (i == 'A' || i == 'a' || i == 13)
                     g_chatPlayer = ud.multimode;
-                else if (i >= '1' || i <= (ud.multimode + '1'))
+                else if (i >= '1' && i <= '9' && Net_ChatRecipient(i - '1'))
                     g_chatPlayer = i - '1';
-                else
+                else if (i == 27)
                 {
-                    g_chatPlayer = ud.multimode;
-                    if (i == 27)
-                    {
-                        ud.gm &= ~(MODE_TYPE|MODE_SENDTOWHOM);
-                        g_chatPlayer = -1;
-                    }
-                    else
-                        typebuf[0] = 0;
+                    ud.gm &= ~(MODE_TYPE|MODE_SENDTOWHOM);
+                    g_chatPlayer = -1;
                 }
 
                 KB_ClearKeyDown(sc_1);

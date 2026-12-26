@@ -307,6 +307,9 @@ int OSD_Printf(const char *fmt, ...) ATTRIBUTE((format(printf,1,2)));
 
 // just like puts
 void OSD_Puts(const char *putstr);
+// The local player's chat and HUD events, separate from command history.
+void OSD_RememberMessage(const char *text);
+void OSD_ClearMessages(void);
 
 // executes buffered commands
 void OSD_DispatchQueued(void);

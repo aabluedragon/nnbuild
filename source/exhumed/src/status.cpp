@@ -41,6 +41,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <stdlib.h>
 #include "typedefs.h"
 #include "nnbnet.h"
+#include "osd.h"
 #include "nnbscore.h"   // NNBuild: scoreboard helpers
 
 //short nMaskY;
@@ -756,6 +757,7 @@ void StatusMessage(int messageTime, const char *fmt, ...)
         memmove(netMessages + 1, netMessages, sizeof(netMessages) - sizeof(netMessages[0]));
         auto &msg = netMessages[0];
         vsnprintf(msg.text, sizeof(msg.text), fmt, args);
+        OSD_RememberMessage(msg.text);
         msg.started = timerGetTicks();
         msg.duration = max(0, messageTime) * 1000u / 120u;
     }

@@ -41,6 +41,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "quake.h"
 
 #include "common_game.h"
+#include "osd.h"
 #include "function.h"
 #include "control.h"
 #include "trigger.h"
@@ -240,6 +241,8 @@ void adduserquote(const char *daquote)
         user_quote_time[i] = user_quote_time[i-1];
     }
     Bstrncpyz(user_quote[0], daquote, sizeof(user_quote[0]));
+    if (CommEnabled)
+        OSD_RememberMessage(user_quote[0]);
     quoteStarted[0] = timerGetTicks();
     user_quote_time[0] = 180;
 }

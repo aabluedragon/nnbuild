@@ -1895,6 +1895,8 @@ void G_AddUserQuote(const char *daquote)
         user_quote_time[i] = user_quote_time[i-1];
     }
     Bstrcpy(user_quote[0],daquote);
+    if (numplayers > 1)
+        OSD_RememberMessage(daquote);
     OSD_Printf("%s\n",daquote);
 
     user_quote_time[0] = ud.msgdisptime;
@@ -2378,9 +2380,11 @@ void P_DoQuote(int q, DukePlayer_t *p)
     //            if(p->ftq != q || q == 26)
     // || q == 26 || q == 115 || q ==116 || q == 117 || q == 122)
     {
-        if (p->ftq != q && !g_nnbAhead)
+        if (p->ftq != q && !g_nnbAhead && !Net_ResyncQuiet())
             if (p == g_player[screenpeek].ps)
             {
+                if (numplayers > 1)
+                    OSD_RememberMessage(apStrings[q]);
                 if (cq) OSD_Printf(OSDTEXT_BLUE "%s\n",apStrings[q]);
                 else OSD_Printf("%s\n",apStrings[q]);
             }
@@ -11024,7 +11028,10 @@ int Duke_app_main(int32_t argc, char const* const* argv)
     LOG_F(INFO, "Initializing OSD...");
     Bsprintf(tempbuf,HEAD2 " - %s (%s)",s_buildRev, s_buildTimestamp);
     OSD_SetVersion(tempbuf, 10, 0);
-    OSD_SetParameters(0, 0, 0, 12, 2, 12, OSD_ERROR, OSDTEXT_RED, OSDTEXT_DARKRED, gamefunctions[gamefunc_Show_Console][0] == '\0' ? OSD_PROTECTED : 0);
+    // Fury hides Show_Console from its list of bindings. Keep the console
+    // key usable for chat history and server commands, as in the other games.
+    bool const protectedConsole = !FURY && gamefunctions[gamefunc_Show_Console][0] == '\0';
+    OSD_SetParameters(0, 0, 0, 12, 2, 12, OSD_ERROR, OSDTEXT_RED, OSDTEXT_DARKRED, protectedConsole ? OSD_PROTECTED : 0);
     registerosdcommands();
 
     // Load autojs/<project>/index.{ts,js} as soon as its game and OSD bindings

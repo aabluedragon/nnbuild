@@ -5078,6 +5078,8 @@ void viewSetSystemMessage(const char* pMessage, ...) {
     char buffer[1024]; va_list args; va_start(args, pMessage);
     vsprintf(buffer, pMessage, args);
     
+    if (gGameOptions.nGameType != kGameTypeSinglePlayer)
+        OSD_RememberMessage(buffer);
     OSD_Printf("%s\n", buffer); // print it also in console
     gGameMessageMgr.Add(buffer, 15, 7, MESSAGE_PRIORITY_NORMAL);
 }
@@ -5142,6 +5144,8 @@ void viewSetMessage(const char *pMessage, const int nPal, const MESSAGE_PRIORITY
         return;
     if (netResyncTickAgain()) // NNBuild: a tick run again after a state of the host's was taken: it was said the first time
         return;
+    if (gGameOptions.nGameType != kGameTypeSinglePlayer)
+        OSD_RememberMessage(pMessage);
     OSD_Printf("%s\n", pMessage);
     gGameMessageMgr.Add(pMessage, 15, nPal, nPriority);
 }
@@ -5171,6 +5175,8 @@ void viewSetMessageColor(char *pMessage, const int nPal, const MESSAGE_PRIORITY 
     if ((nColorPart != 2) && (nColorPart != 4)) // something went very wrong, don't color message
         nColorOffsets[0] = nColorOffsets[1] = nColorOffsets[2] = nColorOffsets[3] = -1;
 
+    if (gGameOptions.nGameType != kGameTypeSinglePlayer)
+        OSD_RememberMessage(pMessage);
     OSD_Printf("%s\n", pMessage);
     if ((nPal == nPal1) || VanillaMode())
     {

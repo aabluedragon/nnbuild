@@ -18,6 +18,7 @@
 #include "baselayer.h"
 #include "renderlayer.h"
 #include "mmulti.h"
+#include "osd.h"
 #include "enet.h"
 #include "enet_budget.h"
 #include "enet_webnet.h"
@@ -1533,12 +1534,14 @@ const char *mmulti_hostclosed(int playing, int joining)
 void mmulti_uninitmultiplayers()
 {
     netuninit();
+    OSD_ClearMessages();
 }
 
 static void initmultiplayers_reset(void)
 {
     initcrc16();
     netuninit();
+    OSD_ClearMessages();
     for (int i = 0; i < MAXPLAYERS; i++)
     {
         slotlive[i] = slotgone[i] = 0;

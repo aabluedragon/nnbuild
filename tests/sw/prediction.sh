@@ -46,6 +46,7 @@
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
 #               switch (full SW.GRP, pickup lifetime and weapon switch response),
 #               hud (Ion Fury with a different HUD size from the host),
+#               history (chat still visible in the console after HUD expiry),
 #               launch (Duke RPG or SW stars), throw (Duke or RR),
 #               contact (all games, SW requires the full game), ride (WWII GI), boarding (SW),
 #               subway/swing (Duke or RR), sway (Ion Fury), chase (Exhumed, host or player)
@@ -118,6 +119,10 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == history ]]; then
+        echo "s14 waitview s1 key:T s0.3 type:historyprobe key:Enter s8 key:Grave s2 type:messages key:Enter s2 key:Grave s2"
+        return
+    fi
     if [[ ${PR_SCRIPT:-keys} == hud ]]; then
         echo "s14 waitview s1 key:H s2 key:J s5"
         return
@@ -223,6 +228,9 @@ script() { # first game
     echo "$out s60"
 }
 SECONDS_RUN=${PR_SECONDS:-111}
+if [[ ${PR_SCRIPT:-keys} == history ]]; then
+    SECONDS_RUN=${PR_SECONDS:-36}
+fi
 if [[ ${PR_SCRIPT:-keys} == hud ]]; then
     [[ $which == ionfury && $ROLE == player ]] || { echo "Use PR_SCRIPT=hud with ionfury"; exit 2; }
     SECONDS_RUN=${PR_SECONDS:-27}
@@ -352,6 +360,7 @@ run() { # game delay
     local hostenv=() hostkeys=() playerenv=() playerkeys=()
     local -n menv="${me}env" mkeys="${me}keys"
     menv=(NNB_VIEWTRACE="$T/trace.txt" NNB_KEYLOG="$T/keys.txt")
+    if [[ ${PR_SCRIPT:-keys} == history ]]; then menv+=(NNB_QUOTELOG=1 NNB_STREAMLOG=1); fi
     if [[ ${PR_SCRIPT:-keys} == hud ]]; then
         printf '[Screen Setup]\nScreenSize = 8\n' > "$T/player/nnbuild.cfg"
         printf 'bind H gamefunc_Enlarge_Screen\nbind J gamefunc_Shrink_Screen\n' >> "$T/player/autoexec.cfg"
@@ -688,6 +697,12 @@ run() { # game delay
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" --card || return 1
     elif [[ ${PR_SCRIPT:-keys} == switch ]]; then
         python3 -I "$HERE/switch.py" "$T" || return 1
+    elif [[ ${PR_SCRIPT:-keys} == history ]]; then
+        if ! grep -aiq '^osd: row .*historyprobe' "$T/$me/out.txt"; then
+            echo "FAIL $game: no chat history when opening console, see $T" >&2
+            return 1
+        fi
+        echo "PASS $game chat in console after HUD expiry"
     elif [[ ${PR_SCRIPT:-keys} == hud ]]; then
         # A late join can announce the initial HUD. Changing it twice
         # should add exactly two messages, even after many host updates.

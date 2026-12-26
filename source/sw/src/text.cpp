@@ -38,6 +38,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 
 #include "network.h"
 #include "nnbscore.h"   // NNBuild: scoreboard helpers
+#include "osd.h"
 
 #define PANEL_FONT_G 3636
 #define PANEL_FONT_Y 3646
@@ -522,6 +523,8 @@ void PutStringInfo(PLAYERp pp, const char *string)
         return;
 
     CON_ConMessage("%s", string);
+    if (CommEnabled)
+        OSD_RememberMessage(string);
     PutStringInfoLine(pp, string);
 }
 

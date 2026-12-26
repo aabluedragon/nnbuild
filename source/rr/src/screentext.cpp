@@ -1013,6 +1013,8 @@ void G_AddUserQuote(const char *daquote)
         user_quote_time[i] = user_quote_time[i-1];
     }
     Bstrcpy(user_quote[0], daquote);
+    if (g_netServer || ud.multimode > 1)
+        OSD_RememberMessage(daquote);
     OSD_Printf("%s\n", daquote);
 
     user_quote_time[0] = ud.msgdisptime;
@@ -1231,8 +1233,12 @@ void P_DoQuote(int32_t q, DukePlayer_t *p)
 
     if (p->ftq != q)
     {
-        if (p == g_player[screenpeek].ps && apStrings[q][0] != '\0' && !g_nnbAhead)
+        if (p == g_player[screenpeek].ps && apStrings[q][0] != '\0' && !g_nnbAhead && !Net_ResyncQuiet())
+        {
+            if (g_netServer || ud.multimode > 1)
+                OSD_RememberMessage(apStrings[q]);
             OSD_Printf(cq ? OSDTEXT_DEFAULT "%s\n" : "%s\n", apStrings[q]);
+        }
 
         p->ftq = q;
     }

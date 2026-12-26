@@ -427,6 +427,54 @@ static void _internal_onshowosd(int a)
     UNREFERENCED_PARAMETER(a);
 }
 
+// Only HUD messages go here. Engine diagnostics can otherwise push an
+// entire conversation out of the visible console in a few seconds.
+static char matchMessages[64][512];
+static unsigned messageCount, nextMessage;
+static bool traceOpenConsole;
+
+void OSD_ClearMessages(void)
+{
+    messageCount = nextMessage = 0;
+}
+
+void OSD_RememberMessage(const char *text)
+{
+    if (!text || !*text)
+        return;
+    char line[sizeof(matchMessages[0])];
+    Bstrncpyz(line, text, sizeof(line));
+    OSD_StripColors(line, line);
+    for (char *p = line; *p; ++p)
+        if ((unsigned char)*p < 32)
+            *p = ' ';
+    if (!*line)
+        return;
+    Bstrncpyz(matchMessages[nextMessage], line, sizeof(line));
+    nextMessage = (nextMessage + 1) % ARRAY_SIZE(matchMessages);
+    if (messageCount < ARRAY_SIZE(matchMessages))
+        ++messageCount;
+}
+
+static const char *RecentMessage(unsigned age)
+{
+    return matchMessages[(nextMessage + ARRAY_SIZE(matchMessages) - 1 - age) % ARRAY_SIZE(matchMessages)];
+}
+
+static int osdfunc_messages(osdcmdptr_t UNUSED(parm))
+{
+    UNREFERENCED_CONST_PARAMETER(parm);
+    if (!messageCount)
+        OSD_Puts("No multiplayer messages.\n");
+    for (unsigned i = messageCount; i > 0; --i)
+    {
+        char line[sizeof(matchMessages[0]) + 1];
+        Bsnprintf(line, sizeof(line), "%s\n", RecentMessage(i-1));
+        OSD_Puts(line);
+    }
+    return OSDCMD_OK;
+}
+
 static void osd_clear(int clearstrings = true)
 {
     Bmemset(osd->text.buf, asc_Space, OSDBUFFERSIZE);
@@ -437,7 +485,10 @@ static void osd_clear(int clearstrings = true)
     osd->log.m_lineidx = 0;
 
     if (clearstrings)
+    {
         osd->log.m_lines->clear();
+        OSD_ClearMessages();
+    }
 
     mutex_unlock(&osd->log.mutex);
 }
@@ -866,6 +917,7 @@ void OSD_Init(void)
     OSD_RegisterFunction("fileinfo", "fileinfo <file>: gets a file's information", osdfunc_fileinfo);
     OSD_RegisterFunction("help", "help: displays help for a cvar or command; \"listsymbols\" to show all commands", osdfunc_help);
     OSD_RegisterFunction("history", "history: displays the console command history", osdfunc_history);
+    OSD_RegisterFunction("messages", "messages: show this match's last 64 chat and game messages", osdfunc_messages);
     OSD_RegisterFunction("listsymbols", "listsymbols: lists all registered functions, cvars and aliases", osdfunc_listsymbols);
     OSD_RegisterFunction("toggle", "toggle: toggles the value of a boolean cvar", osdfunc_toggle);
     OSD_RegisterFunction("unalias", "unalias: removes a command alias", osdfunc_unalias);
@@ -1580,6 +1632,11 @@ void OSD_ResizeDisplay(int w, int h)
 //
 void OSD_CaptureInput(int cap)
 {
+    if (cap)
+    {
+        osd->draw.head = 0;
+        traceOpenConsole = Bgetenv("NNB_QUOTELOG") != nullptr;
+    }
     g_mouseBits = g_mousePressedBits = 0;
     osd->flags = (osd->flags & ~(OSD_CAPTURE|OSD_CTRL|OSD_SHIFT)) | (-cap & OSD_CAPTURE);
     mouseGrabInput(cap == 0 ? g_mouseLockedToWindow : 0);
@@ -1599,9 +1656,60 @@ void OSD_ShowDisplay(int onf)
 }
 
 
-//
+// Reserve at most half the open console for recent messages. Keep the
+// ordinary log and command results below it. Page Up uses the full height.
+static int OSD_DrawRecentMessages(int rows)
+{
+    auto const &draw = osd->draw;
+    if (!messageCount || draw.head || rows < 4 || draw.cols <= 0)
+        return 0;
+    int const limit = min(5, rows / 2);
+    int const cols = draw.cols;
+    int used = 0;
+    struct Line { const char *start; int len; } lines[5];
+    for (unsigned age = 0; age < messageCount && used < limit; ++age)
+    {
+        char const *msg = RecentMessage(age);
+        int const len = Bstrlen(msg);
+        // Most games also print chat in the normal scrollback. Leave
+        // a line there when it is already visible below this section.
+        bool visible = false;
+        if (len <= cols)
+            for (int i = 0; i < min(osd->text.lines, rows - limit - 1) && (i+1)*cols <= OSDBUFFERSIZE; ++i)
+            {
+                char const *row = osd->text.buf + i * cols;
+                int end = cols;
+                while (end > len && row[end-1] == ' ')
+                    --end;
+                if (!Bmemcmp(row + end - len, msg, len) && (end == len || row[end - len - 1] == ' '))
+                {
+                    visible = true;
+                    break;
+                }
+            }
+        if (visible)
+            continue;
+        int const n = (len + cols - 1) / cols;
+        if (used && used + n > limit)
+            break;
+        for (int i = min(n, limit) - 1; i >= 0; --i)
+            lines[used++] = {msg + i * cols, min(cols, len - i * cols)};
+    }
+    if (!used)
+        return 0;
+    auto drawLine = [&](int row, char const *line, int length) {
+        if (traceOpenConsole && rows == draw.rows)
+            fprintf(stderr, "osd: row %d %.*s\n", row, length, line);
+        osd->cb->drawstr(0, row, line, length, draw.textshade, draw.textpal);
+    };
+    static char const header[] = "Recent messages (type messages for more)";
+    drawLine(0, header, min(cols, (int)sizeof(header)-1));
+    for (int i = 0; i < used; ++i)
+        drawLine(used - i, lines[i].start, lines[i].len);
+    return used + 1;
+}
+
 // OSD_Draw() -- Draw the onscreen display
-//
 
 void OSD_Draw(void)
 {
@@ -1652,6 +1760,7 @@ void OSD_Draw(void)
     videoBeginDrawing();
 
     osd->cb->clear(osd->draw.cols,osdrowscur+1);
+    lines = min(lines, osdrowscur - OSD_DrawRecentMessages(osdrowscur));
 
     for (; lines>0; lines--, row--)
     {
@@ -1663,8 +1772,12 @@ void OSD_Draw(void)
             break;
 
         osd->cb->drawstr(0, row, osd->text.buf + topoffs, osd->draw.cols, osd->draw.textshade, osd->draw.textpal);
+        if (traceOpenConsole && osdrowscur == osd->draw.rows)
+            fprintf(stderr, "osd: row %d %.*s\n", row, osd->draw.cols, osd->text.buf + topoffs);
         topoffs += osd->draw.cols;
     }
+    if (osdrowscur == osd->draw.rows)
+        traceOpenConsole = false;
 
     int       offset = ((osd->flags & (OSD_CAPS | OSD_SHIFT)) == (OSD_CAPS | OSD_SHIFT) && osd->draw.head > 0);
     int const shade  = osd->draw.promptshade ? osd->draw.promptshade : (sintable[((int32_t) timer120()<<4)&2047]>>11);
