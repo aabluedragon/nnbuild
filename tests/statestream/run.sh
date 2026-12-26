@@ -230,7 +230,11 @@ check_slots() (
         if [[ ${FULL_ROOM:-0} == 1 ]]; then players=$capacity; viewers=$capacity; fi
         join_cmd FIRST $((port + 1)) "$port"
         for arg in "${join[@]}"; do
-            case "$arg" in -net|-client|-connect|-name) break;; esac
+            case "$arg" in
+                -net|-client|-connect|-name) break;;
+                # The spectator option itself should bypass startup movies.
+                --skip-cinema|-nologo|-quick) continue;;
+            esac
             watch+=("$arg")
         done
         # A Windows viewer on the host's PC uses this startup option.
@@ -238,7 +242,7 @@ check_slots() (
         watch+=(-noinstancechecking --spectator "127.0.0.1:$port")
         launch viewer1 "$B" -usecwd "${ma[@]}" "${watch[@]}"
         processes+=("$pid")
-        expect viewer1 'Spectator waiting for players'
+        expect viewer1 'Spectator waiting for players' 10
         expect host "Spectator connected [(]1/$capacity[)]"
         if grep -aq 'Spectator synchronized' "$T/viewer1/out.txt"; then exit 1; fi
         for ((i=1; i<=players; i++)); do

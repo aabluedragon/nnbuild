@@ -37,6 +37,38 @@ function page() {
     return ctx;
 }
 
+test('Watch connects as a viewer without waiting for the intro in every game', () => {
+    const games = vm.runInNewContext(section('const touchControls =', '// Which game this page serves') + '\ngames');
+    const launch = [
+        section("const spectator = params.get(", 'if (watching) {'),
+        section('const args = game.start(grp)', 'if (demoUrl) {'),
+        'args',
+    ].join('\n');
+    const address = 'example.test:23513';
+    for (const [id, game] of Object.entries(games)) {
+        function start(query) {
+            return Array.from(vm.runInNewContext(launch, {
+                game, gameId: id, grp: '/test/' + game.data, demoUrl: '',
+                params: new URLSearchParams(query), Module: {}, URL,
+                takePlayerFiles() {}, joinTransport() {},
+                location: { href: 'https://example.test/' }, history: { replaceState() {} },
+            }));
+        }
+        for (const link of [{ join: address, spectator: '1' }, { spectator: address }]) {
+            const args = start(link);
+            assert.deepEqual(args.slice(-2), ['--spectator', address], id);
+            assert.ok(args.includes('-nologo'), id);
+            assert.ok(!args.some(a => ['-net', '-connect', '-client'].includes(a)), id);
+        }
+        const play = start({ join: address, spectator: '0' });
+        assert.ok(play.includes('-nologo') && !play.includes('--spectator'), id);
+        assert.ok(play.some(a => ['-net', '-connect', '-client'].includes(a)), id);
+        assert.ok(start({ settings: '1' }).includes('-nologo'), id);
+        assert.ok(start({ joinerror: 'Disconnected' }).includes('-nologo'), id);
+        assert.ok(!start({}).includes('-nologo'), id);
+    }
+});
+
 test('waiting for the host to start can be cancelled even after a slot opens', () => {
     const p = page();
     p.joinQueue(1);

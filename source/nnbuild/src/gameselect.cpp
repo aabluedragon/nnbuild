@@ -2267,7 +2267,10 @@ static char const * const *gs_demoArgs(int argc, char const * const *argv, int *
             LOG_F(ERROR, "Use --spectator host:port on its own, without a player connection or demo.");
             exit(EXIT_FAILURE);
         }
+        // A spectator connects from the title loop. The opening movies
+        // would otherwise run before the first packet is sent to the host.
         args.push_back("--skip-menu");
+        args.push_back("--skip-cinema");
     }
     if (!path.empty())
     {

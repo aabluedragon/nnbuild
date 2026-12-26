@@ -371,7 +371,7 @@ const games = {
     // --game duke --skip-menu: no game picker; straight to the game's own title and menu.
     start: grp => ['-usecwd', '--game', 'duke', '--skip-menu', '--gamegrp', grp],
     // -punchtarget names the host for the game's "no answer" time-out.
-    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    join: (address, kind) => ['-punchtarget', address, '-net', '/w' + kind, '/n0', address],
     failed: reason => ['-joinerror', reason],
     command: text => ['--cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
@@ -394,7 +394,7 @@ const games = {
     check: f => furyEdition(f) === 'base' ? furyWrong('Ion Fury without Aftershock', 'ionfury-base', 'Ion Fury: Aftershock') : '',
     home: '/nnbuild-fury',
     start: grp => ['-usecwd', '--game', 'ionfury', '--skip-menu', '--gamegrp', grp],
-    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    join: (address, kind) => ['-punchtarget', address, '-net', '/w' + kind, '/n0', address],
     failed: reason => ['-joinerror', reason],
     command: text => ['--cmd', text],
     keys: furyKeys,
@@ -409,7 +409,7 @@ const games = {
     check: f => furyEdition(f) === 'aftershock' ? furyWrong('Ion Fury: Aftershock', 'ionfury', 'Ion Fury without Aftershock') : '',
     home: '/nnbuild-fury-base',
     start: grp => ['-usecwd', '--game', 'ionfury', '--skip-menu', '--gamegrp', grp],
-    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    join: (address, kind) => ['-punchtarget', address, '-net', '/w' + kind, '/n0', address],
     failed: reason => ['-joinerror', reason],
     command: text => ['--cmd', text],
     keys: furyKeys,
@@ -437,7 +437,7 @@ const games = {
     linkData: true,
     start: grp => ['-usecwd', '--game', 'sw', '-nosetup',
                    '--game.levels', 'duke', '--grp', grp.slice(0, grp.lastIndexOf('/')) + '/DUKE3D.GRP'],
-    join: (address, kind) => ['-nologo', '-net', '/w' + kind, '/n0', address],
+    join: (address, kind) => ['-net', '/w' + kind, '/n0', address],
     command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Z</kbd> drops caltrops,
@@ -451,8 +451,7 @@ const games = {
     home: '/nnbuild-sw',
     // -nosetup: no start-up window. -j<folder>: look for the data file there.
     start: grp => ['-usecwd', '-nosetup', '-j' + grp.slice(0, grp.lastIndexOf('/'))],
-    // -nologo: straight to the match, without the logo and the intro.
-    join: (address, kind) => ['-nologo', '-net', '/w' + kind, '/n0', address],
+    join: (address, kind) => ['-net', '/w' + kind, '/n0', address],
     command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>Z</kbd> drops caltrops,
@@ -475,11 +474,10 @@ const games = {
     home: '/nnbuild-blood',
     // -nosetup: no start-up window. -j <folder>: look for the data there.
     start: grp => ['-usecwd', '-nosetup', '-j', grp.slice(0, grp.lastIndexOf('/'))],
-    // -quick: straight to the match, without the logos. Blood takes the host's
-    // port apart from its address.
+    // Blood takes the host's port separately from its address.
     join: address => {
       const [host, port] = splitAddress(address);
-      return ['-quick', '-client', host, ...(port ? ['-port', port] : [])];
+      return ['-client', host, ...(port ? ['-port', port] : [])];
     },
     command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
@@ -495,8 +493,7 @@ const games = {
     home: '/nnbuild-rr',
     // -nosetup: no start-up window. -j <folder>: look for the data file there.
     start: grp => ['-usecwd', '-nosetup', '-j', grp.slice(0, grp.lastIndexOf('/'))],
-    // -nologo: straight to the match, without the logos.
-    join: address => ['-nologo', '-connect', address],
+    join: address => ['-connect', address],
     command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches,
@@ -520,8 +517,7 @@ const games = {
     home: '/nnbuild-powerslave',
     // -nosetup: no start-up window. -j <folder>: look for the data there.
     start: grp => ['-usecwd', '-nosetup', '-j', grp.slice(0, grp.lastIndexOf('/'))],
-    // -nologo: straight to the match, without the logos.
-    join: (address, kind) => ['-nologo', '-net', '/w' + kind, '/n0', address],
+    join: (address, kind) => ['-net', '/w' + kind, '/n0', address],
     command: text => ['-cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
       <kbd>E</kbd> opens doors, <kbd>Space</kbd> jumps, <kbd>C</kbd> crouches, <kbd>1</kbd> to <kbd>7</kbd> pick a weapon,
@@ -542,7 +538,7 @@ const games = {
     home: '/nnbuild-nam',
     // -j <folder>: GAME.CON is looked for beside NAM.GRP too.
     start: grp => ['-usecwd', '--game', 'nam', '--skip-menu', '-j', grp.slice(0, grp.lastIndexOf('/')), '--gamegrp', grp],
-    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    join: (address, kind) => ['-punchtarget', address, '-net', '/w' + kind, '/n0', address],
     failed: reason => ['-joinerror', reason],
     command: text => ['--cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
@@ -557,7 +553,7 @@ const games = {
     note: 'Choose WW2GI.GRP from your World War II GI folder. The page keeps it in this browser.',
     home: '/nnbuild-ww2gi',
     start: grp => ['-usecwd', '--game', 'ww2gi', '--skip-menu', '--gamegrp', grp],
-    join: (address, kind) => ['--skip-cinema', '-punchtarget', address, '-net', '/w' + kind, '/n0', address],
+    join: (address, kind) => ['-punchtarget', address, '-net', '/w' + kind, '/n0', address],
     failed: reason => ['-joinerror', reason],
     command: text => ['--cmd', text],
     keys: `<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> move, the mouse looks and its left button fires,
@@ -1201,9 +1197,12 @@ function maybeStart() {
 
   const args = game.start(grp);
   if (!demoUrl) takePlayerFiles();
-  if (!joinAddress && !demoUrl && params.get('settings') === '1') {
+  const startSettings = !joinAddress && !demoUrl && params.get('settings') === '1';
+  // All engines accept -nologo. Watchers enter the match from the title
+  // loop, so waiting until the player-only join command is too late.
+  if (joinAddress || startSettings || params.has('joinerror')) args.push('-nologo');
+  if (startSettings) {
     Module.nnbStartSettings = true;
-    args.push(game.failed ? '--skip-cinema' : gameId === 'blood' ? '-quick' : '-nologo');
     const page = new URL(location.href);
     page.searchParams.delete('settings');
     history.replaceState(history.state, '', page);
@@ -1216,9 +1215,6 @@ function maybeStart() {
   // The game sends the player here to join a host (nnbRestart below), or back
   // with the reason a join failed.
   if (!joinAddress && params.has('joinerror')) {
-    // Both failed joins and ended matches return to the menu. Do not
-    // put the intro sequence between the player and the next server.
-    args.push(game.failed ? '--skip-cinema' : gameId === 'blood' ? '-quick' : '-nologo');
     const reason = params.get('joinerror');
     if (reason && game.failed) args.push(...game.failed(reason));
   }
