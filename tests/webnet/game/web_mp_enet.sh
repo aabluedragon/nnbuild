@@ -30,7 +30,8 @@
 #   MP_HOST_OPTS  the host's game options (Blood: -mp_dudes 1, enemies;
 #                 Redneck Rampage: --coop 1 --skill 2)
 #   MP_NATIVE     1: a native player joins too, before the page (default 0)
-#   MP_ABORT_JOIN 1: close the first Blood tab on admission and check the slot is released
+#   MP_ABORT_JOIN 1: close a Blood tab on admission and check the slot is released.
+#                 With MP_NATIVE=1 also check a slower peer can finish the disconnect.
 #   MP_ADDR       the host's address as the page is given it (default 127.0.0.1;
 #                 WebRTC needs the computer's network address)
 #   MP_PORT       the host's UDP port (default: a random one; the bridge and the
@@ -99,7 +100,11 @@ sleep "${MP_JOIN_AFTER:-12}"            # the match runs alone, with things movi
 # A native player in the same match, with no display of its own.
 if [ "$natives" -ge 1 ]; then
     d="$T/native1"; mkdir -p "$d"; data "$d"
-    ( cd "$d" && HOME="$T/home" exec "${headless[@]}" timeout -s KILL "${MP_HOST_SECS:-200}" env BLOOD_SYNCDUMP=1 "$HOSTBIN" "${nativeopts[@]}" < /dev/null > "$d/out.txt" 2>&1 ) &
+    nativeenv=()
+    # Delay the native player's simulation so the disconnect notice can
+    # arrive before this machine has played the newcomer's first tick.
+    if [[ ${MP_ABORT_JOIN:-0} == 1 ]]; then nativeenv+=(NNB_SLOW_TICK=41); fi
+    ( cd "$d" && HOME="$T/home" exec "${headless[@]}" timeout -s KILL "${MP_HOST_SECS:-200}" env BLOOD_SYNCDUMP=1 "${nativeenv[@]}" "$HOSTBIN" "${nativeopts[@]}" < /dev/null > "$d/out.txt" 2>&1 ) &
     pids+=($!)
     for i in $(seq 1 120); do grep -a -q -e "$joined" "$T/host/out.txt" 2>/dev/null && break; sleep 0.25; done
     sleep 3
@@ -118,9 +123,10 @@ esac
 name=-pname; [ "$game" = rr ] && name=-name
 [ "$game" = blood ] && query="$query&env=BLOOD_SYNCDUMP=1"
 if [[ ${MP_ABORT_JOIN:-0} == 1 ]]; then
-    [[ $game == blood && $natives == 0 ]] || exit 1
+    [[ $game == blood && ( $natives == 0 || $natives == 1 ) ]] || exit 1
+    slot=$((natives + 1))
     export CDP_HOST_LOG="$T/host/out.txt"
-    steps=('leave-at:is in the match from tick' s1)
+    steps=("leave-at:player $slot (WEBPLAYER) is in the match from tick" s1)
 fi
 WEB_QUERY="${MP_QUERY:+$MP_QUERY&}$query&args=$name%20WEBPLAYER" WEB_SECS="${WEB_SECS:-200}" WEB_TAIL=3 bash "$HERE/web_run.sh" "mp-$game-$tag" "${steps[@]}" > /dev/null 2>&1
 R=$(cat "$WORK/run-last.txt")
@@ -164,7 +170,11 @@ count() { grep -a -c -i -e "$2" "$1" 2>/dev/null; }
 echo "$T" > "$WORK/mp-last.txt"
 cat "$T/result.txt"
 if [[ ${MP_ABORT_JOIN:-0} == 1 ]]; then
-    grep -Fq '[leave-at] is in the match from tick' "$R/out/console.txt" &&
-    grep -aq 'lost the connection to player 1' "$CDP_HOST_LOG" &&
-    grep -aq 'player 1 .* left the game. Players now: 0' "$CDP_HOST_LOG" || exit 1
+    left="player $slot (WEBPLAYER) left the game. Players now: $natives"
+    grep -Fq "[leave-at] player $slot (WEBPLAYER)" "$R/out/console.txt" &&
+    grep -aFq "lost the connection to player $slot (WEBPLAYER)" "$CDP_HOST_LOG" &&
+    grep -aFq "$left" "$CDP_HOST_LOG" || exit 1
+    if (( natives )); then
+        grep -aFq "$left" "$T/native1/out.txt" || exit 1
+    fi
 fi

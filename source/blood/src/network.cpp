@@ -362,6 +362,7 @@ static PROFILE s_goProfile;
 // (netLateJoinBeforeTick). -1: none.
 static int s_admitSlot = -1, s_admitTick;
 static PROFILE s_admitProfile;
+static bool s_admitDisconnected;
 
 // Whose inputs the host's tick inputs of <nTick> hold, in the order of the
 // places: the players of the match, and a newcomer from its first tick on.
@@ -1330,7 +1331,17 @@ void netGetPackets(void)
             if (nPlayer != connecthead || myconnectindex == connecthead)
                 break;
             nPlayer = (int)NNB_Get32(&r);
-            if (!r.ok || nPlayer <= 0 || nPlayer >= kMaxPlayers || nPlayer == myconnectindex || !netPlayerInGame(nPlayer))
+            if (!r.ok || nPlayer <= 0 || nPlayer >= kMaxPlayers || nPlayer == myconnectindex)
+                break;
+            // The host can already have lost this connection while we
+            // are still a few ticks behind the announced spawn. Keep the
+            // notice with that admission, before it has a player record.
+            if (nPlayer == s_admitSlot)
+            {
+                s_admitDisconnected = true;
+                break;
+            }
+            if (!netPlayerInGame(nPlayer))
                 break;
             if (gPacketMode == PACKETMODE_1)
             {
@@ -1458,6 +1469,7 @@ void netGetPackets(void)
                     s_admitProfile.name[MAXPLAYERNAME-1] = 0;
                     s_admitSlot = nWho;
                     s_admitTick = nTick;
+                    s_admitDisconnected = false;
                     LOG_F(INFO, "Blood net: player %d (%s) comes in at tick %d; the match does not stop", nWho, s_admitProfile.name, nTick);
                     break;
                 }
@@ -1494,11 +1506,28 @@ void netGetPackets(void)
     }
 }
 
+static void netAnnounceLostPlayer(int nPlayer)
+{
+    // netSendPacket can service another disconnect. Keep the shared
+    // packet buffer intact for the caller.
+    char quitPacket[8];
+    nnb_writer_t w = NNB_Writer(quitPacket, sizeof(quitPacket));
+    NNB_Put8(&w, 249);
+    NNB_Put32(&w, nPlayer);
+    netSendPacketAll(quitPacket, w.len);
+}
+
 void netBroadcastPlayerLogoff(int nPlayer)
 {
     if (numplayers < 2)
         return;
     netWaitForEveryone(0);
+    // A client through 1.0.90 discards a disconnect that precedes the
+    // spawn on its own timeline. We now have a ready message from each
+    // survivor at the removal tick. They all know the slot, so repeat
+    // the notice to release any peer still waiting for that player's reply.
+    if (gNetMode == NETWORK_SERVER && numplayers > 2 && s_playerGone[nPlayer])
+        netAnnounceLostPlayer(nPlayer);
     netPlayerQuit(nPlayer);
     if (nPlayer != myconnectindex)
         netWaitForEveryone(0);
@@ -2133,23 +2162,17 @@ static bool netServerPlayerLost(int nPlayer, const char *pzHow)
     if (!netPlayerInGame(nPlayer))
         return true;
     LOG_F(INFO, "Blood net: lost the connection to player %d (%s)%s", nPlayer, gProfile[nPlayer].name, pzHow);
-    // This runs inside netSendPacket() too, whose caller may be using the
-    // shared packet buffer: build the message elsewhere.
-    char quitPacket[8];
-    nnb_writer_t w = NNB_Writer(quitPacket, sizeof(quitPacket));
-    NNB_Put8(&w, 249);
-    NNB_Put32(&w, nPlayer);
     if (gPacketMode == PACKETMODE_1)
     {
         // The other machines must take the player out at the same tick as
         // this one. Tell them that nobody waits for it any more; its last
         // input, with the quit flag, is made in netMasterUpdate().
         s_playerGone[nPlayer] = true;
-        netSendPacketAll(quitPacket, w.len);
+        netAnnounceLostPlayer(nPlayer);
         return true;
     }
     // TODO: Game most likely will go out of sync here...
-    netSendPacketAll(quitPacket, w.len);
+    netAnnounceLostPlayer(nPlayer);
     netPlayerQuit(nPlayer);
     netWaitForEveryone(0);
     if (gNetPlayers <= 1)
@@ -2736,6 +2759,8 @@ void netLateJoinBeforeTick(void)
     s_admitSlot = -1;
     if (!netPlayerInGame(nPlayer))
         netJoinAddPlayer(nPlayer, &s_admitProfile, !bPast);
+    if (gNetMode == NETWORK_CLIENT && s_admitDisconnected)
+        s_playerGone[nPlayer] = true;
     netLateJoinCameIn(nPlayer);
     if (!sent)
     {

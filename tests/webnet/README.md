@@ -175,6 +175,10 @@ MP_NATIVE=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_e
 # input tick. Fail if the server doesn't release slot 1 and return to 0.
 MP_ABORT_JOIN=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh first-close wt --
 
+# Repeat while another player is still catching up. Both the server and
+# the native player must remove the departing guest on the same tick.
+MP_ABORT_JOIN=1 MP_NATIVE=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh peer-close wt --
+
 # Delay WebTransport beyond Blood's five-second game timeout. A player
 # should still join because the timeout starts after the host answers.
 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh try wt -- \

@@ -2929,7 +2929,21 @@ above `netLateJoinUpdate()` has the steps):
 | State to the joiner, one enet packet | `PKT_JOINSTATE` + `playerNetState*` + the saved game, packet `kNetPktJoinState` |
 | A lost player leaves at one tick everywhere | `netInputForLostPlayers`, `s_playerGone[]`, packet 249 |
 
-Things to know before changing it:
+In async play the host schedules a spawn and sends the world to the new
+player at that tick. A host running alone had no remote inputs to publish.
+At the first guest's spawn, `netLateJoinBeforeTick` must finish that input
+row before `ProcessFrame` consumes it. Otherwise a disconnect can place the
+quit flag in a tick the host already played.
+
+An existing client can receive packet 249 while still playing the ticks
+before the announced spawn. Keep the notice with the pending admission.
+On the removal tick the survivors still exchange ready messages before and
+after unlinking the player. Once the host has the first ready from every
+survivor, it repeats packet 249 for clients that discarded an early notice.
+Only the quit input removes the player. Run the two `MP_ABORT_JOIN` cases
+in `tests/webnet/README.md` to check empty and occupied matches.
+
+The following save and reload details apply to the stopped match path.
 
 1. **Everybody loads, not only the joiner.** Loading a Blood saved game is not
    the inverse of saving: `actInit(true)` and `aiInit()` start the monsters'
