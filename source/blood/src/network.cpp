@@ -1095,7 +1095,13 @@ int netScorePing(int nPlayer)
 
 bool netScoreHostHeadless(void)
 {
-    return NNB_PingHostHeadless(&s_scorePing, gNetMode == NETWORK_SERVER, g_forceHeadless);
+    return (gNetMode == NETWORK_CLIENT && (gGameOptions.uNetGameFlags & kNetGameFlagDedicatedHost))
+        || NNB_PingHostHeadless(&s_scorePing, gNetMode == NETWORK_SERVER, g_forceHeadless);
+}
+
+static int netPlayingCount()
+{
+    return NNB_PlayableSlots(numplayers, netScoreHostHeadless());
 }
 
 static void netScorePingPulse(void)
@@ -2534,8 +2540,8 @@ struct BlJoinHost
             char message[128];
             sprintf(message, "\r%s\r joined the game", gProfile[slot].name);
             viewSetMessage(message);
-            LOG_F(INFO, "Blood net: player %d (%s) is in the match after %d ms; %d players now", slot, gProfile[slot].name,
-                  (int)(timerGetTicks() - s_joinStartTime), numplayers);
+            LOG_F(INFO, "Blood net: player %d (%s) is in the match after %d ms. Players now: %d", slot, gProfile[slot].name,
+                  (int)(timerGetTicks() - s_joinStartTime), netPlayingCount());
         }
         else
             LOG_F(INFO, "Blood net: player %d left while the match was stopped for it", slot);
@@ -2622,7 +2628,7 @@ static void netLateJoinPeer(void)
         char message[128];
         sprintf(message, "\r%s\r joined the game", gProfile[s_goPlayer].name);
         viewSetMessage(message);
-        LOG_F(INFO, "Blood net: player %d (%s) joined the match; %d players now", s_goPlayer, gProfile[s_goPlayer].name, numplayers);
+        LOG_F(INFO, "Blood net: player %d (%s) joined the match. Players now: %d", s_goPlayer, gProfile[s_goPlayer].name, netPlayingCount());
     }
 }
 
@@ -2666,8 +2672,8 @@ static void netLateJoinCameIn(int nPlayer)
         sprintf(message, "\r%s\r joined the game", gProfile[nPlayer].name);
         viewSetMessage(message);
     }
-    LOG_F(INFO, "Blood net: player %d (%s) is in the match from tick %d; %d players now", nPlayer, gProfile[nPlayer].name,
-          gNetFifoTail, numplayers);
+    LOG_F(INFO, "Blood net: player %d (%s) is in the match from tick %d. Players now: %d", nPlayer, gProfile[nPlayer].name,
+          gNetFifoTail, netPlayingCount());
 }
 
 // Host: the state of the match as it is right before the newcomer comes in:
@@ -2794,7 +2800,7 @@ static bool netLateJoinEnterNoStop(nnb_state_t *st, const uint8_t *pDemo, int32_
     netLateJoinCameIn(myconnectindex);
     ready2send = 1;
     LOG_F(INFO, "Blood net: in the match at tick %d without it stopping: level %s, %d players, we are player %d", gNetFifoTail,
-          gGameOptions.zLevelName, numplayers, myconnectindex);
+          gGameOptions.zLevelName, netPlayingCount(), myconnectindex);
     viewSetMessage("You joined the game");
     return true;
 }
@@ -2904,7 +2910,7 @@ static bool netLateJoinEnter(void)
     gStartNewGame = 0;
     gGameMenuMgr.Deactivate();
     LOG_F(INFO, "Blood net: loaded the state of the match (%d bytes): level %s, %d players, we are player %d",
-          nData, gGameOptions.zLevelName, numplayers, myconnectindex);
+          nData, gGameOptions.zLevelName, netPlayingCount(), myconnectindex);
     gNetJoining = false; // lockstep needs ready packets during this wait
     netWaitForEveryone(0);
     viewSetMessage("You joined the game");
@@ -3960,7 +3966,8 @@ void netInitialize(bool bConsole)
         int const nWaitPlayers = gNetStartNow ? 1 : (gNetLateJoin ? min(2, gNetPlayers) : gNetPlayers);
         if (gNetLateJoin)
             LOG_F(INFO, "Blood net: hosting %d player slots on port %d; players can join while the match runs%s",
-                  gNetMaxPlayers, gNetPort, gNetStartNow ? ", and it starts without waiting for them" : "");
+                  NNB_PlayableSlots(gNetMaxPlayers, g_forceHeadless), gNetPort,
+                  gNetStartNow ? ", and it starts without waiting for them" : "");
         // Wait for clients
         if (!bConsole)
         {
@@ -4059,7 +4066,8 @@ void netInitialize(bool bConsole)
         if (nWaitPlayers == gNetMaxPlayers)
             LOG_F(INFO, "All clients connected");
         else
-            LOG_F(INFO, "Blood net: starting with %d of %d players", numplayers, gNetMaxPlayers);
+            LOG_F(INFO, "Blood net: starting with %d of %d players", netPlayingCount(),
+                  NNB_PlayableSlots(gNetMaxPlayers, g_forceHeadless));
 
         dassert(numplayers >= 1);
 
@@ -4719,7 +4727,7 @@ void netPlayerQuit(int nPlayer)
     netStreamForget(nPlayer);   // NNBuild: the state stream
     if (BL_DemoWatching())      // (what else becomes of the match, the demo says)
         return;
-    LOG_F(INFO, "Blood net: player %d (%s) left the game; %d player(s) now", nPlayer, gProfile[nPlayer].name, numplayers);
+    LOG_F(INFO, "Blood net: player %d (%s) left the game. Players now: %d", nPlayer, gProfile[nPlayer].name, netPlayingCount());
     // NNBuild: a host that lets players into a running match stays a host when
     // it is alone, and goes on with the level until somebody comes.
     if (gNetPlayers <= 1 && !(gNetMode == NETWORK_SERVER && gNetLateJoin && nPlayer != myconnectindex))

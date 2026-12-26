@@ -410,7 +410,9 @@ void SW_NetAfterConnect(void)
     for (int i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
         mmulti_sendpacket(i, pkt, w.len);
 
-    LOG_F(INFO, "Match starts with %d player(s); %d place(s) in all", (int)CommPlayers, numplayers);
+    bool const dedicated = SW_ScoreHostHeadless();
+    LOG_F(INFO, "Match starts with %d player(s); %d place(s) in all", NNB_PlayableSlots(CommPlayers, dedicated),
+          NNB_PlayableSlots(numplayers, dedicated));
 }
 
 void SW_NetLevelStarted(void)
@@ -1314,7 +1316,8 @@ int SW_NetLateJoinPacket(int from, const uint8_t *pkt, int len)
         s_lateJoin = 1;
         SetPlayerList(mask);
         OrigCommPlayers = numplayers;
-        LOG_F(INFO, "The host's match starts with %d player(s) and can be joined while it runs", (int)CommPlayers);
+        // The roster precedes receipt of the host's spectator flag.
+        LOG_F(INFO, "The host's match starts with %d connections and can be joined while it runs", (int)CommPlayers);
         break;
     }
 
@@ -1586,14 +1589,16 @@ static int JoinerEnter(void)
         ready2send = 1;
         ototalclock = (int32_t)totalclock;
         LOG_F(INFO, "Late join: in the match as player %d at tick %u, level %d, %d player(s); the match did not stop (%u of its ticks to run)",
-              myconnectindex, tick, (int)Level, (int)CommPlayers, Player[connecthead].movefifoend - tick);
+              myconnectindex, tick, (int)Level, NNB_PlayableSlots(CommPlayers, gNet.HostSpectates),
+              Player[connecthead].movefifoend - tick);
         return 1;
     }
 
     StartInputAgain();
     s_joiner = 0;       // one of the players from here on
     s_enteredLate = 1;
-    LOG_F(INFO, "Late join: in the match as player %d, level %d, %d player(s)", myconnectindex, (int)Level, (int)CommPlayers);
+    LOG_F(INFO, "Late join: in the match as player %d, level %d, %d player(s)", myconnectindex, (int)Level,
+          NNB_PlayableSlots(CommPlayers, gNet.HostSpectates));
     MeetAndGoOn();
     return 1;
 }

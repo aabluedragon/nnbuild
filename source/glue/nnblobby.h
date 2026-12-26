@@ -8,6 +8,13 @@
 #include <stdio.h>
 #include "nnbdefaults.h"   // NNB_SOURCE_PORT, NNB_VERSION
 
+// A dedicated host occupies one transport slot, even in an empty match.
+// Apply this only to counts that include that slot, never to the roster.
+static inline int NNB_PlayableSlots(int slots, int hostSpectates)
+{
+    return slots > 0 ? slots - (hostSpectates != 0) : 0;
+}
+
 #ifdef __cplusplus
 // Late-join matches allocate the maximum roster up front. Count the
 // occupied places when showing the current game in the lobby or save menu.
@@ -17,7 +24,7 @@ static inline int NNB_PlayersPresent(int head, Slot const (&next)[N], bool hostS
     int count = 0;
     for (int i = head; (size_t)i < N && (size_t)count < N; i = next[i])
         ++count;
-    return count - (count && hostSpectates);
+    return NNB_PlayableSlots(count, hostSpectates);
 }
 #endif
 

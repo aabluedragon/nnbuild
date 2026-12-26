@@ -434,6 +434,14 @@ static int ExNet_SlotActive(int slot)
     return (unsigned)slot < kMaxPlayers && s_activeSlot[slot];
 }
 
+static int ExNet_PresentSlots()
+{
+    int present = 0;
+    for (int p = 0; p < numplayers; ++p)
+        present += ExNet_SlotActive(p) && !s_gone[p];
+    return present;
+}
+
 // The newcomer a match that does not stop has named and not taken in yet
 // (-1: none), on the host and on the players.
 static int ExNet_AdmitSlot(void)
@@ -1724,7 +1732,8 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             if (g_exItemsRespawn)
                 LOG_F(INFO, "Exhumed net: picked up items come back on every level");
             if (ExNet_ApplyRoster(slots))
-                LOG_F(INFO, "Exhumed net: received initial roster (%d active player(s))%s; %s netplay", s_activePlayers,
+                LOG_F(INFO, "Exhumed net: received initial roster (%d active player(s))%s; %s netplay",
+                      NNB_PlayableSlots(s_activePlayers, s_hostSpectates),
                       s_hostSpectates ? "; the host has no window and only watches" : "",
                       s_async ? "async" : "lockstep");
             break;
@@ -2302,7 +2311,8 @@ void ExNet_HostAdvertise(void)
     NNB_SetInfo("maptype", title[0] ? "user" : levelnum < 0 ? "" : "level");
     NNB_SetInfo("web", mmulti_webplayersallowed() ? "1" : "0");
     NNB_HostAdvertisePulse(1, name && name[0] ? name : "NNBuild Powerslave server",
-                          mmulti_getport(), advertisedPlayers, kMaxPlayers, map, s_hostSpectates || g_forceHeadless);
+                          mmulti_getport(), advertisedPlayers, min((int)numplayers, (int)kMaxPlayers), map,
+                          s_hostSpectates || g_forceHeadless);
 }
 
 void ExNet_ClientPunchAttempt(void)
@@ -2968,8 +2978,8 @@ static void ExNet_NoStopAdmit(uint32_t t)
     }
     if (past)
         LOG_F(WARNING, "Exhumed net: %s came in at tick %u, which this game went past (now %u)", s_lateName, tick, t);
-    LOG_F(INFO, "Exhumed net: %s is in the match from tick %u as player %d; %d players now", s_lateName, tick, player,
-          (int)nTotalPlayers);
+    LOG_F(INFO, "Exhumed net: %s is in the match from tick %u as player %d. Players now: %d", s_lateName, tick, player,
+          NNB_PlayableSlots(ExNet_PresentSlots(), s_hostSpectates));
     ExNet_NoStopCameIn(slot, tick);
 }
 
@@ -3365,7 +3375,8 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
         if (s_startNow && !s_wait)
         {
             mmulti_allowlatejoin(s_startNowPlayers);
-            LOG_F(INFO, "Exhumed: starting as soon as %d player(s) are connected", s_startNowPlayers);
+            LOG_F(INFO, "Exhumed: starting as soon as %d player(s) are connected",
+                  NNB_PlayableSlots(s_startNowPlayers, g_forceHeadless));
         }
 
         LOG_F(INFO, "Exhumed: waiting for players...");
@@ -3467,7 +3478,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
     nPlayerColor[nLocalPlayer] = (short)s_playerColor;
 
     LOG_F(INFO, "Exhumed: multiplayer up -- %d active player(s) in %d transport slot(s), I am player %d \"%s\" (%s), transport %s",
-          s_activePlayers, numplayers, nLocalPlayer, playerNames[nLocalPlayer],
+          NNB_PlayableSlots(s_activePlayers, s_hostSpectates), numplayers, nLocalPlayer, playerNames[nLocalPlayer],
           ExNet_IsServer() ? "master" : "slave",
           s_broadcastMode ? "peer-to-peer" : "master/slave");
 
@@ -3519,10 +3530,8 @@ void ExNet_LevelStart(void)
         if (ExNet_SlotActive(p))
             ExNet_SeedIdleTicks(p);
 
-    int present = 0;
-    for (int p = 0; p < numplayers; ++p)
-        present += ExNet_SlotActive(p) && !s_gone[p];
-    LOG_F(INFO, "Exhumed net: waiting for all %d active player(s) at the level-start barrier...", present);
+    int const present = ExNet_PresentSlots();
+    LOG_F(INFO, "Exhumed net: waiting for %d connections at the level-start barrier...", present);
 
     // The wait every game shares (glue/nnblatejoin.h). Exhumed's players all
     // hear each other; the "ready" carries the level's number, so it is said

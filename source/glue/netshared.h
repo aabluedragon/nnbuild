@@ -277,11 +277,8 @@ static inline void NNB_HostAdvertisePulse(int isServer, const char *name, int po
     if (!isServer) return;  // only the listen host advertises
     // Transport slot zero stays connected to run a dedicated match. Neither
     // the player count nor the number of playable slots includes it.
-    if (hostSpectates)
-    {
-        if (players > 0) --players;
-        if (maxplayers > 0) --maxplayers;
-    }
+    players = NNB_PlayableSlots(players, hostSpectates);
+    maxplayers = NNB_PlayableSlots(maxplayers, hostSpectates);
     // What every game says the same way: which program hosts the match, and
     // which kind of program it is. The game adds its own facts with
     // NNB_SetInfo before calling this (edition, mode, monsters, map type, ...).

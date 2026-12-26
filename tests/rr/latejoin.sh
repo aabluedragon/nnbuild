@@ -223,7 +223,9 @@ join)
         echo "run: $T   mode: join   delay: $DELAY ms each way   host: $hostkind --latejoin $OPTS"
         report host a b a2
         h="$T/host/out.txt"
-        check "the host started the match alone" "$([ "$(count "$h" 'Starting the match with 1 player')" = 1 ] && echo 1)"
+        players=1
+        [ "${RR_HEADLESS:-0}" = 1 ] && players=0
+        check "the host started the match alone" "$([ "$(count "$h" "Starting the match with $players player")" = 1 ] && echo 1)"
         check "three joins in the host's log (A, B, A again)" "$([ "$(count "$h" 'joined the match')" = 3 ] && echo 1)"
         check "A's leave in the host's log" "$([ "$(count "$h" 'left the match')" = 1 ] && echo 1)"
         for p in a b a2; do
@@ -234,7 +236,11 @@ join)
         # The match went on after A left: the leave was at some tick, and the
         # next pause (for A's second join) at a tick at least 5 seconds later.
         left=$(plain "$h" | sed -n 's/.*left the match at tick \([0-9]*\).*/\1/p' | tail -1)
-        again=$(plain "$h" | sed -n 's/.*Pausing at tick \([0-9]*\).*/\1/p' | tail -1)
+        again=$(plain "$h" | sed -En 's/.*(ALICE comes into the match|Pausing) at tick ([0-9]+).*/\2/p' | tail -1)
+        counts=$(plain "$h" | sed -n 's/.*Players now: \([0-9]*\).*/\1/p' | paste -sd, -)
+        small=$((players + 1)); large=$((players + 2))
+        check "player counts follow A joining, B joining, A leaving and A returning" \
+              "$([ "$counts" = "$small,$large,$small,$large" ] && echo 1)"
         check "the match went on after A left (tick ${left:-?} to tick ${again:-?})" "$([ -n "$left" ] && [ -n "$again" ] && [ "$again" -ge $((left + 150)) ] && echo 1)"
         for p in host a b a2; do
             check "$p: no out-of-sync line" "$([ "$(count "$T/$p/out.txt" 'Out of sync')" = 0 ] && echo 1)"

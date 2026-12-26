@@ -1203,7 +1203,7 @@ void Net_HostAdvertise(void)
     Net_SetLobbyInfo();
     Masterserver_AdvertisePulse(name && name[0] ? name : "NNBuild server",
                                 mmulti_getport(), present,
-                                numplayers - dedic, map);
+                                NNB_PlayableSlots(numplayers, dedic), map);
 }
 
 void Net_MasterCheckTimeouts(void)

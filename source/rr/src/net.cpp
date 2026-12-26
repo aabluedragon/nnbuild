@@ -280,7 +280,8 @@ void Net_SyncPlayer(ENetEvent *event)
     g_netPlayersWaiting--;
     ++numplayers;
     ++ud.multimode;
-    LOG_F(INFO, "Player %d connected, %d players are waiting for the match", i, numplayers);
+    LOG_F(INFO, "Player %d connected. Players waiting for the match: %d", i,
+          NNB_PlayableSlots(numplayers, RR_ScoreHostHeadless()));
     Net_SendNewPlayer(i);
     Net_SendPlayerIndex(i, event->peer);
     Net_SendClientInfo();
@@ -3935,7 +3936,8 @@ void Net_GetPackets(void)
             && numplayers >= g_netStartNowPlayers)
         {
             g_netStartNow = 0;
-            LOG_F(INFO, "Starting the match with %d player%s%s", numplayers, numplayers == 1 ? "" : "s",
+            int const playing = NNB_PlayableSlots(numplayers, RR_ScoreHostHeadless());
+            LOG_F(INFO, "Starting the match with %d player%s%s", playing, playing == 1 ? "" : "s",
                   g_netLateJoin ? "; others can join while it runs" : "");
             Net_FillNewGame(&pendingnewgame, 1);
             Net_SendNewGame(1, NULL);
@@ -5870,8 +5872,8 @@ int Net_PlayerLeaves(int playerNum)
     {
         Bsprintf(recbuf, "%s^00 is history!", g_player[playerNum].user_name);
         G_AddUserQuote(recbuf);
-        LOG_F(INFO, "Player %d (%s) left the match at tick %d, %d player%s in it", playerNum,
-              g_player[playerNum].user_name, movefifoplc, numplayers, numplayers == 1 ? "" : "s");
+        LOG_F(INFO, "Player %d (%s) left the match at tick %d. Players now: %d", playerNum,
+              g_player[playerNum].user_name, movefifoplc, NNB_PlayableSlots(numplayers, RR_ScoreHostHeadless()));
     }
     else
         LOG_F(INFO, "State sync: player %d (%s) leaves again at tick %d, which is run again", playerNum,
@@ -6094,7 +6096,8 @@ static void Net_LateJoinIntegrate(const netjoingo_t &go, const char *state = NUL
 
     Bsprintf(recbuf, "%s^00 joined", joiner.user_name);
     G_AddUserQuote(recbuf);
-    LOG_F(INFO, "Player %d (%s) joined the match, %d players in it", slot, joiner.user_name, numplayers);
+    LOG_F(INFO, "Player %d (%s) joined the match. Players now: %d", slot, joiner.user_name,
+          NNB_PlayableSlots(numplayers, RR_ScoreHostHeadless()));
 
     if (go.noStop)
     {

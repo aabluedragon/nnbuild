@@ -360,8 +360,10 @@ pair)
     report host "the host"; report alpha "ALPHA"; report bravo "BRAVO"
     echo "== together"
     compare_traces host alpha bravo
-    has host 'Match starts with 2 player' "the host did not start with ALPHA"
-    has alpha 'starts with 2 player' "ALPHA was not told who plays"
+    players=2
+    [[ ${LJ_HOST_OPTS:-} == *--headless* || ${LJ_HOST_OPTS:-} == *--dedicated* ]] && players=1
+    has host "Match starts with $players player" "the host did not start with ALPHA"
+    has alpha 'starts with 2 connections' "ALPHA was not told who plays"
     has host 'BRAVO joined the match in progress' "BRAVO did not get into the match"
     has bravo 'in the match as player' "BRAVO did not enter"
     total=$((desync_host + desync_alpha + desync_bravo))
