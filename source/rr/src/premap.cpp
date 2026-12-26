@@ -946,6 +946,7 @@ void P_ResetStatus(int playerNum)
     pPlayer->walking_snd_toggle = 0;
     pPlayer->weapon_ang         = 0;
     pPlayer->knuckle_incs       = 1;
+    NNB_SpawnGesture(playerNum) = true;
     pPlayer->fist_incs          = 0;
     pPlayer->knee_incs          = 0;
     //pPlayer->reloading          = 0;
@@ -2118,6 +2119,7 @@ static void resetpspritevars(char gameMode)
     for (TRAVERSE_CONNECT(i))
     {
         if (i) Bmemcpy(g_player[i].ps,g_player[0].ps,sizeof(DukePlayer_t));
+        NNB_SpawnGesture(i) = true;
         if (REALITY)
             P_PalFrom(g_player[i].ps, 64, 0, 0, 0);
     }

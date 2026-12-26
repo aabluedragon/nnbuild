@@ -32,6 +32,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "nnbjs.h"
 #include "nnbfire.h"
 #include "nnbtickinput.h"
+#include "nnbspawn_eduke.h"
 #include "nnbzeroping.h"
 
 int g_currentweapon;
@@ -2603,6 +2604,7 @@ static int P_DoCounters(DukePlayer_t *p)
         if (p->crack_time == 0)
         {
             p->knuckle_incs = 1;
+            NNB_SpawnGesture(snum) = false;
             p->crack_time = 777;
         }
     }
@@ -2729,6 +2731,7 @@ static int P_DoCounters(DukePlayer_t *p)
         {
             if (!WW2GI)
             {
+                bool const joining = numplayers > 1 && NNB_SpawnGesture(snum);
                 // NNBuild: which of the two (rand(), this computer's own) and the
                 // clock are this computer's: the record of sounds takes the first
                 // on every computer, and the one heard is this computer's choice.
@@ -2736,11 +2739,11 @@ static int P_DoCounters(DukePlayer_t *p)
                 {
                     bool const heard = snum == screenpeek || GTFLAGS(GAMETYPE_COOPSOUND);
                     S_PlayViewerSound(false, DUKE_CRACK, p->i, p->i);
-                    if (heard)
+                    if (heard && !joining)
                         S_PlayUnrecordedSound((rand()&1) ? DUKE_CRACK : DUKE_CRACK2, p->i);
                 }
 
-                A_PlaySound(DUKE_CRACK_FIRST,p->i);
+                S_PlayViewerSound(!joining, DUKE_CRACK_FIRST, p->i, p->i);
             }
         }
         else if (p->knuckle_incs == 22 || TEST_SYNC_KEY(g_player[snum].inputBits->bits, SK_FIRE))

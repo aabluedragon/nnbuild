@@ -757,6 +757,7 @@ static void P_ResetStatus(int snum)
     p->weapon_ang        = 0;
 
     p->knuckle_incs      = 1;
+    NNB_SpawnGesture(snum) = true;
     p->fist_incs = 0;
     p->knee_incs         = 0;
     p->jetpack_on        = 0;

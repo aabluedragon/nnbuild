@@ -24,6 +24,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "nnbconmove.h"    // NNBuild: and move as the match's would
 #include "nnbtickinput.h"
+#include "nnbspawn_eduke.h"
 #include "demo.h"
 
 #ifdef __ANDROID__
@@ -5169,6 +5170,7 @@ static int32_t P_DoCounters(int playerNum)
         if (--pPlayer->crack_time == 0)
         {
             pPlayer->knuckle_incs = 1;
+            NNB_SpawnGesture(playerNum) = false;
             pPlayer->crack_time   = 777;
             if (REALITY)
                 pPlayer->crack_time += krand2() & 255;
@@ -5320,6 +5322,7 @@ static int32_t P_DoCounters(int playerNum)
     {
         if (++pPlayer->knuckle_incs == 10)
         {
+            bool const joining = (g_netServer || g_netClient) && NNB_SpawnGesture(playerNum);
             if (RR && !g_wupass)
             {
                 int soundId = 391;
@@ -5379,22 +5382,23 @@ static int32_t P_DoCounters(int playerNum)
                         }
                         break;
                 }
-                A_PlaySound(soundId, pPlayer->i);
+                if (!joining)
+                    A_PlaySound(soundId, pPlayer->i);
             }
             else if (!WW2GI)
             {
                 if (totalclock > 1024 && (!REALITY || (krand2()&3) == 0))
                     if (playerNum == screenpeek || GTFLAGS(GAMETYPE_COOPSOUND))
                     {
-                        if ((REALITY ? krand2() : wrand())&1)
-                            A_PlaySound(REALITY ? 165 : DUKE_CRACK,pPlayer->i);
-                        else A_PlaySound(REALITY ? 26 : DUKE_CRACK2,pPlayer->i);
+                        int const which = (REALITY ? krand2() : wrand()) & 1;
+                        if (!joining)
+                            A_PlaySound(which ? (REALITY ? 165 : DUKE_CRACK) : (REALITY ? 26 : DUKE_CRACK2), pPlayer->i);
                     }
 
                 // The shareware CON declares knucks.voc but the GRP omits
                 // it. Don't request the missing cue for every joining player.
                 int const sound = REALITY ? 172 : DUKE_CRACK_FIRST;
-                if (S_SoundIsValid(sound))
+                if (!joining && S_SoundIsValid(sound))
                     A_PlaySound(sound, pPlayer->i);
             }
         }
