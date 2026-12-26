@@ -343,6 +343,73 @@ static void Net_RewindReset(void)
 // Weapon and inventory keys are numbers in the bits, acted on when they change.
 #define SW_NUMBER_BITS (SK_WEAPON_MASK | SK_INV_HOTKEY_MASK)
 
+// InventoryKeys acts on presses. A missing input can let go of a key
+// while the real player is still holding it. When the delayed packet
+// arrives that held key must not scroll the row a second time.
+static constexpr unsigned kScrollKeys = BIT(SK_INV_LEFT) | BIT(SK_INV_RIGHT);
+static constexpr unsigned kInventoryKeys = kScrollKeys | BIT(SK_INV_USE);
+struct InventoryPress
+{
+    unsigned tick, keys;
+};
+static std::deque<InventoryPress> s_inventory[MAX_SW_PLAYERS_REG];
+static unsigned s_inventoryHeld;
+
+static void Net_QueueInventory(int slot, unsigned tick, unsigned keys)
+{
+    auto &queue = s_inventory[slot];
+    if (keys && queue.size() < MOVEFIFOSIZ)
+        queue.push_back({tick, keys});
+}
+
+// Host: play one real press per row, in order, even when a batch of
+// late inputs contains several changes and a use. Leave a release
+// between two presses of the same key. This uses the usual wire bits.
+static void Net_PlayInventory(int slot, SW_PACKET &in)
+{
+    auto &queue = s_inventory[slot];
+    auto const &pp = Player[slot];
+    unsigned const previous = pp.movefifoend ? pp.inputfifo[(pp.movefifoend - 1) & (MOVEFIFOSIZ - 1)].bits : 0;
+    in.bits &= ~kInventoryKeys;
+    if (!queue.empty() && !(queue.front().keys & previous))
+    {
+        in.bits |= queue.front().keys;
+        queue.pop_front();
+    }
+}
+
+// Client: a stand-in can replace the predicted input hundreds of
+// milliseconds before the host plays the missing press. Keep showing
+// the local choice until that press appears in the host's input stream.
+static void Net_ConfirmInventory(unsigned tick, unsigned pressed)
+{
+    auto &queue = s_inventory[myconnectindex];
+    while (!queue.empty())
+    {
+        auto const &step = queue.front();
+        if (pressed & step.keys)
+            pressed &= ~step.keys;
+        else if ((int32_t)(tick - step.tick) < (int32_t)MOVEFIFOSIZ)
+            break; // Older hosts can combine or omit presses. Bound the preview.
+        queue.pop_front();
+    }
+}
+
+int Net_PendingInventory(int &end, bool &scroll)
+{
+    if (!Net_Async() || myconnectindex == connecthead || MovesPerPacket != 1)
+        return 0;
+    // PredictInventoryNum reads only confirmed rows up to this point.
+    // Count each remaining press from the original controls exactly once.
+    end = (int)Player[connecthead].movefifoend;
+    auto const &queue = s_inventory[myconnectindex];
+    scroll = !queue.empty();
+    int delta = 0;
+    for (auto const &step : queue)
+        delta += !!(step.keys & BIT(SK_INV_RIGHT)) - !!(step.keys & BIT(SK_INV_LEFT));
+    return delta;
+}
+
 // Async host: what a late input did that its tick's stand-in did not, kept for
 // the player's next tick: its turning added up (vehicles and turrets; the view
 // is the input's own absolute angle, which the next input carries anyway) and
@@ -369,6 +436,8 @@ static void Net_AsyncTakeCarry(int slot, SW_PACKET &in, SW_PACKET &carry)
         bits &= ~SK_INV_HOTKEY_MASK;
     in.bits |= bits;
     carry = {};
+    if (MovesPerPacket == 1)
+        Net_PlayInventory(slot, in);
 }
 
 // Missing input retains the game's held movement and buttons. The shared
@@ -400,6 +469,8 @@ static void Net_AsyncReceive(int slot, SW_PACKET const &in)
 {
     PLAYERp const pp = Player + slot;
     SW_StreamHeard(slot, 0);   // (the state stream: a newcomer is in)
+    if (MovesPerPacket == 1)
+        Net_QueueInventory(slot, s_asyncIn[slot].next, in.bits & ~s_asyncInLast[slot].bits & kInventoryKeys);
     NNB_AsyncObserveInput(&s_asyncBase[slot], s_asyncIn[slot].next, in, Net_Owed{}, in.bits & (1u << SK_SHOOT));
     s_asyncInLast[slot] = in;
     int32_t const n = NNB_AsyncArrived(&s_asyncIn[slot], (int32_t)movefifosendplc);
@@ -422,9 +493,11 @@ static void Net_AsyncReceive(int slot, SW_PACKET const &in)
 static void Net_AsyncReset(void)
 {
     s_asyncOutPrev = s_asyncOutCur = {};
+    s_inventoryHeld = 0;
     for (int p = 0; p < MAX_SW_PLAYERS_REG; p++)
     {
         NNB_AsyncInReset(&s_asyncIn[p]);
+        s_inventory[p].clear();
         s_asyncInLast[p] = s_asyncInCarry[p] = {};
         NNB_AsyncBaseReset(&s_asyncBase[p]);
     }
@@ -1453,6 +1526,8 @@ static void Net_SendClientInput(SW_PACKET const *made)
         // As the change from the input we sent before (the host keeps it).
         s_asyncOutPrev = s_asyncOutCur;
         s_asyncOutCur = *made;
+        if (MovesPerPacket == 1)
+            Net_QueueInventory(myconnectindex, pp->movefifoend, made->bits & ~s_asyncOutPrev.bits & kScrollKeys);
         EncodeBits(&s_asyncOutCur, &s_asyncOutPrev, &w);
     }
     else
@@ -1515,6 +1590,11 @@ UpdateInputs(int rows)
     {
         unsigned const mask = 1u << SK_SHOOT;
         loc.bits = (loc.bits & ~mask) | NNB_AsyncTriggers(s_asyncOwed, rows, loc.bits & mask);
+        // Catch-up sends neutral packets without sampling controls. They
+        // must not turn a held button into a second physical press.
+        unsigned const held = loc.bits & kInventoryKeys;
+        loc.bits &= ~s_inventoryHeld;
+        s_inventoryHeld = held;
     }
     AveragePacket.vel += loc.vel;
     AveragePacket.svel += loc.svel;
@@ -2296,6 +2376,8 @@ static void Net_ReadHostTick(int otherconnectindex, int packbufleng)
             // host puts it into our next tick.
             if (Net_Async())
             {
+                if (MovesPerPacket == 1)
+                    Net_ConfirmInventory(tick, tempinput.bits & ~pp->inputfifo[(tick - 1) & (MOVEFIFOSIZ - 1)].bits);
                 if (tick < pp->movefifoend && (pp->inputfifo[tick & (MOVEFIFOSIZ - 1)].bits & ~tempinput.bits & BIT(SK_SHOOT)))
                     NNB_AheadDelayedTrigger(tick);
                 NNB_AsyncOwedHostRow(&s_asyncOwed, NNB_ASYNC_OWED_N, tick < pp->movefifoend ? &pp->inputfifo[tick & (MOVEFIFOSIZ - 1)] : nullptr, tempinput,
@@ -2367,6 +2449,7 @@ void SW_NetStartSlotInputs(int slot, uint32_t tick)
     memset(pp->inputfifo, 0, sizeof(pp->inputfifo));
     pp->movefifoend = tick;
     NNB_AsyncInReset(&s_asyncIn[slot]);
+    s_inventory[slot].clear();
     s_asyncIn[slot].next = (int32_t)tick;
     s_asyncInLast[slot] = s_asyncInCarry[slot] = {};
     NNB_AsyncBaseReset(&s_asyncBase[slot]);

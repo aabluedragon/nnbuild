@@ -272,6 +272,8 @@ if [[ ${PR_SCRIPT:-keys} == stairs || ${PR_SCRIPT:-keys} == cobra ]]; then
 fi
 if [[ ${PR_SCRIPT:-keys} == inventory ]]; then
     [[ $which == sw && $ROLE == player ]] || { echo "Use PR_SCRIPT=inventory with sw"; exit 2; }
+    PR_INV_HUD=${PR_INV_HUD:-0}
+    [[ $PR_INV_HUD == [012] ]] || { echo "Use PR_INV_HUD=0, 1 or 2"; exit 2; }
     SECONDS_RUN=${PR_SECONDS:-15}
 fi
 if [[ ${PR_SCRIPT:-keys} == furyglass ]]; then
@@ -425,9 +427,15 @@ run() { # game delay
     # keys, the trace and the frame rate limit, read at start by either game.
     local me=player
     [ "$ROLE" = host ] && me=host
-    echo "r_maxfps $FPS" > "$T/$me/autoexec.cfg"
-    [[ ${PR_SCRIPT:-keys} != swing && ${PR_SCRIPT:-keys} != lift ]] || echo "bind E gamefunc_Open" >> "$T/$me/autoexec.cfg"
-    cp "$T/$me/autoexec.cfg" "$T/$me/voidsw_autoexec.cfg"
+    # Shadow Warrior and PowerSlave read a game-specific startup file.
+    # Without it PowerSlave silently caps every PR_FPS run at 60.
+    local startup="$T/$me/autoexec.cfg"
+    case "$game" in
+        sw)      startup="$T/$me/voidsw_autoexec.cfg" ;;
+        exhumed) startup="$T/$me/kexhumed_autoexec.cfg" ;;
+    esac
+    echo "r_maxfps $FPS" > "$startup"
+    [[ ${PR_SCRIPT:-keys} != swing && ${PR_SCRIPT:-keys} != lift ]] || echo "bind E gamefunc_Open" >> "$startup"
     local hostenv=() hostkeys=() playerenv=() playerkeys=()
     local -n menv="${me}env" mkeys="${me}keys"
     menv=(NNB_VIEWTRACE="$T/trace.txt" NNB_KEYLOG="$T/keys.txt")
@@ -435,8 +443,8 @@ run() { # game delay
         playerenv+=(NNB_STREAMLOG=1 NNB_BOBLOG=1 NNB_VIEWLOG=1 NNB_SOUNDLOG=2)
     fi
     if [[ ${PR_SCRIPT:-keys} == inventory ]]; then
-        printf '[Options]\nBorderNum = 2\n' > "$T/host/voidsw.cfg"
-        printf '[Options]\nBorderNum = 0\n' > "$T/player/voidsw.cfg"
+        printf '[Options]\nBorderNum = %d\n' "$((PR_INV_HUD == 2 ? 0 : 2))" > "$T/host/voidsw.cfg"
+        printf '[Options]\nBorderNum = %d\n' "$PR_INV_HUD" > "$T/player/voidsw.cfg"
         playerenv+=(NNB_INVLOG=1)
     fi
     if [[ ${PR_SCRIPT:-keys} == history ]]; then menv+=(NNB_QUOTELOG=1 NNB_STREAMLOG=1); fi
@@ -704,6 +712,10 @@ run() { # game delay
     label=$(printf "%-4s rtt %3d" "$game" $((2 * delay)))
     local options=()
     [[ ${PR_VERBOSE:-0} != 1 ]] || options+=(-v)
+    if ! grep -aFq "Executing ${startup##*/}" "$T/$me/out.txt"; then
+        echo "FAIL $game: frame limit and bindings in ${startup##*/} were not loaded, see $T" >&2
+        return 1
+    fi
     if [[ ${PR_LOAD_MS:-0} != 0 ]] && ! grep -aq "SDL test load delay $PR_LOAD_MS ms" "$T/$me/out.txt"; then
         echo "FAIL $game: load delay never started, see $T" >&2
         return 1
@@ -790,16 +802,15 @@ run() { # game delay
     elif [[ ${PR_SCRIPT:-keys} == stairs || ${PR_SCRIPT:-keys} == cobra ]]; then
         python3 -I "$HERE/../exhumed/weapons.py" "$PR_SCRIPT" "$T/player/out.txt" || return 1
     elif [[ ${PR_SCRIPT:-keys} == inventory ]]; then
-        if ! awk '/^inventory: tick / {
-            if ($5 != 0) bad++
-            if ($6 == "row") { if ($9 != "110,172") bad++; rows++ }
-            if ($6 == "mark") {
-                if ($9 != (105 + 28 * $7) ",167") bad++
-                if (!marks++ || $7 != prev) path = path $7
-                prev = $7
-            }
-        } END { print rows, "inventory rows, selection:", path, "bad positions:", bad+0
-                exit !(rows > 4 && rows == marks && path ~ /1210/ && !bad) }' "$T/player/out.txt"; then
+        if ! awk -v hud="$PR_INV_HUD" '
+        BEGIN { x = hud == 2 ? 80 : 110; y = hud == 2 ? 130 : 172 }
+        /^inventory: tick / {
+            if ($5 != hud || $9 != x "," y || $11 != (x - 5 + 28 * $7) "," (y - 5)) bad++
+            if (!rows++ || $7 != prev) path = path $7
+            prev = $7
+            matchItem = $13
+        } END { print rows, "inventory rows, selection:", path, "confirmed:", matchItem, "bad positions:", bad+0
+                exit !(rows > 4 && path == "1210" && matchItem == "0" && !bad) }' "$T/player/out.txt"; then
             echo "FAIL Shadow Warrior inventory row or selection, see $T" >&2
             return 1
         fi

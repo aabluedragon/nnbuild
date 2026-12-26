@@ -102,7 +102,12 @@ doesn't repeat once the 256-tick input history wraps.
 
 ```sh
 export NNB_DATA=$HOME/dev/build247/data PR_DELAYS="0 60 100" PR_JITTER=8
-PR_SCRIPT=stairs bash tests/sw/prediction.sh exhumed
-PR_SCRIPT=cobra bash tests/sw/prediction.sh exhumed
-PR_SCRIPT=cobra PR_HOSTOPT=--zeroping=off bash tests/sw/prediction.sh exhumed
+PR_FPS=60 PR_SCRIPT=stairs bash tests/sw/prediction.sh exhumed
+PR_FPS=60 PR_SCRIPT=cobra bash tests/sw/prediction.sh exhumed
+PR_FPS=60 PR_SCRIPT=cobra PR_HOSTOPT=--zeroping=off bash tests/sw/prediction.sh exhumed
+
+# Test both sides of the usual 60 FPS limit with a 120 ms round trip.
+for fps in 30 144 240; do
+    PR_FPS="$fps" PR_DELAYS=60 PR_SCRIPT=stairs bash tests/sw/prediction.sh exhumed
+done
 ```

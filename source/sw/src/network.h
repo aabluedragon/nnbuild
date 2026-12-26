@@ -116,7 +116,8 @@ void PredictWeaponBob(struct PANEL_SPRITEstruct *psp, int *x, int *y);
 // where each weapon on screen was drawn last stays with it.
 void PredictWeaponsKeep(void);
 void PredictWeaponsPut(void);
-short PredictInventoryNum(PLAYERp pp);   // the item this player has chosen, with its inputs the match has not run
+short PredictInventoryNum(PLAYERp pp, bool *browsing = nullptr);
+int Net_PendingInventory(int &end, bool &scroll);
 int PredictWeaponTraceId(struct PANEL_SPRITEstruct *psp);
 
 // State sync (latejoin.cpp): the tick being run was run before and is run

@@ -8049,8 +8049,6 @@ static bool pAttackViewActive(PLAYERp pp, int weapon)
     return pPanelAttacks(&attackView.panel, attackView.attacking) || pMatchAttacks(pp, weapon);
 }
 
-vec2_t InventoryBarPosition(int index, bool selection);   // inv.cpp
-
 void
 pDisplaySprites(PLAYERp pp)
 {
@@ -8074,8 +8072,10 @@ pDisplaySprites(PLAYERp pp)
     // A snapshot can restore the host's choice of HUD size even between
     // two draws of the same tick. Resolve every icon against the local
     // viewport without modifying the replicated panel list or selection.
-    bool const layoutInventory = CommEnabled && pp->InventoryBarTics && !DrawBeforeView;
-    int const shown = layoutInventory ? PredictInventoryNum(pp) : -1;
+    bool const layoutInventory = CommEnabled && !DrawBeforeView;
+    bool browsing = false;
+    int const shown = layoutInventory ? PredictInventoryNum(pp, &browsing) : -1;
+    bool drawInventory = layoutInventory && (browsing || pp->InventoryBarTics);
     auto &view = switchView[1];
     bool const switching = localView && u && view.count && view.tick > (int32_t)movefifoplc
         && view.tick == NNB_Ahead().runTo && (view.weapon != u->WeaponNum || pSwitchAnimation(pp))
@@ -8132,7 +8132,7 @@ pDisplaySprites(PLAYERp pp)
         }
         else if (projected)
             pSwitchPosition(psp, x, y);
-        else if (layoutInventory && TEST(psp->flags, PANF_STATUS_AREA))
+        else if (layoutInventory && pp->InventoryBarTics && TEST(psp->flags, PANF_STATUS_AREA))
         {
             bool const mark = psp == pp->InventorySelectionBox;
             int item = 0;
@@ -8141,13 +8141,10 @@ pDisplaySprites(PLAYERp pp)
                     ++item;
             if (mark || item < MAX_INVENTORY)
             {
-                vec2_t const point = InventoryBarPosition(mark ? shown : item, mark);
-                x = point.x;
-                y = point.y;
-                static bool const invLog = getenv("NNB_INVLOG") != nullptr;
-                if (invLog && localView && item == 0)
-                    fprintf(stderr, "inventory: tick %d hud %d %s %d at %d,%d stored %d,%d\n",
-                        (int)movefifoplc, gs.BorderNum, mark ? "mark" : "row", shown, x, y, psp->x, psp->y);
+                if (drawInventory)
+                    DrawInventoryBar(pp, shown);
+                drawInventory = false;
+                continue;
             }
         }
         else if (!DrawBeforeView)
@@ -8506,6 +8503,8 @@ pDisplaySprites(PLAYERp pp)
                 pKillSprite(psp);
         }
     }
+    if (drawInventory)
+        DrawInventoryBar(pp, shown);
 }
 
 void pFlushPerms(PLAYERp pp)

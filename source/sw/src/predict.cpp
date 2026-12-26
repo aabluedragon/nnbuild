@@ -538,29 +538,37 @@ static short PredictBobVel(PLAYERp pp)
 // items show it at once; the match has it the round trip later. (A key held
 // counts once, as InventoryKeys counts it.)
 short
-PredictInventoryNum(PLAYERp pp)
+PredictInventoryNum(PLAYERp pp, bool *browsing)
 {
     short num = pp->InventoryNum;
+    if (browsing)
+        *browsing = false;
     if (!PredictionOn || !CommEnabled || pp != Player + myconnectindex || TEST(pp->Flags, PF_DEAD))
         return num;
+    int end = (int)pp->movefifoend;
+    bool scroll = false;
+    int const pending = Net_PendingInventory(end, scroll);
     bool left = FLAG_KEY_PRESSED(pp, SK_INV_LEFT), right = FLAG_KEY_PRESSED(pp, SK_INV_RIGHT);
-    for (int t = (int)movefifoplc; t < pp->movefifoend; t++)
+    for (int t = (int)movefifoplc; t < end; t++)
     {
         int const bits = pp->inputfifo[t & (MOVEFIFOSIZ - 1)].bits;
         if (!(bits & BIT(SK_INV_LEFT)))
             left = true;
         else if (left)
-            left = false, num--;
+            left = false, scroll = true, num--;
         if (!(bits & BIT(SK_INV_RIGHT)))
             right = true;
         else if (right)
-            right = false, num++;
+            right = false, scroll = true, num++;
         if (num < 0)
             num = MAX_INVENTORY - 1;
         if (num >= MAX_INVENTORY)
             num = 0;
     }
-    return num;
+    if (browsing)
+        *browsing = scroll;
+    int const shown = (num + pending) % MAX_INVENTORY;
+    return shown < 0 ? shown + MAX_INVENTORY : shown;
 }
 
 // Once a frame, before the player's panel sprites are drawn.

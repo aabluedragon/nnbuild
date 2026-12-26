@@ -116,6 +116,23 @@ PR_DELAYS=60 PR_JITTER=30 tests/sw/prediction.sh sw
 PR_BUSY=1 PR_FPS=60 tests/sw/prediction.sh both  # another player walks about; 60 frames a second
 ```
 
+To test inventory browsing, give the host and player different HUD sizes.
+Press right twice and left twice. Every frame should use the local icon and
+selector positions, show exactly the sequence 1, 2, 1, 0 with no extra
+changes, and finish on the item confirmed by the match. These runs cover a
+late first press, a packet gap before or during a press, and a tap that
+begins and ends inside a long frame.
+
+```sh
+(
+  export PR_SCRIPT=inventory PR_DELAYS=60 PR_JITTER=8 PR_FPS=120
+  UDP_KEY_STALL=0:1200 tests/sw/prediction.sh sw
+  UDP_KEY_STALL=700:600 PR_INV_HUD=1 tests/sw/prediction.sh sw
+  UDP_KEY_STALL=900:600 PR_INV_HUD=2 tests/sw/prediction.sh sw
+  PR_HITCH_AT_MS=790 PR_HITCH_MS=570 tests/sw/prediction.sh sw
+)
+```
+
 For each game and delay a host with no player on the screen (SW
 `--headless`, Duke `-dedicated`) runs a match, and one player joins through
 `udp_delay.py`. The player, with no display and no sound, holds W, S, A, D,

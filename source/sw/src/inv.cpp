@@ -31,6 +31,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "names2.h"
 #include "panel.h"
 #include "game.h"
+#include "network.h"
 #include "pal.h"
 #include "text.h"
 #include "colormap.h"
@@ -151,7 +152,8 @@ void UpdateMiniBar(PLAYERp pp)
         DisplayMiniBarNumber(x, y+5, pp->WpnAmmo[u->WeaponNum]);
     }
 
-    if (!pp->InventoryAmount[pp->InventoryNum])
+    short const shown = PredictInventoryNum(pp);
+    if (!pp->InventoryAmount[shown])
         return;
 
     // Inventory Box
@@ -162,7 +164,7 @@ void UpdateMiniBar(PLAYERp pp)
                  ROTATE_SPRITE_SCREEN_CLIP | ROTATE_SPRITE_CORNER | RS_ALIGN_L,
                  0, 0, xdim - 1, ydim - 1);
 
-    id = &InventoryData[pp->InventoryNum];
+    id = &InventoryData[shown];
 
     // Inventory pic
     x = MINI_BAR_INVENTORY_BOX_X + 2;
@@ -174,7 +176,9 @@ void UpdateMiniBar(PLAYERp pp)
                  0, 0, xdim - 1, ydim - 1);
 
     // will update the AUTO and % inventory values
-    PlayerUpdateInventory(pp, pp->InventoryNum);
+    short const keep = pp->InventoryNum;
+    PlayerUpdateInventory(pp, shown);
+    pp->InventoryNum = keep;
 }
 
 
@@ -188,11 +192,37 @@ PanelInvTestSuicide(PANEL_SPRITEp psp)
 }
 
 // Inventory positions belong to the viewport, not to the server's HUD.
-vec2_t InventoryBarPosition(int index, bool selection)
+static vec2_t InventoryBarPosition(int index, bool selection)
 {
     int const pad = selection ? 5 : 0;
     return { InventoryBarXpos[gs.BorderNum] + index * INVENTORY_ICON_WIDTH - pad,
              InventoryBarYpos[gs.BorderNum] - pad };
+}
+
+// Multiplayer may be showing a press before the server has even created
+// the panel sprites. These icons are single-frame states. Draw one row
+// from the player's inventory at the local HUD size for the whole gesture.
+void DrawInventoryBar(PLAYERp pp, int shown)
+{
+    auto const draw = [](vec2_t point, int scale, int pic, int shade) {
+        rotatesprite(point.x << 16, point.y << 16, scale, 0, pic, shade, 0,
+                     ROTATE_SPRITE_SCREEN_CLIP | ROTATE_SPRITE_CORNER, 0, 0, xdim - 1, ydim - 1);
+    };
+    for (int i = 0; i < MAX_INVENTORY; ++i)
+    {
+        auto const &icon = InventoryData[i];
+        draw(InventoryBarPosition(i, false), icon.Scale, icon.State->picndx, pp->InventoryAmount[i] ? 0 : 100);
+    }
+    auto const mark = InventoryBarPosition(shown, true);
+    draw(mark, 1 << 16, ps_PanelSelectionBox->picndx, 0);
+
+    static bool const invLog = getenv("NNB_INVLOG") != nullptr;
+    if (invLog && pp == Player + myconnectindex)
+    {
+        auto const row = InventoryBarPosition(0, false);
+        fprintf(stderr, "inventory: tick %d hud %d row %d at %d,%d mark %d,%d match %d\n",
+                (int)movefifoplc, gs.BorderNum, shown, row.x, row.y, mark.x, mark.y, pp->InventoryNum);
+    }
 }
 
 PANEL_SPRITEp

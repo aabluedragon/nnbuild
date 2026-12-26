@@ -56,6 +56,7 @@ extern INVENTORY_DATA InventoryData[MAX_INVENTORY+1];
 
 void PlayerUpdateInventory(PLAYERp pp,short InventoryNum);
 void UpdateMiniBar(PLAYERp pp);
+void DrawInventoryBar(PLAYERp pp, int shown);
 void InventoryKeys(PLAYERp pp);
 void UseInventoryRepairKit(PLAYERp pp);
 void InventoryTimer(PLAYERp pp);

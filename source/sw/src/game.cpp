@@ -22574,6 +22574,8 @@ void InitRunLevel(void)
 {
     s_packetHeading = {};
     s_inputClock = {};
+    if (CommEnabled)
+        keyFlushScans();
     if (SW_NetEnteredLate())
     {
         // Entered a match that was already running: the level, the players and
@@ -24613,6 +24615,29 @@ void SW_RefreshViewInput()
         getinput(&loc, TRUE);
 }
 
+static unsigned InventoryKeyTaps()
+{
+    // Both edges of a short tap may be delivered during the same event
+    // poll after a slow frame. Read the scan queue separately from text
+    // input. Discard menu/chat scans, and respect any console rebindings.
+    unsigned inventoryTaps = 0;
+    while (int const scan = (uint8_t)keyGetScan())
+    {
+        if (!CONTROL_BindsEnabled || scan == 0xff)
+            continue;
+        auto const mapped = [scan](int function, char const *command) {
+            if (CONTROL_KeyIsBound(scan))
+                return !Bstrcasecmp(CONTROL_KeyBinds[scan].cmdstr, command);
+            return KeyboardKeys[function][0] == scan || KeyboardKeys[function][1] == scan;
+        };
+        if (mapped(gamefunc_Inventory_Left, "gamefunc_Inventory_Left"))
+            inventoryTaps |= BIT(SK_INV_LEFT);
+        if (mapped(gamefunc_Inventory_Right, "gamefunc_Inventory_Right"))
+            inventoryTaps |= BIT(SK_INV_RIGHT);
+    }
+    return inventoryTaps;
+}
+
 bool
 getinput(SW_PACKET *loc, SWBOOL tied, int rows)
 {
@@ -24688,6 +24713,7 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
     extern SWBOOL CheatInputMode;
     CONTROL_BindsEnabled = !MenuInputMode && !UsingMenus && !InputMode && !CheatInputMode &&
                            !ConPanel && !HelpInputMode && !PauseKeySet && OSD_GetRowsCur() < 0;
+    unsigned const inventoryTaps = CommEnabled ? InventoryKeyTaps() : 0;
     CONTROL_ProcessBinds();
     ControlInfo info;
     CONTROL_GetInput(&info);
@@ -25221,6 +25247,7 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
 
     SET_LOC_KEY(loc->bits, SK_TURN_180, BUTTON(gamefunc_TurnAround));
 
+    loc->bits |= inventoryTaps;
     SET_LOC_KEY(loc->bits, SK_INV_LEFT, BUTTON(gamefunc_Inventory_Left));
     SET_LOC_KEY(loc->bits, SK_INV_RIGHT, BUTTON(gamefunc_Inventory_Right));
 
