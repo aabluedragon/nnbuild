@@ -14,7 +14,27 @@ sys.path.insert(0, str(HERE.parents[1] / "sw"))
 import viewtrace
 
 
+def circle_steps():
+    # Keep the pace in display time even when browser callbacks run late.
+    # Each side turns by exactly 480 counts, at about 12 degrees per second.
+    for sign, side in ((-1, "d"), (1, "a")):
+        sweep = """(async()=>{const sign=SIGN, frames=[];
+            let count=0;
+            while(count<480){
+                const ms=await new Promise(r=>requestAnimationFrame(r));
+                frames.push(ms);
+                const next=Math.min(480,Math.round((ms-frames[0])*.120));
+                Module._nnb_web_look(sign*(next-count),0);
+                count=next;
+            }
+            return frames})()""".replace("SIGN", str(sign))
+        yield from ("down:w", "down:" + side, "s0.35", "eval:" + " ".join(sweep.split()),
+                    "up:" + side, "up:w", "s1")
+
+
 def run(steps):
+    if steps[:1] == ["--circle"]:
+        steps = [*steps[1:], *circle_steps()]
     env = os.environ.copy()
     query = env.get("WEB_QUERY", "")
     params = parse_qs(query)
@@ -83,6 +103,25 @@ def check(frames, events):
     print(f"PASS browser look, return error {abs(total):.3f}°")
 
 
+def check_circles(lines, samples):
+    events = []
+    for sign in (-1, 1):
+        refreshes = result(lines, "(async()=>{const sign=" + str(sign) + ",")
+        start, stop = refreshes[0], refreshes[-1]
+        events.extend(((start, "start"), (stop, "stop")))
+        # A camera can move at perfectly constant speed on the polling
+        # clock and still stutter on screen. Check the timestamps as well.
+        times = [s[0] for s in samples if start <= s[0] <= stop]
+        aligned = sum(any(abs(t - ms) < .002 for ms in refreshes) for t in times)
+        if not times or aligned < .9 * len(times):
+            sys.exit(f"Only {aligned}/{len(times)} camera samples followed display refreshes")
+    report = []
+    ok = viewtrace.check_circles(samples, ([], events, []), report)
+    print(", ".join(report))
+    if not ok:
+        sys.exit("Uneven movement or aim while strafing")
+
+
 def replay(console):
     lines = console.read_text(errors="replace").splitlines()
     if any(" => TIMED OUT" in s for s in lines if s.startswith("[wait] ")):
@@ -96,7 +135,11 @@ def replay(console):
     with tempfile.TemporaryDirectory() as work:
         trace = Path(work) / "camera.txt"
         trace.write_text(raw)
-        check(viewtrace.load(trace)[0], events)
+        samples = []
+        frames = viewtrace.load(trace, samples)[0]
+        if any(s.startswith("[eval] (async()=>{const sign=") for s in lines):
+            check_circles(lines, samples)
+        check(frames, events)
         sys.stdout.flush()
         return subprocess.call([sys.executable, viewtrace.__file__, "--check-turn", str(trace), "browser"])
 

@@ -8,6 +8,12 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Blood frees the player slot if the first person joining an empty
+  server closes the game while connecting. A player could previously
+  stay in the match and on the server list after disconnecting.
+- Browser games use the screen refresh timestamp for movement and aim.
+  This smooths out strafing in a circle while turning, especially when
+  multiplayer updates arrive partway through a frame.
 - **Watch** and `--spectator host:port` connect straight to the server.
   Duke Nukem 3D and Atomic Edition previously played their opening
   movies before connecting, leaving the browser waiting for up to

@@ -37,6 +37,29 @@ function page() {
     return ctx;
 }
 
+test('paced play uses one timestamp for every poll of a visible animation frame', () => {
+    let next;
+    const document = { hidden: false, visibilityState: 'visible' };
+    const page = vm.runInNewContext([
+        section('let animationFrames =', '// ---- Touch controls'),
+        '({', section('nnbAnimationFrames: ()', 'nnbRestart: restart'), '})',
+    ].join('\n'), { document, requestAnimationFrame: fn => { next = fn; } });
+    assert.equal(page.nnbFrameTime(), 0);
+    for (let i = 1; i <= 60; ++i) {
+        const ms = 10 + i * 1000 / 144;
+        next(ms);
+        assert.equal(page.nnbAnimationFrames(), i);
+        assert.equal(page.nnbFrameTime(), ms);
+        assert.equal(page.nnbFrameTime(), ms);
+    }
+    assert.equal(page.nnbRefreshRate(), 144);
+    document.hidden = true;
+    assert.equal(page.nnbFrameTime(), 0);
+    document.hidden = false;
+    next(1250);
+    assert.equal(page.nnbFrameTime(), 1250);
+});
+
 test('Watch connects as a viewer without waiting for the intro in every game', () => {
     const games = vm.runInNewContext(section('const touchControls =', '// Which game this page serves') + '\ngames');
     const launch = [

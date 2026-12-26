@@ -1386,6 +1386,40 @@ static void testCircleTurn()
     }
 }
 
+static void testBrowserClock()
+{
+    constexpr uint64_t rate = 1200000;
+    for (int hz : {60, 120, 144, 240})
+    {
+        uint64_t last = rate;
+        nnb_clockslew_t slew;
+        slew.start(40000, rate);
+        int64_t paid = 0;
+        for (int i = 1; i <= hz; ++i)
+        {
+            double const ms = 1000. + i * 1000. / hz;
+            uint64_t const expected = rate + i * rate / hz;
+            // Alternating cheap and expensive polls within each picture.
+            uint64_t const now = expected + rate / hz / (i % 2 ? 10 : 2);
+            uint64_t const sample = NNB_BrowserClock(now, last, rate, ms);
+            assert(sample + 1 >= expected && sample <= expected + 1);
+            assert(NNB_BrowserClock(now + 500, sample, rate, ms) == sample);
+            paid += slew.advance(sample - last);
+            last = sample;
+        }
+        assert(last == 2 * rate && paid == 40000);
+    }
+
+    // Missing or hidden page, clock mismatch, missed refreshes, and a
+    // return from the timeout partway through the next animation frame.
+    assert(NNB_BrowserClock(rate, 0, rate, 0) == rate);
+    assert(NNB_BrowserClock(rate, 0, rate, 1001.) == rate);
+    assert(NNB_BrowserClock(rate, 0, rate, 975.) == rate);
+    assert(NNB_BrowserClock(rate, rate - 100, rate, 995.) == rate - 100);
+    assert(NNB_BrowserClock(rate * 2, rate, rate, 1995.) == rate * 2 - 6000);
+    assert(NNB_BrowserClock(rate, rate + 1, rate, 995.) == rate);
+}
+
 static void testClockSlew()
 {
     constexpr int64_t rate = 1200000; // 120 Hz engine timer, 10000 units per tick
@@ -1972,6 +2006,7 @@ int main()
     testRunningStop();
     testFlight();
     testFrameInput();
+    testBrowserClock();
     testClockSlew();
     testMousePreview();
     testCircleTurn();

@@ -2463,6 +2463,15 @@ movement vectors, recoil and firing direction keep the full input.
 Use `PR_SCRIPT=circle` in `tests/sw/prediction.sh` to check both directions,
 including the final heading after the mouse stops.
 
+In the browser, compare motion between consecutive display refreshes.
+Measuring velocity against the time of a poll can hide uneven movement.
+For example, loading a snapshot 5 ms into one frame and polling immediately
+in the next makes the first stride longer and the next one shorter.
+For paced frames the page supplies the animation timestamp to
+`timerUpdateClock`. Input ticks and the interpolated view use the same
+sample until the next refresh. Hidden tabs, expired frame waits and
+uncapped play use real time. Transport timers always use real time.
+
 The camera completes the interpolation of a held tick
 once. When a snapshot skips over the displayed tick, the camera blends from
 the last picture while the new input continues to move it. This blend checks

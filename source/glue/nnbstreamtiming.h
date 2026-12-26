@@ -90,6 +90,21 @@ static inline double NNB_StreamNextLoadGap(double previous, uint32_t lastMs, uin
     return previous * keep + sample * (1.0 - keep);
 }
 
+// Browser event processing and snapshot loads take a different amount of
+// time each frame. Polling the clock after that work makes the camera take
+// alternating long and short steps even at a steady refresh rate. Use the
+// browser's timestamp throughout that picture. Fall back to the real clock
+// if there is no frame or the 25 ms wait in sdlayer_webWait has expired.
+static inline uint64_t NNB_BrowserClock(uint64_t now, uint64_t last, uint64_t rate, double frameMs)
+{
+    double const frame = frameMs * (rate / 1000.);
+    if (!(frame > 0 && frame <= now) || now < last || now - frame >= rate / 40.)
+        return now;
+    // After a timeout, resume or timer reset the last sample may already
+    // lie inside this frame. Never rewind to the start of the frame.
+    return frame > last ? (uint64_t)frame : last;
+}
+
 // An async client's input ticks and interpolated view use the same clock.
 // Spread ordinary lead adjustments over 3/4 second. Never jump that
 // clock on a delayed lead report: a fresh report after the adjustment

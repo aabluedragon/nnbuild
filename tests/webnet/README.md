@@ -138,9 +138,16 @@ angles the game rendered, checks for drift after release and applies the
 native held-turn test to the right arrow. Keep the player alive and clear
 of forced turns. If the headless driver cannot grab the pointer, run the
 test under Xvfb with `CDP_BROWSER=electron`, `CDP_ELECTRON` pointing to
-the application and `CDP_ELECTRON_X11=1`. Use
+the application, `CDP_ELECTRON_X11=1` and `CDP_ELECTRON_SHOW=1`. Use
 `--replay /path/to/out/console.txt` to recheck the recording without
 a live server or browser.
+
+For slow turns while strafing, start the Duke host on a large empty map
+created with `python3 tests/lagcomp/room.py turn.map --contact --circle`
+and pass `--circle` to `web_look.py`. Use the default browser frame limit.
+The test holds W+D while aiming left, then W+A while aiming right. It
+checks the actual camera positions and angles against the display refresh
+timestamps and verifies that the two sweeps cancel.
 
 ## Blood, Redneck Rampage and PowerSlave
 

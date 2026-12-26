@@ -1369,21 +1369,20 @@ function restart(what, value) {
 // The browser's animation frames: the game draws one picture for each
 // (engineFPSLimit in the program), so it shows as many as the screen does. The
 // time between them is the screen's refresh rate, which a page is not told.
-let animationFrames = 0, refreshRate = 0;
+let animationFrames = 0, refreshRate = 0, frameTime = 0;
 {
   const gaps = [];
-  let last = 0;
   const count = now => {
     animationFrames++;
-    if (last && document.visibilityState === 'visible') {
-      gaps.push(now - last);
+    if (frameTime && document.visibilityState === 'visible') {
+      gaps.push(now - frameTime);
       if (gaps.length > 120) gaps.shift();
       if (gaps.length >= 30 && animationFrames % 30 === 0) {
         const sorted = gaps.slice().sort((a, b) => a - b), middle = sorted[sorted.length >> 1];
         if (middle > 0) refreshRate = Math.round(1000 / middle);
       }
     }
-    last = now;
+    frameTime = now;
     requestAnimationFrame(count);
   };
   requestAnimationFrame(count);
@@ -2101,6 +2100,7 @@ var Module = {
   nnbHttpEarly: early,
   nnbDemoState: demoState,
   nnbAnimationFrames: () => animationFrames,
+  nnbFrameTime: () => document.hidden ? 0 : frameTime,
   nnbRefreshRate: () => refreshRate,
   nnbRestart: restart,
   nnbJoinQueue: joinQueue,

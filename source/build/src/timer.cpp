@@ -10,6 +10,9 @@
 #include "../../glue/nnbstreamtiming.h"
 
 #include <time.h>
+#ifdef __EMSCRIPTEN__
+# include <emscripten.h>
+#endif
 
 #ifdef _WIN32
 # include "winbits.h"
@@ -149,6 +152,15 @@ ATTRIBUTE((flatten)) void timerUpdateClock(void)
     if (!clockTicksPerSecond) return;
 
     auto time = timerGetNanoTicks();
+#ifdef __EMSCRIPTEN__
+    // Sample the game clock on the same timeline as engineBrowserFrameDue.
+    // Leave network deadlines, profiling and uncapped loops on real time.
+    if (r_maxfps == -1 || r_maxfps > 0)
+    {
+        double const ms = EM_ASM_DOUBLE({ return Module['nnbFrameTime'] ? Module['nnbFrameTime']() : 0; });
+        time = NNB_BrowserClock(time, clockSlewLast, timerGetNanoTickRate(), ms);
+    }
+#endif
 
     if (clockSlew.change && clockSlewLast && time > clockSlewLast)
         clockLastSampleTime += clockSlew.advance((int64_t)(time - clockSlewLast));
