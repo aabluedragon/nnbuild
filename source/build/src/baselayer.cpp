@@ -384,6 +384,59 @@ void mouseSetCallback(void(*callback)(int32_t, int32_t)) { g_mouseCallback = cal
 
 void (*g_controllerHotplugCallback)(void);
 
+// One release per gesture, even if an entire tap landed in one SDL poll.
+// A menu may service the event queue several times between draws, or poll
+// it during a draw. Keep the final coordinates until the game consumes them.
+static struct
+{
+    bool pressed, released;
+    vec2_t start, finish;
+} menuClick;
+
+bool mouseMenuActive(void)
+{
+    return g_mousePointerWanted && g_mousePointerWanted();
+}
+
+void mouseMenuButton(int state)
+{
+    vec2_t point;
+    if (state < 0 || !mouseMenuActive() || !mouseReadAbs(&point, &g_mouseAbs))
+    {
+        menuClick = {};
+        g_mouseClickState = MOUSE_IDLE;
+        return;
+    }
+    if (state)
+    {
+        menuClick = {true, false, point, {}};
+        g_mouseClickState = MOUSE_PRESSED;
+    }
+    else
+    {
+        menuClick.released = menuClick.pressed;
+        menuClick.pressed = false;
+        menuClick.finish = point;
+        g_mouseClickState = menuClick.released ? MOUSE_RELEASED : MOUSE_IDLE;
+    }
+}
+
+bool mouseMenuClick(vec2_t *down, vec2_t *up)
+{
+    if (!menuClick.released) return false;
+    menuClick.released = false;
+    *down = menuClick.start;
+    *up = menuClick.finish;
+    return true;
+}
+
+bool mouseMenuOrigin(vec2_t *down)
+{
+    if (!menuClick.pressed) return false;
+    *down = menuClick.start;
+    return true;
+}
+
 int32_t mouseAdvanceClickState(void)
 {
     switch (g_mouseClickState)
@@ -411,7 +464,7 @@ extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_look(int dx, int dy)
 // is up) or turn the view (the game is being played).
 extern "C" EMSCRIPTEN_KEEPALIVE int nnb_web_pointer_wanted(void)
 {
-    return g_mousePointerWanted ? !!g_mousePointerWanted() : 0;
+    return mouseMenuActive();
 }
 // The page's mouse events are a finger's (1) or a real mouse's (0). A touch
 // screen never says the pointer came into the picture, so a finger brings it.
@@ -484,13 +537,7 @@ void mousePressButton(int32_t mask)
     // Both events of a quick tap can arrive between two input ticks.
     // Preserve the rising edge for exactly one gameplay sample. Menus
     // and drag controls still see the actual button state.
-#ifdef __EMSCRIPTEN__
-    // A previous menu tap can leave the pointer in touch mode for the
-    // entire level. A quick Fire tap still needs one gameplay sample.
-    bool const gameplay = !nnb_web_pointer_wanted();
-#else
-    bool const gameplay = !g_mousePointerTouch;
-#endif
+    bool const gameplay = !mouseMenuActive();
     if (g_mouseGrabbed && gameplay && mouseAcceptsButtons())
         g_mousePressedBits |= mask & ~g_mouseHeldBits;
     g_mouseBits |= mask;

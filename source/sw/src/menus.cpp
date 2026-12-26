@@ -4221,19 +4221,16 @@ static MenuGroup *MNU_pointerDragMenu;
 // Before the menu takes its input: the finger's part in it (*input changed).
 static void MNU_PointerInput(UserInput *input)
 {
-    static SWBOOL wasHeld;
     static int lastX = INT32_MIN, lastY = INT32_MIN;
-    vec2_t pos;
-
-    SWBOOL const held = g_mousePointerTouch && (mouseReadHeldButtons() & 1);
-    SWBOOL const pressed = held && !wasHeld;
-    wasHeld = held;
-    if (!held)
-        MNU_pointerDrag = NULL;
-
-    if (!g_mousePointerTouch || !currentmenu || !currentmenu->items || cust_callback || MenuInputMode
-        || !mouseReadAbs(&pos, &g_mouseAbs))
+    vec2_t pos, press, release;
+    bool const held = (mouseReadHeldButtons() & 1) && mouseMenuOrigin(&press);
+    bool const clicked = mouseMenuClick(&press, &release);
+    bool const dragged = MNU_pointerDrag != NULL;
+    if (!held) MNU_pointerDrag = NULL;
+    if (mouseReadButtons() & 1) input->button0 = FALSE;
+    if (!currentmenu || !currentmenu->items || cust_callback || MenuInputMode || !mouseReadAbs(&pos, &g_mouseAbs))
         return;
+    if (clicked) pos = release;
 
     int const px = pos.x >> 16, py = pos.y >> 16;
     SWBOOL const moved = px != lastX || py != lastY;
@@ -4247,7 +4244,7 @@ static void MNU_PointerInput(UserInput *input)
     }
 
     int const hit = MNU_ItemAt(px, py);
-    if (hit >= 0 && (moved || pressed) && hit != currentmenu->cursor)
+    if (hit >= 0 && (moved || clicked || held) && hit != currentmenu->cursor)
     {
         static int handle;
         int zero = 0;
@@ -4255,23 +4252,23 @@ static void MNU_PointerInput(UserInput *input)
         if (!FX_SoundValidAndActive(handle))
             handle = PlaySound(DIGI_STAR, &zero, &zero, &zero, v3df_dontpan);
     }
-    if (!held)
+    if (hit < 0 || !(held || clicked) || hit != MNU_ItemAt(press.x >> 16, press.y >> 16))
         return;
-    // The menus take a held left button for Enter again and again: a finger's
-    // press counts once, as it lands, and only on an item. A tap on nothing
-    // chooses nothing.
-    MenuItem *const item = hit >= 0 ? &currentmenu->items[hit] : NULL;
-    if (!pressed || !item || item->type == mt_slider)
-        input->button0 = FALSE;
-    if (pressed && item && item->type == mt_slider)
+    MenuItem *const item = &currentmenu->items[hit];
+    if (item->type != mt_slider)
     {
-        // A press on the bar takes the knob; on the slider's name it only chooses it.
-        MNU_Rect bar;
-        if (MNU_SliderBarRect(item, &bar) && px >= bar.x1 - 4 && px <= bar.x2 + 4 && py >= bar.y1 && py <= bar.y2)
-        {
-            MNU_pointerDrag = item, MNU_pointerDragMenu = currentmenu;
-            MNU_SliderTo(item, px);
-        }
+        if (clicked && !dragged) input->button0 = TRUE;
+        return;
+    }
+
+    // Only a gesture starting on the bar may grab its knob. Keep processing
+    // the drag each frame without activating rows that it passes over.
+    MNU_Rect bar;
+    if (MNU_SliderBarRect(item, &bar) && (press.x >> 16) >= bar.x1-4 && (press.x >> 16) <= bar.x2+4
+        && (press.y >> 16) >= bar.y1 && (press.y >> 16) <= bar.y2)
+    {
+        if (held) MNU_pointerDrag = item, MNU_pointerDragMenu = currentmenu;
+        MNU_SliderTo(item, px);
     }
 }
 
@@ -4279,7 +4276,7 @@ static void MNU_PointerInput(UserInput *input)
 static void MNU_DrawPointer(void)
 {
     vec2_t pos;
-    if (!g_mousePointerTouch || !mouseReadAbs(&pos, &g_mouseAbs))
+    if (!mouseReadAbs(&pos, &g_mouseAbs))
         return;
     int const pic = tilesiz[pic_shuriken1].x > 0 ? pic_shuriken1 : pic_yinyang;
     rotatesprite_fs_alpha(pos.x, pos.y, MZ >> 1, 0, pic, 0, 0, 2 | 8, 255 / 4);

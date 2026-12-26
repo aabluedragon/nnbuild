@@ -183,7 +183,7 @@
   </details>
   <div id="padsettings" hidden><label>Android touchpad
     <select id="padmode">
-      <option value="auto">Auto (screen rotation)</option>
+      <option value="auto">Auto (display axes)</option>
       <option value="0">No rotation</option>
       <option value="swap">Swap X and Y</option>
       <option value="90">Rotate left 90°</option>
@@ -1388,26 +1388,64 @@ const touchLayout = game.touch && !demoUrl ? game.touch(!!joinAddress) : null;
 const touchScreen = (navigator.maxTouchPoints || 0) > 0 || matchMedia('(pointer: coarse)').matches;
 let touchOn = !!touchLayout && (localStorage.getItem('nnb-touch') ?? (touchScreen ? 'on' : 'off')) === 'on';
 
-// Some Android keyboard covers report captured motion in the panel's native
-// orientation. Rotate the relative deltas before SDL scales them. An unlocked
-// cursor, a finger and the virtual stick already use display coordinates.
-if (touchLayout && (navigator.userAgentData?.platform === 'Android' || /Android/i.test(navigator.userAgent))) {
-  const mode = $('padmode');
+// MouseEvent movement is normally already in display coordinates. Screen
+// orientation describes the panel and cannot tell us whether the driver
+// rotated its axes. On tablets, learn a swapped driver only when an unlocked
+// cursor supplies independent evidence. Never rotate virtual-stick input.
+function padAxes(mode, x, y) {
+  switch (mode) {
+    case 'swap': return [y, x];
+    case '90':   return [y, -x];
+    case '180':  return [-x, -y];
+    case '270':  return [-y, x];
+    default:     return [x, y];
+  }
+}
+
+function padAdapter() {
+  let prev, samples = 0, agreement = 0, detected = '0';
+  return function movement(ev, locked, mode, angle) {
+    const x = ev.movementX, y = ev.movementY;
+    if (ev.sourceCapabilities?.firesTouchEvents) { prev = null; return; }
+    if (prev && prev.angle !== angle) { samples = agreement = 0; detected = '0'; prev = null; }
+    if (!locked) {
+      // Ignore diagonal motion, rounded deltas and cursor warps. A mouse
+      // whose coordinates already agree on both axes needs no adjustment.
+      const last = prev;
+      prev = { x: ev.clientX, y: ev.clientY, angle };
+      if (!last || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      const dx = ev.clientX - last.x, dy = ev.clientY - last.y;
+      const major = (x, y) => Math.abs(x) >= 2 && Math.abs(x) > 3 * Math.abs(y);
+      const screenAxis = major(dx, dy) ? 1 : major(dy, dx) ? -1 : 0;
+      const inputAxis = major(x, y) ? 1 : major(y, x) ? -1 : 0;
+      if (screenAxis && inputAxis) {
+        agreement += screenAxis * inputAxis;
+        if (++samples === 8) {
+          if (Math.abs(agreement) >= 6) detected = agreement < 0 ? 'swap' : '0';
+          samples = agreement = 0;
+        }
+      }
+      return;
+    }
+    prev = { angle };
+    const mapping = mode === 'auto' ? detected : mode;
+    if (mapping === '0') return;
+    const [mx, my] = padAxes(mapping, x, y);
+    Object.defineProperties(ev, { movementX: { value: mx }, movementY: { value: my } });
+  };
+}
+
+// A tablet in desktop-site mode may identify itself as Linux.
+if (touchLayout && (navigator.userAgentData?.platform === 'Android' || /Android/i.test(navigator.userAgent) ||
+                    (touchScreen && /Linux/i.test(navigator.userAgent)))) {
+  const mode = $('padmode'), adapt = padAdapter();
   $('padsettings').hidden = false;
   mode.value = localStorage.getItem('nnb-pad-mode') || 'auto';
   mode.onchange = () => { localStorage.setItem('nnb-pad-mode', mode.value); mode.blur(); };
   window.addEventListener('mousemove', ev => {
-    if (document.pointerLockElement !== $('canvas') || ev.sourceCapabilities?.firesTouchEvents || pointerWanted()) return;
-    const angle = mode.value === 'auto' ? (screen.orientation?.angle ?? window.orientation ?? 0) : mode.value;
-    let x = ev.movementX, y = ev.movementY;
-    if (angle === 'swap') [x, y] = [y, x];
-    else switch ((Number(angle) + 360) % 360) {
-      case 90:  [x, y] = [y, -x]; break;
-      case 180: [x, y] = [-x, -y]; break;
-      case 270: [x, y] = [-y, x]; break;
-      default: return;
-    }
-    Object.defineProperties(ev, { movementX: { value: x }, movementY: { value: y } });
+    const locked = document.pointerLockElement === $('canvas');
+    if (locked && pointerWanted()) return;
+    adapt(ev, locked, mode.value, screen.orientation?.angle ?? window.orientation ?? 0);
   }, true);
 }
 
@@ -1505,7 +1543,7 @@ function startLook(t, tap) {
 // on it presses it, and a finger held on a slider drags its knob. The program
 // says when a menu is up (nnb_web_pointer_wanted); in the game itself a
 // finger turns and a tap fires, as above. One finger points at a time.
-let pointer = null;   // { id, down: the button sent, at: when it was }
+let pointer = null;   // one absolute menu gesture, touch or mouse
 function pointerWanted() {
   return typeof Module._nnb_web_pointer_wanted === 'function' && Module._nnb_web_pointer_wanted() === 1;
 }
@@ -1513,57 +1551,68 @@ function pointerWanted() {
 // and never turn the last menu tap into a shot when the game resumes.
 let touchMenu = false;
 function watchMenu() {
-  const want = touchOn && started && pointerWanted();
+  const menu = started && !stopped && pointerWanted();
+  const want = touchOn && menu;
+  if (!menu && pointer) pointerRelease(pointer);
   if (want !== touchMenu) {
     releaseTouches();
     touchMenu = want;
     $('touch').classList.toggle('menu', want);
     fitTouch();
   }
-  if (want && document.pointerLockElement === $('canvas')) document.exitPointerLock();
+  if (menu && document.pointerLockElement === $('canvas')) document.exitPointerLock();
   requestAnimationFrame(watchMenu);
 }
 function pointerEvent(p, button) {
   const c = $('canvas'), r = c.getBoundingClientRect();
-  if (Module._nnb_web_menu_pointer) {
-    Module._nnb_web_menu_pointer((p.x - r.left) / r.width, (p.y - r.top) / r.height, button);
-    return;
-  }
-  // A cached program may predate the absolute-coordinate entry point.
-  const type = button < 0 ? 'mousemove' : button ? 'mousedown' : 'mouseup';
-  c.dispatchEvent(new MouseEvent(type, { clientX: p.x, clientY: p.y, button: 0, buttons: +p.down, bubbles: true }));
+  if (typeof Module._nnb_web_menu_pointer !== 'function' || !r.width || !r.height) return;
+  Module._nnb_web_menu_pointer((p.x - r.left) / r.width, (p.y - r.top) / r.height, button, +p.touch);
 }
-function pointerStart(t) {
+function pointerStart(t, touch = true) {
   const r = $('canvas').getBoundingClientRect();
-  if (t.clientX < r.left || t.clientX >= r.right || t.clientY < r.top || t.clientY >= r.bottom) return;
-  if (pointer) {
-    if (!pointer.up) return;
-    pointerRelease(pointer);
-  }
-  if (Module._nnb_web_pointer_touch) Module._nnb_web_pointer_touch(1);
-  const p = pointer = { id: t.identifier, x: t.clientX, y: t.clientY, down: false, at: 0, up: false };
-  pointerEvent(p, -1);
-  requestAnimationFrame(() => {
-    if (pointer !== p || !pointerWanted()) return;
-    p.down = true; p.at = performance.now();
-    pointerEvent(p, 1);
-    if (p.up) setTimeout(() => pointerRelease(p), MIN_PRESS_MS);
-  });
+  if (pointer || t.clientX < r.left || t.clientX >= r.right || t.clientY < r.top || t.clientY >= r.bottom) return;
+  Module._nnb_web_pointer_touch?.(+touch);
+  pointer = { id: t.identifier, x: t.clientX, y: t.clientY, touch };
+  pointerEvent(pointer, 1);
 }
 function pointerMove(t) {
   pointer.x = t.clientX; pointer.y = t.clientY;
   pointerEvent(pointer, -1);
 }
 function pointerRelease(p) {
-  if (pointer !== p) return;
-  pointer = null;
-  if (p.down) { p.down = false; pointerEvent(p, 0); }
+  if (pointer === p) { pointer = null; pointerEvent(p, -2); }
 }
 function pointerEnd(t) {
   const p = pointer;
-  p.x = t.clientX; p.y = t.clientY; p.up = true;
-  if (p.down) setTimeout(() => pointerRelease(p), Math.max(0, MIN_PRESS_MS - (performance.now() - p.at)));
+  pointer = null;
+  p.x = t.clientX; p.y = t.clientY;
+  pointerEvent(p, 0);
 }
+
+// A mouse uses the same absolute positions as touch, even before a pending
+// pointer-lock exit finishes. Send the original release, including one off
+// the canvas. Let SDL own gameplay, the wheel and the right button.
+for (const type of ['mousedown', 'mousemove', 'mouseup']) {
+  window.addEventListener(type, ev => {
+    if (!started || stopped || restarting || !Module._nnb_web_menu_pointer ||
+        ev.sourceCapabilities?.firesTouchEvents || (pointer && pointer.touch) ||
+        (type !== 'mousemove' && ev.button !== 0)) return;
+    if (!pointer && (ev.target !== $('canvas') || !pointerWanted())) return;
+    if (type === 'mouseup' && !pointer) return;
+    ev.stopImmediatePropagation();
+    ev.preventDefault();
+    if (type === 'mousedown') {
+      $('canvas').focus({preventScroll: true});
+      pointerStart(ev, false);
+    } else if (type === 'mouseup') pointerEnd(ev);
+    else if (pointer) pointerMove(ev);
+    else {
+      Module._nnb_web_pointer_touch?.(0);
+      pointerEvent({x: ev.clientX, y: ev.clientY, touch: false}, -1);
+    }
+  }, true);
+}
+
 function releaseTouches() {
   if (pointer) pointerRelease(pointer);
   touchStick?.release({ touches: [] });
@@ -1789,7 +1838,7 @@ function moveLooks(ev) {
 if (touchLayout) {
   const area = $('stage');
   // The picture, and the black around it (full screen leaves bands of it).
-  const mine = ev => touchOn && started && (ev.target === $('canvas') || ev.target === area);
+  const mine = ev => started && (touchOn || pointer?.touch || pointerWanted()) && (ev.target === $('canvas') || ev.target === area);
   const opts = { passive: false, capture: true };
   requestAnimationFrame(watchMenu);
   area.addEventListener('touchstart', ev => {

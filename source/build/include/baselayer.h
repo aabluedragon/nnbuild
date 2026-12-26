@@ -245,6 +245,12 @@ void mouseSetPointerTouch(bool touch);   // sets it; a finger's pointer is not h
 // Set by the game: whether its menus (or another screen made to be pointed
 // at) are up, so that a finger points there rather than turning the view.
 extern int32_t (*g_mousePointerWanted)(void);
+// Absolute menu gestures are independent of relative gameplay buttons.
+// Both samples use mouseReadAbs's virtual 320 x 200 coordinate space.
+bool mouseMenuActive(void);
+void mouseMenuButton(int state); // 1 down, 0 up, -1 cancel
+bool mouseMenuClick(vec2_t *down, vec2_t *up);
+bool mouseMenuOrigin(vec2_t *down);
 // Set by the game: writes its settings now (the web page asks for it when the
 // page is hidden or closed: a browser tab is closed, never quit).
 extern void (*g_saveSettings)(void);

@@ -8235,8 +8235,12 @@ void M_DisplayMenus(void)
         Menu_AnimateChange(MENU_QUIT, MA_Advance);
 
     int32_t mousestatus = mouseReadAbs(&m_mousepos, &g_mouseAbs);
+    if (mousestatus && g_mouseClickState != MOUSE_IDLE)
+        m_mouselastactivity = (int32_t)totalclock;
     if (mousestatus && g_mouseClickState == MOUSE_PRESSED)
-        m_mousedownpos = m_mousepos;
+        mouseMenuOrigin(&m_mousedownpos);
+    if (mousestatus && g_mouseClickState == MOUSE_RELEASED)
+        mouseMenuClick(&m_mousedownpos, &m_mousepos);
 
     Menu_RunInput(m_currentMenu);
 

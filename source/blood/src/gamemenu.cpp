@@ -157,6 +157,16 @@ void CGameMenuMgr::PostPop(void)
 
 void CGameMenuMgr::Draw(void)
 {
+    // Items dispatch mouse actions in Draw. Read both ends of a quick
+    // click before they run, even if the cursor has timed out.
+    int const mousestatus = mouseReadAbs(&m_mousepos, &g_mouseAbs);
+    if (mousestatus && g_mouseClickState != MOUSE_IDLE)
+        m_mouselastactivity = (int)totalclock;
+    if (mousestatus && g_mouseClickState == MOUSE_PRESSED)
+        mouseMenuOrigin(&m_mousedownpos);
+    if (mousestatus && g_mouseClickState == MOUSE_RELEASED)
+        mouseMenuClick(&m_mousedownpos, &m_mousepos);
+
     if (pActiveMenu)
     {
         pActiveMenu->Draw();
@@ -167,10 +177,6 @@ void CGameMenuMgr::Draw(void)
         Pop();
         m_postPop = false;
     }
-
-    int32_t mousestatus = mouseReadAbs(&m_mousepos, &g_mouseAbs);
-    if (mousestatus && g_mouseClickState == MOUSE_PRESSED)
-        m_mousedownpos = m_mousepos;
 
     int16_t mousetile = 1043; // red arrow
     if (tilesiz[mousetile].x > 0 && mousestatus)
@@ -637,12 +643,9 @@ bool CGameMenuItem::Event(CGameMenuEvent &event)
 bool CGameMenuItem::MouseEvent(CGameMenuEvent &event)
 {
     event.at0 = kMenuEventNone;
-    if (MOUSEINACTIVECONDITIONAL(MOUSE_GetButtons()&M_LEFTBUTTON))
-    {
-        event.at0 = kMenuEventEnter;
-        MOUSE_ClearButton(M_LEFTBUTTON);
-    }
-    else if (MOUSE_GetButtons()&M_RIGHTBUTTON)
+    // Left clicks are dispatched to the item on release. A hidden
+    // cursor must never turn a press into Enter on the focused row.
+    if (MOUSE_GetButtons()&M_RIGHTBUTTON)
     {
         event.at0 = kMenuEventEscape;
         MOUSE_ClearButton(M_RIGHTBUTTON);
@@ -2833,7 +2836,13 @@ void CGameMenuItemYesNoQuit::Draw(void)
     }
     gMenuTextMgr.DrawText(m_pzText, m_nFont, x, m_nY, shade, 0, true);
 
-    if (bEnable && !gGameMenuMgr.m_mousecaught && g_mouseClickState == MOUSE_RELEASED)
+    int height;
+    gMenuTextMgr.GetFontInfo(m_nFont, m_pzText, &width, &height);
+    auto const insideText = [&](vec2_t &pt) {
+        return !gGameMenuMgr.MouseOutsideBounds(&pt, x<<16, m_nY<<16, width<<16, height<<16);
+    };
+    if (bEnable && !gGameMenuMgr.m_mousecaught && g_mouseClickState == MOUSE_RELEASED
+        && insideText(gGameMenuMgr.m_mousedownpos) && insideText(gGameMenuMgr.m_mousepos))
     {
         pMenu->SetFocusItem(this);
 

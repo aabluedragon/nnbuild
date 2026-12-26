@@ -173,8 +173,6 @@ static void Menu_HitNewFrame(void)
     s_sliderLeftWasDown = s_sliderLeftNow;
     s_sliderLeftNow = (mouseReadHeldButtons() & M_LEFTBUTTON) != 0;
     s_sliderLeftFrames = s_sliderLeftNow ? s_sliderLeftFrames + 1 : 0;
-    if (!s_sliderLeftNow)
-        s_sliderDragX = s_sliderDragY = INT32_MIN, s_sliderDragMenu = -1;
     s_hitReady = s_hitDrawing;
     s_hitDrawing.menu = g_currentMenu;
     s_hitDrawing.count = 0;
@@ -217,7 +215,7 @@ static void Menu_HitRecord(int32_t const x1, int32_t const x2, int32_t const yc)
 // in every game, a finger's (a touch screen, the web page's touch controls).
 static bool Menu_PointerShown(void)
 {
-    return VM_HaveEvent(EVENT_DISPLAYCURSOR) || g_mousePointerTouch;
+    return mouseMenuActive();
 }
 
 // The item under the pointer in the last frame's table, or -1.
@@ -243,7 +241,7 @@ static int Menu_HitAt(vec2_t const pos)
             continue;
         int32_t const dx = pos.x < t.x1[i] - (16 << 16) ? t.x1[i] - pos.x
                          : pos.x > t.x2[i] + (16 << 16) ? pos.x - t.x2[i] : 0;
-        if (dx > (60 << 16))
+        if (dx > (16 << 16))
             continue;
         int64_t const score = (int64_t)dx * 4 + dy;
         if (score < bestScore)
@@ -461,6 +459,7 @@ static inline int Menu_UpdateScreenOK(int cm)
 }
 
 static vec2_t s_hitLastPointer = { INT32_MIN, INT32_MIN };
+static int s_clickedRow = -1;
 
 // Pointer over an item: true and *item set. Selects it when the pointer moved.
 static bool Menu_PointerItem(int *item)
@@ -541,24 +540,12 @@ static int probe_(int type,int x,int y,int i,int numItems, bool processSelection
         if (Menu_PointerItem(&pointed) && pointed >= numItems)
             pointed = -1, probey = min(probey, numItems - 1);
     }
-    else if (g_mousePointerTouch && LMB)
+    if (LMB)
     {
-        // The item was chosen before; only what the finger is on.
-        vec2_t pos;
-        if (Menu_PointerShown() && mouseReadAbs(&pos, &g_mouseAbs))
-        {
-            int const hit = Menu_HitAt(pos);
-            if (hit >= 0 && hit < numItems)
-                pointed = hit;
-        }
-    }
-
-    // A mouse's click anywhere is Enter, as it always was in Duke Nukem 3D;
-    // a finger's tap counts on an item only.
-    if (LMB && !onbar && g_mousePointerTouch && pointed < 0)
-    {
-        MOUSE_ClearButton(M_LEFTBUTTON);
-        buttonstat &= ~1;
+        if (s_clickedRow < 0 || s_clickedRow >= numItems)
+            buttonstat &= ~1;
+        else
+            pointed = s_clickedRow;
     }
 
     if (x == (320>>1))
@@ -1058,7 +1045,8 @@ static bool Menu_FurySliderDrag(int const type, int const x, int const y, int *c
         // below). A finger lands and presses at once, so the press may have
         // come a frame before its row was chosen (and this called): a press
         // that new still starts it.
-        bool const over = pos.x >= hx1 && pos.x <= hx2 && pos.y >= hy1 && pos.y <= hy2;
+        vec2_t start;
+        bool const over = mouseMenuOrigin(&start) && start.x >= hx1 && start.x <= hx2 && start.y >= hy1 && start.y <= hy2;
         if (!over || s_sliderLeftFrames > 2 || s_sliderDragMenu >= 0)
             return false;
         s_sliderDragX = g.sx, s_sliderDragY = g.sy, s_sliderDragMenu = g_currentMenu;
@@ -1679,7 +1667,7 @@ static void Menu_DisplayScriptCursor(void)
     {
         // A finger points without a script's pointer: Duke's crosshair where
         // it is (as EDuke32's menus show the mouse).
-        if (g_mousePointerTouch && mouseReadAbs(&mousePos, &g_mouseAbs))
+        if (Menu_PointerShown() && mouseReadAbs(&mousePos, &g_mouseAbs))
             rotatesprite_fs_alpha(mousePos.x, mousePos.y, 65536, 0, CROSSHAIR, 0, 0, 2 | 8, 255 / 4);
         return;
     }
@@ -1942,6 +1930,23 @@ void M_DisplayMenus(void)
     else
         buttonstat = MOUSE_GetButtons();
 
+    // Sliders use the live held state. A link needs both ends of a
+    // completed click on the same row, even on a very short mouse tap.
+    buttonstat &= ~M_LEFTBUTTON;
+    s_clickedRow = -1;
+    vec2_t press, release;
+    if (mouseMenuClick(&press, &release) && s_sliderDragMenu < 0)
+    {
+        int const hit = Menu_HitAt(release);
+        if (hit >= 0 && hit == Menu_HitAt(press))
+        {
+            s_clickedRow = hit;
+            buttonstat |= M_LEFTBUTTON;
+        }
+    }
+
+    if (!s_sliderLeftNow)
+        s_sliderDragX = s_sliderDragY = INT32_MIN, s_sliderDragMenu = -1;
     int const backgroundOK = Menu_BlackTranslucentBackgroundOK(g_currentMenu);
     int const menuOverGame = (ud.gm & MODE_GAME) || ud.recstat == 2;
     int const furyVerifyPrompt = FURY && Menu_IsVerifyPrompt(g_currentMenu);

@@ -106,27 +106,27 @@ int zoomsize = 0;
 
 void menu_ResetKeyTimer();
 
-#ifdef __EMSCRIPTEN__
 // These menus run their own input loops and have several early exits,
 // including a network level change. Keep the web controls in sync with them.
-struct WebMenuScope
+struct MenuPointerScope
 {
     decltype(g_mousePointerWanted) previous = g_mousePointerWanted;
-    WebMenuScope() { g_mousePointerWanted = []() -> int32_t { return 1; }; }
-    ~WebMenuScope() { g_mousePointerWanted = previous; }
+    MenuPointerScope() { g_mousePointerWanted = []() -> int32_t { return 1; }; }
+    ~MenuPointerScope() { mouseMenuButton(-1); g_mousePointerWanted = previous; }
 };
-#endif
 
-// Classic menu plaques are spaced 22 virtual pixels apart. Consume the
-// press once so it cannot also activate a row in the menu it opened.
+// Only activate the same plaque on release. The click is consumed before
+// entering a submenu, even if a single event poll contained the entire tap.
 static int menu_TappedRow(int top, int count, int left = 55, int right = 265)
 {
-    vec2_t point;
-    if (!g_mousePointerTouch || !(mouseReadButtons() & 1) || !mouseReadAbs(&point, &g_mouseAbs))
-        return -1;
-    g_mouseBits &= ~1;
-    int const x = point.x >> 16, y = (point.y >> 16) - top;
-    return x >= left && x < right && y >= 0 && y < count * 22 ? y / 22 : -1;
+    vec2_t start, finish;
+    if (!mouseMenuClick(&start, &finish)) return -1;
+    auto row = [&](vec2_t point) {
+        int const x = point.x >> 16, y = (point.y >> 16) - top;
+        return x >= left && x < right && y >= 0 && y < count * 22 ? y / 22 : -1;
+    };
+    int const hit = row(finish);
+    return hit == row(start) ? hit : -1;
 }
 
 enum {
@@ -693,9 +693,7 @@ MapFire MapLevelFires[] = {
 
 int menu_DrawTheMap(int nLevel, int nLevelNew, int nLevelBest)
 {
-#ifdef __EMSCRIPTEN__
-    WebMenuScope menu;
-#endif
+    MenuPointerScope menu;
     int i;
     int x = 0;
     int var_2C = 0;
@@ -939,7 +937,7 @@ void menu_AdjustVolume()
         menu_DoPlasma();
 
         vec2_t point;
-        if (g_mousePointerTouch && (mouseReadHeldButtons() & 1) && mouseReadAbs(&point, &g_mouseAbs))
+        if ((mouseReadHeldButtons() & 1) && mouseReadAbs(&point, &g_mouseAbs))
         {
             int const x = point.x >> 16, y = point.y >> 16;
             if (x >= 55 && x <= 265 && y >= 46 && y < 158)
@@ -1700,9 +1698,7 @@ static void NetworkMenuText(int y, const char *label, int width, int shade = 0)
 
 void menu_Multiplayer()
 {
-#ifdef __EMSCRIPTEN__
-    WebMenuScope menu;
-#endif
+    MenuPointerScope menu;
     bool const online = ExNet_Enabled();
     int selected = 0, count = 0;
     bool querying = !online;
@@ -1864,9 +1860,7 @@ void menu_Multiplayer()
 
 int menu_Menu(int bInLevelMenus)
 {
-#ifdef __EMSCRIPTEN__
-    WebMenuScope menu;
-#endif
+    MenuPointerScope menu;
     if (!bInLevelMenus && NNB_StartInSettings())
         PS_SettingsMenu();
     // NNBuild: when the Nightdive remaster's data is mounted (-kex), draw

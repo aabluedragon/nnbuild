@@ -233,7 +233,7 @@ void settingsMouse(int32_t button, int32_t down)
 {
     if (previousMouseCallback)
         previousMouseCallback(button, down);
-    if (down && (button == 1 || button == 2 || button == 5 || button == 6))
+    if (down && (button == 2 || button == 5 || button == 6))
         pendingClick = button;
 }
 
@@ -928,7 +928,23 @@ void Settings::event()
 {
     vec2_t point;
     bool const pointer = mouseReadAbs(&point, &g_mouseAbs);
+    vec2_t origin;
     int click = pendingClick;
+    if (mouseMenuClick(&origin, &point))
+    {
+        auto region = [&](vec2_t p) {
+            int const x = p.x >> 16, y = p.y >> 16;
+            if (x < 0 || x >= 320) return -1;
+            if (capture >= 0) return 0;
+            if (confirm) return y >= 106 && y < 138 ? 1 : -1;
+            if (y >= 178 && x < 82) return 1;
+            if (y < firstRow-3 || y >= firstRow+spacing*visible-3) return -1;
+            int const i = pos.top + (y-firstRow+3)/spacing;
+            return i < (int)rows.size() ? 2 + i : -1;
+        };
+        if (region(origin) >= 0 && region(origin) == region(point))
+            click = 1;
+    }
     pendingClick = 0;
     int key = sc_None;
     if (pointer && click == 1)

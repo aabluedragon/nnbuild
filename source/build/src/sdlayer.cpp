@@ -1578,6 +1578,9 @@ static void SetWindowGrab(SDL_Window *pWindow, int const clipToWindow)
 #endif
 static inline char grabmouse_low(char a)
 {
+    // Keep the game's requested capture mode across a menu, but let its
+    // real mouse point at the same UI as a finger.
+    if (mouseMenuActive()) a = 0;
 #if !defined EDUKE32_TOUCH_DEVICES
     // macOS implements SDL relative mouse mode for the entire process, not
     // per SDL_Window.  Once DevTools exists, allowing the game to enable it
@@ -2024,26 +2027,29 @@ static vec2_t sdlayer_windowToPicture(int const x, int const y)
 // In that case SDL translates DOM mouse moves to relative motion and ignores
 // their position. Queue the finger in canvas coordinates instead. Tagging it
 // as a touch also gives a press its own position, even without a prior move.
-extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_menu_pointer(double u, double v, int button)
+extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_menu_pointer(double u, double v, int button, int touch)
 {
-    if (!sdl_window || (button != 0 && (!g_mousePointerWanted || !g_mousePointerWanted())))
+    if (!sdl_window || (button != 0 && button != -2 && !mouseMenuActive()))
         return;
     int w, h;
     SDL_GetWindowSize(sdl_window, &w, &h);
     int const x = clamp(int(u * w), 0, max(0, w - 1));
     int const y = clamp(int(v * h), 0, max(0, h - 1));
+    bool const cancel = button == -2 || (button == 0 && (u < 0 || v < 0 || u >= 1 || v >= 1));
+    if (cancel) button = 0;
     SDL_Event event = {};
     if (button < 0)
     {
         event.type = SDL_MOUSEMOTION;
-        event.motion.which = SDL_TOUCH_MOUSEID;
+        event.motion.which = touch ? SDL_TOUCH_MOUSEID : 0;
         event.motion.x = x;
         event.motion.y = y;
     }
     else
     {
         event.type = button ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
-        event.button.which = SDL_TOUCH_MOUSEID;
+        event.button.which = touch ? SDL_TOUCH_MOUSEID : 0;
+        event.button.clicks = cancel ? 255 : 1;
         event.button.button = SDL_BUTTON_LEFT;
         event.button.state = button ? SDL_PRESSED : SDL_RELEASED;
         event.button.x = x;
@@ -3022,7 +3028,7 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
             // screen edges
             // so, we call SDL_WarpMouse() to center the cursor and ignore the resulting motion event that occurs
             //  <VER> is 1.3 for PK, 1.2 for tueidj
-            if (appactive && g_mouseGrabbed)
+            if (appactive && g_mouseGrabbed && !mouseMenuActive())
             {
 # if SDL_MAJOR_VERSION < 2
                 if (ev->motion.x != xdim >> 1 || ev->motion.y != ydim >> 1)
@@ -3046,7 +3052,7 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
             switch (ev->button.button)
             {
                 default: j = -1; break;
-                case SDL_BUTTON_LEFT: j = 0; handleevents_updatemousestate(ev->button.state); break;
+                case SDL_BUTTON_LEFT: j = 0; break;
                 case SDL_BUTTON_RIGHT: j = 1; break;
                 case SDL_BUTTON_MIDDLE: j = 2; break;
 
@@ -3074,18 +3080,27 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
                 break;
 
 #if SDL_MAJOR_VERSION >= 2
-            if (ev->button.state == SDL_PRESSED)
-            {
-                // A finger's press is where the finger is (it may not have
-                // moved there first, as a mouse does).
-                if (ev->button.which == SDL_TOUCH_MOUSEID)
-                    mouseSetPointerTouch(true), g_mouseAbs = sdlayer_windowToPicture(ev->button.x, ev->button.y);
+            // A tap need not include a motion event. Both endpoints matter,
+            // including the release after a drag outside the menu.
+            if (ev->button.which == SDL_TOUCH_MOUSEID)
+                mouseSetPointerTouch(true);
 # ifndef __EMSCRIPTEN__
-                else
-                    mouseSetPointerTouch(false);
+            else
+                mouseSetPointerTouch(false);
 # endif
-            }
+            if (mouseMenuActive())
+                g_mouseAbs = sdlayer_windowToPicture(ev->button.x, ev->button.y);
+            bool const cancel = ev->button.clicks == 255;
+#else
+            bool const cancel = false;
 #endif
+            if (j == 0)
+            {
+                if (cancel || mouseMenuActive())
+                    mouseMenuButton(cancel ? -1 : ev->button.state == SDL_PRESSED);
+                else
+                    handleevents_updatemousestate(ev->button.state);
+            }
 
             if (ev->button.state == SDL_PRESSED)
                 mousePressButton(1 << j);
@@ -3105,13 +3120,17 @@ int32_t handleevents_sdlcommon(SDL_Event *ev)
 #else
 # if SDL_MAJOR_VERSION >= 2
         case SDL_FINGERUP:
-            g_mouseClickState = MOUSE_RELEASED;
-            break;
         case SDL_FINGERDOWN:
-            g_mouseClickState = MOUSE_PRESSED;
         case SDL_FINGERMOTION:
             g_mouseAbs.x = Blrintf(ev->tfinger.x * xdim);
             g_mouseAbs.y = Blrintf(ev->tfinger.y * ydim);
+            if (ev->type != SDL_FINGERMOTION)
+            {
+                if (mouseMenuActive())
+                    mouseMenuButton(ev->type == SDL_FINGERDOWN);
+                else
+                    handleevents_updatemousestate(ev->type == SDL_FINGERDOWN ? SDL_PRESSED : SDL_RELEASED);
+            }
             break;
 # endif
 #endif
@@ -3209,6 +3228,17 @@ int32_t handleevents_pollsdl(void)
 
         if (g_ImGui_IO->WantCaptureMouse)
             g_ImGuiCapturedDevices |= DEV_MOUSE;
+    }
+
+    static bool inMenu;
+    if (mouseMenuActive() != inMenu)
+    {
+        inMenu = !inMenu;
+        mouseMenuButton(-1);
+        g_mousePos = {};
+        g_mousePressedBits = 0;
+        if (appactive && g_mouseEnabled && g_mouseGrabbed)
+            grabmouse_low(!g_mousePointerTouch);
     }
 
     while (SDL_PollEvent(&ev))
@@ -3488,7 +3518,10 @@ int32_t handleevents_pollsdl(void)
                     case SDL_WINDOWEVENT_FOCUS_LOST:
                         appactive = (ev.window.event == SDL_WINDOWEVENT_FOCUS_GAINED);
                         if (!appactive)
+                        {
                             g_mousePressedBits = 0;
+                            mouseMenuButton(-1);
+                        }
                         if (g_mouseGrabbed && g_mouseEnabled)
                             grabmouse_low(appactive && !g_mousePointerTouch);
 #ifdef _WIN32
@@ -3520,7 +3553,10 @@ int32_t handleevents_pollsdl(void)
                     case SDL_WINDOWEVENT_LEAVE:
                         g_mouseInsideWindow = (ev.window.event == SDL_WINDOWEVENT_ENTER);
                         if (!g_mouseInsideWindow)
+                        {
                             g_mousePressedBits = 0;
+                            if (mouseMenuActive()) mouseMenuButton(-1);
+                        }
                         break;
                 }
 
