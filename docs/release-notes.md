@@ -8,6 +8,14 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- **Watch** and `--spectator host:port` connect straight to the server.
+  Duke Nukem 3D and Atomic Edition previously played their opening
+  movies before connecting, leaving the browser waiting for up to
+  22 seconds in our tests.
+- Players and spectators on 1.0.90 can join 1.0.89 servers.
+
+## Also in 1.0.89
+
 - Watch a live match in any supported game. Turn on **Spectator** in
   Multiplayer, launch with `--spectator host:port`, or type
   `spectate host:port` in the console at the main menu. On Build247,
@@ -36,9 +44,9 @@ before 1.0.0, and every later release contains everything they had.
 - Blood accepts `-noinstancechecking` when you start a player or
   spectator alongside a dedicated server on the same Windows PC.
 
-**Update both the server and the clients to 1.0.89.** The extra slots
-change the multiplayer protocol. Use the same game edition and mods
-when watching a match.
+**Use 1.0.89 or later for both the server and the clients.** The extra
+slots changed the multiplayer protocol. Use the same game edition and
+mods when watching a match.
 
 ## Also in 1.0.85
 
