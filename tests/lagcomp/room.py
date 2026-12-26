@@ -4,7 +4,7 @@ one large square room with nothing in it to hide behind, four places to
 start with a chaingun and ammunition at each, and pistol ammunition all over
 the middle of the room.
 
-Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--swing|--rr-swing|--fury-pit]
+Usage: room.py <file.map> [--wall|--card|--rr|--launch|--subway|--rr-subway|--swing|--rr-swing|--fury-pit|--fury-shots]
        room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
@@ -20,7 +20,8 @@ import struct, sys
 HALF = 32000            # the room reaches this far from its middle each way
 STARTS = [(-6000, -6000), (6000, -6000), (6000, 6000), (-6000, 6000)]
 card_test = sys.argv[2:] == ["--card"]
-contact = sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
+fury_shots = sys.argv[2:] == ["--fury-shots"]
+contact = fury_shots or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
 pit = sys.argv[2:] == ["--fury-pit"]
 wall_test = card_test or contact or pit or sys.argv[2:] == ["--wall"]
 rr_test = sys.argv[2:] in (["--rr"], ["--rr-subway"], ["--rr-swing"], ["--rr-contact"])
@@ -33,6 +34,10 @@ if launch:
 elif wall_test:
     HALF = 10000
     STARTS = [(-7000, 0), (7000, 0)] if contact else [(6200, y) for y in (-6900, -2300, 2300, 6900)]
+    if fury_shots:
+        # The opening weapon can miss above the target at this distance,
+        # even when the client's speculative ray passes through a player.
+        STARTS = [(-4500, 0), (4500, 0)]
 APLAYER, CHAINGUNSPRITE, AMMO, BATTERYAMMO = 1405, 22, 40, 41
 FLOOR, CEILING, WALL = 0, -(160 << 8), 0
 if rr_test:

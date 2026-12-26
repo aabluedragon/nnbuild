@@ -681,6 +681,16 @@ static int32_t Proj_SmokeRise(void)
 // trace was made in the predicted copy of the game; nothing is changed in it.
 static void Proj_ShowHit(hitdata_t const &hit, int const projecTile, int const zvel, int const puffTile, int const puffSize)
 {
+    // Fury's CON spread and the positions used by lag compensation are
+    // only known when the match fires. A local trace through another
+    // player is enough to draw a tracer, never proof they took damage.
+    // Mark only the tracer so a confirmed miss cannot replay the shot.
+    if (FURY && hit.sprite >= 0 && sprite[hit.sprite].picnum == APLAYER)
+    {
+        NNB_ZpNote(g_dukePredict.cursor, NNB_ZP_PUFF);
+        return;
+    }
+
     bool const blood = hit.sprite >= 0 && Proj_Bleeds(hit.sprite);
 
     NNB_ZpNote(g_dukePredict.cursor, blood ? NNB_ZP_BLOOD : NNB_ZP_PUFF);
@@ -748,6 +758,14 @@ static void Proj_HideShown(int const playerNum, int const hitSprite, int const a
         NNB_AheadHitscanImpact(a, b);
     if (playerNum != myconnectindex || numplayers < 2 || !g_nnbZeroPing || oldnet_predicting || g_nnbAhead)
         return;
+    if (FURY && hitSprite >= 0 && sprite[hitSprite].picnum == APLAYER)
+    {
+        // Keep the game's actual hit effect, including when several pellets
+        // in a single burst hit different types of surfaces.
+        if (NNB_ZpMatchHit(movefifoplc - 1, false))
+            Proj_HideFuryTrail(spark);
+        return;
+    }
     if (NNB_ZpMatchHit(movefifoplc - 1, hitSprite >= 0 && Proj_Bleeds(hitSprite)))
     {
         NNB_ZpHide(a);

@@ -46,6 +46,7 @@
 #   PR_SCRIPT   keys (default), roam, recovery, arc, mouse, turn, wall/card (Duke),
 #               switch (full SW.GRP, pickup lifetime and weapon switch response),
 #               hud (Ion Fury with a different HUD size from the host),
+#               furyshots (Ion Fury player impacts with autoaim off),
 #               history (chat still visible in the console after HUD expiry),
 #               launch (Duke RPG or SW stars), throw (Duke or RR),
 #               contact (all games, SW requires the full game), ride (WWII GI), boarding (SW),
@@ -119,6 +120,10 @@ pause() { timeout "$1" tail -f /dev/null; }
 # there are stairs, slopes, doors and lifts.
 script() { # first game
     local out="s$1" fw=W bk=S sl=A sr=D op=E ju=Space cr=C
+    if [[ ${PR_SCRIPT:-keys} == furyshots ]]; then
+        echo "waitview s45"
+        return
+    fi
     if [[ ${PR_SCRIPT:-keys} == history ]]; then
         echo "s14 waitview s1 key:T s0.3 type:historyprobe key:Enter s8 key:Grave s2 type:messages key:Enter s2 key:Grave s2"
         return
@@ -228,6 +233,10 @@ script() { # first game
     echo "$out s60"
 }
 SECONDS_RUN=${PR_SECONDS:-111}
+if [[ ${PR_SCRIPT:-keys} == furyshots ]]; then
+    [[ $which == ionfury && $ROLE == player ]] || { echo "Use PR_SCRIPT=furyshots with ionfury"; exit 2; }
+    SECONDS_RUN=${PR_SECONDS:-32}
+fi
 if [[ ${PR_SCRIPT:-keys} == history ]]; then
     SECONDS_RUN=${PR_SECONDS:-36}
 fi
@@ -430,7 +439,14 @@ run() { # game delay
             else
                 files=("${NNB_GRP:?set NNB_GRP}")
             fi
-            if [[ ${PR_SCRIPT:-keys} == wall || ${PR_SCRIPT:-keys} == card || ${PR_SCRIPT:-keys} == launch ]]; then
+            if [[ ${PR_SCRIPT:-keys} == furyshots ]]; then
+                python3 -I "$HERE/../lagcomp/room.py" "$T/host/test.map" --fury-shots || return 1
+                cp "$T/host/test.map" "$T/player/test.map" || return 1
+                level=(-map test.map)
+                hostenv+=(NNB_TESTRESPAWN=1 NNB_STREAMLOG=1 NNB_REWINDLOG=1)
+                playerenv+=(NNB_TSWATCH=6715,6 NNB_FIRELOG=3 NNB_TESTFACE=2 NNB_TESTFIRE=1)
+                echo "cl_autoaim 0" >> "$T/player/autoexec.cfg"
+            elif [[ ${PR_SCRIPT:-keys} == wall || ${PR_SCRIPT:-keys} == card || ${PR_SCRIPT:-keys} == launch ]]; then
                 python3 -I "$HERE/../lagcomp/room.py" "$T/host/test.map" "--$PR_SCRIPT" || return 1
                 cp "$T/host/test.map" "$T/player/test.map" || return 1
                 level=(-map test.map)
@@ -519,7 +535,7 @@ run() { # game delay
         [[ $game != duke ]] || name=DUKE3D.GRP
         for who in host player; do ln -sf "$(realpath "$f")" "$T/$who/$name" || return 1; done
     done
-    if [[ $ROLE == host || ${PR_BUSY:-0} == 1 ]]; then headless=(); fi
+    if [[ $ROLE == host || ${PR_BUSY:-0} == 1 || ${PR_SCRIPT:-keys} == furyshots ]]; then headless=(); fi
     local display=(env -u DISPLAY -u WAYLAND_DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy)
     ( cd "$T/host" && HOME="$T/host/home" exec "${display[@]}" "${hostenv[@]}" timeout "$((SECONDS_RUN+20))" \
         env "${hostkeys[@]}" "$HOST_BIN" --game "$game" "${common[@]}" "${headless[@]}" ${PR_HOSTOPT:-} "${host[@]}" < /dev/null > out.txt 2>&1 ) &
@@ -697,6 +713,14 @@ run() { # game delay
         python3 -I "$HERE/../lagcomp/impacts.py" "$T" --card || return 1
     elif [[ ${PR_SCRIPT:-keys} == switch ]]; then
         python3 -I "$HERE/switch.py" "$T" || return 1
+    elif [[ ${PR_SCRIPT:-keys} == furyshots ]]; then
+        local misses
+        misses=$(awk '/Lag compensation: tick .* in sight, .*: miss$/ {++n} END{print n+0}' "$T/host/out.txt")
+        if (( misses < 10 )) || grep -aEq '^tswatch: .* preview [0-9]+' "$T/player/out.txt"; then
+            echo "FAIL Fury speculative player blood or insufficient missed shots ($misses), see $T" >&2
+            return 1
+        fi
+        echo "PASS Fury no speculative blood, $misses confirmed misses"
     elif [[ ${PR_SCRIPT:-keys} == history ]]; then
         if ! grep -aiq '^osd: row .*historyprobe' "$T/$me/out.txt"; then
             echo "FAIL $game: no chat history when opening console, see $T" >&2
