@@ -10,10 +10,12 @@ const source = page.slice(page.indexOf('async function skinPalette('), page.inde
 
 function fixture(override = {}) {
     const files = new Map(), elements = new Map();
+    const downloads = [];
     let checks = 0, reloads = 0, saves = 0, settings = 0;
     function element() {
         return {
             children: [], hidden: true, textContent: '', setAttribute() {},
+            click() { downloads.push({name: this.download, blob: this.href}); },
             append(child) { this.children.push(child); },
             replaceChildren() { this.children = []; },
         };
@@ -24,12 +26,15 @@ function fixture(override = {}) {
     };
     const context = vm.createContext({
         $, TextDecoder, HOME: '/profile', persistent: true, started: true, stopped: false, restarting: false,
+        Blob, URL: { createObjectURL(blob) { return blob; }, revokeObjectURL() {} },
+        setTimeout(callback) { callback(); },
         demoUrl: '', game: { program: 'nnbuild' }, document: { createElement: element },
         location: { reload() { reloads++; } },
         Module: {
             FS: {
                 readdir: dir => [...files.keys()].filter(k => k.startsWith(dir + '/')).map(k => k.slice(dir.length + 1)),
                 unlink: path => files.delete(path),
+                readFile: path => files.get(path),
                 writeFile: (path, data) => files.set(path, data), mkdirTree() {},
             },
             _nnb_web_check_skin(zipped) {
@@ -47,8 +52,25 @@ function fixture(override = {}) {
         target.files = [new File([bytes], name)];
         return target.onchange({target});
     }
-    return { $, files, pick, counts: () => ({ checks, saves, settings, reloads }) };
+    return { $, files, pick, downloads, exportSkin: context.Module.nnbSkinExport,
+        counts: () => ({ checks, saves, settings, reloads }) };
 }
+
+test('download the saved template in both temporary and persistent storage', async () => {
+    for (const persistent of [true, false]) {
+        const { $, files, downloads, exportSkin, counts } = fixture({ persistent });
+        const data = Uint8Array.of(80, 75, 3, 4, 0, 255);
+        files.set('/profile/skins/My Skin.zip', data);
+        exportSkin('My Skin');
+        assert.equal(downloads.length, 1);
+        const { name, blob } = downloads[0];
+        assert.equal(name, 'My Skin.zip');
+        assert.equal(blob.type, 'application/zip');
+        assert.deepEqual(new Uint8Array(await blob.arrayBuffer()), data);
+        assert.equal($('skinlist').children.length, Number(persistent));
+        assert.deepEqual(counts(), {checks: 0, saves: Number(persistent), settings: 0, reloads: 0});
+    }
+});
 
 test('install and remove local packs without automatically interrupting a match', async () => {
     const { $, files, pick, counts } = fixture();

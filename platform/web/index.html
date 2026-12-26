@@ -865,11 +865,26 @@ async function skinPalette(file) {
   throw invalid;
 }
 
+function downloadFile(path, name, type) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([Module.FS.readFile(path)], { type }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}
+
 // Each game builds its skin list when its player menu is created. Keep
 // playing with the current list until the player chooses to restart.
 function skinManager() {
+  // The game can still export a template with temporary browser storage.
+  const folder = HOME + '/skins';
+  let saved;
+  Module['nnbSkinExport'] = name => {
+    downloadFile(folder + '/' + name + '.zip', name + '.zip', 'application/zip');
+    saved?.();
+  };
   if (demoUrl || !persistent || typeof Module._nnb_web_check_skin !== 'function') return;
-  const FS = Module.FS, folder = HOME + '/skins', picker = $('skinfile');
+  const FS = Module.FS, picker = $('skinfile');
   const status = $('skinstatus'), again = $('skinrestart');
   let busy = false;
   function files() {
@@ -953,7 +968,7 @@ function skinManager() {
   };
   // The in-game template is already selected. Save the ZIP alongside
   // imported packs and keep the remove buttons in sync without a restart.
-  Module['nnbSkinExport'] = () => {
+  saved = () => {
     list();
     keep(err => { status.textContent = err ? 'Template downloaded. Browser storage unavailable.'
                                           : 'Template downloaded and selected.'; });
@@ -1087,11 +1102,8 @@ function maybeStart() {
 let demoError = '';
 function demoState(state, text) {
   if (state === 'recorded') {       // a demo recorded in this browser: to the player's downloads
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([Module.FS.readFile(text)], { type: 'application/octet-stream' }));
-    a.download = game.name + ' ' + new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-') + ' ' + text.split('/').pop();
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    const name = game.name + ' ' + new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-') + ' ' + text.split('/').pop();
+    downloadFile(text, name, 'application/octet-stream');
     return;
   }
   if (state === 'loading') { overlay.hidden = false; setStatus(text); return; }       // (a map or a mod it needs)

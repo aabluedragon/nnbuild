@@ -194,16 +194,9 @@ bool NNB_SkinTemplate(char const *requested, bool live, bool pack)
         if (data.empty() || !saveNew(zip, data))
             return fail("Cannot create a new ZIP. Move any previous ZIP aside first.");
 #ifdef __EMSCRIPTEN__
-        EM_ASM({
-            const bytes = HEAPU8.slice($0, $0 + $1);
-            const url = URL.createObjectURL(new Blob([bytes], {type:'application/zip'}));
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = UTF8ToString($2) + '.zip';
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(url), 30000);
-            Module['nnbSkinExport']?.();
-        }, data.data(), data.size(), name.c_str());
+        // Download the saved bytes. Passing size_t to JS as a byte offset
+        // would mix BigInt lengths and numeric heap addresses on Memory64.
+        EM_ASM({ Module['nnbSkinExport']?.(UTF8ToString($0)); }, name.c_str());
 #endif
     }
     char cwd[BMAX_PATH];
