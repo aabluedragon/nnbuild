@@ -1976,6 +1976,24 @@ static void resetpspritevars(char g)
     }
 }
 
+// A departure is a roster change. Killing the player here leaves a dead
+// APLAYER running its CON death script on the next tick. A newly allocated
+// player can still have the host's sprite index, so verify ownership too.
+void P_RemovePlayerSprite(int snum)
+{
+    if ((unsigned)snum >= MAXPLAYERS || (g_netServerDedicated && snum == connecthead))
+        return;
+    auto const p = g_player[snum].ps;
+    if (!p || (unsigned)p->i >= MAXSPRITES)
+        return;
+    auto const &s = sprite[p->i];
+    if (s.statnum == STAT_PLAYER && s.picnum == APLAYER && s.yvel == snum && s.owner >= 0)
+    {
+        A_DeleteSprite(p->i);
+        p->i = -1;
+    }
+}
+
 // Spawn a mid-game (late) joiner's player as if it had been present since the
 // level started: a real APLAYER sprite at a spawn point, full health, weapons
 // and inventory. Called deterministically on every machine already in the game
@@ -2007,12 +2025,7 @@ void P_SpawnLateJoiner(int snum)
 
     // An earlier player's sprite of this slot that is still there goes: the
     // slot gets a new one, and two would both move this player.
-    if ((unsigned)p->i < MAXSPRITES && sprite[p->i].statnum == STAT_PLAYER && sprite[p->i].picnum == APLAYER
-        && sprite[p->i].yvel == snum && sprite[p->i].owner >= 0)
-    {
-        LOG_F(INFO, "Removed slot %d's earlier player sprite %d", snum, p->i);
-        A_DeleteSprite(p->i);
-    }
+    P_RemovePlayerSprite(snum);
 
     insert_player_sprite(snum); // sets p->i, position, full health
 

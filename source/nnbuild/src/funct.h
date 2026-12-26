@@ -83,6 +83,7 @@ extern void G_UpdateScreenArea(void);
 extern void P_RandomSpawnPoint(int snum);
 extern void P_ResetWeapons(int snum);
 extern void P_ResetInventory(int snum);
+extern void P_RemovePlayerSprite(int snum);
 extern void P_SpawnLateJoiner(int snum);
 extern void Net_ClearScoreArchive(void);
 extern void G_ResetTimers(void);

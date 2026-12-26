@@ -141,6 +141,8 @@ also checks that timing out the first player cannot drop the next one.
 ```sh
 export NNB_DATA="$HOME/dev/build247/data"
 REJOIN_WAIT=0 REUSE_SLOT=1 OTHERS=1 bash tests/statestream/run.sh exhumed rejoin
+# One departure notice, no death voice or squish on the remaining client.
+REUSE_SLOT=1 OTHERS=1 bash tests/statestream/run.sh duke rejoin
 QUEUE_HOLD=32 bash tests/statestream/run.sh exhumed queue
 REJOIN_WAIT=0 REUSE_SLOT=1 OTHERS=2 LINK="55 1 11" bash tests/statestream/run.sh blood rr rejoin
 ```

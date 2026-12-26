@@ -4812,7 +4812,8 @@ void ExNet_LoadTickInputs(void)
                 if (ExNet_IsServer() && mmulti_slotconnected(p))
                     mmulti_dropslot(p);
             }
-            Bmemset(&sPlayerInput[player], 0, sizeof(sPlayerInput[player]));
+            sPlayerInput[player] = {};
+            sPlayerInput[player].nItem = -1;
             continue;
         }
         sPlayerInput[player] = s_ring[p][t & EXNET_RINGMASK];

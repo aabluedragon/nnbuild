@@ -4546,11 +4546,8 @@ static void P_RemovePlayer(int32_t p)
 
     g_player[p].playerquitflag = 0;
 
-    Bsprintf(recbuf,"%s^00 is history!",g_player[p].user_name);
+    Bsprintf(recbuf,"%s^00 left",g_player[p].user_name);
     G_AddUserQuote(recbuf);
-
-    if (numplayers == 1)
-        S_PlaySound(GENERIC_AMBIENCE17);
 }
 
 void Net_SendNewPlayer(int32_t newplayerindex)
@@ -5870,13 +5867,13 @@ int Net_PlayerLeaves(int playerNum)
     {
         if (!RR_DemoQuiet())
         {
-            Bsprintf(recbuf, "%s^00 is history!", g_player[playerNum].user_name);
+            Bsprintf(recbuf, "%s^00 left", g_player[playerNum].user_name);
             G_AddUserQuote(recbuf);
         }
     }
     else if (!Net_ResyncQuiet())
     {
-        Bsprintf(recbuf, "%s^00 is history!", g_player[playerNum].user_name);
+        Bsprintf(recbuf, "%s^00 left", g_player[playerNum].user_name);
         G_AddUserQuote(recbuf);
         LOG_F(INFO, "Player %d (%s) left the match at tick %d. Players now: %d", playerNum,
               g_player[playerNum].user_name, movefifoplc, NNB_PlayableSlots(numplayers, RR_ScoreHostHeadless()));

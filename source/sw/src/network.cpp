@@ -1114,7 +1114,7 @@ SWBOOL MyCommPlayerQuit(void)
     PLAYERp pp;
     short i;
     short prev_player = 0;
-    short lastQuit = -1;
+    bool anyQuit = false;
 
     TRAVERSE_CONNECT(i)
     {
@@ -1133,7 +1133,7 @@ SWBOOL MyCommPlayerQuit(void)
                 return TRUE;
             }
 
-            lastQuit = i;
+            anyQuit = true;
 
             if (i != myconnectindex)
             {
@@ -1143,7 +1143,7 @@ SWBOOL MyCommPlayerQuit(void)
         }
     }
 
-    if (lastQuit < 0)
+    if (!anyQuit)
         return FALSE;
 
     TRAVERSE_CONNECT(i)
@@ -1162,20 +1162,14 @@ SWBOOL MyCommPlayerQuit(void)
             void DoPlayerStopOperate(PLAYERp pp);
             DoPlayerStopOperate(pp);
         }
-        if (pp->SpriteP)
+        // RespawnSprite reuses the body on rejoin. Retire both views
+        // without spawning blood, changing the angle or consuming RNG.
+        for (auto *body : { pp->SpriteP, pp->UnderSpriteP })
         {
-            SET(pp->SpriteP->cstat, CSTAT_SPRITE_INVISIBLE);
-            RESET(pp->SpriteP->cstat, CSTAT_SPRITE_BLOCK|CSTAT_SPRITE_BLOCK_HITSCAN|CSTAT_SPRITE_BLOCK_MISSILE);
-            // Preserve the single burst and RNG sequence used by older
-            // clients when several quits share one simulation tick.
-            if (i == lastQuit)
-            {
-                InitBloodSpray(pp->PlayerSprite,TRUE,-2);
-                InitBloodSpray(pp->PlayerSprite,FALSE,-2);
-                pp->SpriteP->ang = NORM_ANGLE(pp->SpriteP->ang + 1024);
-                InitBloodSpray(pp->PlayerSprite,FALSE,-1);
-                InitBloodSpray(pp->PlayerSprite,TRUE,-1);
-            }
+            if (!body)
+                continue;
+            SET(body->cstat, CSTAT_SPRITE_INVISIBLE);
+            RESET(body->cstat, CSTAT_SPRITE_BLOCK|CSTAT_SPRITE_BLOCK_HITSCAN|CSTAT_SPRITE_BLOCK_MISSILE);
         }
 
         // if I get my own messages get out to DOS QUICKLY!!!

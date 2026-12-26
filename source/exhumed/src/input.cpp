@@ -222,21 +222,24 @@ void HideLoggedOffPlayer(int nPlayer)
 
 void LogoffPlayer(int nPlayer)
 {
-    if (nPlayer == nLocalPlayer)
+    if ((unsigned)nPlayer >= kMaxPlayers || nPlayer == nLocalPlayer)
         return;
 
     if (PlayerList[nPlayer].someNetVal == -1)
         return;
 
-    memset(&sPlayerInput[nPlayer], 0, sizeof(sPlayerInput));
+    sPlayerInput[nPlayer] = {};
+    sPlayerInput[nPlayer].nItem = -1;
 
     HideLoggedOffPlayer(nPlayer);
     ForgetFireAttacker(nPlayer);
     PlayerList[nPlayer].someNetVal = -1;
 
-    StatusMessage(150, "Player %d has left the game", nPlayer);
+    if (playerNames[nPlayer][0])
+        StatusMessage(150, "%s left the game", playerNames[nPlayer]);
+    else
+        StatusMessage(150, "Player %d has left the game", nPlayer);
 
-// TODO	ClearPlayerInput(&sPlayerInput[nPlayer]);
     // ExNet keeps the roster slot for a rejoin and tracks departures in
     // s_gone. A zero legacy count would put an empty dedicated server in
     // the single-player map screen and omit multiplayer starts on load.

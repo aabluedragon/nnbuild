@@ -4685,10 +4685,15 @@ void Blood_faketimerhandler(void)
 
 void netPlayerQuit(int nPlayer)
 {
-    char buffer[128];
-    sprintf(buffer, "\r%s\r left the game with %d frags.", gProfile[nPlayer].name, gPlayer[nPlayer].fragCount);
-    int nPalette = gColorMsg && !VanillaMode() ? playerColorPalMessage(gPlayer[nPlayer].teamId) : 0;
-    viewSetMessageColor(buffer, 0, MESSAGE_PRIORITY_NORMAL, nPalette, 0);
+    // Losing the host ends the session below, but a dedicated server
+    // has no player (or frags) to announce.
+    if (nPlayer != connecthead || !netScoreHostHeadless())
+    {
+        char buffer[128];
+        sprintf(buffer, "\r%s\r left the game with %d frags.", gProfile[nPlayer].name, gPlayer[nPlayer].fragCount);
+        int nPalette = gColorMsg && !VanillaMode() ? playerColorPalMessage(gPlayer[nPlayer].teamId) : 0;
+        viewSetMessageColor(buffer, 0, MESSAGE_PRIORITY_NORMAL, nPalette, 0);
+    }
     if (gGameStarted)
     {
         if (gPlayer[nPlayer].pSprite)

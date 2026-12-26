@@ -1104,10 +1104,15 @@ static const char *Net_RemovedWhy(const char *reason)
 
 static void Net_ApplyRemoval(int32_t slot, const char *reasonQuote)
 {
+    if ((unsigned)slot >= MAXPLAYERS || slot == connecthead)
+        return;
     g_player[slot].connected = 0;
     Net_RebuildConnectList();
-    if (g_player[slot].ps && (unsigned)g_player[slot].ps->i < MAXSPRITES)
-        P_QuickKill(g_player[slot].ps);
+    if (screenpeek == slot)
+        screenpeek = myconnectindex;
+    P_RemovePlayerSprite(slot);
+    if (!reasonQuote)
+        return;
     Bsprintf(buf, "%s^00 %s", g_player[slot].user_name, reasonQuote);
     G_AddUserQuote(buf);
 }
@@ -1281,8 +1286,11 @@ static void Net_ApplyPendingDrops(DropPhase phase)
         if (phase == DropPhase::CatchingUp && !drop.beforeJoin)
             break;
         g_pendingDrops.pop_front();
+        // A join snapshot may include departures from before we arrived.
+        // Apply those to the world without replaying old lobby messages.
+        bool const announce = !drop.beforeJoin && phase != DropPhase::CatchingUp && g_player[drop.slot].connected;
         Net_ApplyConnectedMask(drop.mask);
-        Net_ApplyRemoval(drop.slot, "left");
+        Net_ApplyRemoval(drop.slot, announce ? "left" : nullptr);
     }
 }
 
@@ -6053,18 +6061,14 @@ void Net_CheckPlayerQuit(int i)
         ud.multimode--;
     }
 
-    if (numplayers < 2)
-        Net_PlayNotification(GENERIC_AMBIENCE17);
-
     pub = NUMPAGES;
     pus = NUMPAGES;
     G_UpdateScreenArea();
 
-    P_QuickKill(g_player[i].ps);
-    A_DeleteSprite(g_player[i].ps->i);
+    P_RemovePlayerSprite(i);
 
     LOG_F(INFO, "Player %d (%s) left the game", i, g_player[i].user_name);
-    Bsprintf(buf, "%s^00 is history!", g_player[i].user_name);
+    Bsprintf(buf, "%s^00 left", g_player[i].user_name);
     G_AddUserQuote(buf);
     Bstrcpy(apStrings[QUOTE_RESERVED2], buf);
 
@@ -6200,11 +6204,7 @@ struct DukeBarrier
             return true;
         LOG_F(WARNING, "Player %d (%s) never became ready; disconnecting to keep the server alive.", p, g_player[p].user_name);
         g_player[p].connected = 0;
-        if (g_player[p].ps && (unsigned)g_player[p].ps->i < MAXSPRITES)
-        {
-            P_QuickKill(g_player[p].ps);
-            A_DeleteSprite(g_player[p].ps->i);
-        }
+        P_RemovePlayerSprite(p);
         mmulti_dropslot(p);
         NNB_SilenceForget(&g_slotHeard, p);
         dropped = true;

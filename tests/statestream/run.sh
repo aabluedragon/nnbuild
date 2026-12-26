@@ -585,6 +585,9 @@ run() {   # <game> <mode>
             $(sdl2-config --cflags) -lSDL2 -lpthread || exit 1
         otherkeys=(LD_PRELOAD="$T/sdlkeys.so" NNB_KEYS="$OTHER_KEYS" NNB_KEYLOG=keys.txt)
     fi
+    if [[ $mode == rejoin && $g == duke && $OTHERS -gt 0 ]]; then
+        otherkeys+=(NNB_SOUNDLOG=1)
+    fi
     local hostopt="$HOSTOPT"
     case $mode in
         once) env="NNB_DESYNC_AT=${AT:-300}";;
@@ -707,7 +710,13 @@ run() {   # <game> <mode>
         what="$what; before reconnect: ${count:-0} states in $ms ms"
         # A dropped client can sit at the title screen until timeout.
         # Its short, healthy burst before the drop cannot pass this test.
-        if grep -aiqE 'Disconnected from the host|Lost connection to (the )?server|server stopped responding' "$first" "$P"; then
+        if [[ $g == duke && $OTHERS -gt 0 ]] && ! LC_ALL=C awk '
+            /PLAYER left$/ { left++; watching = 1; next }
+            /State stream:/ { watching = 0 }
+            watching && /^sound started: (41|69) / { death = 1 }
+            END { exit !(left == 1 && !death) }' "$T/other1/out.txt"; then
+            why="observer expected one departure without a Duke death sound"
+        elif grep -aiqE 'Disconnected from the host|Lost connection to (the )?server|server stopped responding' "$first" "$P"; then
             why="the client lost its connection during a session"
         elif [ "$(cat "$T/first/status" 2>/dev/null)" != "exit 124" ] || [ "$fed" -lt 2 ] ||
              ! still_playing "$first" "$firstSeconds" || ! still_playing "$P" "$SECS"; then
