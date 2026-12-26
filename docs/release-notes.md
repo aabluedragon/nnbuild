@@ -8,6 +8,13 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- In Shadow Warrior multiplayer, the inventory opens on the first press
+  and stays on the item you chose while waiting for the server. A slow
+  frame or a delayed packet no longer makes the selection flicker or
+  counts a held key twice.
+
+## Also in 1.0.83
+
 - PowerSlave keeps the weapon swing steady walking up and down stairs in
   multiplayer. The cobra staff kicks when it fires and its rattle stops
   when the projectile hits.
