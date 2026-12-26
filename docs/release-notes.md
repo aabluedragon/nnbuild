@@ -32,8 +32,10 @@ before 1.0.0, and every later release contains everything they had.
   Vienna PowerSlave maps use shareware pickups and ammo amounts.
 - Redneck Rampage keeps stacked rooms consistent on clients and
   spectators. Reconnecting to a server by address is more reliable.
+- Blood accepts `-noinstancechecking` when you start a player or
+  spectator alongside a dedicated server on the same Windows PC.
 
-**Update both the server and the clients to 1.0.87.** The extra slots
+**Update both the server and the clients to 1.0.88.** The extra slots
 change the multiplayer protocol. Use the same game edition and mods
 when watching a match.
 
