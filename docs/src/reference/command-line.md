@@ -293,8 +293,10 @@ On Linux and macOS you can instead give every player the same list, with all
 addresses including their own, in any order. NNBuild finds its own address in
 the list.
 
-In the Duke runtime the slot count includes a dedicated server. A dedicated
-server started with `/n0:4` has room for three players.
+In Duke, Shadow Warrior and PowerSlave, the slot count includes a
+dedicated host. Use `/n0:5` for four players or `/n0:9` for eight.
+Shadow Warrior shareware allows four players. Spectators have a
+separate limit equal to the player capacity.
 
 ## Multiplayer in Blood and Redneck Rampage
 
@@ -304,7 +306,7 @@ These two games do not use `-net`.
 
 | Option | Argument | What it does |
 | --- | --- | --- |
-| `-server` | players | Starts a server for that many players (1 to 8). |
+| `-server` | slots | Includes the host. Use up to 8 slots when playing or 9 with `--headless` for 8 players and 8 spectators. |
 | `--startnow`, `-sn` | | Server: start the match at once, alone. Players join while it runs. Includes `--latejoin`. |
 | `--latejoin`, `-lj` | | Server: wait for one other player only; more players join while the match runs. |
 | `--headless`, `--dedicated` | | Server: no window, no drawing, no sound. |

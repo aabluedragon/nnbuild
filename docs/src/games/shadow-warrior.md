@@ -153,11 +153,13 @@ nnbuild --game sw --skip-menu -name Guest -net /n0 192.0.2.10:23513
 
 Add `--headless` (short `-hl`) to run the host without a window, graphics or
 sound, for example on a server that runs all day. A dedicated host reserves
-one slot and stays out of combat. It accepts commands from the terminal.
+one slot and stays out of combat. Use `/n0:5` for four shareware players
+or `/n0:9` for eight players in the full game. The server accepts commands
+from the terminal.
 
 ```sh
 nnbuild --game sw --headless --startnow -name Server \
-    -autonet 0,0,0,1,0,0,0,3,0,1 -net /p23513 /n0:4
+    -autonet 0,0,0,1,0,0,0,3,0,1 -net /p23513 /n0:5
 ```
 
 The ten numbers of `-autonet` are, in order:

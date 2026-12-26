@@ -35,7 +35,7 @@ A dedicated server has nobody at the keyboard, so always give it:
 - a game mode and a starting level.
 
 ```sh
-nnbuild --headless --startnow --name ARENA --coop 1 --volume 1 --level 1 --net /p23513 /n0:8
+nnbuild --headless --startnow --name ARENA --coop 1 --volume 1 --level 1 --net /p23513 /n0:9
 ```
 
 As on the hosting page, `--net` and what follows it must come last.
@@ -77,7 +77,7 @@ Add `--server-auto-update` to a headless server's launch command. For example,
 this Duke server checks for a release whenever it starts empty.
 
 ```sh
-nnbuild --game duke --dedicated --server-auto-update --startnow -name Arena -net /p23513 /n0:8
+nnbuild --game duke --dedicated --server-auto-update --startnow -name Arena -net /p23513 /n0:9
 ```
 
 The option works across all games. Leave it out to control updates yourself.
@@ -111,7 +111,7 @@ Both options can be given more than once.
 ```sh
 nnbuild --headless --startnow --name ARENA --coop 1 --volume 1 --level 1 \
   --cmd-file startup.txt --cmd "echo Server ready" \
-  --net /p23513 /n0:8
+  --net /p23513 /n0:9
 ```
 
 In a command file:
@@ -143,7 +143,7 @@ script file on the command line, either by itself or after `--js`:
 
 ```sh
 nnbuild --headless --startnow --name ARENA --coop 1 --volume 1 --level 1 \
-  --js server.ts --net /p23513 /n0:8
+  --js server.ts --net /p23513 /n0:9
 ```
 
 [Server scripts](../modding/server-scripts.md) explains how to write one.
@@ -200,7 +200,7 @@ Wants=network-online.target
 [Service]
 User=nnbuild
 WorkingDirectory=/srv/nnbuild
-ExecStart=/srv/nnbuild/nnbuild -usecwd --game duke --headless --startnow --name "ARENA ONE" --coop 1 --volume 1 --level 1 --cmd-file startup.txt --net /p23513 /n0:8
+ExecStart=/srv/nnbuild/nnbuild -usecwd --game duke --headless --startnow --name "ARENA ONE" --coop 1 --volume 1 --level 1 --cmd-file startup.txt --net /p23513 /n0:9
 Restart=on-failure
 
 [Install]

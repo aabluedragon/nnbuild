@@ -142,14 +142,14 @@ Options written before `-net`:
 A server without a window starts the match by itself unless `--wait` is given.
 
 ```sh
-# A server with four slots. It starts when one player has joined.
+# Four players and four spectators can join this dedicated server.
 # Players can keep joining while the level runs.
 nnbuild --game exhumed --skip-menu -name Server \
-    --dedicated --startnow --nplayers 2 --latejoin -net /p23513 /n0:4
+    --dedicated --startnow --nplayers 2 --latejoin -net /p23513 /n0:5
 
 # The same server, listed on a lobby server and sharing a mod file
 nnbuild --game exhumed --skip-menu -name Server \
-    --dedicated --advertise lobby.example.org --netfile mymod.grp -net /n0:4
+    --dedicated --startnow --nplayers 2 --latejoin --advertise lobby.example.org --netfile mymod.grp -net /n0:5
 
 # Join whatever that lobby server lists first
 nnbuild --game exhumed --skip-menu -name Guest --joinlobby lobby.example.org

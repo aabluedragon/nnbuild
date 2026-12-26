@@ -120,7 +120,7 @@ nnbuild --game blood --skip-menu -client 192.0.2.10
 
 | Option | Meaning |
 | --- | --- |
-| `-server <players>` | Start a server for that many players, 1 to 8. |
+| `-server <slots>` | Set the slot count, including the host. Use up to 8 on a playing host or 9 on a dedicated host. |
 | `--startnow` | Server: start the match at once, alone, without waiting in the menu. Players join while it runs. |
 | `--latejoin` | Server: wait for one other player only. More players join while the match runs. |
 | `--headless` | Server: open no window, draw nothing and play no sound. |
@@ -147,13 +147,14 @@ Further `-mp_` options are listed in
 
 A server normally waits until all its players are connected, and nobody can
 come in after that. With `--startnow` or `--latejoin` players can connect while
-the match runs, as long as fewer players are in it than `-server` allows. A
-player who left can come back the same way.
+the match runs if a player slot is free. The first slot belongs to the host.
+A headless host uses it to run the match. With `-server 9` this leaves room
+for eight players plus eight [spectators](../multiplayer/playing-online.md#watch-a-live-match).
 
 ```sh
 # A server for up to 8 players that starts alone and has no window.
 # A dedicated host reserves one slot and has no player body.
-nnbuild --game blood --skip-menu --headless -server 8 --startnow
+nnbuild --game blood --skip-menu --headless -server 9 --startnow
 
 # A player, at any time
 nnbuild --game blood --skip-menu -client 192.0.2.10

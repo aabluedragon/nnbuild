@@ -13,7 +13,8 @@ Some words used on this page:
 
 - The **host** is the computer that runs the match. Other players connect to
   it.
-- A **slot** is a place for one player. The host uses one slot itself.
+- A **slot** is a network position. The host uses the first one. A
+  dedicated host has no player body. Spectators use a separate pool.
 - A **GRP** is the data file of the original game, for example `DUKE3D.GRP`.
 - A **mod pack** is one file that holds a mod: a GRP, ZIP, PK3, PK4 or SSI
   file.
@@ -147,12 +148,18 @@ nnbuild --name ARENA --startnow --coop 1 --volume 1 --level 1 --advertise lobby.
 
 ## Number of slots
 
-The number after `/n0:` is the number of slots, with the host included. A
-match needs at least 2 slots and has at most 16; a larger number is treated as
-16.
+For Duke, `/n0:` counts the host and accepts 2 to 16 slots. A player
+hosting a game occupies one of those places. A dedicated host uses
+position zero to run the match and stays off the player list.
 
-On a dedicated server the server itself takes one slot and does not play, so
-`/n0:8` leaves room for 7 players and `/n0:16` for 15.
+| Desired players | Player hosting | Dedicated host | Additional spectators |
+| --- | --- | --- | --- |
+| 4 | `/n0:4` | `/n0:5` | 4 |
+| 8 | `/n0:8` | `/n0:9` | 8 |
+| 15 | `/n0:15` | `/n0:16` | 15 |
+
+The [dedicated server guide](dedicated-server.md) has a complete example.
+Other games have their own limits and options.
 
 In releases up to 1.0.1 nobody could join a match with 16 slots: the joining
 player kept waiting for the server. Use 15 slots with those releases.
