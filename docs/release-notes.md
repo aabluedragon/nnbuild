@@ -21,8 +21,19 @@ before 1.0.0, and every later release contains everything they had.
 - Vienna now has room for 4 players in Shadow Warrior shareware, 16 in
   Redneck Rampage and 8 in each other game. The dedicated host has a
   separate slot.
+- Slow mouse turns while strafing are smoother in multiplayer. The
+  camera keeps fine turn increments between game ticks.
+- All games now show a compact list of active players and scores at
+  the top right. Chat wraps clear of the list.
+- Deathmatch and team deathmatch start each life and each map with
+  the intended equipment. This includes PowerSlave maps in campaign
+  slots, Blood level exits and Ion Fury's alternate ammo and pockets.
+- PowerSlave respawn ankhs turn about the center of the pickup. The
+  Vienna PowerSlave maps use shareware pickups and ammo amounts.
+- Redneck Rampage keeps stacked rooms consistent on clients and
+  spectators. Reconnecting to a server by address is more reliable.
 
-**Update both the server and the clients to 1.0.86.** The extra slots
+**Update both the server and the clients to 1.0.87.** The extra slots
 change the multiplayer protocol. Use the same game edition and mods
 when watching a match.
 
