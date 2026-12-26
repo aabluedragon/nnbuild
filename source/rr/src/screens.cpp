@@ -234,7 +234,7 @@ static void G_ShowScores(void)
 
     yoff += 10;
 
-    NNB_ScoreBackdrop(BETASCREEN, start_x - 6, score_start_y - 2, ping_x + 21, yoff + 7 * nrows + leftGap);
+    NNB_ScoreBackdrop(start_x - 6, score_start_y - 2, ping_x + 21, yoff + 7 * nrows + leftGap);
 
     minitext(start_x, score_start_y, "#", 8, flags);
     minitext(name_x, score_start_y, "NAME", 8, flags);

@@ -824,7 +824,7 @@ void Settings::drawText(Text const &value, int x, int y, int width, int align, b
         int cursor = left<<16;
         for (char c : text)
         {
-            int const tile = seq_GetSeqPicnum(kSeqFont2, 0, c - 32);
+            int const tile = seq_GetFontTile(c);
             rotatesprite(cursor, y<<16, zoom, 0, tile, shade, kPalNormal,
                          RS_AUTO | RS_TOPLEFT, 0, 0, xdim-1, ydim-1);
             cursor += (tilesiz[tile].x+1)*zoom;

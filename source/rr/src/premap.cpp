@@ -709,18 +709,6 @@ void G_CacheMapData(void)
     OSD_Printf("Cache time: %dms\n", endtime-starttime);
 }
 
-extern int32_t fragbarheight(void)
-{
-    if (ud.screen_size > 0 && !(ud.statusbarflags & STATUSBAR_NOFRAGBAR)
-#ifdef SPLITSCREEN_MOD_HACKS
-        && !g_fakeMultiMode
-#endif
-        && (g_netServer || ud.multimode > 1) && GTFLAGS(GAMETYPE_FRAGBAR))
-        return G_FragBarRows() << 3;   // (sbar.cpp)
-
-    return 0;
-}
-
 void G_UpdateScreenArea(void)
 {
     if (!in3dmode())
@@ -748,7 +736,6 @@ void G_UpdateScreenArea(void)
                 y2 = 200*100;
         }
 
-        y1 += fragbarheight()*100;
         if (ud.screen_size >= 8 && ud.statusbarmode==0)
             y2 -= (tilesiz[BOTTOMSTATUSBAR].y >> (RR ? 1 : 0))*ud.statusbarscale;
         y1 = scale(y1,ydim,200*100);

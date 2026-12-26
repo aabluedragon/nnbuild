@@ -706,25 +706,16 @@ struct HudMessage
 };
 static HudMessage netMessages[6];
 
-// Keep the badges, names, clock, chat entry and event lines in separate
-// rows. Both text paths use the same 320 by 200 HUD coordinates.
-static constexpr int kScoreNameY = 17;
-static constexpr int kScoreBottom = kScoreNameY + 10;
-
-static int NetClockY()
-{
-    return max(kScoreBottom, (bHiRes ? nViewTop / 2 : nViewTop) + 15);
-}
+// Only the match clock needs space above chat. The compact player list
+// is right aligned and the network text wraps before reaching it.
+static constexpr int kClockY = 8;
 
 int NetMessageFirstRow()
 {
-    if (!nNetPlayerCount || (g_kexMode && KexHud_Available()))
-        return 0;
-    int const bottom = nNetTime > 0 ? NetClockY() + 9 : kScoreBottom;
-    return (bottom + 8) / 9;
+    return nNetPlayerCount && nNetTime > 0 ? 2 : 0;
 }
 
-static void DrawBadgeText(int x, int y, const char *text, int shade)
+static void DrawMatchText(int x, int y, const char *text, int shade)
 {
     x -= MyGetStringWidth(text) / 2;
     myprintext(x + 1, y + 1, text, 127);
@@ -778,6 +769,31 @@ void DrawSnakeCamStatus()
     printext(0, 0, "S E R P E N T   C A M", kTileFont);
 }
 
+static void DrawMatchStatus()
+{
+    if (!nNetPlayerCount)
+        return;
+
+    NoClip();
+    nnb_fraglist_t list{ seq_GetFontTile };
+    for (int i = 0; i < nTotalPlayers; i++)
+    {
+        int const state = ExNet_ScorePlayerState(i);
+        if (state != EXNET_SCORE_NONE && state != EXNET_SCORE_LEFT)
+            list.row(playerNames[i], nPlayerScore[i], kPalNormal, i == nLocalPlayer ? -100 : 0);
+    }
+    if (nNetTime > 0)
+    {
+        int const seconds = (nNetTime + 29) / 30;
+        char clock[20];
+        Bsnprintf(clock, sizeof(clock), "%d.%02d", seconds / 60, seconds % 60);
+        DrawMatchText(160, kClockY, clock, 0);
+    }
+    else if (!nNetTime)
+        DrawMatchText(160, 100, "GAME OVER", 0);
+    Clip();
+}
+
 void DrawStatus()
 {
     // NNBuild: in Kex mode draw the remaster's slim bar instead of Build
@@ -785,11 +801,11 @@ void DrawStatus()
     if (g_kexMode && KexHud_Available())
     {
         KexHud_Draw();
+        DrawMatchStatus();
         return;
     }
 
     char numberBuf[10] = {0};
-    char stringBuf[20] = {0};
     char coordBuf[50] = {0}; // not sure of the size for this?
 
     if (!bFullScreen && nNetTime)
@@ -847,65 +863,7 @@ void DrawStatus()
 //		}
     }
 
-    if (nNetPlayerCount)
-    {
-        NoClip();
-
-        int nTile = kTile3593;
-
-        // NNBuild: a host without a window does not play and has no score
-        // here; the others share the width.
-        int nShown = 0;
-        for (int i = 0; i < nTotalPlayers; i++)
-        {
-            int const state = ExNet_ScorePlayerState(i);
-            // Keep departed players in the held scoreboard, but remove their
-            // live HUD badge as soon as the roster marks them as left.
-            nShown += state != EXNET_SCORE_NONE && state != EXNET_SCORE_LEFT;
-        }
-
-        int const spacing = 320 / (nShown + 1);
-        int x = spacing;
-
-        for (int i = 0; i < nTotalPlayers; i++, nTile++)
-        {
-            int const state = ExNet_ScorePlayerState(i);
-            if (state == EXNET_SCORE_NONE || state == EXNET_SCORE_LEFT)
-                continue;
-
-            overwritesprite(x, 7, nTile, 0, 3, kPalNormal);
-
-            // The old alternating shade made the local score and name
-            // disappear on dark walls every other tick.
-            int const shade = i == nLocalPlayer ? -100 : 0;
-            sprintf(stringBuf, "%d", nPlayerScore[i]);
-            DrawBadgeText(x, 4, stringBuf, shade);
-
-            char name[sizeof(playerNames[0])];
-            Bstrncpyz(name, playerNames[i][0] ? playerNames[i] : "PLAYER", sizeof(name));
-            for (char *c = name; *c; ++c)
-                *c = *c >= 32 && *c < 127 ? Btoupper((unsigned char)*c) : '?';
-            while (name[0] && MyGetStringWidth(name) > spacing - 8)
-                name[strlen(name) - 1] = '\0';
-            DrawBadgeText(x, kScoreNameY, name, shade);
-
-            x += spacing;
-        }
-
-        if (nNetTime >= 0)
-        {
-            if (nNetTime)
-            {
-                int const seconds = (nNetTime + 29) / 30;
-                sprintf(stringBuf, "%d.%02d", seconds / 60, seconds % 60);
-                DrawBadgeText(160, NetClockY(), stringBuf, 0);
-            }
-            else
-                DrawBadgeText(160, 100, "GAME OVER", 0);
-        }
-
-        Clip();
-    }
+    DrawMatchStatus();
 
     if (bCoordinates)
     {
@@ -1046,7 +1004,7 @@ static void ScoreText(int x, int y, const char *str, int shade, int maxchars = 6
         int const c = Btoupper((unsigned char)*str);
         if (c < 32 || c >= 128)
             continue;
-        int const nTile = seq_GetSeqPicnum(kSeqFont2, 0, c - 32);
+        int const nTile = seq_GetFontTile(c);
         rotatesprite(x16, y << 16, 49152, 0, nTile, shade, kPalNormal, 2 | 8 | 16, 0, 0, xdim - 1, ydim - 1);
         x16 += (tilesiz[nTile].x + 1) * 49152;
     }
@@ -1075,7 +1033,7 @@ void DrawScoreboard(void)
     int const shadeHead = 12, shadeRow = 0;
     int const leftGap = nrows > playing ? 13 : 0;
 
-    NNB_ScoreBackdrop(kTile3571, x0 - 6, y - 4, xPing + 36, y + 12 + nRowH * nrows + leftGap);
+    NNB_ScoreBackdrop(x0 - 6, y - 4, xPing + 36, y + 12 + nRowH * nrows + leftGap);
 
     // (the font has no "#": the numbers have no heading)
     ScoreText(xName, y, "NAME", shadeHead);

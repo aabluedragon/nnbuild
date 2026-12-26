@@ -32,7 +32,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #define TEXT_INFO_LINE(line) (TEXT_INFO_Y + ((line) * TEXT_INFO_YOFF))
 //#define TEXT_INFO_LINE(line) (TEXT_INFO_Y + ((line) * TEXT_INFO_YOFF) + GlobalInfoLineOffset)
 
-void DisplayFragNames(PLAYERp pp);
+void SW_DrawFrags();
 void DisplayMiniBarSmString(PLAYERp pp,short xs,short ys, short pal, const char *buffer);
 void DisplaySmString(PLAYERp pp, short xs, short ys, short pal, const char *buffer);
 void DisplayMiniBarNumber(short xs,short ys,int number);

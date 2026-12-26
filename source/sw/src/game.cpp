@@ -23696,7 +23696,6 @@ BotPlayerInsert(PLAYERp pp)
         numplayers++;
     }
 
-//    SetFragBar(pp);
 }
 
 void
@@ -23821,7 +23820,6 @@ SinglePlayInput(PLAYERp pp)
         // comes back looking through screenpeek
         InitPlayerSprite(Player + screenpeek);
         PlayerDeathReset(Player + screenpeek);
-        SetFragBar(pp);
     }
 
 
@@ -23986,7 +23984,6 @@ ConKey(void)
             if (!CommEnabled)
                 GamePaused = FALSE;
             memset(MessageInputString, '\0', sizeof(MessageInputString));
-            SetFragBar(Player + myconnectindex);
         }
     }
 #endif
@@ -24766,7 +24763,6 @@ getinput(SW_PACKET *loc, SWBOOL tied, int rows)
         {
             MirrorDelay = 1;
             dimensionmode = 3;
-            SetFragBar(pp);
             ScrollMode2D = FALSE;
             SetRedrawScreen(pp);
         }

@@ -50,7 +50,6 @@ void P_SpawnLateJoiner(int playerNum);
 void P_ResetWeapons(int playerNum);
 void G_ClearFIFO(void);
 void G_ResetInterpolations(void);
-extern int32_t fragbarheight(void);
 void G_SetFog(int fogtype);
 void G_InitRRRASkies(void);
 

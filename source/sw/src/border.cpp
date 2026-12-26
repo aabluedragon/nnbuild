@@ -175,54 +175,6 @@ void ClearStartMost(void)
     memset(startumost, 0, xdim * sizeof(int16_t));
 }
 
-void
-SetFragBar(PLAYERp pp)
-{
-    short i, num_frag_bars;
-    int y;
-    extern int16_t OrigCommPlayers;
-
-    if (numplayers <= 1)
-        return;
-
-    if (gNet.MultiGameType == MULTI_GAME_COOPERATIVE)
-        return;
-
-    // if player sprite has not been initialized we have no business
-    // sticking a frag bar up.  Prevents processing from MenuLevel etc.
-    if (!pp->SpriteP)
-        return;
-
-    //num_frag_bars = ((numplayers-1)/4)+1;
-    // (NNBuild: a host that only watches takes no place in it.)
-    num_frag_bars = ((OrigCommPlayers - (gNet.HostSpectates ? 1 : 0) - 1)/4)+1;
-
-    for (i = windowxy1.x; i <= windowxy2.x; i++)
-    {
-        y = (tilesiz[FRAG_BAR].y * num_frag_bars) - (2 * (num_frag_bars-1));
-        y = y * (ydim/200.0);
-
-        if (windowxy1.y < y)
-            startumost[i] = y;
-    }
-
-    for (i = 0, y = 0; i < num_frag_bars; i++)
-    {
-        pSpawnFullScreenSprite(pp, FRAG_BAR, PRI_MID, 0, y);
-        y += tilesiz[FRAG_BAR].y - 2;
-    }
-
-    // write each persons kill info to everybody
-    // for (i = 0; i < numplayers; i++)
-    TRAVERSE_CONNECT(i)
-    {
-        if (PlayerSpectates(Player + i))
-            continue;   // NNBuild: a host that only watches is not listed
-        PlayerUpdateKills(Player + i, 0);
-        DisplayFragNames(Player + i);
-    }
-}
-
 SWBOOL RectOverlap(short tx1, short ty1, short bx1, short by1, short tx2, short ty2, short bx2, short by2)
 {
     if (bx1 >= tx2)
@@ -543,7 +495,6 @@ void SetBorder(PLAYERp pp, int value)
         PlayerUpdatePanelInfo(Player + screenpeek);
     }
 
-    SetFragBar(pp);
 }
 
 void

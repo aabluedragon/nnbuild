@@ -644,6 +644,18 @@ int seq_GetSeqPicnum(short nSeq, short edx, short ebx)
     return ChunkPict[c];
 }
 
+// FONT2 ends at ']' in the DOS data. Reading beyond it for a player
+// name (e.g. '_') would use frames from the next animation instead.
+int seq_GetFontTile(int c)
+{
+    c = Btoupper((unsigned char)c);
+    if (c == '_')
+        c = '-';
+    if (c < 32 || c - 32 >= SeqSize[SeqOffsets[kSeqFont2]])
+        c = '?';
+    return seq_GetSeqPicnum(kSeqFont2, 0, c - 32);
+}
+
 int seq_PlotArrowSequence(short nSprite, short nSeq, int nVal)
 {
     tspriteptr_t pTSprite = &tsprite[nSprite];

@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "compat.h"
 #include "sbar.h"
+#include "nnbscore.h"
 
 int32_t althud_flashing = 1;
 int32_t althud_numbertile = 2930;
@@ -448,46 +449,20 @@ void G_DrawInventory(const DukePlayer_t *p)
     }
 }
 
-// NNBuild: the rows of the frag bar, four places in each, up to the highest
-// place taken. The space the messages leave above them (fragbarheight) is
-// this many rows: it was worked out another way, which had none when the
-// first place was the only one left (a player gone, the message of it was
-// written over the bar) and one too few for a fifth, ninth or thirteenth.
-int32_t G_FragBarRows(void)
-{
-    // A host without a window does not play: it has no place on the bar (it
-    // is the first slot), and everybody else moves up one place.
-    int const skip = RR_ScoreHostHeadless() ? 1 : 0;
-    int32_t i, j = 0;
-    for (TRAVERSE_CONNECT(i))
-        if (i - skip > j)
-            j = i - skip;
-    return (j >> 2) + 1;
-}
-
 void G_DrawFrags(void)
 {
     if (ud.statusbarflags & STATUSBAR_NOFRAGBAR)
         return;
 
+    nnb_fraglist_t list{ [](int c) { return MINIFONT + c - '!'; } };
+    bool const skipHost = RR_ScoreHostHeadless();
     int32_t i;
-    const int32_t orient = 2+8+16+64;
-
-    int const skip = RR_ScoreHostHeadless() ? 1 : 0;
-    int32_t const rows = G_FragBarRows();
-
-    for (i=0; i<rows; i++)
-        rotatesprite_fs(0, (8*i)<<16, RR ? 32800 : 65600, 0, FRAGBAR, 0, 0, orient);
-
     for (TRAVERSE_CONNECT(i))
     {
-        if (skip && i == connecthead)
+        if ((skipHost && i == connecthead) || P_Spectates(i) || !g_player[i].ps)
             continue;
-        int const k = i - skip;  // its place on the bar
-        const DukePlayer_t *ps = g_player[i].ps;
-        minitext(21+(73*(k&3)), 2+((k&28)<<1), g_player[i].user_name, ps->palookup, 2+8+16);
-        Bsprintf(tempbuf, "%d", ps->frag-ps->fraggedself);
-        minitext(17+50+(73*(k&3)), 2+((k&28)<<1), tempbuf, ps->palookup, 2+8+16);
+        auto const &ps = *g_player[i].ps;
+        list.row(g_player[i].user_name, ps.frag - ps.fraggedself, ps.palookup);
     }
 }
 
@@ -612,24 +587,9 @@ void G_DrawStatusBar(int32_t snum)
 
     if (videoGetRenderMode() >= REND_POLYMOST) pus = NUMPAGES;   // JBF 20040101: always redraw in GL
 
-    if ((g_netServer || ud.multimode > 1) && ((g_gametypeFlags[ud.coop] & GAMETYPE_FRAGBAR)))
-    {
-        if (pus)
-            G_DrawFrags();
-        else
-        {
-            for (TRAVERSE_CONNECT(i))
-                if (g_player[i].ps->frag != sbar.frag[i])
-                {
-                    G_DrawFrags();
-                    break;
-                }
-
-        }
-        for (TRAVERSE_CONNECT(i))
-            if (i != myconnectindex)
-                sbar.frag[i] = g_player[i].ps->frag;
-    }
+    // The compact list overlays the view, so redraw it every frame.
+    if ((g_netServer || ud.multimode > 1) && GTFLAGS(GAMETYPE_FRAGBAR))
+        G_DrawFrags();
 
     if (ss == 4)   //DRAW MINI STATUS BAR:
     {
@@ -1425,13 +1385,7 @@ void G_DrawBackground(void)
         return;
     }
 
-    y1 = fragbarheight();
-    if (y1 != 0)
-    {
-        y1 = scale(ydim, y1, 200);
-        y1 -= ((tilesiz[dapicnum].y / y1) +1) * tilesiz[dapicnum].y;
-    }
-
+    y1 = 0;
     if (windowxy1.y > 0)
     {
         for (y=y1; y<windowxy1.y; y+=tilesiz[dapicnum].y)

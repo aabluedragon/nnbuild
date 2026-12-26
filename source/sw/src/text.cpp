@@ -330,127 +330,6 @@ DisplaySmString(PLAYERp pp, short xs, short ys, short pal, const char *buffer)
     }
 }
 
-void
-DisplayFragString(PLAYERp pp, short xs, short ys, const char *buffer)
-{
-    short size=4,x;
-    const char *ptr;
-    PANEL_SPRITEp nsp;
-    // ID is base + (0-3)
-    short id = ID_TEXT + MOD4(pp->pnum);
-
-    PLAYERp my_pp = Player + myconnectindex;
-
-#define FRAG_FIRST_ASCII ('!') //exclamation point
-#define FRAG_FIRST_TILE 2930 //exclamation point
-
-    //pClearTextLineID(my_pp, id, ys, PRI_FRONT_MAX);
-
-    for (ptr = buffer, x = xs; *ptr; ptr++, x += size)
-    {
-        if (*ptr == ' ')
-            continue;
-
-        ASSERT(*ptr >= '!' && *ptr <= '}');
-
-        nsp = pSpawnFullScreenSprite(my_pp, FRAG_FIRST_TILE + (*ptr - FRAG_FIRST_ASCII), PRI_FRONT_MAX, x, ys);
-        nsp->ID = id;
-        //nsp->pal = PALETTE_PLAYER0 + pp->TeamColor;
-        //if (pp->SpriteP)
-        nsp->pal = User[pp->SpriteP - sprite]->spal;
-    }
-}
-
-// NNBuild: the player's place in the frag bar: among the players that play,
-// left to right. A host that only watches (gNET.HostSpectates) has none, and
-// the first player is the leftmost, not the second.
-static short FragSlot(PLAYERp pp)
-{
-    short slot = 0;
-    for (PLAYERp p = Player; p < pp; p++)
-        if (!PlayerSpectates(p))
-            slot++;
-    return slot;
-}
-
-void
-DisplayFragNumbers(PLAYERp pp)
-{
-    char buffer[32];
-    short xs, ys;
-    short frag_bar;
-    short pnum;
-
-    if (PlayerSpectates(pp))
-        return;
-    pnum = FragSlot(pp);
-
-    static int xoffs[] =
-    {
-        69, 147, 225, 303
-    };
-
-    PLAYERp my_pp = Player + myconnectindex;
-
-    // black tile to erase frag count
-#define FRAG_ERASE_NAME 2375
-#define FRAG_ERASE_NUMBER 2376
-#define FRAG_YOFF 2
-
-    //xs = FRAG_XOFF;
-    ys = FRAG_YOFF;
-
-    // frag bar 0 or 1
-    frag_bar = ((pnum)/4);
-    // move y down according to frag bar number
-    ys = ys + (tilesiz[FRAG_BAR].y-2) * frag_bar;
-
-    // move x over according to the number of players
-    xs = xoffs[MOD4(pnum)];
-
-    sprintf(buffer, "%03d", pp->Kills);
-
-    // erase old kill count
-    pSpawnFullScreenSprite(my_pp, FRAG_ERASE_NUMBER, PRI_MID+1, xs-1, ys);
-
-    DisplayFragString(pp, xs, ys, buffer);
-}
-
-void
-DisplayFragNames(PLAYERp pp)
-{
-    short xs, ys;
-    short frag_bar;
-    short pnum;
-
-    if (PlayerSpectates(pp))
-        return;
-    pnum = FragSlot(pp);
-
-    static int xoffs[] =
-    {
-        7, 85, 163, 241
-    };
-
-    PLAYERp my_pp = Player + myconnectindex;
-
-    //xs = FRAG_XOFF;
-    ys = FRAG_YOFF;
-
-    // frag bar 0 or 1
-    frag_bar = ((pnum)/4);
-    // move y down according to frag bar number
-    ys = ys + (tilesiz[FRAG_BAR].y-2) * frag_bar;
-
-    // move x over according to the number of players
-    xs = xoffs[MOD4(pnum)];
-
-    // erase old kill count
-    pSpawnFullScreenSprite(my_pp, FRAG_ERASE_NAME, PRI_MID+1, xs-1, ys);
-
-    DisplayFragString(pp, xs, ys, pp->PlayerName);
-}
-
 short GlobInfoStringTime = TEXT_INFO_TIME;
 
 // PanelSpriteList belongs to the saved game. A stream update replaces it
@@ -599,6 +478,22 @@ static int ScorePal(int pnum)
     return PALETTE_PLAYER0 + pp->TeamColor;
 }
 
+// Panel sprites are saved in the host state. Draw current roster rows
+// directly, so a snapshot or a player leaving cannot restore an old label.
+void SW_DrawFrags()
+{
+    if (numplayers <= 1 || gNet.MultiGameType == MULTI_GAME_COOPERATIVE)
+        return;
+
+    nnb_fraglist_t list{ [](int c) { return FRAG_FIRST_TILE + c - FRAG_FIRST_ASCII; } };
+    short i;
+    TRAVERSE_CONNECT(i)
+    {
+        if (!PlayerSpectates(Player + i))
+            list.row(Player[i].PlayerName, Player[i].Kills, ScorePal(i), 0);
+    }
+}
+
 static SWBOOL ScoreInMatch(int pnum)
 {
     short i;
@@ -654,7 +549,7 @@ void SW_ShowScores(void)
         MNU_DrawString(TEXT_XCENTER(w), y - 16, LevelInfo[Level].Description, 1, 16);
     }
 
-    NNB_ScoreBackdrop(FRAG_FIRST_TILE, x0 - 6, y - 4, xping + 26, y + 10 + 8 * nrows + leftGap + (coop ? 10 : 2));
+    NNB_ScoreBackdrop(x0 - 6, y - 4, xping + 26, y + 10 + 8 * nrows + leftGap + (coop ? 10 : 2));
 
     ScoreString(x0, y, PAL_XLAT_BROWN, "#");
     ScoreString(xname, y, PAL_XLAT_BROWN, "NAME");

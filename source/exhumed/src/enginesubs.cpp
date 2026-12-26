@@ -28,6 +28,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbloadprogress.h"
 #include "nnbloadui.h"
 #include "timer.h"
+#include "nnbhudtext.h"
 
 //#include <io.h>
 //#include <fcntl.h>
@@ -161,27 +162,13 @@ void PrintMenuField(int y, int width, const char *text)
 int PrintHudLines(int row, const char *text, int lastRow)
 {
     char line[256];
-    int const columns = clamp((xdim_to_320_16(xdim - 2) - xdim_to_320_16(2)) / (8 << 16), 1, (int)sizeof(line) - 1);
+    int const span = (xdim_to_320_16(xdim - 2) - xdim_to_320_16(2)) / (8 << 16);
+    int const columns = max(1, span - (ExNet_Enabled() ? NNB_FRAG_MARGIN / 8 : 0));
     while (*text && row < lastRow)
     {
-        int count = 0, space = -1;
-        while (count < columns && text[count] && text[count] != '\n')
-        {
-            if (text[count] == ' ')
-                space = count;
-            ++count;
-        }
-        if (count == columns && text[count] && text[count] != ' ' && space > 0)
-            count = space;
-        Bmemcpy(line, text, count);
-        line[count] = 0;
+        text = NNB_HudLine(line, text, columns, [](char const *s) { return int(Bstrlen(s)); });
         printext(2, ydim_from_200_16(ydim_to_200_16(2) + (row * 9 << 16)), line, kTileFont);
         ++row;
-        text += count;
-        while (*text == ' ')
-            ++text;
-        if (*text == '\n')
-            ++text;
     }
     return row;
 }

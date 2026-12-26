@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "duke3d.h"
 #include "nnboverhead.h"
+#include "nnbhudtext.h"
 #include "nnblift.h"
 #include "viewtrace.h"
 #include "nnbtrainview.h"
@@ -2223,7 +2224,7 @@ static int32_t G_FuryMessageListBottom(void)
 
 static void G_PrintGameQuotes(void)
 {
-    int i, j, k, l;
+    int i, j, k;
     int32_t fta = g_player[screenpeek].ps->fta, ftq = g_player[screenpeek].ps->ftq;
     if (screenpeek == myconnectindex && !FURY)   // (Ion Fury's goes into its own list: Net_FuryQuoteForList)
         Net_AheadQuoteOver(&fta, &ftq);   // a message given at once (zero ping)
@@ -2268,13 +2269,12 @@ static void G_PrintGameQuotes(void)
         for (int c = '!'; c <= '~'; ++c)
             glyphHeight = max<int32_t>(glyphHeight, tilesiz[STARTALPHANUM + c - '!'].y);
         furyQuoteLineHeight = (glyphHeight + 4) * furyQuoteZoom;
+    }
 
-        if (hud_fragbarstyle == 2 && ud.multimode > 1 && ud.screen_size > 0 && GTFLAGS(GAMETYPE_FRAGBAR))
-        {
-            // The compact frag list occupies the rightmost 61 HUD units.
-            int const hudWidth = min(xdim, scale(ydim, 4, 3));
-            quoteRight -= scale(hudWidth, 61, 320);
-        }
+    if (hud_fragbarstyle == 2 && ud.multimode > 1 && ud.screen_size > 0 && GTFLAGS(GAMETYPE_FRAGBAR))
+    {
+        int const hudWidth = min(xdim, scale(ydim, 4, 3));
+        quoteRight -= scale(hudWidth, NNB_FRAG_MARGIN, 320);
     }
 
     for (i=MAXUSERQUOTES-1;i>=0;i--)
@@ -2292,12 +2292,16 @@ static void G_PrintGameQuotes(void)
             continue;
         }
         int const lineStep = k > 4 ? lineh : (lineh * k) >> 2;
-        mpgametext(j, user_quote[i], shade, flags);
-        j += lineStep;
-        l = G_GameTextLen(USERQUOTE_LEFTOFFSET,OSD_StripColors(tempbuf,user_quote[i]));
-        while (l > (ud.config.ScreenWidth - USERQUOTE_RIGHTOFFSET))
+        char const *quote = user_quote[i];
+        while (*quote && j < ydim)
         {
-            l -= (ud.config.ScreenWidth-USERQUOTE_RIGHTOFFSET);
+            char line[MAXUSERQUOTELEN];
+            quote = NNB_HudLine(line, quote, quoteRight - USERQUOTE_RIGHTOFFSET, [](char const *s) {
+                char plain[MAXUSERQUOTELEN];
+                return G_GameTextLen(USERQUOTE_LEFTOFFSET, OSD_StripColors(plain, s));
+            });
+            if (line[0])
+                mpgametext(j, line, shade, flags);
             j += lineStep;
         }
     }

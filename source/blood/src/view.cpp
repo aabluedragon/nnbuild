@@ -1934,9 +1934,6 @@ static float viewDrawParametricBlend(const float t)
     return sqt / (2.0f * (sqt - t) + 1.0f);
 }
 
-// NNBuild: how many players have a place in the bar at the top (viewDrawPlayerSlots).
-static int viewPlayersInBar(void);
-
 void viewDrawWeaponSelect(PLAYER* pPlayer, XSPRITE *pXSprite)
 {
     const int weaponIcons[][4] =
@@ -1976,15 +1973,6 @@ void viewDrawWeaponSelect(PLAYER* pPlayer, XSPRITE *pXSprite)
         animClock = curTime;
         animState = 0;
         return;
-    }
-
-    int statsOffset = 0;
-    if (gGameOptions.nGameType != kGameTypeSinglePlayer) // offset for multiplayer stats bar
-    {
-        for (int nRows = (viewPlayersInBar() - 1) / 4; nRows >= 0; nRows--)
-        {
-            statsOffset += 9;
-        }
     }
 
     const bool playerIsDead = !pXSprite || (pXSprite->health == 0);
@@ -2077,8 +2065,6 @@ void viewDrawWeaponSelect(PLAYER* pPlayer, XSPRITE *pXSprite)
     int yPrimary = (int)((viewDrawParametricBlend(animPos * 1.1f) * animPosRange) + animPosMin);
     if ((gViewSize > 3) && (gShowWeaponSelect == 1)) // if full hud is displayed, bump up by a few pixels
         yPrimary += 24;
-    else if (gShowWeaponSelect == 2) // if drawn at the top, offset by the multiplayer stats bar height
-        yPrimary += statsOffset;
     int ySecondary = yPrimary;
     if (gShowWeaponSelect == 1) // draw at the bottom instead
         yPrimary = -yPrimary + 195, ySecondary = -ySecondary + 195;
@@ -2359,83 +2345,21 @@ static bool viewPlayerWatchesOnly(int p)
     return p == connecthead && netScoreHostHeadless();
 }
 
-static int viewPlayersInBar(void)
-{
-    int n = 0;
-    for (int p = connecthead; p >= 0; p = connectpoint2[p])
-        if (!viewPlayerWatchesOnly(p))
-            n++;
-    return n;
-}
-
-void viewDrawPlayerSlots(void)
-{
-    int const nPlayers = viewPlayersInBar();
-    if (nPlayers <= 0)
-        return;
-    for (int nRows = (nPlayers - 1) / 4; nRows >= 0; nRows--)
-    {
-        for (int nCol = 0; nCol < 4; nCol++)
-        {
-            DrawStatSprite(2229, 40 + nCol * 80, 4 + nRows * 9, 16);
-        }
-    }
-}
-
 char gTempStr[128];
 
-void viewDrawPlayerFrags(void)
+static void viewDrawPlayerFrags(bool flags)
 {
-    viewDrawPlayerSlots();
-    for (int i = 0, p = connecthead; p >= 0; p = connectpoint2[p])
+    nnb_fraglist_t list{ [](int c) { return gFont[4].tile + c - 32; } };
+    if (flags && !gTeamsScoreStyle)
+        list.y = 22;  // leave the top corners for the two team totals
+    for (int p = connecthead; p >= 0; p = connectpoint2[p])
     {
         if (viewPlayerWatchesOnly(p))
-            continue;   // NNBuild: no place in the bar
-        int const nSlot = i++;
-        int x = 80 * (nSlot & 3);
-        int y = 9 * (nSlot / 4);
-        int col = playerColorPalDefault(gPlayer[p].teamIdPal);
-        char* name = gProfile[p].name;
-        if ((gProfile[p].skill == 2) || (gGameOptions.uNetGameFlags&kNetGameFlagSkillIssue))
-            sprintf(gTempStr, "%s", name);
-        else
-            sprintf(gTempStr, "%s [%d]", name, gProfile[p].skill);
-        Bstrupr(gTempStr);
-        viewDrawText(4, gTempStr, x + 4, y + 1, -128, col, 0, 0);
-        sprintf(gTempStr, "%2d", gPlayer[p].fragCount);
-        viewDrawText(4, gTempStr, x + 76, y + 1, -128, col, 2, 0);
-    }
-}
-
-void viewDrawPlayerFlags(void)
-{
-    viewDrawPlayerSlots();
-    for (int i = 0, p = connecthead; p >= 0; p = connectpoint2[p])
-    {
-        if (viewPlayerWatchesOnly(p))
-            continue;   // NNBuild: no place in the bar
-        int const nSlot = i++;
-        int x = 80 * (nSlot & 3);
-        int y = 9 * (nSlot / 4);
-        int col = playerColorPalDefault(gPlayer[p].teamIdPal);
-        char* name = gProfile[p].name;
-        if ((gProfile[p].skill == 2) || (gGameOptions.uNetGameFlags&kNetGameFlagSkillIssue))
-            sprintf(gTempStr, "%s", name);
-        else
-            sprintf(gTempStr, "%s [%d]", name, gProfile[p].skill);
-        Bstrupr(gTempStr);
-        viewDrawText(4, gTempStr, x + 4, y + 1, -128, col, 0, 0);
-
-        sprintf(gTempStr, "F");
-        x += 76;
-        if (gPlayer[p].hasFlag & 2)
-        {
-            viewDrawText(4, gTempStr, x, y + 1, -128, playerColorPalDefault(1), 2, 0);
-            x -= 6;
-        }
-
-        if (gPlayer[p].hasFlag & 1)
-            viewDrawText(4, gTempStr, x, y + 1, -128, playerColorPalDefault(0), 2, 0);
+            continue;
+        auto const &player = gPlayer[p];
+        list.row(gProfile[p].name, player.fragCount, playerColorPalDefault(player.teamIdPal), -128,
+                 flags && (player.hasFlag & 1) ? playerColorPalDefault(0) : -1,
+                 flags && (player.hasFlag & 2) ? playerColorPalDefault(1) : -1);
     }
 }
 
@@ -2559,13 +2483,6 @@ void viewDrawMultiKill(ClockTicks arg)
         return;
 
     int nY = 40;
-    if (gGameOptions.nGameType != kGameTypeSinglePlayer) // offset for multiplayer stats bar
-    {
-        for (int nRows = (viewPlayersInBar() - 1) / 4; nRows >= 0; nRows--)
-        {
-            nY += 5;
-        }
-    }
     const char bShowMultiKill = (gFrameClock - gMultiKillsTicks[gMe->nPlayer]) < (int)(kTicRate * 1.5); // show multi kill message for 1.5 seconds
     if (bShowMultiKill)
     {
@@ -2687,13 +2604,6 @@ void viewDrawWinner(const char *pString, int nPal)
         return;
 
     int nY = 40;
-    if (gGameOptions.nGameType != kGameTypeSinglePlayer) // offset for multiplayer stats bar
-    {
-        for (int nRows = (viewPlayersInBar() - 1) / 4; nRows >= 0; nRows--)
-        {
-            nY += 5;
-        }
-    }
 
     viewDrawText(0, buffer, 160, nY, -128, 0, 1, 1, 0, 0, &colorStr);
     return;
@@ -3013,22 +2923,15 @@ void UpdateStatusBar(ClockTicks arg)
         else
         {
             if (!gTeamsScoreStyle)
-            {
-                int nY = 0;
-                for (int nRows = (viewPlayersInBar() - 1) / 4; nRows >= 0; nRows--)
-                {
-                    nY += 9;
-                }
-                viewDrawCtfHudVanilla(arg, nY);
-            }
+                viewDrawCtfHudVanilla(arg, 0);
             else
                 viewDrawCtfHud(arg);
-            viewDrawPlayerFlags();
+            viewDrawPlayerFrags(true);
         }
     }
     else
     {
-        viewDrawPlayerFrags();
+        viewDrawPlayerFrags(false);
     }
 }
 
@@ -3093,7 +2996,7 @@ void viewDrawScoreboard(void)
 
     viewDrawText(1, levelGetTitle(), 160, y - 22, -128, 0, 1, 1);
 
-    NNB_ScoreBackdrop(2229, x0 - 6, y - 4, xPing + 28, y + 11 + nRowH * nCount + nLeftGap + ((bCoop || bTeams) ? 11 : 1));
+    NNB_ScoreBackdrop(x0 - 6, y - 4, xPing + 28, y + 11 + nRowH * nCount + nLeftGap + ((bCoop || bTeams) ? 11 : 1));
 
     int const nHead = 5;   // pal of the headings
     // (this font has no "#": the numbers have no heading)
@@ -3397,24 +3300,8 @@ void viewUpdateWeatherRatio(void)
     gWeather.SetViewport(xdim, ydim, gViewX0, gViewX1, gViewY0, gViewY1, fix16_from_float(tanf(gFov * (PI / 360.f))), yxaspect);
 }
 
-// NNBuild: the rows of the bar of players at the top that the view (and the
-// messages, which start at its top) was last sized for. The view was sized at
-// a level start, a load or a change of screen size only: a player who came or
-// went later changed the rows, and a player who joined a running match sized
-// it before it knew the match was not a single-player game (no bar). The
-// messages were then written over the bar.
-static int s_viewBarRows = -1;
-
-static int viewBarRows(void)
-{
-    const char bDrawFragsBg = (gGameOptions.nGameType != kGameTypeSinglePlayer) && (!VanillaMode() || gGameOptions.nGameType != kGameTypeTeams);
-    return bDrawFragsBg ? (viewPlayersInBar() + 3) / 4 : 0;
-}
-
 void viewResizeView(int size)
 {
-    s_viewBarRows = viewBarRows();
-    const char bDrawFragsBg = (gGameOptions.nGameType != kGameTypeSinglePlayer) && (!VanillaMode() || gGameOptions.nGameType != kGameTypeTeams);
     int xdimcorrect = ClipHigh(scale(ydim, 4, 3), xdim);
     gViewXCenter = xdim-xdim/2;
     gViewYCenter = ydim-ydim/2;
@@ -3430,10 +3317,6 @@ void viewResizeView(int size)
         gViewX1 = xdim-1;
         gViewY0 = 0;
         gViewY1 = ydim-1;
-        if (bDrawFragsBg)
-        {
-            gViewY0 = (tilesiz[2229].y*ydim*((viewPlayersInBar()+3)/4))/200;
-        }
         gViewX0S = divscale16(gViewX0, xscalecorrect);
         gViewY0S = divscale16(gViewY0, yscale);
         gViewX1S = divscale16(gViewX1, xscalecorrect);
@@ -3445,10 +3328,6 @@ void viewResizeView(int size)
         gViewY0 = 0;
         gViewX1 = xdim-1;
         gViewY1 = ydim-1-(25*ydim)/200;
-        if (bDrawFragsBg)
-        {
-            gViewY0 = (tilesiz[2229].y*ydim*((viewPlayersInBar()+3)/4))/200;
-        }
 
         int height = gViewY1-gViewY0;
         gViewX0 += mulscale16(xdim*(gViewSize-5),4096);
@@ -3464,15 +3343,13 @@ void viewResizeView(int size)
     viewUpdateWeatherRatio();
     if (gViewMode == 4) // 2D map view
     {
-        int nOffset = bDrawFragsBg && !VanillaMode() ? (tilesiz[2229].y*ydim*((viewPlayersInBar()+3)/4))/200 : 0;
-        nOffset = divscale16(nOffset, yscale);
-        nOffset += gGameOptions.nGameType == kGameTypeSinglePlayer && !VanillaMode() ? 6 : 1;
+        int const nOffset = gGameOptions.nGameType == kGameTypeSinglePlayer && !VanillaMode() ? 6 : 1;
         gGameMessageMgr.SetCoordinates(1, nOffset);
     }
     else
     {
         int nOffset = 1;
-        if ((gGameOptions.nGameType == kGameTypeTeams) && VanillaMode()) // lower text for vanilla CTF hud (v1.21 did not do this)
+        if (gGameOptions.nGameType == kGameTypeTeams && (VanillaMode() || !gTeamsScoreStyle)) // CTF totals in the top corners
             nOffset = 15;
         else if ((gGameOptions.nGameType == kGameTypeSinglePlayer) && (gViewSize < 6) && !VanillaMode()) // lower message position for single-player
             nOffset = 6;
@@ -5416,10 +5293,6 @@ void viewDrawScreen(void)
     netAheadFrame(true);
     if (!gDemo.bPlaying && !BL_DemoWatching())
         gameRefreshViewInput();
-
-    // NNBuild: the view and the messages under the bar of players as it is now.
-    if (s_viewBarRows != viewBarRows())
-        viewResizeView(gViewSize);
 
 #ifdef USE_OPENGL
     polymostcenterhoriz = defaultHoriz;

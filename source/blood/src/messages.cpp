@@ -38,6 +38,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "loadsave.h"
 #include "menu.h"
 #include "messages.h"
+#include "nnbhudtext.h"
 #include "network.h"
 #include "player.h"
 #include "view.h"
@@ -411,6 +412,45 @@ void CGameMessageMgr::Add(const char *pText, char a2, const int pal, const MESSA
     }
 }
 
+// Return the next free row so a wrapped message never covers the next
+// event. Only the multiplayer overlay shares its space with frag scores.
+static int DrawHudMessage(int font, int height, const char *text, int x, int y, int shade, int pal, COLORSTR *color = nullptr)
+{
+    if (gGameOptions.nGameType == kGameTypeSinglePlayer)
+    {
+        viewDrawText(font, text, x, y, shade, pal, 0, false, RS_ALIGN_L, 0, color);
+        return y + height;
+    }
+
+    int const room = max(320, scale(240, xdim, ydim)) - x - NNB_FRAG_MARGIN;
+    const char *next = text;
+    do
+    {
+        int const start = next - text;
+        char line[kMaxMessageTextLength];
+        next = NNB_HudLine(line, next, room, [font](const char *s) {
+            int width = 0;
+            viewGetFontInfo(font, s, &width, nullptr);
+            return width;
+        });
+        COLORSTR local;
+        if (color)
+        {
+            // Keep the original palette spans, including names split across lines.
+            local = *color;
+            for (int *span : {local.nColor1, local.nColor2})
+                if (span[0] >= 0)
+                {
+                    span[0] = span[1] > start ? max(0, span[0] - start) : -1;
+                    span[1] -= start;
+                }
+        }
+        viewDrawText(font, line, x, y, shade, pal, 0, false, RS_ALIGN_L, 0, color ? &local : nullptr);
+        y += height;
+    } while (*next);
+    return y;
+}
+
 void CGameMessageMgr::Display(void)
 {
     if (VanillaMode())
@@ -435,13 +475,7 @@ void CGameMessageMgr::Display(void)
                     numberOfDisplayedMessages--;
                     continue;
                 }
-                viewDrawText(nFont, pMessage->text, x+1, y, shade, pMessage->pal, 0, false, 256);
-                if (gViewMode == 3)
-                {
-                    int height;
-                    gMenuTextMgr.GetFontInfo(nFont, pMessage->text, &height, NULL);
-                }
-                y += fontHeight;
+                y = DrawHudMessage(nFont, fontHeight, pMessage->text, x+1, y, shade, pMessage->pal);
                 shade = ClipLow(shade-64/initialNrOfDisplayedMsgs, -128);
             }
         }
@@ -478,13 +512,7 @@ void CGameMessageMgr::Display(void)
             for (int i = 0; i < messagesToDisplayCount; i++)
             {
                 messageStruct* pMessage = messagesToDisplay[i];
-                viewDrawText(nFont, pMessage->text, x+1, y, shade, pMessage->pal, 0, false, 256, 0, &pMessage->colorStr);
-                if (gViewMode == 3)
-                {
-                    int height;
-                    gMenuTextMgr.GetFontInfo(nFont, pMessage->text, &height, NULL);
-                }
-                y += fontHeight;
+                y = DrawHudMessage(nFont, fontHeight, pMessage->text, x+1, y, shade, pMessage->pal, &pMessage->colorStr);
                 shade = ClipLow(shade-64/messagesToDisplayCount, -128);
             }
         }
@@ -589,10 +617,10 @@ void CPlayerMsg::Draw(void)
         strcat(buffer, "_");
     int x = gViewX0S-xoffset;
     int y = gViewY0S;
-    if (gViewSize >= 1)
-        y += tilesiz[2229].y*((gNetPlayers+3)/4);
+    if (gGameOptions.nGameType == kGameTypeTeams && (VanillaMode() || !gTeamsScoreStyle))
+        y += 14;
     const int nPal = bTeamMessage && gColorMsg && (gGameOptions.nGameType == kGameTypeTeams) ? playerColorPalMessage(gPlayer[myconnectindex].teamId) : 0;
-    viewDrawText(0, buffer, x+1,y+1, -128, nPal, 0, false, 256);
+    DrawHudMessage(0, gFont[0].ySize, buffer, x+1, y+1, -128, nPal);
 }
 
 bool CPlayerMsg::AddChar(char ch)

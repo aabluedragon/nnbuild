@@ -61,7 +61,6 @@ typedef struct
 } PANEL_SHRAP, *PANEL_SHRAPp;
 
 PANEL_SPRITEp pSpawnFullScreenSprite(PLAYERp pp, short pic, short pri, int x, int y);
-void DisplayFragNumbers(PLAYERp pp_kill_chg);
 void PanelInvTestSuicide(PANEL_SPRITEp psp);
 
 void InsertPanelSprite(PLAYERp pp, PANEL_SPRITEp psp);
@@ -656,8 +655,6 @@ PlayerUpdateKills(PLAYERp pp, short value)
                 if (opp->Kills < -99)
                     opp->Kills = -99;
 
-                if (numplayers >= 2)
-                    DisplayFragNumbers(opp);
             }
         }
     }
@@ -667,9 +664,6 @@ PlayerUpdateKills(PLAYERp pp, short value)
         pp->Kills = 0;
     if (pp->Kills < -99)
         pp->Kills = -99;
-
-    if (numplayers >= 2)
-        DisplayFragNumbers(pp);
 }
 
 void

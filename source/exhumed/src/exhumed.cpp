@@ -911,7 +911,7 @@ int MyGetStringWidth(const char *str)
 
     for (int i = 0; i < nLen; i++)
     {
-        int nPic = seq_GetSeqPicnum(kSeqFont2, 0, str[i] - 32);
+        int nPic = seq_GetFontTile(str[i]);
         nWidth += tilesiz[nPic].x + 1;
     }
 
@@ -3942,7 +3942,7 @@ int CopyCharToBitmap(char nChar, int nTile, int xPos, int yPos)
     }
 
     nChar = toupper(nChar);
-    int nFontTile = seq_GetSeqPicnum(kSeqFont2, 0, nChar - 32) + 102;
+    int nFontTile = seq_GetFontTile(nChar) + 102;
     CopyTileToBitmap(nFontTile, nTile, xPos, yPos);
 
     return tilesiz[nFontTile].x + 1;
@@ -3958,7 +3958,7 @@ int myprintext(int x, int y, const char *str, int shade)
 
     while (*c != '\0')
     {
-        int nTile = seq_GetSeqPicnum(kSeqFont2, 0, (*c) - 32);
+        int nTile = seq_GetFontTile(*c);
         overwritesprite(x, y, nTile, shade, 2, kPalNormal);
 
         int tileWidth = tilesiz[nTile].x;

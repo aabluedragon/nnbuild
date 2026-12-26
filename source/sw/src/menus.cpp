@@ -4863,7 +4863,6 @@ MNU_PopGroup(void)
 
     currentmenu = menuarray[--menuarrayptr];
 
-    SetFragBar(Player + myconnectindex);
     //PanelRefresh(Player + myconnectindex);
 }
 
@@ -4878,7 +4877,6 @@ MNU_PushGroup(MenuGroup *node)
 
     currentmenu = menuarray[++menuarrayptr] = node;
 
-    SetFragBar(Player + myconnectindex);
 }
 
 ////////////////////////////////////////////////

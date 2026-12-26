@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 //-------------------------------------------------------------------------
 
 #include "duke3d.h"
+#include "nnbhudtext.h"
 #include "compat.h"
 #include "sbar.h"
 #include "timer.h"
@@ -1012,7 +1013,7 @@ void G_AddUserQuote(const char *daquote)
         Bstrcpy(user_quote[i], user_quote[i-1]);
         user_quote_time[i] = user_quote_time[i-1];
     }
-    Bstrcpy(user_quote[0], daquote);
+    Bstrncpyz(user_quote[0], daquote, sizeof(user_quote[0]));
     if (g_netServer || ud.multimode > 1)
         OSD_RememberMessage(daquote);
     OSD_Printf("%s\n", daquote);
@@ -1118,7 +1119,7 @@ void G_PrintGameQuotes(int32_t snum)
     const int32_t reserved_quote = (ftq >= QUOTE_RESERVED && ftq <= QUOTE_RESERVED3);
     // NOTE: QUOTE_RESERVED4 is not included.
 
-    int32_t const ybase = (fragbarheight()<<16) + text_ypos();
+    int32_t const ybase = text_ypos();
     int32_t height = 0;
     int32_t k = fta;
 
@@ -1192,7 +1193,31 @@ void G_PrintGameQuotes(int32_t snum)
         
         if (REALITY)
             RT_RotateSpriteSetColor(64, 200, 200, 256 - texta(k));
-        height = mpgametext(mpgametext_x, y, user_quote[i], textsh(k), texto(k), texta(k), TEXT_LINEWRAP | (REALITY ? TEXT_N64NOPAL : 0)).y + textsc(1<<16);
+        char const *quote = user_quote[i];
+        char wrapped[2 * sizeof(user_quote[0])];
+        int flags = TEXT_LINEWRAP | (REALITY ? TEXT_N64NOPAL : 0);
+        if ((g_netServer || ud.multimode > 1) && GTFLAGS(GAMETYPE_FRAGBAR) && !(ud.statusbarflags & STATUSBAR_NOFRAGBAR))
+        {
+            // Game text is centered in 4:3 space, scores are right-aligned
+            // on the actual screen. Preserve color escapes across line breaks.
+            int const right = min(320, 160 + scale(120, xdim, ydim) - NNB_FRAG_MARGIN);
+            char *dst = wrapped;
+            do
+            {
+                char line[sizeof(user_quote[0])];
+                quote = NNB_HudLine(line, quote, (right << 16) - mpgametext_x,
+                                    [](char const *s) { return mpgametextsize(s, 0).x; });
+                int const len = Bstrlen(line);
+                Bmemcpy(dst, line, len);
+                dst += len;
+                if (*quote)
+                    *dst++ = '\n';
+            } while (*quote);
+            *dst = 0;
+            quote = wrapped;
+            flags &= ~TEXT_LINEWRAP;
+        }
+        height = mpgametext(mpgametext_x, y, quote, textsh(k), texto(k), texta(k), flags).y + textsc(1<<16);
         y += k <= 4 ? (height * (k-1))>>2 : height;
     }
 

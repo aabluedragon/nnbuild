@@ -161,6 +161,7 @@ void seq_DressSprite(tspriteptr_t tsp, int nSeq, int nFrame);
 void seq_MoveSequence(short nSprite, short nSeq, short bx);
 int seq_GetSeqPicnum2(short nSeq, short nFrame);
 int seq_GetSeqPicnum(short nSeq, short edx, short ebx);
+int seq_GetFontTile(int c);
 void seq_DrawStatusSequence(short nSequence, uint16_t edx, short ebx);
 
 int seq_DrawGunSequence(int nSeqOffset, short dx, int xOffs, int yOffs, int nShade, int nPal);

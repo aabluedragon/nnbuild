@@ -2848,6 +2848,7 @@ drawscreen(PLAYERp pp)
     DrawCrosshair(pp);
 
 
+    SW_DrawFrags();
     operatefta();           // Draw all the user quotes in the quote array
 
     operateconfta();        // Draw messages in the console

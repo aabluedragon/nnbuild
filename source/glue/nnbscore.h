@@ -28,6 +28,7 @@
 #include "build.h"
 #include "timer.h"
 #include "palette.h"
+#include "colmatch.h"
 #include "nnbskin.h"
 
 #define NNB_SCORE_MAXSLOTS NNB_MAX_SLOTS
@@ -147,78 +148,103 @@ static inline void NNB_PingSkinEcho(uint8_t const *pkt, int len, int slot)
         NNB_AcceptSkin(slot, pkt + 6, len - 6);
 }
 
-// A tile for the box below: `preferred` if it will do, else the first tile of
-// the game that does (looked for once). It must have no see-through pixels
-// (rotatesprite leaves them out even when told not to, when it blends) and
-// no pixels that stay bright in the dark (the "fullbright" colours).
-static inline int16_t NNB_ScoreSolidTile(int16_t preferred)
+// Draw one clipped, flat tile instead of looking for a dark patch of game
+// art. A texture that darkens in software may stay bright in Polymost.
+// The reserved slot immediately precedes the demo controls (nnbdemo.h).
+static inline void NNB_ScoreBackdrop(int32_t x1, int32_t y1, int32_t x2, int32_t y2, bool compact = false)
 {
-    static int16_t s_found = -2, s_for = -1;
-    if (s_found != -2 && s_for == preferred)
-        return s_found;
-    s_for = preferred;
-    s_found = -1;
-    for (int pass = 0; pass < 2 && s_found < 0; pass++)
+    constexpr int tile = MAXTILES - 31, side = 16;
+    if (!waloff[tile])
     {
-        int const first = pass ? 0 : preferred, last = pass ? MAXTILES : preferred + 1;
-        for (int i = max(0, first); i < last && i < MAXTILES; i++)
-        {
-            int const w = tilesiz[i].x, h = tilesiz[i].y;
-            if (w < 8 || h < 8 || w > 512 || h > 512)
-                continue;
-            if (!waloff[i] && !tileLoad((int16_t)i))
-                continue;
-            const uint8_t *p = (const uint8_t *)waloff[i];
-            const uint8_t *dark = palookup[0] ? (const uint8_t *)palookup[0] + ((numshades - 1) << 8) : NULL;
-            int k = 0;
-            while (k < w * h && p[k] != 255
-                   && (!dark || curpalette[dark[p[k]]].r + curpalette[dark[p[k]]].g + curpalette[dark[p[k]]].b < 96))
-                k++;
-            if (k == w * h)
-            {
-                s_found = (int16_t)i;
-                break;
-            }
-        }
+        if (!tileCreate(tile, side, side))
+            return;
+        Bmemset((void *)waloff[tile], paletteGetClosestColorUpToIndex(0, 0, 0, 254), side * side);
+        tileInvalidate(tile, -1, -1);
     }
-    return s_found;
-}
-
-// A dark, see-through box from (x1,y1) to (x2,y2) in the 320x200 space of the
-// status bar, drawn with a tile of the game (scaled and darkened to black).
-// Same conversion to screen pixels as Duke's get_xdim/get_ydim.
-static inline void NNB_ScoreBackdrop(int16_t picnum, int32_t x1, int32_t y1, int32_t x2, int32_t y2)
-{
-    picnum = NNB_ScoreSolidTile(picnum);
-    if ((unsigned)picnum >= MAXTILES || tilesiz[picnum].x <= 0 || tilesiz[picnum].y <= 0)
-        return;
     int32_t const screenwidth = scale(240 << 16, xdim, ydim);
-    int32_t const cx1 = scale((x1 << 16) + (screenwidth >> 1) - (160 << 16), xdim, screenwidth);
-    int32_t const cx2 = scale((x2 << 16) + (screenwidth >> 1) - (160 << 16), xdim, screenwidth);
+    int32_t const offset = (screenwidth - (320 << 16)) / (compact ? 1 : 2);
+    int32_t const cx1 = scale((x1 << 16) + offset, xdim, screenwidth);
+    int32_t const cx2 = scale((x2 << 16) + offset, xdim, screenwidth);
     int32_t ya = mulscale16((y1 << 16) + rotatesprite_y_offset - (200 << 15), rotatesprite_yxaspect) + (200 << 15);
     int32_t yb = mulscale16((y2 << 16) + rotatesprite_y_offset - (200 << 15), rotatesprite_yxaspect) + (200 << 15);
     int32_t const cy1 = scale(ya, ydim, 200 << 16);
     int32_t const cy2 = scale(yb, ydim, 200 << 16);
-    // The tile, scaled to about 32 units, side by side over the box (and
-    // clipped to it). Twice at half strength: three quarters dark, and the
-    // view still shows through.
-    int32_t const w = tilesiz[picnum].x, h = tilesiz[picnum].y;
-    int32_t const z = max(divscale16(32, w), divscale16(32, h));
-    // Without the tile's animation, which would draw another tile in its place.
-    uint8_t const animbak = picanm[picnum].sf;
-    picanm[picnum].sf = 0;
-    // The software renderer needs the game's blend table to see through; a
-    // game that has none (Exhumed) gets a solid box.
-    int const seeThrough = videoGetRenderMode() != REND_CLASSIC || blendtable[0] != NULL;
-    int32_t const stepx = w * z, stepy = h * z;   // 16.16
-    for (int pass = 0; pass < (seeThrough ? 2 : 1); pass++)
-        for (int32_t ty = (y1 - 1) << 16; ty < ((y2 + 1) << 16); ty += stepy)
-            for (int32_t tx = (x1 - 1) << 16; tx < ((x2 + 1) << 16); tx += stepx)
-                rotatesprite_(tx, ty, z, 0, picnum, 127, 0,
-                              (seeThrough ? RS_TRANS1 : 0) | RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_NOMASK, 0, 0,
-                              max(0, cx1), max(0, cy1), min(xdim - 1, cx2), min(ydim - 1, cy2));
-    picanm[picnum].sf = animbak;
+    int const zoom = divscale16(max(x2 - x1, y2 - y1) + 3, side);
+    int flags = RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_NOMASK;
+    if (compact)
+        flags |= RS_ALIGN_R;
+    if (videoGetRenderMode() != REND_CLASSIC || blendtable[0])
+        flags |= RS_TRANS1 | RS_TRANS2;
+
+    rotatesprite_((x1 - 1) * 65536, (y1 - 1) * 65536, zoom, 0, tile, 0, 0, flags, 0, 0,
+                  max(0, cx1), max(0, cy1), min(xdim - 1, cx2), min(ydim - 1, cy2));
 }
+
+// Duke's compact frag list, in virtual 320 x 200 coordinates. Use the
+// game's own small lettering and player palette. Keep the score column
+// fixed even for negative scores, wide nicknames and gaps in the roster.
+struct nnb_fraglist_t
+{
+    static constexpr int x = 259, width = 60, height = 5;
+    int (*glyph)(int);
+    int y = 8;
+
+    int tile(int ch) const
+    {
+        int const t = glyph(ch >= '!' && ch <= '}' ? Btoupper(ch) : '?');
+        return (unsigned)t < MAXTILES && tilesiz[t].x && tilesiz[t].y ? t : -1;
+    }
+
+    // Right aligned values and left aligned names both receive an exact
+    // pixel budget. Truncate only the name, never the number.
+    int text(int edge, int room, char const *str, int pal, bool right, int shade) const
+    {
+        int const a = tile('A');
+        if (a < 0 || !str || room <= 0)
+            return 0;
+        int const h = tilesiz[a].y;
+        int zoom = min(65536, divscale16(height, h));
+        int const least = zoom * 3 / 5;
+        int glyphs[16], pixels = 0, count = 0;
+        while (count < 16 && str[count])
+        {
+            int const t = str[count] == ' ' ? -1 : tile((uint8_t)str[count]);
+            int const add = t < 0 ? 3 : tilesiz[t].x + 1;
+            if (!right && (int64_t)(pixels + add) * least > (room << 16))
+                break;
+            glyphs[count++] = t;
+            pixels += add;
+        }
+        if (!pixels)
+            return 0;
+        zoom = min(zoom, divscale16(room, pixels));
+        int pos = (edge << 16) - (right ? pixels * zoom : 0);
+        int const top = (y << 16) + ((height << 16) - h * zoom) / 2;
+        for (int i = 0; i < count; ++i)
+        {
+            int const t = glyphs[i];
+            if (t >= 0)
+                rotatesprite_fs(pos, top, zoom, 0, t, shade, pal, RS_AUTO | RS_NOCLIP | RS_TOPLEFT | RS_ALIGN_R);
+            pos += (t < 0 ? 3 : tilesiz[t].x + 1) * zoom;
+        }
+        return (pixels * zoom + 65535) >> 16;
+    }
+
+    void row(char const *name, int score, int pal, int shade = -127, int blueFlag = -1, int redFlag = -1)
+    {
+        NNB_ScoreBackdrop(x, y, x + width, y + height, true);
+        char value[16];
+        Bsnprintf(value, sizeof(value), "%d", score);
+        int end = x + width;
+        end -= text(end, width / 2, value, pal, true, shade);
+        if (redFlag >= 0)
+            end -= text(end, 6, "F", redFlag, true, shade);
+        if (blueFlag >= 0)
+            end -= text(end, 6, "F", blueFlag, true, shade);
+        text(x + 1, min(49, end - x - 3), name && *name ? name : "PLAYER", pal, false, shade);
+        y += height + 1;
+    }
+};
 
 // 3. The players who left. Their rows stay (their score is part of the
 //    match), below those still playing, under a thin line and a small title
@@ -242,8 +268,6 @@ static inline int NNB_ScoreOrder(int n, Shown shown, Connected connected, int *o
     }
     return k;
 }
-
-extern "C" int32_t paletteGetClosestColorWithBlacklist(int32_t r, int32_t g, int32_t b, int32_t lastokcol, uint8_t const *blacklist);
 
 // A thin, light line from x1 to x2 at y, in the same 320x200 space.
 static inline void NNB_ScoreRule(int32_t x1, int32_t x2, int32_t y)
