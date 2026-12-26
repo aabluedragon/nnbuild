@@ -149,7 +149,7 @@
 
 <footer>
   <div>Click the game to give it the keyboard and the mouse. <kbd>Esc</kbd> opens the game's menu and
-  gives the mouse back to the browser. <button class="plain" id="fullscreen">Full screen</button>
+  gives the mouse back to the browser. Use <button class="plain" id="fullscreen">Full screen</button> for Ctrl+W during play. Hold <kbd>Esc</kbd> to leave full screen.
   <button class="plain" id="touchtoggle" hidden>Touch controls: off</button></div>
   <div id="keys"></div>
   <div><span id="datanote">NNBuild plays your own game data file. The file, your settings and your saved games stay
@@ -571,7 +571,16 @@ const gameId = (() => {
   const built = document.documentElement.dataset.game;
   return known(built) ? built : 'duke';
 })();
-const game = games[gameId];
+// Atomic has its own persistent saves and GRP. Never fall back to the
+// shareware download when joining an Atomic server from the site.
+const atomic = gameId === 'duke' && params.get('edition') === 'atomic';
+const game = atomic ? {
+  ...games.duke,
+  name: 'Duke Nukem 3D: Atomic Edition',
+  home: '/nnbuild-atomic',
+  note: 'Choose DUKE3D.GRP from your own copy of Atomic Edition 1.5. The file stays in this browser.',
+  check: f => f.size === 44356548 ? '' : 'This server needs DUKE3D.GRP from Duke Nukem 3D Atomic Edition 1.5.',
+} : games[gameId];
 document.title = game.name + ' - NNBuild';
 // A running program names the tab after itself. Where that name does not say
 // which game it is ("VoidSW"), the game's name is put in front of it.
@@ -615,7 +624,7 @@ let no64 = false;                                 // this game's folder turned o
 // data on the web server, and asks for the player's. Its folder in the browser
 // is apart from that of the data the site comes with, so that settings and
 // saved games of a full version and of a shareware episode are not mixed.
-const ownFiles = !!params.get('own') && params.get('own') !== '0';
+const ownFiles = atomic || (!!params.get('own') && params.get('own') !== '0');
 const HOME = game.home + (ownFiles ? '-own' : '');  // kept in the browser between visits
 const KEPT_GRP = HOME + '/data/' + game.data;     // a file the player chose
 const SERVED_GRP = '/served/' + game.data;        // a file from the web server: not kept
@@ -716,24 +725,36 @@ function setFullscreen(on) {
   if (!on) {
     if (document.fullscreenElement) { askedToLeave = performance.now(); document.exitFullscreen().catch(() => {}); }
   }
-  else if (!document.fullscreenElement && stage.requestFullscreen)
-    stage.requestFullscreen().then(() => $('canvas').focus())
-         .catch(err => {
-           Module.nnbFullscreenRefused = true;
-           addLog('The browser did not go full screen: ' + (err && err.message ? err.message : err));
-         });
+  else if (!document.fullscreenElement && stage.requestFullscreen) {
+    // Firefox accepts keyboard lock as a fullscreen option. Chromium also
+    // has a separate API that can request just the two keys the game uses.
+    const request = navigator.keyboard?.lock ? stage.requestFullscreen()
+      : stage.requestFullscreen({ keyboardLock: 'browser' }).catch(err => {
+          if (err.name === 'NotSupportedError') return stage.requestFullscreen();
+          throw err;
+        });
+    request.then(() => $('canvas').focus())
+           .catch(err => {
+             Module.nnbFullscreenRefused = true;
+             addLog('The browser did not go full screen: ' + (err && err.message ? err.message : err));
+           });
+  }
   else if (!document.fullscreenElement) Module.nnbFullscreenRefused = true;
 }
 $('fullscreen').onclick = () => setFullscreen(!document.fullscreenElement);
-// Esc is the game's key for its menu and the browser's key for leaving full
-// screen. Where the browser can be asked to (Chrome and Edge), Esc is left to
-// the game while the page is full screen; holding Esc down still leaves it.
 document.addEventListener('fullscreenchange', () => {
   const keys = navigator.keyboard;
   if (!keys || !keys.lock) return;
-  if (document.fullscreenElement) keys.lock(['Escape']).catch(() => {});
+  if (document.fullscreenElement) keys.lock(['Escape', 'KeyW']).catch(() => {});
   else keys.unlock();
 });
+// Firefox delivers the shortcut with keyboard lock active. Cancel closing
+// the tab and let the same key event continue to the game's input handler.
+window.addEventListener('keydown', ev => {
+  if (document.fullscreenElement === $('stage') && ev.code === 'KeyW'
+      && ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey)
+    ev.preventDefault();
+}, true);
 
 // The game sets the canvas to the size of the video mode it draws. The page
 // shows it in that shape. Two classic modes are the exception: 320x200 and
