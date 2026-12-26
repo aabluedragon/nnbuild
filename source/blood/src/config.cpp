@@ -986,6 +986,17 @@ void CONFIG_SetupJoystick(void)
 
 int CONFIG_ReadSetup(void)
 {
+    NNB_SetProfileHandler([](nnb_profile_t const &settings) {
+        return CONTROL_ApplyProfile(settings, {
+            KeyboardKeys, ARRAY_SIZE(KeyboardKeys), gamefunc_Show_Console,
+            CONFIG_FunctionNameToNum, CONFIG_AnalogNameToNum, CONFIG_MapKey,
+            [](bool mouse, int i, int side, int value) {
+                (mouse ? MouseFunctions[i][side] : JoystickFunctions[i][side]) = value;
+            },
+            JoystickDigitalFunctions, JoystickAnalogueAxes, JoystickAnalogueScale,
+            JoystickAnalogueInvert, JoystickAnalogueDead, JoystickAnalogueSaturate, CONFIG_SetJoystickDeadZone
+        });
+    });
     char tempbuf[1024];
 
     CONTROL_ClearAssignments();

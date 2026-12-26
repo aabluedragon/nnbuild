@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "duke3d.h"
 #include "osdcmds.h"
 #include "nnbskin.h"
+#include "nnbimport.h"
 #include "nnbvideomode.h"
 #include "nnblobby.h"
 #include "savegame.h"
@@ -822,6 +823,7 @@ static MenuEntry_t ME_CheatCodes[] = {
     MAKE_MENUCHEAT( "Toggle Debug Data Dump" ),
 };
 
+static MenuEntry_t ME_OPTIONS_IMPORT = MAKE_MENUENTRY( "Load config", &MF_Redfont, &MEF_OptionsMenu, &MEO_NULL, Link );
 static MenuEntry_t *MEL_OPTIONS[] = {
 #ifndef EDUKE32_SIMPLE_MENU
     &ME_OPTIONS_GAMESETUP,
@@ -838,8 +840,9 @@ static MenuEntry_t *MEL_OPTIONS[] = {
 #endif
 #ifdef EDUKE32_SIMPLE_MENU
     &ME_GAMESETUP_SAVESETUP,
-    &ME_OPTIONS_CHEATS
+    &ME_OPTIONS_CHEATS,
 #endif
+    &ME_OPTIONS_IMPORT,
 };
 
 static MenuEntry_t *MEL_CONTROLS[] = {
@@ -1484,6 +1487,7 @@ static char const *MEOSN_PLAYER_SKIN[NNB_SKIN_MAX + 1];
 static MenuOptionSet_t MEOS_PLAYER_SKIN = MAKE_MENUOPTIONSET( MEOSN_PLAYER_SKIN, NULL, 0x2 );
 static MenuOption_t MEO_PLAYER_SKIN = MAKE_MENUOPTION( &MF_Bluefont, &MEOS_PLAYER_SKIN, &playerPack );
 static MenuEntry_t ME_PLAYER_SKIN = MAKE_MENUENTRY( "Skin", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_PLAYER_SKIN, Option );
+static MenuEntry_t ME_PLAYER_IMPORT = MAKE_MENUENTRY( "Import skin", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_NULL, Link );
 static MenuEntry_t ME_PLAYER_TEMPLATE = MAKE_MENUENTRY( "Create skin", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_NULL, Link );
 static char const *MEOSN_PLAYER_TEAM[] = { "Blue", "Red", "Green", "Gray", };
 static MenuOptionSet_t MEOS_PLAYER_TEAM = MAKE_MENUOPTIONSET( MEOSN_PLAYER_TEAM, NULL, 0x2 );
@@ -1502,6 +1506,7 @@ static MenuEntry_t *MEL_PLAYER[] = {
     &ME_PLAYER_TEAM,
     &ME_PLAYER_SKIN,
     &ME_PLAYER_TEMPLATE,
+    &ME_PLAYER_IMPORT,
 #ifndef EDUKE32_SIMPLE_MENU
     &ME_Space8_Bluefont,
     &ME_PLAYER_MACROS,
@@ -2273,6 +2278,7 @@ static void Menu_Pre(MenuID_t cm)
         for (i = 0; i < MEOS_PLAYER_SKIN.numOptions; ++i)
             MEOSN_PLAYER_SKIN[i] = NNB_SkinAt(i).label;
         ME_PLAYER_TEMPLATE.name = NNB_SkinTemplateLabel();
+        ME_PLAYER_IMPORT.name = NNB_ImportLabel(true);
         playerPack = NNB_SkinIndex();
         break;
     case MENU_MAIN_INGAME:
@@ -2715,8 +2721,12 @@ static void Menu_PreDraw(MenuID_t cm, MenuEntry_t *entry, const vec2_t origin)
         rotatesprite_fs(origin.x + (MENU_MARGIN_CENTER<<16), origin.y+(100<<16),32768L,0,CDPLAYER,16,0,10);
         break;
 
+    case MENU_OPTIONS:
+        mgametextcenter(origin.x, origin.y + (184<<16), NNB_DropHint(false));
+        break;
     case MENU_PLAYER:
     {
+        mgametextcenter(origin.x, origin.y + (184<<16), NNB_DropHint(true));
         int const tile = NNB_SkinPreview((int32_t)totalclock >> 4);
         if (tile >= 0 && tilesiz[tile].y)
             rotatesprite_fs(origin.x + (268<<16), origin.y + (70<<16), (56<<16) / tilesiz[tile].y, 0, tile, 0, 0, 10);
@@ -4291,6 +4301,10 @@ static void Menu_EntryLinkActivate(MenuEntry_t *entry)
 
         Menu_RefreshSoundProperties();
     }
+    else if (entry == &ME_OPTIONS_IMPORT)
+        NNB_PickImport(false);
+    else if (entry == &ME_PLAYER_IMPORT)
+        NNB_PickImport(true);
     else if (entry == &ME_PLAYER_TEMPLATE)
         NNB_SkinTemplate();
     else if (entry == &ME_SAVESETUP_CLEANUP)
@@ -8213,6 +8227,9 @@ void M_DisplayMenus(void)
 
     if (!(g_player[myconnectindex].ps->gm&MODE_GAME))
         totalclocklock = totalclock;
+
+    if (NNB_StartInSettings())
+        Menu_Change(MENU_OPTIONS);
 
     if (!Menu_IsTextInput(m_currentMenu) && KB_KeyPressed(sc_Q))
         Menu_AnimateChange(MENU_QUIT, MA_Advance);

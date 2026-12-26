@@ -3,6 +3,7 @@
 #include "build.h"
 #include "baselayer.h"
 #include "nnbvideomode.h"
+#include "nnbimport.h"
 #include "sdl_inc.h"
 #include "keyboard.h"
 #include "control.h"
@@ -183,7 +184,7 @@ struct Position
     int row = 0, top = 0;
 };
 
-enum { firstRow = 77, spacing = 13, visible = 8, margin = 30 };
+enum { firstRow = 74, spacing = 12, visible = 9, margin = 30 };
 
 Text number(int value) { return std::to_string(value); }
 // Classic FONT2 has no percent or slash glyph.
@@ -345,6 +346,7 @@ void Settings::build()
             pendingClick = 0;
             KB_ClearLastScanCode();
         });
+        button("Load config", [] { NNB_PickImport(false); });
         break;
     case Page::Game:
         title = "Game and HUD";
@@ -888,7 +890,9 @@ void Settings::draw()
     {
         drawText("Back", 15, 185, 53, -1, true);
         char const *hint = rows[pos.row].link ? "Enter to select" : "Arrows to change";
-        if (pos.page == Page::Bindings)
+        if (pos.page == Page::Home)
+            hint = NNB_DropHint(false);
+        else if (pos.page == Page::Bindings)
             hint = "Tab slot  Enter bind  Del clear";
         else if (pos.page == Page::Video && !rows[pos.row].link)
             hint = "Select apply to save";

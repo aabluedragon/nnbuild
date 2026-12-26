@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "sequence.h"
 #include "menu.h"
 #include "nnbskin.h"
+#include "nnbimport.h"
 #include "nnbnet.h"
 #include "kexmenu.h"
 #include "settings.h"
@@ -1732,21 +1733,25 @@ void menu_Multiplayer()
         Bsnprintf(name, sizeof(name), "Name  %s", ExNet_PlayerName());
         char pack[32];
         Bsnprintf(pack, sizeof(pack), "Skin  %s", NNB_SkinAt(NNB_SkinIndex()).label);
-        const char *options[6];
+        const char *options[7];
         int actions = 0;
         options[actions++] = name;
         if (!online)
-        {
             options[actions++] = "Join by address";
+        int const skinRow = actions;
+        options[actions++] = pack;
+        int const importRow = actions;
+        options[actions++] = NNB_ImportLabel(true);
+        int const createRow = actions;
+        options[actions++] = NNB_SkinTemplateLabel();
+        int const refreshRow = actions;
+        if (!online)
+        {
             options[actions++] = "Refresh server list";
 #ifndef __EMSCRIPTEN__
             options[actions++] = "Host a match";
 #endif
         }
-        int const skinRow = actions;
-        options[actions++] = pack;
-        int const createRow = actions;
-        options[actions++] = NNB_SkinTemplateLabel();
         int const width = tilesiz[kMenuBlankTitleTile].x - 16;
         int const rows = actions + count;
         if (entry == browse)
@@ -1764,13 +1769,13 @@ void menu_Multiplayer()
             overwritesprite(233, markerY, kMenuCursorTile, 0, 10, kPalNormal);
             if (*notice)
                 NetworkMenuText(184, notice, 306);
+            else if (selected == 0 || (selected >= skinRow && selected <= createRow))
+                NetworkMenuText(184, NNB_DropHint(true), 306);
             else if (!online && count == 0)
                 NetworkMenuText(184, querying ? "Looking for servers..." :
                                 failed ? "Lobby unavailable. Try refresh." : "No servers listed", 306);
             else if (selected >= actions)
                 PrintMenuField(184, width, ExNet_MenuServer(selected - actions, true));
-            else if (online)
-                NetworkMenuText(184, "Esc to return", 306);
             else
             {
                 char summary[32];
@@ -1794,7 +1799,9 @@ void menu_Multiplayer()
                 KB_ClearKeysDown();
                 KB_FlushKeyboardQueue();
                 notice = "";
-                if (selected == createRow)
+                if (selected == importRow)
+                    NNB_PickImport(true);
+                else if (selected == createRow)
                     NNB_SkinTemplate();
                 else if (selected == skinRow)
                 {
@@ -1806,7 +1813,7 @@ void menu_Multiplayer()
                     entry = selected == 0 ? nickname : address;
                     field[0] = 0;
                 }
-                else if (selected == 2)
+                else if (!online && selected == refreshRow)
                 {
                     count = 0;
                     querying = true;
@@ -1860,6 +1867,8 @@ int menu_Menu(int bInLevelMenus)
 #ifdef __EMSCRIPTEN__
     WebMenuScope menu;
 #endif
+    if (!bInLevelMenus && NNB_StartInSettings())
+        PS_SettingsMenu();
     // NNBuild: when the Nightdive remaster's data is mounted (-kex), draw
     // its menu instead of the classic one. Same return codes either way.
     if (KexMenu_Available())

@@ -18,6 +18,8 @@
  *   down:<Name>    press a key and keep it down (until up:<Name>), for
  *   up:<Name>      example to take a screenshot (key:F12) while it is held
  *   mouse:<x>:<seconds>   the mouse moved sideways, <x> counts a second
+ *   drop:<path>           a file dropped on the game window
+ *   pointer:<x>:<y>:<action> move, down or up at window coordinates
  *   waitview              wait for the first NNB_VIEWTRACE write, or the
  *                         other player's trace given by NNB_TEST_WAITVIEW
  *   type:<text>    letters, digits and . : [ ] - _ ! (a space: key:Space)
@@ -194,6 +196,31 @@ static void *run(void *unused)
             if (!path) path = getenv("NNB_VIEWTRACE");
             while (path && access(path, F_OK) != 0)
                 usleep(10000);
+        }
+        else if (!strncmp(step, "drop:", 5)) {
+            SDL_Event e = {0};
+            e.type = SDL_DROPFILE;
+            e.drop.file = SDL_strdup(step + 5);
+            if (SDL_PushEvent(&e) != 1) SDL_free(e.drop.file);
+        }
+        else if (!strncmp(step, "pointer:", 8)) {
+            int x, y;
+            char action[8];
+            if (sscanf(step + 8, "%d:%d:%7s", &x, &y, action) != 3) continue;
+            SDL_Event e = {0};
+            e.type = SDL_MOUSEMOTION;
+            e.motion.x = x;
+            e.motion.y = y;
+            SDL_PushEvent(&e);
+            if (!strcmp(action, "move")) continue;
+            memset(&e, 0, sizeof(e));
+            int down = !strcmp(action, "down");
+            e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
+            e.button.x = x;
+            e.button.y = y;
+            e.button.button = SDL_BUTTON_LEFT;
+            e.button.state = down ? SDL_PRESSED : SDL_RELEASED;
+            SDL_PushEvent(&e);
         }
         else if (!strncmp(step, "type:", 5))
             for (const char *p = step + 5; *p; p++) type_char(*p);

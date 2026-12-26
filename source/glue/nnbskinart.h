@@ -126,24 +126,30 @@ struct Sheet
         return out.str();
     }
 
-    // The converter accepts only a fixed-size, uncompressed 24-bit sheet.
+    // Editors can also save the RGB sheet top-down or with a fourth byte.
     // Avoid loading an arbitrary image or allocating from file dimensions.
     bool load(std::istream &in)
     {
         using namespace nnbzip;
         uint8_t h[54];
         if (!in.read((char *)h, sizeof(h)) || get16(h) != 0x4d42 || get32(h+14) < 40 ||
-            get32(h+18) != sheetWidth || get32(h+22) != sheetHeight || get16(h+26) != 1 ||
-            get16(h+28) != 24 || get32(h+30) || get32(h+10) < 54 || get32(h+10) > 65536)
+            get32(h+18) != sheetWidth || get16(h+26) != 1 || get32(h+30) ||
+            get32(h+10) < 14 || get32(h+14) > get32(h+10)-14 || get32(h+10) > 65536)
             return false;
+        int32_t const rows = int32_t(get32(h+22));
+        int const bits = get16(h+28);
+        if ((rows != sheetHeight && rows != -sheetHeight) || (bits != 24 && bits != 32))
+            return false;
+        int const stride = bits/8;
         in.seekg(get32(h+10));
-        for (int y = sheetHeight-1; y >= 0; --y)
+        for (int line = 0; line < sheetHeight; ++line)
         {
-            uint8_t row[sheetWidth*3];
-            if (!in.read((char *)row, sizeof(row)))
+            int const y = rows > 0 ? sheetHeight-1-line : line;
+            uint8_t row[sheetWidth*4];
+            if (!in.read((char *)row, sheetWidth*stride))
                 return false;
             for (int x = 0; x < sheetWidth; ++x)
-                rgb[index(x, y)] = get16(row+x*3) | (uint32_t(row[x*3+2]) << 16);
+                rgb[index(x, y)] = get16(row+x*stride) | (uint32_t(row[x*stride+2]) << 16);
         }
         return true;
     }

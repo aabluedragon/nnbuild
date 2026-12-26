@@ -32,6 +32,9 @@ void NNB_RequestSkin(char const *name);
 void NNB_ApplyRequestedSkin();
 void NNB_ChooseSkin(char const *name);
 bool artCrossplaySkinArtName(char const *path, char *out, size_t room);
+uint32_t artCrossplaySkinBufferKey(char const *data, int32_t size, char const *artFile, int16_t sourceTile);
+// Local, explicit user action. Returns a diagnostic on failure, nullptr on success.
+char const *NNB_ImportSkin(char const *path, char const *filename);
 int NNB_SkinCount();
 nnb_skin_t const &NNB_SkinAt(int index);
 int NNB_SkinIndex();

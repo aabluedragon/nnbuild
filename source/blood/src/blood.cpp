@@ -55,6 +55,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "loadsave.h"
 #include "menu.h"
 #include "nnbskin.h"
+#include "nnbimport.h"
 #include "mirrors.h"
 #include "music.h"
 #include "nnbjs.h"
@@ -2899,6 +2900,8 @@ RESTART:
         gGameMenuMgr.Push(&menuMain, -1);
         if (gGameOptions.nGameType != kGameTypeSinglePlayer)
             gGameMenuMgr.Push(&menuNetStart, 1);
+        else if (NNB_StartInSettings())
+            gGameMenuMgr.Push(&menuOptions, -1);
         else if (gSetup.firstlaunch)
             gGameMenuMgr.Push(&menuFirstLaunch, -1);
     }

@@ -29,6 +29,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "osd.h"
 #include "osdcmds.h"
 #include "nnbskin.h"
+#include "nnbimport.h"
 #include "nnbvideomode.h"
 #include "nnblobby.h"
 #include "config.h"
@@ -1899,6 +1900,8 @@ void M_DisplayMenus(void)
         if (!nnbMenuEnvDone)
         {
             nnbMenuEnvDone = true;
+            if (NNB_StartInSettings())
+                ChangeToMenu(202);
             if (char const *const want = getenv("NNB_MENU"))
                 if (*want)
                     ChangeToMenu(atoi(want));
@@ -2498,6 +2501,7 @@ void M_DisplayMenus(void)
                     "Multiplayer macros",
                     "-",
                     NNB_SkinTemplateLabel(),
+                    NNB_ImportLabel(true),
                     NULL
                 };
 
@@ -2680,6 +2684,10 @@ void M_DisplayMenus(void)
                             if (x == io)
                                 NNB_SkinTemplate();
                             break;
+                        case 10:
+                            if (x == io)
+                                NNB_PickImport(true);
+                            break;
 
                         default:
                             break;
@@ -2809,6 +2817,7 @@ void M_DisplayMenus(void)
                 }
             }
 
+            mgametext(160, 181, NNB_DropHint(true), 0, 2+8+16);
             break;
         }
 
@@ -4852,10 +4861,10 @@ cheat_for_port_credits2:
         {
             Menu_DrawTopBarTitle(19, "OPTIONS", 24);
 
-            c = 50;
+            c = 42;
 
             onbar = 0;
-            x = M_Probe(160,c,18,7);
+            x = M_Probe(160,c,18,8);
 
             last_twoohtwo = probey;
 
@@ -4892,6 +4901,9 @@ cheat_for_port_credits2:
                 if (x==6 && !CONTROL_JoyPresent) break;
                 ChangeToMenu(204+x-4);
                 break;
+            case 7:
+                NNB_PickImport(false);
+                break;
             }
 
             menutext(160,c,                  MENUHIGHLIGHT(0),0,"GAME SETUP");
@@ -4901,6 +4913,8 @@ cheat_for_port_credits2:
             menutext(160,c+18+18+18+18,      MENUHIGHLIGHT(4),0,"KEYBOARD SETUP");
             menutext(160,c+18+18+18+18+18,   MENUHIGHLIGHT(5),0,"MOUSE SETUP");
             menutext(160,c+18+18+18+18+18+18,MENUHIGHLIGHT(6),CONTROL_JoyPresent==0,"JOYSTICK SETUP");
+            menutext(160,c+18*7,MENUHIGHLIGHT(7),0,"LOAD CONFIG");
+            mgametext(160, 187, NNB_DropHint(false), 0, 2+8+16);
             break;
         }
 

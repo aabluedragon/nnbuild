@@ -2,6 +2,7 @@
 // player sprite nor the simulation ever sees a generated skin tile.
 #include "compat.h"
 #include "nnbskin.h"
+#include "nnbimport.h"
 #include "log.h"
 #include "osd.h"
 #include "timer.h"
@@ -11,19 +12,6 @@ char nnb_customSkin[NNB_SKIN_NAME] = "default";
 static nnb_skin_t skins[NNB_SKIN_MAX + 1];
 static int skinCount = -1;
 static nnb_skinwire_t roster;
-
-#ifdef __EMSCRIPTEN__
-#include <emscripten.h>
-// The browser stages one file outside the saved game directory. Validate it
-// with the same reader as the native menu before saving anything to IndexedDB.
-extern "C" EMSCRIPTEN_KEEPALIVE int nnb_web_check_skin(int zipped)
-{
-    char name[BMAX_PATH];
-    if (zipped && !artCrossplaySkinArtName("/skin-check", name, sizeof(name)))
-        return 0;
-    return artCrossplayCustomPlayerArtKey(zipped ? "/skin-check" : "/", zipped ? name : "skin-check", 1094) != 0;
-}
-#endif
 
 // ART player packs use Shadow Warrior's 5-direction layout. The games
 // supply the pose and reference height, independent of their tile IDs.
@@ -222,6 +210,7 @@ void NNB_RequestSkin(char const *name) { requestedSkin = name; }
 
 void NNB_ApplyRequestedSkin()
 {
+    NNB_ImportsReady();
     // Profile scripts can restore both a native appearance and a pack.
     // Apply launch arguments only once, after those settings are read.
     if (requestedSkin)

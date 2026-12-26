@@ -25,6 +25,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 //-------------------------------------------------------------------------
 #include "build.h"
 #include "nnbskin.h"
+#include "nnbimport.h"
 #include "osd.h"
 #include "nnbvideomode.h"
 
@@ -379,6 +380,18 @@ MenuItem advancedmouse_i[] =
 };
 MenuGroup mouseadvancedgroup = {65, 5, "^Adv'd Mouse", advancedmouse_i, pic_newgametitl, 0, m_defshade, NULL, NULL, 0};
 
+static SWBOOL MNU_ImportConfig()
+{
+    NNB_PickImport(false);
+    return TRUE;
+}
+
+static SWBOOL MNU_ImportSkin()
+{
+    NNB_PickImport(true);
+    return TRUE;
+}
+
 MenuItem inputsetup_i[] =
 {
     {DefLayer(0, "Keys Setup", &keysetupgroup),OPT_XS,                 OPT_LINE(0),1,m_defshade,0,NULL,NULL,NULL},
@@ -388,6 +401,7 @@ MenuItem inputsetup_i[] =
     {DefLayer(0, "Advanced Mouse Setup", &mouseadvancedgroup),OPT_XS,  OPT_LINE(5),1,m_defshade,0,NULL,NULL,NULL},
     {DefOption(0, "Apply Modern Defaults"), OPT_XS,                    OPT_LINE(7),1,m_defshade,0,MNU_LoadModernDefaults,NULL,NULL},
     {DefOption(0, "Apply Classic Defaults"), OPT_XS,                   OPT_LINE(8),1,m_defshade,0,MNU_LoadClassicDefaults,NULL,NULL},
+    {DefOption(0, "Load config"), OPT_XS, OPT_LINE(10), 1, m_defshade, 0, MNU_ImportConfig, NULL, NULL},
     {DefNone}
 };
 MenuGroup inputsetupgroup = {65, 5, "^Input Setup", inputsetup_i, pic_newgametitl, 0, m_defshade, NULL,NULL, 0};
@@ -406,6 +420,7 @@ MenuItem playersetup_i[] =
     {DefSlider(sldr_playerskin, 0, "Skin"), OPT_XS, OPT_LINE(4), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE, OPT_LINE(4), 0, m_defshade, 0, NULL, NULL, NULL},
     {DefOption(KEYSC_C, "Create skin"), OPT_XS, OPT_LINE(7), 1, m_defshade, 0, MNU_CreateSkin, NULL, NULL},
+    {DefOption(0, "Import skin"), OPT_XS, OPT_LINE(9), 1, m_defshade, 0, MNU_ImportSkin, NULL, NULL},
     {DefNone}
 };
 
@@ -5109,6 +5124,10 @@ MNU_DrawMenuContents(void)
                         MenuTextShade = MENU_SHADE_INACTIVE;
                     if (item->custom == MNU_CreateSkin)
                         item->text = NNB_SkinTemplateLabel();
+                    else if (item->custom == MNU_ImportSkin)
+                        item->text = NNB_ImportLabel(true);
+                    else if (item->custom == MNU_ImportConfig)
+                        item->text = NNB_ImportLabel(false);
                     MNU_DrawString(item->x, item->y, item->text, MenuTextShade, 16);
                     MenuTextShade = MENU_SHADE_DEFAULT;
                 }
@@ -5146,6 +5165,10 @@ MNU_DrawMenu(void)
     if (currentmenu->items || currentmenu->titlepic)
     {
         MNU_DrawMenuContents();
+        if (currentmenu == &playersetupgroup)
+            MNU_DrawString(OPT_XS, 160, NNB_DropHint(true), 1, 16);
+        else if (currentmenu == &optiongroup || currentmenu == &inputsetupgroup)
+            MNU_DrawString(OPT_XS, 191, NNB_DropHint(false), 1, 16);
     }
     MNU_DrawPointer();
 }
@@ -5267,6 +5290,12 @@ SetupMenu(void)
     // menus
     {
         MNU_SetupMenu();
+        if (currentmenu == &maingroup && NNB_StartInSettings())
+        {
+            MNU_PushGroup(&optiongroup);
+            MNU_ItemPreProcess(currentmenu);
+            MNU_SetupGroup();
+        }
 
         // Clear the previous ESC key press
         KEY_PRESSED(KEYSC_ESC) = FALSE;

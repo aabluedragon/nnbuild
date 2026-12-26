@@ -724,6 +724,30 @@ void CONFIG_SetupJoystick(void)
 
 int32_t CONFIG_ReadSetup(void)
 {
+    NNB_SetProfileHandler([](nnb_profile_t const &settings) {
+        return CONTROL_ApplyProfile(settings, {
+            KeyboardKeys, ARRAY_SIZE(KeyboardKeys), gamefunc_Show_Console,
+            CONFIG_FunctionNameToNum, CONFIG_AnalogNameToNum, nullptr,
+            [](bool mouse, int i, int side, int value) {
+                if (mouse) (side ? MouseButtonsClicked : MouseButtons)[i] = value;
+                else (side ? JoystickButtonsClicked : JoystickButtons)[i] = value;
+            },
+            JoystickDigitalAxes, JoystickAnalogAxes, JoystickAnalogScale, JoystickAnalogInvert,
+            JoystickAnalogDead, JoystickAnalogSaturate, nullptr,
+            [](char const *key, char const *value) {
+                if (!Bstrcmp(key, "cl_autorun")) gs.AutoRun = !!atoi(value);
+                else if (!Bstrcmp(key, "cl_autoaim")) gs.AutoAim = !!atoi(value);
+                else if (!Bstrcmp(key, "in_mouseflip")) gs.MouseInvert = !!atoi(value);
+                else if (!Bstrcmp(key, "crosshair")) gs.Crosshair = !!atoi(value);
+                else
+                {
+                    if (!Bstrcmp(key, "sensitivity")) gs.MouseSpeed = (int)(atof(value) * 8192.);
+                    return NNB_ApplyPlayerSetting(key, value);
+                }
+                return true;
+            }, MouseAnalogScale
+        });
+    });
     int32_t dummy;
 
     char waveformtrackname[MAXWAVEFORMTRACKLENGTH] = {0};

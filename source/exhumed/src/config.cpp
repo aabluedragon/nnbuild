@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "_control.h"
 #include "build.h"
 #include "osdcontrols.h"
+#include "nnbnet.h"
 #include "cache1d.h"
 #include "keyboard.h"
 #include "control.h"
@@ -694,6 +695,22 @@ char g_exMenuName[11];
 
 int CONFIG_ReadSetup()
 {
+    NNB_SetProfileHandler([](nnb_profile_t const &settings) {
+        return CONTROL_ApplyProfile(settings, {
+            KeyboardKeys, ARRAY_SIZE(KeyboardKeys), gamefunc_Show_Console,
+            CONFIG_FunctionNameToNum, CONFIG_AnalogNameToNum, CONFIG_MapKey,
+            [](bool mouse, int i, int side, int value) {
+                (mouse ? MouseFunctions[i][side] : JoystickFunctions[i][side]) = value;
+            },
+            JoystickDigitalFunctions, JoystickAnalogueAxes, JoystickAnalogueScale,
+            JoystickAnalogueInvert, JoystickAnalogueDead, JoystickAnalogueSaturate,
+            nullptr, [](char const *key, char const *value) {
+                if (Bstrcmp(key, "name")) return NNB_ApplyPlayerSetting(key, value);
+                ExNet_MenuName(value);
+                return true;
+            }
+        });
+    });
     //char tempbuf[1024];
 
     CONTROL_ClearAssignments();

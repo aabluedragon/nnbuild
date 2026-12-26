@@ -783,6 +783,17 @@ void CONFIG_GenerateGUID(char *out)
 */
 int32_t CONFIG_ReadSetup(void)
 {
+    NNB_SetProfileHandler([](nnb_profile_t const &settings) {
+        return CONTROL_ApplyProfile(settings, {
+            ud.config.KeyboardKeys, ARRAY_SIZE(ud.config.KeyboardKeys), gamefunc_Show_Console,
+            CONFIG_FunctionNameToNum, CONFIG_AnalogNameToNum, CONFIG_MapKey,
+            [](bool mouse, int i, int side, int value) {
+                (mouse ? ud.config.MouseFunctions[i][side] : ud.config.JoystickFunctions[i][side]) = value;
+            },
+            ud.config.JoystickDigitalFunctions, ud.config.JoystickAnalogueAxes, ud.config.JoystickAnalogueScale,
+            ud.config.JoystickAnalogueInvert, ud.config.JoystickAnalogueDead, ud.config.JoystickAnalogueSaturate
+        });
+    });
     int32_t dummy, i = 0;
     char commmacro[] = "CommbatMacro# ";
     char tempbuf[1024];

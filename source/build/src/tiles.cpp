@@ -3120,6 +3120,16 @@ int16_t artCrossplayLoadCustomPlayerTile(uint32_t skinKey, char const *container
     return destBase;
 }
 
+uint32_t artCrossplaySkinBufferKey(char const *data, int32_t size, char const *artFile, int16_t sourceTile)
+{
+    artBufferView art;
+    if (!data || !artFile || !art.open(data, size, sourceTile) || !art.validSkin(sourceTile))
+        return 0;
+    uint32_t key = Bcrc32(data, size, 0);
+    key = Bcrc32(artFile, Bstrlen(artFile), key);
+    return key ? key : 1;
+}
+
 uint32_t artCrossplayCustomPlayerArtKey(char const *containerPath, char const *artFile, int16_t sourceTile)
 {
     if (!containerPath || !containerPath[0] || !artFile || !artFile[0] || (unsigned)sourceTile >= MAXUSERTILES)
@@ -3133,17 +3143,9 @@ uint32_t artCrossplayCustomPlayerArtKey(char const *containerPath, char const *a
         return 0;
     }
 
-    artBufferView art;
-    if (!art.open(data, size, sourceTile) || !art.validSkin(sourceTile))
-    {
-        Xfree(data);
-        return 0;
-    }
-
-    uint32_t key = Bcrc32(data, size, 0);
-    key = Bcrc32(artFile, Bstrlen(artFile), key);
+    uint32_t const key = artCrossplaySkinBufferKey(data, size, artFile, sourceTile);
     Xfree(data);
-    return key ? key : 1;
+    return key;
 }
 
 // Claims a blank tile of the given size for the caller to render into, and marks

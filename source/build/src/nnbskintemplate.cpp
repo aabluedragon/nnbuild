@@ -2,7 +2,7 @@
 #include "compat.h"
 #include "nnbskin.h"
 #include "../../glue/nnbskinart.h"
-#include "miniz.h"
+#include "../../glue/nnbzipread.h"
 #include "log.h"
 #include "timer.h"
 #include <cerrno>
@@ -35,7 +35,10 @@ char const instructions[] =
     " 1134-1159   spare\r\n"
     " 1160        defeated\r\n"
     "\r\n"
-    "Keep this folder at skins/NAME. From the directory containing skins/ run\r\n"
+    "Choose Import skin in multiplayer player settings or drop the edited\r\n"
+    "Sprites.bmp or the ZIP containing it into the game window. The sheet\r\n"
+    "takes priority over the old ART. Each changed version gets a new name.\r\n"
+    "To build a pack manually, keep this folder at skins/NAME and run\r\n"
     "nnbuild --skin-pack NAME to build skins/NAME.zip from the edited sheet.\r\n"
     "Move any previous ZIP aside first. Restart to load the new version.\r\n"
     "Alternatively, edit the ART directly in a Build art editor. In that case\r\n"
@@ -211,4 +214,152 @@ bool NNB_SkinTemplate(char const *requested, bool live, bool pack)
     Bsnprintf(result, sizeof(result), "Made %.12s", name.c_str());
     resultTime = timerGetTicks();
     return true;
+}
+
+namespace {
+
+constexpr uint32_t maxSkinBytes = 16u * 1024 * 1024;
+
+std::string skinBase(std::string const &path)
+{
+    size_t const slash = path.find_last_of("/\\");
+    return path.substr(slash == std::string::npos ? 0 : slash + 1);
+}
+
+std::string skinStem(std::string const &filename)
+{
+    auto name = skinBase(filename);
+    name = name.substr(0, name.find_last_of('.'));
+    for (char &c : name)
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              c == '-' || c == '_' || c == ' '))
+            c = '_';
+    name = name.substr(0, NNB_SKIN_NAME - 1);
+    name.erase(0, name.find_first_not_of(' '));
+    name.erase(name.find_last_not_of(' ') + 1);
+    return validName(name.c_str()) && nnbzip::validPath(name) ? name : "PlayerSkin";
+}
+
+// Read only skin data. No archive paths, scripts or other files are installed.
+// An edited template normally still contains the original, now stale ART.
+char const *readSkin(std::ifstream &input, std::string const &filename, std::string &sheet, File &art, std::string &palette)
+{
+    auto const dot = filename.find_last_of('.');
+    auto const ext = dot == std::string::npos ? "" : nnbzip::lowerPath(filename.substr(dot));
+    input.seekg(0, std::ios::end);
+    auto const length = input.tellg();
+    if (length <= 0 || length > maxSkinBytes)
+        return "Choose a nonempty skin up to 16 MB.";
+    input.seekg(0);
+    if (ext == ".bmp" || ext == ".art")
+    {
+        std::string &dst = ext == ".bmp" ? sheet : art.data;
+        dst.resize((size_t)length);
+        if (!input.read(&dst[0], length))
+            return "Could not read the skin.";
+        art.name = skinBase(filename);
+        if (!nnbzip::validPath(art.name) || art.name[0] == '.')
+            art.name = skinStem(filename) + ".ART";
+        return nullptr;
+    }
+    if (ext != ".zip")
+        return "Choose Sprites.bmp, a player ART or a skin ZIP.";
+
+    std::vector<nnbzip::ArchiveEntry> entries;
+    uint32_t central;
+    if (!nnbzip::readDirectory(input, entries, central, 2 * maxSkinBytes, 256))
+        return "Invalid or oversized skin ZIP. Use a standard, unencrypted ZIP.";
+    for (auto const &entry : entries)
+    {
+        if (entry.directory) continue;
+        auto const base = skinBase(entry.name);
+        if (base[0] == '.' || entry.name.find("__MACOSX/") == 0) continue;
+        auto const lower = nnbzip::lowerPath(base);
+        bool const isArt = lower.size() > 4 && lower.compare(lower.size() - 4, 4, ".art") == 0;
+        std::string *dst = isArt ? &art.data : lower == "sprites.bmp" ? &sheet :
+                           lower == "palette.dat" ? &palette : nullptr;
+        if (!dst) continue;
+        if (!dst->empty()) return "Keep just one player skin in each ZIP.";
+        if (!entry.bytes || entry.bytes > (isArt ? maxSkinBytes : 2u * 1024 * 1024))
+            return "Invalid skin file size in ZIP.";
+        std::ostringstream bytes;
+        if (!nnbzip::extract(input, bytes, entry, central))
+            return "Cannot read the ZIP. Check the file and try again.";
+        *dst = bytes.str();
+        if (isArt) art.name = base;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+char const *NNB_ImportSkin(char const *path, char const *filename)
+{
+    std::ifstream input(path, std::ios::binary);
+    if (!input) return "Cannot open that skin file.";
+    File art;
+    std::string bitmap, palette;
+    if (auto const error = readSkin(input, filename, bitmap, art, palette))
+        return error;
+    if (!bitmap.empty())
+    {
+        nnbskinart::Sheet sheet;
+        std::istringstream bytes(bitmap);
+        if (!sheet.load(bytes))
+            return "Use a 624 x 576 uncompressed 24-bit or 32-bit BMP.";
+        if (!sheet.compile(art.data, palette))
+            return "Use 1 to 255 colors plus magenta for transparency.";
+        // Editing only a color can leave the indexed pixel bytes unchanged.
+        // Include the palette in the wire identity and keep that identity
+        // independent of local filename collisions on another player's PC.
+        char internal[32];
+        Bsnprintf(internal, sizeof(internal), "Skin-%08x.ART", (unsigned)mz_crc32(0, (unsigned char const *)palette.data(), palette.size()));
+        art.name = internal;
+    }
+    if (art.data.empty())
+        return "Skin ZIP needs Sprites.bmp or a player ART.";
+    if (!palette.empty() && palette.size() < 768)
+        return "Incomplete skin palette.";
+    uint32_t const key = artCrossplaySkinBufferKey(art.data.data(), (int32_t)art.data.size(), art.name.c_str(), 1094);
+    if (!key) return "Invalid player ART. It must include standing tile 1094.";
+
+    for (int i = 1; i <= NNB_SkinCount(); ++i)
+        if (NNB_SkinAt(i).key == key)
+        {
+            NNB_SelectSkin(i);
+            return nullptr;
+        }
+    if (NNB_SkinCount() >= NNB_SKIN_MAX)
+        return "All 64 skin slots are in use. Remove a pack and restart first.";
+
+    auto const stem = skinStem(filename);
+    std::string name, dest;
+    if (Bmkdir("skins", 0755) != 0 && errno != EEXIST)
+        return "Cannot create the skins folder.";
+    for (int i = 1; i <= NNB_SKIN_MAX + 1; ++i)
+    {
+        std::string const suffix = i == 1 ? "" : "-" + std::to_string(i);
+        name = stem.substr(0, NNB_SKIN_NAME - 1 - suffix.size()) + suffix;
+        dest = "skins/" + name + ".zip";
+        struct Bstat info;
+        if (!installed(name.c_str()) && Bstat(dest.c_str(), &info) && Bstat(("skins/" + name).c_str(), &info))
+            break;
+        dest.clear();
+    }
+    if (dest.empty()) return "Choose another skin name.";
+
+    std::vector<File> files;
+    files.push_back(std::move(art));
+    if (!palette.empty()) files.push_back({"PALETTE.DAT", std::move(palette)});
+    auto const data = archive(files);
+    if (data.empty() || !saveNew(dest, data))
+        return "Could not save the skin. Check its size and folder permissions.";
+    int const index = NNB_AddSkinTemplate(name.c_str(), false);
+    if (index <= 0)
+    {
+        std::remove(dest.c_str());
+        return "Could not load the saved skin.";
+    }
+    NNB_SelectSkin(index);
+    return nullptr;
 }

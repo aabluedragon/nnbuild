@@ -14,7 +14,7 @@ function fixture(override = {}) {
     let checks = 0, reloads = 0, saves = 0, settings = 0;
     function element() {
         return {
-            children: [], hidden: true, textContent: '', setAttribute() {},
+            classList: { toggle() {} }, children: [], hidden: true, textContent: '', setAttribute() {},
             click() { downloads.push({name: this.download, blob: this.href}); },
             append(child) { this.children.push(child); },
             replaceChildren() { this.children = []; },
@@ -25,7 +25,7 @@ function fixture(override = {}) {
         return elements.get(id);
     };
     const context = vm.createContext({
-        $, TextDecoder, HOME: '/profile', persistent: true, started: true, stopped: false, restarting: false,
+        $, TextDecoder, clearTimeout() {}, window: { addEventListener() {} }, HOME: '/profile', persistent: true, started: true, stopped: false, restarting: false,
         Blob, URL: { createObjectURL(blob) { return blob; }, revokeObjectURL() {} },
         setTimeout(callback) { callback(); },
         demoUrl: '', game: { program: 'nnbuild' }, document: { createElement: element },
@@ -37,9 +37,12 @@ function fixture(override = {}) {
                 readFile: path => files.get(path),
                 writeFile: (path, data) => files.set(path, data), mkdirTree() {},
             },
-            _nnb_web_check_skin(zipped) {
+            _nnb_web_stage_import() {
                 ++checks;
-                return files.get('/skin-check')[0] === (zipped ? 80 : 1);
+                const name = files.get('/nnb-import-name'), data = files.get('/nnb-import');
+                const valid = data[0] === (/\.zip$/i.test(name) ? 80 : 1);
+                if (valid) files.set('/profile/skins/' + name.replace(/\.art$/i, '.zip'), data);
+                this.nnbImportResult(valid ? 'Selected' : 'Could not read pack', !valid);
             },
             _nnb_web_save_settings() { ++settings; },
         },
@@ -52,7 +55,7 @@ function fixture(override = {}) {
         target.files = [new File([bytes], name)];
         return target.onchange({target});
     }
-    return { $, files, pick, downloads, exportSkin: context.Module.nnbSkinExport,
+    return { $, files, pick, downloads, queue: context.Module.nnbQueueFiles, exportSkin: context.Module.nnbSkinExport,
         counts: () => ({ checks, saves, settings, reloads }) };
 }
 
@@ -77,7 +80,7 @@ test('install and remove local packs without automatically interrupting a match'
     assert.equal($('skinpacks').hidden, false);
     await pick('Test pack.zip', Uint8Array.of(80, 75));
     await pick('Second.ART', Uint8Array.of(1));
-    assert.deepEqual([...files.keys()], ['/profile/skins/Test pack.zip', '/profile/skins/Second.ART']);
+    assert.deepEqual([...files.keys()], ['/profile/skins/Test pack.zip', '/profile/skins/Second.zip']);
     assert.deepEqual(counts(), {checks: 2, saves: 2, settings: 0, reloads: 0});
     await $('skinlist').children[0].children[0].onclick();
     assert.deepEqual([...files.keys()], ['/profile/skins/Test pack.zip']);
@@ -85,9 +88,9 @@ test('install and remove local packs without automatically interrupting a match'
     assert.deepEqual(counts(), {checks: 2, saves: 4, settings: 1, reloads: 1});
 });
 
-test('ignore malformed, unsafe, oversized and duplicate packs, clean up the temporary file', async () => {
+test('ignore malformed, unsafe and oversized packs, clean up the temporary file', async () => {
     const { $, files, pick, counts } = fixture();
-    for (const name of ['../foo.ART', 'a;b.zip', 'default.art', 'no.con', 'a/b.art', 'a\\b.zip'])
+    for (const name of ['../foo.ART', 'a;b.zip', 'no.con', 'a/b.art', 'a\\b.zip'])
         await pick(name, Uint8Array.of(1));
     await pick('huge.art', new Uint8Array(16 * 1024 * 1024 + 1));
     assert.equal(counts().checks, 0);
@@ -95,9 +98,16 @@ test('ignore malformed, unsafe, oversized and duplicate packs, clean up the temp
     assert.equal(files.size, 0);
     assert.match($('skinstatus').textContent, /Could not read/);
     await pick('Player.art', Uint8Array.of(1));
-    await pick('PLAYER.ZIP', Uint8Array.of(80));
     assert.equal(counts().saves, 1);
-    assert.deepEqual([...files.keys()], ['/profile/skins/Player.art']);
+    assert.deepEqual([...files.keys()], ['/profile/skins/Player.zip']);
+});
+
+test('one file in flight at a time even for a dropped batch', async () => {
+    const { files, queue, counts } = fixture();
+    const results = await queue([new File(['P'], 'One.zip'), new File(['X'], 'Bad.zip'), new File(['P'], 'Two.zip')]);
+    assert.deepEqual([...results], [true, false, true]);
+    assert.deepEqual([...files.keys()], ['/profile/skins/One.zip', '/profile/skins/Two.zip']);
+    assert.equal(counts().saves, 2);
 });
 
 test('only the RGB entries of an optional local palette are saved', async () => {

@@ -132,6 +132,204 @@ static int controlFindInput(char const *name, char const **canonical)
     return MAXBOUNDKEYS + button;
 }
 
+static int profileScan(std::string const &key)
+{
+    if (key.empty() || !Bstrcasecmp(key.c_str(), "none")) return 0xff;
+    auto const sc = KB_StringToScanCode(key.c_str());
+    return sc > 0 && sc < 0xff ? (int)sc : -1;
+}
+
+static bool profileNumber(std::string const &value, int low, int high, int &result)
+{
+    if (value.empty() || value.size() > 9) return false;
+    char *end;
+    long const n = strtol(value.c_str(), &end, 10);
+    if (*end || n < low || n > high) return false;
+    result = int(n);
+    return true;
+}
+
+int CONTROL_ApplyProfile(nnb_profile_t const &settings, ControlProfile const &p)
+{
+    using Entry = nnb_profile_entry_t;
+    struct KeyPair { uint8_t primary, secondary; };
+    std::vector<KeyPair> keys(p.count);
+    std::vector<bool> bound(p.count, false);
+    std::vector<int> assigned(p.count, 0);
+    bool replaced[256] = {};
+    for (int i = 0; i < p.count; ++i) keys[i] = {p.keys[i][0], p.keys[i][1]};
+
+    int applied = 0, mapped = 0;
+    auto button = [&](bool mouse, int i, int side, int action)
+    {
+        if (i < 0 || i >= (mouse ? MAXMOUSEBUTTONS : MAXJOYBUTTONSANDHATS)) return false;
+        p.storeButton(mouse, i, side, action);
+        if (mouse) CONTROL_FreeMouseBind(i);
+        CONTROL_MapButton(action, i, side, mouse ? controldevice_mouse : controldevice_joystick);
+        return true;
+    };
+    // A settings file may contain several name changes. Only send the last.
+    char const *name = nullptr;
+    for (auto const &e : settings)
+    {
+        int const i = e.index;
+        int n;
+        if (e.type == Entry::Name) { name = e.value.c_str(); continue; }
+        if (e.type == Entry::Preference)
+        {
+            applied += p.preference(e.action.c_str(), e.value.c_str());
+            continue;
+        }
+        if (e.type == Entry::Keys || e.type == Entry::AlternateKey ||
+            e.type == Entry::Bind || e.type == Entry::Unbound)
+        {
+            int const action = p.action(e.action.c_str());
+            if ((unsigned)action >= (unsigned)p.count) continue;
+            auto &key = keys[action];
+            if (e.type == Entry::AlternateKey)
+            {
+                if (!profileNumber(e.value, 0, 255, n) || (n && n != 255 && !*KB_ScanCodeToString(n))) continue;
+                key.secondary = n ? n : 255;
+            }
+            else if (e.type == Entry::Keys)
+            {
+                int const k = profileScan(e.value), k2 = profileScan(e.second);
+                if (k < 0 || k2 < 0) continue;
+                key = { (uint8_t)k, (uint8_t)k2 };
+            }
+            else if (e.type == Entry::Unbound) key = { 255, 255 };
+            else
+            {
+                char const *canonical = nullptr;
+                int const scan = controlFindInput(e.value.c_str(), &canonical);
+                if (scan >= MAXBOUNDKEYS)
+                {
+                    applied += button(true, scan - MAXBOUNDKEYS, 0, action);
+                    continue;
+                }
+                if (scan <= 0 || scan >= 255) continue;
+                // Reassign only keys explicitly present. Never honor an
+                // unbindall, exec, alias or a free-form command from a file.
+                if (!replaced[scan])
+                {
+                    for (auto &old : keys)
+                    {
+                        if (old.secondary == scan) old.secondary = 255;
+                        if (old.primary == scan) old = {old.secondary, 255};
+                    }
+                    replaced[scan] = true;
+                }
+                if (!bound[action]) key = {(uint8_t)scan, 255};
+                else if (key.primary != scan) key.secondary = scan;
+                bound[action] = true;
+            }
+            assigned[action] |= e.type == Entry::AlternateKey ? 2 : 3;
+            ++mapped;
+            continue;
+        }
+        if (e.type == Entry::JoyButton || e.type == Entry::MouseButton || e.type == Entry::JoyDigital)
+        {
+            bool const clear = e.value.empty() || !Bstrcasecmp(e.value.c_str(), "none");
+            int const action = clear ? -1 : p.action(e.value.c_str());
+            if (!clear && (unsigned)action >= (unsigned)p.count) continue;
+            if (e.type != Entry::JoyDigital)
+                applied += button(e.type == Entry::MouseButton, i, e.side, action);
+            else if ((unsigned)i < MAXJOYAXES)
+            {
+                p.digital[i][e.side] = action;
+                CONTROL_MapDigitalAxis(i, action, e.side);
+                ++applied;
+            }
+            continue;
+        }
+        if (e.type == Entry::MouseScale && p.mouseScale && (unsigned)i < ARRAY_SIZE(CONTROL_MouseAxesSensitivity) &&
+            profileNumber(e.value, 0, 256000, n))
+        {
+            p.mouseScale[i] = n;
+            CONTROL_SetAnalogAxisSensitivity(i, n / 2560.f, controldevice_mouse);
+            ++applied;
+            continue;
+        }
+        if ((unsigned)i >= MAXJOYAXES) continue;
+        if (e.type == Entry::JoyAxis)
+        {
+            n = p.analog(e.value.c_str());
+            if (n < 0 && !e.value.empty() && Bstrcasecmp(e.value.c_str(), "none")) continue;
+            p.axes[i] = n;
+            CONTROL_MapAnalogAxis(i, n);
+        }
+        else if (e.type == Entry::JoyScale && profileNumber(e.value, -1048576, 1048576, n))
+        {
+            p.scale[i] = n;
+            CONTROL_SetAnalogAxisScale(i, n, controldevice_joystick);
+        }
+        else if (e.type == Entry::JoyInvert && profileNumber(e.value, 0, 1, n))
+        {
+            p.invert[i] = n;
+            CONTROL_SetAnalogAxisInvert(i, n);
+        }
+        else if ((e.type == Entry::JoyDead || e.type == Entry::JoySaturate) &&
+                 profileNumber(e.value, 0, p.setZone ? 65536 : 10000, n))
+        {
+            (e.type == Entry::JoyDead ? p.dead : p.saturate)[i] = n;
+            if (p.setZone) p.setZone(i);
+            else JOYSTICK_SetDeadZone(i, p.dead[i], p.saturate[i]);
+        }
+        else continue;
+        ++applied;
+    }
+
+    // A compact profile can replace a key which already had a local
+    // action. Keep shared keys only for mappings the profile specifies.
+    bool explicitKey[256] = {};
+    std::vector<KeyPair> prior(p.count);
+    for (int i = 0; i < p.count; ++i)
+    {
+        prior[i] = {p.keys[i][0], p.keys[i][1]};
+        if (assigned[i] & 1) explicitKey[keys[i].primary] = true;
+        if (assigned[i] & 2) explicitKey[keys[i].secondary] = true;
+    }
+    explicitKey[0] = explicitKey[255] = false;
+    for (int i = 0; i < p.count; ++i)
+    {
+        auto &key = keys[i];
+        if (!(assigned[i] & 2) && explicitKey[key.secondary]) key.secondary = 255;
+        if (!(assigned[i] & 1) && explicitKey[key.primary]) key = {key.secondary, 255};
+    }
+
+    // Reject pathological many-to-one key maps before regenerating command
+    // strings for the games whose legacy keyboards have fixed buffers.
+    int uses[256] = {};
+    bool valid = true;
+    for (auto const &key : keys)
+    {
+        if (key.primary && key.primary != 255 && ++uses[key.primary] > 4) valid = false;
+        if (key.secondary && key.secondary != 255 && ++uses[key.secondary] > 4) valid = false;
+    }
+    if (valid)
+    {
+        applied += mapped;
+        // The game rebuilds each bind from *all* actions sharing its key.
+        // Publish the validated table before any of those callbacks run.
+        for (int i = 0; i < p.count; ++i)
+        {
+            p.keys[i][0] = keys[i].primary;
+            p.keys[i][1] = keys[i].secondary;
+        }
+        for (int i = 0; i < p.count; ++i)
+        {
+            auto const old = prior[i];
+            if (keys[i].primary == old.primary && keys[i].secondary == old.secondary && !bound[i]) continue;
+            if (p.mapKey) p.mapKey(i, keys[i].primary, old.primary, keys[i].secondary, old.secondary);
+            else if (i == p.console) OSD_CaptureKey(keys[i].primary);
+            else CONTROL_MapKey(i, keys[i].primary, keys[i].secondary);
+        }
+    }
+    else OSD_Printf("Skipped keyboard bindings with over four actions on a single key.\n");
+    if (name) applied += p.preference("name", name);
+    return applied;
+}
+
 static void controlRecordAction(int action, int sc)
 {
     if ((unsigned)action >= (unsigned)s_bindMenu.count)

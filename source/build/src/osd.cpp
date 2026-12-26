@@ -26,6 +26,7 @@
 # include <unistd.h>
 #endif
 
+#include "nnbimport.h"
 static osdsymbol_t *osd_addsymbol(const char *name);
 static osdsymbol_t *osd_findsymbol(const char *pszName, osdsymbol_t *pSymbol);
 static osdsymbol_t *osd_findexactsymbol(const char *pszName);
@@ -2253,6 +2254,27 @@ static char *osd_strtoken(char *s, char **ptrptr, int *restart)
 
 #define MAXPARMS 256
 int32_t g_osdDispatched;
+// Apply a validated value to the same handler a menu/console change uses.
+// Never tokenize a command from a file, look up aliases or execute a script.
+bool NNB_ApplyPlayerSetting(char const *name, char const *value)
+{
+    static char const *const accepted[] = {
+        "name", "in_mouseflip", "cl_autoaim", "cl_autorun", "crosshair",
+        "cl_swapjoysticks", "cl_mousesmooth", "cl_joysmoothing", "in_mousexsens", "in_mouseysens", "sensitivity"
+    };
+    for (auto const key : accepted)
+    {
+        if (Bstrcmp(name, key)) continue;
+        auto const *symbol = osd_findexactsymbol(key);
+        if (!symbol || !symbol->func || symbol->func == OSD_ALIAS || symbol->func == OSD_UNALIASED)
+            return false;
+        char const *args[] = { value };
+        osdfuncparm_t const params = { 1, key, args, key };
+        return symbol->func(&params) == OSDCMD_OK;
+    }
+    return false;
+}
+
 void OSD_Dispatch(const char *cmd, bool silent)
 {
     g_osdDispatched++;

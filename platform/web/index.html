@@ -61,6 +61,13 @@
   #skinlist { list-style: none; padding: 0; color: #d8dde3; }
   #skinlist li { display: flex; align-items: center; gap: 12px; justify-content: space-between;
                  padding: 5px 0; border-top: 1px solid #232a31; overflow-wrap: anywhere; text-align: left; }
+  #importmessage, #importpanel { position: absolute; z-index: 20; color: #eef4fa; background: #111820f5;
+    padding: 14px; border: 1px solid #2ec4ff; border-radius: 8px; max-width: 90%; text-align: center; }
+  #importmessage { pointer-events: none; top: 4%; left: 50%; transform: translateX(-50%); }
+  #importmessage:empty { display: none; }
+  #importmessage.error { border-color: #ff916b; }
+  #importpanel { left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  #importpanel button { margin: 4px; }
   #skinstatus { color: #d8dde3; overflow-wrap: anywhere; }
   #skinstatus:not(:empty) { margin: 10px auto; }
   a { color: #2ec4ff; }
@@ -142,6 +149,11 @@
     <button id="leaveQueue" hidden>Leave queue</button>
   </div>
   <div id="touch" hidden></div>
+  <div id="importmessage" role="status"></div>
+  <div id="importpanel" role="dialog" aria-label="Import player files" hidden>
+    <button id="importchoose"></button>
+    <button class="plain" id="importcancel">Cancel</button>
+  </div>
   <input id="touchtype" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
 </div>
 
@@ -156,12 +168,14 @@
   in this browser on your computer.</span> <a href="#" id="forget" hidden>Use a different game file</a>
   <a href="#" id="showlog">Show the game's log</a></div>
   <details id="skinpacks" hidden>
-    <summary>Player skins</summary>
-    <p>Add a Shadow Warrior player ART file or ZIP. Choose it in player settings after restarting.
+    <summary>Player skins and settings</summary>
+    <p>Drop a player config or a skin on the game. For an edited template, choose its ZIP or Sprites.bmp.
     Files stay in this browser. Other players need the same pack and the server must allow skins.</p>
     <ul id="skinlist"></ul>
-    <button class="plain" id="skinadd">Add skin</button>
-    <input id="skinfile" type="file" accept=".art,.zip">
+    <button class="plain" id="configadd">Load config</button>
+    <input id="configfile" type="file" accept=".cfg,.ini">
+    <button class="plain" id="skinadd">Import skin</button>
+    <input id="skinfile" type="file" accept=".art,.zip,.bmp" multiple>
     <button class="plain" id="skincolors" title="Read the original colors for all packs from your Shadow Warrior game file">Import colors from SW.GRP</button>
     <input id="skinpalette" type="file" accept=".grp">
     <div id="skinstatus" role="status"></div>
@@ -894,8 +908,126 @@ function downloadFile(path, name, type) {
   setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
-// Each game builds its skin list when its player menu is created. Keep
-// playing with the current list until the player chooses to restart.
+// Files passed from Build247's Settings panel belong to exactly one game
+// and edition. Only claim them once that game has its data and is starting.
+function takePlayerFiles() {
+  if (typeof indexedDB === 'undefined') return;
+  const key = [location.pathname, params.get('game') || '', params.get('edition') || '', ownFiles];
+  // IndexedDB keys cannot contain booleans. Use the same string key as the launcher.
+  const open = indexedDB.open('nnbuild-imports', 1);
+  open.onupgradeneeded = () => open.result.createObjectStore('pending');
+  open.onsuccess = () => {
+    const db = open.result;
+    const tx = db.transaction('pending', 'readwrite'), store = tx.objectStore('pending');
+    const req = store.get(JSON.stringify(key));
+    req.onsuccess = () => {
+      if (!req.result) return;
+      store.delete(JSON.stringify(key));
+      tx.oncomplete = () => Module.nnbQueueFiles?.(req.result);
+    };
+    db.close();
+  };
+}
+
+// The native importer owns validation, skin compilation and persistence.
+// Hand off one file at a time outside HOME. Never copy a dropped CFG into
+// a game directory or issue console commands from the page.
+function playerImports(FS, list, status) {
+  const panel = $('importpanel'), message = $('importmessage');
+  let timer, pending = [], current, queuedBytes = 0;
+  function show(text, error = false) {
+    status.textContent = message.textContent = text;
+    message.classList.toggle('error', error);
+    clearTimeout(timer);
+    timer = setTimeout(() => { message.textContent = ''; }, error ? 7000 : 3600);
+  }
+  async function next() {
+    if (current || !pending.length || restarting || stopped) return;
+    current = pending.shift();
+    const {file} = current;
+    try {
+      const data = new Uint8Array(await file.arrayBuffer());
+      FS.writeFile('/nnb-import', data);
+      FS.writeFile('/nnb-import-name', file.name);
+      Module._nnb_web_stage_import();
+    } catch { Module.nnbImportResult('Could not read the selected file.', true); }
+  }
+  Module.nnbImportResult = (text, error) => {
+    if (!current) return;
+    for (const path of ['/nnb-import', '/nnb-import-name']) {
+      try { FS.unlink(path); } catch { /* failed read */ }
+    }
+    const finish = err => {
+      if (err) show('Applied for this session. Browser storage is unavailable.', true);
+      else show(text + (error || persistent ? '' : ' (this session only)'), error);
+      queuedBytes -= current.file.size;
+      current.done(!error);
+      current = null;
+      next();
+    };
+    if (error) finish();
+    else { list(); keep(finish); }
+  };
+  Module.nnbQueueFiles = (files, kind) => Promise.all(Array.from(files, file => {
+    const config = /\.(cfg|ini)$/i.test(file.name), skin = /\.(art|zip|bmp)$/i.test(file.name);
+    if ((!config && !skin) || (kind === 'config' && !config) || (kind === 'skin' && !skin) ||
+        /[\/\\;\x00-\x1f]/.test(file.name) || file.name.length > 200) {
+      show('Choose a player CFG or INI, a skin ZIP or ART, or Sprites.bmp.', true);
+      return false;
+    }
+    if (!file.size || file.size > (config ? 256 * 1024 : 16 * 1024 * 1024) ||
+        pending.length >= 64 || queuedBytes + file.size > 64 * 1024 * 1024) {
+      show('Select nonempty files up to 256 KB per config, 16 MB per skin and 64 MB total.', true);
+      return false;
+    }
+    queuedBytes += file.size;
+    return new Promise(done => { pending.push({file, done}); next(); });
+  }));
+
+  for (const kind of ['skin', 'config']) {
+    const picker = $(kind + 'file');
+    $(kind + 'add').onclick = () => picker.click();
+    picker.onchange = () => {
+      const files = Array.from(picker.files);
+      picker.value = '';
+      return Module.nnbQueueFiles(files, kind);
+    };
+  }
+  Module.nnbPickImport = skin => {
+    const picker = $(skin ? 'skinfile' : 'configfile');
+    if (document.pointerLockElement) document.exitPointerLock();
+    if (navigator.userActivation?.isActive && picker.showPicker) {
+      try { picker.showPicker(); return; } catch { /* use a real browser click */ }
+    }
+    // A native menu callback may run outside the browser's user gesture,
+    // especially after a touch or when an application has yielded a frame.
+    $('importchoose').textContent = skin ? 'Choose skin ZIP, ART or BMP' : 'Choose CFG or INI';
+    $('importchoose').onclick = () => { panel.hidden = true; picker.click(); };
+    panel.hidden = false;
+    $('importchoose').focus();
+  };
+  $('importcancel').onclick = () => { panel.hidden = true; $('canvas').focus(); };
+  window.addEventListener('keydown', e => {
+    if (!panel.hidden && e.key === 'Escape') {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      $('importcancel').click();
+    }
+  }, true);
+  for (const type of ['dragover', 'drop']) {
+    window.addEventListener(type, ev => {
+      if (!ev.dataTransfer?.types.includes('Files')) return;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      if (type === 'dragover') ev.dataTransfer.dropEffect = 'copy';
+      else {
+        panel.hidden = true;
+        Module.nnbQueueFiles(ev.dataTransfer.files);
+      }
+    }, true);
+  }
+}
+
 function skinManager() {
   // The game can still export a template with temporary browser storage.
   const folder = HOME + '/skins';
@@ -904,8 +1036,8 @@ function skinManager() {
     downloadFile(folder + '/' + name + '.zip', name + '.zip', 'application/zip');
     saved?.();
   };
-  if (demoUrl || !persistent || typeof Module._nnb_web_check_skin !== 'function') return;
-  const FS = Module.FS, picker = $('skinfile');
+  if (demoUrl || typeof Module._nnb_web_stage_import !== 'function') return;
+  const FS = Module.FS;
   const status = $('skinstatus'), again = $('skinrestart');
   let busy = false;
   function files() {
@@ -944,7 +1076,8 @@ function skinManager() {
       $('skinadd').disabled = $('skincolors').disabled = again.disabled = false;
     }
   }
-  $('skinadd').onclick = () => picker.click();
+  playerImports(FS, list, status);
+  if (!persistent) return;
   $('skincolors').hidden = game.program === 'voidsw';
   $('skincolors').onclick = () => $('skinpalette').click();
   $('skinpalette').onchange = ev => {
@@ -955,30 +1088,6 @@ function skinManager() {
       const palette = await skinPalette(file);
       FS.mkdirTree(folder);
       FS.writeFile(folder + '/PALETTE.DAT', palette);
-    });
-  };
-  picker.onchange = () => {
-    const file = picker.files[0];
-    picker.value = '';
-    if (!file) return;
-    return change(async () => {
-      const match = /^([a-z0-9_-][a-z0-9_ .-]{0,38})\.(zip|art)$/i.exec(file.name);
-      if (!match || match[1].endsWith(' ') || /^default$/i.test(match[1]))
-        throw new Error('Use an ART or ZIP with a short name like My Skin.zip (up to 39 characters before the extension).');
-      if (!file.size || file.size > 16 * 1024 * 1024)
-        throw new Error('Choose a nonempty pack up to 16 MB.');
-      const names = files().filter(n => n !== 'PALETTE.DAT');
-      if (names.length >= 64) throw new Error('Remove a pack before adding another. Up to 64 fit in the menu.');
-      if (names.some(n => n.slice(0, -4).toLowerCase() === match[1].toLowerCase()))
-        throw new Error('A skin with that name is already installed. Remove it first to replace it.');
-      const data = new Uint8Array(await file.arrayBuffer());
-      FS.writeFile('/skin-check', data);
-      try {
-        if (!Module._nnb_web_check_skin(Number(match[2].toLowerCase() === 'zip')))
-          throw new Error('Could not read the player frames. Choose a Shadow Warrior player ART file or a ZIP containing one.');
-      } finally { FS.unlink('/skin-check'); }
-      FS.mkdirTree(folder);
-      FS.writeFile(folder + '/' + file.name, data);
     });
   };
   again.onclick = () => {
@@ -1082,6 +1191,14 @@ function maybeStart() {
   window.addEventListener('pagehide', saveSettings);
 
   const args = game.start(grp);
+  if (!demoUrl) takePlayerFiles();
+  if (!joinAddress && !demoUrl && params.get('settings') === '1') {
+    Module.nnbStartSettings = true;
+    args.push(game.failed ? '--skip-cinema' : gameId === 'blood' ? '-quick' : '-nologo');
+    const page = new URL(location.href);
+    page.searchParams.delete('settings');
+    history.replaceState(history.state, '', page);
+  }
   const extra = params.get('args');
   if (extra) args.push(...extra.split(' ').filter(Boolean));
   // ?cmd=<console command>, as many as wanted: run once the game is going,

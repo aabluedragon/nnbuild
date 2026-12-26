@@ -48,6 +48,7 @@
 #endif
 
 #include "vfs.h"
+#include "nnbimport.h"
 #include "communityapi.h"
 #ifdef NNBJS
 # include "nnbjs.h"
@@ -3259,6 +3260,8 @@ int32_t handleevents_pollsdl(void)
             case SDL_DROPFILE:
                 if (g_fileDropCallback && ev.drop.type == SDL_DROPFILE)
                     g_fileDropCallback(ev.drop.file);
+                else
+                    NNB_DropFile(ev.drop.file);
                 SDL_free(ev.drop.file);
                 break;
             case SDL_TEXTINPUT:
@@ -3605,6 +3608,7 @@ int32_t handleevents(void)
 #endif
 {
     keyBeginPoll();
+    NNB_PollImports();
 #ifdef __ANDROID__
     if (mobile_halted) return 0;
 #endif
