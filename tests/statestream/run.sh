@@ -141,6 +141,11 @@ after_last() { awk -v pat="$1" '{ l[NR] = $0 } $0 ~ pat { last = NR } END { for 
 check_slots() (
     local pid server filled first ctl entered='[0-9]+ states came and [1-9][0-9]* were taken'
     local stop=${STOP:-quit}
+    if [[ $mode == spectator && $g == rr && ${FULL_ROOM:-0} != 1 && -z ${NNB_TESTAT:-} ]]; then
+        # Taylortown's upper start faces a set of invisible floor sprites.
+        # Rendering them used to change the viewer's world on every refresh.
+        export NNB_TESTAT=1,144,21632,-38912,-44032,1536
+    fi
     trap 'for pid in $(jobs -pr); do kill "$pid" 2>/dev/null || :; done; wait' EXIT
     launch() {
         local dir=$1 input=/dev/null

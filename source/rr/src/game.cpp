@@ -5246,9 +5246,10 @@ default_case1:
         auto const t = &tsprite[j];
         const int32_t i = t->owner;
         // XXX: what's up with the (i < 0) check?
-        // NOTE: not const spritetype because set at SET_SPRITE_NOT_TSPRITE (see below).
+        // Only change the render copy. A dedicated host never draws this
+        // sprite, and two viewers need not even see the same sector.
         EDUKE32_STATIC_ASSERT(sizeof(uspritetype) == sizeof(tspritetype)); // see TSPRITE_SIZE
-        uspritetype *const pSprite = (i < 0) ? (uspritetype *)&tsprite[j] : (uspritetype *)&sprite[i];
+        uspritetype const *const pSprite = (i < 0) ? (uspritetype const *)&tsprite[j] : (uspritetype const *)&sprite[i];
 
         if (ud.lockout && G_CheckAdultTile(DYNAMICTILEMAP(pSprite->picnum)))
         {
@@ -5290,8 +5291,8 @@ default_case1:
 
             if (RR)
             {
-                pSprite->xrepeat = 24;
-                pSprite->yrepeat = 17;
+                t->xrepeat = 24;
+                t->yrepeat = 17;
             }
         }
         else if ((pSprite->statnum == STAT_DEFAULT && pSprite->picnum != CRANEPOLE) || pSprite->statnum == STAT_PLAYER ||
@@ -5694,10 +5695,9 @@ default_case1:
             if (g_player[playerNum].ps->on_crane == -1 && (sector[pSprite->sectnum].lotag&0x7ff) != 1)  // ST_1_ABOVE_WATER ?
             {
                 l = pSprite->z-actor[g_player[playerNum].ps->i].floorz+(3<<8);
-                // SET_SPRITE_NOT_TSPRITE
-                if (l > 1024 && pSprite->yrepeat > 32 && pSprite->extra > 0)
-                    pSprite->yoffset = (int8_t)tabledivide32_noinline(l, pSprite->yrepeat<<2);
-                else pSprite->yoffset=0;
+                if (l > 1024 && t->yrepeat > 32 && pSprite->extra > 0)
+                    t->yoffset = (int8_t)tabledivide32_noinline(l, t->yrepeat<<2);
+                else t->yoffset = 0;
             }
 
             if (g_player[playerNum].ps->newowner > -1)
@@ -6211,9 +6211,6 @@ rrcoolexplosion1:
         case UFOBEAM__STATICRR:
         case RRTILE3586__STATICRR:
         case RRTILE3587__STATICRR:
-            t->cstat |= 32768;
-            pSprite->cstat |= 32768;
-            break;
         case DESTRUCTO__STATICRR:
             t->cstat |= 32768;
             break;

@@ -35,7 +35,11 @@ static inline void NNB_EdukeTestAt(int32_t tick)
             continue;
         auto *const ps = g_player[at[0]].ps;
         int16_t sect = ps->cursectnum;
-        updatesector(at[2], at[3], &sect);
+        // A test start can be on the upper floor of a stacked room.
+        // Retain the XY fallback for tests starting above or below a floor.
+        updatesectorz(at[2], at[3], at[4], &sect);
+        if (sect < 0)
+            updatesector(at[2], at[3], &sect);
         if (sect < 0)
             continue;
         ps->pos = ps->opos = { at[2], at[3], at[4] };
