@@ -8,6 +8,17 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Blood keeps the match running when a player joins or leaves just as
+  the server changes maps. The server finishes the roster change before
+  starting the next map, so a dropped connection can't leave a player
+  behind or hold up the match.
+- Blood players still connecting when the host switches to a custom map
+  now receive that map before entering the game.
+- Players and spectators on 1.0.93 can join 1.0.92 servers. Update the
+  Blood server for the map change fix.
+
+## Also in 1.0.92
+
 - Blood frees the player slot if the first person joining an empty
   server closes the game while connecting. A player could previously
   stay in the match and on the server list after disconnecting.
