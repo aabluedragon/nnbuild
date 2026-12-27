@@ -3186,9 +3186,9 @@ RESTART:
             gQuitGame = gRestartGame = true;
             break;
         }
+        netLateJoinUpdate(); // Finish roster changes before switching maps.
         if (gStartNewGame)
             StartLevel(&gGameOptions);
-        netLateJoinUpdate(); // NNBuild: a player comes into the running match
         netResyncUpdate();   // NNBuild: state sync, the host's state repairs a player's in place
     }
     ready2send = 0;

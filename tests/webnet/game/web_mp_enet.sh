@@ -32,6 +32,8 @@
 #   MP_NATIVE     1: a native player joins too, before the page (default 0)
 #   MP_ABORT_JOIN 1: close a Blood tab on admission and check the slot is released.
 #                 With MP_NATIVE=1 also check a slower peer can finish the disconnect.
+#   MP_CHANGE_JOIN 1: request E1M2 as soon as the host schedules the spawn.
+#                 Combine with MP_ABORT_JOIN to close the tab at the same time.
 #   MP_ADDR       the host's address as the page is given it (default 127.0.0.1;
 #                 WebRTC needs the computer's network address)
 #   MP_PORT       the host's UDP port (default: a random one; the bridge and the
@@ -52,9 +54,10 @@ tag="$1"; kind="$2"; shift 2
 while [ $# -gt 0 ] && [ "$1" != "--" ]; do shift; done
 shift
 steps=()
+syncdump="eval:'SYNCDUMP '+(()=>{try{return Module.FS.readFile('/nnbuild-blood/syncdump.txt',{encoding:'utf8'})}catch(e){return ''}})()"
 for s in "$@"; do
     if [ "$s" = syncdump ]; then
-        steps+=("eval:'SYNCDUMP '+(()=>{try{return Module.FS.readFile('/nnbuild-blood/syncdump.txt',{encoding:'utf8'})}catch(e){return ''}})()")
+        steps+=("$syncdump")
     else
         steps+=("$s")
     fi
@@ -92,7 +95,14 @@ case "$game" in
 esac
 
 data "$T/host"
-( cd "$T/host" && HOME="$T/home" exec "${headless[@]}" timeout -s KILL "${MP_HOST_SECS:-200}" env BLOOD_SYNCDUMP=1 "$HOSTBIN" "${hostopts[@]}" < /dev/null > "$T/host/out.txt" 2>&1 ) &
+hostin=/dev/null
+if [[ ${MP_CHANGE_JOIN:-0} == 1 ]]; then
+    [[ $game == blood ]] || exit 1
+    hostin="$T/control"
+    mkfifo "$hostin" || exit 1
+    export CDP_LEVEL_FIFO="$hostin"
+fi
+( cd "$T/host" && HOME="$T/home" exec "${headless[@]}" timeout -s KILL "${MP_HOST_SECS:-200}" env BLOOD_SYNCDUMP=1 "$HOSTBIN" "${hostopts[@]}" <> "$hostin" > "$T/host/out.txt" 2>&1 ) &
 pids+=($!)
 for i in $(seq 1 120); do grep -a -q -e "$started" "$T/host/out.txt" 2>/dev/null && break; sleep 0.25; done
 sleep "${MP_JOIN_AFTER:-12}"            # the match runs alone, with things moving
@@ -103,7 +113,7 @@ if [ "$natives" -ge 1 ]; then
     nativeenv=()
     # Delay the native player's simulation so the disconnect notice can
     # arrive before this machine has played the newcomer's first tick.
-    if [[ ${MP_ABORT_JOIN:-0} == 1 ]]; then nativeenv+=(NNB_SLOW_TICK=41); fi
+    if [[ ${MP_ABORT_JOIN:-0} == 1 || ${MP_CHANGE_JOIN:-0} == 1 ]]; then nativeenv+=(NNB_SLOW_TICK=41); fi
     ( cd "$d" && HOME="$T/home" exec "${headless[@]}" timeout -s KILL "${MP_HOST_SECS:-200}" env BLOOD_SYNCDUMP=1 "${nativeenv[@]}" "$HOSTBIN" "${nativeopts[@]}" < /dev/null > "$d/out.txt" 2>&1 ) &
     pids+=($!)
     for i in $(seq 1 120); do grep -a -q -e "$joined" "$T/host/out.txt" 2>/dev/null && break; sleep 0.25; done
@@ -122,11 +132,21 @@ case "$kind" in
 esac
 name=-pname; [ "$game" = rr ] && name=-name
 [ "$game" = blood ] && query="$query&env=BLOOD_SYNCDUMP=1"
-if [[ ${MP_ABORT_JOIN:-0} == 1 ]]; then
+if [[ ${MP_ABORT_JOIN:-0} == 1 || ${MP_CHANGE_JOIN:-0} == 1 ]]; then
     [[ $game == blood && ( $natives == 0 || $natives == 1 ) ]] || exit 1
     slot=$((natives + 1))
     export CDP_HOST_LOG="$T/host/out.txt"
-    steps=("leave-at:player $slot (WEBPLAYER) is in the match from tick" s1)
+    when="player $slot (WEBPLAYER) is in the match from tick"
+    steps=()
+    if [[ ${MP_CHANGE_JOIN:-0} == 1 ]]; then
+        when="player $slot (WEBPLAYER) comes in at tick"
+        steps+=("level-at:$when")
+    fi
+    if [[ ${MP_ABORT_JOIN:-0} == 1 ]]; then
+        steps+=("leave-at:$when" s1)
+    else
+        steps+=(s4 "$syncdump")
+    fi
 fi
 WEB_QUERY="${MP_QUERY:+$MP_QUERY&}$query&args=$name%20WEBPLAYER" WEB_SECS="${WEB_SECS:-200}" WEB_TAIL=3 bash "$HERE/web_run.sh" "mp-$game-$tag" "${steps[@]}" > /dev/null 2>&1
 R=$(cat "$WORK/run-last.txt")
@@ -177,4 +197,19 @@ if [[ ${MP_ABORT_JOIN:-0} == 1 ]]; then
     if (( natives )); then
         grep -aFq "$left" "$T/native1/out.txt" || exit 1
     fi
+fi
+if [[ ${MP_CHANGE_JOIN:-0} == 1 ]]; then
+    # A stale spawn can eventually run at its old tick on the new
+    # map. Require the admission to precede the new map even then.
+    grep -Fq "[level-at] $when" "$R/out/console.txt" || exit 1
+    awk '/WEBPLAYER.*is in the match from tick/ { joined=1 }
+         /level e1m2 started/ { level=1; exit }
+         END { exit !(joined && level) }' "$CDP_HOST_LOG" || exit 1
+    check_peer() {
+        # The comparison must include actual gameplay on E1M2.
+        grep -q '^L=.* level=1\.2#' "$1" &&
+        python3 "$ROOT/tests/blood/syncdiff.py" "$T/host/syncdump.txt" "$1"
+    }
+    if (( natives )); then check_peer "$T/native1/syncdump.txt" || exit 1; fi
+    if [[ ${MP_ABORT_JOIN:-0} != 1 ]]; then check_peer "$T/web-syncdump1.txt" || exit 1; fi
 fi

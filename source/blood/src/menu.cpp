@@ -4988,113 +4988,113 @@ void StartNetGame(CGameMenuItemChain *pItem)
     UNREFERENCED_PARAMETER(pItem);
     if (gPacketMode == PACKETMODE_1 && myconnectindex != connecthead)
         return;
-    gPacketStartGame.gameType = itemNetGameMode.m_nFocus+1;
-    if (gPacketStartGame.gameType == kGameTypeSinglePlayer)
-        gPacketStartGame.gameType = kGameTypeBloodBath;
-    gPacketStartGame.uNetGameFlags = kNetGameFlagNone;
+    PKT_STARTGAME request = gPacketStartGame;
+    request.gameType = itemNetGameMode.m_nFocus+1;
+    if (request.gameType == kGameTypeSinglePlayer)
+        request.gameType = kGameTypeBloodBath;
+    request.uNetGameFlags = kNetGameFlagNone;
     // NNBuild: async netplay is the host's choice; it needs master/slave.
-    gPacketStartGame.bAsync = gNetAsyncChoice && gPacketMode == PACKETMODE_1;
-    if (gPacketStartGame.gameType != kGameTypeCoop) // bloodbath/teams score and time limits
+    request.bAsync = gNetAsyncChoice && gPacketMode == PACKETMODE_1;
+    if (request.gameType != kGameTypeCoop) // bloodbath/teams score and time limits
     {
         if (itemNetGameSliderScoreLimit.nValue > 0)
-            gPacketStartGame.uNetGameFlags |= (ClipRange(itemNetGameSliderScoreLimit.nValue, 1, 255)<<kNetGameFlagScoresLimitBase)&kNetGameFlagScoresLimitMask;
+            request.uNetGameFlags |= (ClipRange(itemNetGameSliderScoreLimit.nValue, 1, 255)<<kNetGameFlagScoresLimitBase)&kNetGameFlagScoresLimitMask;
         if (itemNetGameSliderTimeLimit.nValue > 0)
-            gPacketStartGame.uNetGameFlags |= (ClipRange(itemNetGameSliderTimeLimit.nValue, 1, 63)<<kNetGameFlagTimeLimitBase)&kNetGameFlagTimeLimitMask;
+            request.uNetGameFlags |= (ClipRange(itemNetGameSliderTimeLimit.nValue, 1, 63)<<kNetGameFlagTimeLimitBase)&kNetGameFlagTimeLimitMask;
     }
     else if (itemNetGameSliderLivesLimit.nValue > 0) // co-op lives
-        gPacketStartGame.uNetGameFlags |= (ClipRange(itemNetGameSliderLivesLimit.nValue, 1, 255)<<kNetGameFlagScoresLimitBase)&kNetGameFlagScoresLimitMask;
-    if (!itemNetGameBoolExit.at20 && (gPacketStartGame.gameType != kGameTypeCoop))
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagNoLevelExit;
+        request.uNetGameFlags |= (ClipRange(itemNetGameSliderLivesLimit.nValue, 1, 255)<<kNetGameFlagScoresLimitBase)&kNetGameFlagScoresLimitMask;
+    if (!itemNetGameBoolExit.at20 && (request.gameType != kGameTypeCoop))
+        request.uNetGameFlags |= kNetGameFlagNoLevelExit;
     if (!itemNetGameBoolTeleFrag.at20)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagNoTeleFrag;
+        request.uNetGameFlags |= kNetGameFlagNoTeleFrag;
     if (!itemNetGameBoolSkillOverride.at20)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagSkillIssue;
+        request.uNetGameFlags |= kNetGameFlagSkillIssue;
     if (!itemNetGameBoolModelOverride.at20)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagCalebOnly;
+        request.uNetGameFlags |= kNetGameFlagCalebOnly;
     if (!itemNetGameBoolPlayerColors.at20)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagVanillaColors;
+        request.uNetGameFlags |= kNetGameFlagVanillaColors;
     if (!itemNetGameBoolTeamColors.at20)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagNoTeamColors;
+        request.uNetGameFlags |= kNetGameFlagNoTeamColors;
     if (!itemNetGameBoolTeamFlags.at20)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagNoTeamFlags;
+        request.uNetGameFlags |= kNetGameFlagNoTeamFlags;
     if (itemNetGameCycleSpawnLocation.m_nFocus > 0)
-        gPacketStartGame.uNetGameFlags |= itemNetGameCycleSpawnLocation.m_nFocus == 1 ? kNetGameFlagSpawnSmart : kNetGameFlagSpawnDist;
-    if (gPacketStartGame.gameType == kGameTypeTeams)
+        request.uNetGameFlags |= itemNetGameCycleSpawnLocation.m_nFocus == 1 ? kNetGameFlagSpawnSmart : kNetGameFlagSpawnDist;
+    if (request.gameType == kGameTypeTeams)
     {
         if (itemNetGameCycleShowWeaponsOverrideTeams.m_nFocus == 1)
-            gPacketStartGame.uNetGameFlags |= kNetGameFlagHideWeaponsCloak;
+            request.uNetGameFlags |= kNetGameFlagHideWeaponsCloak;
         else if (itemNetGameCycleShowWeaponsOverrideTeams.m_nFocus == 2)
-            gPacketStartGame.uNetGameFlags |= kNetGameFlagHideWeaponsAlways;
+            request.uNetGameFlags |= kNetGameFlagHideWeaponsAlways;
         else if (itemNetGameCycleShowWeaponsOverrideTeams.m_nFocus == 3)
-            gPacketStartGame.uNetGameFlags |= kNetGameFlagHideWeaponsTeams;
+            request.uNetGameFlags |= kNetGameFlagHideWeaponsTeams;
     }
     else
     {
         if (itemNetGameCycleShowWeaponsOverride.m_nFocus == 1)
-            gPacketStartGame.uNetGameFlags |= kNetGameFlagHideWeaponsCloak;
+            request.uNetGameFlags |= kNetGameFlagHideWeaponsCloak;
         else if (itemNetGameCycleShowWeaponsOverride.m_nFocus == 2)
-            gPacketStartGame.uNetGameFlags |= kNetGameFlagHideWeaponsAlways;
+            request.uNetGameFlags |= kNetGameFlagHideWeaponsAlways;
     }
     if (itemNetGameCycleMirrorModeOverride.m_nFocus & 1)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagMirrorHoriz;
+        request.uNetGameFlags |= kNetGameFlagMirrorHoriz;
     if (itemNetGameCycleMirrorModeOverride.m_nFocus & 2)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagMirrorVert;
+        request.uNetGameFlags |= kNetGameFlagMirrorVert;
     if (!itemNetStartBoolChaseView.at20)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagNoChaseView;
+        request.uNetGameFlags |= kNetGameFlagNoChaseView;
     if (!itemNetStartBoolHolstering.at20)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagNoHolstering;
-    if ((itemNetStartBoolSecondWind.at20 && gPacketStartGame.gameType == kGameTypeCoop) || (!itemNetStartBoolSecondWind.at20 && gPacketStartGame.gameType != kGameTypeCoop))
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagSecondWindToggle;
+        request.uNetGameFlags |= kNetGameFlagNoHolstering;
+    if ((itemNetStartBoolSecondWind.at20 && request.gameType == kGameTypeCoop) || (!itemNetStartBoolSecondWind.at20 && request.gameType != kGameTypeCoop))
+        request.uNetGameFlags |= kNetGameFlagSecondWindToggle;
     if (itemNetStartBoolSpectatorMode.at20)
-        gPacketStartGame.uNetGameFlags |= kNetGameFlagSpectatingAllow;
-    gPacketStartGame.episodeId = itemNetStart2.m_nFocus;
-    gPacketStartGame.levelId = itemNetStart3.m_nFocus;
-    gPacketStartGame.difficulty = itemNetStart4.m_nFocus;
-    gPacketStartGame.weaponSettings = itemNetStart6.m_nFocus;
-    gPacketStartGame.itemSettings = itemNetStart7.m_nFocus;
-    gPacketStartGame.respawnSettings = 0;
-    gPacketStartGame.bFriendlyFire = itemNetGameBoolFriendlyFire.at20;
-    gPacketStartGame.keySettings = itemNetGameCycleKey.m_nFocus;
-    gPacketStartGame.itemWeaponSettings = itemNetGameCycleItemWeapon.m_nFocus;
-    gPacketStartGame.bAutoTeams = itemNetGameBoolAutoTeams.at20;
-    gPacketStartGame.nSpawnProtection = itemNetGameCycleSpawnProtection.m_nFocus;
+        request.uNetGameFlags |= kNetGameFlagSpectatingAllow;
+    request.episodeId = itemNetStart2.m_nFocus;
+    request.levelId = itemNetStart3.m_nFocus;
+    request.difficulty = itemNetStart4.m_nFocus;
+    request.weaponSettings = itemNetStart6.m_nFocus;
+    request.itemSettings = itemNetStart7.m_nFocus;
+    request.respawnSettings = 0;
+    request.bFriendlyFire = itemNetGameBoolFriendlyFire.at20;
+    request.keySettings = itemNetGameCycleKey.m_nFocus;
+    request.itemWeaponSettings = itemNetGameCycleItemWeapon.m_nFocus;
+    request.bAutoTeams = itemNetGameBoolAutoTeams.at20;
+    request.nSpawnProtection = itemNetGameCycleSpawnProtection.m_nFocus;
     // The command-line setting seeds this menu control when a user opens the
     // multiplayer screen. A dedicated --startnow host calls StartNetGame
     // directly, before that menu control is initialized, so apply it here as
     // well instead of silently falling back to the control's default value.
-    gPacketStartGame.nSpawnWeapon = gMultiSpawnWeapon >= 0 ? gMultiSpawnWeapon : itemNetGameCycleSpawnWeapon.m_nFocus;
+    request.nSpawnWeapon = gMultiSpawnWeapon >= 0 ? gMultiSpawnWeapon : itemNetGameCycleSpawnWeapon.m_nFocus;
 
-    gPacketStartGame.monsterSettings = itemNetMonsterSettings.m_nFocus;
-    gPacketStartGame.monsterQuantity = ClipRange(itemNetMonsterQuantity.nValue, 0, 4);
-    gPacketStartGame.monsterHealth = ClipRange(itemNetMonsterHealth.nValue, 0, 4);
-    gPacketStartGame.monsterSpeed = ClipRange(itemNetMonsterSpeed.m_nFocus, 0, 4);
+    request.monsterSettings = itemNetMonsterSettings.m_nFocus;
+    request.monsterQuantity = ClipRange(itemNetMonsterQuantity.nValue, 0, 4);
+    request.monsterHealth = ClipRange(itemNetMonsterHealth.nValue, 0, 4);
+    request.monsterSpeed = ClipRange(itemNetMonsterSpeed.m_nFocus, 0, 4);
 
     ////
     SetGameVanillaMode(0); // turn off vanilla mode for multiplayer so menus don't get bugged
-    gPacketStartGame.bQuadDamagePowerup = itemNetMutatorBoolQuadDamagePowerup.at20;
-    gPacketStartGame.nBeastVision = itemNetMutatorBoolBeastVision.at20;
-    gPacketStartGame.nDamageInvul = itemNetMutatorDamageInvul.m_nFocus % ARRAY_SSIZE(pzDamageInvulBehaviorStrings);
-    gPacketStartGame.nProjectileBehavior = itemNetMutatorProjectileBehavior.m_nFocus % ARRAY_SSIZE(pzProjectileBehaviorStrings);
-    gPacketStartGame.bNapalmFalloff = itemNetMutatorNapalmFalloff.at20;
-    gPacketStartGame.nEnemyBehavior = itemNetMutatorEnemyBehavior.m_nFocus % ARRAY_SSIZE(pzEnemyBehaviorStrings);
-    gPacketStartGame.bEnemyRandomTNT = itemNetMutatorBoolEnemyRandomTNT.at20;
-    gPacketStartGame.nWeaponsVer = itemNetMutatorWeaponsVer.m_nFocus % ARRAY_SSIZE(pzWeaponsVersionStrings);
-    gPacketStartGame.nAmmoScale = itemNetMutatorAmmoScale.m_nFocus % ARRAY_SSIZE(pzAmmoScaleStrings);
-    gPacketStartGame.bSectorBehavior = itemNetMutatorSectorBehavior.at20;
-    gPacketStartGame.nHitscanProjectiles = itemNetMutatorHitscanProjectiles.m_nFocus % ARRAY_SSIZE(pzHitscanProjectilesStrings);
-    gPacketStartGame.nGoreBehavior = itemNetMutatorGoreBehavior.m_nFocus % ARRAY_SSIZE(pzGoreStrings);
-    gPacketStartGame.nPlayerSpeed = itemNetMutatorPlayerSpeed.m_nFocus % ARRAY_SSIZE(pzPlayerSpeeds);
-    gPacketStartGame.randomizerMode = itemNetMutatorRandomizerMode.m_nFocus % ARRAY_SSIZE(pzRandomizerModeStrings);
-    Bstrncpy(gPacketStartGame.szRandomizerSeed, szRandomizerSeedMenu, sizeof(gPacketStartGame.szRandomizerSeed));
-    if (gPacketStartGame.szRandomizerSeed[0] == '\0') // if no seed entered, generate new one before sending packet
-        sprintf(gPacketStartGame.szRandomizerSeed, "%08X", QRandom2(gGameMenuMgr.m_mousepos.x*gGameMenuMgr.m_mousepos.y));
-    gPacketStartGame.uSpriteBannedFlags = SetBannedSprites(0);
+    request.bQuadDamagePowerup = itemNetMutatorBoolQuadDamagePowerup.at20;
+    request.nBeastVision = itemNetMutatorBoolBeastVision.at20;
+    request.nDamageInvul = itemNetMutatorDamageInvul.m_nFocus % ARRAY_SSIZE(pzDamageInvulBehaviorStrings);
+    request.nProjectileBehavior = itemNetMutatorProjectileBehavior.m_nFocus % ARRAY_SSIZE(pzProjectileBehaviorStrings);
+    request.bNapalmFalloff = itemNetMutatorNapalmFalloff.at20;
+    request.nEnemyBehavior = itemNetMutatorEnemyBehavior.m_nFocus % ARRAY_SSIZE(pzEnemyBehaviorStrings);
+    request.bEnemyRandomTNT = itemNetMutatorBoolEnemyRandomTNT.at20;
+    request.nWeaponsVer = itemNetMutatorWeaponsVer.m_nFocus % ARRAY_SSIZE(pzWeaponsVersionStrings);
+    request.nAmmoScale = itemNetMutatorAmmoScale.m_nFocus % ARRAY_SSIZE(pzAmmoScaleStrings);
+    request.bSectorBehavior = itemNetMutatorSectorBehavior.at20;
+    request.nHitscanProjectiles = itemNetMutatorHitscanProjectiles.m_nFocus % ARRAY_SSIZE(pzHitscanProjectilesStrings);
+    request.nGoreBehavior = itemNetMutatorGoreBehavior.m_nFocus % ARRAY_SSIZE(pzGoreStrings);
+    request.nPlayerSpeed = itemNetMutatorPlayerSpeed.m_nFocus % ARRAY_SSIZE(pzPlayerSpeeds);
+    request.randomizerMode = itemNetMutatorRandomizerMode.m_nFocus % ARRAY_SSIZE(pzRandomizerModeStrings);
+    Bstrncpy(request.szRandomizerSeed, szRandomizerSeedMenu, sizeof(request.szRandomizerSeed));
+    if (request.szRandomizerSeed[0] == '\0') // if no seed entered, generate new one before sending packet
+        sprintf(request.szRandomizerSeed, "%08X", QRandom2(gGameMenuMgr.m_mousepos.x*gGameMenuMgr.m_mousepos.y));
+    request.uSpriteBannedFlags = SetBannedSprites(0);
     ////
-    Bstrncpy(gPacketStartGame.userMapName, zUserMapName, sizeof(zUserMapName));
-    gPacketStartGame.userMap = gPacketStartGame.userMapName[0] != '\0';
+    Bstrncpy(request.userMapName, zUserMapName, sizeof(zUserMapName));
+    request.userMap = request.userMapName[0] != '\0';
 
-    netBroadcastNewGame();
-    gStartNewGame = 1;
+    netRequestNewGame(request);
     gGameMenuMgr.Deactivate();
 }
 

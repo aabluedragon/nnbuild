@@ -179,6 +179,14 @@ MP_ABORT_JOIN=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_
 # the native player must remove the departing guest on the same tick.
 MP_ABORT_JOIN=1 MP_NATIVE=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh peer-close wt --
 
+# Change maps during a scheduled admission. The host must settle the
+# old spawn before resetting the tick count, release the departing slot
+# and keep the remaining player in sync on E1M2.
+MP_CHANGE_JOIN=1 MP_ABORT_JOIN=1 MP_NATIVE=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh map-close wt --
+
+# Keep the tab open this time and compare both players against the host.
+MP_CHANGE_JOIN=1 MP_NATIVE=1 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh map-join wt --
+
 # Delay WebTransport beyond Blood's five-second game timeout. A player
 # should still join because the timeout starts after the host answers.
 WEB_GAME=blood NNB_GRP=/path/to/BLOOD.RFF tests/webnet/game/web_mp_enet.sh try wt -- \

@@ -42,6 +42,7 @@
 //   wait:js[:secs]  wait until the JavaScript expression is true (default 60 s)
 //   reload        reload the page (the browser profile, and so its storage, stays)
 //   leave-at:text  close the game as soon as the local host logs text
+//   level-at:text  send the local Blood host to E1M2 when it logs text
 //   file:sel=path[|path...]  choose local files in a file input
 //   profile:N     sample the page for N seconds and log where the time went
 //   tap:x,y       a finger taps the page at x,y (CDP_TOUCH=1: a touch screen)
@@ -49,7 +50,7 @@
 //   drag:x1,y1,x2,y2[,secs]       a finger lands, slides over secs (default 0.6), lifts
 // The page's console output and errors go to <outdir>/console.txt.
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, appendFileSync, rmSync, openSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, appendFileSync, rmSync, openSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -251,7 +252,7 @@ try {
             }
             for (const type of ['mousePressed', 'mouseReleased'])
                 await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
-        } else if (cmd === 'leave-at') {
+        } else if (cmd === 'leave-at' || cmd === 'level-at') {
             // Host admission can precede the client's first picture by
             // several ticks. Poll the host directly to catch that interval.
             const deadline = Date.now() + 30000;
@@ -259,8 +260,13 @@ try {
                 if (Date.now() > deadline) throw Error('Host did not reach ' + arg);
                 await sleep(2);
             }
-            await send('Page.navigate', { url: 'about:blank' });
-            log('[leave-at] ' + arg);
+            if (cmd === 'level-at') {
+                if (!statSync(process.env.CDP_LEVEL_FIFO).isFIFO()) throw Error('Expected the local host command pipe');
+                writeFileSync(process.env.CDP_LEVEL_FIFO, 'changelevel 1 2\n', { flag: 'r+' });
+            } else {
+                await send('Page.navigate', { url: 'about:blank' });
+            }
+            log('[' + cmd + '] ' + arg);
         } else if (cmd === 'reload') {
             // The answer can be lost when the page is already on its way out.
             try { await send('Page.reload', {}); }

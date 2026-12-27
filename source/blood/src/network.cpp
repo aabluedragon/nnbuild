@@ -366,6 +366,10 @@ struct BlAdmission
     bool disconnected;
 };
 static nnb_pendingjoins_t<BlAdmission, kMaxPlayers> s_admissions;
+static bool s_newGamePending;
+static int s_lastJoinTick = -1;
+static int s_lastJoinSlot = -1;
+static PKT_STARTGAME s_requestedGame;
 
 static bool netScheduleAdmission(int slot, int tick, PROFILE profile)
 {
@@ -661,6 +665,8 @@ void netSendPacketAll(char *pBuffer, int nSize)
 
 void netResetState(void)
 {
+    s_newGamePending = false;
+    s_lastJoinTick = s_lastJoinSlot = -1;
     gNetFifoClock = gFrameClock = totalclock = 0;
     gNetFifoMasterTail = 0;
     viewResetPrediction();
@@ -1079,8 +1085,10 @@ void netSendUserMap(int nDest)
         Net_SendFileBlood(nDest, name, 1, 1);
         return;
     }
-    for (int p = connecthead; p >= 0; p = connectpoint2[p])
-        if (p != myconnectindex)
+    // A player still loading can already have received the previous
+    // map's files. Send it the next one before its first state too.
+    for (int p = 0; p < kMaxPlayers; ++p)
+        if (p != myconnectindex && (netPlayerInGame(p) || s_joinState[p] != kNetJoinNone))
             Net_SendFileBlood(p, name, 1, 1);
 }
 
@@ -1091,7 +1099,9 @@ static void netServerDropJoiner(int nPlayer, int nReason);
 static void netResyncGotAsk(int nPlayer, nnb_reader_t *r);    // state sync (below)
 static void netResyncGotDone(int nPlayer, nnb_reader_t *r);
 static bool netResyncApplies(void);
+static void netFinishJoinRoster();
 #else
+static void netFinishJoinRoster() { }
 static void netServerDropJoiner(int, int) { }
 static void netResyncGotAsk(int, nnb_reader_t *) { }
 static void netResyncGotDone(int, nnb_reader_t *) { }
@@ -1396,6 +1406,8 @@ void netGetPackets(void)
             NNB_GetBytes(&r, &startGame, sizeof(startGame));
             if (!r.ok || startGame.version != kNetVersion)
                 ThrowError("\nThese versions of Blood cannot play together.\n");
+            if (gNetMode == NETWORK_CLIENT)
+                netFinishJoinRoster();
             gPacketStartGame = startGame;
             gStartNewGame = 1;
             SetGameVanillaMode(0); // turn off vanilla mode for multiplayer so menus don't get bugged
@@ -1663,11 +1675,15 @@ void netBroadcastPlayerInfoUpdate(int nPlayer)
     gNetNotifyProfileUpdate = netProfileWaits(gProfile[nPlayer], *pProfile);
 }
 
-void netBroadcastNewGame(void)
+static void netStartRequestedGame()
 {
+    s_newGamePending = false;
+    gPacketStartGame = s_requestedGame;
+    gStartNewGame = true;
     if (gNetMode == NETWORK_SERVER && g_forceHeadless)
         gPacketStartGame.uNetGameFlags |= kNetGameFlagDedicatedHost;
 
+    netSendUserMap(-1);
     if (numplayers < 2)
         return;
     gPacketStartGame.version = kNetVersion;
@@ -1676,6 +1692,18 @@ void netBroadcastNewGame(void)
     NNB_Put32(&w, myconnectindex);
     NNB_PutBytes(&w, &gPacketStartGame, sizeof(PKT_STARTGAME));
     netSendPacketAll(packet, w.len);
+}
+
+void netRequestNewGame(PKT_STARTGAME const &request)
+{
+    // Commands can run while collecting inputs. Keep the current options
+    // (including async mode) intact for the rest of this map and for any
+    // pending join snapshot. Commit the request once the roster is final.
+    s_requestedGame = request;
+    if (gNetMode == NETWORK_SERVER && gGameStarted && ready2send && netAsyncMatch())
+        s_newGamePending = true;
+    else
+        netStartRequestedGame();
 }
 
 void netBroadcastTaunt(int nPlayer, int nTaunt)
@@ -2370,6 +2398,22 @@ static void netJoinAddPlayer(int nPlayer, const PROFILE *pProfile, bool bSpawn =
         playerLateJoin(nPlayer);
 }
 
+// A client may still be playing earlier ticks when the level change
+// arrives. The ordered game channel has already delivered the first
+// inputs for everyone the host admitted. Include them in the level
+// waits and let StartLevel spawn them once, on the new map.
+static void netFinishJoinRoster()
+{
+    BlAdmission a;
+    while (s_admissions.take(gNetFifoHead[connecthead] - 1, a))
+    {
+        if (!netPlayerInGame(a.slot))
+            netJoinAddPlayer(a.slot, &a.profile, false);
+        if (a.disconnected)
+            s_playerGone[a.slot] = true;
+    }
+}
+
 // Write the state as a saved game and load it again (step 4 above). The host
 // keeps what it wrote, for the new player.
 static void netJoinReload(char **ppData, int *pnSize)
@@ -2660,6 +2704,37 @@ static void netLateJoinPeer(void)
     }
 }
 
+static bool netRosterChanging()
+{
+    // A scheduled spawn names a tick on this map. A quit that went out
+    // in an input row has two ready waits of its own. Neither can cross
+    // the reset of tick numbers or share the map's waits.
+    if (s_admissions.count)
+        return true;
+    for (int p = connectpoint2[connecthead]; p >= 0; p = connectpoint2[p])
+    {
+        if (s_playerGone[p])
+            return true;
+        for (int t = gNetFifoTail; t < gNetFifoMasterTail; ++t)
+            if (gFifoInput[t & 255][p].keyFlags.quit)
+                return true;
+
+        // Clients through 1.0.92 only add a peer by playing its spawn
+        // tick. Don't send them a level change while their input still
+        // describes an earlier view. Neutral catch-up rows and clients
+        // without lag compensation report zero, so allow the full lead.
+        // Bound the wait even if a peer never reports a usable view.
+        if (s_lastJoinTick >= 0 && p != s_lastJoinSlot
+            && gNetFifoTail - s_lastJoinTick < kNetPatience * kTicsPerSec / 1000)
+        {
+            int const age = s_asyncInLast[p].useFlags.rewind;
+            if (s_asyncIn[p].next - 1 - (age ? age : NNB_REWIND_MAX) <= s_lastJoinTick)
+                return true;
+        }
+    }
+    return false;
+}
+
 // Called from the main loop, between two rounds of the simulation.
 void netLateJoinUpdate(void)
 {
@@ -2679,6 +2754,12 @@ void netLateJoinUpdate(void)
         if (gNetMode != NETWORK_SERVER)
             return;
     }
+    if (s_newGamePending)
+    {
+        if (!netRosterChanging())
+            netStartRequestedGame();
+        return;
+    }
     if (!gNetLateJoin)
         return;
     netLateJoinHost();
@@ -2690,6 +2771,11 @@ void netLateJoinUpdate(void)
 // without it, and a demo being written takes the match whole at this tick.
 static void netLateJoinCameIn(int nPlayer)
 {
+    if (gNetMode == NETWORK_SERVER)
+    {
+        s_lastJoinTick = gNetFifoTail;
+        s_lastJoinSlot = nPlayer;
+    }
     NNB_SyncReset(&gBloodSync, gFrame + 256);
     bOutOfSync = 0;
     NNB_StreamPlayerFloor(&s_streamPlayer, gNetFifoTail);
@@ -4372,6 +4458,7 @@ void netDeinitialize(void)
 {
 #ifndef NETCODE_DISABLE
     s_admissions.count = 0;
+    s_newGamePending = false;
     s_join = { NNB_ADMIT_IDLE, -1 };
     s_freezePending = false;
     s_goState = 0;
@@ -4745,6 +4832,8 @@ void Blood_faketimerhandler(void)
 
 void netPlayerQuit(int nPlayer)
 {
+    if (s_lastJoinSlot == nPlayer)
+        s_lastJoinTick = s_lastJoinSlot = -1;
     // Losing the host ends the session below, but a dedicated server
     // has no player (or frags) to announce.
     if (nPlayer != connecthead || !netScoreHostHeadless())

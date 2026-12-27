@@ -207,4 +207,4 @@ void Net_SendGameFiles(int nDest);            // host: stream offered files to a
 void Net_ClientPunch(void);                   // client: NAT hole-punch toward the server
 void netDeinitialize(void);
 void netSendUserMap(int nDest);
-void netBroadcastNewGame(void);
+void netRequestNewGame(PKT_STARTGAME const &request);

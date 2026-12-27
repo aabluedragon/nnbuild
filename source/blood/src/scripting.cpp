@@ -11,7 +11,7 @@ License, or (at your option) any later version.
 // and its players for session(), chat for sendMessage() and the answers of
 // player commands. Console commands (run()) go through Blood's own console;
 // its "changelevel <episode> <level>" already starts the level for every
-// player in a network game (netBroadcastNewGame, as the host's menu does).
+// player in a network game (netRequestNewGame, as the host's menu does).
 //
 // Nothing here changes the game world: chat is only shown.
 

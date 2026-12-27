@@ -2669,6 +2669,18 @@ the end of the preceding tick must also be retired. The `burst` test in
 `tests/statestream/run.sh` checks all the names on the slow client and
 requires all peers to keep accepting new states.
 
+In Blood a spawn tick belongs to one map. `netRequestNewGame` keeps a
+host's new settings separate from the current ones. Between ticks the
+host finishes any announced spawn and any pending logoff, then sends
+the new map and start packet. A player still loading gets the new map
+before the first snapshot. An established client that has received the
+new player's first inputs but has yet to play them adds that slot to
+the level waits without spawning a body on the old map. For older
+clients the host also checks how far they have played past a recent
+join before announcing the change. See `MP_CHANGE_JOIN` in
+`tests/webnet/game/web_mp_enet.sh` for both a continuing and a
+disconnecting player.
+
 Taking a player into a running match (`glue/nnblatejoin.h`): the host's steps
 (pick a newcomer, offer it a place until it answers, prepare it, stop the match
 at a tick everyone agrees on, send the state, take it in) and their times are

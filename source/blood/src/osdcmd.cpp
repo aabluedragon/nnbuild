@@ -88,13 +88,12 @@ static int osdcmd_automap_peek(osdcmdptr_t parm)
 // players to the level the slot had before.
 static void netChangeLevel(int nEpisode, int nLevel, const char *pzUserMap)
 {
-    gPacketStartGame.episodeId = nEpisode;
-    gPacketStartGame.levelId = nLevel;
-    gPacketStartGame.userMap = pzUserMap != NULL;
-    Bstrncpyz(gPacketStartGame.userMapName, pzUserMap ? pzUserMap : "", sizeof(gPacketStartGame.userMapName));
-    netSendUserMap(-1);
-    netBroadcastNewGame();
-    gStartNewGame = 1;
+    PKT_STARTGAME request = gPacketStartGame;
+    request.episodeId = nEpisode;
+    request.levelId = nLevel;
+    request.userMap = pzUserMap != NULL;
+    Bstrncpyz(request.userMapName, pzUserMap ? pzUserMap : "", sizeof(request.userMapName));
+    netRequestNewGame(request);
     gGameMenuMgr.Deactivate();
 }
 
