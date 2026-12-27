@@ -14,6 +14,11 @@ before 1.0.0, and every later release contains everything they had.
 - Blood matches keep running if a new player disconnects before the
   other players have seen them spawn. Older clients also benefit when
   the server is updated.
+- Multiplayer clients now process every arrival when several players
+  join together. A slow client could miss players and, in Blood, stop
+  accepting updates from the server.
+- Duke and Ion Fury keep a departed player's body out of the match
+  when a snapshot arrives during the disconnect.
 - Browser games use the screen refresh timestamp for movement and aim.
   This smooths out strafing in a circle while turning, especially when
   multiplayer updates arrive partway through a frame.
@@ -21,7 +26,7 @@ before 1.0.0, and every later release contains everything they had.
   Duke Nukem 3D and Atomic Edition previously played their opening
   movies before connecting, leaving the browser waiting for up to
   22 seconds in our tests.
-- Players and spectators on 1.0.91 can join 1.0.89 servers.
+- Players and spectators on 1.0.92 can join 1.0.89 servers.
 
 ## Also in 1.0.89
 
