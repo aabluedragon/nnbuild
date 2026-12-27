@@ -8,6 +8,18 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Slow mouse turns are smoother in multiplayer, especially when strafing
+  right while aiming left or strafing left while aiming right. The camera
+  spreads each small movement across frames without changing where you
+  shoot. Quick turns and changes of direction still respond immediately.
+- Browser games preserve small mouse movements when you resize the window
+  or go fullscreen. Mouse sensitivity now stays consistent across canvas
+  sizes, so it may feel different at your usual window size.
+- Update your client to get these fixes. Players and spectators on 1.0.94
+  can join 1.0.93 servers.
+
+## Also in 1.0.93
+
 - Blood keeps the match running when a player joins or leaves just as
   the server changes maps. The server finishes the roster change before
   starting the next map, so a dropped connection can't leave a player
