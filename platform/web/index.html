@@ -1460,6 +1460,15 @@ if (touchLayout && (navigator.userAgentData?.platform === 'Android' || /Android/
   }, true);
 }
 
+// The tablet axis adapter above runs first. Give locked relative movement
+// to the game exactly once, before SDL converts it to canvas pixels.
+function lockedMouseMove(ev) {
+  if (!started || stopped || restarting || document.pointerLockElement !== ev.currentTarget ||
+      ev.sourceCapabilities?.firesTouchEvents) return;
+  if (Module._nnb_web_mouse_move?.(ev.movementX, ev.movementY)) ev.stopImmediatePropagation();
+}
+$('canvas').addEventListener('mousemove', lockedMouseMove, true);
+
 const KEY_NAMES = { Escape: 'Escape', Tab: 'Tab', CapsLock: 'CapsLock', Enter: 'Enter', Space: ' ',
                     BracketLeft: '[', BracketRight: ']', ControlLeft: 'Control', ControlRight: 'Control',
                     Backspace: 'Backspace' };
@@ -1602,7 +1611,7 @@ function pointerEnd(t) {
 
 // A mouse uses the same absolute positions as touch, even before a pending
 // pointer-lock exit finishes. Send the original release, including one off
-// the canvas. Let SDL own gameplay, the wheel and the right button.
+// the canvas. Let SDL own gameplay buttons, the wheel and the right button.
 for (const type of ['mousedown', 'mousemove', 'mouseup']) {
   window.addEventListener(type, ev => {
     if (!started || stopped || restarting || !Module._nnb_web_menu_pointer ||

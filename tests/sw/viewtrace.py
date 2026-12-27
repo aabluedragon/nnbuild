@@ -2,7 +2,7 @@
 """Reads a view trace (NNB_VIEWTRACE, source/build/include/viewtrace.h) and
 prints how the drawn view followed the keys.
 
-Usage: viewtrace.py [-v] [--steady-turn | --check-turn] [--check-menu] [--check-rest] [--check-mouse] <trace file> [label] [key log]
+Usage: viewtrace.py [-v] [--steady-turn | --check-turn] [--check-menu] [--check-rest] [--check-mouse | --check-circle | --check-strafe] <trace file> [label] [key log]
 
 The key log (NNB_KEYLOG, tests/menus/sdlkeys.c) gives the time each key was
 pressed; without it a key counts from the first frame that sees it, which in
@@ -667,20 +667,24 @@ def spawn_reversal(frames):
     return min(left, right)
 
 
-def check_circles(frames, keys, out):
+def check_circles(frames, keys, out, strafe_only=False):
     """Measure the displayed camera, including both sides of tick boundaries."""
     events = keys[1] if keys else []
     if [what for _, what in events] != ["start", "stop", "start", "stop"]:
         return False
     valid = True
+    kind = "strafe" if strafe_only else "circle"
     for i, side in enumerate((SR, SL)):
         start, stop = events[2*i][0], events[2*i+1][0]
         run = [f for f in frames if start + 600 < f[0] < stop - 175]
-        if len(run) < 60 or any((f[1] & (FWD | SL | SR)) != (FWD | side) for f in run):
+        held = side if strafe_only else FWD | side
+        if len(run) < 60 or any((f[1] & (FWD | BACK | SL | SR)) != held for f in run):
             return False
         # Compare each frame to the position and heading interpolated
         # between its neighbours, accounting for the actual frame times.
         interval = med([b[0] - a[0] for a, b in zip(run, run[1:])])
+        if interval <= 0 or run[-1][0] <= run[0][0]:
+            return False
         xy, turns = [], []
         for a, b, c in zip(run, run[1:], run[2:]):
             dt, next_dt = b[0] - a[0], c[0] - b[0]
@@ -695,13 +699,27 @@ def check_circles(frames, keys, out):
         distance = sum(math.hypot(b[2] - a[2], b[3] - a[3]) for a, b in zip(run, run[1:]))
         p90 = int(.90 * len(turns))
         yaw, motion = sorted(turns)[p90], sorted(xy)[p90]
-        out.append(f"circle {'right' if side == SR else 'left'} {angle:.1f}deg, p90 {yaw:.3f}deg/{motion:.1f}u")
+        out.append(f"{kind} {'right' if side == SR else 'left'} {angle:.1f}deg, p90 {yaw:.3f}deg/{motion:.1f}u")
+        direction = -1 if side == SR else 1
+        if strafe_only:
+            # At a high refresh rate even the 90th percentile angular
+            # error can be zero if the view is frozen between reports.
+            # Measure signed progress on every regular display interval.
+            speeds = [direction * ang_deg(wrapdiff(a[5], b[5])) / (b[0] - a[0])
+                      for a, b in zip(run, run[1:]) if .6 * interval <= b[0] - a[0] <= 1.6 * interval]
+            avg = abs(angle) / (run[-1][0] - run[0][0])
+            if not avg or not speeds:
+                return False
+            stopped = sum(v <= 0 for v in speeds)
+            rate_error = sorted(abs(v / avg - 1) for v in speeds)[int(.90 * len(speeds))]
+            out.append(f"aim held or reversed {stopped}/{len(speeds)}, p90 speed error {rate_error:.1%}")
+            valid &= stopped <= .02 * len(speeds) and rate_error < .35
         # The default 250 Hz mouse and 120 FPS cap used to give 0.11
         # degrees on Duke. Slower frames cover longer angular steps.
-        valid &= (angle * (-1 if side == SR else 1) > 20 and distance > 6000 and
+        valid &= (angle * direction > (2 if strafe_only else 20) and distance > 6000 and
                   yaw < max(.045, .07 * abs(angle) / len(run)) and motion < 5)
     error = mouse_return(frames, keys)
-    out.append(f"circle return {error:.2f}deg")
+    out.append(f"{kind} return {error:.2f}deg")
     return valid and error < 1
 
 
@@ -1023,7 +1041,7 @@ def check_ride(frames, out):
 
 def main():
     args = [a for a in sys.argv[1:] if a not in ("-v", "--steady-turn", "--check-turn", "--check-menu", "--check-rest",
-                                                "--check-mouse", "--check-walk", "--check-arc", "--check-circle", "--fixed-turn", "--check-contact",
+                                                "--check-mouse", "--check-walk", "--check-arc", "--check-circle", "--check-strafe", "--fixed-turn", "--check-contact",
                                                 "--check-ride", "--check-subway", "--check-riders", "--check-sway", "--check-boarding",
                                                 "--check-swing", "--check-lift", "--check-pickup", "--check-charge", "--check-chase")]
     verbose = "-v" in sys.argv
@@ -1110,6 +1128,8 @@ def main():
     if om:
         out.append(f"other back {om[0]:4.1f}% stall {om[1]:4.1f}%")
     failed_turn = "--check-circle" in sys.argv and not check_circles(frames, keys, out)
+    if "--check-strafe" in sys.argv:
+        failed_turn |= not check_circles(frames, keys, out, strafe_only=True)
     if "--check-arc" in sys.argv:
         arcs = walking_turns(path, load_key_codes(args[2]) if len(args) > 2 else [])
         out.append("movement heading " + (", ".join(

@@ -361,6 +361,16 @@ Set `PR_MOUSE_RATE=113` to test slow motion with gaps between reports.
 The same test accepts the other games. For Shadow Warrior use the full
 game's `SW.GRP` for the custom room.
 
+Use `PR_SCRIPT=strafe PR_FPS=144 PR_DELAYS=45 PR_JITTER=5` with
+`tests/sw/prediction.sh duke` to hold D and aim slowly left, then hold
+A and aim slowly right. No forward key is pressed. The default 28 counts
+per second leave several frames between reports. The test checks the
+direction and rate of the displayed turn on each regular frame, since
+measuring the final angle alone can miss long pauses between counts.
+Set `PR_MOUSE_RATE=10` to send just one count per 100 ms.
+The deterministic `presentation.cpp` checks also vary the speed throughout
+a turn. They test 125, 250 and 1000 Hz mice at 60, 120, 144 and 240 FPS.
+
 Use `PR_SCRIPT=arc PR_SECONDS=47 PR_FRAME_MS=75` for two six-second turns
 while walking forward, first in one direction and then the other. The
 SDL test shim adds 75 ms after each picture on the measured side, so

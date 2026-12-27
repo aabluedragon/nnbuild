@@ -33,6 +33,33 @@ test('independent cursor motion can identify a driver with exchanged axes', () =
     assert.deepEqual([e.movementX, e.movementY], [0, 13]);
 });
 
+test('locked mouse counts reach the game once regardless of canvas scaling', () => {
+    const calls = [], canvas = { width:640, clientWidth:1440 };
+    const ctx = {
+        Module:{_nnb_web_mouse_move:(...args)=>{ calls.push(args); return 1; }},
+        document:{pointerLockElement:canvas}, started:true, stopped:false, restarting:false,
+    };
+    const move = vm.runInNewContext(part('function lockedMouseMove(', "$('canvas').addEventListener") +
+                                    '\nlockedMouseMove', ctx);
+    let captured = 0;
+    const ev = {currentTarget:canvas, movementX:-1, movementY:0, stopImmediatePropagation(){ captured++; }};
+    move(ev);
+    canvas.clientWidth = 320;
+    move({...ev, movementX:1, movementY:-1});
+    assert.deepEqual(calls, [[-1,0],[1,-1]]);
+    assert.equal(captured, 2);
+    move({...ev, sourceCapabilities:{firesTouchEvents:true}});
+    ctx.document.pointerLockElement = null;
+    move(ev);
+    assert.equal(calls.length, 2);
+    ctx.document.pointerLockElement = canvas;
+    ctx.Module._nnb_web_mouse_move = () => 0; // menu or loss of focus
+    move(ev);
+    delete ctx.Module._nnb_web_mouse_move; // cached older engine
+    move(ev);
+    assert.equal(captured, 2);
+});
+
 test('menu input keeps both endpoints, real mouse, short taps and cancellation', () => {
     const events = [], listeners = {};
     const canvas = {getBoundingClientRect:()=>({left:10,top:40,right:330,bottom:240,width:320,height:200}), focus(){}};

@@ -1386,6 +1386,106 @@ static void testCircleTurn()
     }
 }
 
+// A steady hand can move a single count every five or more pictures.
+// Check the angle on the pictures in between, not just the total turn.
+static void testSparseMouseTurns()
+{
+    for (int sign : {-1, 1})
+    for (int rate : {10, 15, 20, 28, 36, 57, 113})
+    for (int hz : {125, 250, 1000})
+    for (int fps : {60, 120, 144, 240})
+    {
+        nnb_mouseturn_t mouse{};
+        int32_t const start = -sign * (12 << 16); // cross the angle wrap
+        int32_t previous = start, input = start;
+        double const ideal = NNB_MouseFixed(20 * rate, 32) / double(fps);
+        double error = 0.;
+        for (int i = 0; i <= 3 * fps; ++i)
+        {
+            int const reports = i * hz / fps;
+            int const counts = reports * rate / hz;
+            int32_t const yaw = start + sign * NNB_MouseFixed(20 * counts, 32);
+            mouse.add(yaw - input);
+            int32_t drawn = yaw;
+            mouse.draw(i * 1000. / fps, drawn);
+            if (input == start)
+                assert(!NNB_AimDifference(yaw, drawn));
+            int32_t const step = sign * NNB_AimDifference(drawn, previous);
+            assert(step >= 0 && sign * NNB_AimDifference(yaw, drawn) >= 0);
+            if (i > fps)
+            {
+                assert(step > 0);
+                error += std::fabs(step - ideal);
+            }
+            input = yaw;
+            previous = drawn;
+        }
+        assert(error < 2 * fps * ideal * .15);
+        // A stop between reports must finish at the exact input angle.
+        for (int i = 1; i <= 7; ++i)
+        {
+            int32_t drawn = input;
+            mouse.draw(3000. + 16 * i, drawn);
+            assert(sign * NNB_AimDifference(drawn, previous) >= 0);
+            assert(sign * NNB_AimDifference(input, drawn) >= 0);
+            previous = drawn;
+        }
+        assert(!NNB_AimDifference(input, previous));
+    }
+
+    // Slow down and speed up without ever stopping. The next count
+    // can take longer than either of the preceding two intervals.
+    for (int fps : {60, 120, 144, 240})
+    for (int hz : {125, 250, 1000})
+    for (int rate : {20, 28, 40, 57})
+    {
+        nnb_mouseturn_t turn{};
+        int32_t input = 0, previous = 0;
+        for (int i = 0; i <= 6 * fps; ++i)
+        {
+            double const t = (i * hz / fps) / double(hz);
+            int const counts = int(rate * t + 2. * std::sin(5. * t));  // rate +/- 10 counts/s
+            int32_t const yaw = NNB_MouseFixed(20 * counts, 32);
+            turn.add(yaw - input);
+            int32_t drawn = yaw;
+            turn.draw(i * 1000. / fps, drawn);
+            assert(NNB_AimDifference(yaw, drawn) >= 0);
+            if (i >= fps)
+                assert(NNB_AimDifference(drawn, previous) > 0);
+            input = yaw;
+            previous = drawn;
+        }
+    }
+
+    // At 60 Hz a missed refresh can deliver two reports with the same
+    // display timestamp. Keep turning through the following empty frames.
+    nnb_mouseturn_t mouse{};
+    int32_t const count = NNB_MouseFixed(20, 32);
+    int32_t input = 0, previous = 0;
+    auto frame = [&](double t, int32_t amount) {
+        input += amount;
+        mouse.add(amount);
+        int32_t drawn = input;
+        mouse.draw(t, drawn);
+        assert(drawn >= previous && drawn <= input);
+        int32_t const step = drawn - previous;
+        previous = drawn;
+        return step;
+    };
+    for (int i = 0; i <= 60; ++i)
+        frame(i * 1000. / 60., i % 2 ? 0 : count);
+    frame(1042., count);
+    frame(1042., count);
+    int32_t const afterLateFrame = frame(1050., 0);
+    int32_t const beforeNextReport = frame(1066., 0);
+    assert(afterLateFrame > 0 && beforeNextReport > 0);
+    frame(1083., count);
+    frame(1200., count);
+    assert(previous == input); // fresh start after a long frame
+    frame(1208., 160 << 16);
+    assert(previous == input); // flick on the very next report
+}
+
 static void testBrowserClock()
 {
     constexpr uint64_t rate = 1200000;
@@ -2009,6 +2109,7 @@ int main()
     testBrowserClock();
     testClockSlew();
     testMousePreview();
+    testSparseMouseTurns();
     testCircleTurn();
     testScriptedLook();
 

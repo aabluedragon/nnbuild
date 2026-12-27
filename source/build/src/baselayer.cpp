@@ -471,6 +471,19 @@ extern "C" EMSCRIPTEN_KEEPALIVE void nnb_web_look(int dx, int dy)
     g_webLook.x += dx;
     g_webLook.y += dy;
 }
+// SDL's web backend scales even locked mouse motion by the canvas/CSS
+// size ratio and rounds to whole pixels before the game sees it. A slow
+// turn can lose several frames of input just by going fullscreen. Feed
+// the same relative counts as on desktop, with the usual capture rules.
+extern "C" EMSCRIPTEN_KEEPALIVE int nnb_web_mouse_move(int dx, int dy)
+{
+    if (!appactive || !g_mouseGrabbed || mouseMenuActive())
+        return 0;
+    mouseSetPointerTouch(false);
+    g_mousePos.x += dx;
+    g_mousePos.y += dy;
+    return 1;
+}
 // The page asks whether a finger on the picture should be the mouse (a menu
 // is up) or turn the view (the game is being played).
 extern "C" EMSCRIPTEN_KEEPALIVE int nnb_web_pointer_wanted(void)

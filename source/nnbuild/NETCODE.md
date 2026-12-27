@@ -2451,17 +2451,32 @@ part visible in the local view. `PlayerPreviewAim` interpolates the last
 mouse counts. PowerSlave removes one-shot buttons and the selected inventory
 item from later rows of the same sample.
 
-When strafing and turning together, even steady mouse motion can deliver
-different numbers of reports between successive frames. Every game uses
-`nnb_mouseturn_t` in the local multiplayer view to spread a sustained turn
-across frames. Each poll adds its mouse yaw. The camera includes any
-preview and subtracts it from the next sample so that each count contributes
-once. The camera can hold back at most four Build angle units (0.7 degrees)
-and never turns past the received input. The first movement, a flick or a
-reversal goes straight to the screen. The actual input sent to the server,
-movement vectors, recoil and firing direction keep the full input.
-Use `PR_SCRIPT=circle` in `tests/sw/prediction.sh` to check both directions,
-including the final heading after the mouse stops.
+When strafing and aiming the other way, the camera keeps moving sideways
+even on frames with no mouse event. At 28 counts per second a steady turn
+delivers a count about once every five pictures at 144 Hz. Ending the turn
+after 18 ms left the view alternating between no turn and a full count.
+
+Every game uses `nnb_mouseturn_t` in the local multiplayer view. Each poll
+adds its mouse yaw. The camera includes any preview and subtracts it from
+the next sample so each count contributes once. It measures the interval
+between nonzero reports and uses the frame clock to spread the received
+turn across pictures. When the reports slow down, the camera can use
+the last fraction of a count for longer. Each report sets a deadline
+of 18 to 100 ms to finish that count, based on the recent intervals.
+Frames without input cannot extend it. The camera holds back at most
+four Build angle units (0.7 degrees) and never turns past the received
+input. The first movement, flicks and reversals go straight to the screen.
+Movement vectors, recoil and firing direction keep the full gameplay input.
+
+In the browser, pointer-locked movement goes to the same relative mouse
+accumulator as on desktop. SDL's web backend would otherwise convert it to
+canvas pixels, rounding small deltas to zero on a scaled canvas. The page
+applies the tablet axis mapping first and stops propagation only when the
+game accepts the relative movement. Menus still use absolute coordinates.
+
+Use `PR_SCRIPT=strafe` in `tests/sw/prediction.sh` to check both directions
+at low speed or `PR_SCRIPT=circle` to include forward motion. Both check
+the final heading after the mouse stops.
 
 In the browser, compare motion between consecutive display refreshes.
 Measuring velocity against the time of a poll can hide uneven movement.

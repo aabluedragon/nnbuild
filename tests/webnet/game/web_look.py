@@ -14,27 +14,35 @@ sys.path.insert(0, str(HERE.parents[1] / "sw"))
 import viewtrace
 
 
-def circle_steps():
+def circle_steps(strafe_only=False):
     # Keep the pace in display time even when browser callbacks run late.
-    # Each side turns by exactly 480 counts, at about 12 degrees per second.
+    # A slow strafe has more pictures than mouse counts, even at 60 Hz.
+    motion = """document.pointerLockElement.dispatchEvent(
+        new MouseEvent('mousemove', {bubbles:true, movementX:dx}))""" if strafe_only else "Module._nnb_web_look(dx,0)"
     for sign, side in ((-1, "d"), (1, "a")):
-        sweep = """(async()=>{const sign=SIGN, frames=[];
+        sweep = """(async()=>{const sign=SIGN, rate=RATE, frames=[];
             let count=0;
-            while(count<480){
+            while(count<4*rate){
                 const ms=await new Promise(r=>requestAnimationFrame(r));
                 frames.push(ms);
-                const next=Math.min(480,Math.round((ms-frames[0])*.120));
-                Module._nnb_web_look(sign*(next-count),0);
+                const next=Math.min(4*rate,Math.round((ms-frames[0])*rate/1000));
+                const dx=sign*(next-count);
+                if(dx) MOTION;
                 count=next;
             }
-            return frames})()""".replace("SIGN", str(sign))
-        yield from ("down:w", "down:" + side, "s0.35", "eval:" + " ".join(sweep.split()),
-                    "up:" + side, "up:w", "s1")
+            return {frames,rate}})()"""
+        sweep = sweep.replace("SIGN", str(sign)).replace("RATE", "28" if strafe_only else "120").replace("MOTION", motion)
+        if not strafe_only:
+            yield "down:w"
+        yield from ("down:" + side, "s0.35", "eval:" + " ".join(sweep.split()), "up:" + side)
+        if not strafe_only:
+            yield "up:w"
+        yield "s1"
 
 
 def run(steps):
-    if steps[:1] == ["--circle"]:
-        steps = [*steps[1:], *circle_steps()]
+    if steps and steps[0] in ("--circle", "--strafe"):
+        steps = [*steps[1:], *circle_steps(strafe_only=steps[0] == "--strafe")]
     env = os.environ.copy()
     query = env.get("WEB_QUERY", "")
     params = parse_qs(query)
@@ -105,8 +113,12 @@ def check(frames, events):
 
 def check_circles(lines, samples):
     events = []
+    rates = set()
     for sign in (-1, 1):
-        refreshes = result(lines, "(async()=>{const sign=" + str(sign) + ",")
+        sweep = result(lines, "(async()=>{const sign=" + str(sign) + ",")
+        # Older --circle recordings returned just the frame timestamps.
+        refreshes = sweep if isinstance(sweep, list) else sweep["frames"]
+        rates.add(120 if isinstance(sweep, list) else sweep["rate"])
         start, stop = refreshes[0], refreshes[-1]
         events.extend(((start, "start"), (stop, "stop")))
         # A camera can move at perfectly constant speed on the polling
@@ -116,7 +128,9 @@ def check_circles(lines, samples):
         if not times or aligned < .9 * len(times):
             sys.exit(f"Only {aligned}/{len(times)} camera samples followed display refreshes")
     report = []
-    ok = viewtrace.check_circles(samples, ([], events, []), report)
+    if rates not in ({28}, {120}):
+        sys.exit(f"Unexpected or mismatched turn rates {rates}")
+    ok = viewtrace.check_circles(samples, ([], events, []), report, strafe_only=rates == {28})
     print(", ".join(report))
     if not ok:
         sys.exit("Uneven movement or aim while strafing")

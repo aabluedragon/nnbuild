@@ -37,14 +37,16 @@ static inline bool NNB_DrawLocalMouse(nnb_drawaim_t const &view, bool latest, in
                      yawFor(m.x + info.mousex), pitchFor(m.y + info.mousey), yaw, pitch);
     // Both the peek and the next poll count raw yaw. Apply the game's
     // underwater turn scale only to the amount held for the next frame.
+    bool const finishingTurn = m.turn.remaining > 0.;
     if (turn && latest)
         m.turn.draw(timerGetClockSampleMs(), yaw, NNB_MouseFixed(m.x + info.mousex, 32), underwater ? .875 : 1.);
     else
         m.turn = {};
 
     // A snapshot can skip several rows, including a nonzero sample
-    // followed by a zero one. The gap belongs to the position alone.
-    bool const moved = m.moved || m.lastX || m.lastY || m.x || m.y || info.mousex || info.mousey;
+    // followed by a zero one. Keep the final fraction of a slow turn
+    // live too, so the gap correction only affects position.
+    bool const moved = finishingTurn || m.moved || m.lastX || m.lastY || m.x || m.y || info.mousex || info.mousey;
     m.moved = false;
     return moved;
 }
