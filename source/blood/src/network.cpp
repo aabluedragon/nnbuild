@@ -356,34 +356,46 @@ static char s_goState = 0;                  // player: the host's answer after t
 static int s_goPlayer = 0;
 static PROFILE s_goProfile;
 
-// A newcomer taken in without the match stopping (async, since 1.0.60; see
-// BlJoinHost::finish): from tick s_admitTick on, its input is in the host's
-// tick inputs; every machine takes it in right before that tick runs
-// (netLateJoinBeforeTick). -1: none.
-static int s_admitSlot = -1, s_admitTick;
-static PROFILE s_admitProfile;
-static bool s_admitDisconnected;
+// The host schedules one spawn at a time, but the reliable game channel
+// can deliver several to a client before it runs the first spawn tick.
+// Keep the announcements (and early disconnects) in simulation order.
+struct BlAdmission
+{
+    int slot, tick;
+    PROFILE profile;
+    bool disconnected;
+};
+static nnb_pendingjoins_t<BlAdmission, kMaxPlayers> s_admissions;
 
-// Whose inputs the host's tick inputs of <nTick> hold, in the order of the
-// places: the players of the match, and a newcomer from its first tick on.
-// Returns how many.
+static bool netScheduleAdmission(int slot, int tick, PROFILE profile)
+{
+    profile.name[MAXPLAYERNAME-1] = 0;
+    if (!s_admissions.add({ slot, tick, profile, false }))
+        return false;
+    netStartSlotInputs(slot, tick);
+    LOG_F(INFO, "Blood net: player %d (%s) comes in at tick %d; the match does not stop", slot, profile.name, tick);
+    return true;
+}
+
+// Decode the host's input row in slot order, even when our simulation
+// hasn't spawned all the players whose inputs are already on the wire.
 static int netTickPlayers(int nTick, int *pList)
 {
     int n = 0;
-    bool bAdmit = s_admitSlot >= 0 && nTick >= s_admitTick;
     for (int p = connecthead; p >= 0; p = connectpoint2[p])
-    {
-        if (p == s_admitSlot)
-            bAdmit = false;
-        else if (bAdmit && s_admitSlot < p)
-        {
-            pList[n++] = s_admitSlot;
-            bAdmit = false;
-        }
         pList[n++] = p;
+    for (int i = 0; i < s_admissions.count && s_admissions.entries[i].tick <= nTick; ++i)
+    {
+        int const slot = s_admissions.entries[i].slot;
+        int k = 0;
+        while (k < n && pList[k] < slot)
+            ++k;
+        if (k < n && pList[k] == slot)
+            continue;
+        memmove(pList + k + 1, pList + k, (n - k) * sizeof(*pList));
+        pList[k] = slot;
+        ++n;
     }
-    if (bAdmit)
-        pList[n++] = s_admitSlot;
     return n;
 }
 
@@ -1336,9 +1348,9 @@ void netGetPackets(void)
             // The host can already have lost this connection while we
             // are still a few ticks behind the announced spawn. Keep the
             // notice with that admission, before it has a player record.
-            if (nPlayer == s_admitSlot)
+            if (BlAdmission *a = s_admissions.find(nPlayer))
             {
-                s_admitDisconnected = true;
+                a->disconnected = true;
                 break;
             }
             if (!netPlayerInGame(nPlayer))
@@ -1464,13 +1476,7 @@ void netGetPackets(void)
                     // this; it comes in right before that tick runs.
                     if (!bJoin || nWho <= 0 || nWho >= kMaxPlayers || netPlayerInGame(nWho))
                         break;
-                    netStartSlotInputs(nWho, nTick);
-                    s_admitProfile = profile;
-                    s_admitProfile.name[MAXPLAYERNAME-1] = 0;
-                    s_admitSlot = nWho;
-                    s_admitTick = nTick;
-                    s_admitDisconnected = false;
-                    LOG_F(INFO, "Blood net: player %d (%s) comes in at tick %d; the match does not stop", nWho, s_admitProfile.name, nTick);
+                    netScheduleAdmission(nWho, nTick, profile);
                     break;
                 }
                 s_goState = bJoin ? 1 : 2;
@@ -2279,13 +2285,13 @@ static void netServerAcceptLate(ENetPeer *pPeer)
     {
         int nUsed = 0;
         for (int i = 0; i < kMaxPlayers; i++)
-            if (netPlayerInGame(i) || i == s_admitSlot || s_joinState[i] != kNetJoinNone)
+            if (netPlayerInGame(i) || s_admissions.find(i) || s_joinState[i] != kNetJoinNone)
                 nUsed++;
         if (nUsed < gNetMaxPlayers)
         {
             for (int i = 1; i < kMaxPlayers; i++)
             {
-                if (!netPlayerInGame(i) && i != s_admitSlot && s_joinState[i] == kNetJoinNone && gNetPlayerPeer[i] == NULL)
+                if (!netPlayerInGame(i) && !s_admissions.find(i) && s_joinState[i] == kNetJoinNone && gNetPlayerPeer[i] == NULL)
                 {
                     nPlayer = i;
                     break;
@@ -2425,7 +2431,7 @@ struct BlJoinHost
     // The first one that has loaded the game and asked for the state.
     int pick(uint32_t)
     {
-        if (s_admitSlot >= 0)
+        if (s_admissions.count)
             return -1;      // one is on its way in (netLateJoinBeforeTick)
         for (int i = 1; i < kMaxPlayers; i++)
             if (s_joinState[i] == kNetJoinReady && gNetPlayerPeer[i])
@@ -2589,17 +2595,14 @@ struct BlJoinHost
         if (numplayers < 2)
             gNetFifoMasterTail = gNetFifoHead[myconnectindex];
         int const nTick = gNetFifoMasterTail;
-        s_joinState[slot] = kNetJoinNone;
-        s_admitProfile = s_joinProfile[slot];
-        s_admitSlot = slot;
-        s_admitTick = nTick;
         // netSendPacketAll can service disconnects and new connections.
         // Reserve the slot before anyone sees the announcement.
-        netStartSlotInputs(slot, nTick);
+        if (!netScheduleAdmission(slot, nTick, s_joinProfile[slot]))
+            return NNB_FINISH_AGAIN;
+        s_joinState[slot] = kNetJoinNone;
         sendAdmission(slot, true, true, nTick);
         NNB_SilenceHeard(&s_heard, slot, timerGetTicks());   // (its first input comes once it has loaded the match)
         netStreamHeard(slot, true);                           // (nor is it streamed to before that)
-        LOG_F(INFO, "Blood net: player %d (%s) comes in at tick %d; the match does not stop", slot, s_admitProfile.name, nTick);
         return NNB_FINISH_IN;
     }
 
@@ -2705,7 +2708,7 @@ static void netLateJoinCameIn(int nPlayer)
 // the state a demo holds, which the newcomer loads as a demo's (netDemoLoad:
 // what the game reads stays as it was written, so its game and ours, which
 // load nothing, run on alike). Nobody waits for it: enet keeps the pieces.
-static bool netSendJoinStateNow(int nPlayer)
+static bool netSendJoinStateNow(int nPlayer, PROFILE const &profile)
 {
     ENetPeer *const pPeer = gNetPlayerPeer[nPlayer];
     if (!pPeer)
@@ -2724,7 +2727,7 @@ static bool netSendJoinStateNow(int nPlayer)
     uint8_t go[8 + sizeof(PROFILE)];
     nnb_writer_t w = NNB_Writer(go, sizeof(go));
     NNB_Put32(&w, (uint32_t)gNetFifoTail);
-    NNB_PutBytes(&w, &s_admitProfile, sizeof(PROFILE));
+    NNB_PutBytes(&w, &profile, sizeof(profile));
     NNB_StateAdd(&sw, "GO  ", go, w.len);
     NNB_StateAdd(&sw, "PLYR", gProfileNet, sizeof(gProfileNet));
     NNB_StateAdd(&sw, "DEMO", pDemo, nDemo);
@@ -2741,25 +2744,18 @@ static bool netSendJoinStateNow(int nPlayer)
     return bSent;
 }
 
-// Every machine of the match, right before it runs a tick: a newcomer the
-// match takes in without stopping comes in before the tick it was named for,
-// on every machine with the match in the same state (the host first sends it
-// that state).
-void netLateJoinBeforeTick(void)
+static void netAdmitPlayer(BlAdmission const &admission)
 {
-    if (s_admitSlot < 0 || gNetFifoTail < s_admitTick)
-        return;
-    int const nPlayer = s_admitSlot;
+    int const nPlayer = admission.slot;
     // (A player far behind can have taken the host's state of a later tick,
     // which holds the newcomer: it only goes into the list of players.)
-    bool const bPast = gNetFifoTail > s_admitTick;
+    bool const bPast = gNetFifoTail > admission.tick;
     if (bPast)
-        LOG_F(WARNING, "Blood net: player %d came in at tick %d, which this game went past (now %d)", nPlayer, s_admitTick, gNetFifoTail);
-    bool const sent = gNetMode != NETWORK_SERVER || (!bPast && netSendJoinStateNow(nPlayer));
-    s_admitSlot = -1;
+        LOG_F(WARNING, "Blood net: player %d came in at tick %d, which this game went past (now %d)", nPlayer, admission.tick, gNetFifoTail);
+    bool const sent = gNetMode != NETWORK_SERVER || (!bPast && netSendJoinStateNow(nPlayer, admission.profile));
     if (!netPlayerInGame(nPlayer))
-        netJoinAddPlayer(nPlayer, &s_admitProfile, !bPast);
-    if (gNetMode == NETWORK_CLIENT && s_admitDisconnected)
+        netJoinAddPlayer(nPlayer, &admission.profile, !bPast);
+    if (gNetMode == NETWORK_CLIENT && admission.disconnected)
         s_playerGone[nPlayer] = true;
     netLateJoinCameIn(nPlayer);
     if (!sent)
@@ -2781,6 +2777,15 @@ void netLateJoinBeforeTick(void)
     // the already simulated row and leaves the slot occupied indefinitely.
     if (gNetMode == NETWORK_SERVER && gNetFifoMasterTail <= gNetFifoTail)
         netMasterUpdate();
+}
+
+// Run each spawn at its announced tick, after queuing the state for
+// that player and before ProcessFrame consumes the first input row.
+void netLateJoinBeforeTick(void)
+{
+    BlAdmission admission;
+    while (s_admissions.take(gNetFifoTail, admission))
+        netAdmitPlayer(admission);
 }
 
 // The player who joins a match that did not stop for it: the world is the
@@ -3433,7 +3438,7 @@ struct BlResyncHost
     const char *name(int p) { return gProfile[p].name; }
     bool differs(int p) { return NNB_SyncPlayerDiffers(&gBloodSync, p); }
     int32_t firstTick() { return gBloodSync.firstTick; }
-    bool mayWrite() { return s_admitSlot < 0; }   // (a newcomer is taken in within one call of netLateJoinUpdate, or named and not in yet: netLateJoinBeforeTick)
+    bool mayWrite() { return !s_admissions.count; }   // (a newcomer is taken in within one call of netLateJoinUpdate, or named and not in yet: netLateJoinBeforeTick)
     uint8_t *write(int32_t *size, int32_t *tick) { return netResyncWrite(size, tick); }
     int chunk() { return kNetResyncChunk; }
     int keyBudget(int p, int bytes) { return NNB_EnetKeyBudget(gNetPlayerPeer[p], BLOOD_ENET_KEYS, bytes); }
@@ -3449,7 +3454,7 @@ struct BlResyncHost
 struct BlResyncPlayer
 {
     int32_t tick() { return gFrame; }
-    int32_t hostEnd() { return gFrame + (gNetFifoHead[connecthead] - gNetFifoTail); }
+    int32_t hostEnd() { return gFrame + (s_admissions.readyEnd(gNetFifoHead[connecthead]) - gNetFifoTail); }
     bool differs(int32_t *tick)
     {
         if (!NNB_SyncPlayerDiffers(&gBloodSync, connecthead))
@@ -4366,7 +4371,7 @@ void netInitialize(bool bConsole)
 void netDeinitialize(void)
 {
 #ifndef NETCODE_DISABLE
-    s_admitSlot = -1;
+    s_admissions.count = 0;
     s_join = { NNB_ADMIT_IDLE, -1 };
     s_freezePending = false;
     s_goState = 0;
@@ -4543,7 +4548,7 @@ void netUpdate(void)
         for (int i = 1; i < kMaxPlayers; ++i)
         {
             ENetPeer *const waiting = s_rejoinPeer[i];
-            if (!waiting || netPlayerInGame(i) || i == s_admitSlot || s_joinState[i] != kNetJoinNone)
+            if (!waiting || netPlayerInGame(i) || s_admissions.find(i) || s_joinState[i] != kNetJoinNone)
                 continue;
             s_rejoinPeer[i] = nullptr;
             if (waiting->state == ENET_PEER_STATE_CONNECTED)

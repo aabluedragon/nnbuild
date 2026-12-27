@@ -261,6 +261,10 @@ static int32_t g_lateJoinRestoreFrag = 0, g_lateJoinRestoreFraggedself = 0, g_la
 // Master: slots that just late-joined and are waiting for their GUID to arrive
 // so a score-restore decision can be made and broadcast.
 static bool g_slotAwaitingRestore[MAXPLAYERS];
+// Only a host or the newcomer itself has a single in-flight GO. An
+// existing client can read several more while catching up to the host.
+struct DukePeerJoin { int32_t slot, tick; uint16_t mask, epoch; };
+static nnb_pendingjoins_t<DukePeerJoin, MAXPLAYERS> peerJoins;
 static uint16_t lateJoinGoMask;
 static uint16_t inputEpoch, lateJoinInputEpoch;
 // What the state a joiner receives holds (the container's format,
@@ -1291,6 +1295,10 @@ static void Net_ApplyPendingDrops(DropPhase phase)
         bool const announce = !drop.beforeJoin && phase != DropPhase::CatchingUp && g_player[drop.slot].connected;
         Net_ApplyConnectedMask(drop.mask);
         Net_ApplyRemoval(drop.slot, announce ? "left" : nullptr);
+        // The snapshot numbered N was written at the end of N-1. Drops
+        // run before Net_StreamTick, so taking N now resurrects the actor.
+        if (phase == DropPhase::Playing)
+            Net_StreamFloor(drop.tick + 1);
     }
 }
 
@@ -1483,6 +1491,7 @@ void Net_AdminInit(void)
 {
     g_pendingKicks.clear();
     g_pendingDrops.clear();
+    peerJoins.count = 0;
     Net_LoadBanList();
     mmulti_setcallbacks(Net_BanCheck, Net_JoinNotify, Net_ReconnectNotify);
 }
@@ -2506,6 +2515,18 @@ static void Net_ParsePackets_(void)
                 // existing peers wait until they have simulated every tick
                 // the master broadcast (see Net_PeerCheckLateJoin), so that
                 // all machines fold the new player in on the identical tick.
+                if (goNoStop && goSlot != myconnectindex)
+                {
+                    if (!goSlot || !peerJoins.add({ goSlot, goTick, goMask, goEpoch }))
+                        break;
+                    // The next input packet already includes this slot,
+                    // even if we haven't run its spawn tick yet.
+                    if (g_player[connecthead].movefifoend != goTick)
+                        LOG_F(WARNING, "Late join: the host takes slot %d in at tick %d; its inputs here end at %d",
+                              goSlot, goTick, (int)g_player[connecthead].movefifoend);
+                    Net_StartSlotInputs(goSlot, goTick);
+                    break;
+                }
                 lateJoinGoSlot = goSlot;
                 lateJoinGoMask = goMask;
                 Bmemcpy(lateJoinGoRNG, goRNG, sizeof(lateJoinGoRNG));
@@ -2513,21 +2534,7 @@ static void Net_ParsePackets_(void)
                 lateJoinGoTick = goTick;
                 lateJoinGoNoStop = goNoStop;
                 if (goNoStop)
-                {
-                    // The match goes on: the host's next tick inputs (the
-                    // newcomer's among them) come right behind this, so a
-                    // player already in reads them as the host wrote them
-                    // from here on, though it takes the newcomer in only
-                    // when it has run every tick before <goTick>.
-                    if (lateJoinGoSlot != myconnectindex)
-                    {
-                        if (g_player[connecthead].movefifoend != goTick)
-                            LOG_F(WARNING, "Late join: the host takes slot %d in at tick %d; its inputs here end at %d",
-                                  goSlot, goTick, (int)g_player[connecthead].movefifoend);
-                        Net_StartSlotInputs(goSlot, goTick);
-                    }
                     break;
-                }
                 // Drain through the final broadcast tick even when the local
                 // jitter buffer would normally keep that tick queued.
                 if (lateJoinGoSlot != myconnectindex && (ud.gm & MODE_GAME))
@@ -3862,6 +3869,21 @@ void Net_LateJoinCatchUp(void)
 // has been simulated, which matches the tick the master snapshotted.
 void Net_PeerCheckLateJoin(void)
 {
+    DukePeerJoin go;
+    while (peerJoins.take(movefifoplc, go))
+    {
+        Net_ApplyConnectedMask(go.mask);
+        inputEpoch = go.epoch;
+        Net_IntegrateLateJoin(go.slot, true);
+        if (movefifoplc == go.tick)
+            P_SpawnLateJoiner(go.slot);
+        // A state from before the spawn (including the state of this
+        // tick) has no newcomer, and cannot replay its GO.
+        Net_StreamFloor(go.tick + 1);
+        Net_DebugStateDump("peer-spawn");
+        Net_InitializePredictionKeepView();
+    }
+
     if (lateJoinGoSlot < 0 || lateJoinGoSlot == myconnectindex)
         return;
     if (myconnectindex == connecthead && !lateJoinGoNoStop)
@@ -3877,7 +3899,6 @@ void Net_PeerCheckLateJoin(void)
               lateJoinGoTick, (int)movefifoplc);
 
     int32_t const slot = lateJoinGoSlot;
-    bool const noStop = lateJoinGoNoStop;
     lateJoinGoSlot = -1;
     if (myconnectindex == connecthead)
     {
@@ -3892,36 +3913,16 @@ void Net_PeerCheckLateJoin(void)
         g_slotAwaitingRestore[slot] = true;
         return;
     }
+    // A lockstep host stopped the whole match at this tick.
     Net_ApplyConnectedMask(lateJoinGoMask);
-    if (!noStop)
-        Net_ApplyLateJoinRNG();
-    // Existing peers spawn the joiner's player locally, deterministically and at
-    // this same (master-locked) tick, matching the host's pre-snapshot spawn.
-    // The joiner itself gets the spawned player from the snapshot, so it does
-    // not run this.
+    Net_ApplyLateJoinRNG();
     inputEpoch = lateJoinInputEpoch;
-    Net_IntegrateLateJoin(slot, noStop);
-    // (Past its tick: this game took the host's state of a later tick, which
-    // holds the newcomer's player already. Only the list changes then.)
-    if (!(noStop && movefifoplc > lateJoinGoTick))
-        P_SpawnLateJoiner(slot);
-    if (noStop)
-        Net_StreamFloor(lateJoinGoTick);   // no late state of before it (it has no newcomer in it)
+    Net_IntegrateLateJoin(slot, false);
+    P_SpawnLateJoiner(slot);
     Net_DebugStateDump("peer-spawn");
-    if (noStop)
-    {
-        // The newcomer changed the world at movefifoplc. Rebuild our
-        // prediction all the way to the same input tick we already showed.
-        // A fresh start here keeps the old cursor but draws the older
-        // unpredicted pose until another host tick arrives.
-        Net_InitializePredictionKeepView();
-    }
-    else
-    {
-        Net_InitializePrediction();
-        Net_WaitForPlayers();
-        G_ResetTimers();
-    }
+    Net_InitializePrediction();
+    Net_WaitForPlayers();
+    G_ResetTimers();
 }
 
 // Master: tell a staged joiner what's going on, so it knows to stay out of the
@@ -4787,7 +4788,11 @@ struct DukeResyncHost
 struct DukeResyncPlayer
 {
     int32_t tick() { return movefifoplc; }
-    int32_t hostEnd() { return g_player[connecthead].movefifoend; }
+    int32_t hostEnd()
+    {
+        int32_t const end = peerJoins.readyEnd(g_player[connecthead].movefifoend);
+        return !g_pendingDrops.empty() && g_pendingDrops.front().tick < end ? g_pendingDrops.front().tick : end;
+    }
     bool differs(int32_t *tick)
     {
         if (!NNB_SyncPlayerDiffers(&g_syncCheck, connecthead))
@@ -5981,6 +5986,7 @@ void Net_ClearFIFO(void)
     // never) after the restart.
     g_hostEventCount = 0;
     g_pendingDrops.clear();
+    peerJoins.count = 0;
     Net_ResyncNewCount();   // and any state on its way to a player (state sync)
     NNB_RewindReset(&g_dukeRewind);   // and where everybody was (lag compensation)
 

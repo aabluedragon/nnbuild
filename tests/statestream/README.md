@@ -102,6 +102,12 @@ for stop in lobby gather quit INT TERM lost; do
 done
 ```
 
+Run `bash tests/statestream/run.sh burst` to bring in three more players
+at once while the original player runs slowly. The first client must see
+each new arrival exactly once. All four must continue taking states after
+the last join. Zero reported differences alone can hide a client that
+lost a player from its roster and rejected every subsequent state.
+
 Run `bash tests/statestream/run.sh spectator` to attach a read-only viewer
 to an empty room, fill its playable place and check the independent
 spectator limit. Use `FULL_ROOM=1` to fill both limits with real clients,

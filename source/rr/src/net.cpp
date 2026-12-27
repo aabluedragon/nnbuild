@@ -2569,11 +2569,23 @@ void Net_ClearFIFO(void)
     Net_ResyncNewCount();
 }
 
-// A newcomer taken in without the match stopping (async, since 1.0.60; see
-// RrJoinHost::finish): its input is in the host's tick inputs from tick
-// s_admitTick on, before it is in the list of players (Net_LateJoinBeforeTick
-// puts it there right before that tick runs). -1: none.
-static int32_t s_admitSlot = -1, s_admitTick;
+// What "go" says. (The weapon choices of the players, which only the joining
+// player needs, travel in the state.)
+struct netjoingo_t
+{
+    int32_t       slot;
+    uint32_t      roster;  // the players after the join, one bit a slot
+    netjoininfo_t info;
+    // The match does not stop (async): the newcomer comes in at <tick>, when
+    // every machine has <ready> ready barriers behind it. To the newcomer the
+    // "go" also carries every other player's input of the tick before (base).
+    int32_t       tick;
+    uint8_t       noStop;
+    int32_t       ready;
+};
+// Inputs include each newcomer from its announced tick, even if a
+// client still has several spawns to simulate in Net_LateJoinBeforeTick.
+static nnb_pendingjoins_t<netjoingo_t, NNB_MAX_SLOTS> s_admissions;
 
 static bool Net_InList(int p)
 {
@@ -2587,9 +2599,10 @@ static bool Net_InList(int p)
 // them (in the order of the places, as the list of players is).
 static bool Net_InTicks(int p, int32_t tick)
 {
-    if (p == s_admitSlot && !Net_InList(p))
-        return tick >= s_admitTick;
-    return g_player[p].playerquitflag && Net_InList(p);
+    if (Net_InList(p))
+        return g_player[p].playerquitflag != 0;
+    auto const *go = s_admissions.find(p);
+    return go && tick >= go->tick;
 }
 
 // Every machine: from tick <tick> on, the host's tick inputs carry the input of
@@ -5559,26 +5572,10 @@ struct netjoinwait_t
 static netjoinwait_t s_joinQueue[NNB_MAX_SLOTS];
 static int32_t       s_joinQueueCnt;
 
-// What "go" says. (The weapon choices of the players, which only the joining
-// player needs, travel in the state.)
-struct netjoingo_t
-{
-    int32_t       slot;
-    uint32_t      roster;  // the players after the join, one bit a slot
-    netjoininfo_t info;
-    // The match does not stop (async): the newcomer comes in at <tick>, when
-    // every machine has <ready> ready barriers behind it. To the newcomer the
-    // "go" also carries every other player's input of the tick before (base).
-    int32_t       tick;
-    uint8_t       noStop;
-    int32_t       ready;
-};
 #define NETJOINGO_SIZE (2 + 4 + (int32_t)sizeof(netjoininfo_t) + 4 + 1 + 4)
 #define NETJOINGO_BASE (NNB_MAX_SLOTS * (2 + (int32_t)sizeof(input_t)))
 
-// A newcomer taken in without the match stopping: what every machine takes it
-// in with (Net_LateJoinBeforeTick); the host also sends it the state then.
-static netjoingo_t s_admitGo;
+// The host schedules just one spawn at a time and sends the state to this peer.
 static ENetPeer   *s_admitPeer;
 static input_t     s_joinBase[NNB_MAX_SLOTS];   // the newcomer's: the inputs of the tick before its first
 
@@ -6170,7 +6167,7 @@ static void Net_ForgetPendingJoins(void)
 {
     s_join = { NNB_ADMIT_IDLE, -1 };
     s_joinQueueCnt = s_goPending = 0;
-    s_admitSlot = -1;
+    s_admissions.count = 0;
     s_admitPeer = s_refusePeer = nullptr;
     Bmemset(s_quitPending, 0, sizeof(s_quitPending));
 }
@@ -6190,7 +6187,7 @@ struct RrJoinHost
     // The first in the queue, once nobody is on the way out.
     int pick(uint32_t)
     {
-        if (!s_joinQueueCnt || s_admitSlot >= 0)
+        if (!s_joinQueueCnt || s_admissions.count)
             return -1;      // (one is on its way in: Net_LateJoinBeforeTick)
 
         // A player who is leaving leaves first.
@@ -6366,6 +6363,8 @@ struct RrJoinHost
         int32_t const size = Net_PackLateJoinGo(buf+1, NETJOINGO_SIZE, go);
         if (!size)
             return refuse(wait, DISC_INVALID, "could not encode player list");
+        if (!s_admissions.add(go))
+            return NNB_FINISH_AGAIN;
         buf[0] = myconnectindex;
         for (int i = 1; i < NNB_MAX_SLOTS; i++)
             if ((before & (1u << i)) && g_netPlayerPeer[i])
@@ -6394,10 +6393,7 @@ struct RrJoinHost
         enet_host_flush(g_netServer);
 
         Net_StartSlotInputs(go.slot, go.tick);
-        s_admitGo = go;
         s_admitPeer = wait.peer;
-        s_admitSlot = go.slot;
-        s_admitTick = go.tick;
         LOG_F(INFO, "%s comes into the match at tick %d as player %d; the match does not stop", wait.info.name, go.tick, go.slot);
         return NNB_FINISH_IN;
     }
@@ -6454,14 +6450,11 @@ static bool Net_SendJoinStateNow(ENetPeer *peer)
 // match takes in without stopping comes in before the tick it was named for,
 // on every machine with the match in the same state (the host first sends it
 // that state).
-void Net_LateJoinBeforeTick(void)
+static void Net_AdmitPlayer(netjoingo_t const &go)
 {
-    if (s_admitSlot < 0 || movefifoplc < s_admitTick)
-        return;
-    netjoingo_t const go = s_admitGo;
     // (A player far behind can have taken the host's state of a later tick,
     // which holds the newcomer: it only goes into the list of players.)
-    bool const past = movefifoplc > s_admitTick;
+    bool const past = movefifoplc > go.tick;
     if (past)
         LOG_F(WARNING, "%s came into the match at tick %d, which this game went past (now %d)", go.info.name, go.tick, (int)movefifoplc);
     // An ENet peer may already be gone or reused between the announced
@@ -6474,11 +6467,17 @@ void Net_LateJoinBeforeTick(void)
         enet_peer_disconnect_later(s_admitPeer, DISC_STATE_FAILED);
         Net_ClientGone(s_admitPeer);
     }
-    s_admitSlot = -1;
     s_admitPeer = nullptr;
     Net_LateJoinIntegrate(go, NULL, 0, !past);
     if (g_netServer && !s_quitPending[go.slot])
         NNB_SilenceHeard(&s_heard, go.slot, timerGetTicks());
+}
+
+void Net_LateJoinBeforeTick(void)
+{
+    netjoingo_t go;
+    while (s_admissions.take(movefifoplc, go))
+        Net_AdmitPlayer(go);
 }
 
 // The host and the players in the match call this from the main loop, between
@@ -6586,10 +6585,9 @@ static void Net_ReceiveLateJoinGo(const uint8_t *pbuf, int32_t length, int32_t f
             // The match does not stop: the newcomer's input is in the host's
             // tick inputs from <tick> on, which come behind this; it comes in
             // right before that tick runs (Net_LateJoinBeforeTick).
+            if (!s_admissions.add(go))
+                return;
             Net_StartSlotInputs(go.slot, go.tick);
-            s_admitGo = go;
-            s_admitSlot = go.slot;
-            s_admitTick = go.tick;
             LOG_F(INFO, "%s comes into the match at tick %d; the match does not stop", go.info.name, go.tick);
             return;
         }
@@ -7595,7 +7593,7 @@ struct RrResyncHost
     // out yet (they came in while it ran its ticks): they go out first.
     bool mayWrite()
     {
-        if (s_join.phase != NNB_ADMIT_IDLE || s_admitSlot >= 0)
+        if (s_join.phase != NNB_ADMIT_IDLE || s_admissions.count)
             return false;  // a newcomer is being taken in (the count of ticks is about to start again, or it comes in at a tick)
         if (!g_netAsyncMode && movefifoplc > movefifosendplc)
             Net_MasterSendTicks();
@@ -7638,7 +7636,7 @@ struct RrResyncHost
 struct RrResyncPlayer
 {
     int32_t tick() { return movefifoplc; }
-    int32_t hostEnd() { return g_player[connecthead].movefifoend; }
+    int32_t hostEnd() { return s_admissions.readyEnd(g_player[connecthead].movefifoend); }
 
     bool differs(int32_t *tick)
     {

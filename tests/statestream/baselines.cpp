@@ -1,5 +1,6 @@
 // Exercise the real key, datagram and snapshot readers without a network.
 #include "nnbstream.h"
+#include "nnblatejoin.h"
 #include "nnbrewindstate.h"
 #include "enet.h"
 #include "enet_budget.h"
@@ -80,6 +81,31 @@ struct Match
         return answer;
     }
 };
+
+static void checkPendingJoins()
+{
+    struct Admission { int slot, tick; bool gone; };
+    nnb_pendingjoins_t<Admission, 5> joins;
+    Admission next{};
+    assert(!joins.take(1, next));
+    assert(!joins.add({ -1, 5, false }));
+    assert(!joins.add({ 5, 5, false }));
+    // Reclaimed slots need not be announced in numerical order.
+    assert(joins.add({ 4, 88, false }));
+    assert(joins.add({ 2, 90, false }));
+    assert(joins.add({ 3, 92, false }));
+    assert(!joins.add({ 2, 93, false }));
+    joins.find(2)->gone = true;  // the disconnect precedes the spawn
+    assert(joins.readyEnd(80) == 80 && joins.readyEnd(101) == 88);
+    assert(!joins.take(87, next));
+    assert(joins.take(88, next) && next.slot == 4 && !next.gone);
+    assert(!joins.find(4) && joins.readyEnd(101) == 90);
+    assert(joins.take(93, next) && next.slot == 2 && next.gone);
+    assert(joins.take(93, next) && next.slot == 3 && !next.gone);
+    assert(!joins.take(93, next) && joins.readyEnd(101) == 101);
+    assert(joins.add({ 2, 95, false }));
+    assert(joins.take(95, next) && next.slot == 2 && !next.gone);
+}
 
 static void checkBarrierSilence()
 {
@@ -675,6 +701,7 @@ int main()
     checkReplayStart();
     checkSparseChanges();
     checkKeyBudget();
+    checkPendingJoins();
     checkBarrierSilence();
     checkSlowJoin();
     checkMixedRates();

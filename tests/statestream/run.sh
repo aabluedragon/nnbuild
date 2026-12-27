@@ -15,6 +15,8 @@
 #   spectator  optional. Join an empty dedicated server as a viewer,
 #             then use its playable place and reject an excess viewer.
 #             FULL_ROOM=1 also fills every human and spectator place.
+#   burst   optional. Three clients arrive together while the first
+#           player is behind. Verify the roster and subsequent states.
 #   queue   optional. Fill a one-player dedicated match and wait for two
 #           clients to be admitted in order as players leave (mmulti games).
 #   update  optional, Linux. Test a private server copy against a local
@@ -99,7 +101,7 @@ games=""; modes=""
 for a in "$@"; do
     case $a in
         duke|sw|blood|rr|exhumed|ionfury|nam|ww2gi) games="$games $a";;
-        clean|rejoin|once|every|behind|off|queue|shutdown|update|skins|spectator) modes="$modes $a";;
+        clean|rejoin|once|every|behind|off|queue|shutdown|update|skins|spectator|burst) modes="$modes $a";;
         *) echo "unknown: $a"; exit 2;;
     esac
 done
@@ -222,6 +224,48 @@ check_slots() (
     server=$pid
     expect host 'bound UDP port|hosting [0-9]+ player slots|Starting the match with'
     sleep 2
+    if [[ $mode == burst ]]; then
+        local i entry processes=("$server")
+        local -A offsets=()
+        join_cmd STAY $((port + 1)) "$port"
+        launch stay env NNB_SLOW_TICK=52,0,200 "$B" -usecwd "${ma[@]}" "${join[@]}"
+        processes+=("$pid")
+        expect stay "$entered"
+        # Don't wait between arrivals. More than one announcement must
+        # survive in the receive queue until STAY plays the spawn ticks.
+        for i in 2 3 4; do
+            join_cmd "PLAY$i" $((port + i)) "$port"
+            launch "play$i" "$B" -usecwd "${ma[@]}" "${join[@]}"
+            processes+=("$pid")
+        done
+        for i in 2 3 4; do
+            case "$g" in
+                blood) entry="[(]PLAY$i[)] is in the match from tick";;
+                rr) entry="[(]PLAY$i[)] joined the match";;
+                sw) entry="PLAY$i joined the match in progress";;
+                exhumed) entry="PLAY$i is in the match from tick";;
+                *) entry="[(]PLAY$i[)] joined the game in progress";;
+            esac
+            expect "play$i" "$entered" 35
+            expect stay "$entry" 10
+            [[ $(grep -acE "$entry" "$T/stay/out.txt") == 1 ]] || exit 1
+        done
+        # Checking only "0 ticks differed" gave a false pass when every
+        # subsequent state was rejected for mismatched player lists.
+        for i in stay play2 play3 play4; do
+            offsets[$i]=$(wc -l < "$T/$i/out.txt")
+        done
+        sleep 4
+        for pid in "${processes[@]}"; do kill -0 "$pid" || exit 1; done
+        for i in stay play2 play3 play4; do
+            if ! tail -n "+$((offsets[$i] + 1))" "$T/$i/out.txt" | grep -aE "$entered" > /dev/null; then
+                echo "$i stopped taking server states"
+                exit 1
+            fi
+        done
+        if grep -aqE '[1-9][0-9]* ticks (of players )?differed' "$T"/*/out.txt; then exit 1; fi
+        exit 0
+    fi
     if [[ $mode == spectator ]]; then
         local viewers=1 players=1 capacity=$((slots - 1)) i arg
         local watch=() processes=()
@@ -551,7 +595,9 @@ run() {   # <game> <mode>
     # background player before starting the measured session.
     local slots=$((OTHERS + 2)) stagger=$((6 * OTHERS))
     if [ "$slots" -lt 4 ]; then slots=4; fi
-    if [[ $mode == spectator ]]; then
+    if [[ $mode == burst ]]; then
+        slots=5
+    elif [[ $mode == spectator ]]; then
         slots=2
         if [[ ${FULL_ROOM:-0} == 1 ]]; then
             case $g in
@@ -615,7 +661,7 @@ run() {   # <game> <mode>
             fi
             host=(--game exhumed --skip-menu --headless -name HOST --startnow --latejoin "${initial[@]}" -net /p$port /n0:$slots);;
     esac
-    if [[ $mode == queue || $mode == shutdown || $mode == spectator ]]; then
+    if [[ $mode == queue || $mode == shutdown || $mode == spectator || $mode == burst ]]; then
         if check_slots; then echo "PASS $g $mode ($T)"
         else echo "FAIL $g $mode ($T)"; fail=1; fi
         return

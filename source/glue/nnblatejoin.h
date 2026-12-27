@@ -27,6 +27,54 @@
 
 enum { NNB_LJ_MAXPLAYERS = NNB_MAX_SLOTS };
 
+// A running match announces spawns on the reliable game channel, in tick
+// order. A client can receive several before it simulates the first one.
+// Reserve each slot once, keep its input start tick and profile together,
+// and run *all* due spawns, including after a jump to a newer snapshot.
+template <typename Join, int Slots>
+struct nnb_pendingjoins_t
+{
+    Join entries[Slots];
+    int count = 0;
+
+    Join *find(int slot)
+    {
+        for (int i = 0; i < count; ++i)
+            if (entries[i].slot == slot)
+                return &entries[i];
+        return nullptr;
+    }
+
+    bool add(Join const &go)
+    {
+        if ((unsigned)go.slot >= Slots || count >= Slots || find(go.slot))
+            return false;
+        entries[count++] = go;
+        return true;
+    }
+
+    // A snapshot can skip gameplay ticks, but it doesn't run the join
+    // callbacks. Finish the next roster change before jumping past it.
+    int32_t readyEnd(int32_t end) const
+    {
+        if (count && (int32_t)entries[0].tick < end)
+            return (int32_t)entries[0].tick;
+        return end;
+    }
+
+    template <typename Tick>
+    bool take(Tick tick, Join &go)
+    {
+        if (!count || tick < entries[0].tick)
+            return false;
+        go = entries[0];
+        --count;
+        for (int i = 0; i < count; ++i)
+            entries[i] = entries[i+1];
+        return true;
+    }
+};
+
 // ---------------------------------------------------------------------------
 // Saying something again until it is answered, and giving up.
 // ---------------------------------------------------------------------------

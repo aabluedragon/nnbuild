@@ -2658,6 +2658,17 @@ down), and a player moves its clock to stay in step with the host
 (`NNB_LagReport`, `NNB_LagClockShift`). The fixes found in Duke (§9) now hold
 for all four.
 
+In async matches the host schedules one spawn at a time. A client that
+falls behind can read several announcements before playing the first spawn
+tick. `nnb_pendingjoins_t` in `glue/nnblatejoin.h` keeps them in order.
+The input decoder accounts for each slot from its announced tick. The game
+adds that player's body immediately before simulating the tick. A snapshot
+jump must stop short of the next scheduled roster change. In Duke and Fury
+the change happens before the snapshot reader runs, so a snapshot from
+the end of the preceding tick must also be retired. The `burst` test in
+`tests/statestream/run.sh` checks all the names on the slow client and
+requires all peers to keep accepting new states.
+
 Taking a player into a running match (`glue/nnblatejoin.h`): the host's steps
 (pick a newcomer, offer it a place until it answers, prepare it, stop the match
 at a tick everyone agrees on, send the state, take it in) and their times are

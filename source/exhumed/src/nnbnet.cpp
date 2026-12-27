@@ -348,10 +348,16 @@ static int         s_lateSnapshotReady;
 // freeze record every game shares (glue/nnblatejoin.h). The host names a tick
 // a little ahead (EXNET_LATE_FREEZE_LEAD); every player answers when it is there.
 static nnb_freeze_t s_freeze = { NNB_FREEZE_LATER };
-static uint8_t     s_lateGoSlots[kMaxPlayers];
-static uint8_t     s_lateGoGone[kMaxPlayers];
-static int         s_lateGoSlot = -1;
-static int         s_lateGoRejoin;
+struct ExAdmission
+{
+    int slot = -1;
+    uint32_t tick;
+    int rejoin, color, noStop;
+    char name[11];
+    uint8_t slots[kMaxPlayers], gone[kMaxPlayers];
+};
+static ExAdmission s_lateGo;
+static nnb_pendingjoins_t<ExAdmission, kMaxPlayers> s_peerJoins;
 static int         s_lateGoReady;
 // A GO has been taken in and this machine has not acted on it yet. Every
 // packet behind the GO belongs to the rebased lockstep (ticks counted from 0
@@ -364,11 +370,7 @@ static int         s_lateGoHold;
 // that tick on, and every machine takes it in right before running it
 // (ExNet_NoStopAdmit). The newcomer keeps the tick inputs that come before
 // the state does, and runs them once it is in (s_heldTicks).
-static int         s_lateGoNoStop;
-static uint32_t    s_lateGoTick;
 static std::deque<std::vector<uint8_t>> s_heldTicks;
-static char        s_lateName[11];
-static int         s_lateColor;
 static nnb_chunkin_t s_lateSnapshot;   // the pieces of the EXSN image, put together (glue/nnblatejoin.h)
 
 // ---- configuration ---------------------------------------------------------
@@ -449,20 +451,23 @@ static int ExNet_PresentSlots()
 // (-1: none), on the host and on the players.
 static int ExNet_AdmitSlot(void)
 {
-    return s_lateGoReady && s_lateGoNoStop && !s_lateJoiner ? s_lateGoSlot : -1;
+    return s_lateGoReady && s_lateGo.noStop && !s_lateJoiner ? s_lateGo.slot : -1;
 }
 
 // Whether a player's input is in the host's inputs of tick <t>: the players
 // of the match, and a newcomer from the tick it comes in at.
 static bool ExNet_InTick(int p, uint32_t t)
 {
-    return ExNet_SlotActive(p) || (p == ExNet_AdmitSlot() && t >= s_lateGoTick);
+    if (ExNet_SlotActive(p) || (p == ExNet_AdmitSlot() && t >= s_lateGo.tick))
+        return true;
+    auto const *go = s_peerJoins.find(p);
+    return go && t >= go->tick;
 }
 
 // A player gone by tick <t> (a player coming back is not, from its tick).
 static bool ExNet_GoneAt(int p, uint32_t t)
 {
-    return s_gone[p] && !(p == ExNet_AdmitSlot() && t >= s_lateGoTick);
+    return s_gone[p] && !(p == ExNet_AdmitSlot() && t >= s_lateGo.tick);
 }
 
 static int ExNet_PlayerForSlot(int slot)
@@ -1792,7 +1797,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
         case EXNET_PT_TICK:
             // (A newcomer to a match that does not stop: they are of the
             // match it is about to be in, run once it is.)
-            if (s_lateJoiner && s_lateGoNoStop && from == connecthead)
+            if (s_lateJoiner && s_lateGo.noStop && from == connecthead)
                 s_heldTicks.emplace_back(pkt, pkt + len);
             else if (s_async && from == connecthead && !ExNet_IsServer())
                 ExNet_AsyncGetTick(&r);
@@ -2041,12 +2046,12 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
         {
             int const phase = NNB_Get8(&r);
             int const color = NNB_Get8(&r);
-            char name[sizeof(s_lateName)];
+            char name[sizeof(s_lateGo.name)];
             NNB_GetText(&r, name, sizeof(name));
             if (ExNet_IsServer() && from == s_latePendingSlot && r.ok && !NNB_ReadLeft(&r))
             {
-                s_lateColor = clamp(color, 0, 7);
-                Bmemcpy(s_lateName, name, sizeof(s_lateName));
+                s_lateGo.color = clamp(color, 0, 7);
+                Bmemcpy(s_lateGo.name, name, sizeof(s_lateGo.name));
                 if (phase == 0)
                     s_lateAssetsReady = 1;
                 else if (phase == 1 && s_lateAssetsSent)
@@ -2107,48 +2112,42 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             // A match that does not stop: what comes behind the state (the
             // state stream's key, the host's states) is for the newcomer it
             // makes of this machine; nothing more is read until then.
-            if (s_lateGoNoStop && s_lateGoReady && NNB_ChunkInComplete(&s_lateSnapshot))
+            if (s_lateGo.noStop && s_lateGoReady && NNB_ChunkInComplete(&s_lateSnapshot))
                 s_lateGoHold = 1;
             break;
         }
 
         case EXNET_PT_LATE_GO:
         {
-            int const slot = NNB_Get8(&r);
+            ExAdmission go = {};
+            go.slot = NNB_Get8(&r);
             int const color = NNB_Get8(&r);
-            int const rejoin = NNB_Get8(&r);
-            char name[sizeof(s_lateName)];
-            uint8_t slots[kMaxPlayers], gone[kMaxPlayers];
-            NNB_GetText(&r, name, sizeof(name));
-            NNB_GetBytes(&r, slots, sizeof(slots));
-            NNB_GetBytes(&r, gone, sizeof(gone));
-            int const noStop = NNB_Get8(&r);
-            uint32_t const tick = NNB_Get32(&r);
-            if (r.ok && !NNB_ReadLeft(&r) && from == connecthead && noStop <= 1)
+            go.color = clamp(color, 0, 7);
+            go.rejoin = NNB_Get8(&r);
+            NNB_GetText(&r, go.name, sizeof(go.name));
+            NNB_GetBytes(&r, go.slots, sizeof(go.slots));
+            NNB_GetBytes(&r, go.gone, sizeof(go.gone));
+            go.noStop = NNB_Get8(&r);
+            go.tick = NNB_Get32(&r);
+            if (!r.ok || NNB_ReadLeft(&r) || from != connecthead || go.noStop > 1 || go.rejoin > 1
+                || go.slot <= 0 || go.slot >= numplayers || !go.slots[go.slot] || go.gone[go.slot])
+                break;
+            for (int i = 0; i < kMaxPlayers; i++)
+                if (go.slots[i] > 1 || go.gone[i] > 1)
+                    return;
+            if (go.noStop && !s_lateJoiner)
             {
-                if ((unsigned)slot >= (unsigned)numplayers || rejoin > 1)
-                    break;
-                for (int i = 0; i < kMaxPlayers; i++)
-                    if (slots[i] > 1 || gone[i] > 1)
-                        return;
-                s_lateGoSlot = slot;
-                s_lateColor = clamp(color, 0, 7);
-                s_lateGoRejoin = rejoin;
-                Bmemcpy(s_lateName, name, sizeof(s_lateName));
-                Bmemcpy(s_lateGoSlots, slots, sizeof(s_lateGoSlots));
-                Bmemcpy(s_lateGoGone, gone, sizeof(s_lateGoGone));
-                s_lateGoReady = 1;
-                s_lateGoNoStop = noStop;
-                s_lateGoTick = tick;
-                // (A match that does not stop: nothing waits for the GO. The
-                // newcomer goes on reading for its state; a player in the
-                // match takes it in right before that tick.)
-                s_lateGoHold = !noStop;
-                if (noStop && !s_lateJoiner)
-                    LOG_F(INFO, "Exhumed net: %s comes in at tick %u", s_lateName, tick);
+                if (s_peerJoins.add(go))
+                    LOG_F(INFO, "Exhumed net: %s comes in at tick %u", go.name, go.tick);
+                break;
             }
-        }
+            // A newcomer still expects its snapshot. A lockstep game
+            // must rebase before reading the packets behind the GO.
+            s_lateGo = go;
+            s_lateGoReady = 1;
+            s_lateGoHold = !go.noStop;
             break;
+        }
 
         default:
             break;
@@ -2542,9 +2541,9 @@ static void ExNet_SendLateReady(int phase)
 
 static int ExNet_ApplyLateRoster(void)
 {
-    if (!s_lateGoReady || (unsigned)s_lateGoSlot >= (unsigned)numplayers
-        || s_lateGoSlots[s_lateGoSlot] != 1 || s_lateGoGone[s_lateGoSlot])
-        return 0;
+    if (!s_lateGoReady || (unsigned)s_lateGo.slot >= (unsigned)numplayers
+        || s_lateGo.slots[s_lateGo.slot] != 1 || s_lateGo.gone[s_lateGo.slot])
+        return -1;
 
     int const oldPlayers = s_activePlayers;
     int oldMap[kMaxPlayers];
@@ -2552,62 +2551,62 @@ static int ExNet_ApplyLateRoster(void)
 
     int wanted = 0;
     for (int slot = 0; slot < numplayers; slot++)
-        wanted += s_lateGoSlots[slot] != 0;
+        wanted += s_lateGo.slots[slot] != 0;
     if (wanted < 2 || wanted > kMaxPlayers)
-        return 0;
+        return -1;
 
     // Compact game indices are a public deterministic contract. Reordering an
     // existing player would remap every PlayerList[] record in the snapshot,
     // so this first implementation only admits a slot that appends to it.
     if (!s_lateJoiner)
         for (int slot = 0; slot < numplayers; slot++)
-            if (oldMap[slot] >= 0 && s_lateGoSlots[slot] != 1)
-                return 0;
+            if (oldMap[slot] >= 0 && s_lateGo.slots[slot] != 1)
+                return -1;
 
-    if (!ExNet_ApplyRoster(s_lateGoSlots))
-        return 0;
+    if (!ExNet_ApplyRoster(s_lateGo.slots))
+        return -1;
 
     for (int slot = 0; slot < numplayers; slot++)
         if (oldMap[slot] >= 0 && ExNet_PlayerForSlot(slot) != oldMap[slot])
-            return 0;
+            return -1;
 
-    int const newPlayer = ExNet_PlayerForSlot(s_lateGoSlot);
-    if (s_lateGoRejoin)
+    int const newPlayer = ExNet_PlayerForSlot(s_lateGo.slot);
+    if (s_lateGo.rejoin)
     {
         // A rejoin reactivates a departed record in place. Its PlayerList[]
         // index was part of the frozen EXSN image, so changing it would make
         // every existing peer address a different player after the handoff.
-        if ((!s_lateJoiner && (oldPlayers != wanted || oldMap[s_lateGoSlot] != newPlayer
-                               || s_gone[s_lateGoSlot] != 2))
+        if ((!s_lateJoiner && (oldPlayers != wanted || oldMap[s_lateGo.slot] != newPlayer
+                               || s_gone[s_lateGo.slot] != 2))
             || newPlayer < 0 || newPlayer >= wanted)
-            return 0;
+            return -1;
     }
     else if (newPlayer != wanted - 1 || (!s_lateJoiner && oldPlayers != wanted - 1))
-        return 0;
+        return -1;
 
     nTotalPlayers = (short)wanted;
     nNetPlayerCount = wanted - 1;
     nLocalPlayer = ExNet_PlayerForSlot(myconnectindex);
     wConsoleNode = ExNet_PlayerForSlot(connecthead);
     if (nLocalPlayer < 0 || wConsoleNode < 0)
-        return 0;
+        return -1;
 
     for (int slot = 0; slot < numplayers; slot++)
     {
         // (A match that did not stop: who left since the GO went is in this
         // machine's own record, not in the GO; only the newcomer's changes.)
-        if (s_lateGoNoStop && !s_lateJoiner && slot != s_lateGoSlot)
+        if (s_lateGo.noStop && !s_lateJoiner && slot != s_lateGo.slot)
             continue;
         // A departure already in the snapshot was applied before this tick.
-        s_gone[slot] = s_lateGoGone[slot] ? 2 : 0;
+        s_gone[slot] = s_lateGo.gone[slot] ? 2 : 0;
         s_goneTick[slot] = 0;
     }
     if (ExNet_IsServer())
-        s_joinLevel[s_lateGoSlot] = s_readyGen[s_lateGoSlot] = s_levelGen;
+        s_joinLevel[s_lateGo.slot] = s_readyGen[s_lateGo.slot] = s_levelGen;
     // A reclaimed slot may still carry the old process's watchdog timestamp.
     // Treat the authoritative GO as current traffic so the master gives the
     // returning client the normal input-delay window after the rebase.
-    NNB_SilenceHeard(&s_heard, s_lateGoSlot, timerGetTicks());
+    NNB_SilenceHeard(&s_heard, s_lateGo.slot, timerGetTicks());
 
     return newPlayer;
 }
@@ -2616,7 +2615,7 @@ static int ExNet_SpawnLatePlayer(int player)
 {
     if (player < 0 || player >= nTotalPlayers)
         return 0;
-    if (s_lateGoRejoin)
+    if (s_lateGo.rejoin)
     {
         // LogoffPlayer() deliberately hides but does not destroy the body,
         // floor marker or player record. Restarting that same record preserves
@@ -2632,7 +2631,7 @@ static int ExNet_SpawnLatePlayer(int player)
     }
 
     PlayerList[player].someNetVal = player == wConsoleNode ? -3 : -4;
-    Bstrncpyz(playerNames[player], s_lateName[0] ? s_lateName : "PLAYER", sizeof(playerNames[player]));
+    Bstrncpyz(playerNames[player], s_lateGo.name[0] ? s_lateGo.name : "PLAYER", sizeof(playerNames[player]));
 
     if (!KexCheckpoint_PrepareSpawn(player))
     {
@@ -2660,7 +2659,7 @@ static int ExNet_SpawnLatePlayer(int player)
     KexCheckpoint_CaptureEntry(player);
     KexCheckpoint_FinishSpawn(player);
 
-    nPlayerColor[player] = (short)s_lateColor;
+    nPlayerColor[player] = (short)s_lateGo.color;
     return 1;
 }
 
@@ -2670,9 +2669,9 @@ static void ExNet_LateGoDone(void)
     NNB_FreezeStop(&s_freeze);
     s_lateGoReady = 0;
     s_lateGoHold = 0;
-    s_lateGoSlot = -1;
-    s_lateGoRejoin = 0;
-    s_lateGoNoStop = 0;
+    s_lateGo.slot = -1;
+    s_lateGo.rejoin = 0;
+    s_lateGo.noStop = 0;
     s_latePendingRejoin = 0;
     s_lateJoiner = 0;
     s_heldTicks.clear();
@@ -2713,7 +2712,7 @@ static void ExNet_RebaseLateJoin(void)
 
 static int ExNet_FinishLatePromotion(int player)
 {
-    int const slot = s_lateGoSlot;
+    int const slot = s_lateGo.slot;
     if (!ExNet_SpawnLatePlayer(player))
         return 0;
     ExNet_RebaseLateJoin();
@@ -2772,9 +2771,9 @@ static int ExNet_PackLateGo(uint8_t *go, const uint8_t *roster, const uint8_t *g
     nnb_writer_t w = NNB_Writer(go, EXNET_LATE_GO_BYTES);
     NNB_Put8(&w, EXNET_PT_LATE_GO);
     NNB_Put8(&w, s_latePendingSlot);
-    NNB_Put8(&w, s_lateColor);
+    NNB_Put8(&w, s_lateGo.color);
     NNB_Put8(&w, s_latePendingRejoin);
-    NNB_PutText(&w, s_lateName[0] ? s_lateName : "PLAYER", 11);
+    NNB_PutText(&w, s_lateGo.name[0] ? s_lateGo.name : "PLAYER", 11);
     NNB_PutBytes(&w, roster, kMaxPlayers);
     NNB_PutBytes(&w, gone, kMaxPlayers);
     NNB_Put8(&w, noStop);
@@ -2885,11 +2884,11 @@ static int ExNet_SendLateSnapshot(void)
     // simulate a changed roster before they receive the same command.
     ExNet_SendDirect(s_latePendingSlot, go, goBytes);
     ExNet_Broadcast(go, goBytes);
-    s_lateGoSlot = s_latePendingSlot;
-    s_lateColor = clamp(s_lateColor, 0, 7);
-    s_lateGoRejoin = s_latePendingRejoin;
-    Bmemcpy(s_lateGoSlots, roster, sizeof(roster));
-    Bmemcpy(s_lateGoGone, gone, sizeof(gone));
+    s_lateGo.slot = s_latePendingSlot;
+    s_lateGo.color = clamp(s_lateGo.color, 0, 7);
+    s_lateGo.rejoin = s_latePendingRejoin;
+    Bmemcpy(s_lateGo.slots, roster, sizeof(roster));
+    Bmemcpy(s_lateGo.gone, gone, sizeof(gone));
     s_lateGoReady = 1;
 
     int const player = ExNet_ApplyLateRoster();
@@ -2919,18 +2918,18 @@ static int ExNet_NoStopName(void)
     uint32_t const tick = s_tickEnd;    // the next tick the host makes
     uint8_t roster[kMaxPlayers], gone[kMaxPlayers];
     ExNet_LateRosterNow(roster, gone);
-    s_lateColor = clamp(s_lateColor, 0, 7);
+    s_lateGo.color = clamp(s_lateGo.color, 0, 7);
     uint8_t go[EXNET_LATE_GO_BYTES];
     int const goBytes = ExNet_PackLateGo(go, roster, gone, true, tick);
     ExNet_SendDirect(slot, go, goBytes);
     ExNet_Broadcast(go, goBytes);       // (before it is named here: it has its own)
 
-    s_lateGoSlot = slot;
-    s_lateGoRejoin = s_latePendingRejoin;
-    Bmemcpy(s_lateGoSlots, roster, sizeof(roster));
-    Bmemcpy(s_lateGoGone, gone, sizeof(gone));
-    s_lateGoNoStop = 1;
-    s_lateGoTick = tick;
+    s_lateGo.slot = slot;
+    s_lateGo.rejoin = s_latePendingRejoin;
+    Bmemcpy(s_lateGo.slots, roster, sizeof(roster));
+    Bmemcpy(s_lateGo.gone, gone, sizeof(gone));
+    s_lateGo.noStop = 1;
+    s_lateGo.tick = tick;
     s_lateGoReady = 1;
 
     // Its inputs, numbered from that tick (the first one it makes).
@@ -2943,7 +2942,7 @@ static int ExNet_NoStopName(void)
     s_rewindLead[slot] = 0;
     NNB_SilenceHeard(&s_heard, slot, timerGetTicks());
     NNB_StreamHostNewcomer(&s_streamHost, slot);   // (nothing streamed to it before its own input: glue/nnbstream.h)
-    LOG_F(INFO, "Exhumed net: %s comes in at tick %u; the match does not stop", s_lateName, tick);
+    LOG_F(INFO, "Exhumed net: %s comes in at tick %u; the match does not stop", s_lateGo.name, tick);
     return 1;
 }
 
@@ -2954,7 +2953,7 @@ static void ExNet_NoStopSendState(int slot)
     int32_t stateBytes = 0;
     long fileBytes = 0;
     const char *why = NULL;
-    uint8_t *const state = ExNet_WriteLateState(s_lateGoTick, true, &stateBytes, &fileBytes, &why);
+    uint8_t *const state = ExNet_WriteLateState(s_lateGo.tick, true, &stateBytes, &fileBytes, &why);
     if (!state)
     {
         // It comes in all the same (everybody has been told); it never gets
@@ -2970,7 +2969,7 @@ static void ExNet_NoStopSendState(int slot)
                   [] { return true; });
     free(state);
     mmulti_flushpackets();
-    LOG_F(INFO, "Exhumed net: sent the state of tick %u to slot %d (%ld bytes, %d packed, %d pieces, %.1f ms)", s_lateGoTick,
+    LOG_F(INFO, "Exhumed net: sent the state of tick %u to slot %d (%ld bytes, %d packed, %d pieces, %.1f ms)", s_lateGo.tick,
           slot, fileBytes, (int)stateBytes, pieces, timerGetFractionalTicks() - t0);
 }
 
@@ -2988,29 +2987,42 @@ static void ExNet_NoStopCameIn(int slot, uint32_t tick)
 
 // Right before tick <t> (on the host and the players): the newcomer named
 // for it comes in.
-static void ExNet_NoStopAdmit(uint32_t t)
+static void ExNet_NoStopAdmitOne(uint32_t t)
 {
     int const slot = ExNet_AdmitSlot();
-    if (slot < 0 || t < s_lateGoTick)
+    if (slot < 0 || t < s_lateGo.tick)
         return;
     // This game took the host's state of a later tick (it was far behind),
     // which holds the newcomer's player already: only the roster changes.
-    bool const past = t > s_lateGoTick;
+    bool const past = t > s_lateGo.tick;
     if (ExNet_IsServer() && !past)
         ExNet_NoStopSendState(slot);
-    uint32_t const tick = s_lateGoTick;
+    uint32_t const tick = s_lateGo.tick;
     int const player = ExNet_ApplyLateRoster();
     if (player < 0 || (!past && !ExNet_SpawnLatePlayer(player)))
     {
-        LOG_F(ERROR, "Exhumed net: could not take %s in at tick %u", s_lateName, tick);
+        LOG_F(ERROR, "Exhumed net: could not take %s in at tick %u", s_lateGo.name, tick);
         ExNet_NoStopCameIn(slot, tick);
         return;
     }
     if (past)
-        LOG_F(WARNING, "Exhumed net: %s came in at tick %u, which this game went past (now %u)", s_lateName, tick, t);
-    LOG_F(INFO, "Exhumed net: %s is in the match from tick %u as player %d. Players now: %d", s_lateName, tick, player,
+        LOG_F(WARNING, "Exhumed net: %s came in at tick %u, which this game went past (now %u)", s_lateGo.name, tick, t);
+    LOG_F(INFO, "Exhumed net: %s is in the match from tick %u as player %d. Players now: %d", s_lateGo.name, tick, player,
           NNB_PlayableSlots(ExNet_PresentSlots(), s_hostSpectates));
     ExNet_NoStopCameIn(slot, tick);
+}
+
+static void ExNet_NoStopAdmit(uint32_t t)
+{
+    // The host schedules just one spawn. A running client must apply
+    // every intermediate roster, since each one extends the previous one.
+    if (s_lateGoReady)
+        ExNet_NoStopAdmitOne(t);
+    while (s_peerJoins.take(t, s_lateGo))
+    {
+        s_lateGoReady = 1;
+        ExNet_NoStopAdmitOne(t);
+    }
 }
 
 static void ExNet_SendLateAnnounce(int slot)
@@ -3205,8 +3217,8 @@ int ExNet_LoadLateJoinSnapshot(void)
 // now, as fast as the loop lets a player behind run.
 static int ExNet_NoStopEnter(int player, const uint8_t *rewind)
 {
-    uint32_t const tick = s_lateGoTick;
-    int const slot = s_lateGoSlot;
+    uint32_t const tick = s_lateGo.tick;
+    int const slot = s_lateGo.slot;
     if (!ExNet_SpawnLatePlayer(player))
     {
         LOG_F(ERROR, "Exhumed net: could not create the staged player from EXSN");
@@ -3302,7 +3314,7 @@ static int ExNet_EnterLateJoin(void)
     LoadSave::LoadNetworkSnapshot(path);
     remove(path);
 
-    if (s_lateGoNoStop)
+    if (s_lateGo.noStop)
     {
         int const ok = ExNet_NoStopEnter(player, rewindKept);
         Xfree(rewindKept);
@@ -3528,6 +3540,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
 // ---------------------------------------------------------------------------
 void ExNet_LevelStart(void)
 {
+    s_peerJoins.count = 0;
     if (!s_enabled)
         return;
 
@@ -4164,7 +4177,7 @@ struct ExResyncHost
 struct ExResyncPlayer
 {
     int32_t tick() { return (int32_t)s_netTick; }
-    int32_t hostEnd() { return (int32_t)(s_async ? s_tickEnd : s_heardEnd[connecthead]); }
+    int32_t hostEnd() { return s_peerJoins.readyEnd((int32_t)(s_async ? s_tickEnd : s_heardEnd[connecthead])); }
     bool differs(int32_t *tick)
     {
         if (!NNB_SyncPlayerDiffers(&s_sync, connecthead))
@@ -5344,6 +5357,7 @@ void ExNet_SendQuit(void)
 
 void ExNet_Shutdown(void)
 {
+    s_peerJoins.count = 0;
     if (!s_enabled)
         return;
     ExNet_ResyncNewCount();     // (state sync: the sound back on, if it was off for ticks run again)
