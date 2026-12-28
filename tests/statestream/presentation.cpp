@@ -37,11 +37,22 @@ static void updatesector(int x, int y, int16_t *sector)
 
 static void updatesectorz(int x, int y, int, int16_t *sector)
 {
+    // Narrow end of the cinema lobby, with two walls at 45 degrees.
+    if ((x >= 18176 && x <= 19072 && y > 42112 - abs(x - 18560)) ||
+        (x >= 25144 && x <= 25654 && y >= 40708 && y <= 40770))
+    {
+        *sector = -1;
+        return;
+    }
     updatesector(x, y, sector);
 }
 
-static bool cansee(int, int, int, int16_t from, int x, int y, int, int16_t to)
+static bool cansee(int ox, int oy, int, int16_t from, int x, int y, int, int16_t to)
 {
+    // The free edge of the cinema door when swung into the room.
+    if (ox > 24000 && x > 24000 && (oy > 40780) != (y > 40780) &&
+        ox + (x - ox) * (40780. - oy) / (y - oy) <= 25651.)
+        return false;
     return x > 9000 && ((x + y != 7008 && x != 18432) || from == to);
 }
 #include "nnbpredictaim.h"
@@ -570,6 +581,142 @@ static void testCameraArc()
         }
         arc.draw(5, 3, { 192, 36. * sign, 32768 }, x, y, 0, 160);
         assert(x == 12000 && y == 1000);  // a skipped tick
+    }
+}
+
+static void testCameraDoor()
+{
+    // Duke E1L1. The server is still in the doorway. A delayed correction
+    // sees the swing door edge between the new prediction and the last eye.
+    // Exercise both an initial obstruction and one partway through a blend.
+    for (bool midway : {false, true})
+    {
+        nnb_drawgap_t view{};
+        int32_t x = 25856, y = 40025, z = 81, yaw = 0, pitch = 0;
+        int16_t room = 142;
+        nnb_confirmedplayer_t body{421, 3, 25637, 41307, -1701};
+        sampledMs = 1000;
+        NNB_PredictDrawGap(view, 430, 33, x, y, z, yaw, pitch, room, false, 0, body);
+        if (midway)
+        {
+            sampledMs += 8;
+            x = 25628; y = 40935; z = -1549;
+            ++body.tick;
+            NNB_PredictDrawGap(view, 431, 33, x, y, z, yaw, pitch, room, false, 0, body);
+            assert(view.duration > 0 && y == 40025);
+        }
+        for (int i = 0; i < 36; ++i)
+        {
+            int32_t const lastX = x, lastY = y;
+            sampledMs += 8;
+            x = 25607; y = 40935; z = -1494;
+            int const aim = yaw = (1496 - i * 19) << 16;
+            body.tick = 422 + i / 4;
+            NNB_PredictDrawGap(view, 431 + i / 4, 33, x, y, z, yaw, pitch, room, false, 0, body);
+            assert(yaw == aim);
+            assert(hypot(x - lastX, y - lastY) < 100);
+            assert(cansee(25607, 40935, -1494, 142, x, y, z, room));
+            assert(cansee(lastX, lastY, z, room, x, y, z, room));
+        }
+        assert(x == 25607 && y == 40935 && z == -1494);
+    }
+
+    // Halfway through recovery the eye can land inside the door.
+    // Simply shortening the offset would cross it from the previous eye.
+    {
+        nnb_drawgap_t view{};
+        int32_t x = 25711, y = 40742, z = -333, yaw = 0, pitch = 0;
+        int16_t room = 142;
+        sampledMs = 9058.2;
+        NNB_PredictDrawGap(view, 432, 33, x, y, z, yaw, pitch, room, false, 0,
+                           {423, 3, 25538, 40935, -1701});
+        view.startMs = sampledMs - 125;
+        view.duration = 250;
+        view.offset[0] = 753;
+        view.offset[1] = -387;
+        view.offset[2] = 1715;
+        view.previous[0] = 25335;
+        view.previous[1] = 40935;
+        view.previous[2] = -1190;
+        sampledMs += 8.4;
+        x = 25312; y = 40935; z = -1124;
+        NNB_PredictDrawGap(view, 433, 33, x, y, z, yaw, pitch, room, false, 0,
+                           {424, 3, 25538, 40935, -1701});
+        assert(room >= 0 && x > 25654 && hypot(x - 25711, y - 40742) < 80);
+        assert(view.startMs == 8933.2 && view.duration == 250);
+    }
+
+    // The correction itself can carry the eye outside the lobby. Clip
+    // it at the diagonal wall without swinging toward the opposite wall.
+    {
+        nnb_drawgap_t view{};
+        int32_t x = 18519, y = 42069, z = 1839, yaw = 0, pitch = 0;
+        int16_t room = 106;
+        sampledMs = 1700;
+        NNB_PredictDrawGap(view, 622, 33, x, y, z, yaw, pitch, room, false, 0,
+                           {612, 1, 19034, 39845, -1701});
+        view.startMs = sampledMs;
+        view.duration = 250;
+        view.offset[0] = 126;
+        view.offset[1] = 971;
+        view.previous[0] = 18393;
+        view.previous[1] = 41098;
+        x = 18342; y = 41177; z = 103;
+        sampledMs += 8;
+        NNB_PredictDrawGap(view, 623, 33, x, y, z, yaw, pitch, room, false, 0,
+                           {613, 1, 19035, 39845, -1701});
+        assert(hypot(x - 18519, y - 42069) < 100 && y <= 42112 - abs(x - 18560));
+        assert(room >= 0 && view.startMs == 1700 && view.duration == 250);
+    }
+
+    // A discarded sub-tick correction in the lobby: the player didn't
+    // move, but the rendered position changed 328 units in 8 ms.
+    {
+        nnb_drawgap_t view{};
+        int32_t x = 18204, y = 41753, z = 1301, yaw = 0, pitch = 0;
+        int16_t room = 131;
+        nnb_confirmedplayer_t const body{614, 1, 19034, 39845, -1701};
+        sampledMs = 2000;
+        NNB_PredictDrawGap(view, 624, 33, x, y, z, yaw, pitch, room, true, 0, body);
+        sampledMs += 8;
+        x = 18353; y = 41461; z = 731; yaw = 712 << 16;
+        NNB_PredictDrawGap(view, 624, 33, x, y, z, yaw, pitch, room, true, 0, body);
+        assert(view.duration > 0 && x == 18204 && y == 41753 && yaw == (712 << 16));
+    }
+
+    // Closed across every possible ray. Never slide the view through
+    // the door or hold it on the far side after the correction.
+    {
+        nnb_drawgap_t view{};
+        int32_t x = 24640, y = 40550, z = 0, yaw = 0, pitch = 0;
+        int16_t room = 142;
+        nnb_confirmedplayer_t const body{614, 1, x, 41190, 0};
+        sampledMs = 2200;
+        NNB_PredictDrawGap(view, 624, 33, x, y, z, yaw, pitch, room, false, 0, body);
+        sampledMs += 8;
+        y = 41190;
+        NNB_PredictDrawGap(view, 624, 33, x, y, z, yaw, pitch, room, false, 0, body);
+        assert(!view.duration && x == 24640 && y == 41190);
+    }
+
+    // A fast stride rounded to the next whole unit, an ordinary longer
+    // frame, a teleported body and a player change must all stay immediate.
+    for (int variant : {0, 1, 2, 3})
+    {
+        nnb_drawgap_t view{};
+        int32_t x = 15770, y = 20113, z = 0, yaw = 0, pitch = 0;
+        int16_t room = 142;
+        nnb_confirmedplayer_t body{614, 1, x, y, z};
+        sampledMs = 2300;
+        NNB_PredictDrawGap(view, 624, 33, x, y, z, yaw, pitch, room, false, 0, body);
+        sampledMs += variant == 1 ? 33 : 10;
+        int const target = x + (variant == 0 ? 157 : 320);
+        x = target;
+        if (variant == 2) body.x += 1200;
+        if (variant == 3) ++body.sprite;
+        ++body.tick;
+        NNB_PredictDrawGap(view, 625, 33, x, y, z, yaw, pitch, room, false, 0, body, {517, 0});
+        assert(!view.duration && x == target);
     }
 }
 
@@ -2334,6 +2481,7 @@ int main()
     testAimBetweenFrames();
     testBloodMovementAim();
     testCameraArc();
+    testCameraDoor();
     testCameraEdge();
     testPlayerContact();
     testCameraContact();

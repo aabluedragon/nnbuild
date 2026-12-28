@@ -2515,6 +2515,16 @@ canvas pixels, rounding small deltas to zero on a scaled canvas. The page
 applies the tablet axis mapping first and stops propagation only when the
 game accepts the relative movement. Menus still use absolute coordinates.
 
+On Windows the canvas requests unadjusted mouse input so the browser can
+avoid recentering a locked cursor. If the browser lacks this option, the
+page retries ordinary pointer lock. A denied request stays denied.
+For adjusted input, a cursor warp can appear as one screen-sized delta in
+the middle of a steady turn. Check the original pointer reports when the
+browser batches them together. Reject an isolated spike only during recent
+motion and only if it dwarfs the preceding deltas. Reset this history on
+every lock change. This is a heuristic for adjusted input. Device counts
+from an unadjusted lock always reach the game unchanged.
+
 Use `PR_SCRIPT=strafe` in `tests/sw/prediction.sh` to check both directions
 at low speed or `PR_SCRIPT=circle` to include forward motion. Both check
 the final heading after the mouse stops.
@@ -2543,6 +2553,10 @@ ticks a correction exceeding 768 units can also cross the normal
 easing limit. Blend that step only if the confirmed player is still
 nearby and the vertical change is small. Use the unblended positions
 for this test so a long correction never restarts its own timer.
+When both pictures still include predicted input, a collision can also
+cut short an ordinary correction between samples of the same or adjacent
+ticks. Blend a displacement over 128 units only when it exceeds both
+12 units per millisecond and the expected stride over the sample interval.
 When the host catches up to the last predicted step, it can leave the
 confirmed body standing still. Ease a return to that same position if
 it would reverse the displayed movement. PowerSlave keeps the local
@@ -2591,6 +2605,13 @@ sector while the sight line ends in the original one. Resolve the point
 from the camera's sector first. If the sectors still disagree and the
 visibility test fails, try one map unit closer on each horizontal axis.
 The adjusted point must also have a valid sector and a clear line of sight.
+
+At a corner, the line from a corrected position to the eye can graze an
+open door. Dropping the whole offset at that instant makes the camera jump.
+`NNB_PredictCameraOffset` tries a shorter offset and projections to either
+side. A candidate must be visible from the corrected position and from the
+last displayed eye. Keep the original deadline and the player's current
+aim. If no path is clear, use the corrected position immediately.
 
 In Redneck Rampage the scripted look at spawn travels separately from
 input yaw so a late frame cannot concentrate all of it into one tick.

@@ -220,7 +220,17 @@ at 3 ticks advances each movement row equally while the live view retains
 the entire turn. The Shadow Warrior case exercises this timing across
 angle zero with absolute headings, including a key release and a mouse
 delta between two input rows.
-It also replays 31 movement inputs recorded on IOD2. The host sees the
+
+The Duke E1L1 replay puts the camera by the cinema's swinging door.
+It checks the initial correction, a blocked path partway through it,
+an eye inside the door and a diagonal wall in the lobby. The eye must
+stay visible, converge on time and preserve every new turn. A shorter
+case checks an interrupted correction within one predicted tick.
+Run `node --test tests/webnet/pointer.mjs` to check locked mouse input
+including a cursor jump, batched reports, fast sweeps and the first
+movement after a pause.
+
+The presentation test also replays 31 inputs recorded on IOD2. The host sees the
 first 16, predicts the final 15, and accounts for the exact difference
 when the real inputs arrive. Both turn directions are checked.
 The Blood case replays a forward input of 2048 with ten outstanding

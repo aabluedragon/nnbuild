@@ -411,6 +411,77 @@ struct nnb_drawgap_t
     nnb_cameraarc_t arc{};
 };
 
+// At a corner, the line from the corrected player to the eye can graze
+// a door even when both endpoints are in the same room. Dropping the
+// remaining offset there can move the camera almost a room in one frame.
+// Project it onto a nearby clear ray. Require an unobstructed step from
+// the last picture as well, so a shut door cannot be crossed this way.
+static inline bool NNB_PredictCameraOffset(nnb_drawgap_t &g, double k, int32_t x, int32_t y, int32_t z, int16_t from,
+                                            int32_t &sx, int32_t &sy, int32_t sz, int16_t &to)
+{
+    if (from < 0)
+        return false;
+    int16_t previous = -1;
+    if (g.confirmed.sprite >= 0)
+    {
+        previous = from;
+        updatesectorz(g.last[0], g.last[1], g.last[2], &previous);
+    }
+    auto visible = [&](int32_t &px, int32_t &py, int16_t &room) {
+        return NNB_PredictVisiblePoint(x, y, z, from, px, py, sz, room) &&
+            (previous < 0 || cansee(g.last[0], g.last[1], g.last[2], previous, px, py, sz, room));
+    };
+    if (visible(sx, sy, to))
+        return true;
+    if (previous < 0 || (sx == x && sy == y))
+        return false;
+
+    // At an outside wall, shorten the offset. At an inside corner,
+    // project it onto a ray to either side. Both reduce its length
+    // without extending the correction's deadline.
+    double const dx = g.offset[0], dy = g.offset[1];
+    auto place = [&](double amount, int side) {
+        double const slope = side * amount;
+        double const scale = side ? 1. / (1. + slope * slope) : 1. - amount;
+        int32_t const ox = (int32_t)round((dx - slope * dy) * scale);
+        int32_t const oy = (int32_t)round((dy + slope * dx) * scale);
+        int64_t const tx = (int64_t)x + (int32_t)(k * ox), ty = (int64_t)y + (int32_t)(k * oy);
+        if (tx < INT32_MIN || tx > INT32_MAX || ty < INT32_MIN || ty > INT32_MAX)
+            return false;
+        int32_t px = (int32_t)tx, py = (int32_t)ty;
+        int16_t room;
+        if (!visible(px, py, room))
+            return false;
+        sx = px; sy = py; to = room;
+        g.offset[0] = ox;
+        g.offset[1] = oy;
+        return true;
+    };
+    // Search only after a failed sight line. A small deflection is
+    // often enough, even when the offset is hundreds of units long.
+    double blocked = 0.;
+    int const sides[] = { 0, 1, -1 };
+    for (double clear = 1. / 32.; clear <= 1.; clear *= 2.)
+    {
+        for (int side : sides)
+        {
+            if (!place(clear, side))
+                continue;
+            for (int i = 0; i < 7 && (clear - blocked) * fmax(fabs(dx), fabs(dy)) > 1.; ++i)
+            {
+                double const mid = (clear + blocked) * .5;
+                if (place(mid, side))
+                    clear = mid;
+                else
+                    blocked = mid;
+            }
+            return true;
+        }
+        blocked = clear;
+    }
+    return false;
+}
+
 // On the first picture of a bridge, advance by the motion already
 // observed along the new path. Standing still or reversing direction
 // contributes nothing. Never pay more than the elapsed part of the gap.
@@ -517,7 +588,15 @@ static inline void NNB_PredictDrawGap(nnb_drawgap_t &g, int32_t tick, double tic
     bool const longCorrection = (replacement && dx * dx + dy * dy > jump * jump) ||
         ((retracted || travel > fmax(768., 12. * elapsed)) && confirmed.continuous(g.confirmed) &&
          fabs((double)z - g.previous[2]) < (64 << 8));
-    bool const correction = longCorrection || overtaken;
+    // A shorter correction can disappear between two pictures of the
+    // same input (e.g. when a wall clips the eased eye). Detect it on
+    // the unblended path only, while still predicting a continuous body.
+    // Allow one unit of rounding on a normal stride, including fast vehicles.
+    double const stride = fmax(12., fmax(fabs(step.x), fabs(step.y)) / tickMs);
+    bool const interrupted = !stepped && tick >= g.tick && tick > confirmed.tick && g.tick > g.confirmed.tick &&
+        travel > fmax(128., 1. + stride * elapsed) && confirmed.continuous(g.confirmed, advanced ? advanced : 1) &&
+        fabs((double)z - g.previous[2]) < (64 << 8);
+    bool const correction = longCorrection || overtaken || interrupted;
     g.previous[0] = x; g.previous[1] = y; g.previous[2] = z;
     g.confirmed = confirmed;
     if (relocated || elapsed < 0 || elapsed > 150 || now < g.startMs)
@@ -559,7 +638,7 @@ static inline void NNB_PredictDrawGap(nnb_drawgap_t &g, int32_t tick, double tic
         int16_t from = (int16_t)sect;
         updatesectorz(x, y, z, &from);
         int16_t to;
-        if (NNB_PredictVisiblePoint(x, y, z, from, sx, sy, sz, to))
+        if (NNB_PredictCameraOffset(g, k, x, y, z, from, sx, sy, sz, to))
         {
             x = sx; y = sy; z = sz; sect = (Sect)to;
             ang += (int32_t)(k * g.offset[3]);

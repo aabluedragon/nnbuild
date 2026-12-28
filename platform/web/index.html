@@ -1263,8 +1263,32 @@ function demoState(state, text) {
   demoTell(state, text);
 }
 $('again').onclick = () => location.reload();
+// On Windows, Chromium can move a locked pointer back to the middle
+// of the window. Ask for device counts so that repositioning the cursor
+// cannot become an aim command. Both SDL and fullscreen use this canvas.
+function preferDeviceMouse(canvas, onRaw) {
+  if (!canvas.requestPointerLock) return;
+  const request = canvas.requestPointerLock.bind(canvas);
+  const fallback = error => {
+    if (error?.name !== 'NotSupportedError' && error?.name !== 'TypeError') throw error;
+    canvas.requestPointerLock = request;
+    return request();
+  };
+  canvas.requestPointerLock = options => {
+    if (options !== undefined) return request(options);
+    try {
+      const lock = request({unadjustedMovement:true});
+      return lock?.then ? lock.then(onRaw, fallback) : lock;
+    } catch (error) {
+      return fallback(error);
+    }
+  };
+}
+let rawMouse = false;
 // (The mouse stays the visitor's: the demo's buttons need its pointer only.)
 if (demoUrl || watching) $('canvas').requestPointerLock = () => Promise.resolve();
+else if (navigator.userAgentData?.platform === 'Windows' || /Windows/i.test(navigator.userAgent))
+  preferDeviceMouse($('canvas'), () => { rawMouse = document.pointerLockElement === $('canvas'); });
 
 function messageBox(title, message) {
   const text = [title, message].map(s => s.trim()).filter(Boolean).join('\n');
@@ -1313,6 +1337,8 @@ if (document.exitPointerLock) {
 window.addEventListener('keydown', ev => { if (ev.isTrusted && ev.code === 'Escape') realEscape = performance.now(); }, true);
 document.addEventListener('pointerlockchange', () => {
   const has = !!document.pointerLockElement;
+  if (!has) rawMouse = false;
+  lockedInput.reset();
   if (hadMouse && !has && started) setTimeout(() => {
     const now = performance.now();
     if (now - releasedByGame < 500 || now - realEscape < 500) return;
@@ -1400,6 +1426,75 @@ const touchLayout = game.touch && !demoUrl && !watching ? game.touch(!!joinAddre
 const touchScreen = (navigator.maxTouchPoints || 0) > 0 || matchMedia('(pointer: coarse)').matches;
 let touchOn = !!touchLayout && (localStorage.getItem('nnb-touch') ?? (touchScreen ? 'on' : 'off')) === 'on';
 
+// Fallback for adjusted pointer lock. A single recenter report can dwarf
+// the surrounding mouse motion. Check the original reports in a batched
+// event so fast sweeps and the first move after a stall stay responsive.
+function lockedMotion() {
+  let pointer, lastFrame, last, previous, peak = 0;
+  const size = e => Math.max(Math.abs(e.movementX), Math.abs(e.movementY));
+  function outlier(now, distance, limit) {
+    if (!distance) return false; // Empty reports do not establish a turn.
+    const active = now >= last && now - last <= 24 && now - previous <= 48;
+    // A discarded report must not extend the gesture. Without individual
+    // reports a sustained fast turn could otherwise be suppressed forever.
+    if (active && distance >= Math.max(limit, 8 * peak)) return true;
+    peak = Math.max(now - last <= 48 ? peak * 0.5 : 0, distance);
+    previous = last;
+    last = now;
+    return false;
+  }
+  return {
+    reset() { pointer = lastFrame = last = previous = undefined; peak = 0; },
+    observe(ev) { pointer = ev; },
+    read(ev, width, height) {
+      const batch = pointer;
+      pointer = undefined;
+      const {movementX:x, movementY:y, timeStamp:now} = ev;
+      const gap = now - lastFrame;
+      lastFrame = now;
+      // The OS may clip a warp at a display edge. Its size isn't
+      // necessarily half the window or even in CSS pixels. Require a
+      // large, abrupt outlier during an already established gesture.
+      let limit = Math.max(256, 0.25 * Math.min(width, height));
+      const reports = batch && batch.timeStamp === now && batch.movementX === x && batch.movementY === y
+        ? batch.getCoalescedEvents?.() : null;
+      if (reports?.length > 1) {
+        // A slow frame can contain several 8 ms reports. Remember
+        // their timing even if the spike comes in the next frame.
+        // Two large reports in one batch can be a real fast sweep.
+        let large = 0;
+        for (const r of reports)
+          if (size(r) >= limit && ++large === 2) limit = Infinity;
+        let dx = x, dy = y;
+        for (const r of reports) {
+          if (outlier(r.timeStamp ?? now, size(r), limit)) {
+            dx -= r.movementX;
+            dy -= r.movementY;
+          }
+        }
+        // A 65 ms frame can contain 172 counts without any report
+        // exceeding 19. Compare the next report with at most 8 ms of
+        // that sweep (one 125 Hz sample), not the whole stalled frame.
+        const span = reports[reports.length - 1].timeStamp - reports[0].timeStamp;
+        const sweep = Math.max(Math.abs(dx), Math.abs(dy));
+        peak = Math.max(peak, span > 8 ? sweep * 8 / span : sweep);
+        return {movementX:dx, movementY:dy};
+      }
+      // Without individual reports a whole frame of horizontal motion
+      // on a wide display can exceed a quarter of its height. Compare
+      // the total with the extent of the axis that actually moved.
+      if (!reports?.length && gap > 8)
+        limit = Math.max(256, 0.25 * (Math.abs(x) > Math.abs(y) ? width : height));
+      return outlier(now, size(ev), limit) ? {movementX:0, movementY:0} : ev;
+    },
+  };
+}
+
+const lockedInput = lockedMotion();
+$('canvas').addEventListener('pointermove', ev => {
+  if (!rawMouse && ev.pointerType === 'mouse' && document.pointerLockElement === ev.currentTarget) lockedInput.observe(ev);
+}, true);
+
 // MouseEvent movement is normally already in display coordinates. Screen
 // orientation describes the panel and cannot tell us whether the driver
 // rotated its axes. On tablets, learn a swapped driver only when an unlocked
@@ -1466,7 +1561,8 @@ if (touchLayout && (navigator.userAgentData?.platform === 'Android' || /Android/
 function lockedMouseMove(ev) {
   if (!started || stopped || restarting || document.pointerLockElement !== ev.currentTarget ||
       ev.sourceCapabilities?.firesTouchEvents) return;
-  if (Module._nnb_web_mouse_move?.(ev.movementX, ev.movementY)) ev.stopImmediatePropagation();
+  const move = rawMouse ? ev : lockedInput.read(ev, innerWidth, innerHeight);
+  if (Module._nnb_web_mouse_move?.(move.movementX, move.movementY)) ev.stopImmediatePropagation();
 }
 $('canvas').addEventListener('mousemove', lockedMouseMove, true);
 
