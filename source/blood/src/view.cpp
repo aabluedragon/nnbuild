@@ -3084,12 +3084,7 @@ void viewDrawScoreboard(void)
             viewDrawText(kScoreFont, "LEFT", xPing, y, -128, 0, 0, 1);
         else
         {
-            int const nPing = netScorePing(i);
-            if (nPing < 0)
-                strcpy(buffer, "...");
-            else
-                sprintf(buffer, "%d", nPing);
-            viewDrawText(kScoreFont, buffer, xPing, y, -128, 0, 0, 1);
+            viewDrawText(kScoreFont, NNB_PingText(netScorePing(i), buffer), xPing, y, -128, 0, 0, 1);
         }
     }
 

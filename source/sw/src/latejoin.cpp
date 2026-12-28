@@ -85,6 +85,7 @@ See the GNU General Public License for more details.
 #include "tags.h"
 #include "lists.h"
 #include "network.h"
+#include "nnbbots.h"
 #include "nnblatejoin.h"   // taking players into a running match (every game)
 #include "nnbstate.h"      // the state a joiner receives, one container for every game
 #include "nnbresync.h"     // state sync: the host's state repairs a player's, in place (every game)
@@ -387,7 +388,7 @@ void SW_NetAfterConnect(void)
 
     // The players of the match.  With --startnow that is the host alone,
     // whoever else has connected by now: one way in for everybody.
-    uint32_t mask = 1u << myconnectindex;
+    uint32_t mask = (1u << myconnectindex) | nnbots::mask();
     if (!s_startNow)
         for (int i = 0; i < numplayers; i++)
             if (mmulti_slotconnected(i))
@@ -524,7 +525,7 @@ static void HostWatchPlayers(void)
             continue;
         }
 
-        if (!InPlayerList(i) || s_dead[i] || s_left[i])
+        if (!InPlayerList(i) || nnbots::controls(i) || s_dead[i] || s_left[i])
             continue;
 
         if (mmulti_slotgone(i))
@@ -1164,9 +1165,9 @@ struct SwJoinHost
         int i, waiting = 0;
         TRAVERSE_CONNECT(i)
         {
-            if (i == myconnectindex || s_dead[i] || !Net_InStream(i))
+            if (i == myconnectindex || nnbots::controls(i) || s_dead[i] || !Net_InStream(i))
                 NNB_FreezeExcuse(&s_freeze, i);
-            if (i == myconnectindex || s_dead[i] || !Net_InStream(i) || NNB_FreezeHasAck(&s_freeze, i))
+            if (i == myconnectindex || nnbots::controls(i) || s_dead[i] || !Net_InStream(i) || NNB_FreezeHasAck(&s_freeze, i))
                 continue;
             if (mmulti_slotgone(i))
                 HostGiveUpOn(i, "closed its connection");

@@ -52,12 +52,15 @@ void G_ShowParameterHelp(void)
         "Every option has a --long form and a -short form, and takes its value as either\n"
         "--opt value or --opt=value.\n"
         "\n"
+#ifndef NETCODE_DISABLE
+        NNB_BOTARGS_HELP
+#endif
         "--cfg <file.cfg>\tUse an alternate configuration file\n"
 #ifdef HAVE_CLIPSHAPE_FEATURE
         "--clipmap <file.map>\tLoad an additional clipping map for use with clipshape\n"
 #endif
         "--connect <host>\tConnect to a multiplayer game\n"
-        "--coop, -c<#>\t\tMultiplayer mode #, 1 = DM, 2 = Co-op, 3 = DM(no spawn)\n"
+        "--coop, -c<#>\t\tMultiplayer mode #, 1 = DM, 2 = Co-op, 3 = DM(no spawn), 4 = Team DM\n"
         "--playback, -pb <file.dmo>\tPlay a demo (so does naming the file alone)\n"
         "--demo, -d <file.edm|#>\tPlay a demo of Rednukem, or one of 1997\n"
         "--grp, -g <file.grp>\tLoad additional game data\n"
@@ -99,9 +102,6 @@ void G_ShowDebugHelp(void)
 {
     static char const s[] = "Usage: " APPBASENAME " [files] [options]\n"
         "\n"
-#if 0
-        "-a\t\tUse fake player AI (fake multiplayer only)\n"
-#endif
         "-cachesize #\tSet cache size in kB\n"
         "-game_dir [dir]\tSpecify game data directory\n"
         "-gamegrp   \tSelect main grp file\n"
@@ -113,7 +113,6 @@ void G_ShowDebugHelp(void)
         "-nologo\t\tSkip intro anim\n"
         "-ns\t\tDisable sound\n"
         "-nm\t\tDisable music\n"
-        "-q#\t\tFake multiplayer with # players\n"
         "-z#/-condebug\tEnable line-by-line CON compile debugging at level #\n"
         "-conversion YYYYMMDD\tSelects CON script version for compatibility with older mods\n"
         "-rotatesprite-no-widescreen\tStretch screen drawing from scripts to fullscreen\n"
@@ -215,7 +214,7 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
         nnb_netarg_ctx const netctx = {
             &g_networkMode, NET_SERVER, NET_CLIENT,
             &g_noSetup, &g_noLogo,
-            &g_netStartNow, &g_netStartNowPlayers, &g_netWait, MAXPLAYERS,
+            &g_netStartNow, &g_netStartNowPlayers, &g_netWait, NNB_MAX_SLOTS,
             Net_SetAdvertise, Net_QueryLobby, Net_JoinLobby, Net_AddNetFile,
             &g_netAsyncMode
         };
@@ -645,8 +644,8 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                 static const struct { const char *lng; char shrt; int val; } aliases[] = {
                     { "level",'l',1 }, { "volume",'v',1 }, { "skill",'s',1 }, { "grp",'g',1 },
                     { "group",'g',1 }, { "def",'h',1 }, { "demo",'d',1 }, { "playback",'d',1 },
-                    { "con",'x',1 }, { "path",'j',1 }, { "coop",'c',1 }, { "players",'q',1 },
-                    { "respawn",'t',1 }, { "weapons",'u',1 }, { "ai",'a',0 }, { "record",'r',0 },
+                    { "con",'x',1 }, { "path",'j',1 }, { "coop",'c',1 },
+                    { "respawn",'t',1 }, { "weapons",'u',1 }, { "record",'r',0 },
                     { "coords",'w',0 }, { "monsters",'e',1 }, { "mnst",'e',1 },
                     { "enemies",'e',1 },  // what the game selector passes for --monsters
                 };
@@ -671,10 +670,6 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                 c++;
                 switch (Btolower(*c))
                 {
-                case 'a':
-                    ud.playerai = 1;
-                    initprintf("Other player AI.\n");
-                    break;
                 case 'c':
                     c++;
                     ud.m_coop = 0;
@@ -767,36 +762,6 @@ void G_CheckCommandLine(int32_t argc, char const * const * argv)
                         G_ShowParameterHelp();
                         exit(-1);
                     }
-                    break;
-                case 'q':
-                    if (*(++c) == 0)
-                    {
-                        ud.multimode = 1;
-                        initprintf("Fake multiplayer mode: expected number after -q, falling back to 1 player.\n");
-                    }
-                    else
-                    {
-                        int32_t numpl = Batoi(c);
-
-                        if (numpl < 2 || numpl > MAXPLAYERS)
-                        {
-                            initprintf("Fake multiplayer mode: expected 2-%d players, falling back to 1.\n",
-                                MAXPLAYERS);
-                        }
-                        else
-                        {
-                            ud.multimode = numpl;
-                            initprintf("Fake multiplayer mode: %d players.\n", ud.multimode);
-
-                            g_fakeMultiMode = numpl;
-                        }
-                    }
-
-                    ud.m_coop = ud.coop = 0;
-                    ud.m_marker = ud.marker = 1;
-                    ud.m_respawn_monsters = ud.respawn_monsters = 1;
-                    ud.m_respawn_items = ud.respawn_items = 1;
-                    ud.m_respawn_inventory = ud.respawn_inventory = 1;
                     break;
                 case 'r':
                     Bstrcpy(g_nnbDemoRecord, "auto");   // (matchdemo.cpp; NNBuild's launcher has taken it already)

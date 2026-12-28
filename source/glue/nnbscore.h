@@ -19,6 +19,8 @@
 //
 //    Wire: [type][kind][time:4][flags:1][count:1][count x ping:2]
 //      kind 0 = probe (host -> player), 1 = echo (player -> host, time only)
+//      flags bit 0 = dedicated, bits 1..5 = number of bots in slots 1..N.
+//      Older peers only use bit 0. No data here grants control of a slot.
 //
 // 2. Drawing helpers: a dark, see-through box behind the rows.
 //
@@ -30,6 +32,7 @@
 #include "palette.h"
 #include "colmatch.h"
 #include "nnbskin.h"
+#include "nnbbots.h"
 
 #define NNB_SCORE_MAXSLOTS NNB_MAX_SLOTS
 #define NNB_PING_HOSTHEADLESS 1   // flags: the host has no window and does not play
@@ -44,17 +47,26 @@ typedef struct
     uint8_t  known;                    // a probe (or, on the host, an echo) has arrived
 } nnb_ping_t;
 
-// Host: builds the probe if one is due (once a second). Returns its length, or
-// 0 if none is due yet; then send the buffer to every other connected player.
-// buf needs 9 + 2*NNB_SCORE_MAXSLOTS bytes.
-// What the scoreboard shows: the ping of a player slot in ms (-1: not known
-// yet), and whether the host has no window and plays no part (it is then left
-// off the board). The host knows the latter of itself.
+enum { NNB_PING_BOT = -2, NNB_PING_UNKNOWN = -1 };
+
+// Bots never echo a probe. Report them even on a local host with
+// no network guests. A real guest can have a round trip of 0 ms.
 static inline int NNB_PingOf(nnb_ping_t const *pt, int slot)
 {
-    if ((unsigned)slot >= NNB_SCORE_MAXSLOTS || !pt->known)
-        return -1;
+    if ((unsigned)slot >= NNB_SCORE_MAXSLOTS) return NNB_PING_UNKNOWN;
+    if (nnbots::controls(slot) || (slot > 0 && slot <= ((pt->hostFlags >> 1) & 31)))
+        return NNB_PING_BOT;
+    if (!pt->known) return NNB_PING_UNKNOWN;
     return pt->ms[slot];
+}
+
+template <size_t N>
+static inline char const *NNB_PingText(int ping, char (&buf)[N])
+{
+    if (ping == NNB_PING_BOT) return "BOT";
+    if (ping < 0) return "...";
+    Bsnprintf(buf, N, "%d", ping);
+    return buf;
 }
 
 static inline int NNB_PingHostHeadless(nnb_ping_t const *pt, int amHost, int iAmHeadless)
@@ -64,13 +76,14 @@ static inline int NNB_PingHostHeadless(nnb_ping_t const *pt, int amHost, int iAm
     return (pt->hostFlags & NNB_PING_HOSTHEADLESS) != 0;
 }
 
+// Build a probe once a second. Only the host writes these flags.
 static inline int NNB_PingMakeProbe(nnb_ping_t *pt, uint8_t type, int nslots, int hostHeadless, uint8_t *buf)
 {
     uint32_t const now = timerGetTicks();
     if (pt->lastProbe && (uint32_t)(now - pt->lastProbe) < 1000)
         return 0;
     pt->lastProbe = now ? now : 1;
-    pt->hostFlags = hostHeadless ? NNB_PING_HOSTHEADLESS : 0;
+    pt->hostFlags = (hostHeadless ? NNB_PING_HOSTHEADLESS : 0) | (nnbots::count << 1);
     if (nslots > NNB_SCORE_MAXSLOTS) nslots = NNB_SCORE_MAXSLOTS;
     if (nslots < 0) nslots = 0;
     int j = 0;

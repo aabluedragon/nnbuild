@@ -403,16 +403,10 @@ ACTOR_ACTION_SET CoolieActionSet =
     NULL
 };
 
-void EnemyDefaults(short SpriteNum, ACTOR_ACTION_SETp action, PERSONALITYp person)
+// Some props, bystanders and machinery share the enemy update list.
+bool SW_CountsAsKill(int id)
 {
-    USERp u = User[SpriteNum];
-    SPRITEp sp = &sprite[SpriteNum];
-    unsigned int wpn;
-    short wpn_cnt;
-    short depth = 0;
-    extern short TotalKillable;
-
-    switch (u->ID)
+    switch (id)
     {
     case PACHINKO1:
     case PACHINKO2:
@@ -427,8 +421,22 @@ void EnemyDefaults(short SpriteNum, ACTOR_ACTION_SETp action, PERSONALITYp perso
     case PRUNEGIRL_R0:
     case TRASHCAN:
     case BUNNY_RUN_R0:
-        break;
+        return false;
     default:
+        return true;
+    }
+}
+
+void EnemyDefaults(short SpriteNum, ACTOR_ACTION_SETp action, PERSONALITYp person)
+{
+    USERp u = User[SpriteNum];
+    SPRITEp sp = &sprite[SpriteNum];
+    unsigned int wpn;
+    short wpn_cnt;
+    short depth = 0;
+    extern short TotalKillable;
+
+    if (SW_CountsAsKill(u->ID))
     {
         TotalKillable++;
 #if DEBUG
@@ -439,9 +447,6 @@ void EnemyDefaults(short SpriteNum, ACTOR_ACTION_SETp action, PERSONALITYp perso
             DebugWriteString(ds);
         }
 #endif
-    }
-
-    break;
     }
 
     RESET(sp->cstat, CSTAT_SPRITE_RESTORE);

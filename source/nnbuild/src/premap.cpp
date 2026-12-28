@@ -1735,6 +1735,69 @@ void G_MakeNewGamePreparations(int vn, int ln, int sk)
     X_OnEvent(EVENT_NEWGAME, g_player[screenpeek].ps->i, screenpeek, -1);
 }
 
+// Only supplement the map's own starts in the playable part of the level.
+// A monster can wait in a completely sealed ambush chamber, or underwater
+// behind a wall that is only destructible from the other side. Team respawn
+// otherwise keeps picking that same trap for the player closest to a mate.
+static void reachableSpawnRooms(uint8_t *reachable)
+{
+    int16_t queue[MAXSECTORS];
+    int count = 0;
+    auto visit = [&](int s) {
+        if ((unsigned)s < (unsigned)numsectors && !bitmap_test(reachable, s))
+        {
+            queue[count++] = s;
+            bitmap_set(reachable, s);
+        }
+    };
+    for (int i = 0; i < g_numPlayerSprites; ++i)
+        visit(g_playerSpawnPoints[i].sectnum);
+    for (int i = 0; i < count; ++i)
+    {
+        int const s = queue[i];
+        auto const &room = sector[s];
+        for (int j = room.wallptr; j < room.wallptr+room.wallnum; ++j)
+        {
+            auto const &a = wall[j];
+            int const next = a.nextsector;
+            if ((unsigned)next >= (unsigned)numsectors || bitmap_test(reachable, next) || (a.cstat&1) ||
+                sector[next].lotag == ST_2_UNDERWATER) continue;
+            auto const &b = wall[a.point2];
+            int const x = (a.x+b.x)/2, y = (a.y+b.y)/2;
+            int top, floor, nextTop, nextFloor;
+            getzsofslope(s, x, y, &top, &floor);
+            getzsofslope(next, x, y, &nextTop, &nextFloor);
+            if ((floor < nextFloor ? floor : nextFloor) - (top > nextTop ? top : nextTop) >= (28<<8) ||
+                isanearoperator(room.lotag) || isanearoperator(sector[next].lotag))
+                visit(next);
+        }
+    }
+}
+
+static bool startStripsWeapons(int s)
+{
+    int const tile = tileGetMapping(sector[s].floorpicnum);
+    return tile == HURTRAIL__ || tile == FLOORSLIME__ || tile == FLOORPLASMA__;
+}
+
+// A reachable sector can still contain a dead end behind a thin strip
+// of floor or a high ledge. Check that the player can walk clear of an
+// extra start, ignoring the enemy sprite that supplied this position.
+static bool canLeaveSpawn(spritetype const &spot, int floor)
+{
+    constexpr int width = 2 * PLAYER_WALLDIST;
+    for (int ang = 0; ang < 2048; ang += 256)
+    {
+        vec3_t pos = { spot.x, spot.y, floor-PHEIGHT };
+        int16_t sec = spot.sectnum;
+        clipmove(&pos, &sec, width*3*sintable[(ang+512)&2047], width*3*sintable[ang],
+                 PLAYER_WALLDIST, PMINHEIGHT, PLAYER_STEP_HEIGHT, CLIPMASK0 & 65535);
+        if ((unsigned)sec < (unsigned)numsectors && FindDistance2D(pos.x-spot.x, pos.y-spot.y) >= width*2)
+            return true;
+    }
+    return false;
+}
+
 static void prepare_spawns(void)
 {
     int i, nexti;
@@ -1772,8 +1835,7 @@ static void prepare_spawns(void)
     // NNBuild: a match that is not cooperative on a level made for one player
     // (every Ion Fury level, some Duke ones) has a single start, or a few, and
     // the players all started on the same spot and were born into each other.
-    // There, the places the level's enemies stand become starts as well: an
-    // enemy stands where a player can, and the list is the same on every
+    // Use accessible enemy positions as extra starts. The list is the same on every
     // machine (it is taken from the level as it was loaded, in sprite order).
     // Only places at least 2048 units from every other start are taken. In a
     // cooperative match everyone may start together, as before. Done at every
@@ -1784,10 +1846,16 @@ static void prepare_spawns(void)
     if (!(Gametypes[ud.coop].flags & GAMETYPE_COOP) && g_numPlayerSprites > 0
         && g_numPlayerSprites < MAXPLAYERS)
     {
+        uint8_t reachable[bitmap_size(MAXSECTORS)] = {};
+        reachableSpawnRooms(reachable);
         for (int j = 0; j < MAXSPRITES && g_numPlayerSprites < MAXPLAYERS; j++)
         {
             spritetype const *const e = &sprite[j];
             if (e->statnum == MAXSTATUS || (unsigned)e->sectnum >= (unsigned)numsectors || !A_CheckEnemySprite(e))
+                continue;
+            auto const &room = sector[e->sectnum];
+            if (!bitmap_test(reachable, e->sectnum) || room.lotag == ST_2_UNDERWATER ||
+                startStripsWeapons(e->sectnum) || (!FURY && (room.floorpicnum == PURPLELAVA || room.ceilingpicnum == PURPLELAVA)))
                 continue;
             int32_t const floorz = getflorzofslope(e->sectnum, e->x, e->y);
             if (floorz - getceilzofslope(e->sectnum, e->x, e->y) < (48 << 8))
@@ -1795,7 +1863,7 @@ static void prepare_spawns(void)
             bool farEnough = true;
             for (int k = 0; k < g_numPlayerSprites && farEnough; k++)
                 farEnough = FindDistance2D(g_playerSpawnPoints[k].pos.x - e->x, g_playerSpawnPoints[k].pos.y - e->y) >= 2048;
-            if (!farEnough)
+            if (!farEnough || !canLeaveSpawn(*e, floorz))
                 continue;
             auto spawnPoint = &g_playerSpawnPoints[g_numPlayerSprites++];
             spawnPoint->pos = { e->x, e->y, floorz };
@@ -2414,11 +2482,8 @@ int G_EnterLevel(int g)
     }
 
     for (PLAYING_PLAYERS(i))
-    switch (tileGetMapping(sector[sprite[g_player[i].ps->i].sectnum].floorpicnum))
     {
-    case HURTRAIL__:
-    case FLOORSLIME__:
-    case FLOORPLASMA__:
+        if (!startStripsWeapons(sprite[g_player[i].ps->i].sectnum)) continue;
         P_ResetWeapons(i);
         P_ResetInventory(i);
         g_player[i].ps->gotweapon[PISTOL_WEAPON] = 0;
@@ -2426,7 +2491,6 @@ int G_EnterLevel(int g)
         g_player[i].ps->curr_weapon = KNEE_WEAPON;
         g_player[i].ps->kickback_pic = 0;
         Gv_SetVar(sysVarIDs.WEAPON, g_player[i].ps->curr_weapon, g_player[i].ps->i, i);
-        break;
     }
 
     //PREMAP.C - replace near the my's at the end of the file

@@ -14,6 +14,7 @@
 
 #include "build.h"
 #include "nnbskin.h"
+#include "../../glue/nnbbots.h"
 #include "compat.h"
 #include "baselayer.h"
 #include "renderlayer.h"
@@ -686,7 +687,7 @@ static int net_freeslots(void)
 {
     int freeSlots = 0;
     for (int i = 1; i < numplayers; i++)
-        if (!slotlive[i] && !addr_valid(&otheraddr[i])) freeSlots++;
+        if (!slotlive[i] && !nnbots::controls(i) && !addr_valid(&otheraddr[i])) freeSlots++;
     return freeSlots;
 }
 
@@ -944,7 +945,7 @@ static void net_tryassign(ENetPeer *peer)
         // The host also takes a player for a slot nobody was listed for
         // (/n1:<count>).
         for (int i = 1; slot < 0 && net_imhost() && i < numplayers; i++)
-            if (!slotlive[i] && !addr_valid(&otheraddr[i]))
+            if (!slotlive[i] && !nnbots::controls(i) && !addr_valid(&otheraddr[i]))
                 slot = i;
         if (slot < 0)
         {
@@ -967,7 +968,7 @@ static void net_tryassign(ENetPeer *peer)
 
         for (int other = (sameslot ? sameslot : 1); other < numplayers; other++)
         {
-            if (slotlive[other] && !addr_eq(&otheraddr[other], &from)) continue;
+            if (nnbots::controls(other) || (slotlive[other] && !addr_eq(&otheraddr[other], &from))) continue;
             slot = other;
             break;
         }
@@ -1385,7 +1386,7 @@ static int netinit(int portnum, int anyport)
     memset(&a, 0, sizeof(a));
     a.host = ENET_HOST_ANY;
     a.port = (enet_uint16)portnum;
-    nethost = enet_host_create(&a, NET_PEERS, NET_CHANNELS, 0, 0);
+    nethost = enet_host_create(nnbots::local ? nullptr : &a, NET_PEERS, NET_CHANNELS, 0, 0);
     if (!nethost && anyport)
     {
         // A player can play from any port. (A host and a peer-to-peer
@@ -1427,8 +1428,11 @@ static int netinit(int portnum, int anyport)
     probenonce[0] = (uint8_t)r; probenonce[1] = (uint8_t)(r >> 8);
     probenonce[2] = (uint8_t)(r >> 16); probenonce[3] = (uint8_t)(r >> 24);
 
-    LOG_F(INFO, "mmulti: bound UDP port %d (enet, %s)", myport,
-          enet_socket_is_ipv4(nethost->socket) ? "IPv4 only" : "IPv4+IPv6");
+    if (nnbots::local)
+        LOG_F(INFO, "Local match with %d bot(s)", nnbots::count);
+    else
+        LOG_F(INFO, "mmulti: bound UDP port %d (enet, %s)", myport,
+              enet_socket_is_ipv4(nethost->socket) ? "IPv4 only" : "IPv4+IPv6");
     return 1;
 }
 
@@ -1451,6 +1455,7 @@ static void netuninit(void)
     }
     enet_host_destroy(nethost);
     nethost = NULL;
+    nnbots::leave();
 }
 
 int isvalidipaddress(const char *st)
@@ -1811,6 +1816,13 @@ int initmultiplayersparms(int argc, const char * const *argv)
     if (numplayers < 2)
         return 0;
 
+    if (nnbots::count && (networkmode != MMULTI_MODE_MS || !net_imhost()))
+    {
+        printf("Only the host can add bots to a match.\n");
+        nnbots::limit(0);
+    }
+    else nnbots::limit(numplayers);
+
     // The game socket. A player in a host-and-players match may take another
     // port when its own is taken; everyone else must have the one given.
     if (!netinit(portnum, networkmode == MMULTI_MODE_MS && myconnectindex != connecthead))
@@ -1821,7 +1833,7 @@ int initmultiplayersparms(int argc, const char * const *argv)
         EM_ASM({ Module['nnbNetKind'] = $0; }, webKind);
 #else
     // A host also takes players who join from a web browser, on the same port.
-    if (networkmode == MMULTI_MODE_MS && net_imhost() && mmulti_webplayersallowed())
+    if (networkmode == MMULTI_MODE_MS && net_imhost() && !nnbots::local && mmulti_webplayersallowed())
     {
         enet_webnet_attach(nethost);
         printf("mmulti: players can also join from a web browser (WebRTC and WebTransport)\n");
@@ -2059,7 +2071,7 @@ int initmultiplayerscycle(void)
     {
         k = 1;
         for (i=numplayers-1;i>0;i--)
-            if (slotlive[i]) k++;
+            if (slotlive[i] || nnbots::controls(i)) k++;
         if (k >= numplayers || (minlatejoinplayers > 0 && k >= minlatejoinplayers))
         {
             if (!netready && networkmode == MMULTI_MODE_MS)

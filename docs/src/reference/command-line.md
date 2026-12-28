@@ -207,6 +207,17 @@ explains them.
 The short forms with one dash cannot be used together with a network game's
 options; write `--record` there.
 
+## Bots
+
+| Option | Runtime | What it does |
+| --- | --- | --- |
+| `--bots <n>` | All | Adds `n` computer players in local play or on the host. A count of zero disables bots. |
+| `--match dm\|tdm\|coop` | All | Selects deathmatch, team deathmatch or cooperative rules. |
+
+See [Playing with bots](../multiplayer/bots.md) for examples and player limits.
+Duke and Redneck Rampage also accept the legacy `-q4` or `--players 4` spelling,
+where the number counts *everyone*, so these add three bots.
+
 ## Multiplayer with `-net`
 
 The Duke, SW and Exhumed runtimes start network games with `-net`.
@@ -550,7 +561,6 @@ runtime uses it:
 
 | Option | Argument | What it does |
 | --- | --- | --- |
-| `--players` | number | Fake multiplayer with that many players, for testing. |
 | `-rotatesprite-no-widescreen` | | Stretches screen drawing from scripts to the full screen. |
 | `-nocontroller` | | Turns controller support off. |
 | `-cmd` | console command | Runs a console command once the settings are read. Can be given up to 16 times. |
@@ -569,8 +579,6 @@ These are for testing and for the program's own use.
 
 | Option | Runtime | What it does |
 | --- | --- | --- |
-| `-q<n>`, `--players <n>` | Duke | Fake multiplayer with `n` players on one computer. |
-| `-a` | Duke | Simple computer control for the other players in fake multiplayer. |
 | `-w` | Duke | Shows your coordinates. |
 | `-condebug`, `-z<n>` | Duke, RR | CON script compile debugging. |
 | `-nD` | Duke | Writes the default script variables to a file. |

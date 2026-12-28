@@ -46,6 +46,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbjs.h"
 #include "nnbnet.h"    // NNBuild: Powerslave multiplayer
 #include "netargs.h"  // NNBuild: unified multiplayer command-line flags
+#include "nnbbots.h"
 #include "input.h"
 #include "sound.h"
 #include "cd.h"
@@ -2195,6 +2196,7 @@ static int32_t nonsharedtimer;
 
 int Exhumed_app_main(int argc, char const* const* argv)
 {
+    if (!nnbots::prepare(nnbots::Exhumed, argc, argv)) return 1;
     ExNet_CaptureLaunch(argc, argv);
     char buffer[BMAX_PATH];
     int noMusic = 0, noEffects = 0;
@@ -2303,6 +2305,7 @@ int Exhumed_app_main(int argc, char const* const* argv)
 
             if (!Bstrcasecmp(pChar, "?") || !Bstrcasecmp(pChar, "help") || !Bstrcasecmp(pChar, "-help")) {
                 PrintHelp();
+                return 0;
             }
             // ---- NNBuild multiplayer -------------------------------------
             else if (!Bstrcasecmp(pOpt, "net"))
@@ -4101,6 +4104,7 @@ void PrintHelp()
         "Files can be of type [grp|zip|def]\n"
         "\n"
         //"-art [file.art]\tSpecify an art base file name\n"
+        NNB_BOTARGS_HELP
         "-cachesize #\tSet cache size in kB\n"
         //"-cfg [file.cfg]\tUse an alternate configuration file\n"
         //"-client [host]\tConnect to a multiplayer game\n"

@@ -45,7 +45,7 @@ void FuncPlayer(int nSector, int nSprite, int nRun);
 // eight player marker tiles wrap back to the unused host colour.
 constexpr int kMaxHumanPlayers = 8;
 constexpr int kMaxPlayers = kMaxHumanPlayers + 1;
-static inline int PlayerColourIndex(int player) { return player % kMaxHumanPlayers; }
+int PlayerColourIndex(int player);
 #define kDefaultLives		3
 #define kMaxPlayerLives		5
 #define kMaxHealth			800

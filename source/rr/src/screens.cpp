@@ -315,12 +315,7 @@ static void G_ShowScores(void)
             minitext(ping_x, yoff, "N/A", 2, flags);
         else
         {
-            int const ping = RR_ScorePing(i);
-            if (ping < 0)
-                Bstrcpy(tempbuf, "...");
-            else
-                Bsprintf(tempbuf, "%d", ping);
-            minitext(ping_x, yoff, tempbuf, 12, flags);
+            minitext(ping_x, yoff, NNB_PingText(RR_ScorePing(i), tempbuf), 12, flags);
         }
     }
 }

@@ -51,16 +51,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "network.h"
 #include "pal.h"
 
-#include "bots.h"
-
-SWBOOL WeaponOK(PLAYERp pp);
-
-#define MAXANGVEL 80
-
-// From build.h
-#define CLIPMASK0 (((1L)<<16)+1L)
-#define CLIPMASK1 (((256L)<<16)+64L)
-
+#include "nnbbots.h"
 
 // PLAYER QUOTES TO OTHER PLAYERS ////////////////////////////////////////////////////////////
 
@@ -336,592 +327,420 @@ void operateconfta(void)
     }
 }
 
-// BOT STUFF ////////////////////////////////////////////////////////////////////////////////
+namespace ai = nnbots;
 
-void BOT_UseInventory(PLAYERp p, short targetitem, SW_PACKET *syn)
+// A remote-only vator won't open by pressing use on the door. Until
+// it moves, route to an accessible, matching switch (possibly underwater).
+static bool SW_ClosedRemote(spritetype const &sp)
 {
-    // Try to get to item
-    if (p->InventoryNum == targetitem)
-        syn->bits |= (1<<SK_INV_USE);
-    else
-    {
-        syn->bits |= (1<<SK_INV_LEFT);  // Scroll to it
-        syn->bits |= (1<<SK_INV_USE); // Use whatever you're on too
-    }
+    if (sp.statnum != STAT_VATOR || SP_TAG1(&sp) != SECT_VATOR || !SP_TAG3(&sp) || SP_TAG2(&sp) <= 0 ||
+        (unsigned)sp.sectnum >= (unsigned)numsectors) return false;
+    auto const &room = sector[sp.sectnum];
+    return room.floorz - room.ceilingz < PLAYER_HEIGHT;
 }
 
-void BOT_ChooseWeapon(PLAYERp p, USERp u, SW_PACKET *syn)
+// A shootable switch can be an invisible hit surface over a visible
+// object. Only target one linked to a closed, remote-operated door. Some
+// maps relay the switch through a vator's completion event.
+static bool SW_ShootOpensDoor(int match)
 {
-    short weap;
-
-    // If you have a nuke, fire it
-    if (u->WeaponNum == WPN_MICRO && p->WpnRocketNuke && p->WpnRocketType != 2)
+    auto const closed = [](int tag)
     {
-        syn->bits ^= 15;
-        syn->bits |= 4;
-    }
-    else
-        for (weap=9; weap>=0; weap--)
+        if (tag <= 0) return false;
+        for (int i = headspritestat[STAT_ROTATOR]; i >= 0; i = nextspritestat[i])
         {
-            if (weap <= u->WeaponNum) break;
-            if (TEST(p->WpnFlags, BIT(weap)) && p->WpnAmmo[weap] > DamageData[weap].min_ammo)
-            {
-                syn->bits ^= 15;
-                syn->bits |= weap;
-                break;
-            }
+            auto const &s = sprite[i];
+            if (SP_TAG2(&s) != tag || SP_TAG3(&s) != 1 || !User[i] || !User[i]->rotator) continue;
+            if (TEST_BOOL4(&s) && gNet.MultiGameType == MULTI_GAME_COMMBAT) continue;
+            if (!User[i]->rotator->pos && !(User[i]->Flags & SPR_ACTIVE)) return true;
         }
-}
-
-int getspritescore(/*int snum, */int dapicnum)
-{
-
-    switch (dapicnum)
+        return false;
+    };
+    if (closed(match)) return true;
+    for (int i = headspritestat[STAT_VATOR]; i >= 0; i = nextspritestat[i])
     {
-    case ICON_STAR: return 5;
-    case ICON_UZI: return 20;
-    case ICON_UZIFLOOR: return 20;
-    case ICON_LG_UZI_AMMO: return 15;
-    case ICON_HEART: return 160;
-    case ICON_HEART_LG_AMMO: return 60;
-    case ICON_GUARD_HEAD: return 170;
-    case ICON_FIREBALL_LG_AMMO: return 70;
-    case ICON_ROCKET: return 100;
-    case ICON_SHOTGUN: return 130;
-    case ICON_LG_ROCKET: return 100;
-    case ICON_LG_SHOTSHELL: return 30;
-    case ICON_MICRO_GUN: return 200;
-    case ICON_MICRO_BATTERY: return 100;
-    case ICON_GRENADE_LAUNCHER: return 150;
-    case ICON_LG_GRENADE: return 50;
-    case ICON_LG_MINE: return 150;
-    case ICON_RAIL_GUN: return 180;
-    case ICON_RAIL_AMMO: return 80;
-
-    case ST_QUICK_EXIT:
-    case ST_QUICK_SCAN:
-    case ICON_MEDKIT:
-    case ICON_CHEMBOMB:
-    case ICON_FLASHBOMB:
-    case ICON_NUKE:
-    case ICON_CALTROPS:
-    case TRACK_SPRITE:
-    case ST1:
-    case ST2:
-    case ST_QUICK_JUMP:
-    case ST_QUICK_JUMP_DOWN:
-    case ST_QUICK_SUPER_JUMP: return 120;  break;
-
-        // Commented out for now, example.
-//        case FREEZEAMMO: if (ps[snum].ammo_amount[FREEZE_WEAPON] < max_ammo_amount[FREEZE_WEAPON]) return(10); else return(0);
+        auto const &s = sprite[i];
+        if (SP_TAG2(&s) != match || !User[i] || (User[i]->Flags & SPR_ACTIVE)) continue;
+        // A relay can finish by closing its own (inaccessible) sector as
+        // the actual door starts to swing open. Shooting the switch again
+        // at this point sends the party back to the entrance.
+        if (SP_TAG6(&s) ? closed(SP_TAG6(&s)) : SW_ClosedRemote(s)) return true;
     }
-
-
-    return 0;
+    return false;
 }
 
-static int fdmatrix[13][13] =
+static int SW_RemoteKey(int trigger)
 {
-//SWRD  SHUR  UZI SHOT RPG  40MM MINE RAIL HEAD HEAD2HEAD3HEART
-    { 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128},   //SWRD
-    {1024, 512, 128, 128,2560, 128,2560, 128,2560,2560,2560, 128, 128},   //SHUR
-    {2560,1024, 512, 512,2560, 128,2560,2560,1024,2560,2560,2560,2560},   //UZI
-    { 512, 512, 512, 512,2560, 128,2560, 512, 512, 512, 512, 512, 512},   //SHOT
-    {2560,2560,2560,2560,2560,2560,2560,2560,2560,2560,2560,2560,2560},   //RPG
-    { 512, 512, 512, 512,2048, 512,2560,2560, 512,2560,2560,2560,2560},   //40MM
-    { 128, 128, 128, 128, 512, 128, 128, 128, 128, 128, 128, 128, 128},   //MINE
-    {1536,1536,1536,1536,2560,1536,1536,1536,1536,1536,1536,1536,1536},   //RAIL
-    {2560,1024, 512,1024,1024,1024,2560, 512,1024,2560,2560, 512, 512},   //HEAD1
-    { 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128, 128},   //HEAD2
-    { 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512, 512},   //HEAD3
-    {1024, 512, 128, 128,2560, 512,2560,1024, 128,2560,1024,1024,1024},   //HEART
+    auto const sp = &sprite[trigger];
+    if (SP_TAG5(sp) != TRIGGER_TYPE_REMOTE_SO || (unsigned)SP_TAG7(sp) >= MAX_SECTOR_OBJECTS ||
+        (unsigned)sp->sectnum >= (unsigned)numsectors || !(sector[sp->sectnum].extra & SECTFX_TRIGGER)) return -1;
+    auto const &so = SectorObject[SP_TAG7(sp)];
+    if (!so.num_sectors || so.track != SO_TANK || !(so.flags & SOBJ_RECT_CLIP) ||
+        (so.max_damage != -9999 && so.max_damage <= 0)) return -1;
+    for (int j = 0; j < MAX_SO_SPRITE && so.sp_num[j] >= 0; ++j)
+    {
+        int const n = so.sp_num[j];
+        if ((unsigned)n >= MAXSPRITES || sprite[n].statnum != STAT_ITEM || (sprite[n].cstat & 32768)) continue;
+        if (SW_KeyIndex(User[n] && User[n]->ID ? User[n]->ID : sprite[n].picnum) >= 0) return n;
+    }
+    return -1;
+}
+
+static ai::Interest SW_BotInterest(int n)
+{
+    auto const &s = sprite[n];
+    if (s.lotag == TAG_SPRITE_HIT_MATCH && s.hitag > 0 && SP_TAG7(&sprite[n]) == 3 &&
+        (s.cstat & CSTAT_SPRITE_BLOCK_HITSCAN) && SW_ShootOpensDoor(s.hitag)) return ai::ShootSwitch;
+    if (s.statnum == STAT_MISSILE || s.statnum == STAT_MISSILE_SKIP4)
+    {
+        // weapon.cpp spawns all grenade rotations with ID GRENADE_R0.
+        return User[n] && User[n]->ID == 2110 ? ai::Blast : ai::Projectile;
+    }
+    // WarpSectorInfo checks these tags before transporting a player.
+    // These invisible markers can be the only way between two parts
+    // of a map. Check them before excluding invisible actors.
+    if (s.statnum == STAT_WARP && s.hitag == WARP_TELEPORTER && SP_TAG10(&sprite[n]) != 1 &&
+        (unsigned)s.sectnum < (unsigned)numsectors && (sector[s.sectnum].extra & SECTFX_WARP_SECTOR))
+        return ai::Warp;
+    if (s.cstat & 32768 || !s.xrepeat || !s.yrepeat) return ai::Ignore;
+    if (s.hitag > 0 && (s.lotag == TAG_SPRITE_SWITCH_VATOR || s.lotag == TAG_SWITCH_EVERYTHING))
+    {
+        for (int i = headspritestat[STAT_VATOR]; i >= 0; i = nextspritestat[i])
+            if (SP_TAG2(&sprite[i]) == s.hitag && SW_ClosedRemote(sprite[i])) return ai::Switch;
+    }
+    auto u = User[n];
+    if (s.statnum == STAT_ENEMY || s.statnum == STAT_ENEMY_SKIP4)
+    {
+        if (!u || u->Health <= 0 || u->PlayerP || !TEST(s.extra, SPRX_PLAYER_OR_ENEMY)) return ai::Ignore;
+        // The hostile white rabbit can attack even though it doesn't
+        // count towards the level total.
+        return SW_CountsAsKill(u->ID) || (u->ID == BUNNY_RUN_R0 && u->spal == PALETTE_PLAYER1)
+            ? ai::Enemy : ai::Ignore;
+    }
+    if (s.statnum != STAT_ITEM) return ai::Ignore;
+    int const id = u && u->ID ? u->ID : s.picnum;
+    if (SW_KeyIndex(id) >= 0)
+    {
+        // A key on a remote car needs a delivery, not a route to its
+        // original position. Other moving platforms still allow walking.
+        if (u && TEST(u->Flags, SPR_SO_ATTACHED) && gNet.MultiGameType == MULTI_GAME_COOPERATIVE)
+            for (int t = headspritestat[STAT_TRIGGER]; t >= 0; t = nextspritestat[t])
+                if (SW_RemoteKey(t) == n) return ai::Ignore;
+        return ai::Key;
+    }
+    switch (id)
+    {
+        case ICON_STAR: case ICON_UZI: case ICON_UZIFLOOR: case ICON_HEART:
+        case ICON_GUARD_HEAD: case ICON_SHOTGUN: case ICON_MICRO_GUN:
+        case ICON_GRENADE_LAUNCHER: case ICON_RAIL_GUN: return ai::Weapon;
+        case ICON_LG_UZI_AMMO: case ICON_HEART_LG_AMMO: case ICON_FIREBALL_LG_AMMO:
+        case ICON_ROCKET: case ICON_LG_ROCKET: case ICON_LG_SHOTSHELL: case ICON_MICRO_BATTERY:
+        case ICON_LG_GRENADE: case ICON_RAIL_AMMO: return ai::Ammo;
+        case 1802: case ICON_MEDKIT: case ICON_BOOSTER: return ai::Health;
+        case ICON_ARMOR: return ai::Armor;
+        case ICON_FLASHBOMB: case ICON_CHEMBOMB: case ICON_CLOAK: return ai::Powerup;
+        default: return ai::Ignore;
+    }
+}
+
+// A locked door is opened with its separate lock sprite, not by using
+// the door. A narrow threshold may be a sector of its own.
+static int SW_BotLock(int slot, int s, int gate)
+{
+    int const next = wall[gate].nextsector;
+    if (next < 0) return -1;
+    auto linked = [](int room, int tag, bool lock)
+    {
+        if (room < 0) return false;
+        if (lock) return SectUser[room] && SectUser[room]->stag == SECT_LOCK_DOOR &&
+                         SectUser[room]->number == tag;
+        if (sector[room].floorz - sector[room].ceilingz >= PLAYER_HEIGHT) return false;
+        for (int n = headspritesect[room]; n >= 0; n = nextspritesect[n])
+            if (sprite[n].statnum == STAT_VATOR && SP_TAG2(&sprite[n]) == tag)
+                return true;
+        return false;
+    };
+    for (int n = headspritesect[s]; n >= 0; n = nextspritesect[n])
+    {
+        auto const &sp = sprite[n];
+        bool const lock = sp.lotag == SWITCH_LOCKED;
+        if (sp.cstat & 32768 || sp.hitag <= 0) continue;
+        if (lock)
+        {
+            if ((unsigned)(sp.hitag-1) >= ARRAY_SIZE(Player[slot].HasKey) || !Player[slot].HasKey[sp.hitag-1])
+                continue;
+        }
+        else if (sp.lotag != TAG_SPRITE_SWITCH_VATOR && sp.lotag != TAG_SWITCH_EVERYTHING) continue;
+        if (linked(next, sp.hitag, lock)) return n;
+        for (int i = sector[next].wallptr, end = i+sector[next].wallnum; i < end; ++i)
+            if (linked(wall[i].nextsector, sp.hitag, lock)) return n;
+        // A rotating double door can have its two leaves entirely on
+        // this side of the portal. Use the lock beside the intended
+        // opening even if the room on the other side has no lock tag.
+        if (lock)
+        {
+            auto const &a = wall[gate], &b = wall[a.point2];
+            if (klabs(sp.x-(a.x+b.x)/2) + klabs(sp.y-(a.y+b.y)/2) > 2400) continue;
+            for (int i = sector[s].wallptr, end = i+sector[s].wallnum; i < end; ++i)
+                if (linked(wall[i].nextsector, sp.hitag, true)) return n;
+        }
+    }
+    return -1;
+}
+
+// A remote-operated vehicle can carry an access key. Its moving sector
+// has no stable approach on foot. Look for an open corner of the track
+// where both sides lead to the same walkable room. Approach it along
+// the last straight so the vehicle's hull clears the side of the opening.
+struct SW_Dock
+{
+    ai::Point at;
+    int approachX = 0, approachY = 0;
 };
 
-static int goalx[MAX_SW_PLAYERS_REG], goaly[MAX_SW_PLAYERS_REG], goalz[MAX_SW_PLAYERS_REG];
-static int goalsect[MAX_SW_PLAYERS_REG], goalwall[MAX_SW_PLAYERS_REG], goalsprite[MAX_SW_PLAYERS_REG];
-static int goalplayer[MAX_SW_PLAYERS_REG], clipmovecount[MAX_SW_PLAYERS_REG];
-short searchsect[MAXSECTORS], searchparent[MAXSECTORS];
-char dashow2dsector[bitmap_size(MAXSECTORS)];
-
-void computergetinput(int snum, SW_PACKET *syn)
+static SW_Dock SW_KeyDock(SECTOR_OBJECT const &so)
 {
-    int i, j, k, l, x1, y1, z1, x2, y2, z2, dx, dy, nextj;
-    int dist, daang, zang, fightdist, damyang, damysect;
-    int startsect, endsect, splc, send, startwall, endwall;
-    hitdata_t hitinfo;
-    PLAYERp p;
-    walltype *wal;
-    int myx, myy, myz, myang, mycursectnum;
-    USERp u;
-    //extern SWBOOL Pachinko_Win_Cheat;
-
-    if (!MoveSkip4) return; // Make it so the bots don't slow the game down so bad!
-
-    p = &Player[snum];
-    u = User[p->PlayerSprite];  // Set user struct
-
-    // Copy current weapon number to player struct
-    p->WpnNum = u->WeaponNum;
-    if (p->WpnNum >= MAX_WEAPONS) p->WpnNum = MAX_WEAPONS-1;
-
-    // Init local position variables
-    myx = p->posx;
-    myy = p->posy;
-    myz = p->posz;
-    myang = fix16_to_int(p->q16ang);
-    mycursectnum = p->cursectnum;
-
-    // Reset input bits
-    syn->vel = 0;
-    syn->svel = 0;
-    syn->q16angvel = 0;
-    syn->q16aimvel = 0;
-    syn->bits = 0;
-
-    x1 = p->posx;
-    y1 = p->posy;
-    z1 = p->posz;
-
-    damyang = fix16_to_int(p->q16ang);
-    damysect = sprite[p->PlayerSprite].sectnum;
-    if ((numplayers >= 2) && (snum == myconnectindex))
-    { x1 = myx; y1 = myy; z1 = myz+PLAYER_HEIGHT; damyang = myang; damysect = mycursectnum; }
-
-    // Always operate everything
-    syn->bits |= (1<<SK_OPERATE);
-
-    // If bot can't see the goal enemy, set target to himself so that he
-    // will pick a new target
-    if (!Player[goalplayer[snum]].SpriteP || TEST(Player[goalplayer[snum]].Flags, PF_DEAD) || STD_RANDOM_RANGE(1000) > 800)
-        goalplayer[snum] = snum;
-    else
+    int const s = so.op_main_sector;
+    if ((unsigned)s >= (unsigned)numsectors) return {};
+    for (int i = sector[s].wallptr, end = i+sector[s].wallnum; i < end; ++i)
     {
-        x2 = Player[goalplayer[snum]].posx;
-        y2 = Player[goalplayer[snum]].posy;
-        z2 = Player[goalplayer[snum]].posz;
-        if (!FAFcansee(x1,y1,z1-(48<<8),damysect,x2,y2,z2-(48<<8),sprite[Player[goalplayer[snum]].PlayerSprite].sectnum))
-            goalplayer[snum] = snum;
+        auto const &a = wall[i], &b = wall[a.point2], &c = wall[b.point2];
+        int const room = a.nextsector;
+        if ((unsigned)room >= (unsigned)numsectors || room != b.nextsector ||
+            ((a.cstat | b.cstat) & CSTAT_WALL_BLOCK) ||
+            sector[room].floorz-sector[room].ceilingz < PLAYER_HEIGHT) continue;
+        int const dx = b.x-a.x, dy = b.y-a.y, ex = c.x-b.x, ey = c.y-b.y;
+        if ((dx && dy) || (ex && ey) || (int64_t)dx*ey <= (int64_t)dy*ex ||
+            klabs(dx)+klabs(dy) < 768 || klabs(ex)+klabs(ey) < 768) continue;
+        int const x = (a.x+c.x)/2, y = (a.y+c.y)/2;
+        if (klabs(getflorzofslope(room, b.x, b.y)-sector[s].floorz) > PLAYER_JUMP_STEP_HEIGHT) continue;
+        return {{x, y, sector[s].floorz-PLAYER_HEIGHT, s}, 2*ex, 2*ey};
     }
+    return {};
+}
 
-    // Pick a new target player if goal is dead or target is itself
-    if (goalplayer[snum] == snum)
+static bool SW_Docked(SECTOR_OBJECT const &so, SW_Dock const &dock)
+{
+    return dock.at.sector >= 0 && klabs(dock.at.x-so.xmid) <= 144 && klabs(dock.at.y-so.ymid) <= 144;
+}
+
+static ai::Point SW_KeyDelivery(ai::World const &w, int slot)
+{
+    auto const &p = Player[slot];
+    for (int n = headspritestat[STAT_TRIGGER]; n >= 0; n = nextspritestat[n])
     {
-        j = 0x7fffffff;
-        for (i=connecthead; i>=0; i=connectpoint2[i])
-            if (i != snum)
-            {
-                if (!Player[i].SpriteP || TEST(Player[i].Flags, PF_DEAD))
-                    continue;
-
-                x2 = Player[i].posx;
-                y2 = Player[i].posy;
-                z2 = Player[i].posz;
-
-                if (!FAFcansee(x1,y1,z1-(48<<8),damysect,x2,y2,z2-(48<<8),sprite[Player[i].PlayerSprite].sectnum))
-                    continue;
-
-                dist = ksqrt((sprite[Player[i].PlayerSprite].x-x1)*(sprite[Player[i].PlayerSprite].x-x1)+(sprite[Player[i].PlayerSprite].y-y1)*(sprite[Player[i].PlayerSprite].y-y1));
-
-                if (dist < j) { j = dist; goalplayer[snum] = i; }
-            }
+        int const key = SW_RemoteKey(n);
+        if (key < 0 || (w.players[slot].keys & w.card(key))) continue;
+        auto const &sp = sprite[n];
+        auto const &so = SectorObject[SP_TAG7(&sprite[n])];
+        if (so.controller && so.controller != p.SpriteP) continue;
+        // DoPlayerBeginRemoteOperate discovers the main sector only
+        // when a player uses the monitor. Never move it to query the map.
+        if (so.op_main_sector >= 0)
+        {
+            auto const dock = SW_KeyDock(so);
+            if (dock.at.sector < 0) continue;
+            if (SW_Docked(so, dock)) return dock.at;
+        }
+        // Let the squad leader drive. Leave the monitor free when a
+        // human is using it or standing nearby.
+        for (int i = 0; i < NNB_MAX_SLOTS; ++i)
+        {
+            auto const &ally = w.players[i];
+            if (ally.health <= 0 || ally.sprite < 0 || i == slot) continue;
+            if (!ally.human && i < slot) return {};
+            if (ally.human && Distance(sprite[ally.sprite].x, sprite[ally.sprite].y, sp.x, sp.y) < 1600) return {};
+        }
+        return {sp.x, sp.y, sector[sp.sectnum].floorz-PLAYER_HEIGHT, sp.sectnum};
     }
+    return {};
+}
 
-    // Pick a weapon
-    BOT_ChooseWeapon(p, u, syn);
+SPRITEp FindNearSprite(SPRITEp sp, short stat);
 
-    // x2,y2,z2 is the coordinates of the target sprite
-    x2 = Player[goalplayer[snum]].posx;
-    y2 = Player[goalplayer[snum]].posy;
-    z2 = Player[goalplayer[snum]].posz;
-
-    // If bot is dead, either barf or respawn
-    if (TEST(p->Flags, PF_DEAD))
+static void SW_BotControls(ai::World const &w, int slot, int ticksHere, ai::Command &c)
+{
+    auto const &p = Player[slot];
+    // SW only gets its full jump height by holding the button through
+    // the initial ascent. A single tap leaves high ledges out of reach.
+    if (TEST(p.Flags, PF_JUMPING) && p.JumpDuration > 0) c.jump = true;
+    if (!p.sop_remote && ((unsigned)p.cursectnum >= (unsigned)numsectors ||
+        !(sector[p.cursectnum].extra & SECTFX_TRIGGER))) return;
+    c.use = false;
+    // Give up a blocked vehicle after eight seconds. Releasing Use
+    // between the two presses is part of the ordinary player controls.
+    auto const pp = &p;
+    bool const take = w.objective.sector == p.cursectnum && ticksHere < 8*w.hz;
+    if (!p.sop_remote)
     {
-        if (STD_RANDOM_RANGE(1000) > 990)
-        {
-            syn->bits |= (1<<SK_SPACE_BAR);  // Respawn
-        }
-        else
-            syn->bits |= (1<<SK_SHOOT);    // Try to barf
-    }
-
-    // Need Health?
-    if (u->Health < p->MaxHealth)
-        BOT_UseInventory(p, INVENTORY_MEDKIT, syn);
-
-    // Check the missile stat lists to see what's being fired and
-    // take the appropriate action
-    TRAVERSE_SPRITE_STAT(headspritestat[STAT_MISSILE], j, nextj)
-    {
-        switch (sprite[j].picnum)
-        {
-        case FIREBALL: k = 0; break;
-        case BOLT_THINMAN_R0:
-            k = 0;
-            syn->bits |= (1<<SK_JUMP); // Always jump when rockets being fired!
-            break;
-        default: k = 0; break;
-        }
-        if (k)
-        {
-            hitinfo.x = sprite[j].x;
-            hitinfo.y = sprite[j].y;
-            hitinfo.z = sprite[j].z;
-            for (l=0; l<=8; l++)
-            {
-                if (tmulscale11(hitinfo.x-x1,hitinfo.x-x1,hitinfo.y-y1,hitinfo.y-y1,(hitinfo.z-z1)>>4,(hitinfo.z-z1)>>4) < 3072)
-                {
-                    dx = sintable[(sprite[j].ang+512)&2047];
-                    dy = sintable[sprite[j].ang&2047];
-                    if ((x1-hitinfo.x)*dy > (y1-hitinfo.y)*dx) i = -k*512; else i = k*512;
-                    syn->vel -= mulscale17(dy,i);
-                    syn->svel += mulscale17(dx,i);
-                }
-
-                if (l < 7)
-                {
-                    hitinfo.x += (mulscale14(sprite[j].xvel,sintable[(sprite[j].ang+512)&2047])<<2);
-                    hitinfo.y += (mulscale14(sprite[j].xvel,sintable[sprite[j].ang&2047])<<2);
-                    hitinfo.z += (sprite[j].zvel<<2);
-                }
-                else
-                {
-                    hitscan(&sprite[j].xyz,sprite[j].sectnum,
-                            mulscale14(sprite[j].xvel,sintable[(sprite[j].ang+512)&2047]),
-                            mulscale14(sprite[j].xvel,sintable[sprite[j].ang&2047]),
-                            (int)sprite[j].zvel,
-                            &hitinfo,CLIPMASK1);
-                }
-            }
-        }
-    }
-
-
-    if (!TEST(Player[goalplayer[snum]].Flags, PF_DEAD) && snum != goalplayer[snum] &&
-        ((FAFcansee(x1,y1,z1-(24<<8),damysect,x2,y2,z2-(24<<8),sprite[Player[goalplayer[snum]].PlayerSprite].sectnum)) ||
-         (FAFcansee(x1,y1,z1-(48<<8),damysect,x2,y2,z2-(48<<8),sprite[Player[goalplayer[snum]].PlayerSprite].sectnum))))
-    {
-        // Shoot how often by skill level
-        short shootrnd=0;
-
-        shootrnd = STD_RANDOM_RANGE(1000);
-
-        if ((Skill == 0 && shootrnd > 990) ||
-            (Skill == 1 && shootrnd > 550) ||
-            (Skill == 2 && shootrnd > 350) ||
-            (Skill == 3))
-            syn->bits |= (1<<SK_SHOOT);
-        else
-            syn->bits &= ~(1<<SK_SHOOT);
-
-        // Jump sometimes, to try to be evasive
-        if (STD_RANDOM_RANGE(256) > 252)
-            syn->bits |= (1<<SK_JUMP);
-
-        // Make sure selected weapon is in range
-        //ASSERT(p->WpnNum < MAX_WEAPONS);
-        //ASSERT(Player[goalplayer[snum]].WpnNum < MAX_WEAPONS);
-
-        // Only fire explosive type weaps if you are not too close to the target!
-        if (u->WeaponNum == WPN_MICRO || u->WeaponNum == WPN_GRENADE || u->WeaponNum == WPN_RAIL)
-        {
-            vec3_t hit_pos = { x1, y1, z1-PLAYER_HEIGHT };
-            hitscan(&hit_pos,damysect,sintable[(damyang+512)&2047],sintable[damyang&2047],
-                    (100-fix16_to_int(p->q16horiz)-fix16_to_int(p->q16horizoff))*32,&hitinfo,CLIPMASK1);
-            if ((hitinfo.x-x1)*(hitinfo.x-x1)+(hitinfo.y-y1)*(hitinfo.y-y1) < 2560*2560) syn->bits &= ~(1<<SK_SHOOT);
-        }
-
-        // Get fighting distance based on you and your opponents current weapons
-        fightdist = fdmatrix[p->WpnNum][Player[goalplayer[snum]].WpnNum];
-        if (fightdist < 128) fightdist = 128;
-
-        // Figure out your distance from the enemy target sprite
-        dist = ksqrt((x2-x1)*(x2-x1)+(y2-y1)*(y2-y1)); if (dist == 0) dist = 1;
-        daang = NORM_ANGLE(getangle(x2+(Player[goalplayer[snum]].xvect>>14)-x1,y2+(Player[goalplayer[snum]].yvect>>14)-y1));
-
-        zang = 100-((z2-z1)*8)/dist;
-        fightdist = max(fightdist,(klabs(z2-z1)>>4));
-
-        hitinfo.x = x2+((x1-x2)*fightdist/dist);
-        hitinfo.y = y2+((y1-y2)*fightdist/dist);
-        syn->vel += (hitinfo.x-x1)*2047/dist;
-        syn->svel += (hitinfo.y-y1)*2047/dist;
-
-        //Strafe attack
-        if (fightdist)
-        {
-            j = (int32_t) totalclock+snum*13468;
-            i = sintable[(j<<6)&2047];
-            i += sintable[((j+4245)<<5)&2047];
-            i += sintable[((j+6745)<<4)&2047];
-            i += sintable[((j+15685)<<3)&2047];
-            dx = sintable[(sprite[Player[goalplayer[snum]].PlayerSprite].ang+512)&2047];
-            dy = sintable[sprite[Player[goalplayer[snum]].PlayerSprite].ang&2047];
-            if ((x1-x2)*dy > (y1-y2)*dx) i += 8192; else i -= 8192;
-            syn->vel += ((sintable[(daang+1024)&2047]*i)>>17);
-            syn->svel += ((sintable[(daang+512)&2047]*i)>>17);
-        }
-
-        // Make aiming and running speed suck by skill level
-        if (Skill == 0)
-        {
-            daang = NORM_ANGLE((daang-256) + STD_RANDOM_RANGE(512));
-            syn->vel -= syn->vel/2;
-            syn->svel -= syn->svel/2;
-        }
-        else if (Skill == 1)
-        {
-            daang = NORM_ANGLE((daang-128) + STD_RANDOM_RANGE(256));
-            syn->vel -= syn->vel/8;
-            syn->svel -= syn->svel/8;
-        }
-        else if (Skill == 2)
-            daang = NORM_ANGLE((daang-64) + STD_RANDOM_RANGE(128));
-
-        // Below formula fails in certain cases
-        //syn->q16angvel = fix16_from_int(min(max((((daang+1024-damyang)&2047)-1024)>>1,-MAXANGVEL),MAXANGVEL)); //was 127
-        p->q16ang = fix16_from_int(daang);
-        syn->q16aimvel = fix16_from_int(min(max((zang-fix16_to_int(p->q16horiz))>>1,-PLAYER_HORIZ_MAX),PLAYER_HORIZ_MAX));
-        // Sets type of aiming, auto aim for bots
-        syn->bits |= (1<<SK_AUTO_AIM);
+        if (!take || c.fire || c.target >= 0) return;
+        auto const nearSp = FindNearSprite(p.SpriteP, STAT_TRIGGER);
+        if (!nearSp || nearSp->x != w.objective.x || nearSp->y != w.objective.y) return;
+        c = {};
+        c.use = FLAG_KEY_PRESSED(pp, SK_OPERATE);
         return;
     }
-
-    goalsect[snum] = -1;
-
-#if 1
-    if (goalsect[snum] < 0)
+    c = {};
+    auto const &so = *p.sop_remote;
+    auto const dock = SW_KeyDock(so);
+    if (!take || dock.at.sector < 0 || SW_Docked(so, dock))
     {
-        goalwall[snum] = -1;
-        startsect = sprite[p->PlayerSprite].sectnum;
-        endsect = sprite[Player[goalplayer[snum]].PlayerSprite].sectnum;
+        c.use = FLAG_KEY_PRESSED(pp, SK_OPERATE);
+        return;
+    }
+    int dx = dock.at.x-so.xmid, dy = dock.at.y-so.ymid;
+    // Clear the last bend first. Once lined up, drive straight in.
+    if (dock.approachY && klabs(dx) > 128) dy += dock.approachY;
+    if (dock.approachX && klabs(dy) > 128) dx += dock.approachX;
+    bool const alongY = dock.approachY ? klabs(dy) > 116 : klabs(dx) <= 116;
+    int const dir = alongY ? (dy > 0 ? 512 : 1536) : (dx > 0 ? 0 : 1024);
+    int const relative = dir-w.players[slot].angle;
+    c.forward = sintable[(relative+512)&2047]/16;
+    c.right = sintable[relative&2047]/16;
+}
 
-        clearbufbyte(dashow2dsector,bitmap_size(MAXSECTORS),0L);
-        searchsect[0] = startsect;
-        searchparent[0] = -1;
-        bitmap_set(dashow2dsector, startsect);
-        for (splc=0,send=1; splc<send; splc++)
+void computergetinput(int slot, SW_PACKET *syn)
+{
+    *syn = {};
+    ai::World w = {};
+    extern int MovesPerPacket;
+    w.hz = 120/synctics/MovesPerPacket;
+    w.height = PLAYER_HEIGHT;
+    // Allow a little margin below the full held jump (about 63 units).
+    w.jumpHeight = PLAYER_JUMP_STEP_HEIGHT + Z(59);
+    w.adapt = SW_BotControls;
+    w.rules = gNet.MultiGameType == MULTI_GAME_COOPERATIVE ? ai::Cooperative :
+              gNet.TeamPlay ? ai::TeamDeathmatch : ai::Deathmatch;
+    w.interest = SW_BotInterest;
+    w.card = [](int n) {
+        int const key = SW_KeyIndex(User[n] && User[n]->ID ? User[n]->ID : sprite[n].picnum);
+        return key >= 0 ? 1 << key : 0;
+    };
+    w.requiredKeys = [](int s) {
+        if (!SectUser[s] || SectUser[s]->stag != SECT_LOCK_DOOR) return 0;
+        int const key = SectUser[s]->number-1;
+        return (unsigned)key < NUM_KEYS ? 1 << key : 0;
+    };
+    w.lock = SW_BotLock;
+    w.door = [](int s) {
+        if (sector[s].lotag != TAG_ROTATOR && sector[s].lotag != TAG_SLIDOR) return ai::NoDoor;
+        for (int n = headspritesect[s]; n >= 0; n = nextspritesect[n])
         {
-            startwall = sector[searchsect[splc]].wallptr;
-            endwall = startwall + sector[searchsect[splc]].wallnum;
-            for (i=startwall,wal=&wall[startwall]; i<endwall; i++,wal++)
-            {
-                j = wal->nextsector; if (j < 0) continue;
-
-                dx = ((wall[wal->point2].x+wal->x)>>1);
-                dy = ((wall[wal->point2].y+wal->y)>>1);
-                if ((getceilzofslope(j,dx,dy) > getflorzofslope(j,dx,dy)-(28<<8)) && ((sector[j].lotag < 15) || (sector[j].lotag > 22)))
-                    continue;
-                if (getflorzofslope(j,dx,dy) < getflorzofslope(searchsect[splc],dx,dy)-(72<<8))
-                    continue;
-                if (!bitmap_test(dashow2dsector, j))
-                {
-                    bitmap_set(dashow2dsector, j);
-                    searchsect[send] = (short)j;
-                    searchparent[send] = (short)splc;
-                    send++;
-                    if (j == endsect)
-                    {
-                        clearbufbyte(dashow2dsector,bitmap_size(MAXSECTORS),0L);
-                        for (k=send-1; k>=0; k=searchparent[k])
-                            bitmap_set(dashow2dsector, searchsect[k]);
-
-                        for (k=send-1; k>=0; k=searchparent[k])
-                            if (!searchparent[k]) break;
-
-                        goalsect[snum] = searchsect[k];
-                        startwall = sector[goalsect[snum]].wallptr;
-                        endwall = startwall+sector[goalsect[snum]].wallnum;
-                        hitinfo.x = hitinfo.y = 0;
-                        for (i=startwall; i<endwall; i++)
-                        {
-                            hitinfo.x += wall[i].x;
-                            hitinfo.y += wall[i].y;
-                        }
-                        hitinfo.x /= (endwall-startwall);
-                        hitinfo.y /= (endwall-startwall);
-
-                        startwall = sector[startsect].wallptr;
-                        endwall = startwall+sector[startsect].wallnum;
-                        l = 0; k = startwall;
-                        for (i=startwall; i<endwall; i++)
-                        {
-                            if (wall[i].nextsector != goalsect[snum]) continue;
-                            dx = wall[wall[i].point2].x-wall[i].x;
-                            dy = wall[wall[i].point2].y-wall[i].y;
-
-                            //if (dx*(y1-wall[i].y) <= dy*(x1-wall[i].x))
-                            //   if (dx*(y2-wall[i].y) >= dy*(x2-wall[i].x))
-                            if ((hitinfo.x-x1)*(wall[i].y-y1) <= (hitinfo.y-y1)*(wall[i].x-x1))
-                                if ((hitinfo.x-x1)*(wall[wall[i].point2].y-y1) >= (hitinfo.y-y1)*(wall[wall[i].point2].x-x1))
-                                { k = i; break; }
-
-                            dist = ksqrt(dx*dx+dy*dy);
-                            if (dist > l) { l = dist; k = i; }
-                        }
-                        goalwall[snum] = k;
-                        daang = ((getangle(wall[wall[k].point2].x-wall[k].x,wall[wall[k].point2].y-wall[k].y)+1536)&2047);
-                        goalx[snum] = ((wall[k].x+wall[wall[k].point2].x)>>1)+(sintable[(daang+512)&2047]>>8);
-                        goaly[snum] = ((wall[k].y+wall[wall[k].point2].y)>>1)+(sintable[daang&2047]>>8);
-                        goalz[snum] = sector[goalsect[snum]].floorz-(32<<8);
-                        break;
-                    }
-                }
-            }
-
-#if 0
-            for (i=headspritesect[searchsect[splc]]; i>=0; i=nextspritesect[i])
-                if (sprite[i].lotag == 7)
-                {
-                    j = sprite[sprite[i].owner].sectnum;
-                    if (!bitmap_test(dashow2dsector, j))
-                    {
-                        bitmap_set(dashow2dsector, j);
-                        searchsect[send] = (short)j;
-                        searchparent[send] = (short)splc;
-                        send++;
-                        if (j == endsect)
-                        {
-                            clearbufbyte(dashow2dsector,bitmap_size(MAXSECTORS),0L);
-                            for (k=send-1; k>=0; k=searchparent[k])
-                                bitmap_set(dashow2dsector, searchsect[k]);
-
-                            for (k=send-1; k>=0; k=searchparent[k])
-                                if (!searchparent[k]) break;
-
-                            goalsect[snum] = searchsect[k];
-                            startwall = sector[startsect].wallptr;
-                            endwall = startwall+sector[startsect].wallnum;
-                            l = 0; k = startwall;
-                            for (i=startwall; i<endwall; i++)
-                            {
-                                dx = wall[wall[i].point2].x-wall[i].x;
-                                dy = wall[wall[i].point2].y-wall[i].y;
-                                dist = ksqrt(dx*dx+dy*dy);
-                                if ((wall[i].nextsector == goalsect[snum]) && (dist > l))
-                                { l = dist; k = i; }
-                            }
-                            goalwall[snum] = k;
-                            daang = ((getangle(wall[wall[k].point2].x-wall[k].x,wall[wall[k].point2].y-wall[k].y)+1536)&2047);
-                            goalx[snum] = ((wall[k].x+wall[wall[k].point2].x)>>1)+(sintable[(daang+512)&2047]>>8);
-                            goaly[snum] = ((wall[k].y+wall[wall[k].point2].y)>>1)+(sintable[daang&2047]>>8);
-                            goalz[snum] = sector[goalsect[snum]].floorz-(32<<8);
-                            break;
-                        }
-                    }
-                }
-            if (goalwall[snum] >= 0) break;
-#endif
+            auto const &sp = sprite[n];
+            if (sp.statnum != STAT_ROTATOR && sp.statnum != STAT_SLIDOR) continue;
+            if (SP_TAG3(&sp) == 1 || (User[n] && ((User[n]->Flags & SPR_ACTIVE) ||
+                (User[n]->rotator && User[n]->rotator->pos)))) return ai::DoorPanel;
         }
-    }
-
-    if ((goalsect[snum] < 0) || (goalwall[snum] < 0))
-    {
-        if (goalsprite[snum] < 0)
+        return ai::ManualDoor;
+    };
+    w.lift = [](int s) {
+        if (sector[s].lotag != TAG_VATOR ||
+            (SectUser[s] && SectUser[s]->stag == SECT_LOCK_DOOR && SectUser[s]->number)) return ai::NoLift;
+        for (int n = headspritesect[s]; n >= 0; n = nextspritesect[n])
         {
-            for (k=0; k<4; k++)
-            {
-                i = (wrand()%numsectors);
-                for (j=headspritesect[i]; j>=0; j=nextspritesect[j])
-                {
-                    if ((sprite[j].xrepeat <= 0) || (sprite[j].yrepeat <= 0)) continue;
-                    if (getspritescore(/*snum,*/sprite[j].picnum) <= 0) continue;
-                    if (FAFcansee(x1,y1,z1-(32<<8),damysect,sprite[j].x,sprite[j].y,sprite[j].z-(4<<8),i))
-                    { goalx[snum] = sprite[j].x; goaly[snum] = sprite[j].y; goalz[snum] = sprite[j].z; goalsprite[snum] = j; break; }
-                }
-            }
+            auto const &sp = sprite[n];
+            if (sp.statnum != STAT_VATOR || SP_TAG1(&sp) != SECT_VATOR || !User[n] ||
+                (sp.cstat & CSTAT_SPRITE_YFLIP) || User[n]->sz == sp.z ||
+                (TEST_BOOL4(&sp) && gNet.MultiGameType == MULTI_GAME_COMMBAT)) continue;
+            // DoVatorOperate only accepts type 0. Type 2 cycles
+            // automatically. Other types require a remote trigger.
+            if (User[n]->sz - sector[s].ceilingz < PLAYER_HEIGHT || sp.z - sector[s].ceilingz < PLAYER_HEIGHT) continue;
+            if (SP_TAG3(&sp) == 0) return ai::ManualLift;
+            if (SP_TAG3(&sp) == 2) return ai::AutomaticLift;
         }
-        x2 = goalx[snum];
-        y2 = goaly[snum];
-        dist = ksqrt((x2-x1)*(x2-x1)+(y2-y1)*(y2-y1)); if (!dist) return;
-        daang = getangle(x2-x1,y2-y1);
-        syn->vel += (x2-x1)*2047/dist;
-        syn->svel += (y2-y1)*2047/dist;
-        syn->q16angvel = fix16_from_int(min(max((((daang+1024-damyang)&2047)-1024)>>3,-MAXANGVEL),MAXANGVEL));
-    }
-    else
-        goalsprite[snum] = -1;
-#endif
-
-    hitinfo.x = p->posx; hitinfo.y = p->posy; hitinfo.z = p->posz; hitinfo.sect = p->cursectnum;
-    i = clipmove(&hitinfo.xyz,&hitinfo.sect,p->xvect,p->yvect,164L,4L<<8,4L<<8,CLIPMASK0);
-    if (!i)
+        return ai::NoLift;
+    };
+    w.underwater = [](int s) { return !!SectorIsUnderwaterArea(s); };
+    w.danger = [](int s) {
+        if (sector[s].lotag == TAG_LEVEL_EXIT_SWITCH || (SectUser[s] && SectUser[s]->damage > 0)) return true;
+        if (sector[s].lotag == TAG_VATOR)
+            for (int n = headspritesect[s]; n >= 0; n = nextspritesect[n])
+                if (SW_ClosedRemote(sprite[n])) return true;
+        return false;
+    };
+    for (int i = connecthead; i >= 0; i = connectpoint2[i])
     {
-        hitinfo.x = p->posx; hitinfo.y = p->posy; hitinfo.z = p->posz+(24<<8); hitinfo.sect = p->cursectnum;
-        i = clipmove(&hitinfo.xyz,&hitinfo.sect,p->xvect,p->yvect,164L,4L<<8,4L<<8,CLIPMASK0);
-    }
-    if (i)
-    {
-        clipmovecount[snum]++;
-
-        j = 0;
-        if ((i&0xc000) == 32768)  //Hit a wall (49152 for sprite)
-            if (wall[i&(MAXWALLS-1)].nextsector >= 0)
-            {
-                if (getflorzofslope(wall[i&(MAXWALLS-1)].nextsector,p->posx,p->posy) <= p->posz+(24<<8)) j |= 1;
-                if (getceilzofslope(wall[i&(MAXWALLS-1)].nextsector,p->posx,p->posy) >= p->posz-(24<<8)) j |= 2;
-            }
-        if ((i&0xc000) == 49152) j = 1;
-        // Jump
-        if (j&1) if (clipmovecount[snum] == 4) syn->bits |= (1<<SK_JUMP);
-        // Crawl
-        if (j&2) syn->bits |= (1<<SK_CRAWL);
-
-        //Strafe attack
-        daang = getangle(x2-x1,y2-y1);
-        if ((i&0xc000) == 32768)
-            daang = getangle(wall[wall[i&(MAXWALLS-1)].point2].x-wall[i&(MAXWALLS-1)].x,wall[wall[i&(MAXWALLS-1)].point2].y-wall[i&(MAXWALLS-1)].y);
-        j = (int32_t) totalclock+snum*13468;
-        i = sintable[(j<<6)&2047];
-        i += sintable[((j+4245)<<5)&2047];
-        i += sintable[((j+6745)<<4)&2047];
-        i += sintable[((j+15685)<<3)&2047];
-        syn->vel += ((sintable[(daang+1024)&2047]*i)>>17);
-        syn->svel += ((sintable[(daang+512)&2047]*i)>>17);
-
-        // Try to Open
-        if ((clipmovecount[snum]&31) == 2) syn->bits |= (1<<SK_OPERATE);
-        // *TODO: In Duke, this is Kick, but I need to select sword then fire in SW
-//        if ((clipmovecount[snum]&31) == 17) syn->bits |= (1<<22);
-        if (clipmovecount[snum] > 32) { goalsect[snum] = -1; goalwall[snum] = -1; clipmovecount[snum] = 0; }
-
-        goalsprite[snum] = -1;
-    }
-    else
-        clipmovecount[snum] = 0;
-
-    if ((goalsect[snum] >= 0) && (goalwall[snum] >= 0))
-    {
-        x2 = goalx[snum];
-        y2 = goaly[snum];
-        dist = ksqrt((x2-x1)*(x2-x1)+(y2-y1)*(y2-y1)); if (!dist) return;
-        daang = getangle(x2-x1,y2-y1);
-        if ((goalwall[snum] >= 0) && (dist < 4096))
-            daang = ((getangle(wall[wall[goalwall[snum]].point2].x-wall[goalwall[snum]].x,wall[wall[goalwall[snum]].point2].y-wall[goalwall[snum]].y)+1536)&2047);
-        syn->vel += (x2-x1)*2047/dist;
-        syn->svel += (y2-y1)*2047/dist;
-        syn->q16angvel = fix16_from_int(min(max((((daang+1024-damyang)&2047)-1024)>>3,-MAXANGVEL),MAXANGVEL));
-    }
-
-
-    /*
-        // Use extended bot logic for navigation through level
-        goalsect[snum] = -1;
-        goalwall[snum] = -1;
-        goalsprite[snum] = -1;
-
-        // Go to a goal place
-        if ((goalsect[snum] >= 0) && (goalwall[snum] >= 0))
+        auto const &p = Player[i];
+        if (!p.SpriteP || (unsigned)p.PlayerSprite >= MAXSPRITES || !User[p.PlayerSprite] ||
+            (i == connecthead && SW_ScoreHostHeadless())) continue;
+        auto u = User[p.PlayerSprite];
+        auto &a = w.players[i];
+        a.sprite = p.PlayerSprite;
+        a.angle = fix16_to_int(p.q16ang);
+        a.eyeZ = p.posz;
+        a.team = p.TeamColor;
+        a.health = TEST(p.Flags, PF_DEAD) ? 0 : u->Health;
+        a.human = !ai::controls(i);
+        a.firing = TEST_SYNC_KEY(&p, SK_SHOOT) != 0;
+        a.cloaked = p.InventoryActive[INVENTORY_CLOAK] && !Player[slot].NightVision;
+        if (i != slot) continue;
+        for (int k = 0; k < NUM_KEYS; ++k)
+            if (p.HasKey[k]) a.keys |= 1 << k;
+        a.armor = p.Armor;
+        a.healing = p.InventoryAmount[INVENTORY_MEDKIT] > 0;
+        if (p.InventoryAmount[INVENTORY_CLOAK] && !p.InventoryActive[INVENTORY_CLOAK])
+            a.combatItem = INVENTORY_CLOAK;
+        a.swimming = !!TEST(p.Flags, PF_DIVING | PF_SWIMMING);
+        int weapon = u->WeaponNum;
+        switch (weapon)
         {
-            x2 = goalx[snum];
-            y2 = goaly[snum];
-            dist = ksqrt((x2-x1)*(x2-x1)+(y2-y1)*(y2-y1)); if (!dist) return;
-            daang = getangle(x2-x1,y2-y1);
-            if ((goalwall[snum] >= 0) && (dist < 4096))
-                daang = ((getangle(wall[wall[goalwall[snum]].point2].x-wall[goalwall[snum]].x,wall[wall[goalwall[snum]].point2].y-wall[goalwall[snum]].y)+1536)&2047);
-            syn->vel += (x2-x1)*2047/dist;
-            syn->svel += (y2-y1)*2047/dist;
-            syn->q16angvel = fix16_from_int(min(max((((daang+1024-damyang)&2047)-1024)>>3,-MAXANGVEL),MAXANGVEL));
+            case WPN_SWORD: case WPN_FIST: a.style = ai::Melee; a.range = 1200; break;
+            case WPN_STAR: a.style = ai::Missile; a.speed = 900; break;
+            case WPN_UZI: a.style = ai::Automatic; break;
+            case WPN_SHOTGUN: a.style = ai::Shotgun; break;
+            case WPN_MICRO: case WPN_GRENADE:
+                a.style = ai::Explosive; a.speed = weapon == WPN_MICRO ? 700 : 450; break;
         }
-    */
+        auto loaded = [&](int k) { return TEST(p.WpnFlags, BIT(k)) && p.WpnAmmo[k] >= DamageData[k].min_ammo; };
+        if (weapon != WPN_SHOTGUN && loaded(WPN_SHOTGUN)) a.shortWeapon = WPN_SHOTGUN;
+        if (loaded(WPN_RAIL))
+        {
+            if (weapon != WPN_RAIL) a.longWeapon = WPN_RAIL;
+        }
+        else if (weapon != WPN_MICRO && loaded(WPN_MICRO))
+        {
+            a.longWeapon = WPN_MICRO;
+            a.longExplosive = true;
+        }
+        a.close = WPN_FIST;
+        for (int k : {WPN_SHOTGUN, WPN_UZI, WPN_STAR, WPN_RAIL})
+            if (loaded(k)) { a.close = k; break; }
+        if (a.style == ai::Melee || weapon == WPN_STAR)
+            for (int k : {WPN_UZI, WPN_SHOTGUN, WPN_RAIL, WPN_MICRO, WPN_STAR})
+                if (loaded(k)) { if (k != weapon) a.upgrade = k; break; }
+        a.upgradeExplosive = a.upgrade == WPN_MICRO;
+    }
+    auto const &p = Player[slot];
+    auto const &a = w.players[slot];
+    if (w.rules == ai::Cooperative && a.health > 0) w.objective = SW_KeyDelivery(w, slot);
+    auto const c = ai::think(w, slot);
+    int dx, dy;
+    ai::movement(c, a.angle, 2240, dx, dy);
+    syn->vel = dx;
+    syn->svel = dy;
+    // SW carries an absolute camera as well as turn inputs in its packet.
+    syn->q16ang = fix16_from_int((a.angle+c.turn)&2047);
+    syn->q16angvel = fix16_from_int(c.turn*128/(12*5*synctics));
+    syn->q16aimvel = fix16_from_int(clamp(100+c.pitch-fix16_to_int(p.q16horiz), -12, 12));
+    syn->q16horiz = p.q16horiz + syn->q16aimvel;
+    if (!TEST(p.Flags, PF_LOCK_RUN) && (c.forward || c.right)) syn->bits |= BIT(SK_RUN);
+    if (c.crouch) syn->bits |= BIT(SK_CRAWL);
+    if (c.jump) syn->bits |= BIT(SK_JUMP);
+    if (c.use && a.health <= 0) syn->bits |= BIT(SK_SPACE_BAR);
+    else if (c.use)
+    {
+        // The exit button is next to other usable switches on $bullet.
+        // Leave the decision to change levels to a person.
+        int16_t sec, gate, sp;
+        int32_t dist;
+        neartag(p.posx, p.posy, p.posz, p.cursectnum, a.angle, &sec, &gate, &sp, &dist,
+                2048, NTAG_SEARCH_LO_HI, nullptr);
+        if ((sp < 0 || sprite[sp].lotag != TAG_LEVEL_EXIT_SWITCH) &&
+            (sec < 0 || sector[sec].lotag != TAG_LEVEL_EXIT_SWITCH))
+            syn->bits |= BIT(SK_OPERATE);
+    }
+    if (c.fire) syn->bits |= BIT(SK_SHOOT);
+    int const item = c.heal ? INVENTORY_MEDKIT : c.item;
+    if (item >= 0) syn->bits |= (item+1) << SK_INV_HOTKEY_BIT0;
+    if (c.weapon >= 0) syn->bits |= (c.weapon+1) & SK_WEAPON_MASK;
 }

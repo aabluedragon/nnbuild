@@ -1,4 +1,5 @@
 #include "netcontent.h"
+#include "nnbbots.h"
 
 #include "duke3d.h"
 #include "cmdline.h"
@@ -753,7 +754,7 @@ bool Net_BootstrapContent(void)
         sendingStartup = true;
         for (int i = 1; i < numplayers; ++i)
         {
-            if (!g_player[i].connected)
+            if (!g_player[i].connected || nnbots::controls(i))
                 continue;
             if (!sendStartupPacks(i))
             {
@@ -764,7 +765,7 @@ bool Net_BootstrapContent(void)
         sendingStartup = false;
         Net_RebuildConnectList();
         for (int i = 1; i < numplayers; ++i)
-            if (g_player[i].connected)
+            if (g_player[i].connected && !nnbots::controls(i))
                 sendContentReady(i);
         return true;
     }
@@ -873,7 +874,7 @@ bool Net_SendMap(const char *map, int slot)
         return false;
     for (int i = 1; i < numplayers; ++i)
     {
-        if (!(slot < 0 ? g_player[i].connected : slot == i))
+        if (nnbots::controls(i) || !(slot < 0 ? g_player[i].connected : slot == i))
             continue;
         for (size_t index = 0; index < assets.size(); ++index)
         {
@@ -889,7 +890,7 @@ bool Net_SendLooseFile(const char *path)
     if (myconnectindex != connecthead || numplayers < 2)
         return false;
     for (int i = 1; i < numplayers; ++i)
-        if (g_player[i].connected && !sendFile(i, path, LooseFile, 1, 1))
+        if (g_player[i].connected && !nnbots::controls(i) && !sendFile(i, path, LooseFile, 1, 1))
             return false;
     return true;
 }

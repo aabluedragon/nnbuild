@@ -467,6 +467,18 @@ int BuildSwPressSector(int nChannel, int nLink, int nSector, int keyMask)
     return nSwitch;
 }
 
+// Use the active press handler. Channel changes can remove it once
+// the door opens, and the original map tags are gone after init.
+int PressSectorKeys(int nSector)
+{
+    int const head = sector[nSector].lotag - 1;
+    if ((unsigned)head >= kMaxRuns) return 0;
+    for (int i = RunData[head]._4; (unsigned)i < kMaxRuns; i = RunData[i]._4)
+        if (RunData[i].nRef == kRunSwPressSector && (unsigned)RunData[i].nVal < kMaxSwitches)
+            return SwitchData[RunData[i].nVal].field_12;
+    return 0;
+}
+
 void FuncSwPressSector(int a, int UNUSED(b), int nRun)
 {
     short nSwitch = RunData[nRun].nVal;

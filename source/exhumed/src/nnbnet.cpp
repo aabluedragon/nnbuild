@@ -41,6 +41,9 @@
 #include "control.h"
 #include "names.h"
 #include "nnbnet.h"
+#include "nnbbots.h"
+#include "items.h"
+#include "switch.h"
 #include "matchdemo.h"
 #include "save.h"
 #include "kexinv.h"
@@ -431,6 +434,12 @@ void ExNet_AddNetFile(const char *path)
 }
 
 int ExNet_Enabled(void)  { return s_enabled; }
+bool ExNet_Coop()  { return (s_enabled || nTotalPlayers > 1) && nnbots::mode == nnbots::Cooperative; }
+bool ExNet_Teams() { return (s_enabled || nTotalPlayers > 1) && nnbots::mode == nnbots::TeamDeathmatch; }
+bool ExNet_Allies(int a, int b)
+{
+    return ExNet_Coop() || (ExNet_Teams() && PlayerColourIndex(a) == PlayerColourIndex(b));
+}
 int ExNet_IsServer(void) { return myconnectindex == connecthead; }
 int ExNet_IsLateJoiner(void) { return s_lateJoiner; }
 
@@ -530,7 +539,7 @@ static void ExNet_Broadcast(void *buf, int len)
     int const admit = ExNet_AdmitSlot();   // (the newcomer named: what the match does from its tick on)
     bool admitSent = admit < 0 || admit == myconnectindex;
     for (int i = connecthead; i >= 0; i = connectpoint2[i])
-        if (i != myconnectindex && ((ExNet_SlotActive(i) && !s_gone[i]) || i == admit))
+        if (i != myconnectindex && !nnbots::controls(i) && ((ExNet_SlotActive(i) && !s_gone[i]) || i == admit))
         {
             mmulti_sendpacket(i, (unsigned char *)buf, len);
             admitSent |= i == admit;
@@ -1068,6 +1077,147 @@ static void ExNet_AsyncReceive(int p, uint32_t n, PlayerInput const &in)
 // player's input for it, its own or a stand-in, and all of them to everybody.
 // Every EXNET_ASYNC_REPORT ticks (and once early: NNB_AsyncReportDue) it also
 // tells each player how early its inputs came (its lead), for its clock.
+// PowerSlave samples acceleration at 120 Hz, four times per simulation
+// tick. Preserve that inertia in each bot's own input, including coasting.
+static vec2_t s_botVelocity[kMaxPlayers];
+
+static nnbots::Interest ExNet_Interest(int n)
+{
+    auto const &s = sprite[n];
+    if (s.cstat & 32768) return nnbots::Ignore;
+    switch (s.statnum)
+    {
+        case 99: case 101: case 102: case 103: case 104: case 105: case 107:
+        case 118: case 119: case 120: case 121: case 122:
+            return (s.cstat & 0x101) ? nnbots::Enemy : nnbots::Ignore;
+        case 200: case 202: return nnbots::Projectile;
+        case 201: return nnbots::Blast; // grenade, visible only after release
+        case 906: case 907: case 908: case 937: case 938: return nnbots::Ammo;
+        case 912: case 913: return nnbots::Health; // 914 is poison
+        case 918: case 919: case 920: case 921: case 923: return nnbots::Powerup;
+        case 949: case 950: return nnbots::Charge; // Magical Essence
+        case 909: case 927: case 928: case 929: case 930: case 932: case 933:
+        case 952: case 953: case 954: case 955: case 956: case 957: return nnbots::Weapon;
+        case 945: case 946: case 947: case 948: return nnbots::Key;
+        default: return nnbots::Ignore;
+    }
+}
+
+static PlayerInput ExNet_BotInput(int slot)
+{
+    nnbots::World w{};
+    w.rules = nnbots::mode;
+    w.hz = 30;
+    w.height = 14080;
+    w.interest = ExNet_Interest;
+    w.card = [](int n) {
+        int const key = sprite[n].statnum - 945;
+        return (unsigned)key < 4 ? 0x1000 << key : 0;
+    };
+    w.requiredKeys = PressSectorKeys;
+    w.underwater = [](int s) { return !!(SectFlag[s] & kSectUnderwater); };
+    w.danger = [](int s) { return SectDamage[s] > 0; };
+    w.lift = [](int s) {
+        // init.cpp moves the original effect tag to hitag. These
+        // floors cycle on their own or move when stepped on.
+        switch (sector[s].hitag % 1000)
+        {
+            case 7: case 10: case 13: return nnbots::AutomaticLift;
+            default: return nnbots::NoLift;
+        }
+    };
+    for (int i = 0; i < numplayers; ++i)
+    {
+        int const j = ExNet_PlayerForSlot(i);
+        if (j < 0 || s_gone[i] || ExNet_PlayerSpectates(j)) continue;
+        auto const &p = PlayerList[j];
+        int const n = p.nSprite;
+        if ((unsigned)n >= MAXSPRITES || (unsigned)sprite[n].sectnum >= (unsigned)numsectors ||
+            p.nHealth <= 0) continue;
+        auto &a = w.players[i];
+        a.sprite = n;
+        a.human = !nnbots::controls(i);
+        a.firing = p.bIsFiring != 0;
+        a.eyeZ = sprite[n].z + eyelevel[j];
+        a.angle = fix16_to_int(p.q16angle);
+        a.health = max(1, p.nHealth * 100 / KexInv_MaxHealth(j));
+        a.team = PlayerColourIndex(j);
+        if (slot != i) continue;
+        a.swimming = !!(SectFlag[sprite[n].sectnum] & kSectUnderwater);
+        a.keys = (uint16_t)p.keys;
+        auto available = [&](int item) { return p.items[item] > 0 && p.nMagic >= nItemMagic[item]; };
+        a.healing = available(kItemHeart);
+        for (int item : {kItemHeart, kItemInvisibility, kItemInvincibility, kItemDoubleDamage})
+            if (p.items[item] > 0 && !available(item)) a.needsCharge = true;
+        // Keep enough magic for a heart if already wounded. A second
+        // defensive item would be wasted while the first is running.
+        if (a.health >= 60 || !a.healing)
+        {
+            if (!p.invincibility && !nPlayerInvisible[j] && available(kItemInvincibility))
+                a.combatItem = kItemInvincibility;
+            else if (!p.invincibility && !nPlayerInvisible[j] && available(kItemInvisibility))
+                a.combatItem = kItemInvisibility;
+            else if (!nPlayerDouble[j] && available(kItemDoubleDamage))
+                a.combatItem = kItemDoubleDamage;
+        }
+        switch (p.nCurrentWeapon)
+        {
+            case kWeaponSword: a.style = nnbots::Melee; a.range = 860; break;
+            case kWeaponFlamer: a.style = nnbots::Automatic; a.speed = 400; break;
+            case kWeaponM60: a.style = nnbots::Automatic; break;
+            case kWeaponGrenade: a.style = nnbots::Explosive; a.speed = 300; break;
+            case kWeaponStaff: a.style = nnbots::Explosive; a.speed = 600; break;
+            case kWeaponRing: a.style = nnbots::Missile; break;
+        }
+        if (p.nCurrentWeapon >= kWeaponMummified) continue;
+        for (int weapon : { kWeaponM60, kWeaponStaff, kWeaponRing, kWeaponFlamer, kWeaponPistol, kWeaponGrenade, kWeaponSword })
+        {
+            if (!(nPlayerWeapons[j] & (1 << weapon)) || (weapon && p.nAmmo[weapon] <= 0)) continue;
+            if (a.swimming && (weapon == kWeaponPistol || weapon == kWeaponM60 || weapon == kWeaponFlamer))
+                continue;
+            if (a.upgrade < 0) a.upgrade = weapon;
+            if (weapon != kWeaponGrenade && weapon != kWeaponStaff && a.close < 0) a.close = weapon;
+            if (weapon == kWeaponM60 && weapon != p.nCurrentWeapon) a.shortWeapon = weapon;
+            if (weapon == kWeaponStaff && weapon != p.nCurrentWeapon)
+            {
+                a.longWeapon = weapon;
+                a.longExplosive = true;
+            }
+        }
+        if (a.upgrade == p.nCurrentWeapon || (p.nCurrentWeapon == kWeaponStaff && p.nAmmo[kWeaponStaff] > 0))
+            a.upgrade = -1;
+        a.upgradeExplosive = a.upgrade == kWeaponStaff || a.upgrade == kWeaponGrenade;
+    }
+
+    auto const &a = w.players[slot];
+    auto const cmd = nnbots::think(w, slot);
+    PlayerInput in{};
+    in.nTarget = cmd.target;
+    in.nItem = cmd.heal ? kItemHeart : cmd.item;
+    in.nAngle = fix16_from_int(cmd.turn);
+    in.horizon = fix16_from_int(clamp(92 + cmd.pitch, 0, 184));
+    if (cmd.jump) in.buttons |= kButtonJump;
+    if (cmd.crouch) in.buttons |= kButtonCrouch;
+    if (cmd.fire) in.buttons |= kButtonFire;
+    if (cmd.use) in.buttons |= kButtonOpen;
+    if ((unsigned)cmd.weapon <= kWeaponRing) in.buttons |= (cmd.weapon + 1) << 13;
+    auto &v = s_botVelocity[slot];
+    if (a.health <= 0) v = {};
+    int dx, dy;
+    nnbots::movement(cmd, a.angle, 12 * 16384, dx, dy);
+    for (int i = 0; i < 4; ++i)
+    {
+        v.x += dx;
+        v.y += dy;
+        v.x -= (v.x >> 5) + (v.x >> 6);
+        v.y -= (v.y >> 5) + (v.y >> 6);
+    }
+    in.xVel = v.x;
+    in.yVel = v.y;
+    return in;
+}
+
+
 #define EXNET_ASYNC_REPORT 16
 static void ExNet_AsyncSendTick(uint32_t t)
 {
@@ -1088,6 +1238,8 @@ static void ExNet_AsyncSendTick(uint32_t t)
                 row = {};
                 row.nItem = -1;
             }
+            else if (nnbots::controls(p))
+                row = ExNet_BotInput(p);
             else
                 ExNet_AsyncStandIn(p, row, (int32_t)s_asyncEnd[p]);
             s_asyncEnd[p]++;
@@ -1748,7 +1900,9 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
             // Async netplay, the host's choice (a host before 1.0.38 says nothing: lockstep).
             int const async = NNB_ReadLeft(&r) ? NNB_Get8(&r) : 0;
             int const respawn = NNB_ReadLeft(&r) ? NNB_Get8(&r) : 0;   // items come back on every level (--respawn)
+            int const mode = NNB_ReadLeft(&r) ? NNB_Get8(&r) : int(nnbots::Deathmatch);
             if (!r.ok || NNB_ReadLeft(&r) || from != connecthead || ExNet_IsServer() || s_rosterReady || hostSpectates > 1
+                || mode > nnbots::Cooperative
                 || async > 1 || respawn > 1)
                 break;
             for (int slot = 0; slot < kMaxPlayers; slot++)
@@ -1756,6 +1910,7 @@ static void ExNet_HandlePacket(int from, const uint8_t *pkt, int len)
                     return;
             s_hostSpectates = hostSpectates;
             s_async = async;
+            nnbots::mode = nnbots::Mode(mode);
             g_exItemsRespawn = respawn;
             if (g_exItemsRespawn)
                 LOG_F(INFO, "Exhumed net: picked up items come back on every level");
@@ -2170,13 +2325,15 @@ static void ExNet_Pump(bool playing = false)
 
 static void ExNet_SendRoster(void)
 {
-    uint8_t pkt[1 + kMaxPlayers + 3];   // slots, host watches, async, items come back
+    uint8_t pkt[1 + kMaxPlayers + 4];   // slots, host watches, async, items come back, optional rules
     nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
     NNB_Put8(&w, EXNET_PT_ROSTER);
     NNB_PutBytes(&w, s_activeSlot, sizeof(s_activeSlot));
     NNB_Put8(&w, s_hostSpectates);
     NNB_Put8(&w, s_async);
     NNB_Put8(&w, g_exItemsRespawn);
+    if (nnbots::mode != nnbots::Deathmatch)
+        NNB_Put8(&w, nnbots::mode);
     ExNet_Broadcast(pkt, w.len);
 }
 
@@ -2427,7 +2584,7 @@ static void ExNet_SendCb(void *ctx, const void *buf, int len)
 
     int const slot = (int)(intptr_t)ctx;
     for (int i = 0; i < numplayers; i++)
-        if (i != myconnectindex && (slot < 0 ? ExNet_SlotActive(i) : (i == slot && mmulti_slotconnected(i))))
+        if (i != myconnectindex && !nnbots::controls(i) && (slot < 0 ? ExNet_SlotActive(i) : (i == slot && mmulti_slotconnected(i))))
             mmulti_sendpacket(i, (unsigned char *)const_cast<void *>(buf), len);
 }
 
@@ -2523,6 +2680,19 @@ static void ExNet_SendOptions(void)
     NNB_Put8(&w, s_playerColor);
     NNB_PutText(&w, playerNames[nLocalPlayer], 11);
     ExNet_Broadcast(pkt, w.len);
+    for (int slot = 1; slot <= nnbots::count; ++slot)
+    {
+        int const i = ExNet_PlayerForSlot(slot);
+        if (i < 0) continue;
+        uint8_t proxy[2 + sizeof(pkt)];
+        w = NNB_Writer(proxy, sizeof(proxy));
+        NNB_Put8(&w, EXNET_PT_PROXY);
+        NNB_Put8(&w, slot);
+        NNB_Put8(&w, EXNET_PT_OPTIONS);
+        NNB_Put8(&w, nPlayerColor[i]);
+        NNB_PutText(&w, playerNames[i], 11);
+        ExNet_Broadcast(proxy, w.len);
+    }
 }
 
 static void ExNet_SendLateReady(int phase)
@@ -2820,6 +2990,9 @@ static uint8_t *ExNet_WriteLateState(uint32_t tick, bool rewind, int32_t *stateB
     NNB_StateBegin(&sw);
     NNB_StateAdd(&sw, "HOST", &hostSpectates, 1);
     NNB_StateAdd(&sw, "ASYN", &async, 1);   // async netplay (the host's choice)
+    uint8_t const mode = nnbots::mode;
+    if (mode != nnbots::Deathmatch)
+        NNB_StateAdd(&sw, "MODE", &mode, 1);
     uint8_t const respawn = g_exItemsRespawn != 0;
     NNB_StateAdd(&sw, "RSPN", &respawn, 1); // items come back on every level (--respawn)
     if (rewind)
@@ -3113,7 +3286,7 @@ struct ExJoinHost
         for (int slot = 0; slot < numplayers; slot++)
             if (slot != myconnectindex && ExNet_SlotActive(slot) && !s_gone[slot])
                 need |= 1u << slot;
-        NNB_FreezeStart(&s_freeze, (int32_t)(s_netTick + EXNET_LATE_FREEZE_LEAD), need);
+        NNB_FreezeStart(&s_freeze, (int32_t)(s_netTick + EXNET_LATE_FREEZE_LEAD), need & ~nnbots::mask());
         uint8_t pkt[1 + 4];
         nnb_writer_t w = NNB_Writer(pkt, sizeof(pkt));
         NNB_Put8(&w, EXNET_PT_LATE_FREEZE);
@@ -3286,6 +3459,10 @@ static int ExNet_EnterLateJoin(void)
     int32_t asyncBytes = 0;
     const uint8_t *const async = NNB_StateFind(&st, "ASYN", &asyncBytes);
     s_async = async && asyncBytes == 1 && async[0] == 1;
+    int32_t modeBytes = 0;
+    const uint8_t *const mode = NNB_StateFind(&st, "MODE", &modeBytes);
+    nnbots::mode = mode && modeBytes == 1 && *mode <= nnbots::Cooperative ?
+        nnbots::Mode(*mode) : nnbots::Deathmatch;
     int32_t respawnBytes = 0;
     const uint8_t *const respawn = NNB_StateFind(&st, "RSPN", &respawnBytes);
     g_exItemsRespawn = respawn && respawnBytes == 1 && respawn[0] == 1;
@@ -3365,6 +3542,7 @@ static void ExNet_CheckConnectError(void)
 
 void ExNet_Connect(int argc, char const * const *argv, int firstnet)
 {
+    s_scorePing = {};
     // Exhumed's late-join snapshot is fixed-width, just like the other games'
     // portable snapshots. Let a 32-bit browser join a 64-bit host without
     // restarting the page as WASM64 (mmulti.cpp checks this before connecting).
@@ -3464,7 +3642,7 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
             mmulti_setcallbacks(nullptr, nullptr, mmulti_markgone);
         uint8_t slots[kMaxPlayers] = {};
         for (int slot = 0; slot < numplayers; slot++)
-            slots[slot] = mmulti_slotconnected(slot) ? 1 : 0;
+            slots[slot] = (mmulti_slotconnected(slot) || nnbots::controls(slot)) ? 1 : 0;
         if (!ExNet_ApplyRoster(slots))
         {
             s_enabled = 0;
@@ -3513,6 +3691,13 @@ void ExNet_Connect(int argc, char const * const *argv, int firstnet)
     nLocalPlayer    = ExNet_PlayerForSlot(myconnectindex);
     wConsoleNode    = ExNet_PlayerForSlot(connecthead);
 
+    for (int slot = 1; slot <= nnbots::count; ++slot)
+    {
+        int const i = ExNet_PlayerForSlot(slot);
+        if (i < 0) continue;
+        Bstrncpyz(playerNames[i], nnbots::name(slot), sizeof(playerNames[i]));
+        nPlayerColor[i] = PlayerColourIndex(i);
+    }
     for (int i = 0; i < s_activePlayers; i++)
         if (!playerNames[i][0])
             Bsnprintf(playerNames[i], sizeof(playerNames[i]), "PLAYER %d", i + 1);
@@ -3551,6 +3736,11 @@ void ExNet_LevelStart(void)
     Bmemset(s_ringHave, 0, sizeof(s_ringHave));
     ExNet_SyncReset();
     s_levelGen++;
+    if (nnbots::count)
+    {
+        nnbots::reset();
+        Bmemset(s_botVelocity, 0, sizeof(s_botVelocity));
+    }
     s_netTick   = 0;
     // A previous level's quit tick can be far in the future on this map.
     // Completed departures stay out, pending departures apply at tick zero.
@@ -3590,13 +3780,15 @@ void ExNet_LevelStart(void)
             for (int p = 0; p < numplayers; p++)
                 if (ExNet_SlotActive(p))
                     mask |= 1u << p;
-            return mask;
+            return mask & ~nnbots::mask();
         }
         void send(int, int32_t gen)
         {
             if (ExNet_IsServer() && !s_broadcastMode)
             {
                 ExNet_HostSendReady(myconnectindex, gen);
+                for (int i = 1; i <= nnbots::count; ++i)
+                    ExNet_HostSendReady(i, gen);
                 return;
             }
             uint8_t pkt[5];
@@ -3770,7 +3962,7 @@ static void ExNet_CheckTimeouts(void)
 
     for (int p = 0; p < numplayers; p++)
     {
-        if (!ExNet_SlotActive(p) || p == myconnectindex || s_gone[p])
+        if (!ExNet_SlotActive(p) || p == myconnectindex || s_gone[p] || nnbots::controls(p))
             continue;
         bool const disconnected = mmulti_slotgone(p);
         if (!disconnected && !s_heard.heard[p])    // never heard from yet: start the clock
@@ -4473,7 +4665,8 @@ int ExNet_DemoRosterWrite(uint8_t *out, int size)
         NNB_Put8(&w, s_enabled && s_gone[slot] && s_netTick >= s_goneTick[slot]);
     }
     NNB_Put8(&w, bSlipMode != 0);      // (a cheat the game logic reads)
-    NNB_Put8(&w, g_exItemsRespawn != 0);   // (so does this: --respawn)
+    // The reader infers the slot count from the length. Keep one flag byte.
+    NNB_Put8(&w, (g_exItemsRespawn != 0) | (nnbots::mode << 1));
     return w.len;
 }
 
@@ -4525,7 +4718,10 @@ bool ExNet_DemoRosterRead(const uint8_t *data, int size)
     if (s_demo.enabled && (active != count || !s_activeSlot[s_demo.host]))
         return false;
     bSlipMode = NNB_Get8(&r) != 0;
-    g_exItemsRespawn = NNB_ReadLeft(&r) ? NNB_Get8(&r) != 0 : 0;   // (a demo before 1.0.60: no)
+    int const rules = NNB_ReadLeft(&r) ? NNB_Get8(&r) : 0;
+    if ((rules >> 1) > nnbots::Cooperative) return false;
+    nnbots::mode = nnbots::Mode(rules >> 1);
+    g_exItemsRespawn = rules & 1;
     return r.ok && !NNB_ReadLeft(&r);
 }
 
@@ -4704,6 +4900,22 @@ void ExNet_Update(void)
         NNB_Put32(&w, s_sendTick);
         ExNet_PackInput(&w, &local);
         ExNet_Broadcast(pkt, w.len);
+
+        for (int i = 1; i <= nnbots::count; ++i)
+        {
+            auto &row = s_ring[i][s_sendTick & EXNET_RINGMASK];
+            row = ExNet_BotInput(i);
+            s_ringHave[i][s_sendTick & EXNET_RINGMASK] = 1;
+            s_heardEnd[i] = s_sendTick + 1;
+            uint8_t proxy[2 + sizeof(pkt)];
+            w = NNB_Writer(proxy, sizeof(proxy));
+            NNB_Put8(&w, EXNET_PT_PROXY);
+            NNB_Put8(&w, i);
+            NNB_Put8(&w, EXNET_PT_INPUT);
+            NNB_Put32(&w, s_sendTick);
+            ExNet_PackInput(&w, &row);
+            ExNet_Broadcast(proxy, w.len);
+        }
 
         s_sendTick++;
 

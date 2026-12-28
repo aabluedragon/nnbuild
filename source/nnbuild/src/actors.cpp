@@ -6998,6 +6998,8 @@ static void G_MoveEffectors(void)   //STATNUM 3
             {
                 pData[3] = !pData[3];
                 pSprite->owner = A_FindLocator(pData[3], pData[0]);
+                if (pSprite->owner < 0)
+                    break;
 
                 int32_t locDist = ldist(&sprite[pSprite->owner], pSprite);
                 if (locDist < (2048 - 128))
@@ -7015,6 +7017,19 @@ static void G_MoveEffectors(void)   //STATNUM 3
             {
                 if (pData[4] == 1) // Starting to go
                 {
+                    // WWII GI uses coincident stops for a one-way landing
+                    // craft. Jumping or respawning on its pressure plate
+                    // after arrival must not launch it away from both stops.
+                    if (WW2GI && !pSprite->xvel && pData[5] < 2048)
+                    {
+                        int const other = A_FindLocator(!pData[3], pData[0]);
+                        if (other >= 0 && sprite[other].x == sprite[pSprite->owner].x &&
+                            sprite[other].y == sprite[pSprite->owner].y)
+                        {
+                            pData[4] = 0;
+                            break;
+                        }
+                    }
                     if (ldist(&sprite[pSprite->owner], pSprite) < pData[5]-pData[6])
                         pData[4] = 2;
                     else
@@ -9171,7 +9186,7 @@ void G_RemoveVisibleEnemies(void)
 #define NNB_ITEMRESPAWN_TICS 768   // as Duke's RESPAWNITEMTIME (about 26 seconds)
 #define NNB_ITEMRESPAWN_NEAR 2048  // a player as near as this took it (the scripts' RETRIEVEDISTANCE is 724)
 
-static int G_FuryRespawnKind(int const tile)
+int G_FuryRespawnKind(int const tile)
 {
     switch (tile)
     {

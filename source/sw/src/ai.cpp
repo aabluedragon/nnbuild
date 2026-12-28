@@ -855,8 +855,17 @@ InitActorDecide(short SpriteNum)
     // MONO_PRINT(strcpy(ds,"Init Actor Stay Put"));
 
     u->ActorActionFunc = DoActorDecide;
-
+    auto const state = u->State;
     DoActorDecide(SpriteNum);
+
+    // Some attack sequences (Ninja/Zombie/Zilla Uzi and Sumo) end
+    // in a zero-time decision pointing back to itself. Losing a target
+    // in a tight spot can select a pause without changing animation.
+    // Run that action on the next timed frame instead of deciding again
+    // forever inside the current tick.
+    if (User[SpriteNum] == u && state && u->State == state && state->NextState == state &&
+        TEST(state->Tics, SF_QUICK_CALL) && u->ActorActionSet)
+        NewStateGroup(SpriteNum, u->ActorActionSet->Run);
 
     return 0;
 }

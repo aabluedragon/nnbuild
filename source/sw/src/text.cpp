@@ -629,14 +629,7 @@ void SW_ShowScores(void)
             ScoreString(xping, y, 0, "LEFT");
         else
         {
-            int const ping = SW_ScorePing(i);
-            if (ping < 0)
-                ScoreString(xping, y, 0, "...");
-            else
-            {
-                Bsprintf(buf, "%d", ping);
-                ScoreString(xping, y, 0, buf);
-            }
+            ScoreString(xping, y, 0, NNB_PingText(SW_ScorePing(i), buf));
         }
     }
 

@@ -1058,6 +1058,12 @@ void InitPlayerInventory(short nPlayer)
     nPlayerColor[nPlayer] = *(uint8_t*)(waloff[nTile] + tilesiz[nTile].x * tilesiz[nTile].y / 2);
 }
 
+int PlayerColourIndex(int player)
+{
+    // Match roster indices stay stable through late joins and respawns.
+    return ExNet_Teams() ? player & 1 : player % kMaxHumanPlayers;
+}
+
 short GetPlayerFromSprite(short nSprite)
 {
     return RunData[sprite[nSprite].owner].nVal;
@@ -1095,10 +1101,8 @@ void RestartPlayer(short nPlayer)
         return;
     }
 
-    // Every network game here is deathmatch, including user maps and
-    // rotations installed over campaign slots LEV1..20. A late-join
-    // snapshot of an existing player bypasses RestartPlayer entirely.
-    bool const deathmatch = nTotalPlayers > 1 || ExNet_Enabled();
+    // A cooperative party keeps its campaign equipment across levels.
+    bool const deathmatch = (nTotalPlayers > 1 || ExNet_Enabled()) && !ExNet_Coop();
     LogSpawnInventory(nPlayer, "before");
     if (deathmatch)
         ResetSpawnLoadout(nPlayer);
@@ -1242,7 +1246,7 @@ void RestartPlayer(short nPlayer)
     PlayerList[nPlayer].nAction = 0;
     PlayerList[nPlayer].nHealth = KexInv_MaxHealth(nPlayer);
 
-    if (nNetPlayerCount) {
+    if (nNetPlayerCount && deathmatch) {
         PlayerList[nPlayer].nHealth = KexInv_MaxHealth(nPlayer) * 2;
     }
 
@@ -1637,6 +1641,23 @@ static void SetItemPickupMessage(int nPlayer, int nVal)
     }
 }
 
+// Every machine simulates every pickup, including the host's bots. Only
+// the collector should get the personal flash and the local pickup sound.
+static void PickupFeedback(int nPlayer, int nItem, int rTint, int gTint, int nPickupSound)
+{
+    if (nPlayer != nLocalPlayer)
+        return;
+
+    SetItemPickupMessage(nPlayer, nItem);
+    if (g_kexMode)
+        ItemFlash();
+    else
+        TintPalette(rTint * 4, gTint * 4, 0);
+
+    if (nPickupSound > -1)
+        PlayLocalSound(nPickupSound, 0);
+}
+
 static void WeaponPickup(int nPlayer, int nSprite, int nWeapon, int nAddAmmo, int nItem, int rTint, int gTint)
 {
     int nPickupSound = -1;
@@ -1706,15 +1727,7 @@ static void WeaponPickup(int nPlayer, int nSprite, int nWeapon, int nAddAmmo, in
         DestroyItemAnim(nSprite);
     }
 
-    SetItemPickupMessage(nPlayer, nItem);
-    if (g_kexMode)
-        ItemFlash();
-    else
-        TintPalette(rTint * 4, gTint * 4, 0);
-
-    if (nPickupSound > -1) {
-        PlayLocalSound(nPickupSound, 0);
-    }
+    PickupFeedback(nPlayer, nItem, rTint, gTint, nPickupSound);
 }
 
 static void PlayerPickupKey(int nPlayer, int nKey, int nSprite, int nItem)
@@ -1723,22 +1736,23 @@ static void PlayerPickupKey(int nPlayer, int nKey, int nSprite, int nItem)
 
     if (!(PlayerList[nPlayer].keys & keyBit))
     {
-        if (nPlayer == nLocalPlayer) {
+        // The shared key still belongs on each teammate's HUD.
+        if (nPlayer == nLocalPlayer || (ExNet_Coop() && (unsigned)nLocalPlayer < (unsigned)nTotalPlayers &&
+            !ExNet_PlayerSpectates(nLocalPlayer) && !(PlayerList[nLocalPlayer].keys & keyBit)))
             BuildStatusAnim(36 + (nKey * 2), 0);
-        }
 
         PlayerList[nPlayer].keys |= keyBit;
+        if (ExNet_Coop())
+            for (int i = 0; i < nTotalPlayers; ++i)
+                if (!ExNet_PlayerSpectates(i))
+                    PlayerList[i].keys |= keyBit;
 
         if (nTotalPlayers <= 1)
         {
             PlayerCheckItemRespawnOrDelete(nSprite, nItem);
         }
 
-        SetItemPickupMessage(nPlayer, nItem);
-        if (g_kexMode)
-            ItemFlash();
-        else
-            TintPalette(0, 16 * 4, 0);
+        PickupFeedback(nPlayer, nItem, 0, 16, -1);
     }
 }
 
@@ -2307,15 +2321,7 @@ void PlayerCheckItemPickup(int nPlayer, int nPickupSprite, int valueFlag)
             }
         }
 
-        SetItemPickupMessage(nPlayer, nItem);
-        if (g_kexMode)
-            ItemFlash();
-        else
-            TintPalette(rTint * 4, gTint * 4, 0);
-
-        if (nPickupSound > -1) {
-            PlayLocalSound(nPickupSound, 0);
-        }
+        PickupFeedback(nPlayer, nItem, rTint, gTint, nPickupSound);
     }
 }
 
@@ -2410,6 +2416,13 @@ void FuncPlayer(int a, int nDamage, int nRun)
                 }
 
                 nSprite2 = a & 0xFFFF;
+            }
+
+            if ((unsigned)nSprite2 < kMaxSprites && sprite[nSprite2].statnum == 100)
+            {
+                int const from = GetPlayerFromSprite(nSprite2);
+                if (from != nPlayer && (unsigned)from < (unsigned)nTotalPlayers && ExNet_Allies(from, nPlayer))
+                    return;
             }
 
             // ok continue case 0x80000 as normal, loc_1C57C

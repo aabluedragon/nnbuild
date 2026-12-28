@@ -147,6 +147,7 @@ int A_FuryGrenadeOwner(int spriteNum);
 void A_DeleteSprite(int s);
 void G_RemoveVisibleEnemies(void);
 void G_FuryMarkRespawningItems(void);
+int G_FuryRespawnKind(int tile);
 void G_FuryDrawPickupRespawnMarkers(void);
 void A_AddToDeleteQueue(int i);
 void A_SpawnMultiple(int sp, int pic, int n);

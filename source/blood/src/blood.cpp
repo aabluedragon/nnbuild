@@ -64,6 +64,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbloadprogress.h"
 #include "nnbloadui.h"
 #include "network.h"
+#include "nnbbots.h"
 #include "netargs.h"   // NNBuild: unified multiplayer flag help text
 #include "osdcmds.h"
 #include "replace.h"
@@ -1996,7 +1997,7 @@ void PrintHelp(void)
     puts("-RFF          Specify an RFF file for Blood game resources");
     puts("-ini          Specify an INI file name (default is blood.ini)");
 #endif
-    fputs(NNB_NETARGS_HELP, stdout);   // NNBuild: unified multiplayer flags
+    fputs(NNB_BOTARGS_HELP NNB_NETARGS_HELP, stdout);   // NNBuild: unified multiplayer flags
     exit(0);
 }
 
@@ -2539,6 +2540,7 @@ void gameRefreshViewInput()
 
 int Blood_app_main(int argc, char const * const * argv)
 {
+    if (!nnbots::prepare(nnbots::Caleb, argc, argv)) return 1;
     char buffer[BMAX_PATH];
     margc = argc;
     margv = argv;

@@ -2115,6 +2115,8 @@ short AnimSet(int *animptr, int thegoal, int thevel);
 short AnimSetCallback(short anim_ndx, ANIM_CALLBACKp call, ANIM_DATAp data);
 short AnimSetVelAdj(short anim_ndx, short vel_adj);
 
+bool SW_CountsAsKill(int id);
+int SW_KeyIndex(int id);
 void EnemyDefaults(short SpriteNum, ACTOR_ACTION_SETp action, PERSONALITYp person);
 
 void getzrangepoint(int x, int y, int z, short sectnum, int32_t* ceilz, int32_t* ceilhit, int32_t* florz, int32_t* florhit);

@@ -40,6 +40,7 @@ void FuncSwPressWall(int, int, int);
 int BuildSwPause(int nChannel, int nLink, int ebx);
 int BuildSwNotOnPause(int nChannel, int nLink, int nSector, int ecx);
 int BuildLink(int nCount, ...);
+int PressSectorKeys(int nSector);
 int BuildSwPressSector(int nChannel, int nLink, int nSector, int keyMask);
 int BuildSwStepOn(int nChannel, int nLink, int nSector);
 // Kex type-21/24 lifts are entered directly, independent of the source tag

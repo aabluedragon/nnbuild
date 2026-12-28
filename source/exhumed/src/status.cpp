@@ -781,7 +781,12 @@ static void DrawMatchStatus()
     {
         int const state = ExNet_ScorePlayerState(i);
         if (state != EXNET_SCORE_NONE && state != EXNET_SCORE_LEFT)
-            list.row(playerNames[i], nPlayerScore[i], kPalNormal, i == nLocalPlayer ? -100 : 0);
+        {
+            char name[16];
+            if (ExNet_Teams())
+                Bsnprintf(name, sizeof(name), "%c %s", 'A' + PlayerColourIndex(i), playerNames[i]);
+            list.row(ExNet_Teams() ? name : playerNames[i], nPlayerScore[i], kPalNormal, i == nLocalPlayer ? -100 : 0);
+        }
     }
     if (nNetTime > 0)
     {
@@ -1082,12 +1087,7 @@ void DrawScoreboard(void)
             ScoreText(xPing, y, "LEFT", shadeRow);
         else
         {
-            int const ping = ExNet_ScorePing(i);
-            if (ping < 0)
-                strcpy(buf, "...");
-            else
-                sprintf(buf, "%d", ping);
-            ScoreText(xPing, y, buf, shadeRow);
+            ScoreText(xPing, y, NNB_PingText(ExNet_ScorePing(i), buf), shadeRow);
         }
     }
 }

@@ -26,6 +26,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "game.h"
 #include "gamedef.h"
 #include "net.h"
+#include "nnbdukeinput.h"
 #include "nnbzeroping.h"   // NNBuild: this player's own shots are shown at once (every game)
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
 #include "nnbmapfiles.h"
@@ -342,7 +343,7 @@ struct RrBarrier
         uint32_t mask = 0;
         for (int TRAVERSE_CONNECT(i))
             mask |= 1u << i;
-        return mask;
+        return mask & ~nnbots::mask();
     }
 
     void send(int p, int32_t)
@@ -2682,6 +2683,77 @@ static void Net_MasterSendTick(void)
 }
 
 // The host hands out the inputs of every tick it has all players' inputs for.
+static nnbots::Interest RR_BotInterest(int n)
+{
+    using namespace nnbots;
+    auto const &s = sprite[n];
+    if (!(s.cstat & 32768) && dukeLiveBomb(s)) return Blast;
+    if (s.statnum == STAT_PROJECTILE) return Projectile;
+    if (s.statnum == STAT_TRANSPORT) return dukeTransport(n);
+    if (dukeBreakableSprite(s)) return Breakable;
+    if ((s.cstat & 32768) || !s.xrepeat || !s.yrepeat || s.statnum == STAT_PLAYER) return Ignore;
+    if (s.extra > 0 && (s.statnum == STAT_ACTOR || s.statnum == STAT_ZOMBIEACTOR) && A_CheckEnemySprite(&s))
+        return Enemy;
+    if (s.picnum == SEENINE) return dukeCharge(s);
+    if (dukeDoorSwitch(n, g_animWallCnt, !RR)) return DoorSwitch;
+    return dukeItem(s.picnum);
+}
+
+static void RR_BotInput(int slot, input_t *input)
+{
+    using namespace nnbots;
+    *input = {};
+    World w = {};
+    w.hz = REALGAMETICSPERSEC;
+    w.height = PHEIGHT;
+    w.wallDistance = 164;  // P_ProcessInput
+    w.headroom = 4 << 8;
+    w.rules = GTFLAGS(GAMETYPE_COOP) ? Cooperative : GTFLAGS(GAMETYPE_TDM) ? TeamDeathmatch : Deathmatch;
+    w.interest = RR_BotInterest;
+    w.card = dukeCard;
+    w.propRadius = [](int n) {
+        int const tile = sprite[n].picnum;
+        if (tile == SEENINE || tile == OOZFILTER) return g_seenineRadius;
+        if (tile == EXPLODINGBARREL) return g_pipebombRadius;
+        return 0;
+    };
+    w.hurtsFeet = [](int s) { return sector[s].floorpicnum == FLOORSLIME; };
+    w.underwater = [](int s) { return sector[s].lotag == ST_2_UNDERWATER; };
+    w.softLanding = [](int s) { return sector[s].lotag == ST_1_ABOVE_WATER; };
+    w.breakable = dukeBreakable;
+    w.lift = dukeLift;
+    w.passage = dukePassage;
+    w.wallSwitch = dukeWallSwitch;
+    w.danger = [](int s) {
+        int f = sector[s].floorpicnum;
+        return (uint16_t)sector[s].lotag >= 65534 || dukeLocked(s) || f == HURTRAIL || f == FLOORPLASMA;
+    };
+    for (int TRAVERSE_CONNECT(i))
+    {
+        if ((i == connecthead && RR_ScoreHostHeadless()) || !g_player[i].playerquitflag) continue;
+        auto const *p = g_player[i].ps;
+        if (!p || (unsigned)p->i >= MAXSPRITES) continue;
+        dukePlayer(w, slot, i, p);
+        if (i != slot) continue;
+        auto &a = w.players[i];
+        if (p->inv_amount[GET_STEROIDS] == 400) a.combatItem = SK_STEROIDS;
+        a.keys = RR ? ((p->keys[1] ? 1 : 0) | (p->keys[2] ? 2 : 0) | (p->keys[3] ? 4 : 0)) : p->got_access;
+        int weapon = p->curr_weapon;
+        if (weapon == KNEE_WEAPON || weapon == SLINGBLADE_WEAPON) a.style = Melee;
+        else if (weapon == SHOTGUN_WEAPON) a.style = Shotgun;
+        else if (weapon == CHAINGUN_WEAPON) a.style = Automatic;
+        else if (weapon == RPG_WEAPON || weapon == HANDBOMB_WEAPON || weapon == DEVISTATOR_WEAPON)
+        {
+            a.style = Explosive;
+            a.speed = 644;
+        }
+        dukeWeapon(a, weapon, [&](int k) {
+            return (unsigned)k < MAX_WEAPONS && (p->gotweapon & BIT(k)) && p->ammo_amount[k] > 0;
+        });
+    }
+    dukeInput(w.players[slot], think(w, slot), g_player[slot].ps, input);
+}
+
 static void Net_MasterSendTicks(void)
 {
     // NNBuild: a player whose connection ended leaves the match at the next
@@ -2857,29 +2929,14 @@ void Net_GetInput(int rows)
     }
     g_player[myconnectindex].movefifoend++;
 
-#if 0
-    if (numplayers < 2)
-    {
-        if (ud.multimode > 1)
+    if (g_netServer && myconnectindex == connecthead && !NNB_DemoWatched())
+        for (int i = 1; i <= nnbots::count; ++i)
         {
-            for (int TRAVERSE_CONNECT(i))
-            {
-                if (i != myconnectindex)
-                {
-                    //clearbufbyte(&inputfifo[g_player[i].movefifoend&(MOVEFIFOSIZ-1)][i],sizeof(input_t),0L);
-                    if (ud.playerai)
-                    {
-                        computergetinput(i, &inputfifo[g_player[i].movefifoend&(MOVEFIFOSIZ - 1)][i]);
-                        inputfifo[g_player[i].movefifoend&(MOVEFIFOSIZ - 1)][i].svel++;
-                        inputfifo[g_player[i].movefifoend&(MOVEFIFOSIZ - 1)][i].fvel++;
-                    }
-                    g_player[i].movefifoend++;
-                }
-            }
+            if (!g_player[i].playerquitflag) continue;
+            int const tick = g_player[myconnectindex].movefifoend - 1;
+            RR_BotInput(i, &inputfifo[tick & (MOVEFIFOSIZ-1)][i]);
+            g_player[i].movefifoend = tick+1;
         }
-        return;
-    }
-#endif
 
     // The lockstep loop every game shares (glue/nnblockstep.h).
     for (int TRAVERSE_CONNECT(i))
@@ -3512,8 +3569,8 @@ void Net_ParsePacket(uint8_t *packbuf, int packbufleng)
 bool Net_OpenListenServer()
 {
 #ifdef __EMSCRIPTEN__
-    return false;
-#else
+    if (!nnbots::local) return false;
+#endif
     if (g_netServer)
         return true;
     if (g_netClient)
@@ -3522,21 +3579,23 @@ bool Net_OpenListenServer()
     address.host = ENET_HOST_ANY;
     address.port = g_netPort;
     NNB_ResetSkins();
-    g_netServer = enet_host_create(&address, 2 * NNB_MAX_SLOTS + 2, CHAN_MAX, 0, 0);
+    g_netServer = enet_host_create(nnbots::local ? nullptr : &address, 2 * NNB_MAX_SLOTS + 2, CHAN_MAX, 0, 0);
     if (!g_netServer)
     {
         initprintf("Could not host a game on port %d.\n", g_netPort);
         return false;
     }
     g_networkMode = NET_SERVER;
-    enet_webnet_attach(g_netServer);
+#ifndef __EMSCRIPTEN__
+    if (!nnbots::local) enet_webnet_attach(g_netServer);
+#endif
     initprintf("Multiplayer server initialized\n");
     return true;
-#endif
 }
 
 void Net_Connect(const char *srvaddr)
 {
+    s_scorePing = {};
     ENetAddress address = {};
     char oursrvaddr[256];
     int port = g_netPort;
@@ -3674,6 +3733,22 @@ static void Net_WaitForHost(void)
 
 void Net_StartupDone(void)
 {
+    if (g_netServer && nnbots::count)
+    {
+        nnbots::limit(Net_HostSlots());
+        Net_ApplyRoster(1u | nnbots::mask());
+        ud.playerai = 1;
+        for (int i = 1; i <= nnbots::count; ++i)
+        {
+            auto &bot = g_player[i];
+            Bstrncpyz(bot.user_name, nnbots::name(i), sizeof(bot.user_name));
+            bot.ps->team = bot.pteam = nnbots::team(i, ud.team, g_forceHeadless);
+            bot.ps->weaponswitch = 3;
+            bot.ps->auto_aim = 0;
+            bot.ps->aim_mode = 1;
+            for (int j = 0; j < 10; ++j) bot.wchoice[j] = g_player[0].wchoice[j];
+        }
+    }
     s_netReady = 1;
 
     if (s_netConnectAddr[0])
@@ -3746,6 +3821,7 @@ void Net_Disconnect(void)
         enet_webnet_detach();
         enet_host_destroy(g_netServer);
         g_netServer = NULL;
+        nnbots::leave();
         Bmemset(g_netPlayerPeer, 0, sizeof(g_netPlayerPeer));
         g_netMatchRunning = 0;
     }
@@ -4679,36 +4755,36 @@ void Net_SendClientInfo(void)
     if (numplayers < 2 || !g_player[myconnectindex].ps)
         return;
 
-    nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
-    NNB_Put8(&w, PACKET_CLIENT_INFO);
+    auto &local = g_player[myconnectindex];
+    local.ps->aim_mode = ud.mouseaiming;
+    local.ps->auto_aim = ud.config.AutoAim;
+    local.ps->weaponswitch = ud.weaponswitch;
+    local.ps->palookup = local.pcolor = ud.color;
+    local.pteam = ud.team;
+    for (int i=0; i<10; i++) local.wchoice[i] = g_player[0].wchoice[i];
 
-    //null terminated player name to send
-    NNB_PutBytes(&w, szPlayerName, Bstrlen(szPlayerName));
-    NNB_Put8(&w, 0);
-
-    NNB_Put8(&w, g_player[myconnectindex].ps->aim_mode = ud.mouseaiming);
-    NNB_Put8(&w, g_player[myconnectindex].ps->auto_aim = ud.config.AutoAim);
-    NNB_Put8(&w, g_player[myconnectindex].ps->weaponswitch = ud.weaponswitch);
-    NNB_Put8(&w, g_player[myconnectindex].ps->palookup = g_player[myconnectindex].pcolor = ud.color);
-
-    NNB_Put8(&w, g_player[myconnectindex].pteam = ud.team);
-
-    for (int i=0; i<10; i++)
-    {
-        g_player[myconnectindex].wchoice[i] = g_player[0].wchoice[i];
-        NNB_Put8(&w, (uint8_t)g_player[0].wchoice[i]);
-    }
-
-    NNB_Put8(&w, myconnectindex);
-
-    if (g_netClient)
-    {
-        enet_peer_send(g_netClientPeer, CHAN_GAMESTATE, enet_packet_create(&tempbuf[0], w.len, ENET_PACKET_FLAG_RELIABLE));
-    }
-    else if (g_netServer)
-    {
-        NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(&tempbuf[0], w.len, ENET_PACKET_FLAG_RELIABLE));
-    }
+    // The host sends ordinary profiles on behalf of its bot slots.
+    auto send = [](int slot) {
+        auto const &pl = g_player[slot];
+        nnb_writer_t w = NNB_Writer(tempbuf, sizeof(tempbuf));
+        NNB_Put8(&w, PACKET_CLIENT_INFO);
+        NNB_PutBytes(&w, pl.user_name, Bstrlen(pl.user_name)+1);
+        NNB_Put8(&w, pl.ps->aim_mode);
+        NNB_Put8(&w, pl.ps->auto_aim);
+        NNB_Put8(&w, pl.ps->weaponswitch);
+        NNB_Put8(&w, pl.pcolor);
+        NNB_Put8(&w, pl.pteam);
+        for (int i=0; i<10; ++i) NNB_Put8(&w, (uint8_t)pl.wchoice[i]);
+        NNB_Put8(&w, slot);
+        if (g_netClient)
+            enet_peer_send(g_netClientPeer, CHAN_GAMESTATE, enet_packet_create(tempbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
+        else if (g_netServer)
+            NNB_BroadcastPlayers(g_netServer, CHAN_GAMESTATE, enet_packet_create(tempbuf, w.len, ENET_PACKET_FLAG_RELIABLE));
+    };
+    send(myconnectindex);
+    if (g_netServer)
+        for (int i = 1; i <= nnbots::count; ++i)
+            if (g_player[i].playerquitflag) send(i);
 }
 
 void Net_ReceiveClientInfo(uint8_t *pbuf, int32_t packbufleng, int32_t fromserver)
@@ -5101,6 +5177,7 @@ void Net_StartNewGame()
     // NNBuild: the players of this game are the ones the host named, whatever
     // slots they have. From here on the list only changes at a tick.
     Net_ApplyRoster(pendingnewgame.roster);
+    nnbots::reset();
     g_netMatchRunning = 1;
     Bmemset(s_quitPending, 0, sizeof(s_quitPending));
     Net_ResyncForget();
@@ -6262,7 +6339,8 @@ struct RrJoinHost
             s_joinQueue[i-1] = s_joinQueue[i];
         s_joinQueueCnt--;
 
-        netjoingo_t go;
+        // A paused join carries no input bases. Only finishNoStop sets noStop, tick and ready.
+        netjoingo_t go = {};
         go.roster      = Net_RosterMask();
         go.slot        = -1;
         go.info        = wait.info;

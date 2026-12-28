@@ -23,6 +23,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #define game_c_
 
 #include "nnbspectator.h"
+#include "nnbbots.h"
 #include "duke3d.h"
 #include "nnboverhead.h"
 #include "compat.h"
@@ -238,7 +239,9 @@ void G_HandleSpecialKeys(void)
 
 void G_GameQuit(void)
 {
-    if (g_forceHeadless && g_netServer)
+    // A server never processes its own leave input (Net_PlayerLeaves).
+    // End the match here also for a playing host, including a local bot game.
+    if (g_netServer)
     {
         Net_Disconnect();
         G_GameExit(" ");
@@ -8267,6 +8270,7 @@ EDUKE32_STATIC_ASSERT(sizeof(DukePlayer_t)%4 == 0);
 
 int RR_app_main(int argc, char const * const * argv)
 {
+    if (!nnbots::prepare(nnbots::Redneck, argc, argv)) return 1;
 #ifndef NETCODE_DISABLE
     if (enet_initialize() != 0)
         initprintf("An error occurred while initializing ENet.\n");
@@ -8361,6 +8365,8 @@ int RR_app_main(int argc, char const * const * argv)
     // server itself: the others join while the match runs.
     if (g_netStartNowPlayers == 0)
         g_netStartNowPlayers = g_netLateJoin ? 1 : 2;
+    if (!g_forceHeadless && g_netStartNowPlayers > MAXPLAYERS)
+        g_netStartNowPlayers = MAXPLAYERS;
 
     // This needs to happen afterwards, as G_CheckCommandLine() is where we set
     // up the command-line-provided search paths (duh).
@@ -8501,7 +8507,7 @@ int RR_app_main(int argc, char const * const * argv)
         initprintf("CON debugging activated (level %d).\n",g_scriptDebug);
 
 #ifdef __EMSCRIPTEN__
-    if (g_networkMode == NET_SERVER)
+    if (g_networkMode == NET_SERVER && !nnbots::local)
     {
         // A web page cannot take connections: the web build only joins.
         LOG_F(ERROR, "The web build cannot host a match; it can join one (?join=<address>).");

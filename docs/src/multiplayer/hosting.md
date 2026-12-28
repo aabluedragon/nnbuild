@@ -2,7 +2,8 @@
 
 This page explains how to host a match that you also play in. To run a server
 that only hosts, read [Running a dedicated server](dedicated-server.md)
-afterwards. It builds on this page.
+afterwards. For local games or hosting with computer players, see
+[Playing with bots](bots.md).
 
 The page describes the Duke Nukem 3D family (Duke Nukem 3D, Duke Nukem 3D:
 World Tour, NAM, NAPALM, World War II GI and Ion Fury). The last section,

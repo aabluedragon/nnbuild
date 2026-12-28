@@ -221,26 +221,6 @@ static char Sync_GameSettings(void)
 }
 #endif
 
-#if BOT_DEBUG == 1
-static char Sync_Bots(void)
-{
-    unsigned short crc = 0;
-
-    for (int32_t ALL_PLAYERS(i))
-    {
-        updatecrc(crc, botAI[i].cycleCount);
-        updatecrc(crc, botAI[i].moveCount);
-        updatecrc(crc, botAI[i].goalPos.x);
-        updatecrc(crc, botAI[i].goalPos.y);
-        updatecrc(crc, botAI[i].goalPos.z);
-        updatecrc(crc, botAI[i].goalSprite);
-        updatecrc(crc, botAI[i].goalWall);
-        updatecrc(crc, botAI[i].rand);
-    }
-
-    return ((char)crc & 255);
-}
-#endif
 
 // This must not exceed MAX_SYNC_TYPES
 static SyncType_t syncType[] = {
@@ -253,9 +233,6 @@ static SyncType_t syncType[] = {
     DEFINE_SYNCFUNC(Sync_Map),
 #if 0
     DEFINE_SYNCFUNC(Sync_GameSettings),
-#endif
-#if BOT_DEBUG == 1
-    DEFINE_SYNCFUNC(Sync_Bots),
 #endif
 };
 #define NUM_SYNC_TYPES (int32_t)(sizeof(syncType) / sizeof(syncType[0]))

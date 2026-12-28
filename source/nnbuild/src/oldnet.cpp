@@ -1,6 +1,7 @@
 #define OLDNET_CPP_
 
 #include "duke3d.h"
+#include "nnbbots.h"
 #include "conlabels.h"
 #include "crc32.h"
 #include "grpscan.h"
@@ -1250,7 +1251,7 @@ void Net_MasterCheckTimeouts(void)
 
     for (int32_t i = 0; i < numplayers; i++)
     {
-        if (i == myconnectindex || !g_player[i].connected)
+        if (i == myconnectindex || !g_player[i].connected || nnbots::controls(i))
             continue;
         // A player in a web browser whose connection has ended (the tab was
         // closed, say) is let go at once, like a native player who quits.
@@ -1861,20 +1862,16 @@ void Net_HandleInput(int rows)
 
     g_player[myconnectindex].movefifoend++;
 
-#if 0
-    if (ud.multimode > 1 && (myconnectindex == connecthead))
-    {
-        for (ALL_PLAYERS(i))
+    // Make each command exactly once, before the master assembles the
+    // authoritative row. Prediction, playback and clients consume that row.
+    if (myconnectindex == connecthead && g_nnbDemoMode != NNB_DEMOMODE_PLAY)
+        for (i = 1; i <= nnbots::count; ++i)
         {
-            if (g_player[i].isBot)
-            {
-                nsyn = &inputfifo[g_player[i].movefifoend & (MOVEFIFOSIZ - 1)][i];
-                DukeBot_GetInput(i, nsyn);
-                g_player[i].movefifoend++;
-            }
+            if (!g_player[i].connected || !g_player[i].isBot) continue;
+            int const tick = g_player[myconnectindex].movefifoend - 1;
+            DukeBot_GetInput(i, &inputfifo[tick & (MOVEFIFOSIZ-1)][i]);
+            g_player[i].movefifoend = tick + 1;
         }
-    }
-#endif
 
     if (numplayers < 2)
         return;
@@ -2412,7 +2409,7 @@ static void Net_ParsePackets_(void)
                 uint8_t const level = NNB_Get8(&r), volume = NNB_Get8(&r), skill = NNB_Get8(&r);
                 uint8_t const coop = NNB_Get8(&r), warp = NNB_Get8(&r), fraglimit = NNB_Get8(&r);
                 uint8_t const multimode = NNB_Get8(&r), playerai = NNB_Get8(&r);
-                uint32_t const dmflags = NNB_Get32(&r), nameSeed = NNB_Get32(&r);
+                uint32_t const dmflags = NNB_Get32(&r), bots = NNB_Get32(&r);
                 uint16_t const mask = NNB_Get16(&r);
                 uint8_t const async = NNB_Get8(&r), dedicated = NNB_Get8(&r);
                 uint8_t const rotation = NNB_Get8(&r), lateJoin = NNB_Get8(&r);
@@ -2430,9 +2427,10 @@ static void Net_ParsePackets_(void)
                 ud.multimode            = multimode;
                 ud.playerai             = playerai;
                 ud.m_dmflags            = (int32_t)dmflags;
-                botNameSeed             = (int32_t)nameSeed;
 
                 Net_ApplyConnectedMask(mask);
+                if (playerai && (bots >> 24) == 0xb0)
+                    DukeBot_Profiles(bots & mask, (bots >> 16) & 3, dedicated);
                 Net_RebuildConnectList();
                 g_netAsyncMode = async;
                 g_netServerDedicated = dedicated;
@@ -3444,7 +3442,6 @@ void Net_ApplyConnectedMask(uint16_t mask)
         if (g_player[i].connected)
         {
             G_MaybeAllocPlayer(i);
-            g_player[i].isBot = 0;
         }
     }
 }
@@ -4644,7 +4641,9 @@ void Net_AheadInput(int playerNum, input_t *out)
     int32_t const tick = movefifoplc;
     auto const &pl = g_player[playerNum];
     bool const own = playerNum == myconnectindex;
-    if ((own && g_nnbAhead != 1) || tick >= pl.movefifoend || pl.isBot)
+    // The host queues bot commands just like any other player's. Reuse
+    // those already received, including while predicting a local shot.
+    if ((own && g_nnbAhead != 1) || tick >= pl.movefifoend)
     {
         *out = {};
         return;
@@ -5192,7 +5191,8 @@ static int32_t Net_BuildInitialSettings(void)
     NNB_Put8(&w, ud.multimode);
     NNB_Put8(&w, ud.playerai);
     NNB_Put32(&w, ud.m_dmflags);
-    NNB_Put32(&w, botNameSeed);
+    // Reuse the former random bot name seed. Older hosts sent Unix time.
+    NNB_Put32(&w, nnbots::count ? 0xb0000000u | ((ud.team & 3) << 16) | nnbots::mask() : 0);
     NNB_Put16(&w, Net_ConnectedMask());
     NNB_Put8(&w, g_netAsyncMode);
 
@@ -6161,7 +6161,7 @@ struct DukeBarrier
         uint32_t mask = 0;
         for (int32_t i = connecthead; i >= 0; i = connectpoint2[i])
             mask |= 1u << i;
-        return mask;
+        return mask & ~nnbots::mask();
     }
 
     void send(int p, int32_t)

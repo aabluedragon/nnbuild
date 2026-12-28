@@ -113,6 +113,15 @@ game's own menu.
 The multiplayer of this runtime is new code written for NNBuild. It uses the
 same `-net` syntax as Duke Nukem 3D and holds up to 8 players.
 
+Use `--match dm` for Deathmatch (the default), `--match tdm` for Team
+Deathmatch, or `--match coop` for Cooperative. Team Deathmatch assigns
+alternating slots to teams A and B. Teammates are protected from friendly
+fire. In Cooperative, picking up a key gives it to the whole party.
+
+For a local game with two [bots](../multiplayer/bots.md) on your side, run
+`nnbuild --game exhumed --match coop --bots 2`. When hosting, put both
+options before `-net`.
+
 ```sh
 # Host a 2-player game on UDP port 23513
 nnbuild --game exhumed --skip-menu -name Host -net /p23513 /n0:2

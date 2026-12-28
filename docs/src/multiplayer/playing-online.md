@@ -653,11 +653,12 @@ the player and back, in milliseconds. The host's row says `HOST` there.
 | --- | --- |
 | Deathmatch (Dukematch, WangBang, Bloodbath, Redneckmatch) | Frags, deaths, and the nemesis: the player who has killed this one most often, `Themself!` if this player died by their own hand more often, or `Nobody` |
 | Co-operative | Health and armor, and what the game keeps for each player: kills and deaths and the items carried (Duke Nukem 3D, Redneck Rampage), or the secrets found (Shadow Warrior). A line under the list shows the kills and secrets of the whole team where the game counts them for the team (Shadow Warrior, Blood). |
-| Exhumed | Score and health. Exhumed has one kind of network match. |
+| Exhumed | Score and health. In Team Deathmatch, the letter beside each name shows the team. |
 
 - A server that does not play (a dedicated server, or a host started with
   `--headless`) is not in the list.
 - Free slots that nobody has taken yet are not in the list.
+- Computer players show `BOT` in the ping column.
 - A player who left keeps their row and last score, marked `LEFT` or `N/A`
   in the ping column.
 - In single player the key does nothing.
@@ -683,6 +684,7 @@ means the code of that runtime does not contain the feature.
 
 | Feature | Duke Nukem 3D family | Shadow Warrior | Blood | Redneck Rampage | Exhumed |
 | --- | --- | --- | --- | --- | --- |
+| [Bots](bots.md) | Yes | Yes | Yes | Yes | Yes |
 | Server list in the game | **JOIN GAME** | **Multiplayer → Browse Servers** | **Multiplayer → Browse Servers** | **Multiplayer → Join Game** | **Multiplayer** |
 | Join by address at launch | `--net /n0 <address>` | `--net /n0 <address>` | `--client <host>`, with `--port <port>` if needed | `--connect <address>` | `--net /n0 <address>` |
 | Join the first match on a lobby with `--joinlobby <lobby>` | No | Yes | Yes | Yes | Yes |

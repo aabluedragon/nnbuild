@@ -101,6 +101,12 @@
     <ClCompile Include="..\..\source\build\src\nnbdemofeed.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\source\build\src\nnbbrain.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="..\..\source\build\src\nnbbots.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\source\build\src\nnbdemofiles.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

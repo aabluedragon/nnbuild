@@ -5738,6 +5738,24 @@ HandleWeaponAutoSwitch(PLAYERp pp, int Weapon)
         DamageData[Weapon].Init(pp);
 }
 
+// DoGet and bot navigation must agree on which pickups are
+// interchangeable. A red key and a red card both open red locks.
+int SW_KeyIndex(int id)
+{
+    switch (id)
+    {
+        case RED_CARD: case RED_KEY: return 0;
+        case BLUE_CARD: case BLUE_KEY: return 1;
+        case GREEN_CARD: case GREEN_KEY: return 2;
+        case YELLOW_CARD: case YELLOW_KEY: return 3;
+        case GOLD_SKELKEY: return 4;
+        case SILVER_SKELKEY: return 5;
+        case BRONZE_SKELKEY: return 6;
+        case RED_SKELKEY: return 7;
+        default: return -1;
+    }
+}
+
 #define ITEMFLASHAMT  kPickupFlashAmount
 #define ITEMFLASHCLR  kPickupFlashColor
 int
@@ -5746,7 +5764,7 @@ DoGet(short SpriteNum)
     USERp u = User[SpriteNum], pu;
     SPRITEp sp = User[SpriteNum]->SpriteP;
     PLAYERp pp;
-    short pnum, key_num;
+    short pnum;
     int dist, a,b,c;
     void InitWeaponRocket(PLAYERp);
     void InitWeaponUzi(PLAYERp);
@@ -5813,42 +5831,11 @@ DoGet(short SpriteNum)
             continue;
         }
 
-        switch (u->ID)
+        int const key_num = SW_KeyIndex(u->ID);
+        if (key_num >= 0)
         {
-        //
-        // Keys
-        //
-        case RED_CARD:
-        case RED_KEY:
-            key_num = 0;
-            goto KeyMain;
-        case BLUE_CARD:
-        case BLUE_KEY:
-            key_num = 1;
-            goto KeyMain;
-        case GREEN_CARD:
-        case GREEN_KEY:
-            key_num = 2;
-            goto KeyMain;
-        case YELLOW_CARD:
-        case YELLOW_KEY:
-            key_num = 3;
-            goto KeyMain;
-        case GOLD_SKELKEY:
-            key_num = 4;
-            goto KeyMain;
-        case SILVER_SKELKEY:
-            key_num = 5;
-            goto KeyMain;
-        case BRONZE_SKELKEY:
-            key_num = 6;
-            goto KeyMain;
-        case RED_SKELKEY:
-            key_num = 7;
-KeyMain:
-
             if (pp->HasKey[key_num])
-                break;
+                continue;
 
             PutStringInfo(Player+pnum, KeyMsg[key_num]);
 
@@ -5858,13 +5845,17 @@ KeyMain:
                 PlaySound(DIGI_KEY, &sp->x, &sp->y, &sp->z, v3df_dontpan);
             PlayerUpdateKeys(pp);
 
-            // don't kill keys in coop
-            if (gNet.MultiGameType == MULTI_GAME_COOPERATIVE)
+            // Don't kill keys in co-op.
+            if (gNet.MultiGameType != MULTI_GAME_COOPERATIVE)
+            {
+                KillSprite(SpriteNum);
                 break;
+            }
+            continue;
+        }
 
-            KillSprite(SpriteNum);
-            break;
-
+        switch (u->ID)
+        {
         case ICON_ARMOR:
             if (pp->Armor < InventoryDecls[InvDecl_Kevlar].amount)
             {

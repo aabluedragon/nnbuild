@@ -66,6 +66,7 @@ Things required to make savegames work:
 #include "lists.h"
 #include "network.h"
 #include "ai.h"
+#include "nnbbots.h"
 #include "netargs.h"   // NNBuild: unified multiplayer command-line flags
 #include "latejoin.h"  // NNBuild: joining a match that is already running
 #include "nnbjs.h"
@@ -190,7 +191,6 @@ int Fog = FALSE;
 int FogColor;
 SWBOOL PreCaching = TRUE;
 int GodMode = FALSE;
-SWBOOL BotMode = FALSE;
 short Skill = 2;
 short TotalKillable;
 
@@ -304,8 +304,6 @@ uint8_t DebugPrintColor = 255;
 int krandcount;
 
 /// L O C A L   P R O T O T Y P E S /////////////////////////////////////////////////////////
-void BOT_DeleteAllBots(void);
-void BotPlayerInsert(PLAYERp pp);
 void SybexScreen(void);
 void TenScreen(void);
 void DosScreen(void);
@@ -19855,14 +19853,14 @@ InitGame(int32_t argc, char const * const * argv)
     // usermap) now that everyone is connected but before the level loads, so a
     // client that lacks a mod downloads+mounts it first. mmulti is reliable, so
     // the bytes land before the shared level load reads them.
-    if (numplayers > 1 && myconnectindex == connecthead)
+    if (numplayers > 1 + nnbots::count && myconnectindex == connecthead)
     {
         if (SW_NetLateJoinEnabled())
         {
             // (Somebody who has connected and is not one of the players yet
             // gets them when it is taken in.)
             for (i = connectpoint2[connecthead]; i >= 0; i = connectpoint2[i])
-                Net_SendGameFiles(i);
+                if (!nnbots::controls(i)) Net_SendGameFiles(i);
         }
         else
             Net_SendGameFiles(-1);
@@ -19882,10 +19880,7 @@ InitGame(int32_t argc, char const * const * argv)
         // The table of kills at the end of a level has a row for every place.
         OrigCommPlayers = numplayers;
         CommEnabled = TRUE;
-        if (!BotMode)
-            gNet.MultiGameType = MULTI_GAME_COMMBAT;
-        else
-            gNet.MultiGameType = MULTI_GAME_AI_BOTS;
+        gNet.MultiGameType = MULTI_GAME_COMMBAT;
 
 #if 0 //def NET_MODE_MASTER_SLAVE
         if (!NetModeOverride)
@@ -20656,7 +20651,7 @@ InitLevel(void)
 
 #if DEBUG
     // fake Multi-player game setup
-    if (FakeMultiNumPlayers && !BotMode)
+    if (FakeMultiNumPlayers)
     {
         uint8_t i;
 
@@ -20670,21 +20665,6 @@ InitLevel(void)
         }
     }
 #endif
-
-    // Put in the BOTS if called for
-    if (FakeMultiNumPlayers && BotMode)
-    {
-        uint8_t i;
-
-        // insert all needed players except the first one - its already tere
-        for (i = 0; i < FakeMultiNumPlayers; i++)
-        {
-            BotPlayerInsert(Player);
-            // reset control back to 1st player
-            myconnectindex = 0;
-            screenpeek = 0;
-        }
-    }
 
     QueueReset();
     PreMapCombineFloors();
@@ -21989,9 +21969,6 @@ StatScreen(PLAYERp mpp)
 #define STAT_TABLE_X (STAT_START_X + SM_SIZ(15))
 #define STAT_TABLE_XOFF SM_SIZ(6)
 
-    // No stats in bot games
-    //if (BotMode) return;
-
     ResetPalette(mpp);
     COVER_SetReverb(0); // Reset reverb
     StopSound();
@@ -22638,6 +22615,9 @@ void InitRunLevel(void)
     InitNetPlayerOptions();
 
     // Initialize Game part of network code (When ready2send != 0)
+    // Joining players rebase the input queues too. Only a new level
+    // should erase map knowledge and the bot's current route.
+    if (nnbots::count) nnbots::reset();
     InitNetVars();
 
     PlayLevelSong();
@@ -22677,12 +22657,25 @@ static void PublishDueInputs()
     auto batch = NNB_InputBatch(now, (uint32_t)ototalclock + synctics, synctics, 120);
     if (client && batch.restart)
         ototalclock = now - synctics;
+    bool const botHost = nnbots::count && CommEnabled && myconnectindex == connecthead && Net_Async();
+    if (botHost && batch.restart) batch.rows = 120 / (4*synctics);
     while (ready2send && !SW_NetFrozen() && totalclock >= ototalclock + synctics &&
-           (!client || batch.rows > 0))
+           ((!client && !botHost) || batch.rows > 0))
     {
         UpdateInputs(client ? batch.rows : 1);
-        if (client && --batch.rows > 0 && !SW_NetFrozen() && !ExitLevel && !QuitFlag)
-            PredictAdvance();  // getinput resolves the next movement relative to this heading
+        if ((client || botHost) && --batch.rows > 0 && !SW_NetFrozen() && !ExitLevel && !QuitFlag)
+        {
+            if (client)
+                PredictAdvance();  // resolve movement relative to the next heading
+            else
+            {
+                // A slow frame can owe several ticks. Let the bots see
+                // the result of each input before deciding again, or
+                // they repeat turns and switch presses from a stale view.
+                MoveLoop();
+                if (ExitLevel || QuitFlag) break;
+            }
+        }
     }
 }
 
@@ -22908,7 +22901,7 @@ void CommandLineHelp(char const * const * /*argv*/)
     char *str;
     int strl;
 
-    strl = 30 + 70 + sizeof(NNB_NETARGS_HELP);
+    strl = 30 + 70 + sizeof(NNB_BOTARGS_HELP NNB_NETARGS_HELP);
     for (i=0; i < (int)SIZ(cli_arg); i++)
         if (cli_arg[i].arg_fmt && (!SW_SHAREWARE || (!cli_arg[i].notshareware && SW_SHAREWARE)))
             strl += strlen(cli_arg[i].arg_fmt) + 1 + strlen(cli_arg[i].arg_descr) + 1;
@@ -22917,7 +22910,7 @@ void CommandLineHelp(char const * const * /*argv*/)
     if (str)
     {
         strcpy(str,"Usage: sw [options]\n");
-        strcat(str,"options:  ('/' may be used instead of '-', <> text is optional)\n\n");
+        strcat(str,"options:  ('/' may be used instead of '-', <> text is optional)\n\n" NNB_BOTARGS_HELP);
         for (i=0; i < (int)SIZ(cli_arg); i++)
         {
             if (cli_arg[i].arg_fmt && (!SW_SHAREWARE || (!cli_arg[i].notshareware && SW_SHAREWARE)))
@@ -22939,6 +22932,7 @@ void CommandLineHelp(char const * const * /*argv*/)
 // dispatches here for Shadow Warrior.
 int32_t SW_app_main(int32_t argc, char const * const * argv)
 {
+    if (!nnbots::prepare(nnbots::Wang, argc, argv)) return 1;
     SW_CaptureMenuLaunch(argc, argv);
     int i;
     extern int MovesPerPacket;
@@ -23420,23 +23414,7 @@ int32_t SW_app_main(int32_t argc, char const * const * argv)
                 gNet.MultiGameType = MULTI_GAME_COMMBAT;
             }
         }
-        else
-        /* bots suck, bye bye!
-        #ifndef SW_SHAREWARE
-                if (memcmp(argv[cnt], "-bots", 5) == 0)
-            {
-            if (strlen(argv[cnt]) > 5)
-                {
-                FakeMultiNumPlayers = atoi(&argv[cnt][5]);
-                LOG_F(INFO, "Adding %d BOT(s) to the game!", FakeMultiNumPlayers);
-                gNet.MultiGameType = MULTI_GAME_AI_BOTS;
-                BotMode = TRUE;
-                }
-            }
-        else
-        #endif
-        */
-        if (Bstrncasecmp(arg, "nometers", 8) == 0)
+        else if (Bstrncasecmp(arg, "nometers", 8) == 0)
         {
             NoMeters = TRUE;
         }
@@ -23660,37 +23638,6 @@ ManualPlayerInsert(PLAYERp pp)
 
         // If IsAI = TRUE, new player will be a bot
         Player[myconnectindex].IsAI = FALSE;
-
-        numplayers++;
-    }
-
-}
-
-void
-BotPlayerInsert(PLAYERp pp)
-{
-    PLAYERp npp = Player + numplayers;
-
-    if (numplayers < MAX_SW_PLAYERS)
-    {
-        connectpoint2[numplayers - 1] = numplayers;
-        connectpoint2[numplayers] = -1;
-
-        npp->posx = pp->posx;
-        npp->posy = pp->posy;
-        npp->posz = pp->posz-Z(100);
-        npp->q16ang = pp->q16ang;
-        npp->cursectnum = pp->cursectnum;
-
-        //myconnectindex = numplayers;
-        //screenpeek = numplayers;
-
-        sprintf(Player[numplayers].PlayerName,"BOT %d",numplayers+1);
-
-        Player[numplayers].movefifoend = Player[0].movefifoend;
-
-        // If IsAI = TRUE, new player will be a bot
-        Player[numplayers].IsAI = TRUE;
 
         numplayers++;
     }

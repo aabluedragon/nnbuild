@@ -9997,25 +9997,30 @@ void A_PlayAlertSound(int spriteNum)
 
 int A_CheckSwitchTile(int spriteNum)
 {
+    return A_CheckSwitchTileNum(PN(spriteNum));
+}
+
+int A_CheckSwitchTileNum(int tileNum)
+{
     // picnum 0 would oob in the switch below,
 
-    if (PN(spriteNum) <= 0)
+    if (tileNum <= 0)
         return 0;
 
     // MULTISWITCH has 4 states so deal with it separately,
     // ACCESSSWITCH and ACCESSSWITCH2 are only active in one state so deal with
     // them separately.
 
-    if ((PN(spriteNum) >= MULTISWITCH && PN(spriteNum) <= MULTISWITCH + 3) || (PN(spriteNum) == ACCESSSWITCH || PN(spriteNum) == ACCESSSWITCH2))
+    if ((tileNum >= MULTISWITCH && tileNum <= MULTISWITCH + 3) || (tileNum == ACCESSSWITCH || tileNum == ACCESSSWITCH2))
         return 1;
 
-    if (RRRA && PN(spriteNum) >= MULTISWITCH2 && PN(spriteNum) <= MULTISWITCH2 + 3)
+    if (RRRA && tileNum >= MULTISWITCH2 && tileNum <= MULTISWITCH2 + 3)
         return 1;
 
     // Loop to catch both states of switches.
     for (bssize_t j=1; j>=0; j--)
     {
-        switch (DYNAMICTILEMAP(PN(spriteNum)-j))
+        switch (DYNAMICTILEMAP(tileNum-j))
         {
         case RRTILE8464__STATICRR:
             if (RRRA) return 1;

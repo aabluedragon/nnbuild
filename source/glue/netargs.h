@@ -44,8 +44,11 @@ extern int g_nnbStateKb;                  // mmulti.cpp: --statekb (0: not given
 extern int g_nnbNoLagComp;                // mmulti.cpp: --nolagcomp
 extern int g_nnbZeroPing;                 // mmulti.cpp: --zeroping (1 unless turned off)
 
-// One help blurb, printed by every game's -help so the flags are discoverable and
-// documented in exactly one place.
+// Also included by Duke and PowerSlave in their game-specific help.
+#define NNB_BOTARGS_HELP \
+"  --bots <N>                    add N computer players locally or on the host\n" \
+"  --match dm|tdm|coop           deathmatch, team deathmatch or cooperative\n"
+
 #define NNB_NETARGS_HELP \
 "\nMultiplayer (NNBuild):\n" \
 "  --advertise / -ad <master>    host a server and register it with a masterserver\n" \

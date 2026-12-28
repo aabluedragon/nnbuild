@@ -240,9 +240,10 @@ static const char *G_CommandLineOptionTextValue(const char *option, const char *
 static void G_ShowParameterHelp(void)
 {
     const char* s = "Usage: " APPBASENAME " [files] [options]\n"
-        "Example: " APPBASENAME " -q4 -a -m -tx -map nukeland.map\n\n"
+        "Example: " APPBASENAME " --bots 3 -m -tx -map nukeland.map\n\n"
         "Files can be *.grp/zip/con/def/js/ts\n"
         "\n"
+        NNB_BOTARGS_HELP
         "-allowvisibility\tAllows visibility adjustment in multiplayer."
         "\n"
         "-cfg [file.cfg]\tUse an alternate configuration file\n"
@@ -351,7 +352,6 @@ static void G_ShowDebugHelp(void)
 {
     const char* s = "Usage: " APPBASENAME " [files] [options]\n"
         "\n"
-        "-a\t\tUse fake player AI (fake multiplayer only)\n"
         "-cachesize #\tSets cache size, in Kb\n"
         "-fNUM\t\tSend fewer packets in multiplayer (1, 2, 4) (deprecated)\n"
         "-game_dir [dir]\tDuke3d_w32 compatibility option, see -j\n"
@@ -361,7 +361,6 @@ static void G_ShowDebugHelp(void)
         "-noautoload\tDisable loading content from autoload dir\n"
         "-nologo\t\tSkip the logo anim\n"
         "-ns/-nm\t\tDisable sound or music\n"
-        "-q#\t\tFake multiplayer with # (2-8) players\n"
         "-stun\t\tUse UDP hole punching for multiplayer connections\n"
         "-unstable   \tForce EDuke32 to execute unsafe CON commands (and crash)\n"
         "-w\t\tShow coordinates\n"
@@ -1038,7 +1037,7 @@ void G_CheckCommandLine(int argc, char const* const* argv)
             {
                 static const struct { const char *lng; char shrt; } aliases[] = {
                     { "level", 'l' }, { "volume", 'v' }, { "episode", 'v' }, { "skill", 's' }, { "coop", 'c' },
-                    { "players", 'q' }, { "respawn", 't' }, { "weapons", 'u' }, { "def", 'h' },
+                    { "respawn", 't' }, { "weapons", 'u' }, { "def", 'h' },
                     { "path", 'j' }, { "demo", 'd' },
                 };
                 const char *option = c + 1;
@@ -1062,11 +1061,6 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                 c++;
                 switch (*c)
                 {
-                    case 'a':
-                    case 'A':
-                        ud.playerai = 1;
-                        LOG_F(INFO, "Other player AI.");
-                        break;
                     case 'c':
                     case 'C':
                         c++;
@@ -1153,18 +1147,6 @@ void G_CheckCommandLine(int argc, char const* const* argv)
                             Bexit(-1);
                         }
                         break;
-                    case 'q':
-                    case 'Q':
-                    {
-                        LOG_F(INFO, "Fake multiplayer mode.");
-
-                        if (*(++c) == 0) ud.multimode = 1;
-                        else ud.multimode = atoi(c) % (MAXPLAYERS + 1);
-
-                        //ud.m_coop = ud.coop = 0;
-                        M_DMFLAGS_SET(DMFLAG_MARKERS | DMFLAG_RESPAWNITEMS | DMFLAG_RESPAWNINVENTORY, true);
-                        break;
-                    }
                     case 'r':
                     case 'R':
                         break;   // (recording a demo: gameselect.cpp)

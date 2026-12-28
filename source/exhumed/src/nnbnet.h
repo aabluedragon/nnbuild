@@ -52,6 +52,9 @@ extern int g_exItemsRespawn;                   // the match's choice (the host's
 // <firstnet> is the argv index of the first mmulti token, 0 for none.
 void ExNet_Connect(int argc, char const * const *argv, int firstnet);
 char const *ExNet_CustomMapTitle(int number);
+bool ExNet_Coop();
+bool ExNet_Teams();
+bool ExNet_Allies(int a, int b);
 int  ExNet_Enabled(void);                      // nonzero once >1 player is connected
 int  ExNet_IsServer(void);                     // this machine is the mmulti master
 void ExNet_SendGameFiles(int slot, int level); // host: stream files, then identify the selected level
@@ -151,7 +154,7 @@ void ExNet_ScriptPacket(int from, int command, const char *text);
 // ---- player list (Show_Scoreboard; HUD only, never simulated) ---------------
 enum { EXNET_SCORE_NONE = 0, EXNET_SCORE_PLAYING, EXNET_SCORE_HOST, EXNET_SCORE_LEFT };
 int  ExNet_ScorePlayerState(int player);   // EXNET_SCORE_*: whether, and how, to list a game player
-int  ExNet_ScorePing(int player);          // milliseconds, as the host measured; -1 if not known
+int  ExNet_ScorePing(int player);          // milliseconds, as the host measured; -1 if unknown, -2 for a bot
 int  ExNet_ScoreHostHeadless(void);        // the host has no window and does not play
 
 // ---- a host that only watches (simulated: the same on every machine) --------

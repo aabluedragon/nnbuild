@@ -28,6 +28,7 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 
 #include "duke3d.h"
 #include "nnboverhead.h"
+#include "nnbbots.h"
 #include "nnbhudtext.h"
 #include "nnblift.h"
 #include "viewtrace.h"
@@ -10450,7 +10451,12 @@ static void G_DrawFrame()
     if (VOLUMEONE)
     {
         if (ud.show_help == 0 && g_showShareware > 0 && (ud.gm & MODE_MENU) == 0)
-            rotatesprite((320 - 50) << 16, 9 << 16, 65536L, 0, BETAVERSION, 0, 0, 2 + 8 + 16 + 128, 0, 0, xdim - 1, ydim - 1);
+        {
+            // Keep the shareware notice clear of the player names and scores.
+            int const margin = hud_fragbarstyle == 2 && ud.multimode > 1 && ud.screen_size > 0 &&
+                               GTFLAGS(GAMETYPE_FRAGBAR) ? NNB_FRAG_MARGIN : 0;
+            rotatesprite((320 - 50 - margin) << 16, 9 << 16, 65536L, 0, BETAVERSION, 0, 0, 2 + 8 + 16 + 128, 0, 0, xdim - 1, ydim - 1);
+        }
     }
     if (drawDetailLogMs)
     {
@@ -10703,13 +10709,11 @@ static bool G_BeginMultiplayer()
     {
         LOG_F(INFO, "Multiplayer initialized.");
 
-        // Init real players, making sure they aren't set as bots. Allows player/bot mix.
-        // With late joining, only mmulti-connected slots start as present; the
-        // master's INIT_SETTINGS carries the authoritative roster to clients.
-        for (int32_t i = 1; i < numplayers; i++)
+        // A bot owns a playing slot but will never have a network peer.
+        for (int i = 1; i < numplayers; i++)
         {
             G_MaybeAllocPlayer(i);
-            g_player[i].connected = myconnectindex == connecthead ? mmulti_slotconnected(i) : 1;
+            g_player[i].connected = myconnectindex != connecthead || mmulti_slotconnected(i) || nnbots::controls(i);
             g_player[i].isBot = 0;
         }
 
@@ -10732,7 +10736,11 @@ bool G_InitMultiplayer()
     if (myconnectindex == connecthead)
         g_netServerDedicated = networkmode >= 0 && g_netServerConsole;
 
-    botNameSeed = time(0);
+    if (myconnectindex == connecthead)
+    {
+        ud.playerai = nnbots::count > 0;
+        DukeBot_Profiles(nnbots::mask(), ud.team, g_netServerDedicated);
+    }
     Net_SendPlayerName();
     if (numplayers > 1)
     {
@@ -10781,21 +10789,6 @@ bool G_InitMultiplayer()
         }
     }
 
-    // Fill in base stats for bots. To-do: Move some of this into the bot init code.
-    int32_t teamToggle = 1;
-    for (int32_t i = numplayers; i < ud.multimode; i++)
-    {
-        Bsprintf(g_player[i].user_name, "PLAYER %d", i + 1);
-
-        G_MaybeAllocPlayer(i);
-        g_player[i].connected = 1;
-        g_player[i].isBot = 1;
-        g_player[i].ps->team = g_player[i].pteam = teamToggle;
-        g_player[i].ps->weaponswitch = 3;
-        g_player[i].ps->auto_aim = 0;
-        teamToggle = (!teamToggle);
-    }
-
     DukeBot_ResetAll();
 
     if (ud.multimode > 1)
@@ -10832,6 +10825,7 @@ static void G_PredictLocalInputs()
 // gameselect.cpp), which dispatches here for Duke3D.
 int Duke_app_main(int32_t argc, char const* const* argv)
 {
+    if (!nnbots::prepare(nnbots::Duke, argc, argv)) return 1;
     for (int i = 1; i < argc; ++i)
         if (!Bstrcmp(argv[i], "--editor-mcp"))
             return MapEditor_RunMcp(argc - i - 1, argv + i + 1);
@@ -12298,9 +12292,6 @@ static int G_DoMoveThings_(void)
             continue;
         }
         auto newInputs = &inputfifo[INPUTFIFO_CURTICK][i];
-        if (g_player[i].isBot && g_nnbDemoMode != NNB_DEMOMODE_PLAY)
-            DukeBot_GetInput(i, newInputs);
-
         *g_player[i].inputBits = *newInputs;
     }
     if (!g_nnbAhead)

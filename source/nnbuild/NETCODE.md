@@ -595,6 +595,24 @@ and forward again (`tests/sw/prediction.sh duke` with `PR_JITTER=25`: from
   Input FIFO: `inputfifo[MOVEFIFOSIZ][MAXPLAYERS]`,
   `movefifoplc/movefifosendplc/movefifoend`.
 
+### Host-controlled players
+
+`--bots N` reserves slots 1 through N for the match. Slot 0 remains the
+playing host or dedicated coordinator. Only the host sets `nnbots::count`.
+The shared code in `source/build/src/nnbbrain.cpp` reads a view of the
+current level and produces controls. Each game's input code converts them
+into the same rows a person could send. Bot decisions use a separate random
+sequence. Replays, joining clients and resimulations use the original rows
+without running the decision code again.
+
+Include bots in the active roster, scoring, snapshots and input history.
+Exclude them from admission, peer timeouts and acknowledgement masks with
+`nnbots::controls(slot)` or `nnbots::mask()`. A bot cannot acknowledge a
+level change or a freeze. The bot count in the ping table is for display
+only. A level change resets navigation and aim with `nnbots::reset()`.
+Disconnecting ends ownership with `nnbots::leave()`. See the
+[bot match checks](../../tests/bots/README.md) for reproduction commands.
+
 ### Async in detail (`source/glue/nnbasync.h`, every game)
 
 The shared rules live in `nnbasync.h`; each game wires them into its own

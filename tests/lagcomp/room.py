@@ -6,6 +6,8 @@ the middle of the room.
 
 Usage: room.py <file.map> [--wall|--card|--rr|--launch|--pickup|--rr-pickup|--subway|--rr-subway|--lift|--rr-lift|--fury-lift|--exhumed-lift|--sw-lift|--swing|--rr-swing|--fury-pit|--fury-shots|--fury-glass]
        room.py <file.map> [--contact|--rr-contact|--sw-contact|--exhumed-contact|--exhumed-fire|--exhumed-berries|--exhumed-stairs|--exhumed-cobra|--exhumed-wheel]
+       room.py <file.map> [--bot-close|--bot-far|--bot-supply|--bot-ally|--bot-airstrike|--bot-garand|--bot-colts|--bot-eye|--bot-boost|--rr-bot-boost|--bot-holo]
+       room.py <file.map> [--bot-escort|--rr-bot-escort|--exhumed-bot-escort|--blood-bot-escort] [--obstacles|--lift|--locked]
 The wall variant faces every player at a short, unobstructed section of
 wall and leaves the starting pistol equipped for the impact replay check.
 The card variant puts a blue access switch in front of each start.
@@ -31,11 +33,20 @@ exhumed_fire = sys.argv[2:] == ["--exhumed-fire"]
 exhumed_cobra = sys.argv[2:] == ["--exhumed-cobra"]
 exhumed_wheel = sys.argv[2:] == ["--exhumed-wheel"]
 exhumed_berries = sys.argv[2:] == ["--exhumed-berries"]
-contact = fury_shots or exhumed_fire or exhumed_cobra or exhumed_wheel or exhumed_berries or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
+obstacles = sys.argv[3:] == ["--obstacles"] and sys.argv[2].endswith("bot-escort")
+lift = sys.argv[3:] == ["--lift"] and sys.argv[2].endswith("bot-escort")
+locked = sys.argv[3:] == ["--locked"] and sys.argv[2] in ("--exhumed-bot-escort", "--blood-bot-escort")
+if obstacles or lift or locked:
+    sys.argv.pop()
+bot_close = sys.argv[2:] == ["--bot-close"]
+bot_far = sys.argv[2:] == ["--bot-far"]
+bot_eye = sys.argv[2:] == ["--bot-eye"]
+bot_boost = sys.argv[2:] in (["--bot-boost"], ["--rr-bot-boost"], ["--bot-holo"])
+contact = bot_boost or bot_eye or bot_close or bot_far or fury_shots or exhumed_fire or exhumed_cobra or exhumed_wheel or exhumed_berries or sys.argv[2:] in (["--contact"], ["--rr-contact"], ["--sw-contact"], ["--exhumed-contact"])
 pit = sys.argv[2:] == ["--fury-pit"]
 wall_test = card_test or contact or pit or sys.argv[2:] == ["--wall"]
 pickup = sys.argv[2:] in (["--pickup"], ["--rr-pickup"])
-rr_test = sys.argv[2:] in (["--rr"], ["--rr-pickup"], ["--rr-subway"], ["--rr-swing"], ["--rr-lift"], ["--rr-contact"])
+rr_test = sys.argv[2:] in (["--rr"], ["--rr-pickup"], ["--rr-subway"], ["--rr-swing"], ["--rr-lift"], ["--rr-contact"], ["--rr-bot-boost"], ["--rr-bot-escort"])
 subway = sys.argv[2:] in (["--subway"], ["--rr-subway"])
 swing = sys.argv[2:] in (["--swing"], ["--rr-swing"])
 launch = sys.argv[2:] == ["--launch"]
@@ -45,6 +56,8 @@ if pickup or launch:
 elif wall_test:
     HALF = 10000
     STARTS = [(-7000, 0), (7000, 0)] if contact else [(6200, y) for y in (-6900, -2300, 2300, 6900)]
+    if bot_close:
+        STARTS = [(-420, 0), (420, 0)]
     if fury_shots:
         # The opening weapon can miss above the target at this distance,
         # even when the client's speculative ray passes through a player.
@@ -63,12 +76,12 @@ FLOOR, CEILING, WALL = 0, -(160 << 8), 0
 if rr_test:
     APLAYER, WALL = 3845, 1851
 
-def sector(start=0, count=4, extra=-1, floor=FLOOR, lotag=0):
+def sector(start=0, count=4, extra=-1, floor=FLOOR, lotag=0, ceiling=None, hitag=0):
     # wallptr, wallnum, ceilingz, floorz, ceilingstat, floorstat,
     # ceilingpicnum, ceilingheinum, ceilingshade, ceilingpal, ceilingxpan, ceilingypan,
     # floorpicnum, floorheinum, floorshade, floorpal, floorxpan, floorypan,
     # visibility, filler, lotag, hitag, extra
-    return struct.pack("<hhiihhhhbBBBhhbBBBBBhhh", start, count, CEILING, floor, 0, 0, WALL, 0, 0, 0, 0, 0, WALL, 0, 0, 0, 0, 0, 0, 0, lotag, 0, extra)
+    return struct.pack("<hhiihhhhbBBBhhbBBBBBhhh", start, count, CEILING if ceiling is None else ceiling, floor, 0, 0, WALL, 0, 0, 0, 0, 0, WALL, 0, 0, 0, 0, 0, 0, 0, lotag, hitag, extra)
 
 def wall(x, y, point2, other=-1, sect=-1):
     # x, y, point2, nextwall, nextsector, cstat, picnum, overpicnum, shade, pal,
@@ -79,6 +92,138 @@ def sprite(x, y, picnum, ang=0, sect=0, lotag=0, z=FLOOR, hitag=0):
     # x, y, z, cstat, picnum, shade, pal, clipdist, filler, xrepeat, yrepeat,
     # xoffset, yoffset, sectnum, statnum, ang, owner, xvel, yvel, zvel, lotag, hitag, extra
     return struct.pack("<iiihhbBBBBBbbhhhhhhhhhh", x, y, z, 0, picnum, 0, 0, 32, 0, 32, 32, 0, 0, sect, 0, ang, -1, 0, 0, 0, lotag, hitag, -1)
+
+if sys.argv[2:] in (["--bot-escort"], ["--rr-bot-escort"], ["--exhumed-bot-escort"], ["--blood-bot-escort"]):
+    # The host stands beyond a blind corner. The bot must turn the
+    # corner, find the host and stop without crowding them.
+    passage = [(1500, -1500), (14000, -1500), (14000, 1500), (1500, 1500)]
+    if obstacles:
+        # Keep both barriers inside one sector. Merely aiming for
+        # the next sector or the leader cannot get through this room.
+        passage = [(1500, -1500), (1500, -4200), (4300, -4200), (4300, 3240), (5400, 3240),
+                   (5400, -4200), (14000, -4200), (14000, 4200), (8900, 4200), (8900, -3240),
+                   (7800, -3240), (7800, 4200), (1500, 4200), (1500, 1500)]
+    rooms = [passage, [(-1500, -1500), (1500, -1500), (1500, 1500), (-1500, 1500)],
+             [(-1500, 1500), (1500, 1500), (1500, 13000), (-1500, 13000)]]
+    if locked:
+        # Put the key well to the side of the direct route to the door.
+        rooms[2][-1:] = [(-7000, 13000), (-7000, 1500)]
+    n = len(passage)
+    pairs = {n-1: (n+1, 1), n+1: (n-1, 0), n+2: (n+4, 2), n+4: (n+2, 1)}
+    sectors, walls = [], []
+    for corners in rooms:
+        start = len(walls)
+        # Start downstairs with the elevator parked upstairs. Call it,
+        # ride up and turn right to disembark in the host's passage.
+        if locked and len(sectors) == 1:
+            if sys.argv[2] == "--blood-bot-escort":
+                # Z-Motion ceiling door with skull key and Wallpush.
+                bits = (10 << 84) | (1 << 183) | (1 << 191)
+                stops = struct.pack("<iiii", 0, CEILING, 0, 0)
+                sectors.append(sector(start, len(corners), extra=1, ceiling=0, lotag=600) +
+                               bits.to_bytes(28, "little") + stops + bytes(16))
+            else:
+                # Power key, press to raise the ceiling.
+                sectors.append(sector(start, len(corners), ceiling=0, lotag=4001, hitag=1001))
+        elif lift and len(sectors) == 1:
+            if sys.argv[2] == "--blood-bot-escort":
+                # Z-Motion. Both stops are usable with Push (inside)
+                # and Wallpush (outside). Each trip takes 2 seconds.
+                bits = (20 << 84) | (1 << 186) | (1 << 191) | (20 << 194)
+                stops = struct.pack("<iiii", CEILING, CEILING+(96 << 8), 0, 96 << 8)
+                sectors.append(sector(start, len(corners), extra=1, lotag=600) +
+                               bits.to_bytes(28, "little") + stops + bytes(16))
+            elif sys.argv[2] == "--exhumed-bot-escort":
+                sectors.append(sector(start, len(corners), lotag=1013))  # automatic
+            else:
+                sectors.append(sector(start, len(corners), extra=384, lotag=18))
+        elif lift and len(sectors) == 2:
+            sectors.append(sector(start, len(corners), floor=96 << 8))
+        else:
+            sectors.append(sector(start, len(corners)))
+        for k, (x, y) in enumerate(corners):
+            link, other = pairs.get(start+k, (-1, -1))
+            walls.append(wall(x, y, start + (k+1)%len(corners), link, other))
+    if sys.argv[2] == "--blood-bot-escort":
+        import zlib
+        # Blood 6.3, the same fields as blood_room.py. Type 1 is the
+        # co-op start. The extended sprite names the player in data1.
+        starts = []
+        for n in range(8):
+            start = (sprite(0, 11000, 0, ang=1536, sect=2, lotag=1, z=96 << 8 if lift else FLOOR)
+                     if n == 1 else sprite(12500, 0, 0, lotag=1))
+            starts.append(start[:-2] + struct.pack("<h16xh38x", 1, n))
+        if locked:
+            key = bytearray(sprite(-5600, 9000, 0, sect=2, lotag=100))
+            struct.pack_into("<h", key, 26, 3)  # kStatItem
+            starts.append(key[:-2] + struct.pack("<h", 1) + bytes(56))
+        out = b"BLM\x1a" + struct.pack("<hiiihhhiibihhhh", 0x0603, 12500, 0, FLOOR, 0, 0, 0, 0, 0, 0, 1,
+                                       len(sectors), len(walls), len(starts), 0)
+        out += b"".join(sectors + walls + starts)
+        out += struct.pack("<I", zlib.crc32(out))
+    else:
+        if sys.argv[2] == "--exhumed-bot-escort":
+            starts = [sprite(12500, 0, 0, lotag=62),
+                      sprite(0, 11000, 0, ang=1536, sect=2, lotag=62, z=96 << 8 if lift else FLOOR)]
+            if locked:
+                starts.append(sprite(-5600, 9000, 0, sect=2, lotag=45))
+        else:
+            starts = [sprite(0, 11000, APLAYER, ang=1536, sect=2, lotag=1, z=96 << 8 if lift else FLOOR)]
+        out = struct.pack("<iiiihh", 7, 12500, 0, FLOOR - (40 << 8), 0, 0)
+        for group in (sectors, walls, starts):
+            out += struct.pack("<H", len(group)) + b"".join(group)
+    open(sys.argv[1], "wb").write(out)
+    sys.exit(0)
+
+if sys.argv[2:] in (["--bot-ally"], ["--bot-airstrike"], ["--bot-garand"], ["--bot-colts"]):
+    spawn = -620 if sys.argv[2] in ("--bot-garand", "--bot-colts") else 0
+    out = struct.pack("<iiiihhH", 7, spawn, 0, FLOOR - ((40 if sys.argv[2] == "--bot-ally" else 38) << 8), 0, 0, 1) + sector()
+    if sys.argv[2] == "--bot-ally":
+        # TDM. Stand beside the enemy in a narrow hall, with our teammate
+        # looking down the hall at both of us. Give the teammate an RPG.
+        corners = [(-9700, -920), (1450, -920), (1450, 920), (-9700, 920)]
+        starts = [sprite(-6400, 0, APLAYER), sprite(1200, 0, APLAYER, ang=1024),
+                  sprite(-6400, 0, 23), sprite(-6400, 0, 44)]
+    else:
+        corners = [(-10000, -10000), (10000, -10000), (10000, 10000), (-10000, 10000)]
+        if sys.argv[2] == "--bot-airstrike":
+            # In NAM and WWII GI, tile 51 drops vertically and explodes.
+            starts = [sprite(0, 0, APLAYER), sprite(0, 0, APLAYER), sprite(2000, 0, 51, z=-39000)]
+        else:
+            # WWII GI. At this range the Colts are safe, the Garand is not.
+            pickup = 25 if sys.argv[2] == "--bot-garand" else 36
+            starts = []
+            for i, x in enumerate((-620, 620)):
+                starts.extend([sprite(x, 0, APLAYER, ang=i*1024), sprite(x, 0, pickup)])
+    walls = [wall(x, y, (i+1)%4) for i, (x, y) in enumerate(corners)]
+    for group in (walls, starts):
+        out += struct.pack("<H", len(group)) + b"".join(group)
+    open(sys.argv[1], "wb").write(out)
+    sys.exit(0)
+
+if sys.argv[2:] == ["--bot-supply"]:
+    # A row of floor seams separates each player from a shotgun.
+    # Both starts have line of sight to the opponent and their weapon.
+    ys = [-5600, 1700, 1880, 2060, 2240, 5600]
+    rooms = len(ys) - 1
+    out = struct.pack("<iiiihhH", 7, -3800, 0, FLOOR - (40 << 8), 0, 0, rooms)
+    walls = []
+    for i, (top, bottom) in enumerate(zip(ys, ys[1:])):
+        out += sector(i * 4)
+        corners = [(-7000, top), (7000, top), (7000, bottom), (-7000, bottom)]
+        links = {}
+        if i > 0:
+            links[0] = (i*4 - 2, i - 1)
+        if i + 1 < rooms:
+            links[2] = (i*4 + 4, i + 1)
+        for k, (x, y) in enumerate(corners):
+            walls.append(wall(x, y, i*4 + (k+1)%4, *links.get(k, ())))
+    sprites = [sprite(-3800, 0, APLAYER), sprite(3800, 0, APLAYER, ang=1024),
+               sprite(-3800, 4000, 28, sect=rooms-1), sprite(3800, 4000, 28, sect=rooms-1)]
+    out += struct.pack("<H", len(walls)) + b"".join(walls)
+    out += struct.pack("<H", len(sprites)) + b"".join(sprites)
+    open(sys.argv[1], "wb").write(out)
+    sys.exit(0)
 
 if sys.argv[2:] == ["--exhumed-stairs"]:
     # A straight run up and back down. Cross it in both directions
@@ -205,6 +350,14 @@ for n, (x, y) in enumerate(STARTS):
     if contact:
         if sys.argv[2] == "--sw-contact":
             sprites.append(sprite(x, y, 2307, ang=n * 1024, lotag=n, hitag=42))  # ST1, multiplayer start
+        elif bot_eye:
+            sprites.append(sprite(x, y, 0, ang=n * 1024, lotag=62))
+            if n == 1:
+                # The Unseen Eye needs 400 magic. Each Essence adds 100.
+                sprites.append(sprite(x, y, 0, lotag=21))
+                # One of the four lies off the direct route to the enemy.
+                sprites.extend(sprite(x, y, 3502, lotag=49) for _ in range(3))
+                sprites.append(sprite(x - 900, y - 1940, 3502, lotag=49))
         elif exhumed_wheel:
             # Add two guns to the starting sword so direction matters.
             sprites += [sprite(x, y, 0, lotag=tag) for tag in (62, 28, 29)]
@@ -225,6 +378,14 @@ for n, (x, y) in enumerate(STARTS):
                             sprite(x, y, 771, lotag=18), sprite(x, y, 3502, lotag=49)]
         else:
             sprites.append(sprite(x, y, APLAYER, ang=n * 1024))
+            # The last pickup initially equips the wrong gun for
+            # this distance. Let the bot decide to switch for itself.
+            if bot_boost:
+                sprites.append(sprite(x, y, 1348 if sys.argv[2] == "--bot-holo" else 55))
+            if bot_close:
+                sprites.extend(sprite(x, y, tile) for tile in (22, 28, 23, 44, 49))
+            if bot_far:
+                sprites.extend(sprite(x, y, tile) for tile in (23, 28, 44, 49))
         continue
     sprites.append(sprite(x, y, APLAYER, ang=0 if wall_test or launch or pickup else (n * 512 + 256) & 2047))
     if pickup:

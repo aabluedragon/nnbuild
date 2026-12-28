@@ -25,6 +25,7 @@
 - [Playing online](multiplayer/playing-online.md)
 - [Players in a web browser](multiplayer/web-players.md)
 - [Demos and live streaming](multiplayer/demos.md)
+- [Playing with bots](multiplayer/bots.md)
 - [Hosting a match](multiplayer/hosting.md)
 - [Dedicated server](multiplayer/dedicated-server.md)
 - [Server administration](multiplayer/server-admin.md)

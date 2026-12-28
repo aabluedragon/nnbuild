@@ -34,6 +34,7 @@ Prepared for public release: 03/28/2005 - Charlie Wiederhold, 3D Realms
 #include "tags.h"
 #include "names2.h"
 #include "network.h"
+#include "nnbbots.h"
 #include "viewtrace.h"
 #include "nnbtimestamp.h"
 #include "panel.h"
@@ -832,11 +833,31 @@ SW_SendMessage(short pnum, const char *text)
 }
 
 
+// Host and clients create the same profiles. In team games, the palette
+// is also the team, so keep it stable across maps and joins.
+static void SW_BotProfiles(uint32_t mask, int hostColor, bool teams, bool dedicated)
+{
+    for (int i = 1; i < numplayers && i < MAX_SW_PLAYERS_REG; ++i)
+    {
+        if (!(mask & (1u << i))) continue;
+        auto &bot = Player[i];
+        // The host runs this slot, so there is no version handshake from it.
+        extern int GameVersion;
+        bot.PlayerVersion = GameVersion;
+        bot.IsAI = TRUE;
+        Bstrncpyz(bot.PlayerName, nnbots::name(i), sizeof(bot.PlayerName));
+        bot.TeamColor = teams ? nnbots::team(i, hostColor, dedicated) : (hostColor+i)&7;
+        if (bot.SpriteP && User[bot.PlayerSprite])
+            User[bot.PlayerSprite]->spal = bot.SpriteP->pal = PALETTE_PLAYER0 + bot.TeamColor;
+    }
+}
+
 void
 InitNetPlayerOptions(void)
 {
     SW_ResetPlayerSkins();
-//    short pnum;
+    if (myconnectindex == connecthead && nnbots::count)
+        SW_BotProfiles(nnbots::mask(), gs.NetColor, gs.NetTeamPlay, SW_ScoreHostHeadless());
     PLAYERp pp = Player + myconnectindex;
 
     // if you don't have a name :(
@@ -861,12 +882,19 @@ void SW_SendPlayerOptions(void)
 {
     if (CommEnabled)
     {
-        uint8_t p[3 + PACKET_NAME_LEN];
+        uint8_t p[6 + PACKET_NAME_LEN];
         nnb_writer_t w = NNB_Writer(p, sizeof(p));
         NNB_Put8(&w, PACKET_TYPE_PLAYER_OPTIONS);
         NNB_Put8(&w, gs.AutoRun);
         NNB_Put8(&w, gs.NetColor);
         NNB_PutText(&w, CommPlayerName, PACKET_NAME_LEN);
+        if (myconnectindex == connecthead && nnbots::count)
+        {
+            NNB_Put16(&w, nnbots::mask());
+            // The host can group 1, 2, 4 or 8 simulation ticks per input.
+            NNB_Put8(&w, (gs.NetTeamPlay ? 1 : 0) | (SW_ScoreHostHeadless() ? 2 : 0) |
+                         ((MovesPerPacket - 1) << 2));
+        }
         netbroadcastpacket(p, w.len);
     }
 }
@@ -1019,7 +1047,7 @@ struct SwBarrier
         uint32_t mask = 0;
         for (int i = connecthead; i >= 0; i = connectpoint2[i])
             mask |= 1u << i;
-        return mask;
+        return mask & ~nnbots::mask();
     }
 
     void send(int p, int32_t)
@@ -1281,9 +1309,12 @@ void ErrorCorrectionQuit(void)
     }
 }
 
+static nnb_ping_t s_swPing;
+
 void
 InitNetVars(void)
 {
+    s_swPing = {};
     short pnum;
     PLAYERp pp;
 
@@ -1547,7 +1578,6 @@ UpdateInputs(int rows)
 {
     int i;
     PLAYERp pp;
-    extern SWBOOL BotMode;
 
     ototalclock += synctics;
 
@@ -1651,27 +1681,21 @@ UpdateInputs(int rows)
     pp->movefifoend++;
     Bmemset(&loc, 0, sizeof(loc));
 
-#if 0
-//  AI Bot stuff
-    if (numplayers > 1)
-    {
-        if (gNet.MultiGameType == MULTI_GAME_AI_BOTS)
+    if (CommEnabled && myconnectindex == connecthead && !NNB_DemoWatched())
+        for (i = 1; i <= nnbots::count; ++i)
         {
-            for (i=connecthead; i>=0; i=connectpoint2[i])
-            {
-                if (i != myconnectindex)
-                {
-                    if (BotMode && Player[i].IsAI == 1) // Skip it if this player is not computer controlled!
-                    {
-                        computergetinput(i,&Player[i].inputfifo[Player[i].movefifoend&(MOVEFIFOSIZ-1)]);
-                        Player[i].movefifoend++;
-                    }
-                }
-            }
+            if (!Net_InStream(i)) continue;
+            auto &bot = Player[i];
+            unsigned const tick = pp->movefifoend - 1;
+            auto &input = bot.inputfifo[tick & (MOVEFIFOSIZ-1)];
+            computergetinput(i, &input);
+            // The receivers repeat this packet over all of its ticks.
+            // Fill the same rows here, including the ones UpdateInputs
+            // skips under -f2, -f4 or -f8.
+            for (int j = 1; j < MovesPerPacket; ++j)
+                bot.inputfifo[(tick+j) & (MOVEFIFOSIZ-1)] = input;
+            bot.movefifoend = tick + MovesPerPacket;
         }
-    }
-// AI Bot stuff
-#endif
 
     if (!CommEnabled)
     {
@@ -1679,12 +1703,7 @@ UpdateInputs(int rows)
         {
             if (i != myconnectindex)
             {
-                if (BotMode && Player[i].IsAI == 1)
-                {
-                    computergetinput(i,&Player[i].inputfifo[Player[i].movefifoend&(MOVEFIFOSIZ-1)]);
-                }
-                else
-                    memset(&Player[i].inputfifo[Player[i].movefifoend & (MOVEFIFOSIZ - 1)], 0, sizeof(Player[i].inputfifo[0]));
+                memset(&Player[i].inputfifo[Player[i].movefifoend & (MOVEFIFOSIZ - 1)], 0, sizeof(Player[i].inputfifo[0]));
                 Player[i].movefifoend++;
             }
         }
@@ -2274,8 +2293,6 @@ void Net_SendGameFiles(int slot)
 // NNBuild: scoreboard ping (glue/nnbscore.h). The host probes every player
 // once a second and passes on the times it measured; nothing here touches the
 // game's state.
-static nnb_ping_t s_swPing;
-
 int SW_ScorePing(int pnum)
 {
     return NNB_PingOf(&s_swPing, pnum);
@@ -2796,6 +2813,14 @@ getpackets(void)
 
             // names
             strcpy(pp->PlayerName, name);
+            if (otherconnectindex == connecthead && NNB_ReadLeft(&r) == 3)
+            {
+                uint32_t mask = NNB_Get16(&r);
+                unsigned flags = NNB_Get8(&r);
+                int const moves = 1 + (flags >> 2);
+                if (moves == 1 || moves == 2 || moves == 4 || moves == 8) MovesPerPacket = moves;
+                SW_BotProfiles(mask, color, flags & 1, flags & 2);
+            }
 
             break;
         }

@@ -148,7 +148,7 @@ int netgetpacket(int *ind, uint8_t* buf);
 
 // NNBuild: ping of each slot and whether the host plays, for the scoreboard
 // (glue/nnbscore.h). Kept apart from the game state.
-int SW_ScorePing(int pnum);        // milliseconds, or -1 if not known
+int SW_ScorePing(int pnum);        // milliseconds, or -1 if unknown, -2 for a bot
 SWBOOL SW_ScoreHostHeadless(void);
 // Whether <pp> is a host that only watches (gNET.HostSpectates).
 SWBOOL PlayerSpectates(struct PLAYERstruct *pp);

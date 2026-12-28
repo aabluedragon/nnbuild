@@ -41,7 +41,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "nnbzeroping.h"
 #include "movementaim.h"
 #include "weapon.h"
-#include "weapon.h"
+#include "actor.h"
+#include "tile.h"
+#include "gameutil.h"
+#include "nnbbots.h"
 #include "netshared.h"       // NNBuild: shared masterserver-client + file-transfer glue
 #include "netshared_enet.h"  // shared enet-transport glue (NAT punch)
 #include <deque>
@@ -610,7 +613,7 @@ void netResetToSinglePlayer(void)
     r_mirrormodemulti = 0;
 }
 
-void netSendPacket(int nDest, char *pBuffer, int nSize)
+static void netSendPacket(int nDest, char *pBuffer, int nSize, int from = -1)
 {
 #ifndef NETCODE_DISABLE
     if (gNetMode == NETWORK_NONE)
@@ -623,7 +626,7 @@ void netSendPacket(int nDest, char *pBuffer, int nSize)
         {
             ENetPacket *pNetPacket = enet_packet_create(NULL, nSize + 1, ENET_PACKET_FLAG_RELIABLE);
             nnb_writer_t w = NNB_Writer(pNetPacket->data, nSize + 1);
-            NNB_Put8(&w, myconnectindex);
+            NNB_Put8(&w, nnbots::controls(from) ? from : myconnectindex);
             NNB_PutBytes(&w, pBuffer, nSize);
             enet_peer_send(gNetPlayerPeer[nDest], BLOOD_ENET_GAME, pNetPacket);
             enet_host_service(gNetENetServer, NULL, 0);
@@ -656,15 +659,16 @@ void netSendPacket(int nDest, char *pBuffer, int nSize)
 #endif
 }
 
-void netSendPacketAll(char *pBuffer, int nSize)
+static void netSendPacketAll(char *pBuffer, int nSize, int from = -1)
 {
     for (int p = connecthead; p >= 0; p = connectpoint2[p])
-        if (p != myconnectindex)
-            netSendPacket(p, pBuffer, nSize);
+        if (p != myconnectindex && !nnbots::controls(p))
+            netSendPacket(p, pBuffer, nSize, from);
 }
 
 void netResetState(void)
 {
+    nnbots::reset();
     s_newGamePending = false;
     s_lastJoinTick = s_lastJoinSlot = -1;
     gNetFifoClock = gFrameClock = totalclock = 0;
@@ -1589,6 +1593,21 @@ void netBroadcastPlayerInfo(int nPlayer)
     NNB_Put8(&w, 251);
     NNB_PutBytes(&w, pProfile, sizeof(PROFILE));
     netSendPacketAll(packet, w.len);
+    if (gNetMode == NETWORK_SERVER)
+        for (int i = 1; i <= nnbots::count; ++i)
+        {
+            PROFILE &bot = gProfile[i];
+            bot = *pProfile;
+            Bstrncpyz(bot.name, nnbots::name(i), sizeof(bot.name));
+            bot.nAutoAim = 0;
+            bot.nTeamPreference = 1+nnbots::team(i, pProfile->nTeamPreference == 2, g_forceHeadless);
+            bot.nColorPreference = 0;
+            gProfileNet[i] = bot;
+            nnb_writer_t profile = NNB_Writer(packet, sizeof(packet));
+            NNB_Put8(&profile, 251);
+            NNB_PutBytes(&profile, &bot, sizeof(bot));
+            netSendPacketAll(packet, profile.len, i);
+        }
 }
 
 // NNBuild: a new name counts at once. The rest of a profile changed during a
@@ -1821,7 +1840,7 @@ struct BloodBarrier
         uint32_t mask = 0;
         for (int p = connecthead; p >= 0; p = connectpoint2[p])
             mask |= 1u << p;
-        return mask;
+        return mask & ~nnbots::mask();
     }
 
     void send(int, int32_t)
@@ -1829,6 +1848,11 @@ struct BloodBarrier
         nnb_writer_t w = NNB_Writer(packet, sizeof(packet));
         NNB_Put8(&w, 250);
         netSendPacketAll(packet, w.len);
+        // Blood uses an all-to-all ready exchange even on a listen server.
+        // The host acknowledges for its local players on the same channel.
+        if (gNetMode == NETWORK_SERVER)
+            for (int i = 1; i <= nnbots::count; ++i)
+                netSendPacketAll(packet, w.len, i);
     }
 
     bool giveUp(int p, uint32_t) { return s_playerGone[p] != 0; }   // a lost player will never answer
@@ -2001,6 +2025,229 @@ static void netSendClientInput(GINPUT input)
     netSendPacket(connecthead, packet, w.len);
 }
 
+static nnbots::Interest bloodBotInterest(int n)
+{
+    using namespace nnbots;
+    auto const &s = sprite[n];
+    int const type = s.type;
+    if (s.statnum == kStatProjectile) return Projectile;
+    // data1 counts down the damaging part of the explosion. A barrel
+    // caught in the fire can detonate after the first blast has faded.
+    if (s.statnum == kStatExplosion && s.extra > 0 && s.extra < kMaxXSprites && xsprite[s.extra].data1)
+        return Blast;
+    if ((s.cstat & 32768) || !s.xrepeat || !s.yrepeat) return Ignore;
+    if (s.statnum == kStatThing)
+    {
+        if (type == kThingWallCrack && s.extra > 0 && s.extra < kMaxXSprites &&
+            xsprite[s.extra].txID && xsprite[s.extra].health && !xsprite[s.extra].locked) return Crack;
+        if (type == kThingTNTBarrel && s.extra > 0 && s.extra < kMaxXSprites && xsprite[s.extra].burnTime)
+            return Blast;
+        if (type == kThingArmedTNTStick || type == kThingArmedTNTBundle ||
+            type == kThingArmedSpray || type == kThingArmedProxBomb || type == kThingArmedRemoteBomb)
+            return Blast;
+    }
+    if (s.statnum == kStatDude && type >= kDudeBase && type < kDudeMax && !IsPlayerSprite(&s) &&
+        type != kDudeInnocent && type != kDudeBurningInnocent &&
+        s.extra > 0 && s.extra < kMaxXSprites && xsprite[s.extra].health > 0) return Enemy;
+    if (s.statnum != kStatItem) return Ignore;
+    if (type >= kItemWeaponBase && type < kItemWeaponMax) return Weapon;
+    if (type >= kItemAmmoBase && type < kItemAmmoMax) return Ammo;
+    if (type >= kItemKeyBase && type < kItemKeyMax) return Key;
+    if (type >= kItemHealthDoctorBag && type <= kItemHealthRedPotion) return Health;
+    if (type == kItemDivingSuit) return Air;
+    if (type >= kItemArmorAsbest && type <= kItemArmorSuper) return Armor;
+    return type >= kItemBase && type < kItemFlagABase ? Powerup : Ignore;
+}
+
+static GINPUT bloodBotInput(int slot)
+{
+    using namespace nnbots;
+    World w = {};
+    w.hz = kTicsPerSec;
+    w.height = 45 << 8;
+    w.jumpHeight = 80 << 8;
+    w.aimThrow = [](int d, int rise, bool throughOpening) {
+        // processTNT reaches full power in two seconds. ThrowBundle
+        // gives the bundle some lift even at a level pitch. Aim lower
+        // at a nearby wall. Stay further back when throwing through
+        // an opening so the arc clears the sill and any chain reaction.
+        int const pitch = clamp(rise*6/(d+1)-10, -20, 12);
+        int const hold = clamp((d+1550)/220, 30, 55);
+        return Throw{throughOpening ? 11300 : 6900, throughOpening ? 12700 : 9600, pitch, hold};
+    };
+    // CheckProximity measures horizontal distance in groups of 16 units.
+    w.blastClearance = (explodeInfo[kExplosionNapalm].radius << 4) + 320;
+    w.rules = gGameOptions.nGameType == kGameTypeCoop ? Cooperative :
+              gGameOptions.nGameType == kGameTypeTeams ? TeamDeathmatch : Deathmatch;
+    w.interest = bloodBotInterest;
+    // The game numbers keys 1..7 and can leave the pickup in place
+    // for other players who still need it.
+    w.card = [](int n) {
+        int const key = sprite[n].type-kItemKeyBase;
+        return (unsigned)key < kItemKeyMax-kItemKeyBase ? 1 << (key+1) : 0;
+    };
+    w.requiredKeys = [](int s) {
+        int const extra = sector[s].extra;
+        if (extra <= 0 || extra >= kMaxXSectors) return 0;
+        auto const &door = xsector[extra];
+        return door.Key && (door.Push || door.Wallpush) &&
+               sector[s].ceilingz == sector[s].floorz ? 1 << door.Key : 0;
+    };
+    w.propRadius = [](int n) {
+        auto const &s = sprite[n];
+        if (s.statnum == kStatExplosion && (unsigned)s.type < kExplodeMax)
+            return explodeInfo[s.type].radius << 4;
+        if (s.type == kThingTNTBarrel) return explodeInfo[kExplosionLarge].radius << 4;
+        return 0;
+    };
+    w.underwater = IsUnderwaterSector;
+    w.door = [](int s) {
+        int const extra = sector[s].extra;
+        if (sector[s].type != kSectorSlideMarked || extra <= 0 || extra >= kMaxXSectors) return NoDoor;
+        auto const &door = xsector[extra];
+        if (door.locked || door.state || door.busy) return NoDoor;
+        // A horizontally sliding door has full headroom even when
+        // closed. Its panel, rather than its sector, may handle Use.
+        if (door.Wallpush) return ManualDoor;
+        if (!door.rxID) return NoDoor;
+        for (int n = headspritesect[s]; n >= 0; n = nextspritesect[n])
+        {
+            int const id = sprite[n].extra;
+            if (id > 0 && id < kMaxXSprites && xsprite[id].Push && !xsprite[id].locked &&
+                xsprite[id].txID == door.rxID && (sprite[n].cstat & 1)) return ManualDoor;
+        }
+        int const end = sector[s].wallptr + sector[s].wallnum;
+        for (int i = sector[s].wallptr; i < end; ++i)
+        {
+            int const id = wall[i].extra;
+            if (id > 0 && id < kMaxXWalls && xwall[id].triggerPush && !xwall[id].locked &&
+                xwall[id].txID == door.rxID) return ManualDoor;
+        }
+        return NoDoor;
+    };
+    w.lift = [](int s) {
+        int const extra = sector[s].extra;
+        if (sector[s].type != kSectorZMotion || extra <= 0 || extra >= kMaxXSectors) return NoLift;
+        auto const &lift = xsector[extra];
+        // ActionScan uses Wallpush from the landing, Push inside.
+        // Doors also use Z-Motion but close the gap at one end.
+        if (lift.locked || !lift.Push || !lift.Wallpush || lift.onFloorZ == lift.offFloorZ ||
+            lift.onFloorZ - lift.onCeilZ < (45 << 8) || lift.offFloorZ - lift.offCeilZ < (45 << 8)) return NoLift;
+        return ManualLift;
+    };
+    w.danger = [](int s) {
+        // An open, dry room-over-room floor (e.g. the crypt) has a
+        // perfectly walkable floorz but drops anyone standing on it.
+        int const link = gUpperLink[s];
+        if ((unsigned)link < kMaxSprites && sprite[link].type == kMarkerUpStack) return true;
+        if (tileGetSurfType(s, 0x4000) == kSurfLava) return true;
+        int const extra = sector[s].extra;
+        if (extra <= 0 || extra >= kMaxXSectors) return false;
+        // A sliding door can still have a wide portal when its two
+        // panels are already closing. Brake outside or clear the doorway
+        // before the gap becomes narrower than the player's clip radius.
+        auto const &door = xsector[extra];
+        if (sector[s].type == kSectorSlideMarked && door.state && door.busy < 65536) return true;
+#ifdef NOONE_EXTENSIONS
+        if (gModernMap && sector[s].type == kSectorDamage && !xsector[extra].state) return false;
+#endif
+        return sector[s].type == kSectorDamage || xsector[extra].damageType > 0;
+    };
+    for (int i = connecthead; i >= 0; i = connectpoint2[i])
+    {
+        auto const &p = gPlayer[i];
+        if (playerIsSpectator(i) || !p.pSprite || !p.pXSprite || (unsigned)p.nSprite >= kMaxSprites)
+            continue;
+        auto &a = w.players[i];
+        a.sprite = p.nSprite;
+        a.angle = fix16_to_int(p.q16ang);
+        a.eyeZ = p.zView;
+        a.health = (p.pXSprite->health + 15) >> 4;
+        a.team = p.teamId;
+        a.human = !controls(i);
+        a.firing = p.weaponTimer > 0 && p.curWeapon != kWeaponPitchfork;
+        // A visible muzzle flash gives away a shadow even without Beast Vision.
+        a.cloaked = !p.flashEffect && powerupCheck(&gPlayer[i], kPwUpShadowCloak) &&
+                    !powerupCheck(&gPlayer[slot], kPwUpBeastVision);
+        if (i != slot) continue;
+        for (int k = 1; k < (int)ARRAY_SIZE(p.hasKey); ++k)
+            if (p.hasKey[k]) a.keys |= 1 << k;
+        a.healing = p.packSlots[kPackMedKit].curAmount > 0;
+        if (p.packSlots[kPackBeastVision].curAmount && !p.packSlots[kPackBeastVision].isActive)
+            a.combatItem = kPackBeastVision;
+        if (p.hasWeapon[kWeaponTNT] && p.ammoCount[5] > 0)
+        {
+            a.demolition = kWeaponTNT;
+            a.primed = p.curWeapon == kWeaponTNT && p.weaponState == 3 && !p.weaponTimer;
+        }
+        a.armor = p.armor[0] >> 4;
+        a.swimming = p.posture == kPostureSwim;
+        if (p.isUnderwater && !p.packSlots[kPackDivingSuit].curAmount) a.air = p.underwaterTime / kTicsPerFrame;
+        switch (p.curWeapon)
+        {
+            case kWeaponPitchfork: case kWeaponBeast: a.style = Melee; break;
+            case kWeaponTommy: case kWeaponTesla: a.style = Automatic; break;
+            case kWeaponShotgun: a.style = Shotgun; break;
+            case kWeaponFlare: case kWeaponLifeLeech: a.style = Missile; a.speed = 700; break;
+            case kWeaponNapalm:
+                a.style = Explosive;
+                a.launchDelay = 3; // the firing QAV calls FireNapalm after the windup
+                a.speed = missileInfo[kMissileFireballNapalm-kMissileBase].velocity >> 12;
+                if (gGameOptions.bNapalmFalloff && !VanillaMode())
+                    a.speed += (a.speed >> 4) + (a.speed >> 5);
+                break;
+            case kWeaponTNT: case kWeaponProxyTNT: case kWeaponRemoteTNT:
+                a.style = Explosive; a.speed = 320; break;
+        }
+        // Ammo slots differ from weapon numbers. Use the same item table as
+        // the pickup code, including the shareware loadout.
+        struct Choice { int weapon, pickup; };
+        static Choice const priority[] = {
+            {kWeaponTommy, kItemWeaponTommygun}, {kWeaponShotgun, kItemWeaponSawedoff},
+            {kWeaponTesla, kItemWeaponTeslaCannon}, {kWeaponNapalm, kItemWeaponNapalmLauncher},
+            {kWeaponFlare, kItemWeaponFlarePistol}
+        };
+        bool upgrade = p.curWeapon == kWeaponPitchfork || p.curWeapon == kWeaponFlare;
+        for (auto k : priority)
+        {
+            int const ammo = gWeaponItemData[k.pickup-kItemWeaponBase].ammoType;
+            if (!p.hasWeapon[k.weapon] || (unsigned)ammo >= ARRAY_SIZE(p.ammoCount) || !p.ammoCount[ammo]) continue;
+            if (upgrade)
+            {
+                if (p.curWeapon != k.weapon) a.upgrade = k.weapon;
+                upgrade = false;
+            }
+            if (k.weapon == kWeaponShotgun && k.weapon != p.curWeapon) a.shortWeapon = k.weapon;
+            if (k.weapon == kWeaponNapalm && k.weapon != p.curWeapon)
+            {
+                a.longWeapon = k.weapon;
+                a.longExplosive = true;
+            }
+            if (k.weapon != kWeaponNapalm && a.close < 0) a.close = k.weapon;
+        }
+        if (a.close < 0) a.close = kWeaponPitchfork;
+        if (a.primed) a.upgrade = a.close;
+        a.upgradeExplosive = a.upgrade == kWeaponNapalm;
+    }
+
+    auto const c = think(w, slot);
+    GINPUT in = {};
+    in.forward = c.forward*2;
+    in.strafe = -c.right*2;
+    in.syncFlags.run = c.forward || c.right;
+    in.q16turn = fix16_from_int(c.turn);
+    int const delta = c.pitch - fix16_to_int(gPlayer[slot].q16horiz);
+    in.q16mlook = fix16_from_int(clamp(delta, -12, 12))/4;
+    in.keyFlags.action = c.use;
+    in.buttonFlags.jump = c.jump;
+    in.buttonFlags.crouch = c.crouch;
+    in.buttonFlags.shoot = c.fire;
+    in.useFlags.useMedKit = c.heal;
+    in.useFlags.useBeastVision = c.item == kPackBeastVision;
+    if (c.weapon >= 0) in.newWeapon = c.weapon;
+    return in;
+}
+
 void netGetInput(GINPUT const &sample, int rows)
 {
     if (numplayers > 1)
@@ -2064,6 +2311,13 @@ void netGetInput(GINPUT const &sample, int rows)
         }
         return;
     }
+    if (gNetMode == NETWORK_SERVER && !BL_DemoWatching())
+        for (int p = 1; p <= nnbots::count; ++p)
+        {
+            int const tick = gNetFifoHead[myconnectindex] - 1;
+            gFifoInput[tick&255][p] = bloodBotInput(p);
+            gNetFifoHead[p] = tick+1;
+        }
     for (int p = connecthead; p >= 0; p = connectpoint2[p])
         if (p != myconnectindex)
             NNB_LagNote(&gNetLag, p, gNetFifoHead[myconnectindex]-1-gNetFifoHead[p]);
@@ -4027,6 +4281,7 @@ static void netPostEPacket(ENetPacket *pEPacket);
 
 void netInitialize(bool bConsole)
 {
+    s_scorePing = {};
     NNB_ResetSkins();
     netDeinitialize();
     // The state of the match a newcomer receives is the same bytes from a
@@ -4052,7 +4307,7 @@ void netInitialize(bool bConsole)
         return;
     }
 #ifdef __EMSCRIPTEN__
-    if (gNetMode == NETWORK_SERVER)
+    if (gNetMode == NETWORK_SERVER && !nnbots::local)
     {
         // A web page cannot take connections: the web build only joins.
         LOG_F(ERROR, "The web build cannot host a match; it can join one (?join=<address>).");
@@ -4068,7 +4323,7 @@ void netInitialize(bool bConsole)
         gNetENetAddress = {};
         gNetENetAddress.host = ENET_HOST_ANY;
         gNetENetAddress.port = gNetPort;
-        gNetENetServer = enet_host_create(&gNetENetAddress, 2 * kMaxPlayers + 2, BLOOD_ENET_CHANNEL_MAX, 0, 0);
+        gNetENetServer = enet_host_create(nnbots::local ? nullptr : &gNetENetAddress, 2 * kMaxPlayers + 2, BLOOD_ENET_CHANNEL_MAX, 0, 0);
         if (!gNetENetServer)
         {
             LOG_F(ERROR, "An error occurred while trying to create an ENet server host.");
@@ -4076,13 +4331,16 @@ void netInitialize(bool bConsole)
             netResetToSinglePlayer();
             return;
         }
-        enet_webnet_attach(gNetENetServer);   // NNBuild: players in web browsers (NETCODE.md §7d)
+        if (!nnbots::local) enet_webnet_attach(gNetENetServer);   // NNBuild: players in web browsers (NETCODE.md §7d)
 
         numplayers = 1;
         // NNBuild: -server gives the player slots. A host that lets players into a
         // running match does not wait until they are all taken: --startnow waits
         // for nobody, --latejoin for one other player.
         gNetPlayers = min(gNetPlayers, kMaxHumanPlayers + (g_forceHeadless != 0));
+        nnbots::limit(gNetPlayers);
+        numplayers += nnbots::count;
+        if (nnbots::count) gPacketMode = PACKETMODE_1;
         gNetMaxPlayers = gNetPlayers;
         memset(&s_heard, 0, sizeof(s_heard));
         s_heardCheck = 0;
@@ -4137,7 +4395,7 @@ void netInitialize(bool bConsole)
                     netPeerSetTimeout(event.peer);
                     for (int i = 1; i < kMaxPlayers; i++)
                     {
-                        if (gNetPlayerPeer[i] == NULL)
+                        if (!nnbots::controls(i) && gNetPlayerPeer[i] == NULL)
                         {
                             gNetPlayerPeer[i] = event.peer;
                             numplayers++;
@@ -4492,6 +4750,7 @@ void netDeinitialize(void)
             NNB_SpectatorReset();
             enet_webnet_detach();
             enet_host_destroy(gNetENetServer);
+            nnbots::leave();
         }
         else if (gNetENetClient)
         {
