@@ -8,6 +8,18 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Multiplayer movement stays smoother when a server correction arrives
+  near a door or corner. The camera follows a clear path while you aim.
+- The web client filters sudden cursor jumps during a steady turn and
+  keeps the surrounding mouse movement, even after a slow frame.
+- In every game, **Player Setup** now has a **One-liners** switch below
+  **Skin**. Turn it off to mute player quips and taunts on your device.
+  Pain, exertion and death sounds still play. The game saves your choice.
+  You can also use `cl_oneliners 0` or `cl_oneliners 1` in the console.
+- This release remains compatible with 1.0.95 multiplayer servers.
+
+## Also in 1.0.95
+
 - Play as one of 75 built-in enemies and characters across the supported
   games. The Skin menu and `listskins` show only choices with the required
   artwork in your edition. Shadow Warrior has nine choices in shareware
