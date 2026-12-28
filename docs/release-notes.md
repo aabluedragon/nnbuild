@@ -8,6 +8,27 @@ before 1.0.0, and every later release contains everything they had.
 
 ## New in this release
 
+- Play as one of 75 built-in enemies and characters across the supported
+  games. The Skin menu and `listskins` show only choices with the required
+  artwork in your edition. Shadow Warrior has nine choices in shareware
+  and fifteen in the full game. Try `skin Babe` or `skin "Girl Ninja"`.
+- Other players see your character move, crouch, attack and fall. Players
+  keep their usual hitboxes, weapons and abilities. Characters without
+  dedicated poses use their closest available artwork.
+- Custom skin packs can include voice recordings and turn one-liners off.
+  The editable skin template includes instructions. The server can disable
+  imported art and voices while keeping the built-in choices available.
+- Start a local match with `--bots 3` or add bots to a hosted match.
+  Bots play Deathmatch, Team Deathmatch and Cooperative games. The host
+  controls their movement, aiming, equipment and objectives.
+- Turning while moving is smoother in multiplayer. Horizontal and vertical
+  mouse movement are tracked separately, including at low report rates.
+  Browser games also handle late display refreshes more smoothly.
+- Use 1.0.95 on both the host and the clients for the new bot modes,
+  character choices and custom voices.
+
+## Also in 1.0.94
+
 - Slow mouse turns are smoother in multiplayer, especially when strafing
   right while aiming left or strafing left while aiming right. The camera
   spreads each small movement across frames without changing where you
