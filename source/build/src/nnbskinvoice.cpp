@@ -332,11 +332,13 @@ static Clip *select(Pack &pack, int slot, Cue cue, char const *original)
 nnb_skinvoice_t NNB_SkinVoice(int index, int slot, NNB_SkinCue cue, char const *original)
 {
     using namespace nnbvoice;
-    if (index <= 0 || index > NNB_SKIN_MAX || (unsigned)slot >= NNB_MAX_SLOTS || cue == Cue::Other)
+    if ((unsigned)index > NNB_SKIN_MAX || (unsigned)slot >= NNB_MAX_SLOTS || cue == Cue::Other)
         return {};
+    // Pack zero is the game's own voice. The listener's setting also
+    // applies when a server disallows packs or a remote skin is missing.
     Pack &pack = packs[index];
     static bool const trace = getenv("NNB_SKINLOG") != nullptr;
-    if (cue == Cue::OneLiner && !pack.oneLiners)
+    if (cue == Cue::OneLiner && (!nnb_playerOneLiners || !pack.oneLiners))
     {
         if (trace) LOG_F(INFO, "Skin voice: slot %d, one-liner muted", slot);
         return {nullptr, 0, 0, true};

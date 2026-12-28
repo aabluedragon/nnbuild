@@ -2481,14 +2481,13 @@ void M_DisplayMenus(void)
                     "Team",
                     "-",
                     "Skin",
+                    "One-liners",
                     "-",
                     "Auto aim",
                     "Mouse aim",
                     "-",
-                    "-",
                     "Switch weapons on pickup",
                     "Switch weapons when empty",
-                    "-",
                     "-",
                     "Multiplayer macros",
                     "-",
@@ -2607,24 +2606,30 @@ void M_DisplayMenus(void)
                         }
 
                         case 4:
+                            if (x == io)
+                                nnb_playerOneLiners = !nnb_playerOneLiners;
+                            modval(0, 1, &nnb_playerOneLiners, 1, probey == io);
+                            break;
+
+                        case 5:
                             i = ud.config.AutoAim;
                             if (x == io)
                                 ud.config.AutoAim = (ud.config.AutoAim == 2) ? 0 : ud.config.AutoAim + 1;
-                            modval(0, 2, (int *)&ud.config.AutoAim, 1, probey == 4);
+                            modval(0, 2, (int *)&ud.config.AutoAim, 1, probey == 5);
                             if (ud.config.AutoAim != i)
                                 G_UpdatePlayerFromMenu();
                             break;
 
-                        case 5:
+                        case 6:
                             i = ud.mouseaiming;
                             if (x == io)
                                 ud.mouseaiming = !ud.mouseaiming;
-                            modval(0, 1, (int *)&ud.mouseaiming, 1, probey == 5);
+                            modval(0, 1, (int *)&ud.mouseaiming, 1, probey == 6);
                             if (ud.mouseaiming != i)
                                 G_UpdatePlayerFromMenu();
                             break;
 
-                        case 6:
+                        case 7:
                             i = 0;
                             if (ud.weaponswitch & 1)
                             {
@@ -2635,7 +2640,7 @@ void M_DisplayMenus(void)
                             l = i;
                             if (x == io)
                                 i = (i == 2) ? 0 : i + 1;
-                            modval(0, 2, (int32_t *)&i, 1, probey == 6);
+                            modval(0, 2, (int32_t *)&i, 1, probey == 7);
                             if (i != l)
                             {
                                 if (i > 0)
@@ -2652,13 +2657,13 @@ void M_DisplayMenus(void)
                                 G_UpdatePlayerFromMenu();
                             }
                             break;
-                        case 7:
+                        case 8:
                             i = 0;
                             if (ud.weaponswitch & 2)
                                 i = 1;
                             if (x == io)
                                 i = 1 - i;
-                            modval(0, 1, (int *)&i, 1, probey == 7);
+                            modval(0, 1, (int *)&i, 1, probey == 8);
                             if ((ud.weaponswitch & 2 && !i) || (!(ud.weaponswitch & 2) && i))
                             {
                                 ud.weaponswitch ^= 2;
@@ -2666,17 +2671,17 @@ void M_DisplayMenus(void)
                             }
                             break;
 
-                        case 8:
+                        case 9:
                             if (x == io)
                             {
                                 ChangeToMenu(20004);
                             }
                             break;
-                        case 9:
+                        case 10:
                             if (x == io)
                                 NNB_SkinTemplate();
                             break;
-                        case 10:
+                        case 11:
                             if (x == io)
                                 NNB_PickImport(true);
                             break;
@@ -2771,17 +2776,21 @@ void M_DisplayMenus(void)
                             break;
 
                         case 4:
+                            mgametext(d - 50, yy, nnb_playerOneLiners ? "On" : "Off", MENUHIGHLIGHT(io), 2 + 8 + 16);
+                            break;
+
+                        case 5:
                         {
                             const char *s[] = { "Off", "All weapons", "Bullets only" };
                             mgametext(d - 50, yy, s[ud.config.AutoAim], MENUHIGHLIGHT(io), 2 + 8 + 16);
                         }
                         break;
 
-                        case 5:
+                        case 6:
                             mgametext(d - 50, yy, ud.mouseaiming ? "Hold button" : "Toggle on/off", MENUHIGHLIGHT(io), 2 + 8 + 16);
                             break;
 
-                        case 6:
+                        case 7:
                         {
                             const char *s[] = { "Off", "All weapons", "Fav priority" };
                             i = 0;
@@ -2795,7 +2804,7 @@ void M_DisplayMenus(void)
                         }
                         break;
 
-                        case 7:
+                        case 8:
                             mgametext(d + 45, yy, ud.weaponswitch & 2 ? "On" : "Off", MENUHIGHLIGHT(io), 2 + 8 + 16);
                             break;
 
@@ -2824,7 +2833,7 @@ void M_DisplayMenus(void)
                 if (x == -1)
                 {
                     ChangeToMenu(20002);
-                    probey = 8;
+                    probey = 9;
                 }
                 else if (x >= 0 && x <= 9)
                 {

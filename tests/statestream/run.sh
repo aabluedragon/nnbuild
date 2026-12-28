@@ -39,6 +39,7 @@
 #           join with a third client without the pack. Set NNB_TEST_SKIN to
 #           exercise a local .art or .zip pack instead of generated frames.
 #           SKIN_VOICE=on or off tests Duke quips and injury sounds.
+#           SKIN_VOICE=toggle tests the listener setting with a single client.
 #           SKIN_ENEMY="Babe,Ninja" tests a built-in and a live switch with no
 #           installed packs. SKIN_ABSENT="Girl Ninja" checks edition filtering.
 #           SKIN_SECOND=Name tests a different built-in on the observer too.

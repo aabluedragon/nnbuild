@@ -12,6 +12,8 @@ static inline NNB_SkinCue NNB_DukeVoiceCue(int num, int flags, char const *file,
     if (flags & SF_LOOP) return Cue::Other;
     if (fury)
     {
+        // Aftershock separates player quips from other DLC dialogue.
+        if (file && !Bstrncasecmp(file, "sounds_dlc/shelly/oneliners/", 28)) return Cue::OneLiner;
         if (!file || Bstrncasecmp(file, "sounds/shelly/", 14)) return Cue::Other;
         file += 14;
         if (!Bstrncasecmp(file, "death/", 6) || !Bstrncasecmp(file, "pain/hurtfatal", 14)) return Cue::Death;
@@ -23,6 +25,11 @@ static inline NNB_SkinCue NNB_DukeVoiceCue(int num, int flags, char const *file,
     }
     if (num == DUKE_LAND) return Cue::Land;
     if (num == DUKE_SCREAM) return Cue::Fall;
+    // WWII GI reuses difficulty lines as two unflagged kill quips.
+    // Its DUKE_KILLED4 slot (270) contains the soldier's death cry.
+    if (file && ((num == JIBBED_ACTOR5 && !Bstrcasecmp(file, "diff4.voc")) ||
+                 (num == JIBBED_ACTOR6 && !Bstrcasecmp(file, "diff1.voc")))) return Cue::OneLiner;
+    if (num == 270 && file && !Bstrcasecmp(file, "gdideth2.voc")) return Cue::Death;
     if (!(flags & SF_TALK)) return Cue::Other;
     // DUKE_DEAD, BREATHING, EXHALING and LONGTERM_PAIN2..8 are fixed
     // sound numbers in the original CONs. Leonard shares these slots.

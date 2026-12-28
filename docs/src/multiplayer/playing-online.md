@@ -608,6 +608,12 @@ Build ART editors can work directly with the supplied ART and
 
 ### Give a skin a voice
 
+To turn player quips and taunts on or off, use **One-liners** just below
+**Skin** in Player Setup. In PowerSlave you can also get there from
+**Multiplayer**. This changes what you hear from all players, including
+those with the default skin. Pain, exertion and death sounds still play.
+One-liners are on by default. A skin that disables them stays quiet.
+
 1. Open a skin template. In a browser, unzip the downloaded template first.
 2. Add recordings to `sounds/`. For example, use `pain.wav` for taking a hit
    and `oneliner.wav` for a spoken quip. To give an event several takes,

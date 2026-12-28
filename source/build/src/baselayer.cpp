@@ -1038,6 +1038,8 @@ int32_t baselayer_init(void)
         { "r_rotatespriteinterp", "interpolate repeated rotatesprite calls", (void *)&r_rotatespriteinterp, CVAR_BOOL, 0, 1 },
         { "cl_customskin", "Player ART pack or builtin:enemy (listskins shows available names, default restores native art)",
           nnb_customSkin, CVAR_STRING, 0, sizeof(nnb_customSkin) - 1 },
+        { "cl_oneliners", "Play player quips and taunts when the skin allows them",
+          &nnb_playerOneLiners, CVAR_BOOL, 0, 1 },
         { "sv_allow_custom_skins", "allow custom player skins in multiplayer (dedicated server: 0 disables, 1 allows)",
           (void *)&build_allowCustomPlayerSkins, CVAR_BOOL, 0, 1 },
         { "r_voxels","enable/disable automatic sprite->voxel rendering",(void *) &usevoxels, CVAR_BOOL, 0, 1 },

@@ -61,6 +61,7 @@ Multiplayer menu uses.
 | [`listskins`](#custom-player-skins) | Each player | Show built-in choices, installed packs and the current selection. |
 | [`skintemplate`](#custom-player-skins) | Each player | Create and select a new editable player skin. |
 | [`cl_customskin`](#custom-player-skins) | Each player | Choose a local ART pack by name. |
+| [`cl_oneliners`](#custom-player-skins) | Each player | Play or mute player quips and taunts. |
 | [`sv_allow_custom_skins`](#custom-player-skins) | Host | Allow or hide custom player art. |
 | [`skin`](#skin), [`playerskin`](#skin) | Each player | Choose a built-in or custom multiplayer skin. |
 | [`cl_mousesmooth`](#cl_mousesmooth) | Each player | Smooth the mouse. |
@@ -511,6 +512,8 @@ skin Pilot
 skin default
 cl_customskin "My Skin"
 cl_customskin default
+cl_oneliners 0
+cl_oneliners 1
 sv_allow_custom_skins 0
 sv_allow_custom_skins 1
 ```
@@ -522,6 +525,10 @@ new folder or downloads a ZIP in the browser. See the
 Use the displayed name
 without an extension. The host can disable custom art with `0` or allow
 it with `1` (the default). This setting works during a match.
+
+`cl_oneliners 0` mutes player quips and taunts locally. `cl_oneliners 1`
+(the default) plays them when the skin allows it. This is the same
+saved setting as **One-liners** in Player Setup.
 
 ### `skin`
 

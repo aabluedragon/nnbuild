@@ -1492,6 +1492,8 @@ static char const *MEOSN_PLAYER_SKIN[NNB_SKIN_CHOICES];
 static MenuOptionSet_t MEOS_PLAYER_SKIN = MAKE_MENUOPTIONSET( MEOSN_PLAYER_SKIN, NULL, 0x2 );
 static MenuOption_t MEO_PLAYER_SKIN = MAKE_MENUOPTION( &MF_Bluefont, &MEOS_PLAYER_SKIN, &playerPack );
 static MenuEntry_t ME_PLAYER_SKIN = MAKE_MENUENTRY( "Skin", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_PLAYER_SKIN, Option );
+static MenuOption_t MEO_PLAYER_ONELINERS = MAKE_MENUOPTION( &MF_Bluefont, &MEOS_OffOn, &nnb_playerOneLiners );
+static MenuEntry_t ME_PLAYER_ONELINERS = MAKE_MENUENTRY( "One-liners", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_PLAYER_ONELINERS, Option );
 static MenuEntry_t ME_PLAYER_IMPORT = MAKE_MENUENTRY( "Import skin", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_NULL, Link );
 static MenuEntry_t ME_PLAYER_TEMPLATE = MAKE_MENUENTRY( "Create skin", &MF_Bluefont, &MEF_PlayerNarrow, &MEO_NULL, Link );
 static char const *MEOSN_PLAYER_TEAM[] = { "Blue", "Red", "Green", "Gray", };
@@ -1510,6 +1512,7 @@ static MenuEntry_t *MEL_PLAYER[] = {
     &ME_Space4_Bluefont,
     &ME_PLAYER_TEAM,
     &ME_PLAYER_SKIN,
+    &ME_PLAYER_ONELINERS,
     &ME_PLAYER_TEMPLATE,
     &ME_PLAYER_IMPORT,
 #ifndef EDUKE32_SIMPLE_MENU

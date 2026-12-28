@@ -281,6 +281,10 @@ def main():
         if game == "blood":
             host.extend(["-mp_spawnweap", "2"])
     voice = os.getenv("SKIN_VOICE")
+    toggle = voice == "toggle"
+    if toggle:
+        # A vocal pack lets us distinguish listener preferences from voice.ini.
+        voice = "on"
     if voice:
         assert game == "duke" and voice in ("on", "off") and not os.getenv("NNB_TEST_SKIN")
         assert os.getenv("SKIN_SOURCE") != "template"
@@ -359,6 +363,26 @@ endevent
 
         server = start("host", host)
         time.sleep(4)
+        if toggle:
+            # Use the same player and channel throughout. The final phase
+            # switches back to the native voice (pack zero) while muted.
+            assert not blocked and not web and not poses
+            start("player", player, NNB_TESTRESPAWN="1",
+                  NNB_TESTOSD="4:cl_oneliners+0;8:cl_oneliners+1;12:cl_oneliners+0;12:skin+default")
+            muted = wait("player", ">cl_oneliners 0")
+            enabled = wait("player", ">cl_oneliners 1", muted)
+            stock = wait("player", ">skin default", enabled)
+            pos = wait("player", "Skin voice: slot 1, one-liner muted", stock)
+            wait("player", "sound started: 274 ", pos)
+            output = log("player")
+            for section in (output[muted:enabled], output[stock:]):
+                assert "Skin voice: slot 1, one-liner muted" in section
+                assert "sound started: 33 " not in section and "sound started: 274 " in section
+            assert "Skin voice: slot 1, pain, pain.wav" in output[muted:enabled]
+            assert "Skin voice: slot 1, pain, pain.wav" not in output[stock:]
+            assert "Skin voice: slot 1, oneliner, oneliner.wav" in output[enabled:stock]
+            assert "sound started: 33 " in output[enabled:stock]
+            return
         if web:
             return check_web(root, game, enemy, viewer, start, wait)
         if poses:

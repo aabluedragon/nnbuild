@@ -16,6 +16,7 @@ struct nnb_skin_t
 };
 
 extern char nnb_customSkin[NNB_SKIN_NAME];
+extern int32_t nnb_playerOneLiners;
 // Built-in appearances keep the game's native network messages and art.
 // The common selector also handles local packs without sending filenames.
 struct nnb_skinchoices_t

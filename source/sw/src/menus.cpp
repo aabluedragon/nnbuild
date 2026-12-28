@@ -420,6 +420,7 @@ MenuItem playersetup_i[] =
     {DefInert(0, CommPlayerName), OPT_XS + 12, OPT_LINE(2), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefSlider(sldr_playerskin, 0, "Skin"), OPT_XS, OPT_LINE(3), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE, OPT_LINE(3), 0, m_defshade, 0, NULL, NULL, NULL},
+    {DefButton(btn_oneliners, 0, "One-liners"), OPT_XS, OPT_LINE(5), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefSlider(sldr_playercolor, 0, "Color"), OPT_XS, OPT_LINE(6), 1, m_defshade, 0, NULL, NULL, NULL},
     {DefInert(0, NULL), OPT_XSIDE - 38, OPT_LINE(6), 0, m_defshade, 0, NULL, NULL, NULL},
     {DefOption(KEYSC_C, "Create skin"), OPT_XS, OPT_LINE(8), 1, m_defshade, 0, MNU_CreateSkin, NULL, NULL},
@@ -2697,6 +2698,7 @@ MNU_InitMenus(void)
     buttonsettings[btn_auto_run] = gs.AutoRun;
     buttonsettings[btn_auto_aim] = gs.AutoAim;
     buttonsettings[btn_messages] = gs.Messages;
+    buttonsettings[btn_oneliners] = nnb_playerOneLiners;
     buttonsettings[btn_crosshair] = gs.Crosshair;
     //    buttonsettings[btn_bobbing] = gs.Bobbing;
     buttonsettings[btn_shadows] = gs.Shadows;
@@ -3863,6 +3865,9 @@ MNU_DoButton(MenuItem_p item, SWBOOL draw)
         case btn_messages:
             gs.Messages = state = buttonsettings[item->button];
             break;
+        case btn_oneliners:
+            nnb_playerOneLiners = state = buttonsettings[item->button];
+            break;
         case btn_auto_run:
             last_value = gs.AutoRun;
             gs.AutoRun = state = buttonsettings[item->button];
@@ -3994,6 +3999,10 @@ MNU_DoButton(MenuItem_p item, SWBOOL draw)
     {
     case btn_mouse_aim:
         extra_text = gs.MouseAimingType ? "Momentary" : "Toggle";
+        break;
+    case btn_oneliners:
+        buttonsettings[item->button] = nnb_playerOneLiners;
+        extra_text = nnb_playerOneLiners ? "On" : "Off";
         break;
     default: break;
     }

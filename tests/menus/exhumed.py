@@ -53,7 +53,7 @@ def check(inputs, config, second):
     expected = [
         'bind "J" "gamefunc_Move_Forward"', 'bind "S" "gamefunc_Move_Backward"',
         'bind "L" "gamefunc_Move_Backward"', 'cl_autoaim "0"', 'fov "95"',
-        'in_mousebias "1"', 'snd_fxvolume "112"', 'mus_volume "112"',
+        'in_mousebias "1"', 'snd_fxvolume "112"', 'mus_volume "112"', 'cl_oneliners "0"',
     ]
     if second:
         expected.append('bind "K" "gamefunc_Move_Forward"')
@@ -79,6 +79,7 @@ def test(directory):
     subprocess.run(["cc", "-shared", "-fPIC", "-O1", "-o", directory / "keys.so",
                     root / "tests/menus/sdlkeys.c", *flags, "-lSDL2", "-lpthread"], check=True)
     # Reject the bound S before explicitly deleting the primary key.
+    # Finish in Player Setup and turn off One-liners just below Skin.
     first = """S Enter
         Enter Down Right Down Down Down Right Escape
         Down Enter Enter Enter S Escape Delete Tab Enter J Down Enter L Escape Escape
@@ -86,7 +87,8 @@ def test(directory):
         Escape End Right Escape
         Down Enter Down Down Enter Down Down Down Down Right Escape Escape
         Down Enter End Up Right End Enter Escape
-        Down Down Enter Down Left Down Down Left Escape Escape"""
+        Down Down Enter Down Left Down Down Left Escape
+        Down Enter Down Down Down Down Enter Escape Escape"""
     check(*launch(directory, "initial", first), False)
     # On a clean launch, fill the empty primary slot and save again. If
     # the alternate migrated to primary, this would replace J.

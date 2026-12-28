@@ -1730,7 +1730,7 @@ void menu_Multiplayer()
         Bsnprintf(name, sizeof(name), "Name  %s", ExNet_PlayerName());
         char pack[32];
         Bsnprintf(pack, sizeof(pack), "Skin  %s", NNB_SkinChoiceLabel(NNB_SkinChoice()));
-        const char *options[8];
+        const char *options[9];
         int actions = 0;
         options[actions++] = name;
         if (!online)
@@ -1740,6 +1740,8 @@ void menu_Multiplayer()
             options[actions++] = g_spectatorLabel;
         int const skinRow = actions;
         options[actions++] = pack;
+        int const linesRow = actions;
+        options[actions++] = nnb_playerOneLiners ? "One-liners  On" : "One-liners  Off";
         int const importRow = actions;
         options[actions++] = NNB_ImportLabel(true);
         int const createRow = actions;
@@ -1801,13 +1803,16 @@ void menu_Multiplayer()
             if (tapped >= 0)
                 selected = first + tapped;
             bool const left = KB_KeyDown[sc_LeftArrow];
-            if (tapped >= 0 || KB_KeyDown[sc_Return] || ((selected == skinRow || selected == watchRow) && (left || KB_KeyDown[sc_RightArrow])))
+            bool const cycle = selected == skinRow || selected == watchRow || selected == linesRow;
+            if (tapped >= 0 || KB_KeyDown[sc_Return] || (cycle && (left || KB_KeyDown[sc_RightArrow])))
             {
                 KB_ClearKeysDown();
                 KB_FlushKeyboardQueue();
                 notice = "";
                 if (selected == watchRow)
                     NNB_ToggleSpectator();
+                else if (selected == linesRow)
+                    nnb_playerOneLiners = !nnb_playerOneLiners;
                 else if (selected == importRow)
                     NNB_PickImport(true);
                 else if (selected == createRow)

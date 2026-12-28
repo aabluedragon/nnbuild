@@ -1116,13 +1116,15 @@ CGameMenuItemZEdit itemOptionsPlayerName("PLAYER NAME:", 3, 66, 35, 180, szPlaye
 CGameMenuItemZCycle itemOptionsPlayerSkill("HEALTH HANDICAP:", 3, 66, 43, 180, 0, UpdatePlayerSkill, pzPlayerSkillStrings, ARRAY_SIZE(pzPlayerSkillStrings), 0);
 CGameMenuItemZCycle itemOptionsPlayerTeamPreference("TEAM PREFERENCE:", 3, 66, 51, 180, 0, UpdatePlayerTeamPreference, pzPlayerTeamPreferenceStrings, ARRAY_SIZE(pzPlayerTeamPreferenceStrings), 0);
 CGameMenuItemZCycle itemOptionsPlayerColorPreference("COLOR PREFERENCE:", 3, 66, 59, 180, 0, UpdatePlayerColorPreference, pzPlayerColorPreferenceStrings, ARRAY_SIZE(pzPlayerColorPreferenceStrings), 0);
-CGameMenuItemZBool itemOptionsPlayerBoolShowPlayerNames("SHOW PLAYER NAMES:", 3, 66, 75, 180, gShowPlayerNames, SetShowPlayerNames, NULL, NULL);
-CGameMenuItemZCycle itemOptionsPlayerShowWeapons("SHOW WEAPONS:", 3, 66, 83, 180, 0, SetShowWeapons, pzShowWeaponStrings, ARRAY_SSIZE(pzShowWeaponStrings), 0);
-CGameMenuItemZBool itemOptionsPlayerTeamsScoreStyle("TEAMS SCORE STYLE:", 3, 66, 91, 180, true, UpdateTeamsScoreDisplay, "NBLOOD", "ORIGINAL");
-CGameMenuItemZBool itemOptionsPlayerChatSound("MESSAGE BEEP:", 3, 66, 99, 180, true, UpdatePlayerChatMessageSound, NULL, NULL);
-CGameMenuItemZBool itemOptionsPlayerColorMsg("COLORED MESSAGES:", 3, 66, 107, 180, true, UpdatePlayerColorMessages, NULL, NULL);
-CGameMenuItemZBool itemOptionsPlayerObituaryMsg("USE OBITUARY MESSAGES:", 3, 66, 115, 180, true, UpdatePlayerKillObituaryMessages, NULL, NULL);
-CGameMenuItemZBool itemOptionsPlayerKillMsg("SHOW KILLS ON HUD:", 3, 66, 123, 180, true, UpdatePlayerKillMessage, NULL, NULL);
+static CGameMenuItemZBool itemPlayerOneLiners("ONE-LINERS:", 3, 66, 75, 180, true,
+    [](CGameMenuItemZBool *item) { nnb_playerOneLiners = item->at20; }, "ON", "OFF");
+CGameMenuItemZBool itemOptionsPlayerBoolShowPlayerNames("SHOW PLAYER NAMES:", 3, 66, 83, 180, gShowPlayerNames, SetShowPlayerNames, NULL, NULL);
+CGameMenuItemZCycle itemOptionsPlayerShowWeapons("SHOW WEAPONS:", 3, 66, 91, 180, 0, SetShowWeapons, pzShowWeaponStrings, ARRAY_SSIZE(pzShowWeaponStrings), 0);
+CGameMenuItemZBool itemOptionsPlayerTeamsScoreStyle("TEAMS SCORE STYLE:", 3, 66, 99, 180, true, UpdateTeamsScoreDisplay, "NBLOOD", "ORIGINAL");
+CGameMenuItemZBool itemOptionsPlayerChatSound("MESSAGE BEEP:", 3, 66, 107, 180, true, UpdatePlayerChatMessageSound, NULL, NULL);
+CGameMenuItemZBool itemOptionsPlayerColorMsg("COLORED MESSAGES:", 3, 66, 115, 180, true, UpdatePlayerColorMessages, NULL, NULL);
+CGameMenuItemZBool itemOptionsPlayerObituaryMsg("USE OBITUARY MESSAGES:", 3, 66, 123, 180, true, UpdatePlayerKillObituaryMessages, NULL, NULL);
+CGameMenuItemZBool itemOptionsPlayerKillMsg("SHOW KILLS ON HUD:", 3, 66, 131, 180, true, UpdatePlayerKillMessage, NULL, NULL);
 static CGameMenuItemChain itemImportSkin("IMPORT SKIN", 3, 66, 155, 180, 0, nullptr, 0,
     [](CGameMenuItemChain *) { NNB_PickImport(true); }, 0);
 static CGameMenuItemText itemSkinDrop(NNB_DropHint(true), 0, 160, 191, 1);
@@ -1148,6 +1150,7 @@ public:
         SetTextIndex(row ? row + baseModels() - 1 : gPlayerModel && baseModels() > 1);
         itemCreateSkin.m_pzText = NNB_SkinTemplateLabel();
         itemImportSkin.m_pzText = NNB_ImportLabel(true);
+        itemPlayerOneLiners.at20 = nnb_playerOneLiners;
         CGameMenuItemZCycle::Draw();
 
         int const id = NNB_LocalEnemy();
@@ -1158,7 +1161,7 @@ public:
         NNB_DrawSkinPreview(tile, pal, 282, 113, 50, 56);
     }
 } itemPlayerSkin;
-CGameMenuItemZCycle itemOptionsPlayerMultiKill("MULTI KILL MESSAGES:", 3, 66, 131, 180, 0, UpdatePlayerMultiKill, pzPlayerMultiKillStrings, ARRAY_SIZE(pzPlayerMultiKillStrings), 0);
+CGameMenuItemZCycle itemOptionsPlayerMultiKill("MULTI KILL MESSAGES:", 3, 66, 139, 180, 0, UpdatePlayerMultiKill, pzPlayerMultiKillStrings, ARRAY_SIZE(pzPlayerMultiKillStrings), 0);
 
 #define JOYSTICKITEMSPERPAGE 16 // this must be an even value, as double tap inputs rely on odd index position
 #define MAXJOYSTICKBUTTONPAGES (max(1, (MAXJOYBUTTONSANDHATS*2 / JOYSTICKITEMSPERPAGE))) // we double all buttons/hats so each input can be bind for double tap
@@ -2303,6 +2306,7 @@ void SetupOptionsMenu(void)
     menuOptionsPlayer.Add(&itemOptionsPlayerTeamPreference, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerColorPreference, false);
     menuOptionsPlayer.Add(&itemPlayerSkin, false);
+    menuOptionsPlayer.Add(&itemPlayerOneLiners, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerBoolShowPlayerNames, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerShowWeapons, false);
     menuOptionsPlayer.Add(&itemOptionsPlayerTeamsScoreStyle, false);
@@ -2321,6 +2325,7 @@ void SetupOptionsMenu(void)
     itemOptionsPlayerColorPreference.tooltip_pzTextUpper = "Set player's preferred color";
     itemOptionsPlayerColorPreference.tooltip_pzTextLower = "(for bloodbath/co-op mode)";
     itemPlayerSkin.tooltip_pzTextUpper = "Choose a player, enemy or imported skin";
+    itemPlayerOneLiners.tooltip_pzTextUpper = "Play player quips and taunts";
     itemOptionsPlayerBoolShowPlayerNames.tooltip_pzTextUpper = "Display player's name";
     itemOptionsPlayerBoolShowPlayerNames.tooltip_pzTextLower = "over crosshair";
     itemOptionsPlayerShowWeapons.tooltip_pzTextUpper = "Display player's weapon";

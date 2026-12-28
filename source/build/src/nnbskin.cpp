@@ -14,6 +14,7 @@
 #include <vector>
 
 char nnb_customSkin[NNB_SKIN_NAME] = "default";
+int32_t nnb_playerOneLiners = 1;
 static nnb_skin_t skins[NNB_SKIN_MAX + 1];
 static int skinCount = -1;
 static nnb_skinwire_t roster;

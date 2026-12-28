@@ -666,11 +666,15 @@ module that makes only the wearer speak and take an audible hit. The
 wearer uses a compressed ZIP and the viewer installs the same files in
 a folder. Check the viewer's selected recordings and actual sound starts,
 including during policy changes. Both settings must retain pain sounds.
+Use `SKIN_VOICE=toggle` for a dedicated server and just one client.
+It mutes and restores quips during play, then switches to the game's
+own voice while muted. The test checks which samples actually start.
 For example, with `NNB_DATA` and `NNB_DUKE_FULL` set, run
 
 ```sh
 SKIN_VOICE=on tests/statestream/run.sh duke skins
 SKIN_VOICE=off SKIN_DISABLED=1 tests/statestream/run.sh duke skins
+SKIN_VOICE=toggle tests/statestream/run.sh duke skins
 ```
 
 Set `SKIN_DISABLED=1` to start with skins off. To test a local player

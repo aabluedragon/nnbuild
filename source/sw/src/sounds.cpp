@@ -790,8 +790,6 @@ static nnb_skinvoice_t SW_PlayerVoice(int num, int const *x)
     if ((unsigned)i >= MAXSPRITES || !User[i] || !User[i]->PlayerP || User[i]->PlayerP->PlayerSprite != i)
         return {};
     int const slot = User[i]->PlayerP - Player;
-    int const pack = SW_CustomPlayerPack(slot);
-    if (!pack) return {};
     Cue cue;
     if (num >= DIGI_PLAYERPAIN1 && num <= DIGI_PLAYERPAIN5)
         cue = Cue::Pain;
@@ -824,7 +822,7 @@ static nnb_skinvoice_t SW_PlayerVoice(int num, int const *x)
             cue = Cue::OneLiner;
         }
     }
-    return NNB_SkinVoice(pack, slot, cue, voc[num].name);
+    return NNB_SkinVoice(SW_CustomPlayerPack(slot), slot, cue, voc[num].name);
 }
 
 // A sound of the match run ahead, now (glue/nnbahead.h): at sprite <i> if it
